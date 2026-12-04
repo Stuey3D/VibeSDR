@@ -11,8 +11,8 @@
 //       • Nothing else (WFM, NFM, CW, and anything that is not the demodulator's audio: DRM, FreeDV, DAB …).
 // ★★★ DRIVEN BY SNR, NEVER BY THE AGC GAIN. A weak signal on a quiet band has a high AGC gain and little hiss; a strong
 //     one on a noisy band the reverse. The display SNR is already smoothed (~0.75 s readings); this follows it with a
-//     ~0.6 s (voice) / 1.2 s (music) time constant and a slew limit on the shelf, so it tracks QSB within about a second
-//     (Stuart: "fairly reactive") but never flutters on the meter's own noise.
+//     ~0.8 s (voice) / 1.2 s (music) time constant, a deadband on the target and a slew limit on the shelf, so it tracks
+//     QSB within about a second (Stuart: "fairly reactive") but never flutters on the meter's own noise.
 // ★★★ NEVER ON DATA TONES (Stuart 12-04). Bypassed (0 dB, bit-identical) while
 //       (a) a decoder runs on this receiver (setHold — the host's call; server-side decoders read IQ, but a listener can
 //           have one open on the channel they are hearing), or
@@ -51,14 +51,19 @@ public:
         float cornerHz;   ///< RBJ shelf f0 (the half-gain point)
         float tauS;       ///< the SNR follower's time constant
         float slewDbS;    ///< the shelf's slew limit, dB/s (cutting); releasing is 2× faster
+        float deadbandDb; ///< the shelf's target moves only when the curve has moved this far (or reaches 0 / the floor) —
+                          ///< the meter's own reading-to-reading spread must not make the treble breathe
     };
     // ★★ The curves (calibrated on the display SNR — SnrPeakMeter, 100 Hz RBW — of the
     //    recordings in tools/hiss-ease/replay-all.sh — report.py prints the table). Raised-cosine between snrHi and snrLo.
     //    ★ The AM family's figures are HIGHER, not lower: the display SNR of an AM station is its CARRIER over the floor in
     //      100 Hz, and the programme rides tens of dB below a carrier — the 540 kHz daytime station whose programme is at the
     //      noise reads 23–25 dB; medium SW music (6130 / 6150) reads 31–49 and must be untouched.
-    static constexpr Curve kVoice{ 24.0f, 10.0f, 8.0f, 2000.0f, 0.6f, 8.0f };
-    static constexpr Curve kMusic{ 27.0f, 21.0f, 3.5f, 3300.0f, 1.2f, 3.0f };
+    // ★ Voice τ 0.8 s + a 2 dB deadband: on the 6190 recording the shelf moves 0.5 dB/s on average and turns round ~9
+    //   times a minute (τ 0.6 s with none: 1.3 dB/s, 34 a minute — the treble breathing with the meter), yet a real fade
+    //   is still followed within about a second.
+    static constexpr Curve kVoice{ 24.0f, 10.0f, 8.0f, 2000.0f, 0.8f, 8.0f, 2.0f };
+    static constexpr Curve kMusic{ 27.0f, 21.0f, 3.5f, 3300.0f, 1.2f, 3.0f, 1.0f };
     static constexpr float kClearS = 5.0f;     ///< clean (non-tonal) evidence before the shelf may engage, s — longer
                                                ///< than the guard takes to find a tone (≈ 0.7 s warm-up + kPersistS)
     static constexpr float kHoldOffS = 8.0f;   ///< after a tonal verdict, s
@@ -111,7 +116,7 @@ public:
     Family family() const { return fam_; }
     /** A retune: the shelf back to 0 dB at once, the evidence forgotten. */
     void reset() {
-        gDb_ = 0.0f; snrS_ = NAN; snrIn_ = NAN; appliedDb_ = 0.0f;
+        gDb_ = 0.0f; heldDb_ = 0.0f; snrS_ = NAN; snrIn_ = NAN; appliedDb_ = 0.0f;
         z1_ = z2_ = r1_ = r2_ = 0.0;
         clearS_ = 0.0f; holdS_ = 0.0f; tonal_ = false; tonalWhy_ = 0;
         clearGuard_();
@@ -146,6 +151,9 @@ public:
         if (holdS_ > 0.0f) holdS_ = std::max(0.0f, holdS_ - (float)dt);
         if (hold_ || holdS_ > 0.0f || tonal_ || clearS_ < kClearS) want = 0.0f;
         if (hold_ && gDb_ != 0.0f) gDb_ = 0.0f;   // ★ a decoder: out of the way AT ONCE (it may read this very audio)
+        // the deadband: the target steps only on a real move of the curve; 0 (release) and the floor always land
+        if (want == 0.0f || want <= -c->maxCutDb + 1e-3f || std::fabs(want - heldDb_) >= c->deadbandDb) heldDb_ = want;
+        want = heldDb_;
         // 3) slew, sub-block by sub-block, applying where asked
         const float upPerSub = 2.0f * c->slewDbS * kSub / (float)fs_, dnPerSub = c->slewDbS * kSub / (float)fs_;
         for (int i0 = 0; i0 < n; i0 += kSub) {
@@ -303,7 +311,7 @@ private:
     double fs_ = 48000.0;
     Family fam_ = Family::Off;
     bool hold_ = false;
-    float snrIn_ = NAN, snrS_ = NAN, gDb_ = 0.0f, appliedDb_ = 0.0f, appliedCorner_ = 0.0f;
+    float snrIn_ = NAN, snrS_ = NAN, gDb_ = 0.0f, heldDb_ = 0.0f, appliedDb_ = 0.0f, appliedCorner_ = 0.0f;
     double b0_ = 1, b1_ = 0, b2_ = 0, a1_ = 0, a2_ = 0, z1_ = 0, z2_ = 0, r1_ = 0, r2_ = 0;
     // the guard
     float clearS_ = 0.0f, holdS_ = 0.0f; bool tonal_ = false; int tonalWhy_ = 0;

@@ -44,17 +44,19 @@ fig, ax = plt.subplots(4, 1, figsize=(12, 12.5), gridspec_kw={'height_ratios': [
 fig.suptitle('AGC New (hiss ease) on 6190 kHz USB — the fading wide-audio pirate, 15 min of raw IQ through the real RxPipeline', fontsize=11, x=0.01, ha='left')
 a = ax[0]
 a.plot(c['t'], c['snrPk'], color=AQUA, lw=0.6, alpha=0.5, label='display SNR (the meter)')
-a.plot(c['t'], c['snrS'], color=AQUA, lw=1.6, label='the ease\'s follower (τ 0.6 s)')
+a.plot(c['t'], c['snrS'], color=AQUA, lw=1.6, label='the ease\'s follower (τ 0.8 s)')
 a.axhspan(24, 60, color='#eeeeee', zorder=0); a.text(5, 25, 'shelf 0 dB above 24 dB', color=GREY, fontsize=8)
-a.axhline(10, color='#bbbbbb', lw=0.8, ls='--'); a.text(5, 8.6, 'full cut (−8 dB) at 10 dB and below', color=GREY, fontsize=8)
+a.axhline(10, color='#bbbbbb', lw=0.8, ls='--'); a.text(5, 1.2, 'full cut (−8 dB) at 10 dB and below (dashed)', color=GREY, fontsize=8)
 a.set_ylabel('display SNR, dB'); a.set_ylim(0, 32); a.set_xlim(0, c['t'][-1]); a.legend(loc='upper right', frameon=False, ncol=2)
 a.set_title('What drives it — the SNR the listener sees', loc='left', fontsize=9.5)
 a = ax[1]
 a.plot(c['t'], c['gainDb'], color=ORANGE, lw=1.2, label='treble shelf (2 kHz corner)')
 held = c['heldOff'] > 0
 a.fill_between(c['t'], -9, 0.5, where=held, color='#dddddd', step='mid', label='stood aside (a steady tone was seen)')
-a.set_ylim(-9, 0.5); a.set_xlim(0, c['t'][-1]); a.set_ylabel('shelf, dB'); a.legend(loc='lower right', frameon=False, ncol=2)
-a.set_title(f'The shelf — mean {c["gainDb"][c["t"] > 10].mean():.1f} dB; largest 0.25 s step {np.abs(np.diff(c["gainDb"])).max():.2f} dB (no pumping)', loc='left', fontsize=9.5)
+a.set_ylim(-9, 0.5); a.set_xlim(0, c['t'][-1]); a.set_ylabel('shelf, dB'); a.legend(loc='upper left', bbox_to_anchor=(0, -0.08), frameon=False, ncol=2)
+_d = np.diff(c['gainDb']); _m = np.abs(_d) > 0.05; _sg = np.sign(_d[_m]); _rev = int(np.sum(_sg[1:] != _sg[:-1])); _min = c['t'][-1] / 60
+a.set_title(f'The shelf — mean {c["gainDb"][c["t"] > 10].mean():.1f} dB; it moves {np.abs(_d).sum() / c["t"][-1]:.2f} dB/s on average and turns round '
+            f'{_rev / _min:.1f}× a minute (follows the fades, not the meter\'s flicker)', loc='left', fontsize=9.5)
 a = ax[2]
 t2 = np.arange(len(band_series(old, 2500, 4500))) * 2.0
 for x, col, nm in [(old, BLUE, 'AGC Old'), (new, ORANGE, 'AGC New')]:
@@ -91,9 +93,9 @@ for nm in ['r6190', 'v5450', 'v5505', 'q5399', 'am6130', 'am6150', 'sam6130f', '
     changed = np.mean(o != e) * 100
     print(f'{nm:10s} {np.nanmedian(cc["snrPk"][m]):9.1f} {cc["gainDb"][m].mean():10.2f} {cc["gainDb"].min():6.2f} {np.mean(cc["gainDb"][m] < -0.01) * 100:6.0f}% {changed:7.2f}% '
           f'{be[0] - bo[0]:8.2f} {be[1] - bo[1]:7.2f} {be[2] - bo[2]:11.2f} {be[3] - bo[3]:8.2f}')
-    if nm in ('rtty', 'navtex'):
-        dat = cc['snrPk'] > 15
-        print(f'{"":10s} while the data is on (display SNR > 15): shelf min {cc["gainDb"][dat].min():.2f} dB over {dat.sum() / 4:.0f} s')
+    if nm == 'navtex':   # on air 0–355 s (display SNR 20–27), then the station stops (noise, SNR ≈ 4)
+        dat = cc['t'] < 355
+        print(f'{"":10s} while NAVTEX is on air (0–355 s): shelf min {cc["gainDb"][dat].min():.2f} dB; after it, noise only: mean {cc["gainDb"][~dat].mean():.2f} dB')
 
 # ── the clips ──
 os.makedirs(SAMP, exist_ok=True)
@@ -114,7 +116,7 @@ def weakest(nm, dur, lo=15):
         if g < best: best, bt = g, t0
     return bt
 clip('r6190', '6190-pirate-fading', weakest('r6190', 30), 30)
-clip('v5450', 'VOLMET-5450', 120, 30)
+clip('v5450', 'VOLMET-5450', weakest('v5450', 30), 30)
 clip('sam540', 'AM-weak-540kHz-SAM', 60, 30)
 clip('am6150', 'AM-music-strong-6150kHz', 60, 30)
 clip('rtty', 'RTTY-DDH47-147k3', 120, 30)
