@@ -328,7 +328,8 @@ static Shift runListener(const std::vector<float>& tones, size_t chartStart, siz
  *   the FM tracking filter → the demodulator → the decoder → the gallery's finished PNG. The tracker's hold is the
  *   process's (DecoderHost::trackerHeld, VIBE_TRACKER=1 lifts it), so the A/B is two runs of this, identical but for that.
  *   Every chart the gallery saved is copied to OUTDIR (chart_N.png + chart_N.json, its gallery line) and every log line
- *   the chain says (start / stop tone, phasing, canceller, hourly tone counts every 5 min) is printed with the IQ time. */
+ *   the chain says (start / stop tone, phasing, canceller, hourly tone counts every 5 min) is printed with the IQ time.
+ *   VIBE_AB_NOISE=σ adds the same white noise to every run (a strong recording made weak, its clean decode the reference). */
 static double g_abT = 0;
 static int abRun(int argc, char** argv) {
     if (argc < 7) { std::fprintf(stderr, "usage: test-iq-holes --ab FILE.cu8 RATE DIAL_HZ STATION_HZ OUTDIR [START_S END_S]\n"); return 2; }
@@ -352,6 +353,11 @@ static int abRun(int argc, char** argv) {
     r.start(p);
     const size_t N = 4096;
     std::vector<uint8_t> raw(2 * N); std::vector<cf32> v(N);
+    // ★ VIBE_AB_NOISE=σ: white Gaussian noise added per component (in float, after the u8 → ±1 scale), the SAME noise every
+    //   run (fixed seed) — a strong recording made weak, so the clean decode is the reference both arms are judged against
+    const double noiseSigma = std::getenv("VIBE_AB_NOISE") ? std::atof(std::getenv("VIBE_AB_NOISE")) : 0.0;
+    std::mt19937 nrng(1234); std::normal_distribution<float> nd(0.0f, (float)std::max(noiseSigma, 1e-9));
+    if (noiseSigma > 0) std::printf("added noise: σ %.4f per component\n", noiseSigma);
     const long long first = (long long)(t0 * fs);
     if (first > 0) std::fseek(in, first * 2, SEEK_SET);
     long long pos = first;
@@ -359,6 +365,7 @@ static int abRun(int argc, char** argv) {
         const size_t got = std::fread(raw.data(), 2, N, in);
         if (!got) break;
         for (size_t k = 0; k < got; ++k) v[k] = cf32((raw[2 * k] - 127.5f) / 128.0f, (raw[2 * k + 1] - 127.5f) / 128.0f);
+        if (noiseSigma > 0) for (size_t k = 0; k < got; ++k) v[k] += cf32(nd(nrng), nd(nrng));
         r.feedIq(v.data(), (int)got, NAN);
         pos += (long long)got; g_abT = pos / fs;
         while (r.queuedForTest() > 40000 || r.hostsQueuedForTest() > 2 * 48000) std::this_thread::sleep_for(std::chrono::microseconds(500));
