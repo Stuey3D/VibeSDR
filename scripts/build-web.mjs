@@ -140,6 +140,7 @@ async function mapglRev() {
  */
 const LAZY_DATA = {
   'src/utils/seaAreas.generated.ts': 'web/client/src/lazy/seaAreasData.ts',   // 144 KB gz — only the AIR & SEA map draws it
+  'src/services/chatWords.generated.ts': 'web/client/src/lazy/chatWordsData.ts',   // ★ b101 the chat's 7 other languages, on first use
 };
 const lazyDataPlugin = {
   name: 'vibe-lazy-data',

@@ -28,8 +28,9 @@ import {
 import { kbField } from './padKeyboard';
 import { answerBand, isAnswer, isQuestion, bannerLine, BannerGate, phraseDecoder, phraseWiki, ANSWER_WINDOW_MS, DIAL_PHRASES,
          PHRASE_GROUP_LABEL, phraseText, chatT, dialSummaryParts, joinedLine, speakerName, setChatLangInputs, chatLangPicked,
-         onChatLang, isChatLang, CHAT_LANG_NAMES, flagsDrawn, chatLangFlag, chatLangDetected, type AskState,
-         type ChatLang } from '../../../src/services/dialChat';
+         onChatLang, isChatLang, CHAT_LANG_NAMES, flagsDrawn, chatLangFlag, chatLangDetected, chatLang, chatWordsChanged,
+         type AskState, type ChatLang } from '../../../src/services/dialChat';
+import { loadChatWords, chatWordsReady } from './lazy/chatWordsData';
 
 /* ★★ THE VOCABULARY IS THE APP'S — dialChat.DIAL_PHRASES, in the listener's language (2026-10-22: Stuart in the UK and
  *  Kiko in Brazil on one dial; the id travels, each end draws its own words). One list for the app, the browser and —
@@ -45,10 +46,18 @@ function storedLang(): string | null { try { return localStorage.getItem(LANG_KE
 function storeLang(v: ChatLang | 'auto') {
   try { if (v === 'auto') localStorage.removeItem(LANG_KEY); else localStorage.setItem(LANG_KEY, v); } catch { /* not remembered */ }
 }
+/* ★★ b101 web trim: the first visit carries English words only (lazy/chatWordsData.ts). The moment the chat is to speak
+ *  another language — the device's, the country's, or a pick — every language's words are fetched once and drawn in
+ *  (chatWordsChanged redraws as a change of language does). Until then that language reads in English, never blank. */
+function wantChatWords(l: ChatLang) {
+  if (l !== 'en' && !chatWordsReady()) loadChatWords().then(chatWordsChanged, (e) => console.warn('chat words did not load', e));
+}
+onChatLang(wantChatWords);
 if (typeof navigator !== 'undefined') {
   const picked = storedLang();
   setChatLangInputs({ device: navigator.languages?.length ? navigator.languages : [navigator.language], picked: isChatLang(picked) ? picked : null });
 }
+wantChatWords(chatLang());
 
 /* ★★★ THE ONE PHRASE THAT CARRIES FACTS (Stuart, 2026-09-20): "Hey, check out 96.1 MHz Advanced RDS". A shared
  *  receiver is a room of people finding things, and the canned vocabulary let them agree who tunes but never

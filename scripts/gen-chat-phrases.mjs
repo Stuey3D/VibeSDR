@@ -200,11 +200,28 @@ export function renderSwift({ meta, langs }) {
 }
 
 export const TS_OUT = 'src/services/chatWords.generated.ts';
+/** ★★ b101 web trim: the WEB's first visit carries English only — everything above the words, each language's own name,
+ *  and English's words. web/client/src/lazy/chatWordsData.ts stands in for TS_OUT in the web build (build-web.mjs
+ *  LAZY_DATA) and fetches TS_OUT itself the first time the chat is drawn in another language. The app reads TS_OUT whole. */
+export const WEB_EN_OUT = 'web/client/src/generated/chatWordsEn.generated.ts';
+export function renderWebEn(chat) {
+  const full = renderTs(chat);
+  const head = full.slice(0, full.indexOf('export const CHAT_WORDS'));
+  const en = chat.langs.find((x) => x.lang === 'en');
+  const one = renderTs({ ...chat, langs: [en] });
+  const lines = one.slice(one.indexOf('export const CHAT_WORDS')).trimEnd().split('\n');   // header, '  "en": {', …, '  },', '};'
+  const inner = lines.slice(2, -2).map((l) => l.slice(2));
+  return '/* ★ WEB ONLY (b101 web trim): English and every language\'s name — the rest of TS_OUT is fetched on first use. */\n'
+    + head
+    + `/** Each language's own name, for the chat's language menu before its words are in. */\n`
+    + `export const CHAT_LANG_NAME: Readonly<Record<ChatLang, string>> = {${chat.langs.map((x) => `${q(x.lang).replace(/"/g, "'")}: ${q(x.name)}`).join(', ')}};\n\n`
+    + 'export const CHAT_WORDS_EN: ChatWords = {\n' + inner.join('\n') + '\n};\n';
+}
 export const SWIFT_OUT = ['spike/WristSDR/WristSDR/Chat.swift', 'ios/VibeSDRWatch/Chat.swift'];
 
 /** Every generated file as it should be: [path, wanted contents, current contents]. */
 export function outputs(chat = loadChat()) {
-  const res = [[TS_OUT, renderTs(chat)]];
+  const res = [[TS_OUT, renderTs(chat)], [WEB_EN_OUT, renderWebEn(chat)]];
   const block = renderSwift(chat);
   for (const f of SWIFT_OUT) {
     const cur = fs.readFileSync(path.join(root, f), 'utf8');

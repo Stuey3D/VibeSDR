@@ -131,6 +131,13 @@ export function chatLangKeyLabel(emoji: boolean): string {
   return p === 'auto' ? chatLangDefaultLabel(emoji) : chatLangLabel(p, emoji);
 }
 
+/** ★ b101 web trim: the words of the languages were filled in place (the WEB fetches every language but English the first
+ *  time one is needed — web/client/src/lazy/chatWordsData.ts): rebuild from them and tell every listener, as a change of
+ *  language does. The app has every language from the start and never needs it. */
+export function chatWordsChanged(): void {
+  words = CHAT_WORDS[lang]; rebuild();
+  for (const f of [...langListeners]) f(lang);
+}
 /** Be told when the language changes (a pick, or a cc arriving). Returns the unsubscribe. */
 export function onChatLang(f: (l: ChatLang) => void): () => void { langListeners.add(f); return () => { langListeners.delete(f); }; }
 
