@@ -72,17 +72,28 @@ void AutoPassband::setUserHi(double userHiHz) {
 }
 
 void AutoPassband::retune() {
-    fill_ = 0; frames_ = 0; sinceDecide_ = 0;
+    fill_ = 0; frames_ = 0; sinceDecide_ = 0; nMeas_ = 0;
     bandP_.assign((size_t)nBands_, 0.0f);
     mB_.assign((size_t)nBands_, 0.0); mBB_.assign((size_t)nBands_, 0.0); mBC_.assign((size_t)nBands_, 0.0);
     mC_ = mCC_ = 0.0;
     avg_.assign((size_t)N_ / 2 + 1, 0.0f);
     pendTone_ = 0.0f; pendCount_ = 0; lostCount_ = 0;
-    narrowVotes_ = 0;
+    narrowVotes_ = 0; openVotes_ = 0;
     blkEc_.clear(); blkN_ = 0; blkPos_ = 0; holdLeft_ = 0; prevFaded_ = false;
     for (Moments& m : snap_) saveMoments_(m);
     st_.fadeHold = false; st_.coreDb = 0.0f;
-    apply_(0.0f, 0.0f);
+    // ★★★ b101 opened past the listener's top (setBase): start AT their top, never at the wider ceiling
+    if (kind_ == Kind::SSB && baseHi_() < userHi_) apply_(0.0f, (float)baseHi_());
+    else apply_(0.0f, 0.0f);
+}
+
+void AutoPassband::setBase(double hz) {
+    const double b = hz > 0.0 ? hz : 0.0;
+    if (std::fabs(b - base_) < 1.0) return;
+    const double before = baseHi_();
+    base_ = b;
+    // ★ the listener's own width moved under the ceiling: every verdict starts again, as setUserHi's do
+    if (std::fabs(baseHi_() - before) >= 1.0 && fir_) retune();
 }
 
 void AutoPassband::apply_(float lo, float hi) {
@@ -104,6 +115,7 @@ void AutoPassband::apply_(float lo, float hi) {
     if ((int)t.size() != taps_ || !fir_->retune(t)) fir_ = std::make_unique<RealFir>(t, 1);
     curLo_ = lo; curHi_ = hi;
     st_.cut = !full;
+    st_.baseHz = (float)baseHi_();
     st_.loHz = full ? 0.0f : lo;
     st_.hiHz = full ? (float)userHi_ : hi;
 }
@@ -147,7 +159,13 @@ void AutoPassband::measureSsb_(const cf32* X) {
     const double eps = 1e-20;
     const double ec = std::log((double)core + eps);
     blkEc_.push_back(ec);
-    const double a = frames_ < 8 ? 1.0 / (frames_ + 1) : std::max(aMom_, 1.0 / (frames_ + 1));
+    /* ★★★ b101 OPENED (setBase under a wider ceiling): the first 0.5 s after a (re)start stays out of the moments. A
+     *  rebuilt chain starts from silence, and that rise from nothing is common to every band — measured: noise alone
+     *  correlated 0.5–0.8 in every band for ~10 s after a start, which opened noise to 4.5 kHz. Capped, the old code
+     *  exactly (nMeas_ == frames_). */
+    if (baseHi_() < userHi_ && frames_ < (int)(0.5f * fps_)) return;
+    const int fm = nMeas_++;
+    const double a = fm < 8 ? 1.0 / (fm + 1) : std::max(aMom_, 1.0 / (fm + 1));
     mC_ += a * (ec - mC_); mCC_ += a * (ec * ec - mCC_);
     for (int b = 0; b < nBands_; ++b) {
         const double e = std::log((double)bandP_[(size_t)b] + eps);
@@ -170,7 +188,7 @@ void AutoPassband::decideSsb_() {
     /* ★★ NOTHING TO FIT TO, NOTHING CUT. With no voice the core's log power barely moves (noise alone: a variance
      *  of ~0.05 over a 1 kHz band; a talker's syllables and pauses: well over 1). Fitting a passband to noise would
      *  leave the next voice to arrive cut until the evidence caught up. */
-    if (vc < 0.3) { propose_(0.0f, (float)userHi_, 0.0f); return; }
+    if (vc < 0.3) { propose_(0.0f, (float)baseHi_(), 0.0f); return; }   // ★★★ b101 the listener's own top (= userHi_ unless opened)
     /* ★★ A BAND COUNTS WHEN IT AND ITS INNER NEIGHBOUR BOTH CORRELATE. A three-band average leaked the voice
      *  outward — measured: 200–300 Hz kept for a 300 Hz transmitter, and a louder second talker's band at the top
      *  kept because the band below it was this voice's. Two in a row is as robust against one noisy band. */
@@ -270,6 +288,21 @@ void AutoPassband::propose_(float lo, float hi, float tone) {
     const bool wider = lo < cLo - 1.0f || hi > cHi + 1.0f;
     const bool narrower = lo > cLo + 1.0f || hi < cHi - 1.0f;
     st_.toneHz = tone;
+    /* ★★★ b101 ABOVE THE LISTENER'S OWN TOP (opened in a broadcast band, setBase): widening there is CONFIRMED like a
+     *  narrowing — four decisions running (2 s), going to the narrowest of them. At once, noise alone opened 2.7 → 4.5 kHz
+     *  for 12 s (a chance correlation of two top bands over the first seconds' short statistics; test-auto-bw-open).
+     *  Widening up to the listener's top stays at once. Never reached when not opened (the base IS the ceiling). */
+    const float baseHi = (float)baseHi_();
+    if (kind_ == Kind::SSB && wider && hi > std::max(cHi, baseHi) + 1.0f) {
+        if (openVotes_ == 0) openHi_ = hi; else openHi_ = std::min(openHi_, hi);
+        if (++openVotes_ < 4) {
+            const float upTo = std::max(cHi, std::min(hi, baseHi));
+            if (lo < cLo - 1.0f || upTo > cHi + 1.0f) { apply_(std::min(lo, cLo), upTo); narrowVotes_ = 0; }
+            return;
+        }
+        hi = std::max(openHi_, cHi);
+        openVotes_ = 0;
+    } else openVotes_ = 0;
     if (wider) {
         // widen the edge that asked at once; an edge that would narrow keeps its place
         apply_(std::min(lo, cLo), std::max(hi, cHi));

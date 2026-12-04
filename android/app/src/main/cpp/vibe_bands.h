@@ -214,6 +214,19 @@ inline bool inAmBroadcastBand(double hz, int region = defaultRegion()) {
     }
     return false;
 }
+/** ★★★ b101 (Stuart 12-04) MAY SSB AUTO OPEN PAST THE LISTENER'S TOP HERE? Only inside one of THIS table's broadcast
+ *  bands below 30 MHz (inAmBroadcastBand — the bands the dial's strip colours as broadcast) and never where an amateur
+ *  band overlaps one in this region (R2's 75 m / 40 m: 3.9–4.0 and 7.2–7.3 MHz are amateur there). Everywhere else —
+ *  amateur, the aeronautical and maritime HF allocations, utility — AUTO stays capped at the listener's top exactly as
+ *  before (Stuart: congested bands). ★ Not "unallocated" stretches: at HF there are none in the ITU table — the gaps
+ *  between the broadcast bands are fixed / mobile / maritime / aeronautical (6200–6525 kHz, just above 49 m, is the
+ *  maritime mobile band) — and this table does not list those, so "not in a listed band" cannot be read as "free". */
+inline bool ssbAutoMayOpen(double hz, int region = defaultRegion()) {
+    if (!inAmBroadcastBand(hz, region)) return false;
+    for (const auto& b : namedBands(region))
+        if (hz >= b.lo && hz <= b.hi && std::strstr(b.label, "amateur")) return false;
+    return true;
+}
 /** The AM family's wire names: AM, synchronous AM (both sidebands, upper, lower), ECSS (either side), AM stereo. */
 inline bool amFamilyMode(const std::string& m) {
     return m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "ecssu" || m == "ecssl" || m == "amst" || m == "dsb";

@@ -6,7 +6,8 @@
 //                                                      the dial OFFSET_HZ from the centre (default 0), auto on
 //
 // Output: "t loHz hiHz cut fade coreDb" per 10 ms. APB_OUT=FILE also writes the audio that came out (float32, 48 kHz) so
-// two builds can be compared sample for sample. Built against an older vibedsp.h (no fade fields) with -DAPB_OLD so
+// two builds can be compared sample for sample. ★★★ b101 APB_OPEN=HZ (not with -DAPB_OLD): SSB AUTO opened to HZ as in a
+// broadcast band — iq: RxPipeline::setAutoPassbandOpen; wav: AutoPassband measured to HZ with USERHI as its base. Built against an older vibedsp.h (no fade fields) with -DAPB_OLD so
 // the same tool A/Bs the old code against the new (b101 fade hold, Stuart 12-04).
 #include "vibedsp/vibedsp.h"
 
@@ -53,7 +54,13 @@ int main(int argc, char** argv) {
         const size_t frames = dn / (2 * (size_t)ch);
         std::vector<float> x;
         for (size_t i = (size_t)(start * rate); i < frames; ++i) { int16_t v; std::memcpy(&v, &raw[d0 + 2 * ch * i], 2); x.push_back(v / 32768.0f); }
-        AutoPassband a; a.configure(AutoPassband::Kind::SSB, rate, userHi);
+        AutoPassband a;
+#ifndef APB_OLD
+        const double open = std::getenv("APB_OPEN") ? std::atof(std::getenv("APB_OPEN")) : 0.0;
+        if (open > userHi) { a.configure(AutoPassband::Kind::SSB, rate, open); a.setBase(userHi); }
+        else
+#endif
+        a.configure(AutoPassband::Kind::SSB, rate, userHi);
         for (size_t i = 0; i + blk <= x.size(); i += blk) { a.process(x.data() + i, blk); if (g_out) std::fwrite(x.data() + i, sizeof(float), blk, g_out); row(start + (i + blk) / (double)rate, a.status()); }
         return 0;
     }
@@ -69,6 +76,9 @@ int main(int argc, char** argv) {
     RxPipeline pl; pl.setMeasureThread(false);
     pl.start(48000.0, 1024, 20.0, 48000, cb);
     pl.setAmAutoBandwidth(true);
+#ifndef APB_OLD
+    if (const char* o = std::getenv("APB_OPEN")) pl.setAutoPassbandOpen(std::atof(o));
+#endif
     pl.setTune(off, RxPipeline::Mode::SSB_USB, userHi);
     for (size_t i = 0; i + blk <= iq.size(); i += blk) { pl.feed(iq.data() + i, blk); row((i + blk) / 48000.0, pl.autoPassbandStatus()); }
     pl.stop();

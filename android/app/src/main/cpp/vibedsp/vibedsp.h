@@ -3256,6 +3256,7 @@ public:
         float toneHz = 0.0f;     // CW: the tone it is centred on (audio Hz), 0 = none
         bool  fadeHold = false;  // SSB: a fade (or its recovery) is holding the top — narrowing is not voted on
         float coreDb = 0.0f;     // SSB: the voice core's (500–1500 Hz) level over the last decision, dB (bench / plots)
+        float baseHz = 0.0f;     // ★★★ b101 SSB: the listener's top as THIS applied it (setBase; = hiHz's ceiling when not opened)
     };
     AutoPassband();
     ~AutoPassband();
@@ -3277,12 +3278,26 @@ public:
      *  audio (Stuart 12-02: SSB AUTO cut a weak WEFAX chart's 2175–2275 Hz phasing to 2000 Hz → the chart started 11 lines
      *  late, its header gone). Applied at once if the cut now lies inside it. */
     void setKeep(float loHz, float hiHz);
+    /** ★★★ b101 (Stuart 12-04) SSB AUTO MAY OPEN PAST THE LISTENER'S TOP — in a broadcast band only (the server
+     *  decides: RxPipeline::setAutoPassbandOpen). The pipeline then demodulates to a wider width (the measurement
+     *  ceiling, configure/setUserHi) and this is the LISTENER'S top: where AUTO starts, where it falls back with nothing
+     *  to fit to, and what it holds until the correlation rule shows the voice above it. 0 (or ≥ the ceiling) = none —
+     *  every decision exactly as before. */
+    void setBase(double hz);
+    double base() const { return base_; }
+    /** ★★★ b101 the ceiling SSB AUTO may open to by itself where the server allows it (a broadcast band). */
+    static constexpr double kOpenHz = 4500.0;
     /** Bench only: the b101 SSB fade hold (autobw.cpp fadeCheckSsb_). OFF BY DEFAULT and nothing in the app or server
      *  sets it — Stuart 12-04: SSB AUTO's behaviour is not to change (congested bands); measured on the 6190 kHz fade it
      *  changed nothing that mattered. Off = exactly the code before it. Kept for test-auto-bw-fade / tool-apb-replay. */
     void setFadeHold(bool on) { fadeHoldOn_ = on; }
 private:
     bool fadeHoldOn_ = false;
+    double base_ = 0.0;
+    int openVotes_ = 0; float openHi_ = 0.0f;
+    int nMeas_ = 0;   // SSB frames taken into the moments since the last retune (= frames_ unless opened)   // ★★★ b101 widening above the base, confirmed (propose_)
+    /** The listener's own top: base_ when it is under the ceiling, else the ceiling (userHi_) — no difference at all. */
+    double baseHi_() const { return base_ > 0.0 && base_ < userHi_ - 1.0 ? base_ : userHi_; }
     float keepLo_ = 0.0f, keepHi_ = 0.0f;
     void measureSsb_(const cf32* X);
     void measureCw_(const cf32* X);
@@ -3349,6 +3364,7 @@ public:
     static bool isEcss(Mode m) { return m == Mode::ECSS_U || m == Mode::ECSS_L; }
     /** Every mode SyncAm demodulates (all of the AM family, AM itself included). */
     static bool isAmFamily(Mode m) { return isAmShaped(m) || isEcss(m); }
+    static bool isSsbSide(Mode m) { return m == Mode::SSB_USB || m == Mode::SSB_LSB; }
     /** The SyncAm detector for a mode (ENV for plain AM). */
     static SyncAm::Det syncDet(Mode m) {
         switch (m) {
@@ -4001,7 +4017,23 @@ public:
     void setAmAutoBandwidth(bool on) {
         const bool was = amAutoBw_.exchange(on, std::memory_order_relaxed);
         if (was != on && isAmFamily(mode_)) dirty_ = true;
+        // ★★★ b101 SSB opened past the listener's top: the chain's width follows the switch (ssbChainBw_)
+        if (was != on && isSsbSide(mode_) && apbOpenHz_.load(std::memory_order_relaxed) > bwHz_) requestChainWidth_();
     }
+    /** ★★★ b101 (Stuart 12-04) WHERE SSB AUTO MAY OPEN PAST THE LISTENER'S TOP BY ITSELF — the server says, when the dial
+     *  moves (vibebands::ssbAutoMayOpen: a broadcast band of its band plan, never amateur / aero / marine / utility): the
+     *  measurement ceiling in Hz (AutoPassband::kOpenHz), 0 = not here. While AUTO is on in USB/LSB and this is wider than
+     *  the listener's width, the chain demodulates to it and AutoPassband keeps the listener's top until the voice's own
+     *  correlation shows more. Anything else — AUTO off, another mode, 0, or a listener already as wide — is exactly the
+     *  chain it always was. Any thread; applied at the next block. */
+    void setAutoPassbandOpen(double hz) {
+        const double was = apbOpenHz_.exchange(hz > 0.0 ? hz : 0.0, std::memory_order_relaxed);
+        if (was != hz && isSsbSide(mode_) && amAutoBw_.load(std::memory_order_relaxed)
+            && (was > bwHz_ || hz > bwHz_)) requestChainWidth_();
+    }
+    double autoPassbandOpen() const { return apbOpenHz_.load(std::memory_order_relaxed); }
+    /** True while the SSB chain runs wider than the listener's width for AUTO (the report draws AUTO's top from it). */
+    bool autoPassbandOpenNow() const { return ssbChainBw_() > bwHz_ + 0.5; }
     /** ★★ b101 A LARGE JUMP — a typed or clicked frequency, a bookmark, a band change (the caller decides: the server
      *  calls it when the dial moves more than kAmAutoJumpHz) — starts AM-family AUTO afresh at the mode's default width
      *  (±5 kHz; ECSS the listener's own) instead of carrying the last station's (Stuart 12-03: tuned from 549 to 6130 and
@@ -4174,6 +4206,14 @@ private:
     std::unique_ptr<SyncAm> sync_;
     std::atomic<float> audioGainDb_{0.0f}, carrierDb_{NAN};   // see audioGainDb()
     void publishNrLevels_(float agcGain);
+    std::atomic<double> apbOpenHz_{0.0};   // ★★★ b101 setAutoPassbandOpen
+    /** The width the SSB chain is built / retuned for: the listener's, or AUTO's open ceiling (setAutoPassbandOpen). */
+    double ssbChainBw_() const {
+        const double o = apbOpenHz_.load(std::memory_order_relaxed);
+        return isSsbSide(mode_) && amAutoBw_.load(std::memory_order_relaxed) && o > bwHz_ ? clampBwHz(mode_, o) : bwHz_;
+    }
+    /** A change of that width: the selectivity retune if the chain was built to take it, else a rebuild (feed decides). */
+    void requestChainWidth_() { bwReq_.store(true, std::memory_order_relaxed); tuneReq_.store(true, std::memory_order_relaxed); }
     std::atomic<bool> amAutoBw_{false};   // ★★ OFF by default on every mode (Stuart, 2026-10-31) — the AUTO key switches it on
     unsigned amBench_ = 0;
     std::atomic<float> amIRatio_{0.0f};

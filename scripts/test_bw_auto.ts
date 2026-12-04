@@ -5,7 +5,7 @@
  * ★ SILENT: no audio, no network.
  */
 import { readFileSync } from 'node:fs';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
+import { AUTO_BW_HELP, autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -140,6 +140,9 @@ ok(/autoBwPassSentRef\.current = false; autoBwReportRef\.current = null;/.test(s
 ok(/if \(autoBw\.onDragOff\) autoBw\.onDragOff\(\); else autoBw\.onToggle\(false\);/.test(ms), 'app: ModeSelector\'s drag uses onDragOff');
 ok(/impl->rx\.setAmAutoBandwidth\(g_autoBwPassOn\.load/.test(shim), 'server: a fresh Impl gets the passband AUTO back (it reported on, ran off)');
 
+ok(JSON.stringify(shownEdges({ low: 50, high: 2700 }, true, { on: true, cut: true, lo: null, hi: 4275 })) === JSON.stringify({ low: 50, high: 4275 }),
+   'b101 opened in a broadcast band: the server reports a top ABOVE the listener\'s — the sliders and edge labels show it as reported');
+ok(/filterLow > ownLow \|\| filterHigh < ownHigh/.test(ms), 'app: "narrowed" only when narrower than the listener\'s own (opened is wider)');
 console.log('── b101 SSB: dragging the voice\'s top keeps AUTO on as its ceiling (Stuart 12-04) ──');
 ok(dragKeepsAuto('usb', 'high', false) && dragKeepsAuto('USB', 'high', false), 'USB, the high edge (the voice\'s top): AUTO stays on');
 ok(dragKeepsAuto('lsb', 'low', false), 'LSB, the low edge (its top — the edges are negative): AUTO stays on');
@@ -168,6 +171,9 @@ ok(/if \(autoBw\?\.on && dragKeepsAuto\(current, edge, bwSync\)\) \{ autoBw\.onC
    && (ms.match(/dragBw\([^)]*, '(low|high)'\)/g) || []).length === 4, 'app: ModeSelector\'s drag — the same rule, every slider naming its edge');
 ok(/onCeiling: \(\) => \{ if \(!scanLockRef\.current && !askLocked\(dialStateRef\.current\)\) setBwAutoState\(ceilingMoved\); \}/.test(scr),
    'app: the screen drops the old cut (not while the dial is held back — the width is then not sent)');
+
+ok(html.includes(`id="bwAuto" hidden title="${AUTO_BW_HELP.replace(/'/g, '&#39;')}"`) && (ms.match(/accessibilityHint=\{AUTO_BW_HELP\}/g) || []).length === 2,
+   'the AUTO key\'s help: the web title and both app keys\' hint are the one text (AUTO_BW_HELP)');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

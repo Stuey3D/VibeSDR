@@ -356,6 +356,19 @@ to the layout we have now with just the sync button."*
   (`bwAuto.ts` `dragKeepsAuto` / `ceilingMoved`; web `dragEdge`, app `ModeSelector.dragBw` + `onCeiling`). The inner
   edge, CW, the AM family, WFM: unchanged (manual override). Stuart: SSB AUTO's own decisions do not change (the fade
   hold measured 12-04 stays off — `setFadeHold`, bench only).
+- **★★★ b101 (Stuart 12-04) — SSB AUTO may open past the listener's top, in broadcast bands only.** The server decides per
+  dial (`vibebands::ssbAutoMayOpen`: a broadcast band of `vibe_bands.h`'s table below 30 MHz — the same list
+  `inAmBroadcastBand` gives the NR's music hint — and not where an amateur band overlaps it in this region) and tells the
+  pipeline (`RxPipeline::setAutoPassbandOpen(AutoPassband::kOpenHz = 4500)`; on retune, on a listener's retune, and on the
+  meta cadence for a replaced pipeline). While AUTO is on in USB/LSB there and the listener is narrower, the SSB chain
+  demodulates to 4.5 kHz and `AutoPassband::setBase` keeps the listener's top: it starts there, falls back there with
+  nothing to fit to, and goes above it only when the correlation rule keeps the bands above — confirmed on four decisions
+  (2 s) and with the first 0.5 s after a (re)start kept out of the statistics (noise alone opened to 4.5 kHz for 12 s
+  without either: the start-up rise from silence correlates every band). Amateur / aeronautical / maritime / utility,
+  CW, the AM family, AUTO off: bit-identical (test-auto-bw-open; the 6190 replays in the commit). ✗ Not the "unallocated"
+  stretches between broadcast bands: at HF the ITU table has none (6200–6525 kHz above 49 m is the maritime band), and
+  this table does not list aero/maritime HF, so "in no listed band" cannot be read as "free". The readouts are unchanged:
+  the edge labels show the width AUTO chose.
   The server never infers it from a bandwidth frame, because a mode change carries edges too and is not a drag.
 - **The AM AUTO BW rows are gone** (web audio menu, app audio sheet — both unreleased); the app keeps the AM SYNC
   readout line. FM's A-BW button stays where FM-DX listeners know it, in step with AUTO (the same switch).

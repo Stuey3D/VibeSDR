@@ -14,7 +14,7 @@ import CwTermsGuide from './CwTermsGuide';
 import { SIGID_HOME } from '../services/dialChat';
 import Slider from '@react-native-community/slider';
 import { Mode, MODES } from '../services/sdrTypes';
-import { dragKeepsAuto, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { AUTO_BW_HELP, dragKeepsAuto, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { linkOnArrival, rememberLink, symmetricPassband, type LinkMemory } from '../services/bwLink';   // ★★ b101 SYNC follows the mode
 /** ★★ b101 the listener's own SYNC choice for the symmetric modes, kept across the sheet closing and reopening (bwLink.ts). */
 let bwLinkMem: LinkMemory = null;   // ★★ V12 the AUTO key
@@ -1715,7 +1715,8 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
    *  drag while AUTO is on turns it off for this session first, then moves the edge as it always did. */
   const { low: filterLow, high: filterHigh } = shownEdges({ low: ownLow, high: ownHigh }, !!autoBw?.on, autoBw?.state ?? null);
   // ★★ b101 narrowed = the SERVER says it is on and cutting (bwAuto.ts shownEdges' rule), never this key alone
-  const autoCutting = !!autoBw?.state?.on && !!autoBw.state?.cut;
+  // ★★★ b101 …and narrower than the listener's own (opened in a broadcast band it can be WIDER: that is not "narrowed")
+  const autoCutting = !!autoBw?.state?.on && !!autoBw.state?.cut && (filterLow > ownLow || filterHigh < ownHigh);
   const autoOffSent = useRef(false);   // ★ one "off" per drag, not one per slider event before the re-render lands
   useEffect(() => { if (autoBw?.on) autoOffSent.current = false; }, [autoBw?.on]);
   const dragBw = (low: number, high: number, edge: 'low' | 'high') => {
@@ -2257,14 +2258,14 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
               <NavRow><NavItem onPress={() => autoBw?.onToggle(!autoBw.on)}>{(navFocused, navRef) => pt.metal ? (
                 <PopupKey ref={navRef as any} label="AUTO" active={!!autoBw?.on} pip onPress={() => autoBw?.onToggle(!autoBw.on)}
                   focused={navFocused} height={32} fontSize={11} hitSlop={6} style={{ minWidth: 62 }}
-                  accessibilityLabel={`Automatic bandwidth, ${autoBw?.on ? (autoCutting ? 'on, narrowed' : 'on') : 'off'}`} />
+                  accessibilityLabel={`Automatic bandwidth, ${autoBw?.on ? (autoCutting ? 'on, narrowed' : 'on') : 'off'}`} accessibilityHint={AUTO_BW_HELP} />
               ) : (
               <TouchableOpacity hitSlop={6} ref={navRef as any}
                 style={[st.bwSyncBtn, { borderColor: pt.ink.keyBorder }, autoBw?.on && { borderColor: pt.gold.selBorder, backgroundColor: pt.ink.keyBgAct },
                         navFocused && { borderColor: focusC.ring, borderWidth: 2 }]}
                 onPress={() => autoBw?.onToggle(!autoBw.on)} activeOpacity={0.7}
                 accessibilityRole="button" accessibilityState={{ selected: !!autoBw?.on }}
-                accessibilityLabel={`Automatic bandwidth, ${autoBw?.on ? (autoCutting ? 'on, narrowed' : 'on') : 'off'}`}>
+                accessibilityLabel={`Automatic bandwidth, ${autoBw?.on ? (autoCutting ? 'on, narrowed' : 'on') : 'off'}`} accessibilityHint={AUTO_BW_HELP}>
                 <Text style={[st.bwSyncTxt, { color: autoBw?.on ? pt.gold.sel : pt.ink.key }]}>AUTO</Text>
               </TouchableOpacity>
               )}</NavItem></NavRow>

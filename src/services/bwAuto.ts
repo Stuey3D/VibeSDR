@@ -114,3 +114,7 @@ export function dragKeepsAuto(mode: unknown, edge: 'low' | 'high', linked: boole
 export function ceilingMoved(st: BwAutoState | null): BwAutoState | null {
   return st && st.on ? { on: true, cut: false, lo: null, hi: null } : st;
 }
+
+/** ★★★ b101 THE AUTO KEY'S HELP — one text for the web key's title and the app key's accessibility hint (AGENTS.md: the
+ *  copy that says how a control works moves with it). The web's index.html carries the same words (test_bw_auto checks). */
+export const AUTO_BW_HELP = "AUTO bandwidth: fits the passband to the signal to cut out noise. AM opens to the station's full width. SSB stops at 2.7 kHz in the amateur, air and marine bands and opens up elsewhere. Drag the upper edge to let it go higher.";
