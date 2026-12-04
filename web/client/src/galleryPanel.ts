@@ -38,6 +38,9 @@ import { rankCard } from '../../../src/utils/spotRanks';
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
          galleryKnowsFind, galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
          type GalleryDxView } from '../../../src/utils/galleryDx';
+// ★★ b101 ROTATE in the item viewer, one copy for the web and the app
+import { GALLERY_ROT_KEY, GALLERY_ROT_HINT, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl,
+         galleryRotLabel, type GalleryRot } from '../../../src/utils/galleryRotate';
 
 /** What the gallery uses of main.ts — handed in once (bindGallery) before anything here runs. */
 export interface GalleryHost {
@@ -204,6 +207,32 @@ let galDxOk = false, galFindOk = false;
 let galFindTimer: ReturnType<typeof setTimeout> | null = null;
 function galView(): GalleryDxView { return { dx: galDxOn, dxKm: galDxKm, far: galFar, find: galFind }; }
 function galViewQ(): string { return galleryViewQuery(galView(), galDxOk, galFindOk); }
+/* ★★ b101 ROTATE (Stuart 12-04: the DWD schedule on 7880 kHz is sent sideways): 90° clockwise a press, remembered per item
+ *  in this browser. The server turns the picture (?rot=, vibe_gallery_rotate.h), so what is shown and what DOWNLOAD saves
+ *  are the same, a strip or an outline download turns with it, and the original is never changed. While turned, the
+ *  on-screen strip and outline (drawn for the upright picture) are put away; their downloads still carry them, turned. */
+let galRotServer = false;
+let galRots = galleryRotsOf((() => { try { return localStorage.getItem(GALLERY_ROT_KEY); } catch { return null; } })());
+let galRotNow: GalleryRot = 0;
+function galRotPaint(it: GalleryItem, url: string) {
+  const key = $('galRot') as HTMLButtonElement, img = $('galImg') as HTMLImageElement;
+  const can = galleryRotOk(it.f, { rot: galRotServer });
+  galRotNow = can ? galleryRotOf(galRots, it.f) : 0;
+  key.hidden = !can;
+  key.textContent = galleryRotLabel(galRotNow); key.title = GALLERY_ROT_HINT;
+  key.classList.toggle('on', !!galRotNow); key.setAttribute('aria-label', `Rotate the picture 90 degrees clockwise (now ${galRotNow} degrees)`);
+  key.onclick = () => {
+    const d = galleryRotNext(galRotNow);
+    galRots = galleryRotSet(galRots, it.f, d);
+    try { localStorage.setItem(GALLERY_ROT_KEY, JSON.stringify(galRots)); } catch { /* private browsing */ }
+    galRotPaint(it, url);
+  };
+  if (/\.(png|jpg)$/i.test(it.f)) { const src = galleryRotUrl(url, galRotNow); if (img.getAttribute('src') !== src) img.src = src; }
+  const dl = $('galDl') as HTMLAnchorElement;
+  dl.download = galRotNow ? (it.dn || it.f).replace(/\.png$/i, '') + ` rotated ${galRotNow}.png` : it.dn || it.f;
+  galCapSetup(it, url);
+  galOutlinePaint();
+}
 function renderGalDx(dxOk: boolean, findOk: boolean) {
   const row = $('galDx');
   galDxOk = dxOk; galFindOk = findOk;
@@ -336,7 +365,7 @@ async function openGallerySky() {
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galAdmin').hidden = true; $('galDel').hidden = true; galViewing = false;   // ★★★ b101 the sky plot is not an item
   $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
-  $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
+  $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; $('galRot').hidden = true; galRotNow = 0; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
   galTrReset();
   galOutlineHide();   // ★★ b100 a METEOR picture's map outline (and its MAP OUTLINE switch) never stays over the sky plot
@@ -428,10 +457,11 @@ async function renderGallery(page = galPage) {
     let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
       + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '') + galViewQ()), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean };
+                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean };
     let j = await r.json() as GJ;
     galViewing = false; $('galDel').hidden = true;
     renderGalRange(r.ok && galleryKnowsRange(j));
+    galRotServer = r.ok && j.rot === true;   // ★★ b101 this server turns pictures (?rot=)
     {   // ★★ beta98 the quality keys — only for a server that knows them; the first answer tells us, then the page is re-asked
       const ok = r.ok && j.qf === true;
       const was = galQfOk;
@@ -792,6 +822,7 @@ function galleryBack() {
   row?.focus({ preventScroll: true });
 }
 async function openGalleryItem(it: GalleryItem) {
+  galRotNow = 0;   // ★★ b101 until galRotPaint reads this item's own turn
   const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
   ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';
   ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
@@ -816,11 +847,13 @@ async function openGalleryItem(it: GalleryItem) {
   galCapSetup(it, url);   // ★★ beta98 the verdict, the details, the strip beside a picture, DOWNLOAD WITH STRIP
   if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
     galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-    $('galText').hidden = true; img.hidden = false; img.src = url;
+    $('galText').hidden = true; img.hidden = false;
+    galRotPaint(it, url);   // ★★ b101 the picture as this browser last turned it (sets its src)
     galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
     return;
   }
   img.hidden = true; img.removeAttribute('src'); $('galText').hidden = false;
+  $('galRot').hidden = true; galRotNow = 0;
   galQualSetup(it, null);
   galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
@@ -874,12 +907,13 @@ function galCapSetup(it: GalleryItem, url: string) {
   { const o = document.createElement('span'); o.className = 'tag galCapOrigin'; o.textContent = galOriginTag(it); chip.appendChild(o); }
   const isPic = /\.(png|jpg)$/i.test(it.f);
   const hasStrip = !!q && isPic && !!q.strip;
-  wrap.classList.toggle('strip', hasStrip);
-  paintStrip(strip, hasStrip ? q : null, (w) => { at.textContent = w; at.hidden = false; });
+  const stripShown = hasStrip && !galRotNow;   // ★★ b101 the on-screen strip is the upright picture's
+  wrap.classList.toggle('strip', stripShown);
+  paintStrip(strip, stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; });
   dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
   if (!dl.hidden) {
-    dl.href = `${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`;
-    dl.download = (it.dn || it.f).replace(/\.png$/i, '') + ' SNR strip.png';
+    dl.href = galleryRotUrl(`${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`, galRotNow);
+    dl.download = (it.dn || it.f).replace(/\.png$/i, '') + ' SNR strip' + (galRotNow ? ` rotated ${galRotNow}` : '') + '.png';
   }
   if (!q) return;
   const c = capChipEl(q); if (c) chip.appendChild(c);
@@ -935,8 +969,8 @@ function galOutlinePaint() {
   const on = outlineOn();
   key.textContent = outlineKeyLabel(on); key.setAttribute('aria-pressed', on ? 'true' : 'false');
   key.setAttribute('aria-label', outlineKeyA11y(on)); key.classList.toggle('on', on);
-  ($('galDl') as HTMLAnchorElement).href = outlineDownloadUrl(galOutlineUrl, on, !!galOutlineNow);
-  if (!galOutlineNow || !on) { svg.setAttribute('hidden', ''); return; }
+  ($('galDl') as HTMLAnchorElement).href = galleryRotUrl(outlineDownloadUrl(galOutlineUrl, on, !!galOutlineNow), galRotNow);   // ★★ b101 turned as shown
+  if (!galOutlineNow || !on || galRotNow) { svg.setAttribute('hidden', ''); return; }   // ★★ b101 the on-screen outline is the upright picture's
   const draw = () => { if (galOutlineNow) drawOutline(svg, galOutlineNow, img.clientWidth); svg.removeAttribute('hidden'); };
   if (img.complete && img.clientWidth) draw(); else img.addEventListener('load', draw, { once: true });
 }

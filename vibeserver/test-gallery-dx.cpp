@@ -12,6 +12,7 @@
 //     ?find= matches title / frequency / a WEFAX station's country, every word, any case; sort=dx is furthest first;
 //     the pages keep working under each; the filtered delete (matching) sees exactly the same view.
 #include "vibe_gallery.h"
+#include "vibe_gallery_rotate.h"
 
 #include <cmath>
 #include <cstdio>
@@ -159,6 +160,28 @@ int main() {
         ok(j.find("\"total\":36") != std::string::npos && j.find("\"dx\":2000") == std::string::npos && j.find("\"sort\"") == std::string::npos,
            "no view: the list as before (total 36, no dx / sort echoed)"); }
     rmTree(dir);
+
+    std::printf("ROTATE (?rot=, vibe_gallery_rotate.h — the DWD schedule is sent sideways)\n");
+    {   // a 3 × 2 grey picture: 1 2 3 / 4 5 6
+        const uint8_t px[6] = { 10, 20, 30, 40, 50, 60 };
+        const std::string png = vibe::png::encode(3, 2, 1, px);
+        auto px3 = [](const std::string& p, int& w, int& h) { std::vector<uint8_t> rgb; const std::string e = vibelrpt::burn::decodeRgb(p, w, h, rgb);
+                                                              std::vector<int> g; if (e.empty()) for (size_t i = 0; i < rgb.size(); i += 3) g.push_back(rgb[i]); return g; };
+        std::string err; int w = 0, h = 0;
+        const auto r90 = px3(galrot::rotated(png, 90, err), w, h);
+        ok(w == 2 && h == 3 && r90 == std::vector<int>({ 40, 10, 50, 20, 60, 30 }), "90° clockwise: 2 × 3, the left column becomes the top row");
+        const auto r180 = px3(galrot::rotated(png, 180, err), w, h);
+        ok(w == 3 && h == 2 && r180 == std::vector<int>({ 60, 50, 40, 30, 20, 10 }), "180°");
+        const auto r270 = px3(galrot::rotated(png, 270, err), w, h);
+        ok(w == 2 && h == 3 && r270 == std::vector<int>({ 30, 60, 20, 50, 10, 40 }), "270°");
+        const std::string once = galrot::rotated(png, 90, err);
+        const std::string four = galrot::rotated(galrot::rotated(galrot::rotated(once, 90, err), 90, err), 90, err);
+        ok(px3(four, w, h) == std::vector<int>({ 10, 20, 30, 40, 50, 60 }) && w == 3, "four quarter turns = the picture as saved");
+        ok(once.size() > 8 && (uint8_t)once[25] == 0, "a grey chart stays grey (1 channel)");
+        ok(galrot::rotated(png, 45, err).empty() && galrot::degOf("45") == 0 && galrot::degOf("270") == 270 && galrot::degOf("") == 0,
+           "only 90 / 180 / 270 (anything else is served as saved)");
+        ok(galrot::rotated("not a png", 90, err).empty() && !err.empty(), "not our PNG: refused, the original served");
+    }
     std::printf(fails ? "\n%d FAILED\n" : "\nALL PASSED (0 failed)\n", fails);
     return fails ? 1 : 0;
 }

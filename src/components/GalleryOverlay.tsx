@@ -47,6 +47,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown, galleryKnowsFind,
          galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter, galleryFindClean,
          type GalleryDxView } from '../utils/galleryDx';
+// ★★ b101 ROTATE in the item viewer — the web gallery's rules (src/utils/galleryRotate.ts)
+import { GALLERY_ROT_KEY, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl, galleryRotLabel,
+         type GalleryRots } from '../utils/galleryRotate';
 import { galleryOriginTag, galleryOriginWords } from '../utils/galleryOrigin';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../utils/logRadio';   // ★ beta92
 import { langName } from '../services/transcriber';
@@ -237,6 +240,19 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     return () => clearTimeout(t);
   }, [findText]);   // eslint-disable-line react-hooks/exhaustive-deps
   const view: GalleryDxView = { dx: dxOn, dxKm, far, find };
+  /* ★★ b101 ROTATE (Stuart 12-04: the DWD schedule is sent sideways): 90° clockwise a press, remembered per item on this
+   *  device. The server turns the picture (?rot=), so what is shown, zoomed and saved is the same picture; offered only on
+   *  a PNG from a server that says "rot":true. While turned, the on-screen strip and outline (the upright picture's) go. */
+  const [rotServer, setRotServer] = useState(false);
+  const [rots, setRots] = useState<GalleryRots>({});
+  useEffect(() => { AsyncStorage.getItem(GALLERY_ROT_KEY).then((v) => setRots(galleryRotsOf(v))).catch(() => {}); }, []);
+  const turnOpen = (f: string, now: number) => {
+    setRots((m) => {
+      const n = galleryRotSet(m, f, galleryRotNext(now));
+      AsyncStorage.setItem(GALLERY_ROT_KEY, JSON.stringify(n)).catch(() => {});
+      return n;
+    });
+  };
   const pickDxKm = (km: number) => {
     setDxKm(km); setDxMenu(false);
     AsyncStorage.setItem(GALLERY_DX_KEY, String(km)).catch(() => {});
@@ -279,6 +295,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       let j = await r.json();
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
+      if (r.ok) setRotServer(j?.rot === true);   // ★★ b101 this server turns pictures (?rot=)
       {   // ★★ b101 the DX key and the search — only what this server knows; a DX key no longer offered is let go
         const dOk = r.ok && galleryDxShown(j), fOk = r.ok && galleryKnowsFind(j);
         setDxOk(dOk); setFindOk(fOk);
@@ -436,15 +453,17 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [imgH, setImgH] = useState(0);
   const [capAt, setCapAt] = useState('');
   const [panelW, setPanelW] = useState(320);
+  const rot = open && galleryRotOk(open.f, { rot: rotServer }) ? galleryRotOf(rots, open.f) : 0;   // ★★ b101
+  const picUrl = open ? galleryRotUrl(fileUrl(open), rot) : '';
   useEffect(() => {
     setImgAR(null); setCapAt('');
     if (!open || !isImage(open)) return;
     let live = true;
-    Image.getSize(fileUrl(open), (w, h) => { if (live && w > 0 && h > 0) setImgAR(w / h); }, () => {});
+    Image.getSize(picUrl, (w, h) => { if (live && w > 0 && h > 0) setImgAR(w / h); }, () => {});
     return () => { live = false; };
-  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const stripOn = !!open && isImage(open) && !!openQ?.strip;
-  const picAR = imgAR ?? (openOutline ? openOutline.w / openOutline.h : null);
+  }, [open, picUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const stripOn = !!open && isImage(open) && !!openQ?.strip && !rot;
+  const picAR = imgAR ?? (openOutline && !rot ? openOutline.w / openOutline.h : null);
   const show = async (it: GalleryItem) => {
     setOpen(it); setText(''); setTextOk(false);
     if (isImage(it)) return;
@@ -721,8 +740,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   <CaptureStrip q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
                   <View style={[s.imageBox, picAR ? { aspectRatio: picAR } : null]}
                         onLayout={(e) => { setImgW(e.nativeEvent.layout.width); setImgH(e.nativeEvent.layout.height); }}>
-                    <Image source={{ uri: fileUrl(open) }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
-                    {!!openOutline && ol.on && (
+                    <Image source={{ uri: picUrl }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
+                    {!!openOutline && ol.on && !rot && (
                       <Svg style={StyleSheet.absoluteFill} viewBox={`0 0 ${openOutline.w} ${openOutline.h}`} preserveAspectRatio="none" pointerEvents="none">
                         {!!openOutline.grid && <SvgPath d={openOutline.grid} stroke={OUTLINE_INK.grid} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="4 3" fill="none" />}
                         {!!openOutline.border && <SvgPath d={openOutline.border} stroke={OUTLINE_INK.border} strokeWidth={1.2} vectorEffect="non-scaling-stroke" fill="none" />}
@@ -774,14 +793,22 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     <Text style={[s.keyText, s.dangerText]}>{busy ? 'DELETING…' : 'DELETE'}</Text>
                   </TouchableOpacity>
                 )}
-                <TouchableOpacity onPress={() => { void Linking.openURL(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline)); }}
+                <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline), rot)); }}
                                   style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                   accessibilityLabel={openOutline && ol.on ? 'Open or save the picture with its map outline' : undefined}>
                   <Text style={s.keyText}>OPEN / SAVE</Text>
                 </TouchableOpacity>
+                {/* ★★ b101 ROTATE — beside OPEN / SAVE, which then saves the picture turned */}
+                {isImage(open) && galleryRotOk(open.f, { rot: rotServer }) && (
+                  <TouchableOpacity onPress={() => turnOpen(open.f, rot)} accessibilityRole="button"
+                                    accessibilityLabel={`Rotate the picture 90 degrees clockwise (now ${rot} degrees)`}
+                                    style={[s.key, { alignSelf: 'flex-start' }, !!rot && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                    <Text style={[s.keyText, !!rot && { color: pt.ink.selected }]}>{galleryRotLabel(rot)}</Text>
+                  </TouchableOpacity>
+                )}
                 {/* ★★ beta98 the picture WITH its SNR strip down the left — the server draws it (?strip=1) */}
-                {stripOn && /\.png$/i.test(open.f) && (
-                  <TouchableOpacity onPress={() => { void Linking.openURL(`${fileUrl(open)}${fileUrl(open).includes('?') ? '&' : '?'}download=1&strip=1`); }}
+                {!!open.f && isImage(open) && !!openQ?.strip && /\.png$/i.test(open.f) && (
+                  <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(`${fileUrl(open)}${fileUrl(open).includes('?') ? '&' : '?'}download=1&strip=1`, rot)); }}
                                     style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                     accessibilityLabel="Open or save the picture with its SNR strip down the left">
                     <Text style={s.keyText}>OPEN / SAVE WITH STRIP</Text>

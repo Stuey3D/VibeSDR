@@ -1477,6 +1477,8 @@ echo "── b101 app parity: the gallery clean-up (the app's ADMIN key, gallery
 if node --no-warnings scripts/test_gallery_admin.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 THE GALLERY'S DX KEY AND SEARCH (src/utils/galleryDx.ts — web + app): threshold, badge, query, hidden on an older server.
 if node --no-warnings scripts/test_gallery_dx.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 ROTATE in the gallery viewer (src/utils/galleryRotate.ts — web + app; the server half in test-gallery-dx.cpp).
+if node --no-warnings scripts/test_gallery_rotate.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 the gallery shows only the kind keys this server has (both clients) ──"
 if node --no-warnings scripts/test_gallery_kinds.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 app parity: the RTL DAB AGC row in the DAB SIGNAL pane (both clients, dabAgc.ts) ──"

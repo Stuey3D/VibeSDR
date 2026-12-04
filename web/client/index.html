@@ -6257,6 +6257,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <div class="btnRow">
       <button class="btn" id="galBack">&#8592; BACK</button>
       <a class="btn" id="galDl" href="#" download>DOWNLOAD</a>
+      <!-- ★★ b101 ROTATE (galleryPanel.ts galRotPaint, src/utils/galleryRotate.ts): 90° clockwise a press, remembered per item;
+           the server turns the picture (?rot=), so DOWNLOAD saves it as shown. Only on a PNG, on a server that can. -->
+      <button class="btn" id="galRot" hidden>ROTATE</button>
       <!-- ★★ beta98 the picture WITH its SNR strip down the left (the server draws it: ?strip=1) — only where there is one. -->
       <a class="btn" id="galDlStrip" href="#" download hidden>DOWNLOAD WITH STRIP</a>
       <!-- ★ V12 METEOR LRPT: the MAP OUTLINE switch (src/utils/lrptOutline.ts) — drawn only on a picture whose pass has one. -->

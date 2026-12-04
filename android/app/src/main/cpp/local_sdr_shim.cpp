@@ -292,6 +292,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_bg_everything.h"      // ★★★ rx888-everything (TEST BUILD): the whole-HF plan, run as an ordinary profile
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
+#include "vibe_gallery_rotate.h"    // ★★ b101 a picture turned for viewing (?rot=90|180|270)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
 #include "vibe_log_latch.h"         // ★ on-change logging: LogLatch, AudioAudit (B6)
@@ -33619,7 +33620,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none,
                                            galleryViewOf(qv("dx"), qv("find"), qv("sort")));
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
-                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,");
+                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,");   // ★★ b101 rot: ?rot= on a picture
                 // ★ beta92 a client that asked since= (even 0 = ALL) is told this server knows it — it draws the range keys
                 //   only then (an older server ignores since=, and keys that change nothing are dead controls).
                 if (!since && !qv("since").empty()) j.insert(1, "\"since\":0,");
@@ -33767,13 +33768,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     else std::fprintf(stderr, "[gallery] SNR strip for %s not drawn: %s\n", name.c_str(), err.c_str());
                 }
             }
+            /* ★★ b101 ?rot=90|180|270 on a picture = turned clockwise, made now (vibe_gallery_rotate.h) — the viewer's ROTATE
+             *  (the DWD schedule is sent sideways). LAST, so a strip or an outline turns with it. The saved PNG is untouched. */
+            int turned = 0;
+            if (const int deg = vibe::galrot::degOf(qv("rot")); deg && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) {
+                std::string err;
+                std::string r = vibe::galrot::rotated(body, deg, err);
+                if (!r.empty()) { body.swap(r); turned = deg; }
+                else std::fprintf(stderr, "[gallery] %s not turned: %s\n", name.c_str(), err.c_str());
+            }
             // ★ V12 2026-10-25: an item may carry its own download name ("ISM 433.92 2026-10-25.txt", Meta::dlName) —
             //   only letters, digits, spaces and . - _ ( ) (downloadSafe, again here), so the header cannot be broken.
             std::string dn = vibe::gallery::downloadSafe(g.field(name, "dn"));
             if (dn.empty()) dn = name;
-            if (outlined || striped) {
+            if (outlined || striped || turned) {
                 const size_t dot = dn.rfind('.');
-                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "") + ".png");
+                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "")
+                                                 + (turned ? " rotated " + std::to_string(turned) : std::string()) + ".png");
             }
             reply("200 OK", ctype.c_str(), body, qv("download") == "1"
                   ? "Content-Disposition: attachment; filename=\"" + dn + "\"\r\n" : "Content-Disposition: inline\r\n");
