@@ -36,7 +36,7 @@ int presetFromTenth(int tenthDb) {
 }  // namespace
 
 AirspySource::AirspySource() = default;
-AirspySource::~AirspySource() { close(); }
+AirspySource::~AirspySource() { gainWorker_.stop(); close(); }   // ★ b101 the gain worker first: its job uses dev_
 
 int AirspySource::deviceCount() {
     const int n = airspy_list_devices(nullptr, 0);
@@ -100,6 +100,7 @@ int airspyRxCallback(airspy_transfer* t) {
 
 bool AirspySource::open(int index, double sampleRateHz, double centreHz, int gainTenthDb,
                         std::string& err) {
+    std::lock_guard<std::recursive_mutex> hw(hwMtx_);   // ★ b101 dev_ is assigned here — not under a gain write
     close();
     const int n = airspy_list_devices(nullptr, 0);
     if (n <= 0 || index < 0 || index >= n) { err = "no Airspy found"; return false; }
@@ -113,6 +114,7 @@ bool AirspySource::open(int index, double sampleRateHz, double centreHz, int gai
 
 bool AirspySource::openFd(int fd, double sampleRateHz, double centreHz, int gainTenthDb,
                           std::string& err) {
+    std::lock_guard<std::recursive_mutex> hw(hwMtx_);   // ★ b101 dev_ is assigned here — not under a gain write
     close();
     /* ★★★ OUR OWN dup() OF THE DESCRIPTOR (2026-10-05). This said "libusb takes ownership of the fd"
      *  and it does not: libusb_wrap_sys_device leaves it to the caller, and libusb_close() leaves it
@@ -195,6 +197,7 @@ bool AirspySource::finishOpen(double sampleRateHz, double centreHz, int gainTent
 }
 
 void AirspySource::close() {
+    std::lock_guard<std::recursive_mutex> hw(hwMtx_);   // ★ b101 never while the gain worker is writing to dev_
     stop();
     if (dev_) { airspy_close(dev_); dev_ = nullptr; }
     // ★ Our dup, and only AFTER the handle that used it is closed — see openFd.
@@ -209,12 +212,14 @@ void AirspySource::close() {
  *  from here, and its fd (our dup) is closed by the worker only after airspy_close returns, so a stuck
  *  call never has its descriptor recycled under it. False = timed out. */
 bool AirspySource::closeHandleOnDeadline() {
+    std::unique_lock<std::recursive_mutex> hw(hwMtx_);   // ★ b101 the handle is taken from the gain worker's reach first
     airspy_device* dying = dev_;
     const int fd = fd_;
     dev_ = nullptr;
     streaming_ = false;
     open_ = false;
     fd_ = -1;
+    hw.unlock();   // ★ the (possibly hanging) close below is the detached worker's, never under our lock
     if (!dying) { if (fd >= 0) ::close(fd); return true; }
     auto done = std::make_shared<std::promise<void>>();
     auto fut  = done->get_future();
@@ -253,6 +258,7 @@ void AirspySource::releaseDeadHandle() {
  *     everything the owner chose — mode, both preset positions, the three stages and their AGCs — is
  *     taken before and put back after. start() then re-states it all on the live stream (applyAll). */
 bool AirspySource::reopenOnFd(int fd, std::string& err) {
+    std::lock_guard<std::recursive_mutex> hw(hwMtx_);   // ★ b101 the gain state is put back under it, below
     const double rate   = rateHz_ > 0 ? rateHz_ : 0.0;
     const double centre = centreHz_;
     const bool   wanted = wantStreaming_;
@@ -308,7 +314,7 @@ void AirspySource::applyAll() {
     airspy_set_packing(dev_, packing_ ? 1 : 0);
     airspy_set_rf_bias(dev_, bias_ ? 1 : 0);
     airspy_set_freq(dev_, (uint32_t)llround(centreHz_));
-    applyGainMode();
+    { std::lock_guard<std::recursive_mutex> hw(hwMtx_); writeGain(gainSnap()); }   // ★ b101 in line here: the start
     airspy_vibe_set_adc_stats(dev_, adcEvery_);   // ★ beta92 a reopened handle keeps measuring if a pass asked
     ASLOG("Airspy: settings re-stated on the live stream — %.3f MHz, bias-T %s, packing %s",
           centreHz_ / 1e6, bias_ ? "on" : "off", packing_ ? "on" : "off");
@@ -407,28 +413,41 @@ void AirspySource::setGainTenthDb(int tenthDb) {
  *  in the header. The two preset modes force BOTH stage AGCs off before setting their curve,
  *  because a curve sets all three stages and an AGC still running would immediately overwrite two
  *  of them; Free honours the AGC switches, and the VGA is always manual because it has none. */
+/* ★★★ b101 POSTED, NOT WRITTEN (2026-12-04, vibe_gain_worker.h). The shim calls every gain setter here holding modeMtx —
+ *  the lock the DSP thread takes once per buffer — and a preset is three control transfers, Free mode five. The state is
+ *  copied now, on the caller's thread (where it is consistent), and "vibe-asp-gain" writes the newest copy; one still
+ *  waiting when a newer one arrives is never written. start() (applyAll) still writes it in line. */
 void AirspySource::applyGainMode() {
+    const GainSnap g = gainSnap();
+    gainWorker_.post(0, [this, g] { std::lock_guard<std::recursive_mutex> hw(hwMtx_); writeGain(g); });
+}
+
+AirspySource::GainSnap AirspySource::gainSnap() const {
+    return GainSnap{mode_, lna_, mixer_, vga_, lnaAgc_, mixerAgc_, {presetTenth_[0], presetTenth_[1]}};
+}
+
+void AirspySource::writeGain(const GainSnap& g) {
     if (!dev_) return;
-    if (mode_ == GainFree) {
-        airspy_set_lna_agc(dev_, lnaAgc_ ? 1 : 0);
-        if (!lnaAgc_)   airspy_set_lna_gain(dev_,   (uint8_t)(lna_   < 0 ? 0 : lna_));
-        airspy_set_mixer_agc(dev_, mixerAgc_ ? 1 : 0);
-        if (!mixerAgc_) airspy_set_mixer_gain(dev_, (uint8_t)(mixer_ < 0 ? 0 : mixer_));
-        airspy_set_vga_gain(dev_, (uint8_t)(vga_ < 0 ? 0 : vga_));
+    if (g.mode == GainFree) {
+        airspy_set_lna_agc(dev_, g.lnaAgc ? 1 : 0);
+        if (!g.lnaAgc)   airspy_set_lna_gain(dev_,   (uint8_t)(g.lna   < 0 ? 0 : g.lna));
+        airspy_set_mixer_agc(dev_, g.mixerAgc ? 1 : 0);
+        if (!g.mixerAgc) airspy_set_mixer_gain(dev_, (uint8_t)(g.mixer < 0 ? 0 : g.mixer));
+        airspy_set_vga_gain(dev_, (uint8_t)(g.vga < 0 ? 0 : g.vga));
         ASLOG("Airspy: free gain — LNA %d%s, mixer %d%s, VGA %d",
-              lna_ < 0 ? 0 : lna_, lnaAgc_ ? " (AGC)" : "",
-              mixer_ < 0 ? 0 : mixer_, mixerAgc_ ? " (AGC)" : "", vga_ < 0 ? 0 : vga_);
+              g.lna < 0 ? 0 : g.lna, g.lnaAgc ? " (AGC)" : "",
+              g.mixer < 0 ? 0 : g.mixer, g.mixerAgc ? " (AGC)" : "", g.vga < 0 ? 0 : g.vga);
         return;
     }
     airspy_set_lna_agc(dev_, 0);
     airspy_set_mixer_agc(dev_, 0);
-    const int tenth = presetTenth_[mode_ == GainSensitive ? 0 : 1];
+    const int tenth = g.preset[g.mode == GainSensitive ? 0 : 1];
     if (tenth < 0) return;              // no position chosen yet — leave the radio as it opened
     const uint8_t p = (uint8_t)presetFromTenth(tenth);
-    if (mode_ == GainSensitive) airspy_set_sensitivity_gain(dev_, p);
-    else                        airspy_set_linearity_gain(dev_, p);
+    if (g.mode == GainSensitive) airspy_set_sensitivity_gain(dev_, p);
+    else                         airspy_set_linearity_gain(dev_, p);
     ASLOG("Airspy: %s gain preset %u of %d",
-          mode_ == GainSensitive ? "sensitivity" : "linearity", p, kPresets - 1);
+          g.mode == GainSensitive ? "sensitivity" : "linearity", p, kPresets - 1);
 }
 
 void AirspySource::applyGain() { applyGainMode(); }
@@ -544,6 +563,9 @@ void AirspySource::setLnaAgc(bool) {}
 void AirspySource::setMixerAgc(bool) {}
 void AirspySource::setBiasTee(bool) {}
 void AirspySource::setPacking(bool) {}
+void AirspySource::applyGainMode() {}
+AirspySource::GainSnap AirspySource::gainSnap() const { return {}; }
+void AirspySource::writeGain(const GainSnap&) {}
 bool AirspySource::fdAlive() const { return true; }
 void AirspySource::releaseDeadHandle() {}
 bool AirspySource::reopenOnFd(int, std::string& err) { err = "built without Airspy support"; return false; }

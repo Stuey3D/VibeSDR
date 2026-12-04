@@ -230,11 +230,23 @@ struct Rx888Source::Impl {
     std::thread gainThr;
     std::mutex gm; std::condition_variable gcv;
     int gainWant = -1;                         // under gm: the step the loop wants written, -1 none
+    /* ★★★ b101 …AND THE OWNER'S TOO (2026-12-04, Stuart: "make sure all VibeAGC's do the same for all SDR's"). The owner's
+     *  setGainTenthDb wrote ATT + VGA on the CALLER's thread — the shim's, holding modeMtx, which the DSP thread takes once
+     *  per buffer — so a manual gain step stalled the DSP for both control transfers. While streaming it is now posted
+     *  here (latest wins) and written by the gain worker, which never checks agcOn_ for it; `ownerStep` is what the
+     *  readout says meanwhile. Not streaming (no worker), it is written in line as before. */
+    int ownerWant = -1;                        // under gm: the owner's step to write, -1 none
+    std::atomic<int> ownerStep{-1};            // the owner's step until the worker has written it (gainTenthDb reads it)
     bool gainRun = false;                      // under gm
     std::mutex stepMtx;
     std::atomic<uint64_t> hookAfterSeq{0};     // 0 = no hook pending; else fire on the first buffer with seq > this
     void postStep(int s) { { std::lock_guard<std::mutex> lk(gm); gainWant = s; } gcv.notify_one(); }
     void cancelPostedStep() { std::lock_guard<std::mutex> lk(gm); gainWant = -1; }
+    /** The owner's step, for the worker. False = no worker running (not streaming): the caller writes it itself. */
+    bool postOwnerStep(int s) {
+        { std::lock_guard<std::mutex> lk(gm); if (!gainRun) return false; ownerWant = s; gainWant = -1; ownerStep.store(s); }
+        gcv.notify_one(); return true;
+    }
     // ★★ b101 the reaper's own (complete() runs on it alone): USB failures since the last good transfer, and the clock
     LossBefore pendingLoss;              // a loss with no buffer after it in `ready` yet (under qm)
     uint32_t errsSinceGood = 0;
@@ -614,7 +626,7 @@ bool Rx888Source::start(std::string& err) {
         I.goodSeq = 0;
     }
     I.hookAfterSeq.store(0);
-    { std::lock_guard<std::mutex> lk(I.gm); I.gainWant = -1; I.gainRun = true; }
+    { std::lock_guard<std::mutex> lk(I.gm); I.gainWant = -1; I.ownerWant = -1; I.gainRun = true; }
     I.errsSinceGood = 0; I.errBytesSinceGood = 0; I.usbClock.reset(); I.convHole = {}; I.adcHz = adcHz_;
     I.streaming = true;
     I.lastRx = nowSec();
@@ -706,18 +718,24 @@ bool Rx888Source::start(std::string& err) {
         Impl& J = *impl_;
         vibeThreadName("vibe-rx888-gain");   // ★ asleep but for a gain write (~10/s at most); not real-time work
         for (;;) {
-            int s = -1;
+            int s = -1; bool owner = false;
             {
                 std::unique_lock<std::mutex> lk(J.gm);
-                J.gcv.wait(lk, [&] { return J.gainWant >= 0 || !J.gainRun; });
+                J.gcv.wait(lk, [&] { return J.gainWant >= 0 || J.ownerWant >= 0 || !J.gainRun; });
                 if (!J.gainRun) break;
-                s = std::exchange(J.gainWant, -1);
+                // ★ b101 the owner's step first (posting it cleared any loop step waiting); the loop's otherwise
+                if (J.ownerWant >= 0) { s = std::exchange(J.ownerWant, -1); owner = true; }
+                else s = std::exchange(J.gainWant, -1);
             }
             std::lock_guard<std::mutex> sl(J.stepMtx);
+            // ★ b101 the readout goes back to `step` once the owner's step IS `step` — unless a newer one was posted meanwhile
+            auto ownerDone = [&] { if (owner) { int mine = s; J.ownerStep.compare_exchange_strong(mine, -1); } };
+            if (s == J.step.load()) { ownerDone(); continue; }
             // ★ the owner may have taken the gain over since the loop asked (setGainTenthDb clears agcOn_ first)
-            if (!agcOn_.load() || s == J.step.load()) continue;
+            if (!owner && !agcOn_.load()) continue;
             uint64_t before; { std::lock_guard<std::mutex> lk(J.qm); before = J.goodSeq; }
             J.applyStep(s);
+            ownerDone();
             // ★ the EARLIEST pending landing wins: a second write before the first has reached the converter is inside
             //   the step finder's 0.3 s window that the first one opens
             uint64_t none = 0;
@@ -737,9 +755,14 @@ void Rx888Source::stop() {
     if (!impl_) return;
     Impl& I = *impl_;
     if (!I.streaming.load() && !I.reaper.joinable() && !I.conv.joinable() && !I.gainThr.joinable()) return;
-    { std::lock_guard<std::mutex> lk(I.gm); I.gainRun = false; I.gainWant = -1; }   // ★★ b101 a step not yet written is dropped
+    // ★★ b101 a LOOP step not yet written is dropped; an owner's is written below, in line, so the radio is where the owner
+    //    put it however soon after the move the stream stops (a reopen re-applies `step`, which must be the owner's)
+    int ownerLeft = -1;
+    { std::lock_guard<std::mutex> lk(I.gm); I.gainRun = false; I.gainWant = -1; ownerLeft = std::exchange(I.ownerWant, -1); }
     I.gcv.notify_all();
     if (I.gainThr.joinable()) I.gainThr.join();
+    if (ownerLeft >= 0 && I.h) { std::lock_guard<std::mutex> sl(I.stepMtx); I.applyStep(ownerLeft); }
+    I.ownerStep.store(-1);
     if (I.h) I.ctl32(rx888::kStopFx3, 0);
     I.stopping = true;
     for (auto& x : I.xs) if (x.t) libusb_cancel_transfer(x.t);
@@ -798,11 +821,16 @@ void Rx888Source::setGainTenthDb(int tenthDb) {
     }
     agcOn_ = false;
     impl_->cancelPostedStep();   // ★★ b101 a loop step still waiting for the gain worker is not written over the owner's
-    if (open_) { std::lock_guard<std::mutex> sl(impl_->stepMtx); impl_->applyStep(rx888::nearestStep(impl_->ladder, tenthDb)); }
+    if (!open_) return;
+    const int want = rx888::nearestStep(impl_->ladder, tenthDb);
+    // ★★★ b101 streaming: the gain worker writes it (never this thread — the shim's, holding modeMtx); otherwise in line
+    if (impl_->postOwnerStep(want)) return;
+    std::lock_guard<std::mutex> sl(impl_->stepMtx); impl_->applyStep(want);
 }
 int Rx888Source::gainTenthDb() const {
     if (!impl_ || impl_->ladder.empty()) return 0;
-    return impl_->ladder[(size_t)std::max(0, std::min((int)impl_->ladder.size() - 1, impl_->step.load()))].tenthDb;
+    const int o = impl_->ownerStep.load();   // ★ b101 the owner's step, before the worker has written it
+    return impl_->ladder[(size_t)std::max(0, std::min((int)impl_->ladder.size() - 1, o >= 0 ? o : impl_->step.load()))].tenthDb;
 }
 
 void Rx888Source::setOptions(const Rx888Options& o) {

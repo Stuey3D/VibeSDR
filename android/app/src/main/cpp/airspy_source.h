@@ -37,6 +37,7 @@
 #include <string>
 #include <vector>
 #include "vibe_sat_gain_airspy.h"   // ★ V12 beta92 the satellite gain hold's state + raw-ADC meter (pure, header-only)
+#include "vibe_gain_worker.h"      // ★★★ b101 the gain written off the caller (applyGainMode)
 
 struct airspy_device;
 
@@ -160,6 +161,11 @@ public:
     /** 12-bit sample packing over USB: less bandwidth, a little more CPU. */
     void setPacking(bool on);
     bool packing() const { return packing_; }
+    /** ★★★ b101 THE GAIN IS WRITTEN BY A WORKER OF THIS RADIO'S OWN (vibe_gain_worker.h, 2026-12-04). Every gain setter
+     *  above records the state and returns; "vibe-asp-gain" writes the latest whole gain state (mode, curve position,
+     *  stages, stage AGCs) — a drag is one write, not one per step. The getters answer with what was ASKED at once.
+     *  `landed` runs on the worker after each write reaches the radio (the shim: noteOwnGainWrite). */
+    void setGainLandedHook(std::function<void()> landed) { gainWorker_.setLanded(std::move(landed)); }
 
     /* ── ★★★ V12 beta92 THE SATELLITE-PASS GAIN HOLD (vibe_sat_gain_airspy.h) ─────────────────────────────
      *  gainState / restoreGainState: the WHOLE gain state, read and put back exactly — mode, both remembered preset
@@ -209,6 +215,10 @@ private:
     void applyGain();
     /** The one place the three gain modes are turned into libairspy calls. */
     void applyGainMode();
+    /** ★ b101 the whole gain state, copied on the setter's thread, and its libairspy calls (hwMtx_ held, on the worker). */
+    struct GainSnap { int mode, lna, mixer, vga; bool lnaAgc, mixerAgc; int preset[2]; };
+    GainSnap gainSnap() const;
+    void writeGain(const GainSnap& g);
     /** Close the held handle on a 3 s deadline, our fd after it. False = timed out (abandoned). */
     bool closeHandleOnDeadline();
 
@@ -237,6 +247,10 @@ private:
     std::mutex adcMtx_;                    // ★ beta92: the consumer thread adds, the gain thread takes
     vibesatgain::AdcMeter adc_;
     uint32_t adcEvery_ = 0;                // 0 = the raw meter is off (re-stated onto a reopened handle by applyAll)
+    /** ★★★ b101 `dev_` against the gain worker: held by the worker's write and by everything that opens, closes or
+     *  abandons the handle — never by the DSP's calls (that would put the stall back). Recursive: reopenOnFd → close. */
+    std::recursive_mutex hwMtx_;
+    GainWorker gainWorker_{"vibe-asp-gain"};   // ★ LAST: joined (by ~AirspySource) before anything it touches goes
 };
 
 } // namespace vibe

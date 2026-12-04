@@ -9,6 +9,7 @@
 #include "vibe_usrp_caps.h"
 #include "vibe_thread.h"
 #include "vibe_iq_slot_ring.h"
+#include "vibe_gain_worker.h"   // ★★★ b101 the gain written off the caller (setGainTenthDb)
 
 #include <uhd/device.hpp>
 #include <uhd/exception.hpp>
@@ -196,6 +197,9 @@ struct UsrpSource::Impl {
     // ★ sensor reads are USB control transfers (the GPSDO's go through its UART): cached, not read per hwinfo
     mutable double              sensAt = -1e9;
     mutable int                 refL = -1, gpsL = -1;
+    bool                        hwAgcOn = false;    // ★ b101 what the AD9361's AGC IS (under mtx) — agcOn_ is what was asked
+    // ★★★ b101 the gain writes' own thread (vibe_gain_worker.h) — LAST, so it is joined before anything it touches goes
+    vibe::GainWorker            gain{"vibe-usrp-gain"};
 };
 
 UsrpSource::UsrpSource() : impl_(new Impl) {}
@@ -210,7 +214,7 @@ std::string UsrpSource::shippedImageDir() {
     }
     return "";
 }
-UsrpSource::~UsrpSource() { close(); delete impl_; }
+UsrpSource::~UsrpSource() { impl_->gain.stop(); close(); delete impl_; }
 
 int UsrpSource::deviceCount() { return (int)walk(false).size(); }
 
@@ -369,7 +373,12 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
     open_ = true;
     if (!setSampleRate(sampleRateHz)) { err = "USRP: the sample rate was refused"; close(); return false; }
     setFrequency(centreHz);
-    setGainTenthDb(gainTenthDb < 0 && !hasAgc_ ? 0 : gainTenthDb);
+    {   // ★★ b101 at open the gain is written HERE, before the stream (as it always was) — not posted to the worker
+        const int g0 = gainTenthDb < 0 && !hasAgc_ ? 0 : gainTenthDb;
+        agcOn_ = g0 < 0 && hasAgc_;
+        if (!agcOn_) gainTenth_ = usrpcaps::nearestGain(gains_, g0 < 0 ? 0 : g0);
+        writeGain(g0);
+    }
     std::fprintf(stderr, "VibeServer: USRP %s (%s) open — USB %d, %.3f MS/s, %s, %zu channel(s), images from %s\n",
                  model_.c_str(), serial_.c_str(), usbSpeed_, impl_->rate / 1e6, impl_->port.socket.c_str(),
                  impl_->nChans, fw.substr(0, fw.find_last_of('/')).c_str());
@@ -570,20 +579,31 @@ bool UsrpSource::setSampleRate(double hz) {
     return ok;
 }
 
+/* ★★★ b101 POSTED, NOT WRITTEN ON THE CALLER (2026-12-04, vibe_gain_worker.h). The shim calls this holding modeMtx, which the
+ *  DSP thread takes once per buffer, and set_rx_gain / set_rx_agc are control transfers to the AD9361 — a slow one was
+ *  DSP time lost with the IQ queue filling behind it. What was asked is recorded now (the slider and hwinfo read it at
+ *  once); "vibe-usrp-gain" makes the calls, the latest wins, under impl_->mtx (which close() also takes). */
 void UsrpSource::setGainTenthDb(int tenthDb) {
+    if (tenthDb < 0 && hasAgc_) agcOn_ = true;
+    else { agcOn_ = false; gainTenth_ = gains_.empty() ? (tenthDb < 0 ? 0 : tenthDb) : usrpcaps::nearestGain(gains_, tenthDb < 0 ? 0 : tenthDb); }
+    impl_->gain.post(0, [this, tenthDb] { writeGain(tenthDb); });
+}
+
+void UsrpSource::setGainLandedHook(std::function<void()> landed) { impl_->gain.setLanded(std::move(landed)); }
+
+void UsrpSource::writeGain(int tenthDb) {
     std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    if (!impl_->usrp) { gainTenth_ = tenthDb < 0 ? 0 : tenthDb; return; }
+    if (!impl_->usrp) return;
     const size_t c = impl_->port.chan;
     try {
         if (tenthDb < 0 && hasAgc_) {
             impl_->usrp->set_rx_agc(true, c);
-            agcOn_ = true;
+            impl_->hwAgcOn = true;
             return;
         }
-        if (hasAgc_ && agcOn_) { impl_->usrp->set_rx_agc(false, c); agcOn_ = false; }
+        if (hasAgc_ && impl_->hwAgcOn) { impl_->usrp->set_rx_agc(false, c); impl_->hwAgcOn = false; }
         const int g = usrpcaps::nearestGain(gains_, tenthDb < 0 ? 0 : tenthDb);
         impl_->usrp->set_rx_gain(g / 10.0, c);
-        gainTenth_ = g;
     } catch (const std::exception& e) { std::fprintf(stderr, "VibeServer: USRP gain: %s\n", e.what()); }
 }
 
@@ -641,8 +661,9 @@ bool UsrpSource::setAntenna(const std::string& label) {
             step("rate", [&] { impl_->usrp->set_rx_rate(impl_->rate, c); });
             step("bandwidth", [&] { impl_->usrp->set_rx_bandwidth(usrpcaps::bwFor(impl_->opts, impl_->rate, impl_->oc), c); });
             step("gain", [&] {
-                if (agcOn_ && hasAgc_) impl_->usrp->set_rx_agc(true, c);
-                else { if (hasAgc_) impl_->usrp->set_rx_agc(false, c); impl_->usrp->set_rx_gain(gainTenth_ / 10.0, c); }
+                if (agcOn_ && hasAgc_) { impl_->usrp->set_rx_agc(true, c); impl_->hwAgcOn = true; }
+                else { if (hasAgc_) { impl_->usrp->set_rx_agc(false, c); impl_->hwAgcOn = false; }
+                       impl_->usrp->set_rx_gain(gainTenth_.load() / 10.0, c); }
             });
             // ★ The owner's corrections, on the new channel too (only where the radio has the switch).
             if (impl_->oc.dcOffset)  step("DC offset",  [&] { impl_->usrp->set_rx_dc_offset(impl_->opts.dcOffset, c); });

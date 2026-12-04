@@ -130,6 +130,11 @@ public:
     bool agc() const { return agc_; }
     bool agcThresholdHigh() const { return agcHigh_; }
     bool lna() const { return lna_; }
+    /** ★★★ b101 GAIN WRITES ARE MADE BY A WORKER OF THIS RADIO'S OWN (vibe_gain_worker.h, 2026-12-04). The four setters
+     *  above record what was asked and return; the control transfer goes out on "vibe-ahf-gain" — the latest per
+     *  register, in the order asked. The getters answer with what was ASKED at once (hwinfo is sent straight after).
+     *  `landed` runs on the worker after each write reaches the radio (the shim: noteOwnGainWrite). */
+    void setGainLandedHook(std::function<void()> landed);
     std::string model() const;
 
     /** ★ IDLE PARK WITHOUT TOUCHING THE LIBRARY, the same trade SdrplaySource makes: with no
@@ -229,13 +234,19 @@ private:
     int  fd_ = -1;             // our dup of the Android USB descriptor; -1 = none (see openFd)
     bool fdOpened_ = false;
     bool wantStreaming_ = false; // start() sets, stop() clears — survives a dead handle (reopenOnFd)
-    bool agc_ = true, agcHigh_ = false, lna_ = false;
-    int  att_ = 0;
+    // ★ b101 atomics: written by the setters (no device lock — that is the point), read by the worker's job
+    std::atomic<bool> agc_{true}, agcHigh_{false}, lna_{false};
+    std::atomic<int>  att_{0};
+    /** The register `key` (kGain* in the .cpp), written NOW from the members above. Takes impl_->mtx. */
+    void writeGainReg(int key);
+    /** setGainTenthDb's mapping onto the members, nothing written; the registers it moved, in order (AGC first). */
+    int  gainStateFor(int tenthDb, int keys[2]);
+    void postGainReg(int key);
     // ★ WHAT WE WERE LAST ASKED FOR — kept solely so restartStream(deep) can put the radio
     //   back exactly as the operator had it. Everything else (agc_, lna_, att_) is already
     //   mirrored above; only these three were passed in and forgotten.
     double curRate_ = 0.0, curCentre_ = 0.0;
-    int    curGainTenth_ = -1;
+    std::atomic<int> curGainTenth_{-1};
 };
 
 }  // namespace vibe

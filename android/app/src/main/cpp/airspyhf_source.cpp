@@ -1,6 +1,7 @@
 // Airspy HF+ capture source — see airspyhf_source.h for why this exists and how it differs
 // from the dongle and RSP paths.
 #include "airspyhf_source.h"
+#include "vibe_gain_worker.h"   // ★★★ b101 gain writes off the caller (see setGainTenthDb)
 #include <memory>
 #include <thread>
 #include <future>
@@ -48,7 +49,11 @@ struct AirspyHfSource::Impl {
     // sockets both reach in, and libairspyhf makes no promise about concurrent use of one
     // handle. Cheap: these are configuration calls, not the sample path.
     std::recursive_mutex mtx;
+    // ★★★ b101 the gain writes' own thread (vibe_gain_worker.h) — LAST, so it is joined before anything it touches goes
+    GainWorker gain{"vibe-ahf-gain"};
 };
+/** ★★★ b101 the gain registers, as the worker's keys (latest per key wins) — see setGainTenthDb. */
+enum { kGainAgc = 0, kGainThresh = 1, kGainAtt = 2, kGainLna = 3 };
 
 // ── Enumeration ─────────────────────────────────────────────────────────────
 // ★ airspyhf_list_devices(NULL, 0) returns the COUNT — the standard two-call form. Asking for
@@ -85,7 +90,7 @@ bool AirspyHfSource::tuneRangeContains(double hz) {
 }
 
 AirspyHfSource::AirspyHfSource() : impl_(new Impl) {}
-AirspyHfSource::~AirspyHfSource() { close(); delete impl_; }
+AirspyHfSource::~AirspyHfSource() { impl_->gain.stop(); close(); delete impl_; }
 
 // ── Streaming callback ──────────────────────────────────────────────────────
 // ★ Samples are ALREADY interleaved complex float at roughly +/-1 — the engine's own format.
@@ -283,7 +288,8 @@ bool AirspyHfSource::finishOpen(double sampleRateHz, double centreHz,
         return false;
     }
     setFrequency(centreHz);
-    setGainTenthDb(gainTenthDb);
+    // ★★ b101 at open the gain is written HERE, before the stream starts (as it always was) — not posted to the worker
+    { int keys[2]; const int n = gainStateFor(gainTenthDb, keys); for (int i = 0; i < n; ++i) writeGainReg(keys[i]); }
 
     open_ = true;
     lost_ = false;
@@ -463,8 +469,8 @@ bool AirspyHfSource::reopenOnFd(int fd, std::string& err) {
         std::fprintf(stderr, "airspyhf: opening on the fresh USB fd FAILED: %s\n", err.c_str());
         return false;
     }
-    setAgcThreshold(agcHigh_);
-    setLna(lna_);
+    writeGainReg(kGainThresh);   // ★ b101 written here, on the reopen (the handle is new), not posted
+    writeGainReg(kGainLna);
     if (wanted && !start(err)) {
         std::fprintf(stderr, "airspyhf: fresh USB fd opened but the stream would not start: %s\n", err.c_str());
         return false;
@@ -570,8 +576,8 @@ bool AirspyHfSource::restartStream(bool deep, std::string& err) {
         return false;
     }
     // Put the HF+-specific switches back — finishOpen only replays rate/tune/gain.
-    setAgcThreshold(agcHigh_);
-    setLna(lna_);
+    writeGainReg(kGainThresh);   // ★ b101 written here, on the reopen (the handle is new), not posted
+    writeGainReg(kGainLna);
     if (wasStreaming && !start(err)) {
         std::fprintf(stderr, "airspyhf: deep restart could not stream: %s\n", err.c_str());
         return false;
@@ -679,6 +685,59 @@ bool AirspyHfSource::setHostIqCorrection(bool on) {
 #endif
 }
 
+/* ★★★ b101 NONE OF THESE WRITES THE RADIO ON THE CALLER'S THREAD (2026-12-04, vibe_gain_worker.h). The shim calls them
+ *  holding modeMtx — the lock the DSP thread takes once per buffer — and each is a USB control transfer; with ~9 ms of IQ
+ *  queued ahead of the DSP at 912 kS/s, one slow transfer was a hole. They record what was asked and post the register;
+ *  "vibe-ahf-gain" writes it (latest per register wins, in the order asked) under impl_->mtx, so a close cannot free the
+ *  handle under it. Open and reopen still write in line (writeGainReg), before the stream runs. */
+
+int AirspyHfSource::gainStateFor(int tenthDb, int keys[2]) {
+    curGainTenth_ = tenthDb;   // remembered for restartStream(deep) / reopenOnFd — first, as setFrequency
+    if (tenthDb < 0) { agc_ = true; keys[0] = kGainAgc; return 1; }
+    agc_ = false;
+    const int wantDb = std::min(480, tenthDb) / 10;      // 0..48 dB of wanted gain
+    att_ = std::max(0, std::min(8, (48 - wantDb) / 6));
+    keys[0] = kGainAgc; keys[1] = kGainAtt;               // ★ AGC off FIRST — the attenuator is ignored while it runs
+    return 2;
+}
+
+void AirspyHfSource::writeGainReg(int key) {
+    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
+    if (!impl_->dev) return;
+    // ★ LOGGED, because "this control does nothing" is indistinguishable from "this control never arrived" — with the
+    //   call visible in the log, a reported no-op is a fact about the RADIO rather than a guess about our plumbing.
+    switch (key) {
+    case kGainAgc: {
+        const bool on = agc_.load();
+        const int rc = airspyhf_set_hf_agc(impl_->dev, on ? 1 : 0);
+        std::fprintf(stderr, "airspyhf: agc %s -> rc %d\n", on ? "ON" : "off", rc);
+        break; }
+    case kGainThresh: {
+        const bool high = agcHigh_.load();
+        const int rc = airspyhf_set_hf_agc_threshold(impl_->dev, high ? 1 : 0);
+        std::fprintf(stderr, "airspyhf: agc threshold %s -> rc %d\n", high ? "HIGH" : "low", rc);
+        break; }
+    case kGainAtt: {
+        const int a = att_.load();
+        const int rc = airspyhf_set_hf_att(impl_->dev, (uint8_t)a);
+        std::fprintf(stderr, "airspyhf: attenuation %d dB -> rc %d\n", a * 6, rc);
+        break; }
+    case kGainLna: {
+        const bool on = lna_.load();
+        const int rc = airspyhf_set_hf_lna(impl_->dev, on ? 1 : 0);
+        std::fprintf(stderr, "airspyhf: preamp %s -> rc %d\n", on ? "ON" : "off", rc);
+        break; }
+    }
+}
+
+void AirspyHfSource::postGainReg(int key) {
+    // ★ The job reads the member when it RUNS, so a register asked twice before the worker reached it is written once,
+    //   with the second value.
+    impl_->gain.post(key, [this, key] { writeGainReg(key); });
+}
+
+void AirspyHfSource::setGainLandedHook(std::function<void()> landed) { impl_->gain.setLanded(std::move(landed)); }
+
 // ── Gain ────────────────────────────────────────────────────────────────────
 // ★★ THE SLIDER DRIVES THE ATTENUATOR, and it runs BACKWARDS relative to a dongle. An HF+ has
 // no variable gain to turn up — it has a fixed front end, a switchable +6 dB preamp and a
@@ -688,54 +747,22 @@ bool AirspyHfSource::setHostIqCorrection(bool on) {
 // to 480 (none). Negative means "let the radio decide", which is what its own AGC is for and
 // is the right default on an HF+ — unlike a dongle, its AGC is good.
 void AirspyHfSource::setGainTenthDb(int tenthDb) {
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    curGainTenth_ = tenthDb;   // remembered for restartStream(deep) / reopenOnFd — first, as setFrequency
-    if (!impl_->dev) return;
-    if (tenthDb < 0) { setAgc(true); return; }
-    setAgc(false);
-    const int wantDb = std::min(480, tenthDb) / 10;      // 0..48 dB of wanted gain
-    const int steps  = std::max(0, std::min(8, (48 - wantDb) / 6));
-    setAttenuation(steps);
+    int keys[2];
+    const int n = gainStateFor(tenthDb, keys);
+    for (int i = 0; i < n; ++i) postGainReg(keys[i]);
 }
 
 // ── HF+ specific ────────────────────────────────────────────────────────────
-void AirspyHfSource::setAgc(bool on) {
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    agc_ = on;
-    if (!impl_->dev) return;
-    const int rc = airspyhf_set_hf_agc(impl_->dev, on ? 1 : 0);
-    std::fprintf(stderr, "airspyhf: agc %s -> rc %d\n", on ? "ON" : "off", rc);
-}
+void AirspyHfSource::setAgc(bool on) { agc_ = on; postGainReg(kGainAgc); }
 
-// ★ LOGGED, because "this control does nothing" is indistinguishable from "this control never
-// arrived" — and several controls genuinely never arrived today. With the call visible in the
-// log, a reported no-op is a fact about the RADIO rather than a guess about our plumbing.
 // ★ Stuart reports the threshold making no audible difference (2026-07-27). Plumbing verified;
 // whether it has any effect in the 60-260 MHz window is unknown — the API documents no
 // semantics, and the VHF front end is different hardware from the HF one.
-void AirspyHfSource::setAgcThreshold(bool high) {
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    agcHigh_ = high;
-    if (!impl_->dev) return;
-    const int rc = airspyhf_set_hf_agc_threshold(impl_->dev, high ? 1 : 0);
-    std::fprintf(stderr, "airspyhf: agc threshold %s -> rc %d\n", high ? "HIGH" : "low", rc);
-}
+void AirspyHfSource::setAgcThreshold(bool high) { agcHigh_ = high; postGainReg(kGainThresh); }
 
-void AirspyHfSource::setAttenuation(int steps) {
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    att_ = std::max(0, std::min(8, steps));
-    if (!impl_->dev) return;
-    const int rc = airspyhf_set_hf_att(impl_->dev, (uint8_t)att_);
-    std::fprintf(stderr, "airspyhf: attenuation %d dB -> rc %d\n", att_ * 6, rc);
-}
+void AirspyHfSource::setAttenuation(int steps) { att_ = std::max(0, std::min(8, steps)); postGainReg(kGainAtt); }
 
-void AirspyHfSource::setLna(bool on) {
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    lna_ = on;
-    if (!impl_->dev) return;
-    const int rc = airspyhf_set_hf_lna(impl_->dev, on ? 1 : 0);
-    std::fprintf(stderr, "airspyhf: preamp %s -> rc %d\n", on ? "ON" : "off", rc);
-}
+void AirspyHfSource::setLna(bool on) { lna_ = on; postGainReg(kGainLna); }
 
 void AirspyHfSource::setCalibrationPpb(int ppb) {
     std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
@@ -774,6 +801,7 @@ void AirspyHfSource::setAgc(bool) {}
 void AirspyHfSource::setAgcThreshold(bool) {}
 void AirspyHfSource::setAttenuation(int) {}
 void AirspyHfSource::setLna(bool) {}
+void AirspyHfSource::setGainLandedHook(std::function<void()>) {}
 void AirspyHfSource::setCalibrationPpb(int) {}
 std::string AirspyHfSource::model() const { return ""; }
 double AirspyHfSource::lastRxSecs() const { return 0.0; }

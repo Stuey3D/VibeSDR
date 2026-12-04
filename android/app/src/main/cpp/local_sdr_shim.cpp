@@ -53249,6 +53249,7 @@ int LocalSdrShim::startHackRfCommon(int index, int fd,
     impl->lastGainTenthDb = gainTenthDb;
 
     impl->hrf = std::make_unique<vibe::HackRfSource>();
+    impl->hrf->setGainLandedHook([] { noteOwnGainWrite(); });   // ★★★ b101 its gain writes land on a worker of its own (vibe_gain_worker.h); each landing is our own gain step, counted where it can first be in the samples
     Impl* self = impl;
     // ★ Samples arrive as cf32 from the source (it converts the radio's int8 once), so this is
     //   the same float path the HF+ uses — no int16 round trip.
@@ -53342,6 +53343,7 @@ int LocalSdrShim::startUsrp(int index,
     impl->lastGainTenthDb = gainTenthDb;
 
     impl->usrp = std::make_unique<vibe::UsrpSource>();
+    impl->usrp->setGainLandedHook([] { noteOwnGainWrite(); });   // ★★★ b101 its gain writes land on a worker of its own (vibe_gain_worker.h); each landing is our own gain step, counted where it can first be in the samples
     // ★ V12 the owner's options, before the open applies them (reference clock first of all — it precedes tuning).
     { std::lock_guard<std::mutex> lk(g_usrpOptMtx); impl->usrp->setOptions(g_usrpOpts); }
     Impl* self = impl;
@@ -53524,6 +53526,7 @@ int LocalSdrShim::startAirspyCommon(int index, int fd,
     impl->lastGainTenthDb = gainTenthDb;
 
     impl->asp = std::make_unique<vibe::AirspySource>();
+    impl->asp->setGainLandedHook([] { noteOwnGainWrite(); });   // ★★★ b101 its gain writes land on a worker of its own (vibe_gain_worker.h); each landing is our own gain step, counted where it can first be in the samples
     Impl* self = impl;
     // ★ Samples arrive as cf32 from the source (it converts the radio's int8 once), so this is
     //   the same float path the HF+ uses — no int16 round trip.
@@ -53625,6 +53628,7 @@ int LocalSdrShim::startAirspyHfCommon(int index, int fd,
     //     A stored 912000 — every existing HF+ config — is "Automatic" on R6.
     if (!(sampleRate > 0.0)) sampleRate = 0.0;
     impl->ahf = std::make_unique<vibe::AirspyHfSource>();
+    impl->ahf->setGainLandedHook([] { noteOwnGainWrite(); });   // ★★★ b101 its gain writes land on a worker of its own (vibe_gain_worker.h); each landing is our own gain step, counted where it can first be in the samples
     Impl* self = impl;
     impl->ahf->setSink([self](const float* iq, int n) {
         self->lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);
