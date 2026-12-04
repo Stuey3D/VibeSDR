@@ -2376,6 +2376,20 @@ static vibebands::Ranges vsTunableRanges();                                     
 static std::string vsTunableJson();                                              // defined below
 
 static std::atomic<bool>   g_vsProvidesSpectrogram{false};
+/** ★★★ ALWAYS ON (b101, Stuart 2026-12-04: "if we havent got it we need an always on button for radios"). The owner's
+ *  "Let go after: Never — always on": this radio keeps capturing with nobody listening — never parked, never released —
+ *  so the waterfall is there at once for the first listener. The SAME never-idle path the spectrogram radio takes
+ *  (vsNeverIdles below). It changes NOTHING else the idle grace decides: the mode-leave wait (modeLeaveGraceS), the held
+ *  session (sessionHoldS) and the background CPU budget still read g_vsIdleGraceSec, which the Setup page writes as
+ *  900 s alongside it, so a returning listener is treated exactly as on a 15-minute radio. */
+static std::atomic<bool>   g_vsAlwaysOn{false};
+/** ★★★ ONE ANSWER TO "MAY THIS RADIO IDLE?" — asked by the park's arming (armIdlePark, the housekeeping tick) and by the
+ *  deadline when it falls due. No: the owner chose Always on, or this radio draws the spectrogram (and is not set to be
+ *  let go — releasing already means giving the spectrogram up). Always on wins over "Let another program use this
+ *  radio": the page never sends both, and a hand-edited file that does must not hand away a radio promised to stay. */
+static bool vsNeverIdles() {
+    return g_vsAlwaysOn.load() || (g_vsProvidesSpectrogram.load() && !g_vsReleaseWhenIdle.load());
+}
 static std::atomic<bool>   g_vsRfNotch{false};
 static std::atomic<bool>   g_vsDabNotch{false};
 // ★ How many spectrum listeners may attach at once. 1 = the old single-occupant behaviour.
@@ -45143,6 +45157,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //   period is about not disturbing a reload — and a reload does not care what the gain is
         //   while nobody is listening, because resumeCaptureIdle leaves it exactly as found.
         applyRestGain();
+        /* ★★★ b101 ALWAYS ON (and the spectrogram radio): nothing is armed — no park, no release. AFTER the rest gain on
+         *     purpose: the owner's gain still comes back once everybody has gone, so the next listener inherits the
+         *     owner's normal rather than whatever the last one left (applyRestGain), exactly as at a park. */
+        if (vsNeverIdles()) {
+            idleParkDueAt.store(0.0);
+            LOGI("no listeners \xe2\x80\x94 capture STAYS RUNNING (%s)", g_vsAlwaysOn.load() ? "always on" : "this radio draws the spectrogram");
+            return;
+        }
         double g = g_vsIdleGraceSec.load();
         /* ★★★ A RELEASE IS NEVER INSTANT. With the grace at 0 the radio was let go the moment the
          *     listener count touched zero — and a browser leaving DAB does exactly that for about
@@ -46604,7 +46626,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
                 if (idleParkDueAt.load() == 0.0 && modeLeaveDueAt.load() == 0.0 && !captureIdle.load() && !radioReleased.load() && !bgWanted_.load()
                     && !keepHolds()
-                    && !(g_vsProvidesSpectrogram.load() && !g_vsReleaseWhenIdle.load())) {
+                    && !vsNeverIdles()) {   // ★★★ b101 the spectrogram radio, or the owner's Always on
                     bool empty;
                     { std::lock_guard<std::mutex> lk(clientMtx); empty = nobodyWatchingLocked(); }
                     if (empty) armIdlePark();
@@ -46627,7 +46649,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                      *   settling?", and two readers of one rule is how half-applied fixes ship. */
                     const bool settling = useSdrplay() && sdrpAgcWanted && sdrpAgcKick < 6
                                           && !g_vibeAgcRspOn.load(std::memory_order_relaxed);
-                    if (!empty || bgWanted_.load() || keepHolds() || g_ownerScan.load()) { idleParkDueAt.store(0.0); }
+                    // ★★★ b101 …or the radio was set Always on while the grace ran (a Setup save): the deadline is dropped, not obeyed
+                    if (!empty || bgWanted_.load() || keepHolds() || g_ownerScan.load() || vsNeverIdles()) { idleParkDueAt.store(0.0); }
                     else if (settling) { /* hold the deadline open and re-check next tick */ }
                     else if (g_vsReleaseWhenIdle.load() && !useIcom()) {   // ★ an Icom's park is its automatic power-off
                         // ★★★ RELEASE, NOT PARK — and note this bypasses the shared-receiver rule
@@ -50417,6 +50440,10 @@ void LocalSdrShim::setVibeServerSharedExtras(bool on) { g_vsSharedExtras.store(o
 void LocalSdrShim::setVibeServerIdleGrace(double sec) { g_vsIdleGraceSec.store(sec < 0 ? 0 : sec); }
 void LocalSdrShim::setVibeServerIcomOffDelayScale(double s) { g_vsIcomOffDelayScale.store(s > 0 ? s : 60.0); }
 void LocalSdrShim::setVibeServerReleaseWhenIdle(bool on) { g_vsReleaseWhenIdle.store(on); }
+void LocalSdrShim::setVibeServerAlwaysOn(bool on) {
+    if (g_vsAlwaysOn.exchange(on) != on) LOGI("always on: %s", on ? "ON \xe2\x80\x94 this radio is never parked or released" : "off");
+}
+bool LocalSdrShim::vibeServerAlwaysOn() { return g_vsAlwaysOn.load(); }
 void LocalSdrShim::setKeepRadioAlive(bool on) {
     if (g_vsKeepRadioAlive.exchange(on) != on) LOGI("keep radio alive: %s", on ? "on" : "off");
 }

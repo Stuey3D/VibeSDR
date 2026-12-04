@@ -50,6 +50,10 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101-always-on (12-04, Stuart: "we need an always on button for radios"): RadioConfig::alwaysOn → LocalSdrShim
+  //     setVibeServerAlwaysOn (vsNeverIdles, the spectrogram radio's never-idle path); ServerModeScreen's "Power down the radio"
+  //     off now writes alwaysOn instead of a grace of 0 (which the engine read as "park at once").
+  { v: 'V12 (experimental)', detail: 'ALWAYS ON, FOR A RADIO THAT SHOULD NEVER STOP. In VibeServer Setup, on the radio\u2019s tab, \u201cLet go after\u201d has a new last choice: NEVER \u2014 ALWAYS ON. The radio keeps capturing with nobody listening, so the waterfall is there at once for the first listener and the radio is never parked or handed to another program. It costs a core and a few watts around the clock, and it cannot be combined with \u201cLet another program use this radio when nobody is listening\u201d \u2014 choosing one switches the other off. On an Android phone or TV serving a radio, switching POWER DOWN THE RADIO off (Share this radio \u2192 When nobody is listening) now means exactly this: before, on a radio that was not shared, it made the server stop processing the radio the moment the last listener left \u2014 the opposite of what the switch said.' },
   // ★★ b101-binaural (12-04): services/binauralModes.ts (hwinfo `binaural`, lrTakeOver), AudioSheet BINAURAL AM / I/Q rows,
   //    SDRScreen onLrPress + onBinauralCaps (lsv_binaural_am / lsv_binaural_iq). BINAURAL → BINAURAL TUNING (label only;
   //    lsv_binaural unchanged, so the choice carries over).

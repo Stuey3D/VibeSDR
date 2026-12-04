@@ -265,6 +265,10 @@ struct Config {
      *  every server would rather keep. See LocalSdrShim::releaseRadio. */
     bool   releaseWhenIdle = false;
     double idleGrace = 300;
+    /** ★★★ b101 ALWAYS ON — "Let go after: Never" (Stuart 2026-12-04). Keeps capturing with nobody listening: never
+     *  parked, never released (LocalSdrShim::setVibeServerAlwaysOn). Absent = false, so an existing config idles as
+     *  before. idleGrace keeps its other meanings (the mode-leave wait, the held session); the page writes 900 with it. */
+    bool   alwaysOn = false;
 
     // Front end
     bool rfNotch = false, dabNotch = false, zoomSpectrum = true;   // ★ keep-sharp ON unless the setup benchmark grades it red (2026-10-29)
@@ -567,6 +571,10 @@ struct RadioConfig {
     int    uncompressed = 0;
     bool   releaseWhenIdle = false;
     double idleGrace = 300;
+    /** ★★★ b101 ALWAYS ON — "Let go after: Never" (Stuart 2026-12-04). Keeps capturing with nobody listening: never
+     *  parked, never released (LocalSdrShim::setVibeServerAlwaysOn). Absent = false, so an existing config idles as
+     *  before. idleGrace keeps its other meanings (the mode-leave wait, the held session); the page writes 900 with it. */
+    bool   alwaysOn = false;
     /** ★★★ WHERE LISTENERS MAY TUNE THIS RADIO. Comma separated, each entry either a named band
      *  ("fm", "air", "mw") or a range in any unit ("87.5MHz-108MHz"). See vibe_bands.h.
      *  ★★ An EMPTY allow list means "everything the hardware can reach", never "nothing" — an

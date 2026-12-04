@@ -87,6 +87,7 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'nbWide',           storage: 'vs_nbwide',          enc: 'num' },
   { native: 'vfoB',             storage: 'vs_vfob',            enc: 'bool01' },
   { native: 'idleGraceSec',     storage: 'vs_idlegrace',       enc: 'num' },
+  { native: 'alwaysOn',         storage: 'vs_alwayson',        enc: 'bool01' },   // ★★★ b101
   { native: 'blockedModes',     storage: 'vs_blockedmodes',    enc: 'str' },
   { native: 'dabRateBoost',     storage: 'vs_dabboost',        enc: 'bool01' },
   { native: 'adsb256',          storage: 'vs_adsb256',         enc: 'bool01' },

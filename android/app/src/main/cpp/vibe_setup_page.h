@@ -2263,9 +2263,10 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            <br><strong>This radio then never idles.</strong> A picture of the last 24 hours cannot
            be drawn by a receiver that sleeps through them, so it keeps capturing with nobody
            listening: it will not park to save power, and it cannot be released to another program.
-           Expect it to use a core and a few watts around the clock. Every other radio on this
-           machine still parks when idle — so on a multi-radio server this is one radio's power,
-           not the whole machine's.</p>
+           Expect it to use a core and a few watts around the clock — the same as choosing
+           <b>Let go after: Never — always on</b>. Every other radio on this machine still parks
+           when idle unless it is set that way too — so on a multi-radio server this is one radio's
+           power, not the whole machine's.</p>
       </div>
       <div id="hwRelease" style="margin-top:10px">
         <label style="display:flex;gap:8px;align-items:center">
@@ -2275,7 +2276,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            decoder. VibeServer keeps running and takes the radio back the moment a listener
            arrives; if the other program still has it, they are told so plainly.
            <strong>It stops this radio contributing the spectrogram and band conditions</strong>,
-           because it spends its idle time letting the device go.</p>
+           because it spends its idle time letting the device go. It cannot be combined with
+           <b>Let go after: Never — always on</b>; ticking it sets that back to 15 minutes.</p>
         <p class="why hide" id="releaseAdsbNote" style="border-left:3px solid var(--amber);padding-left:8px">ADS-B is
           kept running on this radio when nobody is connected, so it is never let go while that is ticked.</p>
         <!-- ★★★ beta96 any kept mode (mapLandRender writes the mode's name) -->
@@ -2291,12 +2293,24 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <option value="60">1 minute</option>
             <option value="300">5 minutes</option>
             <option value="900">15 minutes</option>
+            <!-- ★★★ b101 ALWAYS ON (Stuart 2026-12-04: "we need an always on button for radios"). Saved as
+                 alwaysOn:true with idleGrace 900, so the mode-leave wait and the held session behave exactly as
+                 on a 15-minute radio — only the park and the release are switched off. -->
+            <option value="never">Never — always on</option>
           </select>
           <div class="hint">Counted from the moment the last listener leaves. <b>Immediately</b>
             hands the radio over the instant nobody is listening, which suits a machine where the
             other program matters as much as this one — but a listener arriving seconds later has
             to wait for it to come back, and cannot if the other program has taken it. A short
-            wait absorbs somebody reloading their browser.</div></label>
+            wait absorbs somebody reloading their browser.
+            <b>Never — always on</b> keeps the radio capturing with nobody listening: it is never
+            parked or let go.</div></label>
+        <!-- ★★★ b101 what Always on costs, and the one thing it cannot be combined with -->
+        <p class="why hide" id="alwaysOnNote" style="border-left:3px solid var(--amber);padding-left:8px"><b>Always on.</b>
+          Keeps the radio warm, so the waterfall is there at once for the first listener. It costs a core
+          and a few watts around the clock. <span class="alwaysOnRel">It cannot be combined with
+          <b>Let another program use this radio when nobody is listening</b> — ticking that one sets
+          this back to 15 minutes, and choosing Always on unticks it.</span></p>
       </div>
       <!-- ★ BACKGROUND DECODING moved to its own card, last on this tab (b96-bgsplit, Stuart's order: 11). -->
       <!-- ★ UNATTENDED SATELLITE PASSES and the DX SCANNER moved to Background decoding (b96-bgsplit, Stuart's order: 11). -->
@@ -4588,6 +4602,28 @@ function setMode(locked) {
  *  changed, rather than being offered and then quietly ignored by the server.
  *  ★ Ticking it and having it silently not apply is the worst of the three options: the owner
  *    would believe they had a spectrogram and never know why the page was empty. */
+/** ★★★ b101 ALWAYS ON is the "Never — always on" choice of Let go after. */
+function alwaysOnChosen() { return !!($("idleGrace") && $("idleGrace").value === "never"); }
+/** ★★★ b101 its note: what it costs, and — where the release box is offered (never on a phone) — that the two exclude
+ *  each other. */
+function alwaysOnSync() {
+  const note = $("alwaysOnNote"); if (!note) return;
+  note.classList.toggle("hide", !alwaysOnChosen());
+  const relShown = !!$("releaseWhenIdle") && !ANDROID;   // ★ a phone has no release (ANDROID-SETTINGS-PARITY.md)
+  for (const e of note.querySelectorAll(".alwaysOnRel")) e.classList.toggle("hide", !relShown);
+}
+/** ★★★ b101 Always on and "Let another program use this radio" exclude each other — choosing one switches the other off
+ *  (ticking the release puts Let go after back on 15 minutes; choosing Never unticks the release). Nothing is greyed. */
+function alwaysOnExclusive(t) {
+  const rel = $("releaseWhenIdle");
+  if (t.id === "releaseWhenIdle" && t.checked && alwaysOnChosen()) $("idleGrace").value = "900";
+  if (t.id === "idleGrace" && alwaysOnChosen() && rel && rel.checked) {
+    rel.checked = false;
+    syncSpectroOffer();
+    if (typeof bgReleaseNote === "function") bgReleaseNote();
+  }
+  alwaysOnSync();
+}
 function syncSpectroOffer() {
   const wrap = $("hwSpectro"); if (!wrap) return;
   const locked  = radio().mode === "locked";
@@ -10102,7 +10138,8 @@ function fill() {
   if ($("releaseWhenIdle")) $("releaseWhenIdle").checked = !!r.releaseWhenIdle;
   // ★ 300 s is the historical default, so a radio saved before this control existed
   //   keeps the behaviour it already had rather than silently changing.
-  if ($("idleGrace")) $("idleGrace").value = String(r.idleGrace != null ? Math.round(r.idleGrace) : 300);
+  if ($("idleGrace")) $("idleGrace").value = r.alwaysOn ? "never" : String(r.idleGrace != null ? Math.round(r.idleGrace) : 300);
+  alwaysOnSync();   // ★★★ b101
   bgLoad(r);   // ★ V12 background decoding — see bgLoad
   dxLoad(r);   // ★★★ V12 the idle DX scanner — see dxLoad
   $("sessionLimit").value = r.sessionLimitMin || 0;
@@ -12540,8 +12577,10 @@ function collectRadio() {
       icomPort: ($("icomPort").value || "usb").trim(),
       icomTtyOk: $("icomTtyOk").checked,
     } : {}),
-    releaseWhenIdle: $("releaseWhenIdle").checked,
-    idleGrace: parseFloat($("idleGrace").value),
+    // ★★★ b101 Always on: no release, and the grace saved as 15 minutes for everything else it decides (alwaysOnSync)
+    releaseWhenIdle: $("releaseWhenIdle").checked && !alwaysOnChosen(),
+    idleGrace: alwaysOnChosen() ? 900 : parseFloat($("idleGrace").value),
+    alwaysOn: alwaysOnChosen(),
     // ★ ALWAYS, not just when locked. A one-listener radio is precisely the one someone can sit
     //   on all evening, so it is the radio that most needs a limit.
     sessionLimitMin: parseInt($("sessionLimit").value || "0", 10),
@@ -12742,6 +12781,7 @@ function renderPortHint() {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (t && (t.id === "releaseWhenIdle")) syncSpectroOffer();
+  if (t && (t.id === "releaseWhenIdle" || t.id === "idleGrace")) alwaysOnExclusive(t);   // ★★★ b101
   if (t && (t.id === "srvPort")) renderPortHint();
   if (t && (t.name === "dirReach" || t.id === "srvPort")) renderDirReach();
 });

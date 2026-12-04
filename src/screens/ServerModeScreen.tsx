@@ -460,7 +460,7 @@ const K = {
   decoderMax: 'vs_decodermax',
   rttySkimWorkers: 'vs_rttyskimworkers',   // ★ V12 the RTTY skimmer's search workers (0 = this device's default)
   lockedCentre: 'vs_lockedcentre', zoomSpectrum: 'vs_zoomspec', spectrogram: 'vs_spectrogram',
-  idleGrace: 'vs_idlegrace', antenna: 'vs_antenna', antennaIcon: 'vs_antennaicon', antSwitch: 'vs_antswitch', antRanges: 'vs_antranges', antFilters: 'vs_antfilters',
+  idleGrace: 'vs_idlegrace', alwaysOn: 'vs_alwayson', antenna: 'vs_antenna', antennaIcon: 'vs_antennaicon', antSwitch: 'vs_antswitch', antRanges: 'vs_antranges', antFilters: 'vs_antfilters',
   antNames: 'vs_antnames', antPorts: 'vs_antports',   // ★ V12 per-port names, and the ports the radio last listed
   adminPw: 'vs_adminpw', uncomp: 'vs_uncompressed', limitMin: 'vs_sessionlimit',
   advanced: 'vs_advanced', maxUsers: 'vs_maxusers',
@@ -530,6 +530,11 @@ const DAB_SCAN_LIMIT_S = 45;
 /** ★★ WHAT THIS SCREEN CAN SERVE, in one sentence for the two places that say it (no radio found; a Start that
  *  failed). Kept in step with the drivers getConnectedRadio reports (rtl, airspyhf, airspy, hackrf, sdrplay, icom)
  *  and with icom_models.h's supported Icom models by scripts/check-icom-servermode.mjs. */
+/** ★★★ b101 the idle grace in words, for "Power down the radio" — it was always "five minutes" whatever the Setup page set. */
+const idleGraceWords = (sec: number) => (!(sec > 0) ? 'At once'
+  : sec < 60 ? `After ${Math.round(sec)} seconds`
+  : sec === 60 ? 'After a minute'
+  : `After ${Math.round(sec / 60)} minutes`);
 /** The engine's audio sentences start in lower case (they follow "Audio: " elsewhere); here one stands alone. */
 const capFirst = (t: string) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
 
@@ -674,6 +679,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  and a Sony powers down a USB port that goes quiet in standby — a parked dongle may not be there for the
    *  next listener. A saved choice still wins; this is only the starting value. */
   const [idleGrace, setIdleGrace]   = useState((NativeModules as any).VibeLocalSDR?.isTv ? 0 : 300);
+  /** ★★★ b101 ALWAYS ON — "Power down the radio" switched OFF. It used to be written as a grace of 0, which the engine
+   *  reads as "park AT ONCE" (armIdlePark), so the screen's "keeps capturing" was not what happened; now it is its own
+   *  setting, the Setup page's "Let go after: Never — always on". The grace keeps its other meanings (the mode-leave
+   *  wait, the held session). */
+  const [alwaysOn, setAlwaysOn]     = useState(!!(NativeModules as any).VibeLocalSDR?.isTv);
   const [antenna, setAntenna]       = useState('');
   const [antennaIcon, setAntennaIcon] = useState('');
   /** ★ The external antenna switch (2026-10-09) — services/antennaSwitch.ts, components/AntennaSwitchSetup.tsx. */
@@ -1971,7 +1981,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           { const o = s(K.oneRadioPerIp); if (o) setOneRadioPerIp(o === '1'); }
           setSpectrogram(s(K.spectrogram) === '1');
           // ★ Default ON at 300 s — an absent value means "never set", not "off".
-          { const ig = s(K.idleGrace); setIdleGrace(ig === '' ? 300 : (Number(ig) || 0)); }
+          { const ig = s(K.idleGrace); setIdleGrace(ig === '' ? 300 : (Number(ig) || 0));
+            // ★★★ b101 absent = an install from before Always on: its switch OFF was saved as a grace of 0, so that is what it meant
+            const ao = s(K.alwaysOn); setAlwaysOn(ao !== '' ? ao === '1' : (ig !== '' && !(Number(ig) > 0))); }
           setAntenna(s(K.antenna));
           setAntennaIcon(s(K.antennaIcon));
           { const sw = parseSwitchCfg(s(K.antSwitch)); antSwitchSaved.current = sw.enabled; setAntSwitch(sw); }
@@ -2733,7 +2745,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
 
   const live = useRef<any>({});
   live.current = {
-    limitSoft, askFirst, idleKick, lockedCentre, zoomSpec, spectrogram, idleGrace,
+    limitSoft, askFirst, idleKick, lockedCentre, zoomSpec, spectrogram, idleGrace, alwaysOn,
     antenna, antennaIcon, landingMsg, landingUrl, landingLbl, rawIq, rawIqMax, rawIqLanMaxHz,
     landingDabCh, landingDabSid, landingDabSvc, radioLabel, decoderMax, rttySkimWorkers, antSwitch, antRanges, antFilters, antNames,
     landingAdsb, adsbKeep, fmDef, mapOn, mapModes, mapKeep, mapWhich, bgWhole, singleSend: singleEff || singleMode,
@@ -2845,6 +2857,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     decoderMax: live.current.decoderMax,
     rttySkimWorkers: live.current.rttySkimWorkers,   // ★ V12 0 = this device's default
     idleGraceSec: live.current.idleGrace,
+    alwaysOn: live.current.alwaysOn,   // ★★★ b101 — VibeServerBoot applies it (setVibeServerAlwaysOn)
     antenna: live.current.antenna, antennaIcon: live.current.antennaIcon,
     // ★ The external antenna switch: antennaSwitch / antennaMap / antennaLocked — VibeServerBoot applies them.
     // ★★ …and on an RSP with no external switch, the card's "Switch aerial by band" + "Only I may change the aerial" —
@@ -2974,7 +2987,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.decoderMax, String(live.current.decoderMax)], [K.rttySkimWorkers, String(live.current.rttySkimWorkers)],
       [K.lockedCentre, String(live.current.lockedCentre)],
       [K.zoomSpectrum, live.current.zoomSpec ? '1' : '0'], [K.spectrogram, live.current.spectrogram ? '1' : '0'],
-      [K.idleGrace, String(live.current.idleGrace)], [K.antenna, live.current.antenna], [K.antennaIcon, live.current.antennaIcon], [K.antSwitch, JSON.stringify(live.current.antSwitch)], [K.antRanges, live.current.antRanges], [K.antFilters, live.current.antFilters],
+      [K.idleGrace, String(live.current.idleGrace)], [K.alwaysOn, live.current.alwaysOn ? '1' : '0'], [K.antenna, live.current.antenna], [K.antennaIcon, live.current.antennaIcon], [K.antSwitch, JSON.stringify(live.current.antSwitch)], [K.antRanges, live.current.antRanges], [K.antFilters, live.current.antFilters],
       [K.antNames, live.current.antNames],
       [K.allowRanges, allowRanges], [K.blockRanges, blockRanges],
       [K.blockedModes, blockedModes], [K.dabRateBoost, dabRateBoost ? '1' : '0'], [K.vfoB, vfoB ? '1' : '0'],
@@ -5232,27 +5245,28 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
                   Power down the radio
                 </Text>
-                <Switch value={idleGrace > 0}
-                  onValueChange={(v) => { setIdleGrace(v ? 300 : 0); if (v) setSpectrogram(false); }}
+                <Switch value={!alwaysOn}
+                  onValueChange={(v) => { setAlwaysOn(!v); if (v) { setIdleGrace((g) => (g > 0 ? g : 300)); setSpectrogram(false); } }}
                   trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
               </View>
               <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
-                {idleGrace > 0
+                {!alwaysOn
                   /* ★ WHAT IT REALLY DOES (2026-10-05, Kiko asked why Lite "never powers down the dongle"): parking stops
                    *  the PROCESSING — nearly all the CPU and battery — but every radio keeps streaming and the samples are
                    *  dropped (pauseCaptureIdle: stopping a stream is what crashed libusb and froze RSPs). "Draws much less
                    *  power" read as the dongle switching off, which it never does. */
-                  ? 'After five minutes with nobody connected the server stops processing the radio, '
+                  ? `${idleGraceWords(idleGrace)} with nobody connected the server stops processing the radio, `
                     + 'so this device does far less work. The radio itself stays plugged in and '
                     + 'powered, so the next listener starts it again immediately.'
-                  : 'The radio keeps capturing whether or not anybody is listening — warmer device, '
-                    + 'flatter battery, and the only way to draw the 24-hour spectrogram.'}
+                  : 'Always on: the radio keeps capturing whether or not anybody is listening, so the waterfall is '
+                    + 'there at once for the first listener — warmer device, flatter battery, and the only way to draw '
+                    + 'the 24-hour spectrogram.'}
               </Text>
             </View>
             {/* ★★ THE SPECTROGRAM AND THE POWER SAVER CANNOT BOTH BE ON, and the reason is
                 physical rather than a rule: a radio that stops capturing cannot picture a band it
                 is not listening to. Same on Linux. */}
-            {idleGrace === 0 && advanced && radioUseEff === 'locked' && (
+            {alwaysOn && advanced && radioUseEff === 'locked' && (
               <View style={[styles.card, { borderColor: C.border, marginTop: 10 }]}>
                 <View style={styles.rowBetween}>
                   <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
@@ -6295,7 +6309,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     { key: 'power', title: 'When power returns', body: secBody_power,
       summary: startOnPowerSupported ? (startOnPower ? 'Starts by itself' : 'Waits for Start') : 'Press Start after a restart', must: '' },
     { key: 'idle', title: 'When nobody is listening', body: secBody_idle,
-      summary: idleGrace > 0 ? 'Power down after five minutes' : 'Keeps capturing', must: '' },
+      summary: !alwaysOn ? `Power down ${idleGraceWords(idleGrace).toLowerCase()}` : 'Always on', must: '' },
     { key: 'dropout', title: 'If the radio drops out', body: secBody_dropout,
       summary: keepAlive ? 'Keep radio alive' : 'Stop after five minutes', must: '' },
   ];

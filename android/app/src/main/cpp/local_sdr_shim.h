@@ -83,6 +83,10 @@ public:
      *  solar/cellular where saving power outranks a listener's preference. Set BEFORE start(). */
     /** Hand the SDR to another program while nobody is listening. Off by default. */
     static void setVibeServerReleaseWhenIdle(bool on);
+    /** ★★★ b101 "Let go after: Never — always on": keep capturing with nobody listening — never parked, never
+     *  released (the spectrogram radio's never-idle path). The idle grace keeps its other meanings. */
+    static void setVibeServerAlwaysOn(bool on);
+    static bool vibeServerAlwaysOn();
     /** ★★★ Keep radio alive (Android, 2026-10-06): while serving the radio is never released — the low
      *  battery state parks it instead, so its USB port never goes quiet. See g_vsKeepRadioAlive. */
     static void setKeepRadioAlive(bool on);

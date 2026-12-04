@@ -381,6 +381,7 @@ std::string toJson(const Config& c) {
     N("uncompressed", c.uncompressed);
     B("releaseWhenIdle", c.releaseWhenIdle);
     N("idleGrace", c.idleGrace);
+    B("alwaysOn", c.alwaysOn);   // ★★★ b101
     B("rfNotch", c.rfNotch); B("dabNotch", c.dabNotch); B("zoomSpectrum", c.zoomSpectrum); B("sharedExtras", c.sharedExtras);
     B("autoNotch", c.autoNotch); B("userNotch", c.userNotch);
     /* ★ The RSP sweep (GitHub #29). antennaPort is a NAME, not an index — see the note in the
@@ -485,6 +486,7 @@ bool fromJson(const std::string& s, Config& c, std::string& err, bool validate) 
     if (getNum(s, "uncompressed", d)) c.uncompressed = (int)d;
     getBool(s, "releaseWhenIdle", c.releaseWhenIdle);
     if (getNum(s, "idleGrace", d))   c.idleGrace = d;
+    getBool(s, "alwaysOn", c.alwaysOn);   // ★★★ b101 absent = false
     getBool(s, "rfNotch", c.rfNotch);
     getBool(s, "dabNotch", c.dabNotch);
     getBool(s, "autoNotch", c.autoNotch);
@@ -738,6 +740,7 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     I("uncompressed", r.uncompressed);
     B("releaseWhenIdle", r.releaseWhenIdle);
     N("idleGrace", r.idleGrace);
+    B("alwaysOn", r.alwaysOn);   // ★★★ b101 absent = false
     B("rfNotch", r.rfNotch);
     B("dabNotch", r.dabNotch); B("zoomSpectrum", r.zoomSpectrum); B("sharedExtras", r.sharedExtras);
     B("autoNotch", r.autoNotch); B("userNotch", r.userNotch);
@@ -838,6 +841,7 @@ std::string radioToJson(const RadioConfig& r) {
     N("uncompressed", r.uncompressed);
     B("releaseWhenIdle", r.releaseWhenIdle);
     N("idleGrace", r.idleGrace);
+    B("alwaysOn", r.alwaysOn);   // ★★★ b101 absent = false
     B("rfNotch", r.rfNotch); B("dabNotch", r.dabNotch); B("zoomSpectrum", r.zoomSpectrum); B("sharedExtras", r.sharedExtras);
     B("autoNotch", r.autoNotch); B("userNotch", r.userNotch);
     B("dabAgcOverride", r.dabAgcOverride); N("dabAgcTarget", r.dabAgcTarget); B("rfAgc", r.rfAgc); B("rspDabDecim", r.rspDabDecim); N("rfAgcStart", r.rfAgcStart); N("rspVibeAgc", r.rspVibeAgc);
@@ -932,6 +936,7 @@ void migrateSingleRadio(const std::string& json, ServerConfig& out) {
     r.uncompressed = one.uncompressed;
     r.releaseWhenIdle = one.releaseWhenIdle;
     r.idleGrace = one.idleGrace;
+    r.alwaysOn = one.alwaysOn;
     r.rfNotch = one.rfNotch; r.dabNotch = one.dabNotch; r.zoomSpectrum = one.zoomSpectrum; r.sharedExtras = one.sharedExtras;
     r.autoNotch = one.autoNotch; r.userNotch = one.userNotch;
     // ★ The RSP sweep (GitHub #29) — carried with its neighbours so a single-radio config and a
@@ -1579,6 +1584,7 @@ Config effectiveFor(const ServerConfig& s, const RadioConfig& r) {
     //   still counts, so an upgrade does not quietly switch it off.
     c.releaseWhenIdle = r.releaseWhenIdle;
     c.idleGrace = r.idleGrace;
+    c.alwaysOn = r.alwaysOn;
     c.rfNotch = r.rfNotch; c.dabNotch = r.dabNotch; c.zoomSpectrum = r.zoomSpectrum; c.sharedExtras = r.sharedExtras;
     c.autoNotch = r.autoNotch; c.userNotch = r.userNotch;
     /* ★ The RADIO's own answer wins where it has one — a three-socket RSPdx and a one-socket

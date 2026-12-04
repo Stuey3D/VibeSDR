@@ -109,6 +109,9 @@ export type VibeServerConfig = {
    *  ★ NOT the Linux "release to another program": Android's permission model means nothing else
    *    can pick the dongle up anyway, so releasing would cost the restart and buy nothing. */
   idleGraceSec?: number;
+  /** ★★★ b101 ALWAYS ON: the capture is never parked with nobody listening (the screen's "Power down the radio" off, the
+   *  Setup page's "Let go after: Never"). idleGraceSec keeps its other meanings — the mode-leave wait, the held session. */
+  alwaysOn?: boolean;
   /** What is bolted to this radio, and which of the eleven icons to draw beside it. */
   antenna?: string;
   antennaIcon?: string;
@@ -394,6 +397,7 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     decoderMax: cfg.decoderMax ?? 0,
     // ★ 300 s matches the desktop default. The radio parks; it is never handed away.
     idleGraceSec: cfg.idleGraceSec ?? 300,
+    alwaysOn: cfg.alwaysOn ?? false,   // ★★★ b101
     antenna: cfg.antenna ?? '',
     antennaIcon: cfg.antennaIcon ?? '',
     // ★★ beta88: SENT AT LAST — VibeServerBoot has read both (setAntennaPortNames, setRttySkimWorkers) since V12, the

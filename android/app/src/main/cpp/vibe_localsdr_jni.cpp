@@ -927,6 +927,13 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeSetVibeServerIdleGrace(JNIEnv*, jobject,
     vibe::LocalSdrShim::setVibeServerIdleGrace((double)sec);
 }
 
+// ★★★ b101 ALWAYS ON: never park with nobody listening (the spectrogram radio's never-idle path). The grace above keeps
+//     its other meanings (the mode-leave wait, the held session).
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetVibeServerAlwaysOn(JNIEnv*, jobject, jboolean on) {
+    vibe::LocalSdrShim::setVibeServerAlwaysOn(on == JNI_TRUE);
+}
+
 // VibeServer compatibility limits. <=0 = no cap / server default. BEFORE start().
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetVibeServerLimits(JNIEnv*, jobject,
