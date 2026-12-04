@@ -18,6 +18,7 @@
 #include <thread>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <cstddef>
 #include <complex>
 #include <memory>
@@ -3731,6 +3732,15 @@ public:
     /** Blocks the instrument dropped because it was behind — see MpxMeasure::feed. */
     unsigned measureDropped() const { return meas_.dropped(); }
     unsigned demodQueueWaits() const { return demodWaits_.load(std::memory_order_relaxed); }
+    /** ★★★ b101-bg-stall …and how long the feeder spent in those waits, all told (ns). The background worker feeds every
+     *  VFO's pipeline in turn, so one VFO's slow demodulator thread holds every other VFO up: measured, not guessed. */
+    uint64_t demodQueueWaitNs() const { return demodWaitNs_.load(std::memory_order_relaxed); }
+    /** ★★★ b101-bg-stall THE CAPTURE TIME RIDES WITH THE SAMPLES. setFeedUtc (the feeder, before feed()): the capture time
+     *  (UTC s) of the last sample about to be fed; outUtc (inside cb.audio, on whichever thread makes it): that time for
+     *  the block whose audio this is — carried through the demod worker's queue, so a consumer that cuts time slots (FT8
+     *  on audio) reads when the IQ was CAPTURED, never when a queue behind it got round to it. NaN = never set. */
+    void setFeedUtc(double utc) { feedUtc_ = utc; }
+    double outUtc() const { return outUtc_; }
     /** Run first on every worker thread this class starts (name + priority are the HOST's business:
      *  a VibeServer raises them as it does vibe-dsp). Set once, before any start(). */
     static std::function<void(const char*)>& workerInit();
@@ -4561,6 +4571,12 @@ private:
     int    audioDecim_ = 1;
     std::vector<cf32> baseBuf_, chBuf_;
     std::vector<float> demodBuf_, lpfBuf_, audioBuf_;
+    // ★★★ b101-bg-stall — LAST, so every member before keeps its offset (a prebuilt DSP library of the old layout still
+    //     reads the rest right; rebuild it anyway: build_ios.sh)
+    std::atomic<uint64_t> demodWaitNs_{0};
+    double feedUtc_ = std::numeric_limits<double>::quiet_NaN();   // the feeder's (setFeedUtc)
+    double outUtc_ = std::numeric_limits<double>::quiet_NaN();    // …the audio callback's (the demod side)
+    double demodQUtc_[kDemodQ] = {};                              // …each demod queue slot's
 };
 
 } // namespace vibedsp

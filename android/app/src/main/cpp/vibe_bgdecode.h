@@ -393,13 +393,15 @@ public:
         done_ = true;
         save(true);
     }
-    size_t saved() const { std::lock_guard<std::mutex> lk(m_); return saved_; }
+    size_t saved() const { std::lock_guard<std::mutex> lk(out_->m); return out_->saved; }
     size_t savedCount() const override { return saved(); }
+    /** ★★★ b101-bg-stall the picture's save off the decode thread (background taps — see makeGalleryTap). */
+    void setOffThread(bool on) { std::lock_guard<std::mutex> lk(m_); offThread_ = on; }
     /** ★ Listener strips dropped (no start tone, no phasing, under kChartLines) — for the tests. */
     size_t dropped() const { std::lock_guard<std::mutex> lk(m_); return dropped_; }
     /** ★★ b101 WEFAX pages dropped as static (vibe_wefax_noise.h), and strong ones kept for review — for the tests. */
-    size_t noiseDropped() const { std::lock_guard<std::mutex> lk(m_); return noiseDropped_; }
-    size_t noiseReview() const { std::lock_guard<std::mutex> lk(m_); return noiseReview_; }
+    size_t noiseDropped() const { std::lock_guard<std::mutex> lk(out_->m); return out_->noiseDropped; }
+    size_t noiseReview() const { std::lock_guard<std::mutex> lk(out_->m); return out_->noiseReview; }
     /** ★★ b101 background pictures saved without the static at their foot (no stop tone) — for the tests. */
     size_t trimmed() const { std::lock_guard<std::mutex> lk(m_); return trimmed_; }
     /** ★★★ b101 WEFAX pictures saved without a blank tail (decoders/radiofax_blank.h) — for the tests. */
@@ -478,61 +480,94 @@ private:
         const int ch = sstv_ ? 3 : 1;
         const uint32_t h = sstv_ ? (partial ? maxRow_ : h_) : maxRow_;
         px_.resize((size_t)w_ * h * ch, 255);
-        if (!sstv_) {   // ★ beta92: aligned + crisp, as the client draws it (see the class note)
-            got_.resize(h, 0);
+        // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
+        //    (taken here, at the picture's end — the rest may run later, on the TapFinisher)
+        Out o;
+        o.q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
+        o.px.swap(px_); o.got.swap(got_); o.sync.swap(sync_);
+        o.sstv = sstv_; o.w = w_; o.h = h; o.hFull = h_; o.maxRow = maxRow_; o.ch = ch; o.partial = partial;
+        o.meta = meta_; o.started = started_; o.mode = mode_; o.tag = tag_; o.log = log_;
+        if (!offThread_) { writeOut_(std::move(o), out_, store_); return; }
+        // ★★★ b101-bg-stall the slow half (repair, alignment, noise test, PNG, disk) off this thread — see TapFinisher
+        auto res = out_; gallery::Store* st = &store_;
+        auto job = std::make_shared<Out>(std::move(o));
+        TapFinisher::shared().post([job, res, st] { writeOut_(std::move(*job), res, *st); });
+    }
+    /** ★★★ b101-bg-stall what a save hands its slow half: the picture and everything said about it at its end. */
+    struct Out {
+        std::vector<uint8_t> px, got; std::vector<float> sync;
+        bool sstv = false, partial = false; uint32_t w = 0, h = 0, hFull = 0, maxRow = 0; int ch = 1;
+        capq::Quality q; gallery::Meta meta; int64_t started = 0; std::string mode, tag;
+        std::function<void(const std::string&)> log;
+    };
+    /** The save's results (the tests' counters, lastQuality / lastNoise) — shared with a save still running off-thread. */
+    struct Results {
+        std::mutex m;
+        size_t saved = 0, noiseDropped = 0, noiseReview = 0; uint64_t repairedLines = 0;
+        capq::Quality lastQ; wefaxnoise::Score lastNoise;
+    };
+    /** The slow half of save(): no tap state touched — the picture in `o`, the counters in `r`. Any thread. */
+    static void writeOut_(Out o, const std::shared_ptr<Results>& r, gallery::Store& store) {
+        auto sayL = [&](const std::string& s) {
+            const std::string line = (o.tag.empty() ? std::string() : o.tag + ": ") + s;
+            if (o.log) o.log(line); else std::fprintf(stderr, "[gallery] %s\n", line.c_str());
+        };
+        const uint32_t h = o.h;
+        if (!o.sstv) {   // ★ beta92: aligned + crisp, as the client draws it (see the class note)
+            o.got.resize(h, 0);
             // ★★★ b101 BAD-LINE REPAIR first (vibe_wefax_clean.h — chart mode as Stuart asked for it, 12-04): lines a burst or
             //     a fade ruined are replaced from the good lines either side; every other line is exactly as it came
             //     (counted, not logged: a weak chart has a few every time — the log is for decisions, not routine)
-            repairedLines_ += (uint64_t)repairBadLines(px_.data(), w_, h, got_.data());
-            wefaxfinish::finishChart(px_.data(), w_, h, got_.data(), meta_.freqHz);
-            got_.clear(); got_.shrink_to_fit();
+            const uint64_t rep = (uint64_t)repairBadLines(o.px.data(), o.w, h, o.got.data());
+            { std::lock_guard<std::mutex> lk(r->m); r->repairedLines += rep; }
+            wefaxfinish::finishChart(o.px.data(), o.w, h, o.got.data(), o.meta.freqHz);
+            o.got.clear(); o.got.shrink_to_fit();
         }
-        // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
-        capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
+        capq::Quality& q = o.q;
         /* ★★ b101 AN SSTV PICTURE'S SNR IS THE PICTURE'S (vibe_sstv_quality.h — Stuart 12-04: "−31 dB" on a readable picture):
          *  line-to-line noise in the saved picture and the decoder's own sync-pulse scores, on the same scale as before;
          *  the record's format is unchanged. */
-        if (sstv_) {
-            const std::vector<float> r = sstvq::rowsDb(px_.data(), (int)w_, (int)h, (int)std::min(h, maxRow_),
-                                                       sync_.size() >= h ? sync_.data() : nullptr);
-            sstvq::applyTo(q, r);
-            sync_.clear(); sync_.shrink_to_fit();
+        if (o.sstv) {
+            const std::vector<float> rr = sstvq::rowsDb(o.px.data(), (int)o.w, (int)h, (int)std::min(h, o.maxRow),
+                                                        o.sync.size() >= h ? o.sync.data() : nullptr);
+            sstvq::applyTo(q, rr);
+            o.sync.clear(); o.sync.shrink_to_fit();
         }
-        lastQ_ = q;
+        { std::lock_guard<std::mutex> lk(r->m); r->lastQ = q; }
         // ★★★ b101 a page with no picture anywhere is not kept (see the class note) — unless the capture was strong.
         //     ★★ 12-03 a last-resort net only: the structure test now finds faint charts (vibe_wefax_noise.h, z > 4), and
         //     no station history is consulted — a faint chart is never dropped for being from a station heard well here.
         bool review = false;
-        if (!sstv_) {
-            const wefaxnoise::Score ns = wefaxnoise::structure(px_.data(), (int)w_, (int)h);
-            lastNoise_ = ns;
+        if (!o.sstv) {
+            const wefaxnoise::Score ns = wefaxnoise::structure(o.px.data(), (int)o.w, (int)h);
+            { std::lock_guard<std::mutex> lk(r->m); r->lastNoise = ns; }
             if (!ns.keep()) {
                 const bool strong = q.haveSnr && q.avg >= kReviewSnrDb;
                 char b[320];
                 std::snprintf(b, sizeof b, "WEFAX %s %s%s %u\xc3\x97%u: no picture found (structure %.4f, keep \xe2\x89\xa5 %.3f; %s) \xe2\x80\x94 %s",
-                              gallery::freqText(meta_.freqHz).c_str(), meta_.station.empty() ? "" : "\xc2\xb7 ",
-                              meta_.station.empty() ? "" : meta_.station.c_str(), w_, h, ns.best, wefaxnoise::kKeep,
+                              gallery::freqText(o.meta.freqHz).c_str(), o.meta.station.empty() ? "" : "\xc2\xb7 ",
+                              o.meta.station.empty() ? "" : o.meta.station.c_str(), o.w, h, ns.best, wefaxnoise::kKeep,
                               q.haveSnr ? (std::to_string((int)std::lround(q.avg)) + " dB SNR").c_str() : "no SNR",
                               strong ? "KEPT for review (strong signal)" : "dropped, not saved");
-                char t[40]; const time_t tt = (time_t)started_; struct tm g{}; gmtime_r(&tt, &g);
+                char t[40]; const time_t tt = (time_t)o.started; struct tm g{}; gmtime_r(&tt, &g);
                 std::strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S UTC", &g);
-                say(std::string(b) + " [began " + t + "]");
-                if (!strong) { px_.clear(); px_.shrink_to_fit(); ++noiseDropped_; return; }
-                review = true; ++noiseReview_;
+                sayL(std::string(b) + " [began " + t + "]");
+                if (!strong) { std::lock_guard<std::mutex> lk(r->m); ++r->noiseDropped; return; }
+                review = true; { std::lock_guard<std::mutex> lk(r->m); ++r->noiseReview; }
             }
         }
-        const std::string png = png::encode((int)w_, (int)h, ch, px_.data());
-        px_.clear(); px_.shrink_to_fit();
+        const std::string png = png::encode((int)o.w, (int)h, o.ch, o.px.data());
+        o.px.clear(); o.px.shrink_to_fit();
         if (png.empty()) return;
-        gallery::Meta m = meta_;
-        m.utc = started_;
-        m.partial = partial;
+        gallery::Meta m = o.meta;
+        m.utc = o.started;
+        m.partial = o.partial;
         m.capJson = q.json();
-        m.title = (sstv_ ? "SSTV" + (mode_.empty() ? std::string() : " \xc2\xb7 " + mode_)
-                         : meta_.station.empty() ? std::string("WEFAX chart") : "WEFAX \xc2\xb7 " + meta_.station)
-                + " \xc2\xb7 " + std::to_string(w_) + "\xc3\x97" + std::to_string(h)
+        m.title = (o.sstv ? "SSTV" + (o.mode.empty() ? std::string() : " \xc2\xb7 " + o.mode)
+                          : o.meta.station.empty() ? std::string("WEFAX chart") : "WEFAX \xc2\xb7 " + o.meta.station)
+                + " \xc2\xb7 " + std::to_string(o.w) + "\xc3\x97" + std::to_string(h)
                 + (review ? " \xc2\xb7 no picture found?" : "");
-        if (!store_.add(m, "png", png).empty()) ++saved_;
+        if (!store.add(m, "png", png).empty()) { std::lock_guard<std::mutex> lk(r->m); ++r->saved; }
     }
     gallery::Store& store_;
     gallery::Meta meta_;
@@ -546,14 +581,12 @@ private:
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
     std::vector<uint8_t> px_;
-    uint64_t repairedLines_ = 0;   // ★★★ b101 bad-line repair: lines replaced, all charts (tests, diagnostics)
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
     std::vector<float> sync_;    // ★★ b101 SSTV: each row's line sync score (0x0A), NaN = none
     uint8_t act_ = 0;            // ★★ b101 the clean-up's state (0x0C)
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
-    capq::Quality lastQ_;        // …the last one saved (tests)
-    wefaxnoise::Score lastNoise_;                 // ★★ b101 the last WEFAX page's structure score (tests)
-    size_t noiseDropped_ = 0, noiseReview_ = 0;
+    std::shared_ptr<Results> out_ = std::make_shared<Results>();   // ★★★ b101-bg-stall the saves' results (writeOut_)
+    bool offThread_ = false;
     std::function<void(const std::string&)> log_;
     std::string tag_;
     void say(const std::string& s) {
@@ -561,12 +594,11 @@ private:
         if (log_) log_(line); else std::fprintf(stderr, "[gallery] %s\n", line.c_str());
     }
 public:
-    capq::Quality lastQuality() const { std::lock_guard<std::mutex> lk(m_); return lastQ_; }
-    wefaxnoise::Score lastNoise() const { std::lock_guard<std::mutex> lk(m_); return lastNoise_; }
+    capq::Quality lastQuality() const { std::lock_guard<std::mutex> lk(out_->m); return out_->lastQ; }
+    wefaxnoise::Score lastNoise() const { std::lock_guard<std::mutex> lk(out_->m); return out_->lastNoise; }
 private:
     std::string mode_;
     int64_t started_ = 0;
-    size_t saved_ = 0;
 };
 
 // ── METEOR-M LRPT: the pass's pictures, as the decoder renders them ─────────────────────────────────────────────
@@ -1289,11 +1321,15 @@ private:
 };
 
 /** ★ One factory for every decoder's gallery copy — background decoding's and a listener's alike. */
+/** ★★★ b101-bg-stall `offThread`: a picture's save (WEFAX / SSTV) runs on the TapFinisher, never on the decode thread that
+ *  ended it (GalleryImageTap::setOffThread) — background decoding's taps. */
 inline DecoderTapPtr makeGalleryTap(gallery::Store& st, const gallery::Meta& meta, std::function<double()> dial = nullptr,
-                                    std::function<void(const std::string&)> log = nullptr, const std::string& tag = "") {
+                                    std::function<void(const std::string&)> log = nullptr, const std::string& tag = "",
+                                    bool offThread = false) {
     if (meta.kind == "wefax" || meta.kind == "sstv") {
         auto t = std::make_shared<GalleryImageTap>(st, meta);
         if (log) t->setLog(std::move(log), tag);   // ★★ b101 a dropped static page is said under the VFO's name
+        t->setOffThread(offThread);
         return t;
     }
     if (meta.kind == "lrpt") return std::make_shared<LrptGalleryTap>(st, meta);
@@ -1312,8 +1348,9 @@ inline DecoderTapPtr makeGalleryTap(gallery::Store& st, const gallery::Meta& met
 /** ★★ b101 LIVE NOW (vibe_gallery_live.h): the same copy, teed for the kinds worth watching while they arrive — what the
  *  decoder hosts' Env::tap asks for (background decoding's VFOs here, a listener's decoder in the shim). */
 inline DecoderTapPtr makeLiveGalleryTap(gallery::Store& st, const gallery::Meta& meta, std::function<double()> dial = nullptr,
-                                        std::function<void(const std::string&)> log = nullptr, const std::string& tag = "") {
-    return galive::tee(makeGalleryTap(st, meta, std::move(dial), std::move(log), tag), meta);
+                                        std::function<void(const std::string&)> log = nullptr, const std::string& tag = "",
+                                        bool offThread = false) {
+    return galive::tee(makeGalleryTap(st, meta, std::move(dial), std::move(log), tag, offThread), meta);
 }
 
 // ── Priority across the box: which background VFO gives way to a listener ───────────────────────────────────────
@@ -1697,6 +1734,7 @@ public:
     void start(const Params& p) {
         stop(false);
         p_ = p;
+        frontSec_ = frontQueueSecFor(p_.sampleRate, mapceil::ramMb());
         // ★★★ beta94: background's own view of the slots — extras over the box's limit while nobody listens
         bgSlots_.reset();
         ladder_ = std::make_shared<digi::LoadLadder>();
@@ -1791,6 +1829,7 @@ public:
             place(*c);
             DecoderHost::Env env;
             env.log = p_.log;
+            env.finishOffThread = true;   // ★★★ b101-bg-stall a paused VFO's last chart is written off the front end (TapFinisher)
             env.slots = p_.slots;
             env.bgCpu = p_.cpu;   // ★★★ beta94 nobody listening: RTTY workers, Band cap and pause rule follow it
             env.bandLadder = ladder_;   // ★★★ beta94 one load ladder for every band: depth drops everywhere before a mode
@@ -1840,7 +1879,7 @@ public:
                     m.listenerOn = lo_;
                     m.lat = la0; m.lon = lo0;
                     m.lastItemAt = last;
-                    return makeLiveGalleryTap(*st, m, nullptr, lg, tag);   // ★★ b101 LIVE NOW
+                    return makeLiveGalleryTap(*st, m, nullptr, lg, tag, true);   // ★★ b101 LIVE NOW; ★★★ b101-bg-stall saved off-thread
                 };
                 const double la = p_.lat, lo = p_.lon;
                 auto lo2 = listenerOnFlag_;
@@ -1928,7 +1967,7 @@ public:
         listenerOnFlag_->store(listenerOn);
         int left = 0, back = 0;
         {
-            std::lock_guard<std::mutex> cl(chanMtx_);
+            std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "retarget");
             p_.centreHz = centreHz; p_.hwOffsetHz = hwOffsetHz; p_.listenerOn = listenerOn;
             for (auto& c : chans_) {
                 const bool was = c->inWindow;
@@ -1955,6 +1994,8 @@ public:
         qcv_.notify_all();
         if (th_.joinable()) th_.join();
         for (auto& c : chans_) { if (c->host) c->host->shutdown(); stopNdb(*c); stopHfdl(*c); if (c->fax) { stopFax(*c); for (auto& sb : c->subs) sb->host->shutdown(); } }
+        TapFinisher::shared().drain();   // ★★★ b101-bg-stall every chart the stop handed over is written before stop() returns
+        TapFinisher::logLines().drain();
         chans_.clear();
         decodingNow_.store(0); degrading_.store(false);
         easeTaken_.clear(); easePaused_.store(0); easeChips_.store(0); easeDepth_.store(false);
@@ -1974,13 +2015,13 @@ public:
     /** ★ b101 test seam: the fullest decoder audio queue (48 kHz frames) and every decoder's dropped audio — a test feeding
      *  faster than real time paces on these, so a hole it measures is its own, never a decoder's queue overflowing. */
     size_t hostsQueuedForTest() {
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "hostsQueuedForTest");
         size_t m = 0;
         for (auto& c : chans_) { if (c->host) m = std::max(m, c->host->queued()); for (auto& sb : c->subs) if (sb->host) m = std::max(m, sb->host->queued()); }
         return m;
     }
     uint64_t hostsDroppedForTest() {
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "hostsDroppedForTest");
         uint64_t d = 0;
         for (auto& c : chans_) { if (c->host) d += c->host->droppedSamples(); for (auto& sb : c->subs) if (sb->host) d += sb->host->droppedSamples(); }
         return d;
@@ -1997,10 +2038,10 @@ public:
     int picturesNow() const { return running_.load() ? picturesNow_.load(std::memory_order_relaxed) : 0; }
     uint64_t fedSamples() const { uint64_t n = 0; for (auto& c : chans_) if (c->host) n += c->host->fedSamples(); return n; }
 
-    /** ★ THE DSP THREAD'S WHOLE COST: a copy into a bounded queue. Never waits; past half a second the oldest goes. */
+    /** ★ THE DSP THREAD'S WHOLE COST: a copy into a bounded queue. Never waits; past frontQueueSec (0.5–2 s by RAM) the oldest goes. */
     /** ★ V12 2026-10-27: `captureUtc` — when the chunk's LAST sample was captured, stamped HERE on the DSP thread (NaN =
      *  now): a Band VFO's FT8/WSPR slots are cut by it, never by when this thread got round to the block (the queue may
-     *  hold half a second). A test passes its own clock. */
+     *  hold up to frontQueueSec). A test passes its own clock. */
     /** ★★★ beta92 — AND NEVER WAITS FOR THE LOCK EITHER. The worker runs at the background rung (vibe-bgdsp, nice 19):
      *  on a box its own VFOs keep busy it can be preempted in the instant it holds qm_ to pop a chunk, and a lock_guard
      *  here then parked the DSP thread behind the lowest-priority thread in the process — priority inversion, the radio
@@ -2018,6 +2059,28 @@ public:
      *  the worker. Bounded: past kHeldSec the oldest held chunk goes (counted in busyDrops_ and dropped_, bridged as
      *  before) — a worker preempted for that long is falling behind anyway, and the queue's own cap then decides. */
     static constexpr double kHeldSec = 0.25;
+    /* ★★★ b101-bg-stall THE FRONT QUEUE'S DEPTH (12-04) — what the worker may fall behind the radio before the oldest IQ
+     *  goes (to every VFO at once). It was half a second everywhere: on the RX888 (32.4 MS/s, cf32 = 259 MB/s) any stall
+     *  of the worker past 0.5 s cost every VFO the rest. A deeper queue only DELAYS — every block keeps its capture stamp
+     *  (feedIq/feedBlock's utc; Band slots, spots, WEFAX lines are cut by it, never by when the worker got to them) — and
+     *  memory is spent only while the worker is actually behind (a block or two otherwise). So a box with the RAM for it
+     *  rides out a longer stall; a small box keeps half a second, as before.
+     *      RAM (MemTotal)   budget (RAM / 24)   RX888 32.4 MS/s (259 MB/s)   RSP 8 MS/s (64 MB/s)   RTL 2.4 MS/s (19 MB/s)
+     *      < 7 GB           —                   0.5 s                          0.5 s                     0.5 s
+     *      8 GB (~7.6 GB)   325 MB              1.25 s = 325 MB                2 s = 128 MB              2 s = 38 MB
+     *      16 GB (~15.4)    657 MB              2 s = 518 MB                   2 s = 128 MB              2 s = 38 MB
+     *  (the RX888 box: 15.4 GB, 2.8 GB of it in use on 12-04 — 518 MB, only while behind, fits many times over) */
+    static constexpr double kFrontQueueSec = 0.5, kFrontQueueMaxSec = 2.0;
+    static constexpr uint64_t kFrontQueueBigRamMb = 7000, kFrontQueueRamShare = 24;
+    static double frontQueueSecFor(double rate, uint64_t ramMb) {
+        if (ramMb < kFrontQueueBigRamMb || !(rate > 0)) return kFrontQueueSec;
+        const double budget = (double)ramMb * 1048576.0 / (double)kFrontQueueRamShare;
+        return std::max(kFrontQueueSec, std::min(kFrontQueueMaxSec, budget / (rate * (double)sizeof(cf32))));
+    }
+    /** The front queue's depth now, seconds (admin, tests). */
+    double frontQueueSec() const { return frontSec_; }
+    /** ★ Test seam: the worker sleeps this long once, at its next queue item (a stall of the front end, on purpose). */
+    void stallWorkerForTest(int ms) { stallTestMs_.store(ms, std::memory_order_relaxed); }
 private:
     struct QItem;   // ★ b97 (enqueue below): defined with the queue
 public:
@@ -2034,7 +2097,7 @@ public:
     /** ★★★ b97-cpu-budget: ONE BLOCK from the radio's shared channeliser (sharedFront) — the bins the DSP thread's own
      *  forward FFT just made, copied (they are valid only inside its callback) with their block index, the capture time of
      *  the block's last sample, and whether a hole preceded it. Same hand-over as feedIq: never waits, held when the queue
-     *  is busy, the oldest out past half a second. A block of another size (the bank was rebuilt) is refused, counted. */
+     *  is busy, the oldest out past frontQueueSec. A block of another size (the bank was rebuilt) is refused, counted. */
     /** ★★ b101 `upstreamGapN`: how many capture samples the upstream hole was (0 = not known) — see feedIq. */
     void feedBlock(const cf32* bins, int nbins, long long blockIndex, double blockUtc, bool upstreamGap, size_t upstreamGapN = 0) {
         if (!running_.load(std::memory_order_relaxed) || !p_.sharedFront || nbins <= 0) return;
@@ -2074,7 +2137,7 @@ public:
                 q_.push_back(std::move(h));
             }
             held_.clear(); heldSamples_ = 0;
-            const size_t cap = (size_t)std::max(65536.0, p_.sampleRate * 0.5);
+            const size_t cap = (size_t)std::max(65536.0, p_.sampleRate * frontSec_);   // ★★★ b101-bg-stall by RAM (frontQueueSecFor)
             while (qSamples_ > cap && q_.size() > 1) {
                 const size_t k = q_.front().worth();
                 qSamples_ -= k;
@@ -2093,6 +2156,13 @@ public:
     uint64_t busyDrops() const { return busyDrops_.load(std::memory_order_relaxed); }
     /** ★ b94: chunks the DSP thread found the queue busy for and HELD (handed over with the next one) — test seam, admin. */
     uint64_t busyHeld() const { return busyHeld_.load(std::memory_order_relaxed); }
+    /** ★★★ b101-bg-stall the stall meter (see Stall): the longest worker stretch so far (ms), how many went over
+     *  kStallSayMs, and the longest any other thread held the channel lock (ms). Tests, admin. */
+    double stallMaxMs() const { return stallMaxNs_.load(std::memory_order_relaxed) / 1e6; }
+    uint64_t stallsOver() const { return stallsOver_.load(std::memory_order_relaxed); }
+    /** ★★★ b101-bg-stall the worker thread's own CPU in its cuts, all told (ns) — one core's share, for the bench. */
+    uint64_t workerCpuNs() const { return workerCpuNs_.load(std::memory_order_relaxed); }
+    double chanHoldMaxMs() const { return maxHoldNs_.load(std::memory_order_relaxed) / 1e6; }
     /** ★ b94 test seam: chunks held on the DSP thread's side now. */
     size_t heldForTest() { std::lock_guard<std::mutex> hl(heldM_); return held_.size(); }
 
@@ -2175,7 +2245,7 @@ public:
     void heatTick(int64_t nowMs, const vibethermal::OwnerRule& rule, double tempC) {
         if (!running_.load()) return;
         std::lock_guard<std::mutex> sl(slotMtx_);
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "heatTick");
         const double ref = std::isfinite(lastListenerHz_) ? lastListenerHz_ : p_.centreHz;
         std::vector<ease::Candidate> cands = easeCandidatesLocked(ref);
         bool canShed = false;
@@ -2236,7 +2306,7 @@ public:
     void easeTick(const EaseInputs& in) {
         if (!running_.load()) return;
         std::lock_guard<std::mutex> sl(slotMtx_);
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "easeTick");
         const auto now = std::chrono::steady_clock::now();
         easeCpu_.push_back({ now, vfoCpuNsLocked() });
         while (easeCpu_.size() > 2 && now - easeCpu_[1].t >= std::chrono::seconds(20)) easeCpu_.pop_front();
@@ -2356,7 +2426,7 @@ public:
     /** ★ Every VFO set up on this radio as the box's list shows it: its steps (taken, possible, the next), cost and state. */
     std::vector<budget::Item> budgetItems(const std::string& serial) {
         std::lock_guard<std::mutex> sl(slotMtx_);
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "budgetItems");
         std::vector<budget::Item> v;
         for (auto& cp : chans_) {
             const Chan& c = *cp;
@@ -2398,7 +2468,7 @@ public:
      *  never). @return false = nothing left on it. `what` says it in plain words. */
     bool budgetShed(const std::string& key, const std::string& serial, std::string& what) {
         std::lock_guard<std::mutex> sl(slotMtx_);
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "budgetShed");
         if (!running_.load()) return false;
         Chan* c = budgetFindLocked(key, serial);
         if (!c || budget::catOf(c->vfo.dec) == budget::kSafety || !c->decoding || c->eased) return false;
@@ -2425,7 +2495,7 @@ public:
     /** ★ Give the last step on one VFO back. @return false = none taken. */
     bool budgetRestore(const std::string& key, const std::string& serial, std::string& what) {
         std::lock_guard<std::mutex> sl(slotMtx_);
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "budgetRestore");
         Chan* c = budgetFindLocked(key, serial);
         if (!c) return false;
         auto f = budgetTaken_.find(c->index);
@@ -2475,7 +2545,7 @@ public:
      *  "channels", never shared out by guesswork. "cpuPct": null until two samples ≥ 1 s apart exist. */
     /** ★ V12 2026-11-24: `extra` — more fields for the runner's object, from the caller (the shim's per-thread figures). */
     std::string statusJson(const std::string& extra = std::string()) {
-        std::lock_guard<std::mutex> cl(chanMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_); ChanHold chh(*this, "statusJson");
         std::lock_guard<std::mutex> ck(cpuMtx_);
         const auto now = std::chrono::steady_clock::now();
         CpuSample cur{ now, sharedNs_.load(std::memory_order_relaxed), vfoCpuNsLocked() };
@@ -2687,6 +2757,7 @@ private:
             sb->rx->setRdsEnabled(false);
             DecoderHost::Env env;
             env.log = p_.log;
+            env.finishOffThread = true;   // ★★★ b101-bg-stall a paused VFO's last chart is written off the front end (TapFinisher)
             env.slots = nullptr;                 // ★ the VFO's one slot covers every channel
             env.noReplay = true;
             const double dial = sb->dialHz;
@@ -2711,7 +2782,7 @@ private:
                     m.profile = "Profile " + std::to_string(pi + 1);
                     m.listenerOn = lo_; m.lat = la0; m.lon = lo0; m.lastItemAt = last;
                     m.station = station;
-                    return makeLiveGalleryTap(*st, m, nullptr, lg, tag);   // ★★ b101 LIVE NOW
+                    return makeLiveGalleryTap(*st, m, nullptr, lg, tag, true);   // ★★ b101 LIVE NOW; ★★★ b101-bg-stall saved off-thread
                 };
             }
             sb->host = std::make_shared<DecoderHost>(env, "bg:" + std::to_string(i) + ":" + wefaxst::khzText(f));
@@ -2725,7 +2796,7 @@ private:
     }
     static void faxAudioCb(void* ctx, const float* pcm, int frames, int ch, int) {
         auto* sb = (Chan::FaxSub*)ctx;
-        if (sb && sb->host && frames > 0) sb->host->feed(pcm, frames, ch == 2 ? 2 : 1);
+        if (sb && sb->host && frames > 0) sb->host->feed(pcm, frames, ch == 2 ? 2 : 1, sb->rx ? sb->rx->outUtc() : NAN);
     }
     /** Cut each channel against the current centre; the VFO is in the window when any of its frequencies is. */
     void placeFax(Chan& c, double binHz) {
@@ -2875,7 +2946,10 @@ private:
     static void audioCb(void* ctx, const float* pcm, int frames, int ch, int) {
         auto* c = (Chan*)ctx;
         testBurn(frames);
-        if (c && c->host && frames > 0) c->host->feed(pcm, frames, ch == 2 ? 2 : 1);
+        // ★★★ b101-bg-stall the CAPTURE time of this audio (RxPipeline::outUtc — the block it came from), never "now": a
+        //     single-frequency FT8 / FT4 VFO's slots are cut by it, and the front queue may hold this block up to
+        //     frontQueueSecFor seconds before the worker cuts it
+        if (c && c->host && frames > 0) c->host->feed(pcm, frames, ch == 2 ? 2 : 1, c->rx ? c->rx->outUtc() : NAN);
     }
     /** ★ TEST-ONLY (scripts/test-server-iq-priority.mjs, beta92): VIBESERVER_BG_TEST_BURN=k makes every background VFO's
      *  demodulator thread (vibe-bgdemod — this callback's thread) spin k × each audio block's duration, so a profile
@@ -3054,9 +3128,18 @@ private:
         }
         return v;
     }
-    void say(const std::string& s) { if (p_.log) p_.log(s); }
+    /** ★★★ b101-bg-stall on the worker (the front end every VFO hangs off) a line is handed to its own thread
+     *  (TapFinisher::logLines — a log write can wait on a slow logger); anywhere else it is written here, as ever. */
+    void say(const std::string& s) {
+        if (!p_.log) return;
+        if (std::this_thread::get_id() == workerId_.load(std::memory_order_relaxed)) {
+            auto f = p_.log;
+            TapFinisher::logLines().post([f, s] { f(s); });
+        } else p_.log(s);
+    }
     void loop() {
-        vibeBackgroundFrontThread("vibe-bgdsp");   // ★★★ beta92 the back seat; b97 one notch above its own decoders (vibe_thread.h)
+        vibeBackgroundFrontThread("vibe-bgdsp");
+        workerId_.store(std::this_thread::get_id(), std::memory_order_relaxed);   // ★★★ beta92 the back seat; b97 one notch above its own decoders (vibe_thread.h)
         auto lastYieldCheck = std::chrono::steady_clock::now();
         for (;;) {
             std::vector<cf32> buf; bool gap = false; double bufUtc = 0; size_t gapN = 0;
@@ -3076,6 +3159,8 @@ private:
                 }
             }
             const auto now = std::chrono::steady_clock::now();
+            Stall st; st.t0 = now; st.cpu0 = vibeThreadCpuNs();   // ★★★ b101-bg-stall: this stretch, stage by stage
+            if (const int ms = stallTestMs_.exchange(0, std::memory_order_relaxed)) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
             /* ★★ DROPS, INTO THE LOG, once a minute when there were any (2026-10-22): the IQ queue (this thread fell behind
              *  the radio) and each VFO's decoder queue (its decoder fell behind). A message split on a quiet box must be
              *  explainable from the log the next morning. */
@@ -3106,10 +3191,15 @@ private:
                 }
             }
             if (now - lastYieldCheck > std::chrono::milliseconds(500)) { lastYieldCheck = now; slotTick(); }
-            if (buf.empty()) continue;
-            if (gap || upGap || gapN > 0) { std::lock_guard<std::mutex> cl(chanMtx_); flushBatches(); }   // ★ rx888-everything: in order before a hole
+            st.mark(Stall::kSlot);   // ★ housekeeping: the minute's drop lines, the slot tick (and a test's stall)
+            if (buf.empty()) { st.end(*this); continue; }
+            if (gap || upGap || gapN > 0) {   // ★ rx888-everything: in order before a hole
+                std::lock_guard<std::mutex> cl(chanMtx_); st.mark(Stall::kLock); flushBatches(); st.mark(Stall::kFlush); }
             if (gap || upGap) for (auto& c : chans_) { if (c->rx) c->rx->noteInputGap(); for (auto& sb : c->subs) sb->rx->noteInputGap(); }
+            st.mark(Stall::kFlush);
             std::lock_guard<std::mutex> cl(chanMtx_);
+            st.mark(Stall::kLock);
+            struct StallEnd { Stall& s; BgRunner& r; ~StallEnd() { s.end(r); } } stEnd{ st, *this };   // ★ every exit below
             /* ★★ b97-cpu-budget: NOTHING decoding (every VFO paused — by listeners, the easing or the box's budget, or out of
              *  the window) = no forward FFT either. It used to run for nobody: a fully paused runner still cost its whole
              *  channeliser (the RSP1B's ~1 core at 8 MS/s). A VFO that resumes is told its input had a gap (slotTick). */
@@ -3129,12 +3219,14 @@ private:
                 if (c->rx && isPictureDecoder(c->vfo.dec)) bridgePicture(*c->rx, c->rate, gapN, c->gapCarry);
                 for (auto& sb : c->subs) if (sb->running) bridgePicture(*sb->rx, sb->rate, gapN, sb->gapCarry);
             }
+            st.mark(Stall::kBridge);
             // ★ V12 beta 4: what this thread costs, on its OWN clock — the shared FFT, and each VFO's cut + demodulator.
             const uint64_t t0 = vibeThreadCpuNs();
             uint64_t perVfo = 0;
             /* ★ THE CAPTURE TIME OF EACH BLOCK (vibe_wide_tap.h's rule): the channeliser completes block j when its
              *  (j+1)·hop-th input sample is in, and this chunk's last sample was captured at bufUtc — so a block ending k
              *  samples before the chunk's end was captured k / rate earlier. Only a Band VFO reads it. */
+            curStall_ = &st;
             if (isBlock) {
                 // ★★★ b97: the radio's own shared bank already transformed this block — no forward FFT here at all
                 processBlock(buf.data(), blockBi, bufUtc, perVfo);
@@ -3149,10 +3241,52 @@ private:
                 processBlock(bins, bi, utc, perVfo);
             });
             }
+            curStall_ = nullptr;
+            st.mark(Stall::kCut);
             const uint64_t all = vibeThreadCpuNs() - t0;
             sharedNs_.fetch_add(all > perVfo ? all - perVfo : 0, std::memory_order_relaxed);
+            workerCpuNs_.fetch_add(all, std::memory_order_relaxed);
         }
     }
+    /** ★★★ b101-bg-stall one worker stretch (a queue item: housekeeping, the hole's flush and bridge, the lock, the cut) on
+     *  the wall clock, stage by stage, and the slowest VFO inside the cut (its wall time beside its CPU time). */
+    struct Stall {
+        enum { kSlot, kFlush, kLock, kBridge, kCut, kN };
+        std::chrono::steady_clock::time_point t0, at{};
+        uint64_t cpu0 = 0;
+        int64_t ns[kN] = {};
+        int64_t vfoWallNs = 0, vfoCpuNs = 0; const Chan* vfo = nullptr;   // ★ the slowest VFO's one block in this stretch
+        void mark(int k) {
+            const auto n = std::chrono::steady_clock::now();
+            ns[k] += (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(n - (at.time_since_epoch().count() ? at : t0)).count();
+            at = n;
+        }
+        void vfoTook(const Chan* c, int64_t wall, int64_t cpu) { if (wall > vfoWallNs) { vfoWallNs = wall; vfoCpuNs = cpu; vfo = c; } }
+        void end(BgRunner& r) {
+            const auto n = std::chrono::steady_clock::now();
+            const int64_t tot = (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(n - t0).count();
+            int64_t m = r.stallMaxNs_.load(std::memory_order_relaxed);
+            while (tot > m && !r.stallMaxNs_.compare_exchange_weak(m, tot, std::memory_order_relaxed)) {}
+            if (tot < kStallSayMs * 1000000LL) return;
+            r.stallsOver_.fetch_add(1, std::memory_order_relaxed);
+            if (n - r.lastStallSay_ < std::chrono::seconds(10)) return;   // ★ one line per 10 s at most (the count goes on)
+            r.lastStallSay_ = n;
+            const uint64_t cpu = vibeThreadCpuNs() - cpu0;
+            char b[480];
+            std::snprintf(b, sizeof b, "background decoding: the front end was held up %.0f ms (its own CPU %.0f ms) — housekeeping %.0f, "
+                          "hole flush %.0f, waiting for the channel lock %.0f (last long hold: %s %.0f ms), hole bridge %.0f, the cut %.0f ms",
+                          tot / 1e6, cpu / 1e6, ns[kSlot] / 1e6, ns[kFlush] / 1e6, ns[kLock] / 1e6, r.lastHolder_.load(std::memory_order_relaxed),
+                          r.lastHoldNs_.load(std::memory_order_relaxed) / 1e6, ns[kBridge] / 1e6, ns[kCut] / 1e6);
+            std::string l = b;
+            if (vfo) {
+                std::snprintf(b, sizeof b, "; slowest VFO %s %.0f ms (its CPU %.0f ms)", r.name(*vfo).c_str(), vfoWallNs / 1e6, vfoCpuNs / 1e6);
+                l += b;
+            }
+            r.say(l);
+        }
+    };
+    static constexpr int kStallSayMs = 200;
+    Stall* curStall_ = nullptr;   // ★ the worker's own (processBlock reads it)
 
     /** ★★★ rx888-everything — BATCH A CHANNEL'S SLICE before it wakes anybody. A shared bank at 32.4 MS/s makes 1318
      *  blocks a second; handing each VFO's few dozen samples on per block woke every demodulator thread (and through it
@@ -3186,6 +3320,7 @@ private:
         for (auto& c : chans_) {
             if (!c->decoding) continue;          // ★ a paused or out-of-window channel costs nothing
             const uint64_t a = vibeThreadCpuNs();
+            const auto aw = std::chrono::steady_clock::now();
             if (c->band) feedBand(*c, bins, bi, utc);
             else if (c->fax) {
                 // ★ V12: each ticked WEFAX frequency inside the window — its own cut and demodulator, as a VFO's
@@ -3196,6 +3331,7 @@ private:
                                               sb->dialHz - p_.centreHz - p_.hwOffsetHz - sb->centreBin * binHz, false);
                                    if (sb->host) sb->host->cleanupToTap(sb->radar.engaged() ? 1 : 0); }
                     auto* rx = sb->rx.get();
+                    rx->setFeedUtc(utc);   // ★★★ b101-bg-stall the capture time rides with the samples (faxAudioCb)
                     feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
             }
@@ -3214,12 +3350,13 @@ private:
                                                     c->vfo.hz - p_.centreHz - p_.hwOffsetHz - c->centreBin * binHz, c->vfo.mode == "lsb");
                                          if (c->host) c->host->cleanupToTap(c->radar.engaged() ? 1 : 0); }
             if (got > 0) {
-                if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
+                if (c->rx) { auto* rx = c->rx.get(); rx->setFeedUtc(utc); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
             }
             }
             const uint64_t d = vibeThreadCpuNs() - a;
             c->demodNs.fetch_add(d, std::memory_order_relaxed); perVfo += d;
+            if (curStall_) curStall_->vfoTook(c.get(), (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - aw).count(), (int64_t)d);
         }
     }
     /** ★★★ b101 one slice block through a background WEFAX channel's radar canceller, in place; engaging / releasing is logged. */
@@ -3366,6 +3503,32 @@ private:
     std::atomic<double> frontDropPerMin_{0.0};
     std::shared_ptr<digi::LoadLadder> ladder_ = std::make_shared<digi::LoadLadder>();   // ★ beta94: every Band VFO's
     std::mutex chanMtx_;   // ★ the worker's channel cut vs retarget()
+    /* ★★★ b101-bg-stall THE FRONT END'S STALL METER (12-04). The worker is the one thread every background VFO hangs off; a
+     *  stall of it longer than the front queue (kFrontQueueSec…) is IQ lost to ALL of them at once — on the RX888 Pinneberg
+     *  3855 and 7880 both lost 1.1 s at 15:29 on a box at load 6 of 12. So every stretch it is held up is measured on the
+     *  wall clock beside its own CPU clock (wall ≫ CPU = it waited — a lock, a full demodulator queue, a disk — not the CPU),
+     *  stage by stage, and a long one is said in the log. ChanHold: who held chanMtx_ (any thread but the worker) and for
+     *  how long — the worker's wait for it is only explainable with the holder's name. */
+    struct ChanHold {
+        BgRunner& r; const char* who; std::chrono::steady_clock::time_point t0;
+        ChanHold(BgRunner& rr, const char* w) : r(rr), who(w), t0(std::chrono::steady_clock::now()) {}
+        ~ChanHold() {
+            const int64_t ns = (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            if (ns >= kHoldNoteNs) { r.lastHolder_.store(who, std::memory_order_relaxed); r.lastHoldNs_.store(ns, std::memory_order_relaxed); }
+            int64_t m = r.maxHoldNs_.load(std::memory_order_relaxed);
+            while (ns > m && !r.maxHoldNs_.compare_exchange_weak(m, ns, std::memory_order_relaxed)) {}
+        }
+    };
+    static constexpr int64_t kHoldNoteNs = 20000000;   // ★ 20 ms: a hold worth naming
+    std::atomic<const char*> lastHolder_{""};
+    std::atomic<int64_t> lastHoldNs_{0}, maxHoldNs_{0};
+    std::atomic<int64_t> stallMaxNs_{0};      // ★ the longest single worker stretch (one queue item, start to end), ns
+    std::atomic<uint64_t> stallsOver_{0};
+    std::atomic<uint64_t> workerCpuNs_{0};
+    double frontSec_ = kFrontQueueSec;     // ★★★ b101-bg-stall set at start (frontQueueSecFor)
+    std::atomic<int> stallTestMs_{0};
+    std::atomic<std::thread::id> workerId_{};     // ★ stretches over kStallSayMs
+    std::chrono::steady_clock::time_point lastStallSay_{};
     std::shared_ptr<std::atomic<bool>> listenerOnFlag_ = std::make_shared<std::atomic<bool>>(false);   // ★ the worker's slotTick and a test's slotTickForTest
     std::atomic<uint64_t> dropped_{0};
     std::atomic<uint64_t> bridgedPicture_{0};   // ★ b98: see bridgePicture

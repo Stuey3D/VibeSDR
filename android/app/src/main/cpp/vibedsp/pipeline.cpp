@@ -134,6 +134,7 @@ void RxPipeline::startDemodThread_() {
             const int nc = demodQn_[demodHead_];
             const bool gap = demodQGap_[demodHead_];
             const float guard = demodQGuard_[demodHead_];
+            outUtc_ = demodQUtc_[demodHead_];   // ★★★ b101-bg-stall the block's capture time, for cb.audio (outUtc)
             demodBusy_ = true;
             lk.unlock();
             demodTail_(demodIn_, nc, gap, guard);
@@ -154,7 +155,10 @@ void RxPipeline::enqueueDemod_(const cf32* ch, int nc, bool gap, float guardSec)
         demodWaits_.fetch_add(1, std::memory_order_relaxed);
         const int resume = demodResume_();   // ★ depth 4: one free slot, as always; deeper: half the queue (setDemodQueueDepth)
         ++demodIdleWaiters_;
+        const auto w0 = std::chrono::steady_clock::now();
         demodIdleCv_.wait(lk, [this, resume] { return demodCount_ <= resume; });
+        demodWaitNs_.fetch_add((uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w0).count(),
+                               std::memory_order_relaxed);
         --demodIdleWaiters_;
     }
     const int slot = (demodHead_ + demodCount_) % kDemodQ;
@@ -162,6 +166,7 @@ void RxPipeline::enqueueDemod_(const cf32* ch, int nc, bool gap, float guardSec)
     demodQn_[slot] = nc;
     demodQGap_[slot] = gap;
     demodQGuard_[slot] = guardSec;
+    demodQUtc_[slot] = feedUtc_;
     // ★ The worker sleeps only on an EMPTY queue (its predicate, under this lock), so only the push that makes it
     //   non-empty needs to wake it; while it works it takes the next block without being told.
     const bool wake = demodCount_ == 0;
@@ -1267,6 +1272,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         //   on vibe-demod. The channel block is handed over whole; a full queue is WAITED for, never
         //   dropped — a hole in the channel is a click, and a late block is only a late block.
         if (demodOn_) { enqueueDemod_(chBuf_.data(), nc, gap, guardSec); return; }
+        outUtc_ = feedUtc_;
         demodTail_(chBuf_, nc, gap, guardSec);
     }
 }

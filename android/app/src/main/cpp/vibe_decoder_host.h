@@ -317,6 +317,74 @@ struct DecoderTap {
 };
 using DecoderTapPtr = std::shared_ptr<DecoderTap>;
 
+/* ★★★ b101-bg-stall (12-04) THE TAP FINISHER — a gallery tap's LAST WRITE, off the stopping thread. Stopping a decoder
+ * finishes its gallery copy (DecoderTap::finish), and for a WEFAX chart that is the whole save: bad-line repair, the
+ * bar / paper alignment, the noise test, a 1809×2352 PNG and the disk write — 270 ms on an M5 Pro with an idle disk, far
+ * more on the RX888 box's busy root disk. A BACKGROUND VFO is paused from the front end's own thread (slotTick) or under
+ * its channel lock (the box's budget, the easing, a retune), so that save stopped every background VFO's IQ for its
+ * length, and the front queue (half a second) overflowed. A background host hands the finish here instead (Env::
+ * finishOffThread): one thread, the background rung, the taps in the order their decoders stopped. The tap is already
+ * out of its host (nothing more can reach it), so the save is exactly what it was — only where it runs moved.
+ * ★ drain(): waits until every tap handed over is written (BgRunner::stop, the tests). */
+class TapFinisher {
+public:
+    static TapFinisher& shared() { static TapFinisher f("vibe-tapsave", 0); return f; }
+    /** ★★★ b101-bg-stall …and the background front end's LOG LINES the same way (BgRunner::say on its worker): a log write
+     *  is a write to stderr — a pipe into docker's logger on the RX888 box, which waits when that logger does (a busy root
+     *  disk) — so the one thread every VFO hangs off never makes it. Its own thread: a line never waits behind a chart.
+     *  Bounded (kLogCap lines queued; past it a line is counted, not queued). */
+    static TapFinisher& logLines() { static TapFinisher f("vibe-bglog", kLogCap); return f; }
+    static constexpr size_t kLogCap = 512;
+    TapFinisher(const char* name, size_t cap) : name_(name), cap_(cap) {}
+    void post(std::function<void()> job) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (cap_ && q_.size() >= cap_) { refused_.fetch_add(1, std::memory_order_relaxed); return; }
+            if (!th_.joinable()) th_ = std::thread([this] { loop_(); });
+            q_.push_back(std::move(job));
+        }
+        cv_.notify_all();
+    }
+    /** Every tap handed over so far is finished (its chart written). */
+    void drain() {
+        std::unique_lock<std::mutex> lk(m_);
+        idle_.wait(lk, [this] { return q_.empty() && !busy_; });
+    }
+    uint64_t finished() const { return done_.load(std::memory_order_relaxed); }
+    uint64_t refused() const { return refused_.load(std::memory_order_relaxed); }
+    ~TapFinisher() {
+        { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
+        cv_.notify_all();
+        if (th_.joinable()) th_.join();
+    }
+private:
+    void loop_() {
+        vibeBackgroundThread(name_);
+        std::unique_lock<std::mutex> lk(m_);
+        for (;;) {
+            cv_.wait(lk, [this] { return !q_.empty() || stop_; });
+            if (q_.empty()) return;   // ★ stopping with nothing left (a stop never drops a chart)
+            std::function<void()> j = std::move(q_.front());
+            q_.pop_front();
+            busy_ = true;
+            lk.unlock();
+            j();
+            j = nullptr;   // ★ the tap's last reference goes here, not under the lock
+            lk.lock();
+            busy_ = false;
+            done_.fetch_add(1, std::memory_order_relaxed);
+            if (q_.empty()) idle_.notify_all();
+        }
+    }
+    std::mutex m_;
+    std::condition_variable cv_, idle_;
+    std::deque<std::function<void()>> q_;
+    bool busy_ = false, stop_ = false;
+    std::atomic<uint64_t> done_{0}, refused_{0};
+    const char* name_; size_t cap_;
+    std::thread th_;
+};
+
 class DecoderHost {
 public:
     struct Env {
@@ -430,6 +498,9 @@ public:
         /** ★ No joiner can ever attach (a background WEFAX-stations channel): the picture in progress is not copied for one
          *  (up to kReplayMax, 4 MB, a decoder) — memory bounded to the gallery's own copy. */
         bool noReplay = false;
+        /** ★★★ b101-bg-stall a stopped decoder's gallery copy is finished on the TapFinisher, not on the thread that stopped
+         *  it (a background VFO: that thread is the front end every VFO hangs off, or holds its lock). */
+        bool finishOffThread = false;
         /** ★ DEVELOPER CAPTURE ONLY (vibe_dec_dump.h, VIBE_DEC_AUDIO_DUMP): the server's words for what this host's audio
          *  went through — dial, mode, IF filter, squelch, gain … — asked once a second on the decode thread with no host
          *  lock held, and only while a capture runs. Empty = the capture's lines carry the queue figures alone. */
@@ -1415,8 +1486,18 @@ private:
         skyFlush_();   // ★★★ b100 the other birds' last dots to the store now
         // ★ The gallery's copy is finished FIRST, while nothing more can arrive: what it holds is written now.
         { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(tap_); }
-          if (t) t->finish(running_());
-          if (wefax_) wefaxHourLocked_(true, t ? t->savedCount() : 0); }   // ★ the part-hour, with the chart just written
+          // ★ the part-hour, with the chart just written — said once the tap has written it, wherever that runs
+          std::function<void(size_t)> hour = wefax_ ? wefaxHourLineLocked_(true) : nullptr;
+          const bool interrupted = running_();
+          if (t && env_.finishOffThread) {   // ★★★ b101-bg-stall see TapFinisher
+              // ★ the line goes on the queue AFTER the finish: a background picture tap queues its own write there too (FIFO)
+              TapFinisher::shared().post([t, interrupted, hour] {
+                  t->finish(interrupted);
+                  if (hour) TapFinisher::shared().post([t, hour] { hour(t->savedCount()); }); });
+          } else {
+              if (t) t->finish(interrupted);
+              if (hour) hour(t ? t->savedCount() : 0);
+          } }
         wefaxHourAt_ = {};
         delete fsk_;   fsk_ = nullptr;
         delete fskIq_; fskIq_ = nullptr;   // ★★★ b101 (hfIq_ is given back below, with the other HF data decoders')
@@ -1464,7 +1545,7 @@ private:
         sarsat_.reset();
         if (navIq_.exchange(false)) navIqRunning().fetch_sub(1);
         ale_.reset();
-        { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(cwTap_); } if (t) t->finish(true); }
+        { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(cwTap_); } finishTap_(std::move(t)); }
         if (!bandIq_.load()) { std::lock_guard<std::mutex> lk(qM_); qi_.clear(); qiFrames_ = 0; qiMainSec_ = 0; holePend_.fill(0.0); }   // ★ Band spots may still want it
         // ★★★ b101-lrpt-buffer …and the seconds with it: a stale count (up to the deep queue's 8 s) made the NEXT decoder's
         //     first blocks read as "behind" and dropped them
@@ -1479,13 +1560,32 @@ private:
      *  moved out of the window, the profile changed): the part-hour is said if it was at least a twelfth of an hour.
      *  `savedNow`: the gallery tap's count of charts written this run. */
     void wefaxHourLocked_(bool ending, size_t savedNow) {
-        if (!wefax_ || env_.wefaxHourly.empty() || wefaxHourAt_ == std::chrono::steady_clock::time_point{}) return;
+        auto f = wefaxHourLineLocked_(ending);
+        wefaxSavedBase_ = savedNow;
+        if (f) f(savedNow);
+    }
+    /** ★★★ b101-bg-stall …the same line in two halves: the decoder's hour taken NOW (decMtx_ held), the line said when
+     *  the tap's count is known (`savedNow`) — after its last chart is written, which a background host does on the
+     *  TapFinisher. Empty = nothing to say. Self-contained: it may run after this host is gone. */
+    /** ★★★ b101-bg-stall a tap out of its host, finished where Env::finishOffThread says (see TapFinisher). */
+    void finishTap_(DecoderTapPtr t) {
+        if (!t) return;
+        if (env_.finishOffThread) TapFinisher::shared().post([t] { t->finish(true); });
+        else t->finish(true);
+    }
+    std::function<void(size_t)> wefaxHourLineLocked_(bool ending) {
+        if (!wefax_ || env_.wefaxHourly.empty() || wefaxHourAt_ == std::chrono::steady_clock::time_point{}) return nullptr;
         const auto now = std::chrono::steady_clock::now();
         const double secs = std::chrono::duration<double>(now - wefaxHourAt_).count();
         const WefaxDecoder::Stats st = wefax_->takeStats();
-        const size_t saved = savedNow >= wefaxSavedBase_ ? savedNow - wefaxSavedBase_ : savedNow;
-        wefaxHourAt_ = now; wefaxSavedBase_ = savedNow;
-        if (ending && secs < env_.wefaxHourSecs / 12.0) return;
+        const size_t base = wefaxSavedBase_;
+        wefaxHourAt_ = now;
+        // ★ the next hour's base is the caller's (wefaxHourLocked_; a stopping run's next run starts at 0)
+        if (ending && secs < env_.wefaxHourSecs / 12.0) return nullptr;
+        const std::string who = env_.wefaxHourly;
+        auto logf = env_.log;
+        return [st, secs, base, ending, who, logf](size_t savedNow) {
+        const size_t saved = savedNow >= base ? savedNow - base : savedNow;
         auto db = [](double p) { return p > 1e-12 ? 10.0 * std::log10(p) : -120.0; };
         const double rms = st.samples ? db(st.sumSq / (double)st.samples) : -120.0;
         const double pk = st.peak > 0 ? 20.0 * std::log10(st.peak / 32768.0) : -120.0;
@@ -1494,11 +1594,12 @@ private:
                       "(%d start a chart; strongest line %.1f, a tone line reads over %.1f), stop tone at best %d of %d; phasing at best "
                       "%d of %d lines agreeing (%d start a chart without a tone); %d chart(s) begun, %zu saved; phasing %d used, %d rejected; "
                       "%d begun out of the noise (no start tone or phasing), %d of them abandoned as static",
-                      ending ? "the part-hour before it stopped" : "the last hour", (env_.wefaxHourly + (ending ? " (" + std::to_string((int)std::lround(secs / 60.0)) + " min)" : std::string())).c_str(),
+                      ending ? "the part-hour before it stopped" : "the last hour", (who + (ending ? " (" + std::to_string((int)std::lround(secs / 60.0)) + " min)" : std::string())).c_str(),
                       rms, pk, (unsigned long long)st.lines, st.bestStartHits, WefaxDecoder::kToneWindow(), WefaxDecoder::kToneHits(), st.bestStartLevel, WefaxDecoder::kToneLevel(),
                       st.bestStopHits, WefaxDecoder::kToneWindow(), st.bestLookAgree, WefaxDecoder::kLookWindow(), WefaxDecoder::kLookHits(),
                       st.starts, saved, st.phasedUsed, st.phasedRejected, st.noiseStarts, st.abandoned);
-        log(b);
+        if (logf) logf(b);
+        };
     }
     std::vector<DecoderPeerPtr> snapshotPeers() {
         std::lock_guard<std::mutex> lk(peerMtx_);
@@ -3044,7 +3145,7 @@ private:
         if (spotter_) { spotSkipBase_ += spotter_->slotsSkipped(); spotShedBase_ += spotter_->periodsShed(); }
         iqSpotter_.reset();          // ★ beta91: the CW / RTTY / PSKW engines first (they read the audio spotter's skips)
         spotter_.reset();            // ★ joins the engines' workers (an FT8 decode in progress is aborted, not waited for)
-        if (finishTap) { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(spotTap_); } if (t) t->finish(true); }
+        if (finishTap) { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(spotTap_); } finishTap_(std::move(t)); }
     }
 public:
     static const char* bandFor(double hz) {
@@ -3077,8 +3178,16 @@ private:
             // ★★★ b101 never asleep for ever: every few seconds the WEFAX watchdog looks, audio or none (a paused background VFO
             //     sends nothing at all — Wiluna 12-03, a chart held open 6 h 20 min)
             const bool work = qCv_.wait_for(lk, std::chrono::seconds(kWatchdogTickS),
-                                            [this] { return !q_.empty() || !qi_.empty() || !qc_.empty() || qStop_; });
+                                            [this] { return !q_.empty() || !qi_.empty() || !qc_.empty() || qStop_ || cleanupPend_; });
             if (qStop_) return;
+            if (cleanupPend_) {   // ★★★ b101-bg-stall the clean-up state cleanupToTap noted, told to the tap from HERE
+                cleanupPend_ = false;
+                lk.unlock();
+                const int bits = cleanupTapBits_.load(std::memory_order_relaxed);
+                if (const DecoderTapPtr t = tap()) { const uint8_t m[2] = { 0x0C, (uint8_t)bits }; t->frame(m, 2); }
+                lk.lock();
+                if (q_.empty() && qi_.empty() && qc_.empty() && !qStop_) continue;
+            }
             if (!work || steadySecs() - watchdogAt_ >= kWatchdogTickS) {
                 watchdogAt_ = steadySecs();
                 lk.unlock();
@@ -3358,10 +3467,15 @@ public:
      *  the FM tracking filter, removed 12-04 — never set now, still read on old items) → this decoder's gallery tap ONLY
      *  (0x0C; never a client), on change. Public: a background channel's canceller runs on its slice, before its host
      *  (vibe_bgdecode.h), and says so here. Any thread. */
+    /* ★★★ b101-bg-stall (12-04) NEVER THE CALLER'S THREAD: the caller is the background front end (vibe_bgdecode.h
+     *  processBlock — every VFO's one worker), and a gallery tap's frame() takes the tap's lock, which a WEFAX chart's save
+     *  holds for its whole repair + finish + PNG + disk write (1809×2352: 270 ms on an M5 Pro, an idle disk). So the state
+     *  is only noted here (an atomic) and this host's own decode thread tells the tap before its next block (loop_). */
     void cleanupToTap(int bits) {
         bits &= 1;
         if (cleanupTapBits_.exchange(bits, std::memory_order_relaxed) == bits) return;
-        if (const DecoderTapPtr t = tap()) { const uint8_t m[2] = { 0x0C, (uint8_t)bits }; t->frame(m, 2); }
+        { std::lock_guard<std::mutex> lk(qM_); cleanupPend_ = true; }
+        qCv_.notify_one();
     }
     static RadarMode radarCancelFor(const std::string& ext) {
         if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;
@@ -3733,7 +3847,8 @@ private:
     TapAudio tapAudio_;
     // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
     PeriodicCanceller radar_;
-    std::atomic<int> cleanupTapBits_{0};   // ★★ b101 the clean-up state last told the gallery tap (cleanupToTap)
+    std::atomic<int> cleanupTapBits_{0};
+    bool cleanupPend_ = false;   // ★★★ b101-bg-stall (qM_) the decode thread owes the tap the bits above   // ★★ b101 the clean-up state last told the gallery tap (cleanupToTap)
     double radarDial_ = 0, radarMapAt_ = 0;   // …and when the signal's band was last placed (once a second)
     std::string radarNote_;
     bool radarActive_ = false;
