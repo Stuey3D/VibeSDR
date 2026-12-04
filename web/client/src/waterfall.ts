@@ -804,7 +804,7 @@ export class Waterfall {
 
     // ★★ An undrawn cur joins the pending group before it rolls to prev (wfCombine.ts WfRowMerge).
     this.merge.arrive(this.pacer.clocked, this.curRow, this.curLo, this.curSpan, this.curK);
-    this.curK = dbPerUnit(frame.dbMin, frame.dbMax);
+    this.curK = dbPerUnit(frame.dbMin, frame.wfDbMax);   // PROTOTYPE: the rows' own (waterfall) window
     // Roll cur -> prev, and copy in the new row (frame.row is a reused buffer).
     if (!this.curRow || this.curRow.length !== row.length) {
       this.prevRow = new Uint8Array(row);
@@ -1115,7 +1115,7 @@ export class Waterfall {
 
   /** dB → the detailed rows' own palette index (SignalProcessor's mapping: brightness, the auto range, the 14.97 clip). */
   private _idxFn(): (db: number) => number {
-    const r = this.proc.getRange(), bright = this.proc.getSettings().wfBrightness || 0;
+    const r = this.proc.getWfRange(), bright = this.proc.getSettings().wfBrightness || 0;   // PROTOTYPE: the waterfall window
     const range = r.dbMax - r.dbMin > 0 ? r.dbMax - r.dbMin : 1, CLIP = 14.97, off = this.wideOff;
     return (db: number) => {
       const nrm = Math.max(0, Math.min(1, (db + off + bright - r.dbMin) / range));

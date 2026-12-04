@@ -105,6 +105,30 @@ import { WF_BRIGHT_BASE } from '../utils/wfBright.ts';   // ★ .ts: node runs t
 
 const MIN_RANGE_DB = 30;
 
+// ── PROTOTYPE (wf-autorange-proto, 2026-12-04 — NOT SHIPPED): THE FEW-GIANTS WATERFALL CEILING ──
+// At night on 40 m with the 41 m broadcasters in view, the ceiling (the trimmed peak) stretches to them: Stuart's
+// screenshots ran -49…-99 with them in view against -70…-102 on 40 m alone, and the floor and the faint CW/digital
+// traces went dark. M9PSY fought the same on UberSDR. Stuart 12-04: "I'm happy to let strong AM signals clip visually
+// to make the weaker amateur band more visible".
+// ★ ONLY THE WATERFALL'S TOP moves, and ONLY in that case — BOTH tests on the frame's own statistics:
+//     (a) the trimmed peak stands WF_GIANT_GAP_DB or more clear of the WF_GIANT_PCT percentile (a FEW bins are giants),
+//     (b) the trimmed peak stands WF_GIANT_SPAN_DB or more above the 10th-percentile floor (they stretch the scale).
+//   Then the waterfall's ceiling target becomes that percentile + WF_GIANT_HEAD_DB instead of the peak, and the giants
+//   saturate to white. Measured on the RX888 at night (12-04): 40 m + 41 m broadcasters engaged on 91 % of frames;
+//   40 m alone, 10 m quiet: 0 frames; 31 m at night: ~12 % (a lone giant); the full 0–32 MHz view: every frame.
+// ★ HF ONLY (view centre below WF_GIANT_HF_HZ). The complaint and every measurement are HF; VHF/UHF (FM, DAB, airband)
+//   have not been measured, so there the rule cannot engage and the output is today's by construction. The spectrum trace, its axis and the
+//   floor keep today's scale. The window never shrinks below minRangeDb (the existing minimum) and never grows past
+//   today's ceiling.
+// ★★★ BIT-IDENTICAL OTHERWISE: the waterfall ceiling runs a PARALLEL copy of the ceiling's history/average/slew/min
+//   window with the SAME arithmetic; while the case never arises its inputs equal the ceiling's, so its output is the
+//   ceiling, bit for bit. The percentile comes from the histogram already built for the floor — no sort, O(300).
+const WF_GIANT_PCT     = 0.98;  // the percentile the waterfall top follows in the few-giants case
+const WF_GIANT_GAP_DB  = 12;    // the trimmed peak must stand this far clear of that percentile to engage
+const WF_GIANT_SPAN_DB = 45;    // …and the trimmed peak this far above the 10th-percentile floor
+const WF_GIANT_HF_HZ   = 30e6;  // view centre below this (HF) or the rule never engages
+const WF_GIANT_HEAD_DB = 0;     // headroom above the percentile (before RANGE_MARGIN and autoContrast, as the peak)
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface SignalProcessorSettings {
@@ -172,6 +196,8 @@ export interface ProcessedFrame {
   /** Live display window after auto-range + contrast. */
   dbMin: number;
   dbMax: number;
+  /** PROTOTYPE: the WATERFALL's ceiling (the row bytes span dbMin…wfDbMax). === dbMax except in the few-giants case. */
+  wfDbMax: number;
 }
 
 // ── Processor ────────────────────────────────────────────────────────────────
@@ -216,6 +242,9 @@ export class SignalProcessor {
   private lastCenterHz = 0;
   private lastBwHz = 0;
   private maxHistory: Array<{ value: number; ts: number }> = [];
+  // PROTOTYPE few-giants waterfall ceiling — a parallel copy of maxHistory / actualMaxDb / lastMaxAt (see WF_GIANT_*).
+  private wfMaxHistory: Array<{ value: number; ts: number }> = [];
+  private wfMaxDb = -20;
   // The last trustworthy (wide-view) noise-floor dB, held while zoomed in past
   // FLOOR_FREEZE_SPAN_HZ. Cleared on every range flush so a band change re-learns.
   private frozenFloorDb: number | null = null;
@@ -250,6 +279,11 @@ export class SignalProcessor {
   /** Current auto-ranged window (for dB axis labels between frames). */
   getRange(): { dbMin: number; dbMax: number } {
     return { dbMin: this.actualMinDb, dbMax: this.actualMaxDb };
+  }
+
+  /** PROTOTYPE: the window the WATERFALL rows are drawn over (=== getRange() except in the few-giants case). */
+  getWfRange(): { dbMin: number; dbMax: number } {
+    return { dbMin: this.actualMinDb, dbMax: this.wfMaxDb };
   }
 
   /** Rate-limit the floor exactly as the ceiling is limited — see the slew note
@@ -296,7 +330,7 @@ export class SignalProcessor {
       // bottom of the range and flickers just as visibly. Clearing only the max
       // left a residual flicker (Stuart, 2026-07-26).
       if (moved && this.lastBwHz > 0) {
-        this.maxHistory.length = 0; this.minHistory.length = 0;
+        this.maxHistory.length = 0; this.wfMaxHistory.length = 0; this.minHistory.length = 0;
         // ★★ THE TWO EARLIER FIXES WERE FIGHTING EACH OTHER. Clearing the window
         // makes the new target correct IMMEDIATELY; the slew limit then refuses to
         // go there at more than 40 dB/s. So on every tune AND every zoom the scale
@@ -329,6 +363,7 @@ export class SignalProcessor {
       this.specSmooth.set(bins);
       this.minHistory = [];
       this.maxHistory = [];
+      this.wfMaxHistory = [];
       this.frozenFloorDb = null;
     }
 
@@ -338,6 +373,7 @@ export class SignalProcessor {
       this.dbAvg.set(bins);
       this.minHistory = [];
       this.maxHistory = [];
+      this.wfMaxHistory = [];
       this.frozenFloorDb = null;
     }
 
@@ -349,6 +385,7 @@ export class SignalProcessor {
       this.peakLine = null;
       this.minHistory = [];
       this.maxHistory = [];
+      this.wfMaxHistory = [];
       this.frozenFloorDb = null;   // new band → re-derive the floor (Stuart's broadcast caveat)
     }
     if (centerHz) this.prevCenterHz = centerHz;
@@ -382,6 +419,7 @@ export class SignalProcessor {
     if (s.manualRange) {
       this.actualMinDb = s.manualRange.minDb;
       this.actualMaxDb = s.manualRange.maxDb;
+      this.wfMaxDb = this.actualMaxDb;
     } else {
       // Noise percentile via reusable 1dB histogram — one O(n) pass, zero
       // allocations (sub-dB precision is irrelevant: the result is floored,
@@ -438,6 +476,21 @@ export class SignalProcessor {
           }
         }
         const targetMax = Math.ceil(peakDb + RANGE_MARGIN);
+        // PROTOTYPE few-giants test — the same histogram, walked from the top to the WF_GIANT_PCT percentile.
+        let wfTargetMax = targetMax;
+        {
+          const above = count - Math.floor(count * WF_GIANT_PCT);
+          if (above >= 1 && centerHz > 0 && centerHz < WF_GIANT_HF_HZ) {
+            let accTop = 0, pctDb = peakDb;
+            for (let b = 299; b >= 0; b--) {
+              accTop += hist[b];
+              if (accTop >= above) { pctDb = b - 280; break; }
+            }
+            if (peakDb - pctDb >= WF_GIANT_GAP_DB && peakDb - floorDb >= WF_GIANT_SPAN_DB) {
+              wfTargetMax = Math.min(targetMax, Math.ceil(pctDb + WF_GIANT_HEAD_DB + RANGE_MARGIN));
+            }
+          }
+        }
 
         // Ceiling ALWAYS tracks the strongest bin in view — a signal that appears
         // as you zoom/tune in must still set the top of the scale.
@@ -450,6 +503,12 @@ export class SignalProcessor {
         while (maxs.length && (now - maxs[0].ts > MAX_HISTORY_MS || maxs[0].ts > now)) maxs.shift();
         let sumMax = 0; for (let i = 0; i < maxs.length; i++) sumMax += maxs[i].value;
         const wantMaxDb = sumMax / maxs.length - s.autoContrast;
+        // PROTOTYPE: the waterfall ceiling's own history — the SAME ops, so equal inputs give an equal result.
+        const wmaxs = this.wfMaxHistory;
+        wmaxs.push({ value: wfTargetMax, ts: now });
+        while (wmaxs.length && (now - wmaxs[0].ts > MAX_HISTORY_MS || wmaxs[0].ts > now)) wmaxs.shift();
+        let sumWf = 0; for (let i = 0; i < wmaxs.length; i++) sumWf += wmaxs[i].value;
+        const wantWfMaxDb = sumWf / wmaxs.length - s.autoContrast;
 
         // ★★ SLEW-LIMIT THE TOP OF THE RANGE. The rolling average STEPS as
         // pre-tune samples age out of the window, and because the top of the
@@ -465,11 +524,15 @@ export class SignalProcessor {
           // ★ First frame of a session adopts OUTRIGHT — slewing from the initial
           // value would make the waterfall fade in on every connect.
           this.actualMaxDb = wantMaxDb;
+          this.wfMaxDb = wantWfMaxDb;
         } else {
           const dt = this.lastMaxAt ? Math.max(0, Math.min(0.25, (now - this.lastMaxAt) / 1000)) : 0.05;   // ★ >= 0: see monoNow
           const maxStep = MAX_SLEW_DB_PER_SEC * dt;        // dB this frame may move
           const delta = wantMaxDb - this.actualMaxDb;
           this.actualMaxDb += Math.abs(delta) <= maxStep ? delta : Math.sign(delta) * maxStep;
+          if (!Number.isFinite(this.wfMaxDb)) this.wfMaxDb = this.actualMaxDb;
+          const wDelta = wantWfMaxDb - this.wfMaxDb;
+          this.wfMaxDb += Math.abs(wDelta) <= maxStep ? wDelta : Math.sign(wDelta) * maxStep;
         }
         this.lastMaxAt = now;
 
@@ -515,6 +578,12 @@ export class SignalProcessor {
       this.actualMaxDb = this.actualMinDb + minRange;
     }
     const dbRange = this.actualMaxDb - this.actualMinDb;
+    // PROTOTYPE: the waterfall ceiling takes the same minimum window, and never rises past today's ceiling.
+    if (this.wfMaxDb - this.actualMinDb < minRange) {
+      this.wfMaxDb = this.actualMinDb + minRange;
+    }
+    if (!(this.wfMaxDb <= this.actualMaxDb)) this.wfMaxDb = this.actualMaxDb;
+    const wfRange = this.wfMaxDb - this.actualMinDb;
 
     // ── 3. (was: waterfall temporal EMA) — now done in step 1a (avgFrames), so
     //       this.dbAvg already holds the processed signal. Nothing to do here.
@@ -563,7 +632,7 @@ export class SignalProcessor {
         pk[j] = cur > pk[j] ? cur : pk[j] - PEAK_DECAY_DB_PER_S * dtSec;
       }
       // Waterfall: normalise (+brightness), clip floor, re-stretch
-      const nrm = Math.max(0, Math.min(1, (tmp[j] + brightDb - this.actualMinDb) / dbRange));
+      const nrm = Math.max(0, Math.min(1, (tmp[j] + brightDb - this.actualMinDb) / wfRange));
       let mag = nrm * 255;
       mag = mag < CLIP_THRESHOLD ? 0 : ((mag - CLIP_THRESHOLD) / (255 - CLIP_THRESHOLD)) * 255;
       norm[j] = mag / 255;
@@ -601,6 +670,7 @@ export class SignalProcessor {
       peak:  oPeak,
       dbMin: this.actualMinDb,
       dbMax: this.actualMaxDb,
+      wfDbMax: this.wfMaxDb,
     };
   }
 
@@ -619,6 +689,7 @@ export class SignalProcessor {
     this.peakLine = null;
     this.minHistory = [];
     this.maxHistory = [];
+    this.wfMaxHistory = [];
     this.lastFrameMs = 0;
     this.prevCenterHz = 0;
   }

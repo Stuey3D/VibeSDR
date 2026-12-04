@@ -1432,7 +1432,7 @@ function WaterfallView({
     if (layer) {
       const w = frameCfg.current.width;
       layer.fadeTx = w > 0 ? Math.max(2, Math.min(24, 6 * RING_W / w)) : 6;   // ~6 pt: the soft edge where a row's edge is on screen
-      const r = proc.current.getRange(), ws = wideSt.current;
+      const r = proc.current.getWfRange(), ws = wideSt.current;   // PROTOTYPE: the waterfall window
       layerWriteRow(layer, slot, ws, placed.startHz, placed.spanHz, Date.now(),
                     makeToIdx(r.dbMin, r.dbMax, proc.current.getSettings().wfBrightness || 0, ws ? ws.off : 0));
       fanRow(fanSt.current!, idxBuf.current, n, slot, R);   // ★ a zoom's eased row: drawn again now its layer row exists
@@ -2358,7 +2358,7 @@ function WaterfallView({
       let slot = clockPool.current.pop();
       if (!slot || slot.row.length !== frame.row.length) slot = { row: new Uint8Array(frame.row.length), c: 0, h: 0, k: 0 };
       clockFrames.current.set(id, slot);
-      slot.row.set(frame.row); slot.c = rowCentre; slot.h = rowHzBin; slot.k = dbPerUnit(frame.dbMin, frame.dbMax);
+      slot.row.set(frame.row); slot.c = rowCentre; slot.h = rowHzBin; slot.k = dbPerUnit(frame.dbMin, frame.wfDbMax);
       clockSetRate(rowClock.current, rowTarget, t);
       // ★★★ THE WATERFALL WAITS FOR THE SOUND (src/assets/wfAvSync.ts, Stuart 2026-10-30). The frame enters the clock
       //     `hold` ms after it arrived — the audio's playout delay less what this route already takes — so the row and
