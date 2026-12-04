@@ -84,7 +84,8 @@ export class WebBinauralTuning {
   /** One spectrum frame → the lean (−1…+1, + = right). `now` injectable for the test. */
   onFrame(bins: ArrayLike<number>, g: SpecGeom, mode: string, now: number = Date.now()): number {
     const r = this.tracker.onFrame(bins, g, mode, now);
-    this.onSignal = this.gate.step(sigFamily(mode), g.tuneHz, r, this.tracker.present, now);
+    this.onSignal = this.gate.step(sigFamily(mode), g.tuneHz, r, this.tracker.present, now,
+                                   { binHz: bins.length > 0 ? g.bwHz / bins.length : 0, passHz: Math.abs(g.hi - g.lo) });
     if (this.src === BIN_SRC_SSB_USB || this.src === BIN_SRC_SSB_LSB) {
       // native coarseStep_: seed at ≥ COARSE_MIN_HZ, follow only a real disagreement, let go near the dial
       const c = this.cueOk ? this.cue - g.tuneHz : NaN;

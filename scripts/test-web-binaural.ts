@@ -213,5 +213,31 @@ console.log('7. the content\'s channel count (the Opus wrapper is always stereo)
   ok(sMono.lean && sMono.stereo === 0, 'mono content: the stage leans');
 }
 
+{
+  // ★★★ REGRESSION (Stuart 12-04, local48, RX888 zoomed out: Binaural AM only took over after a ZOOM). Tune onto the
+  // carrier at a WIDE view and hold still, no zoom: the hand-over must come within ~0.5 s.
+  const wide = (bw: number, mode = 'sam', dialOffBin = 0.3) => {
+    const n = 1024, bh = bw / n, ctr = DIAL - dialOffBin * bh;   // the dial 0.3 bin from a bin centre: the reading quantised
+    const t = new WebBinauralTuning();
+    const fr = (dial: number) => {
+      const b = new Float32Array(n);
+      for (let k = 0; k < n; k++) { const f = ctr + (k - n / 2) * bh; b[k] = Math.abs(f - DIAL) < bh / 2 ? -40 : -100; }
+      return { b, g: { centerHz: ctr, bwHz: bw, tuneHz: dial, lo: -4500, hi: 4500 } };
+    };
+    let now = 1000;
+    for (let i = 0; i < 8; i++) { const f = fr(DIAL - 5000 + i * 600); t.onFrame(f.b, f.g, mode, now); now += 100; }   // tuning in
+    const before = t.onSignal;
+    const t0 = now; let at = NaN;
+    for (let i = 0; i < 30; i++) { const f = fr(DIAL); t.onFrame(f.b, f.g, mode, now); if (t.onSignal && Number.isNaN(at)) at = now - t0; now += 50; }
+    return { before, at };
+  };
+  for (const [bw, what] of [[24_000, 'zoomed in (23 Hz bins)'], [300_000, '293 Hz bins'], [1_200_000, '1.2 kHz bins'],
+                            [30_000_000, 'the whole RX888 span (29 kHz bins: no carrier readable)']] as const) {
+    const r = wide(bw);
+    ok(!r.before && r.at <= 550, `hold still on the carrier, ${what}: hands over to Binaural AM in ${r.at} ms (≤ ~0.5 s), no zoom needed`);
+  }
+  const ecss = wide(300_000, 'ecssu');
+  ok(ecss.at <= 550, `ECSS (an AM-family mode the server offers Binaural AM in): hands over too (${ecss.at} ms)`);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

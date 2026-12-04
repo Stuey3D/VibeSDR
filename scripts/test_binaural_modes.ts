@@ -110,6 +110,21 @@ ok(sigFamily('SAM') === 'am' && sigFamily('am') === 'am' && sigFamily('usb') ===
   ok(!on, 'SSB: at rest on an empty passband → never on');
 }
 
+{
+  // ★★★ REGRESSION (Stuart 12-04, local48): the thresholds follow the view's bins — a carrier read 300 Hz off on 1.2 kHz
+  // bins is ON the signal; a passband under 4 bins (no carrier readable) hands over on a dial at rest 0.5 s
+  const g = new OnSignalGate(); let t = 0, on = false;
+  for (let i = 0; i < 8; i++) { on = g.step('am', 1e6, { ok: true, hz: 300 }, true, t, { binHz: 1172, passHz: 9000 }); t += 50; }
+  ok(on, 'AM on 1.2 kHz bins: a carrier read 300 Hz off (a third of a bin) → on the signal within 0.4 s');
+  on = g.step('am', 1e6, { ok: true, hz: 1500 }, true, t, { binHz: 1172, passHz: 9000 });
+  ok(!on, '…tuned more than 2 × 0.6 bin away → off');
+  const c = new OnSignalGate(); t = 0;
+  for (let i = 0; i < 6; i++) { on = c.step('am', 1e6 + i * 1000, { ok: false, hz: 0 }, false, t, { binHz: 29000, passHz: 9000 }); t += 100; }
+  ok(!on, 'AM, no carrier readable (29 kHz bins): turning the knob → not on');
+  for (let i = 0; i < 6; i++) { on = c.step('am', 1e6 + 5000, { ok: false, hz: 0 }, false, t, { binHz: 29000, passHz: 9000 }); t += 100; }
+  ok(on, '…the dial at rest 0.5 s → on the signal');
+}
+
 console.log('── the wire ──');
 ok(same(binauralMessage(true, false), { type: 'binaural', am: true, iq: false }), 'always both halves');
 

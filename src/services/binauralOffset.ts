@@ -164,7 +164,9 @@ export function binauralPlan(mode: string | undefined | null, lo: number, hi: nu
     // ★ AM: full lean at a fifth of the passband (±5 kHz → 1 kHz). An AM carrier a few hundred Hz off is still
     //   perfectly listenable, so the ramp is gentler than SSB's — but SAM, which locks to the carrier, rewards
     //   being close, and the same scale serves both.
-    case 'am': case 'sam': case 'amn': case 'amw':
+    // ★★★ b101 the whole AM family the server offers Binaural AM in (local_sdr_shim kBinAmModes): its carrier is on the
+    //     dial in each, and Binaural Tuning's hand-over to Binaural AM is judged by that carrier (OnSignalGate).
+    case 'am': case 'sam': case 'amn': case 'amw': case 'sau': case 'sal': case 'ecssu': case 'ecssl': case 'dsb':
       return plan('peak', BIN_SRC_GIVEN, res, Math.max(BIN_FULL_NARROW_HZ, 0.2 * half));
     // ★ FM: the centroid wobbles with the modulation, so the dead zone is also a slice of the passband (4 %:
     //   ±200 Hz on NFM, ±4 kHz on broadcast FM) and full lean is at half the passband.
@@ -696,7 +698,7 @@ export class BinauralTracker {
       this.smooth = Number.isFinite(this.smooth) ? this.smooth + a * (r.hz - this.smooth) : r.hz;
       this.lastOkAt = now;
     }
-    const am = /^(am|sam|amn|amw)$/.test(String(mode).toLowerCase());
+    const am = /^(am|sam|amn|amw|sau|sal|ecssu|ecssl|dsb)$/.test(String(mode).toLowerCase());
     const ok = Number.isFinite(this.smooth) && now - this.lastOkAt <= (am ? BinauralTracker.AM_HOLD_MS : BinauralTracker.HOLD_MS);
     const hz = ok ? this.smooth : 0;
     this.present = ok;

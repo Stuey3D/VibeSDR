@@ -10167,7 +10167,8 @@ export default function SDRScreen({ route, navigation }: Props) {
           // ★★★ b101 on the signal → Binaural AM / I/Q's own image; tuning → the folded pair, leaned (lrLayer)
           const bs = binServerRef.current;
           if (bs.live) {
-            const on = binGate.current.step(sigFamily(s.mode), Number(s.frequency), r, bt.present, Date.now());
+            const on = binGate.current.step(sigFamily(s.mode), Number(s.frequency), r, bt.present, Date.now(),
+              { binHz: newBins.length > 0 ? (s.trueBwHz ?? s.bwHz) / newBins.length : 0, passHz: Math.abs(s.bandwidthHigh - s.bandwidthLow) });
             bt.setStereo(binauralStereoHint(bs.iq, on));
           }
         }
