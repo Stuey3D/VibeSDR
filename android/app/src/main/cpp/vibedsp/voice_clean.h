@@ -72,6 +72,21 @@ public:
     void reset();
     /** In place: n samples in, the same n out, delayed by latency(). */
     void process(float* io, int n);
+    /** ★★★ b101 LINKED STEREO NR (Stuart 12-04, local49: "the badge lights up like its working but nothing" — Binaural AM
+     *  gave the NR two channels and the mono-only NR stood aside). For audio whose two channels MUST keep their relation —
+     *  Binaural AM (LSB left / USB right), Binaural I/Q, AM stereo: ONE gain per bin, worked out from the two ears' MEAN
+     *  POWER per bin, (|L|² + |R|²)/2 (not the power of the mid (L+R)/2: two ears' independent hiss halves in the mid, so
+     *  its SNR reads 3 dB high and NR would take ~1.5 dB less hiss off than on one ear) by exactly the mono engine (the same noise tracker, Adaptive NR, AGC compensation, carrier-aware fade, music
+     *  protection), and that same REAL gain applied to the L and the R frames — so the inter-ear phase and level are
+     *  untouched. Same frame, hop and latency() as mono, on both channels. In place, n samples per channel.
+     *  ★ Mono and linked may alternate on one object (a listener switching Binaural on / off): the audio in flight and the
+     *    noise estimate carry across the switch — no gap, no relearn. process() is BIT-IDENTICAL to before while this
+     *    has never been called (nothing below is even allocated). Not for WFM stereo (left alone, as ever). */
+    void processLinked(float* l, float* r, int n);
+    /** processLinked on interleaved L,R (n frames). */
+    void processLinkedInterleaved(float* lr, int n);
+    /** True while the last call was processLinked (test hook). */
+    bool linkedActive() const { return st_; }
     int latency() const { return n_; }
     int sampleRate() const { return rate_; }
     /** ★ Test hook: frame length override in samples (power of two, ≥ 64); 0 = the default for the rate. */
@@ -99,6 +114,15 @@ private:
     void freeAll();
     void runFrame();
     void applyStrength();
+    // ★★★ b101 linked stereo (processLinked): the two ears' own input, overlap-add and output, from their own block
+    float* memS_ = nullptr;
+    float *inL_ = nullptr, *inR_ = nullptr, *olaL_ = nullptr, *olaR_ = nullptr, *outqL_ = nullptr, *outqR_ = nullptr,
+          *frameS_ = nullptr, *specL_ = nullptr, *specR_ = nullptr;
+    bool st_ = false;
+    void enterLinked_();
+    void leaveLinked_();
+    void anaEar_(float* in, float* spec);
+    void synthEar_(float* spec, float* ola, float* outq);
 
     int rate_ = 0, n_ = 0, h_ = 0, k_ = 0, kp_ = 0;   // frame, hop, bins, bins padded to 4
     int frameOverride_ = 0;

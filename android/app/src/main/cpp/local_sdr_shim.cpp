@@ -11874,7 +11874,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             ses = si->second;
             auto fi = sessionFx_.find(ses);
             if (fi != sessionFx_.end() && fi->second.nrSet) {
-                if (!fi->second.nrOn || fi->second.nrAtClient || !fi->second.nrAuto) return -1.0f;
+                // ★ b101 at the client: -1 unless the SERVER is running it after all (AM stereo's linked NR, Binaural I/Q's
+                //   stream — no client runs NR on two channels); that stream's nrLive is -1 whenever its NR is not running
+                if (!fi->second.nrOn || !fi->second.nrAuto) return -1.0f;
                 autoOn = true;
             } else {
                 for (auto& kv : sockSession) if (kv.second == ses && nrSideSocks_.count(kv.first)) { side = true; break; }
@@ -14172,7 +14174,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  (vibedsp/het_notch.h, inside the listener's pipeline) does the job it was used for — only where a neighbour's
          *  carrier explains the tone. */
         const bool lmsNotch = c->notchOn.load() && !(c->rx && c->rx->amSyncActive());
-        if (ch == 1 && (lmsNotch || c->nrOn.load())) {
+        /* ★★★ b101 LINKED STEREO NR (Stuart 12-04, local49: "NR is broken… the badge lights up like its working but
+         *  nothing"). Two channels in the AM family = Binaural AM (LSB left / USB right) or AM stereo: NR runs LINKED — one
+         *  gain per bin from the two ears' mean power, the same on both ears (VoiceNR::processLinked), so their relation is kept. (No LMS
+         *  notch to bring along: it never runs in the AM family — above; the whistle notch inside the pipeline is per ear.)
+         *  WFM stereo is left exactly as it was. Binaural I/Q is made AFTER this, from the mono, so it is mono here. */
+        const bool amStereo = ch == 2 && c->rx && c->rx->amSyncActive();
+        if (amStereo && c->nrOn.load()) {
+            fx.assign(pcm, pcm + (size_t)frames * 2);
+            std::lock_guard<std::mutex> lk(c->fxMtx);
+            if (!c->nrEng) { c->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR); c->nrEng->setStrength(c->nrStrength); }
+            c->nrEng->setBroadcastHint(c->nrMusic.load(std::memory_order_relaxed));
+            c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb());
+            c->nrEng->setAuto(c->nrAuto.load(std::memory_order_relaxed));
+            c->nrEng->setChannelSnrDb(c->chanSnr.load(std::memory_order_relaxed));
+            c->nrEng->processLinkedInterleaved(fx.data(), frames);
+            c->nrLive.store(c->nrEng->strengthInUse(), std::memory_order_relaxed);
+            out = fx.data();
+            outFrames = frames;
+        } else if (ch == 1 && (lmsNotch || c->nrOn.load())) {
             fx.assign(pcm, pcm + frames);
             std::lock_guard<std::mutex> lk(c->fxMtx);
             // Notch BEFORE NR: it removes steady carriers, which NR would otherwise learn as
@@ -24377,6 +24397,37 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
         // Audio NR (mono only, opt-in) — VoiceNR, in place with a fixed one-frame latency. The NR branch sends its
         // own frame, exactly as it always has.
+        /* ★★★ b101 LINKED STEREO NR on the one pipeline: Binaural AM / AM stereo (two channels in the AM family) — one gain
+         *  per bin from the mid, on both ears (VoiceNR::processLinked). Sent as the mono NR branch below sends. WFM stereo
+         *  as it always was (no NR). */
+        if (nrOn.load() && ch == 2 && rx.amSyncActive()) {
+            std::vector<float> lr((size_t)count * 2);
+            {
+                std::lock_guard<std::mutex> lk(nrMtx);
+                if (!nrEng) nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
+                for (int i = 0; i < count; i++) { lr[2 * i] = data[i].l; lr[2 * i + 1] = data[i].r; }
+                auto t0 = std::chrono::steady_clock::now();
+                nrEng->setBroadcastHint(vibebands::inAmBroadcastBand(audioFreq.load()));   // AM family by construction
+                nrEng->setInputGainDb(rx.audioGainDb());
+                nrEng->setCarrierDb(rx.carrierDb());
+                nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));
+                nrEng->setChannelSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
+                nrEng->processLinkedInterleaved(lr.data(), count);
+                nrLiveShared_.store(nrEng->strengthInUse(), std::memory_order_relaxed);
+                auto t1 = std::chrono::steady_clock::now();
+                nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
+                nrWallNs += (double)count / AUDIO_SR * 1e9;
+                if (nrWallNs > 5e8) { nrCpuPct.store((float)(nrBusyNs / nrWallNs * 100.0)); nrBusyNs = nrWallNs = 0.0; }
+            }
+            std::vector<int16_t> pcm2((size_t)count * 2);
+            for (size_t i = 0; i < pcm2.size(); i++) {
+                int s = (int)lround(lr[i] * 32767.0f);
+                pcm2[i] = (int16_t)(s < -32768 ? -32768 : (s > 32767 ? 32767 : s));
+            }
+            sendAudioPcmSquelchAware(socks, pcm2.data(), count, 2);
+            return;
+        }
+
         if (nrOn.load() && ch == 1) {
             std::vector<float> nrOut;
             {
@@ -24488,7 +24539,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!sk) continue;
                 const bool side = nrSideSocks_.count(sk.get()) != 0;
                 if (side) tag.socks.insert(sk.get());
-                if (ch != 1) { raw.push_back(sk); continue; }   // NR and the notch are mono-only, as they always were
+                // NR and the notch are mono-only on WFM stereo, as they always were. ★★★ b101 AM stereo (two channels in the AM
+                // family) gets LINKED NR here instead (VoiceNR::processLinked) — no client runs NR on two channels (they
+                // honour kMono), so the server runs it, whatever the listener chose for where.
+                const bool stereoAm = ch == 2 && amFamNow;
+                if (ch != 1 && !stereoAm) { raw.push_back(sk); continue; }
                 auto si = sockSession.find(sk.get());
                 const SessionAudioFx* f = nullptr;
                 if (si != sockSession.end()) { auto fi = sessionFx_.find(si->second); if (fi != sessionFx_.end()) f = &fi->second; }
@@ -24508,9 +24563,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (f->nrSet) w.nr = f->nrOn;
                     if (f->notchSet) w.notch = f->notchOn;
                 }
+                if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn; w.iq = false; }   // ★★★ b101 linked stereo NR (above)
                 if (amFamNow) w.notch = false;   // ★★ b101 the LMS hunter never in the AM family (see kServerNotch above)
                 // ★★ b101 the whistle notch OFF for this listener: their own stream, with what it subtracted added back
-                w.unhet = amFamNow && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
+                w.unhet = amFamNow && ch == 1 && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
                 /* ★★ b101 ELECTRIC NOTCH: this listener's own stream, the hum taken out FIRST (before AGC New's shelf, the LMS
                  *  notch and NR). Voice modes only; not while the audio is a modem's (DRM, FreeDV, DV, DAB) nor while a decoder
                  *  reads this dial (the hiss ease's hold: data tones are never touched). */
@@ -24547,6 +24603,41 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!up) up.reset(new FxStream());
             FxStream& fs = *up;
             fs.lastUsedS = now;
+            if (ch == 2) {   // ★★★ b101 AM stereo: ELECTRIC NOTCH, AGC New's shelf, LINKED NR — every stage on both channels alike
+                std::vector<float> L((size_t)count), R((size_t)count);
+                for (int i = 0; i < count; i++) { L[i] = data[i].l * g; R[i] = data[i].r * g; }
+                const auto t0 = std::chrono::steady_clock::now();
+                if (gr.w.mains) {
+                    if (!fs.mains) { fs.mains.reset(new vibedsp::MainsNotch()); fs.mains->configure(AUDIO_SR); }
+                    fs.mains->setGridHz(gr.w.mainsHz);
+                    fs.mains->setWide(amFamNow);
+                    fs.mains->process(L.data(), R.data(), count);
+                } else fs.mains.reset();
+                if (gr.w.hiss) fs.hiss.apply(L.data(), count, AUDIO_SR, tag.side.hissDb, tag.side.hissHz, R.data());
+                else fs.hiss.reset();
+                fs.notch.reset(); fs.binIq.reset();
+                if (gr.w.nr) {
+                    if (!fs.nr) fs.nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
+                    if (fs.nr->strength() != gr.w.st) fs.nr->setStrength(gr.w.st);
+                    fs.nr->setBroadcastHint((tag.side.flags & kBroadcast) != 0);
+                    fs.nr->setInputGainDb(tag.side.gainDb);
+                    fs.nr->setCarrierDb(tag.side.carrierDb);
+                    fs.nr->setAuto(gr.w.au);
+                    fs.nr->setChannelSnrDb(tag.side.snrDb);
+                    fs.nr->processLinked(L.data(), R.data(), count);
+                    fs.nrLive.store(fs.nr->strengthInUse(), std::memory_order_relaxed);
+                } else { fs.nr.reset(); fs.nrLive.store(-1.0f, std::memory_order_relaxed); }
+                nrBusyNs += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+                std::vector<int16_t> pcm((size_t)count * 2);
+                const auto q = [](float v) { const int x = (int)lround(v * 32767.0f); return (int16_t)(x < -32768 ? -32768 : (x > 32767 ? 32767 : x)); };
+                for (int i = 0; i < count; i++) { pcm[2 * i] = q(L[i]); pcm[2 * i + 1] = q(R[i]); }
+                SideTag t2;
+                t2.side = tag.side;
+                t2.side.flags |= (uint8_t)((gr.w.nr ? kServerNr : 0) | (gr.w.hiss ? kServerHiss : 0));
+                for (auto& sk : gr.socks) if (tag.socks.count(sk.get())) t2.socks.insert(sk.get());
+                sendAudioPcmSquelchAware(gr.socks, pcm.data(), count, 2, &fs.enc, t2.socks.empty() ? nullptr : &t2);
+                continue;
+            }
             std::vector<float> mono((size_t)count);
             for (int i = 0; i < count; i++) mono[i] = data[i].l * g;
             // ★★ b101 whistle notch OFF: what the pipeline's canceller subtracted from THIS block, added back (exact to a

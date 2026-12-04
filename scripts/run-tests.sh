@@ -147,6 +147,7 @@ flags_for() {
     # ★★★ VoiceNR + AudioImpulseBlanker (vibedsp/voice_clean) — the app's NR/NB on UberSDR audio and the server's per-listener
     #     NR. Built as the server builds vibedsp. Its SIMD-vs-scalar check is scripts/test-voice-clean-simd.sh (below).
     test-voice-clean)      echo "-O3 -ffp-contract=fast -I $VDSP -I android/app/src/main/cpp" ;;
+    test-voice-nr-linked)  echo "-O3 -ffp-contract=fast -I $VDSP -I android/app/src/main/cpp" ;;   # ★★★ b101 linked stereo NR (Binaural AM / I/Q, AM stereo)
     # ★★★ b101 client NR (after Opus, on the values the server sends — vibe_nr_side.h) against the server's NR, on off-air IQ
     #     through the real chain: noise removed, warble, peaks, and the LEVEL difference reported. NOT RUN without the IQ
     #     (~/VibeSDR-test-audio/offair-2026-12-02, or VIBE_NR_IQ) or libopus.
@@ -525,7 +526,7 @@ deps_for() {
     #    call vibeproc::run. It was missing, so those three "did not build" — and a suite that does
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
-    test-voice-clean)   echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
+    test-voice-clean|test-voice-nr-linked) echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
     test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
                               $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp \
                               $VDSP/iqclean.cpp $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;

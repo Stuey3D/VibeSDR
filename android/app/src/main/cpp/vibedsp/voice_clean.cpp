@@ -216,6 +216,9 @@ VoiceNR::~VoiceNR() { freeAll(); }
 void VoiceNR::freeAll() {
     if (fft_) { pffft_destroy_setup((PFFFT_Setup*)fft_); fft_ = nullptr; }
     if (mem_) { pffft_aligned_free(mem_); mem_ = nullptr; }
+    if (memS_) { pffft_aligned_free(memS_); memS_ = nullptr; }
+    inL_ = inR_ = olaL_ = olaR_ = outqL_ = outqR_ = frameS_ = specL_ = specR_ = nullptr;
+    st_ = false;
 }
 
 void VoiceNR::configure(int sampleRate) {
@@ -355,6 +358,10 @@ void VoiceNR::reset() {
     std::memset(ps_, 0, sizeof(float) * kp_);
     for (int b = 0; b < kp_; ++b) smin_[b] = 3.4e38f;
     for (auto& m : mins_) for (int b = 0; b < kp_; ++b) m[b] = 3.4e38f;
+    if (memS_) {   // ★ b101 linked stereo: the ears' audio in flight goes with the mid's
+        for (float* a : { inL_, inR_, olaL_, olaR_ }) std::memset(a, 0, sizeof(float) * n_);
+        std::memset(outqL_, 0, sizeof(float) * h_); std::memset(outqR_, 0, sizeof(float) * h_);
+    }
     std::memset(pk1_ - 4, 0, sizeof(float) * (kp_ + 8));
     std::memset(pkNow_ - 4, 0, sizeof(float) * (kp_ + 8));
     for (int b = -4; b < kp_ + 4; ++b) stab_[b] = 1.0f;          // "noise-like" until measured
@@ -368,6 +375,7 @@ void VoiceNR::reset() {
 
 void VoiceNR::process(float* io, int n) {
     if (!fft_) return;
+    if (st_) leaveLinked_();
     int i = 0;
     while (i < n) {
         const int take = std::min(h_ - pos_, n - i);
@@ -376,6 +384,108 @@ void VoiceNR::process(float* io, int n) {
         pos_ += take; i += take;
         if (pos_ == h_) { pos_ = 0; runFrame(); }
     }
+}
+
+/* ★★★ b101 LINKED STEREO (voice_clean.h processLinked). The MID goes through the mono engine's own input (in_), so its
+ *     analysis — noise tracking, Adaptive NR, the gain — is the mono engine's, unchanged; runFrame then synthesises the
+ *     two EARS with that frame's gain (synthEar_) instead of the mid. */
+void VoiceNR::enterLinked_() {
+    if (!memS_) {
+        const size_t total = (size_t)n_ * 7 + (size_t)h_ * 2 + 64;
+        memS_ = alignedBlock(total);
+        float* p = memS_;
+        auto take = [&](size_t c) { float* q = p; p += (c + 3) & ~size_t(3); return q; };
+        inL_ = take(n_); inR_ = take(n_); olaL_ = take(n_); olaR_ = take(n_); frameS_ = take(n_); specL_ = take(n_); specR_ = take(n_);
+        outqL_ = take(h_); outqR_ = take(h_);
+    }
+    // ★ from mono: what is in flight was L = R = the mono audio — both ears carry on from it, no gap
+    std::memcpy(inL_, in_, sizeof(float) * n_);  std::memcpy(inR_, in_, sizeof(float) * n_);
+    std::memcpy(olaL_, ola_, sizeof(float) * n_); std::memcpy(olaR_, ola_, sizeof(float) * n_);
+    std::memcpy(outqL_, outq_, sizeof(float) * h_); std::memcpy(outqR_, outq_, sizeof(float) * h_);
+    st_ = true;
+}
+
+void VoiceNR::leaveLinked_() {
+    // ★ back to mono: in_ already holds the mid; the output in flight becomes the ears' mid too
+    for (int i = 0; i < n_; ++i) ola_[i] = 0.5f * (olaL_[i] + olaR_[i]);
+    for (int i = 0; i < h_; ++i) outq_[i] = 0.5f * (outqL_[i] + outqR_[i]);
+    st_ = false;
+}
+
+void VoiceNR::processLinked(float* l, float* r, int n) {
+    if (!fft_) return;
+    if (!st_) enterLinked_();
+    int i = 0;
+    while (i < n) {
+        const int take = std::min(h_ - pos_, n - i);
+        float* dm = in_ + (n_ - h_) + pos_;
+        float* dl = inL_ + (n_ - h_) + pos_;
+        float* dr = inR_ + (n_ - h_) + pos_;
+        for (int k = 0; k < take; ++k) {
+            const float a = l[i + k], b = r[i + k];
+            dm[k] = 0.5f * (a + b); dl[k] = a; dr[k] = b;
+        }
+        std::memcpy(l + i, outqL_ + pos_, sizeof(float) * take);
+        std::memcpy(r + i, outqR_ + pos_, sizeof(float) * take);
+        pos_ += take; i += take;
+        if (pos_ == h_) { pos_ = 0; runFrame(); }
+    }
+}
+
+void VoiceNR::processLinkedInterleaved(float* lr, int n) {
+    if (!fft_ || n <= 0) return;
+    // in blocks of a hop, de-interleaved on the stack — no allocation on the audio thread
+    float l[512], r[512];
+    int i = 0;
+    while (i < n) {
+        const int m = std::min(512, n - i);
+        for (int k = 0; k < m; ++k) { l[k] = lr[2 * (i + k)]; r[k] = lr[2 * (i + k) + 1]; }
+        processLinked(l, r, m);
+        for (int k = 0; k < m; ++k) { lr[2 * (i + k)] = l[k]; lr[2 * (i + k) + 1] = r[k]; }
+        i += m;
+    }
+}
+
+/* One ear's analysis: window, FFT (ordered: [DC, Nyq, r1, i1, …]) — the mono analysis on another input. SIMD. */
+void VoiceNR::anaEar_(float* in, float* spec) {
+    const int N = n_, H = h_;
+    for (int i = 0; i < N; i += 4) vst(frameS_ + i, vmul(vld(in + i), vld(win_ + i)));
+    std::memmove(in, in + H, sizeof(float) * (N - H));
+    pffft_transform_ordered((PFFFT_Setup*)fft_, frameS_, spec, work_, PFFFT_FORWARD);
+}
+
+/* One ear's synthesis: × THIS frame's gain_ (real — the ear keeps its own phase), inverse, synthesis window + overlap-add
+ * — the mono synthesis, sample for sample, on another spectrum. SIMD. */
+void VoiceNR::synthEar_(float* spec, float* ola, float* outq) {
+    const int N = n_, H = h_, K = k_;
+    float* specS_ = spec;
+    specS_[0] *= gain_[0];
+    specS_[1] *= gain_[K - 1];
+    {
+        int b = 1;
+#if VIBE_NEON
+        for (; b + 4 <= K - 1; b += 4) {
+            const float32x4_t g = vld1q_f32(gain_ + b);
+            float32x4x2_t z = vld2q_f32(specS_ + 2 * b);
+            z.val[0] = vmulq_f32(z.val[0], g); z.val[1] = vmulq_f32(z.val[1], g);
+            vst2q_f32(specS_ + 2 * b, z);
+        }
+#elif VIBE_SSE
+        for (; b + 4 <= K - 1; b += 4) {
+            const __m128 g = _mm_loadu_ps(gain_ + b);
+            __m128 r, m; sseLoad2(specS_ + 2 * b, r, m);
+            sseStore2(specS_ + 2 * b, _mm_mul_ps(r, g), _mm_mul_ps(m, g));
+        }
+#endif
+        for (; b < K - 1; ++b) { specS_[2 * b] *= gain_[b]; specS_[2 * b + 1] *= gain_[b]; }
+    }
+    pffft_transform_ordered((PFFFT_Setup*)fft_, specS_, frameS_, work_, PFFFT_BACKWARD);
+    const V sc = vset(1.0f / N);
+    for (int i = 0; i < N; i += 4)
+        vst(ola + i, vmla(vld(ola + i), vmul(vld(frameS_ + i), sc), vld(win_ + i)));
+    std::memcpy(outq, ola, sizeof(float) * H);
+    std::memmove(ola, ola + H, sizeof(float) * (N - H));
+    std::memset(ola + (N - H), 0, sizeof(float) * H);
 }
 
 /* ★★★ AGC-COMPENSATED NOISE ESTIMATE (Stuart 12-02, a fading Floyd on 6150: "keep the NR at the same level … the hiss
@@ -443,6 +553,13 @@ void VoiceNR::fadeFrame_() {
     const V st4 = vset(4.0f * step);
     V g = vset(0.0f);
     { float t4[4] = { g0 + step, g0 + 2 * step, g0 + 3 * step, g0 + 4 * step }; g = vld(t4); }
+    if (st_) {   // ★ b101 linked stereo: the same ramp on both ears
+        const V g0v = g;
+        for (int i = 0; i < h_; i += 4) { vst(outqL_ + i, vmul(vld(outqL_ + i), g)); g = vadd(g, st4); }
+        g = g0v;
+        for (int i = 0; i < h_; i += 4) { vst(outqR_ + i, vmul(vld(outqR_ + i), g)); g = vadd(g, st4); }
+        return;
+    }
     for (int i = 0; i < h_; i += 4) { vst(outq_ + i, vmul(vld(outq_ + i), g)); g = vadd(g, st4); }
 }
 
@@ -474,6 +591,22 @@ void VoiceNR::runFrame() {
         for (; b < K - 1; ++b) { re_[b] = spec_[2 * b]; im_[b] = spec_[2 * b + 1]; }
     }
     for (int b = K; b < kp_; ++b) { re_[b] = 0.0f; im_[b] = 0.0f; }
+    if (st_) {
+        /* ★★★ b101 LINKED STEREO: the engine below sees, per bin, the two ears' MEAN power — as re² (im 0), the one thing it
+         *  reads them for. Each ear's SNR, never the mid's flattering one (voice_clean.h processLinked). L = R gives the
+         *  mono power exactly. The ears' spectra are kept for synthEar_. */
+        anaEar_(inL_, specL_);
+        anaEar_(inR_, specR_);
+        const float* a = specL_; const float* c = specR_;
+        re_[0] = std::sqrt(0.5f * (a[0] * a[0] + c[0] * c[0]));
+        re_[K - 1] = std::sqrt(0.5f * (a[1] * a[1] + c[1] * c[1]));
+        for (int b = 1; b < K - 1; ++b) {
+            const float pl = a[2 * b] * a[2 * b] + a[2 * b + 1] * a[2 * b + 1];
+            const float pr = c[2 * b] * c[2 * b] + c[2 * b + 1] * c[2 * b + 1];
+            re_[b] = std::sqrt(0.5f * (pl + pr));
+        }
+        for (int b = 0; b < K; ++b) im_[b] = 0.0f;
+    }
 
     // ── power + noise tracking + gain (SIMD, four bins a go; kp_ is a multiple of 4, the pad lanes are zeros) ──
     const V tiny = vset(1e-20f), one = vset(1.0f), zero = vset(0.0f);
@@ -714,6 +847,13 @@ void VoiceNR::runFrame() {
         }
     }
     ++frames_;
+
+    if (st_) {   // ★★★ b101 linked stereo: this frame's gain on each ear; the mid itself is never synthesised
+        synthEar_(specL_, olaL_, outqL_);
+        synthEar_(specR_, olaR_, outqR_);
+        fadeFrame_();
+        return;
+    }
 
     // ── apply the gain and re-interleave (SIMD) ──
     spec_[0] = re_[0] * gain_[0];
