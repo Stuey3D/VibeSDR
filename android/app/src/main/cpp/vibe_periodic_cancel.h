@@ -157,7 +157,9 @@ public:
     static constexpr double kEngEverySec = 2.0;                ///< …while engaged (drift, release)
     static constexpr double kOnRho = 0.45, kOnContrast = 0.30; ///< engage: |R(P)| and its excess over the median lag
     static constexpr double kOffRho = 0.25, kOffContrast = 0.15; ///< stay engaged down to these (hysteresis)
-    static constexpr int kSustain = 3, kRelease = 3;           ///< checks in a row to engage / to release
+    static constexpr int kSustain = 3, kRelease = 5;           ///< checks in a row to engage / to release (5 × 2 s)
+    static constexpr double kMinHoldSec = 60.0;                ///< once engaged, at least this long (unless it hurts)
+    static constexpr double kReArmSec = 20.0;                  ///< after a release, not again for this long
     static constexpr double kEngageDb = 2.0, kKeepDb = 0.5;    ///< the shadow must lower the IQ's power this much (Boston: 6–8 dB;
                                                                ///< Northwood's false 100 Hz finds: ≈ 1 dB)
     static constexpr float kAlpha = 0.8f;                      ///< the template's memory (mean age 1/(1−α) = 5 periods)
@@ -270,7 +272,7 @@ private:
         ringN_ = 1; while (ringN_ < need) ringN_ <<= 1;
         xr_.assign((size_t)ringN_ * 2, 0.0f); xi_.assign((size_t)ringN_ * 2, 0.0f);
         tr_.clear(); ti_.clear(); yr_.clear(); yi_.clear();
-        written_ = 0; state_ = Idle; mix_ = 0; hits_ = misses_ = 0; acq_ = false;
+        written_ = 0; state_ = Idle; mix_ = 0; hits_ = misses_ = 0; acq_ = false; engagedAt_ = releasedAt_ = 0;
         // the standby detector: a boxcar average of dD_ samples (≥ kCoarseRate), 0.6 s of it, every kIdleEverySec
         dD_ = std::max(1, (int)std::floor(rate / kCoarseRate));
         const double rd = rate / dD_;
@@ -866,21 +868,36 @@ private:
                     if (std::fabs(f.P - period_) > 0.5) { startComb_(f.P, f.phase); hits_ = 1; noteFound_(f); break; }
                     follow_(f.P);
                     ++hits_; misses_ = 0;
-                    if (hits_ >= kSustain && info_.shadowDb >= kEngageDb) { state_ = Engaged; noGain_ = 0; }
+                    // ★★ …and not again within kReArmSec of a release (the strip and the gallery bar do not blink)
+                    if (hits_ >= kSustain && info_.shadowDb >= kEngageDb && (releasedAt_ == 0 || (double)(written_ - releasedAt_) >= kReArmSec * rate_)) {
+                        state_ = Engaged; noGain_ = 0; hurt_ = 0; engagedAt_ = written_; }
                 } else if (++misses_ >= 2) { state_ = Idle; hits_ = 0; }
                 break;
-            case Engaged:
+            case Engaged: {
+                // ★★ NO FLAPPING (RX888 12-04, Wiluna VMW 5755.0: 7 engage / release cycles in 40 min, back every 3–60 s on
+                //    a radar that dwells and pauses): once engaged it stays at least kMinHoldSec, and leaves only after
+                //    kRelease misses in a row (≈ 10 s) — except when the subtraction is actively HURTING (the shadow raises
+                //    the IQ's power), which backs it out at once. A radar that pauses costs nothing meanwhile: the LS gain
+                //    falls to ~0 within two periods, so the output is the input.
+                const bool held = (double)(written_ - engagedAt_) < kMinHoldSec * rate_;
                 if (hold) {
                     misses_ = 0;
-                    if (std::fabs(f.P - period_) > 0.5) { state_ = Candidate; startComb_(f.P, f.phase); hits_ = 1; noteFound_(f); break; }
+                    // a new period while engaged: the template starts afresh, the strip stays (no release / re-engage blink)
+                    if (std::fabs(f.P - period_) > 0.5) { startComb_(f.P, f.phase); noteFound_(f); break; }
                     follow_(f.P);
-                } else if (++misses_ >= kRelease) { state_ = Idle; hits_ = 0; }
-                // ★★ SELF-PROTECT: not helping → backed out (kept in the shadow; re-engages when it helps again)
+                } else if (++misses_ >= kRelease && !held) { state_ = Idle; hits_ = 0; releasedAt_ = written_; }
+                // ★★ SELF-PROTECT: hurting → out now; merely not helping (kKeepDb) three checks running → out after the hold
+                //    — judged only while the radar is THERE (in its pauses the shadow measures nothing: there is nothing to take
+                //    off, and the gain has already gone to ~0)
                 if (state_ == Engaged) {
-                    if (info_.shadowDb < kKeepDb) { if (++noGain_ >= 1) { state_ = Candidate; hits_ = kSustain - 1; } }
-                    else noGain_ = 0;
+                    if (info_.shadowDb < -0.5) { if (++hurt_ >= 2) { state_ = Candidate; hits_ = kSustain - 1; releasedAt_ = written_; } }
+                    else hurt_ = 0;
+                    if (state_ == Engaged && hold) {
+                        if (info_.shadowDb < kKeepDb) { if (++noGain_ >= 3 && !held) { state_ = Candidate; hits_ = kSustain - 1; releasedAt_ = written_; } }
+                        else noGain_ = 0;
+                    }
                 }
-                break;
+                break; }
             default: break;
         }
         // the periodic power before / after, while engaged
@@ -903,6 +920,8 @@ private:
     void noteFound_(const Found& f) { info_.periodSamples = period_; info_.hz = rate_ / period_; (void)f; }
 
     bool enabled_ = false, centred_ = false, acq_ = false, hold_ = false;
+    uint64_t engagedAt_ = 0, releasedAt_ = 0;   // samples: the hold and the re-arm
+    int hurt_ = 0;
     std::vector<cf32> dl_, tmp_;   // the centred delay line (interleaved, single) and the out-copy
     int dlN_ = 1;
     // the standby detector
