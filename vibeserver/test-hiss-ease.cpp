@@ -3,7 +3,7 @@
 //
 //   1. the curve and the shelf: targetDb's numbers, the RBJ shelf's response, HissShelf = HissEase's filter;
 //   2. CLEAN = BIT-IDENTICAL: a strong pseudo-voice on USB and a strong AM tone programme — AGC New on vs off, every
-//      sample equal; NFM / WFM / CW with it on: equal too (no family);
+//      sample equal; NFM (Voice: strong, so 0 dB; RAW: no family) / WFM / CW with it on: equal too;
 //   3. WEAK = ENGAGED: the same voice deep in noise — the shelf settles at ≥ 5 dB of cut, the 2.5–4.5 kHz hiss falls
 //      ≥ 3 dB and the 300–1000 Hz voice band moves < 1 dB;
 //   4. NO PUMPING ON QSB: a weak voice fading ±8 dB at 0.15 Hz — the shelf never moves faster than its slew, never
@@ -12,7 +12,11 @@
 //      2300 Hz with black runs at 1500, and a steady heterodyne — bypassed, bit-identical — and a decoder's hold drops
 //      the shelf to 0 dB at once;
 //   6. AM: weak music-like audio gets ≤ 3.5 dB, with 3 kHz content kept within 2 dB;
-//   7. the side info v2 round trip (vibe_nr_side.h), v1 frames still read.
+//   7. the side info v2 round trip (vibe_nr_side.h), v1 frames still read;
+//   8. NFM VOICE (Stuart 12-04 — RAW never): the pseudo-voice FM-modulated (±2.5 kHz, CTCSS) through the real NFM chain —
+//      quieted = bit-identical, RAW = bit-identical even weak, the shelf graded by CNR (0 at 22, part at 18, the full 6 dB
+//      at 12, the 2 kHz corner), the hiss down / the voice kept, no data verdict on the voice; an APRS-like AFSK train, a
+//      DTMF string and a 1750 Hz tone burst bypassed within ~0.15 s and bit-identical after; a decoder's hold.
 // ★ SILENT: everything is generated and measured in memory.
 #include "vibedsp/vibedsp.h"
 #include "vibe_nr_side.h"
@@ -72,19 +76,22 @@ static std::vector<std::complex<float>> usbIq(const std::vector<C>& a, double am
     }
     return iq;
 }
-struct Run { std::vector<float> y; std::vector<float> g; std::vector<float> snr; };
-static Run runPipe(const std::vector<std::complex<float>>& iq, M mode, double off, double bw, bool hiss, bool hold = false) {
+struct Run { std::vector<float> y; std::vector<float> g; std::vector<float> snr; std::vector<float> corner; };
+static Run runPipe(const std::vector<std::complex<float>>& iq, M mode, double off, double bw, bool hiss, bool hold = false,
+                   bool nfmVoice = true, bool perSample = false) {
     Run r;
-    struct Ctx { Run* r; RxPipeline* p; } ctx{ &r, nullptr };
+    struct Ctx { Run* r; RxPipeline* p; bool perSample; } ctx{ &r, nullptr, perSample };
     RxPipeline::Callbacks cb; cb.ctx = &ctx;
     cb.audio = [](void* c, const float* pcm, int frames, int ch, int) {
         auto* k = (Ctx*)c;
         for (int i = 0; i < frames; ++i) k->r->y.push_back(ch == 2 ? 0.5f * (pcm[2 * i] + pcm[2 * i + 1]) : pcm[i]);
-        k->r->g.push_back(k->p->hissEaseDb()); k->r->snr.push_back(k->p->snrPkDb());
+        if (k->perSample) for (int i = 0; i < frames; ++i) k->r->g.push_back(k->p->hissEaseDb());
+        else k->r->g.push_back(k->p->hissEaseDb());
+        k->r->snr.push_back(k->p->snrPkDb()); k->r->corner.push_back(k->p->hissEaseCornerHz());
     };
     RxPipeline p; p.setMeasureThread(false); ctx.p = &p;
     p.start(FS, 1024, 20.0, 48000, cb);
-    p.setHissEase(hiss); p.setHissEaseHold(hold);
+    p.setHissEase(hiss); p.setHissEaseHold(hold); p.setNfmVoice(nfmVoice);
     p.setTune(off, mode, bw);
     for (size_t i = 0; i < iq.size(); i += 960)
         p.feed(reinterpret_cast<const cf32*>(iq.data() + i), (int)std::min<size_t>(960, iq.size() - i));
@@ -144,7 +151,7 @@ int main() {
         for (M m : { M::NFM, M::WFM, M::CW }) {
             const double bw = m == M::WFM ? 180000 : (m == M::NFM ? 12000 : 500);
             const Run a = runPipe(iq, m, FC, bw, false), b = runPipe(iq, m, FC, bw, true);
-            ok(a.y == b.y, m == M::NFM ? "NFM: no family, identical" : m == M::WFM ? "WFM: identical" : "CW: identical");
+            ok(a.y == b.y, m == M::NFM ? "NFM Voice, a strong carrier: identical" : m == M::WFM ? "WFM: identical" : "CW: identical");
         }
         // strong AM: a carrier with a tone programme
         std::vector<std::complex<float>> am(v.size());
@@ -273,7 +280,84 @@ int main() {
         ok(r2.hissDb == 0.0f, "a shelf is never a boost (clamped ≤ 0)");
     }
 
-    std::printf("── 8. what it costs (worst case: weak voice, the guard and the shelf both running) ──\n");
+    std::printf("── 8. NFM VOICE ──\n");
+    {
+        // the pseudo-voice as a handset sends it: partial 750 µs pre-emphasis, 6 dB into the clipper at ±1 = the deviation
+        auto speechMod = [](const std::vector<C>& z) {
+            std::vector<double> e(z.size()); double prev = 0, pk = 1e-9;
+            for (size_t i = 0; i < z.size(); ++i) { const double a = z[i].real(); e[i] = a + (750e-6 * FS) * (a - prev) * 0.3; prev = a; pk = std::max(pk, std::fabs(e[i])); }
+            for (auto& x : e) x = std::clamp(x / pk * 2.0, -1.0, 1.0) * 0.9;
+            return e;
+        };
+        // FM at ±2.5 kHz with an 88.5 Hz CTCSS at 10 %, the dial at FC, white noise at `cnr` over 12.5 kHz (carrier power 1)
+        auto fmIq = [](const std::vector<double>& m, double cnr, unsigned seed) {
+            std::mt19937 rng(seed); std::normal_distribution<double> N(0, std::sqrt(std::pow(10.0, -cnr / 10.0) * FS / 12500.0 / 2));
+            std::vector<std::complex<float>> iq(m.size()); double ph = 0;
+            for (size_t i = 0; i < m.size(); ++i) {
+                ph += 2 * M_PI * (FC + 2500.0 * (m[i] + 0.1 * std::sin(2 * M_PI * 88.5 * i / FS))) / FS;
+                const C v = std::polar(1.0, ph) + C(N(rng), N(rng)); iq[i] = { (float)v.real(), (float)v.imag() };
+            }
+            return iq;
+        };
+        const auto sp = speechMod(voice(20, 21));
+        const double BW = 12500;
+        {
+            const auto iq = fmIq(sp, 35, 1);
+            const Run off = runPipe(iq, M::NFM, FC, BW, false), on = runPipe(iq, M::NFM, FC, BW, true);
+            ok(off.y == on.y && on.corner.back() == 2000.0f, "quieted NFM Voice (CNR 35): bit-identical (the 2 kHz corner reported, 0 dB)");
+        }
+        {
+            const auto iq = fmIq(sp, 12, 2);
+            ok(runPipe(iq, M::NFM, FC, BW, false, false, false).y == runPipe(iq, M::NFM, FC, BW, true, false, false).y &&
+               runPipe(iq, M::NFM, FC, BW, true, false, false).corner.back() == 0.0f,
+               "NFM RAW, weak (CNR 12): bit-identical, no family (Stuart: RAW stays exact for the decoders)");
+            ok(runPipe(iq, M::NFM, FC, BW, true, true).y == runPipe(iq, M::NFM, FC, BW, false).y, "NFM Voice with a decoder's hold: bit-identical");
+        }
+        float gAt[3]; const double cnrs[3] = { 22, 18, 12 };
+        for (int k = 0; k < 3; ++k) {
+            const auto iq = fmIq(sp, cnrs[k], 3 + k);
+            const Run off = runPipe(iq, M::NFM, FC, BW, false), on = runPipe(iq, M::NFM, FC, BW, true);
+            float gMax = -99; for (size_t i = on.g.size() / 2; i < on.g.size(); ++i) gMax = std::max(gMax, on.g[i]);   // the shallowest
+            gAt[k] = on.g.back();
+            std::printf("      CNR %2.0f: shelf %.2f dB (shallowest in the 2nd half %.2f); 2–3 kHz %+.2f dB, 0.3–1 kHz %+.2f dB\n", cnrs[k], gAt[k], gMax,
+                        bandDb(on.y, 10, 20, 2000, 3000) - bandDb(off.y, 10, 20, 2000, 3000), bandDb(on.y, 10, 20, 300, 1000) - bandDb(off.y, 10, 20, 300, 1000));
+            if (k == 0) ok(off.y == on.y, "CNR 22: still bit-identical (inside the deadband of 0 dB)");
+            if (k == 1) ok(gAt[k] <= -2.0f && gAt[k] >= -5.0f, "CNR 18: part of the cut (2–5 dB)");
+            if (k == 2) {
+                ok(gAt[k] <= -5.9f, "CNR 12: the full 6 dB");
+                ok(gMax <= -5.9f, "…held all through the second half — no data verdict on the voice");
+                ok(bandDb(off.y, 10, 20, 2000, 3000) - bandDb(on.y, 10, 20, 2000, 3000) >= 3.0, "the 2–3 kHz hiss falls ≥ 3 dB");
+                ok(std::fabs(bandDb(on.y, 10, 20, 300, 1000) - bandDb(off.y, 10, 20, 300, 1000)) < 0.5, "the 300 Hz–1 kHz voice moves < 0.5 dB");
+            }
+        }
+        // data bursts at CNR 14 after 8 s of carrier (the shelf engaged by then): AFSK, DTMF, a 1750 Hz tone burst
+        auto burst = [&](int kind) {
+            const size_t n = (size_t)(12 * FS), a = (size_t)(8 * FS), b = a + (size_t)((kind == 1 ? 2.0 : 0.7) * FS);
+            std::vector<double> m(n, 0.0); std::mt19937 rng(5); double ph = 0, bitT = 0; bool mark = true;
+            const double lo[] = { 697, 770, 852, 941 }, hi[] = { 1209, 1336, 1477, 1633 };
+            for (size_t i = a; i < b; ++i) {
+                const double t = (i - a) / FS;
+                if (kind == 0) { bitT += 1200.0 / FS; if (bitT >= 1) { bitT -= 1; if (!(rng() & 1)) mark = !mark; }
+                                 ph += 2 * M_PI * (mark ? 1200.0 : 2200.0) / FS; m[i] = (mark ? 0.55 : 0.9) * std::sin(ph); }
+                else if (kind == 1) { const int d = (int)(t / 0.2);
+                                      if (std::fmod(t, 0.2) < 0.1) m[i] = 0.4 * std::sin(2 * M_PI * lo[d % 4] * t) + 0.45 * std::sin(2 * M_PI * hi[(d * 3 + 1) % 4] * t); }
+                else m[i] = 0.8 * std::sin(2 * M_PI * 1750.0 * t);
+            }
+            const auto iq = fmIq(m, 14, 9 + kind);
+            const Run off = runPipe(iq, M::NFM, FC, BW, false), on = runPipe(iq, M::NFM, FC, BW, true, false, true, true);
+            size_t z = a; while (z < b && on.g[z] != 0.0f) ++z;
+            size_t same = z; while (same < b && on.y[same] != off.y[same]) ++same;
+            bool rest = same < b; for (size_t i = same; i < b; ++i) if (on.y[i] != off.y[i]) { rest = false; break; }
+            const char* nm[] = { "APRS-like AFSK 1200 / 2200 Hz", "a DTMF string", "a 1750 Hz tone burst" };
+            char w[200]; std::snprintf(w, sizeof w, "%s at CNR 14: the shelf %.2f dB before, 0 dB %.0f ms in, the rest bit-identical",
+                                       nm[kind], on.g[a - 1], (z - a) * 1000.0 / FS);
+            const double limMs = kind == 1 ? 350.0 : 160.0;   // DTMF: one digit (~2 dB of twist) goes through, the string does not
+            ok(on.g[a - 1] <= -5.0f && (z - a) * 1000.0 / FS <= limMs && rest, w);
+        };
+        for (int k = 0; k < 3; ++k) burst(k);
+    }
+
+    std::printf("── 9. what it costs (worst case: weak voice, the guard and the shelf both running) ──\n");
     {
         HissEase e; e.setFamily(HissEase::Family::Voice);
         std::vector<float> x(960); std::mt19937 rng(4); std::normal_distribution<float> N(0, 0.1f);

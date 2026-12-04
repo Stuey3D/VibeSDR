@@ -8,7 +8,15 @@
 //       • MUSIC (the AM family: AM, SAM, SAM-U/L, AM stereo, DSB, ECSS): Stuart — "as music you want to try and keep as
 //         much as you can, plus music tends to have more top end too" — a higher corner (3.3 kHz, so the presence
 //         region survives), a smaller cut, only at genuinely poor SNR, slower to move.
-//       • Nothing else (WFM, NFM, CW, and anything that is not the demodulator's audio: DRM, FreeDV, DAB …).
+//       • NFM VOICE (Stuart 12-04: "NFM Voice only as RAW needs to be accurate for any downstream data decoders"). FM's
+//         discriminator noise rises with audio frequency (triangular), so a weak NFM station turns harsh in the treble
+//         well before it breaks into clicks. Corner 2 kHz (the Voice filter already stops at 3 kHz), at most 6 dB, from
+//         0 dB on a fully quieted signal to the full cut just above the FM threshold — driven by the CHANNEL SNR (the
+//         carrier-to-noise in the listener's bandwidth, referred to 12.5 kHz: see kNfmRefBwHz), not the display SNR, whose
+//         peak bin sinks as the deviation spreads the carrier. NFM RAW: never (the pipeline gives it no family).
+//         Two more data guards for NFM only, FAST (~0.1 s): AFSK (APRS / packet 1200 / 2200 Hz) and short steady tones
+//         (DTMF, a 1750 Hz tone burst, sequential paging tones) — see the NFM guard below.
+//       • Nothing else (WFM, NFM RAW, CW, and anything that is not the demodulator's audio: DRM, FreeDV, DAB …).
 // ★★★ DRIVEN BY SNR, NEVER BY THE AGC GAIN. A weak signal on a quiet band has a high AGC gain and little hiss; a strong
 //     one on a noisy band the reverse. The display SNR is already smoothed (~0.75 s readings); this follows it with a
 //     ~0.8 s (voice) / 1.2 s (music) time constant, a deadband on the target and a slew limit on the shelf, so it tracks
@@ -16,12 +24,13 @@
 // ★★★ NEVER ON DATA TONES (Stuart 12-04). Bypassed (0 dB, bit-identical) while
 //       (a) a decoder runs on this receiver (setHold — the host's call; server-side decoders read IQ, but a listener can
 //           have one open on the channel they are hearing), or
-//       (b) the passband holds steady tones — VOICE only (data is an SSB matter; music holds notes): one 1024-point FFT
+//       (b) the passband holds steady tones — SSB and NFM VOICE (music holds notes): one 1024-point FFT
 //           every 2048 samples, only while the SNR is near the range the ease acts in, and two tests —
 //             (1) a bin standing kPeakDb over its neighbourhood in a 1.5 s average AT THE SAME FREQUENCY for kPersistS
 //                 (RTTY / NAVTEX mark and space, PSK, a carrier or heterodyne, FT8's 12.6 s tones);
 //             (2) one frequency holding the loudest place in 1–3 kHz for kOccShare of the last 2 s (fax white / black,
-//                 SSTV, MFSK) — a voice's formants and a tune's notes move on.
+//                 SSTV, MFSK) — a voice's formants and a tune's notes move on;
+//             NFM adds (3) AFSK and (4) short tones, which answer within ~0.1 s (bursts — see the NFM guard).
 //           Conservative toward bypassing: kClearS of clean evidence before the ease may engage, and any verdict
 //           releases the shelf and holds it off for kHoldOffS.
 // ★★ BIT-IDENTICAL WHEN IT DOES NOTHING. At 0 dB the samples are not touched at all (no filter runs, no state kept), so
@@ -43,7 +52,7 @@ namespace vibedsp {
 
 class HissEase {
 public:
-    enum class Family { Off = 0, Voice = 1, Music = 2 };
+    enum class Family { Off = 0, Voice = 1, Music = 2, Nfm = 3 };
     struct Curve {
         float snrHi;      ///< display SNR (dB) at and above which the shelf is 0 dB
         float snrLo;      ///< … at and below which it is the full cut
@@ -64,13 +73,23 @@ public:
     //   is still followed within about a second.
     static constexpr Curve kVoice{ 24.0f, 10.0f, 8.0f, 2000.0f, 0.8f, 8.0f, 2.0f };
     static constexpr Curve kMusic{ 27.0f, 21.0f, 3.5f, 3300.0f, 1.2f, 3.0f, 1.0f };
+    // ★★ NFM VOICE (b101 12-04): on the CHANNEL SNR referred to 12.5 kHz (= the CNR of a 12.5 kHz channel). Through the real
+    //    pipeline (vibeserver/tool-hiss-nfm.cpp — FM-modulated speech, ±2.5 and ±5 kHz deviation): the channel SNR reads the
+    //    CNR within 1 dB whatever the deviation, the discriminator's threshold (clicks) is at ~8–10 dB, quieting is
+    //    ~CNR + 12 dB above it, and the 2–3 kHz hiss sits ~10 dB over the 300 Hz–1 kHz hiss (the triangle). 0 dB at ≥ 26
+    //    (≥ 37 dB of quieting: a full-quieting signal is bit-identical), the full 6 dB at ≤ 12 (just above the threshold).
+    //    Same follower, deadband and slew as SSB voice.
+    static constexpr Curve kNfm{ 26.0f, 12.0f, 6.0f, 2000.0f, 0.8f, 8.0f, 2.0f };
+    static constexpr double kNfmRefBwHz = 12500.0;   ///< the NFM SNR's reference bandwidth (the host: chanSnr + 10·log10(bw / this))
     static constexpr float kClearS = 5.0f;     ///< clean (non-tonal) evidence before the shelf may engage, s — longer
                                                ///< than the guard takes to find a tone (≈ 0.7 s warm-up + kPersistS)
     static constexpr float kHoldOffS = 8.0f;   ///< after a tonal verdict, s
     static constexpr float kGuardMarginDb = 6.0f;   ///< the guard runs below snrHi + this
     static constexpr int   kSub = 64;          ///< gain / coefficient update granularity, samples
 
-    static const Curve* curveOf(Family f) { return f == Family::Voice ? &kVoice : f == Family::Music ? &kMusic : nullptr; }
+    static const Curve* curveOf(Family f) {
+        return f == Family::Voice ? &kVoice : f == Family::Music ? &kMusic : f == Family::Nfm ? &kNfm : nullptr;
+    }
     /** The steady-state cut (≤ 0 dB) for a display SNR — a pure function (tests, plots). NaN SNR → 0. */
     static float targetDb(Family f, float snrDb) {
         const Curve* c = curveOf(f);
@@ -145,12 +164,14 @@ public:
         // 2) the data-tone guard (voice only), run only while the SNR is near or inside the range the ease acts in — a
         //    margin above it, so a station swinging across snrHi on QSB keeps its evidence
         const bool near = std::isfinite(snrS_) && snrS_ < c->snrHi + kGuardMarginDb;
-        if (fam_ == Family::Voice && near && !hold_) detect_(x, n, dt);
-        else if (fam_ == Family::Voice && (avgN_ > 0 || fill_ > 0 || clearS_ > 0.0f || tonal_)) { clearS_ = 0.0f; tonal_ = false; clearGuard_(); }
+        const bool guarded = fam_ == Family::Voice || fam_ == Family::Nfm;   // the tone guard: SSB voice and NFM voice
+        if (guarded && near && !hold_) detect_(x, n, dt);
+        else if (guarded && (avgN_ > 0 || fill_ > 0 || clearS_ > 0.0f || tonal_)) { clearS_ = 0.0f; tonal_ = false; clearGuard_(); }
         if (fam_ == Family::Music) clearS_ = kClearS;   // ★ no tone guard on the AM family (music holds notes; data is SSB)
         if (holdS_ > 0.0f) holdS_ = std::max(0.0f, holdS_ - (float)dt);
         if (hold_ || holdS_ > 0.0f || tonal_ || clearS_ < kClearS) want = 0.0f;
         if (hold_ && gDb_ != 0.0f) gDb_ = 0.0f;   // ★ a decoder: out of the way AT ONCE (it may read this very audio)
+        if (snap_) { snap_ = false; gDb_ = 0.0f; heldDb_ = 0.0f; }   // ★ NFM data burst: the same, the frame it is found
         // the deadband: the target steps only on a real move of the curve; 0 (release) and the floor always land
         if (want == 0.0f || want <= -c->maxCutDb + 1e-3f || std::fabs(want - heldDb_) >= c->deadbandDb) heldDb_ = want;
         want = heldDb_;
@@ -183,10 +204,13 @@ public:
     /** The data-tone guard's verdict (diagnostics): tonal now / held off / why (1 a steady peak, 2 a tone holding the top). */
     bool tonal() const { return tonal_; }
     bool heldOff() const { return holdS_ > 0.0f; }
-    int tonalWhy() const { return tonalWhy_; }
+    int tonalWhy() const { return tonalWhy_; }   // 1 steady peak · 2 a tone holding the top · 3 AFSK · 4 short tones (NFM)
     float lastPeakDb() const { return lastPeak_; }
     float lastPersistS() const { return lastPersist_; }
     float lastOccupancy() const { return lastOcc_; }
+    float lastAfskShare() const { return lastAfsk_; }   ///< the NFM guard's last frame: AFSK share, envelope spread, top-2 share
+    float lastEnvCv() const { return lastCv_; }
+    float lastTop2() const { return lastTop2_; }
 
     // The guard's thresholds (public for the tests' documentation).
     static constexpr float kPeakDb = 5.0f;      ///< (1) a bin this far over its neighbourhood (1.5 s average) …
@@ -199,6 +223,23 @@ public:
     static constexpr int   kOccLen = 47;        ///< … over the last 2 s of frames, and
     static constexpr float kOccShare = 0.45f;   ///< … one ±1-bin slot holding this share of them = a tone holding the top
                                                 ///< (WEFAX white ≈ 0.5–0.95; voice p99 ≈ 0.3–0.43 on the recordings)
+    // ★★ The NFM guard (NFM voice only) — FAST, because NFM data comes in BURSTS: an APRS packet is ~0.3–1 s, a DTMF digit
+    //    ~100 ms; (1) and (2) need seconds. Per frame, over 300 Hz–3 kHz of the audio:
+    //      (3) AFSK: ≥ kAfskShare of the power within ±150 Hz of 1200 and 2200 Hz (≥ kAfskEach at EACH — a lone whistle
+    //          at 1200 Hz is (1)'s business), ≥ kAfskInband in 900–2600 Hz, and a
+    //          FLAT envelope (the spread of 2.7 ms RMS readings ≤ kAfskCv of their mean — FSK is constant-amplitude, a
+    //          voice is not) — in kAfskFrames frames running (~130 ms: inside an APRS packet's flag preamble);
+    //      (4) short tones: the two strongest ±2-bin peaks hold ≥ kToneShare, in the SAME two bins (or one, when the second
+    //          is under 15 % of the first: a lone tone) in consecutive frames
+    //          (DTMF, a 1750 Hz burst, two-tone paging) — twice inside kToneWinS (one 100 ms digit alone gets only a
+    //          ~2 dB tilt, inside any DTMF decoder's twist allowance; a string of them is bypassed).
+    //    Calibrated on FM-modulated speech (two synthetic voices and a 60 m QSO off air, ±2.5 / ±5 kHz) at CNR 7–40 dB:
+    //    speech held (3) for at most two frames running — once, a whistle in the QSO (AFSK: every frame from the first) —
+    //    and (4)'s pairs came ≤ 2 in 20 s, never two within kToneWinS below 26 dB.
+    //    A verdict drops the shelf to 0 dB AT ONCE (as a decoder's hold) and holds it off kHoldOffS.
+    static constexpr float kAfskShare = 0.45f, kAfskEach = 0.08f, kAfskInband = 0.85f, kAfskCv = 0.15f;
+    static constexpr int   kAfskFrames = 3;
+    static constexpr float kToneShare = 0.85f, kToneCv = 0.25f, kToneWinS = 2.0f;
 
 private:
     static constexpr int kN = 1024, kHop = 2048;   // one 21 ms frame every 43 ms at 48 kHz
@@ -226,6 +267,12 @@ private:
         pers_.assign((size_t)(k1_ + 8), 0.0f); persN_.assign((size_t)(k1_ + 8), 0.0f);
         med_.assign((size_t)(kO1_ - kO0_ + 1), 0.0f); vote_.assign((size_t)(k1_ + 8), 0);
         occ_.assign(kOccLen, -1);
+        // the NFM guard's bands and envelope window
+        auto kb = [&](double hz) { return std::max(1, std::min(k1_ + 7, (int)std::lround(hz / binHz))); };
+        kA0_ = kb(300.0); kA1_ = kb(3000.0); kM0_ = kb(1050.0); kM1_ = kb(1350.0); kS0_ = kb(2050.0); kS1_ = kb(2350.0);
+        kI0_ = kb(900.0); kI1_ = kb(2600.0);
+        envL_ = std::max(8, std::min(kN / 5, (int)std::lround(fs_ * 128.0 / 48000.0)));
+        envAt_ = (kN - (envL_ / 2) * 9) / 2;
     }
     void fft_() {   // in-place iterative radix-2 on fr_
         const int n = kN;
@@ -257,6 +304,7 @@ private:
     }
     void clearGuard_() {
         fill_ = 0; skip_ = 0; avgN_ = 0; occN_ = 0; occPos_ = 0;
+        afskRun_ = 0; prevTone_ = false; prevLo_ = prevHi_ = -1; toneAgeS_ = 1e9f; snap_ = false;
         std::fill(avg_.begin(), avg_.end(), 0.0f);
         std::fill(pers_.begin(), pers_.end(), 0.0f);
         std::fill(occ_.begin(), occ_.end(), -1);
@@ -278,6 +326,7 @@ private:
           std::nth_element(med_.begin(), med_.begin() + m / 2, med_.begin() + m);
           if (!(bp > med_[(size_t)(m / 2)] * kOccRatio)) best = -1; }
         occ_[(size_t)occPos_] = best; occPos_ = (occPos_ + 1) % kOccLen; if (occN_ < kOccLen) ++occN_;
+        if (fam_ == Family::Nfm && nfmFrame_()) return;   // ★ the NFM guard's fast verdict (no warm-up: bursts are short)
         if (avgN_ < 16) return;   // ~0.7 s before any verdict (clearS_ cannot reach kClearS sooner anyway)
         // (1) a steady narrow peak: a bin over the mean of its neighbourhood 3–6 bins either side, at the same frequency
         //     (±1 bin) for kPersistS
@@ -307,6 +356,53 @@ private:
         if (narrow || top) { tonal_ = true; holdS_ = kHoldOffS; clearS_ = 0.0f; }
         else tonal_ = false;
     }
+    /** (3) AFSK and (4) short tones on the frame in frameP_ / buf_ (NFM voice). True = a verdict (tonal_, held off, the
+     *  shelf snapped to 0 dB by process()). */
+    bool nfmFrame_() {
+        auto band = [&](int a, int b) { double s = 0.0; for (int k = a; k <= b; ++k) s += frameP_[(size_t)k]; return s; };
+        const double tot = band(kA0_, kA1_) + 1e-30;
+        const double pm = band(kM0_, kM1_) / tot, ps = band(kS0_, kS1_) / tot, afsk = pm + ps, inb = band(kI0_, kI1_) / tot;
+        // the envelope: 8 RMS readings of L samples (2.7 ms), hop L/2, from the middle of the frame (raw samples)
+        double e[8], mu = 0.0, sd = 0.0;
+        for (int j = 0; j < 8; ++j) {
+            double a = 0.0;
+            for (int i = 0; i < envL_; ++i) { const double v = buf_[(size_t)(envAt_ + j * envL_ / 2 + i)]; a += v * v; }
+            e[j] = std::sqrt(a / envL_); mu += e[j];
+        }
+        mu /= 8.0; for (double v : e) sd += (v - mu) * (v - mu);
+        const double cv = std::sqrt(sd / 8.0) / (mu + 1e-20);
+        // the two strongest ±2-bin peaks of 300 Hz–3 kHz
+        double shr[2] = { 0.0, 0.0 }; int pb[2] = { -1, -1 };
+        for (int r = 0; r < 2; ++r) {
+            int b = -1; float bp = -1.0f;
+            for (int k = kA0_; k <= kA1_; ++k) {
+                if (r == 1 && std::abs(k - pb[0]) <= 2) continue;
+                if (frameP_[(size_t)k] > bp) { bp = frameP_[(size_t)k]; b = k; }
+            }
+            pb[r] = b;
+            for (int d = -2; d <= 2; ++d) if (r == 0 || std::abs(b + d - pb[0]) > 2) shr[r] += frameP_[(size_t)(b + d)];
+        }
+        const double top2 = (shr[0] + shr[1]) / tot;
+        if (shr[1] < 0.15 * shr[0]) pb[1] = pb[0];   // ★ ONE tone (a 1750 Hz burst): the second "peak" is only noise
+        const int lo = std::min(pb[0], pb[1]), hi = std::max(pb[0], pb[1]);
+        lastAfsk_ = (float)afsk; lastCv_ = (float)cv; lastTop2_ = (float)top2;
+        // (3)
+        afskRun_ = (afsk >= kAfskShare && std::min(pm, ps) >= kAfskEach && inb >= kAfskInband && cv <= kAfskCv) ? afskRun_ + 1 : 0;
+        // (4)
+        const bool toneNow = top2 >= kToneShare && cv <= kToneCv;
+        const bool pair = toneNow && prevTone_ && lo == prevLo_ && hi == prevHi_;
+        prevTone_ = toneNow; prevLo_ = lo; prevHi_ = hi;
+        const float fdt = (float)(kHop / fs_);
+        toneAgeS_ += fdt;
+        bool tones = false;
+        if (pair) { tones = toneAgeS_ <= kToneWinS; toneAgeS_ = 0.0f; }
+        if (afskRun_ >= kAfskFrames || tones) {
+            tonalWhy_ = afskRun_ >= kAfskFrames ? 3 : 4;
+            tonal_ = true; holdS_ = kHoldOffS; clearS_ = 0.0f; snap_ = true;
+            return true;
+        }
+        return false;
+    }
 
     double fs_ = 48000.0;
     Family fam_ = Family::Off;
@@ -318,6 +414,10 @@ private:
     float lastPeak_ = NAN, lastPersist_ = 0.0f, lastOcc_ = 0.0f;
     int fill_ = 0, skip_ = 0, avgN_ = 0, occN_ = 0, occPos_ = 0;
     int k0_ = 0, k1_ = 0, kTest0_ = 0, kO0_ = 0, kO1_ = 0;
+    // the NFM guard
+    int kA0_ = 0, kA1_ = 0, kM0_ = 0, kM1_ = 0, kS0_ = 0, kS1_ = 0, kI0_ = 0, kI1_ = 0, envL_ = 128, envAt_ = 0;
+    int afskRun_ = 0, prevLo_ = -1, prevHi_ = -1; bool prevTone_ = false, snap_ = false; float toneAgeS_ = 1e9f;
+    float lastAfsk_ = 0.0f, lastCv_ = 0.0f, lastTop2_ = 0.0f;
     std::vector<float> win_, buf_, avg_, frameP_, pers_, persN_, med_;
     std::vector<int> occ_, vote_;
     std::vector<std::complex<float>> tw_, fr_;

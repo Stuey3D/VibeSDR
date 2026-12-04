@@ -15,3 +15,5 @@ run sam6130f "$A/am-autobw-6130-fine/sw_6130000_48000.cu8" sam 9000 "$O/sam6130f
 run rtty   "$A/rtty-ddh47-147k3/ddh47_146000_48000.cu8" usb 3000 "$O/rtty" 0 0 nr
 run navtex "$A/navtex-live-518/nv518.cu8" usb 3000 "$O/navtex" 600 0 nr
 run wefax  "$A/wefax-boston/boston_6338600_48000.cu8" usb 3000 "$O/wefax" 600 0 nr
+# ★★ NFM VOICE (12-04): no weak off-air NFM recording yet — vibeserver/tool-hiss-nfm.cpp makes the evidence from speech
+#    (FM-modulated at several CNRs + AFSK / DTMF / 1750 Hz bursts). A real one goes here as: run <name> <iq.cu8> nfm 12500 "$O/<name>"

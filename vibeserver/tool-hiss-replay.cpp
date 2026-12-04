@@ -1,6 +1,7 @@
 // tool-hiss-replay — ★★ b101 HISS EASE on a real recording (vibedsp/hiss_ease.h; tools/hiss-ease/replay-all.sh runs every evidence recording).
 //
-//   tool-hiss-replay <iq.cu8> <usb|lsb|am|sam|ecssu|ecssl> <bwHz> <outPrefix> [seconds] [offsetHz] [nr]
+//   tool-hiss-replay <iq.cu8> <usb|lsb|am|sam|ecssu|ecssl|nfm> <bwHz> <outPrefix> [seconds] [offsetHz] [nr]
+//   (nfm = NFM Voice: the ease reads the channel SNR referred to 12.5 kHz, as RxPipeline does — HissEase::kNfm)
 //
 // The REAL RxPipeline (channel filter, demod, AGC, resampler, the display SNR meter) on raw u8 IQ (48 kS/s, 0 Hz = the
 // dial), its 48 kHz listener audio captured with the meter's display SNR per block; then, offline on that audio:
@@ -48,8 +49,9 @@ int main(int argc, char** argv) {
     const bool doNr = argc > 7 && std::strcmp(argv[7], "nr") == 0;
     M mode = M::SSB_USB;
     if (ms == "lsb") mode = M::SSB_LSB; else if (ms == "am") mode = M::AM; else if (ms == "sam") mode = M::SAM;
-    else if (ms == "ecssu") mode = M::ECSS_U; else if (ms == "ecssl") mode = M::ECSS_L;
-    const HissEase::Family fam = (mode == M::SSB_USB || mode == M::SSB_LSB) ? HissEase::Family::Voice : HissEase::Family::Music;
+    else if (ms == "ecssu") mode = M::ECSS_U; else if (ms == "ecssl") mode = M::ECSS_L; else if (ms == "nfm") mode = M::NFM;
+    const HissEase::Family fam = RxPipeline::hissFamily(mode, true);
+    const float nfmRef = (float)(10.0 * std::log10(std::max(1000.0, bw) / HissEase::kNfmRefBwHz));
 
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) { std::perror(path.c_str()); return 1; }
@@ -89,7 +91,7 @@ int main(int argc, char** argv) {
         int nextCsv = 0;
         for (size_t i = 0; i < x.size(); i += blk) {
             const int m = (int)std::min<size_t>(blk, x.size() - i);
-            h.setSnrDb(cap.snrAt[i]);
+            h.setSnrDb(fam == HissEase::Family::Nfm ? cap.chanAt[i] + nfmRef : cap.snrAt[i]);
             h.process(x.data() + i, m, true);
             if (csv && (int)i >= nextCsv) {
                 std::fprintf(csv, "%.2f,%.2f,%.2f,%.2f,%.3f,%d,%d,%d,%.2f,%.2f,%.2f\n", i / FS, cap.snrAt[i], cap.chanAt[i],

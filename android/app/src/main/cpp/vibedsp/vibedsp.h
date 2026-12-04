@@ -4064,7 +4064,7 @@ public:
         if (was != on && isSsbSide(mode_) && amAutoBw_.load(std::memory_order_relaxed)
             && apbOpenHz_.load(std::memory_order_relaxed) > bwHz_) requestChainWidth_();
     }
-    /** ★★ b101 HISS EASE (hiss_ease.h): this listener's SNR-driven treble ease — USB/LSB and the AM family, applied after
+    /** ★★ b101 HISS EASE (hiss_ease.h): this listener's SNR-driven treble ease — USB/LSB, the AM family and NFM Voice, applied after
      *  the AGC and the resampler (before any NR the host runs on the callback's audio). Off by default here; the host
      *  sets the listener's choice. Read at the next block. */
     void setHissEase(bool on) { hissOn_.store(on, std::memory_order_relaxed); }
@@ -4078,10 +4078,12 @@ public:
      *  family) — applied when hissEase(), advisory otherwise. Any thread. */
     float hissEaseDb() const { return hissDb_.load(std::memory_order_relaxed); }
     float hissEaseCornerHz() const { return hissCorner_.load(std::memory_order_relaxed); }
-    /** Which family a mode is in (Off for WFM, NFM, CW). */
-    static HissEase::Family hissFamily(Mode m) {
+    /** Which family a mode is in: NFM only in VOICE (Stuart 12-04 — RAW stays exact for the decoders downstream); Off for
+     *  WFM, NFM RAW, CW. */
+    static HissEase::Family hissFamily(Mode m, bool nfmVoice = false) {
         if (m == Mode::SSB_USB || m == Mode::SSB_LSB) return HissEase::Family::Voice;
         if (isAmFamily(m)) return HissEase::Family::Music;
+        if (m == Mode::NFM && nfmVoice) return HissEase::Family::Nfm;
         return HissEase::Family::Off;
     }
     bool amSyncActive() const { return isAmFamily(mode_); }
