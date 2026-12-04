@@ -61,6 +61,9 @@ const BLOCKABLE: ModeEntry[] = [
   { id: 'dab', label: 'DAB' }, { id: 'dabScan', label: '', parent: 'dab', node: 'dabScan' },
   { id: 'rtty', label: 'RTTY (and RTTY AUTO)' }, { id: 'navtex', label: 'NAVTEX' },
   { id: 'wefax', label: 'WEFAX' }, { id: 'sstv', label: 'SSTV' },
+  /* ★★★ b101 AUTO INTERFERENCE REMOVAL (the OTH-radar canceller) — AUTOMATIC from the benchmark (airmAutoFrom); a press is
+   *  the owner's own choice ("wefax+airm" / "wefax-airm"), which always wins. As on the setup page. Owner settings only. */
+  { id: 'wefax+airm', label: 'WEFAX: auto interference removal (OTH radar)', parent: 'wefax', on: true },
   { id: 'ft8', label: 'FT8 / FT4' }, { id: 'time', label: 'Time signals (MSF, DCF77, TDF, WWV/WWVB, RWM, JJY)' },
   // ★★ V12 the VARA HF tag (vibe_varatag.h) — identify only; VARA is proprietary and never decoded
   { id: 'varatag', label: 'VARA HF tag on the spectrum (identify only \u2014 VARA is proprietary and never decoded)' },
@@ -156,6 +159,18 @@ function ft8DeepAutoFrom(rows: any[]): boolean | null {
   if (d && Number(d.pct) >= 0) return Number(d.pct) < 25;
   if (b && typeof b.pct === 'number') return b.pct >= 0 && b.pct * 1.25 < 25;
   if (d) return false;
+  return null;
+}
+/** ★★★ b101 ONE TEXT, TWO READERS: vibe_setup_page.h AIRM_HINT. */
+const AIRM_HINT = 'Finds an over-the-horizon radar repeating across a WEFAX picture (the vertical bars) and takes it off the '
+  + 'decoder\u2019s own copy of the signal \u2014 never the listeners\u2019 audio or the waterfall. Standing by it costs almost '
+  + 'nothing; while removing a radar it costs a little more (about 2 % of a Pi 2 core per WEFAX decoder, under 1 % on a '
+  + 'Pi 4), so the benchmark switches it on where the box can afford it. It adds a fixed 0.3 s to the WEFAX picture.';
+/** ★★★ b101 the server's rule (vibe_airm_auto.h) and the setup page's airmAuto: the benchmark's dec_airm row below 1.5 % of
+ *  a core = on; null = no row (the server measures itself once and decides). The owner's own choice always wins. */
+function airmAutoFrom(rows: any[]): boolean | null {
+  const d = rows.find((r) => r && r.id === 'dec_airm');
+  if (d && Number(d.pct) >= 0) return Number(d.pct) < 1.5;
   return null;
 }
 /** ★★ b98 ONE TEXT, TWO READERS: vibe_setup_page.h MESHLOG_NOTICE. */
@@ -5776,6 +5791,15 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   const deepOwn = own.has('ft8+deep') ? 1 : own.has('ft8-deep') ? -1 : 0;
                   const deepAuto = ft8DeepAutoFrom(benchRows);
                   const deepOn = deepOwn > 0 || (!deepOwn && deepAuto === true);
+                  const airmOwn = own.has('wefax+airm') ? 1 : own.has('wefax-airm') ? -1 : 0;
+                  const airmAuto = airmAutoFrom(benchRows);
+                  const airmOn = airmOwn > 0 || (!airmOwn && airmAuto === true);
+                  const setAirm = (to: 'on' | 'off' | 'auto') => {
+                    const set = new Set(own); set.delete('wefax+airm'); set.delete('wefax-airm');
+                    if (to !== 'auto') set.add(to === 'on' ? 'wefax+airm' : 'wefax-airm');
+                    const v = [...set].join(',');
+                    setBlockedModes(v); AsyncStorage.setItem(K.blockedModes, v);
+                  };
                   const setDeep = (to: 'on' | 'off' | 'auto') => {
                     const set = new Set(own); set.delete('ft8+deep'); set.delete('ft8-deep');
                     if (to !== 'auto') set.add(to === 'on' ? 'ft8+deep' : 'ft8-deep');
@@ -5784,6 +5808,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   };
                   const toggle = (m: ModeEntry) => {
                     if (m.id === 'ft8+deep') { setDeep(deepOn ? 'off' : 'on'); return; }   // ★ the owner's own choice wins
+                    if (m.id === 'wefax+airm') { setAirm(airmOn ? 'off' : 'on'); return; }   // ★★★ b101 the same
                     const set = new Set(own);
                     // ★ CHECKED means OFFERED (the CSV lists what is OFF) — except a "+" option, IN the CSV when on.
                     //   Turning one off removes that token and nothing else.
@@ -5809,7 +5834,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     } else if (m.id === 'dab' && wasOff) setDabLandNote('');
                   };
                   const chip = (m: ModeEntry, inert: ModeEntry | null) => {
-                    const isOff = m.id === 'ft8+deep' ? !deepOn : m.on ? !off.has(m.id) : off.has(m.id);
+                    const isOff = m.id === 'ft8+deep' ? !deepOn : m.id === 'wefax+airm' ? !airmOn : m.on ? !off.has(m.id) : off.has(m.id);
                     return (
                       <TouchableOpacity key={m.id} disabled={!!inert} onPress={() => toggle(m)}
                         accessibilityLabel={inert ? `${m.label}: ${inert.label} is off` : m.label}
@@ -5917,6 +5942,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                         </Text>
                         {deepOwn !== 0 && (
                           <TouchableOpacity onPress={() => setDeep('auto')} accessibilityLabel="Dig deeper: back to automatic">
+                            <Text style={[styles.hint, { color: C.keyAct, fontFamily: F }]}>Back to automatic</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ) : m.id === 'wefax+airm' ? (
+                      <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
+                        {chip(m, inert)}
+                        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>
+                          {AIRM_HINT}{' '}
+                          {airmOwn ? `${airmOwn > 0 ? 'On' : 'Off'} \u2014 your choice.`
+                            : `Automatic: ${airmAuto === null ? 'this server measures itself once and decides'
+                              : `${airmAuto ? 'on' : 'off'} \u2014 from this phone\u2019s benchmark`}.`}
+                        </Text>
+                        {airmOwn !== 0 && (
+                          <TouchableOpacity onPress={() => setAirm('auto')} accessibilityLabel="Auto interference removal: back to automatic">
                             <Text style={[styles.hint, { color: C.keyAct, fontFamily: F }]}>Back to automatic</Text>
                           </TouchableOpacity>
                         )}

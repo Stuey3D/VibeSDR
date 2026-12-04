@@ -794,6 +794,9 @@ inline RowRule ruleFor(const std::string& id) {
         /* ★★ V12 beta91 FT8 / FT4 "dig deeper" (Ft8Decoder::deepTier): AUTOMATIC from this row (decoders/ft8_deep_auto.h —
          *  the shim decides, the readers only show it); the owner's "ft8+deep" / "ft8-deep" overrides. Never switches anything off. */
         { "dec_ft8deep",  { "ft8+deep", false, false } },
+        /* ★★★ b101 auto interference removal (the OTH-radar canceller on WEFAX): AUTOMATIC from this row (vibe_airm_auto.h — the
+         *  shim decides); the owner's "wefax+airm" / "wefax-airm" overrides. Never switches anything off. */
+        { "dec_airm",     { "wefax+airm", false, false } },
         { "dec_cw",       { "cw",     true,  true  } }, { "dec_cwskim",   { "cw",     false, true  } },
         { "dec_psk",      { "psk",    true,  true  } }, { "dec_pskskim",  { "psk",    false, true  } },
         { "dec_rttyskim", { "rtty",   false, true  } },   // ★ inside RTTY's switch, which carries the green one-signal decoder

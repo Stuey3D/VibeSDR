@@ -57,6 +57,7 @@
 #include "vibe_dsc_run.h"
 #include "vibe_sitora_run.h"
 #include "vibe_hf_iq.h"      // ★★★ b101 HFDL, DSC MF/HF and SITOR-A on the decoder tap's IQ
+#include "vibe_periodic_cancel.h"   // ★★★ b101 the OTH-radar canceller on a decoder's own copy of the tap (Stuart 12-03)
 #include "vibe_hfdl_run.h"   // ★ V12 HFDL on the USB dial — docs/v12/AVIATION.md (the aircraft go to the radio's table)
 #include "decoders/same_decoder.h"   // ★ V12 EAS / SAME (47 CFR § 11.31)
 #include "decoders/selcal_decoder.h" // ★ V12 SELCAL (ICAO Annex 10 Vol III, Amendment 91)
@@ -480,6 +481,11 @@ public:
     std::shared_ptr<satskim::Skimmer> satSkimmer() { std::lock_guard<std::mutex> dl(decMtx_); return skim_; }
     /** Seconds of IQ waiting for the decode thread (tests pace a fast feed by it). */
     double iqQueuedSec() { return queuedIqSec(); }
+    /** ★★★ b101 the radar canceller's state (tests, the admin row): engaged, period, |R|, dB — and its note. */
+    PeriodicCanceller::Info radarInfo() { std::lock_guard<std::mutex> lk(decMtx_); return radar_.info(); }
+    std::string radarNote() { std::lock_guard<std::mutex> lk(decMtx_); return radarNote_; }
+    /** Tests only: this host's canceller off (the A/B of test-periodic-cancel --capture). */
+    void radarForceOffForTest() { std::lock_guard<std::mutex> lk(decMtx_); radar_.setEnabled(false); }
 
     // ── the sockets ────────────────────────────────────────────────────────────────────────────
     /** Attach a decoder socket. @return true when it joined as a MIRROR (another socket already
@@ -543,6 +549,12 @@ public:
                 // ★★★ b101-iq-decoders2 a decoder that reads AUDIO takes it from its own receiver on the decoder tap
                 //     (TapAudio) on an SSB / CW dial — never the listener's filter, AUTO, AGC, NR, notch or squelch
                 setAudTapDec_(audioDecoderRunningLocked_());
+                // ★★★ b101 the OTH-radar canceller: this decoder's own copy of the tap, auto-engaging (radarCancelFor)
+                { const RadarMode rm = radarCancelFor(ext);
+                  radar_.setEnabled(false); radar_.setCentred(rm == RadarMode::Centred); radar_.setEnabled(rm != RadarMode::Off);
+                  radarDial_ = 0; radarNote_.clear(); radarActive_ = false;
+                  // ★ the clients' strip ("Auto Interference Removal Standing By") appears only where a server says so
+                  if (rm != RadarMode::Off) broadcastText(radarNoteJson(true, false, ""), -1); }
                 // ★ the developer capture (VIBE_DEC_AUDIO_DUMP): a new file set for this attach; nothing at all when unset
                 if (vibedec::DecDump::enabled()) {
                     auto d = std::make_shared<vibedec::DecDump>(ext, msg, session_);
@@ -554,6 +566,9 @@ public:
             }
         }
         if (joiner) replayTo(joiner, catchUpSince);
+        // ★★★ b101 a joiner sees the radar note now (it is sent only on change)
+        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled(); act = radarActive_; }
+                      if (on && joiner->open()) joiner->text(radarNoteJson(true, act, nt)); }
         // ★★ b101 RTTY: a joiner sees the tone status now, not at its next change (it is sent only on change)
         if (joiner) { uint8_t f[sizeof toneFrame_]; size_t n; { std::lock_guard<std::mutex> tl(toneMtx_); n = toneFrameN_; std::memcpy(f, toneFrame_, n); }
                       if (n && joiner->open()) joiner->binary(f, n); }
@@ -1338,6 +1353,9 @@ private:
     }
     bool running_() const { return hfdl_ || fsk_ || rttyAuto_ || wefax_ || sstv_ || time_ || cw_ || psk_ || rttySkim_ || dsc_ || same_ || selcal_ || tm_ || hell_ || sitora_ || pagingOn_() || aprs_ || jtty_ || ncdxf_ || balloon_ || tones_ || lrpt_ || orbcomm_ || xpdr_ || fctlm_ || nav_ || sarsat_ || ale_; }
     void clearLocked_() {
+        // ★★★ b101 the radar canceller goes with its decoder; a note on screen is taken down
+        if (radar_.enabled()) broadcastText(radarNoteJson(false, false, ""), -1);
+        radar_.setEnabled(false); radarNote_.clear(); radarActive_ = false;
         // ★ LRPT hands the gallery its pass's pictures as it finishes, so it goes before the gallery's copy is closed
         if (lrpt_) lrpt_->finish(true);
         if (orbcomm_) orbcomm_->finish(true);   // ★ ORBCOMM's sky plot picture, the same way
@@ -2996,6 +3014,17 @@ private:
                 const uint64_t c0 = vibeThreadCpuNs();
                 {
                     std::lock_guard<std::mutex> dl(decMtx_);
+                    // ★★★ b101 THE OTH-RADAR CANCELLER (vibe_periodic_cancel.h) on THIS decoder's copy of the tap, before
+                    //     anything reads it — the listener's audio, the waterfall and every other decoder never see it.
+                    //     Pass-through (the block not even written) until a radar is found.
+                    //     CENTRED (WEFAX) delays the tap by a fixed latencySec(): the block's capture time moves back with it.
+                    // ★★★ b101 the owner / the benchmark switched it off while this decoder runs: gone at once (the 0.3 s delay
+                    //     goes with it — a one-off step in the picture, only on that change)
+                    if (radar_.enabled() && !radarAllowed().load(std::memory_order_relaxed)) {
+                        radar_.setEnabled(false); if (!radarNote_.empty() || radarActive_) { radarNote_.clear(); radarActive_ = false; }
+                        broadcastText(radarNoteJson(false, false, ""), -1);
+                    }
+                    if (b.wide && radar_.enabled() && radarLocked_(b.v.data(), (int)b.v.size(), b.rate)) b.utc -= radar_.latencySec();
 #if defined(VIBE_PAGING)
                     if (paging_ && !b.wide) paging_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
 #endif
@@ -3166,6 +3195,52 @@ private:
         audFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, audBuf_);
         if (!audBuf_.empty()) tapAudio_.process(audBuf_.data(), (int)audBuf_.size(), tapOut_);
     }
+    /** ★★★ b101 One tap block through the radar canceller, in place. A dial move starts it afresh (the radar's phase
+     *  advance per period moves with the dial). Runs only while the tap is actually what the decoder reads. decMtx_ held. */
+    bool radarLocked_(std::complex<float>* v, int n, double rate) {
+        // ★ every tap block, from the first: a centred canceller is a fixed delay line, and a block let past it would put a
+        //   hole (and a 0.3 s jump) in the decoder's time — standing by costs almost nothing anyway
+        if (!(hfIq_.load(std::memory_order_relaxed) || audioOnTap())) return false;
+        if (env_.dialHz) { const double d = env_.dialHz(); if (std::fabs(d - radarDial_) > 0.5) { if (radarDial_ != 0) radar_.reset(); radarDial_ = d; } }
+        const bool was = radar_.engaged();
+        radar_.process(reinterpret_cast<vibedsp::cf32*>(v), n, rate);
+        const bool now = radar_.engaged();
+        if (was != now) {
+            const PeriodicCanceller::Info in = radar_.info();
+            char t[200];
+            if (now) std::snprintf(t, sizeof t, "radar canceller: engaged — %.3f Hz (period %.3f samples at %.0f S/s), |R| %.2f, IQ power −%.1f dB",
+                                   in.hz, in.periodSamples, rate, in.rho, in.shadowDb);
+            else std::snprintf(t, sizeof t, "radar canceller: released (|R| %.2f, IQ power −%.1f dB)", in.rho, in.shadowDb);
+            log(t);
+        }
+        const std::string nt = radar_.note();
+        if (nt != radarNote_ || now != radarActive_) { radarNote_ = nt; radarActive_ = now; broadcastText(radarNoteJson(true, now, nt), -1); }
+        return true;
+    }
+    /** ★★★ b101 the clean-up status — {"type":"decoder_note","on":true,"active":true,"note":"radar 40 Hz −16 dB"}:
+     *  on = this decoder has the canceller (the clients draw "Auto Interference Removal Active / Standing By" under the
+     *  picture), active = it is taking something off now, note = what ("radar detected — locking…" while confirming).
+     *  Additive: an older client ignores the type. */
+    static std::string radarNoteJson(bool on, bool active, const std::string& n) {
+        return std::string("{\"type\":\"decoder_note\",\"on\":") + (on ? "true" : "false") + ",\"active\":" + (active ? "true" : "false")
+             + ",\"note\":\"" + n + "\"}";
+    }
+    /** ★★★ b101 THE ONE FLAG: which decoders get the radar canceller (auto-engaging) on their copy of the tap, and how.
+     *  CENTRED (±10 periods, a fixed 0.3 s latency — the better template; Stuart 12-03 "a slight delay is tolerable"): WEFAX.
+     *  CAUSAL (zero latency) is there for any decoder whose timing cannot move. Everything else: off. */
+public:
+    enum class RadarMode { Off, Causal, Centred };
+    /** ★★★ b101 AUTO INTERFERENCE REMOVAL may run on this box (vibe_airm_auto.h — the owner's word, else the benchmark; the
+     *  shim sets it, vsAirmApply). Read at each decoder's start and on every tap block: off = no canceller at all. */
+    static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
+    /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
+    static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
+    static RadarMode radarCancelFor(const std::string& ext) {
+        if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;
+        if (ext == "wefax") return RadarMode::Centred;
+        return RadarMode::Off;
+    }
+private:
     /** ★★★ b101-iq-decoders2 Is what runs here (decMtx_ held, just built) a decoder that reads AUDIO? Everything that set
      *  active_ and reads neither the HF data path, packet's / paging's / navaids' channel IQ nor a skimmer's slice. */
     bool audioDecoderRunningLocked_() const {
@@ -3497,6 +3572,11 @@ private:
     std::atomic<bool> audTapDec_{false}, audTapSpots_{false}, tapSsb_{false};
     HfIqFront audFront_;
     TapAudio tapAudio_;
+    // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
+    PeriodicCanceller radar_;
+    double radarDial_ = 0;
+    std::string radarNote_;
+    bool radarActive_ = false;
     std::vector<vibedsp::cf32> audBuf_;
     std::vector<float> tapOut_;
     double tapMapAt_ = 0;

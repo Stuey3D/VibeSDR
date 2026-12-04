@@ -304,6 +304,8 @@ static int run(const char* file, const std::string& outDir, double t0, double t1
         e.dialHz = [rf] { return rf; };
         e.rfOfAudio = [rf](double a) { return rf + a; };
         e.modeOf = [] { return std::string("usb"); };
+        // ★★★ b101 the radar canceller's own log lines (engaged / released) — a clean chart should have none
+        e.log = [nm](const std::string& l) { if (l.find("radar") != std::string::npos) std::printf("     [%s] %s\n", nm, l.c_str()); };
         L->h.reset(new DecoderHost(e, std::string("lane-") + nm));
         L->peer = std::make_shared<Peer>(); L->h->addPeer(L->peer);
         L->h->start("wefax", msg);
@@ -357,6 +359,8 @@ static int run(const char* file, const std::string& outDir, double t0, double t1
         }
         std::printf("   %-4s %zu lines × %u  pipeline %.1f ms/s  decode thread %.2f ms/s  input %s\n", L->name.c_str(), lines.size(), width,
                     1000.0 * L->feedCpu / secs, (double)L->h->cpuNs() / 1e6 / secs, L->h->inputNow().c_str());
+        { const auto ri = L->h->radarInfo();   // ★★★ b101 the radar canceller on this lane's tap (a clean chart: standing by)
+          std::printf("   %-4s radar canceller: state %d, checks %d, last |R| %.3f contrast %.3f\n", L->name.c_str(), (int)ri.state, ri.checks, ri.rho, ri.contrast); }
         ok(lines.size() > 1000, L->name + ": a whole chart (" + std::to_string(lines.size()) + " lines)");
         L->h->shutdown();
     }
@@ -366,6 +370,7 @@ static int run(const char* file, const std::string& outDir, double t0, double t1
 
 int main(int argc, char** argv) {
     if (argc >= 4 && std::strcmp(argv[1], "--wefax") == 0) {
+        if (std::getenv("VIBE_RADAR_OFF")) DecoderHost::radarOffForTest().store(true);   // the A/B: the canceller's own effect
         const double t0 = argc > 4 ? std::atof(argv[4]) : 100.0, t1 = argc > 5 ? std::atof(argv[5]) : 800.0;
         const int rc = wf::run(argv[2], argv[3], t0, t1);
         if (rc) return rc;

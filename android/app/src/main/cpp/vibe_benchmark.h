@@ -459,6 +459,8 @@ inline const char* grade(double pct) { return pct < 0 ? "none" : pct < 70 ? "gre
  *  green line and red past it. Every other row: grade(). */
 inline const char* gradeFor(const std::string& id, double pct) {
     if (id == "dec_ft8deep" && pct >= 0) return pct < benchdec::kDeepGreenPct ? "green" : pct < 70 ? "amber" : "red";
+    // ★★★ b101 auto interference removal: green below its own line (vibe_airm_auto.h — on there), amber above it (off by default)
+    if (id == "dec_airm" && pct >= 0) return pct < airm::kGreenPct ? "green" : pct < 70 ? "amber" : "red";
     return grade(pct);
 }
 } // namespace benchdetail
@@ -504,7 +506,7 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
     benchdec::rowSkipFn() = [&hw](const std::string& id) { return !benchhw::gateRow(hw, id).run; };
     struct SkipReset { ~SkipReset() { benchdec::rowSkipFn() = nullptr; benchdec::dabCutMode() = -1; } } skipReset;
     // The decoder rows' own ids, for the "not run" list (their runners skip them silently — the list is said here).
-    for (const char* id : { "dec_rtty", "dec_navtex", "dec_wefax", "dec_sstv", "dec_time", "dec_ft8", "dec_ft8band", "dec_ft8deep", "dec_lora",
+    for (const char* id : { "dec_rtty", "dec_navtex", "dec_wefax", "dec_sstv", "dec_time", "dec_ft8", "dec_ft8band", "dec_ft8deep", "dec_airm", "dec_lora",
                             "dec_rttyauto", "dec_cw", "dec_cwskim", "dec_psk", "dec_pskskim", "dec_jtty", "dec_sitora", "dec_dsc",
                             "dec_same", "dec_selcal", "dec_mfsk", "dec_ale", "dec_hell", "dec_aprs", "dec_aprs9600", "dec_paging", "dec_ndb", "dec_ais", "dec_aisdsc",
                             "dec_ism", "dec_wmbus", "dec_lora_all", "dec_tone", "dec_nr", "dec_notch", "dec_dxscan", "dec_freedv", "dec_rade", "dec_m17", "dec_dvsig", "dab", "adsb" })
