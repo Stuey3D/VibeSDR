@@ -3292,6 +3292,9 @@ public:
     static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
     /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
     static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
+    /** Tests only: a background channel's tracking filter FORCED ON (FmTracker::On, past the hold and AUTO's CNR window) —
+     *  the same-signal A/B (test-iq-holes --ab, VIBE_AB_TRACKER=force). Never set by the server. */
+    static std::atomic<bool>& trackerForceOnForTest() { static std::atomic<bool> b{false}; return b; }
     /** ★★ b101 THE GALLERY'S ACTIVITY BAR: the interference clean-up's state (bit 0 the radar canceller engaged, bit 1 the
      *  tracking filter) → this decoder's gallery tap ONLY (0x0C; never a client), on change. Public: a background channel's
      *  canceller and tracker run on its slice, before its host (vibe_bgdecode.h), and say so here. Any thread. */

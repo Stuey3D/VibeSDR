@@ -338,6 +338,13 @@ static int abRun(int argc, char** argv) {
     const double t0 = argc > 7 ? std::atof(argv[7]) : 0, t1 = argc > 8 ? std::atof(argv[8]) : 1e12;
     std::printf("A/B run: %s, %.0f S/s, dial %.0f Hz, station %.0f Hz, tracker %s, %.0f–%s s\n", file, fs, dial, station,
                 DecoderHost::trackerHeld() ? "HELD (off)" : "hold lifted (AUTO)", t0, t1 > 1e11 ? "end" : std::to_string((int)t1).c_str());
+    // ★ VIBE_AB_RADAR=0: the radar canceller off for this run (DecoderHost::radarOffForTest — the test hook
+    //   test-periodic-cancel --bg uses); unset / 1 = production's (on, centred, auto-engaging)
+    if (const char* rv = std::getenv("VIBE_AB_RADAR")) if (*rv == '0') DecoderHost::radarOffForTest().store(true);
+    // ★ VIBE_AB_TRACKER=force: the tracking filter FORCED ON (FmTracker::On) — not AUTO's CNR window, not the hold
+    if (const char* tv = std::getenv("VIBE_AB_TRACKER")) if (std::strcmp(tv, "force") == 0) DecoderHost::trackerForceOnForTest().store(true);
+    if (DecoderHost::trackerForceOnForTest().load()) std::printf("tracking filter: FORCED ON\n");
+    std::printf("radar canceller: %s\n", DecoderHost::radarCancelFor("wefax") == DecoderHost::RadarMode::Off ? "OFF (VIBE_AB_RADAR=0)" : "as production");
     FILE* in = std::fopen(file, "rb");
     if (!in) { std::perror(file); return 2; }
     gallery::Store s; s.setDir(tmpDir("ab"));
