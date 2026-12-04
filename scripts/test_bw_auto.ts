@@ -57,6 +57,7 @@ console.log('── one message per burst (b101 12-03: "on / off / on" in one se
   ok(!/(fmClient\(\)|\bc)\?\.setAutoBw\?\.\(/.test(appTs), 'app: every AUTO message goes through the one sender (autoBwOut)');
   ok(/autoBwOut\.heard\(st\.autobw\)/.test(appTs) && /autoBwOut\.reset\(\)/.test(appTs), 'app: the report feeds the sender; a new socket / mode resets it');
   const mainTs = readFileSync('web/client/src/main.ts', 'utf8');
+  ok(/autoBwOut\.heard\(s\.autobw\)/.test(mainTs), "web: the server's report feeds the sender (a server-side off cannot swallow the next on)");
   ok(!/spec!?\.setAutoBw\(/.test(mainTs.replace('autoBwSender((on) => spec?.setAutoBw(on))', '')), 'web: every AUTO message goes through the one sender');
 }
 

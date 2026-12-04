@@ -1476,6 +1476,8 @@ echo "── b101 the gallery shows only the kind keys this server has (both cli
 if node --no-warnings scripts/test_gallery_kinds.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 app parity: the RTL DAB AGC row in the DAB SIGNAL pane (both clients, dabAgc.ts) ──"
 if node --no-warnings scripts/test_dab_agc_row.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 app parity: the RX888 AGC STATUS line (both clients) + the locked-range zoom-out ──"
+if node --no-warnings scripts/test_rx888_status.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 the RTL DAB AGC: R820T / R828D only; every other radio and tuner runs the previous DAB path ──"
 if node --no-warnings scripts/test-dab-agc-guard.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 T=$(mktemp -d); if c++ -std=c++17 -Ihandheld-ui/src handheld-ui/test/wf_bright_settings_test.cpp -o "$T/wfb" && "$T/wfb" "$T"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

@@ -37,7 +37,8 @@ import { SilentMute, isSilentDecoder } from '../../../src/services/silentDecoder
 import { SharedFollower, sharedDecoderKey, roomSettingsOf, type SharedDecoder, type SharedAction, type SharedNow } from '../../../src/services/sharedDecoders.ts';   // ★★★ the room's decoder (2026-11-24)
 import { setAntennaBands, setAntennaPort } from './antennaNotice';
 import { ownerOnlyFrom, ownerLocked, antennaOwnerLocked, ownerOnlyTip, type OwnerKey } from '../../../src/utils/ownerOnly';
-import { dabAgcFrom, dabAgcSignalText, type DabAgcReadout } from '../../../src/utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
+import { dabAgcFrom, dabAgcSignalText, type DabAgcReadout } from '../../../src/utils/dabAgc';
+import { rx888StatusLine } from '../../../src/utils/rx888Status';   // ★★ b101 the RX888 AGC STATUS line (web + app)   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { DABPLUS_LOGO_SVG } from './dabplusLogo';
 import { fmLogoKey, retryDelay } from '../../../src/services/logoCachePolicy.ts';
 import { webLogos, webLogoOffer, webLogoOutranked, webLogoForget, webLogoDead, dabIdxKey, dabWebKey } from './logoStoreWeb';   // ★ V12 persistent logo cache
@@ -2520,6 +2521,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       //   — see the note in onDspState. An older server that says nothing leaves the button alone.
       if (typeof s.autobw === 'boolean') {
         srvAutoBw = s.autobw; srvAutoBwMode = String(spec?.mode ?? '');   // ★ b101 the report is the CURRENT mode's AUTO
+        autoBwOut.heard(s.autobw);   // ★★ b101 the next press is judged against what the server applies, not what we last sent
         setToggleTo('autoBwBtn', s.autobw, 'autobw',
                     (on) => on ? 'AUTO BW ON' : 'AUTO BW OFF');
         setToggleTo('bwAuto', s.autobw, 'autobw', () => 'AUTO');   // ★★ V12 the same switch
@@ -4040,27 +4042,12 @@ function applyRx888Status(rx: any) {
   if (chartRow) chartRow.hidden = !rx || !adminUnlocked;
   wireRx888ChartLink();
   if (!rx) return;
-  const n = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
-  const peak = typeof rx.peakDbfs === 'number' && rx.peakDbfs > -150 ? `${n(rx.peakDbfs)} dBFS` : '—';
-  const drops = (Number(rx.usbDrops) || 0) + (Number(rx.convDrops) || 0);
-  /* ★ OVER-RANGES A SECOND, not the running total (Stuart's screenshot 11-30: "clips 30362667" told nothing about NOW) —
-   *  the server's own figure since b101, worked out here from the total for an older server */
-  const nowMs = performance.now(), tot = Number(rx.clips) || 0;
-  let rate = 0;
-  if (typeof rx.ovrPerSec === 'number') rate = rx.ovrPerSec;
-  else if (rx888ClipLast && tot >= rx888ClipLast.n && nowMs > rx888ClipLast.t) rate = (tot - rx888ClipLast.n) * 1000 / (nowMs - rx888ClipLast.t);
-  rx888ClipLast = { n: tot, t: nowMs };
-  const perMin = Number(rx.clipWinPerMin);
-  const stable = Number(rx.stableS);
-  const stableTxt = !Number.isFinite(stable) ? '' : stable < 0 ? ' · none yet'
-    : stable < 120 ? ` · last ${Math.round(stable)} s ago` : stable < 7200 ? ` · none for ${Math.round(stable / 60)} min` : ` · none for ${Math.round(stable / 3600)} h`;
-  const level = typeof rx.rmsDbfs === 'number' && rx.rmsDbfs > -150
-    ? ` · level ${n(rx.rmsDbfs)} dBFS${rx.agc && Number.isFinite(Number(rx.agcTarget)) ? ` (target ${Number(rx.agcTarget)})` : ''}` : '';
-  el.textContent = `${rx.agc ? 'VibeAGC' : 'MANUAL'} · ATT −${n(rx.att)} dB · VGA ${n(rx.vga)} dB${level} · peak ${peak}`
-    + ` · over-ranges ${rate >= 1 ? Math.round(rate).toLocaleString('en-GB') + '/s' : '0/s'}`
-    + (Number.isFinite(perMin) ? `, ${perMin}/min` : '') + stableTxt + (drops ? ` · drops ${drops}` : '');
+  // ★★ b101 the words are src/utils/rx888Status.ts's — the app's hardware panel draws the same line
+  const st = rx888StatusLine(rx, rx888ClipLast, performance.now());
+  rx888ClipLast = st.mark;
+  el.textContent = st.text;
   // ★ amber past the budget's rate only (≥ 18 clipping windows a minute = 3 in 10 s) — a few are normal
-  el.style.color = (Number.isFinite(perMin) ? perMin >= 18 : rate >= 1) ? 'var(--amber)' : '';
+  el.style.color = st.amber ? 'var(--amber)' : '';
 }
 /* ★★ b101 THE OVER-RANGE CHART MOVED TO THE SERVER ADMIN PAGE (Stuart 12-03: "keep the readout but move the graph to
  *  the actual admin page above the map, as here it is too small to be readable") — admin.ts renderRx888, rx888Chart.ts.

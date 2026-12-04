@@ -73,6 +73,9 @@ ok(galleryDeleteAllConfirm(1, 'METEOR', '1 MB').startsWith('Delete ALL 1 item sh
   const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
   ok(/adminTicket=\{adminAuthQ\}/.test(sdr) && /adminHint=\{adminSet\}/.test(sdr), 'SDRScreen hands the gallery its admin state');
 
+  const web = readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');
+  ok(/galleryDeleteNames\(names, galPost/.test(web) && /galleryDeleteAll\(fq, until, galPost/.test(web) && /galleryFilterQuery\(\{/.test(web),
+     'web: the same rules (galleryAdmin.ts) — one copy for both clients');
   console.log(`\ntest_gallery_admin: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

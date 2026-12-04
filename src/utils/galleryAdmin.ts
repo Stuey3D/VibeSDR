@@ -1,7 +1,6 @@
 /**
- * ★★★ b101 THE GALLERY'S OWNER CLEAN-UP — the rules behind the gallery's ADMIN key, for the app (GalleryOverlay). The web
- * client's galleryPanel.ts / main.ts (3bac3d813, 8e7ad2cda) does the same thing; its code predates this file and still
- * keeps its own copy, so a change here must be made there too (or the web moved onto this on its next build).
+ * ★★★ b101 THE GALLERY'S OWNER CLEAN-UP — the rules behind the gallery's ADMIN key, ONE copy for both clients: the app
+ * (GalleryOverlay) and the web (galleryPanel.ts — filter query and words, the chunked delete, the sweep, the messages).
  *
  * The server (local_sdr_shim.cpp, POST /vibeserver/gallery/delete): admin only — the admin ticket or a fresh nonce pair;
  * 403 where there is no admin password, 401 without the proof, 429 while another clean-up runs. Body = item names, one a

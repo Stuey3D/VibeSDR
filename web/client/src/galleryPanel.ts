@@ -30,6 +30,9 @@ import { capChipEl, paintGraph, paintStrip } from './captureQualityDom';
 import { openDigiModesMap } from './digiMap';
 import { digiGalCard, digiGalQuery, digiGalItemWindow } from '../../../src/utils/digiMapShared';
 import { formatSize } from './recordings';
+// ★★ b101 the owner's clean-up rules, one copy for the web gallery and the app's (GalleryOverlay)
+import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDeletedWords, galleryDeleteNames, galleryDeleteAll,
+         galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../../../src/utils/galleryAdmin';
 import { rankCard } from '../../../src/utils/spotRanks';
 
 /** What the gallery uses of main.ts — handed in once (bindGallery) before anything here runs. */
@@ -899,22 +902,15 @@ let galShownTotal = 0;
 let galViewing = false;
 let galBusy = false;
 /** The list's filters as the server's delete reads them (gallery.json's own names). */
-function galFilterQuery(): string {
-  return `${galKind ? `kind=${encodeURIComponent(galKind)}` : 'kind='}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
-    + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '');
+function galFilterQuery(): string {   // ★★ b101 src/utils/galleryAdmin.ts — the app's clean-up reads the same
+  return galleryFilterQuery({ kind: galKind, radio: galRadio, range: galRange, qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss });
 }
 /** What the filters show, in words, for the confirm: "METEOR · last 24 hours · complete only". */
 function galFilterWords(): string {
   const chip = galKind ? galKindWord($('galFilter').querySelector(`[data-kind="${galKind}"]`)) : '';
-  const parts = [chip || 'every decoder'];
   const radio = galRadio && galRadios ? galRadios.find((r) => r.id === galRadio) : null;
-  if (radio) parts.push(radioChipLabel(radio));
-  const range = galRangeOk ? galleryRangePhrase(galRange) : '';
-  if (range) parts.push(range);
-  if (galQfOk && galComplete) parts.push('complete only');
-  if (galQfOk && galNoLoss) parts.push('no loss on our side');
-  if (galQfOk && galQf) parts.push(QUALITY_FILTERS.find((f) => f.id === galQf)?.label.toLowerCase() || galQf);
-  return parts.join(' · ');
+  return galleryFilterWords({ kindLabel: chip, radioLabel: radio ? radioChipLabel(radio) : '', range: galRange, rangeOk: galRangeOk,
+                              qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss });
 }
 function galAdminMsg(t: string) { $('galAdminMsg').textContent = t; }
 function galAdminPaint() {
@@ -970,17 +966,14 @@ const galKb = (b: number) => formatSize(b);
 /** One request to the server's delete. → its answer, or an error said in words. */
 async function galPost(query: string, body?: string): Promise<{ ok: boolean; j: any; err: string }> {
   const auth = await H.adminAuth();
-  if (!auth) return { ok: false, j: null, err: 'Your admin sign-in has ended — sign in again (ADMIN on the landing page).' };
+  if (!auth) return { ok: false, j: null, err: GALLERY_SIGNIN_ENDED };
   const u = P(`/vibeserver/gallery/delete?${query ? `${query}&` : ''}${auth}`);
   try {
     const r = await fetch(u, { method: 'POST', cache: 'no-store', body: body ?? '', headers: { 'Content-Type': 'text/plain' } });
     const j = await r.json().catch(() => null);
     if (r.ok && j?.ok) return { ok: true, j, err: '' };
-    const err = r.status === 401 ? 'Your admin sign-in has ended — sign in again (ADMIN on the landing page).'
-      : r.status === 429 ? 'Another clean-up is running on this server — try again in a moment.'
-      : String(j?.error || `The server refused (${r.status}).`);
-    return { ok: false, j, err };
-  } catch { return { ok: false, j: null, err: 'Could not reach the server.' }; }
+    return { ok: false, j, err: galleryDeleteError(r.status, j) };   // ★★ b101 galleryAdmin.ts — the app's words too
+  } catch { return { ok: false, j: null, err: galleryDeleteError(0, null) }; }
 }
 /** After a delete: the list again where it was (renderGallery steps back a page if this one emptied). */
 async function galAfterDelete(words: string) {
@@ -1007,40 +1000,28 @@ async function galDeleteSelected() {
   const n = names.length;
   if (!window.confirm(`Delete ${n.toLocaleString('en-GB')} selected item${n === 1 ? '' : 's'} from the server?\n\nIt cannot be undone. Nobody listening is affected.`)) return;
   galBusy = true; galAdminPaint();
-  let removed = 0, bytes = 0, err = '';
-  for (let i = 0; i < names.length; i += 1000) {   // ★ the server takes up to 1,000 names a request
-    galAdminMsg(`Deleting… ${Math.min(i + 1000, n).toLocaleString('en-GB')} of ${n.toLocaleString('en-GB')}`);
-    const r = await galPost('', names.slice(i, i + 1000).join('\n') + '\n');
-    if (!r.ok) { err = r.err; break; }
-    removed += r.j.removed || 0; bytes += r.j.bytes || 0;
-  }
+  // ★ the server takes up to 1,000 names a request (galleryAdmin.ts galleryDeleteNames — shared with the app)
+  const { removed, bytes, err } = await galleryDeleteNames(names, galPost,
+    (done, of) => galAdminMsg(`Deleting… ${done.toLocaleString('en-GB')} of ${of.toLocaleString('en-GB')}`));
   galBusy = false;
   if (!err) { galSel.clear(); galSelecting = false; }
-  await galAfterDelete(err ? `${err}${removed ? ` (${removed.toLocaleString('en-GB')} deleted before that)` : ''}`
-    : `Deleted ${removed.toLocaleString('en-GB')} item${removed === 1 ? '' : 's'} · ${galKb(bytes)} freed.`);
+  await galAfterDelete(galleryDeletedWords(removed, galKb(bytes), err));
 }
 async function galDeleteAllShown() {
   if (galBusy || !H.admin()) return;
-  const q = `all=1&${galFilterQuery()}`;
+  const fq = galFilterQuery();
   galBusy = true; galAdminPaint(); galAdminMsg('Counting…');
-  const c = await galPost(`${q}&dry=1`);
+  const c = await galPost(`all=1&${fq}&dry=1`);
   galBusy = false;
   if (!c.ok) { galAdminPaint(); galAdminMsg(c.err); return; }
   const n = Number(c.j.matched) || 0, until = Number(c.j.until) || 0;
   if (!n || !until) { galAdminPaint(); galAdminMsg('Nothing to delete — the filters show no items.'); return; }
-  const ok = window.confirm(`Delete ALL ${n.toLocaleString('en-GB')} item${n === 1 ? '' : 's'} shown — ${galFilterWords()} — ${galKb(Number(c.j.bytes) || 0)}?\n\n`
-    + `That is every page of this list, not just this one. Anything saved from now on is kept. It cannot be undone. Nobody listening is affected.`);
+  const ok = window.confirm(galleryDeleteAllConfirm(n, galFilterWords(), galKb(Number(c.j.bytes) || 0)));
   if (!ok) { galAdminPaint(); galAdminMsg(''); return; }
   galBusy = true; galAdminPaint();
-  let removed = 0, bytes = 0, err = '';
-  for (let pass = 0; pass < 1000; pass++) {   // ★ ≤ 2,000 a request; "more" = what is left of the same count
-    galAdminMsg(`Deleting… ${removed.toLocaleString('en-GB')} of ${n.toLocaleString('en-GB')}`);
-    const r = await galPost(`${q}&until=${until}`);
-    if (!r.ok) { err = r.err; break; }
-    removed += r.j.removed || 0; bytes += r.j.bytes || 0;
-    if (!r.j.more || !r.j.removed) break;
-  }
+  // ★ ≤ 2,000 a request; "more" = what is left of the same count (galleryAdmin.ts galleryDeleteAll — shared with the app)
+  const { removed, bytes, err } = await galleryDeleteAll(fq, until, galPost,
+    (done) => galAdminMsg(`Deleting… ${done.toLocaleString('en-GB')} of ${n.toLocaleString('en-GB')}`));
   galBusy = false; galSel.clear();
-  await galAfterDelete(err ? `${err}${removed ? ` (${removed.toLocaleString('en-GB')} deleted before that)` : ''}`
-    : `Deleted ${removed.toLocaleString('en-GB')} item${removed === 1 ? '' : 's'} · ${galKb(bytes)} freed.`);
+  await galAfterDelete(galleryDeletedWords(removed, galKb(bytes), err));
 }

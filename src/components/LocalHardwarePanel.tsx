@@ -148,6 +148,9 @@ export interface LocalHardwarePanelProps {
    *  stayed on a SpyServer. They now live in the AUDIO sheet, which is where being "ours"
    *  always pointed. */
   isSpy?: boolean;
+  /** ★★ b101 the RX888's AGC STATUS line (utils/rx888Status.ts — "VibeAGC · ATT −0.0 dB · VGA 23.1 dB · level … · over-ranges
+   *  0/s …"), amber past the over-range budget; null = not an RX888, or nothing reported yet. */
+  rx888Status?: { text: string; amber: boolean } | null;
   /** ★★★ THE CONVERTER IN FRONT OF THIS RADIO — absent (and the section undrawn) wherever it
    *  cannot apply. The PARENT decides that: local USB, rtl_tcp and SpyServer get one; a
    *  VibeServer does not, because its owner sets a converter on the radio's own setup page and
@@ -1572,6 +1575,14 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
             </>
           ))}
           </View>
+          {/* ★★ b101 THE RX888's AGC STATUS (the web's row): readable whoever may change the gain — it says what the loop is doing */}
+          {!!p.rx888Status && p.radio?.driver === 'rx888' && (
+            <>
+              <Text style={styles.section}>AGC STATUS</Text>
+              <Text style={[styles.note, { fontVariant: ['tabular-nums'] }, p.rx888Status.amber && { color: '#FFB020' }]}
+                    accessibilityLabel={`AGC status: ${p.rx888Status.text}`}>{p.rx888Status.text}</Text>
+            </>
+          )}
           {p.isSpy && <Text style={styles.note}>
             The SpyServer protocol sends a gain step, not a dB value — the labels are
             this receiver's nearest published gains. There is no auto-gain over the wire.
