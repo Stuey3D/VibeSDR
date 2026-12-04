@@ -3,6 +3,8 @@
  * the app (SDRScreen → MapOverlay kind 'digi'): the time windows, a caller's overlay cleaned, and the APRS stations as the
  * map draws them. docs/v12/DIGI-MODES-MAP.md.
  */
+import { aprsBandWords } from './aprsStored';
+import { clientMapRows } from './mapCeiling';
 
 /** ★ An extra layer a caller draws on the map — the satellite client's orbit track and footprint, the stations it heard
  *  through the bird. Numbers only (and short labels), cleaned again by the map page. */
@@ -68,13 +70,28 @@ export interface DigiAprsPoint {
   /** its symbol (tracks.ts aprsIcon — our own SVG) */
   svg: string;
   trail: [number, number][];
+  /** ★★ b101 where it was heard — "HF 10147.6 kHz" / "VHF 144.800 MHz" ('' = not known): HF and VHF told apart */
+  band: string;
+  /** ★★ b101 the digipeater (or satellite) that carried its newest packet ('' = direct / not said) */
+  via: string;
+  /** ★★ b101 the popup's line: "HF 10147.6 kHz · via F1ZXR-3" ('' = nothing to say) */
+  heard: string;
+  /** ★★ b101 remembered (a gallery day card — background decoding or another listener), not this box's live decoder */
+  stored?: boolean;
+  /** the radios that heard it (mapScope.ts), when known */
+  radios?: string[];
+}
+/** ★★ b101 "HF 10147.6 kHz · via F1ZXR-3" — the popup's and the card's line for where a station was heard. */
+export function digiAprsHeard(band: string, via: string): string {
+  return [band, via ? 'via ' + via : ''].filter(Boolean).join(' \u00b7 ');
 }
 /** ★ Our own SVG symbol only: an <svg> with no script, handler, link or foreign content (the map page checks again). */
 export function digiSvgOk(s: unknown): string {
   const v = String(s ?? '');
   return v.length < 4000 && /^<svg [^]*<\/svg>$/.test(v) && !/<script|<foreignObject|\son\w+\s*=|javascript:|href\s*=/i.test(v) ? v : '';
 }
-/** The APRS list's stations with a position → the map's points (newest first, at most 1000). */
+/** The APRS list's stations with a position → the map's points (newest first). ★★ b101 no fixed count: this device's map
+ *  ceiling (mapCeiling.ts — a bound on untrusted input far above any busy day), as every other layer. */
 const C8 = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 /** ★ An APRS weather report as words — tracks.ts aprsCard's line (the same order and units). */
 export function digiAprsWx(w: any): string {
@@ -90,15 +107,24 @@ export function digiAprsWx(w: any): string {
   if (p != null) parts.push(`${p.toFixed(1)} hPa`);
   return parts.join(' · ');
 }
+/** ★★ b101 a station's channel and path as the map says them (aprsStored.ts aprsBandWords; `via` cleaned; a satellite's
+ *  name where one carried it). */
+function digiAprsWhere(st: any): { band: string; via: string; heard: string; stored?: boolean; radios?: string[] } {
+  const band = aprsBandWords(Number(st.hz));
+  const v = okTxt(st.sat || st.via, 40);
+  const radios = Array.isArray(st.radios) ? st.radios.map((r: unknown) => okTxt(r, 16)).filter(Boolean).slice(0, 8) : [];
+  return { band, via: v, heard: digiAprsHeard(band, v), ...(st.stored ? { stored: true } : {}), ...(radios.length ? { radios } : {}) };
+}
 export function digiAprsPoints(stations: any[] | null | undefined, svgOf: (st: any) => string,
-                               trailOf: (key: string) => [number, number][] | undefined, kmOf: (lat: number, lon: number) => number | null): DigiAprsPoint[] {
+                               trailOf: (key: string) => [number, number][] | undefined, kmOf: (lat: number, lon: number) => number | null,
+                               ceiling: number = clientMapRows()): DigiAprsPoint[] {
   if (!Array.isArray(stations)) return [];
   const out: DigiAprsPoint[] = [];
   for (const st of stations) {
     if (!st || st.killed) continue;
     const lat = okNum(st.lat, -90, 90), lon = okNum(st.lon, -180, 180);
     if (lat == null || lon == null) continue;
-    const trail = (trailOf(String(st.key)) || []).slice(-200).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    const trail = (trailOf(String(st.key)) || (Array.isArray(st.trail) ? st.trail as [number, number][] : [])).slice(-200).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
     out.push({
       // ★ beta95 age = since LAST heard (the station's "seen"; its "age" is since first heard — the comment above was right,
       //   the field was not), and its packets for the TOTALS' APRS line
@@ -107,10 +133,11 @@ export function digiAprsPoints(stations: any[] | null | undefined, svgOf: (st: a
       kind: okTxt(st.kind, 16), symName: okTxt(st.symName, 40), comment: okTxt(st.comment, 120), status: okTxt(st.status, 120),
       km: kmOf(lat, lon), wx: okTxt(digiAprsWx(st.wx), 120), speed: okNum(st.speed, 0, 5000), course: okNum(st.course, 0, 360), alt: okNum(st.alt, -500, 100000),
       svg: digiSvgOk(svgOf(st)), trail,
+      ...digiAprsWhere(st),
     });
   }
   out.sort((a, b) => a.age - b.age);
-  return out.slice(0, 1000);
+  return out.slice(0, Math.max(1, ceiling));
 }
 
 /* ★★ beta92 THE FIT KEY (Stuart, 2026-11-23: "spots map could do with the auto fit button too"; then "include the

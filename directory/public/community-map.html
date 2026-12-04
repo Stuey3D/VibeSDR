@@ -609,7 +609,7 @@ function cardOf(it, now) {
   else if (it.kind === 'sonde') { add('Type', d.type); if (d.alt !== null) add('Altitude', Math.round(d.alt).toLocaleString('en-GB') + ' m');
     if (d.climb !== null) add('Climb', `${d.climb > 0 ? '+' : ''}${d.climb} m/s`); if (d.climb !== null && d.climb < -2 && d.maxAlt) add('Burst', `near ${Math.round(d.maxAlt).toLocaleString('en-GB')} m — descending`);
     if (d.temp !== null) add('Temp', d.temp + ' °C'); add('Last', CM.ago(now - it.t) + ' ago'); }
-  else if (it.kind === 'aprs') { add('From', d.from); add('Kind', d.akind); add('Last', CM.ago(now - it.t) + ' ago'); if (d.line) rows.push(`<div style="white-space:pre-wrap;margin-top:4px">${esc(d.line)}</div>`); }
+  else if (it.kind === 'aprs') { add('From', d.from); add('Kind', d.akind); add('Heard on', d.band); add('Via', d.via); add('Last', CM.ago(now - it.t) + ' ago'); if (d.line) rows.push(`<div style="white-space:pre-wrap;margin-top:4px">${esc(d.line)}</div>`); }   // ★★ b101 HF 10147.6 kHz · via F1ZXR-3
   else if (it.kind === 'mesh') { add('Node', d.node ? d.node + '…' : ''); add('Type', d.ntype); add('Heard', `${d.count} times · last ${CM.ago(now - it.t)} ago`); if (d.approx) add('Position', 'approximate (~1 km): a companion node is a person');
     const sus = SUSPECT.get(it.key); if (sus) rows.push(`<div class="sus">${esc(sus)}</div>`); }
   else if (it.kind === 'meshtastic') { add('Node', d.node); add('Type', d.ntype); add('Heard', `${d.count} times · last ${CM.ago(now - it.t)} ago`);   // ★★ beta98

@@ -187,7 +187,7 @@ const meshDone = (async () => {
 {
   const main = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page moved to digiMapPage.ts
   ok(/<title>VibeSDR — Amateur Map<\/title>/.test(main) && /title: 'AMATEUR MAP', exitLabel: 'Close the map'/.test(main), 'web: the window is the AMATEUR MAP (b97: the card system\'s title, ✕ closes it)');
-  ok(/\$\{AMATEUR_JS\}/.test(main) && /function aprsIn\(\) \{ return aprs\.filter\(\(a\) => \{ const f = firstAt\('aprs:' \+ a\.key, null\); return sess \? sessOk\(f\) : amKeep\(a\.age, win\); \}\); \}/.test(main), 'web: APRS through the window rule');
+  ok(/\$\{AMATEUR_JS\}/.test(main) && /function aprsIn\(\) \{ return aprs\.filter\(\(a\) => \{ const f = firstAt\('aprs:' \+ a\.key, null\); return scopeR\(a\.radios\) && \(sess \? sessOk\(f\) : amKeep\(a\.age, win\)\); \}\); \}/.test(main), 'web: APRS through the window rule (★ b101 and, remembered, the OTHER RADIOS scope as MESH)');
   ok(/for \(const a of aprsIn\(\)\) \{/.test(main) && /const aw = aprsIn\(\);/.test(main), 'web: APRS drawn and counted from the window');
   ok(/amDrawMesh\(meshLayer, mesh, win/.test(main) && /amDrawBeacons\(beaconLayer, beacons, win/.test(main), 'web: MESH and BEACONS drawn through the window');
   ok(/const wOn = srvOk \|\| aprs\.length \|\| mesh\.length \|\| beacons\.length;/.test(main), 'web: the TIME keys (MAP CONTROLS) stand for every layer');

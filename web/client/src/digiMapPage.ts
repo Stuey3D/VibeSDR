@@ -394,7 +394,7 @@ function okSvg(v) {
 }
 function cleanAprs(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 1000).filter((a) => a && typeof a === 'object' && isFinite(Number(a.lat)) && isFinite(Number(a.lon))).map((a) => ({
+  return list.slice(0, ${mapRows()}).filter((a) => a && typeof a === 'object' && isFinite(Number(a.lat)) && isFinite(Number(a.lon))).map((a) => ({
     key: okStr(a.key, /[<>&"'\`]/g, 40), call: okStr(a.call, /[<>&"'\`]/g, 40),
     lat: Math.max(-90, Math.min(90, okNum(a.lat))), lon: Math.max(-180, Math.min(180, okNum(a.lon))), age: okNum(a.age),
     kind: okStr(a.kind, /[^A-Za-z0-9 -]/g, 16), symName: okStr(a.symName, /[<>&"'\`]/g, 40),
@@ -403,6 +403,9 @@ function cleanAprs(list) {
     course: a.course == null ? null : okNum(a.course), alt: a.alt == null ? null : okNum(a.alt), svg: okSvg(a.svg), count: Math.max(0, okNum(a.count)),
     trail: Array.isArray(a.trail) ? a.trail.slice(-200).filter((p) => Array.isArray(p) && isFinite(Number(p[0])) && isFinite(Number(p[1])))
       .map((p) => [Math.max(-90, Math.min(90, Number(p[0]))), Math.max(-180, Math.min(180, Number(p[1])))]) : [],
+    // ★★ b101 where it was heard ("HF 10147.6 kHz · via F1ZXR-3"), remembered or live, and by which radios
+    band: okStr(a.band, /[<>&"'\`]/g, 24), heard: okStr(a.heard, /[<>&"'\`]/g, 80), stored: a.stored === true,
+    radios: Array.isArray(a.radios) ? a.radios.slice(0, 8).map(String).filter((x) => RID.test(x)) : [],
   }));
 }
 aprs = cleanAprs(aprs);
@@ -767,7 +770,7 @@ function listSync() {
       second: [s.mode, s.band, s.country, s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '), pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) });
   } else if (tab === 'aprs') {
     src = aprsIn().slice().sort((a, b) => by(a, b, a.km, b.km) || a.age - b.age);
-    rowOf = (a) => ({ key: a.key, colour: '#88CCEE', name: a.call, second: [a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) });
+    rowOf = (a) => ({ key: a.key, colour: '#88CCEE', name: a.call, second: [a.band, a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) });
   } else if (tab === 'mesh') {
     src = meshIn().slice().sort((a, b) => by(a, b, parseFloat(a.dist) || null, parseFloat(b.dist) || null) || a.age - b.age);
     rowOf = (x) => ({ key: x.key, colour: AM_MESH_COL[x.net] || '#67ea94', name: x.name, second: [x.net, x.what, x.live ? 'heard now' : 'remembered'].filter(Boolean).join(' · '), pill: [x.dist || ''], age: amAgo(x.age) });
@@ -1070,7 +1073,8 @@ function aprsCard(a) {
     (a.comment ? esc(a.comment) + '<br>' : '') + (a.status ? esc(a.status) + '<br>' : '') +
     (a.speed != null ? esc(Math.round(a.speed)) + ' km/h' + (a.course != null ? ' · ' + esc(Math.round(a.course)) + '°' : '') + '<br>' : '') +
     (a.alt != null ? esc(Math.round(a.alt)) + ' m<br>' : '') +
-    (a.km != null ? esc(a.km) + ' km · ' : '') + 'APRS · heard ' + esc(ago) + '</div>';
+    (a.heard ? esc(a.heard) + '<br>' : '') +   // ★★ b101 "HF 10147.6 kHz · via F1ZXR-3": HF told from VHF
+    (a.km != null ? esc(a.km) + ' km · ' : '') + 'APRS · heard ' + esc(ago) + (a.stored ? ' · remembered' : '') + '</div>';
 }
 function drawAprs() {
   if (!aprsLayer) return;
@@ -1164,7 +1168,7 @@ ${AMATEUR_JS}
 // ★★★ beta96 the scope on every layer: APRS and BEACONS are this radio's own decoders (THIS SESSION only); MESH's remembered
 //     nodes carry their card's radios
 // (each entry is OBSERVED on every pass — firstAt — so THIS SESSION picked later knows what came before)
-function aprsIn() { return aprs.filter((a) => { const f = firstAt('aprs:' + a.key, null); return sess ? sessOk(f) : amKeep(a.age, win); }); }
+function aprsIn() { return aprs.filter((a) => { const f = firstAt('aprs:' + a.key, null); return scopeR(a.radios) && (sess ? sessOk(f) : amKeep(a.age, win)); }); }
 function meshIn() { return mesh.filter((x) => { const f = firstAt('mesh:' + x.key, x.fa != null ? Math.round(Date.now() / 1000) - x.fa : null); return scopeR(x.radios) && (sess ? sessOk(f) : amKeep(x.age, win)); }); }
 function beaconsIn() { return beacons.filter((x) => { const f = firstAt('bcn:' + x.key, null); return sess ? sessOk(f) : amKeep(x.age, win); }); }
 function amCounts() { return { spots: spots.length, aprs: aprsIn().length, mesh: meshIn().length, beacons: beaconsIn().length }; }

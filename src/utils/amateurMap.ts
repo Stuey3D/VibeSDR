@@ -140,17 +140,23 @@ const ISM_NODES_SLOT = /^ismnodes-[^-]+-\d{4}-\d\d-\d\d$/;
 /** The window's days, in seconds back from now ('all' = the gallery's 31 days, as ISM's gallery map). */
 function amSpanSec(win: string): number { return amWinSec(win) || 31 * 86400; }
 /** ★ The day cards to read for window `win`: every band's, from the day the window starts, newest first, bounded. */
-export function amMeshCardPick<T extends { s?: string; t: number; f: string }>(items: readonly T[] | null | undefined, win: string, nowSec: number, max = AM_MESH_CARDS_MAX): T[] {
+export function amMeshCardPick<T extends { s?: string; t: number; f: string }>(items: readonly T[] | null | undefined, win: string, nowSec: number, max = AM_MESH_CARDS_MAX,
+                                                                            slot: RegExp = ISM_NODES_SLOT): T[] {
   const from = Math.floor((nowSec - amSpanSec(win)) / 86400) * 86400;
-  return (items ?? []).filter((c) => !!c && typeof c.s === 'string' && ISM_NODES_SLOT.test(c.s) && typeof c.f === 'string' && Number(c.t) >= from)
+  return (items ?? []).filter((c) => !!c && typeof c.s === 'string' && slot.test(c.s) && typeof c.f === 'string' && Number(c.t) >= from)
     .sort((a, b) => b.t - a.t).slice(0, Math.max(0, max));
 }
 /** ★ The loader (web and app alike): `list` = the gallery's ISM items, `card` = one card's nodes (ismNodesParse), `merge` =
- *  ismGalMerge. Returns null while a load is running or when the gallery did not answer (keep what is drawn). */
+ *  ismGalMerge. Returns null while a load is running or when the gallery did not answer (keep what is drawn).
+ *  ★★ b101 the same loader reads the APRS day cards (src/utils/aprsStored.ts): `slot` = which cards, `cards` = how many at
+ *  most (a bound on the reads, not on the stations — every station of every card read is kept), `max` = the backstop. */
 export function amMeshLoader<N extends { last: number }>(o: {
-  list: () => Promise<ReadonlyArray<{ s?: string; t: number; f: string; ri?: string }> | null>;
-  card: (f: string, t: number) => Promise<N[] | null>;
+  list: () => Promise<ReadonlyArray<{ s?: string; t: number; f: string; ri?: string; hz?: number }> | null>;
+  card: (f: string, t: number, item: { s?: string; t: number; f: string; ri?: string; hz?: number }) => Promise<N[] | null>;
   merge: (per: N[][], nowSec: number) => N[];
+  slot?: RegExp;
+  cards?: number;
+  max?: number;
 }): (win: string, nowSec: number) => Promise<N[] | null> {
   const kept = new Map<string, N[]>();   // ★ past days' cards (they never change) — only those still picked
   let busy = false;
@@ -160,13 +166,13 @@ export function amMeshLoader<N extends { last: number }>(o: {
     try {
       const items = await o.list();
       if (!items) return null;
-      const cards = amMeshCardPick(items, win, nowSec);
+      const cards = amMeshCardPick(items, win, nowSec, o.cards ?? AM_MESH_CARDS_MAX, o.slot ?? ISM_NODES_SLOT);
       const fresh = Math.floor(nowSec / 86400) * 86400 - 86400, per: N[][] = [], want = new Set<string>();   // ★ yesterday and today
       for (const c of cards) {
         want.add(c.f);
         let n = c.t >= fresh ? undefined : kept.get(c.f);
         if (!n) {
-          n = (await o.card(c.f, c.t)) ?? undefined;
+          n = (await o.card(c.f, c.t, c)) ?? undefined;
           const ri = radiosOf((c as { ri?: string }).ri);   // ★★★ beta96 the card's radios on each of its nodes (mapScope.ts)
           if (n && ri.length) n = n.map((x) => ({ ...x, radios: ri }));
           if (n && c.t < fresh) kept.set(c.f, n);
@@ -175,7 +181,7 @@ export function amMeshLoader<N extends { last: number }>(o: {
       }
       for (const k of [...kept.keys()]) if (!want.has(k)) kept.delete(k);
       const since = nowSec - amSpanSec(win);
-      return o.merge(per, nowSec).filter((n) => n.last >= since).sort((a, b) => b.last - a.last).slice(0, AM_MESH_NODES_MAX);
+      return o.merge(per, nowSec).filter((n) => n.last >= since).sort((a, b) => b.last - a.last).slice(0, o.max ?? AM_MESH_NODES_MAX);
     } catch { return null; } finally { busy = false; }
   };
 }
@@ -224,7 +230,9 @@ export function amTabNow(tabs: readonly AmLayer[], pick: AmLayer | '' | null | u
 /** A spot as the list reads it (the app's SpotRow: time in ms; `src` set on a station from the store). */
 export interface AmSpotIn { call: string; mode: string; band: string; time: number; distKm?: number; country?: string; src?: number }
 /** An APRS station as the list reads it (digiMapShared.ts DigiAprsPoint: age = since last heard, s). */
-export interface AmAprsIn { key: string; call: string; age: number; km: number | null; symName?: string; comment?: string }
+export interface AmAprsIn { key: string; call: string; age: number; km: number | null; symName?: string; comment?: string;
+  /** ★★ b101 where it was heard: "HF 10147.6 kHz" / "VHF 144.800 MHz" ('' = not known) — the list says it first */
+  band?: string }
 export interface AmListIn { spots?: readonly AmSpotIn[] | null; aprs?: readonly AmAprsIn[] | null; mesh?: readonly AmMeshPoint[] | null; beacons?: readonly AmBeaconPoint[] | null }
 /** One row (services/tracks.ts TrackRow's shape — TrackLiveList draws it). */
 export interface AmRow { key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: 0; range: string; brg: string; noPos: false; age: string; em: false }
@@ -266,7 +274,7 @@ export function amListRows(tab: AmLayer, d: AmListIn, win: string, nowMs: number
   }
   if (tab === 'aprs') {
     return (d.aprs ?? []).filter((a) => amKeep(a.age, win)).map((a) => row(`aprs:${a.key}`, '#88CCEE', a.call,
-      [a.symName || 'APRS', a.comment].filter(Boolean).join(' \u00b7 '), kmTxt(a.km), a.age));
+      [a.band, a.symName || 'APRS', a.comment].filter(Boolean).join(' \u00b7 '), kmTxt(a.km), a.age));
   }
   if (tab === 'mesh') {
     return (d.mesh ?? []).filter((x) => amKeep(x.age, win)).map((x) => row(x.key, x.net === 'MeshCore' ? '#ff9f43' : '#67ea94', x.name,

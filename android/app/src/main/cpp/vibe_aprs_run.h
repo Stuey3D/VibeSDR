@@ -80,19 +80,24 @@ struct Message { double t; std::string from, to, text, id, kind; };
 
 /* ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): every APRS station heard WITH A POSITION by any run in this process
  *  (a listener's decoder or a background VFO), its latest, as a compact row — [key, from, lat, lon, wall time heard, symbol
- *  (2 chars), kind, readable line] — for the owner who shares. Bounded: maxRows() rows (the box's RAM share), the oldest out; kKeepSec unheard = gone. */
+ *  (2 chars), kind, readable line, ★★ b101 channel Hz (0 = not known), via (the digipeater that carried it, "" = direct or
+ *  not said)] — for the owner who shares. The two b101 fields are APPENDED, so a reader of the eight older ones is unchanged.
+ *  Bounded: maxRows() rows (the box's RAM share), the oldest out; kKeepSec unheard = gone. */
 class CommunityTable {
 public:
     /** ★★ beta98-2 (Stuart 11-29) the box's RAM share (vibe_map_ceiling.h) at ≈ 512 B a row: 4 096 at 256 MB … 16 384. */
     static size_t maxRows() { return vibe::mapceil::rows(512, 600, 16384); }
     static constexpr double kKeepSec = 6 * 3600;
-    void note(const Station& s, double wall) {
+    void note(const Station& s, double wall, double hz = 0) {
         if (!(s.lat == s.lat) || !(s.lon == s.lon) || s.posAt < 0) return;
         const char sym[3] = { s.symTable, s.symCode, 0 };
         char b[160];
         std::snprintf(b, sizeof b, "\",%.4f,%.4f,%.0f,\"", s.lat, s.lon, wall);
+        char h[32];
+        std::snprintf(h, sizeof h, "%.0f", hz > 0 && hz < 1e11 ? hz : 0.0);
+        const std::string via = s.sat.empty() ? s.via : s.sat;   // ★ a satellite carried it: its name ("ISS")
         std::string row = "[\"" + jsonEsc(utf8Clean(s.key)) + "\",\"" + jsonEsc(utf8Clean(s.from)) + b + jsonEsc(utf8Clean(sym)) + "\",\"" + jsonEsc(s.kind)
-                        + "\",\"" + jsonEsc(utf8Clean(s.line.substr(0, 160))) + "\"]";
+                        + "\",\"" + jsonEsc(utf8Clean(s.line.substr(0, 160))) + "\"," + h + ",\"" + jsonEsc(utf8Clean(via.substr(0, 24))) + "\"]";
         std::lock_guard<std::mutex> lk(m_);
         rows_[s.key] = { wall, std::move(row) };
         if (rows_.size() > maxRows()) {
@@ -451,7 +456,9 @@ private:
         if (!p.status.empty() && (p.kind == "status" || p.kind == "other")) s.status = p.status;
         s.killed = p.killed;
         s.line = readable(p);
-        if (p.hasPos) communityTable().note(s, tlmNow_());   // ★★ V12 beta94 the community map (its owner's switch decides what leaves)
+        // ★★ V12 beta94 the community map (its owner's switch decides what leaves); ★★ b101 with the channel it was heard on
+        //    and the digipeater that carried it (HF APRS on 10.1476 MHz beside 2 m's — Stuart 12-03)
+        if (p.hasPos) communityTable().note(s, tlmNow_(), o_.rfHz ? o_.rfHz() : 0);
         dirty_ = true;
         prune(t);
         if (o_.json) {
@@ -467,6 +474,7 @@ private:
         if (o_.heard) {
             vibestation::Heard h;
             h.key = s.key; h.kind = p.kind; h.name = s.key; h.freqHz = o_.rfHz ? o_.rfHz() : 0; h.snr = curSnr_;   // ★ beta96
+            if (p.hasPos) { const char sy[3] = { p.symTable, p.symCode, 0 }; h.sym = sy; h.lat = p.lat; h.lon = p.lon; }   // ★★ b101 the card's map half
             h.line = utf8Clean(s.line);
             if (p.hasPos) h.line += " \xc2\xb7 " + fmt(p.lat, 4) + " " + fmt(p.lon, 4);
             // ★ V12 beta90 1.9: "via ISS" — the satellite that carried it (with the digipeater's call when it differs)

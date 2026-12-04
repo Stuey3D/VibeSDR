@@ -193,6 +193,7 @@ import { mergeCwSpot, cwWidthOf, cwDrawnPassband, CW_DEFAULT_WIDTH, PSK_DEFAULT_
          mergeRttyHistory, type CwList, type CwSpot } from '../services/cwList';
 import { mergeJttySpot, jttyTuneFor, jttyDialsReachable, type JttySignal, type JttySpot } from '../services/jtty';
 import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer } from '../utils/amateurMap';
+import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)
 import { storedLoader, storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus, type GalPos, type StoredKind } from '../services/storedLayers';   // ★★★ beta96 maps2   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { NCDXF_BANDS, NCDXF_CALLS, ncdxfFollowAllowed, ncdxfFollowBand, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../services/ncdxf';   // ★ V12 NCDXF beacons
 import { TONES_DEFAULTS, type TonesOptions } from '../services/tones';   // ★ V12 DTMF + 5-tone
@@ -13182,12 +13183,32 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => { live = false; if (t) clearTimeout(t); };
   }, [digiStorePolling, digiWin, connectBase]);   // eslint-disable-line react-hooks/exhaustive-deps
   const digiSpots = useMemo(() => (digiStore.size ? [...digiStationRows(digiStore), ...spots] : spots), [digiStore, spots]);
-  const digiAprs = useMemo(() => (localMapOpen && (digiAprsOn || aprsList)
-    ? digiAprsPoints(aprsList?.stations, (st) => aprsIcon(st).html, (k) => aprsTrails.current.get(k),
+  /* ★★ b101 THE REMEMBERED APRS (src/utils/aprsStored.ts; Stuart 12-03: "HF APRS stations on the map, like the VHF ones"):
+   *  the server's APRS day cards — one per channel per day, background decoding's and every listener's, any radio — over
+   *  the HEARD IN window, read with the mesh nodes (same loader, same 2-minute beat, only while the map is open). */
+  const amAprsLoad = useMemo(() => (satGalleryGet ? amMeshLoader<AprsStoredStation>({
+    list: async () => { const lj = await satGalleryGet('/vibeserver/gallery.json?kind=aprs&limit=1000'); if (!lj) return null;
+                        try { const it = JSON.parse(lj)?.items; return Array.isArray(it) ? it : null; } catch { return null; } },
+    card: async (f, _t, it) => { const body = await satGalleryGet(`/vibeserver/gallery/file/${encodeURIComponent(f)}`);
+                                 return body ? aprsCardParse(body, it) : null; },
+    merge: aprsStoredMerge, slot: APRS_CARD_SLOT, cards: APRS_CARDS_MAX,   // ★ every station kept: the map's ceiling is digiAprsPoints'
+  }) : null), [satGalleryGet]);
+  const [amAprsStored, setAmAprsStored] = useState<AprsStoredStation[] | null>(null);
+  useEffect(() => {
+    if (!digiStorePolling || !amAprsLoad) { setAmAprsStored(null); return; }
+    let live = true;
+    const go = () => { void amAprsLoad(digiWin, Math.floor(Date.now() / 1000)).then((n) => { if (live && n) setAmAprsStored(n); }); };
+    go();
+    const t = setInterval(go, 120_000);
+    return () => { live = false; clearInterval(t); };
+  }, [digiStorePolling, amAprsLoad, digiWin]);
+  const digiAprs = useMemo(() => (localMapOpen && (digiAprsOn || aprsList || amAprsStored?.length)
+    ? digiAprsPoints(aprsWithStored(aprsList?.stations, Number(status.frequency) || 0, amAprsStored, Math.floor(Date.now() / 1000)),
+                     (st) => aprsIcon(st).html, (k) => aprsTrails.current.get(k),
                      (la, lo) => { const rx = trkRx; if (!rx) return null; const r = 6371, d2r = Math.PI / 180;
                        const a = Math.sin((la - rx.lat) * d2r / 2) ** 2 + Math.cos(rx.lat * d2r) * Math.cos(la * d2r) * Math.sin((lo - rx.lon) * d2r / 2) ** 2;
                        return Math.round(2 * r * Math.asin(Math.min(1, Math.sqrt(a)))); }) : null),
-    [localMapOpen, digiAprsOn, aprsList, trkRx?.lat, trkRx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
+    [localMapOpen, digiAprsOn, aprsList, amAprsStored, trkRx?.lat, trkRx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ beta96 stage 7 THE AMATEUR MAP (src/utils/amateurMap.ts): MESH (ISM's live report + this band's remembered nodes),
    *  BEACONS (the NCDXF tracker's report) and the LIVE layer — every layer follows the map's HEARD IN window (the page). */
   /* ★★★ beta96 maps2 MESH REMEMBERS EVERY ISM BAND (Stuart 11-26): the remembered nodes of EVERY band's day cards over the map's
