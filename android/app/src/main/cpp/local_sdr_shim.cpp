@@ -24422,9 +24422,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tag.side.hissDb = demodAudio ? srcRx.hissEaseDb() : 0.0f;
             tag.side.hissHz = demodAudio ? srcRx.hissEaseCornerHz() : 0.0f;
         }
-        struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false; float st = 0.5f; };
+        // ★★ b101 iq = Binaural I/Q (this listener's pair); unhet = the whistle notch switched OFF by this listener
+        struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false; float st = 0.5f; };
         const int iqSide = sharedIqSide_.load(std::memory_order_relaxed);   // ★★ b101 Binaural I/Q: 0 = not this mode
-        struct Want { bool nr = false, notch = false, au = false, hiss = false, unhet = false; float st = 0.5f; };
         struct Group { Want w; std::vector<std::shared_ptr<net::Socket>> socks; };
         std::map<std::string, Group> groups;
         std::vector<std::shared_ptr<net::Socket>> raw;
@@ -24457,20 +24457,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (f->nrSet) w.nr = f->nrOn;
                     if (f->notchSet) w.notch = f->notchOn;
                 }
-                if (!w.nr && !w.notch && !w.iq) { raw.push_back(sk); continue; }
-                // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
-                //   the server runs) — only a listener who chose it (a current client says so; an older app never does)
-                w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
-                const std::string key = std::string(keyPrefix) + (w.iq ? "s:" + si->second + ":iq"
-                                                                       : (f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
                 if (amFamNow) w.notch = false;   // ★★ b101 the LMS hunter never in the AM family (see kServerNotch above)
                 // ★★ b101 the whistle notch OFF for this listener: their own stream, with what it subtracted added back
                 w.unhet = amFamNow && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
-                if (!w.nr && !w.notch && !w.unhet) { raw.push_back(sk); continue; }
+                if (!w.nr && !w.notch && !w.iq && !w.unhet) { raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
-                //   the server runs) — only a listener who chose it (a current client says so; an older app never does)
+                //   the server runs)
                 w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
-                const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet || w.unhet)) ? "s:" + si->second : std::string("g"));
+                const std::string key = std::string(keyPrefix) + (w.iq ? "s:" + si->second + ":iq"
+                                                                       : (f && (f->nrSet || f->notchSet || w.unhet)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
                 gr.socks.push_back(sk);
