@@ -3092,6 +3092,10 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
    touch-action/user-select: a held key must not scroll the page or start a text selection. */
 #decBox .adjKey { min-width: 48px; min-height: 44px; padding: 4px 10px; font-size: 14px;
                   touch-action: none; user-select: none; -webkit-user-select: none; }
+/* ★★★ b101 the clean-up strip under the WEFAX picture (moves down with the last received line; never in the saved image) */
+#decCleanup { font-size: 10px; letter-spacing: 0.5px; color: var(--text-dim); padding: 2px 6px; background: rgba(0,0,0,0.35); border-top: 1px solid rgba(255,255,255,0.08); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#decCleanup.active { color: var(--amber); }
+#decCleanup[hidden] { display: none; }
 #decImgWrap { overflow: auto; max-height: calc(100dvh - var(--decBoxBottom, 14px) - 150px); position: relative; }
 /* ★ ALIGN: the picture becomes a drag target. A dark pill so the hint reads on white paper and black alike. */
 #decImgWrap.aligning { min-height: 72px; }
@@ -4604,7 +4608,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <div class="snrWrap" id="nvWrap"><div class="snrStrip" id="nvStrip"></div><pre id="nvText"></pre></div>
       <div id="nvIdle">standing by — each message appears here as it arrives</div>
     </div>
-    <div id="decImgWrap"><div id="decOutlineBar" hidden><button class="btn" id="decChan" hidden>AUTO · COMPOSITE</button><button class="btn" id="decOutline" aria-pressed="false">MAP OUTLINE: OFF</button></div><canvas id="decImage"></canvas><svg id="decGeo" hidden aria-hidden="true"></svg><div id="decAlignCover" style="display:none"
+    <div id="decImgWrap"><div id="decOutlineBar" hidden><button class="btn" id="decChan" hidden>AUTO · COMPOSITE</button><button class="btn" id="decOutline" aria-pressed="false">MAP OUTLINE: OFF</button></div><canvas id="decImage"></canvas><div id="decCleanup" hidden></div><svg id="decGeo" hidden aria-hidden="true"></svg><div id="decAlignCover" style="display:none"
       title="Drag sideways to align the chart"><span id="decAlignHint">◀ ─── drag ───▶</span></div></div>
     <!-- ★★★ beta92 THE SPOTS LIST BY PAD / KEYBOARD (Stuart, 2026-11-23: "make the spots navigatable by controller but make
          it so that you dont have to scroll a list of hundreds to get to the header buttons"): every row is a stop, enter

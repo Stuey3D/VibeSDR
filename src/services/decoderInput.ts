@@ -100,3 +100,23 @@ export function describePath(p: DecoderPath): string {
     default: return 'no decoders on this receiver';
   }
 }
+
+/** ★★★ b101 THE CLEAN-UP STATUS (`{"type":"decoder_note","on":true,"active":true,"note":"radar 40 Hz −16 dB"}`) — the
+ *  server's own stages on the decoder's copy of the IQ (the OTH-radar canceller, vibe_periodic_cancel.h). on = this decoder
+ *  has them (the strip under a WEFAX picture shows); active = one is taking something off now; note = what, or
+ *  "radar detected — locking…" while it confirms. An older server never sends it (no strip); an older client ignores it. */
+export interface CleanupStatus { on: boolean; active: boolean; note: string }
+export function parseCleanup(m: unknown): CleanupStatus | null {
+  if (!m || typeof m !== 'object') return null;
+  const o = m as Record<string, unknown>;
+  // eslint-disable-next-line no-control-regex
+  const note = typeof o.note === 'string' ? o.note.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : '';
+  return { on: o.on !== false, active: o.active === true, note };
+}
+/** The strip's words (Stuart 12-04, exactly these on web and app): "Auto Interference Removal Active · radar 40 Hz −16 dB",
+ *  "Auto Interference Removal Standing By" (· "radar detected — locking…" while it confirms); "" = no strip. */
+export function cleanupStripText(c: CleanupStatus | null): string {
+  if (!c || !c.on) return '';
+  if (c.active) return 'Auto Interference Removal Active' + (c.note ? ` · ${c.note}` : '');
+  return 'Auto Interference Removal Standing By' + (c.note ? ` · ${c.note}` : '');
+}

@@ -182,7 +182,7 @@ const WATCH_BG_DIVISOR = 1;
 // How long the status row's gain arrow stays after the gain loop's last step.
 const GAIN_ARROW_MS = 4000;
 import { filterEdgeMax, filterEdgeMin, type SDRBackend, type BackendCallbacks, type ProfileInfo, type BackendMode, type DabProgramme, type Aircraft } from '../services/SDRBackend';
-import { decoderPath, describePath, serverExtOf, type DecoderInputCaps, type DecoderPath } from '../services/decoderInput';   // ★★★ b101-iq-decoders2
+import { decoderPath, describePath, serverExtOf, cleanupStripText, type CleanupStatus, type DecoderInputCaps, type DecoderPath } from '../services/decoderInput';   // ★★★ b101-iq-decoders2
 import { noteDecision } from '../services/protocolLog';   // ★★★ b101-iq-decoders2 the decoder path, logged
 import { DecoderClient, RTTY_PRESETS, timeStationFor,
          type RttySettings, type MorseQuality,
@@ -6727,6 +6727,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { advRdsOpenRef.current = advRdsOpen; }, [advRdsOpen]);
   const [decoderText,    setDecoderTextNow]   = useState('');
   const [decoderStatus,  setDecoderStatusNow] = useState('listening…');
+  // ★★★ b101 the server's clean-up status (decoder_note) for the strip under the WEFAX picture; null = none
+  const [decCleanup, setDecCleanup] = useState<CleanupStatus | null>(null);
   /* ★★ DECODER OUTPUT IS BATCHED, ~4 RENDERS A SECOND AT MOST (audit 2026-10-03). Every text chunk
    *   (and every CW status — its WPM changed in the tenths on each message) was a setState on THIS
    *   screen, i.e. a render of the whole receiver per chunk while a decoder ran. Chunks now gather in
@@ -6963,6 +6965,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★ While RTTY AUTO's tuning guide is up it IS the status; the decoder's own state returns when it clears.
       onStatus: (s: string)  => { decStateText.current = s; if (!tuneHintText.current) queueDecoderStatus(s); },
       // ★★★ b101-iq-decoders2 the server says what its decoder reads now — the protocol log only (decoderInput.ts)
+      onCleanup: (c) => { if (!destroyed.current) setDecCleanup(c); },   // ★★★ b101 the WEFAX clean-up strip
       onInput: (inp) => { decInputRef.current = inp; if (inp) noteDecision('decoder', inp === 'iq' ? 'the server decodes the radio\u2019s IQ' : 'the server decodes the listener\u2019s audio'); },
       onSatTelemetry: (t) => { if (satDecRef.current) setSatTlm((prev) => satTelemetryMerge(prev, t)); },
       onOrbcomm: (m) => { if (satDecRef.current === 'orbcomm') setSatOrb((prev) => orbViewMerge(prev, m)); },
@@ -7639,6 +7642,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     activeDecRef.current = type;
     setDecoderText('');
     setDecoderStatus('listening…');
+    setDecCleanup(null);
     setDecoding(false);
     decoderImageRef.current?.reset();
     setCwList(null); setCwSpots([]);
@@ -7787,6 +7791,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecoding(false);
     setDecoderText('');
     setDecoderStatus('listening…');
+    setDecCleanup(null);   // ★★★ b101 the clean-up strip goes with the decoder
     setRttyToneLine('');   // ★★ b101 RTTY's tone line goes with the decoder
     setCwList(null); setCwSpots([]);
     setJttyList([]); setJttySpots([]); setNcdxfReport(null); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
@@ -17505,6 +17510,8 @@ export default function SDRScreen({ route, navigation }: Props) {
            *  client decoder's box into a second copy of the table. OWRX's ADS-B (adsbOn never set) is unchanged. */
           aircraft={adsbOn || adsbViewOpen ? undefined : aircraft}
           decoderStatus={decoderStatus}
+          cleanupText={cleanupStripText(decCleanup)}
+          cleanupActive={!!decCleanup?.active}
           muteNote={muteNote} onUnmute={unmute}   // ★ beta98-2 the app's own mute, said in context — tap = the old banner's unmute
           decoding={activeDecoder === 'scanner' ? (scanner.ctl.state === 'STOPPED' || scanner.ctl.state === 'HOLD') : decoding}
           // Sit ABOVE the VTS bar (which shows the live station) rather than covering it —

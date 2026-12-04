@@ -89,7 +89,8 @@ import { withAuth, type AuthState } from './auth';
 import { wsBase } from './origin';
 import { guard, guardCallbacks, guardJson } from '../../../src/services/faultLog';
 import { cwWpmRangeOf } from '../../../src/utils/cwFormat';
-import { parseBandSkim, type BandSkim } from '../../../src/services/bandSkim';   // ★★ beta92 the band skimmer's readable rows
+import { parseBandSkim, type BandSkim } from '../../../src/services/bandSkim';
+import { parseCleanup, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip   // ★★ beta92 the band skimmer's readable rows
 
 export type DecoderMode = 'rtty' | 'rttyskim' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'time' | 'cw' | 'cwskim' | 'psk' | 'pskskim' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'lrpt' | 'ale' | 'fctlm' | 'orbcomm' | 'xpdr' | null;
 
@@ -170,6 +171,8 @@ export interface DecoderCallbacks {
   /** SSTV mode name, e.g. "Martin 1". */
   onSstvMode?: (name: string) => void;
   onStatus?: (text: string) => void;
+  /** ★★★ b101 the server's clean-up status (the OTH-radar canceller) — the strip under a WEFAX picture. */
+  onCleanup?: (c: CleanupStatus) => void;
   /** WEFAX transmission phase (server 0x04): 0 standing by, 1 start tone, 2 phasing, 3 receiving chart, 4 stop tone. */
   onWefaxPhase?: (phase: number) => void;
   /** An FT8/FT4 decode. */
@@ -515,6 +518,8 @@ export class DecoderClient {
   private _handleMessage(msg: any) {
     // ★★ beta98 a (re)attached decoder: the card's ask again — a reconnected socket is a new subscriber to the server
     if (msg.type === 'audio_extension_attached' && this.constOn) this._send({ ...constellationMsg(true), ...(this.decVfo === 'B' ? { vfo: 'B' } : {}) });
+    // ★★★ b101 the server's own clean-up stages on this decoder's IQ (the OTH-radar canceller): the strip's state
+    if (msg.type === 'decoder_note') { const c = parseCleanup(msg); if (c) this.cb.onCleanup?.(c); return; }
     if (msg.type === 'decoder_refused') {
       // ★★ FORGET WHAT WAS REFUSED, so a reconnect does not ask again and again: the onopen handler
       //    re-asserts `mode` and `spotsOn`, which is exactly right for a decoder that was RUNNING and

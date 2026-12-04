@@ -109,6 +109,10 @@ export interface DecoderPanelProps {
    *  line ever could (registry country, vertical trend, range and bearing). */
   aircraft?:     Aircraft[];
   decoderStatus: string;   // 'listening…' | 'decoding…' | custom
+  /** ★★★ b101 the clean-up strip under the live WEFAX picture ("Auto Interference Removal Active · radar 40 Hz −16 dB" /
+   *  "… Standing By"); "" = none (decoderInput.ts cleanupStripText). Never drawn into the picture: SAVE keeps the chart. */
+  cleanupText?:  string;
+  cleanupActive?: boolean;
   decoding:      boolean;  // true = green dot
   /** The tuned (dial) frequency, Hz — WEFAX SHIFT / SLANT are remembered per frequency. */
   tunedHz?:      number;
@@ -419,7 +423,7 @@ const FONT = DECODER_FONT;
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export default function DecoderPanel({
-  activeDecoder, decoderText, aircraft, decoderStatus, decoding, notice, toneLine, muteNote, onUnmute,
+  activeDecoder, decoderText, aircraft, decoderStatus, cleanupText = '', cleanupActive = false, decoding, notice, toneLine, muteNote, onUnmute,
   bottomOffset, onClear, onClose, navtex, onNavtexMap,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
@@ -1452,7 +1456,7 @@ export default function DecoderPanel({
             </>)}
           </View>
   );
-  const imageCanvas = (maxH: number) => (
+  const imageCanvas = (maxH: number) => (<>
             <DecoderImageCanvas
               align={isWefax ? { shift: manualShift ?? 0, slant: drawSlant } : undefined}
               autoMargin={isWefax && manualShift == null}
@@ -1472,7 +1476,14 @@ export default function DecoderPanel({
               onStatus={(s: string) => onImageStatus?.(s)}
               onPrevState={(hp: boolean, vp: boolean) => { setHasPrev(hp); setViewingPrev(vp); }}
             />
-  );
+            {/* ★★★ b101 the clean-up strip, right under the picture as it draws (the live picture only) */}
+            {isWefax && !!cleanupText && !viewingPrev && (
+              <Text numberOfLines={1} style={{ fontSize: 10, letterSpacing: 0.5, paddingHorizontal: 6, paddingVertical: 2, fontFamily: FONT,
+                                               color: cleanupActive ? dc.btnActT : dc.status, backgroundColor: 'rgba(0,0,0,0.35)' }}>
+                {cleanupText}
+              </Text>
+            )}
+  </>);
 
   /* ★ The header popup, the DAB list and the spots table as pieces, so the half-open split can place them in its two
    *  panels; everywhere else they render where they always did, at the same size. */

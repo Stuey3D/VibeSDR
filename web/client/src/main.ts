@@ -7,6 +7,7 @@
  */
 
 import { shownOfWords } from '../../../src/utils/mapCeiling';
+import { cleanupStripText, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip
 import { psAsName, psDisplay, psPlaceholder } from '../../../src/utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
@@ -17436,6 +17437,7 @@ function initDecoders(host: string, auth: AuthState) {
     onImageRedraw: () => { decLiveComplete = false; },
     onSstvMode: (name) => { $('decStatus').textContent = name; if (satDec === 'sstv' && activeDec === 'sstv') satPanel?.status(`SSTV · ${name}`); },
     onStatus: (t) => { $('decStatus').textContent = t; },
+    onCleanup: (c) => { decCleanup = c; paintDecCleanup(); },   // ★★★ b101 the strip under the WEFAX picture
     onSpotsStatus: (st) => { if (!bandSpots) return; spotModeStates = st.modes; renderSpotModeChips(); },
     onBandSkim: (sk) => bandSkimReceived(sk),   // ★★ beta92 the band skimmer's CW / RTTY rows, windows and marks
     onTimeSync: (t) => { if (isHandheld()) noteTimeSync(t); },
@@ -18555,7 +18557,22 @@ function decWhyPaint() {
   }
 }
 
+/** ★★★ b101 THE CLEAN-UP STRIP (Stuart 12-04): directly under the WEFAX picture as it draws — the canvas grows with each
+ *  line, so the strip (the next element in its box) sits just below the last received line and moves down with it. A DOM
+ *  line, never drawn into the canvas: SAVE and the gallery keep the pure chart. Only while the server says this decoder
+ *  has the canceller (decoder_note on) and the LIVE picture is shown (not PREV). */
+let decCleanup: CleanupStatus | null = null;
+function paintDecCleanup() {
+  const el = document.getElementById('decCleanup');
+  if (!el) return;
+  const t = activeDec === 'wefax' && !decViewingPrev ? cleanupStripText(decCleanup) : '';
+  el.textContent = t;
+  el.hidden = !t;
+  el.classList.toggle('active', !!decCleanup?.active);
+}
 function syncDecButtons() {
+  if (activeDec !== 'wefax') decCleanup = null;   // ★★★ b101 the strip belongs to the WEFAX decoder that sent it
+  paintDecCleanup();
   decStep('silentDecoderSync', silentDecoderSync);   // ★★ APRS and METEOR LRPT are silent decoders
   decStep('syncCwPlain', syncCwPlain);         // ★ V12 the CW box's PLAIN key follows the decoder (CW only)
   decStep('decWhyPaint', decWhyPaint);
@@ -20697,6 +20714,7 @@ function markDecImageComplete() {
 function toggleDecPrev() {
   if (!decPrevCv && !decViewingPrev) return;
   decViewingPrev = !decViewingPrev;
+  paintDecCleanup();   // ★★★ b101 the strip is the live picture's
   if (decAligning || decViewingPrev) setDecAligning(false);   // ★ ALIGN moves the LIVE chart; PREV hides it
   else $('decAlign').style.display = '';
   blitToVisible(decViewingPrev ? decPrevCv : decLiveCv);

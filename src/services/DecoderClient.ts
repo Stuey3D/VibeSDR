@@ -48,7 +48,7 @@ import { parseRttyTones, RTTY_TONES_OP, type RttyTones } from '../utils/rttyTone
 import { CONSTELLATION_OP, constellationMsg, parseConstFrame, type ConstFrame } from './constellation';   // ★★ beta98
 import { parseSpotVia } from './satTune';   // ★★★ beta97 spots via a satellite
 import { noteDecision } from './protocolLog';
-import { parseInputWord } from './decoderInput';   // ★★★ b101-iq-decoders2
+import { parseInputWord, parseCleanup, type CleanupStatus } from './decoderInput';   // ★★★ b101-iq-decoders2
 import { USER_AGENT } from '../constants/version';
 import { rttyFraming, RTTY_WEATHER } from '../utils/rttySpec';
 import { guard, guardJson } from './faultLog';
@@ -257,6 +257,8 @@ export interface DecoderCallbacks {
   /** ★★★ b101-iq-decoders2 the server's word on what its decoder reads: 'iq' (the decoder tap — the listener's filter, AUTO,
    *  AGC, NR, notch and squelch are not in front of it), 'audio', or null (an older server that does not say). */
   onInput?:     (input: 'iq' | 'audio' | null) => void;
+  /** ★★★ b101 the server's clean-up status (decoder_note) — the strip under the WEFAX picture. */
+  onCleanup?:   (c: CleanupStatus) => void;
   /** ★ RTTY AUTO's tuning guide (server 0x06): how far the tones should move in AUDIO pitch (+ = up), 0 = fine. */
   onTuneHint?:  (audioHz: number) => void;
   /** ★★ b101 RTTY's tone status (server 0x09 — utils/rttyTones): searching, tones found, locked, or manual's tones.
@@ -782,6 +784,8 @@ export class DecoderClient {
           //    a loop; the listener asks again when they choose to.
           // ★★★ b101-iq-decoders2 the dial's mode changed what the decoder reads (an SSB dial turned FM, and back)
           else if (m.type === 'decoder_input') this.cb.onInput?.(parseInputWord(m.input));
+          // ★★★ b101 the server's clean-up stages on this decoder's IQ (the OTH-radar canceller): the WEFAX strip's state
+          else if (m.type === 'decoder_note') { const c = parseCleanup(m); if (c) this.cb.onCleanup?.(c); }
           else if (m.type === 'decoder_refused') {
             const msg = cleanText(m.message, 200) || 'The server could not start that decoder.';
             if (m.what === 'spots') this.spotsKind = null; else this.active = null;
