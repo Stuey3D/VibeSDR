@@ -23,6 +23,7 @@ import { setMacAudioVolume, toggleMacAudioMute, useMacAudio } from '../services/
 import { macVolumeLabel } from '../constants/macAudio';
 import { PAGING_REC_SILENT, PAGING_REC_NOTE } from '../services/paging';
 import { useReduceMotion } from '../hooks/useReduceMotion';   // ★ V12 PAGE: REC is silent while it runs
+import { BINAURAL_AM_HELP, BINAURAL_IQ_HELP } from '../services/binauralModes';   // ★★ b101 Binaural AM / I/Q
 
 // Local copy of the menu's accessibility palette so this sheet is self-contained
 // (no shared-internals refactor of MenuSheet). Values mirror MenuSheet's `C`.
@@ -657,6 +658,14 @@ export interface AudioSheetProps {
    *  there doing nothing. */
   binaural?: boolean;
   onBinaural?: (on: boolean) => void;
+  /** ★★ b101 BINAURAL AM / BINAURAL I/Q (VibeServer, per listener — services/binauralModes.ts). The handler is passed
+   *  only in a mode the server lists for this listener; absent = no row. Either switched on takes the ears from Binaural
+   *  Tuning, VFO STEREO and the other row; Binaural Tuning or VFO STEREO switched on turns these two off (SDRScreen's
+   *  onLrPress, binauralModes.ts lrTakeOver). A drawn row is never greyed because another is on: pressing takes over. */
+  binauralAm?: boolean;
+  onBinauralAm?: (on: boolean) => void;
+  binauralIq?: boolean;
+  onBinauralIq?: (on: boolean) => void;
   /** ★★ V12 VFO A/B's STEREO switch — the lower-frequency VFO in the left ear, the higher in the right (on, the
    *  default); off = both VFOs in both ears. Beside binaural, remembered per device like it. Passed only where the
    *  server offers VFO A/B. `vfoABOn` = VFO B is on now (binaural stands aside while it is — the note says so). */
@@ -771,7 +780,8 @@ export default function AudioSheet({
   kiwiSquelch = 0, onKiwiSquelch, onSquelchDrag, onSquelchDragEnd,
   sqlAuto = false, onSqlAuto, sqlAutoMargin = 12, onSqlAutoMargin, sqlAutoOk = false,
   fmSquelch = -999, onFmSquelch, isFmMode = false,
-  notchOn = false, onNotch, binaural = false, onBinaural, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
+  notchOn = false, onNotch, binaural = false, onBinaural,
+  binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
   fmNr, onFmNr, fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
@@ -1215,14 +1225,40 @@ export default function AudioSheet({
           {onBinaural && (
             <View style={{ marginTop: 2 }}>
               <View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 78 }]}>BINAURAL</Text>
+                <Text style={[st.bwLabel, { width: 'auto', flexShrink: 1 }]}>BINAURAL TUNING</Text>
                 <View style={{ flex: 1 }} />
                 <Toggle label={binaural ? 'ON' : 'OFF'} on={binaural} onPress={() => onBinaural(!binaural)}
-                  a11y={binaural ? 'Binaural tuning on. Tap to turn off.' : 'Binaural tuning off. Tap to turn on.'} />
+                  a11y={binaural ? 'Binaural Tuning on. Tap to turn off.' : 'Binaural Tuning off. Tap to turn on.'} />
               </View>
               <Text style={st.iqNote}>
-                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.
+                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.{(onBinauralAm || onBinauralIq) ? ' Binaural AM and Binaural I/Q take both ears to themselves: turning either on turns this off, and turning this on turns them off.' : ''}
               </Text>
+            </View>
+          )}
+
+          {/* ★★ b101 BINAURAL AM / BINAURAL I/Q — made by the SERVER for this listener (VibeServer); drawn only in a mode
+              the server lists (hwinfo `binaural`). Beside Binaural Tuning: the same question (which ear). Either on turns
+              Binaural Tuning, VFO STEREO and the other off; never greyed while another is on: pressing takes over. */}
+          {onBinauralAm && (
+            <View style={{ marginTop: 2 }}>
+              <View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 'auto', flexShrink: 1 }]}>BINAURAL AM</Text>
+                <View style={{ flex: 1 }} />
+                <Toggle label={binauralAm ? 'ON' : 'OFF'} on={binauralAm} onPress={() => onBinauralAm(!binauralAm)}
+                  a11y={binauralAm ? 'Binaural AM on. Tap to turn off.' : 'Binaural AM off. Tap to turn on.'} />
+              </View>
+              <Text style={st.iqNote}>{BINAURAL_AM_HELP}</Text>
+            </View>
+          )}
+          {onBinauralIq && (
+            <View style={{ marginTop: 2 }}>
+              <View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 'auto', flexShrink: 1 }]}>BINAURAL I/Q</Text>
+                <View style={{ flex: 1 }} />
+                <Toggle label={binauralIq ? 'ON' : 'OFF'} on={binauralIq} onPress={() => onBinauralIq(!binauralIq)}
+                  a11y={binauralIq ? 'Binaural I/Q on. Tap to turn off.' : 'Binaural I/Q off. Tap to turn on.'} />
+              </View>
+              <Text style={st.iqNote}>{BINAURAL_IQ_HELP}</Text>
             </View>
           )}
 
@@ -1237,7 +1273,7 @@ export default function AudioSheet({
                   a11y={vfoStereo ? 'VFO stereo on. Tap to put both VFOs in both ears.' : 'VFO stereo off. Tap to put each VFO in its own ear.'} />
               </View>
               <Text style={st.iqNote}>
-                With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{vfoABOn && onBinaural ? ' Binaural tuning rests while VFO B is on.' : ''}
+                With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{vfoABOn && onBinaural ? ' Binaural Tuning rests while VFO B is on.' : ''}
               </Text>
             </View>
           )}

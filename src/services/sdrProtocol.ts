@@ -13,6 +13,7 @@ import type { AdsbReport } from './adsbTypes';
 import type { IsmReport } from './ism';
 import type { AisReport } from './tracks';   // ★ V12 AIS
 import type { AskState } from './dialChat';
+import type { BinauralCaps } from './binauralModes';   // ★★ b101 Binaural AM / I/Q
 import { AM_SYNC_PASSBAND } from './amSync.ts';   // ★ .ts: node tests import this file directly
 import { freedvPassband, freedvSidebandAt, type FreeDvSideband } from './freedv.ts';   // ★ V12 FreeDV
 import { M17_PASSBAND } from './m17.ts';   // ★ V12 M17
@@ -461,6 +462,9 @@ export interface SDRCallbacks {
                       nfmVoice?: boolean;
                       /** ★★ b101 AGC New (the hiss ease) / Old — THIS listener's; undefined from a server without it. */
                       agcNew?: boolean }) => void;
+  /** ★★ b101 BINAURAL AM / I/Q — hwinfo's `binaural` (services/binauralModes.ts), THIS listener's. Called only when the
+   *  server sends the key: one that never does (older VibeServer, any other backend) draws neither row. */
+  onBinauralCaps?: (caps: BinauralCaps) => void;
   /** ★★★ FM de-emphasis (SECONDS: 0, 50e-6, 75e-6) and stereo as the SERVER is running them. Each is
    *  undefined when the server did not state it — an older server, where the control keeps its default. */
   onHwAudio?:   (s: { deemph?: number; stereo?: boolean }) => void;

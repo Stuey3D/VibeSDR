@@ -107,6 +107,7 @@ import { VfoABCore, watchOffered, watchBalOffered, watchMaxOf, vfoB, RESYNC_MS, 
 import { parseAsk, askLocked, ASK_SHARED_SETTINGS, setChatLangInputs } from './dialChat';
 import { SatFollowDial, type SatReadout } from './satellites';   // ★★★ beta94 the dial follows the followed station
 import { parseAutoBwModes } from './bwAuto';   // ★★ V12 the AUTO key by the passband sliders
+import { binauralMessage, parseBinauralCaps } from './binauralModes';   // ★★ b101 Binaural AM / I/Q
 import { clientNrOffered, clientNrState, nrMessage, notchMessage, nrRoute, onClientNrFresh, type NrRoute } from './clientNrMode';   // ★★★ b101 client NR
 import { nativeOwnedBy } from './dualServer';
 import { noteAudioEvent } from './audioPathLog';
@@ -1176,6 +1177,9 @@ export abstract class VibeServerWsClient {
    *  row). The web client has had it since the listener NB landed; the app did not (Stuart,
    *  2026-09-15: "noise blanker missing"). Same wire word as the web: `nbx`. */
   setNoiseBlankerHf(on: boolean) { this._sendCtl({ type: 'nbx', on }); }
+  /** ★★ b101 BINAURAL AM / BINAURAL I/Q — this listener's (services/binauralModes.ts). Always both halves: the server
+   *  takes the pair as the whole state, so the two can never be left on together by a lost message. */
+  setBinaural(am: boolean, iq: boolean) { this._sendCtl(binauralMessage(am, iq)); }
   /** ★ NFM audio: true = Voice (300 Hz-3 kHz), false = Raw. Same wire word as the web: `nfmvoice`. */
   setNfmVoice(on: boolean) { this._sendCtl({ type: 'nfmvoice', on }); }
   /** ★★ b101 AGC NEW (true) / OLD (false) — the audio menu's AGC row; the web's `agcnew`. This listener's own. On a shared
@@ -3383,6 +3387,8 @@ export abstract class VibeServerWsClient {
           autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         });
       }
+      // ★★ b101 BINAURAL AM / I/Q — only when the server sends the key (absent = an older server: neither row is drawn).
+      { const bc = parseBinauralCaps(msg.binaural); if (bc) this.callbacks.onBinauralCaps?.(bc); }
       // ★★★ DE-EMPHASIS AND STEREO, AS THE SERVER RUNS THEM (from 11.0.4). The app used to draw the
       //     value it last saved — and one saved slot serves every remote server, so 75 µs chosen on a
       //     US server showed on a UK one running 50 (Stuart, 2026-10-17).

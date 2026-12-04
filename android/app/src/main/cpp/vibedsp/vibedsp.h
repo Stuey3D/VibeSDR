@@ -3046,6 +3046,13 @@ public:
     int hilbertTaps() const { return 2 * hM_ + 1; }
     /** Bench: how much dirtier (power ratio) one sideband must be than the other to count as a neighbour. */
     void setInterfRatio(float r) { if (r > 1.0f) interfRatio_ = r; }
+    /** ★★ b101 BINAURAL AM (Stuart 12-04): with Det::SAM and an outR, the LOWER sideband goes to the LEFT ear and the UPPER
+     *  to the RIGHT, each demodulated coherently from the same carrier lock — two clean single-sideband copies of the
+     *  programme (the maximum-ratio weighting is not applied: each ear keeps its own side; AUTO's wide cut runs per ear at
+     *  that side's own edge). Each copy is at the DSB output's own level, so (L + R) / 2 is exactly SAM's plain mono. Off:
+     *  byte-for-byte the shipping detector. Any thread before process(); the pipeline sets it while it builds the chain. */
+    void setBinaural(bool on) { binaural_ = on; }
+    bool binaural() const { return binaural_; }
 private:
     struct Biq { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
                  void lp(double fs, double f, double q); void notch(double fs, double f, double q);
@@ -3090,6 +3097,8 @@ private:
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
     LpCut lpS_, lpYI_, lpYQ_;               // the audio cut (coherent family) / the symmetric RF cut on y (envelope, stereo)
+    LpCut lpSR_;                            // ★★ b101 Binaural AM: the RIGHT ear's (upper side's) cut; lpS_ is then the left's
+    bool binaural_ = false;
     int nbM_ = 0, subFrames_ = 0, histPos_ = 0, histFill_ = 0;
     std::vector<float> bSt_[2], bMin_[2], bHist_[2];   // per 250 Hz band: short-term power, this second's minimum, 6 s of minima
     std::vector<int> binBand_;
@@ -4067,6 +4076,18 @@ public:
     /** ★★ b101 HISS EASE (hiss_ease.h): this listener's SNR-driven treble ease — USB/LSB, the AM family and NFM Voice, applied after
      *  the AGC and the resampler (before any NR the host runs on the callback's audio). Off by default here; the host
      *  sets the listener's choice. Read at the next block. */
+    /** ★★ b101 BINAURAL AM (Stuart 12-04) — this listener's choice: in the AM family (not AM stereo, which is already
+     *  two channels) the detector becomes the two-sideband coherent split, LOWER sideband LEFT, UPPER RIGHT (SyncAm::
+     *  setBinaural), and the audio callback gets STEREO. One linked AGC across both ears (never two that pan), the hiss
+     *  ease the same on both. Plain AM, DSB, SAM-U/L and ECSS go to the carrier-locked two-sided detector while it is on.
+     *  Switching it rebuilds the chain (only while in the AM family). Any thread. */
+    void setBinauralAm(bool on) {
+        const bool was = binAm_.exchange(on, std::memory_order_relaxed);
+        if (was != on && isAmFamily(mode_) && mode_ != Mode::AM_STEREO) dirty_ = true;
+    }
+    bool binauralAm() const { return binAm_.load(std::memory_order_relaxed); }
+    /** True while the chain built is Binaural AM (the callback's audio is L = lower side, R = upper). */
+    bool binauralAmActive() const { return binAmActive_; }
     void setHissEase(bool on) { hissOn_.store(on, std::memory_order_relaxed); }
     bool hissEase() const { return hissOn_.load(std::memory_order_relaxed); }
     /** Compute the shelf without applying it (a SHARED dial: each listener's client applies it from the side info). */
@@ -4254,6 +4275,8 @@ private:
     mutable std::mutex amStMtx_;
     SyncAm::Status amSt_{};
     std::vector<float> amR_, tmpLink_;     // AM stereo: the right channel; the linked AGC's level/gain
+    std::atomic<bool> binAm_{false};       // ★★ b101 Binaural AM: the listener's switch
+    bool binAmActive_ = false;             // …and whether the chain was BUILT for it (DSP thread)
     /** ★★ V12 SSB / CW auto bandwidth — built with the SSB demod, run only while amAutoBw_ is on. */
     std::unique_ptr<AutoPassband> apb_;
     bool apbWasOn_ = false;

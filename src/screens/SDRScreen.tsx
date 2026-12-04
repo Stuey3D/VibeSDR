@@ -350,6 +350,8 @@ import { isWholeProfileMode } from '../services/dataModes';
 import { EarOrder, INACTIVE_INTENSITY, otherVfo, vfoBNeedle, VFO_B_AUTO, vfoATune, DoorSeq, decStartVfo, decTagFor, abOfferNow, nrStrengthOfLevel, nrLevelOfReport, type VfoABInfo, type VfoId } from '../services/vfoAB';
 import { BinauralTracker, binauralModeOk, BIN_STEREO_LOCKED, BIN_STEREO_MONO, BIN_STEREO_UNKNOWN,
          type BinauralSink } from '../services/binauralOffset';
+import { binauralAmShown, binauralIqShown, binauralRestate, binauralServerLive, lrTakeOver,
+         type BinauralCaps, type LrFeature } from '../services/binauralModes';   // ★★ b101 Binaural AM / I/Q
 import { isoToFlag, validIso } from '../services/rdsCountry';
 import CenterVfoButton from '../components/CenterVfoButton';
 import PasswordModal from '../components/PasswordModal';
@@ -500,6 +502,11 @@ const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 const BINAURAL_KEY = 'lsv_binaural';
 /** ★★ V12 VFO A/B's STEREO switch (lower VFO left / higher right) — remembered per device like binaural; absent = ON. */
 const VFO_STEREO_KEY = 'lsv_vfo_stereo';
+/** ★★ b101 BINAURAL AM / BINAURAL I/Q (VibeServer, per listener — services/binauralModes.ts) — the listener's choice,
+ *  remembered GLOBALLY like AGC New ('1' / '0'; absent = the server's default). Stated once per connection when the
+ *  server's hwinfo first carries `binaural` and differs (onBinauralCaps). */
+const BINAURAL_AM_KEY = 'lsv_binaural_am';
+const BINAURAL_IQ_KEY = 'lsv_binaural_iq';
 /** ★★★ The VFO A ⟷ B BALANCE, remembered per device like VFO STEREO (−1 all A … 0 even … +1 all B). */
 const VFO_BALANCE_KEY = 'lsv_vfo_balance';
 const SQL_AUTO_MARGIN_KEY = 'lsv_squelch_auto_margin';
@@ -1622,6 +1629,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   const agcNewPressAt = useRef(0);
   useEffect(() => {
     AsyncStorage.getItem(AGC_NEW_KEY).then((v) => { if (v === '0' || v === '1') agcNewWantRef.current = v === '1'; }).catch(() => {});
+  }, []);
+  /* ★★ b101 BINAURAL AM / I/Q — the server's word (hwinfo `binaural`; null = never sent: neither row), the remembered
+   *  choice (BINAURAL_AM_KEY / BINAURAL_IQ_KEY) and whether it has been stated on THIS connection (as AGC New). */
+  const [binCaps, setBinCaps] = useState<BinauralCaps | null>(null);
+  const binCapsRef = useRef<BinauralCaps | null>(null);
+  const binWantRef = useRef<{ am: boolean | null; iq: boolean | null }>({ am: null, iq: null });
+  const binSentRef = useRef(false);
+  const binPressAt = useRef(0);
+  useEffect(() => {
+    AsyncStorage.multiGet([BINAURAL_AM_KEY, BINAURAL_IQ_KEY]).then(([[, a], [, q]]) => {
+      binWantRef.current = { am: a === '1' ? true : a === '0' ? false : null, iq: q === '1' ? true : q === '0' ? false : null };
+    }).catch(() => {});
   }, []);
   useEffect(() => {
     AsyncStorage.getItem(NFM_VOICE_KEY).then((v) => {
@@ -4481,12 +4500,45 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     AsyncStorage.getItem(BINAURAL_KEY).then((v) => { if (v === '1') setBinauralState(true); }).catch(() => {});
   }, []);
+  const binauralChoiceRef = useRef(false);   // ★★ b101 the CHOICE (not the live state) — for lrTakeOver
   const onBinaural = useCallback((on: boolean) => {
+    binauralChoiceRef.current = on;
     setBinauralState(on);
     AsyncStorage.setItem(BINAURAL_KEY, on ? '1' : '0').catch(() => {});
   }, []);
-  // ★★ V12: binaural is LIVE only while VFO B is not mixing (abAudio — see above).
-  const binauralLive = binaural && !abAudio;
+  useEffect(() => { binauralChoiceRef.current = binaural; }, [binaural]);
+  /** ★★ b101 a press of BINAURAL AM / I/Q (or the off half of another feature taking the ears): sent as the pair,
+   *  remembered, and painted at once — the next hwinfo within 4 s may predate it. */
+  const sendBinaural = useCallback((am: boolean, iq: boolean) => {
+    binPressAt.current = Date.now();
+    binSentRef.current = true;   // ★ pressed before the restate: the press stands
+    binWantRef.current = { am, iq };
+    if (binCapsRef.current) { binCapsRef.current = { ...binCapsRef.current, am, iq }; setBinCaps(binCapsRef.current); }
+    (client.current as { setBinaural?: (am: boolean, iq: boolean) => void } | null)?.setBinaural?.(am, iq);
+    AsyncStorage.multiSet([[BINAURAL_AM_KEY, am ? '1' : '0'], [BINAURAL_IQ_KEY, iq ? '1' : '0']]).catch(() => {});
+  }, []);
+  /* ★★★ b101 WHO HAS THE TWO EARS (binauralModes.ts lrTakeOver): Binaural AM or I/Q switched ON switches Binaural Tuning,
+   *  VFO STEREO and the other OFF; Binaural Tuning or VFO STEREO switched ON switches only Binaural AM and I/Q OFF (the
+   *  two keep their old relationship: both may be on, Binaural Tuning pausing while VFO B is on — abAudio). Each change
+   *  goes through its own path, so each is remembered
+   *  and (AM / I/Q / VFO stereo) told to the server as if pressed. ★ A visible row is NEVER greyed because another is
+   *  on: pressing it takes over. Binaural AM / I/Q are touched only where the server reported them (binCaps). */
+  const onLrPress = useCallback((which: LrFeature, on: boolean) => {
+    const caps = binCapsRef.current;
+    const cur = { binAm: !!caps?.am, binIq: !!caps?.iq, vfoStereo: vfoStereoRef.current, tuning: binauralChoiceRef.current };
+    const next = lrTakeOver(cur, which, on);
+    if (next.tuning !== cur.tuning) onBinaural(next.tuning);
+    if (next.vfoStereo !== cur.vfoStereo) onVfoStereo(next.vfoStereo);
+    if (caps && (next.binAm !== cur.binAm || next.binIq !== cur.binIq)) sendBinaural(next.binAm, next.binIq);
+  }, [onBinaural, onVfoStereo, sendBinaural]);
+  const onBinauralTuningPress = useCallback((on: boolean) => onLrPress('tuning', on), [onLrPress]);
+  const onVfoStereoPress = useCallback((on: boolean) => onLrPress('vfoStereo', on), [onLrPress]);
+  const onBinauralAm = useCallback((on: boolean) => onLrPress('binAm', on), [onLrPress]);
+  const onBinauralIq = useCallback((on: boolean) => onLrPress('binIq', on), [onLrPress]);
+  // ★★ V12: binaural is LIVE only while VFO B is not mixing (abAudio — see above). ★★ b101 …and never while the SERVER
+  //    makes binaural audio (Binaural AM / I/Q): its pan would re-pan audio that is already left/right. The exclusivity
+  //    above keeps the choices apart; this keeps the AUDIO right whatever the server reports.
+  const binauralLive = binaural && !abAudio && !binauralServerLive(binCaps, status.mode);
   useEffect(() => {
     binauralRef.current = binauralLive;
     binauralTracker.current?.reset();   // the next spectrum frame states source, dial and offset afresh
@@ -8672,6 +8724,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
         agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
+        binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
         // ★ V12 FreeDV: a new socket asks for the receiver's report again (the server answers once it is in FreeDV)
@@ -9655,6 +9708,27 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (destroyed.current) return;
         if (st.deemph !== undefined) { serverAudioRef.current.deemph = st.deemph; setHwDeemph(st.deemph); }
         if (st.stereo !== undefined) { serverAudioRef.current.stereo = st.stereo; setHwStereo(st.stereo); }
+      },
+      /* ★★ b101 BINAURAL AM / I/Q — the server's word on every hwinfo; the remembered choice stated ONCE a connection
+       *  (binauralRestate). A report within 4 s of a press (or the restate) may predate it, so the press's state stands. */
+      onBinauralCaps: (caps) => {
+        if (destroyed.current) return;
+        let shown = caps;
+        if (!binSentRef.current) {
+          binSentRef.current = true;
+          const r = binauralRestate(binWantRef.current, caps);
+          if (r) {
+            binPressAt.current = Date.now();
+            (client.current as { setBinaural?: (am: boolean, iq: boolean) => void } | null)?.setBinaural?.(r.am, r.iq);
+            shown = { ...caps, am: r.am, iq: r.iq };
+          }
+        } else if (Date.now() - binPressAt.current < 4000 && binCapsRef.current) {
+          shown = { ...caps, am: binCapsRef.current.am, iq: binCapsRef.current.iq };
+        }
+        const was = binCapsRef.current;
+        if (was && was.am === shown.am && was.iq === shown.iq
+            && was.amModes.join() === shown.amModes.join() && was.iqModes.join() === shown.iqModes.join()) return;   // ★ hwinfo comes on every retune: no re-render for nothing
+        binCapsRef.current = shown; setBinCaps(shown);
       },
       onFmDsp: (st) => {
         if (destroyed.current) return;
@@ -16461,7 +16535,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     { id: 'audio', title: 'The audio menu',
       // ★★ b101 12-04 AGC NEW / OLD (a new AudioSheet row at the top of NOISE, VibeServer only): named here; the rest of the
       //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option.',
+      // ★★ b101 12-04 BINAURAL (renamed BINAURAL TUNING) + BINAURAL AM / I/Q: named here — Binaural Tuning's row is drawn
+      //    wherever binauralModeOk (not DAB, not an Icom); AM / I/Q only on a VibeServer in a mode its hwinfo `binaural`
+      //    lists. The whole sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
@@ -19602,10 +19679,16 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★ V12 binaural tuning — offered only where an offset source exists: never DAB (or any whole-profile
              mode). (FM-DX is not this screen — it has no spectrum to read, and no row.) */
         binaural={binaural}
-        onBinaural={binauralModeOk(status.mode) && !dabOn && !icom ? onBinaural : undefined}   /* ★ no IQ, no offset source */
+        onBinaural={binauralModeOk(status.mode) && !dabOn && !icom ? onBinauralTuningPress : undefined}   /* ★ no IQ, no offset source */
         /* ★★ V12 VFO A/B's STEREO switch — beside binaural; only where the server offers VFO A/B. */
         vfoStereo={vfoStereo}
-        onVfoStereo={abOffered > 0 && !icom ? onVfoStereo : undefined}
+        onVfoStereo={abOffered > 0 && !icom ? onVfoStereoPress : undefined}
+        /* ★★ b101 BINAURAL AM / I/Q — only in a mode the server lists for this listener (hwinfo `binaural`); a server
+             that never sends it draws neither row. Each press goes through onLrPress (who has the ears). */
+        binauralAm={!!binCaps?.am}
+        onBinauralAm={binauralAmShown(binCaps, status.mode) ? onBinauralAm : undefined}
+        binauralIq={!!binCaps?.iq}
+        onBinauralIq={binauralIqShown(binCaps, status.mode) ? onBinauralIq : undefined}
         // ★★ V12 two servers: the TWO SERVERS row, only while two are playing.
         dualStereo={dualShape.output === 'stereo'}
         onDualStereo={dualShape.phase === 'paired' ? (on: boolean) => setDualOutput(on ? 'stereo' : 'mono') : undefined}

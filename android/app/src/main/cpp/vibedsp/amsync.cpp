@@ -999,9 +999,10 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
             std::memcpy(dE_.data() + M, mag_.data(), sizeof(float) * N);
             /* ★ Plain DSB (equal weights, equal edges) is a·U + (1−a)·L = I exactly: the Hilbert term cancels, so it
              *  is not computed — that is most of SAM's cost, and the usual case. */
-            const bool dsbPlain = det_ == Det::SAM && mrcA_ == 0.5f && mrcTarget_ == 0.5f && mrcHi_ == 0.5f && mrcHiT_ == 0.5f
+            const bool bin = binaural_ && outR && det_ == Det::SAM;   // ★★ b101 Binaural AM — see setBinaural
+            const bool dsbPlain = det_ == Det::SAM && !bin && mrcA_ == 0.5f && mrcTarget_ == 0.5f && mrcHi_ == 0.5f && mrcHiT_ == 0.5f
                                   && notchF_[0] <= 0.0f && notchF_[1] <= 0.0f;
-            const bool split = det_ == Det::SAM && splitF_ < (float)userEdge_ - 1.0f && std::fabs(mrcA_ - mrcHi_) > 1e-4f
+            const bool split = det_ == Det::SAM && !bin && splitF_ < (float)userEdge_ - 1.0f && std::fabs(mrcA_ - mrcHi_) > 1e-4f
                                && hLowF_ == splitF_;
             hqLow_.resize(N);
             hilbert_(yQ_.data(), n, hq_.data(), !dsbPlain, split ? hqLow_.data() : nullptr);
@@ -1010,6 +1011,17 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
             if (notchF_[0] > 0.0f) for (int k = 0; k < n; ++k) L[k] = notch_[0].step(L[k]);
             float* C = U;
             const bool wide = autoWide_();   // ★ b101: AUTO's cut is on the output (lpS_), envelope fallback included
+            if (bin) {
+                /* ★★ b101 BINAURAL AM: L = the lower sideband, R = the upper, each through the same envelope fallback
+                 *  (unlocked, both ears hear the envelope — mono, centred) and each through its own side's AUTO cut. */
+                float* ed = dE_.data();
+                blendOut(L, ed, dcE_.data(), g_.data(), bl_.data(), outL, n);
+                blendOut(U, ed, dcE_.data(), g_.data(), bl_.data(), outR, n);
+                if (wide) { lpS_.run(outL, n); lpSR_.run(outR, n); }
+                std::memmove(dI_.data(), dI_.data() + n, sizeof(float) * (size_t)M);
+                std::memmove(dE_.data(), dE_.data() + n, sizeof(float) * (size_t)M);
+                break;
+            }
             switch (det_) {
                 case Det::SAM_U: case Det::ECSS_U: if (!wide) lpA_.run(U, n); break;
                 case Det::SAM_L: case Det::ECSS_L: if (!wide) lpA_.run(L, n); C = L; break;
@@ -1771,7 +1783,9 @@ void SyncAm::applyWide_() {
     switch (det_) {
         case Det::SAM_U: case Det::ECSS_U: lpS_.design(fs_, app_[1]); break;
         case Det::SAM_L: case Det::ECSS_L: lpS_.design(fs_, app_[0]); break;
-        case Det::SAM: lpS_.design(fs_, std::max(app_[0], app_[1])); break;   // ★ b101: per side (the split weighs above the narrower)
+        case Det::SAM:
+            if (binaural_) { lpS_.design(fs_, app_[0]); lpSR_.design(fs_, app_[1]); break; }   // ★★ b101 Binaural AM: each ear its side's edge
+            lpS_.design(fs_, std::max(app_[0], app_[1])); break;   // ★ b101: per side (the split weighs above the narrower)
         case Det::ENV: case Det::STEREO: {
             const double e = std::min(app_[0], app_[1]);
             lpYI_.design(fs_, e); lpYQ_.design(fs_, e);

@@ -394,6 +394,7 @@ void RxPipeline::copyListenerSettings(const RxPipeline& o) {
     setAmAutoArms(o.amArms_.load(std::memory_order_relaxed));
     setAmInterfRatio(o.amIRatio_.load(std::memory_order_relaxed));
     setSnrFlatFrac(o.snrFlatFrac_.load(std::memory_order_relaxed));
+    setBinauralAm(o.binauralAm());
     setHissEase(o.hissEase()); setHissEaseAdvise(o.hissAdvise_.load(std::memory_order_relaxed)); setHissEaseHold(o.hissEaseHold());
 }
 
@@ -746,7 +747,7 @@ void RxPipeline::rebuildAudio() {
     // genuinely stale. A bandwidth change inside AM/SSB is not a new signal.
     // env_ is a level, not a rate, so it stays valid across a configure() to a new chFs_.
     const bool hadAgc = useAgc_;
-    useDeemph_ = false; stereo_ = false; useAgc_ = false;
+    useDeemph_ = false; stereo_ = false; useAgc_ = false; binAmActive_ = false;
     audioGainDb_.store(0.0f, std::memory_order_relaxed); carrierDb_.store(NAN, std::memory_order_relaxed);   // NR readouts
     // Only WFM decimates inside its audio filters; every other mode's post-chain
     // runs at the channel rate, which is already as low as that mode needs.
@@ -765,7 +766,10 @@ void RxPipeline::rebuildAudio() {
         case Mode::AM: case Mode::SAM: case Mode::SAM_U: case Mode::SAM_L:
         case Mode::ECSS_U: case Mode::ECSS_L: case Mode::AM_STEREO: case Mode::DSB:
             sync_ = std::make_unique<SyncAm>();
-            sync_->configure(syncDet(mode_), chFs_, audioEdgeHz(mode_, bwBuild));
+            // ★★ b101 BINAURAL AM: the two-sided coherent detector whatever the AM-family mode (see setBinauralAm)
+            binAmActive_ = mode_ != Mode::AM_STEREO && binAm_.load(std::memory_order_relaxed);
+            sync_->setBinaural(binAmActive_);   // ★ before setAutoRange: its first applyWide_ designs the per-ear cuts
+            sync_->configure(binAmActive_ ? SyncAm::Det::SAM : syncDet(mode_), chFs_, audioEdgeHz(mode_, bwBuild));
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
             if (amAutoChain_)   // ★ b101 AUTO picks the width, starting from the listener's own
                 sync_->setAutoRange(kAmAutoMinHz, isEcss(mode_) ? kEcssAutoMaxHz : kAmAutoMaxHz, audioEdgeHz(mode_, bwHz_));
@@ -775,7 +779,7 @@ void RxPipeline::rebuildAudio() {
             if (amBench_ & 4) sync_->setSafetyNet(false);
             if (!hadAgc) agc_.reset();
             agc_.guard();
-            if (mode_ == Mode::AM_STEREO) {
+            if (mode_ == Mode::AM_STEREO || binAmActive_) {
                 resampR_ = std::make_unique<RationalResampler>(audFs_, outRate_, RationalResampler::ExactRate{});
                 lastAmStereo_ = false;
             }
@@ -1555,8 +1559,9 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
             { const unsigned a = amArms_.load(std::memory_order_relaxed); sync_->setArms(a & 1, a & 2, a & 4, a & 8); }
             { const float r = amIRatio_.load(std::memory_order_relaxed); if (r > 1.0f) sync_->setInterfRatio(r); }
-            if (mode_ == Mode::AM_STEREO) amR_.resize((size_t)nc);
-            sync_->process(chB.data(), demodBuf_.data(), mode_ == Mode::AM_STEREO ? amR_.data() : nullptr, nc);
+            const bool two = mode_ == Mode::AM_STEREO || binAmActive_;   // ★★ b101 Binaural AM: two ears, as AM stereo
+            if (two) amR_.resize((size_t)nc);
+            sync_->process(chB.data(), demodBuf_.data(), two ? amR_.data() : nullptr, nc);
             { std::lock_guard<std::mutex> lk(amStMtx_); amSt_ = sync_->status(); }
         }
         else if (am_)  am_->process(chB.data(), demodBuf_.data(), nc);
@@ -1684,7 +1689,9 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             audioHiCutHz_ = 15000.0f;
         }
 
-        if (mode_ == Mode::AM_STEREO && sync_ && resampR_) {
+        if ((mode_ == Mode::AM_STEREO || binAmActive_) && sync_ && resampR_) {
+            /* ★★ b101 BINAURAL AM shares AM stereo's two-channel tail: ONE AGC linked across both ears (the gain from the
+             *  louder ear, applied to both — two AGCs would pan the image as one side faded), the hiss ease the same on both. */
             // ── ★★ V12 AM STEREO (C-QUAM compatible): L and R from SyncAm, one LINKED level for both ──
             //    (an AGC per channel would pan the image whenever one side is louder)
             float* l = demodBuf_.data(); float* r = amR_.data();
@@ -1707,7 +1714,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
             }
-            const bool lk = sync_->status().pilot;
+            const bool lk = mode_ == Mode::AM_STEREO && sync_->status().pilot;   // ★ Binaural AM is not a stereo PILOT
             const bool forced = stereoReport_.exchange(false, std::memory_order_relaxed);
             if (cb_.stereo && (lk != lastAmStereo_ || forced)) { lastAmStereo_ = lk; cb_.stereo(cb_.ctx, lk); }
         } else if (stereo_) {
