@@ -279,9 +279,10 @@ static void testHost() {
 }
 
 /** ★★ b101 THE ACTIVITY BAR: the host's 0x0C (the interference clean-up's state) stamps each line as it is received; the
- *  record carries "ca" (bit 0 the radar canceller, bit 1 the tracking filter) in the strip's groups — only if it ever worked. */
+ *  record carries "ca" (bit 0 the radar canceller) in the strip's groups — only if it ever worked. Bit 1 was the FM tracking
+ *  filter (removed 12-04; the host never sends it now) — kept here because the format still carries it on older items. */
 static void testActivity() {
-    std::printf("── the activity bar: a 400-line chart, the radar canceller on for lines 100–199, the tracker for 300–349\n");
+    std::printf("── the activity bar: a 400-line chart, the radar canceller on for lines 100–199, bit 1 (old items) for 300–349\n");
     const std::string dir = tmpDir("act");
     gallery::Store s; s.setDir(dir); s.setLimitBytes(50u << 20);
     for (int run = 0; run < 2; run++) {
@@ -316,7 +317,7 @@ static void testActivity() {
         const size_t per = (400 + capq::kMaxStrip - 1) / capq::kMaxStrip;   // 2 lines a group
         auto at = [&](int line) { return (size_t)line / per < g.size() ? g[(size_t)line / per] : 0xff; };
         ok(g.size() == (400 + per - 1) / per, "a byte per strip group (" + std::to_string(g.size()) + ")");
-        ok(at(50) == 0 && at(150) == 1 && at(250) == 0 && at(320) == 2 && at(380) == 0, "the radar canceller's lines (1) and the tracker's (2), nothing elsewhere");
+        ok(at(50) == 0 && at(150) == 1 && at(250) == 0 && at(320) == 2 && at(380) == 0, "the radar canceller's lines (1) and an old item's bit 1 (2), nothing elsewhere");
     }
     rmTree(dir);
 }

@@ -38,7 +38,7 @@ export interface CaptureQuality {
   got: number | null; expect: number | null;
   graph: GraphPoint[] | null; graphSec: number;
   /** ★★ b101 where the interference clean-up was ACTIVE, a byte per line group (the strip's groups): bit 0 the radar
-   *  canceller, bit 1 the tracking filter (cq "ca"); null = none recorded (an older item, or nothing ever engaged). */
+   *  canceller, bit 1 the FM tracking filter — removed 12-04, so only an OLDER item has it (cq "ca"); null = none recorded (an older item, or nothing ever engaged). */
   act: number[] | null;
 }
 const SOURCE_WORDS: Record<LostSource['key'], string> = {
@@ -96,10 +96,12 @@ function actOf(ca: unknown): number[] | null {
   return a.some((b) => b) ? a : null;
 }
 
-// ── ★★ b101 THE ACTIVITY BAR: beside the strip, where the radar canceller and / or the tracking filter were working ──
+// ── ★★ b101 THE ACTIVITY BAR: beside the strip, where the radar canceller was working ──
+// ★ (12-04) The FM tracking filter is gone from the server (no measurable benefit on real weak charts): a new item never
+//   has bit 1; an older item that does still draws it in teal, and its words say the filter has since been removed.
 export const ACT_RADAR = '#b06cff';   // the radar canceller: violet
-export const ACT_TRACK = '#2ec4d6';   // the tracking filter: teal
-export const ACT_HINT = 'Interference clean-up line by line — violet: the radar canceller was taking pulses off; teal: the tracking filter was smoothing a weak signal. Tap for the lines.';
+export const ACT_TRACK = '#2ec4d6';   // the tracking filter (older items only): teal
+export const ACT_HINT = 'Interference clean-up line by line — violet: the radar canceller was taking pulses off; teal (older pictures only): the tracking filter, since removed. Tap for the lines.';
 /** The bar as runs of one state — top and height as FRACTIONS of the picture, as the strip's. Inactive runs are left out. */
 export interface ActRun { top: number; height: number; radar: boolean; track: boolean }
 export function actRuns(q: CaptureQuality | null | undefined): ActRun[] {
@@ -120,8 +122,8 @@ export function actWords(q: CaptureQuality, frac: number): string {
   const n = q.act.length, i = Math.max(0, Math.min(n - 1, Math.floor(frac * n))), per = q.rows / n;
   const a = Math.floor(i * per) + 1, b = Math.max(a, Math.floor((i + 1) * per));
   const bits = q.act[i] & 3;
-  const what = bits === 3 ? 'the radar canceller and the tracking filter were active' : bits === 1 ? 'the radar canceller was active'
-    : bits === 2 ? 'the tracking filter was active' : 'no clean-up was needed';
+  const what = bits === 3 ? 'the radar canceller and the tracking filter (since removed) were active' : bits === 1 ? 'the radar canceller was active'
+    : bits === 2 ? 'the tracking filter (since removed) was active' : 'no clean-up was needed';
   return `${a === b ? `Line ${a}` : `Lines ${a}–${b}`}: ${what}`;
 }
 export const captureOurs = (q: CaptureQuality | null | undefined): boolean => !!q && q.lost >= OURS_BAD_SEC;

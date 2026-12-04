@@ -1,7 +1,8 @@
 // test_capture_activity.ts — ★★ b101 THE GALLERY'S ACTIVITY BAR (src/utils/captureQuality.ts actRuns / actWords; Stuart
-// 12-04): beside the SNR strip, where the radar canceller (violet) and / or the tracking filter (teal) were working, from
-// the record's "ca" (a byte per strip group: bit 0 the canceller, bit 1 the tracker — vibe_capture_quality.h). An older
-// item (no "ca") or one nothing touched shows no bar; both clients and the server wired.
+// 12-04): beside the SNR strip, where the radar canceller (violet) was working, from the record's "ca" (a byte per strip
+// group: bit 0 the canceller — vibe_capture_quality.h). Bit 1 was the FM tracking filter, removed 12-04: the server never
+// sends it now, but an OLDER item that has it must still render (teal), so it stays covered here. An older item (no "ca")
+// or one nothing touched shows no bar; both clients and the server wired.
 //   node --no-warnings scripts/test_capture_activity.ts
 import { readFileSync } from 'node:fs';
 import { ACT_RADAR, ACT_TRACK, actRuns, actWords, captureOf } from '../src/utils/captureQuality.ts';
@@ -27,6 +28,8 @@ ok(actWords(q, 0.05).endsWith('no clean-up was needed'), '…and where nothing d
 ok(captureOf({ cq: base })!.act === null && actRuns(captureOf({ cq: base })).length === 0, 'an older item (no "ca"): no bar');
 ok(captureOf({ cq: { ...base, ca: b64(Array(200).fill(0)) } })!.act === null, 'all zero: no bar');
 ok(ACT_RADAR !== ACT_TRACK, 'two colours');
+ok(/cleanupToTap\(int bits\) \{\s*bits &= 1;/.test(readFileSync(new URL('../android/app/src/main/cpp/vibe_decoder_host.h', import.meta.url), 'utf8')),
+   'the server never sends bit 1 now (the tracking filter is removed)');
 
 const web = readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');
 const dom = readFileSync(new URL('../web/client/src/captureQualityDom.ts', import.meta.url), 'utf8');

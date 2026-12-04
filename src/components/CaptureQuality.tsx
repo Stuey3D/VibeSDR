@@ -103,15 +103,15 @@ export function CaptureStrip({ q, height, onPick, width = 8 }: { q: CaptureQuali
   );
 }
 
-/** ★★ b101 THE ACTIVITY BAR beside the strip (`left` px in): where the radar canceller (violet, left half) and the tracking
- *  filter (teal, right half) were active, line by line; a tap names the lines. No record of it: nothing. */
+/** ★★ b101 THE ACTIVITY BAR beside the strip (`left` px in): where the radar canceller (violet, left half) and, on an OLDER
+ *  item, the since-removed tracking filter (teal, right half) were active, line by line; a tap names the lines. No record of it: nothing. */
 export function CaptureActivity({ q, height, left = 10, width = 4, onPick }: { q: CaptureQuality | null; height: number; left?: number; width?: number; onPick?: (words: string) => void }) {
   const runs = useMemo(() => actRuns(q), [q]);
   if (!q || !runs.length || !(height > 0)) return null;
   return (
     <Pressable onPress={(e) => { if (onPick) onPick(actWords(q, e.nativeEvent.locationY / height)); }}
                accessibilityRole="image" style={[st.act, { left, width, height }]}
-               accessibilityLabel={`Interference clean-up, line by line: active in ${runs.length} section${runs.length === 1 ? '' : 's'} (violet the radar canceller, teal the tracking filter)`}>
+               accessibilityLabel={`Interference clean-up, line by line: active in ${runs.length} section${runs.length === 1 ? '' : 's'} (violet the radar canceller, teal the tracking filter on older pictures)`}>
       <Svg width={width} height={height}>
         {runs.map((r, i) => (
           <React.Fragment key={i}>

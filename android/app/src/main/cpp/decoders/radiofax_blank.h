@@ -8,7 +8,7 @@
 //     noise" — so it says nothing, and the picture's last verdict ("chart") holds for ever. 5 of the 216 Pinneberg pages in
 //     the RX888's gallery (12-01 … 12-04) carried such a tail (425 … 1685 rows); the stop tone was drawn — visibly, 7 to 11
 //     lines of 450 Hz — on 4 of the 5, i.e. it was on the air and the decoder did not fire on it (why is not yet known: a
-//     synthetic 450 Hz stop of any swing fires, through the FM tracker too; the drawn stop rows read dark with a weak ripple;
+//     synthetic 450 Hz stop of any swing fires, through the FM tracker too (since removed); the drawn stop rows read dark with a weak ripple;
 //     there is no raw recording of one).
 //
 // ★★ WHAT. A row is BLANK when every one of its bins (≈ 9 px, as the decoder's) sits within kBinDev of the row's median bin:

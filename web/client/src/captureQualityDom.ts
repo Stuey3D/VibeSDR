@@ -57,8 +57,8 @@ export function paintStrip(strip: HTMLElement, q: CaptureQuality | null, onPick?
   };
 }
 
-/** ★★ b101 The ACTIVITY BAR beside the strip (absolutely placed like it): where the radar canceller (violet, left half) and
- *  the tracking filter (teal, right half) were active. No record of it → hidden (returns false). */
+/** ★★ b101 The ACTIVITY BAR beside the strip (absolutely placed like it): where the radar canceller (violet, left half) and,
+ *  on an OLDER item, the since-removed tracking filter (teal, right half) were active. No record of it → hidden (returns false). */
 export function paintAct(bar: HTMLElement, q: CaptureQuality | null, onPick?: (words: string) => void): boolean {
   bar.textContent = '';
   const runs = actRuns(q);

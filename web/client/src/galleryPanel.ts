@@ -1027,7 +1027,7 @@ function galCapSetup(it: GalleryItem, url: string) {
   const stripShown = hasStrip && !galRotNow;   // ★★ b101 the on-screen strip is the upright picture's
   wrap.classList.toggle('strip', stripShown);
   paintStrip(strip, stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; });
-  // ★★ b101 the ACTIVITY BAR beside it: where the radar canceller / tracking filter worked (an older item: none)
+  // ★★ b101 the ACTIVITY BAR beside it: where the radar canceller worked (an older item: none, or teal for the removed tracking filter)
   wrap.classList.toggle('act', paintAct($('galCapAct'), stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; }));
   dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
   if (!dl.hidden) {

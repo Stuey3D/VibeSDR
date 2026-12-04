@@ -657,7 +657,7 @@ deps_for() {
     test-ax25hs)        echo "$VDSP/ddc.cpp $VDSP/resampler.cpp" ;;
     test-wefax-phasing|test-wefax-demod) echo "android/app/src/main/cpp/decoders/radiofax.cpp" ;;   # ★ b101 the clean-room WEFAX receiver (decoders/radiofax.cpp)
     test-sstv-kernels) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp" ;;   # ★ b101 SSTV v2 (decoders/sstv_rx.cpp)
-    test-sstv-snr) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp $VDSP/fft.cpp" ;;   # ★ + TapAudio (the tracker / canceller half); kiss + pffft: cobjs_for
+    test-sstv-snr) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp $VDSP/fft.cpp" ;;   # ★ + TapAudio (the canceller half); kiss + pffft: cobjs_for
     test-drm|test-drm-signal|test-drm-constellation) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp" ;;   # ★ pffft + kiss from cobjs_for
     test-drm-faad|test-drm-ps-balance) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp $FAAD_LIB $XAAC_LIB" ;;
     test-drm-xaac) echo "$XAAC_LIB" ;;   # ★ after the source, like FAAD2   # ★ pffft + kiss from cobjs_for
@@ -1672,7 +1672,7 @@ if node --no-warnings scripts/test_snr_colour.ts >/dev/null; then pass=$((pass+1
 # ★★ beta98 the gallery's SNR + capture health rules the app and the web share (src/utils/captureQuality.ts): the server's
 #    record parsed, the verdict word for word, the strip's runs line for line at any height, the graph, parity with the C++
 if node --no-warnings scripts/test_capture_quality.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_capture_quality.ts"; fi
-# ★★ b101 the gallery's ACTIVITY BAR (cq "ca": where the radar canceller / tracking filter worked) — both clients + the server
+# ★★ b101 the gallery's ACTIVITY BAR (cq "ca": where the radar canceller worked; bit 1, the removed tracking filter, still read on old items) — both clients + the server
 if node --no-warnings scripts/test_capture_activity.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_capture_activity.ts"; fi
 # ★★ NAVTEX STATIONS (V12 beta 4): scripts/navtex-stations/navtex-stations.json (NGA Pub. 117) → the clients' and the
 #    server's readers through scripts/gen-navtex-stations.mjs — stale output fails here. The rule's cases are in

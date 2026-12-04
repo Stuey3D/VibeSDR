@@ -814,7 +814,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   {/* ★★ beta98 the strip down the LEFT, as tall as the picture is drawn (the box keeps the picture's own shape) */}
                   <View style={[{ width: '100%' }, stripOn && { paddingLeft: stripOn && captureHasActivity(openQ) ? 17 : 11 }]}>
                   <CaptureStrip q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
-                  {/* ★★ b101 the ACTIVITY BAR beside the strip: where the radar canceller / tracking filter worked */}
+                  {/* ★★ b101 the ACTIVITY BAR beside the strip: where the radar canceller worked (teal on an older item: the removed tracking filter) */}
                   <CaptureActivity q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
                   <View style={[s.imageBox, picAR ? { aspectRatio: picAR } : null]}
                         onLayout={(e) => { setImgW(e.nativeEvent.layout.width); setImgH(e.nativeEvent.layout.height); }}>

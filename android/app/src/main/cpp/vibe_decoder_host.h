@@ -59,7 +59,7 @@
 #include "vibe_sitora_run.h"
 #include "vibe_hf_iq.h"      // ★★★ b101 HFDL, DSC MF/HF and SITOR-A on the decoder tap's IQ
 #include "vibe_periodic_cancel.h"   // ★★★ b101 the OTH-radar canceller on a decoder's own copy of the tap (Stuart 12-03)
-#include "vibe_wefax_clean.h"       // ★★★ b101 …then WEFAX's FM tracking filter and chart mode (Stuart 12-04)
+#include "vibe_wefax_clean.h"       // ★★★ b101 …then WEFAX's chart mode, bad-line repair (Stuart 12-04)
 #include "vibe_hfdl_run.h"   // ★ V12 HFDL on the USB dial — docs/v12/AVIATION.md (the aircraft go to the radio's table)
 #include "decoders/same_decoder.h"   // ★ V12 EAS / SAME (47 CFR § 11.31)
 #include "decoders/selcal_decoder.h" // ★ V12 SELCAL (ICAO Annex 10 Vol III, Amendment 91)
@@ -558,18 +558,9 @@ public:
                 { const RadarMode rm = radarCancelFor(ext);
                   radar_.setEnabled(false); radar_.setCentred(rm == RadarMode::Centred); radar_.setEnabled(rm != RadarMode::Off);
                   radarDial_ = 0; radarNote_.clear(); radarActive_ = false;
-                  // ★★★ b101 WEFAX's tracking filter (on the analytic audio, the auto interference removal switch's too) and
-                  //     chart mode (on the lines — cheap, always offered): "tracking" / "chart": "auto" (default) | "on" | "off"
-                  const bool wf = ext == "wefax" || ext == "sstv";   // ★★ b101 SSTV too (FM 1200–2300 Hz, test-sstv-snr)
-                  auto modeOf = [&](const char* key) -> int {   // 0 off, 1 auto, 2 on
-                      const std::string k = std::string("\"") + key + "\":\"";
-                      const size_t at = msg.find(k); if (at == std::string::npos) return 1;
-                      const std::string v = msg.substr(at + k.size(), 4);
-                      return v.rfind("off", 0) == 0 ? 0 : v.rfind("on", 0) == 0 ? 2 : 1; };
-                  { int tm = modeOf("tracking"); if (tm == 1 && trackerHeld()) tm = 0;   // ★★★ on hold (trackerHeld)
-                    track_.setMode(wf && rm != RadarMode::Off ? (FmTracker::Mode)tm : FmTracker::Off); }
-                  if (ext == "sstv") { track_.setTone(1750.0, 550.0); track_.setAutoWindow(12.0, 30.0, 10.0, 32.0); }   // FmTracker::forSstv
-                  else { track_.setTone(1900.0, 400.0); track_.setAutoWindow(-1e9, FmTracker::kOnCnrDb, -1e9, FmTracker::kOffCnrDb); }
+                  /* ★★★ b101 (Stuart 12-04) WEFAX / SSTV's FM TRACKING FILTER IS GONE: a scored A/B on real weak charts showed no
+                   *  measurable benefit (Northwood 11086.5 −2.8 dB: corr 0.343 off / 0.348 auto, speckle up; Pinneberg 3855: 0.684 /
+                   *  0.686; forced on at 11 dB, thinner strokes). An old client's "tracking" key is ignored. The record is git. */
                   // ★ the strip ("Auto Interference Removal Standing By") appears only where a server says so
                   if (rm != RadarMode::Off) broadcastText(radarNoteJson(true, false, ""), -1); }
                 // ★ the developer capture (VIBE_DEC_AUDIO_DUMP): a new file set for this attach; nothing at all when unset
@@ -584,7 +575,7 @@ public:
         }
         if (joiner) replayTo(joiner, catchUpSince);
         // ★★★ b101 a joiner sees the radar note now (it is sent only on change)
-        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled() || track_.mode() != FmTracker::Off; act = radarActive_; }
+        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled(); act = radarActive_; }
                       if (on && joiner->open()) joiner->text(radarNoteJson(true, act, nt)); }
         // ★★ b101 RTTY: a joiner sees the tone status now, not at its next change (it is sent only on change)
         if (joiner) { uint8_t f[sizeof toneFrame_]; size_t n; { std::lock_guard<std::mutex> tl(toneMtx_); n = toneFrameN_; std::memcpy(f, toneFrame_, n); }
@@ -1372,9 +1363,8 @@ private:
     bool running_() const { return hfdl_ || fsk_ || rttyAuto_ || wefax_ || sstv_ || time_ || cw_ || psk_ || rttySkim_ || dsc_ || same_ || selcal_ || tm_ || hell_ || sitora_ || pagingOn_() || aprs_ || jtty_ || ncdxf_ || balloon_ || tones_ || lrpt_ || orbcomm_ || xpdr_ || fctlm_ || nav_ || sarsat_ || ale_; }
     void clearLocked_() {
         // ★★★ b101 the radar canceller goes with its decoder; a note on screen is taken down
-        if (radar_.enabled() || track_.mode() != FmTracker::Off) broadcastText(radarNoteJson(false, false, ""), -1);
+        if (radar_.enabled()) broadcastText(radarNoteJson(false, false, ""), -1);
         radar_.setEnabled(false); radarNote_.clear(); radarActive_ = false;
-        track_.setMode(FmTracker::Off);
         // ★ LRPT hands the gallery its pass's pictures as it finishes, so it goes before the gallery's copy is closed
         if (lrpt_) lrpt_->finish(true);
         if (orbcomm_) orbcomm_->finish(true);   // ★ ORBCOMM's sky plot picture, the same way
@@ -3237,11 +3227,6 @@ private:
         }
         if (!tapSsb_.load(std::memory_order_relaxed)) return;
         audFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, audBuf_);
-        // ★★★ b101 WEFAX's FM tracking filter on the analytic audio (the tone at +a Hz), after the canceller
-        if (!audBuf_.empty() && track_.mode() != FmTracker::Off) {
-            if (!radarAllowed().load(std::memory_order_relaxed)) track_.setMode(FmTracker::Off);
-            else { track_.process(reinterpret_cast<FmTracker::cf32*>(audBuf_.data()), (int)audBuf_.size(), HfIqFront::kRate); cleanupNote_(); }
-        }
         if (!audBuf_.empty()) tapAudio_.process(audBuf_.data(), (int)audBuf_.size(), tapOut_);
     }
     /** ★★★ b101 One tap block through the radar canceller, in place. A dial move starts it afresh (the radar's phase
@@ -3279,13 +3264,11 @@ private:
         cleanupNote_();
         return true;
     }
-    /** ★★★ b101 the strip's words from every stage: "radar 40 Hz −17 dB · tracking · chart" (what is engaged), sent on change. */
+    /** ★★★ b101 the strip's words: "radar 40 Hz −17 dB" (what is engaged), sent on change. */
     void cleanupNote_() {
-        cleanupToTap((radar_.engaged() ? 1 : 0) | (track_.engaged() ? 2 : 0));
-        std::string nt = radar_.enabled() ? radar_.note() : std::string();
-        auto add = [&](const char* w) { if (!nt.empty()) nt += " \xC2\xB7 "; nt += w; };
-        if (track_.engaged()) add("tracking");
-        const bool act = radar_.engaged() || track_.engaged();
+        cleanupToTap(radar_.engaged() ? 1 : 0);
+        const std::string nt = radar_.enabled() ? radar_.note() : std::string();
+        const bool act = radar_.engaged();
         if (nt != radarNote_ || act != radarActive_) { radarNote_ = nt; radarActive_ = act; broadcastText(radarNoteJson(true, act, nt), -1); }
     }
     /** ★★★ b101 the clean-up status — {"type":"decoder_note","on":true,"active":true,"note":"radar 40 Hz −16 dB"}:
@@ -3306,21 +3289,14 @@ public:
     static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
     /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
     static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
-    /** ★★ b101 THE GALLERY'S ACTIVITY BAR: the interference clean-up's state (bit 0 the radar canceller engaged, bit 1 the
-     *  tracking filter) → this decoder's gallery tap ONLY (0x0C; never a client), on change. Public: a background channel's
-     *  canceller and tracker run on its slice, before its host (vibe_bgdecode.h), and say so here. Any thread. */
+    /** ★★ b101 THE GALLERY'S ACTIVITY BAR: the interference clean-up's state (bit 0 the radar canceller engaged; bit 1 was
+     *  the FM tracking filter, removed 12-04 — never set now, still read on old items) → this decoder's gallery tap ONLY
+     *  (0x0C; never a client), on change. Public: a background channel's canceller runs on its slice, before its host
+     *  (vibe_bgdecode.h), and says so here. Any thread. */
     void cleanupToTap(int bits) {
-        bits &= 3;
+        bits &= 1;
         if (cleanupTapBits_.exchange(bits, std::memory_order_relaxed) == bits) return;
         if (const DecoderTapPtr t = tap()) { const uint8_t m[2] = { 0x0C, (uint8_t)bits }; t->frame(m, 2); }
-    }
-    /** ★★★ b101 (Stuart 12-04 08:50) THE TRACKING FILTER IS ON HOLD: on Boston NMF 4235 (always under its 16 dB switch-on) every
-     *  chart after local38 looked smeared next to the same slot's chart on earlier days — until a same-signal A/B on a real weak
-     *  chart proves it, AUTO never engages (WEFAX and SSTV, listener and background); the canceller is untouched. A listener's
-     *  explicit "tracking":"on" still works (the A/B), and VIBE_TRACKER=1 lifts the hold (tests, the A/B box). */
-    static bool trackerHeld() {
-        static const bool held = [] { const char* e = std::getenv("VIBE_TRACKER"); return !(e && *e == '1'); }();
-        return held;
     }
     static RadarMode radarCancelFor(const std::string& ext) {
         if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;
@@ -3692,7 +3668,6 @@ private:
     TapAudio tapAudio_;
     // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
     PeriodicCanceller radar_;
-    FmTracker track_;                // ★★★ b101 WEFAX's tracking filter (decode thread, decMtx_ held)
     std::atomic<int> cleanupTapBits_{0};   // ★★ b101 the clean-up state last told the gallery tap (cleanupToTap)
     double radarDial_ = 0, radarMapAt_ = 0;   // …and when the signal's band was last placed (once a second)
     std::string radarNote_;

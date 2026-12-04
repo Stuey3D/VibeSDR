@@ -1,40 +1,24 @@
-// test-wefax-clean.cpp — b101 WEFAX's clean-up after the radar canceller (vibe_wefax_clean.h): the FM tracking filter and
-// chart mode (Stuart 12-04). Silent.
+// test-wefax-clean.cpp — b101 WEFAX's chart clean-up (vibe_wefax_clean.h): BAD-LINE REPAIR, chart mode (Stuart 12-04).
+// Silent. (The FM tracking filter this also covered was removed 12-04 — no measurable benefit on real weak charts.)
 //
-//   test-wefax-clean              synthetic:
-//     • a test chart (paper, 1–4 px strokes, 1- and 2-px line pairs, horizontal rules, a grey wedge) FM-modulated as WEFAX
-//       on 12 kS/s analytic audio, through noise at several CNRs, then TapAudio → the shipping WefaxDecoder — with and
-//       without the TRACKING FILTER: the picture's error against the noiseless decode (dB), its paper noise, and the
-//       line pairs' modulation (sharpness, against the noiseless decode's); a clean signal: never engaged, untouched;
-//     • BAD-LINE REPAIR: noise bursts across a test chart repaired from the lines either side, every good line and a long
-//       run untouched, a clean chart untouched;
-//     • CPU.
+//   test-wefax-clean              synthetic: noise bursts across a test chart repaired from the lines either side, every
+//                                 good line and a long run untouched, a clean chart untouched
 //   test-wefax-clean --repair IN.pgm OUT.pgm   bad-line repair on a saved chart (the gallery's weak charts)
-//   test-wefax-clean --iq FILE.cu8 CNR OUTDIR [t0 t1 shiftHz]   a real chart, made weak, tracker off / on
-#include "vibe_hf_iq.h"
 #include "vibe_wefax_clean.h"
-#include "decoders/radiofax.h"
-#include "vibedsp/vibedsp.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
-#include <map>
 #include <random>
 #include <string>
 #include <vector>
 
 using namespace vibe;
-using cf = std::complex<float>;
 static int fails = 0;
 static void ok(bool c, const std::string& what) { std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", what.c_str()); if (!c) fails++; }
-static std::string f1(double v) { char b[32]; std::snprintf(b, sizeof b, "%.1f", v); return b; }
-static double cpuNow() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 
-static const int W = 1809, LPM = 120;
+static const int W = 1809;
 /** The test chart, grey 0 … 1 (row-major, H × W). */
 static std::vector<float> testChart(int H, bool grey = false) {
     std::vector<float> g((size_t)H * W, 1.0f);
@@ -54,122 +38,6 @@ static std::vector<float> testChart(int H, bool grey = false) {
         for (int x = 0; x < 1150; ++x) { const double d = std::hypot(x - cx, (y - cy) * 3.0); if (std::fabs(d - rad * 4) < 1.2) r[x] = 0.0f; }   // a curve
     }
     return g;
-}
-/** WEFAX as analytic audio at 12 kS/s: grey → 1500 … 2300 Hz, 3618 px/s; plus complex noise for `cnrDb` in 3 kHz. */
-static std::vector<cf> modulate(const std::vector<float>& g, int H, double cnrDb, unsigned seed, double fs = 12000.0) {
-    const double pxRate = (double)LPM / 60.0 * W, dur = H * 60.0 / LPM;
-    const size_t N = (size_t)(dur * fs);
-    std::vector<cf> z(N);
-    std::mt19937 rng(seed); std::normal_distribution<double> nd(0, 1);
-    const double a = 0.25, nsd = std::isfinite(cnrDb) ? a / std::sqrt(std::pow(10.0, cnrDb / 10.0) * 3000.0 / fs) / std::sqrt(2.0) : 0.0;
-    double ph = 0;
-    for (size_t i = 0; i < N; ++i) {
-        const double t = i / fs; const size_t px = (size_t)(t * pxRate);
-        const float v = px < g.size() ? g[px] : 1.0f;
-        ph += 2 * M_PI * (1500.0 + 800.0 * v) / fs;
-        if (ph > M_PI) ph -= 2 * M_PI;
-        z[i] = cf((float)(a * std::cos(ph) + nsd * nd(rng)), (float)(a * std::sin(ph) + nsd * nd(rng)));
-    }
-    return z;
-}
-/** z → [tracker] → TapAudio → WefaxDecoder (free-running, no phasing): the lines, H × W. */
-struct Dec { std::vector<uint8_t> img; int lines = 0; bool engaged = false; double cnr = 99, cpu = 0; };
-static Dec decode(std::vector<cf> z, int H, FmTracker::Mode tm) {
-    Dec d; d.img.assign((size_t)H * W, 255);
-    FmTracker tr; tr.setMode(tm);
-    TapAudio ta; ta.setForMode(false, 0);
-    WefaxDecoder::Config c; c.usePhasing = false; c.autoStart = false; c.autoStop = false; c.lpm = LPM; c.imageWidth = W;
-    WefaxDecoder wd(48000, c);
-    wd.onLine = [&](uint32_t ln, uint32_t w, const uint8_t* px) { if ((int)ln < H && w == (uint32_t)W) { std::memcpy(&d.img[(size_t)ln * W], px, W); d.lines = std::max(d.lines, (int)ln + 1); } };
-    std::vector<float> au; std::vector<int16_t> pcm;
-    for (size_t i = 0; i < z.size(); i += 240) {
-        const int n = (int)std::min<size_t>(240, z.size() - i);
-        const double c0 = cpuNow(); tr.process(z.data() + i, n, 12000.0); d.cpu += cpuNow() - c0;
-        d.engaged |= tr.engaged();
-        ta.process(z.data() + i, n, au);
-        pcm.resize(au.size());
-        for (size_t k = 0; k < au.size(); ++k) pcm[k] = (int16_t)std::max(-32767.0f, std::min(32767.0f, au[k] * 32767.0f));
-        wd.process(pcm.data(), (int)pcm.size());
-    }
-    d.cnr = tr.cnrDb();
-    return d;
-}
-/** Error (dB) of `b` against `a` over lines [y0, y1): 10 log10(mse / 255²) — and the best horizontal shift ±4 px. */
-static double errDb(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int y0, int y1, int x0 = 0, int x1 = W) {
-    double best = 1e30;
-    for (int s = -8; s <= 8; ++s) {
-        double e = 0; size_t n = 0;
-        for (int y = y0; y < y1; ++y) for (int x = std::max(x0, 8); x < std::min(x1, W - 8); ++x) {
-            const double d = (double)a[(size_t)y * W + x] - b[(size_t)y * W + x + s]; e += d * d; ++n; }
-        best = std::min(best, e / n);
-    }
-    return 10 * std::log10(best / (255.0 * 255.0) + 1e-12);
-}
-/** SHARPNESS: the detail's contrast that survives — the neighbour differences of `img` projected on the noiseless decode's
- *  (signed, so noise averages out instead of adding), as a % of the noiseless decode's own, over columns [x0, x1). The
- *  best horizontal shift ±8 px (the tracker's 16-sample delay is ~5 px). */
-static double sharp(const std::vector<uint8_t>& ref, const std::vector<uint8_t>& img, int y0, int y1, int x0, int x1, int step) {
-    double best = -1e30;
-    for (int sft = -8; sft <= 8; ++sft) {
-        double num = 0, den = 0;
-        for (int y = y0; y < y1; ++y) for (int x = x0; x + step < x1; ++x) {
-            const double r = (double)ref[(size_t)y * W + x] - ref[(size_t)y * W + x + step];
-            const double v = (double)img[(size_t)y * W + x + sft] - img[(size_t)y * W + x + step + sft];
-            num += r * v; den += r * r; }
-        if (den > 0) best = std::max(best, 100.0 * num / den);
-    }
-    return best;
-}
-/** EDGE RISE (pixels, 10 → 90 %): the black block's two edges in the mean profile of its lines (best of a ±8 px shift). */
-static double edgeRise(const std::vector<uint8_t>& img, int y0, int y1) {
-    std::vector<double> prof(W, 0); int n = 0;
-    for (int y = y0; y < y1; ++y) { if (y % 25 < 16 || y % 25 > 22) continue; ++n; for (int x = 0; x < W; ++x) prof[x] += img[(size_t)y * W + x]; }
-    if (!n) return -1; for (auto& v : prof) v /= n;
-    double lo = 1e9, hi = 0; for (int x = 960; x < 1080; ++x) { lo = std::min(lo, prof[x]); hi = std::max(hi, prof[x]); }
-    const double t10 = lo + 0.1 * (hi - lo), t90 = lo + 0.9 * (hi - lo);
-    auto cross = [&](int from, int to, double t) { const int st = to > from ? 1 : -1; for (int x = from; x != to; x += st) if ((prof[x] - t) * (prof[x + st] - t) <= 0)
-        return x + (t - prof[x]) / (prof[x + st] - prof[x]) * st; return (double)from; };
-    // the falling edge (paper → ink) on the left, the rising one on the right
-    int mid = 960; for (int x = 960; x < 1080; ++x) if (prof[x] < prof[mid]) mid = x;
-    const double fall = std::fabs(cross(mid, 950, t90) - cross(mid, 950, t10)), rise = std::fabs(cross(mid, 1090, t90) - cross(mid, 1090, t10));
-    return 0.5 * (fall + rise);
-}
-/** Paper noise: the std of the picture over a plain stretch of paper. */
-static double paperNoise(const std::vector<uint8_t>& img, int y0, int y1) {
-    double s = 0, s2 = 0; size_t n = 0;
-    for (int y = y0; y < y1; ++y) { if (y % 25 == 12 || y % 25 == 11 || y % 25 == 13) continue;
-        for (int x = 1160; x < 1195; ++x) { const double v = img[(size_t)y * W + x]; s += v; s2 += v * v; ++n; } }
-    const double m = s / n; return std::sqrt(std::max(0.0, s2 / n - m * m));
-}
-
-static void trackerSynthetic() {
-    std::printf("── the FM tracking filter: a test chart through noise, TapAudio and the shipping decoder\n");
-    const int H = 60;
-    const auto g = testChart(H);
-    const Dec ref = decode(modulate(g, H, INFINITY, 1), H, FmTracker::Off);
-    const int y0 = 6, y1 = H - 4;
-    { // a clean signal through AUTO: never engaged, and the output is the input 16 samples later, bit for bit
-      auto z = modulate(g, H, INFINITY, 1); const auto in = z;
-      FmTracker t; t.setMode(FmTracker::Auto); bool eng = false;
-      for (size_t i = 0; i < z.size(); i += 240) { t.process(z.data() + i, (int)std::min<size_t>(240, z.size() - i), 12000.0); eng |= t.engaged(); }
-      ok(!eng && std::memcmp(z.data(), in.data(), sizeof(cf) * z.size()) == 0,
-         "a clean signal: AUTO never engages — the output is the input, bit for bit (no delay standing by)"); }
-    std::printf("   edge rise (10–90 %%), noiseless: %.2f px\n", edgeRise(ref.img, y0, y1));
-    std::printf("   CNR(3 kHz)   err off   err on    paper σ off/on   sharpness %% 1-px off/on   2-px off/on   strokes off/on   edge px off/on  engaged  est.CNR\n");
-    double gain8 = 0, sk8 = 0;
-    for (double cnr : { 20.0, 12.0, 8.0, 5.0, 3.0 }) {
-        const auto z = modulate(g, H, cnr, 7);
-        const Dec a = decode(z, H, FmTracker::Off), b = decode(z, H, FmTracker::Auto), c = decode(z, H, FmTracker::On);
-        const double ea = errDb(ref.img, a.img, y0, y1), eb = errDb(ref.img, b.img, y0, y1), ec = errDb(ref.img, c.img, y0, y1);
-        const double s2a = sharp(ref.img, a.img, y0, y1, 1405, 1595, 2), s2c = sharp(ref.img, c.img, y0, y1, 1405, 1595, 2);
-        const double ska = sharp(ref.img, a.img, y0, y1, 30, 1150, 1), skc = sharp(ref.img, c.img, y0, y1, 30, 1150, 1);
-        std::printf("   %5.1f dB    %6.1f   %6.1f (on %6.1f)   %5.1f / %5.1f        %5.1f / %5.1f        %5.1f / %5.1f   %5.1f / %5.1f   %4.2f / %4.2f    %s     %5.1f\n", cnr, ea, eb, ec,
-                    paperNoise(a.img, y0, y1), paperNoise(c.img, y0, y1), sharp(ref.img, a.img, y0, y1, 1205, 1395, 1), sharp(ref.img, c.img, y0, y1, 1205, 1395, 1),
-                    s2a, s2c, ska, skc, edgeRise(a.img, y0, y1), edgeRise(c.img, y0, y1), b.engaged ? "yes" : "no ", b.cnr);
-        if (cnr == 8.0) { gain8 = ea - ec; sk8 = skc - ska; }
-    }
-    ok(gain8 > 1.5, "8 dB CNR: the picture's error falls by " + f1(gain8) + " dB with the tracker (> 1.5)");
-    ok(sk8 > -5.0, "8 dB CNR: the strokes keep their sharpness (" + f1(sk8) + " points, > −5)");
 }
 
 static void badLineRepair() {
@@ -200,24 +68,6 @@ static void badLineRepair() {
     ok(eA < eB / 4, "the repaired lines are close to the chart (error down ≥ 6 dB)");
 }
 
-static void cpu() {
-    std::printf("── CPU (this machine)\n");
-    const int H = 60;
-    const auto z = modulate(testChart(H), H, 6.0, 9);
-    FmTracker tr; tr.setMode(FmTracker::On);
-    std::vector<cf> y = z;
-    const double c0 = cpuNow();
-    for (size_t i = 0; i < y.size(); i += 240) tr.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), 12000.0);
-    const double on = cpuNow() - c0;
-    FmTracker sb; sb.setMode(FmTracker::Auto);
-    const auto zc = modulate(testChart(H), H, INFINITY, 9); y = zc;
-    const double c1 = cpuNow();
-    for (size_t i = 0; i < y.size(); i += 240) sb.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), 12000.0);
-    const double st = cpuNow() - c1;
-    const double secs = H * 60.0 / LPM;
-    std::printf("   tracker at 12 kS/s: engaged %.4f %% of a core, standing by %.4f %%\n", 100 * on / secs, 100 * st / secs);
-}
-
 static bool readPgm(const char* p, std::vector<uint8_t>& px, int& w, int& h) {
     FILE* f = std::fopen(p, "rb"); if (!f) return false;
     char m[3] = {0}; int mx = 0;
@@ -225,58 +75,8 @@ static bool readPgm(const char* p, std::vector<uint8_t>& px, int& w, int& h) {
     std::fgetc(f); px.resize((size_t)w * h);
     const size_t r = std::fread(px.data(), 1, px.size(), f); std::fclose(f); return r == px.size();
 }
-// ── a REAL chart (raw IQ, 0 Hz = the USB dial) made weak with added noise: off vs on against its own clean decode ──
-static std::vector<cf> readTap(const char* file, double t0, double t1, double shiftHz) {
-    std::vector<cf> out;
-    FILE* f = std::fopen(file, "rb"); if (!f) return out;
-    // 48 kS/s IQ, the dial at 0 Hz → a 12 kS/s analytic stream (fax at +1500 … +2300): low-pass ±3.4 kHz, every 4th sample
-    const int NT = 63; std::vector<float> h(NT); double sum = 0;
-    for (int i = 0; i < NT; ++i) { const double m = i - (NT - 1) / 2.0, fc = 3400.0 / 48000.0;
-        const double w = 0.42 - 0.5 * std::cos(2 * M_PI * i / (NT - 1)) + 0.08 * std::cos(4 * M_PI * i / (NT - 1));
-        h[i] = (float)((m == 0 ? 2 * fc : std::sin(2 * M_PI * fc * m) / (M_PI * m)) * w); sum += h[i]; }
-    for (auto& v : h) v /= (float)sum;
-    std::fseek(f, (long)(t0 * 48000 * 2), SEEK_SET);
-    std::vector<unsigned char> raw(48000 * 2); std::vector<cf> x; size_t done = 0; const size_t total = (size_t)((t1 - t0) * 48000);
-    std::vector<cf> hist(NT, cf(0, 0)); size_t hp = 0, k = 0;
-    while (done < total) {
-        const size_t r = std::fread(raw.data(), 2, std::min<size_t>(48000, total - done), f); if (!r) break;
-        for (size_t i = 0; i < r; ++i) {
-            const double ph = 2 * M_PI * shiftHz * (double)(done + i) / 48000.0;   // the dial to 0 Hz (fax at +1500 … +2300)
-            hist[hp] = cf((raw[2 * i] - 127.5f) / 127.5f, (raw[2 * i + 1] - 127.5f) / 127.5f) * cf((float)std::cos(ph), (float)std::sin(ph)); hp = (hp + 1) % NT;
-            if (++k % 4) continue;
-            cf acc(0, 0); for (int t = 0; t < NT; ++t) acc += hist[(hp + t) % NT] * h[(size_t)t];
-            out.push_back(acc);
-        }
-        done += r;
-    }
-    std::fclose(f);
-    return out;
-}
-static void writePgm(const std::string& p, const std::vector<uint8_t>& img, int h) {
-    FILE* o = std::fopen(p.c_str(), "wb"); if (!o) return; std::fprintf(o, "P5\n%d %d\n255\n", W, h); std::fwrite(img.data(), 1, (size_t)W * h, o); std::fclose(o);
-}
-static int realIq(const char* file, double cnr, const std::string& outDir, double t0, double t1, double shiftHz) {
-    auto z = readTap(file, t0, t1, shiftHz);
-    if (z.empty()) { std::printf("not run — %s\n", file); return 3; }
-    // the signal's own power in the fax band (it is strong: Northwood 4610 reads ~31 dB) → noise for `cnr` in 3 kHz
-    double p = 0; for (auto& v : z) p += std::norm(v); p /= z.size();
-    const double nsd = std::sqrt(p / std::pow(10.0, cnr / 10.0) * 12000.0 / 3000.0 / 2.0);
-    std::mt19937 rng(11); std::normal_distribution<double> nd(0, 1);
-    std::vector<cf> zn = z; for (auto& v : zn) v += cf((float)(nsd * nd(rng)), (float)(nsd * nd(rng)));
-    const int H = (int)((t1 - t0) / 0.5);
-    const Dec ref = decode(z, H, FmTracker::Off), a = decode(zn, H, FmTracker::Off), b = decode(zn, H, FmTracker::On);
-    const int y0 = 4, y1 = std::max(y0 + 1, std::min(ref.lines, H) - 4);
-    std::printf("%s, %.0f–%.0f s, noise added for %.1f dB CNR (3 kHz): error against the clean decode off %.1f dB, on %.1f dB (gain %.1f); "
-                "sharpness (detail kept) off %.1f %%, on %.1f %%\n", file, t0, t1, cnr, errDb(ref.img, a.img, y0, y1), errDb(ref.img, b.img, y0, y1),
-                errDb(ref.img, a.img, y0, y1) - errDb(ref.img, b.img, y0, y1), sharp(ref.img, a.img, y0, y1, 8, W - 9, 1), sharp(ref.img, b.img, y0, y1, 8, W - 9, 1));
-    writePgm(outDir + "/clean.pgm", ref.img, H); writePgm(outDir + "/off.pgm", a.img, H); writePgm(outDir + "/on.pgm", b.img, H);
-    return 0;
-}
 
 int main(int argc, char** argv) {
-    if (argc >= 5 && !std::strcmp(argv[1], "--iq"))   // --iq FILE.cu8 CNRdB OUTDIR [t0 t1 [shiftHz: what moves the dial to 0 Hz]]
-        return realIq(argv[2], std::atof(argv[3]), argv[4], argc > 5 ? std::atof(argv[5]) : 140, argc > 6 ? std::atof(argv[6]) : 440,
-                      argc > 7 ? std::atof(argv[7]) : 0.0);
     if (argc >= 4 && !std::strcmp(argv[1], "--repair")) {   // bad-line repair on a saved chart (image domain)
         std::vector<uint8_t> px; int w = 0, h = 0;
         if (!readPgm(argv[2], px, w, h)) { std::printf("cannot read %s\n", argv[2]); return 3; }
@@ -287,9 +87,7 @@ int main(int argc, char** argv) {
         FILE* o = std::fopen(argv[3], "wb"); std::fprintf(o, "P5\n%d %d\n255\n", w, h); std::fwrite(px.data(), 1, px.size(), o); std::fclose(o);
         return 0;
     }
-    trackerSynthetic();
     badLineRepair();
-    cpu();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

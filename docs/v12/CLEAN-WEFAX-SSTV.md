@@ -655,3 +655,18 @@ blank bands reach 112 rows.
 0 where content follows. test-wefax-end: a synthetic chart + idle carrier with clicks (ended at 600 + 400, the next start
 begins a new chart), three sparse charts (a 2-px frame round 900 empty rows, labels 350 rows apart, a lone 1-px meridian —
 all drawn to their stop tones), the host + gallery path (saved 308 rows, not 700), and a chart with a stop tone untouched.
+
+## The FM tracking filter removed (b101, Stuart 12-04)
+
+`FmTracker` (`vibe_wefax_clean.h`) was an edge-preserving FM tracking filter on the decoder tap's analytic audio, between the
+OTH-radar canceller and the WEFAX / SSTV demodulator, auto-engaging on weak signals. It was put on hold in local39
+(`DecoderHost::trackerHeld()`) after Boston NMF 4235 charts looked smeared, then scored on real weak charts with the
+simulcast bench (`tools/wefax-bench/simulcast-results-2026-12-04.md`): no measurable benefit — Northwood 11086.5 at
+−2.8 dB, correlation 0.343 off / 0.348 auto with speckle up 370 → 433; Pinneberg 3855, 0.684 / 0.686; forced on at 11 dB,
+slightly worse thin strokes. Removed: the class, the listener and background-decoder hooks (`track_`, `trackStep_`), the
+`"tracking"` start key (an old client's is ignored), the hold and `VIBE_TRACKER`, and its test sweeps (test-wefax-clean,
+test-sstv-snr §6, radar_cpu). The radar canceller and bad-line repair are unchanged.
+
+The gallery's activity bar (`cq` `"ca"`) keeps its format: bit 0 the canceller; bit 1 was the tracker and is never set now.
+Older items that carry bit 1 still render — teal, described as "the tracking filter (since removed)" — on the web page and
+in the app. Git holds the code.

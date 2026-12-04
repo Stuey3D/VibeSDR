@@ -11,17 +11,16 @@
 //  5. A MISREAD HEADER: Martin M2's code on a Scottie S2 picture, Robot 72's on Robot 36 (a line twice as long — the train
 //     confirms it), Martin M1's on Scottie S1 — decoded as what the sync train says, the picture correct; a true header is
 //     never overruled (M1, S2, R36, R72, M2 with their own codes).
-//  6. THE RADAR CANCELLER + TRACKING FILTER ON SSTV (DecoderHost::radarCancelFor("sstv"), FmTracker::forSstv): SSTV as 12 kS/s
-//     analytic audio (the tap's form) → canceller (centred) → tracker (AUTO) → TapAudio → the decoder. No radar, a clean
-//     signal: neither engages and the picture is the same; radar pulses (test-periodic-cancel's chirp scene) → the
-//     picture's error falls; noise at 12–25 dB CNR → the tracker engages and the error falls; at 5 dB it stays out.
+//  6. THE RADAR CANCELLER ON SSTV (DecoderHost::radarCancelFor("sstv")): SSTV as 12 kS/s analytic audio (the tap's form)
+//     → canceller (centred) → TapAudio → the decoder. No radar, a clean signal: it does not engage and the picture is the
+//     same; radar pulses (test-periodic-cancel's chirp scene) → the picture's error falls. (The FM tracking filter this
+//     section also swept was removed 12-04: no measurable benefit on real weak charts.)
 // Silent (no audio device). Synthetic audio: the first gate (the real gallery calibration is in vibe_sstv_quality.h).
 #include "decoders/sstv_rx.h"
 #include "vibe_sstv_quality.h"
 #include "vibe_capture_quality.h"
 #include "vibe_hf_iq.h"
 #include "vibe_periodic_cancel.h"
-#include "vibe_wefax_clean.h"
 
 #include <cmath>
 #include <cstdio>
@@ -297,7 +296,7 @@ int main() {
         ok(o.mode == modeName(m) && !said && o.rows >= c.H - 8, std::string(modeName(m)) + " with its own header: decoded as itself (" + o.mode + ")");
     }
 
-    std::printf("── 6. the radar canceller + tracking filter on SSTV (the tap's analytic audio → canceller → tracker → TapAudio)\n");
+    std::printf("── 6. the radar canceller on SSTV (the tap's analytic audio → canceller → TapAudio)\n");
     {
         using cf = std::complex<float>;
         // SSTV at 12 kS/s analytic + test-periodic-cancel's radar (9 ms chirps −2.8 → +2.8 kHz every 300.375 samples) + noise
@@ -325,17 +324,15 @@ int main() {
             }
             return z;
         };
-        struct R { Out o; bool canc = false, trk = false; };
-        auto run = [](std::vector<cf> z, bool useCanc, FmTracker::Mode tm) {
+        struct R { Out o; bool canc = false; };
+        auto run = [](std::vector<cf> z, bool useCanc) {
             R r; PeriodicCanceller pc; pc.setCentred(true); pc.setEnabled(useCanc); pc.signalBandUsb(0);   // the dial at DC (as the tap)
-            FmTracker tr = FmTracker::forSstv(); tr.setMode(tm);
             TapAudio ta; ta.setForMode(false, 0);
             std::vector<float> au, all;
             for (size_t i = 0; i < z.size(); i += 240) {
                 const int n = (int)std::min<size_t>(240, z.size() - i);
                 if (useCanc) pc.process(reinterpret_cast<vibedsp::cf32*>(z.data() + i), n, 12000.0);
                 r.canc |= pc.engaged();
-                tr.process(z.data() + i, n, 12000.0); r.trk |= tr.engaged();
                 ta.process(z.data() + i, n, au); all.insert(all.end(), au.begin(), au.end());
             }
             r.o = decodeAll(all);
@@ -343,29 +340,21 @@ int main() {
         };
         for (Mode m : {M1, S2}) {
             const Sched sc = schedule(m, c256, 0.030);
-            {   // a clean signal: nothing engages, the picture is exactly the one decoded without them
+            {   // a clean signal: the canceller does not engage, the picture is exactly the one decoded without them
                 const auto z = scene(sc, -99, 60, 1);   // (a real signal always has a noise floor: 60 dB)
-                const R a = run(z, false, FmTracker::Off), b = run(z, true, FmTracker::Auto);
+                const R a = run(z, false), b = run(z, true);
                 // ★ standing by, the canceller's audio is the input exactly, 0.3 s later (test-periodic-cancel); the picture,
                 //   decoded from blocks cut 0.3 s apart, is the same to a fraction of a level
                 const double d = picErr(b.o, c256) - picErr(a.o, c256);
-                ok(!b.canc && !b.trk && std::fabs(d) < 0.3 && a.o.rows == b.o.rows && b.o.mode == a.o.mode,
-                   std::string(modeName(m)) + ": a clean signal — neither engages, the same picture (error " + std::to_string(picErr(a.o, c256)) + " / " + std::to_string(picErr(b.o, c256)) + ")");
+                ok(!b.canc && std::fabs(d) < 0.3 && a.o.rows == b.o.rows && b.o.mode == a.o.mode,
+                   std::string(modeName(m)) + ": a clean signal — the canceller does not engage, the same picture (error " + std::to_string(picErr(a.o, c256)) + " / " + std::to_string(picErr(b.o, c256)) + ")");
             }
             for (double rdb : {6.0, 9.0}) {   // radar
                 const auto z = scene(sc, rdb, 30, 6);
-                const R a = run(z, false, FmTracker::Off), b = run(z, true, FmTracker::Off);
+                const R a = run(z, false), b = run(z, true);
                 const double ea = picErr(a.o, c256), eb = picErr(b.o, c256);
                 std::printf("   %-10s radar %+.0f dB: error %.1f → %.1f with the canceller (engaged %d)\n", modeName(m), rdb, ea, eb, b.canc);
                 ok(b.canc && eb < 0.8 * ea, std::string(modeName(m)) + ": radar at +" + std::to_string((int)rdb) + " dB — the canceller engages and the error falls");
-            }
-            for (double cnr : {25.0, 12.0, 5.0}) {   // the tracker
-                const auto z = scene(sc, -99, cnr, 7);
-                const R a = run(z, false, FmTracker::Off), b = run(z, false, FmTracker::Auto);
-                const double ea = picErr(a.o, c256), eb = picErr(b.o, c256);
-                std::printf("   %-10s CNR %.0f dB: error %.1f → %.1f with the tracker (engaged %d)\n", modeName(m), cnr, ea, eb, b.trk);
-                if (cnr >= 8) ok(b.trk && eb < ea, std::string(modeName(m)) + ": CNR " + std::to_string((int)cnr) + " dB — the tracker engages and the error falls");
-                else ok(!b.trk, std::string(modeName(m)) + ": CNR 5 dB — the tracker stays out (the decoder's own weak-signal reading does better there)");
             }
         }
     }

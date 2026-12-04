@@ -217,7 +217,8 @@ struct Quality {
     std::vector<uint8_t> graph;   ///< the time graph: mean per point (packDb, lost bit = we lost capture then)
     std::vector<uint8_t> gLo, gHi;///< …the lowest / highest second in each point
     int    graphSec = 1;          ///< seconds a point
-    std::vector<uint8_t> act;     ///< ★★ b101 the clean-up ACTIVE per strip group: bit 0 the radar canceller, bit 1 the tracking filter
+    std::vector<uint8_t> act;     ///< ★★ b101 the clean-up ACTIVE per strip group: bit 0 the radar canceller (bit 1 was the FM
+                                  ///<   tracking filter, removed 12-04: never set now, old items keep it)
     double lostTotal() const { double s = 0; for (double v : lost) s += v; return s; }
     bool   ours() const { return lostTotal() >= kOursBadSec; }
     /** The members for the index line, ",\"cq\":{…}" — "" when there is nothing. */
@@ -398,7 +399,8 @@ public:
         if (rowK_ > 0) { lastRowDb_ = db; lastRowHave_ = true; }
         rowS_ = rowN_ = 0; rowK_ = 0; rowLost_ = false;
     }
-    /** ★★ b101 The interference clean-up's state from now on (bit 0 the radar canceller engaged, bit 1 the tracking filter):
+    /** ★★ b101 The interference clean-up's state from now on (bit 0 the radar canceller engaged; bit 1, the removed
+     *  tracking filter, is never sent now):
      *  each picture line takes the state it was RECEIVED under (a redraw keeps it, as it keeps its SNR). */
     void active(uint8_t bits) { actNow_ = (uint8_t)(bits & 3); }
     /** Set a row's byte outright (LRPT maps its strips after the pass). */

@@ -3,7 +3,7 @@
 Northwood GYA (2618.5 / 4610 / 8040 / 11086.5 kHz), Pinneberg DWD (3855 / 7880 / 13882.5 kHz) and Boston NMF
 (4235 / 6340.5 / 9110 / 12750 kHz) send **the same chart on several frequencies at the same moment**. The strongest copy
 is the ground truth for the weaker ones, which come through a different path and different noise. So any change to the
-WEFAX chain (tracking filter, radar canceller, bad-line repair, bar alignment, blank-tail trim, anything later) can be
+WEFAX chain (tracking filter — removed 12-04 on this bench's evidence —, radar canceller, bad-line repair, bar alignment, blank-tail trim, anything later) can be
 scored objectively: closer to the strong copy is better.
 
 numpy + PIL only. Nothing to install.
