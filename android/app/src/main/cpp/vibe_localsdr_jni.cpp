@@ -1901,6 +1901,11 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetAirSeaViewers(JNIEnv*, jobject, jint maxViewers, jint minutes) {
     vibe::LocalSdrShim::setAirSeaViewers((int)maxViewers, (int)minutes);
 }
+/* ★★ b101 LIVE NOW's limit (vibe_gallery_live.h). */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetGalleryLiveViewers(JNIEnv*, jobject, jint maxViewers) {
+    vibe::LocalSdrShim::setGalleryLiveViewers((int)maxViewers);
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetDxLogFile(JNIEnv* env, jobject, jstring path) {
     vibe::LocalSdrShim::setDxLogFile(jstr(env, path));

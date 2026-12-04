@@ -1277,6 +1277,21 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             as the limit.</div></label>
         <div class="hint" id="mapCostHint"></div>
       </div>
+      <!-- ★★ b101 LIVE NOW's LIMIT (Stuart 12-04: "an owner limit for low-bandwidth servers, like the map"; vibe_gallery_live.h).
+           The gallery's LIVE NOW row lets anyone watch a chart, a picture or a NAVTEX message as it is received, with no radio.
+           ServerConfig::galleryLiveViewers (default 10, 0 = no limit), counted across the whole server by open viewer. -->
+      <div id="galleryLiveCard">
+      <h3 style="margin-top:18px">Live gallery viewers <span style="font-weight:400;opacity:.7">(optional)</span></h3>
+        <p class="why">The gallery&rsquo;s <b>LIVE NOW</b> row lets anyone watch a WEFAX chart, an SSTV picture or a NAVTEX
+          message as it is being received &mdash; without taking a radio, and without disturbing anyone listening.</p>
+        <label><span class="lbl">Live gallery viewers</span>
+          <input type="number" id="galleryLiveViewers" min="0" max="1000" step="1" value="10" style="max-width:110px">
+          <div class="hint">How many may watch at once, across the whole server. 0 = no limit. The next one is told
+            &ldquo;Live view full &mdash; try again shortly&rdquo; and can still look through everything saved. You, signed in as
+            the owner, are never turned away. Viewers are not listeners: the radios&rsquo; listener counts and the directory
+            never include them. Each viewer of a WEFAX chart uses about 1&ndash;2 KB/s while it draws, plus what has already
+            been drawn when they join (a whole chart is a few hundred KB, up to about 1 MB).</div></label>
+      </div>
       <!-- ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28; vibe_landing_viewers.h holds the
            rule). ONE setting and its "Where?": ServerConfig::landingLinks (off · maps · maps+gallery, default maps+gallery =
            what the landing always did) and landingLinksWhere (landing · landing+directory, default landing). "Where?" is drawn
@@ -9872,6 +9887,7 @@ function fill() {
     for (const id of ["landingLinks", "galleryPublic"]) if (!$(id).__llWired) { $(id).__llWired = 1; $(id).addEventListener("change", landingLinksSync); }   // ★ wired where loaded
     landingLinksSync();
   }
+  if ($("galleryLiveViewers")) $("galleryLiveViewers").value = String(Number.isFinite(cfg.galleryLiveViewers) ? cfg.galleryLiveViewers : 10);   // ★★ b101 LIVE NOW's limit
   if ($("mapViewers")) { $("mapViewers").value = String(Number.isFinite(cfg.mapViewers) ? cfg.mapViewers : 20); $("mapTimeMin").value = String(Number.isFinite(cfg.mapTimeMin) ? cfg.mapTimeMin : 0); asMapCost();
     for (const id of ["mapViewers", "mapTimeMin"]) if (!$(id).__asWired) { $(id).__asWired = 1; $(id).addEventListener("input", asMapCost); }   // ★ wired where loaded, never a top-level document listener (the bg/satpass/ism tests eval that stretch with a bare document)
   }
@@ -12604,6 +12620,7 @@ function stashServer() {
   if ($("communityMap")) cfg.communityMap = $("communityMap").checked;
   if ($("landingLinks")) { cfg.landingLinks = $("landingLinks").value; cfg.landingLinksWhere = $("landingLinksWhere").value; }   // ★★ V12 beta98
   if ($("mapViewers")) { cfg.mapViewers = asMapNum("mapViewers", 20, 1000); cfg.mapTimeMin = asMapNum("mapTimeMin", 0, 1440); }   // ★★ beta96 the AIR & SEA map's limits
+  if ($("galleryLiveViewers")) cfg.galleryLiveViewers = asMapNum("galleryLiveViewers", 10, 1000);   // ★★ b101 LIVE NOW's limit
   if ($("feedsCard") && !feedsWhy()) cfg.aircraftFeeds = feedsBlob(feedsModel);   // ★★ beta96 server-level aircraft feeds
   if ($("adsbFeedCard") && afCfg && !afCollect().error) cfg.adsbShare = afCollect().blob;   // ★★ beta96 the flight-tracker hub
   if ($("communityModes")) cfg.communityOff = [...document.querySelectorAll("#communityModes [data-cm]")].filter((b) => !b.checked).map((b) => b.dataset.cm).join(",");
@@ -12656,6 +12673,7 @@ function collect() {
     communityMap:     $("communityMap") ? $("communityMap").checked : false,   // ★★ V12 beta94 the community map
     ...($("landingLinks") ? { landingLinks: $("landingLinks").value, landingLinksWhere: $("landingLinksWhere").value } : {}),   // ★★ V12 beta98
     ...($("mapViewers") ? { mapViewers: asMapNum("mapViewers", 20, 1000), mapTimeMin: asMapNum("mapTimeMin", 0, 1440) } : {}),   // ★★ beta96 the AIR & SEA map's limits
+    ...($("galleryLiveViewers") ? { galleryLiveViewers: asMapNum("galleryLiveViewers", 10, 1000) } : {}),   // ★★ b101 LIVE NOW's limit
     ...($("feedsCard") && !feedsWhy() ? { aircraftFeeds: feedsBlob(feedsModel) } : {}),   // ★★ beta96 server-level aircraft feeds
     ...($("adsbFeedCard") && afCfg && !afCollect().error ? { adsbShare: afCollect().blob } : {}),   // ★★ beta96 the flight-tracker hub
     communityOff:     $("communityModes") ? [...document.querySelectorAll("#communityModes [data-cm]")].filter((b) => !b.checked).map((b) => b.dataset.cm).join(",") : "",

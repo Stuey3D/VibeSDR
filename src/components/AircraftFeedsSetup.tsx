@@ -10,6 +10,7 @@ import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { feedAddrWhy, feedDefaults, feedFindWords, feedFmtWord, feedFromForm, feedIsAdsb, feedKey, feedTestWords, feedTitle, feedWithSite, mapCostLine, FEED_LABEL_WORD, FEED_MAX,
          type FeedDir, type FeedFmt, type FeedHit, type FeedLabel, type FeedSource } from '../utils/aircraftFeeds';
+import { galleryLiveViewersOf, GALLERY_LIVE_VIEWERS_HINT } from '../utils/galleryLive';   // ★★ b101 LIVE NOW's limit
 
 type Ink = { text: string; textDim: string; border: string; trackOff: string; trackOn: string; thumb: string; accent?: string; warn?: string };
 
@@ -227,8 +228,10 @@ export default function AircraftFeedsSetup({ C, F, list, onChange, status, error
 }
 
 /** ★★ beta96 THE STANDALONE AIR & SEA MAP's limits — the Setup page's "Maps and gallery" card, its Air & sea map viewers part (#airSeaCard: Map viewers, Map time limit; b100). */
-export function AirSeaMapLimits({ C, F, viewers, minutes, onViewers, onMinutes, status }: {
+export function AirSeaMapLimits({ C, F, viewers, minutes, onViewers, onMinutes, status, liveViewers, onLiveViewers }: {
   C: Ink; F?: string; viewers: number; minutes: number; onViewers: (n: number) => void; onMinutes: (n: number) => void; status: string;
+  /** ★★ b101 LIVE NOW's limit (the Setup page's #galleryLiveCard) — drawn when given */
+  liveViewers?: number; onLiveViewers?: (n: number) => void;
 }) {
   const hint = { color: C.textDim, fontFamily: F, fontSize: 12, marginTop: 6 } as const;
   const input = { color: C.text, borderColor: C.border, borderWidth: 1, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 6, fontFamily: F, fontSize: 13, width: 90 } as const;
@@ -252,6 +255,14 @@ export function AirSeaMapLimits({ C, F, viewers, minutes, onViewers, onMinutes, 
       <Text style={hint}>How long one address may keep the map open. 0 = no limit. A minute before the end the map says so; at the end it stops.</Text>
       <Text style={hint}>{mapCostLine(viewers)}</Text>
       {!!status && <Text style={[hint, { color: C.accent || C.text }]}>{status}</Text>}
+      {liveViewers != null && onLiveViewers && (<>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14 }}>
+          <Text style={{ color: C.text, fontFamily: F, fontSize: 14, flex: 1 }}>Live gallery viewers</Text>
+          <TextInput value={String(liveViewers)} keyboardType="number-pad" maxLength={4} accessibilityLabel="Live gallery viewers"
+                     onChangeText={(t) => onLiveViewers(galleryLiveViewersOf(t.replace(/[^0-9]/g, '') || '0'))} style={input} />
+        </View>
+        <Text style={hint}>{GALLERY_LIVE_VIEWERS_HINT}</Text>
+      </>)}
     </View>
   );
 }

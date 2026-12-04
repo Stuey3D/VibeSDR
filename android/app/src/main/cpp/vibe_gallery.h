@@ -218,6 +218,10 @@ struct UnattendedStart {
 private:
     const char* prev_;
 };
+/** ★★ b101 LIVE NOW (vibe_gallery_live.h): who hears of an item Store::add writes ON THIS THREAD — the live view's tee sets
+ *  it around its forwarded call to a gallery tap, so a chart or message the tap has just saved is matched to the live item it
+ *  was. Null (everywhere else) = nobody; nothing changes for any other writer. */
+inline std::vector<std::string>*& addedNames() { static thread_local std::vector<std::string>* v = nullptr; return v; }
 /** A decoder tap's origin for a start on THIS thread: "background" inside an UnattendedStart (its profile filled in),
  *  else "live" — a listener's. */
 inline void stampStartOrigin(Meta& m) {
@@ -444,6 +448,7 @@ public:
         if (!writeFile(itemPath(dir, name), body, false)) return "";
         appendIndex(dir, m, name, radio, vibe::logradio::mine());
         evictLocked(dir, limit, std::set<std::string>{ name });
+        if (auto* v = addedNames()) v->push_back(name);   // ★★ b101 LIVE NOW: the live item becomes this one
         return name;
     }
     /** An item written in pieces (an RTTY run): created with its first text. */

@@ -58,6 +58,8 @@ const TABLE = [
   N(['afServeOwn'], 'the "only this server\'s own radios" switches (Beast output and each site) are not on the phone\'s card yet: with feed sources on the phone, its Beast output and pushes send its radio\'s aircraft AND its ADS-B feeds\' (beta96, docs/v12/ADSB-FEED.md RESUME HERE)'),
   // ★★ V12 beta96 the standalone AIR & SEA map's limits — the screen's AIR & SEA MAP card (AirSeaMapLimits), setAirSeaViewers
   P(['mapViewers', 'mapTimeMin'], 'Map viewers', 'mapViewers'),
+  // ★★ b101 LIVE NOW's limit (vibe_gallery_live.h) — the same card's "Live gallery viewers" (AirSeaMapLimits), setGalleryLiveViewers
+  P(['galleryLiveViewers'], 'Live gallery viewers', 'galleryLiveViewers'),
   N(['srvPort'], 'the phone takes the first free port of 48000-48049 itself (one VibeServer per device)'),
   N(['rtlSerialNow', 'serialA', 'serialB'], 'radio serials that tell several radios apart on one box — a phone serves one radio'),
   N(['radioPin', 'radioPinClear'], 'a per-radio PIN on a multi-radio box — the phone has the server PIN (PIN — WHO MAY CONNECT)'),

@@ -25,7 +25,7 @@
  *   phone can translate, the language is known and is not already the target.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, AppState, FlatList, Image, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePopupTheme, scrollLane, type PopupTokens } from './PopupShell';
 import { ModeLabel } from './ModeIcon';
@@ -78,6 +78,9 @@ import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, split
 import { parseSkyPlotJson, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../utils/skyPlot';
 // ★★ beta98 WAS IT THE SIGNAL OR US? every item's SNR chip + ⚠, a picture's strip, the open item's verdict (captureQuality.ts)
 import { CAPTURE_HELP, QUALITY_FILTERS, captureOf, qualityQuery, type QualityFilter } from '../utils/captureQuality';
+// ★★ b101 LIVE NOW — items being received right now, and watching one (src/utils/galleryLive.ts, the web gallery's rules)
+import GalleryLiveView from './GalleryLiveView';
+import { galleryKnowsLive, liveHeading, liveListDelay, liveRowLine, liveWatchingLine, parseLiveList, type LiveList, type LiveRow } from '../utils/galleryLive';
 import { CaptureChipInline, CaptureStrip, CaptureVerdict } from './CaptureQuality';
 
 export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decode quality + SNR timeline (navtexQuality.ts)
@@ -265,6 +268,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [note, setNote] = useState('');
   const [rangeShown, setRangeShown] = useState('all');   // ★ beta92 the range the shown list was answered for
   const [open, setOpen] = useState<GalleryItem | null>(null);
+  // ★★ b101 LIVE NOW: does this server stream them (gallery.json "live":true — an older one: nothing drawn), the list, the one watched
+  const [liveOk, setLiveOk] = useState(false);
+  const [liveList, setLiveList] = useState<LiveList | null>(null);
+  const [liveRow, setLiveRow] = useState<LiveRow | null>(null);
   const [text, setText] = useState('');
   const [textOk, setTextOk] = useState(false);
   // ★★ beta91 the open pass item's charts: its own pass, and the passes up to it
@@ -293,6 +300,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`
         + galleryViewQuery({ dx: dxOn, dxKm, far, find }, true, true), readAuth, ticketQ), { cache: 'no-store' } as any);
       let j = await r.json();
+      setLiveOk(r.ok && galleryKnowsLive(j));   // ★★ b101 LIVE NOW
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
       if (r.ok) setRotServer(j?.rot === true);   // ★★ b101 this server turns pictures (?rot=)
@@ -338,6 +346,28 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
+  /* ★★ b101 LIVE NOW's list: read with page 1, then at most every 45 s while the list shows and the app is in front (backing
+   *  off on failures) — never a tight poll (the 11-24 Workers incident). */
+  useEffect(() => {
+    if (!visible || !liveOk || page !== 1 || open || liveRow) { if (!liveOk || !visible) setLiveList(null); return; }
+    let alive = true, fails = 0;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const read = async () => {
+      if (!alive) return;
+      if (AppState.currentState === 'active') {
+        try {
+          const r = await fetch(withReadAuth(`${b}/vibeserver/gallery/live.json`, readAuth, ticketQ), { cache: 'no-store' } as any);
+          const l = r.ok ? parseLiveList(await r.json()) : null;
+          if (alive) setLiveList(l);
+          fails = r.ok ? 0 : fails + 1;
+        } catch { fails++; }
+      }
+      if (alive) t = setTimeout(() => { void read(); }, liveListDelay(fails));
+    };
+    void read();
+    return () => { alive = false; if (t) clearTimeout(t); };
+  }, [visible, liveOk, page, !!open, !!liveRow, b, readAuth, ticketQ]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!visible) { setLiveRow(null); setLiveList(null); } }, [visible]);
   useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false);
                                 setDxOn(false); setFar(false); setDxMenu(false); setFind(''); setFindText(''); } }, [visible]);
 
@@ -663,7 +693,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const selOn = adminOn && selecting;
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={() => (open ? setOpen(null) : close())}>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={() => (open ? setOpen(null) : liveRow ? setLiveRow(null) : close())}>
       <View style={s.scrim}>
         <SafeAreaView style={s.panel} edges={['top', 'bottom']}>
           <View style={s.head}>
@@ -684,8 +714,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   <Text style={[s.keyText, managing && { color: pt.ink.selected }]}>{managing ? 'MANAGING' : 'ADMIN'}</Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity onPress={open ? () => setOpen(null) : skyOpen ? () => setSkyOpen(false) : close} style={s.key} accessibilityRole="button">
-                <Text style={s.keyText}>{open || skyOpen ? '‹ BACK' : 'CLOSE'}</Text>
+              <TouchableOpacity onPress={open ? () => setOpen(null) : liveRow ? () => setLiveRow(null) : skyOpen ? () => setSkyOpen(false) : close} style={s.key} accessibilityRole="button">
+                <Text style={s.keyText}>{open || skyOpen || liveRow ? '‹ BACK' : 'CLOSE'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -824,6 +854,14 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               </View>
             </View>
           )}
+          {/* ★★ b101 LIVE NOW: watching one — it becomes the saved item in place when the server keeps it */}
+          {liveRow && !open && (
+            <View style={{ flex: 1 }} onLayout={(e) => setPanelW(e.nativeEvent.layout.width)}>
+              <GalleryLiveView base={b} readAuth={readAuth} ticketQ={ticketQ} row={liveRow} width={panelW}
+                               ink={{ text: pt.ink.text, textDim: pt.ink.textDim, border: pt.ink.border }}
+                               onSaved={(it) => { setLiveRow(null); setOpen({ ...it, m: '', d: '', p: '', r: '', bytes: 0 } as unknown as GalleryItem); }} />
+            </View>
+          )}
           {skyOpen && !open && (
             <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollLane}>
               <Text style={s.meta}>{`SKY PLOT · ${skySel.kind === 'all' ? 'EVERY SATELLITE' : skySel.kind.toUpperCase()}`}</Text>
@@ -855,7 +893,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
             </ScrollView>
           )}
           {/* ★ The list stays mounted under an open item (display: none), so BACK lands on the same page and scroll. */}
-            <View style={open || skyOpen ? { display: 'none' } : { flex: 1 }}>
+            <View style={open || skyOpen || liveRow ? { display: 'none' } : { flex: 1 }}>
               {/* ★★★ b101 THE CLEAN-UP BAR — managing only (the server refuses everyone else anyway) */}
               {adminOn && (
                 <View style={[s.adminBar, { borderColor: pt.ink.border }]} accessibilityRole="toolbar" accessibilityLabel="Gallery clean-up">
@@ -1027,7 +1065,25 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <Text style={s.pageLab}>{galleryPageLabel(page, pages)}</Text>
                     </View>
                   ) : null}
-                  ListHeaderComponent={(navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || rankC || (digiC && onDigiMap) || skyRow ? (<>
+                  ListHeaderComponent={(liveList && liveList.items.length > 0) || (navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || rankC || (digiC && onDigiMap) || skyRow ? (<>
+                  {/* ★★ b101 LIVE NOW — first: everything being received right now; WATCH opens it live */}
+                  {!!liveList && liveList.items.length > 0 && (<>
+                    <Text style={[s.tag, { color: '#FF6B6B', marginTop: 2 }]} accessibilityRole="header">
+                      {`\u25CF ${liveHeading(liveList.items.length)}${liveWatchingLine(liveList) ? ` · ${liveWatchingLine(liveList)}` : ''}`}
+                    </Text>
+                    {liveList.items.map((lr) => (
+                      <TouchableOpacity key={`live-${lr.via}-${lr.id}`} onPress={() => setLiveRow(lr)} accessibilityRole="button"
+                                        accessibilityLabel={`Live: ${lr.title}, ${liveRowLine(lr)}. Watch it`}
+                                        style={[s.row, { borderLeftWidth: 3, borderLeftColor: '#FF6B6B', paddingLeft: 6 }]}>
+                        <Text style={[s.freq, { color: '#FF6B6B' }]}>LIVE</Text>
+                        <View style={{ flex: 1 }}>
+                          <Text style={s.name}>{lr.title}</Text>
+                          <Text style={s.dim}>{liveRowLine(lr)}</Text>
+                        </View>
+                        <View style={[s.key, s.mapKey]}><Text style={s.keyText}>WATCH</Text></View>
+                      </TouchableOpacity>
+                    ))}
+                  </>)}
                   {!!skyRow && (
                     <TouchableOpacity onPress={() => setSkyOpen(true)} accessibilityRole="button"
                                       accessibilityLabel={`Sky plot: ${skyRow}. Open it`} style={s.row}>

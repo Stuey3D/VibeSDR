@@ -309,6 +309,9 @@ struct DecoderTap {
     /** ★★ beta98 LRPT: when each `rowsPerUnit`-line strip of the pass's pictures landed, top to bottom as drawn (UTC; NaN =
      *  a gap) — handed over just before the pictures, so the tap can lay the pass's SNR and our losses down the strip. */
     virtual void pictureTimes(const std::vector<double>& /*unitUtc*/, int /*rowsPerUnit*/) {}
+    /** ★★ b101 LIVE NOW (vibe_gallery_live.h): a STATUS text the host sent its sockets (broadcastText, not kept for a
+     *  joiner) — the clean-up strip's decoder_note, a text mode's status. The gallery's taps ignore it. */
+    virtual void status(const std::string& /*json*/) {}
 };
 using DecoderTapPtr = std::shared_ptr<DecoderTap>;
 
@@ -1090,9 +1093,10 @@ public:
     /** `gap`: which gap log keeps it for a listener coming back (GapDecoder / GapSpots), or -1 = not kept (a status frame
      *  that is re-sent anyway). */
     void broadcastText(const std::string& s, int gap = 0 /* GapDecoder */) {
-        std::lock_guard<std::mutex> ol(outMtx_);
-        for (auto& p : snapshotPeers()) liveText_(p, s);
-        if (gap >= 0) gapNote((uint8_t)gap, false, s.data(), s.size());
+        { std::lock_guard<std::mutex> ol(outMtx_);
+          for (auto& p : snapshotPeers()) liveText_(p, s);
+          if (gap >= 0) gapNote((uint8_t)gap, false, s.data(), s.size()); }
+        if (gap < 0) if (DecoderTapPtr t = tap()) t->status(s);   // ★★ b101 LIVE NOW's status strip (vibe_gallery_live.h)
     }
 
     /* ── ★★★ A JOINER SEES WHAT IS ALREADY IN THE BOX (Stuart, 2026-11-24: "when a new user joins they can see what is

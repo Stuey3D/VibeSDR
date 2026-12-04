@@ -287,6 +287,7 @@ inline const std::vector<Control>& controlTable() {
         // ★★ V12 beta96 the standalone AIR & SEA map's limits and the server-level aircraft feed sources (vibe_feeds.h) — every
         //    radio: nothing is tuned
         { "mapViewers mapTimeMin",                       D_ANY,   0 },
+        { "galleryLiveViewers",                          D_ANY,   0 },   // ★★ b101 LIVE NOW's limit (vibe_gallery_live.h)
         { "feedFind feedFmt feedDir feedAddr feedPort feedLabel feedName feedOffsite", D_ANY, 0 },   // ★ beta96 follow-up: + FIND (auto-detect); ★ b96-2 + "Not at this site" (pruned without it)
         // ★ V12 beta90 PSK Reporter + WSPRnet (every radio's digital spots); the DMR ID lookup only where DV ID can run
         { "pskrOn pskrCall pskrAntenna wsprnetOn wsprnetCall", D_ANY, 0 },
@@ -490,6 +491,7 @@ inline std::string pageConfig(const std::string& raw) {
     out.set("adsbShare", J::str(strOr(S("adsbFeed"), "")));
     out.set("mapViewers", J::num(numOr(S("mapViewers"), 20)));
     out.set("mapTimeMin", J::num(numOr(S("mapTimeMin"), 0)));
+    out.set("galleryLiveViewers", J::num(numOr(S("galleryLiveViewers"), 10)));   // ★★ b101 LIVE NOW's limit
     // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — absent = OFF
     out.set("pskrOn", J::boolean(boolOr(S("pskrOn"), false)));
     out.set("pskrCall", J::str(strOr(S("pskrCall"), "")));
@@ -749,6 +751,7 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
     if (const J* v = b.get("landingLinksWhere"); v && v->t == J::Str) p.set("landingLinksWhere", J::str(vibe::landingview::normWhere(v->s)));
     // ★★ V12 beta96 the standalone AIR & SEA map's limits; the feed sources (a JSON LIST — the engine checks each again)
     if (on("mapViewers")) { num(&b, "mapViewers", "mapViewers", 0, 1000); num(&b, "mapTimeMin", "mapTimeMin", 0, 1440); }
+    if (on("galleryLiveViewers")) num(&b, "galleryLiveViewers", "galleryLiveViewers", 0, 1000);   // ★★ b101 LIVE NOW's limit
     if (on("feedFmt")) if (const J* v = b.get("aircraftFeeds"); v && v->t == J::Str) {
         J chk;
         if (!v->s.empty() && (v->s.size() > 8000 || !parse(v->s, chk) || chk.t != J::Arr || chk.a.size() > 8)) { err = "the aircraft feeds could not be read"; return false; }

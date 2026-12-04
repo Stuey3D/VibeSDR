@@ -181,6 +181,8 @@ export type VibeServerConfig = {
   /** ★★ V12 beta96 the standalone AIR & SEA map's limits (vibe_airsea_viewers.h): viewers at once (0 = no limit), minutes each (0 = none). */
   mapViewers?: number;
   mapTimeMin?: number;
+  /** ★★ b101 LIVE NOW's limit (vibe_gallery_live.h): viewers at once across the server (0 = no limit; default 10). */
+  galleryLiveViewers?: number;
   /** ★★ V12 THE GALLERY — the owner's size in MB (0 keeps nothing; default 100), may everyone see it (default yes), are
    *  listeners' own decodes kept too (default yes). The Setup page's galleryMb / galleryPublic / gallerySaveLive. */
   galleryMb?: number;
@@ -435,6 +437,7 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     aircraftFeeds: cfg.aircraftFeeds ?? '',   // ★★ V12 beta96 feed sources (VibeServerBoot: setAircraftFeeds)
     mapViewers: cfg.mapViewers != null && cfg.mapViewers >= 0 ? Math.min(1000, Math.floor(cfg.mapViewers)) : 20,   // ★★ beta96 (setAirSeaViewers)
     mapTimeMin: cfg.mapTimeMin != null && cfg.mapTimeMin >= 0 ? Math.min(1440, Math.floor(cfg.mapTimeMin)) : 0,
+    galleryLiveViewers: cfg.galleryLiveViewers != null && cfg.galleryLiveViewers >= 0 ? Math.min(1000, Math.floor(cfg.galleryLiveViewers)) : 10,   // ★★ b101 (setGalleryLiveViewers)
     galleryMb: cfg.galleryMb != null && cfg.galleryMb >= 0 ? cfg.galleryMb : 100,
     galleryPublic: cfg.galleryPublic !== false,
     gallerySaveLive: cfg.gallerySaveLive !== false,

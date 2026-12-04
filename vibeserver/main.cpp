@@ -1290,6 +1290,7 @@ std::string g_feedLastApplied;   // ★★ V12 beta96: …the server-level hub (
 static void applyAircraftFeeds(const vsconfig::ServerConfig& c, bool frontDoor) {
     const bool owner = frontDoor || !vsconfig::needsFrontDoor(c);
     vibe::LocalSdrShim::setAirSeaViewers(c.mapViewers, c.mapTimeMin);   // ★★ beta96 the standalone map's limits (cheap; every process)
+    vibe::LocalSdrShim::setGalleryLiveViewers(c.galleryLiveViewers);   // ★★ b101 LIVE NOW's limit (every process counts the box)
     if (!owner) { vibe::LocalSdrShim::setAdsbIngest(handoffDir()); return; }
     const std::string k = c.aircraftFeeds + "\x01" + c.adsbShare + (frontDoor ? "D" : "S");
     if (k == g_feedLastApplied) return;
@@ -1763,6 +1764,44 @@ static int listenersARestartWouldDrop(const vsrestart::Plan& plan) {
         }
     }
     return n;
+}
+/** ★★ b101 LIVE NOW (vibe_gallery_live.h): the OTHER radio processes' live rows, for this process's live.json and
+ *  gallery.json's "liveNow" — the gallery is the machine's, so a front door (and a radio behind one) lists every radio's
+ *  items, each with the route to its own process ("via":"/r/<id>", which that process stamps). Asked over loopback with the
+ *  machine's admin ticket (a private gallery still answers its own door), at most every kGalLiveCacheSec; a refresh in
+ *  flight is never waited for — the last answer is used (a request thread never queues behind a slow peer). */
+static constexpr int kGalLiveCacheSec = 4;
+static std::string galleryLivePeerRows() {
+    static std::mutex m;
+    static std::string cached;
+    static double at = -1e9;
+    static std::atomic<bool> busy{false};
+    { std::lock_guard<std::mutex> lk(m); if (vsBenchNow() - at < kGalLiveCacheSec) return cached; }
+    bool expect = false;
+    if (!busy.compare_exchange_strong(expect, true)) { std::lock_guard<std::mutex> lk(m); return cached; }
+    std::string rows;
+    for (const auto& pr : vsBenchPeers()) {
+        std::string body;
+        if (vsLocalHttp("GET", pr.port, "/vibeserver/gallery/live.json?local=1&vs_admin_ticket=" + vibe::LocalSdrShim::machineAdminTicket(), body, 800) != 200) continue;
+        // ★ the "items" array's members, verbatim (strings may hold brackets: scanned with quotes respected)
+        const size_t a = body.find("\"items\":[");
+        if (a == std::string::npos) continue;
+        size_t i = a + 9, depth = 0; bool str = false, esc = false;
+        const size_t from = i;
+        for (; i < body.size(); ++i) {
+            const char c = body[i];
+            if (str) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '"') str = false; continue; }
+            if (c == '"') str = true;
+            else if (c == '[' || c == '{') ++depth;
+            else if (c == ']' || c == '}') { if (depth == 0) break; --depth; }
+        }
+        const std::string part = body.substr(from, i - from);
+        if (part.empty() || i >= body.size()) continue;
+        rows += (rows.empty() ? "" : ",") + part;
+    }
+    { std::lock_guard<std::mutex> lk(m); cached = rows; at = vsBenchNow(); }
+    busy = false;
+    return rows;
 }
 /** The admin-gated route to a peer — a ticket the machine's shared admin secret signs (never an open endpoint). */
 static std::string vsPeerPath(const std::string& verb, bool force) {
@@ -2513,7 +2552,7 @@ static const vsconfig::RadioConfig* liveRadioOf(const vsconfig::ServerConfig& c,
 static std::string serverLiveKey(const vsconfig::ServerConfig& c) {
     return c.name + "\x1f" + c.place + "\x1f" + c.country + "\x1f" + c.locator + "\x1f" + c.lat + "\x1f" + c.lon + "\x1f"
          + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f"
-         + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin) + "\x1f"
+         + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin) + "/" + std::to_string(c.galleryLiveViewers) + "\x1f"
          + (c.heatShed ? "h" : "-") + std::to_string(c.heatShedC);   // ★ b101 the owner's heat rule
 }
 /** ★★★ b101 THE OWNER'S HEAT RULE (Setup › CPU) into this process's vibe_thermal atomics — at start and on every live
@@ -2548,6 +2587,7 @@ static void applyServerLive(const vsconfig::ServerConfig& c, const vsconfig::Rad
     // ★ The landing message belongs to the machine; the aerial beside it to this radio (none on a front door).
     vibe::LocalSdrShim::instance().setLandingInfo(mine ? mine->antenna : std::string(), c.landingMessage, c.landingLinkUrl, c.landingLinkLabel);
     vibe::LocalSdrShim::setAirSeaViewers(c.mapViewers, c.mapTimeMin);
+    vibe::LocalSdrShim::setGalleryLiveViewers(c.galleryLiveViewers);   // ★★ b101 LIVE NOW's limit
     g_serverConfig.heatShed = c.heatShed; g_serverConfig.heatShedC = c.heatShedC;
     applyHeatRule(c);
     g_serverLiveKey = serverLiveKey(c);
@@ -3931,6 +3971,7 @@ int main(int argc, char** argv) {
             LocalSdrShim::setCommunityMap(next.communityMap);   // ★★ V12 beta94 the community map (the radios re-read the file)
             LocalSdrShim::setLandingLinks(next.landingLinks, next.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setAirSeaViewers(next.mapViewers, next.mapTimeMin);   // ★★ V12 beta96 the standalone AIR & SEA map's limits, live
+            LocalSdrShim::setGalleryLiveViewers(next.galleryLiveViewers);   // ★★ b101 LIVE NOW's limit, live
             LocalSdrShim::setCommunityModesOff(next.communityOff);
             if (g_amFrontDoor.load()) applyCommunityDoorRadios(next);   // ★★ beta95 a radio's modes changed: the door's feed follows
             /* ★★ beta96 follow-up (docs/v12/FEED-TEST.md): the door OWNS the server-level aircraft feeds, and owns no radio, so
@@ -4468,6 +4509,9 @@ int main(int argc, char** argv) {
         j += "]}";
         return j;
     });
+
+    // ★★ b101 LIVE NOW: every other radio process's items being received (none on a one-process server)
+    LocalSdrShim::setGalleryLivePeersFn([]() -> std::string { return galleryLivePeerRows(); });
 
     LocalSdrShim::setRadiosHandler([]() -> std::string {
         vsconfig::ServerConfig srv; std::string err;
