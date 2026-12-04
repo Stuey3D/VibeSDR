@@ -459,6 +459,33 @@ static void testWeakParts() {
     CHECK(c.size() == 2 && d == 0, "two different packets at once both go out");
 }
 
+/* ★★ b101 (Stuart 12-03: "HF APRS on the map, like the VHF ones") an HF run (300 Bd, the 30 m dial) hands the map what a
+ *  2 m run does: the gallery line's symbol and position (vibe_station_log.h "For the map"), and a community row that says
+ *  the channel and the digipeater that carried it — [.., line, hz, via] appended to the eight older fields. */
+static void testHfMap() {
+    std::printf("── b101 HF APRS: the map half, the channel and via on the community row ──\n");
+    std::vector<vibestation::Heard> heard;
+    double clock = 100;
+    vibeaprs::Run::Opts o;
+    o.heard = [&](const vibestation::Heard& h) { heard.push_back(h); };
+    o.clock = [&] { return clock; };
+    o.rfHz = [] { return 10147600.0; };
+    vibeaprs::communityTable().clear();
+    vibeaprs::Run run(300, o);
+    auto put = [&](const std::vector<uint8_t>& b) { vibeaprs::Frame f; f.bytes = b; run.onFrame(f); };
+    put(ui("F5ZWS", 3, "APRS", {{"F1ZXR-3", true}, {"WIDE2-1", false}}, "!4408.98N/00252.76E#(BOULOC 1038m JN14KD) 2"));
+    put(ui("F4GCF", 3, "APRS", {{"F1ZXR-3", true}}, ">No stations have been heard except via a digipeater."));
+    CHECK(heard.size() == 2 && heard[0].sym == "/#" && std::fabs(heard[0].lat - 44.1497) < 1e-3 && std::fabs(heard[0].lon - 2.8793) < 1e-3
+          && heard[0].freqHz == 10147600, "the line carries its symbol and position (%s %.4f %.4f)", heard.empty() ? "" : heard[0].sym.c_str(), heard.empty() ? 0.0 : heard[0].lat);
+    CHECK(heard.size() == 2 && heard[1].sym.empty() && !(heard[1].lat == heard[1].lat), "a status: no map half");
+    const double wall = (double)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const std::string rows = vibeaprs::communityTable().rows(wall, 3600, 100);
+    CHECK(rows.find("[\"F5ZWS-3\",\"F5ZWS-3\",44.1497,2.8793,") == 0 && rows.find(",10147600,\"F1ZXR-3\"]") != std::string::npos,
+          "the community row: the 8 fields, then the channel and via: %s", rows.c_str());
+    CHECK(rows.find("F4GCF") == std::string::npos, "no position, no community row");
+    vibeaprs::communityTable().clear();
+}
+
 int main(int argc, char** argv) {
     if (argc >= 4 && std::strcmp(argv[1], "--write-clip") == 0) return writeClip(argv[2], std::atof(argv[3]));
     if (argc >= 3 && std::strcmp(argv[1], "--wav") == 0) return decodeWav(argv[2], argc >= 4 ? std::atoi(argv[3]) : 1200);
@@ -469,6 +496,7 @@ int main(int argc, char** argv) {
     testWeakParts();
     testRun();
     testViaSatellite();
+    testHfMap();
     testCpu();
     std::printf("\ntest-aprs: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

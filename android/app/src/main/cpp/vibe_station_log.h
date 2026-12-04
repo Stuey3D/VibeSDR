@@ -16,6 +16,7 @@
 #include "vibe_station_sink.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -63,6 +64,7 @@ public:
         char ts[16]; const time_t tt = time_t(t); struct tm g{}; gmtime_r(&tt, &g);
         std::snprintf(ts, sizeof ts, "%02d:%02d:%02d  ", g.tm_hour, g.tm_min, g.tm_sec);
         Pending p; p.text = std::string(ts) + h.line + snrToken(h.snr); p.key = h.key; p.kind = h.kind; p.name = h.name; p.line = h.line; p.t = t;
+        if (h.sym.size() == 2 && symOk(h.sym) && std::fabs(h.lat) <= 90 && std::fabs(h.lon) <= 180) { p.sym = h.sym; p.lat = h.lat; p.lon = h.lon; }
         bufBytes_ += p.text.size() + 1;
         pending_.push_back(std::move(p));
         seen_.insert(h.key);
@@ -94,8 +96,47 @@ private:
      *  message another radio heard within 20 s is one line), the survivors appended; the card's rows kept in the shared
      *  STATE (<gallery>/.shared/<slot>.state — every station, its count of DISTINCT messages, first and last) and the
      *  card drawn from it, so it is the whole server's. */
-    struct Pending { std::string text, key, kind, name, line; int64_t t = 0; };
-    struct Row { std::string kind, name, line; int64_t first = 0, last = 0; long count = 0; };
+    struct Pending { std::string text, key, kind, name, line, sym; int64_t t = 0; double lat = NAN, lon = NAN; };
+    /* ★★ b101 THE MAP HALF (Stuart 12-03: "HF APRS on the map, like the VHF ones"): an APRS station's symbol and its track
+     *  today — what the amateur map needs that the readable line does not say. Kept in the shared state as an OPTIONAL
+     *  eighth field (a state written before it has seven: read as before) and written on the card as one short section,
+     *  "For the map", after the table. Bounded: kTrackPts points a station (a new one only past kTrackMetres), the oldest out. */
+    struct Row { std::string kind, name, line, sym; std::vector<std::pair<double, double>> track; int64_t first = 0, last = 0; long count = 0; };
+    static constexpr size_t kTrackPts = 32;
+    static constexpr double kTrackMetres = 100;
+    /** A symbol we write: two printable ASCII characters, never the section's separator. */
+    static bool symOk(const std::string& y) { return y.size() == 2 && y[0] > 0x20 && y[0] < 0x7f && y[1] >= 0x20 && y[1] < 0x7f; }
+    static void trackAdd(Row& r, double lat, double lon) {
+        if (!r.track.empty()) {
+            const auto& q = r.track.back();
+            const double dy = (lat - q.first) * 111320.0, dx = (lon - q.second) * 111320.0 * std::cos(lat * M_PI / 180);
+            if (dx * dx + dy * dy < kTrackMetres * kTrackMetres) return;
+        }
+        r.track.emplace_back(lat, lon);
+        if (r.track.size() > kTrackPts) r.track.erase(r.track.begin());
+    }
+    /** The map half as one tab-free state field: "<sym> lat,lon lat,lon …" ("" = none). */
+    static std::string mapField(const Row& r) {
+        if (!symOk(r.sym) || r.track.empty()) return std::string();
+        std::string o = r.sym;
+        char b[48];
+        for (const auto& q : r.track) { std::snprintf(b, sizeof b, " %.4f,%.4f", q.first, q.second); o += b; }
+        return o;
+    }
+    static void mapRead(Row& r, const std::string& f) {
+        if (f.size() < 2 || !symOk(f.substr(0, 2))) return;
+        r.sym = f.substr(0, 2);
+        size_t p = 2;
+        while (p < f.size() && r.track.size() < kTrackPts) {
+            while (p < f.size() && f[p] == ' ') ++p;
+            if (p >= f.size()) break;
+            double la = NAN, lo = NAN;
+            if (std::sscanf(f.c_str() + p, "%lf,%lf", &la, &lo) == 2 && std::fabs(la) <= 90 && std::fabs(lo) <= 180) r.track.emplace_back(la, lo);
+            const size_t e = f.find(' ', p);
+            p = e == std::string::npos ? f.size() : e;
+        }
+        if (r.track.empty()) r.sym.clear();
+    }
     int64_t now() const { return o_.clock ? o_.clock() : int64_t(::time(nullptr)); }
     static std::string date(int64_t day) {
         const time_t tt = time_t(day * 86400); struct tm g{}; gmtime_r(&tt, &g);
@@ -177,6 +218,7 @@ private:
             if (r.first == 0 || p.t < r.first) r.first = p.t;
             if (p.t >= r.last) { r.last = p.t; r.line = p.line; r.name = p.name; if (!p.kind.empty()) r.kind = p.kind; }
             if (r.kind.empty()) r.kind = p.kind;
+            if (!p.sym.empty()) { r.sym = p.sym; trackAdd(r, p.lat, p.lon); }   // ★★ b101 the map half
             ++r.count; ++lines;
         }
         while (rows.size() > kMaxRows) {
@@ -207,19 +249,24 @@ private:
             size_t e = text.find('\n', p); if (e == std::string::npos) e = text.size();
             const std::vector<std::string> f = sh::splitTabs(text.substr(p, e - p)); p = e + 1;
             if (f.size() == 3 && f[0] == "#v1") { lines = std::strtoull(f[1].c_str(), nullptr, 10); dropped = std::strtoull(f[2].c_str(), nullptr, 10); continue; }
-            if (f.size() != 7 || f[0].empty()) continue;
+            if ((f.size() != 7 && f.size() != 8) || f[0].empty()) continue;   // ★★ b101 an eighth field: the map half
             Row r; r.kind = f[1]; r.first = std::atoll(f[2].c_str()); r.last = std::atoll(f[3].c_str()); r.count = std::atol(f[4].c_str());
             r.name = f[5]; r.line = f[6];
+            if (f.size() == 8) mapRead(r, f[7]);
             rows[f[0]] = r;
         }
     }
     static std::string rowsText(const std::map<std::string, Row>& rows, uint64_t lines, uint64_t dropped) {
         namespace sh = vibe::gallery::sharedday;
         std::string o = "#v1\t" + std::to_string((unsigned long long)lines) + "\t" + std::to_string((unsigned long long)dropped) + "\n";
-        for (const auto& kv : rows)
+        for (const auto& kv : rows) {
             o += sh::field(kv.first) + "\t" + sh::field(kv.second.kind) + "\t" + std::to_string((long long)kv.second.first) + "\t"
                + std::to_string((long long)kv.second.last) + "\t" + std::to_string(kv.second.count) + "\t" + sh::field(kv.second.name) + "\t"
-               + sh::field(kv.second.line) + "\n";
+               + sh::field(kv.second.line);
+            const std::string m = mapField(kv.second);
+            if (!m.empty()) o += "\t" + sh::field(m);
+            o += "\n";
+        }
         return o;
     }
     std::string cardTitle(const std::map<std::string, Row>& rows) const {
@@ -251,6 +298,19 @@ private:
             body += b; body += p->second.line; body += '\n';
         }
         if (dropped) body += "\n(" + std::to_string(dropped) + " stations heard earlier not listed)\n";
+        /* ★★ b101 FOR THE MAP (APRS): each positioned station's symbol and today's track, newest first, so the amateur map
+         *  draws the station the way the live decoder does — its own symbol, its track — from any day's card, whichever radio
+         *  or channel heard it (src/utils/aprsStored.ts reads it). "<the row's name> · <symbol> · lat,lon lat,lon …". */
+        std::string mapSec;
+        for (auto* p : v) {
+            const std::string m = mapField(p->second);
+            if (m.empty()) continue;
+            const size_t d = p->second.line.find(" \xc2\xb7 ");
+            const std::string who = p->second.line.substr(0, d);
+            if (who.empty() || who.find('\n') != std::string::npos) continue;
+            mapSec += who + " \xc2\xb7 " + m.substr(0, 2) + " \xc2\xb7" + m.substr(2) + "\n";
+        }
+        if (!mapSec.empty()) body += "\nFor the map (station \xc2\xb7 symbol \xc2\xb7 track):\n" + mapSec;
         vibe::gallery::Meta m = meta(slotBase() + "-card");
         m.title = cardTitle(rows);
         m.dlName = vibe::gallery::downloadSafe(o_.label + " " + date(day_) + " summary.txt");

@@ -69,6 +69,9 @@
   const str = (x, n = 80) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const placed = (lat, lon) => lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
   const arr = (x, n) => (Array.isArray(x) ? x.slice(0, n) : []);
+  /** ★★ b101 an APRS channel as the card says it — "HF 10147.6 kHz" / "VHF 144.800 MHz" ('' = not said); the same words as
+   *  the servers' own maps (src/utils/aprsStored.ts aprsBandWords). */
+  const aprsBand = (hz) => (!(hz > 0) ? '' : hz < 30e6 ? `HF ${(Math.round(hz / 100) / 10).toFixed(1)} kHz` : `${hz < 300e6 ? 'VHF' : 'UHF'} ${(hz / 1e6).toFixed(3)} MHz`);
   /* ★★★ beta98-2 (Stuart 11-29: "any limits like that on any map need to be removed so that if on a strong day loads come in
    *  such as aircraft etc then they need to display") a section's rows, at most SECTION_MAX — the SERVER's own hard ceiling
    *  per table (vibe_map_ceiling.h: 16 384), so a real answer is never cut here; only a broken one is. Was 1000 / 500 / 64.
@@ -148,12 +151,15 @@
       out.push({ key: 'z:' + serial, kind: 'sonde', modes: ['sondes'], lat, lon, t, title: `${str(r[1], 16) || 'Sonde'} ${serial}`,
         d: { serial, type: str(r[1], 16), alt: num(r[4]), climb: num(r[5]), maxAlt: num(r[7]), temp: num(r[8]), track }, heard: [seen(t)] });
     }
-    for (const r of arr(c.p, PAGE_CAP.p)) {                       // APRS [key, from, lat, lon, t, sym, kind, line]
+    for (const r of arr(c.p, PAGE_CAP.p)) {                       // APRS [key, from, lat, lon, t, sym, kind, line, ★ b101 hz, via]
       if (!Array.isArray(r)) continue;
       const lat = num(r[2]), lon = num(r[3]), t = num(r[4]), k = str(r[0], 24);
       if (!placed(lat, lon) || !(t > 0) || !k) continue;
+      // ★★ b101 (Stuart 12-03: HF APRS beside 2 m's) the channel it was heard on and the digipeater that carried it — a
+      //    server before b101 sends neither (the band is then not said)
+      const hz = num(r[8]);
       out.push({ key: 'p:' + k, kind: 'aprs', modes: ['aprs'], lat, lon, t, title: k.replace(/^obj:/, ''),
-        d: { from: str(r[1], 12), sym: str(r[5], 2), akind: str(r[6], 12), line: str(r[7], 160) }, heard: [seen(t)] });
+        d: { from: str(r[1], 12), sym: str(r[5], 2), akind: str(r[6], 12), line: str(r[7], 160), band: aprsBand(hz), via: str(r[9], 24) }, heard: [seen(t)] });
     }
     for (const r of arr(c.m, 1000)) {                       // MeshCore [id, name, type, lat, lon, last, count, approx]
       if (!Array.isArray(r)) continue;

@@ -1207,6 +1207,8 @@ if npx tsx scripts/test_ais_aprs_app.ts; then pass=$((pass+1)); else fail=$((fai
 # ★★★ beta96 THE AMATEUR MAP (src/utils/amateurMap.ts): the HEARD IN window for every layer, MESH (every ISM band's remembered
 #     nodes) and BEACONS, the app's list in tabs (amListRows, TrackLiveList), the pages wired
 if npx tsx scripts/test_amateur_map.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 HF APRS on the amateur map: the APRS day cards (HF 10147.6 kHz and 2 m) → the map, with channel and via (src/utils/aprsStored.ts)
+if npx tsx scripts/test_aprs_stored.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ b101 OpenWebRX compressed audio + FFT (src/services/owrxAdpcm.ts, clean-room 12-02): bit-identical on real captures
 npx tsx scripts/test_owrx_adpcm.ts; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

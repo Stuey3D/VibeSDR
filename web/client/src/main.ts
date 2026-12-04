@@ -219,7 +219,8 @@ import { fmtSpotTime } from '../../../src/utils/spotTime';   // ★ HH:MM:SS UTC
 import type { DigiMapPage } from './digiMapPage';
 import type { GalleryItem } from './galleryPanel';   // ★★ b100 main.ts split: the gallery panel, fetched when it opens   // ★★ b100 main.ts split: the map window's page, fetched with the map
 import { setDigiModesMapOpener, openDigiModesMap, digiAprsPoints, digiOverlayClean, digiWindowOf, type DigiMapOpts, type DigiMapOverlay, type DigiMapLayer } from './digiMap';
-import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★★ beta96 stage 7 THE AMATEUR MAP
+import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';
+import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../../../src/utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★★★ beta92 ONE auto fit for every map — the ADS-B map's glide
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
@@ -13283,10 +13284,13 @@ const aprsTrails = new Map<string, [number, number][]>();
  *  station row open the ONE DIGI MODES MAP on its APRS layer (openDigiModesMap — digiMap.ts), the stations with their
  *  symbols, tracks and cards beside the digital spots. The list updates reach an open map through pushSpotsToMap. */
 function aprsMapOpen(focus = '') { openDigiModesMap({ layer: 'aprs', ...(focus ? { focus } : {}) }); }
-/** The APRS stations with a position, as the digi modes map draws them. */
+/** The APRS stations with a position, as the digi modes map draws them. ★★ b101 (Stuart 12-03: "HF APRS on the map, like
+ *  the VHF ones"): this box's live stations AND every station the server's APRS day cards remember (aprsStored.ts — background
+ *  decoding's HF and 2 m APRS, any radio, any listener), each with the channel it was heard on. */
 function aprsMapPoints() {
   const me = myPos();
-  return digiAprsPoints(aprsLast?.stations, (st) => aprsIcon(st).html, (k) => aprsTrails.get(k),
+  return digiAprsPoints(aprsWithStored(aprsLast?.stations, tunedHz > 0 ? tunedHz : 0, amAprsStored, Math.floor(Date.now() / 1000)),
+                        (st) => aprsIcon(st).html, (k) => aprsTrails.get(k),
                         (la, lo) => (me ? Math.round(haversineKm(me, { lat: la, lon: lo })) : null));
 }
 /** ★ An APRS update: the open map follows (at most twice a second — a packet burst must not rebuild it per packet). */
@@ -21096,10 +21100,27 @@ const amMeshLoad = amMeshLoader<IsmGalNode>({
 });
 let amMeshStored: IsmGalNode[] | null = null;
 let amMeshTimer: ReturnType<typeof setInterval> | null = null;
+/* ★★ b101 THE REMEMBERED APRS (src/utils/aprsStored.ts; Stuart 12-03: "HF APRS stations on the map, like the VHF ones"):
+ *  the APRS day cards — one per channel per day for the whole server, background decoding's and every listener's — over the
+ *  HEARD IN window, read with the mesh nodes (the same loader, the same 2-minute beat, only while the map is open and this
+ *  page is visible; a past day's card is read once). This server's own HTTP (never the Worker). */
+const amAprsLoad = amMeshLoader<AprsStoredStation>({
+  list: async () => {
+    try { const r = await fetch(galUrl('/vibeserver/gallery.json?kind=aprs&limit=1000'), { cache: 'no-store' });
+          if (!r.ok) return null; const j = await r.json() as { items?: GalleryItem[] }; return Array.isArray(j?.items) ? j.items : null; } catch { return null; }
+  },
+  card: async (f, _t, it) => {
+    try { const r = await fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(f)}`), { cache: 'no-store' });
+          return r.ok ? aprsCardParse(await r.text(), it) : null; } catch { return null; }
+  },
+  merge: aprsStoredMerge, slot: APRS_CARD_SLOT, cards: APRS_CARDS_MAX,   // ★ every station kept: the map's ceiling is digiAprsPoints'
+});
+let amAprsStored: AprsStoredStation[] | null = null;
 function amMeshRefresh() {
   if (!amapAlive()) { if (amMeshTimer) clearInterval(amMeshTimer); amMeshTimer = null; return; }
   if (document.visibilityState !== 'visible') return;
   void amMeshLoad(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amMeshStored = n; amMapRender(); } });
+  void amAprsLoad(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amAprsStored = n; amMapRender(); } });
 }
 function amMeshStart() {
   amMeshRefresh();

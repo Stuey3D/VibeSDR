@@ -17,6 +17,11 @@ struct Heard {
     /** ★ beta96 (Stuart 11-26: "yes save snr history") the message's SNR, dB (its decoder's measure) — the day log writes it
      *  as " · SNR 18 dB" at the line's end (snrToken), which the gallery viewers draw as the colour-coded chip. NAN = none. */
     double snr = NAN;
+    /** ★★ b101 (Stuart 12-03: "HF APRS on the map, like the VHF ones") an APRS position's map half — its two-character
+     *  symbol (table + code) and where it was — so the day's card can carry each station's symbol and track for the
+     *  amateur map (vibe_station_log.h "For the map"). Empty / NAN = no position in this message (and AIS: never). */
+    std::string sym;
+    double lat = NAN, lon = NAN;
 };
 /** " · SNR 18 dB" (whole dB, U+2212 for a minus, as the clients' chips) — or "" for none. Bounded: −99…199. */
 inline std::string snrToken(double snr) {
