@@ -319,7 +319,8 @@ import CityPickerModal from '../components/CityPickerModal';
 import BrowserOverlay from '../components/BrowserOverlay';
 import AboutOverlay from '../components/AboutOverlay';
 import RecordingsOverlay from '../components/RecordingsOverlay';
-import GalleryOverlay, { galleryReader } from '../components/GalleryOverlay';   // ★★ V12: a VibeServer's gallery
+import GalleryOverlay, { galleryReader } from '../components/GalleryOverlay';
+import { galleryTicketQuery } from '../utils/galleryAdmin';   // ★★★ b101 the gallery clean-up's credential (a ticket only)   // ★★ V12: a VibeServer's gallery
 import { orbFollowChoice, orbViewMerge, type OrbView } from '../services/orbcomm';   // ★★ 2026-11-24 ORBCOMM in the SATELLITE box
 import { orbOverlayFrom, orbLabelPlan } from '../utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom, type XpdrStatus } from '../services/xpdr';   // ★★★ beta94 the transponder finder   // ★★ 2026-11-24 its slice and carriers on the waterfall
@@ -15971,12 +15972,15 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!pickOn) { setGalOffer(null); return; }
     let live = true;
     const auth = radioAuthSuffix || route.params.authSuffix || '';
+    /* ★★★ b101 signed in as admin at the chooser: the owner's own gallery opens whatever the landing setting (the read carries
+     *  the ticket, so a private gallery answers too) — the web's GALLERY CLEAN-UP; its ADMIN key is then one press. */
+    const tk = galleryTicketQuery(adminAuthQ);
     void galleryOffer(async (path) => {
-      try { const r = await fetch(withReadAuth(`${baseUrl.replace(/\/+$/, '')}${path}`, auth), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
+      try { const r = await fetch(withReadAuth(`${baseUrl.replace(/\/+$/, '')}${path}`, auth, tk), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
       catch { return null; }
-    }).then((o) => { if (live) setGalOffer(landingButtonOn(door?.landingGallery, o.show) ? o : null); }).catch(() => {});   // ★★ beta98 the owner's setting
+    }).then((o) => { if (live) setGalOffer(landingButtonOn(door?.landingGallery, o.show) || (!!tk && o.show) ? o : null); }).catch(() => {});   // ★★ beta98 the owner's setting
     return () => { live = false; };
-  }, [pickOn, baseUrl, door?.landingGallery]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pickOn, baseUrl, door?.landingGallery, !!galleryTicketQuery(adminAuthQ)]);   // eslint-disable-line react-hooks/exhaustive-deps
   const openGalleryViewer = useCallback(() => { setGalleryViewer(true); setGalleryOpen(true); }, []);
   const pickItems = chooserItems(pickRadios, pickShowPin, !!asOffer, !!galOffer);
   const pickScrollRef = useRef<ScrollView | null>(null);
@@ -18961,6 +18965,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         readAuth={radioAuthSuffix || route.params.authSuffix || ''}
         translateTo={txTarget}
         radioNow={skyRadioFromBase(connectBase)}
+        /* ★★★ b101 the gallery's ADMIN key (the owner's clean-up): signed in at the chooser or on the receiver = one press */
+        adminTicket={adminAuthQ}
+        adminHint={adminSet}
         onClose={() => { setGalleryOpen(false); setGalleryViewer(false); }}
         /* ★★★ beta96 the chooser's GALLERY (galleryViewer, no radio): no MAP keys — each opens a live map behind a radio */
         onNodesMap={IS_APPLE_TV || galleryViewer ? null : (title, nodes, rx, refresh) => { setGalleryOpen(false); setIsmGal({ title, nodes, rx, refresh }); }}
