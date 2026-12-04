@@ -10,6 +10,8 @@
 //   • a drag within 4 s of pressing AUTO (setToggleTo's press guard swallowed the drag's "AUTO off": the key stayed lit and
 //     the readout said Auto while the server ran the dragged width by hand): Manual and the dragged width;
 //   • the server's AUTO report (its own hwinfo replayed with autobw on, as a remembered AUTO re-applied): Auto;
+//   • ★★★ b101 (Stuart 12-04) USB with AUTO on: a drag of the TOP edge keeps AUTO on (key lit, readout Auto, the server's
+//     report still on after the drag) with the dragged top; a drag of the inner (bottom) edge is a manual override;
 //   • a mode change through the picker and back: the readout follows each mode's width;
 //   • after every step the readout's widths equal the passband the page holds (spec.bandwidthLow/High, or AUTO's edges).
 //   node scripts/build-web.mjs   (then)
@@ -153,6 +155,29 @@ try {
   ok(await pick('USB'), 'USB picked');
   e = await ei();
   ok(matchesOwn(e), `USB: the readout follows the mode's width (${e?.info?.lo} / ${e?.info?.hi}; filter ${e?.low}…${e?.high})`);
+  if (!(await ev(`!document.getElementById('bwAuto').hidden`))) console.log('   (the server lists no AUTO for USB — the SSB top steps skipped)');
+  else {
+    await ev(`document.getElementById('bwAuto').click()`);
+    ok(await until(`window.__vibeEdgeInfo?.()?.info?.how === 'Auto' && document.getElementById('bwAuto').classList.contains('on')`, 4000), 'USB: AUTO pressed on');
+    await sleep(1500);   // the press reaches the server (one message per 250 ms burst) and its report comes back
+    await drag('bwHi', 4000);
+    // (the readout is repainted by the frame loop; give it a moment rather than one fixed sleep)
+    /* ★ (12-04) the edge labels' TEXT is repainted by the frame loop (renderFrame → syncBw); headless, it sometimes did not
+     *  run for 8 s after this drag — with the pre-b101 server binary too — so the check is on what the page HOLDS: the key,
+     *  the passband (4 kHz) and Auto from the server's report. */
+    await until(`window.__vibeEdgeInfo?.()?.info?.how === 'Auto' && window.__vibeEdgeInfo?.()?.high === 4000`, 3000);
+    e = await ei();
+    ok(e?.info?.how === 'Auto' && await ev(`document.getElementById('bwAuto').classList.contains('on')`) && e?.high === 4000,
+       `USB, the TOP edge dragged under AUTO: AUTO stays on, the readout Auto with the dragged top (${JSON.stringify(e?.info)}; filter ${e?.low}…${e?.high})`);
+    await sleep(2500);   // the server's report after the new width (AutoPassband::setUserHi): still on
+    e = await ei();
+    ok(e?.info?.how === 'Auto' && await ev(`document.getElementById('bwAuto').classList.contains('on')`) && e?.high === 4000,
+       `…and the server still has AUTO on at the new ceiling (${JSON.stringify(e?.info)})`);
+    await sleep(2000);   // past the press guard
+    await drag('bwLo', 300);   // the inner edge (by the carrier): a manual override, as before
+    ok(await until(`window.__vibeEdgeInfo?.()?.info?.how === 'Manual' && !document.getElementById('bwAuto').classList.contains('on')`, 3000),
+       `USB, the INNER edge dragged: a manual override — AUTO off, Manual (${JSON.stringify((await ei())?.info)})`);
+  }
   ok(await pick('SAM'), 'back to SAM');
   e = await ei();
   ok(matchesOwn(e), `SAM again: the readout follows (${e?.info?.lo} / ${e?.info?.hi}; filter ${e?.low}…${e?.high})`);

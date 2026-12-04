@@ -389,6 +389,7 @@ void RxPipeline::copyListenerSettings(const RxPipeline& o) {
     setIfBandwidth(o.ifBwReq_.load(std::memory_order_relaxed)); setAutoBandwidth(o.autoBandwidth());
     setAmAutoBandwidth(o.amAutoBandwidth());
     setAutoPassbandKeep(o.apbKeep_.load(std::memory_order_relaxed));
+    setAutoPassbandOpen(o.apbOpenHz_.load(std::memory_order_relaxed));   // ★★★ b101
     setAutoPassbandForce(o.apbForceLo_.load(), o.apbForceHi_.load());
     setAmAutoArms(o.amArms_.load(std::memory_order_relaxed));
     setAmInterfRatio(o.amIRatio_.load(std::memory_order_relaxed));
@@ -400,9 +401,10 @@ bool RxPipeline::applySmoothBandwidth() {
     // have moved under it between the request and this block.
     if (amAutoChain_ && isAmFamily(mode_)) return true;   // ★ b101 AUTO's channel: the listener's width is not in it
     if (!smoothBw_ || decs_.empty() || lastFs_ <= 0.0) return false;
-    if (bwHz_ < chainBwLo_ || bwHz_ > chainBwHi_)       return false;
+    const double chainW = ssbChainBw_();   // ★★★ b101 = bwHz_, except SSB AUTO opened past it (setAutoPassbandOpen)
+    if (chainW < chainBwLo_ || chainW > chainBwHi_)     return false;
     const bool ssbLike = (mode_ == Mode::SSB_USB || mode_ == Mode::SSB_LSB || mode_ == Mode::CW);
-    const double chHalf = std::max(1.0, (ssbLike || isEcss(mode_)) ? bwHz_ : bwHz_ * 0.5);
+    const double chHalf = std::max(1.0, (ssbLike || isEcss(mode_)) ? chainW : bwHz_ * 0.5);
     const double cutoff = std::min(0.45 / lastDecim_, chHalf / lastFs_);
     // Same transition the chain was built with, so the design comes out the same length and the
     // swap is accepted; deepStop matches the last stage — this IS the adjacent-channel rejection.
@@ -416,9 +418,10 @@ bool RxPipeline::applySmoothBandwidth() {
     //     moved, and a rebuild is what puts the whole chain back in agreement.
     if (ssbLike) {
         if (!ssb_) return false;
-        if (apb_) apb_->setUserHi(bwHz_);   // ★ V12 auto bandwidth: the listener's width is its ceiling
+        // ★ V12 auto bandwidth: the listener's width is its ceiling — ★★★ b101 or AUTO's open one, the listener's top its base
+        if (apb_) { apb_->setUserHi(chainW); apb_->setBase(chainW > bwHz_ ? bwHz_ : 0.0); }
         return ssb_->retune(mode_ == Mode::SSB_LSB ? SsbDemod::Side::LSB : SsbDemod::Side::USB,
-                            bwHz_);
+                            chainW);
     }
     if (mode_ == Mode::NFM) {
         if (!fm_) return false;
@@ -470,8 +473,9 @@ void RxPipeline::rebuildAudio() {
      *  channel rate squared, and 2.6× holds ±10 kHz under the selectivity filter's 0.45 cap. */
     amAutoChain_ = isAmFamily(mode_) && amAutoBw_.load(std::memory_order_relaxed);
     const double autoEdge = isEcss(mode_) ? kEcssAutoChanHz : kAmAutoChanHz;
-    const double bwBuild = amAutoChain_ ? audioEdgeWidth(mode_, autoEdge) : bwHz_;
-    smoothBw_ = amAutoChain_ ? false : chainBand(mode_, bwHz_, chainBwLo_, chainBwHi_);
+    const double ssbW = ssbChainBw_();   // ★★★ b101 = bwHz_ except SSB AUTO opened past it (setAutoPassbandOpen)
+    const double bwBuild = amAutoChain_ ? audioEdgeWidth(mode_, autoEdge) : ssbW;
+    smoothBw_ = amAutoChain_ ? false : chainBand(mode_, ssbW, chainBwLo_, chainBwHi_);
     if (!smoothBw_) { chainBwLo_ = chainBwHi_ = 0.0; }
     const double chainBw = smoothBw_ ? chainBwHi_ : bwBuild;
     double targetCh = std::max(chainBw * 3.0, 12000.0);
@@ -780,11 +784,12 @@ void RxPipeline::rebuildAudio() {
             agc_.setMaxGain(256.0f);
             ssb_ = std::make_unique<SsbDemod>();
             ssb_->configure(mode_ == Mode::SSB_LSB ? SsbDemod::Side::LSB : SsbDemod::Side::USB,
-                            bwHz_, chFs_, smoothBw_ ? chainBwLo_ : 0.0);
+                            ssbW, chFs_, smoothBw_ ? chainBwLo_ : 0.0);
             /* ★★ V12 auto bandwidth for SSB and CW (AutoPassband): built here, run before the AGC while it is on.
              *  The demodulated audio runs 0..bw (0 Hz = the dial / zero beat), the CW tone at bw/2. */
             apb_ = std::make_unique<AutoPassband>();
-            apb_->configure(mode_ == Mode::CW ? AutoPassband::Kind::CW : AutoPassband::Kind::SSB, chFs_, bwHz_);
+            apb_->configure(mode_ == Mode::CW ? AutoPassband::Kind::CW : AutoPassband::Kind::SSB, chFs_, ssbW);
+            if (ssbW > bwHz_) apb_->setBase(bwHz_);   // ★★★ b101 opened: the listener's top is where AUTO starts
             apbWasOn_ = false;
             useAgc_ = true; agc_.configure(chFs_);
             if (!hadAgc) agc_.reset();

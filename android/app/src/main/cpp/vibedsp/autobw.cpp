@@ -20,6 +20,14 @@ constexpr double kSsbCorrThr = 0.15;      // a band "belongs to this voice" at t
 constexpr double kCwSearchHz = 250.0;     // the tone is looked for this far either side of the beat note
 constexpr double kCwHalfHz   = 150.0;     // ±150 Hz around it
 constexpr float  kCwPeakOver = 4.0f;      // 6 dB over the median bin
+// ★★ b101 SSB FADE HOLD (see fadeCheckSsb_). Levels are the core's log power (natural log; 1 = 4.34 dB).
+constexpr int    kFadeRing    = 12;       // decision blocks (0.5 s each) the reference looks back over: 6 s
+constexpr int    kFadeMinRing = 6;        // …and needs this many (3 s) before it judges anything
+constexpr int    kFadeSpan    = 3;        // the core's envelope = its peak over the last 3 blocks (1.5 s): outlasts a pause
+constexpr double kFadeDropDb  = 10.0;     // faded: that envelope this far under the reference peak…
+constexpr double kFadeAboveDb = 8.0;      // …while still this far over the floor (voice there, but faded)
+constexpr int    kFadeRecover = 2;        // decisions (1 s) the hold stays on after the last faded block
+constexpr double kLnPerDb     = 0.230258509299;   // ln(10) / 10
 int pow2Near(double x) { int n = 1; while (n * 2 <= x * 1.4142) n *= 2; return std::max(16, n); }
 }
 
@@ -64,14 +72,28 @@ void AutoPassband::setUserHi(double userHiHz) {
 }
 
 void AutoPassband::retune() {
-    fill_ = 0; frames_ = 0; sinceDecide_ = 0;
+    fill_ = 0; frames_ = 0; sinceDecide_ = 0; nMeas_ = 0;
     bandP_.assign((size_t)nBands_, 0.0f);
     mB_.assign((size_t)nBands_, 0.0); mBB_.assign((size_t)nBands_, 0.0); mBC_.assign((size_t)nBands_, 0.0);
     mC_ = mCC_ = 0.0;
     avg_.assign((size_t)N_ / 2 + 1, 0.0f);
     pendTone_ = 0.0f; pendCount_ = 0; lostCount_ = 0;
-    narrowVotes_ = 0;
-    apply_(0.0f, 0.0f);
+    narrowVotes_ = 0; openVotes_ = 0;
+    blkEc_.clear(); blkN_ = 0; blkPos_ = 0; holdLeft_ = 0; prevFaded_ = false;
+    for (Moments& m : snap_) saveMoments_(m);
+    st_.fadeHold = false; st_.coreDb = 0.0f;
+    // ★★★ b101 opened past the listener's top (setBase): start AT their top, never at the wider ceiling
+    if (kind_ == Kind::SSB && baseHi_() < userHi_) apply_(0.0f, (float)baseHi_());
+    else apply_(0.0f, 0.0f);
+}
+
+void AutoPassband::setBase(double hz) {
+    const double b = hz > 0.0 ? hz : 0.0;
+    if (std::fabs(b - base_) < 1.0) return;
+    const double before = baseHi_();
+    base_ = b;
+    // ★ the listener's own width moved under the ceiling: every verdict starts again, as setUserHi's do
+    if (std::fabs(baseHi_() - before) >= 1.0 && fir_) retune();
 }
 
 void AutoPassband::apply_(float lo, float hi) {
@@ -93,6 +115,7 @@ void AutoPassband::apply_(float lo, float hi) {
     if ((int)t.size() != taps_ || !fir_->retune(t)) fir_ = std::make_unique<RealFir>(t, 1);
     curLo_ = lo; curHi_ = hi;
     st_.cut = !full;
+    st_.baseHz = (float)baseHi_();
     st_.loHz = full ? 0.0f : lo;
     st_.hiHz = full ? (float)userHi_ : hi;
 }
@@ -113,6 +136,7 @@ void AutoPassband::process(float* x, int n) {
         ++frames_;
         if (++sinceDecide_ >= decideEvery_) {
             sinceDecide_ = 0;
+            if (kind_ == Kind::SSB) fadeCheckSsb_();
             if (forceHi_ > 0.0f) apply_(forceLo_, forceHi_);
             else if (kind_ == Kind::SSB) decideSsb_(); else decideCw_();
         }
@@ -134,7 +158,14 @@ void AutoPassband::measureSsb_(const cf32* X) {
     for (int b = coreLo_; b < coreHi_; ++b) core += bandP_[(size_t)b];
     const double eps = 1e-20;
     const double ec = std::log((double)core + eps);
-    const double a = frames_ < 8 ? 1.0 / (frames_ + 1) : std::max(aMom_, 1.0 / (frames_ + 1));
+    blkEc_.push_back(ec);
+    /* ★★★ b101 OPENED (setBase under a wider ceiling): the first 0.5 s after a (re)start stays out of the moments. A
+     *  rebuilt chain starts from silence, and that rise from nothing is common to every band — measured: noise alone
+     *  correlated 0.5–0.8 in every band for ~10 s after a start, which opened noise to 4.5 kHz. Capped, the old code
+     *  exactly (nMeas_ == frames_). */
+    if (baseHi_() < userHi_ && frames_ < (int)(0.5f * fps_)) return;
+    const int fm = nMeas_++;
+    const double a = fm < 8 ? 1.0 / (fm + 1) : std::max(aMom_, 1.0 / (fm + 1));
     mC_ += a * (ec - mC_); mCC_ += a * (ec * ec - mCC_);
     for (int b = 0; b < nBands_; ++b) {
         const double e = std::log((double)bandP_[(size_t)b] + eps);
@@ -157,7 +188,7 @@ void AutoPassband::decideSsb_() {
     /* ★★ NOTHING TO FIT TO, NOTHING CUT. With no voice the core's log power barely moves (noise alone: a variance
      *  of ~0.05 over a 1 kHz band; a talker's syllables and pauses: well over 1). Fitting a passband to noise would
      *  leave the next voice to arrive cut until the evidence caught up. */
-    if (vc < 0.3) { propose_(0.0f, (float)userHi_, 0.0f); return; }
+    if (vc < 0.3) { propose_(0.0f, (float)baseHi_(), 0.0f); return; }   // ★★★ b101 the listener's own top (= userHi_ unless opened)
     /* ★★ A BAND COUNTS WHEN IT AND ITS INNER NEIGHBOUR BOTH CORRELATE. A three-band average leaked the voice
      *  outward — measured: 200–300 Hz kept for a 300 Hz transmitter, and a louder second talker's band at the top
      *  kept because the band below it was this voice's. Two in a row is as robust against one noisy band. */
@@ -175,6 +206,68 @@ void AutoPassband::decideSsb_() {
         std::fprintf(stderr, " -> %.0f-%.0f\n", lo, hi);
     }
     propose_((float)lo, (float)hi, 0.0f);
+}
+
+/* ★★ NOT ON: a bench experiment, off unless setFadeHold(true) (Stuart 12-04: SSB AUTO's decisions stay as they are). On
+ *  the 6190 kHz recordings it changed nothing that mattered: the cuts there were weak-signal ones, not fade-driven, and a
+ *  flat fade correlates the top with the core rather than breaking it (test-auto-bw-fade has the figures).
+ *  ★★★ b101 FADE HOLD (Stuart 12-04, a fading wide-audio SSB station on 6190 kHz). Each band is kept while its envelope
+ *  correlates with the voice core's; in a fade the upper bands sink into the noise while the core is still heard, the
+ *  correlation falls, four narrowing votes (2 s) cut the top — and after the fade the 5 s statistics take seconds more
+ *  to recover, so the top stayed cut well past every fade.
+ *  A FADE, judged at each decision (every 0.5 s block) on the core's own level: its ENVELOPE — the peak over the last
+ *  three blocks (1.5 s) — ≥ 10 dB under the reference (the second-highest block peak of the last 6 s), while still
+ *  ≥ 8 dB over the floor (the lowest block 20th percentile of those 6 s).
+ *   • 1.5 s, not one block: a speech PAUSE is evidence — syllables and pauses are what the correlation is made of —
+ *     and a single 0.5 s block straddling a pause looked faded (measured on RAF VOLMET 5450: 95 of 600 blocks). A
+ *     pause seldom outlasts 1.5 s; a QSB fade that matters does.
+ *   • over the floor: a fade (or a long pause) all the way to the floor puts the core AND the bands at the floor —
+ *     harmless to the statistics. It is the PART fade that hurts: core still there, the top under the noise.
+ *  The fade's blocks (all three of the first verdict, one per verdict after) are ROLLED BACK out of the moments, as if
+ *  they never happened, and narrowing is not voted on while faded and for 1 s after (the edges, part-faded, are not
+ *  caught). Widening is never held. The reference forgets in 6 s, so a station that simply gets quieter for good is
+ *  held ~5 s at most. A signal that never fades this way runs exactly the old code: the moments and votes untouched. */
+void AutoPassband::fadeCheckSsb_() {
+    if (!fadeHoldOn_) { blkEc_.clear(); return; }
+    if (blkEc_.empty()) return;
+    double mx = blkEc_[0];
+    for (double e : blkEc_) mx = std::max(mx, e);
+    const size_t k = blkEc_.size() / 5;
+    std::nth_element(blkEc_.begin(), blkEc_.begin() + (long)k, blkEc_.end());
+    const double low = blkEc_[k];
+    blkEc_.clear();
+    bool faded = false;
+    double ref = 0.0, floorL = 0.0, env = mx;
+    const int n = std::min(blkN_, kFadeRing);
+    if (n >= kFadeMinRing) {
+        double hi1 = -1e300, hi2 = -1e300; floorL = 1e300;
+        for (int i = 0; i < n; ++i) {
+            const double m = blkMax_[i];
+            if (m > hi1) { hi2 = hi1; hi1 = m; } else if (m > hi2) hi2 = m;
+            floorL = std::min(floorL, blkLow_[i]);
+        }
+        ref = hi2;
+        for (int j = 1; j < kFadeSpan; ++j) env = std::max(env, blkMax_[(blkPos_ - j + kFadeRing) % kFadeRing]);
+        faded = ref - env >= kFadeDropDb * kLnPerDb && env - floorL >= kFadeAboveDb * kLnPerDb;
+    }
+    static const bool dbg = std::getenv("VIBE_APB_FADE_DEBUG") != nullptr;
+    if (dbg) std::fprintf(stderr, "[apb-fade] max %.1f env %.1f low %.1f ref %.1f floor %.1f dB%s\n", mx / kLnPerDb, env / kLnPerDb,
+                          low / kLnPerDb, ref / kLnPerDb, floorL / kLnPerDb, faded ? " FADED" : "");
+    if (faded) {
+        // the first verdict covers the whole envelope (3 blocks); later ones only this block (the rest is out already)
+        loadMoments_(prevFaded_ ? snap_[0] : snap_[kFadeSpan - 1]);
+        holdLeft_ = kFadeRecover + 1;
+        narrowVotes_ = 0;
+    } else if (holdLeft_ > 0) {
+        --holdLeft_;
+    }
+    prevFaded_ = faded;
+    blkMax_[blkPos_] = mx; blkLow_[blkPos_] = low;
+    blkPos_ = (blkPos_ + 1) % kFadeRing; ++blkN_;
+    st_.fadeHold = holdLeft_ > 0;
+    st_.coreDb = (float)(mx / kLnPerDb);
+    std::swap(snap_[2], snap_[1]); std::swap(snap_[1], snap_[0]);
+    saveMoments_(snap_[0]);
 }
 
 /** ★ Widening is at once; narrowing needs four decisions running (2 s) and takes the widest of them. */
@@ -195,6 +288,21 @@ void AutoPassband::propose_(float lo, float hi, float tone) {
     const bool wider = lo < cLo - 1.0f || hi > cHi + 1.0f;
     const bool narrower = lo > cLo + 1.0f || hi < cHi - 1.0f;
     st_.toneHz = tone;
+    /* ★★★ b101 ABOVE THE LISTENER'S OWN TOP (opened outside the amateur bands, setBase): widening there is CONFIRMED like a
+     *  narrowing — four decisions running (2 s), going to the narrowest of them. At once, noise alone opened 2.7 → 4.5 kHz
+     *  for 12 s (a chance correlation of two top bands over the first seconds' short statistics; test-auto-bw-open).
+     *  Widening up to the listener's top stays at once. Never reached when not opened (the base IS the ceiling). */
+    const float baseHi = (float)baseHi_();
+    if (kind_ == Kind::SSB && wider && hi > std::max(cHi, baseHi) + 1.0f) {
+        if (openVotes_ == 0) openHi_ = hi; else openHi_ = std::min(openHi_, hi);
+        if (++openVotes_ < 4) {
+            const float upTo = std::max(cHi, std::min(hi, baseHi));
+            if (lo < cLo - 1.0f || upTo > cHi + 1.0f) { apply_(std::min(lo, cLo), upTo); narrowVotes_ = 0; }
+            return;
+        }
+        hi = std::max(openHi_, cHi);
+        openVotes_ = 0;
+    } else openVotes_ = 0;
     if (wider) {
         // widen the edge that asked at once; an edge that would narrow keeps its place
         apply_(std::min(lo, cLo), std::max(hi, cHi));
@@ -202,6 +310,7 @@ void AutoPassband::propose_(float lo, float hi, float tone) {
         return;
     }
     if (!narrower) { narrowVotes_ = 0; return; }
+    if (st_.fadeHold) { narrowVotes_ = 0; return; }   // ★★★ b101 a fade is no evidence for a narrower voice
     if (narrowVotes_ == 0) { narrowLo_ = lo; narrowHi_ = hi; }
     else { narrowLo_ = std::min(narrowLo_, lo); narrowHi_ = std::max(narrowHi_, hi); }
     if (++narrowVotes_ >= 4) { apply_(narrowLo_, narrowHi_); narrowVotes_ = 0; }

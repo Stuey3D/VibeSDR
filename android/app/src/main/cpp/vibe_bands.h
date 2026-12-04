@@ -214,6 +214,20 @@ inline bool inAmBroadcastBand(double hz, int region = defaultRegion()) {
     }
     return false;
 }
+/** ★★★ b101 (Stuart 12-04, revised ~12:00) MAY SSB AUTO OPEN PAST THE LISTENER'S TOP HERE? EVERYWHERE EXCEPT THE AMATEUR
+ *  BANDS. Stuart: the amateur bands get the congested wall of SSB (contest weekends) where a wider top only lets the
+ *  neighbour in; broadcast, maritime (6.2–6.4 MHz, where Europe's pirates sit), aeronautical (VOLMET opening to
+ *  3.5–3.8 kHz is accepted), utility and unallocated may open. Amateur = an "amateur" band of THIS table in this region
+ *  (so R2's 3.9–4.0 and 7.2–7.3 MHz are amateur there, R1's are broadcast), plus the LF / MF amateur bands the table
+ *  does not name (2200 m 135.7–137.8 kHz, 630 m 472–479 kHz — as the dial's band strip, src/constants/bandPlan.ts).
+ *  ★ 60 m is the table's 5258.5–5406.5 kHz: RAF VOLMET on 5450 opens. */
+inline bool ssbAutoMayOpen(double hz, int region = defaultRegion()) {
+    if (!(hz > 0)) return false;
+    if ((hz >= 135700.0 && hz <= 137800.0) || (hz >= 472000.0 && hz <= 479000.0)) return false;
+    for (const auto& b : namedBands(region))
+        if (hz >= b.lo && hz <= b.hi && std::strstr(b.label, "amateur")) return false;
+    return true;
+}
 /** The AM family's wire names: AM, synchronous AM (both sidebands, upper, lower), ECSS (either side), AM stereo. */
 inline bool amFamilyMode(const std::string& m) {
     return m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "ecssu" || m == "ecssl" || m == "amst" || m == "dsb";

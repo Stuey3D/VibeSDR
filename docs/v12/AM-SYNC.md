@@ -348,6 +348,29 @@ to the layout we have now with just the sync button."*
   The client sends `autobw off` first (once per drag), then the edge, starting from what the sliders showed. Reasons:
   it is what a TEF668x radio does when a bandwidth is picked by hand, and the other choice (AUTO stays on with the drag
   as its new ceiling) leaves a listener dragging a slider whose effect they cannot see. Turning AUTO back on is one tap.
+- **★★★ b101 (Stuart 12-04) — except SSB's voice top.** In USB/LSB with the edges unlinked, a drag of the OUTER edge (USB's
+  high slider, LSB's low) keeps AUTO ON and makes the dragged width its ceiling — the bandwidth message reaches
+  `AutoPassband::setUserHi`, which restarts its verdicts under the new top (3 s of evidence). The old working sequence
+  was drag then press AUTO; this is that in one step. No `autobw` message is sent, the key, its 4-s press guard and the
+  remembered `autoBwPass` are untouched, and the clients drop AUTO's old cut from the drawing at once
+  (`bwAuto.ts` `dragKeepsAuto` / `ceilingMoved`; web `dragEdge`, app `ModeSelector.dragBw` + `onCeiling`). The inner
+  edge, CW, the AM family, WFM: unchanged (manual override). Stuart: SSB AUTO's own decisions do not change (the fade
+  hold measured 12-04 stays off — `setFadeHold`, bench only).
+- **★★★ b101 (Stuart 12-04) — SSB AUTO may open past the listener's top, anywhere but the amateur bands.** (First
+  broadcast bands only; revised ~12:00: maritime and aero have no contest-weekend wall of SSB — the 6.2–6.4 MHz pirates
+  sit in the maritime band, and VOLMET opening to 3.5–3.8 kHz is accepted.) The server decides per dial
+  (`vibebands::ssbAutoMayOpen`: not inside an "amateur" band of `vibe_bands.h`'s table for this region — so R2's 3.9–4.0
+  and 7.2–7.3 MHz stay capped — nor 2200 m / 630 m, which that table does not name) and tells the pipeline
+  (`RxPipeline::setAutoPassbandOpen(AutoPassband::kOpenHz = 4500)`; on retune, on a listener's retune, and on the meta
+  cadence for a replaced pipeline). While AUTO is on in USB/LSB there and the listener is narrower, the SSB chain
+  demodulates to 4.5 kHz and `AutoPassband::setBase` keeps the listener's top: it starts there, falls back there with
+  nothing to fit to, and goes above it only when the correlation rule keeps the bands above — confirmed on four decisions
+  (2 s) and with the first 0.5 s after a (re)start kept out of the statistics (noise alone opened to 4.5 kHz for 12 s
+  without either: the start-up rise from silence correlates every band). Amateur bands, CW, the AM family, AUTO off:
+  bit-identical (test-auto-bw-open; the replays in the commits). The readouts are unchanged: the edge labels show the
+  width AUTO chose. ★ Never while a decoder reads the listener (its IQ tap or its audio): the wider chain runs at another
+  channel rate (NAVTEX 518: 12 → 16 kS/s) and the tap would differ (2450 → 2429 characters) — data modes keep today's
+  chain bit for bit (`ssbChainBw_`).
   The server never infers it from a bandwidth frame, because a mode change carries edges too and is not a drag.
 - **The AM AUTO BW rows are gone** (web audio menu, app audio sheet — both unreleased); the app keeps the AM SYNC
   readout line. FM's A-BW button stays where FM-DX listeners know it, in step with AUTO (the same switch).

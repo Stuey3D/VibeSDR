@@ -12836,6 +12836,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //    change) starts AM AUTO afresh at ±5 kHz; tuning keys through neighbouring channels keep its width (Stuart 12-03)
         if (std::fabs(c->vfoHz - c->amAutoAtHz) > vibedsp::RxPipeline::kAmAutoJumpHz) { c->rx->amAutoNewStation(); c->amAutoAtHz = c->vfoHz; }
         else if (c->amAutoAtHz == 0) c->amAutoAtHz = c->vfoHz;
+        c->rx->setAutoPassbandOpen(apbOpenFor(c->vfoHz));   // ★★★ b101 SSB AUTO's ceiling for this listener's dial
         c->rx->setTune(resid, rxModeFor(mp), bw);
         c->satRxMode = rxModeFor(mp); c->satBw = bw;   // ★ V12 sat Doppler: what satApplyClient re-points the NCO with
         // ★★ ITS NAME IN ITS OWN LOG LINES ("[pilot] …") — this listener and this dial, fixed here where both change.
@@ -24762,6 +24763,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::string md; { std::lock_guard<std::recursive_mutex> lk(modeMtx); md = mode; }
         return sharedAutoBwFor(md);
     }
+    /** ★★★ b101 (Stuart 12-04) SSB AUTO's ceiling at a dial: AutoPassband::kOpenHz anywhere but an amateur band of the
+     *  server's band plan (vibebands::ssbAutoMayOpen), 0 in one (capped at the listener's top, exactly as before). Set on
+     *  the pipeline when the dial moves (retune, clientRetune) and re-checked on the meta cadence (sendBwAutoAll) — a
+     *  pipeline replaced on a mode change, a landing or a shared-dial adopt that moved the dial without retune(). */
+    static double apbOpenFor(double dialHz) {
+        return vibebands::ssbAutoMayOpen(dialHz) ? vibedsp::AutoPassband::kOpenHz : 0.0;
+    }
     std::string bwAutoJson(vibedsp::RxPipeline* P, const std::string& md, double bw, bool on) {
         using RM = vibedsp::RxPipeline::Mode;
         auto num = [](double v) { char b[32]; snprintf(b, sizeof b, "%.0f", v); return std::string(b); };
@@ -24784,7 +24792,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const auto st = P->autoPassbandStatus();
                 cut = st.cut;
                 // ★ SSB: only the edge AUTO moved (the bottom at 0 Hz or the top at the listener's width is theirs: null)
-                const bool loCut = st.loHz > 0.5f, hiCut = st.hiHz < bw - 1.0;
+                // ★★★ b101 …or, opened outside the amateur bands (setAutoPassbandOpen), the top AUTO took ABOVE the listener's
+                const bool open = P->autoPassbandOpenNow();
+                // ★ opened: judged against the top the DSP thread has APPLIED (st.baseHz) — a drag's new width reaches it a
+                //   block later, and judged against `bw` meanwhile the old top read as a cut (the readout flicked back)
+                const double top = open && st.baseHz > 0.0f ? (double)st.baseHz : bw;
+                const bool loCut = st.loHz > 0.5f, hiCut = st.hiHz < top - 1.0 || (open && st.hiHz > top + 1.0);
+                if (open) cut = loCut || hiCut;   // ★ opened but sitting at the listener's own top: nothing to draw
                 if (md == "lsb")                   { if (hiCut) lo = num(-st.hiHz); if (loCut) hi = num(-st.loHz); }
                 else if (md == "cwu" || md == "cwl" || md == "cw") { lo = num(st.loHz - bw * 0.5); hi = num(st.hiHz - bw * 0.5); }
                 else                               { if (loCut) lo = num(st.loHz); if (hiCut) hi = num(st.hiHz); }
@@ -24807,6 +24821,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!c) continue;
                 std::string j;
                 { std::lock_guard<std::mutex> lk(c->mtx);   // ★ the pipeline is replaced under mtx on a mode change
+                  if (c->rx) { const double w = apbOpenFor(c->vfoHz); if (c->rx->autoPassbandOpen() != w) c->rx->setAutoPassbandOpen(w); }
                   j = bwAutoJson(c->rx.get(), c->mode, c->bwHz, c->autoBwOn.load()); }
                 if (j == c->lastBwAuto) continue;
                 c->lastBwAuto = j;
@@ -24818,6 +24833,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //   first peer told every other listener nothing had changed)
         std::string md; double bw;
         { std::lock_guard<std::recursive_mutex> lk(modeMtx); md = mode; bw = rxBwHz; }
+        { const double w = apbOpenFor(audioFreq.load()); if (rx.autoPassbandOpen() != w) rx.setAutoPassbandOpen(w); }   // ★★★ b101
         const std::string j = bwAutoJson(&rx, md, bw, sharedAutoBwFor(md));
         if (j == lastBwAuto_) return;
         lastBwAuto_ = j;
@@ -25067,6 +25083,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 freq = freq < lo ? lo : hi;
             }
             audioFreq.store(freq);
+            rx.setAutoPassbandOpen(apbOpenFor(freq));   // ★★★ b101 SSB AUTO's ceiling for where the dial now is
             rx.setTune(vfoOffsetNow(), rxModeDial(), rxBwHz);
             { std::lock_guard<std::mutex> rl(rdsS.rdsMtx); rdsS.rdsPsName.clear(); rdsS.rdsText.clear(); rdsS.rdsPi = -1; }
             rdsS.stereoDetected.store(false);
@@ -25101,6 +25118,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
 
         audioFreq.store(freq);
+        rx.setAutoPassbandOpen(apbOpenFor(freq));   // ★★★ b101 SSB AUTO's ceiling for where the dial now is
         // ★★★ TUNING INTO A CAPPED BAND MUST BRING THE GAIN DOWN WITH IT. Without this the whole
         //     feature is walk-aroundable in the most ordinary way possible: set maximum gain on
         //     HF, where the owner allows it, then tune to Broadcast FM — and the front end is

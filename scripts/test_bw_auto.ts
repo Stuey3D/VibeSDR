@@ -5,7 +5,7 @@
  * ★ SILENT: no audio, no network.
  */
 import { readFileSync } from 'node:fs';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
+import { AUTO_BW_HELP, autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -71,7 +71,7 @@ ok(/autoBw=\{autoBwOffered\(icom \? \[\] : autoBwModes, status\.mode\)/.test(scr
 const html = readFileSync('web/client/index.html', 'utf8'), main = readFileSync('web/client/src/main.ts', 'utf8');
 ok(/<button class="btn" id="bwAuto" hidden/.test(html) && !/id="amAutoBwRow"/.test(html), 'web: the AUTO key starts hidden; the AM AUTO BW row is gone (moved)');
 ok(/setHidden\(\$\('bwAuto'\), !autoBwOffered\(autoBwModesSrv, spec\.mode\)\)/.test(main), 'web: shown from the server\'s list');
-ok((main.match(/autoOffForDrag\(\);/g) || []).length === 2, 'web: both sliders are a manual override');
+ok((main.match(/dragEdge\('(low|high)'\);/g) || []).length === 2 && /function dragEdge[^]*?autoOffForDrag\(\);/.test(main), 'web: both sliders go through dragEdge — a manual override unless it is SSB\'s voice top');
 const shim = readFileSync('android/app/src/main/cpp/local_sdr_shim.cpp', 'utf8');
 ok(/"autoBwModes\\":/.test(shim) && /\{\\"type\\":\\"bwauto\\"/.test(shim), 'server: lists the modes and reports what AUTO did');
 ok(!/"nfm"/.test(shim.slice(shim.indexOf('const char* fam[]'), shim.indexOf('const char* fam[]') + 200)), 'server: NFM is not listed (no automatic width helped it)');
@@ -139,6 +139,41 @@ ok(/autoBwPassSentRef\.current = false; autoBwReportRef\.current = null;/.test(s
    'app: stated again on every connect, from the server\'s report');
 ok(/if \(autoBw\.onDragOff\) autoBw\.onDragOff\(\); else autoBw\.onToggle\(false\);/.test(ms), 'app: ModeSelector\'s drag uses onDragOff');
 ok(/impl->rx\.setAmAutoBandwidth\(g_autoBwPassOn\.load/.test(shim), 'server: a fresh Impl gets the passband AUTO back (it reported on, ran off)');
+
+ok(JSON.stringify(shownEdges({ low: 50, high: 2700 }, true, { on: true, cut: true, lo: null, hi: 4275 })) === JSON.stringify({ low: 50, high: 4275 }),
+   'b101 opened in a broadcast band: the server reports a top ABOVE the listener\'s — the sliders and edge labels show it as reported');
+ok(/filterLow > ownLow \|\| filterHigh < ownHigh/.test(ms), 'app: "narrowed" only when narrower than the listener\'s own (opened is wider)');
+console.log('── b101 SSB: dragging the voice\'s top keeps AUTO on as its ceiling (Stuart 12-04) ──');
+ok(dragKeepsAuto('usb', 'high', false) && dragKeepsAuto('USB', 'high', false), 'USB, the high edge (the voice\'s top): AUTO stays on');
+ok(dragKeepsAuto('lsb', 'low', false), 'LSB, the low edge (its top — the edges are negative): AUTO stays on');
+ok(!dragKeepsAuto('usb', 'low', false) && !dragKeepsAuto('lsb', 'high', false), 'the inner edge (by the carrier): still a manual override');
+ok(!dragKeepsAuto('usb', 'high', true), 'SYNC on (a linked drag moves both edges): a manual override');
+ok(['cwu', 'cwl', 'am', 'sam', 'sau', 'ecssu', 'ecssl', 'dsb', 'wfm', 'nfm'].every((m) => !dragKeepsAuto(m, 'high', false) && !dragKeepsAuto(m, 'low', false)),
+   'CW, the AM family (ECSS too), DSB, WFM, NFM: every drag is still a manual override');
+const was = { on: true, cut: true, lo: 125, hi: 2275 };
+const now = ceilingMoved(was);
+ok(!!now && now.on && !now.cut && now.lo === null && now.hi === null, 'the old cut is dropped from the drawing at once (the server restarts under the new top)');
+ok(JSON.stringify(shownEdges({ low: 50, high: 4500 }, true, now)) === JSON.stringify({ low: 50, high: 4500 }), '…so the slider shows the dragged top, not the old cut');
+ok(ceilingMoved(null) === null && JSON.stringify(ceilingMoved({ on: false, cut: false, lo: null, hi: null })) === JSON.stringify({ on: false, cut: false, lo: null, hi: null }),
+   'no report / AUTO off: nothing invented');
+{ // the session: AUTO pressed on (remembered), the voice\'s top dragged → the server still on, the choice still on
+  const store = new Map<string, unknown>(); const srv = connect(store, 'usb');
+  press(store, srv, 'usb', true);
+  if (!dragKeepsAuto('usb', 'high', false)) srv.on = false;
+  ok(srv.on && store.get('autoBwPass') === true, 'the drag of the top: AUTO on at the server, the remembered choice untouched');
+}
+const dragFn = main.slice(main.indexOf('function dragEdge'), main.indexOf('function fmtHz'));
+ok(/dragKeepsAuto\(spec\.mode, edge, bwSync\)/.test(dragFn) && /bwAutoState = ceilingMoved\(bwAutoState\); return;/.test(dragFn),
+   'web: the top\'s drag keeps AUTO and redraws without the old cut');
+ok(!/autoBwOut|recentPress|setToggleTo|rememberAutoBw|savePref/.test(dragFn.slice(0, dragFn.indexOf('autoOffForDrag();'))),
+   'web: …sending no AUTO message, touching neither the key, its 4-s press guard nor the remembered choice');
+ok(/if \(autoBw\?\.on && dragKeepsAuto\(current, edge, bwSync\)\) \{ autoBw\.onCeiling\?\.\(\); onFilterBoth\?\.\(low, high\); return; \}/.test(ms)
+   && (ms.match(/dragBw\([^)]*, '(low|high)'\)/g) || []).length === 4, 'app: ModeSelector\'s drag — the same rule, every slider naming its edge');
+ok(/onCeiling: \(\) => \{ if \(!scanLockRef\.current && !askLocked\(dialStateRef\.current\)\) setBwAutoState\(ceilingMoved\); \}/.test(scr),
+   'app: the screen drops the old cut (not while the dial is held back — the width is then not sent)');
+
+ok(html.includes(`id="bwAuto" hidden title="${AUTO_BW_HELP.replace(/'/g, '&#39;')}"`) && (ms.match(/accessibilityHint=\{AUTO_BW_HELP\}/g) || []).length === 2,
+   'the AUTO key\'s help: the web title and both app keys\' hint are the one text (AUTO_BW_HELP)');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

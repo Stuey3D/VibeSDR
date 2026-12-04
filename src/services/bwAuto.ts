@@ -94,3 +94,27 @@ export function autoBwRestate(o: {
   if (typeof o.want !== 'boolean' || o.joiner || !autoBwPassMode(o.modes, o.mode)) return null;
   return o.server === o.want ? null : o.want;
 }
+
+/* ★★★ b101 (Stuart 12-04) IN SSB, DRAGGING THE VOICE'S TOP KEEPS AUTO ON AND SETS ITS CEILING. AUTO never cuts past the
+ *  listener's width (the server's AutoPassband takes the passband as its ceiling: `setUserHi`), so the working sequence
+ *  was "drag, then press AUTO" — and a drag alone turned AUTO off for the session. The drag of that one edge now does
+ *  both in one step: AUTO stays on (key lit, readout "Auto"), the new width goes to the server as always, and AUTO trims
+ *  under the new top. The edge is the OUTER one — the voice's top: USB's high slider, LSB's low (its edges are negative,
+ *  the top of the audio is the most negative). Only with the edges unlinked (SYNC off): a linked drag moves both.
+ *  Everything else — the inner edge, CW, the AM family, WFM — stays a manual override (AUTO off for the session). */
+export function dragKeepsAuto(mode: unknown, edge: 'low' | 'high', linked: boolean): boolean {
+  if (linked) return false;
+  const m = String(mode ?? '').toLowerCase();
+  return (m === 'usb' && edge === 'high') || (m === 'lsb' && edge === 'low');
+}
+
+/** What AUTO will report once the server has the new ceiling: on, the passband whole again — `setUserHi` restarts its
+ *  verdicts at the new width (autobw.cpp configure → retune) — until it has 3 s of evidence under the new top. Drawn at
+ *  once so the slider follows the finger instead of snapping back to the old cut until the server's report arrives. */
+export function ceilingMoved(st: BwAutoState | null): BwAutoState | null {
+  return st && st.on ? { on: true, cut: false, lo: null, hi: null } : st;
+}
+
+/** ★★★ b101 THE AUTO KEY'S HELP — one text for the web key's title and the app key's accessibility hint (AGENTS.md: the
+ *  copy that says how a control works moves with it). The web's index.html carries the same words (test_bw_auto checks). */
+export const AUTO_BW_HELP = "AUTO bandwidth: fits the passband to the signal to cut out noise. AM opens to the station's full width. SSB stops at 2.7 kHz in the amateur bands and opens up elsewhere. Drag the upper edge to let it go higher.";
