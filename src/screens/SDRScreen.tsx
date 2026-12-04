@@ -18314,7 +18314,8 @@ export default function SDRScreen({ route, navigation }: Props) {
            *   `fmNbx` is every mode BUT WFM, so it is not offered — or claimed — on broadcast FM. */
           dspNr={hwNrLevel > 0 || serverNrOn /* ★★ b101 a server's own NR lights it too (its mark + NR) */}
           dspNb={((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn}
-          dspAn={hetNotchMode ? false : (isLocal ? hwNotch : netNotch)}
+          dspAn={/* ★★ b101 AM family: the whistle notch IS the auto notch there (Stuart 12-04: AN missing) */
+            hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
           onFreqTap={onFreqOpen}
           onModeTap={onModeOpen}
           freqUnit={freqUnit}

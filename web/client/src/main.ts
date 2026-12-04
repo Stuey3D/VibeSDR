@@ -7535,7 +7535,9 @@ function updateStatus() {
      *  a commit that claimed to cure it. Fixing the half you came to fix is exactly what AGENTS.md
      *  warns about: "verify the whole sentence, not the part you came to fix." */
     const nbOn    = on2('nbxBtn');
-    const notchOn = on2('notch') && !hetNotchMode();   // ★★ b101 in the AM family the key is the whistle notch: no AN badge
+    // ★★ b101 in the AM family the key IS the whistle notch (notchPaint shows its own state) — still an auto notch, so AN
+    //    shows there too (Stuart 12-04: "auto notch icon is missing in the control deck, there should be NRxx NB AN")
+    const notchOn = on2('notch');
     /* ★★ BOXED, LIKE THE APP. Two or three bare letters at the end of a dense status row read as
      *  leftover text; the app gives them a tinted pill so they say "this is ON" at a glance, and
      *  the two clients should not disagree about what an enabled setting looks like. */
