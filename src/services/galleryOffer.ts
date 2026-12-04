@@ -10,6 +10,8 @@
  *   PIN the page has not been given (401): no button from this — the PIN case is the caller's (it shows the key with no
  *   caption and asks for the PIN, so no count leaks).
  */
+import { galleryLiveNow, withLiveNow } from '../utils/galleryLive';
+
 export type Getter = (path: string) => Promise<any | null>;
 
 export interface GalleryOffer {
@@ -21,6 +23,8 @@ export interface GalleryOffer {
   newest: { k: string; t: number } | null;
   /** the caption after "GALLERY · " — '' when nothing worth saying */
   line: string;
+  /** ★★ b101 items being received right now (gallery.json "liveNow" — 0 on an older server) */
+  liveNow: number;
 }
 
 /** ★ The filter chips' own words (the web's #galFilter, the app's GalleryOverlay KINDS) — a kind not listed is shown in capitals. */
@@ -50,7 +54,7 @@ const fmt = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 /** ★★ The landing button's gate (AGENTS.md: no dead controls) and its caption —
  *  "12 today · newest METEOR 3 h ago", or "340 kept · nothing new today". */
 export async function galleryOffer(get: Getter, nowSec = Math.floor(Date.now() / 1000)): Promise<GalleryOffer> {
-  const none: GalleryOffer = { show: false, today: 0, count: 0, newest: null, line: '' };
+  const none: GalleryOffer = { show: false, today: 0, count: 0, newest: null, line: '', liveNow: 0 };
   let j: any = null;
   try { j = await get('/vibeserver/gallery.json?offset=0&limit=1&since=86400'); } catch { j = null; }
   if (!j || typeof j !== 'object' || j.error || j.enabled === false) return none;
@@ -60,11 +64,14 @@ export async function galleryOffer(get: Getter, nowSec = Math.floor(Date.now() /
   const knowsSince = typeof j.since === 'number';
   const count = n0(j.count) || n0(j.total) || items.length;
   const today = knowsSince ? n0(j.total) : (it && nowSec - it.t <= 86400 ? 1 : 0);
-  if (!count && !today) return none;
+  // ★★ b101 LIVE NOW: "· 2 live now" from the same answer (the landing asks nothing more)
+  const liveNow = galleryLiveNow(j);
+  if (!count && !today && !liveNow) return none;
   const newest = it && nowSec - it.t <= 86400 ? { k: String(it.k), t: it.t } : null;
   let line = '';
   if (newest && knowsSince) line = `${fmt(today)} today · newest ${galleryKindWord(newest.k)} ${galleryAgeWords(newest.t, nowSec)}`;
   else if (newest) line = `newest ${galleryKindWord(newest.k)} ${galleryAgeWords(newest.t, nowSec)}`;
-  else line = `${fmt(count)} kept · nothing new today`;
-  return { show: true, today, count, newest, line };
+  else if (count) line = `${fmt(count)} kept · nothing new today`;
+  line = withLiveNow(line, liveNow);
+  return { show: true, today, count, newest, line, liveNow };
 }

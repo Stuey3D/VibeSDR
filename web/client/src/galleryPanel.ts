@@ -41,6 +41,9 @@ import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, G
 // ★★ b101 ROTATE in the item viewer, one copy for the web and the app
 import { GALLERY_ROT_KEY, GALLERY_ROT_HINT, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl,
          galleryRotLabel, type GalleryRot } from '../../../src/utils/galleryRotate';
+// ★★ b101 LIVE NOW — items being received right now, and watching one (galleryLive.ts; the rules src/utils/galleryLive.ts)
+import { bindLive, liveClose, liveListShow, liveListStop, liveRowsInsert, openLive } from './galleryLive';
+import { galleryKnowsLive } from '../../../src/utils/galleryLive';
 
 /** What the gallery uses of main.ts — handed in once (bindGallery) before anything here runs. */
 export interface GalleryHost {
@@ -76,7 +79,30 @@ export function galFromTop(): void { galPage = 1; galScroll = 0; galOpenedRow = 
 /** The receiver's GALLERY key and the SATELLITE window's: the newest page (where the list was scrolled is kept, as before). */
 export function galPageOne(): void { galPage = 1; }
 /** The viewer closed: a translation, a sky plot or charts still on their way are dropped (closeGalleryViewer). */
-export function galClosed(): void { galTrReset(); galSkySeq++; galTlmSeq++; }
+export function galClosed(): void { galTrReset(); galSkySeq++; galTlmSeq++; liveClose(); liveListStop(); }
+/* ★★ b101 LIVE NOW's view of the panel (bound on first use: H is set by then) */
+let liveBound = false;
+function liveBind(): void {
+  if (liveBound) return;
+  liveBound = true;
+  bindLive({
+    galUrl: (p) => galUrl(p),
+    basePath: H.basePath,
+    showView: () => {
+      galScroll = $('galleryPanel').scrollTop; galOpenedRow = -1;
+      galMeshHide();
+      $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true;
+      $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false; liveListShow(false);
+      $('galAdmin').hidden = true; galViewing = true;
+      galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;
+      galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
+      $('galleryPanel').scrollTop = 0;
+      $('galBack').focus({ preventScroll: true });
+    },
+    openSaved: (it) => { void openGalleryItem(it as unknown as GalleryItem); },
+    listShowing: () => galPage === 1 && !$('galList').hidden && $('galView').hidden && !!document.getElementById('galleryPanel')?.classList.contains('open'),
+  });
+}
 /** A filter key (#galFilter [data-kind]) pressed: its kind, lit, from its newest page. */
 export function galSetKind(b: HTMLButtonElement): void {
   galKind = b.dataset.kind || '';
@@ -487,6 +513,9 @@ async function renderGallery(page = galPage) {
       galKindsPaint(ks, kk);
       if (kk !== galKind) { galKind = kk; galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); return; }
     }
+    // ★★ b101 LIVE NOW at the top of the first page — only a server that streams them ("live":true); none, nothing drawn
+    liveBind();
+    if (r.ok && !j.error && galleryKnowsLive(j) && page === 1) void liveRowsInsert((row) => openLive(row)); else liveListStop();
     let paged = typeof j.total === 'number';
     if (r.ok && !j.error && !paged) {   // ★ an older server: its newest 300, no pages
       r = await fetch(galUrl(`/vibeserver/gallery.json?limit=300${galKind ? `&kind=${galKind}` : ''}`), { cache: 'no-store' });
@@ -809,6 +838,8 @@ function galShowMesh(it: GalleryItem, body: string) {
   }
 }
 function galleryBack() {
+  liveClose();   // ★★ b101 a live view's socket closes with BACK
+  liveListShow(true);
   galMeshHide();
   passRecordHide();   // ★★ beta98 the pass record goes with BACK
   if (!$('galList').childElementCount) { void renderGallery(); return; }
@@ -822,6 +853,8 @@ function galleryBack() {
   row?.focus({ preventScroll: true });
 }
 async function openGalleryItem(it: GalleryItem) {
+  liveClose();   // ★★ b101 (a live view that has just been saved opens here)
+  liveListShow(false);
   galRotNow = 0;   // ★★ b101 until galRotPaint reads this item's own turn
   const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
   ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';

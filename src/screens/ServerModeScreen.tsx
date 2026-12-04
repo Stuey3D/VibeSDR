@@ -9,6 +9,7 @@ import DxScanSetup, { collectDxScan, parseDxScan, type DxScanModel } from '../co
 import AdsbFeedSetup from '../components/AdsbFeedSetup';   // ★★ V12 beta96 share ADS-B with flight trackers
 import AircraftFeedsSetup, { AirSeaMapLimits } from '../components/AircraftFeedsSetup';   // ★★ V12 beta96 feed sources + the AIR & SEA map's limits
 import { feedsBlob, feedStatusLines, feedTitle, mapTimeMinOf, mapViewersLine, mapViewersOf, parseFeeds, MAP_VIEWERS_DEFAULT, type FeedSource } from '../utils/aircraftFeeds';
+import { galleryLiveViewersOf, GALLERY_LIVE_VIEWERS_DEFAULT } from '../utils/galleryLive';   // ★★ b101 LIVE NOW's limit
 import { adsbFeedOffered, adsbFeedStatusLine, collectAdsbFeed, parseAdsbFeed, type AdsbFeedModel } from '../utils/adsbFeed';
 import RspSetupCard from '../components/RspSetupCard';
 import { RSP_DEFAULTS, readRspCard, rspCaps, type RspCard } from '../services/rspCard';
@@ -498,6 +499,8 @@ const K = {
   aircraftFeeds: 'vs_aircraftfeeds',
   /** ★★ V12 beta96 the standalone AIR & SEA map's limits (ServerConfig::mapViewers, default 20; mapTimeMin, 0 = none). */
   mapViewers: 'vs_mapviewers', mapTimeMin: 'vs_maptimemin',
+  /** ★★ b101 LIVE NOW's limit (ServerConfig::galleryLiveViewers, default 10, 0 = no limit). */
+  galleryLiveViewers: 'vs_galleryliveviewers',
   /** ★★ V12 the gallery — size (MB), may everyone see it, are listeners' decodes kept. Absent = 100 / yes / yes. */
   galleryMb: 'vs_gallerymb', galleryPublic: 'vs_gallerypublic', gallerySaveLive: 'vs_gallerysavelive',
   /** ★★ V12 beta94 the COMMUNITY MAP (vibe_community.h) — the owner's switch. Absent = off. */
@@ -809,6 +812,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   /** ★★ V12 beta96 the standalone AIR & SEA map's limits and its viewers now. */
   const [mapViewers, setMapViewers] = useState(MAP_VIEWERS_DEFAULT);
   const [mapTimeMin, setMapTimeMin] = useState(0);
+  const [galleryLiveViewers, setGalleryLiveViewers] = useState(GALLERY_LIVE_VIEWERS_DEFAULT);   // ★★ b101 LIVE NOW's limit
   const [mapViewersNow, setMapViewersNow] = useState('');
   /** ★★ V12 VibeAGC for SDRplay: 0 automatic (on with the OpenRSP driver), 1 on, 2 off — drawn only for an RSP. */
   const [rspVibeAgc, setRspVibeAgc] = useState(0);
@@ -2015,6 +2019,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           { const fs2 = g(K.aircraftFeeds); if (fs2 != null) setFeeds(parseFeeds(fs2)); }   // ★★ V12 beta96 feed sources
           { const mv = g(K.mapViewers); if (mv != null && mv !== '') setMapViewers(mapViewersOf(mv)); }
           { const mt = g(K.mapTimeMin); if (mt != null && mt !== '') setMapTimeMin(mapTimeMinOf(mt)); }
+          { const lv = g(K.galleryLiveViewers); if (lv != null && lv !== '') setGalleryLiveViewers(galleryLiveViewersOf(lv)); }
           { const gm = g(K.galleryMb); if (gm != null && gm !== '' && Number.isFinite(Number(gm))) setGalleryMb(Math.max(0, Number(gm))); }
           { const gp = g(K.galleryPublic); if (gp != null) setGalleryPublic(gp !== '0'); }
           { const gs = g(K.gallerySaveLive); if (gs != null) setGallerySaveLive(gs !== '0'); }
@@ -2737,6 +2742,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     pskrOn, pskrCall, pskrAntenna, wsprnetOn, wsprnetCall, dmrIdLookup,   // ★★ V12 beta90
     dxJson, afJson, afProblem,   // ★★ beta96
     feedsJson: feedsBlob(feeds), mapViewers, mapTimeMin,   // ★★ beta96 feed sources + the AIR & SEA map's limits
+    galleryLiveViewers,   // ★★ b101 LIVE NOW's limit
     rspCard, ppbText,
   };
 
@@ -2799,6 +2805,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     adsbFeed: live.current.afJson,
     // ★★ V12 beta96 server-level aircraft feed sources + the standalone AIR & SEA map's limits — VibeServerBoot applies them
     aircraftFeeds: live.current.feedsJson, mapViewers: live.current.mapViewers, mapTimeMin: live.current.mapTimeMin,
+    galleryLiveViewers: live.current.galleryLiveViewers,   // ★★ b101 LIVE NOW's limit (VibeServerBoot: setGalleryLiveViewers)
     galleryMb: live.current.galleryMb, galleryPublic: live.current.galleryPublic, gallerySaveLive: live.current.gallerySaveLive,
     communityMap: live.current.communityMap, communityOff: live.current.communityOff,   // ★★ V12 beta94
     // ★★ V12 beta98 maps + gallery on the landing / directory — VibeServerBoot applies them (setLandingLinks)
@@ -2987,7 +2994,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.landingMap, live.current.mapOn ? live.current.mapWhich : ''], [K.landingModes, live.current.mapOn ? live.current.mapModes : ''],
       [K.mapKeep, live.current.mapKeep ? '1' : '0'], [K.bgMode, live.current.bgWhole ?? ''],
       [K.bgDecode, live.current.bgJson], [K.dxScan, live.current.dxJson], [K.adsbFeed, live.current.afJson], [K.aircraftFeeds, live.current.feedsJson],
-      [K.mapViewers, String(live.current.mapViewers)], [K.mapTimeMin, String(live.current.mapTimeMin)], [K.galleryMb, String(live.current.galleryMb)],
+      [K.mapViewers, String(live.current.mapViewers)], [K.mapTimeMin, String(live.current.mapTimeMin)], [K.galleryLiveViewers, String(live.current.galleryLiveViewers)], [K.galleryMb, String(live.current.galleryMb)],
       [K.galleryPublic, live.current.galleryPublic ? '1' : '0'], [K.gallerySaveLive, live.current.gallerySaveLive ? '1' : '0'],
       [K.communityMap, live.current.communityMap ? '1' : '0'], [K.communityOff, live.current.communityOff],
       [K.landingLinks, live.current.landingLinks], [K.landingLinksWhere, live.current.landingLinksWhere],   // ★★ V12 beta98
@@ -4085,7 +4092,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 <View style={[styles.card, { borderColor: C.border }]}>
                   <AirSeaMapLimits C={C} F={F} viewers={mapViewers} minutes={mapTimeMin} status={mapViewersNow}
                     onViewers={(n) => { setMapViewers(n); void AsyncStorage.setItem(K.mapViewers, String(n)); }}
-                    onMinutes={(n) => { setMapTimeMin(n); void AsyncStorage.setItem(K.mapTimeMin, String(n)); }} />
+                    onMinutes={(n) => { setMapTimeMin(n); void AsyncStorage.setItem(K.mapTimeMin, String(n)); }}
+                    liveViewers={galleryLiveViewers}
+                    onLiveViewers={(n) => { setGalleryLiveViewers(n); void AsyncStorage.setItem(K.galleryLiveViewers, String(n)); }} />
                 </View>
   </>);
   /* ★★★ b100 MAPS AND GALLERY — ONE SECTION (Stuart 11-30: "air and sea map and the maps/gallery on landing screen should be 1
