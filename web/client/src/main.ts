@@ -8597,9 +8597,29 @@ async function showSplashConditions(): Promise<void> {
   } catch { /* decoration only */ }
 }
 
+/** ★ 12-04 (Stuart, Lenovo: leaving the gallery showed the backdrop's labels 3–4× too big for ~10 s). Drawn while the
+ *  landing is hidden, the canvas measures 0×0, falls back to its 640×360 floor, and is then stretched over the whole
+ *  window — the stamps with it. A hidden canvas is never drawn: it waits (one ResizeObserver) until it has a size. */
+let splashSpectroWait: ResizeObserver | null = null;
+function splashSpectroHidden(cv: HTMLCanvasElement): boolean {
+  if (cv.clientWidth > 0 && cv.clientHeight > 0) return false;
+  if (!splashSpectroWait && typeof ResizeObserver !== 'undefined') {
+    splashSpectroWait = new ResizeObserver(() => {
+      if (cv.clientWidth > 0 && cv.clientHeight > 0) {
+        splashSpectroWait?.disconnect();
+        splashSpectroWait = null;
+        void drawSplashSpectrogram();
+      }
+    });
+    splashSpectroWait.observe(cv);
+  }
+  return true;
+}
+
 async function drawSplashSpectrogram(): Promise<void> {
   const cv = document.getElementById('splashSpectro') as HTMLCanvasElement | null;
   if (!cv) return;
+  if (splashSpectroHidden(cv)) return;
   // ★ Ask for exactly what this canvas can draw. More is wasted bytes on a landing page; fewer
   //   is the blur we are trying to get rid of.
   const wantW = Math.min(2048, Math.max(512, Math.floor(cv.clientWidth  * devicePixelRatio)));
@@ -8616,6 +8636,7 @@ async function drawSplashSpectrogram(): Promise<void> {
   const bins = dv.getUint16(5, true), rows = dv.getUint16(7, true);
   const centre = dv.getFloat64(9, true), span = dv.getFloat64(17, true);
   if (!rows || !bins) return;
+  if (splashSpectroHidden(cv)) return;   // ★ hidden while the fetch was in flight (the gallery opened) — draw when shown
 
   const W = cv.width  = Math.max(640, Math.floor(cv.clientWidth  * devicePixelRatio));
   const H = cv.height = Math.max(360, Math.floor(cv.clientHeight * devicePixelRatio));
