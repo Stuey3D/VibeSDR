@@ -191,7 +191,7 @@ on (`VIBE_CW_NNCONF` 0.9) and off (0).
 | v9a | every labelled capture so far (`v8/wide`: 12-01, 12-02 night, day 40 m, evening 80/40 m): spot ×3, context ×8 | reads more (held-out context 73 → 81 %), but glues CQ/TEST onto calls (W1AW/4CQ, SP5DU/MCQ, A8VCQ, F5CQT): CQ WW 98.8 %, held-out 97.1 %. **FAIL** |
 | **v9b** | v9a + 40 k synthetic **QRM-heavy** windows (`cwgen --heavy`) ×1 | **PASS** (below) |
 | v9c | v8c's own sets ×8 + 12-03 day 20/40 m + 40 k runner sends (`cwgen --runs`), no 12-02 evening sets | held-out context read 74 % (no gain); CQ WW 99.0 %, held-out 96.9 %. FAIL |
-| v9d | v9b + 12-03 day sets + runner sends | OOM-killed at epoch 2 beside a deb build (18:40); see below |
+| v9d | v9b + 12-03 day sets (3 pieces) + runner sends; epochs 3–8 resumed after an OOM kill (half synthetic, mmap, 3.5 GB cgroup) | CQ WW 425/99.3 %/185 (0.9); held-out 210 calls 97.6 %, 189 of 445, with errors H3GU DG1H DEE1E OH6KDP. **FAIL**: v9b stays |
 
 `cwgen --heavy` adds strong neighbours 50–250 Hz off (up to +20 dB, half of them inside 120 Hz), a weaker co-channel caller,
 SNR 4–24 dB and 30 % tight keyers. It targets the 12-03 finding that misreads cluster at 6–18 dB in QRM.
