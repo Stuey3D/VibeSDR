@@ -371,14 +371,14 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
-  const loadRef = useRef(load); loadRef.current = load;   // ★ the LIVE NOW reader calls the current one
+  const loadRef = useRef(load); loadRef.current = load;
+  const liveBeforeRef = useRef<LiveList | null>(null);   // ★ LIVE NOW's last list, kept across an opened item
   /* ★★ b101 LIVE NOW's list: read with page 1, then at most every 45 s while the list shows and the app is in front (backing
    *  off on failures) — never a tight poll (the 11-24 Workers incident). */
   useEffect(() => {
     if (!visible || !liveOk || page !== 1 || open || liveRow) { if (!liveOk || !visible) setLiveList(null); return; }
     let alive = true, fails = 0;
     let t: ReturnType<typeof setTimeout> | null = null;
-    let before: LiveList | null = null;
     const read = async () => {
       if (!alive) return;
       if (AppState.currentState === 'active') {
@@ -387,8 +387,11 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
           const l = r.ok ? parseLiveList(await r.json()) : null;
           if (alive) setLiveList(l);
           // ★★ (Stuart 12-04) one that was live and is not now has finished: reload page 1 so a saved one shows in the list
+          // ★★ the list from BEFORE an item was opened is kept (liveBeforeRef): rows that finished while it was open reload
+          //    page 1 on the first read after BACK, not only after leaving the gallery
+          const before = liveBeforeRef.current;
           if (alive && before && l && before.items.some((x) => !l.items.some((y) => y.id === x.id))) void loadRef.current();
-          if (l) before = l;
+          if (l) liveBeforeRef.current = l;
           fails = r.ok ? 0 : fails + 1;
         } catch { fails++; }
       }

@@ -263,9 +263,25 @@ function connect(): void {
   ws.onclose = () => {
     if (V !== v || v.ws !== ws) return;
     v.ws = null;
-    if (!v.finished && !document.hidden) { note(LIVE_LOST_WORDS); scheduleRetry(); }
+    if (!v.finished && !document.hidden) { note(LIVE_LOST_WORDS); void retryOrGone(v); }
   };
   ws.onerror = () => { /* onclose follows */ };
+}
+/** ★★ (Stuart 12-04) a view that keeps failing to reconnect asks LIVE NOW whether its item is still being received; one
+ *  that has finished (saved or dropped) stops retrying and says so — never "trying again…" for ever. */
+async function retryOrGone(v: ViewState): Promise<void> {
+  if (v.attempt >= 2) {
+    try {
+      const r = await fetch(H.galUrl('/vibeserver/gallery/live.json'), { cache: 'no-store' });
+      const list = r.ok ? parseLiveList(await r.json()) : null;
+      if (V !== v || v.finished) return;
+      if (list && !list.items.some((x) => x.id === v.row.id)) {
+        v.finished = true; note(LIVE_GONE_WORDS); $('galLiveStatus').textContent = 'no longer live'; return;
+      }
+    } catch { /* unknown: keep trying */ }
+    if (V !== v) return;
+  }
+  scheduleRetry();
 }
 function scheduleRetry(): void {
   const v = V;

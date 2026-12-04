@@ -589,7 +589,8 @@ async function renderGallery(page = galPage) {
     }
     // ★★ b101 LIVE NOW at the top of the first page — only a server that streams them ("live":true); none, nothing drawn
     liveBind();
-    if (r.ok && !j.error && galleryKnowsLive(j) && page === 1) void liveRowsInsert((row) => openLive(row)); else liveListStop();
+    galLiveOk = r.ok && !j.error && galleryKnowsLive(j);
+    if (galLiveOk && page === 1) void liveRowsInsert((row) => openLive(row)); else liveListStop();
     let paged = typeof j.total === 'number';
     if (r.ok && !j.error && !paged) {   // ★ an older server: its newest 300, no pages
       r = await fetch(galUrl(`/vibeserver/gallery.json?limit=300${galKind ? `&kind=${galKind}` : ''}`), { cache: 'no-store' });
@@ -912,6 +913,7 @@ function galShowMesh(it: GalleryItem, body: string) {
     again();
   }
 }
+let galLiveOk = false;   // ★★ b101 this server streams LIVE NOW (gallery.json "live":true) — BACK reads it again
 function galleryBack() {
   liveClose();   // ★★ b101 a live view's socket closes with BACK
   liveListShow(true);
@@ -923,6 +925,9 @@ function galleryBack() {
   $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galDx').hidden = !galDxOk && !galFindOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
   galViewing = false; $('galDel').hidden = true; galAdminPaint();   // ★★★ b101 the clean-up bar comes back with the list
   $('galPager').hidden = $('galPager').childElementCount === 0;
+  /* ★★ (Stuart 12-04: "the gallery never updates unless i exit and enter again") the LIVE NOW reader stops while an item is
+   *  open (it reads only while the list shows) — BACK starts it again at once: rows that finished meanwhile reload page 1. */
+  if (galLiveOk && galPage === 1) void liveRowsInsert((row) => openLive(row));
   $('galleryPanel').scrollTop = galScroll;
   const row = $('galList').children[galOpenedRow] as HTMLElement | undefined;
   row?.focus({ preventScroll: true });

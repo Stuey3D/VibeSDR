@@ -37509,7 +37509,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       "Sec-WebSocket-Accept: " + base64(digest, 20) + "\r\n\r\n");
         outboxOpen(sock);
         auto say = [&](const std::string& j) { sendText(sock, j); };
-        auto bye = [&]() { outboxClose(sock, 500); sock->close(); };
+        /* ★★ (Stuart 12-04: a live view sat on "lost its connection — trying again" for ever after its chart was saved)
+         *  the last word ("done" / "gone" / "full") must ARRIVE: a WebSocket close frame (1000) after it, then
+         *  closeAfterFlush() — never close(), which aborts the connection (an unread client ping turns it into an RST that
+         *  destroys the final message — over the tunnel, every time; the client then reconnected, was told again, lost it
+         *  again, …). net_shim.h closeAfterFlush says why. */
+        auto bye = [&]() {
+            if (sock->isOpen()) { const uint8_t code[2] = { 0x03, 0xE8 }; sendWs(sock, 0x8, code, sizeof code); }
+            outboxClose(sock, 500); sock->closeAfterFlush(); };
         std::string id;
         for (char c : queryParam(reqLine, "id")) if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) id += c;
         vibe::galive::ItemPtr item = id.size() == 12 ? vibe::galive::registry().find(id) : nullptr;
