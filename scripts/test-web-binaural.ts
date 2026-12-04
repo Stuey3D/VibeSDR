@@ -236,6 +236,27 @@ console.log('7. the content\'s channel count (the Opus wrapper is always stereo)
     const r = wide(bw);
     ok(!r.before && r.at <= 550, `hold still on the carrier, ${what}: hands over to Binaural AM in ${r.at} ms (≤ ~0.5 s), no zoom needed`);
   }
+  {
+    // ★★★ REGRESSION (Stuart 12-04: "zoom out and binaural am collapses"): locked zoomed in, then zoomed out step by step
+    // to the whole RX888 span with the dial still — real frames, the view centred elsewhere each step — never hands back
+    const t = new WebBinauralTuning();
+    let now = 1000, drops = 0;
+    // zoomed out the sidebands fill the carrier's few bins: it no longer stands 10 dB clear — no reading for seconds
+    const at = (bw: number, dial: number, shift: number, side = bw > 24_000 ? -48 : -70) => {
+      const n = 1024, bh = bw / n, ctr = DIAL + shift * bh;
+      const b = new Float32Array(n);
+      for (let k = 0; k < n; k++) { const f = ctr + (k - n / 2) * bh; b[k] = Math.abs(f - DIAL) < bh / 2 ? -40 : (Math.abs(f - DIAL) < 4500 ? side : -100); }
+      t.onFrame(b, { centerHz: ctr, bwHz: bw, tuneHz: dial, lo: -4500, hi: 4500 }, 'sam', now); now += 50;
+      return t.onSignal;
+    };
+    for (let i = 0; i < 10; i++) at(24_000, DIAL, 0.37);
+    ok(t.onSignal, 'zoom-out test: locked on the carrier, zoomed in');
+    for (const bw of [48_000, 96_000, 192_000, 384_000, 768_000, 1_536_000, 3_072_000, 6_144_000, 12_288_000, 30_000_000])
+      for (let i = 0; i < 40; i++) if (!at(bw, DIAL, 0.13 + 0.07 * (i % 10))) drops++;
+    ok(drops === 0, 'zoomed out step by step to the full RX888 span (30 MHz), panning as it goes: stays in Binaural AM throughout');
+    at(30_000_000, DIAL + 5000, 0.5);
+    ok(!t.onSignal, '…a real retune (5 kHz) hands back');
+  }
   const ecss = wide(300_000, 'ecssu');
   ok(ecss.at <= 550, `ECSS (an AM-family mode the server offers Binaural AM in): hands over too (${ecss.at} ms)`);
 }

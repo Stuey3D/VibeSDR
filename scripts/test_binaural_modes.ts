@@ -84,11 +84,13 @@ ok(sigFamily('SAM') === 'am' && sigFamily('am') === 'am' && sigFamily('usb') ===
   }
   ok(flips === 0 && on, 'AM: a fading carrier (wobble to ±55 Hz, 1 s dropouts) → no flapping');
   am(200);
-  ok(!on, 'AM: tuned away (carrier 200 Hz off) → off at once');
+  ok(on, 'AM: a reading 200 Hz off with the dial still (a view or a fade, not a retune) → stays on');
+  am(200, true, D - 200);
+  ok(!on, 'AM: the dial turned 200 Hz away → off at once');
   for (let i = 0; i < 8; i++) am(5);
   ok(on, '…back on it → on again');
   for (let i = 0; i < 70; i++) am(0, false);
-  ok(!on, 'AM: carrier gone 3 s → off');
+  ok(on, 'AM: carrier unreadable 3 s with the dial still → stays on (only the dial hands back)');
 }
 {
   const g = new OnSignalGate(); const D = 7_074_000;
@@ -116,13 +118,27 @@ ok(sigFamily('SAM') === 'am' && sigFamily('am') === 'am' && sigFamily('usb') ===
   const g = new OnSignalGate(); let t = 0, on = false;
   for (let i = 0; i < 8; i++) { on = g.step('am', 1e6, { ok: true, hz: 300 }, true, t, { binHz: 1172, passHz: 9000 }); t += 50; }
   ok(on, 'AM on 1.2 kHz bins: a carrier read 300 Hz off (a third of a bin) → on the signal within 0.4 s');
-  on = g.step('am', 1e6, { ok: true, hz: 1500 }, true, t, { binHz: 1172, passHz: 9000 });
-  ok(!on, '…tuned more than 2 × 0.6 bin away → off');
+  on = g.step('am', 1e6 + 1500, { ok: true, hz: 1500 }, true, t, { binHz: 1172, passHz: 9000 });
+  ok(!on, '…the dial turned 1.5 kHz away → off');
   const c = new OnSignalGate(); t = 0;
   for (let i = 0; i < 6; i++) { on = c.step('am', 1e6 + i * 1000, { ok: false, hz: 0 }, false, t, { binHz: 29000, passHz: 9000 }); t += 100; }
   ok(!on, 'AM, no carrier readable (29 kHz bins): turning the knob → not on');
   for (let i = 0; i < 6; i++) { on = c.step('am', 1e6 + 5000, { ok: false, hz: 0 }, false, t, { binHz: 29000, passHz: 9000 }); t += 100; }
   ok(on, '…the dial at rest 0.5 s → on the signal');
+  // ★★★ REGRESSION (Stuart 12-04: "zoom out and binaural am collapses it seems to be based on zoom level"): locked on
+  // fine bins, then zoomed out step by step to the whole RX888 span — readings coarsen, wander, vanish — stays on
+  const z = new OnSignalGate(); t = 0;
+  for (let i = 0; i < 8; i++) { on = z.step('am', 1e6, { ok: true, hz: 3 }, true, t, { binHz: 23, passHz: 9000 }); t += 50; }
+  let drops = 0;
+  for (const bh of [94, 375, 1172, 2930, 7300, 29000]) for (let i = 0; i < 20; i++) {
+    const rd = bh * 4 > 9000 ? { ok: false, hz: 0 } : { ok: i % 3 !== 0, hz: (i % 2 ? 1 : -1) * 0.5 * bh };
+    on = z.step('am', 1e6, rd, true, t, { binHz: bh, passHz: 9000 }); t += 50; if (!on) drops++;
+  }
+  ok(drops === 0, 'AM locked, zoomed out step by step to 29 kHz bins (readings ±½ bin, dropping out, then none): never hands back');
+  for (let i = 0; i < 5; i++) { on = z.step('am', 1e6 + 30, { ok: false, hz: 0 }, true, t, { binHz: 29000, passHz: 9000 }); t += 50; }
+  ok(on, '…a 30 Hz nudge of the dial at that view → stays');
+  on = z.step('am', 1e6 + 5000, { ok: false, hz: 0 }, true, t, { binHz: 29000, passHz: 9000 });
+  ok(!on, '…a real retune (5 kHz) → hands back at once');
 }
 
 console.log('── the wire ──');

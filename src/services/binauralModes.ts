@@ -99,20 +99,20 @@ export function sigFamily(mode: unknown): SigFamily {
 /**
  * ★★★ ON THE SIGNAL — when Binaural Tuning hands the ears to Binaural AM / I/Q. Fed every spectrum frame.
  *   AM family: the measured carrier (BinauralTracker's reading — the one the lean uses; SAM's loop pulls in within it)
- *     within AM_ENTER_HZ of the dial for AM_ENTER_MS → on; off once it reads beyond AM_EXIT_HZ (tuned away), or no
- *     carrier at all for LOST_MS. Between the two thresholds the state holds: a fading carrier that wobbles does not flap.
+ *     within AM_ENTER_HZ of the dial for AM_ENTER_MS → on; off only once the DIAL leaves where it locked by more than
+ *     AM_EXIT_HZ (see ONLY THE DIAL HANDS BACK): a fading or wobbling carrier, or a zoom, never flaps it.
  *   SSB / CW: the dial at rest REST_MS with a signal in the passband → on; any move of the dial → off at once (the
- *     listener is tuning); the signal gone LOST_MS → off (a pause between overs is shorter).
+ *     listener is tuning) — and nothing else.
  * ★★★ THE READING IS ONLY AS FINE AS THE VIEW'S BINS (Stuart 12-04, local48, RX888 zoomed out: "binaural am didnt seem to
  *     take over, i then zoomed in a minute or so later and it snapped into live"). A carrier is read to a fraction of a
  *     bin, and at a wide view a bin is hundreds of Hz: a carrier exactly on the dial read 300 Hz off, never inside 30 Hz,
- *     so the hand-over waited for a zoom. So the AM thresholds are never finer than the reading — enter within
- *     max(AM_ENTER_HZ, AM_ENTER_BINS bins), exit beyond max(AM_EXIT_HZ, 2 × enter) — the same rule that sets the lean's
+ *     so the hand-over waited for a zoom. So the AM entry is never finer than the reading — within
+ *     max(AM_ENTER_HZ, AM_ENTER_BINS bins) — the same rule that sets the lean's
  *     own dead zone (binauralPlan: 0.6 bin). And where the passband is under AM_MIN_BINS bins the carrier cannot be read
  *     at all: then the dial at rest AM_COARSE_REST_MS is "on the signal" (the lean is centred there too).
  */
 export const ON_SIGNAL = { AM_ENTER_HZ: 30, AM_EXIT_HZ: 80, AM_ENTER_MS: 300, AM_ENTER_BINS: 0.6, AM_MIN_BINS: 4,
-                           AM_COARSE_REST_MS: 500, REST_MS: 1000, LOST_MS: 3000, MOVE_HZ: 2 } as const;
+                           AM_COARSE_REST_MS: 500, REST_MS: 1000, MOVE_HZ: 2 } as const;
 /** The view the reading came from: its bin width and the passband's width (Hz). */
 export interface SigView { binHz: number; passHz: number }
 export class OnSignalGate {
@@ -121,39 +121,39 @@ export class OnSignalGate {
   private dial = NaN;
   private restAt = -Infinity;
   private candAt = NaN;
-  private lostAt = NaN;
-  reset(): void { this.on = false; this.fam = 'none'; this.dial = NaN; this.restAt = -Infinity; this.candAt = NaN; this.lostAt = NaN; }
+  private lockDial = NaN;
+  reset(): void { this.on = false; this.fam = 'none'; this.dial = NaN; this.restAt = -Infinity; this.candAt = NaN; this.lockDial = NaN; }
+  private lock(dial: number): boolean { this.on = true; this.lockDial = dial; this.candAt = NaN; return true; }
   /** `carrier`: AM's offset reading (Hz from the dial); `present`: a signal in the passband (SSB / CW). `now` ms. */
   step(fam: SigFamily, dialHz: number, carrier: { ok: boolean; hz: number }, present: boolean, now: number, view?: SigView): boolean {
     if (fam !== this.fam) { this.reset(); this.fam = fam; }
     if (fam === 'none') return (this.on = false);
     const moved = Number.isFinite(dialHz) && !(Math.abs(dialHz - this.dial) < ON_SIGNAL.MOVE_HZ);
     if (moved) { this.dial = dialHz; this.restAt = now; }
-    const sig = fam === 'am' ? carrier.ok && Number.isFinite(carrier.hz) : present;
-    if (sig) this.lostAt = NaN; else if (Number.isNaN(this.lostAt)) this.lostAt = now;
-    const lost = !sig && now - this.lostAt >= ON_SIGNAL.LOST_MS;
+    /* ★★★ ONLY THE DIAL HANDS BACK (Stuart 12-04, local48: "zoom out and binaural am collapses it seems to be based on
+     *  zoom level"). Once on the signal, nothing the VIEW does — a zoom, a pan, bins too coarse to read the carrier, a
+     *  reading that wanders or drops out with them, a fade — hands back to Binaural Tuning. Only the dial does: AM when
+     *  it has left the dial it locked at by more than AM_EXIT_HZ (an exact figure, no bins involved), SSB / CW on any
+     *  move (the listener is tuning). */
+    if (this.on) {
+      if (fam === 'am' ? !(Math.abs(this.dial - this.lockDial) <= ON_SIGNAL.AM_EXIT_HZ) : moved) { this.on = false; this.candAt = NaN; }
+      if (this.on || fam !== 'am') return this.on;
+    }
     const binHz = view && view.binHz > 0 ? view.binHz : 0;
     if (fam === 'am' && binHz > 0 && view!.passHz < ON_SIGNAL.AM_MIN_BINS * binHz) {
       // too coarse to read a carrier at all: the dial at rest is the listener settled on it
-      if (moved) this.on = false;
-      else if (!this.on && now - this.restAt >= ON_SIGNAL.AM_COARSE_REST_MS) this.on = true;
-      return this.on;
+      return now - this.restAt >= ON_SIGNAL.AM_COARSE_REST_MS ? this.lock(this.dial) : false;
     }
     if (fam === 'am') {
-      const off = Math.abs(carrier.hz);
+      const sig = carrier.ok && Number.isFinite(carrier.hz);
       const enter = Math.max(ON_SIGNAL.AM_ENTER_HZ, ON_SIGNAL.AM_ENTER_BINS * binHz);
-      const exit = Math.max(ON_SIGNAL.AM_EXIT_HZ, 2 * enter);
-      if (this.on) {
-        if ((sig && off > exit) || lost) { this.on = false; this.candAt = NaN; }
-      } else if (sig && off <= enter) {
+      if (sig && Math.abs(carrier.hz) <= enter) {
         if (Number.isNaN(this.candAt)) this.candAt = now;
-        if (now - this.candAt >= ON_SIGNAL.AM_ENTER_MS) this.on = true;
+        if (now - this.candAt >= ON_SIGNAL.AM_ENTER_MS) return this.lock(this.dial);
       } else if (sig) this.candAt = NaN;   // a frame with no reading (a fade) does not restart the count
-      return this.on;
+      return false;
     }
-    if (moved) this.on = false;
-    else if (this.on) { if (lost) this.on = false; }
-    else if (sig && now - this.restAt >= ON_SIGNAL.REST_MS) this.on = true;
+    if (present && now - this.restAt >= ON_SIGNAL.REST_MS) this.on = true;
     return this.on;
   }
 }
