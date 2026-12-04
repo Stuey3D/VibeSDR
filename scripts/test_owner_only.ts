@@ -44,6 +44,11 @@ ok(/msg\.ownerOnly/.test(wsApp), 'the app reads hwinfo ownerOnly');
 const main = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
 ok(/grey\(byId\('usrpAgc'\), front\)/.test(main), "the web greys the RX888 / USRP AGC switch on a locked front end");
 ok(!/'directSampling', 'ahfPpb'/.test(main), "the web's old hand-kept list (with its dead 'directSampling' id) is gone");
+const lhp = readFileSync(new URL('../src/components/LocalHardwarePanel.tsx', import.meta.url), 'utf8');
+ok(/ownerLk\('agcSet', false\)/.test(lhp) && /disabled=\{agcSetLocked\}/.test(lhp), "app: the RSP AGC TARGET greys on the owner's lock (agcSet)");
+ok(/\(!p\.rspVagcRunning \|\| vagcAimsAtSlider\)/.test(lhp), 'app: the AGC TARGET is live under VibeAGC on a server that aims at it');
+const sdrApp = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
+ok(/antennaLocked=\{antennaOwnerLocked\(/.test(sdrApp), "app: the menu's aerial list follows the server's list (antenna / frontEnd)");
 
 console.log(`\nowner-only controls: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

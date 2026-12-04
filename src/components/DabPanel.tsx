@@ -494,6 +494,10 @@ function rememberTransmitters(d: DabState): Array<{ t: DabTx; lost: boolean }> {
 export interface DabPanelProps {
   /** The last `dab` message, or null while the server has not sent one (starting, or off). */
   d: DabState | null;
+  /** ★★★ b101 the RTL DAB AGC's readout ("gain 8.7→20.7 dB · lock FIC 1.2 s · audio 2.9 s" — utils/dabAgc.ts) and when it
+   *  came (ms). Shown in SIGNAL under the error rate only while fresh (≤ 6 s, the web's rule); '' = the server sends none
+   *  (another tuner or radio, an older server) and there is no row. */
+  agcText?: string; agcAt?: number;
   /** The server's refusal, when it could not start DAB at all. An explanation, not an error. */
   error?: string;
   /** Index into DAB_BLOCKS of the block being decoded or asked for. */
@@ -938,6 +942,8 @@ export default function DabPanel(p: DabPanelProps) {
                tone={d.fibOk >= d.fibTotal ? 'ok' : d.fibOk >= d.fibTotal - 2 ? 'warn' : 'bad'} />
           <Row label="FIB error rate" value={`${((1 - d.fibRate) * 100).toFixed(1)} %`}
                tone={d.fibRate >= 0.99 ? 'ok' : d.fibRate >= 0.9 ? 'warn' : 'bad'} />
+          {/* ★★★ b101 the RTL DAB AGC — only where it runs (the server sends it there and nowhere else); older than 6 s: gone */}
+          {!!p.agcText && Date.now() - (p.agcAt ?? 0) < 6000 && <Row label="AGC" value={p.agcText} />}
 
           <Section t="MULTIPLEX" />
           <Row label="Ensemble" value={d.label || DASH} />

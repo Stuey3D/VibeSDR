@@ -1,0 +1,33 @@
+// test_rx888_status.ts — the RX888's AGC STATUS line, one rule for the web and the app (src/utils/rx888Status.ts), and the
+// app's locked-range zoom-out (VibeServerWsClient.fitLocked, the web's spectrum.ts b273bebcc).
+//   node --no-warnings scripts/test_rx888_status.ts
+import { readFileSync } from 'node:fs';
+import { rx888StatusLine } from '../src/utils/rx888Status.ts';
+
+let pass = 0, fail = 0;
+const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
+
+const a = rx888StatusLine({ agc: 1, att: 0, vga: 23.1, rmsDbfs: -18.4, agcTarget: -18, peakDbfs: -3.2, ovrPerSec: 0, clipWinPerMin: 2, stableS: 40 }, null, 1000);
+ok(a.text === 'VibeAGC · ATT −0.0 dB · VGA 23.1 dB · level -18.4 dBFS (target -18) · peak -3.2 dBFS · over-ranges 0/s, 2/min · last 40 s ago', `b101 line: "${a.text}"`);
+ok(!a.amber, 'within the budget: not amber');
+ok(rx888StatusLine({ agc: 1, clipWinPerMin: 18 }, null, 0).amber, '≥ 18 clipping windows a minute: amber');
+const m = rx888StatusLine({ agc: 0, att: 10, vga: 5, clips: 1000 }, null, 0);
+const o = rx888StatusLine({ agc: 0, att: 10, vga: 5, clips: 3000 }, m.mark, 1000);
+ok(o.text.startsWith('MANUAL') && o.text.includes('over-ranges 2,000/s') && o.amber, 'an older server: the rate from the running total');
+ok(rx888StatusLine({ usbDrops: 2, convDrops: 1 }, null, 0).text.endsWith(' · drops 3'), 'drops summed');
+
+const web = readFileSync('web/client/src/main.ts', 'utf8');
+ok(/rx888StatusLine\(rx, rx888ClipLast/.test(web), 'web: the SDR HARDWARE row draws the shared line');
+const sdr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
+ok(/rx888Status=\{radioCaps\?\.driver === 'rx888' \? rx888Line : null\}/.test(sdr), 'app: RX888 only');
+const lhp = readFileSync('src/components/LocalHardwarePanel.tsx', 'utf8');
+ok(/AGC STATUS/.test(lhp) && /p\.radio\?\.driver === 'rx888'/.test(lhp), 'app: the panel shows AGC STATUS on an RX888');
+
+const ws = readFileSync('src/services/VibeServerWsClient.ts', 'utf8');
+ok(/return span >= fs \* 0\.98 \? Math\.round\(this\.lockedCentreHz\) : centreHz;/.test(ws), 'app: fitLocked — a span covering the capture → the locked centre');
+ok(/this\.fitLocked\(frequency, binBandwidth\)/.test(ws) && /const fit = this\.fitLocked\(msg\.centerFreq, msg\.binBandwidth\)/.test(ws),
+   "app: zoom() and the server's view echo both go through it (the web's two places)");
+ok(/this\.lockedCentreHz = Number\(msg\.lockedCentre\) > 0/.test(ws), 'app: the locked centre from hwinfo (0 = free-running, as before)');
+
+console.log(`\ntest_rx888_status: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

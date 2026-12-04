@@ -24,11 +24,16 @@ export function edgeWidthText(hz: number): string {
 /** Modes whose width is not the listener's to read off (the web's list): DRM, FreeDV, M17, DV ID — and whole-radio modes. */
 export const EDGE_NONE_MODES: readonly string[] = ['drm', 'freedv', 'm17', 'dvsig'];
 
+/** ★★ b101 (the web's 12-03 fix, bcb7a192d — "it's saying 4.3 but the audio hasn't changed"): Auto / Manual and the
+ *  amber "cutting" come from the SERVER's report (`st`) wherever there is one — what it is applying — and from this
+ *  client's key (`autoOn`) only before the first report arrives. A key that disagrees for a moment (a press in flight)
+ *  must not relabel edges the server is not applying. */
 export function edgeInfoFor(shown: { low: number; high: number }, mode: string, autoOn: boolean,
                             st: { on: boolean; cut: boolean } | null, wholeRadio: boolean): EdgeInfo | null {
   if (wholeRadio || EDGE_NONE_MODES.includes(String(mode).toLowerCase())) return null;
-  return { lo: edgeWidthText(shown.low), hi: edgeWidthText(shown.high), how: autoOn ? 'Auto' : 'Manual',
-           cutting: autoOn && !!st?.on && !!st?.cut };
+  const srvOn = st ? st.on : autoOn;
+  return { lo: edgeWidthText(shown.low), hi: edgeWidthText(shown.high), how: srvOn ? 'Auto' : 'Manual',
+           cutting: !!st?.on && !!st?.cut };
 }
 
 /** A box on the label row grid: x span and its rows (r0 lowest … r1). */

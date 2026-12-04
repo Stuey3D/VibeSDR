@@ -294,6 +294,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_bg_everything.h"      // ★★★ rx888-everything (TEST BUILD): the whole-HF plan, run as an ordinary profile
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
+#include "vibe_gallery_rotate.h"    // ★★ b101 a picture turned for viewing (?rot=90|180|270)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
 #include "vibe_log_latch.h"         // ★ on-change logging: LogLatch, AudioAudit (B6)
@@ -7639,6 +7640,18 @@ std::string urlDecode(const std::string& in) {
         } else out += in[i];
     }
     return out;
+}
+
+/** ★★ b101 THE GALLERY'S DX KEY, SEARCH AND FURTHEST-FIRST from a query (gallery.json and the filtered delete read the
+ *  same): dx=<km> (100 … 20,000; else off), find=<words> (url-encoded; vibe::gallery::Store::findWords), sort=dx. The
+ *  quality filter already owns q=, so the search is find=. */
+static vibe::gallery::ListView galleryViewOf(const std::string& dx, const std::string& find, const std::string& sort) {
+    vibe::gallery::ListView v;
+    const long d = std::atol(dx.c_str());
+    if (d >= 100 && d <= 20000) v.dxMin = (int)d;
+    v.words = vibe::gallery::Store::findWords(urlDecode(find));
+    v.sortDx = sort == "dx";
+    return v;
 }
 
 std::string queryParam(const std::string& reqLine, const char* key) {
@@ -33463,6 +33476,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   if (queryParam(reqLine, "clean") == "1") none |= S::kOurs; }
                 int64_t until = std::atoll(queryParam(reqLine, "until").c_str());
                 const bool dry = queryParam(reqLine, "dry") == "1";
+                // ★★ b101 the DX key and the search narrow DELETE ALL SHOWN exactly as they narrow the list
+                const vibe::gallery::ListView view = galleryViewOf(queryParam(reqLine, "dx"), queryParam(reqLine, "find"), std::string());
                 // ★ the COUNT fixes the end: a dry run with no until= takes the server's own now (never the browser's clock)
                 //   and says which; the delete must then send it — a sweep with no fixed end would take whatever arrived
                 //   after the owner read the count.
@@ -33470,14 +33485,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (until <= 0) { reply("400 Bad Request", "{\"ok\":false,\"error\":\"a filtered delete needs until= (from its count)\"}"); return; }
                 if (dry) {
                     size_t total = 0; uint64_t bytes = 0;
-                    g.matching(kind, rad, since, need, none, until, 0, &total, &bytes);
+                    g.matching(kind, rad, since, need, none, until, 0, &total, &bytes, view);
                     reply("200 OK", "{\"ok\":true,\"matched\":" + std::to_string(total) + ",\"bytes\":" + std::to_string((unsigned long long)bytes)
                           + ",\"until\":" + std::to_string((long long)until) + "}");
                     return;
                 }
                 constexpr size_t kChunk = 250, kPerRequest = 2000;
                 for (size_t done2 = 0; done2 < kPerRequest;) {
-                    const auto names = g.matching(kind, rad, since, need, none, until, std::min(kChunk, kPerRequest - done2));
+                    const auto names = g.matching(kind, rad, since, need, none, until, std::min(kChunk, kPerRequest - done2), nullptr, nullptr, view);
                     if (names.empty()) break;
                     const S::RemoveResult r = g.remove(names);
                     res.removed += r.removed; res.companions += r.companions; res.missing += r.missing; res.bytes += r.bytes;
@@ -33487,7 +33502,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (!r.removed) break;   // ★ nothing would go (the index moved under us): never spin
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));   // ★ the lock free between chunks
                 }
-                g.matching(kind, rad, since, need, none, until, 0, &more);
+                g.matching(kind, rad, since, need, none, until, 0, &more, nullptr, view);
             } else {
                 const long long clen = contentLength;
                 if (clen <= 0) { reply("400 Bad Request", "{\"ok\":false,\"error\":\"no item names given\"}"); return; }
@@ -33603,9 +33618,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   else if (q == "moderate") { need |= S::kAmber; none |= S::kGreen; }
                   else if (q == "poor") { need |= S::kSnr; none |= S::kAmber; }
                   if (qv("clean") == "1") none |= S::kOurs; }
-                std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none);
+                // ★★ b101 ?dx=<km> &find=<words> &sort=dx — the DX key, the search, furthest first (galleryViewOf)
+                std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none,
+                                           galleryViewOf(qv("dx"), qv("find"), qv("sort")));
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
-                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,");
+                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,");   // ★★ b101 rot: ?rot= on a picture
                 // ★ beta92 a client that asked since= (even 0 = ALL) is told this server knows it — it draws the range keys
                 //   only then (an older server ignores since=, and keys that change nothing are dead controls).
                 if (!since && !qv("since").empty()) j.insert(1, "\"since\":0,");
@@ -33753,13 +33770,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     else std::fprintf(stderr, "[gallery] SNR strip for %s not drawn: %s\n", name.c_str(), err.c_str());
                 }
             }
+            /* ★★ b101 ?rot=90|180|270 on a picture = turned clockwise, made now (vibe_gallery_rotate.h) — the viewer's ROTATE
+             *  (the DWD schedule is sent sideways). LAST, so a strip or an outline turns with it. The saved PNG is untouched. */
+            int turned = 0;
+            if (const int deg = vibe::galrot::degOf(qv("rot")); deg && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) {
+                std::string err;
+                std::string r = vibe::galrot::rotated(body, deg, err);
+                if (!r.empty()) { body.swap(r); turned = deg; }
+                else std::fprintf(stderr, "[gallery] %s not turned: %s\n", name.c_str(), err.c_str());
+            }
             // ★ V12 2026-10-25: an item may carry its own download name ("ISM 433.92 2026-10-25.txt", Meta::dlName) —
             //   only letters, digits, spaces and . - _ ( ) (downloadSafe, again here), so the header cannot be broken.
             std::string dn = vibe::gallery::downloadSafe(g.field(name, "dn"));
             if (dn.empty()) dn = name;
-            if (outlined || striped) {
+            if (outlined || striped || turned) {
                 const size_t dot = dn.rfind('.');
-                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "") + ".png");
+                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "")
+                                                 + (turned ? " rotated " + std::to_string(turned) : std::string()) + ".png");
             }
             reply("200 OK", ctype.c_str(), body, qv("download") == "1"
                   ? "Content-Disposition: attachment; filename=\"" + dn + "\"\r\n" : "Content-Disposition: inline\r\n");
@@ -51876,6 +51903,7 @@ void LocalSdrShim::setReceiverCountry(const std::string& iso) {
 }
 void LocalSdrShim::setReceiverPosition(double lat, double lon) {
     g_bgLat.store(lat); g_bgLon.store(lon);   // ★ V12: the FT8 summary measures its distances from here too
+    vibe::gallery::shared().setHome(lat, lon);   // ★★ b101 the gallery's DX distances (vibe_gallery_dx.h) from here too
     dabTxDbInit();
     g_dab.setReceiverPosition(lat, lon);
     LOGI("[DAB] receiver position for transmitter distances: %.4f, %.4f", lat, lon);

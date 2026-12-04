@@ -22,6 +22,14 @@
 //   ✗ Not listed: Wellington ZKLF (stopped 1 July 2023, per the same document), the Canadian Arctic stations (discontinued
 //   2019), Pevek (148 kHz, LF, ice charts at 90 LPM) and Kyodo News (press, not weather). A listener's own WEFAX key still
 //   decodes whatever is tuned — this list is only what background decoding offers to tick.
+// ★★ b101 POSITIONS (lat, lon — the gallery's DX distance, vibe_gallery_dx.h; Stuart 12-04 "add a DX button"): the PLACE
+//   each station is named after in the same NWS document (its station table names the city or site; it gives no
+//   coordinates), placed by that place's own public coordinates to about 0.1° — a few km to ~20 km from the actual
+//   antenna, nothing next to a DX threshold of 1,000 km or more. Where the transmitter site is well known and differs
+//   from the name it is used instead: Boston NMF = USCG Marshfield, MA; New Orleans NMG = Belle Chasse, LA; Point Reyes
+//   NMC = Bolinas / Point Reyes, CA; Honolulu KVM70 = Oahu; Tokyo JMH = Kiyose (JMA's transmitter, NW Tokyo). Northwood
+//   GYA is placed at Northwood, Middlesex (the Met Office / Royal Navy service's home; its HF transmitter site is not
+//   published in the schedule). Check against a published position before using them for anything closer than that.
 // ★ Every station here sends 120 LPM / IOC 576 for its charts (the document's RPM/IOC column), the one mode the
 //   background decoder runs.
 #pragma once
@@ -40,6 +48,7 @@ struct Station {
     const char* call;      ///< call sign(s) as the schedule gives them
     const char* name;      ///< where it is, as a person says it
     const char* country;
+    double lat, lon;           ///< ★★ b101 where it transmits from (degrees, N/E positive) — the gallery's DX distance
     std::vector<double> khz;   ///< assigned (centre) frequencies, kHz
 };
 
@@ -50,29 +59,29 @@ inline double dialOf(double centreHz) { return centreHz - kToneHz; }
 inline const std::vector<Station>& stations() {
     static const std::vector<Station> s = {
         // Europe
-        { "gya",   "GYA",            "Northwood",            "United Kingdom", { 2618.5, 4610.0, 8040.0, 11086.5 } },
-        { "dwd",   "DDH3 / DDK3 / DDK6", "Pinneberg (DWD)",  "Germany", { 3855.0, 7880.0, 13882.5 } },
-        { "svj4",  "SVJ4",           "Athens",               "Greece",         { 4482.9, 8106.9 } },
-        { "rbw",   "RBW",            "Murmansk",             "Russia",         { 5336.0, 6445.5, 7908.8, 10130.0 } },
+        { "gya",   "GYA",            "Northwood",            "United Kingdom", 51.63, -0.42, { 2618.5, 4610.0, 8040.0, 11086.5 } },
+        { "dwd",   "DDH3 / DDK3 / DDK6", "Pinneberg (DWD)",  "Germany", 53.67, 9.80, { 3855.0, 7880.0, 13882.5 } },
+        { "svj4",  "SVJ4",           "Athens",               "Greece",         37.98, 23.73, { 4482.9, 8106.9 } },
+        { "rbw",   "RBW",            "Murmansk",             "Russia",         68.97, 33.08, { 5336.0, 6445.5, 7908.8, 10130.0 } },
         // North America
-        { "nmf",   "NMF",            "Boston",               "USA",            { 4235.0, 6340.5, 9110.0, 12750.0 } },
-        { "nmg",   "NMG",            "New Orleans",          "USA",            { 4317.9, 8503.9, 12789.9, 17146.4 } },
-        { "nmc",   "NMC",            "Point Reyes",          "USA",            { 4346.0, 8682.0, 12786.0, 17151.2, 22527.0 } },
-        { "noj",   "NOJ",            "Kodiak",               "USA",            { 2054.0, 4298.0, 8459.0, 12412.5 } },
-        { "vco",   "VCO",            "Sydney, Nova Scotia",  "Canada",         { 4416.0, 6915.1 } },
+        { "nmf",   "NMF",            "Boston",               "USA",            42.09, -70.71, { 4235.0, 6340.5, 9110.0, 12750.0 } },
+        { "nmg",   "NMG",            "New Orleans",          "USA",            29.88, -89.95, { 4317.9, 8503.9, 12789.9, 17146.4 } },
+        { "nmc",   "NMC",            "Point Reyes",          "USA",            38.10, -122.93, { 4346.0, 8682.0, 12786.0, 17151.2, 22527.0 } },
+        { "noj",   "NOJ",            "Kodiak",               "USA",            57.79, -152.41, { 2054.0, 4298.0, 8459.0, 12412.5 } },
+        { "vco",   "VCO",            "Sydney, Nova Scotia",  "Canada",         46.14, -60.19, { 4416.0, 6915.1 } },
         // Pacific
-        { "kvm70", "KVM70",          "Honolulu",             "USA",            { 9982.5, 11090.0, 16135.0 } },
-        { "vmc",   "VMC",            "Charleville",          "Australia",      { 2628.0, 5100.0, 11030.0, 13920.0, 20469.0 } },
-        { "vmw",   "VMW",            "Wiluna",               "Australia",      { 5755.0, 7535.0, 10555.0, 15615.0, 18060.0 } },
+        { "kvm70", "KVM70",          "Honolulu",             "USA",            21.42, -158.15, { 9982.5, 11090.0, 16135.0 } },
+        { "vmc",   "VMC",            "Charleville",          "Australia",      -26.41, 146.25, { 2628.0, 5100.0, 11030.0, 13920.0, 20469.0 } },
+        { "vmw",   "VMW",            "Wiluna",               "Australia",      -26.59, 120.23, { 5755.0, 7535.0, 10555.0, 15615.0, 18060.0 } },
         // Asia
-        { "jmh",   "JMH",            "Tokyo",                "Japan",          { 3622.5, 7795.0, 13988.5 } },
-        { "jfx",   "JFX",            "Kagoshima",            "Japan",          { 4274.0, 8658.0, 13074.0, 16907.5, 22559.6 } },
-        { "hll2",  "HLL2",           "Seoul",                "South Korea",    { 3585.0, 5857.5, 7433.5, 9165.0, 13570.0 } },
-        { "hsw64", "HSW64",          "Bangkok",              "Thailand",       { 7396.9 } },
-        { "xsq",   "XSQ",            "Guangzhou",            "China",          { 4199.75, 8412.5, 12629.25, 16826.25 } },
+        { "jmh",   "JMH",            "Tokyo",                "Japan",          35.78, 139.52, { 3622.5, 7795.0, 13988.5 } },
+        { "jfx",   "JFX",            "Kagoshima",            "Japan",          31.60, 130.56, { 4274.0, 8658.0, 13074.0, 16907.5, 22559.6 } },
+        { "hll2",  "HLL2",           "Seoul",                "South Korea",    37.57, 126.98, { 3585.0, 5857.5, 7433.5, 9165.0, 13570.0 } },
+        { "hsw64", "HSW64",          "Bangkok",              "Thailand",       13.75, 100.50, { 7396.9 } },
+        { "xsq",   "XSQ",            "Guangzhou",            "China",          23.13, 113.26, { 4199.75, 8412.5, 12629.25, 16826.25 } },
         // South America
-        { "cbv",   "CBV",            "Valpara\xc3\xadso",    "Chile",          { 4228.0, 8677.0, 17146.4 } },
-        { "cbm",   "CBM",            "Punta Arenas",         "Chile",          { 4322.0, 8696.0 } },
+        { "cbv",   "CBV",            "Valpara\xc3\xadso",    "Chile",          -33.05, -71.62, { 4228.0, 8677.0, 17146.4 } },
+        { "cbm",   "CBM",            "Punta Arenas",         "Chile",          -53.16, -70.91, { 4322.0, 8696.0 } },
     };
     return s;
 }
