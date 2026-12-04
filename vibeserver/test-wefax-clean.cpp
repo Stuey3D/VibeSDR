@@ -6,11 +6,11 @@
 //       on 12 kS/s analytic audio, through noise at several CNRs, then TapAudio → the shipping WefaxDecoder — with and
 //       without the TRACKING FILTER: the picture's error against the noiseless decode (dB), its paper noise, and the
 //       line pairs' modulation (sharpness, against the noiseless decode's); a clean signal: never engaged, untouched;
-//     • CHART MODE on the decoded picture: speckle and error against the truth, greyscale imagery left alone, the off
-//       switch bit-identical;
+//     • BAD-LINE REPAIR: noise bursts across a test chart repaired from the lines either side, every good line and a long
+//       run untouched, a clean chart untouched;
 //     • CPU.
-//   test-wefax-clean --png IN.png… OUTDIR    (PNGs converted to PGM by the caller: --pgm IN.pgm OUT.pgm)
-//     chart mode on a saved chart (image-domain: the gallery's weak Tokyo / Guangzhou / Bangkok charts).
+//   test-wefax-clean --repair IN.pgm OUT.pgm   bad-line repair on a saved chart (the gallery's weak charts)
+//   test-wefax-clean --iq FILE.cu8 CNR OUTDIR [t0 t1 shiftHz]   a real chart, made weak, tracker off / on
 #include "vibe_hf_iq.h"
 #include "vibe_wefax_clean.h"
 #include "decoders/radiofax.h"
@@ -172,55 +172,32 @@ static void trackerSynthetic() {
     ok(sk8 > -5.0, "8 dB CNR: the strokes keep their sharpness (" + f1(sk8) + " points, > −5)");
 }
 
-static void chartModeSynthetic() {
-    std::printf("── chart mode: line-aware denoise + soft threshold, on a decoded noisy chart\n");
+static void badLineRepair() {
+    std::printf("── bad-line repair (chart mode): noise bursts of 1–6 lines and one of 15 across a test chart\n");
     const int H = 240;
     const auto g = testChart(H);
     std::vector<uint8_t> truth((size_t)H * W);
     for (size_t i = 0; i < truth.size(); ++i) truth[i] = (uint8_t)std::lround(g[i] * 255);
-    std::mt19937 rng(3); std::normal_distribution<double> nd(0, 1);
-    for (double sigma : { 40.0, 70.0, 100.0 }) {
-        std::vector<uint8_t> noisy(truth.size());
-        for (size_t i = 0; i < truth.size(); ++i) noisy[i] = (uint8_t)std::max(0.0, std::min(255.0, truth[i] + sigma * nd(rng)));
-        ChartMode cm; cm.setMode(ChartMode::Auto);
-        std::vector<uint8_t> out(truth.size(), 128);
-        cm.emit = [&](uint32_t ln, uint32_t w, const uint8_t* px) { if ((int)ln < H) std::memcpy(&out[(size_t)ln * W], px, w); };
-        for (int y = 0; y < H; ++y) cm.push((uint32_t)y, W, &noisy[(size_t)y * W]);
-        cm.flush();
-        // speckle: isolated dark pixels (dark with no dark 8-neighbour) on the paper, and stroke pixels lost
-        auto speck = [&](const std::vector<uint8_t>& im) { int n = 0; for (int y = 61; y < H - 1; ++y) for (int x = 1; x < 1150; ++x) {
-            if (im[(size_t)y * W + x] >= 128) continue; bool alone = true;
-            for (int dy = -1; dy <= 1 && alone; ++dy) for (int dx = -1; dx <= 1; ++dx) if ((dy || dx) && im[(size_t)(y + dy) * W + x + dx] < 128) { alone = false; break; }
-            n += alone; } return n; };
-        auto lost = [&](const std::vector<uint8_t>& im) { int n = 0, t = 0; for (int y = 61; y < H; ++y) for (int x = 0; x < 1150; ++x) if (truth[(size_t)y * W + x] < 128) { ++t; n += im[(size_t)y * W + x] >= 128; } return 100.0 * n / std::max(1, t); };
-        std::vector<uint8_t> naive(noisy.size()); for (size_t i = 0; i < noisy.size(); ++i) naive[i] = noisy[i] < 128 ? 0 : 255;
-        std::printf("   grain σ %3.0f: chart mode %s (paper %.2f, grain %.0f) — isolated specks: grey-as-is threshold %d, plain threshold %d, chart mode %d; "
-                    "ink lost: plain %.1f %%, chart mode %.1f %%\n", sigma, cm.engaged() ? "ON " : "off", cm.paperShare_, cm.grain_, speck(noisy), speck(naive), speck(out),
-                    lost(naive), lost(out));
-        if (sigma == 70.0) ok(cm.engaged() && speck(out) < speck(naive) / 4 && lost(out) < lost(naive) + 15, "grain σ 70: engaged, specks ≤ a quarter of a plain threshold's, ink kept");
+    { std::vector<uint8_t> t = truth; const int n = repairBadLines(t.data(), W, H);
+      ok(n == 0 && t == truth, "a clean chart: nothing repaired, every line bit-identical (" + std::to_string(n) + ")"); }
+    std::vector<uint8_t> img = truth; std::vector<uint8_t> isBad(H, 0);
+    std::mt19937 rng(4); std::uniform_int_distribution<int> u(0, 255);
+    const int bursts[][2] = { { 30, 1 }, { 61, 2 }, { 95, 4 }, { 140, 6 }, { 200, 15 } };
+    for (auto& b : bursts) for (int y = b[0]; y < b[0] + b[1]; ++y) { isBad[y] = 1; for (int x = 0; x < W; ++x) img[(size_t)y * W + x] = (uint8_t)u(rng); }
+    const std::vector<uint8_t> before = img;
+    const int n = repairBadLines(img.data(), W, H);
+    int goodChanged = 0, longChanged = 0; double eB = 0, eA = 0; int nb = 0;
+    for (int y = 0; y < H; ++y) {
+        const bool same = std::memcmp(&img[(size_t)y * W], &before[(size_t)y * W], W) == 0;
+        if (!isBad[y] && !same) ++goodChanged;
+        if (y >= 200 && y < 215 && !same) ++longChanged;
+        if (isBad[y] && y < 200) { ++nb; for (int x = 0; x < W; ++x) { const double d0 = (double)before[(size_t)y * W + x] - truth[(size_t)y * W + x], d1 = (double)img[(size_t)y * W + x] - truth[(size_t)y * W + x]; eB += d0 * d0; eA += d1 * d1; } }
     }
-    { // a CLEAN line chart: its paper is flat — chart mode stays off and every line is exactly as it came
-      ChartMode cm; cm.setMode(ChartMode::Auto);
-      std::vector<uint8_t> out(truth.size(), 0);
-      cm.emit = [&](uint32_t ln, uint32_t w, const uint8_t* px) { std::memcpy(&out[(size_t)ln * W], px, w); };
-      for (int y = 0; y < H; ++y) cm.push((uint32_t)y, W, &truth[(size_t)y * W]);
-      cm.flush();
-      ok(!cm.engaged() && out == truth, "a clean line chart: chart mode stays off (grain " + f1(cm.grain_) + "), bit-identical"); }
-    { const auto gg = testChart(H, true);
-      std::vector<uint8_t> img(gg.size()); for (size_t i = 0; i < gg.size(); ++i) img[i] = (uint8_t)std::lround(gg[i] * 255);
-      ChartMode cm; cm.setMode(ChartMode::Auto);
-      std::vector<uint8_t> out(img.size(), 0);
-      cm.emit = [&](uint32_t ln, uint32_t w, const uint8_t* px) { std::memcpy(&out[(size_t)ln * W], px, w); };
-      for (int y = 0; y < H; ++y) cm.push((uint32_t)y, W, &img[(size_t)y * W]);
-      cm.flush();
-      ok(!cm.engaged() && out == img, "greyscale imagery: chart mode stays off, every shade kept (bit-identical)"); }
-    { const auto gg = testChart(40);
-      std::vector<uint8_t> img(gg.size()); for (size_t i = 0; i < gg.size(); ++i) img[i] = (uint8_t)std::lround(gg[i] * 255);
-      ChartMode cm; cm.setMode(ChartMode::Off);
-      std::vector<uint8_t> out(img.size(), 0);
-      cm.emit = [&](uint32_t ln, uint32_t w, const uint8_t* px) { std::memcpy(&out[(size_t)ln * W], px, w); };
-      for (int y = 0; y < 40; ++y) cm.push((uint32_t)y, W, &img[(size_t)y * W]);
-      ok(out == img, "chart mode OFF: every line out at once, bit-identical"); }
+    std::printf("   %d lines repaired (13 short-burst lines); the burst lines' error %.1f → %.1f dB\n", n,
+                10 * std::log10(eB / (nb * (double)W) / 65025.0), 10 * std::log10(eA / (nb * (double)W) / 65025.0));
+    ok(n == 13 && goodChanged == 0, "the 13 short-burst lines repaired, every good line bit-identical");
+    ok(longChanged == 0, "the 15-line run left alone (too long to invent)");
+    ok(eA < eB / 4, "the repaired lines are close to the chart (error down ≥ 6 dB)");
 }
 
 static void cpu() {
@@ -238,13 +215,7 @@ static void cpu() {
     for (size_t i = 0; i < y.size(); i += 240) sb.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), 12000.0);
     const double st = cpuNow() - c1;
     const double secs = H * 60.0 / LPM;
-    ChartMode cm; cm.setMode(ChartMode::On); cm.emit = [](uint32_t, uint32_t, const uint8_t*) {};
-    std::vector<uint8_t> line(W, 200);
-    const double c2 = cpuNow();
-    for (int k = 0; k < 2000; ++k) cm.push((uint32_t)k, W, line.data());
-    const double cmS = cpuNow() - c2;
-    std::printf("   tracker at 12 kS/s: engaged %.4f %% of a core, standing by %.4f %%; chart mode %.4f %% (2 lines a second)\n",
-                100 * on / secs, 100 * st / secs, 100 * cmS / (2000 / 2.0));
+    std::printf("   tracker at 12 kS/s: engaged %.4f %% of a core, standing by %.4f %%\n", 100 * on / secs, 100 * st / secs);
 }
 
 static bool readPgm(const char* p, std::vector<uint8_t>& px, int& w, int& h) {
@@ -306,20 +277,18 @@ int main(int argc, char** argv) {
     if (argc >= 5 && !std::strcmp(argv[1], "--iq"))   // --iq FILE.cu8 CNRdB OUTDIR [t0 t1 [shiftHz: what moves the dial to 0 Hz]]
         return realIq(argv[2], std::atof(argv[3]), argv[4], argc > 5 ? std::atof(argv[5]) : 140, argc > 6 ? std::atof(argv[6]) : 440,
                       argc > 7 ? std::atof(argv[7]) : 0.0);
-    if (argc >= 4 && !std::strcmp(argv[1], "--pgm")) {   // chart mode on a saved chart (image domain)
+    if (argc >= 4 && !std::strcmp(argv[1], "--repair")) {   // bad-line repair on a saved chart (image domain)
         std::vector<uint8_t> px; int w = 0, h = 0;
         if (!readPgm(argv[2], px, w, h)) { std::printf("cannot read %s\n", argv[2]); return 3; }
-        ChartMode cm; cm.setMode(argc > 4 && !std::strcmp(argv[4], "on") ? ChartMode::On : ChartMode::Auto);
-        std::vector<uint8_t> out(px.size(), 255);
-        cm.emit = [&](uint32_t ln, uint32_t ww, const uint8_t* p) { if ((int)ln < h) std::memcpy(&out[(size_t)ln * w], p, ww); };
-        for (int y = 0; y < h; ++y) cm.push((uint32_t)y, (uint32_t)w, &px[(size_t)y * w]);
-        cm.flush();
-        std::printf("%s: chart mode %s (paper %.2f, grain %.1f)\n", argv[2], cm.engaged() ? "ON" : "off", cm.paperShare_, cm.grain_);
-        FILE* o = std::fopen(argv[3], "wb"); std::fprintf(o, "P5\n%d %d\n255\n", w, h); std::fwrite(out.data(), 1, out.size(), o); std::fclose(o);
+        const std::vector<uint8_t> orig = px;
+        const int n = repairBadLines(px.data(), (uint32_t)w, (uint32_t)h);
+        size_t changed = 0; for (size_t i = 0; i < px.size(); i += (size_t)w) changed += std::memcmp(&px[i], &orig[i], (size_t)w) != 0;
+        std::printf("%s: %d of %d lines repaired (%zu lines differ; every other line bit-identical)\n", argv[2], n, h, changed);
+        FILE* o = std::fopen(argv[3], "wb"); std::fprintf(o, "P5\n%d %d\n255\n", w, h); std::fwrite(px.data(), 1, px.size(), o); std::fclose(o);
         return 0;
     }
     trackerSynthetic();
-    chartModeSynthetic();
+    badLineRepair();
     cpu();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

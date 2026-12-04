@@ -442,6 +442,10 @@ private:
         px_.resize((size_t)w_ * h * ch, 255);
         if (!sstv_) {   // ★ beta92: aligned + crisp, as the client draws it (see the class note)
             got_.resize(h, 0);
+            // ★★★ b101 BAD-LINE REPAIR first (vibe_wefax_clean.h — chart mode as Stuart asked for it, 12-04): lines a burst or
+            //     a fade ruined are replaced from the good lines either side; every other line is exactly as it came
+            //     (counted, not logged: a weak chart has a few every time — the log is for decisions, not routine)
+            repairedLines_ += (uint64_t)repairBadLines(px_.data(), w_, h, got_.data());
             wefaxfinish::finishChart(px_.data(), w_, h, got_.data(), meta_.freqHz);
             got_.clear(); got_.shrink_to_fit();
         }
@@ -495,6 +499,7 @@ private:
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
     std::vector<uint8_t> px_;
+    uint64_t repairedLines_ = 0;   // ★★★ b101 bad-line repair: lines replaced, all charts (tests, diagnostics)
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
     capq::Quality lastQ_;        // …the last one saved (tests)

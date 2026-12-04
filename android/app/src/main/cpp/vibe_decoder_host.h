@@ -565,7 +565,7 @@ public:
                   track_.setMode(wf && rm != RadarMode::Off ? (FmTracker::Mode)modeOf("tracking") : FmTracker::Off);
                   track_.setTone(1900.0, 400.0);
                   // ★ the strip ("Auto Interference Removal Standing By") appears only where a server says so
-                  if (rm != RadarMode::Off || (wefax_ && chart_.mode() != ChartMode::Off)) broadcastText(radarNoteJson(true, false, ""), -1); }
+                  if (rm != RadarMode::Off) broadcastText(radarNoteJson(true, false, ""), -1); }
                 // ★ the developer capture (VIBE_DEC_AUDIO_DUMP): a new file set for this attach; nothing at all when unset
                 if (vibedec::DecDump::enabled()) {
                     auto d = std::make_shared<vibedec::DecDump>(ext, msg, session_);
@@ -578,7 +578,7 @@ public:
         }
         if (joiner) replayTo(joiner, catchUpSince);
         // ★★★ b101 a joiner sees the radar note now (it is sent only on change)
-        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled() || track_.mode() != FmTracker::Off || (wefax_ && chart_.mode() != ChartMode::Off); act = radarActive_; }
+        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled() || track_.mode() != FmTracker::Off; act = radarActive_; }
                       if (on && joiner->open()) joiner->text(radarNoteJson(true, act, nt)); }
         // ★★ b101 RTTY: a joiner sees the tone status now, not at its next change (it is sent only on change)
         if (joiner) { uint8_t f[sizeof toneFrame_]; size_t n; { std::lock_guard<std::mutex> tl(toneMtx_); n = toneFrameN_; std::memcpy(f, toneFrame_, n); }
@@ -1365,10 +1365,9 @@ private:
     bool running_() const { return hfdl_ || fsk_ || rttyAuto_ || wefax_ || sstv_ || time_ || cw_ || psk_ || rttySkim_ || dsc_ || same_ || selcal_ || tm_ || hell_ || sitora_ || pagingOn_() || aprs_ || jtty_ || ncdxf_ || balloon_ || tones_ || lrpt_ || orbcomm_ || xpdr_ || fctlm_ || nav_ || sarsat_ || ale_; }
     void clearLocked_() {
         // ★★★ b101 the radar canceller goes with its decoder; a note on screen is taken down
-        if (radar_.enabled() || track_.mode() != FmTracker::Off || (wefax_ && chart_.mode() != ChartMode::Off)) broadcastText(radarNoteJson(false, false, ""), -1);
+        if (radar_.enabled() || track_.mode() != FmTracker::Off) broadcastText(radarNoteJson(false, false, ""), -1);
         radar_.setEnabled(false); radarNote_.clear(); radarActive_ = false;
-        if (wefax_) chart_.flush();   // ★★★ b101 chart mode's held line goes out with the chart
-        chart_.setMode(ChartMode::Off); chart_.emit = nullptr; track_.setMode(FmTracker::Off);
+        track_.setMode(FmTracker::Off);
         // ★ LRPT hands the gallery its pass's pictures as it finishes, so it goes before the gallery's copy is closed
         if (lrpt_) lrpt_->finish(true);
         if (orbcomm_) orbcomm_->finish(true);   // ★ ORBCOMM's sky plot picture, the same way
@@ -1602,17 +1601,8 @@ private:
             wefax_ = new WefaxDecoder(48000, cfg);
             toneMeter_.reset(new capq::ToneMeter(capq::ToneMeter::wefax()));   // ★★ beta98 the gallery strip's SNR
             imageKind_.store(1, std::memory_order_relaxed);
-            // ★★★ b101 CHART MODE between the decoder and everything that reads its lines (vibe_wefax_clean.h)
-            // ★ OFF unless asked for ("chart":"on" / "auto"): Stuart 12-04 — its first form softened text; it is being rebuilt as
-            //   bad-line repair (good lines bit-identical). Until then nothing a listener or the gallery sees goes through it.
-            { int cm = 0; const size_t at = msg.find("\"chart\":\"");
-              if (at != std::string::npos) { const std::string v = msg.substr(at + 9, 4); cm = v.rfind("on", 0) == 0 ? 2 : v.rfind("auto", 0) == 0 ? 1 : 0; }
-              chart_.setMode((ChartMode::Mode)cm); }
-            chart_.emit = [this](uint32_t ln, uint32_t w, const uint8_t* px) { wefaxLineOut_(ln, w, px); };
             wefax_->onLine = [this](uint32_t ln, uint32_t w, const uint8_t* px) {
                 wefaxLastLine_ = steadySecs(); ++wefaxOpenLines_;   // ★★★ b101 the watchdog's clock (wefaxWatchdogLocked_)
-                chart_.push(ln, w, px); cleanupNote_(); };
-            wefaxLineOut_ = [this](uint32_t ln, uint32_t w, const uint8_t* px) {
                 std::vector<uint8_t> m(9 + w);
                 m[0] = 0x01;
                 m[1] = (uint8_t)(ln >> 24); m[2] = (uint8_t)(ln >> 16); m[3] = (uint8_t)(ln >> 8); m[4] = (uint8_t)ln;
@@ -1620,11 +1610,11 @@ private:
                 std::memcpy(m.data() + 9, px, w);
                 broadcast(m.data(), m.size());
             };
-            wefax_->onStart = [this]() { chart_.reset(); uint8_t b = 0x02; broadcast(&b, 1); };   // ★ the held line goes out first
-            wefax_->onStop  = [this]() { chart_.flush(); wefaxOpenLines_ = 0; uint8_t b = 0x03; broadcast(&b, 1); };
+            wefax_->onStart = [this]() { uint8_t b = 0x02; broadcast(&b, 1); };
+            wefax_->onStop  = [this]() { wefaxOpenLines_ = 0; uint8_t b = 0x03; broadcast(&b, 1); };
             // ★★★ b101 0x06: the picture is over WITHOUT its stop tone (noise, abandoned, the watchdog) — the gallery saves what
             //     was drawn, PARTIAL, at once. Older clients ignore the opcode.
-            wefax_->onEnd   = [this]() { chart_.flush(); wefaxOpenLines_ = 0; uint8_t b = 0x06; broadcast(&b, 1); };
+            wefax_->onEnd   = [this]() { wefaxOpenLines_ = 0; uint8_t b = 0x06; broadcast(&b, 1); };
             wefaxLastLine_ = steadySecs(); wefaxOpenLines_ = 0;
             // ★ 0x04 <phase> — start tone / phasing / image / stop tone, on change (older clients ignore it).
             wefax_->onPhase = [this](int ph) { uint8_t b[2] = { 0x04, (uint8_t)ph }; broadcast(b, 2); };
@@ -3263,8 +3253,7 @@ private:
         std::string nt = radar_.enabled() ? radar_.note() : std::string();
         auto add = [&](const char* w) { if (!nt.empty()) nt += " \xC2\xB7 "; nt += w; };
         if (track_.engaged()) add("tracking");
-        if (chart_.engaged()) add("chart");
-        const bool act = radar_.engaged() || track_.engaged() || chart_.engaged();
+        const bool act = radar_.engaged() || track_.engaged();
         if (nt != radarNote_ || act != radarActive_) { radarNote_ = nt; radarActive_ = act; broadcastText(radarNoteJson(true, act, nt), -1); }
     }
     /** ★★★ b101 the clean-up status — {"type":"decoder_note","on":true,"active":true,"note":"radar 40 Hz −16 dB"}:
@@ -3652,8 +3641,6 @@ private:
     // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
     PeriodicCanceller radar_;
     FmTracker track_;                // ★★★ b101 WEFAX's tracking filter (decode thread, decMtx_ held)
-    ChartMode chart_;                // ★★★ b101 …and chart mode on its lines
-    std::function<void(uint32_t, uint32_t, const uint8_t*)> wefaxLineOut_;
     double radarDial_ = 0;
     std::string radarNote_;
     bool radarActive_ = false;

@@ -2,7 +2,7 @@
 // decoder the best on the market … noise filtering too … as long as it isn't CPU intensive").
 //
 //   canceller (vibe_periodic_cancel.h) → FM TRACKING FILTER (here, on the analytic audio) → the decoder's own band-pass
-//   and discriminator (decoders/radiofax.cpp) → CHART MODE (here, on the picture lines).
+//   and discriminator (decoders/radiofax.cpp) → BAD-LINE REPAIR (here, on the gallery's chart).
 //
 // Each engages only when it helps and is BIT-IDENTICAL pass-through otherwise (the block, the line, untouched).
 //
@@ -20,16 +20,10 @@
 //        thin line is not smeared); greyscale keeps its level (f̂ follows any steady frequency, not only black / white).
 //    AUTO: engaged while the carrier-to-noise in the fax band is below kOnCnrDb (the other sideband — the negative
 //    frequencies of the analytic audio — is the noise reference); a clean chart is never touched.
-// ★★ CHART MODE. A line chart is black ink on white paper. Under noise it is grain; a decision per pixel turns grain into
-//    salt-and-pepper (Stuart 12-04: "can look WORSE"). So first a LINE-AWARE denoise across three scan lines: each pixel
-//    becomes the darkest of the four 3-pixel means through it (along the line, down, two diagonals) — a stroke in any
-//    direction keeps its full darkness (all three of one direction are ink), an isolated dark speck of grain does not
-//    (every direction through it has paper in it), and isolated light grain inside ink is filled. Then a soft threshold
-//    with hysteresis along the line at the chart's own Otsu level (re-measured every kChartLines lines): ink black, paper
-//    white, a narrow ramp between. AUTO: on for LINE CHARTS (paper — above the chart's own level after the denoise — is ≥ 60 % of it), off
-//    for greyscale imagery (satellite pictures keep every shade). One line of latency (the line below is needed).
-// ★ COST: the tracker ≈ 40 flops a sample on the analytic audio (sample-serial: it is a feedback loop); standing by, a
-//   band-power estimate every 4th sample. Chart mode ≈ 25 operations a pixel, ~3600 pixels a second. test-wefax-clean.
+// ★★ CHART MODE = BAD-LINE REPAIR (repairBadLines, below; the gallery runs it on a WEFAX chart before it is finished). Stuart
+//    12-04 rejected a first form that denoised every pixel ("all it seems to do is reduce the contrast"): GOOD LINES ARE NEVER
+//    TOUCHED; only lines a burst or fade ruined are replaced, from the good lines either side.
+// ★ COST: the tracker — test-wefax-clean / tools/radar-bench/radar_cpu; the repair ≈ 2 passes over a finished chart.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -185,158 +179,58 @@ private:
     }
 };
 
-/** CHART MODE on the picture lines (grey 0 black … 255 white). kR lines of latency; lines numbered by the decoder. */
-class ChartMode {
-public:
-    enum Mode { Off = 0, Auto = 1, On = 2 };
-    static constexpr int kR = 4;                    ///< the denoise reaches ±kR pixels / lines (9-long oriented means)
-    static constexpr int kDirs = 8;                 ///< orientations, every 22.5°
-    static constexpr int kSide = 3;                 ///< the parallel lines beside a stroke, this many pixels off
-    static constexpr float kStroke = 3.5f;          ///< a stroke stands out by this × the detector's own noise
-    static constexpr int kChartLines = 60;          ///< the decision and the Otsu level are re-measured every this many lines
-    static constexpr double kMinGrain = 14.0;       ///< engage only on GRAINY paper: σ of the paper's raw grey ≥ this (clean: < 11)
-    static constexpr double kMinPaper = 0.50;       ///< a line chart: paper (above the Otsu level, after the denoise) is ≥ this much
-    std::function<void(uint32_t line, uint32_t w, const uint8_t* px)> emit;
-
-    void setMode(Mode m) { mode_ = m; reset(); }
-    Mode mode() const { return mode_; }
-    bool engaged() const { return mode_ == On || (mode_ == Auto && chart_); }
-    /** A new picture: what is held goes out first, the decision starts afresh. */
-    void reset() { flush(); chart_ = false; seen_ = 0; level_ = 128; flip_ = 0; hist_.assign(256, 0); histN_ = 0; gH_.assign(256, 0); gN_ = 0; }
-    /** One line in; the line kR above it goes out (processed or, while not engaged, exactly as it came). */
-    void push(uint32_t line, uint32_t w, const uint8_t* px) {
-        if (mode_ == Off) { if (emit) emit(line, w, px); return; }
-        if (cnt_ && (line != last_ + 1 || w != w_)) flush();
-        if (!cnt_) { w_ = w; first_ = line; if ((int)rows_.size() != 2 * kR + 1) rows_.assign(2 * kR + 1, std::vector<uint8_t>()); offsets_(); }
-        rows_[(size_t)(line % (2 * kR + 1))].assign(px, px + w);
-        last_ = line; ++cnt_;
-        if (cnt_ > kR) out_(line - kR);
+/** ★★★ b101 BAD-LINE REPAIR — chart mode as Stuart asked for it (12-04: "all it seems to do is reduce the contrast … the
+ *  original … the text looks easier to read"). The noise on a weak chart is LINE-SHAPED: a burst or a fade hits whole scan
+ *  lines. So nothing is smoothed and nothing is thresholded: GOOD LINES ARE NOT TOUCHED (bit-identical); a line is BAD when
+ *  its grain (crossings of the page's mid-grey along the line) is far above the page's typical line, and a run of
+ *  at most kMaxRun such lines is REPLACED by interpolating, column by column, between the nearest good lines above and below
+ *  — which are in register, so isobars and text strokes run straight through it.
+ *  A longer run is left alone (a real change, or a fade too long to invent). Rows marked missing in `got` (nullptr = all
+ *  present) are neither judged nor used. Grey 0 … 255, row-major w × h, in place. Returns the lines repaired. */
+inline int repairBadLines(uint8_t* px, uint32_t w, uint32_t h, const uint8_t* got = nullptr, int kMaxRun = 8) {
+    if (w < 16 || h < 5) return 0;
+    auto row = [&](uint32_t y) { return px + (size_t)y * w; };
+    auto have = [&](int y) { return y >= 0 && (uint32_t)y < h && (!got || got[y]); };
+    // each line's GRAIN: how often it crosses the page's own mid-grey along the line (the 10th / 90th percentile's midpoint)
+    // — a noise burst flips black / white hundreds of times a line; paper, strokes and text a few dozen (Bangkok HSW64's text
+    // page, 12-03: noise bands 200–270, text lines 50–100, the page's median 72)
+    std::vector<uint32_t> hist(256, 0); uint64_t tot = 0;
+    for (uint32_t y = 0; y < h; ++y) if (have((int)y)) { const uint8_t* r = row(y); for (uint32_t x = 0; x < w; x += 4) { hist[r[x]]++; ++tot; } }
+    if (!tot) return 0;
+    auto pct = [&](double q) { uint64_t acc = 0; for (int v = 0; v < 256; ++v) { acc += hist[(size_t)v]; if ((double)acc >= q * (double)tot) return v; } return 255; };
+    const int mid = (pct(0.10) + pct(0.90)) / 2;
+    std::vector<float> fl(h, 0.0f);
+    for (uint32_t y = 0; y < h; ++y) {
+        if (!have((int)y)) continue;
+        const uint8_t* r = row(y); int n = 0; bool d = r[0] < mid;
+        for (uint32_t x = 1; x < w; ++x) { const bool e = r[x] < mid; n += e != d; d = e; }
+        fl[y] = (float)n;
     }
-    /** The held lines out (the end of a picture, a stop, a gap in the numbering). */
-    void flush() {
-        if (!cnt_) return;
-        const uint32_t from = cnt_ > kR ? last_ - kR + 1 : first_;
-        for (uint32_t l = from; l <= last_; ++l) out_(l);
-        cnt_ = 0;
-    }
-
-private:
-    const uint8_t* row_(int64_t l) const {   // a line of the picture, clamped to the ones held (replicated at the edges)
-        const int64_t lo = (int64_t)std::max<int64_t>((int64_t)first_, (int64_t)last_ - 2 * kR), hi = (int64_t)last_;
-        l = std::min(hi, std::max(lo, l));
-        return rows_[(size_t)(l % (2 * kR + 1))].data();
-    }
-    void offsets_() {   // the 9 points of each orientation, and its sideways step (kSide pixels, perpendicular)
-        for (int d = 0; d < kDirs; ++d) {
-            const double a = M_PI * d / kDirs, ca = std::cos(a), sa = std::sin(a);
-            nx_[d] = (int)std::lround(-sa * kSide); ny_[d] = (int)std::lround(ca * kSide);
-            for (int t = -kR; t <= kR; ++t) { dx_[d][t + kR] = (int)std::lround(t * ca); dy_[d][t + kR] = (int)std::lround(t * sa); }
-        }
-    }
-    void out_(uint32_t line) {
-        const int W = (int)w_;
-        const uint8_t* c = row_(line);
-        den_.resize((size_t)W); res_.resize((size_t)W);
-        const uint8_t* rr[2 * kR + 1];
-        for (int k = -kR; k <= kR; ++k) rr[k + kR] = row_((int64_t)line + k);
-        // the LINE-AWARE denoise — an oriented line detector (a matched filter for a thin dark stroke): for each of kDirs
-        // orientations, the 9-long mean ALONG it through the pixel against the means of the two parallel 9-long lines kSide
-        // pixels either side. A stroke in any direction stands out in its own orientation (≈ 3× the grain's own scatter
-        // averaged away); grain does not; a solid dark area is dark in the 27-pixel mean (the area term). `den_` = the
-        // stroke's darkness as a grey (0 ink … 255 paper), `area_` = the area's mean.
-        con_.resize((size_t)W);
-        const int N = 2 * kR + 1;
-        for (int x = 0; x < W; ++x) {
-            int bestC = -(1 << 30), areaSum = 0, bestM0 = 0;
-            for (int d = 0; d < kDirs; ++d) {
-                int s0 = 0, s1 = 0, s2 = 0;
-                for (int t = 0; t < N; ++t) {
-                    const int px = dx_[d][t], py = dy_[d][t] + kR;
-                    auto at = [&](int ox, int oy) { int xx = x + px + ox; xx = xx < 0 ? 0 : xx >= W ? W - 1 : xx;
-                                                    int yy = py + oy; yy = yy < 0 ? 0 : yy > 2 * kR ? 2 * kR : yy; return (int)rr[yy][xx]; };
-                    s0 += at(0, 0); s1 += at(nx_[d], ny_[d]); s2 += at(-nx_[d], -ny_[d]);
-                }
-                const int c = (s1 + s2) / 2 - s0;            // > 0: darker along than beside
-                if (c > bestC) { bestC = c; bestM0 = s0; }
-                areaSum += s0;
+    std::vector<float> srt; for (uint32_t y = 0; y < h; ++y) if (have((int)y)) srt.push_back(fl[y]);
+    if (srt.size() < 5) return 0;
+    std::nth_element(srt.begin(), srt.begin() + srt.size() / 2, srt.end());
+    const float med = srt[srt.size() / 2];
+    // a BAD line: grain well over the page's typical line (2.5× its median, and at least 120 crossings — 1809 px)
+    const float thr = std::max(2.5f * med, 120.0f * (float)w / 1809.0f);
+    std::vector<uint8_t> bad(h, 0);
+    for (uint32_t y = 0; y < h; ++y) bad[y] = have((int)y) && fl[y] > thr;
+    int fixed = 0;
+    for (uint32_t y = 0; y < h; ) {
+        if (!bad[y]) { ++y; continue; }
+        uint32_t e = y; while (e < h && bad[e]) ++e;           // the run [y, e)
+        const int a = (int)y - 1, b = (int)e;                   // the good lines either side
+        if ((int)(e - y) <= kMaxRun && have(a) && have(b) && !bad[(size_t)a] && !bad[(size_t)b]) {
+            const uint8_t* A = row((uint32_t)a); const uint8_t* B = row((uint32_t)b);
+            for (uint32_t k = y; k < e; ++k) {
+                const double t = (double)((int)k - a) / (double)(b - a);
+                uint8_t* R = row(k);
+                for (uint32_t x = 0; x < w; ++x) R[x] = (uint8_t)std::lround((1 - t) * A[x] + t * B[x]);
+                ++fixed;
             }
-            con_[(size_t)x] = (float)bestC / N;
-            den_[(size_t)x] = (uint8_t)std::max(0, std::min(255, bestM0 / N));   // the mean ALONG the best-contrast stroke
-            area_.resize((size_t)W); area_[(size_t)x] = (uint8_t)std::max(0, std::min(255, areaSum / (kDirs * N)));   // the disc's mean
         }
-        for (int x = 0; x < W; ++x) {
-            hist_[area_[(size_t)x]]++;
-            // the paper's own GRAIN: its pixels' scatter about their own neighbourhood's mean (a grey wedge or a gradient is
-            // content, not grain — only what the disc's mean does not explain counts)
-            // (a robust spread — the median |residual| — so the strokes running through the paper do not count either)
-            if (area_[(size_t)x] > level_ + 30) { gH_[(size_t)std::min(255, std::abs((int)c[x] - (int)area_[(size_t)x]))]++; ++gN_; }
-        }
-        histN_ += (uint64_t)W;
-        if (++seen_ % kChartLines == 0) decide_();
-        if (!engaged()) { if (emit) emit(line, w_, c); return; }   // ★ untouched until it is a chart
-        // GREY, cleaned: where a stroke stands out by kStroke × the detector's own noise (σ·√(1/9 + 1/18)) the pixel is the
-        // mean ALONG that stroke (it stays dark and thin); elsewhere the disc's mean (the grain averaged away). A soft blend
-        // between, with hysteresis along the line. Greys kept — no black / white decision for grain to break up.
-        // the detector's own noise, measured where it is used: the best-orientation contrast over this line is mostly paper,
-        // so its median and its spread (MAD) are the grain's — an empirical figure (a saved chart's grain is not white)
-        srt_.assign(con_.begin(), con_.end());
-        std::nth_element(srt_.begin(), srt_.begin() + W / 2, srt_.end());
-        const float med = srt_[(size_t)W / 2];
-        for (auto& v : srt_) v = std::fabs(v - med);
-        std::nth_element(srt_.begin(), srt_.begin() + W / 2, srt_.end());
-        const float mad = std::max(1.0f, srt_[(size_t)W / 2]);
-        cMed_ += 0.1f * (med - cMed_); cMad_ += 0.1f * (mad - cMad_);   // smoothed down the chart
-        const float thr = cMed_ + kStroke * 1.4826f * cMad_;
-        bool ink = false;
-        for (int x = 0; x < W; ++x) {
-            const float h = ink ? 0.8f : 1.0f;
-            float a = (con_[(size_t)x] - h * thr) / (1.4826f * cMad_) + 0.5f;   // 0 … 1: how much of a stroke
-            a = a < 0 ? 0 : a > 1 ? 1 : a;
-            ink = a > 0.5f;
-            res_[(size_t)x] = (uint8_t)std::lround(a * den_[(size_t)x] + (1 - a) * area_[(size_t)x]);
-        }
-        if (emit) emit(line, w_, res_.data());
+        y = e;
     }
-    void decide_() {
-        if (histN_ == 0) return;
-        double sum = 0; for (int i = 0; i < 256; ++i) sum += (double)i * hist_[(size_t)i];
-        double wB = 0, sB = 0, best = -1; int lv = 128;
-        for (int t = 0; t < 256; ++t) {
-            wB += hist_[(size_t)t]; if (wB == 0) continue;
-            const double wF = (double)histN_ - wB; if (wF <= 0) break;
-            sB += (double)t * hist_[(size_t)t];
-            const double mB = sB / wB, mF = (sum - sB) / wF, b = wB * wF * (mB - mF) * (mB - mF);
-            if (b > best) { best = b; lv = t; }
-        }
-        double paper = 0;
-        for (int i = std::max(lv + 1, 0); i < 256; ++i) paper += hist_[(size_t)i];
-        paperShare_ = paper / (double)histN_;
-        if (gN_ > 100) { uint64_t acc = 0; int m = 0; for (; m < 256; ++m) { acc += gH_[(size_t)m]; if (2 * acc >= gN_) break; } grain_ = 1.4826 * m; }
-        else grain_ = 0.0;
-        gH_.assign(256, 0); gN_ = 0;
-        // a line chart (the paper most of it — not imagery, cloud over dark sea), and only where it helps: grainy paper (a
-        // clean chart is left exactly as it is). Two decisions in a row to change it after the first.
-        const bool want = paperShare_ >= kMinPaper && lv >= 50 && lv <= 210 && grain_ >= kMinGrain;
-        if (seen_ <= kChartLines) chart_ = want;
-        else if (want != chart_) { if (++flip_ >= 2) { chart_ = want; flip_ = 0; } } else flip_ = 0;
-        level_ = lv;
-        hist_.assign(256, 0); histN_ = 0;
-    }
-
-    Mode mode_ = Off;
-    bool chart_ = false;
-    uint32_t w_ = 0, first_ = 0, last_ = 0, cnt_ = 0;
-    int seen_ = 0, level_ = 128, flip_ = 0;
-    int dx_[kDirs][2 * kR + 1], dy_[kDirs][2 * kR + 1], nx_[kDirs], ny_[kDirs];
-    std::vector<float> con_, srt_; std::vector<uint8_t> area_;
-    float cMed_ = 0, cMad_ = 20;
-    std::vector<std::vector<uint8_t>> rows_;
-    std::vector<uint8_t> den_, res_;
-    std::vector<uint64_t> hist_ = std::vector<uint64_t>(256, 0);
-    uint64_t histN_ = 0;
-    std::vector<uint64_t> gH_ = std::vector<uint64_t>(256, 0); uint64_t gN_ = 0;
-public:
-    double paperShare_ = 0, grain_ = 0;   ///< the last decision's figures (tests, the log)
-};
+    return fixed;
+}
 
 } // namespace vibe
