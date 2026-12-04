@@ -461,7 +461,9 @@ export interface SDRCallbacks {
                       /** ★ NFM Voice (true) vs Raw; undefined from a server without the filter. */
                       nfmVoice?: boolean;
                       /** ★★ b101 AGC New (the hiss ease) / Old — THIS listener's; undefined from a server without it. */
-                      agcNew?: boolean }) => void;
+                      agcNew?: boolean;
+                      /** ★★ b101 THIS listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); undefined from a server without it. */
+                      hetNotch?: boolean }) => void;
   /** ★★ b101 BINAURAL AM / I/Q — hwinfo's `binaural` (services/binauralModes.ts), THIS listener's. Called only when the
    *  server sends the key: one that never does (older VibeServer, any other backend) draws neither row. */
   onBinauralCaps?: (caps: BinauralCaps) => void;

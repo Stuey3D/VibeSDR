@@ -2518,7 +2518,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         const note = document.getElementById('nrAutoNote');
         if (note) note.hidden = false;
       }
-      setToggleTo('notch', s.notch, 'notch');
+      srvNotchLms = s.notch === true;
+      if (typeof s.hetNotch === 'boolean') srvHetNotch = s.hetNotch;
+      notchPaint();
       // ★ Sticky, so it must be RESTORED from the server's own report — the button has to say
       //   what the radio is doing, not what this tab last asked for.
       /* ★★★ THE LABEL GOES THROUGH setToggleTo TOO — IT MUST OBEY THE SAME PRESS GUARD. These
@@ -7533,7 +7535,7 @@ function updateStatus() {
      *  a commit that claimed to cure it. Fixing the half you came to fix is exactly what AGENTS.md
      *  warns about: "verify the whole sentence, not the part you came to fix." */
     const nbOn    = on2('nbxBtn');
-    const notchOn = on2('notch');
+    const notchOn = on2('notch') && !hetNotchMode();   // ★★ b101 in the AM family the key is the whistle notch: no AN badge
     /* ★★ BOXED, LIKE THE APP. Two or three bare letters at the end of a dense status row read as
      *  leftover text; the app gives them a tinted pill so they say "this is ON" at a glance, and
      *  the two clients should not disagree about what an enabled setting looks like. */
@@ -9076,7 +9078,20 @@ function offeredModes(): SDRMode[] {
   return sortModes(out.filter((m) => !isModeBlocked(m)));
 }
 /** ★ V12 the AM sync line beside the frequency (amSync.ts amSyncReadout): lock + offset, the applied width, a notch. */
+/* ★★ b101 AUTO NOTCH IN THE AM FAMILY IS THE WHISTLE NOTCH (Stuart 12-04: the LMS auto notch takes held notes out of
+ *  music). A server that reports `hetNotch` runs a carrier-aware heterodyne canceller there — ON by default, acting only
+ *  where the IQ shows a neighbour's carrier and its beat is in the audio — and does not run the LMS notch in that family.
+ *  So in AM / SAM / SAM-U/L / ECSS / AM stereo / DSB the same key shows and switches THAT (`hetnotch`); every other mode,
+ *  and any server that does not report it, the LMS notch exactly as before. Same key, same label: one control per mode. */
+let srvNotchLms = false;
+let srvHetNotch: boolean | undefined;
+function hetNotchMode(): boolean { return srvHetNotch !== undefined && !!spec && isAmFamily(spec.mode); }
+function notchPaint() {
+  if (hetNotchMode()) setToggleTo('notch', srvHetNotch === true);   // ★ never into the LMS notch's saved pref
+  else setToggleTo('notch', srvNotchLms, 'notch');
+}
 function amSyncSync() {
+  notchPaint();   // ★★ b101 called on every mode change too: the AUTO NOTCH key follows the family
   const el = document.getElementById('mAmSync');
   if (!el) return;
   // ★★ b101 two lines (lock, notch) — the passband edges live in the readout over the SNR now
@@ -21449,6 +21464,17 @@ function buildMenu() {
   setupVfoBDsp();   // ★★★ beta93 VFO B's own set (shown only while B is on and the server reports B's)
 
   toggle('notch', (on) => spec!.setNotch(on), 'notch');
+  { /* ★★ b101 …and in the AM family the same key is the whistle notch (notchPaint): its own message, its own pref */
+    const b = $<HTMLButtonElement>('notch'), lms = b.onclick;
+    b.onclick = (ev) => {
+      if (!hetNotchMode()) { lms?.call(b, ev); return; }
+      const on = !b.classList.contains('on');
+      recentPress.set('notch', Date.now());
+      b.classList.toggle('on', on); b.textContent = on ? 'ON' : 'OFF';
+      srvHetNotch = on; savePref('hetNotch', on);
+      spec!.setHetNotch(on);
+    };
+  }
   /* ★★★ THE BROADCAST FM ROW IS READ, NEVER ASSERTED (2026-11-03) — pushOnInit=false on all five, like AUTO BW below.
    *  They are the SERVER's (vibe_fm_defaults.h: the owner's defaults or the last listener's), and this used to send the
    *  stored value of each the moment the page loaded. The first paint is the server's own default; the state report
@@ -21879,6 +21905,7 @@ function pushSettingsToServer() {
   if (sqlAutoPref !== undefined && sqlAutoPref !== sqlAuto) setSquelchAuto(sqlAutoPref, false);
   const nr = num('nr');             if (nr !== undefined) spec.setNr(nr > 0, nrStrength(nr), prefs()['nrAuto'] === true ? true : undefined);   // ★★★ + Adaptive NR
   const notch = bool('notch');      if (notch !== undefined) spec.setNotch(notch);
+  if (bool('hetNotch') === false) spec.setHetNotch(false);   // ★★ b101 the whistle notch: ON unless this listener chose OFF
   /* ★★★ NOT THE BROADCAST FM ROW — DE-EMPHASIS, ST, NR, IMS, CEQ, NB (2026-11-03). This re-sent this browser's saved
    *  value of each on EVERY connect, and that is why Stuart kept finding servers with CEQ OFF: one listener switched
    *  it off, the browser saved it, and every visit after re-asserted it — on a one-pipeline radio straight into the

@@ -1,6 +1,7 @@
 // VibeSDR V5 — RxPipeline: IQ -> {spectrum, audio}. Original VibeSDR code.
 #include <chrono>
 #include "vibedsp.h"
+#include "het_notch.h"   // ★★ b101 the whistle notch
 #include "vibe_denormals.h"
 #if defined(__linux__)
 #include <pthread.h>
@@ -396,6 +397,7 @@ void RxPipeline::copyListenerSettings(const RxPipeline& o) {
     setSnrFlatFrac(o.snrFlatFrac_.load(std::memory_order_relaxed));
     setBinauralAm(o.binauralAm());
     setHissEase(o.hissEase()); setHissEaseAdvise(o.hissAdvise_.load(std::memory_order_relaxed)); setHissEaseHold(o.hissEaseHold());
+    setHetNotch(o.hetNotch());   // ★★ b101
 }
 
 bool RxPipeline::applySmoothBandwidth() {
@@ -438,6 +440,7 @@ bool RxPipeline::applySmoothBandwidth() {
 }
 
 void RxPipeline::rebuildAudio() {
+    hetRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 a new chain (mode / width): the whistle notch starts afresh
     // Channel decimation: bring the IQ down to a manageable channel rate that
     // comfortably holds the demod bandwidth, then resample to exactly outRate.
     // 1.5x covers the RF channel while keeping the per-sample MPX/PLL/RDS work as
@@ -1032,6 +1035,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
         hissRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 …and the hiss ease starts again at 0 dB
+        hetRetune_.store(true, std::memory_order_relaxed);    // ★★ b101 …and the whistle notch forgets every carrier
         // ★★★ AND THE IF GOES BACK TO WIDE, BECAUSE NARROWING IS A DECISION ABOUT A STATION.
         //     The engage rule needs 3 dB of benefit in EITHER direction — deliberately, so it
         //     cannot chatter on the boundary — and the consequence is that BOTH states are stable.
@@ -1555,6 +1559,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             const float need = multipathValid_ ? 10.0f : 13.0f;
             multipathValid_ = snrValid_ && wideMpOk_.load(std::memory_order_relaxed) && (blendSnrDb_ > need);
         } else { multipathCorr_ = 0.0f; multipathValid_ = false; }
+        hetFeed_(chB.data(), nc);   // ★★ b101 the whistle notch reads the channel IQ (the AM family only)
         if (sync_) {
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
             { const unsigned a = amArms_.load(std::memory_order_relaxed); sync_->setArms(a & 1, a & 2, a & 4, a & 8); }
@@ -1710,6 +1715,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             const int no = std::min(na, nb);
             if (no > 0) {
                 ilvBuf_.resize(no * 2);
+                hetStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the whistle notch, before the hiss ease
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
@@ -2131,6 +2137,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             trace_("mono_out", audioIn, nd);
             audioBuf_.resize(resamp_->maxOut(nd));
             const int na = resamp_->process(audioIn, nd, audioBuf_.data());
+            hetStep_(audioBuf_.data(), nullptr, na);    // ★★ b101 the whistle notch — after the AGC, before the hiss ease and NR
             hissStep_(audioBuf_.data(), nullptr, na);   // ★★ b101 hiss ease — after the AGC, before any NR (the host's)
             if (na > 0) cb_.audio(cb_.ctx, audioBuf_.data(), na, 1, outRate_);
         }
@@ -2138,6 +2145,38 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         // moves on a fresh onset, so a reader can tell a new event from a continuing one.
         inFault_ = (faultStage_ != nullptr);
     }
+}
+
+void HetNotchDel::operator()(HetNotch* p) const { delete p; }
+
+/** ★★ b101 THE WHISTLE NOTCH (het_notch.h). The channel IQ, as the demodulator is about to see it — the AM family only, while
+ *  the listener has it on. */
+void RxPipeline::hetFeed_(const cf32* ch, int nc) {
+    if (!hetOn_.load(std::memory_order_relaxed) || !isAmFamily(mode_) || nc <= 0 || chFs_ <= 0.0) return;
+    if (!het_) { het_.reset(new HetNotch()); het_->configure((double)outRate_); }
+    if (hetRetune_.exchange(false, std::memory_order_relaxed)) het_->reset();
+    het_->feedIq(ch, nc, chFs_);
+    hetLive_ = true;
+}
+/** …and the audio about to be handed to the callback (after the AGC and the resampler, before the hiss ease and any NR).
+ *  Off, or out of the AM family: not one sample is touched, and the state is forgotten. */
+void RxPipeline::hetStep_(float* l, float* r, int n) {
+    hetEstN_ = 0; hetEst_ = nullptr;
+    if (!hetOn_.load(std::memory_order_relaxed) || !isAmFamily(mode_) || !het_ || n <= 0) {
+        if (hetLive_) {
+            if (het_) het_->reset();
+            hetLive_ = false;
+            hetHz_.store(0.0f, std::memory_order_relaxed); hetTones_.store(0, std::memory_order_relaxed);
+        }
+        return;
+    }
+    if (hetRetune_.exchange(false, std::memory_order_relaxed)) het_->reset();
+    het_->setSides(mode_ == Mode::SAM_U || mode_ == Mode::ECSS_U ? HetNotch::Sides::Upper
+                 : mode_ == Mode::SAM_L || mode_ == Mode::ECSS_L ? HetNotch::Sides::Lower : HetNotch::Sides::Both);
+    het_->setAudioEdgeHz((float)audioEdgeHz(mode_, bwHz_));   // the listener's width (AUTO only ever narrows inside it)
+    if (het_->process(l, r, n) && !r) { hetEst_ = het_->estimate(); hetEstN_ = n; }
+    hetHz_.store(het_->strongestHz(), std::memory_order_relaxed);
+    hetTones_.store(het_->activeTones(), std::memory_order_relaxed);
 }
 
 /** ★★ b101 HISS EASE (hiss_ease.h) on the block about to be handed to the audio callback, at the output rate. The
