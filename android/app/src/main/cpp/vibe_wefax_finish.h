@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "vibe_wefax_bar.h"
+#include "vibe_wefax_paper.h"
 
 #if defined(__clang__)
 #define VWF_EXACT _Pragma("clang fp contract(off)")
@@ -98,7 +99,8 @@ constexpr int STRIP_EDGE = 24, STRIP_GAIN = 8;
 constexpr double STRIP_INK = 225;
 
 enum Via : uint8_t { VIA_NONE = 0, VIA_BORDER = 1, VIA_STRIP = 2, VIA_MARGIN = 3,
-                     VIA_BAR = 4 };   ///< ★★ b101 server only: the weak chart's bar found by integration (vibe_wefax_bar.h)
+                     VIA_BAR = 4,     ///< ★★ b101 server only: the weak chart's bar found by integration (vibe_wefax_bar.h)
+                     VIA_PAPER = 5 }; ///< ★★ b101 server only: no bar — the chart's own blank paper margin (vibe_wefax_paper.h)
 
 /** A view of rows 0..len-1; a null row was not received (or is skipped). Each row is W bytes. */
 struct Rows {
@@ -160,6 +162,7 @@ struct Result {
     Via via = VIA_NONE; bool atEdge = false, refined = false;
     bool crisp = false; double lo = 0, hi = 0;                              // levels used (crisp false = left as aligned)
     bool barTried = false; double barContrast = 0;                          // ★★ b101 the weak-chart bar (VIA_BAR)
+    bool paperTried = false; int paperLen = 0;                              // ★★ b101 the blank paper margin (VIA_PAPER)
 };
 
 class Finisher {
@@ -718,6 +721,13 @@ public:
             if (b.ok) {
                 res.via = VIA_BAR; res.slant = b.slant; res.barContrast = b.contrast;
                 if (b.phased) res.atEdge = true; else { res.hasAl = true; res.shift = b.seam; }
+            } else {
+                /* ★★ b101 NO BAR AT ALL (vibe_wefax_paper.h — Pinneberg's ice chart, 12-04): the chart's own blank paper
+                 *  margin, blank down the whole page and the only such band, gets the seam down its middle; failing any of
+                 *  its gates, or already across the line's end, the chart stays exactly as received. Station slant only. */
+                const wefaxpaper::Found m = wefaxpaper::find(px, W, H, got, station);
+                res.paperTried = true;
+                if (m.ok && !m.phased) { res.via = VIA_PAPER; res.hasAl = true; res.shift = m.seam; res.slant = station; res.paperLen = m.len; }
             }
         }
         // 2. the levels: every received row as received
