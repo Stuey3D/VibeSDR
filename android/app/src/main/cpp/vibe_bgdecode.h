@@ -1971,6 +1971,9 @@ public:
     void slotTickForTest() { slotTick(true); }
     /** ★ Test seam: capture samples waiting for the worker (a test paces its feed by it rather than by sleeps). */
     size_t queuedForTest() { std::lock_guard<std::mutex> lk(qm_); return qSamples_; }
+    /** ★ Test seam (b101, test-periodic-cancel sliceClean): each WEFAX station channel's slice as cut, before its radar
+     *  canceller — (label, samples, count, rate), on the worker thread. Set before start(); empty = nothing called. */
+    std::function<void(const std::string&, const cf32*, int, double)> faxSliceTapForTest;
     /** ★ b101 test seam: the fullest decoder audio queue (48 kHz frames) and every decoder's dropped audio — a test feeding
      *  faster than real time paces on these, so a hole it measures is its own, never a decoder's queue overflowing. */
     size_t hostsQueuedForTest() {
@@ -3192,6 +3195,7 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
+                    if (got > 0 && faxSliceTapForTest) faxSliceTapForTest(sb->label, sb->slice.data(), got, sb->rate);
                     if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label, "wefax",
                                               sb->dialHz - p_.centreHz - p_.hwOffsetHz - sb->centreBin * binHz, false);
                                    if (sb->host) sb->host->cleanupToTap(sb->radar.engaged() ? 1 : 0); }
@@ -3233,14 +3237,22 @@ private:
         if (!r.enabled()) { r.setCentred(want == DecoderHost::RadarMode::Centred); r.setEnabled(true); }
         r.setHold(hold);
         r.signalBandUsb(dialAt, lsb);   // ★★★ b101 the fax / SSTV tones' band (vibe_periodic_cancel.h setSignalBand)
-        r.setBlockRhythm(n);            // ★★★ b101 one channeliser block a call: its rate is the chain's, never a radar (9.375 Hz, 12-04)
+        r.setBlockRhythm(n);            // ★ b101 a backstop: one channeliser block a call is the chain's rhythm (the 12-04 9.375 Hz finds were a STANAG 4285 — kEngageTonesDb)
         const bool was = r.engaged();
+        const int refused = r.info().refused;
         r.process(x, n, rate);
+        if (r.info().refused != refused) {   // ★★★ b101 periodic, but beside the picture (a STANAG 4285's 9.375 Hz frames): left alone
+            const PeriodicCanceller::Info in = r.info();
+            char t[320];
+            std::snprintf(t, sizeof t, "radar canceller: %.3f Hz on %s is beside the picture, not in its tones (the shadow %+.1f dB there) \xE2\x80\x94 left alone",
+                          in.hz, what.c_str(), in.tonesDb);
+            say(std::string("background decoding: ") + t);
+        }
         if (r.engaged() != was) {
             const PeriodicCanceller::Info in = r.info();
-            char t[200];
-            if (!was) std::snprintf(t, sizeof t, "radar canceller: engaged on %s — %.3f Hz, |R| %.2f, envelope %.2f, outside the signal %.2f, IQ power \xE2\x88\x92%.1f dB",
-                                    what.c_str(), in.hz, in.rho, in.env, in.out, in.shadowDb);
+            char t[320];
+            if (!was) std::snprintf(t, sizeof t, "radar canceller: engaged on %s — %.3f Hz, |R| %.2f, envelope %.2f, outside the signal %.2f, IQ power \xE2\x88\x92%.1f dB, the picture's tones \xE2\x88\x92%.1f dB",
+                                    what.c_str(), in.hz, in.rho, in.env, in.out, in.shadowDb, in.tonesDb);
             else std::snprintf(t, sizeof t, "radar canceller: released on %s%s", what.c_str(), hold ? " (the box is loaded)" : "");
             say(std::string("background decoding: ") + t);
         }

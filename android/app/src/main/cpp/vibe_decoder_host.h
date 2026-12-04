@@ -3316,13 +3316,20 @@ private:
               radar_.signalBandUsb(bfo, sign < 0);
           } }
         const bool was = radar_.engaged();
+        const int refused = radar_.info().refused;
         radar_.process(reinterpret_cast<vibedsp::cf32*>(v), n, rate);
+        if (radar_.info().refused != refused) {   // ★★★ b101 periodic, but beside the picture (a STANAG 4285's 9.375 Hz): left alone
+            char t[200];
+            std::snprintf(t, sizeof t, "radar canceller: %.3f Hz is beside the picture, not in its tones (the shadow %+.1f dB there) — left alone",
+                          radar_.info().hz, radar_.info().tonesDb);
+            log(t);
+        }
         const bool now = radar_.engaged();
         if (was != now) {
             const PeriodicCanceller::Info in = radar_.info();
-            char t[200];
-            if (now) std::snprintf(t, sizeof t, "radar canceller: engaged — %.3f Hz (period %.3f samples at %.0f S/s), |R| %.2f, envelope %.2f, outside the signal %.2f, IQ power −%.1f dB",
-                                   in.hz, in.periodSamples, rate, in.rho, in.env, in.out, in.shadowDb);
+            char t[320];
+            if (now) std::snprintf(t, sizeof t, "radar canceller: engaged — %.3f Hz (period %.3f samples at %.0f S/s), |R| %.2f, envelope %.2f, outside the signal %.2f, IQ power −%.1f dB, the picture's tones −%.1f dB",
+                                   in.hz, in.periodSamples, rate, in.rho, in.env, in.out, in.shadowDb, in.tonesDb);
             else std::snprintf(t, sizeof t, "radar canceller: released (|R| %.2f, IQ power −%.1f dB)", in.rho, in.shadowDb);
             log(t);
         }

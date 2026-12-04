@@ -412,6 +412,134 @@ static void blockRhythm() {
     }
 }
 
+/** ★★★ A STANAG 4285 MODEM BESIDE THE FAX IS NO RADAR (RX888 12-04, "9.375 Hz" on XSQ 8412.5, NMG, NOJ, RBW, VCO …; the IQ
+ *  recorded 15:36 at 8410.6 kHz: a 2400 Bd PSK at 8408.6–8411.2 kHz, its frame 256 symbols = 106.667 ms, |R| 0.44 there
+ *  and 0.006 in the fax's tones). Modelled: 8-PSK at 2400 Bd, raised-cosine (α 0.35), the 80-symbol preamble and 3 × 16
+ *  probes the same every frame (half the frame — |R| ≈ 0.5), the data random; centred 700 Hz below the dial (the live
+ *  geometry), +6 / +12 dB over the fax and with no fax at all. Never engaged; without the tones test (setToneBand off) it
+ *  engages at 9.375 Hz exactly as the live finds did — the scene is the live one. A radar over the fax still engages. */
+static std::vector<cf> stanag4285(size_t N, double rate, double centreHz, double amp, unsigned seed) {
+    const int sps = (int)std::lround(rate / 2400.0);   // 5 at 12 kS/s
+    std::mt19937 rng(seed); std::uniform_int_distribution<int> d8(0, 7);
+    std::vector<int> fixedSym(256, -1);
+    std::mt19937 fr(4285); for (int k = 0; k < 80; ++k) fixedSym[(size_t)k] = (int)(fr() % 8);           // the preamble
+    for (int b = 0; b < 3; ++b) for (int k = 0; k < 16; ++k) fixedSym[(size_t)(80 + b * 48 + 32 + k)] = (int)(fr() % 8);   // the 3 probes (80 + 4×32 + 3×16 = 256)
+    // raised-cosine pulse, span ±10 symbols, Hann-tapered (a transmitter's clean skirt: −60 dB by 1.8 kHz from its centre)
+    const int L = 10 * sps; std::vector<double> h((size_t)(2 * L + 1));
+    for (int i = -L; i <= L; ++i) {
+        const double t = (double)i / sps, a = 0.35;
+        const double sinc = i == 0 ? 1.0 : std::sin(M_PI * t) / (M_PI * t);
+        const double den = 1 - 4 * a * a * t * t;
+        h[(size_t)(i + L)] = (std::fabs(den) < 1e-6 ? M_PI / 4 * sinc : sinc * std::cos(M_PI * a * t) / den) * (0.5 + 0.5 * std::cos(M_PI * i / (L + 1)));
+    }
+    const size_t nsym = N / (size_t)sps + 16;
+    std::vector<cf> sym(nsym);
+    for (size_t k = 0; k < nsym; ++k) { const int f = fixedSym[k % 256]; const int v = f >= 0 ? f : d8(rng); sym[k] = std::polar(1.0f, (float)(2 * M_PI * v / 8)); }
+    std::vector<cf> y(N);
+    double ph = 0; const double w = 2 * M_PI * centreHz / rate;
+    for (size_t n = 0; n < N; ++n) {
+        std::complex<double> acc = 0;
+        const long k0 = ((long)n - L) / sps, k1 = ((long)n + L) / sps;
+        for (long k = std::max(0L, k0); k <= k1 && k < (long)nsym; ++k) {
+            const long i = (long)n - k * sps;
+            if (i >= -L && i <= L) acc += std::complex<double>(sym[(size_t)k]) * h[(size_t)(i + L)];
+        }
+        y[n] = cf((float)(amp * (acc * std::polar(1.0, ph)).real()), (float)(amp * (acc * std::polar(1.0, ph)).imag()));
+        ph += w; if (ph > M_PI) ph -= 2 * M_PI;
+    }
+    return y;
+}
+static void stanagNeighbour() {
+    std::printf("── a STANAG 4285 modem (9.375 Hz frames) 700 Hz below the dial, beside the fax: never engaged\n");
+    struct C { const char* what; bool fax; double db; } cs[] = { { "+6 dB over the fax", true, 6 }, { "+12 dB over the fax", true, 12 }, { "no fax (an idle frequency)", false, 0 } };
+    int n = 0;
+    for (const auto& c : cs) {
+        Scene sc; sc.secs = 40; sc.radarOn.clear(); sc.fax = c.fax; sc.noiseDb = -20; sc.seed = 41 + (unsigned)n++;
+        Synth s = makeScene(sc);
+        const double faxA = 0.1;
+        const std::vector<cf> st = stanag4285(s.x.size(), sc.rate, -700.0, faxA * std::pow(10, c.db / 20) / 0.75, 9 + (unsigned)n);
+        for (size_t i = 0; i < s.x.size(); ++i) { s.x[i] += st[i]; s.rest[i] += st[i]; }
+        for (int tones = 1; tones >= 0; --tones) {
+            PeriodicCanceller pc; mk(pc); if (!tones) pc.setToneBand(0, 0);
+            std::vector<cf> y = s.x; bool eng = false, ch = false; double maxOut = -1, hz = 0;
+            int last = 0;
+            for (size_t i = 0; i < y.size(); i += 240) {
+                ch |= pc.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), sc.rate);
+                const auto in = pc.info();
+                if (in.checks != last && in.lastP > 0) { maxOut = std::max(maxOut, in.out); hz = sc.rate / in.lastP; }
+                last = in.checks;
+                eng |= pc.engaged();
+            }
+            const auto in = pc.info();
+            const bool same = gC ? sameDelayed(y, s.x, (size_t)pc.latencySamples(), 0, y.size()) : !ch;
+            if (tones) ok(!eng && same, std::string(c.what) + ": never engaged, untouched (found " + f3(hz) + " Hz, outside the fax " + f3(maxOut)
+                          + "; refused " + std::to_string(in.refused) + "×, the shadow would take " + f1(in.tonesDb) + " dB off the tones, < "
+                          + f1(PeriodicCanceller::kEngageTonesDb) + ")");
+            else if (c.db < 10 && c.fax) std::printf("        (the tones test off: %s)\n", eng ? "ENGAGED" : "never engaged — the shadow's kEngageDb");
+            else ok(eng && std::fabs(in.hz - 9.375) < 0.01, std::string("  control, the tones test off: ENGAGED at ") + f3(in.hz) + " Hz — the live finds, reproduced");
+        }
+    }
+}
+
+/** ★★★ THE BACKGROUND SLICE PATH IS CLEAN (RX888 12-04: was the 9.375 Hz ours?). The RX888's geometry — 32.4 MS/s, its
+ *  shared bank's 32768-point FFT blocks into bg::BgRunner (feedBlock), a WEFAX-stations VFO on Guangzhou 8412.5 kHz: a
+ *  64-bin slice at 63 281.25 S/s, 48 samples a block — with a pure tone at the fax's carrier. The slice as the canceller
+ *  receives it (faxSliceTapForTest): no sideband at k·9.375 Hz nor at the block rate (1318.36 Hz) above −60 dBc. */
+static void sliceClean() {
+    std::printf("── the background slice path at the RX888's geometry: a pure tone, no 9.375 Hz / block-rate sidebands\n");
+    const double fs = 32.4e6, centre = 16.2e6, carrier = 8412500.0;
+    gallery::Store store; char tdir[256]; std::snprintf(tdir, sizeof tdir, "%s/pc-slice-XXXXXX", std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp");
+    store.setDir(mkdtemp(tdir) ? tdir : "/tmp");
+    FileSlots slots("", [] { return 4; });
+    bg::BgRunner r; bg::BgRunner::Params p;
+    p.sampleRate = fs; p.centreHz = centre; p.fftSize = 32768; p.sharedFront = true; p.slots = &slots; p.store = &store;
+    p.profile.centreHz = centre;
+    bg::Vfo v; v.hz = 0; v.mode = "usb"; v.dec = "wefax-stations"; v.fax = { 8412500 };
+    p.profile.vfos = { v };
+    std::mutex m; std::vector<cf> got; double rate = 0; int blk = 0;
+    r.faxSliceTapForTest = [&](const std::string&, const vibedsp::cf32* x, int n, double rt) {
+        std::lock_guard<std::mutex> g(m); got.insert(got.end(), x, x + n); rate = rt; blk = n; };
+    r.start(p);
+    vibedsp::Channelizer ch(p.fftSize);
+    const size_t want = (size_t)1 << 18;   // slice samples: 4.1 s at 63 281 S/s (0.24 Hz bins)
+    std::vector<vibedsp::cf32> buf(1 << 17);
+    const std::complex<double> rot = std::polar(1.0, 2 * M_PI * (carrier - centre) / fs);
+    std::complex<double> ph = 1.0; long long k = 0;
+    for (;;) {
+        { std::lock_guard<std::mutex> g(m); if (got.size() >= want + 70000) break; }
+        for (auto& x : buf) { x = vibedsp::cf32((float)(0.1 * ph.real()), (float)(0.1 * ph.imag())); ph *= rot; if ((++k & 4095) == 0) ph /= std::abs(ph); }
+        ch.feed(buf.data(), (int)buf.size(), [&](const vibedsp::cf32* bins, int nb) { r.feedBlock(bins, nb, ch.blockIndex(), NAN, false); });
+        while (r.queuedForTest() > (size_t)(fs * 0.2)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    r.stop();
+    std::vector<cf> x; { std::lock_guard<std::mutex> g(m); x.assign(got.end() - (long)want, got.end()); }   // past the start-up
+    ok(std::fabs(rate - 63281.25) < 0.01 && blk == 48, "the slice: " + f3(rate) + " S/s, " + std::to_string(blk) + " samples a block (the live geometry)");
+    // a 4-term Blackman–Harris spectrum (sidelobes −92 dB): the carrier, and the worst line at k·9.375 Hz / the block rate
+    const size_t N = want;
+    std::vector<vibedsp::cf32> in(N), out(N);
+    for (size_t i = 0; i < N; ++i) {
+        const double a = 2 * M_PI * (double)i / (double)(N - 1);
+        const double w = 0.35875 - 0.48829 * std::cos(a) + 0.14128 * std::cos(2 * a) - 0.01168 * std::cos(3 * a);
+        in[i] = vibedsp::cf32((float)(x[i].real() * w), (float)(x[i].imag() * w));
+    }
+    vibedsp::ComplexFFT f(N); f.forward(in.data(), out.data());
+    const double df = rate / (double)N;
+    auto peakDb = [&](double hz, double halfWidth) {
+        double best = 0;
+        for (long b = (long)std::floor((hz - halfWidth) / df); b <= (long)std::ceil((hz + halfWidth) / df); ++b)
+            best = std::max(best, (double)std::norm(out[(size_t)(((b % (long)N) + (long)N) % (long)N)]));
+        return 10 * std::log10(best + 1e-300);
+    };
+    size_t pk = 0; for (size_t i = 1; i < N; ++i) if (std::norm(out[i]) > std::norm(out[pk])) pk = i;
+    const double toneAt = (double)(pk < N / 2 ? (long)pk : (long)pk - (long)N) * df;   // the carrier in the slice's frequencies
+    const double c0 = peakDb(toneAt, 2 * df);
+    double worst9 = -400, worstB = -400;
+    for (int m = 1; m <= 8; ++m) for (int sgn : { -1, 1 }) worst9 = std::max(worst9, peakDb(toneAt + sgn * m * 9.375, 0.6) - c0);
+    for (int m = 1; m <= 3; ++m) for (int sgn : { -1, 1 }) worstB = std::max(worstB, peakDb(toneAt + sgn * m * fs / 24576.0, 1.0) - c0);
+    ok(worst9 < -60, "the worst line at ±k·9.375 Hz (k 1–8): " + f1(worst9) + " dBc (< −60)");
+    ok(worstB < -60, "the worst line at ±k·1318.36 Hz (the block rate, k 1–3): " + f1(worstB) + " dBc (< −60)");
+}
+
 static void cpu() {
     std::printf("── CPU (this machine, one thread)\n");
     for (double rate : { 12000.0, 20000.0, 48000.0 }) {
@@ -725,9 +853,11 @@ int main(int argc, char** argv) {
         dashedCharts();
         radarOverDashes();
         blockRhythm();
+        stanagNeighbour();
         cpu();
     }
     gC = false;
+    sliceClean();
     throughHost();
     airmRule();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

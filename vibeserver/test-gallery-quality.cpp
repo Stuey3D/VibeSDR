@@ -112,6 +112,32 @@ static void testMeter() {
         const double r0 = meterRead(sstv ? capq::ToneMeter::sstv() : capq::ToneMeter::wefax(), mix(std::vector<float>(n, 0.f), nz, 0));
         ok(r0 < -5, std::string(sstv ? "SSTV" : "WEFAX") + ": band noise alone reads under −5 dB (" + std::to_string(r0) + ")");
     }
+    // ★★★ b101 a periodic NEIGHBOUR in the noise band (RX888 12-04, Guangzhou XSQ 8412.5: a STANAG 4285 at 0–600 Hz of the
+    //     fax's audio, ~11 dB over the floor; the chart saved at −42.9 dB, the meter's floor): band noise 250–600 Hz,
+    //     12 dB over the floor's density, beside a WEFAX at 3 and 10 dB — the reading stays within 2 dB of the truth
+    {
+        const auto sig = pictureFm(n, false, 5);
+        // the neighbour: 351 tones 1 Hz apart over 250–600 Hz, random phases — a modem's flat, sharp-edged spectrum (a
+        // windowed-sinc band-pass of the length the noise uses has a ~700 Hz skirt: it would cover the whole noise band)
+        std::mt19937 rng(77); std::uniform_real_distribution<double> u(0, 2 * M_PI);
+        std::vector<float> nb(n, 0.f); double p = 0;
+        for (int f = 250; f <= 600; ++f) { const double ph = u(rng), w = 2 * M_PI * f / FS; for (size_t i = 0; i < n; i++) nb[i] += (float)std::cos(w * (double)i + ph); }
+        for (size_t i = 0; i < n; i++) p += (double)nb[i] * nb[i];
+        for (double snr : { 3.0, 10.0 }) {
+            auto x = mix(sig, nz, snr);
+            const double clean = meterRead(capq::ToneMeter::wefax(), x);
+            // the floor's density in mix(): n0 = 0.5 / 10^(snr/10) / 2500 (times mix's 0.25² scale); the neighbour 12 dB over it in 350 Hz
+            const double n0 = 0.5 / std::pow(10, snr / 10) / 2500.0, pw = n0 * std::pow(10, 1.2) * 350.0;
+            const double sc = std::sqrt(pw / (p / n)) * 0.25;
+            for (size_t i = 0; i < n; i++) x[i] += (float)(sc * nb[i]);
+            const double r = meterRead(capq::ToneMeter::wefax(), x);
+            const double old = meterRead(capq::ToneMeter(1350, 2450, 250, 850), x);   // the pre-b101 WEFAX meter: the band's mean
+            std::printf("    WEFAX  true %5.1f dB (meter %5.1f alone), a neighbour 12 dB over the floor at 250–600 Hz  →  meter %5.1f dB (the old mean of 250–850: %5.1f)\n",
+                        snr, clean, r, old);
+            ok(std::fabs(r - clean) <= 1.0, "WEFAX beside a neighbour in its noise band: within 1 dB of its reading without it at " + std::to_string((int)snr) + " dB (" + std::to_string(r) + ")");
+            ok(old < clean - 4, "…where the old meter read it " + std::to_string(clean - old) + " dB low (the 12-04 misread, reproduced)");
+        }
+    }
     // ★ an SSB filter cutting at 2.4 kHz: the reading must not rise (the noise band is below the tones)
     {
         const auto sig = pictureFm(n, true, 3);
