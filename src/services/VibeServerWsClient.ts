@@ -54,6 +54,7 @@
 //   8-bit variants: same layout but values are uint8 (0..255 mapped to dBFS range)
 
 import type { DabState } from './dabTypes';
+import { dabAgcFrom } from '../utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { gapLogOn, jsMark, jsTimed } from '../utils/frameGapLog';
 import type { ShareOut } from './chatShare';
 import { isIcom, parseIcomRadio, parseIcomStatus, icomControlMsg, nearestSpanIndex, mergeIcomStatus, icomFollowNote,
@@ -684,6 +685,17 @@ export abstract class VibeServerWsClient {
    *  config.maxBandwidth → maxSpanHz, which tracks the ACTUAL sample rate /
    *  bandwidth mode. localSampleRate (from JS hw config) is only a fallback —
    *  it can lag the device, which made the pan wall land in the wrong place. */
+  /* ★★ V12 2026-11-30 FULLY ZOOMED OUT IS THE WHOLE LOCKED WINDOW (the web's spectrum.ts fitLocked, b273bebcc — Stuart, the
+   *  RX888's 0–32.4 MHz: "when fully zoomed out we shift over to the left to see the entire 0-30MHz" — "one click in then
+   *  the centred behaviour then takes over"). On an owner's locked range a view whose span covers the whole capture is
+   *  centred on the window's middle (hwinfo lockedCentre); any narrower view is left exactly as asked. Free-running = as before. */
+  private lockedCentreHz = 0;
+  fitLocked(centreHz: number, binBandwidth: number): number {
+    const fs = this.captureBandwidth();
+    if (!(this.lockedCentreHz > 0) || !(fs > 0)) return centreHz;
+    const span = binBandwidth * (this.status.binCount || 4096);
+    return span >= fs * 0.98 ? Math.round(this.lockedCentreHz) : centreHz;
+  }
   captureBandwidth(): number {
     return this.maxSpanHz > 0 ? this.maxSpanHz : this.localSampleRate;
   }
@@ -860,8 +872,9 @@ export abstract class VibeServerWsClient {
      *    runaway zoom-out wedging the session). Only the CENTRE clamp goes, and the server remains
      *    the authority on what it will serve.
      */
-    const f = Math.round(frequency);
     const n  = this.status.binCount || 1024;
+    // ★★ V12 11-30 (the web's b273bebcc) fully zoomed out on an owner's locked range = the WHOLE window, centred (fitLocked)
+    const f = Math.round(this.icom ? frequency : this.fitLocked(frequency, binBandwidth));
     // Max-zoom floor: 6 kHz total span (3 kHz per sideband — one SSB
     // channel both sides). The server goes deeper but past this the
     // spectrum shows artefacts and looks frozen even though it isn't
@@ -3140,7 +3153,15 @@ export abstract class VibeServerWsClient {
      *  while the loop had the radio at VGA 23.1 dB, ATT 0). Its loop moves the attenuator and the VGA, not the gain
      *  figure, and sends no `ovl` — so the live figure (VGA − ATT, the ladder's units) comes from rx888stat. Only while
      *  its AGC runs; under manual gain the figure is the one somebody set (hwinfo gainNow). */
+    /* ★★★ b101 THE RTL DAB AGC (vibe_dab_agc.h): the gain it took the block at → where it climbed, and how long the block
+     *  took to lock — every 2 s while DAB runs on an R820T / R828D, nothing elsewhere. The DAB SIGNAL pane's AGC row. */
+    if (msg.type === 'dabagc') {
+      const r = dabAgcFrom(msg);
+      if (r) this.callbacks.onDabAgc?.(r);
+      return;
+    }
     if (msg.type === 'rx888stat') {
+      this.callbacks.onRx888Stat?.(msg as Record<string, unknown>);   // ★★ b101 the AGC STATUS line (rx888Status.ts)
       const att = Number(msg.att), vga = Number(msg.vga);
       if ((msg.agc === 1 || msg.agc === true) && Number.isFinite(att) && Number.isFinite(vga) && vga > -50)
         this.callbacks.onHwGainNow?.(Math.round((vga - att) * 10));
@@ -3427,6 +3448,7 @@ export abstract class VibeServerWsClient {
       }
       // ★★ V12 auto-PPM (vibe_afc.h): what the server's automatic frequency correction is doing. Absent = an older server.
       this.callbacks.onAfc?.(msg.afc && typeof msg.afc === 'object' ? { ...(msg.afc as AfcState), receivedAt: Date.now() } : null);
+      if (msg.lockedCentre !== undefined) this.lockedCentreHz = Number(msg.lockedCentre) > 0 ? Number(msg.lockedCentre) : 0;   // ★★ fitLocked
       if (msg.rfCentre !== undefined || msg.lockedCentre !== undefined)
         this.callbacks.onRfCentre?.(Number(msg.rfCentre) || 0, Number(msg.lockedCentre) || 0);
       // ★ V12 beta25: the DC spike's place (absent = none to show). See the `dc` message.
@@ -3483,6 +3505,12 @@ export abstract class VibeServerWsClient {
       if (typeof msg.binCount     === 'number') {
         this.status.binCount = msg.binCount;
         if (this.bins.length !== msg.binCount) this.bins = new Float32Array(msg.binCount);
+      }
+      // ★★ V12 11-30 the server's widest view on a locked range, centred on the dial → the whole window (fitLocked, the web's rule)
+      if (typeof msg.centerFreq === 'number' && typeof msg.binBandwidth === 'number' && msg.binBandwidth > 0
+          && !this.icom && !this._inFlight()) {
+        const fit = this.fitLocked(msg.centerFreq, msg.binBandwidth);
+        if (fit !== msg.centerFreq) this.zoom(fit, msg.binBandwidth);
       }
       this.status.bwHz = typeof msg.totalBandwidth === 'number'
         ? msg.totalBandwidth

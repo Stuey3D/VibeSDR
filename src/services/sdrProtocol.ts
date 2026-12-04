@@ -472,6 +472,10 @@ export interface SDRCallbacks {
   /** ★★ V12: the owner's FM scan (`fm_scan`) — its lock locks this listener out while it runs. */
   onFmScan?:    (s: import('./dabBandScan').FmScanState) => void;
   onDabScanOk?: (ok: boolean) => void;
+  /** ★★★ b101 the RTL DAB AGC's readout ({"type":"dabagc"} every 2 s, only where it runs — src/utils/dabAgc.ts). */
+  onDabAgc?: (r: import('../utils/dabAgc').DabAgcReadout) => void;
+  /** ★★ b101 the RX888's live AGC figures (rx888stat once a second; hwinfo radio.rx888 too) — utils/rx888Status.ts. */
+  onRx888Stat?: (rx: Record<string, unknown>) => void;
   /** ★★★ V12 THE DX LOG, VIBESERVER-ONLY: hwinfo `dxLog` — does this server keep a DX log THIS listener may see? */
   onDxLogOk?: (ok: boolean) => void;
   /** ★★★ b101 hwinfo `ownerOnly`: the controls on this radio the server refuses unless signed in as admin

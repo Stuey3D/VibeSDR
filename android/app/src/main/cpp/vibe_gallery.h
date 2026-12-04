@@ -52,6 +52,7 @@
 
 #include "vibe_station_store.h"
 #include "vibe_navtex_stations.h"
+#include "vibe_gallery_dx.h"         // ★★ b101 an item's DX distance (the gallery's DX key)
 #include "vibe_capture_quality.h"   // ★★ beta98 the record's scale edges (the quality filters)
 
 #include <dirent.h>
@@ -313,6 +314,20 @@ inline bool cardSegmentOk(const std::string& n) {
     return true;
 }
 
+/** ★★ b101 THIS SERVER'S PLACE for the DX distance (vibe_gallery_dx.h) — the receiver position the owner set (Setup's
+ *  locator; LocalSdrShim::setReceiverPosition → Store::setHome). One per process, as the gallery's Store is. NaN = not
+ *  set: nothing is measured (a WEFAX chart says no distance rather than one from nowhere). */
+struct Home { std::atomic<double> lat{NAN}, lon{NAN}; };
+inline Home& home() { static Home h; return h; }
+/** ★★ b101 Store::View — the DX key, the search and furthest-first (defined out here so its defaults can be used as a
+ *  default argument inside Store). */
+struct ListView {
+    int dxMin = 0;
+    std::vector<std::string> words;   ///< lower-case, from Store::findWords()
+    bool sortDx = false;
+    bool any() const { return dxMin > 0 || !words.empty() || sortDx; }
+};
+
 class Store {
 public:
     /* ★★ beta98 THE QUALITY FILTERS (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor) — a table row's bits beside kDead / kSlot:
@@ -330,6 +345,47 @@ public:
         if (!dir_.empty()) { ::mkdir(dir_.c_str(), 0755); if (::access(dir_.c_str(), W_OK | X_OK) != 0) dir_.clear(); }
     }
     std::string dir() const { std::lock_guard<std::mutex> lk(m_); return dir_; }
+    /** ★★ b101 the receiver's place (home()) — a new one re-reads the table, so items saved before a place was set (or an
+     *  older build's, with no "dx" in their line) are measured from it. An item that carries its own "dx" keeps it: the
+     *  distance it was heard over (a server on tour moves; what it heard does not). */
+    void setHome(double lat, double lon) {
+        Home& h = home();
+        const double ola = h.lat.load(), olo = h.lon.load();
+        if ((ola == lat || (std::isnan(ola) && std::isnan(lat))) && (olo == lon || (std::isnan(olo) && std::isnan(lon)))) return;
+        h.lat.store(lat); h.lon.store(lon);
+        std::lock_guard<std::mutex> ck(cacheMtx_);
+        cache_.valid = false;
+    }
+    /* ★★ b101 THE DX KEY AND THE SEARCH (Stuart 12-04: "add a DX button") — views beside kind / radio / since / quality:
+     *  `dxMin` (gallery.json ?dx=<km>) only items whose transmitter was at least that far (the table's dx; 0 = off),
+     *  `find` (?find=<words>) only items whose title, frequency or WEFAX station's country hold EVERY word (any case),
+     *  `sortDx` (?sort=dx) furthest first (newest first among equals). The delete's sweep reads the same view. */
+    using View = ListView;
+    /** "Tokyo  7795" → {"tokyo","7795"}: lower-case ASCII, split on spaces, at most 6 words of 40 bytes, 80 in all. */
+    static std::vector<std::string> findWords(const std::string& q) {
+        std::vector<std::string> w; std::string cur;
+        const std::string in = q.substr(0, 80);
+        for (size_t i = 0; i <= in.size(); i++) {
+            const char c = i < in.size() ? in[i] : ' ';
+            if (c == ' ' || c == '\t' || c == '+') { if (!cur.empty() && w.size() < 6) w.push_back(cur.substr(0, 40)); cur.clear(); continue; }
+            if ((unsigned char)c < 0x20 || c == 0x7f) continue;
+            cur += (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+        }
+        return w;
+    }
+    /** Does an index line hold every search word? Its title (as the index holds it), its frequency in the gallery's words
+     *  ("7793.100 kHz") and in kHz to a tenth ("7793.1"), and a WEFAX chart's station country ("Japan"). */
+    static bool findOk(const std::string& l, const std::vector<std::string>& words) {
+        if (words.empty()) return true;
+        const double hz = lineNum(l, "hz");
+        const std::string title = lineStr(l, "title");
+        std::string hay = title;
+        if (hz > 0) { char b[32]; std::snprintf(b, sizeof b, " %.1f ", hz / 1e3); hay += " " + freqText(hz) + b; }
+        if (lineStr(l, "k") == "wefax") if (const auto* st = gallerydx::wefaxStation(title, hz)) hay += std::string(" ") + st->country;
+        for (auto& c : hay) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        for (const auto& w : words) if (hay.find(w) == std::string::npos) return false;
+        return true;
+    }
     /** 0 = the gallery keeps nothing (saving is off); the owner's figure otherwise. */
     void setLimitBytes(uint64_t b) { std::lock_guard<std::mutex> lk(m_); limit_ = b; }
     uint64_t limitBytes() const { std::lock_guard<std::mutex> lk(m_); return limit_; }
@@ -619,7 +675,8 @@ public:
      *  it, so an item saved after the owner saw the count is never swept up; a row with no time is listed under ALL and
      *  goes with it). Newest first, at most `cap`; `total` (if given) = how many match in all, `bytes` their size. */
     std::vector<std::string> matching(const std::string& kind, const std::string& radio, long sinceSec, uint8_t need, uint8_t none,
-                                      int64_t untilT, size_t cap, size_t* total = nullptr, uint64_t* bytes = nullptr) const {
+                                      int64_t untilT, size_t cap, size_t* total = nullptr, uint64_t* bytes = nullptr,
+                                      const View& view = View()) const {
         std::vector<std::string> out;
         if (total) *total = 0;
         if (bytes) *bytes = 0;
@@ -639,7 +696,8 @@ public:
             rfilter = true;
             for (size_t b = 0; b < c.rids.size(); b++) if (c.rids[b] == radio) rbit = 1u << b;
         }
-        const int fd = cap ? openIndex(dir) : -1;
+        const int fd = (cap || !view.words.empty()) ? openIndex(dir) : -1;
+        if (!view.words.empty() && fd < 0) return out;   // ★ a search that cannot read the titles matches nothing, never all
         std::string l;
         size_t n = 0; uint64_t nb = 0;
         for (size_t i = c.rows.size(); i-- > c.firstLive;) {
@@ -650,8 +708,11 @@ public:
             if (cutoff && !(r.t && (int64_t)r.t >= cutoff)) continue;
             if (untilT > 0 && r.t && (int64_t)r.t > untilT) continue;
             if ((r.flags & need) != need || (r.flags & none)) continue;
+            if (view.dxMin > 0 && r.dx < view.dxMin) continue;                       // ★★ b101 the DX key
+            bool have = false;
+            if (!view.words.empty()) { if (!lineAt(fd, r, l) || !findOk(l, view.words)) continue; have = true; }   // ★★ b101 the search
             ++n; nb += r.bytes;
-            if (out.size() < cap && fd >= 0 && lineAt(fd, r, l)) { const std::string f = lineStr(l, "f"); if (safeName(f)) out.push_back(f); }
+            if (out.size() < cap && fd >= 0 && (have || lineAt(fd, r, l))) { const std::string f = lineStr(l, "f"); if (safeName(f)) out.push_back(f); }
         }
         if (fd >= 0) ::close(fd);
         if (total) *total = n;
@@ -760,8 +821,12 @@ public:
      *  answer says "since". ★ "kinds" stays the WHOLE store's (it is the footer's storage line: count and bytes kept),
      *  and "radios" stays the kind's whole list — so the radio chips never vanish because one hour was quiet. A row
      *  with no time (t 0) shows only under ALL. Kept 400 days at most, as the other since= params (more = all). */
+    /** ★★ b101 `view` — the DX key, the search and furthest-first (View, above): they narrow the page AND "total" as the
+     *  other views do. The answer always says "dxMax" (the furthest measured item in the whole store, km; 0 = none) and
+     *  "find":true — a client draws its DX key and its search box only for a server that says them — and echoes what it
+     *  applied ("dx", "sort":"dx"). Each item whose transmitter distance is known carries "dx" (km). */
     std::string listJson(const std::string& kind, size_t limit, long offset = -1, const std::string& radio = std::string(),
-                         long sinceSec = 0, uint8_t need = 0, uint8_t none = 0) const {
+                         long sinceSec = 0, uint8_t need = 0, uint8_t none = 0, const View& view = View()) const {
         // ★★ beta98 `need` / `none`: quality bits every listed item must have / must not have (kPartial, kAmber, kGreen, kOurs)
         const bool qfilter = need || none;
         auto qOk = [need, none](const Row& r) { return (r.flags & need) == need && !(r.flags & none); };
@@ -771,6 +836,7 @@ public:
         const std::string dir = this->dir();
         std::string items, kinds, radios = "[]";
         uint64_t used = 0, indexBytes = 0; size_t total = 0, matched = 0;
+        int dxMax = 0;
         if (!dir.empty()) {
             Lock fl(dir, /*shared=*/true);
             std::lock_guard<std::mutex> ck(cacheMtx_);
@@ -811,6 +877,8 @@ public:
                     if (rfilter || qfilter) matched = inView;
                     else if (cutoff) matched = inTime;
                 }
+                for (size_t i = c.firstLive; i < c.rows.size(); i++)   // ★★ b101 the furthest measured item (the DX key's gate)
+                    if (!(c.rows[i].flags & kDead) && c.rows[i].dx > dxMax) dxMax = c.rows[i].dx;
                 for (size_t k = 0; k < c.kinds.size(); k++) {
                     if (!c.kindN[k]) continue;
                     if (!kinds.empty()) kinds += ',';
@@ -818,9 +886,41 @@ public:
                            + std::to_string((unsigned long long)c.kindB[k]) + "}";
                 }
                 size_t skip = offset > 0 ? (size_t)offset : 0;
-                const int fd = (want == -1 || limit == 0) ? -1 : openIndex(dir);
+                const int fd = (want == -1 || (limit == 0 && view.words.empty())) ? -1 : openIndex(dir);
                 std::string l;
-                for (size_t i = c.rows.size(); fd >= 0 && limit > 0 && i-- > c.firstLive;) {
+                // ★ one item out: its line, the radio tokens redacted, its bytes and (an older line) its measured distance
+                auto emit = [&](const Row& r) {
+                    if (!lineAt(fd, r, l)) return;
+                    const std::string f = lineStr(l, "f");
+                    struct stat st{};
+                    if (!safeName(f) || ::stat(itemPath(dir, f).c_str(), &st) != 0) return;   // ★ gone since the table was read
+                    --limit;
+                    l = redactLine(stripRe(l));
+                    if (!l.empty() && l.back() == '}') l.pop_back();
+                    if (!items.empty()) items += ',';
+                    items += l + ",\"bytes\":" + std::to_string((unsigned long long)st.st_size)
+                           + (r.dx && l.find(",\"dx\":") == std::string::npos ? ",\"dx\":" + std::to_string(r.dx) : std::string()) + "}";
+                };
+                if (view.any()) {
+                    /* ★★ b101 DX / search / furthest first: the matching rows first (newest first — a search reads each
+                     *  candidate's line, one pread from the page cache), then furthest first if asked, then the page. */
+                    std::vector<uint32_t> hit;
+                    for (size_t i = c.rows.size(); want != -1 && i-- > c.firstLive;) {
+                        const Row& r = c.rows[i];
+                        if ((r.flags & kDead) || (want >= 0 && r.kind != want)) continue;
+                        if (r.kind < hide.size() && hide[r.kind]) continue;
+                        if (rfilter && r.radios && !(r.radios & rbit)) continue;
+                        if (!inRange(r) || !qOk(r)) continue;
+                        if (view.dxMin > 0 && r.dx < view.dxMin) continue;
+                        if (!view.words.empty() && (!lineAt(fd, r, l) || !findOk(l, view.words))) continue;
+                        hit.push_back((uint32_t)i);
+                    }
+                    if (view.sortDx)
+                        std::stable_sort(hit.begin(), hit.end(), [&c](uint32_t a, uint32_t b) { return c.rows[a].dx > c.rows[b].dx; });
+                    matched = want == -1 ? 0 : hit.size();
+                    for (size_t h = skip; fd >= 0 && limit > 0 && h < hit.size(); h++) emit(c.rows[hit[h]]);
+                }
+                for (size_t i = c.rows.size(); !view.any() && fd >= 0 && limit > 0 && i-- > c.firstLive;) {
                     const Row& r = c.rows[i];
                     if ((r.flags & kDead) || (want >= 0 && r.kind != want)) continue;
                     if (r.kind < hide.size() && hide[r.kind]) continue;         // ★ beta98 a data item (dataKind)
@@ -828,15 +928,7 @@ public:
                     if (!inRange(r)) continue;                                  // ★ beta92 the time range (a view)
                     if (!qOk(r)) continue;                                      // ★★ beta98 the quality filters (a view)
                     if (skip) { --skip; continue; }
-                    if (!lineAt(fd, r, l)) continue;
-                    const std::string f = lineStr(l, "f");
-                    struct stat st{};
-                    if (!safeName(f) || ::stat(itemPath(dir, f).c_str(), &st) != 0) continue;   // ★ gone since the table was read
-                    --limit;
-                    l = redactLine(stripRe(l));
-                    if (!l.empty() && l.back() == '}') l.pop_back();
-                    if (!items.empty()) items += ',';
-                    items += l + ",\"bytes\":" + std::to_string((unsigned long long)st.st_size) + "}";
+                    emit(r);
                 }
                 if (fd >= 0) ::close(fd);
             }
@@ -845,7 +937,10 @@ public:
              + std::to_string((unsigned long long)used) + ",\"limitBytes\":" + std::to_string((unsigned long long)limitBytes())
              + ",\"indexBytes\":" + std::to_string((unsigned long long)indexBytes) + ",\"kinds\":{" + kinds + "}"
              + ",\"radios\":" + radios + (vibe::logradio::validId(radio) ? ",\"radio\":\"" + radio + "\"" : std::string())
-             + (sinceSec ? ",\"since\":" + std::to_string(sinceSec) : std::string());
+             + (sinceSec ? ",\"since\":" + std::to_string(sinceSec) : std::string())
+             + ",\"dxMax\":" + std::to_string(dxMax) + ",\"find\":true"
+             + (view.dxMin > 0 ? ",\"dx\":" + std::to_string(view.dxMin) : std::string())
+             + (view.sortDx ? ",\"sort\":\"dx\"" : std::string());
         if (offset >= 0) j += ",\"total\":" + std::to_string(matched) + ",\"offset\":" + std::to_string(offset);
         return j + "}";
     }
@@ -1114,6 +1209,10 @@ private:
             + (m.geo.empty() ? std::string() : ",\"geo\":\"" + jsonEsc(m.geo) + "\"")
             + (m.geoWhy.empty() ? std::string() : ",\"gw\":\"" + jsonEsc(printable(m.geoWhy, 160)) + "\"")
             + (m.hl.empty() ? std::string() : ",\"hl\":\"" + jsonEsc(m.hl) + "\"")
+            + [&m] {   // ★★ b101 the transmitter's distance, from where this server was when it heard it (vibe_gallery_dx.h)
+                  const bool own = gallerydx::placeOk(m.lat, m.lon);
+                  const int d = gallerydx::dxKm(m.kind, m.freqHz, printable(m.title, 120), own ? m.lat : home().lat.load(), own ? m.lon : home().lon.load());
+                  return d > 0 ? ",\"dx\":" + std::to_string(d) : std::string(); }()
             + m.qualJson + m.capJson
             + [&ri] { const std::string r = vibe::logradio::joinIds(vibe::logradio::splitIds(ri)); return r.empty() ? std::string() : ",\"ri\":\"" + r + "\""; }()
             + (re ? ",\"re\":" + std::to_string(re) : std::string()) + "}\n";
@@ -1132,8 +1231,11 @@ private:
      *  ★ beta92: + `radios` — which radios heard it, as bits of THIS process's Cache::rids (never written anywhere; 0 =
      *    unknown). 20 bytes an item now: 200,000 items = 4 MB of table, was 3.2.
      *  ★ beta92: + `t` — the item's time ("t", UTC seconds; 0 = none), for the gallery's time range (listJson sinceSec).
-     *    24 bytes an item: 200,000 items = 4.8 MB. uint32 seconds hold until 2106. */
-    struct Row { uint32_t h = 0, off = 0, bytes = 0; uint16_t len = 0; uint8_t kind = 0, flags = 0; uint32_t radios = 0, t = 0; };
+     *    24 bytes an item: 200,000 items = 4.8 MB. uint32 seconds hold until 2106.
+     *  ★★ b101: + `dx` — the transmitter's distance in km (vibe_gallery_dx.h; 0 = not measured), for the DX key and
+     *    furthest-first. 28 bytes an item (26 padded): 200,000 items = 5.6 MB of table, was 4.8.
+     */
+    struct Row { uint32_t h = 0, off = 0, bytes = 0; uint16_t len = 0; uint8_t kind = 0, flags = 0; uint32_t radios = 0, t = 0; uint16_t dx = 0; };
     struct Cache {
         std::string dir;
         bool valid = false;
@@ -1259,6 +1361,15 @@ private:
         if (lineNum(q, "ls") >= capq::kOursBadSec) f |= kOurs;
         return f;
     }
+    /** ★★ b101 a line's DX distance (km, 0 = not measured): its own "dx" (written when it was saved), else measured now
+     *  from its title and this server's place (an older build's line) — only for the kinds that can be measured, so the
+     *  whole-index read pays the title lookup for WEFAX / NAVTEX lines alone. */
+    static int lineDx(const std::string& l, const std::string& k) {
+        const size_t p = l.find(",\"dx\":");
+        if (p != std::string::npos) return gallerydx::whole(std::strtod(l.c_str() + p + 6, nullptr));
+        if (k != "wefax" && k != "navtex") return 0;   // ★ NDB left out of DX (Stuart 12-04)
+        return gallerydx::dxKm(k, lineNum(l, "hz"), lineStr(l, "title"), home().lat.load(), home().lon.load());
+    }
     void ingest(const std::string& dir, uint64_t off, const std::string& l) const {
         Cache& c = cache_;
         if (l.empty() || l[0] != '{') return;
@@ -1288,6 +1399,7 @@ private:
         n.bytes = (uint32_t)std::min<uint64_t>((uint64_t)st.st_size, 0xffffffffu);
         n.radios = radioBits(l);
         { const double t = lineNum(l, "t"); n.t = t > 0 && t < 4294967295.0 ? (uint32_t)t : 0; }   // ★ beta92 the time range
+        n.dx = (uint16_t)lineDx(l, k);                                                                 // ★★ b101 the DX key
         if (prev >= 0 && re == 1) {                       // ★ the item's new line, where it stands
             Row& r = c.rows[(size_t)prev];
             c.used -= r.bytes; c.kindN[r.kind]--; c.kindB[r.kind] -= r.bytes; c.liveIdx -= (uint64_t)r.len + 1;

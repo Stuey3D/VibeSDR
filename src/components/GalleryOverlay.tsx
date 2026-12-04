@@ -4,7 +4,14 @@
  * Austen came in) and listeners' own decoders. The same list as the web client's GALLERY key: newest first, filters by
  * decoder, a NAVTEX message / RTTY run / FT8 summary opens as text, a WEFAX chart or SSTV picture as an image, and
  * OPEN hands the item to the phone (its own browser saves or shares it).
- * ★ Text from the air is shown as text, never parsed or linked. Read-only: nothing here changes the server.
+ * ★ Text from the air is shown as text, never parsed or linked. Read-only for a listener: nothing here changes the server.
+ * ★★★ b101 THE OWNER'S CLEAN-UP (Mac Ha 12-03; Stuart: "ADMIN unlocks it, and a small ADMIN key inside the gallery beside
+ *   CLOSE") — the web's gallery ADMIN key: drawn only where the server has an admin password. Already signed in (the
+ *   chooser's admin password, or an admin session on the receiver — `adminTicket`): one press, MANAGING. Otherwise it asks
+ *   for the password here and takes a ticket (/vibeserver/admin-ticket) of its own, dropped again when MANAGING is left or
+ *   the gallery closes. Managing: DELETE on an open item; SELECT → tick rows → DELETE SELECTED; DELETE ALL SHOWN (every item
+ *   the filters show, on every page — counted by the server first, confirmed with the count, the filters in words and the
+ *   size). POST /vibeserver/gallery/delete (utils/galleryAdmin.ts); no radio, no listener slot, nobody listening affected.
  * ★★ V12 beta 4 — PAGES (utils/galleryPager.ts, the web client's rule): 25 a page, newest first, the pager at the
  *   bottom ("‹ Newer · 1 … 6 7 8 … 14 · Older ›", "Page 7 of 14"); the filter kept across pages, page 1 on a filter
  *   change; BACK from an item returns to the same page and scroll — the list stays MOUNTED (hidden) under the item, so
@@ -22,14 +29,27 @@ import { ActivityIndicator, FlatList, Image, Linking, Modal, Platform, ScrollVie
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePopupTheme, scrollLane, type PopupTokens } from './PopupShell';
 import { ModeLabel } from './ModeIcon';
-import { withReadAuth } from '../services/vibeAuth';
+import { withReadAuth, resolveVibeAdminAuth } from '../services/vibeAuth';
+import TextInput from './TvTextInput';
+import { appAlert } from './AppAlert';
+// ★★★ b101 THE OWNER'S CLEAN-UP (the web's gallery ADMIN key, 3bac3d813 / 8e7ad2cda) — the rules in one place
+import { galleryTicketQuery, galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryTicketError, galleryDeletedWords,
+         galleryDeleteNames, galleryDeleteAll, galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../utils/galleryAdmin';
 import TlmCharts from './TlmCharts';   // ★★ beta91 TELEMETRY CHARTS: a FUNcube pass item is shown as its charts
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../utils/tlmCharts';
 import { rankCard } from '../utils/spotRanks';   // ★ V12 beta90 this server's PSK Reporter / WSPR places
 import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots,
-         GALLERY_RANGES, GALLERY_RANGE_KEY, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter }
+         GALLERY_RANGES, GALLERY_RANGE_KEY, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter,
+         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, type GalleryKinds }
   from '../utils/galleryPager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// ★★ b101 the DX key and the search — the web gallery's rules (src/utils/galleryDx.ts)
+import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown, galleryKnowsFind,
+         galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter, galleryFindClean,
+         type GalleryDxView } from '../utils/galleryDx';
+// ★★ b101 ROTATE in the item viewer — the web gallery's rules (src/utils/galleryRotate.ts)
+import { GALLERY_ROT_KEY, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl, galleryRotLabel,
+         type GalleryRots } from '../utils/galleryRotate';
 import { galleryOriginTag, galleryOriginWords } from '../utils/galleryOrigin';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../utils/logRadio';   // ★ beta92
 import { langName } from '../services/transcriber';
@@ -75,6 +95,8 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
   mnet?: string; mn?: number; mx?: number;
   /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
   cq?: unknown;
+  /** ★★ b101 the transmitter's distance, km (vibe_gallery_dx.h; absent = not measured / an older server). */
+  dx?: number;
 }
 const KINDS: { id: string; label: string }[] = [
   { id: '', label: 'ALL' }, { id: 'navtex', label: 'NAVTEX' }, { id: 'rtty', label: 'RTTY' },
@@ -113,10 +135,10 @@ const SKY_KINDS = ['', 'orbcomm', 'lrpt', 'fctlm'];   // ★★★ b100 Meteor a
 export const isTlmPass = (it: { k: string; f: string }) => it.k === 'fctlm' && /\.csv$/i.test(it.f);
 /** ★★ beta91 TELEMETRY CHARTS: a server's gallery as a reader — a path ("/vibeserver/gallery.json?…") → its text, or
  *  null (not there / no gallery). The SATELLITE box's LAST PASSES and a pass item read through it. */
-export function galleryReader(base: string, readAuth = ''): (path: string) => Promise<string | null> {
+export function galleryReader(base: string, readAuth = '', ticketQ = ''): (path: string) => Promise<string | null> {
   const b = base.replace(/\/+$/, '');
   return async (path: string) => {
-    try { const r = await fetch(withReadAuth(`${b}${path}`, readAuth), { cache: 'no-store' } as any); return r.ok ? await r.text() : null; }
+    try { const r = await fetch(withReadAuth(`${b}${path}`, readAuth, ticketQ), { cache: 'no-store' } as any); return r.ok ? await r.text() : null; }
     catch { return null; }
   };
 }
@@ -128,7 +150,8 @@ export function galleryWhen(t: number): string {
 export function galleryFreq(hz: number): string { return hz < 30e6 ? `${(hz / 1e3).toFixed(1)} kHz` : `${(hz / 1e6).toFixed(4)} MHz`; }
 function size(b: number): string { return b >= 1_048_576 ? `${(b / 1_048_576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`; }
 
-export default function GalleryOverlay({ visible, base, readAuth = '', translateTo = '', onClose, onNodesMap, onNavtexMap, onShipMap, onDigiMap, radioNow = '' }: {
+export default function GalleryOverlay({ visible, base, readAuth = '', translateTo = '', onClose, onNodesMap, onNavtexMap, onShipMap, onDigiMap, radioNow = '',
+                                         adminTicket = '', adminHint = false }: {
   /** TRANSCRIBE's TRANSLATE TO ('' = off → the phone's own language). */
   visible: boolean; base: string; readAuth?: string; translateTo?: string; onClose: () => void;
   /** ★★ V12 2026-11-01 (Stuart: "being able to open up the map in the Gallery … we can see which stations we received"):
@@ -145,11 +168,36 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   onDigiMap?: ((window: string) => void) | null;
   /** ★★ 2026-11-24 the radio this screen is on (its …/r/<id>, '' = a one-radio server) — the SKY PLOT opens on it */
   radioNow?: string;
+  /** ★★★ b101 the screen's admin credential ('' = not signed in) — only a TICKET counts here (galleryTicketQuery): a nonce
+   *  pair is spent on one request. Also carried on the gallery's reads, so a private gallery answers its owner. */
+  adminTicket?: string;
+  /** ★★★ b101 the screen already knows this server has an admin password (hwinfo adminSet) — the ADMIN key without asking. */
+  adminHint?: boolean;
 }) {
   const pt = usePopupTheme();
   const s = useMemo(() => makeStyles(pt), [pt]);
   const b = base.replace(/\/+$/, '');
+  /* ★★★ b101 THE OWNER'S CLEAN-UP — who is signed in. The screen's ticket (the chooser's admin password, an admin session)
+   *  or one this gallery took itself (selfTicket: asked for here, renewed while held, dropped on leaving / closing). */
+  const [selfTicket, setSelfTicket] = useState('');
+  const ticketQ = galleryTicketQuery(adminTicket) || selfTicket;
+  const [managing, setManaging] = useState(false);
+  const adminOn = managing && !!ticketQ;
+  const [srvAdmin, setSrvAdmin] = useState(false);   // the server's vibeserver.json "admin": it has a password
+  const keyAvail = srvAdmin || adminHint || !!ticketQ;
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw, setPw] = useState('');
+  const [pwMsg, setPwMsg] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [sel, setSel] = useState<ReadonlySet<string>>(() => new Set());
+  const [adminMsg, setAdminMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [shownTotal, setShownTotal] = useState(0);
   const [kind, setKind] = useState('');
+  /** ★★ b101 the whole store's per-kind counts (gallery.json "kinds") — only the keys with items are drawn; null = an older
+   *  server (every key, as before). */
+  const [kinds, setKinds] = useState<GalleryKinds | null>(null);
   /* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per
    *  server; the chips ALL RADIOS · each radio by name appear only when the list holds items from 2+ radios. A view. */
   const [radio, setRadio] = useState('');
@@ -174,6 +222,42 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [noLoss, setNoLoss] = useState(false);
   const [qfOk, setQfOk] = useState(false);
   const [qHelp, setQHelp] = useState(false);
+  /* ★★ b101 THE DX KEY AND THE SEARCH (Stuart 12-04: "add a DX button, that would be great"): views of the server's list
+   *  (gallery.json ?dx= &sort=dx &find=), drawn only when it says it knows them (galleryDx.ts — no dead keys: an older
+   *  server, or one that has measured nothing past 1,000 km, draws no DX key). The threshold is remembered on this device;
+   *  DX on / off and the search are this opening's. */
+  const [dxOn, setDxOn] = useState(false);
+  const [dxKm, setDxKm] = useState(galleryDxOf(null));
+  const [dxMenu, setDxMenu] = useState(false);
+  const [far, setFar] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [find, setFind] = useState('');
+  const [dxOk, setDxOk] = useState(false);
+  const [findOk, setFindOk] = useState(false);
+  useEffect(() => { AsyncStorage.getItem(GALLERY_DX_KEY).then((v) => setDxKm(galleryDxOf(v))).catch(() => {}); }, []);
+  useEffect(() => {   // ★ typing settles before the list is asked again
+    const t = setTimeout(() => { const f = galleryFindClean(findText); if (f !== find) { setFind(f); setPage(1); } }, 350);
+    return () => clearTimeout(t);
+  }, [findText]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const view: GalleryDxView = { dx: dxOn, dxKm, far, find };
+  /* ★★ b101 ROTATE (Stuart 12-04: the DWD schedule is sent sideways): 90° clockwise a press, remembered per item on this
+   *  device. The server turns the picture (?rot=), so what is shown, zoomed and saved is the same picture; offered only on
+   *  a PNG from a server that says "rot":true. While turned, the on-screen strip and outline (the upright picture's) go. */
+  const [rotServer, setRotServer] = useState(false);
+  const [rots, setRots] = useState<GalleryRots>({});
+  useEffect(() => { AsyncStorage.getItem(GALLERY_ROT_KEY).then((v) => setRots(galleryRotsOf(v))).catch(() => {}); }, []);
+  const turnOpen = (f: string, now: number) => {
+    setRots((m) => {
+      const n = galleryRotSet(m, f, galleryRotNext(now));
+      AsyncStorage.setItem(GALLERY_ROT_KEY, JSON.stringify(n)).catch(() => {});
+      return n;
+    });
+  };
+  const pickDxKm = (km: number) => {
+    setDxKm(km); setDxMenu(false);
+    AsyncStorage.setItem(GALLERY_DX_KEY, String(km)).catch(() => {});
+    if (dxOn) setPage(1);
+  };
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [items, setItems] = useState<GalleryItem[] | null>(null);
@@ -190,7 +274,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     setTlmAcross(null);
     if (!open || !isTlmPass(open)) return;
     let live = true;
-    void tlmLoadPasses(galleryReader(b, readAuth), tlmSatOfTitle(open.title), open.t).then((x) => { if (live) setTlmAcross(x); });
+    void tlmLoadPasses(galleryReader(b, readAuth, ticketQ), tlmSatOfTitle(open.title), open.t).then((x) => { if (live) setTlmAcross(x); });
     return () => { live = false; };
   }, [open, b, readAuth]);
   // ★ TRANSLATE: the plan (what is sent, from what, into what), the result, which is shown, and what to say.
@@ -205,46 +289,64 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const load = useCallback(async () => {
     setItems(null); setNote('');
     try {
-      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`, readAuth), { cache: 'no-store' } as any);
+      // ★★ b101 the view's params go only once its keys were drawn (dxOn / find can only be set from them)
+      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`
+        + galleryViewQuery({ dx: dxOn, dxKm, far, find }, true, true), readAuth, ticketQ), { cache: 'no-store' } as any);
       let j = await r.json();
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
+      if (r.ok) setRotServer(j?.rot === true);   // ★★ b101 this server turns pictures (?rot=)
+      {   // ★★ b101 the DX key and the search — only what this server knows; a DX key no longer offered is let go
+        const dOk = r.ok && galleryDxShown(j), fOk = r.ok && galleryKnowsFind(j);
+        setDxOk(dOk); setFindOk(fOk);
+        if (r.ok && ((!dOk && dxOn) || (!fOk && find))) { if (!dOk) { setDxOn(false); setFar(false); } if (!fOk) { setFind(''); setFindText(''); } setPage(1); return; }
+      }
       {   // ★ beta92 the radio chips: a pick no longer offered (one radio left in this kind) falls back to ALL
         const choices = logRadioChoices(j?.radios);
         setRadios(choices);
         const kept = keepRadioPick(radio, choices);
         if (kept !== radio) { setRadio(kept); setPage(1); return; }
       }
+      if (r.ok && !j?.error) {   // ★★ b101 only the kinds this server has; a pick a clean-up emptied falls back to ALL
+        const ks = galleryKindsOf(j?.kinds);
+        setKinds(ks);
+        const kk = galleryKindKeep(kind, ks);
+        if (kk !== kind) { setKind(kk); setPage(1); return; }
+      }
       const paged = typeof j?.total === 'number';
       if (r.ok && !j?.error && !paged) {   // ★ an older server: its newest 300, no pages
-        r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?limit=300${kind ? `&kind=${kind}` : ''}`, readAuth), { cache: 'no-store' } as any);
+        r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?limit=300${kind ? `&kind=${kind}` : ''}`, readAuth, ticketQ), { cache: 'no-store' } as any);
         j = await r.json();
       }
       // ★ V12 2026-11-04 a failed PAGE keeps the pager (Stuart: "trying to go back pages … the page buttons disappeared") —
       //   only a server with no gallery at all (404) loses it. Same rule as the web client.
-      if (!r.ok || j?.error) { setItems([]); if (r.status === 404) setPages(1); setNote(String(j?.error || 'This server has no gallery.')); return; }
+      if (!r.ok || j?.error) { setItems([]); setShownTotal(0); if (r.status === 404) setPages(1); setNote(String(j?.error || 'This server has no gallery.')); return; }
       const n = paged ? galleryPageCount(j.total) : 1;
       setPages(n);
+      // ★★★ b101 what DELETE ALL SHOWN would take — nothing to offer on an empty list
+      setShownTotal(paged ? Number(j.total) || 0 : Array.isArray(j.items) ? j.items.length : 0);
       if (paged && page > n && j.total > 0) { setPage(n); return; }   // ★ the gallery shrank under us
       // ★ V12 a METEOR pass's map outline is data for its pictures, never a row of its own (lrptOutline.ts)
       setItems(Array.isArray(j.items) ? (j.items as GalleryItem[]).filter((it) => !isOutlineItem(it)) : []);
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
       // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
       setNote(j.enabled === false ? 'This server keeps no gallery.'
-        : galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size));
+        : galleryViewFooter(j.total, { dx: dxOn, dxKm, far, find }, galleryDxShown(j), galleryKnowsFind(j),
+                            galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size)));
       setRangeShown(j.since ? range : 'all');
     } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
-  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss]);
+  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
-  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false); } }, [visible]);
+  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false);
+                                setDxOn(false); setFar(false); setDxMenu(false); setFind(''); setFindText(''); } }, [visible]);
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
   useEffect(() => {
     if (!visible || !onNavtexMap || page !== 1 || (kind !== '' && kind !== 'navtex')) { setNavSum(null); return; }
     let live = true;
-    fetch(withReadAuth(`${b}/vibeserver/gallery/navtex-stations.json?since=0`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}/vibeserver/gallery/navtex-stations.json?since=0`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setNavSum(navSanitise(j)); }).catch(() => {});
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth, !!onNavtexMap]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -263,25 +365,25 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   useEffect(() => {
     if (!visible || !onDigiMap || page !== 1 || !(kind === '' || DIGI_GAL_KINDS.includes(kind))) { setDigiC(null); return; }
     let live = true;
-    fetch(withReadAuth(`${b}${digiGalQuery(Date.now() / 1000)}${radioQuery(radio)}`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}${digiGalQuery(Date.now() / 1000)}${radioQuery(radio)}`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setDigiC(digiGalCard(j)); }).catch(() => {});
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth, radio, !!onDigiMap]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!visible || page !== 1 || !['', 'ft8', 'cw', 'psk'].includes(kind)) { setRankC(null); return; }   // ★ beta92: ALL + the spot kinds (Stuart 11-23)
     let live = true;
-    fetch(withReadAuth(`${b}/vibeserver/gallery/ranks.json`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}/vibeserver/gallery/ranks.json`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setRankC(rankCard(j, Date.now() / 1000)); }).catch(() => {});
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!visible || !onShipMap || page !== 1 || (kind !== '' && kind !== 'dsc')) { setDscSum(null); return; }
     let live = true;
-    fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=dsc&limit=300`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=dsc&limit=300`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setDscSum(dscGalSummary(dscPinsFromGallery(j))); }).catch(() => {});
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth, !!onShipMap]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const fileUrl = (it: GalleryItem) => withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(it.f)}`, readAuth);
+  const fileUrl = (it: GalleryItem) => withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(it.f)}`, readAuth, ticketQ);
   /* ★ MAP: every day card of the band still in the gallery (the web's ismGalMapOpen — at most 31, one fetch at a time),
    *  merged; the screen's time filter picks. Today's card is offered for a refresh each minute (it is rewritten that often
    *  while ISM runs). */
@@ -290,7 +392,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       const band = ismNodeCardBand(it.s);
       let cards: GalleryItem[] = [];
       try {
-        const l = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=ism&limit=1000`, readAuth), { cache: 'no-store' } as any);
+        const l = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=ism&limit=1000`, readAuth, ticketQ), { cache: 'no-store' } as any);
         const j = l.ok ? await l.json() as { items?: GalleryItem[] } : {};
         cards = (j.items ?? []).filter((c) => ismIsNodeCard(c) && ismNodeCardBand(c.s) === band).sort((x, y) => y.t - x.t).slice(0, 31);
       } catch { /* the one pressed, below */ }
@@ -327,7 +429,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     setOpenOutline(null);
     if (!open || !isImage(open) || !openOl.geo) return;
     let live = true;
-    fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(openOl.geo)}`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(openOl.geo)}`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.text() : null)).then((t) => { if (live && t) setOpenOutline(parseOutline(t)); }).catch(() => {});
     return () => { live = false; };
   }, [open, b, readAuth, openOl.geo]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -340,7 +442,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     setPassRec(null);
     if (!openHl) return;
     let live = true;
-    fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(openHl)}`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(openHl)}`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.text() : null)).then((t) => { if (live && t) setPassRec(parsePassRecord(t)); }).catch(() => {});
     return () => { live = false; };
   }, [openHl, b, readAuth]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -351,15 +453,17 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [imgH, setImgH] = useState(0);
   const [capAt, setCapAt] = useState('');
   const [panelW, setPanelW] = useState(320);
+  const rot = open && galleryRotOk(open.f, { rot: rotServer }) ? galleryRotOf(rots, open.f) : 0;   // ★★ b101
+  const picUrl = open ? galleryRotUrl(fileUrl(open), rot) : '';
   useEffect(() => {
     setImgAR(null); setCapAt('');
     if (!open || !isImage(open)) return;
     let live = true;
-    Image.getSize(fileUrl(open), (w, h) => { if (live && w > 0 && h > 0) setImgAR(w / h); }, () => {});
+    Image.getSize(picUrl, (w, h) => { if (live && w > 0 && h > 0) setImgAR(w / h); }, () => {});
     return () => { live = false; };
-  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const stripOn = !!open && isImage(open) && !!openQ?.strip;
-  const picAR = imgAR ?? (openOutline ? openOutline.w / openOutline.h : null);
+  }, [open, picUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const stripOn = !!open && isImage(open) && !!openQ?.strip && !rot;
+  const picAR = imgAR ?? (openOutline && !rot ? openOutline.w / openOutline.h : null);
   const show = async (it: GalleryItem) => {
     setOpen(it); setText(''); setTextOk(false);
     if (isImage(it)) return;
@@ -400,7 +504,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   useEffect(() => {
     if (!visible || page !== 1 || !SKY_KINDS.includes(kind)) { setSkyRow(null); return; }
     let live = true;
-    fetch(withReadAuth(`${b}${skyPlotQuery('all')}`, readAuth), { cache: 'no-store' } as any)   // ★★★ b100 every bird's
+    fetch(withReadAuth(`${b}${skyPlotQuery('all')}`, readAuth, ticketQ), { cache: 'no-store' } as any)   // ★★★ b100 every bird's
       .then((r) => (r.ok ? r.json() : null)).then((j) => {
         const d = parseSkyPlotJson(j);
         if (live) setSkyRow(d && d.dots.length ? [skySourcesLine(d.dots), skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated)].filter(Boolean).join(' · ') : null);
@@ -412,7 +516,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     let live = true;
     setSkyNote('');
     const pick = skyRadio ?? radioNow;
-    fetch(withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), pick, 0, 0, false, 'auto', false, { band: skySel.band })}`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), pick, 0, 0, false, 'auto', false, { band: skySel.band })}`, readAuth, ticketQ), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.json() : null)).then((j) => {
         if (!live) return;
         const d = parseSkyPlotJson(j);
@@ -429,9 +533,134 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   }, [visible, skyOpen, skyRadio, radioNow, b, readAuth, skySel.kind, skySel.band]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!visible) { setSkyOpen(false); setSkyRadio(null); setSky(null); } }, [visible]);
   const skyPick = sky?.radios ? (skyRadio ?? radioNow) : '';
-  const skyPngUrl = withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), skyRadio ?? radioNow, 0, 0, true, skyMode, false, { band: skySel.band })}`, readAuth);
+  const skyPngUrl = withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), skyRadio ?? radioNow, 0, 0, true, skyMode, false, { band: skySel.band })}`, readAuth, ticketQ);
   const skyNow = Math.floor(Date.now() / 10000) * 10;
   const close = () => { setOpen(null); setSkyOpen(false); onClose(); };
+
+  /* ── ★★★ b101 THE OWNER'S CLEAN-UP ─────────────────────────────────────────────────────────────────────────────────── */
+  // ★ Is there an admin password to sign in with? One small read per opening (the web's /vibeserver.json "admin"); the
+  //   screen's hint and a ticket already held answer without it. No password = no key (never a dead control).
+  useEffect(() => {
+    if (!visible) return;
+    let live = true;
+    fetch(`${b}/vibeserver.json`, { cache: 'no-store' } as any).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live) setSrvAdmin(j?.admin === true); }).catch(() => {});
+    return () => { live = false; };
+  }, [visible, b]);
+  // ★ Closing the gallery ends its own session: managing off, its ticket dropped (the screen's stays as it was).
+  useEffect(() => {
+    if (visible) return;
+    setManaging(false); setSelfTicket(''); setPwOpen(false); setPw(''); setPwMsg('');
+    setSelecting(false); setSel(new Set()); setAdminMsg(''); setBusy(false);
+  }, [visible]);
+  // ★ A held ticket lapsing (the screen signed out) takes managing with it.
+  useEffect(() => { if (!ticketQ) { setManaging(false); setSelecting(false); setSel(new Set()); } }, [ticketQ]);
+  // ★ The gallery's own ticket renews while held (a long clean-up) — a ticket is its own proof (adminOkFor).
+  useEffect(() => {
+    if (!selfTicket || !visible) return;
+    const t = setInterval(() => {
+      fetch(`${b}/vibeserver/admin-ticket?${selfTicket}`, { cache: 'no-store' } as any)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { const tk = j?.ticket ? `vs_admin_ticket=${encodeURIComponent(String(j.ticket))}` : ''; if (tk) setSelfTicket(tk); })
+        .catch(() => {});
+    }, 4 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [selfTicket, visible, b]);
+  // ★ A new filter is a new set of rows — what was ticked under the old one is let go.
+  const filterQ = galleryFilterQuery({ kind, radio, range, qfOk, qf, complete, noLoss, view, dxOk, findOk });
+  useEffect(() => { setSel(new Set()); setAdminMsg(''); }, [filterQ]);
+  const adminKeyPress = () => {
+    if (managing) {   // ★ leaving: a ticket only the gallery took goes with it
+      setManaging(false); setSelecting(false); setSel(new Set()); setAdminMsg(''); setSelfTicket('');
+      return;
+    }
+    if (ticketQ) { setManaging(true); setPwOpen(false); return; }
+    setPwOpen((v) => !v); setPwMsg('');
+  };
+  const adminSignIn = async () => {
+    if (pwBusy) return;
+    if (!pw) { setPwMsg('Enter the admin password.'); return; }
+    setPwBusy(true); setPwMsg('Checking…');
+    try {
+      // ★ The challenge and the ticket from ONE base: the nonce store is per process (8e7ad2cda — "admin ticket refused")
+      const q = await resolveVibeAdminAuth(b, pw).catch(() => '');
+      if (!q) { setPwMsg('This server has no admin password set, or did not answer.'); return; }
+      const r = await fetch(`${b}/vibeserver/admin-ticket?${q.replace(/^&/, '')}`, { cache: 'no-store' } as any);
+      if (!r.ok) { setPwMsg(galleryTicketError(r.status)); return; }
+      const j = await r.json().catch(() => null);
+      const tk = j?.ticket ? `vs_admin_ticket=${encodeURIComponent(String(j.ticket))}` : '';
+      if (!tk) { setPwMsg('The server issued no admin session.'); return; }
+      setPw('');   // ★ never left in the box
+      setSelfTicket(tk); setManaging(true); setPwOpen(false); setPwMsg('');
+    } catch { setPwMsg('Could not reach the server.'); }
+    finally { setPwBusy(false); }
+  };
+  const post = async (query: string, body?: string): Promise<{ ok: boolean; j: any; err: string }> => {
+    if (!ticketQ) return { ok: false, j: null, err: GALLERY_SIGNIN_ENDED };
+    try {
+      const r = await fetch(`${b}/vibeserver/gallery/delete?${query ? `${query}&` : ''}${ticketQ}`,
+                            { method: 'POST', cache: 'no-store', body: body ?? '', headers: { 'Content-Type': 'text/plain' } } as any);
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.ok) return { ok: true, j, err: '' };
+      return { ok: false, j, err: galleryDeleteError(r.status, j) };
+    } catch { return { ok: false, j: null, err: galleryDeleteError(0, null) }; }
+  };
+  const ask = (title: string, msg: string, go: () => void) =>
+    appAlert(title, msg, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: go }]);
+  const itemName = (it: GalleryItem) => (isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase());
+  const deleteOne = (it: GalleryItem) => {
+    if (busy || !adminOn) return;
+    ask('Delete this item from the server?', `${itemName(it)} · ${galleryWhen(it.t)} · ${size(it.bytes)}\n\nIt cannot be undone. Nobody listening is affected.`, () => {
+      void (async () => {
+        setBusy(true);
+        const r = await post('', `${it.f}\n`);
+        setBusy(false);
+        if (!r.ok) { appAlert('Not deleted', r.err); return; }
+        setSel((s0) => { const x = new Set(s0); x.delete(it.f); return x; });
+        setOpen(null);
+        await load();
+        setAdminMsg(r.j?.removed ? `Deleted: ${itemName(it)}.` : 'That item had already gone.');
+      })();
+    });
+  };
+  const toggleSel = (f: string) => setSel((s0) => { const x = new Set(s0); if (x.has(f)) x.delete(f); else x.add(f); return x; });
+  const deleteSelected = () => {
+    if (busy || !adminOn || !sel.size) return;
+    const names = Array.from(sel), count = names.length;
+    ask(`Delete ${count.toLocaleString('en-GB')} selected item${count === 1 ? '' : 's'} from the server?`, 'It cannot be undone. Nobody listening is affected.', () => {
+      void (async () => {
+        setBusy(true);
+        const r = await galleryDeleteNames(names, post, (done, of) => setAdminMsg(`Deleting… ${done.toLocaleString('en-GB')} of ${of.toLocaleString('en-GB')}`));
+        setBusy(false);
+        if (!r.err) { setSel(new Set()); setSelecting(false); }
+        await load();
+        setAdminMsg(galleryDeletedWords(r.removed, size(r.bytes), r.err));
+      })();
+    });
+  };
+  const deleteAllShown = async () => {
+    if (busy || !adminOn) return;
+    setBusy(true); setAdminMsg('Counting…');
+    const c = await post(`all=1&${filterQ}&dry=1`);
+    setBusy(false);
+    if (!c.ok) { setAdminMsg(c.err); return; }
+    const count = Number(c.j?.matched) || 0, until = Number(c.j?.until) || 0;
+    if (!count || !until) { setAdminMsg('Nothing to delete — the filters show no items.'); return; }
+    const radioRow = radio && radios ? radios.find((x) => x.id === radio) : null;
+    const words = galleryFilterWords({ kindLabel: kind ? KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase() : '',
+                                       radioLabel: radioRow ? radioChipLabel(radioRow) : '', range, rangeOk, qfOk, qf, complete, noLoss, view, dxOk, findOk });
+    setAdminMsg('');
+    ask('Delete everything shown?', galleryDeleteAllConfirm(count, words, size(Number(c.j?.bytes) || 0)), () => {
+      void (async () => {
+        setBusy(true);
+        const r = await galleryDeleteAll(filterQ, until, post, (done) => setAdminMsg(`Deleting… ${done.toLocaleString('en-GB')} of ${count.toLocaleString('en-GB')}`));
+        setBusy(false); setSel(new Set());
+        await load();
+        setAdminMsg(galleryDeletedWords(r.removed, size(r.bytes), r.err));
+      })();
+    });
+  };
+  const selOn = adminOn && selecting;
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={() => (open ? setOpen(null) : close())}>
@@ -447,17 +676,45 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   <Text style={[s.keyText, showTr && { color: pt.ink.selected }]}>{trBusy ? 'TRANSLATING…' : showTr ? 'ORIGINAL' : 'TRANSLATE'}</Text>
                 </TouchableOpacity>
               )}
+              {/* ★★★ b101 the gallery's own ADMIN key, small, beside CLOSE — only where there is an admin password */}
+              {keyAvail && (
+                <TouchableOpacity onPress={adminKeyPress} accessibilityRole="button" accessibilityState={{ selected: managing }}
+                                  accessibilityLabel={managing ? 'Managing this gallery — press to leave admin mode' : 'Manage this gallery (delete items) — needs the admin password'}
+                                  style={[s.key, managing && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                  <Text style={[s.keyText, managing && { color: pt.ink.selected }]}>{managing ? 'MANAGING' : 'ADMIN'}</Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity onPress={open ? () => setOpen(null) : skyOpen ? () => setSkyOpen(false) : close} style={s.key} accessibilityRole="button">
                 <Text style={s.keyText}>{open || skyOpen ? '‹ BACK' : 'CLOSE'}</Text>
               </TouchableOpacity>
             </View>
           </View>
+          {/* ★★★ b101 the admin password, asked in the gallery itself (a ticket of its own — nothing connects) */}
+          {pwOpen && !managing && (
+            <View style={{ marginBottom: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <TextInput value={pw} onChangeText={(t) => { setPw(t); setPwMsg(''); }} placeholder="Admin password"
+                           placeholderTextColor={pt.ink.textFaint} secureTextEntry autoCapitalize="none" autoCorrect={false}
+                           returnKeyType="go" onSubmitEditing={() => { void adminSignIn(); }}
+                           accessibilityLabel="Admin password, to manage this gallery"
+                           style={[s.pwInput, { color: pt.ink.text, borderColor: pt.ink.keyBorder }]} />
+                <TouchableOpacity onPress={() => { void adminSignIn(); }} disabled={pwBusy} accessibilityRole="button" style={[s.key, { marginBottom: 0 }]}>
+                  <Text style={s.keyText}>{pwBusy ? '…' : 'SIGN IN'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => { setPw(''); setPwOpen(false); setPwMsg(''); }} accessibilityRole="button" style={[s.key, { marginBottom: 0 }]}>
+                  <Text style={s.keyText}>CANCEL</Text>
+                </TouchableOpacity>
+              </View>
+              {!!pwMsg && <Text style={s.dim} accessibilityLiveRegion="polite">{pwMsg}</Text>}
+            </View>
+          )}
           {open && (
             <View style={{ flex: 1 }}>
               <Text style={s.meta}>
                 {`${isMeshLog(open) ? meshLogTitle(open, Date.now() / 1000, true) : open.title} · ${galleryFreq(open.hz)}${open.m ? ` ${open.m.toUpperCase()}` : ''} · ${galleryWhen(open.t)} · `
                  + galleryOriginWords(open)
                  + (open.partial ? ' · PARTIAL' : '')}
+                {!!galleryDxBadge(open.dx, dxKm) && <Text style={s.dxTag}>{` ${galleryDxBadge(open.dx, dxKm)} `}</Text>}
               </Text>
               {/* ★★ beta98 WAS IT THE SIGNAL OR US? the verdict, DETAILS (figures, the SNR over time, what the colours mean) */}
               <View onLayout={(e) => setPanelW(e.nativeEvent.layout.width)}>
@@ -466,8 +723,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               </View>
               {isMeshLog(open) && textOk ? (
                 <MeshLogView item={open} body={text} pt={pt}
-                             readItem={async (f) => { try { const r = await fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(f)}`, readAuth), { cache: 'no-store' } as any); return r.ok ? await r.text() : null; } catch { return null; } }}
-                             listItems={async () => { const r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=meshlog&limit=60`, readAuth), { cache: 'no-store' } as any);
+                             readItem={async (f) => { try { const r = await fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(f)}`, readAuth, ticketQ), { cache: 'no-store' } as any); return r.ok ? await r.text() : null; } catch { return null; } }}
+                             listItems={async () => { const r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=meshlog&limit=60`, readAuth, ticketQ), { cache: 'no-store' } as any);
                                                       const j = r.ok ? await r.json() : null; return Array.isArray(j?.items) ? j.items : []; }} />
               ) : isTlmPass(open) && tlmPass ? (
                 <ScrollView style={s.textBox} contentContainerStyle={scrollLane}>
@@ -483,8 +740,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   <CaptureStrip q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
                   <View style={[s.imageBox, picAR ? { aspectRatio: picAR } : null]}
                         onLayout={(e) => { setImgW(e.nativeEvent.layout.width); setImgH(e.nativeEvent.layout.height); }}>
-                    <Image source={{ uri: fileUrl(open) }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
-                    {!!openOutline && ol.on && (
+                    <Image source={{ uri: picUrl }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
+                    {!!openOutline && ol.on && !rot && (
                       <Svg style={StyleSheet.absoluteFill} viewBox={`0 0 ${openOutline.w} ${openOutline.h}`} preserveAspectRatio="none" pointerEvents="none">
                         {!!openOutline.grid && <SvgPath d={openOutline.grid} stroke={OUTLINE_INK.grid} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="4 3" fill="none" />}
                         {!!openOutline.border && <SvgPath d={openOutline.border} stroke={OUTLINE_INK.border} strokeWidth={1.2} vectorEffect="non-scaling-stroke" fill="none" />}
@@ -528,14 +785,30 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 </>
               )}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 8 }}>
-                <TouchableOpacity onPress={() => { void Linking.openURL(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline)); }}
+                {/* ★★★ b101 the owner's DELETE for this item (managing only) */}
+                {adminOn && (
+                  <TouchableOpacity onPress={() => deleteOne(open)} disabled={busy} accessibilityRole="button"
+                                    accessibilityLabel="Delete this item from the server"
+                                    style={[s.key, s.danger, { alignSelf: 'flex-start' }]}>
+                    <Text style={[s.keyText, s.dangerText]}>{busy ? 'DELETING…' : 'DELETE'}</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline), rot)); }}
                                   style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                   accessibilityLabel={openOutline && ol.on ? 'Open or save the picture with its map outline' : undefined}>
                   <Text style={s.keyText}>OPEN / SAVE</Text>
                 </TouchableOpacity>
+                {/* ★★ b101 ROTATE — beside OPEN / SAVE, which then saves the picture turned */}
+                {isImage(open) && galleryRotOk(open.f, { rot: rotServer }) && (
+                  <TouchableOpacity onPress={() => turnOpen(open.f, rot)} accessibilityRole="button"
+                                    accessibilityLabel={`Rotate the picture 90 degrees clockwise (now ${rot} degrees)`}
+                                    style={[s.key, { alignSelf: 'flex-start' }, !!rot && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                    <Text style={[s.keyText, !!rot && { color: pt.ink.selected }]}>{galleryRotLabel(rot)}</Text>
+                  </TouchableOpacity>
+                )}
                 {/* ★★ beta98 the picture WITH its SNR strip down the left — the server draws it (?strip=1) */}
-                {stripOn && /\.png$/i.test(open.f) && (
-                  <TouchableOpacity onPress={() => { void Linking.openURL(`${fileUrl(open)}${fileUrl(open).includes('?') ? '&' : '?'}download=1&strip=1`); }}
+                {!!open.f && isImage(open) && !!openQ?.strip && /\.png$/i.test(open.f) && (
+                  <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(`${fileUrl(open)}${fileUrl(open).includes('?') ? '&' : '?'}download=1&strip=1`, rot)); }}
                                     style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                     accessibilityLabel="Open or save the picture with its SNR strip down the left">
                     <Text style={s.keyText}>OPEN / SAVE WITH STRIP</Text>
@@ -583,15 +856,56 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
           )}
           {/* ★ The list stays mounted under an open item (display: none), so BACK lands on the same page and scroll. */}
             <View style={open || skyOpen ? { display: 'none' } : { flex: 1 }}>
+              {/* ★★★ b101 THE CLEAN-UP BAR — managing only (the server refuses everyone else anyway) */}
+              {adminOn && (
+                <View style={[s.adminBar, { borderColor: pt.ink.border }]} accessibilityRole="toolbar" accessibilityLabel="Gallery clean-up">
+                  <View style={s.filters}>
+                    <Text style={[s.tag, { alignSelf: 'center', marginRight: 8 }]}>ADMIN</Text>
+                    <TouchableOpacity onPress={() => { setSelecting((v) => { if (v) setSel(new Set()); return !v; }); }} disabled={busy}
+                                      accessibilityRole="button" accessibilityState={{ selected: selecting }}
+                                      accessibilityLabel={selecting ? 'Stop selecting — a press opens an item again' : 'Tick items to delete them together'}
+                                      style={[s.key, selecting && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                      <Text style={[s.keyText, selecting && { color: pt.ink.selected }]}>{selecting ? 'DONE' : 'SELECT'}</Text>
+                    </TouchableOpacity>
+                    {selecting && (<>
+                      <TouchableOpacity onPress={() => setSel((s0) => { const x = new Set(s0); for (const it of items ?? []) x.add(it.f); return x; })}
+                                        disabled={busy} accessibilityRole="button" accessibilityLabel="Tick every item on this page" style={s.key}>
+                        <Text style={s.keyText}>SELECT PAGE</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => setSel(new Set())} disabled={busy || !sel.size} accessibilityRole="button"
+                                        accessibilityLabel="Untick everything" style={[s.key, !sel.size && s.off]}>
+                        <Text style={s.keyText}>CLEAR</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={deleteSelected} disabled={busy || !sel.size} accessibilityRole="button"
+                                        accessibilityLabel="Delete the ticked items from this server" style={[s.key, s.danger, !sel.size && s.off]}>
+                        <Text style={[s.keyText, s.dangerText]}>{`DELETE SELECTED (${sel.size.toLocaleString('en-GB')})`}</Text>
+                      </TouchableOpacity>
+                    </>)}
+                    <TouchableOpacity onPress={() => { void deleteAllShown(); }} disabled={busy || shownTotal === 0} accessibilityRole="button"
+                                      accessibilityLabel="Delete every item the filters show — on every page, not just this one"
+                                      style={[s.key, s.danger, shownTotal === 0 && s.off]}>
+                      <Text style={[s.keyText, s.dangerText]}>DELETE ALL SHOWN</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {!!adminMsg && <Text style={[s.dim, { marginTop: 0 }]} accessibilityLiveRegion="polite">{adminMsg}</Text>}
+                </View>
+              )}
               <View style={s.filters}>
-                {KINDS.map((k) => (
+                {/* ★★ b101 only the kinds this server has (ALL always; an older server: every key), in the fixed order */}
+                {KINDS.filter((k) => galleryKindShown(k.id, kinds)).map((k) => {
+                  const cnt = galleryKindCount(k.id, kinds);
+                  return (
                   <TouchableOpacity key={k.id || 'all'} onPress={() => { setKind(k.id); setPage(1); }}
-                                    style={[s.key, kind === k.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                                    accessibilityRole="button" accessibilityState={{ selected: kind === k.id }}
+                                    accessibilityLabel={cnt > 0 ? `${k.label}, ${galleryCount(cnt)} item${cnt === 1 ? '' : 's'}` : k.label}
+                                    style={[s.key, { flexDirection: 'row', alignItems: 'center' }, kind === k.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                     {/* ★ V12: the decoder's category glyph before its name (a ship for AIS / DSC / NAVTEX…); ALL has none */}
                     <ModeLabel id={k.id} iconSize={12} color={kind === k.id ? pt.ink.selected : pt.ink.key}
                                style={[s.keyText, kind === k.id && { color: pt.ink.selected }]}>{k.label}</ModeLabel>
+                    {cnt > 0 && <Text style={[s.kindN, kind === k.id && { color: pt.ink.selected }]}>{` ${galleryCount(cnt)}`}</Text>}
                   </TouchableOpacity>
-                ))}
+                  );
+                })}
               </View>
               {!!radios && (
                 <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Filter by radio">
@@ -615,6 +929,47 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <Text style={[s.keyText, range === x.id && { color: pt.ink.selected }]}>{x.label}</Text>
                     </TouchableOpacity>
                   ))}
+                </View>
+              )}
+              {(findOk || dxOk) && (
+                <View style={[s.filters, { alignItems: 'center' }]} accessibilityRole="toolbar" accessibilityLabel="Search the gallery and show distant transmitters">
+                  {findOk && (
+                    <TextInput value={findText} onChangeText={setFindText} placeholder={GALLERY_FIND_PLACEHOLDER}
+                               placeholderTextColor={pt.ink.textFaint} autoCapitalize="none" autoCorrect={false} returnKeyType="search"
+                               clearButtonMode="while-editing" maxLength={80}
+                               onSubmitEditing={() => { const f = galleryFindClean(findText); if (f !== find) { setFind(f); setPage(1); } }}
+                               accessibilityLabel="Search the gallery by station, call sign or frequency"
+                               style={[s.pwInput, s.findInput, { color: pt.ink.text, borderColor: pt.ink.keyBorder }]} />
+                  )}
+                  {dxOk && (
+                    <View style={[s.range, { marginBottom: 6, marginRight: 6 }]}>
+                      <TouchableOpacity onPress={() => { setDxOn((v) => !v); if (dxOn) setFar(false); setDxMenu(false); setPage(1); }}
+                                        accessibilityRole="button" accessibilityState={{ selected: dxOn }}
+                                        accessibilityLabel={`Only distant transmitters, at least ${galleryDxStepLabel(dxKm)} away`}
+                                        style={[s.key, s.rangeKey, s.rangeFirst, dxOn && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                        <Text style={[s.keyText, dxOn && { color: pt.ink.selected }]}>{dxOn ? galleryDxLabel(dxKm) : 'DX'}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => setDxMenu((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: dxMenu }}
+                                        accessibilityLabel={`How far counts as DX: ${galleryDxStepLabel(dxKm)}. Change it`}
+                                        style={[s.key, s.rangeKey, s.rangeLast]}>
+                        <Text style={s.keyText}>{`${galleryDxStepLabel(dxKm)} \u25be`}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {dxOk && dxMenu && GALLERY_DX_STEPS.map((km) => (
+                    <TouchableOpacity key={km} onPress={() => pickDxKm(km)} accessibilityRole="button" accessibilityState={{ selected: dxKm === km }}
+                                      accessibilityLabel={`DX means at least ${galleryDxStepLabel(km)}`}
+                                      style={[s.key, dxKm === km && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                      <Text style={[s.keyText, dxKm === km && { color: pt.ink.selected }]}>{galleryDxStepLabel(km)}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {dxOk && dxOn && (
+                    <TouchableOpacity onPress={() => { setFar((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: far }}
+                                      accessibilityLabel="The most distant first"
+                                      style={[s.key, far && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                      <Text style={[s.keyText, far && { color: pt.ink.selected }]}>{GALLERY_FAR_LABEL}</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               )}
               {qfOk && (
@@ -649,6 +1004,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               {qfOk && qHelp && <Text style={[s.dim, { marginTop: 0, marginBottom: 6 }]}>{CAPTURE_HELP}</Text>}
               {items == null ? <ActivityIndicator style={{ marginTop: 24 }} /> : (
                 <FlatList ref={listRef} data={items} keyExtractor={(it) => it.f} contentContainerStyle={scrollLane}
+                  extraData={selOn ? sel : null}
                   ListFooterComponent={pages > 1 ? (
                     <View style={s.pager} accessibilityRole="toolbar">
                       <TouchableOpacity onPress={() => setPage(galleryClampPage(page - 1, pages))} disabled={page <= 1}
@@ -727,14 +1083,17 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     </TouchableOpacity>
                   )}
                   </>) : null}
-                  ListEmptyComponent={<Text style={s.dim}>{galleryRangePhrase(rangeShown)
+                  ListEmptyComponent={<Text style={s.dim}>{galleryViewEmpty(view, dxOk, findOk) || (galleryRangePhrase(rangeShown)
                     ? `Nothing ${kind ? 'from this decoder ' : ''}kept ${galleryRangePhrase(rangeShown)} — try a longer range.`
-                    : kind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.'}</Text>}
+                    : kind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.')}</Text>}
                   renderItem={({ item: it }) => (
-                    <TouchableOpacity onPress={() => { void show(it); }} accessibilityRole="button"
-                                      style={[s.row, (it.lv ?? 0) >= 2 && { borderLeftWidth: 3, borderLeftColor: (it.lv ?? 0) >= 3 ? '#FF4B4B' : '#FF8A3D', paddingLeft: 6 },
+                    <TouchableOpacity onPress={() => { if (selOn) toggleSel(it.f); else void show(it); }} accessibilityRole="button"
+                                      accessibilityState={selOn ? { selected: sel.has(it.f) } : undefined}
+                                      style={[s.row, selOn && sel.has(it.f) && { backgroundColor: pt.ink.selectedBg }, (it.lv ?? 0) >= 2 && { borderLeftWidth: 3, borderLeftColor: (it.lv ?? 0) >= 3 ? '#FF4B4B' : '#FF8A3D', paddingLeft: 6 },
                                               // ★ beta88 a routine / safety DSC call with a position: its map pin's colour (DSC_PIN_COLOURS)
                                               it.k === 'dsc' && typeof it.plat === 'number' && (it.lv === 0 || it.lv === 1) && { borderLeftWidth: 3, borderLeftColor: it.lv === 1 ? '#E8C547' : '#9fb3c8', paddingLeft: 6 }]}>
+                      {/* ★★★ b101 SELECT: a tick at the row's start (a press ticks instead of opening) */}
+                      {selOn && <Text style={[s.tick, { color: sel.has(it.f) ? pt.ink.selected : pt.ink.textDim }]}>{sel.has(it.f) ? '\u2611' : '\u2610'}</Text>}
                       <Text style={s.freq}>{galleryFreq(it.hz)}</Text>
                       <View style={{ flex: 1 }}>
                         {/* ★★ b98 an hourly mesh log: its network's glyph and its hour in THIS phone's time */}
@@ -744,6 +1103,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                           )}
                           <Text style={[s.name, { flexShrink: 1 }]}>{isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()}
                             <Text style={s.tag}>{`  ${galleryOriginTag(it)}`}</Text>
+                            {/* ★★ b101 a distant transmitter stands out, DX key on or off */}
+                            {!!galleryDxBadge(it.dx, dxKm) && <Text style={s.tag}>{'  '}<Text style={s.dxTag}>{` ${galleryDxBadge(it.dx, dxKm)} `}</Text></Text>}
                             {/* ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side (THE chip's colours, the item's own scale), ⚠ when we lost capture */}
                             <CaptureChipInline q={captureOf(it)} />
                             {(!!it.partial || (isMeshLog(it) && meshIsLive(it, Date.now() / 1000))) && <Text style={s.tag}>{`${it.partial ? '  PARTIAL' : ''}${isMeshLog(it) && meshIsLive(it, Date.now() / 1000) ? '  · THIS HOUR' : ''}`}</Text>}
@@ -821,5 +1182,15 @@ function makeStyles(pt: PopupTokens) {
     pageLab: { color: pt.ink.textDim, fontSize: 12, marginLeft: 'auto', marginBottom: 6 },
     off: { opacity: 0.35 },
     mapKey: { alignSelf: 'center', marginLeft: 8, marginBottom: 0 },
+    kindN: { color: pt.ink.textDim, fontSize: 10, letterSpacing: 0.5 },   // ★★ b101 a kind key's count, small
+    // ★★★ b101 the clean-up
+    adminBar: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4, marginBottom: 8 },
+    danger: { borderColor: 'rgba(255,90,90,0.65)' },
+    dangerText: { color: '#FF8A80' },
+    tick: { width: 22, fontSize: 16, alignSelf: 'center' },
+    pwInput: { flex: 1, borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6, fontSize: 14 },
+    // ★★ b101 the search box (a row of its own on a phone) and the DX badge — filled so it reads on every theme
+    findInput: { flexBasis: 200, flexGrow: 1, minWidth: 160, marginBottom: 6 },
+    dxTag: { color: '#1a1200', backgroundColor: '#ffb833', fontSize: 10, letterSpacing: 1, fontWeight: '700' },
   });
 }

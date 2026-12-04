@@ -78,6 +78,10 @@ export function autoBwSender(send: (on: boolean) => void, delayMs = 250,
     },
     /** A new receiver: nothing has been sent to it yet. */
     reset() { last = null; },
+    /** ★★ b101 (app parity) the SERVER's report of what it is applying now: the next press is judged against that, not
+     *  against what this client last sent — otherwise a server that turned AUTO off by itself (a new mode, a joiner's
+     *  room) would never be told "on" again by a press, because "on" was the last thing sent. */
+    heard(on: boolean) { last = on; },
   };
 }
 

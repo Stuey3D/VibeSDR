@@ -2,7 +2,7 @@
  * ★★★ b101 THE RTL DAB AGC's row in the DAB SIGNAL pane (Stuart 12-03 — the AGC is the standard for an RTL whose tuner can
  * narrow its IF filter: android/app/src/main/cpp/vibe_dab_agc.h). The server sends {"type":"dabagc", gain, block, lockFic,
  * lockAudio, gain0, gainNow} every 2 s while DAB runs on such a radio, and nothing elsewhere — so the row shows only there.
- * Web only (the app has its own SIGNAL pane and does not show it). Pure: no DOM.
+ * Both clients: the web's DAB SIGNAL pane (main.ts) and the app's (DabPanel, via SDRScreen). Pure: no DOM.
  */
 
 export type DabAgcReadout = { gain: number; block: string; lockFic: number; lockAudio: number; gain0: number; gainNow: number };

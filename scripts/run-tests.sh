@@ -337,6 +337,9 @@ flags_for() {
     #    recorder (strip, redraws, our losses by line and by source), the loss clock, the record through the index and
     #    gallery.json, the quality filters, the ?strip=1 burn. Header-only. ~3 s. (The taps + a real host: test-gallery-snr-taps.)
     test-gallery-quality)  echo "-O2 -lpthread" ;;
+    # ★★ b101 THE GALLERY'S DX KEY AND SEARCH (vibe_gallery_dx.h): WEFAX / NAVTEX / NDB distances from the receiver's place,
+    #    "dx" at save and on read, ?dx= / ?find= / sort=dx through listJson and its pages, the delete's view. <1 s.
+    test-gallery-dx)       echo "-O2 -lpthread" ;;
     # ★★ V12 R36S handheld (handheld_card.h, the gallery's CardLayout): card names in UTC, FAT-safe, " (2)" on a clash,
     #    every write temp + rename (no .part left; the sweep removes a cut-off one), the JSON reader, the gallery's items
     #    on the card with the index off it, traversal refused, and the layout OFF = the server's flat gallery. ~1 s.
@@ -1470,6 +1473,18 @@ if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fa
 if node --no-warnings scripts/test_wf_bright.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── owner-only controls (b101: the server's ownerOnly list, both clients) ──"
 if node --no-warnings scripts/test_owner_only.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 app parity: the gallery clean-up (the app's ADMIN key, galleryAdmin.ts) ──"
+if node --no-warnings scripts/test_gallery_admin.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 THE GALLERY'S DX KEY AND SEARCH (src/utils/galleryDx.ts — web + app): threshold, badge, query, hidden on an older server.
+if node --no-warnings scripts/test_gallery_dx.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 ROTATE in the gallery viewer (src/utils/galleryRotate.ts — web + app; the server half in test-gallery-dx.cpp).
+if node --no-warnings scripts/test_gallery_rotate.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 the gallery shows only the kind keys this server has (both clients) ──"
+if node --no-warnings scripts/test_gallery_kinds.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 app parity: the RTL DAB AGC row in the DAB SIGNAL pane (both clients, dabAgc.ts) ──"
+if node --no-warnings scripts/test_dab_agc_row.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 app parity: the RX888 AGC STATUS line (both clients) + the locked-range zoom-out ──"
+if node --no-warnings scripts/test_rx888_status.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 the RTL DAB AGC: R820T / R828D only; every other radio and tuner runs the previous DAB path ──"
 if node --no-warnings scripts/test-dab-agc-guard.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 T=$(mktemp -d); if c++ -std=c++17 -Ihandheld-ui/src handheld-ui/test/wf_bright_settings_test.cpp -o "$T/wfb" && "$T/wfb" "$T"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

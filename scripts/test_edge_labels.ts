@@ -16,6 +16,11 @@ eq('3 kHz', edgeWidthText(3000), '3 kHz');
 eq('info manual', edgeInfoFor({ low: -2500, high: 2700 }, 'usb', false, null, false),
    { lo: '2.5 kHz', hi: '2.7 kHz', how: 'Manual', cutting: false });
 eq('info auto cutting', edgeInfoFor({ low: -2000, high: 2000 }, 'am', true, { on: true, cut: true }, false)?.cutting, true);
+// ★★ b101 the SERVER's report decides Auto / Manual and cutting (bcb7a192d); the key only before the first report
+eq('server says on, key not yet', edgeInfoFor({ low: -4400, high: 4400 }, 'am', false, { on: true, cut: true }, false)?.how, 'Auto');
+eq('server says off, key still lit', edgeInfoFor({ low: -5000, high: 5000 }, 'am', true, { on: false, cut: false }, false)?.how, 'Manual');
+eq('key lit, server on but not cutting', edgeInfoFor({ low: -5000, high: 5000 }, 'am', true, { on: true, cut: false }, false)?.cutting, false);
+eq('no report yet: the key', edgeInfoFor({ low: -5000, high: 5000 }, 'am', true, null, false)?.how, 'Auto');
 eq('none for DRM', edgeInfoFor({ low: -5000, high: 5000 }, 'drm', false, null, false), null);
 eq('none for a whole-radio view', edgeInfoFor({ low: -5000, high: 5000 }, 'am', false, null, true), null);
 

@@ -53,6 +53,41 @@ export function galleryCount(n: number): string {
 
 export type GalleryKinds = Record<string, { n: number; b: number }>;
 
+// ── ★★ b101 ONLY THE KIND KEYS THIS SERVER HAS (Stuart 12-03, the RX888's gallery: METEOR, FUNCUBE, ORBCOMM, SONDES, VOR,
+//    BALLOONS… "this server will never have") — both clients' filter row. gallery.json's "kinds" (the whole store's
+//    counts, not the view's) says which kinds hold anything; ALL is always drawn; the row keeps its fixed order. A key
+//    that stands for several store kinds (GALLERY_KIND_GROUPS) shows while any member has items. An older server sends
+//    no "kinds": every key, as before. ──
+
+/** A filter key that covers more than one store kind (by its id). DIGITAL SPOTS is the ft8 kind today (FT8 cards and the
+ *  Band spots summaries are both filed as ft8); a member added on the server is added here. */
+export const GALLERY_KIND_GROUPS: Readonly<Record<string, readonly string[]>> = { ft8: ['ft8'] };
+
+/** "kinds" → a clean map, or null (absent / malformed: an older server — show every key). */
+export function galleryKindsOf(v: unknown): GalleryKinds | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: GalleryKinds = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    const n = Number((x as { n?: unknown } | null)?.n), b = Number((x as { b?: unknown } | null)?.b);
+    if (Number.isFinite(n)) out[k] = { n: Math.max(0, n), b: Number.isFinite(b) ? b : 0 };
+  }
+  return out;
+}
+/** How many items a key covers (its group's members summed); -1 = unknown (no "kinds"). ALL ('') = -1 too. */
+export function galleryKindCount(id: string, kinds: GalleryKinds | null | undefined): number {
+  if (!kinds || !id) return -1;
+  return (GALLERY_KIND_GROUPS[id] ?? [id]).reduce((t, k) => t + (kinds[k]?.n ?? 0), 0);
+}
+/** Is this key drawn? ALL always; with no "kinds", every key; else only one that covers something. */
+export function galleryKindShown(id: string, kinds: GalleryKinds | null | undefined): boolean {
+  if (!id || !kinds) return true;
+  return galleryKindCount(id, kinds) > 0;
+}
+/** The pick after a new "kinds": a key that now covers nothing (a clean-up emptied it) falls back to ALL (''). */
+export function galleryKindKeep(pick: string, kinds: GalleryKinds | null | undefined): string {
+  return galleryKindShown(pick, kinds) ? pick : '';
+}
+
 /** The gallery's footer line. `kind` '' = ALL; `label` is the filter chip's own word ("NAVTEX"). */
 export function galleryFooter(
   j: { count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds },

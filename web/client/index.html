@@ -1940,6 +1940,19 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galRange .btn { border-radius: 0; margin-left: -1px; padding: 6px 8px; white-space: nowrap; }
 #galRange .btn:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 #galRange .btn:last-child { border-radius: 0 6px 6px 0; }
+/* ★★ b101 THE DX KEY AND THE SEARCH — and the DX badge, filled so it reads on every theme (a rare catch, not a warning) */
+#galDx { gap: 4px; flex-wrap: wrap; align-items: center; }
+#galDx[hidden], #galDx [hidden] { display: none; }
+#galDx input[type="search"] { flex: 1 1 14em; min-width: 0; background: var(--pill-bg); border: 1px solid var(--btn-border);
+  color: var(--btn-text); padding: 6px 8px; border-radius: 6px; font-family: inherit; font-size: 13px; }
+#galDx input[type="search"]:focus { outline: none; border-color: var(--btn-active-bdr); }
+#galDx input[type="search"]::placeholder { color: var(--text-dim); }
+#galDx .dxSeg { display: inline-flex; flex-wrap: nowrap; }
+#galDx .dxSeg > * { border-radius: 0; margin: 0 0 0 -1px; padding: 6px 8px; white-space: nowrap; }
+#galDx .dxSeg > :first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+#galDx .dxSeg > :last-child { border-radius: 0 6px 6px 0; }
+.dxTag { font-size: 10px; letter-spacing: 1px; font-weight: 700; color: #1a1200; background: #ffb833; border: 1px solid #ffb833;
+         border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; display: inline-block; }
 #galList .sres .n { white-space: normal; }
 #galList .tag { font-size: 10px; letter-spacing: 1px; color: var(--unit); border: 1px solid var(--btn-border);
                 border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; display: inline-block; }   /* ★ beta98 "BACKGROUND + LISTENER" never breaks inside its box */
@@ -6226,6 +6239,10 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <!-- ★★ V12 beta92 THE TIME RANGE (main.ts renderGalRange; Stuart: "last hour last day last week last month"): the maps'
        keys, remembered in this browser; drawn only when the server says it knows since= (no dead keys on an older one). -->
   <div class="btnRow" id="galRange" role="group" aria-label="Show what was kept in the last…" hidden></div>
+  <!-- ★★ b101 THE DX KEY AND THE SEARCH (galleryPanel.ts renderGalDx, src/utils/galleryDx.ts; Stuart 12-04 "add a DX button"):
+       a search box (station, call sign or frequency), DX (only distant transmitters — 1,000 / 2,000 / 5,000 km, remembered
+       in this browser) and FURTHEST FIRST while DX is on. Each part drawn only when the server says it knows it. -->
+  <div class="btnRow" id="galDx" role="group" aria-label="Search the gallery and show distant transmitters" hidden></div>
   <!-- ★★ beta98 THE QUALITY FILTERS (src/utils/captureQuality.ts QUALITY_FILTERS; main.ts renderGalQf): COMPLETE + the signal
        keys, drawn only when the server answers "qf":true; and what the chip and the ⚠ mean. -->
   <div class="btnRow" id="galQf" role="group" aria-label="Filter by signal quality" hidden></div>
@@ -6244,6 +6261,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <div class="btnRow">
       <button class="btn" id="galBack">&#8592; BACK</button>
       <a class="btn" id="galDl" href="#" download>DOWNLOAD</a>
+      <!-- ★★ b101 ROTATE (galleryPanel.ts galRotPaint, src/utils/galleryRotate.ts): 90° clockwise a press, remembered per item;
+           the server turns the picture (?rot=), so DOWNLOAD saves it as shown. Only on a PNG, on a server that can. -->
+      <button class="btn" id="galRot" hidden>ROTATE</button>
       <!-- ★★ beta98 the picture WITH its SNR strip down the left (the server draws it: ?strip=1) — only where there is one. -->
       <a class="btn" id="galDlStrip" href="#" download hidden>DOWNLOAD WITH STRIP</a>
       <!-- ★ V12 METEOR LRPT: the MAP OUTLINE switch (src/utils/lrptOutline.ts) — drawn only on a picture whose pass has one. -->

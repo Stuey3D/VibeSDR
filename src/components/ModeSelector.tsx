@@ -1711,7 +1711,8 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   /* ★★ V12 AUTO: what the sliders show (AUTO's edges while it cuts — never sent back), and the manual override — a
    *  drag while AUTO is on turns it off for this session first, then moves the edge as it always did. */
   const { low: filterLow, high: filterHigh } = shownEdges({ low: ownLow, high: ownHigh }, !!autoBw?.on, autoBw?.state ?? null);
-  const autoCutting = !!autoBw?.on && !!autoBw.state?.cut;
+  // ★★ b101 narrowed = the SERVER says it is on and cutting (bwAuto.ts shownEdges' rule), never this key alone
+  const autoCutting = !!autoBw?.state?.on && !!autoBw.state?.cut;
   const autoOffSent = useRef(false);   // ★ one "off" per drag, not one per slider event before the re-render lands
   useEffect(() => { if (autoBw?.on) autoOffSent.current = false; }, [autoBw?.on]);
   const dragBw = (low: number, high: number) => {

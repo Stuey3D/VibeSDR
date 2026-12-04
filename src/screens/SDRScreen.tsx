@@ -25,7 +25,7 @@ import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
-import { ownerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
+import { ownerLocked, antennaOwnerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
 import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
@@ -222,7 +222,7 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, autoBwPassMode, autoBwRestate, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -319,7 +319,10 @@ import CityPickerModal from '../components/CityPickerModal';
 import BrowserOverlay from '../components/BrowserOverlay';
 import AboutOverlay from '../components/AboutOverlay';
 import RecordingsOverlay from '../components/RecordingsOverlay';
-import GalleryOverlay, { galleryReader } from '../components/GalleryOverlay';   // ★★ V12: a VibeServer's gallery
+import { dabAgcSignalText, type DabAgcReadout } from '../utils/dabAgc';
+import { rx888StatusLine, type Rx888ClipMark } from '../utils/rx888Status';   // ★★ b101 the RX888 AGC STATUS line   // ★★★ b101 the RTL DAB AGC's SIGNAL row
+import GalleryOverlay, { galleryReader } from '../components/GalleryOverlay';
+import { galleryTicketQuery } from '../utils/galleryAdmin';   // ★★★ b101 the gallery clean-up's credential (a ticket only)   // ★★ V12: a VibeServer's gallery
 import { orbFollowChoice, orbViewMerge, type OrbView } from '../services/orbcomm';   // ★★ 2026-11-24 ORBCOMM in the SATELLITE box
 import { orbOverlayFrom, orbLabelPlan } from '../utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom, type XpdrStatus } from '../services/xpdr';   // ★★★ beta94 the transponder finder   // ★★ 2026-11-24 its slice and carriers on the waterfall
@@ -2222,9 +2225,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNb = useCallback((on: boolean) => {
     setFmNb(on); fmClient()?.setNoiseBlanker?.(on);
   }, [fmClient]);
+  /* ★★ b101 ONE AUTO MESSAGE PER BURST (the web's autoBwOut, bcb7a192d — "auto bandwidth on / off / on" in one second in
+   *  the server log, each a rebuild of the listener's chain): every path that sets AUTO — the key, AUTO BW / A-BW in the
+   *  audio menu, a slider drag's override, the remembered restate — goes through this; the LAST value is sent once after
+   *  250 ms of quiet, and not at all if the server already has it. `fmClientRef` is read when it fires. */
+  const fmClientRef = useRef(fmClient); fmClientRef.current = fmClient;
+  const autoBwOut = useMemo(() => autoBwSender((on) => fmClientRef.current()?.setAutoBw?.(on)), []);
+  /** ★ when the listener last pressed AUTO — a server report older than the press is not painted over it (the web's 4 s) */
+  const autoBwPressAt = useRef(0);
   const onFmAutoBw = useCallback((on: boolean) => {
-    setFmAutoBw(on); fmClient()?.setAutoBw?.(on);
-  }, [fmClient]);
+    autoBwPressAt.current = Date.now();
+    setFmAutoBw(on); autoBwOut.set(on);
+  }, [autoBwOut]);
   /* ★★ b101 THE LISTENER'S AUTO, REMEMBERED BETWEEN SESSIONS (Stuart 12-02: "auto bandwidth should be remembered between
    *  sessions too"; the rules: bwAuto.ts autoBwRestate). The passband AUTO of the AM family, SSB and CW is one switch on
    *  the server, so one remembered choice — saved only on a PRESS of AUTO in one of those modes (never from the server's
@@ -2255,8 +2267,9 @@ export default function SDRScreen({ route, navigation }: Props) {
                                  joiner: d.mode !== 'exclusive' && d.listeners - (d.away ?? 0) > 1 });
     autoBwPassSentRef.current = true;   // ★ once: what the listener presses after this is theirs, live
     if (want === null) return;
-    fmClient()?.setAutoBw?.(want); setFmAutoBw(want);
-  }, [fmClient]);
+    autoBwPressAt.current = Date.now();   // ★ the restate is a press too: an older report must not paint over it
+    autoBwOut.set(want); setFmAutoBw(want);
+  }, [autoBwOut]);
   /** A PRESS of AUTO (the key by the sliders, or AUTO BW in the audio menu) — remembered when it is the passband's. */
   const onAutoBwPress = useCallback((on: boolean) => {
     onFmAutoBw(on);
@@ -2293,7 +2306,7 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  of AM / SSB / CW, which starts OFF (Stuart: "a new untested option"). The remembered A-BW is FM's, so it is stated
      *  only when this connection starts in WFM; anywhere else the server's own default (off) stands. */
     const m0 = client.current?.getStatus().mode;
-    if ((m0 === 'wfm' || m0 === 'fm') && sv.autobw) { c?.setAutoBw?.(want.autobw); setFmAutoBw(want.autobw); }
+    if ((m0 === 'wfm' || m0 === 'fm') && sv.autobw) { autoBwOut.set(want.autobw); setFmAutoBw(want.autobw); }
     if (sv.wsp) setFmNr(want.wsp);
     if (sv.ims) setFmIms(want.ims);
     if (sv.ceq) setFmCeq(want.ceq);
@@ -2837,6 +2850,17 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     would have meant every reader guessing which server it was looking at, which is the very
    *     shape of bug the VibeServer/UberSDR split was done to end. */
   const [dabState, setDabState] = useState<DabState | null>(null);
+  /** ★★★ b101 the RTL DAB AGC's last readout and when it came (the SIGNAL pane's AGC row; only where the server runs it). */
+  const [dabAgc, setDabAgc] = useState<{ r: DabAgcReadout; at: number } | null>(null);
+  /** ★★ b101 the RX888's AGC STATUS line (the web's SDR HARDWARE row — utils/rx888Status.ts), RX888 only. */
+  const [rx888Line, setRx888Line] = useState<{ text: string; amber: boolean } | null>(null);
+  const rx888Mark = useRef<Rx888ClipMark>(null);
+  const rx888LineFrom = useCallback((rx: unknown) => {
+    if (!rx || typeof rx !== 'object') { setRx888Line(null); return; }
+    const st = rx888StatusLine(rx, rx888Mark.current, Date.now());
+    rx888Mark.current = st.mark;
+    setRx888Line((p) => (p && p.text === st.text && p.amber === st.amber ? p : { text: st.text, amber: st.amber }));
+  }, []);
   const [dabError, setDabError] = useState<string | undefined>(undefined);
   /* ★★ V12 DAB BAND SCAN (M7EIW, 2026-10-26): the server's answer for this socket (hwinfo `dabScan`) and the last
    *  `dab_scan`. The panel draws SCAN only with dabScanOk — never inferred here (no hardcoded settings vs a server). */
@@ -5309,7 +5333,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     2026-10-01, the Lenovo). A button that cannot work is worse than no button.
   const pageTicketQ = /(?:^|&)vs_admin_ticket=/.test(adminAuthQ) ? adminAuthQ.replace(/^&/, '') : '';
   const vibeAdminUrl = pageTicketQ ? `${connectBase.replace(/\/+$/, '')}/?${pageTicketQ}#admin` : undefined;
-  const vibeSetupUrl = pageTicketQ ? `${baseUrl.replace(/\/+$/, '')}/setup?${pageTicketQ}` : undefined;
+  /* ★★ b101 (6c65da5a7) SETUP ONLY WHERE THE SERVER SERVES /setup — vibeserver.json "setupPage": false on a server whose
+   *  setup is native (the Android app's own server, VibeServer Lite): there the key would open a page that is not there.
+   *  Absent (an older server) = offered, as before. Asked once the key could be drawn. */
+  const [noSetupPage, setNoSetupPage] = useState(false);
+  useEffect(() => {
+    if (!pageTicketQ) return;
+    let live = true;
+    fetch(`${baseUrl.replace(/\/+$/, '')}/vibeserver.json`, { cache: 'no-store' } as any).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live) setNoSetupPage(j?.setupPage === false); }).catch(() => {});
+    return () => { live = false; };
+  }, [!!pageTicketQ, baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const vibeSetupUrl = pageTicketQ && !noSetupPage ? `${baseUrl.replace(/\/+$/, '')}/setup?${pageTicketQ}` : undefined;
 
   // Frequency display unit — chosen in FreqModal, drives the main readout too.
   const [freqUnit, setFreqUnit] = useState<'hz' | 'khz' | 'mhz'>('khz');
@@ -8619,6 +8654,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
+        autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
         // ★ V12 FreeDV: a new socket asks for the receiver's report again (the server answers once it is in FreeDV)
         if (client.current?.getStatus().mode === 'freedv') client.current?.freedvSub?.(null);
         if (client.current?.getStatus().mode === 'm17') client.current?.m17Status?.();   // ★ V12 M17 likewise
@@ -8712,6 +8748,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       /** ★ DAB, about once a second, with the whole measured state of the multiplex. `null` means
        *  it has ended; `why` is the server's refusal, which is an explanation and not an error —
        *  showing it as one would put a red card over a receiver that is working perfectly. */
+      onRx888Stat: (rx) => { if (!destroyed.current) rx888LineFrom(rx); },   // ★★ b101 the RX888's AGC STATUS line
+      onDabAgc: (r) => { if (!destroyed.current) setDabAgc({ r, at: Date.now() }); },   // ★★★ b101 the RTL DAB AGC's row
       onDabScanOk: (ok) => { if (destroyed.current) return; setDabScanOk(ok); if (dabOnRef.current) client.current?.dabScanGet?.(); },   // ★ V12: the kept list on every (re)connect
       onDxLogOk: (ok) => { if (!destroyed.current) setDxLogOk(ok); },   // ★★★ V12 the DX LOG key
       // ★★★ b101 the owner-only controls, the server's own list — kept only when it changes (hwinfo comes often)
@@ -9606,7 +9644,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ Only when the server actually stated it — see the note on onFmDsp. A server that says
         //   nothing leaves the button where it is rather than being read as "off".
         if (typeof st.autobw === 'boolean') {
-          setFmAutoBw(st.autobw);
+          // ★★ b101 the server's word is what it applies; a report within 4 s of a press may predate it (the web's setToggleTo)
+          if (Date.now() - autoBwPressAt.current > 4000) setFmAutoBw(st.autobw);
+          autoBwOut.heard(st.autobw);   // ★★ b101 a later press is judged against what the server has, not what we last sent
           autoBwReportRef.current = { mode: String(client.current?.getStatus().mode ?? ''), on: st.autobw };   // ★ b101
         }
         if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
@@ -9653,6 +9693,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       onRadioCaps:  (caps) => {
         if (destroyed.current) return;
         setRadioCaps(caps);
+        // ★★ b101 the RX888's card carries the same live figures (radio.rx888); any other radio: no line
+        rx888LineFrom(caps.driver === 'rx888' ? (caps as { rx888?: unknown }).rx888 ?? null : null);
         // ★ Not an SDRplay: no AGC readout — drop a stale "RF n · IF nn" (a server whose radio changed).
         if (caps.driver !== 'sdrplay') {
           rspAgcWatch.current.reset();
@@ -12001,6 +12043,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (m !== 'wfm' && m !== 'amst') setFmStereo(false);  // stereo icon only applies to WFM (and V12 AM stereo)
     if (!isAmFamily(m)) setAmSyncState(null);
     setBwAutoState(null);   // ★★ V12 the new mode's AUTO edges come from the server (bwauto) within a second
+    autoBwOut.reset();      // ★★ b101 AUTO is the CURRENT mode's switch on the server: the next press is sent, whatever went before
     // OWRX image decoders (SSTV/Fax) ride on top of the analog carrier — sync the
     // decoder canvas to the adapter's REAL decoder state (it auto-keeps/clears the
     // decoder when the carrier changes), so changing the carrier doesn't close it.
@@ -15976,12 +16019,15 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!pickOn) { setGalOffer(null); return; }
     let live = true;
     const auth = radioAuthSuffix || route.params.authSuffix || '';
+    /* ★★★ b101 signed in as admin at the chooser: the owner's own gallery opens whatever the landing setting (the read carries
+     *  the ticket, so a private gallery answers too) — the web's GALLERY CLEAN-UP; its ADMIN key is then one press. */
+    const tk = galleryTicketQuery(adminAuthQ);
     void galleryOffer(async (path) => {
-      try { const r = await fetch(withReadAuth(`${baseUrl.replace(/\/+$/, '')}${path}`, auth), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
+      try { const r = await fetch(withReadAuth(`${baseUrl.replace(/\/+$/, '')}${path}`, auth, tk), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
       catch { return null; }
-    }).then((o) => { if (live) setGalOffer(landingButtonOn(door?.landingGallery, o.show) ? o : null); }).catch(() => {});   // ★★ beta98 the owner's setting
+    }).then((o) => { if (live) setGalOffer(landingButtonOn(door?.landingGallery, o.show) || (!!tk && o.show) ? o : null); }).catch(() => {});   // ★★ beta98 the owner's setting
     return () => { live = false; };
-  }, [pickOn, baseUrl, door?.landingGallery]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pickOn, baseUrl, door?.landingGallery, !!galleryTicketQuery(adminAuthQ)]);   // eslint-disable-line react-hooks/exhaustive-deps
   const openGalleryViewer = useCallback(() => { setGalleryViewer(true); setGalleryOpen(true); }, []);
   const pickItems = chooserItems(pickRadios, pickShowPin, !!asOffer, !!galOffer);
   const pickScrollRef = useRef<ScrollView | null>(null);
@@ -16768,6 +16814,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <PanelBoundary name="Hardware" onClose={() => setHwOpen(false)} resetKey={hwOpen}>
         <LocalHardwarePanel
           isSpy={isSpy}
+          rx888Status={radioCaps?.driver === 'rx888' ? rx888Line : null}
           bench={localBench}
           // ★ The ONE gate for the whole feature — see canConvert. A VibeServer reaches this
           //   panel too (it is `isLocal`), and there the owner's own setup page owns the
@@ -18371,6 +18418,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         <DabPanel
           d={dabState}
           error={dabError}
+          agcText={dabAgc ? dabAgcSignalText(dabAgc.r) : ''}
+          agcAt={dabAgc?.at ?? 0}
           blockIndex={dabBlock}
           onService={(sid) => client.current?.dabService?.(sid)}
           onSignalPane={onDabSignalPane}
@@ -18726,7 +18775,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         antennaNames={radioCaps?.antennaNames}
         antennaPorts={radioCaps?.antennaPorts}
         antennaFreqHz={convToHardware(status.frequency, converterRef.current)}
-        antennaLocked={!!radioCaps?.antennaLocked && !adminOk}
+        /* ★★★ b101 the server's own list (ownerOnly antenna / frontEnd — a locked range's front end carries the aerial);
+           an older server: the radio's antennaLocked as before */
+        antennaLocked={antennaOwnerLocked(ownerOnly ? new Set(ownerOnly) : null, adminOk, !!radioCaps?.antennaLocked)}
         /* ★ b101 the switch's state is one chip now (MenuSheet switchChip) — detail for the signed-in owner only. */
         antennaSwitchState={radioCaps?.antennaSwitch}
         antennaOwner={adminOk}
@@ -18968,6 +19019,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         readAuth={radioAuthSuffix || route.params.authSuffix || ''}
         translateTo={txTarget}
         radioNow={skyRadioFromBase(connectBase)}
+        /* ★★★ b101 the gallery's ADMIN key (the owner's clean-up): signed in at the chooser or on the receiver = one press */
+        adminTicket={adminAuthQ}
+        adminHint={adminSet}
         onClose={() => { setGalleryOpen(false); setGalleryViewer(false); }}
         /* ★★★ beta96 the chooser's GALLERY (galleryViewer, no radio): no MAP keys — each opens a live map behind a radio */
         onNodesMap={IS_APPLE_TV || galleryViewer ? null : (title, nodes, rx, refresh) => { setGalleryOpen(false); setIsmGal({ title, nodes, rx, refresh }); }}
