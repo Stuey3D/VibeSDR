@@ -2,6 +2,7 @@
 #include <chrono>
 #include "vibedsp.h"
 #include "het_notch.h"   // ★★ b101 the whistle notch
+#include "mains_notch.h" // ★★ b101 ELECTRIC NOTCH
 #include "vibe_denormals.h"
 #if defined(__linux__)
 #include <pthread.h>
@@ -403,6 +404,7 @@ void RxPipeline::copyListenerSettings(const RxPipeline& o) {
     setBinauralAm(o.binauralAm());
     setHissEase(o.hissEase()); setHissEaseAdvise(o.hissAdvise_.load(std::memory_order_relaxed)); setHissEaseHold(o.hissEaseHold());
     setHetNotch(o.hetNotch());   // ★★ b101
+    setMainsNotch(o.mainsNotch(), o.mainsNotchGrid());   // ★★ b101 ELECTRIC NOTCH
 }
 
 bool RxPipeline::applySmoothBandwidth() {
@@ -446,6 +448,7 @@ bool RxPipeline::applySmoothBandwidth() {
 
 void RxPipeline::rebuildAudio() {
     hetRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 a new chain (mode / width): the whistle notch starts afresh
+    mainsRetune_.store(true, std::memory_order_relaxed); // ★★ b101 …and ELECTRIC NOTCH (another station, another hum)
     // Channel decimation: bring the IQ down to a manageable channel rate that
     // comfortably holds the demod bandwidth, then resample to exactly outRate.
     // 1.5x covers the RF channel while keeping the per-sample MPX/PLL/RDS work as
@@ -1041,6 +1044,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
         hissRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 …and the hiss ease starts again at 0 dB
         hetRetune_.store(true, std::memory_order_relaxed);    // ★★ b101 …and the whistle notch forgets every carrier
+        mainsRetune_.store(true, std::memory_order_relaxed);  // ★★ b101 …and ELECTRIC NOTCH every hum line
         // ★★★ AND THE IF GOES BACK TO WIDE, BECAUSE NARROWING IS A DECISION ABOUT A STATION.
         //     The engage rule needs 3 dB of benefit in EITHER direction — deliberately, so it
         //     cannot chatter on the boundary — and the consequence is that BOTH states are stable.
@@ -1722,6 +1726,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             if (no > 0) {
                 ilvBuf_.resize(no * 2);
                 hetStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the whistle notch, before the hiss ease
+                mainsStep_(audioBuf_.data(), rOutBuf_.data(), no); // ★★ b101 ELECTRIC NOTCH, next (mains_notch.h)
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
@@ -2144,6 +2149,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             audioBuf_.resize(resamp_->maxOut(nd));
             const int na = resamp_->process(audioIn, nd, audioBuf_.data());
             hetStep_(audioBuf_.data(), nullptr, na);    // ★★ b101 the whistle notch — after the AGC, before the hiss ease and NR
+            mainsStep_(audioBuf_.data(), nullptr, na);  // ★★ b101 ELECTRIC NOTCH — next: before the hiss ease, the LMS notch, NR
             hissStep_(audioBuf_.data(), nullptr, na);   // ★★ b101 hiss ease — after the AGC, before any NR (the host's)
             if (na > 0) cb_.audio(cb_.ctx, audioBuf_.data(), na, 1, outRate_);
         }
@@ -2183,6 +2189,28 @@ void RxPipeline::hetStep_(float* l, float* r, int n) {
     if (het_->process(l, r, n) && !r) { hetEst_ = het_->estimate(); hetEstN_ = n; }
     hetHz_.store(het_->strongestHz(), std::memory_order_relaxed);
     hetTones_.store(het_->activeTones(), std::memory_order_relaxed);
+}
+
+void MainsNotchDel::operator()(MainsNotch* p) const { delete p; }
+
+/** ★★ b101 ELECTRIC NOTCH (mains_notch.h) on the block about to be handed to the callback — after the whistle notch, before
+ *  the hiss ease and anything the host runs (the LMS auto notch, NR), so neither of those spends itself on a mains line.
+ *  Voice listening only: the AM family and SSB. Off, out of those modes, or while a decoder reads this receiver (the hiss
+ *  ease's hold: data tones are never touched): not one sample is touched, and the state is forgotten. */
+void RxPipeline::mainsStep_(float* l, float* r, int n) {
+    const bool want = mainsOn_.load(std::memory_order_relaxed) && n > 0 && !hissHold_.load(std::memory_order_relaxed)
+                   && (isAmFamily(mode_) || mode_ == Mode::SSB_USB || mode_ == Mode::SSB_LSB);
+    if (!want) {
+        if (mainsLive_) { if (mains_) mains_->reset(); mainsLive_ = false; mainsActive_.store(0, std::memory_order_relaxed); }
+        return;
+    }
+    if (!mains_) { mains_.reset(new MainsNotch()); mains_->configure((double)outRate_); mainsRate_ = outRate_; }
+    if (mainsRate_ != outRate_) { mains_->configure((double)outRate_); mainsRate_ = outRate_; }
+    mains_->setGridHz(mainsGrid_.load(std::memory_order_relaxed));
+    if (mainsRetune_.exchange(false, std::memory_order_relaxed)) mains_->reset();
+    mains_->process(l, r, n);
+    mainsLive_ = true;
+    mainsActive_.store(mains_->activeHarmonics(), std::memory_order_relaxed);
 }
 
 /** ★★ b101 HISS EASE (hiss_ease.h) on the block about to be handed to the audio callback, at the output rate. The

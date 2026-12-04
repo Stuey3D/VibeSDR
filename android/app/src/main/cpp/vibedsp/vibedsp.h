@@ -3365,6 +3365,8 @@ private:
 class HetNotch;   // ★★ b101 the whistle notch (het_notch.h)
 /** Deletes a HetNotch where it is complete (pipeline.cpp) — RxPipeline's implicit constructor must not need it. */
 struct HetNotchDel { void operator()(HetNotch* p) const; };
+class MainsNotch;   // ★★ b101 ELECTRIC NOTCH (mains_notch.h)
+struct MainsNotchDel { void operator()(MainsNotch* p) const; };
 class RxPipeline {
 public:
     /** ★★ V12: SAM … AM_STEREO (and b101's DSB) are the synchronous AM family (SyncAm). They are APPENDED so every existing
@@ -4090,6 +4092,14 @@ public:
     /** INSIDE THE AUDIO CALLBACK ONLY: what the whistle notch subtracted from this (mono) block — `n` samples — or nullptr
      *  when it changed nothing. A shared dial adds it back for a listener who switched the notch off. */
     const float* hetEstimate(int& n) const { n = hetEstN_; return hetEstN_ > 0 ? hetEst_ : nullptr; }
+    /** ★★ b101 ELECTRIC NOTCH (mains_notch.h): the listener's mains hum / buzz canceller — 50 or 60 Hz and only the harmonics
+     *  measured present. OFF by default; the AM family and SSB only; stands aside while a decoder reads this receiver
+     *  (setHissEaseHold). After the whistle notch, before the hiss ease and any NR. Read at the next block. */
+    void setMainsNotch(bool on, int gridHz) { mainsGrid_.store(gridHz == 60 ? 60 : 50, std::memory_order_relaxed); mainsOn_.store(on, std::memory_order_relaxed); }
+    bool mainsNotch() const { return mainsOn_.load(std::memory_order_relaxed); }
+    int mainsNotchGrid() const { return mainsGrid_.load(std::memory_order_relaxed); }
+    /** Harmonics being subtracted now (0 = none). */
+    int mainsNotchActive() const { return mainsActive_.load(std::memory_order_relaxed); }
     /** ★★ V12 SSB / CW auto bandwidth (AutoPassband) — the SAME switch as the AM family's (setAmAutoBandwidth): one
      *  AUTO per listener, acting in whichever mode can use it. The applied AUDIO passband (0 Hz = the dial's zero beat). */
     AutoPassband::Status autoPassbandStatus() const { std::lock_guard<std::mutex> lk(amStMtx_); return apbSt_; }
@@ -4329,6 +4339,13 @@ private:
     bool hetLive_ = false;
     void hetFeed_(const cf32* ch, int nc);
     void hetStep_(float* l, float* r, int n);
+    // ★★ b101 ELECTRIC NOTCH — the object is the demod thread's; the switch, grid and readout are atomics
+    std::unique_ptr<MainsNotch, MainsNotchDel> mains_;
+    std::atomic<bool> mainsOn_{false}, mainsRetune_{false};
+    std::atomic<int> mainsGrid_{50}, mainsActive_{0};
+    bool mainsLive_ = false;
+    int mainsRate_ = 0;
+    void mainsStep_(float* l, float* r, int n);
     bool lastAmStereo_ = false;
     std::unique_ptr<FmDemod> fm_;
     std::unique_ptr<SsbDemod> ssb_;
