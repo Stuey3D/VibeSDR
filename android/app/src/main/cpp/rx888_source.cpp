@@ -204,18 +204,37 @@ struct Rx888Source::Impl {
      *  converter when it takes it (Rx888Source::takeHole). */
     struct LossBefore { uint64_t adc = 0; uint32_t conv = 0, usb = 0; bool measured = false, unsized = false;
                         void add(const LossBefore& o) { adc += o.adc; conv += o.conv; usb += o.usb; measured |= o.measured; unsized |= o.unsized; } };
-    struct X { libusb_transfer* t = nullptr; uint8_t* buf = nullptr; int bytes = 0; LossBefore loss; };
+    /** `seq`: the order good transfers completed in (the reaper's count, under qm) — b101, so the converter can tell
+     *  the first buffer that completed AFTER a gain write (see gain worker below). */
+    struct X { libusb_transfer* t = nullptr; uint8_t* buf = nullptr; int bytes = 0; LossBefore loss; uint64_t seq = 0; };
     std::vector<X> xs;
     int inflightWanted = 0;
     std::mutex qm; std::condition_variable qcv;
-    std::deque<int> ready;     // completed, waiting for the converter
-    std::vector<int> freeList; // converted, waiting to be resubmitted
+    rx888::XferQueue q;        // ★★ b101 ready (for the converter) + free (to resubmit) — vibe_rx888_caps.h, tested there
+    uint64_t goodSeq = 0;      // under qm
     std::atomic<int> active{0};
     std::atomic<bool> streaming{false}, stopping{false}, gone{false}, paused{false};
     std::atomic<uint64_t> drops{0}, dropsTaken{0}, usbErr{0}, samples{0}, clips{0};
     std::atomic<double> lastRx{0}, peakDb{-200}, convCpu{0}, reapCpu{0};
     int consecutiveErr = 0;
     std::thread reaper, conv;
+
+    /* ★★ b101 GAIN WRITES OFF THE CONVERTER (2026-12-04). A gain step is two SETARGFX3 control transfers with a 1 s
+     *  timeout each; made on the converter thread, any slowness in them is time the converter is not converting — and
+     *  the live server dropped 8 ms of IQ across one (12:15:03). The converter now only POSTS the step it wants; this
+     *  worker writes it (the latest wins — a step superseded before it was written is never written) and records which
+     *  completed transfer came last before the write. The converter fires the gain-write hook when it takes the first
+     *  buffer that completed AFTER the write — so the shim's step finder (noteStepSoon, 0.3 s) is told on the buffer the
+     *  step can first be in, even with a backlog queued ahead of it (before, the hook fired at write time, ahead of any
+     *  backlog). `stepMtx` orders every ATT/VGA write: the loop's (here) and the owner's (setGainTenthDb). */
+    std::thread gainThr;
+    std::mutex gm; std::condition_variable gcv;
+    int gainWant = -1;                         // under gm: the step the loop wants written, -1 none
+    bool gainRun = false;                      // under gm
+    std::mutex stepMtx;
+    std::atomic<uint64_t> hookAfterSeq{0};     // 0 = no hook pending; else fire on the first buffer with seq > this
+    void postStep(int s) { { std::lock_guard<std::mutex> lk(gm); gainWant = s; } gcv.notify_one(); }
+    void cancelPostedStep() { std::lock_guard<std::mutex> lk(gm); gainWant = -1; }
     // ★★ b101 the reaper's own (complete() runs on it alone): USB failures since the last good transfer, and the clock
     LossBefore pendingLoss;              // a loss with no buffer after it in `ready` yet (under qm)
     uint32_t errsSinceGood = 0;
@@ -320,21 +339,23 @@ struct Rx888Source::Impl {
             if (good) {
                 X& x = xs[(size_t)idx];
                 x.bytes = t->actual_length;
+                x.seq = ++goodSeq;
                 x.loss = pendingLoss; pendingLoss = {};
                 x.loss.add(usbLoss);
-                ready.push_back(idx);
+                q.ready.push_back(idx);
             }
-            else freeList.push_back(idx);
+            else q.pushFree(idx);
             if (resubmit) {
-                if (!freeList.empty()) { next = freeList.back(); freeList.pop_back(); }
-                else if (!ready.empty()) {   // ★ never wait for the DSP
-                    next = ready.front(); ready.pop_front(); drops.fetch_add(1);
+                int dropped = -1;
+                next = q.nextForUsb(dropped);   // ★ never wait for the DSP: a free one, else the oldest ready is dropped
+                if (dropped >= 0) {
+                    drops.fetch_add(1);
                     /* ★★ b101 …and the dropped buffer is a hole of EXACTLY its own size, just before the one now first in
                      *  line (not before whichever the converter happens to be converting as it is dropped). */
-                    LossBefore d = xs[(size_t)next].loss;
-                    d.adc += (uint64_t)xs[(size_t)next].bytes / 2; d.conv += 1;
-                    xs[(size_t)next].loss = {};
-                    if (!ready.empty()) xs[(size_t)ready.front()].loss.add(d); else pendingLoss.add(d);
+                    LossBefore d = xs[(size_t)dropped].loss;
+                    d.adc += (uint64_t)xs[(size_t)dropped].bytes / 2; d.conv += 1;
+                    xs[(size_t)dropped].loss = {};
+                    if (!q.ready.empty()) xs[(size_t)q.ready.front()].loss.add(d); else pendingLoss.add(d);
                 }
             }
         }
@@ -342,7 +363,7 @@ struct Rx888Source::Impl {
         if (next >= 0) {
             if (libusb_submit_transfer(xs[(size_t)next].t) != 0) {
                 usbErr.fetch_add(1);
-                std::lock_guard<std::mutex> lk(qm); freeList.push_back(next);
+                std::lock_guard<std::mutex> lk(qm); q.pushFree(next);
                 active.fetch_sub(1);
             }
         } else active.fetch_sub(1);
@@ -566,7 +587,7 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
 
     // ── transfers (allocated once; ≤ 16 MB submitted) ──
     I.inflightWanted = rx888::xfersInFlight(adcHz_);
-    const int total = I.inflightWanted + rx888::kXferSpare;
+    const int total = I.inflightWanted + rx888::xfersSpare(adcHz_);   // ★★ b101 ~130 ms of converter slack
     I.xs.resize((size_t)total);
     for (auto& x : I.xs) {
         x.t = libusb_alloc_transfer(0);
@@ -588,17 +609,24 @@ bool Rx888Source::start(std::string& err) {
     I.stopping = false; I.gone = false;
     {
         std::lock_guard<std::mutex> lk(I.qm);
-        I.ready.clear(); I.freeList.clear();
-        I.pendingLoss = {}; for (auto& x : I.xs) x.loss = {};   // ★★ b101 no hole carried across a restart
-        for (int i = (int)I.xs.size() - 1; i >= I.inflightWanted; --i) I.freeList.push_back(i);
+        I.q.reset((int)I.xs.size(), I.inflightWanted);
+        I.pendingLoss = {}; for (auto& x : I.xs) { x.loss = {}; x.seq = 0; }   // ★★ b101 no hole carried across a restart
+        I.goodSeq = 0;
     }
+    I.hookAfterSeq.store(0);
+    { std::lock_guard<std::mutex> lk(I.gm); I.gainWant = -1; I.gainRun = true; }
     I.errsSinceGood = 0; I.errBytesSinceGood = 0; I.usbClock.reset(); I.convHole = {}; I.adcHz = adcHz_;
     I.streaming = true;
     I.lastRx = nowSec();
     // the converter
     I.conv = std::thread([this] {
         Impl& J = *impl_;
-        vibeAudioThread("vibe-rx888");
+        /* ★★ b101 THE IQ RUNG, not the audio chain's (2026-12-04). This thread is half of the IQ input — what it fails to
+         *  take in time is DROPPED, for every listener and decoder at once — yet it sat at -19, level with every
+         *  listener's thread, the DSP and the encoders it feeds; two listeners joining (their threads and channels set up
+         *  at -19) cost a 4 ms hole. vibeIqThread = -20 (falling back to -19), as the USRP's hand-off thread and every
+         *  other radio's USB thread already are: Network > Audio > Spectrum > Decoders, with the radio input above. */
+        vibeIqThread("vibe-rx888");
         rx888dsp::RealToComplex r2c;
         std::vector<float> out((size_t)rx888::kXferBytes / 2 + 64);
         rx888dsp::Stats win;
@@ -608,10 +636,10 @@ bool Rx888Source::start(std::string& err) {
             int idx = -1;
             {
                 std::unique_lock<std::mutex> lk(J.qm);
-                J.qcv.wait_for(lk, std::chrono::milliseconds(200), [&] { return !J.ready.empty() || !J.streaming.load(); });
-                if (!J.streaming.load() && J.ready.empty()) break;
-                if (J.ready.empty()) continue;
-                idx = J.ready.front(); J.ready.pop_front();
+                J.qcv.wait_for(lk, std::chrono::milliseconds(200), [&] { return !J.q.ready.empty() || !J.streaming.load(); });
+                if (!J.streaming.load() && J.q.ready.empty()) break;
+                if (J.q.ready.empty()) continue;
+                idx = J.q.take();
                 // ★★ b101 the hole before this buffer goes with it to the sink (takeHole); a paused one's waits for the next
                 const Impl::LossBefore& lb = J.xs[(size_t)idx].loss;
                 if (lb.adc || lb.conv || lb.usb || lb.unsized) {
@@ -628,7 +656,14 @@ bool Rx888Source::start(std::string& err) {
             int nOut = 0;
             if (!J.paused.load(std::memory_order_relaxed)) nOut = r2c.process((const int16_t*)x.buf, nS, out.data(), win);
             J.samples.fetch_add((uint64_t)nS, std::memory_order_relaxed);
-            { std::lock_guard<std::mutex> lk(J.qm); J.freeList.push_back(idx); }
+            const uint64_t seq = x.seq;
+            { std::lock_guard<std::mutex> lk(J.qm); J.q.pushFree(idx); }
+            /* ★★ b101 a gain write has landed in this buffer or before it: tell the step finder NOW, before the sink hands
+             *  it downstream (the worker recorded the last transfer completed before its write). */
+            {
+                uint64_t h = J.hookAfterSeq.load(std::memory_order_acquire);
+                if (h && seq > h && J.hookAfterSeq.compare_exchange_strong(h, 0) && gainHook_) gainHook_();
+            }
             if (nOut > 0 && sink_) sink_(out.data(), nOut);
             // ── the gain loop (RMS-steered, over-range budget — vibe_rx888_caps.h Agc), every ~100 ms of samples ──
             if ((double)win.samples >= winSamples) {
@@ -651,7 +686,7 @@ bool Rx888Source::start(std::string& err) {
                     const double g = J.ladder.empty() ? 0.0 : J.ladder[(size_t)std::max(0, std::min((int)J.ladder.size() - 1, before))].tenthDb / 10.0;
                     J.hist.add(epochSec(), g, aw);
                 }
-                if (move >= 0) { J.applyStep(move); if (gainHook_) gainHook_(); }
+                if (move >= 0) J.postStep(move);   // ★★ b101 written by the gain worker, never on this thread
                 win.reset();
                 (void)winStart; winStart = nowSec();
             }
@@ -664,9 +699,31 @@ bool Rx888Source::start(std::string& err) {
     int ok = 0;
     for (int i = 0; i < I.inflightWanted; ++i) {
         if (libusb_submit_transfer(I.xs[(size_t)i].t) == 0) { I.active.fetch_add(1); ok++; }
-        else { std::lock_guard<std::mutex> lk(I.qm); I.freeList.push_back(i); }
+        else { std::lock_guard<std::mutex> lk(I.qm); I.q.pushFree(i); }
     }
     I.reaper = std::thread([this] { impl_->reaperLoop(); });
+    I.gainThr = std::thread([this] {
+        Impl& J = *impl_;
+        vibeThreadName("vibe-rx888-gain");   // ★ asleep but for a gain write (~10/s at most); not real-time work
+        for (;;) {
+            int s = -1;
+            {
+                std::unique_lock<std::mutex> lk(J.gm);
+                J.gcv.wait(lk, [&] { return J.gainWant >= 0 || !J.gainRun; });
+                if (!J.gainRun) break;
+                s = std::exchange(J.gainWant, -1);
+            }
+            std::lock_guard<std::mutex> sl(J.stepMtx);
+            // ★ the owner may have taken the gain over since the loop asked (setGainTenthDb clears agcOn_ first)
+            if (!agcOn_.load() || s == J.step.load()) continue;
+            uint64_t before; { std::lock_guard<std::mutex> lk(J.qm); before = J.goodSeq; }
+            J.applyStep(s);
+            // ★ the EARLIEST pending landing wins: a second write before the first has reached the converter is inside
+            //   the step finder's 0.3 s window that the first one opens
+            uint64_t none = 0;
+            J.hookAfterSeq.compare_exchange_strong(none, std::max<uint64_t>(before, 1));
+        }
+    });
     if (ok == 0) { err = "no USB transfer could be submitted (usbfs_memory_mb too small?)"; stop(); return false; }
     if (ok < I.inflightWanted) RXLOG("only %d of %d USB transfers could be submitted — usbfs_memory_mb?", ok, I.inflightWanted);
     uint8_t z[4] = {0};
@@ -679,7 +736,10 @@ bool Rx888Source::start(std::string& err) {
 void Rx888Source::stop() {
     if (!impl_) return;
     Impl& I = *impl_;
-    if (!I.streaming.load() && !I.reaper.joinable() && !I.conv.joinable()) return;
+    if (!I.streaming.load() && !I.reaper.joinable() && !I.conv.joinable() && !I.gainThr.joinable()) return;
+    { std::lock_guard<std::mutex> lk(I.gm); I.gainRun = false; I.gainWant = -1; }   // ★★ b101 a step not yet written is dropped
+    I.gcv.notify_all();
+    if (I.gainThr.joinable()) I.gainThr.join();
     if (I.h) I.ctl32(rx888::kStopFx3, 0);
     I.stopping = true;
     for (auto& x : I.xs) if (x.t) libusb_cancel_transfer(x.t);
@@ -719,7 +779,7 @@ bool Rx888Source::setSampleRate(double hz) {
     if (impl_->clockByHost(adcHz_, o.ppm, out, why)) { clockHz_ = out; clockByHost_ = true; }
     else { const uint32_t hz = (uint32_t)std::llround(adcHz_ * (1.0 + o.ppm * 1e-6)); impl_->ctl32(rx888::kStartAdc, hz); clockHz_ = hz; clockByHost_ = false; }
     impl_->inflightWanted = rx888::xfersInFlight(adcHz_);
-    impl_->xs.resize((size_t)(impl_->inflightWanted + rx888::kXferSpare));
+    impl_->xs.resize((size_t)(impl_->inflightWanted + rx888::xfersSpare(adcHz_)));
     for (auto& x : impl_->xs) {
         x.t = libusb_alloc_transfer(0); x.buf = (uint8_t*)std::malloc(rx888::kXferBytes);
         libusb_fill_bulk_transfer(x.t, impl_->h, rx888::kEpIn, x.buf, rx888::kXferBytes, &Impl::onXfer, impl_, 0);
@@ -737,7 +797,8 @@ void Rx888Source::setGainTenthDb(int tenthDb) {
         return;
     }
     agcOn_ = false;
-    if (open_) impl_->applyStep(rx888::nearestStep(impl_->ladder, tenthDb));
+    impl_->cancelPostedStep();   // ★★ b101 a loop step still waiting for the gain worker is not written over the owner's
+    if (open_) { std::lock_guard<std::mutex> sl(impl_->stepMtx); impl_->applyStep(rx888::nearestStep(impl_->ladder, tenthDb)); }
 }
 int Rx888Source::gainTenthDb() const {
     if (!impl_ || impl_->ladder.empty()) return 0;

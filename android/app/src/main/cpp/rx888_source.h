@@ -18,7 +18,8 @@
 //      kernel's default usbfs_memory_mb, never a host change. A reaper thread at the IQ input's priority only moves
 //      buffers: a completed transfer is queued for the converter and a free one is resubmitted at once; if the
 //      converter is behind, the OLDEST queued buffer is dropped (and counted) and resubmitted — the USB side never
-//      waits for the DSP.
+//      waits for the DSP. b101: ~130 ms of queue for the converter (rx888::xfersSpare), the converter on the IQ rung,
+//      and gain writes made by a worker of their own, never on the converter.
 //   4. NO HARDWARE AGC. ATT (DAT-31) + VGA (AD8370) as one ladder of gain steps (vibe_rx888_caps.h), driven by our
 //      loop from the converter's RMS and over-range counts (b101: RMS-steered with an over-range budget) — AUTO = a
 //      negative gain, exactly as the USRP's AUTO.
@@ -26,6 +27,7 @@
 //      (UberSDR's radiod, through its own rx888_boot) loads ITS firmware. Without it radiod would open whatever image
 //      we left resident.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -163,7 +165,7 @@ private:
     std::string serial_, fwSource_;
     int fwMajor_ = -1, fwMinor_ = -1, hwModel_ = -1;
     double clockHz_ = 0; bool clockByHost_ = false;
-    bool agcOn_ = true;
+    std::atomic<bool> agcOn_{true};   // ★★ b101 read by the gain worker (rx888_source.cpp) as well
     Rx888Options opt_;   // ★ survives close()/open() — the watchdog's reopen keeps the owner's switches
 };
 

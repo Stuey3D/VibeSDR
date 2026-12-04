@@ -546,6 +546,67 @@ int main() {
         ok(std::string(rx888::kFwSha256).size() == 64 && rx888::kFwBytes == 128744, "firmware pin: sha256 + size");
     }
 
+    /* ★★ b101 THE CONVERTER'S SLACK, AGAINST A STALLED CONSUMER (2026-12-04: four "driver-counted" holes on the live
+     *  RX888 in a morning — 4 and 8 ms each). The driver's own queue policy (XferQueue: free list first, else drop the
+     *  OLDEST ready buffer) is driven by a USB clock that completes one transfer every kXferBytes/2 ADC samples, and a
+     *  converter that takes 40 % of real time per buffer but stops dead for `stallS` once. Drops are counted exactly as
+     *  the reaper counts them. The old 8 spare buffers are run too, to show the case the live server hit. */
+    std::printf("== converter slack vs a stalled consumer\n");
+    {
+        auto run = [](double adcHz, int spare, double stallS) {
+            const int inflight = rx888::xfersInFlight(adcHz), total = inflight + spare;
+            rx888::XferQueue q; q.reset(total, inflight);
+            const double xferS = (double)rx888::kXferBytes / 2.0 / adcHz, convS = 0.4 * xferS;
+            const double stallAt = 0.5, stallEnd = stallAt + stallS;
+            std::vector<int> inUsb; for (int i = 0; i < inflight; ++i) inUsb.push_back(i);   // FIFO, as the FX3 fills them
+            size_t usbHead = 0;
+            int drops = 0, converted = 0, maxReady = 0;
+            double convFreeAt = 0;   // the converter is busy until then
+            for (int k = 1; k * xferS < 2.0; ++k) {
+                const double t = k * xferS;
+                // the converter catches up to t: one buffer per convS, none inside the stall
+                for (;;) {
+                    double start = std::max(convFreeAt, 0.0);
+                    if (start < stallEnd && start + convS > stallAt) start = std::max(start, stallEnd);
+                    if (start > t || q.ready.empty()) break;
+                    const int idx = q.take(); convFreeAt = start + convS; q.pushFree(idx); ++converted;
+                }
+                // one transfer completes and is replaced at once (never waiting for the DSP)
+                const int done = inUsb[usbHead++];
+                q.ready.push_back(done);
+                int dropped = -1; const int next = q.nextForUsb(dropped);
+                if (dropped >= 0) ++drops;
+                inUsb.push_back(next);
+                maxReady = std::max(maxReady, (int)q.ready.size());
+                if (convFreeAt < t) convFreeAt = t;   // idle converter: it starts the next one when it arrives
+            }
+            struct R { int drops, converted, maxReady; }; return R{drops, converted, maxReady};
+        };
+        const int s64 = rx888::xfersSpare(64.8e6), s129 = rx888::xfersSpare(129.6e6);
+        ok(s64 == 32 && s129 == 64, "slack ~130 ms at both ADC rates",
+           std::to_string(s64) + " × 4.05 ms / " + std::to_string(s129) + " × 2.02 ms");
+        const double mb64 = (rx888::xfersInFlight(64.8e6) + s64) * (double)rx888::kXferBytes / 1048576.0;
+        const double mb129 = (rx888::xfersInFlight(129.6e6) + s129) * (double)rx888::kXferBytes / 1048576.0;
+        ok(mb64 <= 24.0 && mb129 <= 44.0, "transfer buffers in all (reserved; spare pages resident only once used)",
+           f2(mb64, "%.0f") + " MB / " + f2(mb129, "%.0f") + " MB");
+        for (double adc : {64.8e6, 129.6e6}) {
+            for (double st : {0.05, 0.10}) {
+                const auto r = run(adc, rx888::xfersSpare(adc), st);
+                ok(r.drops == 0, (std::string(adc > 100e6 ? "129.6" : "64.8") + " MS/s: a " + f2(st * 1e3, "%.0f")
+                                  + " ms stall drops nothing").c_str(),
+                   "drops " + std::to_string(r.drops) + ", deepest queue " + std::to_string(r.maxReady));
+            }
+        }
+        const auto old = run(64.8e6, 8, 0.05);
+        ok(old.drops > 0, "…where the old 8 spare buffers dropped (the live server's holes)", "drops " + std::to_string(old.drops));
+        const auto calm = run(64.8e6, s64, 0.0);
+        ok(calm.drops == 0 && calm.maxReady <= 1, "a converter that keeps up leaves the queue empty — no added latency",
+           "deepest queue " + std::to_string(calm.maxReady));
+        const auto deep = run(64.8e6, s64, 0.30);
+        ok(deep.drops > 0, "a stall past the slack still drops (oldest first) rather than blocking USB",
+           "drops " + std::to_string(deep.drops));
+    }
+
     std::printf("\n%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
