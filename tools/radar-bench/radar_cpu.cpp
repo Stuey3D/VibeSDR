@@ -7,6 +7,7 @@
 //   armhf (Pi 2):  the same in vibeserver-cross:bookworm-armhf with arm-linux-gnueabihf-g++ -marm -mcpu=cortex-a7 -mfpu=neon-vfpv4
 //                  -mfloat-abi=hard -static (tools/radar-bench/build-armhf.sh). Copy to /tmp, run, delete.
 #include "vibe_periodic_cancel_bench.h"   // the benchmark's own dec_airm figure too
+#include "vibe_wefax_clean.h"             // …and WEFAX's FM tracking filter
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -52,6 +53,16 @@ int main() {
                             100 * sb / secs, actN ? 100 * act / ((double)actN / rate) : 0.0, actN ? "" : " (never engaged!)");
             }
         }
+    }
+    {   // WEFAX's FM tracking filter on 12 kS/s analytic audio: standing by (a clean chart) and engaged (forced on, a noisy one)
+        const double fs = 12000, secs = 60; const size_t N = (size_t)(fs * secs);
+        std::vector<cf> z(N); std::mt19937 r(3); std::normal_distribution<float> g(0, 1); double ph = 0;
+        for (size_t n = 0; n < N; ++n) { ph += 2 * M_PI * (1900 + 400 * std::sin(n * 0.003)) / fs; z[n] = std::polar(0.25f, (float)ph); }
+        auto run = [&](vibe::FmTracker::Mode m, float noise) { std::vector<cf> y = z; for (auto& v : y) v += cf(noise * g(r), noise * g(r));
+            vibe::FmTracker t; t.setMode(m); const double t0 = vibe::pcbench::threadCpu();
+            for (size_t i = 0; i < y.size(); i += 240) t.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), fs);
+            return 100.0 * (vibe::pcbench::threadCpu() - t0) / secs; };
+        std::printf("  WEFAX tracking filter, 12 kS/s: standing by %.4f %%   engaged %.4f %%\n", run(vibe::FmTracker::Auto, 0.0005f), run(vibe::FmTracker::On, 0.1f));
     }
     std::printf("  dec_airm (the benchmark row: centred, removing a 39.95 Hz radar at 12 kS/s): %.4f %% — on below %.1f %%\n",
                 vibe::pcbench::activePct(), 1.5);

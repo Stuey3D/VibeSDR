@@ -2499,6 +2499,7 @@ private:
             double gapCarry = 0;                 // ★ b98: the fraction of a sample bridgePicture still owes
             std::vector<cf32> acc;               // ★ rx888-everything: the slice batched to kBatchSec before the demodulator
             PeriodicCanceller radar;             // ★★★ b101 the OTH-radar canceller on this channel's slice (centred)
+            FmTracker track;                     // ★★★ b101 …then WEFAX's tracking filter (the dial is USB: the tone at +a)
         };
         bool fax = false;
         std::vector<std::unique_ptr<FaxSub>> subs;
@@ -2518,6 +2519,7 @@ private:
         //     VFO's slice goes through the OTH-radar canceller before its demodulator (vibe_periodic_cancel.h, centred)
         bool radarOn = false;
         PeriodicCanceller radar;
+        FmTracker track;   // ★★★ b101 …and WEFAX's tracking filter after it (USB VFOs: the tone sits at +a in the slice)
         bool decoding = false;
         bool inWindow = true;    // ★ inside what the radio captures now (a listener's dial may have moved it away)
         uint64_t lastDrop = 0;
@@ -3102,7 +3104,8 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
-                    if (got > 0) radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
+                    if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
+                                   trackStep_(sb->track, sb->slice.data(), got, sb->rate, radarHold); }
                     auto* rx = sb->rx.get();
                     feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
@@ -3118,7 +3121,8 @@ private:
                 if (got > 0) if (auto f = c->feed()) f->feedSlice(c->slice.data(), got, c->rate, c->sliceRf);
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
-            if (got > 0 && c->radarOn) radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz));
+            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz));
+                                         if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold); }
             if (got > 0) {
                 if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
@@ -3144,6 +3148,14 @@ private:
             else std::snprintf(t, sizeof t, "radar canceller: released on %s%s", what.c_str(), hold ? " (the box is loaded)" : "");
             say(std::string("background decoding: ") + t);
         }
+    }
+    /** ★★★ b101 WEFAX's FM tracking filter on a background channel's slice (auto: only on a weak chart), under the same
+     *  switch as the canceller (auto interference removal) and held off with it while the box is loaded. */
+    void trackStep_(FmTracker& t, cf32* x, int n, double rate, bool hold) {
+        const bool want = DecoderHost::radarCancelFor("wefax") != DecoderHost::RadarMode::Off && !hold;
+        if (!want) { if (t.mode() != FmTracker::Off) t.setMode(FmTracker::Off); return; }
+        if (t.mode() == FmTracker::Off) { t.setTone(1900.0, 400.0); t.setMode(FmTracker::Auto); }
+        t.process(reinterpret_cast<FmTracker::cf32*>(x), n, rate);
     }
     /** ★★ A BAND VFO's block (V12 2026-10-27) — exactly what a listener's Band gets (local_sdr_shim.cpp feedOneClient):
      *  the main slice off this SAME forward FFT with a sixteenth's roll-off, its bins' power for the activity gate (one
