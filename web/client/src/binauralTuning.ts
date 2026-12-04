@@ -21,6 +21,9 @@
  */
 import { BinauralTracker, BIN_SRC_SSB_USB, BIN_SRC_SSB_LSB, BIN_SRC_NONE, type BinauralSink, type SpecGeom }
   from '../../../src/services/binauralOffset.ts';
+import { OnSignalGate, sigFamily, BINAURAL_XFADE_SEC } from '../../../src/services/binauralModes.ts';
+/** ★★★ b101 the layers' crossfade as a setTargetAtTime time constant (≈ 3·tau settles: BINAURAL_XFADE_SEC). */
+export const XFADE_TAU_SEC = BINAURAL_XFADE_SEC / 3;
 
 /** binaural.h binauralPanFor: 0 inside ±dead, a smoothstep to ±1 at ±full; + = lean right. */
 export function panFor(off: number, dead: number, full: number): number {
@@ -65,6 +68,9 @@ export class WebBinauralTuning {
   private held = NaN;                              // the cue as held (absolute), NaN = not leaning
   private two = false;                             // the waterfall sees a second voice
   private tracker: BinauralTracker;
+  /** ★★★ b101 the listener is ON the signal (binauralModes.ts OnSignalGate) — Binaural AM / I/Q take the ears then. */
+  onSignal = false;
+  private gate = new OnSignalGate();
   constructor() {
     const sink: BinauralSink = {
       setBinauralSource: (s, d, f) => { if (s !== this.src) { this.held = NaN; this.givenOk = false; } this.src = s; this.dead = d; this.full = f; },
@@ -74,10 +80,11 @@ export class WebBinauralTuning {
     };
     this.tracker = new BinauralTracker(sink);
   }
-  reset(): void { this.tracker.reset(); this.held = NaN; this.givenOk = false; this.cueOk = false; this.two = false; }
+  reset(): void { this.tracker.reset(); this.gate.reset(); this.onSignal = false; this.held = NaN; this.givenOk = false; this.cueOk = false; this.two = false; }
   /** One spectrum frame → the lean (−1…+1, + = right). `now` injectable for the test. */
   onFrame(bins: ArrayLike<number>, g: SpecGeom, mode: string, now: number = Date.now()): number {
-    this.tracker.onFrame(bins, g, mode, now);
+    const r = this.tracker.onFrame(bins, g, mode, now);
+    this.onSignal = this.gate.step(sigFamily(mode), g.tuneHz, r, this.tracker.present, now);
     if (this.src === BIN_SRC_SSB_USB || this.src === BIN_SRC_SSB_LSB) {
       // native coarseStep_: seed at ≥ COARSE_MIN_HZ, follow only a real disagreement, let go near the dial
       const c = this.cueOk ? this.cue - g.tuneHz : NaN;

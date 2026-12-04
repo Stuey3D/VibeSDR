@@ -6,18 +6,20 @@
  *      entries are dropped; the state is true only when the server said true;
  *   2. a row is drawn only in a mode its list names — none from an older server, no AM row where amModes is EMPTY (a
  *      shared dial), case-insensitive;
- *   3. the listener's choice is restated only where the server can do it (its list not empty), never both at once;
- *   4. WHO HAS THE EARS: Binaural AM / I/Q on switch off the other, VFO A/B STEREO and Binaural Tuning; Binaural Tuning and
- *      VFO A/B STEREO live together and each switches AM / I/Q off; off touches nothing else. Tuning leans mono only, and
- *      not while VFO A/B mixes a second VFO;
+ *   3. the listener's choice is restated only where the server can do it (its list not empty); both may be on;
+ *   4. ★★★ LAYERS: a press touches its own switch only; the stage per frame — 2 VFOs → VFO A/B's mix, tuning → the lean
+ *      (the server's pair folded), on the signal → Binaural AM / I/Q's image, a stereo mode keeps its image; the gate on
+ *      synthetic AM frames (tuning in, locked, a fading carrier without flapping); the crossfade with no discontinuity;
  *   5. the wire message is {"type":"binaural","am":…,"iq":…};
  *   6. ★★ BINAURAL TUNING (web/client/src/binauralTuning.ts) on SYNTHETIC spectrum frames: the pan law is binaural.h's
  *      (dead zone, smoothstep, SSB's knee), the panner keeps the near ear and drops the far one by up to 10 dB, and the
  *      lean's SIGN and DEAD ZONE for AM (carrier vs dial), CW (note vs passband centre) and SSB (the waterfall cue).
  * ★ SILENT: no audio, no network.
  */
-import { parseBinaural, binauralRows, binauralWant, exclusiveSet, binauralMsg, tuneLeanLive } from '../web/client/src/binauralModes.ts';
-import { panFor, panForSsb, pannerFor, WebBinauralTuning } from '../web/client/src/binauralTuning.ts';
+import { parseBinaural, binauralRows, binauralWant, layerSet, binauralMsg, tuneStage } from '../web/client/src/binauralModes.ts';
+import { panFor, panForSsb, pannerFor, WebBinauralTuning, XFADE_TAU_SEC } from '../web/client/src/binauralTuning.ts';
+import { binauralFold } from '../src/services/binauralModes.ts';
+const binauralFoldLevel = binauralFold(true);
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -42,21 +44,26 @@ console.log('3. restate');
 ok(eq(binauralWant({}, full), { am: true, iq: false }), 'nothing saved: the server\'s state');
 ok(eq(binauralWant({ am: false, iq: true }, full), { am: false, iq: true }), 'saved I/Q wins over the server');
 ok(eq(binauralWant({ am: true, iq: false }, shared), { am: false, iq: false }), 'saved AM where AM is impossible: off');
-ok(eq(binauralWant({ am: true, iq: true }, full), { am: true, iq: false }), 'both saved: never both (AM kept)');
+ok(eq(binauralWant({ am: true, iq: true }, full), { am: true, iq: true }), 'both saved: both (they apply in different modes)');
 ok(eq(binauralWant({ am: true }, undefined), { am: false, iq: false }), 'older server: nothing to restate');
 
-console.log('4. who has the ears');
+console.log('4. LAYERS, NOT RIVALS');
 const none = { am: false, iq: false, ab: false, tune: false };
-ok(eq(exclusiveSet({ ...none, ab: true, tune: true }, 'am', true), { ...none, am: true }), 'AM on: VFO A/B STEREO and Tuning off');
-ok(eq(exclusiveSet({ ...none, am: true }, 'iq', true), { ...none, iq: true }), 'I/Q on: AM off');
-ok(eq(exclusiveSet({ ...none, iq: true, tune: true }, 'ab', true), { ...none, ab: true, tune: true }), 'VFO A/B STEREO on: I/Q off, Tuning stays');
-ok(eq(exclusiveSet({ ...none, am: true, ab: true }, 'tune', true), { ...none, ab: true, tune: true }), 'Tuning on: AM off, VFO A/B STEREO stays');
-ok(eq(exclusiveSet({ ...none, am: true }, 'am', false), none), 'AM off: nothing else changes');
-ok(eq(exclusiveSet({ ...none, iq: true }, 'ab', false), { ...none, iq: true }), 'STEREO off leaves I/Q on');
-ok(eq(exclusiveSet({ ...none, ab: true, tune: true }, 'tune', false), { ...none, ab: true }), 'Tuning off leaves STEREO on');
-ok(tuneLeanLive(true, 1, false) && !tuneLeanLive(true, 2, false) && !tuneLeanLive(true, 1, true) && !tuneLeanLive(false, 1, false),
-   'Tuning leans on mono only, never while VFO A/B mixes a second VFO, never off');
-
+const allOn = { am: true, iq: true, ab: true, tune: true };
+for (const k of ['am', 'iq', 'ab', 'tune'] as const) {
+  ok(eq(layerSet(allOn, k, true), allOn) && eq(layerSet(none, k, true), { ...none, [k]: true }), `${k} on: nothing else switched off`);
+  ok(eq(layerSet(allOn, k, false), { ...allOn, [k]: false }), `${k} off: nothing else changes`);
+}
+const st = (o: Partial<Parameters<typeof tuneStage>[0]>) =>
+  tuneStage({ frameCh: 2, abMixing: false, serverBinaural: true, iq: false, onSignal: false, ...o });
+ok(eq(st({ abMixing: true, onSignal: true }), { stereo: 1, lean: false, fold: 1 }), '2 VFOs on screen → VFO A/B STEREO\'s mix, no lean');
+ok(eq(st({}), { stereo: 0, lean: true, fold: 1 }), 'tuning, Binaural AM → the pair folded and leaned (Binaural Tuning)');
+ok(eq(st({ iq: true }), { stereo: 0, lean: true, fold: Math.SQRT2 }), 'tuning, Binaural I/Q → folded at √2 (90° apart)');
+ok(eq(st({ onSignal: true }), { stereo: 1, lean: false, fold: 1 }), 'on the signal → Binaural AM\'s image');
+ok(eq(st({ onSignal: true, iq: true }).stereo, 1), 'on the signal → Binaural I/Q\'s image');
+ok(eq(st({ frameCh: 1, serverBinaural: false, onSignal: true }), { stereo: 0, lean: true, fold: 1 }),
+   'Binaural AM off: mono, Binaural Tuning as now (centres on the signal by its own dead zone)');
+ok(eq(st({ serverBinaural: false }), { stereo: 1, lean: false, fold: 1 }), 'a stereo MODE (WFM / AM stereo): its own image, never folded');
 console.log('5. wire');
 ok(eq(binauralMsg(true, false), { type: 'binaural', am: true, iq: false }), '{"type":"binaural","am":true,"iq":false}');
 
@@ -110,6 +117,47 @@ ok(ssb('usb', 100, 2800, 600) > 0.2 && ssb('usb', 100, 2800, -600) < -0.2,
 ok(ssb('usb', 100, 2800, 0) === 0 && ssb('usb', 100, 2800, 120) === 0, 'USB: on tune and 120 Hz off (inside the cue\'s error) → centred');
 ok(ssb('lsb', -2800, -100, 600) > 0.2 && ssb('lsb', -2800, -100, -600) < -0.2, 'LSB: the same sign (signal above the dial → right)');
 ok(ssb('lsb', -2800, -100, 0) === 0, 'LSB: on tune → centred');
+
+console.log('7. LAYERS: the gate and the crossfade');
+{
+  // the gate on synthetic AM frames: tuning in from 600 Hz, then on the carrier, then a FADING carrier
+  const t = new WebBinauralTuning();
+  let now = 1000, flips = 0, prev = false;
+  const go = (carrierOff: number, dial = DIAL, present = true) => {
+    t.onFrame(present ? frame((f) => (Math.abs(f - (dial + carrierOff)) < binHz / 2 ? -40 : -100)) : frame(() => -100),
+              { centerHz: DIAL, bwHz: BW, tuneHz: dial, lo: -5000, hi: 5000 }, 'am', now);
+    now += 100; return t.onSignal;
+  };
+  for (let i = 0; i < 6; i++) go(600 - i * 100, DIAL - 600 + i * 100);
+  ok(!t.onSignal, 'gate: tuning in → Binaural Tuning keeps the ears');
+  for (let i = 0; i < 5; i++) go(0);
+  ok(t.onSignal, 'gate: on the carrier → hands over to Binaural AM');
+  prev = t.onSignal;
+  for (let i = 0; i < 60; i++) { const v = go(0, DIAL, i % 12 < 7); if (v !== prev) flips++; prev = v; }
+  ok(flips === 0 && t.onSignal, 'gate: a fading carrier (0.5 s dropouts) → no flapping');
+  go(400, DIAL - 400);
+  ok(!t.onSignal, 'gate: the dial turned 400 Hz off → back to Binaural Tuning at once');
+}
+{
+  // the crossfade, as audio.ts runs it: foldG = 1 − w, stereoG = w, w gliding by setTargetAtTime (tau = XFADE_TAU_SEC);
+  // an I/Q pair at 600 Hz, folded at √2 → no sample-to-sample step beyond the tone's own, the level within 1 dB
+  const fs = 48000, tau = XFADE_TAU_SEC, a = 0.3, f0 = 600;
+  let w = 0, maxStep = 0, last = NaN, lo = 1e9, hi = -1e9, acc = 0, n = 0;
+  for (let i = 0; i < fs * 0.6; i++) {
+    const tgt = i >= fs * 0.1 ? 1 : 0;
+    w += (tgt - w) * (1 - Math.exp(-1 / (fs * tau)));
+    const ph = 2 * Math.PI * f0 * i / fs, I = a * Math.cos(ph), Q = a * Math.sin(ph);
+    const m = 0.5 * (I + Q) * binauralFoldLevel;
+    const L = (1 - w) * m + w * I;
+    if (Number.isFinite(last)) maxStep = Math.max(maxStep, Math.abs(L - last));
+    last = L; acc += L * L; n++;
+    if (n === 480) { const db = 20 * Math.log10(Math.sqrt(acc / n) / (a / Math.SQRT2)); lo = Math.min(lo, db); hi = Math.max(hi, db); acc = 0; n = 0; }
+  }
+  const tone0 = a * 2 * Math.PI * f0 / fs;
+  ok(tau * 3 >= 0.15 && tau * 3 <= 0.3, `crossfade settles in ${(tau * 3 * 1000).toFixed(0)} ms (150–300)`);
+  ok(maxStep <= tone0 * 1.01, `crossfade: no discontinuity (largest step ${maxStep.toFixed(4)} vs the tone's ${tone0.toFixed(4)})`);
+  ok(lo > -1 && hi < 1, `crossfade: no level jump (${lo.toFixed(2)} … ${hi.toFixed(2)} dB)`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

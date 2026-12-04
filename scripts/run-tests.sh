@@ -1164,7 +1164,7 @@ if node --no-warnings scripts/test_kiwi_proxy_port.ts; then pass=$((pass+1)); el
 if node --no-warnings scripts/test_server_url.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 BINAURAL TUNING (binauralOffset.ts): the offset source per mode, AM/CW/FM readings with known offsets, the tracker.
 if node --no-warnings scripts/test_binauralOffset.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
-if node --no-warnings --max-old-space-size=512 scripts/test_binaural_modes.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★★ b101 Binaural AM / I/Q + the L/R exclusivity (binauralModes.ts)
+if node --no-warnings --max-old-space-size=512 scripts/test_binaural_modes.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★★ b101 Binaural AM / I/Q + the L/R LAYERS (binauralModes.ts lrLayer, OnSignalGate)
 # ★★ V12 VFO A/B, the app's half (src/services/vfoAB.ts): the wire, the A/B slots, the L/R tags (the server's rule).
 if node --no-warnings scripts/test_vfoAB.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta93 the NR echo ring (a report paints, never sends) and the per-VFO NR / notch / blanker sets — web and app

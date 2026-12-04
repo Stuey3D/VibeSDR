@@ -332,7 +332,13 @@ class BinauralTuning {
 public:
     enum Source : int { None = 0, Given = 1, SsbUsb = 2, SsbLsb = 3 };
     /** WFM stereo, from the caller: not a stereo mode / mono, locked, or unknown (measure the audio itself). */
-    enum Stereo : int { Mono = 0, Locked = 1, Unknown = 2 };
+    enum Stereo : int { Mono = 0, Locked = 1, Unknown = 2,
+    /** ★★★ b101 the SERVER's Binaural AM / I/Q pair under Binaural Tuning (Stuart 12-04: "binaural tuning then drops into
+     *  binaural AM when on the signal"). BinFold* = the listener is tuning: the pair is FOLDED to mono at the image's
+     *  level (AM ×1, I/Q ×√2 — the two ears are 90° apart) and leaned as any mono. BinOn* = on the signal: the pair
+     *  itself, untouched. The caller judges "on the signal" with its own hysteresis (binauralModes.ts OnSignalGate), so
+     *  there is no hold here — only a kBinFadeSec crossfade, ramped per sample (no step, no click). */
+                         BinFoldAm = 3, BinFoldIq = 4, BinOnAm = 5, BinOnIq = 6 };
 
     // ── SSB smoothing (FAST profile) ──
     static constexpr int   kMedianOf = 5;          ///< running median over the last this-many accepted answers…
@@ -458,6 +464,7 @@ public:
     static constexpr float kStereoFadeSec = 1.5f;     ///< the crossfade itself, either way
     static constexpr float kSideOnRatio = 0.03f;      ///< Unknown: L−R over L+R power above this = stereo (−15 dB)
     static constexpr float kSideOffRatio = 0.01f;     ///< …and below this = mono (−20 dB): hysteresis in the measure too
+    static constexpr float kBinFadeSec = 0.2f;        ///< ★★★ b101 the Binaural AM / I/Q hand-over's crossfade
 
     /** startWorker=false: no SSB worker thread — the tests turn the handle with pumpSsbForTest(). */
     explicit BinauralTuning(bool startWorker = true);
@@ -563,6 +570,7 @@ private:
     bool stereoState_ = false;
     double stereoHeld_ = 0;           // seconds the raw reading has disagreed with stereoState_
     float stereoW_ = 1;               // the aid's weight: 1 = full, 0 = faded out under stereo
+    float foldW_ = 1;                 // ★★★ b101 the fold's weight as last applied (ramped from here to stereoW_)
     float sideRatio_ = 0;             // smoothed L−R / L+R power (Unknown hint only)
     bool sideStereo_ = false;
     std::atomic<float> panPub_{0.0f}, stereoWPub_{1.0f};   // the audio thread's state, published for stats

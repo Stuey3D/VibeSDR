@@ -14196,8 +14196,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
         }
         /* ★★ b101 BINAURAL I/Q — the LAST stage, after notch, NR and the squelch, so every treatment ran once on one
-         *  channel (vibedsp/binaural_iq.h). Never into VFO A/B's mix above (it folds to mono and the pan wins — the
-         *  clients make the two exclusive), never for a listener who asked for mono. */
+         *  channel (vibedsp/binaural_iq.h). Never into VFO A/B's mix above (it folds to mono and the pan wins: VFO A/B is
+         *  the top layer while a second VFO is on — b101 LAYERS), never for a listener who asked for mono. */
         std::vector<float> iqBuf;
         if (ch == 1 && !c->forceMono && c->binIq.load(std::memory_order_relaxed)) {
             const int side = c->iqSide.load(std::memory_order_relaxed);
@@ -29161,7 +29161,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *   · a shared dial: Binaural AM is not offered (the demodulator is everyone's); Binaural I/Q puts this listener on
          *     a FxStream of their own (SessionAudioFx::binIq) — their NR then runs there, before the pair, never at the client;
          *   · a one-listener radio: the one pipeline (binAmShared_ / binIqShared_).
-         *  VFO A/B's pan wins where both are on (it folds the listener's audio to mono); the clients make them exclusive. */
+         *  ★★★ b101 LAYERS (Stuart 12-04): am, iq, VFO A/B STEREO and the clients' Binaural Tuning may ALL be on — nothing
+         *  here switches one off for another. VFO A/B's mix wins while a second VFO is on (watchMix folds this listener's
+         *  pair to mono); otherwise the pair is sent and the CLIENT hands between its tuning lean (the pair folded) and the
+         *  pair itself as the listener comes onto the signal (binauralModes.ts lrLayer / OnSignalGate). */
         if (type == "binaural") {
             const bool am = jsonOn(msg, "am"), iq = jsonOn(msg, "iq");
             LOGI("listener DSP: binaural AM %s, I/Q %s", am ? "on" : "off", iq ? "on" : "off");

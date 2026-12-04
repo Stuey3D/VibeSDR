@@ -348,10 +348,10 @@ import { fetchFrontDoor, radioBaseUrl, describeRadio,
 import { tidyStationName } from '../services/stationLogo';
 import { isWholeProfileMode } from '../services/dataModes';
 import { EarOrder, INACTIVE_INTENSITY, otherVfo, vfoBNeedle, VFO_B_AUTO, vfoATune, DoorSeq, decStartVfo, decTagFor, abOfferNow, nrStrengthOfLevel, nrLevelOfReport, type VfoABInfo, type VfoId } from '../services/vfoAB';
-import { BinauralTracker, binauralModeOk, BIN_STEREO_LOCKED, BIN_STEREO_MONO, BIN_STEREO_UNKNOWN,
+import { BinauralTracker, binauralModeOk, binauralStereoHint, BIN_STEREO_LOCKED, BIN_STEREO_MONO, BIN_STEREO_UNKNOWN,
          type BinauralSink } from '../services/binauralOffset';
-import { binauralAmShown, binauralIqShown, binauralRestate, binauralServerLive, lrTakeOver,
-         type BinauralCaps, type LrFeature } from '../services/binauralModes';   // ★★ b101 Binaural AM / I/Q
+import { binauralAmShown, binauralIqShown, binauralRestate, binauralServerIq, binauralServerLive, lrTakeOver, OnSignalGate,
+         sigFamily, type BinauralCaps, type LrFeature } from '../services/binauralModes';   // ★★ b101 Binaural AM / I/Q
 import { isoToFlag, validIso } from '../services/rdsCountry';
 import CenterVfoButton from '../components/CenterVfoButton';
 import PasswordModal from '../components/PasswordModal';
@@ -4547,12 +4547,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     (client.current as { setBinaural?: (am: boolean, iq: boolean) => void } | null)?.setBinaural?.(am, iq);
     AsyncStorage.multiSet([[BINAURAL_AM_KEY, am ? '1' : '0'], [BINAURAL_IQ_KEY, iq ? '1' : '0']]).catch(() => {});
   }, []);
-  /* ★★★ b101 WHO HAS THE TWO EARS (binauralModes.ts lrTakeOver): Binaural AM or I/Q switched ON switches Binaural Tuning,
-   *  VFO STEREO and the other OFF; Binaural Tuning or VFO STEREO switched ON switches only Binaural AM and I/Q OFF (the
-   *  two keep their old relationship: both may be on, Binaural Tuning pausing while VFO B is on — abAudio). Each change
-   *  goes through its own path, so each is remembered
-   *  and (AM / I/Q / VFO stereo) told to the server as if pressed. ★ A visible row is NEVER greyed because another is
-   *  on: pressing it takes over. Binaural AM / I/Q are touched only where the server reported them (binCaps). */
+  /* ★★★ b101 LAYERS, NOT RIVALS (binauralModes.ts lrLayer, Stuart 12-04): all four ear switches may be on together — a
+   *  press touches its own only (lrTakeOver). VFO B on screen → VFO STEREO's mix (abAudio: Binaural Tuning rests, the
+   *  server folds its binaural pair); else Binaural Tuning while tuning, handing over to Binaural AM / I/Q on the signal
+   *  (binGate below). Binaural AM / I/Q are touched only where the server reported them (binCaps). */
   const onLrPress = useCallback((which: LrFeature, on: boolean) => {
     const caps = binCapsRef.current;
     const cur = { binAm: !!caps?.am, binIq: !!caps?.iq, vfoStereo: vfoStereoRef.current, tuning: binauralChoiceRef.current };
@@ -4565,12 +4563,19 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onVfoStereoPress = useCallback((on: boolean) => onLrPress('vfoStereo', on), [onLrPress]);
   const onBinauralAm = useCallback((on: boolean) => onLrPress('binAm', on), [onLrPress]);
   const onBinauralIq = useCallback((on: boolean) => onLrPress('binIq', on), [onLrPress]);
-  // ★★ V12: binaural is LIVE only while VFO B is not mixing (abAudio — see above). ★★ b101 …and never while the SERVER
-  //    makes binaural audio (Binaural AM / I/Q): its pan would re-pan audio that is already left/right. The exclusivity
-  //    above keeps the choices apart; this keeps the AUDIO right whatever the server reports.
-  const binauralLive = binaural && !abAudio && !binauralServerLive(binCaps, status.mode);
+  // ★★ V12: binaural is LIVE only while VFO B is not mixing (abAudio — see above: VFO A/B's layer wins).
+  //    ★★★ b101 While the SERVER makes binaural audio (Binaural AM / I/Q) it stays live as the TUNING layer: native folds
+  //    the pair to mono and leans it while the listener tunes, and crossfades to the pair itself on the signal (binGate,
+  //    the per-frame hint in onSpectrum — binauralStereoHint).
+  const binauralLive = binaural && !abAudio;
+  const binServer = binauralServerLive(binCaps, status.mode);
+  const binServerIq = binauralServerIq(binCaps, status.mode);
+  /** ★★★ b101 the server's pair under Binaural Tuning: { live, iq } for the frame handler; the gate is "on the signal". */
+  const binServerRef = useRef({ live: false, iq: false });
+  const binGate = useRef(new OnSignalGate());
   useEffect(() => {
     binauralRef.current = binauralLive;
+    binGate.current.reset();
     binauralTracker.current?.reset();   // the next spectrum frame states source, dial and offset afresh
     const vp = VibePowerModule as BinauralSink & { setBinaural?: (on: boolean) => void } | undefined;
     if (!binauralLive) { vp?.setBinauralSource?.(0, 15, 300); vp?.setBinauralSpread?.(0, 50, 2700); }
@@ -4586,12 +4591,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   // WFM: the aid hands over to stereo as the pilot locks (native crossfades with hysteresis — binaural.h).
   //   Forced mono → always the aid; a backend that reports its pilot → that; one that never has → native measures.
   useEffect(() => {
+    binServerRef.current = { live: binServer, iq: binServerIq };
     if (!binauralLive) return;
+    // ★★★ b101 the server's binaural pair: as the frame handler's gate says (folded while tuning, the pair on the signal)
+    if (binServer) { binauralTracker.current?.setStereo(binauralStereoHint(binServerIq, binGate.current.on)); return; }
     const hint = status.mode !== 'wfm' || !hwStereo ? BIN_STEREO_MONO
       : fmStereoSeenRef.current ? (fmStereo ? BIN_STEREO_LOCKED : BIN_STEREO_MONO)
       : BIN_STEREO_UNKNOWN;
     binauralTracker.current?.setStereo(hint);
-  }, [binauralLive, status.mode, fmStereo, hwStereo]);
+  }, [binauralLive, status.mode, fmStereo, hwStereo, binServer, binServerIq]);
   // Hot-path frame sink — WaterfallView registers its imperative frame handler
   // here; spectrum frames bypass React state entirely (CPU audit 2026-06-11:
   // setState per 10–20Hz frame re-rendered the whole tree ≈ a full core).
@@ -10150,11 +10158,18 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★★★ beta97 the map drawer's live waterfall (only while it is on screen — one ref read otherwise)
         if (mapWfSink.current) mapWfSink.current({ bins: newBins, centreHz: s.trueCenterHz ?? s.centerHz, spanHz: s.trueBwHz ?? s.bwHz });
         // ★ V12 binaural tuning: the AM/CW/FM offset from this frame (and the dial/source); off = one ref read.
-        if (binauralRef.current) {
-          binauralTracker.current?.onFrame(newBins, {
+        if (binauralRef.current && binauralTracker.current) {
+          const bt = binauralTracker.current;
+          const r = bt.onFrame(newBins, {
             centerHz: s.trueCenterHz ?? s.centerHz, bwHz: s.trueBwHz ?? s.bwHz, tuneHz: s.frequency,
             lo: s.bandwidthLow, hi: s.bandwidthHigh,
           }, dabOnRef.current ? 'dab' : s.mode);
+          // ★★★ b101 on the signal → Binaural AM / I/Q's own image; tuning → the folded pair, leaned (lrLayer)
+          const bs = binServerRef.current;
+          if (bs.live) {
+            const on = binGate.current.step(sigFamily(s.mode), Number(s.frequency), r, bt.present, Date.now());
+            bt.setStereo(binauralStereoHint(bs.iq, on));
+          }
         }
         // The watch feeds off the RAW frame, not the waterfall component: the
         // primary use case is a locked phone in a pocket, and the Skia tree is

@@ -558,7 +558,7 @@ void BinauralTuning::setOffset(float hz, bool valid) {
 }
 
 void BinauralTuning::setStereoHint(int hint) {
-    stereoHint_.store(hint == Locked ? Locked : hint == Unknown ? Unknown : Mono);
+    stereoHint_.store(hint >= Locked && hint <= BinOnIq ? hint : Mono);
 }
 
 void BinauralTuning::setDial(double hz) {
@@ -624,6 +624,14 @@ float BinauralTuning::targetPan_(int n, int rate, const float* L, const float* R
      *      the client already shows — or, where the backend reports none (Stereo::Unknown), the audio itself:
      *      the L−R power against L+R, which is the blend as it actually arrives, with its own hysteresis. */
     const int hint = stereoHint_.load(std::memory_order_relaxed);
+    if (hint >= BinFoldAm) {   // ★★★ b101 Binaural AM / I/Q: the caller's verdict, at once, with the short crossfade
+        stereoState_ = hint >= BinOnAm; stereoHeld_ = 0;
+        const float want = stereoState_ ? 0.0f : 1.0f, step = (float)(secs / kBinFadeSec);
+        if (stereoW_ < want) stereoW_ = std::min(want, stereoW_ + step);
+        else if (stereoW_ > want) stereoW_ = std::max(want, stereoW_ - step);
+        stereoWPub_.store(stereoW_, std::memory_order_relaxed);
+        return p * stereoW_;
+    }
     bool raw;
     if (hint == Unknown && R && L) {
         double es = 0, em = 0;
@@ -670,7 +678,7 @@ void BinauralTuning::processPlanar(float* L, float* R, int n, int rate) {
     if (resetFx_.exchange(false) && !glidingOut_) {
         fx_.reset();
         spread_.reset();
-        stereoState_ = false; stereoHeld_ = 0; stereoW_ = 1; sideRatio_ = 0; sideStereo_ = false;
+        stereoState_ = false; stereoHeld_ = 0; stereoW_ = 1; foldW_ = 1; sideRatio_ = 0; sideStereo_ = false;
     }
     if (!on && !spread_.running() && fx_.pan() == 0.0f) {   // fully out: the untouched input
         glidingOut_ = false; activePub_.store(false, std::memory_order_relaxed);
@@ -682,6 +690,28 @@ void BinauralTuning::processPlanar(float* L, float* R, int n, int rate) {
     //    source that sets w, and so the spread itself. (Until 476 it was starved under the SPREAD style.)
     if (on && (src == SsbUsb || src == SsbLsb)) ssbFeed_(L, R, n, rate);   // before the effect
     const float p = on ? targetPan_(n, rate, L, R) : 0.0f;
+    /* ★★★ b101 THE FOLD (Binaural AM / I/Q under Binaural Tuning): L, R → m = k·½(L+R) by the aid's weight, ramped per
+     *  sample from the last block's weight — tuning hears the pair as one mono signal leaned like any other, on the signal
+     *  the pair itself, and the hand-over between is a 0.2 s crossfade. A block whose ears are identical (a mono frame)
+     *  is its own fold: k = 1 there, so no level step whichever the server sends. */
+    const int sh = stereoHint_.load(std::memory_order_relaxed);
+    const bool binPair = on && sh >= BinFoldAm;
+    if (binPair) {
+        const float w1 = stereoW_, w0 = foldW_;
+        if (w0 > 0.0f || w1 > 0.0f) {
+            bool same = true;
+            for (int i = 0; i < n && same; ++i) same = L[i] == R[i];
+            const float k = same ? 1.0f : ((sh == BinFoldIq || sh == BinOnIq) ? 1.41421356f : 1.0f);
+            const float dw = (w1 - w0) / (float)n;
+            for (int i = 0; i < n; ++i) {
+                const float w = w0 + dw * (float)(i + 1);
+                const float m = 0.5f * k * (L[i] + R[i]);
+                L[i] += w * (m - L[i]);
+                R[i] += w * (m - R[i]);
+            }
+        }
+        foldW_ = w1;
+    } else foldW_ = stereoW_;
     // ★★★ CROWDED (2026-10-18, Stuart on 483: "rather than putting the one below us in the left ear and the one above us in
     //     the right it is blending them both and swirling them about between the ears"). The lean p is about ONE signal —
     //     the estimator's lock, the CW peak, the waterfall cue — so with a signal either side it dragged BOTH to one ear and
@@ -712,7 +742,8 @@ void BinauralTuning::processPlanar(float* L, float* R, int n, int rate) {
         }
         spread_.setContext(held, two, dead_.load(std::memory_order_relaxed), full_.load(std::memory_order_relaxed), dialSeqAudio_);
     }
-    const float c = sk != BinauralSpread::Off ? spread_.crowd() : 0.0f;
+    // ★★★ b101 on the server's pair the spread gives way with the lean: on the signal the image is the pair's own
+    const float c = sk != BinauralSpread::Off ? spread_.crowd() * (binPair ? stereoW_ : 1.0f) : 0.0f;
     // ★★ ONE WEIGHT FOR BOTH (a lone signal): the spread's amount IS the lean's size, w = |p| — 0 in the dead zone
     //    (untouched), 1 at full scale. The bank smooths it with the lean's own time constant, so they grow together.
     const float amount = std::fabs(p) + c * (1.0f - std::fabs(p));

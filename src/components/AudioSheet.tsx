@@ -659,9 +659,9 @@ export interface AudioSheetProps {
   binaural?: boolean;
   onBinaural?: (on: boolean) => void;
   /** ★★ b101 BINAURAL AM / BINAURAL I/Q (VibeServer, per listener — services/binauralModes.ts). The handler is passed
-   *  only in a mode the server lists for this listener; absent = no row. Either switched on takes the ears from Binaural
-   *  Tuning, VFO STEREO and the other row; Binaural Tuning or VFO STEREO switched on turns these two off (SDRScreen's
-   *  onLrPress, binauralModes.ts lrTakeOver). A drawn row is never greyed because another is on: pressing takes over. */
+   *  only in a mode the server lists for this listener; absent = no row. ★★★ All four ear switches may be on at once —
+   *  they are LAYERS (binauralModes.ts lrLayer): a second VFO on screen → VFO STEREO; else on the signal → these; else
+   *  Binaural Tuning. A press touches its own switch only. */
   binauralAm?: boolean;
   onBinauralAm?: (on: boolean) => void;
   binauralIq?: boolean;
@@ -1231,14 +1231,15 @@ export default function AudioSheet({
                   a11y={binaural ? 'Binaural Tuning on. Tap to turn off.' : 'Binaural Tuning off. Tap to turn on.'} />
               </View>
               <Text style={st.iqNote}>
-                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.{(onBinauralAm || onBinauralIq) ? ' Binaural AM and Binaural I/Q take both ears to themselves: turning either on turns this off, and turning this on turns them off.' : ''}
+                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.{(onBinauralAm || onBinauralIq) ? ` With ${onBinauralAm ? 'Binaural AM' : 'Binaural I/Q'} on as well, this places the signal while you tune and hands over to it once you are on the signal.` : ''}{onVfoStereo ? ' A second VFO on screen takes over (VFO STEREO).' : ''}
               </Text>
             </View>
           )}
 
           {/* ★★ b101 BINAURAL AM / BINAURAL I/Q — made by the SERVER for this listener (VibeServer); drawn only in a mode
-              the server lists (hwinfo `binaural`). Beside Binaural Tuning: the same question (which ear). Either on turns
-              Binaural Tuning, VFO STEREO and the other off; never greyed while another is on: pressing takes over. */}
+              the server lists (hwinfo `binaural`). Beside Binaural Tuning: the same question (which ear). LAYERS with it
+              and VFO STEREO (binauralModes.ts lrLayer): Binaural Tuning while you tune, these once you are on the signal,
+              VFO STEREO while a second VFO is on screen. */}
           {onBinauralAm && (
             <View style={{ marginTop: 2 }}>
               <View style={st.bwRow}>
@@ -1263,7 +1264,8 @@ export default function AudioSheet({
           )}
 
           {/* ★★ VFO A/B STEREO (V12) — where the two VFOs sit in your head. Beside binaural, because it is the same
-              question (which ear), and binaural stands aside while VFO B is on (it would re-pan the two). */}
+              question (which ear), and only while VFO B is on screen — then it takes over from the binaural switches,
+              which come back when B goes (binauralModes.ts lrLayer). */}
           {onVfoStereo && (
             <View style={{ marginTop: 2 }}>
               <View style={st.bwRow}>
@@ -1273,7 +1275,7 @@ export default function AudioSheet({
                   a11y={vfoStereo ? 'VFO stereo on. Tap to put both VFOs in both ears.' : 'VFO stereo off. Tap to put each VFO in its own ear.'} />
               </View>
               <Text style={st.iqNote}>
-                With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{vfoABOn && onBinaural ? ' Binaural Tuning rests while VFO B is on.' : ''}
+                With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{onBinaural || onBinauralAm || onBinauralIq ? ' While VFO B is on screen this takes over from the binaural switches; they come back when B goes.' : ''}
               </Text>
             </View>
           )}

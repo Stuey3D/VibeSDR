@@ -1046,25 +1046,42 @@ export class AudioPlayer {
   private gain: GainNode | null = null;
   /** ★★ b101 the channel count of the frames being played (1 mono, 2 stereo) — Binaural Tuning leans mono only. */
   playCh = 1;
-  /* ★★ b101 BINAURAL TUNING's stage (main.ts, binauralTuning.ts): gain → a StereoPannerNode (downmixing to mono) → a
-   *  make-up gain → the output, inserted ONLY while it is on, so off costs nothing. The pan glides (setTargetAtTime). */
+  /* ★★ b101 BINAURAL TUNING's stage (main.ts, binauralTuning.ts), inserted ONLY while it is on, so off costs nothing:
+   *    gain ─┬─ StereoPannerNode (folds to mono) → make-up gain (× the fold level) → foldG ─┬─ panOut → the output
+   *          └──────────────────────────────── stereoG (the frames' own image) ───────────┘
+   *  The pan glides (setTargetAtTime). ★★★ LAYERS (binauralModes.ts tuneStage): foldG / stereoG crossfade — the lean on
+   *  mono frames and on Binaural AM / I/Q while tuning (the pair folded), the image itself on the signal, on a stereo
+   *  mode's frames and on VFO A/B's mix — with BINAURAL_XFADE_SEC, so a hand-over is never a switch. */
   private panNode: StereoPannerNode | null = null;
   private panMk: GainNode | null = null;
+  private foldG: GainNode | null = null;
+  private stereoG: GainNode | null = null;
+  private panOut: GainNode | null = null;
+  private panMkBase = Math.SQRT2;
+  private panFold = 1;
   /** Can this player lean at all? Not where an <audio> element or the device's speaker is the whole output chain. */
   get canPan(): boolean { return !this.speakerMode && !this.omEl; }
+  /** Is the stage in? */
+  get hasPanStage(): boolean { return !!this.panNode; }
   /** Insert (true) or remove (false) the stage. */
   setPanStage(on: boolean) {
     if (on === !!this.panNode || !this.ctx || !this.gain) return;
     try { this.gain.disconnect(); } catch { /* not connected */ }
     if (on) {
       const p = this.ctx.createStereoPanner();
-      p.channelCount = 1; p.channelCountMode = 'explicit';   // the mono the lean is for — never a stereo frame's image
+      p.channelCount = 1; p.channelCountMode = 'explicit';   // the mono the lean is for (a pair is folded here)
       const mk = this.ctx.createGain(); mk.gain.value = Math.SQRT2;   // the panner's centre is −3 dB per ear
-      this.gain.connect(p); p.connect(mk);
-      this.panNode = p; this.panMk = mk;
+      const fg = this.ctx.createGain(); fg.gain.value = 1;
+      const sg = this.ctx.createGain(); sg.gain.value = 0;
+      sg.channelCount = 2; sg.channelCountMode = 'explicit'; sg.channelInterpretation = 'speakers';   // mono → both ears
+      const out = this.ctx.createGain();
+      this.gain.connect(p); p.connect(mk); mk.connect(fg); fg.connect(out);
+      this.gain.connect(sg); sg.connect(out);
+      this.panNode = p; this.panMk = mk; this.foldG = fg; this.stereoG = sg; this.panOut = out;
+      this.panMkBase = Math.SQRT2; this.panFold = 1;
     } else {
-      try { this.panMk?.disconnect(); this.panNode?.disconnect(); } catch { /* gone */ }
-      this.panNode = null; this.panMk = null;
+      try { this.panOut?.disconnect(); this.foldG?.disconnect(); this.stereoG?.disconnect(); this.panMk?.disconnect(); this.panNode?.disconnect(); } catch { /* gone */ }
+      this.panNode = null; this.panMk = null; this.foldG = null; this.stereoG = null; this.panOut = null;
     }
     this._connectOutput();
   }
@@ -1073,7 +1090,17 @@ export class AudioPlayer {
     if (!this.ctx || !this.panNode || !this.panMk) return;
     const t = this.ctx.currentTime;
     this.panNode.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, tau);
-    this.panMk.gain.setTargetAtTime(makeup, t, tau);
+    this.panMkBase = makeup;
+    this.panMk.gain.setTargetAtTime(makeup * this.panFold, t, tau);
+  }
+  /** ★★★ b101 the layers' crossfade: `stereo` 0 = the folded lean, 1 = the frames' own image; `fold` = the level the pair
+   *  is folded at (binauralFold). Glides with time constant `tau` s (≈ 3·tau to settle). */
+  setPanBlend(stereo: number, fold: number, tau: number) {
+    if (!this.ctx || !this.foldG || !this.stereoG || !this.panMk) return;
+    const t = this.ctx.currentTime, w = Math.max(0, Math.min(1, stereo));
+    this.foldG.gain.setTargetAtTime(1 - w, t, tau);
+    this.stereoG.gain.setTargetAtTime(w, t, tau);
+    if (fold !== this.panFold) { this.panFold = fold; this.panMk.gain.setTargetAtTime(this.panMkBase * fold, t, tau); }
   }
 
   // ScriptProcessor fallback — see start(). Only one of `node` / `sp` is live.
@@ -1422,7 +1449,7 @@ export class AudioPlayer {
    *  the audio twice. */
   private _connectOutput() {
     if (!this.gain || !this.ctx) return;
-    const last: AudioNode = this.panMk ?? this.gain;   // ★★ b101 through Binaural Tuning's stage while it is in
+    const last: AudioNode = this.panOut ?? this.gain;   // ★★ b101 through Binaural Tuning's stage while it is in
     if (this.streamDest) last.connect(this.streamDest);
     else last.connect(this.ctx.destination);
     this._syncPresence();
@@ -3388,7 +3415,7 @@ export class AudioPlayer {
     this.ctx = null;
     this.node = null;
     this.gain = null;
-    this.panNode = null; this.panMk = null;
+    this.panNode = null; this.panMk = null; this.foldG = null; this.stereoG = null; this.panOut = null;
     this.ring = null;
     try { this.wasmDec?.free(); } catch {}
     this.wasmDec = null;
