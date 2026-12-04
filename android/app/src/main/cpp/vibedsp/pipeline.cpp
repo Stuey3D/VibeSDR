@@ -2130,10 +2130,12 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
 
 /** ★★ b101 HISS EASE (hiss_ease.h) on the block about to be handed to the audio callback, at the output rate. The
  *  listener's switch applies it; a shared dial's advisory mode only tracks it (each client applies its own from the side
- *  info). Neither: nothing runs and the readout is 0 dB. Off-family modes (WFM, NFM, CW) cost one compare. */
+ *  info). Neither: nothing runs and the readout is 0 dB. Off-family modes (WFM, NFM RAW, CW) cost one compare.
+ *  ★★ NFM VOICE (12-04) reads the CHANNEL SNR, referred to 12.5 kHz (HissEase::kNfm): the display SNR's peak bin sinks
+ *  as the deviation spreads the carrier; the channel SNR is the carrier-to-noise the discriminator's quieting follows. */
 void RxPipeline::hissStep_(float* l, float* r, int n) {
     const bool on = hissOn_.load(std::memory_order_relaxed), adv = hissAdvise_.load(std::memory_order_relaxed);
-    const HissEase::Family fam = hissFamily(mode_);
+    const HissEase::Family fam = hissFamily(mode_, nfmVoice_.load(std::memory_order_relaxed));
     if ((!on && !adv) || fam == HissEase::Family::Off || n <= 0) {
         if (hiss_.gainDb() != 0.0f || hiss_.family() != HissEase::Family::Off) hiss_.setFamily(HissEase::Family::Off);
         hissDb_.store(0.0f, std::memory_order_relaxed);
@@ -2144,7 +2146,11 @@ void RxPipeline::hissStep_(float* l, float* r, int n) {
     hiss_.setFamily(fam);
     if (hissRetune_.exchange(false, std::memory_order_relaxed)) hiss_.reset();
     hiss_.setHold(hissHold_.load(std::memory_order_relaxed));
-    hiss_.setSnrDb(snrPkOff_.load(std::memory_order_relaxed) ? NAN : snrPk_.snrDb());
+    if (snrPkOff_.load(std::memory_order_relaxed)) hiss_.setSnrDb(NAN);
+    else if (fam == HissEase::Family::Nfm) {
+        const float ch = snrPk_.chanSnrDb();
+        hiss_.setSnrDb(std::isfinite(ch) ? ch + (float)(10.0 * std::log10(std::max(1000.0, bwHz_) / HissEase::kNfmRefBwHz)) : NAN);
+    } else hiss_.setSnrDb(snrPk_.snrDb());
     hiss_.process(l, n, on, r);
     hissDb_.store(hiss_.gainDb(), std::memory_order_relaxed);
     hissCorner_.store(hiss_.cornerHz(), std::memory_order_relaxed);
