@@ -339,6 +339,10 @@ public:
         if (!sstv_) {
             if (op == 0x02 && n == 1) { save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2; return; }
             if (op == 0x03 && n == 1) { save(false); return; }
+            // ★★★ b101 0x06: the decoder ended the picture without a stop tone (noise, abandoned, its watchdog) — saved now,
+            //     PARTIAL (never held open until the next start: Wiluna 7533.1, 12-03, open 6 h 20 min, its capture window
+            //     running on with it)
+            if (op == 0x06 && n == 1) { save(true); return; }
             // ★ 0x04 <phase>: a start tone (1) or phasing (2) heard — whatever is drawn next belongs to a real chart
             if (op == 0x04 && n == 2) {
                 // ★★ b101 a background picture's tail: where the decoder said the chart went back to noise (3 → 0). If it
@@ -438,6 +442,10 @@ private:
         px_.resize((size_t)w_ * h * ch, 255);
         if (!sstv_) {   // ★ beta92: aligned + crisp, as the client draws it (see the class note)
             got_.resize(h, 0);
+            // ★★★ b101 BAD-LINE REPAIR first (vibe_wefax_clean.h — chart mode as Stuart asked for it, 12-04): lines a burst or
+            //     a fade ruined are replaced from the good lines either side; every other line is exactly as it came
+            //     (counted, not logged: a weak chart has a few every time — the log is for decisions, not routine)
+            repairedLines_ += (uint64_t)repairBadLines(px_.data(), w_, h, got_.data());
             wefaxfinish::finishChart(px_.data(), w_, h, got_.data(), meta_.freqHz);
             got_.clear(); got_.shrink_to_fit();
         }
@@ -491,6 +499,7 @@ private:
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
     std::vector<uint8_t> px_;
+    uint64_t repairedLines_ = 0;   // ★★★ b101 bad-line repair: lines replaced, all charts (tests, diagnostics)
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
     capq::Quality lastQ_;        // …the last one saved (tests)
@@ -2495,6 +2504,7 @@ private:
             double gapCarry = 0;                 // ★ b98: the fraction of a sample bridgePicture still owes
             std::vector<cf32> acc;               // ★ rx888-everything: the slice batched to kBatchSec before the demodulator
             PeriodicCanceller radar;             // ★★★ b101 the OTH-radar canceller on this channel's slice (centred)
+            FmTracker track;                     // ★★★ b101 …then WEFAX's tracking filter (the dial is USB: the tone at +a)
         };
         bool fax = false;
         std::vector<std::unique_ptr<FaxSub>> subs;
@@ -2514,6 +2524,7 @@ private:
         //     VFO's slice goes through the OTH-radar canceller before its demodulator (vibe_periodic_cancel.h, centred)
         bool radarOn = false;
         PeriodicCanceller radar;
+        FmTracker track;   // ★★★ b101 …and WEFAX's tracking filter after it (USB VFOs: the tone sits at +a in the slice)
         bool decoding = false;
         bool inWindow = true;    // ★ inside what the radio captures now (a listener's dial may have moved it away)
         uint64_t lastDrop = 0;
@@ -3098,7 +3109,8 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
-                    if (got > 0) radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
+                    if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
+                                   trackStep_(sb->track, sb->slice.data(), got, sb->rate, radarHold); }
                     auto* rx = sb->rx.get();
                     feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
@@ -3114,7 +3126,8 @@ private:
                 if (got > 0) if (auto f = c->feed()) f->feedSlice(c->slice.data(), got, c->rate, c->sliceRf);
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
-            if (got > 0 && c->radarOn) radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz));
+            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz));
+                                         if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold); }
             if (got > 0) {
                 if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
@@ -3140,6 +3153,14 @@ private:
             else std::snprintf(t, sizeof t, "radar canceller: released on %s%s", what.c_str(), hold ? " (the box is loaded)" : "");
             say(std::string("background decoding: ") + t);
         }
+    }
+    /** ★★★ b101 WEFAX's FM tracking filter on a background channel's slice (auto: only on a weak chart), under the same
+     *  switch as the canceller (auto interference removal) and held off with it while the box is loaded. */
+    void trackStep_(FmTracker& t, cf32* x, int n, double rate, bool hold) {
+        const bool want = DecoderHost::radarCancelFor("wefax") != DecoderHost::RadarMode::Off && !hold;
+        if (!want) { if (t.mode() != FmTracker::Off) t.setMode(FmTracker::Off); return; }
+        if (t.mode() == FmTracker::Off) { t.setTone(1900.0, 400.0); t.setMode(FmTracker::Auto); }
+        t.process(reinterpret_cast<FmTracker::cf32*>(x), n, rate);
     }
     /** ★★ A BAND VFO's block (V12 2026-10-27) — exactly what a listener's Band gets (local_sdr_shim.cpp feedOneClient):
      *  the main slice off this SAME forward FFT with a sixteenth's roll-off, its bins' power for the activity gate (one

@@ -58,6 +58,7 @@
 #include "vibe_sitora_run.h"
 #include "vibe_hf_iq.h"      // ★★★ b101 HFDL, DSC MF/HF and SITOR-A on the decoder tap's IQ
 #include "vibe_periodic_cancel.h"   // ★★★ b101 the OTH-radar canceller on a decoder's own copy of the tap (Stuart 12-03)
+#include "vibe_wefax_clean.h"       // ★★★ b101 …then WEFAX's FM tracking filter and chart mode (Stuart 12-04)
 #include "vibe_hfdl_run.h"   // ★ V12 HFDL on the USB dial — docs/v12/AVIATION.md (the aircraft go to the radio's table)
 #include "decoders/same_decoder.h"   // ★ V12 EAS / SAME (47 CFR § 11.31)
 #include "decoders/selcal_decoder.h" // ★ V12 SELCAL (ICAO Annex 10 Vol III, Amendment 91)
@@ -553,7 +554,17 @@ public:
                 { const RadarMode rm = radarCancelFor(ext);
                   radar_.setEnabled(false); radar_.setCentred(rm == RadarMode::Centred); radar_.setEnabled(rm != RadarMode::Off);
                   radarDial_ = 0; radarNote_.clear(); radarActive_ = false;
-                  // ★ the clients' strip ("Auto Interference Removal Standing By") appears only where a server says so
+                  // ★★★ b101 WEFAX's tracking filter (on the analytic audio, the auto interference removal switch's too) and
+                  //     chart mode (on the lines — cheap, always offered): "tracking" / "chart": "auto" (default) | "on" | "off"
+                  const bool wf = ext == "wefax";
+                  auto modeOf = [&](const char* key) -> int {   // 0 off, 1 auto, 2 on
+                      const std::string k = std::string("\"") + key + "\":\"";
+                      const size_t at = msg.find(k); if (at == std::string::npos) return 1;
+                      const std::string v = msg.substr(at + k.size(), 4);
+                      return v.rfind("off", 0) == 0 ? 0 : v.rfind("on", 0) == 0 ? 2 : 1; };
+                  track_.setMode(wf && rm != RadarMode::Off ? (FmTracker::Mode)modeOf("tracking") : FmTracker::Off);
+                  track_.setTone(1900.0, 400.0);
+                  // ★ the strip ("Auto Interference Removal Standing By") appears only where a server says so
                   if (rm != RadarMode::Off) broadcastText(radarNoteJson(true, false, ""), -1); }
                 // ★ the developer capture (VIBE_DEC_AUDIO_DUMP): a new file set for this attach; nothing at all when unset
                 if (vibedec::DecDump::enabled()) {
@@ -567,7 +578,7 @@ public:
         }
         if (joiner) replayTo(joiner, catchUpSince);
         // ★★★ b101 a joiner sees the radar note now (it is sent only on change)
-        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled(); act = radarActive_; }
+        if (joiner) { std::string nt; bool on, act; { std::lock_guard<std::mutex> lk(decMtx_); nt = radarNote_; on = radar_.enabled() || track_.mode() != FmTracker::Off; act = radarActive_; }
                       if (on && joiner->open()) joiner->text(radarNoteJson(true, act, nt)); }
         // ★★ b101 RTTY: a joiner sees the tone status now, not at its next change (it is sent only on change)
         if (joiner) { uint8_t f[sizeof toneFrame_]; size_t n; { std::lock_guard<std::mutex> tl(toneMtx_); n = toneFrameN_; std::memcpy(f, toneFrame_, n); }
@@ -1354,8 +1365,9 @@ private:
     bool running_() const { return hfdl_ || fsk_ || rttyAuto_ || wefax_ || sstv_ || time_ || cw_ || psk_ || rttySkim_ || dsc_ || same_ || selcal_ || tm_ || hell_ || sitora_ || pagingOn_() || aprs_ || jtty_ || ncdxf_ || balloon_ || tones_ || lrpt_ || orbcomm_ || xpdr_ || fctlm_ || nav_ || sarsat_ || ale_; }
     void clearLocked_() {
         // ★★★ b101 the radar canceller goes with its decoder; a note on screen is taken down
-        if (radar_.enabled()) broadcastText(radarNoteJson(false, false, ""), -1);
+        if (radar_.enabled() || track_.mode() != FmTracker::Off) broadcastText(radarNoteJson(false, false, ""), -1);
         radar_.setEnabled(false); radarNote_.clear(); radarActive_ = false;
+        track_.setMode(FmTracker::Off);
         // ★ LRPT hands the gallery its pass's pictures as it finishes, so it goes before the gallery's copy is closed
         if (lrpt_) lrpt_->finish(true);
         if (orbcomm_) orbcomm_->finish(true);   // ★ ORBCOMM's sky plot picture, the same way
@@ -1481,7 +1493,7 @@ private:
         if (starts) { archiveLocked_(kind); replay_.clear(); replayBytes_ = 0; replayDoneSeq_ = 0; }
         // ★ WEFAX 0x03 "transmission complete", SSTV 0x05 "image complete": the picture is finished — stamped now, so a
         //   listener who left AFTER it finished is not sent it again
-        const bool ends = (kind == 1 && n == 1 && d[0] == 0x03) || (kind == 2 && d[0] == 0x05);
+        const bool ends = (kind == 1 && n == 1 && (d[0] == 0x03 || d[0] == 0x06)) || (kind == 2 && d[0] == 0x05);   // ★★★ b101 0x06 too
         if (ends) { std::lock_guard<std::mutex> gl(gapMtx_); replayDoneSeq_ = ++gapSeq_; }
         // ★ mid-picture (midPicture): from its start to its end
         if (starts) pictureSince_.store(steadySecs(), std::memory_order_relaxed);
@@ -1590,6 +1602,7 @@ private:
             toneMeter_.reset(new capq::ToneMeter(capq::ToneMeter::wefax()));   // ★★ beta98 the gallery strip's SNR
             imageKind_.store(1, std::memory_order_relaxed);
             wefax_->onLine = [this](uint32_t ln, uint32_t w, const uint8_t* px) {
+                wefaxLastLine_ = steadySecs(); ++wefaxOpenLines_;   // ★★★ b101 the watchdog's clock (wefaxWatchdogLocked_)
                 std::vector<uint8_t> m(9 + w);
                 m[0] = 0x01;
                 m[1] = (uint8_t)(ln >> 24); m[2] = (uint8_t)(ln >> 16); m[3] = (uint8_t)(ln >> 8); m[4] = (uint8_t)ln;
@@ -1598,7 +1611,11 @@ private:
                 broadcast(m.data(), m.size());
             };
             wefax_->onStart = [this]() { uint8_t b = 0x02; broadcast(&b, 1); };
-            wefax_->onStop  = [this]() { uint8_t b = 0x03; broadcast(&b, 1); };
+            wefax_->onStop  = [this]() { wefaxOpenLines_ = 0; uint8_t b = 0x03; broadcast(&b, 1); };
+            // ★★★ b101 0x06: the picture is over WITHOUT its stop tone (noise, abandoned, the watchdog) — the gallery saves what
+            //     was drawn, PARTIAL, at once. Older clients ignore the opcode.
+            wefax_->onEnd   = [this]() { wefaxOpenLines_ = 0; uint8_t b = 0x06; broadcast(&b, 1); };
+            wefaxLastLine_ = steadySecs(); wefaxOpenLines_ = 0;
             // ★ 0x04 <phase> — start tone / phasing / image / stop tone, on change (older clients ignore it).
             wefax_->onPhase = [this](int ph) { uint8_t b[2] = { 0x04, (uint8_t)ph }; broadcast(b, 2); };
             // ★★ WHY a chart was or was not phased (2026-10-07) — into the log, so Export logs answers it after a miss.
@@ -3000,8 +3017,18 @@ private:
         else vibeDecoderThread("vibe-decode");
         std::unique_lock<std::mutex> lk(qM_);
         for (;;) {
-            qCv_.wait(lk, [this] { return !q_.empty() || !qi_.empty() || !qc_.empty() || qStop_; });
+            // ★★★ b101 never asleep for ever: every few seconds the WEFAX watchdog looks, audio or none (a paused background VFO
+            //     sends nothing at all — Wiluna 12-03, a chart held open 6 h 20 min)
+            const bool work = qCv_.wait_for(lk, std::chrono::seconds(kWatchdogTickS),
+                                            [this] { return !q_.empty() || !qi_.empty() || !qc_.empty() || qStop_; });
             if (qStop_) return;
+            if (!work || steadySecs() - watchdogAt_ >= kWatchdogTickS) {
+                watchdogAt_ = steadySecs();
+                lk.unlock();
+                { std::lock_guard<std::mutex> dl(decMtx_); wefaxWatchdogLocked_(); }
+                lk.lock();
+                if (!work) continue;
+            }
             if (!qc_.empty()) {   // ★ PAGING's channel IQ — small, so before the skimmer's and the audio
                 IqBlock b = std::move(qc_.front());
                 qc_.pop_front();
@@ -3193,6 +3220,11 @@ private:
         }
         if (!tapSsb_.load(std::memory_order_relaxed)) return;
         audFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, audBuf_);
+        // ★★★ b101 WEFAX's FM tracking filter on the analytic audio (the tone at +a Hz), after the canceller
+        if (!audBuf_.empty() && track_.mode() != FmTracker::Off) {
+            if (!radarAllowed().load(std::memory_order_relaxed)) track_.setMode(FmTracker::Off);
+            else { track_.process(reinterpret_cast<FmTracker::cf32*>(audBuf_.data()), (int)audBuf_.size(), HfIqFront::kRate); cleanupNote_(); }
+        }
         if (!audBuf_.empty()) tapAudio_.process(audBuf_.data(), (int)audBuf_.size(), tapOut_);
     }
     /** ★★★ b101 One tap block through the radar canceller, in place. A dial move starts it afresh (the radar's phase
@@ -3213,9 +3245,16 @@ private:
             else std::snprintf(t, sizeof t, "radar canceller: released (|R| %.2f, IQ power −%.1f dB)", in.rho, in.shadowDb);
             log(t);
         }
-        const std::string nt = radar_.note();
-        if (nt != radarNote_ || now != radarActive_) { radarNote_ = nt; radarActive_ = now; broadcastText(radarNoteJson(true, now, nt), -1); }
+        cleanupNote_();
         return true;
+    }
+    /** ★★★ b101 the strip's words from every stage: "radar 40 Hz −17 dB · tracking · chart" (what is engaged), sent on change. */
+    void cleanupNote_() {
+        std::string nt = radar_.enabled() ? radar_.note() : std::string();
+        auto add = [&](const char* w) { if (!nt.empty()) nt += " \xC2\xB7 "; nt += w; };
+        if (track_.engaged()) add("tracking");
+        const bool act = radar_.engaged() || track_.engaged();
+        if (nt != radarNote_ || act != radarActive_) { radarNote_ = nt; radarActive_ = act; broadcastText(radarNoteJson(true, act, nt), -1); }
     }
     /** ★★★ b101 the clean-up status — {"type":"decoder_note","on":true,"active":true,"note":"radar 40 Hz −16 dB"}:
      *  on = this decoder has the canceller (the clients draw "Auto Interference Removal Active / Standing By" under the
@@ -3241,6 +3280,33 @@ public:
         return RadarMode::Off;
     }
 private:
+    /** ★★★ b101 THE WEFAX WATCHDOG (Stuart 12-04, after Wiluna 7533.1 stayed "in chart" from 20:14 to 02:35): a chart ALWAYS
+     *  ends — never waiting for ever for a stop tone. (1) No picture line for kWefaxNoLinesS (the audio stopped: a background
+     *  VFO paused for a listener or the budget, the radio moved away, the dial changed mode) → over. (2) Longer than
+     *  kWefaxMaxChartS since its start → over (the longest charts: ~1800 lines at 60 LPM ≈ 30 min). Either way the decoder
+     *  ends it (onEnd → 0x06): the gallery saves what was drawn, PARTIAL, and a background decoder waits for the next start.
+     *  A listener's free run with no start: its gallery copy is closed the same way when its lines stop. decMtx_ held. */
+public:
+    static constexpr int kWatchdogTickS = 5;
+    static double& wefaxNoLinesS() { static double s = 120.0; return s; }       ///< tests shorten it
+    static double& wefaxMaxChartS() { static double s = 45.0 * 60.0; return s; }
+private:
+    void wefaxWatchdogLocked_() {
+        if (!wefax_) return;
+        const double now = steadySecs(), since = pictureSince_.load(std::memory_order_relaxed);
+        char b[200];
+        if (wefaxOpenLines_ > 0 && now - wefaxLastLine_ > wefaxNoLinesS()) {
+            std::snprintf(b, sizeof b, "no picture line for %.0f s (the audio stopped) \xe2\x80\x94 the chart is over, saved as far as it got",
+                          now - wefaxLastLine_);
+            if (wefax_->inPicture()) wefax_->endPicture(b);
+            else { log(std::string("wefax: ") + b + (env_.wefaxHourly.empty() ? std::string() : " [" + env_.wefaxHourly + "]"));
+                   wefaxOpenLines_ = 0; uint8_t e = 0x06; broadcast(&e, 1); }
+        } else if (since > 0 && now - since > wefaxMaxChartS() && wefax_->inPicture()) {
+            std::snprintf(b, sizeof b, "the chart has run %.0f min with no stop tone \xe2\x80\x94 longer than any chart: ended, saved as far as it got",
+                          (now - since) / 60.0);
+            wefax_->endPicture(b);
+        }
+    }
     /** ★★★ b101-iq-decoders2 Is what runs here (decMtx_ held, just built) a decoder that reads AUDIO? Everything that set
      *  active_ and reads neither the HF data path, packet's / paging's / navaids' channel IQ nor a skimmer's slice. */
     bool audioDecoderRunningLocked_() const {
@@ -3574,6 +3640,7 @@ private:
     TapAudio tapAudio_;
     // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
     PeriodicCanceller radar_;
+    FmTracker track_;                // ★★★ b101 WEFAX's tracking filter (decode thread, decMtx_ held)
     double radarDial_ = 0;
     std::string radarNote_;
     bool radarActive_ = false;
@@ -3654,7 +3721,9 @@ private:
     int   textSlot_ = -1;
     std::atomic<bool> active_{false};
     std::atomic<int>  imageKind_{0};          // 0 none · 1 WEFAX · 2 SSTV — what record() keeps
-    std::atomic<double> pictureSince_{0.0};   // ★ steadySecs() the picture in progress began; 0 = none (midPicture)
+    std::atomic<double> pictureSince_{0.0};
+    double wefaxLastLine_ = 0, watchdogAt_ = 0;   // ★★★ b101 the WEFAX watchdog (decMtx_ / the decode thread)
+    uint64_t wefaxOpenLines_ = 0;               //     lines since the last end (0x03 / 0x06)   // ★ steadySecs() the picture in progress began; 0 = none (midPicture)
     std::mutex textMtx_;
     std::string textBuf_, morse_;
     std::vector<NavtexRx::Counts> nvCounts_;   // ★ NAVTEX per-message FEC counts, sent after the text (0x07)

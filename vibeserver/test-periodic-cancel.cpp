@@ -190,8 +190,8 @@ static void drift() {
 }
 
 static void onOff() {
-    std::printf("── on 0–20 s, off 20–45 s, on 45–70 s\n");
-    Scene sc; sc.secs = 70; sc.radarOn = { { 0, 20 }, { 45, 70 } };
+    std::printf("── on 0–20 s, off 20–110 s, on 110–140 s (released only after the 60 s hold)\n");
+    Scene sc; sc.secs = 140; sc.radarOn = { { 0, 20 }, { 110, 140 } };
     const Synth s = makeScene(sc);
     PeriodicCanceller pc; mk(pc);
     const int blk = 240;
@@ -203,16 +203,33 @@ static void onOff() {
         const double t = (double)(i + n) / sc.rate;
         if (pc.engaged() && eng1 < 0) eng1 = t;
         if (eng1 > 0 && rel < 0 && t > 20 && !pc.engaged()) rel = t;
-        if (rel > 0 && eng2 < 0 && t > 45 && pc.engaged()) eng2 = t;
+        if (rel > 0 && eng2 < 0 && t > 110 && pc.engaged()) eng2 = t;
         // once released and ramped out (from 2 s after the release to the radar's return) every block is the input, bit for bit
         r.D = (size_t)pc.latencySamples();
-        if (rel > 0 && t > rel + 1 && t < 45) { if ((!gC && ch) || !sameDelayed(r.y, s.x, r.D, i, i + (size_t)n)) identicalOff = false; }
+        if (rel > 0 && t > rel + 1 && t < 110) { if ((!gC && ch) || !sameDelayed(r.y, s.x, r.D, i, i + (size_t)n)) identicalOff = false; }
     }
     ok(eng1 > 0 && eng1 < 8, "engaged at " + f1(eng1) + " s");
-    ok(rel > 20 && rel < 29, "released at " + f1(rel) + " s (radar off at 20 s; < 29)");
+    ok(rel > 60 && rel < 75, "released at " + f1(rel) + " s (radar off at 20 s; held 60 s from engaging, then 5 misses)");
     ok(identicalOff, "released: every block BIT-IDENTICAL to the input");
-    ok(eng2 > 45 && eng2 < 53, "re-engaged at " + f1(eng2) + " s (radar back at 45 s)");
-    ok(residualDb(r, s, sc.rate, 58, 70) < -13, "…and the radar is down again (" + f1(residualDb(r, s, sc.rate, 58, 70)) + " dB)");
+    ok(eng2 > 110 && eng2 < 118, "re-engaged at " + f1(eng2) + " s (radar back at 110 s)");
+    ok(residualDb(r, s, sc.rate, 125, 140) < -13, "…and the radar is down again (" + f1(residualDb(r, s, sc.rate, 125, 140)) + " dB)");
+}
+
+/** ★★ NO FLAPPING (RX888 12-04, Wiluna VMW 5755.0, 9.375 Hz: 7 engage / release cycles in 40 min): a radar that dwells
+ *  30 s and pauses 8 s, for five minutes — engaged once and kept. */
+static void noFlapping() {
+    std::printf("── a radar dwelling 30 s on, 8 s off, for five minutes: engaged once, never blinking\n");
+    Scene sc; sc.secs = 300; sc.radarOn.clear();
+    for (double t = 0; t < 300; t += 38) sc.radarOn.push_back({ t, t + 30 });
+    const Synth s = makeScene(sc);
+    PeriodicCanceller pc; mk(pc);
+    std::vector<cf> y = s.x; int engages = 0, releases = 0; bool was = false;
+    for (size_t i = 0; i < y.size(); i += 240) {
+        pc.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), sc.rate);
+        const bool now = pc.engaged();
+        if (now && !was) ++engages; if (!now && was) ++releases; was = now;
+    }
+    ok(engages == 1 && releases == 0, "engaged " + std::to_string(engages) + " time(s), released " + std::to_string(releases) + " time(s) (1 / 0)");
 }
 
 static void noRadarBitIdentical() {
@@ -567,6 +584,7 @@ int main(int argc, char** argv) {
         integerPeriod48k();
         drift();
         onOff();
+        noFlapping();
         noRadarBitIdentical();
         weakRadarStaysOff();
         cpu();

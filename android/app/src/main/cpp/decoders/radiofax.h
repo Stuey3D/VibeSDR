@@ -92,6 +92,17 @@ public:
     std::function<void(uint32_t line, uint32_t width, const uint8_t* px)> onLine;
     std::function<void()> onStart;
     std::function<void()> onStop;
+    /** ★★★ b101 A PICTURE OVER WITHOUT ITS STOP TONE (12-04, Wiluna 7533.1 on the RX888: a background chart held open for 6 h
+     *  20 min — the noise rule ended it inside the decoder, but nothing told the gallery, so it stayed open, its capture
+     *  window running on to the next restart). Fired when a background chart goes back to noise (kNoiseEnd), when one out of
+     *  the noise is abandoned, and by endPicture(). The host sends it on as 0x06; the gallery saves what was drawn, PARTIAL. */
+    std::function<void()> onEnd;
+    /** ★★★ b101 End the picture in progress NOW (the host's watchdog: no lines for a while — the audio stopped, the VFO was
+     *  paused — or the longest a chart can be): `why` into the log, onEnd, and back to waiting for a start (background) or
+     *  on drawing (a listener's free run — the next line begins the gallery's next picture). Nothing in progress: nothing. */
+    void endPicture(const std::string& why);
+    /** A picture in progress (started, not yet ended by a stop tone, noise or endPicture). */
+    bool inPicture() const { return inPicture_; }
     std::function<void(int phase)> onPhase;
     std::function<void(const std::string&)> onDiag;
 
@@ -163,6 +174,9 @@ private:
 
     // line reading
     std::vector<float> win_, ones_, cosT_[3], sinT_[3], bins_, prevBins_, work_, cur_, prevC_;
+    std::vector<float> colEma_, colVar_;
+    std::vector<uint8_t> stripe_;
+    float prevBinStdL_ = 0;   // ★★★ b101 each bin's long-run level (a persistent stripe) — taken out before the likeness
     std::vector<float> cbins_, pbins2_;    // ★★ b101 this line's bins less their mean; the line above's, twice over (circular shifts)
     bool prevSays_ = false;                // the line above had something to compare with
     float prevBinStd_ = 0, prevPn_ = 0;

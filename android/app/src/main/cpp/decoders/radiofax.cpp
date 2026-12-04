@@ -131,7 +131,7 @@ WefaxDecoder::WefaxDecoder(int sampleRate, const Config& c) {
     }
     work_.resize((size_t)W_); cur_.assign((size_t)W_, 0.0f); prevC_.assign((size_t)W_, 0.0f); ones_.assign((size_t)W_, 1.0f);
     NB_ = std::max(16, std::min(200, W_ / 4));
-    bins_.assign((size_t)NB_, 0.0f); prevBins_.assign((size_t)NB_, 0.0f);
+    bins_.assign((size_t)NB_, 0.0f); prevBins_.assign((size_t)NB_, 0.0f); colEma_.assign((size_t)NB_, 0.0f); colVar_.assign((size_t)NB_, 0.0f); stripe_.assign((size_t)NB_, 0);
     cbins_.assign((size_t)NB_, 0.0f); pbins2_.assign((size_t)NB_ * 2, 0.0f);
 
     ring_.assign((size_t)kRing * (size_t)W_, 255);
@@ -288,16 +288,55 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
     }
     li.mean = mean;
 
+    // ★★★ b101 A LONE STRIPE IS NOT A CHART (Guangzhou XSQ 12629.25, 12-02, −3 dB: the margin bar, dark in every line, ran on
+    //     down 1,200 lines of noise to the 3,000-line cap — a column dark in every line looks "like the line above" at shift
+    //     0 and at no other, the very signature of a chart). Each bin's long-run level (≈ 60 lines) is taken out of this
+    //     line before the likeness is judged, so structure that merely persists down the page (a margin bar, a dark band)
+    //     counts for nothing, while a chart's strokes — which change from line to line — count as before. Bins are ~9 px:
+    //     a thin meridian or grid line hardly moves its bin's level, and the pixels keep it.
+    //     Only a LONE stripe: a bin is a stripe when its long-run level stands well off the line's mean AND it barely varies
+    //     from line to line; and only when such bins are few (≤ 15 % of the line — a margin bar, a dark band). A chart whose
+    //     content persists down the page has many: then nothing is taken out. The stripe's bins are left out of the likeness.
+    float bvL = 0;
+    {
+        static constexpr float kStripeA = 1.0f / 60.0f;
+        int nStripe = 0;
+        for (int b = 0; b < NB_; ++b) {
+            const float dev = bins_[(size_t)b] - bm, m = colEma_[(size_t)b];
+            colEma_[(size_t)b] += kStripeA * (dev - m);
+            colVar_[(size_t)b] += kStripeA * ((dev - m) * (dev - m) - colVar_[(size_t)b]);
+            stripe_[(size_t)b] = std::fabs(m) > 0.15f && std::sqrt(colVar_[(size_t)b]) < 0.5f * std::fabs(m) && rawLines_ > 60;
+            nStripe += stripe_[(size_t)b];
+        }
+        // …and ONE or two of them (a margin bar; never radar bars, 20 or 25 to a line — those the psr already reads as static)
+        int clusters = 0; for (int b = 0; b < NB_; ++b) clusters += stripe_[(size_t)b] && !stripe_[(size_t)((b + NB_ - 1) % NB_)];
+        const bool use = nStripe > 0 && nStripe * 100 <= NB_ * 15 && clusters <= 2;
+        if (!use) std::fill(stripe_.begin(), stripe_.end(), (uint8_t)0);
+        float sm = 0; int sn = 0;
+        for (int b = 0; b < NB_; ++b) if (!stripe_[(size_t)b]) { sm += bins_[(size_t)b]; ++sn; }
+        sm = sn ? sm / sn : bm;
+        for (int b = 0; b < NB_; ++b) {
+            if (stripe_[(size_t)b]) bins_[(size_t)b] = sm;                     // out of the likeness: the line's own level
+            bvL += (bins_[(size_t)b] - bm) * (bins_[(size_t)b] - bm);
+        }
+    }
     // ── does it continue the line above? Pearson correlation with it, the best of a few small shifts, both of the
     //    bins (coarse strokes under heavy noise) and of the pixels (fine detail the bins average away) ──
     rfx::centreWindow(g, ones_.data(), mean, cur_.data(), W_);
+    for (int b = 0; b < NB_; ++b) {   // …and the stripe's pixels likewise (centred: 0 says nothing)
+        if (!stripe_[(size_t)b]) continue;
+        const int a = (int)((int64_t)b * W_ / NB_), z = (int)((int64_t)(b + 1) * W_ / NB_);
+        for (int x = a; x < z; ++x) cur_[(size_t)x] = 0.0f;
+    }
     const float pn = vibedsp::dotReal(cur_.data(), cur_.data(), W_);
     const float pxStd = std::sqrt(pn / (float)W_);
     li.flat = bstd < kFlatStd && pxStd < kFlatPx;
     const bool special = li.startTone || li.stopTone || li.phasing;
     float best = -1;
     if (!li.flat && !special && prevSays_) {
-        if (bstd >= kFlatStd && prevBinStd_ >= kFlatStd) {
+        // (whether the bins can say is judged as before, with the stripe; the likeness itself without it, however little is
+        //  left: a stripe over plain noise leaves noise, and noise reads psr ≈ −0.12, as it should)
+        if (bstd >= kFlatStd && prevBinStd_ >= kFlatStd && prevBinStdL_ > 1e-4f && bvL > 1e-8f) {
             // ★★ b101 the correlation with the line above at EVERY circular shift of the bins (NB² multiply-adds, ~40 k a
             //    line): the best at ≤ 1 bin is the likeness, the best anywhere else (≥ 4 bins off) is what a pattern
             //    repeating along the line would also give — psr is the one less the other
@@ -306,7 +345,7 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
                 cbins_[(size_t)b] = bins_[(size_t)b] - bm;
                 pbins2_[(size_t)b] = pbins2_[(size_t)(b + NB_)] = prevBins_[(size_t)b] - pm;
             }
-            const float den = std::sqrt(bv) * prevBinStd_ * std::sqrt((float)NB_);
+            const float den = std::sqrt(bvL) * prevBinStdL_ * std::sqrt((float)NB_);
             float pk = -1, side = -1;
             for (int sh = 0; sh < NB_; ++sh) {
                 const float r = vibedsp::dotReal(cbins_.data(), pbins2_.data() + sh, NB_) / den;
@@ -339,6 +378,7 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
     prevSays_ = !(bstd < kFlatStd && pxStd < kFlatPx) && !special;
     prevBins_.swap(bins_);
     prevBinStd_ = bstd;
+    prevBinStdL_ = std::sqrt(bvL / NB_);   // ★★★ b101 the stripe-free bins' spread (what the next line's likeness divides by)
     prevC_.swap(cur_);
     prevPn_ = pn;
 }
@@ -619,11 +659,13 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             ++stats_.abandoned;
             st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
+            if (onEnd) onEnd();   // ★★★ b101 the gallery's copy ends with it (it drops one this short)
         } else if (noiseRun_ >= kNoiseEnd) {
             std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 ended, waiting for the next", kNoiseEnd);
             diag_(b);
             st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
+            if (onEnd) onEnd();   // ★★★ b101 …and the gallery's copy is saved now, PARTIAL — never held open for the next start
         }
     }
 
@@ -637,6 +679,16 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     else if (st_ == St::Image && autoStart_) p = holding_() ? 3 : 0;   // ★★ b101 the gallery trims a picture's tail at its last 3 → 0
     else p = lookOn_ ? 3 : 0;
     setPhase_(p);
+}
+
+void WefaxDecoder::endPicture(const std::string& why) {
+    if (!inPicture_) return;
+    diag_(why);
+    inPicture_ = false; fromNoise_ = false;
+    look_.clear(); lookOn_ = false;
+    if (autoStart_) st_ = St::Wait;   // background: back to waiting for a start tone (or a chart out of the noise)
+    setPhase_(0);
+    if (onEnd) onEnd();
 }
 
 } // namespace vibe
