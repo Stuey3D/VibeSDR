@@ -36,7 +36,7 @@ import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDele
 import { rankCard } from '../../../src/utils/spotRanks';
 // ★★ b101 the DX key and the search, one copy for the web gallery and the app's
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
-         galleryKnowsFind, galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
+         galleryKnowsFind, galleryViewQuery, galleryDxBadge, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
          type GalleryDxView } from '../../../src/utils/galleryDx';
 // ★★ b101 ROTATE in the item viewer, one copy for the web and the app
 import { GALLERY_ROT_KEY, GALLERY_ROT_HINT, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl,
@@ -570,7 +570,7 @@ async function renderGallery(page = galPage) {
       const n = document.createElement('span'); n.className = 'n';
       // ★★ b98 an hourly mesh log: its network's glyph, and its hour in THIS viewer's time ("MeshCore public · 14:00–15:00 · 37 messages")
       if (isMeshLog(it)) { const g = document.createElement('span'); addModeIcon(g, meshNetIconId(meshNetOf(it))); n.appendChild(g); }
-      n.appendChild(document.createTextNode(isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()));
+      n.appendChild(document.createTextNode(isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : galleryTitleText(it.title, it.dx) || it.k.toUpperCase()));   // ★★ 12-04 one distance: the badge's
       const tag = (t: string) => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; n.appendChild(s); };
       // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
       //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
@@ -826,7 +826,7 @@ async function openGalleryItem(it: GalleryItem) {
   const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
   ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';
   ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
-  $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
+  $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : galleryTitleText(it.title, it.dx)} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
     + ` · ${galOriginWords(it)}`;
   { const dx = galleryDxBadge(it.dx, galDxKm);   // ★★ b101 the DX badge in the item view too
     if (dx) { const s = document.createElement('span'); s.className = 'dxTag'; s.textContent = dx; $('galViewMeta').appendChild(s); } }
@@ -1095,7 +1095,7 @@ async function galAfterDelete(words: string) {
 }
 async function galDeleteOne(it: GalleryItem) {
   if (galBusy || !H.admin()) return;
-  const what = isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : (it.title || it.k.toUpperCase());
+  const what = isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : (galleryTitleText(it.title, it.dx) || it.k.toUpperCase());
   if (!window.confirm(`Delete this item from the server?\n\n${what} · ${galWhen(it.t)} · ${galKb(it.bytes)}\n\nIt cannot be undone. Nobody listening is affected.`)) return;
   galBusy = true;
   const del = $('galDel') as HTMLButtonElement; del.disabled = true; del.textContent = 'DELETING…';

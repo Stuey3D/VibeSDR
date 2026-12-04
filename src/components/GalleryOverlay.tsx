@@ -45,7 +45,7 @@ import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery,
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // ★★ b101 the DX key and the search — the web gallery's rules (src/utils/galleryDx.ts)
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown, galleryKnowsFind,
-         galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter, galleryFindClean,
+         galleryViewQuery, galleryDxBadge, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter, galleryFindClean,
          type GalleryDxView } from '../utils/galleryDx';
 // ★★ b101 ROTATE in the item viewer — the web gallery's rules (src/utils/galleryRotate.ts)
 import { GALLERY_ROT_KEY, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl, galleryRotLabel,
@@ -607,7 +607,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   };
   const ask = (title: string, msg: string, go: () => void) =>
     appAlert(title, msg, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: go }]);
-  const itemName = (it: GalleryItem) => (isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase());
+  const itemName = (it: GalleryItem) => (isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : galleryTitleText(it.title, it.dx) || it.k.toUpperCase());
   const deleteOne = (it: GalleryItem) => {
     if (busy || !adminOn) return;
     ask('Delete this item from the server?', `${itemName(it)} · ${galleryWhen(it.t)} · ${size(it.bytes)}\n\nIt cannot be undone. Nobody listening is affected.`, () => {
@@ -711,7 +711,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
           {open && (
             <View style={{ flex: 1 }}>
               <Text style={s.meta}>
-                {`${isMeshLog(open) ? meshLogTitle(open, Date.now() / 1000, true) : open.title} · ${galleryFreq(open.hz)}${open.m ? ` ${open.m.toUpperCase()}` : ''} · ${galleryWhen(open.t)} · `
+                {`${isMeshLog(open) ? meshLogTitle(open, Date.now() / 1000, true) : galleryTitleText(open.title, open.dx)} · ${galleryFreq(open.hz)}${open.m ? ` ${open.m.toUpperCase()}` : ''} · ${galleryWhen(open.t)} · `
                  + galleryOriginWords(open)
                  + (open.partial ? ' · PARTIAL' : '')}
                 {!!galleryDxBadge(open.dx, dxKm) && <Text style={s.dxTag}>{` ${galleryDxBadge(open.dx, dxKm)} `}</Text>}
@@ -1101,7 +1101,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                           {isMeshLog(it) && !!modeIconFor(meshNetIconId(meshNetOf(it))) && (
                             <View style={{ marginTop: 2, marginRight: 5 }}><ModeIcon name={modeIconFor(meshNetIconId(meshNetOf(it)))!} size={14} color={pt.ink.text} /></View>
                           )}
-                          <Text style={[s.name, { flexShrink: 1 }]}>{isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()}
+                          <Text style={[s.name, { flexShrink: 1 }]}>{isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : galleryTitleText(it.title, it.dx) || it.k.toUpperCase()/* ★★ 12-04 one distance: the badge's */}
                             <Text style={s.tag}>{`  ${galleryOriginTag(it)}`}</Text>
                             {/* ★★ b101 a distant transmitter stands out, DX key on or off */}
                             {!!galleryDxBadge(it.dx, dxKm) && <Text style={s.tag}>{'  '}<Text style={s.dxTag}>{` ${galleryDxBadge(it.dx, dxKm)} `}</Text></Text>}

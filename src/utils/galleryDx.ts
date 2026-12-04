@@ -80,6 +80,16 @@ export function galleryDxBadge(dx: unknown, km: number): string {
   return Number.isFinite(d) && d > 0 && d >= galleryDxOf(km) ? `DX ${galleryKm(d)} km` : '';
 }
 
+/** ★★ 12-04 The title as a list line or the item view shows it: a NAVTEX title's own "· DX 2,600 km" (the station table's
+ *  rounded figure — "M · Istanbul, Turkey 🇹🇷 · DX 2,600 km · Nav warning · #58") dropped when the item carries its
+ *  measured `dx` (2,570), the one the DX badge shows: two different distances side by side read as a fault. Servers from
+ *  this build leave it out themselves; this is for the items an older one wrote. An item without `dx` keeps its title. */
+export function galleryTitleText(title: string, dx: unknown): string {
+  const d = Number(dx);
+  if (!title || !(Number.isFinite(d) && d > 0)) return title;
+  return title.replace(/ \u00b7 DX [0-9][0-9,]* km(?= \u00b7 |$)/, '');
+}
+
 /** The key's own word: "DX ≥ 2,000 KM". */
 export function galleryDxLabel(km: number): string { return `DX ≥ ${galleryKm(galleryDxOf(km))} KM`; }
 /** Its menu's rows: "1,000 km" … */
