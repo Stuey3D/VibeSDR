@@ -23,7 +23,14 @@
 //                          bit1 MONO content — NR / notch apply (the server only ever ran them on mono)
 //                          bit2 the server ALREADY ran this listener's NR on this frame (its fallback) → do not NR again
 //                          bit3 the server ALREADY ran this listener's auto notch on this frame → do not notch again
-//         +7 u8     side-info version (1)
+//                          bit4 the server ALREADY applied this listener's AGC New shelf (inside its FxStream) → not again
+//         +7 u8     side-info version (2 since b101 12-04; 1 = the 8 bytes above only)
+//      ★★ v2 (b101 12-04, AGC NEW — the hiss ease, vibedsp/hiss_ease.h), L = 12:
+//         +8  int16 the treble shelf for this frame, dB × 100 (≤ 0; 0 = none — a clean signal, a decoder running, a mode
+//                   without one, or the audio is a modem's: FreeDV / DRM / DV). Computed by the dial's pipeline for
+//                   everyone on it; a client whose listener chose AGC New applies it (RBJ high shelf, S = 1) BEFORE its
+//                   notch / NR, exactly where the server's own pipeline puts it.
+//         +10 u16   the shelf's corner (f0), Hz
 //      [8+L ..]   the inner payload: the Opus packet (or PCM), exactly what format 3 (or 0) would carry.
 //    The values are those of the last DSP block that went into the frame (≤ 20 ms + the encoder's 6.5 ms look-ahead early);
 //    the A/B harness measured that offset as inaudible (test-nr-side).
@@ -31,22 +38,25 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
 
 namespace vibe {
 namespace nrside {
 
 constexpr uint8_t kFormat = 6;
-constexpr uint8_t kVersion = 1;
-constexpr int kSideLen = 8;
+constexpr uint8_t kVersion = 2;
+constexpr int kSideLen = 12;
 constexpr int kHeaderLen = 8 + kSideLen;   // the bytes in front of the inner payload
 constexpr int16_t kNaN = INT16_MIN;
-enum : uint8_t { kBroadcast = 1, kMono = 2, kServerNr = 4, kServerNotch = 8 };
+enum : uint8_t { kBroadcast = 1, kMono = 2, kServerNr = 4, kServerNotch = 8, kServerHiss = 16 };
 
 struct Side {
     float gainDb = 0.0f;
     float carrierDb = NAN;
     float snrDb = NAN;
     uint8_t flags = 0;
+    float hissDb = 0.0f;    ///< ★★ v2 the AGC New shelf (dB, ≤ 0)
+    float hissHz = 0.0f;    ///< ★★ v2 its corner (Hz)
 };
 
 inline int16_t q(float v, bool nanOk) {
@@ -63,11 +73,17 @@ inline void pack(const Side& s, uint8_t out[kSideLen]) {
     out[2] = (uint8_t)(c & 0xff); out[3] = (uint8_t)((uint16_t)c >> 8);
     out[4] = (uint8_t)(r & 0xff); out[5] = (uint8_t)((uint16_t)r >> 8);
     out[6] = s.flags; out[7] = kVersion;
+    const int16_t h = q(std::min(0.0f, s.hissDb), false);
+    const uint16_t hz = (uint16_t)std::max(0.0f, std::min(65535.0f, std::round(s.hissHz)));
+    out[8] = (uint8_t)(h & 0xff); out[9] = (uint8_t)((uint16_t)h >> 8);
+    out[10] = (uint8_t)(hz & 0xff); out[11] = (uint8_t)(hz >> 8);
 }
 inline bool unpack(const uint8_t* p, int len, Side& s) {
-    if (len < kSideLen) return false;
+    if (len < 8) return false;   // ★ v1's 8 bytes are enough; v2's shelf is read where it is there
     auto rd = [&](int o) { return (int16_t)(uint16_t)(p[o] | (p[o + 1] << 8)); };
     s.gainDb = dq(rd(0), false); s.carrierDb = dq(rd(2), true); s.snrDb = dq(rd(4), true); s.flags = p[6];
+    s.hissDb = 0.0f; s.hissHz = 0.0f;
+    if (len >= 12) { s.hissDb = std::min(0.0f, rd(8) / 100.0f); s.hissHz = (float)(uint16_t)(p[10] | (p[11] << 8)); }
     return true;
 }
 /** The 16-byte header of a format-6 frame around an inner frame's payload. */

@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
                 for (size_t k = 0; k < pktBlock.size() && (k + 1) * 960 <= c.size(); ++k) {
                     const Block& b = s.blocks[pktBlock[k]];
                     vibe::nrside::Side sd; sd.gainDb = b.gain; sd.carrierDb = b.carrier; sd.snrDb = b.snr;
-                    uint8_t w[8]; vibe::nrside::pack(sd, w); vibe::nrside::Side rx; vibe::nrside::unpack(w, 8, rx);
+                    uint8_t w[vibe::nrside::kSideLen]; vibe::nrside::pack(sd, w); vibe::nrside::Side rx; vibe::nrside::unpack(w, vibe::nrside::kSideLen, rx);
                     nr.setBroadcastHint(cs.am); nr.setAuto(cd.autoOn); nr.setChannelSnrDb(rx.snrDb);
                     if (told) { nr.setInputGainDb(rx.gainDb); nr.setCarrierDb(rx.carrierDb); } else { nr.setInputGainDb(0); nr.setCarrierDb(NAN); }
                     nr.process(c.data() + k * 960, 960);
