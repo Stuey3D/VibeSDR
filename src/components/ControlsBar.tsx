@@ -907,6 +907,15 @@ export function setNrBadgeText(t: string) { if (t !== nrBadgeText) { nrBadgeText
 function useNrBadgeText(): string {
   return React.useSyncExternalStore((cb) => { nrBadgeSubs.add(cb); return () => { nrBadgeSubs.delete(cb); }; }, () => nrBadgeText);
 }
+/** ★★ b101 ELECTRIC NOTCH's "EN" badge (Stuart 12-04: "Status row gets an EN badge too") — the same tiny store as the NR
+ *  level, so every status row that draws DspBadges shows it without a new prop through each bar. Set by SDRScreen: on,
+ *  and in a mode it acts in. */
+let enBadgeOn = false;
+const enBadgeSubs = new Set<() => void>();
+export function setEnBadge(on: boolean) { if (on !== enBadgeOn) { enBadgeOn = on; enBadgeSubs.forEach((f) => f()); } }
+function useEnBadge(): boolean {
+  return React.useSyncExternalStore((cb) => { enBadgeSubs.add(cb); return () => { enBadgeSubs.delete(cb); }; }, () => enBadgeOn);
+}
 export function DspBadges({ nr, nb, an, onPress, font, color, nrPlain, nrWorst }:
     { nr?: boolean; nb?: boolean; an?: boolean; onPress?: () => void;
       font?: string; color?: string;
@@ -923,6 +932,8 @@ export function DspBadges({ nr, nb, an, onPress, font, color, nrPlain, nrWorst }
   const serverNr = !!nr && nrText === SERVER_NR;
   if (nb) on.push('NB');
   if (an) on.push('AN');
+  const en = useEnBadge();
+  if (en) on.push('EN');   // ★★ b101 ELECTRIC NOTCH
   if (!on.length) return null;                 // ★ the ordinary case costs nothing
   if (sd?.face) {
     // ★ VCR / DOT (2026-10-06): the tags in the Display's cells — framed electrodes on VCR (a boxed annunciator),
@@ -2522,7 +2533,8 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
     const v = Math.floor(e.nativeEvent.layout.width) - 2 * 2;      // por.clockRow's 2 pt padding each side
     setRow4((p) => (p.avail === v ? p : { ...p, avail: v }));
   }, []);
-  const dspOn4 = !!(dspNr || dspNb || dspAn);
+  const enB4 = useEnBadge();   // ★★ b101 ELECTRIC NOTCH's badge counts as a DSP badge too
+  const dspOn4 = !!(dspNr || dspNb || dspAn || enB4);
   const nrPlain4 = !!dspNr && nrPlainInRow({ avail: row4.avail ?? 0,
     need: (row4.left ?? 0) + (isRecording ? 8 + (row4.rec ?? 0) : 0) + (dspOn4 ? 8 + (row4.dsp ?? 0) : 0) });
 
@@ -3106,7 +3118,8 @@ function LandscapeStatus({ plate, marginTop, clock, font, clockFont, isRecording
   const ct = useFaceplate().chassis;
   const s = useUiScale();
   const link = useLinkReadout(bus);
-  const dspOn = !!(dspNr || dspNb || dspAn);
+  const enB = useEnBadge();   // ★★ b101 ELECTRIC NOTCH
+  const dspOn = !!(dspNr || dspNb || dspAn || enB);
   /* ★★ LANDSCAPE SHOWS THE RECEIVER'S CLOCK ONLY (Stuart, 2026-10-03, the SE in Display Zoom: "I dont like the
    *  shared tuner message being off centre … I think landscape we drop the UTC and show just the server
    *  timezone"). Two clocks made the left side the widest, the sides could not take equal halves, the row
@@ -3297,6 +3310,7 @@ const StatusMeasure = React.memo(function StatusMeasure({ onUnit, utc, srv, srvS
   dspNr: boolean; dspNb: boolean; dspAn: boolean; link: LinkReadout; noNode: boolean;
 }) {
   const clock = useMemo(() => ({ utc, srv, fromServer }), [utc, srv, fromServer]);
+  const enM = useEnBadge();   // ★★ b101 ELECTRIC NOTCH: the twin measures the badge row with it
   // ★ The SE form's clock too ("19:40 +1"), as `localTimeShort` — so the row can tell which one fits.
   const clockShort = useMemo(() => ({ utc, srv: srvShort ?? srv, fromServer }), [utc, srv, srvShort, fromServer]);
   const onShort = useCallback<OnUnit>((id, wd) => { if (id === 'localTime') onUnit('localTimeShort', wd); },
@@ -3311,7 +3325,7 @@ const StatusMeasure = React.memo(function StatusMeasure({ onUnit, utc, srv, srvS
       <Unit id="rec" onUnit={onUnit}><RecSlot recording text={recText} font={font} size={clockFont} /></Unit>
       {sharedFull !== null && <Unit id="shared" onUnit={onUnit}><SharedText text={sharedFull} colour={clockColor} size={clockFont} /></Unit>}
       {sharedFull !== null && <Unit id="sharedShort" onUnit={onUnit}><SharedText text={chatT('bannerShort')} colour={clockColor} size={clockFont} /></Unit>}
-      {(dspNr || dspNb || dspAn) && <Unit id="dsp" onUnit={onUnit}><DspBadges nr={dspNr} nb={dspNb} an={dspAn} font={font} /></Unit>}
+      {(dspNr || dspNb || dspAn || enM) && <Unit id="dsp" onUnit={onUnit}><DspBadges nr={dspNr} nb={dspNb} an={dspAn} font={font} /></Unit>}
       <LinkIndicator readout={link} noNode={noNode} onUnit={onUnit} />
       </StatusGhostContext.Provider>
     </View>

@@ -1187,6 +1187,8 @@ export abstract class VibeServerWsClient {
    *  VibePowerModule.swift), so the native pump is told too. */
   /** ★★ b101 the WHISTLE NOTCH (the server's vibedsp/het_notch.h) — what AUTO NOTCH switches in the AM family. */
   setHetNotch(on: boolean) { this._sendCtl({ type: 'hetnotch', on }); }
+  /** ★★ b101 ELECTRIC NOTCH (the server's vibedsp/mains_notch.h) — this listener's; hz omitted = keep the grid it has. */
+  setMainsNotch(on: boolean, hz?: 50 | 60) { this._sendCtl(hz ? { type: 'mainsnotch', on, hz } : { type: 'mainsnotch', on }); }
   setAgcNew(on: boolean) { this.agcNewWant = on; this._sendCtl({ type: 'agcnew', on }); this._pushClientHiss(); }
   /** The server's report (no message back): the pump follows the radio's word. */
   noteAgcNew(on: boolean) { if (on === this.agcNewWant) return; this.agcNewWant = on; this._pushClientHiss(); }
@@ -3379,7 +3381,7 @@ export abstract class VibeServerWsClient {
       if (typeof msg.wsp === 'boolean' || typeof msg.ims === 'boolean'
           || typeof msg.ceq === 'boolean' || typeof msg.nb === 'boolean'
           || typeof msg.autobw === 'boolean' || typeof msg.nfmvoice === 'boolean' || typeof msg.agcNew === 'boolean'
-          || typeof msg.hetNotch === 'boolean') {
+          || typeof msg.hetNotch === 'boolean' || typeof msg.mainsNotch === 'boolean') {
         this.callbacks.onFmDsp?.({
           wsp: msg.wsp !== false, ims: msg.ims !== false,
           ceq: msg.ceq !== false, nb: msg.nb !== false,
@@ -3388,6 +3390,9 @@ export abstract class VibeServerWsClient {
           nfmVoice: typeof msg.nfmvoice === 'boolean' ? msg.nfmvoice : undefined,
           agcNew: typeof msg.agcNew === 'boolean' ? msg.agcNew : undefined,   // ★★ b101 AGC New / Old (absent = not offered)
           hetNotch: typeof msg.hetNotch === 'boolean' ? msg.hetNotch : undefined,   // ★★ b101 the whistle notch (absent = not offered)
+          mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH (absent = not offered)
+          mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,
+          mainsHzPicked: msg.mainsHzPicked === true,
           autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         });
       }

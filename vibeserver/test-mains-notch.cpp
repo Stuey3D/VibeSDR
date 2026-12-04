@@ -12,11 +12,13 @@
 //   5. stacking: SSB voice with a heterodyne + hum through ELECTRIC NOTCH then the LMS AUTO NOTCH (both gone, no fight);
 //      SAM through the real RxPipeline with the whistle notch AND ELECTRIC NOTCH on (whistle and hum both gone);
 //   6. per-listener isolation on a shared dial: one listener's ELECTRIC NOTCH never reaches another's audio;
-//   7. cost.
+//   7. cost;
+//   8. the starting grid from the server's place (vibe_mains_grid.h).
 // ★ SILENT: everything is generated and measured in memory (the recording is read, never played).
 #include "vibedsp/vibedsp.h"
 #include "vibedsp/mains_notch.h"
 #include "decoders/auto_notch.h"
+#include "vibe_mains_grid.h"
 
 #include <algorithm>
 #include <chrono>
@@ -481,6 +483,20 @@ int main() {
         for (size_t i = 0; i + 480 <= q.size(); i += 480) mn.process(&q[i], nullptr, 480);
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::printf("      no hum (watching only): %.3f %% of a core here\n", s / 40.0 * 100);
+    }
+    std::printf("── 8. the starting grid from the server's place ──\n");
+    {
+        struct P { const char* n; double la, lo; int g; } ps[] = {
+            { "London", 51.5, -0.1, 50 }, { "New York", 40.7, -74.0, 60 }, { "Los Angeles", 34.0, -118.2, 60 },
+            { "Tokyo", 35.7, 139.7, 50 }, { "Osaka", 34.7, 135.5, 60 }, { "Seoul", 37.6, 127.0, 60 },
+            { "Taipei", 25.0, 121.5, 60 }, { "Manila", 14.6, 121.0, 60 }, { "Riyadh", 24.7, 46.7, 60 },
+            { "Dubai", 25.2, 55.3, 50 }, { "Sao Paulo", -23.5, -46.6, 60 }, { "Buenos Aires", -34.6, -58.4, 50 },
+            { "Santiago", -33.4, -70.6, 50 }, { "Montevideo", -34.9, -56.2, 50 }, { "La Paz", -16.5, -68.1, 50 },
+            { "Lima", -12.0, -77.0, 60 }, { "Mexico City", 19.4, -99.1, 60 }, { "Sydney", -33.9, 151.2, 50 },
+            { "Nuuk", 64.2, -51.7, 50 }, { "Reykjavik", 64.1, -21.9, 50 } };
+        bool all = true;
+        for (auto& p : ps) { const int g = vibe::mainsGridAt(p.la, p.lo, true); if (g != p.g) { all = false; std::printf("      %s: %d, expected %d\n", p.n, g, p.g); } }
+        ok(all && vibe::mainsGridAt(0, 0, false) == 50, "20 places get their grid; no location = 50");
     }
     std::printf("\n%d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;

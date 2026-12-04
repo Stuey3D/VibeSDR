@@ -50,6 +50,10 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★ b101-electric-notch (12-04, Stuart): vibedsp/mains_notch.{h,cpp} (RxPipeline::setMainsNotch; a shared dial's FxStream),
+  //    the `mainsnotch` message + hwinfo mainsNotch / mainsHz / mainsHzPicked, vibe_mains_grid.h (the region's grid). Web
+  //    #enRow (main.ts mainsWire) + EN badge; app AudioSheet electricNotch + ControlsBar setEnBadge. test-mains-notch.
+  { v: 'V12 (experimental)', detail: 'ELECTRIC NOTCH, FOR MAINS HUM AND BUZZ. A new key in the audio menu, under AUTO NOTCH, with 50 and 60 beside it: it takes the hum of the mains out of what you hear \u2014 50 or 60 Hz and its harmonics, whether it is on the station itself (a transmitter\u2019s hum, fading with the signal) or a buzz from a power supply near the receiver. It listens first: only the lines that are really there are taken out, each one on its own, a fraction of a hertz wide, following the grid as it drifts \u2014 so bass, music and speech are left alone, and with no hum there it changes nothing at all. Pick the grid the hum comes from: a station abroad may be on the other one (it starts at the server\u2019s own region). It is yours alone, even on a shared dial, off until you switch it on and remembered on this device; it works alongside AUTO NOTCH, noise reduction and the noise blanker, in AM, SAM, ECSS and SSB, and stands aside while a decoder is reading the signal. The status row shows EN while it is on. Needs the server updated.' },
   // ★★★ b101-always-on (12-04, Stuart: "we need an always on button for radios"): RadioConfig::alwaysOn → LocalSdrShim
   //     setVibeServerAlwaysOn (vsNeverIdles, the spectrogram radio's never-idle path); ServerModeScreen's "Power down the radio"
   //     off now writes alwaysOn instead of a grace of 0 (which the engine read as "park at once").
