@@ -41,13 +41,18 @@
 //    fraction of a sample by band-limited (sinc) interpolation of the correlation, doubling the lag to k·P as far as the
 //    window allows (the error divides by k), and re-measured every 2 s so slow drift is followed.
 //    ENGAGE only when detected in kSustain checks in a row (~3 s) AND the template, already running in the shadow, lowers
-//    the IQ's power by ≥ kEngageDb. RELEASE after kRelease misses at a lower threshold (hysteresis) or when it stops helping.
+//    the IQ's power by ≥ kEngageDb, AND (12-04) the find is something ADDED to the signal, not the signal's own picture:
+//    the IQ's POWER repeats at P too (kOnEnv) and, where the caller set the signal's band (setSignalBand — DecoderHost and
+//    the background slices do), the bins OUTSIDE it repeat at P (kOnOut). See "A RADAR IS ADDED" at the constants.
+//    RELEASE after kRelease misses at a lower threshold (hysteresis) or when it stops helping.
 //    ★★★ NOT ENGAGED = THE INPUT UNTOUCHED, BIT FOR BIT: process() does not write the block at all (test-periodic-cancel).
 //    ★★ SELF-PROTECT: the residual it would leave is measured out of sample (with the gain from BEFORE each block); a
 //       subtraction that does not lower the power by kKeepDb within ~2 s is backed out (ramped to zero, kept in the shadow).
 //
-// ★ COST: standing by = a running sum + two 4096-point FFTs every 3 s; confirming / engaged = two full-rate FFTs every
-//   1–2 s, and per sample: causal 2×16 real taps on two complex streams + ~20 flops; centred 20 complex taps (whole-sample P)
+// ★ COST: standing by = a running sum + two 4096-point FFTs every 3 s (unchanged by the 12-04 envelope / band tests: they
+//   run only on the confirming checks); confirming = two full-rate FFTs a second + the power's correlation at 4 lags and
+//   one pass over the spectrum (the band test); engaged = the lags round P (+ the power's, 4 lags) every 2 s,
+//   and per sample: causal 2×16 real taps on two complex streams + ~20 flops; centred 20 complex taps (whole-sample P)
 //   or 160 (fractional) + ~30 flops — four lanes wide (NEON / SSE2, scalar fallback). test-periodic-cancel prints it.
 // ★ STATUS: note() — "radar removed (40 Hz, −16 dB)" while engaged; the dB is the PERIODIC power before / after (the
 //   coherent share of the IQ at lag P, input and output), so the decoder's own signal does not dilute it.
@@ -157,6 +162,21 @@ public:
     static constexpr double kEngEverySec = 2.0;                ///< …while engaged (drift, release)
     static constexpr double kOnRho = 0.45, kOnContrast = 0.30; ///< engage: |R(P)| and its excess over the median lag
     static constexpr double kOffRho = 0.25, kOffContrast = 0.15; ///< stay engaged down to these (hysteresis)
+    // ★★★ A RADAR IS ADDED TO THE SIGNAL — A PICTURE IS IN IT (RX888 12-04: "radar" just under 100 Hz following WEFAX stations
+    //     about — Pinneberg 7880 / 13882.5, Northwood 4610 — and smearing the chart's dashed rules where it engaged). A dashed
+    //     rule repeats every ~36 px = 10 ms, so the fax's FM repeats too: periodic IQ, and a template that "removes" it removes
+    //     the picture. Two tests that only an ADDED interferer passes, both on the confirming (full-rate) checks:
+    //     • THE ENVELOPE (Stuart 12-04): a radar adds pulses, so the IQ's POWER |x|² repeats at its period; WEFAX / SSTV are
+    //       constant-envelope FM, the picture is in the phase. The power's correlation at P (mean removed) ≥ kOnEnv.
+    //       ★ Not enough alone: on real HF the path's multipath turns FM into AM (Northwood 4610 12-04: the envelope's
+    //       std/mean 0.8, its spectrum carrying the 450 Hz stop tone 26 dB up), so a dashed rule's envelope repeats too —
+    //       0.0–0.90 at Pinneberg 13882.5's false finds, 0.93–0.99 on Boston's radar.
+    //     • OUTSIDE THE SIGNAL'S BAND (setSignalBand): no channel — multipath, fading, a filter — moves a signal's energy to
+    //       frequencies it does not have, so content repeats only where the fax is; a radar sweeps the whole block. The
+    //       complex periodicity of the bins OUTSIDE the band ≥ kOnOut. The captures: Boston's radar 0.97–0.99 below the
+    //       dial; Pinneberg 13882.5's and Northwood 4610's false finds 0.02–0.11 (the noise's own).
+    static constexpr double kOnEnv = 0.35, kOffEnv = 0.20;     ///< the power's correlation at P: engage / stay engaged
+    static constexpr double kOnOut = 0.50;                     ///< the periodicity outside the signal's band, to engage
     static constexpr int kSustain = 3, kRelease = 5;           ///< checks in a row to engage / to release (5 × 2 s)
     static constexpr double kMinHoldSec = 60.0;                ///< once engaged, at least this long (unless it hurts)
     static constexpr double kReArmSec = 20.0;                  ///< after a release, not again for this long
@@ -199,6 +219,23 @@ public:
         reset();
     }
     bool enabled() const { return enabled_; }
+    /** The WANTED signal's band in the block's own frequencies (Hz from DC, lo < hi) — a USB dial at d with WEFAX / SSTV on
+     *  it: d − 1000 … d + 3800 (signalBandUsb). Engaging then needs the period OUTSIDE it too: what repeats only inside it
+     *  is the picture, never taken off. lo ≥ hi: no band (only the envelope test). Cheap: a change only sets two numbers. */
+    void setSignalBand(double lo, double hi) { bandLo_ = lo; bandHi_ = hi; }
+    /** ★★★ THE CHAIN'S OWN RHYTHM (RX888 12-04: "radar" at 9.375 Hz on seven unrelated background stations — VCO, XSQ,
+     *  RBW, NMG ×2, SVJ4, HLL2, NMF — |R| ~0.5, −2.2 dB, and on none of the listener IQ recorded from the same radio at the
+     *  same moments; 9.375 Hz = one background slice block). `samples`: the caller's block length at the canceller's rate
+     *  when every block is the same length (a background slice: one channeliser block a call). A period at that rate or a
+     *  harmonic of it (P = samples / m within half a sample) is the chain's, never a radar. 0 = none (DecoderHost's tap). */
+    void setBlockRhythm(int samples) { blockRhythm_ = samples > 0 ? samples : 0; }
+    /** WEFAX / SSTV on a USB (or LSB: mirrored) dial `dialHz` from DC: the tones (1200–2300 Hz) and their sidebands —
+     *  ★★ wide (Northwood 4610 12-04 11:22, ~40 dB over the floor: the dashes' periodicity still 0.47 at −300…+500 Hz and
+     *  0.62 at 3.3–3.8 kHz — the strong fax's own skirts; 0.02–0.06 at −1000…−300 and 3.8–4.5 kHz). */
+    static constexpr double kBandLo = -1000.0, kBandHi = 3800.0;
+    void signalBandUsb(double dialHz, bool lsb = false) {
+        if (lsb) setSignalBand(dialHz - kBandHi, dialHz - kBandLo); else setSignalBand(dialHz + kBandLo, dialHz + kBandHi);
+    }
     /** Forget everything (a retune: the radar, if any, is re-found). */
     void reset() {
         rate_ = 0; state_ = enabled_ ? Idle : Off; written_ = 0;
@@ -234,6 +271,9 @@ public:
         State state = Off;
         double periodSamples = 0, hz = 0;   ///< the period found (0 = none yet)
         double rho = 0, contrast = 0;       ///< the last check: |R(P)| and its excess over the median lag
+        double env = 0;                     ///< …and the POWER's correlation at P (mean removed): a radar's pulses
+        double out = -1;                    ///< …and |R(P)| of the bins outside the signal's band (−1: not measured)
+        double lastP = 0;                   ///< the period the last full-rate check measured (samples; 0 = none)
         double phase = 0;                   ///< φ, rad per period
         double shadowDb = 0;                ///< what the subtraction takes off the IQ's whole power (out of sample)
         double radarDb = 0;                 ///< the periodic power before / after (dB, positive = removed)
@@ -332,6 +372,8 @@ private:
         std::nth_element(med_.begin(), med_.begin() + med_.size() / 2, med_.end());
         info_.rho = best; info_.contrast = best - med_[med_.size() / 2];
         // the full-rate FFT buffers are not needed while standing by
+        // (★ the wake stays on the complex periodicity alone: the envelope and outside-the-signal tests below cost nothing
+        //  while standing by, and a wake on a fax's dashed rule costs one 0.6 s confirming window, then back to standby)
         return best >= kCoarseRho && info_.contrast >= kCoarseContrast;
     }
     void writeX_(const cf32* x, int c) {
@@ -653,7 +695,7 @@ private:
     }
 
     // ── detection ──
-    struct Found { bool ok = false, fast = false; double P = 0, rho = 0, contrast = 0, phase = 0; };
+    struct Found { bool ok = false, fast = false; double P = 0, rho = 0, contrast = 0, phase = 0, env = 0, out = -1; };
     /** The complex autocorrelation r[L] = Σ x[n+L]·conj(x[n]) of the last win_ samples, by FFT (zero-padded: linear). */
     void autocorr_() {
         if (!fwd_) { fwd_.reset(new vibedsp::ComplexFFT(fftN_)); inv_.reset(new vibedsp::ComplexFFT(fftN_, true)); }
@@ -750,8 +792,29 @@ private:
             P = tk / k; last = k;
         }
         f.P = P;
+        f.env = envAt_(P);
+        f.out = outsideAt_(P);
         f.ok = true;
         return f;
+    }
+    /** |R(τ)| of the bins OUTSIDE the signal's band, normalised by their power: Σ |X_k|²·e^{j2πf_kτ/rate} over k outside
+     *  [bandLo_, bandHi_] — the window's spectrum fb_ (|X|², left by autocorr_) read once more, at the fractional lag τ.
+     *  −1 when no band is set. */
+    double outsideAt_(double tau) const {
+        if (!(bandHi_ > bandLo_) || fb_.size() != (size_t)fftN_) return -1;
+        const int N = fftN_;
+        const double df = rate_ / N;
+        // e^{j2πkτ/N}, stepped by a rotation (renormalised every 1024 bins)
+        const std::complex<double> step = std::polar(1.0, 2.0 * M_PI * tau / N);
+        std::complex<double> w = 1.0, acc = 0.0; double p = 0;
+        for (int k = 0; k < N; ++k) {
+            if ((k & 1023) == 0) w = std::polar(1.0, 2.0 * M_PI * tau * k / N);
+            const double fk = (k < N / 2 ? k : k - N) * df;
+            if (fk < bandLo_ || fk > bandHi_) { const double s = fb_[(size_t)k].real(); acc += s * w; p += s; }
+            w *= step;
+        }
+        if (!(p > 0)) return 0;
+        return std::abs(acc) / (p * (double)(win_ - tau) / win_);
     }
     /** r[L] = Σ x[n+L]·conj(x[n]) over the newest win_ samples (n < win_ − L), four lanes wide; into fa_[L]. */
     void lagInto_(int L) {
@@ -778,6 +841,31 @@ private:
             for (; i < b1; ++i) { er += ar[i + L] * ar[i] + ai[i + L] * ai[i]; ei += ai[i + L] * ar[i] - ar[i + L] * ai[i]; }
             re += (double)hsum(vr) + er; im += (double)hsum(vi) + ei;
         }
+    }
+    /** The POWER's normalised correlation, mean removed: max over the lags lo … hi of Σ ẽ[n+L]·ẽ[n] / (Σ ẽ² · (len−L)/len),
+     *  ẽ = e − mean(e) (signed: a pulse train is positively correlated with itself one period on). e is overwritten. */
+    double envCorr_(float* e, int len, int lo, int hi) {
+        if (len < 8) return 0;
+        double m = 0; for (int i = 0; i < len; ++i) m += e[i];
+        const float mf = (float)(m / len);
+        for (int i = 0; i < len; ++i) e[i] -= mf;
+        zero_.assign((size_t)len, 0.0f);
+        double v0 = 0, q = 0; corr_(e, zero_.data(), len, 0, v0, q);
+        if (!(v0 > 0)) return 0;
+        double best = -1;
+        for (int L = std::max(1, lo); L <= std::min(len / 2, hi); ++L) {
+            double a = 0; corr_(e, zero_.data(), len, L, a, q);
+            best = std::max(best, a / (v0 * (double)(len - L) / len));
+        }
+        return std::max(0.0, best);
+    }
+    /** The full-rate POWER |x|² of the last win_ samples, its correlation round the period P (±1 sample). */
+    double envAt_(double P) {
+        const int s = (int)((written_ - (uint64_t)win_) & (uint64_t)(ringN_ - 1));
+        env_.resize((size_t)win_);
+        const float* a = &xr_[(size_t)s]; const float* b = &xi_[(size_t)s];
+        for (int i = 0; i < win_; ++i) env_[(size_t)i] = a[i] * a[i] + b[i] * b[i];
+        return envCorr_(env_.data(), win_, (int)std::floor(P) - 1, (int)std::ceil(P) + 1);
     }
     /** ENGAGED: the known period re-measured from the lags round P and round the farthest k·P in the window (the sinc
      *  interpolation reads ±8 lags), and its contrast against four lags that are no multiple of it. */
@@ -806,7 +894,7 @@ private:
         double base = 0; int nb = 0;
         for (double q : { 0.37, 0.63, 1.41, 1.59 }) { const int L = (int)std::lround(q * period_); if (L > 12 && L < need - 12) { base += rhoAt(L); ++nb; } }
         f.contrast = f.rho - (nb ? base / nb : 0.0);
-        f.P = P; f.ok = true;
+        f.P = P; f.env = envAt_(P); f.ok = true;
         return f;
     }
     /** The coherent (periodic) share of a stream's last win_ samples at the period: max |Σ v[n]·conj(v[n−L])| / Σ |v|² over
@@ -843,15 +931,20 @@ private:
         //    full search every 2 s was over half of the engaged cost)
         Found f = state_ == Engaged && period_ > 0 ? track_() : detect_();
         info_.checks++;
-        info_.rho = f.rho; info_.contrast = f.contrast;
+        info_.rho = f.rho; info_.contrast = f.contrast; info_.env = f.env; info_.out = f.out; info_.lastP = f.ok ? f.P : 0;
         const bool comb = state_ == Candidate || state_ == Engaged;
         // a multiple of the period we already follow is the same radar (belt and braces beside detect_'s sub-multiple rule)
         if (f.ok && comb && period_ > 0) {
             const double m = std::round(f.P / period_);
             if (m >= 2 && std::fabs(f.P / m - period_) < 0.5) f.P /= m;
         }
-        const bool on = f.ok && !f.fast && f.rho >= kOnRho && f.contrast >= kOnContrast;
-        const bool hold = f.ok && !f.fast && f.rho >= kOffRho && f.contrast >= kOffContrast;
+        // ★★★ engaging needs the ENVELOPE and (a band set) the periodicity OUTSIDE the signal's band too — content never engages
+        if (f.ok && blockRhythm_ > 0 && f.P > 0) {
+            const double m = std::round((double)blockRhythm_ / f.P);
+            if (m >= 1 && std::fabs(f.P - (double)blockRhythm_ / m) < 0.5) f.fast = true;   // the chain's rhythm (setBlockRhythm)
+        }
+        const bool on = f.ok && !f.fast && f.rho >= kOnRho && f.contrast >= kOnContrast && f.env >= kOnEnv && (f.out < 0 || f.out >= kOnOut);
+        const bool hold = f.ok && !f.fast && f.rho >= kOffRho && f.contrast >= kOffContrast && f.env >= kOffEnv;
         // the shadow's figures
         if (comb && pinE_ > 0 && poutE_ > 0) info_.shadowDb = 10.0 * std::log10(pinE_ / poutE_);
         info_.gainMag = std::abs(g_);
@@ -929,6 +1022,9 @@ private:
     uint64_t dCount_ = 0;
     std::complex<double> dAcc_ = 0;
     std::vector<cf32> dRing_;
+    std::vector<float> env_, zero_;   // scratch for the power's correlation
+    double bandLo_ = 0, bandHi_ = 0;  // the wanted signal's band (Hz from DC; lo >= hi: none)
+    int blockRhythm_ = 0;             // the caller's fixed block length (setBlockRhythm; 0 = none)
     std::unique_ptr<vibedsp::ComplexFFT> dfwd_, dinv_;
     int delay_ = 0;
     // the centred template: W, whole-sample reads?, the taps (offset, real weight, neighbour index) and their complex weights

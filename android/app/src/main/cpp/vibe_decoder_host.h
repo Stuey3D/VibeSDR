@@ -3250,15 +3250,29 @@ private:
         // ★ every tap block, from the first: a centred canceller is a fixed delay line, and a block let past it would put a
         //   hole (and a 0.3 s jump) in the decoder's time — standing by costs almost nothing anyway
         if (!(hfIq_.load(std::memory_order_relaxed) || audioOnTap())) return false;
-        if (env_.dialHz) { const double d = env_.dialHz(); if (std::fabs(d - radarDial_) > 0.5) { if (radarDial_ != 0) radar_.reset(); radarDial_ = d; } }
+        if (env_.dialHz) { const double d = env_.dialHz(); if (std::fabs(d - radarDial_) > 0.5) { if (radarDial_ != 0) radar_.reset(); radarDial_ = d; radarMapAt_ = 0; } }
+        // ★★★ b101 THE SIGNAL'S BAND (vibe_periodic_cancel.h setSignalBand: a radar must repeat OUTSIDE it too — a fax's dashed
+        //     rule repeats only inside): the tones (WEFAX 1500–2300, SSTV 1200–2300 Hz) where the tap has them — the dial at
+        //     DC, audio a at bfo + sign·a (as feedHfIqLocked_ maps it) — re-read once a second, like the tap's other users
+        { const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+          if (t - radarMapAt_ >= 1.0) {
+              radarMapAt_ = t;
+              int sign = 1; double bfo = 0;
+              if (env_.rfOfAudio) {
+                  const double r0 = env_.rfOfAudio(0.0), r1 = env_.rfOfAudio(1000.0);
+                  sign = r1 >= r0 ? 1 : -1;
+                  if (env_.dialHz) { bfo = std::round(r0 - env_.dialHz()); if (!(std::fabs(bfo) < 5000)) bfo = 0; }
+              }
+              radar_.signalBandUsb(bfo, sign < 0);
+          } }
         const bool was = radar_.engaged();
         radar_.process(reinterpret_cast<vibedsp::cf32*>(v), n, rate);
         const bool now = radar_.engaged();
         if (was != now) {
             const PeriodicCanceller::Info in = radar_.info();
             char t[200];
-            if (now) std::snprintf(t, sizeof t, "radar canceller: engaged — %.3f Hz (period %.3f samples at %.0f S/s), |R| %.2f, IQ power −%.1f dB",
-                                   in.hz, in.periodSamples, rate, in.rho, in.shadowDb);
+            if (now) std::snprintf(t, sizeof t, "radar canceller: engaged — %.3f Hz (period %.3f samples at %.0f S/s), |R| %.2f, envelope %.2f, outside the signal %.2f, IQ power −%.1f dB",
+                                   in.hz, in.periodSamples, rate, in.rho, in.env, in.out, in.shadowDb);
             else std::snprintf(t, sizeof t, "radar canceller: released (|R| %.2f, IQ power −%.1f dB)", in.rho, in.shadowDb);
             log(t);
         }
@@ -3680,7 +3694,7 @@ private:
     PeriodicCanceller radar_;
     FmTracker track_;                // ★★★ b101 WEFAX's tracking filter (decode thread, decMtx_ held)
     std::atomic<int> cleanupTapBits_{0};   // ★★ b101 the clean-up state last told the gallery tap (cleanupToTap)
-    double radarDial_ = 0;
+    double radarDial_ = 0, radarMapAt_ = 0;   // …and when the signal's band was last placed (once a second)
     std::string radarNote_;
     bool radarActive_ = false;
     std::vector<vibedsp::cf32> audBuf_;

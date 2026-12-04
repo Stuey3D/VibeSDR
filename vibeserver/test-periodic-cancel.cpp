@@ -43,7 +43,9 @@ using cf = std::complex<float>;
 static int fails = 0;
 // ★ the suite runs twice: CAUSAL (zero latency) and CENTRED (±W periods, a fixed kCentreSec latency) — gC
 static bool gC = false;
-static void mk(PeriodicCanceller& p) { p.setCentred(gC); p.setEnabled(true); }
+// ★★★ the fax sits on a USB dial at DC (1500–2300 Hz) — the signal's band, as DecoderHost / the background slices set it
+static bool gBand = true;
+static void mk(PeriodicCanceller& p) { p.setCentred(gC); p.setEnabled(true); if (gBand) p.signalBandUsb(0); }
 /** The output delayed by D compared with the input: equal, bit for bit, over [a, b) output samples? */
 static bool sameDelayed(const std::vector<cf>& y, const std::vector<cf>& x, size_t D, size_t a, size_t b) {
     if (a < D) a = D;
@@ -62,6 +64,14 @@ struct Scene {
     double phaseAdv = -0.373;    // rad per period
     bool fax = true, carrier = false, dc = false;
     bool tones = false;          // the WEFAX start tone (300 Hz black/white, 5–15 s) and stop tone (450 Hz, 25–30 s)
+    // ★★★ a CHART'S DASHED RULES (RX888 12-04: Pinneberg / Northwood "radar" just under 100 Hz): every line (1809 px, 0.5 s)
+    //     a dashed rule of this pitch (px; 0 = none) — on 'dashMark' px of each pitch, the rest white — on the rows
+    //     dashFrom ≤ (line mod dashEvery) < dashTo; the other rows the random picture
+    double dashPitch = 0, dashMark = 0; int dashEvery = 1, dashFrom = 0, dashTo = 1;
+    double halftonePitch = 0;    // …and a fine halftone (alternate px blocks of this pitch) on the rows that are not dashed
+    // the path: a second ray (multipath — what turns real HF's FM into AM: Northwood 4610 12-04) τ samples later, gain a
+    double mpDelay = 0, mpGain = 0, mpPhase = 1.1;
+    double chirpSec = 0.009;     // the radar's sweep (≤ 0.4 of its period)
     std::vector<std::pair<double, double>> radarOn{ { 0, 1e9 } };   // seconds
     double secs = 30;
     unsigned seed = 7;
@@ -75,6 +85,7 @@ static Synth makeScene(const Scene& s) {
     const double faxA = 0.1, radA = faxA * std::pow(10, s.radarDb / 20), nA = faxA * std::pow(10, s.noiseDb / 20) / std::sqrt(2.0);
     // the fax: FM 1500–2300 Hz (USB tap: +f), pixels at 120 lpm × 1809 = 3618 px/s, a random-walk picture
     double fph = 0, pix = 0.5; int pixLeft = 0;
+    std::vector<cf> faxHist; faxHist.reserve(N);
     // the radar: within each period a 9 ms chirp −2.8 → +2.8 kHz (plus a weaker second sweep), shape wandering slowly
     double kAbs = 0, tInPer = 0;   // period count, position in the period (samples)
     for (size_t n = 0; n < N; ++n) {
@@ -82,7 +93,7 @@ static Synth makeScene(const Scene& s) {
         bool on = false; for (auto& w : s.radarOn) if (t >= w.first && t < w.second) on = true;
         cf r(0, 0);
         if (on) {
-            const double tau = tInPer / s.rate, T = 0.009;
+            const double tau = tInPer / s.rate, T = std::min(s.chirpSec, 0.4 * P / s.rate);
             if (tau < T) {
                 const double wander = 1.0 + 0.002 * std::sin(2 * M_PI * t / 7.3);   // the sweep's rate wanders slowly (real: |R| 0.94 at 10 periods)
                 const double f0 = -2800, k = 5600 / T * wander;
@@ -100,10 +111,20 @@ static Synth makeScene(const Scene& s) {
         if (s.fax) {
             if (--pixLeft <= 0) { pixLeft = (int)(s.rate / 3618.0) + (u(rng) < std::fmod(s.rate / 3618.0, 1.0) ? 1 : 0); pix += 0.35 * (u(rng) - 0.5); pix = std::min(1.0, std::max(0.0, pix)); if (u(rng) < 0.02) pix = u(rng) < 0.5 ? 0 : 1; }
             double grey = pix;
+            if (s.dashPitch > 0 || s.halftonePitch > 0) {   // the chart: which px of which line (120 lpm, 1809 px a line)
+                const double px = std::fmod(t * 3618.0, 1809.0); const int line = (int)(t * 2.0);
+                const int m = ((line % s.dashEvery) + s.dashEvery) % s.dashEvery;
+                if (s.dashPitch > 0 && m >= s.dashFrom && m < s.dashTo) grey = std::fmod(px, s.dashPitch) < s.dashMark ? 0.0 : 1.0;
+                else if (s.halftonePitch > 0) grey = std::fmod(px, 2 * s.halftonePitch) < s.halftonePitch ? 0.2 : 0.8;
+            }
             if (s.tones && t >= 5 && t < 15) grey = std::fmod(t * 300.0, 1.0) < 0.5 ? 0.0 : 1.0;
             if (s.tones && t >= 25 && t < 30) grey = std::fmod(t * 450.0, 1.0) < 0.5 ? 0.0 : 1.0;
             fph += 2 * M_PI * (1500 + 800 * grey) / s.rate; if (fph > M_PI) fph -= 2 * M_PI;
-            rest += cf((float)(faxA * std::cos(fph)), (float)(faxA * std::sin(fph)));
+            const cf fx((float)(faxA * std::cos(fph)), (float)(faxA * std::sin(fph)));
+            faxHist.push_back(fx);
+            rest += fx;
+            if (s.mpGain > 0 && faxHist.size() > (size_t)s.mpDelay)
+                rest += faxHist[faxHist.size() - 1 - (size_t)s.mpDelay] * cf((float)(s.mpGain * std::cos(s.mpPhase)), (float)(s.mpGain * std::sin(s.mpPhase)));
         }
         if (s.carrier) { const double p = 2 * M_PI * 1000.0 * t; rest += cf((float)(0.3 * std::cos(p)), (float)(0.3 * std::sin(p))); }
         if (s.dc) rest += cf(0.05f, -0.03f);
@@ -275,6 +296,120 @@ static void weakRadarStaysOff() {
     bool eng = false;
     for (size_t i = 0; i < y.size(); i += 240) { ch |= pc.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), sc.rate); eng |= pc.engaged(); }
     ok(!eng && (gC ? sameDelayed(y, s.x, (size_t)pc.latencySamples(), 0, y.size()) : !ch), "not engaged, untouched (|R| " + f3(pc.info().rho) + ")");
+}
+
+/** ★★★ A CHART'S DASHED RULES ARE NO RADAR (RX888 12-04: the canceller engaged just under 100 Hz on Pinneberg 7880 / 13882.5
+ *  and Northwood 4610 — following WEFAX stations about — and smeared the dashed header rules and arrows it "removed"). A
+ *  dashed rule of 30–45 px repeats every 8–12 ms (80–120 Hz), the fax's FM with it: periodic IQ with no radar at all.
+ *  Dashes, dots and a halftone, on every row and on a header's few rows, clean and through a two-ray path (multipath: what
+ *  turns real HF's FM into AM, so the ENVELOPE repeats too) — never engaged, never even written. */
+static void dashedCharts() {
+    std::printf("── a chart's DASHED RULES (80–120 Hz in the fax's FM), no radar: never engaged, bit-identical\n");
+    struct C { const char* what; double pitch, mark; int every, from, to; double halftone; };
+    const C cs[] = {
+        { "dashes 30.2 px (120 Hz) every row", 30.15, 15, 1, 0, 1, 0 },
+        { "dashes 36.5 px (99 Hz) every row", 36.55, 18, 1, 0, 1, 0 },
+        { "dashes 37 px (98 Hz) every row", 36.92, 18, 1, 0, 1, 0 },
+        { "dashes 40.2 px (90 Hz) every row", 40.2, 20, 1, 0, 1, 0 },
+        { "dashes 45.2 px (80 Hz) every row", 45.2, 22, 1, 0, 1, 0 },
+        { "dots 37 px (4 px marks, 98 Hz) every row", 36.92, 4, 1, 0, 1, 0 },
+        { "a header: dashes 37 px on 4 rows of 10, a halftone between", 36.92, 18, 10, 0, 4, 3 },
+        { "a header: dots 40 px on 3 rows of 6, the picture between", 40.2, 6, 6, 0, 3, 0 } };
+    int n = 0, cleanNoBand = 0, cleanNoBandOk = 0;
+    for (const auto& c : cs)
+        for (int mp = 0; mp < 2; ++mp)
+            for (double nz : { -23.0, -6.6 }) {
+                Scene sc; sc.secs = 40; sc.radarOn.clear(); sc.noiseDb = nz; sc.seed = 11 + (unsigned)n;
+                sc.dashPitch = c.pitch; sc.dashMark = c.mark; sc.dashEvery = c.every; sc.dashFrom = c.from; sc.dashTo = c.to; sc.halftonePitch = c.halftone;
+                if (mp) { sc.mpDelay = 12; sc.mpGain = 0.7; }   // 1 ms, −3 dB: frequency-selective, the envelope follows the picture
+                const Synth s = makeScene(sc);
+                for (int band = 1; band >= 0; --band) {
+                    gBand = band == 1;
+                    PeriodicCanceller pc; mk(pc);
+                    std::vector<cf> y = s.x; bool everEngaged = false, everCand = false, ch = false; double maxEnv = 0, maxOut = 0, maxRho = 0;
+                    int lastChecks = 0;
+                    for (size_t i = 0; i < y.size(); i += 240) {
+                        const int k = (int)std::min<size_t>(240, y.size() - i);
+                        ch |= pc.process(y.data() + i, k, sc.rate);
+                        const auto in = pc.info();
+                        everEngaged |= pc.engaged(); everCand |= in.state == PeriodicCanceller::Candidate;
+                        if (in.checks != lastChecks && in.lastP > 0) { maxRho = std::max(maxRho, in.rho); maxEnv = std::max(maxEnv, in.env); maxOut = std::max(maxOut, in.out); }
+                        lastChecks = in.checks;
+                    }
+                    const bool same = gC ? sameDelayed(y, s.x, (size_t)pc.latencySamples(), 0, y.size()) : !ch;
+                    const std::string what = std::string(c.what) + (mp ? ", MULTIPATH" : "") + ", SNR " + f1(-nz) + " dB";
+                    if (band) {
+                        ok(!everEngaged && same, what + ": never engaged, untouched (max |R| " + f3(maxRho) + ", envelope " + f3(maxEnv) +
+                           ", outside the fax " + f3(maxOut) + (everCand ? "; was a candidate" : "") + ")");
+                    } else {
+                        // the envelope alone (no band set): enough on a clean path; through multipath it is not — why the band
+                        std::printf("        (no band, the envelope alone: %s)\n", everEngaged ? "ENGAGED" : "never engaged");
+                        if (!mp) { ++cleanNoBand; cleanNoBandOk += !everEngaged; }
+                    }
+                }
+                gBand = true;
+                ++n;
+            }
+    ok(cleanNoBandOk == cleanNoBand, "the envelope alone (no band) keeps every clean-path chart: " + std::to_string(cleanNoBandOk) + " / " + std::to_string(cleanNoBand));
+}
+
+/** …and a REAL radar over those same charts (40 / 50 / 98 Hz, clean and multipath, +6 dB over the fax): engaged, the fax's
+ *  error falls — exactly as before the 12-04 envelope / band tests (the same figures, scenario for scenario, with the
+ *  pre-12-04 detector). A radar at the fax's own level (0 dB) is reported, not required: the shadow's kEngageDb rule leaves
+ *  it alone, as it always has. (99 Hz and above at 12 kS/s is the search range's edge — never a period, detect_'s rule.) */
+static void radarOverDashes() {
+    std::printf("── a radar over a dashed chart (the dashes at 90 Hz): engaged, the error falls\n");
+    for (double hz : { 40.0, 50.0, 98.0 })
+        for (int mp = 0; mp < 2; ++mp)
+            for (double rdb : { 6.0, 0.0 }) {
+                Scene sc; sc.secs = 40; sc.radarDb = rdb; sc.noiseDb = -20;
+                sc.periodAt0 = sc.periodAt1 = sc.rate / hz + 0.375;
+                sc.dashPitch = 40.2; sc.dashMark = 20; sc.dashEvery = 4; sc.dashFrom = 0; sc.dashTo = 2;
+                if (mp) { sc.mpDelay = 12; sc.mpGain = 0.7; }
+                const Synth s = makeScene(sc);
+                PeriodicCanceller pc; mk(pc);
+                const RunOut r = runPc(pc, s.x, sc.rate, 240);
+                const double t0 = 20, t1 = 40;
+                const double before = 10 * std::log10(powr(s.radar.data() + (size_t)(t0 * sc.rate), (size_t)((t1 - t0) * sc.rate)) /
+                                                      powr(s.rest.data() + (size_t)(t0 * sc.rate), (size_t)((t1 - t0) * sc.rate)));
+                const double kept = restKeptDb(r, s, sc.rate, t0, t1);
+                const auto in = pc.info();
+                if (rdb < 3) { std::printf("        radar %.0f Hz at 0 dB%s: %s (error %.1f → %.1f dB)\n", hz, mp ? ", multipath" : "",
+                                           r.engagedAt > 0 ? "engaged" : "left alone (kEngageDb)", before, kept); continue; }
+                ok(r.engagedAt > 0 && pc.engaged() && kept < before - 1,
+                   "radar " + f1(hz) + " Hz at " + (rdb >= 0 ? "+" : "") + f1(rdb) + " dB" + (mp ? ", MULTIPATH" : "") + ": engaged at " + f1(r.engagedAt) +
+                   " s (" + f3(in.hz) + " Hz, envelope " + f3(in.env) + "), the fax's error " + f1(before) + " → " + f1(kept) + " dB");
+            }
+}
+
+/** ★★★ THE CHAIN'S OWN RHYTHM (RX888 12-04: 9.375 Hz "radar" on seven unrelated background stations, absent from the same
+ *  radio's listener IQ — one background slice block). A fax whose every 1280-sample block (12 kS/s: 9.375 Hz) starts with the
+ *  same 20 ms ringing burst (a boundary transient: broadband, in the envelope — every other test passes it), fed in those blocks: with setBlockRhythm(1280) never engaged; a 40 Hz radar
+ *  under the same blocks still engages. */
+static void blockRhythm() {
+    std::printf("── the chain's block rhythm (9.375 Hz at 12 kS/s): never a radar\n");
+    const int B = 1280;
+    for (int radar = 0; radar < 2; ++radar) {
+        Scene sc; sc.secs = 40; sc.noiseDb = -20; if (!radar) sc.radarOn.clear();
+        Synth s = makeScene(sc);
+        for (size_t i = 0; i < s.x.size(); ++i) {   // the glitch at every block's start
+            const size_t k = i % B;
+            if (k < 240) {   // a fixed 20 ms ringing burst (the boundary's transient, as broadband as a radar's sweep)
+                const float a = 0.4f * std::exp(-(float)k / 80.0f);
+                const cf g = std::polar(a, (float)(2 * M_PI * (-2500.0 + 10.0 * k) * k / 12000.0));
+                s.x[i] += g; s.rest[i] += g;
+            }
+        }
+        for (int hint = 0; hint < 2; ++hint) {
+            PeriodicCanceller pc; mk(pc); if (hint) pc.setBlockRhythm(B);
+            std::vector<cf> y = s.x; bool eng = false;
+            for (size_t i = 0; i < y.size(); i += B) { pc.process(y.data() + i, (int)std::min<size_t>(B, y.size() - i), sc.rate); eng |= pc.engaged(); }
+            const auto in = pc.info();
+            if (!radar && hint) ok(!eng, "glitch every block, told the block length: never engaged (last |R| " + f3(in.rho) + ", envelope " + f3(in.env) + ")");
+            else if (!radar) std::printf("        (not told the block length: %s at %.3f Hz)\n", eng ? "ENGAGED" : "never engaged", in.hz);
+            else if (hint) ok(eng && std::fabs(in.hz - 39.95) < 0.05, "a 40 Hz radar under the same blocks, told the block length: engaged (" + f3(in.hz) + " Hz)");
+        }
+    }
 }
 
 static void cpu() {
@@ -587,6 +722,9 @@ int main(int argc, char** argv) {
         noFlapping();
         noRadarBitIdentical();
         weakRadarStaysOff();
+        dashedCharts();
+        radarOverDashes();
+        blockRhythm();
         cpu();
     }
     gC = false;

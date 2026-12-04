@@ -45,7 +45,7 @@ inline double threadCpu() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID,
 struct Cost { double activePct = -1, wholePct = 0; bool engaged = false; };
 inline Cost measure(const std::vector<std::complex<float>>& in, double rate, bool centred) {
     Cost c;
-    PeriodicCanceller pc; pc.setCentred(centred); pc.setEnabled(true);
+    PeriodicCanceller pc; pc.setCentred(centred); pc.setEnabled(true); pc.signalBandUsb(0);   // the fax on a USB dial at DC
     std::vector<std::complex<float>> y = in;
     const int B = (int)(rate / 50);
     double all = 0, act = 0; size_t actN = 0;
