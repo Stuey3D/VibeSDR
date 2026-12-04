@@ -248,6 +248,8 @@ static const char* const kSatShared = vibe::sat::kSharedKey;   // ★ the shared
 #include "vibe_dab_txdb_nl.h"    // the Netherlands', RDI — matched by block
 #include "decoders/sstv_rx.h"       // SSTV (audio-extension image decoder; b101 SSTV v2)
 #include "vibedsp/binaural_iq.h"    // ★★ b101 Binaural I/Q — the 90° pair (Stuart 12-04)
+#include "vibedsp/mains_notch.h"    // ★★ b101 ELECTRIC NOTCH — mains hum / buzz, per listener (Stuart 12-04)
+#include "vibe_mains_grid.h"         // ★★ b101 …and its starting grid from the server's place
 #include "vibedsp/voice_clean.h"    // ★ VoiceNR — our own MMSE-LSA voice noise reduction (docs/v12/CLEAN-NR.md)
 #include "decoders/auto_notch.h"    // NLMS automatic notch (adaptive line enhancer)
 #include "vibe_nr_side.h"            // ★ b101 client NR on a shared tuner: the per-block values sent with the audio (format 6)
@@ -9096,6 +9098,27 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ b101 THE WHISTLE NOTCH on the one pipeline of a ONE-LISTENER radio (the `hetnotch` handler). A shared dial's
      *  pipeline always runs it; each listener's choice is theirs (sessionFx_). */
     std::atomic<bool>  hetShared_{true};
+    /** ★★ b101 ELECTRIC NOTCH on the one pipeline of a ONE-LISTENER radio (the `mainsnotch` handler): OFF until its
+     *  listener switches it on; the grid they picked (0 = not picked: the server's region, mainsGridDefault()). A shared
+     *  dial's pipeline never runs it — each listener's is in their own stream (sessionFx_ / FxStream). */
+    std::atomic<bool>  mainsShared_{false};
+    std::atomic<int>   mainsHzShared_{0};
+    /** The server's region's grid (vibe_mains_grid.h, from the locator), refreshed where the state report is built — never
+     *  looked up on an audio thread (the satellite engine's lock). 0 = not yet known (= 50). */
+    std::atomic<int>   mainsRegionHz_{0};
+    int mainsRegionRefresh() {
+        vibe::sat::Observer o;
+        const bool v = satEngine().observer(o);
+        const int g = vibe::mainsGridAt(o.latDeg, o.lonDeg, v);
+        mainsRegionHz_.store(g, std::memory_order_relaxed);
+        return g;
+    }
+    /** A listener's grid: theirs if they picked one, else the server's region. */
+    int mainsGridFor(int hz) const {
+        if (hz == 50 || hz == 60) return hz;
+        const int r = mainsRegionHz_.load(std::memory_order_relaxed);
+        return r == 60 ? 60 : 50;
+    }
     std::atomic<bool>  hissDecHold_{false};             // ★★ b101 a decoder on the one pipeline's host (pktTapSync)
     bool               hissFedModem_ = false;           // ★★ b101 the last block went to a modem (onAudio's thread only)
     std::atomic<float> sharedChanSnr_{NAN}, nrLiveShared_{-1.0f};
@@ -11610,6 +11633,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  heterodyne canceller, ON for a new listener (a station without a neighbour's whistle is untouched by it).
          *  Re-applied on every rebuild below. */
         std::atomic<bool> hetOn{true};
+        /** ★★ b101 THIS LISTENER'S ELECTRIC NOTCH (vibedsp/mains_notch.h; the `mainsnotch` handler) — OFF for a new listener;
+         *  mainsHz 0 = not picked (the server's region). Re-applied on every rebuild below. */
+        std::atomic<bool> mainsOn{false};
+        std::atomic<int> mainsHz{0};
         std::string lastBwAuto;            // ★ V12 the last bwauto state this listener was sent (sendBwAuto)
         // ★★★ ADMIN IS PER LISTENER TOO, and the radio-wide flag it replaces was already
         //     DESCRIBED as "per connected client" while being one atomic for the whole process.
@@ -11795,6 +11822,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★ b101 the listener's WHISTLE NOTCH (vibedsp/het_notch.h): the shared pipeline runs it for everyone; a listener who
         //   switched it off gets their own stream with what it subtracted added back (onAudioFxPerListener)
         bool hetSet = false, hetOn = true;
+        // ★★ b101 the listener's ELECTRIC NOTCH: run in THEIR stream (FxStream::mains), never the shared pipeline. hz 0 = the
+        //   server's region
+        bool mainsOn = false; int mainsHz = 0;
     };
     std::map<std::string, SessionAudioFx> sessionFx_;
     /** ★★ b101 BINAURAL AM / I/Q on the ONE pipeline (a one-listener radio — the pipeline is that listener's): the switch,
@@ -11820,6 +11850,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::unique_ptr<AutoNotch> notch;
         vibedsp::HissShelf hiss;   // ★★ b101 AGC New for a listener whose NR the server runs
         vibedsp::BinauralIq binIq;   // ★★ b101 Binaural I/Q — this stream's last stage
+        std::unique_ptr<vibedsp::MainsNotch> mains;   // ★★ b101 ELECTRIC NOTCH — this stream's FIRST stage
         AltEnc enc;
         double lastUsedS = 0;
         std::atomic<float> nrLive{-1.0f};
@@ -12849,6 +12880,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->rx->setBinauralAm(c->binAm.load() && binauralAmMode(c->mode));   // ★★ b101 Binaural AM (never DRM's input)
             c->iqSide.store(binauralIqSide(c->mode));
             c->rx->setHetNotch(c->hetOn.load());   // ★★ b101 this listener's whistle notch (the AM family only)
+            c->rx->setMainsNotch(c->mainsOn.load(), mainsGridFor(c->mainsHz.load()));   // ★★ b101 …and ELECTRIC NOTCH
             c->rx->setIms(c->imsOn.load());
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
@@ -24094,6 +24126,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★ b101 the whistle notch: a shared dial always runs it (a listener's OFF adds back what it took — see
             //   onAudioFxPerListener); a one-listener radio follows that listener's choice
             rx.setHetNotch(!perClientDsp() && (spl || hetShared_.load(std::memory_order_relaxed)));
+            // ★★ b101 ELECTRIC NOTCH: a one-listener radio's pipeline IS its listener's; a shared dial runs it per listener
+            //   in onAudioFxPerListener, never here (everyone else would hear it)
+            rx.setMainsNotch(!perClientDsp() && !spl && mainsShared_.load(std::memory_order_relaxed),
+                             mainsGridFor(mainsHzShared_.load(std::memory_order_relaxed)));
         }
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
@@ -24416,10 +24452,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         using namespace vibe::nrside;
         const float g = audioGain.load();
         SideTag tag;
-        bool amFamNow = false;
+        bool amFamNow = false, mainsMode = false;
         {
             using RM = vibedsp::RxPipeline::Mode;
             const RM m = rxModeDial();
+            mainsMode = vibedsp::RxPipeline::isAmFamily(m) || m == RM::SSB_USB || m == RM::SSB_LSB;   // ★★ b101 ELECTRIC NOTCH's modes
             const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
             tag.side.gainDb = srcRx.audioGainDb();
             tag.side.carrierDb = srcRx.carrierDb();
@@ -24437,7 +24474,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tag.side.hissHz = demodAudio ? srcRx.hissEaseCornerHz() : 0.0f;
         }
         // ★★ b101 iq = Binaural I/Q (this listener's pair); unhet = the whistle notch switched OFF by this listener
-        struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false; float st = 0.5f; };
+        struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false, mains = false; float st = 0.5f; int mainsHz = 50; };
         const int iqSide = sharedIqSide_.load(std::memory_order_relaxed);   // ★★ b101 Binaural I/Q: 0 = not this mode
         struct Group { Want w; std::vector<std::shared_ptr<net::Socket>> socks; };
         std::map<std::string, Group> groups;
@@ -24474,12 +24511,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (amFamNow) w.notch = false;   // ★★ b101 the LMS hunter never in the AM family (see kServerNotch above)
                 // ★★ b101 the whistle notch OFF for this listener: their own stream, with what it subtracted added back
                 w.unhet = amFamNow && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
-                if (!w.nr && !w.notch && !w.iq && !w.unhet) { raw.push_back(sk); continue; }
+                /* ★★ b101 ELECTRIC NOTCH: this listener's own stream, the hum taken out FIRST (before AGC New's shelf, the LMS
+                 *  notch and NR). Voice modes only; not while the audio is a modem's (DRM, FreeDV, DV, DAB) nor while a decoder
+                 *  reads this dial (the hiss ease's hold: data tones are never touched). */
+                w.mains = f && f->mainsOn && mainsMode && !nbTwinBlocked_.load(std::memory_order_relaxed)
+                       && !hissDecHold_.load(std::memory_order_relaxed);
+                if (w.mains) w.mainsHz = mainsGridFor(f->mainsHz);
+                if (!w.nr && !w.notch && !w.iq && !w.unhet && !w.mains) { raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
                 //   the server runs)
                 w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
                 const std::string key = std::string(keyPrefix) + (w.iq ? "s:" + si->second + ":iq"
-                                                                       : (f && (f->nrSet || f->notchSet || w.unhet)) ? "s:" + si->second : std::string("g"));
+                                                                       : (f && (f->nrSet || f->notchSet || w.unhet || w.mains)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
                 gr.socks.push_back(sk);
@@ -24510,7 +24553,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   float's last bit — test-het-notch); nothing to add while it changed nothing
             if (gr.w.unhet && hetEst && hetEstN == count) for (int i = 0; i < count; i++) mono[i] += hetEst[i] * g;
             const auto t0 = std::chrono::steady_clock::now();
-            // ★★ b101 AGC New's shelf FIRST — where the server's own pipeline puts it (after the AGC, before notch / NR)
+            // ★★ b101 ELECTRIC NOTCH first of all (vibedsp/mains_notch.h): nothing after it spends itself on a mains line
+            if (gr.w.mains) {
+                if (!fs.mains) { fs.mains.reset(new vibedsp::MainsNotch()); fs.mains->configure(AUDIO_SR); }
+                fs.mains->setGridHz(gr.w.mainsHz);
+                fs.mains->process(mono.data(), nullptr, count);
+            } else fs.mains.reset();
+            // ★★ b101 AGC New's shelf next — where the server's own pipeline puts it (after the AGC, before notch / NR)
             if (gr.w.hiss) fs.hiss.apply(mono.data(), count, AUDIO_SR, tag.side.hissDb, tag.side.hissHz);
             else fs.hiss.reset();
             // Notch BEFORE NR, as everywhere: it removes steady carriers NR would otherwise learn as the noise floor.
@@ -29249,6 +29298,41 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (was != on) LocalSdrShim::instance().broadcastHwInfo();
             return;
         }
+        /* ★★ b101 ELECTRIC NOTCH (vibedsp/mains_notch.h) — {type:'mainsnotch', on, hz: 50 | 60}. The LISTENER's own: OFF by
+         *  default, never gated (it shapes only this listener's audio), and hz absent = keep their grid (0 = the server's
+         *  region until they pick):
+         *   · a locked range (own pipeline): ClientDsp::mainsOn / mainsHz → their RxPipeline;
+         *   · a shared dial: their own stream (sessionFx_ → onAudioFxPerListener's FxStream) — never the shared pipeline;
+         *   · a one-listener radio: the one pipeline (mainsShared_). */
+        if (type == "mainsnotch") {
+            const bool on = jsonOn(msg);
+            double hzD = 0; int hz = 0;
+            if (jsonNum(msg, "hz", hzD)) hz = (int)std::lround(hzD) == 60 ? 60 : ((int)std::lround(hzD) == 50 ? 50 : 0);
+            logDsp("electric notch", on);
+            mainsRegionRefresh();
+            if (auto dsp = dspFor(sock)) {
+                const bool was = dsp->mainsOn.exchange(on);
+                const int wasHz = hz ? dsp->mainsHz.exchange(hz) : dsp->mainsHz.load();
+                if (dsp->rx) dsp->rx->setMainsNotch(on, mainsGridFor(dsp->mainsHz.load()));
+                if (was != on || (hz && wasHz != hz)) sendHwInfo(sock);
+                return;
+            }
+            if (sharedFxPerListener()) {
+                const std::string ses = sessionOfSock(sock.get());
+                if (ses.empty()) return;
+                bool changed = false;
+                { std::lock_guard<std::mutex> lk(clientMtx);
+                  SessionAudioFx& f = sessionFx_[ses];
+                  changed = f.mainsOn != on || (hz && f.mainsHz != hz); f.mainsOn = on; if (hz) f.mainsHz = hz; }
+                if (changed) deferHwInfo(sock);
+                return;
+            }
+            const bool was = mainsShared_.exchange(on);
+            const int wasHz = hz ? mainsHzShared_.exchange(hz) : mainsHzShared_.load();
+            rx.setMainsNotch(on, mainsGridFor(mainsHzShared_.load()));
+            if (was != on || (hz && wasHz != hz)) LocalSdrShim::instance().broadcastHwInfo();
+            return;
+        }
         if (type == "wsp") {
             logDsp("weak-signal NR", jsonOn(msg));
             perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, jsonOn(msg));
@@ -30256,6 +30340,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  demodulates in the radio). */
         if (!useIcom())
             j += std::string(",\"hetNotch\":") + ((haveFx && myFx.hetSet ? myFx.hetOn : mine(&ClientDsp::hetOn, hetShared_)) ? "true" : "false");
+        /* ★★ b101 ELECTRIC NOTCH — THIS listener's switch and grid; their presence is the capability (an older server sends
+         *  neither, and no client draws the key). mainsHz is what runs: their pick, else the server's region; mainsHzPicked
+         *  says which, so a client can keep its own remembered pick over the region's. Not on an Icom (no pipeline). */
+        if (!useIcom()) {
+            mainsRegionRefresh();
+            bool mOn; int mHz;
+            if (myDsp) { mOn = myDsp->mainsOn.load(); mHz = myDsp->mainsHz.load(); }
+            else if (haveFx || sharedFxPerListener()) { mOn = haveFx && myFx.mainsOn; mHz = haveFx ? myFx.mainsHz : 0; }
+            else { mOn = mainsShared_.load(); mHz = mainsHzShared_.load(); }
+            j += std::string(",\"mainsNotch\":") + (mOn ? "true" : "false") + ",\"mainsHz\":" + std::to_string(mainsGridFor(mHz))
+               + ",\"mainsHzPicked\":" + (mHz ? "true" : "false");
+        }
         if (!myDsp && sharedFxPerListener()) j += std::string(",\"sharedExtras\":") + (g_vsSharedExtras.load() ? "true" : "false");
         if (haveFx && myFx.nrSet) j += std::string(",\"nrAt\":") + (myFx.nrAtClient ? "\"client\"" : "\"server\"");   // ★ b101
         /* ★★★ DE-EMPHASIS AND STEREO WERE ACCEPTED AND NEVER REPORTED — the same shape again (Stuart,

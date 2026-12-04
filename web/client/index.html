@@ -5635,6 +5635,16 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoA" hidden>VFO A</span></label>
     <div class="seg"><button class="btn" id="notch">OFF</button></div>
   </div>
+  <!-- ★★ b101 ELECTRIC NOTCH (Stuart 12-04): mains hum and buzz — 50 / 60 Hz and only the harmonics measured present —
+       subtracted from THIS listener's audio (the server's vibedsp/mains_notch.h). The listener's own, remembered on this
+       device, OFF by default; the grid starts at the server's region until they pick (the hum is the grid where it was
+       MADE). Stacks with AUTO NOTCH, NR and NB. Shown only by a server that reports it (mainsNotch). -->
+  <div class="mrow" id="enRow" hidden>
+    <label>ELECTRIC NOTCH</label>
+    <div class="seg"><button class="btn" id="enBtn" title="Removes mains hum and buzz — 50 / 60 Hz and its harmonics. Pick the grid the hum comes from: a station abroad may be on the other one.">OFF</button></div>
+    <div class="seg" id="enHz"><button class="btn" id="en50" data-hz="50">50</button><button class="btn" id="en60" data-hz="60">60</button></div>
+  </div>
+  <div class="sqlNote" id="enNote" hidden>Removes mains hum and buzz — 50 / 60 Hz and its harmonics. Pick the grid the hum comes from: a station abroad may be on the other one.</div>
   <!-- ★★★ beta93 VFO B's OWN NR / AUTO NOTCH / NOISE BLANKER (Stuart, 2026-11-24: "maybe needs two sets of nr/nb controls
        for each vfo"). With VFO B on, the three rows above (NR · NB · AN, the status badges' order) are VFO A's (tagged in A's colour) and these are B's — each
        writes only its own VFO and shows only its own VFO's state. Shown only when the server reports B's own (an older

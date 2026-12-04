@@ -641,6 +641,11 @@ export interface SpectrumCallbacks {
     binaural?: Binaural;
     /** ★★ b101 this listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); absent = an older server, not offered */
     hetNotch?: boolean;
+    /** ★★ b101 this listener's ELECTRIC NOTCH (mains hum / buzz) and the grid it runs on — their pick, else the server's
+     *  region (mainsHzPicked says which); absent = an older server, not offered */
+    mainsNotch?: boolean;
+    mainsHz?: number;
+    mainsHzPicked?: boolean;
     /** ★ NFM audio: true = Voice (300 Hz-3 kHz), false = Raw; undefined from a server without it. */
     nfmVoice?: boolean;
     /** ★ TEF-style automatic demodulator bandwidth, and the width it has settled on (Hz). */
@@ -2081,6 +2086,9 @@ export class SpectrumClient {
             agcNew: typeof msg.agcNew === 'boolean' ? msg.agcNew : undefined,   // ★★ b101 AGC New / Old (absent = not offered)
             binaural: parseBinaural(msg.binaural),   // ★★ b101 Binaural AM / I/Q (absent = not offered)
             hetNotch: typeof msg.hetNotch === 'boolean' ? msg.hetNotch : undefined,   // ★★ b101 the whistle notch
+            mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH
+            mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,
+            mainsHzPicked: msg.mainsHzPicked === true,
             nfmVoice: typeof msg.nfmvoice === 'boolean' ? msg.nfmvoice : undefined,
             // ★ Only forward what the server actually stated. `undefined` travels through as
             //   "no opinion" and the renderer leaves that control alone.
@@ -3026,6 +3034,8 @@ export class SpectrumClient {
   setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on, this.nrAt)); this.onNrSent?.(this.nrWantNow()); }
   /** ★★ b101 the WHISTLE NOTCH (the server's vibedsp/het_notch.h) — what AUTO NOTCH switches in the AM family. */
   setHetNotch(on: boolean) { this._send({ type: 'hetnotch', on }); }
+  /** ★★ b101 ELECTRIC NOTCH (the server's vibedsp/mains_notch.h) — this listener's; hz omitted = keep the grid it has. */
+  setMainsNotch(on: boolean, hz?: 50 | 60) { this._send(hz ? { type: 'mainsnotch', on, hz } : { type: 'mainsnotch', on }); }
   /* ★★★ b101 WHERE THIS LISTENER'S NR RUNS (clientNr.ts): 'client' while the page's own engine has the server's per-frame
    *  values, 'server' when not (the server then runs THIS listener's own — never the older apps' master). A
    *  change re-sends the last nr / notch with it, so the server starts or stops this listener's own stream at once. */

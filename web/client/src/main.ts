@@ -2521,6 +2521,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       srvNotchLms = s.notch === true;
       if (typeof s.hetNotch === 'boolean') srvHetNotch = s.hetNotch;
       notchPaint();
+      // ★★ b101 ELECTRIC NOTCH: present = offered (an older server sends nothing and the row stays hidden)
+      if (typeof s.mainsNotch === 'boolean') { srvMains = { on: s.mainsNotch, hz: s.mainsHz === 60 ? 60 : 50, picked: s.mainsHzPicked === true }; mainsPaint(); }
       // ★ Sticky, so it must be RESTORED from the server's own report — the button has to say
       //   what the radio is doing, not what this tab last asked for.
       /* ★★★ THE LABEL GOES THROUGH setToggleTo TOO — IT MUST OBEY THE SAME PRESS GUARD. These
@@ -7537,6 +7539,7 @@ function updateStatus() {
     // ★★ b101 in the AM family the key IS the whistle notch (notchPaint shows its own state) — still an auto notch, so AN
     //    shows there too (Stuart 12-04: "auto notch icon is missing in the control deck, there should be NRxx NB AN")
     const notchOn = on2('notch');
+    const enOn = srvMains !== undefined && on('enBtn') && mainsActsHere();   // ★★ b101 ELECTRIC NOTCH (where it acts)
     /* ★★ BOXED, LIKE THE APP. Two or three bare letters at the end of a dense status row read as
      *  leftover text; the app gives them a tinted pill so they say "this is ON" at a glance, and
      *  the two clients should not disagree about what an enabled setting looks like. */
@@ -7545,7 +7548,7 @@ function updateStatus() {
     const nrSliderPct = Number(($('nr') as HTMLInputElement | null)?.value) || 0;
     // ★★ b101 (Stuart 12-02: "in manual mode for NR just show the static number"): without Adaptive the badge reads the
     //    slider's own percent (NR75) — the listener's value, so an older server that reports no strength reads the same
-    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${Math.min(nrLiveShown, nrSliderPct)}` : `NR${Math.round(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
+    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${Math.min(nrLiveShown, nrSliderPct)}` : `NR${Math.round(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '', enOn ? 'EN' : '']
       .filter(Boolean).map((t) => `<b class="dspTag">${t}</b>`).join('');
   }
   // ★ And say what they MEAN on hover — the row has room for a label, not for a sentence.
@@ -9090,6 +9093,45 @@ function hetNotchMode(): boolean { return srvHetNotch !== undefined && !!spec &&
 function notchPaint() {
   if (hetNotchMode()) setToggleTo('notch', srvHetNotch === true);   // ★ never into the LMS notch's saved pref
   else setToggleTo('notch', srvNotchLms, 'notch');
+}
+/* ★★ b101 ELECTRIC NOTCH (Stuart 12-04: "Keep the Electrical Notch Button but put a 50/60 option in. Status row gets an EN
+ *  badge too"). The server's vibedsp/mains_notch.h on THIS listener's audio — on a shared dial too (their own stream). The
+ *  switch and the grid are the listener's, remembered on this device (prefs mainsNotch / mainsHz) and restated on every
+ *  connect (restorePrefs); until they pick a grid the server's region is shown (its report's mainsHz). It acts in the AM
+ *  family and SSB; the EN badge shows only there, while it is on. */
+let srvMains: { on: boolean; hz: 50 | 60; picked: boolean } | undefined;
+function mainsActsHere(): boolean { const m = spec?.mode ?? ''; return isAmFamily(m) || m === 'usb' || m === 'lsb'; }
+function mainsPrefHz(): 50 | 60 | undefined { const v = prefs()['mainsHz']; return v === 50 || v === 60 ? v : undefined; }
+function mainsPaint() {
+  const row = document.getElementById('enRow'), note = document.getElementById('enNote');
+  if (row) row.hidden = srvMains === undefined;
+  if (note) note.hidden = srvMains === undefined;
+  if (!srvMains) return;
+  if (Date.now() - (recentPress.get('enBtn') ?? 0) < 4000) return;   // ★ a press outranks a report already in flight
+  setToggleTo('enBtn', srvMains.on);
+  const hz = mainsPrefHz() ?? srvMains.hz;
+  document.getElementById('en50')?.classList.toggle('on', hz === 50);
+  document.getElementById('en60')?.classList.toggle('on', hz === 60);
+}
+function mainsWire() {
+  const b = document.getElementById('enBtn') as HTMLButtonElement | null;
+  if (!b || b.dataset.wired) return;
+  b.dataset.wired = '1';
+  const send = (on: boolean, hz?: 50 | 60) => {
+    recentPress.set('enBtn', Date.now());
+    b.classList.toggle('on', on); b.textContent = on ? 'ON' : 'OFF';
+    const h = hz ?? mainsPrefHz() ?? srvMains?.hz ?? 50;
+    document.getElementById('en50')?.classList.toggle('on', h === 50);
+    document.getElementById('en60')?.classList.toggle('on', h === 60);
+    if (srvMains) srvMains = { on, hz: h, picked: srvMains.picked || !!hz };
+    spec?.setMainsNotch(on, hz ?? mainsPrefHz());
+  };
+  b.onclick = () => { const on = !b.classList.contains('on'); savePref('mainsNotch', on); send(on); };
+  for (const id of ['en50', 'en60']) {
+    const e = document.getElementById(id) as HTMLButtonElement | null;
+    if (e) e.onclick = () => { const hz = Number(e.dataset.hz) === 60 ? 60 : 50; savePref('mainsHz', hz); send(b.classList.contains('on'), hz); };
+  }
+  mainsPaint();
 }
 function amSyncSync() {
   notchPaint();   // ★★ b101 called on every mode change too: the AUTO NOTCH key follows the family
@@ -21485,6 +21527,7 @@ function buildMenu() {
       srvNotchLms = on; savePref('notch', on); spec!.setNotch(on);
     };
   }
+  mainsWire();   // ★★ b101 ELECTRIC NOTCH, beside it
   /* ★★★ THE BROADCAST FM ROW IS READ, NEVER ASSERTED (2026-11-03) — pushOnInit=false on all five, like AUTO BW below.
    *  They are the SERVER's (vibe_fm_defaults.h: the owner's defaults or the last listener's), and this used to send the
    *  stored value of each the moment the page loaded. The first paint is the server's own default; the state report
@@ -21916,6 +21959,8 @@ function pushSettingsToServer() {
   const nr = num('nr');             if (nr !== undefined) spec.setNr(nr > 0, nrStrength(nr), prefs()['nrAuto'] === true ? true : undefined);   // ★★★ + Adaptive NR
   const notch = bool('notch');      if (notch !== undefined) spec.setNotch(notch);
   spec.setHetNotch(notch === true);   // ★★★ b101 ONE AUTO NOTCH: the whistle notch follows the same pref (default OFF)
+  // ★★ b101 ELECTRIC NOTCH: the listener's switch and grid, restated on every connect (an older server ignores it)
+  { const en = bool('mainsNotch'), hz = mainsPrefHz(); if (en !== undefined || hz) spec.setMainsNotch(en === true, hz); }
   /* ★★★ NOT THE BROADCAST FM ROW — DE-EMPHASIS, ST, NR, IMS, CEQ, NB (2026-11-03). This re-sent this browser's saved
    *  value of each on EVERY connect, and that is why Stuart kept finding servers with CEQ OFF: one listener switched
    *  it off, the browser saved it, and every visit after re-asserted it — on a one-pipeline radio straight into the

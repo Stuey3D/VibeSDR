@@ -537,6 +537,8 @@ type ToggleProps = {
  *   buffer, notch, binaural, NBX, VOICE/RAW, raw audio, IQ OUT, de-emphasis, stereo, the FM row. A group of choices
  *   shares the `NavRow` its caller wraps it in (left / right between them); a lone one takes a row of its own.
  */
+/** ★★ b101 ELECTRIC NOTCH's hint (Stuart 12-04) — the web's enNote says the same. */
+const ELECTRIC_NOTCH_HELP = 'Removes mains hum and buzz — 50 / 60 Hz and its harmonics. Pick the grid the hum comes from: a station abroad may be on the other one.';
 function Toggle(p: ToggleProps) {
   const row = React.useContext(RowCtx);
   return row >= 0 ? <ToggleKey {...p} /> : <NavRow><ToggleKey {...p} /></NavRow>;
@@ -652,6 +654,9 @@ export interface AudioSheetProps {
   // Auto-notch (all backends)
   notchOn?: boolean;
   onNotch?: (on: boolean) => void;
+  /** ★★ b101 ELECTRIC NOTCH — mains hum / buzz (the server's vibedsp/mains_notch.h), this listener's: on / off and the grid
+   *  (50 | 60). Passed only where the server reports it; absent = no row. */
+  electricNotch?: { on: boolean; hz: 50 | 60; onToggle: (on: boolean) => void; onHz: (hz: 50 | 60) => void };
   /** ★★ V12 BINAURAL TUNING — the audio leans toward the ear on the side the signal lies, centring as you tune
    *  onto it (services/binauralOffset.ts). Every backend: it runs on the audio the app plays. SDRScreen passes
    *  the handler only in a mode with an offset source (not DAB, not FM-DX), so the row hides rather than sit
@@ -780,7 +785,7 @@ export default function AudioSheet({
   kiwiSquelch = 0, onKiwiSquelch, onSquelchDrag, onSquelchDragEnd,
   sqlAuto = false, onSqlAuto, sqlAutoMargin = 12, onSqlAutoMargin, sqlAutoOk = false,
   fmSquelch = -999, onFmSquelch, isFmMode = false,
-  notchOn = false, onNotch, binaural = false, onBinaural,
+  notchOn = false, onNotch, electricNotch, binaural = false, onBinaural,
   binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
@@ -1212,6 +1217,21 @@ export default function AudioSheet({
               <View style={{ flex: 1 }} />
               <Toggle label={dspB.notch ? 'ON' : 'OFF'} on={dspB.notch} onPress={() => dspB.onNotch(!dspB.notch)} />
             </View>
+          )}
+          {/* ★★ b101 ELECTRIC NOTCH (Stuart 12-04) — beside AUTO NOTCH, as on the web: ON / OFF, then 50 · 60 (one lit). The
+              listener's own, remembered on this device; stacks with AUTO NOTCH, NR and NB. */}
+          {electricNotch && (
+            <>
+              <NavRow><View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 78 }]}>ELECTRIC NOTCH</Text>
+                <View style={st.keyWrapEnd}>
+                  <Toggle label={electricNotch.on ? 'ON' : 'OFF'} on={electricNotch.on} onPress={() => electricNotch.onToggle(!electricNotch.on)} padH={10} marginLeft={6} />
+                  <Toggle label="50" on={electricNotch.hz === 50} onPress={() => electricNotch.onHz(50)} padH={10} marginLeft={12} a11y="Mains 50 hertz" />
+                  <Toggle label="60" on={electricNotch.hz === 60} onPress={() => electricNotch.onHz(60)} padH={10} marginLeft={6} a11y="Mains 60 hertz" />
+                </View>
+              </View></NavRow>
+              <Text style={st.iqNote}>{ELECTRIC_NOTCH_HELP}</Text>
+            </>
           )}
 
           {noiseGroup && <View style={st.groupRule} />}

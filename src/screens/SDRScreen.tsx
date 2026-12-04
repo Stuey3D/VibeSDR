@@ -248,7 +248,7 @@ import { useTheme }                                     from '../contexts/ThemeC
 
 import WaterfallView   from '../components/WaterfallView';
 import RotateFade from '../components/RotateFade';
-import ControlsBar, { createMeterBus, meterText, setNrBadgeText, type MeterValues } from '../components/ControlsBar';
+import ControlsBar, { createMeterBus, meterText, setNrBadgeText, setEnBadge, type MeterValues } from '../components/ControlsBar';
 import { setDrumHaptics } from '../components/DrumWheel';
 import { sweepTargetRate, createHoldSweep } from '../components/TunerKeys';
 import KeyboardShortcuts from '../components/KeyboardShortcuts';
@@ -496,6 +496,8 @@ const NFM_VOICE_KEY = 'lsv_nfm_voice';
 /** ★★ b101 AGC NEW / OLD (the hiss ease) — the listener's choice, remembered GLOBALLY like NFM Voice ('1' / '0'; absent =
  *  the server's default, NEW). Stated to a VibeServer once per connection when it differs (onFmDsp). */
 const AGC_NEW_KEY = 'lsv_agc_new';
+const MAINS_NOTCH_KEY = 'lsv_mains_notch';   // ★★ b101 ELECTRIC NOTCH: '1' / '0' — this listener's switch
+const MAINS_HZ_KEY = 'lsv_mains_hz';         // ★★ b101 …and their grid ('50' / '60'; absent = the server's region)
 const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch: '0' = this listener switched it off
 /** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
 const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
@@ -1668,6 +1670,24 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     AsyncStorage.getItem(HET_NOTCH_KEY).then((v) => { if (v === '0' || v === '1') hetNotchWantRef.current = v === '1'; }).catch(() => {});
   }, []);
+  /* ★★ b101 ELECTRIC NOTCH (Stuart 12-04) — mains hum / buzz, the server's vibedsp/mains_notch.h on THIS listener's audio
+   *  (their own stream on a shared dial). Offered where the server reports `mainsNotch`; the switch and the grid are the
+   *  listener's, remembered on this device and stated once a connection (as the whistle notch). Default OFF; the grid is
+   *  the server's region until they pick. The web page does the same (main.ts mainsWire). */
+  const [mainsKnown, setMainsKnown] = useState(false);
+  const [mainsOn, setMainsOn] = useState(false);
+  const [mainsHz, setMainsHz] = useState<50 | 60>(50);
+  const mainsWantRef = useRef<boolean | null>(null);
+  const mainsHzWantRef = useRef<50 | 60 | null>(null);
+  const mainsSentRef = useRef(false);
+  const mainsPressAt = useRef(0);
+  useEffect(() => {
+    AsyncStorage.multiGet([MAINS_NOTCH_KEY, MAINS_HZ_KEY]).then((kv) => {
+      const on = kv[0]?.[1], hz = kv[1]?.[1];
+      if (on === '0' || on === '1') mainsWantRef.current = on === '1';
+      if (hz === '50' || hz === '60') mainsHzWantRef.current = hz === '60' ? 60 : 50;
+    }).catch(() => {});
+  }, []);
   const [netNotch,      setNetNotch]      = useState(false);  // auto notch — NETWORK (UberSDR/OWRX/Kiwi)
   /** ★ 0 sensitive, 1 linear, 2 free — SDR++'s three modes. See AirspySource::GainMode.
    *  ★ DECLARED UP HERE WITH THE OTHER REMEMBERED HARDWARE SETTINGS, not down with the rest of the
@@ -2275,6 +2295,20 @@ export default function SDRScreen({ route, navigation }: Props) {
     const rc = hwClient();
     if (rc) { setHwNotch(on); rc.setNotch?.(on); }
   }, [hetNotchOnly, hwClient]);
+  const sendMains = useCallback((on: boolean, hz: 50 | 60 | null) => {
+    mainsPressAt.current = Date.now();
+    (client.current as { setMainsNotch?: (on: boolean, hz?: 50 | 60) => void } | null)?.setMainsNotch?.(on, hz ?? undefined);
+  }, []);
+  const onMainsNotch = useCallback((on: boolean) => {
+    mainsWantRef.current = on; setMainsOn(on);
+    AsyncStorage.setItem(MAINS_NOTCH_KEY, on ? '1' : '0').catch(() => {});
+    sendMains(on, mainsHzWantRef.current);
+  }, [sendMains]);
+  const onMainsHz = useCallback((hz: 50 | 60) => {
+    mainsHzWantRef.current = hz; setMainsHz(hz);
+    AsyncStorage.setItem(MAINS_HZ_KEY, String(hz)).catch(() => {});
+    sendMains(mainsWantRef.current ?? false, hz);
+  }, [sendMains]);
   const onAgcNew = useCallback((on: boolean) => {
     agcNewPressAt.current = Date.now(); agcNewWantRef.current = on; setAgcNew(on);
     (client.current as { setAgcNew?: (on: boolean) => void } | null)?.setAgcNew?.(on);
@@ -5101,6 +5135,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     setNrBadgeText(nrBadgeText({ serverNr: serverNrOn, level: hwNrLevel, adaptive: hwNrAuto, live: hwNrLive }));
   }, [serverNrOn, hwNrAuto, hwNrLevel, hwNrLive]);
+  // ★★ b101 ELECTRIC NOTCH's EN badge: on, and in a mode it acts in (the AM family, SSB)
+  useEffect(() => {
+    setEnBadge(mainsKnown && mainsOn && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb'));
+  }, [mainsKnown, mainsOn, status.mode]);
   // Kiwi squelch is a CLIENT-SIDE dBFS gate (the server SNR-based squelch is
   // unreliable). Threshold in dBm: −130 = Off (open), up to −20. Driven from the
   // S-meter dBm in onSMeter → native setSquelchOpen, with a short release tail.
@@ -8763,6 +8801,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         nfmVoiceSentRef.current = false;
         agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
+        mainsSentRef.current = false;      // ★★ b101 …and ELECTRIC NOTCH: a new session starts OFF — restate the remembered
         hetNotchSentRef.current = false;   // ★★ b101 …and the whistle notch: a new session starts ON — restate a remembered OFF   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
@@ -9794,6 +9833,18 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (want !== st.hetNotch) c?.setHetNotch?.(want);
             setHetNotch(want);
           } else if (Date.now() - hetNotchPressAt.current > 4000) setHetNotch(st.hetNotch);
+        }
+        /* ★★ b101 ELECTRIC NOTCH — the server's word, and the remembered switch + grid stated once a connection */
+        if (typeof st.mainsNotch === 'boolean') {
+          setMainsKnown(true);
+          const c = client.current as { setMainsNotch?: (on: boolean, hz?: 50 | 60) => void } | null;
+          const srvHz: 50 | 60 = st.mainsHz === 60 ? 60 : 50;
+          if (!mainsSentRef.current) {
+            mainsSentRef.current = true;
+            const want = mainsWantRef.current ?? false, wantHz = mainsHzWantRef.current;
+            if (want !== st.mainsNotch || (wantHz !== null && wantHz !== srvHz)) c?.setMainsNotch?.(want, wantHz ?? undefined);
+            setMainsOn(want); setMainsHz(wantHz ?? srvHz);
+          } else if (Date.now() - mainsPressAt.current > 4000) { setMainsOn(st.mainsNotch); setMainsHz(mainsHzWantRef.current ?? srvHz); }
         }
         /* ★★ b101 AGC NEW / OLD — the server's word, and the remembered choice stated once a connection (as NFM Voice) */
         if (typeof st.agcNew === 'boolean') {
@@ -16596,7 +16647,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ b101 12-04 BINAURAL (renamed BINAURAL TUNING) + BINAURAL AM / I/Q: named here — Binaural Tuning's row is drawn
       //    wherever binauralModeOk (not DAB, not an Icom); AM / I/Q only on a VibeServer in a mode its hwinfo `binaural`
       //    lists. The whole sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
+      // ★★ b101 12-04 ELECTRIC NOTCH (a new AudioSheet row under AUTO NOTCH, VibeServer only): named here; the whole
+      //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch, binaural rows) — unchanged.
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option \u2014 on a VibeServer, Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
@@ -19737,6 +19790,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         isFmMode={status.mode === 'fm' || status.mode === 'nfm'}
         notchOn={hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
         onNotch={hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch)}
+        electricNotch={mainsKnown ? { on: mainsOn, hz: mainsHz, onToggle: onMainsNotch, onHz: onMainsHz } : undefined}   /* ★★ b101 */
         /* ★ V12 binaural tuning — offered only where an offset source exists: never DAB (or any whole-profile
              mode). (FM-DX is not this screen — it has no spectrum to read, and no row.) */
         binaural={binaural}

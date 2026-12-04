@@ -463,7 +463,10 @@ export interface SDRCallbacks {
                       /** ★★ b101 AGC New (the hiss ease) / Old — THIS listener's; undefined from a server without it. */
                       agcNew?: boolean;
                       /** ★★ b101 THIS listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); undefined from a server without it. */
-                      hetNotch?: boolean }) => void;
+                      hetNotch?: boolean;
+                      /** ★★ b101 THIS listener's ELECTRIC NOTCH (mains hum / buzz) and the grid it runs on — their pick, else the
+                       *  server's region (mainsHzPicked); undefined from a server without it (no row is drawn). */
+                      mainsNotch?: boolean; mainsHz?: 50 | 60; mainsHzPicked?: boolean }) => void;
   /** ★★ b101 BINAURAL AM / I/Q — hwinfo's `binaural` (services/binauralModes.ts), THIS listener's. Called only when the
    *  server sends the key: one that never does (older VibeServer, any other backend) draws neither row. */
   onBinauralCaps?: (caps: BinauralCaps) => void;
