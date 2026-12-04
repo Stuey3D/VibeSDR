@@ -79,6 +79,9 @@ The reference must be a different-frequency copy, never a decode of the same IQ:
 - Test: `tools/wefax-bench/test_simulcast_score.py`, registered in `scripts/run-tests.sh`. It runs a synthetic check
   every time. The corpus check exits 3 (NOT RUN) when the folder is not there.
 
+A whole-corpus run takes about 2 s per copy (about 15 min for all 274 sets) on one core. On Stuart's Mac, run it as
+`nice -n 15 /Users/stuey3d/VibeSDR/.claude/build-lock.sh python3 …`, so only one heavy job runs at a time.
+
 ## Limits
 
 - Gallery PNGs are **finished** pictures. Repair, alignment and crisp were applied on the server, so an image step that

@@ -202,6 +202,8 @@ def cmd_score(a):
                              "t_rad": int(t_rad[sl][cv].mean() > 0.5), "t_trk": int(t_trk[sl][cv].mean() > 0.5),
                              "r_rad": int(r_rad[sl].mean() > 0.5), "r_trk": int(r_trk[sl].mean() > 0.5)})
             print(f"{s['id']} {c['khz']} vs {ref['khz']}: corr {sm['corr']} edgeF1 {sm['edge_f1']} dx0 {sm['dx0']}", flush=True)
+            pf.flush()
+            bf.flush()
     pf.close()
     bf.close()
 
