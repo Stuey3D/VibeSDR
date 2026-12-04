@@ -6,7 +6,7 @@
 //                  android/app/src/main/cpp/vibedsp/fft.cpp pffft.o kiss_fft.o kiss_fftr.o -o radar_cpu
 //   armhf (Pi 2):  the same in vibeserver-cross:bookworm-armhf with arm-linux-gnueabihf-g++ -marm -mcpu=cortex-a7 -mfpu=neon-vfpv4
 //                  -mfloat-abi=hard -static (tools/radar-bench/build-armhf.sh). Copy to /tmp, run, delete.
-#include "vibe_periodic_cancel.h"
+#include "vibe_periodic_cancel_bench.h"   // the benchmark's own dec_airm figure too
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -53,5 +53,7 @@ int main() {
             }
         }
     }
+    std::printf("  dec_airm (the benchmark row: centred, removing a 39.95 Hz radar at 12 kS/s): %.4f %% — on below %.1f %%\n",
+                vibe::pcbench::activePct(), 1.5);
     return 0;
 }

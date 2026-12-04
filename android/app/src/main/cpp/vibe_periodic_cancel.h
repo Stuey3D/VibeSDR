@@ -150,8 +150,8 @@ public:
     // ── the rules (named, so the tests and the notes can quote them) ──
     static constexpr double kMinHz = 5.0, kMaxHz = 100.0;      ///< repetition rates searched
     static constexpr double kWinSec = 0.6;                     ///< the detection window
-    static constexpr double kIdleEverySec = 3.0;               ///< STANDING BY: a cheap decimated check this often
-    static constexpr double kCoarseRate = 3000.0;             ///< …on the IQ boxcar-averaged down to ≥ this rate
+    static constexpr double kIdleEverySec = 5.0;               ///< STANDING BY: a cheap decimated check this often
+    static constexpr double kCoarseRate = 1500.0;             ///< …on the IQ boxcar-averaged down to ≥ this rate
     static constexpr double kCoarseRho = 0.35, kCoarseContrast = 0.25;   ///< …that wakes the full-rate check
     static constexpr double kCandEverySec = 1.0;               ///< …while a find is being confirmed
     static constexpr double kEngEverySec = 2.0;                ///< …while engaged (drift, release)
@@ -168,7 +168,9 @@ public:
     // ── the CENTRED template (Stuart 12-03: "a slight delay is tolerable" for WEFAX) ──
     static constexpr double kCentreSec = 0.3;                  ///< the fixed latency (W periods either side fit in it)
     static constexpr int kCentreW = 10;                        ///< neighbours either side at most (the prototype's best)
-    static constexpr int kCTaps = 8;                           ///< fractional taps per neighbour (1 when P is whole)
+    static constexpr int kCTaps = 4;                           ///< fractional taps per neighbour (1 when P is whole): 4 = 8 on the
+                                                               ///< synthetic fractional radar (−18.0 dB either way: the 20 neighbours'
+                                                               ///< different fractions average the reads' errors), half the cost
 
     /** CENTRED (true): the template is the mean of the W periods BEFORE and the W AFTER each sample (W = min(10, what
      *  fits in kCentreSec)), each turned by its own phase advance — the prototype's best — at a FIXED latency of
@@ -260,6 +262,8 @@ private:
         win_ = (int)std::lround(rate * kWinSec);
         if (lmax_ > win_ / 2) lmax_ = win_ / 2;
         delay_ = centred_ ? (int)std::lround(kCentreSec * rate) : 0;
+        dlN_ = 1; while (dlN_ < delay_ + kMaxChunk + 1) dlN_ <<= 1;
+        if (centred_) dl_.assign((size_t)dlN_, cf32(0, 0)); else dl_.clear();
         fftN_ = 1; while (fftN_ < win_ + std::max(lmax_, win_ / 2) + 2) fftN_ <<= 1;   // linear (no wrap) out to the refinement's lags
         int need = std::max(win_ + 16, 2 * (lmax_ + kTaps) + kMaxChunk + 64);
         if (centred_) need = std::max(need, 2 * delay_ + 2 * kCTaps + 2 * kMaxChunk + 64);
@@ -296,10 +300,12 @@ private:
     void standby_(const cf32* x, int c) {
         const float* f = reinterpret_cast<const float*>(x);
         float ar = (float)dAcc_.real(), ai = (float)dAcc_.imag();
-        int k = dIn_;
-        for (int i = 0; i < c; ++i) {
-            ar += f[2 * i]; ai += f[2 * i + 1];
-            if (++k == dD_) { dRing_[(size_t)dPos_] = cf32(ar, ai); if (++dPos_ == dWin_) dPos_ = 0; ++dCount_; ar = ai = 0; k = 0; }
+        int k = dIn_, i = 0;
+        while (i < c) {   // whole runs up to the next kept value: a plain sum, no per-sample test
+            const int run = std::min(c - i, dD_ - k);
+            for (int j = 0; j < run; ++j) { ar += f[2 * (i + j)]; ai += f[2 * (i + j) + 1]; }
+            i += run; k += run;
+            if (k == dD_) { dRing_[(size_t)dPos_] = cf32(ar, ai); if (++dPos_ == dWin_) dPos_ = 0; ++dCount_; ar = ai = 0; k = 0; }
         }
         dAcc_ = std::complex<double>(ar, ai); dIn_ = k;
     }
@@ -336,8 +342,10 @@ private:
     void designDelay_(double P) {
         pint_ = (int)std::floor(P);
         double mu = P - pint_;
-        if (mu < 1e-4) mu = 0;
-        if (mu > 1 - 1e-4) { mu = 0; pint_ += 1; }
+        // a whole-sample read while the mean age (1/(1−α) periods) is ≤ 0.1 rad out at the tap's edge (3.2 kHz)
+        const double snap = rate_ > 0 ? 0.1 * rate_ / (2.0 * M_PI * 3200.0) * (1.0 - kAlpha) : 1e-4;
+        if (mu < snap) mu = 0;
+        if (mu > 1 - snap) { mu = 0; pint_ += 1; }
         if (mu == 0) { taps_ = 1; half_ = 0; h_.assign(1, 1.0f); }
         else {
             taps_ = kTaps; half_ = kTaps / 2;
@@ -473,7 +481,8 @@ private:
         period_ = P;
         cW_ = std::max(1, std::min(kCentreW, (int)std::floor((delay_ - kCTaps / 2 - 2) / P)));
         const double Pr = std::round(P);
-        cWhole_ = std::fabs(P - Pr) * cW_ < 0.05;   // ≤ 0.05 sample off at the farthest neighbour: one tap each
+        // whole-sample reads while the farthest neighbour is ≤ 0.1 rad out at the tap's edge (3.2 kHz): 0.06 sample at 12 kS/s
+        cWhole_ = std::fabs(P - Pr) * cW_ < 0.1 * rate_ / (2.0 * M_PI * 3200.0);
         cOff_.clear(); cH_.clear(); cJ_.clear();
         for (int side = 0; side < 2; ++side)        // 0 = the future (+jP), 1 = the past (−jP)
             for (int j = 1; j <= cW_; ++j) {
@@ -509,24 +518,39 @@ private:
         int done = 0;
         while (done < n) {
             const int c = std::min(n - done, kMaxChunk);
-            writeX_(x + done, c);                              // ★ centred: the ring IS the delay line, so it is always written
-            if (state_ == Idle) standby_(x + done, c);
+            const bool standby = state_ == Idle && mix_ <= 0;
+            if (standby) standby_(x + done, c);
+            else writeX_(x + done, c);                         // the full-rate split history: only while finding / removing
+            const int64_t m0 = (int64_t)written_ - delay_;     // the output's first instant
+            const bool comb = !standby && combOn_() && !cOff_.empty() && m0 - (int64_t)std::ceil(cW_ * period_) - kCTaps >= 0;
+            // ★★ STANDING BY (Pi 2 12-04: 0.14 % of a core with the split ring written and read back): the delay line is a
+            //    plain ring of the samples as they came — one copy in, one copy out, nothing split or doubled
+            delayLine_(x + done, c, comb);
             written_ += (uint64_t)c;
-            const int64_t m0 = (int64_t)written_ - c - delay_;   // the output's first instant
-            const bool comb = combOn_() && !cOff_.empty() && m0 - (int64_t)std::ceil(cW_ * period_) - kCTaps >= 0;
             if (comb) runCentred_(x + done, c, (uint64_t)m0);
-            else copyDelayed_(x + done, c, m0);
             done += c;
             if (written_ >= nextCheck_) check_();
         }
         return true;   // ★ the block always holds the (delayed) output in centred mode
     }
-    void copyDelayed_(cf32* x, int c, int64_t m0) {
-        int z = 0;
-        if (m0 < 0) { z = (int)std::min<int64_t>(c, -m0); for (int i = 0; i < z; ++i) x[i] = cf32(0, 0); }
-        if (z >= c) return;
-        const int b = (int)((uint64_t)(m0 + z) & (uint64_t)(ringN_ - 1));
-        pcsimd::join(&xr_[(size_t)b], &xi_[(size_t)b], x + z, c - z);
+    /** The delay line: `x` goes in at written_, and (unless the comb writes the output itself) out comes the sample delay_
+     *  older — zeros until the line has filled. Two memcpys (each in at most two pieces round the ring). */
+    void delayLine_(cf32* x, int c, bool combWrites) {
+        const uint64_t w = written_, M = (uint64_t)(dlN_ - 1);
+        if (!combWrites) {   // out first: what comes out is delay_ (> kMaxChunk) older, never what goes in now
+            tmp_.resize((size_t)c);
+            for (int i = 0; i < c; ) {
+                const int64_t m = (int64_t)(w + (uint64_t)i) - delay_;
+                if (m < 0) { const int z = (int)std::min<int64_t>(c - i, -m); for (int k = 0; k < z; ++k) tmp_[(size_t)(i + k)] = cf32(0, 0); i += z; continue; }
+                const int b = (int)((uint64_t)m & M), run = std::min(c - i, dlN_ - b);
+                std::memcpy(&tmp_[(size_t)i], &dl_[(size_t)b], sizeof(cf32) * (size_t)run); i += run;
+            }
+        }
+        for (int i = 0; i < c; ) {
+            const int b = (int)((w + (uint64_t)i) & M), run = std::min(c - i, dlN_ - b);
+            std::memcpy(&dl_[(size_t)b], x + i, sizeof(cf32) * (size_t)run); i += run;
+        }
+        if (!combWrites) std::memcpy(x, tmp_.data(), sizeof(cf32) * (size_t)c);
     }
     bool runCentred_(cf32* x, int c, uint64_t m0) {
         using namespace pcsimd;
@@ -727,21 +751,73 @@ private:
         f.ok = true;
         return f;
     }
+    /** r[L] = Σ x[n+L]·conj(x[n]) over the newest win_ samples (n < win_ − L), four lanes wide; into fa_[L]. */
+    void lagInto_(int L) {
+        const int s = (int)((written_ - (uint64_t)win_) & (uint64_t)(ringN_ - 1));
+        double re = 0, im = 0;
+        corr_(&xr_[(size_t)s], &xi_[(size_t)s], win_, L, re, im);
+        fa_[(size_t)L] = cf32((float)re, (float)im);
+    }
+    /** Σ v[n+L]·conj(v[n]), n < len − L, on split arrays — four lanes, float within 1024, double across. */
+    static void corr_(const float* ar, const float* ai, int len, int L, double& re, double& im) {
+        using namespace pcsimd;
+        const int n = len - L;
+        re = 0; im = 0;
+        for (int b0 = 0; b0 < n; b0 += 1024) {   // float lanes over 1024, double across: no loss on a long window
+            const int b1 = std::min(n, b0 + 1024);
+            V vr = set1(0), vi = set1(0);
+            int i = b0;
+            for (; i + 4 <= b1; i += 4) {
+                const V xr = ld(ar + i + L), xi = ld(ai + i + L), yr = ld(ar + i), yi = ld(ai + i);
+                vr = add(vr, add(mul(xr, yr), mul(xi, yi)));
+                vi = add(vi, sub(mul(xi, yr), mul(xr, yi)));
+            }
+            float er = 0, ei = 0;
+            for (; i < b1; ++i) { er += ar[i + L] * ar[i] + ai[i + L] * ai[i]; ei += ai[i + L] * ar[i] - ar[i + L] * ai[i]; }
+            re += (double)hsum(vr) + er; im += (double)hsum(vi) + ei;
+        }
+    }
+    /** ENGAGED: the known period re-measured from the lags round P and round the farthest k·P in the window (the sinc
+     *  interpolation reads ±8 lags), and its contrast against four lags that are no multiple of it. */
+    Found track_() {
+        Found f;
+        const int need = (int)std::ceil(0.5 * win_) + 12;
+        if ((int)fa_.size() < need) fa_.resize((size_t)need);
+        std::fill(fa_.begin(), fa_.end(), cf32(0, 0));
+        lagInto_(0);
+        const double r0 = fa_[0].real();
+        if (!(r0 > 0)) return f;
+        auto rhoAt = [&](int L) { lagInto_(L); return std::abs(fa_[(size_t)L]) / (r0 * (double)(win_ - L) / win_); };
+        const int p0 = (int)std::lround(period_);
+        for (int L = std::max(1, p0 - 10); L <= p0 + 10; ++L) lagInto_(L);
+        double P = peakIn_(period_ - 1.0, period_ + 1.0);
+        f.rho = std::abs(rAt_(P)) / (r0 * (double)(win_ - P) / win_);
+        f.phase = std::arg(rAt_(P));
+        const int k = std::max(1, (int)((0.5 * win_ - 12) / P));
+        if (k >= 2) {
+            const int c = (int)std::lround(k * P);
+            for (int L = c - 10; L <= c + 10; ++L) lagInto_(L);
+            const double tk = peakIn_(k * P - 1.5, k * P + 1.5);
+            const double rk = std::abs(rAt_(tk)) / (r0 * (double)(win_ - tk) / win_);
+            if (rk >= 0.5 * f.rho) P = tk / k;
+        }
+        double base = 0; int nb = 0;
+        for (double q : { 0.37, 0.63, 1.41, 1.59 }) { const int L = (int)std::lround(q * period_); if (L > 12 && L < need - 12) { base += rhoAt(L); ++nb; } }
+        f.contrast = f.rho - (nb ? base / nb : 0.0);
+        f.P = P; f.ok = true;
+        return f;
+    }
     /** The coherent (periodic) share of a stream's last win_ samples at the period: max |Σ v[n]·conj(v[n−L])| / Σ |v|² over
      *  the whole lags round P — measured the same way on the input and on the output. */
     double periodicShare_(const std::vector<float>& r, const std::vector<float>& im, double& power) const {
         // centred: the residual exists up to the output's instant, delay_ behind the newest input — both measured there
         const int s = (int)((written_ - (uint64_t)delay_ - (uint64_t)win_) & (uint64_t)(ringN_ - 1));
-        double best = 0, p = 0;
-        for (int i = 0; i < win_; ++i) p += (double)r[(size_t)(s + i)] * r[(size_t)(s + i)] + (double)im[(size_t)(s + i)] * im[(size_t)(s + i)];
+        double best = 0, p = 0, q = 0;
+        corr_(&r[(size_t)s], &im[(size_t)s], win_, 0, p, q);
         for (int L = (int)std::floor(period_) - 1; L <= (int)std::ceil(period_) + 1; ++L) {
             if (L <= 0 || L >= win_) continue;
             double a = 0, bq = 0;
-            for (int i = L; i < win_; ++i) {
-                const size_t u = (size_t)(s + i), v = (size_t)(s + i - L);
-                a += (double)r[u] * r[v] + (double)im[u] * im[v];
-                bq += (double)im[u] * r[v] - (double)r[u] * im[v];
-            }
+            corr_(&r[(size_t)s], &im[(size_t)s], win_, L, a, bq);
             best = std::max(best, std::sqrt(a * a + bq * bq));
         }
         power = p;
@@ -761,7 +837,9 @@ private:
             return;
         }
         if (written_ < (uint64_t)win_) return;
-        Found f = detect_();
+        // ★★ ENGAGED: the period is known — only the lags round P and k·P are measured, directly (no FFT; Pi 2 12-04: the
+        //    full search every 2 s was over half of the engaged cost)
+        Found f = state_ == Engaged && period_ > 0 ? track_() : detect_();
         info_.checks++;
         info_.rho = f.rho; info_.contrast = f.contrast;
         const bool comb = state_ == Candidate || state_ == Engaged;
@@ -825,6 +903,8 @@ private:
     void noteFound_(const Found& f) { info_.periodSamples = period_; info_.hz = rate_ / period_; (void)f; }
 
     bool enabled_ = false, centred_ = false, acq_ = false, hold_ = false;
+    std::vector<cf32> dl_, tmp_;   // the centred delay line (interleaved, single) and the out-copy
+    int dlN_ = 1;
     // the standby detector
     int dD_ = 1, dWin_ = 0, dLmin_ = 2, dLmax_ = 2, dFft_ = 0, dPos_ = 0, dIn_ = 0;
     uint64_t dCount_ = 0;
