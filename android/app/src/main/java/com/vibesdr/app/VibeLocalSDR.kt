@@ -402,6 +402,9 @@ object VibeLocalSDR {
     /** ★★ V12 beta96 the standalone AIR & SEA map's limits: viewers at once (0 = no limit), minutes each (0 = none). Live. */
     fun setAirSeaViewers(maxViewers: Int, minutes: Int) { ensureLoaded(); nativeSetAirSeaViewers(maxViewers, minutes) }
     private external fun nativeSetAirSeaViewers(maxViewers: Int, minutes: Int)
+    /** ★★ b101 LIVE NOW's limit (vibe_gallery_live.h): how many may watch a gallery item being received at once (0 = no limit). */
+    fun setGalleryLiveViewers(maxViewers: Int) { ensureLoaded(); nativeSetGalleryLiveViewers(maxViewers) }
+    private external fun nativeSetGalleryLiveViewers(maxViewers: Int)
     /** ★★★ …and where its DX log lives (written every ~5 min when changed, and at shutdown). */
     fun setDxLogFile(path: String) { ensureLoaded(); nativeSetDxLogFile(path) }
     private external fun nativeSetDxLogFile(path: String)

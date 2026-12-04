@@ -1090,6 +1090,11 @@ struct ServerConfig {
      *  may keep it open (0 = no limit, the default) — a turn lapses after an absence as long as the limit, as a radio's. */
     int         mapViewers = 20;
     int         mapTimeMin = 0;
+    /** ★★ b101 LIVE NOW's limit (android/app/src/main/cpp/vibe_gallery_live.h — Stuart 12-04, "like the map"): how many may
+     *  watch an item being received at once, across the whole server (0 = no limit; default 10). Counted machine-wide by
+     *  open viewer sockets; a viewer past it is told "Live view full — try again shortly" and can still browse the saved
+     *  items. Viewers take no radio and are never counted as listeners. */
+    int         galleryLiveViewers = 10;
     /** ★★ V12 beta90 PSK REPORTER (android/app/src/main/cpp/vibe_spot_report.h, docs/v12/PSK-REPORTER.md) — MACHINE-level,
      *  beside Background Decoding on the setup page: every radio's digital spots go to PSK Reporter under ONE receiver
      *  callsign. OFF by default; nothing is sent without `pskrCall`. `pskrAntenna` is free text ("" = each radio's own

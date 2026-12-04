@@ -6681,6 +6681,18 @@ static LocalSdrShim::ConfigPersistFn g_vsConfigPersist;
 static LocalSdrShim::EibiFn        g_vsEibiFn;
 static LocalSdrShim::SolarFn       g_vsSolarFn;
 static LocalSdrShim::RadiosFn      g_vsRadiosFn;
+// ★★ b101 LIVE NOW: the other radio processes' live rows (main.cpp asks them over loopback; cached there)
+static std::mutex                      g_galLivePeersMtx;
+static LocalSdrShim::GalleryLivePeersFn g_galLivePeersFn;
+/** ★★ b101 LIVE NOW's count for gallery.json ("liveNow" — the landing's "· N live now"): this process's rows + the other
+ *  radio processes' (the same cached answer live.json merges). */
+static size_t galleryLiveNow() {
+    size_t n = vibe::galive::registry().shownCount(vibe::galive::nowMs());
+    LocalSdrShim::GalleryLivePeersFn pf;
+    { std::lock_guard<std::mutex> lk(g_galLivePeersMtx); pf = g_galLivePeersFn; }
+    if (pf) { const std::string p = pf(); for (size_t at = 0; (at = p.find("{\"id\":", at)) != std::string::npos; at += 6) ++n; }
+    return n;
+}
 /** ★ Declared HERE, beside the radios handler, because the route that reads it is a thousand lines
  *  above the setter that fills it — see setUnlockHandler. */
 static LocalSdrShim::UnlockFn      g_vsUnlockFn;
@@ -30890,6 +30902,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
 
+        // ★★ b101 LIVE NOW: a viewer of an item being received — the gallery's read rule (the server PIN; private = owner only)
+        if (reqPath == "/vibeserver/gallery/live/ws" && !wsKey.empty()) {
+            if (!vsServerPinHttpOk(sock, reqLine)) { sock->close(); return; }
+            if (!g_galleryPublic.load() && !adminOkFor(reqLine, sock)) {
+                sock->sendstr("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); sock->close(); return;
+            }
+            galleryLiveWs(sock, wsKey, reqLine);
+            return;
+        }
         if (reqPath == "/ws/iq" && !wsKey.empty()) {
             // ★ The raw IQ stream over a WebSocket, for the tunnel. The TOKEN is the credential —
             //   minted with the session's IQ out, dies with it. No PIN pre-flight: the token proves
@@ -33584,6 +33605,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 reply("200 OK", "application/json", vibe::spotreport::Reporter::shared().ranksJson());
                 return;
             }
+            /* ★★ b101 LIVE NOW (vibe_gallery_live.h): the items being received right now — this process's, and (not asked with
+             *  ?local=1 — that is how the other processes ask) every other radio process's on the machine, each with the
+             *  route to its radio ("via"). {"live":true,"items":[…],"max":M} + "watching" (the box's viewers) for the owner only:
+             *  the public figures never change. One loopback round per peer at most every few seconds (main.cpp caches). */
+            if (path == "/vibeserver/gallery/live.json") {
+                const int64_t now = vibe::galive::nowMs();
+                std::string rows = vibe::galive::enabled().load() ? vibe::galive::registry().rowsJson(g_vsPathPrefix, now) : std::string();
+                if (qv("local") != "1" && vibe::galive::enabled().load()) {
+                    LocalSdrShim::GalleryLivePeersFn pf;
+                    { std::lock_guard<std::mutex> lk(g_galLivePeersMtx); pf = g_galLivePeersFn; }
+                    const std::string peers = pf ? pf() : std::string();
+                    if (!peers.empty()) rows += (rows.empty() ? "" : ",") + peers;
+                }
+                std::string j = "{\"live\":" + std::string(vibe::galive::enabled().load() ? "true" : "false") + ",\"items\":[" + rows
+                              + "],\"max\":" + std::to_string(vibe::galive::gate().max());
+                if (adminOkFor(reqLine, sock)) { vibe::galive::gate().setDir(vsDecoderSlotDir()); j += ",\"watching\":" + std::to_string(vibe::galive::gate().inUse()); }
+                reply("200 OK", "application/json", j + "}");
+                return;
+            }
             if (path == "/vibeserver/gallery.json") {
                 std::string kind;
                 // ★ Digits too (beta 4, the Lenovo): "ft8" was cut to "ft", so the FT8 tab matched nothing while ALL showed it.
@@ -33623,6 +33663,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                            galleryViewOf(qv("dx"), qv("find"), qv("sort")));
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
                 j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,");   // ★★ b101 rot: ?rot= on a picture
+                // ★★ b101 LIVE NOW: this server streams items being received ("live":true — the clients draw the row only
+                //    then; an older server says nothing and shows nothing new) and how many there are now — the landing's
+                //    GALLERY caption reads it from the one request it already makes ("· 2 live now"), never a new poll.
+                if (vibe::galive::enabled().load() && g.enabled()) j.insert(1, "\"live\":true,\"liveNow\":" + std::to_string(galleryLiveNow()) + ",");
                 // ★ beta92 a client that asked since= (even 0 = ALL) is told this server knows it — it draws the range keys
                 //   only then (an older server ignores since=, and keys that change nothing are dead controls).
                 if (!since && !qv("since").empty()) j.insert(1, "\"since\":0,");
@@ -37416,6 +37460,53 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         j += ",\"refused\":" + std::to_string(rtlDoorRefused_.load());
         j += ",\"lastRefusal\":\"" + jsonEscape(refusal) + "\"";
         return j + "}";
+    }
+
+    /** ★★ b101 LIVE NOW — ONE VIEWER WATCHING AN ITEM BEING RECEIVED (vibe_gallery_live.h; GET /vibeserver/gallery/live/ws?id=).
+     *  No radio, no listener slot, nothing tunable: the item's snapshot, then its deltas, until it is saved ("done") or ends.
+     *  ★★★ THIS THREAD IS THE VIEWER'S OWN (the connection's): it brings its cursor up to date at most every ½ s, within a
+     *  byte budget, and only while its outbox is under kBacklog — a slow link skips rounds and is sent the LATEST of each
+     *  changed strip when it catches up. The decoder thread never sees a socket. The owner's limit is the box's (Gate). */
+    void galleryLiveWs(const std::shared_ptr<net::Socket>& sock, const std::string& wsKey, const std::string& reqLine) {
+        std::string acc = wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+        uint8_t digest[20]; Sha1().hash((const uint8_t*)acc.data(), acc.size(), digest);
+        sock->sendstr("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                      "Sec-WebSocket-Accept: " + base64(digest, 20) + "\r\n\r\n");
+        outboxOpen(sock);
+        auto say = [&](const std::string& j) { sendText(sock, j); };
+        auto bye = [&]() { outboxClose(sock, 500); sock->close(); };
+        std::string id;
+        for (char c : queryParam(reqLine, "id")) if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) id += c;
+        vibe::galive::ItemPtr item = id.size() == 12 ? vibe::galive::registry().find(id) : nullptr;
+        if (!item) { say("{\"t\":\"gone\"}"); bye(); return; }
+        auto& gate = vibe::galive::gate();
+        gate.setDir(vsDecoderSlotDir());   // ★ the box's runtime directory (the decoder slots'); ignored while any viewer holds a slot
+        const bool owner = adminOkFor(reqLine, sock);
+        const int slot = gate.claim(owner);
+        if (slot < 0) {
+            say("{\"t\":\"full\",\"n\":" + std::to_string(gate.inUse()) + ",\"max\":" + std::to_string(gate.max()) + "}");
+            bye(); return;
+        }
+        LOGI("gallery LIVE NOW: %s watching %s (%s)", sock->peerAddress().c_str(), item->title().c_str(), item->kind.c_str());
+        vibe::galive::Item::Cursor cur;
+        const auto t0 = std::chrono::steady_clock::now();
+        while (serverRunning.load() && sock->isOpen()) {
+            if (outboxBacklog(sock) < vibe::galive::kBacklog) {
+                for (const auto& mm : item->catchUp(cur, vibe::galive::kRoundBytes)) {
+                    if (mm.binary) { const std::string f = vibe::galive::stripFrame(mm); sendWs(sock, 0x2, (const uint8_t*)f.data(), f.size()); }
+                    else sendText(sock, mm.data);
+                }
+            }
+            if (cur.finished) break;
+            // ★ six hours at most — an item never runs that long; a socket left open on a forgotten tab does
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::hours(6)) break;
+            std::string payload;
+            const int op = recvWs(sock, payload, 500);
+            if (op == -1 || op == 0x8) break;
+            if (op == 0x9) sendWs(sock, 0xA, (const uint8_t*)payload.data(), payload.size());
+        }
+        gate.release(slot);
+        bye();
     }
 
     /** /ws/iq?tok=… — the tunnel form: the same rtl_tcp bytes as binary frames; commands come back
@@ -48640,6 +48731,16 @@ void LocalSdrShim::setAirSeaViewers(int maxViewers, int minutes) {
     if (g.max() == maxViewers && g.minutes() == minutes) return;
     g.set(maxViewers, minutes);
     LOGI("AIR & SEA map: at most %d viewers%s, %d min each%s", maxViewers, maxViewers ? "" : " (no limit)", minutes, minutes ? "" : " (no limit)");
+}
+void LocalSdrShim::setGalleryLiveViewers(int maxViewers) {
+    auto& g = vibe::galive::gate();
+    if (g.max() == maxViewers) return;
+    g.setMax(maxViewers);
+    LOGI("gallery LIVE NOW: at most %d viewers%s", maxViewers, maxViewers ? "" : " (no limit)");
+}
+void LocalSdrShim::setGalleryLivePeersFn(GalleryLivePeersFn fn) {
+    std::lock_guard<std::mutex> lk(g_galLivePeersMtx);
+    g_galLivePeersFn = std::move(fn);
 }
 std::string LocalSdrShim::airSeaViewersJson() {
     return vibeasview::gate().json(vibeavshare::wallMs(), [](const std::string& ip) { return vsCountry(ip); });

@@ -437,6 +437,8 @@ object VibeServerBoot {
         }
         // ★★ V12 beta96 the standalone AIR & SEA map's limits (Server mode → AIR & SEA MAP): absent = 20 viewers, no time limit
         VibeLocalSDR.setAirSeaViewers(cfg.i("mapViewers", 20).coerceIn(0, 1000), cfg.i("mapTimeMin", 0).coerceIn(0, 1440))
+        // ★★ b101 LIVE NOW's limit (Server mode → MAPS AND GALLERY): absent = 10 viewers
+        VibeLocalSDR.setGalleryLiveViewers(cfg.i("galleryLiveViewers", 10).coerceIn(0, 1000))
         // ★★ V12 VibeAGC for SDRplay — the owner's choice; absent = 0 = automatic (on with the OpenRSP driver).
         VibeLocalSDR.setRspVibeAgc(cfg.i("rspVibeAgc", 0).coerceIn(0, 2))
         /* ★★★ THE SDRplay CARD (Server mode → SDRPLAY), the keys and defaults of RadioConfig — vibeserver_config.h: notches

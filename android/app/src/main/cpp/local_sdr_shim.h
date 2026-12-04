@@ -445,6 +445,13 @@ public:
     static void setAirSeaViewers(int maxViewers, int minutes);
     /** …and the viewers now, for the admin page and the Setup card ({"now","max","minutes","viewers":[…],"today":[…]}). */
     static std::string airSeaViewersJson();
+    /** ★★ b101 LIVE NOW (vibe_gallery_live.h): the owner's "Live gallery viewers" — how many may watch an item being received,
+     *  across the whole server (0 = no limit; default 10). Live; every process calls it (each counts the box's viewers). */
+    static void setGalleryLiveViewers(int maxViewers);
+    /** ★★ …and the OTHER radio processes' live rows (a front door, or a radio behind one — the gallery is the machine's):
+     *  JSON objects joined by commas, each already carrying its "via" (/r/<id>). Set by main.cpp; unset = none. */
+    using GalleryLivePeersFn = std::function<std::string()>;
+    static void setGalleryLivePeersFn(GalleryLivePeersFn fn);
     /** ★★★ …and where this radio's DX log lives (one file per radio; written every ~5 min when changed, and at shutdown). */
     static void setDxLogFile(const std::string& path);
     /** ★★ V12 what a background-decoding editor may offer here — the engine's own decoder table (ids, labels,

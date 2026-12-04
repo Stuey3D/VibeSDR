@@ -90,7 +90,7 @@ static void testWefax() {
     ok(!snap.empty() && !snap[0].binary && snap[0].data.find("\"t\":\"hello\"") != std::string::npos && snap[0].data.find("\"w\":905") != std::string::npos,
        "the joiner's first message is hello (w 905)");
     { auto c = covered(snap, 150); int n = 0; for (int v : c) n += v;
-      ok(n == 150, "the joiner's snapshot covers every row drawn so far (" + std::to_string(n) + " of 150)"); }
+      ok(n >= 148, "the joiner's snapshot covers every row drawn so far but a part-filled 4-row group (" + std::to_string(n) + " of 150)"); }
     bool allW = true; for (const auto& mm : snap) if (mm.binary && pngW(*mm.png) != 905) allW = false;
     ok(allW, "every strip is a 905-px PNG");
     // more lines: both viewers get the same deltas
@@ -156,7 +156,7 @@ static void testSstv() {
         if (y == 120) {
             ok(it->progressWords() == "Scottie 1 \xc2\xb7 line 121 of 256", "progress: \"" + it->progressWords() + "\"");
             auto ms = it->catchUp(c, 1 << 30); auto cv = covered(ms, 121); int n = 0; for (int v : cv) n += v;
-            ok(n == 121, "a viewer joining at line 120 gets rows 0–120 (" + std::to_string(n) + ")");
+            ok(n >= 120, "a viewer joining at line 120 gets rows 0–119 at once, the part-filled group when it fills (" + std::to_string(n) + ")");
             bool rgb = true; for (const auto& mm : ms) if (mm.binary && (pngW(*mm.png) != 320 || (uint8_t)(*mm.png)[25] != 2)) rgb = false;
             ok(rgb, "SSTV strips are 320-px RGB PNGs");
         }
@@ -226,13 +226,19 @@ static void testShared() {
     auto it = lt->current();
     galive::Item::Cursor a, b, c;
     const size_t e0 = it->encodes();
-    it->catchUp(a, 1 << 30); it->catchUp(b, 1 << 30); it->catchUp(c, 1 << 30);
-    ok(it->encodes() - e0 == 1, "three viewers at one version: the open strip encoded once (" + std::to_string(it->encodes() - e0) + ")");
+    it->catchUp(a, 1 << 30);
+    const size_t e1 = it->encodes() - e0;
+    it->catchUp(b, 1 << 30); it->catchUp(c, 1 << 30);
+    ok(e1 >= 1 && it->encodes() - e0 == e1, "three viewers at one version: each encoding made once, shared (" + std::to_string(e1) + " for the first, 0 more)");
+    // ★ a viewer keeping up is sent the new 4-row groups, not the growing strip again
+    for (uint32_t i = 40; i < 44; i++) { auto f = wefaxLine(i); t->frame(f.data(), f.size()); }
+    { auto d = it->catchUp(b, 1 << 30); size_t rows = 0, bin = 0; for (const auto& mm : d) if (mm.binary) { bin++; rows += pngH(*mm.png); }
+      ok(bin == 1 && rows == 4, "4 new lines: one 4-row PNG sent (" + std::to_string(bin) + " messages, " + std::to_string(rows) + " rows)"); }
     // a viewer thread hammering catchUp while the decoder draws 2900 more lines
     std::atomic<bool> stop{false};
     std::thread v([&] { galive::Item::Cursor k; while (!stop.load()) { it->catchUp(k, 64 * 1024); std::this_thread::yield(); } });
     double worst = 0, total = 0;
-    for (uint32_t i = 40; i < 2940; i++) {
+    for (uint32_t i = 44; i < 2940; i++) {
         auto f = wefaxLine(i);
         const auto t0 = std::chrono::steady_clock::now();
         t->frame(f.data(), f.size());
@@ -241,11 +247,13 @@ static void testShared() {
     }
     stop = true; v.join();
     ok(worst < 250, "the decoder's slowest line with a viewer hammering: " + std::to_string(worst) + " ms (it includes the gallery tap's own work and a strip seal)");
-    ok(total / 2900 < 5, "mean " + std::to_string(total / 2900) + " ms a line");
+    ok(total / 2896 < 5, "mean " + std::to_string(total / 2896) + " ms a line");
     // a viewer that skipped every round since line 40: each strip once, the latest version
     auto ms = it->catchUp(a, 1 << 30);
     size_t strips = 0; for (const auto& mm : ms) if (mm.binary) strips++;
-    ok(strips == (2940 + 31) / 32 - 1 || strips == (2940 + 31) / 32, "a viewer that fell behind is sent each changed strip ONCE (" + std::to_string(strips) + " strips for 2900 lines)");
+    { auto cv = covered(ms, 2940); int n = 0; for (uint32_t r = 40; r < 2940; r++) n += cv[r];
+      ok(strips <= (2940 + 31) / 32 + 8 && n >= 2936 - 40, "a viewer that fell behind is sent each changed strip ONCE (" + std::to_string(strips) + " messages for 2900 lines, "
+         + std::to_string(n) + " rows), never the backlog of every round it missed"); }
     // the round budget: a joiner's snapshot is paced, not one burst
     galive::Item::Cursor j;
     auto r1 = it->catchUp(j, 8 * 1024);

@@ -94,13 +94,18 @@ enum class State { Open, Done, Ended };
  *  viewers' threads; every field under `m` (short holds only — a memcpy, never an encode or a socket). */
 class Item {
 public:
+    /** ★ A strip's 4-row group — what a viewer who is keeping up is sent (2 s of WEFAX, ~1 s of SSTV), never the whole
+     *  growing strip again: the live cost is the new rows, not the strip re-sent every round. */
+    struct Sub { uint64_t ver = 0, pngVer = 0; std::shared_ptr<const std::string> png; };
     struct Strip {
         uint32_t row0 = 0, rows = 0;               ///< rows [row0, row0 + rows) are held
         std::vector<uint8_t> raw;                  ///< w × rows × ch (empty once a WEFAX strip is sealed)
-        std::shared_ptr<const std::string> png;    ///< the shared encoding of version pngVer
+        std::shared_ptr<const std::string> png;    ///< the shared encoding of version pngVer (the whole strip)
         uint64_t ver = 0, pngVer = 0;
         bool sealed = false;
+        std::vector<Sub> subs;                     ///< per kSubRows group (their encodings let go when sealed)
     };
+    static constexpr uint32_t kSubRows = 4;
 
     // ── identity (set before the item is published; never changed) ──
     std::string id, kind, origin, profile;
@@ -143,6 +148,7 @@ public:
         else for (uint32_t x = 0; x < w; ++x)   // ★ halved: the mean of each pair (grey only — WEFAX)
             dst[x] = (uint8_t)(((unsigned)px[2 * x] + (unsigned)px[std::min<uint32_t>(2 * x + 1, srcW - 1)] + 1) / 2);
         if (r + 1 > s.rows) s.rows = r + 1;
+        { const size_t j = r / kSubRows; if (s.subs.size() <= j) s.subs.resize(j + 1); ++s.subs[j].ver; }
         ++s.ver; ++lines_;
         if (row + 1 > maxRow_) maxRow_ = row + 1;
         lastMs_ = nowMs(); bump_();
@@ -162,7 +168,7 @@ public:
         Strip& s = strips_[k];
         if (s.ver == v) { s.png = png; s.pngVer = v; }
         s.sealed = true;
-        if (s.png && s.pngVer == s.ver) { s.raw.clear(); s.raw.shrink_to_fit(); }
+        if (s.png && s.pngVer == s.ver) { s.raw.clear(); s.raw.shrink_to_fit(); for (auto& u : s.subs) u.png.reset(); }
     }
     void addText(const std::string& t) {
         std::lock_guard<std::mutex> lk(m);
@@ -243,7 +249,8 @@ public:
     /** ── A viewer's place in this item: what it has been sent. ── */
     struct Cursor {
         bool hello = false, finished = false;
-        std::vector<uint64_t> stripVer;   ///< per strip: the version last sent
+        std::vector<uint64_t> stripVer;   ///< per strip: the version it was fully up to date at (0 = never)
+        std::vector<std::vector<uint64_t>> subVer;   ///< per strip, per 4-row group: the version last sent
         size_t textAt = 0;
         uint64_t statusVer = 0;
         uint64_t seen = ~0ull;            ///< the item's version at the last round (unchanged → nothing to do)
@@ -270,23 +277,55 @@ public:
         }
         bool more = false;
         if (image) {
+            const int64_t now = nowMs();
             size_t n;
             { std::lock_guard<std::mutex> lk(m); n = strips_.size(); }
-            if (c.stripVer.size() < n) c.stripVer.resize(n, 0);
+            if (c.stripVer.size() < n) { c.stripVer.resize(n, 0); c.subVer.resize(n); }
             for (size_t k = 0; k < n; ++k) {
-                uint64_t sv; uint32_t row0, rows;
+                uint64_t sv; uint32_t row0, rows; bool sealed, quiet; std::vector<uint64_t> subs;
                 { std::lock_guard<std::mutex> lk(m);
                   if (k >= strips_.size()) break;   // ★ ended meanwhile (its strips let go)
-                  sv = strips_[k].ver; row0 = strips_[k].row0; rows = strips_[k].rows; }
-                if (sv == 0 || sv == c.stripVer[k]) continue;
+                  const Strip& st = strips_[k];
+                  sv = st.ver; row0 = st.row0; rows = st.rows; sealed = st.sealed;
+                  quiet = state_ != State::Open || now - lastMs_ > 3000;
+                  if (sv == 0 || sv == c.stripVer[k]) continue;
+                  subs.reserve(st.subs.size()); for (const auto& u : st.subs) subs.push_back(u.ver); }
                 if (used >= budget) { more = true; break; }
-                uint32_t prow = 0;
-                auto p = stripPng(k, sv, &prow);
-                if (!p || p->empty()) continue;
-                used += p->size() + 9;
-                Msg mm; mm.binary = true; mm.png = p; mm.row0 = row0; mm.rows = prow ? prow : rows;
-                out.push_back(std::move(mm));
-                c.stripVer[k] = sv;
+                auto& sent = c.subVer[k];
+                if (sent.size() < subs.size()) sent.resize(subs.size(), 0);
+                // ★ the 4-row groups this viewer lacks; the last, part-filled group only once the strip is sealed or quiet
+                std::vector<size_t> miss;
+                for (size_t j = 0; j < subs.size(); ++j) {
+                    const bool full = rows >= (uint32_t)((j + 1) * kSubRows);
+                    if (subs[j] && subs[j] != sent[j] && (full || sealed || quiet)) miss.push_back(j);
+                }
+                const bool allFull = rows >= stripRows || sealed || quiet;
+                if (miss.empty()) { if (allFull) c.stripVer[k] = sv; continue; }
+                // ★ a late joiner (or a viewer far behind): the whole strip at once — the shared encoding, one message
+                if (sealed || miss.size() >= 3) {
+                    uint32_t prow = 0;
+                    auto p = stripPng(k, sv, &prow);
+                    if (p && !p->empty()) {
+                        used += p->size() + 9;
+                        Msg mm; mm.binary = true; mm.png = p; mm.row0 = row0; mm.rows = prow ? prow : rows;
+                        out.push_back(std::move(mm));
+                        for (size_t j = 0; j < subs.size(); ++j) sent[j] = subs[j];
+                        if (allFull) c.stripVer[k] = sv;
+                        continue;
+                    }
+                }
+                for (size_t j : miss) {
+                    uint32_t prow = 0;
+                    auto p = subPng(k, j, subs[j], &prow);
+                    if (!p || p->empty()) continue;
+                    used += p->size() + 9;
+                    Msg mm; mm.binary = true; mm.png = p; mm.row0 = row0 + (uint32_t)(j * kSubRows); mm.rows = prow;
+                    out.push_back(std::move(mm));
+                    sent[j] = subs[j];
+                }
+                bool all = allFull;
+                for (size_t j = 0; j < subs.size() && all; ++j) if (subs[j] != sent[j]) all = false;
+                if (all) c.stripVer[k] = sv;
             }
         } else {
             std::lock_guard<std::mutex> lk(m);
@@ -337,6 +376,34 @@ public:
         if (k >= strips_.size()) return p;   // ★ ended meanwhile
         Strip& s = strips_[k];
         if (!s.png || s.pngVer < v) { s.png = p; s.pngVer = v; }
+        if (rowsOut) *rowsOut = rows;
+        return p;
+    }
+    /** ★★ 4-row group j of strip k at version `want` — encoded ONCE whoever asks (as stripPng). Null when its rows are gone
+     *  (a sealed WEFAX strip: the caller sends the whole strip instead). */
+    std::shared_ptr<const std::string> subPng(size_t k, size_t j, uint64_t want, uint32_t* rowsOut = nullptr) {
+        std::lock_guard<std::mutex> el(enc_);
+        std::vector<uint8_t> raw; uint32_t rows = 0; uint64_t v = 0;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (k >= strips_.size() || j >= strips_[k].subs.size()) return nullptr;
+            const Strip& s = strips_[k];
+            const Sub& u = s.subs[j];
+            const uint32_t r0 = (uint32_t)(j * kSubRows);
+            rows = s.rows > r0 ? std::min<uint32_t>(kSubRows, s.rows - r0) : 0;
+            if (u.png && u.pngVer >= want) { if (rowsOut) *rowsOut = rows; return u.png; }
+            const size_t rowB = (size_t)w * ch;
+            if (!rows || s.raw.size() < (size_t)(r0 + rows) * rowB) return nullptr;
+            raw.assign(s.raw.begin() + (size_t)r0 * rowB, s.raw.begin() + (size_t)(r0 + rows) * rowB);
+            v = u.ver;
+        }
+        auto p = std::make_shared<const std::string>(png::encode((int)w, (int)rows, (int)ch, raw.data()));
+        ++encodes_;
+        std::lock_guard<std::mutex> lk(m);
+        if (k < strips_.size() && j < strips_[k].subs.size()) {
+            Sub& u = strips_[k].subs[j];
+            if (!strips_[k].sealed && (!u.png || u.pngVer < v)) { u.png = p; u.pngVer = v; }
+        }
         if (rowsOut) *rowsOut = rows;
         return p;
     }

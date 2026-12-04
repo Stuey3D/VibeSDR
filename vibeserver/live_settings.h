@@ -50,6 +50,7 @@ inline void copyHotServer(vsconfig::ServerConfig& to, const vsconfig::ServerConf
     to.communityMap = from.communityMap; to.landingLinks = from.landingLinks; to.landingLinksWhere = from.landingLinksWhere;
     to.communityOff = from.communityOff; to.aircraftFeeds = from.aircraftFeeds; to.adsbShare = from.adsbShare;
     to.mapViewers = from.mapViewers; to.mapTimeMin = from.mapTimeMin;
+    to.galleryLiveViewers = from.galleryLiveViewers;   // ★★ b101 LIVE NOW's limit
     // ★ PSK Reporter / WSPRnet (applySpotReporting re-reads the file in every radio process).
     to.pskrOn = from.pskrOn; to.pskrCall = from.pskrCall; to.pskrAntenna = from.pskrAntenna;
     to.wsprnetOn = from.wsprnetOn; to.wsprnetCall = from.wsprnetCall;
