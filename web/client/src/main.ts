@@ -21468,22 +21468,22 @@ function buildMenu() {
   toggle('notch', (on) => spec!.setNotch(on), 'notch');
   { /* ★★ b101 …and in the AM family the same key is the whistle notch (notchPaint): its own message, its own pref */
     const b = $<HTMLButtonElement>('notch'), lms = b.onclick;
+    /* ★★★ b101 ONE AUTO NOTCH — a simple on / off (Stuart 12-04: "its a notch filter its a simple on and off, the
+     *  difference is how we drive it in each mode"). ONE state, one pref ('notch'), default OFF: lit = the badge shows AN;
+     *  the AM family drives the whistle notch with it, every other mode the LMS notch. A press sets the server's both. */
     b.onclick = (ev) => {
-      const on = !b.classList.contains('on');
-      /* ★★★ b101 ONE AUTO NOTCH (Stuart 12-04: "auto notch should be one button for the am and the ssb version I had it on
-       *  on AM but it switched off when I moved to SSB"). A press sets BOTH: the server keeps them apart and runs each only
-       *  in its own family, so moving between AM and SSB keeps the listener's choice. Never pressed = each family's own
-       *  default (whistle notch on, LMS off). */
+      const was = b.classList.contains('on');
       if (!hetNotchMode()) {
-        lms?.call(b, ev);
-        if (srvHetNotch !== undefined) { srvHetNotch = on; savePref('hetNotch', on); spec!.setHetNotch(on); }
+        lms?.call(b, ev);                                   // ★ the LMS key's own path (owner lock, pref 'notch')
+        const on = b.classList.contains('on');
+        if (on !== was && srvHetNotch !== undefined) { srvHetNotch = on; spec!.setHetNotch(on); }
         return;
       }
+      const on = !was;
       recentPress.set('notch', Date.now());
       b.classList.toggle('on', on); b.textContent = on ? 'ON' : 'OFF';
-      srvHetNotch = on; savePref('hetNotch', on);
-      spec!.setHetNotch(on);
-      if (srvNotchLms !== on) { srvNotchLms = on; savePref('notch', on); spec!.setNotch(on); }
+      srvHetNotch = on; spec!.setHetNotch(on);
+      srvNotchLms = on; savePref('notch', on); spec!.setNotch(on);
     };
   }
   /* ★★★ THE BROADCAST FM ROW IS READ, NEVER ASSERTED (2026-11-03) — pushOnInit=false on all five, like AUTO BW below.
@@ -21916,7 +21916,7 @@ function pushSettingsToServer() {
   if (sqlAutoPref !== undefined && sqlAutoPref !== sqlAuto) setSquelchAuto(sqlAutoPref, false);
   const nr = num('nr');             if (nr !== undefined) spec.setNr(nr > 0, nrStrength(nr), prefs()['nrAuto'] === true ? true : undefined);   // ★★★ + Adaptive NR
   const notch = bool('notch');      if (notch !== undefined) spec.setNotch(notch);
-  if (bool('hetNotch') === false) spec.setHetNotch(false);   // ★★ b101 the whistle notch: ON unless this listener chose OFF
+  spec.setHetNotch(notch === true);   // ★★★ b101 ONE AUTO NOTCH: the whistle notch follows the same pref (default OFF)
   /* ★★★ NOT THE BROADCAST FM ROW — DE-EMPHASIS, ST, NR, IMS, CEQ, NB (2026-11-03). This re-sent this browser's saved
    *  value of each on EVERY connect, and that is why Stuart kept finding servers with CEQ OFF: one listener switched
    *  it off, the browser saved it, and every visit after re-asserted it — on a one-pipeline radio straight into the

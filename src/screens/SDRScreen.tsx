@@ -9782,7 +9782,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           const c = client.current as { setHetNotch?: (on: boolean) => void } | null;
           if (!hetNotchSentRef.current) {
             hetNotchSentRef.current = true;
-            const want = hetNotchWantRef.current ?? st.hetNotch;
+            const want = hetNotchWantRef.current ?? false;   // ★★★ b101 ONE AUTO NOTCH: one state, default OFF (Stuart 12-04)
             if (want !== st.hetNotch) c?.setHetNotch?.(want);
             setHetNotch(want);
           } else if (Date.now() - hetNotchPressAt.current > 4000) setHetNotch(st.hetNotch);
