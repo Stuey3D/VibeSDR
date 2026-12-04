@@ -25,7 +25,7 @@ import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
-import { ownerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
+import { ownerLocked, antennaOwnerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
 import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
@@ -18743,7 +18743,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         antennaNames={radioCaps?.antennaNames}
         antennaPorts={radioCaps?.antennaPorts}
         antennaFreqHz={convToHardware(status.frequency, converterRef.current)}
-        antennaLocked={!!radioCaps?.antennaLocked && !adminOk}
+        /* ★★★ b101 the server's own list (ownerOnly antenna / frontEnd — a locked range's front end carries the aerial);
+           an older server: the radio's antennaLocked as before */
+        antennaLocked={antennaOwnerLocked(ownerOnly ? new Set(ownerOnly) : null, adminOk, !!radioCaps?.antennaLocked)}
         /* ★ b101 the switch's state is one chip now (MenuSheet switchChip) — detail for the signed-in owner only. */
         antennaSwitchState={radioCaps?.antennaSwitch}
         antennaOwner={adminOk}

@@ -561,6 +561,9 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
   const digAgcLocked = ownerLk('frontEnd', locked);   // ★ {type:'agc'} is sharedGate on the server, not adminGate
   const rateOwner    = ownerLk('sampleRate', false);  // ★ the owner's rate pin, or a shared dial
   const antLocked    = antennaOwnerLocked(ownSet, isAdmin, !!p.radio?.antennaLocked);
+  const agcSetLocked = ownerLk('agcSet', false);       // ★★ b101 the owner's AGC-target lock (sdrplay)
+  /** ★★ b101 a server that sends ownerOnly is b101 or later — its RSP VibeAGC aims at the AGC TARGET slider (a83e25abf). */
+  const vagcAimsAtSlider = !!ownSet;
   const ownerTip     = ownerOnlyTip(!!p.adminSet);
   const nothingForUser = !canProtected && (!canGain || frontLocked) && (!canRate || rateOwner);
   const isRtl = !p.radio || p.radio.driver === 'rtl';
@@ -1034,25 +1037,33 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               {/* ★★★ UNDER VibeAGC: ITS OWN TARGET, READ-ONLY (2026-10-30). The slider is the SDRplay AGC's set point,
                   which drives a loop VibeAGC keeps switched off; VibeAGC's targets are per band, tuned on air, and have
                   no setter — so the row says what it holds and who sets it, rather than offering a dead slider. */}
-              {p.rspIfAgc !== false && p.rspVagcRunning && (
+              {/* ★★ b101 (a83e25abf / b287ba59b, Stuart 12-01: "logged in as admin I can't control the target to lower the
+                  gain") VibeAGC NOW AIMS AT THIS SLIDER (−30 dBFS unset), so on a server that does (one that sends
+                  ownerOnly — b101 on) it is live under VibeAGC too, and greyed with the reason only when the owner locks it
+                  (ownerOnly agcSet). An older server's VibeAGC has no setter: the read-only row as before. */}
+              {p.rspIfAgc !== false && p.rspVagcRunning && !vagcAimsAtSlider && (
                 <View style={styles.toggleRow}>
                   <Text style={styles.toggleLabel}>AGC target</Text>
                   <Text style={styles.stepVal}>{vagcTargetText(p.rspVagcTgt)}</Text>
                 </View>
               )}
-              {p.onRspAgcSet && p.rspIfAgc !== false && !p.rspVagcRunning && (
+              {p.onRspAgcSet && p.rspIfAgc !== false && (!p.rspVagcRunning || vagcAimsAtSlider) && (
                 <>
-                  <Text style={styles.section}>AGC TARGET</Text>
-                  <View style={styles.stepperRow}>
+                  <Text style={styles.section}>AGC TARGET{p.rspVagcRunning ? ' · VIBEAGC' : ''}</Text>
+                  <View style={[styles.stepperRow, agcSetLocked && { opacity: 0.45 }]} pointerEvents={agcSetLocked ? 'none' : 'auto'}
+                        accessibilityState={agcSetLocked ? { disabled: true } : undefined}>
                     <Slider style={{ flex: 1 }}
-                            minimumValue={-72} maximumValue={-10} step={1}
+                            minimumValue={-72} maximumValue={-10} step={1} disabled={agcSetLocked}
                             value={Math.max(-72, Math.min(-10, p.rspAgcSet ?? -30))}
                             onSlidingComplete={(v: number) => p.onRspAgcSet?.(Math.round(v))}
                             minimumTrackTintColor={K.fill} maximumTrackTintColor="#555" thumbTintColor={K.gold} />
                     <Text style={styles.stepVal}>{p.rspAgcSet ?? -30} dBfs</Text>
                   </View>
                   <Text style={styles.note}>
-                    What the IF AGC aims the signal level at. Lower = quieter output and less gain.
+                    {p.rspVagcRunning
+                      ? `What VibeAGC aims the signal level at${typeof p.rspVagcTgt === 'number' ? ` (holding ${vagcTargetText(p.rspVagcTgt, true)} now)` : ''}. Lower = quieter output and less gain.`
+                      : 'What the IF AGC aims the signal level at. Lower = quieter output and less gain.'}
+                    {agcSetLocked ? ` ${ownerTip}.` : ''}
                   </Text>
                 </>
               )}
