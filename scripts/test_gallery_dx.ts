@@ -5,7 +5,7 @@
 //   node --no-warnings scripts/test_gallery_dx.ts
 import { readFileSync } from 'node:fs';
 import { GALLERY_DX_STEPS, GALLERY_DX_DEFAULT, galleryDxOf, galleryKm, galleryKnowsDx, galleryDxShown, galleryKnowsFind, galleryFindClean,
-         galleryViewQuery, galleryDxBadge, galleryTitleText, galleryDxLabel, galleryViewWords, galleryViewEmpty, galleryViewFooter, type GalleryDxView } from '../src/utils/galleryDx.ts';
+         galleryViewQuery, galleryDxBadge, galleryDistChip, galleryTitleText, galleryDxLabel, galleryViewWords, galleryViewEmpty, galleryViewFooter, type GalleryDxView } from '../src/utils/galleryDx.ts';
 import { galleryFilterQuery, galleryFilterWords } from '../src/utils/galleryAdmin.ts';
 
 let pass = 0, fail = 0;
@@ -73,13 +73,23 @@ ok(galleryFilterWords({ kindLabel: 'WEFAX', radioLabel: '', range: 'all', rangeO
   ok(galleryTitleText('RTTY · DX pedition 14080 kHz', 900) === 'RTTY · DX pedition 14080 kHz', '…and nothing that only starts "DX"');
 }
 
+// ── ★★ 12-04 the distance on every measured item, once: DX badge at/over the threshold, a plain chip under it ──
+{
+  const a = galleryDistChip(1638, 2000), b = galleryDistChip(9555, 2000), c = galleryDistChip(2000, 2000);
+  ok(a?.text === '1,638 km' && a.dx === false, 'under the threshold: a plain "1,638 km" chip');
+  ok(b?.text === 'DX 9,555 km' && b.dx === true && c?.dx === true, '…at or over it: the DX badge ("DX 9,555 km"), never both');
+  ok(galleryDistChip(1638, 1000)?.dx === true, '…the threshold is the chosen one (1,000 km: Split is DX)');
+  ok(galleryDistChip(undefined, 2000) === null && galleryDistChip(0, 2000) === null, '…an unmeasured item: no chip at all');
+}
+
 // ── both clients wire it ──
 const web = readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../web/client/index.html', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
 for (const [name, src] of [['web', web], ['app', app]] as const) {
   ok(src.includes('galleryDxShown(j)') && src.includes('galleryKnowsFind(j)'), `${name}: the keys follow what the server says`);
-  ok(src.includes('galleryDxBadge(it.dx') && src.includes('galleryViewQuery('), `${name}: the badge on each card and the view in the query`);
+  ok(src.includes('galleryDistChip(it.dx') && src.includes('galleryDistChip(') && src.includes('galleryViewQuery('), `${name}: the distance chip / DX badge on each card and the view in the query`);
+  ok(!src.includes('galleryDxBadge('), `${name}: no second, badge-only path left`);
   ok(src.includes('GALLERY_DX_KEY'), `${name}: the threshold remembered`);
   ok(src.includes('galleryTitleText(it.title, it.dx)'), `${name}: the list line's title without its own DX distance`);
   ok(/galleryFilterQuery\(\{[^}]*view/.test(src), `${name}: DELETE ALL SHOWN reads the view`);

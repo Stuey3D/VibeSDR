@@ -36,7 +36,7 @@ import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDele
 import { rankCard } from '../../../src/utils/spotRanks';
 // ★★ b101 the DX key and the search, one copy for the web gallery and the app's
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
-         galleryKnowsFind, galleryViewQuery, galleryDxBadge, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
+         galleryKnowsFind, galleryViewQuery, galleryDistChip, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
          type GalleryDxView } from '../../../src/utils/galleryDx';
 // ★★ b101 ROTATE in the item viewer, one copy for the web and the app
 import { GALLERY_ROT_KEY, GALLERY_ROT_HINT, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl,
@@ -575,8 +575,9 @@ async function renderGallery(page = galPage) {
       // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
       //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
       tag(galOriginTag(it));
-      { const dx = galleryDxBadge(it.dx, galDxKm);   // ★★ b101 a distant transmitter stands out, DX key on or off
-        if (dx) { const s = document.createElement('span'); s.className = 'dxTag'; s.textContent = dx; n.appendChild(s); } }
+      { const c = galleryDistChip(it.dx, galDxKm);   // ★★ 12-04 the distance once: the DX badge past the threshold, else a plain chip
+        if (c?.dx) { const s = document.createElement('span'); s.className = 'dxTag'; s.textContent = c.text; n.appendChild(s); }
+        else if (c) tag(c.text); }
       if (isMeshLog(it) && meshIsLive(it, Date.now() / 1000)) tag('THIS HOUR');
       { const ch = capChipEl(captureOf(it)); if (ch) n.appendChild(ch); }
       if (it.partial) tag('PARTIAL');
@@ -828,8 +829,8 @@ async function openGalleryItem(it: GalleryItem) {
   ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
   $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : galleryTitleText(it.title, it.dx)} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
     + ` · ${galOriginWords(it)}`;
-  { const dx = galleryDxBadge(it.dx, galDxKm);   // ★★ b101 the DX badge in the item view too
-    if (dx) { const s = document.createElement('span'); s.className = 'dxTag'; s.textContent = dx; $('galViewMeta').appendChild(s); } }
+  { const c = galleryDistChip(it.dx, galDxKm);   // ★★ 12-04 the distance in the item view too: DX badge, else a plain chip
+    if (c) { const s = document.createElement('span'); s.className = c.dx ? 'dxTag' : 'distTag'; s.textContent = c.text; $('galViewMeta').appendChild(s); } }
   galMeshHide();
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   // ★★★ b101 the owner's DELETE for this item (admin only)

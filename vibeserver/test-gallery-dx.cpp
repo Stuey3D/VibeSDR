@@ -120,6 +120,11 @@ int main() {
         ok(num(j, "total") == 3 && numLast(j, "dx") == 2000, "DX ≥ 2,000 km: Tokyo, Boston, Bangkok (total 3), the answer says dx 2000");
         ok(j.find("Pinneberg") == std::string::npos && j.find("Northwood") == std::string::npos && j.find("FT8") == std::string::npos, "…and nothing local / unmeasured");
         ok(j.find("Bangkok") < j.find("Boston") && j.find("Boston") < j.find("Tokyo"), "…newest first"); }
+    { // ★★ 12-04 (Stuart) every measured item carries its distance, however near — the DX key alone uses the threshold
+        const std::string j = s.listJson("", 1, 0, std::string(), 0, 0, 0, gallery::ListView{ 0, gallery::Store::findWords("pinneberg"), false });
+        const size_t p = j.find("\"dx\":");
+        const int d = p == std::string::npos ? 0 : std::atoi(j.c_str() + p + 5);
+        ok(d == dwd, "a near item (Pinneberg, " + std::to_string(d) + " km) carries its dx too — the clients' plain distance chip"); }
     {   const std::string j = s.listJson("", 25, 0, std::string(), 0, 0, 0, gallery::ListView{ 2000, {}, true });
         ok(j.find("Bangkok") < j.find("Tokyo") && j.find("Tokyo") < j.find("Boston") && j.find("\"sort\":\"dx\"") != std::string::npos,
            "furthest first: Bangkok (" + std::to_string(bkk) + "), Tokyo (" + std::to_string(tokyo) + "), Boston"); }

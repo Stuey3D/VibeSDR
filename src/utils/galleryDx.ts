@@ -80,6 +80,17 @@ export function galleryDxBadge(dx: unknown, km: number): string {
   return Number.isFinite(d) && d > 0 && d >= galleryDxOf(km) ? `DX ${galleryKm(d)} km` : '';
 }
 
+/** ★★ 12-04 (Stuart) THE DISTANCE, ONCE, ON EVERY ITEM THAT HAS ONE: past the DX threshold the highlighted DX badge
+ *  ("DX 9,555 km", galleryDxBadge); under it a plain, unhighlighted chip ("1,600 km"). Never both, and never the
+ *  title's own figure as well (galleryTitleText). null = the item was not measured (an older server, no place set,
+ *  no known transmitter — NDB is never measured). */
+export function galleryDistChip(dx: unknown, km: number): { text: string; dx: boolean } | null {
+  const d = Number(dx);
+  if (!(Number.isFinite(d) && d > 0)) return null;
+  const badge = galleryDxBadge(d, km);
+  return badge ? { text: badge, dx: true } : { text: `${galleryKm(d)} km`, dx: false };
+}
+
 /** ★★ 12-04 The title as a list line or the item view shows it: a NAVTEX title's own "· DX 2,600 km" (the station table's
  *  rounded figure — "M · Istanbul, Turkey 🇹🇷 · DX 2,600 km · Nav warning · #58") dropped when the item carries its
  *  measured `dx` (2,570), the one the DX badge shows: two different distances side by side read as a fault. Servers from
