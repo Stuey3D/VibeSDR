@@ -45,6 +45,7 @@ import { initSegment, mediaSegment } from './fmp4';
 import { heartbeat } from './keepAlive';
 import { parseNrFrame, ClientNrMode, ClientNrEngine, HissShelf, clientShouldRunHiss, type ClientNrWant, type NrSide } from './clientNr';
 import { VOICENR_WASM_BUILT } from './generated/voicenrWasmBuilt';
+import { contentChannels, newContentChState } from './contentCh';
 import { guard, guardCallbacks, guardJson, noteFault } from '../../../src/services/faultLog';
 
 /** How much audio to hold before playout starts, in seconds. This is also very nearly
@@ -329,6 +330,9 @@ let decCh = 0;
 let ts = 0;
 let recording = false;
 let outCh = 0;           // ★★ b101 the channel count last played (the page's Binaural Tuning leans mono only)
+// ★★★ b101 …of the CONTENT, not the wrapper: a VibeServer's Opus is always stereo (contentCh.ts, injected from there)
+const contentChannels = ${contentChannels.toString()};
+const chSt = { ch: 2, run: 0 };
 let closedByUs = false;
 let url = '';
 // ★ Media playout (Safari): hand the Opus packets to the page UNDECODED — a MediaSource on an
@@ -467,7 +471,8 @@ function emit(pcm, ch, side) {
   //   even when playout is not. Forward it ONLY while recording (or while the RECORD BUFFER is on —
   //   the page says which with one 'rec' flag), so the ordinary case never pays.
   if (recording) self.postMessage({ type: 'pcm', pcm, ch }, [pcm.buffer.slice(0)]);
-  if (ch !== outCh) { outCh = ch; self.postMessage({ type: 'ch', ch }); }
+  const cc = contentChannels(pcm, ch, chSt);
+  if (cc !== outCh) { outCh = cc; self.postMessage({ type: 'ch', ch: cc }); }
   if (!sink) return;
   const [l, r] = toFloat(pcm, ch, frames);
   sink.postMessage({ l, r }, [l.buffer, r.buffer]);
@@ -1046,6 +1051,7 @@ export class AudioPlayer {
   private gain: GainNode | null = null;
   /** ★★ b101 the channel count of the frames being played (1 mono, 2 stereo) — Binaural Tuning leans mono only. */
   playCh = 1;
+  private chSt = newContentChState();
   /* ★★ b101 BINAURAL TUNING's stage (main.ts, binauralTuning.ts), inserted ONLY while it is on, so off costs nothing:
    *    gain ─┬─ StereoPannerNode (folds to mono) → make-up gain (× the fold level) → foldG ─┬─ panOut → the output
    *          └──────────────────────────────── stereoG (the frames' own image) ───────────┘
@@ -2881,7 +2887,7 @@ export class AudioPlayer {
     if (this.fault === 'decoder') return;       // self-heal test: a decoder that stopped emitting
 
     if (this.rec || this.rb) this._recordPcm(pcm, ch);
-    this.playCh = ch;
+    this.playCh = contentChannels(pcm, ch, this.chSt);   // ★★★ b101 the CONTENT's count (contentCh.ts): the Opus wrapper is always 2
 
     const l = new Float32Array(frames);
     const r = new Float32Array(frames);

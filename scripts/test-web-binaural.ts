@@ -11,6 +11,9 @@
  *      (the server's pair folded), on the signal → Binaural AM / I/Q's image, a stereo mode keeps its image; the gate on
  *      synthetic AM frames (tuning in, locked, a fading carrier without flapping); the crossfade with no discontinuity;
  *   5. the wire message is {"type":"binaural","am":…,"iq":…};
+ *   7. ★★★ THE CONTENT'S CHANNEL COUNT (web/client/src/contentCh.ts): a VibeServer's Opus is ALWAYS stereo, so the stage
+ *      reads the content — a duplicated mono (through real libopus when ffmpeg is here) is 1, stereo is 2 at once,
+ *      silence holds — and on mono content the stage leans (the 12-04 fault: it never did, in any mode);
  *   6. ★★ BINAURAL TUNING (web/client/src/binauralTuning.ts) on SYNTHETIC spectrum frames: the pan law is binaural.h's
  *      (dead zone, smoothstep, SSB's knee), the panner keeps the near ear and drops the far one by up to 10 dB, and the
  *      lean's SIGN and DEAD ZONE for AM (carrier vs dial), CW (note vs passband centre) and SSB (the waterfall cue).
@@ -19,6 +22,11 @@
 import { parseBinaural, binauralRows, binauralWant, layerSet, binauralMsg, tuneStage } from '../web/client/src/binauralModes.ts';
 import { panFor, panForSsb, pannerFor, WebBinauralTuning, XFADE_TAU_SEC } from '../web/client/src/binauralTuning.ts';
 import { binauralFold } from '../src/services/binauralModes.ts';
+import { contentChannels, newContentChState } from '../web/client/src/contentCh.ts';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const binauralFoldLevel = binauralFold(true);
 
 let pass = 0, fail = 0;
@@ -157,6 +165,52 @@ console.log('7. LAYERS: the gate and the crossfade');
   ok(tau * 3 >= 0.15 && tau * 3 <= 0.3, `crossfade settles in ${(tau * 3 * 1000).toFixed(0)} ms (150–300)`);
   ok(maxStep <= tone0 * 1.01, `crossfade: no discontinuity (largest step ${maxStep.toFixed(4)} vs the tone's ${tone0.toFixed(4)})`);
   ok(lo > -1 && hi < 1, `crossfade: no level jump (${lo.toFixed(2)} … ${hi.toFixed(2)} dB)`);
+}
+
+console.log('7. the content\'s channel count (the Opus wrapper is always stereo)');
+{
+  const frame = (f: (i: number) => [number, number]) => { const p = new Int16Array(1920); for (let i = 0; i < 960; i++) { const [l, r] = f(i); p[2 * i] = l; p[2 * i + 1] = r; } return p; };
+  const tone = (i: number) => Math.round(8000 * Math.sin(2 * Math.PI * 700 * i / 48000));
+  const st = newContentChState();
+  const mono = frame((i) => [tone(i), tone(i)]);
+  let first1 = -1;
+  for (let k = 0; k < 40; k++) if (contentChannels(mono, 2, st) === 1 && first1 < 0) first1 = k;
+  ok(first1 === 24, `duplicated mono in a stereo wrapper → 1 after 0.5 s (frame ${first1 + 1})`);
+  ok(contentChannels(frame(() => [0, 0]), 2, st) === 1, 'silence holds it');
+  const stereo = frame((i) => [tone(i), Math.round(0.7 * tone(i + 17))]);
+  ok(contentChannels(stereo, 2, st) === 2, 'a stereo frame → 2 at once');
+  ok(contentChannels(new Int16Array(960), 1, newContentChState()) === 1, 'a mono wrapper → 1 at once');
+  // ★ the Worker gets it by toString(): it must stand alone
+  const inj = new Function(`return (${contentChannels.toString()});`)() as typeof contentChannels;
+  const s2 = newContentChState(); let c = 2; for (let k = 0; k < 30; k++) c = inj(mono, 2, s2);
+  ok(c === 1, 'the injected copy (the Worker\'s) works alone');
+  // ★ real libopus, encoded as the server does (stereo, application audio, complexity 6) — when ffmpeg is here
+  let ff = false; try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); ff = true; } catch { /* not here */ }
+  if (ff) {
+    const dir = mkdtempSync(join(tmpdir(), 'cch-'));
+    try {
+      const run = (src: string, ac: string[], br: string) => {
+        const o = join(dir, 'o.ogg'), d = join(dir, 'd.raw');
+        execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', src, ...ac, '-c:a', 'libopus', '-application', 'audio', '-compression_level', '6', '-b:a', br, o]);
+        execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', o, '-ac', '2', '-f', 's16le', '-ar', '48000', d]);
+        const b = readFileSync(d), a = new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
+        const s = newContentChState(); let last = 0, flips = 0;
+        for (let k = 0; (k + 2) * 1920 <= a.length; k++)   // ★ not the last: the encoder's end-of-stream flush (a live stream has none)
+          { const v = contentChannels(a.subarray(k * 1920, (k + 1) * 1920), 2, s); if (k > 30 && v !== last) flips++; last = v; }
+        return { last, flips };
+      };
+      const voice = 'anoisesrc=d=4:c=pink:r=48000:a=0.3,highpass=f=300,lowpass=f=2800';
+      for (const br of ['24k', '48k', '96k']) {
+        const r = run(voice, ['-ac', '2'], br);
+        ok(r.last === 1 && r.flips === 0, `libopus ${br}: a mono voice duplicated to stereo reads 1, steadily`);
+      }
+      const st2 = run('anoisesrc=d=4:c=pink:r=48000:a=0.3[a];anoisesrc=d=4:c=white:r=48000:a=0.3:seed=7[b];[a][b]amerge=inputs=2', [], '96k');
+      ok(st2.last === 2 && st2.flips === 0, 'libopus: real stereo reads 2, steadily');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  } else console.log('  (no ffmpeg: the libopus half skipped)');
+  // ★★★ and on that content the stage LEANS (it stood down on every frame before)
+  const sMono = tuneStage({ frameCh: 1, abMixing: false, serverBinaural: false, iq: false, onSignal: false });
+  ok(sMono.lean && sMono.stereo === 0, 'mono content: the stage leans');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
