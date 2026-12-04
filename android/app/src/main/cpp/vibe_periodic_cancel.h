@@ -177,6 +177,18 @@ public:
     //       dial; Pinneberg 13882.5's and Northwood 4610's false finds 0.02–0.11 (the noise's own).
     static constexpr double kOnEnv = 0.35, kOffEnv = 0.20;     ///< the power's correlation at P: engage / stay engaged
     static constexpr double kOnOut = 0.50;                     ///< the periodicity outside the signal's band, to engage
+    // ★★★ …AND IT MUST BE WHERE THE PICTURE IS (RX888 12-04, "9.375 Hz" on XSQ 8412.5, NMG, NOJ, RBW, VCO …): a STANAG 4285
+    //     modem — 2400 Bd PSK, a 256-symbol frame of which the 80-symbol preamble and the probes repeat exactly, so its IQ is
+    //     periodic at 2400/256 = 9.375 Hz with |R| ≈ 0.5 — sat at 8408.6–8411.2 kHz, beside Guangzhou's 8412.5 (IQ recorded
+    //     15:36, the 2400 Hz symbol line 23 dB up, |R(106.667 ms)| 0.44 there and 0.006 in the fax's tones). Periodic, added,
+    //     outside the fax: every test above passed it, and the canceller "removed" a neighbour the demodulator filters out
+    //     anyway — and its template, the mean of ±10 periods of fax and noise in the tones, ADDS a twentieth of them there.
+    //     So engaging now also needs the shadow to lower the power IN THE PICTURE'S TONES (setToneBand: 1100–2500 Hz) by
+    //     kEngageTonesDb: the subtraction must help where the decoder reads. A radar over the fax does, a neighbour cannot.
+    //     (A share-of-the-tones' periodicity test was tried first: over a 0.6 s window and 1.4 kHz its own noise is ~0.1, and
+    //     Boston's radar read 0.16–0.71 there — no margin.)
+    static constexpr double kEngageTonesDb = 0.5;              ///< the shadow must lower the tones' power this much, to engage
+    static constexpr double kRefuseSec = 600.0;                ///< …refused: that period is not a candidate again for this long
     static constexpr int kSustain = 3, kRelease = 5;           ///< checks in a row to engage / to release (5 × 2 s)
     static constexpr double kMinHoldSec = 60.0;                ///< once engaged, at least this long (unless it hurts)
     static constexpr double kReArmSec = 20.0;                  ///< after a release, not again for this long
@@ -223,25 +235,34 @@ public:
      *  it: d − 1000 … d + 3800 (signalBandUsb). Engaging then needs the period OUTSIDE it too: what repeats only inside it
      *  is the picture, never taken off. lo ≥ hi: no band (only the envelope test). Cheap: a change only sets two numbers. */
     void setSignalBand(double lo, double hi) { bandLo_ = lo; bandHi_ = hi; }
-    /** ★★★ THE CHAIN'S OWN RHYTHM (RX888 12-04: "radar" at 9.375 Hz on seven unrelated background stations — VCO, XSQ,
-     *  RBW, NMG ×2, SVJ4, HLL2, NMF — |R| ~0.5, −2.2 dB, and on none of the listener IQ recorded from the same radio at the
-     *  same moments; 9.375 Hz = one background slice block). `samples`: the caller's block length at the canceller's rate
-     *  when every block is the same length (a background slice: one channeliser block a call). A period at that rate or a
-     *  harmonic of it (P = samples / m within half a sample) is the chain's, never a radar. 0 = none (DecoderHost's tap). */
+    /** The picture's TONES in the block's own frequencies (Hz from DC, lo < hi) — what the decoder reads (signalBandUsb:
+     *  d + 1100 … d + 2500). Engaging needs the shadow to lower the power there by kEngageTonesDb: a periodic neighbour
+     *  beside the fax (a STANAG 4285 modem, 9.375 Hz) is left alone. lo ≥ hi: no such test. */
+    void setToneBand(double lo, double hi) { toneLo_ = lo; toneHi_ = hi; }
+    /** ★ A BACKSTOP: the caller's own block rhythm. `samples`: the caller's block length at the canceller's rate when every
+     *  block is the same length (a background slice: one channeliser block a call). A period at that rate or a harmonic of
+     *  it (P = samples / m within half a sample) is the chain's, never a radar. 0 = none (DecoderHost's tap).
+     *  ★★ (12-04: this was added for the "9.375 Hz on seven stations" finds, taken then for a block of the chain at 12 kS/s.
+     *     They were not the chain's: the RX888's background slices run at 63 281.25 S/s, 48-sample blocks (1318 Hz, outside
+     *     the search), and the 9.375 Hz is a STANAG 4285 modem's frame on the air — kEngageTonesDb. A synthetic tone through the
+     *     slice path: the 9.375 Hz lines at −122 dBc, the block rate (1318 Hz) at −70 dBc — test-periodic-cancel sliceClean.) */
     void setBlockRhythm(int samples) { blockRhythm_ = samples > 0 ? samples : 0; }
     /** WEFAX / SSTV on a USB (or LSB: mirrored) dial `dialHz` from DC: the tones (1200–2300 Hz) and their sidebands —
      *  ★★ wide (Northwood 4610 12-04 11:22, ~40 dB over the floor: the dashes' periodicity still 0.47 at −300…+500 Hz and
      *  0.62 at 3.3–3.8 kHz — the strong fax's own skirts; 0.02–0.06 at −1000…−300 and 3.8–4.5 kHz). */
     static constexpr double kBandLo = -1000.0, kBandHi = 3800.0;
+    /** …and the tones themselves (SSTV's VIS 1100 / sync 1200 … white 2300, WEFAX 1500–2300 and their FM sidebands). */
+    static constexpr double kToneLo = 1100.0, kToneHi = 2500.0;
     void signalBandUsb(double dialHz, bool lsb = false) {
-        if (lsb) setSignalBand(dialHz - kBandHi, dialHz - kBandLo); else setSignalBand(dialHz + kBandLo, dialHz + kBandHi);
+        if (lsb) { setSignalBand(dialHz - kBandHi, dialHz - kBandLo); setToneBand(dialHz - kToneHi, dialHz - kToneLo); }
+        else { setSignalBand(dialHz + kBandLo, dialHz + kBandHi); setToneBand(dialHz + kToneLo, dialHz + kToneHi); }
     }
     /** Forget everything (a retune: the radar, if any, is re-found). */
     void reset() {
         rate_ = 0; state_ = enabled_ ? Idle : Off; written_ = 0;
         xr_.clear(); xi_.clear(); tr_.clear(); ti_.clear(); yr_.clear(); yi_.clear();
         fwd_.reset(); inv_.reset(); fa_.clear(); fb_.clear();
-        mix_ = 0; hits_ = misses_ = 0; noGain_ = 0; nextCheck_ = 0;
+        mix_ = 0; hits_ = misses_ = 0; noGain_ = 0; nextCheck_ = 0; refusedP_ = 0; refusedAt_ = 0;
         info_ = Info();
     }
 
@@ -273,6 +294,8 @@ public:
         double rho = 0, contrast = 0;       ///< the last check: |R(P)| and its excess over the median lag
         double env = 0;                     ///< …and the POWER's correlation at P (mean removed): a radar's pulses
         double out = -1;                    ///< …and |R(P)| of the bins outside the signal's band (−1: not measured)
+        double tonesDb = NAN;               ///< what the shadow takes off the picture's tones at the engage decision (dB; NaN: none)
+        int refused = 0;                    ///< finds refused by the tones test (a periodic neighbour beside the picture)
         double lastP = 0;                   ///< the period the last full-rate check measured (samples; 0 = none)
         double phase = 0;                   ///< φ, rad per period
         double shadowDb = 0;                ///< what the subtraction takes off the IQ's whole power (out of sample)
@@ -816,6 +839,33 @@ private:
         if (!(p > 0)) return 0;
         return std::abs(acc) / (p * (double)(win_ - tau) / win_);
     }
+    /** ★★★ WHAT THE SHADOW TAKES OFF THE PICTURE'S TONES (dB, positive = lower): the last win_ samples of the input and of
+     *  the shadow residual (yr_, at the output's instants — as periodicShare_ reads them), each Hann-windowed and
+     *  transformed, their power summed over the bins in [toneLo_, toneHi_]. NaN when no tones band is set or there is no
+     *  shadow yet. Uses fa_ / fb_ (scratch by now) and fwd_; only at the engage decision (a few times a candidate). */
+    double tonesShadowDb_() {
+        if (!(toneHi_ > toneLo_) || yr_.empty() || written_ < (uint64_t)(win_ + delay_)) return NAN;
+        if (!fwd_) { fwd_.reset(new vibedsp::ComplexFFT(fftN_)); inv_.reset(new vibedsp::ComplexFFT(fftN_, true)); }
+        const int s = (int)((written_ - (uint64_t)delay_ - (uint64_t)win_) & (uint64_t)(ringN_ - 1));
+        const double df = rate_ / fftN_;
+        auto bandPower = [&](const std::vector<float>& r, const std::vector<float>& im) {
+            fa_.assign((size_t)fftN_, cf32(0, 0)); fb_.resize((size_t)fftN_);
+            for (int i = 0; i < win_; ++i) {
+                const float w = (float)(0.5 - 0.5 * std::cos(2.0 * M_PI * (i + 0.5) / win_));
+                fa_[(size_t)i] = cf32(r[(size_t)(s + i)] * w, im[(size_t)(s + i)] * w);
+            }
+            fwd_->forward(fa_.data(), fb_.data());
+            double p = 0;
+            for (int k = 0; k < fftN_; ++k) {
+                const double fk = (k < fftN_ / 2 ? k : k - fftN_) * df;
+                if (fk >= toneLo_ && fk <= toneHi_) p += std::norm(fb_[(size_t)k]);
+            }
+            return p;
+        };
+        const double pin = bandPower(xr_, xi_), pout = bandPower(yr_, yi_);
+        if (!(pin > 0) || !(pout > 0)) return NAN;
+        return 10.0 * std::log10(pin / pout);
+    }
     /** r[L] = Σ x[n+L]·conj(x[n]) over the newest win_ samples (n < win_ − L), four lanes wide; into fa_[L]. */
     void lagInto_(int L) {
         const int s = (int)((written_ - (uint64_t)win_) & (uint64_t)(ringN_ - 1));
@@ -943,6 +993,9 @@ private:
             const double m = std::round((double)blockRhythm_ / f.P);
             if (m >= 1 && std::fabs(f.P - (double)blockRhythm_ / m) < 0.5) f.fast = true;   // the chain's rhythm (setBlockRhythm)
         }
+        // ★★ a period the tones test refused lately is the same neighbour: not a candidate again (no shadow comb running for it)
+        if (f.ok && refusedP_ > 0 && (double)(written_ - refusedAt_) < kRefuseSec * rate_ && std::fabs(f.P - refusedP_) < std::max(1.0, 0.002 * refusedP_))
+            f.fast = true;
         const bool on = f.ok && !f.fast && f.rho >= kOnRho && f.contrast >= kOnContrast && f.env >= kOnEnv && (f.out < 0 || f.out >= kOnOut);
         const bool hold = f.ok && !f.fast && f.rho >= kOffRho && f.contrast >= kOffContrast && f.env >= kOffEnv;
         // the shadow's figures
@@ -963,7 +1016,11 @@ private:
                     ++hits_; misses_ = 0;
                     // ★★ …and not again within kReArmSec of a release (the strip and the gallery bar do not blink)
                     if (hits_ >= kSustain && info_.shadowDb >= kEngageDb && (releasedAt_ == 0 || (double)(written_ - releasedAt_) >= kReArmSec * rate_)) {
-                        state_ = Engaged; noGain_ = 0; hurt_ = 0; engagedAt_ = written_; }
+                        // ★★★ …and only if it helps WHERE THE PICTURE IS (a periodic neighbour beside the fax: never)
+                        info_.tonesDb = tonesShadowDb_();
+                        if (!(info_.tonesDb < kEngageTonesDb)) { state_ = Engaged; noGain_ = 0; hurt_ = 0; engagedAt_ = written_; }
+                        else { state_ = Idle; hits_ = 0; refusedP_ = period_; refusedAt_ = written_; ++info_.refused; }   // standing by again
+                    }
                 } else if (++misses_ >= 2) { state_ = Idle; hits_ = 0; }
                 break;
             case Engaged: {
@@ -1024,6 +1081,9 @@ private:
     std::vector<cf32> dRing_;
     std::vector<float> env_, zero_;   // scratch for the power's correlation
     double bandLo_ = 0, bandHi_ = 0;  // the wanted signal's band (Hz from DC; lo >= hi: none)
+    double toneLo_ = 0, toneHi_ = 0;  // the picture's tones (Hz from DC; lo >= hi: none)
+    double refusedP_ = 0;             // the period the tones test last refused (0 = none) …
+    uint64_t refusedAt_ = 0;          // …and when (written_)
     int blockRhythm_ = 0;             // the caller's fixed block length (setBlockRhythm; 0 = none)
     std::unique_ptr<vibedsp::ComplexFFT> dfwd_, dinv_;
     int delay_ = 0;

@@ -105,15 +105,35 @@ struct Tick {
  *  ★ The noise band is BELOW the picture's tones (250–850 Hz) and never above 2.6 kHz: an SSB filter's top edge (2.4–3 kHz)
  *    would starve an upper band of noise and read a weak signal as strong — the wrong way to be wrong.
  *  ★ Its limits (docs/v12/GALLERY-SNR.md): the picture's own FM sidebands leak into the noise band on busy detail, so very
- *    strong signals read low (a ceiling, measured by test-gallery-quality); colours turn at 3 / 6 dB, far under it. */
+ *    strong signals read low (a ceiling, measured by test-gallery-quality); colours turn at 3 / 6 dB, far under it.
+ *  ★★★ b101 WEFAX'S NOISE IS ITS NOISE BAND'S QUIET PART, NOT ITS MEAN (RX888 12-04: Guangzhou XSQ 8412.5, a readable
+ *    chart saved at −42.9 dB avg, −47.3 lo — the meter's own floor: the signal clamped to 1e-3 of the noise all chart long).
+ *    A STANAG 4285 modem sat at 8408.6–8411.2 kHz, i.e. 0–600 Hz of the fax's USB audio — inside the old 250–850 Hz noise
+ *    band, ~11 dB over the floor, louder there than the weak fax in its tones. Now WEFAX's noise band is every OTHER bin of
+ *    450–1000 Hz (6 bins; a Hann window's neighbours are correlated, power ρ ≈ 0.44, two apart 0.03; clear of an SSB filter's
+ *    low edge), each bin's power smoothed over ~0.5 s (kNoiseEma), and the noise density is the SECOND SMALLEST of them,
+ *    corrected by that order statistic's expectation for noise (Blom: the smoothed bins are near-normal, σ = √(α/(2−α))).
+ *    A neighbour may cover four of the six bins and the floor is still read (test-gallery-quality: 12 dB over the floor at
+ *    250–600 Hz, the reading within 0.8 dB of the same picture's without it; the old mean of 250–850 Hz read it 12–25 dB
+ *    low). Without a neighbour it reads as the mean did to 0.7 dB, −3 … 30 dB.
+ *    SSTV keeps the mean of 250–850 (its VIS 1100 / sync 1200 leave no room; test-sstv-snr's own cases). */
 class ToneMeter {
 public:
     static constexpr int kN = 256, kHop = 600;   // 21 ms window, an estimate every 50 ms at 12 kHz
     static constexpr double kFs = 12000.0;
-    ToneMeter(double sigLo, double sigHi, double noiseLo, double noiseHi) {
+    static constexpr double kNoiseEma = 0.1;     ///< WEFAX: each noise bin's smoothing per estimate (~0.5 s)
+    static constexpr int kQuietK = 2;            ///< …and the noise is the k-th smallest smoothed bin
+    ToneMeter(double sigLo, double sigHi, double noiseLo, double noiseHi, bool quiet = false) : quiet_(quiet) {
         const double bin = kFs / kN;
-        auto add = [&](double lo, double hi, std::vector<int>& out) { for (int k = (int)std::ceil(lo / bin); k <= (int)std::floor(hi / bin); k++) out.push_back(k); };
-        add(sigLo, sigHi, sigBins_); add(noiseLo, noiseHi, noiseBins_);
+        auto add = [&](double lo, double hi, std::vector<int>& out, int step) { for (int k = (int)std::ceil(lo / bin); k <= (int)std::floor(hi / bin); k += step) out.push_back(k); };
+        add(sigLo, sigHi, sigBins_, 1); add(noiseLo, noiseHi, noiseBins_, quiet ? 2 : 1);
+        np_.assign(noiseBins_.size(), 0.0); ema_.assign(noiseBins_.size(), 0.0);
+        if (quiet) {   // E[k-th smallest of n] ≈ mean·(1 + z·σ), z by Blom's formula
+            const int n = (int)noiseBins_.size();
+            quietK_ = std::max(1, std::min(n, kQuietK));
+            const double z = invNorm((quietK_ - 0.375) / (n + 0.25)), sd = std::sqrt(kNoiseEma / (2.0 - kNoiseEma));
+            quietE_ = std::max(0.3, 1.0 + z * sd);
+        }
         win_.resize(kN);
         for (int i = 0; i < kN; i++) win_[(size_t)i] = 0.5 - 0.5 * std::cos(2 * M_PI * i / (kN - 1));
         std::vector<int> all = sigBins_; all.insert(all.end(), noiseBins_.begin(), noiseBins_.end());
@@ -125,7 +145,7 @@ public:
     }
     /** SSTV: VIS 1100 / sync 1200 … white 2300. WEFAX: black 1500 … white 2300 (its FM sidebands spill ±200 Hz). */
     static ToneMeter sstv() { return ToneMeter(1050, 2450, 250, 850); }
-    static ToneMeter wefax() { return ToneMeter(1350, 2450, 250, 850); }
+    static ToneMeter wefax() { return ToneMeter(1350, 2450, 450, 1000, true); }
     void feed48k(const float* x, int n) {
         for (int i = 0; i < n; i++) {
             acc_ += x[i];
@@ -142,24 +162,45 @@ public:
         return true;
     }
     static double db(double sig, double noise) { return 10 * std::log10(std::max(1e-12, sig) / std::max(1e-30, noise)); }
+    /** The standard normal quantile (Acklam's rational approximation, |error| < 1.2e-9). */
+    static double invNorm(double p) {
+        static const double a[] = { -3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00 };
+        static const double b[] = { -5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01 };
+        static const double c[] = { -7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00 };
+        static const double d[] = { 7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00 };
+        p = std::min(1.0 - 1e-12, std::max(1e-12, p));
+        if (p < 0.02425) { const double q = std::sqrt(-2 * std::log(p)); return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+        if (p > 1 - 0.02425) { const double q = std::sqrt(-2 * std::log(1 - p)); return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
+        const double q = p - 0.5, r = q * q;
+        return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+    }
 private:
     void estimate() {
-        double pS = 0, pN = 0;
+        double pS = 0;
         const size_t ns = sigBins_.size();
         for (size_t b = 0; b < bins_.size(); b++) {
             double re = 0, im = 0;
             const float* c = &cs_[b * kN]; const float* s = &sn_[b * kN];
             for (int i = 0; i < kN; i++) { const double v = ring_[(size_t)((pos_ + i) % kN)] * win_[(size_t)i]; re += v * c[i]; im += v * s[i]; }
             const double p = re * re + im * im;
-            (b < ns ? pS : pN) += p;
+            if (b < ns) pS += p; else np_[b - ns] = p;
         }
-        const double dens = noiseBins_.empty() ? 0 : pN / (double)noiseBins_.size();
+        double dens = 0;
+        if (np_.empty()) {}
+        else if (quiet_) {   // ★★★ b101 the quiet part of the noise band (see the class note)
+            for (size_t b = 0; b < np_.size(); ++b) ema_[b] = emaN_ ? ema_[b] + kNoiseEma * (np_[b] - ema_[b]) : np_[b];
+            ++emaN_;
+            srt_ = ema_;
+            std::nth_element(srt_.begin(), srt_.begin() + (quietK_ - 1), srt_.end());
+            dens = srt_[(size_t)(quietK_ - 1)] / quietE_;
+        } else { for (double v : np_) dens += v; dens /= (double)np_.size(); }   // SSTV: the mean, as it always was
         const double sig = std::max(pS - dens * (double)ns, dens * 1e-3);
         const double noise = std::max(dens * (2500.0 / (kFs / kN)), 1e-30);
         sSum_ += sig; nSum_ += noise; n_++;
     }
     std::vector<int> sigBins_, noiseBins_, bins_;
-    std::vector<double> win_;
+    std::vector<double> win_, np_, ema_, srt_;
+    bool quiet_ = false; int quietK_ = 1; double quietE_ = 1; uint64_t emaN_ = 0;
     std::vector<float> cs_, sn_, ring_;
     int pos_ = 0, filled_ = 0, hop_ = 0, dec_ = 0;
     float acc_ = 0;
