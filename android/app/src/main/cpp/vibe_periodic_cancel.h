@@ -250,7 +250,7 @@ public:
     bool process(cf32* x, int n, double rate) {
         if (!enabled_ || n <= 0 || !(rate > 0)) return false;
         if (rate != rate_) configure_(rate);
-        if (centred_) return processCentred_(x, n);
+        if (centred_) return processCentred_(x, n, nullptr);
         bool changed = false;
         int done = 0;
         while (done < n) {
@@ -265,6 +265,21 @@ public:
             if (written_ >= nextCheck_) check_();
         }
         return changed;
+    }
+
+    /** ★★★ b101 THE PICTURE IS CLEANED, NEVER THE CONTROL SIGNALS (Northwood GYA 8040 12-04 14:12: two charts saved as one —
+     *  engaged on a real 40 Hz radar over the chart boundary, the canceller took part of the 300 Hz start tone, the 450 Hz
+     *  stop tone and the phasing with it; they are periodic themselves). As process(), and `raw` (n samples, the caller's)
+     *  receives the SAME instants UNCANCELLED — the input delayed by latencySamples(), exactly as the output is — for the
+     *  detectors that must not read the cleaned copy (radiofax.h processControl). Returns true when this block had anything
+     *  taken off (x then differs from raw); false: x and raw are the same samples (standing by, confirming, off). */
+    bool processRaw(cf32* x, int n, double rate, cf32* raw) {
+        if (!raw) return process(x, n, rate) && centredTook_();
+        if (!enabled_ || n <= 0 || !(rate > 0)) { if (n > 0) std::memcpy(raw, x, sizeof(cf32) * (size_t)n); return false; }
+        if (rate != rate_) configure_(rate);
+        if (centred_) { processCentred_(x, n, raw); return tookOff_; }
+        std::memcpy(raw, x, sizeof(cf32) * (size_t)n);   // causal: no delay — the raw is the input as it came
+        return process(x, n, rate);
     }
 
     struct Info {
@@ -558,8 +573,10 @@ private:
     }
     /** Centred: the chunk goes into the ring, and the output is the sample delay_ older — copied (bit-identical) or with
      *  the template taken off. */
-    bool processCentred_(cf32* x, int n) {
+    bool centredTook_() const { return !centred_ || tookOff_; }
+    bool processCentred_(cf32* x, int n, cf32* raw) {
         int done = 0;
+        tookOff_ = false;
         while (done < n) {
             const int c = std::min(n - done, kMaxChunk);
             const bool standby = state_ == Idle && mix_ <= 0;
@@ -571,7 +588,8 @@ private:
             //    plain ring of the samples as they came — one copy in, one copy out, nothing split or doubled
             delayLine_(x + done, c, comb);
             written_ += (uint64_t)c;
-            if (comb) runCentred_(x + done, c, (uint64_t)m0);
+            if (comb) tookOff_ |= runCentred_(x + done, c, (uint64_t)m0, raw ? raw + done : nullptr);
+            else if (raw) std::memcpy(raw + done, x + done, sizeof(cf32) * (size_t)c);   // the delayed input, as x now holds
             done += c;
             if (written_ >= nextCheck_) check_();
         }
@@ -596,7 +614,7 @@ private:
         }
         if (!combWrites) std::memcpy(x, tmp_.data(), sizeof(cf32) * (size_t)c);
     }
-    bool runCentred_(cf32* x, int c, uint64_t m0) {
+    bool runCentred_(cf32* x, int c, uint64_t m0, cf32* raw = nullptr) {
         using namespace pcsimd;
         const size_t cc = (size_t)c;
         tnr_.resize(cc); tni_.resize(cc); xdr_.resize(cc); xdi_.resize(cc); yr2_.resize(cc); yi2_.resize(cc); tdr_.resize(cc); tdi_.resize(cc);
@@ -677,6 +695,7 @@ private:
         mix_ = m1d;
         if (write) pcsimd::join(tdr_.data(), tdi_.data(), x, c);
         else pcsimd::join(sxr, sxi, x, c);                        // bit-identical (delayed) while nothing is taken off
+        if (raw) { if (write) pcsimd::join(sxr, sxi, raw, c); else std::memcpy(raw, x, sizeof(cf32) * (size_t)c); }
         const double bg = std::exp(-(double)c / (kGainPeriods * period_));
         gn_ = bg * gn_ + std::complex<double>(nr, ni); gd_ = bg * gd_ + den;
         gfn_ = bg * gfn_ + std::complex<double>(fnr, fni); gpn_ = bg * gpn_ + std::complex<double>(pnr, pni);
@@ -1013,6 +1032,7 @@ private:
     void noteFound_(const Found& f) { info_.periodSamples = period_; info_.hz = rate_ / period_; (void)f; }
 
     bool enabled_ = false, centred_ = false, acq_ = false, hold_ = false;
+    bool tookOff_ = false;   // ★★★ b101 the last centred block had something taken off (processRaw)
     uint64_t engagedAt_ = 0, releasedAt_ = 0;   // samples: the hold and the re-arm
     int hurt_ = 0;
     std::vector<cf32> dl_, tmp_;   // the centred delay line (interleaved, single) and the out-copy

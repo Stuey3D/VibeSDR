@@ -48,6 +48,7 @@
 //     its expected length passing with no return.
 #pragma once
 
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -86,6 +87,8 @@ public:
         int      phasedRejected = 0; // … and rejected
         int      noiseStarts = 0;    // ★★ b101 pictures begun with no start tone or phasing (a chart out of the noise) …
         int      abandoned = 0;      // ★★ … and of those, dropped in their first minute as static (kProbation)
+        uint64_t ctlLines = 0;       // ★★★ b101 lines also read on the uncancelled copy (processControl) …
+        uint64_t ctlSaved = 0;       // … and of those, lines whose start / stop tone or phasing only that copy heard
     };
 
     static constexpr int    kToneWindow() { return 10; }   // lines in the start/stop tone window …
@@ -102,6 +105,26 @@ public:
 
     /** Mono audio at the constructor's rate, any block size. */
     void process(const int16_t* pcm, int n);
+
+    /** ★★★ b101 THE CONTROL SIGNALS ARE READ BEFORE THE RADAR CANCELLER (Northwood GYA 8040 12-04 14:12: two charts saved as
+     *  one ×2743 — the periodic canceller, engaged correctly on a real 40 Hz OTH radar and held ≥ 60 s, ran over the chart
+     *  boundary, and the start tone (300 Hz), the stop tone (450 Hz) and the phasing — periodic themselves — were partly
+     *  taken off with the radar; offline an engaged canceller with real 40 Hz radar erased an 8-line start tone). The
+     *  canceller cleans the PICTURE, never the control signals: while it takes something off, the host also hands over the
+     *  SAME instants UNCANCELLED (PeriodicCanceller::processRaw) as analytic audio at kCtlRate — a tone heard at audio a at
+     *  +a Hz (vibe_hf_iq.h HfIqFront's form, the sideband already applied), so no second SSB receiver is needed. Here it
+     *  goes through its own small band-pass (49 taps at 12 kS/s) and discriminator, sample for sample beside the picture's
+     *  (kCtlRate is the picture's own decimated rate at 48 kS/s), and each raw line is read on BOTH copies: the start / stop
+     *  tone levels are the stronger of the two, and a phasing line is one on either (its pulse placed on the picture's own
+     *  line where that shows it). Picture lines, the chart / noise verdicts and everything drawn still come from process().
+     *  `leadSamples`: how far (at kCtlRate) the host's picture audio lags this stream — the audio chain's group delay
+     *  (TapAudio, RxPipeline) — taken at the start of each run of control blocks. Call before process() for the same block.
+     *  controlOff(): the canceller is standing by (or a gap) — the control stream ends; resumed by the next processControl.
+     *  Never fed (a listener with no radar, every caller but the canceller's): nothing changes, bit for bit. */
+    static constexpr int kCtlRate = 12000;
+    void processControl(const std::complex<float>* z, int n, int leadSamples = 0);
+    void controlOff();
+    bool controlOn() const { return ctlOn_; }
 
     int width() const { return W_; }
     int lpm() const { return lpm_; }
@@ -168,7 +191,12 @@ private:
     void demodBlock_();
     void pixel_(float g);
     void rawLine_();
-    void readLine_(const float* g, LineInfo& li);
+    void readLine_(const float* g, LineInfo& li, const LineInfo* ctl = nullptr);
+    void toneLevels_(const float* g, float mean, float lvl[3]);      // the tone projections (300 / 675 / 450 Hz)
+    void binsOf_(const float* g, std::vector<float>& bins) const;    // NB_ means across the line
+    void phasingOf_(const float* g, const std::vector<float>& bins, LineInfo& li) const;   // a phasing line? its pulse
+    float pulseNear_(const float* g, const std::vector<float>& bins, float near) const;   // ★★★ b101 the picture's pulse by `near`
+    void readControl_(LineInfo& li);                                 // ★★★ b101 the uncancelled copy's line: tones + phasing
     void step_(uint64_t k, const LineInfo& li);
     void beginPicture_();
     void emitUpTo_(uint64_t lastRaw);
@@ -262,6 +290,23 @@ private:
     uint64_t picBase_ = 0;                       //   the raw line drawn as picture line 0 (lines are time-locked)
     uint16_t quietDark_ = 0;                     //   since the chart last held: dark lines (bit 0 the newest), the last 12
     bool darkBand_ = false;                      //   …and a dark band (kDarkHits of 12) seen since: a boundary, not a fade
+
+    // ★★★ b101 the control stream (processControl): the uncancelled copy's band-pass, discriminator and line, kept in step
+    //     with the picture's pixel clock sample for sample (a FIFO of greys at kCtlRate, NaN = none for that instant)
+    bool ctlOk_ = false;                 // the decimated rate is kCtlRate (48 kS/s audio): control can be used
+    bool ctlOn_ = false;
+    int Kc_ = 0;                         // the control band-pass's taps (odd)
+    std::vector<float> ctlTaps_;         // real low-pass, applied after mixing the carrier down
+    std::vector<float> ctlI_, ctlQ_;     // mixed-down history + new
+    size_t ctlHead_ = 0;
+    std::complex<double> ctlRot_{1, 0}, ctlCur_{1, 0};
+    std::vector<float> ctlZ_, ctlF_;     // outputs (interleaved, [0] the previous block's last) and their greys
+    std::vector<float> ctlFifo_;
+    size_t ctlFifoHead_ = 0;
+    float ctlScale_ = 0;
+    double ctlAcc_ = 0; int ctlAccN_ = 0;
+    int lineSamp_ = 0, ctlValid_ = 0;    // decimated samples in the current line, and how many had a control grey
+    std::vector<float> lineC_, ctlBins_;
 
     Stats stats_;
 };
