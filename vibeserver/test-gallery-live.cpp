@@ -311,7 +311,22 @@ static void testOff() {
     rmTree(dir);
 }
 
+/** ★★ (Stuart 12-04) the live SNR is a POWER average over the capture, like the saved item's — a few lines at the −47 dB
+ *  floor in a 0 dB chart read about 0, not −35 (the old 0.8/0.2 dB average, which a run of floor lines dragged down). */
+static void testSnrAverage() {
+    std::printf("── live SNR = the gallery's power average ──\n");
+    std::shared_ptr<galive::Item> it;
+    { auto lt = std::make_shared<galive::Item>(); it = lt; }
+    for (int i = 0; i < 200; i++) it->noteSnr(0.0);
+    for (int i = 0; i < 12; i++) it->noteSnr(-47.3);
+    const double a = it->snrAvgNow();
+    ok(a > -0.5 && a < 0.1, "200 lines at 0 dB + 12 at the floor read " + std::to_string(a) + " dB (about 0, never −35)");
+    auto b = std::make_shared<galive::Item>();
+    for (int i = 0; i < 50; i++) b->noteSnr(14.0);
+    ok(std::fabs(b->snrAvgNow() - 14.0) < 0.01, "a steady 14 dB reads 14");
+}
 int main() {
+    testSnrAverage();
     testWefax();
     testListenerWefaxNoise();
     testSstv();

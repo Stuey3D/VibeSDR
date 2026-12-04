@@ -183,10 +183,16 @@ public:
     void noteSnr(double db) {
         if (!std::isfinite(db)) return;
         std::lock_guard<std::mutex> lk(m);
-        snrAvg_ = std::isfinite(snrAvg_) ? snrAvg_ * 0.8 + db * 0.2 : db;
+        // ★★ (Stuart 12-04: "SNR −35 dB" live on an Athens chart the gallery then called about 0) the saved item's figure is a
+        //    POWER average over the whole capture (vibe_capture_quality.h: Σsignal / Σnoise), so the live one is too — a few
+        //    lines at the −47 dB floor no longer drag it down; it converges on what the gallery will show.
+        snrLin_ += std::pow(10.0, std::min(db, 60.0) / 10.0); ++snrN_;
+        snrAvg_ = 10.0 * std::log10(snrLin_ / (double)snrN_);
         const int64_t now = nowMs();
         if (now - snrAt_ >= 1000 && (!std::isfinite(snr_) || std::fabs(snrAvg_ - snr_) >= 0.5)) { snr_ = snrAvg_; snrAt_ = now; ++statusVer_; bump_(); }
     }
+    /** The running average behind the published figure (tests). */
+    double snrAvgNow() const { std::lock_guard<std::mutex> lk(m); return snrAvg_; }
     /** The decoder's clean-up status ({"type":"decoder_note","on","active","note"} — the radar canceller), when it has one. */
     void setCleanup(bool on, bool active, const std::string& note) {
         std::lock_guard<std::mutex> lk(m);
@@ -423,7 +429,7 @@ private:
     std::vector<Strip> strips_;
     size_t sealedTo_ = 0, late_ = 0;
     uint32_t lines_ = 0, maxRow_ = 0;
-    double snr_ = NAN, snrAvg_ = NAN; int64_t snrAt_ = 0;
+    double snr_ = NAN, snrAvg_ = NAN, snrLin_ = 0; uint64_t snrN_ = 0; int64_t snrAt_ = 0;
     uint64_t statusVer_ = 1;
     State state_ = State::Open;
     bool listed_ = false, over_ = false;

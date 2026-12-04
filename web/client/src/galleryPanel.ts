@@ -98,6 +98,7 @@ function liveBind(): void {
       $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true;
       $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false; liveListShow(false);
       $('galAdmin').hidden = true; galViewing = true;
+      galAlignHide();   // ★★ (Stuart 12-04) SHIFT / SLANT work on a SAVED chart only — never dead keys over a live one
       galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;
       galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
       $('galleryPanel').scrollTop = 0;
