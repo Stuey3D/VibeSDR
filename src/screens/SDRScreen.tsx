@@ -2261,11 +2261,20 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
   }, [fmClient]);
-  const onHetNotch = useCallback((on: boolean) => {
+  const hetNotchOnly = useCallback((on: boolean) => {
     hetNotchPressAt.current = Date.now(); hetNotchWantRef.current = on; setHetNotch(on);
     (client.current as { setHetNotch?: (on: boolean) => void } | null)?.setHetNotch?.(on);
     AsyncStorage.setItem(HET_NOTCH_KEY, on ? '1' : '0').catch(() => {});
   }, []);
+  /* ★★★ b101 ONE AUTO NOTCH (Stuart 12-04: "auto notch should be one button for the am and the ssb version I had it on on
+   *  AM but it switched off when I moved to SSB"). A press in the AM family sets the server's LMS notch too, and a press in
+   *  SSB/CW sets the whistle notch (onLocalNotch below): the server runs each only in its own family, so the listener's
+   *  choice survives a mode change. Never pressed = each family's own default. Web twin: main.ts, the 'notch' key. */
+  const onHetNotch = useCallback((on: boolean) => {
+    hetNotchOnly(on);
+    const rc = hwClient();
+    if (rc) { setHwNotch(on); rc.setNotch?.(on); }
+  }, [hetNotchOnly, hwClient]);
   const onAgcNew = useCallback((on: boolean) => {
     agcNewPressAt.current = Date.now(); agcNewWantRef.current = on; setAgcNew(on);
     (client.current as { setAgcNew?: (on: boolean) => void } | null)?.setAgcNew?.(on);
@@ -2449,7 +2458,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     setHwNotch(on);
     const rc = hwClient();
     if (rc) rc.setNotch?.(on); else LocalHw?.setNotch?.(on);
-  }, [LocalHw, hwClient]);
+    if (rc && hetNotchKnown) hetNotchOnly(on);   // ★★★ b101 one AUTO NOTCH: the whistle notch follows (onHetNotch)
+  }, [LocalHw, hwClient, hetNotchKnown, hetNotchOnly]);
   // Network auto notch (UberSDR/OWRX/Kiwi): client-side, applied in the audio
   // engine (iOS VibePowerModule / Android VibeStreamService). Persisted globally
   // and (re)applied whenever the connection comes up — see the effect below.

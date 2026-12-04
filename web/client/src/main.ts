@@ -21469,12 +21469,21 @@ function buildMenu() {
   { /* ★★ b101 …and in the AM family the same key is the whistle notch (notchPaint): its own message, its own pref */
     const b = $<HTMLButtonElement>('notch'), lms = b.onclick;
     b.onclick = (ev) => {
-      if (!hetNotchMode()) { lms?.call(b, ev); return; }
       const on = !b.classList.contains('on');
+      /* ★★★ b101 ONE AUTO NOTCH (Stuart 12-04: "auto notch should be one button for the am and the ssb version I had it on
+       *  on AM but it switched off when I moved to SSB"). A press sets BOTH: the server keeps them apart and runs each only
+       *  in its own family, so moving between AM and SSB keeps the listener's choice. Never pressed = each family's own
+       *  default (whistle notch on, LMS off). */
+      if (!hetNotchMode()) {
+        lms?.call(b, ev);
+        if (srvHetNotch !== undefined) { srvHetNotch = on; savePref('hetNotch', on); spec!.setHetNotch(on); }
+        return;
+      }
       recentPress.set('notch', Date.now());
       b.classList.toggle('on', on); b.textContent = on ? 'ON' : 'OFF';
       srvHetNotch = on; savePref('hetNotch', on);
       spec!.setHetNotch(on);
+      if (srvNotchLms !== on) { srvNotchLms = on; savePref('notch', on); spec!.setNotch(on); }
     };
   }
   /* ★★★ THE BROADCAST FM ROW IS READ, NEVER ASSERTED (2026-11-03) — pushOnInit=false on all five, like AUTO BW below.
