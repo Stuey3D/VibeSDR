@@ -167,6 +167,25 @@ def _wrap(d: np.ndarray | float, w: int):
     return (np.asarray(d) + w / 2) % w - w / 2
 
 
+def _global_dx(ref: np.ndarray, test: np.ndarray, blocks: list) -> float | None:
+    """The circular shift that best matches every good block's lines at once (full resolution)."""
+    hr, w = ref.shape
+    acc = np.zeros(w // 2 + 1, complex)
+    e_r = e_t = 0.0
+    for b in blocks:
+        r0 = b.t0 + b.dy
+        lo, hi = max(0, -r0), min(BLOCK, hr - r0, test.shape[0] - b.t0)
+        if hi <= lo:
+            continue
+        tt = test[b.t0 + lo: b.t0 + hi].astype(np.float64)
+        rr = ref[r0 + lo: r0 + hi].astype(np.float64)
+        tt -= tt.mean(axis=1, keepdims=True)
+        rr -= rr.mean(axis=1, keepdims=True)
+        acc += (np.fft.rfft(rr, axis=1) * np.conj(np.fft.rfft(tt, axis=1))).sum(axis=0)
+    xc = np.fft.irfft(acc, n=w)
+    return float(int(np.argmax(xc)))
+
+
 def _fine_dx(ref: np.ndarray, test: np.ndarray, b: Block) -> tuple[float, float]:
     """Full-resolution circular shift of one block at its dy (ref col = test col + dx)."""
     hr, w = ref.shape
@@ -317,15 +336,23 @@ def align(ref: np.ndarray, test: np.ndarray, k_win: int = 3):
     nccs = np.array([b.ncc for b in blocks if b.ncc != 0.0]) if blocks else np.array([0.0])
     med_ncc = float(np.median(nccs)) if nccs.size else 0.0
     thr = max(0.08, 0.35 * float(np.percentile(nccs, 90))) if nccs.size else 1.0
+    # ★ the shift ANCHOR from the whole overlap at full resolution: a chart of two look-alike panels side by side (DWD's
+    #   North Sea SST, 12-04 09:45) matches block by block half a line out on the 4× picture; the whole page does not
+    okb0 = [b for b in blocks if b.ncc >= thr]
+    anchor = _global_dx(ref, test, okb0) if okb0 else None
     for b in blocks:
         b.ok = b.ncc >= thr
         if b.ok:
+            if anchor is not None:
+                b.dx = anchor
             b.dx, c = _fine_dx(ref, test, b)
     okb = [b for b in blocks if b.ok]
     if not okb:
         return None
     # ★ dx per block, unwrapped round the median, then median-of-3 (steps kept, single outliers dropped)
-    ref_dx = float(np.median([b.dx for b in okb]))
+    # ★ a CIRCULAR median: shifts of −5 and +1804 are the same shift (a plain median of them is ~900 — half a line out)
+    a0 = anchor if anchor is not None else okb[0].dx
+    ref_dx = a0 + float(np.median(_wrap(np.array([b.dx for b in okb]) - a0, w)))
     for b in okb:
         b.dx = ref_dx + float(_wrap(b.dx - ref_dx, w))
     ys = np.array([b.t0 + BLOCK / 2 for b in okb])

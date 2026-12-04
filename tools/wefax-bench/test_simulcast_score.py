@@ -69,6 +69,14 @@ def synthetic():
     same = S.score(ref, ref).summary()
     check(same["corr"] > 0.999 and same["edge_f1"] > 0.999 and same["thin"] > 0.999 and same["dropouts"] == 0 and same["dx0"] == 0,
           "the reference against itself scores 1.0, no dropouts, no shift")
+    # ★ two look-alike panels side by side (DWD's North Sea SST, 12-04 09:45): block shifts near 0 and near the line's
+    #   length are ONE shift — a plain median of them put the copy half a line out
+    half = chart(900, 904, seed=5)
+    two = np.concatenate([half, half[:, ::-1][:, :1809 - 904]], axis=1)
+    two[:, 300:304] = 0
+    t2 = np.clip(np.roll(two, -5, axis=1) + rng.normal(0, 50, two.shape), 0, 255).astype(np.float32)
+    s2 = S.score(two, t2).summary()
+    check(abs(abs(s2["dx0"]) - 5) <= 2, f"two look-alike panels: the shift is the small one (|dx0| {abs(s2['dx0'])} ≈ 5, not ~900)")
     noise = rng.uniform(0, 255, ref.shape).astype(np.float32)
     rn = S.score(ref, noise)
     check(rn is None or not rn.same_chart, "pure noise is not the same chart")
