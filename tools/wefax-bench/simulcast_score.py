@@ -94,11 +94,13 @@ class Block:
     ok: bool = False
 
 
-def _coarse(ref_d: np.ndarray, test_d: np.ndarray, centre: int | None, span: int) -> list[Block]:
+def _coarse(ref_d: np.ndarray, test_d: np.ndarray, centre: int | None, span: int, most: int = 0) -> list[Block]:
     hr, w = ref_d.shape
     ht = test_d.shape[0]
     if hr < BLOCK or ht < BLOCK:
         return []
+    if centre is not None:
+        return _coarse_local(ref_d, test_d, centre, span)
     ny = _next_pow2(hr + BLOCK)
     rp = np.zeros((ny, w), np.float64)
     rp[:hr] = ref_d
@@ -107,7 +109,10 @@ def _coarse(ref_d: np.ndarray, test_d: np.ndarray, centre: int | None, span: int
     ce = np.concatenate([[0.0], np.cumsum(row_e)])
     win_e = ce[BLOCK: hr + 1] - ce[: hr - BLOCK + 1]  # rows y … y+B−1
     out = []
-    for t0 in range(0, ht - BLOCK + 1, BLOCK):
+    starts = list(range(0, ht - BLOCK + 1, BLOCK))
+    if most and len(starts) > most:   # ★ the first pass only needs the copy's offset: a spread of blocks will do
+        starts = [starts[int(round(i))] for i in np.linspace(0, len(starts) - 1, most)]
+    for t0 in starts:
         blk = test_d[t0: t0 + BLOCK].astype(np.float64)
         nrm = math.sqrt(float((blk ** 2).sum()))
         b = Block(t0)
@@ -123,6 +128,37 @@ def _coarse(ref_d: np.ndarray, test_d: np.ndarray, centre: int | None, span: int
             c[np.abs(ys - centre) > span] = -1.0
         y, x = np.unravel_index(int(np.argmax(c)), c.shape)
         b.dy, b.dx, b.ncc = int(y) - t0, float(x) * DS, float(c[y, x])
+        out.append(b)
+    return out
+
+
+def _coarse_local(ref_d: np.ndarray, test_d: np.ndarray, centre: int, span: int) -> list[Block]:
+    """The second pass: each block searched only within ±span lines of t0 + centre — a small FFT on that window."""
+    hr, w = ref_d.shape
+    ht = test_d.shape[0]
+    win = 2 * span + BLOCK
+    ny = _next_pow2(win + BLOCK)
+    out = []
+    for t0 in range(0, ht - BLOCK + 1, BLOCK):
+        b = Block(t0)
+        blk = test_d[t0: t0 + BLOCK].astype(np.float64)
+        nrm = math.sqrt(float((blk ** 2).sum()))
+        y0 = max(0, t0 + centre - span)
+        y1 = min(hr, t0 + centre + span + BLOCK)
+        if nrm < 3.0 * math.sqrt(blk.size) or y1 - y0 < BLOCK:
+            out.append(b)
+            continue
+        seg = ref_d[y0:y1].astype(np.float64)
+        rp = np.zeros((ny, w))
+        rp[: y1 - y0] = seg
+        tp = np.zeros((ny, w))
+        tp[:BLOCK] = blk
+        n = y1 - y0 - BLOCK + 1
+        c = np.fft.irfft2(np.fft.rfft2(rp) * np.conj(np.fft.rfft2(tp)), s=(ny, w))[:n]
+        ce = np.concatenate([[0.0], np.cumsum((seg ** 2).sum(axis=1))])
+        c = c / (np.sqrt(np.maximum(ce[BLOCK: BLOCK + n] - ce[:n], 1e-9))[:, None] * nrm)
+        y, x = np.unravel_index(int(np.argmax(c)), c.shape)
+        b.dy, b.dx, b.ncc = int(y) + y0 - t0, float(x) * DS, float(c[y, x])
         out.append(b)
     return out
 
@@ -267,7 +303,7 @@ def align(ref: np.ndarray, test: np.ndarray, k_win: int = 3):
     hr, w = ref.shape
     ht = test.shape[0]
     rd, td = _down(ref), _down(test)
-    blocks = _coarse(rd, td, None, 0)
+    blocks = _coarse(rd, td, None, 0, most=16)
     good = [b for b in blocks if b.ncc > 0.12]
     if not good:
         good = sorted(blocks, key=lambda b: -b.ncc)[:3]
@@ -482,12 +518,13 @@ def score(ref: np.ndarray, test: np.ndarray) -> Result | None:
 
 # ── pictures ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 def side_by_side(res: Result, path: str, rows: slice | None = None, labels=("reference", "test aligned", "difference"),
-                 scale: float = 0.5, marks: np.ndarray | None = None):
+                 scale: float = 0.5, marks: np.ndarray | None = None, cols: slice | None = None):
     """REF | ALIGNED TEST | DIFF (grey = agree, dark = test darker, light = test lighter); `marks` (bool per ref row) draws
     a red tick down the left of the aligned copy."""
     sl = rows or slice(0, res.ref.shape[0])
-    r = res.ref[sl]
-    a = res.aligned[sl]
+    cs = cols or slice(0, res.ref.shape[1])
+    r = res.ref[sl, cs]
+    a = res.aligned[sl, cs]
     miss = np.isnan(a)
     a2 = np.where(miss, 128, a)
     d = np.clip(128 + (a2 - r) / 2, 0, 255)
