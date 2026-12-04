@@ -393,6 +393,7 @@ void RxPipeline::copyListenerSettings(const RxPipeline& o) {
     setAmAutoArms(o.amArms_.load(std::memory_order_relaxed));
     setAmInterfRatio(o.amIRatio_.load(std::memory_order_relaxed));
     setSnrFlatFrac(o.snrFlatFrac_.load(std::memory_order_relaxed));
+    setHissEase(o.hissEase()); setHissEaseAdvise(o.hissAdvise_.load(std::memory_order_relaxed)); setHissEaseHold(o.hissEaseHold());
 }
 
 bool RxPipeline::applySmoothBandwidth() {
@@ -1021,6 +1022,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
+        hissRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 …and the hiss ease starts again at 0 dB
         // ★★★ AND THE IF GOES BACK TO WIDE, BECAUSE NARROWING IS A DECISION ABOUT A STATION.
         //     The engage rule needs 3 dB of benefit in EITHER direction — deliberately, so it
         //     cannot chatter on the boundary — and the consequence is that BOTH states are stable.
@@ -1696,6 +1698,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             const int no = std::min(na, nb);
             if (no > 0) {
                 ilvBuf_.resize(no * 2);
+                hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
             }
@@ -2116,12 +2119,35 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             trace_("mono_out", audioIn, nd);
             audioBuf_.resize(resamp_->maxOut(nd));
             const int na = resamp_->process(audioIn, nd, audioBuf_.data());
+            hissStep_(audioBuf_.data(), nullptr, na);   // ★★ b101 hiss ease — after the AGC, before any NR (the host's)
             if (na > 0) cb_.audio(cb_.ctx, audioBuf_.data(), na, 1, outRate_);
         }
         // A fault is "in progress" for as long as blocks keep arriving bad; faultSeq_ only
         // moves on a fresh onset, so a reader can tell a new event from a continuing one.
         inFault_ = (faultStage_ != nullptr);
     }
+}
+
+/** ★★ b101 HISS EASE (hiss_ease.h) on the block about to be handed to the audio callback, at the output rate. The
+ *  listener's switch applies it; a shared dial's advisory mode only tracks it (each client applies its own from the side
+ *  info). Neither: nothing runs and the readout is 0 dB. Off-family modes (WFM, NFM, CW) cost one compare. */
+void RxPipeline::hissStep_(float* l, float* r, int n) {
+    const bool on = hissOn_.load(std::memory_order_relaxed), adv = hissAdvise_.load(std::memory_order_relaxed);
+    const HissEase::Family fam = hissFamily(mode_);
+    if ((!on && !adv) || fam == HissEase::Family::Off || n <= 0) {
+        if (hiss_.gainDb() != 0.0f || hiss_.family() != HissEase::Family::Off) hiss_.setFamily(HissEase::Family::Off);
+        hissDb_.store(0.0f, std::memory_order_relaxed);
+        hissCorner_.store(fam == HissEase::Family::Off ? 0.0f : HissEase::curveOf(fam)->cornerHz, std::memory_order_relaxed);
+        return;
+    }
+    if (hiss_.rate() != (double)outRate_) hiss_.configure((double)outRate_);
+    hiss_.setFamily(fam);
+    if (hissRetune_.exchange(false, std::memory_order_relaxed)) hiss_.reset();
+    hiss_.setHold(hissHold_.load(std::memory_order_relaxed));
+    hiss_.setSnrDb(snrPkOff_.load(std::memory_order_relaxed) ? NAN : snrPk_.snrDb());
+    hiss_.process(l, n, on, r);
+    hissDb_.store(hiss_.gainDb(), std::memory_order_relaxed);
+    hissCorner_.store(hiss_.cornerHz(), std::memory_order_relaxed);
 }
 
 /** ★★ The NR's readouts for the block about to be handed to the audio callback (audioGainDb / carrierDb). */

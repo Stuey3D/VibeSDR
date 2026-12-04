@@ -25,6 +25,7 @@
 #include <functional>
 #include <vector>
 #include <string>
+#include "hiss_ease.h"   // ★★ b101 hiss ease (header-only — no build list to touch)
 
 namespace vibedsp {
 
@@ -4007,6 +4008,26 @@ public:
     /** ★★★ b101 While a decoder reads this pipeline's audio: SSB AUTO keeps 300–2700 Hz (AutoPassband::setKeep). Read at
      *  the next block. */
     void setAutoPassbandKeep(bool on) { apbKeep_.store(on, std::memory_order_relaxed); }
+    /** ★★ b101 HISS EASE (hiss_ease.h): this listener's SNR-driven treble ease — USB/LSB and the AM family, applied after
+     *  the AGC and the resampler (before any NR the host runs on the callback's audio). Off by default here; the host
+     *  sets the listener's choice. Read at the next block. */
+    void setHissEase(bool on) { hissOn_.store(on, std::memory_order_relaxed); }
+    bool hissEase() const { return hissOn_.load(std::memory_order_relaxed); }
+    /** Compute the shelf without applying it (a SHARED dial: each listener's client applies it from the side info). */
+    void setHissEaseAdvise(bool on) { hissAdvise_.store(on, std::memory_order_relaxed); }
+    /** A decoder runs on this receiver: the ease stands aside (0 dB, the samples untouched). */
+    void setHissEaseHold(bool on) { hissHold_.store(on, std::memory_order_relaxed); }
+    bool hissEaseHold() const { return hissHold_.load(std::memory_order_relaxed); }
+    /** The shelf for the block just handed to the audio callback: gain (dB, ≤ 0; 0 = none) and corner (Hz; 0 = no
+     *  family) — applied when hissEase(), advisory otherwise. Any thread. */
+    float hissEaseDb() const { return hissDb_.load(std::memory_order_relaxed); }
+    float hissEaseCornerHz() const { return hissCorner_.load(std::memory_order_relaxed); }
+    /** Which family a mode is in (Off for WFM, NFM, CW). */
+    static HissEase::Family hissFamily(Mode m) {
+        if (m == Mode::SSB_USB || m == Mode::SSB_LSB) return HissEase::Family::Voice;
+        if (isAmFamily(m)) return HissEase::Family::Music;
+        return HissEase::Family::Off;
+    }
     bool amSyncActive() const { return isAmFamily(mode_); }
     /** Bench only: switch auto bandwidth's arms (1 noise, 2 interference, 4 MRC, 8 notch); default 0xE. */
     void setAmAutoArms(unsigned mask) { amArms_.store(mask, std::memory_order_relaxed); }
@@ -4168,6 +4189,11 @@ private:
     AutoPassband::Status apbSt_{};
     std::atomic<float> apbForceLo_{0.0f}, apbForceHi_{0.0f};
     std::atomic<bool> apbKeep_{false};   // ★★★ b101 a decoder reads this audio: AUTO keeps 300–2700 Hz
+    // ★★ b101 hiss ease — the object is the demod thread's; the switches and readouts are atomics
+    HissEase hiss_;
+    std::atomic<bool> hissOn_{false}, hissAdvise_{false}, hissHold_{false}, hissRetune_{false};
+    std::atomic<float> hissDb_{0.0f}, hissCorner_{0.0f};
+    void hissStep_(float* l, float* r, int n);
     bool lastAmStereo_ = false;
     std::unique_ptr<FmDemod> fm_;
     std::unique_ptr<SsbDemod> ssb_;
