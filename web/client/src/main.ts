@@ -43,7 +43,10 @@ import { rx888StatusLine } from '../../../src/utils/rx888Status';   // ★★ b1
 import { DABPLUS_LOGO_SVG } from './dabplusLogo';
 import { fmLogoKey, retryDelay } from '../../../src/services/logoCachePolicy.ts';
 import { webLogos, webLogoOffer, webLogoOutranked, webLogoForget, webLogoDead, dabIdxKey, dabWebKey } from './logoStoreWeb';   // ★ V12 persistent logo cache
-import { drmRender, drmSignalRender, drmDrawConstellation, DRM_SCOPE_HTML, DRM_IQ_TIP, type DrmState } from './drm';
+import type { DrmState } from './drm';
+/** ★★ b101 web trim: DRM's box (drm.ts — the station, the Signal pane, the constellation) is fetched the first time a
+ *  listener's mode is DRM (drmBoxSync); the box opens when it lands, and every report after that draws at once. */
+const drmMod = lazyModule(() => import('./drm'), 'DRM');
 import { DRM_IQ_STALE_MS, type DrmIq } from '../../../src/services/drm';
 import { DrmQualityMeter, type DrmQuality } from '../../../src/utils/drmQuality';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../../../src/utils/wideVfo';   // ★★ V12 DAB's wide VFO
@@ -291,11 +294,13 @@ import {
 } from './recordings';
 import { RecordBufferAnchor, parseRecordBufferSeconds } from '../../../src/services/recordBuffer';
 // ★★★ V12 R36S: the handheld profile — everything behind isHandheld(), which only a handheld engine can switch on.
-import {
-  isHandheld, handheldHinted, handheldBoot, handheldStarted, handheldUiFps, handheldSpecRate, buildHandheldMenu,
-  openDeviceMenu, saveRecordingToCard, listCardRecordings, cardRecordingUrl, deleteCardRecording, noteTimeSync,
-  noteSpot as hhNoteSpot, toast as hhToast,
-} from './handheld';
+// ★★ b101 web trim: handheld.ts (its menus, the map picker, the card's recordings) is fetched only when the address says
+//    ?handheld (handheldHint.ts) — the one way handheldBoot, and so isHandheld(), can ever be true. Every handheld call
+//    below sits behind isHandheld(), so the module is in whenever one runs (HH()).
+import { handheldHinted } from './handheldHint';
+const hhMod = lazyModule(() => import('./handheld'), 'the handheld');
+function isHandheld(): boolean { return hhMod.now()?.isHandheld() ?? false; }
+const HH = () => hhMod.now()!;
 /* ★ The shared vector-basemap renderer, carried as a string — see ensureVibeMap(). ★★ FETCHED ONLY
  *  WHEN A MAP OPENS (openSpotsMap): ~98 KB that most listeners never use, so it is its own file and
  *  the page does not carry it (build-web.mjs splits every import() into one). */
@@ -344,7 +349,9 @@ import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, FREEDV_NAME
 // ★★ V12 M17 digital voice (src/services/m17.ts — the rules the app and the R36S share)
 import { m17Offered, m17Vts, m17Info, type M17State } from '../../../src/services/m17';
 // ★★ V12 digital-voice ID — DMR, D-STAR, YSF, NXDN, dPMR, never the voice (src/services/dvsig.ts — the app and the R36S share it)
-import { MapWf, type MapWfFrame } from './mapWf';
+import type { MapWf, MapWfFrame } from './mapWf';
+/** ★★ b101 web trim: the map drawer's live waterfall (mapWf.ts) is fetched the first time its folder tab is opened (mapWfShow). */
+const mapWfMod = lazyModule(() => import('./mapWf'), 'the map waterfall');
 import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../../../src/utils/ismChannels';
 import { LandedMapLatch, landedSanitise } from '../../../src/utils/landedMap';   // ★★ b98-2 the owner's landing map, opened   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
@@ -3707,7 +3714,7 @@ function initPresence() {
 /** The receiver is up on a handheld: lend handheld.ts what it needs, build the three accordions, put DEVICE where CHAT
  *  sits on a server (the island keeps both cells — a hidden key would change its shape). */
 function initHandheldApp() {
-  handheldStarted({
+  HH().handheldStarted({
     specFps: () => framesPerSec,
     uiFps: () => hhUiFpsNow,
     setSpectrumRate: (fps, interpolate) => {
@@ -3750,12 +3757,12 @@ function initHandheldApp() {
     locationChanged: () => { for (const ms of [1300, 3000]) setTimeout(() => { serverLoc = null; void loadServerLocation(currentHost); }, ms); },
   });
   const menu = document.getElementById('menu');
-  if (menu) buildHandheldMenu(menu);
+  if (menu) HH().buildHandheldMenu(menu);
   const chat = document.getElementById('mChat');
   if (chat && !document.getElementById('mDevice')) {
     const dev = document.createElement('button');
     dev.className = 'mBtn'; dev.id = 'mDevice'; dev.title = 'This device: volume, battery, clock, card, power'; dev.textContent = 'DEVICE';
-    dev.onclick = () => openDeviceMenu();
+    dev.onclick = () => HH().openDeviceMenu();
     chat.after(dev);
     chat.classList.add('hhHide');
   }
@@ -3764,7 +3771,7 @@ function initHandheldApp() {
 /** ★ The recordings panel on the handheld: the card's Recordings/ (play / delete), newest first. */
 async function renderCardRecordings() {
   const host = $('recsList');
-  const list = await listCardRecordings();
+  const list = await HH().listCardRecordings();
   host.innerHTML = '';
   if (!list.length) {
     host.innerHTML = '<div class="sres"><span class="n">No recordings on the card yet — press ● REC.</span></div>';
@@ -3783,12 +3790,12 @@ async function renderCardRecordings() {
     let armed = 0;
     del.onclick = async () => {
       if (Date.now() - armed > 3000) { armed = Date.now(); del.textContent = 'DELETE?'; setTimeout(() => { del.textContent = '✕'; }, 3000); return; }
-      await deleteCardRecording(r.name); void renderRecordings();
+      await HH().deleteCardRecording(r.name); void renderRecordings();
     };
     const player = document.createElement('audio');
     player.controls = true;
     player.preload = 'none';
-    player.src = cardRecordingUrl(r.name);
+    player.src = HH().cardRecordingUrl(r.name);
     row.append(n, del, player);
     host.appendChild(row);
   }
@@ -4666,11 +4673,17 @@ let specFramesSeen = 0;
 let mapWfSeen = new Map<string, string>();   // a station's last ident reading — a new one is stamped
 let mapWfInfoAt = 0;
 function mapWfShowing(): boolean { return mapWfOn; }
+let mapWfWant: HTMLElement | null = null;   // ★ b101 the pane asked for while mapWf.ts is still on its way
 function mapWfShow(pane: HTMLElement | null) {
+  mapWfWant = pane;
+  if (pane && !mapWfMod.now()) {   // ★ b101 first open: fetch it, then show it — unless the tab was closed meanwhile
+    mapWfMod.when(() => { if (mapWfWant === pane && pane.isConnected) mapWfShow(pane); });
+    return;
+  }
   /* ★★ Stuart 11-27: the history is KEPT for the map's session — swapping to the list and back shows what was drawn before,
    *  with a grey line for the gap (no spectrum flows while hidden). The map's close ends it (mapWfEnd). */
   if (pane) {
-    if (!mapWfInst) { mapWfInst = new MapWf(); mapWfSeen = new Map(); mapWfModel(true); }
+    if (!mapWfInst) { mapWfInst = new (mapWfMod.now()!.MapWf)(); mapWfSeen = new Map(); mapWfModel(true); }
     else mapWfInst.resumeGap();
     if (wf) wf.onProcessed = mapWfFeed;
     if (mapWfInst.el.parentElement !== pane) pane.appendChild(mapWfInst.el);
@@ -9013,6 +9026,9 @@ function drmBoxSync() {
   // ★★ the constellation travels only while the Signal pane is on screen (DAB's dabSetPane rule)
   spec?.drmScopes(on && drmPane === 'signal');
   if (!on) { if (box) box.classList.remove('open'); return; }
+  const D = drmMod.need(drmBoxSync);   // ★ b101 the first DRM fetches the box's code, then draws
+  if (!D) return;
+  const { drmRender, drmSignalRender, DRM_SCOPE_HTML, DRM_IQ_TIP } = D;
   if (!box) {
     box = document.createElement('div');
     box.id = 'drmBox';
@@ -9062,9 +9078,10 @@ function drmBoxSync() {
 function drmDrawScope() {
   const sc = document.getElementById('drmSigScopes');
   const cv = document.getElementById('drmConst') as HTMLCanvasElement | null;
-  if (!sc || !cv) return;
+  const D = drmMod.now();
+  if (!sc || !cv || !D) return;
   const fresh = drmIq && Date.now() - drmIqAt < DRM_IQ_STALE_MS ? drmIq : null;
-  const drawn = drmDrawConstellation(cv, document.getElementById('drmConstLeg'), fresh);
+  const drawn = D.drmDrawConstellation(cv, document.getElementById('drmConstLeg'), fresh);
   if (sc.hidden !== !drawn) sc.hidden = !drawn;
 }
 /** The owner has allowed DAB to borrow the capture rate it needs (2.048 MS/s natively since
@@ -17452,9 +17469,9 @@ function initDecoders(host: string, auth: AuthState) {
     onCleanup: (c) => { decCleanup = c; paintDecCleanup(); },   // ★★★ b101 the strip under the WEFAX picture
     onSpotsStatus: (st) => { if (!bandSpots) return; spotModeStates = st.modes; renderSpotModeChips(); },
     onBandSkim: (sk) => bandSkimReceived(sk),   // ★★ beta92 the band skimmer's CW / RTTY rows, windows and marks
-    onTimeSync: (t) => { if (isHandheld()) noteTimeSync(t); },
+    onTimeSync: (t) => { if (isHandheld()) HH().noteTimeSync(t); },
     onSpot: (sp) => {
-      if (isHandheld()) hhNoteSpot(sp);
+      if (isHandheld()) HH().noteSpot(sp);
       // ★★★ No count cap (it held 500 reports, so an all-filters map dropped older stations — Stuart,
       //   2026-09-28). The newest report per call|band|mode replaces its older one: the list already
       //   shows only the newest per station, and memory grows with stations heard, not with time.
@@ -21495,8 +21512,8 @@ function initRecorder() {
     if (isHandheld()) {
       // ★★ V12 R36S: the WAV goes to the engine, which writes the card's Recordings/ (temp + rename).
       const detail = dabOn && dabState ? `DAB ${dabState.channel}` : String(spec.mode).toUpperCase();
-      try { await saveRecordingToCard(blob, spec.frequency, detail, at.getTime() - seconds * 1000); }
-      catch (e) { hhToast('Recording NOT saved', e instanceof Error ? e.message : String(e)); }
+      try { await HH().saveRecordingToCard(blob, spec.frequency, detail, at.getTime() - seconds * 1000); }
+      catch (e) { HH().toast('Recording NOT saved', e instanceof Error ? e.message : String(e)); }
       return;
     }
     // ★★ DAB is named by its service (src/services/recordingLabel.ts — the app's and the handheld's rule too)
@@ -26518,7 +26535,7 @@ if (VIEW_TAB) {
   const lanOffer = lanOfferFromPage();
   /* ★★★ V12 R36S HANDHELD: ?handheld (the image's Cog URL) asks the engine; only `vibeserver --handheld` answers. No
    *  landing page — a radio plugged in goes straight into the receiver, none shows "Please connect an SDR". */
-  if (handheldHinted()) void handheldBoot().then((s) => {
+  if (handheldHinted()) void hhMod.load().then((h) => h.handheldBoot(), () => null).then((s) => {
     if (!s) { document.documentElement.removeAttribute('data-hh-boot'); bootSplash(); return; }   // ★ index.html hid it
     initSplash();
     initKeyboard();

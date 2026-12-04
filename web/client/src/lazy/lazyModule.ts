@@ -8,6 +8,9 @@
  *   sat.when(f)   f now if it is in, else once it lands — a key pressed before the chunk arrived still does its job
  *                 (never a dead key); a failure says so on the console, runs `failed` (a caller's own "asked" flag back)
  *                 and leaves the key working for another press
+ *   sat.need(redo) the module if it is in; else null, and `redo` runs once it lands (b101 web trim) — for a draw that is
+ *                 called often (every report, every status line): one fetch, ONE pending redo per function however many
+ *                 times it is asked, and a failure clears it so the next call asks again
  *
  * ★★ The chunk is served like every other /vs/ file (build-web.mjs registers every esbuild output in vibe_web_page.h), from
  *    the page's own server — a vibesdr.net page's chunk URLs resolve against the module's own URL (the tunnel host, never
@@ -17,6 +20,7 @@ export interface LazyModule<T> {
   now(): T | null;
   load(): Promise<T>;
   when(f: (m: T) => void, failed?: () => void): void;
+  need(redo: () => void): T | null;
 }
 /* ★★ b100 A WAIT IS SAID, NEVER SILENT (the diet's own report: on a slow link the first press of a map key or SATELLITE waited
  *  for its download with nothing on screen — a key that looks dead; AGENTS.md / "never a dead button"). The page registers how
@@ -37,9 +41,19 @@ export function lazyModule<T>(fetch: () => Promise<T>, what = 'a feature'): Lazy
   let mod: T | null = null;
   let loading: Promise<T> | null = null;
   const load = () => loading ??= lazyNotice(what, fetch()).then((m) => (mod = m), (e) => { loading = null; throw e; });
+  const pending = new Set<() => void>();
   return {
     now: () => mod,
     load,
+    need(redo) {
+      if (mod) return mod;
+      if (!pending.has(redo)) {
+        pending.add(redo);
+        load().then(() => { pending.delete(redo); redo(); },
+                    (e) => { pending.delete(redo); console.warn(`${what} did not load — it will be asked for again`, e); });
+      }
+      return null;
+    },
     when(f, failed) {
       if (mod) { f(mod); return; }
       load().then(f, (e) => { console.warn(`${what} did not load — try again`, e); failed?.(); });

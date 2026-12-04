@@ -69,9 +69,7 @@ let on = false;
 let host: HandheldHost | null = null;
 let session: HandheldSession | null = null;
 export function isHandheld(): boolean { return on; }
-export function handheldHinted(): boolean {
-  try { return new URLSearchParams(location.search).has('handheld'); } catch { return false; }
-}
+export { handheldHinted } from './handheldHint';   // ★ b101 web trim: main.ts asks before fetching this module
 
 // ── The handheld's own settings (the DEVICE's, never a radio's) ──────────────────────────────────────────────────────
 interface HhSettings { uiFps: 30 | 60; specRate: 5 | 10 | 20; screenOffMin: number; perf: boolean }
