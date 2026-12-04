@@ -1716,6 +1716,9 @@ public:
                 c->rx->setRdsEnabled(false);
                 if (pktTap) c->rx->setDecoderTap(vibeaprs::Run::kTapHz);
                 if (hfTap) c->rx->setDecoderTap(HfIqFront::kTapHalfHz, true);
+                // ★★★ b101 a WEFAX VFO: the radar canceller on its slice (this VFO's own — nothing else reads it)
+                c->radarOn = c->vfo.dec == "wefax" && DecoderHost::radarCancelFor("wefax") != DecoderHost::RadarMode::Off;
+                if (c->radarOn) { c->radar.setCentred(DecoderHost::radarCancelFor("wefax") == DecoderHost::RadarMode::Centred); c->radar.setEnabled(true); }
             }
             place(*c);
             DecoderHost::Env env;
@@ -2488,6 +2491,7 @@ private:
             bool inWindow = false, running = false;
             double gapCarry = 0;                 // ★ b98: the fraction of a sample bridgePicture still owes
             std::vector<cf32> acc;               // ★ rx888-everything: the slice batched to kBatchSec before the demodulator
+            PeriodicCanceller radar;             // ★★★ b101 the OTH-radar canceller on this channel's slice (centred)
         };
         bool fax = false;
         std::vector<std::unique_ptr<FaxSub>> subs;
@@ -2503,6 +2507,10 @@ private:
         int faxSlot = -1, faxRunning = -1;
         double sliceRf = 0;                          // ★ the RF frequency at the centre of this VFO's slice
         std::vector<cf32> acc;                       // ★ rx888-everything: its slice batched to kBatchSec (see feedBatched)
+        // ★★★ b101 (Stuart 12-04 "do it on all the background decoders too as this could make WEFAX DXing a thing"): a WEFAX
+        //     VFO's slice goes through the OTH-radar canceller before its demodulator (vibe_periodic_cancel.h, centred)
+        bool radarOn = false;
+        PeriodicCanceller radar;
         bool decoding = false;
         bool inWindow = true;    // ★ inside what the radio captures now (a listener's dial may have moved it away)
         uint64_t lastDrop = 0;
@@ -2617,6 +2625,10 @@ private:
                 };
             }
             sb->host = std::make_shared<DecoderHost>(env, "bg:" + std::to_string(i) + ":" + wefaxst::khzText(f));
+            // ★★★ b101 each station channel's slice through its own radar canceller
+            if (DecoderHost::radarCancelFor("wefax") != DecoderHost::RadarMode::Off) {
+                sb->radar.setCentred(DecoderHost::radarCancelFor("wefax") == DecoderHost::RadarMode::Centred); sb->radar.setEnabled(true);
+            }
             c.subs.push_back(std::move(sb));
         }
         if (c.subs.empty()) c.blockWhy = "no WEFAX station frequency is ticked";
@@ -3070,6 +3082,10 @@ private:
     }
     /** ★ One transformed block (the runner's own channeliser's, or the radio's shared bank's): every decoding VFO's cut. */
     void processBlock(const cf32* bins, long long bi, double utc, uint64_t& perVfo) {
+        // ★★★ b101 THE RADAR CANCELLERS GIVE WAY FIRST: while the box is loaded (vibe_tune_pace.h's rungs) every background one
+        //     is held — no checks, an engaged one ramps out to pass-through — before any decoder is paused. Its CPU is this
+        //     VFO's (demodNs, perVfo below), so the background budget already counts it.
+        const bool radarHold = p_.loaded && p_.loaded();
         for (auto& c : chans_) {
             if (!c->decoding) continue;          // ★ a paused or out-of-window channel costs nothing
             const uint64_t a = vibeThreadCpuNs();
@@ -3079,6 +3095,7 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
+                    if (got > 0 && sb->radar.enabled()) radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
                     auto* rx = sb->rx.get();
                     feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
@@ -3094,6 +3111,7 @@ private:
                 if (got > 0) if (auto f = c->feed()) f->feedSlice(c->slice.data(), got, c->rate, c->sliceRf);
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
+            if (got > 0 && c->radarOn) radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz));
             if (got > 0) {
                 if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
@@ -3101,6 +3119,19 @@ private:
             }
             const uint64_t d = vibeThreadCpuNs() - a;
             c->demodNs.fetch_add(d, std::memory_order_relaxed); perVfo += d;
+        }
+    }
+    /** ★★★ b101 one slice block through a background WEFAX channel's radar canceller, in place; engaging / releasing is logged. */
+    void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what) {
+        r.setHold(hold);
+        const bool was = r.engaged();
+        r.process(x, n, rate);
+        if (r.engaged() != was) {
+            const PeriodicCanceller::Info in = r.info();
+            char t[200];
+            if (!was) std::snprintf(t, sizeof t, "radar canceller: engaged on %s — %.3f Hz, |R| %.2f, IQ power \xE2\x88\x92%.1f dB", what.c_str(), in.hz, in.rho, in.shadowDb);
+            else std::snprintf(t, sizeof t, "radar canceller: released on %s%s", what.c_str(), hold ? " (the box is loaded)" : "");
+            say(std::string("background decoding: ") + t);
         }
     }
     /** ★★ A BAND VFO's block (V12 2026-10-27) — exactly what a listener's Band gets (local_sdr_shim.cpp feedOneClient):

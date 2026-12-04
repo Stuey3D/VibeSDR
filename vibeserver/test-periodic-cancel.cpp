@@ -19,6 +19,7 @@
 //     before / after (the canceller's input and output, measured as the prototype's measure.cpp did).
 // ★ Silent: nothing is played.
 #include "vibe_decoder_host.h"
+#include "vibe_bgdecode.h"
 #include "vibe_periodic_cancel.h"
 
 #include <algorithm>
@@ -477,7 +478,51 @@ static int run(const char* file, const std::string& outDir, double t0, double t1
 }
 } // namespace cap
 
+// ── the real capture through a BACKGROUND WEFAX VFO (bg::BgRunner: its channeliser, the canceller on the VFO's slice, its
+//    demodulator, the WEFAX host with auto start / stop, the gallery) — on and off ──
+namespace bgcap {
+static int run(const char* file, const std::string& outDir, bool on) {
+    FILE* f = std::fopen(file, "rb");
+    if (!f) { std::printf("   not run — %s is not here\n", file); return 3; }
+    DecoderHost::radarOffForTest().store(!on);
+    const std::string dir = outDir + (on ? "/bg-on" : "/bg-off");
+    std::string mk = "mkdir -p '" + dir + "'"; if (std::system(mk.c_str()) != 0) return 1;
+    gallery::Store store; store.setDir(dir);
+    FileSlots slots("", [] { return 4; });
+    std::mutex lm;
+    bg::BgRunner r; bg::BgRunner::Params p;
+    p.sampleRate = 48000; p.centreHz = 6336000; p.fftSize = 8192; p.slots = &slots; p.store = &store;
+    p.profile.centreHz = p.centreHz;
+    bg::Vfo v; v.mode = "usb"; v.dec = "wefax"; v.hz = 6340500 - 1900;
+    p.profile.vfos = { v };
+    p.log = [&](const std::string& t) { std::lock_guard<std::mutex> g(lm);
+        if (t.find("wefax") != std::string::npos || t.find("radar") != std::string::npos) std::printf("     [bg-%s] %s\n", on ? "on" : "off", t.c_str()); };
+    p.wefaxHourSecs = 60;
+    const double c0 = cpuNow();
+    r.start(p);
+    std::vector<unsigned char> raw(16384 * 2); std::vector<vibedsp::cf32> z(16384);
+    size_t r0;
+    while ((r0 = std::fread(raw.data(), 2, 16384, f)) > 0) {
+        for (size_t i = 0; i < r0; ++i) z[i] = vibedsp::cf32((raw[2 * i] - 127.5f) / 128.0f, (raw[2 * i + 1] - 127.5f) / 128.0f);
+        while (r.queuedForTest() > 48000) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        r.feedIq(z.data(), (int)r0);
+    }
+    std::fclose(f);
+    while (r.queuedForTest() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::this_thread::sleep_for(std::chrono::milliseconds(3000));
+    r.stop();
+    std::printf("   bg-%s: gallery %s\n", on ? "on" : "off", store.listJson("wefax", 20).c_str());
+    (void)c0;
+    DecoderHost::radarOffForTest().store(false);
+    return 0;
+}
+} // namespace bgcap
+
 int main(int argc, char** argv) {
+    if (argc >= 4 && std::strcmp(argv[1], "--bg") == 0) {
+        int rc = bgcap::run(argv[2], argv[3], false); if (rc) return rc;
+        return bgcap::run(argv[2], argv[3], true);
+    }
     if (argc >= 4 && std::strcmp(argv[1], "--capture") == 0) {
         const double t0 = argc > 4 ? std::atof(argv[4]) : 0.0, t1 = argc > 5 ? std::atof(argv[5]) : 900.0;
         const int rc = cap::run(argv[2], argv[3], t0, t1);

@@ -3220,11 +3220,16 @@ private:
     /** ★★★ b101 THE ONE FLAG: which decoders get the radar canceller (auto-engaging) on their copy of the tap, and how.
      *  CENTRED (±10 periods, a fixed 0.3 s latency — the better template; Stuart 12-03 "a slight delay is tolerable"): WEFAX.
      *  CAUSAL (zero latency) is there for any decoder whose timing cannot move. Everything else: off. */
+public:
     enum class RadarMode { Off, Causal, Centred };
+    /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
+    static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
     static RadarMode radarCancelFor(const std::string& ext) {
+        if (radarOffForTest().load(std::memory_order_relaxed)) return RadarMode::Off;
         if (ext == "wefax") return RadarMode::Centred;
         return RadarMode::Off;
     }
+private:
     /** ★★★ b101-iq-decoders2 Is what runs here (decMtx_ held, just built) a decoder that reads AUDIO? Everything that set
      *  active_ and reads neither the HF data path, packet's / paging's / navaids' channel IQ nor a skimmer's slice. */
     bool audioDecoderRunningLocked_() const {

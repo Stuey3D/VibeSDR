@@ -175,6 +175,14 @@ public:
      *  CAUSAL (false, the default): the exponential comb on past periods only — zero latency. Set before enabling. */
     void setCentred(bool c) { if (c == centred_) return; centred_ = c; reset(); }
     bool centred() const { return centred_; }
+    /** HELD (a background decoder while the box is loaded — Network > Audio > Spectrum > Decoders): no checks at all, and
+     *  an engaged canceller ramps out to pass-through. Released when the load goes; the radar, if still there, is re-found. */
+    void setHold(bool h) {
+        if (h == hold_) return;
+        hold_ = h;
+        if (h && (state_ == Candidate || state_ == Engaged)) { state_ = Idle; acq_ = false; hits_ = misses_ = 0; }
+    }
+    bool held() const { return hold_; }
     /** The samples the output lags the input by (0 causal; centred: known once a block has set the rate). */
     int latencySamples() const { return centred_ ? delay_ : 0; }
     double latencySec() const { return centred_ && rate_ > 0 ? (double)delay_ / rate_ : 0.0; }
@@ -722,6 +730,7 @@ private:
     void check_() {
         const double every = state_ == Candidate ? kCandEverySec : state_ == Engaged ? kEngEverySec : kIdleEverySec;
         nextCheck_ = written_ + (uint64_t)std::lround(every * rate_);
+        if (hold_) return;
         if (state_ == Idle) {
             info_.checks++;
             if (coarse_()) {   // ★ something periodic: fill a fresh full-rate window, then confirm it there
@@ -795,7 +804,7 @@ private:
     }
     void noteFound_(const Found& f) { info_.periodSamples = period_; info_.hz = rate_ / period_; (void)f; }
 
-    bool enabled_ = false, centred_ = false, acq_ = false;
+    bool enabled_ = false, centred_ = false, acq_ = false, hold_ = false;
     // the standby detector
     int dD_ = 1, dWin_ = 0, dLmin_ = 2, dLmax_ = 2, dFft_ = 0, dPos_ = 0, dIn_ = 0;
     uint64_t dCount_ = 0;
