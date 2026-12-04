@@ -24,7 +24,7 @@ import { mapRows } from './memBudget';
 import { DabAssembler } from '../../../src/services/dabAssemble';
 import { AdsbInfoStore, type AdsbInfo } from '../../../src/services/adsbInfo';
 import { AdsbDeltaStore } from '../../../src/services/adsbDelta';   // ★★ V12 beta96 ADS-B as deltas
-import { ismSanitise, type IsmReport } from './ism';
+import { ismSanitise, type IsmReport } from './ismWire';
 import { ndbSanitise, type NdbReport } from './ndb';
 import { aisSanitise, type AisReport } from './tracks';
 import { parseAvReport, type AvReport } from '../../../src/services/aviation';   // ★ V12 the aircraft datalink

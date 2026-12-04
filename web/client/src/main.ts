@@ -55,10 +55,45 @@ import { readLook, browserSolidDefault, applyControlLook, BG_SWATCHES, BTN_SWATC
 import { recordingLabel } from '../../../src/services/recordingLabel';
 import { SpectrumClient, MODE_BANDWIDTHS, WFM_MIN_BW_HZ, type SDRMode, type DabState, type AdsbReport, type AfcState } from './spectrum';
 import { rangeBearing as adsbRangeBearing, adsbStatus, adsbCaptureWarning, cleanHex, adsbImageBase } from './adsb';
-import { IsmBox, type IsmReport, type IsmBand, ismGainChip, ismMapIcon, ismMapLabel, ismMapCard, ismMapRows, ismMapStatus,
-         ismIsNodeCard, ismNodesParse, ismGalCard, ismGalRows, ismGalStatus, ismMapHeard, ismMapRank, ismInRange, ismRangeOf, ismGalMerge,
-         ismNodeCardBand, ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmGalNode,
-         ismPlotted, ismRouteKnown, ismRouteOf, ismMarkSuspects, ismMilesPref, ISM_UNITS_EVENT, type IsmDevice } from './ism';
+/* ★★★ b101 web trim: ISM's box, lists and map cards (ism.ts, ~38 KB) are fetched the first time ISM mode, its map, the
+ *  gallery's mesh map or the AMATEUR map's MESH layer needs them (ismMod); the report's sanitiser stays in every visit
+ *  (ismWire.ts — the spectrum socket reads it). The names below are bound when the module lands, so every body that uses
+ *  them is unchanged: each ENTRY (ismUiOn, ismMapOpen, the gallery / stored fetches, amExtras) makes sure it is in first. */
+import type * as IsmT from './ism';
+import type { IsmReport, IsmBand, IsmGalNode, IsmDevice } from './ism';
+import { ISM_UNITS_EVENT } from './ismWire';
+let IsmBox: typeof IsmT.IsmBox,
+    ismGainChip: typeof IsmT.ismGainChip,
+    ismMapIcon: typeof IsmT.ismMapIcon,
+    ismMapLabel: typeof IsmT.ismMapLabel,
+    ismMapCard: typeof IsmT.ismMapCard,
+    ismMapRows: typeof IsmT.ismMapRows,
+    ismMapStatus: typeof IsmT.ismMapStatus,
+    ismIsNodeCard: typeof IsmT.ismIsNodeCard,
+    ismNodesParse: typeof IsmT.ismNodesParse,
+    ismGalCard: typeof IsmT.ismGalCard,
+    ismGalRows: typeof IsmT.ismGalRows,
+    ismGalStatus: typeof IsmT.ismGalStatus,
+    ismMapHeard: typeof IsmT.ismMapHeard,
+    ismMapRank: typeof IsmT.ismMapRank,
+    ismInRange: typeof IsmT.ismInRange,
+    ismRangeOf: typeof IsmT.ismRangeOf,
+    ismGalMerge: typeof IsmT.ismGalMerge,
+    ismNodeCardBand: typeof IsmT.ismNodeCardBand,
+    ISM_RANGES: typeof IsmT.ISM_RANGES,
+    ISM_LIVE_RANGES: typeof IsmT.ISM_LIVE_RANGES,
+    ISM_RANGE_HINT_LIVE: typeof IsmT.ISM_RANGE_HINT_LIVE,
+    ISM_RANGE_HINT_GAL: typeof IsmT.ISM_RANGE_HINT_GAL,
+    ismPlotted: typeof IsmT.ismPlotted,
+    ismRouteKnown: typeof IsmT.ismRouteKnown,
+    ismRouteOf: typeof IsmT.ismRouteOf,
+    ismMarkSuspects: typeof IsmT.ismMarkSuspects,
+    ismMilesPref: typeof IsmT.ismMilesPref;
+const ismMod = lazyModule(() => import('./ism').then((m) => {
+  ({ IsmBox, ismGainChip, ismMapIcon, ismMapLabel, ismMapCard, ismMapRows, ismMapStatus, ismIsNodeCard, ismNodesParse, ismGalCard, ismGalRows, ismGalStatus, ismMapHeard, ismMapRank, ismInRange, ismRangeOf, ismGalMerge, ismNodeCardBand, ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, ismPlotted, ismRouteKnown, ismRouteOf, ismMarkSuspects, ismMilesPref } = m);
+  if (!ismMapRange) ismMapRange = ismRangeOf(lsGet(ISM_RANGE_LIVE_KEY), true);   // ★ the live map's saved range, checked
+  return m;
+}), 'ISM');
 import type { NdbReport } from './ndb';
 import type { NdbView } from './ndbView';
 /** ★★ b100 main.ts split: NDB's view (ndbView.ts — the beacon layer's driver, the card, the dialogs) comes when NDB first
@@ -10850,7 +10885,7 @@ let ismOn = false;
 let ismReport: IsmReport | null = null;
 let ismChsHeld: IsmChsHeld | null = null;   // ★★ b98-2 the last LoRa channel list, held over a decoder restart (ismChsHold)
 const landedLatch = new LandedMapLatch();   // ★★ b98-2 the owner's landing map: opened once per page (src/utils/landedMap.ts)
-let ismBox: IsmBox | null = null;
+let ismBox: IsmT.IsmBox | null = null;
 function ismReadCap(j: any) {
   const bands: IsmBand[] = Array.isArray(j?.ismBands)
     ? j.ismBands.filter((b: any) => b && typeof b.id === 'string' && typeof b.name === 'string' && typeof b.hz === 'number').slice(0, 64)   // ★ a bound on untrusted input, not a design limit (src/services/ism.ts ISM_MAX_BANDS)
@@ -10929,6 +10964,7 @@ function ismUiOn() {
   setTimeout(syncOnlyMode, 0);   // ★★ V12 the only mode: no EXIT, the note (once its view is drawn)
   syncAudioQuiet();
   if (spec) spec.ismHeld = true;
+  if (!ismBox && !ismMod.now()) { ismMod.when(() => { if (ismOn && !ismBox) ismUiOn(); }); return; }   // ★ b101 first ISM: the box's code, then the box
   if (!ismBox) ismBox = new IsmBox(() => ismSetMode(false), (id) => ismPickBand(id), (key) => ismMapOpen(key), () => myPos(),
                                    () => ({ bands: ismCap?.bands ?? [], current: ismCap?.bands[ismHopIdx >= 0 ? ismHopIdx : ismHopIndex(ismCap, ismReport)]?.id ?? '' }));
   ismBox.show();
@@ -11066,10 +11102,10 @@ function onNdbReport(r: NdbReport | null) {
  *  pk −8.1 dBFS" — and the other writers (hwinfo, ovl, adcstat, rspstat) leave it alone (ismChipOwns).
  *  ★ AGENTS.md, one radio's control: the report carries `gain` only where ISM's rule walks the radio's own gain list (RTL,
  *    RSP, Airspy R2 / Mini…); an HF+ reaches no ISM band. No gain → nothing is claimed: the chip is cleared as before. */
-function ismChipOwns(): boolean { return ismOn && !!ismGainChip(ismReport); }
+function ismChipOwns(): boolean { return ismOn && !!ismMod.now() && !!ismGainChip(ismReport); }
 function ismChipPaint() {
   const chip = document.getElementById('ovlChip');
-  if (!chip) return;
+  if (!chip || !ismMod.now()) return;   // ★ b101 the chip is ISM's: drawn once ism.ts is in (ismUiOn fetches it)
   const t = ismGainChip(ismReport);
   if (!t) { if (chip.dataset.ism) ismChipClear(); return; }
   // ★ the IF beside it, as the AGC chip does — but only the IF (the ADC peak is ISM's own, in t)
@@ -11123,7 +11159,7 @@ let ismMapView: TrackView | null = null;
 const ISM_RANGE_LIVE_KEY = 'vibesdr.ismMapRange', ISM_RANGE_GAL_KEY = 'vibesdr.ismGalRange';
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
-let ismMapRange = ismRangeOf(lsGet(ISM_RANGE_LIVE_KEY), true);
+let ismMapRange = '';   // ★ b101 the saved range is checked when ism.ts lands (ismMod) — no map opens before it
 /* ★★ beta96 the NODES list's order (Stuart 11-26): NEAREST | LATEST, per viewer, remembered — the live map and the gallery's
  *  (meshRoute.ts meshSortRows); the key is offered only while the receiver's position is known. */
 let meshSort: MeshSort = meshSortParse(lsGet(MESH_SORT_KEY));
@@ -11140,6 +11176,7 @@ function meshNetsOnToggle(id: string, on: boolean, redraw: () => void): boolean 
 /** ★ `key`: a node's position link in the list (Stuart, 2026-11-01: "make the coordinates clickable") — the map opens on
  *  it, selected, pulsing, its card open. Empty = the MAP key: every node, fitted. */
 function ismMapOpen(key = '') {
+  if (!ismMod.now()) { ismMod.when(() => ismMapOpen(key)); return; }   // ★ b101 ism.ts on first use, with the map window
   const MC = mapChromeNow();
   if (!MC) { whenMapChrome(() => ismMapOpen(key)); return; }   // ★★ b100 page diet: the map window on first use
   if (!ismMapView) ismMapView = new MC.TrackView({
@@ -11190,6 +11227,7 @@ async function ismStoredLoad() {
   try { await ismStoredLoad_(band); } finally { ismStoredBusy = false; }
 }
 async function ismStoredLoad_(band: string) {
+  await ismMod.load();   // ★ b101
   const now = Math.floor(Date.now() / 1000);
   const cards = (await ismGalCards(band)).filter((c) => c.t >= Math.floor((now - ISM_STORED_SEC) / 86400) * 86400);
   const per: IsmGalNode[][] = [];
@@ -11518,6 +11556,7 @@ let ismGalTimer: ReturnType<typeof setInterval> | null = null;
 /** ★ The band's day cards still in the gallery (newest first, at most 31): MAP merges them, and the time filter picks. */
 async function ismGalCards(band: string): Promise<GalleryItem[]> {
   try {
+    await ismMod.load();   // ★ b101
     const r = await fetch(galUrl(`/vibeserver/gallery.json?kind=ism&limit=1000`), { cache: 'no-store' });
     const j = r.ok ? await r.json() as { items?: GalleryItem[] } : {};
     return (j.items ?? []).filter((it) => ismIsNodeCard(it) && ismNodeCardBand(it.s) === band).sort((a, b) => b.t - a.t).slice(0, 31);
@@ -11525,11 +11564,13 @@ async function ismGalCards(band: string): Promise<GalleryItem[]> {
 }
 async function ismGalFetch(it: GalleryItem): Promise<{ nodes: IsmGalNode[]; rx: { lat: number; lon: number } | null } | null> {
   try {
+    await ismMod.load();   // ★ b101
     const r = await fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`), { cache: 'no-store' });
     return r.ok ? ismNodesParse(await r.text(), it.t, Math.floor(Date.now() / 1000)) : null;
   } catch { return null; }
 }
 async function ismGalMapOpen(it0: GalleryItem) {
+  await ismMod.load();   // ★ b101 ism.ts on first use (a failed fetch says so — lazyNotice — and the next press tries again)
   const band = ismNodeCardBand(it0.s);
   // ★ every day card of the band (the one pressed among them); fetched one at a time — a live server
   const cards = band ? await ismGalCards(band) : [];
@@ -11584,7 +11625,7 @@ async function ismGalMapOpen(it0: GalleryItem) {
 }
 function ismMapRender() {
   amMapRender();   // ★ beta96 the AMATEUR map's MESH layer (its window open or not — amMapRender is silent without one)
-  if (!ismMapView?.open) return;
+  if (!ismMapView?.open || !ismMod.now()) return;
   const r0 = ismReport;
   // ★ beta92 the remembered nodes (ismStoredLoad) that this session has not heard itself — a live one always wins
   //   (matched on the node id as the card keeps it — its first 16 characters — or on the name, either one)
@@ -19872,9 +19913,10 @@ const amMeshLoad = amMeshLoader<IsmGalNode>({
   },
   card: async (f, t) => {
     try { const r = await fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(f)}`), { cache: 'no-store' });
+          await ismMod.load();   // ★ b101
           return r.ok ? ismNodesParse(await r.text(), t, Math.floor(Date.now() / 1000)).nodes : null; } catch { return null; }
   },
-  merge: ismGalMerge,
+  merge: (c, n) => ismGalMerge(c, n),   // ★ b101 bound when ism.ts lands — always before a card is merged (card awaits it)
 });
 let amMeshStored: IsmGalNode[] | null = null;
 let amMeshTimer: ReturnType<typeof setInterval> | null = null;
@@ -19905,8 +19947,9 @@ function amMeshStart() {
   if (!amMeshTimer) amMeshTimer = setInterval(amMeshRefresh, 120_000);
 }
 function amExtras(): { mesh: AmMeshPoint[]; beacons: AmBeaconPoint[]; live: AmLayer | '' } {
+  const ismIn = !!ismMod.need(amMapRender);   // ★ b101 the MESH layer's km / miles is ISM's preference: drawn again once ism.ts is in
   return {
-    mesh: amMeshPoints(ismReport?.devices ?? [], amMeshStored ?? ismStored, Math.floor(Date.now() / 1000), { rx: myPos(), miles: ismMilesPref() }),   // ★★ beta96 km / miles, routes
+    mesh: !ismIn ? [] : amMeshPoints(ismReport?.devices ?? [], amMeshStored ?? ismStored, Math.floor(Date.now() / 1000), { rx: myPos(), miles: ismMilesPref() }),   // ★★ beta96 km / miles, routes
     beacons: amBeaconPoints(ncdxfLast, NCDXF_BANDS.map((b) => b.label)),
     live: amLiveOf(activeDec ?? (decoders?.spotsEnabled ? 'spots' : ''), ismOn),
   };
