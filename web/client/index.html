@@ -1943,8 +1943,9 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 /* ★★ b101 THE DX KEY AND THE SEARCH — and the DX badge, filled so it reads on every theme (a rare catch, not a warning) */
 #galDx { gap: 4px; flex-wrap: wrap; align-items: center; }
 #galAlign { gap: 4px; flex-wrap: wrap; align-items: center; }
-#galAlign .galAlWord { font-size: 11px; letter-spacing: .06em; opacity: .75; margin: 0 2px 0 6px; }
-#galAlign .galAlRead { margin: 0 0 0 6px; }
+#galAlign .galAlGrp { display: inline-flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
+#galAlign .galAlWord { font-size: 11px; letter-spacing: .06em; opacity: .75; margin: 0 2px 0 0; min-width: 3.6em; }
+#galAlign .galAlRead { margin: 0 0 0 4px; white-space: nowrap; }
 #galDx[hidden], #galDx [hidden] { display: none; }
 #galDx input[type="search"] { flex: 1 1 14em; min-width: 0; background: var(--pill-bg); border: 1px solid var(--btn-border);
   color: var(--btn-text); padding: 6px 8px; border-radius: 6px; font-family: inherit; font-size: 13px; }

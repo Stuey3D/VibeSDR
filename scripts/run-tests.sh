@@ -2476,6 +2476,9 @@ if [ -x "$OUT/test-lora" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   #    naming the lines, DETAILS + graph, DOWNLOAD WITH STRIP (?strip=1), the quality filters, no sideways scroll
   VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-web-gallery-snr.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★ b101 the viewer's WEFAX SHIFT / SLANT (?shift=&slant=, "al":true) and the ACTIVITY BAR (cq "ca") on a real server, 1280 / 390 px
+  VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-web-gallery-wefax-tools.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★ V12 2026-11-02 THE SHIPPING MAP: the NAVTEX fixtures + a ship store (test-ais-store --write) + a DSC distress call —
   #    the layers present, ships / DSC / arrows on the map, the KEY, a ship's card, DSC first from the gallery's DSC row
   VIBE_AIS_STORE_BIN="$OUT/test-ais-store" node scripts/test-web-shipping-map.mjs; rc=$?

@@ -275,27 +275,31 @@ function galAlignPaint(it: GalleryItem, base: string) {
     if (galAlTimer) clearTimeout(galAlTimer);
     galAlTimer = setTimeout(() => { galAlTimer = null; galAlignShow(it, base); }, GALLERY_ALIGN_SETTLE_MS);
   };
+  // ★ each word stays with its keys when the row wraps (a phone: SHIFT's group, then SLANT's)
+  let grp: HTMLElement = row;
+  const group = () => { grp = document.createElement('span'); grp.className = 'galAlGrp'; row.appendChild(grp); };
   const key = (label: string, title: string, fn: () => void) => {
     const b = document.createElement('button'); b.className = 'btn'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
-    b.onclick = fn; row.appendChild(b); return b;
+    b.onclick = fn; grp.appendChild(b); return b;
   };
-  const word = (t: string, hint: string) => { const w = document.createElement('span'); w.className = 'galAlWord'; w.textContent = t; w.title = hint; row.appendChild(w); };
+  const word = (t: string, hint: string) => { const w = document.createElement('span'); w.className = 'galAlWord'; w.textContent = t; w.title = hint; grp.appendChild(w); };
   // ◀ moves the picture left (shift +), ▶ right; ‹ leans the bottom left (slant +), › right
-  word('SHIFT', GALLERY_SHIFT_HINT);
+  group(); word('SHIFT', GALLERY_SHIFT_HINT);
   const [sBig, sSmall] = [Math.abs(GALLERY_SHIFT_STEPS[0]), Math.abs(GALLERY_SHIFT_STEPS[1])];
   key('\u25c0\u25c0', `Move the chart ${sBig} px left`, () => press('s', sBig));
   key('\u25c0', `Move the chart ${sSmall} px left`, () => press('s', sSmall));
   key('\u25b6', `Move the chart ${sSmall} px right`, () => press('s', -sSmall));
   key('\u25b6\u25b6', `Move the chart ${sBig} px right`, () => press('s', -sBig));
-  word('SLANT', GALLERY_SLANT_HINT);
+  group(); word('SLANT', GALLERY_SLANT_HINT);
   const [kBig, kSmall] = [Math.abs(GALLERY_SLANT_STEPS[0]), Math.abs(GALLERY_SLANT_STEPS[1])];
   key('\u00ab', `Lean the bottom ${kBig} px per 1000 lines left`, () => press('k', kBig));
   key('\u2039', `Lean the bottom ${kSmall} px per 1000 lines left`, () => press('k', kSmall));
   key('\u203a', `Lean the bottom ${kSmall} px per 1000 lines right`, () => press('k', -kSmall));
   key('\u00bb', `Lean the bottom ${kBig} px per 1000 lines right`, () => press('k', -kBig));
+  group();
   const reset = key('RESET', 'Back to the chart as saved', () => { press('s', -galAlNow.s); press('k', -galAlNow.k); });
   reset.disabled = galleryAlignIsNone(galAlNow);
-  row.appendChild(read); paintRead();
+  grp.appendChild(read); paintRead();
 }
 function renderGalDx(dxOk: boolean, findOk: boolean) {
   const row = $('galDx');
