@@ -50,6 +50,10 @@ import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACE
 // ★★ b101 ROTATE in the item viewer — the web gallery's rules (src/utils/galleryRotate.ts)
 import { GALLERY_ROT_KEY, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl, galleryRotLabel,
          type GalleryRots } from '../utils/galleryRotate';
+// ★★ b101 SHIFT + SLANT for a WEFAX chart — the web gallery's rules (src/utils/galleryAlign.ts)
+import { GALLERY_ALIGN_KEY, GALLERY_ALIGN_NONE, GALLERY_ALIGN_SETTLE_MS, GALLERY_SHIFT_STEPS, GALLERY_SLANT_STEPS, galleryAlignsOf,
+         galleryAlignOf, galleryAlignSet, galleryAlignNudge, galleryAlignOk, galleryAlignUrl, galleryAlignLabel, galleryAlignIsNone,
+         type GalleryAligns, type GalleryAlign } from '../utils/galleryAlign';
 import { galleryOriginTag, galleryOriginWords } from '../utils/galleryOrigin';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../utils/logRadio';   // ★ beta92
 import { langName } from '../services/transcriber';
@@ -246,6 +250,26 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [rotServer, setRotServer] = useState(false);
   const [rots, setRots] = useState<GalleryRots>({});
   useEffect(() => { AsyncStorage.getItem(GALLERY_ROT_KEY).then((v) => setRots(galleryRotsOf(v))).catch(() => {}); }, []);
+  /* ★★ b101 SHIFT + SLANT (Stuart 12-04: a weak WEFAX chart saved split round its margin bar, or leaning): nudges,
+   *  remembered per item on this device. The server moves the chart (?shift=&slant=) before a strip or a turn, so what is
+   *  shown, zoomed and saved is one picture. The picture is asked for again GALLERY_ALIGN_SETTLE_MS after the last press. */
+  const [alServer, setAlServer] = useState(false);
+  const [aligns, setAligns] = useState<GalleryAligns>({});
+  useEffect(() => { AsyncStorage.getItem(GALLERY_ALIGN_KEY).then((v) => setAligns(galleryAlignsOf(v))).catch(() => {}); }, []);
+  const nudgeOpen = (f: string, what: 's' | 'k', step: number) => {
+    setAligns((m) => {
+      const n = galleryAlignSet(m, f, galleryAlignNudge(galleryAlignOf(m, f), what, step));
+      AsyncStorage.setItem(GALLERY_ALIGN_KEY, JSON.stringify(n)).catch(() => {});
+      return n;
+    });
+  };
+  const resetOpen = (f: string) => {
+    setAligns((m) => {
+      const n = galleryAlignSet(m, f, GALLERY_ALIGN_NONE);
+      AsyncStorage.setItem(GALLERY_ALIGN_KEY, JSON.stringify(n)).catch(() => {});
+      return n;
+    });
+  };
   const turnOpen = (f: string, now: number) => {
     setRots((m) => {
       const n = galleryRotSet(m, f, galleryRotNext(now));
@@ -296,6 +320,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
       if (r.ok) setRotServer(j?.rot === true);   // ★★ b101 this server turns pictures (?rot=)
+      if (r.ok) setAlServer(j?.al === true);     // ★★ b101 …and shifts / straightens a WEFAX chart (?shift=&slant=)
       {   // ★★ b101 the DX key and the search — only what this server knows; a DX key no longer offered is let go
         const dOk = r.ok && galleryDxShown(j), fOk = r.ok && galleryKnowsFind(j);
         setDxOk(dOk); setFindOk(fOk);
@@ -454,7 +479,20 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [capAt, setCapAt] = useState('');
   const [panelW, setPanelW] = useState(320);
   const rot = open && galleryRotOk(open.f, { rot: rotServer }) ? galleryRotOf(rots, open.f) : 0;   // ★★ b101
-  const picUrl = open ? galleryRotUrl(fileUrl(open), rot) : '';
+  // ★★ b101 the chart's shift + slant: `al` at once (the readout), `alShown` once the presses settle (one fetch a run)
+  const alOk = !!open && galleryAlignOk(open, { al: alServer });
+  const al = alOk && open ? galleryAlignOf(aligns, open.f) : GALLERY_ALIGN_NONE;
+  const [alShown, setAlShown] = useState<{ f: string; a: GalleryAlign }>({ f: '', a: GALLERY_ALIGN_NONE });
+  useEffect(() => {
+    if (!open) return;
+    const f = open.f;
+    const t = setTimeout(() => setAlShown({ f, a: al }), alShown.f === f ? GALLERY_ALIGN_SETTLE_MS : 0);
+    return () => clearTimeout(t);
+  }, [al.s, al.k, open?.f]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // a chart just opened is shown with its remembered shift at once; later presses wait for the settle
+  const alUse = !alOk || !open ? GALLERY_ALIGN_NONE : alShown.f === open.f ? alShown.a : al;
+  const openUrl = open ? galleryAlignUrl(fileUrl(open), alUse) : '';
+  const picUrl = open ? galleryRotUrl(openUrl, rot) : '';
   useEffect(() => {
     setImgAR(null); setCapAt('');
     if (!open || !isImage(open)) return;
@@ -793,7 +831,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     <Text style={[s.keyText, s.dangerText]}>{busy ? 'DELETING…' : 'DELETE'}</Text>
                   </TouchableOpacity>
                 )}
-                <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline), rot)); }}
+                <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(outlineDownloadUrl(openUrl, ol.on, !!openOutline), rot)); }}
                                   style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                   accessibilityLabel={openOutline && ol.on ? 'Open or save the picture with its map outline' : undefined}>
                   <Text style={s.keyText}>OPEN / SAVE</Text>
@@ -808,7 +846,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 )}
                 {/* ★★ beta98 the picture WITH its SNR strip down the left — the server draws it (?strip=1) */}
                 {!!open.f && isImage(open) && !!openQ?.strip && /\.png$/i.test(open.f) && (
-                  <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(`${fileUrl(open)}${fileUrl(open).includes('?') ? '&' : '?'}download=1&strip=1`, rot)); }}
+                  <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(`${openUrl}${openUrl.includes('?') ? '&' : '?'}download=1&strip=1`, rot)); }}
                                     style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                     accessibilityLabel="Open or save the picture with its SNR strip down the left">
                     <Text style={s.keyText}>OPEN / SAVE WITH STRIP</Text>
@@ -822,6 +860,32 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   </TouchableOpacity>
                 )}
               </View>
+              {/* ★★ b101 SHIFT + SLANT on a WEFAX chart: ◀ moves it left round its line, ‹ leans its bottom left */}
+              {alOk && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Text style={[s.keyText, { marginRight: 6, marginBottom: 6, opacity: 0.75 }]}>SHIFT</Text>
+                  {([['\u25c0\u25c0', -GALLERY_SHIFT_STEPS[0], 'left'], ['\u25c0', -GALLERY_SHIFT_STEPS[1], 'left'],
+                     ['\u25b6', -GALLERY_SHIFT_STEPS[2], 'right'], ['\u25b6\u25b6', -GALLERY_SHIFT_STEPS[3], 'right']] as const).map(([t, d, w]) => (
+                    <TouchableOpacity key={`s${t}`} onPress={() => nudgeOpen(open.f, 's', d)} accessibilityRole="button"
+                                      accessibilityLabel={`Move the chart ${Math.abs(d)} pixels ${w}`} style={[s.key, { paddingHorizontal: 8 }]}>
+                      <Text style={s.keyText}>{t}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <Text style={[s.keyText, { marginRight: 6, marginBottom: 6, opacity: 0.75 }]}>SLANT</Text>
+                  {([['\u00ab', -GALLERY_SLANT_STEPS[0], 'left'], ['\u2039', -GALLERY_SLANT_STEPS[1], 'left'],
+                     ['\u203a', -GALLERY_SLANT_STEPS[2], 'right'], ['\u00bb', -GALLERY_SLANT_STEPS[3], 'right']] as const).map(([t, d, w]) => (
+                    <TouchableOpacity key={`k${t}`} onPress={() => nudgeOpen(open.f, 'k', d)} accessibilityRole="button"
+                                      accessibilityLabel={`Lean the bottom of the chart ${Math.abs(d)} pixels per 1000 lines ${w}`} style={[s.key, { paddingHorizontal: 8 }]}>
+                      <Text style={s.keyText}>{t}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity onPress={() => resetOpen(open.f)} disabled={galleryAlignIsNone(al)} accessibilityRole="button"
+                                    accessibilityLabel="Back to the chart as saved" style={[s.key, galleryAlignIsNone(al) && { opacity: 0.4 }]}>
+                    <Text style={s.keyText}>RESET</Text>
+                  </TouchableOpacity>
+                  <Text style={[s.meta, { marginBottom: 6 }]}>{galleryAlignLabel(al)}</Text>
+                </View>
+              )}
             </View>
           )}
           {skyOpen && !open && (

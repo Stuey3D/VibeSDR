@@ -1942,6 +1942,9 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galRange .btn:last-child { border-radius: 0 6px 6px 0; }
 /* ★★ b101 THE DX KEY AND THE SEARCH — and the DX badge, filled so it reads on every theme (a rare catch, not a warning) */
 #galDx { gap: 4px; flex-wrap: wrap; align-items: center; }
+#galAlign { gap: 4px; flex-wrap: wrap; align-items: center; }
+#galAlign .galAlWord { font-size: 11px; letter-spacing: .06em; opacity: .75; margin: 0 2px 0 6px; }
+#galAlign .galAlRead { margin: 0 0 0 6px; }
 #galDx[hidden], #galDx [hidden] { display: none; }
 #galDx input[type="search"] { flex: 1 1 14em; min-width: 0; background: var(--pill-bg); border: 1px solid var(--btn-border);
   color: var(--btn-text); padding: 6px 8px; border-radius: 6px; font-family: inherit; font-size: 13px; }
@@ -6273,6 +6276,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <!-- ★★★ b101 the owner's DELETE (admin only — galleryPanel.ts galDeleteOne): this item, after a confirm. -->
       <button class="btn galDanger" id="galDel" hidden>DELETE</button>
     </div>
+    <!-- ★★ b101 SHIFT + SLANT on a WEFAX chart (galleryPanel.ts galAlignPaint, src/utils/galleryAlign.ts): the server moves it
+         (?shift=&slant=), so DOWNLOAD saves it as shown. Only on a WEFAX chart, on a server that can. -->
+    <div class="btnRow" id="galAlign" hidden></div>
     <div class="hint" id="galViewMeta"></div>
     <div class="hint" id="galTrNote" hidden></div>
     <!-- ★★ beta96 a NAVTEX message's decode-quality bar, and the SNR strip down the left of its text (navtexSnrDom.ts) -->

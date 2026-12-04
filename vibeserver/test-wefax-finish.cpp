@@ -16,6 +16,7 @@
 //  4. Cost: ms for a 1809×1291 chart on this machine.
 // Silent (no audio).
 #include "../android/app/src/main/cpp/vibe_wefax_finish.h"
+#include "../android/app/src/main/cpp/vibe_lrpt_burn.h"
 
 #include <chrono>
 #include <cstdio>
@@ -42,7 +43,7 @@ static bool readAll(const std::string& p, std::vector<uint8_t>& out) {
     return true;
 }
 template <class T> static T rd(const uint8_t*& p) { T v; std::memcpy(&v, p, sizeof v); p += sizeof v; return v; }
-static const char* viaName(int v) { return v == 1 ? "border" : v == 2 ? "strip" : v == 3 ? "margin" : "-"; }
+static const char* viaName(int v) { return v == 1 ? "border" : v == 2 ? "strip" : v == 3 ? "margin" : v == 4 ? "bar" : "-"; }
 
 // ── 1. parity ──
 static int parity() {
@@ -60,7 +61,7 @@ static int parity() {
         pclose(p);
     }
     CHECK(names.size() >= 40, "golden cases listed: %zu", names.size());
-    int decisionsSame = 0, worst = 0; size_t pixDiff = 0, pixAll = 0; double msMax = 0;
+    int decisionsSame = 0, worst = 0, barCases = 0; size_t pixDiff = 0, pixAll = 0; double msMax = 0;
     for (const std::string& n : names) {
         const std::string cmd = "node --no-warnings scripts/wefax-finish-golden.ts --case '" + n + "' '" + dir + "'";
         if (std::system(cmd.c_str()) != 0) { CHECK(false, "%s: golden run failed", n.c_str()); continue; }
@@ -81,6 +82,18 @@ static int parity() {
         const wf::Result r = wf::finishChart(px.data(), w, h, got.data(), dial);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         msMax = std::max(msMax, ms);
+        /* ★★ b101 THE WEAK CHART'S BAR (vibe_wefax_bar.h) is the server's alone, and only where the client found NOTHING:
+         *  there the decisions are meant to differ — held to that (the TS neither aligned nor phased it), and to the right
+         *  answer where the case knows it (a black strip joined late: its siblings at other stations align to 379 / +0.020). */
+        if (r.via == wf::VIA_BAR) {
+            barCases++;
+            CHECK(!eHasAl && !eAtEdge, "%s: the bar fallback ran on a chart the client aligned (TS moved %d edge %d)", n.c_str(), eHasAl, eAtEdge);
+            if (n.find("black5-late700") != std::string::npos)
+                CHECK(std::abs(r.shift - 379) <= 4 && std::fabs(r.slant - 0.020) <= 0.003, "%s: bar at %d / %+.3f, want 379 / +0.020", n.c_str(), r.shift, r.slant);
+            std::printf("   %-44s %4ux%-4u BAR (server only; the client found nothing) shift %5d slant %+.3f contrast %.0f  %.0f ms\n",
+                        n.c_str(), w, h, r.shift, r.slant, r.barContrast, ms);
+            continue;
+        }
         const bool same = r.looked == !!eLooked && r.hasAl == !!eHasAl && r.shift == eShift && r.slant == eSlant
                        && (int)r.via == eVia && r.atEdge == !!eAtEdge && r.crisp == !!eCrisp && (!eCrisp || (r.lo == eLo && r.hi == eHi));
         if (same) decisionsSame++;
@@ -96,8 +109,9 @@ static int parity() {
                     r.crisp ? "crisp" : "as-is", mx, ms);
     }
     rmdir(dir);
-    std::printf("   decisions identical on %d of %zu charts; pixels: max |Δ| %d, %zu of %zu differ; slowest %.0f ms\n",
-                decisionsSame, names.size(), worst, pixDiff, pixAll, msMax);
+    std::printf("   decisions identical on %d of %zu charts (+ %d the client could not align, the server's bar did); pixels: max |Δ| %d, %zu of %zu differ; slowest %.0f ms\n",
+                decisionsSame, names.size(), barCases, worst, pixDiff, pixAll, msMax);
+    CHECK(barCases <= 3, "the bar fallback ran on %d golden charts (expected only the rare one the client misses)", barCases);
     return 0;
 }
 
@@ -171,9 +185,113 @@ static void properties(double& msChart) {
     }
 }
 
+// ── 2b. ★★ b101 the weak chart's bar (vibe_wefax_bar.h) ──
+static double gauss() { double u = std::max(1e-12, rnd()), v = rnd(); return std::sqrt(-2 * std::log(u)) * std::cos(6.283185307179586 * v); }
+/** A chart: white paper, wavy isobars, optionally a black bar `barW` wide at `barAt` leaning `lean` px/line, then noise σ. */
+static std::vector<uint8_t> weakChart(int H, int barAt, int barW, double lean, double sigma, int bar2At = -1) {
+    std::vector<uint8_t> px((size_t)W * H);
+    for (int y = 0; y < H; y++) {
+        uint8_t* r = &px[(size_t)y * W];
+        for (int x = 0; x < W; x++) r[x] = 235;
+        for (int c : {150, 420, 800, 1500, 1650}) { const int cx = (int)wf::jsRound(c + 60 * std::sin((y + c) / 70.0)); for (int k = -1; k <= 1; k++) r[wf::wrapi(cx + k, W)] = 25; }
+        auto barAtX = [&](int at) { const int b = (int)wf::jsRound(at - lean * y); for (int k = 0; k < barW; k++) r[wf::wrapi(b + k, W)] = 5; };
+        if (barAt >= 0) barAtX(barAt);
+        if (bar2At >= 0) barAtX(bar2At);
+        if (sigma > 0) for (int x = 0; x < W; x++) r[x] = (uint8_t)std::max(0.0, std::min(255.0, r[x] + sigma * gauss()));
+    }
+    return px;
+}
+static void weakBar() {
+    std::printf("── 2b. the weak chart's bar (vibe_wefax_bar.h — column means + a Hough-style lean search) ──\n");
+    {   // the SIMD sums are the plain sums
+        std::vector<uint8_t> r(1811); std::vector<uint16_t> a(1811, 7), b(1811, 7); std::vector<float> f(1811, 1), g(1811, 1), s(1811);
+        for (size_t i = 0; i < r.size(); i++) { r[i] = (uint8_t)(rnd() * 256); s[i] = (float)(rnd() * 100); }
+        vibe::wefaxbar::detail::addDark(a.data(), r.data(), (int)r.size());
+        for (size_t i = 0; i < r.size(); i++) b[i] = (uint16_t)(b[i] + 255 - r[i]);
+        vibe::wefaxbar::detail::addF(f.data(), s.data(), (int)s.size());
+        for (size_t i = 0; i < s.size(); i++) g[i] += s[i];
+        CHECK(a == b && f == g, "SIMD sums differ from the plain ones");
+    }
+    // the noise (σ 150 on 0…255) leaves a −3 dB-like page: the line-by-line strip test sees no solid column
+    const int barAt = 1180, barW = 72; const double lean = 0.012;   // the bar drifts LEFT 0.012 px a line: the finisher's slant −0.012 (it reads x + slant·y)
+    {
+        std::vector<uint8_t> px = weakChart(1400, barAt, barW, lean, 150);
+        const auto t0 = std::chrono::steady_clock::now();
+        const vibe::wefaxbar::Found b = vibe::wefaxbar::find(px.data(), W, 1400, nullptr, 0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("   bar at %d (%d wide, lean %+.3f) under σ 150 noise: found %d at %d len %d seam %d slant %+.3f contrast %.0f held %.0f %%  %.1f ms\n",
+                    barAt, barW, lean, b.ok, b.at, b.len, b.seam, b.slant, b.contrast, b.consistent * 100, ms);
+        CHECK(b.ok && !b.phased && std::abs(b.seam - (barAt + barW / 2)) <= 4 && std::fabs(b.slant + lean) <= 0.002,
+              "the weak bar: found %d seam %d slant %.3f", b.ok, b.seam, b.slant);
+        const wf::Result r = wf::finishChart(px.data(), W, 1400, nullptr, 0);
+        CHECK(r.via == wf::VIA_BAR && r.hasAl && std::abs(r.shift - (barAt + barW / 2)) <= 4, "finishChart: via %d moved %d shift %d", (int)r.via, r.hasAl, r.shift);
+        // after: the bar's two halves at the line's two ends, on every line (its middle at column 0)
+        int split = 0;
+        for (int y = 0; y < 1400; y += 50) {
+            const uint8_t* row = &px[(size_t)y * W];
+            double l = 0, rr = 0, mid = 0;
+            for (int x = 2; x < 30; x++) { l += row[x]; rr += row[W - 1 - x]; mid += row[900 + x]; }
+            if (l < mid && rr < mid) split++;
+        }
+        CHECK(split >= 24, "the bar is not at the edges after finishing (%d of 28 sampled lines)", split);
+    }
+    {   // the cost on a 3000-line page
+        std::vector<uint8_t> px = weakChart(3000, barAt, barW, 0, 150);
+        const auto t0 = std::chrono::steady_clock::now();
+        const vibe::wefaxbar::Found b = vibe::wefaxbar::find(px.data(), W, 3000, nullptr, 0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("   1809×3000 search: %.1f ms on this machine (once per saved chart, the gallery's save thread)\n", ms);
+        CHECK(b.ok && ms < 200, "3000 lines: found %d, %.1f ms", b.ok, ms);
+    }
+    {   // NEVER A BAR THAT IS NOT THERE: no bar; two bars (which?); a dark block in one part of the page; a thin frame line
+        std::vector<uint8_t> none = weakChart(1200, -1, 0, 0, 150);
+        const vibe::wefaxbar::Found a = vibe::wefaxbar::find(none.data(), W, 1200, nullptr, 0);
+        CHECK(!a.ok, "no bar: found one at %d (contrast %.0f)", a.at, a.contrast);
+        std::vector<uint8_t> two = weakChart(1200, 400, 70, 0, 150, 1300);
+        const vibe::wefaxbar::Found b = vibe::wefaxbar::find(two.data(), W, 1200, nullptr, 0);
+        CHECK(!b.ok, "two equal bars: took one at %d (rival %.0f)", b.at, b.rival);
+        std::vector<uint8_t> part = weakChart(1200, -1, 0, 0, 0);
+        for (int y = 0; y < 400; y++) for (int x = 1000; x < 1080; x++) part[(size_t)y * W + x] = 5;   // a dark block, a third of the page
+        for (size_t i = 0; i < part.size(); i++) part[i] = (uint8_t)std::max(0.0, std::min(255.0, part[i] + 150 * gauss()));
+        const vibe::wefaxbar::Found c = vibe::wefaxbar::find(part.data(), W, 1200, nullptr, 0);
+        CHECK(!c.ok, "a dark block a third of the way down taken for a bar (held %.0f %%)", c.consistent * 100);
+        std::vector<uint8_t> thin = weakChart(1200, 700, 8, 0, 40);
+        const vibe::wefaxbar::Found d = vibe::wefaxbar::find(thin.data(), W, 1200, nullptr, 0);
+        CHECK(!d.ok, "an 8-px frame line taken for a bar");
+        std::vector<uint8_t> clean = weakChart(1200, 900, 72, 0, 0);   // a CLEAN chart is the client's: its strip found as before
+        std::vector<uint8_t> c2 = clean;
+        const wf::Result r = wf::finishChart(c2.data(), W, 1200, nullptr, 0);
+        CHECK(r.via == wf::VIA_STRIP && !r.barTried, "a clean strip chart: via %d (bar tried %d) — the client's rule must decide it", (int)r.via, r.barTried);
+        std::printf("   no bar / two bars / a dark block / a thin line: none taken; a clean strip chart: the client's strip rule (via %d)\n", (int)r.via);
+    }
+    {   // the real weak charts (Stuart's RX888 gallery, saved unaligned): the bar where the eye sees it
+        struct Case { const char* f; int seam; } cases[] = {
+            {"20261203-122752-wefax-12627k4-1361.png", 1026},   // Guangzhou XSQ 12629.25, 634 lines
+            {"20261202-122645-wefax-12627k4-ef26.png", 1216},   // Guangzhou, 3000 lines (a noise tail), the bar 2/3 across
+            {"20261203-144714-wefax-7793k1-0de3.png", 1325},    // Tokyo JMH 7795
+        };
+        const char* home = std::getenv("HOME");
+        int ran = 0;
+        for (const Case& c : cases) {
+            std::vector<uint8_t> file;
+            if (!home || !readAll(std::string(home) + "/VibeSDR-test-audio/wefax-gallery-weak/" + c.f, file)) continue;
+            int w = 0, h = 0; std::vector<uint8_t> rgb;
+            if (!vibelrpt::burn::decodeRgb(std::string(file.begin(), file.end()), w, h, rgb).empty() || w != W) { CHECK(false, "%s unreadable", c.f); continue; }
+            std::vector<uint8_t> g((size_t)w * h);
+            for (size_t i = 0; i < g.size(); i++) g[i] = rgb[i * 3];
+            const vibe::wefaxbar::Found b = vibe::wefaxbar::find(g.data(), w, h, nullptr, 0);
+            std::printf("   %s %dx%d: found %d seam %d slant %+.3f contrast %.0f held %.0f %%\n", c.f, w, h, b.ok, b.seam, b.slant, b.contrast, b.consistent * 100);
+            CHECK(b.ok && !b.phased && std::abs(b.seam - c.seam) <= 6, "%s: seam %d, want ~%d", c.f, b.seam, c.seam);
+            ran++;
+        }
+        if (!ran) std::printf("   (the real weak charts are not on this machine — ~/VibeSDR-test-audio/wefax-gallery-weak; that part NOT RUN)\n");
+    }
+}
+
 int main() {
     double ms = 0;
     properties(ms);
+    weakBar();
     std::printf("── 3. cost ──\n   a 1809×1291 Northwood-like chart: %.0f ms (align + crisp, this machine)\n", ms);
     CHECK(ms < 5000, "cost %.0f ms", ms);
     const int pr = parity();
