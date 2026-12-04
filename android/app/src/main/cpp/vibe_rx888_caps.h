@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -115,8 +116,47 @@ inline const char* wideRateNote() {
 constexpr int kXferBytes = 512 * 1024;   // 32 × 16 KB bursts — 4.05 ms at 64.8 MS/s
 /** Transfers kept in flight: 8 MB at 64.8 MS/s (64 ms of slack), 12 MB at 129.6 (48 ms). Both under 16 MB. */
 inline int xfersInFlight(double adcHz) { return adcHz > 100e6 ? 24 : 16; }
-/** Extra buffers for the converter's queue (not submitted, so not counted by usbfs). */
-constexpr int kXferSpare = 8;
+/** ★★ b101 THE CONVERTER'S SLACK, BY TIME (2026-12-04). Extra buffers for the converter's queue (not submitted, so not
+ *  counted by usbfs): what lies between a completed transfer and the oldest-dropped rule. It was 8 at every rate — 32 ms
+ *  at 64.8 MS/s and only 16 ms at 129.6 — and the live server (RX888 MkII, 32.4 MS/s locked, 72 background picture
+ *  decoders, load ~6.7) dropped whole buffers four times in a morning: as two listeners joined, across a gain step, and
+ *  twice with no trigger at all ("source driver-counted", 4–8 ms each). Now ~130 ms at either rate — the USRP's
+ *  over-buffer is ~100 ms for the same reason.
+ *  ★ RAM: 32 × 512 KB = 16 MB at 64.8 MS/s (was 4 MB), 64 × 512 KB = 32 MB at 129.6 (was 4 MB). Reserved, not resident:
+ *    the free list is LIFO, so a converter that keeps up reuses the same few buffers and the rest are never touched —
+ *    their pages are only faulted in the first time a backlog actually reaches them.
+ *  ★ LATENCY: none while the converter keeps up — it takes each buffer the moment it is queued, so the queue sits empty.
+ *    Depth is only spent while it is behind, which is exactly when the alternative was a hole. */
+constexpr double kConvSlackS = 0.13;
+inline int xfersSpare(double adcHz) {
+    const double perXferS = (double)kXferBytes / 2.0 / (adcHz > 0 ? adcHz : kRateDefault);   // int16 words
+    return std::max(8, (int)std::lround(kConvSlackS / perXferS / 8.0) * 8);   // whole eights: 32 at 64.8, 64 at 129.6
+}
+
+/** ★★ b101 THE TRANSFER QUEUE'S POLICY, header-only so test-rx888 can stall a consumer against it (the driver's reaper and
+ *  converter use exactly this, under their own lock). Indices into the driver's transfer array:
+ *    · `ready` — completed, waiting for the converter, oldest first;
+ *    · `freeList` — converted (or never used), LIFO so the hot buffers stay hot.
+ *  The USB side NEVER waits for the DSP: a transfer to resubmit comes from the free list, else the OLDEST ready buffer is
+ *  dropped and reused (`dropped` says which, so the caller can carry its hole forward). */
+struct XferQueue {
+    std::vector<int> freeList;
+    std::deque<int> ready;
+    void reset(int total, int inflight) {
+        freeList.clear(); ready.clear();
+        for (int i = total - 1; i >= inflight; --i) freeList.push_back(i);   // back() = the lowest spare first
+    }
+    void pushFree(int idx) { freeList.push_back(idx); }
+    /** The converter's take: the oldest ready buffer, or -1. */
+    int take() { if (ready.empty()) return -1; const int i = ready.front(); ready.pop_front(); return i; }
+    /** The reaper's: the transfer to resubmit now. `dropped` = the ready buffer sacrificed for it, else -1. */
+    int nextForUsb(int& dropped) {
+        dropped = -1;
+        if (!freeList.empty()) { const int i = freeList.back(); freeList.pop_back(); return i; }
+        if (!ready.empty()) { dropped = take(); return dropped; }
+        return -1;
+    }
+};
 
 // ── Si5351 (AN619) ──────────────────────────────────────────────────────────────────────────────────────────────
 constexpr uint8_t kSi5351I2c = 0xC0;   // 8-bit address (0x60 << 1) — the FX3 passthrough wants it this way
