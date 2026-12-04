@@ -3018,6 +3018,12 @@ private:
                     //     anything reads it — the listener's audio, the waterfall and every other decoder never see it.
                     //     Pass-through (the block not even written) until a radar is found.
                     //     CENTRED (WEFAX) delays the tap by a fixed latencySec(): the block's capture time moves back with it.
+                    // ★★★ b101 the owner / the benchmark switched it off while this decoder runs: gone at once (the 0.3 s delay
+                    //     goes with it — a one-off step in the picture, only on that change)
+                    if (radar_.enabled() && !radarAllowed().load(std::memory_order_relaxed)) {
+                        radar_.setEnabled(false); if (!radarNote_.empty() || radarActive_) { radarNote_.clear(); radarActive_ = false; }
+                        broadcastText(radarNoteJson(false, false, ""), -1);
+                    }
                     if (b.wide && radar_.enabled() && radarLocked_(b.v.data(), (int)b.v.size(), b.rate)) b.utc -= radar_.latencySec();
 #if defined(VIBE_PAGING)
                     if (paging_ && !b.wide) paging_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
@@ -3224,10 +3230,13 @@ private:
      *  CAUSAL (zero latency) is there for any decoder whose timing cannot move. Everything else: off. */
 public:
     enum class RadarMode { Off, Causal, Centred };
+    /** ★★★ b101 AUTO INTERFERENCE REMOVAL may run on this box (vibe_airm_auto.h — the owner's word, else the benchmark; the
+     *  shim sets it, vsAirmApply). Read at each decoder's start and on every tap block: off = no canceller at all. */
+    static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
     /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
     static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
     static RadarMode radarCancelFor(const std::string& ext) {
-        if (radarOffForTest().load(std::memory_order_relaxed)) return RadarMode::Off;
+        if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;
         if (ext == "wefax") return RadarMode::Centred;
         return RadarMode::Off;
     }

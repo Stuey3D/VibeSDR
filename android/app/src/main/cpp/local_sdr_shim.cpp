@@ -173,6 +173,8 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "decoders/radiofax.h" // WEFAX (audio-extension decoder)
 #include "decoders/ft8_decoder.h"   // FT8/FT4 → digital spots
 #include "decoders/ft8_deep_auto.h"   // ★ V12 beta91 dig deeper: automatic, the owner's word wins
+#include "vibe_airm_auto.h"            // ★★★ b101 auto interference removal: the same — the benchmark sets the default
+#include "vibe_periodic_cancel_bench.h"
 #include "vibe_wide_row.h"      // ★ V12 the full-capture row (SPWB v2)
 #include "opus_audio_encoder.h" // VibeServer compressed audio (Opus; VIBE_HAVE_OPUS-gated)
 #include "vibe_dab_service.h"   // DAB (experimental) — see briefs/BRIEF-dab.md
@@ -49830,6 +49832,48 @@ static void vsFt8DeepWatch() {
     });
 }
 
+/* ★★★ b101 AUTO INTERFERENCE REMOVAL (the OTH-radar canceller on WEFAX decoders, vibe_airm_auto.h; Stuart 12-04: "the
+ *  benchmark sets the default, never hides"): the owner's "wefax+airm" / "wefax-airm" wins; otherwise the stored benchmark's
+ *  dec_airm row; with none, this process measures that row ONCE by itself (pcbench::activePct — ~20 s of a 12 kS/s tap,
+ *  a fraction of a second of one core even on a Pi 2), on the lowest-priority thread a minute after start. Off until
+ *  something decides. Re-read every minute, so a benchmark run later takes over at once. */
+static std::mutex g_airmMtx;
+static double g_airmProbePct = -1;
+static std::atomic<bool> g_airmNeedProbe{false};
+static void vsAirmApply() {
+    const vibe::airm::Choice owner = vibe::airm::ownerChoice(vsModeBlocked("wefax+airm"), vsModeBlocked("wefax-airm"));
+    LocalSdrShim::BenchGetFn getFn;
+    { std::lock_guard<std::mutex> lk(g_vsBenchMtx); getFn = g_vsBenchGet; }
+    const std::string bench = getFn ? getFn() : std::string();
+    double probe; { std::lock_guard<std::mutex> lk(g_airmMtx); probe = g_airmProbePct; }
+    bool need = false;
+    const bool on = vibe::airm::decide(owner, bench, probe, need);
+    if (vibe::DecoderHost::radarAllowed().exchange(on, std::memory_order_relaxed) != on)
+        LOGI("auto interference removal (WEFAX): %s (%s)", on ? "on" : "off",
+             owner != vibe::airm::Choice::Auto ? "the owner's choice" : vibe::airm::fromBench(bench) >= 0 ? "from the benchmark"
+             : probe >= 0 ? "measured here" : "not measured yet");
+    g_airmNeedProbe.store(need);
+}
+static void vsAirmWatch() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            vibeIdleThread("vibe-airm");
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(60));
+                vsAirmApply();
+                if (!g_airmNeedProbe.load()) continue;
+                double pct = vibe::pcbench::activePct();
+                if (!(pct >= 0)) pct = 999;   // never engaged on its own scene: count it as unaffordable, never loop
+                { std::lock_guard<std::mutex> lk(g_airmMtx); g_airmProbePct = pct; }
+                LOGI("auto interference removal (WEFAX): measured here, %.2f %% of a core while removing a radar (on below %.1f %%)",
+                     pct, vibe::airm::kGreenPct);
+                vsAirmApply();
+            }
+        }).detach();
+    });
+}
+
 /** ★ Modes and decoders the owner has switched off on this receiver — see g_vsBlockedModesCsv. */
 void LocalSdrShim::setVibeServerBlockedModes(const std::string& csv) {
     {
@@ -49842,6 +49886,8 @@ void LocalSdrShim::setVibeServerBlockedModes(const std::string& csv) {
      *  on spare CPU (Ft8Decoder::runDecode). */
     vsFt8DeepApply();
     vsFt8DeepWatch();
+    vsAirmApply();   // ★★★ b101 auto interference removal (WEFAX)
+    vsAirmWatch();
 }
 
 void LocalSdrShim::setVibeServerLockedCentre(double hz) { g_vsLockedCentre.store(hz > 0 ? hz : 0.0); }

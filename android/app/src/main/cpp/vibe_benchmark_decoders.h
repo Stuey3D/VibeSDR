@@ -25,6 +25,8 @@
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"
 #include "decoders/ft8_deep_auto.h"   // ★ V12 beta91 the dig-deeper green line, one number
+#include "vibe_periodic_cancel_bench.h"   // ★★★ b101 the dec_airm row (the OTH-radar canceller)
+#include "vibe_airm_auto.h"             // ★★★ b101 …and its green line, one number
 #include "decoders/digi_spotter.h"   // ★ V12: the Band spots row
 #include "decoders/digi_bands.h"
 extern "C" {
@@ -330,6 +332,15 @@ inline std::vector<Row> runDecoderRows(double seconds, const std::function<void(
         WefaxDecoder::Config c; c.usePhasing = false; c.autoStart = false; c.autoStop = false;
         WefaxDecoder d(48000, c);
         rows.push_back({ "dec_wefax", "Decoder: WEFAX", timeIt(s, [&] { chunked(sig, 960, [&](const int16_t* p, int n) { d.process(p, n); }); }, [] {}) });
+        rows.back().ms = (int)std::lround(1000.0 * (rowClock() - t0));
+    }
+    /* ★★★ b101 AUTO INTERFERENCE REMOVAL (vibe_periodic_cancel.h): a centred canceller REMOVING a fractional-period radar on a
+     *  12 kS/s tap, counted while engaged (vibe_periodic_cancel_bench.h — the server's own probe measures the same). Below
+     *  airm::kGreenPct the feature is on by default (vibe_airm_auto.h); the owner decides either way. */
+    if (!rowSkipped("dec_airm")) {
+        t0 = rowClock(); if (step) step("Decoder: auto interference removal (WEFAX)");
+        const double p = pcbench::activePct();
+        rows.push_back({ "dec_airm", "Decoder: auto interference removal (WEFAX, OTH radar)", p });
         rows.back().ms = (int)std::lround(1000.0 * (rowClock() - t0));
     }
     if (!rowSkipped("dec_sstv")) {

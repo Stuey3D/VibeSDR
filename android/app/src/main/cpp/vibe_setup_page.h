@@ -3406,7 +3406,7 @@ function dabOwnRender() {
  *  that row was not run here. scripts/test-setup-bench-stale.mjs checks this list against the benchmark's own ids. */
 const BENCH_KNOWN_ROWS = [
   ["dec_rtty", "RTTY"], ["dec_navtex", "NAVTEX"], ["dec_wefax", "WEFAX"], ["dec_sstv", "SSTV"], ["dec_time", "Time signals"],
-  ["dec_ft8", "FT8 + FT4"], ["dec_ft8band", "Band skimmer"], ["dec_ft8deep", "FT8 / FT4 dig deeper"], ["dec_lora", "LoRa"], ["dec_lora_all", "LoRa on every channel"],
+  ["dec_ft8", "FT8 + FT4"], ["dec_ft8band", "Band skimmer"], ["dec_ft8deep", "FT8 / FT4 dig deeper"], ["dec_airm", "Auto interference removal"], ["dec_lora", "LoRa"], ["dec_lora_all", "LoRa on every channel"],
   ["dec_rttyauto", "RTTY AUTO"], ["dec_rttyskim", "RTTY skimmer"], ["dec_cw", "CW"], ["dec_cwskim", "CW skimmer"],
   ["dec_psk", "PSK"], ["dec_pskskim", "PSK skimmer"], ["dec_jtty", "J-TTY"], ["dec_sitora", "SITOR-A"], ["dec_dsc", "DSC"],
   ["dec_same", "SAME"], ["dec_selcal", "SELCAL"], ["dec_mfsk", "MFSK"], ["dec_hell", "Hellschreiber"], ["dec_aprs", "APRS"], ["dec_aprs9600", "Packet 9600 + FX.25 + IL2P"],
@@ -3509,6 +3509,7 @@ function renderBench(j) {
   adv.classList.toggle("hide", !bits.length);
   benchApplyDefaults();
   ft8DeepRefresh();   // ★ V12 beta91 dig deeper: automatic, from this benchmark
+  airmRefresh();      // ★★★ b101 auto interference removal: the same
   rx888OnboardPaint();   // ★★★ b101 the RX888 banner's gate is this benchmark
   if (typeof bgEvBadgePaint === "function") bgEvBadgePaint();   // ★★★ b101 …and so is Decode everything's badge
 }
@@ -4668,6 +4669,40 @@ function ft8DeepAuto() {   // → true / false, or null = the server measures it
   if (d || nr.some(x => x && (x.id === "dec_ft8band" || x.id === "dec_ft8deep"))) return false;
   return null;
 }
+/* ★★★ b101 AUTO INTERFERENCE REMOVAL — the same shape as dig deeper. The rule is the server's (vibe_airm_auto.h): the
+ *  benchmark's dec_airm row below AIRM_GREEN % of a core = on; no row = the server measures itself once and decides. */
+const AIRM_GREEN = 1.5;
+function airmAuto() {   // → true / false, or null = the server measures it itself
+  const rows = (BENCH && BENCH.rows) || [];
+  const d = rows.find(r => r.id === "dec_airm");
+  if (d && Number(d.pct) >= 0) return Number(d.pct) < AIRM_GREEN;
+  return null;
+}
+function airmOwner() { const s = modeOwnerSet(); return s.has("wefax+airm") ? 1 : s.has("wefax-airm") ? -1 : 0; }
+function airmHint() {
+  const own = airmOwner(), a = airmAuto();
+  return esc(AIRM_HINT) + " " + (own
+    ? (own > 0 ? "On" : "Off") + " \u2014 your choice. " + '<a href="#" id="airmAutoLink">Back to automatic</a>'
+    : "Automatic: " + (a === null ? "this server measures itself once and decides"
+                                  : (a ? "on" : "off") + " \u2014 from this box\u2019s benchmark") + ".");
+}
+function airmRefresh() {
+  const box = document.querySelector('input[data-mode="wefax+airm"]'), h = $("airmHint");
+  if (box && !airmOwner()) box.checked = airmAuto() === true;
+  if (h) h.innerHTML = airmHint();
+  const l = $("airmAutoLink");
+  if (l) l.onclick = (e) => {
+    e.preventDefault();
+    const set = modeOwnerSet(); set.delete("wefax+airm"); set.delete("wefax-airm");
+    radio().blockedModes = [...set].join(",");
+    modeBlockSummary(); airmRefresh();
+  };
+}
+/* ★★★ b101 ONE TEXT, TWO READERS: ServerModeScreen.tsx AIRM_HINT. */
+const AIRM_HINT = "Finds an over-the-horizon radar repeating across a WEFAX picture (the vertical bars) and takes it off the "
+  + "decoder\u2019s own copy of the signal \u2014 never the listeners\u2019 audio or the waterfall. Standing by it costs almost "
+  + "nothing; while removing a radar it costs a little more (about 2 % of a Pi 2 core per WEFAX decoder, under 1 % on a "
+  + "Pi 4), so the benchmark switches it on where the box can afford it. It adds a fixed 0.3 s to the WEFAX picture.";
 function ft8DeepOwner() { const s = modeOwnerSet(); return s.has("ft8+deep") ? 1 : s.has("ft8-deep") ? -1 : 0; }
 function ft8DeepHint() {
   const own = ft8DeepOwner(), a = ft8DeepAuto();
@@ -4761,6 +4796,10 @@ const BLOCKABLE = [
   { id: "dabOwn", parent: "dab", node: "dabOwnRow" },
   { id: "rtty",   label: "RTTY (and RTTY AUTO)" }, { id: "navtex", label: "NAVTEX" },
   { id: "wefax",  label: "WEFAX"    }, { id: "sstv", label: "SSTV"   },
+  /* ★★★ b101 AUTO INTERFERENCE REMOVAL (the OTH-radar canceller, vibe_periodic_cancel.h) — AUTOMATIC from the benchmark
+   *  (airmAuto, the server's vibe_airm_auto.h): on where the box can afford it, off on a Pi 2-class one; ticking or
+   *  unticking is the owner's own choice ("wefax+airm" / "wefax-airm"), which always wins. Owner settings only. */
+  { id: "wefax+airm", label: "WEFAX: auto interference removal (OTH radar)", parent: "wefax", on: true },
   { id: "ft8",    label: "FT8 / FT4" },
   /* ★ Time signals: one decoder for MSF, DCF77, WWV, WWVB, RWM and JJY — the station is the decoder's own choice. */
   { id: "time",   label: "Time signals (MSF, DCF77, TDF, WWV/WWVB, RWM, JJY)" },
@@ -5109,7 +5148,7 @@ const MODE_GENS = {
 };
 /** The options' generations — evidence of when a list was written, never a NEW switch themselves. */
 const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80, "dvsig+ids": 87, "ale+amd": 87,
-                           "ft8+deep": 91, "ft8-deep": 91, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96 };
+                           "ft8+deep": 91, "ft8-deep": 91, "wefax+airm": 101, "wefax-airm": 101, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96 };
 const LISTEN_DEMODS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl",
                        "drm", "freedv", "m17", "dvsig"];
 const WHOLE_MODES = ["dab", "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap"];
@@ -5487,6 +5526,7 @@ function modeBlockRender() {
      *  branch on what the machine has, or leave it out. */
     const dead = m.id === "dab" && !DAB_DECODER;
     const ticked = m.id === "ft8+deep" ? (ft8DeepOwner() > 0 || (!ft8DeepOwner() && ft8DeepAuto() === true))
+                 : m.id === "wefax+airm" ? (airmOwner() > 0 || (!airmOwner() && airmAuto() === true))
                  : m.on ? modeOwnerSet().has(m.id) : !off.has(m.id);
     // ★★ V12 a region default: the reason beside the switch, said whichever way the owner has set it
     const rd = !m.on && modeDefaultWhy(m.id);
@@ -5508,6 +5548,8 @@ function modeBlockRender() {
                                     + esc(MESHLOG_NOTICE) + `</div></div>`;
     if (m.id === "ft8+deep") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="ft8DeepHint" style="margin:2px 0 0 24px">`
                                 + ft8DeepHint() + `</div></div>`;
+    if (m.id === "wefax+airm") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="airmHint" style="margin:2px 0 0 24px">`
+                                  + airmHint() + `</div></div>`;
     if (m.id === "avdata+text") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="avdataTextHint" style="margin:2px 0 0 24px">`
                                    + esc(AVDATA_TEXT_NOTICE) + `</div></div>`;
     if (m.id === "avdata+8m") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="avdata8mHint" style="margin:2px 0 0 24px">`
@@ -5558,6 +5600,12 @@ function modeBlockRender() {
         modeBlockSummary(); ft8DeepRefresh();
         return;
       }
+      if (id === "wefax+airm") {   // ★★★ b101: the owner's own choice, either way, wins over automatic
+        set.delete("wefax+airm"); set.delete("wefax-airm"); set.add(el.checked ? "wefax+airm" : "wefax-airm");
+        radio().blockedModes = [...set].join(",");
+        modeBlockSummary(); airmRefresh();
+        return;
+      }
       if (el.dataset.on) { if (el.checked) set.add(id); else set.delete(id); }
       else if (el.checked) { set.delete(id); if (REGION_DEFAULTS[id] || modeIsNew(id, set)) set.add("+" + id); }
       else { set.delete("+" + id); set.add(id); }
@@ -5568,6 +5616,7 @@ function modeBlockRender() {
   });
   modeTreeGrey();
   ft8DeepRefresh();
+  airmRefresh();
 }
 
 /** ★★ A PARENT OFF GREYS ITS OPTIONS, WITH THE REASON — never hides them (Stuart: never hide controls). Updated in place

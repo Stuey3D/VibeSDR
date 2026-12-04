@@ -1695,6 +1695,9 @@ public:
             const bool hfTap = (c->vfo.dec == "hfdl" || c->vfo.dec == "dsc" || c->vfo.dec == "sitora" || c->vfo.dec == "navtex")
                                && c->vfo.mode != "nfm";
             double need = c->skim ? passbandHz(c->vfo) / 0.92 : std::max(passbandHz(c->vfo) * 2.5, 24000.0);
+            // ★★★ b101 a WEFAX VFO's slice at ≥ 12 kS/s, not 24: its 2.7 kHz USB passband sits well inside, and the radar
+            //     canceller on it (and the demodulator) cost half (Pi 2 12-04: the canceller at 24 kS/s 9.7 % active)
+            if (c->vfo.dec == "wefax" && c->vfo.mode != "nfm") need = std::max(passbandHz(c->vfo) * 2.5, 12000.0);
             if (pktTap) need = std::max(need, 40000.0);
             int b = 64;
             while (b < p_.fftSize && p_.sampleRate * (double)b / (double)p_.fftSize < need) b <<= 1;
@@ -2580,7 +2583,7 @@ private:
             if (c.subs.size() >= kMaxFaxFreqs) break;
             auto sb = std::make_unique<Chan::FaxSub>();
             sb->centreHz = f; sb->dialHz = wefaxst::dialOf(f); sb->label = wefaxst::label(f);
-            const double need = std::max(2700.0 * 2.5, 24000.0);
+            const double need = std::max(2700.0 * 2.5, 12000.0);   // ★★★ b101 12 kS/s, not 24 (as a WEFAX VFO's — the radar canceller's cost)
             int b = 64;
             while (b < p_.fftSize && p_.sampleRate * (double)b / (double)p_.fftSize < need) b <<= 1;
             sb->bins = std::min(b, p_.fftSize);
@@ -3095,7 +3098,7 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
-                    if (got > 0 && sb->radar.enabled()) radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
+                    if (got > 0) radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
                     auto* rx = sb->rx.get();
                     feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
@@ -3123,6 +3126,10 @@ private:
     }
     /** ★★★ b101 one slice block through a background WEFAX channel's radar canceller, in place; engaging / releasing is logged. */
     void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what) {
+        // ★★★ b101 the owner's / the benchmark's word (DecoderHost::radarAllowed), followed live
+        const DecoderHost::RadarMode want = DecoderHost::radarCancelFor("wefax");
+        if (want == DecoderHost::RadarMode::Off) { if (r.enabled()) r.setEnabled(false); return; }
+        if (!r.enabled()) { r.setCentred(want == DecoderHost::RadarMode::Centred); r.setEnabled(true); }
         r.setHold(hold);
         const bool was = r.engaged();
         r.process(x, n, rate);

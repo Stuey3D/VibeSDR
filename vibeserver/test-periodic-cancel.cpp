@@ -20,6 +20,8 @@
 // ★ Silent: nothing is played.
 #include "vibe_decoder_host.h"
 #include "vibe_bgdecode.h"
+#include "vibe_airm_auto.h"
+#include "vibe_periodic_cancel_bench.h"
 #include "vibe_periodic_cancel.h"
 
 #include <algorithm>
@@ -280,6 +282,28 @@ static void cpu() {
         std::printf("   %5.0f S/s: idle (no radar) %.3f %% of a core · engaged %.3f %% · whole run with radar %.3f %%\n", rate,
                     100 * rb.cpuSecs / sc.secs, engN ? 100 * eng / ((double)engN / rate) : 0.0, 100 * ra.cpuSecs / sc.secs);
     }
+}
+
+// ── the owner option (vibe_airm_auto.h): the benchmark sets the default, the owner's word wins ──
+static void airmRule() {
+    std::printf("── auto interference removal: the benchmark sets the default, never hides\n");
+    using namespace vibe::airm;
+    bool need = false;
+    ok(vibe::airm::decide(Choice::Auto, "{\"rows\":[{\"id\":\"dec_airm\",\"pct\":0.6}]}", -1, need) && !need, "a Pi 4-class row (0.6 %): on");
+    ok(!vibe::airm::decide(Choice::Auto, "{\"rows\":[{\"id\":\"dec_airm\",\"pct\":2.4}]}", -1, need) && !need, "a Pi 2-class row (2.4 %): off");
+    ok(vibe::airm::decide(Choice::On, "{\"rows\":[{\"id\":\"dec_airm\",\"pct\":2.4}]}", -1, need), "…the owner's \"wefax+airm\" wins (on)");
+    ok(!vibe::airm::decide(Choice::Off, "{\"rows\":[{\"id\":\"dec_airm\",\"pct\":0.6}]}", -1, need), "…the owner's \"wefax-airm\" wins (off)");
+    ok(!vibe::airm::decide(Choice::Auto, "{\"rows\":[{\"id\":\"dec_wefax\",\"pct\":3}]}", -1, need) && need, "an older benchmark (no row): off until measured, and measure");
+    ok(vibe::airm::decide(Choice::Auto, "", 0.5, need) && !need, "…measured here at 0.5 %: on");
+    ok(ownerChoice(true, false) == Choice::On && ownerChoice(false, false) == Choice::Auto, "the owner's tokens");
+    const double p = vibe::pcbench::activePct();
+    std::printf("   this machine's dec_airm figure: %.4f %% of a core (green below %.1f %%)\n", p, kGreenPct);
+    ok(p >= 0, "the benchmark's own scene engages (a figure, not 'never engaged')");
+    // the DecoderHost follows the switch
+    vibe::DecoderHost::radarAllowed().store(false);
+    ok(vibe::DecoderHost::radarCancelFor("wefax") == vibe::DecoderHost::RadarMode::Off, "switched off: no canceller for WEFAX");
+    vibe::DecoderHost::radarAllowed().store(true);
+    ok(vibe::DecoderHost::radarCancelFor("wefax") == vibe::DecoderHost::RadarMode::Centred, "switched on: WEFAX centred");
 }
 
 // ── through a DecoderHost ────────────────────────────────────────────────────────────────────────────────────────────
@@ -549,6 +573,7 @@ int main(int argc, char** argv) {
     }
     gC = false;
     throughHost();
+    airmRule();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }
