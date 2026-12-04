@@ -887,6 +887,8 @@ if node scripts/check-directory-page.mjs; then pass=$((pass+1)); else fail=$((fa
 #   perfectly valid JavaScript and perfectly well-formed HTML.
 # ★★ Background decoding + "let another program use it" share the idle radio BY TIME (2026-10-22): the setup page's line.
 if node scripts/test-setup-bg-release.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 "Let go after: Never — always on" — the choice, its note, the exclusion with the release box, what is saved.
+if node scripts/test-setup-always-on.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ Background decoding and the decoder slots (2026-10-22): one radio → VFOs capped at the slots; several → the tier list.
 if node scripts/test-setup-bg-tiers.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b101-bg-in-range Decode everything in range: the flow per radio, the question, Enable all / station / member ticks
@@ -3307,6 +3309,9 @@ BUILD="$(dirname "${VIBESERVER_BIN:-vibeserver/build/x}")" bash scripts/test-sat
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 printf '\n\033[1m── beta96: keep running a whole-radio mode (test-server-keep-run) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-server-keep-run.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+printf '\n\033[1m── b101: Always on — never parked or released; a normal grace still parks (test-server-always-on) ──\033[0m\n'
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-server-always-on.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 printf '\n\033[1m── beta96: background decoding split from the landing (test-server-bg-split) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-server-bg-split.mjs; rc=$?

@@ -460,6 +460,31 @@ int main() {
         ok(!effectiveFor(b, b.radios[0]).oneRadioPerIp, "★★ it reaches the radio via effectiveFor");
     }
 
+    // ★★★ b101 ALWAYS ON ("Let go after: Never — always on", Stuart 2026-12-04): absent = off, so every existing file idles
+    //     exactly as before; on survives a save, reaches the running radio, and leaves the grace it was saved with alone.
+    std::printf("\n★★★ Always on: absent = off, survives a save, reaches the radio\n");
+    {
+        ServerConfig old;
+        ok(fromJson("{\"name\":\"x\",\"radios\":[{\"serial\":\"S1\",\"idleGrace\":300}]}", old, err), "a config predating it loads", err);
+        ok(old.radios.size() == 1 && !old.radios[0].alwaysOn, "★ absent = OFF — an existing radio still parks");
+        ServerConfig s; s.configured = true;
+        RadioConfig r; r.serial = "RX888-1"; r.alwaysOn = true; r.idleGrace = 900;
+        s.radios.push_back(r);
+        ServerConfig back;
+        ok(fromJson(toJson(s), back, err), "it saves and loads", err);
+        ok(back.radios.size() == 1 && back.radios[0].alwaysOn && back.radios[0].idleGrace == 900,
+           "★★★ alwaysOn survives the save, the 15-minute grace beside it");
+        if (!back.radios.empty()) {
+            const Config eff = effectiveFor(back, back.radios[0]);
+            ok(eff.alwaysOn && eff.idleGrace == 900, "★★★ it reaches the running radio via effectiveFor");
+            Config again;
+            ok(fromJson(toJson(eff), again, err, false) && again.alwaysOn, "★ ...and the running radio's own file round-trips it", err);
+        }
+        ServerConfig migrated;
+        ok(fromJson("{\"configured\":true,\"name\":\"x\",\"alwaysOn\":true,\"idleGrace\":900}", migrated, err), "an old single-radio file loads", err);
+        ok(migrated.radios.size() == 1 && migrated.radios[0].alwaysOn, "★ ...and migrates with Always on");
+    }
+
     // ★★ THE AIRSPY R2 / MINI's CURVE PER BAND travels with the limits it belongs to — saved,
     //    loaded, and handed to the running radio. A curve that did not survive a save would put the
     //    band back on Linearity at the next restart without a word (vibe_airspy_limit.h).

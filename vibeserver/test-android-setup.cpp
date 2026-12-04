@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
     const J& r0 = pg.get("radios")->a.at(0);
     ok(r0.get("landingFreq")->n == 198000 && r0.get("demodMode")->s == "am", "landing frequency and mode");
     ok(r0.get("users")->n == 4 && r0.get("idleGrace")->n == 120 && r0.get("vfoB")->n == 0, "users, idle grace, VFO B");
+    ok(r0.get("alwaysOn") && r0.get("alwaysOn")->t == J::Bool && !r0.get("alwaysOn")->b, "★★★ b101 Always on: absent on the phone = off");
     ok(r0.get("driver")->s == "rtl", "the radio's driver, so the page branches on the radio");
     ok(page.find("never-on-the-page") == std::string::npos, "the admin password is NOT in the page config");
     const J* sup = pg.get("android")->get("supported");
@@ -127,6 +128,16 @@ int main(int argc, char** argv) {
         ok(settingsPatch(R"({"radios":[{"pin":"12-34 56"}]})", patch, restart, err) && parsed(patch).get("pin")->s == "123456",
            "a PIN keeps its digits only");
         ok(!settingsPatch(R"({"radios":[{"pin":"abcd"}]})", patch, restart, err), "a PIN with no digits is refused", err);
+        // ★★★ b101 "Let go after: Never — always on": the page sends alwaysOn + a 15-minute grace; both reach the phone
+        ok(settingsPatch(R"({"radios":[{"idleGrace":900,"alwaysOn":true}]})", patch, restart, err)
+           && parsed(patch).get("alwaysOn") && parsed(patch).get("alwaysOn")->b && parsed(patch).get("idleGraceSec")->n == 900,
+           "★★★ Always on saved: alwaysOn true + idleGraceSec 900", patch);
+        ok(settingsPatch(R"({"radios":[{"idleGrace":60,"alwaysOn":false}]})", patch, restart, err)
+           && parsed(patch).get("alwaysOn") && !parsed(patch).get("alwaysOn")->b && parsed(patch).get("idleGraceSec")->n == 60,
+           "★★★ ...and switched back off: alwaysOn false, the grace as chosen", patch);
+        { const std::string on = pageConfig(std::string("{\"settings\":{\"alwaysOn\":true,\"idleGraceSec\":900},\"device\":{},"
+                                                         "\"radio\":{\"driver\":\"rtl\",\"model\":\"x\"}}"));
+          J pj2; ok(parse(on, pj2) && pj2.get("radios")->a.at(0).get("alwaysOn")->b, "★★★ ...and the page reads it back as Always on"); }
         ok(!settingsPatch(R"({"radios":[{"pin":"1234567890123"}]})", patch, restart, err), "a 13-digit PIN is refused", err);
         ok(!settingsPatch(R"({"name":"   "})", patch, restart, err), "a blank name is refused", err);
         ok(!settingsPatch(R"({"radios":[{"landingFreq":1000,"demodMode":"<script>"}]})", patch, restart, err),
@@ -172,7 +183,7 @@ int main(int argc, char** argv) {
         "radioLabel":"V4 on the mast","antenna":"Discone","maxUsers":4,"askBeforeTuning":true,"zoomSpectrum":false,
         "radioUse":"locked","lockedCentre":100000000,"spectrogram":true,
         "centerFreq":198000,"mode":"am","sessionLimitMin":30,"sessionLimitSoft":true,"idleKickMin":10,"nbWide":2,
-        "vfoB":0,"idleGraceSec":120,"pin":"123456","adminPassword":"never-on-the-page",
+        "vfoB":0,"idleGraceSec":120,"alwaysOn":true,"pin":"123456","adminPassword":"never-on-the-page",
         "sampleRate":2048000,"lockedRate":2048000,"rateLock":true,"maxFftRate":20,
         "blockedModes":"drm,ft8","dabRateBoost":true,"dabScanLabels":1,
         "gainLimits":"all:250,fm:150","gainLocks":"fm","gainSplits":"fm:60","gainCurves":"fm:1",

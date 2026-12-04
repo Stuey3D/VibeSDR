@@ -548,6 +548,8 @@ inline std::string pageConfig(const std::string& raw) {
     r.set("nbWide", J::num(numOr(S("nbWide"), 1)));
     r.set("vfoB", J::num(numOr(S("vfoB"), 1)));
     r.set("idleGrace", J::num(numOr(S("idleGraceSec"), 300)));
+    // ★★★ b101 "Let go after: Never — always on" (the phone's "Power down the radio" switched off). Absent = false.
+    r.set("alwaysOn", J::boolean(boolOr(S("alwaysOn"), false)));
     // ★ The PIN comes down behind the admin password like the Linux file does; the page never renders it, only its state.
     r.set("pin", J::str(strOr(S("pin"), "")));
     // ── the capture: the phone's "rate 0 = the listener's choice" is the page's rate + an unticked pin box ──
@@ -842,6 +844,7 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
         if (on("nbWide")) num(r, "nbWide", "nbWide", 0, 2);
         if (on("vfoB")) num(r, "vfoB", "vfoB", 0, 1);
         num(r, "idleGrace", "idleGraceSec", 0, 24 * 3600);
+        flag(r, "alwaysOn", "alwaysOn");   // ★★★ b101 — the same control (the Never choice of idleGrace)
         // ★ Sent only when typed or deliberately cleared (collectRadio) — an absent key leaves the PIN alone.
         if (const J* v = r->get("pin"); v && v->t == J::Str) {
             std::string d;

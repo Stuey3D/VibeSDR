@@ -569,6 +569,8 @@ object VibeLocalSDR {
     /** The spectrum slowdown when nobody is looking. CPU and uplink, not the radio. */
     /** Seconds after the last listener before the capture parks. The device stays CLAIMED. */
     fun setVibeServerIdleGrace(sec: Double) { ensureLoaded(); nativeSetVibeServerIdleGrace(sec) }
+    /** ★★★ b101 never park the capture with nobody listening — see LocalSdrShim::setVibeServerAlwaysOn. */
+    fun setVibeServerAlwaysOn(on: Boolean) { ensureLoaded(); nativeSetVibeServerAlwaysOn(on) }
     private external fun nativeSetVibeServerWebEnabled(on: Boolean)
     private external fun nativeSetVibeServerLanOnly(on: Boolean)
     private external fun nativeSetVibeServerLockedRate(rate: Double)
@@ -629,6 +631,7 @@ object VibeLocalSDR {
     private external fun nativeSetVibeServerZoomSpectrum(on: Boolean)
     private external fun nativeSetVibeServerSpectrogram(on: Boolean)
     private external fun nativeSetVibeServerIdleGrace(sec: Double)
+    private external fun nativeSetVibeServerAlwaysOn(on: Boolean)
     private external fun nativeSetStationsJson(json: String)
     private external fun nativeSetLocationJson(json: String)
     private external fun nativeSetSatObserver(have: Boolean, lat: Double, lon: Double)

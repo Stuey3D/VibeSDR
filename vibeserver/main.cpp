@@ -354,6 +354,7 @@ struct Opts {
     int         galleryMb = -1;
     // ★ RSP front-end notches. OFF unless the operator asks: the RF notch covers broadcast FM.
     double      idleGrace = 300.0;   // seconds before an unattended radio idle-parks
+    bool        alwaysOn  = false;   // ★★★ b101 never park or release (RadioConfig::alwaysOn)
     bool        rfNotch  = false;
     /* ★ Auto notch and who may touch the notches. Carried on Opts like every other per-radio
      *   setting, so the config -> Opts -> shim path has no gap for them to fall through. */
@@ -670,6 +671,7 @@ bool parse(int argc, char** argv, Opts& o) {
         else if (a == "--no-supervise")   o.noSupervise = true;
         else if (a == "--handheld-radio") { /* ★ read by the pre-scan in main() — see g_handheldChild */ }
         else if (a == "--release-when-idle") o.releaseWhenIdle = true;
+        else if (a == "--always-on")      o.alwaysOn = true;   // ★★★ b101
         else if (a == "--uncompressed")   { std::string v = need(i);
             o.uncompressed = (v == "choice") ? 1 : (v == "compat") ? 2 : 0; }
         else if (a == "--name")     o.rxName  = need(i);
@@ -747,6 +749,7 @@ void applyConfig(const vsconfig::Config& c, Opts& o) {
     o.uncompressed = c.uncompressed;
     o.releaseWhenIdle = c.releaseWhenIdle;
     o.idleGrace = c.idleGrace;
+    o.alwaysOn = c.alwaysOn;
     o.rfNotch = c.rfNotch; o.dabNotch = c.dabNotch; o.zoomSpectrum = c.zoomSpectrum; o.sharedExtras = c.sharedExtras;
     o.autoNotch = c.autoNotch; o.userNotch = c.userNotch;
     // ★ The aerial (GitHub #29) — carried in BOTH directions with its neighbours. A field copied
@@ -788,6 +791,7 @@ void configFromOpts(const Opts& o, vsconfig::Config& c) {
     c.uncompressed = o.uncompressed;
     c.releaseWhenIdle = o.releaseWhenIdle;
     c.idleGrace = o.idleGrace;
+    c.alwaysOn = o.alwaysOn;
     c.rfNotch = o.rfNotch; c.dabNotch = o.dabNotch; c.zoomSpectrum = o.zoomSpectrum; c.sharedExtras = o.sharedExtras;
     c.autoNotch = o.autoNotch; c.userNotch = o.userNotch;
     c.antennaPort = o.antennaPort; c.antennaPortLocked = o.antennaPortLocked;
@@ -3652,6 +3656,7 @@ int main(int argc, char** argv) {
                 r.uncompressed = c.uncompressed;
                 r.releaseWhenIdle = c.releaseWhenIdle;
                 r.idleGrace = c.idleGrace;
+                r.alwaysOn = c.alwaysOn;
                 r.rfNotch = c.rfNotch; r.dabNotch = c.dabNotch; r.zoomSpectrum = c.zoomSpectrum; r.sharedExtras = c.sharedExtras;
                 r.autoNotch = c.autoNotch; r.userNotch = c.userNotch;
                 r.dabAgcOverride = c.dabAgcOverride; r.dabAgcTarget = c.dabAgcTarget; r.rfAgc = c.rfAgc; r.rspDabDecim = c.rspDabDecim;
@@ -5033,6 +5038,7 @@ int main(int argc, char** argv) {
             r.uncompressed = disk.uncompressed;
             r.releaseWhenIdle = disk.releaseWhenIdle;
             r.idleGrace = disk.idleGrace;
+            r.alwaysOn = disk.alwaysOn;
             r.rfNotch = disk.rfNotch; r.dabNotch = disk.dabNotch; r.zoomSpectrum = disk.zoomSpectrum; r.sharedExtras = disk.sharedExtras;
             r.biasT = disk.biasT; r.ppm = disk.ppm; r.ppb = disk.ppb;
             r.autoPpm = disk.autoPpm;   // ★ V12 auto-PPM's switch (the owner's Turn off / on, persisted live)
@@ -5218,6 +5224,7 @@ int main(int argc, char** argv) {
     LocalSdrShim::setMaintenanceActions("");   // no section at all, rather than an empty one
 #endif
     LocalSdrShim::setVibeServerReleaseWhenIdle(o.releaseWhenIdle);
+    LocalSdrShim::setVibeServerAlwaysOn(o.alwaysOn);   // ★★★ b101 "Let go after: Never — always on"
     // ★ On the handheld the battery floor is the hardware service's (a clean shutdown at 3 %, §0.1), never a suspend.
     LocalSdrShim::setBatteryPolicy(g_handheldChild ? 0 : g_serverConfig.batteryPauseAt, g_serverConfig.batteryResumeAt);
     LocalSdrShim::setVibeServerUncompressedAudio(o.uncompressed);

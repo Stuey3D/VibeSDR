@@ -346,8 +346,10 @@ object VibeServerBoot {
         VibeLocalSDR.setVibeServerLockedCentre(cfg.n("lockedCentre", 0.0))
         VibeLocalSDR.setVibeServerZoomSpectrum(cfg.b("zoomSpectrum", true))
         VibeLocalSDR.setVibeServerSpectrogram(cfg.b("spectrogram", false))
-        // ★ 0 = never park. 300 s matches the desktop's own default.
+        // ★ 0 = park at once. 300 s matches the desktop's own default.
         VibeLocalSDR.setVibeServerIdleGrace(cfg.n("idleGraceSec", 300.0))
+        // ★★★ b101 ALWAYS ON — never parked ("Power down the radio" off). Absent = false.
+        VibeLocalSDR.setVibeServerAlwaysOn(cfg.b("alwaysOn", false))
         VibeLocalSDR.setKeepRadioAlive(keepRadioAlive)   // ★ before the radio opens — see keepRadioAliveDefault
         VibeLocalSDR.setVibeServerLandingInfo(
             cfg.s("antenna"), cfg.s("antennaIcon"),
