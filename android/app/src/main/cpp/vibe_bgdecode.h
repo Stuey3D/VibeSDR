@@ -3192,7 +3192,7 @@ private:
     /** ★★★ b101 WEFAX's FM tracking filter on a background channel's slice (auto: only on a weak chart), under the same
      *  switch as the canceller (auto interference removal) and held off with it while the box is loaded. */
     void trackStep_(FmTracker& t, cf32* x, int n, double rate, bool hold, const std::string& dec = "wefax") {
-        const bool want = DecoderHost::radarCancelFor(dec) != DecoderHost::RadarMode::Off && !hold;
+        const bool want = DecoderHost::radarCancelFor(dec) != DecoderHost::RadarMode::Off && !hold && !DecoderHost::trackerHeld();   // ★★★ on hold
         if (!want) { if (t.mode() != FmTracker::Off) t.setMode(FmTracker::Off); return; }
         if (t.mode() == FmTracker::Off) {   // ★★ b101 SSTV's band and window (FmTracker::forSstv)
             if (dec == "sstv") { t.setTone(1750.0, 550.0); t.setAutoWindow(12.0, 30.0, 10.0, 32.0); } else t.setTone(1900.0, 400.0);

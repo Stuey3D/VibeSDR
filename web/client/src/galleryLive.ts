@@ -24,6 +24,9 @@ export interface LiveHost {
   openSaved(it: { f: string; k: string; title: string; hz: number; t: number; o: string }): void;
   /** is the list (page 1) still what is showing? */
   listShowing(): boolean;
+  /** ★★ (Stuart 12-04) an item left LIVE NOW (saved or dropped): reload page 1, so a saved one is in the list now — not
+   *  only after leaving the gallery and coming back */
+  listChanged(): void;
 }
 let H: LiveHost;
 export function bindLive(h: LiveHost): void { H = h; }
@@ -83,7 +86,10 @@ export async function liveRowsInsert(onOpen: (r: LiveRow) => void): Promise<void
     listFails = r.ok ? 0 : listFails + 1;
   } catch { listFails++; }
   if (seq !== listSeq) return;
+  const before = lastList;
   lastList = list;
+  // ★★ one that was live and is not now has finished: the saved list below reloads (it calls back here; nothing is gone then)
+  if (before && list && H.listShowing() && before.items.some((b) => !list!.items.some((x) => x.id === b.id))) { H.listChanged(); return; }
   host.innerHTML = '';
   host.hidden = !(list && list.items.length && H.listShowing());
   if (list && list.items.length && H.listShowing()) {

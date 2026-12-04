@@ -34,6 +34,7 @@
 //     waits for it. One thread per host, not one for the box, so one listener's FT8 burst cannot
 //     starve another listener's RTTY either.
 #pragma once
+#include <cstdlib>
 #include "decoders/fsk_rx.h"
 #include "vibe_station_store.h"
 #include "decoders/rtty_auto.h"
@@ -565,7 +566,8 @@ public:
                       const size_t at = msg.find(k); if (at == std::string::npos) return 1;
                       const std::string v = msg.substr(at + k.size(), 4);
                       return v.rfind("off", 0) == 0 ? 0 : v.rfind("on", 0) == 0 ? 2 : 1; };
-                  track_.setMode(wf && rm != RadarMode::Off ? (FmTracker::Mode)modeOf("tracking") : FmTracker::Off);
+                  { int tm = modeOf("tracking"); if (tm == 1 && trackerHeld()) tm = 0;   // ★★★ on hold (trackerHeld)
+                    track_.setMode(wf && rm != RadarMode::Off ? (FmTracker::Mode)tm : FmTracker::Off); }
                   if (ext == "sstv") { track_.setTone(1750.0, 550.0); track_.setAutoWindow(12.0, 30.0, 10.0, 32.0); }   // FmTracker::forSstv
                   else { track_.setTone(1900.0, 400.0); track_.setAutoWindow(-1e9, FmTracker::kOnCnrDb, -1e9, FmTracker::kOffCnrDb); }
                   // ★ the strip ("Auto Interference Removal Standing By") appears only where a server says so
@@ -3297,6 +3299,14 @@ public:
         bits &= 3;
         if (cleanupTapBits_.exchange(bits, std::memory_order_relaxed) == bits) return;
         if (const DecoderTapPtr t = tap()) { const uint8_t m[2] = { 0x0C, (uint8_t)bits }; t->frame(m, 2); }
+    }
+    /** ★★★ b101 (Stuart 12-04 08:50) THE TRACKING FILTER IS ON HOLD: on Boston NMF 4235 (always under its 16 dB switch-on) every
+     *  chart after local38 looked smeared next to the same slot's chart on earlier days — until a same-signal A/B on a real weak
+     *  chart proves it, AUTO never engages (WEFAX and SSTV, listener and background); the canceller is untouched. A listener's
+     *  explicit "tracking":"on" still works (the A/B), and VIBE_TRACKER=1 lifts the hold (tests, the A/B box). */
+    static bool trackerHeld() {
+        static const bool held = [] { const char* e = std::getenv("VIBE_TRACKER"); return !(e && *e == '1'); }();
+        return held;
     }
     static RadarMode radarCancelFor(const std::string& ext) {
         if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;

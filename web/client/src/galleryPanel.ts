@@ -104,6 +104,10 @@ function liveBind(): void {
       $('galBack').focus({ preventScroll: true });
     },
     openSaved: (it) => { void openGalleryItem(it as unknown as GalleryItem); },
+    listChanged: () => {   // ★★ a LIVE NOW item finished: page 1 again, where the reader was
+      const top = $('galleryPanel').scrollTop;
+      void renderGallery(1).then(() => { $('galleryPanel').scrollTop = top; });
+    },
     listShowing: () => galPage === 1 && !$('galList').hidden && $('galView').hidden && !!document.getElementById('galleryPanel')?.classList.contains('open'),
   });
 }
