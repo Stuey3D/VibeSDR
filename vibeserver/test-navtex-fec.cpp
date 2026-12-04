@@ -15,7 +15,13 @@
 //       values (a 5-mark or a 3-mark word repaired either way, two weak wrong bits in both copies), and two valid
 //       copies that disagree settled by their soft bits; with the ML step switched off, those print '_';
 //     · FIGS BEL prints an apostrophe (row 13); the per-message clean / repaired / lost counts.
+//     · ★★ 12-04 THE END OF A TRANSMISSION (Istanbul, 4209 kHz: every message PARTIAL at 20 dB, "NNN" + "[end lost]"):
+//       back to back into the next message's phasing — the whole NNNN kept, each message ended once; a station that
+//       sends only NNN before the next phasing — ended all the same, nothing invented; NNN inside the text — not an end;
+//       on AUDIO, the carrier dropping straight after the last character's DX copy into silence — the last characters
+//       printed from that single copy (NNNN whole), while a transmission cut off mid-text is still not ended.
 #include "decoders/navtex_rx.h"
+#include <cmath>
 #include <cstdio>
 #include <random>
 #include <string>
@@ -237,6 +243,74 @@ int main() {
       { auto b = clean; softWord(0x00, 1, w); setSlot(b, rxSlot(P, iS), w);
         const Run r = decode(b);
         ok(r.last.repaired == 1 && r.last.failed == 0 && r.last.clean == n0 - 1, "the old clean/repaired/lost counts are unchanged"); }
+    }
+
+    std::printf("── 8. ★★ 12-04 the end of a transmission (Istanbul 4209 kHz: \"NNN\" + [end lost] on every message) ──\n");
+    {
+      // the slots of a message WITHOUT the RX tail: the last DX copy is the last slot (its RX copy, and the two before
+      // it, never sent) — what follows takes the RX positions from here on
+      auto bare = [&](const std::string& m) {
+          const auto c = encode(m); std::vector<uint8_t> s;
+          for (int i = 0; i < P; i++) { s.push_back(REP); s.push_back(ALPHA); }
+          for (size_t i = 0; i < c.size(); i++) { s.push_back(c[i]); s.push_back(i >= 2 ? c[i - 2] : ALPHA); }
+          s.pop_back();                                   // ends on the last character's DX copy
+          return s; };
+      const std::string m1 = "ZCZC MA66\r\nDENIZCILERE DUYURULUR\r\nNNNN\r\n", m2 = "ZCZC MA58\r\nKARADENIZ\r\nNNNN\r\n";
+      { // back to back: the next message's phasing straight after the last DX copy, in step (its RX tail never sent)
+        auto s = bare(m1); s.push_back(ALPHA); const auto two = fec(encode(m2), P); s.insert(s.end(), two.begin(), two.end());
+        const Run r = decode(bits(s));
+        ok(r.text == m1 + m2, "back to back into the next phasing: both messages whole, NNNN kept — " + show(r.text.substr(30, 30)));
+        ok(r.ends == 2, "...each ended once (" + std::to_string(r.ends) + " ends)"); }
+      { // ★ ISTANBUL: only NNN before the next message's phasing — the fourth N is not on the air
+        const std::string a = "ZCZC MA66\r\nDENIZCILERE DUYURULUR\r\nNNN\r\n";
+        auto s = bare(a); s.push_back(ALPHA); const auto two = fec(encode(m2), P); s.insert(s.end(), two.begin(), two.end());
+        const Run r = decode(bits(s));
+        ok(r.text == a + m2, "a station that sends only NNN: the text as received, no N invented — " + show(r.text.substr(30, 24)));
+        ok(r.ends == 2, "...yet each message ended once — the NNN one when the phasing came (" + std::to_string(r.ends) + ")");
+        // the end arrived before the second message began: its counts are the first message's
+        NavtexRx rx(48000, 500, 170, 100, false); std::string t; int ends = 0; size_t atEnd = 0;
+        rx.onChar = [&](char32_t c) { t += (char)c; };
+        rx.onMessageEnd = [&](const NavtexRx::Counts& c) { if (!ends++) atEnd = t.size(); ok(ends > 1 || (c.clean > 20 && c.failed == 0), "...the NNN message's own counts (" + std::to_string(c.clean) + " clean)"); };
+        for (double v : bits(s)) rx.pushBit(v);
+        ok(atEnd == a.size(), "...and it ended before anything of the next message printed (at " + std::to_string(atEnd) + " of " + std::to_string(a.size()) + ")"); }
+      { // NNN that is not a line of its own, or more text after it: no end
+        const std::string a = "ZCZC MA67\r\nANNN BIR\r\nNNN X\r\nY\r\n";
+        auto s = bare(a); s.push_back(ALPHA); for (int i = 0; i < 20; i++) { s.push_back(REP); s.push_back(ALPHA); }
+        const Run r = decode(bits(s));
+        ok(r.text == a && r.ends == 0, "NNN inside a line, or with text after it, then phasing: no end (" + std::to_string(r.ends) + ")"); }
+
+      // ── on AUDIO: the carrier drops straight after the last character's DX copy, into silence ──
+      auto audio = [](const std::vector<uint8_t>& slots, double silenceSec) {
+          const double FS = 48000, A = 0.02, sd = 2 * A * std::pow(10, -30.0 / 20);
+          std::mt19937 g(7); std::normal_distribution<double> n(0, 1);
+          std::vector<int16_t> out; double ph = 0, acc = 0;
+          for (int i = 0; i < 4800; i++) out.push_back((int16_t)std::lround(sd * n(g) * 32767));   // 0.1 s of band noise first
+          for (size_t k = 0; k < slots.size() * 7; k++) {
+              const bool mark = slots[k / 7] >> (k % 7) & 1;
+              acc += FS / 100; const int ns = (int)acc; acc -= ns;
+              for (int i = 0; i < ns; i++) {
+                  ph += 2 * M_PI * (mark ? 585.0 : 415.0) / FS; if (ph > 2 * M_PI) ph -= 2 * M_PI;
+                  out.push_back((int16_t)std::lround(std::max(-1.0, std::min(1.0, A * std::sin(ph) + sd * n(g))) * 32767));
+              }
+          }
+          out.resize(out.size() + (size_t)(silenceSec * FS), 0);   // ★ the input falls SILENT: no carrier, no noise
+          return out; };
+      auto run = [](const std::vector<int16_t>& a, int& ends, NavtexRx::Counts& last) {
+          NavtexRx rx(48000, 500, 170, 100, false); std::string t; ends = 0;
+          rx.onChar = [&](char32_t c) { t += (char)c; };
+          rx.onMessageEnd = [&](const NavtexRx::Counts& c) { ends++; last = c; };
+          for (size_t i = 0; i < a.size(); i += 960) rx.process(&a[i], (int)std::min<size_t>(960, a.size() - i));
+          return t; };
+      { int ends = 0; NavtexRx::Counts last;
+        const std::string t = run(audio(bare(m1), 1.0), ends, last);
+        ok(t.size() >= 12 && t.compare(t.size() - 8, 8, "\r\nNNNN\r\n") == 0, "audio, carrier gone after the last DX copy: the end prints from its single copy — …" + show(t.substr(t.size() > 16 ? t.size() - 16 : 0)));
+        ok(ends == 1 && last.repaired >= 1 && last.failed == 0, "...the message ended once, its last N counted repaired (one copy) (" + std::to_string(last.repaired) + ")"); }
+      { // a GENUINE cut-off: the carrier gone in mid-text — what came prints, but the message is NOT ended
+        const auto full = bare(m1); std::vector<uint8_t> cut(full.begin(), full.begin() + (long)(2 * P + 2 * 20));
+        int ends = 0; NavtexRx::Counts last;
+        const std::string t = run(audio(cut, 1.0), ends, last);
+        ok(t.find("NNN") == std::string::npos && ends == 0 && t.size() > 14 && m1.compare(0, t.size(), t) == 0,
+           "audio, carrier gone mid-text: printed as far as it came, once (no relock reprint in the silence), never ended (" + show(t) + ")"); }
     }
 
     if (fails) { std::printf("  %d FAILED\n", fails); return 1; }

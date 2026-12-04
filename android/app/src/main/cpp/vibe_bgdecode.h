@@ -119,6 +119,8 @@ public:
         }
         else if (d[0] == 0x07 && n >= 13) {
             // ★ The FEC's own count, sent BEHIND the text carrying its NNNN — so it belongs to the message just held.
+            // ★★ 12-04 …or behind a last line of NNN (Istanbul's back-to-back ending): that message is closed by it, now.
+            asm_.endAtNnn(gallery::nowUtcMs());
             auto u32 = [&](size_t o) { return (unsigned long)d[o] << 24 | (unsigned long)d[o + 1] << 16 | (unsigned long)d[o + 2] << 8 | d[o + 3]; };
             if (!held_.empty() && !held_.back().endLost && !held_.back().startLost && !held_.back().haveFec) {
                 held_.back().haveFec = true;

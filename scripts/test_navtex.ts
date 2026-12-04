@@ -550,5 +550,38 @@ const E2 = 'ON 48-20N 005-10W\r\r\nCANCEL THIS MSG 041200 UTC OCT\r\r\n';
   ok(file.slice(fileTextBase(file)).startsWith('GALE'), 'the message text in a gallery file starts after its ZCZC line');
 }
 
+// ★★ 12-04 ISTANBUL'S ENDING (M, 4209 kHz): back to back, the next message's phasing takes the fourth N's place, so every
+//    message arrived "NNN" and was "[end lost]" at 20 dB. A last line of exactly NNN is an end; anything else unfinished is not.
+{
+  const a = new NavtexAssembler();
+  let t = feed(a, 'ZCZC MA66\r\nDENIZCILERE DUYURULUR.\r\n\r\nNNN\r\n', 4);
+  t = feed(a, 'ZCZC MA58\r\nKARADENIZ\r\n', 4, t + 3000);
+  ok(a.prev?.id === 'MA66' && a.prev.done && !a.prev.endLost && navtexBody(a.prev).endsWith('DUYURULUR.\nNNNN'),
+     'NNN then the next header: complete, ends NNNN — ' + JSON.stringify(a.prev && navtexBody(a.prev).slice(-20)));
+  // the server's count (its decoder now sends it as the station moves on) closes an NNN message AT ONCE
+  t = feed(a, '1. ATIS\r\nNNN\r\n', 4, t);
+  ok(a.receiving, 'NNN alone does not close it while the stream may go on');
+  const v = a.version;
+  ok(a.setFec({ clean: 30, repaired: 0, lost: 0, agreed: 30, disagreed: 0 }, t) && a.version > v && !a.receiving, 'the 0x07 count closes it');
+  ok(a.live?.id === 'MA58' && !a.live.endLost && a.live.text === 'KARADENIZ\n1. ATIS' && navtexTitle(a.live).endsWith('no errors'),
+     '...complete, the NNN read as its end, counted: ' + (a.live ? navtexTitle(a.live) : ''));
+  ok(!a.setFec({ clean: 1, repaired: 0, lost: 0 }, t), '...never twice');
+}
+{
+  const a = new NavtexAssembler();
+  const t = feed(a, 'ZCZC MA66\r\nDENIZCILERE\r\nNNN', 4);
+  ok(a.tick(t + NAVTEX_END_LOST_MS + 1000) && a.live?.id === 'MA66' && !a.live.endLost, 'NNN then silence: complete');
+}
+{
+  // genuinely cut off: mid-line, or NNN only part of a line — still [end lost]; and no count closes them
+  const a = new NavtexAssembler();
+  let t = feed(a, 'ZCZC MA67\r\nDENIZCILERE DUY', 4);
+  t = feed(a, 'ZCZC MA68\r\nANNN\r\n', 4, t + 1000);
+  ok(a.prev?.id === 'MA67' && a.prev.endLost, 'cut off mid-line: [end lost]');
+  ok(!a.setFec({ clean: 5, repaired: 0, lost: 0 }, t) && a.receiving, '"ANNN" is not an end, and a count does not close it');
+  feed(a, 'ZCZC MA69\r\n', 4, t + 1000);
+  ok(a.prev?.id === 'MA68' && a.prev.endLost, '...it ends [end lost] at the next header');
+}
+
 console.log(`navtex: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
