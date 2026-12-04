@@ -3254,6 +3254,8 @@ public:
         float loHz = 0.0f;       // applied audio passband (0 Hz = the dial / BFO zero), lower edge
         float hiHz = 0.0f;       // … upper edge
         float toneHz = 0.0f;     // CW: the tone it is centred on (audio Hz), 0 = none
+        bool  fadeHold = false;  // SSB: a fade (or its recovery) is holding the top — narrowing is not voted on
+        float coreDb = 0.0f;     // SSB: the voice core's (500–1500 Hz) level over the last decision, dB (bench / plots)
     };
     AutoPassband();
     ~AutoPassband();
@@ -3275,7 +3277,12 @@ public:
      *  audio (Stuart 12-02: SSB AUTO cut a weak WEFAX chart's 2175–2275 Hz phasing to 2000 Hz → the chart started 11 lines
      *  late, its header gone). Applied at once if the cut now lies inside it. */
     void setKeep(float loHz, float hiHz);
+    /** Bench only: the b101 SSB fade hold (autobw.cpp fadeCheckSsb_). OFF BY DEFAULT and nothing in the app or server
+     *  sets it — Stuart 12-04: SSB AUTO's behaviour is not to change (congested bands); measured on the 6190 kHz fade it
+     *  changed nothing that mattered. Off = exactly the code before it. Kept for test-auto-bw-fade / tool-apb-replay. */
+    void setFadeHold(bool on) { fadeHoldOn_ = on; }
 private:
+    bool fadeHoldOn_ = false;
     float keepLo_ = 0.0f, keepHi_ = 0.0f;
     void measureSsb_(const cf32* X);
     void measureCw_(const cf32* X);
@@ -3309,6 +3316,18 @@ private:
     float pendTone_ = 0.0f; int pendCount_ = 0, lostCount_ = 0;
     // decisions
     int narrowVotes_ = 0; float narrowLo_ = 0.0f, narrowHi_ = 0.0f;
+    // ★★ b101 SSB FADE HOLD (autobw.cpp, fadeCheckSsb_): per decision block (0.5 s) the core's peak and its 20th
+    //    percentile, a ring of the last few blocks, the moments as they stood at the start of each of the last three
+    //    blocks (a fade is rolled back out of them), and how many decisions the hold has left.
+    void fadeCheckSsb_();
+    struct Moments { std::vector<double> b, bb, bc; double c = 0.0, cc = 0.0; };
+    void saveMoments_(Moments& m) const { m.b = mB_; m.bb = mBB_; m.bc = mBC_; m.c = mC_; m.cc = mCC_; }
+    void loadMoments_(const Moments& m) { mB_ = m.b; mBB_ = m.bb; mBC_ = m.bc; mC_ = m.c; mCC_ = m.cc; }
+    std::vector<double> blkEc_;
+    double blkMax_[12] = {}, blkLow_[12] = {};
+    int blkN_ = 0, blkPos_ = 0, holdLeft_ = 0;
+    bool prevFaded_ = false;
+    Moments snap_[3];   // [0] = the start of this block, [1] the one before, [2] the one before that
 };
 
 // ── RxPipeline (the native engine) ───────────────────────────────────────--
