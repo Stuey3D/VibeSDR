@@ -222,7 +222,7 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, autoBwPassMode, autoBwRestate, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -2223,9 +2223,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNb = useCallback((on: boolean) => {
     setFmNb(on); fmClient()?.setNoiseBlanker?.(on);
   }, [fmClient]);
+  /* ★★ b101 ONE AUTO MESSAGE PER BURST (the web's autoBwOut, bcb7a192d — "auto bandwidth on / off / on" in one second in
+   *  the server log, each a rebuild of the listener's chain): every path that sets AUTO — the key, AUTO BW / A-BW in the
+   *  audio menu, a slider drag's override, the remembered restate — goes through this; the LAST value is sent once after
+   *  250 ms of quiet, and not at all if the server already has it. `fmClientRef` is read when it fires. */
+  const fmClientRef = useRef(fmClient); fmClientRef.current = fmClient;
+  const autoBwOut = useMemo(() => autoBwSender((on) => fmClientRef.current()?.setAutoBw?.(on)), []);
+  /** ★ when the listener last pressed AUTO — a server report older than the press is not painted over it (the web's 4 s) */
+  const autoBwPressAt = useRef(0);
   const onFmAutoBw = useCallback((on: boolean) => {
-    setFmAutoBw(on); fmClient()?.setAutoBw?.(on);
-  }, [fmClient]);
+    autoBwPressAt.current = Date.now();
+    setFmAutoBw(on); autoBwOut.set(on);
+  }, [autoBwOut]);
   /* ★★ b101 THE LISTENER'S AUTO, REMEMBERED BETWEEN SESSIONS (Stuart 12-02: "auto bandwidth should be remembered between
    *  sessions too"; the rules: bwAuto.ts autoBwRestate). The passband AUTO of the AM family, SSB and CW is one switch on
    *  the server, so one remembered choice — saved only on a PRESS of AUTO in one of those modes (never from the server's
@@ -2256,8 +2265,9 @@ export default function SDRScreen({ route, navigation }: Props) {
                                  joiner: d.mode !== 'exclusive' && d.listeners - (d.away ?? 0) > 1 });
     autoBwPassSentRef.current = true;   // ★ once: what the listener presses after this is theirs, live
     if (want === null) return;
-    fmClient()?.setAutoBw?.(want); setFmAutoBw(want);
-  }, [fmClient]);
+    autoBwPressAt.current = Date.now();   // ★ the restate is a press too: an older report must not paint over it
+    autoBwOut.set(want); setFmAutoBw(want);
+  }, [autoBwOut]);
   /** A PRESS of AUTO (the key by the sliders, or AUTO BW in the audio menu) — remembered when it is the passband's. */
   const onAutoBwPress = useCallback((on: boolean) => {
     onFmAutoBw(on);
@@ -2294,7 +2304,7 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  of AM / SSB / CW, which starts OFF (Stuart: "a new untested option"). The remembered A-BW is FM's, so it is stated
      *  only when this connection starts in WFM; anywhere else the server's own default (off) stands. */
     const m0 = client.current?.getStatus().mode;
-    if ((m0 === 'wfm' || m0 === 'fm') && sv.autobw) { c?.setAutoBw?.(want.autobw); setFmAutoBw(want.autobw); }
+    if ((m0 === 'wfm' || m0 === 'fm') && sv.autobw) { autoBwOut.set(want.autobw); setFmAutoBw(want.autobw); }
     if (sv.wsp) setFmNr(want.wsp);
     if (sv.ims) setFmIms(want.ims);
     if (sv.ceq) setFmCeq(want.ceq);
@@ -8615,6 +8625,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
+        autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
         // ★ V12 FreeDV: a new socket asks for the receiver's report again (the server answers once it is in FreeDV)
         if (client.current?.getStatus().mode === 'freedv') client.current?.freedvSub?.(null);
         if (client.current?.getStatus().mode === 'm17') client.current?.m17Status?.();   // ★ V12 M17 likewise
@@ -9602,7 +9613,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ Only when the server actually stated it — see the note on onFmDsp. A server that says
         //   nothing leaves the button where it is rather than being read as "off".
         if (typeof st.autobw === 'boolean') {
-          setFmAutoBw(st.autobw);
+          // ★★ b101 the server's word is what it applies; a report within 4 s of a press may predate it (the web's setToggleTo)
+          if (Date.now() - autoBwPressAt.current > 4000) setFmAutoBw(st.autobw);
+          autoBwOut.heard(st.autobw);   // ★★ b101 a later press is judged against what the server has, not what we last sent
           autoBwReportRef.current = { mode: String(client.current?.getStatus().mode ?? ''), on: st.autobw };   // ★ b101
         }
         if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
@@ -11997,6 +12010,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (m !== 'wfm' && m !== 'amst') setFmStereo(false);  // stereo icon only applies to WFM (and V12 AM stereo)
     if (!isAmFamily(m)) setAmSyncState(null);
     setBwAutoState(null);   // ★★ V12 the new mode's AUTO edges come from the server (bwauto) within a second
+    autoBwOut.reset();      // ★★ b101 AUTO is the CURRENT mode's switch on the server: the next press is sent, whatever went before
     // OWRX image decoders (SSTV/Fax) ride on top of the analog carrier — sync the
     // decoder canvas to the adapter's REAL decoder state (it auto-keeps/clears the
     // decoder when the carrier changes), so changing the carrier doesn't close it.

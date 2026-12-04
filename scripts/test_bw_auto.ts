@@ -48,6 +48,14 @@ console.log('── one message per burst (b101 12-03: "on / off / on" in one se
   ok(sent.length === 1, 'off then back on before it went → nothing (the server already has on)');
   s.reset(); s.set(true); if (pending) (pending as unknown as () => void)();
   ok(sent.length === 2 && sent[1] === true, 'a new receiver: stated again');
+  // ★★ b101 app parity: the server's report is what the next press is judged against
+  s.heard(false); s.set(true); if (pending) (pending as unknown as () => void)();
+  ok(sent.length === 3 && sent[2] === true, 'the server turned it off by itself (heard) → a press of on is sent again');
+  s.heard(true); s.set(true); if (pending) (pending as unknown as () => void)();
+  ok(sent.length === 3, 'the server already applying on → a press of on sends nothing');
+  const appTs = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
+  ok(!/(fmClient\(\)|\bc)\?\.setAutoBw\?\.\(/.test(appTs), 'app: every AUTO message goes through the one sender (autoBwOut)');
+  ok(/autoBwOut\.heard\(st\.autobw\)/.test(appTs) && /autoBwOut\.reset\(\)/.test(appTs), 'app: the report feeds the sender; a new socket / mode resets it');
   const mainTs = readFileSync('web/client/src/main.ts', 'utf8');
   ok(!/spec!?\.setAutoBw\(/.test(mainTs.replace('autoBwSender((on) => spec?.setAutoBw(on))', '')), 'web: every AUTO message goes through the one sender');
 }
