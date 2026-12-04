@@ -1,0 +1,503 @@
+// test-periodic-cancel.cpp — b101 THE OTH-RADAR CANCELLER (android/app/src/main/cpp/vibe_periodic_cancel.h) on a decoder's
+// copy of the tap (Stuart 12-03: Boston WEFAX 6340.5 kHz under a 40 Hz radar).
+//
+//   test-periodic-cancel           the synthetic checks (silent; pass / fail):
+//     • a chirped radar at a FRACTIONAL period (39.95 Hz at 12 kS/s = 300.375 samples) with a constant phase advance and a
+//       slowly wandering shape, over a fax-like FM signal and noise: engages within seconds, takes the radar ≥ 13 dB down (the residual counted with the past periods' fax + noise the template carries),
+//       keeps the fax (the residual's error against fax + noise);
+//     • drift: the period sliding 0.1 sample over a minute — followed, still ≥ 10 dB;
+//     • on / off / on: engages, releases after the radar stops, re-engages;
+//     • NO RADAR (noise, fax, a steady carrier, a DC offset): never engages, and every block comes back BIT-IDENTICAL;
+//     • the same after release: bit-identical again;
+//     • through a DecoderHost: "wefax" gets it (its decoder_note sent), "fsk" does not; the tap is the only thing changed;
+//     • CPU: µs per second of IQ, idle and engaged.
+//   test-periodic-cancel --capture FILE.cu8 OUTDIR [START_S END_S]
+//     the real Boston capture (~/VibeSDR-test-audio/wefax-6340-radar/wefax_6336000_48000.cu8, 48 kS/s centred 6336 kHz, the
+//     fax at 6340.5 kHz, USB dial 6338.6 kHz) through the server's own per-listener RxPipeline and its decoder tap into two
+//     real DecoderHost "wefax" — the canceller on (the shipping path) and off (forced) — writing OUTDIR/{off,on}.pgm (every
+//     line the decoders drew), the decoders' own log lines (start / phasing), and the tap's 40 Hz periodic share and power
+//     before / after (the canceller's input and output, measured as the prototype's measure.cpp did).
+// ★ Silent: nothing is played.
+#include "vibe_decoder_host.h"
+#include "vibe_periodic_cancel.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <map>
+#include <mutex>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace vibe;
+using cf = std::complex<float>;
+static int fails = 0;
+// ★ the suite runs twice: CAUSAL (zero latency) and CENTRED (±W periods, a fixed kCentreSec latency) — gC
+static bool gC = false;
+static void mk(PeriodicCanceller& p) { p.setCentred(gC); p.setEnabled(true); }
+/** The output delayed by D compared with the input: equal, bit for bit, over [a, b) output samples? */
+static bool sameDelayed(const std::vector<cf>& y, const std::vector<cf>& x, size_t D, size_t a, size_t b) {
+    if (a < D) a = D;
+    return b <= a || std::memcmp(y.data() + a, x.data() + a - D, sizeof(cf) * (b - a)) == 0;
+}
+static void ok(bool c, const std::string& what) { std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", what.c_str()); if (!c) fails++; }
+static std::string f1(double v) { char b[32]; std::snprintf(b, sizeof b, "%.1f", v); return b; }
+static std::string f3(double v) { char b[32]; std::snprintf(b, sizeof b, "%.3f", v); return b; }
+
+// ── the synthetic scene ──────────────────────────────────────────────────────────────────────────────────────────────
+struct Scene {
+    double rate = 12000;
+    double periodAt0 = 300.375, periodAt1 = 300.375;   // samples, linear over the run (drift)
+    double radarDb = 6;          // radar power relative to the fax's
+    double noiseDb = -15;        // noise relative to the fax's
+    double phaseAdv = -0.373;    // rad per period
+    bool fax = true, carrier = false, dc = false;
+    std::vector<std::pair<double, double>> radarOn{ { 0, 1e9 } };   // seconds
+    double secs = 30;
+    unsigned seed = 7;
+};
+struct Synth { std::vector<cf> x, radar, rest; };   // x = radar + rest (fax + noise + …)
+static Synth makeScene(const Scene& s) {
+    Synth o;
+    const size_t N = (size_t)(s.secs * s.rate);
+    o.x.resize(N); o.radar.resize(N); o.rest.resize(N);
+    std::mt19937 rng(s.seed); std::normal_distribution<double> g(0, 1); std::uniform_real_distribution<double> u(0, 1);
+    const double faxA = 0.1, radA = faxA * std::pow(10, s.radarDb / 20), nA = faxA * std::pow(10, s.noiseDb / 20) / std::sqrt(2.0);
+    // the fax: FM 1500–2300 Hz (USB tap: +f), pixels at 120 lpm × 1809 = 3618 px/s, a random-walk picture
+    double fph = 0, pix = 0.5; int pixLeft = 0;
+    // the radar: within each period a 9 ms chirp −2.8 → +2.8 kHz (plus a weaker second sweep), shape wandering slowly
+    double kAbs = 0, tInPer = 0;   // period count, position in the period (samples)
+    for (size_t n = 0; n < N; ++n) {
+        const double t = n / s.rate, P = s.periodAt0 + (s.periodAt1 - s.periodAt0) * (double)n / (double)N;
+        bool on = false; for (auto& w : s.radarOn) if (t >= w.first && t < w.second) on = true;
+        cf r(0, 0);
+        if (on) {
+            const double tau = tInPer / s.rate, T = 0.009;
+            if (tau < T) {
+                const double wander = 1.0 + 0.002 * std::sin(2 * M_PI * t / 7.3);   // the sweep's rate wanders slowly (real: |R| 0.94 at 10 periods)
+                const double f0 = -2800, k = 5600 / T * wander;
+                const double ph = 2 * M_PI * (f0 * tau + 0.5 * k * tau * tau) + s.phaseAdv * kAbs;
+                const double env = std::sin(M_PI * tau / T);
+                const double amp = radA * 2.0 * env * (1.0 + 0.2 * std::sin(2 * M_PI * t / 11.0));
+                r = cf((float)(amp * std::cos(ph)), (float)(amp * std::sin(ph)));
+                const double ph2 = 2 * M_PI * (1500 * tau - 0.3 * k * tau * tau) + s.phaseAdv * kAbs + 1.0;
+                r += cf((float)(0.4 * amp * std::cos(ph2)), (float)(0.4 * amp * std::sin(ph2)));
+            }
+        }
+        tInPer += 1.0;
+        if (tInPer >= P) { tInPer -= P; kAbs += 1; }
+        cf rest(0, 0);
+        if (s.fax) {
+            if (--pixLeft <= 0) { pixLeft = (int)(s.rate / 3618.0) + (u(rng) < std::fmod(s.rate / 3618.0, 1.0) ? 1 : 0); pix += 0.35 * (u(rng) - 0.5); pix = std::min(1.0, std::max(0.0, pix)); if (u(rng) < 0.02) pix = u(rng) < 0.5 ? 0 : 1; }
+            fph += 2 * M_PI * (1500 + 800 * pix) / s.rate; if (fph > M_PI) fph -= 2 * M_PI;
+            rest += cf((float)(faxA * std::cos(fph)), (float)(faxA * std::sin(fph)));
+        }
+        if (s.carrier) { const double p = 2 * M_PI * 1000.0 * t; rest += cf((float)(0.3 * std::cos(p)), (float)(0.3 * std::sin(p))); }
+        if (s.dc) rest += cf(0.05f, -0.03f);
+        rest += cf((float)(nA * g(rng)), (float)(nA * g(rng)));
+        o.radar[n] = r; o.rest[n] = rest; o.x[n] = r + rest;
+    }
+    return o;
+}
+static double powr(const cf* a, size_t n) { double p = 0; for (size_t i = 0; i < n; ++i) p += std::norm(a[i]); return p / std::max<size_t>(1, n); }
+
+struct RunOut { size_t D = 0; std::vector<cf> y; std::vector<int> stateAt; std::vector<double> dbAt; double engagedAt = -1; double cpuSecs = 0; bool anyWriteWhenIdle = false; };
+static double cpuNow() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+static RunOut runPc(PeriodicCanceller& pc, const std::vector<cf>& x, double rate, int blk) {
+    RunOut o; o.y = x;
+    for (size_t i = 0; i < x.size(); i += (size_t)blk) {
+        const int n = (int)std::min<size_t>((size_t)blk, x.size() - i);
+        std::vector<cf> before(o.y.begin() + (long)i, o.y.begin() + (long)i + n);
+        const double c0 = cpuNow();
+        const bool ch = pc.process(o.y.data() + i, n, rate);
+        o.cpuSecs += cpuNow() - c0;
+        if (!gC && !ch && std::memcmp(before.data(), o.y.data() + i, sizeof(cf) * (size_t)n) != 0) o.anyWriteWhenIdle = true;
+        o.D = (size_t)pc.latencySamples();
+        if (pc.engaged() && o.engagedAt < 0) o.engagedAt = (double)(i + n) / rate;
+        o.stateAt.push_back((int)pc.info().state);
+        o.dbAt.push_back(pc.info().radarDb);
+    }
+    return o;
+}
+/** The radar's residual (output − everything that is not radar) relative to the radar, over [t0, t1) s. */
+static double residualDb(const RunOut& r, const Synth& s, double rate, double t0, double t1) {
+    const size_t a = (size_t)(t0 * rate), b = std::min(s.x.size() - r.D, (size_t)(t1 * rate));
+    double res = 0, rad = 0;
+    for (size_t i = a; i < b; ++i) { res += std::norm(r.y[i + r.D < s.x.size() ? i + r.D : i] - s.rest[i]); rad += std::norm(s.radar[i]); }
+    return 10 * std::log10(res / std::max(rad, 1e-30));
+}
+static double restKeptDb(const RunOut& r, const Synth& s, double rate, double t0, double t1) {   // the error against fax+noise, rel. fax+noise
+    const size_t a = (size_t)(t0 * rate), b = std::min(s.x.size() - r.D, (size_t)(t1 * rate));
+    double e = 0, p = 0;
+    for (size_t i = a; i < b; ++i) { e += std::norm(r.y[i + r.D < s.x.size() ? i + r.D : i] - s.rest[i]); p += std::norm(s.rest[i]); }
+    return 10 * std::log10(e / std::max(p, 1e-30));
+}
+
+static void fractionalRadar() {
+    std::printf("── a chirped radar at a fractional period (39.950 Hz at 12 kS/s = 300.375 samples) over a fax and noise\n");
+    Scene sc; sc.secs = 30;
+    const Synth s = makeScene(sc);
+    PeriodicCanceller pc; mk(pc);
+    const RunOut r = runPc(pc, s.x, sc.rate, 240);
+    const auto in = pc.info();
+    ok(r.engagedAt > 0 && r.engagedAt < 8, "engaged after " + f1(r.engagedAt) + " s (< 8)");
+    ok(std::fabs(in.periodSamples - 300.375) < 0.01, "period found " + f3(in.periodSamples) + " samples (truth 300.375, ±0.01)");
+    const double res = residualDb(r, s, sc.rate, 15, 30);
+    ok(res < -13, "the radar's residual " + f1(res) + " dB (≤ −13; it includes the past periods' fax + noise the template carries) over 15–30 s");
+    const double kept = restKeptDb(r, s, sc.rate, 15, 30);
+    const double before = 10 * std::log10(powr(s.radar.data() + (size_t)(15 * sc.rate), (size_t)(15 * sc.rate)) / powr(s.rest.data() + (size_t)(15 * sc.rate), (size_t)(15 * sc.rate)));
+    ok(kept < -8, "fax + noise kept: the output's error against them " + f1(kept) + " dB (was +" + f1(before) + " dB of radar)");
+    ok(!pc.note().empty() && pc.note().find("radar 40 Hz") == 0, "the note: \"" + pc.note() + "\"");
+    ok(in.radarDb > 12, "the note's dB (periodic power before / after) " + f1(in.radarDb) + " (> 12)");
+    ok(!r.anyWriteWhenIdle, "a block reported unchanged was not written");
+}
+
+static void integerPeriod48k() {
+    std::printf("── the Boston shape: exactly 1200 samples at 48 kS/s\n");
+    Scene sc; sc.rate = 48000; sc.periodAt0 = sc.periodAt1 = 1200; sc.secs = 20;
+    const Synth s = makeScene(sc);
+    PeriodicCanceller pc; mk(pc);
+    const RunOut r = runPc(pc, s.x, sc.rate, 960);
+    ok(r.engagedAt > 0 && std::fabs(pc.info().periodSamples - 1200) < 0.03, "engaged, period " + f3(pc.info().periodSamples) + " (1200 ±0.03)");
+    const double res = residualDb(r, s, sc.rate, 10, 20);
+    ok(res < -13, "the radar's residual " + f1(res) + " dB (≤ −13)");
+}
+
+static void drift() {
+    std::printf("── drift: the period sliding 300.30 → 300.40 samples over 60 s\n");
+    Scene sc; sc.periodAt0 = 300.30; sc.periodAt1 = 300.40; sc.secs = 60;
+    const Synth s = makeScene(sc);
+    PeriodicCanceller pc; mk(pc);
+    const RunOut r = runPc(pc, s.x, sc.rate, 240);
+    bool stayed = true;
+    for (size_t k = 0; k < r.stateAt.size(); ++k) if ((double)(k + 1) * 240 / sc.rate > 10 && r.stateAt[k] != PeriodicCanceller::Engaged) stayed = false;
+    ok(stayed, "engaged throughout after 10 s");
+    const double res = residualDb(r, s, sc.rate, 50, 60);
+    ok(res < -10, "the radar's residual at the end " + f1(res) + " dB (≤ −10); period now " + f3(pc.info().periodSamples) + " (truth ~300.39)");
+}
+
+static void onOff() {
+    std::printf("── on 0–20 s, off 20–45 s, on 45–70 s\n");
+    Scene sc; sc.secs = 70; sc.radarOn = { { 0, 20 }, { 45, 70 } };
+    const Synth s = makeScene(sc);
+    PeriodicCanceller pc; mk(pc);
+    const int blk = 240;
+    RunOut r; r.y = s.x;
+    double eng1 = -1, rel = -1, eng2 = -1; bool identicalOff = true;
+    for (size_t i = 0; i < s.x.size(); i += blk) {
+        const int n = (int)std::min<size_t>(blk, s.x.size() - i);
+        const bool ch = pc.process(r.y.data() + i, n, sc.rate);
+        const double t = (double)(i + n) / sc.rate;
+        if (pc.engaged() && eng1 < 0) eng1 = t;
+        if (eng1 > 0 && rel < 0 && t > 20 && !pc.engaged()) rel = t;
+        if (rel > 0 && eng2 < 0 && t > 45 && pc.engaged()) eng2 = t;
+        // once released and ramped out (from 2 s after the release to the radar's return) every block is the input, bit for bit
+        r.D = (size_t)pc.latencySamples();
+        if (rel > 0 && t > rel + 1 && t < 45) { if ((!gC && ch) || !sameDelayed(r.y, s.x, r.D, i, i + (size_t)n)) identicalOff = false; }
+    }
+    ok(eng1 > 0 && eng1 < 8, "engaged at " + f1(eng1) + " s");
+    ok(rel > 20 && rel < 29, "released at " + f1(rel) + " s (radar off at 20 s; < 29)");
+    ok(identicalOff, "released: every block BIT-IDENTICAL to the input");
+    ok(eng2 > 45 && eng2 < 53, "re-engaged at " + f1(eng2) + " s (radar back at 45 s)");
+    ok(residualDb(r, s, sc.rate, 58, 70) < -13, "…and the radar is down again (" + f1(residualDb(r, s, sc.rate, 58, 70)) + " dB)");
+}
+
+static void noRadarBitIdentical() {
+    std::printf("── NO radar: noise, the fax, a steady carrier, a DC offset — never engages, BIT-IDENTICAL\n");
+    struct C { const char* what; bool fax, carrier, dc; double noiseDb; } cs[] = {
+        { "noise only", false, false, false, 0 }, { "fax + noise", true, false, false, -15 },
+        { "fax + a strong steady carrier", true, true, false, -15 }, { "a carrier + DC + noise", false, true, true, -5 } };
+    for (const auto& c : cs) {
+        Scene sc; sc.secs = 40; sc.radarOn.clear(); sc.fax = c.fax; sc.carrier = c.carrier; sc.dc = c.dc; sc.noiseDb = c.noiseDb;
+        const Synth s = makeScene(sc);
+        PeriodicCanceller pc; mk(pc);
+        std::vector<cf> y = s.x; bool everChanged = false, everEngaged = false, everCand = false;
+        for (size_t i = 0; i < y.size(); i += 333) {   // odd block size on purpose
+            const int n = (int)std::min<size_t>(333, y.size() - i);
+            everChanged |= pc.process(y.data() + i, n, sc.rate);
+            everEngaged |= pc.engaged();
+            everCand |= pc.info().state == PeriodicCanceller::Candidate;
+        }
+        const bool same = sameDelayed(y, s.x, (size_t)pc.latencySamples(), 0, y.size()) && (!gC || std::all_of(y.begin(), y.begin() + pc.latencySamples(), [](cf v) { return v == cf(0, 0); }));
+        if (gC) everChanged = false;   // centred: every block holds the delayed output — the check is `same`
+        const std::string head = gC ? ": never engaged, output = the input delayed " + std::to_string(pc.latencySamples()) + " samples, bit-identical" : ": never engaged, output bit-identical";
+        ok(!everEngaged && !everChanged && same, std::string(c.what) + head + " (last |R| " + f3(pc.info().rho) +
+           ", contrast " + f3(pc.info().contrast) + (everCand ? ", was a candidate" : "") + ")");
+    }
+    { // disabled: nothing at all
+        Scene sc; sc.secs = 10;
+        const Synth s = makeScene(sc);
+        PeriodicCanceller pc;   // never enabled
+        std::vector<cf> y = s.x; bool ch = false;
+        for (size_t i = 0; i < y.size(); i += 240) ch |= pc.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), sc.rate);
+        ok(!ch && std::memcmp(y.data(), s.x.data(), sizeof(cf) * y.size()) == 0, "disabled, WITH a radar: bit-identical");
+    }
+}
+
+static void weakRadarStaysOff() {
+    std::printf("── a radar 12 dB under the fax (a small periodic share): left alone\n");
+    Scene sc; sc.secs = 30; sc.radarDb = -12;
+    const Synth s = makeScene(sc);
+    PeriodicCanceller pc; mk(pc);
+    std::vector<cf> y = s.x; bool ch = false;
+    bool eng = false;
+    for (size_t i = 0; i < y.size(); i += 240) { ch |= pc.process(y.data() + i, (int)std::min<size_t>(240, y.size() - i), sc.rate); eng |= pc.engaged(); }
+    ok(!eng && (gC ? sameDelayed(y, s.x, (size_t)pc.latencySamples(), 0, y.size()) : !ch), "not engaged, untouched (|R| " + f3(pc.info().rho) + ")");
+}
+
+static void cpu() {
+    std::printf("── CPU (this machine, one thread)\n");
+    for (double rate : { 12000.0, 20000.0, 48000.0 }) {
+        Scene sc; sc.rate = rate; sc.periodAt0 = sc.periodAt1 = rate / 39.95; sc.secs = 30;
+        const Synth s = makeScene(sc);
+        PeriodicCanceller a; mk(a);
+        const RunOut ra = runPc(a, s.x, rate, (int)(rate / 50));
+        Scene sn = sc; sn.radarOn.clear();
+        const Synth s2 = makeScene(sn);
+        PeriodicCanceller b; mk(b);
+        const RunOut rb = runPc(b, s2.x, rate, (int)(rate / 50));
+        // engaged share: the last 20 s
+        PeriodicCanceller c; mk(c);
+        std::vector<cf> y = s.x; double eng = 0; size_t engN = 0;
+        for (size_t i = 0; i < y.size(); i += (size_t)(rate / 50)) {
+            const int n = (int)std::min<size_t>((size_t)(rate / 50), y.size() - i);
+            const double c0 = cpuNow(); c.process(y.data() + i, n, rate); const double d = cpuNow() - c0;
+            if (c.engaged()) { eng += d; engN += (size_t)n; }
+        }
+        std::printf("   %5.0f S/s: idle (no radar) %.3f %% of a core · engaged %.3f %% · whole run with radar %.3f %%\n", rate,
+                    100 * rb.cpuSecs / sc.secs, engN ? 100 * eng / ((double)engN / rate) : 0.0, 100 * ra.cpuSecs / sc.secs);
+    }
+}
+
+// ── through a DecoderHost ────────────────────────────────────────────────────────────────────────────────────────────
+struct Peer : DecoderPeer {
+    std::mutex m; std::vector<std::vector<uint8_t>> bin; std::vector<std::string> txt;
+    bool open() const override { return true; }
+    void binary(const uint8_t* d, size_t n) override { std::lock_guard<std::mutex> lk(m); bin.emplace_back(d, d + n); }
+    void text(const std::string& s) override { std::lock_guard<std::mutex> lk(m); txt.push_back(s); }
+    int count(const std::string& needle) { std::lock_guard<std::mutex> lk(m); int n = 0; for (auto& t : txt) n += t.find(needle) != std::string::npos; return n; }
+};
+static void throughHost() {
+    std::printf("── through a DecoderHost (the tap at 12 kS/s, USB)\n");
+    Scene sc; sc.secs = 20;
+    const Synth s = makeScene(sc);
+    for (const char* ext : { "wefax", "fsk" }) {
+        DecoderHost::Env e; const double dial = 6338600;
+        e.dialHz = [dial] { return dial; }; e.rfOfAudio = [dial](double a) { return dial + a; }; e.modeOf = [] { return std::string("usb"); };
+        std::vector<std::string> logs; std::mutex lm;
+        e.log = [&](const std::string& l) { std::lock_guard<std::mutex> g(lm); logs.push_back(l); };
+        DecoderHost h(e, "s1");
+        auto p = std::make_shared<Peer>(); h.addPeer(p);
+        const bool wf = !std::strcmp(ext, "wefax");
+        h.start(ext, wf ? "{\"lpm\":120,\"carrier\":1900,\"deviation\":400,\"image_width\":1809}" : "{\"center_frequency\":1000,\"shift\":170,\"baud_rate\":45.45}");
+        const size_t tb = 240;
+        for (size_t i = 0; i < s.x.size(); i += tb) {
+            h.feedChannelIq(s.x.data() + i, (int)std::min(tb, s.x.size() - i), sc.rate, true);
+            while (h.queuedChannelIqSec() > 0.5) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (int w = 0; w < 300 && h.queuedChannelIqSec() > 0; ++w) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const auto in = h.radarInfo();
+        bool logged = false; { std::lock_guard<std::mutex> g(lm); for (auto& l : logs) if (l.find("radar canceller: engaged") != std::string::npos) logged = true; }
+        if (wf) {
+            ok(in.state == PeriodicCanceller::Engaged, "wefax: engaged on its copy of the tap (" + f3(in.hz) + " Hz)");
+            ok(p->count("\"active\":true,\"note\":\"radar 40 Hz") > 0, "wefax: decoder_note sent (\"" + h.radarNote() + "\")");
+            ok(logged, "wefax: the server log says so");
+            h.stop();
+            ok(p->count("\"type\":\"decoder_note\",\"on\":false") > 0, "stopped: the note taken down");
+        } else {
+            ok(in.state == PeriodicCanceller::Off && p->count("decoder_note") == 0, "fsk: not opted in — no canceller, no note");
+        }
+        h.shutdown();
+    }
+}
+
+// ── the real capture ─────────────────────────────────────────────────────────────────────────────────────────────────
+namespace cap {
+using M = vibedsp::RxPipeline::Mode;
+struct Lane {
+    std::string name; bool cancel = true;
+    vibedsp::RxPipeline p;
+    std::unique_ptr<DecoderHost> h;
+    std::shared_ptr<Peer> peer;
+    std::vector<std::string> logs; std::mutex lm;
+    // the tap as the decoder's host got it, and through a canceller of our own (the same code, for the measurements)
+    PeriodicCanceller meas, measC;   // causal and centred, side by side on the same tap
+    std::vector<cf> tapIn, tapOut, tapOutC;
+    double tapRate = 0;
+};
+static void decIqCb(void* c, const vibedsp::cf32* x, int n, double rate) {
+    auto* L = (Lane*)c;
+    if (L->cancel) {
+        L->tapRate = rate;
+        L->tapIn.insert(L->tapIn.end(), x, x + n);
+        std::vector<cf> y(x, x + n);
+        L->meas.process(y.data(), n, rate);
+        L->tapOut.insert(L->tapOut.end(), y.begin(), y.end());
+        std::vector<cf> yc(x, x + n);
+        L->measC.process(yc.data(), n, rate);
+        L->tapOutC.insert(L->tapOutC.end(), yc.begin(), yc.end());
+    }
+    L->h->feedChannelIq(reinterpret_cast<const std::complex<float>*>(x), n, rate, true);
+}
+static void audioCb(void* c, const float* pcm, int frames, int ch, int) {
+    auto* L = (Lane*)c; std::vector<float> m((size_t)frames);
+    for (int i = 0; i < frames; ++i) m[(size_t)i] = ch == 2 ? 0.5f * (pcm[2 * i] + pcm[2 * i + 1]) : pcm[i];
+    L->h->feed(m.data(), frames, 1, NAN);
+}
+/** measure.cpp's two figures on a stream: the 40-Hz-periodic share of the envelope's variance (synchronous fold over one
+ *  period in 10 s blocks, noise-bias corrected) and the complex |R| at the period. */
+static void periodic(const std::vector<cf>& v, double rate, double P, double& share, double& rho, double& pdb) {
+    const size_t n = v.size(); const int Pi = (int)std::lround(P);
+    std::vector<double> e(n); double me = 0, p = 0;
+    for (size_t i = 0; i < n; ++i) { e[i] = std::abs(v[i]); me += e[i]; p += std::norm(v[i]); }
+    me /= n; p /= n; pdb = 10 * std::log10(p + 1e-30);
+    std::complex<double> r = 0; double pp = 0;
+    for (size_t i = 0; i + Pi < n; ++i) { r += std::complex<double>(v[i + Pi]) * std::conj(std::complex<double>(v[i])); pp += std::norm(v[i]); }
+    rho = std::abs(r) / pp;
+    const size_t BL = (size_t)(rate * 10) / Pi * Pi; double ff = 0; int nb = 0;
+    for (size_t s = 0; s + BL <= n; s += BL) {
+        std::vector<double> fold((size_t)Pi, 0); double m = 0, var = 0;
+        for (size_t i = 0; i < BL; ++i) { fold[i % Pi] += e[s + i]; m += e[s + i]; }
+        m /= BL; for (size_t i = 0; i < BL; ++i) var += (e[s + i] - m) * (e[s + i] - m); var /= BL;
+        double fv = 0; for (auto& f : fold) { f /= (double)(BL / Pi); fv += (f - m) * (f - m); } fv /= Pi;
+        ff += (fv - var / (BL / Pi)) / var; nb++;
+        if (std::getenv("PC_BLOCKS")) std::printf("      block %zu: %.1f %%\n", s / (size_t)rate, 100 * (fv - var / (BL / Pi)) / var);
+    }
+    share = nb ? 100 * ff / nb : 0;
+}
+static int run(const char* file, const std::string& outDir, double t0, double t1) {
+    FILE* f = std::fopen(file, "rb");
+    if (!f) { std::printf("   not run — %s is not here\n", file); return 3; }
+    const int rate = 48000; const double centre = 6336000, dial = 6340500 - 1900, dialOff = dial - centre;
+    const char* msg = "{\"lpm\":120,\"carrier\":1900,\"deviation\":400,\"image_width\":1809,\"use_phasing\":true,\"auto_start\":true,\"auto_stop\":true}";
+    std::vector<std::unique_ptr<Lane>> lanes;
+    for (const char* nm : { "off", "on" }) {
+        auto L = std::make_unique<Lane>(); L->name = nm; L->cancel = !std::strcmp(nm, "on");
+        DecoderHost::Env e;
+        e.dialHz = [dial] { return dial; }; e.rfOfAudio = [dial](double a) { return dial + a; }; e.modeOf = [] { return std::string("usb"); };
+        Lane* lp = L.get();
+        e.log = [lp](const std::string& l) { std::lock_guard<std::mutex> g(lp->lm); lp->logs.push_back(l); };
+        L->h.reset(new DecoderHost(e, std::string("lane-") + nm));
+        L->peer = std::make_shared<Peer>(); L->h->addPeer(L->peer);
+        L->h->start("wefax", msg);
+        if (!L->cancel) L->h->radarForceOffForTest();
+        L->meas.setEnabled(L->cancel);
+        L->measC.setCentred(true); L->measC.setEnabled(L->cancel);
+        vibedsp::RxPipeline::Callbacks cb{}; cb.ctx = L.get(); cb.audio = audioCb; cb.decIq = decIqCb;
+        L->p.setMeasureThread(false);
+        L->p.start(rate, 1024, 10.0, 48000, cb);
+        L->p.setTune(dialOff, M::SSB_USB, 2700);
+        { const auto w = L->h->decoderTap(); L->p.setDecoderTap(w.hz, w.flat); }
+        lanes.push_back(std::move(L));
+    }
+    std::fseek(f, (long)(t0 * rate * 2), SEEK_SET);
+    const size_t blk = rate / 50;
+    std::vector<unsigned char> raw(blk * 2); std::vector<vibedsp::cf32> z(blk);
+    size_t done = 0; const size_t total = (size_t)((t1 - t0) * rate);
+    while (done < total) {
+        const size_t r = std::fread(raw.data(), 2, std::min(blk, total - done), f);
+        if (r == 0) break;
+        for (size_t i = 0; i < r; ++i) z[i] = vibedsp::cf32((raw[2 * i] - 127.5f) / 128.0f, (raw[2 * i + 1] - 127.5f) / 128.0f);
+        for (auto& L : lanes) L->p.feed(z.data(), (int)r);
+        done += r;
+        for (auto& L : lanes) while (L->h->queued() > 48000 || L->h->queuedChannelIqSec() > 0.5) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::fclose(f);
+    for (auto& L : lanes) { L->p.stop(); for (int w = 0; w < 500 && (L->h->queued() || L->h->queuedChannelIqSec() > 0); ++w) std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const double secs = (double)done / rate;
+    std::map<std::string, int> starts, phasings;
+    for (auto& L : lanes) {
+        // every line drawn, in order (each START begins a fresh chart below the last)
+        std::vector<std::vector<uint8_t>> rows; uint32_t width = 1809; int nStart = 0;
+        std::map<uint32_t, std::vector<uint8_t>> chart;
+        auto flush = [&] { for (auto& kv : chart) rows.push_back(kv.second); chart.clear(); };
+        { std::lock_guard<std::mutex> lk(L->peer->m);
+          for (auto& fr : L->peer->bin) {
+              if (fr.empty()) continue;
+              if (fr[0] == 0x02) { flush(); nStart++; if (!rows.empty()) rows.push_back(std::vector<uint8_t>(width, 0)); }
+              else if (fr[0] == 0x01 && fr.size() >= 9) {
+                  const uint32_t ln = (uint32_t)fr[1] << 24 | (uint32_t)fr[2] << 16 | (uint32_t)fr[3] << 8 | fr[4];
+                  const uint32_t w = (uint32_t)fr[5] << 24 | (uint32_t)fr[6] << 16 | (uint32_t)fr[7] << 8 | fr[8];
+                  if (w == 0 || fr.size() < 9 + w) continue;
+                  width = w; std::vector<uint8_t> row(fr.begin() + 9, fr.begin() + 9 + w); row.resize(1809 > w ? w : w); chart[ln] = row;
+              }
+          } }
+        flush();
+        const std::string out = outDir + "/" + L->name + ".pgm";
+        if (FILE* o = std::fopen(out.c_str(), "wb")) {
+            std::fprintf(o, "P5\n%u %zu\n255\n", width, rows.size());
+            for (auto& r : rows) { r.resize(width, 0); std::fwrite(r.data(), 1, width, o); }
+            std::fclose(o);
+        }
+        int phase = 0;
+        { std::lock_guard<std::mutex> g(L->lm);
+          for (auto& l : L->logs) {
+              if (l.find("wefax") != std::string::npos || l.find("radar") != std::string::npos) std::printf("     [%s] %s\n", L->name.c_str(), l.c_str());
+              if (l.find("phasing") != std::string::npos || l.find("phased") != std::string::npos) phase++;
+          } }
+        starts[L->name] = nStart; phasings[L->name] = phase;
+        std::printf("   %-3s %zu lines × %u, %d START(s), %d phasing log line(s), decode thread %.2f ms/s\n", L->name.c_str(), rows.size(), width, nStart, phase,
+                    (double)L->h->cpuNs() / 1e6 / secs);
+        if (L->cancel) {
+            const auto in = L->h->radarInfo();
+            std::printf("   on: canceller state %d, %.4f Hz, period %.4f samples at %.1f S/s, |R| %.3f, contrast %.3f, IQ power −%.1f dB, note \"%s\"\n",
+                        (int)in.state, in.hz, in.periodSamples, L->tapRate, in.rho, in.contrast, in.shadowDb, L->h->radarNote().c_str());
+            ok(in.state == PeriodicCanceller::Engaged, "the canceller engaged on the real radar");
+            ok(std::fabs(in.hz - 40.0) < 0.01, "…at " + f3(in.hz) + " Hz (the prototype: 40.000)");
+            // the tap's periodic share and power, before / after (from 30 s in: the canceller settled)
+            const size_t a = (size_t)(30 * L->tapRate);
+            if (L->tapIn.size() > a + (size_t)(60 * L->tapRate)) {
+                const size_t D = (size_t)L->measC.latencySamples();
+                const std::vector<cf> vi(L->tapIn.begin() + (long)a, L->tapIn.end() - (long)D), vo(L->tapOut.begin() + (long)a, L->tapOut.end() - (long)D),
+                                      vc(L->tapOutC.begin() + (long)(a + D), L->tapOutC.end());
+                const double P = L->tapRate / in.hz;
+                double si, ri, pi, so, ro, po, sc, rc, pc2;
+                periodic(vi, L->tapRate, P, si, ri, pi); periodic(vo, L->tapRate, P, so, ro, po); periodic(vc, L->tapRate, P, sc, rc, pc2);
+                std::printf("   tap (±3.2 kHz) before:          power %.2f dB, |R(P)| %.3f, 40 Hz periodic share %.1f %%\n", pi, ri, si);
+                std::printf("   tap after, CAUSAL (0 latency):  power %.2f dB, |R(P)| %.3f, 40 Hz periodic share %.1f %%   (−%.1f dB)\n", po, ro, so, pi - po);
+                std::printf("   tap after, CENTRED (%.2f s):    power %.2f dB, |R(P)| %.3f, 40 Hz periodic share %.1f %%   (−%.1f dB)\n", L->measC.latencySec(), pc2, rc, sc, pi - pc2);
+                ok(sc < 0.3 * si, "centred: the 40 Hz periodic share " + f1(si) + " % → " + f1(sc) + " %");
+                ok(so < 0.3 * si, "the 40 Hz periodic share (whole run, the no-fax gap included) " + f1(si) + " % → " + f1(so) + " %");
+                ok(ro < 0.3 * ri, "|R(P)| " + f3(ri) + " → " + f3(ro));
+            }
+            std::printf("   canceller CPU on the decode thread is inside 'decode thread' above\n");
+        }
+    }
+    ok(starts["on"] >= starts["off"], "START detections: off " + std::to_string(starts["off"]) + ", on " + std::to_string(starts["on"]));
+    for (auto& L : lanes) L->h->shutdown();
+    return 0;
+}
+} // namespace cap
+
+int main(int argc, char** argv) {
+    if (argc >= 4 && std::strcmp(argv[1], "--capture") == 0) {
+        const double t0 = argc > 4 ? std::atof(argv[4]) : 0.0, t1 = argc > 5 ? std::atof(argv[5]) : 900.0;
+        const int rc = cap::run(argv[2], argv[3], t0, t1);
+        if (rc) return rc;
+        std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+        return fails ? 1 : 0;
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        gC = pass == 1;
+        std::printf("\n════ %s ════\n", gC ? "CENTRED (±W periods, fixed latency — WEFAX)" : "CAUSAL (zero latency)");
+        fractionalRadar();
+        integerPeriod48k();
+        drift();
+        onOff();
+        noRadarBitIdentical();
+        weakRadarStaysOff();
+        cpu();
+    }
+    gC = false;
+    throughHost();
+    std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+    return fails ? 1 : 0;
+}
