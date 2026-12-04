@@ -3214,6 +3214,7 @@ private:
         if (!r.enabled()) { r.setCentred(want == DecoderHost::RadarMode::Centred); r.setEnabled(true); }
         r.setHold(hold);
         r.signalBandUsb(dialAt, lsb);   // ★★★ b101 the fax / SSTV tones' band (vibe_periodic_cancel.h setSignalBand)
+        r.setBlockRhythm(n);            // ★★★ b101 one channeliser block a call: its rate is the chain's, never a radar (9.375 Hz, 12-04)
         const bool was = r.engaged();
         r.process(x, n, rate);
         if (r.engaged() != was) {

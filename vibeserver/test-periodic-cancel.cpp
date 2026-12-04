@@ -382,6 +382,36 @@ static void radarOverDashes() {
             }
 }
 
+/** ★★★ THE CHAIN'S OWN RHYTHM (RX888 12-04: 9.375 Hz "radar" on seven unrelated background stations, absent from the same
+ *  radio's listener IQ — one background slice block). A fax whose every 1280-sample block (12 kS/s: 9.375 Hz) starts with the
+ *  same 20 ms ringing burst (a boundary transient: broadband, in the envelope — every other test passes it), fed in those blocks: with setBlockRhythm(1280) never engaged; a 40 Hz radar
+ *  under the same blocks still engages. */
+static void blockRhythm() {
+    std::printf("── the chain's block rhythm (9.375 Hz at 12 kS/s): never a radar\n");
+    const int B = 1280;
+    for (int radar = 0; radar < 2; ++radar) {
+        Scene sc; sc.secs = 40; sc.noiseDb = -20; if (!radar) sc.radarOn.clear();
+        Synth s = makeScene(sc);
+        for (size_t i = 0; i < s.x.size(); ++i) {   // the glitch at every block's start
+            const size_t k = i % B;
+            if (k < 240) {   // a fixed 20 ms ringing burst (the boundary's transient, as broadband as a radar's sweep)
+                const float a = 0.4f * std::exp(-(float)k / 80.0f);
+                const cf g = std::polar(a, (float)(2 * M_PI * (-2500.0 + 10.0 * k) * k / 12000.0));
+                s.x[i] += g; s.rest[i] += g;
+            }
+        }
+        for (int hint = 0; hint < 2; ++hint) {
+            PeriodicCanceller pc; mk(pc); if (hint) pc.setBlockRhythm(B);
+            std::vector<cf> y = s.x; bool eng = false;
+            for (size_t i = 0; i < y.size(); i += B) { pc.process(y.data() + i, (int)std::min<size_t>(B, y.size() - i), sc.rate); eng |= pc.engaged(); }
+            const auto in = pc.info();
+            if (!radar && hint) ok(!eng, "glitch every block, told the block length: never engaged (last |R| " + f3(in.rho) + ", envelope " + f3(in.env) + ")");
+            else if (!radar) std::printf("        (not told the block length: %s at %.3f Hz)\n", eng ? "ENGAGED" : "never engaged", in.hz);
+            else if (hint) ok(eng && std::fabs(in.hz - 39.95) < 0.05, "a 40 Hz radar under the same blocks, told the block length: engaged (" + f3(in.hz) + " Hz)");
+        }
+    }
+}
+
 static void cpu() {
     std::printf("── CPU (this machine, one thread)\n");
     for (double rate : { 12000.0, 20000.0, 48000.0 }) {
@@ -694,6 +724,7 @@ int main(int argc, char** argv) {
         weakRadarStaysOff();
         dashedCharts();
         radarOverDashes();
+        blockRhythm();
         cpu();
     }
     gC = false;

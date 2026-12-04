@@ -220,12 +220,21 @@ public:
     }
     bool enabled() const { return enabled_; }
     /** The WANTED signal's band in the block's own frequencies (Hz from DC, lo < hi) — a USB dial at d with WEFAX / SSTV on
-     *  it: d − 300 … d + 3300 (signalBandUsb). Engaging then needs the period OUTSIDE it too: what repeats only inside it
+     *  it: d − 1000 … d + 3800 (signalBandUsb). Engaging then needs the period OUTSIDE it too: what repeats only inside it
      *  is the picture, never taken off. lo ≥ hi: no band (only the envelope test). Cheap: a change only sets two numbers. */
     void setSignalBand(double lo, double hi) { bandLo_ = lo; bandHi_ = hi; }
-    /** WEFAX / SSTV on a USB (or LSB: mirrored) dial `dialHz` from DC: the tones (1200–2300 Hz) and their sidebands. */
+    /** ★★★ THE CHAIN'S OWN RHYTHM (RX888 12-04: "radar" at 9.375 Hz on seven unrelated background stations — VCO, XSQ,
+     *  RBW, NMG ×2, SVJ4, HLL2, NMF — |R| ~0.5, −2.2 dB, and on none of the listener IQ recorded from the same radio at the
+     *  same moments; 9.375 Hz = one background slice block). `samples`: the caller's block length at the canceller's rate
+     *  when every block is the same length (a background slice: one channeliser block a call). A period at that rate or a
+     *  harmonic of it (P = samples / m within half a sample) is the chain's, never a radar. 0 = none (DecoderHost's tap). */
+    void setBlockRhythm(int samples) { blockRhythm_ = samples > 0 ? samples : 0; }
+    /** WEFAX / SSTV on a USB (or LSB: mirrored) dial `dialHz` from DC: the tones (1200–2300 Hz) and their sidebands —
+     *  ★★ wide (Northwood 4610 12-04 11:22, ~40 dB over the floor: the dashes' periodicity still 0.47 at −300…+500 Hz and
+     *  0.62 at 3.3–3.8 kHz — the strong fax's own skirts; 0.02–0.06 at −1000…−300 and 3.8–4.5 kHz). */
+    static constexpr double kBandLo = -1000.0, kBandHi = 3800.0;
     void signalBandUsb(double dialHz, bool lsb = false) {
-        if (lsb) setSignalBand(dialHz - 3300.0, dialHz + 300.0); else setSignalBand(dialHz - 300.0, dialHz + 3300.0);
+        if (lsb) setSignalBand(dialHz - kBandHi, dialHz - kBandLo); else setSignalBand(dialHz + kBandLo, dialHz + kBandHi);
     }
     /** Forget everything (a retune: the radar, if any, is re-found). */
     void reset() {
@@ -930,6 +939,10 @@ private:
             if (m >= 2 && std::fabs(f.P / m - period_) < 0.5) f.P /= m;
         }
         // ★★★ engaging needs the ENVELOPE and (a band set) the periodicity OUTSIDE the signal's band too — content never engages
+        if (f.ok && blockRhythm_ > 0 && f.P > 0) {
+            const double m = std::round((double)blockRhythm_ / f.P);
+            if (m >= 1 && std::fabs(f.P - (double)blockRhythm_ / m) < 0.5) f.fast = true;   // the chain's rhythm (setBlockRhythm)
+        }
         const bool on = f.ok && !f.fast && f.rho >= kOnRho && f.contrast >= kOnContrast && f.env >= kOnEnv && (f.out < 0 || f.out >= kOnOut);
         const bool hold = f.ok && !f.fast && f.rho >= kOffRho && f.contrast >= kOffContrast && f.env >= kOffEnv;
         // the shadow's figures
@@ -1011,6 +1024,7 @@ private:
     std::vector<cf32> dRing_;
     std::vector<float> env_, zero_;   // scratch for the power's correlation
     double bandLo_ = 0, bandHi_ = 0;  // the wanted signal's band (Hz from DC; lo >= hi: none)
+    int blockRhythm_ = 0;             // the caller's fixed block length (setBlockRhythm; 0 = none)
     std::unique_ptr<vibedsp::ComplexFFT> dfwd_, dinv_;
     int delay_ = 0;
     // the centred template: W, whole-sample reads?, the taps (offset, real weight, neighbour index) and their complex weights
