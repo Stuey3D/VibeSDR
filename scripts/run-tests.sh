@@ -1472,6 +1472,8 @@ echo "── owner-only controls (b101: the server's ownerOnly list, both client
 if node --no-warnings scripts/test_owner_only.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 app parity: the gallery clean-up (the app's ADMIN key, galleryAdmin.ts) ──"
 if node --no-warnings scripts/test_gallery_admin.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 app parity: the RTL DAB AGC row in the DAB SIGNAL pane (both clients, dabAgc.ts) ──"
+if node --no-warnings scripts/test_dab_agc_row.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 the RTL DAB AGC: R820T / R828D only; every other radio and tuner runs the previous DAB path ──"
 if node --no-warnings scripts/test-dab-agc-guard.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 T=$(mktemp -d); if c++ -std=c++17 -Ihandheld-ui/src handheld-ui/test/wf_bright_settings_test.cpp -o "$T/wfb" && "$T/wfb" "$T"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

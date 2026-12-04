@@ -319,6 +319,7 @@ import CityPickerModal from '../components/CityPickerModal';
 import BrowserOverlay from '../components/BrowserOverlay';
 import AboutOverlay from '../components/AboutOverlay';
 import RecordingsOverlay from '../components/RecordingsOverlay';
+import { dabAgcSignalText, type DabAgcReadout } from '../utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import GalleryOverlay, { galleryReader } from '../components/GalleryOverlay';
 import { galleryTicketQuery } from '../utils/galleryAdmin';   // ★★★ b101 the gallery clean-up's credential (a ticket only)   // ★★ V12: a VibeServer's gallery
 import { orbFollowChoice, orbViewMerge, type OrbView } from '../services/orbcomm';   // ★★ 2026-11-24 ORBCOMM in the SATELLITE box
@@ -2848,6 +2849,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     would have meant every reader guessing which server it was looking at, which is the very
    *     shape of bug the VibeServer/UberSDR split was done to end. */
   const [dabState, setDabState] = useState<DabState | null>(null);
+  /** ★★★ b101 the RTL DAB AGC's last readout and when it came (the SIGNAL pane's AGC row; only where the server runs it). */
+  const [dabAgc, setDabAgc] = useState<{ r: DabAgcReadout; at: number } | null>(null);
   const [dabError, setDabError] = useState<string | undefined>(undefined);
   /* ★★ V12 DAB BAND SCAN (M7EIW, 2026-10-26): the server's answer for this socket (hwinfo `dabScan`) and the last
    *  `dab_scan`. The panel draws SCAN only with dabScanOk — never inferred here (no hardcoded settings vs a server). */
@@ -8719,6 +8722,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       /** ★ DAB, about once a second, with the whole measured state of the multiplex. `null` means
        *  it has ended; `why` is the server's refusal, which is an explanation and not an error —
        *  showing it as one would put a red card over a receiver that is working perfectly. */
+      onDabAgc: (r) => { if (!destroyed.current) setDabAgc({ r, at: Date.now() }); },   // ★★★ b101 the RTL DAB AGC's row
       onDabScanOk: (ok) => { if (destroyed.current) return; setDabScanOk(ok); if (dabOnRef.current) client.current?.dabScanGet?.(); },   // ★ V12: the kept list on every (re)connect
       onDxLogOk: (ok) => { if (!destroyed.current) setDxLogOk(ok); },   // ★★★ V12 the DX LOG key
       // ★★★ b101 the owner-only controls, the server's own list — kept only when it changes (hwinfo comes often)
@@ -18382,6 +18386,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         <DabPanel
           d={dabState}
           error={dabError}
+          agcText={dabAgc ? dabAgcSignalText(dabAgc.r) : ''}
+          agcAt={dabAgc?.at ?? 0}
           blockIndex={dabBlock}
           onService={(sid) => client.current?.dabService?.(sid)}
           onSignalPane={onDabSignalPane}

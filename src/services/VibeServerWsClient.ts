@@ -54,6 +54,7 @@
 //   8-bit variants: same layout but values are uint8 (0..255 mapped to dBFS range)
 
 import type { DabState } from './dabTypes';
+import { dabAgcFrom } from '../utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { gapLogOn, jsMark, jsTimed } from '../utils/frameGapLog';
 import type { ShareOut } from './chatShare';
 import { isIcom, parseIcomRadio, parseIcomStatus, icomControlMsg, nearestSpanIndex, mergeIcomStatus, icomFollowNote,
@@ -3140,6 +3141,13 @@ export abstract class VibeServerWsClient {
      *  while the loop had the radio at VGA 23.1 dB, ATT 0). Its loop moves the attenuator and the VGA, not the gain
      *  figure, and sends no `ovl` — so the live figure (VGA − ATT, the ladder's units) comes from rx888stat. Only while
      *  its AGC runs; under manual gain the figure is the one somebody set (hwinfo gainNow). */
+    /* ★★★ b101 THE RTL DAB AGC (vibe_dab_agc.h): the gain it took the block at → where it climbed, and how long the block
+     *  took to lock — every 2 s while DAB runs on an R820T / R828D, nothing elsewhere. The DAB SIGNAL pane's AGC row. */
+    if (msg.type === 'dabagc') {
+      const r = dabAgcFrom(msg);
+      if (r) this.callbacks.onDabAgc?.(r);
+      return;
+    }
     if (msg.type === 'rx888stat') {
       const att = Number(msg.att), vga = Number(msg.vga);
       if ((msg.agc === 1 || msg.agc === true) && Number.isFinite(att) && Number.isFinite(vga) && vga > -50)
