@@ -53,6 +53,15 @@ public:
     void setMode(Mode m) { if (m != mode_) { mode_ = m; reset(); } }
     Mode mode() const { return mode_; }
     void setTone(double centreHz, double devHz) { centre_ = centreHz; dev_ = devHz; }
+    /** ★★ b101 AUTO's window, per decoder: engage while onLo ≤ CNR < onHi, release above offHi or under offLo. WEFAX (the
+     *  default): under 16, released over 19, no floor. SSTV (test-sstv-snr's tracker sweep): 12 … 30 on this
+     *  estimate (which reads ~3.3 dB over the CNR in 3 kHz — its band is 1400 Hz — wanders ±1.5 dB, and tops out near 33
+     *  on a clean signal: its mirror band hears the signal's own skirt), released over 32 or under 10 — a true CNR of about
+     *  9 … 27 dB. A clean signal is never touched. Under it, the decoder's own weak-signal reading (its tone bank, below
+     *  ~18 dB) already does the tracker's work: at 5 dB the two together were worse (Martin M1's error 13.7 → 16.3); from
+     *  8 to 30 dB the tracker cuts the picture's error by up to 5× (Martin M1 at 25 dB: 3.9 → 0.7). */
+    void setAutoWindow(double onLo, double onHi, double offLo, double offHi) { onLo_ = onLo; onHi_ = onHi; offLo_ = offLo; offHi_ = offHi; }
+    static FmTracker forSstv() { FmTracker t; t.setTone(1750.0, 550.0); t.setAutoWindow(12.0, 30.0, 10.0, 32.0); return t; }
     void reset() { fs_ = 0; engaged_ = false; cnrDb_ = 99; }
     bool engaged() const { return mode_ != Off && engaged_; }
     double cnrDb() const { return cnrDb_; }
@@ -66,8 +75,8 @@ public:
         if (fs != fs_) configure_(fs);
         if ((blocks_++ & 15) == 0 || (engaged_ && (blocks_ & 3) == 0)) measure_(z, n);   // the CNR from one block in 16 (4 engaged)
         if (mode_ == On) engaged_ = true;
-        else if (!engaged_ && cnrValid_ && cnrDb_ < kOnCnrDb) engaged_ = true;
-        else if (engaged_ && cnrDb_ > kOffCnrDb) engaged_ = false;
+        else if (!engaged_ && cnrValid_ && cnrDb_ < onHi_ && cnrDb_ >= onLo_) engaged_ = true;
+        else if (engaged_ && (cnrDb_ > offHi_ || cnrDb_ < offLo_)) engaged_ = false;
         if (!engaged_) {   // ★ standing by: the block is only READ (kept in the ring for the moment it engages) — no delay,
             warm_ = 0;     //   bit-identical, so a clean chart is exactly what it was (Northwood 4610: a constant 16-sample delay
                            //   cost its clean decode 0.01 of correlation). Engaging repeats 16 samples once (~5 px, one line).
@@ -161,6 +170,7 @@ private:
     Mode mode_ = Off;
     double centre_ = 1900.0, dev_ = 400.0, fs_ = 0, cnrDb_ = 99;
     bool engaged_ = false, cnrValid_ = false, odd_ = false;
+    double onLo_ = -1e9, onHi_ = kOnCnrDb, offLo_ = -1e9, offHi_ = kOffCnrDb;   // ★★ b101 AUTO's window (setAutoWindow)
     cf32 w0_{1, 0}, zw1_{0, 0}, zw2_{0, 0}, zwPrev_{0, 0};
     float rw_ = 0.8f, k_ = 1, fwPrev_ = 1900.0f, sig2_ = 0;
     cf32 zr_[kRing]; float fr_[kRing]; uint32_t pos_ = 0; int warm_ = 0;

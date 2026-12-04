@@ -48,6 +48,10 @@ public:
     std::function<void()> onSync;
     std::function<void()> onComplete;
     std::function<void()> onRedrawStart;
+    /** ★★ b101 each sync line as it is drawn LIVE: its picture row(s) (PD: two), the line's sync score (≈ +1 a clean 1200 Hz
+     *  pulse where the line clock puts it, ~0 noise) and the band SNR (dB, the M2M4 estimate) round it — for the gallery's
+     *  quality strip (vibe_sstv_quality.h). Not sent again on the redraw. Optional. */
+    std::function<void(int row, float sync, float snrDb)> onLineQuality;
 
     struct Impl;
 private:

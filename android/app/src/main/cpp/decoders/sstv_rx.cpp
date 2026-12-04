@@ -751,7 +751,25 @@ struct SstvDecoder::Impl {
         //   …except after a header read loud and clear (score ≥ 0.25, the mode beyond doubt): then a train at z ≥ 4 will do
         //   (a −3 dB Martin M1, whose 4.9 ms pulses build z slowly, otherwise waits past its first 40 lines)
         const bool loud = confVisScore >= kVisLoud && confStrongVis && bm == cands[0].m;
+        bool resync = false;   // ★★ b101 the sync train overruled the header's mode (syncRecheck)
         if (bm && bS > 0.0 && (bZ >= kConfirmZ || (loud && bZ >= kConfirmZLoud))) {
+            // ★★ b101 A HEADER MODE WHOSE LINE IS A MULTIPLE OF THE REAL ONE (Robot 72's 300 ms over Robot 36's 150): every
+            //    other pulse of the real train lands on the claimed one's, so it "confirms" — and draws garbage. If a mode
+            //    with half or a third of its line fits the same train as well, the train is that mode's.
+            double hPhi = 0;
+            if (const Mode* h = shorterTrain(*bm, bZ, bS, hPhi)) { bm = h; bPhi = hPhi; resync = true; }
+        } else if (confTries >= 1) {
+            // ★★ b101 A MISREAD HEADER (a bit lost in a fade names the wrong mode, and its candidates' trains never confirm):
+            //    from the second look, every mode with a DIFFERENT line is tried against the sync train after the header —
+            //    the line period, not the header, names it (the shortest that fits: a train also fits twice its period)
+            double z2 = 0, s2 = 0, phi2 = 0;
+            if (const Mode* r = syncRecheck(z2, s2, phi2)) { bm = r; bZ = z2; bS = s2; bPhi = phi2; resync = true; }
+        }
+        if (resync && bm) {
+            if (dbg()) std::fprintf(stderr, "confirm: the sync train says %s (the header said %s)\n", bm->name, cands[0].m->name);
+            status(std::string("the header said ") + cands[0].m->name + ", the sync says " + bm->name);
+        }
+        if (bm && bS > 0.0 && (bZ >= kConfirmZ || (loud && bZ >= kConfirmZLoud) || resync)) {
             if (bm != cands[0].m || !confAnnounced) {   // (or the sync spacing overruled the header's first reading)
                 if (o.onMode) o.onMode(bm->index, bm->name);
                 status(std::string("Decoding ") + bm->name + "...");
@@ -763,6 +781,55 @@ struct SstvDecoder::Impl {
             if (confAnnounced) status(std::string("ignored a ") + cands[0].m->name + " VIS \xe2\x80\x94 no picture followed");
             st = St::Idle;
         }
+    }
+
+    /** ★★ b101 Fit mode m's train after the header (its first K lines): the phase, the whole-pulse score and its z. False
+     *  when its K lines are not all in the sync score yet. */
+    bool trainAfterHeader(const Mode& m, int K, double& phi, double& s, double& z) const {
+        const double P0 = ms2s(m.lineMs);
+        if (qAvailable() < confPhi0 + ms2s(m.startExtraMs + 45.0) + K * P0 + ms2s(m.syncMs)) return false;
+        phi = confPhi0 + ms2s(m.startExtraMs); double P = P0;
+        s = fit(m, phi, P, P0, 0, K, ms2s(40.0), 0, true);
+        z = zScore(m, phi, P0, K, train(m, phi, P0, P0, 1, K));
+        return true;
+    }
+    static bool samePeriod(const Mode& a, const Mode& b) { return std::fabs(a.lineMs - b.lineMs) <= 0.01 * std::max(a.lineMs, b.lineMs); }
+    /** ★★ b101 A mode whose line is 1/2 or 1/3 of `m`'s and whose train after the header is as clear (z ≥ 0.85×, score ≥
+     *  0.7× — the claimed mode's own picture puts only every other pulse on the shorter train, ~half its score). */
+    const Mode* shorterTrain(const Mode& m, double z, double sc, double& phiOut) const {
+        const Mode* best = nullptr; double bestZ = 0;
+        for (const Mode& c : modes()) {
+            if (samePeriod(c, m)) continue;
+            bool sub = false;
+            for (int k = 2; k <= 3; k++) if (std::fabs(c.lineMs * k - m.lineMs) <= 0.01 * m.lineMs) sub = true;
+            if (!sub) continue;
+            double phi, s2, z2;
+            if (!trainAfterHeader(c, confirmLines(c) * (confTries + 1), phi, s2, z2)) continue;
+            if (z2 >= 0.85 * z && s2 >= 0.7 * sc && s2 > 0 && z2 > bestZ) { best = &c; bestZ = z2; phiOut = phi; }
+        }
+        return best;
+    }
+    /** ★★ b101 Every mode whose line differs from all the header's candidates, against the train after the header: those
+     *  that fit (score > 0, z ≥ kConfirmZ + 1 — a little stricter than a header's own candidate), the SHORTEST line among
+     *  them that is nearly as clear as the clearest (a train also fits twice its own period). */
+    const Mode* syncRecheck(double& zOut, double& sOut, double& phiOut) const {
+        struct Hit { const Mode* m; double z, s, phi; };
+        std::vector<Hit> hits;
+        double zMax = 0;
+        for (const Mode& m : modes()) {
+            bool known = false;
+            for (const auto& c : cands) if (samePeriod(*c.m, m)) known = true;
+            if (known) continue;
+            double phi, s, z;
+            if (!trainAfterHeader(m, confirmLines(m) * (confTries + 1), phi, s, z)) continue;
+            if (dbg()) std::fprintf(stderr, "  recheck %s s %.3f z %.1f\n", m.name, s, z);
+            if (s > 0.0 && z >= kConfirmZ + 1.0) { hits.push_back({&m, z, s, phi}); zMax = std::max(zMax, z); }
+        }
+        const Hit* best = nullptr;
+        for (const Hit& h : hits) if (h.z >= 0.85 * zMax && (!best || h.m->lineMs < best->m->lineMs - 1e-9)) best = &h;
+        if (!best) return nullptr;
+        zOut = best->z; sOut = best->s; phiOut = best->phi;
+        return best->m;
     }
 
     // ═══ No VIS: a picture found by its sync train ═════════════════════════════════════════════
@@ -1176,6 +1243,7 @@ struct SstvDecoder::Impl {
             pic.snr = snrAt(t + 0.5 * pic.P, 1.0 * fsI);
             if (dbg() && (l % 16) == 0) std::fprintf(stderr, "%s line %d delta %.1f snr %.1f ext %.2f (dp %.2f)\n", m.name, l, pic.delta, pic.snr, extFor(ms2s(m.scan[0].durMs) / m.scan[0].npx), ms2s(m.scan[0].durMs) / m.scan[0].npx);
             drawLine(l, pic.phi, pic.P);
+            if (o.onLineQuality) for (int r = 0; r < m.rows; r++) o.onLineQuality(l * m.rows + r, pic.ev[l], (float)pic.snr);   // ★★ b101
             pic.next = l + 1;
             // the line clock, re-fitted to the whole train so far
             if (pic.next >= 12 && pic.next - pic.lastFit >= (pic.next < 64 ? 8 : 16)) {

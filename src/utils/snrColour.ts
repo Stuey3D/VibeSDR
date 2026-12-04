@@ -97,8 +97,11 @@ export const SNR_SCALES = {
   /** ★★ beta98 THE GALLERY'S PICTURES (vibe_capture_quality.h, docs/v12/GALLERY-SNR.md). SSTV and WEFAX: the server's tone
    *  meter — the picture's tone band over the noise density below it, as SNR in 2500 Hz (tools/sstv_bench's own scale;
    *  test-gallery-quality: true to ±1.5 dB from 0 to 10 dB, reads LOW above ~12 on busy pictures — a ceiling, never high). */
-  sstv: { thr: 0, what: 'picture tones over the noise, SNR in 2500 Hz (the server’s tone meter)',
-          src: 'tools/sstv_bench (M1, M2, S1, PD120; 2 seeds): SSIM holds to ~6 dB, falls from 3 dB, halves at 0 dB; −6 dB = no picture' },
+  /** ★★ b101 SSTV: from the PICTURE (vibe_sstv_quality.h): its line-to-line noise and the decoder's sync-pulse scores, on
+   *  the band-SNR scale the colours were set on — the tone meter's reading filled its noise band with QRM and read −31 dB on
+   *  readable pictures (Stuart 12-04). test-sstv-snr: true 0 / 3 / 6 dB read ~0 / 3 / 6. */
+  sstv: { thr: 0, what: 'the picture’s own quality as an SNR: its line-to-line noise and its sync pulses (the band SNR it matches)',
+          src: 'tools/sstv_bench (M1, M2, S1, PD120; 2 seeds): SSIM holds to ~6 dB, falls from 3 dB, halves at 0 dB; −6 dB = no picture. test-sstv-snr: the picture’s reading within ~1 dB of the true band SNR at 0–9 dB; 40 of 48 real pictures coloured as the eye grades them' },
   wefax: { thr: 0, what: 'chart tones over the noise, SNR in 2500 Hz (the server’s tone meter)',
            src: 'tools/wefax-bench/wefax_snr_bench (120 LPM chart): flat to 6 dB, worse from 3, lines lost at 0, nothing at −3 — the SSTV shape' },
   /** METEOR LRPT: the demodulator's Es/N0 as (S+N)/N, a second's mean (vibe_lrpt_run.h — the pass summary's reading). */

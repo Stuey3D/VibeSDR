@@ -130,8 +130,13 @@ static void testSstv() {
     const double t0 = (double)gallery::nowUtc();
     t->capture(tk(t0 - 1, NAN));
     auto start = [&](uint32_t w, uint32_t h) { std::vector<uint8_t> f{ 0x07 }; for (auto b : be32(w)) f.push_back(b); for (auto b : be32(h)) f.push_back(b); t->frame(f.data(), f.size()); };
+    // ★★ b101 the SNR of an SSTV picture is the PICTURE's (vibe_sstv_quality.h): the top half a smooth picture, the bottom
+    //    half static — whatever the tone meter said (9 / 3 dB, a redraw at −8)
+    uint32_t seed = 1;
     auto line = [&](uint32_t y) { std::vector<uint8_t> f{ 0x01 }; for (auto b : be32(y)) f.push_back(b); for (auto b : be32(320)) f.push_back(b);
-                                  for (uint32_t x = 0; x < 320 * 3; x++) f.push_back((uint8_t)(x + y)); t->frame(f.data(), f.size()); };
+                                  for (uint32_t x = 0; x < 320 * 3; x++) { seed = seed * 1103515245u + 12345u;
+                                      f.push_back(y < 128 ? (uint8_t)((x / 3 + y) / 2) : (uint8_t)(seed >> 24)); }
+                                  t->frame(f.data(), f.size()); };
     const std::string mode = "Martin M2";
     std::vector<uint8_t> mf{ 0x02, 0, (uint8_t)mode.size() }; mf.insert(mf.end(), mode.begin(), mode.end());
     start(320, 256); t->frame(mf.data(), mf.size());
@@ -140,7 +145,9 @@ static void testSstv() {
     const uint8_t done = 0x05; t->frame(&done, 1);
     const capq::Quality q = recordOf(s, "sstv");
     ok(q.have && q.sm == "sstv" && q.got == 256 && q.expect == 256, "Martin M2 complete: lines 256 of 256");
-    ok(capq::packedDb(q.strip[10]) == 9 && capq::packedDb(q.strip[200]) == 3, "the strip: the top half 9 dB, the bottom half 3 dB — a REDRAW kept them");
+    ok(capq::packedDb(q.strip[10]) >= 20 && capq::packedDb(q.strip[200]) < 3 && q.haveSnr && q.avg > 5 && q.avg < 25,
+       "the strip: the smooth top half clean (" + std::to_string(capq::packedDb(q.strip[10])) + " dB), the static red (" + std::to_string(capq::packedDb(q.strip[200]))
+       + " dB) — the picture's own, not the tone meter's 9 / 3 / −8");
     start(320, 256);
     for (uint32_t y = 0; y < 120; y++) { t->capture(tk(t0 + 200 + y * 0.45, 12)); line(y); }
     t->finish(true);

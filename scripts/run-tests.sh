@@ -322,6 +322,9 @@ flags_for() {
     # ★★ b101 the clean-room WEFAX receiver: its kernels vs scalar, grey scale, rates, detail, a whole transmission (decoders/radiofax.cpp)
     test-wefax-demod)      echo "-O2" ;;
     test-sstv-kernels)     echo "-O2" ;;   # ★ b101 SSTV v2: the receiver's NEON / SSE2 kernels against their references
+    # ★★ b101 SSTV: the gallery's SNR is the picture's (vibe_sstv_quality.h — calibration, the "−31 dB" case, static, the cq
+    #    format) and a misread header is overruled by the sync train (sstv_rx.cpp syncRecheck / shorterTrain). ~5 s.
+    test-sstv-snr)         echo "-O2 -I $VDSP -I $KISS" ;;
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
     #     the 10-field table, newest position / first heard / highest kept, a restart, midnight, the 300-row bound. Fast.
     test-posgal)           echo "-O2 -lpthread" ;;
@@ -651,6 +654,7 @@ deps_for() {
     test-ax25hs)        echo "$VDSP/ddc.cpp $VDSP/resampler.cpp" ;;
     test-wefax-phasing|test-wefax-demod) echo "android/app/src/main/cpp/decoders/radiofax.cpp" ;;   # ★ b101 the clean-room WEFAX receiver (decoders/radiofax.cpp)
     test-sstv-kernels) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp" ;;   # ★ b101 SSTV v2 (decoders/sstv_rx.cpp)
+    test-sstv-snr) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp $VDSP/fft.cpp" ;;   # ★ + TapAudio (the tracker / canceller half); kiss + pffft: cobjs_for
     test-drm|test-drm-signal|test-drm-constellation) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp" ;;   # ★ pffft + kiss from cobjs_for
     test-drm-faad|test-drm-ps-balance) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp $FAAD_LIB $XAAC_LIB" ;;
     test-drm-xaac) echo "$XAAC_LIB" ;;   # ★ after the source, like FAAD2   # ★ pffft + kiss from cobjs_for
@@ -701,7 +705,7 @@ cobjs_for() {
           || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
-    test-selcal|test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
+    test-sstv-snr|test-selcal|test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
       local d="$OUT/cobj-ndb"; mkdir -p "$d"
       for f in $VDSP/third_party/pffft/pffft.c $KISS/kiss_fft.c $KISS/kiss_fftr.c; do
         local o="$d/$(basename "$f" .c).o"

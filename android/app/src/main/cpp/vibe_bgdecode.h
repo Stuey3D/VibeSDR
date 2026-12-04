@@ -49,6 +49,7 @@
 #include "vibe_station_log.h"      // ★ V12 APRS: the day's packets + the station card (StationTap)
 #include "vibe_dsc_gallery.h"
 #include "vibe_fctlm_gallery.h"   // ★ V12 beta91 FUNcube telemetry: a CSV per pass + the day's log (TELEMETRY CHARTS)
+#include "vibe_sstv_quality.h"     // ★★ b101 an SSTV picture's SNR from the picture and its sync pulses
 #include "vibe_wefax_finish.h"     // ★ beta92 a WEFAX chart is saved auto-aligned and on clean paper, as the client draws it
 #include "vibe_wefax_noise.h"      // ★★ b101 …and only if it holds a picture somewhere (static pages are dropped, logged)
 #include "vibe_png.h"
@@ -365,6 +366,13 @@ public:
         if (op == 0x07 && n >= 9) { save(true); begin(u32(1), u32(5)); return; }
         if (op == 0x02 && n >= 3) { const size_t l = ((size_t)d[1] << 8) | d[2]; if (n >= 3 + l) mode_ = gallery::printable(std::string((const char*)d + 3, l), 40); return; }
         if (op == 0x05) { save(false); return; }
+        // ★★ b101 0x0A (the host's, to taps only — never a client): a line's sync score and band SNR (vibe_sstv_quality.h)
+        if (op == 0x0A && n >= 9 && open_) {
+            const uint32_t y = u32(1);
+            const int16_t s = (int16_t)((uint16_t)d[5] << 8 | d[6]);
+            if (y < h_) { if (sync_.size() < h_) sync_.assign(h_, NAN); sync_[y] = s / 10000.0f; }
+            return;
+        }
         if (op == 0x01 && n >= 9 && open_) {
             const uint32_t y = u32(1), w = u32(5);
             if (w == 0 || w != w_ || y >= h_ || n < 9 + (size_t)w * 3) return;
@@ -395,7 +403,7 @@ public:
 
 private:
     void begin(uint32_t w, uint32_t h) {
-        open_ = true; px_.clear(); got_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc(); quietFrom_ = kNoQuiet;
+        open_ = true; px_.clear(); got_.clear(); sync_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc(); quietFrom_ = kNoQuiet;
         rec_.begin(sstv_ ? "sstv" : "wefax", !listener_, (double)gallery::nowUtcMs() / 1000.0);   // ★★ beta98
         marked_ = pendingMark_; pendingMark_ = false;
         w_ = w > kMaxWidth ? 0 : w; h_ = h > 2000 ? 0 : h;
@@ -450,7 +458,16 @@ private:
             got_.clear(); got_.shrink_to_fit();
         }
         // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
-        const capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
+        capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
+        /* ★★ b101 AN SSTV PICTURE'S SNR IS THE PICTURE'S (vibe_sstv_quality.h — Stuart 12-04: "−31 dB" on a readable picture):
+         *  line-to-line noise in the saved picture and the decoder's own sync-pulse scores, on the same scale as before;
+         *  the record's format is unchanged. */
+        if (sstv_) {
+            const std::vector<float> r = sstvq::rowsDb(px_.data(), (int)w_, (int)h, (int)std::min(h, maxRow_),
+                                                       sync_.size() >= h ? sync_.data() : nullptr);
+            sstvq::applyTo(q, r);
+            sync_.clear(); sync_.shrink_to_fit();
+        }
         lastQ_ = q;
         // ★★★ b101 a page with no picture anywhere is not kept (see the class note) — unless the capture was strong.
         //     ★★ 12-03 a last-resort net only: the structure test now finds faint charts (vibe_wefax_noise.h, z > 4), and
@@ -501,6 +518,7 @@ private:
     std::vector<uint8_t> px_;
     uint64_t repairedLines_ = 0;   // ★★★ b101 bad-line repair: lines replaced, all charts (tests, diagnostics)
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
+    std::vector<float> sync_;    // ★★ b101 SSTV: each row's line sync score (0x0A), NaN = none
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
     capq::Quality lastQ_;        // …the last one saved (tests)
     wefaxnoise::Score lastNoise_;                 // ★★ b101 the last WEFAX page's structure score (tests)
@@ -1729,8 +1747,9 @@ public:
                 if (pktTap) c->rx->setDecoderTap(vibeaprs::Run::kTapHz);
                 if (hfTap) c->rx->setDecoderTap(HfIqFront::kTapHalfHz, true);
                 // ★★★ b101 a WEFAX VFO: the radar canceller on its slice (this VFO's own — nothing else reads it)
-                c->radarOn = c->vfo.dec == "wefax" && DecoderHost::radarCancelFor("wefax") != DecoderHost::RadarMode::Off;
-                if (c->radarOn) { c->radar.setCentred(DecoderHost::radarCancelFor("wefax") == DecoderHost::RadarMode::Centred); c->radar.setEnabled(true); }
+                // ★★ b101 SSTV channels too (radarCancelFor — the one flag)
+                c->radarOn = (c->vfo.dec == "wefax" || c->vfo.dec == "sstv") && DecoderHost::radarCancelFor(c->vfo.dec) != DecoderHost::RadarMode::Off;
+                if (c->radarOn) { c->radar.setCentred(DecoderHost::radarCancelFor(c->vfo.dec) == DecoderHost::RadarMode::Centred); c->radar.setEnabled(true); }
             }
             place(*c);
             DecoderHost::Env env;
@@ -3126,8 +3145,8 @@ private:
                 if (got > 0) if (auto f = c->feed()) f->feedSlice(c->slice.data(), got, c->rate, c->sliceRf);
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
-            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz));
-                                         if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold); }
+            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz), c->vfo.dec);
+                                         if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold, c->vfo.dec); }
             if (got > 0) {
                 if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
@@ -3138,9 +3157,9 @@ private:
         }
     }
     /** ★★★ b101 one slice block through a background WEFAX channel's radar canceller, in place; engaging / releasing is logged. */
-    void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what) {
+    void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what, const std::string& dec = "wefax") {
         // ★★★ b101 the owner's / the benchmark's word (DecoderHost::radarAllowed), followed live
-        const DecoderHost::RadarMode want = DecoderHost::radarCancelFor("wefax");
+        const DecoderHost::RadarMode want = DecoderHost::radarCancelFor(dec);
         if (want == DecoderHost::RadarMode::Off) { if (r.enabled()) r.setEnabled(false); return; }
         if (!r.enabled()) { r.setCentred(want == DecoderHost::RadarMode::Centred); r.setEnabled(true); }
         r.setHold(hold);
@@ -3156,10 +3175,13 @@ private:
     }
     /** ★★★ b101 WEFAX's FM tracking filter on a background channel's slice (auto: only on a weak chart), under the same
      *  switch as the canceller (auto interference removal) and held off with it while the box is loaded. */
-    void trackStep_(FmTracker& t, cf32* x, int n, double rate, bool hold) {
-        const bool want = DecoderHost::radarCancelFor("wefax") != DecoderHost::RadarMode::Off && !hold;
+    void trackStep_(FmTracker& t, cf32* x, int n, double rate, bool hold, const std::string& dec = "wefax") {
+        const bool want = DecoderHost::radarCancelFor(dec) != DecoderHost::RadarMode::Off && !hold;
         if (!want) { if (t.mode() != FmTracker::Off) t.setMode(FmTracker::Off); return; }
-        if (t.mode() == FmTracker::Off) { t.setTone(1900.0, 400.0); t.setMode(FmTracker::Auto); }
+        if (t.mode() == FmTracker::Off) {   // ★★ b101 SSTV's band and window (FmTracker::forSstv)
+            if (dec == "sstv") { t.setTone(1750.0, 550.0); t.setAutoWindow(12.0, 30.0, 10.0, 32.0); } else t.setTone(1900.0, 400.0);
+            t.setMode(FmTracker::Auto);
+        }
         t.process(reinterpret_cast<FmTracker::cf32*>(x), n, rate);
     }
     /** ★★ A BAND VFO's block (V12 2026-10-27) — exactly what a listener's Band gets (local_sdr_shim.cpp feedOneClient):
