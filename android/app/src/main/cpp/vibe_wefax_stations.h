@@ -22,14 +22,16 @@
 //   ✗ Not listed: Wellington ZKLF (stopped 1 July 2023, per the same document), the Canadian Arctic stations (discontinued
 //   2019), Pevek (148 kHz, LF, ice charts at 90 LPM) and Kyodo News (press, not weather). A listener's own WEFAX key still
 //   decodes whatever is tuned — this list is only what background decoding offers to tick.
-// ★★ b101 POSITIONS (lat, lon — the gallery's DX distance, vibe_gallery_dx.h; Stuart 12-04 "add a DX button"): the PLACE
-//   each station is named after in the same NWS document (its station table names the city or site; it gives no
-//   coordinates), placed by that place's own public coordinates to about 0.1° — a few km to ~20 km from the actual
-//   antenna, nothing next to a DX threshold of 1,000 km or more. Where the transmitter site is well known and differs
-//   from the name it is used instead: Boston NMF = USCG Marshfield, MA; New Orleans NMG = Belle Chasse, LA; Point Reyes
-//   NMC = Bolinas / Point Reyes, CA; Honolulu KVM70 = Oahu; Tokyo JMH = Kiyose (JMA's transmitter, NW Tokyo). Northwood
-//   GYA is placed at Northwood, Middlesex (the Met Office / Royal Navy service's home; its HF transmitter site is not
-//   published in the schedule). Check against a published position before using them for anything closer than that.
+// ★★ b101 POSITIONS (lat, lon — the gallery's distance, vibe_gallery_dx.h). ★★ 12-04 VERIFIED, station by station, against
+//   published sources (the NWS document names the places but gives no coordinates). The TRANSMITTER SITE, never the met
+//   office. "ITU" = the ITU coast station database, https://mmsapp.itu.int/mmsapp/coaststation/one/<n> (its station
+//   position; where an entry carries only a city-centre placeholder that is said). Each row gives its source and how sure
+//   it is; LOW rows are the best published candidate, kept until a better source exists.
+//   Moved on 12-04 (km from the old value): JMH 969 (ITU puts JMH at a Kagoshima-prefecture site, not Kiyose), NMF 46
+//   (Marshfield was the RECEIVE site; the transmitters went to Otis, Cape Cod, in 1975), VMW 43, XSQ 28, NMC 27
+//   (Bolinas, not the Point Reyes receive site), VCO 23, HLL2 14, VMC 9, CBV 4, HSW64 4, CBM 1, DWD 1, NOJ 0.4.
+//   ★ NWS PNS 26-48 (9 Jun 2026) proposed ending the five US HF fax stations (NMF, NMG, NMC, NOJ, KVM70) late in 2026 —
+//   https://www.weather.gov/media/notification/pdf_2026/pns26-48_commentsHF__RadioFax_Broadcast.pdf
 // ★ Every station here sends 120 LPM / IOC 576 for its charts (the document's RPM/IOC column), the one mode the
 //   background decoder runs.
 #pragma once
@@ -59,29 +61,29 @@ inline double dialOf(double centreHz) { return centreHz - kToneHz; }
 inline const std::vector<Station>& stations() {
     static const std::vector<Station> s = {
         // Europe
-        { "gya",   "GYA",            "Northwood",            "United Kingdom", 51.63, -0.42, { 2618.5, 4610.0, 8040.0, 11086.5 } },
-        { "dwd",   "DDH3 / DDK3 / DDK6", "Pinneberg (DWD)",  "Germany", 53.67, 9.80, { 3855.0, 7880.0, 13882.5 } },
-        { "svj4",  "SVJ4",           "Athens",               "Greece",         37.98, 23.73, { 4482.9, 8106.9 } },
-        { "rbw",   "RBW",            "Murmansk",             "Russia",         68.97, 33.08, { 5336.0, 6445.5, 7908.8, 10130.0 } },
+        { "gya",   "GYA",            "Northwood",            "United Kingdom", 51.63, -0.42, { 2618.5, 4610.0, 8040.0, 11086.5 } },   // LOW: no source names GYA's transmitter (UK Defence HF sites: Inskip, Crimond, St Eval); kept at Northwood
+        { "dwd",   "DDH3 / DDK3 / DDK6", "Pinneberg (DWD)",  "Germany", 53.673, 9.810, { 3855.0, 7880.0, 13882.5 } },   // DWD Sendestelle Pinneberg 53°40′22.8″N 9°48′36″E — dewiki.de/Lexikon/DDH47 (high)
+        { "svj4",  "SVJ4",           "Athens",               "Greece",         37.98, 23.73, { 4482.9, 8106.9 } },   // LOW: no source for SVJ4's site (a forum: via Olympia Radio, ITU /one/730 37.600 21.486 — unconfirmed); Athens kept
+        { "rbw",   "RBW",            "Murmansk",             "Russia",         68.97, 33.08, { 5336.0, 6445.5, 7908.8, 10130.0 } },   // LOW: no published site; Murmansk kept
         // North America
-        { "nmf",   "NMF",            "Boston",               "USA",            42.09, -70.71, { 4235.0, 6340.5, 9110.0, 12750.0 } },
-        { "nmg",   "NMG",            "New Orleans",          "USA",            29.88, -89.95, { 4317.9, 8503.9, 12789.9, 17146.4 } },
-        { "nmc",   "NMC",            "Point Reyes",          "USA",            38.10, -122.93, { 4346.0, 8682.0, 12786.0, 17151.2, 22527.0 } },
-        { "noj",   "NOJ",            "Kodiak",               "USA",            57.79, -152.41, { 2054.0, 4298.0, 8459.0, 12412.5 } },
-        { "vco",   "VCO",            "Sydney, Nova Scotia",  "Canada",         46.14, -60.19, { 4416.0, 6915.1 } },
+        { "nmf",   "NMF",            "Boston",               "USA",            41.70, -70.54, { 4235.0, 6340.5, 9110.0, 12750.0 } },   // Otis transmitter site, Joint Base Cape Cod (from Marshfield, 1975) — radiocom.net/NMF (site sure; position = the base, ~5 km)
+        { "nmg",   "NMG",            "New Orleans",          "USA",            29.88, -89.95, { 4317.9, 8503.9, 12789.9, 17146.4 } },   // LOW: COMMSTA New Orleans, Belle Chasse; ITU /one/1933 has only downtown New Orleans — kept
+        { "nmc",   "NMC",            "Point Reyes",          "USA",            37.913, -122.728, { 4346.0, 8682.0, 12786.0, 17151.2, 22527.0 } },   // Bolinas transmitter (Point Reyes = receive) — wikipedia Marconi-RCA_Bolinas_Transmitting_Station, NPS (medium)
+        { "noj",   "NOJ",            "Kodiak",               "USA",            57.788, -152.404, { 2054.0, 4298.0, 8459.0, 12412.5 } },   // COMMSTA Kodiak — ITU /one/1727 (medium)
+        { "vco",   "VCO",            "Sydney, Nova Scotia",  "Canada",         46.187, -59.900, { 4416.0, 6915.1 } },   // Port Caledonia, Sydney MCTS MF/HF site — ITU /one/431 (medium)
         // Pacific
-        { "kvm70", "KVM70",          "Honolulu",             "USA",            21.42, -158.15, { 9982.5, 11090.0, 16135.0 } },
-        { "vmc",   "VMC",            "Charleville",          "Australia",      -26.41, 146.25, { 2628.0, 5100.0, 11030.0, 13920.0, 20469.0 } },
-        { "vmw",   "VMW",            "Wiluna",               "Australia",      -26.59, 120.23, { 5755.0, 7535.0, 10555.0, 15615.0, 18060.0 } },
+        { "kvm70", "KVM70",          "Honolulu",             "USA",            21.42, -158.15, { 9982.5, 11090.0, 16135.0 } },   // LOW: DoD-operated; ITU /one/2065 has only downtown Honolulu — kept (Lualualei)
+        { "vmc",   "VMC",            "Charleville",          "Australia",      -26.330, 146.264, { 2628.0, 5100.0, 11030.0, 13920.0, 20469.0 } },   // BoM Charleville 26°19′49″S 146°15′51″E — ITU /one/1733 (high)
+        { "vmw",   "VMW",            "Wiluna",               "Australia",      -26.341, 120.557, { 5755.0, 7535.0, 10555.0, 15615.0, 18060.0 } },   // BoM Wiluna 26°20′27″S 120°33′24″E, ~40 km ENE of the town — ITU /one/1735 (high)
         // Asia
-        { "jmh",   "JMH",            "Tokyo",                "Japan",          35.78, 139.52, { 3622.5, 7795.0, 13988.5 } },
-        { "jfx",   "JFX",            "Kagoshima",            "Japan",          31.60, 130.56, { 4274.0, 8658.0, 13074.0, 16907.5, 22559.6 } },
-        { "hll2",  "HLL2",           "Seoul",                "South Korea",    37.57, 126.98, { 3585.0, 5857.5, 7433.5, 9165.0, 13570.0 } },
-        { "hsw64", "HSW64",          "Bangkok",              "Thailand",       13.75, 100.50, { 7396.9 } },
-        { "xsq",   "XSQ",            "Guangzhou",            "China",          23.13, 113.26, { 4199.75, 8412.5, 12629.25, 16826.25 } },
+        { "jmh",   "JMH",            "Tokyo",                "Japan",          31.321, 130.528, { 3622.5, 7795.0, 13988.5 } },   // ITU /one/2017 "TOKYO": JMH/JMH2/JMH4 at 31°19′14″N 130°31′39″E, Kagoshima pref. (medium)
+        { "jfx",   "JFX",            "Kagoshima",            "Japan",          31.60, 130.56, { 4274.0, 8658.0, 13074.0, 16907.5, 22559.6 } },   // LOW: JFX not in ITU; Kagoshima city kept (likely the JMH site, ~30 km)
+        { "hll2",  "HLL2",           "Seoul",                "South Korea",    37.563, 126.820, { 3585.0, 5857.5, 7433.5, 9165.0, 13570.0 } },   // ITU /one/2066 37°33′47″N 126°49′11″E (medium)
+        { "hsw64", "HSW64",          "Bangkok",              "Thailand",       13.728, 100.524, { 7396.9 } },   // ITU /one/1850, Thai Meteorological Dept (low-medium: may be a placeholder)
+        { "xsq",   "XSQ",            "Guangzhou",            "China",          23.085, 113.529, { 4199.75, 8412.5, 12629.25, 16826.25 } },   // Guangzhou Coast Radio 23°05′05″N 113°31′44″E — ITU /one/445 (medium)
         // South America
-        { "cbv",   "CBV",            "Valpara\xc3\xadso",    "Chile",          -33.05, -71.62, { 4228.0, 8677.0, 17146.4 } },
-        { "cbm",   "CBM",            "Punta Arenas",         "Chile",          -53.16, -70.91, { 4322.0, 8696.0 } },
+        { "cbv",   "CBV",            "Valpara\xc3\xadso",    "Chile",          -33.017, -71.641, { 4228.0, 8677.0, 17146.4 } },   // Valparaíso Playa Ancha 33°01′02″S 71°38′26″W — ITU /one/326 (high)
+        { "cbm",   "CBM",            "Punta Arenas",         "Chile",          -53.167, -70.900, { 4322.0, 8696.0 } },   // Magallanes Zonal Radio 53°10′S 70°54′W — ITU /one/324 (medium)
     };
     return s;
 }
