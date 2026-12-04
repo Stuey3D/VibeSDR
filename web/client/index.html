@@ -1970,6 +1970,12 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
  *  (black, the server's ?strip=1 PNG the same) where capture was lost on OUR side. The outline SVG keeps to the picture. */
 #galImgWrap.strip { padding-left: 11px; }
 #galImgWrap.strip #galGeo { left: 11px; width: calc(100% - 11px); }
+/* ★★ b101 the ACTIVITY BAR beside the strip (captureQualityDom.ts paintAct): violet = the radar canceller, teal = the tracking filter */
+#galCapAct { position: absolute; left: 10px; top: 0; bottom: 0; width: 4px; border-radius: 1px; overflow: hidden; cursor: pointer; background: rgba(128,128,128,0.25); }
+#galCapAct[hidden] { display: none; }
+#galCapAct i { position: absolute; width: 50%; display: block; min-height: 2px; }
+#galImgWrap.strip.act { padding-left: 17px; }
+#galImgWrap.strip.act #galGeo { left: 17px; width: calc(100% - 17px); }
 #galCapStrip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: 2px; overflow: hidden; cursor: pointer; background: #5a5a5a; }
 #galCapStrip[hidden] { display: none; }
 #galCapStrip i { position: absolute; left: 0; right: 0; display: block; }
@@ -6292,7 +6298,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <div class="hint" id="galCapAt" hidden></div>
     </div>
     <div class="hint" id="galOutlineWhy" hidden></div>
-    <div id="galImgWrap"><div id="galCapStrip" hidden></div><img id="galImg" alt="" hidden><svg id="galGeo" hidden aria-hidden="true"></svg></div>
+    <div id="galImgWrap"><div id="galCapStrip" hidden></div><div id="galCapAct" hidden></div><img id="galImg" alt="" hidden><svg id="galGeo" hidden aria-hidden="true"></svg></div>
   </div>
   <p class="hint" id="galNote"></p>
 </div>

@@ -82,7 +82,7 @@ import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, split
 import { parseSkyPlotJson, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../utils/skyPlot';
 // ★★ beta98 WAS IT THE SIGNAL OR US? every item's SNR chip + ⚠, a picture's strip, the open item's verdict (captureQuality.ts)
 import { CAPTURE_HELP, QUALITY_FILTERS, captureOf, qualityQuery, type QualityFilter } from '../utils/captureQuality';
-import { CaptureChipInline, CaptureStrip, CaptureVerdict } from './CaptureQuality';
+import { CaptureActivity, CaptureChipInline, CaptureStrip, CaptureVerdict, captureHasActivity } from './CaptureQuality';
 
 export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decode quality + SNR timeline (navtexQuality.ts)
   f: string; k: string; o: string; t: number; hz: number; m: string; d: string; p: string; r: string;
@@ -774,8 +774,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   {!!passRec && <View style={{ alignSelf: 'stretch' }} onLayout={(e) => setRecW(e.nativeEvent.layout.width)}><PassRecordView rec={passRec} width={recW || 320} /></View>}
                   {!openOl.geo && !!openOl.why && <Text style={s.meta}>{outlineWhyLine(openOl.why)}</Text>}
                   {/* ★★ beta98 the strip down the LEFT, as tall as the picture is drawn (the box keeps the picture's own shape) */}
-                  <View style={[{ width: '100%' }, stripOn && { paddingLeft: 11 }]}>
+                  <View style={[{ width: '100%' }, stripOn && { paddingLeft: stripOn && captureHasActivity(openQ) ? 17 : 11 }]}>
                   <CaptureStrip q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
+                  {/* ★★ b101 the ACTIVITY BAR beside the strip: where the radar canceller / tracking filter worked */}
+                  <CaptureActivity q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
                   <View style={[s.imageBox, picAR ? { aspectRatio: picAR } : null]}
                         onLayout={(e) => { setImgW(e.nativeEvent.layout.width); setImgH(e.nativeEvent.layout.height); }}>
                     <Image source={{ uri: picUrl }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />

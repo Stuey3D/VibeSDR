@@ -337,6 +337,9 @@ public:
         if (done_) return;
         auto u32 = [&](size_t o) { return (uint32_t)d[o] << 24 | (uint32_t)d[o + 1] << 16 | (uint32_t)d[o + 2] << 8 | d[o + 3]; };
         const uint8_t op = d[0];
+        // ★★ b101 0x0C <bits> (the host's, to taps only — never a client): the interference clean-up's state from now on —
+        //    bit 0 the radar canceller engaged, bit 1 the tracking filter (the gallery's activity bar, cq "ca")
+        if (op == 0x0C && n == 2) { act_ = d[1] & 3; rec_.active(act_); return; }
         if (!sstv_) {
             if (op == 0x02 && n == 1) { save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2; return; }
             if (op == 0x03 && n == 1) { save(false); return; }
@@ -405,6 +408,7 @@ private:
     void begin(uint32_t w, uint32_t h) {
         open_ = true; px_.clear(); got_.clear(); sync_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc(); quietFrom_ = kNoQuiet;
         rec_.begin(sstv_ ? "sstv" : "wefax", !listener_, (double)gallery::nowUtcMs() / 1000.0);   // ★★ beta98
+        rec_.active(act_);   // ★★ b101 the clean-up's state carries over into the next picture
         marked_ = pendingMark_; pendingMark_ = false;
         w_ = w > kMaxWidth ? 0 : w; h_ = h > 2000 ? 0 : h;
         if (sstv_ && w_ && h_) px_.assign((size_t)w_ * h_ * 3, 0);
@@ -519,6 +523,7 @@ private:
     uint64_t repairedLines_ = 0;   // ★★★ b101 bad-line repair: lines replaced, all charts (tests, diagnostics)
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
     std::vector<float> sync_;    // ★★ b101 SSTV: each row's line sync score (0x0A), NaN = none
+    uint8_t act_ = 0;            // ★★ b101 the clean-up's state (0x0C)
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
     capq::Quality lastQ_;        // …the last one saved (tests)
     wefaxnoise::Score lastNoise_;                 // ★★ b101 the last WEFAX page's structure score (tests)
@@ -3129,7 +3134,8 @@ private:
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
                     if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
-                                   trackStep_(sb->track, sb->slice.data(), got, sb->rate, radarHold); }
+                                   trackStep_(sb->track, sb->slice.data(), got, sb->rate, radarHold);
+                                   if (sb->host) sb->host->cleanupToTap((sb->radar.engaged() ? 1 : 0) | (sb->track.engaged() ? 2 : 0)); }
                     auto* rx = sb->rx.get();
                     feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
@@ -3146,7 +3152,8 @@ private:
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
             if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz), c->vfo.dec);
-                                         if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold, c->vfo.dec); }
+                                         if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold, c->vfo.dec);
+                                         if (c->host) c->host->cleanupToTap((c->radar.engaged() ? 1 : 0) | (c->track.engaged() ? 2 : 0)); }
             if (got > 0) {
                 if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);

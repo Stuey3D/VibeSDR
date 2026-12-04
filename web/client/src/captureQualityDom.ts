@@ -10,7 +10,8 @@
  *                  shaded, the scale's red / green edges dotted.
  * Text from the server is set with textContent, never as HTML.
  */
-import { captureChip, graphGeometry, stripAt, stripCellWords, stripRuns, type CaptureQuality } from '../../../src/utils/captureQuality';
+import { ACT_HINT, ACT_RADAR, ACT_TRACK, actRuns, actWords, captureChip, graphGeometry, stripAt, stripCellWords, stripRuns,
+         type CaptureQuality } from '../../../src/utils/captureQuality';
 
 export function capChipEl(q: CaptureQuality | null): HTMLElement | null {
   const c = captureChip(q);
@@ -54,6 +55,34 @@ export function paintStrip(strip: HTMLElement, q: CaptureQuality | null, onPick?
     const at = stripAt(q, rc.height > 0 ? (e.clientY - rc.top) / rc.height : 0);
     if (at && onPick) onPick(stripCellWords(q, at));
   };
+}
+
+/** ★★ b101 The ACTIVITY BAR beside the strip (absolutely placed like it): where the radar canceller (violet, left half) and
+ *  the tracking filter (teal, right half) were active. No record of it → hidden (returns false). */
+export function paintAct(bar: HTMLElement, q: CaptureQuality | null, onPick?: (words: string) => void): boolean {
+  bar.textContent = '';
+  const runs = actRuns(q);
+  bar.hidden = !runs.length;
+  if (!runs.length || !q) return false;
+  const frag = document.createDocumentFragment();
+  for (const r of runs) {
+    for (const [on, colour, left] of [[r.radar, ACT_RADAR, '0'], [r.track, ACT_TRACK, '50%']] as const) {
+      if (!on) continue;
+      const i = document.createElement('i');
+      i.style.top = `${(r.top * 100).toFixed(4)}%`; i.style.height = `${(r.height * 100).toFixed(4)}%`;
+      i.style.left = left; i.style.backgroundColor = colour;
+      frag.appendChild(i);
+    }
+  }
+  bar.appendChild(frag);
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', `Interference clean-up, line by line: active in ${runs.length} section${runs.length === 1 ? '' : 's'}`);
+  bar.title = ACT_HINT;
+  bar.onclick = (e) => {
+    const rc = bar.getBoundingClientRect();
+    if (onPick) onPick(actWords(q, rc.height > 0 ? (e.clientY - rc.top) / rc.height : 0));
+  };
+  return true;
 }
 
 const NS = 'http://www.w3.org/2000/svg';

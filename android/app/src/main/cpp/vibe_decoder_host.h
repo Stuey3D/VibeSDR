@@ -3261,6 +3261,7 @@ private:
     }
     /** ★★★ b101 the strip's words from every stage: "radar 40 Hz −17 dB · tracking · chart" (what is engaged), sent on change. */
     void cleanupNote_() {
+        cleanupToTap((radar_.engaged() ? 1 : 0) | (track_.engaged() ? 2 : 0));
         std::string nt = radar_.enabled() ? radar_.note() : std::string();
         auto add = [&](const char* w) { if (!nt.empty()) nt += " \xC2\xB7 "; nt += w; };
         if (track_.engaged()) add("tracking");
@@ -3285,6 +3286,14 @@ public:
     static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
     /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
     static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
+    /** ★★ b101 THE GALLERY'S ACTIVITY BAR: the interference clean-up's state (bit 0 the radar canceller engaged, bit 1 the
+     *  tracking filter) → this decoder's gallery tap ONLY (0x0C; never a client), on change. Public: a background channel's
+     *  canceller and tracker run on its slice, before its host (vibe_bgdecode.h), and say so here. Any thread. */
+    void cleanupToTap(int bits) {
+        bits &= 3;
+        if (cleanupTapBits_.exchange(bits, std::memory_order_relaxed) == bits) return;
+        if (const DecoderTapPtr t = tap()) { const uint8_t m[2] = { 0x0C, (uint8_t)bits }; t->frame(m, 2); }
+    }
     static RadarMode radarCancelFor(const std::string& ext) {
         if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;
         if (ext == "wefax") return RadarMode::Centred;
@@ -3656,6 +3665,7 @@ private:
     // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
     PeriodicCanceller radar_;
     FmTracker track_;                // ★★★ b101 WEFAX's tracking filter (decode thread, decMtx_ held)
+    std::atomic<int> cleanupTapBits_{0};   // ★★ b101 the clean-up state last told the gallery tap (cleanupToTap)
     double radarDial_ = 0;
     std::string radarNote_;
     bool radarActive_ = false;

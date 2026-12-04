@@ -37,6 +37,9 @@ export interface CaptureQuality {
   strip: StripCell[] | null; rows: number;
   got: number | null; expect: number | null;
   graph: GraphPoint[] | null; graphSec: number;
+  /** ★★ b101 where the interference clean-up was ACTIVE, a byte per line group (the strip's groups): bit 0 the radar
+   *  canceller, bit 1 the tracking filter (cq "ca"); null = none recorded (an older item, or nothing ever engaged). */
+  act: number[] | null;
 }
 const SOURCE_WORDS: Record<LostSource['key'], string> = {
   lr: 'the radio’s driver dropped IQ',
@@ -84,7 +87,42 @@ export function captureOf(item: { cq?: unknown } | null | undefined): CaptureQua
     strip: strip && strip.length ? strip : null, rows: num(c.rows) ? c.rows : 0,
     got: num(c.lg) ? c.lg : null, expect: num(c.le) && (c.le as number) > 0 ? c.le : null,
     graph, graphSec: num(c.tgs) && (c.tgs as number) > 0 ? c.tgs : 1,
+    act: actOf(c.ca),
   };
+}
+function actOf(ca: unknown): number[] | null {
+  if (typeof ca !== 'string' || !ca) return null;
+  const a = Array.from(unb64(ca), (b) => b & 3);
+  return a.some((b) => b) ? a : null;
+}
+
+// ── ★★ b101 THE ACTIVITY BAR: beside the strip, where the radar canceller and / or the tracking filter were working ──
+export const ACT_RADAR = '#b06cff';   // the radar canceller: violet
+export const ACT_TRACK = '#2ec4d6';   // the tracking filter: teal
+export const ACT_HINT = 'Interference clean-up line by line — violet: the radar canceller was taking pulses off; teal: the tracking filter was smoothing a weak signal. Tap for the lines.';
+/** The bar as runs of one state — top and height as FRACTIONS of the picture, as the strip's. Inactive runs are left out. */
+export interface ActRun { top: number; height: number; radar: boolean; track: boolean }
+export function actRuns(q: CaptureQuality | null | undefined): ActRun[] {
+  if (!q || !q.act || !q.act.length) return [];
+  const n = q.act.length, out: ActRun[] = [];
+  let prev = -1;
+  for (let i = 0; i < n; i++) {
+    const b = q.act[i] & 3;
+    if (b && b === prev) { out[out.length - 1].height = (i + 1) / n - out[out.length - 1].top; continue; }
+    if (b) out.push({ top: i / n, height: 1 / n, radar: (b & 1) !== 0, track: (b & 2) !== 0 });
+    prev = b;
+  }
+  return out;
+}
+/** The tap-for-detail words at a fraction of the picture's height: "Lines 120–127: the radar canceller was active". */
+export function actWords(q: CaptureQuality, frac: number): string {
+  if (!q.act || !q.act.length || !(q.rows > 0)) return '';
+  const n = q.act.length, i = Math.max(0, Math.min(n - 1, Math.floor(frac * n))), per = q.rows / n;
+  const a = Math.floor(i * per) + 1, b = Math.max(a, Math.floor((i + 1) * per));
+  const bits = q.act[i] & 3;
+  const what = bits === 3 ? 'the radar canceller and the tracking filter were active' : bits === 1 ? 'the radar canceller was active'
+    : bits === 2 ? 'the tracking filter was active' : 'no clean-up was needed';
+  return `${a === b ? `Line ${a}` : `Lines ${a}–${b}`}: ${what}`;
 }
 export const captureOurs = (q: CaptureQuality | null | undefined): boolean => !!q && q.lost >= OURS_BAD_SEC;
 const whole = (v: number) => { const r = Math.round(v); return r < 0 ? `−${-r}` : String(r); };

@@ -26,7 +26,7 @@ import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, split
 import { snrLogHtml } from '../../../src/utils/snrColour';
 import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDom';
 import { CAPTURE_HELP, QUALITY_FILTERS, captureDetail, captureOf, captureVerdict, qualityQuery, type QualityFilter } from '../../../src/utils/captureQuality';
-import { capChipEl, paintGraph, paintStrip } from './captureQualityDom';
+import { capChipEl, paintAct, paintGraph, paintStrip } from './captureQualityDom';
 import { openDigiModesMap } from './digiMap';
 import { digiGalCard, digiGalQuery, digiGalItemWindow } from '../../../src/utils/digiMapShared';
 import { formatSize } from './recordings';
@@ -428,7 +428,7 @@ async function openGallerySky() {
   const seq = ++galSkySeq;
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galAdmin').hidden = true; $('galDel').hidden = true; galViewing = false;   // ★★★ b101 the sky plot is not an item
-  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
+  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galCapAct').hidden = true; $('galImgWrap').classList.remove('strip', 'act'); $('galDlStrip').hidden = true;   // ★★ beta98
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; $('galRot').hidden = true; galRotNow = 0; galAlignHide(); galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
   galTrReset();
@@ -979,6 +979,8 @@ function galCapSetup(it: GalleryItem, url: string) {
   const stripShown = hasStrip && !galRotNow;   // ★★ b101 the on-screen strip is the upright picture's
   wrap.classList.toggle('strip', stripShown);
   paintStrip(strip, stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; });
+  // ★★ b101 the ACTIVITY BAR beside it: where the radar canceller / tracking filter worked (an older item: none)
+  wrap.classList.toggle('act', paintAct($('galCapAct'), stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; }));
   dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
   if (!dl.hidden) {
     dl.href = galleryRotUrl(`${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`, galRotNow);
