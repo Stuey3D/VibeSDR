@@ -6,7 +6,7 @@
 //     place (52.29, -0.85, the RX888's) land where an atlas puts them; the station is found by the title (as label()
 //     writes it), else by the dial; two stations on one frequency, or no receiver place, = not measured.
 //   · NAVTEX by the title's letter + name + band ("B · Oostende, Belgium 🇧🇪 · …"); an "or" pair / "Station G" = none.
-//   · NDB: the card's own "furthest VM 1672 km".
+//   · NDB: left out of DX (Stuart 12-04) — an NDB card is never measured, so no badge and no DX match.
 //   · THE STORE: "dx" written at save; an older line (no "dx") measured on read once a place is set; a line's own "dx"
 //     wins over a new place (a server on tour); gallery.json's "dxMax", "find":true; ?dx= narrows the page and "total";
 //     ?find= matches title / frequency / a WEFAX station's country, every word, any case; sort=dx is furthest first;
@@ -81,8 +81,8 @@ int main() {
     ok(dxKm("navtex", 489500, "B \xc2\xb7 Bodo, Norway \xf0\x9f\x87\xb3\xf0\x9f\x87\xb4 \xc2\xb7 Nav warning", LA, LO) == 0, "the wrong band for that letter + name: none");
     ok(dxKm("navtex", 490000, "A \xc2\xb7 Ayora \xf0\x9f\x87\xaa\xf0\x9f\x87\xa8 or La Paloma \xf0\x9f\x87\xba\xf0\x9f\x87\xbe? \xc2\xb7 Met", LA, LO) == 0, "an \"or\" pair: none");
     ok(dxKm("navtex", 518000, "Station G \xc2\xb7 Nav warning \xc2\xb7 #01", LA, LO) == 0, "\"Station G\": none");
-    ok(dxKm("ndb", 362500, "NDB 23:00\xe2\x80\x93" "00:00 UTC \xc2\xb7 19 beacons \xc2\xb7 furthest VM 1672 km \xc2\xb7 best HEN 20 dB", NAN, NAN) == 1672,
-       "NDB: the card's own furthest (no place needed)");
+    ok(dxKm("ndb", 362500, "NDB 23:00\xe2\x80\x93" "00:00 UTC \xc2\xb7 19 beacons \xc2\xb7 furthest TS 9477 km \xc2\xb7 best HEN 20 dB", LA, LO) == 0,
+       "NDB is left out of DX: a card's \"furthest TS 9477 km\" is not measured");
     ok(dxKm("ndb", 362500, "NDB \xc2\xb7 2026-12-04 \xc2\xb7 map of the 14 beacons heard", LA, LO) == 0, "an NDB map card: none");
 
     std::printf("THE SEARCH WORDS\n");
@@ -159,6 +159,12 @@ int main() {
     {   const std::string j = s.listJson("", 25, 0);
         ok(j.find("\"total\":36") != std::string::npos && j.find("\"dx\":2000") == std::string::npos && j.find("\"sort\"") == std::string::npos,
            "no view: the list as before (total 36, no dx / sort echoed)"); }
+    {   // ★ NDB left out of DX (Stuart 12-04): saved with a place, its card carries no "dx" and never matches the DX key
+        const std::string n = add("ndb", 362500, "NDB \xc2\xb7 2026-12-03 \xc2\xb7 131 beacons heard \xc2\xb7 furthest TS 9477 km", T + 50, true);
+        ok(s.indexText().find("furthest TS 9477 km\"") != std::string::npos && count(s.indexText(), "\"dx\":") == 33, "an NDB card saved with a place: no \"dx\" written");
+        const std::string j = s.listJson("", 25, 0, std::string(), 0, 0, 0, gallery::ListView{ 1000, {}, false });
+        ok(j.find(n) == std::string::npos && num(s.listJson("ndb", 25, 0), "total") == 1, "…and DX ≥ 1,000 km leaves it out (it is still listed under NDB)");
+        ok(num(s.listJson("", 25, 0), "dxMax") == bkk, "…nor does it raise dxMax (still Bangkok, " + std::to_string(bkk) + " km, not the NDB's 9,477)"); }
     rmTree(dir);
 
     std::printf("ROTATE (?rot=, vibe_gallery_rotate.h — the DWD schedule is sent sideways)\n");

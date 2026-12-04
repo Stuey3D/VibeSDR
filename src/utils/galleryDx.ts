@@ -4,7 +4,7 @@
  * was missed in the list). ONE copy of the rules for both clients: the web (galleryPanel.ts) and the app (GalleryOverlay).
  *
  * The server measures each item's transmitter distance (vibe_gallery_dx.h — WEFAX and NAVTEX from the station the title
- * names and the receiver's place; NDB from the card's own "furthest … km") and sends it as the item's "dx" (km). It
+ * names and the receiver's place; NDB cards are left out, Stuart 12-04) and sends it as the item's "dx" (km). It
  * filters and sorts for us: gallery.json ?dx=<km> (only items at least that far), ?sort=dx (furthest first), ?find=<words>
  * (title, frequency, a WEFAX station's country — every word, any case; q= was already the quality filter). Each narrows
  * the page and its "total", so the pager keeps working. Its answer says "dxMax" (the furthest measured item in the whole
@@ -84,8 +84,8 @@ export function galleryDxBadge(dx: unknown, km: number): string {
 export function galleryDxLabel(km: number): string { return `DX ≥ ${galleryKm(galleryDxOf(km))} KM`; }
 /** Its menu's rows: "1,000 km" … */
 export function galleryDxStepLabel(km: number): string { return `${galleryKm(km)} km`; }
-export const GALLERY_DX_HINT = 'Only items from transmitters at least this far away — WEFAX and NAVTEX stations, '
-  + 'and the furthest beacon on an NDB card. Measured from this server’s own location.';
+export const GALLERY_DX_HINT = 'Only items from transmitters at least this far away — WEFAX and NAVTEX stations. '
+  + 'Measured from this server’s own location.';
 export const GALLERY_FAR_LABEL = 'FURTHEST FIRST';
 export const GALLERY_FIND_PLACEHOLDER = 'Search: station, call sign or frequency';
 

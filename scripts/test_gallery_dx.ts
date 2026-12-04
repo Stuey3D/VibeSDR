@@ -20,7 +20,7 @@ ok(galleryKm(9560) === '9,560' && galleryKm(412) === '412' && galleryKm(12345.6)
 
 // ── the badge (DX on or off, by the threshold) ──
 ok(galleryDxBadge(9560, 2000) === 'DX 9,560 km', 'Tokyo at 9,560 km: "DX 9,560 km"');
-ok(galleryDxBadge(1672, 2000) === '' && galleryDxBadge(1672, 1000) === 'DX 1,672 km', 'an NDB at 1,672 km: a badge only under 1,000 km');
+ok(galleryDxBadge(1672, 2000) === '' && galleryDxBadge(1672, 1000) === 'DX 1,672 km', 'an item at 1,672 km: a badge only under 1,000 km');
 ok(galleryDxBadge(2000, 2000) === 'DX 2,000 km', 'exactly the threshold counts (the server\'s ≥)');
 ok(galleryDxBadge(undefined, 1000) === '' && galleryDxBadge(0, 1000) === '' && galleryDxBadge('x', 1000) === '', 'not measured: no badge');
 ok(galleryDxLabel(5000) === 'DX ≥ 5,000 KM', 'the key while on: "DX ≥ 5,000 KM"');

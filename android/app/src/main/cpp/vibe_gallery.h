@@ -1363,11 +1363,11 @@ private:
     }
     /** ★★ b101 a line's DX distance (km, 0 = not measured): its own "dx" (written when it was saved), else measured now
      *  from its title and this server's place (an older build's line) — only for the kinds that can be measured, so the
-     *  whole-index read pays the title lookup for WEFAX / NAVTEX / NDB lines alone. */
+     *  whole-index read pays the title lookup for WEFAX / NAVTEX lines alone. */
     static int lineDx(const std::string& l, const std::string& k) {
         const size_t p = l.find(",\"dx\":");
         if (p != std::string::npos) return gallerydx::whole(std::strtod(l.c_str() + p + 6, nullptr));
-        if (k != "wefax" && k != "navtex" && k != "ndb") return 0;
+        if (k != "wefax" && k != "navtex") return 0;   // ★ NDB left out of DX (Stuart 12-04)
         return gallerydx::dxKm(k, lineNum(l, "hz"), lineStr(l, "title"), home().lat.load(), home().lon.load());
     }
     void ingest(const std::string& dir, uint64_t off, const std::string& l) const {

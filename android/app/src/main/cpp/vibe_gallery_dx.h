@@ -11,8 +11,8 @@
 //     · NAVTEX — the station the title names ("B · Oostende, Belgium 🇧🇪 · …", navtex::labelOf), looked up by its letter,
 //                its band (from the dial) and its name; an "A or B?" pair, a text-named station the table lacks, or
 //                "Station G" = not measured.
-//     · NDB    — the card's own "furthest KER 412 km" (vibe_ndb_gallery.h: the furthest LISTED beacon, unlikely ones
-//                already left out) — the catch of that hour / day.
+//     ✗ NDB — LEFT OUT (Stuart 12-04): an NDB card's "furthest" is one beacon among dozens, often a doubtful ID (the
+//                RX888's cards said 9,477 and 15,148 km); it would crowd the DX list. ndbFurthest() stays for reference only.
 //   Everything else (FT8 summaries span a hundred stations; RTTY / SITOR runs name no station) = 0, "not measured": the
 //   clients' DX key leaves it out, and a server whose gallery holds no measured item at all draws no DX key.
 // ★ Pure: no I/O. 0 = not measured (a real 0 km does not occur at DX thresholds of 1,000 km and up).
@@ -84,7 +84,7 @@ inline const navtex::Station* navtexStation(const std::string& title, double dia
     return nullptr;
 }
 
-/** An NDB card's "furthest KER 412 km" → 412; 0 = none said. */
+/** An NDB card's "furthest KER 412 km" → 412; 0 = none said. ★ NOT used by dxKm (NDB is left out of DX, Stuart 12-04). */
 inline int ndbFurthest(const std::string& title) {
     const size_t p = title.find("furthest ");
     if (p == std::string::npos) return 0;
@@ -99,7 +99,6 @@ inline int ndbFurthest(const std::string& title) {
 
 /** ★ THE ONE RULE: an item's DX distance in km (0 = not measured) from its kind, dial, title and the receiver's place. */
 inline int dxKm(const std::string& kind, double dialHz, const std::string& title, double homeLat, double homeLon) {
-    if (kind == "ndb") return ndbFurthest(title);
     if (!placeOk(homeLat, homeLon)) return 0;
     if (kind == "wefax") {
         const wefaxst::Station* s = wefaxStation(title, dialHz);
