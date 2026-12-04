@@ -339,6 +339,10 @@ public:
         if (!sstv_) {
             if (op == 0x02 && n == 1) { save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2; return; }
             if (op == 0x03 && n == 1) { save(false); return; }
+            // ★★★ b101 0x06: the decoder ended the picture without a stop tone (noise, abandoned, its watchdog) — saved now,
+            //     PARTIAL (never held open until the next start: Wiluna 7533.1, 12-03, open 6 h 20 min, its capture window
+            //     running on with it)
+            if (op == 0x06 && n == 1) { save(true); return; }
             // ★ 0x04 <phase>: a start tone (1) or phasing (2) heard — whatever is drawn next belongs to a real chart
             if (op == 0x04 && n == 2) {
                 // ★★ b101 a background picture's tail: where the decoder said the chart went back to noise (3 → 0). If it

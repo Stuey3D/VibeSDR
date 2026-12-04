@@ -619,11 +619,13 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             ++stats_.abandoned;
             st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
+            if (onEnd) onEnd();   // ★★★ b101 the gallery's copy ends with it (it drops one this short)
         } else if (noiseRun_ >= kNoiseEnd) {
             std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 ended, waiting for the next", kNoiseEnd);
             diag_(b);
             st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
+            if (onEnd) onEnd();   // ★★★ b101 …and the gallery's copy is saved now, PARTIAL — never held open for the next start
         }
     }
 
@@ -637,6 +639,16 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     else if (st_ == St::Image && autoStart_) p = holding_() ? 3 : 0;   // ★★ b101 the gallery trims a picture's tail at its last 3 → 0
     else p = lookOn_ ? 3 : 0;
     setPhase_(p);
+}
+
+void WefaxDecoder::endPicture(const std::string& why) {
+    if (!inPicture_) return;
+    diag_(why);
+    inPicture_ = false; fromNoise_ = false;
+    look_.clear(); lookOn_ = false;
+    if (autoStart_) st_ = St::Wait;   // background: back to waiting for a start tone (or a chart out of the noise)
+    setPhase_(0);
+    if (onEnd) onEnd();
 }
 
 } // namespace vibe

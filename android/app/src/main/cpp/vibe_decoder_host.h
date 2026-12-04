@@ -1481,7 +1481,7 @@ private:
         if (starts) { archiveLocked_(kind); replay_.clear(); replayBytes_ = 0; replayDoneSeq_ = 0; }
         // ★ WEFAX 0x03 "transmission complete", SSTV 0x05 "image complete": the picture is finished — stamped now, so a
         //   listener who left AFTER it finished is not sent it again
-        const bool ends = (kind == 1 && n == 1 && d[0] == 0x03) || (kind == 2 && d[0] == 0x05);
+        const bool ends = (kind == 1 && n == 1 && (d[0] == 0x03 || d[0] == 0x06)) || (kind == 2 && d[0] == 0x05);   // ★★★ b101 0x06 too
         if (ends) { std::lock_guard<std::mutex> gl(gapMtx_); replayDoneSeq_ = ++gapSeq_; }
         // ★ mid-picture (midPicture): from its start to its end
         if (starts) pictureSince_.store(steadySecs(), std::memory_order_relaxed);
@@ -1590,6 +1590,7 @@ private:
             toneMeter_.reset(new capq::ToneMeter(capq::ToneMeter::wefax()));   // ★★ beta98 the gallery strip's SNR
             imageKind_.store(1, std::memory_order_relaxed);
             wefax_->onLine = [this](uint32_t ln, uint32_t w, const uint8_t* px) {
+                wefaxLastLine_ = steadySecs(); ++wefaxOpenLines_;   // ★★★ b101 the watchdog's clock (wefaxWatchdogLocked_)
                 std::vector<uint8_t> m(9 + w);
                 m[0] = 0x01;
                 m[1] = (uint8_t)(ln >> 24); m[2] = (uint8_t)(ln >> 16); m[3] = (uint8_t)(ln >> 8); m[4] = (uint8_t)ln;
@@ -1598,7 +1599,11 @@ private:
                 broadcast(m.data(), m.size());
             };
             wefax_->onStart = [this]() { uint8_t b = 0x02; broadcast(&b, 1); };
-            wefax_->onStop  = [this]() { uint8_t b = 0x03; broadcast(&b, 1); };
+            wefax_->onStop  = [this]() { wefaxOpenLines_ = 0; uint8_t b = 0x03; broadcast(&b, 1); };
+            // ★★★ b101 0x06: the picture is over WITHOUT its stop tone (noise, abandoned, the watchdog) — the gallery saves what
+            //     was drawn, PARTIAL, at once. Older clients ignore the opcode.
+            wefax_->onEnd   = [this]() { wefaxOpenLines_ = 0; uint8_t b = 0x06; broadcast(&b, 1); };
+            wefaxLastLine_ = steadySecs(); wefaxOpenLines_ = 0;
             // ★ 0x04 <phase> — start tone / phasing / image / stop tone, on change (older clients ignore it).
             wefax_->onPhase = [this](int ph) { uint8_t b[2] = { 0x04, (uint8_t)ph }; broadcast(b, 2); };
             // ★★ WHY a chart was or was not phased (2026-10-07) — into the log, so Export logs answers it after a miss.
@@ -3000,8 +3005,18 @@ private:
         else vibeDecoderThread("vibe-decode");
         std::unique_lock<std::mutex> lk(qM_);
         for (;;) {
-            qCv_.wait(lk, [this] { return !q_.empty() || !qi_.empty() || !qc_.empty() || qStop_; });
+            // ★★★ b101 never asleep for ever: every few seconds the WEFAX watchdog looks, audio or none (a paused background VFO
+            //     sends nothing at all — Wiluna 12-03, a chart held open 6 h 20 min)
+            const bool work = qCv_.wait_for(lk, std::chrono::seconds(kWatchdogTickS),
+                                            [this] { return !q_.empty() || !qi_.empty() || !qc_.empty() || qStop_; });
             if (qStop_) return;
+            if (!work || steadySecs() - watchdogAt_ >= kWatchdogTickS) {
+                watchdogAt_ = steadySecs();
+                lk.unlock();
+                { std::lock_guard<std::mutex> dl(decMtx_); wefaxWatchdogLocked_(); }
+                lk.lock();
+                if (!work) continue;
+            }
             if (!qc_.empty()) {   // ★ PAGING's channel IQ — small, so before the skimmer's and the audio
                 IqBlock b = std::move(qc_.front());
                 qc_.pop_front();
@@ -3241,6 +3256,33 @@ public:
         return RadarMode::Off;
     }
 private:
+    /** ★★★ b101 THE WEFAX WATCHDOG (Stuart 12-04, after Wiluna 7533.1 stayed "in chart" from 20:14 to 02:35): a chart ALWAYS
+     *  ends — never waiting for ever for a stop tone. (1) No picture line for kWefaxNoLinesS (the audio stopped: a background
+     *  VFO paused for a listener or the budget, the radio moved away, the dial changed mode) → over. (2) Longer than
+     *  kWefaxMaxChartS since its start → over (the longest charts: ~1800 lines at 60 LPM ≈ 30 min). Either way the decoder
+     *  ends it (onEnd → 0x06): the gallery saves what was drawn, PARTIAL, and a background decoder waits for the next start.
+     *  A listener's free run with no start: its gallery copy is closed the same way when its lines stop. decMtx_ held. */
+public:
+    static constexpr int kWatchdogTickS = 5;
+    static double& wefaxNoLinesS() { static double s = 120.0; return s; }       ///< tests shorten it
+    static double& wefaxMaxChartS() { static double s = 45.0 * 60.0; return s; }
+private:
+    void wefaxWatchdogLocked_() {
+        if (!wefax_) return;
+        const double now = steadySecs(), since = pictureSince_.load(std::memory_order_relaxed);
+        char b[200];
+        if (wefaxOpenLines_ > 0 && now - wefaxLastLine_ > wefaxNoLinesS()) {
+            std::snprintf(b, sizeof b, "no picture line for %.0f s (the audio stopped) \xe2\x80\x94 the chart is over, saved as far as it got",
+                          now - wefaxLastLine_);
+            if (wefax_->inPicture()) wefax_->endPicture(b);
+            else { log(std::string("wefax: ") + b + (env_.wefaxHourly.empty() ? std::string() : " [" + env_.wefaxHourly + "]"));
+                   wefaxOpenLines_ = 0; uint8_t e = 0x06; broadcast(&e, 1); }
+        } else if (since > 0 && now - since > wefaxMaxChartS() && wefax_->inPicture()) {
+            std::snprintf(b, sizeof b, "the chart has run %.0f min with no stop tone \xe2\x80\x94 longer than any chart: ended, saved as far as it got",
+                          (now - since) / 60.0);
+            wefax_->endPicture(b);
+        }
+    }
     /** ★★★ b101-iq-decoders2 Is what runs here (decMtx_ held, just built) a decoder that reads AUDIO? Everything that set
      *  active_ and reads neither the HF data path, packet's / paging's / navaids' channel IQ nor a skimmer's slice. */
     bool audioDecoderRunningLocked_() const {
@@ -3654,7 +3696,9 @@ private:
     int   textSlot_ = -1;
     std::atomic<bool> active_{false};
     std::atomic<int>  imageKind_{0};          // 0 none · 1 WEFAX · 2 SSTV — what record() keeps
-    std::atomic<double> pictureSince_{0.0};   // ★ steadySecs() the picture in progress began; 0 = none (midPicture)
+    std::atomic<double> pictureSince_{0.0};
+    double wefaxLastLine_ = 0, watchdogAt_ = 0;   // ★★★ b101 the WEFAX watchdog (decMtx_ / the decode thread)
+    uint64_t wefaxOpenLines_ = 0;               //     lines since the last end (0x03 / 0x06)   // ★ steadySecs() the picture in progress began; 0 = none (midPicture)
     std::mutex textMtx_;
     std::string textBuf_, morse_;
     std::vector<NavtexRx::Counts> nvCounts_;   // ★ NAVTEX per-message FEC counts, sent after the text (0x07)
