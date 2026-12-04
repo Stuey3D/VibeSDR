@@ -288,6 +288,7 @@ static void midChart() {
     int t2 = -1;
     if (bg::BgRegistry::makeRoomForListener(lis, dir)) t2 = lis.claim();
     ok(t2 >= 0 && !runningRank(dir, "M", 2), "a second listener: only the mid-chart VFO is left running, so it goes");
+    TapFinisher::shared().drain();   // ★★★ b101-bg-stall a background chart is written off the pausing thread (TapFinisher)
     const std::string wl = s.listJson("wefax", 10);
     ok(wl.find("\"partial\":true") != std::string::npos && wl.find("\"hz\":4608100") != std::string::npos,
        "...and its chart so far is saved, partial: " + wl.substr(0, 160));

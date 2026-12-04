@@ -447,6 +447,8 @@ static void bench(double seconds) {
                 wall, 100.0 * used / wall, used / wall);
     std::printf("  of which the kernel (system time: thread wake-ups, locks): %.1f %% of one core\n", 100.0 * (s1 - s0) / wall);
     std::printf("  dropped samples: %llu\n", (unsigned long long)r.droppedSamples());
+    std::printf("  worker: its cuts %.1f %% of one core; longest stretch %.0f ms, %llu over 200 ms; longest other hold of the channel lock %.0f ms\n",
+                100.0 * (r.workerCpuNs() / 1e9) / std::max(1.0, wall + warm), r.stallMaxMs(), (unsigned long long)r.stallsOver(), r.chanHoldMaxMs());
     // ★ the runner's own figures per category (its accounting: each VFO's cut + demodulator + decoder)
     {
         std::map<std::string, double> cat;
