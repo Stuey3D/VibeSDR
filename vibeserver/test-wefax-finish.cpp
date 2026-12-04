@@ -43,7 +43,9 @@ static bool readAll(const std::string& p, std::vector<uint8_t>& out) {
     return true;
 }
 template <class T> static T rd(const uint8_t*& p) { T v; std::memcpy(&v, p, sizeof v); p += sizeof v; return v; }
-static const char* viaName(int v) { return v == 1 ? "border" : v == 2 ? "strip" : v == 3 ? "margin" : v == 4 ? "bar" : "-"; }
+static const char* viaName(int v) { return v == 1 ? "border" : v == 2 ? "strip" : v == 3 ? "margin" : v == 4 ? "bar" : v == 5 ? "paper" : "-"; }
+/** ★ Golden charts the paper fallback may decide (the client found nothing on them: 7 world-corpus late joins, 12-04) — parity(). */
+static const int PAPER_GOLDEN_MAX = 8;
 
 // ── 1. parity ──
 static int parity() {
@@ -61,7 +63,7 @@ static int parity() {
         pclose(p);
     }
     CHECK(names.size() >= 40, "golden cases listed: %zu", names.size());
-    int decisionsSame = 0, worst = 0, barCases = 0; size_t pixDiff = 0, pixAll = 0; double msMax = 0;
+    int decisionsSame = 0, worst = 0, barCases = 0, paperCases = 0; size_t pixDiff = 0, pixAll = 0; double msMax = 0;
     for (const std::string& n : names) {
         const std::string cmd = "node --no-warnings scripts/wefax-finish-golden.ts --case '" + n + "' '" + dir + "'";
         if (std::system(cmd.c_str()) != 0) { CHECK(false, "%s: golden run failed", n.c_str()); continue; }
@@ -85,6 +87,21 @@ static int parity() {
         /* ★★ b101 THE WEAK CHART'S BAR (vibe_wefax_bar.h) is the server's alone, and only where the client found NOTHING:
          *  there the decisions are meant to differ — held to that (the TS neither aligned nor phased it), and to the right
          *  answer where the case knows it (a black strip joined late: its siblings at other stations align to 379 / +0.020). */
+        /* ★★ b101 …and THE BLANK PAPER MARGIN (vibe_wefax_paper.h), likewise the server's alone, only where the client and
+         *  the bar found nothing. */
+        if (r.via == wf::VIA_PAPER) {
+            paperCases++;
+            CHECK(!eHasAl && !eAtEdge, "%s: the paper fallback ran on a chart the client aligned (TS moved %d edge %d)", n.c_str(), eHasAl, eAtEdge);
+            /* the world corpus's late joins are its phased charts rolled 611 px (wefax-finish-golden.ts receive): the client leaves
+             *  them split there; the paper seams them in the chart's own white margin — the original's line start (611) or
+             *  within the margin of it (NOAA's margins are not even each side: 582…713 on the 7 of 12-04, each checked by eye
+             *  to come out whole). Anything else moved by it is a fault. */
+            CHECK(n.size() > 8 && n.compare(n.size() - 8, 8, "-late900") == 0 && std::abs(r.shift - 611) <= 120,
+                  "%s: the paper fallback moved it to %d (only a late join, seamed within its margin of 611)", n.c_str(), r.shift);
+            std::printf("   %-44s %4ux%-4u PAPER (server only; the client found nothing) shift %5d margin %d px  %.0f ms\n",
+                        n.c_str(), w, h, r.shift, r.paperLen, ms);
+            continue;
+        }
         if (r.via == wf::VIA_BAR) {
             barCases++;
             CHECK(!eHasAl && !eAtEdge, "%s: the bar fallback ran on a chart the client aligned (TS moved %d edge %d)", n.c_str(), eHasAl, eAtEdge);
@@ -109,9 +126,12 @@ static int parity() {
                     r.crisp ? "crisp" : "as-is", mx, ms);
     }
     rmdir(dir);
+    std::printf("   paper margin (server only): %d golden charts\n", paperCases);
     std::printf("   decisions identical on %d of %zu charts (+ %d the client could not align, the server's bar did); pixels: max |Δ| %d, %zu of %zu differ; slowest %.0f ms\n",
                 decisionsSame, names.size(), barCases, worst, pixDiff, pixAll, msMax);
     CHECK(barCases <= 3, "the bar fallback ran on %d golden charts (expected only the rare one the client misses)", barCases);
+    CHECK(paperCases <= PAPER_GOLDEN_MAX, "the paper fallback ran on %d golden charts (expected at most %d)", paperCases, PAPER_GOLDEN_MAX);
+    CHECK(paperCases >= 1, "the paper fallback never ran on the world corpus's late joins (it seamed 7 of them in their margins)");
     return 0;
 }
 
@@ -288,10 +308,126 @@ static void weakBar() {
     }
 }
 
+// ── 2c. ★★ b101 no bar at all: the chart's own blank paper margin (vibe_wefax_paper.h) ──
+/** A DDK-like chart with NO header bar and a TICKED frame with long gaps (dark on ~45 % of the lines of every other 160 —
+ *  not down the whole look, so bandConfirmed declines it, as it did the 10:07 ice chart's ticked scale):
+ *  white paper, the map from `mapL` to `mapR` (isobars + a grid), a white margin outside it, rolled `roll` px, noise σ.
+ *  `marginRows`: the margin is blank only on rows < marginRows (below, the map runs edge to edge). */
+static std::vector<uint8_t> paperChart(int H, int roll, double sigma, int mapL = 110, int mapR = 1690, int marginRows = 1 << 30,
+                                       int gapAt = -1) {
+    std::vector<uint8_t> px((size_t)W * H), r(W);
+    for (int y = 0; y < H; y++) {
+        std::fill(r.begin(), r.end(), 245);
+        const bool full = y >= marginRows;
+        const int L = full ? 0 : mapL, R = full ? W - 1 : mapR;
+        for (int x = L + 4; x < R - 4; x += 2) if (rnd() < 0.10) r[x] = r[x + 1] = 40;   // the map's detail (real ones: 13–25 %)
+        for (int c = L + 60; c < R; c += 150) r[c] = r[c + 1] = 30;                         // meridians
+        if (y % 90 < 2) for (int x = L; x <= R; x++) r[x] = 30;                               // parallels
+        for (int c : {400, 900, 1300}) { const int cx = (int)wf::jsRound(c + 70 * std::sin((y + c) / 80.0)); r[cx] = r[cx + 1] = 20; }
+        if (!full && (y / 160) % 2 == 0 && (y / 6) % 9 < 4) { r[L] = r[L + 1] = r[R] = r[R - 1] = 15; }   // ticked frame, gaps
+        if (gapAt >= 0) for (int x = gapAt; x < gapAt + 200; x++) r[x] = 245;                // a second white column band
+        for (int x = 0; x < W; x++) {
+            const double v = r[(x + roll) % W] + (sigma > 0 ? sigma * gauss() : 0);
+            px[(size_t)y * W + x] = (uint8_t)std::max(0.0, std::min(255.0, v));
+        }
+    }
+    return px;
+}
+static void paperMargin() {
+    std::printf("── 2c. no bar: the blank paper margin (vibe_wefax_paper.h) ──\n");
+    // the margin runs from mapR (1690) round to mapL (110): 229 px wide, centre (1690 + 1919) / 2 ≈ 1804 → rolled 700: 1104
+    const int H = 1269, roll = 700, want = wf::wrapi(1804 - roll, W);
+    for (double sigma : {0.0, 30.0}) {
+        std::vector<uint8_t> px = paperChart(H, roll, sigma);
+        const auto t0 = std::chrono::steady_clock::now();
+        const vibe::wefaxpaper::Found m = vibe::wefaxpaper::find(px.data(), W, H, nullptr, 0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const wf::Result r = wf::finishChart(px.data(), W, H, nullptr, 7878100);
+        std::printf("   margin rolled to mid-line, σ %.0f: found %d at %d len %d seam %d (want %d) held %.0f %% rival %d  %.1f ms; finisher via %s shift %d\n",
+                    sigma, m.ok, m.at, m.len, m.seam, want, m.held * 100, m.rival, ms, viaName(r.via), r.shift);
+        CHECK(m.ok && !m.phased && std::abs(m.seam - want) <= 6, "the paper margin (σ %.0f): found %d seam %d, want %d", sigma, m.ok, m.seam, want);
+        CHECK(r.via == wf::VIA_PAPER && r.hasAl && std::abs(r.shift - want) <= 6 && r.slant == 0, "finishChart (σ %.0f): via %s shift %d", sigma, viaName(r.via), r.shift);
+        // after: white at both ends of every sampled line, the map's frame ~110 px in from each
+        int ok = 0;
+        for (int y = 30; y < H; y += 40) {
+            const uint8_t* row = &px[(size_t)y * W];
+            int dark = 0;
+            for (int x = 0; x < 90; x++) dark += (row[x] < 128) + (row[W - 1 - x] < 128);
+            if (dark <= (sigma > 0 ? 12 : 0)) ok++;
+        }
+        CHECK(ok >= 30, "after finishing the margin is not at the line's ends (%d of 31 sampled lines)", ok);
+    }
+    {   // NEVER A GUESS: each of these is left exactly as received
+        std::vector<uint8_t> phased = paperChart(H, 0, 0);                      // margin already across the line's end
+        const vibe::wefaxpaper::Found a = vibe::wefaxpaper::find(phased.data(), W, H, nullptr, 0);
+        CHECK(!a.ok || a.phased, "a phased chart's margin (across the line's end) moved: seam %d", a.seam);
+        std::vector<uint8_t> keep = phased; const wf::Result ra = wf::finishChart(phased.data(), W, H, nullptr, 7878100);
+        CHECK(!ra.hasAl, "a phased no-bar chart was moved (via %s shift %d)", viaName(ra.via), ra.shift);
+        std::vector<uint8_t> half = paperChart(H, roll, 0, 110, 1690, H / 2);   // blank only in the top half: a light patch
+        const vibe::wefaxpaper::Found b = vibe::wefaxpaper::find(half.data(), W, H, nullptr, 0);
+        CHECK(!b.ok, "a margin only half way down taken (held %.0f %%)", b.held * 100);
+        std::vector<uint8_t> two = paperChart(H, roll, 0, 110, 1690, 1 << 30, 700);   // two equal white bands: which?
+        const vibe::wefaxpaper::Found c = vibe::wefaxpaper::find(two.data(), W, H, nullptr, 0);
+        CHECK(!c.ok, "two equal white bands: took one at %d (rival %d)", c.seam, c.rival);
+        std::vector<uint8_t> edge = paperChart(H, roll, 0, 0, W - 1);           // edge-to-edge map: no margin
+        const vibe::wefaxpaper::Found d = vibe::wefaxpaper::find(edge.data(), W, H, nullptr, 0);
+        CHECK(!d.ok, "an edge-to-edge map: a margin found at %d len %d", d.seam, d.len);
+        std::vector<uint8_t> noise((size_t)W * H);
+        for (auto& v : noise) v = (uint8_t)std::max(0.0, std::min(255.0, 128 + 60 * gauss()));
+        const vibe::wefaxpaper::Found e = vibe::wefaxpaper::find(noise.data(), W, H, nullptr, 0);
+        CHECK(!e.ok, "pure noise: a margin found at %d", e.seam);
+        std::vector<uint8_t> blank((size_t)W * H, 245);
+        const vibe::wefaxpaper::Found g = vibe::wefaxpaper::find(blank.data(), W, H, nullptr, 0);
+        CHECK(!g.ok, "a blank page: a margin found");
+        std::vector<uint8_t> strip = weakChart(1200, 900, 72, 0, 0);           // a clean strip chart is the client's
+        const wf::Result rs = wf::finishChart(strip.data(), W, 1200, nullptr, 0);
+        CHECK(rs.via == wf::VIA_STRIP && !rs.paperTried, "a clean strip chart: via %s (paper tried %d)", viaName(rs.via), rs.paperTried);
+        std::printf("   phased / half-page / two bands / edge-to-edge / noise / blank: none taken; a strip chart: the client's rule\n");
+    }
+    {   // the real charts (Stuart's RX888 gallery; ~/VibeSDR-test-audio). seam −1 = must be left exactly as received.
+        struct Case { const char* dir; const char* f; double dial; int seam; const char* why; } cases[] = {
+            // Pinneberg 7880 12-04 10:07 ICE CHART, saved split mid-map. The simultaneous 3855 copy scores it −727 px
+            // (1809 − 727 = 1082); Stuart by hand: SHIFT ≈ +1100 (10-px keys). The 13882.5 copy: the same chart, ~10 px over.
+            {"wefax-simulcast-2026-12/png", "20261204-100725-wefax-7878k1-bf93.png", 7878100, 1082, "ice chart 7880"},
+            {"wefax-simulcast-2026-12/png", "20261204-100726-wefax-13880k6-054a.png", 13880600, 1072, "ice chart 13882.5"},
+            // DDK North Sea SST 12-04 09:45, split mid-map on 7880 AND 3855 alike: both seamed in the white between the panels
+            {"wefax-simulcast-2026-12/png", "20261204-094535-wefax-7878k1-5602.png", 7878100, 839, "North Sea SST 7880"},
+            {"wefax-simulcast-2026-12/png", "20261204-094536-wefax-3853k1-2c59.png", 3853100, 839, "North Sea SST 3855"},
+            // DDK surface analysis 12-01 12:38, split mid-map
+            {"wefax-gallery-rx888-2026-12-02", "20261201-123843-wefax-7878k1-9f7b.png", 7878100, 1478, "surface analysis 7880"},
+            // NEVER MOVED: DDK 12-02 10:50, its header gap at the line's end (phased) beside a 155 px white band just inside it;
+            // Boston NMF 4235 / 6340.5 12-03, half the line no picture at all (a light REGION, not a margin); the 10:07 ice
+            // chart's 3855 copy, its margin already across the line's end
+            {"wefax-gallery-rx888-2026-12-02", "20261202-105005-wefax-7878k1-f779.png", 7878100, -1, "DDK phased by its header"},
+            {"wefax-simulcast-2026-12/png", "20261203-080504-wefax-4233k1-f867.png", 4233100, -1, "Boston half-blank 4235"},
+            {"wefax-simulcast-2026-12/png", "20261203-084505-wefax-6338k6-20e2.png", 6338600, -1, "Boston half-blank 6340.5"},
+            {"wefax-simulcast-2026-12/png", "20261204-100725-wefax-3853k1-1d42.png", 3853100, -1, "ice chart 3855 (phased)"},
+        };
+        const char* home = std::getenv("HOME");
+        int ran = 0;
+        for (const Case& c : cases) {
+            std::vector<uint8_t> file;
+            if (!home || !readAll(std::string(home) + "/VibeSDR-test-audio/" + c.dir + "/" + c.f, file)) continue;
+            int w = 0, h = 0; std::vector<uint8_t> rgb;
+            if (!vibelrpt::burn::decodeRgb(std::string(file.begin(), file.end()), w, h, rgb).empty() || w != W) { CHECK(false, "%s unreadable", c.f); continue; }
+            std::vector<uint8_t> g((size_t)w * h);
+            for (size_t i = 0; i < g.size(); i++) g[i] = rgb[i * 3];
+            const wf::Result r = wf::finishChart(g.data(), w, h, nullptr, c.dial);
+            std::printf("   %-26s %s %dx%d: via %s moved %d shift %d (want %s%d) margin %d px\n", c.why, c.f, w, h, viaName(r.via), r.hasAl,
+                        r.shift, c.seam < 0 ? "unmoved " : "", c.seam < 0 ? 0 : c.seam, r.paperLen);
+            if (c.seam < 0) CHECK(!r.hasAl && r.via != wf::VIA_PAPER, "%s: moved %d via %s shift %d — must stay as received", c.why, r.hasAl, viaName(r.via), r.shift);
+            else CHECK(r.via == wf::VIA_PAPER && std::abs(r.shift - c.seam) <= 8, "%s: via %s shift %d, want ~%d", c.why, viaName(r.via), r.shift, c.seam);
+            ran++;
+        }
+        if (!ran) std::printf("   (the real charts are not on this machine — ~/VibeSDR-test-audio; that part NOT RUN)\n");
+    }
+}
+
 int main() {
     double ms = 0;
     properties(ms);
     weakBar();
+    paperMargin();
     std::printf("── 3. cost ──\n   a 1809×1291 Northwood-like chart: %.0f ms (align + crisp, this machine)\n", ms);
     CHECK(ms < 5000, "cost %.0f ms", ms);
     const int pr = parity();
