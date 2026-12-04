@@ -14,8 +14,8 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Defs, Line, Pattern, Polygon, Polyline, Rect } from 'react-native-svg';
 import { DECODER_FONT } from './DecoderShell';
-import { CAPTURE_HELP, captureChip, captureDetail, captureVerdict, graphGeometry, stripAt, stripCellWords, stripRuns,
-         type CaptureQuality } from '../utils/captureQuality';
+import { ACT_RADAR, ACT_TRACK, CAPTURE_HELP, actRuns, actWords, captureChip, captureDetail, captureVerdict, graphGeometry, stripAt,
+         stripCellWords, stripRuns, type CaptureQuality } from '../utils/captureQuality';
 
 export const OURS_BADGE = { bg: '#111111', fg: '#ffd23f' };
 
@@ -103,7 +103,31 @@ export function CaptureStrip({ q, height, onPick, width = 8 }: { q: CaptureQuali
   );
 }
 
+/** ★★ b101 THE ACTIVITY BAR beside the strip (`left` px in): where the radar canceller (violet, left half) and the tracking
+ *  filter (teal, right half) were active, line by line; a tap names the lines. No record of it: nothing. */
+export function CaptureActivity({ q, height, left = 10, width = 4, onPick }: { q: CaptureQuality | null; height: number; left?: number; width?: number; onPick?: (words: string) => void }) {
+  const runs = useMemo(() => actRuns(q), [q]);
+  if (!q || !runs.length || !(height > 0)) return null;
+  return (
+    <Pressable onPress={(e) => { if (onPick) onPick(actWords(q, e.nativeEvent.locationY / height)); }}
+               accessibilityRole="image" style={[st.act, { left, width, height }]}
+               accessibilityLabel={`Interference clean-up, line by line: active in ${runs.length} section${runs.length === 1 ? '' : 's'} (violet the radar canceller, teal the tracking filter)`}>
+      <Svg width={width} height={height}>
+        {runs.map((r, i) => (
+          <React.Fragment key={i}>
+            {r.radar && <Rect x={0} y={r.top * height} width={width / 2} height={Math.max(2, r.height * height)} fill={ACT_RADAR} />}
+            {r.track && <Rect x={width / 2} y={r.top * height} width={width / 2} height={Math.max(2, r.height * height)} fill={ACT_TRACK} />}
+          </React.Fragment>
+        ))}
+      </Svg>
+    </Pressable>
+  );
+}
+/** Does this record have an activity bar to draw? (The picture's box makes room for it.) */
+export const captureHasActivity = (q: CaptureQuality | null | undefined) => actRuns(q).length > 0;
+
 const st = StyleSheet.create({
+  act: { position: 'absolute', top: 0, borderRadius: 1, overflow: 'hidden', backgroundColor: 'rgba(128,128,128,0.25)' },
   inline: { fontFamily: DECODER_FONT, fontWeight: '700' },
   verdict: { marginBottom: 8 },
   vRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },

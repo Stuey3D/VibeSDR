@@ -322,6 +322,9 @@ flags_for() {
     # ★★ b101 the clean-room WEFAX receiver: its kernels vs scalar, grey scale, rates, detail, a whole transmission (decoders/radiofax.cpp)
     test-wefax-demod)      echo "-O2" ;;
     test-sstv-kernels)     echo "-O2" ;;   # ★ b101 SSTV v2: the receiver's NEON / SSE2 kernels against their references
+    # ★★ b101 SSTV: the gallery's SNR is the picture's (vibe_sstv_quality.h — calibration, the "−31 dB" case, static, the cq
+    #    format) and a misread header is overruled by the sync train (sstv_rx.cpp syncRecheck / shorterTrain). ~5 s.
+    test-sstv-snr)         echo "-O2 -I $VDSP -I $KISS" ;;
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
     #     the 10-field table, newest position / first heard / highest kept, a restart, midnight, the 300-row bound. Fast.
     test-posgal)           echo "-O2 -lpthread" ;;
@@ -651,6 +654,7 @@ deps_for() {
     test-ax25hs)        echo "$VDSP/ddc.cpp $VDSP/resampler.cpp" ;;
     test-wefax-phasing|test-wefax-demod) echo "android/app/src/main/cpp/decoders/radiofax.cpp" ;;   # ★ b101 the clean-room WEFAX receiver (decoders/radiofax.cpp)
     test-sstv-kernels) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp" ;;   # ★ b101 SSTV v2 (decoders/sstv_rx.cpp)
+    test-sstv-snr) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp $VDSP/fft.cpp" ;;   # ★ + TapAudio (the tracker / canceller half); kiss + pffft: cobjs_for
     test-drm|test-drm-signal|test-drm-constellation) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp" ;;   # ★ pffft + kiss from cobjs_for
     test-drm-faad|test-drm-ps-balance) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp $FAAD_LIB $XAAC_LIB" ;;
     test-drm-xaac) echo "$XAAC_LIB" ;;   # ★ after the source, like FAAD2   # ★ pffft + kiss from cobjs_for
@@ -701,7 +705,7 @@ cobjs_for() {
           || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
-    test-selcal|test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
+    test-sstv-snr|test-selcal|test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
       local d="$OUT/cobj-ndb"; mkdir -p "$d"
       for f in $VDSP/third_party/pffft/pffft.c $KISS/kiss_fft.c $KISS/kiss_fftr.c; do
         local o="$d/$(basename "$f" .c).o"
@@ -1481,6 +1485,8 @@ if node --no-warnings scripts/test_gallery_admin.ts; then pass=$((pass+1)); else
 if node --no-warnings scripts/test_gallery_dx.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 ROTATE in the gallery viewer (src/utils/galleryRotate.ts — web + app; the server half in test-gallery-dx.cpp).
 if node --no-warnings scripts/test_gallery_rotate.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 SHIFT + SLANT on a WEFAX chart in the gallery viewer (src/utils/galleryAlign.ts — web + app; the server half in test-gallery-dx.cpp).
+if node --no-warnings scripts/test_gallery_align.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 the gallery shows only the kind keys this server has (both clients) ──"
 if node --no-warnings scripts/test_gallery_kinds.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 app parity: the RTL DAB AGC row in the DAB SIGNAL pane (both clients, dabAgc.ts) ──"
@@ -1657,6 +1663,8 @@ if node --no-warnings scripts/test_snr_colour.ts >/dev/null; then pass=$((pass+1
 # ★★ beta98 the gallery's SNR + capture health rules the app and the web share (src/utils/captureQuality.ts): the server's
 #    record parsed, the verdict word for word, the strip's runs line for line at any height, the graph, parity with the C++
 if node --no-warnings scripts/test_capture_quality.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_capture_quality.ts"; fi
+# ★★ b101 the gallery's ACTIVITY BAR (cq "ca": where the radar canceller / tracking filter worked) — both clients + the server
+if node --no-warnings scripts/test_capture_activity.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_capture_activity.ts"; fi
 # ★★ NAVTEX STATIONS (V12 beta 4): scripts/navtex-stations/navtex-stations.json (NGA Pub. 117) → the clients' and the
 #    server's readers through scripts/gen-navtex-stations.mjs — stale output fails here. The rule's cases are in
 #    test_navtex.ts above and vibeserver/test-bgdecode.cpp.
@@ -2469,6 +2477,9 @@ if [ -x "$OUT/test-lora" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   #    and ⚠, the open picture's verdict, the strip exactly as tall as the picture with OUR loss striped at its line, a tap
   #    naming the lines, DETAILS + graph, DOWNLOAD WITH STRIP (?strip=1), the quality filters, no sideways scroll
   VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-web-gallery-snr.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★ b101 the viewer's WEFAX SHIFT / SLANT (?shift=&slant=, "al":true) and the ACTIVITY BAR (cq "ca") on a real server, 1280 / 390 px
+  VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-web-gallery-wefax-tools.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★ V12 2026-11-02 THE SHIPPING MAP: the NAVTEX fixtures + a ship store (test-ais-store --write) + a DSC distress call —
   #    the layers present, ships / DSC / arrows on the map, the KEY, a ship's card, DSC first from the gallery's DSC row

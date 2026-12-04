@@ -1942,6 +1942,10 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galRange .btn:last-child { border-radius: 0 6px 6px 0; }
 /* ★★ b101 THE DX KEY AND THE SEARCH — and the DX badge, filled so it reads on every theme (a rare catch, not a warning) */
 #galDx { gap: 4px; flex-wrap: wrap; align-items: center; }
+#galAlign { gap: 4px; flex-wrap: wrap; align-items: center; }
+#galAlign .galAlGrp { display: inline-flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
+#galAlign .galAlWord { font-size: 11px; letter-spacing: .06em; opacity: .75; margin: 0 2px 0 0; min-width: 3.6em; }
+#galAlign .galAlRead { margin: 0 0 0 4px; white-space: nowrap; }
 #galDx[hidden], #galDx [hidden] { display: none; }
 #galDx input[type="search"] { flex: 1 1 14em; min-width: 0; background: var(--pill-bg); border: 1px solid var(--btn-border);
   color: var(--btn-text); padding: 6px 8px; border-radius: 6px; font-family: inherit; font-size: 13px; }
@@ -1970,6 +1974,12 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
  *  (black, the server's ?strip=1 PNG the same) where capture was lost on OUR side. The outline SVG keeps to the picture. */
 #galImgWrap.strip { padding-left: 11px; }
 #galImgWrap.strip #galGeo { left: 11px; width: calc(100% - 11px); }
+/* ★★ b101 the ACTIVITY BAR beside the strip (captureQualityDom.ts paintAct): violet = the radar canceller, teal = the tracking filter */
+#galCapAct { position: absolute; left: 10px; top: 0; bottom: 0; width: 4px; border-radius: 1px; overflow: hidden; cursor: pointer; background: rgba(128,128,128,0.25); }
+#galCapAct[hidden] { display: none; }
+#galCapAct i { position: absolute; width: 50%; display: block; min-height: 2px; }
+#galImgWrap.strip.act { padding-left: 17px; }
+#galImgWrap.strip.act #galGeo { left: 17px; width: calc(100% - 17px); }
 #galCapStrip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: 2px; overflow: hidden; cursor: pointer; background: #5a5a5a; }
 #galCapStrip[hidden] { display: none; }
 #galCapStrip i { position: absolute; left: 0; right: 0; display: block; }
@@ -6276,6 +6286,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <!-- ★★★ b101 the owner's DELETE (admin only — galleryPanel.ts galDeleteOne): this item, after a confirm. -->
       <button class="btn galDanger" id="galDel" hidden>DELETE</button>
     </div>
+    <!-- ★★ b101 SHIFT + SLANT on a WEFAX chart (galleryPanel.ts galAlignPaint, src/utils/galleryAlign.ts): the server moves it
+         (?shift=&slant=), so DOWNLOAD saves it as shown. Only on a WEFAX chart, on a server that can. -->
+    <div class="btnRow" id="galAlign" hidden></div>
     <div class="hint" id="galViewMeta"></div>
     <div class="hint" id="galTrNote" hidden></div>
     <!-- ★★ beta96 a NAVTEX message's decode-quality bar, and the SNR strip down the left of its text (navtexSnrDom.ts) -->
@@ -6289,7 +6302,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <div class="hint" id="galCapAt" hidden></div>
     </div>
     <div class="hint" id="galOutlineWhy" hidden></div>
-    <div id="galImgWrap"><div id="galCapStrip" hidden></div><img id="galImg" alt="" hidden><svg id="galGeo" hidden aria-hidden="true"></svg></div>
+    <div id="galImgWrap"><div id="galCapStrip" hidden></div><div id="galCapAct" hidden></div><img id="galImg" alt="" hidden><svg id="galGeo" hidden aria-hidden="true"></svg></div>
   </div>
   <p class="hint" id="galNote"></p>
 </div>

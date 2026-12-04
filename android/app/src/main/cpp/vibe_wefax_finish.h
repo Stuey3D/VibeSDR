@@ -32,6 +32,8 @@
 #include <limits>
 #include <vector>
 
+#include "vibe_wefax_bar.h"
+
 #if defined(__clang__)
 #define VWF_EXACT _Pragma("clang fp contract(off)")
 #else
@@ -95,7 +97,8 @@ constexpr double STRIP_SOLID = 0.9, STRIP_SIDE_INK = 128;
 constexpr int STRIP_EDGE = 24, STRIP_GAIN = 8;
 constexpr double STRIP_INK = 225;
 
-enum Via : uint8_t { VIA_NONE = 0, VIA_BORDER = 1, VIA_STRIP = 2, VIA_MARGIN = 3 };
+enum Via : uint8_t { VIA_NONE = 0, VIA_BORDER = 1, VIA_STRIP = 2, VIA_MARGIN = 3,
+                     VIA_BAR = 4 };   ///< ★★ b101 server only: the weak chart's bar found by integration (vibe_wefax_bar.h)
 
 /** A view of rows 0..len-1; a null row was not received (or is skipped). Each row is W bytes. */
 struct Rows {
@@ -156,6 +159,7 @@ struct Result {
     bool looked = false, hasAl = false; int shift = 0; double slant = 0;   // the chart's state (st.al, st.slant drawn)
     Via via = VIA_NONE; bool atEdge = false, refined = false;
     bool crisp = false; double lo = 0, hi = 0;                              // levels used (crisp false = left as aligned)
+    bool barTried = false; double barContrast = 0;                          // ★★ b101 the weak-chart bar (VIA_BAR)
 };
 
 class Finisher {
@@ -704,6 +708,18 @@ public:
         res.looked = st.looked; res.hasAl = st.hasAl; res.via = st.via; res.atEdge = st.atEdge; res.refined = st.refined;
         res.shift = st.hasAl ? st.al.shift : 0;
         res.slant = st.hasSlant ? st.slant : station;
+        /* ★★ b101 A WEAK CHART'S BAR (vibe_wefax_bar.h): only when the client's own rules found nothing — not aligned and
+         *  not phased — the margin bar is looked for by integrating the whole page (column means over every content line,
+         *  a Hough-style search over the lean). At −3 dB the line-by-line strip test cannot see a bar the eye sees plainly;
+         *  this does. A chart the client aligns is decided exactly as before (the parity test holds). */
+        if (!st.hasAl && !st.atEdge) {
+            const wefaxbar::Found b = wefaxbar::find(px, W, H, got, station);
+            res.barTried = true;
+            if (b.ok) {
+                res.via = VIA_BAR; res.slant = b.slant; res.barContrast = b.contrast;
+                if (b.phased) res.atEdge = true; else { res.hasAl = true; res.shift = b.seam; }
+            }
+        }
         // 2. the levels: every received row as received
         uint32_t h[256] = {0};
         for (int y = 0; y < H; y++) if (rec(y)) { const uint8_t* r = px + (size_t)y * W; for (int x = 0; x < W; x++) h[r[x]]++; }

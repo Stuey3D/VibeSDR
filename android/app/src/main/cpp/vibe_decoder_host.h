@@ -559,14 +559,15 @@ public:
                   radarDial_ = 0; radarNote_.clear(); radarActive_ = false;
                   // ★★★ b101 WEFAX's tracking filter (on the analytic audio, the auto interference removal switch's too) and
                   //     chart mode (on the lines — cheap, always offered): "tracking" / "chart": "auto" (default) | "on" | "off"
-                  const bool wf = ext == "wefax";
+                  const bool wf = ext == "wefax" || ext == "sstv";   // ★★ b101 SSTV too (FM 1200–2300 Hz, test-sstv-snr)
                   auto modeOf = [&](const char* key) -> int {   // 0 off, 1 auto, 2 on
                       const std::string k = std::string("\"") + key + "\":\"";
                       const size_t at = msg.find(k); if (at == std::string::npos) return 1;
                       const std::string v = msg.substr(at + k.size(), 4);
                       return v.rfind("off", 0) == 0 ? 0 : v.rfind("on", 0) == 0 ? 2 : 1; };
                   track_.setMode(wf && rm != RadarMode::Off ? (FmTracker::Mode)modeOf("tracking") : FmTracker::Off);
-                  track_.setTone(1900.0, 400.0);
+                  if (ext == "sstv") { track_.setTone(1750.0, 550.0); track_.setAutoWindow(12.0, 30.0, 10.0, 32.0); }   // FmTracker::forSstv
+                  else { track_.setTone(1900.0, 400.0); track_.setAutoWindow(-1e9, FmTracker::kOnCnrDb, -1e9, FmTracker::kOffCnrDb); }
                   // ★ the strip ("Auto Interference Removal Standing By") appears only where a server says so
                   if (rm != RadarMode::Off) broadcastText(radarNoteJson(true, false, ""), -1); }
                 // ★ the developer capture (VIBE_DEC_AUDIO_DUMP): a new file set for this attach; nothing at all when unset
@@ -1666,6 +1667,16 @@ private:
             sstv_->onSync = [this]() { std::vector<uint8_t> m{ 0x04 }; sendSstv(m); };
             sstv_->onComplete = [this]() { std::vector<uint8_t> m; m.push_back(0x05); put32(m, 0); sendSstv(m); };
             sstv_->onRedrawStart = [this]() { std::vector<uint8_t> m{ 0x08 }; sendSstv(m); };
+            // ★★ b101 each line's sync score + band SNR → the gallery tap ONLY (0x0A; never a client): the picture's SNR is
+            //    the picture's own (vibe_sstv_quality.h), not the tone meter's
+            sstv_->onLineQuality = [this](int row, float sync, float snr) {
+                const DecoderTapPtr t = tap();
+                if (!t || row < 0) return;
+                const int s = (int)std::lround(std::max(-1.0f, std::min(1.0f, sync)) * 10000.0f), q = (int)std::lround(std::max(-300.0f, std::min(300.0f, snr)) * 100.0f);
+                const uint8_t m[9] = { 0x0A, (uint8_t)(row >> 24), (uint8_t)(row >> 16), (uint8_t)(row >> 8), (uint8_t)row,
+                                       (uint8_t)((uint16_t)s >> 8), (uint8_t)s, (uint8_t)((uint16_t)q >> 8), (uint8_t)q };
+                t->frame(m, sizeof m);
+            };
             log("decoder attached: sstv");
         } else if (ext == "time" || ext == "msf" || ext == "dcf77" || ext == "rwm" || ext == "wwv" || ext == "wwvb" || ext == "jjy" || ext == "tdf") {
             std::string which = ext == "time" ? str(msg, "station") : ext;
@@ -3254,6 +3265,7 @@ private:
     }
     /** ★★★ b101 the strip's words from every stage: "radar 40 Hz −17 dB · tracking · chart" (what is engaged), sent on change. */
     void cleanupNote_() {
+        cleanupToTap((radar_.engaged() ? 1 : 0) | (track_.engaged() ? 2 : 0));
         std::string nt = radar_.enabled() ? radar_.note() : std::string();
         auto add = [&](const char* w) { if (!nt.empty()) nt += " \xC2\xB7 "; nt += w; };
         if (track_.engaged()) add("tracking");
@@ -3278,9 +3290,21 @@ public:
     static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
     /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
     static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
+    /** ★★ b101 THE GALLERY'S ACTIVITY BAR: the interference clean-up's state (bit 0 the radar canceller engaged, bit 1 the
+     *  tracking filter) → this decoder's gallery tap ONLY (0x0C; never a client), on change. Public: a background channel's
+     *  canceller and tracker run on its slice, before its host (vibe_bgdecode.h), and say so here. Any thread. */
+    void cleanupToTap(int bits) {
+        bits &= 3;
+        if (cleanupTapBits_.exchange(bits, std::memory_order_relaxed) == bits) return;
+        if (const DecoderTapPtr t = tap()) { const uint8_t m[2] = { 0x0C, (uint8_t)bits }; t->frame(m, 2); }
+    }
     static RadarMode radarCancelFor(const std::string& ext) {
         if (radarOffForTest().load(std::memory_order_relaxed) || !radarAllowed().load(std::memory_order_relaxed)) return RadarMode::Off;
         if (ext == "wefax") return RadarMode::Centred;
+        // ★★ b101 SSTV (FM 1200–2300 Hz like WEFAX; test-sstv-snr's radar sweep: the picture's error halved or better in 9 of
+        //    12 scenes, no help in 2, worse in 1 (Robot 36 under +6 dB radar, a ruined picture either way); never engaged without radar
+        //    — the audio bit-identical, only 0.3 s later, which an SSTV picture does not notice)
+        if (ext == "sstv") return RadarMode::Centred;
         return RadarMode::Off;
     }
 private:
@@ -3645,6 +3669,7 @@ private:
     // ★★★ b101 the radar canceller (decode thread, decMtx_ held): the dial it was last on, and the note last sent
     PeriodicCanceller radar_;
     FmTracker track_;                // ★★★ b101 WEFAX's tracking filter (decode thread, decMtx_ held)
+    std::atomic<int> cleanupTapBits_{0};   // ★★ b101 the clean-up state last told the gallery tap (cleanupToTap)
     double radarDial_ = 0;
     std::string radarNote_;
     bool radarActive_ = false;

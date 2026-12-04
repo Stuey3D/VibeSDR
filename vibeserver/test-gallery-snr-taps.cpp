@@ -130,8 +130,13 @@ static void testSstv() {
     const double t0 = (double)gallery::nowUtc();
     t->capture(tk(t0 - 1, NAN));
     auto start = [&](uint32_t w, uint32_t h) { std::vector<uint8_t> f{ 0x07 }; for (auto b : be32(w)) f.push_back(b); for (auto b : be32(h)) f.push_back(b); t->frame(f.data(), f.size()); };
+    // ★★ b101 the SNR of an SSTV picture is the PICTURE's (vibe_sstv_quality.h): the top half a smooth picture, the bottom
+    //    half static — whatever the tone meter said (9 / 3 dB, a redraw at −8)
+    uint32_t seed = 1;
     auto line = [&](uint32_t y) { std::vector<uint8_t> f{ 0x01 }; for (auto b : be32(y)) f.push_back(b); for (auto b : be32(320)) f.push_back(b);
-                                  for (uint32_t x = 0; x < 320 * 3; x++) f.push_back((uint8_t)(x + y)); t->frame(f.data(), f.size()); };
+                                  for (uint32_t x = 0; x < 320 * 3; x++) { seed = seed * 1103515245u + 12345u;
+                                      f.push_back(y < 128 ? (uint8_t)((x / 3 + y) / 2) : (uint8_t)(seed >> 24)); }
+                                  t->frame(f.data(), f.size()); };
     const std::string mode = "Martin M2";
     std::vector<uint8_t> mf{ 0x02, 0, (uint8_t)mode.size() }; mf.insert(mf.end(), mode.begin(), mode.end());
     start(320, 256); t->frame(mf.data(), mf.size());
@@ -140,7 +145,9 @@ static void testSstv() {
     const uint8_t done = 0x05; t->frame(&done, 1);
     const capq::Quality q = recordOf(s, "sstv");
     ok(q.have && q.sm == "sstv" && q.got == 256 && q.expect == 256, "Martin M2 complete: lines 256 of 256");
-    ok(capq::packedDb(q.strip[10]) == 9 && capq::packedDb(q.strip[200]) == 3, "the strip: the top half 9 dB, the bottom half 3 dB — a REDRAW kept them");
+    ok(capq::packedDb(q.strip[10]) >= 20 && capq::packedDb(q.strip[200]) < 3 && q.haveSnr && q.avg > 5 && q.avg < 25,
+       "the strip: the smooth top half clean (" + std::to_string(capq::packedDb(q.strip[10])) + " dB), the static red (" + std::to_string(capq::packedDb(q.strip[200]))
+       + " dB) — the picture's own, not the tone meter's 9 / 3 / −8");
     start(320, 256);
     for (uint32_t y = 0; y < 120; y++) { t->capture(tk(t0 + 200 + y * 0.45, 12)); line(y); }
     t->finish(true);
@@ -271,7 +278,51 @@ static void testHost() {
     h.stop();
 }
 
+/** ★★ b101 THE ACTIVITY BAR: the host's 0x0C (the interference clean-up's state) stamps each line as it is received; the
+ *  record carries "ca" (bit 0 the radar canceller, bit 1 the tracking filter) in the strip's groups — only if it ever worked. */
+static void testActivity() {
+    std::printf("── the activity bar: a 400-line chart, the radar canceller on for lines 100–199, the tracker for 300–349\n");
+    const std::string dir = tmpDir("act");
+    gallery::Store s; s.setDir(dir); s.setLimitBytes(50u << 20);
+    for (int run = 0; run < 2; run++) {
+        gallery::Meta m; m.kind = "wefax"; m.origin = "background"; m.freqHz = 4608100; m.mode = "usb"; m.decoder = "wefax";
+        auto t = bg::makeGalleryTap(s, m);
+        const double t0 = (double)gallery::nowUtc();
+        t->capture(tk(t0 - 1, NAN));
+        const uint8_t ph1[2] = { 0x04, 1 }, st = 0x02, sp = 0x03;
+        t->frame(ph1, 2); t->frame(&st, 1);
+        for (uint32_t i = 0; i < 400; i++) {
+            if (run == 1) {
+                const uint8_t bits = (i >= 100 && i < 200 ? 1 : 0) | (i >= 300 && i < 350 ? 2 : 0);
+                const uint8_t f0c[2] = { 0x0C, bits }; t->frame(f0c, 2);
+            }
+            t->capture(tk(t0 + i * 0.5, 12));
+            std::vector<uint8_t> f{ 0x01 }; for (auto b : be32(i)) f.push_back(b); for (auto b : be32(1809)) f.push_back(b);
+            for (uint32_t x = 0; x < 1809; x++) f.push_back((uint8_t)((x / 40 + i / 10) % 2 ? 255 : 30));
+            t->frame(f.data(), f.size());
+        }
+        t->frame(&sp, 1);
+        t->finish(false);
+        const std::string j = s.listJson("wefax", 25, 0);
+        const size_t first = j.find("\"f\":");   // the newest item is listed first
+        const size_t next = j.find("\"f\":", first + 4);
+        const std::string item = j.substr(first, next == std::string::npos ? std::string::npos : next - first);
+        const size_t ca = item.find("\"ca\":\"");
+        if (run == 0) { ok(ca == std::string::npos, "nothing engaged: no \"ca\" (no bar), as every older item"); continue; }
+        ok(ca != std::string::npos, "the record carries \"ca\"");
+        if (ca == std::string::npos) continue;
+        const std::string b = item.substr(ca + 6, item.find('"', ca + 6) - ca - 6);
+        const std::vector<uint8_t> g = capq::unb64(b);
+        const size_t per = (400 + capq::kMaxStrip - 1) / capq::kMaxStrip;   // 2 lines a group
+        auto at = [&](int line) { return (size_t)line / per < g.size() ? g[(size_t)line / per] : 0xff; };
+        ok(g.size() == (400 + per - 1) / per, "a byte per strip group (" + std::to_string(g.size()) + ")");
+        ok(at(50) == 0 && at(150) == 1 && at(250) == 0 && at(320) == 2 && at(380) == 0, "the radar canceller's lines (1) and the tracker's (2), nothing elsewhere");
+    }
+    rmTree(dir);
+}
+
 int main() {
+    testActivity();
     testWefax();
     testSstv();
     testLrpt();

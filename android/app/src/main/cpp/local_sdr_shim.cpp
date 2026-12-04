@@ -295,6 +295,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
 #include "vibe_gallery_rotate.h"    // ★★ b101 a picture turned for viewing (?rot=90|180|270)
+#include "vibe_gallery_shift.h"     // ★★ b101 a WEFAX chart shifted / straightened for viewing (?shift=&slant=)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
 #include "vibe_log_latch.h"         // ★ on-change logging: LogLatch, AudioAudit (B6)
@@ -33662,7 +33663,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none,
                                            galleryViewOf(qv("dx"), qv("find"), qv("sort")));
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
-                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,");   // ★★ b101 rot: ?rot= on a picture
+                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,\"al\":true,");   // ★★ b101 rot: ?rot= on a picture; al: ?shift=&slant= on a WEFAX chart
                 // ★★ b101 LIVE NOW: this server streams items being received ("live":true — the clients draw the row only
                 //    then; an older server says nothing and shows nothing new) and how many there are now — the landing's
                 //    GALLERY caption reads it from the one request it already makes ("· 2 live now"), never a new poll.
@@ -33789,6 +33790,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             /* ★★ V12 2026-11-24 METEOR LRPT: ?outline=1 on a picture whose pass has a map outline ("geo") = the picture
              *  with the outline BURNT IN, made now (vibe_lrpt_burn.h) — what DOWNLOAD gives a viewer whose MAP OUTLINE
              *  toggle is on. The saved PNG is never changed; a picture with no outline is served plain. */
+            /* ★★ b101 ?shift=<px>&slant=<px per 1000 lines> on a WEFAX chart = moved round its line / straightened, made now
+             *  (vibe_gallery_shift.h) — the viewer's SHIFT and SLANT (a weak chart saved split round its bar, or leaning).
+             *  FIRST, so a strip or a turn carries it. The saved PNG is untouched. */
+            bool aligned = false;
+            if (const int sh = vibe::galshift::intOf(qv("shift"), vibe::galshift::kShiftMax), sl = vibe::galshift::intOf(qv("slant"), vibe::galshift::kSlantMax);
+                (sh || sl) && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0 && g.field(name, "k") == "wefax") {
+                std::string err;
+                std::string r = vibe::galshift::shifted(body, sh, sl, err);
+                if (!r.empty()) { body.swap(r); aligned = true; }
+                else std::fprintf(stderr, "[gallery] %s not shifted: %s\n", name.c_str(), err.c_str());
+            }
             bool outlined = false;
             if (qv("outline") == "1" && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) {
                 const std::string geo = g.field(name, "geo");
@@ -33827,9 +33839,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   only letters, digits, spaces and . - _ ( ) (downloadSafe, again here), so the header cannot be broken.
             std::string dn = vibe::gallery::downloadSafe(g.field(name, "dn"));
             if (dn.empty()) dn = name;
-            if (outlined || striped || turned) {
+            if (outlined || striped || turned || aligned) {
                 const size_t dot = dn.rfind('.');
-                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "")
+                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (aligned ? " aligned" : "") + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "")
                                                  + (turned ? " rotated " + std::to_string(turned) : std::string()) + ".png");
             }
             reply("200 OK", ctype.c_str(), body, qv("download") == "1"

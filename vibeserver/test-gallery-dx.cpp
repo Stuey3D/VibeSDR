@@ -13,6 +13,7 @@
 //     the pages keep working under each; the filtered delete (matching) sees exactly the same view.
 #include "vibe_gallery.h"
 #include "vibe_gallery_rotate.h"
+#include "vibe_gallery_shift.h"
 
 #include <cmath>
 #include <cstdio>
@@ -194,6 +195,35 @@ int main() {
         ok(galrot::rotated(png, 45, err).empty() && galrot::degOf("45") == 0 && galrot::degOf("270") == 270 && galrot::degOf("") == 0,
            "only 90 / 180 / 270 (anything else is served as saved)");
         ok(galrot::rotated("not a png", 90, err).empty() && !err.empty(), "not our PNG: refused, the original served");
+    }
+    std::printf("SHIFT + SLANT (?shift=&slant=, vibe_gallery_shift.h — a weak WEFAX chart saved split round its bar)\n");
+    {   // a 10 × 3 grey picture, each line 0 1 2 … 9 (+ 100 × line)
+        std::vector<uint8_t> px(30);
+        for (int y = 0; y < 3; y++) for (int x = 0; x < 10; x++) px[(size_t)y * 10 + x] = (uint8_t)(x + 100 * y);
+        const std::string png = vibe::png::encode(10, 3, 1, px.data());
+        auto grey = [](const std::string& p, int& w, int& h) { std::vector<uint8_t> rgb; const std::string e = vibelrpt::burn::decodeRgb(p, w, h, rgb);
+                                                               std::vector<int> g; if (e.empty()) for (size_t i = 0; i < rgb.size(); i += 3) g.push_back(rgb[i]); return g; };
+        std::string err; int w = 0, h = 0;
+        const auto s3 = grey(galshift::shifted(png, 3, 0, err), w, h);
+        ok(w == 10 && h == 3 && s3[0] == 3 && s3[6] == 9 && s3[7] == 0 && s3[10] == 103 && s3[29] == 202, "SHIFT 3: every line starts 3 px in, the rest wraps round");
+        const auto sm = grey(galshift::shifted(png, -2, 0, err), w, h);
+        ok(sm[0] == 8 && sm[2] == 0, "a negative shift moves the other way");
+        const auto s13 = grey(galshift::shifted(png, 13, 0, err), w, h);
+        ok(s13 == s3, "a shift past the width wraps (13 on a 10-px line = 3)");
+        const auto k = grey(galshift::shifted(png, 0, 1000, err), w, h);   // 1 px a line
+        ok(k[0] == 0 && k[10] == 101 && k[20] == 202, "SLANT 1000 per 1000 lines: line y moved y px");
+        std::vector<uint8_t> big((size_t)100 * 2001, 0);
+        for (int y = 0; y < 2001; y++) big[(size_t)y * 100] = 255;     // a mark at column 0 on every line
+        galshift::apply(big.data(), 100, 2001, 0, -5);                  // −5 px per 1000 lines
+        ok(big[0] == 255 && big[(size_t)1000 * 100 + 5] == 255 && big[(size_t)2000 * 100 + 10] == 255, "SLANT −5: line 1000 moved 5 px right, line 2000 10 px");
+        ok(galshift::shifted(png, 0, 0, err).empty(), "nothing asked: the original served");
+        ok(galshift::shifted("not a png", 4, 0, err).empty() && !err.empty(), "not our PNG: refused, the original served");
+        ok(galshift::intOf("120", 8000) == 120 && galshift::intOf("-99999", 8000) == -8000 && galshift::intOf("12x", 8000) == 0 && galshift::intOf("", 300) == 0,
+           "the query: whole numbers, clamped; junk = 0");
+        const std::string once = galshift::shifted(png, 3, 0, err);
+        ok(once.size() > 25 && (uint8_t)once[25] == 0, "a grey chart stays grey (1 channel)");
+        const auto both = grey(galrot::rotated(galshift::shifted(png, 3, 0, err), 180, err), w, h);
+        ok(w == 10 && h == 3 && both[29] == 3, "shift then ROTATE (the server's order): the turn carries the shift");
     }
     std::printf(fails ? "\n%d FAILED\n" : "\nALL PASSED (0 failed)\n", fails);
     return fails ? 1 : 0;

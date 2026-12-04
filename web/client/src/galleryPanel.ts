@@ -26,7 +26,7 @@ import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, split
 import { snrLogHtml } from '../../../src/utils/snrColour';
 import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDom';
 import { CAPTURE_HELP, QUALITY_FILTERS, captureDetail, captureOf, captureVerdict, qualityQuery, type QualityFilter } from '../../../src/utils/captureQuality';
-import { capChipEl, paintGraph, paintStrip } from './captureQualityDom';
+import { capChipEl, paintAct, paintGraph, paintStrip } from './captureQualityDom';
 import { openDigiModesMap } from './digiMap';
 import { digiGalCard, digiGalQuery, digiGalItemWindow } from '../../../src/utils/digiMapShared';
 import { formatSize } from './recordings';
@@ -44,6 +44,10 @@ import { GALLERY_ROT_KEY, GALLERY_ROT_HINT, galleryRotNext, galleryRotsOf, galle
 // ★★ b101 LIVE NOW — items being received right now, and watching one (galleryLive.ts; the rules src/utils/galleryLive.ts)
 import { bindLive, liveClose, liveListShow, liveListStop, liveRowsInsert, openLive } from './galleryLive';
 import { galleryKnowsLive } from '../../../src/utils/galleryLive';
+// ★★ b101 SHIFT + SLANT for a WEFAX chart in the item viewer (src/utils/galleryAlign.ts, one copy for the web and the app)
+import { GALLERY_ALIGN_KEY, GALLERY_ALIGN_NONE, GALLERY_ALIGN_SETTLE_MS, GALLERY_SHIFT_STEPS, GALLERY_SLANT_STEPS, GALLERY_SHIFT_HINT,
+         GALLERY_SLANT_HINT, galleryAlignsOf, galleryAlignOf, galleryAlignSet, galleryAlignNudge, galleryAlignOk, galleryAlignUrl,
+         galleryAlignLabel, galleryAlignDownloadName, galleryAlignIsNone, type GalleryAlign } from '../../../src/utils/galleryAlign';
 
 /** What the gallery uses of main.ts — handed in once (bindGallery) before anything here runs. */
 export interface GalleryHost {
@@ -255,9 +259,73 @@ function galRotPaint(it: GalleryItem, url: string) {
   };
   if (/\.(png|jpg)$/i.test(it.f)) { const src = galleryRotUrl(url, galRotNow); if (img.getAttribute('src') !== src) img.src = src; }
   const dl = $('galDl') as HTMLAnchorElement;
-  dl.download = galRotNow ? (it.dn || it.f).replace(/\.png$/i, '') + ` rotated ${galRotNow}.png` : it.dn || it.f;
+  dl.download = galRotNow ? galleryAlignDownloadName(it.dn || it.f, galAlNow).replace(/\.png$/i, '') + ` rotated ${galRotNow}.png`
+                          : galleryAlignDownloadName(it.dn || it.f, galAlNow);   // ★★ b101 "… aligned.png" when shifted
   galCapSetup(it, url);
   galOutlinePaint();
+}
+/* ★★ b101 SHIFT + SLANT (Stuart 12-04: a weak WEFAX chart the server could not align is saved split round its margin bar, or
+ *  leaning): nudges, remembered per item in this browser. The server moves the chart (?shift=&slant=, vibe_gallery_shift.h)
+ *  BEFORE a strip or a turn, so what is shown and what every DOWNLOAD saves are one picture; the original is never changed.
+ *  The picture is asked for again GALLERY_ALIGN_SETTLE_MS after the last press (a run of presses = one fetch). */
+let galAlServer = false;
+let galAligns = galleryAlignsOf((() => { try { return localStorage.getItem(GALLERY_ALIGN_KEY); } catch { return null; } })());
+let galAlNow: GalleryAlign = GALLERY_ALIGN_NONE;
+let galAlTimer: ReturnType<typeof setTimeout> | null = null;
+function galAlignHide() {
+  if (galAlTimer) { clearTimeout(galAlTimer); galAlTimer = null; }
+  galAlNow = GALLERY_ALIGN_NONE;
+  const row = document.getElementById('galAlign'); if (row) row.hidden = true;
+}
+/** The item's picture URL with its shift + slant, and every key that saves it, from `base` (the plain file URL). */
+function galAlignShow(it: GalleryItem, base: string) {
+  const url = galleryAlignUrl(base, galAlNow);
+  const dl = $('galDl') as HTMLAnchorElement;
+  dl.href = url + (url.includes('?') ? '&' : '?') + 'download=1';
+  galOutlineSetup(it, url);
+  galRotPaint(it, url);   // the src, DOWNLOAD's name, WITH STRIP (galCapSetup) and DOWNLOAD's href (galOutlinePaint)
+}
+function galAlignPaint(it: GalleryItem, base: string) {
+  const row = $('galAlign');
+  const can = galleryAlignOk(it, { al: galAlServer });
+  row.hidden = !can;
+  if (!can) { galAlNow = GALLERY_ALIGN_NONE; return; }
+  row.textContent = '';
+  const read = document.createElement('span'); read.className = 'hint galAlRead';
+  const paintRead = () => { read.textContent = galleryAlignLabel(galAlNow); };
+  const press = (what: 's' | 'k', step: number) => {
+    galAlNow = galleryAlignNudge(galAlNow, what, step);
+    galAligns = galleryAlignSet(galAligns, it.f, galAlNow);
+    try { localStorage.setItem(GALLERY_ALIGN_KEY, JSON.stringify(galAligns)); } catch { /* private browsing */ }
+    paintRead(); reset.disabled = galleryAlignIsNone(galAlNow);
+    if (galAlTimer) clearTimeout(galAlTimer);
+    galAlTimer = setTimeout(() => { galAlTimer = null; galAlignShow(it, base); }, GALLERY_ALIGN_SETTLE_MS);
+  };
+  // ★ each word stays with its keys when the row wraps (a phone: SHIFT's group, then SLANT's)
+  let grp: HTMLElement = row;
+  const group = () => { grp = document.createElement('span'); grp.className = 'galAlGrp'; row.appendChild(grp); };
+  const key = (label: string, title: string, fn: () => void) => {
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
+    b.onclick = fn; grp.appendChild(b); return b;
+  };
+  const word = (t: string, hint: string) => { const w = document.createElement('span'); w.className = 'galAlWord'; w.textContent = t; w.title = hint; grp.appendChild(w); };
+  // ◀ moves the picture left (shift +), ▶ right; ‹ leans the bottom left (slant +), › right
+  group(); word('SHIFT', GALLERY_SHIFT_HINT);
+  const [sBig, sSmall] = [Math.abs(GALLERY_SHIFT_STEPS[0]), Math.abs(GALLERY_SHIFT_STEPS[1])];
+  key('\u25c0\u25c0', `Move the chart ${sBig} px left`, () => press('s', sBig));
+  key('\u25c0', `Move the chart ${sSmall} px left`, () => press('s', sSmall));
+  key('\u25b6', `Move the chart ${sSmall} px right`, () => press('s', -sSmall));
+  key('\u25b6\u25b6', `Move the chart ${sBig} px right`, () => press('s', -sBig));
+  group(); word('SLANT', GALLERY_SLANT_HINT);
+  const [kBig, kSmall] = [Math.abs(GALLERY_SLANT_STEPS[0]), Math.abs(GALLERY_SLANT_STEPS[1])];
+  key('\u00ab', `Lean the bottom ${kBig} px per 1000 lines left`, () => press('k', kBig));
+  key('\u2039', `Lean the bottom ${kSmall} px per 1000 lines left`, () => press('k', kSmall));
+  key('\u203a', `Lean the bottom ${kSmall} px per 1000 lines right`, () => press('k', -kSmall));
+  key('\u00bb', `Lean the bottom ${kBig} px per 1000 lines right`, () => press('k', -kBig));
+  group();
+  const reset = key('RESET', 'Back to the chart as saved', () => { press('s', -galAlNow.s); press('k', -galAlNow.k); });
+  reset.disabled = galleryAlignIsNone(galAlNow);
+  grp.appendChild(read); paintRead();
 }
 function renderGalDx(dxOk: boolean, findOk: boolean) {
   const row = $('galDx');
@@ -390,8 +458,8 @@ async function openGallerySky() {
   const seq = ++galSkySeq;
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galAdmin').hidden = true; $('galDel').hidden = true; galViewing = false;   // ★★★ b101 the sky plot is not an item
-  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
-  $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; $('galRot').hidden = true; galRotNow = 0; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
+  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galCapAct').hidden = true; $('galImgWrap').classList.remove('strip', 'act'); $('galDlStrip').hidden = true;   // ★★ beta98
+  $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; $('galRot').hidden = true; galRotNow = 0; galAlignHide(); galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
   galTrReset();
   galOutlineHide();   // ★★ b100 a METEOR picture's map outline (and its MAP OUTLINE switch) never stays over the sky plot
@@ -483,11 +551,12 @@ async function renderGallery(page = galPage) {
     let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
       + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '') + galViewQ()), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean };
+                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean; al?: boolean };
     let j = await r.json() as GJ;
     galViewing = false; $('galDel').hidden = true;
     renderGalRange(r.ok && galleryKnowsRange(j));
     galRotServer = r.ok && j.rot === true;   // ★★ b101 this server turns pictures (?rot=)
+    galAlServer = r.ok && j.al === true;     // ★★ b101 …and shifts / straightens a WEFAX chart (?shift=&slant=)
     {   // ★★ beta98 the quality keys — only for a server that knows them; the first answer tells us, then the page is re-asked
       const ok = r.ok && j.qf === true;
       const was = galQfOk;
@@ -857,7 +926,10 @@ async function openGalleryItem(it: GalleryItem) {
   liveClose();   // ★★ b101 (a live view that has just been saved opens here)
   liveListShow(false);
   galRotNow = 0;   // ★★ b101 until galRotPaint reads this item's own turn
-  const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
+  galAlignHide();  // ★★ b101 …and galAlignPaint this chart's own shift + slant
+  const base = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
+  if (galleryAlignOk(it, { al: galAlServer })) galAlNow = galleryAlignOf(galAligns, it.f);
+  const url = galleryAlignUrl(base, galAlNow);   // ★★ b101 shown, zoomed and downloaded as shifted
   ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';
   ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
   $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : galleryTitleText(it.title, it.dx)} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
@@ -883,11 +955,12 @@ async function openGalleryItem(it: GalleryItem) {
     galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
     $('galText').hidden = true; img.hidden = false;
     galRotPaint(it, url);   // ★★ b101 the picture as this browser last turned it (sets its src)
+    galAlignPaint(it, base);   // ★★ b101 SHIFT + SLANT on a WEFAX chart
     galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
     return;
   }
   img.hidden = true; img.removeAttribute('src'); $('galText').hidden = false;
-  $('galRot').hidden = true; galRotNow = 0;
+  $('galRot').hidden = true; galRotNow = 0; galAlignHide();
   galQualSetup(it, null);
   galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
@@ -944,6 +1017,8 @@ function galCapSetup(it: GalleryItem, url: string) {
   const stripShown = hasStrip && !galRotNow;   // ★★ b101 the on-screen strip is the upright picture's
   wrap.classList.toggle('strip', stripShown);
   paintStrip(strip, stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; });
+  // ★★ b101 the ACTIVITY BAR beside it: where the radar canceller / tracking filter worked (an older item: none)
+  wrap.classList.toggle('act', paintAct($('galCapAct'), stripShown ? q : null, (w) => { at.textContent = w; at.hidden = false; }));
   dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
   if (!dl.hidden) {
     dl.href = galleryRotUrl(`${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`, galRotNow);

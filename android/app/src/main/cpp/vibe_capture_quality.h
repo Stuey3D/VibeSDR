@@ -217,6 +217,7 @@ struct Quality {
     std::vector<uint8_t> graph;   ///< the time graph: mean per point (packDb, lost bit = we lost capture then)
     std::vector<uint8_t> gLo, gHi;///< …the lowest / highest second in each point
     int    graphSec = 1;          ///< seconds a point
+    std::vector<uint8_t> act;     ///< ★★ b101 the clean-up ACTIVE per strip group: bit 0 the radar canceller, bit 1 the tracking filter
     double lostTotal() const { double s = 0; for (double v : lost) s += v; return s; }
     bool   ours() const { return lostTotal() >= kOursBadSec; }
     /** The members for the index line, ",\"cq\":{…}" — "" when there is nothing. */
@@ -234,6 +235,10 @@ struct Quality {
         if (got >= 0) o += ",\"lg\":" + std::to_string(got);
         if (expect > 0) o += ",\"le\":" + std::to_string(expect);
         if (!graph.empty()) o += ",\"tg\":\"" + b64(graph) + "\",\"tgn\":\"" + b64(gLo) + "\",\"tgx\":\"" + b64(gHi) + "\",\"tgs\":" + std::to_string(graphSec);
+        // ★★ b101 "ca": where the interference clean-up worked (the strip's groups) — only when it ever did: an item it never
+        //    touched (and every older one) has no bar
+        bool anyAct = false; for (uint8_t b : act) anyAct |= (b & 3) != 0;
+        if (anyAct) o += ",\"ca\":\"" + b64(act) + "\"";
         return o + "}";
     }
 };
@@ -347,7 +352,7 @@ public:
     void begin(const std::string& sm, bool background, double utc, bool sliceFed = false) {
         sm_ = sm; bg_ = background; slice_ = sliceFed; on_ = true;
         t0_ = utc; t1_ = utc;
-        rows_.clear(); secs_.clear(); secLo_.clear(); secHi_.clear(); secLost_.clear();
+        rows_.clear(); secs_.clear(); secLo_.clear(); secHi_.clear(); secLost_.clear(); act_.clear();
         rowS_ = rowN_ = 0; rowK_ = 0; rowLost_ = false; lastRowHave_ = false;
         secS_ = secN_ = 0; secK_ = 0; secMin_ = 1e9; secMax_ = -1e9; secLostNow_ = false;
         secStart_ = utc; graphStart_ = 0;
@@ -381,6 +386,8 @@ public:
     void line(int row) {
         if (!on_ || row < 0 || row >= (int)kMaxRows) return;
         if ((size_t)row >= rows_.size()) rows_.resize((size_t)row + 1, 0);
+        if ((size_t)row >= act_.size()) act_.resize((size_t)row + 1, 0);
+        if (!(act_[(size_t)row] & 0x80)) act_[(size_t)row] = (uint8_t)(0x80 | actNow_);   // ★★ b101 first receipt only
         // ★ A REDRAW (SSTV's slant correction, a WEFAX re-send) sends a line again by index: it keeps the SNR it was
         //   RECEIVED with, and takes nothing measured since (that belongs to the line being received now).
         if (packedHave(rows_[(size_t)row])) return;
@@ -391,6 +398,9 @@ public:
         if (rowK_ > 0) { lastRowDb_ = db; lastRowHave_ = true; }
         rowS_ = rowN_ = 0; rowK_ = 0; rowLost_ = false;
     }
+    /** ★★ b101 The interference clean-up's state from now on (bit 0 the radar canceller engaged, bit 1 the tracking filter):
+     *  each picture line takes the state it was RECEIVED under (a redraw keeps it, as it keeps its SNR). */
+    void active(uint8_t bits) { actNow_ = (uint8_t)(bits & 3); }
     /** Set a row's byte outright (LRPT maps its strips after the pass). */
     void setRow(int row, uint8_t b) {
         if (!on_ || row < 0 || row >= (int)kMaxRows) return;
@@ -440,6 +450,14 @@ public:
             }
             q.rows = rows;
             q.got = std::min(got_, rows);
+            // ★★ b101 the clean-up's activity in the strip's own groups (a group is active if any line in it was)
+            bool any = false;
+            for (size_t a = 0; a < n; a += per) {
+                uint8_t b = 0;
+                for (size_t k = a; k < std::min(n, a + per); k++) if (k < act_.size()) b |= (uint8_t)(act_[k] & 3);
+                q.act.push_back(b); any |= b != 0;
+            }
+            if (!any) q.act.clear();
         }
         if (expect > 0) q.expect = expect;
         if (!secs_.empty()) {
@@ -490,6 +508,7 @@ private:
     double t0_ = 0, t1_ = 0;
     Tick last_, base_; bool haveLast_ = false, have0_ = false;
     std::vector<uint8_t> rows_, secs_, secLo_, secHi_, secLost_;
+    std::vector<uint8_t> act_; uint8_t actNow_ = 0;   // ★★ b101 per row: 0x80 = stamped, bits 0–1 the clean-up then
     double rowS_ = 0, rowN_ = 0; int rowK_ = 0; bool rowLost_ = false;
     double lastRowDb_ = 0; bool lastRowHave_ = false;
     double secS_ = 0, secN_ = 0, secMin_ = 1e9, secMax_ = -1e9; int secK_ = 0; bool secLostNow_ = false;
