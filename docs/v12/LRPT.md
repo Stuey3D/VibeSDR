@@ -130,6 +130,21 @@ are not a measure of those machines.
 more A32 instructions: **≈ 22–30 % of a Pi 2 core** at 187.5 kS/s, ≈ 30–40 % at 300 kS/s; **≈ 2 % of a Pi 500 core**.
 AUTO's contest doubles the demodulator (≈ +55 %) for the first ~12 frames only.
 
+### The decode queue's depth (b101-lrpt-buffer, 2026-12-04)
+
+The Pi 2's passes lost 1.8–6.9 s each (0.2–1 %), all of it `ld` — the DecoderHost's own IQ queue dropping its oldest,
+never the radio / capture queue / background front end / slice tap. The decode thread sits on the decoders' rung (a
+background VFO's at nice 19), so it is sometimes off the CPU for a second or more; the queue held only 2 s. LRPT (with
+ORBCOMM and FUNcube on IQ) now asks for **8 s** (`DecoderHost::kIqQueuePassSec`), bounded by **RAM / 48** of queued IQ and
+never under 2 s: at 256 kS/s (2.05 MB/s) 8 s = 16.4 MB on the Pi 2, 5.5 s on a 512 MB box, 2.7 s on 256 MB. Every other
+IQ decoder (skimmers, Band, the transponder finder) keeps 2 s. A stall longer than the depth still drops the oldest; the
+hole's exact length rides on the next block and LRPT's clock steps over it (`Run::hole` — no zeros fed). The decoder logs
+`decoder IQ queue: up to … s` once per attach. Average cost on the M5 (`vibelrpt::Run` alone, 256 kS/s): 0.73 % of a core
+locked, 1.35 % hunting on noise — scaled as the estimate above (≈ 30–40× the M5) a Pi 2 core runs ≈ 25–40 % locked and
+≈ 45–75 % hunting (a weak pass hunts a lot): behind only in stalls, with little headroom. (The radar canceller measured
+≈ 110× on the Pi 2; at that ratio hunting would be ≈ 150 % — the next pass's `ld` says which.) `test-lrpt-host` testStall: a 6 s stall loses nothing (the 2 s queue lost 4 s), a
+12 s stall loses exactly 4.00 s, counted as `ld` and as LRPT's hole. **Unproven until the next real Pi 2 pass:** `ld` near 0.
+
 ### Dead ends (in the history)
 
 - Strips numbered by each channel's own first packet — channel 2 sat one strip below channel 1 (fixed: the shared time).

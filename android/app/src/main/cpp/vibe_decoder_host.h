@@ -45,6 +45,7 @@
 #include "decoders/digi_spotter.h"   // ★ V12: digital spots — Single (the listener's audio) or Band (a band's IQ slice)
 #include "decoders/digi_bands.h"
 #include "vibe_band_slice.h"   // ★ V12: Band's slice sizing and its extra slices
+#include "vibe_map_ceiling.h"  // ★★★ b101-lrpt-buffer the IQ queue's depth is bounded by this box's RAM (mapceil::ramMb)
 #include "vibe_skim_bands.h"   // ★ V12 beta91: the band decode's CW / RTTY windows follow the server's IARU region
 #include "vibe_skim_live.h"
 #include "vibe_cw_run.h"
@@ -809,14 +810,20 @@ public:
             if (!qThread_.joinable()) { qStop_ = false; replayStop_.store(false); qThread_ = std::thread([this] { loop_(); }); }
             qiFrames_ += b.v.size();
             if (slice == 0) qiMainSec_ += (double)n / rate;   // ★ a gap counts: bridging it is work too
+            // ★★★ b101-lrpt-buffer a hole this queue made in this slice with nothing of it left queued behind: it goes
+            //     before this block
+            if (slice >= 0 && slice < kHoleSlots && holePend_[(size_t)slice] > 0) { b.holeSec += holePend_[(size_t)slice]; holePend_[(size_t)slice] = 0; }
             qi_.push_back(std::move(b));
-            // ★ DROP, NEVER WAIT — two seconds of the main slice behind and the oldest goes (extra slices with it).
-            while (qi_.size() > 1 && qiMainSec_ > 2.0) {
+            // ★ DROP, NEVER WAIT — the queue's depth of the main slice behind (iqQueueSecFor: 2 s, a satellite pass's
+            //   decoder more) and the oldest goes (extra slices with it).
+            const double capSec = iqQueueSecFor(iqDeepSec_.load(std::memory_order_relaxed), rate, mapceil::ramMb());
+            while (qi_.size() > 1 && qiMainSec_ > capSec) {
                 const IqBlock& f = qi_.front();
                 qiFrames_ -= f.v.size();
                 if (f.slice == 0) qiMainSec_ -= (double)(f.v.size() + (size_t)f.gapN) / f.rate;
                 dropped_.fetch_add(f.v.size(), std::memory_order_relaxed); if (f.slice == 0) noteLost_(f.v.size() + (size_t)f.gapN, f.rate);
                 iqDropped_.fetch_add(1, std::memory_order_relaxed);
+                carryHole_(f);
                 qi_.pop_front();
             }
         }
@@ -824,6 +831,43 @@ public:
     }
     /** ★ Band's IQ blocks dropped behind the decode thread (monotonic) — the health pill's TOO HEAVY line reads it. */
     uint64_t iqBlocksDropped() const { return iqDropped_.load(std::memory_order_relaxed); }
+    /** ★★ beta98 this host's own queue losses, seconds (the gallery's "ld" — capture ticks read the same counter). */
+    double hostLostSec() const { return lostUs_.load(std::memory_order_relaxed) / 1e6; }
+
+    /* ★★★ b101-lrpt-buffer THE IQ QUEUE'S DEPTH (Pi 2, 2026-12-04). The Pi 2's METEOR passes lost 1.8–6.9 s each (0.2–1 %
+     *  of a 7–14 min pass), every second of it "ld" — this queue dropping its oldest IQ, never the radio, the capture
+     *  queue, the background front end or the slice tap. The decode thread runs at the decoders' rung (a background VFO's
+     *  at nice 19 — Network > Audio > Spectrum > Decoders, vibe_thread.h), so on a four-core 900 MHz box it is sometimes
+     *  off the CPU for a second or more; a 2 s queue turned each such stall into lost frames although the decoder keeps
+     *  up on average. So a decoder that takes a whole satellite pass from its slice gets a DEEPER queue: short stalls are
+     *  absorbed and worked off, and only a stall longer than the queue still drops (the oldest first, as ever, and the
+     *  hole's exact length carried to the next block — carryHole_). Raising the decoder's priority is NOT the fix: the
+     *  rule puts decoders last, and they are.
+     *    · kIqQueueSec (2 s): everything else on this queue — the CW / PSK / RTTY skimmers, Band, the transponder finder
+     *      (live spots: 2 s behind is already late, and Band's extra slices multiply the bytes).
+     *    · kIqQueuePassSec (8 s): METEOR LRPT, ORBCOMM, FUNcube telemetry on IQ — a pass's frames, lost for good.
+     *  BOUNDED BY RAM: at most RAM / kIqQueueRamShare of queued IQ (8 bytes a sample), never under the old 2 s.
+     *      RAM (MemTotal)   budget    LRPT 256 kS/s (2.05 MB/s)    ORBCOMM 640 kS/s (5.1 MB/s)
+     *      256 MB           5.6 MB    2.7 s                          2 s (the floor)
+     *      512 MB           11 MB     5.5 s                          2.2 s
+     *      1 GB (Pi 2 ~920) 20 MB     8 s = 16.4 MB                  3.9 s
+     *      2 GB+            45 MB+    8 s                            8 s = 41 MB
+     *  Memory is only spent while the decoder is actually behind: a decoder that keeps up holds a block or two. */
+    static constexpr double kIqQueueSec = 2.0;
+    static constexpr double kIqQueuePassSec = 8.0;
+    static constexpr uint64_t kIqQueueRamShare = 48;
+    /** The queue's depth, seconds of the main slice: `wantSec` (0 = the default), at `rate` IQ samples/s, on a box of
+     *  `ramMb`. Pure — the tests call it. */
+    static double iqQueueSecFor(double wantSec, double rate, uint64_t ramMb) {
+        if (!(wantSec > kIqQueueSec) || !(rate > 0)) return kIqQueueSec;
+        const double budget = (double)ramMb * 1048576.0 / (double)kIqQueueRamShare;
+        const double byRam = budget / (rate * (double)sizeof(std::complex<float>));
+        return std::max(kIqQueueSec, std::min(wantSec, byRam));
+    }
+    /** LRPT's holes from this queue, seconds (vibelrpt::Run::hole) — tests, diagnostics; 0 with no LRPT running. */
+    double lrptHoleSec() { std::lock_guard<std::mutex> lk(decMtx_); return lrpt_ ? lrpt_->holeSec() : 0.0; }
+    /** This host's wanted depth now (0 = the default) — set by the decoder that runs. */
+    double iqQueueWantSec() const { return iqDeepSec_.load(std::memory_order_relaxed); }
     /** ★★ PAGING (V12): built into this library at all? (VIBE_PAGING — the Android client library, and since 2026-11-16
      *  the desktop VibeServer for the R36S handheld; pagingProcess() says whether this process may use it.) */
     static constexpr bool pagingBuilt() {
@@ -1392,6 +1436,7 @@ private:
         lrpt_.reset();
         orbcomm_.reset();
         xpdr_.reset();
+        setIqDeep_(0.0);   // ★★★ b101-lrpt-buffer back to kIqQueueSec until a decoder asks again
         retireSkim_();   // ★★★ beta97 the skimmer works its queue off on its own (Skimmer::retire)
         iqFixed_.store(0.0, std::memory_order_relaxed);
         fctlm_.reset();
@@ -1420,7 +1465,9 @@ private:
         if (navIq_.exchange(false)) navIqRunning().fetch_sub(1);
         ale_.reset();
         { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(cwTap_); } if (t) t->finish(true); }
-        if (!bandIq_.load()) { std::lock_guard<std::mutex> lk(qM_); qi_.clear(); qiFrames_ = 0; }   // ★ Band spots may still want it
+        if (!bandIq_.load()) { std::lock_guard<std::mutex> lk(qM_); qi_.clear(); qiFrames_ = 0; qiMainSec_ = 0; holePend_.fill(0.0); }   // ★ Band spots may still want it
+        // ★★★ b101-lrpt-buffer …and the seconds with it: a stale count (up to the deep queue's 8 s) made the NEXT decoder's
+        //     first blocks read as "behind" and dropped them
         active_.store(false, std::memory_order_relaxed);
         imageKind_.store(0, std::memory_order_relaxed);
         pictureSince_.store(0.0, std::memory_order_relaxed);
@@ -1724,6 +1771,7 @@ private:
             fctlmIqOffHz_ = iq ? c.centreHz : 0.0;
             fctlmIq_.store(iq);
             if (iq) {
+                setIqDeep_(kIqQueuePassSec);   // ★★★ b101-lrpt-buffer FUNcube's frames on IQ: the deep queue
                 cwWidth_.store(vibe::sat::kTlmIqWidthHz, std::memory_order_relaxed);
                 if (!cwIq_.exchange(true)) skimmersRunning().fetch_add(1);
             } else active_.store(true, std::memory_order_relaxed);
@@ -2095,6 +2143,7 @@ private:
         // ★★★ b100 THE SKY PLOT: a Meteor dot per 5 s — good frames (+ picture lines) decoded, else the carrier, else grey
         o.sky = [this](double snr, unsigned frames, unsigned lines, bool) { skyNote_(vibe::skyplot::kMeteor, snr, frames ? std::max(frames, lines) : 0u, 0); };
         lrpt_.reset(new vibelrpt::Run(std::move(o)));
+        setIqDeep_(kIqQueuePassSec);   // ★★★ b101-lrpt-buffer a pass's frames: the deep queue
         imageKind_.store(2, std::memory_order_relaxed);   // ★ the SSTV frame shapes: a joiner is caught up on the picture
         cwWidth_.store(vibelrpt::Run::kSliceWidthHz, std::memory_order_relaxed);
         if (!cwIq_.exchange(true)) skimmersRunning().fetch_add(1);
@@ -2320,6 +2369,7 @@ private:
         o.constellationPoints = [this] { return constPts_.load(std::memory_order_relaxed); };   // ★★ beta98
         o.constellation = [this](const uint8_t* d, size_t n) { sendConstellation_(d, n); };
         orbcomm_.reset(new vibeorb::Run(std::move(o)));
+        setIqDeep_(kIqQueuePassSec);   // ★★★ b101-lrpt-buffer
         cwWidth_.store(std::max(20000.0, std::min(640000.0, w)), std::memory_order_relaxed);
         if (!cwIq_.exchange(true)) skimmersRunning().fetch_add(1);
         log("decoder attached: ORBCOMM, a " + std::to_string((int)std::lround(w / 1000)) + " kHz slice, " + (mc >= 1 ? std::to_string((int)mc) + " carriers at most" : std::string("carriers AUTO")));
@@ -3101,6 +3151,17 @@ private:
                 const uint64_t c0 = vibeThreadCpuNs();
                 {
                     std::lock_guard<std::mutex> dl(decMtx_);
+                    // ★★★ b101-lrpt-buffer the deep queue's size, once per decoder (what the next real pass is judged by)
+                    if (b.slice == 0 && !iqDepthLogged_ && iqDeepSec_.load(std::memory_order_relaxed) > kIqQueueSec && b.rate > 0) {
+                        iqDepthLogged_ = true;
+                        const double s = iqQueueSecFor(iqDeepSec_.load(std::memory_order_relaxed), b.rate, mapceil::ramMb());
+                        char t[160];
+                        std::snprintf(t, sizeof t, "decoder IQ queue: up to %.1f s (%.1f MB at %.0f kS/s, %llu MB RAM) before the oldest is dropped",
+                                      s, s * b.rate * 8.0 / 1e6, b.rate / 1000.0, (unsigned long long)mapceil::ramMb());
+                        log(t);
+                    }
+                    // ★★★ b101-lrpt-buffer a hole this queue made just before this block: LRPT's clock steps over it
+                    if (b.holeSec > 0 && b.slice == 0 && lrpt_) lrpt_->hole(b.holeSec);
                     if (b.gapN == 0 && b.slice == 0 && cw_ && cw_->skimmer()) cw_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, b.aim);
                     if (b.gapN == 0 && b.slice == 0 && psk_ && psk_->skimmer()) psk_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre);
                     if (b.gapN == 0 && b.slice == 0 && rttySkim_) rttySkim_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre);
@@ -3117,6 +3178,10 @@ private:
                 {
                     std::lock_guard<std::mutex> sl(spotsMtx_);
                     if (spotter_ && spotter_->scope() == SpotScope::Band) {
+                        /* ★★★ b101-lrpt-buffer b.holeSec (a hole THIS queue made) is deliberately NOT bridged into Band:
+                         *  this queue drops only while the decode thread is behind, block after block, and zeros of each
+                         *  dropped block's length are as much work again — a thread that fell behind would never come
+                         *  back. Band cuts its slots by each block's capture stamp, as before this field existed. */
                         if (b.gapN > 0) { spotter_->feedGap(b.gapN, b.rate, b.centre, b.utc); }
                         else {
                         spotter_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, b.utc,
@@ -3370,7 +3435,7 @@ private:
         { std::lock_guard<std::mutex> tl(replayThrMtx_);
           for (auto& j : replayThreads_) if (j->th.joinable()) j->th.join();
           replayThreads_.clear(); }
-        { std::lock_guard<std::mutex> lk(qM_); qStop_ = true; q_.clear(); qUtc_.clear(); qFrames_ = 0; qi_.clear(); qiFrames_ = 0; qc_.clear(); qcSec_ = 0; }
+        { std::lock_guard<std::mutex> lk(qM_); qStop_ = true; q_.clear(); qUtc_.clear(); qFrames_ = 0; qi_.clear(); qiFrames_ = 0; qiMainSec_ = 0; holePend_.fill(0.0); qc_.clear(); qcSec_ = 0; }
         qCv_.notify_all();
         if (qThread_.joinable()) qThread_.join();
     }
@@ -3818,7 +3883,9 @@ private:
     std::deque<std::vector<float>> q_;
     std::deque<double> qUtc_;            // ★ each block's capture time (feed), in step with q_
     struct IqBlock { std::vector<std::complex<float>> v; double rate = 0, centre = 0, utc = 0; std::vector<float> pw; double binHz = 0; int slice = 0;
-                     int gapN = 0; double aim = 0; bool wide = false; };   // ★ beta92 wide: the decoder tap (feedChannelIq)   // ★ aim: setIqAim's frequency when the block was cut (0 = none)   // ★ gapN > 0: no samples, a gap of that many to bridge
+                     int gapN = 0; double aim = 0; bool wide = false;
+                     double holeSec = 0; };   // ★★★ b101-lrpt-buffer holeSec: this queue dropped that much of the slice just before it (carryHole_)
+                     // ★ beta92 wide: the decoder tap (feedChannelIq)   // ★ aim: setIqAim's frequency when the block was cut (0 = none)   // ★ gapN > 0: no samples, a gap of that many to bridge
     /* ★★ BAND'S MINUTE LINE (V12 2026-10-27, for the Pi 2's "every chip light, nothing decoded"): what the decode thread was
      *  fed (seconds of each slice per minute of capture — 60 means it kept up), how far behind the capture it ran (now −
      *  the block's capture UTC: FT8 cuts its slots by that stamp), what was dropped, slots decoded / skipped, spots per mode
@@ -3886,6 +3953,26 @@ private:
     std::atomic<uint64_t> fed_{0}, dropped_{0}, bridged_{0};   // ★ b98 bridged_: see bridgeHole
     /** ★★ beta98 this host's queue losses as TIME (µs) and how many drops — the gallery's "the decoder fell behind". */
     std::atomic<uint64_t> lostUs_{0}, lostEv_{0};
+    /** ★★★ b101-lrpt-buffer the depth the running decoder wants (iqQueueSecFor; 0 = kIqQueueSec). Set at its build, 0 at
+     *  stop. */
+    std::atomic<double> iqDeepSec_{0.0};
+    /** ★★★ b101-lrpt-buffer A HOLE THIS QUEUE MADE, carried to whoever reads that slice next: the dropped block's length
+     *  (and any hole it was itself carrying) goes onto the next queued block of the same slice, or — none queued — waits
+     *  in holePend_ for the next one fed (qM_). Exact (vibe_iq_hole.h kQueue): the samples are counted, not guessed. */
+    static constexpr int kHoleSlots = kMaxExtraSlices + 1;
+    std::array<double, (size_t)kHoleSlots> holePend_{};
+    void carryHole_(const IqBlock& f) {
+        if (!(f.rate > 0)) return;
+        const double sec = (double)(f.v.size() + (size_t)f.gapN) / f.rate + f.holeSec;
+        for (size_t i = 1; i < qi_.size(); ++i) {
+            IqBlock& nx = qi_[i];
+            if (nx.slice == f.slice) { nx.holeSec += sec; return; }
+        }
+        if (f.slice >= 0 && f.slice < kHoleSlots) holePend_[(size_t)f.slice] += sec;
+    }
+    bool iqDepthLogged_ = false;   // ★ the decode thread's (decMtx_): the deep queue's size said once per decoder
+    /** decMtx_ held (a build / the stop). A queue already deeper than the new depth drains at the next feed. */
+    void setIqDeep_(double sec) { iqDeepSec_.store(sec, std::memory_order_relaxed); iqDepthLogged_ = false; }
     void noteLost_(size_t samples, double rate) {
         if (!samples || !(rate > 0)) return;
         lostUs_.fetch_add((uint64_t)std::llround(samples * 1e6 / rate), std::memory_order_relaxed);

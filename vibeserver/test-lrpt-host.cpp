@@ -6,9 +6,11 @@
 #include "vibe_decoder_reach.h"
 #include "vibe_radio_caps.h"
 #include "vibe_lrpt_tx.h"
+#include "vibe_map_ceiling.h"
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -283,12 +285,81 @@ static void testWhoStarted() {
     std::printf("  pass: %d background item(s); listener: %d live item(s)\n", bgItems, liveItems);
 }
 
+/* ★★★ b101-lrpt-buffer THE DECODER STALLS (the Pi 2's METEOR passes, 12-04: 1.8–6.9 s lost a pass, all "ld" — this host's
+ *  own IQ queue). The decode thread is held inside the decoder (the Doppler hook it calls every block) while seconds of a
+ *  256 kS/s slice arrive, as a nice-19 thread off the CPU on a busy Pi 2 would be. The deep queue takes a 6 s stall with
+ *  nothing lost (the old 2 s queue lost 4 s of it); a 12 s stall loses exactly the 4 s past the 8 s depth, counted as
+ *  "ld" and handed to LRPT as one hole of that length; a 256 MB box's queue is smaller, its loss counted the same way. */
+static void testStall() {
+    std::printf("the decoder stalls: the deep IQ queue absorbs them, and counts what it cannot\n");
+    CHECK(std::fabs(DecoderHost::iqQueueSecFor(0, 256000, 4096) - 2.0) < 1e-9, "the default depth stays 2 s on any box");
+    CHECK(std::fabs(DecoderHost::iqQueueSecFor(8, 256000, 920) - 8.0) < 1e-9, "a Pi 2 (920 MB): LRPT's 8 s");
+    CHECK(std::fabs(DecoderHost::iqQueueSecFor(8, 256000, 512) - 512.0 * 1048576 / 48 / (256000 * 8.0)) < 1e-6, "512 MB: %.2f s (RAM / 48)", DecoderHost::iqQueueSecFor(8, 256000, 512));
+    CHECK(std::fabs(DecoderHost::iqQueueSecFor(8, 640000, 256) - 2.0) < 1e-9, "256 MB at ORBCOMM's widest: never under the old 2 s");
+    std::printf("  depth at 256 kS/s: 256 MB %.2f s, 512 MB %.2f s, 1 GB %.2f s\n", DecoderHost::iqQueueSecFor(8, 256000, 256),
+                DecoderHost::iqQueueSecFor(8, 256000, 512), DecoderHost::iqQueueSecFor(8, 256000, 1024));
+
+    std::mutex m; std::condition_variable cv; bool hold = false, inside = false;
+    DecoderHost::Env env;
+    env.dialHz = [] { return 137.9e6; };
+    std::vector<std::string> logs; std::mutex lm;
+    env.log = [&](const std::string& l) { std::lock_guard<std::mutex> lk(lm); logs.push_back(l); };
+    env.satDopplerHz = [&] {   // ★ the decode thread, inside LRPT, once a block
+        std::unique_lock<std::mutex> lk(m);
+        if (hold) { inside = true; cv.notify_all(); cv.wait(lk, [&] { return !hold; }); inside = false; }
+        return 0.0;
+    };
+    const double rate = 256000;
+    const auto iq = lrptIq(rate, 4, 6, 9);   // ~5 s of signal, looped
+    const size_t blk = size_t(rate / 20);
+    size_t at = 0;
+    auto run = [&](uint64_t ramMb, double stallSec, double wantLost, const char* what) {
+        mapceil::setRamMbForTest(ramMb);
+        DecoderHost h(env, "stall");
+        CHECK(h.start("lrpt", kAttach) == DecoderHost::Start::Ok, "start");
+        CHECK(std::fabs(h.iqQueueWantSec() - DecoderHost::kIqQueuePassSec) < 1e-9, "LRPT asks for the deep queue");
+        auto one = [&] {
+            if (at + blk > iq.size()) at = 0;
+            h.feedIq(iq.data() + at, int(blk), rate, 137.9e6);
+            at += blk;
+        };
+        for (int k = 0; k < 20; ++k) { while (h.queuedIq() > 0.3) std::this_thread::sleep_for(std::chrono::milliseconds(1)); one(); }   // 1 s, kept up
+        for (int i = 0; i < 5000 && h.queuedIq() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        { std::lock_guard<std::mutex> lk(m); hold = true; }
+        one();
+        { std::unique_lock<std::mutex> lk(m); cv.wait_for(lk, std::chrono::seconds(10), [&] { return inside; }); CHECK(inside, "%s: the decoder is held", what); }
+        const double lost0 = h.hostLostSec();
+        for (size_t k = 0; k < size_t(stallSec * 20 + 0.5); ++k) one();   // the stall: every block queued, none decoded
+        const double cap = DecoderHost::iqQueueSecFor(DecoderHost::kIqQueuePassSec, rate, ramMb);
+        const double queued = h.queuedIq(), lost = h.hostLostSec() - lost0;
+        { std::lock_guard<std::mutex> lk(m); hold = false; } cv.notify_all();
+        for (int i = 0; i < 20000 && h.queuedIq() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const double hole = h.lrptHoleSec();
+        std::printf("  %s: %llu MB, a %.1f s stall: queued %.2f s (depth %.2f s), lost %.2f s, LRPT told of a %.2f s hole\n",
+                    what, (unsigned long long)ramMb, stallSec, queued, cap, lost, hole);
+        CHECK(queued <= cap + 1e-6 && queued >= std::min(stallSec, cap) - 0.051, "%s: queued %.2f s against a depth of %.2f s", what, queued, cap);
+        CHECK(std::fabs(lost - wantLost) <= 0.051, "%s: lost %.2f s, want %.2f s (\"ld\")", what, lost, wantLost);
+        CHECK(std::fabs(hole - lost) <= 1e-3, "%s: the hole LRPT stepped over (%.3f s) is exactly what was dropped (%.3f s)", what, hole, lost);
+        CHECK(h.queuedIq() < 0.06, "%s: caught up after the stall (%.2f s queued)", what, h.queuedIq());
+        h.stop();
+        CHECK(h.iqQueueWantSec() == 0.0, "%s: back to the default depth once LRPT stops", what);
+    };
+    run(1024, 6.0, 0.0, "a 6 s stall (the old 2 s queue lost 4 s)");
+    run(1024, 12.0, 12.0 - DecoderHost::iqQueueSecFor(8, rate, 1024), "a 12 s stall, past the depth");
+    run(256, 6.0, 6.0 - DecoderHost::iqQueueSecFor(8, rate, 256), "a 256 MB box");
+    mapceil::setRamMbForTest(0);
+    bool said = false; { std::lock_guard<std::mutex> lk(lm); for (auto& l : logs) if (l.find("decoder IQ queue: up to 8.0 s") != std::string::npos) said = true; }
+    CHECK(said, "the depth is logged once per decoder (what the next real pass is read by)");
+}
+
 int main() {
     testReach();
     testWhoStarted();
     testHost();
     testPassEndAndGallery();
     testNoise();
+    testStall();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -323,6 +323,20 @@ public:
         if (rx_) savePass(interrupted);
     }
     const Receiver* receiver() const { return rx_.get(); }
+    /** ★★★ b101-lrpt-buffer A HOLE of `sec` before the next block: the host's IQ queue dropped that much of the slice (it
+     *  fell further behind than its depth — DecoderHost::kIqQueuePassSec). NOT fed as zeros: nothing here is placed by
+     *  the sample count (strips carry the satellite's own stamps, and their capture time comes with each block), and
+     *  seconds of zeros through the demodulator on a box that just fell behind would only deepen the hole. Only the
+     *  run's own clock moves, so its once-a-second work and "no frame for 30 s" keep the air's time. Decode thread. */
+    void hole(double sec) {
+        if (!(sec > 0) || !std::isfinite(sec)) return;
+        holeSec_ += sec;
+        if (rx_) fedSec_ += sec;
+    }
+    /** Seconds of holes the host's queue reported (tests, diagnostics). */
+    double holeSec() const { return holeSec_; }
+    /** Seconds of IQ fed and bridged on this run's clock (tests). */
+    double fedSec() const { return fedSec_; }
     /** The last per-pass summary line (tests). */
     const std::string& lastSummary() const { return lastSummary_; }
 
@@ -727,7 +741,7 @@ private:
 
     Opts o_;
     std::unique_ptr<Receiver> rx_;
-    double rate_ = 0, fedSec_ = 0, lastStatus_ = -1, lastFrameSec_ = 0;
+    double rate_ = 0, fedSec_ = 0, lastStatus_ = -1, lastFrameSec_ = 0, holeSec_ = 0;
     double snrAcc_ = 0, snrDb_ = 0, lastAsk_ = -1, lastSignalSec_ = 0; int snrN_ = 0, inRange_ = -1, saved_ = 0;
     uint64_t seenVersion_ = 0, previewVersion_ = 0;
     double lastPreview_ = -1;
