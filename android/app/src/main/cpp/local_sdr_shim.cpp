@@ -18,6 +18,7 @@
 #include "vibe_fork.h"
 #include "vibe_container.h"   // ★ V12 vibeInContainer (hardware JSON "container")
 #include "vibe_view_priming.h"   // ★ b101 when a listener's private view is primed from the shared row (never on a pan/tune)
+#include "vibe_iq_hole.h"   // ★★ b101 a hole in the IQ: its length (counted or measured) to every consumer, and one line saying so
 #include "vibe_fm_defaults.h"   // ★ the owner's Broadcast FM defaults + REMEMBER / RETURN (2026-11-03)
 #include "sdrplay_source.h"
 #include "airspyhf_source.h"
@@ -9427,7 +9428,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  retune changes it at the buffer the new tune produced). 0 = nothing to take out. */
     /** ★★ b98 `gapN`: HOW MANY samples the hole before this buffer was (when this queue made it — dropOldestLocked); 0 = a
      *  hole of unknown length (the source's own) or none. A picture decoder bridges exactly that much (DecoderHost::bridgeHole). */
-    struct IqBuf { std::vector<cf32> v; bool gap = false; bool gainStep = false; float pllHz = 0.0f; size_t gapN = 0; };
+    /** ★★ b101 `gapHow`: how the hole's length was known (vibe_iq_hole.h How bits) — the "IQ hole" log line's source. */
+    struct IqBuf { std::vector<cf32> v; bool gap = false; bool gainStep = false; float pllHz = 0.0f; size_t gapN = 0; uint8_t gapHow = 0; };
     std::deque<IqBuf> iqQueue;
     /** ★★ SPENT IQ BUFFERS, KEPT FOR THE NEXT BLOCK (efficiency audit 2026-10-03). Every block
      *  used to be a fresh std::vector — ~600 KB at 2.4 Msps, ~31 a second — value-initialised
@@ -9461,6 +9463,27 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ A drop emptied the queue: the NEXT buffer pushed follows the hole. Guarded by iqMtx. */
     bool iqGapNext = false;
     size_t iqGapNextN = 0;   ///< ★ b98: …and how many samples that hole was (see IqBuf::gapN)
+    uint8_t iqGapNextHow = 0;   ///< ★★ b101 …and how its length was known (IqBuf::gapHow)
+    /** ★★ b101 A SOURCE HOLE OF UNKNOWN LENGTH IS MEASURED, never skipped (vibe_iq_hole.h ClockMeter): every buffer a radio
+     *  hands enqueueIqFloat / enqueueIqInt16 is timed; one the driver flags as following a loss it could not count is sized
+     *  by the clock. The producer's thread only (one per radio). */
+    vibe::iqhole::ClockMeter srcClock_;
+    /** ★★ b101 Size the hole before a buffer of `n`: `gapLen` when the driver counted it, else measured. Producer thread. */
+    size_t sizeSourceHole(int n, bool gapBefore, size_t gapLen, bool lenMeasured, uint8_t& how) {
+        const double t = nowSecs(), rate = sampleRate;
+        if (!gapBefore) { srcClock_.good(t, (double)n, rate); how = 0; return 0; }
+        if (gapLen > 0) {   // the driver sized it (counted, or measured on its own clock — the RX888's USB failures)
+            srcClock_.sized(t, (double)n, rate, (double)gapLen);
+            how = lenMeasured ? vibe::iqhole::kMeasured : vibe::iqhole::kCounted;
+            return gapLen;
+        }
+        const double L = srcClock_.hole(t, (double)n, rate);
+        if (L > 0) { how = vibe::iqhole::kMeasured; return (size_t)L; }
+        how = vibe::iqhole::kUnknown;
+        return 0;
+    }
+    /** ★★ b101 one line a second at most about the holes that reached the DSP (vibe_iq_hole.h HoleLog). DSP thread only. */
+    vibe::iqhole::HoleLog holeLog_;
     /** ★ The channelizer holds samples across calls, so a hole must mark the first BLOCK it emits
      *  after the hole, however many feed() calls that takes. DSP thread only. */
     bool chanGapPending_ = false;
@@ -38359,7 +38382,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 dropOldestLocked();                       // USB: bounded by chunk count
             }
             iqQueuedSamples += v.size();
-            iqQueue.push_back(IqBuf{std::move(v), std::exchange(iqGapNext, false), false, (float)rtlPllStamp(), std::exchange(iqGapNextN, (size_t)0)});
+            iqQueue.push_back(IqBuf{std::move(v), std::exchange(iqGapNext, false), false, (float)rtlPllStamp(), std::exchange(iqGapNextN, (size_t)0),
+                                    std::exchange(iqGapNextHow, (uint8_t)0)});
             if (iqMaxSamples == 0) noteIqLag((double)iqQueue.size() / (double)IQ_QUEUE_MAX);   // ★ V12 easing: the DSP's lag
         }
         iqCv.notify_one();
@@ -38368,9 +38392,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     // int16 IQ (16-bit devices: Airspy et al). Same queue, same backpressure; only
     // the sample conversion differs. Public SpyServers are not all 8-bit RTL-SDRs,
     // and feeding a 16-bit device's stream through the u8 path would be garbage.
+    /** ★★ b101 `gapLen`: the samples the source lost just before this buffer when it COUNTED them (0 = it did not:
+     *  measured — sizeSourceHole). */
     void enqueueIqInt16(const int16_t* buf, int sampCount, bool blockIfFull, bool gapBefore = false,
-                        bool gainStep = false) {
+                        bool gainStep = false, size_t gapLen = 0) {
         if (sampCount <= 0) return;
+        uint8_t srcHow = 0;
+        const size_t srcHoleN = sizeSourceHole(sampCount, gapBefore, gapLen, false, srcHow);
         g_iqInSamples.fetch_add((unsigned long long)sampCount, std::memory_order_relaxed);
         vibe::capq::setCaptureRate(sampleRate);   // ★★ beta98 samples → seconds for the gallery's ledger (one relaxed store)
         if (sampCount > STREAM_BUFFER_SIZE) sampCount = STREAM_BUFFER_SIZE;
@@ -38408,7 +38436,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
             }
             iqQueuedSamples += v.size();
-            iqQueue.push_back(IqBuf{std::move(v), gapBefore || std::exchange(iqGapNext, false), gainStep, 0.0f, std::exchange(iqGapNextN, (size_t)0)});
+            // ★ b101 both taken whatever gapBefore says: `gapBefore || exchange` skipped the exchange and flagged the NEXT buffer too
+            const bool qGap = std::exchange(iqGapNext, false);
+            iqQueue.push_back(IqBuf{std::move(v), gapBefore || qGap, gainStep, 0.0f, std::exchange(iqGapNextN, (size_t)0) + srcHoleN,
+                                    (uint8_t)(std::exchange(iqGapNextHow, (uint8_t)0) | srcHow)});
             if (iqMaxSamples == 0)   // ★ V12 easing: the DSP's lag
                 noteIqLag((double)iqQueuedSamples / (double)std::max<size_t>(262144, (size_t)(sampleRate > 0 ? sampleRate * 0.25 : 0)));
         }
@@ -38420,8 +38451,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     // Routing it through the int16 one would quantise an 18-bit-effective radio down to 16 and
     // straight back up, throwing away the dynamic range that is the entire reason to own one.
     /** `gapBefore`: the SOURCE lost samples immediately before this buffer — see IqBuf. */
-    void enqueueIqFloat(const float* interleaved, int sampCount, bool blockIfFull, bool gapBefore = false) {
+    /** ★★ b101 `gapLen`: see enqueueIqInt16; `lenMeasured`: the driver measured it rather than counted it (the log says so). */
+    void enqueueIqFloat(const float* interleaved, int sampCount, bool blockIfFull, bool gapBefore = false, size_t gapLen = 0,
+                        bool lenMeasured = false) {
         if (sampCount <= 0) return;
+        uint8_t srcHow = 0;
+        const size_t srcHoleN = sizeSourceHole(sampCount, gapBefore, gapLen, lenMeasured, srcHow);
         g_iqInSamples.fetch_add((unsigned long long)sampCount, std::memory_order_relaxed);
         vibe::capq::setCaptureRate(sampleRate);   // ★★ beta98 samples → seconds for the gallery's ledger (one relaxed store)
         if (sampCount > STREAM_BUFFER_SIZE) sampCount = STREAM_BUFFER_SIZE;
@@ -38457,7 +38492,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
             }
             iqQueuedSamples += v.size();
-            iqQueue.push_back(IqBuf{std::move(v), gapBefore || std::exchange(iqGapNext, false), false, 0.0f, std::exchange(iqGapNextN, (size_t)0)});
+            const bool qGap = std::exchange(iqGapNext, false);   // ★ b101 see enqueueIqInt16
+            iqQueue.push_back(IqBuf{std::move(v), gapBefore || qGap, false, 0.0f, std::exchange(iqGapNextN, (size_t)0) + srcHoleN,
+                                    (uint8_t)(std::exchange(iqGapNextHow, (uint8_t)0) | srcHow)});
             if (iqMaxSamples == 0)   // ★ V12 easing: the DSP's lag
                 noteIqLag((double)iqQueuedSamples / (double)std::max<size_t>(262144, (size_t)(sampleRate > 0 ? sampleRate * 0.25 : 0)));
         }
@@ -38470,6 +38507,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (iqQueue.empty()) return;
         size_t n = iqQueue.front().v.size();
         const size_t holeN = n + iqQueue.front().gapN;   // ★ b98: this buffer, and the hole it already followed
+        const uint8_t holeHow = (uint8_t)(iqQueue.front().gapHow | vibe::iqhole::kQueue);   // ★★ b101
         const bool lostStep = iqQueue.front().gainStep;
         iqQueuedSamples -= n;
         recycleIqLocked(std::move(iqQueue.front().v));   // ★ see iqFree_
@@ -38479,8 +38517,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         iqDroppedSamples.fetch_add(n, std::memory_order_relaxed);
         vibe::capq::noteLostSamples(vibe::capq::kCapture, n, sampleRate);   // ★★ beta98 the gallery's "lost on our side"
         // ★ Whatever is consumed next follows the hole this just made — see IqBuf.
-        if (!iqQueue.empty()) { iqQueue.front().gap = true; iqQueue.front().gapN += holeN; }
-        else { iqGapNext = true; iqGapNextN += holeN; }
+        if (!iqQueue.empty()) { iqQueue.front().gap = true; iqQueue.front().gapN += holeN; iqQueue.front().gapHow |= holeHow; }
+        else { iqGapNext = true; iqGapNextN += holeN; iqGapNextHow |= holeHow; }
     }
 
     // ── DSP consumer (dedicated thread, OFF the libusb path) ────────────────
@@ -39867,11 +39905,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //       only has to be taken ONCE however many listeners there are.
             // ★ The first block out after a hole carries it — see chanGapPending_.
             const bool blockGap = std::exchange(chanGapPending_, false);
-            handBlockToListeners(cs, bins, nbins, blockGap, std::exchange(chanGapPendingN_, (size_t)0));
+            const size_t blockGapN = std::exchange(chanGapPendingN_, (size_t)0);
+            handBlockToListeners(cs, bins, nbins, blockGap, blockGapN);
             if (bgBlocks) {   // ★★★ b97: background decoding cuts its slices from THIS block (a copy, never a wait)
                 const long long bi = chan_->blockIndex();
                 const long long endIdx = std::min(bgInEnd, std::max(bgInStart, (bi + 1) * bgHop));
-                bgRun_.feedBlock(bins, nbins, bi, bgChunkUtc - (double)(bgInEnd - endIdx) / sampleRate, blockGap);
+                // ★★ b101 the hole's LENGTH too: it came as a bare flag, so a background chart was never bridged across it
+                bgRun_.feedBlock(bins, nbins, bi, bgChunkUtc - (double)(bgInEnd - endIdx) / sampleRate, blockGap, blockGapN);
             }
             // ★★ V12 the VARA HF tag, stage 2: ONE candidate's slice off this same forward FFT (one small inverse a block),
             //    only while stage 1 asks for it — two relaxed loads otherwise (vibe_varatag.h; identify only, never decoded)
@@ -40176,6 +40216,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             } iqReturn{this, buf};
             bool gap = false, gainStepFlag = false;
             size_t gapN = 0;   // ★ b98: the hole's length, when this queue made it (IqBuf::gapN)
+            uint8_t gapHow = 0;   // ★★ b101 how that length was known (IqBuf::gapHow)
             float pllStamp = 0.0f;   // ★ beta79: this buffer's R82xx tuning step (IqBuf::pllHz)
             {
                 std::unique_lock<std::mutex> lk(iqMtx);
@@ -40197,6 +40238,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 buf = std::move(iqQueue.front().v);
                 gap = iqQueue.front().gap;
                 gapN = iqQueue.front().gapN;
+                gapHow = iqQueue.front().gapHow;
                 gainStepFlag = iqQueue.front().gainStep;
                 pllStamp = iqQueue.front().pllHz;
                 iqQueue.pop_front();
@@ -40217,6 +40259,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // ★★ b98 THE ONE PIPELINE'S PICTURE DECODER (a shared dial, or one listener's direct chain) gets the hole back
                 //    as silence of its length, or the rest of its picture slides left by it (DecoderHost::bridgeHole).
                 if (gapN > 0 && sampleRate > 0) decoders_.bridgeShared((double)gapN / sampleRate);
+                holeLog_.add(Impl::nowSecs(), gapN, gapHow);   // ★★ b101 said below, a line a second at most
+            }
+            /* ★★ b101 EACH HOLE NAMES ITS OWN CAUSE (2026-12-04: five holes sliced the RX888's charts and the log said nothing
+             *  but "gaps bridged 0.00 s"): which mechanism, how long, whether it could be sized, and how many picture decoders
+             *  it was bridged into. One line a second at most, with a count (vibe_iq_hole.h HoleLog). */
+            if (holeLog_.pending()) {
+                const double nowH = Impl::nowSecs();
+                if (holeLog_.due(nowH)) {
+                    std::string radio = vibe::gallery::shared().radioLabel();
+                    if (radio.empty()) radio = "this radio";
+                    const std::string ln = holeLog_.take(nowH, radio, sampleRate,
+                                                         bgActive_.load(std::memory_order_relaxed) ? bgRun_.picturesNow() : 0,
+                                                         decoders_.pictureHosts());
+                    LOGI("%s", ln.c_str());
+                }
             }
             // ★ The wait for the lock is measured SEPARATELY from the work done under it. Same
             //   scope as the lock_guard this replaces; unique_lock only so the acquisition can be
@@ -40449,7 +40506,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //       the phone and Mac paths are byte-for-byte what they were.
             feedClientChannels(buf.data(), (int)buf.size());
             // ★★ V12 background decoding: a COPY into its own bounded queue, nothing more on this thread.
-            if (bgActive_.load(std::memory_order_relaxed) && !bgRun_.sharedFront()) bgRun_.feedIq(buf.data(), (int)buf.size());   // ★ b97: shared bank = feedClientChannels hands it blocks
+            // ★★ b101 …with the hole before it and its length, or a picture VFO's chart slides by it (vibe_iq_hole.h)
+            if (bgActive_.load(std::memory_order_relaxed) && !bgRun_.sharedFront()) bgRun_.feedIq(buf.data(), (int)buf.size(), NAN, gap, gapN);   // ★ b97: shared bank = feedClientChannels hands it blocks
             // ★★★ V12 the DX scanner's FM hop: the same — a copy into its own bounded queue (vibe_dxscan_fm.h)
             if (dxFmFeed_.load(std::memory_order_relaxed)) dxFm_.feed(buf.data(), (int)buf.size());
             // ★★ V12: a CW skimmer on a ONE-PIPELINE radio — its own slice, cut off this thread (vibe_wide_tap.h).
@@ -53045,9 +53103,16 @@ int LocalSdrShim::startRx888(int index, const std::string& serial, double sample
     impl->rx888->setSink([self](const float* iq, int n) {
         self->lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);
         // ★ A dropped USB buffer (the converter fell behind) or a USB error is a HOLE: say so to everything downstream.
+        /* ★★ b101 …WITH ITS LENGTH (2026-12-04: five holes in 24 min reached here as "lost != 0" alone, so no picture
+         *  decoder could be given them back and every chart across one was sliced). takeHole is the hole before THIS
+         *  buffer: a converter drop is its own size exactly, a USB failure is measured (Rx888Source::takeHole). An event
+         *  counted with no hole on this buffer (it sits on a later one) is said there. */
         const uint64_t lost = self->rx888->takeOverflows();
-        if (lost) noteUsbDrop(0, lost);
-        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/lost != 0);
+        const vibe::Rx888Source::Hole h = self->rx888->takeHole();
+        if (lost) noteUsbDrop(h.samples, lost);
+        else if (h.samples) noteUsbDrop(h.samples, 0);
+        const bool hole = h.samples > 0 || h.unsized || h.convDrops || h.usbErrs;
+        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/hole, /*gapLen=*/(size_t)h.samples, /*lenMeasured=*/h.measured);
     });
     impl->rx888->setGainWriteHook([] { noteOwnGainWrite(); });   // ★ the step smoother glides our own gain steps away
     const bool opened = serial.empty() ? impl->rx888->open(index, adc, gainTenthDb, err)
@@ -53145,7 +53210,7 @@ int LocalSdrShim::startAirspyCommon(int index, int fd,
         // ★★★ What libairspy dropped just before this buffer — see g_usbDropEvents.
         const uint64_t lost = self->asp->takeUsbDropped();
         if (lost) noteUsbDrop(lost);
-        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/lost != 0);
+        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/lost != 0, /*gapLen=*/(size_t)lost);   // ★★ b101 libairspy counted it
     });
     /* ★★★ TUNE THE RADIO TO (LOGICAL CENTRE + OFFSET), exactly as the dongle's open path does —
      *     `rtlCenter` above is the LOGICAL centre and everything else derives the physical DC from
@@ -53244,7 +53309,7 @@ int LocalSdrShim::startAirspyHfCommon(int index, int fd,
         // ★★★ What libairspyhf dropped just before this buffer — see g_usbDropEvents.
         const uint64_t lost = self->ahf->takeUsbDropped();
         if (lost) noteUsbDrop(lost);
-        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/lost != 0);
+        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/lost != 0, /*gapLen=*/(size_t)lost);   // ★★ b101 libairspyhf counted it
     });
     const bool opened = (fd >= 0)
         ? impl->ahf->openFd(fd, sampleRate, centerFreq, gainTenthDb, err)

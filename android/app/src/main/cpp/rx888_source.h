@@ -125,6 +125,12 @@ public:
 
     /** Buffers dropped since the last call (the converter fell behind, oldest dropped) + USB errors. */
     uint64_t takeOverflows();
+    /** ★★ b101 THE HOLE JUST BEFORE THE BUFFER THE SINK IS BEING HANDED (call it inside the sink — the converter's thread):
+     *  complex output samples lost there and how they were sized. A buffer the converter dropped is its own size, exactly;
+     *  a failed USB transfer is MEASURED by the completion clock (vibe_iq_hole.h ClockMeter, rounded to whole transfers).
+     *  Placed on the buffer that really follows the loss, not the one being converted when it happened. */
+    struct Hole { uint64_t samples = 0; uint32_t convDrops = 0, usbErrs = 0; bool measured = false, unsized = false; };
+    Hole takeHole();
     uint64_t samplesIn() const;     // int16 samples received since start
     uint64_t clipsTotal() const;
     /** ★ b101 the gain ladder's bottom rung (least gain, most attenuation) is in force — the headroom loop has nothing
@@ -207,6 +213,8 @@ public:
     double clockHz() const { return 0; }
     bool clockByHost() const { return false; }
     uint64_t takeOverflows() { return 0; }
+    struct Hole { uint64_t samples = 0; uint32_t convDrops = 0, usbErrs = 0; bool measured = false, unsized = false; };
+    Hole takeHole() { return {}; }
     uint64_t samplesIn() const { return 0; }
     uint64_t clipsTotal() const { return 0; }
     bool atLeastGain() const { return false; }

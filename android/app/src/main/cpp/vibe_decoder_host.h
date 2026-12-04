@@ -3968,6 +3968,17 @@ public:
     }
     /** The one-pipeline host, or null if none was ever made. */
     std::shared_ptr<DecoderHost> shared() { std::lock_guard<std::mutex> lk(m_); return shared_; }
+    /** ★★ b101 listeners' (and the one pipeline's) PICTURE decoders running now — what a hole is bridged into (the shim's
+     *  "IQ hole" line, vibe_iq_hole.h). Copies the hosts out first: this lock never calls out. Once a second at most. */
+    int pictureHosts() {
+        std::vector<std::shared_ptr<DecoderHost>> hs;
+        { std::lock_guard<std::mutex> lk(m_);
+          if (shared_) hs.push_back(shared_);
+          for (auto& kv : bySession_) if (kv.second) hs.push_back(kv.second); }
+        int n = 0;
+        for (auto& h : hs) if (DecoderHost::isPictureDecoder(h->name())) ++n;
+        return n;
+    }
     /** This listener's own host, or null. */
     std::shared_ptr<DecoderHost> find(const std::string& session) {
         std::lock_guard<std::mutex> lk(m_);

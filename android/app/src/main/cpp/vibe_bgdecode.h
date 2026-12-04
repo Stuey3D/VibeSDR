@@ -1955,6 +1955,9 @@ public:
     /** ★ beta94: VFOs decoding as of the last publish (≤ 0.5 s old) — LOCK-FREE, for the health tick on another thread
      *  (decodersRunning() walks chans_, which stop() clears). 0 when stopped. */
     int decodingNow() const { return running_.load() ? decodingNow_.load() : 0; }
+    /** ★★ b101 picture VFOs (SSTV, WEFAX — a stations VFO's frequencies each) decoding as of the last publish: what an
+     *  upstream hole is bridged into. Lock-free; 0 when stopped. */
+    int picturesNow() const { return running_.load() ? picturesNow_.load(std::memory_order_relaxed) : 0; }
     uint64_t fedSamples() const { uint64_t n = 0; for (auto& c : chans_) if (c->host) n += c->host->fedSamples(); return n; }
 
     /** ★ THE DSP THREAD'S WHOLE COST: a copy into a bounded queue. Never waits; past half a second the oldest goes. */
@@ -1981,9 +1984,13 @@ public:
 private:
     struct QItem;   // ★ b97 (enqueue below): defined with the queue
 public:
-    void feedIq(const cf32* iq, int n, double captureUtc = NAN) {
+    /** ★★ b101 `upGap` / `upGapN`: a hole UPSTREAM came just before this chunk (the radio's driver or the shim's own IQ
+     *  queue lost samples) and how many (0 = not known). A known one is bridged in every picture and Band VFO exactly as a
+     *  hole this queue made (vibe_iq_hole.h — the RX888's sliced charts, 12-04: an upstream hole reached here as nothing). */
+    void feedIq(const cf32* iq, int n, double captureUtc = NAN, bool upGap = false, size_t upGapN = 0) {
         if (!running_.load(std::memory_order_relaxed) || n <= 0 || p_.sharedFront) return;
         QItem it; it.v.assign(iq, iq + n);
+        it.upGap = upGap || upGapN > 0; it.upGapN = upGapN;
         it.utc = std::isfinite(captureUtc) ? captureUtc : vibeUtcNow();
         enqueue(std::move(it));
     }
@@ -1991,11 +1998,12 @@ public:
      *  forward FFT just made, copied (they are valid only inside its callback) with their block index, the capture time of
      *  the block's last sample, and whether a hole preceded it. Same hand-over as feedIq: never waits, held when the queue
      *  is busy, the oldest out past half a second. A block of another size (the bank was rebuilt) is refused, counted. */
-    void feedBlock(const cf32* bins, int nbins, long long blockIndex, double blockUtc, bool upstreamGap) {
+    /** ★★ b101 `upstreamGapN`: how many capture samples the upstream hole was (0 = not known) — see feedIq. */
+    void feedBlock(const cf32* bins, int nbins, long long blockIndex, double blockUtc, bool upstreamGap, size_t upstreamGapN = 0) {
         if (!running_.load(std::memory_order_relaxed) || !p_.sharedFront || nbins <= 0) return;
         if (nbins != p_.fftSize) { wrongBlocks_.fetch_add(1, std::memory_order_relaxed); return; }
         QItem it; it.v.assign(bins, bins + nbins);
-        it.block = true; it.bi = blockIndex; it.upGap = upstreamGap;
+        it.block = true; it.bi = blockIndex; it.upGap = upstreamGap || upstreamGapN > 0; it.upGapN = upstreamGapN;
         it.hopN = nbins - nbins / vibedsp::Channelizer::OVERLAP_DIV;
         it.utc = std::isfinite(blockUtc) ? blockUtc : vibeUtcNow();
         enqueue(std::move(it));
@@ -2014,7 +2022,7 @@ public:
                 while (heldSamples_ > hcap && held_.size() > 1) {   // ★ the oldest held goes: a hole, bridged
                     const size_t k = held_.front().worth();
                     heldSamples_ -= k;
-                    missed_.fetch_add(k + held_.front().missBefore, std::memory_order_relaxed);
+                    missed_.fetch_add(k + held_.front().missBefore + held_.front().upGapN, std::memory_order_relaxed);   // ★ b101 + its upstream hole: adjacent, one hole
                     dropped_.fetch_add((uint64_t)k, std::memory_order_relaxed);
                     capq::noteLostSamples(capq::kBackground, (uint64_t)k, p_.sampleRate);   // ★★ beta98
                     busyDrops_.fetch_add(1, std::memory_order_relaxed);
@@ -2035,7 +2043,7 @@ public:
                 qSamples_ -= k;
                 dropped_.fetch_add(k, std::memory_order_relaxed);
                 capq::noteLostSamples(capq::kBackground, k, p_.sampleRate);   // ★★ beta98
-                gapSamples_ += k + q_.front().missBefore;   // ★ the oldest go — so the hole is just before the new front
+                gapSamples_ += k + q_.front().missBefore + q_.front().upGapN;   // ★ the oldest go — so the hole is just before the new front (b101: with its upstream hole)
                 q_.pop_front();
                 gap_ = true;
             }
@@ -2904,6 +2912,11 @@ private:
     }
     void publish() {
         { int n = 0; for (auto& c : chans_) if (c->decoding) ++n; decodingNow_.store(n); }   // ★ the health tick's lock-free read
+        { int n = 0;   // ★★ b101 the picture decoders a hole is bridged into (the shim's "IQ hole" line — vibe_iq_hole.h)
+          for (auto& c : chans_) { if (!c->decoding) continue;
+                                   if (c->rx && isPictureDecoder(c->vfo.dec)) ++n;
+                                   for (auto& sb : c->subs) if (sb->running) ++n; }
+          picturesNow_.store(n, std::memory_order_relaxed); }
         if (!p_.registry) return;
         std::vector<BgRegistry::Pub> v;
         // ★ out of the window (or switched off here) = not waiting; nor is a VFO EASED for a listener (vibe_bg_ease.h) — it
@@ -3012,7 +3025,7 @@ private:
         auto lastYieldCheck = std::chrono::steady_clock::now();
         for (;;) {
             std::vector<cf32> buf; bool gap = false; double bufUtc = 0; size_t gapN = 0;
-            bool isBlock = false, upGap = false; long long blockBi = 0; int blockHop = 0;
+            bool isBlock = false, upGap = false; long long blockBi = 0; int blockHop = 0; size_t upN = 0;
             {
                 std::unique_lock<std::mutex> lk(qm_);
                 qcv_.wait_for(lk, std::chrono::milliseconds(500), [this] { return !q_.empty() || !run_.load(); });
@@ -3020,10 +3033,11 @@ private:
                 if (!q_.empty()) {
                     const size_t miss = q_.front().missBefore;   // ★ beta92: chunks feedIq could not hand over (busy)
                     isBlock = q_.front().block; blockBi = q_.front().bi; upGap = q_.front().upGap;
+                    upN = q_.front().upGapN;   // ★★ b101 the hole upstream of this chunk, when its length is known
                     qSamples_ -= q_.front().worth();
                     blockHop = q_.front().hopN;
                     buf = std::move(q_.front().v); bufUtc = q_.front().utc; q_.pop_front();
-                    gap = std::exchange(gap_, false) || miss > 0; gapN = std::exchange(gapSamples_, (size_t)0) + miss;
+                    gap = std::exchange(gap_, false) || miss > 0; gapN = std::exchange(gapSamples_, (size_t)0) + miss + upN;
                 }
             }
             const auto now = std::chrono::steady_clock::now();
@@ -3292,6 +3306,7 @@ private:
         bool block = false;      ///< ★ b97: v holds a transformed BLOCK from the radio's shared bank (feedBlock), not IQ
         long long bi = 0;        ///< …its block index (the channel phase reference — Channelizer::blockIndex)
         bool upGap = false;      ///< …a hole upstream of it (the radio's own IQ dropped)
+        size_t upGapN = 0;       ///< ★★ b101 …and its length in capture samples (0 = not known): bridged like this queue's own
         size_t worth() const { return block ? (size_t)hopN : v.size(); }   ///< capture samples it stands for
         int hopN = 0;
     };
@@ -3303,6 +3318,7 @@ private:
     std::deque<QItem> held_;
     size_t heldSamples_ = 0;
     std::atomic<int> decodingNow_{0};
+    std::atomic<int> picturesNow_{0};   // ★★ b101 see publish
     std::atomic<bool> degrading_{false};
     std::deque<QItem> q_;
     size_t qSamples_ = 0;

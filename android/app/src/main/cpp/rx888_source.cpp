@@ -8,6 +8,7 @@
 #include "vibe_rx888_fx3.h"
 #include "vibe_lora_crypto.h"   // ★ SHA-256 (header-only, our own) — the pinned firmware's check
 #include "vibe_thread.h"
+#include "vibe_iq_hole.h"   // ★★ b101 a failed transfer's loss, measured by the completion clock
 
 #include <libusb.h>
 
@@ -29,6 +30,7 @@
 #include <thread>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 #if defined(__ANDROID__)
 #  include <android/log.h>
@@ -198,7 +200,11 @@ struct Rx888Source::Impl {
     std::vector<int> ladderTenths() const { std::vector<int> v; for (const auto& g : ladder) v.push_back(g.tenthDb); return v; }
 
     // ── transfers ──
-    struct X { libusb_transfer* t = nullptr; uint8_t* buf = nullptr; int bytes = 0; };
+    /** ★★ b101 `loss*`: the hole just before this buffer (ADC samples) — set under qm when it goes to `ready`, read by the
+     *  converter when it takes it (Rx888Source::takeHole). */
+    struct LossBefore { uint64_t adc = 0; uint32_t conv = 0, usb = 0; bool measured = false, unsized = false;
+                        void add(const LossBefore& o) { adc += o.adc; conv += o.conv; usb += o.usb; measured |= o.measured; unsized |= o.unsized; } };
+    struct X { libusb_transfer* t = nullptr; uint8_t* buf = nullptr; int bytes = 0; LossBefore loss; };
     std::vector<X> xs;
     int inflightWanted = 0;
     std::mutex qm; std::condition_variable qcv;
@@ -210,6 +216,13 @@ struct Rx888Source::Impl {
     std::atomic<double> lastRx{0}, peakDb{-200}, convCpu{0}, reapCpu{0};
     int consecutiveErr = 0;
     std::thread reaper, conv;
+    // ★★ b101 the reaper's own (complete() runs on it alone): USB failures since the last good transfer, and the clock
+    LossBefore pendingLoss;              // a loss with no buffer after it in `ready` yet (under qm)
+    uint32_t errsSinceGood = 0;
+    uint64_t errBytesSinceGood = 0;      // what the failed transfers did receive — lost with them
+    vibe::iqhole::ClockMeter usbClock;   // ADC samples
+    double adcHz = 0;                    // the ADC rate streaming (set by start)
+    Rx888Source::Hole convHole;          // the converter's: what takeHole hands the sink
 
     bool ctlOut(uint8_t req, uint16_t v, uint16_t i, const void* data, uint16_t len) {
         const int r = libusb_control_transfer(h, kOut, req, v, i, (unsigned char*)data, len, kCtlTimeoutMs);
@@ -280,17 +293,49 @@ struct Rx888Source::Impl {
         case LIBUSB_TRANSFER_CANCELLED: resubmit = false; break;
         default:   // ERROR / STALL / OVERFLOW / TIMED_OUT
             usbErr.fetch_add(1);
+            ++errsSinceGood; errBytesSinceGood += (uint64_t)std::max(0, t->actual_length);   // ★★ b101 sized at the next good one
             if (++consecutiveErr > 100) { RXLOG("USB: %d failed transfers in a row — stopping the stream", consecutiveErr); resubmit = false; }
             break;
+        }
+        /* ★★ b101 A FAILED TRANSFER'S LOSS, MEASURED. libusb says only that it failed; what the stream lost is what the
+         *  completion clock says should have arrived and did not, rounded to whole transfers (the FX3 streams into whichever
+         *  transfer is pending: the failed one's data, and any the device could not place meanwhile), and never less than
+         *  what the failed ones had received. The reaper is the top-priority thread, so its completion times are the
+         *  stream's own. Every good transfer keeps the clock. */
+        LossBefore usbLoss;
+        if (good) {
+            const double t0 = nowSec(), n = (double)t->actual_length / 2.0;
+            if (errsSinceGood) {
+                const double L = usbClock.hole(t0, n, adcHz, (double)rx888::kXferBytes / 2.0, (double)errBytesSinceGood / 2.0);
+                usbLoss.usb = errsSinceGood;
+                if (L > 0) { usbLoss.adc = (uint64_t)L; usbLoss.measured = true; }
+                else if (errBytesSinceGood) usbLoss.adc = errBytesSinceGood / 2;   // ★ no clock yet: at least what they held
+                else usbLoss.unsized = true;
+                errsSinceGood = 0; errBytesSinceGood = 0;
+            } else usbClock.good(t0, n, adcHz);
         }
         int next = -1;
         {
             std::lock_guard<std::mutex> lk(qm);
-            if (good) { xs[(size_t)idx].bytes = t->actual_length; ready.push_back(idx); }
+            if (good) {
+                X& x = xs[(size_t)idx];
+                x.bytes = t->actual_length;
+                x.loss = pendingLoss; pendingLoss = {};
+                x.loss.add(usbLoss);
+                ready.push_back(idx);
+            }
             else freeList.push_back(idx);
             if (resubmit) {
                 if (!freeList.empty()) { next = freeList.back(); freeList.pop_back(); }
-                else if (!ready.empty()) { next = ready.front(); ready.pop_front(); drops.fetch_add(1); }   // ★ never wait for the DSP
+                else if (!ready.empty()) {   // ★ never wait for the DSP
+                    next = ready.front(); ready.pop_front(); drops.fetch_add(1);
+                    /* ★★ b101 …and the dropped buffer is a hole of EXACTLY its own size, just before the one now first in
+                     *  line (not before whichever the converter happens to be converting as it is dropped). */
+                    LossBefore d = xs[(size_t)next].loss;
+                    d.adc += (uint64_t)xs[(size_t)next].bytes / 2; d.conv += 1;
+                    xs[(size_t)next].loss = {};
+                    if (!ready.empty()) xs[(size_t)ready.front()].loss.add(d); else pendingLoss.add(d);
+                }
             }
         }
         if (good) { lastRx.store(nowSec(), std::memory_order_relaxed); qcv.notify_one(); }
@@ -544,8 +589,10 @@ bool Rx888Source::start(std::string& err) {
     {
         std::lock_guard<std::mutex> lk(I.qm);
         I.ready.clear(); I.freeList.clear();
+        I.pendingLoss = {}; for (auto& x : I.xs) x.loss = {};   // ★★ b101 no hole carried across a restart
         for (int i = (int)I.xs.size() - 1; i >= I.inflightWanted; --i) I.freeList.push_back(i);
     }
+    I.errsSinceGood = 0; I.errBytesSinceGood = 0; I.usbClock.reset(); I.convHole = {}; I.adcHz = adcHz_;
     I.streaming = true;
     I.lastRx = nowSec();
     // the converter
@@ -565,6 +612,14 @@ bool Rx888Source::start(std::string& err) {
                 if (!J.streaming.load() && J.ready.empty()) break;
                 if (J.ready.empty()) continue;
                 idx = J.ready.front(); J.ready.pop_front();
+                // ★★ b101 the hole before this buffer goes with it to the sink (takeHole); a paused one's waits for the next
+                const Impl::LossBefore& lb = J.xs[(size_t)idx].loss;
+                if (lb.adc || lb.conv || lb.usb || lb.unsized) {
+                    J.convHole.samples += lb.adc / 2;   // complex out = ADC samples / 2 (RealToComplex)
+                    J.convHole.convDrops += lb.conv; J.convHole.usbErrs += lb.usb;
+                    J.convHole.measured |= lb.measured; J.convHole.unsized |= lb.unsized;
+                    J.xs[(size_t)idx].loss = {};
+                }
             }
             const auto& x = J.xs[(size_t)idx];
             const int nS = x.bytes / 2;
@@ -731,6 +786,10 @@ void Rx888Source::fillCaps(rx888::CapsView& c) const {
     }
 }
 
+Rx888Source::Hole Rx888Source::takeHole() {
+    if (!impl_) return {};
+    return std::exchange(impl_->convHole, Hole{});
+}
 uint64_t Rx888Source::takeOverflows() {
     if (!impl_) return 0;
     const uint64_t d = impl_->drops.load() + impl_->usbErr.load();
