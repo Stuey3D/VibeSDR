@@ -72,7 +72,10 @@ public:
     //   times a minute (τ 0.6 s with none: 1.3 dB/s, 34 a minute — the treble breathing with the meter), yet a real fade
     //   is still followed within about a second.
     static constexpr Curve kVoice{ 24.0f, 10.0f, 8.0f, 2000.0f, 0.8f, 8.0f, 2.0f };
-    static constexpr Curve kMusic{ 27.0f, 21.0f, 3.5f, 3300.0f, 1.2f, 3.0f, 1.0f };
+    // ★★ (Stuart 12-04 15:00, SAM on a hissy 6095 station reading 33 dB: "maybe needs the SNR level set slightly higher")
+    //    27→36 / 21→28: a carrier at 33 dB whose audio is still hissy now gets ~−1.3 dB; only very strong stations (≥ 36)
+    //    are untouched. Still at most −3.5 dB, above 3.3 kHz.
+    static constexpr Curve kMusic{ 36.0f, 28.0f, 3.5f, 3300.0f, 1.2f, 3.0f, 1.0f };
     // ★★ NFM VOICE (b101 12-04): on the CHANNEL SNR referred to 12.5 kHz (= the CNR of a 12.5 kHz channel). Through the real
     //    pipeline (vibeserver/tool-hiss-nfm.cpp — FM-modulated speech, ±2.5 and ±5 kHz deviation): the channel SNR reads the
     //    CNR within 1 dB whatever the deviation, the discriminator's threshold (clicks) is at ~8–10 dB, quieting is

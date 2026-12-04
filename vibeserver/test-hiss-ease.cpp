@@ -117,7 +117,7 @@ int main() {
         ok(HissEase::targetDb(F::Voice, 30) == 0 && HissEase::targetDb(F::Voice, 24) == 0, "voice: 0 dB at and above 24 dB");
         ok(std::fabs(HissEase::targetDb(F::Voice, 17) + 4.0f) < 0.01f, "voice: -4 dB half way (17 dB)");
         ok(HissEase::targetDb(F::Voice, 10) == -8 && HissEase::targetDb(F::Voice, -5) == -8, "voice: -8 dB at and below 10 dB");
-        ok(HissEase::targetDb(F::Music, 27) == 0 && HissEase::targetDb(F::Music, 21) == -3.5f, "music: 0 at 27, -3.5 at 21 (carrier SNR)");
+        ok(HissEase::targetDb(F::Music, 36) == 0 && HissEase::targetDb(F::Music, 28) == -3.5f, "music: 0 at 36, -3.5 at 28 (carrier SNR; raised 12-04)");
         ok(HissEase::targetDb(F::Off, -20) == 0 && HissEase::targetDb(F::Voice, NAN) == 0, "no family / no SNR: 0 dB");
         const float r500 = HissEase::shelfResponseDb(FS, 2000, -8, 500), r1k = HissEase::shelfResponseDb(FS, 2000, -8, 1000),
                     r2k = HissEase::shelfResponseDb(FS, 2000, -8, 2000), r4k = HissEase::shelfResponseDb(FS, 2000, -8, 4000);
@@ -264,8 +264,8 @@ int main() {
         ok(e.gainDb() >= -3.5f && e.gainDb() <= -3.4f, "the AM family's cut stops at 3.5 dB");
         ok(HissEase::shelfResponseDb(FS, e.cornerHz(), e.gainDb(), 3000) > -2.0f, "3 kHz kept within 2 dB even then");
         HissEase f; f.setFamily(HissEase::Family::Music);
-        for (int b = 0; b < 1000; ++b) { for (auto& s : x) s = N(rng); std::vector<float> y = x; f.setSnrDb(30); f.process(y.data(), 960, true); if (y != x) { f.setSnrDb(NAN); break; } }
-        ok(f.gainDb() == 0.0f, "AM at 30 dB carrier SNR: never touched");
+        for (int b = 0; b < 1000; ++b) { for (auto& s : x) s = N(rng); std::vector<float> y = x; f.setSnrDb(40); f.process(y.data(), 960, true); if (y != x) { f.setSnrDb(NAN); break; } }
+        ok(f.gainDb() == 0.0f, "AM at 40 dB carrier SNR: never touched (strong SW)");
     }
 
     std::printf("── 7. the side info v2 ──\n");
