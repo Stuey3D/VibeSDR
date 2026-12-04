@@ -14,7 +14,7 @@ import CwTermsGuide from './CwTermsGuide';
 import { SIGID_HOME } from '../services/dialChat';
 import Slider from '@react-native-community/slider';
 import { Mode, MODES } from '../services/sdrTypes';
-import { shownEdges, type BwAutoState } from '../services/bwAuto';
+import { dragKeepsAuto, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { linkOnArrival, rememberLink, symmetricPassband, type LinkMemory } from '../services/bwLink';   // ★★ b101 SYNC follows the mode
 /** ★★ b101 the listener's own SYNC choice for the symmetric modes, kept across the sheet closing and reopening (bwLink.ts). */
 let bwLinkMem: LinkMemory = null;   // ★★ V12 the AUTO key
@@ -466,7 +466,10 @@ interface ModeSelectorProps {
    *  it turns AUTO off first (docs/v12/AM-SYNC.md §11). */
   autoBw?: { on: boolean; onToggle: (on: boolean) => void; state: BwAutoState | null;
     /** ★★ b101 the drag's "off for this session" — not a press, so not remembered (absent = onToggle(false)). */
-    onDragOff?: () => void };
+    onDragOff?: () => void;
+    /** ★★★ b101 (Stuart 12-04) SSB's voice-top edge dragged with AUTO on: AUTO stays on, the new width is its ceiling
+     *  (bwAuto.ts dragKeepsAuto) — the screen drops AUTO's old cut from the drawing (ceilingMoved). */
+    onCeiling?: () => void };
   // SERVER MAPS (relocated from MenuSheet §4.4). SDRScreen computes the guard
   // (UberSDR feeds only — hidden for OWRX/Kiwi/local); we just render the buttons.
   showServerMaps?: boolean;
@@ -1715,7 +1718,9 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   const autoCutting = !!autoBw?.state?.on && !!autoBw.state?.cut;
   const autoOffSent = useRef(false);   // ★ one "off" per drag, not one per slider event before the re-render lands
   useEffect(() => { if (autoBw?.on) autoOffSent.current = false; }, [autoBw?.on]);
-  const dragBw = (low: number, high: number) => {
+  const dragBw = (low: number, high: number, edge: 'low' | 'high') => {
+    // ★★★ b101 SSB's voice top (USB's high, LSB's low, unlinked): AUTO stays on and takes the new width as its ceiling
+    if (autoBw?.on && dragKeepsAuto(current, edge, bwSync)) { autoBw.onCeiling?.(); onFilterBoth?.(low, high); return; }
     if (autoBw?.on && !autoOffSent.current) { autoOffSent.current = true; if (autoBw.onDragOff) autoBw.onDragOff(); else autoBw.onToggle(false); }
     onFilterBoth?.(low, high);
   };
@@ -2240,8 +2245,8 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
               value={Math.max(-bwEdgeMax, Math.min(-bwEdgeMin, filterLow))}
               onValueChange={(v: number) => {
                 if (v === filterLow) return;   // ★★ V12 an echo of the value we drew (AUTO's edge moving it) is not a drag
-                if (bwSync) dragBw(v, -v);
-                else        dragBw(v, filterHigh);
+                if (bwSync) dragBw(v, -v, 'low');
+                else        dragBw(v, filterHigh, 'low');
               }}
               minimumTrackTintColor={bwRest} maximumTrackTintColor={bwFill}
               thumbTintColor={pt.gold.thumb} />
@@ -2293,8 +2298,8 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
               value={Math.min(bwEdgeMax, Math.max(bwEdgeMin, filterHigh))}
               onValueChange={(v: number) => {
                 if (v === filterHigh) return;  // ★★ V12 the same: only a real move is a manual override
-                if (bwSync) dragBw(-v, v);
-                else        dragBw(filterLow, v);
+                if (bwSync) dragBw(-v, v, 'high');
+                else        dragBw(filterLow, v, 'high');
               }}
               minimumTrackTintColor={bwFill} maximumTrackTintColor={bwRest}
               thumbTintColor={pt.gold.thumb} />

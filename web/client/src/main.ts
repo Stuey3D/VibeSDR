@@ -366,7 +366,7 @@ const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, dragKeepsAuto, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
 /** ★★ b101 every AUTO message goes through here — one per burst, the last value (bwAuto.ts autoBwSender). Declared up
  *  here, before any connection code can run; `spec` is read when it fires. */
 const autoBwOut = autoBwSender((on) => spec?.setAutoBw(on));
@@ -22305,6 +22305,15 @@ function autoOffForDrag() {
   for (const id of ['bwAuto', 'autoBwBtn']) recentPress.set(id, Date.now());
 }
 
+/** ★★★ b101 (Stuart 12-04) the drag of SSB's voice-top edge (bwAuto.ts dragKeepsAuto): AUTO stays ON and the new width
+ *  is its ceiling — the bandwidth message carries it to the server (AutoPassband::setUserHi). The key, the 4-s press guard
+ *  (recentPress) and the remembered choice (autoBwPass) are not touched: nothing was pressed off. AUTO's old cut is
+ *  dropped from the drawing at once (the server restarts under the new top), or the slider would snap back to it. */
+function dragEdge(edge: 'low' | 'high') {
+  if (spec && autoOn() && dragKeepsAuto(spec.mode, edge, bwSync)) { bwAutoState = ceilingMoved(bwAutoState); return; }
+  autoOffForDrag();                     // ★★ V12 any other drag is a manual override
+}
+
 function fmtHz(hz: number): string {
   const a = Math.abs(hz);
   return a >= 1000 ? `${(a / 1000).toFixed(a >= 100_000 ? 0 : 1)}k` : `${Math.round(a)}`;
@@ -22394,13 +22403,13 @@ function initBw() {
   const hi = $<HTMLInputElement>('bwHi');
 
   lo.oninput = () => {
-    autoOffForDrag();                   // ★★ V12 a drag is a manual override
+    dragEdge('low');                    // ★★ V12 a manual override — ★★★ b101 except SSB's voice top (dragEdge)
     const v = -Number(lo.value);        // slider holds a magnitude; the edge is negative
     if (bwSync) applyBw(v, -v);
     else applyBw(v, spec!.bandwidthHigh);
   };
   hi.oninput = () => {
-    autoOffForDrag();
+    dragEdge('high');
     const v = Number(hi.value);
     if (bwSync) applyBw(-v, v);
     else applyBw(spec!.bandwidthLow, v);

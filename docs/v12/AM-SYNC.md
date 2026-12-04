@@ -348,6 +348,14 @@ to the layout we have now with just the sync button."*
   The client sends `autobw off` first (once per drag), then the edge, starting from what the sliders showed. Reasons:
   it is what a TEF668x radio does when a bandwidth is picked by hand, and the other choice (AUTO stays on with the drag
   as its new ceiling) leaves a listener dragging a slider whose effect they cannot see. Turning AUTO back on is one tap.
+- **★★★ b101 (Stuart 12-04) — except SSB's voice top.** In USB/LSB with the edges unlinked, a drag of the OUTER edge (USB's
+  high slider, LSB's low) keeps AUTO ON and makes the dragged width its ceiling — the bandwidth message reaches
+  `AutoPassband::setUserHi`, which restarts its verdicts under the new top (3 s of evidence). The old working sequence
+  was drag then press AUTO; this is that in one step. No `autobw` message is sent, the key, its 4-s press guard and the
+  remembered `autoBwPass` are untouched, and the clients drop AUTO's old cut from the drawing at once
+  (`bwAuto.ts` `dragKeepsAuto` / `ceilingMoved`; web `dragEdge`, app `ModeSelector.dragBw` + `onCeiling`). The inner
+  edge, CW, the AM family, WFM: unchanged (manual override). Stuart: SSB AUTO's own decisions do not change (the fade
+  hold measured 12-04 stays off — `setFadeHold`, bench only).
   The server never infers it from a bandwidth frame, because a mode change carries edges too and is not a drag.
 - **The AM AUTO BW rows are gone** (web audio menu, app audio sheet — both unreleased); the app keeps the AM SYNC
   readout line. FM's A-BW button stays where FM-DX listeners know it, in step with AUTO (the same switch).

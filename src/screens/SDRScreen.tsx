@@ -223,7 +223,7 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -19114,9 +19114,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★ V12 FreeDV: AUTO and the server's sub-modes, in the width row's place, while the mode is FreeDV */
         freedv={status.mode === 'freedv' && freedvCap.length ? { subs: freedvCap, sub: freedvState?.sub ?? 'auto', onSub: askWrap(onFreedvSub), sb: freedvState?.sbSel ?? 'auto', onSb: askWrap(onFreedvSb) } : null}
         /* ★★ V12 AUTO above SYNC — only where this server lists the mode (autoBwModes); the sliders show what AUTO chose
-         *  while it cuts; a drag is a manual override, so ModeSelector turns AUTO off first (onAutoBw(false)). */
+         *  while it cuts; a drag is a manual override, so ModeSelector turns AUTO off first (onAutoBw(false)) — ★★★ b101
+         *  except SSB's voice-top edge, which keeps AUTO on as its new ceiling (onCeiling; bwAuto.ts dragKeepsAuto). */
         autoBw={autoBwOffered(icom ? [] : autoBwModes, status.mode)
-          ? { on: fmAutoBw, onToggle: askWrap(onAutoBwPress), onDragOff: askWrap(() => onFmAutoBw(false)), state: bwAutoState } : undefined}
+          ? { on: fmAutoBw, onToggle: askWrap(onAutoBwPress), onDragOff: askWrap(() => onFmAutoBw(false)), onCeiling: () => { if (!scanLockRef.current && !askLocked(dialStateRef.current)) setBwAutoState(ceilingMoved); }, state: bwAutoState } : undefined}
         onSelect={onMode}
         onClose={() => setModeSelOpen(false)}
         showServerMaps={(route.params.serverType ?? 'ubersdr') !== 'owrx' && !isLocal && !isKiwi}
