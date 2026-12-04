@@ -43,6 +43,10 @@ import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery,
          galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, type GalleryKinds }
   from '../utils/galleryPager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// ★★ b101 the DX key and the search — the web gallery's rules (src/utils/galleryDx.ts)
+import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown, galleryKnowsFind,
+         galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter, galleryFindClean,
+         type GalleryDxView } from '../utils/galleryDx';
 import { galleryOriginTag, galleryOriginWords } from '../utils/galleryOrigin';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../utils/logRadio';   // ★ beta92
 import { langName } from '../services/transcriber';
@@ -88,6 +92,8 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
   mnet?: string; mn?: number; mx?: number;
   /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
   cq?: unknown;
+  /** ★★ b101 the transmitter's distance, km (vibe_gallery_dx.h; absent = not measured / an older server). */
+  dx?: number;
 }
 const KINDS: { id: string; label: string }[] = [
   { id: '', label: 'ALL' }, { id: 'navtex', label: 'NAVTEX' }, { id: 'rtty', label: 'RTTY' },
@@ -213,6 +219,29 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [noLoss, setNoLoss] = useState(false);
   const [qfOk, setQfOk] = useState(false);
   const [qHelp, setQHelp] = useState(false);
+  /* ★★ b101 THE DX KEY AND THE SEARCH (Stuart 12-04: "add a DX button, that would be great"): views of the server's list
+   *  (gallery.json ?dx= &sort=dx &find=), drawn only when it says it knows them (galleryDx.ts — no dead keys: an older
+   *  server, or one that has measured nothing past 1,000 km, draws no DX key). The threshold is remembered on this device;
+   *  DX on / off and the search are this opening's. */
+  const [dxOn, setDxOn] = useState(false);
+  const [dxKm, setDxKm] = useState(galleryDxOf(null));
+  const [dxMenu, setDxMenu] = useState(false);
+  const [far, setFar] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [find, setFind] = useState('');
+  const [dxOk, setDxOk] = useState(false);
+  const [findOk, setFindOk] = useState(false);
+  useEffect(() => { AsyncStorage.getItem(GALLERY_DX_KEY).then((v) => setDxKm(galleryDxOf(v))).catch(() => {}); }, []);
+  useEffect(() => {   // ★ typing settles before the list is asked again
+    const t = setTimeout(() => { const f = galleryFindClean(findText); if (f !== find) { setFind(f); setPage(1); } }, 350);
+    return () => clearTimeout(t);
+  }, [findText]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const view: GalleryDxView = { dx: dxOn, dxKm, far, find };
+  const pickDxKm = (km: number) => {
+    setDxKm(km); setDxMenu(false);
+    AsyncStorage.setItem(GALLERY_DX_KEY, String(km)).catch(() => {});
+    if (dxOn) setPage(1);
+  };
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [items, setItems] = useState<GalleryItem[] | null>(null);
@@ -244,10 +273,17 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const load = useCallback(async () => {
     setItems(null); setNote('');
     try {
-      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`, readAuth, ticketQ), { cache: 'no-store' } as any);
+      // ★★ b101 the view's params go only once its keys were drawn (dxOn / find can only be set from them)
+      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`
+        + galleryViewQuery({ dx: dxOn, dxKm, far, find }, true, true), readAuth, ticketQ), { cache: 'no-store' } as any);
       let j = await r.json();
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
+      {   // ★★ b101 the DX key and the search — only what this server knows; a DX key no longer offered is let go
+        const dOk = r.ok && galleryDxShown(j), fOk = r.ok && galleryKnowsFind(j);
+        setDxOk(dOk); setFindOk(fOk);
+        if (r.ok && ((!dOk && dxOn) || (!fOk && find))) { if (!dOk) { setDxOn(false); setFar(false); } if (!fOk) { setFind(''); setFindText(''); } setPage(1); return; }
+      }
       {   // ★ beta92 the radio chips: a pick no longer offered (one radio left in this kind) falls back to ALL
         const choices = logRadioChoices(j?.radios);
         setRadios(choices);
@@ -278,13 +314,15 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
       // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
       setNote(j.enabled === false ? 'This server keeps no gallery.'
-        : galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size));
+        : galleryViewFooter(j.total, { dx: dxOn, dxKm, far, find }, galleryDxShown(j), galleryKnowsFind(j),
+                            galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size)));
       setRangeShown(j.since ? range : 'all');
     } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
-  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ]);
+  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
-  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false); } }, [visible]);
+  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false);
+                                setDxOn(false); setFar(false); setDxMenu(false); setFind(''); setFindText(''); } }, [visible]);
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
@@ -510,7 +548,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     return () => clearInterval(t);
   }, [selfTicket, visible, b]);
   // ★ A new filter is a new set of rows — what was ticked under the old one is let go.
-  const filterQ = galleryFilterQuery({ kind, radio, range, qfOk, qf, complete, noLoss });
+  const filterQ = galleryFilterQuery({ kind, radio, range, qfOk, qf, complete, noLoss, view, dxOk, findOk });
   useEffect(() => { setSel(new Set()); setAdminMsg(''); }, [filterQ]);
   const adminKeyPress = () => {
     if (managing) {   // ★ leaving: a ticket only the gallery took goes with it
@@ -591,7 +629,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     if (!count || !until) { setAdminMsg('Nothing to delete — the filters show no items.'); return; }
     const radioRow = radio && radios ? radios.find((x) => x.id === radio) : null;
     const words = galleryFilterWords({ kindLabel: kind ? KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase() : '',
-                                       radioLabel: radioRow ? radioChipLabel(radioRow) : '', range, rangeOk, qfOk, qf, complete, noLoss });
+                                       radioLabel: radioRow ? radioChipLabel(radioRow) : '', range, rangeOk, qfOk, qf, complete, noLoss, view, dxOk, findOk });
     setAdminMsg('');
     ask('Delete everything shown?', galleryDeleteAllConfirm(count, words, size(Number(c.j?.bytes) || 0)), () => {
       void (async () => {
@@ -657,6 +695,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 {`${isMeshLog(open) ? meshLogTitle(open, Date.now() / 1000, true) : open.title} · ${galleryFreq(open.hz)}${open.m ? ` ${open.m.toUpperCase()}` : ''} · ${galleryWhen(open.t)} · `
                  + galleryOriginWords(open)
                  + (open.partial ? ' · PARTIAL' : '')}
+                {!!galleryDxBadge(open.dx, dxKm) && <Text style={s.dxTag}>{` ${galleryDxBadge(open.dx, dxKm)} `}</Text>}
               </Text>
               {/* ★★ beta98 WAS IT THE SIGNAL OR US? the verdict, DETAILS (figures, the SNR over time, what the colours mean) */}
               <View onLayout={(e) => setPanelW(e.nativeEvent.layout.width)}>
@@ -865,6 +904,47 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   ))}
                 </View>
               )}
+              {(findOk || dxOk) && (
+                <View style={[s.filters, { alignItems: 'center' }]} accessibilityRole="toolbar" accessibilityLabel="Search the gallery and show distant transmitters">
+                  {findOk && (
+                    <TextInput value={findText} onChangeText={setFindText} placeholder={GALLERY_FIND_PLACEHOLDER}
+                               placeholderTextColor={pt.ink.textFaint} autoCapitalize="none" autoCorrect={false} returnKeyType="search"
+                               clearButtonMode="while-editing" maxLength={80}
+                               onSubmitEditing={() => { const f = galleryFindClean(findText); if (f !== find) { setFind(f); setPage(1); } }}
+                               accessibilityLabel="Search the gallery by station, call sign or frequency"
+                               style={[s.pwInput, s.findInput, { color: pt.ink.text, borderColor: pt.ink.keyBorder }]} />
+                  )}
+                  {dxOk && (
+                    <View style={[s.range, { marginBottom: 6, marginRight: 6 }]}>
+                      <TouchableOpacity onPress={() => { setDxOn((v) => !v); if (dxOn) setFar(false); setDxMenu(false); setPage(1); }}
+                                        accessibilityRole="button" accessibilityState={{ selected: dxOn }}
+                                        accessibilityLabel={`Only distant transmitters, at least ${galleryDxStepLabel(dxKm)} away`}
+                                        style={[s.key, s.rangeKey, s.rangeFirst, dxOn && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                        <Text style={[s.keyText, dxOn && { color: pt.ink.selected }]}>{dxOn ? galleryDxLabel(dxKm) : 'DX'}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => setDxMenu((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: dxMenu }}
+                                        accessibilityLabel={`How far counts as DX: ${galleryDxStepLabel(dxKm)}. Change it`}
+                                        style={[s.key, s.rangeKey, s.rangeLast]}>
+                        <Text style={s.keyText}>{`${galleryDxStepLabel(dxKm)} \u25be`}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {dxOk && dxMenu && GALLERY_DX_STEPS.map((km) => (
+                    <TouchableOpacity key={km} onPress={() => pickDxKm(km)} accessibilityRole="button" accessibilityState={{ selected: dxKm === km }}
+                                      accessibilityLabel={`DX means at least ${galleryDxStepLabel(km)}`}
+                                      style={[s.key, dxKm === km && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                      <Text style={[s.keyText, dxKm === km && { color: pt.ink.selected }]}>{galleryDxStepLabel(km)}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {dxOk && dxOn && (
+                    <TouchableOpacity onPress={() => { setFar((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: far }}
+                                      accessibilityLabel="The most distant first"
+                                      style={[s.key, far && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                      <Text style={[s.keyText, far && { color: pt.ink.selected }]}>{GALLERY_FAR_LABEL}</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
               {qfOk && (
                 <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Filter by signal quality">
                   <TouchableOpacity onPress={() => { setComplete((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: complete }}
@@ -976,9 +1056,9 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     </TouchableOpacity>
                   )}
                   </>) : null}
-                  ListEmptyComponent={<Text style={s.dim}>{galleryRangePhrase(rangeShown)
+                  ListEmptyComponent={<Text style={s.dim}>{galleryViewEmpty(view, dxOk, findOk) || (galleryRangePhrase(rangeShown)
                     ? `Nothing ${kind ? 'from this decoder ' : ''}kept ${galleryRangePhrase(rangeShown)} — try a longer range.`
-                    : kind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.'}</Text>}
+                    : kind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.')}</Text>}
                   renderItem={({ item: it }) => (
                     <TouchableOpacity onPress={() => { if (selOn) toggleSel(it.f); else void show(it); }} accessibilityRole="button"
                                       accessibilityState={selOn ? { selected: sel.has(it.f) } : undefined}
@@ -996,6 +1076,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                           )}
                           <Text style={[s.name, { flexShrink: 1 }]}>{isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()}
                             <Text style={s.tag}>{`  ${galleryOriginTag(it)}`}</Text>
+                            {/* ★★ b101 a distant transmitter stands out, DX key on or off */}
+                            {!!galleryDxBadge(it.dx, dxKm) && <Text style={s.tag}>{'  '}<Text style={s.dxTag}>{` ${galleryDxBadge(it.dx, dxKm)} `}</Text></Text>}
                             {/* ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side (THE chip's colours, the item's own scale), ⚠ when we lost capture */}
                             <CaptureChipInline q={captureOf(it)} />
                             {(!!it.partial || (isMeshLog(it) && meshIsLive(it, Date.now() / 1000))) && <Text style={s.tag}>{`${it.partial ? '  PARTIAL' : ''}${isMeshLog(it) && meshIsLive(it, Date.now() / 1000) ? '  · THIS HOUR' : ''}`}</Text>}
@@ -1080,5 +1162,8 @@ function makeStyles(pt: PopupTokens) {
     dangerText: { color: '#FF8A80' },
     tick: { width: 22, fontSize: 16, alignSelf: 'center' },
     pwInput: { flex: 1, borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6, fontSize: 14 },
+    // ★★ b101 the search box (a row of its own on a phone) and the DX badge — filled so it reads on every theme
+    findInput: { flexBasis: 200, flexGrow: 1, minWidth: 160, marginBottom: 6 },
+    dxTag: { color: '#1a1200', backgroundColor: '#ffb833', fontSize: 10, letterSpacing: 1, fontWeight: '700' },
   });
 }

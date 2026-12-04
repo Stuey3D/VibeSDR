@@ -13,6 +13,7 @@
 import { radioQuery } from './logRadio.ts';
 import { galleryRangeQuery, galleryRangePhrase } from './galleryPager.ts';
 import { qualityQuery, QUALITY_FILTERS, type QualityFilter } from './captureQuality.ts';
+import { galleryViewQuery, galleryViewWords, type GalleryDxView } from './galleryDx.ts';
 
 /** The server takes up to this many names in one request. */
 export const GALLERY_DELETE_CHUNK = 1000;
@@ -25,16 +26,18 @@ export function galleryTicketQuery(cred: string | null | undefined): string {
   return m ? m[1] : '';
 }
 
-/** The list's filters as the delete reads them (gallery.json's own names) — the web's galFilterQuery. */
+/** The list's filters as the delete reads them (gallery.json's own names) — the web's galFilterQuery.
+ *  ★★ b101 + the DX key and the search (galleryDx.ts): DELETE ALL SHOWN must sweep exactly what the list shows. */
 export function galleryFilterQuery(o: { kind: string; radio: string; range: string; qfOk: boolean; qf: QualityFilter;
-                                        complete: boolean; noLoss: boolean }): string {
+                                        complete: boolean; noLoss: boolean; view?: GalleryDxView; dxOk?: boolean; findOk?: boolean }): string {
   return `kind=${o.kind ? encodeURIComponent(o.kind) : ''}${radioQuery(o.radio)}${galleryRangeQuery(o.range)}`
-    + (o.qfOk ? qualityQuery(o.qf, o.complete, o.noLoss) : '');
+    + (o.qfOk ? qualityQuery(o.qf, o.complete, o.noLoss) : '')
+    + (o.view ? galleryViewQuery({ ...o.view, far: false }, !!o.dxOk, !!o.findOk) : '');
 }
 
 /** What the filters show, in words, for the confirm: "METEOR · last 24 hours · complete only". */
 export function galleryFilterWords(o: { kindLabel: string; radioLabel: string; range: string; rangeOk: boolean; qfOk: boolean;
-                                        qf: QualityFilter; complete: boolean; noLoss: boolean }): string {
+                                        qf: QualityFilter; complete: boolean; noLoss: boolean; view?: GalleryDxView; dxOk?: boolean; findOk?: boolean }): string {
   const parts = [o.kindLabel || 'every decoder'];
   if (o.radioLabel) parts.push(o.radioLabel);
   const range = o.rangeOk ? galleryRangePhrase(o.range) : '';
@@ -42,6 +45,8 @@ export function galleryFilterWords(o: { kindLabel: string; radioLabel: string; r
   if (o.qfOk && o.complete) parts.push('complete only');
   if (o.qfOk && o.noLoss) parts.push('no loss on our side');
   if (o.qfOk && o.qf) parts.push(QUALITY_FILTERS.find((f) => f.id === o.qf)?.label.toLowerCase() || o.qf);
+  const v = o.view ? galleryViewWords(o.view, !!o.dxOk, !!o.findOk) : '';
+  if (v) parts.push(v);
   return parts.join(' · ');
 }
 

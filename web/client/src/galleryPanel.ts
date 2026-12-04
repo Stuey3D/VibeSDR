@@ -34,6 +34,10 @@ import { formatSize } from './recordings';
 import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDeletedWords, galleryDeleteNames, galleryDeleteAll,
          galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../../../src/utils/galleryAdmin';
 import { rankCard } from '../../../src/utils/spotRanks';
+// ★★ b101 the DX key and the search, one copy for the web gallery and the app's
+import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
+         galleryKnowsFind, galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
+         type GalleryDxView } from '../../../src/utils/galleryDx';
 
 /** What the gallery uses of main.ts — handed in once (bindGallery) before anything here runs. */
 export interface GalleryHost {
@@ -123,7 +127,9 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
                         /** ★★ b98 an hourly mesh log (kind "meshlog"): its network, messages kept, past the cap (meshLog.ts). */
                         mnet?: string; mn?: number; mx?: number;
                         /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
-                        cq?: unknown }
+                        cq?: unknown;
+                        /** ★★ b101 the transmitter's distance, km (vibe_gallery_dx.h; absent = not measured / an older server). */
+                        dx?: number }
 let galKind = '';
 /** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
 const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
@@ -187,6 +193,65 @@ function renderGalQf(ok: boolean) {
   const seg = document.createElement('span'); seg.className = 'qseg'; row.appendChild(seg);
   for (const f of QUALITY_FILTERS) key(seg, f.id, f.label, f.title, () => { galQf = f.id; });
   sync();
+}
+/* ★★ b101 THE DX KEY AND THE SEARCH (Stuart 12-04: "add a DX button, that would be great" — Tokyo JMH was missed among the
+ *  everyday Pinneberg charts): views of the server's list (gallery.json ?dx= &sort=dx &find=), each drawn only when the
+ *  server says it knows it — "find":true for the box, "dxMax" past the nearest threshold for DX (galleryDx.ts: no dead
+ *  keys). The threshold is remembered in this browser; DX on / off and the search are this visit's. */
+let galDxOn = false, galFar = false, galFind = '';
+let galDxKm = galleryDxOf((() => { try { return localStorage.getItem(GALLERY_DX_KEY); } catch { return null; } })());
+let galDxOk = false, galFindOk = false;
+let galFindTimer: ReturnType<typeof setTimeout> | null = null;
+function galView(): GalleryDxView { return { dx: galDxOn, dxKm: galDxKm, far: galFar, find: galFind }; }
+function galViewQ(): string { return galleryViewQuery(galView(), galDxOk, galFindOk); }
+function renderGalDx(dxOk: boolean, findOk: boolean) {
+  const row = $('galDx');
+  galDxOk = dxOk; galFindOk = findOk;
+  row.hidden = !dxOk && !findOk;
+  const go = () => { galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); };
+  if (!row.childElementCount) {
+    const box = document.createElement('input'); box.type = 'search'; box.id = 'galFind';
+    box.placeholder = GALLERY_FIND_PLACEHOLDER; box.setAttribute('aria-label', 'Search the gallery by station, call sign or frequency');
+    box.autocomplete = 'off'; box.spellcheck = false; box.maxLength = 80;
+    box.oninput = () => {
+      if (galFindTimer) clearTimeout(galFindTimer);
+      galFindTimer = setTimeout(() => { galFindTimer = null; if (box.value !== galFind) { galFind = box.value; go(); } }, 350);
+    };
+    box.onkeydown = (e) => {
+      e.stopPropagation();   // ★ typing never reaches the page's keyboard shortcuts
+      if (e.key === 'Enter') { if (galFindTimer) { clearTimeout(galFindTimer); galFindTimer = null; } galFind = box.value; go(); }
+      if (e.key === 'Escape' && box.value) { e.preventDefault(); box.value = ''; galFind = ''; go(); }
+    };
+    row.appendChild(box);
+    const seg = document.createElement('span'); seg.className = 'dxSeg'; seg.id = 'galDxSeg'; row.appendChild(seg);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.id = 'galDxBtn'; b.title = GALLERY_DX_HINT;
+    b.onclick = () => { galDxOn = !galDxOn; if (!galDxOn) galFar = false; renderGalDx(galDxOk, galFindOk); go(); };
+    seg.appendChild(b);
+    const sel = document.createElement('select'); sel.className = 'btn'; sel.id = 'galDxKm';
+    sel.setAttribute('aria-label', 'How far counts as DX'); sel.title = 'How far counts as DX — remembered in this browser';
+    for (const km of GALLERY_DX_STEPS) { const o = document.createElement('option'); o.value = String(km); o.textContent = galleryDxStepLabel(km); sel.appendChild(o); }
+    sel.onchange = () => {
+      galDxKm = galleryDxOf(sel.value);
+      try { localStorage.setItem(GALLERY_DX_KEY, String(galDxKm)); } catch { /* private browsing */ }
+      renderGalDx(galDxOk, galFindOk);
+      if (galDxOn) go(); else void renderGallery(galPage);   // ★ the badges follow the threshold even with DX off
+    };
+    seg.appendChild(sel);
+    const far = document.createElement('button'); far.type = 'button'; far.className = 'btn'; far.id = 'galFar'; far.textContent = GALLERY_FAR_LABEL;
+    far.title = 'The most distant first'; far.onclick = () => { galFar = !galFar; renderGalDx(galDxOk, galFindOk); go(); };
+    row.appendChild(far);
+  }
+  const box = $('galFind') as HTMLInputElement;
+  box.hidden = !findOk;
+  if (document.activeElement !== box && box.value !== galFind) box.value = galFind;
+  $('galDxSeg').hidden = !dxOk;
+  const b = $('galDxBtn');
+  b.textContent = galDxOn ? galleryDxLabel(galDxKm) : 'DX';
+  b.classList.toggle('on', galDxOn); b.setAttribute('aria-pressed', galDxOn ? 'true' : 'false');
+  ($('galDxKm') as HTMLSelectElement).value = String(galDxKm);
+  const far = $('galFar');
+  far.hidden = !dxOk || !galDxOn;
+  far.classList.toggle('on', galFar); far.setAttribute('aria-pressed', galFar ? 'true' : 'false');
 }
 function renderGalRange(ok: boolean) {
   const row = $('galRange');
@@ -268,7 +333,7 @@ function galSkyEl(): HTMLElement {
 async function openGallerySky() {
   const el = galSkyEl();
   const seq = ++galSkySeq;
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galAdmin').hidden = true; $('galDel').hidden = true; galViewing = false;   // ★★★ b101 the sky plot is not an item
   $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
@@ -361,9 +426,9 @@ async function renderGallery(page = galPage) {
   pager.hidden = true;
   try {
     let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
-      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '')), { cache: 'no-store' });
+      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '') + galViewQ()), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean };
+                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean };
     let j = await r.json() as GJ;
     galViewing = false; $('galDel').hidden = true;
     renderGalRange(r.ok && galleryKnowsRange(j));
@@ -372,6 +437,13 @@ async function renderGallery(page = galPage) {
       const was = galQfOk;
       renderGalQf(ok);
       if (ok && !was && (galQf || galComplete || galNoLoss)) { void renderGallery(page); return; }
+    }
+    {   // ★★ b101 the DX key and the search — only what this server knows; DX that is no longer offered is let go
+      const dxOk = r.ok && galleryDxShown(j), findOk = r.ok && galleryKnowsFind(j);
+      const was = galViewQ();
+      if (!dxOk && r.ok) { galDxOn = false; galFar = false; }
+      renderGalDx(dxOk, findOk);
+      if (galViewQ() !== was) { void renderGallery(1); return; }
     }
     {   // ★ beta92 the radio chips: only with items from 2+ radios; a pick no longer offered falls back to ALL
       const choices = logRadioChoices(j.radios);
@@ -411,7 +483,8 @@ async function renderGallery(page = galPage) {
     // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
     const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`) : null;
     note.textContent = j.enabled === false ? 'This server keeps no gallery.'
-      : galleryRangeFooter(j, galKind, galKindWord(chip) || galKind, galRange, formatSize, items.length);
+      : galleryViewFooter(j.total, galView(), galDxOk, galFindOk,
+                          galleryRangeFooter(j, galKind, galKindWord(chip) || galKind, galRange, formatSize, items.length));
     /* ★★★ beta94 the sky plot's row is a function now: an owner whose unattended ORBCOMM monitoring has filled the plot
      *  before anything else reached the gallery saw "Nothing decoded yet" and no way to the plot. */
     const skyRow = () => {
@@ -447,7 +520,8 @@ async function renderGallery(page = galPage) {
       const row = document.createElement('div'); row.className = 'sres';
       const n = document.createElement('span'); n.className = 'n';
       const rangeWords = j.since ? galleryRangePhrase(galRange) : '';
-      n.textContent = rangeWords ? `Nothing ${galKind ? 'from this decoder ' : ''}kept ${rangeWords} — try a longer range.`
+      const viewWords = galleryViewEmpty(galView(), galDxOk, galFindOk);   // ★★ b101 "Nothing DX ≥ 2,000 km here…"
+      n.textContent = viewWords || rangeWords ? viewWords || `Nothing ${galKind ? 'from this decoder ' : ''}kept ${rangeWords} — try a longer range.`
         : galKind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.';
       row.appendChild(n); host.appendChild(row);
       skyRow();   // ★★★ beta94 the sky plot can be there when nothing else is
@@ -471,6 +545,8 @@ async function renderGallery(page = galPage) {
       // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
       //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
       tag(galOriginTag(it));
+      { const dx = galleryDxBadge(it.dx, galDxKm);   // ★★ b101 a distant transmitter stands out, DX key on or off
+        if (dx) { const s = document.createElement('span'); s.className = 'dxTag'; s.textContent = dx; n.appendChild(s); } }
       if (isMeshLog(it) && meshIsLive(it, Date.now() / 1000)) tag('THIS HOUR');
       { const ch = capChipEl(captureOf(it)); if (ch) n.appendChild(ch); }
       if (it.partial) tag('PARTIAL');
@@ -708,7 +784,7 @@ function galleryBack() {
   if (!$('galList').childElementCount) { void renderGallery(); return; }
   $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
-  $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
+  $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galDx').hidden = !galDxOk && !galFindOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
   galViewing = false; $('galDel').hidden = true; galAdminPaint();   // ★★★ b101 the clean-up bar comes back with the list
   $('galPager').hidden = $('galPager').childElementCount === 0;
   $('galleryPanel').scrollTop = galScroll;
@@ -721,8 +797,10 @@ async function openGalleryItem(it: GalleryItem) {
   ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
   $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
     + ` · ${galOriginWords(it)}`;
+  { const dx = galleryDxBadge(it.dx, galDxKm);   // ★★ b101 the DX badge in the item view too
+    if (dx) { const s = document.createElement('span'); s.className = 'dxTag'; s.textContent = dx; $('galViewMeta').appendChild(s); } }
   galMeshHide();
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galDx').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   // ★★★ b101 the owner's DELETE for this item (admin only)
   $('galAdmin').hidden = true; galViewing = true;
   { const del = $('galDel') as HTMLButtonElement; del.hidden = !H.admin(); del.disabled = false; del.onclick = () => void galDeleteOne(it); }
@@ -903,14 +981,15 @@ let galViewing = false;
 let galBusy = false;
 /** The list's filters as the server's delete reads them (gallery.json's own names). */
 function galFilterQuery(): string {   // ★★ b101 src/utils/galleryAdmin.ts — the app's clean-up reads the same
-  return galleryFilterQuery({ kind: galKind, radio: galRadio, range: galRange, qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss });
+  return galleryFilterQuery({ kind: galKind, radio: galRadio, range: galRange, qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss,
+                              view: galView(), dxOk: galDxOk, findOk: galFindOk });
 }
 /** What the filters show, in words, for the confirm: "METEOR · last 24 hours · complete only". */
 function galFilterWords(): string {
   const chip = galKind ? galKindWord($('galFilter').querySelector(`[data-kind="${galKind}"]`)) : '';
   const radio = galRadio && galRadios ? galRadios.find((r) => r.id === galRadio) : null;
   return galleryFilterWords({ kindLabel: chip, radioLabel: radio ? radioChipLabel(radio) : '', range: galRange, rangeOk: galRangeOk,
-                              qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss });
+                              qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss, view: galView(), dxOk: galDxOk, findOk: galFindOk });
 }
 function galAdminMsg(t: string) { $('galAdminMsg').textContent = t; }
 function galAdminPaint() {

@@ -17,7 +17,7 @@ const nums = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean).ma
 
 const h = read('android/app/src/main/cpp/vibe_wefax_stations.h');
 const st = new Map<string, number[]>();
-for (const m of h.matchAll(/\{ "(\w+)",\s+"[^"]*",\s+"[^"]*",\s+"[^"]*",\s+\{ ([0-9., ]+) \} \}/g)) st.set(m[1], nums(m[2]));
+for (const m of h.matchAll(/\{ "(\w+)",\s+"[^"]*",\s+"[^"]*",\s+"[^"]*",\s+-?[0-9.]+,\s+-?[0-9.]+,\s+\{ ([0-9., ]+) \} \}/g)) st.set(m[1], nums(m[2]));
 const all = [...st.values()].flat();
 ok(st.size === 19 && all.length === 68, `the server lists 19 stations, 68 frequencies (${st.size}, ${all.length})`);
 const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 0.005);
