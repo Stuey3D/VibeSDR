@@ -347,7 +347,8 @@ public:
         if (op == 0x0C && n == 2) { act_ = d[1] & 3; rec_.active(act_); return; }
         if (!sstv_) {
             if (op == 0x02 && n == 1) { save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2; return; }
-            if (op == 0x03 && n == 1) { save(false); return; }
+            // ★★★ b101 a stop tone heard while the chart was PAUSED (faded): complete, but its noisy foot goes as a partial's does
+            if (op == 0x03 && n == 1) { save(false, faded_); return; }
             // ★★★ b101 0x06: the decoder ended the picture without a stop tone (noise, abandoned, its watchdog) — saved now,
             //     PARTIAL (never held open until the next start: Wiluna 7533.1, 12-03, open 6 h 20 min, its capture window
             //     running on with it)
@@ -357,7 +358,11 @@ public:
                 // ★★ b101 a background picture's tail: where the decoder said the chart went back to noise (3 → 0). If it
                 //    never came back and no stop tone ends the picture, what follows is static (decoders/radiofax.cpp
                 //    holding_), and save() trims it.
-                if (open_ && !listener_) { if (d[1] == 0 && lastPhase_ == 3) quietFrom_ = maxRow_; else if (d[1] == 3) quietFrom_ = kNoQuiet; }
+                //    ★★★ b101 (12-04) 5 = paused on a fade (decoders/radiofax.cpp): the same foot, unless the chart resumes (3)
+                if (open_ && !listener_) {
+                    if ((d[1] == 0 || d[1] == 5) && lastPhase_ == 3) quietFrom_ = maxRow_; else if (d[1] == 3) quietFrom_ = kNoQuiet;
+                    if (d[1] == 5) faded_ = true; else if (d[1] == 3) faded_ = false;
+                }
                 lastPhase_ = d[1]; if (d[1] == 1 || d[1] == 2) { if (open_) marked_ = true; else pendingMark_ = true; } return; }
             if (op == 0x01 && n >= 9) {
                 const uint32_t ln = u32(1), w = u32(5);
@@ -409,7 +414,9 @@ public:
     /** The +5 dB "kept for review" line (dB, the capture's mean SNR). */
     static constexpr double kReviewSnrDb = 5.0;
     /** ★★ beta98 the capture tick: the tone meter's SNR and OUR losses, before the block's lines (vibe_capture_quality.h). */
-    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_) rec_.tick(t); }
+    /** ★★★ b101 …not while the chart is PAUSED on a fade (5): those minutes of static are not the chart's — its SNR stays
+     *  the picture's, as it was when the chart ended 3 minutes into the static (the "kept for review" rule reads it). */
+    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_ && !faded_) rec_.tick(t); }
 
 private:
     void begin(uint32_t w, uint32_t h) {
@@ -429,16 +436,21 @@ private:
         if (row + 1 > maxRow_) maxRow_ = row + 1;
         rec_.line((int)row);   // ★★ beta98 this line's SNR and whether we lost capture while it came
     }
-    /** Write what is held, once. `partial`: it did not reach its end. */
-    void save(bool partial) {
+    /** Write what is held, once. `partial`: it did not reach its end. `trimQuiet`: cut its static foot (a partial's, or a
+     *  complete chart whose stop tone came after a fade). */
+    void save(bool partial) { save(partial, partial); }
+    void save(bool partial, bool trimQuiet) {
         if (!open_) return;
-        open_ = false;
+        open_ = false; faded_ = false;
         const uint32_t minLines = sstv_ ? 16 : 50;
         // ★★★ b101 A BACKGROUND CHART THAT ENDED IN STATIC (no stop tone: the decoder went back to waiting after kNoiseEnd
         //     lines of noise, or the next chart began) is saved without the static at its foot — Boston NMF 22:28, 12-02:
         //     a whole NHC chart, then 1190 lines of radar bars held it open (now 360, and those are cut here). From the
         //     row where the decoder last said "standing by" after "receiving".
-        if (!sstv_ && !listener_ && partial && quietFrom_ != kNoQuiet && quietFrom_ < maxRow_) {
+        //     ★★★ b101 (12-04) kQuietKeep rows of it are kept under the chart (as the blank tail's are): the picture's last
+        //     rows fade into it, and the decoder's verdict lags the eye by a few lines.
+        if (!sstv_ && !listener_ && trimQuiet && quietFrom_ != kNoQuiet && quietFrom_ + kQuietKeep < maxRow_) {
+            quietFrom_ += kQuietKeep;
             const uint32_t cut = maxRow_ - quietFrom_;
             uint32_t kept = 0;
             for (uint32_t y = 0; y < quietFrom_ && y < got_.size(); ++y) kept += got_[y];
@@ -542,6 +554,8 @@ private:
     int lastPhase_ = -1;                                              // ★ the decoder's last 0x04 phase report (-1 none yet)
     static constexpr uint32_t kNoQuiet = 0xffffffffu;
     uint32_t quietFrom_ = kNoQuiet;   // ★★ b101 background: the row where the decoder last went from receiving (3) to standing by (0)
+    static constexpr uint32_t kQuietKeep = 8;   // ★★★ b101 rows of the static foot kept under the chart
+    bool faded_ = false;              // ★★★ b101 the decoder said the chart is paused on a fade (5), not since resumed (3)
     size_t trimmed_ = 0, blankTrimmed_ = 0;
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
@@ -2545,6 +2559,41 @@ public:
 
 
 private:
+    /** ★★★ b101 A WEFAX CHANNEL'S CONTROL STREAM (Northwood GYA 8040 12-04 14:12, two charts saved as one): while its radar
+     *  canceller takes something off, the slice's same instants UNCANCELLED (PeriodicCanceller::processRaw → raw) become
+     *  analytic audio at 12 kS/s (HfIqFront — the dial's place in the slice as its BFO; no second RxPipeline) and go to the
+     *  host with the batch the RxPipeline is fed (DecoderHost::controlNext), so the decoder reads its start / stop tones and
+     *  phasing on a copy the canceller never touched. A batch only partly cleaned (the canceller engaging / releasing) ends
+     *  the stream instead (controlStop) — it restarts with the next whole one. */
+    struct CtlTap {
+        /** RxPipeline's audio lags its slice by this much at 12 kS/s against this front's (measured by test-wefax-tones-raw). */
+        static constexpr int kLead = 296;   // ~24.7 ms (293–301 at 12, 15.8 and 23.4 kS/s slices)
+        std::vector<cf32> raw, z, acc;
+        HfIqFront front;
+        int blocks = 0, withCtl = 0;
+        bool live = false, sent = false;
+        cf32* rawFor(int n) { if (raw.size() < (size_t)n) raw.resize((size_t)n); return raw.data(); }
+        void block(bool took, int n, double rate, double dialAt, bool lsb) {
+            ++blocks;
+            if (!took && !DecoderHost::ctlAlwaysForTest().load(std::memory_order_relaxed)) { live = false; return; }
+            if (!live) { front = HfIqFront(); live = true; }   // a fresh front: no stale history in its resampler
+            front.setMapping(lsb ? -1 : 1, dialAt);
+            front.process(raw.data(), n, rate, z);
+            acc.insert(acc.end(), z.begin(), z.end());
+            ++withCtl;
+        }
+        void flush(DecoderHost* h) {
+            if (h && blocks > 0) {
+                if (withCtl == blocks && !acc.empty()) { h->controlNext(acc.data(), (int)acc.size(), kLead); sent = true; }
+                else if (sent) { h->controlStop(); sent = false; }
+            }
+            acc.clear(); blocks = withCtl = 0;
+        }
+        void reset() { acc.clear(); blocks = withCtl = 0; live = false; sent = false; }
+    };
+public:
+    static int ctlLeadForTest() { return CtlTap::kLead; }
+private:
     struct Chan {
         BgRunner* owner = nullptr;
         Vfo vfo; int index = 0;
@@ -2585,6 +2634,7 @@ private:
             double gapCarry = 0;                 // ★ b98: the fraction of a sample bridgePicture still owes
             std::vector<cf32> acc;               // ★ rx888-everything: the slice batched to kBatchSec before the demodulator
             PeriodicCanceller radar;             // ★★★ b101 the OTH-radar canceller on this channel's slice (centred)
+            CtlTap ctl;                          // ★★★ b101 …and the control signals from before it (radiofax.h processControl)
         };
         bool fax = false;
         std::vector<std::unique_ptr<FaxSub>> subs;
@@ -2604,6 +2654,7 @@ private:
         //     VFO's slice goes through the OTH-radar canceller before its demodulator (vibe_periodic_cancel.h, centred)
         bool radarOn = false;
         PeriodicCanceller radar;
+        CtlTap ctl;   // ★★★ b101 a WEFAX VFO's control stream from before its canceller
         bool decoding = false;
         bool inWindow = true;    // ★ inside what the radio captures now (a listener's dial may have moved it away)
         uint64_t lastDrop = 0;
@@ -3111,7 +3162,7 @@ private:
             if (now - lastYieldCheck > std::chrono::milliseconds(500)) { lastYieldCheck = now; slotTick(); }
             if (buf.empty()) continue;
             if (gap || upGap || gapN > 0) { std::lock_guard<std::mutex> cl(chanMtx_); flushBatches(); }   // ★ rx888-everything: in order before a hole
-            if (gap || upGap) for (auto& c : chans_) { if (c->rx) c->rx->noteInputGap(); for (auto& sb : c->subs) sb->rx->noteInputGap(); }
+            if (gap || upGap) for (auto& c : chans_) { if (c->rx) c->rx->noteInputGap(); for (auto& sb : c->subs) sb->rx->noteInputGap(); ctlGap_(*c); }
             std::lock_guard<std::mutex> cl(chanMtx_);
             /* ★★ b97-cpu-budget: NOTHING decoding (every VFO paused — by listeners, the easing or the box's budget, or out of
              *  the window) = no forward FFT either. It used to run for nobody: a fully paused runner still cost its whole
@@ -3120,7 +3171,7 @@ private:
               if (!any) { idleSkipped_ = true; continue; } }   // ★ fedIn_ counts what chan_ was FED: not these
             if (idleSkipped_) {   // ★ the first block after a skip: the channeliser's overlap holds stale input — every channel hears a gap
                 idleSkipped_ = false;
-                for (auto& c : chans_) { if (c->rx) c->rx->noteInputGap(); for (auto& sb : c->subs) sb->rx->noteInputGap(); }
+                for (auto& c : chans_) { if (c->rx) c->rx->noteInputGap(); for (auto& sb : c->subs) sb->rx->noteInputGap(); ctlGap_(*c); }
             }
             // ★ V12: a hole this queue dropped is BRIDGED in every Band VFO's engines (zeros of exactly its length, as the
             //   listener's tap does — DecoderHost::feedIq with no samples), so a slot with a hole in it still completes.
@@ -3129,6 +3180,7 @@ private:
             // ★★ b98 …and in every PICTURE VFO (SSTV, WEFAX) — see bridgePicture: a hole left out shifts the rest of the picture.
             if (gapN > 0) for (auto& c : chans_) {
                 if (!c->decoding) continue;
+                ctlGap_(*c);   // ★★★ b101 the zeros below are not in the control stream: it ends, and starts afresh after
                 if (c->rx && isPictureDecoder(c->vfo.dec)) bridgePicture(*c->rx, c->rate, gapN, c->gapCarry);
                 for (auto& sb : c->subs) if (sb->running) bridgePicture(*sb->rx, sb->rate, gapN, sb->gapCarry);
             }
@@ -3162,6 +3214,12 @@ private:
      *  its decoder's) 1318 times a second — on the Mac, 67 WEFAX channels spent 2.2 of their 2.8 cores in the kernel
      *  waking threads. Background decoders do not care about 25 ms, so each channel's slice is gathered to kBatchSec
      *  (≥ one block) and handed on in one piece. A hole is flushed first (flushBatches) so bridging stays in order. */
+    /** ★★★ b101 a gap in a channel's input: its WEFAX control stream ends (the decoder reads its picture copy alone) and
+     *  starts afresh with the next block the canceller cleans. */
+    static void ctlGap_(Chan& c) {
+        if (c.ctl.live || c.ctl.sent) { c.ctl.reset(); if (c.host) c.host->controlStop(); }
+        for (auto& sb : c.subs) if (sb->ctl.live || sb->ctl.sent) { sb->ctl.reset(); if (sb->host) sb->host->controlStop(); }
+    }
     static constexpr double kBatchSec = 0.025;
     template <class Sink> static void feedBatched(std::vector<cf32>& acc, const cf32* x, int n, double rate, Sink&& sink) {
         if (n <= 0) return;
@@ -3172,11 +3230,11 @@ private:
     void flushBatches() {
         for (auto& c : chans_) {
             if (!c->acc.empty()) {
-                if (c->decoding && c->rx) c->rx->feed(c->acc.data(), (int)c->acc.size());
+                if (c->decoding && c->rx) { c->ctl.flush(c->host.get()); c->rx->feed(c->acc.data(), (int)c->acc.size()); }
                 else if (c->decoding && c->hfdlIq) if (auto f = c->hfeed()) f->feed(c->acc.data(), (int)c->acc.size());
                 c->acc.clear();
             }
-            for (auto& sb : c->subs) if (!sb->acc.empty()) { if (sb->running) sb->rx->feed(sb->acc.data(), (int)sb->acc.size()); sb->acc.clear(); }
+            for (auto& sb : c->subs) if (!sb->acc.empty()) { if (sb->running) { sb->ctl.flush(sb->host.get()); sb->rx->feed(sb->acc.data(), (int)sb->acc.size()); } sb->acc.clear(); }
         }
     }
     /** ★ One transformed block (the runner's own channeliser's, or the radio's shared bank's): every decoding VFO's cut. */
@@ -3196,11 +3254,13 @@ private:
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
                     if (got > 0 && faxSliceTapForTest) faxSliceTapForTest(sb->label, sb->slice.data(), got, sb->rate);
-                    if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label, "wefax",
-                                              sb->dialHz - p_.centreHz - p_.hwOffsetHz - sb->centreBin * binHz, false);
+                    if (got > 0) { const double at = sb->dialHz - p_.centreHz - p_.hwOffsetHz - sb->centreBin * binHz;
+                                   const bool took = radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label, "wefax", at, false,
+                                                                DecoderHost::ctlOffForTest().load() ? nullptr : sb->ctl.rawFor(got));
+                                   sb->ctl.block(took, got, sb->rate, at, false);
                                    if (sb->host) sb->host->cleanupToTap(sb->radar.engaged() ? 1 : 0); }
-                    auto* rx = sb->rx.get();
-                    feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
+                    auto* rx = sb->rx.get(); auto* sbp = sb.get();
+                    feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx, sbp](const cf32* x, int n) { sbp->ctl.flush(sbp->host.get()); rx->feed(x, n); });
                 }
             }
             else if (c->hfdlIq) {
@@ -3214,11 +3274,15 @@ private:
                 if (got > 0) if (auto f = c->feed()) f->feedSlice(c->slice.data(), got, c->rate, c->sliceRf);
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
-            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz), c->vfo.dec,
-                                                    c->vfo.hz - p_.centreHz - p_.hwOffsetHz - c->centreBin * binHz, c->vfo.mode == "lsb");
+            if (got > 0 && c->radarOn) { const double at = c->vfo.hz - p_.centreHz - p_.hwOffsetHz - c->centreBin * binHz;
+                                         const bool lsb = c->vfo.mode == "lsb", fax = c->vfo.dec == "wefax" && !DecoderHost::ctlOffForTest().load();
+                                         const bool took = radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz), c->vfo.dec,
+                                                                      at, lsb, fax ? c->ctl.rawFor(got) : nullptr);
+                                         if (fax) c->ctl.block(took, got, c->rate, at, lsb);
                                          if (c->host) c->host->cleanupToTap(c->radar.engaged() ? 1 : 0); }
             if (got > 0) {
-                if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
+                if (c->rx) { auto* rx = c->rx.get(); auto* cp = c.get();
+                             feedBatched(c->acc, c->slice.data(), got, c->rate, [rx, cp](const cf32* x, int n) { cp->ctl.flush(cp->host.get()); rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
             }
             }
@@ -3229,18 +3293,22 @@ private:
     /** ★★★ b101 one slice block through a background WEFAX channel's radar canceller, in place; engaging / releasing is logged. */
     /** `dialAt`: the dial in the slice's own frequencies (Hz from its centre — the residual place() tuned the VFO's
      *  demodulator to), `lsb` its sideband: the signal's band the canceller must also see the radar outside of. */
-    void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what, const std::string& dec,
-                    double dialAt, bool lsb) {
+    /** `raw` (n samples, or null): the same instants uncancelled (PeriodicCanceller::processRaw). Returns true when the
+     *  canceller took something off this block. */
+    bool radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what, const std::string& dec,
+                    double dialAt, bool lsb, cf32* raw = nullptr) {
         // ★★★ b101 the owner's / the benchmark's word (DecoderHost::radarAllowed), followed live
         const DecoderHost::RadarMode want = DecoderHost::radarCancelFor(dec);
-        if (want == DecoderHost::RadarMode::Off) { if (r.enabled()) r.setEnabled(false); return; }
+        if (want == DecoderHost::RadarMode::Off) { if (r.enabled()) r.setEnabled(false); return false; }
         if (!r.enabled()) { r.setCentred(want == DecoderHost::RadarMode::Centred); r.setEnabled(true); }
         r.setHold(hold);
         r.signalBandUsb(dialAt, lsb);   // ★★★ b101 the fax / SSTV tones' band (vibe_periodic_cancel.h setSignalBand)
         r.setBlockRhythm(n);            // ★ b101 a backstop: one channeliser block a call is the chain's rhythm (the 12-04 9.375 Hz finds were a STANAG 4285 — kEngageTonesDb)
         const bool was = r.engaged();
         const int refused = r.info().refused;
-        r.process(x, n, rate);
+        bool took = false;
+        if (raw) took = r.processRaw(x, n, rate, raw);
+        else r.process(x, n, rate);
         if (r.info().refused != refused) {   // ★★★ b101 periodic, but beside the picture (a STANAG 4285's 9.375 Hz frames): left alone
             const PeriodicCanceller::Info in = r.info();
             char t[320];
@@ -3256,6 +3324,7 @@ private:
             else std::snprintf(t, sizeof t, "radar canceller: released on %s%s", what.c_str(), hold ? " (the box is loaded)" : "");
             say(std::string("background decoding: ") + t);
         }
+        return took;
     }
     /** ★★ A BAND VFO's block (V12 2026-10-27) — exactly what a listener's Band gets (local_sdr_shim.cpp feedOneClient):
      *  the main slice off this SAME forward FFT with a sixteenth's roll-off, its bins' power for the activity gate (one

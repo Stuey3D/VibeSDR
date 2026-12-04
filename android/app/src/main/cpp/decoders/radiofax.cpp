@@ -38,7 +38,8 @@ constexpr float kChartCorr = 0.30f;               // a line this like the one ab
 constexpr float kPhRest = 0.25f, kPhLift = 0.45f, kPhFlank = 0.12f;   // a phasing line: rest dark, pulse clear, narrow (0 dB SNR: rest ~0.13, lift ~0.7; a dark satellite picture: 0.38, 0.35)
 constexpr float kAgree = 0.02f;                   // phasing pulses within ±2 % of a line agree
 constexpr int   kLookLen = 16, kLookOn = 10, kLookOff = 4, kLookMin = 12;   // chart / noise verdict (lines)
-constexpr int   kNoiseEnd = 360;                  // background: a picture that has been noise this long is over
+// ★★★ b101 (12-04) the 360-line noise END (3 min at 120 LPM) is gone: a background chart gone to noise is PAUSED after
+//     WefaxDecoder::kPauseSec() of it and resumes if the picture returns (radiofax.h, "A FADE IS NOT AN END")
 constexpr int   kBackfill = 30;                   // at most this many lines drawn from before a chart was recognised
 // ★★ b101 a chart OUT OF THE NOISE (no start tone, no phasing) must be lighter than this on the line that begins it. A
 //    chart is paper with ink (a line's mean grey 0.5 … 0.95; a satellite picture's 0.3 … 0.6). Northwood 8040 at night
@@ -134,6 +135,29 @@ WefaxDecoder::WefaxDecoder(int sampleRate, const Config& c) {
     bins_.assign((size_t)NB_, 0.0f); prevBins_.assign((size_t)NB_, 0.0f); colEma_.assign((size_t)NB_, 0.0f); colVar_.assign((size_t)NB_, 0.0f); stripe_.assign((size_t)NB_, 0);
     cbins_.assign((size_t)NB_, 0.0f); pbins2_.assign((size_t)NB_ * 2, 0.0f);
 
+    // ── ★★★ b101 the control stream's band-pass (processControl): the same Kaiser design at kCtlRate as a real low-pass,
+    //    applied after the carrier is mixed down (the input is analytic — nothing to reject below 0 Hz). Same length in
+    //    time as the picture's (~4 ms) and so the same group delay: the two streams stay in step. ──
+    ctlOk_ = std::fabs(fsd - (double)kCtlRate) < 1e-6 * kCtlRate;
+    if (ctlOk_) {
+        Kc_ = std::max(16, (int)std::lround(0.004 * kCtlRate)) | 1;
+        const double fcc = half / kCtlRate, midc = (Kc_ - 1) / 2.0;
+        std::vector<double> hc((size_t)Kc_);
+        double hcs = 0;
+        for (int n = 0; n < Kc_; ++n) {
+            const double x = n - midc, r = x / midc;
+            const double sinc = x == 0 ? 2 * fcc : std::sin(2 * kPi * fcc * x) / (kPi * x);
+            hc[(size_t)n] = sinc * besselI0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / i0b;
+            hcs += hc[(size_t)n];
+        }
+        ctlTaps_.resize((size_t)Kc_);
+        for (int n = 0; n < Kc_; ++n) ctlTaps_[(size_t)(Kc_ - 1 - n)] = (float)(hc[(size_t)n] / hcs);
+        ctlRot_ = std::polar(1.0, -2 * kPi * carrier_ / kCtlRate);
+        ctlScale_ = (float)(kCtlRate / (2 * kPi) / (2 * dev_));     // phase step about the carrier → grey (+ ½)
+        lineC_.assign((size_t)W_, 0.5f);
+        ctlBins_.assign((size_t)NB_, 0.0f);
+    }
+
     ring_.assign((size_t)kRing * (size_t)W_, 255);
     info_.assign((size_t)kRing, LineInfo());
     out_.resize((size_t)W_);
@@ -188,11 +212,22 @@ void WefaxDecoder::pixel_(float g) {
     const double t1 = (double)dsamp_ + 1.0;
     double cur = (double)dsamp_;
     const double pxLen = sppNum_ / W_;
+    if (ctlOn_) {   // ★★★ b101 the uncancelled copy's grey for this same instant (a whole sample to the pixel it ends in)
+        ++lineSamp_;
+        if (ctlFifoHead_ < ctlFifo_.size()) {
+            const float gc = ctlFifo_[ctlFifoHead_++];
+            if (gc == gc) { ctlAcc_ += gc; ++ctlAccN_; ++ctlValid_; }
+        }
+    }
     while (pxEnd_ <= t1 + 1e-7) {
         acc_ += g * (pxEnd_ - cur);
         cur = pxEnd_;
         line_[(size_t)linePos_] = (float)(acc_ / pxLen);
         acc_ = 0;
+        if (ctlOn_) {
+            lineC_[(size_t)linePos_] = ctlAccN_ ? (float)(ctlAcc_ / ctlAccN_) : (linePos_ ? lineC_[(size_t)linePos_ - 1] : 0.5f);
+            ctlAcc_ = 0; ctlAccN_ = 0;
+        }
         ++pixel_n_;
         pxEnd_ = (double)(pixel_n_ + 1) * sppNum_ / W_;
         if (++linePos_ == W_) { linePos_ = 0; rawLine_(); }
@@ -212,17 +247,89 @@ void WefaxDecoder::rawLine_() {
     }
     LineInfo& li = infoAt_(k);
     li = LineInfo();
-    readLine_(line_.data(), li);
+    // ★★★ b101 the uncancelled copy covered (nearly) the whole of this line: read its tones and phasing too
+    LineInfo ctl;
+    const bool useCtl = ctlOn_ && lineSamp_ >= (int)(0.9 * sppNum_) && ctlValid_ >= (int)(0.9 * lineSamp_);
+    lineSamp_ = 0; ctlValid_ = 0;
+    if (useCtl) readControl_(ctl);
+    readLine_(line_.data(), li, useCtl ? &ctl : nullptr);
     step_(k, li);
 }
 
-void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
-    // ── tones: the windowed line's energy at 300 / 675 / 450 Hz against all its (mean-removed) energy. A pure tone
-    //    reads 10, a black/white square wave ~8, noise a few hundredths. ──
-    const float mean = rfx::sum(g, W_) / (float)W_;
+// ── ★★★ b101 the control stream: the uncancelled copy, analytic audio at kCtlRate ────────────────────────────────────
+void WefaxDecoder::processControl(const std::complex<float>* z, int n, int leadSamples) {
+    if (!ctlOk_ || !z || n <= 0) return;
+    if (!ctlOn_) {
+        ctlOn_ = true;
+        ctlI_.assign((size_t)(Kc_ - 1), 0.0f); ctlQ_.assign((size_t)(Kc_ - 1), 0.0f); ctlHead_ = 0;
+        ctlCur_ = std::complex<double>(1, 0);
+        ctlZ_.assign(2, 0.0f);
+        ctlFifo_.clear(); ctlFifoHead_ = 0;
+        // the picture's audio lags this stream by the host's audio chain: its first instants line up with control this late
+        // (and the filter's own fill, Kc_ − 1 samples of nothing, is no reading either)
+        ctlFifo_.assign((size_t)std::max(0, std::min(leadSamples, kCtlRate)), std::nanf(""));
+        ctlAcc_ = 0; ctlAccN_ = 0; lineSamp_ = 0; ctlValid_ = 0;
+    }
+    const size_t old = ctlI_.size();
+    ctlI_.resize(old + (size_t)n); ctlQ_.resize(old + (size_t)n);
+    for (int i = 0; i < n; ++i) {   // the carrier mixed down to 0 Hz
+        const std::complex<double> v = std::complex<double>(z[i]) * ctlCur_;
+        ctlI_[old + (size_t)i] = (float)v.real(); ctlQ_[old + (size_t)i] = (float)v.imag();
+        ctlCur_ *= ctlRot_;
+    }
+    ctlCur_ /= std::abs(ctlCur_);
+    const size_t avail = ctlI_.size();
+    if (avail < ctlHead_ + (size_t)Kc_) return;
+    const size_t outs = avail - ctlHead_ - (size_t)Kc_ + 1;
+    ctlZ_.resize(2 + 2 * outs);
+    for (size_t m = 0; m < outs; ++m) {
+        ctlZ_[2 + 2 * m] = vibedsp::dotReal(ctlI_.data() + ctlHead_ + m, ctlTaps_.data(), Kc_);
+        ctlZ_[3 + 2 * m] = vibedsp::dotReal(ctlQ_.data() + ctlHead_ + m, ctlTaps_.data(), Kc_);
+    }
+    ctlHead_ += outs;
+    ctlF_.resize(outs);
+    rfx::phaseSteps(ctlZ_.data(), ctlF_.data(), (int)outs);
+    rfx::stepsToGrey(ctlF_.data(), ctlF_.data(), (int)outs, ctlScale_, 0.5f, -0.25f, 1.25f);
+    ctlZ_[0] = ctlZ_[2 * outs]; ctlZ_[1] = ctlZ_[2 * outs + 1];
+    ctlZ_.resize(2);
+    if (ctlFifoHead_ > 0 && ctlFifoHead_ >= ctlFifo_.size() / 2) {
+        ctlFifo_.erase(ctlFifo_.begin(), ctlFifo_.begin() + (std::ptrdiff_t)ctlFifoHead_); ctlFifoHead_ = 0;
+    }
+    ctlFifo_.insert(ctlFifo_.end(), ctlF_.begin(), ctlF_.end());
+    if (ctlHead_ > 16384) {
+        ctlI_.erase(ctlI_.begin(), ctlI_.begin() + (std::ptrdiff_t)ctlHead_);
+        ctlQ_.erase(ctlQ_.begin(), ctlQ_.begin() + (std::ptrdiff_t)ctlHead_);
+        ctlHead_ = 0;
+    }
+    // more than 4 s ahead of the picture: the two streams are no longer in step (a caller's bug, or picture audio lost) —
+    // start again rather than read the wrong instants
+    if (ctlFifo_.size() - ctlFifoHead_ > (size_t)(4 * kCtlRate)) { controlOff(); diag_("control stream: out of step with the picture \xe2\x80\x94 restarted"); }
+}
+
+void WefaxDecoder::controlOff() {
+    if (!ctlOn_) return;
+    ctlOn_ = false;
+    ctlFifo_.clear(); ctlFifo_.shrink_to_fit(); ctlFifoHead_ = 0;
+    ctlI_.clear(); ctlI_.shrink_to_fit(); ctlQ_.clear(); ctlQ_.shrink_to_fit(); ctlHead_ = 0;
+    ctlAcc_ = 0; ctlAccN_ = 0; lineSamp_ = 0; ctlValid_ = 0;
+}
+
+void WefaxDecoder::readControl_(LineInfo& li) {
+    const float mean = rfx::sum(lineC_.data(), W_) / (float)W_;
+    float lvl[3];
+    toneLevels_(lineC_.data(), mean, lvl);
+    li.ioc288 = lvl[1] > lvl[0];
+    li.startLvl = std::max(lvl[0], lvl[1]);
+    li.stopLvl = lvl[2];
+    binsOf_(lineC_.data(), ctlBins_);
+    phasingOf_(lineC_.data(), ctlBins_, li);
+    li.mean = mean;
+}
+
+void WefaxDecoder::toneLevels_(const float* g, float mean, float lvl[3]) {
     rfx::centreWindow(g, win_.data(), mean, work_.data(), W_);
     const float e = vibedsp::dotReal(work_.data(), work_.data(), W_);
-    float lvl[3] = { 0, 0, 0 };
+    lvl[0] = lvl[1] = lvl[2] = 0;
     // ★ a tone swings black to white: a line whose (windowed) spread is under ~0.08 grey carries none
     if (e > 0.0064f * 0.375f * (float)W_) {
         for (int t = 0; t < 3; ++t) {
@@ -231,17 +338,57 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
             lvl[t] = 30.0f * (c * c + s * s) / ((float)W_ * e);
         }
     }
+}
+
+void WefaxDecoder::binsOf_(const float* g, std::vector<float>& bins) const {
+    for (int b = 0; b < NB_; ++b) {
+        const int a = (int)((int64_t)b * W_ / NB_), z = (int)((int64_t)(b + 1) * W_ / NB_);
+        bins[(size_t)b] = rfx::sum(g + a, z - a) / (float)(z - a);
+    }
+}
+
+/** ★★★ b101 A phasing line seen only on the uncancelled copy: its pulse is placed on the PICTURE's own line — the brightest
+ *  pulse-wide window within ±3 % of the line of where the control copy put it (the two streams agree to well under that),
+ *  its centroid as phasingOf_ takes it — so the picture is aligned on the picture. No pulse there at all: the control's. */
+float WefaxDecoder::pulseNear_(const float* g, const std::vector<float>& bins, float near) const {
+    const int P = std::max(2, (NB_ * 5 + 50) / 100);
+    const int reach = std::max(1, (int)std::lround(0.03 * NB_));
+    const int c0 = (int)std::lround(near * NB_);
+    float tot = 0; for (float v : bins) tot += v;
+    float best = -1; int at = 0;
+    for (int d = -reach; d <= reach; ++d) {
+        const int a = ((c0 + d - P / 2) % NB_ + NB_) % NB_;
+        float w = 0; for (int i = 0; i < P; ++i) w += bins[(size_t)((a + i) % NB_)];
+        if (w > best) { best = w; at = a; }
+    }
+    const float pulse = best / P, rest = (tot - best) / (NB_ - P);
+    if (pulse - rest < 0.5f * kPhLift) return near;
+    const float thr = 0.5f * (pulse + rest);
+    const int a0 = (int)((int64_t)((at - P / 2 + NB_) % NB_) * W_ / NB_);
+    const int n = (int)((int64_t)(2 * P) * W_ / NB_) + 1;
+    double sw = 0, sx = 0;
+    for (int i = 0; i < n; ++i) {
+        const float w = std::max(0.0f, g[(a0 + i) % W_] - thr);
+        sw += w; sx += w * (i + 0.5);
+    }
+    if (!(sw > 0)) return near;
+    double c = (a0 + sx / sw) / W_;
+    c -= std::floor(c);
+    return (float)c;
+}
+
+void WefaxDecoder::readLine_(const float* g, LineInfo& li, const LineInfo* ctl) {
+    // ── tones: the windowed line's energy at 300 / 675 / 450 Hz against all its (mean-removed) energy. A pure tone
+    //    reads 10, a black/white square wave ~8, noise a few hundredths. ──
+    const float mean = rfx::sum(g, W_) / (float)W_;
+    float lvl[3];
+    toneLevels_(g, mean, lvl);
     li.ioc288 = lvl[1] > lvl[0];
     li.startLvl = std::max(lvl[0], lvl[1]);
     li.stopLvl = lvl[2];
-    li.startTone = li.startLvl >= (float)kToneLevel() && li.startLvl > li.stopLvl;
-    li.stopTone = li.stopLvl >= (float)kToneLevel() && li.stopLvl > li.startLvl;
 
     // ── bins: NB_ means across the line ──
-    for (int b = 0; b < NB_; ++b) {
-        const int a = (int)((int64_t)b * W_ / NB_), z = (int)((int64_t)(b + 1) * W_ / NB_);
-        bins_[(size_t)b] = rfx::sum(g + a, z - a) / (float)(z - a);
-    }
+    binsOf_(g, bins_);
     float bm = 0; for (float v : bins_) bm += v; bm /= NB_;
     float bv = 0; for (float v : bins_) bv += (v - bm) * (v - bm);
     const float bstd = std::sqrt(bv / NB_);
@@ -250,42 +397,31 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
     li.flat = bstd < kFlatStd;
     li.paper = bright >= (NB_ * 2) / 5;
 
-    // ── a phasing line: dark but for one white pulse (5 % of the line sent). The brightest window of a pulse's width
-    //    round the line (the seam is no matter) is the candidate; the line is a phasing line when that window stands
-    //    well clear of the rest, the rest is dark, and the pulse is narrow (the windows either side are as dark as the
-    //    rest). Window averages, not single bins: under heavy noise a bin misleads, 5 % of a line does not. ──
-    {
-        const int P = std::max(2, (NB_ * 5 + 50) / 100);
-        float tot = 0; for (float v : bins_) tot += v;
-        float win = 0; for (int b = 0; b < P; ++b) win += bins_[(size_t)b];
-        float best = win; int at = 0;
-        for (int b = 1; b < NB_; ++b) {
-            win += bins_[(size_t)((b + P - 1) % NB_)] - bins_[(size_t)(b - 1)];
-            if (win > best) { best = win; at = b; }
+    phasingOf_(g, bins_, li);
+
+    // ── ★★★ b101 the uncancelled copy (processControl): a tone is as strong as the stronger copy says, a phasing line is
+    //    one on either. The canceller may weaken a control signal (they are periodic too), never invent one; the raw copy
+    //    is what this decoder always read before the canceller existed. ──
+    if (ctl) {
+        ++stats_.ctlLines;
+        const bool hadStart = li.startLvl >= (float)kToneLevel() && li.startLvl > li.stopLvl;
+        const bool hadStop = li.stopLvl >= (float)kToneLevel() && li.stopLvl > li.startLvl;
+        const bool hadPh = li.phasing;
+        if (ctl->startLvl > li.startLvl) { li.startLvl = ctl->startLvl; li.ioc288 = ctl->ioc288; }
+        li.stopLvl = std::max(li.stopLvl, ctl->stopLvl);
+        static const bool dbgC = std::getenv("WEFAX_DEBUG") != nullptr;
+        if (dbgC && ctl->phasing && li.phasing) {   // ★ the two copies' alignment (the hosts' leads), for the bench
+            float d = ctl->pulse - li.pulse; d -= std::round(d);
+            std::fprintf(stderr, "control pulse − picture pulse: %+.4f of a line (%+.1f ms)\n", d, d * 60000.0 / lpm_);
         }
-        const float pulse = best / P, rest = (tot - best) / (NB_ - P);
-        float flank = 0;
-        for (int d = 1; d <= P; ++d) flank += bins_[(size_t)((at - d + NB_) % NB_)] + bins_[(size_t)((at + P - 1 + d) % NB_)];
-        flank /= 2 * P;
-        li.phRest = rest; li.phLift = pulse - rest; li.phFlank = flank - rest;
-        if (rest <= kPhRest && pulse - rest >= kPhLift && flank <= rest + kPhFlank) {
-            // the centre to a fraction of a pixel: pixels above half-way between the rest and the pulse, weighted by
-            // how far above, over the window and half a window either side (pixel j's centre is j + ½)
-            const float thr = 0.5f * (pulse + rest);
-            const int a0 = (int)((int64_t)((at - P / 2 + NB_) % NB_) * W_ / NB_);
-            const int n = (int)((int64_t)(2 * P) * W_ / NB_) + 1;
-            double sw = 0, sx = 0;
-            for (int i = 0; i < n; ++i) {
-                const float w = std::max(0.0f, g[(a0 + i) % W_] - thr);
-                sw += w; sx += w * (i + 0.5);
-            }
-            if (sw > 0) {
-                double c = (a0 + sx / sw) / W_;
-                c -= std::floor(c);
-                li.phasing = true; li.pulse = (float)c;
-            }
-        }
+        if (ctl->phasing && !li.phasing) { li.phasing = true; li.pulse = pulseNear_(g, bins_, ctl->pulse);
+            if (dbgC) std::fprintf(stderr, "phasing on the control copy only: its pulse %.4f, placed at %.4f\n", ctl->pulse, li.pulse); }
+        const bool st = li.startLvl >= (float)kToneLevel() && li.startLvl > li.stopLvl;
+        const bool sp = li.stopLvl >= (float)kToneLevel() && li.stopLvl > li.startLvl;
+        if ((st && !hadStart) || (sp && !hadStop) || (li.phasing && !hadPh)) ++stats_.ctlSaved;
     }
+    li.startTone = li.startLvl >= (float)kToneLevel() && li.startLvl > li.stopLvl;
+    li.stopTone = li.stopLvl >= (float)kToneLevel() && li.stopLvl > li.startLvl;
     li.mean = mean;
 
     // ★★★ b101 A LONE STRIPE IS NOT A CHART (Guangzhou XSQ 12629.25, 12-02, −3 dB: the margin bar, dark in every line, ran on
@@ -383,6 +519,43 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
     prevPn_ = pn;
 }
 
+void WefaxDecoder::phasingOf_(const float* g, const std::vector<float>& bins, LineInfo& li) const {
+    // ── a phasing line: dark but for one white pulse (5 % of the line sent). The brightest window of a pulse's width
+    //    round the line (the seam is no matter) is the candidate; the line is a phasing line when that window stands
+    //    well clear of the rest, the rest is dark, and the pulse is narrow (the windows either side are as dark as the
+    //    rest). Window averages, not single bins: under heavy noise a bin misleads, 5 % of a line does not. ──
+    const int P = std::max(2, (NB_ * 5 + 50) / 100);
+    float tot = 0; for (float v : bins) tot += v;
+    float win = 0; for (int b = 0; b < P; ++b) win += bins[(size_t)b];
+    float best = win; int at = 0;
+    for (int b = 1; b < NB_; ++b) {
+        win += bins[(size_t)((b + P - 1) % NB_)] - bins[(size_t)(b - 1)];
+        if (win > best) { best = win; at = b; }
+    }
+    const float pulse = best / P, rest = (tot - best) / (NB_ - P);
+    float flank = 0;
+    for (int d = 1; d <= P; ++d) flank += bins[(size_t)((at - d + NB_) % NB_)] + bins[(size_t)((at + P - 1 + d) % NB_)];
+    flank /= 2 * P;
+    li.phRest = rest; li.phLift = pulse - rest; li.phFlank = flank - rest;
+    if (rest <= kPhRest && pulse - rest >= kPhLift && flank <= rest + kPhFlank) {
+        // the centre to a fraction of a pixel: pixels above half-way between the rest and the pulse, weighted by
+        // how far above, over the window and half a window either side (pixel j's centre is j + ½)
+        const float thr = 0.5f * (pulse + rest);
+        const int a0 = (int)((int64_t)((at - P / 2 + NB_) % NB_) * W_ / NB_);
+        const int n = (int)((int64_t)(2 * P) * W_ / NB_) + 1;
+        double sw = 0, sx = 0;
+        for (int i = 0; i < n; ++i) {
+            const float w = std::max(0.0f, g[(a0 + i) % W_] - thr);
+            sw += w; sx += w * (i + 0.5);
+        }
+        if (sw > 0) {
+            double c = (a0 + sx / sw) / W_;
+            c -= std::floor(c);
+            li.phasing = true; li.pulse = (float)c;
+        }
+    }
+}
+
 // ── the state machine ──────────────────────────────────────────────────────────────────────────────────────────────
 void WefaxDecoder::setPhase_(int p) {
     if (p == phase_) return;
@@ -424,9 +597,11 @@ int WefaxDecoder::phasingAgree_(const std::vector<float>& pos, float& centre) co
 }
 
 void WefaxDecoder::beginPicture_() {
+    if (paused_ && !pauseHard_) flushKept_(keepHold_.size());   // ★★★ b101 the faded chart's kept lines are its own: drawn first
     ++stats_.starts;
     inPicture_ = true; postStop_ = false; fromNoise_ = false; picChart_ = 0;
-    outLine_ = 0; picOther_ = 0; noiseRun_ = 0;
+    outLine_ = 0; picOther_ = 0; noiseRun_ = 0; paused_ = false; pauseHard_ = false; quietDark_ = 0; darkBand_ = false; dropKept_();
+    picBase_ = rawLines_ ? rawLines_ - 1 : 0;   // ★★★ b101 (until its first line is drawn: emit_ sets it)
     look_.clear(); lookOn_ = true;
     blank_.reset();
     if (onStart) onStart();
@@ -440,9 +615,54 @@ void WefaxDecoder::emit_(uint64_t raw) {
         std::memcpy(out_.data(), a + shift_, (size_t)(W_ - shift_));
         std::memcpy(out_.data() + (W_ - shift_), b, (size_t)shift_);
     }
+    picBase_ = raw - outLine_;   // ★★★ b101 (drawn lines run on with the raw lines: one line a line period)
+    if (paused_ && !pauseHard_) {   // ★★★ b101 a SOFT pause: kept, not shown (radiofax.h)
+        if (keepHold_.empty()) { keepLine0_ = outLine_; keepRaw0_ = raw; }
+        keep_.insert(keep_.end(), out_.begin(), out_.end());
+        keepHold_.push_back(holding_() ? 1 : 0);
+        ++outLine_;
+        if ((int)keepHold_.size() >= kPauseKeepMax()) flushKept_(keepHold_.size());   // (bounded: drawn as they would have been)
+        return;
+    }
     if (onLine) onLine(outLine_, (uint32_t)W_, out_.data());
     if (autoStart_) blank_.push(out_.data(), W_);   // ★★★ b101 (a listener's free run never ends on it: nothing kept)
     ++outLine_;
+}
+
+/** ★★★ b101 a faded row of a resumed chart: plain grey, so the picture after the fade lands on the row its time says. Not a
+ *  blank row for the blank-tail rule (it is ours, not the station's). */
+void WefaxDecoder::emitFade_() {
+    std::memset(out_.data(), kFadeGrey(), (size_t)W_);
+    if (onLine) onLine(outLine_, (uint32_t)W_, out_.data());
+    ++outLine_;
+}
+
+/** ★★★ b101 draw the first `rows` lines a SOFT pause kept, each with the phase it was read under (3 the chart held, 0 not) —
+ *  exactly the rows and phase reports the decoder gave before pauses existed, so the gallery trims its foot the same way. */
+void WefaxDecoder::flushKept_(size_t rows) {
+    rows = std::min(rows, keepHold_.size());
+    for (size_t i = 0; i < rows; ++i) {
+        setPhase_(keepHold_[i] ? 3 : 0);
+        const uint8_t* r = keep_.data() + i * (size_t)W_;
+        if (onLine) onLine(keepLine0_ + (uint32_t)i, (uint32_t)W_, r);
+        blank_.push(r, W_);
+    }
+    keep_.erase(keep_.begin(), keep_.begin() + (std::ptrdiff_t)(rows * (size_t)W_));
+    keepHold_.erase(keepHold_.begin(), keepHold_.begin() + (std::ptrdiff_t)rows);
+    keepLine0_ += (uint32_t)rows; keepRaw0_ += rows;
+    if (paused_ && !pauseHard_) setPhase_(5);
+}
+void WefaxDecoder::dropKept_() { keep_.clear(); keep_.shrink_to_fit(); keepHold_.clear(); keepHold_.shrink_to_fit(); }
+
+/** ★★★ b101 a background chart over without its stop tone: said, onEnd (the gallery saves it PARTIAL), back to waiting. */
+void WefaxDecoder::endBackground_(const std::string& why) {
+    if (paused_ && !pauseHard_) flushKept_(keepHold_.size());
+    dropKept_();
+    diag_(why);
+    st_ = St::Wait; inPicture_ = false; fromNoise_ = false; paused_ = false; pauseHard_ = false;
+    look_.clear(); lookOn_ = false;
+    blank_.reset();
+    if (onEnd) onEnd();
 }
 
 void WefaxDecoder::emitUpTo_(uint64_t k) {
@@ -599,9 +819,11 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             ++stats_.stops;
             setPhase_(4);
             stopNow = true;
+            if (paused_ && !pauseHard_) flushKept_(keepHold_.size());   // ★★★ b101 a faded chart's kept lines first
+            dropKept_();
             nextEmit_ = k + 1;                                    // the stop tone's own lines are not drawn
             if (onStop) onStop();
-            inPicture_ = false; fromNoise_ = false;
+            inPicture_ = false; fromNoise_ = false; paused_ = false; pauseHard_ = false;
             look_.clear(); lookOn_ = false;
             if (autoStop_) st_ = St::Wait;
             else { st_ = St::Free; postStop_ = true; }
@@ -640,34 +862,119 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     }
 
     // ── draw ──
-    if (st_ == St::Free || st_ == St::Image) {
+    if (st_ == St::Free || (st_ == St::Image && !(paused_ && pauseHard_))) {
         emitUpTo_(k);
         if (st_ == St::Image && !li.phasing) ++picOther_;
     }
 
-    // ── background: a picture that has gone back to noise for three minutes is over ──
+    // ── background: a picture that has gone back to noise is PAUSED, and resumes if it returns (radiofax.h) ──
     if (autoStart_ && st_ == St::Image) {
         // ★★ b101 leaky, not reset by one held line: a static window's psr mean strays over kHoldPsr now and then (~1 % of
-        //    lines measured on the RX888 captures), which must not restart the 360-line count
+        //    lines measured on the RX888 captures), which must not restart the count
         noiseRun_ = holding_() ? std::max(0, noiseRun_ - 2) : noiseRun_ + 1;
+        // ★★★ b101 A DARK BAND AFTER THE CHART IS THE STATION, NOT A FADE (Boston NMF 6340.5 under its radar, 12-03,
+        //     wefax-6340-radar: a chart, the black after its stop tone, static, then the next chart's phasing — both bands
+        //     ~0.2 grey under the bars, neither tone nor pulse readable — then the next chart, which a pause would have taken
+        //     for the first one coming back). Static reads ~0.4–0.5 grey; the black after a stop tone and phasing ~0–0.25.
+        //     Counted only since the chart last held: a chart's own dark ground holds it.
+        if (holding_()) { quietDark_ = 0; darkBand_ = false; }
+        else {
+            quietDark_ = (uint16_t)(((quietDark_ << 1) | (li.mean <= (float)kDarkMean() ? 1 : 0)) & 0x0fff);
+            if (pop(quietDark_) >= kDarkHits()) darkBand_ = true;
+        }
+        const int pauseLines = std::max(8, (int)std::lround(kPauseSec() * lpm_ / 60.0));
+        const uint64_t age = k + 1 > picBase_ ? k + 1 - picBase_ : 0;   // lines since the chart's line 0 (time-locked)
+        const uint64_t resumeLines = (uint64_t)std::lround((fromNoise_ ? kResumeJoinedMin() : kResumeMarkedMin()) * lpm_);
         // ★★ b101 a chart out of the noise that does not hold up in its first minute is abandoned at once — a burst of
         //    structure in the static, not a chart. (A real one that fades after its first 20 s of chart is not: it has
-        //    kProbationChart chart lines and gets the whole kNoiseEnd.) It is not drawn on, and the gallery drops it
+        //    kProbationChart chart lines, and is paused like any other.) It is not drawn on, and the gallery drops it
         //    (unmarked and under kChartLines, vibe_bgdecode.h).
-        if (fromNoise_ && outLine_ < (uint32_t)kProbation && noiseRun_ >= kProbationNoise && picChart_ < kProbationChart) {
+        if (!paused_ && fromNoise_ && outLine_ < (uint32_t)kProbation && noiseRun_ >= kProbationNoise && picChart_ < kProbationChart) {
             std::snprintf(b, sizeof b, "the chart out of the noise did not hold up (%d chart lines in its first %u, then %d of noise) "
                           "\xe2\x80\x94 abandoned as static, waiting for the next", picChart_, outLine_, noiseRun_);
-            diag_(b);
             ++stats_.abandoned;
-            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
-            look_.clear(); lookOn_ = false;
-            if (onEnd) onEnd();   // ★★★ b101 the gallery's copy ends with it (it drops one this short)
-        } else if (noiseRun_ >= kNoiseEnd) {
-            std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 ended, waiting for the next", kNoiseEnd);
-            diag_(b);
-            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
-            look_.clear(); lookOn_ = false;
-            if (onEnd) onEnd();   // ★★★ b101 …and the gallery's copy is saved now, PARTIAL — never held open for the next start
+            endBackground_(b);   // ★★★ b101 the gallery's copy ends with it (it drops one this short)
+        } else if (!paused_ && noiseRun_ >= pauseLines) {
+            // ★★★ b101 A FADE IS NOT AN END (Stuart 12-04): kPauseSec of sustained noise PAUSES the chart (SOFT: its lines are
+            //     kept, not shown; the live view says "faded — waiting"). After a dark band (the station's black / phasing) it
+            //     is a boundary, not a fade: over now.
+            if (darkBand_) {
+                std::snprintf(b, sizeof b, "the chart has been noise for %d s, after a dark band (the station's black after a stop "
+                              "tone, or phasing) \xe2\x80\x94 ended, waiting for the next", (int)std::lround(noiseRun_ * 60.0 / lpm_));
+                endBackground_(b);
+            } else {
+                paused_ = true; pauseHard_ = false; dropKept_(); keepLine0_ = outLine_; keepRaw0_ = nextEmit_;
+                std::snprintf(b, sizeof b, "the chart has faded (%d s of noise) \xe2\x80\x94 paused at line %u (its lines kept until it "
+                              "holds again or ends)", (int)std::lround(noiseRun_ * 60.0 / lpm_), outLine_);
+                diag_(b);
+            }
+        } else if (paused_) {
+            int agree = 0; float centre = -1;
+            if (li.phasing) agree = phasingAgree_(phWin_, centre);
+            const bool chartBack = lookOn_ && !li.flat && li.chart && li.mean >= kOutOfNoiseMean && psrMean_() >= kStartPsr;
+            if (sh >= kPauseStartHits() || ph >= kPauseStartHits() || agree >= kPausePhasingAgree() || darkBand_) {
+                // ★★★ b101 a START or STOP TONE, PHASING or a DARK BAND while the chart is faded: the station's end / next
+                //     chart — this one is over (a lower bar than in a chart: nothing is being drawn for picture content to
+                //     fake it). If a full start tone or phasing run follows, that begins the new chart as usual; if not, the
+                //     new chart still begins on its picture (out of the noise) — never appended to this one.
+                std::snprintf(b, sizeof b, "%s while the chart was faded (paused at line %u) \xe2\x80\x94 this chart is over",
+                              sh >= kPauseStartHits() ? "a start tone heard" : ph >= kPauseStartHits() ? "a stop tone heard"
+                              : agree >= kPausePhasingAgree() ? "phasing heard" : "a dark band (the station's black or phasing)",
+                              pauseHard_ ? (uint32_t)(pauseRaw_ - picBase_) : keepLine0_);
+                endBackground_(b);
+            } else if (!pauseHard_ && (chartBack || (holding_() && noiseRun_ == 0))) {
+                // ★★★ b101 SOFT: the chart holds again — every kept line drawn, on as before
+                std::snprintf(b, sizeof b, "the chart is back after %.0f s \xe2\x80\x94 its %zu kept lines drawn, on as before",
+                              keepHold_.size() * 60.0 / lpm_, keepHold_.size());
+                diag_(b);
+                paused_ = false;
+                flushKept_(keepHold_.size()); dropKept_();
+                noiseRun_ = 0;
+            } else if (!pauseHard_ && noiseRun_ >= kNoiseEndLines()) {
+                // ★★★ b101 HARD (where the chart used to END, 3 minutes of noise at 120 LPM): the kept lines are drawn to the
+                //     picture's last line (+8, the gallery's trim keeps as many), the static after them dropped; from here a
+                //     return is drawn on the row its time says, the gap grey — or, past its expected length, it is over.
+                size_t last = 0;
+                for (size_t i = 0; i < keepHold_.size(); ++i) if (keepHold_[i]) last = i + 1;
+                const size_t draw = std::min(keepHold_.size(), last + 8);
+                flushKept_(draw);
+                pauseRaw_ = keepRaw0_; outLine_ = keepLine0_;   // (the first line not drawn, and its picture line)
+                dropKept_();
+                pauseHard_ = true;
+                setPhase_(5);
+                if (age >= resumeLines) {
+                    std::snprintf(b, sizeof b, "the chart has been noise for %d lines, %.1f min after its first line (past a chart's "
+                                  "length) \xe2\x80\x94 ended, waiting for the next", kNoiseEndLines(), age / (double)lpm_);
+                    endBackground_(b);
+                } else {
+                    std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 its static dropped after line %u; "
+                                  "waiting up to %.0f min from its first line for it to return", kNoiseEndLines(), outLine_,
+                                  (resumeLines - std::min(resumeLines, age)) / (double)lpm_);
+                    diag_(b);
+                }
+            } else if (pauseHard_ && chartBack) {
+                // ★★★ b101 HARD: THE PICTURE IS BACK, within the chart's expected length: resume on the row its time says —
+                //     back over the lines that read as chart (as a chart out of the noise is begun), the faded rows before
+                //     them drawn plain grey. One chart with a gap, not two strips.
+                uint64_t from = k; int miss = 0;
+                for (uint64_t j = k; j > pauseRaw_ && k - (j - 1) <= (uint64_t)kBackfill && j - 1 + kRing > k + 1; --j) {
+                    const LineInfo& q = infoAt_(j - 1);
+                    if (q.startTone || q.stopTone || q.phasing) break;
+                    if (q.chart || q.paper) { from = j - 1; miss = 0; }
+                    else if (!q.flat && ++miss > 1) break;
+                }
+                const uint64_t gap = from - pauseRaw_;
+                for (uint64_t j = pauseRaw_; j < from; ++j) emitFade_();
+                std::snprintf(b, sizeof b, "the chart is back after %.0f s \xe2\x80\x94 resumed at line %u (%llu faded lines left grey)",
+                              (k - pauseRaw_) * 60.0 / lpm_, outLine_, (unsigned long long)gap);
+                diag_(b);
+                paused_ = false; pauseHard_ = false; noiseRun_ = 0; nextEmit_ = from;
+                emitUpTo_(k);
+            } else if (pauseHard_ && age >= resumeLines) {
+                std::snprintf(b, sizeof b, "the chart did not return within %.0f min of its first line \xe2\x80\x94 ended, waiting for the next",
+                              resumeLines / (double)lpm_);
+                endBackground_(b);
+            }
         } else if (blank_.ended()) {
             // ★★★ b101 A BLANK TAIL (radiofax_blank.h — Pinneberg 7880, 12-04 08:17: 1670 lines of plain white to the 3000-line
             //     cap). A blank line is FLAT, so the noise rule never hears it; DWD's idle carrier (2320 Hz, whiter than white)
@@ -675,11 +982,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             //     gallery trims the blank rows (wefaxblank::cutAt, the same rows read the same way).
             std::snprintf(b, sizeof b, "the chart has been blank for %u lines (plain paper or a steady carrier, no stop tone) "
                           "\xe2\x80\x94 ended at line %u, waiting for the next", blank_.runRows(), blank_.from());
-            diag_(b);
-            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
-            look_.clear(); lookOn_ = false;
-            blank_.reset();
-            if (onEnd) onEnd();
+            endBackground_(b);
         }
     }
 
@@ -690,6 +993,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     else if (st_ == St::Phasing) p = 2;
     else if (li.startTone && sh >= 2) p = 1;
     else if (st_ == St::Wait) p = 0;
+    else if (st_ == St::Image && autoStart_ && paused_) p = 5;          // ★★★ b101 faded — waiting (resumes if it returns)
     else if (st_ == St::Image && autoStart_) p = holding_() ? 3 : 0;   // ★★ b101 the gallery trims a picture's tail at its last 3 → 0
     else p = lookOn_ ? 3 : 0;
     setPhase_(p);
@@ -698,7 +1002,9 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
 void WefaxDecoder::endPicture(const std::string& why) {
     if (!inPicture_) return;
     diag_(why);
-    inPicture_ = false; fromNoise_ = false;
+    if (paused_ && !pauseHard_) flushKept_(keepHold_.size());
+    dropKept_();
+    inPicture_ = false; fromNoise_ = false; paused_ = false; pauseHard_ = false;
     look_.clear(); lookOn_ = false;
     if (autoStart_) st_ = St::Wait;   // background: back to waiting for a start tone (or a chart out of the noise)
     setPhase_(0);

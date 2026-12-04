@@ -1031,6 +1031,10 @@ public:
             qFrames_ += v.size();
             q_.push_back(std::move(v));
             qUtc_.push_back(captureUtc);
+            // ★★★ b101 the uncancelled copy that came with this audio (controlNext), or the control stream's end (controlStop)
+            qCtl_.push_back(CtlItem{std::move(ctlPend_), ctlSess_, ctlRestart_ && ctlSess_, ctlLead_});
+            ctlPend_.clear();
+            if (ctlSess_) ctlRestart_ = false;
             // ★ DROP, NEVER WAIT — see the file note. The oldest goes: a decoder resumes on fresh
             //   audio, and 4 s is a whole WEFAX line and more than an FT8 symbol run.
             while (qFrames_ > kMaxFrames && q_.size() > 1) {
@@ -1038,9 +1042,31 @@ public:
                 dropped_.fetch_add(q_.front().size(), std::memory_order_relaxed); noteLost_(q_.front().size(), 48000.0);
                 q_.pop_front();
                 qUtc_.pop_front();
+                qCtl_.pop_front();
+                if (qCtl_.front().on) qCtl_.front().restart = true;   // ★★★ b101 audio lost: the control stream starts afresh there
             }
         }
         qCv_.notify_one();
+    }
+
+    /** ★★★ b101 THE CONTROL SIGNALS FROM BEFORE THE RADAR CANCELLER (radiofax.h processControl) — a background channel's
+     *  canceller runs on its slice, ahead of its RxPipeline (vibe_bgdecode.h): the SAME instants uncancelled, as analytic
+     *  audio at WefaxDecoder::kCtlRate, handed over JUST BEFORE the RxPipeline is fed them, so they ride the queue with the
+     *  audio it makes from them (the first feed() after this call carries them; feeds after it carry none, the stream still
+     *  on). `leadSamples`: the RxPipeline's audio lag behind them. controlStop(): the canceller is standing by again, or a
+     *  gap — the stream ends (WEFAX reads its own picture copy, as ever). Only WEFAX reads them; any thread. */
+    struct CtlItem { std::vector<vibedsp::cf32> z; bool on = false, restart = false; int lead = 0; };
+    void controlNext(const vibedsp::cf32* z, int n, int leadSamples) {
+        if (n <= 0) return;
+        std::lock_guard<std::mutex> lk(qM_);
+        if (!ctlSess_) { ctlSess_ = true; ctlRestart_ = true; }   // a new stream: the decoder starts it afresh, whatever came before
+        ctlLead_ = leadSamples;
+        ctlPend_.insert(ctlPend_.end(), z, z + n);
+        if (ctlPend_.size() > (size_t)(4 * WefaxDecoder::kCtlRate)) { ctlPend_.clear(); ctlSess_ = false; }   // no audio is coming
+    }
+    void controlStop() {
+        std::lock_guard<std::mutex> lk(qM_);
+        ctlSess_ = false; ctlPend_.clear();
     }
 
     /** ★★ b98 (2026-11-28) A HOLE IN THE AUDIO, `sec` long, upstream of this host (IQ the radio side or a listener's queue
@@ -3108,6 +3134,7 @@ private:
                         radar_.setEnabled(false); if (!radarNote_.empty() || radarActive_) { radarNote_.clear(); radarActive_ = false; }
                         broadcastText(radarNoteJson(false, false, ""), -1);
                     }
+                    radarTook_ = false;
                     if (b.wide && radar_.enabled() && radarLocked_(b.v.data(), (int)b.v.size(), b.rate)) b.utc -= radar_.latencySec();
 #if defined(VIBE_PAGING)
                     if (paging_ && !b.wide) paging_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
@@ -3129,7 +3156,7 @@ private:
                     decUtc_ = b.utc;
                     if (std::shared_ptr<vibedec::DecDump> d = dumpNow_()) dumpAudio_(*d, tapOut_.data(), (int)tapOut_.size());
                     capTick_(b.utc, false);
-                    decode_(tapOut_.data(), (int)tapOut_.size());
+                    decode_(tapOut_.data(), (int)tapOut_.size(), tapCtl_.on ? &tapCtl_ : nullptr);
                     spots_(tapOut_.data(), (int)tapOut_.size(), b.utc);
                 }
                 if (!b.wide) {   // ★ V12 VOR / ILS and 406 MHz beacons: their lines and state are sent from inside
@@ -3212,8 +3239,10 @@ private:
             }
             std::vector<float> v = std::move(q_.front());
             const double utc = qUtc_.front();
+            CtlItem ctl = std::move(qCtl_.front());
             q_.pop_front();
             qUtc_.pop_front();
+            qCtl_.pop_front();
             qFrames_ -= v.size();
             lk.unlock();
             const uint64_t c0 = vibeThreadCpuNs();
@@ -3221,7 +3250,7 @@ private:
             decUtc_ = utc;   // ★ V12 the block's capture UTC, for a decoder on a UTC schedule (NCDXF)
             if (std::shared_ptr<vibedec::DecDump> d = dumpNow_()) dumpAudio_(*d, v.data(), (int)v.size());   // ★ VIBE_DEC_AUDIO_DUMP only
             capTick_(utc, false);   // ★★ beta98 capture health to the gallery's taps (≤ 4 a second; SSTV / WEFAX tick per block)
-            decode_(v.data(), (int)v.size());
+            decode_(v.data(), (int)v.size(), ctl.on ? &ctl : nullptr);
             spots_(v.data(), (int)v.size(), utc);
             cpuNs_.fetch_add(vibeThreadCpuNs() - c0, std::memory_order_relaxed);
             lk.lock();
@@ -3290,9 +3319,18 @@ private:
             const double fw = env_.filterHz ? env_.filterHz() : 0.0;
             tapAudio_.setForMode(tapAudioCw(md), -bfo, fw > 0 ? 0.5 * fw : 0.0);   // ★ CW: the listener's filter width, clamped
         }
+        tapCtl_.z.clear(); tapCtl_.on = false;
         if (!tapSsb_.load(std::memory_order_relaxed)) return;
         audFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, audBuf_);
         if (!audBuf_.empty()) tapAudio_.process(audBuf_.data(), (int)audBuf_.size(), tapOut_);
+        // ★★★ b101 the canceller took something off this block: WEFAX's control signals from the uncancelled copy, through a
+        //     front of its own (the same sideband and BFO, so the same analytic audio) — no second TapAudio: the decoder's
+        //     control band-pass reads analytic audio. Lead: TapAudio's group delay (kTapAudioLead).
+        if (wefax_ && (radarTook_ || (ctlAlwaysForTest().load(std::memory_order_relaxed) && radar_.enabled())) && radarRaw_.size() == (size_t)count) {
+            ctlFront_.setMapping(audFront_.sign(), audFront_.bfoHz());
+            ctlFront_.process(radarRaw_.data(), count, rate, tapCtl_.z);
+            tapCtl_.on = true; tapCtl_.lead = kTapAudioLead;
+        }
     }
     /** ★★★ b101 One tap block through the radar canceller, in place. A dial move starts it afresh (the radar's phase
      *  advance per period moves with the dial). Runs only while the tap is actually what the decoder reads. decMtx_ held. */
@@ -3317,7 +3355,10 @@ private:
           } }
         const bool was = radar_.engaged();
         const int refused = radar_.info().refused;
-        radar_.process(reinterpret_cast<vibedsp::cf32*>(v), n, rate);
+        // ★★★ b101 WEFAX: the same instants UNCANCELLED beside the cleaned block (radiofax.h processControl — its start / stop
+        //     tones and phasing are periodic too, and the canceller must not take them with the radar)
+        if (wefax_ && !ctlOffForTest().load(std::memory_order_relaxed)) { radarRaw_.resize((size_t)n); radarTook_ = radar_.processRaw(reinterpret_cast<vibedsp::cf32*>(v), n, rate, radarRaw_.data()); }
+        else radar_.process(reinterpret_cast<vibedsp::cf32*>(v), n, rate);
         if (radar_.info().refused != refused) {   // ★★★ b101 periodic, but beside the picture (a STANAG 4285's 9.375 Hz): left alone
             char t[200];
             std::snprintf(t, sizeof t, "radar canceller: %.3f Hz is beside the picture, not in its tones (the shadow %+.1f dB there) — left alone",
@@ -3359,6 +3400,12 @@ public:
     /** ★★★ b101 AUTO INTERFERENCE REMOVAL may run on this box (vibe_airm_auto.h — the owner's word, else the benchmark; the
      *  shim sets it, vsAirmApply). Read at each decoder's start and on every tap block: off = no canceller at all. */
     static std::atomic<bool>& radarAllowed() { static std::atomic<bool> b{true}; return b; }
+    /** Tests only: WEFAX's control signals read on the cleaned copy alone, as before b101-wefax-tones-raw (the A/B of
+     *  test-wefax-tones-raw). */
+    static std::atomic<bool>& ctlOffForTest() { static std::atomic<bool> b{false}; return b; }
+    static int tapAudioLeadForTest() { return kTapAudioLead; }
+    /** Tests only: hand WEFAX the control stream on every block, the canceller taking something off or not (the leads). */
+    static std::atomic<bool>& ctlAlwaysForTest() { static std::atomic<bool> b{false}; return b; }
     /** Tests only: every canceller made from now on is off (test-periodic-cancel --bg's A/B). */
     static std::atomic<bool>& radarOffForTest() { static std::atomic<bool> b{false}; return b; }
     /** ★★ b101 THE GALLERY'S ACTIVITY BAR: the interference clean-up's state (bit 0 the radar canceller engaged; bit 1 was
@@ -3442,11 +3489,11 @@ private:
         { std::lock_guard<std::mutex> tl(replayThrMtx_);
           for (auto& j : replayThreads_) if (j->th.joinable()) j->th.join();
           replayThreads_.clear(); }
-        { std::lock_guard<std::mutex> lk(qM_); qStop_ = true; q_.clear(); qUtc_.clear(); qFrames_ = 0; qi_.clear(); qiFrames_ = 0; qiMainSec_ = 0; holePend_.fill(0.0); qc_.clear(); qcSec_ = 0; }
+        { std::lock_guard<std::mutex> lk(qM_); qStop_ = true; q_.clear(); qUtc_.clear(); qCtl_.clear(); ctlPend_.clear(); ctlSess_ = false; qFrames_ = 0; qi_.clear(); qiFrames_ = 0; qiMainSec_ = 0; holePend_.fill(0.0); qc_.clear(); qcSec_ = 0; }
         qCv_.notify_all();
         if (qThread_.joinable()) qThread_.join();
     }
-    void decode_(const float* data, int count) {
+    void decode_(const float* data, int count, const CtlItem* ctl = nullptr) {
         {
             std::lock_guard<std::mutex> lk(decMtx_);
             if (!running_()) return;
@@ -3567,7 +3614,15 @@ private:
             }
             if (wefax_) {
                 toneTick_(data, count);   // ★★ beta98 the gallery's SNR + capture health, before the lines it decodes
+                // ★★★ b101 the start / stop tones and phasing read on the UNCANCELLED copy too, while the radar canceller takes
+                //     something off (radiofax.h processControl); none: the stream has ended (a no-op when it never ran)
+                if (ctl) { if (ctl->restart) wefax_->controlOff();
+                           if (!ctl->z.empty()) wefax_->processControl(ctl->z.data(), (int)ctl->z.size(), ctl->lead); }
+                else wefax_->controlOff();
                 wefax_->process(mono.data(), count);
+                // ★★★ b101 a PAUSED chart (faded, waiting for it to return — radiofax.h) draws nothing while its audio still
+                //     comes: the no-line watchdog's clock runs on the audio then, so only audio that STOPS ends it
+                if (wefax_->paused()) wefaxLastLine_ = steadySecs();
                 if (!env_.wefaxHourly.empty()) {
                     const auto now = std::chrono::steady_clock::now();
                     if (wefaxHourAt_ == std::chrono::steady_clock::time_point{}) { wefaxHourAt_ = now; wefaxSavedBase_ = 0; }
@@ -3746,6 +3801,15 @@ private:
     bool radarActive_ = false;
     std::vector<vibedsp::cf32> audBuf_;
     std::vector<float> tapOut_;
+    // ★★★ b101 WEFAX's control stream on the tap: the canceller's uncancelled copy of the block (radarRaw_), whether it took
+    //     anything off (radarTook_), and its analytic audio through ctlFront_ (tapCtl_, handed to decode_ with tapOut_)
+    std::vector<vibedsp::cf32> radarRaw_;
+    bool radarTook_ = false;
+    HfIqFront ctlFront_;
+    CtlItem tapCtl_;
+    /** TapAudio's audio lags its analytic input by this many samples at 12 kS/s (its band filter and ×4 interpolator) —
+     *  measured by test-wefax-tones-raw (the phasing pulse on both copies with nothing taken off). */
+    static constexpr int kTapAudioLead = 87;   // 7.3 ms
     double tapMapAt_ = 0;
     bool hfTapLive_() const { const int64_t w = wideAt_.load(std::memory_order_relaxed); return hfIq_.load(std::memory_order_relaxed) && w > 0 && nowMs_() - w < 2000; }
     static int64_t nowMs_() { return 1 + std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -3889,6 +3953,12 @@ private:
     std::condition_variable qCv_;
     std::deque<std::vector<float>> q_;
     std::deque<double> qUtc_;            // ★ each block's capture time (feed), in step with q_
+    // ★★★ b101 the uncancelled copy's control stream (controlNext / the tap's ctlBuf_ → WefaxDecoder::processControl):
+    //     each queued block's share of it, in step with q_ (on = the stream runs through this block; z may be empty)
+    std::deque<CtlItem> qCtl_;
+    std::vector<vibedsp::cf32> ctlPend_;   // handed over, waiting for the next feed()
+    bool ctlSess_ = false, ctlRestart_ = false;
+    int ctlLead_ = 0;
     struct IqBlock { std::vector<std::complex<float>> v; double rate = 0, centre = 0, utc = 0; std::vector<float> pw; double binHz = 0; int slice = 0;
                      int gapN = 0; double aim = 0; bool wide = false;
                      double holeSec = 0; };   // ★★★ b101-lrpt-buffer holeSec: this queue dropped that much of the slice just before it (carryHole_)

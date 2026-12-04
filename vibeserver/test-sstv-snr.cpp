@@ -300,12 +300,12 @@ int main() {
     {
         using cf = std::complex<float>;
         // SSTV at 12 kS/s analytic + test-periodic-cancel's radar (9 ms chirps −2.8 → +2.8 kHz every 300.375 samples) + noise
-        auto scene = [](const Sched& sc, double radarDb, double cnrDb, unsigned seed) {
+        auto scene = [](const Sched& sc, double radarDb, double cnrDb, unsigned seed, double startAt = 0.5) {
             const double fs = 12000, a = 0.1; std::mt19937 rng(seed); std::normal_distribution<double> g(0, 1);
             const double radA = a * std::pow(10, radarDb / 20);
             const double nA = std::isfinite(cnrDb) ? a / std::sqrt(std::pow(10.0, cnrDb / 10.0) * 3000.0 / fs) / std::sqrt(2.0) : 0.0;
             double total = 0; for (auto& x : sc.s) total += x.dur;
-            const size_t N = (size_t)((total + 4.0) * fs);
+            const size_t N = (size_t)((total + startAt + 3.5) * fs);
             std::vector<cf> z(N); double ph = 0, segEnd = sc.s[0].dur, kAbs = 0, tIn = 0; size_t si = 0;
             for (size_t n = 0; n < N; n++) {
                 const double t = n / fs, tau = tIn / fs, T = 0.009;
@@ -317,7 +317,7 @@ int main() {
                 }
                 tIn += 1.0; if (tIn >= 300.375) { tIn -= 300.375; kAbs += 1; }
                 cf s(0, 0);
-                const double tt = t - 0.5;
+                const double tt = t - startAt;
                 if (tt >= 0 && tt < total) { while (si + 1 < sc.s.size() && tt >= segEnd) { si++; segEnd += sc.s[si].dur; }
                     ph += 2 * M_PI * sc.s[si].f / fs; if (ph > M_PI) ph -= 2 * M_PI; s = cf((float)(a * std::cos(ph)), (float)(a * std::sin(ph))); }
                 z[n] = r + s + (nA > 0 ? cf((float)(nA * g(rng)), (float)(nA * g(rng))) : cf(0, 0));
@@ -355,6 +355,15 @@ int main() {
                 const double ea = picErr(a.o, c256), eb = picErr(b.o, c256);
                 std::printf("   %-10s radar %+.0f dB: error %.1f → %.1f with the canceller (engaged %d)\n", modeName(m), rdb, ea, eb, b.canc);
                 ok(b.canc && eb < 0.8 * ea, std::string(modeName(m)) + ": radar at +" + std::to_string((int)rdb) + " dB — the canceller engages and the error falls");
+            }
+            {   // ★★★ b101-wefax-tones-raw (Northwood GYA 8040 12-04: an engaged canceller took WEFAX's start tone): the radar 15 s
+                //     BEFORE the picture, so the canceller is engaged when the VIS and the first syncs arrive — SSTV's VIS (30 ms
+                //     bits, 1100 / 1300 Hz, between a 1900 Hz leader) and its sync train must come through it
+                const auto z = scene(sc, 6, 30, 6, 15.0);
+                const R b = run(z, true), ref = run(scene(sc, -99, 60, 1, 15.0), false);
+                std::printf("   %-10s radar +6 dB from 15 s before the VIS: mode \"%s\", %d rows, error %.1f (engaged %d)\n", modeName(m), b.o.mode.c_str(), b.o.rows, picErr(b.o, c256), b.canc);
+                ok(b.canc && !ref.o.mode.empty() && b.o.mode == ref.o.mode && b.o.rows >= b.o.H - 2 && b.o.completes == 1,
+                   std::string(modeName(m)) + ": the canceller engaged before the VIS — the VIS read, the picture whole");
             }
         }
     }

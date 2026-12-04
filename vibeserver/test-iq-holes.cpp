@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <thread>
@@ -320,7 +321,87 @@ static Shift runListener(const std::vector<float>& tones, size_t chartStart, siz
     return sh;
 }
 
-int main() {
+// ── 4. --ab: a RECORDED chart through the same background chain (the tracking filter A/B, 12-04) ──────────────────────
+/* test-iq-holes --ab FILE.cu8 RATE DIAL_HZ STATION_HZ OUTDIR [START_S END_S]
+ *   A real recording (u8 IQ, the dial at DC — raw IQ out of a USB listener) through BgRunner exactly as the RX888 decodes
+ *   it in the background: a WEFAX-stations VFO for STATION_HZ, its slice → the radar canceller (production's switch) →
+ *   the demodulator → the decoder → the gallery's finished PNG. (Written for the FM tracking
+ *   filter's A/B, removed 12-04; kept for any recorded-chart check — the WEFAX chart split, 12-04.)
+ *   Every chart the gallery saved is copied to OUTDIR (chart_N.png + chart_N.json, its gallery line) and every log line
+ *   the chain says (start / stop tone, phasing, canceller, hourly tone counts every 5 min) is printed with the IQ time.
+ *   VIBE_AB_NOISE=σ adds the same white noise to every run (a strong recording made weak, its clean decode the reference). */
+static double g_abT = 0;
+static int abRun(int argc, char** argv) {
+    if (argc < 7) { std::fprintf(stderr, "usage: test-iq-holes --ab FILE.cu8 RATE DIAL_HZ STATION_HZ OUTDIR [START_S END_S]\n"); return 2; }
+    const char* file = argv[2]; const double fs = std::atof(argv[3]), dial = std::atof(argv[4]), station = std::atof(argv[5]);
+    const std::string out = argv[6];
+    const double t0 = argc > 7 ? std::atof(argv[7]) : 0, t1 = argc > 8 ? std::atof(argv[8]) : 1e12;
+    std::printf("A/B run: %s, %.0f S/s, dial %.0f Hz, station %.0f Hz, %.0f–%s s\n", file, fs, dial, station,
+                t0, t1 > 1e11 ? "end" : std::to_string((int)t1).c_str());
+    // ★ VIBE_AB_RADAR=0: the radar canceller off for this run (DecoderHost::radarOffForTest — the test hook
+    //   test-periodic-cancel --bg uses); unset / 1 = production's (on, centred, auto-engaging)
+    if (const char* rv = std::getenv("VIBE_AB_RADAR")) if (*rv == '0') DecoderHost::radarOffForTest().store(true);
+    std::printf("radar canceller: %s\n", DecoderHost::radarCancelFor("wefax") == DecoderHost::RadarMode::Off ? "OFF (VIBE_AB_RADAR=0)" : "as production");
+    FILE* in = std::fopen(file, "rb");
+    if (!in) { std::perror(file); return 2; }
+    gallery::Store s; s.setDir(tmpDir("ab"));
+    FileSlots slots("", [] { return 4; });
+    bg::BgRunner r;
+    bg::BgRunner::Params p;
+    p.profileIdx = 0; p.sampleRate = fs; p.centreHz = dial; p.slots = &slots; p.store = &s;
+    p.profile.centreHz = dial;
+    p.wefaxHourSecs = 300;
+    p.log = [](const std::string& m) { std::printf("[%7.1f s] %s\n", g_abT, m.c_str()); std::fflush(stdout); };
+    bg::Vfo stations; stations.hz = 0; stations.mode = "usb"; stations.dec = "wefax-stations"; stations.fax = { station };
+    p.profile.vfos = { stations };
+    r.start(p);
+    const size_t N = 4096;
+    std::vector<uint8_t> raw(2 * N); std::vector<cf32> v(N);
+    // ★ VIBE_AB_NOISE=σ: white Gaussian noise added per component (in float, after the u8 → ±1 scale), the SAME noise every
+    //   run (fixed seed) — a strong recording made weak, so the clean decode is the reference both arms are judged against
+    const double noiseSigma = std::getenv("VIBE_AB_NOISE") ? std::atof(std::getenv("VIBE_AB_NOISE")) : 0.0;
+    std::mt19937 nrng(1234); std::normal_distribution<float> nd(0.0f, (float)std::max(noiseSigma, 1e-9));
+    if (noiseSigma > 0) std::printf("added noise: σ %.4f per component\n", noiseSigma);
+    const long long first = (long long)(t0 * fs);
+    if (first > 0) std::fseek(in, first * 2, SEEK_SET);
+    long long pos = first;
+    for (;;) {
+        const size_t got = std::fread(raw.data(), 2, N, in);
+        if (!got) break;
+        for (size_t k = 0; k < got; ++k) v[k] = cf32((raw[2 * k] - 127.5f) / 128.0f, (raw[2 * k + 1] - 127.5f) / 128.0f);
+        if (noiseSigma > 0) for (size_t k = 0; k < got; ++k) v[k] += cf32(nd(nrng), nd(nrng));
+        r.feedIq(v.data(), (int)got, NAN);
+        pos += (long long)got; g_abT = pos / fs;
+        while (r.queuedForTest() > 40000 || r.hostsQueuedForTest() > 2 * 48000) std::this_thread::sleep_for(std::chrono::microseconds(500));
+        if (g_abT >= t1) break;
+    }
+    std::fclose(in);
+    for (int w = 0; w < 4000 && (r.queuedForTest() > 0 || r.hostsQueuedForTest() > 0); ++w) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    const uint64_t hostDrops = r.hostsDroppedForTest();
+    r.stop();
+    std::printf("decoder audio dropped: %llu (must be 0 for a fair A/B)\n", (unsigned long long)hostDrops);
+    const std::string list = s.listJson("wefax", 200);
+    int n = 0;
+    for (size_t at = list.find("\"f\":"); at != std::string::npos; at = list.find("\"f\":", at + 1)) {
+        std::string path, ct;
+        if (!s.resolve(gallery::lineStr(list.substr(at - 1), "f"), path, ct)) continue;
+        const size_t a = list.rfind('{', at), b = list.find("\n", at);
+        const std::string line = list.substr(a, (b == std::string::npos ? list.size() : b) - a);
+        const std::string dst = out + "/chart_" + std::to_string(++n) + ".png";
+        FILE* f = std::fopen(path.c_str(), "rb"); FILE* g = std::fopen(dst.c_str(), "wb"); char buf[65536]; size_t k;
+        while (f && g && (k = std::fread(buf, 1, sizeof buf, f)) > 0) std::fwrite(buf, 1, k, g);
+        if (f) std::fclose(f);
+        if (g) std::fclose(g);
+        if (FILE* j = std::fopen((out + "/chart_" + std::to_string(n) + ".json").c_str(), "wb")) { std::fputs(list.c_str(), j); std::fclose(j); }
+        std::printf("saved %s ← %s\n", dst.c_str(), path.c_str());
+    }
+    std::printf("%d chart(s) saved\n", n);
+    return hostDrops == 0 ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    if (argc >= 2 && std::strcmp(argv[1], "--ab") == 0) return abRun(argc, argv);
     clockMeter();
     holeLog();
     size_t chartStart = 0;
