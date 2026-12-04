@@ -32,6 +32,7 @@
 //      capped by the USB link speed the device reports (USB 2 carries far less than USB 3).
 #pragma once
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -90,6 +91,10 @@ public:
     int  gainTenthDb() const { return gainTenth_; }
     bool hasHwAgc() const { return hasAgc_; }
     bool hwAgc() const { return agcOn_; }
+    /** ★★★ b101 THE GAIN IS WRITTEN BY A WORKER OF THIS RADIO'S OWN (vibe_gain_worker.h, 2026-12-04): setGainTenthDb records
+     *  what was asked (the getters answer with it at once) and "vibe-usrp-gain" makes the UHD calls — the latest wins.
+     *  `landed` runs on the worker after each write (the shim: noteOwnGainWrite). */
+    void setGainLandedHook(std::function<void()> landed);
 
     /** "RX2", "TX/RX" — and on a B210 "RX2 (A)", "TX/RX (A)", "RX2 (B)", "TX/RX (B)": the case's labels, with the channel.
      *  ★ EMPTY on a radio with only one choice, so no selector is drawn for it (AGENTS.md). */
@@ -137,8 +142,11 @@ private:
     /* ★★★ GAIN STARTS AT ZERO, AGC OFF, UNTIL THE CALLER SAYS OTHERWISE — the HackRF's hardware-safety default
      *     (Stuart: those front ends "have a bad habit of blowing up their preamps"). A B2xx's LNA is just as
      *     exposed; approaching a working gain from the quiet side is the only safe direction on an unknown aerial. */
-    int     gainTenth_ = 0;
-    bool    hasAgc_ = false, agcOn_ = false;
+    std::atomic<int>  gainTenth_{0};
+    bool    hasAgc_ = false;
+    std::atomic<bool> agcOn_{false};
+    /** ★ b101 the UHD calls for `tenthDb` (AGC, or the nearest step with the AGC off), under impl_->mtx. */
+    void writeGain(int tenthDb);
 };
 
 #else   // ── no UHD in this build: the inline stub (armhf, i386, Android, iOS) ─────────────────────────────────────
@@ -165,6 +173,7 @@ public:
     bool setSampleRate(double) { return false; }
     const std::vector<int>& gainListTenthDb() const { static const std::vector<int> e; return e; }
     void setGainTenthDb(int) {}
+    void setGainLandedHook(std::function<void()>) {}
     int  gainTenthDb() const { return 0; }
     bool hasHwAgc() const { return false; }
     bool hwAgc() const { return false; }

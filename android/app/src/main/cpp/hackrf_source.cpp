@@ -15,6 +15,7 @@
 #include <thread>
 #include <unistd.h>
 #include "vibe_thread.h"
+#include "vibe_gain_worker.h"   // ★★★ b101 the stages written off the caller (see setLnaGainDb)
 
 #if defined(VIBE_HAS_HACKRF)
 #include <libhackrf/hackrf.h>
@@ -77,7 +78,11 @@ struct HackRfSource::Impl {
     // ★ Zeroed on every open() so a fresh session never inherits the last radio's bias.
     float                dcI = 0.0f, dcQ = 0.0f;
     CbCtx                ctx;
+    // ★★★ b101 the gain writes' own thread (vibe_gain_worker.h) — LAST, so it is joined before anything it touches goes
+    vibe::GainWorker     gain{"vibe-hrf-gain"};
 };
+/** ★★★ b101 the stages, as the gain worker's keys (latest per key wins) — see setLnaGainDb. */
+enum { kStageAmp = 0, kStageLna = 1, kStageVga = 2 };
 
 // ── Streaming callback ──────────────────────────────────────────────────────────────────────
 /* ★★ int8 -> float IS EXACT AND COSTS ONE PASS. The dongle and RSP hand the shim int16 and it
@@ -181,7 +186,7 @@ bool HackRfSource::tuneRangeContains(double hz) {
 HackRfSource::HackRfSource() : impl_(new Impl) {
     rates_.assign(std::begin(kRates), std::end(kRates));
 }
-HackRfSource::~HackRfSource() { close(); delete impl_; }
+HackRfSource::~HackRfSource() { if (impl_) impl_->gain.stop(); close(); delete impl_; }
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────────────────────
 bool HackRfSource::open(int index, double sampleRateHz, double centreHz,
@@ -285,11 +290,13 @@ bool HackRfSource::finishOpen(double sampleRateHz, double centreHz,
     setFrequency(centreHz);
     // ★ The stages start where the owner last left them (the members' defaults on a fresh
     //   object), then the single slider is applied over the top if one was asked for.
-    setAmpEnable(amp_ != 0);
-    setLnaGainDb(lna_);
-    setVgaGainDb(vga_);
+    // ★★ b101 written HERE, in line, before the stream runs (as they always were) — not posted to the gain worker.
+    if (gainTenthDb >= 0) { int db = std::min(102, gainTenthDb / 10); const int l = std::min(40, (db / 8) * 8);
+                            lna_ = l; vga_ = ((db - l) / 2) * 2; }
+    writeStage(kStageAmp);
+    writeStage(kStageLna);
+    writeStage(kStageVga);
     setBiasTee(bias_);
-    if (gainTenthDb >= 0) setGainTenthDb(gainTenthDb);
     return true;
 }
 
@@ -458,11 +465,30 @@ bool HackRfSource::setSampleRate(double hz) {
 }
 
 // ── Gain ────────────────────────────────────────────────────────────────────────────────────
-void HackRfSource::setAmpEnable(bool on) {
-    amp_ = on ? 1 : 0;
+/* ★★★ b101 THE STAGES ARE WRITTEN BY THE GAIN WORKER, NEVER ON THE CALLER'S THREAD (2026-12-04, vibe_gain_worker.h).
+ *  The shim calls these holding modeMtx, which the DSP thread takes once per buffer, and each is a USB control transfer —
+ *  a slow one was time the DSP sat out with the IQ queue filling behind it. The setter records the (rounded) value and
+ *  posts the stage; "vibe-hrf-gain" writes the latest value per stage, in the order asked, under impl_->mtx (which close()
+ *  also takes, so the handle cannot go from under it). Open writes them in line, before the stream (finishOpen). */
+void HackRfSource::writeStage(int key) {
     if (!impl_) return;
     std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    if (impl_->dev) hackrf_set_amp_enable(impl_->dev, (uint8_t)amp_);
+    if (!impl_->dev) return;
+    switch (key) {
+    case kStageAmp: hackrf_set_amp_enable(impl_->dev, (uint8_t)amp_.load()); break;
+    case kStageLna: hackrf_set_lna_gain(impl_->dev, (uint32_t)lna_.load()); break;
+    case kStageVga: hackrf_set_vga_gain(impl_->dev, (uint32_t)vga_.load()); break;
+    }
+}
+void HackRfSource::postStage(int key) {
+    if (!impl_) return;
+    impl_->gain.post(key, [this, key] { writeStage(key); });   // ★ reads the member when it RUNS: the latest wins
+}
+void HackRfSource::setGainLandedHook(std::function<void()> landed) { if (impl_) impl_->gain.setLanded(std::move(landed)); }
+
+void HackRfSource::setAmpEnable(bool on) {
+    amp_ = on ? 1 : 0;
+    postStage(kStageAmp);
 }
 
 void HackRfSource::setLnaGainDb(int db) {
@@ -470,18 +496,14 @@ void HackRfSource::setLnaGainDb(int db) {
     int v = db < 0 ? 0 : (db > 40 ? 40 : db);
     v = (v / 8) * 8;
     lna_ = v;
-    if (!impl_) return;
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    if (impl_->dev) hackrf_set_lna_gain(impl_->dev, (uint32_t)v);
+    postStage(kStageLna);
 }
 
 void HackRfSource::setVgaGainDb(int db) {
     int v = db < 0 ? 0 : (db > 62 ? 62 : db);
     v = (v / 2) * 2;
     vga_ = v;
-    if (!impl_) return;
-    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
-    if (impl_->dev) hackrf_set_vga_gain(impl_->dev, (uint32_t)v);
+    postStage(kStageVga);
 }
 
 void HackRfSource::setBiasTee(bool on) {
@@ -539,6 +561,7 @@ void HackRfSource::setGainTenthDb(int) {}
 void HackRfSource::setAmpEnable(bool) {}
 void HackRfSource::setLnaGainDb(int) {}
 void HackRfSource::setVgaGainDb(int) {}
+void HackRfSource::setGainLandedHook(std::function<void()>) {}
 void HackRfSource::setBiasTee(bool) {}
 bool HackRfSource::fdAlive() const { return true; }
 void HackRfSource::releaseDeadHandle() {}

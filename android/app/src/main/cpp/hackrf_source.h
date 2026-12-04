@@ -33,6 +33,7 @@
 // than hidden behind a slider.
 #pragma once
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -125,6 +126,10 @@ public:
     int  lnaGainDb()  const { return lna_; }
     int  vgaGainDb()  const { return vga_; }
     bool biasTee()    const { return bias_; }
+    /** ★★★ b101 THE AMP, LNA AND VGA ARE WRITTEN BY A WORKER OF THIS RADIO'S OWN (vibe_gain_worker.h, 2026-12-04): the
+     *  setters record and return, "vibe-hrf-gain" makes the control transfer (latest per stage, in the order asked —
+     *  LNA before VGA still). The getters answer with what was ASKED at once. `landed` runs after each write. */
+    void setGainLandedHook(std::function<void()> landed);
 
     /** Seconds since the last buffer arrived, or a large number if none ever has — the same
      *  liveness signal the other sources provide, and what a stall watchdog reads. */
@@ -161,11 +166,14 @@ private:
      *    because a previous session did.
      * ★ These are also what open() applies before any saved slider value, so a preference
      *   inherited from a DIFFERENT radio cannot land the stages hot on a fresh HackRF. */
-    int     amp_   = 0;
-    int     lna_   = 0;
-    int     vga_   = 0;
+    std::atomic<int> amp_{0};   // ★ b101 atomics: the setters write them, the gain worker's job reads them
+    std::atomic<int> lna_{0};
+    std::atomic<int> vga_{0};
     bool    bias_  = false;
     std::vector<uint32_t> rates_;
+    /** The stage `key` written NOW from the members (impl_->mtx). b101 — see setGainLandedHook. */
+    void writeStage(int key);
+    void postStage(int key);
 };
 
 }  // namespace vibe
