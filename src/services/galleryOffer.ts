@@ -10,7 +10,7 @@
  *   PIN the page has not been given (401): no button from this — the PIN case is the caller's (it shows the key with no
  *   caption and asks for the PIN, so no count leaks).
  */
-import { galleryLiveNow, withLiveNow } from '../utils/galleryLive';
+import { galleryLiveNow, withLiveNow } from '../utils/galleryLiveNow';   // ★★ b101 (the landing's few lines only)
 
 export type Getter = (path: string) => Promise<any | null>;
 

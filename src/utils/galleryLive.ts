@@ -55,10 +55,8 @@ export interface LiveList { live: boolean; items: LiveRow[]; max: number; watchi
 const str = (v: unknown, cap = 200) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, cap) : '');
 const num = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : 0);
 
-/** Does this gallery.json answer come from a server that streams items being received? */
-export function galleryKnowsLive(j: unknown): boolean { return !!j && typeof j === 'object' && (j as any).live === true; }
-/** gallery.json's "liveNow" (0 = none, or an older server). */
-export function galleryLiveNow(j: unknown): number { return galleryKnowsLive(j) ? Math.max(0, Math.floor(num((j as any).liveNow))) : 0; }
+// ★ the three the landing needs live in galleryLiveNow.ts — the landing's own graph stays as small as it was
+export { galleryKnowsLive, galleryLiveNow, withLiveNow } from './galleryLiveNow';
 
 /** live.json → the rows (sanitised: text from the air is shown as text; ids and routes checked). */
 export function parseLiveList(j: unknown): LiveList | null {
@@ -90,12 +88,6 @@ export function liveWatchingLine(l: LiveList | null): string {
 export function liveRowLine(r: LiveRow): string {
   const who = r.o === 'background' ? `background decoding${r.p ? ` (${r.p})` : ''}` : 'a listener’s decoder';
   return [r.progress, who].filter((x) => !!x).join(' · ');
-}
-/** The landing's GALLERY caption with the live count: "12 today · newest METEOR 3 h ago · 2 live now". */
-export function withLiveNow(line: string, liveNow: number): string {
-  if (!liveNow) return line;
-  const tail = `${liveNow} live now`;
-  return line ? `${line} · ${tail}` : tail;
 }
 
 /** The viewer's socket URL. `root` = the server's root (no /r/<id>), http(s)://host[:port] or '' for this page's own origin.
