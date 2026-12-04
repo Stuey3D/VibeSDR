@@ -327,7 +327,7 @@ int main() {
         };
         struct R { Out o; bool canc = false, trk = false; };
         auto run = [](std::vector<cf> z, bool useCanc, FmTracker::Mode tm) {
-            R r; PeriodicCanceller pc; pc.setCentred(true); pc.setEnabled(useCanc);
+            R r; PeriodicCanceller pc; pc.setCentred(true); pc.setEnabled(useCanc); pc.signalBandUsb(0);   // the dial at DC (as the tap)
             FmTracker tr = FmTracker::forSstv(); tr.setMode(tm);
             TapAudio ta; ta.setForMode(false, 0);
             std::vector<float> au, all;

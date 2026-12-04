@@ -3161,6 +3161,7 @@ private:
         //     is held — no checks, an engaged one ramps out to pass-through — before any decoder is paused. Its CPU is this
         //     VFO's (demodNs, perVfo below), so the background budget already counts it.
         const bool radarHold = p_.loaded && p_.loaded();
+        const double binHz = p_.sampleRate / (double)p_.fftSize;   // ★★★ b101 the dial's place in a slice (radarStep_)
         for (auto& c : chans_) {
             if (!c->decoding) continue;          // ★ a paused or out-of-window channel costs nothing
             const uint64_t a = vibeThreadCpuNs();
@@ -3170,7 +3171,8 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
-                    if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label);
+                    if (got > 0) { radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label, "wefax",
+                                              sb->dialHz - p_.centreHz - p_.hwOffsetHz - sb->centreBin * binHz, false);
                                    trackStep_(sb->track, sb->slice.data(), got, sb->rate, radarHold);
                                    if (sb->host) sb->host->cleanupToTap((sb->radar.engaged() ? 1 : 0) | (sb->track.engaged() ? 2 : 0)); }
                     auto* rx = sb->rx.get();
@@ -3188,7 +3190,8 @@ private:
                 if (got > 0) if (auto f = c->feed()) f->feedSlice(c->slice.data(), got, c->rate, c->sliceRf);
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
-            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz), c->vfo.dec);
+            if (got > 0 && c->radarOn) { radarStep_(c->radar, c->slice.data(), got, c->rate, radarHold, khz(c->vfo.hz), c->vfo.dec,
+                                                    c->vfo.hz - p_.centreHz - p_.hwOffsetHz - c->centreBin * binHz, c->vfo.mode == "lsb");
                                          if (c->vfo.mode == "usb") trackStep_(c->track, c->slice.data(), got, c->rate, radarHold, c->vfo.dec);
                                          if (c->host) c->host->cleanupToTap((c->radar.engaged() ? 1 : 0) | (c->track.engaged() ? 2 : 0)); }
             if (got > 0) {
@@ -3201,18 +3204,23 @@ private:
         }
     }
     /** ★★★ b101 one slice block through a background WEFAX channel's radar canceller, in place; engaging / releasing is logged. */
-    void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what, const std::string& dec = "wefax") {
+    /** `dialAt`: the dial in the slice's own frequencies (Hz from its centre — the residual place() tuned the VFO's
+     *  demodulator to), `lsb` its sideband: the signal's band the canceller must also see the radar outside of. */
+    void radarStep_(PeriodicCanceller& r, cf32* x, int n, double rate, bool hold, const std::string& what, const std::string& dec,
+                    double dialAt, bool lsb) {
         // ★★★ b101 the owner's / the benchmark's word (DecoderHost::radarAllowed), followed live
         const DecoderHost::RadarMode want = DecoderHost::radarCancelFor(dec);
         if (want == DecoderHost::RadarMode::Off) { if (r.enabled()) r.setEnabled(false); return; }
         if (!r.enabled()) { r.setCentred(want == DecoderHost::RadarMode::Centred); r.setEnabled(true); }
         r.setHold(hold);
+        r.signalBandUsb(dialAt, lsb);   // ★★★ b101 the fax / SSTV tones' band (vibe_periodic_cancel.h setSignalBand)
         const bool was = r.engaged();
         r.process(x, n, rate);
         if (r.engaged() != was) {
             const PeriodicCanceller::Info in = r.info();
             char t[200];
-            if (!was) std::snprintf(t, sizeof t, "radar canceller: engaged on %s — %.3f Hz, |R| %.2f, IQ power \xE2\x88\x92%.1f dB", what.c_str(), in.hz, in.rho, in.shadowDb);
+            if (!was) std::snprintf(t, sizeof t, "radar canceller: engaged on %s — %.3f Hz, |R| %.2f, envelope %.2f, outside the signal %.2f, IQ power \xE2\x88\x92%.1f dB",
+                                    what.c_str(), in.hz, in.rho, in.env, in.out, in.shadowDb);
             else std::snprintf(t, sizeof t, "radar canceller: released on %s%s", what.c_str(), hold ? " (the box is loaded)" : "");
             say(std::string("background decoding: ") + t);
         }
