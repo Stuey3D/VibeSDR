@@ -18,6 +18,7 @@
 #include "vibe_nr_side.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -270,6 +271,20 @@ int main() {
         Side r1; ok(unpack(w, 8, r1) && r1.hissDb == 0.0f && r1.hissHz == 0.0f && std::fabs(r1.snrDb - 8.25f) < 0.006f, "a v1 block (8 bytes): no shelf, the rest as before");
         Side pos; pos.hissDb = 3.0f; uint8_t w2[kSideLen]; pack(pos, w2); Side r2; unpack(w2, kSideLen, r2);
         ok(r2.hissDb == 0.0f, "a shelf is never a boost (clamped ≤ 0)");
+    }
+
+    std::printf("── 8. what it costs (worst case: weak voice, the guard and the shelf both running) ──\n");
+    {
+        HissEase e; e.setFamily(HissEase::Family::Voice);
+        std::vector<float> x(960); std::mt19937 rng(4); std::normal_distribution<float> N(0, 0.1f);
+        for (auto& s : x) s = N(rng);
+        const int blocks = 50 * 120;   // 120 s of audio
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int b = 0; b < blocks; ++b) { e.setSnrDb(12); e.process(x.data(), 960, true); }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("      %.1f µs per second of audio on this machine = %.4f %% of one core (a Pi 2's Cortex-A7 is ~25× slower: ~%.2f %%)\n",
+                    us / 120.0, us / 120.0 / 1e4, us / 120.0 / 1e4 * 25);
+        ok(us / 120.0 < 5000.0, "under 0.5 % of a core here");
     }
 
     std::printf("\n%d passed, %d failed\n", pass, fail);

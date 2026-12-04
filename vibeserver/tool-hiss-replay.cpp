@@ -1,4 +1,4 @@
-// tool-hiss-replay — ★★ b101 HISS EASE on a real recording (vibedsp/hiss_ease.h; docs/v12/HISS-EASE.md).
+// tool-hiss-replay — ★★ b101 HISS EASE on a real recording (vibedsp/hiss_ease.h; tools/hiss-ease/replay-all.sh runs every evidence recording).
 //
 //   tool-hiss-replay <iq.cu8> <usb|lsb|am|sam|ecssu|ecssl> <bwHz> <outPrefix> [seconds] [offsetHz] [nr]
 //

@@ -10,24 +10,29 @@
  *      values gone stale for >1 s → 'server';
  *   3. the `nr` / `notch` messages carry `at` only when the page has said where (null = today's message exactly);
  *   4. the Worker's copy (a blob with no imports) parses and decides exactly as clientNr.ts does (ONE RULE, TWO READERS);
- *   5. the SIMD probe the page uses is valid WebAssembly; the committed engine module is from today's sources when built.
+ *   5. the SIMD probe the page uses is valid WebAssembly; the committed engine module is from today's sources when built;
+ *   6. ★★ b101 AGC NEW: side info v2's shelf (dB, corner) is read, a v1 frame has none; the shelf runs only when chosen,
+ *      sent and not already applied; the TS shelf is the C++ one (test-hiss-ease's response figures) and the Worker's
+ *      copy designs and filters exactly as clientNr.ts's HissShelf; at 0 dB the samples are untouched.
  * ★ SILENT: no audio, no network.
  */
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { ClientNrMode, NR_STALE_MS, clientShouldRunNr, clientShouldRunNotch, notchMsg, nrMsg, parseNrFrame }
-  from '../web/client/src/clientNr.ts';
+import { ClientNrMode, NR_STALE_MS, clientShouldRunNr, clientShouldRunNotch, notchMsg, nrMsg, parseNrFrame,
+  clientShouldRunHiss, hissDesign, HissShelf } from '../web/client/src/clientNr.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
 
-function frame(gainDb: number, carrierDb: number, snrDb: number, flags: number, payload = [0xfc, 1, 2, 3], sideLen = 8): ArrayBuffer {
+function frame(gainDb: number, carrierDb: number, snrDb: number, flags: number, payload = [0xfc, 1, 2, 3], sideLen = 8,
+               hissDb = 0, hissHz = 0): ArrayBuffer {
   const b = new Uint8Array(8 + sideLen + payload.length);
   b[0] = 2; b[1] = 6; b[2] = 0x80; b[3] = 0xbb; b[4] = 0; b[5] = 0; b[6] = 3; b[7] = sideLen;
   const dv = new DataView(b.buffer);
   const q = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) : -32768);
   dv.setInt16(8, q(gainDb), true); dv.setInt16(10, q(carrierDb), true); dv.setInt16(12, q(snrDb), true);
-  b[14] = flags; b[15] = 1;
+  b[14] = flags; b[15] = sideLen >= 12 ? 2 : 1;
+  if (sideLen >= 12) { dv.setInt16(16, Math.round(hissDb * 100), true); dv.setUint16(18, hissHz, true); }
   b.set(payload, 8 + sideLen);
   return b.buffer;
 }
@@ -81,9 +86,9 @@ console.log('── 4. the Worker\'s copy ──');
   const W = new Function('self', 'Date', `const cnr = { ex: null, lastSideAt: -1e12, at: 'server' };\n${grab('cnrParse')}\n${grab('cnrFrame')}\nreturn { cnrParse, cnrFrame, cnr };`)(
     { postMessage: (m: unknown) => posted.push(m) }, { now: () => clock }) as { cnrParse: (b: ArrayBuffer) => { side: { gainDb: number; carrierDb: number; snrDb: number; flags: number }; inner: ArrayBuffer } | null; cnrFrame: (h: boolean) => void; cnr: { ex: unknown; at: string } };
   let clock = 0;
-  for (const f of [frame(41.42, NaN, 12.3, 2), frame(-3, -20.5, NaN, 7, [9, 9], 12), frame(0, 0, 0, 2).slice(0, 12)]) {
+  for (const f of [frame(41.42, NaN, 12.3, 2), frame(-3, -20.5, NaN, 7, [9, 9], 12), frame(0, 0, 0, 2).slice(0, 12), frame(10, NaN, 9, 2, [1], 12, -6.25, 2000)]) {
     const a = W.cnrParse(f), b = parseNrFrame(f);
-    const same = (!a && !b) || (!!a && !!b && JSON.stringify(a.side) === JSON.stringify({ gainDb: b.side.gainDb, carrierDb: b.side.carrierDb, snrDb: b.side.snrDb, flags: b.side.flags })
+    const same = (!a && !b) || (!!a && !!b && JSON.stringify(a.side) === JSON.stringify({ gainDb: b.side.gainDb, carrierDb: b.side.carrierDb, snrDb: b.side.snrDb, flags: b.side.flags, hissDb: b.side.hissDb, hissHz: b.side.hissHz })
       && Buffer.from(a.inner).equals(Buffer.from(b.inner)));
     ok(same, `the Worker parses as clientNr.ts does (${b ? 'gain ' + b.side.gainDb : 'refused'})`);
   }
@@ -111,6 +116,45 @@ console.log('── 5. the engine module ──');
     const h = crypto.createHash('sha256'); for (const f of files) h.update(fs.readFileSync(new URL(`../${f}`, import.meta.url)));
     ok(g.includes(`'${h.digest('hex').slice(0, 16)}'`), 'the committed engine is built from today\'s sources');
   }
+}
+console.log('── 6. AGC New (the hiss ease) ──');
+{
+  const p = parseNrFrame(frame(10, NaN, 9, 2, [1, 2], 12, -6.25, 2000));
+  ok(!!p && p.side.hissDb === -6.25 && p.side.hissHz === 2000 && p.side.ver === 2, 'v2: the shelf and its corner are read');
+  const p1 = parseNrFrame(frame(10, NaN, 9, 2));
+  ok(!!p1 && p1.side.hissDb === 0 && p1.side.hissHz === 0, 'a v1 frame: no shelf');
+  const sd = p!.side;
+  ok(clientShouldRunHiss(sd, true) && !clientShouldRunHiss(sd, false), 'runs only when the listener chose NEW');
+  ok(!clientShouldRunHiss({ ...sd, flags: 2 | 16 }, true), 'not where the server already applied it');
+  ok(!clientShouldRunHiss({ ...sd, hissDb: 0 }, true) && !clientShouldRunHiss(null, true), 'not at 0 dB, never without values');
+  const resp = (fs: number, hz: number, g: number, f: number) => {
+    const [b0, b1, b2, a1, a2] = hissDesign(fs, hz, g);
+    const w = 2 * Math.PI * f / fs, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    const nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2), dr = 1 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+  };
+  // test-hiss-ease prints the C++ shelf at -8 dB / 2 kHz: 500 Hz -0.03, 1 kHz -0.52, 2 kHz -4.00, 4 kHz -7.51
+  const r = [500, 1000, 2000, 4000].map((f) => resp(48000, 2000, -8, f));
+  ok(Math.abs(r[0] + 0.03) < 0.01 && Math.abs(r[1] + 0.52) < 0.01 && Math.abs(r[2] + 4.0) < 0.01 && Math.abs(r[3] + 7.51) < 0.01,
+     `the TS shelf is the C++ one (${r.map((x) => x.toFixed(2)).join(', ')} dB)`);
+  const x = new Float32Array(4800); for (let i = 0; i < x.length; i++) x[i] = Math.sin(i * 0.37) * 0.3 + Math.sin(i * 1.9) * 0.2;
+  const y = x.slice(); const h = new HissShelf(); h.apply(y, null, 48000, 0, 2000);
+  ok(y.every((v, i) => v === x[i]), 'at 0 dB the samples are untouched');
+  // the Worker's copy against clientNr.ts
+  const src = fs.readFileSync(new URL('../web/client/src/audio.ts', import.meta.url), 'utf8');
+  const grab = (name: string) => { const i = src.indexOf(`function ${name}(`); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
+  const hissDecl = src.slice(src.indexOf('const hiss = {'), src.indexOf('\n', src.indexOf('const hiss = {')));
+  // eslint-disable-next-line no-new-func
+  const W = new Function(`const cnr = { want: { hiss: true } };\n${hissDecl}\n${grab('hissDesign')}\n${grab('hissRun')}\n${grab('hissApply')}\nreturn { hissDesign, hissApply, cnr };`)() as
+    { hissDesign: typeof hissDesign; hissApply: (l: Float32Array, r: Float32Array | null, side: unknown) => boolean; cnr: { want: { hiss: boolean } } };
+  const d1 = W.hissDesign(48000, 3300, -3.5), d2 = hissDesign(48000, 3300, -3.5);
+  ok(d1.every((v, i) => v === d2[i]), 'the Worker designs the shelf as clientNr.ts does');
+  const a = x.slice(), b = x.slice(), ar = x.slice(), br = x.slice();
+  const side2 = { ...sd, hissDb: -5.5, hissHz: 2000 };
+  const ran = W.hissApply(a, ar, side2); const hs = new HissShelf(); hs.apply(b, br, 48000, -5.5, 2000);
+  ok(ran && a.every((v, i) => v === b[i]) && ar.every((v, i) => v === br[i]), 'the Worker filters exactly as HissShelf (both channels)');
+  W.cnr.want.hiss = false; const c = x.slice();
+  ok(!W.hissApply(c, null, side2) && c.every((v, i) => v === x[i]), 'the Worker with AGC Old: untouched');
 }
 console.log(`web client NR: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

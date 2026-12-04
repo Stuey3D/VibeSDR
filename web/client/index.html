@@ -5602,6 +5602,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
 <!-- ★★ 12-03 ORDER (Stuart: "NR/NB/AN need to be together, the same in the app"): SQUELCH · VOLUME · NOISE (NR · NB · AN,
      the status badges' order) · VFO A/B and channel options · REC · outputs (uncompressed audio, RAW IQ) · BROADCAST FM.
      The app's speaker sheet (src/components/AudioSheet.tsx) follows the same order. -->
+  <!-- ★★ b101 AGC NEW / OLD (Stuart 12-04). NEW = the AGC with the SNR-driven treble ease: as a station fades and the AGC
+       lifts it, the hiss is eased like an operator riding the tone control (SSB, and gently on AM); a clean signal and any
+       data tones are untouched. OLD = exactly the AGC as it was. Shown only by a server that reports it (agcNew). -->
+  <div class="mrow" id="agcRow" hidden>
+    <label>AGC</label>
+    <div class="seg"><button class="btn" id="agcOldBtn" title="The AGC exactly as it always was.">OLD</button><button class="btn on" id="agcNewBtn" title="The AGC with a hiss ease: as a weak SSB or AM station fades and the AGC lifts it, the treble is eased so the lift is voice, not hiss. A good signal is untouched, and so are data tones (RTTY, NAVTEX, fax…) and anything a decoder is reading.">NEW</button></div>
+  </div>
   <div class="msub">NOISE</div>
   <div class="mrow">
     <label for="nr">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoA" hidden>VFO A</span></label>

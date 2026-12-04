@@ -81,6 +81,7 @@ RCT_EXTERN_METHOD(setNoiseBlanker:(BOOL)on)
 RCT_EXTERN_METHOD(setNotch:(BOOL)on)
 // ★★★ b101 client NR on a VibeServer shared tuner (src/services/clientNrMode.ts)
 RCT_EXTERN_METHOD(setVibeClientNr:(BOOL)enabled nrOn:(BOOL)nrOn strength:(nonnull NSNumber *)strength adaptive:(BOOL)adaptive notchOn:(BOOL)notchOn)
+RCT_EXTERN_METHOD(setVibeClientHiss:(BOOL)on)   // ★★ b101 AGC New / Old (the hiss ease) on a shared tuner
 RCT_EXTERN_METHOD(setBinaural:(BOOL)on)
 RCT_EXTERN_METHOD(setBinauralSource:(nonnull NSNumber *)source deadHz:(nonnull NSNumber *)deadHz fullHz:(nonnull NSNumber *)fullHz)
 RCT_EXTERN_METHOD(setBinauralOffset:(nonnull NSNumber *)hz valid:(BOOL)valid)

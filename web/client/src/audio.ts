@@ -43,7 +43,7 @@ import { AudioSelfHeal, type HealDecision } from '../../../src/services/audioSel
 import { VS_SQL_OFF, vsSqlOn } from '../../../src/services/vibeSquelch';
 import { initSegment, mediaSegment } from './fmp4';
 import { heartbeat } from './keepAlive';
-import { parseNrFrame, ClientNrMode, ClientNrEngine, type ClientNrWant, type NrSide } from './clientNr';
+import { parseNrFrame, ClientNrMode, ClientNrEngine, HissShelf, clientShouldRunHiss, type ClientNrWant, type NrSide } from './clientNr';
 import { VOICENR_WASM_BUILT } from './generated/voicenrWasmBuilt';
 import { guard, guardCallbacks, guardJson, noteFault } from '../../../src/services/faultLog';
 
@@ -343,7 +343,7 @@ let fault = '';
  *  VoiceNR (WebAssembly, posted in as a compiled Module the first time NR or the notch is switched on) runs on a decoded
  *  frame ONLY when that frame carried them. While they are not arriving (>1 s) or the engine is not here, this says
  *  at:'server' and the server runs this listener's NR — never NR run blind (Stuart 12-02). */
-const cnr = { want: { nr: false, strength: 0.5, auto: false, notch: false }, ex: null, mem: null, h: 0,
+const cnr = { want: { nr: false, strength: 0.5, auto: false, notch: false, hiss: false }, ex: null, mem: null, h: 0,
               lastSideAt: -1e12, at: 'server', pend: [], lastLiveAt: 0,
               busyMs: 0, ranSamples: 0, tap: false, dropSide: false };
 function cnrParse(buf) {
@@ -352,7 +352,8 @@ function cnrParse(buf) {
   if (buf.byteLength < 8 + L || L < 8) return null;
   const dv = new DataView(buf, 8, L);
   const q = (o, nanOk) => { const v = dv.getInt16(o, true); return nanOk && v === -32768 ? NaN : v / 100; };
-  const side = { gainDb: q(0, false), carrierDb: q(2, true), snrDb: q(4, true), flags: dv.getUint8(6) };
+  const side = { gainDb: q(0, false), carrierDb: q(2, true), snrDb: q(4, true), flags: dv.getUint8(6),
+                 hissDb: L >= 12 ? Math.min(0, q(8, false)) : 0, hissHz: L >= 12 ? dv.getUint16(10, true) : 0 };
   const inner = new Uint8Array(6 + buf.byteLength - 8 - L);
   inner[0] = u[0]; inner[1] = u[6]; inner.set(u.subarray(2, 6), 2); inner.set(u.subarray(8 + L), 6);
   return { side, inner: inner.buffer };
@@ -397,6 +398,35 @@ function cnrApply(l, side) {
   return true;
 }
 
+/* ★★ b101 AGC NEW on a shared tuner: the treble shelf the server decided for this frame (side v2), applied BEFORE the
+ *  notch / NR as the server's own pipeline does — clientNr.ts hissDesign / HissShelf, vibedsp::HissShelf (ONE RULE, THREE
+ *  READERS: change all or none). Plain JS: no engine to load. */
+const hiss = { c: [1, 0, 0, 0, 0], db: 0, hz: 0, z: [0, 0, 0, 0] };
+function hissDesign(fs, cornerHz, gainDb) {
+  const A = Math.pow(10, gainDb / 40);
+  const w0 = 2 * Math.PI * Math.min(cornerHz, 0.45 * fs) / fs;
+  const cw = Math.cos(w0), sw = Math.sin(w0);
+  const alpha = sw / 2 * Math.SQRT2;
+  const sA = 2 * Math.sqrt(A) * alpha;
+  const a0 = (A + 1) - (A - 1) * cw + sA;
+  return [A * ((A + 1) + (A - 1) * cw + sA) / a0, -2 * A * ((A - 1) + (A + 1) * cw) / a0, A * ((A + 1) + (A - 1) * cw - sA) / a0,
+          2 * ((A - 1) - (A + 1) * cw) / a0, ((A + 1) - (A - 1) * cw - sA) / a0];
+}
+function hissRun(p, o) {
+  const c = hiss.c, b0 = c[0], b1 = c[1], b2 = c[2], a1 = c[3], a2 = c[4];
+  let z1 = hiss.z[o], z2 = hiss.z[o + 1];
+  for (let i = 0; i < p.length; i++) { const x = p[i], y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; p[i] = y; }
+  hiss.z[o] = Number.isFinite(z1) ? z1 : 0; hiss.z[o + 1] = Number.isFinite(z2) ? z2 : 0;
+}
+/** In place on l (and r for stereo); true when it ran. */
+function hissApply(l, r, side) {
+  if (!(cnr.want.hiss && side && side.hissDb < 0 && side.hissHz > 0 && !(side.flags & 16))) { hiss.z.fill(0); hiss.db = 0; return false; }
+  if (side.hissDb !== hiss.db || side.hissHz !== hiss.hz) { hiss.c = hissDesign(48000, side.hissHz, side.hissDb); hiss.db = side.hissDb; hiss.hz = side.hissHz; }
+  hissRun(l, 0);
+  if (r) hissRun(r, 2);
+  return true;
+}
+
 function toFloat(pcm, ch, frames) {
   const l = new Float32Array(frames);
   const r = new Float32Array(frames);
@@ -412,16 +442,19 @@ function emit(pcm, ch, side) {
   const frames = Math.floor(pcm.length / Math.max(1, ch));
   if (frames <= 0) return;
   // ★ b101 the listener's own NR first, so the recorder and the speaker both get what they hear
-  if ((side && cnr.ex) || cnr.tap) {
-    const [l] = toFloat(pcm, ch, frames);
+  if ((side && (cnr.ex || cnr.want.hiss)) || cnr.tap) {
+    const [l, r] = toFloat(pcm, ch, frames);
     const inp = cnr.tap ? l.slice() : null;
+    const hissed = hissApply(l, ch === 2 ? r : null, side);   // ★★ b101 AGC New first — where the server puts it
     const ran = side && cnr.ex ? cnrApply(l, side) : false;
     // ★ test driver only (AudioPlayer.debugClientNr): each frame in and out, with its values (null = none came)
     if (inp) self.postMessage({ type: 'cnrTap', inp, out: l.slice(), side, ran }, [inp.buffer]);
-    if (ran) {
+    if (ran || hissed) {
       const out = new Int16Array(frames * ch);
+      const q = (x) => { const v = Math.round(x * 32767); return v < -32768 ? -32768 : (v > 32767 ? 32767 : v); };
       for (let i = 0; i < frames; i++) {
-        let v = Math.round(l[i] * 32767); v = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
+        if (ch === 2 && !ran) { out[i * 2] = q(l[i]); out[i * 2 + 1] = q(r[i]); continue; }   // ★ AM stereo keeps its image
+        const v = q(l[i]);
         for (let c = 0; c < ch; c++) out[i * ch + c] = v;
       }
       pcm = out;
@@ -1107,19 +1140,27 @@ export class AudioPlayer {
   }
   /** NR / notch on a decoded frame on the main thread, when the frame carried the values. */
   private _cnrMainApply(pcm: Int16Array, ch: number, side: NrSide | null): Int16Array {
-    if (!side || !this.cnrEngine || this.cnrAt !== 'client') return pcm;
+    const doHiss = clientShouldRunHiss(side, !!this.cnrWant.hiss);
+    if (!doHiss) this.hissMain.reset();
+    if (!side || (!doHiss && (!this.cnrEngine || this.cnrAt !== 'client'))) return pcm;
     const frames = Math.floor(pcm.length / Math.max(1, ch));
-    const l = new Float32Array(frames);
-    for (let i = 0; i < frames; i++) l[i] = pcm[i * ch] / 32768;
-    if (!this.cnrEngine.apply(l, side, this.cnrWant)) return pcm;
-    if (this.cnrWant.auto && this.cnrWant.nr) this.cnrLive = this.cnrEngine.live();
+    const l = new Float32Array(frames), r = ch === 2 ? new Float32Array(frames) : null;
+    for (let i = 0; i < frames; i++) { l[i] = pcm[i * ch] / 32768; if (r) r[i] = pcm[i * 2 + 1] / 32768; }
+    // ★★ b101 AGC New first (the Worker's order, the server's): the shelf, then notch / NR
+    if (doHiss) this.hissMain.apply(l, r, 48000, side.hissDb, side.hissHz);
+    const ran = !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);
+    if (!ran && !doHiss) return pcm;
+    if (ran && this.cnrWant.auto && this.cnrWant.nr) this.cnrLive = this.cnrEngine!.live();
     const out = new Int16Array(frames * ch);
+    const q = (x: number) => { const v = Math.round(x * 32767); return v < -32768 ? -32768 : (v > 32767 ? 32767 : v); };
     for (let i = 0; i < frames; i++) {
-      let v = Math.round(l[i] * 32767); v = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
+      if (r && !ran) { out[i * 2] = q(l[i]); out[i * 2 + 1] = q(r[i]); continue; }
+      const v = q(l[i]);
       for (let c = 0; c < ch; c++) out[i * ch + c] = v;
     }
     return out;
   }
+  private hissMain = new HissShelf();
   private _setCnrAt(at: 'client' | 'server') {
     if (at === this.cnrAt) return;
     this.cnrAt = at;

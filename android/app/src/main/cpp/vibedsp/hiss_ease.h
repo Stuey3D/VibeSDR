@@ -52,11 +52,11 @@ public:
         float tauS;       ///< the SNR follower's time constant
         float slewDbS;    ///< the shelf's slew limit, dB/s (cutting); releasing is 2× faster
     };
-    // ★★ The curves (calibrated on the display SNR — SnrPeakMeter, 100 Hz RBW — of the recordings in
-    //    docs/v12/HISS-EASE.md). Raised-cosine between snrHi and snrLo.
-//    ★ The AM family's figures are HIGHER, not lower: the display SNR of an AM station is its CARRIER over the floor in
-//      100 Hz, and the programme rides tens of dB below a carrier — the 540 kHz daytime station whose programme is at the
-//      noise reads 23–25 dB; medium SW music (6130 / 6150) reads 31–49 and must be untouched.
+    // ★★ The curves (calibrated on the display SNR — SnrPeakMeter, 100 Hz RBW — of the
+    //    recordings in tools/hiss-ease/replay-all.sh — report.py prints the table). Raised-cosine between snrHi and snrLo.
+    //    ★ The AM family's figures are HIGHER, not lower: the display SNR of an AM station is its CARRIER over the floor in
+    //      100 Hz, and the programme rides tens of dB below a carrier — the 540 kHz daytime station whose programme is at the
+    //      noise reads 23–25 dB; medium SW music (6130 / 6150) reads 31–49 and must be untouched.
     static constexpr Curve kVoice{ 24.0f, 10.0f, 8.0f, 2000.0f, 0.6f, 8.0f };
     static constexpr Curve kMusic{ 27.0f, 21.0f, 3.5f, 3300.0f, 1.2f, 3.0f };
     static constexpr float kClearS = 5.0f;     ///< clean (non-tonal) evidence before the shelf may engage, s — longer

@@ -11558,7 +11558,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /** ★★ V12 THIS LISTENER'S AUTO (bandwidth) — the AUTO key by the passband sliders. Per listener where each has
          *  their own pipeline; ON for a new listener (a joiner inherits nobody's choice). See the `autobw` handler. */
         std::atomic<bool> autoBwOn{false};   // ★★ OFF by default (2026-10-31) — see g_autoBwPassOn
-        /** ★★ b101 THIS LISTENER'S HISS EASE (vibedsp/hiss_ease.h; the `hiss` handler) — ON for a new listener: a clean
+        /** ★★ b101 THIS LISTENER'S HISS EASE (vibedsp/hiss_ease.h; the `agcnew` handler: AGC New / Old) — ON for a new listener: a clean
          *  signal is untouched by it, so the default costs nobody anything. Re-applied on every rebuild below. */
         std::atomic<bool> hissOn{true};
         std::string lastBwAuto;            // ★ V12 the last bwauto state this listener was sent (sendBwAuto)
