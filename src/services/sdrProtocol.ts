@@ -458,7 +458,9 @@ export interface SDRCallbacks {
                        *  [] from an older server — no AUTO key is drawn. */
                       autoBwModes?: string[];
                       /** ★ NFM Voice (true) vs Raw; undefined from a server without the filter. */
-                      nfmVoice?: boolean }) => void;
+                      nfmVoice?: boolean;
+                      /** ★★ b101 AGC New (the hiss ease) / Old — THIS listener's; undefined from a server without it. */
+                      agcNew?: boolean }) => void;
   /** ★★★ FM de-emphasis (SECONDS: 0, 50e-6, 75e-6) and stereo as the SERVER is running them. Each is
    *  undefined when the server did not state it — an older server, where the control keeps its default. */
   onHwAudio?:   (s: { deemph?: number; stereo?: boolean }) => void;

@@ -533,6 +533,10 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
         VibeClientNr.enabled = enabled
     }
 
+    /** ★★ b101 AGC NEW / OLD on a VibeServer shared tuner: apply the shelf the server sends with each frame (VibeClientNr). */
+    @ReactMethod
+    fun setVibeClientHiss(on: Boolean) { VibeClientNr.hissOn = on }
+
     /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music. */
     @ReactMethod
     fun setNrContext(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean) {

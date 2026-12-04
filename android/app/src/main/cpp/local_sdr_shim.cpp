@@ -9054,6 +9054,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::mutex         nrMtx;
     vibedsp::VoiceNR*  nrEng = nullptr;
     std::atomic<bool>  nrAutoShared_{false};            // ★★★ Adaptive NR on the shared dial (the `nr` message's `auto`)
+    /** ★★ b101 AGC NEW (the hiss ease, vibedsp/hiss_ease.h) on the ONE pipeline where it is its listener's (a one-listener
+     *  radio): ON by default — a clean signal is untouched. On a shared dial the stream goes out without it and each
+     *  client applies its own (the per-frame side info); a locked range's listeners keep theirs in ClientDsp::hissOn. */
+    std::atomic<bool>  hissShared_{true};
+    std::atomic<bool>  hissDecHold_{false};             // ★★ b101 a decoder on the one pipeline's host (pktTapSync)
+    bool               hissFedModem_ = false;           // ★★ b101 the last block went to a modem (onAudio's thread only)
     std::atomic<float> sharedChanSnr_{NAN}, nrLiveShared_{-1.0f};
     double nrBusyNs = 0.0, nrWallNs = 0.0;  // CPU% accumulators
 
@@ -11552,6 +11558,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /** ★★ V12 THIS LISTENER'S AUTO (bandwidth) — the AUTO key by the passband sliders. Per listener where each has
          *  their own pipeline; ON for a new listener (a joiner inherits nobody's choice). See the `autobw` handler. */
         std::atomic<bool> autoBwOn{false};   // ★★ OFF by default (2026-10-31) — see g_autoBwPassOn
+        /** ★★ b101 THIS LISTENER'S HISS EASE (vibedsp/hiss_ease.h; the `agcnew` handler: AGC New / Old) — ON for a new listener: a clean
+         *  signal is untouched by it, so the default costs nobody anything. Re-applied on every rebuild below. */
+        std::atomic<bool> hissOn{true};
         std::string lastBwAuto;            // ★ V12 the last bwauto state this listener was sent (sendBwAuto)
         // ★★★ ADMIN IS PER LISTENER TOO, and the radio-wide flag it replaces was already
         //     DESCRIBED as "per connected client" while being one atomic for the whole process.
@@ -11729,6 +11738,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool notchSet = false, notchOn = false, notchAtClient = false;
         // ★★ b101 the listener's own channel blanker (nb = broadcast FM's, nbx = every other mode's): set = they chose
         bool nbSet = false, nbOn = false, nbxSet = false, nbxOn = false;
+        // ★★ b101 the listener's AGC New / Old (the hiss ease): applied by their client from the side info; by the server
+        //   only inside their own FxStream (server-side NR), before the NR as everywhere
+        bool hissSet = false, hissOn = true;
     };
     std::map<std::string, SessionAudioFx> sessionFx_;
     /** Audio sockets that asked for the per-frame NR values (`/ws/audio?nrside=1`). Erased with sockSession. clientMtx. */
@@ -11746,6 +11758,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     struct FxStream {
         std::unique_ptr<vibedsp::VoiceNR> nr;
         std::unique_ptr<AutoNotch> notch;
+        vibedsp::HissShelf hiss;   // ★★ b101 AGC New for a listener whose NR the server runs
         AltEnc enc;
         double lastUsedS = 0;
         std::atomic<float> nrLive{-1.0f};
@@ -12769,7 +12782,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   control without adding it here is how it comes to look like it is working.
             c->rx->setWeakSignalProc(c->wspOn.load());
             c->rx->setAmAutoBandwidth(c->autoBwOn.load());   // ★ V12 this listener's AUTO (AM family, SSB, CW)
-            { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h)); }   // ★★★ b101 (pktTapSync)
+            { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h));   // ★★★ b101 (pktTapSync)
+              c->rx->setHissEaseHold(decoderHoldsHiss(h)); }   // ★★ b101 the hiss ease stands aside for any decoder
+            c->rx->setHissEase(c->hissOn.load() && c->mode != "freedv");   // ★★ b101 this listener's AGC New (never a modem's input)
             c->rx->setIms(c->imsOn.load());
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
@@ -23924,15 +23939,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           rx.setDecoderTap(w.hz, w.flat);
           // ★★★ b101 a decoder reading the one pipeline's audio: its SSB AUTO keeps 300–2700 Hz (AutoPassband::setKeep)
           std::shared_ptr<DecoderHost> h = perClientDsp() ? nullptr : decoders_.shared();
-          rx.setAutoPassbandKeep(decoderNeedsAutoKeep(h)); }
+          rx.setAutoPassbandKeep(decoderNeedsAutoKeep(h));
+          hissDecHold_.store(decoderHoldsHiss(h), std::memory_order_relaxed);
+          rx.setHissEaseHold(decoderHoldsHiss(h)); }   // ★★ b101 any decoder on the dial: the hiss ease stands aside
         std::vector<std::shared_ptr<ClientDsp>> cs;
         { std::lock_guard<std::mutex> lk(clientMtx); for (auto& kv : clientDsp) if (kv.second) cs.push_back(kv.second); }
         for (auto& c : cs) {
             {   // ★★★ b101 …and a listener's own: AUTO never cuts inside 300–2700 Hz while their decoder reads their audio
                 std::shared_ptr<DecoderHost> h = decoders_.find(c->session);
-                const bool keep = decoderNeedsAutoKeep(h);
+                const bool keep = decoderNeedsAutoKeep(h), hold = decoderHoldsHiss(h);
                 std::lock_guard<std::mutex> lk(c->mtx);
-                if (c->rx) c->rx->setAutoPassbandKeep(keep);
+                if (c->rx) { c->rx->setAutoPassbandKeep(keep); c->rx->setHissEaseHold(hold); }
             }
             const DecoderHost::TapWant want = decoders_.sessionDecoderTap(c->session);
             bool same = false;
@@ -23948,6 +23965,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  whenever the tap is wanted. ✗ An Icom has no IQ, so no tap: its decoders read the audio and the keep stays (moot —
      *  AUTO is not this server's there). The ≤ 2 s before the first tap block are read from the audio, unkept: a decoder
      *  starts on silence-to-signal anyway. */
+    /** ★★ b101 SHOULD THE HISS EASE STAND ASIDE? Whenever ANY decoder runs on this receiver (Stuart 12-04: "it must never
+     *  cut data tones") — on IQ or audio alike: the server's decoders read IQ, but the listener is hearing the very
+     *  channel the decoder is on, and that is exactly when they may be listening to the data. */
+    bool decoderHoldsHiss(const std::shared_ptr<DecoderHost>& h) const {
+        return h && (h->wantsAudio() || h->wantsIq() || h->wantsChannelIq() || h->decoderTap().hz > 0);
+    }
     bool decoderNeedsAutoKeep(const std::shared_ptr<DecoderHost>& h) const {
         if (!h || !h->wantsAudio()) return false;
         if (h->audioOnTap() && !useIcom()) return false;
@@ -23978,6 +24001,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void onAudio(stereo_t* data, int count, int ch) {
         if (count <= 0) return;
         const stereo_t* const origData = data;   // ★ b101: replaced below = not the demodulator's audio (the NB twin stands aside)
+        {   /* ★★ b101 AGC NEW (the hiss ease) on the ONE pipeline, for its NEXT block: applied where the pipeline is its
+             *  listener's (a one-listener radio), only computed on a shared dial (each client applies it from the side
+             *  info), neither on a locked range (nobody hears this pipeline). Held for any decoder, and while the audio is
+             *  a modem's input (FreeDV, DRM, DV — the last block was replaced: nbTwinBlocked_ / hissFedModem_). */
+            const bool spl = sharedFxPerListener();
+            rx.setHissEase(!spl && !perClientDsp() && hissShared_.load(std::memory_order_relaxed));
+            rx.setHissEaseAdvise(spl);
+            rx.setHissEaseHold(hissDecHold_.load(std::memory_order_relaxed) || hissFedModem_);
+        }
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
         std::vector<stereo_t> drmBuf;
@@ -24108,6 +24140,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // stage that actually PRODUCES the NaN, so it can be fixed at source.
             if (audit.tick(nowMs, line, sizeof line, rx.faultStage())) LOGI("%s", line);
         }
+        hissFedModem_ = data != origData || dabInject_ || g_dabMode.load(std::memory_order_relaxed);   // ★★ b101 (see the top)
         // Feed the audio-extension decoder (mono int16) — runs even with no audio
         // WS client. The decoder's onChar/onState push frames to the dxcluster WS.
         // ★★★ NOT IN SHARED MODE. Here the shared pipeline's VFO is nobody's: every listener has
@@ -24282,8 +24315,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tag.side.carrierDb = srcRx.carrierDb();
             tag.side.snrDb = sharedChanSnr_.load(std::memory_order_relaxed);
             tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : 0));
+            // ★★ b101 AGC NEW: the dial's shelf for this block (advisory — the shared stream goes out without it); none
+            //   while the audio is not the demodulator's (DRM, FreeDV, DV, DAB: nbTwinBlocked_ was set for this block)
+            const bool demodAudio = !nbTwinBlocked_.load(std::memory_order_relaxed);
+            tag.side.hissDb = demodAudio ? srcRx.hissEaseDb() : 0.0f;
+            tag.side.hissHz = demodAudio ? srcRx.hissEaseCornerHz() : 0.0f;
         }
-        struct Want { bool nr = false, notch = false, au = false; float st = 0.5f; };
+        struct Want { bool nr = false, notch = false, au = false, hiss = false; float st = 0.5f; };
         struct Group { Want w; std::vector<std::shared_ptr<net::Socket>> socks; };
         std::map<std::string, Group> groups;
         std::vector<std::shared_ptr<net::Socket>> raw;
@@ -24309,6 +24347,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (f && f->notchSet) w.notch = f->notchOn && !f->notchAtClient;
                 else                  w.notch = !side && gNotch && extras;
                 if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
+                // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
+                //   the server runs) — only a listener who chose it (a current client says so; an older app never does)
+                w.hiss = f && f->hissSet && f->hissOn && side;
                 const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
@@ -24335,6 +24376,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::vector<float> mono((size_t)count);
             for (int i = 0; i < count; i++) mono[i] = data[i].l * g;
             const auto t0 = std::chrono::steady_clock::now();
+            // ★★ b101 AGC New's shelf FIRST — where the server's own pipeline puts it (after the AGC, before notch / NR)
+            if (gr.w.hiss) fs.hiss.apply(mono.data(), count, AUDIO_SR, tag.side.hissDb, tag.side.hissHz);
+            else fs.hiss.reset();
             // Notch BEFORE NR, as everywhere: it removes steady carriers NR would otherwise learn as the noise floor.
             if (gr.w.notch) { if (!fs.notch) fs.notch.reset(new AutoNotch()); fs.notch->process(mono.data(), count); }
             else fs.notch.reset();
@@ -24357,7 +24401,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             SideTag t2;
             t2.side = tag.side;
-            t2.side.flags |= (uint8_t)((gr.w.nr ? kServerNr : 0) | (gr.w.notch ? kServerNotch : 0));
+            t2.side.flags |= (uint8_t)((gr.w.nr ? kServerNr : 0) | (gr.w.notch ? kServerNotch : 0) | (gr.w.hiss ? kServerHiss : 0));
             for (auto& sk : gr.socks) if (tag.socks.count(sk.get())) t2.socks.insert(sk.get());
             sendAudioPcmSquelchAware(gr.socks, pcm.data(), count, 1, &fs.enc, t2.socks.empty() ? nullptr : &t2);
         }
@@ -25591,7 +25635,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             "hackrf_control", "antenna", "sampleRate", "directSampling", "autoDirectSampling", "biasT", "ppm",
             "rawIq", "iqout", "iqtune", "rdsx", "dab", "dab_service", "dab_scopes", "dab_resync", "dab_erase", "adsb", "ism", "ndb", "ais",
             "avdata", "sondes", "vormap",
-            "dabBoost", "autobw", "ims", "ceq", "nb", "nbx", "stereo", "deemph", "nfmvoice", "squelch", "fftRate" };
+            "dabBoost", "autobw", "ims", "ceq", "nb", "nbx", "stereo", "deemph", "nfmvoice", "squelch", "fftRate",
+            "agcnew" };   // ★★ b101 the radio demodulates: there is no AGC of ours to ease
         for (const char* k : kNotHere)
             if (type == k) { LOGI("icom: '%s' ignored — this radio has no such control", type.c_str()); return true; }
         const bool radioMsg = type == "tune" || type == "mode" || type == "bandwidth" || type == "zoom"
@@ -28956,6 +29001,37 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const auto logDsp = [&](const char* what, bool on) {
             LOGI("listener DSP: %s %s", what, on ? "on" : "off");
         };
+        /* ★★ b101 AGC NEW / OLD — the audio menu's AGC row (Stuart 12-04). NEW = the AGC with the SNR-driven treble ease
+         *  (vibedsp/hiss_ease.h: as a station fades and the AGC lifts it, the shelf eases the hiss); OLD = exactly today's
+         *  AGC, bit-identical. Per listener and never gated: it shapes only this listener's audio.
+         *   · a locked range (own pipeline): ClientDsp::hissOn → their RxPipeline;
+         *   · a shared dial: sessionFx_ — the stream goes out WITHOUT it and the listener's client applies the shelf the
+         *     server sends with each frame (vibe_nr_side.h v2); the server applies it only inside their own FxStream;
+         *   · a one-listener radio: the one pipeline (hissShared_). */
+        if (type == "agcnew") {
+            const bool on = jsonOn(msg);
+            LOGI("listener DSP: AGC %s", on ? "New (hiss ease)" : "Old");
+            if (auto dsp = dspFor(sock)) {
+                const bool was = dsp->hissOn.exchange(on);
+                if (dsp->rx) dsp->rx->setHissEase(on && dsp->mode != "freedv");
+                if (was != on) sendHwInfo(sock);
+                return;
+            }
+            if (sharedFxPerListener()) {
+                const std::string ses = sessionOfSock(sock.get());
+                if (ses.empty()) return;
+                bool changed = false;
+                { std::lock_guard<std::mutex> lk(clientMtx);
+                  SessionAudioFx& f = sessionFx_[ses];
+                  changed = !f.hissSet || f.hissOn != on; f.hissSet = true; f.hissOn = on; }
+                if (changed) deferHwInfo(sock);
+                return;
+            }
+            const bool was = hissShared_.exchange(on);
+            rx.setHissEase(on);
+            if (was != on) LocalSdrShim::instance().broadcastHwInfo();
+            return;
+        }
         if (type == "wsp") {
             logDsp("weak-signal NR", jsonOn(msg));
             perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, jsonOn(msg));
@@ -29935,6 +30011,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ REPORTED, so a client shows the NFM Voice/Raw control only on a server that has it —
         //   an older one never states it, and a button that does nothing is worse than none.
         j += std::string(",\"nfmvoice\":") + (mine(&ClientDsp::nfmVoice, g_nfmVoiceShared) ? "true" : "false");
+        /* ★★ b101 AGC NEW / OLD (the hiss ease) — THIS listener's, REPORTED so the audio menu's AGC row paints the radio,
+         *  and its presence is the capability (an older server never states it: the row is not drawn there). Not on an
+         *  Icom (it demodulates in the radio). */
+        if (!useIcom()) {
+            bool hOn = myDsp ? myDsp->hissOn.load() : hissShared_.load();
+            if (!myDsp && sharedFxPerListener()) hOn = haveFx && myFx.hissSet ? myFx.hissOn : true;
+            j += std::string(",\"agcNew\":") + (hOn ? "true" : "false");
+        }
         /* ★★ NR AND NOTCH ARE THIS LISTENER'S TOO (2026-11-11). Their handlers store me->nrOn / me->notchOn, but this
          *  reported the SHARED pair — so with a per-listener pipeline the report never changed and AUTO NOTCH flipped
          *  back on the R36S the moment its press guard ran out. Through mine(), as nb / nbx / ceq already were. */

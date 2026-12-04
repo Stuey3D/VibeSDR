@@ -22,6 +22,7 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         private const val TAG = "VibeClientNr"
         const val FORMAT = 6
         const val F_BROADCAST = 1; const val F_MONO = 2; const val F_SERVER_NR = 4; const val F_SERVER_NOTCH = 8
+        const val F_SERVER_HISS = 16   // ★★ b101 the server already applied this listener's AGC New shelf
         const val STALE_MS = 1000L
         @Volatile var enabled = false
         @Volatile var nrOn = false
@@ -29,6 +30,8 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         @Volatile var auto = false
         @Volatile var notchOn = false
         @Volatile var resetWanted = false
+        /** ★★ b101 AGC NEW (VibeStreamModule.setVibeClientHiss): apply the shelf the server sends with each frame. */
+        @Volatile var hissOn = true
 
         /** A format-6 frame's values and inner payload, or null (not format 6 / too short to trust). */
         fun parse(b: ByteArray): Parsed? {
@@ -38,11 +41,43 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
             val bb = ByteBuffer.wrap(b, 8, len).order(ByteOrder.LITTLE_ENDIAN)
             val g = bb.short.toInt(); val c = bb.short.toInt(); val r = bb.short.toInt()
             val flags = b[14].toInt() and 0xFF
+            // ★★ v2 (b101): the AGC New shelf — dB ×100 (≤ 0) and its corner, Hz; absent from a v1 server
+            var hDb = 0f; var hHz = 0f
+            if (len >= 12) { bb.position(8 + 8); hDb = minOf(0f, bb.short.toInt() / 100f); hHz = (bb.short.toInt() and 0xFFFF).toFloat() }
             return Parsed(g / 100f, if (c == -32768) Float.NaN else c / 100f, if (r == -32768) Float.NaN else r / 100f,
-                          flags, b[6].toInt() and 0xFF, 8 + len)
+                          flags, b[6].toInt() and 0xFF, 8 + len, hDb, hHz)
         }
     }
-    class Parsed(val gainDb: Float, val carrierDb: Float, val snrDb: Float, val flags: Int, val inner: Int, val payloadOffset: Int)
+    class Parsed(val gainDb: Float, val carrierDb: Float, val snrDb: Float, val flags: Int, val inner: Int, val payloadOffset: Int,
+                 val hissDb: Float = 0f, val hissHz: Float = 0f)
+
+    /** ★★ b101 AGC NEW's shelf at the server's gain — a port of vibedsp::HissShelf (hiss_ease.h): RBJ high shelf, S = 1,
+     *  transposed direct form II, coefficients per frame, untouched and cleared at 0 dB. ONE RULE, FOUR READERS (C++, the web
+     *  page's clientNr.ts and Worker, this, VibePowerModule.swift): change all or none. */
+    private class HissShelf {
+        private var b0 = 1.0; private var b1 = 0.0; private var b2 = 0.0; private var a1 = 0.0; private var a2 = 0.0
+        private var db = 0f; private var hz = 0f; private var rate = 0
+        private val z = DoubleArray(4)
+        fun reset() { z.fill(0.0); db = 0f }
+        fun design(fs: Int, cornerHz: Float, gainDb: Float) {
+            if (gainDb == db && cornerHz == hz && fs == rate) return
+            val A = Math.pow(10.0, gainDb / 40.0)
+            val w0 = 2 * Math.PI * minOf(cornerHz.toDouble(), 0.45 * fs) / fs
+            val cw = Math.cos(w0); val sw = Math.sin(w0)
+            val sA = 2 * Math.sqrt(A) * (sw / 2 * Math.sqrt(2.0))
+            val a0 = (A + 1) - (A - 1) * cw + sA
+            b0 = A * ((A + 1) + (A - 1) * cw + sA) / a0; b1 = -2 * A * ((A - 1) + (A + 1) * cw) / a0
+            b2 = A * ((A + 1) + (A - 1) * cw - sA) / a0; a1 = 2 * ((A - 1) - (A + 1) * cw) / a0; a2 = ((A + 1) - (A - 1) * cw - sA) / a0
+            db = gainDb; hz = cornerHz; rate = fs
+        }
+        fun run(p: FloatArray, n: Int, o: Int) {
+            var z1 = z[o]; var z2 = z[o + 1]
+            for (i in 0 until n) { val x = p[i].toDouble(); val y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; p[i] = y.toFloat() }
+            z[o] = if (z1.isFinite()) z1 else 0.0; z[o + 1] = if (z2.isFinite()) z2 else 0.0
+        }
+    }
+    private val hiss = HissShelf()
+    private var bufR = FloatArray(0)
 
     private var vc: VibeVoiceClean? = null
     private var vcRate = 0
@@ -74,17 +109,33 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
 
     /** The decoded frame, in place (interleaved int16, `ch` channels; mono content is L = R). */
     fun process(pcm: ShortArray, ch: Int, rate: Int, side: Parsed?, nowMs: Long) {
-        if (!enabled || side == null || (side.flags and F_MONO) == 0) { wasRunning = false; return }   // ★ never blind
-        val doNotch = notchOn && (side.flags and F_SERVER_NOTCH) == 0
-        val doNr = nrOn && (side.flags and F_SERVER_NR) == 0
-        if (!doNotch && !doNr) { wasRunning = false; return }
+        // ★★ b101 AGC New: the server's shelf, before the notch / NR (where the server's own pipeline puts it) — mono or stereo
+        if (side == null) { hiss.reset(); wasRunning = false; return }   // ★ never blind: no values, nothing runs
+        val doHiss = hissOn && side.hissDb < 0f && side.hissHz > 0f && (side.flags and F_SERVER_HISS) == 0
+        if (!doHiss) hiss.reset()
+        val mono = (side.flags and F_MONO) != 0
+        val doNotch = enabled && mono && notchOn && (side.flags and F_SERVER_NOTCH) == 0
+        val doNr = enabled && mono && nrOn && (side.flags and F_SERVER_NR) == 0
+        if (!doNotch && !doNr && !doHiss) { wasRunning = false; return }   // ★ never blind: no values, nothing runs
         val c = if (ch == 2) 2 else 1
         val n = pcm.size / c
         if (n <= 0) return
         if (buf.size < n) buf = FloatArray(n)
         val f = buf
+        if (doHiss) hiss.design(rate, side.hissHz, side.hissDb)
+        if (c == 2 && !mono) {   // ★ AM stereo: the same shelf on both channels, the image kept (NR / notch are mono-only)
+            if (bufR.size < n) bufR = FloatArray(n)
+            for (i in 0 until n) { f[i] = pcm[2 * i] / 32768f; bufR[i] = pcm[2 * i + 1] / 32768f }
+            hiss.run(f, n, 0); hiss.run(bufR, n, 2)
+            for (i in 0 until n) {
+                pcm[2 * i] = Math.round(f[i] * 32768f).coerceIn(-32768, 32767).toShort()
+                pcm[2 * i + 1] = Math.round(bufR[i] * 32768f).coerceIn(-32768, 32767).toShort()
+            }
+            return
+        }
         // ★ ÷32768 in, ×32768 out — the same scale both ways, so the client path adds no level offset of its own.
         for (i in 0 until n) f[i] = pcm[i * c] / 32768f
+        if (doHiss) hiss.run(f, n, 0)
         if (doNotch) (notch ?: VibeStreamService.AutoNotch().also { notch = it }).process(f, n)
         if (doNr) {
             var v = vc

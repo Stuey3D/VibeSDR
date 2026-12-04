@@ -895,6 +895,14 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var cnrFresh = false                     // WS queue
   private var cnrValuesAt = -1e18                  // WS queue
 
+  /** ★★ b101 AGC NEW / OLD on a VibeServer shared tuner: apply the shelf the server sends with each frame. */
+  @objc func setVibeClientHiss(_ on: Bool) {
+    audioQ.async { [weak self] in self?.cnrHissOn = on }
+  }
+  private var cnrHissOn = true
+  private var cnrHiss = ClientHissShelf()
+  private var cnrBufR = [Float]()
+
   @objc func setVibeClientNr(_ enabled: Bool, nrOn: Bool, strength: NSNumber, adaptive auto: Bool, notchOn: Bool) {
     let st = max(0, min(2, strength.floatValue))
     audioQ.async { [weak self] in
@@ -933,14 +941,30 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
 
   /** audioQ only. Interleaved int16 in place; mono content is L = R. */
   private func clientNrProcess(_ pcm: UnsafeMutablePointer<Int16>, frames n: Int, ch: Int, sr: Int32, side: ClientNrSide?) {
-    guard cnrEnabled, let side, side.flags & ClientNrSide.mono != 0, n > 0 else { return }   // ★ never blind
-    let doNotch = cnrNotchOn && side.flags & ClientNrSide.serverNotch == 0
-    let doNr = cnrNrOn && side.flags & ClientNrSide.serverNr == 0
-    guard doNotch || doNr else { return }
+    guard let side, n > 0 else { cnrHiss.reset(); return }   // ★ never blind: no values, nothing runs
+    // ★★ b101 AGC New: the server's shelf, before the notch / NR (where the server's own pipeline puts it) — mono or stereo
+    let doHiss = cnrHissOn && side.hissDb < 0 && side.hissHz > 0 && side.flags & ClientNrSide.serverHiss == 0
+    if !doHiss { cnrHiss.reset() }
+    let mono = side.flags & ClientNrSide.mono != 0
+    let doNotch = cnrEnabled && mono && cnrNotchOn && side.flags & ClientNrSide.serverNotch == 0
+    let doNr = cnrEnabled && mono && cnrNrOn && side.flags & ClientNrSide.serverNr == 0
+    guard doNotch || doNr || doHiss else { return }
     let c = ch == 2 ? 2 : 1
     if cnrBuf.count < n { cnrBuf = [Float](repeating: 0, count: n) }
+    if doHiss { cnrHiss.design(Double(sr), side.hissHz, side.hissDb) }
+    if c == 2 && !mono {   // ★ AM stereo: the same shelf on both channels, the image kept (NR / notch are mono-only)
+      if cnrBufR.count < n { cnrBufR = [Float](repeating: 0, count: n) }
+      for i in 0..<n { cnrBuf[i] = Float(pcm[2 * i]) / 32768; cnrBufR[i] = Float(pcm[2 * i + 1]) / 32768 }
+      cnrHiss.run(&cnrBuf, n, 0); cnrHiss.run(&cnrBufR, n, 2)
+      for i in 0..<n {
+        pcm[2 * i] = Int16(max(-32768, min(32767, (cnrBuf[i] * 32768).rounded())))
+        pcm[2 * i + 1] = Int16(max(-32768, min(32767, (cnrBufR[i] * 32768).rounded())))
+      }
+      return
+    }
     // ★ ÷32768 in, ×32768 out — one scale both ways, so the client path adds no level offset of its own.
     for i in 0..<n { cnrBuf[i] = Float(pcm[i * c]) / 32768 }
+    if doHiss { cnrHiss.run(&cnrBuf, n, 0) }
     if doNotch && cnrNotch == nil { cnrNotch = AutoNotch() }
     let notchF = doNotch ? cnrNotch : nil
     cnrBuf.withUnsafeMutableBufferPointer { bp in
@@ -4943,19 +4967,49 @@ final class VibeVfoTrack {
 }
 
 /// ★★★ b101 the format-6 frame's NR values (android/app/src/main/cpp/vibe_nr_side.h; Kotlin VibeClientNr.Parsed).
+/** ★★ b101 AGC NEW's shelf at the server's gain — a port of vibedsp::HissShelf (hiss_ease.h): RBJ high shelf, S = 1,
+ *  transposed direct form II, coefficients per frame, untouched and cleared at 0 dB. ONE RULE, FOUR READERS (C++, the web
+ *  page's clientNr.ts and Worker, VibeClientNr.kt, this): change all or none. audioQ only. */
+struct ClientHissShelf {
+  private var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0
+  private var db: Float = 0, hz: Float = 0, rate = 0.0
+  private var z = [Double](repeating: 0, count: 4)
+  mutating func reset() { for i in 0..<4 { z[i] = 0 }; db = 0 }
+  mutating func design(_ fs: Double, _ cornerHz: Float, _ gainDb: Float) {
+    if gainDb == db && cornerHz == hz && fs == rate { return }
+    let A = pow(10.0, Double(gainDb) / 40)
+    let w0 = 2 * Double.pi * min(Double(cornerHz), 0.45 * fs) / fs
+    let cw = cos(w0), sw = sin(w0)
+    let sA = 2 * A.squareRoot() * (sw / 2 * 2.0.squareRoot())
+    let a0 = (A + 1) - (A - 1) * cw + sA
+    b0 = A * ((A + 1) + (A - 1) * cw + sA) / a0; b1 = -2 * A * ((A - 1) + (A + 1) * cw) / a0
+    b2 = A * ((A + 1) + (A - 1) * cw - sA) / a0; a1 = 2 * ((A - 1) - (A + 1) * cw) / a0; a2 = ((A + 1) - (A - 1) * cw - sA) / a0
+    db = gainDb; hz = cornerHz; rate = fs
+  }
+  mutating func run(_ p: inout [Float], _ n: Int, _ o: Int) {
+    var z1 = z[o], z2 = z[o + 1]
+    for i in 0..<n { let x = Double(p[i]), y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; p[i] = Float(y) }
+    z[o] = z1.isFinite ? z1 : 0; z[o + 1] = z2.isFinite ? z2 : 0
+  }
+}
+
 struct ClientNrSide {
   static let format = 6
-  static let broadcast = 1, mono = 2, serverNr = 4, serverNotch = 8
+  static let broadcast = 1, mono = 2, serverNr = 4, serverNotch = 8, serverHiss = 16
   static let staleMs = 1000.0
   let gainDb: Float, carrierDb: Float, snrDb: Float
   let flags: Int, inner: Int, payloadOffset: Int
+  /** ★★ v2 (b101): the AGC New shelf — dB (≤ 0; 0 = none) and its corner, Hz. 0 / 0 from a v1 server. */
+  var hissDb: Float = 0, hissHz: Float = 0
   static func parse(_ b: [UInt8]) -> ClientNrSide? {
     guard b.count >= 8, Int(b[1]) == format else { return nil }
     let len = Int(b[7])
     guard len >= 8, b.count >= 8 + len else { return nil }
     func i16(_ o: Int) -> Int { Int(Int16(bitPattern: UInt16(b[8 + o]) | (UInt16(b[9 + o]) << 8))) }
     let g = i16(0), c = i16(2), r = i16(4)
-    return ClientNrSide(gainDb: Float(g) / 100, carrierDb: c == -32768 ? .nan : Float(c) / 100,
-                        snrDb: r == -32768 ? .nan : Float(r) / 100, flags: Int(b[14]), inner: Int(b[6]), payloadOffset: 8 + len)
+    var s = ClientNrSide(gainDb: Float(g) / 100, carrierDb: c == -32768 ? .nan : Float(c) / 100,
+                         snrDb: r == -32768 ? .nan : Float(r) / 100, flags: Int(b[14]), inner: Int(b[6]), payloadOffset: 8 + len)
+    if len >= 12 { s.hissDb = min(0, Float(i16(8)) / 100); s.hissHz = Float(UInt16(b[18]) | (UInt16(b[19]) << 8)) }
+    return s
   }
 }

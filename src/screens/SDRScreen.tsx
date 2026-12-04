@@ -491,6 +491,9 @@ const SQL_AUTO_KEY = 'lsv_squelch_auto';
  *  not a property of one radio. Stuart, 2026-09-27: "default it to voice to avoid nasty static and
  *  then when user switches it in the audio menu then it is remembered for next time". Absent = Voice. */
 const NFM_VOICE_KEY = 'lsv_nfm_voice';
+/** ★★ b101 AGC NEW / OLD (the hiss ease) — the listener's choice, remembered GLOBALLY like NFM Voice ('1' / '0'; absent =
+ *  the server's default, NEW). Stated to a VibeServer once per connection when it differs (onFmDsp). */
+const AGC_NEW_KEY = 'lsv_agc_new';
 /** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
 const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 /** ★ V12 BINAURAL TUNING — the listener's choice, '1' on; absent/'0' off (the default: it changes what you hear). */
@@ -1611,6 +1614,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ ALL while APRS is open (the effect beside paging's mute): the saved choice is never touched. */
   const aprsNfmRawRef = useRef(false);
   const aprsWasOpenRef = useRef(false);
+  /* ★★ b101 AGC NEW / OLD: what the server says this listener has, whether it offers it at all, and the remembered choice */
+  const [agcNew, setAgcNew] = useState(true);
+  const [agcNewKnown, setAgcNewKnown] = useState(false);
+  const agcNewWantRef = useRef<boolean | null>(null);
+  const agcNewSentRef = useRef(false);
+  const agcNewPressAt = useRef(0);
+  useEffect(() => {
+    AsyncStorage.getItem(AGC_NEW_KEY).then((v) => { if (v === '0' || v === '1') agcNewWantRef.current = v === '1'; }).catch(() => {});
+  }, []);
   useEffect(() => {
     AsyncStorage.getItem(NFM_VOICE_KEY).then((v) => {
       if (v === '0') { nfmVoiceWantRef.current = false; setFmNfmVoice(false); }
@@ -2217,6 +2229,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
   }, [fmClient]);
+  const onAgcNew = useCallback((on: boolean) => {
+    agcNewPressAt.current = Date.now(); agcNewWantRef.current = on; setAgcNew(on);
+    (client.current as { setAgcNew?: (on: boolean) => void } | null)?.setAgcNew?.(on);
+    AsyncStorage.setItem(AGC_NEW_KEY, on ? '1' : '0').catch(() => {});
+  }, []);
   const onFmNfmVoice = useCallback((on: boolean) => {
     aprsNfmRawRef.current = false;   // ★ the listener's press stands, APRS or not
     nfmVoiceWantRef.current = on;
@@ -8654,6 +8671,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ A NEW SESSION starts at the server's default NFM audio, so the remembered choice must
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
+        agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
         // ★ V12 FreeDV: a new socket asks for the receiver's report again (the server answers once it is in FreeDV)
@@ -9653,6 +9671,17 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         tryRestateAutoBw();   // ★★ b101 the listener's remembered AUTO, once a connection
         if (typeof st.nbx === 'boolean') setFmNbx(st.nbx);
+        /* ★★ b101 AGC NEW / OLD — the server's word, and the remembered choice stated once a connection (as NFM Voice) */
+        if (typeof st.agcNew === 'boolean') {
+          setAgcNewKnown(true);
+          const c = client.current as { setAgcNew?: (on: boolean) => void; noteAgcNew?: (on: boolean) => void } | null;
+          if (!agcNewSentRef.current) {
+            agcNewSentRef.current = true;
+            const want = agcNewWantRef.current ?? st.agcNew;
+            if (want !== st.agcNew) c?.setAgcNew?.(want); else c?.noteAgcNew?.(st.agcNew);
+            setAgcNew(want);
+          } else if (Date.now() - agcNewPressAt.current > 4000) { setAgcNew(st.agcNew); c?.noteAgcNew?.(st.agcNew); }
+        }
         /* ★★ THE SERVER SAYS WHAT IT IS DOING; THE LISTENER'S REMEMBERED CHOICE IS STATED ONCE.
          *  A new connection starts at the server's default (Voice). If this listener chose Raw last
          *  time, say so the first time the server reports the setting — which is also the moment we
@@ -16430,7 +16459,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         + (Platform.OS === 'android' ? ' With a radio plugged into this phone, its Controls also measure what this phone can run — FM, DAB, digital voice and the decoders — under WHAT THIS PHONE CAN RUN.' : ''),
       target: tourRef('menuBtn') },
     { id: 'audio', title: 'The audio menu',
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option.',
+      // ★★ b101 12-04 AGC NEW / OLD (a new AudioSheet row at the top of NOISE, VibeServer only): named here; the rest of the
+      //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option — and on a VibeServer the AGC: NEW eases the hiss as a weak station fades, OLD is the AGC as it always was.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
@@ -19605,6 +19636,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
         fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
         nbx={fmNbx}   onNbx={vibeFmDsp && !icom && fmReach ? askWrap(onFmNbx) : undefined}
+        /* ★★ b101 AGC NEW / OLD — this listener's own (never gated: it shapes nobody else's audio) */
+        agcNew={agcNew} onAgcNew={agcNewKnown && !icom ? onAgcNew : undefined}
         nfmVoice={fmNfmVoice}
         onNfmVoice={nfmVoiceKnown && !icom && (status.mode === 'nfm' || status.mode === 'fm') ? askWrap(onFmNfmVoice) : undefined}
         rawAudio={rawAudio}

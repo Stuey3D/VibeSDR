@@ -2551,6 +2551,18 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         setToggleTo('nfmVoiceBtn', typeof want === 'boolean' ? want : s.nfmVoice, undefined,
                     (on) => on ? 'VOICE' : 'RAW');
       }
+      // ★★ b101 AGC NEW / OLD — the listener's own, remembered on this device: a saved choice the server does not hold yet
+      //   (a fresh connect: the server starts every listener on NEW) is re-stated, at most once per 5 s for one value
+      if (typeof s.agcNew === 'boolean') {
+        setHidden($('agcRow'), false);
+        const saved = prefs().agcNew;
+        const want = typeof saved === 'boolean' ? saved : s.agcNew;
+        if (want !== s.agcNew && (want !== agcNewAsserted.v || Date.now() - agcNewAsserted.at > 5000)) {
+          agcNewAsserted = { v: want, at: Date.now() };
+          spec?.setAgcNew(want);
+        } else spec?.noteAgcNew(s.agcNew);
+        paintAgcNew(want);
+      }
       if (typeof s.nbx === 'boolean') {
         setHidden($('nbxRow'), false);
         setToggleTo('nbxBtn', s.nbx, 'nbx', (on) => on ? 'ON' : 'OFF');
@@ -7063,6 +7075,12 @@ function setupSquelchRowB() {
  *  its own VFO's report (A: hwinfo; B: the watch state). Reports PAINT, never send (ReportedControl — the echo ring). */
 /** ★★★ beta93 the last NFM VOICE re-statement (onDspState) and the last blocked-modes list (onBlockedModes) — see there. */
 let nfmVoiceAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };
+let agcNewAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };   // ★★ b101 AGC New / Old — as nfmVoiceAsserted
+/** ★★ b101 the AGC row's two keys: NEW lit, or OLD lit. */
+function paintAgcNew(on: boolean) {
+  $('agcNewBtn').classList.toggle('on', on);
+  $('agcOldBtn').classList.toggle('on', !on);
+}
 let blockedModesSig = '\u0000';
 const nrFmt = (v: number) => (v === 0 ? 'OFF' : `${v}%`);
 /* ★★★ ADAPTIVE NR's state and its live level. The badge shows NRnn — the slider percentage the NR is actually running at —
@@ -21372,6 +21390,9 @@ function buildMenu() {
     $(id).textContent = `${w} ${$(id).classList.contains('on') ? 'ON' : 'OFF'}`;
   // ★ The audio-menu NOISE BLANKER — its own state, every mode but WFM. Off until chosen.
   toggle('nbxBtn', (on) => { spec!.setNoiseBlankerHf(on); }, 'nbx', false, false);
+  // ★★ b101 AGC NEW / OLD — two keys, one choice; the listener's, remembered on this device (the report restates it)
+  for (const [id, on] of [['agcNewBtn', true], ['agcOldBtn', false]] as const)
+    $(id).onclick = () => { recentPress.set('agcNew', Date.now()); savePref('agcNew', on); paintAgcNew(on); spec?.setAgcNew(on); };
   // ★ The listener's own choice, remembered and restored like stereo. Voice is the default.
   toggle('nfmVoiceBtn', (on) => {
     aprsNfmRaw = false;   // ★ the listener's press stands, APRS or not
