@@ -25,6 +25,9 @@
 //      and right constantly"): a deep voice and a child's in alternate overs, on tune, 30 / 70 Hz apart, a monotone
 //      child (speaking first too), a mistuned QSO, a child alone — the ±50 Hz SSB dead zone, the kSsbEnterHz
 //      hysteresis and the high-voice rules (kHighF0Hz).
+//  11. ★★★ b101 LAYERS (Stuart 12-04): the server's Binaural AM / I/Q pair under Binaural Tuning — folded to mono at the
+//      image's level while tuning (and leaned), the pair itself on the signal, a 0.2 s per-sample crossfade between with
+//      no discontinuity and no level jump, a mono frame never raised by the I/Q fold.
 //
 // ★ SILENT: every signal is generated and measured in memory, never played.
 #include "vibedsp/binaural.h"
@@ -1301,6 +1304,99 @@ int main() {
         b2.pumpSsbForTest();
         float a1 = 0; b2.ssbOffset(a1);
         check(std::fabs(a1 - a0) < 1, "…a cue agreeing with the voice the knob carried leaves the knob's exact figure alone");
+    }
+
+
+    std::printf(" ── 11. b101 LAYERS: Binaural AM / I/Q under Binaural Tuning — fold, hand-over, crossfade ──\n");
+    {
+        const int blk = 480;
+        // A pair through the controller with `hint`, `secs` long; the output kept. am = LSB/USB-like (same programme,
+        // slightly different phase), else an I/Q pair (90° apart).
+        auto pairRun = [&](BinauralTuning& bt, bool am, double t0, double secs, std::vector<float>& oL, std::vector<float>& oR) {
+            const size_t N = (size_t)(secs * fs), s0 = (size_t)(t0 * fs);
+            std::vector<float> l(blk), r(blk);
+            for (size_t i = 0; i < N; i += blk) {
+                const int n = (int)std::min<size_t>(blk, N - i);
+                for (int j = 0; j < n; ++j) {
+                    const double t = (double)(s0 + i + j) / fs, ph = 2 * M_PI * 600 * t;
+                    l[j] = (float)(0.3 * std::cos(ph));
+                    r[j] = (float)(0.3 * (am ? std::cos(ph + 0.15) : std::sin(ph)));
+                }
+                bt.processPlanar(l.data(), r.data(), n, (int)fs);
+                oL.insert(oL.end(), l.begin(), l.begin() + n); oR.insert(oR.end(), r.begin(), r.begin() + n);
+            }
+        };
+        const double inRms = 0.3 / std::sqrt(2.0);
+        for (int iq = 0; iq <= 1; ++iq) {
+            const char* nm = iq ? "I/Q" : "AM";
+            BinauralTuning bt(false);
+            bt.setEnabled(true);
+            bt.setSource(BinauralTuning::Given, 15, 300);
+            bt.setOffset(0, true);   // on tune: no lean, so the fold alone is measured
+            bt.setStereoHint(iq ? BinauralTuning::BinFoldIq : BinauralTuning::BinFoldAm);
+            std::vector<float> L, R;
+            pairRun(bt, !iq, 0, 1.0, L, R);
+            const size_t a = (size_t)(0.5 * fs), b = L.size();
+            double diff = 0; for (size_t i = a; i < b; ++i) diff = std::max(diff, (double)std::fabs(L[i] - R[i]));
+            const double lv = db(rms(L, a, b), inRms);
+            std::printf("      %s folded: |L−R| max %.5f, level %+.2f dB of one ear\n", nm, diff, lv);
+            check(diff < 1e-4, iq ? "I/Q tuning: the pair folded to ONE mono signal" : "AM tuning: the pair folded to ONE mono signal");
+            check(std::fabs(lv) < 0.3, iq ? "…at the image's level (×√2: I and Q are 90° apart)" : "…at the image's level");
+            // off tune while folded: the folded mono LEANS like any mono (signal above → right)
+            bt.setOffset(250, true);
+            std::vector<float> L2, R2;
+            pairRun(bt, !iq, 1.0, 1.0, L2, R2);
+            const size_t a2 = (size_t)(0.6 * fs);
+            check(db(rms(R2, a2, R2.size()), rms(L2, a2, L2.size())) > 3, iq ? "I/Q tuning +250 Hz: the folded pair leans RIGHT"
+                                                                              : "AM tuning +250 Hz: the folded pair leans RIGHT");
+            // ON THE SIGNAL: the hand-over — a 0.2 s crossfade, then the pair itself (no lean, no fold)
+            bt.setOffset(0, true);
+            std::vector<float> L3, R3;
+            pairRun(bt, !iq, 2.0, 0.5, L3, R3);   // settle the lean back to the centre, still folded
+            bt.setStereoHint(iq ? BinauralTuning::BinOnIq : BinauralTuning::BinOnAm);
+            std::vector<float> L4, R4;
+            std::vector<float> ws;
+            for (int k = 0; k < 10; ++k) {
+                pairRun(bt, !iq, 2.5 + 0.05 * k, 0.05, L4, R4);
+                float st[9]; bt.stats(st, 9); ws.push_back(st[5]);
+            }
+            std::printf("      %s hand-over: weight 50 ms %.2f, 100 ms %.2f, 200 ms %.2f, 300 ms %.2f\n", nm, ws[0], ws[1], ws[3], ws[5]);
+            check(ws[0] > 0.6f && ws[1] > 0.3f && ws[3] == 0.0f, "…the crossfade takes ~0.2 s (150–300 ms), not a switch");
+            // the pair itself afterwards
+            double eL = 0, eR = 0;
+            for (size_t i = (size_t)(0.3 * fs); i < L4.size(); ++i) {
+                const double t = (double)(i + (size_t)(2.5 * fs)) / fs, ph = 2 * M_PI * 600 * t;
+                eL = std::max(eL, std::fabs(L4[i] - 0.3 * std::cos(ph)));
+                eR = std::max(eR, std::fabs(R4[i] - 0.3 * (iq ? std::sin(ph) : std::cos(ph + 0.15))));
+            }
+            check(eL < 2e-3 && eR < 2e-3, iq ? "on the signal: the I/Q pair untouched" : "on the signal: the AM pair untouched");
+            // NO DISCONTINUITY, NO LEVEL JUMP through the hand-over: the sample-to-sample step never beyond the tone's own,
+            // and the 10 ms level stays within 1 dB of one ear's
+            std::vector<float> all(L3); all.insert(all.end(), L4.begin(), L4.end());
+            const double maxTone = 0.3 * 2 * M_PI * 600 / fs;
+            double maxStep = 0, lo = 1e9, hi = -1e9;
+            for (size_t i = 1; i < all.size(); ++i) maxStep = std::max(maxStep, (double)std::fabs(all[i] - all[i - 1]));
+            const size_t w10 = (size_t)(0.01 * fs);
+            for (size_t i = (size_t)(0.3 * fs); i + w10 <= all.size(); i += w10) { const double v = db(rms(all, i, i + w10), inRms); lo = std::min(lo, v); hi = std::max(hi, v); }
+            std::printf("      %s through the hand-over: largest step %.4f (tone's own %.4f), 10 ms level %+.2f … %+.2f dB\n",
+                        nm, maxStep, maxTone, lo, hi);
+            check(maxStep <= maxTone * 1.15, "…no discontinuity (no click) at the hand-over");
+            check(lo > -1.0 && hi < 1.0, "…no level jump (within 1 dB all the way)");
+            // and back to tuning (folded) — the same crossfade the other way, finite throughout
+            bt.setStereoHint(iq ? BinauralTuning::BinFoldIq : BinauralTuning::BinFoldAm);
+            std::vector<float> L5, R5;
+            pairRun(bt, !iq, 3.0, 0.4, L5, R5);
+            float st[9]; bt.stats(st, 9);
+            check(st[5] == 1.0f && finite(L5) && finite(R5), "tuning again: folded once more, nothing NaN");
+        }
+        // A MONO frame (both ears identical) under the I/Q fold is never raised by the ×√2
+        BinauralTuning bm(false);
+        bm.setEnabled(true); bm.setSource(BinauralTuning::Given, 15, 300); bm.setOffset(0, true);
+        bm.setStereoHint(BinauralTuning::BinFoldIq);
+        const auto x = tone(fs, 0.5, 600, 0.3);
+        std::vector<float> l(x), r(x);
+        for (size_t i = 0; i < x.size(); i += blk) bm.processPlanar(&l[i], &r[i], (int)std::min<size_t>(blk, x.size() - i), (int)fs);
+        check(std::fabs(db(rms(l, x.size() / 2, x.size()), inRms)) < 0.2, "a mono frame under the I/Q fold keeps its level");
     }
 
     std::printf(fails ? "\nFAILED: %d\n" : "\nall passed\n", fails);

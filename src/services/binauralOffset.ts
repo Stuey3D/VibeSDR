@@ -59,6 +59,16 @@ export const BIN_SRC_SSB_LSB = 3;
 export const BIN_STEREO_MONO = 0;
 export const BIN_STEREO_LOCKED = 1;
 export const BIN_STEREO_UNKNOWN = 2;
+/** ★★★ b101 the server's Binaural AM / I/Q pair under Binaural Tuning (binauralModes.ts lrLayer): FOLD = tuning (the pair
+ *  folded to mono at the image's level, and leaned), ON = on the signal (the image itself); a fast crossfade between the
+ *  two, the hysteresis is the caller's (OnSignalGate). Mirror BinauralTuning::Stereo BinFold* / BinOn*. */
+export const BIN_STEREO_BIN_FOLD_AM = 3;
+export const BIN_STEREO_BIN_FOLD_IQ = 4;
+export const BIN_STEREO_BIN_ON_AM = 5;
+export const BIN_STEREO_BIN_ON_IQ = 6;
+export function binauralStereoHint(iq: boolean, onSignal: boolean): number {
+  return BIN_STEREO_BIN_FOLD_AM + (iq ? 1 : 0) + (onSignal ? 2 : 0);
+}
 
 export type BinauralKind = 'none' | 'ssb' | 'peak' | 'centroid';
 
@@ -577,6 +587,9 @@ export class BinauralTracker {
   private coarseSentAt = -Infinity;
   /** Voices the waterfall has seen lately (each reading's first AND second), merged within COARSE_SECOND_APART_HZ (a hidden voice is placed from its far edge, ±200 Hz). */
   private seen: Array<{ hz: number; at: number; n: number }> = [];
+  /** ★★★ b101 a signal in the passband on the last frame (the reading's ok; SSB: a voice seen lately and still in the
+   *  passband) — OnSignalGate's "present". */
+  present = false;
   private secondSentHz = NaN;
   /** The waterfall's voices as last judged (ABSOLUTE Hz, NaN = none) — what the cue and the second say, whether or not
    *  the zoom lets the first be sent. A test instrument (scripts/test_binauralSweep.ts); nothing reads it in the app. */
@@ -597,7 +610,7 @@ export class BinauralTracker {
 
   /** Forget everything (the setting switched off, a new connection): the next frame states it all afresh. */
   reset(): void {
-    this.srcKey = ''; this.dial = NaN; this.stereo = -1; this.smooth = NaN;
+    this.present = false; this.srcKey = ''; this.dial = NaN; this.stereo = -1; this.smooth = NaN;
     this.peakAbs = NaN; this.peakCand = NaN; this.peakCandN = 0;
     this.lastOkAt = -Infinity; this.sentHz = NaN; this.sentOk = false; this.sentAt = -Infinity;
     this.spreadSent = -1; this.coarse.reset(); this.coarseKey = ''; this.coarseHz = NaN; this.coarseAt = -Infinity;
@@ -649,8 +662,10 @@ export class BinauralTracker {
     if (p.kind === 'ssb') {
       // ★ Always: the coarse cue drives the off-tune weight on SSB, and with it the spread as well as the lean.
       this.coarseFrame(bins, g, p.source === BIN_SRC_SSB_LSB, now);
+      this.present = this.seen.length > 0;
       return { ok: false, hz: 0 };
     }
+    this.present = false;
     if (p.kind !== 'peak' && p.kind !== 'centroid') return { ok: false, hz: 0 };
 
     const r = spectrumOffset(bins, g, p.kind, p.refHz);
@@ -684,6 +699,7 @@ export class BinauralTracker {
     const am = /^(am|sam|amn|amw)$/.test(String(mode).toLowerCase());
     const ok = Number.isFinite(this.smooth) && now - this.lastOkAt <= (am ? BinauralTracker.AM_HOLD_MS : BinauralTracker.HOLD_MS);
     const hz = ok ? this.smooth : 0;
+    this.present = ok;
     const changed = ok !== this.sentOk || (ok && !(Math.abs(hz - this.sentHz) < 1));
     if (changed && now - this.sentAt >= BinauralTracker.PUSH_MS) {
       this.sink.setBinauralOffset?.(hz, ok);

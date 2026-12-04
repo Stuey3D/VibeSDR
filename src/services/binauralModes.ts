@@ -9,13 +9,16 @@
  *             UberSDR…) = neither row: the app has no hardcoded settings, the options come from hwinfo.
  *   client  → { "type": "binaural", "am": bool, "iq": bool }   (always both)
  *
- * ★★ FOUR THINGS USE THE TWO EARS (lrTakeOver): Binaural AM, Binaural I/Q, VFO A/B STEREO and Binaural Tuning (the
- *    app's own pan by tuning offset). Binaural AM or I/Q switched ON takes the ears from all three others. Binaural
- *    Tuning and VFO STEREO keep their old relationship — both may be on; Binaural Tuning pauses while VFO B is on
- *    (SDRScreen abAudio) — and either switched ON switches only Binaural AM and I/Q OFF. WFM stereo and AM
- *    stereo are MODES, not switches: the binaural rows simply are not drawn there, because the server does not list
- *    them in amModes / iqModes. ★ A row that is drawn is never greyed because another one is on — pressing it takes
- *    over. That is also what keeps Binaural Tuning's pan off audio that is already binaural.
+ * ★★★ LAYERS, NOT RIVALS (Stuart 12-04: "all 3 of these can be on at once as binaural tuning then drops into binaural
+ *     AM when on the signal and VFO a/b only applies when 2 VFO's are on screen"). Binaural AM, Binaural I/Q, VFO A/B
+ *     STEREO and Binaural Tuning are four switches that may ALL be on; who has the ears at any moment is lrLayer:
+ *       1. a second VFO on screen (VFO B mixing)  → VFO A/B: the server's mix, lower VFO left / higher right;
+ *       2. else Binaural AM / I/Q live in this mode and the listener ON the signal (OnSignalGate) → the server's image;
+ *       3. else Binaural Tuning on → its lean (on Binaural AM / I/Q audio: the pair folded to mono first, BINAURAL_FOLD);
+ *       4. else the audio as it comes.
+ *     The hand-over 2 ⟷ 3 is a crossfade of BINAURAL_XFADE_SEC with the gate's hysteresis, never a switch. Binaural AM and
+ *     I/Q apply in disjoint mode lists, so both may be on too. WFM stereo and AM stereo are MODES, not switches: the
+ *     binaural rows are not drawn there, because the server does not list them in amModes / iqModes.
  */
 
 export interface BinauralCaps {
@@ -51,21 +54,89 @@ export function binauralIqShown(caps: BinauralCaps | null | undefined, mode: unk
   return !!caps && caps.iqModes.includes(modeOf(mode));
 }
 /** Is the server making binaural audio for this listener RIGHT NOW (its own word, in the current mode)? While it is,
- *  Binaural Tuning's pan must stand aside — it would re-pan audio that is already left/right. */
+ *  Binaural Tuning leans the FOLDED pair while the listener tunes and hands over to the image on the signal (lrLayer). */
 export function binauralServerLive(caps: BinauralCaps | null | undefined, mode: unknown): boolean {
   return (!!caps?.am && binauralAmShown(caps, mode)) || (!!caps?.iq && binauralIqShown(caps, mode));
+}
+/** Is it Binaural I/Q (not AM) the server is making now? (the fold's level: I + Q is √2, L + R of AM is 2·carrier). */
+export function binauralServerIq(caps: BinauralCaps | null | undefined, mode: unknown): boolean {
+  return !!caps?.iq && binauralIqShown(caps, mode);
 }
 
 /** The four left/right features. */
 export interface LrUse { binAm: boolean; binIq: boolean; vfoStereo: boolean; tuning: boolean }
 export type LrFeature = keyof LrUse;
 
-/** ★★ The exclusivity rule. Switched OFF: touches nothing else. Binaural AM / I/Q switched ON: every other OFF.
- *  Binaural Tuning / VFO STEREO switched ON: Binaural AM and I/Q OFF, the other of the pair left as it was. */
+/** ★★★ A press touches ITS feature only (the layers, above) — none switches another off. */
 export function lrTakeOver(cur: LrUse, which: LrFeature, on: boolean): LrUse {
-  if (!on) return { ...cur, [which]: false };
-  if (which === 'binAm' || which === 'binIq') return { binAm: false, binIq: false, vfoStereo: false, tuning: false, [which]: true };
-  return { ...cur, binAm: false, binIq: false, [which]: true };
+  return { ...cur, [which]: on };
+}
+
+/** Who has the ears now (see LAYERS, NOT RIVALS). */
+export type LrLayer = 'ab' | 'binaural' | 'tune' | 'plain';
+export function lrLayer(s: { abMixing: boolean; serverBinaural: boolean; tuning: boolean; onSignal: boolean }): LrLayer {
+  if (s.abMixing) return 'ab';
+  if (s.serverBinaural && (!s.tuning || s.onSignal)) return 'binaural';
+  if (s.tuning) return 'tune';
+  return 'plain';
+}
+
+/** The hand-over's crossfade (tuning lean ⟷ the server's binaural image), seconds — inside Stuart's 150–300 ms. */
+export const BINAURAL_XFADE_SEC = 0.2;
+/** The level a binaural PAIR is folded to mono with, so the fold is at the image's level: AM's ears are the same
+ *  programme (½(L+R) = it); I/Q's are 90° apart (|I + Q| = √2·|I|, so ½(I+Q)·√2). */
+export function binauralFold(iq: boolean): number { return iq ? Math.SQRT2 : 1; }
+
+/** The family the gate judges "on the signal" by: the AM family by its carrier, SSB / CW by a dial at rest. */
+export type SigFamily = 'am' | 'iq' | 'none';
+const AM_FAMILY = /^(am|sam|sau|sal|ecssu|ecssl|dsb|amn|amw)$/;
+const IQ_FAMILY = /^(usb|lsb|cw|cwu|cwl)$/;
+export function sigFamily(mode: unknown): SigFamily {
+  const m = modeOf(mode);
+  return AM_FAMILY.test(m) ? 'am' : IQ_FAMILY.test(m) ? 'iq' : 'none';
+}
+
+/**
+ * ★★★ ON THE SIGNAL — when Binaural Tuning hands the ears to Binaural AM / I/Q. Fed every spectrum frame.
+ *   AM family: the measured carrier (BinauralTracker's reading — the one the lean uses; SAM's loop pulls in within it)
+ *     within AM_ENTER_HZ of the dial for AM_ENTER_MS → on; off once it reads beyond AM_EXIT_HZ (tuned away), or no
+ *     carrier at all for LOST_MS. Between the two thresholds the state holds: a fading carrier that wobbles does not flap.
+ *   SSB / CW: the dial at rest REST_MS with a signal in the passband → on; any move of the dial → off at once (the
+ *     listener is tuning); the signal gone LOST_MS → off (a pause between overs is shorter).
+ */
+export const ON_SIGNAL = { AM_ENTER_HZ: 30, AM_EXIT_HZ: 80, AM_ENTER_MS: 300, REST_MS: 1000, LOST_MS: 3000, MOVE_HZ: 2 } as const;
+export class OnSignalGate {
+  on = false;
+  private fam: SigFamily = 'none';
+  private dial = NaN;
+  private restAt = -Infinity;
+  private candAt = NaN;
+  private lostAt = NaN;
+  reset(): void { this.on = false; this.fam = 'none'; this.dial = NaN; this.restAt = -Infinity; this.candAt = NaN; this.lostAt = NaN; }
+  /** `carrier`: AM's offset reading (Hz from the dial); `present`: a signal in the passband (SSB / CW). `now` ms. */
+  step(fam: SigFamily, dialHz: number, carrier: { ok: boolean; hz: number }, present: boolean, now: number): boolean {
+    if (fam !== this.fam) { this.reset(); this.fam = fam; }
+    if (fam === 'none') return (this.on = false);
+    const moved = Number.isFinite(dialHz) && !(Math.abs(dialHz - this.dial) < ON_SIGNAL.MOVE_HZ);
+    if (moved) { this.dial = dialHz; this.restAt = now; }
+    const sig = fam === 'am' ? carrier.ok && Number.isFinite(carrier.hz) : present;
+    if (sig) this.lostAt = NaN; else if (Number.isNaN(this.lostAt)) this.lostAt = now;
+    const lost = !sig && now - this.lostAt >= ON_SIGNAL.LOST_MS;
+    if (fam === 'am') {
+      const off = Math.abs(carrier.hz);
+      if (this.on) {
+        if ((sig && off > ON_SIGNAL.AM_EXIT_HZ) || lost) { this.on = false; this.candAt = NaN; }
+      } else if (sig && off <= ON_SIGNAL.AM_ENTER_HZ) {
+        if (Number.isNaN(this.candAt)) this.candAt = now;
+        if (now - this.candAt >= ON_SIGNAL.AM_ENTER_MS) this.on = true;
+      } else if (sig) this.candAt = NaN;   // a frame with no reading (a fade) does not restart the count
+      return this.on;
+    }
+    if (moved) this.on = false;
+    else if (this.on) { if (lost) this.on = false; }
+    else if (sig && now - this.restAt >= ON_SIGNAL.REST_MS) this.on = true;
+    return this.on;
+  }
 }
 
 /** The message for a state, always both halves. */
@@ -76,21 +147,19 @@ export function binauralMessage(am: boolean, iq: boolean): { type: 'binaural'; a
 /**
  * The listener's REMEMBERED choice, stated once a connection (as AGC New / NFM Voice are) when hwinfo first carries
  * `binaural`. `want` = what storage holds (null = never chosen: the server's default stands). A half the server cannot
- * offer here (an empty list) keeps the server's value rather than ask for something it cannot do. Never both on (the
- * exclusivity; AM wins if storage somehow says both). Returns the message to send, or null when the server already
- * has it.
+ * offer here (an empty list) keeps the server's value rather than ask for something it cannot do. Both may be on (they
+ * apply in different modes). Returns the message to send, or null when the server already has it.
  */
 export function binauralRestate(want: { am: boolean | null; iq: boolean | null }, caps: BinauralCaps)
   : { am: boolean; iq: boolean } | null {
   const am = want.am !== null && caps.amModes.length ? want.am : caps.am;
-  let iq = want.iq !== null && caps.iqModes.length ? want.iq : caps.iq;
-  if (am && iq) iq = false;
+  const iq = want.iq !== null && caps.iqModes.length ? want.iq : caps.iq;
   if (am === caps.am && iq === caps.iq) return null;
   return { am, iq };
 }
 
 /** Short help for each row (AudioSheet). Kept here so the test can check what they promise. */
 export const BINAURAL_AM_HELP =
-  'For headphones. The lower sideband in your left ear and the upper in your right, both locked to the carrier: interference on one side stays in one ear and the programme sits in the middle.';
+  'For headphones. The lower sideband in your left ear and the upper in your right, both locked to the carrier: interference on one side stays in one ear and the programme sits in the middle. With BINAURAL TUNING on too, it takes over once you are on the carrier; a second VFO on screen takes over from both.';
 export const BINAURAL_IQ_HELP =
-  'For headphones. The audio as its two quadrature channels (90° apart), left and right: notes and CW signals of different pitch sit in different places, and the noise spreads around them.';
+  'For headphones. The audio as its two quadrature channels (90° apart), left and right: notes and CW signals of different pitch sit in different places, and the noise spreads around them. With BINAURAL TUNING on too, it takes over once the dial rests on the signal; a second VFO on screen takes over from both.';

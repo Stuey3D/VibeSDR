@@ -59,7 +59,7 @@ const binOffered = (id: string) => document.getElementById(id)?.dataset.offered 
 function binauralCopy(): string {
   const am = binOffered('binAmRow'), iq = binOffered('binIqRow');
   const tune = document.getElementById('binTuneRow')?.hidden === false;
-  // ★★ b101 Binaural Tuning (main.ts binTuneFrame): mono only, centred while VFO A/B mixes B, SSB from the waterfall cue
+  // ★★ b101 Binaural Tuning (main.ts binTuneFrame): VFO A/B's mix wins while B is on screen, SSB from the waterfall cue
   const tuneS = tune ? ' BINAURAL TUNING leans the audio toward the ear on the side the signal is when you are off tune \u2014 '
     + 'above the dial, the right ear: tune up \u2014 and brings it back to the centre as you tune onto it.' : '';
   if (!am && !iq) return tuneS;
@@ -67,10 +67,11 @@ function binauralCopy(): string {
     + 'so interference on one side stays in one ear and the programme sits in the middle';
   const iqS = 'BINAURAL I/Q plays the audio as its two quadrature channels, 90\u00b0 apart, so notes of different pitch sit '
     + 'in different places';
-  const others = [am && iq ? 'the other binaural switch' : '', abOffered() ? 'VFO A/B STEREO' : '', tune ? 'BINAURAL TUNING' : '']
-    .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  // ★★★ b101 LAYERS (binauralModes.ts): they combine, none switches another off
+  const combine = (tune ? ` With BINAURAL TUNING on as well, it places the signal while you tune and hands over to ${am && iq ? 'them' : 'it'} once you are on the signal.` : '')
+    + (abOffered() ? ' A second VFO on screen takes over (VFO A/B STEREO) until it goes.' : '');
   return ` For headphones, in the modes that offer ${am && iq ? 'them' : 'it'}: ${[am ? amS : '', iq ? iqS : ''].filter(Boolean).join('; ')}.`
-    + (others ? ` Turning ${am && iq ? 'one' : 'it'} on turns ${others} off.` : '') + tuneS;
+    + tuneS + combine;
 }
 /** ★★★ V12: a pad, keyboard or remote is driving and the tune / zoom keys are tucked away (main.ts padTuckSync, index.html
  *  body.padTuck) — the card must not send anyone hunting for ‹ › and − + that are not there (AGENTS.md). */
