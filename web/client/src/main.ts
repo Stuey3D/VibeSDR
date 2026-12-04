@@ -7131,7 +7131,7 @@ function paintNrAuto() {
 let nrFlashT: ReturnType<typeof setTimeout> | undefined;
 function flashNrSlider() {
   const nr = document.getElementById('nr');
-  const el = (nr?.closest('.mrow') as HTMLElement | null) ?? nr;   // ★ the row — Safari paints no glow on a native slider
+  const el = (document.getElementById('nrWrap') as HTMLElement | null) ?? nr;   // ★★ the slider's own wrapper (Stuart 12-04: only the slider flashes) — Safari paints no glow on a native slider itself
   if (!el) return;
   el.classList.remove('nrFlash');
   void (el as HTMLElement).offsetWidth;   // restart the animation on a second press

@@ -222,8 +222,8 @@ const STEPS: Step[] = [
     // ★ An Icom has no squelch of ours and no raw IQ (body.icom hides both) — do not describe them there.
     body: () => onIcom()
       ? 'The speaker button [[@mAudio]] holds the audio tools: noise reduction and notch filters, working on the radio\u2019s own audio.'
-      : 'The speaker button [[@mAudio]] holds the audio tools: the AGC (NEW eases the hiss as a weak station fades, OLD is '
-        + 'the AGC as it always was), noise reduction, notch filters and squelch — and raw IQ output where the receiver offers it.'
+      : 'The speaker button [[@mAudio]] holds the audio tools: noise reduction, notch filters and squelch — and raw IQ '
+        + 'output where the receiver offers it.'
         + (abOffered() ? ' With VFO B on, each VFO has its own squelch row there, with its own AUTO SQUELCH and a MUTE (the '
           + 'other VFO moves to both ears), and under them a BALANCE between A and B to turn the louder one down — a broadcast '
           + 'station against an SSB contact. Its VFO A/B STEREO switch puts the lower VFO in your left ear and the higher '

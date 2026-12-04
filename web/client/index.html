@@ -1765,16 +1765,19 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 /* ★★★ b101 THE FLASH IS ON THE ROW, NOT THE SLIDER (Stuart 12-03: "the slider doesnt flash when i press adaptive nr with
  *  the slider at off"). Safari draws a range input natively and paints no box-shadow on it, so the old #nr glow never
  *  showed. The whole NOISE REDUCTION row (label, slider, OFF) pulses instead, and the value text lights. */
-.mrow.nrFlash { animation: nrFlash 700ms ease-out 1; border-radius: 6px; }
-.mrow.nrFlash #nrVal { color: var(--btn-active-tx); }
-input#nr.nrFlash { outline: 2px solid var(--btn-active-tx); outline-offset: 3px; }   /* no row (a layout that moved it): outline the slider */
+/* ★★ (Stuart 12-04: "only the slider needs to flash") the flash is on a thin wrapper round the SLIDER alone (#nrWrap) — it
+ *  takes the slider's place in the row (flex) and, unlike a native range input, Safari paints its glow. */
+.nrWrap { display: flex; align-items: center; flex: 1 1 auto; min-width: 90px; border-radius: 8px; padding: 2px 4px; margin: -2px -4px; }
+.nrWrap input#nr { flex: 1 1 auto; width: 100%; min-width: 0; }
+.nrWrap.nrFlash { animation: nrFlash 700ms ease-out 1; }
+input#nr.nrFlash { outline: 2px solid var(--btn-active-tx); outline-offset: 3px; }   /* no wrapper (a layout that moved it): outline the slider */
 @keyframes nrFlash {
   0%   { background: transparent; box-shadow: 0 0 0 0 transparent; }
   30%  { background: color-mix(in srgb, var(--btn-active-tx) 22%, transparent); box-shadow: 0 0 0 2px var(--btn-active-tx), 0 0 14px var(--btn-active-tx); }
   100% { background: transparent; box-shadow: 0 0 0 0 transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mrow.nrFlash { animation: none; outline: 2px solid var(--btn-active-tx); outline-offset: 2px; }
+  .nrWrap.nrFlash { animation: none; outline: 2px solid var(--btn-active-tx); outline-offset: 1px; }
 }
 /* ── AUTO SQUELCH ─────────────────────────────────────────────────────────────────────────────
    ★★★ Stuart, 2026-09-25: "when activated the squelch bar fades but is still visible, and the
@@ -5612,7 +5615,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <div class="msub">NOISE</div>
   <div class="mrow">
     <label for="nr">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoA" hidden>VFO A</span></label>
-    <input type="range" id="nr" min="0" max="100" value="0">
+    <span class="nrWrap" id="nrWrap"><input type="range" id="nr" min="0" max="100" value="0"></span>
     <span class="val" id="nrVal">OFF</span>
     <!-- ★★★ ADAPTIVE NR (Stuart 12-02): the slider becomes the MAXIMUM; the NR backs off from it while the station is
          strong and comes back up to it when it fades into hiss. Shown only by a server that reports it (nrAuto). -->

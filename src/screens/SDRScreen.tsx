@@ -16461,7 +16461,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     { id: 'audio', title: 'The audio menu',
       // ★★ b101 12-04 AGC NEW / OLD (a new AudioSheet row at the top of NOISE, VibeServer only): named here; the rest of the
       //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option — and on a VibeServer the AGC: NEW eases the hiss as a weak station fades, OLD is the AGC as it always was.',
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.

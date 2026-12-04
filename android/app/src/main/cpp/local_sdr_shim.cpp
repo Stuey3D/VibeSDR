@@ -24349,7 +24349,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
                 //   the server runs) — only a listener who chose it (a current client says so; an older app never does)
-                w.hiss = f && f->hissSet && f->hissOn && side;
+                w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
                 const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
@@ -29009,8 +29009,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *     server sends with each frame (vibe_nr_side.h v2); the server applies it only inside their own FxStream;
          *   · a one-listener radio: the one pipeline (hissShared_). */
         if (type == "agcnew") {
-            const bool on = jsonOn(msg);
-            LOGI("listener DSP: AGC %s", on ? "New (hiss ease)" : "Old");
+            /* ★★★ (Stuart 12-04 ~15:15: "switch to the new AGC fully") AGC NEW IS THE AGC — the Old/New choice is retired, as
+             *  the DAB AGC's EXP button was. A client that still sends OLD (a page or app that saved it) is answered with
+             *  NEW: the server no longer reports "agcNew", so no client draws the row, and none restates a saved OLD. */
+            const bool on = true;
+            (void)jsonOn(msg);
             if (auto dsp = dspFor(sock)) {
                 const bool was = dsp->hissOn.exchange(on);
                 if (dsp->rx) dsp->rx->setHissEase(on && dsp->mode != "freedv");
@@ -30014,11 +30017,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ b101 AGC NEW / OLD (the hiss ease) — THIS listener's, REPORTED so the audio menu's AGC row paints the radio,
          *  and its presence is the capability (an older server never states it: the row is not drawn there). Not on an
          *  Icom (it demodulates in the radio). */
-        if (!useIcom()) {
-            bool hOn = myDsp ? myDsp->hissOn.load() : hissShared_.load();
-            if (!myDsp && sharedFxPerListener()) hOn = haveFx && myFx.hissSet ? myFx.hissOn : true;
-            j += std::string(",\"agcNew\":") + (hOn ? "true" : "false");
-        }
+        // ★★★ (12-04) no longer reported: AGC New is the only AGC, so there is no row to draw (the clients hide it when absent)
+        (void)haveFx; (void)myFx;
         /* ★★ NR AND NOTCH ARE THIS LISTENER'S TOO (2026-11-11). Their handlers store me->nrOn / me->notchOn, but this
          *  reported the SHARED pair — so with a per-listener pipeline the report never changed and AUTO NOTCH flipped
          *  back on the R36S the moment its press guard ran out. Through mine(), as nb / nbx / ceq already were. */

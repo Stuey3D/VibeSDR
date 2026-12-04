@@ -1120,18 +1120,21 @@ export default function AudioSheet({
             <View style={[st.bwRow, askDim]}>
               <Text style={st.bwLabel}>NR</Text>
               {dspB && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
-              <NavSlider style={st.bwSlider}
-                minimumValue={0} maximumValue={20} step={1}
-                value={localNR}
-                onValueChange={(v: number) => onLocalNR?.(v)}
-                minimumTrackTintColor={localNR > 0 ? pt.gold.fill : C.track}
-                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+              {/* ★★ (Stuart 12-04: "only the slider needs to flash") the Adaptive NR hint outlines the SLIDER alone */}
+              <View style={st.bwSlider}>
+                <NavSlider style={{ flex: 1 }}
+                  minimumValue={0} maximumValue={20} step={1}
+                  value={localNR}
+                  onValueChange={(v: number) => onLocalNR?.(v)}
+                  minimumTrackTintColor={localNR > 0 ? pt.gold.fill : C.track}
+                  maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+                {onNrAuto && (
+                  <Animated.View pointerEvents="none"
+                    style={[StyleSheet.absoluteFill, { borderWidth: 2, borderRadius: 6, borderColor: pt.gold.fill,
+                                                       margin: -3, opacity: nrFlash }]} />
+                )}
+              </View>
               <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : String(localNR)}</Text>
-              {onNrAuto && (
-                <Animated.View pointerEvents="none"
-                  style={[StyleSheet.absoluteFill, { borderWidth: 2, borderRadius: 6, borderColor: pt.gold.fill,
-                                                     margin: -3, opacity: nrFlash }]} />
-              )}
             </View>
           )}
           {/* ★★★ ADAPTIVE NR — beside the NR slider: the slider becomes the most NR you want; the server backs off from it
