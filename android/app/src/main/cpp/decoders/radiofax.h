@@ -25,10 +25,27 @@
 //   onLine(n, w, px)  a picture line, n from 0 at each START, w = width(), grey 0 black … 255 white;
 //   onStart()         a new picture (0x02): start tone, phasing heard without one, or a chart out of the noise;
 //   onStop()          the stop tone (0x03);
-//   onPhase(p)        what is arriving, on change: 0 standing by · 1 start tone · 2 phasing · 3 receiving · 4 stop tone;
+//   onPhase(p)        what is arriving, on change: 0 standing by · 1 start tone · 2 phasing · 3 receiving · 4 stop tone
+//                     · 5 faded — waiting (a background chart paused, below);
 //   onDiag(text)      why (into the server log and the client's decision log) — a few lines a chart.
 //   autoStart: draw nothing until a picture begins (a background VFO). Off: free-run, draw whatever is on the dial.
 //   autoStop:  stop drawing on the stop tone until the next picture begins. Off: the stop is reported, drawing goes on.
+//
+// ★★★ b101 A CHART ENDS WHERE THE STATION SAYS, AND A FADE IS NOT AN END (Stuart 12-04: Northwood 8040 14:12 saved TWO charts as
+//     one; "3 minutes of noise is far too long as Northwood transmits 1 minute after the other"; "if we rely on the tones we
+//     will lose our DX ones"). Like a recorder on a ship's bridge, the decoder listens for the start tone, the stop tone and
+//     phasing at ALL times — a start tone or a phasing run heard while a chart is in progress ends that chart there and
+//     begins the next — but never REQUIRES them: a chart joined part-way, or a DX chart whose tones are lost in the noise, is
+//     drawn as before. A background chart that goes to noise for kPauseSec is PAUSED (phase 5, "faded — waiting"):
+//     · SOFT, while the noise has lasted under kNoiseEnd lines: the lines are still read and KEPT (not shown) — a faint DX
+//       chart that comes and goes loses nothing: when it holds again, or the chart ends, every kept line is drawn, exactly
+//       as before the pause existed;
+//     · HARD, past kNoiseEnd (where the chart used to END): the kept lines up to its last picture are drawn, the static
+//       after them dropped; if the picture comes back within the chart's expected length it RESUMES on the row its time
+//       says (lines are time-locked: the faded rows plain grey, kFadeGrey) — one chart with a gap, not strips.
+//     A start or stop tone, phasing (a lower bar while paused — nothing is being drawn for picture content to fake it) or
+//     a dark band (the station's black after a stop tone, or phasing, under interference) ends a paused chart; so does
+//     its expected length passing with no return.
 #pragma once
 
 #include <cstddef>
@@ -105,6 +122,21 @@ public:
     void endPicture(const std::string& why);
     /** A picture in progress (started, not yet ended by a stop tone, noise or endPicture). */
     bool inPicture() const { return inPicture_; }
+    /** ★★★ b101 a background chart PAUSED on a fade (nothing drawn; it resumes if the picture returns). The host's no-line
+     *  watchdog then judges by the audio still arriving, not by lines drawn. */
+    bool paused() const { return paused_; }
+    /** ★★★ b101 the pause / resume rules (named for the tests and the notes). */
+    static constexpr double kPauseSec() { return 30.0; }          // sustained noise this long pauses a background chart
+    static constexpr double kResumeMarkedMin() { return 12.0; }   // a chart begun on its start tone / phasing may resume up to
+                                                                  // this long after its first line (typical charts: 10–12 min)…
+    static constexpr double kResumeJoinedMin() { return 15.0; }   // …one joined part-way (its top unknown) up to this long
+    static constexpr int    kPauseStartHits() { return 3; }       // while paused: start-tone lines in kToneWindow() that end it
+    static constexpr int    kPausePhasingAgree() { return 4; }    // while paused: phasing lines agreeing in kLookWindow() that end it
+    static constexpr uint8_t kFadeGrey() { return 200; }          // a faded row of a resumed chart
+    static constexpr int    kNoiseEndLines() { return 360; }      // lines of noise that make a pause HARD (where a chart used to end)
+    static constexpr int    kPauseKeepMax() { return 720; }       // a soft pause keeps at most this many lines before drawing them
+    static constexpr double kDarkMean() { return 0.28; }          // a line this dark (mean grey) after a chart has gone to noise …
+    static constexpr int    kDarkHits() { return 10; }            // … this many of the last 12: the station's black / phasing band
     std::function<void(int phase)> onPhase;
     std::function<void(const std::string&)> onDiag;
 
@@ -141,6 +173,10 @@ private:
     void beginPicture_();
     void emitUpTo_(uint64_t lastRaw);
     void emit_(uint64_t raw);
+    void emitFade_();                                 // ★★★ b101 one faded row (kFadeGrey) of a resumed chart
+    void flushKept_(size_t rows);                     // ★★★ b101 draw the first `rows` kept lines of a soft pause (phases as they held)
+    void dropKept_();
+    void endBackground_(const std::string& why);      // ★★★ b101 a background chart over without its stop tone: onEnd, Wait
     void setPhase_(int p);
     void diag_(const std::string& s) { if (onDiag) onDiag(s); }
     void lookPush_(int v);
@@ -217,6 +253,15 @@ private:
     uint32_t outLine_ = 0;                       // the next picture line number
     std::vector<uint8_t> out_;
     wefaxblank::Tail blank_;                     // ★★★ b101 background: the drawn rows, for a blank tail (radiofax_blank.h)
+    bool paused_ = false;                        // ★★★ b101 background: the chart faded — paused, nothing shown
+    bool pauseHard_ = false;                     //   …past kNoiseEndLines: nothing kept either (a resume draws grey)
+    uint64_t pauseRaw_ = 0;                      //   HARD: the first raw line not drawn
+    std::vector<uint8_t> keep_, keepHold_;       //   SOFT: the lines kept (drawn rows), and whether the chart held on each
+    uint32_t keepLine0_ = 0;                     //   …the picture line of the first
+    uint64_t keepRaw0_ = 0;                      //   …and its raw line
+    uint64_t picBase_ = 0;                       //   the raw line drawn as picture line 0 (lines are time-locked)
+    uint16_t quietDark_ = 0;                     //   since the chart last held: dark lines (bit 0 the newest), the last 12
+    bool darkBand_ = false;                      //   …and a dark band (kDarkHits of 12) seen since: a boundary, not a fade
 
     Stats stats_;
 };

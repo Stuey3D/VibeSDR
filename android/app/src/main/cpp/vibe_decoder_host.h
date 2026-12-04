@@ -3561,6 +3561,9 @@ private:
             if (wefax_) {
                 toneTick_(data, count);   // ★★ beta98 the gallery's SNR + capture health, before the lines it decodes
                 wefax_->process(mono.data(), count);
+                // ★★★ b101 a PAUSED chart (faded, waiting for it to return — radiofax.h) draws nothing while its audio still
+                //     comes: the no-line watchdog's clock runs on the audio then, so only audio that STOPS ends it
+                if (wefax_->paused()) wefaxLastLine_ = steadySecs();
                 if (!env_.wefaxHourly.empty()) {
                     const auto now = std::chrono::steady_clock::now();
                     if (wefaxHourAt_ == std::chrono::steady_clock::time_point{}) { wefaxHourAt_ = now; wefaxSavedBase_ = 0; }

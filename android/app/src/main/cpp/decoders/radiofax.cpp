@@ -38,7 +38,8 @@ constexpr float kChartCorr = 0.30f;               // a line this like the one ab
 constexpr float kPhRest = 0.25f, kPhLift = 0.45f, kPhFlank = 0.12f;   // a phasing line: rest dark, pulse clear, narrow (0 dB SNR: rest ~0.13, lift ~0.7; a dark satellite picture: 0.38, 0.35)
 constexpr float kAgree = 0.02f;                   // phasing pulses within ±2 % of a line agree
 constexpr int   kLookLen = 16, kLookOn = 10, kLookOff = 4, kLookMin = 12;   // chart / noise verdict (lines)
-constexpr int   kNoiseEnd = 360;                  // background: a picture that has been noise this long is over
+// ★★★ b101 (12-04) the 360-line noise END (3 min at 120 LPM) is gone: a background chart gone to noise is PAUSED after
+//     WefaxDecoder::kPauseSec() of it and resumes if the picture returns (radiofax.h, "A FADE IS NOT AN END")
 constexpr int   kBackfill = 30;                   // at most this many lines drawn from before a chart was recognised
 // ★★ b101 a chart OUT OF THE NOISE (no start tone, no phasing) must be lighter than this on the line that begins it. A
 //    chart is paper with ink (a line's mean grey 0.5 … 0.95; a satellite picture's 0.3 … 0.6). Northwood 8040 at night
@@ -424,9 +425,11 @@ int WefaxDecoder::phasingAgree_(const std::vector<float>& pos, float& centre) co
 }
 
 void WefaxDecoder::beginPicture_() {
+    if (paused_ && !pauseHard_) flushKept_(keepHold_.size());   // ★★★ b101 the faded chart's kept lines are its own: drawn first
     ++stats_.starts;
     inPicture_ = true; postStop_ = false; fromNoise_ = false; picChart_ = 0;
-    outLine_ = 0; picOther_ = 0; noiseRun_ = 0;
+    outLine_ = 0; picOther_ = 0; noiseRun_ = 0; paused_ = false; pauseHard_ = false; quietDark_ = 0; darkBand_ = false; dropKept_();
+    picBase_ = rawLines_ ? rawLines_ - 1 : 0;   // ★★★ b101 (until its first line is drawn: emit_ sets it)
     look_.clear(); lookOn_ = true;
     blank_.reset();
     if (onStart) onStart();
@@ -440,9 +443,54 @@ void WefaxDecoder::emit_(uint64_t raw) {
         std::memcpy(out_.data(), a + shift_, (size_t)(W_ - shift_));
         std::memcpy(out_.data() + (W_ - shift_), b, (size_t)shift_);
     }
+    picBase_ = raw - outLine_;   // ★★★ b101 (drawn lines run on with the raw lines: one line a line period)
+    if (paused_ && !pauseHard_) {   // ★★★ b101 a SOFT pause: kept, not shown (radiofax.h)
+        if (keepHold_.empty()) { keepLine0_ = outLine_; keepRaw0_ = raw; }
+        keep_.insert(keep_.end(), out_.begin(), out_.end());
+        keepHold_.push_back(holding_() ? 1 : 0);
+        ++outLine_;
+        if ((int)keepHold_.size() >= kPauseKeepMax()) flushKept_(keepHold_.size());   // (bounded: drawn as they would have been)
+        return;
+    }
     if (onLine) onLine(outLine_, (uint32_t)W_, out_.data());
     if (autoStart_) blank_.push(out_.data(), W_);   // ★★★ b101 (a listener's free run never ends on it: nothing kept)
     ++outLine_;
+}
+
+/** ★★★ b101 a faded row of a resumed chart: plain grey, so the picture after the fade lands on the row its time says. Not a
+ *  blank row for the blank-tail rule (it is ours, not the station's). */
+void WefaxDecoder::emitFade_() {
+    std::memset(out_.data(), kFadeGrey(), (size_t)W_);
+    if (onLine) onLine(outLine_, (uint32_t)W_, out_.data());
+    ++outLine_;
+}
+
+/** ★★★ b101 draw the first `rows` lines a SOFT pause kept, each with the phase it was read under (3 the chart held, 0 not) —
+ *  exactly the rows and phase reports the decoder gave before pauses existed, so the gallery trims its foot the same way. */
+void WefaxDecoder::flushKept_(size_t rows) {
+    rows = std::min(rows, keepHold_.size());
+    for (size_t i = 0; i < rows; ++i) {
+        setPhase_(keepHold_[i] ? 3 : 0);
+        const uint8_t* r = keep_.data() + i * (size_t)W_;
+        if (onLine) onLine(keepLine0_ + (uint32_t)i, (uint32_t)W_, r);
+        blank_.push(r, W_);
+    }
+    keep_.erase(keep_.begin(), keep_.begin() + (std::ptrdiff_t)(rows * (size_t)W_));
+    keepHold_.erase(keepHold_.begin(), keepHold_.begin() + (std::ptrdiff_t)rows);
+    keepLine0_ += (uint32_t)rows; keepRaw0_ += rows;
+    if (paused_ && !pauseHard_) setPhase_(5);
+}
+void WefaxDecoder::dropKept_() { keep_.clear(); keep_.shrink_to_fit(); keepHold_.clear(); keepHold_.shrink_to_fit(); }
+
+/** ★★★ b101 a background chart over without its stop tone: said, onEnd (the gallery saves it PARTIAL), back to waiting. */
+void WefaxDecoder::endBackground_(const std::string& why) {
+    if (paused_ && !pauseHard_) flushKept_(keepHold_.size());
+    dropKept_();
+    diag_(why);
+    st_ = St::Wait; inPicture_ = false; fromNoise_ = false; paused_ = false; pauseHard_ = false;
+    look_.clear(); lookOn_ = false;
+    blank_.reset();
+    if (onEnd) onEnd();
 }
 
 void WefaxDecoder::emitUpTo_(uint64_t k) {
@@ -599,9 +647,11 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             ++stats_.stops;
             setPhase_(4);
             stopNow = true;
+            if (paused_ && !pauseHard_) flushKept_(keepHold_.size());   // ★★★ b101 a faded chart's kept lines first
+            dropKept_();
             nextEmit_ = k + 1;                                    // the stop tone's own lines are not drawn
             if (onStop) onStop();
-            inPicture_ = false; fromNoise_ = false;
+            inPicture_ = false; fromNoise_ = false; paused_ = false; pauseHard_ = false;
             look_.clear(); lookOn_ = false;
             if (autoStop_) st_ = St::Wait;
             else { st_ = St::Free; postStop_ = true; }
@@ -640,34 +690,119 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     }
 
     // ── draw ──
-    if (st_ == St::Free || st_ == St::Image) {
+    if (st_ == St::Free || (st_ == St::Image && !(paused_ && pauseHard_))) {
         emitUpTo_(k);
         if (st_ == St::Image && !li.phasing) ++picOther_;
     }
 
-    // ── background: a picture that has gone back to noise for three minutes is over ──
+    // ── background: a picture that has gone back to noise is PAUSED, and resumes if it returns (radiofax.h) ──
     if (autoStart_ && st_ == St::Image) {
         // ★★ b101 leaky, not reset by one held line: a static window's psr mean strays over kHoldPsr now and then (~1 % of
-        //    lines measured on the RX888 captures), which must not restart the 360-line count
+        //    lines measured on the RX888 captures), which must not restart the count
         noiseRun_ = holding_() ? std::max(0, noiseRun_ - 2) : noiseRun_ + 1;
+        // ★★★ b101 A DARK BAND AFTER THE CHART IS THE STATION, NOT A FADE (Boston NMF 6340.5 under its radar, 12-03,
+        //     wefax-6340-radar: a chart, the black after its stop tone, static, then the next chart's phasing — both bands
+        //     ~0.2 grey under the bars, neither tone nor pulse readable — then the next chart, which a pause would have taken
+        //     for the first one coming back). Static reads ~0.4–0.5 grey; the black after a stop tone and phasing ~0–0.25.
+        //     Counted only since the chart last held: a chart's own dark ground holds it.
+        if (holding_()) { quietDark_ = 0; darkBand_ = false; }
+        else {
+            quietDark_ = (uint16_t)(((quietDark_ << 1) | (li.mean <= (float)kDarkMean() ? 1 : 0)) & 0x0fff);
+            if (pop(quietDark_) >= kDarkHits()) darkBand_ = true;
+        }
+        const int pauseLines = std::max(8, (int)std::lround(kPauseSec() * lpm_ / 60.0));
+        const uint64_t age = k + 1 > picBase_ ? k + 1 - picBase_ : 0;   // lines since the chart's line 0 (time-locked)
+        const uint64_t resumeLines = (uint64_t)std::lround((fromNoise_ ? kResumeJoinedMin() : kResumeMarkedMin()) * lpm_);
         // ★★ b101 a chart out of the noise that does not hold up in its first minute is abandoned at once — a burst of
         //    structure in the static, not a chart. (A real one that fades after its first 20 s of chart is not: it has
-        //    kProbationChart chart lines and gets the whole kNoiseEnd.) It is not drawn on, and the gallery drops it
+        //    kProbationChart chart lines, and is paused like any other.) It is not drawn on, and the gallery drops it
         //    (unmarked and under kChartLines, vibe_bgdecode.h).
-        if (fromNoise_ && outLine_ < (uint32_t)kProbation && noiseRun_ >= kProbationNoise && picChart_ < kProbationChart) {
+        if (!paused_ && fromNoise_ && outLine_ < (uint32_t)kProbation && noiseRun_ >= kProbationNoise && picChart_ < kProbationChart) {
             std::snprintf(b, sizeof b, "the chart out of the noise did not hold up (%d chart lines in its first %u, then %d of noise) "
                           "\xe2\x80\x94 abandoned as static, waiting for the next", picChart_, outLine_, noiseRun_);
-            diag_(b);
             ++stats_.abandoned;
-            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
-            look_.clear(); lookOn_ = false;
-            if (onEnd) onEnd();   // ★★★ b101 the gallery's copy ends with it (it drops one this short)
-        } else if (noiseRun_ >= kNoiseEnd) {
-            std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 ended, waiting for the next", kNoiseEnd);
-            diag_(b);
-            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
-            look_.clear(); lookOn_ = false;
-            if (onEnd) onEnd();   // ★★★ b101 …and the gallery's copy is saved now, PARTIAL — never held open for the next start
+            endBackground_(b);   // ★★★ b101 the gallery's copy ends with it (it drops one this short)
+        } else if (!paused_ && noiseRun_ >= pauseLines) {
+            // ★★★ b101 A FADE IS NOT AN END (Stuart 12-04): kPauseSec of sustained noise PAUSES the chart (SOFT: its lines are
+            //     kept, not shown; the live view says "faded — waiting"). After a dark band (the station's black / phasing) it
+            //     is a boundary, not a fade: over now.
+            if (darkBand_) {
+                std::snprintf(b, sizeof b, "the chart has been noise for %d s, after a dark band (the station's black after a stop "
+                              "tone, or phasing) \xe2\x80\x94 ended, waiting for the next", (int)std::lround(noiseRun_ * 60.0 / lpm_));
+                endBackground_(b);
+            } else {
+                paused_ = true; pauseHard_ = false; dropKept_(); keepLine0_ = outLine_; keepRaw0_ = nextEmit_;
+                std::snprintf(b, sizeof b, "the chart has faded (%d s of noise) \xe2\x80\x94 paused at line %u (its lines kept until it "
+                              "holds again or ends)", (int)std::lround(noiseRun_ * 60.0 / lpm_), outLine_);
+                diag_(b);
+            }
+        } else if (paused_) {
+            int agree = 0; float centre = -1;
+            if (li.phasing) agree = phasingAgree_(phWin_, centre);
+            const bool chartBack = lookOn_ && !li.flat && li.chart && li.mean >= kOutOfNoiseMean && psrMean_() >= kStartPsr;
+            if (sh >= kPauseStartHits() || ph >= kPauseStartHits() || agree >= kPausePhasingAgree() || darkBand_) {
+                // ★★★ b101 a START or STOP TONE, PHASING or a DARK BAND while the chart is faded: the station's end / next
+                //     chart — this one is over (a lower bar than in a chart: nothing is being drawn for picture content to
+                //     fake it). If a full start tone or phasing run follows, that begins the new chart as usual; if not, the
+                //     new chart still begins on its picture (out of the noise) — never appended to this one.
+                std::snprintf(b, sizeof b, "%s while the chart was faded (paused at line %u) \xe2\x80\x94 this chart is over",
+                              sh >= kPauseStartHits() ? "a start tone heard" : ph >= kPauseStartHits() ? "a stop tone heard"
+                              : agree >= kPausePhasingAgree() ? "phasing heard" : "a dark band (the station's black or phasing)",
+                              pauseHard_ ? (uint32_t)(pauseRaw_ - picBase_) : keepLine0_);
+                endBackground_(b);
+            } else if (!pauseHard_ && (chartBack || (holding_() && noiseRun_ == 0))) {
+                // ★★★ b101 SOFT: the chart holds again — every kept line drawn, on as before
+                std::snprintf(b, sizeof b, "the chart is back after %.0f s \xe2\x80\x94 its %zu kept lines drawn, on as before",
+                              keepHold_.size() * 60.0 / lpm_, keepHold_.size());
+                diag_(b);
+                paused_ = false;
+                flushKept_(keepHold_.size()); dropKept_();
+                noiseRun_ = 0;
+            } else if (!pauseHard_ && noiseRun_ >= kNoiseEndLines()) {
+                // ★★★ b101 HARD (where the chart used to END, 3 minutes of noise at 120 LPM): the kept lines are drawn to the
+                //     picture's last line (+8, the gallery's trim keeps as many), the static after them dropped; from here a
+                //     return is drawn on the row its time says, the gap grey — or, past its expected length, it is over.
+                size_t last = 0;
+                for (size_t i = 0; i < keepHold_.size(); ++i) if (keepHold_[i]) last = i + 1;
+                const size_t draw = std::min(keepHold_.size(), last + 8);
+                flushKept_(draw);
+                pauseRaw_ = keepRaw0_; outLine_ = keepLine0_;   // (the first line not drawn, and its picture line)
+                dropKept_();
+                pauseHard_ = true;
+                setPhase_(5);
+                if (age >= resumeLines) {
+                    std::snprintf(b, sizeof b, "the chart has been noise for %d lines, %.1f min after its first line (past a chart's "
+                                  "length) \xe2\x80\x94 ended, waiting for the next", kNoiseEndLines(), age / (double)lpm_);
+                    endBackground_(b);
+                } else {
+                    std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 its static dropped after line %u; "
+                                  "waiting up to %.0f min from its first line for it to return", kNoiseEndLines(), outLine_,
+                                  (resumeLines - std::min(resumeLines, age)) / (double)lpm_);
+                    diag_(b);
+                }
+            } else if (pauseHard_ && chartBack) {
+                // ★★★ b101 HARD: THE PICTURE IS BACK, within the chart's expected length: resume on the row its time says —
+                //     back over the lines that read as chart (as a chart out of the noise is begun), the faded rows before
+                //     them drawn plain grey. One chart with a gap, not two strips.
+                uint64_t from = k; int miss = 0;
+                for (uint64_t j = k; j > pauseRaw_ && k - (j - 1) <= (uint64_t)kBackfill && j - 1 + kRing > k + 1; --j) {
+                    const LineInfo& q = infoAt_(j - 1);
+                    if (q.startTone || q.stopTone || q.phasing) break;
+                    if (q.chart || q.paper) { from = j - 1; miss = 0; }
+                    else if (!q.flat && ++miss > 1) break;
+                }
+                const uint64_t gap = from - pauseRaw_;
+                for (uint64_t j = pauseRaw_; j < from; ++j) emitFade_();
+                std::snprintf(b, sizeof b, "the chart is back after %.0f s \xe2\x80\x94 resumed at line %u (%llu faded lines left grey)",
+                              (k - pauseRaw_) * 60.0 / lpm_, outLine_, (unsigned long long)gap);
+                diag_(b);
+                paused_ = false; pauseHard_ = false; noiseRun_ = 0; nextEmit_ = from;
+                emitUpTo_(k);
+            } else if (pauseHard_ && age >= resumeLines) {
+                std::snprintf(b, sizeof b, "the chart did not return within %.0f min of its first line \xe2\x80\x94 ended, waiting for the next",
+                              resumeLines / (double)lpm_);
+                endBackground_(b);
+            }
         } else if (blank_.ended()) {
             // ★★★ b101 A BLANK TAIL (radiofax_blank.h — Pinneberg 7880, 12-04 08:17: 1670 lines of plain white to the 3000-line
             //     cap). A blank line is FLAT, so the noise rule never hears it; DWD's idle carrier (2320 Hz, whiter than white)
@@ -675,11 +810,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             //     gallery trims the blank rows (wefaxblank::cutAt, the same rows read the same way).
             std::snprintf(b, sizeof b, "the chart has been blank for %u lines (plain paper or a steady carrier, no stop tone) "
                           "\xe2\x80\x94 ended at line %u, waiting for the next", blank_.runRows(), blank_.from());
-            diag_(b);
-            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
-            look_.clear(); lookOn_ = false;
-            blank_.reset();
-            if (onEnd) onEnd();
+            endBackground_(b);
         }
     }
 
@@ -690,6 +821,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     else if (st_ == St::Phasing) p = 2;
     else if (li.startTone && sh >= 2) p = 1;
     else if (st_ == St::Wait) p = 0;
+    else if (st_ == St::Image && autoStart_ && paused_) p = 5;          // ★★★ b101 faded — waiting (resumes if it returns)
     else if (st_ == St::Image && autoStart_) p = holding_() ? 3 : 0;   // ★★ b101 the gallery trims a picture's tail at its last 3 → 0
     else p = lookOn_ ? 3 : 0;
     setPhase_(p);
@@ -698,7 +830,9 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
 void WefaxDecoder::endPicture(const std::string& why) {
     if (!inPicture_) return;
     diag_(why);
-    inPicture_ = false; fromNoise_ = false;
+    if (paused_ && !pauseHard_) flushKept_(keepHold_.size());
+    dropKept_();
+    inPicture_ = false; fromNoise_ = false; paused_ = false; pauseHard_ = false;
     look_.clear(); lookOn_ = false;
     if (autoStart_) st_ = St::Wait;   // background: back to waiting for a start tone (or a chart out of the noise)
     setPhase_(0);

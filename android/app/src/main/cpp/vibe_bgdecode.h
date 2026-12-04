@@ -347,7 +347,8 @@ public:
         if (op == 0x0C && n == 2) { act_ = d[1] & 3; rec_.active(act_); return; }
         if (!sstv_) {
             if (op == 0x02 && n == 1) { save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2; return; }
-            if (op == 0x03 && n == 1) { save(false); return; }
+            // ★★★ b101 a stop tone heard while the chart was PAUSED (faded): complete, but its noisy foot goes as a partial's does
+            if (op == 0x03 && n == 1) { save(false, faded_); return; }
             // ★★★ b101 0x06: the decoder ended the picture without a stop tone (noise, abandoned, its watchdog) — saved now,
             //     PARTIAL (never held open until the next start: Wiluna 7533.1, 12-03, open 6 h 20 min, its capture window
             //     running on with it)
@@ -357,7 +358,11 @@ public:
                 // ★★ b101 a background picture's tail: where the decoder said the chart went back to noise (3 → 0). If it
                 //    never came back and no stop tone ends the picture, what follows is static (decoders/radiofax.cpp
                 //    holding_), and save() trims it.
-                if (open_ && !listener_) { if (d[1] == 0 && lastPhase_ == 3) quietFrom_ = maxRow_; else if (d[1] == 3) quietFrom_ = kNoQuiet; }
+                //    ★★★ b101 (12-04) 5 = paused on a fade (decoders/radiofax.cpp): the same foot, unless the chart resumes (3)
+                if (open_ && !listener_) {
+                    if ((d[1] == 0 || d[1] == 5) && lastPhase_ == 3) quietFrom_ = maxRow_; else if (d[1] == 3) quietFrom_ = kNoQuiet;
+                    if (d[1] == 5) faded_ = true; else if (d[1] == 3) faded_ = false;
+                }
                 lastPhase_ = d[1]; if (d[1] == 1 || d[1] == 2) { if (open_) marked_ = true; else pendingMark_ = true; } return; }
             if (op == 0x01 && n >= 9) {
                 const uint32_t ln = u32(1), w = u32(5);
@@ -409,7 +414,9 @@ public:
     /** The +5 dB "kept for review" line (dB, the capture's mean SNR). */
     static constexpr double kReviewSnrDb = 5.0;
     /** ★★ beta98 the capture tick: the tone meter's SNR and OUR losses, before the block's lines (vibe_capture_quality.h). */
-    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_) rec_.tick(t); }
+    /** ★★★ b101 …not while the chart is PAUSED on a fade (5): those minutes of static are not the chart's — its SNR stays
+     *  the picture's, as it was when the chart ended 3 minutes into the static (the "kept for review" rule reads it). */
+    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_ && !faded_) rec_.tick(t); }
 
 private:
     void begin(uint32_t w, uint32_t h) {
@@ -429,16 +436,21 @@ private:
         if (row + 1 > maxRow_) maxRow_ = row + 1;
         rec_.line((int)row);   // ★★ beta98 this line's SNR and whether we lost capture while it came
     }
-    /** Write what is held, once. `partial`: it did not reach its end. */
-    void save(bool partial) {
+    /** Write what is held, once. `partial`: it did not reach its end. `trimQuiet`: cut its static foot (a partial's, or a
+     *  complete chart whose stop tone came after a fade). */
+    void save(bool partial) { save(partial, partial); }
+    void save(bool partial, bool trimQuiet) {
         if (!open_) return;
-        open_ = false;
+        open_ = false; faded_ = false;
         const uint32_t minLines = sstv_ ? 16 : 50;
         // ★★★ b101 A BACKGROUND CHART THAT ENDED IN STATIC (no stop tone: the decoder went back to waiting after kNoiseEnd
         //     lines of noise, or the next chart began) is saved without the static at its foot — Boston NMF 22:28, 12-02:
         //     a whole NHC chart, then 1190 lines of radar bars held it open (now 360, and those are cut here). From the
         //     row where the decoder last said "standing by" after "receiving".
-        if (!sstv_ && !listener_ && partial && quietFrom_ != kNoQuiet && quietFrom_ < maxRow_) {
+        //     ★★★ b101 (12-04) kQuietKeep rows of it are kept under the chart (as the blank tail's are): the picture's last
+        //     rows fade into it, and the decoder's verdict lags the eye by a few lines.
+        if (!sstv_ && !listener_ && trimQuiet && quietFrom_ != kNoQuiet && quietFrom_ + kQuietKeep < maxRow_) {
+            quietFrom_ += kQuietKeep;
             const uint32_t cut = maxRow_ - quietFrom_;
             uint32_t kept = 0;
             for (uint32_t y = 0; y < quietFrom_ && y < got_.size(); ++y) kept += got_[y];
@@ -542,6 +554,8 @@ private:
     int lastPhase_ = -1;                                              // ★ the decoder's last 0x04 phase report (-1 none yet)
     static constexpr uint32_t kNoQuiet = 0xffffffffu;
     uint32_t quietFrom_ = kNoQuiet;   // ★★ b101 background: the row where the decoder last went from receiving (3) to standing by (0)
+    static constexpr uint32_t kQuietKeep = 8;   // ★★★ b101 rows of the static foot kept under the chart
+    bool faded_ = false;              // ★★★ b101 the decoder said the chart is paused on a fade (5), not since resumed (3)
     size_t trimmed_ = 0, blankTrimmed_ = 0;
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;

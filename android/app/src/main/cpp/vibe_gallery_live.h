@@ -640,9 +640,10 @@ private:
         }
         if (op == 0x03 && n == 1) { close_(added); pending_ = false; if (cur_) cur_->setPhase("stop tone"); return; }
         if (op == 0x04 && n == 2) {
-            static const char* words[] = { "standing by", "start tone", "phasing", "receiving chart", "stop tone" };
+            // ★★★ b101 5: a background chart paused on a fade, waiting for it to return (decoders/radiofax.cpp)
+            static const char* words[] = { "standing by", "start tone", "phasing", "receiving chart", "stop tone", "faded \xe2\x80\x94 waiting" };
             if (d[1] == 1 || d[1] == 2) { marked_ = true; if (cur_) cur_->setListed(); }
-            lastPhase_ = d[1] < 5 ? words[d[1]] : "receiving";
+            lastPhase_ = d[1] < 6 ? words[d[1]] : "receiving";
             if (cur_) cur_->setPhase(lastPhase_);
             claim_(added);
             return;

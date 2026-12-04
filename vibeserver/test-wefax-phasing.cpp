@@ -318,11 +318,13 @@ int main() {
     { Tx t(43); t.noise(3.1); t.startTone(); t.phasing(60); t.chart(300);
       auto p = decode(t.s.out, true);
       check(p.starts == 1 && p.diag.find("out of the noise") == std::string::npos, "background: a start tone's own 300 Hz stripes never begin a chart out of the noise first"); }
-    { // a false start — 100 lines of something that runs down the page, then noise: begun, and ended after 3 minutes of noise
+    { // a false start — 100 lines of something that runs down the page, then noise: begun, and PAUSED after 30 s of noise
+      // (★★★ b101 12-04: the 360-line noise end became a pause that resumes if the picture returns — radiofax.h)
       Tx t(44); t.rxNoise(30); t.chart(100); t.rxNoise(240);
       auto p = decode(t.s.out, true);
-      check(p.starts == 1 && p.diag.find("has been noise for 360 lines") != std::string::npos,
-            "★ background: a chart out of the noise that goes back to noise is ended after 360 lines (never drawn on until a stop tone)"); }
+      check(p.starts == 1 && p.diag.find("the chart has faded") != std::string::npos && p.lines.back() < 100 + 30 + 60,
+            "★ background: a chart out of the noise that goes back to noise is paused after ~30 s of it, nothing drawn after ("
+            + std::to_string(p.lines.back()) + " lines)"); }
     { Tx t(45); t.noise(300); t.rxNoise(300);
       auto p = decode(t.s.out, true);
       check(p.starts == 0, "★ background: ten minutes of noise (white, then a receiver's) begins no chart"); }
@@ -374,13 +376,15 @@ int main() {
       std::printf("   .. background, a chart joined part-way under radar bars: %d START(s), %d lines\n", p.starts, p.lines.back());
       check(p.starts == 1 && p.lines.back() >= 570, "★★ background: a chart under radar bars, joined part-way, is begun and drawn ("
             + std::to_string(p.lines.back()) + " of 600 lines)"); }
-    { // a toned chart with NO stop tone, then the bars over noise: ended 360 lines on, not held open by the bars
+    { // a toned chart with NO stop tone, then the bars over noise: paused ~30 s on, not held open (nor resumed) by the bars
+      // (★★★ b101 12-04: the 360-line noise end became a pause — radiofax.h "A FADE IS NOT AN END")
       Tx t(55); t.noise(3.1); t.startTone(); t.phasing(60); t.chart(400); const size_t end = t.s.out.size();
       t.rxNoise(600); bars(t.s.out, 0.025, 0.0047, 2700.0, end);
       auto p = decode(t.s.out, true);
       std::printf("   .. background, a chart with no stop tone, then radar bars: %d START(s), %d lines drawn\n", p.starts, p.lines.back());
-      check(p.starts == 1 && p.diag.find("has been noise for 360 lines") != std::string::npos && p.lines.back() <= 400 + 360 + 40,
-            "★★★ background: a chart with no stop tone that runs into radar static ends 360 lines on (" + std::to_string(p.lines.back())
+      check(p.starts == 1 && p.diag.find("the chart has faded") != std::string::npos && p.diag.find("the chart is back") == std::string::npos
+            && p.lines.back() <= 400 + 100,
+            "★★★ background: a chart with no stop tone that runs into radar static is paused ~30 s on, never resumed by the bars (" + std::to_string(p.lines.back())
             + " lines drawn; the bars held it open for the rest of the recording before)"); }
     { // a burst of structure out of the noise that does not hold: abandoned in its first minute, not drawn on for 3 minutes
       Tx t(56); t.rxNoise(30); t.chart(16); t.rxNoise(300);
