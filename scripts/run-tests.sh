@@ -116,6 +116,8 @@ flags_for() {
     #     the listener's audio bit-identical on/off, and the old-vs-new cost. Optimised: ~40 runs of 20 s are synthesised.
     test-iqout-wide)       echo "-O2 -I $VDSP -I $KISS" ;;
     test-watch|test-watch-cost) echo "-O2 -I $VDSP -I $KISS -lpthread" ;;   # ★ V12 VFO A/B (vibe_watch.h)
+    # ★★ b101 BINAURAL AM (SyncAm L = lower / R = upper) + BINAURAL I/Q (vibedsp/binaural_iq.h) — separation, level, 90°, cost
+    test-binaural-am-iq)   echo "-O2 -I $VDSP -I $KISS" ;;
     test-am-sync)          echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 SAM / ECSS / AM stereo / AM auto bandwidth (amsync.cpp)
     test-dsb)              echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 b101 DSB — carrier recovered from the sidebands (amsync.cpp Det::DSB)
     test-auto-bw)          echo "-O2 -I $VDSP -I $KISS" ;;
@@ -464,7 +466,7 @@ deps_for() {
     # ★★★ b101 the spectrum floor across tune / pan steps (vibe_view_priming.h): no shared-row priming on a pan (RX888 12-03)
     test-spec-floor-pan) echo "$VDSP/zoomspec.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-dxscan-fm)     echo "$VDSP/fft.cpp $VDSP/channelizer.cpp $VDSP/ddc.cpp $VDSP/stereo.cpp $VDSP/rds.cpp" ;;   # ★ kiss + pffft: cobjs_for
-    test-wfm-stereo|test-listener-batch)    echo "$VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-wfm-stereo|test-listener-batch|test-binaural-am-iq)    echo "$VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-stereo-highblend) echo "$VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
@@ -825,6 +827,7 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 # ★★ b101 a shared dial's optional extras yield (never the listener cap) where they do not fit
 if node scripts/test-shared-extras-default.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test-web-client-nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if node --no-warnings scripts/test-web-binaural.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the page's own engine end to end in headless MUTED Edge (off-air VOLMET through a real server → format 6 → the
 #    Worker → WebAssembly, simd and scalar): = the native engine, never blind, notch → NR, the cost. Needs the IQ + Edge.
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" NRM_BIN="$OUT/test-nr-client-match" node scripts/test-web-client-nr-e2e.mjs; rc=$?
@@ -1154,6 +1157,7 @@ if node --no-warnings scripts/test_kiwi_proxy_port.ts; then pass=$((pass+1)); el
 if node --no-warnings scripts/test_server_url.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 BINAURAL TUNING (binauralOffset.ts): the offset source per mode, AM/CW/FM readings with known offsets, the tracker.
 if node --no-warnings scripts/test_binauralOffset.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if node --no-warnings --max-old-space-size=512 scripts/test_binaural_modes.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★★ b101 Binaural AM / I/Q + the L/R exclusivity (binauralModes.ts)
 # ★★ V12 VFO A/B, the app's half (src/services/vfoAB.ts): the wire, the A/B slots, the L/R tags (the server's rule).
 if node --no-warnings scripts/test_vfoAB.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta93 the NR echo ring (a report paints, never sends) and the per-VFO NR / notch / blanker sets — web and app

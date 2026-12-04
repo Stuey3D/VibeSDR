@@ -53,6 +53,25 @@ const serverShown = () => document.getElementById('srvBlock')?.hidden === false;
 const onIcom = () => document.body.classList.contains('icom');
 /** ★★ V12 VFO A/B is offered here (main.ts abPaint shows the audio panel's STEREO row only where hwinfo says watch). */
 const abOffered = () => document.getElementById('abStereoRow')?.hidden === false;
+/** ★★ b101 Binaural AM / I/Q is offered in some mode on this server (main.ts syncBinauralRows marks each row). */
+const binOffered = (id: string) => document.getElementById(id)?.dataset.offered === '1';
+/** The binaural sentence, naming only what this server offers. */
+function binauralCopy(): string {
+  const am = binOffered('binAmRow'), iq = binOffered('binIqRow');
+  const tune = document.getElementById('binTuneRow')?.hidden === false;
+  // ★★ b101 Binaural Tuning (main.ts binTuneFrame): mono only, centred while VFO A/B mixes B, SSB from the waterfall cue
+  const tuneS = tune ? ' BINAURAL TUNING leans the audio toward the ear on the side the signal is when you are off tune \u2014 '
+    + 'above the dial, the right ear: tune up \u2014 and brings it back to the centre as you tune onto it.' : '';
+  if (!am && !iq) return tuneS;
+  const amS = 'BINAURAL AM puts the lower sideband in your left ear and the upper in your right, both locked to the carrier, '
+    + 'so interference on one side stays in one ear and the programme sits in the middle';
+  const iqS = 'BINAURAL I/Q plays the audio as its two quadrature channels, 90\u00b0 apart, so notes of different pitch sit '
+    + 'in different places';
+  const others = [am && iq ? 'the other binaural switch' : '', abOffered() ? 'VFO A/B STEREO' : '', tune ? 'BINAURAL TUNING' : '']
+    .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  return ` For headphones, in the modes that offer ${am && iq ? 'them' : 'it'}: ${[am ? amS : '', iq ? iqS : ''].filter(Boolean).join('; ')}.`
+    + (others ? ` Turning ${am && iq ? 'one' : 'it'} on turns ${others} off.` : '') + tuneS;
+}
 /** ★★★ V12: a pad, keyboard or remote is driving and the tune / zoom keys are tucked away (main.ts padTuckSync, index.html
  *  body.padTuck) — the card must not send anyone hunting for ‹ › and − + that are not there (AGENTS.md). */
 const padTuck = () => document.body.classList.contains('padTuck');
@@ -227,7 +246,8 @@ const STEPS: Step[] = [
         + (abOffered() ? ' With VFO B on, each VFO has its own squelch row there, with its own AUTO SQUELCH and a MUTE (the '
           + 'other VFO moves to both ears), and under them a BALANCE between A and B to turn the louder one down — a broadcast '
           + 'station against an SSB contact. Its VFO A/B STEREO switch puts the lower VFO in your left ear and the higher '
-          + 'in your right; off, both VFOs play in both ears.' : ''),
+          + 'in your right; off, both VFOs play in both ears.' : '')
+        + binauralCopy(),
   },
   {
     ids: ['mChat'],

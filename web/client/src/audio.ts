@@ -328,6 +328,7 @@ let dec = null;
 let decCh = 0;
 let ts = 0;
 let recording = false;
+let outCh = 0;           // ★★ b101 the channel count last played (the page's Binaural Tuning leans mono only)
 let closedByUs = false;
 let url = '';
 // ★ Media playout (Safari): hand the Opus packets to the page UNDECODED — a MediaSource on an
@@ -446,7 +447,9 @@ function emit(pcm, ch, side) {
     const [l, r] = toFloat(pcm, ch, frames);
     const inp = cnr.tap ? l.slice() : null;
     const hissed = hissApply(l, ch === 2 ? r : null, side);   // ★★ b101 AGC New first — where the server puts it
-    const ran = side && cnr.ex ? cnrApply(l, side) : false;
+    // ★★ b101 two-channel content (AM stereo, Binaural AM / I/Q) is never NR'd here: VoiceNR is mono, and running it on l
+    //    would collapse the image to one ear. The server clears the MONO flag on such frames too; this is the belt.
+    const ran = side && cnr.ex && ch === 1 ? cnrApply(l, side) : false;
     // ★ test driver only (AudioPlayer.debugClientNr): each frame in and out, with its values (null = none came)
     if (inp) self.postMessage({ type: 'cnrTap', inp, out: l.slice(), side, ran }, [inp.buffer]);
     if (ran || hissed) {
@@ -464,6 +467,7 @@ function emit(pcm, ch, side) {
   //   even when playout is not. Forward it ONLY while recording (or while the RECORD BUFFER is on —
   //   the page says which with one 'rec' flag), so the ordinary case never pays.
   if (recording) self.postMessage({ type: 'pcm', pcm, ch }, [pcm.buffer.slice(0)]);
+  if (ch !== outCh) { outCh = ch; self.postMessage({ type: 'ch', ch }); }
   if (!sink) return;
   const [l, r] = toFloat(pcm, ch, frames);
   sink.postMessage({ l, r }, [l.buffer, r.buffer]);
@@ -1040,6 +1044,37 @@ export class AudioPlayer {
    *  underrun. See the worklet: this is the discard nothing was counting. */
   skips = 0;
   private gain: GainNode | null = null;
+  /** ★★ b101 the channel count of the frames being played (1 mono, 2 stereo) — Binaural Tuning leans mono only. */
+  playCh = 1;
+  /* ★★ b101 BINAURAL TUNING's stage (main.ts, binauralTuning.ts): gain → a StereoPannerNode (downmixing to mono) → a
+   *  make-up gain → the output, inserted ONLY while it is on, so off costs nothing. The pan glides (setTargetAtTime). */
+  private panNode: StereoPannerNode | null = null;
+  private panMk: GainNode | null = null;
+  /** Can this player lean at all? Not where an <audio> element or the device's speaker is the whole output chain. */
+  get canPan(): boolean { return !this.speakerMode && !this.omEl; }
+  /** Insert (true) or remove (false) the stage. */
+  setPanStage(on: boolean) {
+    if (on === !!this.panNode || !this.ctx || !this.gain) return;
+    try { this.gain.disconnect(); } catch { /* not connected */ }
+    if (on) {
+      const p = this.ctx.createStereoPanner();
+      p.channelCount = 1; p.channelCountMode = 'explicit';   // the mono the lean is for — never a stereo frame's image
+      const mk = this.ctx.createGain(); mk.gain.value = Math.SQRT2;   // the panner's centre is −3 dB per ear
+      this.gain.connect(p); p.connect(mk);
+      this.panNode = p; this.panMk = mk;
+    } else {
+      try { this.panMk?.disconnect(); this.panNode?.disconnect(); } catch { /* gone */ }
+      this.panNode = null; this.panMk = null;
+    }
+    this._connectOutput();
+  }
+  /** Glide the lean to (pan, make-up) with time constant `tau` seconds. */
+  setPan(pan: number, makeup: number, tau: number) {
+    if (!this.ctx || !this.panNode || !this.panMk) return;
+    const t = this.ctx.currentTime;
+    this.panNode.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, tau);
+    this.panMk.gain.setTargetAtTime(makeup, t, tau);
+  }
 
   // ScriptProcessor fallback — see start(). Only one of `node` / `sp` is live.
   private sp: ScriptProcessorNode | null = null;
@@ -1148,7 +1183,7 @@ export class AudioPlayer {
     for (let i = 0; i < frames; i++) { l[i] = pcm[i * ch] / 32768; if (r) r[i] = pcm[i * 2 + 1] / 32768; }
     // ★★ b101 AGC New first (the Worker's order, the server's): the shelf, then notch / NR
     if (doHiss) this.hissMain.apply(l, r, 48000, side.hissDb, side.hissHz);
-    const ran = !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);
+    const ran = ch === 1 && !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);   // ★★ b101 mono only (the Worker's rule)
     if (!ran && !doHiss) return pcm;
     if (ran && this.cnrWant.auto && this.cnrWant.nr) this.cnrLive = this.cnrEngine!.live();
     const out = new Int16Array(frames * ch);
@@ -1387,8 +1422,9 @@ export class AudioPlayer {
    *  the audio twice. */
   private _connectOutput() {
     if (!this.gain || !this.ctx) return;
-    if (this.streamDest) this.gain.connect(this.streamDest);
-    else this.gain.connect(this.ctx.destination);
+    const last: AudioNode = this.panMk ?? this.gain;   // ★★ b101 through Binaural Tuning's stage while it is in
+    if (this.streamDest) last.connect(this.streamDest);
+    else last.connect(this.ctx.destination);
     this._syncPresence();
   }
 
@@ -1538,6 +1574,7 @@ export class AudioPlayer {
           // ★ A frame the Worker dropped — counted and logged here, where faultLog lives.
           case 'fault':    noteFault('web-audio-worker', String((d as { kind?: string }).kind ?? 'frame'), new Error(d.why || 'bad frame')); break;
           case 'opus':     if (d.buf) this._mediaFeed(d.buf as ArrayBuffer); break;
+          case 'ch':       this.playCh = d.ch || 1; break;   // ★★ b101 Binaural Tuning: mono or stereo frames now
           case 'cnrAt':    this._setCnrAt((d as { at?: string }).at === 'client' ? 'client' : 'server'); break;   // ★ b101
           case 'cnrLive':  { const v = Number((d as { live?: number }).live); this.cnrLive = Number.isFinite(v) ? v : -1; break; }
           case 'cnrCpu':   this.cnrCpuPct = Number((d as { pct?: number }).pct); break;
@@ -2817,6 +2854,7 @@ export class AudioPlayer {
     if (this.fault === 'decoder') return;       // self-heal test: a decoder that stopped emitting
 
     if (this.rec || this.rb) this._recordPcm(pcm, ch);
+    this.playCh = ch;
 
     const l = new Float32Array(frames);
     const r = new Float32Array(frames);
@@ -3350,6 +3388,7 @@ export class AudioPlayer {
     this.ctx = null;
     this.node = null;
     this.gain = null;
+    this.panNode = null; this.panMk = null;
     this.ring = null;
     try { this.wasmDec?.free(); } catch {}
     this.wasmDec = null;

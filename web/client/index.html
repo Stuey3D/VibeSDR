@@ -5664,6 +5664,24 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <div class="seg"><button class="btn on" id="abStereoBtn" title="With VFO A/B on: the lower-frequency VFO plays in your LEFT ear and the higher in your RIGHT, so the waterfall and your ears agree. Off: both VFOs in both ears.">ON</button></div>
   </div>
   <div class="lbl wrap" id="abMonoHint" hidden>Mono output — both VFOs are mixed.</div>
+  <!-- ★★ b101 BINAURAL AM / BINAURAL I/Q — this listener's own, remembered on this device. Each row only in a mode the
+       server lists for it (hwinfo binaural.amModes / iqModes; main.ts syncBinauralRows) — none from an older server.
+       Either one on switches the other, Binaural Tuning and VFO A/B STEREO off (binauralModes.ts). -->
+  <!-- ★★ b101 BINAURAL TUNING (the app's, binauralTuning.ts): the mono audio leans toward the side the signal is on and
+       comes back to the centre as you tune onto it. Worked out on this page from the spectrum — the server does nothing for
+       it — so it is offered wherever this page plays the audio itself (main.ts syncBinTuneRow). Remembered on this device. -->
+  <div class="mrow" id="binTuneRow" hidden>
+    <label>BINAURAL TUNING<span class="sub">Headphones</span></label>
+    <div class="seg"><button class="btn" id="binTuneBtn" title="Off tune, the audio leans toward the ear on the side the signal is — above the dial, the right ear: tune up — and comes back to the centre as you tune onto it; on tune it never leans. AM and CW from the carrier or the note, FM from the signal's centre, SSB from where the voice starts on the waterfall. Mono audio only; it waits in the centre while VFO A/B plays a second VFO. Switches Binaural AM and Binaural I/Q off.">OFF</button></div>
+  </div>
+  <div class="mrow" id="binAmRow" hidden>
+    <label>BINAURAL AM<span class="sub">Headphones</span></label>
+    <div class="seg"><button class="btn" id="binAmBtn" title="The lower sideband in your LEFT ear and the upper in your RIGHT, both locked to the carrier: interference on one side stays in one ear, the programme sits in the middle. For headphones. Switches Binaural I/Q, Binaural Tuning and VFO A/B STEREO off.">OFF</button></div>
+  </div>
+  <div class="mrow" id="binIqRow" hidden>
+    <label>BINAURAL I/Q<span class="sub">Headphones</span></label>
+    <div class="seg"><button class="btn" id="binIqBtn" title="The audio as its two quadrature channels, 90° apart, one in each ear: notes and CW of different pitch sit in different places and the noise spreads around them. For headphones. Switches Binaural AM, Binaural Tuning and VFO A/B STEREO off.">OFF</button></div>
+  </div>
   <!-- ★★ V12 the AM AUTO BW row MOVED to the AUTO key in the bandwidth row (#bwAuto, docs/v12/AM-SYNC.md §11), which
        serves every mode the server can widen and narrow by itself. -->
   <!-- ★★★ NFM AUDIO: VOICE or RAW. Voice band-limits to 300 Hz - 3 kHz as every NFM radio does —

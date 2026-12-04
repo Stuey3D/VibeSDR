@@ -187,6 +187,9 @@ import { showPadGuide } from './padGuide';
 import { startTutorial, tutorialSeen, endTutorial } from './lazy/tourLazy';   // ★★ b100 page diet: the tour on first use
 import { Waterfall, setRenderScale, renderDpr } from './waterfall';
 import { earTags, needleAlpha, decStartVfo, decTagFor } from './vfoAB';
+import { binauralRows, binauralWant, exclusiveSet, tuneLeanLive, type Binaural, type StereoKind } from './binauralModes';   // ★★ b101
+/** ★★ b101 BINAURAL TUNING's offset + pan code (binauralTuning.ts and the app's binauralOffset.ts) — fetched the first time it goes on. */
+const binTuneMod = lazyModule(() => import('./binauralTuning'), 'Binaural Tuning');
 // ★★★ beta93 NR / notch / blanker: reports PAINT, never send (the echo ring), and a second set for VFO B (vfoDsp.ts)
 import { nrStrength, nrPercent, nrSliderFromReport, ReportedControl, vfoBDspOf, dspSets, type VfoBDsp } from './vfoDsp';
 import { balanceGains, clampBalance } from '../../../src/services/dualMix';   // ★★★ the A ⟷ B balance: the two-server rule, one copy
@@ -1896,6 +1899,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (mapWfOn && mapWfInst) wf!.tick();   // ★★★ V12 the map drawer's waterfall: the page's rows are processed now (nothing is drawn under the map) — Waterfall.onProcessed feeds it
       updateSignal(bins, centerHz, bwHz);
       syncNfmVoiceRow();
+      syncBinauralRows();   // ★★ b101 the binaural rows follow the mode
+      if (binTuneIs()) binTuneFrame(bins, centerHz, bwHz);   // ★★ b101 Binaural Tuning's lean (nothing while off)
       // ★ Auto squelch's reference: how far the channel stands above its empty neighbours on THIS
       //   view (squelchNeighbours.ts). Only worked out while auto is on — it is a scan of the frame.
       // ★★ V12 VFO A/B round 3: always VFO A's channel (the A row), whichever VFO the controls tune — and B's for B's row.
@@ -2563,6 +2568,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         } else spec?.noteAgcNew(s.agcNew);
         paintAgcNew(want);
       }
+      binReport(s.binaural);   // ★★ b101 Binaural AM / I/Q (absent = an older server: no rows)
       if (typeof s.nbx === 'boolean') {
         setHidden($('nbxRow'), false);
         setToggleTo('nbxBtn', s.nbx, 'nbx', (on) => on ? 'ON' : 'OFF');
@@ -7076,6 +7082,94 @@ function setupSquelchRowB() {
 /** ★★★ beta93 the last NFM VOICE re-statement (onDspState) and the last blocked-modes list (onBlockedModes) — see there. */
 let nfmVoiceAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };
 let agcNewAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };   // ★★ b101 AGC New / Old — as nfmVoiceAsserted
+/* ══ ★★ b101 BINAURAL AM / BINAURAL I/Q (binauralModes.ts) — this listener's own, remembered on this device (binAm / binIq),
+ *  re-stated from the hwinfo report at most once per 5 s for one value (as AGC New). Rows only in a mode the server lists.
+ *  One stereo image at a time: on switches the other and VFO A/B STEREO off. */
+let binSrv: Binaural | undefined;
+let binAsserted = { k: '', at: 0 };
+function binWantNow(): { am: boolean; iq: boolean } {
+  const p = prefs();
+  return binauralWant({ am: p.binAm, iq: p.binIq }, binSrv);
+}
+/** Which rows are drawn — every spectrum frame (the mode may have changed), so cheap; data-offered tells the tutorial. */
+function syncBinauralRows() {
+  syncBinTuneRow();   // ★★ b101 Binaural Tuning: wherever this page plays the audio itself
+  const r = binauralRows(binSrv, String(spec?.mode ?? ''));
+  const am = document.getElementById('binAmRow'), iq = document.getElementById('binIqRow');
+  setHidden(am, !r.am); setHidden(iq, !r.iq);
+  const oa = binSrv?.amModes.length ? '1' : '', oi = binSrv?.iqModes.length ? '1' : '';
+  if (am && am.dataset.offered !== oa) am.dataset.offered = oa;
+  if (iq && iq.dataset.offered !== oi) iq.dataset.offered = oi;
+}
+function paintBinaural() {
+  const w = binWantNow();
+  paintOnOff('binAmBtn', w.am); paintOnOff('binIqBtn', w.iq);
+  syncBinauralRows();
+}
+/** VFO A/B STEREO off for a binaural choice: the switch, its memory and the server (only sent while A/B is on). */
+function binAbStereoOff() {
+  if (!spec?.abStereo) return;
+  spec.setAbStereo(false);
+  try { savePref(AB_STEREO_PREF, false); } catch { /* storage blocked: this session only */ }
+  abPaint();
+}
+/* ══ ★★ b101 BINAURAL TUNING (binauralTuning.ts, fetched on first use) — the page's own, remembered on this device (binTune).
+ *  Every spectrum frame while on: the offset → a lean → the player's StereoPannerNode stage (in only while on, and only for
+ *  MONO frames — a stereo frame's image is never downmixed); centred while VFO A/B mixes a second VFO. */
+let binTuneOn: boolean | null = null;
+const binTuneIs = (): boolean => (binTuneOn ??= prefs().binTune === true);
+let binTuneEng: import('./binauralTuning').WebBinauralTuning | null = null;
+let binTuneLean = NaN;
+function binTuneSet(on: boolean) {
+  binTuneOn = on;
+  savePref('binTune', on);
+  if (on) binTuneMod.load().catch(() => { /* lazyModule says so; the next frame asks again */ });
+  else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; }
+  paintOnOff('binTuneBtn', on);
+}
+function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || !(audio?.canPan ?? true)); }
+function binTuneFrame(bins: Float32Array, centerHz: number, bwHz: number) {
+  if (!spec || !audio) return;
+  const m = binTuneMod.need(() => {});
+  if (!m) return;
+  binTuneEng ??= new m.WebBinauralTuning();
+  const stage = audio.canPan && audio.playCh === 1;   // a stereo frame: out of the path, never downmixed
+  audio.setPanStage(stage);
+  if (!stage) { binTuneLean = NaN; return; }
+  const lean = binTuneEng.onFrame(bins, { centerHz, bwHz, tuneHz: spec.frequency, lo: spec.bandwidthLow, hi: spec.bandwidthHigh },
+                                  String(spec.mode));
+  const want = tuneLeanLive(true, audio.playCh, !!spec.abOn) ? lean : 0;   // VFO A/B mixing a second VFO: centred
+  if (Math.abs(want - binTuneLean) < 0.005) return;
+  binTuneLean = want;
+  const p = m.pannerFor(want);
+  audio.setPan(p.pan, p.makeup, m.PAN_TAU_SEC);
+}
+/** A press (or VFO A/B STEREO coming on): the new set, remembered and sent. */
+function binSet(which: StereoKind, on: boolean) {
+  const cur = binWantNow();
+  const n = exclusiveSet({ ...cur, ab: !!spec?.abStereo, tune: binTuneIs() }, which, on);
+  if (n.tune !== binTuneIs()) binTuneSet(n.tune);
+  savePref('binAm', n.am); savePref('binIq', n.iq);
+  if (n.am !== cur.am || n.iq !== cur.iq) {
+    binAsserted = { k: `${n.am}${n.iq}`, at: Date.now() };
+    spec?.setBinaural(n.am, n.iq);
+  }
+  if (!n.ab) binAbStereoOff();
+  paintBinaural();
+}
+/** The hwinfo report: remember what is offered, re-state the listener's choice if the server disagrees. */
+function binReport(b: Binaural | undefined) {
+  binSrv = b;
+  if (b) {
+    const w = binWantNow(), k = `${w.am}${w.iq}`;
+    if ((w.am !== b.am || w.iq !== b.iq) && (k !== binAsserted.k || Date.now() - binAsserted.at > 5000)) {
+      binAsserted = { k, at: Date.now() };
+      spec?.setBinaural(w.am, w.iq);
+    }
+    if (w.am || w.iq) { binAbStereoOff(); if (binTuneIs()) binTuneSet(false); }
+  }
+  paintBinaural();
+}
 /** ★★ b101 the AGC row's two keys: NEW lit, or OLD lit. */
 function paintAgcNew(on: boolean) {
   $('agcNewBtn').classList.toggle('on', on);
@@ -21390,6 +21484,13 @@ function buildMenu() {
     $(id).textContent = `${w} ${$(id).classList.contains('on') ? 'ON' : 'OFF'}`;
   // ★ The audio-menu NOISE BLANKER — its own state, every mode but WFM. Off until chosen.
   toggle('nbxBtn', (on) => { spec!.setNoiseBlankerHf(on); }, 'nbx', false, false);
+  // ★★ b101 BINAURAL AM / I/Q — the listener's, remembered on this device (binSet; the report restates it)
+  $('binAmBtn').onclick = () => binSet('am', !$('binAmBtn').classList.contains('on'));
+  $('binIqBtn').onclick = () => binSet('iq', !$('binIqBtn').classList.contains('on'));
+  $('binTuneBtn').onclick = () => binSet('tune', !binTuneIs());
+  paintOnOff('binTuneBtn', binTuneIs());
+  if (binTuneIs()) binTuneMod.load().catch(() => {});
+  paintBinaural();
   // ★★ b101 AGC NEW / OLD — two keys, one choice; the listener's, remembered on this device (the report restates it)
   for (const [id, on] of [['agcNewBtn', true], ['agcOldBtn', false]] as const)
     $(id).onclick = () => { recentPress.set('agcNew', Date.now()); savePref('agcNew', on); paintAgcNew(on); spec?.setAgcNew(on); };
@@ -25122,6 +25223,7 @@ function initVfoAB() {
     if (!spec) return;
     spec.setAbStereo(!spec.abStereo);
     try { savePref(AB_STEREO_PREF, spec.abStereo); } catch { /* storage blocked: this session only */ }
+    if (spec.abStereo) binSet('ab', true);   // ★★ b101 Binaural AM / I/Q off (Binaural Tuning stays: it centres while B is mixed)
     abPaint();
   });
   // ★ A mono output device (a single speaker) is invisible to the server — say so, and both VFOs go to both ears.

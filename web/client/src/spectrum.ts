@@ -48,7 +48,8 @@ import { parseIcomStatus, icomControlMsg, nearestSpanIndex, spanStep,
 import type { DrmState } from './drm';
 import { drmIqSanitise, type DrmIq } from '../../../src/services/drm';
 import { AM_SYNC_PASSBAND, AM_SYNC_MAX_BW, parseAmSync, type AmSyncState } from '../../../src/services/amSync';
-import { parseAutoBwModes, parseBwAuto, type BwAutoState } from '../../../src/services/bwAuto';   // ★★ V12 the AUTO key
+import { parseAutoBwModes, parseBwAuto, type BwAutoState } from '../../../src/services/bwAuto';
+import { parseBinaural, binauralMsg, type Binaural } from './binauralModes';   // ★★ b101 Binaural AM / I/Q   // ★★ V12 the AUTO key
 // ★★ V12 FreeDV digital voice — the shared rules (src/services/freedv.ts): the report, the sideband, the sub-mode message
 import { parseFreeDv, freedvPassband, freedvSidebandAt, freedvSubMessage,
          type FreeDvState, type FreeDvChoice, type FreeDvSideband } from '../../../src/services/freedv';
@@ -636,6 +637,8 @@ export interface SpectrumCallbacks {
     nbx?: boolean;
     /** ★★ b101 AGC New (the hiss ease) / Old; undefined from a server without it. */
     agcNew?: boolean;
+    /** ★★ b101 Binaural AM / I/Q — the modes each is offered in and this listener's state; undefined = an older server. */
+    binaural?: Binaural;
     /** ★ NFM audio: true = Voice (300 Hz-3 kHz), false = Raw; undefined from a server without it. */
     nfmVoice?: boolean;
     /** ★ TEF-style automatic demodulator bandwidth, and the width it has settled on (Hz). */
@@ -2074,6 +2077,7 @@ export class SpectrumClient {
             nb: msg.nb !== false,
             nbx: typeof msg.nbx === 'boolean' ? msg.nbx : undefined,
             agcNew: typeof msg.agcNew === 'boolean' ? msg.agcNew : undefined,   // ★★ b101 AGC New / Old (absent = not offered)
+            binaural: parseBinaural(msg.binaural),   // ★★ b101 Binaural AM / I/Q (absent = not offered)
             nfmVoice: typeof msg.nfmvoice === 'boolean' ? msg.nfmvoice : undefined,
             // ★ Only forward what the server actually stated. `undefined` travels through as
             //   "no opinion" and the renderer leaves that control alone.
@@ -3063,6 +3067,9 @@ export class SpectrumClient {
   setNoiseBlanker(on: boolean) { this._send({ type: 'nb', on }); }
   /** The audio-menu NOISE BLANKER — every mode but broadcast FM. */
   setNoiseBlankerHf(on: boolean) { this._send({ type: 'nbx', on }); }
+  /** ★★ b101 Binaural AM (LSB left, USB right) / Binaural I/Q (the two quadrature channels) — this listener's own; never
+   *  both (binauralModes.ts). */
+  setBinaural(am: boolean, iq: boolean) { this._send(binauralMsg(am, iq)); }
 
   // ── Coalesced view sender ──────────────────────────────────────────────────
 
