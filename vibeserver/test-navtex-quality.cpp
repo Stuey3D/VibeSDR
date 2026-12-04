@@ -8,6 +8,10 @@
 //  · the tap end to end: 0x08 slices + text + the 21-byte 0x07 → an index line with nqc/nqf/nql/nqd, snr, tl, tc, and the
 //    file's "Decode quality:" / "SNR" lines; the old 13-byte 0x07 → no split, the old title, nothing invented;
 //  · an OLD record (no fields) lists exactly as before.
+//  · ★★ 12-04 ISTANBUL'S ENDING: a message whose last line is NNN (the next message's phasing where the 4th N would be) is
+//    COMPLETE — closed by the next header, by 75 s of quiet, or at once by the decoder's 0x07 — with "NNNN" in its file
+//    and no "partial"; a message cut off anywhere else is still "[end lost]" and partial. And the title carries no
+//    "· DX 2,600 km" of its own: the item's measured "dx" (the badge) is the one distance.
 #include "vibe_bgdecode.h"
 #include <cstdio>
 #include <string>
@@ -134,6 +138,76 @@ int main() {
         const std::string l2 = s2.listJson("navtex", 10);
         ok(l2.find("2 repaired") != std::string::npos && l2.find("\"nqc\"") == std::string::npos && l2.find("\"snr\"") == std::string::npos && l2.find("\"tl\"") == std::string::npos,
            "an older server's 13-byte count: the old title, no split, no SNR — nothing invented");
+    }
+
+    std::printf("── 5. ★★ 12-04 a last line of NNN is an end (Istanbul, 4209 kHz) ──\n");
+    {
+        gallery::NavtexAsm a; std::vector<gallery::NavtexMsg> got;
+        a.onMessage = [&](const gallery::NavtexMsg& m) { got.push_back(m); };
+        int64_t t = 5000000;
+        a.push("ZCZC MA66\r\nDENIZCILERE DUYURULUR.\r\nNNN\r\n", t += 1000);
+        a.push("ZCZC MA58\r\nKARADENIZ\r\n", t += 3000);
+        ok(got.size() == 1 && !got[0].endLost && got[0].id == "MA66" && got[0].text == "DENIZCILERE DUYURULUR.",
+           "NNN, then the next header: the first message COMPLETE, the NNN read as its end (" + (got.empty() ? std::string("none") : got[0].text) + ")");
+        ok(!got.empty() && gallery::NavtexAsm::fileText(got[0], "").find("DUYURULUR.\nNNNN\n") != std::string::npos
+           && gallery::NavtexAsm::fileText(got[0], "").find("[end lost]") == std::string::npos, "...its file ends NNNN, not [end lost]");
+        a.push("1. ATIS EITIMI\r\nNNN", t += 1000);
+        a.tick(t + gallery::NavtexAsm::kEndLostMs + 1);
+        ok(got.size() == 2 && !got[1].endLost && got[1].text == "KARADENIZ\n1. ATIS EITIMI", "...NNN then 75 s of quiet: complete too");
+        got.clear();
+        // genuinely cut off — mid-line, or a line that only HOLDS NNN — still [end lost]
+        a.push("ZCZC MA67\r\nDENIZCILERE DUY", t += 100000);
+        a.push("ZCZC MA68\r\nANNN\r\n", t += 1000);
+        a.push("ZCZC MA69\r\nNNN BIR\r\n", t += 1000);
+        a.push("ZCZC MA70\r\n", t += 1000);
+        ok(got.size() == 3 && got[0].endLost && got[1].endLost && got[2].endLost,
+           "cut off mid-line, or NNN only part of a line: still [end lost] (" + std::to_string(got.size()) + ")");
+        got.clear();
+        // ★ the decoder's 0x07 behind a last line of NNN closes it AT ONCE (endAtNnn) — and only then
+        a.push("KARADENIZ\r\nNNN\r\n", t += 1000);
+        ok(a.endAtNnn(t) && got.size() == 1 && !got[0].endLost && got[0].id == "MA70" && got[0].text == "KARADENIZ", "endAtNnn: the NNN message closed at once, complete");
+        a.push("ZCZC MA71\r\nKARADEN", t += 1000);
+        ok(!a.endAtNnn(t) && got.size() == 1, "...and not a message still arriving mid-line");
+    }
+    std::printf("── 6. ★★ 12-04 the tap end to end: Istanbul's NNN + 0x07 → complete, counted; the title's own DX gone ──\n");
+    {
+        gallery::Store s; s.setDir(tmpDir("nnn")); s.setHome(51.5, -0.12);
+        gallery::Meta m; m.kind = "navtex"; m.origin = "background"; m.freqHz = 4209000; m.mode = "usb"; m.decoder = "navtex";
+        m.lat = 51.5; m.lon = -0.12;
+        auto be32 = [](uint32_t v, std::vector<uint8_t>& o) { o.push_back(v >> 24); o.push_back(v >> 16); o.push_back(v >> 8); o.push_back(v); };
+        {
+            auto tap = bg::makeGalleryTap(s, m);
+            tap->text("ZCZC MA66\r\n280947 LT EYL 26\r\nISTANBUL TURK RADYO\r\nNAVTEX DENIZCILERE 0948/26 SAYILI BILDIRI\r\n\r\nNNN\r\n");
+            std::vector<uint8_t> c{ 0x07 }; be32(120, c); be32(0, c); be32(0, c); be32(120, c); be32(0, c);
+            tap->frame(c.data(), c.size());
+            tap->text("ZCZC MA58\r\nISTANBUL TURK RADIO\r\nKARADENIZ\r\n1. SISMIK CALISMA");   // cut off: the decoder stops
+            tap->finish(false);
+        }
+        const std::string l = s.listJson("navtex", 10);
+        auto line = [&](const std::string& id) {   // the index line of the item whose file says ZCZC <id>
+            for (size_t p = 0; (p = l.find("{\"f\":", p)) != std::string::npos; p++) {
+                const size_t e = l.find('}', p); const std::string row = l.substr(p, e - p);
+                std::string path, ct, body; const size_t q = row.find("\"f\":\"") + 5;
+                if (s.resolve(row.substr(q, row.find('"', q) - q), path, ct)) { FILE* fp = std::fopen(path.c_str(), "r"); char b[4096]; size_t n = fp ? std::fread(b, 1, sizeof b, fp) : 0; if (fp) std::fclose(fp); body.assign(b, n); }
+                if (body.find("ZCZC " + id) != std::string::npos) return row + "\n" + body;
+            }
+            return std::string(); };
+        const std::string a = line("MA66"), b = line("MA58");
+        ok(!a.empty() && a.find("\"partial\":true") == std::string::npos && a.find("\nNNNN\n") != std::string::npos && a.find("[end lost]") == std::string::npos,
+           "the NNN message: complete, not partial, its file ending NNNN");
+        ok(a.find("\"nqc\":120") != std::string::npos && a.find("no errors") != std::string::npos, "...its 0x07 count attached (nqc 120, \"no errors\")");
+        ok(a.find("Istanbul") != std::string::npos && a.find("\"dx\":") != std::string::npos && a.find(" \xc2\xb7 DX ") == std::string::npos,
+           "...named Istanbul, the measured dx carried, NO \"· DX n km\" in its title or file: " + a.substr(a.find("\"title\""), 70));
+        ok(!b.empty() && b.find("\"partial\":true") != std::string::npos && b.find("[end lost]") != std::string::npos,
+           "the message cut off mid-line: still partial, [end lost]");
+    }
+    std::printf("── 7. ★★ 12-04 withoutDx (the title's own rounded distance) ──\n");
+    {
+        using A = gallery::NavtexAsm;
+        ok(A::withoutDx("M \xc2\xb7 Istanbul, Turkey \xf0\x9f\x87\xb9\xf0\x9f\x87\xb7 \xc2\xb7 DX 2,600 km") == "M \xc2\xb7 Istanbul, Turkey \xf0\x9f\x87\xb9\xf0\x9f\x87\xb7", "\"… · DX 2,600 km\" dropped");
+        ok(A::withoutDx("Q \xc2\xb7 Split, Croatia \xc2\xb7 DX 900 km \xc2\xb7 x") == "Q \xc2\xb7 Split, Croatia \xc2\xb7 x", "...in the middle too");
+        ok(A::withoutDx("B \xc2\xb7 Oostende, Belgium") == "B \xc2\xb7 Oostende, Belgium" && A::withoutDx("X \xc2\xb7 DX pedition") == "X \xc2\xb7 DX pedition",
+           "...nothing else touched");
     }
 
     if (fails) { std::printf("  %d FAILED\n", fails); return 1; }

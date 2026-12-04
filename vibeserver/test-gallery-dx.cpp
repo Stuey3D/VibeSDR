@@ -120,9 +120,16 @@ int main() {
         ok(num(j, "total") == 3 && numLast(j, "dx") == 2000, "DX ≥ 2,000 km: Tokyo, Boston, Bangkok (total 3), the answer says dx 2000");
         ok(j.find("Pinneberg") == std::string::npos && j.find("Northwood") == std::string::npos && j.find("FT8") == std::string::npos, "…and nothing local / unmeasured");
         ok(j.find("Bangkok") < j.find("Boston") && j.find("Boston") < j.find("Tokyo"), "…newest first"); }
+    { // ★★ 12-04 (Stuart) every measured item carries its distance, however near — the DX key alone uses the threshold
+        const std::string j = s.listJson("", 1, 0, std::string(), 0, 0, 0, gallery::ListView{ 0, gallery::Store::findWords("pinneberg"), false });
+        const size_t p = j.find("\"dx\":");
+        const int d = p == std::string::npos ? 0 : std::atoi(j.c_str() + p + 5);
+        ok(d == dwd, "a near item (Pinneberg, " + std::to_string(d) + " km) carries its dx too — the clients' plain distance chip"); }
     {   const std::string j = s.listJson("", 25, 0, std::string(), 0, 0, 0, gallery::ListView{ 2000, {}, true });
-        ok(j.find("Bangkok") < j.find("Tokyo") && j.find("Tokyo") < j.find("Boston") && j.find("\"sort\":\"dx\"") != std::string::npos,
-           "furthest first: Bangkok (" + std::to_string(bkk) + "), Tokyo (" + std::to_string(tokyo) + "), Boston"); }
+        // ★ 12-04 JMH's verified site (ITU, Kagoshima pref.) is a little further than Bangkok's: the order follows the numbers
+        const bool tokyoFirst = tokyo > bkk; const std::string a = tokyoFirst ? "Tokyo" : "Bangkok", b2 = tokyoFirst ? "Bangkok" : "Tokyo";
+        ok(j.find(a) < j.find(b2) && j.find(b2) < j.find("Boston") && j.find("\"sort\":\"dx\"") != std::string::npos,
+           "furthest first: " + a + ", " + b2 + " (Tokyo " + std::to_string(tokyo) + ", Bangkok " + std::to_string(bkk) + "), Boston"); }
     {   const std::string j = s.listJson("", 25, 0, std::string(), 0, 0, 0, gallery::ListView{ 5000, {}, false });
         ok(num(j, "total") == 3, "DX ≥ 5,000 km: still those three");
         const std::string k = s.listJson("wefax", 25, 0, std::string(), 0, 0, 0, gallery::ListView{ 9000, {}, false });
@@ -164,7 +171,7 @@ int main() {
         ok(s.indexText().find("furthest TS 9477 km\"") != std::string::npos && count(s.indexText(), "\"dx\":") == 33, "an NDB card saved with a place: no \"dx\" written");
         const std::string j = s.listJson("", 25, 0, std::string(), 0, 0, 0, gallery::ListView{ 1000, {}, false });
         ok(j.find(n) == std::string::npos && num(s.listJson("ndb", 25, 0), "total") == 1, "…and DX ≥ 1,000 km leaves it out (it is still listed under NDB)");
-        ok(num(s.listJson("", 25, 0), "dxMax") == bkk, "…nor does it raise dxMax (still Bangkok, " + std::to_string(bkk) + " km, not the NDB's 9,477)"); }
+        ok(num(s.listJson("", 25, 0), "dxMax") == std::max(tokyo, bkk), "…nor does it raise dxMax (still the furthest chart, " + std::to_string(std::max(tokyo, bkk)) + " km, not the NDB's 9,477)"); }
     rmTree(dir);
 
     std::printf("ROTATE (?rot=, vibe_gallery_rotate.h — the DWD schedule is sent sideways)\n");

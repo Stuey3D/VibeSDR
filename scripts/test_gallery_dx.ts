@@ -5,7 +5,7 @@
 //   node --no-warnings scripts/test_gallery_dx.ts
 import { readFileSync } from 'node:fs';
 import { GALLERY_DX_STEPS, GALLERY_DX_DEFAULT, galleryDxOf, galleryKm, galleryKnowsDx, galleryDxShown, galleryKnowsFind, galleryFindClean,
-         galleryViewQuery, galleryDxBadge, galleryDxLabel, galleryViewWords, galleryViewEmpty, galleryViewFooter, type GalleryDxView } from '../src/utils/galleryDx.ts';
+         galleryViewQuery, galleryDxBadge, galleryDistChip, galleryTitleText, galleryDxLabel, galleryViewWords, galleryViewEmpty, galleryViewFooter, type GalleryDxView } from '../src/utils/galleryDx.ts';
 import { galleryFilterQuery, galleryFilterWords } from '../src/utils/galleryAdmin.ts';
 
 let pass = 0, fail = 0;
@@ -63,14 +63,35 @@ ok(galleryFilterQuery({ ...base, view: v({ dx: true }), dxOk: false, findOk: fal
 ok(galleryFilterWords({ kindLabel: 'WEFAX', radioLabel: '', range: 'all', rangeOk: true, qfOk: false, qf: '', complete: false, noLoss: false,
                         view: v({ dx: true }), dxOk: true, findOk: true }) === 'WEFAX · DX ≥ 2,000 km', 'the confirm says the DX view');
 
+// ── ★★ 12-04 one distance: the title's own "· DX n km" goes where the item carries its measured dx (the badge) ──
+{
+  const t = 'M · Istanbul, Turkey 🇹🇷 · DX 2,600 km · Nav warning · #58';
+  ok(galleryTitleText(t, 2570) === 'M · Istanbul, Turkey 🇹🇷 · Nav warning · #58', 'an older server\'s title loses its "· DX 2,600 km" beside dx 2,570');
+  ok(galleryTitleText('S · Irakleio, Greece 🇬🇷 · DX 2,800 km', 2822) === 'S · Irakleio, Greece 🇬🇷', '…at the end of a title too');
+  ok(galleryTitleText(t, undefined) === t && galleryTitleText(t, 0) === t, '…kept where the item has no dx (no badge could say it)');
+  ok(galleryTitleText('Station M · Nav warning · #66', 2570) === 'Station M · Nav warning · #66', '…a title without one untouched');
+  ok(galleryTitleText('RTTY · DX pedition 14080 kHz', 900) === 'RTTY · DX pedition 14080 kHz', '…and nothing that only starts "DX"');
+}
+
+// ── ★★ 12-04 the distance on every measured item, once: DX badge at/over the threshold, a plain chip under it ──
+{
+  const a = galleryDistChip(1638, 2000), b = galleryDistChip(9555, 2000), c = galleryDistChip(2000, 2000);
+  ok(a?.text === '1,638 km' && a.dx === false, 'under the threshold: a plain "1,638 km" chip');
+  ok(b?.text === 'DX 9,555 km' && b.dx === true && c?.dx === true, '…at or over it: the DX badge ("DX 9,555 km"), never both');
+  ok(galleryDistChip(1638, 1000)?.dx === true, '…the threshold is the chosen one (1,000 km: Split is DX)');
+  ok(galleryDistChip(undefined, 2000) === null && galleryDistChip(0, 2000) === null, '…an unmeasured item: no chip at all');
+}
+
 // ── both clients wire it ──
 const web = readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');
 const html = readFileSync(new URL('../web/client/index.html', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
 for (const [name, src] of [['web', web], ['app', app]] as const) {
   ok(src.includes('galleryDxShown(j)') && src.includes('galleryKnowsFind(j)'), `${name}: the keys follow what the server says`);
-  ok(src.includes('galleryDxBadge(it.dx') && src.includes('galleryViewQuery('), `${name}: the badge on each card and the view in the query`);
+  ok(src.includes('galleryDistChip(it.dx') && src.includes('galleryDistChip(') && src.includes('galleryViewQuery('), `${name}: the distance chip / DX badge on each card and the view in the query`);
+  ok(!src.includes('galleryDxBadge('), `${name}: no second, badge-only path left`);
   ok(src.includes('GALLERY_DX_KEY'), `${name}: the threshold remembered`);
+  ok(src.includes('galleryTitleText(it.title, it.dx)'), `${name}: the list line's title without its own DX distance`);
   ok(/galleryFilterQuery\(\{[^}]*view/.test(src), `${name}: DELETE ALL SHOWN reads the view`);
 }
 ok(html.includes('id="galDx"') && html.includes('.dxTag'), 'web: the #galDx row and the badge style');

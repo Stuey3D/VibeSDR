@@ -1597,6 +1597,10 @@ inline Store& shared() { static Store s; return s; }
 //    messages the box shows: ZCZC with ≥ 3 of 4 letters, a 4-character id with ≤ 2 lost; NNNN with ≥ 3 N's and the
 //    4th LOST ('_'); no NNNN → closed "[end lost]" by the next header, a lost lock, or 75 s of quiet; text before any
 //    header is a "[start lost]" message once it holds 16 letters/digits.
+// ★★ 12-04 …unless its last line is NNN: then it is COMPLETE, closed as an NNNN closes it (Istanbul, M on 4209 kHz, sends
+//    its messages back to back and the next one's phasing takes the fourth N's place — every message was "[end lost]"
+//    and PARTIAL at 20 dB). The decoder's own count (op 0x07) arrives as the station moves on (NavtexRx::endAtNnn_), and
+//    closes it at once (endAtNnn). A message cut off anywhere else is still "[end lost]".
 // ★ Bounded: a segment that never meets a boundary is closed at kSegMax (a stuck decoder printing noise all night).
 struct NavtexMsg {
     std::string id;           // B1B2B3B4, '_' where lost; empty = start lost
@@ -1724,6 +1728,16 @@ public:
             cut_.relocked = true;
         }
     }
+    /** ★★ 12-04 The decoder says a message has ended (its op 0x07) while the one arriving ends in a line of NNN — Istanbul's
+     *  ending (see above): it is closed now, complete, so the count that follows attaches to it. True when one was closed. */
+    bool endAtNnn(int64_t now) {
+        if (cut_.on && !cut_.relocked) return false;   // a lock loss in this stretch: its own rules decide
+        size_t at = 0;
+        if (!nnnLast(seg_, at) || !(inMsg_ || alnum(seg_.substr(0, at)) >= kOrphanMin)) return false;
+        finish(build(seg_.substr(0, at), false, at + 3));   // ★ its slices: up to the last N, as at an NNNN
+        seg_.clear(); sl_.clear(); sliceSec_ = 1; pend_ = Sl{ 0, 0, 0 }; pendN_ = 0; inMsg_ = false; scanFrom_ = 0; segStartedAt_ = now; cut_ = Cut();
+        return true;
+    }
     /** The decoder stopped: what was arriving is saved as far as it got (end lost). */
     void flush() {
         if (inMsg_ || alnum(seg_) >= kOrphanMin) finish(build(seg_, true));
@@ -1760,12 +1774,25 @@ public:
             default: return b2 >= 'A' && b2 <= 'Z' ? std::string("Subject ") + b2 : "Subject ?";
         }
     }
+    /** ★★ 12-04 "M · Istanbul, Turkey 🇹🇷 · DX 2,600 km" → "M · Istanbul, Turkey 🇹🇷". The gallery item carries the measured
+     *  distance itself ("dx", vibe_gallery_dx.h — 2,570 km) and the clients draw it as the DX badge; the label's own
+     *  rounded figure beside it read as a second, different distance. The label keeps it where no badge is (the box). */
+    static std::string withoutDx(const std::string& label) {
+        static const std::string kSeg = " \xc2\xb7 DX ";
+        const size_t p = label.find(kSeg);
+        if (p == std::string::npos) return label;
+        size_t e = p + kSeg.size();
+        while (e < label.size() && (std::isdigit((unsigned char)label[e]) || label[e] == ',')) e++;
+        if (e == p + kSeg.size() || label.compare(e, 3, " km") != 0) return label;
+        return label.substr(0, p) + label.substr(e + 3);
+    }
     /** "Station G · Met warning · #98 · 2 repaired" — navtexTitle(); "B · Oostende, Belgium 🇧🇪 · …" once m.station is set. */
     static std::string title(const NavtexMsg& m) {
         const std::string mid = "\xc2\xb7";
+        const std::string station = withoutDx(m.station);
         // ★ 2026-11-01: a start-lost message its own text names (navtex::startLostLabel) — "Start lost · N · Suspected Piombino…"
-        if (m.startLost) return m.station.empty() ? std::string("Start lost") : "Start lost " + mid + " " + m.station;
-        std::string t = !m.station.empty() ? m.station
+        if (m.startLost) return station.empty() ? std::string("Start lost") : "Start lost " + mid + " " + station;
+        std::string t = !station.empty() ? station
                       : std::string("Station ") + (m.id.size() == 4 && m.id[0] >= 'A' && m.id[0] <= 'Z' ? std::string(1, m.id[0]) : "?");
         t += " " + mid + " " + subject(m.id.size() == 4 ? m.id[1] : '?');
         const bool serial = m.id.size() == 4 && std::isdigit((unsigned char)m.id[2]) && std::isdigit((unsigned char)m.id[3]);
@@ -1829,6 +1856,15 @@ private:
         end = j + 4;
         return 1;
     }
+    /** ★★ 12-04 The text's last line (trailing blanks aside) is exactly NNN: `at` = where that line's NNN begins. */
+    static bool nnnLast(const std::string& s, size_t& at) {
+        size_t e = s.size();
+        while (e > 0 && spaceCh(s[e - 1])) e--;
+        if (e < 3 || s.compare(e - 3, 3, "NNN") != 0) return false;
+        if (e > 3 && s[e - 4] != '\r' && s[e - 4] != '\n') return false;
+        at = e - 3;
+        return true;
+    }
     static bool nnnnAt(const std::string& s, size_t i) {
         if (i + 4 > s.size()) return false;
         int n = 0;
@@ -1886,7 +1922,12 @@ private:
         m.snr = m.sigDbfs - m.noiseDbfs; m.minSnr = (int)std::lround(std::max(-99.0, lo));
         m.redPct = all ? (int)std::lround(100.0 * red / all) : 0;
     }
-    NavtexMsg build(const std::string& body, bool endLost, size_t upto = std::string::npos) {
+    NavtexMsg build(const std::string& raw, bool endLost, size_t upto = std::string::npos) {
+        // ★★ 12-04 an end "lost" whose last line is NNN is no loss: complete, the NNN read as its NNNN (see above)
+        size_t nnn = 0;
+        const bool atNnn = endLost && nnnLast(raw, nnn);
+        if (atNnn) endLost = false;
+        const std::string body = atNnn ? raw.substr(0, nnn) : raw;
         NavtexMsg m;
         m.text = cleanText(body);
         quality(m, body, upto);

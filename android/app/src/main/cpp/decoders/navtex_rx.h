@@ -26,6 +26,11 @@
 //    reads as a phasing signal while the other is a character is a misread, else the word the summed soft values
 //    favour; one valid → it; none → the most likely of the 35 words over the summed soft values of both copies,
 //    '_' when the runner-up is too close (ITU-R M.476: the error symbol), and nothing at all in phasing.
+//  • ★★ THE END OF A TRANSMISSION (12-04, Istanbul 4209 kHz): the input falling silent before the RX copies of the last
+//    characters arrive no longer loses them — each is printed from the single copy that came (its DX), as one repaired.
+//    And a message whose last line is NNN (three N's, then the station's phasing or idle, or the lock gone) is ended as
+//    one ending NNNN is: Istanbul, sending messages back to back, puts the next message's phasing where the fourth N's
+//    two copies would be — nothing of it is on the air to decode.
 //  • Letters/figures shift back to letters after 5 s without a character; FIGURES + the bell code prints an apostrophe
 //    (French NAVTEX uses it so).
 //  • Counts (clean / repaired / failed, both-copies agreed / disagreed) and the SNR: per message (ZCZC … NNNN) and
@@ -77,7 +82,8 @@ public:
 
     std::function<void(char32_t)> onChar;
     std::function<void(int)> onState;
-    /** Once per NNNN, after its last N reached onChar: the message's counts. */
+    /** Once per NNNN, after its last N reached onChar: the message's counts. ★ Also once per message whose last line is
+     *  NNN when the station moves on (a phasing or idle signal, or the lock lost) — see the header's END OF A TRANSMISSION. */
     std::function<void(const Counts&)> onMessageEnd;
     /** Once a second (audio input): signal and noise, dBFS, the noise in the bit bandwidth (baud Hz). */
     std::function<void(double, double)> onSlice;
@@ -103,6 +109,9 @@ private:
     void bit_(float soft, const float* meas);
     void hypotheses_();
     void decodePair_(long long bD, long long bR, bool backfill);
+    void decodeSingle_(long long bD, long long bR);   // the RX copy will never come: the DX copy alone
+    void flushSingles_();                             // every pair whose DX copy is in and whose RX copy is not
+    void endAtNnn_();                                 // a last line of NNN, and the station has moved on: the end
     void emit_(uint8_t w, int kind, bool agreed, bool disagreed, long long bR);
     void print_(char32_t c);
     void setState_(int s);
@@ -150,6 +159,8 @@ private:
     int failRun_ = 0;
     float quality_ = 0.5f;
     char last4_[4] = {0, 0, 0, 0};
+    int lineN_ = -1;                     // N's since the last line break (-1: the line holds something else)
+    bool prevNnn_ = false;               // the last line with anything on it was exactly NNN, only line breaks since
     int state_ = -1;
     unsigned long resyncs_ = 0;
     // slices (a second of bit decisions)

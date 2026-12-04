@@ -101,7 +101,8 @@ void NavtexRx::processIq(const fsk::cf32* z, int n, float scale) {
 }
 
 void NavtexRx::run_(const fsk::Block& b) {
-    if (level_.quietSec() >= 0.1) { if (locked_) unlock_(); setState_(0); }
+    // ★★ 12-04: the input gone silent — the RX copies of the last characters will not come; each prints from its DX copy
+    if (level_.quietSec() >= 0.1) { if (locked_) { flushSingles_(); unlock_(); } setState_(0); }
     else if (state_ <= 0) setState_(locked_ ? ReadData : Hunting);
     if (b.n <= 0) return;
     front_.measCal(Km_, complexIn_);
@@ -304,7 +305,10 @@ void NavtexRx::hypotheses_() {
         else if (s > second) second = s;
     }
     if (!locked_) {
-        if (best >= kLock && best - second >= kLockMargin) lock_(bp, bph, bq);
+        /* ★★ 12-04 NEVER WHILE THE INPUT IS SILENT. A quiet input unlocks (run_) but leaves the scores, so the next bit
+         *  locked again on the old evidence and the backfill printed the message's last seconds a second time — over and
+         *  over, a block at a time ("ZCZC MA66 DENIZ" four times on a transmission cut off into silence). */
+        if (best >= kLock && best - second >= kLockMargin && level_.quietSec() < 0.1) lock_(bp, bph, bq);
     } else if (!(bp == lpol_ && bph == lp_ && bq == lq_)) {
         const float cur = score_[lpol_][lp_][lq_];
         if (best >= kLock && best - cur >= kSwitch) { ++resyncs_; lock_(bp, bph, bq); }
@@ -340,6 +344,7 @@ void NavtexRx::lock_(int pol, int p, int q) {
 
 void NavtexRx::unlock_() {
     if (!locked_) return;
+    endAtNnn_();   // ★ a last line of NNN, and the signal gone: that message has ended
     locked_ = false; ++resyncs_;
     inPhasing_ = true; failRun_ = 0;
     setState_(level_.quietSec() >= 0.1 ? NoSignal : Hunting);
@@ -397,7 +402,7 @@ void NavtexRx::measureBits_(long long bR, uint8_t w, long long bD) {
     if (!c.ok) return;
     const bool physInv = inverted_ != (lpol_ == 1);
     for (long long base : { bD, bR }) {
-        if (base < nb_ - kBits + 8) continue;
+        if (base < nb_ - kBits + 8 || base > nb_ - 1) continue;   // ★ a copy that never came (decodeSingle_) is not measured
         for (int i = 0; i < 7; ++i) {
             const float* m = meas_[(size_t)((base - 6 + i) & (kBits - 1))];
             const bool mark = (w >> i) & 1, upper = mark != physInv;
@@ -413,6 +418,7 @@ void NavtexRx::emit_(uint8_t w, int kind, bool agreed, bool disagreed, long long
     if (kind != 2 && ccir476::isService(w)) {   // phasing and idle signals: nothing printed, nothing counted
         if (ccir476::isPhasing(w)) inPhasing_ = true;
         lastGoodBit_ = bR;
+        endAtNnn_();   // ★ phasing or idle after a last line of NNN: the station has moved on — that message has ended
         return;
     }
     if (kind == 2) {
@@ -440,7 +446,13 @@ void NavtexRx::print_(char32_t c) {
     // ★ below this quality what would print is mostly guesswork: nothing is printed (the counts still see it)
     if (quality_ < kQualityPrint) return;
     if (onChar) onChar(c);
-    if (c == U'\r' || c == U'\n') return;        // ZCZC / NNNN are read on the characters, line ends aside
+    if (c == U'\r' || c == U'\n') {               // ZCZC / NNNN are read on the characters, line ends aside
+        if (lineN_ != 0) prevNnn_ = lineN_ == 3;   // ★ an empty line keeps what the last full one was
+        lineN_ = 0;
+        return;
+    }
+    lineN_ = (c == U'N' && lineN_ >= 0) ? lineN_ + 1 : -1;
+    prevNnn_ = false;
     last4_[0] = last4_[1]; last4_[1] = last4_[2]; last4_[2] = last4_[3]; last4_[3] = (char)c;
     if (last4_[0] == 'Z' && last4_[1] == 'C' && last4_[2] == 'Z' && last4_[3] == 'C') {
         message = Counts();
@@ -449,6 +461,53 @@ void NavtexRx::print_(char32_t c) {
         message = Counts();
         last4_[3] = 0;
         if (onMessageEnd) onMessageEnd(lastMessage);
+    }
+}
+
+/* ★★ NNN — AN END ALL THE SAME (12-04). Istanbul (M, 4209 kHz) sends its messages back to back, and the fourth N of every
+ * one but the last of a run is not on the air: the next message's phasing takes the place of both its copies (a lone DX
+ * copy would print — see decodeSingle_ and the FEC rules). So a message whose last line is exactly NNN, with nothing but
+ * line breaks after it, ends when the station moves on: a phasing or idle signal decoded, or the lock lost. Nothing is
+ * printed for the missing N — the text stays what was received; the counts go out exactly as at an NNNN. */
+void NavtexRx::endAtNnn_() {
+    if (!(lineN_ == 3 || (lineN_ == 0 && prevNnn_))) return;
+    lineN_ = -1; prevNnn_ = false;
+    last4_[0] = last4_[1] = last4_[2] = last4_[3] = 0;
+    lastMessage = message;
+    message = Counts();
+    if (onMessageEnd) onMessageEnd(lastMessage);
+}
+
+/** ★★ The RX copy of this character will never come (the input fell silent): the DX copy alone — it, if valid, as one
+ *  repaired; else the most likely word over its soft values when clear of the runner-up; else lost. */
+void NavtexRx::decodeSingle_(long long bD, long long bR) {
+    nextFrom_ = bR + 14;
+    const float sg = lpol_ == 1 ? -1.0f : 1.0f;
+    float sD[7]; uint8_t wD = 0;
+    for (int i = 0; i < 7; ++i) {
+        sD[i] = sg * bs_[(size_t)((bD - 6 + i) & (kBits - 1))];
+        if (sD[i] > 0) wD |= (uint8_t)(1 << i);
+    }
+    uint8_t w = 0; int kind = 2;
+    if (ccir476::valid(wD)) { w = wD; kind = 1; }
+    else if (opt_.mlFec) {
+        const uint8_t* ws = ccir476::words();
+        float b1 = -1e30f, b2 = -1e30f; uint8_t ml = 0;
+        for (int k = 0; k < 35; ++k) {
+            float m = 0; for (int i = 0; i < 7; ++i) if (ws[k] >> i & 1) m += sD[i];
+            if (m > b1) { b2 = b1; b1 = m; ml = ws[k]; } else if (m > b2) b2 = m;
+        }
+        if (b1 - b2 >= kMlMargin) { w = ml; kind = 1; }
+    }
+    emit_(w, kind, false, false, bR);
+}
+
+/** Every character whose DX copy is in and whose RX copy is not — at most the last three (the RX copy trails by 35 bits). */
+void NavtexRx::flushSingles_() {
+    for (long long r = nextFrom_; r - 35 <= nb_ - 1; r += 14) {
+        if (r - 35 < 6 || r - 35 < nb_ - kBits + 8) continue;
+        if (r <= nb_ - 1) continue;   // its RX copy is in: decodePair_ has had it
+        decodeSingle_(r - 35, r);
     }
 }
 

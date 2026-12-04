@@ -16,6 +16,10 @@
  *    • ZCZC is found with ≥ 3 of its 4 letters in place (the miss must be '_' or a letter, never a space or a line
  *      break), followed by the 4-character id. An id is accepted with up to two lost characters.
  *    • NNNN is found with ≥ 3 N's, the 4th lost ('_') — never another letter, so a word cannot end a message.
+ *    • ★★ 12-04 A last line of exactly NNN is an end too (Istanbul, M on 4209 kHz, sends its messages back to back and
+ *      the next one's phasing takes the fourth N's place — every message was "[end lost]" at 20 dB): when such a message
+ *      is closed (next header, lock loss, silence) it is COMPLETE; and the server's count (op 0x07, which its decoder
+ *      now sends as the station moves on) closes it at once (setFec). Anything else unfinished is still "[end lost]".
  *    • No NNNN at all: the message is closed "[end lost]" when the NEXT header arrives, when the server's decoder
  *      LOSES ITS LOCK (lockState() — VibeServer only), or after END_LOST_MS of silence (tick()).
  *    • Text before any header (the box was opened mid-message) is a message of its own, "[start lost]" — but only
@@ -260,6 +264,14 @@ function nnnnAt(s: string, i: number): boolean {
   return n >= 3;
 }
 
+/** ★★ 12-04 The text's last line (trailing blanks aside) is exactly NNN: where that NNN begins, else -1. */
+export function navtexNnnLast(s: string): number {
+  const e = s.replace(/\s+$/, '').length;
+  if (e < 3 || s.slice(e - 3, e) !== 'NNN') return -1;
+  if (e > 3 && s[e - 4] !== '\r' && s[e - 4] !== '\n') return -1;
+  return e - 3;
+}
+
 function countLoss(text: string): { lost: number; chars: number } {
   let lost = 0, chars = 0;
   for (let k = 0; k < text.length; k++) {
@@ -358,9 +370,8 @@ export class NavtexAssembler {
     if (!this.lastTextAt || nowMs - this.lastTextAt < NAVTEX_END_LOST_MS) return false;
     // ★ Silent for good while the lock was lost: the message ends where it was lost.
     if (this.pendingCut && !this.pendingCut.relocked) return this.closeAtCut(nowMs);
-    const cur = this.current();
-    if (!cur) return false;
-    this.finish({ ...cur, endLost: true, done: true });
+    if (!this.current()) return false;
+    this.finish(this.build(this.seg, true, true));   // ★ 12-04 built afresh: a last line of NNN makes it complete
     this.seg = ''; this.inMsg = false; this.hdr = null; this.scanFrom = 0;
     this.clearSlices();
     this.version++;
@@ -445,10 +456,21 @@ export class NavtexAssembler {
    *  NNNN, on the same socket, so the message it belongs to is the one just closed by an NNNN. Attached only there:
    *  never to a message closed "[end lost]" (the server saw no NNNN either, so this is not its count), never to a
    *  "[start lost]" fragment (the server counted from ITS last boundary, which a joiner did not see), never twice.
-   *  Returns true when it was attached — the caller redraws. */
-  setFec(c: NavtexFec): boolean {
+   *  Returns true when it was attached, or a message ending NNN was closed by it — the caller redraws. */
+  setFec(c: NavtexFec, nowMs = Date.now()): boolean {
+    // ★★ 12-04 behind a last line of NNN (Istanbul's back-to-back ending): that message ends here — closed, then counted
+    let closed = false;
+    if (!(this.pendingCut && !this.pendingCut.relocked)) {
+      const at = navtexNnnLast(this.seg);
+      if (at >= 0 && (this.inMsg || alnum(this.seg.slice(0, at)) >= ORPHAN_MIN_ALNUM)) {
+        this.finish(this.build(this.seg.slice(0, at), true, false, at + 3));
+        this.seg = ''; this.inMsg = false; this.hdr = null; this.segStartedAt = nowMs; this.scanFrom = 0;
+        this.clearSlices();
+        this.version++; closed = true;
+      }
+    }
     const m = this.finished[this.finished.length - 1];
-    if (!m || !m.done || m.endLost || m.startLost || m.fec) return false;
+    if (!m || !m.done || m.endLost || m.startLost || m.fec) return closed;
     m.fec = { clean: c.clean, repaired: c.repaired, lost: c.lost };
     // ★ beta96: the longer count splits it by the two copies (display only)
     if (typeof c.agreed === 'number' && typeof c.disagreed === 'number') {
@@ -466,7 +488,11 @@ export class NavtexAssembler {
     if (this.finished.length > 2) this.finished.splice(0, this.finished.length - 2);
   }
 
-  private build(body: string, done: boolean, endLost: boolean, upto = Infinity): NavtexMessage {
+  private build(raw: string, done: boolean, endLost: boolean, upto = Infinity): NavtexMessage {
+    // ★★ 12-04 an end "lost" whose last line is NNN is no loss: complete, the NNN read as its NNNN (see the header)
+    const nnn = endLost ? navtexNnnLast(raw) : -1;
+    if (nnn >= 0) endLost = false;
+    const body = nnn >= 0 ? raw.slice(0, nnn) : raw;
     const text = cleanText(body);
     const { lost, chars } = countLoss(text);
     // ★ beta96: the slices that ended within this body (all of them for the live message), and a part-made last one
