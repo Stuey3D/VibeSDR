@@ -59,6 +59,7 @@ struct Scene {
     double noiseDb = -15;        // noise relative to the fax's
     double phaseAdv = -0.373;    // rad per period
     bool fax = true, carrier = false, dc = false;
+    bool tones = false;          // the WEFAX start tone (300 Hz black/white, 5–15 s) and stop tone (450 Hz, 25–30 s)
     std::vector<std::pair<double, double>> radarOn{ { 0, 1e9 } };   // seconds
     double secs = 30;
     unsigned seed = 7;
@@ -96,7 +97,10 @@ static Synth makeScene(const Scene& s) {
         cf rest(0, 0);
         if (s.fax) {
             if (--pixLeft <= 0) { pixLeft = (int)(s.rate / 3618.0) + (u(rng) < std::fmod(s.rate / 3618.0, 1.0) ? 1 : 0); pix += 0.35 * (u(rng) - 0.5); pix = std::min(1.0, std::max(0.0, pix)); if (u(rng) < 0.02) pix = u(rng) < 0.5 ? 0 : 1; }
-            fph += 2 * M_PI * (1500 + 800 * pix) / s.rate; if (fph > M_PI) fph -= 2 * M_PI;
+            double grey = pix;
+            if (s.tones && t >= 5 && t < 15) grey = std::fmod(t * 300.0, 1.0) < 0.5 ? 0.0 : 1.0;
+            if (s.tones && t >= 25 && t < 30) grey = std::fmod(t * 450.0, 1.0) < 0.5 ? 0.0 : 1.0;
+            fph += 2 * M_PI * (1500 + 800 * grey) / s.rate; if (fph > M_PI) fph -= 2 * M_PI;
             rest += cf((float)(faxA * std::cos(fph)), (float)(faxA * std::sin(fph)));
         }
         if (s.carrier) { const double p = 2 * M_PI * 1000.0 * t; rest += cf((float)(0.3 * std::cos(p)), (float)(0.3 * std::sin(p))); }
@@ -211,11 +215,13 @@ static void onOff() {
 
 static void noRadarBitIdentical() {
     std::printf("── NO radar: noise, the fax, a steady carrier, a DC offset — never engages, BIT-IDENTICAL\n");
-    struct C { const char* what; bool fax, carrier, dc; double noiseDb; } cs[] = {
-        { "noise only", false, false, false, 0 }, { "fax + noise", true, false, false, -15 },
-        { "fax + a strong steady carrier", true, true, false, -15 }, { "a carrier + DC + noise", false, true, true, -5 } };
+    struct C { const char* what; bool fax, carrier, dc; double noiseDb; bool tones; } cs[] = {
+        { "noise only", false, false, false, 0, false }, { "fax + noise", true, false, false, -15, false },
+        { "fax + a strong steady carrier", true, true, false, -15, false }, { "a carrier + DC + noise", false, true, true, -5, false },
+        // ★★★ Northwood 12-04: the START tone (300 Hz) read as a 100 Hz radar and was taken off — never again
+        { "fax with its START (300 Hz) and STOP (450 Hz) tones", true, false, false, -15, true } };
     for (const auto& c : cs) {
-        Scene sc; sc.secs = 40; sc.radarOn.clear(); sc.fax = c.fax; sc.carrier = c.carrier; sc.dc = c.dc; sc.noiseDb = c.noiseDb;
+        Scene sc; sc.secs = 40; sc.radarOn.clear(); sc.fax = c.fax; sc.carrier = c.carrier; sc.dc = c.dc; sc.noiseDb = c.noiseDb; sc.tones = c.tones;
         const Synth s = makeScene(sc);
         PeriodicCanceller pc; mk(pc);
         std::vector<cf> y = s.x; bool everChanged = false, everEngaged = false, everCand = false;

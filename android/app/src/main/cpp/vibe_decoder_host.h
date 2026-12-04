@@ -3192,7 +3192,9 @@ private:
     /** ★★★ b101 One tap block through the radar canceller, in place. A dial move starts it afresh (the radar's phase
      *  advance per period moves with the dial). Runs only while the tap is actually what the decoder reads. decMtx_ held. */
     bool radarLocked_(std::complex<float>* v, int n, double rate) {
-        if (!(hfIq_.load(std::memory_order_relaxed) || (audioOnTap() && tapSsb_.load(std::memory_order_relaxed)))) return false;
+        // ★ every tap block, from the first: a centred canceller is a fixed delay line, and a block let past it would put a
+        //   hole (and a 0.3 s jump) in the decoder's time — standing by costs almost nothing anyway
+        if (!(hfIq_.load(std::memory_order_relaxed) || audioOnTap())) return false;
         if (env_.dialHz) { const double d = env_.dialHz(); if (std::fabs(d - radarDial_) > 0.5) { if (radarDial_ != 0) radar_.reset(); radarDial_ = d; } }
         const bool was = radar_.engaged();
         radar_.process(reinterpret_cast<vibedsp::cf32*>(v), n, rate);

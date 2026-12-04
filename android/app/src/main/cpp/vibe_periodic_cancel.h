@@ -158,7 +158,8 @@ public:
     static constexpr double kOnRho = 0.45, kOnContrast = 0.30; ///< engage: |R(P)| and its excess over the median lag
     static constexpr double kOffRho = 0.25, kOffContrast = 0.15; ///< stay engaged down to these (hysteresis)
     static constexpr int kSustain = 3, kRelease = 3;           ///< checks in a row to engage / to release
-    static constexpr double kEngageDb = 1.0, kKeepDb = 0.3;    ///< the shadow must lower the IQ's power this much
+    static constexpr double kEngageDb = 2.0, kKeepDb = 0.5;    ///< the shadow must lower the IQ's power this much (Boston: 6–8 dB;
+                                                               ///< Northwood's false 100 Hz finds: ≈ 1 dB)
     static constexpr float kAlpha = 0.8f;                      ///< the template's memory (mean age 1/(1−α) = 5 periods)
     static constexpr double kGainPeriods = 2.0;                ///< the LS gain's memory, in periods
     static constexpr double kRampSec = 0.1;                    ///< engage / release ramp
@@ -626,7 +627,7 @@ private:
     }
 
     // ── detection ──
-    struct Found { bool ok = false; double P = 0, rho = 0, contrast = 0, phase = 0; };
+    struct Found { bool ok = false, fast = false; double P = 0, rho = 0, contrast = 0, phase = 0; };
     /** The complex autocorrelation r[L] = Σ x[n+L]·conj(x[n]) of the last win_ samples, by FFT (zero-padded: linear). */
     void autocorr_() {
         if (!fwd_) { fwd_.reset(new vibedsp::ComplexFFT(fftN_)); inv_.reset(new vibedsp::ComplexFFT(fftN_, true)); }
@@ -669,7 +670,7 @@ private:
         const double r0 = fa_[0].real();
         if (!(r0 > 0)) return f;
         rho_.resize((size_t)(lmax_ + 2));
-        for (int L = lmin_ - 1; L <= lmax_ + 1; ++L)
+        for (int L = 1; L <= lmax_ + 1; ++L)
             rho_[(size_t)L] = (float)(std::abs(fa_[(size_t)L]) / (r0 * (double)(win_ - L) / win_));
         int best = lmin_;
         for (int L = lmin_; L <= lmax_; ++L) if (rho_[(size_t)L] > rho_[(size_t)best]) best = L;
@@ -689,6 +690,25 @@ private:
         std::nth_element(med_.begin(), med_.begin() + med_.size() / 2, med_.end());
         const double med = med_[med_.size() / 2];
         f.rho = rho_[(size_t)P0]; f.contrast = f.rho - med;
+        // ★★ A PEAK ON THE SEARCH RANGE'S EDGE IS NO PERIOD (Northwood 12-04: a 100.0 Hz "radar" at exactly rate/kMaxHz —
+        //    something on the fax repeating at 100 Hz or faster — engaged and released five times over a clean chart and
+        //    cost it). The period must be a true local peak strictly inside the range.
+        if (P0 <= lmin_ + 1 || P0 >= lmax_ - 1 || !(rho_[(size_t)P0] > rho_[(size_t)(P0 - 1)] && rho_[(size_t)P0] > rho_[(size_t)(P0 + 1)])) f.fast = true;
+        // ★★★ NOT A RADAR IF IT REPEATS FASTER THAN kMaxHz (Northwood 12-04: the WEFAX START TONE — black / white at 300 Hz,
+        //     every 40 samples at 12 kS/s — is periodic at every multiple of its cycle, so it read as a 100 Hz "radar" and
+        //     was taken off; the stop tone, 450 Hz, the same). A signal that is just as periodic at a sub-multiple of P
+        //     below the searched range is a tone or a keyed pattern, never an OTH radar's sweep: left alone.
+        //     (Lags inside the zero-lag lobe — every band-limited signal is like itself a few samples on — do not count:
+        //     only a LOCAL PEAK beyond where |R| first falls under 0.3.)
+        int lobe = 1;
+        while (lobe < lmin_ && rho_[(size_t)lobe] >= 0.3f) ++lobe;
+        for (int k = 2; P0 / k > lobe + 1; ++k) {
+            const int c = (int)std::lround((double)P0 / k);
+            if (c >= lmin_) continue;
+            for (int L = std::max(lobe + 1, c - 2); L <= std::min(lmin_ - 1, c + 2); ++L)
+                if (rho_[(size_t)L] >= 0.5f * f.rho && rho_[(size_t)L] >= rho_[(size_t)(L - 1)] && rho_[(size_t)L] >= rho_[(size_t)(L + 1)]) { f.fast = true; break; }
+            if (f.fast) break;
+        }
         // refine: fractional at P, then at 2P, 4P … as far as the window allows — the error divides by k
         double P = peakIn_(P0 - 1.0, P0 + 1.0);
         const cf32 r1 = rAt_(P);
@@ -750,8 +770,8 @@ private:
             const double m = std::round(f.P / period_);
             if (m >= 2 && std::fabs(f.P / m - period_) < 0.5) f.P /= m;
         }
-        const bool on = f.ok && f.rho >= kOnRho && f.contrast >= kOnContrast;
-        const bool hold = f.ok && f.rho >= kOffRho && f.contrast >= kOffContrast;
+        const bool on = f.ok && !f.fast && f.rho >= kOnRho && f.contrast >= kOnContrast;
+        const bool hold = f.ok && !f.fast && f.rho >= kOffRho && f.contrast >= kOffContrast;
         // the shadow's figures
         if (comb && pinE_ > 0 && poutE_ > 0) info_.shadowDb = 10.0 * std::log10(pinE_ / poutE_);
         info_.gainMag = std::abs(g_);
