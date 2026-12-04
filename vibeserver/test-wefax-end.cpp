@@ -59,6 +59,32 @@ static void decoderNoise() {
     ok(starts == 2, "the next start tone began a new chart (" + std::to_string(starts) + " starts)");
 }
 
+/** ★★★ Guangzhou XSQ 12629.25 (12-02, −3 dB, 1809×3000): the margin bar, dark in every line, carried ~1,200 lines of noise
+ *  to the 3,000-line cap. A chart with a dark stripe 2/3 across, then noise in which the stripe runs on: ended within
+ *  the noise rule's time, the stripe notwithstanding. */
+static void decoderStripe() {
+    std::printf("── the decoder: a chart with a margin bar 2/3 across, then noise in which the bar persists\n");
+    Synth s; s.noise(SPL * 4); s.startTone(); s.phasing();
+    std::mt19937 r(9); std::uniform_real_distribution<double> u(0, 1);
+    auto line = [&](bool chart, int l) {
+        for (int i = 0; i < SPL; ++i) {
+            const double x = (double)i / SPL;
+            if (x > 0.66 && x < 0.71) { s.tone(0.0); continue; }   // the bar
+            if (chart) s.tone((l / 6 + i / 400) % 7 == 0 ? 0.0 : 1.0); else s.tone(u(r));
+        }
+    };
+    for (int l = 0; l < 300; ++l) line(true, l);
+    const size_t chartEnd = s.out.size();
+    for (int l = 0; l < 1500; ++l) line(false, l);
+    WefaxDecoder::Config c; c.autoStart = true; c.autoStop = true;
+    WefaxDecoder d(FS, c);
+    int ends = 0; size_t endAt = 0, pos = 0;
+    d.onEnd = [&] { ++ends; if (!endAt) endAt = pos; };
+    for (; pos < s.out.size(); pos += 4800) d.process(&s.out[pos], (int)std::min<size_t>(4800, s.out.size() - pos));
+    const double after = endAt > chartEnd ? (double)(endAt - chartEnd) / SPL : -1;
+    ok(ends == 1 && after > 0 && after <= 600, "ended " + std::to_string(after > 0 ? (int)after : -1) + " lines into the barred noise (≤ 600 — the 360-line rule after the likeness window drains; it ran to the 3,000 cap)");
+}
+
 struct Run {
     gallery::Store store; std::string dir;
     std::unique_ptr<DecoderHost> h;
@@ -138,6 +164,7 @@ static void hostMax() {
 
 int main() {
     decoderNoise();
+    decoderStripe();
     hostNoise();
     hostSilence();
     hostMax();

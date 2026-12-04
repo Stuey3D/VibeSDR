@@ -174,6 +174,9 @@ private:
 
     // line reading
     std::vector<float> win_, ones_, cosT_[3], sinT_[3], bins_, prevBins_, work_, cur_, prevC_;
+    std::vector<float> colEma_, colVar_;
+    std::vector<uint8_t> stripe_;
+    float prevBinStdL_ = 0;   // ★★★ b101 each bin's long-run level (a persistent stripe) — taken out before the likeness
     std::vector<float> cbins_, pbins2_;    // ★★ b101 this line's bins less their mean; the line above's, twice over (circular shifts)
     bool prevSays_ = false;                // the line above had something to compare with
     float prevBinStd_ = 0, prevPn_ = 0;
