@@ -460,7 +460,9 @@ export interface SDRCallbacks {
                       /** ★ NFM Voice (true) vs Raw; undefined from a server without the filter. */
                       nfmVoice?: boolean;
                       /** ★★ b101 AGC New (the hiss ease) / Old — THIS listener's; undefined from a server without it. */
-                      agcNew?: boolean }) => void;
+                      agcNew?: boolean;
+                      /** ★★ b101 THIS listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); undefined from a server without it. */
+                      hetNotch?: boolean }) => void;
   /** ★★★ FM de-emphasis (SECONDS: 0, 50e-6, 75e-6) and stereo as the SERVER is running them. Each is
    *  undefined when the server did not state it — an older server, where the control keeps its default. */
   onHwAudio?:   (s: { deemph?: number; stereo?: boolean }) => void;

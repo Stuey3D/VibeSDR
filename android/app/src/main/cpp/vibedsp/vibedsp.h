@@ -3352,6 +3352,9 @@ private:
 // same source the shim already has (USB/rtl_tcp); it calls back with fftshifted
 // spectrum dB rows and exact-48 kHz mono PCM. Phase 2 supports AM; more modes
 // land in later phases behind the same interface.
+class HetNotch;   // ★★ b101 the whistle notch (het_notch.h)
+/** Deletes a HetNotch where it is complete (pipeline.cpp) — RxPipeline's implicit constructor must not need it. */
+struct HetNotchDel { void operator()(HetNotch* p) const; };
 class RxPipeline {
 public:
     /** ★★ V12: SAM … AM_STEREO (and b101's DSB) are the synchronous AM family (SyncAm). They are APPENDED so every existing
@@ -4049,7 +4052,25 @@ public:
     bool amAutoChain() const { return amAutoChain_; }
     bool amAutoBandwidth() const { return amAutoBw_.load(std::memory_order_relaxed); }
     /** The AM family's lock / carrier offset / applied edges / pilot — a copy taken once per block. */
-    SyncAm::Status amSyncStatus() const { std::lock_guard<std::mutex> lk(amStMtx_); return amSt_; }
+    /** ★★ b101 the AM family's status; `notchHz` also reports the WHISTLE NOTCH (setHetNotch) while it cancels a tone and
+     *  SyncAm's own auto-bandwidth notch is not set — the readout every client already draws ("NOTCH 5015 Hz"). */
+    SyncAm::Status amSyncStatus() const {
+        SyncAm::Status s; { std::lock_guard<std::mutex> lk(amStMtx_); s = amSt_; }
+        if (s.notchHz == 0.0f) s.notchHz = hetHz_.load(std::memory_order_relaxed);
+        return s;
+    }
+    /** ★★ b101 THE WHISTLE NOTCH (het_notch.h): the AM family's carrier-aware heterodyne canceller — only where the channel
+     *  IQ shows a neighbour's carrier AND its beat stands out in the audio; otherwise the samples are not touched. ON by
+     *  default; the host sets each listener's choice. Applied after the AGC and the resampler, before the hiss ease and any
+     *  NR. Read at the next block. */
+    void setHetNotch(bool on) { hetOn_.store(on, std::memory_order_relaxed); }
+    bool hetNotch() const { return hetOn_.load(std::memory_order_relaxed); }
+    /** The most prominent tone being cancelled (audio Hz, negative = a neighbour below our carrier), 0 = none; and how many. */
+    float hetNotchHz() const { return hetHz_.load(std::memory_order_relaxed); }
+    int hetNotchTones() const { return hetTones_.load(std::memory_order_relaxed); }
+    /** INSIDE THE AUDIO CALLBACK ONLY: what the whistle notch subtracted from this (mono) block — `n` samples — or nullptr
+     *  when it changed nothing. A shared dial adds it back for a listener who switched the notch off. */
+    const float* hetEstimate(int& n) const { n = hetEstN_; return hetEstN_ > 0 ? hetEst_ : nullptr; }
     /** ★★ V12 SSB / CW auto bandwidth (AutoPassband) — the SAME switch as the AM family's (setAmAutoBandwidth): one
      *  AUTO per listener, acting in whichever mode can use it. The applied AUDIO passband (0 Hz = the dial's zero beat). */
     AutoPassband::Status autoPassbandStatus() const { std::lock_guard<std::mutex> lk(amStMtx_); return apbSt_; }
@@ -4265,6 +4286,16 @@ private:
     std::atomic<bool> hissOn_{false}, hissAdvise_{false}, hissHold_{false}, hissRetune_{false};
     std::atomic<float> hissDb_{0.0f}, hissCorner_{0.0f};
     void hissStep_(float* l, float* r, int n);
+    // ★★ b101 the whistle notch — the object is the demod thread's; the switch and readouts are atomics
+    std::unique_ptr<HetNotch, HetNotchDel> het_;
+    std::atomic<bool> hetOn_{true}, hetRetune_{false};
+    std::atomic<float> hetHz_{0.0f};
+    std::atomic<int> hetTones_{0};
+    const float* hetEst_ = nullptr;
+    int hetEstN_ = 0;
+    bool hetLive_ = false;
+    void hetFeed_(const cf32* ch, int nc);
+    void hetStep_(float* l, float* r, int n);
     bool lastAmStereo_ = false;
     std::unique_ptr<FmDemod> fm_;
     std::unique_ptr<SsbDemod> ssb_;

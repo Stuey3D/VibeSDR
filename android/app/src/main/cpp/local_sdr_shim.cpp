@@ -9058,6 +9058,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  radio): ON by default — a clean signal is untouched. On a shared dial the stream goes out without it and each
      *  client applies its own (the per-frame side info); a locked range's listeners keep theirs in ClientDsp::hissOn. */
     std::atomic<bool>  hissShared_{true};
+    /** ★★ b101 THE WHISTLE NOTCH on the one pipeline of a ONE-LISTENER radio (the `hetnotch` handler). A shared dial's
+     *  pipeline always runs it; each listener's choice is theirs (sessionFx_). */
+    std::atomic<bool>  hetShared_{true};
     std::atomic<bool>  hissDecHold_{false};             // ★★ b101 a decoder on the one pipeline's host (pktTapSync)
     bool               hissFedModem_ = false;           // ★★ b101 the last block went to a modem (onAudio's thread only)
     std::atomic<float> sharedChanSnr_{NAN}, nrLiveShared_{-1.0f};
@@ -11561,6 +11564,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /** ★★ b101 THIS LISTENER'S HISS EASE (vibedsp/hiss_ease.h; the `agcnew` handler: AGC New / Old) — ON for a new listener: a clean
          *  signal is untouched by it, so the default costs nobody anything. Re-applied on every rebuild below. */
         std::atomic<bool> hissOn{true};
+        /** ★★ b101 THIS LISTENER'S WHISTLE NOTCH (vibedsp/het_notch.h; the `hetnotch` handler) — the AM family's carrier-aware
+         *  heterodyne canceller, ON for a new listener (a station without a neighbour's whistle is untouched by it).
+         *  Re-applied on every rebuild below. */
+        std::atomic<bool> hetOn{true};
         std::string lastBwAuto;            // ★ V12 the last bwauto state this listener was sent (sendBwAuto)
         // ★★★ ADMIN IS PER LISTENER TOO, and the radio-wide flag it replaces was already
         //     DESCRIBED as "per connected client" while being one atomic for the whole process.
@@ -11741,6 +11748,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★ b101 the listener's AGC New / Old (the hiss ease): applied by their client from the side info; by the server
         //   only inside their own FxStream (server-side NR), before the NR as everywhere
         bool hissSet = false, hissOn = true;
+        // ★★ b101 the listener's WHISTLE NOTCH (vibedsp/het_notch.h): the shared pipeline runs it for everyone; a listener who
+        //   switched it off gets their own stream with what it subtracted added back (onAudioFxPerListener)
+        bool hetSet = false, hetOn = true;
     };
     std::map<std::string, SessionAudioFx> sessionFx_;
     /** Audio sockets that asked for the per-frame NR values (`/ws/audio?nrside=1`). Erased with sockSession. clientMtx. */
@@ -12785,6 +12795,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h));   // ★★★ b101 (pktTapSync)
               c->rx->setHissEaseHold(decoderHoldsHiss(h)); }   // ★★ b101 the hiss ease stands aside for any decoder
             c->rx->setHissEase(c->hissOn.load() && c->mode != "freedv");   // ★★ b101 this listener's AGC New (never a modem's input)
+            c->rx->setHetNotch(c->hetOn.load());   // ★★ b101 this listener's whistle notch (the AM family only)
             c->rx->setIms(c->imsOn.load());
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
@@ -14072,12 +14083,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::vector<float> fx;
         const float* out = pcm;
         int outFrames = frames;
-        if (ch == 1 && (c->notchOn.load() || c->nrOn.load())) {
+        /* ★★ b101 NOT IN THE AM FAMILY: the LMS hunter takes held notes out of music (Stuart 12-04). There the whistle notch
+         *  (vibedsp/het_notch.h, inside the listener's pipeline) does the job it was used for — only where a neighbour's
+         *  carrier explains the tone. */
+        const bool lmsNotch = c->notchOn.load() && !(c->rx && c->rx->amSyncActive());
+        if (ch == 1 && (lmsNotch || c->nrOn.load())) {
             fx.assign(pcm, pcm + frames);
             std::lock_guard<std::mutex> lk(c->fxMtx);
             // Notch BEFORE NR: it removes steady carriers, which NR would otherwise learn as
             // part of the noise floor and then preserve.
-            if (c->notchOn.load()) {
+            if (lmsNotch) {
                 if (!c->notchEng) c->notchEng = new AutoNotch();
                 c->notchEng->process(fx.data(), (int)fx.size());
             }
@@ -24009,6 +24024,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             rx.setHissEase(!spl && !perClientDsp() && hissShared_.load(std::memory_order_relaxed));
             rx.setHissEaseAdvise(spl);
             rx.setHissEaseHold(hissDecHold_.load(std::memory_order_relaxed) || hissFedModem_);
+            // ★★ b101 the whistle notch: a shared dial always runs it (a listener's OFF adds back what it took — see
+            //   onAudioFxPerListener); a one-listener radio follows that listener's choice
+            rx.setHetNotch(!perClientDsp() && (spl || hetShared_.load(std::memory_order_relaxed)));
         }
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
@@ -24226,8 +24244,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
 
-        // Auto notch (mono listening path, opt-in): removes steady tones before NR.
-        if (notchOn.load() && ch == 1) {
+        // Auto notch (mono listening path, opt-in): removes steady tones before NR. ★★ b101 not in the AM family (the
+        // whistle notch inside the pipeline stands in for it there — the LMS hunter takes held notes out of music).
+        if (notchOn.load() && ch == 1 && !rx.amSyncActive()) {
             std::lock_guard<std::mutex> lk(notchMtx);
             if (!notchEng) notchEng = new AutoNotch();
             std::vector<float> mono((size_t)count);
@@ -24307,6 +24326,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         using namespace vibe::nrside;
         const float g = audioGain.load();
         SideTag tag;
+        bool amFamNow = false;
         {
             using RM = vibedsp::RxPipeline::Mode;
             const RM m = rxModeDial();
@@ -24315,13 +24335,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tag.side.carrierDb = srcRx.carrierDb();
             tag.side.snrDb = sharedChanSnr_.load(std::memory_order_relaxed);
             tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : 0));
+            /* ★★ b101 THE AM FAMILY'S NOTCHING IS THE SERVER'S: its whistle notch (vibedsp/het_notch.h) already ran in the
+             *  pipeline — so a client must not run its LMS auto notch on these frames (it takes held notes out of music,
+             *  Stuart 12-04). "The server already notched this frame" is exactly what kServerNotch says; every client honours it. */
+            if (amFam) tag.side.flags |= kServerNotch;
+            amFamNow = amFam;
             // ★★ b101 AGC NEW: the dial's shelf for this block (advisory — the shared stream goes out without it); none
             //   while the audio is not the demodulator's (DRM, FreeDV, DV, DAB: nbTwinBlocked_ was set for this block)
             const bool demodAudio = !nbTwinBlocked_.load(std::memory_order_relaxed);
             tag.side.hissDb = demodAudio ? srcRx.hissEaseDb() : 0.0f;
             tag.side.hissHz = demodAudio ? srcRx.hissEaseCornerHz() : 0.0f;
         }
-        struct Want { bool nr = false, notch = false, au = false, hiss = false; float st = 0.5f; };
+        struct Want { bool nr = false, notch = false, au = false, hiss = false, unhet = false; float st = 0.5f; };
         struct Group { Want w; std::vector<std::shared_ptr<net::Socket>> socks; };
         std::map<std::string, Group> groups;
         std::vector<std::shared_ptr<net::Socket>> raw;
@@ -24346,11 +24371,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 else               { w.nr = !side && gNr && extras; w.st = gSt; w.au = false; (void)gAuto; }
                 if (f && f->notchSet) w.notch = f->notchOn && !f->notchAtClient;
                 else                  w.notch = !side && gNotch && extras;
-                if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
+                if (amFamNow) w.notch = false;   // ★★ b101 the LMS hunter never in the AM family (see kServerNotch above)
+                // ★★ b101 the whistle notch OFF for this listener: their own stream, with what it subtracted added back
+                w.unhet = amFamNow && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
+                if (!w.nr && !w.notch && !w.unhet) { raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
                 //   the server runs) — only a listener who chose it (a current client says so; an older app never does)
                 w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
-                const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
+                const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet || w.unhet)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
                 gr.socks.push_back(sk);
@@ -24366,6 +24394,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             else         { for (int i = 0; i < count; i++) pcm[i] = cvt(data[i].l); }
             sendAudioPcmSquelchAware(raw, pcm.data(), count, ch, rawEnc, tag.socks.empty() ? nullptr : &tag);
         }
+        int hetEstN = 0;
+        const float* hetEst = srcRx.hetEstimate(hetEstN);   // ★★ b101 valid inside this callback only — which this is
         std::lock_guard<std::mutex> lk(fxStreamsMtx_);
         const double now = Impl::nowSecs();
         for (auto& [key, gr] : groups) {
@@ -24375,6 +24405,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             fs.lastUsedS = now;
             std::vector<float> mono((size_t)count);
             for (int i = 0; i < count; i++) mono[i] = data[i].l * g;
+            // ★★ b101 whistle notch OFF: what the pipeline's canceller subtracted from THIS block, added back (exact to a
+            //   float's last bit — test-het-notch); nothing to add while it changed nothing
+            if (gr.w.unhet && hetEst && hetEstN == count) for (int i = 0; i < count; i++) mono[i] += hetEst[i] * g;
             const auto t0 = std::chrono::steady_clock::now();
             // ★★ b101 AGC New's shelf FIRST — where the server's own pipeline puts it (after the AGC, before notch / NR)
             if (gr.w.hiss) fs.hiss.apply(mono.data(), count, AUDIO_SR, tag.side.hissDb, tag.side.hissHz);
@@ -29035,6 +29068,37 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (was != on) LocalSdrShim::instance().broadcastHwInfo();
             return;
         }
+        /* ★★ b101 THE WHISTLE NOTCH (vibedsp/het_notch.h) — the AM family's carrier-aware heterodyne canceller; in the AM family
+         *  the clients' AUTO NOTCH key drives it (the LMS hunter does not run there: it takes held notes out of music). ON
+         *  for every listener by default; per listener and never gated — it shapes only this listener's audio:
+         *   · a locked range (own pipeline): ClientDsp::hetOn → their RxPipeline;
+         *   · a shared dial: the one pipeline runs it; OFF puts the listener on their own stream with what it subtracted added
+         *     back (onAudioFxPerListener);
+         *   · a one-listener radio: the one pipeline (hetShared_). */
+        if (type == "hetnotch") {
+            const bool on = jsonOn(msg);
+            logDsp("whistle notch", on);
+            if (auto dsp = dspFor(sock)) {
+                const bool was = dsp->hetOn.exchange(on);
+                if (dsp->rx) dsp->rx->setHetNotch(on);
+                if (was != on) sendHwInfo(sock);
+                return;
+            }
+            if (sharedFxPerListener()) {
+                const std::string ses = sessionOfSock(sock.get());
+                if (ses.empty()) return;
+                bool changed = false;
+                { std::lock_guard<std::mutex> lk(clientMtx);
+                  SessionAudioFx& f = sessionFx_[ses];
+                  changed = !f.hetSet || f.hetOn != on; f.hetSet = true; f.hetOn = on; }
+                if (changed) deferHwInfo(sock);
+                return;
+            }
+            const bool was = hetShared_.exchange(on);
+            rx.setHetNotch(on);
+            if (was != on) LocalSdrShim::instance().broadcastHwInfo();
+            return;
+        }
         if (type == "wsp") {
             logDsp("weak-signal NR", jsonOn(msg));
             perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, jsonOn(msg));
@@ -30026,6 +30090,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const bool noMaster = !myDsp && sharedFxPerListener() && !g_vsSharedExtras.load(std::memory_order_relaxed);
         j += std::string(",\"nr\":")    + ((haveFx && myFx.nrSet ? myFx.nrOn : (!noMaster && mine(&ClientDsp::nrOn, nrOn))) ? "true" : "false");
         j += std::string(",\"notch\":") + ((haveFx && myFx.notchSet ? myFx.notchOn : (!noMaster && mine(&ClientDsp::notchOn, notchOn))) ? "true" : "false");
+        /* ★★ b101 THE WHISTLE NOTCH — THIS listener's, and its presence is the capability: in the AM family a client's AUTO
+         *  NOTCH key shows and switches this (the `hetnotch` message) instead of the LMS notch. Not on an Icom (it
+         *  demodulates in the radio). */
+        if (!useIcom())
+            j += std::string(",\"hetNotch\":") + ((haveFx && myFx.hetSet ? myFx.hetOn : mine(&ClientDsp::hetOn, hetShared_)) ? "true" : "false");
         if (!myDsp && sharedFxPerListener()) j += std::string(",\"sharedExtras\":") + (g_vsSharedExtras.load() ? "true" : "false");
         if (haveFx && myFx.nrSet) j += std::string(",\"nrAt\":") + (myFx.nrAtClient ? "\"client\"" : "\"server\"");   // ★ b101
         /* ★★★ DE-EMPHASIS AND STEREO WERE ACCEPTED AND NEVER REPORTED — the same shape again (Stuart,

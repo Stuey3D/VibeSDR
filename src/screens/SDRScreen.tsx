@@ -494,6 +494,7 @@ const NFM_VOICE_KEY = 'lsv_nfm_voice';
 /** ★★ b101 AGC NEW / OLD (the hiss ease) — the listener's choice, remembered GLOBALLY like NFM Voice ('1' / '0'; absent =
  *  the server's default, NEW). Stated to a VibeServer once per connection when it differs (onFmDsp). */
 const AGC_NEW_KEY = 'lsv_agc_new';
+const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch: '0' = this listener switched it off
 /** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
 const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 /** ★ V12 BINAURAL TUNING — the listener's choice, '1' on; absent/'0' off (the default: it changes what you hear). */
@@ -1636,6 +1637,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [hwNrLive,      setHwNrLive]      = useState(-1);
   const hwNrAutoRef = useRef(false);
   const [hwNotch,       setHwNotch]       = useState(false);  // auto notch — LOCAL (shim)
+  /* ★★ b101 THE WHISTLE NOTCH (Stuart 12-04: the LMS auto notch takes held notes out of AM music). A VibeServer that
+   *  reports `hetNotch` runs a carrier-aware heterodyne canceller in the AM family — ON by default, acting only where the IQ
+   *  shows a neighbour's carrier and its beat is in the audio — and no LMS notch there. So in the AM family the AUTO NOTCH
+   *  row shows and switches THAT; every other mode / server, the LMS notch as before (the web page does the same). */
+  const [hetNotch, setHetNotch] = useState(true);
+  const [hetNotchKnown, setHetNotchKnown] = useState(false);
+  const hetNotchWantRef = useRef<boolean | null>(null);
+  const hetNotchSentRef = useRef(false);
+  const hetNotchPressAt = useRef(0);
+  useEffect(() => {
+    AsyncStorage.getItem(HET_NOTCH_KEY).then((v) => { if (v === '0' || v === '1') hetNotchWantRef.current = v === '1'; }).catch(() => {});
+  }, []);
   const [netNotch,      setNetNotch]      = useState(false);  // auto notch — NETWORK (UberSDR/OWRX/Kiwi)
   /** ★ 0 sensitive, 1 linear, 2 free — SDR++'s three modes. See AirspySource::GainMode.
    *  ★ DECLARED UP HERE WITH THE OTHER REMEMBERED HARDWARE SETTINGS, not down with the rest of the
@@ -2229,6 +2242,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
   }, [fmClient]);
+  const onHetNotch = useCallback((on: boolean) => {
+    hetNotchPressAt.current = Date.now(); hetNotchWantRef.current = on; setHetNotch(on);
+    (client.current as { setHetNotch?: (on: boolean) => void } | null)?.setHetNotch?.(on);
+    AsyncStorage.setItem(HET_NOTCH_KEY, on ? '1' : '0').catch(() => {});
+  }, []);
   const onAgcNew = useCallback((on: boolean) => {
     agcNewPressAt.current = Date.now(); agcNewWantRef.current = on; setAgcNew(on);
     (client.current as { setAgcNew?: (on: boolean) => void } | null)?.setAgcNew?.(on);
@@ -4125,6 +4143,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     bandwidthLow: -3000, bandwidthHigh: 3000,
     binCount: 1024, binBandwidth: 0, centerHz: 0, bwHz: 0,
   });
+  // ★★ b101 the AM family on a VibeServer that has the whistle notch: AUTO NOTCH is that (see hetNotch above)
+  const hetNotchMode = hetNotchKnown && isRemoteShim && isAmFamily(status.mode);
 
   /* ★ THE LOCK-SCREEN CARD GETS THE STATION'S OWN PICTURE — the RDS logo on FM, the service's
    *  logo in DAB. setStationLogo existed for FM-DX only; here it was never called (2026-09-14).
@@ -8671,7 +8691,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ A NEW SESSION starts at the server's default NFM audio, so the remembered choice must
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
-        agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
+        agcNewSentRef.current = false;
+        hetNotchSentRef.current = false;   // ★★ b101 …and the whistle notch: a new session starts ON — restate a remembered OFF   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
         // ★ V12 FreeDV: a new socket asks for the receiver's report again (the server answers once it is in FreeDV)
@@ -9671,6 +9692,17 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         tryRestateAutoBw();   // ★★ b101 the listener's remembered AUTO, once a connection
         if (typeof st.nbx === 'boolean') setFmNbx(st.nbx);
+        /* ★★ b101 THE WHISTLE NOTCH — the server's word, and the remembered OFF stated once a connection (as AGC New) */
+        if (typeof st.hetNotch === 'boolean') {
+          setHetNotchKnown(true);
+          const c = client.current as { setHetNotch?: (on: boolean) => void } | null;
+          if (!hetNotchSentRef.current) {
+            hetNotchSentRef.current = true;
+            const want = hetNotchWantRef.current ?? st.hetNotch;
+            if (want !== st.hetNotch) c?.setHetNotch?.(want);
+            setHetNotch(want);
+          } else if (Date.now() - hetNotchPressAt.current > 4000) setHetNotch(st.hetNotch);
+        }
         /* ★★ b101 AGC NEW / OLD — the server's word, and the remembered choice stated once a connection (as NFM Voice) */
         if (typeof st.agcNew === 'boolean') {
           setAgcNewKnown(true);
@@ -18205,7 +18237,7 @@ export default function SDRScreen({ route, navigation }: Props) {
            *   `fmNbx` is every mode BUT WFM, so it is not offered — or claimed — on broadcast FM. */
           dspNr={hwNrLevel > 0 || serverNrOn /* ★★ b101 a server's own NR lights it too (its mark + NR) */}
           dspNb={((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn}
-          dspAn={isLocal ? hwNotch : netNotch}
+          dspAn={hetNotchMode ? false : (isLocal ? hwNotch : netNotch)}
           onFreqTap={onFreqOpen}
           onModeTap={onModeOpen}
           freqUnit={freqUnit}
@@ -18959,7 +18991,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         localSquelch={hwSquelch}        onLocalSquelch={isLocal && !icom ? onLocalSquelch : undefined}
         kiwiSquelch={kiwiSquelch}       onKiwiSquelch={isKiwi ? onKiwiSquelch : undefined}
         localNR={hwNrLevel}             onLocalNR={isLocal ? askWrap(onLocalNR) : undefined}
-        notchOn={isLocal ? hwNotch : netNotch}   onNotch={isLocal ? askWrap(onLocalNotch) : onNetNotch}
+        notchOn={hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
+        onNotch={hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch)}
         eibiEnabled={eibiEnabled}        onEibiToggle={onEibiToggle}
         isFmMode={status.mode === 'fm' || status.mode === 'nfm'}
         serverDspEnabled={serverDspEnabled}
@@ -19598,7 +19631,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         kiwiSquelch={kiwiSquelch}        onKiwiSquelch={isKiwi ? onKiwiSquelch : undefined}
         fmSquelch={fmSquelch}            onFmSquelch={onFmSquelch}
         isFmMode={status.mode === 'fm' || status.mode === 'nfm'}
-        notchOn={isLocal ? hwNotch : netNotch}   onNotch={isLocal ? askWrap(onLocalNotch) : onNetNotch}
+        notchOn={hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
+        onNotch={hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch)}
         /* ★ V12 binaural tuning — offered only where an offset source exists: never DAB (or any whole-profile
              mode). (FM-DX is not this screen — it has no spectrum to read, and no row.) */
         binaural={binaural}

@@ -33,6 +33,7 @@ resampler.cpp
 stereo.cpp
 rds.cpp
 pipeline.cpp
+het_notch.cpp
 mpxmeasure.cpp
 iqclean.cpp
 spectrum_processor.cpp
