@@ -8,8 +8,18 @@
 //   3. the audio simply STOPS mid-chart → the watchdog ends it after its no-line time and the gallery saves it PARTIAL;
 //      midPicture() is false again;
 //   4. the hard maximum: a chart still "receiving" past the longest a chart can be is ended.
+//   5. ★★★ A BLANK TAIL (decoders/radiofax_blank.h — Pinneberg 7880, 12-04 08:17: the chart, then 1670 rows of DWD's idle
+//      carrier, plain white, to the 3000-line cap): the decoder ends it after kEndRows blank rows and the gallery saves the
+//      chart without them; a SPARSE chart (a frame round an empty ocean, labels 350 rows apart, one thin meridian alone)
+//      is never cut; and on the WEFAX corpus (~/VibeSDR-test-audio, when present) no chart is cut where content follows.
 // Silent.
 #include "vibe_bgdecode.h"
+#include "vibe_lrpt_burn.h"   // (a PNG reader for the corpus check)
+
+#include <dirent.h>
+#include <functional>
+#include <fstream>
+#include <sstream>
 
 #include <chrono>
 #include <cmath>
@@ -31,6 +41,14 @@ struct Synth {
     void noise(int n) { std::normal_distribution<double> g(0, 1); for (int i = 0; i < n; ++i) out.push_back((int16_t)std::lrint(std::max(-32000.0, std::min(32000.0, 9000.0 * g(rng))))); }
     void startTone(int lines = 10) { for (int k = 0; k < lines * SPL; ++k) tone(((k * 300 * 2) / FS) & 1 ? 1.0 : 0.0); }
     void phasing(int lines = 60) { for (int l = 0; l < lines; ++l) for (int i = 0; i < SPL; ++i) tone((double)i / SPL < 0.05 ? 1.0 : 0.0); }
+    void stopTone(int lines = 10) { for (int k = 0; k < lines * SPL; ++k) tone(((k * 450 * 2) / FS) & 1 ? 1.0 : 0.0); }
+    void flat(int lines, double v) { for (int k = 0; k < lines * SPL; ++k) tone(v); }
+    /** DWD's idle carrier after a chart (2320 Hz: whiter than white), a click — a short black dash — every `every` lines */
+    void idle(int lines, int every = 0) {
+        for (int l = 0; l < lines; ++l) for (int i = 0; i < SPL; ++i) tone(every && l % every == every / 2 && i >= 9000 && i < 9060 ? 0.0 : 1.025);
+    }
+    /** a SPARSE chart: white, and only what `ink(line, x)` (x 0 … 1 across the line) says is black */
+    template <class F> void sparse(int lines, F ink) { for (int l = 0; l < lines; ++l) for (int i = 0; i < SPL; ++i) tone(ink(l, (double)i / SPL) ? 0.0 : 1.0); }
     void chart(int lines, unsigned seed) {   // paper with strokes held a few lines (a chart, not static)
         std::mt19937 r(seed); std::vector<double> row(SPL, 1.0);
         for (int l = 0; l < lines; ++l) {
@@ -162,12 +180,130 @@ static void hostMax() {
     DecoderHost::wefaxMaxChartS() = 45.0 * 60.0;
 }
 
+// ── 5. a blank tail ──────────────────────────────────────────────────────────────────────────────────────────────────
+struct Seen { int starts = 0, stops = 0, ends = 0; uint32_t rowsAtEnd = 0, rows = 0; std::string endWhy; };
+static Seen runDecoder(const Synth& s) {
+    WefaxDecoder::Config c; c.autoStart = true; c.autoStop = true;
+    WefaxDecoder d(FS, c);
+    Seen v; std::string last;
+    d.onStart = [&] { ++v.starts; v.rows = 0; };
+    d.onLine = [&](uint32_t, uint32_t, const uint8_t*) { ++v.rows; };
+    d.onStop = [&] { ++v.stops; };
+    d.onDiag = [&](const std::string& t) { last = t; };
+    d.onEnd = [&] { if (!v.ends++) { v.rowsAtEnd = v.rows; v.endWhy = last; } };
+    for (size_t pos = 0; pos < s.out.size(); pos += 4800) d.process(&s.out[pos], (int)std::min<size_t>(4800, s.out.size() - pos));
+    return v;
+}
+
+static void decoderBlankTail() {
+    std::printf("── the decoder: a chart, its stop tone missed, then DWD's idle carrier (plain white, a click now and then)\n");
+    Synth s; s.noise(SPL * 4); s.startTone(); s.phasing(); s.chart(600, 11);
+    s.flat(20, 0.0);                 // the black after a stop signal (the stop itself not heard)
+    s.idle(1500, 170);               // 12½ minutes of white, a click every 170 lines
+    s.startTone(); s.phasing(); s.chart(100, 12);
+    const Seen v = runDecoder(s);
+    ok(v.ends == 1 && v.endWhy.find("blank") != std::string::npos, "ended once, on the blank tail (" + std::to_string(v.ends) + "): " + v.endWhy);
+    // (the black after the stop is as blank as the white: the run starts at the chart's foot)
+    const uint32_t want = 600 + (uint32_t)wefaxblank::kEndRows;
+    ok(v.rowsAtEnd + 12 >= want && v.rowsAtEnd <= want + 12, "…after " + std::to_string(v.rowsAtEnd) + " lines drawn (chart 600 + kEndRows " +
+       std::to_string(wefaxblank::kEndRows) + " of black and white), not the 3000-line cap");
+    ok(v.starts == 2, "the next start tone began a new chart (" + std::to_string(v.starts) + " starts)");
+}
+
+static void decoderSparse() {
+    std::printf("── the decoder: SPARSE charts (nothing but a frame / labels 350 rows apart / one thin meridian) are never cut\n");
+    const double px = 1.0 / 1809;   // one drawn pixel
+    struct Case { const char* what; std::function<bool(int, double)> ink; };
+    const Case cases[] = {
+        { "a 2-px frame round 900 rows of empty ocean", [px](int, double x) { return (x > 0.03 && x < 0.03 + 2 * px) || (x > 0.97 && x < 0.97 + 2 * px); } },
+        { "no frame, a label every 350 rows", [](int l, double x) { return l % 350 >= 340 && x > 0.4 && x < 0.47 && (int)(x * 600) % 3 == 0; } },
+        { "one 1-px meridian, nothing else", [px](int, double x) { return x > 0.5 && x < 0.5 + px; } },
+    };
+    for (const Case& k : cases) {
+        Synth s; s.noise(SPL * 4); s.startTone(); s.phasing(); s.chart(150, 21);
+        s.sparse(900, k.ink);
+        s.stopTone(11); s.flat(20, 0.0); s.noise(SPL * 20);
+        const Seen v = runDecoder(s);
+        ok(v.ends == 0 && v.stops == 1, std::string(k.what) + ": drawn to its stop tone (" + std::to_string(v.stops) + " stop, " +
+           std::to_string(v.ends) + " ended early" + (v.ends ? " — " + v.endWhy : std::string()) + ")");
+    }
+}
+
+static void hostBlankTail() {
+    std::printf("── through a host and the gallery: the blank tail is not saved\n");
+    Synth s; s.noise(SPL * 4); s.startTone(); s.phasing(); s.chart(300, 31); s.flat(20, 0.0); s.idle(1200, 0);
+    Run r("blank");
+    r.feed(s.out, 0, s.out.size());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const std::string j = r.list();
+    const size_t t = j.find("1809\xc3\x97");
+    const int h = t == std::string::npos ? -1 : std::atoi(j.c_str() + t + 6);
+    ok(r.items() == 1 && j.find("\"partial\":true") != std::string::npos, "one chart, saved PARTIAL as soon as the decoder ended it");
+    ok(h >= 300 && h <= 300 + wefaxblank::kMarginRows + 4, "…" + std::to_string(h) + " rows: the chart and " +
+       std::to_string(wefaxblank::kMarginRows) + " blank rows under it — not the " + std::to_string(300 + wefaxblank::kEndRows) + " drawn");
+    ok(!r.h->midPicture(), "midPicture() false");
+    r.h->shutdown();
+    // ★ a chart WITHOUT a tail through the same path: nothing ended early, nothing trimmed (bit for bit the old path)
+    Synth u; u.noise(SPL * 4); u.startTone(); u.phasing(); u.chart(300, 32); u.stopTone(11); u.flat(20, 0.0); u.noise(SPL * 60);
+    Run q("noblank");
+    q.feed(u.out, 0, u.out.size());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const std::string jq = q.list();
+    const size_t tq = jq.find("1809\xc3\x97");
+    const int hq = tq == std::string::npos ? -1 : std::atoi(jq.c_str() + tq + 6);
+    ok(q.items() == 1 && jq.find("\"partial\":true") == std::string::npos && hq >= 295 && hq <= 305,
+       "a chart with its stop tone: saved complete, untouched (" + std::to_string(hq) + " rows)");
+    q.h->shutdown();
+}
+
+/** ★ The corpus: every finished WEFAX chart under ~/VibeSDR-test-audio/wefax-* (1000+ from round the world). A chart the
+ *  blank rule would END must be a tail — cutAt keeps it short of nothing but blank rows and static marks. */
+static void corpus() {
+    const char* home = std::getenv("HOME");
+    const std::string root = std::string(home ? home : "") + "/VibeSDR-test-audio";
+    std::vector<std::string> files;
+    std::function<void(const std::string&, int)> walk = [&](const std::string& d, int depth) {
+        DIR* dir = opendir(d.c_str()); if (!dir) return;
+        while (dirent* e = readdir(dir)) {
+            const std::string n = e->d_name; if (n == "." || n == "..") continue;
+            const std::string p = d + "/" + n;
+            if (n.size() > 4 && n.compare(n.size() - 4, 4, ".png") == 0) files.push_back(p);
+            else if (depth < 4 && e->d_type == DT_DIR && (depth > 0 || n.rfind("wefax", 0) == 0)) walk(p, depth + 1);
+        }
+        closedir(dir);
+    };
+    walk(root, 0);
+    if (files.empty()) { std::printf("── the WEFAX corpus: not on this machine (%s) — skipped\n", root.c_str()); return; }
+    std::printf("── the WEFAX corpus: %zu charts\n", files.size());
+    int read = 0, ended = 0, cut = 0, falseTrim = 0;
+    for (const std::string& f : files) {
+        std::ifstream in(f, std::ios::binary); std::stringstream ss; ss << in.rdbuf();
+        int w = 0, h = 0; std::vector<uint8_t> rgb;
+        if (!vibelrpt::burn::decodeRgb(ss.str(), w, h, rgb).empty()) continue;
+        ++read;
+        std::vector<uint8_t> g((size_t)w * h);
+        for (size_t i = 0; i < g.size(); ++i) g[i] = rgb[i * 3];
+        wefaxblank::Tail t; bool end = false;
+        for (int y = 0; y < h && !end; ++y) { t.push(g.data() + (size_t)y * w, w); end = t.ended(); }
+        if (!end) continue;
+        ++ended;
+        const uint32_t c = wefaxblank::cutAt(g.data(), w, (uint32_t)h);
+        if (c < (uint32_t)h) ++cut; else { ++falseTrim; std::printf("    would end mid-chart: %s\n", f.c_str()); }
+    }
+    ok(read > 0 && falseTrim == 0, std::to_string(read) + " read: " + std::to_string(ended) + " would end, all of them blank tails (" +
+       std::to_string(cut) + " cut), " + std::to_string(falseTrim) + " ended with content after");
+}
+
 int main() {
     decoderNoise();
     decoderStripe();
     hostNoise();
     hostSilence();
     hostMax();
+    decoderBlankTail();
+    decoderSparse();
+    hostBlankTail();
+    corpus();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

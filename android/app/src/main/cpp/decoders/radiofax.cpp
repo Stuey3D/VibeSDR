@@ -428,6 +428,7 @@ void WefaxDecoder::beginPicture_() {
     inPicture_ = true; postStop_ = false; fromNoise_ = false; picChart_ = 0;
     outLine_ = 0; picOther_ = 0; noiseRun_ = 0;
     look_.clear(); lookOn_ = true;
+    blank_.reset();
     if (onStart) onStart();
 }
 
@@ -440,6 +441,7 @@ void WefaxDecoder::emit_(uint64_t raw) {
         std::memcpy(out_.data() + (W_ - shift_), b, (size_t)shift_);
     }
     if (onLine) onLine(outLine_, (uint32_t)W_, out_.data());
+    if (autoStart_) blank_.push(out_.data(), W_);   // ★★★ b101 (a listener's free run never ends on it: nothing kept)
     ++outLine_;
 }
 
@@ -666,6 +668,18 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
             if (onEnd) onEnd();   // ★★★ b101 …and the gallery's copy is saved now, PARTIAL — never held open for the next start
+        } else if (blank_.ended()) {
+            // ★★★ b101 A BLANK TAIL (radiofax_blank.h — Pinneberg 7880, 12-04 08:17: 1670 lines of plain white to the 3000-line
+            //     cap). A blank line is FLAT, so the noise rule never hears it; DWD's idle carrier (2320 Hz, whiter than white)
+            //     after a stop tone not acted on is page after page of it. kEndRows of nothing after the chart: it is over. The
+            //     gallery trims the blank rows (wefaxblank::cutAt, the same rows read the same way).
+            std::snprintf(b, sizeof b, "the chart has been blank for %u lines (plain paper or a steady carrier, no stop tone) "
+                          "\xe2\x80\x94 ended at line %u, waiting for the next", blank_.runRows(), blank_.from());
+            diag_(b);
+            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
+            look_.clear(); lookOn_ = false;
+            blank_.reset();
+            if (onEnd) onEnd();
         }
     }
 

@@ -37,6 +37,8 @@
 #include <string>
 #include <vector>
 
+#include "radiofax_blank.h"
+
 namespace vibe {
 
 class WefaxDecoder {
@@ -214,6 +216,7 @@ private:
     uint64_t nextEmit_ = 0;                      // the next raw line to draw
     uint32_t outLine_ = 0;                       // the next picture line number
     std::vector<uint8_t> out_;
+    wefaxblank::Tail blank_;                     // ★★★ b101 background: the drawn rows, for a blank tail (radiofax_blank.h)
 
     Stats stats_;
 };
