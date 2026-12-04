@@ -2207,6 +2207,7 @@ void RxPipeline::mainsStep_(float* l, float* r, int n) {
     if (!mains_) { mains_.reset(new MainsNotch()); mains_->configure((double)outRate_); mainsRate_ = outRate_; }
     if (mainsRate_ != outRate_) { mains_->configure((double)outRate_); mainsRate_ = outRate_; }
     mains_->setGridHz(mainsGrid_.load(std::memory_order_relaxed));
+    mains_->setWide(isAmFamily(mode_));   // ★★ v2: the AM family's hum rides the carrier, fading and wandering — the wide band-stop
     if (mainsRetune_.exchange(false, std::memory_order_relaxed)) mains_->reset();
     mains_->process(l, r, n);
     mainsLive_ = true;

@@ -16,6 +16,17 @@
 //     line found votes for f0 = f_k / k, the higher harmonics weighted by k²), and a phase-locked loop on the cancellers' own estimates
 //     FOLLOWS it — including the wander multipath puts on a received hum's phase (see pll_), so the notch can stay narrow
 //     and still sit on a line that moves.
+// ★★★ v2 (Stuart 12-04 on v1: "still audible in that recording but some of the harshness is dialled back"). The 7.335
+//     line is not a line at all once received: multipath makes its phase wander and its level fade (±0.6 Hz of skirt),
+//     and no canceller a fraction of a hertz wide can hold it (v1: −11 dB). So there are TWO widths, by mode (setWide):
+//       · NARROW (SSB; steady lines — local buzz): the synchronous canceller above, 0.6 Hz wide, almost no phase shift;
+//       · WIDE (the AM family, where the hum rides the carrier): a real 8th-order Butterworth band-stop per line, edges
+//         ±kNotchHz, in series — a real filter, so its response is exactly its design (a baseband estimate this wide
+//         would put the line's image back: −30 dB at best). 7.335: the line −42 dB (L) / −39 dB (R) over its background,
+//         ±2 Hz away ≤ 0.09 dB. Its centre follows the grid in kRedesignHz steps, each new band-stop settled beside the
+//         heard one and swapped where they agree.
+//     Either is switched in and out AT A ZERO CROSSING of what it removes, never faded (a fade beside a band-stop's edge
+//     phase dips the audio there for as long as it lasts).
 // ★★★ ONLY THE LINES THAT ARE THERE (Stuart 12-04: "if in the case of this recording its 50Hz only but no 100 150 200 dont
 //     notch where not needed"). The fundamental and every harmonic up to 3 kHz are judged INDEPENDENTLY, each against its
 //     OWN ±22 Hz background, on a ~6 s running average of ~2 s spectra of the input, every ~1 s: a harmonic standing ≥ kEngageDb over it for
@@ -47,13 +58,16 @@ public:
     static constexpr int   kMaxHarm = 64;          // 60 harmonics of 50 Hz to 3 kHz (50 of 60 Hz)
     static constexpr float kTopHz = 3000.0f;       // highest harmonic considered
     static constexpr float kEngageDb = 12.0f;      // a harmonic's line over its own ±22 Hz background (averaged spectrum)…
-    static constexpr int   kEngageHits = 3;        // …for this many analyses in a row (shadow from the first)
+    static constexpr int   kEngageHits = 3;        // …for this many analyses in a row (shadow from the first: the band-stop settles before it is heard)
     static constexpr int   kLowK = 6;              // harmonics above this need a low one on (see analyse_)
     static constexpr float kReleaseDb = 5.0f;      // switched out after kReleaseMiss analyses below this
-    static constexpr int   kReleaseMiss = 8;       //   (a fading station's hum fades with it: hold through the fade)
+    static constexpr int   kReleaseMiss = 20;      //   (a fading station's hum fades with it: hold through the fade — ~20 s)
     static constexpr float kAvgS = 6.0f;           // the analysis spectrum's running average (s)
-    static constexpr float kLpHz = 0.3f;           // each canceller's amplitude low-pass = half the notch's −3 dB width
-    static constexpr float kRampS = 0.3f;          // switch-in / switch-out ramp
+    static constexpr float kRedesignHz = 0.3f;    // a heard band-stop is re-centred only once its line has moved this far (it is ±1.1 Hz wide)
+    static constexpr int   kOrder = 4;             // the notch: an order-4 Butterworth prototype → an 8th-order band-stop (kSec = 4 biquads)
+    static constexpr float kJudgeHz = 0.3f;        // the narrow estimate that JUDGES a line (coherence, release, the loop)
+    static constexpr float kNotchHz = 1.1f;        // …its edges: ±1.1 Hz; ≈ −0.04 dB at ±2 Hz, < −20 dB over ±0.6 Hz
+    static constexpr float kRampS = 2.0f;          // (unused by the band-stop, which switches at a zero crossing — see process)
     static constexpr float kPdHz = 5.0f;           // the loop's phase detector low-pass
     static constexpr float kPllHz = 0.4f;          // the loop's natural frequency (phase) — chosen on the 7.335 file: 0.4–0.7 Hz all take ~12 dB off its line; above 0.5 the loop's jitter dents ±2 Hz by > 0.1 dB
     static constexpr float kMaxDevHz = 0.25f;      // f0 is searched within the grid ± this (grids hold ±0.2 Hz)
@@ -64,6 +78,13 @@ public:
     void configure(double audioFs);
     /** Forget every line (a retune, a mode change). Nothing is subtracted until the evidence returns. */
     void reset();
+    /** ★★ THE WIDTH (b101 v2, Stuart 12-04 on 7.335: "still audible … some of the harshness dialled back"). false = the
+     *  NARROW canceller: a fraction of a hertz, almost no phase shift around the line — for a steady line (local buzz,
+     *  hum in SSB audio). true = the WIDE band-stop (±kNotchHz, an 8th-order Butterworth): it holds a hum that wanders
+     *  and fades with multipath, as a transmitter's hum riding an AM carrier does — 7.335: −11 dB narrow, −40 wide. The
+     *  receivers choose by mode (the AM family: wide). A change resets. */
+    void setWide(bool wide);
+    bool wide() const { return wideAll_; }
     /** 50 or 60 (anything else = 50). A change resets. */
     void setGridHz(int hz);
     int gridHz() const { return grid_; }
@@ -85,28 +106,49 @@ private:
         int hits = 0, miss = 0;
         float promDb = 0.0f;
         float aLr = 0, aLi = 0, aRr = 0, aRi = 0;   // the estimate (half the line's amplitude), per channel — while unpacked
+        float nLr = 0, nLi = 0;                     // the narrow (kJudgeHz) estimate (left): what judges the line
         float bLr = 0, bLi = 0, bRr = 0, bRi = 0;   // the fast (kPdHz) estimates: the loop's detector + the fade clamp
         float noise = 0.0f;                         // the background's power in |A|² units (from the analysis)
         float g = 0.0f;                             // switch-in gain 0…1 — while unpacked
+        double bqL[4][2] = {}, bqR[4][2] = {};       // the band-stop's biquad states, per channel — while unpacked
+        double bqF = 0.0;                           // …and the centre it was designed for (0 = none yet)
+        long pN = -1; double pF = 0, pPrev = 0;     // a re-centring under way (designBs_) — while unpacked
+        double pq[4][4] = {}, pL[4][2] = {}, pR[4][2] = {};
     };
     double fs_ = 48000.0, fsd_ = 8000.0;
     int D_ = 6, grid_ = 50, K_ = 60;
     double f0_ = 50.0, phi_ = 0.0;    // the grid's tracked frequency; the reference phase at the next sample (wrapped)
     int bootN_ = 0;                   // analyses that have measured f0 before anything locked (they are averaged)
     double fl_ = 0.0;                 // the phase-locked loop's own frequency offset (the wander), Hz
-    float alpha_ = 0.0f, beta_ = 0.0f;   // each canceller's amplitude low-pass, and the loop detector's, per sample
+    float alpha_ = 0.0f, beta_ = 0.0f;
+    bool wideAll_ = false;            // setWide   // each canceller's amplitude low-pass, and the loop detector's, per sample
     float dg_ = 0.0f;                 // gain ramp per sample
     std::array<Harm, kMaxHarm> h_{};
     // ── the cancellers being run (estimating or subtracting), PACKED structure-of-arrays, padded to a multiple of 4 so
     //    the per-sample loop runs four harmonics abreast (NEON / SSE by the compiler; scalar where there is neither)
     alignas(16) float zr_[kMaxHarm], zi_[kMaxHarm], wr_[kMaxHarm], wi_[kMaxHarm];
     alignas(16) float aLr_[kMaxHarm], aLi_[kMaxHarm], aRr_[kMaxHarm], aRi_[kMaxHarm];
+    alignas(16) float nLr_[kMaxHarm], nLi_[kMaxHarm];
     alignas(16) float bLr_[kMaxHarm], bLi_[kMaxHarm], bRr_[kMaxHarm], bRi_[kMaxHarm];
     alignas(16) float g_[kMaxHarm], step_[kMaxHarm];
+    // each lane's band-stop: kSec biquads (b0 = b2, b1; a1, a2), its centre (Hz) and its states per channel
+    static constexpr int kSec = 4;
+    double bq0_[kMaxHarm][kSec], bq1_[kMaxHarm][kSec], bqA1_[kMaxHarm][kSec], bqA2_[kMaxHarm][kSec], bqF_[kMaxHarm];
+    double bqL_[kMaxHarm][kSec][2], bqR_[kMaxHarm][kSec][2];
+    double bqPrev_[kMaxHarm] = {};
+    unsigned char wide_[kMaxHarm] = {}, wideWant_[kMaxHarm] = {};
+    alignas(16) float enL_[kMaxHarm] = {}, enR_[kMaxHarm] = {};   // the narrow canceller's rebuilt line, this sample   // what each band-stop removed at the last sample (the switch waits for its zero crossing)
+    void designBs_(int q, double fHz);
+    void designInto_(double fHz, double* b0, double* b1, double* a1, double* a2) const;
+    // a re-centred band-stop settling beside the heard one (designBs_): coefficients, states, centre, samples run (-1 none)
+    double pq0_[kMaxHarm][kSec], pq1_[kMaxHarm][kSec], pA1_[kMaxHarm][kSec], pA2_[kMaxHarm][kSec], pF_[kMaxHarm];
+    double pL_[kMaxHarm][kSec][2], pR_[kMaxHarm][kSec][2], pPrev_[kMaxHarm] = {};
+    long pN_[kMaxHarm] = {}, pSettle_ = 72000;
+    unsigned char swapR_[kMaxHarm] = {};
     int pk_[kMaxHarm] = {};           // which harmonic (index into h_) each lane is; -1 = padding
     int nP_ = 0;                      // lanes in use (a multiple of 4)
     void unpack_();
-    void pack_();
+    void pack_(bool fromLanes = true);
     // ── the analysis on the input, decimated to ~8 kHz (linear-phase FIR)
     static constexpr int kTaps = 63;
     std::vector<float> fir_, hl_;     // taps; history 2 × kTaps (linear buffer, no modulo in the dot product)

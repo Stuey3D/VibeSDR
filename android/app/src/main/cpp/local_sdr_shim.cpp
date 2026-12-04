@@ -24557,6 +24557,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (gr.w.mains) {
                 if (!fs.mains) { fs.mains.reset(new vibedsp::MainsNotch()); fs.mains->configure(AUDIO_SR); }
                 fs.mains->setGridHz(gr.w.mainsHz);
+                fs.mains->setWide(amFamNow);   // ★★ v2: the AM family's (wandering) hum gets the wide band-stop, SSB's the narrow one
                 fs.mains->process(mono.data(), nullptr, count);
             } else fs.mains.reset();
             // ★★ b101 AGC New's shelf next — where the server's own pipeline puts it (after the AGC, before notch / NR)

@@ -218,7 +218,7 @@ static void recording() {
     std::vector<float> l, r;
     if (!readWav(path, l, r)) { std::printf("   NOT RUN (no %s)\n", path.c_str()); return; }
     std::vector<float> lo = l, ro = r;
-    MainsNotch mn; mn.configure(AFS); mn.setGridHz(50);
+    MainsNotch mn; mn.configure(AFS); mn.setGridHz(50); mn.setWide(true);   // SAM: the AM family's width, as the receivers set it
     bool otherOn = false; int firstOn = -1;
     runMn(mn, lo, &ro, [&](int sec, MainsNotch& m) {
         for (int k = 2; k <= 60; ++k) otherOn |= m.harmonicOn(k);
@@ -250,8 +250,8 @@ static void recording() {
         std::printf("      %s: 50 Hz line %+.1f → %+.1f dB over its background (power ±0.6 Hz %.1f dB) · outside ±2 Hz worst %.3f dB at %.1f Hz"
                     " · 100/150/200 Hz worst %.4f dB\n", c ? "R" : "L", pa, pb, dB(lineB / lineA), worst, wHz, h234);
         char t[160];
-        std::snprintf(t, sizeof t, "%s: the 50 Hz line falls ≥ 8 dB (%.1f dB, to %+.1f dB; a bare background reads ~+2…+4 here)", c ? "R" : "L", pa - pb, pb);
-        ok(pa - pb >= 8.0, t);
+        std::snprintf(t, sizeof t, "%s: the 50 Hz line falls ≥ 20 dB (%.1f dB, to %+.1f dB; a bare background reads ~+2…+4 here)", c ? "R" : "L", pa - pb, pb);
+        ok(pa - pb >= 20.0, t);
         std::snprintf(t, sizeof t, "%s: everything outside ±2 Hz of the hum lines within ±0.1 dB (20 Hz–4.5 kHz)", c ? "R" : "L");
         ok(worst <= 0.1, t);
         std::snprintf(t, sizeof t, "%s: 100 / 150 / 200 Hz within ±0.01 dB of the input", c ? "R" : "L");
@@ -275,13 +275,13 @@ static void recording() {
 }
 
 // ── 2. synthetic hum under programme ────────────────────────────────────────────────────────────────────────────────
-static void synthetic(int grid, const char* what, const std::vector<float>& prog, const std::vector<HumLine>& lines) {
+static void synthetic(int grid, const char* what, const std::vector<float>& prog, const std::vector<HumLine>& lines, bool wide = false) {
     const double secs = prog.size() / AFS;
     const auto h = hum(secs, grid, 0.2, secs, lines);
     std::vector<float> x(prog.size());
     for (size_t i = 0; i < x.size(); ++i) x[i] = prog[i] + h[i];
     std::vector<float> y = x;
-    MainsNotch mn; mn.configure(AFS); mn.setGridHz(grid);
+    MainsNotch mn; mn.configure(AFS); mn.setGridHz(grid); mn.setWide(wide);
     std::vector<int> seen(61, 0);
     runMn(mn, y, nullptr, [&](int sec, MainsNotch& m) {
         for (int k = 1; k <= 60; ++k) seen[k] |= m.harmonicOn(k);
@@ -298,7 +298,29 @@ static void synthetic(int grid, const char* what, const std::vector<float>& prog
     }
     std::printf("      %s: hum −%.1f dB · programme correlation %.4f → %.4f · switched in:%s Hz%s%s\n", what, dB(humIn / humOut), cIn, cOut,
                 on.c_str(), extras.empty() ? "" : " · of which NOT hum (programme partials ON a harmonic):", extras.c_str());
-    char t[200];
+    char t[220];
+    if (wide) {
+        /* ★★ v2 the WIDE band-stop is judged by the spectrum, as the recording is: its phase near a line (an 8th-order
+         *  notch's group delay, ~0.15 s at ±2 Hz) moves programme sitting a few hertz from a harmonic in TIME, which a
+         *  sample-by-sample correlation counts as damage though its level is untouched. So: the hum lines' power, and the
+         *  spectrum outside ±2 Hz of every grid harmonic; the correlation is reported. */
+        const int N = 1 << 18; const double bin = AFS / N;
+        const auto Px = spectrum(x, 20.0), Py = spectrum(y, 20.0);
+        double lx = 0, ly = 0, worst = 0, wHz = 0;
+        for (auto& L : lines) for (int k = (int)((L.k * grid - 0.6) / bin); k <= (int)((L.k * grid + 0.6) / bin); ++k) { lx += Px[k]; ly += Py[k]; }
+        for (int k = (int)(20 / bin); k <= (int)(4500 / bin); ++k) {
+            const double f = k * bin; bool near = false;
+            for (int h = 1; h <= 60; ++h) near |= std::fabs(f - grid * h) <= 2.0 + 0.2 * h;   // ±2 Hz of where the line has BEEN (it sweeps k × ±0.2 Hz)
+            if (!near && std::fabs(dB(Py[k] / Px[k])) > worst) { worst = std::fabs(dB(Py[k] / Px[k])); wHz = f; }
+        }
+        std::printf("        WIDE spectrum: hum lines −%.1f dB · outside ±2 Hz worst %.3f dB at %.1f Hz\n", dB(lx / ly), worst, wHz);
+        /* ★ 0.2 dB, not 0.1, HERE: this grid sweeps 0.4 Hz in the minute (k × that at harmonic k) and a heard band-stop
+         *  is re-centred in kRedesignHz steps, so its edge passes within ~2 Hz of programme a little further out than the
+         *  line ever goes. The recording (a real grid, steady to a few mHz) holds 0.1 dB — section 1. */
+        std::snprintf(t, sizeof t, "%s: the hum lines fall ≥ 20 dB, the spectrum outside ±2 Hz within 0.2 dB (a 0.4 Hz/min grid), nothing switched in that is not there", what);
+        ok(dB(lx / ly) >= 20.0 && worst <= 0.2 && !extraLow, t);
+        return;
+    }
     std::snprintf(t, sizeof t, "%s: the hum falls ≥ 10 dB, programme correlation ≥ 0.99, no low harmonic (≤ %d) switched in that is not there", what, MainsNotch::kLowK);
     ok(dB(humIn / humOut) >= 10.0 && cOut >= 0.99 && !extraLow, t);
 }
@@ -315,6 +337,9 @@ int main() {
         synthetic(50, "100 Hz-rate buzz (100…2000 Hz, 20 lines), speech+music", mix,
                   [] { std::vector<HumLine> v; for (int k = 2; k <= 40; k += 2) v.push_back({ k, 0.05 / std::sqrt((double)k) }); return v; }());
         synthetic(60, "60 Hz alone, weak (−34 dB), speech", sp, { { 1, 0.01 } });
+        // ★★ v2 the WIDE band-stop (the AM family's) on the same kind of programme
+        synthetic(50, "WIDE: 50 Hz + 100/150/250 Hz, speech", sp, { { 1, 0.03 }, { 2, 0.02 }, { 3, 0.015 }, { 5, 0.01 } }, true);
+        synthetic(60, "WIDE: 60 Hz + 180/300 Hz, music", mu, { { 1, 0.03 }, { 3, 0.015 }, { 5, 0.01 } }, true);
     }
 
     std::printf("── 3. the wrong grid, and no hum ──\n");
