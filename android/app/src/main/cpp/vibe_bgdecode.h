@@ -52,6 +52,7 @@
 #include "vibe_wefax_finish.h"     // ★ beta92 a WEFAX chart is saved auto-aligned and on clean paper, as the client draws it
 #include "vibe_wefax_noise.h"      // ★★ b101 …and only if it holds a picture somewhere (static pages are dropped, logged)
 #include "vibe_png.h"
+#include "vibe_gallery_live.h"   // ★★ b101 LIVE NOW — the live copy of a chart / picture / message (makeGalleryTap)
 #include "vibe_callsign_country.h"
 #include "vibedsp/vibedsp.h"
 
@@ -1251,6 +1252,12 @@ inline DecoderTapPtr makeGalleryTap(gallery::Store& st, const gallery::Meta& met
     }
     return nullptr;
 }
+/** ★★ b101 LIVE NOW (vibe_gallery_live.h): the same copy, teed for the kinds worth watching while they arrive — what the
+ *  decoder hosts' Env::tap asks for (background decoding's VFOs here, a listener's decoder in the shim). */
+inline DecoderTapPtr makeLiveGalleryTap(gallery::Store& st, const gallery::Meta& meta, std::function<double()> dial = nullptr,
+                                        std::function<void(const std::string&)> log = nullptr, const std::string& tag = "") {
+    return galive::tee(makeGalleryTap(st, meta, std::move(dial), std::move(log), tag), meta);
+}
 
 // ── Priority across the box: which background VFO gives way to a listener ───────────────────────────────────────
 /** ★★★ LISTENERS FIRST, BACKGROUND IN ITS OWN ORDER (Stuart, 2026-10-22: "background decoding gets a tier list drag the
@@ -1775,7 +1782,7 @@ public:
                     m.listenerOn = lo_;
                     m.lat = la0; m.lon = lo0;
                     m.lastItemAt = last;
-                    return makeGalleryTap(*st, m, nullptr, lg, tag);
+                    return makeLiveGalleryTap(*st, m, nullptr, lg, tag);   // ★★ b101 LIVE NOW
                 };
                 const double la = p_.lat, lo = p_.lon;
                 auto lo2 = listenerOnFlag_;
@@ -2624,7 +2631,7 @@ private:
                     m.profile = "Profile " + std::to_string(pi + 1);
                     m.listenerOn = lo_; m.lat = la0; m.lon = lo0; m.lastItemAt = last;
                     m.station = station;
-                    return makeGalleryTap(*st, m, nullptr, lg, tag);
+                    return makeLiveGalleryTap(*st, m, nullptr, lg, tag);   // ★★ b101 LIVE NOW
                 };
             }
             sb->host = std::make_shared<DecoderHost>(env, "bg:" + std::to_string(i) + ":" + wefaxst::khzText(f));

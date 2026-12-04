@@ -37611,7 +37611,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 m.freqHz = dial ? dial() : 0.0;
                 m.mode = modeOf();
                 m.lat = g_bgLat.load(); m.lon = g_bgLon.load();   // ★ names a NAVTEX station (vibe_navtex_stations.h)
-                return vibe::bg::makeGalleryTap(vibe::gallery::shared(), m, dial);
+                return vibe::bg::makeLiveGalleryTap(vibe::gallery::shared(), m, dial);   // ★★ b101 LIVE NOW (vibe_gallery_live.h)
             };
             // ★★ …and a listener's CW (V12 2026-10-25): the same summary of its spots, labelled CW.
             e.cwSpotTap = [dial, modeOf](bool skimmer) -> vibe::DecoderTapPtr {
