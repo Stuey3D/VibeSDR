@@ -24398,7 +24398,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // Audio NR (mono only, opt-in) — VoiceNR, in place with a fixed one-frame latency. The NR branch sends its
         // own frame, exactly as it always has.
         /* ★★★ b101 LINKED STEREO NR on the one pipeline: Binaural AM / AM stereo (two channels in the AM family) — one gain
-         *  per bin from the mid, on both ears (VoiceNR::processLinked). Sent as the mono NR branch below sends. WFM stereo
+         *  per bin from the two ears' mean power, on both ears (VoiceNR::processLinked). Sent as the mono NR branch below sends. WFM stereo
          *  as it always was (no NR). */
         if (nrOn.load() && ch == 2 && rx.amSyncActive()) {
             std::vector<float> lr((size_t)count * 2);
