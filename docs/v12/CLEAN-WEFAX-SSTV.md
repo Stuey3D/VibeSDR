@@ -621,3 +621,37 @@ the bars into streaks, not paper, because the pulse tails go on past the gate, a
 columns. Removing column means in the picture would erase real vertical lines (margins, grids, borders) on good charts.
 Neither passes "never harm a good chart". The noise gate ignores the bars (step 1), so a Boston chart under them is
 still kept.
+
+## A blank tail ends a chart (b101, 12-04) — `decoders/radiofax_blank.h`
+
+**The fault.** RX888, Pinneberg (DWD) 7880.0 kHz, 12-04 08:17 UTC: a clean surface-pressure chart (SNR ~25 dB) ends at
+line ~1330, then ~1670 rows of plain white to the 3000-line cap. DWD idles on an unmodulated carrier at 2320 Hz (whiter than
+white) between charts — the 31-minute capture of 7880 on 12-02 (`~/VibeSDR-test-audio/nr-buzzer-wefax-2026-12-02`) holds
+nothing else. A white line is FLAT to the decoder ("too little contrast to say chart or noise"), so it never reaches the
+chart / noise verdict, the picture's last verdict ("chart") holds, and the 360-line noise rule never fires.
+
+**How common.** Of the 216 Pinneberg pages in the RX888's gallery (12-01 … 12-04), 5 carried a blank tail of 425 … 1685
+rows (3853 and 7878 kHz, all PARTIAL — no stop tone acted on). Many more Pinneberg pages are PARTIAL at ~1300 rows: the
+same missed stop, ended by the noise rule on frequencies with no idle carrier.
+
+**The missed stop tone — not yet explained.** On 4 of the 5 the stop signal is visibly in the saved picture: 7 to 11 rows
+carrying 450 Hz (225 cycles a line; level up to 9.9 on the saved rows, 6 … 10 of 10 lines over 1.5), then ~20 rows of black, then
+white. So it was on the air and the decoder read those lines as non-tone (fewer than 7 of 10 over kToneLevel). The decoder
+fires on a synthetic 450 Hz stop of any swing (0 … 1 down to 0 … 0.15 grey), with noise, and through the FM tracking filter
+forced on. The drawn stop rows read DARK (mean 15–45 % grey) with a weak ripple — not the half-grey of a black/white
+alternation — so the real signal differs from the standard's in a way only a raw recording of a DWD stop will show. On the
+12-04 08:17 chart the radar canceller was engaged over the chart's foot and the FM tracker over the stop (the gallery's `ca`
+strip), but the 12-03 misses predate both. Unproven; the blank rule below ends such charts either way.
+
+**The rule.** A row is blank when every bin (≈ 9 px) is within 20 grey of the row's median bin (white paper, a black hold, a
+steady carrier). After ≥ 100 rows with content, 400 blank rows end a background chart (onEnd → 0x06, saved PARTIAL); ≤ 4
+marked rows in a row (a click, a dash of static) do not break the run, a longer group or > 10 % marks does, and the run must
+show no column structure (each bin's mean within 6 grey of the run's level — a faint meridian). The gallery cuts the same
+rows the same way (`wefaxblank::cutAt`, the decoder's own Tail over the saved rows), keeping 8 blank rows under the chart.
+400, not less: complete DWD charts carry up to 288 white rows at the foot before their stop tone (14:25 products); interior
+blank bands reach 112 rows.
+
+**Checked.** 1035 corpus charts + 216 Pinneberg pages: the rule ends 6 distinct pages, every one a blank tail (looked at);
+0 where content follows. test-wefax-end: a synthetic chart + idle carrier with clicks (ended at 600 + 400, the next start
+begins a new chart), three sparse charts (a 2-px frame round 900 empty rows, labels 350 rows apart, a lone 1-px meridian —
+all drawn to their stop tones), the host + gallery path (saved 308 rows, not 700), and a chart with a stop tone untouched.

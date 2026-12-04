@@ -52,6 +52,7 @@
 #include "vibe_sstv_quality.h"     // ★★ b101 an SSTV picture's SNR from the picture and its sync pulses
 #include "vibe_wefax_finish.h"     // ★ beta92 a WEFAX chart is saved auto-aligned and on clean paper, as the client draws it
 #include "vibe_wefax_noise.h"      // ★★ b101 …and only if it holds a picture somewhere (static pages are dropped, logged)
+#include "decoders/radiofax_blank.h"   // ★★★ b101 …and without a blank tail (plain paper / an idle carrier after the chart)
 #include "vibe_png.h"
 #include "vibe_gallery_live.h"   // ★★ b101 LIVE NOW — the live copy of a chart / picture / message (makeGalleryTap)
 #include "vibe_callsign_country.h"
@@ -400,6 +401,8 @@ public:
     size_t noiseReview() const { std::lock_guard<std::mutex> lk(m_); return noiseReview_; }
     /** ★★ b101 background pictures saved without the static at their foot (no stop tone) — for the tests. */
     size_t trimmed() const { std::lock_guard<std::mutex> lk(m_); return trimmed_; }
+    /** ★★★ b101 WEFAX pictures saved without a blank tail (decoders/radiofax_blank.h) — for the tests. */
+    size_t blankTrimmed() const { std::lock_guard<std::mutex> lk(m_); return blankTrimmed_; }
     /** ★★ b101 where a dropped page is said (background decoding: the VFO's log; else stderr). */
     void setLog(std::function<void(const std::string&)> f, std::string tag) { std::lock_guard<std::mutex> lk(m_); log_ = std::move(f); tag_ = std::move(tag); }
     /** The +5 dB "kept for review" line (dB, the capture's mean SNR). */
@@ -447,6 +450,25 @@ private:
             if (got_.size() > maxRow_) got_.resize(maxRow_);
         }
         quietFrom_ = kNoQuiet;
+        // ★★★ b101 …AND ONE THAT ENDED IN BLANK (Pinneberg 7880, 12-04 08:17: the chart, then 1670 rows of DWD's idle carrier —
+        //     plain white — to the 3000-line cap; decoders/radiofax_blank.h). The decoder now ends a background chart after
+        //     wefaxblank::kEndRows blank rows; here the blank rows go, a few kept under the chart. The same rows, read the same
+        //     way (cutAt runs the decoder's own Tail over them): a picture without such a tail is untouched, bit for bit. Any
+        //     origin — a listener's strip left running on the idle carrier has the same tail.
+        if (!sstv_ && w_ && maxRow_ > 0 && px_.size() >= (size_t)w_ * maxRow_) {
+            const uint32_t cut = wefaxblank::cutAt(px_.data(), (int)w_, maxRow_);
+            if (cut < maxRow_) {
+                uint32_t kept = 0;
+                for (uint32_t y = 0; y < cut && y < got_.size(); ++y) kept += got_[y];
+                char b[200];
+                std::snprintf(b, sizeof b, "WEFAX %s: the last %u lines were blank after the chart (plain paper or a steady carrier) \xe2\x80\x94 trimmed to %u lines",
+                              gallery::freqText(meta_.freqHz).c_str(), maxRow_ - cut, cut);
+                say(b);
+                maxRow_ = cut; lines_ = kept; ++blankTrimmed_;
+                px_.resize((size_t)w_ * maxRow_);
+                if (got_.size() > maxRow_) got_.resize(maxRow_);
+            }
+        }
         if (w_ == 0 || lines_ < minLines || maxRow_ == 0) { px_.clear(); return; }
         // ★★ a WEFAX strip with no start tone, no phasing and under 5 minutes: noise from tuning round (a listener's), or a
         //    background chart out of the noise too short to be worth keeping — dropped. A background one kept is PARTIAL.
@@ -519,7 +541,7 @@ private:
     int lastPhase_ = -1;                                              // ★ the decoder's last 0x04 phase report (-1 none yet)
     static constexpr uint32_t kNoQuiet = 0xffffffffu;
     uint32_t quietFrom_ = kNoQuiet;   // ★★ b101 background: the row where the decoder last went from receiving (3) to standing by (0)
-    size_t trimmed_ = 0;
+    size_t trimmed_ = 0, blankTrimmed_ = 0;
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
     std::vector<uint8_t> px_;
