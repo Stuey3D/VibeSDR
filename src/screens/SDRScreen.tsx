@@ -5323,7 +5323,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     2026-10-01, the Lenovo). A button that cannot work is worse than no button.
   const pageTicketQ = /(?:^|&)vs_admin_ticket=/.test(adminAuthQ) ? adminAuthQ.replace(/^&/, '') : '';
   const vibeAdminUrl = pageTicketQ ? `${connectBase.replace(/\/+$/, '')}/?${pageTicketQ}#admin` : undefined;
-  const vibeSetupUrl = pageTicketQ ? `${baseUrl.replace(/\/+$/, '')}/setup?${pageTicketQ}` : undefined;
+  /* ★★ b101 (6c65da5a7) SETUP ONLY WHERE THE SERVER SERVES /setup — vibeserver.json "setupPage": false on a server whose
+   *  setup is native (the Android app's own server, VibeServer Lite): there the key would open a page that is not there.
+   *  Absent (an older server) = offered, as before. Asked once the key could be drawn. */
+  const [noSetupPage, setNoSetupPage] = useState(false);
+  useEffect(() => {
+    if (!pageTicketQ) return;
+    let live = true;
+    fetch(`${baseUrl.replace(/\/+$/, '')}/vibeserver.json`, { cache: 'no-store' } as any).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live) setNoSetupPage(j?.setupPage === false); }).catch(() => {});
+    return () => { live = false; };
+  }, [!!pageTicketQ, baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const vibeSetupUrl = pageTicketQ && !noSetupPage ? `${baseUrl.replace(/\/+$/, '')}/setup?${pageTicketQ}` : undefined;
 
   // Frequency display unit — chosen in FreqModal, drives the main readout too.
   const [freqUnit, setFreqUnit] = useState<'hz' | 'khz' | 'mhz'>('khz');

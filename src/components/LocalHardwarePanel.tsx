@@ -564,6 +564,8 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
   const agcSetLocked = ownerLk('agcSet', false);       // ★★ b101 the owner's AGC-target lock (sdrplay)
   /** ★★ b101 a server that sends ownerOnly is b101 or later — its RSP VibeAGC aims at the AGC TARGET slider (a83e25abf). */
   const vagcAimsAtSlider = !!ownSet;
+  /** ★★ b101 the owner's rate CEILING for listeners (hwinfo lockedRate), on a server that treats it as one (ownerOnly sent). */
+  const rateCeil = ownSet && (p.lockedRate ?? 0) > 0 ? (p.lockedRate as number) : 0;
   const ownerTip     = ownerOnlyTip(!!p.adminSet);
   const nothingForUser = !canProtected && (!canGain || frontLocked) && (!canRate || rateOwner);
   const isRtl = !p.radio || p.radio.driver === 'rtl';
@@ -1599,7 +1601,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
             <Text style={styles.note}>
               {`${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — ${ownerTip}.`}
             </Text>
-          ) : p.lockedRate && p.lockedRate > 0 ? (
+          ) : p.lockedRate && p.lockedRate > 0 && !ownSet ? (
             // The SERVER pinned the rate — it IGNORES a sampleRate message outright.
             // Showing a picker whose every use is silently dropped is worse than
             // showing none, so say who set it instead.
@@ -1627,13 +1629,27 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                    .replace(/0+$/, '').replace(/\.$/, '.0')}M — this server does not list the rates it offers.`}
             </Text>
           ) : (
-          <Seg slot={slot} options={p.serverRates && p.serverRates.length
+          <>
+          {/* ★★ b101 THE OWNER'S CEILING IS A LISTENER LIMIT (9898a1231, Stuart 12-01): on a server that says so (ownerOnly
+              present — its pins come as ownerOnly sampleRate, above) `lockedRate` is "up to": a listener is offered the rates
+              at or under it, the signed-in admin every rate the radio has, those above it marked (live only — the next
+              start comes back to the ceiling). An older server keeps the readout above. */}
+          <Seg slot={slot} options={(p.serverRates && p.serverRates.length
                           ? [...p.serverRates].sort((a, b) => a - b)
                           : p.radio?.rates && p.radio.rates.length
                           ? [...p.radio.rates].sort((a, b) => a - b)
-                          : p.isTcp ? SAMPLE_RATES : SAMPLE_RATES.filter(r => r >= 1_000_000)}
+                          : p.isTcp ? SAMPLE_RATES : SAMPLE_RATES.filter(r => r >= 1_000_000))
+                          .filter((r) => !(rateCeil > 0 && r > rateCeil && !isAdmin))}
                value={p.sampleRate} onChange={p.onSampleRate}
-               fmt={(r) => `${(r / 1e6).toFixed(r % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M`} />
+               fmt={(r) => `${(r / 1e6).toFixed(r % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M${rateCeil > 0 && r > rateCeil ? ' (admin)' : ''}`} />
+          {rateCeil > 0 && (
+            <Text style={styles.note}>
+              {isAdmin
+                ? `The owner's limit for listeners is ${(rateCeil / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} MS/s. As the admin you may go above it — until the server restarts.`
+                : `Up to ${(rateCeil / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} MS/s — the owner's limit for listeners.`}
+            </Text>
+          )}
+          </>
           )}
           </>}
           </>}
