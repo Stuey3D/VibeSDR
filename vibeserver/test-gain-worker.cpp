@@ -17,15 +17,23 @@
 //   3. THE CONTROL: the same harness with the write made in line under the lock (the old code) DOES drop — so (2)
 //      passing means something.
 //
+//   4. ★ b101 (12-05) THE SDRplay RSP: the real SdrplaySource against a stub sdrplay_api (VIBE_SDRPLAY_STUB_API binds
+//      the test's functions instead of dlopen) whose gain Updates sleep 50–200 ms. VibeAGC's take-over + pair writes and
+//      a listener's LNA slider under modeMtx: no drop, every Update on the worker, the getters answer what was ASKED at
+//      once (VibeAGC's "set from elsewhere?" check must not trip on a write still in flight). AGC on/off and restarts
+//      are EVENTS — never superseded, written in order (gRdB only with the AGC off; re-enable seeds 59 first). Refusals
+//      still counted (VibeAGC trips on three); close() drops what is waiting. Its control (VIBE_GAIN_WORKER=0) drops.
+//
 // RTL-SDR (the shim's hardware writer), RX888 (its own vibe-rx888-gain, now the owner's steps too) and USRP (UHD — not on
 // this Mac) are not driven here: their source/shim cannot be linked against a stub. Their threading is the same
 // contract, exercised by (1) and (2).
 //
 //   c++ -std=c++17 -O1 -DVIBE_HAVE_AIRSPYHF -DVIBE_AIRSPYHF_HAS_FD -DVIBE_HAS_HACKRF -DVIBE_HACKRF_HAS_FD \
-//       -DVIBE_HAVE_AIRSPY -I android/app/src/main/cpp -I android/app/src/main/cpp/libairspyhf \
-//       -I android/app/src/main/cpp/libairspy -I /opt/homebrew/include vibeserver/test-gain-worker.cpp \
+//       -DVIBE_HAVE_AIRSPY -DVIBE_HAVE_SDRPLAY -DVIBE_SDRPLAY_STUB_API -I android/app/src/main/cpp \
+//       -I android/app/src/main/cpp/libairspyhf -I android/app/src/main/cpp/libairspy -I vendor/openrsp/include \
+//       -I /opt/homebrew/include vibeserver/test-gain-worker.cpp \
 //       android/app/src/main/cpp/airspyhf_source.cpp android/app/src/main/cpp/hackrf_source.cpp \
-//       android/app/src/main/cpp/airspy_source.cpp -o /tmp/t -lpthread && /tmp/t
+//       android/app/src/main/cpp/airspy_source.cpp android/app/src/main/cpp/sdrplay_source.cpp -o /tmp/t -lpthread && /tmp/t
 #include "vibe_gain_worker.h"
 #include "airspyhf_source.h"
 #include "hackrf_source.h"
@@ -33,6 +41,8 @@
 #include "airspyhf.h"
 #include <libhackrf/hackrf.h>
 #include "airspy.h"
+#include "sdrplay_source.h"
+#include <sdrplay_api.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -156,6 +166,60 @@ int airspy_set_packing(airspy_device*, uint8_t) { return AIRSPY_SUCCESS; }
 void airspy_vibe_set_adc_stats(airspy_device*, uint32_t) {}
 const char* airspy_error_name(enum airspy_error) { return "stub error"; }
 const char* airspy_board_id_name(enum airspy_board_id) { return "AIRSPY"; }
+}
+
+// ── Stub sdrplay_api (sdrplay_source.cpp binds these directly under VIBE_SDRPLAY_STUB_API) ───────────────────────────
+// Every Update is logged with the parameter-block values it would have sent — the gain stage's LNA state, gRdB, the
+// AGC switch and set point — so the tests can read the exact sequence the radio would have been given.
+struct RspUpd { unsigned reason; int lna, gr, agc, sp; std::thread::id tid; double at; };
+static std::mutex g_rspMx;
+static std::vector<RspUpd> g_rspUpd;
+static sdrplay_api_DevParamsT g_rspDev{};
+static sdrplay_api_RxChannelParamsT g_rspCh{};
+static sdrplay_api_DeviceParamsT g_rspParams{&g_rspDev, &g_rspCh, nullptr};
+static int g_rspHandle = 0;
+static std::atomic<int> g_rspFail{0};   // the next N gain Updates are refused (the API's "no")
+static std::vector<RspUpd> takeRsp() { std::lock_guard<std::mutex> lk(g_rspMx); auto v = g_rspUpd; g_rspUpd.clear(); return v; }
+static size_t rspCount() { std::lock_guard<std::mutex> lk(g_rspMx); return g_rspUpd.size(); }
+static const unsigned kGr = sdrplay_api_Update_Tuner_Gr, kAgc = sdrplay_api_Update_Ctrl_Agc;
+extern "C" {
+sdrplay_api_ErrT sdrplay_api_Open(void) { return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_Close(void) { return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_ApiVersion(float* v) { *v = 3.15f; return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_LockDeviceApi(void) { return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_UnlockDeviceApi(void) { return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_GetDevices(sdrplay_api_DeviceT* d, unsigned int* n, unsigned int) {
+    d[0] = sdrplay_api_DeviceT{}; std::snprintf(d[0].SerNo, sizeof d[0].SerNo, "STUB1A");
+    d[0].hwVer = SDRPLAY_RSP1A_ID; d[0].tuner = sdrplay_api_Tuner_A; d[0].valid = 1; *n = 1;
+    return sdrplay_api_Success;
+}
+sdrplay_api_ErrT sdrplay_api_SelectDevice(sdrplay_api_DeviceT* d) { d->dev = &g_rspHandle; return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_ReleaseDevice(sdrplay_api_DeviceT*) { return sdrplay_api_Success; }
+const char* sdrplay_api_GetErrorString(sdrplay_api_ErrT) { return "stub error"; }
+sdrplay_api_ErrT sdrplay_api_GetDeviceParams(HANDLE, sdrplay_api_DeviceParamsT** p) {
+    g_rspDev = sdrplay_api_DevParamsT{}; g_rspCh = sdrplay_api_RxChannelParamsT{};
+    g_rspCh.ctrlParams.agc.enable = sdrplay_api_AGC_50HZ;   // the API's own default
+    g_rspCh.ctrlParams.agc.setPoint_dBfs = -60;
+    g_rspCh.tunerParams.gain.gRdB = 50;
+    *p = &g_rspParams; return sdrplay_api_Success;
+}
+sdrplay_api_ErrT sdrplay_api_Init(HANDLE, sdrplay_api_CallbackFnsT*, void*) { return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_Uninit(HANDLE) { return sdrplay_api_Success; }
+sdrplay_api_ErrT sdrplay_api_Update(HANDLE, sdrplay_api_TunerSelectT, sdrplay_api_ReasonForUpdateT r,
+                                    sdrplay_api_ReasonForUpdateExtension1T) {
+    const bool gainish = (r & (kGr | kAgc | sdrplay_api_Update_Tuner_DcOffset)) != 0;
+    int ms = 0;
+    if (gainish && g_sick.load()) { std::lock_guard<std::mutex> lk(g_mx); g_lcg = g_lcg * 1103515245u + 12345u; ms = 50 + (int)((g_lcg >> 16) % 151); }
+    if (ms) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    {
+        std::lock_guard<std::mutex> lk(g_rspMx);
+        const auto& g = g_rspCh.tunerParams.gain; const auto& a = g_rspCh.ctrlParams.agc;
+        g_rspUpd.push_back(RspUpd{(unsigned)r, (int)g.LNAstate, (int)g.gRdB, a.enable == sdrplay_api_AGC_DISABLE ? 0 : 1,
+                                  a.setPoint_dBfs, std::this_thread::get_id(), nowS()});
+    }
+    if (gainish && g_rspFail.load() > 0) { g_rspFail.fetch_sub(1); return sdrplay_api_Fail; }
+    return sdrplay_api_Success;
+}
 }
 
 // ── The shim, in miniature: a radio clock, the 8-deep drop-oldest IQ queue, a DSP taking modeMtx per buffer ──────────
@@ -388,6 +452,162 @@ static void testAirspy() {
     s.close();
 }
 
+static void waitRspQuiet() {
+    for (size_t last = (size_t)-1;;) {
+        const size_t n = rspCount();
+        if (n == last) break;
+        last = n; std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    }
+}
+static std::string agcSeq(const std::vector<RspUpd>& u) {
+    std::string out; for (auto& x : u) if (x.reason & kAgc) out += x.agc ? '1' : '0'; return out;
+}
+
+static void testRsp() {
+    std::printf("== SDRplay RSP (LNA state / IF gain reduction / the pair / IF AGC on-off + restart / set point)\n");
+    vibe::SdrplaySource s; std::string err;
+    s.setGainWorkerEnabled(true);
+    std::atomic<int> landed{0};
+    s.setGainLandedHook([&] { landed.fetch_add(1); });
+    const auto me = std::this_thread::get_id();
+    CHECK(s.open(0, 2e6, 7.1e6, 200, err), "open: %s", err.c_str());
+    {
+        auto oc = takeRsp();
+        bool here = !oc.empty(); for (auto& u : oc) if (u.tid != me) here = false;
+        CHECK(here && landed.load() == 0 && agcSeq(oc) == "01",
+              "open writes in line, before the stream (the AGC off/on after Init: %s)", agcSeq(oc).c_str());
+    }
+    const int n = s.lnaStateCount();
+    CHECK(n == 7, "RSP1A at 7.1 MHz: 7 LNA states below 60 MHz (%d)", n);
+
+    // ── VibeAGC's take-over and its pair writes, plus a listener's LNA slider, against a sick service ──
+    const int moves = 24;
+    auto lnaAt = [&](int i) { return (i / 3) % n; };
+    auto grAt  = [](int i) { return 20 + (i * 7) % 40; };
+    landed = 0;
+    std::atomic<int> gettersWrong{0}, refused{0};
+    int wantLna = -1, wantGr = -1;
+    Harness h; h.start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    takeRsp();
+    g_sick = true;
+    const double worst = drag(h, moves, [&](int i) {
+        if (i == 0) s.setIfAgc(false);                                    // the take-over: the API's IF AGC off
+        if (i % 6 == 5) { s.setLnaState(lnaAt(i)); wantLna = lnaAt(i); } // a listener's LNA slider mid-loop
+        else { if (!s.setGainPair(lnaAt(i), grAt(i))) refused.fetch_add(1); wantLna = lnaAt(i); wantGr = grAt(i); }
+        // ★ VibeAGC's very next tick asks "was the gain set from elsewhere?" — it must see what it asked, not old struct
+        if (s.currentLnaState() != wantLna || s.currentIfGr() != wantGr || s.ifAgcEnabled()) gettersWrong.fetch_add(1);
+    });
+    CHECK(s.gainWritesPending(), "writes still pending on the worker when the drag ends (the bus is that slow)");
+    g_sick = false;
+    s.waitGainIdle(30000);
+    waitRspQuiet();
+    h.stopAll();
+    auto u = takeRsp();
+    bool offCaller = true; int grWrites = 0, lastGrLna = -1, lastGrGr = -1;
+    for (auto& x : u) {
+        if (x.tid == me || x.tid == h.dspId) offCaller = false;
+        if (x.reason & kGr) { ++grWrites; lastGrLna = x.lna; lastGrGr = x.gr; }
+    }
+    std::printf("   RSP: %d moves → %zu Updates (%d gain-struct), %d of %d buffers dropped, lock held ≤ %.2f ms\n",
+                moves, u.size(), grWrites, h.drops.load(), h.produced.load(), worst * 1e3);
+    CHECK(h.drops.load() == 0, "RSP: no capture loss with every Update taking 50–200 ms (%d dropped)", h.drops.load());
+    CHECK(worst < 0.010, "RSP: modeMtx held ≤ 10 ms per move (%.2f ms)", worst * 1e3);
+    CHECK(offCaller, "RSP: every Update on the gain worker, none on the caller or the DSP");
+    CHECK(refused.load() == 0, "RSP: no pair write refused after the take-over was ASKED (it had not landed yet)");
+    CHECK(gettersWrong.load() == 0, "RSP: the getters said what was asked straight away, every move (%d wrong)", gettersWrong.load());
+    CHECK(grWrites < moves, "RSP: superseded writes skipped (%d gain-struct Updates for %d moves)", grWrites, moves);
+    CHECK(lastGrLna == wantLna && lastGrGr == wantGr && !s.gainWritesPending(),
+          "RSP: the radio left where the LAST move asked (LNA %d gRdB %d; wanted %d / %d)", lastGrLna, lastGrGr, wantLna, wantGr);
+    CHECK(!u.empty() && (u[0].reason & kAgc) && u[0].agc == 0, "RSP: the take-over's AGC OFF is the first thing written");
+    CHECK(s.currentLnaState() == wantLna && s.currentIfGr() == wantGr && !s.ifAgcEnabled(),
+          "RSP: landed, the getters read the parameter block and agree");
+    CHECK(landed.load() > 0 && landed.load() <= moves + 1, "RSP: the landed hook once per write made (%d)", landed.load());
+
+    // ── order and refusals across the AGC switch: the API acts on TRANSITIONS, so these are events ──
+    {
+        g_sick = true; takeRsp();
+        s.setIfAgc(true);
+        const bool r1 = s.setIfGainReduction(40);       // AGC asked ON (not landed): refused, as the radio would
+        s.setIfAgc(false);
+        const bool r2 = s.setIfGainReduction(40);       // asked OFF: accepted
+        s.setIfAgc(true);
+        const bool agcAsked = s.ifAgcEnabled();
+        g_sick = false; s.waitGainIdle(30000); waitRspQuiet();
+        auto o = takeRsp();
+        int i40 = -1; for (int k = 0; k < (int)o.size(); ++k) if ((o[k].reason & kGr) && o[k].gr == 40) { i40 = k; break; }
+        bool offBefore = false; for (int k = 0; k < i40; ++k) if ((o[k].reason & kAgc) && o[k].agc == 0) offBefore = true;
+        CHECK(!r1 && r2 && agcAsked, "RSP: IF reduction refused while the AGC is ASKED on, taken once asked off");
+        CHECK(i40 >= 0 && offBefore && o[(size_t)i40].agc == 0, "RSP: gRdB 40 written with the AGC off, after the switch-off");
+        CHECK(agcSeq(o) == "101", "RSP: AGC on, off, on — every transition written, none superseded (%s)", agcSeq(o).c_str());
+        CHECK(!o.empty() && (o.back().reason & kAgc) && o.back().agc == 1 && o[o.size() - 2].gr == 59,
+              "RSP: re-enable seeds gRdB 59, then the AGC on (setIfAgc's order)");
+    }
+    // ── restartIfAgc (the kick's) is an event too; the set point is latest-wins ──
+    {
+        g_sick = true; takeRsp();
+        s.restartIfAgc(45); s.restartIfAgc(47);
+        for (int k = 0; k < 10; ++k) s.setIfAgcSetPoint(-20 - k);
+        const bool spAsked = s.ifAgcSetPointDbfs() == -29;
+        g_sick = false; s.waitGainIdle(30000); waitRspQuiet();
+        auto o = takeRsp();
+        int sp = 0, spLast = 0; for (auto& x : o) if (x.reason & kAgc) { spLast = x.sp; }
+        for (auto& x : o) if ((x.reason & kAgc) && x.agc == 1 && x.sp <= -20 && x.sp >= -29) ++sp;
+        CHECK(agcSeq(o).substr(0, 4) == "0101", "RSP: two restarts, both run whole (off, park, on — %s)", agcSeq(o).c_str());
+        CHECK(spAsked && spLast == -29 && s.ifAgcSetPointDbfs() == -29, "RSP: the set point the LAST asked (%d)", spLast);
+        CHECK(sp < 10, "RSP: superseded set points skipped (%d of 10 written)", sp);
+    }
+    // ── the API's refusals are still counted (VibeAGC trips on three) ──
+    {
+        s.setIfAgc(false); s.waitGainIdle(5000);
+        const unsigned r0 = vibe::SdrplaySource::gainRejects();
+        g_rspFail = 3;
+        for (int k = 0; k < 3; ++k) { s.setGainPair(4, 30 + k); s.waitGainIdle(5000); }
+        CHECK(vibe::SdrplaySource::gainRejects() - r0 == 3, "RSP: 3 refused Updates counted on the worker (%u)",
+              vibe::SdrplaySource::gainRejects() - r0);
+        g_rspFail = 0;
+    }
+    // ── close() drops what is waiting: nothing is written into the next open's parameter block ──
+    {
+        g_sick = true; takeRsp();
+        for (int k = 0; k < 6; ++k) { s.setGainPair(k, 30 + k); s.setIfAgc(k % 2 == 0); }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        s.close();                                       // waits for the one job in flight (finished whole), no more
+        const size_t atClose = rspCount();
+        g_sick = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        CHECK(rspCount() == atClose && atClose <= 3, "RSP: after close(), no waiting write ran (%zu Updates of the one job in flight, %zu after)",
+              atClose, rspCount() - atClose);
+        CHECK(!s.gainWritesPending(), "RSP: and nothing is left pending");
+        std::string e2;
+        CHECK(s.open(0, 2e6, 7.1e6, 200, e2) && s.ifAgcEnabled() && s.currentIfGr() == 59,
+              "RSP: re-open reads its own fresh parameter block, not the dropped writes");
+        s.close();
+    }
+}
+
+static void testRspControl() {
+    std::printf("== RSP control: VIBE_GAIN_WORKER=0 (the Update in line under modeMtx — the pre-b101 path)\n");
+    vibe::SdrplaySource s; std::string err;
+    s.setGainWorkerEnabled(false);
+    s.open(0, 2e6, 7.1e6, 200, err);
+    s.setIfAgc(false);
+    Harness h; h.start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    takeRsp();
+    g_sick = true;
+    const auto me = std::this_thread::get_id();
+    drag(h, 6, [&](int i) { s.setGainPair(i % 10, 30 + i); });
+    g_sick = false;
+    h.stopAll();
+    auto u = takeRsp();
+    bool onCaller = !u.empty(); for (auto& x : u) if (x.tid != me) onCaller = false;
+    std::printf("   in line: %d of %d buffers dropped\n", h.drops.load(), h.produced.load());
+    CHECK(onCaller, "in line: every Update on the caller (%zu)", u.size());
+    CHECK(h.drops.load() > 0, "in line: the same harness DOES lose capture (%d dropped)", h.drops.load());
+    s.close();
+}
+
 // ── 3. The control: the old code, the write in line under the lock ────────────────────────────────────────────────────
 static void testControl() {
     std::printf("== control: the write in line under modeMtx (the pre-b101 shape)\n");
@@ -407,7 +627,9 @@ int main() {
     testAhf();
     testHackRf();
     testAirspy();
+    testRsp();
     testControl();
+    testRspControl();
     std::printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

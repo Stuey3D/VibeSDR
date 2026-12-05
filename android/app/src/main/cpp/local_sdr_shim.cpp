@@ -54456,6 +54456,7 @@ int LocalSdrShim::startSdrplay(int index,
     impl->sdrpIndex = index;
 
     impl->sdrp = std::make_unique<vibe::SdrplaySource>();
+    impl->sdrp->setGainLandedHook([] { noteOwnGainWrite(); });   // ★★★ b101 its gain Updates land on a worker of its own (vibe_gain_worker.h, "vibe-rsp-gain"); each landing is our own gain step, counted where it can first be in the samples
     Impl* self = impl;
     impl->sdrp->setSink([self, seenEv = uint64_t(0), seenS = uint64_t(0), seenGr = uint64_t(0)](const int16_t* iq, int n) mutable {
         self->lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);

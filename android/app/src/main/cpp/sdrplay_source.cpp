@@ -7,6 +7,7 @@
 #include "vibe_sdrplay_lib.h"   // ★ the which-library / whose-service decision, pure and tested
 #include "vibe_rsp_caps.h"      // ★ what each model has — one table, tested (test-rsp-caps)
 #include "vibe_rspdx_hdr.h"     // ★ b101 when HDR may run, and the RSPdx LNA ladder — pure, tested (test-rspdx-hdr)
+#include "vibe_gain_worker.h"    // ★★★ b101 gain Updates off the caller's thread (docs/v12/GAIN-WORKER.md)
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>        // _NSGetExecutablePath — finding our own bundle
 #endif
@@ -203,6 +204,17 @@ Api& api() {
     static Api a;
     static std::once_flag once;
     std::call_once(once, [&]{
+#if defined(VIBE_SDRPLAY_STUB_API)
+        /* ★ TESTS ONLY (vibeserver/test-gain-worker.cpp): the API is the test's own stub functions, linked in — never a
+         *   library from disk. No build that ships defines this. */
+        a.Open = &sdrplay_api_Open; a.Close = &sdrplay_api_Close; a.GetDevices = &sdrplay_api_GetDevices;
+        a.SelectDevice = &sdrplay_api_SelectDevice; a.ReleaseDevice = &sdrplay_api_ReleaseDevice;
+        a.GetDeviceParams = &sdrplay_api_GetDeviceParams; a.Init = &sdrplay_api_Init; a.Uninit = &sdrplay_api_Uninit;
+        a.Update = &sdrplay_api_Update; a.Lock = &sdrplay_api_LockDeviceApi; a.Unlock = &sdrplay_api_UnlockDeviceApi;
+        a.GetErrorString = &sdrplay_api_GetErrorString;
+        a.ok = true;
+        return;
+#endif
 #if defined(__APPLE__)
         const std::string contents = macBundleContents();
 #endif
@@ -294,9 +306,21 @@ const char* errStr(sdrplay_api_ErrT e) {
  *  ★ Rate-limited: the first 20, then one in 100, so a radio refusing everything cannot flood the
  *    journal from the kick, the AGC re-asserts and the RF loop. */
 std::atomic<unsigned> g_gainRejects{0};
+/** ★★★ b101 HOW LONG EACH GAIN Update BLOCKED ITS CALLER (the RSP gain worker's evidence, docs/v12/GAIN-WORKER.md).
+ *  Nothing is recorded unless an observer is set (the bench harness, tools/rsp-gain-bench); one relaxed load else. */
+std::atomic<void (*)(const char*, double)> g_updateObserver{nullptr};
+sdrplay_api_ErrT timedUpdate(const char* what, HANDLE dev, sdrplay_api_TunerSelectT tuner,
+                             sdrplay_api_ReasonForUpdateT r, sdrplay_api_ReasonForUpdateExtension1T x) {
+    auto* obs = g_updateObserver.load(std::memory_order_relaxed);
+    if (!obs) return api().Update(dev, tuner, r, x);
+    const auto t0 = std::chrono::steady_clock::now();
+    const sdrplay_api_ErrT e = api().Update(dev, tuner, r, x);
+    obs(what, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return e;
+}
 sdrplay_api_ErrT gainUpdate(const char* what, HANDLE dev, sdrplay_api_TunerSelectT tuner,
                             sdrplay_api_ReasonForUpdateT r, sdrplay_api_ReasonForUpdateExtension1T x) {
-    const sdrplay_api_ErrT e = api().Update(dev, tuner, r, x);
+    const sdrplay_api_ErrT e = timedUpdate(what, dev, tuner, r, x);
     if (e != sdrplay_api_Success) {
         const unsigned k = g_gainRejects.fetch_add(1, std::memory_order_relaxed) + 1;
         if (k <= 20 || k % 100 == 0)
@@ -402,6 +426,13 @@ struct SdrplaySource::Impl {
     // downstream (and the SpyServer path we are reusing) expects them interleaved. Reused
     // rather than allocated per callback — this runs on the API's streaming thread.
     std::vector<int16_t> ilv;
+    /* ★★★ b101 THE RSP'S GAIN WRITES, ON A THREAD OF THEIR OWN (vibe_gain_worker.h). sdrplay_api_Update is a round trip
+     *  to the API service (OpenRSP's or SDRplay's) and it BLOCKS — 1–3 ms when the service is idle, tens of ms when it
+     *  is busy streaming or the bus is loaded. It was made by whoever asked — a listener's socket thread, VibeAGC on the
+     *  DSP tick, the kick — holding the shim's modeMtx (VIBE_HW_LOCK), which the DSP thread takes once per buffer: so
+     *  every gain Update was DSP time lost with the 8-buffer IQ queue filling behind it. Joined (by ~SdrplaySource)
+     *  before anything it touches goes. */
+    vibe::GainWorker gain{"vibe-rsp-gain"};
 };
 
 #if defined(__ANDROID__)
@@ -578,7 +609,7 @@ std::string SdrplaySource::deviceNameLocked(int index) {
 }
 
 SdrplaySource::SdrplaySource() : impl_(new Impl) {}
-SdrplaySource::~SdrplaySource() { close(); delete impl_; }
+SdrplaySource::~SdrplaySource() { impl_->gain.stop(); close(); delete impl_; }
 
 // ── Streaming callbacks ──────────────────────────────────────────────────────
 static void streamCb(short* xi, short* xq, sdrplay_api_StreamCbParamsT*,
@@ -697,7 +728,7 @@ bool SdrplaySource::open(int index, double sampleRateHz, double centreHz,
     // ★ Before Init, so the struct handed to the API is already coherent: a starting IF
     // reduction, a target, and real loop dynamics.
     ch->tunerParams.gain.gRdB = 59;      // least gain until the AGC has settled — see setIfAgc
-    setIfAgcSetPoint(-30);
+    setIfAgcSetPointNow(-30);   // ★ b101 the Now forms: before Init, struct only, on this thread (no Update is sent)
     // ★★★ SLOW, RELUCTANT DECAY — AND A FAST ATTACK. These were SDRconnect's numbers
     //     (500/500/200/5), and SDRconnect is tuned for a listener on ONE channel. This receiver is
     //     locked across 8 MHz of HF, so the AGC's input is the WHOLE BAND: the Buzzer, a broadcast
@@ -716,8 +747,8 @@ bool SdrplaySource::open(int index, double sampleRateHz, double centreHz,
     //       before it will act at all.
     // ★ decay_threshold is the hysteresis: 5 dB is inside the ordinary breathing of an HF band,
     //   so the loop was chasing QSB it should have ignored. 10 dB is a real change.
-    setIfAgcDynamics(/*attack*/ 500, /*decay*/ 5000, /*decayDelay*/ 5000, /*threshold*/ 20);
-    setGainTenthDb(gainTenthDb);
+    setIfAgcDynamicsNow(/*attack*/ 500, /*decay*/ 5000, /*decayDelay*/ 5000, /*threshold*/ 20);
+    setGainTenthDbNow(gainTenthDb);
 
     static CbCtx ctx;
     ctx = CbCtx{ &impl_->ilv, &sink_, &lost_, &paused_, &overload_, impl_->dev.dev,
@@ -830,6 +861,11 @@ void SdrplaySource::close() {
      *     mutex is recursive, so reopen() closing its own device is unaffected; the release
      *     simply waits its turn and then closes whatever the reopen left. */
     if (!impl_) { open_ = false; return; }
+    /* ★ b101 a gain write still waiting on the worker belongs to THIS device and its parameter block — dropped, never
+     *  run into the next open() (which builds its struct without the lock). The shim re-applies its settings after.
+     *  ★ Bumped BEFORE taking api_mtx: the worker re-takes the lock between its jobs faster than a waiting close() is
+     *    woken, so bumping after it let ten queued writes through first (test-gain-worker, 12-05). */
+    gEpoch_.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
     if (impl_->streaming) {
         const sdrplay_api_ErrT ue = api().Uninit(impl_->dev.dev);
@@ -1184,7 +1220,22 @@ bool SdrplaySource::reopen(std::string& err) {
     return true;
 }
 
-void SdrplaySource::setGainTenthDb(int tenthDb) {
+/** The slider's tenths of a dB onto the LNA ladder — see setGainTenthDbNow for the why of every line. */
+int SdrplaySource::lnaStateForTenthDb(int tenthDb, int n) {
+    int st;
+    if (tenthDb <= 0) {
+        // "Auto" gets a MIDDLE LNA state, never 0 — automatic must not mean wide open.
+        st = n / 2;
+    } else {
+        // 0..49 dB onto the LNA ladder, INVERTED: state 0 is the most RF gain.
+        st = (int)((1.0 - (double)tenthDb / 490.0) * (n - 1) + 0.5);
+    }
+    if (st < 0) st = 0;
+    if (st > n - 1) st = n - 1;
+    return st;
+}
+
+void SdrplaySource::setGainTenthDbNow(int tenthDb) {
     /* ★ OUR WRITE INVALIDATES THE AGC'S LAST WORD until it answers with a GainChange —
      *   see liveStale_. Without this the readouts kept describing the PREVIOUS setting. */
     liveStale_.store(true, std::memory_order_relaxed);
@@ -1207,17 +1258,9 @@ void SdrplaySource::setGainTenthDb(int tenthDb) {
     // started server sat at the bottom of its range with the slider pinned at 0 while the
     // readout said otherwise (Stuart, 2026-07-26). A sentinel and a value must not share a
     // representation.
-    if (tenthDb <= 0) {
-        // "Auto" gets a MIDDLE LNA state, never 0 — automatic must not mean wide open.
-        st = n / 2;
-    } else {
-        // 0..49 dB onto the LNA ladder, INVERTED: state 0 is the most RF gain.
-        st = (int)((1.0 - (double)tenthDb / 490.0) * (n - 1) + 0.5);
-    }
-    if (st < 0) st = 0;
-    if (st > n - 1) st = n - 1;
+    st = lnaStateForTenthDb(tenthDb, n);
     ch->tunerParams.gain.LNAstate = (unsigned char)st;
-    setIfAgc(true);
+    setIfAgcNow(true);
     if (open_)
         gainUpdate("setGainTenthDb", impl_->dev.dev, impl_->dev.tuner,
                      sdrplay_api_Update_Tuner_Gr, sdrplay_api_Update_Ext1_None);
@@ -1339,7 +1382,7 @@ std::string SdrplaySource::model() const { return rspcaps::forHwVer(impl_->dev.h
  *     is robustness, not a substitute for correcting the offset in the first place. */
 void SdrplaySource::dcRecalibrate() {
     if (!open_ || !impl_->selected) return;
-    api().Update(impl_->dev.dev, impl_->dev.tuner,
+    timedUpdate("dcRecalibrate", impl_->dev.dev, impl_->dev.tuner,
                  sdrplay_api_Update_Tuner_DcOffset, sdrplay_api_Update_Ext1_None);
 }
 
@@ -1385,15 +1428,16 @@ int SdrplaySource::currentIfGr() const {
      *     is the display isnt showing it working anymore" (2026-09-12).
      * ★ So: with the AGC ON, report what it says. With it OFF, report what we COMMANDED, which is
      *   the struct — the only thing that can be true when nobody is sending events. */
-    const bool agcOn = impl_->params->rxChannelA->ctrlParams.agc.enable
-                       != sdrplay_api_AGC_DISABLE;
+    const bool agcOn = ifAgcEnabled();   // ★ b101 the ASKED state while a write is on the gain worker
     if (agcOn && liveValid_.load(std::memory_order_relaxed)
               && !liveStale_.load(std::memory_order_relaxed))
         return liveGr_.load(std::memory_order_relaxed);
+    if (askLive(askGrSeq_)) return askGr_.load(std::memory_order_relaxed);
     return (int)impl_->params->rxChannelA->tunerParams.gain.gRdB;
 }
 int SdrplaySource::currentLnaState() const {
     if (!impl_->params || !impl_->params->rxChannelA) return 0;
+    if (askLive(askLnaSeq_)) return askLna_.load(std::memory_order_relaxed);   // ★ b101 asked, not yet landed
     return (int)impl_->params->rxChannelA->tunerParams.gain.LNAstate;
 }
 
@@ -1443,7 +1487,7 @@ int SdrplaySource::lnaBandId(double hz) {
     return 4;
 }
 
-void SdrplaySource::setLnaState(int state) {
+void SdrplaySource::setLnaStateNow(int state) {
     /* ★ OUR WRITE INVALIDATES THE AGC'S LAST WORD until it answers with a GainChange —
      *   see liveStale_. Without this the readouts kept describing the PREVIOUS setting. */
     liveStale_.store(true, std::memory_order_relaxed);
@@ -1510,7 +1554,7 @@ void SdrplaySource::setLnaState(int state) {
     }
 }
 
-bool SdrplaySource::setIfGainReduction(int gRdB) {
+bool SdrplaySource::setIfGainReductionNow(int gRdB) {
     /* ★ OUR WRITE INVALIDATES THE AGC'S LAST WORD until it answers with a GainChange —
      *   see liveStale_. Without this the readouts kept describing the PREVIOUS setting. */
     liveStale_.store(true, std::memory_order_relaxed);
@@ -1531,7 +1575,7 @@ bool SdrplaySource::setIfGainReduction(int gRdB) {
     return true;
 }
 
-bool SdrplaySource::setGainPair(int lnaState, int gRdB) {
+bool SdrplaySource::setGainPairNow(int lnaState, int gRdB) {
     liveStale_.store(true, std::memory_order_relaxed);
     std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
     if (!impl_->params || !impl_->params->rxChannelA) return false;
@@ -1555,8 +1599,9 @@ bool SdrplaySource::setGainPair(int lnaState, int gRdB) {
 unsigned SdrplaySource::gainRejects() { return g_gainRejects.load(std::memory_order_relaxed); }
 
 bool SdrplaySource::ifAgcEnabled() const {
-    return impl_->params && impl_->params->rxChannelA
-        && impl_->params->rxChannelA->ctrlParams.agc.enable != sdrplay_api_AGC_DISABLE;
+    if (!impl_->params || !impl_->params->rxChannelA) return false;
+    if (askLive(askAgcSeq_)) return askAgc_.load(std::memory_order_relaxed) != 0;   // ★ b101 asked, not yet landed
+    return impl_->params->rxChannelA->ctrlParams.agc.enable != sdrplay_api_AGC_DISABLE;
 }
 
 int SdrplaySource::driverKind() {
@@ -1576,7 +1621,7 @@ int SdrplaySource::driverKind() {
 }
 const char* SdrplaySource::driverLabel() { return sdrplaylib::driverName((sdrplaylib::RspDriver)driverKind()); }
 
-void SdrplaySource::setIfAgc(bool on) {
+void SdrplaySource::setIfAgcNow(bool on) {
     if (!impl_->params || !impl_->params->rxChannelA) return;
     auto* ch = impl_->params->rxChannelA;
     auto& agc = ch->ctrlParams.agc;
@@ -1623,7 +1668,7 @@ void SdrplaySource::setIfAgc(bool on) {
                             sdrplay_api_Update_Ctrl_Agc, sdrplay_api_Update_Ext1_None);
 }
 
-void SdrplaySource::setIfAgcSetPoint(int dBfs) {
+void SdrplaySource::setIfAgcSetPointNow(int dBfs) {
     if (!impl_->params || !impl_->params->rxChannelA) return;
     if (dBfs > -10) dBfs = -10;
     if (dBfs < -72) dBfs = -72;
@@ -1634,10 +1679,11 @@ void SdrplaySource::setIfAgcSetPoint(int dBfs) {
 
 int SdrplaySource::ifAgcSetPointDbfs() const {
     if (!impl_->params || !impl_->params->rxChannelA) return -30;
+    if (askLive(askSpSeq_)) return askSp_.load(std::memory_order_relaxed);   // ★ b101 asked, not yet landed
     return impl_->params->rxChannelA->ctrlParams.agc.setPoint_dBfs;
 }
 
-void SdrplaySource::restartIfAgc(int gr) {
+void SdrplaySource::restartIfAgcNow(int gr) {
     std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
     if (!open_ || !impl_->params || !impl_->params->rxChannelA) return;
     auto& agc = impl_->params->rxChannelA->ctrlParams.agc;
@@ -1653,7 +1699,7 @@ void SdrplaySource::restartIfAgc(int gr) {
     noteAgcRestart();
 }
 
-void SdrplaySource::setIfAgcDynamics(int attackMs, int decayMs, int delayMs, int threshDb) {
+void SdrplaySource::setIfAgcDynamicsNow(int attackMs, int decayMs, int delayMs, int threshDb) {
     if (!impl_->params || !impl_->params->rxChannelA) return;
     auto& agc = impl_->params->rxChannelA->ctrlParams.agc;
     auto clampi = [](int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); };
@@ -1661,8 +1707,137 @@ void SdrplaySource::setIfAgcDynamics(int attackMs, int decayMs, int delayMs, int
     agc.decay_ms           = (unsigned short)clampi(decayMs, 0, 5000);
     agc.decay_delay_ms     = (unsigned short)clampi(delayMs, 0, 5000);
     agc.decay_threshold_dB = (unsigned short)clampi(threshDb, 0, 40);
-    if (open_) api().Update(impl_->dev.dev, impl_->dev.tuner,
+    if (open_) timedUpdate("setIfAgcDynamics", impl_->dev.dev, impl_->dev.tuner,
                             sdrplay_api_Update_Ctrl_Agc, sdrplay_api_Update_Ext1_None);
+}
+
+/* ═══ ★★★ b101 THE GAIN SETTERS: ASK HERE, WRITE ON THE GAIN WORKER (vibe_gain_worker.h, docs/v12/GAIN-WORKER.md) ═══
+ *
+ *  Every public gain setter below used to BE its *Now body: take api_mtx, write the params struct, sdrplay_api_Update
+ *  — on the caller's thread, which in the shim holds modeMtx (VIBE_HW_LOCK) and is sometimes the DSP tick itself
+ *  (VibeAGC's setGainPair). Update is a blocking round trip to the API service, so each write was DSP time lost.
+ *  Now the caller only records what it asked for (the shadows — so the getters, VibeAGC's "set from elsewhere?"
+ *  check and the refusal answers say what was ASKED at once) and posts the *Now body, unchanged, to the worker,
+ *  which runs it under api_mtx. The caller never takes api_mtx here: a worker blocked in Update holds it, and
+ *  waiting for it under modeMtx would be the stall all over again.
+ *
+ *  LATEST WINS only where it is safe: the LNA, the IF reduction, the pair, the slider, the set point and the loop
+ *  dynamics are each a final STATE (the newest replaces a waiting one). Switching the IF AGC on/off and restarting it
+ *  are EVENTS — the API acts on a transition — so each of those gets a key of its own and is never dropped.
+ *  VIBE_GAIN_WORKER=0 → every setter is its *Now body on the caller, exactly the pre-b101 code. */
+bool SdrplaySource::gainAsync() const {
+    return forceGainAsync_ >= 0 ? forceGainAsync_ == 1 : vibe::GainWorker::enabledByEnv();
+}
+void SdrplaySource::setGainWorkerEnabled(bool on) {
+    forceGainAsync_ = on ? 1 : 0;
+    impl_->gain.setEnabled(on);
+}
+void SdrplaySource::setGainLandedHook(std::function<void()> landed) { impl_->gain.setLanded(std::move(landed)); }
+void SdrplaySource::setUpdateObserver(void (*fn)(const char* what, double secs)) {
+    g_updateObserver.store(fn, std::memory_order_relaxed);
+}
+bool SdrplaySource::gainWritesPending() const {
+    return gLanded_.load(std::memory_order_acquire) < gPosted_.load(std::memory_order_acquire);
+}
+bool SdrplaySource::waitGainIdle(int timeoutMs) { return impl_->gain.waitIdle(timeoutMs); }
+
+uint64_t SdrplaySource::postGain(int key, const std::function<void(uint64_t seq)>& shadows, std::function<void()> body) {
+    std::lock_guard<std::mutex> pl(gPostMtx_);          // ★ seq order == queue order, so `landed` only ever climbs
+    const uint64_t seq = gPosted_.load(std::memory_order_relaxed) + 1;
+    if (shadows) shadows(seq);                            // ★ before the post: a getter never sees "pending, no shadow"
+    gPosted_.store(seq, std::memory_order_release);
+    const uint64_t epoch = gEpoch_.load(std::memory_order_relaxed);
+    impl_->gain.post(key, [this, seq, epoch, body = std::move(body)] {
+        {
+            std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
+            if (epoch == gEpoch_.load(std::memory_order_relaxed)) body();   // ★ closed since: not this device any more
+        }
+        uint64_t cur = gLanded_.load(std::memory_order_relaxed);
+        while (cur < seq && !gLanded_.compare_exchange_weak(cur, seq, std::memory_order_release)) {}
+    });
+    return seq;
+}
+int SdrplaySource::eventKey() { return 1000 + (int)(gUniq_.fetch_add(1, std::memory_order_relaxed) & 0x3fffffff); }
+
+void SdrplaySource::setGainTenthDb(int tenthDb) {
+    if (!gainAsync()) { setGainTenthDbNow(tenthDb); return; }
+    liveStale_.store(true, std::memory_order_relaxed);
+    curGain_ = tenthDb;                                   // remembered for reopen(), whether or not it lands
+    if (!impl_->params || !impl_->params->rxChannelA) return;
+    const int st = lnaStateForTenthDb(tenthDb, lnaStateCount());
+    postGain(kGainKeyTenth, [this, st](uint64_t q) {     // ★ its body turns the IF AGC on, seeded at 59
+        askLna_.store(st); askLnaSeq_.store(q); askAgc_.store(1); askAgcSeq_.store(q); askGr_.store(59); askGrSeq_.store(q);
+    }, [this, tenthDb] { setGainTenthDbNow(tenthDb); });
+}
+
+void SdrplaySource::setLnaState(int state) {
+    if (!gainAsync()) { setLnaStateNow(state); return; }
+    liveStale_.store(true, std::memory_order_relaxed);
+    if (!impl_->params || !impl_->params->rxChannelA) return;
+    const int n = lnaStateCount();
+    const int st = state < 0 ? 0 : (state >= n ? n - 1 : state);
+    postGain(kGainKeyLna, [this, st](uint64_t q) { askLna_.store(st); askLnaSeq_.store(q); },
+             [this, state] { setLnaStateNow(state); });
+}
+
+bool SdrplaySource::setIfGainReduction(int gRdB) {
+    if (!gainAsync()) return setIfGainReductionNow(gRdB);
+    liveStale_.store(true, std::memory_order_relaxed);
+    if (!impl_->params || !impl_->params->rxChannelA) return false;
+    if (ifAgcEnabled()) return false;                     // ★ the same refusal, judged on what was ASKED (see the body)
+    const int g = gRdB < 20 ? 20 : (gRdB > 59 ? 59 : gRdB);
+    postGain(kGainKeyGr, [this, g](uint64_t q) { askGr_.store(g); askGrSeq_.store(q); },
+             [this, gRdB] { setIfGainReductionNow(gRdB); });
+    return true;
+}
+
+bool SdrplaySource::setGainPair(int lnaState, int gRdB) {
+    if (!gainAsync()) return setGainPairNow(lnaState, gRdB);
+    liveStale_.store(true, std::memory_order_relaxed);
+    if (!impl_->params || !impl_->params->rxChannelA) return false;
+    if (ifAgcEnabled()) return false;                     // ★ their AGC owns gRdB: write nothing
+    /* ★ true = SENT (queued in order behind any AGC switch already asked). An API refusal is counted on the worker
+     *   (gainRejects()), which VibeAGC reads every tick — three of them trip it, exactly as before. */
+    const int n = lnaStateCount();
+    const int l = lnaState < 0 ? 0 : (lnaState >= n ? n - 1 : lnaState);
+    const int g = gRdB < 20 ? 20 : (gRdB > 59 ? 59 : gRdB);
+    postGain(kGainKeyPair, [this, l, g](uint64_t q) {
+        askLna_.store(l); askLnaSeq_.store(q); askGr_.store(g); askGrSeq_.store(q);
+    }, [this, lnaState, gRdB] { setGainPairNow(lnaState, gRdB); });
+    return true;
+}
+
+void SdrplaySource::setIfAgc(bool on) {
+    if (!gainAsync()) { setIfAgcNow(on); return; }
+    if (!impl_->params || !impl_->params->rxChannelA) return;
+    postGain(eventKey(), [this, on](uint64_t q) {         // ★ an EVENT: never superseded
+        askAgc_.store(on ? 1 : 0); askAgcSeq_.store(q);
+        if (on) { askGr_.store(59); askGrSeq_.store(q); }
+    }, [this, on] { setIfAgcNow(on); });
+}
+
+void SdrplaySource::setIfAgcSetPoint(int dBfs) {
+    if (!gainAsync()) { setIfAgcSetPointNow(dBfs); return; }
+    if (!impl_->params || !impl_->params->rxChannelA) return;
+    const int d = dBfs > -10 ? -10 : (dBfs < -72 ? -72 : dBfs);
+    postGain(kGainKeySetPoint, [this, d](uint64_t q) { askSp_.store(d); askSpSeq_.store(q); },
+             [this, dBfs] { setIfAgcSetPointNow(dBfs); });
+}
+
+void SdrplaySource::restartIfAgc(int gr) {
+    if (!gainAsync()) { restartIfAgcNow(gr); return; }
+    if (!open_ || !impl_->params || !impl_->params->rxChannelA) return;
+    const int g = gr < 20 ? 20 : (gr > 59 ? 59 : gr);
+    postGain(eventKey(), [this, g](uint64_t q) {           // ★ an EVENT: never superseded
+        askAgc_.store(1); askAgcSeq_.store(q); askGr_.store(g); askGrSeq_.store(q);
+    }, [this, gr] { restartIfAgcNow(gr); });
+}
+
+void SdrplaySource::setIfAgcDynamics(int attackMs, int decayMs, int delayMs, int threshDb) {
+    if (!gainAsync()) { setIfAgcDynamicsNow(attackMs, decayMs, delayMs, threshDb); return; }
+    if (!impl_->params || !impl_->params->rxChannelA) return;
+    postGain(kGainKeyDynamics, nullptr,
+             [this, attackMs, decayMs, delayMs, threshDb] { setIfAgcDynamicsNow(attackMs, decayMs, delayMs, threshDb); });
 }
 
 void SdrplaySource::setRfNotch(bool on) {
@@ -2258,6 +2433,11 @@ unsigned SdrplaySource::gainRejects() { return 0; }
 int SdrplaySource::driverKind() { return 2; }   // sdrplaylib::RspDriver::Unknown — the header is not included in this stub build (iOS)
 const char* SdrplaySource::driverLabel() { return "none"; }
 bool SdrplaySource::ifAgcEnabled() const { return false; }
+void SdrplaySource::setGainLandedHook(std::function<void()>) {}
+void SdrplaySource::setGainWorkerEnabled(bool) {}
+void SdrplaySource::setUpdateObserver(void (*)(const char*, double)) {}
+bool SdrplaySource::gainWritesPending() const { return false; }
+bool SdrplaySource::waitGainIdle(int) { return true; }
 void SdrplaySource::setIfAgc(bool) {}
 void SdrplaySource::setIfAgcSetPoint(int) {}
 void SdrplaySource::setIfAgcDynamics(int, int, int, int) {}
