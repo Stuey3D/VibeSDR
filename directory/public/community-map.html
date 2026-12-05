@@ -983,9 +983,27 @@ const LIST_TABS = [
   { id: 'navtex', label: 'NAVTEX', kinds: ['navst', 'navwarn', 'navmet'] },
   { id: 'other', label: 'OTHER', kinds: ['ndb', 'vor', 'sonde', 'aprs', 'mesh', 'meshtastic'] },
 ];
-const LIST_ROWS = 300;   // ★ the list's DOM rows (the map draws every item)
+/* ★★★ 11-30 NO ROW CAP (Stuart: "the amount of data on that map from just a couple of servers is staggering"): the LIST holds
+ *  every item of the tab and draws a page of 100 (map-chrome.js — src/utils/listPages.ts), its last line the page bar
+ *  (◀ 1 2 … N ▶ · "345 messages"); off page 1 the order holds still. The chip says every item in the list (all tabs). */
+const LIST_NOUN = { msgs: 'messages', air: 'aircraft', sea: 'ships', navtex: 'NAVTEX items', other: 'items' };
 let listTab = '';
 const MSG_OPEN = new Set(), MSG_TEXT = new Map();
+function listRowHtml(it, now) {
+  if (it.kind === 'navmsg') {
+    const subj = it.b2 && KIT ? KIT.navtexSubject(it.b2) : '';
+    const st = it.d.st ? (KIT ? KIT.navName(it.d.st, it.d.sc) : it.d.st) : 'station not placed';
+    const open = MSG_OPEN.has(it.key);
+    return VibeMapChrome.mapRowHtml({ key: it.key, colour: CM.MODE.navtex.colour, name: `${it.d.id || '—'} · ${subj || 'message'}`,
+      second: `${it.title} — ${st} · ${it.d.khz} kHz · heard ${it.d.n}× by ${it.heard.length} receiver${it.heard.length === 1 ? '' : 's'}${it.d.lost ? ` · best copy ${it.d.lost} lost` : ''}`,
+      age: CM.ago(now - it.t), extra: open ? `<pre class="nvTx">${esc(MSG_TEXT.has(it.key) ? MSG_TEXT.get(it.key) : 'Loading the message…')}</pre>` : '' });
+  }
+  const m = CM.MODE[CM.primaryMode(it, F.off)] || { colour: '#9fb0c2', label: '' };
+  const sus = SUSPECT.has(it.key);
+  return VibeMapChrome.mapRowHtml({ key: it.key, colour: m.colour, name: it.title + (sus ? ' ?' : ''), dim: sus,
+    second: [it.modes.map((x) => CM.MODE[x].label).join(', '), it.heard[0] ? `heard by ${it.heard[0].name}${it.heard.length > 1 ? ` +${it.heard.length - 1}` : ''}` : ''].filter(Boolean).join(' · '),
+    age: CM.ago(now - it.t) });
+}
 function drawListCard(now) {
   const of = (t) => SHOWN.filter((i) => t.kinds.includes(i.kind));
   const tabs = LIST_TABS.map((t) => ({ t, items: of(t) })).filter((x) => x.items.length);
@@ -995,33 +1013,15 @@ function drawListCard(now) {
   //   are real but headless; on the MESSAGES tab they go under their own "Partial / damaged" heading after the complete ones.
   const partial = (i) => i.kind === 'navmsg' && !i.d.id;
   const sorted = cur ? cur.items.slice().sort((a, b) => b.t - a.t) : [];
-  const items = (cur && cur.t.id === 'msgs' ? [...sorted.filter((i) => !partial(i)), ...sorted.filter(partial)] : sorted).slice(0, LIST_ROWS);
-  const firstPartial = items.findIndex(partial), nPartial = cur && cur.t.id === 'msgs' ? cur.items.filter(partial).length : 0;
-  // ★★ beta98-2 (Stuart 11-29: nothing cut silently) the LIST draws LIST_ROWS rows (DOM, a phone); the MAP draws every one — and says so
-  const more = cur && cur.items.length > items.length
-    ? `<div class="rxEmpty trkMore">${esc(`Showing the newest ${items.length.toLocaleString('en-GB')} of ${cur.items.length.toLocaleString('en-GB')} — every one is on the map`)}</div>` : '';
-  const rows = items.map((it, idx) => {
-    const head = idx === firstPartial && firstPartial >= 0
-      ? `<div class="msgHead">Partial / damaged · ${nPartial.toLocaleString('en-GB')} <span>— heard without their header, so no message ID or station</span></div>` : '';
-    return head + rowHtml(it);
-  }).join('') + more || `<div class="rxEmpty">${esc(SERVERS.length ? 'Nothing on the map in this filter.' : 'Finding the receivers that share…')}</div>`;
-  function rowHtml(it) {
-    if (it.kind === 'navmsg') {
-      const subj = it.b2 && KIT ? KIT.navtexSubject(it.b2) : '';
-      const st = it.d.st ? (KIT ? KIT.navName(it.d.st, it.d.sc) : it.d.st) : 'station not placed';
-      const open = MSG_OPEN.has(it.key);
-      return VibeMapChrome.mapRowHtml({ key: it.key, colour: CM.MODE.navtex.colour, name: `${it.d.id || '—'} · ${subj || 'message'}`,
-        second: `${it.title} — ${st} · ${it.d.khz} kHz · heard ${it.d.n}× by ${it.heard.length} receiver${it.heard.length === 1 ? '' : 's'}${it.d.lost ? ` · best copy ${it.d.lost} lost` : ''}`,
-        age: CM.ago(now - it.t), extra: open ? `<pre class="nvTx">${esc(MSG_TEXT.has(it.key) ? MSG_TEXT.get(it.key) : 'Loading the message…')}</pre>` : '' });
-    }
-    const m = CM.MODE[CM.primaryMode(it, F.off)] || { colour: '#9fb0c2', label: '' };
-    const sus = SUSPECT.has(it.key);
-    return VibeMapChrome.mapRowHtml({ key: it.key, colour: m.colour, name: it.title + (sus ? ' ?' : ''), dim: sus,
-      second: [it.modes.map((x) => CM.MODE[x].label).join(', '), it.heard[0] ? `heard by ${it.heard[0].name}${it.heard.length > 1 ? ` +${it.heard.length - 1}` : ''}` : ''].filter(Boolean).join(' · '),
-      age: CM.ago(now - it.t) });
-  }
+  // ★★★ 11-30 every one, newest first (the page bar pages them)
+  const items = cur && cur.t.id === 'msgs' ? [...sorted.filter((i) => !partial(i)), ...sorted.filter(partial)] : sorted;
+  const firstPartial = cur && cur.t.id === 'msgs' ? items.findIndex(partial) : -1, nPartial = firstPartial >= 0 ? items.length - firstPartial : 0;
+  const partHead = `<div class="msgHead">Partial / damaged · ${nPartial.toLocaleString('en-GB')} <span>— heard without their header, so no message ID or station</span></div>`;
+  const empty = `<div class="rxEmpty">${esc(SERVERS.length ? 'Nothing on the map in this filter.' : 'Finding the receivers that share…')}</div>`;
   const st = statusParts();
-  MC.list({ items: [], rowsHtml: rows, status: st.text, count: items.length });
+  MC.list({ items: [], rows: { keys: items.map((it) => it.key), html: (i) => (i === firstPartial ? partHead : '') + listRowHtml(items[i], now), noun: LIST_NOUN[cur ? cur.t.id : ''] || 'items',
+                               ctx: `${cur ? cur.t.id : ''}|${F.server || ''}`, empty },
+            status: st.text, count: tabs.reduce((a, x) => a + x.items.length, 0) });
   for (const k of MSG_OPEN) if (!MSG_TEXT.has(k)) msgText(k);
 }
 async function msgText(key) {
