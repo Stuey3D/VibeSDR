@@ -3401,7 +3401,7 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 .bwHalf { flex: 1 1 auto; width: auto; min-width: 4em; }
 #bwSync, #bwAuto { padding: 0.35em 0.6em; font-size: 0.8em; }
 .bwMid { display: flex; flex-direction: column; gap: 4px; }   /* ★ V12 AUTO above SYNC */
-#bwLoVal, #bwHiVal { min-width: 4em; }
+#bwLoVal, #bwHiVal { min-width: 5.2em; white-space: nowrap; }   /* ★ b102 room for the unit ("+3.4 kHz") */
 #bwLoVal { text-align: right; }
 
 /* Frequency entry. */
@@ -5033,13 +5033,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        listener stays bound to the one copy). Never displayed from here. -->
   <div id="bwHome" hidden>
     <div class="bwRow">
-      <span class="val" id="bwLoVal">−5.0k</span>
+      <span class="val" id="bwLoVal">−5.0 kHz</span>
       <input type="range" id="bwLo" class="bwHalf">
       <!-- ★★ V12 AUTO stacked above SYNC — shown only where the server lists this mode in hwinfo autoBwModes; without
            it the middle column is SYNC alone, the row it always was. -->
       <span class="bwMid"><button class="btn" id="bwAuto" hidden title="AUTO bandwidth: fits the passband to the signal to cut out noise. AM opens to the station&#39;s full width. SSB stops at 2.7 kHz in the amateur bands and opens up elsewhere. Drag the upper edge to let it go higher.">AUTO</button><button class="btn" id="bwSync" title="Mirror both edges">SYNC</button></span>
       <input type="range" id="bwHi" class="bwHalf">
-      <span class="val" id="bwHiVal">+5.0k</span>
+      <span class="val" id="bwHiVal">+5.0 kHz</span>
     </div>
   </div>
 </div>

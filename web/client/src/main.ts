@@ -22727,8 +22727,11 @@ function fmtHz(hz: number): string {
   return a >= 1000 ? `${(a / 1000).toFixed(a >= 100_000 ? 0 : 1)}k` : `${Math.round(a)}`;
 }
 
+/** ★ b102 (Stuart 12-05: "the sliders need a H for Hz as right now 300 looks higher than 3.7") — the unit on both edges,
+ *  as the app's ModeSelector already shows ("+300 Hz" / "+3.4 kHz"). */
 function edgeLabel(hz: number): string {
-  return `${hz < 0 ? '−' : '+'}${fmtHz(hz)}`;
+  const a = Math.abs(hz);
+  return `${hz < 0 ? '−' : '+'}${a >= 1000 ? `${(a / 1000).toFixed(1)} kHz` : `${Math.round(a)} Hz`}`;
 }
 
 /** Push the current edges to the server and redraw the labels. */
