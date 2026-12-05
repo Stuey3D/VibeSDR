@@ -83,6 +83,16 @@ import { NDB_LAYER_JS } from '../generated/ndbLayerSource';
 import { type NdbOverlay } from './NdbLiveList';
 import { ndbMapFeed, parseNdbMapPrefs, type NdbMapPrefs } from '../services/ndb';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// ★★★ b101 THE AMATEUR MAP's MESSAGES · LIVE · STATION CARD · BAND / MODE chips (the web map's — docs/v12/APP-REST-PARITY.md)
+import { DigiLogFollower, digiMsgWindowS, type DigiMsg } from '../services/digiMsgs';
+import { avMsgCeiling, avMsgInWindow, avMsgLabel, avLogCount, avLogEndWords } from '../services/avMsgs';
+import { digiMsgRowModel, digiMsgHas, amFacets, facetAllFlip, facetFlip, facetOk, amStationLines, amStationMsgs, type AmStationIn } from '../utils/amMsgs';
+import { SkimLivePoller, skimRowModel, skimStatusWords, skimEmptyWords, SKIM_LIVE_PATH } from '../services/skimLive';
+import { explainSpot, showRawUnder } from '../utils/amateurExplain';
+import { countryForCallsign } from '../services/callsignCountry';
+import { plainEnglish } from '../utils/cwVocab';
+import { gridToLatLon } from '../services/grid';
+import { DigiMsgRowView, SkimRowView, AmFacetRow, AmStationBody } from './AmMsgViews';
 import { parseAdsbMapPrefs, type AdsbAircraftRaw, type AdsbMapPrefs, type AdsbGainView } from '../services/adsbTypes';
 import { noteFault } from '../services/faultLog';
 import type { Aircraft } from '../services/SDRBackend';
@@ -103,7 +113,7 @@ import { FMT_SPOT_TIME_JS } from '../utils/spotTime';
 import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_WINDOWS } from '../utils/digiMapShared';   // ★ beta92 the digi map's FIT key
 import { DIGI_STATS_JS, DIGI_WIDE_PX } from '../utils/digiMapStats';   // ★ beta92 the web's stats / legend / summary
 import { MESH_ROUTE_JS } from '../utils/meshRoute';   // ★★ beta96 a mesh node's route, drawn hop by hop (ISM and AMATEUR maps)
-import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
+import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, amSpotsIn, amSpotKey, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
 import { FirstSeen, scopeList, scopeSessionOk, sessionWindow, OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_RANGE, type MapScope } from '../services/mapScope';   // ★★★ beta96 the maps' scope   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import type { DigiTotals } from '../services/digiStations';   // ★ beta92 the window and panel keys (the pad reaches them)
 /* ★★★ beta92 ONE AUTO FIT FOR EVERY MAP (Stuart 11-23: "all maps to have an auto fit that gently glides the zoom in and out
@@ -274,6 +284,9 @@ interface MapOverlayProps {
   /** ★★★ beta96 the AMATEUR map's OTHER RADIOS ON THIS SERVER switch (mapScope.ts): this radio's id, whether the switch is
    *  drawn (2+ sources), its state and the screen's setter (remembered there). null = no switch. */
   amScope?: { mine: string; offered: boolean; others: boolean; onOthers: (on: boolean) => void } | null;
+  /** ★★★ b101 this server's own HTTP for the AMATEUR map's MESSAGES (digimsgs.json) and LIVE (skimlive.json): a path + query
+   *  → its JSON, with the read auth (never the Worker). null = neither (not a VibeServer). */
+  amHttp?: ((path: string) => Promise<{ ok: boolean; status: number; json: unknown }>) | null;
   aprsFocus?: string;
   /** ★★ V12 beta90 a caller's overlay on the DIGI MODES MAP (digiMapShared.ts DigiMapOverlay — a satellite pass). */
   digiOverlay?: unknown | null;
@@ -1930,6 +1943,7 @@ if(KIND==='digi'||KIND==='cw'){
    *  (__digiSet / __digiWin); the code below reads .value either way */
   function stSel(v,opts){var o={value:v,hidden:true,innerHTML:'',options:(opts||[]).map(function(x){return{value:x};}),_l:[],
     addEventListener:function(t,f){o._l.push(f);},fire:function(){o._l.forEach(function(f){try{f();}catch(e){}});}};return o;}
+  var bOff={}, mOff={};   // ★★★ b101 the BAND / MODE chips switched off (the amateur map's multi-chip filter: __digiOff)
   var fMode=stSel('ALL'), fBand=stSel('ALL'), fRadio=stSel(''),
       fAge=${kind === 'digi' && storeWindows ? "stSel('24h',['2m','15m','1h','24h','7d','30d','ALL'])" : kind === 'digi' ? "stSel('2m',['ALL','2m','5m','15m','30m','1h'])" : "stSel('15m',['ALL','15m','30m','1h','3h'])"};
 
@@ -1964,6 +1978,9 @@ if(KIND==='digi'||KIND==='cw'){
     var sf=amFirstAt('spot:'+s.call,s.first?s.first/1000:null);   // ★ observed always
     if(!spotsOn||!amScR(s.radios)||(amSc.t0&&!amSesOk(sf)))return false;
     if(!isCW&&fMode&&fMode.value!=='ALL'&&famOf(s.mode,FAMS)!==String(fMode.value).toUpperCase())return false;
+    // ★★★ b101 the amateur map's BAND / MODE chips (each its own; ALL at the head — React Native's amFacets, __digiOff)
+    if(bOff[spotBand(s)||'?'])return false;
+    if(!isCW&&mOff[famOf(s.mode,FAMS)||'?'])return false;
     // ★ beta92 the radio filter: a station another radio heard is hidden; one with no radio (unknown) always shows
     if(fRadio&&fRadio.value&&s.radios&&s.radios.length&&s.radios.indexOf(fRadio.value)<0)return false;
     if(fBand&&fBand.value!=='ALL'&&spotBand(s)!==fBand.value)return false;
@@ -1982,7 +1999,7 @@ if(KIND==='digi'||KIND==='cw'){
   /* ★ A mode's FAMILY (src/utils/digiModes.ts digiModeFamily — PSK31 / PSK63 → PSK, Q65-60A → Q65): the colour and the
    *  filter both go by it, so PSK63 spots are PSK's purple and a PSK filter shows them. */
   var FAMS=${JSON.stringify(legendModes.map((m) => m.toUpperCase())).replace(/</g, '\\u003c')};
-  function famOf(m,list){m=String(m||'').toUpperCase();if(list.indexOf(m)>=0)return m;
+  function famOf(m,list){m=String(m||'').toUpperCase();if(/^QPSK[0-9]+$/.test(m)&&list.indexOf('PSK')>=0)m=m.slice(1);if(list.indexOf(m)>=0)return m;
     for(var i=0;i<list.length;i++){var k=list[i];if(m.indexOf(k+'-')===0||(m.indexOf(k)===0&&/^[0-9]+$/.test(m.slice(k.length))))return k;}return m;}
   function modeStyle(m){m=String(m||'').toUpperCase();if(MODE_STYLE[m])return MODE_STYLE[m];
     var f=famOf(m,Object.keys(MODE_STYLE));if(MODE_STYLE[f])return MODE_STYLE[f];
@@ -2177,6 +2194,11 @@ if(KIND==='digi'||KIND==='cw'){
     map.flyTo(m.getLatLng(),Math.max(map.getZoom(),5),{animate:true,duration:0.8});setTimeout(function(){try{m.openPopup();}catch(e){}},850);};
   window.__digiSet=function(k,v){v=String(v==null?'':v).slice(0,20);if(k==='mode')fMode.value=v||'ALL';else if(k==='band')fBand.value=v||'ALL';else if(k==='radio')fRadio.value=v;
     else if(k==='age'){fAge.value=v||'ALL';fAge.fire();}else return;rebuild();if(typeof amDraw==='function'){aprsDraw();amDraw();}dQueue();};
+  window.__digiOff=function(j){try{var o=JSON.parse(j)||{};bOff={};mOff={};
+    (Array.isArray(o.band)?o.band:[]).slice(0,64).forEach(function(b){bOff[String(b).slice(0,12)]=1;});
+    (Array.isArray(o.mode)?o.mode:[]).slice(0,64).forEach(function(m){mOff[String(m).slice(0,16).toUpperCase()]=1;});
+    rebuild();if(typeof amDraw==='function'){aprsDraw();amDraw();}dQueue();}catch(e){console.error('digi off',e);}};
+  if(window.__pendingDigiOff){window.__digiOff(window.__pendingDigiOff);window.__pendingDigiOff=null;}
   setTimeout(dQueue,300);
   if(window.__pendingAprs){window.__aprsPush(window.__pendingAprs[0],window.__pendingAprs[1]);window.__pendingAprs=null;}
   /* ★★ beta90 a caller's OVERLAY (openDigiModesMap's — a satellite pass: its ground track, footprint and points), already
@@ -2462,7 +2484,7 @@ export default function MapOverlay(
   { visible, kind, baseUrl, radioUrl, sessionUuid, onClose, local, wsBaseOverride, rxLat, rxLon, onPickCity, spots,
     disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets, spotModes, overlay, only,
     shared, tune, dialLock, servers, leaveServer = false, cards,
-    storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, digiOverlay, digiRadios, digiWindow, digiTotals }:
+    storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, amHttp, digiOverlay, digiRadios, digiWindow, digiTotals }:
     MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[] },
 ) {
   const webRef = useRef<WebView>(null);
@@ -2826,7 +2848,7 @@ export default function MapOverlay(
    *  spot says who heard it, a row centres its station (__amFocus). The tab: the viewer's pick, else the live layer's, else the
    *  one opened on (amTabNow). */
   const amOn = kind === 'digi' && !!amateur && !!storeWindows;
-  const [amPick, setAmPick] = useState<AmLayer | ''>('');
+  const [amPick, setAmPick] = useState<AmLayer | 'messages' | ''>('');
   const [amSel, setAmSel] = useState<string | null>(null);
   const [amRouteKey, setAmRouteKey] = useState<string | null>(null);   // ★★ beta96 the AMATEUR page's mesh route shown
   const [amTick, setAmTick] = useState(0);
@@ -2867,20 +2889,175 @@ export default function MapOverlay(
     const lit = JSON.stringify(JSON.stringify({ mine: amSc.mine, others: amSc.others, t0: amSc.t0, show: amShow }));
     webRef.current?.injectJavaScript(`(window.__amScope?window.__amScope(${lit}):(window.__pendingAmScope=${lit}));true;`);
   }, [visible, kind, amSc, amShow]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★★ b101 THE AMATEUR MAP AT THE WEB MAP's PARITY (web/client/src/digiMapPage.ts; docs/v12/APP-REST-PARITY.md):
+   *   · BAND / MODE in MAP CONTROLS — a chip for each band and mode family the window holds, most heard first, with its
+   *     count; each its own; ALL at the head turns them all on (or, all on, all off). Remembered on this device. The page
+   *     draws through them (__digiOff), the list and the MESSAGES too.
+   *   · MESSAGES — every FT8 / FT4 / WSPR / JS8 / … decode this server kept (24 h; digimsgs.json over this server's own HTTP),
+   *     newest first, pages of 100, older pages from the server at the end; EXPAND / EXPLAIN (EXPLAIN = the decoder box's own
+   *     setting); a station chosen → its own messages (the server's key=), "Messages with X · × ALL".
+   *   · LIVE — the background CW / RTTY skimmers' signals now, unconfirmed ones too (skimlive.json, every 2 s while on).
+   *   · A STATION's CARD — a SPOTS / MESSAGES / LIVE row opens it: its details and its messages (EXPAND / EXPLAIN).
+   *  Never a cap: the list pages; the device's ceiling (avMsgCeiling — RAM-scaled) and "N of" say when it is full. */
+  const amFams = useMemo(() => spotsListModes(spotModes && spotModes.length ? spotModes : Object.keys(DIGI_MODE_STYLE)), [spotModes]);
+  const [amBandOff, setAmBandOff] = useState<Set<string>>(() => new Set());
+  const [amModeOff, setAmModeOff] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    AsyncStorage.getItem(AM_FILT_KEY).then((v) => {
+      if (!v) return;
+      const o = JSON.parse(v) || {};
+      if (Array.isArray(o.bandOff)) setAmBandOff(new Set(o.bandOff.slice(0, 64).map(String)));
+      if (Array.isArray(o.modeOff)) setAmModeOff(new Set(o.modeOff.slice(0, 64).map(String)));
+    }).catch(() => {});
+  }, []);
+  const amFiltSet = (b: Set<string>, m: Set<string>) => {
+    setAmBandOff(b); setAmModeOff(m);
+    AsyncStorage.setItem(AM_FILT_KEY, JSON.stringify({ bandOff: [...b], modeOff: [...m] })).catch(() => {});
+  };
+  const pushOff = () => {
+    if (kind !== 'digi' || !amOn) return;
+    const lit = JSON.stringify(JSON.stringify({ band: [...amBandOff], mode: [...amModeOff] }));
+    webRef.current?.injectJavaScript(`(window.__digiOff?window.__digiOff(${lit}):(window.__pendingDigiOff=${lit}));true;`);
+  };
+  useEffect(() => { if (visible) pushOff(); }, [visible, kind, amOn, amBandOff, amModeOff]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const amWinNow = amSc.t0 ? 'all' : digiWinShown;
+  const amFacetsNow = useMemo(() => amFacets(amSpotsIn(amData.spots, amWinNow, Date.now()), amFams), [amData.spots, amWinNow, amFams, amTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const amSpotsShown = useMemo(() => (amBandOff.size || amModeOff.size ? amData.spots.filter((x) => facetOk(x, amBandOff, amModeOff, amFams)) : amData.spots),
+    [amData.spots, amBandOff, amModeOff, amFams]);
+
+  // ── MESSAGES: one follower of this server's log (DigiLogFollower — the web window's; the 5 s floor, one call at a time) ──
+  const amHttpRef = useRef(amHttp); amHttpRef.current = amHttp;
+  const dmCeil = useMemo(() => avMsgCeiling(), []);
+  const dmRef = useRef<DigiLogFollower | null>(null);
+  const [dmV, setDmV] = useState(0);
+  const [amMsgKey, setAmMsgKey] = useState('');
+  const [dmExpand, setDmExpand] = useState(false);
+  const [dmExplain, setDmExplain] = useState(false);
+  useEffect(() => {
+    AsyncStorage.multiGet([DM_EXPAND_KEY, DM_EXPLAIN_KEY, AM_LIVE_KEY]).then((kv) => {
+      const ex = kv[1][1] === '1';
+      setDmExplain(ex); setDmExpand(kv[0][1] === '1' || ex);   // ★ the box's rule: EXPLAIN reads the expanded rows
+      setAmLive(kv[2][1] === '1');
+    }).catch(() => {});
+  }, []);
+  const dmWindow = () => digiMsgWindowS(amSc.t0 ? 'all' : digiWinShown, Date.now() / 1000, amSc.t0 || null);
+  const dmWindowRef = useRef(dmWindow); dmWindowRef.current = dmWindow;
+  const dmWanted = visible && amOn && !!amHttp;
+  useEffect(() => {
+    if (!dmWanted) { dmRef.current?.stop(); dmRef.current = null; setAmMsgKey(''); setDmV((v) => v + 1); return; }
+    const f = new DigiLogFollower({
+      fetchJson: (q) => (amHttpRef.current ? amHttpRef.current(q) : Promise.resolve({ ok: false, status: 0, json: null })),
+      ceiling: dmCeil, wanted: () => AppState.currentState === 'active', onChange: () => setDmV((v) => v + 1),
+    });
+    dmRef.current = f;
+    f.setWindow(dmWindowRef.current()); void f.tick();
+    const t = setInterval(() => { f.setWindow(dmWindowRef.current()); void f.tick(); }, 5000);   // ★ the follower floors it too
+    return () => { clearInterval(t); f.stop(); };
+  }, [dmWanted, dmCeil]);
+  useEffect(() => { dmRef.current?.setWindow(dmWindow()); }, [digiWinShown, amSc.t0]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const amMsgPick = (call: string) => { const k = String(call || '').toUpperCase(); setAmMsgKey(k); dmRef.current?.setKey(k); };
+  const dmView = useMemo(() => {
+    const f = dmRef.current;
+    if (!f || f.all.ok !== true) return null;
+    const nowS = Date.now() / 1000, w = dmWindow();
+    const st = f.shown(), useKey = st !== f.all;
+    let list = avMsgInWindow(st.msgs, w, nowS);
+    if (amMsgKey && !useKey) list = list.filter((m) => digiMsgHas(m, amMsgKey));
+    const filt = amBandOff.size > 0 || amModeOff.size > 0;
+    if (filt) list = list.filter((m) => facetOk({ band: m.band, mode: m.mode }, amBandOff, amModeOff, amFams));
+    const words = avMsgLabel({ windowS: w, held: useKey ? list.length : f.all.msgs.length, total: st.total, capped: f.all.capped, log: true,
+      session: !!amSc.t0, v2: f.all.v2, ceiling: dmCeil, coverS: f.all.spaceTrim && f.all.from ? nowS - f.all.from : null });
+    const count = filt ? list.length : (f.all.v2 && (!amMsgKey || useKey) ? avLogCount(st, list.length) : list.length);
+    return { list, words, count, st, filt };
+  }, [dmV, amMsgKey, amBandOff, amModeOff, amFams, digiWinShown, amSc.t0, amTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dmKey = (id: string) => {
+    if (id === 'live') { amLiveFlip(); return; }
+    if (id === 'expand') { const n = !dmExpand; setDmExpand(n); AsyncStorage.setItem(DM_EXPAND_KEY, n ? '1' : '0').catch(() => {}); return; }
+    if (id === 'explain') {
+      const n = !dmExplain; setDmExplain(n); if (n) setDmExpand(true);
+      AsyncStorage.setItem(DM_EXPLAIN_KEY, n ? '1' : '0').catch(() => {});   // ★ one setting: the decoder box's EXPLAIN
+    }
+  };
+  const dmExplainer = useMemo(() => (dmExplain ? { explainSpot, showRawUnder } : null), [dmExplain]);
+  const amMe = rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null;
+  const dmRow = (m: DigiMsg) => digiMsgRowModel(m, { me: amMe, expand: dmExpand, explain: dmExplainer, countryOf: countryForCallsign });
+
+  // ── LIVE: the skimmers' signals now (SkimLivePoller — the web window's; 2 s floor, only while on and the map is up) ──
+  const [amLive, setAmLive] = useState(false);
+  const amLiveRef = useRef(amLive); amLiveRef.current = amLive;
+  const [skV, setSkV] = useState(0);
+  const skRef = useRef<SkimLivePoller | null>(null);
+  useEffect(() => {
+    if (!dmWanted) { skRef.current?.stop(); skRef.current = null; setSkV((v) => v + 1); return; }
+    const p = new SkimLivePoller({ url: SKIM_LIVE_PATH,
+      fetchJson: (u) => (amHttpRef.current ? amHttpRef.current(u) : Promise.resolve({ ok: false, status: 0, json: null })),
+      wanted: () => amLiveRef.current && AppState.currentState === 'active', onChange: () => setSkV((v) => v + 1) });
+    skRef.current = p;
+    p.tick(true);   // ★ one ask to learn whether this server has it (an older one: no LIVE key)
+    return () => { p.stop(); };
+  }, [dmWanted]);
+  useEffect(() => { const p = skRef.current; if (!p) return; if (amLive && p.ok !== false) p.start(); else p.stop(); }, [amLive, skV]);
+  const amLiveFlip = () => { const n = !amLive; setAmLive(n); AsyncStorage.setItem(AM_LIVE_KEY, n ? '1' : '0').catch(() => {}); };
+  const skOk = skRef.current?.ok === true;
+
+  // ── A STATION's CARD ──
+  const [amCard, setAmCard] = useState('');
+  useEffect(() => { if (!visible) setAmCard(''); }, [visible]);
+  const amStation = (call: string): AmStationIn | null => {
+    const its = (amData.spots as SpotRow[]).filter((x) => x.call === call);
+    if (!its.length) return null;
+    const s = its.reduce((a, b) => (b.time > a.time ? b : a));
+    const ll = s.grid ? gridToLatLon(s.grid) : null;
+    return { call, mode: s.mode, band: s.band, country: s.country, grid: s.grid, km: s.distKm ?? null, lat: ll?.lat ?? null, lon: ll?.lon ?? null,
+      snr: s.snr ?? null, freqHz: s.freqHz || null, timeMs: s.time, src: s.src ?? null,
+      bands: [...new Set(its.map((x) => x.band).filter(Boolean))], modes: [...new Set(its.map((x) => x.mode).filter(Boolean))] };
+  };
+  /** A station's row: its card; a station from the store → the MESSAGES follow it (key=); the map centres on it. */
+  const amOpenStation = (call: string, focus: boolean) => {
+    if (!call) return;
+    setAmCard(call);
+    if (dmRef.current?.all.ok === true) amMsgPick(call);
+    if (!focus) return;
+    const s = (amData.spots as SpotRow[]).filter((x) => x.call === call).sort((a, b) => b.time - a.time)[0];
+    if (s) amFocus(amSpotKey(s.call, s.band, s.mode));
+  };
+  const amCardEl = (() => {
+    if (!amCard || !amOn) return null;
+    const call = amCard, s = amStation(call), f = dmRef.current;
+    const msgsOn = !!f && f.all.ok === true;
+    let body = { total: 0, rows: [] as ReturnType<typeof dmRow>[], empty: '', more: '' };
+    if (msgsOn) {
+      const w = dmWindow(), nowS = Date.now() / 1000;
+      const own = f!.one && f!.one.ok && f!.one.key === call ? { msgs: avMsgInWindow(f!.one.msgs, w, nowS), total: f!.one.total } : null;
+      const v = amStationMsgs(call, { own, held: avMsgInWindow(f!.all.msgs, w, nowS), asked: !!f!.one });
+      body = { total: v.total, rows: v.shown.map(dmRow), empty: v.empty, more: v.more };
+    }
+    const colour = s?.mode ? digiModeStyle(s.mode).colour : '#9fb0c2';
+    return { key: call, title: call, colour, words: `${call} — station details and messages`, onClose: () => setAmCard(''),
+      body: <AmStationBody lines={amStationLines(call, s, { me: amMe, nowMs: Date.now(), countryOf: countryForCallsign })} msgsOn={msgsOn}
+                           total={body.total} rows={body.rows} empty={body.empty} more={body.more} expand={dmExpand} explain={dmExplain}
+                           onExpand={() => dmKey('expand')} onExplain={() => dmKey('explain')}
+                           onMore={() => { amMsgPick(call); setAmPick('messages' as AmLayer); setAmLive(false); setAmCard(''); }}
+                           onMsg={() => { if (s) amOpenStation(call, true); }} /> };
+  })();
   const amList = useMemo(() => {
     if (!amOn || !amateur) return null;
     const now = Date.now(), win = amSc.t0 ? 'all' : digiWinShown;
-    const d = { spots: amData.spots, aprs: amData.aprs, mesh: amData.mesh, beacons: amData.beacons };   // ★ digiAprsPoints' rows (DigiAprsPoint), through the scope
+    const d = { spots: amSpotsShown, aprs: amData.aprs, mesh: amData.mesh, beacons: amData.beacons };   // ★ digiAprsPoints' rows (DigiAprsPoint), through the scope; ★ b101 the spots through BAND / MODE
     const n = amCountsOf(d, win, now);
-    const tabs = amTabs(n, amateur.live, amateur.opened ?? '');
-    const tab = amTabNow(tabs, amPick, amateur.live, amateur.opened ?? '');
-    return { tabs: tabs.map((t) => ({ id: t, label: `${amateur.live === t ? '● ' : ''}${AM_TAB_LABEL[t]}`, n: n[t] })), tab,
-             rows: amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour), empty: amEmptyWords(tab),
-             noun: AM_TAB_LABEL[tab].toLowerCase(),   // ★★★ 11-30 every row, a page of 100 drawn (MapChrome) — the bar says the total
+    const tabs: Array<AmLayer | 'messages'> = amTabs(n, amateur.live, amateur.opened ?? '');
+    // ★★★ b101 MESSAGES beside the stations, wherever this server keeps the log (its first answer came back)
+    if (dmView) tabs.splice(Math.max(0, tabs.indexOf('spots') + 1), 0, 'messages');
+    const tab: AmLayer | 'messages' = amPick === 'messages' && dmView ? 'messages' : amTabNow(tabs.filter((t): t is AmLayer => t !== 'messages'), amPick === 'messages' ? '' : amPick, amateur.live, amateur.opened ?? '');
+    const label = (t: AmLayer | 'messages') => (t === 'messages' ? `MESSAGES \u00b7 ${dmView!.words}` : `${amateur.live === t ? '\u25cf ' : ''}${AM_TAB_LABEL[t]}`);
+    const cnt = (t: AmLayer | 'messages') => (t === 'messages' ? dmView!.count : n[t]);
+    return { tabs: tabs.map((t) => ({ id: t, label: label(t), n: cnt(t) })), tab,
+             rows: tab === 'messages' ? [] : amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour), empty: tab === 'messages' ? '' : amEmptyWords(tab),
+             noun: tab === 'messages' ? 'messages' : AM_TAB_LABEL[tab].toLowerCase(),   // ★★★ 11-30 every row, a page of 100 drawn (MapChrome) — the bar says the total
              status: [amScope?.offered && !amScope.others ? 'Only this radio\u2019s own decodes' : '',
                       amSc.t0 ? `First heard since ${new Date(amSc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : `Heard in ${DIGI_WINDOWS.find((w) => w.id === win)?.words ?? 'this window'}`,
-                      'background decoding and every listener'].filter(Boolean).join(' · ') };
-  }, [amOn, amateur, amData, amSc, amScope?.offered, amScope?.others, digiWinShown, amPick, amTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+                      'background decoding and every listener', amBandOff.size || amModeOff.size ? 'BAND / MODE filtered' : ''].filter(Boolean).join(' \u00b7 ') };
+  }, [amOn, amateur, amData, amSpotsShown, amSc, amScope?.offered, amScope?.others, digiWinShown, amPick, amTick, dmView, amBandOff, amModeOff]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ beta97 THE AMATEUR MAP ON THE CARDS: a server that keeps stations (the same flag the page is built with) */
   const amCards = kind === 'digi' && !!storeWindows;
   const [amKeyOn, setAmKeyOn] = useState(false);
@@ -2900,7 +3077,35 @@ export default function MapOverlay(
     setAmSel(key);
     webRef.current?.injectJavaScript(`window.__amFocus&&window.__amFocus(${JSON.stringify(String(key).slice(0, 120))});true;`);
   };
-  useEffect(() => { if (visible && kind === 'digi' && !amOn) webRef.current?.injectJavaScript('window.__amListWH&&window.__amListWH(0,0,0);true;'); }, [visible, kind, amOn]);   // ★ no list on the maps off the cards
+  useEffect(() => { if (visible && kind === 'digi' && !amOn) webRef.current?.injectJavaScript('window.__amListWH&&window.__amListWH(0,0,0);true;'); }, [visible, kind, amOn]);
+  /** ★★★ b101 the LIST's body for the amateur map: the MESSAGES tab, LIVE, or the layer's rows (MapChrome ListIn) */
+  const amListIn = (() => {
+    if (!amList) return null;
+    const keys: Array<{ id: string; label: string; on?: boolean; words: string }> = skOk ? [{ id: 'live', label: 'LIVE', on: amLive,
+      words: amLive ? 'Back to the lists (confirmed spots)' : 'Every CW and RTTY signal the skimmers are decoding now, unconfirmed ones too' }] : [];
+    const exKeys = [{ id: 'expand', label: dmExpand ? 'COLLAPSE' : 'EXPAND', on: dmExpand, words: dmExpand ? 'One line a message' : 'Show each message\u2019s locator, distance, bearing, exact time, SNR, DT and frequency' },
+                    { id: 'explain', label: dmExplain ? 'RAW' : 'EXPLAIN', on: dmExplain, words: dmExplain ? 'Show the messages as sent' : 'Explain the messages in plain English (press again for the messages as sent)' }];
+    if (amLive && skOk) {
+      const rows = skRef.current?.rows ?? [], nowMs = Date.now();
+      return { rows: [] as TrackRow[], extraRows: rows.map((r) => { const m = skimRowModel(r, { explain: dmExplain, plain: plainEnglish, now: nowMs });
+                 return <SkimRowView key={m.key} r={m} onPress={() => { if (m.call) amOpenStation(m.call, true); }} />; }),
+               extraCount: rows.length, total: rows.length, count: rows.length, noun: 'signals', ctx: 'live', empty: skimEmptyWords(skRef.current?.ok ?? null),
+               status: skimStatusWords(rows), keys: [...keys, exKeys[1]], tabs: [], sort: null };
+    }
+    if (amList.tab === 'messages' && dmView) {
+      const msgs = dmView.list;
+      const endW = avLogEndWords({ drawn: msgs.length, held: msgs.length, st: dmView.st, ceiling: dmCeil, who: 'a station' });
+      return { rows: [] as TrackRow[], extraRows: msgs.map((m) => { const r = dmRow(m); return <DigiMsgRowView key={r.key} r={r} onPress={() => amOpenStation(m.call, true)} />; }),
+               extraCount: msgs.length, total: Math.max(dmView.count, msgs.length), count: dmView.count, noun: 'messages', ctx: `messages|${amMsgKey}|${dmExpand}|${dmExplain}`,
+               more: endW, beyond: !!dmView.st.v2 && !!dmView.st.more && msgs.length < dmCeil, onBeyond: () => dmRef.current?.older(), fetching: 'Fetching older messages from the server\u2026',
+               empty: amMsgKey ? `No messages with ${amMsgKey} in this window.` : 'No decodes in this window yet \u2014 every FT8, FT4, WSPR, JS8 \u2026 message this server decodes is kept here for 24 hours.',
+               status: `${dmView.count.toLocaleString('en-GB')} message${dmView.count === 1 ? '' : 's'}${amMsgKey ? ` with ${amMsgKey}` : ''}${dmView.filt ? ' (BAND / MODE filtered)' : ''}`,
+               filter: amMsgKey ? `Messages with ${amMsgKey}` : '', onFilterClear: () => amMsgPick(''), keys: [...keys, ...exKeys], sort: null };
+    }
+    return { rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status, noun: amList.noun,
+             ctx: `${amList.tab}|${amSort}|${[...amBandOff].join(',')}|${[...amModeOff].join(',')}`, keys,
+             sort: amSort as string | null, onSort: (x: string) => setAmSort(x === 'nearest' ? 'nearest' : 'latest') };
+  })();   // ★ no list on the maps off the cards
 
   if (!visible || !kind) return null;
 
@@ -2992,7 +3197,7 @@ export default function MapOverlay(
           allowsInlineMediaPlayback
           setSupportMultipleWindows={false}
           onLoadEnd={() => { injected.current = new Set(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
-                             if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); }
+                             if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); pushOff(); }
                              if (isTrkKind) { pushTrk(trkRef.current?.items); trkFootprint(trkListW.current, trkListH.current);
                                               if (trkRef.current?.focus) trkFocus(trkRef.current.focus); } }}
           onMessage={(e) => {
@@ -3245,12 +3450,21 @@ export default function MapOverlay(
                    onSource: () => amScope?.onOthers(!amScope.others),
                    keyOn: amKeyOn, onKey: (on) => { setAmKeyOn(on); pageCall('__cardsKey', on); }, keyItems: legendItems, onKeyCheck: (i) => pageCall('__legCheck', i), credits: { on: creditsOn, onToggle: () => pageCall('__credits') },
                    setLocation: local && onPickCity && !(rxLat || rxLon) ? onPickCity : undefined,   // ★★★ SET MY LOCATION — the page draws no button of its own
-                   extra: <AmFilters modes={spotsListModes(spotModes && spotModes.length ? spotModes : Object.keys(DIGI_MODE_STYLE))} radios={digiRadios ?? null}
-                                     value={amFilter} onChange={(k, v) => { setAmFilter((cur) => ({ ...cur, [k]: v })); pageCall('__digiSet', k, v); }} /> }}
+                   /* ★★★ b101 BAND and MODE: a chip each, ALL at the head (the web's); RADIO as before */
+                   extra: <>
+                     <AmFacetRow title="BAND" facets={amFacetsNow.bands} off={amBandOff} onAll={() => amFiltSet(facetAllFlip(amFacetsNow.bands, amBandOff), amModeOff)}
+                                 onFlip={(id) => amFiltSet(facetFlip(amBandOff, id), amModeOff)} />
+                     <AmFacetRow title="MODE" facets={amFacetsNow.modes} off={amModeOff} onAll={() => amFiltSet(amBandOff, facetAllFlip(amFacetsNow.modes, amModeOff))}
+                                 onFlip={(id) => amFiltSet(amBandOff, facetFlip(amModeOff, id))} />
+                     <AmFilters modes={null} band={false} radios={digiRadios ?? null}
+                                value={amFilter} onChange={(k, v) => { setAmFilter((cur) => ({ ...cur, [k]: v })); pageCall('__digiSet', k, v); }} />
+                   </> }}
             rate={amRate}
-            list={{ rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status, noun: amList.noun, ctx: `${amList.tab}|${amSort}`,
-                    tabs: amList.tabs, tab: amList.tab, onTab: (id) => setAmPick(id as AmLayer), sort: amSort, onSort: (x) => setAmSort(x === 'nearest' ? 'nearest' : 'latest'),
-                    selected: amSel, onPick: (row) => amFocus(row.key),
+            list={{ ...amListIn!, onKey: dmKey, tabs: amListIn!.tabs ?? amList.tabs, tab: amLive && skOk ? 'live' : amList.tab, onTab: (id) => { setAmPick(id as AmLayer | 'messages'); },
+                    selected: amSel,
+                    /* ★★★ b101 a SPOTS row: its station's card (and its messages follow it), the map centred on it */
+                    onPick: (row) => { amFocus(row.key); if (amList.tab === 'spots') amOpenStation(row.name, false); },
+                    card: amCardEl,
                     route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt) ? { name: amateur.mesh.find((x) => x.key === amSel)?.name ?? '', on: amRouteKey === amSel, heard: amateur.mesh.find((x) => x.key === amSel)?.rt?.label === 'HEARD BY' } : null,
                     onRoute: () => { if (amSel) pageCall('__amRoute', String(amSel).slice(0, 120)); } }}
             scale={cardsMpp > 0 ? { mpp: cardsMpp, nm: false } : null}
@@ -3418,6 +3632,9 @@ function MapCardsHost(p: {
 /* ★★★ beta97 the AMATEUR map's own filters in MAP CONTROLS: MODE (this server's modes), BAND, RADIO (2+ radios) — this
  *  viewer's view, never sent (the page filters what it draws: __digiSet). */
 type AmFilterValue = { mode: string; band: string; radio: string };
+/** ★★★ b101 the amateur map's remembered choices (this device): BAND / MODE chips off, EXPAND, LIVE; EXPLAIN is the decoder
+ *  box's own key (DecoderPanel CW_PLAIN_KEY — one setting, as the web's vibe.cwPlain) */
+const AM_FILT_KEY = 'lsv_digi_map_filter', DM_EXPAND_KEY = 'lsv_digi_msgs_expand', DM_EXPLAIN_KEY = 'vibe_cw_plain', AM_LIVE_KEY = 'lsv_digi_map_live';
 /** ★★★ beta97 the page's own age filter on the maps off the store (the on-device FT8 / UberSDR spots, CW): MAP CONTROLS' TIME */
 const SPOT_AGES_DIGI = [{ id: 'ALL', label: 'ALL', words: 'Every spot this map holds' }, { id: '2m', label: '2 MIN', words: 'Spots in the last 2 minutes', def: true },
   { id: '5m', label: '5 MIN', words: 'the last 5 minutes' }, { id: '15m', label: '15 MIN', words: 'the last 15 minutes' }, { id: '30m', label: '30 MIN', words: 'the last 30 minutes' },
@@ -3425,7 +3642,7 @@ const SPOT_AGES_DIGI = [{ id: 'ALL', label: 'ALL', words: 'Every spot this map h
 const SPOT_AGES_CW = [{ id: 'ALL', label: 'ALL', words: 'Every spot this map holds' }, { id: '15m', label: '15 MIN', words: 'Spots in the last 15 minutes', def: true },
   { id: '30m', label: '30 MIN', words: 'the last 30 minutes' }, { id: '1h', label: '1 H', words: 'the last hour' }, { id: '3h', label: '3 H', words: 'the last 3 hours' }];
 const AM_BANDS = ['2200m', '630m', '160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '4m', '2m', '70cm', '23cm'];
-function AmFilters({ modes, radios, value, onChange }: { modes: string[] | null; radios: LogRadio[] | null; value: AmFilterValue; onChange: (k: keyof AmFilterValue, v: string) => void }) {
+function AmFilters({ modes, radios, value, onChange, band = true }: { modes: string[] | null; radios: LogRadio[] | null; value: AmFilterValue; onChange: (k: keyof AmFilterValue, v: string) => void; band?: boolean }) {
   const row = (k: keyof AmFilterValue, title: string, opts: Array<{ id: string; label: string }>) => (
     <View style={{ paddingVertical: 4 }}>
       <Text style={mo.amFiltTitle}>{title}</Text>
@@ -3439,7 +3656,7 @@ function AmFilters({ modes, radios, value, onChange }: { modes: string[] | null;
   return (
     <>
       {!!modes && row('mode', 'MODE', [{ id: 'ALL', label: 'ALL' }, ...modes.map((m) => ({ id: m, label: m }))])}
-      {row('band', 'BAND', [{ id: 'ALL', label: 'ALL' }, ...AM_BANDS.map((b) => ({ id: b, label: b }))])}
+      {band && row('band', 'BAND', [{ id: 'ALL', label: 'ALL' }, ...AM_BANDS.map((b) => ({ id: b, label: b }))])}
       {radios && radios.length >= 2 && row('radio', 'RADIO', [{ id: '', label: 'ALL' }, ...radios.map((x) => ({ id: x.id, label: x.name || x.id }))])}
     </>
   );

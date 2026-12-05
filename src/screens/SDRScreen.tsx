@@ -13611,6 +13611,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     const t = setInterval(go, 120_000);
     return () => { live = false; clearInterval(t); };
   }, [digiStorePolling, amMeshLoad, digiWin]);
+  /* ★★★ b101 the AMATEUR map's MESSAGES (digimsgs.json) and LIVE (skimlive.json): this server's own HTTP, the read auth */
+  const amHttp = useCallback(async (path: string): Promise<{ ok: boolean; status: number; json: unknown }> => {
+    if (!/^\/vibeserver\/(digimsgs|skimlive)\.json(\?|$)/.test(path)) return { ok: false, status: 400, json: null };
+    const r = await fetch(withReadAuth(`${connectBase.replace(/\/+$/, '')}${path}`, radioAuthSuffix || route.params.authSuffix || ''), { cache: 'no-store' } as RequestInit);
+    return r.ok ? { ok: true, status: r.status, json: await r.json() } : { ok: false, status: r.status, json: null };
+  }, [connectBase, radioAuthSuffix, route.params.authSuffix]);   // eslint-disable-line react-hooks/exhaustive-deps
   const amateur = useMemo(() => (localMapOpen && digiStorePolling ? {
     mesh: amMeshPoints(ismReport?.devices ?? [], amMeshStored ?? ismStored?.nodes ?? [], Math.floor(Date.now() / 1000)),
     beacons: amBeaconPoints(ncdxfReport, NCDXF_BANDS.map((b) => b.label)),
@@ -20155,6 +20161,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         aprsPoints={digiAprs}
         aprsFocus={aprsFocus}
         amateur={amateur}
+        amHttp={digiStorePolling ? amHttp : null}
         /* ★★★ beta96 the AMATEUR map's OTHER RADIOS ON THIS SERVER switch (2+ sources: the machine's radios, or a stored station /
          *  remembered node another source heard) */
         amScope={shownMap === 'digi' ? { mine: mapRadio.mine, others: mapOthers, onOthers: mapOthersSet,

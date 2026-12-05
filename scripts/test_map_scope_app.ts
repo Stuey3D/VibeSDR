@@ -61,7 +61,7 @@ console.log('── the AMATEUR map ──');
 ok(/ranges: \[\.\.\.DIGI_WINDOWS, \.\.\.\(amateur \? \[SESSION_RANGE\] : \[\]\)\], range: amSess \? SESSION_ID : digiWinShown/.test(mo), 'MAP CONTROLS: THIS SESSION beside the window keys');
 ok(/const amLayers: MapLayerRow\[\] = amateur && amCounts/.test(mo) && /n: amCounts\[id\], colour: AM_LAYER_COLOUR\[id\], live: amateur\.live === id/.test(mo), 'LAYERS: SPOTS / APRS / MESH / BEACONS with counts, colour dots and LIVE (pad keys)');
 ok(/sources: amScope\?\.offered \? \[\{ id: 'others', name: OTHER_RADIOS_LABEL, what: OTHER_RADIOS_WORDS, on: amScope\.others \}\] : undefined/.test(mo), 'SOURCES: the OTHER RADIOS key');
-ok(/const amData = useMemo\(/.test(mo) && /const d = \{ spots: amData\.spots, aprs: amData\.aprs, mesh: amData\.mesh, beacons: amData\.beacons \};/.test(mo), 'the list, its tabs and the counts come through the scope');
+ok(/const amData = useMemo\(/.test(mo) && /const d = \{ spots: amSpotsShown, aprs: amData\.aprs, mesh: amData\.mesh, beacons: amData\.beacons \};/.test(mo) && /amData\.spots\.filter\(\(x\) => facetOk\(/.test(mo), 'the list, its tabs and the counts come through the scope');
 ok(/window\.__amScope=function\(json\)/.test(mo) && /if\(!spotsOn\|\|!amScR\(s\.radios\)\|\|\(amSc\.t0&&!amSesOk\(sf\)\)\)return false;/.test(mo), 'the page draws through the same rule (spots, APRS, MESH, BEACONS)');
 ok(!/getElementById\('f(Aprs|Mesh|Bcn)'\)/.test(mo), 'the page\'s own APRS / MESH / BEACONS keys DELETED (LAYERS is React Native\'s)');
 ok(/amScope=\{shownMap === 'digi' \? \{ mine: mapRadio\.mine, others: mapOthers, onOthers: mapOthersSet,/.test(sc), 'SDRScreen hands the switch to the AMATEUR map (one remembered state)');

@@ -184,6 +184,13 @@ export interface ListIn {
   /** ★★ the mesh ROUTE key (the ISM maps): only while the chosen node carries a route — no dead control */
   route?: { name: string; on: boolean; heard?: boolean } | null;
   onRoute?: () => void;
+  /** ★★★ b101 the list's own keys in its foot bar, beside the sort (the amateur map's LIVE · EXPAND · EXPLAIN — the web's
+   *  MC.listKeys): only the keys that act here (no dead control) */
+  keys?: Array<{ id: string; label: string; on?: boolean; words: string }>;
+  onKey?: (id: string) => void;
+  /** ★★★ b101 an item's own card drawn by the host (the amateur map's STATION card — the web's MC.itemCard): in the item
+   *  card's room (itemCardArea); a phone shows one card at a time (a chip's card folds it away, and it folds theirs) */
+  card?: { key: string; title: string; colour?: string; words: string; body: React.ReactNode; onClose: () => void } | null;
 }
 
 const LIST_OPEN_KEY = 'lsv_map_list_open', LIST_MAX_KEY = 'lsv_map_list_max';
@@ -274,6 +281,9 @@ export default function MapChrome(p: MapChromeProps) {
   // ★ a phone shows one card: LIST steps aside while a transient card is open there
   const listShown = listOpen && !(phone && !!card && !g.short);
 
+  // ★★★ b101 a host's item card opened on a phone folds the chip's card (one card at a time)
+  const hostCardKey = p.list.card?.key ?? '';
+  useEffect(() => { if (hostCardKey && phone) setCard(null); }, [hostCardKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const locked = !!p.lockWhy;
   const refuse = () => { setPulseAt(Date.now()); p.onLocked(p.lockWhy); };
 
@@ -412,6 +422,9 @@ export default function MapChrome(p: MapChromeProps) {
         <ListDrawer g={g} p={p} shown={listShown} max={listMax} pane={pane} winW={p.winW} winH={p.winH}
                     onOpen={(v) => { setListOpen(v); keep(LIST_OPEN_KEY, v); if (v) setCard(null); }}
                     onMax={(v) => { setListMax(v); keep(LIST_MAX_KEY, v); }} onPane={setPane} height={listH} />
+
+        {/* ── ★★★ b101 the host's item card (the amateur map's STATION card): a phone shows it alone ── */}
+        {!!p.list.card && !(phone && !!card) && <HostCard c={p.list.card} area={cardArea} winW={p.winW} winH={p.winH} />}
 
         {/* ── bottom-right: ? · scale · [− +] ── */}
         <BottomRight g={g} scale={p.scale} credits={p.map.credits} onTop={(px) => { setBrTop(px); p.onBrTop?.(px); }} helpOpen={open('help')} onHelp={() => toggle('help')} onZoom={p.onZoom}
@@ -1126,6 +1139,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
             {pane === 'list' && !g.list.side && (L.tabs?.length ?? 0) >= 2 && L.tabs!.map((t) => <Key key={t.id} label={tabKeyLabel(t)} on={L.tab === t.id} words={tabKeyWords(t)} onPress={() => L.onTab?.(t.id)} />)}
             {pane === 'wf' && !!p.wf?.model && <Text style={styles.status} numberOfLines={1}>{p.wf.model.info}</Text>}
           </ScrollView>
+          {pane === 'list' && (L.keys ?? []).map((x) => <Key key={`k:${x.id}`} label={x.label} on={!!x.on} words={x.words} onPress={() => L.onKey?.(x.id)} />)}
           {pane === 'list' && !!held && <Key label={`‖ +${newN}`} words={`Paused while you scroll — ${newN} new. Press to resume`} onPress={() => { setHeld(null); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />}
           {pane === 'list' && !!L.sort && (
             <ChipKey style={styles.key} words={L.sort === 'nearest' ? 'Sorted nearest first — press for latest' : 'Sorted latest first — press for nearest'}
@@ -1177,6 +1191,29 @@ function ItemCard({ r, g, list, onClose, onCentre }: { r: TrackRow; g: ReturnTyp
           <ChipKey style={styles.key} preferred={!route} words={`Centre ${r.name} on the map`} onPress={onCentre}><Text style={styles.keyTxt}>CENTRE</Text></ChipKey>
           <ChipKey style={styles.key} words="Close the card — back to the list" onPress={onClose}><Text style={styles.keyTxt}>CLOSE</Text></ChipKey>
         </View></NavRow>
+      </View>
+    </NavCtx.Provider>
+  );
+}
+/** ★★★ b101 THE HOST's ITEM CARD (the amateur map's STATION card — the web's MC.itemCard frame): its title in its colour,
+ *  × to close (BACK too), the body scrolling in the item card's room. Its own pad scope; the highlight lands on its first key. */
+function HostCard({ c, area, winW, winH }: { c: NonNullable<ListIn['card']>; area: { top: number; right: number; bottom: number; left: number }; winW: number; winH: number }) {
+  const styles = useStyles();
+  const k = useK();
+  const scope = usePanelNav(true, { flat: true, onBack: () => { c.onClose(); return true; } });
+  const w = Math.max(200 * k, Math.min(340 * k, winW - area.left - area.right));
+  const maxH = Math.max(160 * k, winH - area.top - area.bottom);
+  return (
+    <NavCtx.Provider value={scope.navCtx}>
+      <View style={[styles.card, styles.itemCard, { left: area.left, top: area.top, width: w, maxHeight: maxH }]} accessibilityLabel={c.words}>
+        <View style={styles.cardHead}>
+          {!!c.colour && <View style={[styles.sw, { backgroundColor: c.colour, marginRight: 6 }]} />}
+          <Text style={[styles.cardTitle, { flex: 1 }]} numberOfLines={1}>{c.title}</Text>
+          <NavRow><ChipKey style={styles.cardX} words={`Close the ${c.title} card`} onPress={c.onClose} hitSlop={8}><Text style={styles.cardXTxt}>{'\u00d7'}</Text></ChipKey></NavRow>
+        </View>
+        <ScrollView ref={scope.scrollRef} style={{ maxHeight: maxH - 44 * k }} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} onScroll={scope.scrollProps.onScroll}>
+          {c.body}
+        </ScrollView>
       </View>
     </NavCtx.Provider>
   );

@@ -197,10 +197,10 @@ const meshDone = (async () => {
   ok(/AMATEUR_JS/.test(mo), 'app: the page carries the same rules');
   // ★★★ beta96 maps2 the app's tabs: TrackLiveList (React Native — the pad walks it) over the 'digi' page, its rows amListRows
   // ★★★ beta97 the AMATEUR list is the MAP CARDS' LIST drawer (MapChrome), fed by amListRows
-  ok(/list=\{\{ rows: amSortRows\(amList\.rows as unknown as TrackRow\[\], amSort\)/.test(mo) && /amListRows\(tab, d, win, now/.test(mo), 'app: the AMATEUR list is the cards\' LIST fed by amListRows (latest ⇄ nearest)');
-  ok(/tabs: amList\.tabs, tab: amList\.tab, onTab:/.test(mo) && /amTabNow\(tabs, amPick, amateur\.live/.test(mo), 'app: the tabs and the tab rule');
-  ok(/const d = \{ spots: amData\.spots, aprs: amData\.aprs,/.test(mo) && /amCountsOf\(d, win, now\)/.test(mo) && /const now = Date\.now\(\), win = amSc\.t0 \? 'all' : digiWinShown;/.test(mo), 'app: the rows follow the HEARD IN window (the window keys)');
-  ok(/window\.__amFocus=function\(k\)/.test(mo) && /onPick: \(row\) => amFocus\(row\.key\)/.test(mo), 'app: a row centres its station (__amFocus)');
+  ok(/rows: amSortRows\(amList\.rows as unknown as TrackRow\[\], amSort\)/.test(mo) && /list=\{\{ \.\.\.amListIn!/.test(mo) && /amListRows\(tab, d, win, now/.test(mo), 'app: the AMATEUR list is the cards\' LIST fed by amListRows (latest ⇄ nearest)');
+  ok(/tabs: amListIn!\.tabs \?\? amList\.tabs, tab: amLive && skOk \? 'live' : amList\.tab, onTab:/.test(mo) && /amTabNow\(tabs\.filter\(\(t\): t is AmLayer => t !== 'messages'\), amPick === 'messages' \? '' : amPick, amateur\.live/.test(mo), 'app: the tabs and the tab rule');
+  ok(/const d = \{ spots: amSpotsShown, aprs: amData\.aprs,/.test(mo) && /amCountsOf\(d, win, now\)/.test(mo) && /const now = Date\.now\(\), win = amSc\.t0 \? 'all' : digiWinShown;/.test(mo), 'app: the rows follow the HEARD IN window (the window keys)');
+  ok(/window\.__amFocus=function\(k\)/.test(mo) && /onPick: \(row\) => \{ amFocus\(row\.key\);/.test(mo), 'app: a row centres its station (__amFocus)');
   ok(!/amNav|amKeysNav/.test(mo), 'app: ONE pad order — the cards\' (the window keys and the old list\'s shared order deleted)');
   ok(/window\.__amListWH=function/.test(mo) && /body\.amL #toast\{bottom:calc\(var\(--amH,0px\) \+ 18px\);\}/.test(mo), 'app: the toast stands clear of the cards\u2019 LIST drawer (the summary strip went to STATS)');
   ok(/amMeshPoints\(ismReport\?\.devices \?\? \[\], amMeshStored \?\? ismStored,/.test(main) && /savePref\('digiMapWindow', digiWindowOf\((?:ev\.data|d)\.window\)\);\n\s*amMeshRefresh\(\);/.test(main),

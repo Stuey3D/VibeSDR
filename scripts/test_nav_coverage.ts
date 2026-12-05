@@ -152,7 +152,7 @@ for (const f of ['src/components/NavCard.tsx', 'src/components/FieldPopupNav.tsx
   // ★★★ beta97 the AMATEUR map is on the MAP CARDS: ONE pad order (MapChrome's) over its chips, cards and LIST — the old list
   //     (TrackLiveList, DELETED) and the window keys' shared order are gone
   ok(/\{amCards && !!amList && !!pageUri && !packError && \(\s*<MapChrome /.test(mo) && !/amNav|amKeysNav/.test(mo), 'AMATEUR: the MAP CARDS own its one pad order (no second owner)');
-  ok(/tabs: amList\.tabs, tab: amList\.tab, onTab: \(id\) => setAmPick\(id as AmLayer\)/.test(mo), 'AMATEUR: the tabs and rows are the LIST drawer\'s (pad keys)');
+  ok(/tabs: amListIn!\.tabs \?\? amList\.tabs, tab: amLive && skOk \? 'live' : amList\.tab, onTab: \(id\) => \{ setAmPick\(id as AmLayer \| 'messages'\); \}/.test(mo), 'AMATEUR: the tabs and rows are the LIST drawer\'s (pad keys)');
   ok(!existsSync(path.join(root, 'src/components/DigiMapKeys.tsx')) && /\{!isTrkKind && !amCards && !!pageUri && !packError && \(kind === 'digi' \|\| kind === 'cw' \|\| kind === 'hfdl'\) && \(\(\) => \{/.test(mo),
      'every other map (on-device FT8, UberSDR spots / CW / HFDL) on the MAP CARDS too — DigiMapKeys DELETED');
   ok(/route: amSel && amateur\?\.mesh\.some/.test(mo) && /function ListDrawer/.test(readFileSync(path.join(root, 'src/components/MapChrome.tsx'), 'utf8')), 'the mesh ROUTE key is a pad key in the LIST drawer (ISM and AMATEUR maps)');
