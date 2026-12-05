@@ -147,6 +147,7 @@ const NOT_ON_ANDROID = {
   rx888Ppm: 'RX888 — served by rx888_source on 64-bit Linux only; not in the app\'s CMakeLists',
   rx888AgcTarget: 'RX888 VibeAGC level — RX888 is 64-bit Linux only; not in the app\'s CMakeLists',
   usrpRxBw: 'USRP — UHD is not built for Android',
+  autoStepDown: 'RX888/USRP have no Android driver — drop to a lower rate automatically (b101, owner-only, the RX888 / USRP cards)',
   usrpImgName: 'USRP FPGA image — UHD is not built for Android',
   usrpImgFile: 'USRP FPGA image upload — UHD is not built for Android',
   // ★★★ b101-setup-parity dcRepair, sharedExtras, dabOwnStation and afServeOwn are no longer here: each is a row of the
