@@ -18,9 +18,10 @@ const ok = (c, what) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); c ? 
 const grab = (name) => { const m = page.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`)); ok(!!m, `setup page has ${name}()`); return m ? m[0] : ''; };
 const konst = (name) => { const m = page.match(new RegExp(`const ${name} = \\{[\\s\\S]*?\\};`)); ok(!!m, `setup page has ${name}`); return m ? m[0] : ''; };
 const src = [konst('BG_FAM_ROWS'), ...['rx888PresetValues', 'rx888PresetMatches', 'rx888RateLabel', 'rx888WideConfirmText', 'rx888Verdict',
-  'rx888BannerHtml', 'bgPlanCost'].map(grab)].join('\n');
+  'rx888BannerHtml', 'bgPlanCost', 'rx888LimitedRate', 'rx888LinkHtml', 'usrpLinkHtml'].map(grab)].join('\n');
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // eslint-disable-next-line no-new-func
-const f = new Function(`${src}\nreturn { rx888PresetValues, rx888PresetMatches, rx888RateLabel, rx888WideConfirmText, rx888Verdict, rx888BannerHtml, bgPlanCost };`)();
+const f = new Function('esc', `${src}\nreturn { rx888PresetValues, rx888PresetMatches, rx888RateLabel, rx888WideConfirmText, rx888Verdict, rx888BannerHtml, bgPlanCost, rx888LimitedRate, rx888LinkHtml, usrpLinkHtml };`)(esc);
 
 console.log('── 1. the preset ──');
 const p = f.rx888PresetValues();
@@ -82,6 +83,23 @@ ok(slots.notRec && /needs 40 decoder slots and this server has 20/.test(slots.re
 const none = f.bgPlanCost(ev, null, 0);
 ok(!none.measured && !none.notRec, 'no benchmark: no badge (the summary asks for the quick benchmark instead)');
 ok(f.bgPlanCost([{ id: 'dsc', decoders: 0, vfos: 0 }], bench({ dec_dsc: 99 }, 1), 1).notRec === false, 'a family with nothing in range costs nothing');
+
+console.log('── 4b. a USB 2 link (b101: limited rates, said) ──');
+{
+  const lim = { driver: 'rx888', rx888: { linkLimited: true, adcRates: [16200000, 8100000], rateNote: 'This RX888 is connected at USB 2, ... fit an 8 MHz low-pass filter', stepNote: '' } };
+  const full = { driver: 'rx888', rx888: { linkLimited: false, adcRates: [64800000, 129600000] } };
+  ok(f.rx888LimitedRate(lim) === 8100000 && f.rx888LimitedRate(full) === 0 && f.rx888LimitedRate(null) === 0, 'the limited rate: the fastest reduced one (complex 8.1 MS/s), none on USB 3');
+  const pl = f.rx888PresetValues(8100000);
+  ok(pl.rate === 8100000 && pl.adcHz === 16200000 && pl.lockFreqKhz === 4050 && pl.hiMHz === 8.1 && pl.limited === true, 'the preset on USB 2: complex 8.1 MS/s, ADC 16.2, centre 4 050 kHz, 0–8.1 MHz');
+  ok(f.rx888PresetValues(0).rate === 32400000 && f.rx888PresetValues().rate === 32400000, '…and unchanged without a limit');
+  ok(f.rx888PresetMatches({ mode: 'locked', agcLock: 1 }, '8100000', '4050', 8100000) && !f.rx888PresetMatches({ mode: 'locked', agcLock: 1 }, '32400000', '16200', 8100000), 'matches the limited preset, not the full one, on USB 2');
+  ok(/ADC 16\.2 MS\/s \(USB 2; fit an 8 MHz low-pass\)/.test(f.rx888RateLabel(8100000)) && /ADC 8\.1 MS\/s \(USB 2; fit a 4 MHz low-pass\)/.test(f.rx888RateLabel(4050000)), 'the reduced rates are labelled with the filter they need');
+  const h = f.rx888LinkHtml(lim);
+  ok(/id="rx888RateNote"/.test(h) && /Reduced rate:/.test(h) && /8 MHz low-pass/.test(h) && !/rx888StepNote/.test(h), 'the card says the reduced rate in the radio\'s own words');
+  ok(/Stepped down:/.test(f.rx888LinkHtml({ driver: 'rx888', rx888: { stepNote: 'It lost samples at 16.2 MS/s' } })) && f.rx888LinkHtml(full) === '', '…a step-down too; nothing on USB 3');
+  ok(/USB 2/.test(f.usrpLinkHtml({ driver: 'usrp', usbNote: 'This USRP is connected at USB 2' })) && f.usrpLinkHtml({ driver: 'usrp' }) === '', 'the USRP card says its USB 2 note');
+  ok(/runs at a <b>reduced 16\.2&nbsp;MS\/s<\/b>/.test(page) && /fit a low-pass filter<\/b>/.test(page) && !/it is refused with a note here/.test(page), 'the RX888 card: USB 2 runs reduced (no longer refused), with the filter advice');
+}
 
 console.log('── 5. the markup ──');
 ok(/<div class="rxOnboard hide" id="rx888Onboard">/.test(page) && /const is = !!r && String\(r\.driver \|\| ""\) === "rx888";/.test(page), 'the onboarding panel is drawn for an RX888 only');
