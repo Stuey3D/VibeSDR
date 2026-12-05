@@ -39,9 +39,11 @@ const TABLE = [
   N(['winAutoOn'], 'Start with Windows — a Windows server\'s own Scheduled Task / sign-in list; the card shows only on Windows'),
   N(['dabOwnStation'], 'DAB own station per listener (V12 2026-11-16): the phone\'s server follows the benchmark rule (on when N >= its user limit); the owner override is not on the app\'s screen yet — queued, see docs/v12/DAB-OWN-STATION.md'),
   N(['cpuGovernor'], 'Linux cpufreq governor — an Android app cannot set one'),
-  // ★★★ b101 the owner's heat rule (Setup › CPU, beside the governor): it reads the CPU temperature sensor, which Android refuses
-  //     an app (SELinux, vibe_admin.h) — on the phone it could never trigger, so it is not drawn there (no dead controls).
-  N(['heatShed', 'heatShedC'], 'Reduce Decoder Load when system gets warm (b101) — it triggers on the CPU temperature sensor, which Android refuses an app (SELinux), so on the phone it could never act; Android\'s own thermal status still raises the admin warning'),
+  // ★★★ b101 the owner's heat rule (Setup › CPU, beside the governor) — PORTED 12-05 (audit item 2): the screen's DECODERS AT ONCE
+  //     card, VibeServerBoot's setHeatRule. It reads the CPU sensor where Android lets an app read one (TV boxes, older
+  //     phones), else Android 11+'s own thermal status (vibethermal::ruleReading) — the switch and the page say which, and
+  //     grey it where neither exists (heatSource "none").
+  P(['heatShed', 'heatShedC'], 'Reduce decoder load when the device gets warm', 'heatShed'),
   N(['benchWideRadio', 'benchWideRate'], 'the WIDE benchmark\'s radio and rate (V12 2026-11-18): only the desktop server offers one (vibeserver/main.cpp vsWideOffer → wideOffer); the phone\'s server never does, so the Setup page hides the card there too — the phone\'s screen still shows a wide result\'s lines if one is ever sent (benchProfileBlocks)'),
   // ★★ V12 auto-PPM (vibe_afc.h): on by default; on the phone its switch, line, Reset and Turn off are the radio menu's (the app's
   //    hardware panel and the web page — hwinfo `afc`), and the switch is kept in the radio's store beside the bookmarks, as the
@@ -65,7 +67,19 @@ const TABLE = [
   N(['radioPin', 'radioPinClear'], 'a per-radio PIN on a multi-radio box — the phone has the server PIN (PIN — WHO MAY CONNECT)'),
   N(['releaseWhenIdle'], '"Let another program use this radio" — on Android no other program can take a USB radio the app holds, so it would be a dead control'),
   N(['rx888Ppm'], 'RX888 — a USB 3 FX3 radio served by rx888_source on Linux only; it is not in the app\'s CMakeLists, so no RX888 can be served from a phone'),
-  N(['bgEverything'], 'drawn only where /vibeserver/hardware says bgEverything.offered — a locked range holding all of HF at once (the RX888 at 0–32.4 MHz); no radio the app can serve (RTL, Airspy HF+, RSP ≤ 10 MHz) spans HF in one window'),
+  // ★★★ b101-bg-in-range DECODE EVERYTHING IN RANGE (every radio but an Icom): on the phone it is edited on the REMOTE Setup page
+  //     (vibe_android_setup.h's table — check-remote-keys holds it there); the app's own screen carries the values inside
+  //     bgDecode untouched (services/bgDecode.ts "not edited in the app") and the engine runs them (the shim, /vibeserver/bgplan).
+  N(['bgEverything', 'bgFamCentre', 'bgFamRate', 'bgLockedRun', 'bgLockedWait'], 'Decode everything in range (b101) — on a phone it is set on the remote Setup page (a row in vibe_android_setup.h\'s control table, saved inside bgDecode); the app\'s own server screen keeps those values untouched and has no editor of its own yet'),
+  // ★★ b101 ON TOUR — the switch is the screen's publicOnTour (VibeTunnel.setTour); the home box is not offered: a phone's home IS its place
+  P(['onTour'], 'K.publicOnTour'),
+  N(['homeLocator'], 'On tour\'s home box (b101) — a phone\'s home is its RECEIVER LOCATION, which follows its moves; VibeTunnel sends that place as home, so a typed home would be a second, disagreeing answer'),
+  // ★ b101 the Antenna ports card (coverage / preference / auto) — on the remote Setup page only (table row antAuto…)
+  N(['antAuto', 'antReturn', 'antHfDual'], 'the Antenna ports card (b101 — coverage, preference order, automatic switching) is set on the phone\'s remote Setup page (vibe_android_setup.h table, antennaPorts); the app\'s own screen has no editor for it yet'),
+  // ★★ b101 display/CPU extras the phone's engine keeps at their defaults (audit item 7)
+  N(['dcRepair'], 'Hide DC spike (b101) — on the phone\'s server the engine keeps it ON (local_sdr_shim g_dcRepairOn, the Linux default); no switch on the phone yet (audit 12-05 item 7)'),
+  N(['sharedExtras'], 'a shared dial\'s per-listener extras (b101) — on the phone\'s server the engine keeps them ON (the Linux default); no switch on the phone yet (audit 12-05 item 7)'),
+  N(['rx888AgcTarget'], 'RX888 VibeAGC level — the RX888 is served by rx888_source on 64-bit Linux only; it is not in the app\'s CMakeLists, so no RX888 can be served from a phone'),
   N(['usrpRxBw', 'usrpImgName', 'usrpImgFile'], 'USRP — UHD is not built for Android (usrp_source.cpp is not in the app\'s CMakeLists); no USRP can be served from a phone'),
   // ★ the external antenna switch: ported (components/AntennaSwitchSetup) behind the SAME gate as the Setup page's
   //   (SW_SETUP there, ANT_SWITCH_SETUP here — both false since V11, Stuart 2026-10-10; a configured switch still shows)

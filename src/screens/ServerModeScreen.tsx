@@ -305,7 +305,7 @@ import {
   setManualServerLocation, resolveLocation, publishLocation, homeFromDevice,
   getDabBlocks, dabQuickScan, dabScanPhase, dabScanOutcome, setKeepRadioAlive, rateGuardState, rateGuardClear,
   nativeServerConfig,   // ★ beta88: the mirror sends the server the config Start would send
-  getBackgroundCaps, validateBackgroundDecoding, galleryDisk,
+  getBackgroundCaps, validateBackgroundDecoding, galleryDisk, heatSource, type HeatSource,
   getRadioCapsFor, capsAllowMode, capsAllowSetting, type RadioCaps,
   dabBandScanStart, dabBandScanState, dabBandScanCancel, dabBandScanSupported, type DabBandScan,
   type DabBlock, type DabScanResult, type VibeServerConfig,
@@ -545,6 +545,8 @@ const K = {
   mapViewers: 'vs_mapviewers', mapTimeMin: 'vs_maptimemin',
   /** ★★ b101 LIVE NOW's limit (ServerConfig::galleryLiveViewers, default 10, 0 = no limit). */
   galleryLiveViewers: 'vs_galleryliveviewers',
+  /** ★★★ b101 (audit 12-05) the owner's heat rule (vibe_thermal.h; the Setup page's heatShed / heatShedC). Absent = OFF, 90 °C. */
+  heatShed: 'vs_heatshed', heatShedC: 'vs_heatshedc',
   /** ★★ V12 the gallery — size (MB), may everyone see it, are listeners' decodes kept. Absent = 100 / yes / yes. */
   galleryMb: 'vs_gallerymb', galleryPublic: 'vs_gallerypublic', gallerySaveLive: 'vs_gallerysavelive',
   /** ★★ V12 beta94 the COMMUNITY MAP (vibe_community.h) — the owner's switch. Absent = off. */
@@ -873,6 +875,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const [mapViewers, setMapViewers] = useState(MAP_VIEWERS_DEFAULT);
   const [mapTimeMin, setMapTimeMin] = useState(0);
   const [galleryLiveViewers, setGalleryLiveViewers] = useState(GALLERY_LIVE_VIEWERS_DEFAULT);   // ★★ b101 LIVE NOW's limit
+  /** ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE — off / 90 °C (Linux's defaults); heatSrc = what it reads on this device. */
+  const [heatShed, setHeatShed] = useState(false);
+  const [heatShedC, setHeatShedC] = useState(90);
+  const [heatSrc, setHeatSrc] = useState<HeatSource | null>(null);
   const [mapViewersNow, setMapViewersNow] = useState('');
   /** ★★ V12 VibeAGC for SDRplay: 0 automatic (on with the OpenRSP driver), 1 on, 2 off — drawn only for an RSP. */
   const [rspVibeAgc, setRspVibeAgc] = useState(0);
@@ -1369,6 +1375,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     return true;
   };
   useEffect(() => { void galleryDisk().then(setGalDisk); }, []);
+  useEffect(() => { void heatSource().then(setHeatSrc); }, []);   // ★★★ b101 what the heat rule reads here
   /* ★★ Which SDRplay rows this RSP has: its own hwinfo answer as last served (only if it is the same model plugged in
    *  now), else its model from the USB name, else everything — the Setup page's rspCaps. */
   const rspCapsNow = rspCaps(rspLive && (!radio?.model || !rspLive.model || String(radio.model).includes(rspLive.model)) ? rspLive : null,
@@ -2109,6 +2116,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           { const mv = g(K.mapViewers); if (mv != null && mv !== '') setMapViewers(mapViewersOf(mv)); }
           { const mt = g(K.mapTimeMin); if (mt != null && mt !== '') setMapTimeMin(mapTimeMinOf(mt)); }
           { const lv = g(K.galleryLiveViewers); if (lv != null && lv !== '') setGalleryLiveViewers(galleryLiveViewersOf(lv)); }
+          { const hs = g(K.heatShed); if (hs != null) setHeatShed(hs === '1'); }   // ★★★ b101 the heat rule
+          { const hc = g(K.heatShedC); if (hc != null && hc !== '' && Number.isFinite(Number(hc))) setHeatShedC(Math.max(40, Math.min(125, Math.round(Number(hc))))); }
           { const gm = g(K.galleryMb); if (gm != null && gm !== '' && Number.isFinite(Number(gm))) setGalleryMb(Math.max(0, Number(gm))); }
           { const gp = g(K.galleryPublic); if (gp != null) setGalleryPublic(gp !== '0'); }
           { const gs = g(K.gallerySaveLive); if (gs != null) setGallerySaveLive(gs !== '0'); }
@@ -2844,6 +2853,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     dxJson, afJson, afProblem,   // ★★ beta96
     feedsJson: feedsBlob(feeds), mapViewers, mapTimeMin,   // ★★ beta96 feed sources + the AIR & SEA map's limits
     galleryLiveViewers,   // ★★ b101 LIVE NOW's limit
+    heatShed, heatShedC,   // ★★★ b101 the owner's heat rule
     rspCard, ppbText,
   };
 
@@ -2908,6 +2918,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     // ★★ V12 beta96 server-level aircraft feed sources + the standalone AIR & SEA map's limits — VibeServerBoot applies them
     aircraftFeeds: live.current.feedsJson, mapViewers: live.current.mapViewers, mapTimeMin: live.current.mapTimeMin,
     galleryLiveViewers: live.current.galleryLiveViewers,   // ★★ b101 LIVE NOW's limit (VibeServerBoot: setGalleryLiveViewers)
+    heatShed: live.current.heatShed, heatShedC: live.current.heatShedC,   // ★★★ b101 the owner's heat rule (VibeServerBoot: setHeatRule)
     galleryMb: live.current.galleryMb, galleryPublic: live.current.galleryPublic, gallerySaveLive: live.current.gallerySaveLive,
     communityMap: live.current.communityMap, communityOff: live.current.communityOff,   // ★★ V12 beta94
     // ★★ V12 beta98 maps + gallery on the landing / directory — VibeServerBoot applies them (setLandingLinks)
@@ -3098,7 +3109,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.landingMap, live.current.mapOn ? live.current.mapWhich : ''], [K.landingModes, live.current.mapOn ? live.current.mapModes : ''],
       [K.mapKeep, live.current.mapKeep ? '1' : '0'], [K.bgMode, live.current.bgWhole ?? ''],
       [K.bgDecode, live.current.bgJson], [K.dxScan, live.current.dxJson], [K.adsbFeed, live.current.afJson], [K.aircraftFeeds, live.current.feedsJson],
-      [K.mapViewers, String(live.current.mapViewers)], [K.mapTimeMin, String(live.current.mapTimeMin)], [K.galleryLiveViewers, String(live.current.galleryLiveViewers)], [K.galleryMb, String(live.current.galleryMb)],
+      [K.mapViewers, String(live.current.mapViewers)], [K.mapTimeMin, String(live.current.mapTimeMin)], [K.galleryLiveViewers, String(live.current.galleryLiveViewers)],
+      [K.heatShed, live.current.heatShed ? '1' : '0'], [K.heatShedC, String(live.current.heatShedC)], [K.galleryMb, String(live.current.galleryMb)],
       [K.galleryPublic, live.current.galleryPublic ? '1' : '0'], [K.gallerySaveLive, live.current.gallerySaveLive ? '1' : '0'],
       [K.communityMap, live.current.communityMap ? '1' : '0'], [K.communityOff, live.current.communityOff],
       [K.landingLinks, live.current.landingLinks], [K.landingLinksWhere, live.current.landingLinksWhere],   // ★★ V12 beta98
@@ -5693,6 +5705,36 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     The RTTY skimmer lists every RTTY signal at once, then works out each one's speed, shift and
                     polarity in turn — this is how many at the same time. One suits an older phone, two a recent one.
                     The benchmark sets it from what this device measured.
+                  </Text>
+                  {/* ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE — the Setup page's "Reduce Decoder Load when system gets warm"
+                      (vibe_thermal.h; Stuart's words and defaults: OFF, 90 °C). On a phone it reads the CPU temperature where
+                      Android lets an app read it ('sensor'), else Android's own thermal status ('status' — the number is not
+                      used, and this says so); neither ('none') = greyed with the reason (AGENTS.md: never a dead control). */}
+                  <View style={[styles.rowBetween, { marginTop: 12, opacity: heatSrc === 'none' ? 0.5 : 1 }]}>
+                    <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12, textAlign: 'left', marginLeft: 0 }]}>
+                      Reduce decoder load when the device gets warm
+                    </Text>
+                    <Switch value={heatShed} disabled={heatSrc === 'none'}
+                      onValueChange={(v) => { setHeatShed(v); void AsyncStorage.setItem(K.heatShed, v ? '1' : '0'); }}
+                      trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+                  </View>
+                  {heatSrc !== 'status' && heatSrc !== 'none' ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8, opacity: heatShed ? 1 : 0.5 }}>
+                      <Text style={{ color: C.textDim, fontFamily: F, fontSize: 12 }}>Triggers at (°C)</Text>
+                      <TextInput
+                        editable={heatShed}
+                        value={String(heatShedC)}
+                        onChangeText={(t) => { const n = parseInt(t.replace(/[^0-9]/g, ''), 10); if (Number.isFinite(n)) setHeatShedC(Math.min(125, n)); }}
+                        onEndEditing={() => { const n = Math.max(40, Math.min(125, heatShedC)); setHeatShedC(n); void AsyncStorage.setItem(K.heatShedC, String(n)); }}
+                        keyboardType="number-pad"
+                        style={[styles.input, { width: 64, textAlign: 'center', color: C.text, borderColor: C.border, fontFamily: F }]} />
+                    </View>) : null}
+                  <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
+                    {heatSrc === 'none'
+                      ? 'This device gives apps no temperature reading and no thermal status (that needs Android 11 or later), so this cannot trigger here.'
+                      : heatSrc === 'status'
+                        ? 'This device gives apps no temperature reading, so here it goes by Android\u2019s own thermal status instead: it starts when Android reports the device as severely hot, and eases back once Android says it has cooled. Background decoding gives way first (depth, then one decoder a minute) \u2014 never a listener.'
+                        : 'Some devices tolerate running hot for long periods; others get too warm and shut down. Set this if the device is unstable from heat while serving. At or above the temperature, background decoding gives way (depth first, then one decoder a minute) at the cost of missing some decodes \u2014 never a listener. It comes back 5 \u00b0C below.'}
                   </Text>
                 </View>
   </>) : null;

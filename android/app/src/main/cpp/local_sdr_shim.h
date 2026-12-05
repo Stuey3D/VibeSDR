@@ -452,6 +452,13 @@ public:
     /** ★★ b101 LIVE NOW (vibe_gallery_live.h): the owner's "Live gallery viewers" — how many may watch an item being received,
      *  across the whole server (0 = no limit; default 10). Live; every process calls it (each counts the box's viewers). */
     static void setGalleryLiveViewers(int maxViewers);
+    /** ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE for a server with no main.cpp (Android / Lite): Setup › CPU "Reduce
+     *  Decoder Load when system gets warm" — vibethermal::ruleOn / ruleAtC, exactly what main.cpp's applyHeatRule writes.
+     *  Live: the next health tick reads it. Default OFF, 90 °C. */
+    static void setHeatRule(bool on, int atC);
+    /** What the heat rule reads on THIS device: "sensor" (a CPU °C the owner's number is judged against), "status"
+     *  (Android's own thermal status — the number is not used), or "none" (it can never trigger here). */
+    static std::string heatSource();
     /** ★★ …and the OTHER radio processes' live rows (a front door, or a radio behind one — the gallery is the machine's):
      *  JSON objects joined by commas, each already carrying its "via" (/r/<id>). Set by main.cpp; unset = none. */
     using GalleryLivePeersFn = std::function<std::string()>;

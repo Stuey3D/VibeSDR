@@ -405,6 +405,12 @@ object VibeLocalSDR {
     /** ★★ b101 LIVE NOW's limit (vibe_gallery_live.h): how many may watch a gallery item being received at once (0 = no limit). */
     fun setGalleryLiveViewers(maxViewers: Int) { ensureLoaded(); nativeSetGalleryLiveViewers(maxViewers) }
     private external fun nativeSetGalleryLiveViewers(maxViewers: Int)
+    /** ★★★ b101 (audit 12-05) the owner's heat rule — Setup › CPU "Reduce Decoder Load when system gets warm" (default
+     *  OFF, 90 °C); live. heatSource(): what it reads here — "sensor" (°C), "status" (Android's thermal status), "none". */
+    fun setHeatRule(on: Boolean, atC: Int) { ensureLoaded(); nativeSetHeatRule(on, atC) }
+    private external fun nativeSetHeatRule(on: Boolean, atC: Int)
+    fun heatSource(): String { ensureLoaded(); return nativeHeatSource() }
+    private external fun nativeHeatSource(): String
     /** ★★★ …and where its DX log lives (written every ~5 min when changed, and at shutdown). */
     fun setDxLogFile(path: String) { ensureLoaded(); nativeSetDxLogFile(path) }
     private external fun nativeSetDxLogFile(path: String)

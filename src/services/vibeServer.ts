@@ -188,6 +188,10 @@ export type VibeServerConfig = {
   mapTimeMin?: number;
   /** ★★ b101 LIVE NOW's limit (vibe_gallery_live.h): viewers at once across the server (0 = no limit; default 10). */
   galleryLiveViewers?: number;
+  /** ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE (vibe_thermal.h — the Setup page's "Reduce Decoder Load when system gets
+   *  warm"): on / off (default OFF) and the temperature it triggers at (40–125 °C, default 90). VibeServerBoot: setHeatRule. */
+  heatShed?: boolean;
+  heatShedC?: number;
   /** ★★ V12 THE GALLERY — the owner's size in MB (0 keeps nothing; default 100), may everyone see it (default yes), are
    *  listeners' own decodes kept too (default yes). The Setup page's galleryMb / galleryPublic / gallerySaveLive. */
   galleryMb?: number;
@@ -449,6 +453,8 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     mapViewers: cfg.mapViewers != null && cfg.mapViewers >= 0 ? Math.min(1000, Math.floor(cfg.mapViewers)) : 20,   // ★★ beta96 (setAirSeaViewers)
     mapTimeMin: cfg.mapTimeMin != null && cfg.mapTimeMin >= 0 ? Math.min(1440, Math.floor(cfg.mapTimeMin)) : 0,
     galleryLiveViewers: cfg.galleryLiveViewers != null && cfg.galleryLiveViewers >= 0 ? Math.min(1000, Math.floor(cfg.galleryLiveViewers)) : 10,   // ★★ b101 (setGalleryLiveViewers)
+    heatShed: cfg.heatShed === true,   // ★★★ b101 the owner's heat rule — absent = OFF (setHeatRule)
+    heatShedC: cfg.heatShedC != null && Number.isFinite(cfg.heatShedC) ? Math.max(40, Math.min(125, Math.round(cfg.heatShedC))) : 90,
     galleryMb: cfg.galleryMb != null && cfg.galleryMb >= 0 ? cfg.galleryMb : 100,
     galleryPublic: cfg.galleryPublic !== false,
     gallerySaveLive: cfg.gallerySaveLive !== false,
@@ -672,6 +678,13 @@ export async function validateBackgroundDecoding(json: string, rate: number, slo
   if (!json || !Local?.validateBackgroundDecoding) return '';
   try { return String(await Local.validateBackgroundDecoding(json, rate, slotCap, lockCentre, reach.ismOk, reach.ndbOk, reach.aisOk)); }
   catch { return ''; }
+}
+/** ★★★ b101 (audit 12-05) what the owner's heat rule reads on this device: 'sensor' (a CPU temperature — their number is
+ *  used), 'status' (Android's own thermal status — the number is not used), 'none' (it can never trigger here). */
+export type HeatSource = 'sensor' | 'status' | 'none';
+export async function heatSource(): Promise<HeatSource | null> {
+  if (!Local?.heatSource) return null;
+  try { const s = String(await Local.heatSource()); return s === 'sensor' || s === 'status' ? s : 'none'; } catch { return null; }
 }
 /** ★★ V12 the gallery's disk on this device: free space and what the gallery holds now (bytes). */
 export async function galleryDisk(): Promise<{ freeBytes: number; usedBytes: number } | null> {

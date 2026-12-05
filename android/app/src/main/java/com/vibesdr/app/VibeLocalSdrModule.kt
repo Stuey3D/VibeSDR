@@ -247,6 +247,13 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         } catch (t: Throwable) { promise.resolve("") }
     }
 
+    /** ★★★ b101 (audit 12-05) what the heat rule reads on this device — "sensor" | "status" | "none" (the screen words its
+     *  switch by it, and greys it on "none": a control that can never act must say so). */
+    @ReactMethod
+    fun heatSource(promise: Promise) {
+        try { promise.resolve(VibeLocalSDR.heatSource()) } catch (t: Throwable) { promise.resolve("none") }
+    }
+
     /** ★★ V12 the gallery's disk: free space where it lives and what it holds now (bytes) — the size box says both. */
     @ReactMethod
     fun galleryDisk(promise: Promise) {

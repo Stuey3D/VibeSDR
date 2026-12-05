@@ -725,6 +725,11 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         It reduces the decoder load at the cost of missing some decodes.</div>
       <div class="hint" id="heatNoSensor" style="display:none"><b>No temperature sensor on this machine</b>, so this
         cannot trigger here.</div>
+      <!-- ★★★ b101 (audit 12-05) AN ANDROID DEVICE WITH NO READABLE SENSOR but Android's own thermal status (11 and later):
+           the rule acts on that status instead (vibethermal::ruleReading), so the box is live and the number is not used. -->
+      <div class="hint" id="heatByStatus" style="display:none"><b>This device gives apps no temperature reading</b>, so here
+        it goes by Android&rsquo;s own thermal status instead: it starts when Android reports the device as severely hot,
+        and eases back once Android says it has cooled. The temperature above is not used.</div>
     </div>
       <!-- ★★★ b100 (Stuart 11-30: "decoders at once needs to go up with the processor governor and benchmark") DECODERS AT ONCE
            sits in PERFORMANCE (THIS SERVER until the b100 regroup), after the benchmark (which fills it in) and the processor; BACKGROUND DECODING PRIORITY (#bgPrioHome)
@@ -8143,7 +8148,9 @@ function fpsShow(r) {
 
 let govHw = null, govAll = null;
 /* ★★★ b101 "Reduce Decoder Load when system gets warm": the number is greyed while the box is unticked, and BOTH are
- *  greyed where the machine has no temperature sensor (hw.tempSensor false — an Android app, a container, a Mac whose sensors cannot be read): a
+ *  greyed where the machine has no temperature sensor (hw.tempSensor false — an Android device that refuses apps its sensor
+ *  and has no thermal status (Android 10 or older), a container, a Mac whose sensors cannot be read; hw.thermalStatus true =
+ *  Android's own status stands in, so only the number greys): a
  *  control that can never trigger must say so, not sit there looking live (AGENTS.md). Unknown (no answer yet) = live. */
 function heatShedValue() {
   const n = parseInt(($("heatShedC") || {}).value || "90", 10);
@@ -8152,10 +8159,13 @@ function heatShedValue() {
 function heatOffer() {
   const box = $("heatShed"), num = $("heatShedC"), none = $("heatNoSensor");
   if (!box || !num) return;
-  const noSensor = !!(govHw && govHw.tempSensor === false);
+  // ★★★ b101 (audit 12-05) an Android device: no sensor, but Android's own thermal status — the box works, the number does not
+  const byStatus = !!(govHw && govHw.tempSensor === false && govHw.thermalStatus === true);
+  const noSensor = !!(govHw && govHw.tempSensor === false) && !byStatus;
   box.disabled = noSensor;
-  num.disabled = noSensor || !box.checked;
+  num.disabled = noSensor || byStatus || !box.checked;
   if (none) none.style.display = noSensor ? "" : "none";
+  if ($("heatByStatus")) $("heatByStatus").style.display = byStatus ? "" : "none";
   const row = $("heatShedRow");
   if (row) row.style.opacity = num.disabled ? "0.5" : "";
 }

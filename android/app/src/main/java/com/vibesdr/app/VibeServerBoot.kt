@@ -461,6 +461,9 @@ object VibeServerBoot {
         VibeLocalSDR.setAirSeaViewers(cfg.i("mapViewers", 20).coerceIn(0, 1000), cfg.i("mapTimeMin", 0).coerceIn(0, 1440))
         // ★★ b101 LIVE NOW's limit (Server mode → MAPS AND GALLERY): absent = 10 viewers
         VibeLocalSDR.setGalleryLiveViewers(cfg.i("galleryLiveViewers", 10).coerceIn(0, 1000))
+        /* ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE (Server mode → DECODERS AT ONCE; the page's Processor card) — main.cpp's
+         *  applyHeatRule for a one-process server. Absent = OFF, 90 °C (Linux's defaults); always a definite value. */
+        VibeLocalSDR.setHeatRule(cfg.b("heatShed", false), cfg.i("heatShedC", 90).coerceIn(40, 125))
         // ★★ V12 VibeAGC for SDRplay — the owner's choice; absent = 0 = automatic (on with the OpenRSP driver).
         VibeLocalSDR.setRspVibeAgc(cfg.i("rspVibeAgc", 0).coerceIn(0, 2))
         /* ★★★ THE SDRplay CARD (Server mode → SDRPLAY), the keys and defaults of RadioConfig — vibeserver_config.h: notches

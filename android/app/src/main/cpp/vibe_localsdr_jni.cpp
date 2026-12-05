@@ -1915,6 +1915,15 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetGalleryLiveViewers(JNIEnv*, jobject, jint maxViewers) {
     vibe::LocalSdrShim::setGalleryLiveViewers((int)maxViewers);
 }
+// ★★★ b101 (audit 12-05) the owner's heat rule (Server mode → DECODERS AT ONCE; the remote page's Processor card)
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetHeatRule(JNIEnv*, jobject, jboolean on, jint atC) {
+    vibe::LocalSdrShim::setHeatRule(on == JNI_TRUE, (int)atC);
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeHeatSource(JNIEnv* env, jobject) {
+    return env->NewStringUTF(vibe::LocalSdrShim::heatSource().c_str());
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetDxLogFile(JNIEnv* env, jobject, jstring path) {
     vibe::LocalSdrShim::setDxLogFile(jstr(env, path));
