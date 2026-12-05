@@ -71,7 +71,9 @@ ok(btn.disabled === false && btn.textContent === 'Download log', 'the button com
 // ── b101 the tunnel line on a WIRED Portable with its hotspot up (Sloper 12-01: "the box is its own hotspot" on Ethernet) ──
 {
   const a2 = html.indexOf('function renderDirStatus(st) {'), b2 = html.indexOf('\n}\n', a2) + 3;
-  const fn = html.slice(a2, b2);
+  // ★ b101 On tour (renderOnTourNow, called first by renderDirStatus) is lifted with it
+  const a3 = html.indexOf('function renderOnTourNow(st) {'), b3 = html.indexOf('\n}\n', a3) + 3;
+  const fn = (a3 >= 0 ? html.slice(a3, b3) : '') + html.slice(a2, b2);
   const line = (wifi, st) => {
     const el = { textContent: '', innerHTML: '' };
     const env2 = { $: (id) => (id === 'dirStatus' ? el : id === 'dirList' ? { checked: true } : null), POCKET: true, WIFI: wifi, dirReachBase: () => '' };
