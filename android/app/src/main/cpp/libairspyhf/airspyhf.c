@@ -681,7 +681,9 @@ static int airspyhf_read_samplerate_architectures_from_fw(airspyhf_device_t* dev
 		0,
 		len,
 		(unsigned char*) buffer,
-		(len > 0 ? len : 1) * (int16_t) sizeof(uint32_t),
+		(len > 0 ? len : 1) * (int16_t) sizeof(uint8_t),   /* ★★★ SECURITY (11.0.18): one byte per rate — upstream airspyhf 057f287
+		 *  "Fix heap overflow when reading samplerate architectures". The buffer is `len` bytes; asking for len * 4 let a
+		 *  device (a malicious one posing as an HF+) write past it. V12 has had this since b100. */
 		AIRSPYHF_CTRL_TIMEOUT_MS);
 
 	if (result < 1)
@@ -1041,13 +1043,20 @@ static int airspyhf_open_init_ex(airspyhf_device_t** device, uint64_t serial_num
 	lib_device->samplerate_architectures = NULL;
 
 	result = airspyhf_read_samplerates_from_fw(lib_device, &lib_device->supported_samplerate_count, 0);
+	/* ★★★ SECURITY (11.0.18): a count of 0 or past the index range is a bad answer (upstream 057f287) — fall back to
+	 *  the one default rate rather than size buffers from what the device says. */
+	if (result == AIRSPYHF_SUCCESS && (lib_device->supported_samplerate_count == 0 ||
+	                                   lib_device->supported_samplerate_count > MAX_SAMPLERATE_INDEX))
+	{
+		result = AIRSPYHF_ERROR;
+	}
 	if (result == AIRSPYHF_SUCCESS)
 	{
 		lib_device->supported_samplerates = (uint32_t *)malloc(lib_device->supported_samplerate_count * sizeof(uint32_t));
 		result = airspyhf_read_samplerates_from_fw(lib_device, lib_device->supported_samplerates, lib_device->supported_samplerate_count);
 		if (result == AIRSPYHF_SUCCESS)
 		{
-			lib_device->samplerate_architectures = (uint8_t *)malloc(lib_device->supported_samplerate_count * sizeof(uint8_t));
+			lib_device->samplerate_architectures = (uint8_t *)calloc(lib_device->supported_samplerate_count, sizeof(uint8_t));   /* ★ zeroed: a short reply leaves no heap garbage */
 			result = airspyhf_read_samplerate_architectures_from_fw(lib_device, lib_device->samplerate_architectures, lib_device->supported_samplerate_count);
 			if (result != AIRSPYHF_SUCCESS)
 			{
