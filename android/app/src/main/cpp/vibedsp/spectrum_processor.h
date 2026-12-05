@@ -24,6 +24,10 @@ constexpr double WF_BRIGHT_BASE = 5;
 struct SpectrumProcessorSettings {
     double autoContrast    = 5;      // dB, floor +N / ceiling −N
     double minRangeDb      = 30;     // the display window never shrinks below this
+    // ★★ An Icom's clipped scope floor (signalProcessor.ts clipFloorDb): bins at or below it stay OUT of the auto-range
+    //    statistics, as the no-data marker does. hasClipFloor false = every other radio: no test at all (the TS's null).
+    bool   hasClipFloor    = false;
+    double clipFloorDb     = 0;
     bool   manual          = false;  // manual range (wfCoarse='manual'): auto-range bypassed
     double manualMinDb     = -120;
     double manualMaxDb     = -20;
@@ -45,6 +49,9 @@ struct SpectrumFrameOut {
     const float*   peak = nullptr;   // normalised [0,1] peak hold (zeros when off)
     int            n    = 0;
     double         dbMin = -120, dbMax = -20;
+    /** ★ The WATERFALL's ceiling: the row bytes span dbMin…wfDbMax. == dbMax except in the few-giants case on HF
+     *  (signalProcessor.ts WF_GIANT_*). The trace, peak and axis stay on dbMin…dbMax. */
+    double         wfDbMax = -20;
 };
 
 class SpectrumProcessor {
@@ -60,6 +67,8 @@ public:
     void reset();
     double dbMin() const { return actualMinDb_; }
     double dbMax() const { return actualMaxDb_; }
+    /** The window the WATERFALL rows are drawn over (the TS's getWfRange().dbMax) — == dbMax() except for few giants. */
+    double wfDbMax() const { return wfMaxDb_; }
 
 private:
     double slewFloor(double want, double now);
@@ -72,6 +81,9 @@ private:
 
     struct Sample { double value, ts; };
     std::deque<Sample> minHistory_, maxHistory_;
+    // The few-giants waterfall ceiling — a parallel copy of maxHistory_ / actualMaxDb_ (signalProcessor.ts WF_GIANT_*).
+    std::deque<Sample> wfMaxHistory_;
+    double wfMaxDb_ = -20;
     double lastMaxAt_ = 0, lastMinAt_ = 0;
     bool adoptRange_ = false;
     double lastCenterHz_ = 0, lastBwHz_ = 0;

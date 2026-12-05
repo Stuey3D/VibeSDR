@@ -29,6 +29,7 @@ struct SignalSettings {
 struct ProcessedFrame {
   const uint8_t* row; const float* spec; const float* peak; int n;
   double dbMin, dbMax;
+  double wfDbMax;   // ★ the WATERFALL's ceiling (row bytes span dbMin…wfDbMax); == dbMax except few giants on HF (WF_GIANT_*)
 };
 
 class SignalProcessor {
@@ -40,6 +41,7 @@ class SignalProcessor {
   void reset();
   double dbMin() const { return actualMinDb_; }
   double dbMax() const { return actualMaxDb_; }
+  double wfDbMax() const { return wfMaxDb_; }   // the TS's getWfRange().dbMax
  private:
   double slewFloor(double want, double now);
   SignalSettings s_;
@@ -48,6 +50,8 @@ class SignalProcessor {
   bool haveBufs_ = false, peakOn_ = false;
   struct Sample { double value, ts; };
   std::deque<Sample> minHistory_, maxHistory_;
+  std::deque<Sample> wfMaxHistory_;   // the few-giants waterfall ceiling: a parallel copy of maxHistory_ / actualMaxDb_
+  double wfMaxDb_ = -20;
   double lastMaxAt_ = 0, lastMinAt_ = 0;
   bool adoptRange_ = false;
   double lastCenterHz_ = 0, lastBwHz_ = 0;

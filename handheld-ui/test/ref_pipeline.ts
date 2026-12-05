@@ -60,7 +60,7 @@ export class RefPipeline {
   // the full-capture layer (WaterfallView wideSt / detP50 / p50Scratch / placedRef; the ring is fan.layer)
   wideSt: WideState | null = null; detP50 = NaN; p50Scratch = { buf: new Float32Array(0) }; placed = { startHz: NaN, spanHz: 0 };
   onRow?: (p: RefPipeline, slot: number) => void;
-  onFrame?: (f: { row: Uint8Array; dbMin: number; dbMax: number }) => void;
+  onFrame?: (f: { row: Uint8Array; dbMin: number; dbMax: number; wfDbMax: number }) => void;
 
   constructor(cfg: Partial<RefCfg> = {}) {
     this.cfg = { ...DEFAULT_CFG, ...cfg };
@@ -136,7 +136,7 @@ export class RefPipeline {
     if (rowsNow > 0) this.pushRow(frame.row, rowCentre, rowHzBin, now);
     if (onClock) {
       const id = ++this.clockSeq;
-      const slot: CombFrame = { row: new Uint8Array(frame.row), c: rowCentre, h: rowHzBin, k: dbPerUnit(frame.dbMin, frame.dbMax) };
+      const slot: CombFrame = { row: new Uint8Array(frame.row), c: rowCentre, h: rowHzBin, k: dbPerUnit(frame.dbMin, frame.wfDbMax) };   // ★ the waterfall range (few giants; WaterfallView slot.k)
       this.clockFrames.set(id, slot);
       clockSetRate(this.rc, rowTarget, now);
       const pAt = clockArrive(this.rc, id, now, boost, 0);
@@ -251,7 +251,7 @@ export class RefPipeline {
     if (layer) {
       const w = this.cfg.traceW, placed = this.placed;
       layer.fadeTx = w > 0 ? Math.max(2, Math.min(24, 6 * RING_W / w)) : 6;
-      const r = this.proc.getRange(), ws = this.wideSt;
+      const r = this.proc.getWfRange(), ws = this.wideSt;   // ★ the waterfall range (few giants; WaterfallView wide layer)
       layerWriteRow(layer, slot, ws, placed.startHz, placed.spanHz, now,
                     makeToIdx(r.dbMin, r.dbMax, this.proc.getSettings().wfBrightness || 0, ws ? ws.off : 0));
       fanRow(this.fan, this.ring, n, slot, RING_ROWS);

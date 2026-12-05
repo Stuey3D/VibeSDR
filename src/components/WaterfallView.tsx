@@ -933,6 +933,7 @@ function WaterfallView({
       manual: wfCoarse === 'manual', manualMinDb: dbMin, manualMaxDb: dbMax,
       specFloor, specPeakScale, smoothingFrames: specSmoothing, avgFrames, spatialSmooth, peakHold,
       wfBrightness, wfContrast, wfSharpness: Math.min(12, sharpBase * sharpMul * 2),
+      ...(clipFloorDb == null ? {} : { clipFloorDb }),   // ★ an Icom's clipped floor (the engine reads absent as none)
     });
   }, [autoContrast, wfCoarse, dbMin, dbMax, specFloor, specPeakScale,
       specSmoothing, avgFrames, spatialSmooth, peakHold, wfBrightness, wfContrast,

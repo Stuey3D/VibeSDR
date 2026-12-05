@@ -48,6 +48,21 @@ function bandDb(centre: number, span: number, n: number): Float32Array {
   }
   return v;
 }
+/** ★ b101 HF with a FEW GIANTS (the few-giants waterfall top, signalProcessor.ts WF_GIANT_*): 40 m at night with two
+ *  41 m broadcasters — each ~1.5 kHz of strong carrier, together well under 2 % of a 400 kHz view's bins — over faint CW. */
+const HF_GIANTS = [{ f: 7_235_000, lvl: -38 }, { f: 7_265_000, lvl: -44 }];
+const HF_CW = [7_010_000, 7_024_000, 7_031_000, 7_046_000, 7_074_000, 7_080_000, 7_120_000, 7_160_000];
+function hfDb(centre: number, span: number, n: number): Float32Array {
+  const v = new Float32Array(n), hz = span / n, lo = centre - span / 2;
+  for (let i = 0; i < n; i++) v[i] = -112 + rnd() * 8;
+  for (const f of HF_CW) { const c = Math.round((f - lo) / hz); if (c >= 0 && c < n) v[c] = Math.max(v[c], -96 + rnd() * 6); }
+  for (const g of HF_GIANTS) {
+    const c = (g.f - lo) / hz, half = 750 / hz;
+    for (let i = Math.max(0, Math.floor(c - half)); i <= Math.min(n - 1, Math.ceil(c + half)); i++)
+      v[i] = Math.max(v[i], g.lvl - 6 * Math.abs(i - c) / half + rnd() * 3);
+  }
+  return v;
+}
 /** The engine's wire form: u8 = dBFS + 256 (0 = no data), FFT order (DC first). */
 function toWire(db: Float32Array): Uint8Array {
   const n = db.length, h = n >> 1, out = new Uint8Array(n);
@@ -106,7 +121,7 @@ function wideDb(centre: number, span: number): Float32Array {
   return v;
 }
 
-type Ev = { t: number; k: 'frame'; c: number; span: number; n: number } | { t: number; k: 'view'; c: number; span: number }
+type Ev = { t: number; k: 'frame'; c: number; span: number; n: number; hf?: boolean } | { t: number; k: 'view'; c: number; span: number }
         | { t: number; k: 'touch' } | { t: number; k: 'tick' } | { t: number; k: 'wide'; c: number; span: number };
 const SCROLL_CODE: Record<WfScroll, number> = { min2: 0, low: 1, sharp: 2, eco: 3, default: 4, smooth: 5 };
 const T0 = 1000, TICK = 1000 / 60;
@@ -117,7 +132,13 @@ function run(name: string, cfg: Partial<RefCfg>, evs: Ev[]) {
   const scroll = cfg.scroll ?? 'default';
   inp.bytes(Buffer.from('WFIN')); inp.u8(SCROLL_CODE[scroll]); inp.f64(cfg.displayHz ?? 60);
   const P = new RefPipeline(cfg);
-  P.onFrame = (f) => { out.u8(70 /*F*/); out.i32(f.row.length); out.bytes(f.row); out.f64(f.dbMin); out.f64(f.dbMax); };
+  let engaged = 0;
+  P.onFrame = (f) => {
+    out.u8(70 /*F*/); out.i32(f.row.length); out.bytes(f.row); out.f64(f.dbMin); out.f64(f.dbMax);
+    // ★ b101 the few-giants waterfall top: a 'G' record ONLY when it is in force (wfDbMax below dbMax), so every golden
+    //   that never engages keeps its exact bytes; the C++ expects one exactly when its own wfDbMax differs.
+    if (f.wfDbMax !== f.dbMax) { out.u8(71 /*G*/); out.f64(f.wfDbMax); engaged++; }
+  };
   P.onRow = (p, slot) => {
     const prev = (slot + RING_ROWS - 1) % RING_ROWS, b = p.ms.bytes, n = RING_W;
     out.u8(82 /*R*/); out.i32(slot); out.f64(p.frameCount); out.f64(p.fan.xfA[slot]); out.f64(p.fan.xfB[slot]); out.f64(p.fan.easeLeft);
@@ -135,7 +156,7 @@ function run(name: string, cfg: Partial<RefCfg>, evs: Ev[]) {
   let lastTick = 0, rows = 0, ticks = 0;
   for (const e of evs) {
     if (e.k === 'frame') {
-      const db = bandDb(e.c, e.span, e.n), wire = toWire(db);
+      const db = e.hf ? hfDb(e.c, e.span, e.n) : bandDb(e.c, e.span, e.n), wire = toWire(db);
       inp.u8(1); inp.f64(e.t); inp.f64(e.c); inp.f64(e.span); inp.i32(e.n); inp.bytes(wire);
       P.pushFrameU8(wire, true, e.c, e.span, e.t);
     } else if (e.k === 'view') {
@@ -161,7 +182,7 @@ function run(name: string, cfg: Partial<RefCfg>, evs: Ev[]) {
   writeFileSync(join(outDir, `${name}.in.bin`), inp.buf());
   writeFileSync(join(outDir, `${name}.out.bin`), out.buf());
   const nw = evs.filter(e => e.k === 'wide').length;
-  console.log(`  ${name}: ${evs.filter(e => e.k === 'frame').length} frames${nw ? `, ${nw} SPWB rows` : ''}, ${P.frameCount} rows placed, ${ticks} display frames`);
+  console.log(`  ${name}: ${evs.filter(e => e.k === 'frame').length} frames${nw ? `, ${nw} SPWB rows` : ''}, ${P.frameCount} rows placed, ${ticks} display frames${engaged ? `, few-giants top in force on ${engaged}` : ''}`);
 }
 const ticksTo = (evs: Ev[], tEnd: number) => { for (let t = T0; t <= tEnd; t += TICK) evs.push({ t, k: 'tick' }); };
 
@@ -264,6 +285,26 @@ for (const scroll of ['default', 'smooth', 'eco', 'sharp'] as WfScroll[]) {
     if (++k % 4 === 0) evs.push({ t: tj + 1, k: 'wide', c: 1_200_000, span: 2_400_000 });
   }
   run('wide_zoom', { scroll: 'default' }, evs);
+}
+
+// 8. ★ b101 HF GIANTS (the few-giants waterfall top): 40 m + the 41 m broadcasters in a 400 kHz view at 10 fps — the rule
+//    engages; a drag down to 7.05 MHz takes the giants out of view (it lets go, the 5 s history ages out and the rows are
+//    today's again); a drag back brings them in; then ×√2 zoom keys in (the view narrows onto CW only) and back out.
+//    (irregular_* above are the QUIET HF case: 7.1 MHz with nothing strong in view — they never engage.)
+{
+  const evs: Ev[] = [], n = 4096, end = T0 + 26000, a = T0 + 6000, b = T0 + 8000, a2 = T0 + 16000, b2 = T0 + 18000;
+  const glide = (t: number, t0: number, t1: number, f0: number, f1: number) => f0 + (f1 - f0) * (0.5 - 0.5 * Math.cos(Math.PI * (t - t0) / (t1 - t0)));
+  const viewAt = (t: number) => t < a ? 7_150_000 : t <= b ? glide(t, a, b, 7_150_000, 7_000_000) : t < a2 ? 7_000_000
+                              : t <= b2 ? glide(t, a2, b2, 7_000_000, 7_150_000) : 7_150_000;
+  const presses = [21000, 21500, 22000, 23500, 24000, 24500].map((x) => T0 + x);
+  const spanAt = (t: number) => { let s = 400_000; for (let i = 0; i < presses.length; i++) if (t >= presses[i]) s = i < 3 ? s / Math.SQRT2 : s * Math.SQRT2; return s; };
+  ticksTo(evs, end);
+  evs.push({ t: T0 - 1, k: 'view', c: 7_150_000, span: 400_000 });
+  for (const [t0, t1] of [[a, b], [a2, b2]]) for (let t = t0; t <= t1 + TICK; t += TICK) { evs.push({ t, k: 'view', c: Math.round(viewAt(t)), span: 400_000 }); evs.push({ t, k: 'touch' }); }
+  for (const p of presses) { evs.push({ t: p, k: 'view', c: 7_150_000, span: spanAt(p) }); evs.push({ t: p, k: 'touch' }); }
+  seed = 808;
+  for (let t = T0 + 5; t < end; t += 100) { const tj = t + (rnd() - 0.5) * 16; evs.push({ t: tj, k: 'frame', c: Math.round(viewAt(tj - 150)), span: spanAt(tj - 120), n, hf: true }); }
+  run('hf_giants', { scroll: 'default' }, evs);
 }
 
 // ── palettes ──

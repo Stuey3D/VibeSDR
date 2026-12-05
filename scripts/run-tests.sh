@@ -1563,6 +1563,10 @@ if bash handheld-ui/test/run_dab_quality_test.sh; then pass=$((pass+1)); else fa
 # ★★ V12 The R36S's port of the tuned station's label (handheld-ui/src/tuned_label.h) replays tunedStation.ts's own
 #    outputs, line for line (Docker arm64 when the image is there, else the host compiler).
 if sh handheld-ui/test/run_tuned_label.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 The R36S waterfall port (handheld-ui/src/wf) replays the app's own TS pipeline (ref_pipeline.ts) — rows, ring, fan,
+#    layer, trace — incl. hf_giants (the few-giants waterfall top engages) while every other golden never engages. ~4 s.
+echo "── b101 R36S waterfall goldens (handheld-ui/test/run_golden.sh) ──"
+if nice -n 10 sh handheld-ui/test/run_golden.sh "$OUT/wf-golden"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ The R36S's VTS port (handheld-ui/src/vts_core.h) replays the app's VTS TS line for line — V12 with FreeDV's line from
 #    src/services/freedv.ts (searching / a manual choice / in sync), its offer, its sideband and passband.
 if sh handheld-ui/test/run_vts_golden.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -1776,6 +1780,10 @@ if node --no-warnings scripts/test_wide_caps.ts; then pass=$((pass+1)); else fai
 SPX=android/app/src/main/cpp/spectrum
 if g++ -std=c++17 -O2 "$SPX/test_wf_motion.cpp" -o "$OUT/test_wf_motion" && "$OUT/test_wf_motion"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if g++ -std=c++17 -O2 -I "$VDSP" "$SPX/test_spectrum_engine.cpp" "$SPX/spectrum_engine.cpp" "$VDSP/spectrum_processor.cpp" -o "$OUT/test_spectrum_engine" && "$OUT/test_spectrum_engine"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 The native SpectrumProcessor vs the REAL signalProcessor.ts (rows, dB window, the few-giants waterfall top EXACT),
+#    with HF scenarios that engage the rule and ones that must not — and those byte-identical to the pre-rule TS. ~5 s.
+echo "── b101 Android SpectrumProcessor ↔ signalProcessor.ts vectors (few-giants waterfall top) ──"
+if nice -n 10 bash "$VDSP/test/run_spectrum_vectors.sh"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if g++ -std=c++17 -O2 "$SPX/test_spec_decoder.cpp" "$SPX/spec_decoder.cpp" -o "$OUT/test_spec_decoder" && "$OUT/test_spec_decoder"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ The web waterfall's GLIDE (web/client/src/wfGlide.ts): a fast tune draws one continuous trail, the noise floor unsmeared.
 if node --no-warnings scripts/test_wf_glide.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

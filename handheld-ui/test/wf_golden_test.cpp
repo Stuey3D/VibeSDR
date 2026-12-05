@@ -32,6 +32,7 @@ struct Stats {
   double maxRel = 0, maxTrace = 0;
   long traceVals = 0;
   long layerRows = 0, layerLive = 0, layerPeaks = 0, wideFrames = 0;
+  long frames = 0, engaged = 0;   // ★ b101 processed frames, and those with the few-giants waterfall top in force
   std::string firstFail;
 };
 
@@ -80,6 +81,9 @@ static void onFrame(void*, const ProcessedFrame& f) {
     std::printf(" TS"); for (int i = 0; i < 8; i++) std::printf(" %d", er[i + n / 2]); std::printf("\n");
   }
   R.num("dbMin", f.dbMin, eMin); R.num("dbMax", f.dbMax, eMax);
+  R.st.frames++;
+  // ★ b101 the few-giants waterfall top: the TS writes a 'G' record exactly when its wfDbMax is below dbMax.
+  if (f.wfDbMax != f.dbMax) { R.expectTag('G'); R.num("wfDbMax", f.wfDbMax, R.exp.f64()); R.st.engaged++; }
 }
 static void onRow(void*, const WaterfallModel& m, int slot) {
   Run& R = *gRun;
@@ -177,6 +181,11 @@ static bool runScenario(const std::string& dir, const std::string& name) {
   if (R.st.wideFrames)
     std::printf("      full-capture layer: %ld SPWB rows, %ld layer rows checked (%ld live, %ld peaks)\n", R.st.wideFrames,
                 R.st.layerRows, R.st.layerLive, R.st.layerPeaks);
+  // ★ b101 hf_giants must engage the few-giants top; every other scenario must not (their goldens are the pre-rule bytes).
+  const bool mustEngage = name.rfind("hf_giants", 0) == 0;
+  std::printf("      few-giants waterfall top in force on %ld of %ld frames%s\n", R.st.engaged, R.st.frames,
+              (mustEngage ? R.st.engaged > 0 : R.st.engaged == 0) ? "" : "  ← FAIL");
+  if (mustEngage ? R.st.engaged == 0 : R.st.engaged != 0) R.fail(mustEngage ? "few-giants never engaged" : "few-giants engaged");
   if (R.st.fails) std::printf("      %ld mismatches; first: %s\n", R.st.fails, R.st.firstFail.c_str());
   if (name.rfind("irregular", 0) == 0) {
     // the steady part (after 2 s of warm-up): rows per display frame and the row interval
@@ -279,7 +288,7 @@ int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "golden";
   bool ok = true;
   for (const char* s : { "sweep", "zoom", "jump", "irregular_default", "irregular_smooth", "irregular_eco", "irregular_sharp", "picture",
-                         "wide_glide", "wide_zoom" })
+                         "wide_glide", "wide_zoom", "hf_giants" })
     ok = runScenario(dir, s) && ok;
   ok = runPalettes(dir) && ok;
   for (const char* s : { "sweep", "irregular_smooth", "wide_glide", "wide_zoom" }) bench(dir, s);
