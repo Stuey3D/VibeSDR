@@ -2,15 +2,8 @@
  *  the row's text before its settings are found, a short settings label for the row, and each signal's HISTORY (the server
  *  sends a row's last 160 characters; the card shows the whole message, joined from those windows as they arrive). */
 
-/** What a row says until its parameters are found (Stuart's words). */
-export const RTTY_WAITING = 'RTTY detected — waiting for parameter detection';
-
-/** The row's short settings ("45/170 R") — the full words are in the text and at the top of the card. */
-export function rttyShort(r: { set: boolean; shift: number; baud: number; reverse: boolean } | undefined): string {
-  if (!r || !r.set) return '…';
-  const b = r.baud < 47 ? '45' : r.baud < 60 ? '50' : '75';
-  return `${b}/${Math.round(r.shift)}${r.reverse ? ' R' : ''}`;
-}
+/* ★ b101 RTTY_WAITING and rttyShort live in src/services/skimLive.ts (the amateur map's LIVE rows, web and app) */
+export { RTTY_WAITING, rttyShort } from '../../../src/services/skimLive';
 
 /** ★ Join a new window of a signal's text onto what is held: the window's start overlaps the history's end (the server
  *  sends the LAST 160 characters each time). The longest overlap wins; none at all (a gap — the list skipped past more
