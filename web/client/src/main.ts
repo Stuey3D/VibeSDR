@@ -394,6 +394,7 @@ import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type Is
 import { LandedMapLatch, landedSanitise } from '../../../src/utils/landedMap';   // ★★ b98-2 the owner's landing map, opened   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
+import { nrLiveShown } from '../../../src/services/clientNrMode';   // ★★★ b101 Adaptive NR's level on either route (audit 12-05 #14b)
 
 /* ★★ b100 page audit (Stuart 11-29: "fix what you find"): /vibeserver.json was fetched FOUR times on every visit (each part of
  *  the page asking on its own, 18 KB each). One request answers every caller that asks for the same address within
@@ -3196,8 +3197,11 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
       srvOvlDbfs = typeof ovlDbfs === 'number' && Number.isFinite(ovlDbfs) ? ovlDbfs : NaN;   // ★ b101 the bar's edge
       if (adcOvl) srvAdcOvlAt = Date.now();                                                    // ★ b101 the converter overloaded
-      // ★★★ Adaptive NR: the level in use, for the status badge (NRnn) — the page's own engine's while it runs it (b101)
-      nrLiveSeen(audio?.cnrAt === 'client' ? (audio.cnrLive >= 0 ? audio.cnrLive : undefined) : nrLive);
+      // ★★★ Adaptive NR: the level in use, for the status badge (NRnn) — the page's own engine's while it runs it (b101);
+      //     where it stands down (stereo AM, the server's linked NR on the frame — kServerNr) the server's (nrLiveShown, audit #14b)
+      { const lv = nrLiveShown(audio?.cnrAt === 'client' ? 'client' : 'server', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 },
+                               typeof nrLive === 'number' ? nrLive : NaN, Date.now());
+        nrLiveSeen(Number.isFinite(lv) ? lv : undefined); }
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
       srvSnrPkDb = typeof snrPk === 'number' && Number.isFinite(snrPk) ? snrPk : NaN;   // ★★★ b101 the display SNR
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)

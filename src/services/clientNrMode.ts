@@ -99,13 +99,16 @@ export class NrValuesFreshness {
 
 /* ── What the native pump last said, per listener session (LocalAudioPlayer writes it from the VibeClientNrState
  *    event; VibeServerWsClient reads it to choose `at`). ─────────────────────────────────────────────────────────── */
-export interface ClientNrState { fresh: boolean; live: number }
+/** `liveAt`: when the pump last reported a live level (ms) — it reports only while it RUNS the NR, so a stale one means the
+ *  phone's engine is idle on these frames (stereo AM, or the server's own NR on them — kServerNr). */
+export interface ClientNrState { fresh: boolean; live: number; liveAt: number }
 const states = new Map<string, ClientNrState>();
 const subs = new Map<string, Set<(s: ClientNrState) => void>>();
-export function clientNrState(session: string): ClientNrState { return states.get(session) ?? { fresh: false, live: NaN }; }
+export function clientNrState(session: string): ClientNrState { return states.get(session) ?? { fresh: false, live: NaN, liveAt: 0 }; }
 export function setClientNrState(session: string, s: Partial<ClientNrState>) {
   const prev = clientNrState(session);
-  const next = { fresh: s.fresh ?? prev.fresh, live: s.live ?? prev.live };
+  const live = s.live ?? prev.live;
+  const next = { fresh: s.fresh ?? prev.fresh, live, liveAt: s.live !== undefined && Number.isFinite(s.live) ? Date.now() : prev.liveAt };
   states.set(session, next);
   if (next.fresh !== prev.fresh) for (const f of subs.get(session) ?? []) f(next);
 }
@@ -115,4 +118,15 @@ export function onClientNrFresh(session: string, f: (s: ClientNrState) => void):
   if (!set) { set = new Set(); subs.set(session, set); }
   set.add(f);
   return () => { set!.delete(f); };
+}
+
+/** ★★★ b101 (audit 12-05 #14b) ADAPTIVE NR's LEVEL IN USE for the badge (NRxx), on either route. On the CLIENT route the
+ *  phone's / page's own engine adapts — but it runs on MONO frames only and stands down where the server already ran this
+ *  listener's NR (kServerNr: the linked stereo NR on Binaural AM / AM stereo). There its level freezes at the last mono value
+ *  while the server's `sig.nrLive` is the live one. So: the client engine's level while it is fresh (reported within
+ *  `maxAgeMs`), else the server's (fresh, as the caller checked it), else NaN. One rule for the app (VibeServerAdapter
+ *  nrLive) and the web page (main.ts onSigStat). */
+export function nrLiveShown(route: NrRoute, client: { live: number; at: number }, server: number, nowMs: number, maxAgeMs = 1500): number {
+  if (route === 'client' && Number.isFinite(client.live) && client.live >= 0 && nowMs - client.at <= maxAgeMs) return client.live;
+  return Number.isFinite(server) ? server : NaN;
 }

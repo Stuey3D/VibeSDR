@@ -505,7 +505,11 @@ const NFM_VOICE_KEY = 'lsv_nfm_voice';
 const AGC_NEW_KEY = 'lsv_agc_new';
 const MAINS_NOTCH_KEY = 'lsv_mains_notch';   // ★★ b101 ELECTRIC NOTCH: '1' / '0' — this listener's switch
 const MAINS_HZ_KEY = 'lsv_mains_hz';         // ★★ b101 …and their grid ('50' / '60'; absent = the server's region)
-const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch: '0' = this listener switched it off
+const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch's old key — read once, as the first value of AUTO_NOTCH_KEY
+/** ★★★ b101 ONE AUTO NOTCH PREFERENCE (the web's `notch` pref): '1' / '0'. It states BOTH the LMS notch (`notch`) and the
+ *  whistle notch (`hetnotch`) on the first hwinfo of every connection, and a press anywhere sets both. Before this the app
+ *  kept two — the global whistle key and `notch` in the per-radio blob — and they could disagree (audit 12-05 #8). */
+const AUTO_NOTCH_KEY = 'lsv_auto_notch';
 /** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
 const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 /** ★ V12 BINAURAL TUNING — the listener's choice, '1' on; absent/'0' off (the default: it changes what you hear). */
@@ -1676,6 +1680,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const nrReportRef = useRef<{ nr: boolean; nrStrength?: number; nrAuto?: boolean; notch?: boolean } | null>(null);
   const hwNrLevelRef = useRef(0);
   const hwNotchRef = useRef(false);
+  /** ★★★ b101 the ONE AUTO NOTCH preference (AUTO_NOTCH_KEY); null = never pressed (each server's default: off) */
+  const notchWantRef = useRef<boolean | null>(null);
   useEffect(() => { hwNrLevelRef.current = hwNrLevel; }, [hwNrLevel]);
   useEffect(() => { hwNotchRef.current = hwNotch; }, [hwNotch]);
   const restateNrRef = useRef<() => void>(() => {});
@@ -1691,7 +1697,10 @@ export default function SDRScreen({ route, navigation }: Props) {
       || (lvl > 0 && rep.nrStrength !== undefined && Math.abs(st - rep.nrStrength) > 0.02)
       || (hasAuto && auto !== rep.nrAuto);
     if (nrDiffers) c?.setNrEnabled?.(lvl > 0, st, hasAuto ? auto : undefined);
-    if (rep.notch !== undefined && hwNotchRef.current !== rep.notch) c?.setNotch?.(hwNotchRef.current);
+    // ★★★ b101 the notch half from the ONE preference (the whistle half: the hwinfo hetNotch restate below)
+    const nWant = notchWantRef.current ?? hwNotchRef.current;
+    if (rep.notch !== undefined && nWant !== rep.notch) c?.setNotch?.(nWant);
+    hwNotchRef.current = nWant; setHwNotch(nWant);
     nrPressAt.current = Date.now();   // ★ reports already in flight predate this
     hwNrAutoRef.current = auto; setHwNrAuto(auto);
   };
@@ -1701,11 +1710,16 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  row shows and switches THAT; every other mode / server, the LMS notch as before (the web page does the same). */
   const [hetNotch, setHetNotch] = useState(true);
   const [hetNotchKnown, setHetNotchKnown] = useState(false);
-  const hetNotchWantRef = useRef<boolean | null>(null);
   const hetNotchSentRef = useRef(false);
   const hetNotchPressAt = useRef(0);
   useEffect(() => {
-    AsyncStorage.getItem(HET_NOTCH_KEY).then((v) => { if (v === '0' || v === '1') hetNotchWantRef.current = v === '1'; }).catch(() => {});
+    AsyncStorage.multiGet([AUTO_NOTCH_KEY, HET_NOTCH_KEY]).then((kv) => {
+      const v = kv[0][1] === '0' || kv[0][1] === '1' ? kv[0][1] : kv[1][1];   // ★ the old whistle key, once, where the one pref is unset
+      if (v !== '0' && v !== '1') return;
+      notchWantRef.current = v === '1';
+      // ★ the blob's restore beat this read and nothing is stated yet: the one pref wins
+      if (nrRestoredRef.current && !nrSentRef.current) { hwNotchRef.current = v === '1'; setHwNotch(v === '1'); restateNrRef.current(); }
+    }).catch(() => {});
   }, []);
   /* ★★ b101 ELECTRIC NOTCH (Stuart 12-04) — mains hum / buzz, the server's vibedsp/mains_notch.h on THIS listener's audio
    *  (their own stream on a shared dial). Offered where the server reports `mainsNotch`; the switch and the grid are the
@@ -1819,7 +1833,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       /* ★ Restored now, not forced to zero — see the note on the save. The defaults keep the old
        *  behaviour for a blob written before this, and for a radio nobody has set them on. */
       const nrLvl = typeof prefs.nrLevel === 'number' ? Math.max(0, Math.min(20, prefs.nrLevel)) : 0;
-      const notch = prefs.notch === true;
+      // ★★★ b101 the ONE AUTO NOTCH preference wins; a blob written before it seeds it (once)
+      if (notchWantRef.current === null && typeof prefs.notch === 'boolean') { notchWantRef.current = prefs.notch; AsyncStorage.setItem(AUTO_NOTCH_KEY, prefs.notch ? '1' : '0').catch(() => {}); }
+      const notch = notchWantRef.current ?? false;
       /* ★★★ AND THE FM TREATMENTS, WHICH RESET ON EVERY LAUNCH BECAUSE NOTHING SAVED THEM.
        *  Defaults match the useState defaults above, so a blob written before this existed — or a
        *  radio nobody has set these on — behaves exactly as it did. They are pushed to the radio
@@ -2323,11 +2339,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
   }, [fmClient]);
+  /** ★★★ b101 the ONE AUTO NOTCH preference, kept */
+  const notchSave = useCallback((on: boolean) => { notchWantRef.current = on; AsyncStorage.setItem(AUTO_NOTCH_KEY, on ? '1' : '0').catch(() => {}); }, []);
+  /** The whistle notch's half of a press: sent once this connection's hwinfo has said the server has it and the preference was
+   *  stated (hetNotchSentRef) — before that the restate sends the preference, so a press before hetNotchKnown still lands. */
   const hetNotchOnly = useCallback((on: boolean) => {
-    hetNotchPressAt.current = Date.now(); hetNotchWantRef.current = on; setHetNotch(on);
-    (client.current as { setHetNotch?: (on: boolean) => void } | null)?.setHetNotch?.(on);
-    AsyncStorage.setItem(HET_NOTCH_KEY, on ? '1' : '0').catch(() => {});
-  }, []);
+    hetNotchPressAt.current = Date.now(); setHetNotch(on); notchSave(on);
+    if (hetNotchSentRef.current) (client.current as { setHetNotch?: (on: boolean) => void } | null)?.setHetNotch?.(on);
+  }, [notchSave]);
   /* ★★★ b101 ONE AUTO NOTCH (Stuart 12-04: "auto notch should be one button for the am and the ssb version I had it on on
    *  AM but it switched off when I moved to SSB"). A press in the AM family sets the server's LMS notch too, and a press in
    *  SSB/CW sets the whistle notch (onLocalNotch below): the server runs each only in its own family, so the listener's
@@ -2335,7 +2354,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onHetNotch = useCallback((on: boolean) => {
     hetNotchOnly(on);
     const rc = hwClient();
-    if (rc) { setHwNotch(on); rc.setNotch?.(on); }
+    if (rc) { setHwNotch(on); hwNotchRef.current = on; nrPressAt.current = Date.now(); rc.setNotch?.(on); }
   }, [hetNotchOnly, hwClient]);
   const sendMains = useCallback((on: boolean, hz: 50 | 60 | null) => {
     mainsPressAt.current = Date.now();
@@ -2531,11 +2550,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => clearInterval(t);
   }, [hwNrAuto, hwNrLevel, hwClient]);
   const onLocalNotch = useCallback((on: boolean) => {
-    setHwNotch(on); nrPressAt.current = Date.now();
+    setHwNotch(on); hwNotchRef.current = on; nrPressAt.current = Date.now(); notchSave(on);
     const rc = hwClient();
     if (rc) rc.setNotch?.(on); else LocalHw?.setNotch?.(on);
-    if (rc && hetNotchKnown) hetNotchOnly(on);   // ★★★ b101 one AUTO NOTCH: the whistle notch follows (onHetNotch)
-  }, [LocalHw, hwClient, hetNotchKnown, hetNotchOnly]);
+    // ★★★ b101 one AUTO NOTCH: the whistle notch follows — before this connection's hwinfo too (the preference is what its
+    //     restate sends), never only one of the two
+    if (rc) hetNotchOnly(on);
+  }, [LocalHw, hwClient, hetNotchOnly, notchSave]);
   // Network auto notch (UberSDR/OWRX/Kiwi): client-side, applied in the audio
   // engine (iOS VibePowerModule / Android VibeStreamService). Persisted globally
   // and (re)applied whenever the connection comes up — see the effect below.
@@ -9938,7 +9959,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           const c = client.current as { setHetNotch?: (on: boolean) => void } | null;
           if (!hetNotchSentRef.current) {
             hetNotchSentRef.current = true;
-            const want = hetNotchWantRef.current ?? false;   // ★★★ b101 ONE AUTO NOTCH: one state, default OFF (Stuart 12-04)
+            const want = notchWantRef.current ?? false;   // ★★★ b101 ONE AUTO NOTCH: the one preference, default OFF (Stuart 12-04)
             if (want !== st.hetNotch) c?.setHetNotch?.(want);
             setHetNotch(want);
           } else if (Date.now() - hetNotchPressAt.current > 4000) setHetNotch(st.hetNotch);

@@ -997,6 +997,8 @@ export abstract class VibeServerWsClient {
   nrRouteNow(): NrRoute { return nrRoute('vibeserver', this.clientNrV, clientNrState(this.uuid).fresh); }
   /** The level Adaptive is running at on the PHONE (client route), NaN otherwise — the badge's NRnn. */
   clientNrLive(): number { return this.nrRouteNow() === 'client' ? clientNrState(this.uuid).live : NaN; }
+  /** ★★★ b101 the phone engine's live level and when it last came (a stale one: the engine is idle on these frames) */
+  clientNrLiveAt(): { live: number; at: number } { const st = clientNrState(this.uuid); return { live: st.live, at: st.liveAt }; }
   /** Tell the native pump what to run — only when it is OUR pump (a second server rides its own voice, server NR). */
   private _pushClientNr() {
     this._pushClientHiss();
