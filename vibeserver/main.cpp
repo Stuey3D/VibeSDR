@@ -1355,6 +1355,14 @@ static std::string vsBenchLoad() {
  *  direct sampling and whether it is a locked-range, multi-listener radio. None configured = an empty set = the full
  *  run. ★ A USRP is left out of a build without UHD (armhf, i386): it cannot open there, so its wide rates are not
  *  this machine's question. */
+/* ★★ b101 THE RX888's RATE DECISION, kept for the step-down hook (the shim's DropJudge → write the cap, restart): the
+ *  owner's saved rate it was made under, the cap file, the link speed, and a remembered step-down's words. */
+static double      g_rx888SavedRate = 0;
+static std::string g_rx888CapPath;
+static int         g_rx888Speed = 0;
+static std::string g_rx888StepNote;
+static std::string g_usrpCapPath;
+static double      g_usrpSavedRate = 0;
 /** ★★ V12 IS THIS PROCESS's RADIO AN RX888? Decided before the radio opens (main() locks its range from it): by the
  *  config's driver for the serial we were given, else by today's detection (serial or flat index), else — no radio
  *  named — an RX888 that is the only radio on the machine (the same rule the start chain follows). */
@@ -3118,12 +3126,72 @@ int main(int argc, char** argv) {
      *  centre and the rate are FACTS of the radio, set here before anything reads them (the shim, the rate gate, the
      *  tunable ranges). Whatever centre / rate the config carried (a stale one from another radio) is replaced. */
     if (vsThisRadioIsRx888(o)) {
-        const double adc = vibe::rx888::adcRateFromConfig(o.rate);
+        /* ★★★ b101 THE LINK DECIDES WHAT RUNS (vibe_rx888_caps.h ratePlan; Stuart 12-05: "RX888 offer limited rates same
+         *  for the B210 and other USB 3 WideBand SDR's"). The speed of the FIRMWARE device (a cold board is loaded here —
+         *  the load the open would do a moment later), then the owner's saved rate if this link carries it, else the
+         *  highest it does: on USB 2 that is a reduced 16.2 MS/s (0–8.1 MHz) and the owner is told why, with the alias
+         *  warning. A step-down remembered for this link and this saved rate (the DropJudge in the shim lost samples
+         *  here before) is applied. USB 1.1: the open refuses with words, as before. */
+        const int speed = vibe::Rx888Source::linkSpeedFor(o.radioSerial, -1);   // ★ by serial; none = the only RX888
+        const std::string capF = vibe::rx888::capPath(vsBenchDir(), o.radioSerial);
+        const auto cap = vibe::usblink::readCap(capF, speed, o.rate);
+        const auto rp = vibe::rx888::ratePlan(speed, o.rate, cap);
+        const double adc = rp.ok ? rp.adcHz : vibe::rx888::adcRateFromConfig(o.rate);
+        g_rx888SavedRate = o.rate; g_rx888CapPath = capF; g_rx888Speed = speed;
+        g_rx888StepNote = rp.stepped ? vibe::rx888::stepDownNote(cap.fromHz, adc, "") : std::string();
         o.rate = adc / 2.0; o.lockRate = adc / 2.0; o.lockFreq = adc / 4.0;
-        std::printf("VibeServer: RX888 — ADC %.1f MS/s, a locked range of %.1f MS/s on %.3f MHz (0 - %.1f MHz)%s\n",
-                    adc / 1e6, o.rate / 1e6, o.lockFreq / 1e6, adc / 2e6,
-                    adc > 100e6 ? " — the ADVANCED rate: twice the USB, CPU and heat" : "");
+        std::printf("VibeServer: RX888 — %s, ADC %.1f MS/s, a locked range of %.2f MS/s on %.3f MHz (0 - %.2f MHz)%s\n",
+                    vibe::rx888::linkSpeedName(speed), adc / 1e6, o.rate / 1e6, o.lockFreq / 1e6, adc / 2e6,
+                    adc > 100e6 ? " — the ADVANCED rate: twice the USB, CPU and heat"
+                                : rp.limited ? " — REDUCED for a USB 2 link (see the Setup page)" : "");
+        if (!rp.note.empty()) std::printf("VibeServer: RX888: %s\n", rp.note.c_str());
     }
+    /* ★★ b101 THE USRP's REMEMBERED STEP-DOWN (vibe_usrp_caps.h linkCap): a USB 2 link that overflowed at the saved rate
+     *  before. Read before the radio opens (ratesFor applies it below USB 3 only); forgotten when the owner saves another
+     *  rate (vibe_usb_link.h readCap). */
+    {
+        std::string drvCfg;
+        for (const auto& r : g_serverConfig.radios) if (!o.radioSerial.empty() && r.serial == o.radioSerial) drvCfg = r.driver;
+        if (drvCfg == "usrp") {
+            std::string tag;
+            for (char c : o.radioSerial) if (std::isalnum((unsigned char)c) || c == '-' || c == '_') tag += c;
+            g_usrpCapPath = vsBenchDir() + "/usrp-rate-cap-" + tag;
+            g_usrpSavedRate = o.rate;
+            const auto cap = vibe::usblink::readCap(g_usrpCapPath, vibe::usblink::kHigh, o.rate);
+            vibe::usrpcaps::linkCap() = cap.capHz;
+            if (cap.capHz > 0) {
+                const std::string n = "It overflowed at " + vibe::usblink::msps(cap.fromHz) + " MS/s on this USB 2 link before, so "
+                                      "VibeServer runs it at " + vibe::usblink::msps(cap.capHz) + " MS/s or lower. Choosing another rate tries again.";
+                LocalSdrShim::setUsbStepNote(n);
+                std::printf("VibeServer: USRP: %s\n", n.c_str());
+            }
+        }
+        if (!g_rx888StepNote.empty()) LocalSdrShim::setUsbStepNote(g_rx888StepNote);
+    }
+    /* ★★★ b101 THE STEP-DOWN, ACTED ON (local_sdr_shim.h setUsbStepDownHook): the shim's judge saw a USB 3 wideband radio on
+     *  a slow link lose samples at a link-bound rate. Remember the next rate down for this link and this saved rate (the
+     *  cap file beside the config), then restart THIS radio through the path every save takes (exit for systemd /
+     *  vsd-unit, execv in place where nothing supervises) — main() above then plans the lower rate and the locked range
+     *  follows it. Nothing lower (toHz 0): the shim has said so in hwinfo; only logged here. */
+    LocalSdrShim::setUsbStepDownHook([](const std::string& drv, double fromHz, double toHz, const std::string& why) {
+        if (!(toHz > 0)) {
+            std::printf("VibeServer: %s still losing samples at %.3f MS/s (%s) — no lower rate to step to; said on the Setup page\n",
+                        drv.c_str(), fromHz / 1e6, why.c_str());
+            std::fflush(stdout);
+            return;
+        }
+        vibe::usblink::Cap c; c.capHz = toHz; c.fromHz = fromHz;
+        std::string path;
+        if (drv == "rx888") { c.speed = g_rx888Speed; c.savedRate = g_rx888SavedRate; path = g_rx888CapPath; }
+        else { c.speed = vibe::usblink::kHigh; c.savedRate = g_usrpSavedRate; path = g_usrpCapPath; }
+        const bool saved = vibe::usblink::writeCap(path, c);
+        std::printf("VibeServer: %s lost samples at %.3f MS/s on a USB 2 link (%s) — stepping down to %.3f MS/s%s; restarting this radio\n",
+                    drv.c_str(), fromHz / 1e6, why.c_str(), toHz / 1e6, saved ? "" : " (the step could not be saved — it will try the same rate again)");
+        std::fflush(stdout);
+        if (!saved) return;   // ★ a restart that plans the same rate would loop: stay up, counted and said
+        g_restartNotBefore.store(nowMonoSecs() + 1.0);
+        g_restartRequested.store(true);
+    });
     LocalSdrShim::setVibeServerLockedRate(o.lockRate);
     LocalSdrShim::setVibeServerRateLock(o.rateLock);
     vsApplyRateGate(o.lockFreq > 0 && o.users > 1);   // ★ V12 the USRP's wide rates, from the saved benchmark — before it opens

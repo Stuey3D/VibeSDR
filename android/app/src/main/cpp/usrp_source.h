@@ -108,6 +108,10 @@ public:
     int  usbSpeed() const { return usbSpeed_; }       // 2 or 3 (0 = unknown)
     /** Overflows ('O') reported by UHD since the last call — the USB link or the host fell behind. */
     uint64_t takeOverflows();
+    /** ★ b101 overflows since open, never reset (the shim's step-down judge, vibe_usb_link.h DropJudge). */
+    uint64_t overflowsTotal() const;
+    /** ★ b101 the rate the radio is running at now (UHD's answer). */
+    double rateHz() const;
 
     double secondsSinceLastRx() const;
     /** ★ Drop buffers without tearing the stream down, for the idle saver. */
@@ -184,6 +188,8 @@ public:
     std::string serial() const { return ""; }
     int  usbSpeed() const { return 0; }
     uint64_t takeOverflows() { return 0; }
+    uint64_t overflowsTotal() const { return 0; }
+    double rateHz() const { return 0; }
     double secondsSinceLastRx() const { return 1e9; }
     void setPaused(bool) {}
     void setOptions(const usrpcaps::Options&) {}

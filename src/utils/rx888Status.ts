@@ -26,8 +26,14 @@ export function rx888StatusLine(rx: any, prev: Rx888ClipMark, nowMs: number): { 
     : stable < 120 ? ` · last ${Math.round(stable)} s ago` : stable < 7200 ? ` · none for ${Math.round(stable / 60)} min` : ` · none for ${Math.round(stable / 3600)} h`;
   const level = typeof rx?.rmsDbfs === 'number' && rx.rmsDbfs > -150
     ? ` · level ${n(rx.rmsDbfs)} dBFS${rx.agc && Number.isFinite(Number(rx.agcTarget)) ? ` (target ${Number(rx.agcTarget)})` : ''}` : '';
-  const text = `${rx?.agc ? 'VibeAGC' : 'MANUAL'} · ATT −${n(rx?.att)} dB · VGA ${n(rx?.vga)} dB${level} · peak ${peak}`
+  /* ★★ b101 ON A USB 2 LINK the radio runs a reduced rate (vibe_rx888_caps.h usbRateNote) — the line says so first, with
+   *  the span, so nobody reads a 0–8.1 MHz waterfall as a fault; "stepped down" when even that lost samples (amber). */
+  const adc = Number(rx?.adcRate);
+  const stepped = rx?.stepped === true || (typeof rx?.stepNote === 'string' && rx.stepNote !== '');   // stat | hwinfo
+  const link = rx?.linkLimited === true && Number.isFinite(adc) && adc > 0
+    ? `USB 2 · ADC ${+(adc / 1e6).toFixed(2)} MS/s, 0–${+(adc / 2e6).toFixed(2)} MHz${stepped ? ' (stepped down)' : ''} · ` : '';
+  const text = link + `${rx?.agc ? 'VibeAGC' : 'MANUAL'} · ATT −${n(rx?.att)} dB · VGA ${n(rx?.vga)} dB${level} · peak ${peak}`
     + ` · over-ranges ${rate >= 1 ? Math.round(rate).toLocaleString('en-GB') + '/s' : '0/s'}`
     + (Number.isFinite(perMin) ? `, ${perMin}/min` : '') + stableTxt + (drops ? ` · drops ${drops}` : '');
-  return { text, amber: Number.isFinite(perMin) ? perMin >= 18 : rate >= 1, mark };
+  return { text, amber: (Number.isFinite(perMin) ? perMin >= 18 : rate >= 1) || (link !== '' && stepped), mark };
 }

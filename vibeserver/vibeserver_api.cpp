@@ -12,6 +12,10 @@
 #include "hackrf_source.h"
 #include "airspy_source.h"
 #include "usrp_source.h"   // ★ V12 USRP B2xx — the Mac app's Simple mode lists it last
+#include "rx888_source.h"  // ★★ b101 RX888 MkII — and after it the RX888 (Simple mode = the Mac's local-hardware mode)
+#include "vibe_rx888_caps.h"
+#include <atomic>
+#include <mutex>
 #include "radios.h"
 #include "directory.h"
 #include "mapgl_curl.h"
@@ -30,6 +34,12 @@ using vibe::LocalSdrShim;
 
 namespace {
 int g_port = 0;                 // the port we actually bound, for vs_status
+/* ★★ b101 THE RX888 IN SIMPLE (vs_rx888_*): what the last start planned for it, and a step-down waiting for the window. */
+std::mutex          g_rxMtx;
+std::string         g_rxNote;            // the plan's words (USB 2 reduced / stepped), "" on USB 3
+std::vector<double> g_rxOffered;         // the ADC rates its link offers, default first; empty = no RX888 started
+double              g_rxAdc = 0;
+std::atomic<bool>   g_restartWanted{false};
 std::string g_deviceName;       // backing store for vs_device_name's return
 
 void copyStr(char* dst, int cap, const std::string& src) {
@@ -85,6 +95,7 @@ void vs_default_config(VsConfig* cfg) {
     cfg->lockedRate     = 0;
     cfg->serveWebClient = true;
     cfg->uncompressedAudio = VS_UNCOMP_OFF;
+    cfg->rx888AgcLock   = true;          // ★★ b101 an RX888 starts with VibeAGC on and kept on (the quick-setup preset)
 }
 
 int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
@@ -211,6 +222,61 @@ int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
         if (testTcpSource(th, tp) && cfg->deviceIndex == realDeviceCount()) {
             const int p = LocalSdrShim::instance().startTcp(th, tp, cfg->centreHz, cfg->sampleRate, cfg->gainTenthDb,
                                                             cfg->fftSize, cfg->fftRate, mode, err);
+            if (p <= 0) { copyStr(errOut, errCap, err.empty() ? "could not start" : err); g_port = 0; return -1; }
+            g_port = p;
+            return p;
+        }
+    }
+    LocalSdrShim::setAgcLock(false);   // ★★ b101 a process global: only an RX888 start below sets it (cfg->rx888AgcLock)
+    { std::lock_guard<std::mutex> lk(g_rxMtx); g_rxNote.clear(); g_rxOffered.clear(); g_rxAdc = 0; }
+    LocalSdrShim::setUsbStepNote("");
+    g_restartWanted.store(false);
+    /* ★★★ b101 THE RX888 IN SIMPLE MODE (Stuart 12-05: "RX888 could be used in Simple mode as this is the Mac equivalent of
+     *  Android's local hardware mode"). Last in the flat list, after the USRP, so no index moves.
+     *  An RX888 does not tune: the server always runs it as a LOCKED RANGE of complex fs/2 on fs/4 (main.cpp does the same
+     *  for Full mode) — so Simple's own "Capture width" does not apply to it; its width is the ADC rate, chosen from what
+     *  its USB link carries (vibe_rx888_caps.h ratePlan: 64.8 / 129.6 MS/s on USB 3; a reduced 16.2 / 8.1 MS/s on USB 2,
+     *  said in the window), less a step-down remembered beside the app's settings. The listener tunes anywhere inside.
+     *  Gain: VibeAGC, kept on (locked) unless the owner unticks it in the window — the RX888 quick-setup preset's choice.
+     *  ★ Simple's rules are untouched: lanOnly, one listener, RAW IQ local only (set above, for every radio). */
+    {
+        const int nUsrp = vibe::UsrpSource::deviceCount();
+        const int base = nRtl + nRsp + nAhf + nHrf + nAsp + nUsrp;
+        if (cfg->deviceIndex >= base && cfg->deviceIndex < base + vibe::Rx888Source::deviceCount()) {
+            const int idx = cfg->deviceIndex - base;
+            std::string serial = vibe::Rx888Source::deviceSerial(idx);
+            const int speed = vibe::Rx888Source::linkSpeedFor(serial, idx);
+            if (serial.empty()) {   // ★ a cold board has its serial only now, after linkSpeedFor loaded its firmware
+                const auto all = vibe::Rx888Source::list();
+                int fw = 0; for (const auto& d : all) if (!d.boot) { ++fw; serial = d.serial; }
+                if (fw != 1) serial.clear();
+            }
+            std::string dir;
+            if (const char* home = getenv("HOME")) dir = std::string(home) + "/Library/Application Support/VibeServer";
+            const std::string capF = vibe::rx888::capPath(dir, serial.empty() ? std::string("radio") : serial);
+            const double asked = cfg->sampleRate > 0 ? cfg->sampleRate : vibe::rx888::kRateDefault / 2;
+            const auto cap = vibe::usblink::readCap(capF, speed, asked);
+            const auto rp = vibe::rx888::ratePlan(speed, asked, cap);
+            if (!rp.ok) { copyStr(errOut, errCap, rp.note); g_port = 0; return -1; }
+            {
+                std::lock_guard<std::mutex> lk(g_rxMtx);
+                g_rxNote = rp.note; g_rxOffered = rp.adcRates; g_rxAdc = rp.adcHz;
+            }
+            if (rp.stepped) LocalSdrShim::setUsbStepNote(vibe::rx888::stepDownNote(cap.fromHz, rp.adcHz, ""));
+            LocalSdrShim::setVibeServerLockedRate(rp.adcHz / 2.0);   // ★ the locked range IS the radio's output
+            LocalSdrShim::setAgcLock(cfg->rx888AgcLock);
+            // ★ the step-down judge (local_sdr_shim.cpp) → remember the next rate, and ask the window to restart us
+            const double savedAsked = asked; const int savedSpeed = speed;
+            LocalSdrShim::setUsbStepDownHook([capF, savedAsked, savedSpeed](const std::string& drv, double from, double to, const std::string&) {
+                if (drv != "rx888" || !(to > 0)) return;
+                vibe::usblink::Cap c; c.capHz = to; c.fromHz = from; c.speed = savedSpeed; c.savedRate = savedAsked;
+                if (vibe::usblink::writeCap(capF, c)) g_restartWanted.store(true);
+            });
+            // ★ HF: a VHF mode would greet the listener with noise — start on USB (the shim lands on 7.074 MHz)
+            std::string m = mode;
+            if (m == "wfm" || m == "nfm") m = "usb";
+            const int p = LocalSdrShim::instance().startRx888(idx, serial, rp.adcHz / 2.0, cfg->rx888AgcLock ? -1 : cfg->gainTenthDb,
+                                                              cfg->fftSize, cfg->fftRate, m, err);
             if (p <= 0) { copyStr(errOut, errCap, err.empty() ? "could not start" : err); g_port = 0; return -1; }
             g_port = p;
             return p;
@@ -363,7 +429,8 @@ static int realDeviceCount() {
                       + vibe::AirspyHfSource::deviceCount()
                       + vibe::HackRfSource::deviceCount()
                       + vibe::AirspySource::deviceCount()
-                      + vibe::UsrpSource::deviceCount();   // ★ V12, last: no existing index moves
+                      + vibe::UsrpSource::deviceCount()    // ★ V12, last: no existing index moves
+                      + vibe::Rx888Source::deviceCount();  // ★★ b101 after it, the RX888 — again no index moves
 }
 
 const char* vs_device_name(int index) {
@@ -379,6 +446,11 @@ const char* vs_device_name(int index) {
     const int nAhf = vibe::AirspyHfSource::deviceCount();
     const int nHrf = vibe::HackRfSource::deviceCount();
     const int nAsp = vibe::AirspySource::deviceCount();
+    const int nUsrp = vibe::UsrpSource::deviceCount();
+    if (index >= nRtl + nRsp + nAhf + nHrf + nAsp + nUsrp) {   // ★★ b101 the RX888, last
+        g_deviceName = vibe::Rx888Source::deviceName(index - nRtl - nRsp - nAhf - nHrf - nAsp - nUsrp);
+        return g_deviceName.c_str();
+    }
     if (index >= nRtl + nRsp + nAhf + nHrf + nAsp) {
         g_deviceName = vibe::UsrpSource::deviceName(index - nRtl - nRsp - nAhf - nHrf - nAsp);
         return g_deviceName.c_str();
@@ -470,3 +542,23 @@ int vs_radio_serials_collide(void) {
     if (g_radios.empty()) vs_radios_refresh();
     return vibe::serialsCollide(g_radios) ? 1 : 0;
 }
+
+/* ── ★★ b101 THE RX888 IN SIMPLE MODE ─────────────────────────────────────────────────────────────────────────────── */
+int vs_device_is_rx888(int index) {
+    const int base = rtlCount() + vibe::SdrplaySource::deviceCount() + vibe::AirspyHfSource::deviceCount()
+                   + vibe::HackRfSource::deviceCount() + vibe::AirspySource::deviceCount() + vibe::UsrpSource::deviceCount();
+    return (index >= base && index < base + vibe::Rx888Source::deviceCount()) ? 1 : 0;
+}
+int vs_rx888_note(char* out, int cap) {
+    std::lock_guard<std::mutex> lk(g_rxMtx);
+    copyStr(out, cap, g_rxNote);
+    return (int)g_rxNote.size();
+}
+int vs_rx888_offered(double* adcOut, int cap) {
+    std::lock_guard<std::mutex> lk(g_rxMtx);
+    int n = 0;
+    for (double r : g_rxOffered) { if (n >= cap) break; if (adcOut) adcOut[n] = r; ++n; }
+    return n;
+}
+double vs_rx888_adc(void) { std::lock_guard<std::mutex> lk(g_rxMtx); return g_rxAdc; }
+int vs_restart_wanted(void) { return g_restartWanted.exchange(false) ? 1 : 0; }

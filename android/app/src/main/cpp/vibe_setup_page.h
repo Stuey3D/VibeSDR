@@ -7662,12 +7662,41 @@ function rx888Collect() {
  *  list's words. The pure ones take everything as arguments, so scripts/test-setup-rx888-onboard.mjs drives them from fake
  *  benchmarks. The figures are the radio's real ones: ADC 64.8 MS/s → complex 32.4 MS/s on fs/4 = 16.2 MHz (main.cpp fixes
  *  the same centre and rate for an RX888 whatever the config says, so the preset and the server can never disagree). */
-function rx888PresetValues() {
+function rx888PresetValues(limitedRate) {
+  /* ★★ b101 ON A USB 2 LINK the radio offers only its reduced rates (hwinfo radio.rx888.linkLimited) — the preset then
+   *  takes the fastest of them (complex 8.1 MS/s = ADC 16.2, 0–8.1 MHz), the rate the server would run anyway. */
+  const lr = Number(limitedRate) || 0;
+  if (lr > 0 && lr < 32400000)
+    return { mode: "locked", rate: lr, adcHz: lr * 2, lockFreqKhz: Math.round(lr / 2000), loMHz: 0, hiMHz: lr / 1e6, agcLock: 1, rtlAgc: true, limited: true };
   return { mode: "locked", rate: 32400000, adcHz: 64800000, lockFreqKhz: 16200, loMHz: 0, hiMHz: 32.4, agcLock: 1, rtlAgc: true };
 }
+/** ★★ b101 the running RX888's fastest reduced rate when its USB link is limited, else 0 (the normal preset). */
+function rx888LimitedRate(hwr) {
+  const x = hwr && hwr.driver === "rx888" && hwr.rx888 ? hwr.rx888 : null;
+  if (!x || x.linkLimited !== true || !Array.isArray(x.adcRates) || !x.adcRates.length) return 0;
+  return Math.max(...x.adcRates.map(Number)) / 2;
+}
+/** ★★ b101 THE LINK, SAID — an RX888 on USB 2 (the reduced rate, the span, the alias and the filter) and any step-down. */
+function rx888LinkHtml(hwr) {
+  const x = hwr && hwr.driver === "rx888" && hwr.rx888 ? hwr.rx888 : null;
+  if (!x) return "";
+  let h = "";
+  if (x.rateNote) h += `<div class="hint" id="rx888RateNote" style="color:var(--warn)"><b>Reduced rate:</b> ${esc(String(x.rateNote))}</div>`;
+  if (x.stepNote) h += `<div class="hint" id="rx888StepNote" style="color:var(--warn)"><b>Stepped down:</b> ${esc(String(x.stepNote))}</div>`;
+  return h;
+}
+/** ★★ b101 the same for a USRP on USB 2 (vibe_usrp_caps.h usbNote) and any step-down. */
+function usrpLinkHtml(hwr) {
+  const x = hwr && hwr.driver === "usrp" ? hwr : null;
+  if (!x) return "";
+  let h = "";
+  if (x.usbNote) h += `<br><span id="usrpUsbNote" style="color:var(--warn)"><b>This radio:</b> ${esc(String(x.usbNote))}</span>`;
+  if (x.stepNote) h += `<br><span id="usrpStepNote" style="color:var(--warn)"><b>Stepped down:</b> ${esc(String(x.stepNote))}</span>`;
+  return h;
+}
 /** Is the open radio already set as the preset? (the button reads "on" then) */
-function rx888PresetMatches(r, rate, lockFreqKhz) {
-  const p = rx888PresetValues();
+function rx888PresetMatches(r, rate, lockFreqKhz, limitedRate) {
+  const p = rx888PresetValues(limitedRate);
   return !!r && r.mode === p.mode && Math.abs(Number(rate) - p.rate) < 1e3
     && Math.round(Number(lockFreqKhz)) === p.lockFreqKhz && r.agcLock === 1;
 }
@@ -7676,6 +7705,9 @@ function rx888RateLabel(hz) {
   hz = Number(hz);
   if (Math.abs(hz - 32400000) < 1e3) return "0–32.4 MHz — ADC 64.8 MS/s (recommended)";
   if (Math.abs(hz - 64800000) < 1e3) return "0–64.8 MHz — ADC 129.6 MS/s (advanced: runs very hot)";
+  // ★★ b101 the reduced rates a USB 2 link offers (vibe_rx888_caps.h reducedAdcRates) — the filter they need, in the label
+  if (Math.abs(hz - 8100000) < 1e3) return "0–8.1 MHz — ADC 16.2 MS/s (USB 2; fit an 8 MHz low-pass)";
+  if (Math.abs(hz - 4050000) < 1e3) return "0–4.05 MHz — ADC 8.1 MS/s (USB 2; fit a 4 MHz low-pass)";
   return "";
 }
 /** ★★ The words the owner must confirm before 129.6 MS/s (Stuart 12-02). Cancel keeps the rate as it was. */
@@ -7754,7 +7786,8 @@ function rx888OnboardPaint() {
   ban.innerHTML = b.html;
   if (b.go) { ban.setAttribute("role", "button"); ban.tabIndex = 0; } else { ban.removeAttribute("role"); ban.removeAttribute("tabindex"); }
   ban.dataset.go = b.go ? "1" : "";
-  const on = rx888PresetMatches(r, $("rate") ? $("rate").value : 0, $("lockFreq") ? $("lockFreq").value : 0);
+  const on = rx888PresetMatches(r, $("rate") ? $("rate").value : 0, $("lockFreq") ? $("lockFreq").value : 0,
+                               rx888LimitedRate(HW && HW.radio));
   const act = ban.querySelector(".rxAct");
   if (act && on) act.textContent = "Applied ✓";   // ★ already set as suggested: the banner says so instead of offering it again
   $("rx888PresetBtn").classList.toggle("on", on);
@@ -7773,7 +7806,7 @@ function rx888Goto(id) {
 function rx888ApplyPreset() {
   const r = radio();
   if (!r || String(r.driver || "") !== "rx888") return;
-  const p = rx888PresetValues();
+  const p = rx888PresetValues(rx888LimitedRate(HW && HW.radio));   // ★★ b101 a USB 2 link: its fastest reduced rate
   setMode(true);
   $("lockFreq").value = String(p.lockFreqKhz);
   const sel = $("rate");
@@ -7791,8 +7824,9 @@ function rx888ApplyPreset() {
   r.agcLock = p.agcLock; r.rtlAgc = p.rtlAgc;
   if (typeof coverage === "function") coverage();
   rx888OnboardPaint();
-  $("rx888PresetDone").innerHTML = "Set: <b>Locked range</b> &middot; <b>0&ndash;32.4&nbsp;MHz</b> (ADC 64.8&nbsp;MS/s) &middot; "
-    + "<b>16.2&nbsp;MHz centre</b> &middot; <b>VibeAGC on and locked</b>. Now choose "
+  $("rx888PresetDone").innerHTML = "Set: <b>Locked range</b> &middot; <b>0&ndash;" + p.hiMHz + "&nbsp;MHz</b> (ADC "
+    + (p.adcHz / 1e6) + "&nbsp;MS/s" + (p.limited ? ", reduced for this USB&nbsp;2 link" : "") + ") &middot; "
+    + "<b>" + (p.lockFreqKhz / 1000) + "&nbsp;MHz centre</b> &middot; <b>VibeAGC on and locked</b>. Now choose "
     + '<a href="#" data-rxgo="startCard">where listeners land</a>, '
     + '<a href="#" data-rxgo="users">how many listeners</a> and '
     + '<a href="#" data-rxgo="bgCard">background decoding</a>, then Save.';
@@ -8804,7 +8838,7 @@ async function renderHw() {
         <br>It covers 50&nbsp;MHz&ndash;6&nbsp;GHz &mdash; no HF without an upconverter. Its driver and its
         firmware come with VibeServer; there is nothing to install.
         <br><b>Use a USB&nbsp;3 port.</b> On USB&nbsp;2 the rates stop at 8&nbsp;MS/s, and a B210 may need its
-        own power supply.
+        own power supply. If even that rate loses samples there, VibeServer steps it down and says so here.${usrpLinkHtml(hw && hw.radio)}
         <br>Below: its <b>reference clock</b> and <b>time source</b> (internal, the 10&nbsp;MHz / PPS sockets, or a fitted
         GPSDO), the AD9361's own <b>DC-offset and IQ-balance</b> correction, and its <b>analogue bandwidth</b> &mdash;
         each only where this radio reports it, read while it is running. A board that is not Ettus's own design can be
@@ -8827,8 +8861,11 @@ async function renderHw() {
     el.innerHTML = rxWhyHtml + `
       <p class="hint"><b>RX888 support is experimental</b> (Linux 64-bit and the Mac). It was written from the radio's
         published interface and its first runs are on one machine. Please report what it does.
-        <br><b>Use a USB&nbsp;3 port</b> and a USB&nbsp;3 cable: the radio streams 130&nbsp;MB/s, and on a USB&nbsp;2
-        connection it is refused with a note here rather than run with gaps.${rxLink}</p>
+        <br><b>Use a USB&nbsp;3 port</b> and a USB&nbsp;3 cable: the radio streams 130&nbsp;MB/s. On a USB&nbsp;2
+        connection (about 35&nbsp;MB/s) it runs at a <b>reduced 16.2&nbsp;MS/s</b> instead &mdash; 0&ndash;8.1&nbsp;MHz,
+        or 8.1&nbsp;MS/s (0&ndash;4.05&nbsp;MHz) if even that loses samples, stepped down by itself and said here. Its
+        input filter is built for the full rate, so at a reduced rate everything above the span folds back into it,
+        mirrored: <b>fit a low-pass filter</b> at the span (8&nbsp;MHz for 16.2&nbsp;MS/s).${rxLink}</p>${rx888LinkHtml(hw && hw.radio)}
       <div class="hint">The RX888 samples the whole of HF at once: <b>0&ndash;32.4&nbsp;MHz</b> at its normal
         <b>64.8&nbsp;MS/s</b> (Span 32.4&nbsp;MS/s here). VibeServer serves it as one locked range &mdash; every listener
         tunes anywhere inside it, and background decoding works across all of it &mdash; so there is no centre to choose.

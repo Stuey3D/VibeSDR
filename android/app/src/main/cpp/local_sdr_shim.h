@@ -919,6 +919,17 @@ public:
      *  `inUseElsewhere:true` in /vibeserver.json and on the `device` message, for 60 s like
      *  radioBusy itself; never set = never said (Android, macOS without proof).
      *  ★ The display name rides the `device` message so the listener's refusal can name the radio. */
+    /** ★★★ b101 A USB 3 WIDEBAND RADIO LOSING SAMPLES ON A SLOW LINK (vibe_usb_link.h DropJudge; Stuart 12-05: "never
+     *  silently drop samples … step down and say so"). Once a second the shim judges an RX888 / USRP on a USB 2 link; when
+     *  the chosen rate is link-bound and losing samples it calls this ONCE with the next rate down (RX888: the ADC rate;
+     *  USRP: its sample rate) and the reason. The HOST remembers it (the cap file) and restarts the radio there — the
+     *  daemon's restart path, or the Mac's Simple window stop + start. `toHz` 0 = nothing lower to step to: the shim has
+     *  already said so in the radio's hwinfo, the host need only log it. */
+    using UsbStepDownHook = std::function<void(const std::string& driver, double fromHz, double toHz, const std::string& why)>;
+    static void setUsbStepDownHook(UsbStepDownHook hook);
+    /** ★ b101 a step-down's words for the radio's hwinfo after the restart (RX888 / USRP) — the host sets it from a remembered cap. */
+    static void setUsbStepNote(const std::string& note);
+
     using RadioBusyHook = std::function<void(const std::string& why)>;
     static void setRadioBusyHook(RadioBusyHook hook);
     static void setRadioInUseElsewhere(bool known);

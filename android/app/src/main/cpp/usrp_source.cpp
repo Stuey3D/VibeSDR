@@ -188,6 +188,7 @@ struct UsrpSource::Impl {
     std::atomic<bool>           paused{false};
     std::atomic<double>         lastRx{0.0};
     std::atomic<uint64_t>       overflows{0};
+    std::atomic<uint64_t>       overflowsTotal{0};   // ★ b101 cumulative, for the step-down judge (takeOverflows resets the other)
     std::vector<float>          buf;
     // ★ V12 the owner's options (setOptions) — what was asked, what the radio can do, what was refused
     usrpcaps::Options           opts;
@@ -397,9 +398,10 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
                      !oc.bwAdjustable ? "fixed by the radio" : impl_->opts.rxBwHz > 0 ? "fixed" : "AUTO", oc.bwLo / 1e6, oc.bwHi / 1e6);
         if (!impl_->note.empty()) std::fprintf(stderr, "VibeServer: USRP: %s\n", impl_->note.c_str());
     }
-    if (usbSpeed_ > 0 && usbSpeed_ < 3)
-        std::fprintf(stderr, "VibeServer: USRP is on a USB 2 link — rates above 8 MS/s are not offered, and a B210 may "
-                             "need its external power supply on USB 2\n");
+    if (usbSpeed_ > 0 && usbSpeed_ < 3)   // ★★ b101 the same words the Setup page shows (vibe_usrp_caps.h usbNote)
+        std::fprintf(stderr, "VibeServer: USRP: %s%s\n",
+                     usrpcaps::usbNote(usbSpeed_, rates_.empty() ? 8e6 : (double)rates_.back()).c_str(),
+                     usrpcaps::linkCap() > 0 ? " (a step-down remembered for this link is in force)" : "");
     return true;
 }
 
@@ -471,7 +473,8 @@ bool UsrpSource::start(std::string& err) {
             while (impl_->run.load(std::memory_order_relaxed)) {
                 if (!impl_->ring.pop(data, n, holes, 200)) continue;
                 // ★ the hole is counted just BEFORE the block after it, so the sink's takeOverflows() marks that block
-                if (holes) impl_->overflows.fetch_add(holes, std::memory_order_relaxed);
+                if (holes) { impl_->overflows.fetch_add(holes, std::memory_order_relaxed);
+                             impl_->overflowsTotal.fetch_add(holes, std::memory_order_relaxed); }
                 if (sink_ && n) sink_(data, (int)n);
                 impl_->ring.release();
             }
@@ -684,6 +687,8 @@ bool UsrpSource::setAntenna(const std::string& label) {
 }
 
 uint64_t UsrpSource::takeOverflows() { return impl_->overflows.exchange(0, std::memory_order_relaxed); }
+uint64_t UsrpSource::overflowsTotal() const { return impl_ ? impl_->overflowsTotal.load(std::memory_order_relaxed) : 0; }
+double UsrpSource::rateHz() const { return impl_ ? impl_->rate : 0; }
 
 double UsrpSource::secondsSinceLastRx() const {
     const double t = impl_->lastRx.load(std::memory_order_relaxed);

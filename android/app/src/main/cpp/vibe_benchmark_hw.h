@@ -62,7 +62,10 @@ inline std::vector<double> offlineRates(const std::string& driver, int usbSpeed 
     if (driver == "icom") return {};   // a transceiver's audio: no IQ capture to measure
     /* ★ V12 RX888: the complex rate our front end hands the server — 32.4 MS/s only. ★ The benchmark NEVER offers or
      *  picks 129.6 MS/s (Stuart, 2026-11-30): that is an owner's advanced choice with its heat note. */
-    if (driver == "rx888") return { 32400000 };
+    /* ★★ b101 …and on a USB 2 link (usbSpeed 2, this file's USRP scale) its reduced rate instead — complex 8.1 MS/s = ADC
+     *  16.2 (vibe_rx888_caps.h reducedAdcRates), the rate it actually runs there. A running radio's own list (the link's,
+     *  both reduced rates) replaces this, as for every radio. */
+    if (driver == "rx888") return usbSpeed == 2 ? std::vector<double>{ 8100000 } : std::vector<double>{ 32400000 };
     return {};
 }
 

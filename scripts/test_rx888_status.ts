@@ -16,6 +16,12 @@ const o = rx888StatusLine({ agc: 0, att: 10, vga: 5, clips: 3000 }, m.mark, 1000
 ok(o.text.startsWith('MANUAL') && o.text.includes('over-ranges 2,000/s') && o.amber, 'an older server: the rate from the running total');
 ok(rx888StatusLine({ usbDrops: 2, convDrops: 1 }, null, 0).text.endsWith(' · drops 3'), 'drops summed');
 
+// ★★ b101 a USB 2 link: the reduced rate and its span come first on the line; a step-down is amber
+const u2 = rx888StatusLine({ agc: 1, att: 0, vga: 20, linkLimited: true, adcRate: 16200000, stepped: false, clipWinPerMin: 0 }, null, 0);
+ok(u2.text.startsWith('USB 2 · ADC 16.2 MS/s, 0–8.1 MHz · VibeAGC') && !u2.amber, `USB 2: "${u2.text.slice(0, 40)}…"`);
+const st = rx888StatusLine({ agc: 1, linkLimited: true, adcRate: 8100000, stepped: true, clipWinPerMin: 0 }, null, 0);
+ok(st.text.startsWith('USB 2 · ADC 8.1 MS/s, 0–4.05 MHz (stepped down) · ') && st.amber, 'stepped down: said, amber');
+ok(!rx888StatusLine({ agc: 1, linkLimited: false, adcRate: 64800000 }, null, 0).text.startsWith('USB 2'), 'USB 3: no prefix');
 const web = readFileSync('web/client/src/main.ts', 'utf8');
 ok(/rx888StatusLine\(rx, rx888ClipLast/.test(web), 'web: the SDR HARDWARE row draws the shared line');
 const sdr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');

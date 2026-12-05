@@ -22,6 +22,8 @@ int main() {
        && benchprof::wideCapable("airspy") && benchprof::wideCapable("rx888"), "wide: USRP, HackRF, SDRplay, Airspy R2/Mini, RX888");
     ok(benchhw::offlineRates("rx888").size() == 1 && hasRate(benchhw::offlineRates("rx888"), 32.4e6)
        && benchhw::wideCandidates("rx888").empty(), "RX888: measured at 32.4 MS/s only (0-32.4 MHz); 129.6 never offered");
+    ok(benchhw::offlineRates("rx888", 2).size() == 1 && hasRate(benchhw::offlineRates("rx888", 2), 8.1e6)
+       && hasRate(benchhw::offlineRates("rx888", 3), 32.4e6), "RX888 on USB 2 (b101): its reduced complex 8.1 MS/s (ADC 16.2) is the row; USB 3 unchanged");
     ok(!benchprof::wideCapable("rtl") && !benchprof::wideCapable("rtlsdr") && !benchprof::wideCapable("airspyhf")
        && !benchprof::wideCapable("icom") && !benchprof::wideCapable(""), "not wide: RTL, Airspy HF+, Icom, nothing");
 
