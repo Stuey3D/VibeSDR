@@ -17,7 +17,7 @@
 import { DSC_DISTRESS, dscTuneFor as sharedTuneFor, dscCentreFor } from '../../../src/utils/dscChannels';
 import { mapRows } from './memBudget';   // ★ beta98-2 this browser's map ceiling, not a fixed 300 / 200
 export { DSC_DISTRESS, DSC_ROUTINE, DSC_ALL, dscBandOf, dscBandLabel, dscBandChannels, dscChannelOn, dscChannelsForDial,
-         dscReachable, dscTuneOffer, dscKeyTitle, dscDialText, type DscBand, type DscChannel } from '../../../src/utils/dscChannels';
+         dscReachable, dscTuneOffer, dscKeyTitle, dscDialText, dscBandBlocked, type DscBand, type DscChannel } from '../../../src/utils/dscChannels';
 
 export interface DscCall {
   id: number; utc: number; rf: number; repeat: number;

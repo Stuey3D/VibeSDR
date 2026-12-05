@@ -72,6 +72,7 @@ export function newModesState(own: Set<string>, mg: ModeGens): NewModesState {
 }
 export const modeIsNew = (id: string, own: Set<string>, mg: ModeGens) => id in mg.gens && mg.gens[id] > newModesState(own, mg).seen;
 export function newModeOff(id: string, own: Set<string>, mg: ModeGens): boolean {
+  if (MODE_SPLITS.some((x) => x.id === id)) return false;   // ★★ b101 its bands carry it (the server's newModeOff)
   if (!modeIsNew(id, own, mg) || own.has(id) || own.has('+' + id)) return false;
   return newModesState(own, mg).off;
 }
@@ -84,7 +85,41 @@ export function enforcedOff(own: Set<string>, regionDefaults: Record<string, str
   const off = new Set([...own].filter((t) => t[0] !== '+' && !isNewModesWord(t)));
   for (const id of Object.keys(regionDefaults)) if (!own.has(id) && !own.has('+' + id)) off.add(id);
   for (const id of Object.keys(mg.gens)) if (newModeOff(id, own, mg)) off.add(id);
+  return splitsOf(off);
+}
+
+/* ★★★ b101 ONE DECODER, ONE SWITCH PER BAND (Stuart 12-01) — the server's vibe_decoder_reach.h splitBands (and the Setup
+ * page's MODE_SPLITS). "dsc" (every list before b101) means BOTH bands; both bands off is written back as "dsc", so every
+ * older reader sees exactly what it always saw. */
+export const MODE_SPLITS: ReadonlyArray<{ id: string; bands: readonly string[] }> = [
+  { id: 'dsc', bands: ['hf', 'vhf'] }, { id: 'aprs', bands: ['hf', 'vhf'] }, { id: 'selcal', bands: ['hf', 'vhf'] }];
+/** The enforced view (the server's withSplits): a plain id adds each band's; every band's adds the plain id. */
+export function splitsOf(off: Set<string>): Set<string> {
+  for (const sp of MODE_SPLITS) {
+    const ids = sp.bands.map((b) => sp.id + '-' + b);
+    if (off.has(sp.id)) ids.forEach((i) => off.add(i));
+    else if (ids.every((i) => off.has(i))) off.add(sp.id);
+  }
   return off;
+}
+/** Before an edit: the owner's plain "dsc" becomes its bands, so one band can be ticked back on. */
+export function splitExpand(own: Set<string>): Set<string> {
+  for (const sp of MODE_SPLITS) if (own.has(sp.id)) { own.delete(sp.id); sp.bands.forEach((b) => own.add(sp.id + '-' + b)); }
+  return own;
+}
+/** After an edit: every band off is written as the plain id, never both forms. */
+export function splitCanon(own: Set<string>): Set<string> {
+  for (const sp of MODE_SPLITS) {
+    const ids = sp.bands.map((b) => sp.id + '-' + b);
+    if (own.has(sp.id) || ids.every((i) => own.has(i))) { ids.forEach((i) => own.delete(i)); own.add(sp.id); }
+  }
+  return own;
+}
+/** The owner's list with one switch flipped — the per-band ids kept canonical (splitExpand → edit → splitCanon). */
+export function editSplit(csv: string, edit: (own: Set<string>) => void): string {
+  const own = splitExpand(ownSet(csv));
+  edit(own);
+  return [...splitCanon(own)].join(',');
 }
 /** A list with no "seen@" gets the one derived from it — the same enforcement, and editing cannot move it. */
 export function freeze(csv: string, mg: ModeGens): string {
@@ -103,6 +138,7 @@ export function stamp(csv: string, mg: ModeGens, regionDefaults: Record<string, 
   if (s.stamped && s.seen >= mg.now) return csv;
   for (const id of Object.keys(mg.gens)) {
     if (mg.gens[id] <= s.seen) continue;
+    if (MODE_SPLITS.some((x) => x.id === id) && !own.has(id)) continue;   // ★★ b101 stamped through its bands
     const mine = own.has(id), plus = own.has('+' + id);
     const off = mine || (!plus && s.off);
     own.delete(id); own.delete('+' + id);
@@ -110,7 +146,7 @@ export function stamp(csv: string, mg: ModeGens, regionDefaults: Record<string, 
   }
   for (const t of [...own]) if (t.startsWith('seen@')) own.delete(t);
   own.add('seen@' + mg.now);
-  return [...own].join(',');
+  return [...splitCanon(own)].join(',');
 }
 export function setPolicy(csv: string, v: 'on' | 'off'): string {
   const own = ownSet(csv);
@@ -124,16 +160,18 @@ export function noneLeft(csv: string, regionDefaults: Record<string, string>, mg
 }
 /** ALL ON / ALL OFF over `ids` (the plain switches; never a "+" option). ALL OFF keeps `keep` (the landing mode) on;
  *  null = refused (no landing mode among `ids`), the caller says why. */
+/* ★★★ b101 `group`: one group's own ALL ON / ALL OFF (the band groups) — `ids` is that group's switches, and ALL OFF there is
+ * never refused for want of the landing mode (the other groups hold modes; noneLeft still guards a radio with none). */
 export function allSet(csv: string, on: boolean, ids: string[], keep: string, regionDefaults: Record<string, string>,
-                       mg: ModeGens, keepAlso = ''): string | null {
-  const own = ownSet(csv);
+                       mg: ModeGens, keepAlso = '', group = false): string | null {
+  const own = splitExpand(ownSet(csv));
   const tick = (id: string) => { own.delete(id); if (regionDefaults[id] || modeIsNew(id, own, mg)) own.add('+' + id); };
-  if (on) { for (const id of ids) tick(id); return [...own].join(','); }
-  if (!keep || !ids.includes(keep)) return null;
+  if (on) { for (const id of ids) tick(id); return [...splitCanon(own)].join(','); }
+  if (!group && (!keep || !ids.includes(keep))) return null;
   for (const id of ids) {
     // ★★★ b96-bgsplit `keepAlso` = the background whole-radio mode's switch: ALL OFF keeps it on beside the landing's
     if (id === keep || (keepAlso && id === keepAlso)) { tick(id); continue; }
     own.delete('+' + id); own.add(id);
   }
-  return [...own].join(',');
+  return [...splitCanon(own)].join(',');
 }

@@ -5,7 +5,7 @@
  * ★ SILENT: no audio, no network.
  */
 import { packetChoices, packetDefault, packetFecShown, packetFrameHead, packetHexGrouped, packetMergeLog, packetParams,
-         packetStatusExtra, packetTune, parsePacketCaps, parsePacketFrame } from '../src/services/packet.ts';
+         packetStatusExtra, packetTune, parsePacketCaps, parsePacketFrame, packetWithBlocked } from '../src/services/packet.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -51,5 +51,16 @@ ok(packetMergeLog([], Array.from({ length: 80 }, () => f)).length === 60, 'at mo
 ok(packetStatusExtra({ fx25: 3, il2p: 1, fixed: 12, other: 2 }) === ' · 3 FX.25 · 1 IL2P · 12 bytes fixed · 2 other frames' && packetStatusExtra({}) === '',
    'the status line\'s packet half');
 
+// ★★ b101 APRS per band (APRS – HF / APRS – VHF/UHF): a band the owner switched off is not drawn, and a stored choice falls back
+{
+  const c = parsePacketCaps({ aprsFec: true, pkt9600: true });
+  const ids = (cc: ReturnType<typeof parsePacketCaps>) => packetChoices(cc).map((x) => x.id).join(',');
+  ok(ids(packetWithBlocked(c, new Set())) === 'auto,1200,9600,300', 'nothing blocked: every choice');
+  ok(ids(packetWithBlocked(c, new Set(['aprs-hf']))) === 'auto,1200,9600', 'APRS – HF off: no HF 300');
+  ok(ids(packetWithBlocked(c, new Set(['aprs-vhf']))) === '300', 'APRS – VHF/UHF off: HF 300 alone');
+  ok(ids(packetWithBlocked(c, new Set(['aprs']))) === '', 'a plain "aprs" (both): nothing');
+  ok(packetDefault(packetWithBlocked(c, new Set(['aprs-vhf'])), 'auto') === '300', 'a stored AUTO with VHF/UHF off falls back to 300');
+  ok(packetDefault(packetWithBlocked(c, new Set(['aprs-hf'])), '300') === 'auto', 'a stored 300 with HF off falls back to AUTO');
+}
 console.log(`\ntest_packet: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

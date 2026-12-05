@@ -104,7 +104,8 @@ export function keepAvailLocal(f: {
     // ★★★ …or the owner's "ais+8m" (MARITIME may raise the capture to 8 MS/s — the radio's list has it: these four drivers)
     if (m.id === 'aisdsc') hw = hw && !hf && ['sdrplay', 'airspy', 'hackrf', 'usrp'].includes(f.driver)
                            && (f.rate >= KEEP_MARITIME_MIN || (blocks.has('ais+8m') && !!f.ais8mOk));
-    if (m.id === 'aisdsc' && blocks.has('dsc')) why = 'DSC is switched off for this radio (modes offered to listeners).';
+    // ★★ b101 channel 70 is VHF DSC's own switch ("dsc-vhf"); a plain "dsc" (both bands) still counts
+    if (m.id === 'aisdsc' && (blocks.has('dsc') || blocks.has('dsc-vhf'))) why = 'VHF DSC is switched off for this radio (modes and decoders).';
     else if (blocks.has(m.block)) why = `${m.name} is switched off for this radio (modes offered to listeners).`;
     else if (m.id === 'adsb' && f.rate > 0 && f.rate < 2_400_000 && !f.dabRateBoost)
       why = 'ADS-B needs a capture of 2.4 MS/s — set the rate to 2.4 MS/s or more, or let modes change the rate.';

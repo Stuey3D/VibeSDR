@@ -602,6 +602,10 @@ inline bool layerAllowed(const std::string& l, const std::function<bool(const ch
     if (l == "ais") return !blocked("ais") && !blocked("aisstore");
     if (l == "vor") return !blocked("vormap") && !blocked("vor");
     if (l == "mesh" || l == "meshtastic") return !blocked("ism");
+    // ★★ b101 DSC per band (vibe_decoder_reach.h splitBands): the layer goes only when EVERY band is off — "dsc", or both halves
+    //   (the Setup page writes both as "dsc"; a raw owner list read here may name the halves)
+    if (l == "dsc") return !blocked("dsc") && !(blocked("dsc-hf") && blocked("dsc-vhf"));
+    if (l == "aprs") return !blocked("aprs") && !(blocked("aprs-hf") && blocked("aprs-vhf"));   // ★★ b101 APRS per band likewise
     return !blocked(l.c_str());
 }
 /** ★★ beta95 THE FRONT DOOR'S ANSWER IS THE WHOLE MACHINE'S: a layer is shared when ANY of the machine's radios may share it

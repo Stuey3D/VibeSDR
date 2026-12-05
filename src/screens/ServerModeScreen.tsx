@@ -96,12 +96,16 @@ const BLOCKABLE: ModeEntry[] = [
   //   ON: "lora-meshlog" is in the list when UNticked (an option, never a new mode), as on the setup page
   { id: 'lora-meshlog', label: 'Keep public mesh messages in the gallery', parent: 'lora' },
   { id: 'cw', label: 'CW decoder and skimmer' }, { id: 'psk', label: 'PSK decoder and skimmer (PSK31/63/125, QPSK31/63)' },
-  { id: 'dsc', label: 'DSC' }, { id: 'sitora', label: 'SITOR-A' },
-  { id: 'same', label: 'EAS / SAME' }, { id: 'selcal', label: 'SELCAL' },
+  // ★★ b101 DSC, one switch per band (vibe_decoder_reach.h splitBands; NM.MODE_SPLITS) — as on the setup page
+  { id: 'dsc-hf', label: 'DSC \u2013 HF' }, { id: 'dsc-vhf', label: 'DSC \u2013 VHF' }, { id: 'sitora', label: 'SITOR-A' },
+  // ★★ b101 SELCAL and APRS per band, as on the setup page
+  { id: 'same', label: 'EAS / SAME' }, { id: 'selcal-hf', label: 'SELCAL \u2013 HF' }, { id: 'selcal-vhf', label: 'SELCAL \u2013 VHF' },
   // ★ V12 HFDL (docs/v12/AVIATION.md): aircraft on HF, a listener's decoder on the USB dial — as on the setup page
   { id: 'hfdl', label: 'HFDL (aircraft on HF)' },
   { id: 'mfsk', label: 'MFSK, Olivia, Contestia, THOR, DominoEX, MT63' }, { id: 'hell', label: 'Feld Hell (Hellschreiber)' },
   { id: 'ndb', label: 'NDB beacons' }, { id: 'jtty', label: 'JTTY' },
+  // ★★ b101 NCDXF beacons and ORBCOMM were on the setup page and missing here (ONE LIST, TWO READERS) — added with the groups
+  { id: 'ncdxf', label: 'NCDXF beacons' },
   // ★ V12 balloons (docs/v12/BALLOONS.md): UKHAS RTTY, Horus Binary, SSDV pictures — a listener's decoder on 70 cm, as on the setup page
   { id: 'balloon', label: 'Balloons (UKHAS, Horus, SSDV)' },
   /* ★★ V12 tone decoders (docs/v12/TONES.md): DTMF and 5-tone selective calling on a listener's NFM / AM audio, and under it
@@ -113,6 +117,7 @@ const BLOCKABLE: ModeEntry[] = [
   { id: 'lrpt', label: 'METEOR weather satellite pictures (LRPT)' },
   // ★ V12 beta90 FUNcube telemetry (AO-73, vibe_fctlm.h) — as on the setup page
   { id: 'fctlm', label: 'FUNcube satellite telemetry (AO-73)' },
+  { id: 'orbcomm', label: 'ORBCOMM satellites (housekeeping + sky plot; messages not decoded)' },
   // ★ V12 VOR / ILS and 406 MHz beacons (docs/v12/VOR-ILS.md, SARSAT.md) — the setup page's same two switches
   { id: 'vor', label: 'VOR bearing and ILS deviation' },
   // ★★ V12 the VOR / ILS MAP (docs/v12/VOR-MAP.md) — a whole-radio mode treated as NDB is, as on the setup page
@@ -131,7 +136,7 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★★ beta96 MARITIME at 8 MS/s ("ais+8m", IN the CSV when ticked; Stuart 11-26, the datalink's avdata+8m for the sea) —
    *  drawn only where the radio can (caps "ais+8m": channel 70 and AIS in reach, 8 MS/s listed). */
   { id: 'ais+8m', label: 'MARITIME: AIS + DSC together (raise the capture to 8 MS/s)', parent: 'ais', on: true, cap: true },
-  { id: 'aprs', label: 'APRS' },
+  { id: 'aprs-hf', label: 'APRS \u2013 HF' }, { id: 'aprs-vhf', label: 'APRS \u2013 VHF/UHF' },
   { id: 'adsb', label: 'ADS-B aircraft' },
   // ★ V12 Mode S Comm-B (vibe_adsb_commb.h) — under ADS-B, as on the setup page
   { id: 'commb', label: 'ADS-B: radar replies (selected altitude, airspeeds, winds)', parent: 'adsb' },
@@ -203,6 +208,38 @@ const DVSIG_IDS_NOTICE = 'Off the amateur bands a DMR, NXDN or dPMR radio ID say
   + 'else\u2019s private radio system. Only switch this on if the law where this server is allows it. The IDs are shown only to '
   + 'you, the owner, while you are signed in \u2014 never to listeners, never on the map. Everyone else sees only \u201cDMR heard\u201d, '
   + 'the colour code and the slot. On the amateur bands callsigns and IDs are always shown. The voice is never decoded.';
+/* ★★★ b101 THE GROUPS (Stuart 12-01) — ONE LIST, TWO READERS: vibe_setup_page.h MODE_GROUPS. Each group has its own ALL ON /
+ * ALL OFF; inside a group the rows are ALPHABETICAL (modeGroupRows); a decoder on several bands is listed once per band. */
+type ModeGroupId = 'basic' | 'amateur' | 'hf' | 'vhf' | 'uhf' | 'sat';
+const MODE_GROUPS: ReadonlyArray<{ id: ModeGroupId; label: string; what: string }> = [
+  { id: 'basic', label: 'Basic', what: 'the demodulators' },
+  // ★★★ b101 the amateur digital modes (any amateur band) — as on the setup page; FreeDV and M17 with them
+  { id: 'amateur', label: 'Amateur digital', what: 'any amateur band \u2014 HF, 2 m, 70 cm and satellites' },
+  { id: 'hf', label: 'VLF\u2013HF', what: 'below 30 MHz' },
+  { id: 'vhf', label: 'VHF', what: '30\u2013300 MHz' },
+  { id: 'uhf', label: 'UHF', what: '300 MHz and up' },
+  { id: 'sat', label: 'Satellites', what: 'the satellite modes and decoders' },
+];
+/** Each switch's group — the setup page's MODE_GROUP_OF, the same ids (Advanced RDS drawn in VHF, away from WFM). */
+const MODE_GROUP_OF: Record<string, ModeGroupId> = {
+  wfm: 'basic', nfm: 'basic', am: 'basic', usb: 'basic', sam: 'basic', sau: 'basic', sal: 'basic', ecssu: 'basic', ecssl: 'basic', amst: 'basic', lsb: 'basic', cwu: 'basic', cwl: 'basic',
+  drm: 'hf', freedv: 'amateur', rtty: 'amateur', navtex: 'hf', wefax: 'hf', sstv: 'amateur', ft8: 'amateur', time: 'hf', varatag: 'hf', spots: 'amateur', cw: 'amateur', psk: 'amateur', 'dsc-hf': 'hf', sitora: 'hf', 'selcal-hf': 'hf', 'aprs-hf': 'hf', hfdl: 'hf', mfsk: 'amateur', hell: 'amateur', ndb: 'hf', jtty: 'amateur', ncdxf: 'hf', ale: 'hf',
+  rds: 'vhf', m17: 'amateur', dvsig: 'vhf', dab: 'vhf', same: 'vhf', 'dsc-vhf': 'vhf', tones: 'vhf', vor: 'vhf', vormap: 'vhf', ais: 'vhf', 'aprs-vhf': 'vhf', 'selcal-vhf': 'vhf', avdata: 'vhf',
+  adsb: 'uhf', ism: 'uhf', sondes: 'uhf', sarsat: 'uhf', balloon: 'uhf',
+  satlabels: 'sat', sat: 'sat', lrpt: 'sat', fctlm: 'sat', orbcomm: 'sat',
+};
+/** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
+const modeOwnRow = (m: ModeEntry) => !m.parent || m.id in MODE_GROUP_OF;
+/** The group a row is drawn in: its own, else its parent's. */
+function modeGroupOf(tree: ModeEntry[], m: ModeEntry): ModeGroupId {
+  for (let x: ModeEntry | undefined = m; x; x = x.parent ? tree.find((y) => y.id === x!.parent) : undefined) if (MODE_GROUP_OF[x.id]) return MODE_GROUP_OF[x.id];
+  return 'hf';
+}
+/** A group's top rows, alphabetical by label (the setup page's modeGroupRows). */
+function modeGroupRows(tree: ModeEntry[], gid: ModeGroupId): ModeEntry[] {
+  return tree.filter((m) => modeOwnRow(m) && modeGroupOf(tree, m) === gid)
+    .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base', numeric: true }));
+}
 /** The list as drawn: BLOCKABLE plus one switch per digital-spots mode under "spots", before Band — `spots-<mode>` off.
  *  ★ The modes are this build's own (DIGI_MODE_STYLE, the map legend's list): the server on this phone IS this build. */
 function modeTree(): ModeEntry[] {
@@ -988,7 +1025,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     for (const o of offList) {
       const sw = String(o?.switch || '').replace(/[^a-z0-9+-]/gi, '');
       if (!sw || sw === 'spotsband' || sw === 'rds' || new RegExp('(^|,)' + sw + '(,|$)').test(bm)) continue;
-      if (!BLOCKABLE.some((m) => m.id === sw)) continue;   // ★ never switch off what this screen cannot switch back on
+      // ★ never switch off what this screen cannot switch back on (★★ b101 "dsc" = DSC – HF and DSC – VHF, both here)
+      if (!BLOCKABLE.some((m) => m.id === sw) && !NM.MODE_SPLITS.some((x) => x.id === sw)) continue;
       bm = bm ? bm + ',' + sw : sw;
       setBlockedModes(bm); AsyncStorage.setItem(K.blockedModes, bm);
       const label = String(row(o.row)?.label || sw).replace(/^Decoder: /, '');
@@ -1334,12 +1372,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const rspCapsNow = rspCaps(rspLive && (!radio?.model || !rspLive.model || String(radio.model).includes(rspLive.model)) ? rspLive : null,
                              radio?.model ?? '');
   const bgDriver = radio?.driver ?? 'rtl';
-  const bgOff = (() => {
-    return NM.enforcedOff(NM.ownSet(blockedModes), regionDefaults, modeGens);   // ★★★ beta96 the engine's list
-  })();
   const bgR = bgReach(bgDriver, autoDs, directSampling === 'off' ? 0 : 1);
-  const bgReachNow = { ismOk: bgR.ismOk && !bgOff.has('ism'), aisOk: bgR.aisOk && !bgOff.has('ais'),
-                       ndbOk: bgR.ndbOk && !bgOff.has('ndb') };
+  // ★★★ b101 (Stuart 12-01) background decoding is the OWNER'S: never limited by the listeners' switches (Modes and decoders)
+  const bgReachNow = { ismOk: bgR.ismOk, aisOk: bgR.aisOk, ndbOk: bgR.ndbOk };
   // ★ The rate the radio runs at: the pinned one, else what Start sends (serverConfig: rate || 2.4 MS/s; an HF+ its full 912 kHz)
   const bgRate = rate > 0 ? rate : bgDriver === 'airspyhf' ? 912_000 : 2_400_000;
   const bgLockCentre = advanced && radioUseEff === 'locked' && lockedCentre > 0 ? lockedCentre : 0;
@@ -5467,9 +5502,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               <View key={`bg${bgEpoch}`} style={[styles.card, { borderColor: C.border }]}>
                 <BackgroundDecodingSetup C={C} F={F} model={bgModel} onChange={onBgChange} caps={bgCaps} satOnly={!!bgWhole}
                   driver={bgDriver} ismOk={bgReachNow.ismOk} aisOk={bgReachNow.aisOk} ndbOk={bgReachNow.ndbOk}
-                  ndbBlocked={bgOff.has('ndb')} bandOk={!bgOff.has('spots') && !bgOff.has('spotsband')}
-                  dscOk={!bgOff.has('dsc')} rate={bgRate} lockCentre={bgLockCentre}
-                  skimOk={(k) => !isIcom && !bgOff.has(k)}
+                  ndbBlocked={false} bandOk={true}
+                  dscOk={true} rate={bgRate} lockCentre={bgLockCentre}
+                  skimOk={() => !isIcom}
                   users={advanced ? maxUsers : 1} decoderMax={decoderMax}
                   adsbKeeps={bgWhole === 'adsb'} keepName={bgChosen.length ? keepName(bgChosen, BG_ISM_WORDS) : ''}
                   keepSat={bgChosen.length ? keepSatWords(bgChosen.join(','), true, BG_ISM_WORDS) : ''} problem={bgProblem}
@@ -5893,7 +5928,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   // ★★ V12 off here only by its REGION DEFAULT — the owner has said nothing either way
                   // ★ the list as the server ENFORCES it: the owner's, plus the region and new-mode defaults, minus their words
                   const off = NM.enforcedOff(own, regionDefaults, modeGens);
-                  const kids = (id: string) => tree.filter((m) => m.parent === id);
+                  const kids = (id: string) => tree.filter((m) => m.parent === id && !modeOwnRow(m));   // ★ b101 RDS is drawn in VHF
                   const deepOwn = own.has('ft8+deep') ? 1 : own.has('ft8-deep') ? -1 : 0;
                   const deepAuto = ft8DeepAutoFrom(benchRows);
                   const deepOn = deepOwn > 0 || (!deepOwn && deepAuto === true);
@@ -5921,9 +5956,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     // ★★ V12 a REGION-DEFAULT switch records the owner's word either way ("+id" on, "id" off), so the
                     //    default never overwrites it.
                     const wasOff = m.on ? !set.has(m.id) : off.has(m.id);
+                    NM.splitExpand(set);   // ★★ b101 a plain "dsc" becomes its bands first, so one band can come back on
                     if (m.on) { if (wasOff) set.add(m.id); else set.delete(m.id); }
                     else if (wasOff) { set.delete(m.id); if (regionDefaults[m.id] || NM.modeIsNew(m.id, set, modeGens)) set.add('+' + m.id); }
                     else { set.delete('+' + m.id); set.add(m.id); }
+                    NM.splitCanon(set);
                     // ★★★ beta96 a tap = the owner has seen this list (stamp), and never a radio with no modes at all
                     const v = NM.stamp([...set].join(','), modeGens, regionDefaults);
                     if (!m.on && !wasOff && NM.noneLeft(v, regionDefaults, modeGens)) {
@@ -6130,16 +6167,25 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   // ★★★ beta96 the landing map's mode first (VDL2 / ACARS → avdata, AIS, the VOR map, ISM; ADS-B as before)
                   const mapSwitch = mapOn ? keepModeSwitch(mapModes) : '';
                   const landingId = mapSwitch || (landingAdsb ? 'adsb' : landingDabCh >= 0 ? 'dab' : (landingMode === 'cw' ? 'cwu' : landingMode));
-                  const allSet = (on: boolean) => {
+                  const allSet = (on: boolean, gid?: ModeGroupId) => {
                     // ★ ON: what this radio draws; OFF: every switch (hidden ones too, so one whole-radio mode left IS single-mode)
+                    // ★★★ b101 `gid`: one band group's ALL ON / ALL OFF — only the switches drawn in that group
                     const bgSwitch = bgWhole ? keepModeSwitch(bgWhole) : '';   // ★★★ b96-bgsplit the background mode stays on too
-                    const v0 = NM.allSet(ownCsv, on, plainIds(!on), landingId, regionDefaults, modeGens, bgSwitch);
+                    const ids = gid ? tree.filter((m) => !m.on && !m.node && modeGroupOf(full, m) === gid).map((m) => m.id) : plainIds(!on);
+                    const v0 = NM.allSet(ownCsv, on, ids, landingId, regionDefaults, modeGens, bgSwitch, !!gid);
                     if (v0 == null) { setModeAllNote('Not changed \u2014 a radio needs one mode left on. Set where new listeners start, then All off keeps that one.'); return; }
+                    const v1 = NM.stamp(v0, modeGens, regionDefaults);
+                    if (gid && !on && NM.noneLeft(v1, regionDefaults, modeGens)) {
+                      setModeAllNote('Not changed \u2014 that would leave this radio with no mode at all.'); return;
+                    }
                     setModeUndo(blockedModes);
-                    keepCsv(NM.stamp(v0, modeGens, regionDefaults));
-                    setModeAllNote(on ? 'Every mode switched on.' : `Everything off except ${label(landingId)}, where new listeners start`
+                    keepCsv(v1);
+                    const gname = gid ? (MODE_GROUPS.find((g) => g.id === gid)?.label ?? gid) + ': ' : '';
+                    const kept = gid ? ids.filter((id) => id === landingId || id === bgSwitch) : [];
+                    setModeAllNote(gid ? (on ? `${gname}every mode switched on.` : `${gname}everything off${kept.length ? ' except ' + kept.map(label).join(' and ') + ' (where new listeners start, or the background decoding)' : ''}.`)
+                      : on ? 'Every mode switched on.' : `Everything off except ${label(landingId)}, where new listeners start`
                       + (bgSwitch && bgSwitch !== landingId ? `, and ${label(bgSwitch)}, the background decoding.` : '.'));
-                    if (!on && landingId !== 'dab' && landingDabCh >= 0) setDabLanding(-1, 0, '');
+                    if (!on && landingId !== 'dab' && landingDabCh >= 0 && (!gid || ids.includes('dab'))) setDabLanding(-1, 0, '');
                   };
                   const btn = (key: string, text: string, onPress: () => void, active = false, disabled = false) => (
                     <TouchableOpacity key={key} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={text}
@@ -6172,11 +6218,28 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                       {!!modeAllNote && (
                         <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 4 }]}>{modeAllNote}</Text>
                       )}
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
-                        {/* ★ On an Icom, WFM, DAB and Advanced RDS do not exist (an IQ demodulator's, and no Icom row in
-                            icom_models.h has a WFM mode), so a chip to block them would block nothing. */}
-                        {tree.filter((m) => !m.parent).map(draw)}
-                      </View>
+                      {/* ★ On an Icom, WFM, DAB and Advanced RDS do not exist (an IQ demodulator's, and no Icom row in
+                          icom_models.h has a WFM mode), so a chip to block them would block nothing.
+                          ★★★ b101 GROUPED BY BAND (MODE_GROUPS), each with its own ALL ON / ALL OFF; a group this radio has
+                          nothing in is not drawn. */}
+                      {MODE_GROUPS.map((gr) => {
+                        const rows = modeGroupRows(tree, gr.id);
+                        if (!rows.length) return null;
+                        return (
+                          <View key={'grp:' + gr.id} accessibilityRole="none" accessibilityLabel={gr.label}
+                                style={{ marginTop: 10, borderWidth: 1, borderColor: C.border, borderRadius: 8, padding: 8, gap: 6 }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                              <Text style={{ color: C.text, fontFamily: F, fontSize: 12, fontWeight: '700', letterSpacing: 0.5 }}>{gr.label.toUpperCase()}</Text>
+                              <Text style={[styles.hint, { color: C.textDim, fontFamily: F, flexShrink: 1 }]}>{gr.what}</Text>
+                              <View style={{ flexDirection: 'row', gap: 6, marginLeft: 'auto' }}>
+                                {btn('gOn:' + gr.id, 'All on', () => allSet(true, gr.id))}
+                                {btn('gOff:' + gr.id, 'All off', () => allSet(false, gr.id))}
+                              </View>
+                            </View>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{rows.map(draw)}</View>
+                          </View>
+                        );
+                      })}
                       {modeGens.now > 0 && (
                         <View style={{ marginTop: 10, gap: 6 }}>
                           <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>When an update adds new modes</Text>
@@ -6197,6 +6260,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   );
                 })()}
                 </View>
+                {/* ★★★ b101 (Stuart 12-01) ONE TEXT, TWO READERS: vibe_setup_page.h #modeListenersNote */}
+                <Text style={[styles.hint, { color: C.text, fontFamily: F, marginTop: 6 }]}>
+                  These switches are what LISTENERS may use. Background decoding (below) is yours and is not limited by them.
+                </Text>
                 <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
                   Dimmed means switched off — listeners are never offered it at all. An option under a switch that is off
                   stays here, dimmed, until its switch is on again.

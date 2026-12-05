@@ -109,13 +109,14 @@ api = mk(HW);
 // where Band cannot run
 blocked = new Set(['spotsband']);
 api.bgLoad({ driver: 'sdrplay', bgDecode: JSON.stringify(LENOVO) });
-ok(!decSel(vfoRows()[1]).children.some((o) => o.value === 'spots-band'), 'Band switched off for this radio (Modes and decoders): not offered');
+// ★★★ b101 (Stuart 12-01) the listeners' switches never limit BACKGROUND decoding — Band is offered whatever they say
+ok(decSel(vfoRows()[1]).children.some((o) => o.value === 'spots-band'), 'Band switched off for LISTENERS: still offered for background (the owner\'s)');
 api.bgLoad({ driver: 'sdrplay', bgDecode: saved });
-ok(decSel(vfoRows()[1]).value === 'spots-band' && note() && note().style.color === '#ff8a7d' && note().textContent.includes('switched off'),
-   '…a saved Band row stays visible and says plainly why it will not run');
+ok(decSel(vfoRows()[1]).value === 'spots-band' && note() && !note().textContent.includes('switched off'),
+   '…a saved Band row stays, with no "switched off" (it runs)');
 blocked = new Set(['spots']);
 api.bgLoad({ driver: 'sdrplay', bgDecode: JSON.stringify(LENOVO) });
-ok(!decSel(vfoRows()[1]).children.some((o) => o.value === 'spots-band'), 'digital spots switched off altogether: not offered');
+ok(decSel(vfoRows()[1]).children.some((o) => o.value === 'spots-band'), 'digital spots switched off for listeners: Band still offered for background');
 blocked = new Set();
 api = mk({ spotBands: [] });
 api.bgLoad({ driver: 'rtlsdr', bgDecode: JSON.stringify(LENOVO) });

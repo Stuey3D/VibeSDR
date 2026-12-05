@@ -110,8 +110,8 @@ api = mk({ skimBands: SKIM });
 // where a skimmer cannot run: not offered
 blocked = new Set(['rtty']);
 api.bgLoad({ driver: 'sdrplay', rate: 2400000, bgDecode: JSON.stringify(P40) });
-ok(!decSel(rows()[0]).children.some((o) => o.value.startsWith('rtty-skim')), 'RTTY switched off here: no RTTY skimmer offered on other rows');
-ok(decSel(rows()[2]).value === 'rtty-skim-48' && skimNote(2).style.color === '#ff8a7d' && skimNote(2).textContent.includes('switched off'), '…a saved RTTY skimmer row stays and says why');
+ok(decSel(rows()[0]).children.some((o) => o.value.startsWith('rtty-skim')), 'RTTY switched off for LISTENERS: the RTTY skimmer still offered for background (★★★ b101)');
+ok(decSel(rows()[2]).value === 'rtty-skim-48' && !skimNote(2).textContent.includes('switched off'), '…a saved RTTY skimmer row stays, with no "switched off"');
 blocked = new Set();
 api.bgLoad({ driver: 'icom', bgDecode: JSON.stringify({ on: true, waitMin: 5, profiles: [{ centre: 7000000, from: '00:00', to: '00:00', vfos: [{ hz: 7000000, mode: 'usb', dec: 'navtex' }] }] }) });
 ok(!decSel(rows()[0]).children.some((o) => /skim-/.test(o.value) && o.value !== 'ndb-skim'), 'an Icom (one audio channel): no CW / RTTY / PSK skimmer offered');

@@ -83,7 +83,7 @@ api.bgLoad({ driver: 'rtlsdr', mode: 'locked', lockFreq: 433920000, lockRate: 20
 ok(box.text().includes('this radio cannot do') && box.text().includes('locked'), 'a saved ISM profile on a locked radio says plainly why it cannot run');
 blocked = new Set(['ism']);
 api.bgLoad({ driver: 'rtlsdr', bgDecode: JSON.stringify(NICK) });
-ok(!sel('bgKind') || !sel('bgKind').children.some((o) => o.value === 'ism'), 'ISM switched off for this radio by its owner: no ISM in "Decodes" (its other decoders may be offered)');
+ok(!!sel('bgKind') && sel('bgKind').children.some((o) => o.value === 'ism'), 'ISM switched off for LISTENERS: ISM still in "Decodes" for background (★★★ b101, the owner\'s)');
 blocked = new Set();
 api = mk({ ismHwBands: [] });
 api.bgLoad({ driver: 'rtlsdr', bgDecode: JSON.stringify(NICK) });

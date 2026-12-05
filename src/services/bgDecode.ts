@@ -345,7 +345,7 @@ export function bgBandHint(bandOk: boolean, bands: BgSpotBand[], hz: number, cen
  *  the profile and returns the sentence to show under it. */
 export function bgDscWatch(p: BgProfile, rate: number, locked: boolean, lockFreq: number, cap: number, driver: string, maxFreq = 0): string {
   const half = bgHalfWindow(rate) > 0 ? bgHalfWindow(rate) : 0;
-  const all = DSC_HF.concat([DSC_VHF]);
+  const all = DSC_HF.concat([DSC_VHF]);   // ★★★ b101 every band: background decoding is the owner's (the listeners' switches never limit it)
   let centre = locked ? lockFreq : p.centre;
   if (!(centre > 0) && half > 0) {
     let best = 0, bestN = -1;

@@ -20,7 +20,9 @@ function run(bench, configured) {
     querySelector: (q) => { const m = /data-mode="([^"]+)"/.exec(q); return m ? box(m[1]) : null; },
     createElement: () => ({ style: {}, className: '', textContent: '' }),
   };
-  new Function('$', 'document', 'BENCH', 'cfg', 'Event', `${src.slice(a, b)}\nbenchApplyDefaults();`)(() => null, document, bench, { configured }, class { constructor(t) { this.type = t; } });
+  // ★★ b101 MODE_SPLITS (DSC per band) is the page's own constant, read from it
+  const splits = JSON.parse(/const MODE_SPLITS = (\[.*\]);/.exec(src)[1].replace(/(\w+):/g, '"$1":'));
+  new Function('$', 'document', 'BENCH', 'cfg', 'Event', 'MODE_SPLITS', `${src.slice(a, b)}\nbenchApplyDefaults();`)(() => null, document, bench, { configured }, class { constructor(t) { this.type = t; } }, splits);
   return { boxes, notes };
 }
 const bench = {
@@ -28,9 +30,9 @@ const bench = {
   decoders: { recommend: 2, forUsers: 4, defaultOff: [{ switch: 'dsc', row: 'dec_dsc', pct: 78 }, { switch: 'ndb', row: 'dec_ndb', pct: 120 }], flagged: [] },
 };
 let r = run(bench, false);
-ok(!r.boxes.dsc.checked && !r.boxes.ndb.checked, 'a fresh box: each switch the server named starts OFF (dsc, ndb)');
+ok(!r.boxes['dsc-hf'].checked && !r.boxes['dsc-vhf'].checked && !r.boxes.ndb.checked, 'a fresh box: each switch the server named starts OFF (dsc = DSC – HF and DSC – VHF, ndb)');
 ok(r.notes.some((n) => /DSC \(MF\/HF\) is off: it measured 78% of a core here\. Tick it to offer it anyway\./.test(n)), `…with the reason beside it: "${r.notes[0]}"`);
-ok(!r.boxes.dsc.disabled && !r.boxes.ndb.disabled, '…and stays an ordinary tick-box: offered, never hidden');
+ok(!r.boxes['dsc-hf'].disabled && !r.boxes['dsc-vhf'].disabled && !r.boxes.ndb.disabled, '…and stays an ordinary tick-box: offered, never hidden');
 r = run(bench, true);
 ok(Object.values(r.boxes).every((x) => x.checked) && r.notes.length === 0, 'an already-configured box is never changed');
 r = run({ rows: [] }, false);
@@ -47,7 +49,10 @@ ok(sws.size >= 13 && !sws.has('rtty') && !sws.has('spots'), `the rule's primary 
 //   ★ 2026-11-20 RADE V1 moved into the app: the APK links librade_vibe.a (sdr-kit/build-rade-android.sh). Nothing is left.
 const NOT_IN_APP = {};
 for (const sw of sws) {
-  const page = new RegExp(`\\{ id: "${sw}",`).test(src), inApp = new RegExp(`\\{ id: '${sw}',`).test(app);
+  // ★★ b101 a switch split per band ("dsc") is on both screens as its bands ("dsc-hf", "dsc-vhf")
+  const split = new RegExp(`const MODE_SPLITS = \\[.*\\{ id: "${sw}"`).test(src);
+  const page = split ? ['hf', 'vhf'].every((b) => new RegExp(`\\{ id: "${sw}-${b}",`).test(src)) : new RegExp(`\\{ id: "${sw}",`).test(src);
+  const inApp = split ? ['hf', 'vhf'].every((b) => new RegExp(`\\{ id: '${sw}-${b}',`).test(app)) : new RegExp(`\\{ id: '${sw}',`).test(app);
   if (NOT_IN_APP[sw]) ok(page && !inApp, `"${sw}" is on the setup page, not in the app: ${NOT_IN_APP[sw]}`);
   else ok(page && inApp, `"${sw}" is on the setup page and in the app`);
 }

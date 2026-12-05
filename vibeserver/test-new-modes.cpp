@@ -150,7 +150,7 @@ int main() {
         CHECK(ga != std::string::npos, "the page carries MODE_GENS");
         if (ga != std::string::npos) {
             const std::string g = page.substr(ga, gb - ga);
-            std::regex pr("([a-z0-9]+): ([0-9]+)");
+            std::regex pr("\"?([a-z0-9-]+)\"?: ([0-9]+)");   // ★ b101 a quoted id ("dsc-hf": 63) too
             std::set<std::string> pageIds;
             for (std::sregex_iterator it(g.begin(), g.end(), pr), e; it != e; ++it) {
                 const std::string id = (*it)[1]; const int gen = std::stoi((*it)[2]);

@@ -134,7 +134,7 @@ import { storedLoader, storedSondeItems, storedVorItems, storedSondeRows, stored
          type GalPos, type StoredKind } from '../../../src/services/storedLayers';   // ★★★ beta96 maps2 the stored sondes / VOR stations
 import { type VorMapReport } from '../../../src/services/vorMap';
 // ★ V12 PACKET (docs/v12/AX25-9600-FX25-IL2P.md): AUTO / 1200 / 9600 / 300, FX.25 + IL2P, the frame log — the app's rule too
-import { parsePacketCaps, packetChoices, packetDefault, packetFecShown, packetParams, packetTune, packetHint, packetIdle,
+import { parsePacketCaps, packetWithBlocked, packetChoices, packetDefault, packetFecShown, packetParams, packetTune, packetHint, packetIdle,
          parsePacketFrame, packetFrameHead, packetHexGrouped, packetMergeLog, packetStatusExtra,
          type PacketCaps, type PacketMode, type PacketFrame } from '../../../src/services/packet';
 import type { SatPanel } from './satellites';
@@ -349,7 +349,7 @@ import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardS
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
-import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
+import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, dscBandBlocked, type DscCall, type DscPin, type DscChannel } from './dsc';
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SAME_IDLE, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
@@ -1215,7 +1215,7 @@ async function loadAudioPolicy(httpBase: string) {
     aprsCap = j.aprs === true || !!decWhy.aprs;   // ★ APRS (V12): this server's own decoder on the listener's NFM / SSB audio
     if (typeof j.aprsHz === 'number' && j.aprsHz > 0) aprsHz = j.aprsHz;
     packetCaps = parsePacketCaps(j);   // ★ V12: aprsFec / pkt9600 (+ why) — what the packet decoder offers here
-    packetMode = packetDefault(packetCaps, lsGet(PACKET_MODE_KEY));
+    packetMode = packetDefault(packetWithBlocked(packetCaps, blockedModes), lsGet(PACKET_MODE_KEY));
     aprsBaud = packetMode === '300' ? 300 : 1200;
     packetSegRender();
     { const b = document.querySelector('#decodersPanel [data-dec="aprs"]') as HTMLElement | null; if (b) b.hidden = !aprsCap || blockedModes.has('aprs'); }
@@ -2630,6 +2630,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       blockedModes = new Set(list.map(m => m.toLowerCase()));
       syncDabOnly();   // ★★ V12 an older server's DAB only is read from this list
       syncOnlyMode();  // ★★ …and its only mode
+      // ★★ b101 APRS per band: the packet choices drop a band switched off (and a choice in it falls back)
+      { const pc = packetWithBlocked(packetCaps, blockedModes); if (!packetChoices(pc).some((c) => c.id === packetMode)) { packetMode = packetDefault(pc, packetMode); aprsBaud = packetMode === '300' ? 300 : 1200; } packetSegRender(); }
       /* ★★★ DECODERS TOO, not just demodulators. The owner's list covers everything a listener
        *  can choose — Stuart: "block WFM and Adv RDS from ever being shown as they are redundant
        *  on a HF only radio" — and a decoder button that opens a panel the server will refuse is
@@ -16925,8 +16927,9 @@ function dscTune(ch: { hz: number; vhf: boolean }) {
   renderFreq();
   reattachIf('dsc');
 }
-/** ★ A DSC channel this radio can reach where it would be TUNED (AGENTS.md: no dead controls — on every radio alike). */
-const dscReach = (hz: number) => clampTune(hz) === hz;
+/** ★ A DSC channel this radio can reach where it would be TUNED (AGENTS.md: no dead controls — on every radio alike).
+ *  ★★ b101 …and on a band the owner has not switched off (DSC – HF / DSC – VHF, the server's `blocked`). */
+const dscReach = (hz: number) => clampTune(hz) === hz && !dscBandBlocked(hz, blockedModes);
 function dscKey(ch: DscChannel, on: boolean): HTMLButtonElement {
   const b = document.createElement('button');
   b.className = 'btn' + (on ? ' on' : '') + (ch.kind === 'distress' ? ' distress' : '');
@@ -18385,7 +18388,7 @@ function packetSegRender() {
   const host = document.getElementById('aprsBaud');
   if (!host) return;
   host.innerHTML = '';
-  for (const c of packetChoices(packetCaps)) {
+  for (const c of packetChoices(packetWithBlocked(packetCaps, blockedModes))) {   // ★★ b101 APRS per band
     const b = document.createElement('button');
     b.className = 'btn' + (c.id === packetMode ? ' on' : '') + (c.why ? ' unreach' : '');
     b.dataset.aprsbaud = c.id;

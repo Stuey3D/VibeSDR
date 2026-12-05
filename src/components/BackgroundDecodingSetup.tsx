@@ -130,6 +130,10 @@ export default function BackgroundDecodingSetup(p: Props) {
             : v.dec === 'spots-band' ? bgBandHint(p.bandOk, caps.spotBands, v.hz, centre, p.rate)
             : sk && skBands ? bgSkimHint(sk, p.skimOk(sk.skim!), p.driver === 'icom', skBands, v.hz, own, centre, p.rate) : null;
     const setV = (f: (v2: BgVfo, pr2: BgProfile) => void) => set((m) => f(m.profiles[pi].vfos[vi], m.profiles[pi]));
+    /* ★★★ b101 A FREQUENCY ROW OUTSIDE THE WINDOW IS SAID, NEVER DELETED (the setup page's bgOutWin): the lock as edited on this
+     *  screen, or the profile's RF centre, does not hold its dial — one red line; the owner moves or removes it. */
+    const halfW = bgHalfWindow(p.rate);
+    const outWin = !bands && !fax && !sk && v.dec !== 'ndb-skim' && v.hz > 0 && centre > 0 && halfW > 0 && Math.abs(v.hz - centre) > halfW;
     return (
       <View key={vi} style={[st.vfo, { borderColor: C.border }]}>
         <View style={st.row}>
@@ -151,6 +155,13 @@ export default function BackgroundDecodingSetup(p: Props) {
             </View>
           )}
         </View>
+        {outWin && (
+          <Text style={{ color: '#ff8a7d', fontFamily: F, fontSize: 12 }}>
+            {`${(v.hz / 1e3).toFixed(1).replace(/\.0$/, '')} kHz is outside this radio\u2019s ${locked ? 'locked range' : 'window at this RF centre'} (`
+              + `${(Math.max(0, centre - halfW) / 1e6).toFixed(3)}\u2013${((centre + halfW) / 1e6).toFixed(3)} MHz) \u2014 it cannot decode there. `
+              + (locked ? 'Change it, remove it, or move the lock.' : 'Change it, remove it, or move the RF centre.')}
+          </Text>
+        )}
         {bands && (
           <View style={[st.row, { flexWrap: 'wrap' }]}>
             {/* ★ a Band VFO picks its BAND, from the engine's own list — only the bands this capture holds */}
@@ -298,8 +309,13 @@ export default function BackgroundDecodingSetup(p: Props) {
             })()}</Text>
           ) : null}
           {tiers && locked ? (
-            <Text style={hint}>{'up to ' + Math.max(1, p.users) + ' background VFOs while nobody listens (this radio’s '
-              + Math.max(1, p.users) + ' user slots)' + (slots ? ' · ' + slots + ' decoders on this server' : '') + ' · listeners always come first'}</Text>
+            /* ★★ b101 as the setup page: how many there are, how many at once, singular where it is one */
+            <Text style={hint}>{(() => {
+              const u = Math.max(1, p.users), nv = pr.vfos.length, pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+              return pl(nv, 'VFO', 'VFOs') + ' · up to ' + u + ' at once while nobody listens (this radio’s ' + pl(u, 'user slot', 'user slots') + ')'
+                + (nv > u ? ', the highest in the list first' : '') + (slots ? ' · ' + pl(slots, 'decoder', 'decoders') + ' on this server' : '')
+                + ' · listeners always come first';
+            })()}</Text>
           ) : tiers && slots ? (
             <Text style={hint}>{pr.vfos.length + (pr.vfos.length === 1 ? ' VFO' : ' VFOs') + ' · up to ' + Math.min(pr.vfos.length, slots)
               + ' of this server’s ' + slots + ' decoder slots · listeners always come first; the lowest in the list pauses when a listener needs a decoder'}</Text>

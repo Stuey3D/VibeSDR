@@ -25,6 +25,12 @@ export interface PacketCaps {
   has9600: boolean;      // the server knows 9600 at all (pkt9600 present)
   live9600: boolean;     // …and this radio can use it
   why9600: string;       // the reason when it cannot
+  /** ★★ b101 the owner switched one band off for listeners (hwinfo `blocked`: "aprs-hf" = HF 300, "aprs-vhf" = the rest) */
+  offHf?: boolean; offVhf?: boolean;
+}
+/** ★★ b101 the caps with the owner's per-band switches folded in (APRS – HF / APRS – VHF/UHF): their choices are not drawn. */
+export function packetWithBlocked(c: PacketCaps, blocked: { has(k: string): boolean }): PacketCaps {
+  return { ...c, offHf: blocked.has('aprs') || blocked.has('aprs-hf'), offVhf: blocked.has('aprs') || blocked.has('aprs-vhf') };
 }
 export function parsePacketCaps(j: unknown): PacketCaps {
   const o = (j && typeof j === 'object' ? j : {}) as Record<string, unknown>;
@@ -36,17 +42,19 @@ export function parsePacketCaps(j: unknown): PacketCaps {
 /** The choices to draw, in order. 9600 and AUTO only where the server has 9600 (live or greyed with its reason). */
 export function packetChoices(c: PacketCaps): { id: PacketMode; label: string; why?: string }[] {
   const out: { id: PacketMode; label: string; why?: string }[] = [];
+  if (c.offVhf) return c.offHf ? [] : [{ id: '300', label: 'HF 300' }];   // ★★ b101 VHF / UHF switched off: HF 300 alone
   if (c.has9600) out.push({ id: 'auto', label: 'AUTO', ...(c.live9600 ? {} : { why: c.why9600 || '9600 packet cannot run on this radio' }) });
   out.push({ id: '1200', label: 'VHF 1200' });
   if (c.has9600) out.push({ id: '9600', label: '9600', ...(c.live9600 ? {} : { why: c.why9600 || '9600 packet cannot run on this radio' }) });
-  out.push({ id: '300', label: 'HF 300' });
+  if (!c.offHf) out.push({ id: '300', label: 'HF 300' });   // ★★ b101 not where the owner switched HF APRS off
   return out;
 }
 /** What a fresh listener starts on: AUTO where it can run, else 1200. A stored choice the server cannot do falls back. */
 export function packetDefault(c: PacketCaps, stored?: unknown): PacketMode {
   const s = typeof stored === 'string' ? stored : '';
-  const usable = (m: string) => m === '1200' || m === '300' || ((m === 'auto' || m === '9600') && c.live9600);
+  const usable = (m: string) => (m === '300' ? !c.offHf : !c.offVhf && (m === '1200' || ((m === 'auto' || m === '9600') && c.live9600)));
   if (usable(s)) return s as PacketMode;
+  if (c.offVhf) return '300';   // ★★ b101 only HF packet is left
   return c.live9600 ? 'auto' : '1200';
 }
 /** The FX.25 / IL2P switches show under 1200 and 9600 (AUTO has them all on; HF 300 has none). */

@@ -115,7 +115,7 @@ import { aisItems, aisListRows, aisSafetyLines, aisStatus, AIS_EMPTY, aprsApplyP
          type AisCap, type AisReport, type AprsBaud, type AprsList, type TrackItem, type TrackRow } from '../services/tracks';
 // ★ V12 PACKET (docs/v12/AX25-9600-FX25-IL2P.md): AUTO / 1200 / 9600 / 300, FX.25 + IL2P, the frame log — the web's rule
 import { packetDefault, packetIdle, packetMergeLog, packetParams, packetStatusExtra, packetTune, parsePacketCaps, parsePacketFrame,
-         type PacketCaps, type PacketFrame, type PacketMode } from '../services/packet';
+         packetWithBlocked, type PacketCaps, type PacketFrame, type PacketMode } from '../services/packet';
 import AdsbPanel from '../components/AdsbPanel';
 import DoorSpectrogram from '../components/DoorSpectrogram';
 import { RecElapsed } from '../components/RecElapsed';
@@ -202,6 +202,7 @@ import type { BalloonPic } from '../components/BalloonView';
 import { bytesToBase64 } from '../services/base64';
 import { mergeDscCall, dscParams, dscTuneFor, dscChannelsReachable, dscPanelChannels, dscBandLabel, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle,
          dscItems, dscListRows, dscKey, DSC_MAP_EMPTY, type DscCall } from '../services/dsc';
+import { dscBandBlocked } from '../utils/dscChannels';   // ★★ b101 DSC – HF / DSC – VHF switched off one at a time
 // ★★ V12 2026-11-02 THE SHIPPING MAP — AIS, DSC and NAVTEX on one map, the rules the web shares (docs/v12/SHIPPING-MAP.md)
 import { seaCompose, seaAreasFor, seaPlaceMet } from '../services/seaAreas';   // ★ V12 2026-11-02 the SEA AREAS
 import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, type CoastReport } from '../services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
@@ -12787,6 +12788,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     : (c: DscCall) => { markInteract(); openShipMap('dsc', `d:${dscKey(c)}`); };   // ★ V12 2026-11-02 the SHIPPING MAP, DSC first
   /** ★ V12: can this radio be tuned to `hz` (the DSC / JTTY keys drawn) — the clamp range and the server's tunable windows. */
   const canReach = (hz: number) => !!client.current && hzReachable(hz, tuneBoundsOf(client.current), radioTunable);
+  /** ★★ b101 a DSC channel: reachable AND on a band the owner has not switched off (DSC – HF / DSC – VHF, hwinfo `blocked`) */
+  const dscCanReach = (hz: number) => canReach(hz) && !dscBandBlocked(hz, blockedModes);
   /* ★★ V12 NCDXF FOLLOW — four times a second: where the followed beacon is (server time), a tune only when the band changes.
    *  Stops on a shared dial (the shared-dial contract — the client has no vote), on leaving the tracker, on a hand tune
    *  elsewhere, and where the radio reaches none of the five. */
@@ -17900,11 +17903,11 @@ export default function SDRScreen({ route, navigation }: Props) {
             const dial = status.frequency, md = String(status.mode ?? '');
             const offer = dscTuneOffer(dial, md);
             const out: Array<{ id: string; label: string; a11y: string; on: boolean; offer?: boolean; distress?: boolean; press: () => void }> = [];
-            if (offer && canReach(offer.hz)) {
+            if (offer && dscCanReach(offer.hz)) {
               out.push({ id: 'offer', label: offer.text, a11y: `${offer.text}: a listed DSC frequency is the assigned one, the dial goes 1.7 kHz below it in USB`,
                          on: false, offer: true, press: () => { markMove(); onDscTune(offer.ch); } });
             }
-            for (const c of dscChannelsForDial(dial, canReach).channels) {
+            for (const c of dscChannelsForDial(dial, dscCanReach).channels) {
               out.push({ id: String(c.hz), label: c.label, a11y: dscKeyTitle(c), on: dscChannelOn(c, dial, md), distress: c.kind === 'distress',
                          press: () => { markMove(); onDscTune(c); } });
             }
@@ -19561,9 +19564,9 @@ export default function SDRScreen({ route, navigation }: Props) {
           //     the engine offering it. Nowhere else, whatever a server says (AGENTS.md: no control where it cannot work).
           pagingAvail: pagingHere && pagingModes.length > 0,
           pagingModes, pagingMode, onPagingMode,
-          dscChans: dscChannelsReachable(canReach),
+          dscChans: dscChannelsReachable(dscCanReach),
           /* ★★ V12 + the band's ROUTINE channels (ITU-R M.541) — of the band the dial is on (Stuart, 2026-10-29) */
-          ...(() => { const p = dscPanelChannels(status.frequency, canReach);
+          ...(() => { const p = dscPanelChannels(status.frequency, dscCanReach);
                       return { dscRoutine: p.routine, dscBandLabel: p.band ? dscBandLabel(p.band) : undefined }; })(),
           onDscChan: (ch: { hz: number; vhf: boolean }) => { markInteract(); onDscTune(ch); },
           tunedHz: status.frequency,
@@ -19676,7 +19679,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           aprsBaud, aprsHz: aprsCap.hz, onAprsBaud,
           onAprsTune: () => { const t = packetTune(packetModeRef.current, aprsCap.hz) ?? aprsTuneFor(aprsBaudRef.current, aprsCap.hz); markInteract(); onDecTuneHz(t.hz, t.mode as SDRMode); },
           // ★ V12 the packet choices only where the server says it has them (an older server: the two old keys)
-          ...(packetCaps.fec || packetCaps.has9600 ? { packetCaps, packetMode, pktFx25: pktFec.fx25, pktIl2p: pktFec.il2p, onPacketMode, onPacketFec } : {}),
+          ...(packetCaps.fec || packetCaps.has9600 ? { packetCaps: packetWithBlocked(packetCaps, blockedModes), packetMode, pktFx25: pktFec.fx25, pktIl2p: pktFec.il2p, onPacketMode, onPacketFec } : {}),
         } : null)}
         transcribeControls={txCaps?.available ? {
           active: activeDecoder === 'transcribe',
