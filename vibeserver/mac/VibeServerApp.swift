@@ -288,6 +288,21 @@ final class Server: ObservableObject {
     /// ★★ b101 Simple's RAW IQ OUT: 0 off, 1 local network only — Android's simpleRawIq (SIMPLE_RAWIQ_CHOICES). No
     ///    "public": a Simple server has no public side, so that choice would be a dead control (AGENTS.md).
     @AppStorage("simpleRawIq") var simpleRawIq = 0
+    /// ★★★ b101 AN RX888 IN SIMPLE (Stuart 12-05: "RX888 could be used in Simple mode as this is the Mac equivalent of
+    ///    Android's local hardware mode"). Its span is the COMPLEX rate the server runs (32.4e6 = ADC 64.8 MS/s, 0–32.4 MHz,
+    ///    the RX888 quick-setup preset); its USB link decides what actually runs (vs_rx888_offered) — a USB 2 port runs a
+    ///    reduced 16.2 MS/s and the window says why. VibeAGC kept on, as the preset does, unless the owner unticks it.
+    @AppStorage("rx888Rate")    var rx888Rate = 32_400_000.0
+    @AppStorage("rx888AgcLock") var rx888AgcLock = true
+    /// What the last RX888 start said about its link ("" on USB 3), the ADC rates that link offers, the one running.
+    @Published var rx888Note = ""
+    @Published var rx888Offered: [Double] = []
+    @Published var rx888Adc = 0.0
+    /// The receiver chosen (or serving) is an RX888 — the window draws the RX888's own settings, not Capture width.
+    var isRx888Selected: Bool {
+        if running && !activeDevice.isEmpty { return activeDevice.localizedCaseInsensitiveContains("RX888") }
+        return !devices.isEmpty && vs_device_is_rx888(Int32(deviceIndex)) != 0
+    }
 
     /// ── Full mode's own state. None of it is read in Simple mode. ────────────
     /// The radios the owner has ticked to serve. Rebuilt by rescan, un-ticks preserved.
@@ -904,6 +919,13 @@ final class Server: ObservableObject {
         cfg.maxFftRate     = maxFps
         cfg.maxBandwidthHz = maxBwHz
         cfg.lockedRate     = lockedRate
+        // ★★★ b101 an RX888: its span (the complex rate) and VibeAGC; the server makes it a locked range of that span
+        //     (vs_start), so Simple's Capture width does not apply to it.
+        if vs_device_is_rx888(Int32(deviceIndex)) != 0 {
+            cfg.sampleRate   = rx888Rate
+            cfg.rx888AgcLock = rx888AgcLock
+            cfg.lockedRate   = 0
+        }
         // ★★★ b101 VIBESERVER SIMPLE (LOCAL NETWORK ONLY) — Android's VibeServerBoot.effective() on the Mac: lanOnly (anyone
         //     not on the home network is refused, tunnel included), ONE listener, RAW IQ OUT off or local only. No listing,
         //     no tunnel (withdrawLegacyListing), and the core starts no community map / PSK Reporter / feeds / background
@@ -980,6 +1002,7 @@ final class Server: ObservableObject {
                 self.starting = false
                 if port2 > 0 {
                     self.port = port2; self.running = true; self.refreshEibi()
+                    self.readRx888()
                     self.startPolling(); self.startAdvertising()
                     /* ★ AFTER the port is real. vs_directory_apply reads the port vs_start
                      *   actually bound — publishing before this point would advertise a door
@@ -1036,11 +1059,28 @@ final class Server: ObservableObject {
         onChange?()
     }
 
+    /// ★★ b101 what the core planned for an RX888 at this start (the link's words, its rates, the one running).
+    func readRx888() {
+        var buf = [CChar](repeating: 0, count: 1024)
+        _ = vs_rx888_note(&buf, 1024)
+        rx888Note = String(cString: buf)
+        var rates = [Double](repeating: 0, count: 8)
+        let n = Int(vs_rx888_offered(&rates, 8))
+        rx888Offered = Array(rates.prefix(max(0, n)))
+        rx888Adc = vs_rx888_adc()
+    }
+
     private func startPolling() {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                // ★★ b101 the RX888 lost samples at a USB 2 rate: the core remembered the next rate down — a stop +
+                //     start applies it (the window says why: rx888Note after the restart).
+                if vs_restart_wanted() != 0 && self.running && !self.fullMode {
+                    self.stop(); self.start()
+                    return
+                }
                 var s = VsStatus()
                 vs_status(&s)
                 let before = self.listeners
@@ -1840,7 +1880,7 @@ struct SettingsView: View {
                         Spacer()
                         Button("Look again") { server.rescanFullRadios() }
                     }
-                    Text("Plug an SDR in — RTL-SDR, Airspy HF+, Airspy R2/Mini, SDRplay RSP, HackRF, or (experimental) an Ettus USRP B2xx or an RX888 MkII on a USB 3 port.")
+                    Text("Plug an SDR in — RTL-SDR, Airspy HF+, Airspy R2/Mini, SDRplay RSP, HackRF, or (experimental) an Ettus USRP B2xx or an RX888 MkII (USB 3 for all of HF; USB 2 runs a reduced 0\u{2013}8.1 MHz).")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     ForEach($server.fullRadios) { $r in
@@ -1956,6 +1996,44 @@ struct SettingsView: View {
     private var radioIsIcom: Bool {
         let n = server.running && !server.activeDevice.isEmpty ? server.activeDevice : server.deviceName
         return n.localizedCaseInsensitiveContains("icom")
+    }
+
+    /// ★★★ b101 THE RX888's OWN SETTINGS IN SIMPLE — the minimum the RX888 quick-setup preset sets: the span (from what
+    ///    its USB link carries), VibeAGC, and the link's words. No centre: it samples 0 … span at once and the listener
+    ///    tunes anywhere inside (a locked range). Changes apply at the next Start.
+    private func rx888Label(_ hz: Double) -> String {
+        switch hz {
+        case 64_800_000: return "0\u{2013}64.8 MHz \u{00B7} ADC 129.6 MS/s (runs very hot)"
+        case 8_100_000:  return "0\u{2013}8.1 MHz \u{00B7} ADC 16.2 MS/s (USB 2)"
+        case 4_050_000:  return "0\u{2013}4.05 MHz \u{00B7} ADC 8.1 MS/s (USB 2)"
+        default:         return "0\u{2013}32.4 MHz \u{00B7} ADC 64.8 MS/s (recommended)"
+        }
+    }
+    private var rx888Choices: [Double] {
+        // ★ the link's own list once it has started (a USB 2 port offers only the reduced rates); else the USB 3 pair
+        let offered = server.running ? server.rx888Offered.map { $0 / 2 } : []
+        return offered.isEmpty ? [32_400_000, 64_800_000] : offered
+    }
+    private var rx888Section: some View {
+        Section("RX888 MkII") {
+            Picker("Span", selection: Binding(
+                get: { rx888Choices.contains(server.rx888Rate) ? server.rx888Rate : (rx888Choices.first ?? 32_400_000) },
+                set: { server.rx888Rate = $0 })) {
+                ForEach(rx888Choices, id: \.self) { hz in Text(rx888Label(hz)).tag(hz) }
+            }
+            Text("The RX888 samples all of HF at once \u{2014} there is no centre to choose; listeners tune anywhere "
+               + "inside the span. 129.6 MS/s reaches 6 m but doubles the USB traffic, the CPU and the radio\u{2019}s heat. "
+               + "Use a USB 3 port: on USB 2 it runs at a reduced 16.2 MS/s (0\u{2013}8.1 MHz) and needs an 8 MHz "
+               + "low-pass filter in front of it. Changes apply at the next Start.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Keep VibeAGC on", isOn: $server.rx888AgcLock)
+            Text("VibeSDR\u{2019}s own gain control: it backs off at once if the ADC clips and climbs slowly when the band is "
+               + "quiet. Off, the listener sets the gain.")
+                .font(.caption).foregroundStyle(.secondary)
+            if server.running && !server.rx888Note.isEmpty {
+                Text(server.rx888Note).font(.caption).foregroundStyle(.orange)
+            }
+        }
     }
 
     private var simpleForm: some View {
@@ -2160,6 +2238,9 @@ struct SettingsView: View {
                 Text(Self.simpleLocationCaption + " Published as a square a few km across, never an address.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if server.isRx888Selected {
+                rx888Section
+            } else {
             Section("Capture width") {
                 // ★★ THE RATES THIS RADIO CAN ACTUALLY DO — an RSP runs to 8 MHz, a dongle near 2.4.
                 Picker("Capture width", selection: $server.lockedRate) {
@@ -2181,6 +2262,7 @@ struct SettingsView: View {
                 }
                 Text("The widest the listener may open the waterfall. Narrower uses less of this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
             }
             Section("Waterfall") {
                 // ★ A saved 0 (the old Full) shows as Smoother · 20, which is what it serves.

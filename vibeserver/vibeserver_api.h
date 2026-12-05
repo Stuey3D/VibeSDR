@@ -117,6 +117,11 @@ typedef struct {
     /** ★★ b101 the Mac app's self-update directory (vibeserver/mac_app_update.h): when set, the admin page offers CHECK FOR
      *  UPDATES / UPDATE VIBESERVER and passes them to the app through this directory. NULL/"" = not offered. */
     const char* appUpdateDir;
+    /** ★★ b101 AN RX888 IN SIMPLE (vs_device_is_rx888): keep VibeAGC on — locked, as the RX888 quick-setup preset does —
+     *  so the listener cannot leave it on a fixed gain that clips. false = the listener's gain control works (the start
+     *  gain is gainTenthDb). The rate is `sampleRate`, the COMPLEX rate (32.4e6 = ADC 64.8 MS/s; 64.8e6 = ADC 129.6),
+     *  and the link decides what runs (vs_rx888_offered / vs_rx888_note). Ignored for every other radio. */
+    bool        rx888AgcLock;
 } VsConfig;
 
 /** Live status for a status view. Deliberately the same numbers the CLI prints. */
@@ -173,6 +178,21 @@ int  vs_sdrplay_run_bundled_service(int bundleHasService);
 
 /** Display name of device `index`, or "" if there is no such device. Valid until the next call. */
 const char* vs_device_name(int index);
+/** ★★★ b101 THE RX888 IN SIMPLE MODE (Stuart 12-05: "RX888 could be used in Simple mode as this is the Mac equivalent of
+ *  Android's local hardware mode"). It is the LAST entry in the flat device list (after the USRP).
+ *   vs_device_is_rx888  1 when device `index` is an RX888 — the window draws the RX888's own settings for it.
+ *   vs_rx888_note       the last start's words about its USB link ("" on USB 3): the reduced rate, the span, the alias
+ *                       warning and the low-pass advice, and any step-down. Returns its length.
+ *   vs_rx888_offered    the ADC rates its link offers (64.8 / 129.6 MS/s on USB 3; 16.2 / 8.1 on USB 2), default first;
+ *                       0 = no RX888 started.
+ *   vs_rx888_adc        the ADC rate it runs at (0 = none).
+ *   vs_restart_wanted   1 ONCE when the server asks to be restarted: the RX888 lost samples at a USB 2 rate, the next
+ *                       rate down is remembered, and a stop + start applies it. Poll it with vs_status. */
+int    vs_device_is_rx888(int index);
+int    vs_rx888_note(char* out, int cap);
+int    vs_rx888_offered(double* adcOut, int cap);
+double vs_rx888_adc(void);
+int    vs_restart_wanted(void);
 
 /** ★★★ EVERY RADIO ATTACHED, WITH ITS IDENTITY — for Full mode's radio list.
  *
