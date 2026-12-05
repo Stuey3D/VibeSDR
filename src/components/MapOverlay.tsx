@@ -3096,7 +3096,7 @@ export default function MapOverlay(
       const msgs = dmView.list;
       const endW = avLogEndWords({ drawn: msgs.length, held: msgs.length, st: dmView.st, ceiling: dmCeil, who: 'a station' });
       return { rows: [] as TrackRow[], extraRows: msgs.map((m) => { const r = dmRow(m); return <DigiMsgRowView key={r.key} r={r} onPress={() => amOpenStation(m.call, true)} />; }),
-               extraCount: msgs.length, total: Math.max(dmView.count, msgs.length), count: dmView.count, noun: 'messages', ctx: `messages|${amMsgKey}|${dmExpand}|${dmExplain}`,
+               extraCount: msgs.length, total: Math.max(dmView.count, msgs.length), count: dmView.count, noun: 'messages', ctx: `messages|${amMsgKey}`,
                more: endW, beyond: !!dmView.st.v2 && !!dmView.st.more && msgs.length < dmCeil, onBeyond: () => dmRef.current?.older(), fetching: 'Fetching older messages from the server\u2026',
                empty: amMsgKey ? `No messages with ${amMsgKey} in this window.` : 'No decodes in this window yet \u2014 every FT8, FT4, WSPR, JS8 \u2026 message this server decodes is kept here for 24 hours.',
                status: `${dmView.count.toLocaleString('en-GB')} message${dmView.count === 1 ? '' : 's'}${amMsgKey ? ` with ${amMsgKey}` : ''}${dmView.filt ? ' (BAND / MODE filtered)' : ''}`,

@@ -30,7 +30,7 @@ import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf,
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
 import { setDigiModesMapOpener, openDigiModesMap } from '../services/digiModesMap';
-import { sondeStatus, sondeTrackItems, sondeTrackRows, sondeEmpty, sondeTrail, sondeRanges, type SondeBand, type SondeReport } from '../services/sondes';   // ★ V12 radiosondes
+import { sondeStatus, sondeTrackItems, sondeTrackRows, sondeEmpty, sondeTrail, sondeRanges, sondeBurst, sondeBurstIcon, sondeBurstCard, type SondeBand, type SondeReport } from '../services/sondes';   // ★ V12 radiosondes
 import { vorMapItems, vorMapTrackRows, vorMapStatus, vorFixLine, VORMAP_EMPTY, type VorMapReport } from '../services/vorMap';   // ★ V12 the VOR / ILS map
 import { kickedSentence } from '../services/kickedText';
 import { UPDATE_APP_MESSAGE, type SDRCallbacks, type AfcState } from '../services/sdrProtocol';
@@ -13804,6 +13804,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const adsbLiveHere = adsbOn && adsbViewOpen && !IS_APPLE_TV;
   const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
   const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
+  const [sdTracksChip, setSdTracksChip] = useState(true);   // ★★ b101 the AIR & SEA map's TRACKS chip beside SONDES (the web's sondetracks)
   const [asOpened, setAsOpened] = useState<LiveTab | null>(null);
   const [asSort, setAsSort] = useState<AircraftSort>('nearest');
   const [asMsgKey, setAsMsgKey] = useState('');
@@ -13933,6 +13934,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     const vmLive = airSeaMode === 'vormap', sdLive = airSeaMode === 'sondes';
     if (vmLive && vmTrk.items.length) have.vor = vmTrk.items.length;
     if (sdLive && sdTrk.items.length) have.sondes = sdTrk.items.length;
+    // ★★ b101 TRACKS (the web's): every live sonde's track at once, altitude-coloured — the chip only where a track is drawn
+    if (sdLive) { const nt = sdTrk.items.filter((it) => !!(it as { _trk?: unknown })._trk).length; if (nt) have.sondetracks = nt; }
     // ★★★ maps2 else what the gallery remembers of them (faded by age, never live)
     const vmMem = !vmOn && vmStoredS.length > 0, sdMem = !sdOn && sdStoredS.length > 0;
     if (vmMem) have.vor = vmStoredS.length;
@@ -13965,7 +13968,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const effShip = shipLayers.areasSet ? shipLayers : { ...shipLayers, areas: seaHere && seaAreasFor(trkRx ?? navReportS?.rx ?? null, navMetRepS).length > 0 };
     for (const id of present) {
       const a = avLayerOf(id), sh = shipLayerOf(id);
-      toggled[id] = a ? avLayers[a] !== false : sh ? effShip[sh] !== false : id === 'ndb' ? ndbChip : true;
+      toggled[id] = a ? avLayers[a] !== false : sh ? effShip[sh] !== false : id === 'ndb' ? ndbChip : id === 'sondetracks' ? sdTracksChip : true;
     }
     const on = (id: LiveLayerId) => present.includes(id) && toggled[id] !== false;
     // ── MESSAGES: every aircraft's last message as it changes (the owner's text only where the server sent it) ──
@@ -14050,7 +14053,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       camera: (live.layers.some((l) => shipLayerOf(l) != null || l === 'vor' || l === 'sondes' || l === 'ndb') ? 'track' : 'aircraft') as 'aircraft' | 'track',
       fitMode: airSeaMode as string,   // ★★★ beta97 FIT TO's default layer
       items: [...(vmLive && on('vor') ? vmTrk.items.map((it) => ({ ...it, key: `vor:${it.key}`, _rk: (it._rk ?? 0) + 1e12 })) : []),
-              ...(sdLive && on('sondes') ? sdTrk.items.map((it) => ({ ...it, key: `sd:${it.key}`, _rk: 1e12 })) : []),
+              /* ★★ b101 every sonde's track at once (_trk → the page's allTrails) unless TRACKS is off; and where each falling sonde
+               *  burst (its highest point) as a small star, as the web's asRender */
+              ...(sdLive && on('sondes') ? sdTrk.items.map((it) => { const { _trk, ...rest } = it as TrackItem & { _trk?: unknown };
+                return { ...rest, ...(_trk && on('sondetracks') ? { _trk } : {}), key: `sd:${it.key}`, _rk: 1e12 }; }) : []),
+              ...(sdLive && on('sondes') && on('sondetracks') && sdReportS ? sdReportS.sondes.flatMap((x) => { const b = sondeBurst(x);
+                return b ? [{ key: `sdb:${x.serial}`, lat: b.lat, lon: b.lon, _ic: sondeBurstIcon(b.alt), _lb: '', _cd: sondeBurstCard(x, b), _rk: 0, _nofit: true }] : []; }) : []),
               ...(vmMem && on('vor') ? storedVorItems(vmStoredS, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(sdStoredS, nowStored) : []),   // ★ maps2 remembered
               ...adsbItems, ...(aviationAny ? (av.items as TrackItem[]).filter((it) => !isLiveAc((it._adsb as { hex?: unknown } | undefined)?.hex)) : []), ...ship.items],
       rows,
@@ -14074,7 +14082,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★★ beta96 SHOW (Stuart 11-26, the web's): each chip's count and colour dot — this viewer's own, never sent; then the
       //     OTHER RADIOS ON THIS SERVER chip (2+ sources only, never the viewer)
       toggles: [...liveChips(present, live).map((c) => ({ id: c.id, label: c.live ? `\u25CF ${c.label}` : c.label, words: c.words,
-                  n: c.id === 'airports' || c.id === 'areas' ? undefined : showN[c.id] ?? undefined, colour: LIVE_CHIP_COLOUR[c.id],
+                  n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : showN[c.id] ?? undefined, colour: LIVE_CHIP_COLOUR[c.id],
                   /* ★★★ beta97 LAYERS' outlined LIVE: another of this server's radios or its feeds heard it in the last minute */
                   live: c.live, others: asOthersElsewhere[c.id],
                   /* ★★★ beta97 BOTH counts where this radio and others hold the layer (Stuart, build 587: "LIVE 0" with 33 from PiAware) */
@@ -14087,6 +14095,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       onToggle: (id: string, v: boolean) => {
         if (id === OTHER_RADIOS_CHIP) { mapOthersSet(v); return; }   // ★★★ beta96
         if (id === 'ndb') { setNdbChip(v); return; }
+        if (id === 'sondetracks') { setSdTracksChip(v); return; }   // ★★ b101
         const a = avLayerOf(id as LiveLayerId), sh = shipLayerOf(id as LiveLayerId);
         if (a) av.onToggle(a, v); else if (sh) ship.onToggle?.(sh, v);
       },
@@ -14113,10 +14122,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (k.startsWith('m:')) { const m = asMsgs.current.find((x) => `m:${x.id}` === k); return m ? m.key : k; }
         return k;
       },
-      trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
+      trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6
