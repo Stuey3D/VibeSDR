@@ -19,6 +19,9 @@
 //         +0 int16  AGC gain applied to this audio, dB × 100      (RxPipeline::audioGainDb → VoiceNR::setInputGainDb)
 //         +2 int16  AM carrier level, dB × 100; −32768 = NaN       (RxPipeline::carrierDb  → VoiceNR::setCarrierDb)
 //         +4 int16  channel SNR, dB × 100; −32768 = NaN            (sig.snr, sharedChanSnr_ → VoiceNR::setChannelSnrDb)
+//                   ★★★ b102: the SNR ADAPTIVE NR DECIDES ON — RxPipeline::nrSnrDb: in the AM family (AM / SAM / DSB /
+//                   Binaural AM) the dial's PROGRAMME SNR referred to the channel-SNR scale, every other mode sig.snr as
+//                   before. Its only reader on every client is setChannelSnrDb, so no client change and no version bump.
 //         +6 u8     flags: bit0 broadcast hint (AM family in an AM broadcast band → VoiceNR::setBroadcastHint)
 //                          bit1 MONO content — NR / notch apply (the server only ever ran them on mono)
 //                          bit2 the server ALREADY ran this listener's NR on this frame (its fallback) → do not NR again

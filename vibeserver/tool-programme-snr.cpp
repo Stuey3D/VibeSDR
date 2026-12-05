@@ -143,6 +143,13 @@ int main(int argc, char** argv) {
         stat("curve D given (disp)", r, &Row::givenDisp); stat("curve D shelf dB", r, &Row::hiss);
         stat("NR given (chan)", r, &Row::givenNr); stat("NR strength in use", r, &Row::nrStr);
         stat("leveller cap frac", r, &Row::capFrac); stat("leveller gain dB", r, &Row::levG);
+        // how much the decisions MOVE: the RMS of their 1 s steps (pumping would show here)
+        double sh = 0, sn = 0; int c = 0;
+        for (size_t i = 110; i < r.size(); i += 10) {
+            if (!std::isfinite(r[i].nrStr) || !std::isfinite(r[i - 10].nrStr)) continue;
+            sh += std::pow(r[i].hiss - r[i - 10].hiss, 2); sn += std::pow(r[i].nrStr - r[i - 10].nrStr, 2); ++c;
+        }
+        if (c) std::printf("  1 s step RMS: shelf %.3f dB, NR strength %.4f\n", std::sqrt(sh / c), std::sqrt(sn / c));
     }
     std::printf(" CPU: pipeline+NR today %.2f %% of a core, programme %.2f %%; the meter alone at %.0f Hz (N %d) %.3f %%\n",
                 100.0 * ct / secs, 100.0 * cp / secs, rate, mN, 100.0 * cm / secs);
@@ -154,8 +161,8 @@ int main(int argc, char** argv) {
         }
     if (!wav.empty()) {
         const size_t a = (size_t)(ws * 48000), b = (size_t)((ws + wd) * 48000);
-        writeWav1(wav + "-1-today-mono-SAM+NR75.wav", at, a, b);
-        writeWav1(wav + "-2-programme-snr-mono-SAM+NR75.wav", ap, a, b);
+        writeWav1(wav + "-1-mono-SAM+NR75-TODAY.wav", at, a, b);
+        writeWav1(wav + "-2-mono-SAM+NR75-PROGRAMME-SNR.wav", ap, a, b);
     }
     return 0;
 }

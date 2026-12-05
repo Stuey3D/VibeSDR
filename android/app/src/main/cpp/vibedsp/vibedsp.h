@@ -4326,9 +4326,13 @@ public:
     /** ★★★ b102 the SNR ADAPTIVE NR decides on (VoiceNR::setChannelSnrDb) — the host passes its channel SNR (sig.snr); in a
      *  mode with a programme SNR that reading, referred to the channel-SNR scale (+kProgNrOffDb), replaces it. Any thread. */
     float  nrSnrDb(float chanSnr) const {
+        if (!sProgSnrNr.load(std::memory_order_relaxed)) return chanSnr;   // ★ OFF by default: NR's input exactly as b101
         const float p = psnrOff_.load(std::memory_order_relaxed) ? NAN : psnr_.snrDb();
         return std::isfinite(p) ? p + kProgNrOffDb : chanSnr;
     }
+    /** ★★★ b102 THE SWITCH for Adaptive NR on the programme SNR — process-wide, OFF by default (Stuart 12-05: "revert NR
+     *  back to how it was yesterday" — NR's input stays b101's until he asks). On: nrSnrDb as above. Any thread. */
+    static inline std::atomic<bool> sProgSnrNr{false};
     /** ★★★ b102 the CALIBRATION (an offset per consumer): Radio Caroline 648 kHz as captured
      *  (~/VibeSDR-test-audio/am-hiss-caroline-648 — display SNR 41–42, the station curve D was set on) makes the SAME
      *  decisions as on the carrier figures: strong clean stations unchanged, a weak programme under a strong carrier now acts
