@@ -22,7 +22,7 @@ Ported on branch `b101-wf-autorange-port`. Not pushed or merged: the coordinator
 | **R36S handheld** `handheld-ui/src/wf/wf_signal.{h,cpp}`, `wf_model.cpp` | **Ported.** `ProcessedFrame::wfDbMax`, `wfDbMax()`. `slot.k` and the wide layer's `makeToIdx` use the waterfall range. The grid/axis (`app_impl.h`) is unchanged. |
 | Golden reference `handheld-ui/test/ref_pipeline.ts` | Fixed: `k: dbPerUnit(frame.dbMin, frame.wfDbMax)`, and the layer uses `getWfRange()`. |
 | Website demo `website/assets/demo/demo.js` | Rebuilt cleanly with `node scripts/build-website-demo.mjs` (esbuild resolved from the main checkout's node_modules) and committed. **Not deployed.** |
-| Watch: VibeSDR Jr (`spike/WristSDR`) and the locked-phone forwarder (`ios/VibeSDR/WatchSpectrumForwarder.swift`) | **Not changed.** This needs a decision from Stuart; see below. |
+| Watch: VibeSDR Jr (`spike/WristSDR`) and the locked-phone forwarder (`ios/VibeSDR/WatchSpectrumForwarder.swift`) | **Ported (b101-watch-agc)** after Stuart's decision ("same auto gain as the app and the web" = option 1 below): both run the JS auto-level, few-giants top included. See `WATCH-AUTORANGE.md`. |
 
 Not done or not checked:
 - No Android device build. Host compiles only: the processor test, `test_spectrum_engine`, and the handheld goldens.

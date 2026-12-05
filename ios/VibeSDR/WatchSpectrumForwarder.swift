@@ -468,7 +468,10 @@ final class WfAutoLevel {
   private var sized = -1
   private var tmp: [Float] = []
   private var outRow: [UInt8] = []
-  private var flushKey: [Double] = []
+  private struct FlushKey: Equatable {   // the JS rangeKeys this watch has (no per-frame allocation)
+    var ac, br, minRange: Double; var manual: Bool; var mn, mx: Double
+  }
+  private var flushKey: FlushKey? = nil
 
   /// The live window: the floor, today's ceiling (the axis), and the waterfall's top (== dbMax unless few-giants).
   private(set) var dbMin = -120.0
@@ -537,10 +540,10 @@ final class WfAutoLevel {
       frozenFloorDb = nil
     }
     // 0b. A range-affecting setting changed (the JS settingsVer flush).
-    let key = [autoContrast, brightDb, minRangeDb, manualRange == nil ? 0 : 1,
-               manualRange?.minDb ?? 0, manualRange?.maxDb ?? 0]
+    let key = FlushKey(ac: autoContrast, br: brightDb, minRange: minRangeDb, manual: manualRange != nil,
+                       mn: manualRange?.minDb ?? 0, mx: manualRange?.maxDb ?? 0)
     if key != flushKey {
-      if !flushKey.isEmpty {
+      if flushKey != nil {
         minHistory.removeAll(); maxHistory.removeAll(); wfMaxHistory.removeAll()
         frozenFloorDb = nil
       }
