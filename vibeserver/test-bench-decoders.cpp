@@ -84,7 +84,9 @@ int main() {
     }
     for (const auto& r : more) {
         const bool clipRow = r.id == "dec_cwskim" || r.id == "dec_pskskim" || r.id == "dec_ndb" || r.id == "dec_ism" || r.id == "dec_wmbus";
-        const bool filter = r.id == "dec_nr" || r.id == "dec_notch";
+        // ★ b101 dec_voiceskim (946cffdb4) is a COST row like NR / notch: its keyed carrier only drives the skimmer's work
+        //   (a steady tone is rightly never called a voice); detection on real-shaped speech is test-voice-skim's job.
+        const bool filter = r.id == "dec_nr" || r.id == "dec_notch" || r.id == "dec_voiceskim";
         if (clipRow && clips.empty()) {
             ok(r.pct < 0 && r.label.find("no clip") != std::string::npos, r.id + ": no clip → not measured (pct −1, said in its label), never a guess");
             continue;
