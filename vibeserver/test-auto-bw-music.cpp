@@ -9,10 +9,14 @@
 //   ray 0.6 ms late whose phase turns once every 7 s (notches 1.7 kHz apart sweeping the band, so the bass and the core
 //   fade at different times) and a slow ±4 dB flat fade. White noise at 15 dB S/N. The rules, after 25 s:
 //     • it is judged music (Status::music) ≥ 90 % of the time;
-//     • the bass is kept: the bottom edge at 0 Hz ≥ 95 % of the time, and the 60–250 Hz level within 1 dB of the
-//       fixed passband's;
+//     • the bass is kept from the FIRST decision (3 s, not once judged music): the bottom edge at 0 Hz ≥ 99 % of the
+//       time, and the 60–250 Hz level within 1 dB of the fixed passband's;
 //     • the edges hold: ≤ 2 changes a minute, bottom and top together;
 //     • the top never above the transmitter's top + 300 Hz (no widening into noise).
+//   THE BOTTOM (b102 v2, Stuart 12-05: "keep the bass unless something is right up against it like youd get in a
+//   congested SSB band"): the music's bass kept from the first decision (3 s), not only once judged music; a carrier
+//   under a voice (the bottom ≥ 50 Hz over it), and a neighbour 20 dB up whose top audio lands in 0–300 Hz under a
+//   voice (cut ≥ 80 % of the time: it is judged by its own speech, so between its words it can slip).
 //   SPEECH: test-auto-bw's pseudo-voice (syllables, pauses) at S/N 0, 6 and 25 dB, a WIDE transmitter (100–3500 Hz:
 //   speech with real low end), and a voice with a steady 150 Hz carrier under it (strong, uncorrelated, in the bass) —
 //   never judged music, in any 10 ms of any of them. Then nothing else changes: every decision is the voice rule's
@@ -197,9 +201,9 @@ int main() {
         const Trace a = run(iq, c.bw, true, c.open), f = run(iq, c.bw, false, c.open);
         const size_t s0 = (size_t)(warm * 100);
         int lo0 = 0, changes = 0, musicN = 0; float hiMax = 0;
+        for (size_t i = 300; i < a.st.size(); ++i) lo0 += a.st[i].loHz <= 1.0f;   // the bass: from the first decision (3 s)
         for (size_t i = s0; i < a.st.size(); ++i) {
             const auto& s = a.st[i];
-            lo0 += s.loHz <= 1.0f;
             hiMax = std::max(hiMax, s.hiHz);
             if (i > s0 && (s.loHz != a.st[i - 1].loHz || s.hiHz != a.st[i - 1].hiHz)) {
                 ++changes;
@@ -209,13 +213,13 @@ int main() {
             musicN += s.music;
 #endif
         }
-        const double n = (double)(a.st.size() - s0), mins = n / 100.0 / 60.0;
+        const double n = (double)(a.st.size() - s0), mins = n / 100.0 / 60.0, nAll = (double)(a.st.size() - 300);
         const double bassA = bandDb(a.y, warm, 60, 250), bassF = bandDb(f.y, warm, 60, 250);
-        std::printf("   %-56s music %5.1f %%  bottom at 0 Hz %5.1f %%  edge changes %4.1f/min  top ≤ %4.0f Hz  bass %+5.1f dB vs fixed\n",
-                    c.name, 100 * musicN / n, 100 * lo0 / n, changes / mins, hiMax, bassA - bassF);
+        std::printf("   %-56s music %5.1f %%  bottom at 0 Hz %5.1f %% (from 3 s)  edge changes %4.1f/min  top ≤ %4.0f Hz  bass %+5.1f dB vs fixed\n",
+                    c.name, 100 * musicN / n, 100 * lo0 / nAll, changes / mins, hiMax, bassA - bassF);
 #ifndef APB_OLD
         ok(musicN >= 0.90 * n, "judged music ≥ 90 % of the time");
-        ok(lo0 >= 0.95 * n, "the bass is kept: bottom edge at 0 Hz ≥ 95 % of the time");
+        ok(lo0 >= 0.99 * nAll, "the bass is kept from the first decision: bottom edge at 0 Hz ≥ 99 % of the time from 3 s");
         ok(bassA - bassF > -1.0, "…and 60–250 Hz within 1 dB of the fixed passband");
         ok(changes / mins <= 2.0, "the edges hold: ≤ 2 changes a minute");
         ok(hiMax <= c.txHi + 300.0, "the top never past the programme's own top + 300 Hz (no widening into noise)");
@@ -244,8 +248,23 @@ int main() {
         std::printf("   %-62s music in %d of %zu blocks, passband %4.0f–%4.0f Hz\n", v.name, musicN, a.st.size(), a.st.back().loHz, a.st.back().hiHz);
 #ifndef APB_OLD
         ok(musicN == 0, "speech is never judged music");
+        if (v.carrierHz > 0) ok(a.st.back().loHz >= v.carrierHz + 50, "…and the carrier under it is cut (the bottom over it)");
 #endif
         ++vi;
+    }
+
+    std::printf("── THE BOTTOM IS RAISED ONLY FOR SOMETHING IN THE WAY (Stuart 12-05: \"keep the bass unless something is right up against it\") ──\n");
+    {   // a neighbour 2.45 kHz down (USB), 20 dB up — right up against it: its 2.45–2.75 kHz audio lands at 0–300 Hz under this voice
+        auto z = up(voice(40.0, 21, 300, 2700));
+        auto z2 = voice(40.0, 901, 300, 2750);
+        for (size_t i = 0; i < z.size(); ++i) z[i] += 10.0 * z2[i] * std::polar(1.0, 2 * M_PI * (FC - 2450.0) * i / FS);
+        const Trace a = run(addNoise(z, 20.0, 2400.0, 62), 2700, true);
+        int over = 0; for (size_t i = 1500; i < a.st.size(); ++i) over += a.st[i].loHz >= 200.0f;
+        const double n = (double)(a.st.size() - 1500);
+        std::printf("   USB voice + a neighbour's top crowding 0–200 Hz: bottom ≥ 200 Hz %5.1f %% of the time after 15 s (last %.0f Hz)\n", 100 * over / n, a.st.back().loHz);
+#ifndef APB_OLD
+        ok(over >= 0.8 * n, "a neighbour crowding the bottom: cut ≥ 80 % of the time (it is judged between its words)");
+#endif
     }
     std::printf("\n%d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
