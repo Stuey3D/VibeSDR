@@ -798,6 +798,7 @@ void RxPipeline::rebuildAudio() {
                 lastAmStereo_ = false;
             }
             if (binAmActive_) binCoh_ = makeBinCoh_(outRate_);   // ★★ b102 PART OF Binaural AM — never any other chain
+            lev_.newStation();   // ★★ b102 a rebuilt chain (mode, width, Binaural) may sit at another level: re-learn, fast
             /* ★★ b102 THE BINAURAL PAIR AS A SIDE OUTPUT (setBinauralPair): a second detector built exactly as Binaural AM
              *  builds the first (above), its own linked AGC and resamplers. The mono above is untouched. */
             binPairActive_ = mode_ != Mode::AM_STEREO && !binAmActive_ && binPair_.load(std::memory_order_relaxed);
@@ -819,6 +820,7 @@ void RxPipeline::rebuildAudio() {
                 if (mainsP_) mainsP_->reset();
                 hissP_.reset();
                 binCohP_ = makeBinCoh_(outRate_);   // ★★ b102 …and of the side pair
+                levP_.newStation();
             }
             break;
         case Mode::SSB_USB: case Mode::SSB_LSB:
@@ -1070,6 +1072,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (syncP_) { syncP_->retune(); if (hetP_) hetP_->reset(); }   // ★★ b102 the side pair: the same "different station"
         if (binCoh_) binCoh_->reset();   // ★★ b102 the coherence filter: back to 0 dB, its statistics and fade references rebuilt
         if (binCohP_) binCohP_->reset();
+        lev_.newStation(); levP_.newStation();   // ★★ b102 the loudness leveller re-learns the level, fast (gain carried)
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
@@ -1770,7 +1773,8 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 hetStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the whistle notch, before the hiss ease
                 mainsStep_(audioBuf_.data(), rOutBuf_.data(), no); // ★★ b101 ELECTRIC NOTCH, next (mains_notch.h)
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
-                if (binAmActive_) cohStep_(binCoh_.get(), sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102 last
+                if (binAmActive_) cohStep_(binCoh_.get(), sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102
+                levStep_(lev_, levLive_, sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102 the loudness leveller, last
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
             }
@@ -2194,6 +2198,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             hetStep_(audioBuf_.data(), nullptr, na);    // ★★ b101 the whistle notch — after the AGC, before the hiss ease and NR
             mainsStep_(audioBuf_.data(), nullptr, na);  // ★★ b101 ELECTRIC NOTCH — next: before the hiss ease, the LMS notch, NR
             hissStep_(audioBuf_.data(), nullptr, na);   // ★★ b101 hiss ease — after the AGC, before any NR (the host's)
+            levStep_(lev_, levLive_, sync_.get(), audioBuf_.data(), nullptr, na);   // ★★ b102 the loudness leveller (AM family), last
             if (syncP_) pairTail_(nc, na);              // ★★ b102 the side pair, ready for binauralPair() in the callback
             if (na > 0) cb_.audio(cb_.ctx, audioBuf_.data(), na, 1, outRate_);
             pairN_ = 0;
@@ -2224,6 +2229,60 @@ void RxPipeline::cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float
     if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::Mode::Stronger); c->setBinauralAmChain(true); }
     if (s) { const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
     c->process(l, r, n);
+}
+
+/** ★★ b102 THE PROGRAMME LOUDNESS LEVELLER (loudness_leveller.h) — one slow, gentle volume number per station, LAST in the
+ *  pipeline's chain: after the AGC (it never fights it: the AGC is done before it looks), the whistle / electric notches,
+ *  the hiss ease and the Binaural AM coherence filter (they see the station exactly as before), and BEFORE the listener's
+ *  NR, which the host runs after the callback — the NR is told this gain with the AGC's (audioGainDb), so its noise
+ *  estimate moves with it in the same frame (VoiceNR::compensateGain_).
+ *  The listening modes only: the AM family (fade guard on the carrier), SSB and CW (held between overs and on an empty
+ *  channel: the audio before the AGC against its floor), NFM VOICE (a quieted carrier only). NOT WFM, NFM RAW (data),
+ *  DAB, DRM, FreeDV — none of them reach this (their audio is not this branch's, or the kind is Off).
+ *  The same object type, the same place, on every path that makes listener audio: the own pipeline (mono, Binaural AM,
+ *  AM stereo — one gain on both ears) and the shared dial's binaural pair (its own instance, as the coherence filter). Out
+ *  of those modes, or with the bench switch: not one sample is touched, and the state is forgotten. A decoder reading
+ *  this receiver (the hiss ease's hold): unity, untouched. */
+LoudnessLeveller::Kind RxPipeline::levKind_() const {
+    if (isAmFamily(mode_)) return LoudnessLeveller::Kind::Am;
+    if (mode_ == Mode::SSB_USB || mode_ == Mode::SSB_LSB || mode_ == Mode::CW) return LoudnessLeveller::Kind::Voice;
+    if (mode_ == Mode::NFM && nfmVoice_.load(std::memory_order_relaxed)) return LoudnessLeveller::Kind::Nfm;
+    return LoudnessLeveller::Kind::Off;
+}
+void RxPipeline::levStep_(LoudnessLeveller& lv, bool& live, const SyncAm* s, float* l, float* r, int n) {
+    const bool own = &lv == &lev_;
+    const LoudnessLeveller::Kind kind = levKind_();
+    if (kind == LoudnessLeveller::Kind::Off || n <= 0 || levOff_.load(std::memory_order_relaxed)) {
+        if (live) { lv.reset(); live = false; }
+        if (own) { levGainDb_.store(0.0f, std::memory_order_relaxed); levLufs_.store(NAN, std::memory_order_relaxed); levState_.store(0, std::memory_order_relaxed); }
+        return;
+    }
+    if (lv.rate() != outRate_) lv.configure(outRate_);
+    lv.setKind(kind);
+    if (s && kind == LoudnessLeveller::Kind::Am) { const float e = s->carrierEnvelope(); lv.setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
+    else lv.setCarrierDb(NAN);
+    const bool snrOff = snrPkOff_.load(std::memory_order_relaxed);
+    lv.setSnrDb(snrOff ? NAN : snrPk_.snrDb());
+    lv.setChanSnrDb(snrOff ? NAN : snrPk_.chanSnrDb());
+    if (own) lv.setAgcGainDb(audioGainDb_.load(std::memory_order_relaxed));   // this block's AGC gain (published before)
+    lv.setHold(hissHold_.load(std::memory_order_relaxed));
+    // ★ the whistle notch's estimate (a shared dial's per-listener OFF adds it back) gets the same gain, so
+    //   "output + estimate" is still the un-notched audio
+    float* also = nullptr;
+    if (own && !r && hetEst_ && hetEstN_ == n) {
+        hetEstLev_.assign(hetEst_, hetEst_ + n);
+        also = hetEstLev_.data(); hetEst_ = also;
+    }
+    lv.process(l, r, n, also);
+    live = true;
+    if (own) {
+        const float g = lv.gainDb();
+        // ★ the NR's input-gain readout carries this gain too (published for this block before the leveller ran)
+        audioGainDb_.store(audioGainDb_.load(std::memory_order_relaxed) + g, std::memory_order_relaxed);
+        levGainDb_.store(g, std::memory_order_relaxed);
+        levLufs_.store(lv.levelLufs(), std::memory_order_relaxed);
+        levState_.store((lv.held() ? 1 : 0) | (lv.fast() ? 2 : 0), std::memory_order_relaxed);
+    }
 }
 
 /** ★★ b102 THE SIDE PAIR'S TAIL — b101 Binaural AM's two-channel tail (the AM-stereo branch above) on the second detector's
@@ -2269,7 +2328,8 @@ void RxPipeline::pairTail_(int nc, int monoN) {
         hissP_.setSnrDb(snrPk_.snrDb());
         hissP_.process(L, no, true, R);
     } else if (hissP_.family() != HissEase::Family::Off) hissP_.setFamily(HissEase::Family::Off);
-    cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter, last — as on the own pipeline
+    cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter — as on the own pipeline
+    levStep_(levP_, levPLive_, syncP_.get(), L, R, no);   // ★★ b102 the loudness leveller, last — as on the own pipeline
     pairIlv_.resize((size_t)no * 2);
     interleave2(L, R, pairIlv_.data(), no);
     pairN_ = no;

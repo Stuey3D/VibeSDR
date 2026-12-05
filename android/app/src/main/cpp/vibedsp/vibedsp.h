@@ -28,6 +28,7 @@
 #include <string>
 #include "hiss_ease.h"   // ★★ b101 hiss ease (header-only — no build list to touch)
 #include "binaural_coherence.h"   // ★★ b102 the Binaural AM coherence hiss filter
+#include "loudness_leveller.h"    // ★★ b102 the AM family's programme loudness leveller (header-only)
 
 namespace vibedsp {
 
@@ -4174,6 +4175,15 @@ public:
         k = 0; return binAmActive_ && binCoh_ && !binCohOff_.load(std::memory_order_relaxed) ? binCoh_->gains(k) : nullptr; }
     const float* binauralPairCoherenceGain(int& k) const {
         k = 0; return pairN_ > 0 && binCohP_ && !binCohOff_.load(std::memory_order_relaxed) ? binCohP_->gains(k) : nullptr; }
+    /** ★★ b102 BENCH ONLY (tool-loudness-level, tests): bypass the loudness leveller (= the audio before b102).
+     *  Never a listener control — it is part of the AM audio chain. */
+    void setLoudnessLevellerBench(bool bypass) { levOff_.store(bypass, std::memory_order_relaxed); }
+    /** The leveller's gain (dB) for the block just handed to the audio callback (0 outside the AM family), the station's
+     *  level it has learned (K-weighted, gated, dBFS; NaN = not yet), and its state (bit 0 = held in a fade, bit 1 = the
+     *  new-station fast rules). Readouts for the bench and tests. */
+    float levellerGainDb() const { return levGainDb_.load(std::memory_order_relaxed); }
+    float levellerLufs() const { return levLufs_.load(std::memory_order_relaxed); }
+    int levellerState() const { return levState_.load(std::memory_order_relaxed); }
     /** The pair for the block being handed to the audio callback — interleaved L,R at the output rate, `n` frames (the
      *  callback's own count). nullptr / 0 outside the callback, or while the pair is not being made. */
     const float* binauralPair(int& n) const { n = pairN_; return pairN_ > 0 ? pairIlv_.data() : nullptr; }
@@ -4382,6 +4392,15 @@ private:
     std::atomic<bool> binCohOff_{false};
     static std::unique_ptr<BinauralCoherence> makeBinCoh_(int rate);
     void cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float* r, int n);
+    // ★★ b102 the programme loudness leveller (loudness_leveller.h; AM family, SSB/CW, NFM voice): the own pipeline's, the pair's. Demod
+    //    thread's objects; the bench switch and readouts are atomics.
+    LoudnessLeveller lev_, levP_;
+    bool levLive_ = false, levPLive_ = false;
+    std::atomic<bool> levOff_{false};
+    std::atomic<float> levGainDb_{0.0f}, levLufs_{NAN};
+    std::atomic<int> levState_{0};
+    void levStep_(LoudnessLeveller& lv, bool& live, const SyncAm* s, float* l, float* r, int n);
+    LoudnessLeveller::Kind levKind_() const;
     /** ★★ V12 SSB / CW auto bandwidth — built with the SSB demod, run only while amAutoBw_ is on. */
     std::unique_ptr<AutoPassband> apb_;
     bool apbWasOn_ = false;
@@ -4399,6 +4418,7 @@ private:
     std::atomic<float> hetHz_{0.0f};
     std::atomic<int> hetTones_{0};
     const float* hetEst_ = nullptr;
+    std::vector<float> hetEstLev_;   // ★★ b102 the estimate with the loudness leveller's gain (levStep_)
     int hetEstN_ = 0;
     bool hetLive_ = false;
     void hetFeed_(const cf32* ch, int nc);
