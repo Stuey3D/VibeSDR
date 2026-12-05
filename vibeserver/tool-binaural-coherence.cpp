@@ -205,7 +205,8 @@ int main(int argc, char** argv) {
                          { "nr75_today", true, true, true, kNr75 }, { "nr75_fixed", true, true, false, kNr75 },
                          { "bin_nr75", true, false, false, kNr75 }, { "sam_nr75", false, false, false, kNr75 }, { "sam", false, false, false, -1 },
                          { "nr50_today", true, true, true, kNr50 }, { "nr50_fixed", true, true, false, kNr50 },
-                         { "cmp", true, true, false, -1 }, { "cmp_nr75", true, true, false, kNr75 } };
+                         { "cmp", true, true, false, -1 }, { "cmp_nr75", true, true, false, kNr75 },
+                         { "cmpb", true, true, false, -1 }, { "cmpb_nr75", true, true, false, kNr75 } };
         // ★★ b102 ORDER SWEEP (VIBE_BC_ORDER=1, Stuart 12-05 "let NR work first then use coherence to remove whats left"):
         //   only Binaural + NR75 with no filter, then the filter standalone on the NR's output (side blend / Stronger)
         const bool orderOnly = std::getenv("VIBE_BC_ORDER") != nullptr;
@@ -216,7 +217,7 @@ int main(int argc, char** argv) {
             const bool isCmp = nm.rfind("cmp", 0) == 0;
             if (!isCmp && std::getenv("VIBE_BC_CMP") && nm != "bin" && nm != "bin_nr75" && nm != "sam" && nm != "sam_nr75" && nm != "nr75_fixed") continue;
             if (isCmp && !std::getenv("VIBE_BC_CMP")) continue;
-            BinauralCoherence::sShipMode = isCmp ? BinauralCoherence::Mode::Comparator
+            BinauralCoherence::sShipMode = isCmp ? (nm.rfind("cmpb", 0) == 0 ? BinauralCoherence::Mode::ComparatorBlend : BinauralCoherence::Mode::Comparator)
                                          : v.today ? BinauralCoherence::Mode::Stronger : BinauralCoherence::Mode::SideBlend;
             Cap c; c.nrAuto = true;
             // as local_sdr_shim.cpp: the coherence gain handed to the NR, the shipping cap (Adaptive's credit + cap)

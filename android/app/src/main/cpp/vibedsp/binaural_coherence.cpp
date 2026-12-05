@@ -98,12 +98,12 @@ void BinauralCoherence::setParams(const Params& p) {
 
 void BinauralCoherence::setMode(Mode m) {
     if (m == mode_) return;
-    const bool wasCoh = mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend || mode_ == Mode::Comparator;
+    const bool wasCoh = mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend || mode_ == Mode::Comparator || mode_ == Mode::ComparatorBlend;
     mode_ = m;
     if (m == Mode::Gentle) setParams(kGentle);
-    else if (m == Mode::Stronger || m == Mode::SideBlend || m == Mode::Comparator) setParams(kStronger);   // the blend: Stronger's statistics
+    else if (m == Mode::Stronger || m == Mode::SideBlend || m == Mode::Comparator || m == Mode::ComparatorBlend) setParams(kStronger);   // the blend: Stronger's statistics
     custom_ = false;
-    if (!wasCoh || m == Mode::Comparator) reset();
+    if (!wasCoh || m == Mode::Comparator || m == Mode::ComparatorBlend) reset();
 }
 
 void BinauralCoherence::setBinauralAmChain(bool on) {
@@ -118,7 +118,7 @@ void BinauralCoherence::reset() {
     std::memset(olaL_, 0, sizeof(float) * n_); std::memset(olaR_, 0, sizeof(float) * n_);
     std::memset(outL_, 0, sizeof(float) * h_); std::memset(outR_, 0, sizeof(float) * h_);
     for (int b = 0; b < kp_; ++b) { pLL_[b] = pRR_[b] = xRe_[b] = xIm_[b] = 0.0f; g_[b] = ga_[b] = gs_[b] = 1.0f; }
-    if (mode_ == Mode::Comparator) for (int b = 0; b < kp_; ++b) gs_[b] = 0.5f;
+    if (isComparator()) for (int b = 0; b < kp_; ++b) gs_[b] = 0.5f;
     compR_ = 0.5f; xPh_ = 0.0f;
     cohBins_ = NAN; weak_ = 0.0f;
     pos_ = 0; frames_ = 0;
@@ -190,7 +190,7 @@ void BinauralCoherence::frame_() {
         g_[b] += (t > g_[b] ? aUp_ : aDn_) * (t - g_[b]);
     }
     if (mode_ == Mode::SideBlend) { sideBlend_(b0, b1, (float)(cSum / (double)(b1 - b0 + 1))); return; }
-    if (mode_ == Mode::Comparator) { weakStep_((float)(cSum / (double)(b1 - b0 + 1))); comparator_(b0, b1); return; }
+    if (isComparator()) { weakStep_((float)(cSum / (double)(b1 - b0 + 1))); comparator_(b0, b1); return; }
     /* ★ DILATE, THEN SMOOTH — not [1 2 1] twice. Twice pulled a steady tone's gain to ~0.75 (−2.5 dB) from its
      *  floor-gain neighbours (test-binaural-coherence §4, 12-05): music is lines. Widening each gain peak by a bin first
      *  keeps a line at its own gain; the [1 2 1] still rounds every edge, so no lone bin flickers (musical noise). */
@@ -395,7 +395,9 @@ void BinauralCoherence::comparator_(int b0, int b1) {
      *  ★★ CO-PHASED: R is turned to L's phase (u, the smoothed L·R* phase) before it is combined — in a selective fade the
      *  two sidebands' programme drifts out of phase and a plain sum cancels it (mono SAM's "phasey" sound). The turn is
      *  only as sure as the bin's coherence: a hiss bin's phase is noise, so it is barely turned (u → 1). */
-    auto cmix = [this](float& lr, float& li, float& rr, float& ri, int b, bool real) {
+    const bool rb = mode_ == Mode::ComparatorBlend;
+    const float hzB = (float)rate_ / n_;
+    auto cmix = [this, rb, hzB](float& lr, float& li, float& rr, float& ri, int b, bool real) {
         const float w = gw_[b];
         const float cd = std::max(0.0f, (c_[b] - bias_) / (1.0f - bias_));
         float ur = 1.0f, ui = 0.0f;
@@ -415,9 +417,15 @@ void BinauralCoherence::comparator_(int b0, int b1) {
         const float rlr = lr - (blr * yr - bli * yi), rli = li - (blr * yi + bli * yr);
         const float rrr = rur - (brr * yr - bri * yi), rri = rui - (brr * yi + bri * yr);
         const float gL = width_ * std::min(1.0f, 2.0f * (1.0f - w)), gR = width_ * std::min(1.0f, 2.0f * w);
-        lr = yr + gL * rlr; li = yi + gL * rli;
         const float bR = rrr * ur + rri * ui, bI = rri * ur - rrr * ui;            // rR · u*: back to R's own phase
-        rr = yr + gR * bR; ri = yi + gR * bI;
+        float elr = gL * rlr, eli = gL * rli, err = gR * bR, eri = gR * bI;        // each ear's residual, weighted
+        if (rb) {   // ★★ ComparatorBlend: the residual's side × k — none under kBlendFLoHz, all of it (mono) from kBlendFHiHz up
+            const float k = 1.0f - clamp01((b * hzB - kBlendFLoHz) / (kBlendFHiHz - kBlendFLoHz));
+            const float mr = 0.5f * (elr + err), mi = 0.5f * (eli + eri), sr = 0.5f * (elr - err) * k, si = 0.5f * (eli - eri) * k;
+            elr = mr + sr; eli = mi + si; err = mr - sr; eri = mi - si;
+        }
+        lr = yr + elr; li = yi + eli;
+        rr = yr + err; ri = yi + eri;
     };
     { float z0 = 0.0f, z1 = 0.0f, z2 = 0.0f, z3 = 0.0f;
       cmix(spL_[0], z0, spR_[0], z1, 0, true); cmix(spL_[1], z2, spR_[1], z3, K - 1, true); }   // DC, Nyquist: real

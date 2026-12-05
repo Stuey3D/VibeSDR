@@ -60,7 +60,7 @@ namespace vibedsp {
 
 class BinauralCoherence {
 public:
-    enum class Mode { Off, SideReduce, Gentle, Stronger, SideBlend, Comparator };
+    enum class Mode { Off, SideReduce, Gentle, Stronger, SideBlend, Comparator, ComparatorBlend };
     struct Params {
         float floorDb;     ///< the deepest cut (dB, negative)
         float beta;        ///< target gain = (de-biased √C)^beta — 0.5 = half the Wiener cut in dB, 1 = Wiener
@@ -108,7 +108,7 @@ public:
     void process(float* l, float* r, int n);
 
     /** True when the coherence stage is running (chain is Binaural AM and mode is Gentle / Stronger). */
-    bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend || mode_ == Mode::Comparator); }
+    bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend || isComparator()); }
     int latency() const { return active() ? n_ : 0; }
     int rate() const { return rate_; }
     /** ★★ b102 The per-bin gain applied by the LAST frame (k = bins, the 1024-point grid at 48 kHz), fade guard included —
@@ -117,7 +117,10 @@ public:
     /** ★★ True in SideBlend: gains() is then the HISS power the blend takes off each ear per bin, as an amplitude
      *  (√((1 + b²) / 2): −3 dB at full mono) — no programme is cut, so the NR uses it for Adaptive's credit only, never
      *  for the stack cap (VoiceNR::setPriorGain capIt = false). */
-    bool gainsHissOnly() const { return mode_ == Mode::SideBlend || mode_ == Mode::Comparator; }
+    bool gainsHissOnly() const { return mode_ == Mode::SideBlend || isComparator(); }
+    /** ★★ The sideband comparator, alone or with the side blend on its residual (ComparatorBlend: the residual's L−R
+     *  blended to mono from kBlendFLoHz to kBlendFHiHz up — the harsh hiss's width thinned; the centred programme untouched). */
+    bool isComparator() const { return mode_ == Mode::Comparator || mode_ == Mode::ComparatorBlend; }
     // ── diagnostics (last frame) ──
     float relax() const { return relax_; }          ///< fade guard 0 (filter fully on) .. 1 (unity)
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz

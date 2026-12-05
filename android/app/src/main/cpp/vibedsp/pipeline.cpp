@@ -2229,7 +2229,7 @@ void RxPipeline::cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float
     if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::sShipMode); c->setBinauralAmChain(true); }
     if (s) {
         const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN);
-        if (c->mode() == BinauralCoherence::Mode::Comparator) { const auto st = s->status(); c->setEarEdgesHz(st.appLoHz, st.appHiHz); }   // ★★ AUTO BW: an ear cut is empty, not clean
+        if (c->isComparator()) { const auto st = s->status(); c->setEarEdgesHz(st.appLoHz, st.appHiHz); }   // ★★ AUTO BW: an ear cut is empty, not clean
     }
     c->process(l, r, n);
 }
