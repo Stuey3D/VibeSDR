@@ -362,6 +362,9 @@ inline const std::vector<ModeGen>& modeGens() {
         {"dsb",101,false},
         // 101 — ★★★ b101 the HF VOICE SKIMMER (vibe_voice_skim.h): voice markers on the waterfall + the scanner's live list
         {"voiceskim",101,false},
+        // 101 — ★★ b101 WEFAX auto interference removal (vibe_airm_auto.h): an OPTION ("wefax+airm" on / "wefax-airm" off, the
+        //   owner's word over automatic) — never a new mode
+        {"wefax+airm",101,true},
     };
     return t;
 }
