@@ -3,7 +3,7 @@
 //   tool-apb-replay wav FILE.wav USERHI [START_S]      a 48 kHz demodulated USB recording (channel 0), straight into
 //                                                      AutoPassband (SSB) with the listener's top at USERHI Hz
 //   tool-apb-replay iq  FILE.cu8 USERHI [OFFSET_HZ]    rtl_tcp-style u8 IQ at 48 kHz through the REAL RxPipeline, USB,
-//                                                      the dial OFFSET_HZ from the centre (default 0), auto on
+//                                                      the dial OFFSET_HZ from the centre (default 0), auto on (APB_LSB=1: LSB)
 //
 // Output: "t loHz hiHz cut fade coreDb" per 10 ms. APB_OUT=FILE also writes the audio that came out (float32, 48 kHz) so
 // two builds can be compared sample for sample. ★★★ b101 APB_OPEN=HZ (not with -DAPB_OLD): SSB AUTO opened to HZ as in a
@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
 #ifndef APB_OLD
     if (const char* o = std::getenv("APB_OPEN")) pl.setAutoPassbandOpen(std::atof(o));
 #endif
-    pl.setTune(off, RxPipeline::Mode::SSB_USB, userHi);
+    pl.setTune(off, std::getenv("APB_LSB") ? RxPipeline::Mode::SSB_LSB : RxPipeline::Mode::SSB_USB, userHi);   // APB_LSB=1: LSB
     for (size_t i = 0; i + blk <= iq.size(); i += blk) { pl.feed(iq.data() + i, blk); row((i + blk) / 48000.0, pl.autoPassbandStatus()); }
     pl.stop();
     return 0;
