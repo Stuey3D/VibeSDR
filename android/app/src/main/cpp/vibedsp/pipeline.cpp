@@ -442,6 +442,7 @@ bool RxPipeline::applySmoothBandwidth() {
     if (isAmFamily(mode_)) {
         if (!sync_) return false;
         sync_->setUserEdge(audioEdgeHz(mode_, bwHz_));
+        if (syncP_) syncP_->setUserEdge(audioEdgeHz(mode_, bwHz_));   // ★★ b102 the side pair
     }
     return true;
 }
@@ -751,6 +752,8 @@ void RxPipeline::rebuildAudio() {
     // Construct the demod for the active mode. FM gain maps radians/sample to a
     // unit-ish audio level at the channel rate.
     am_.reset(); fm_.reset(); ssb_.reset(); sync_.reset(); audioLpf_.reset(); lmrLpf_.reset(); apb_.reset();
+    syncP_.reset(); resampPL_.reset(); resampPR_.reset(); binPairActive_ = false; pairN_ = 0;   // ★★ b102 the side pair
+    binCoh_.reset(); binCohP_.reset();   // ★★ b102 the Binaural AM coherence hiss filter: built below only for a binaural chain
     // ★ Was the audio AGC already running and converged? If so its envelope is still a
     // good estimate of the signal we are listening to, and wiping it costs a full
     // re-acquisition (gain 1.0, then a 400 ms climb) — audible as a hard attenuation.
@@ -793,6 +796,29 @@ void RxPipeline::rebuildAudio() {
             if (mode_ == Mode::AM_STEREO || binAmActive_) {
                 resampR_ = std::make_unique<RationalResampler>(audFs_, outRate_, RationalResampler::ExactRate{});
                 lastAmStereo_ = false;
+            }
+            if (binAmActive_) binCoh_ = makeBinCoh_(outRate_);   // ★★ b102 PART OF Binaural AM — never any other chain
+            /* ★★ b102 THE BINAURAL PAIR AS A SIDE OUTPUT (setBinauralPair): a second detector built exactly as Binaural AM
+             *  builds the first (above), its own linked AGC and resamplers. The mono above is untouched. */
+            binPairActive_ = mode_ != Mode::AM_STEREO && !binAmActive_ && binPair_.load(std::memory_order_relaxed);
+            if (binPairActive_) {
+                syncP_ = std::make_unique<SyncAm>();
+                syncP_->setBinaural(true);
+                syncP_->configure(SyncAm::Det::SAM, chFs_, audioEdgeHz(mode_, bwBuild));
+                syncP_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
+                if (amAutoChain_)
+                    syncP_->setAutoRange(kAmAutoMinHz, isEcss(mode_) ? kEcssAutoMaxHz : kAmAutoMaxHz, audioEdgeHz(mode_, bwHz_));
+                agcP_.configure(chFs_);
+                agcP_.setMaxGain(syncP_->carrierLevelled() && !(amBench_ & 1) ? 4.0f : 256.0f);
+                if (amBench_ & 2) syncP_->setCarrierLevel(false);
+                if (amBench_ & 4) syncP_->setSafetyNet(false);
+                agcP_.reset();
+                resampPL_ = std::make_unique<RationalResampler>(audFs_, outRate_, RationalResampler::ExactRate{});
+                resampPR_ = std::make_unique<RationalResampler>(audFs_, outRate_, RationalResampler::ExactRate{});
+                if (hetP_) hetP_->reset();
+                if (mainsP_) mainsP_->reset();
+                hissP_.reset();
+                binCohP_ = makeBinCoh_(outRate_);   // ★★ b102 …and of the side pair
             }
             break;
         case Mode::SSB_USB: case Mode::SSB_LSB:
@@ -966,8 +992,10 @@ void RxPipeline::feed(const cf32* iq, int n) {
     // this is the thread that owns them (see requestReset). The RDS decoder is the one
     // that mattered in the field: its timing hypotheses kept their scores across an
     // idle pause, so a stale one could out-score the correctly-aligned one for good.
-    if (amAutoFresh_.exchange(false, std::memory_order_relaxed) && sync_ && sync_->autoWide())
+    if (amAutoFresh_.exchange(false, std::memory_order_relaxed) && sync_ && sync_->autoWide()) {
         sync_->restartWidth(isEcss(mode_) ? audioEdgeHz(mode_, bwHz_) : 5000.0);
+        if (syncP_ && syncP_->autoWide()) syncP_->restartWidth(isEcss(mode_) ? audioEdgeHz(mode_, bwHz_) : 5000.0);
+    }
     if (resetReq_.exchange(false, std::memory_order_relaxed)) {
         rdsDemod_.reset();
         // ★ A FULL reset genuinely does want the loop rebuilt: a gap in the stream invalidates
@@ -1039,6 +1067,9 @@ void RxPipeline::feed(const cf32* iq, int n) {
         // ★★ V12 and the AM family re-finds ITS carrier, and forgets every auto-bandwidth verdict — a limit
         //    decided for the last station must never travel with the dial ([[never_limit_permanently]])
         if (sync_) sync_->retune();
+        if (syncP_) { syncP_->retune(); if (hetP_) hetP_->reset(); }   // ★★ b102 the side pair: the same "different station"
+        if (binCoh_) binCoh_->reset();   // ★★ b102 the coherence filter: back to 0 dB, its statistics and fade references rebuilt
+        if (binCohP_) binCohP_->reset();
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
@@ -1578,6 +1609,17 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             if (two) amR_.resize((size_t)nc);
             sync_->process(chB.data(), demodBuf_.data(), two ? amR_.data() : nullptr, nc);
             { std::lock_guard<std::mutex> lk(amStMtx_); amSt_ = sync_->status(); }
+            if (syncP_) {   // ★★ b102 the side pair — the same channel IQ, the same listener controls
+                syncP_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
+                { const unsigned a = amArms_.load(std::memory_order_relaxed); syncP_->setArms(a & 1, a & 2, a & 4, a & 8); }
+                { const float r = amIRatio_.load(std::memory_order_relaxed); if (r > 1.0f) syncP_->setInterfRatio(r); }
+                pairL_.resize((size_t)nc); pairR_.resize((size_t)nc);
+                syncP_->process(chB.data(), pairL_.data(), pairR_.data(), nc);
+                if (hetOn_.load(std::memory_order_relaxed)) {
+                    if (!hetP_) { hetP_.reset(new HetNotch()); hetP_->configure((double)outRate_); }
+                    hetP_->feedIq(chB.data(), nc, chFs_);
+                }
+            }
         }
         else if (am_)  am_->process(chB.data(), demodBuf_.data(), nc);
         else if (fm_)  fm_->process(chB.data(), demodBuf_.data(), nc);
@@ -1728,6 +1770,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 hetStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the whistle notch, before the hiss ease
                 mainsStep_(audioBuf_.data(), rOutBuf_.data(), no); // ★★ b101 ELECTRIC NOTCH, next (mains_notch.h)
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
+                if (binAmActive_) cohStep_(binCoh_.get(), sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102 last
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
             }
@@ -2151,7 +2194,9 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             hetStep_(audioBuf_.data(), nullptr, na);    // ★★ b101 the whistle notch — after the AGC, before the hiss ease and NR
             mainsStep_(audioBuf_.data(), nullptr, na);  // ★★ b101 ELECTRIC NOTCH — next: before the hiss ease, the LMS notch, NR
             hissStep_(audioBuf_.data(), nullptr, na);   // ★★ b101 hiss ease — after the AGC, before any NR (the host's)
+            if (syncP_) pairTail_(nc, na);              // ★★ b102 the side pair, ready for binauralPair() in the callback
             if (na > 0) cb_.audio(cb_.ctx, audioBuf_.data(), na, 1, outRate_);
+            pairN_ = 0;
         }
         // A fault is "in progress" for as long as blocks keep arriving bad; faultSeq_ only
         // moves on a fresh onset, so a reader can tell a new event from a continuing one.
@@ -2163,6 +2208,73 @@ void HetNotchDel::operator()(HetNotch* p) const { delete p; }
 
 /** ★★ b101 THE WHISTLE NOTCH (het_notch.h). The channel IQ, as the demodulator is about to see it — the AM family only, while
  *  the listener has it on. */
+/** ★★ b102 THE BINAURAL AM COHERENCE HISS FILTER (binaural_coherence.h) — Stronger, ALWAYS ON as part of Binaural AM (Stuart
+ *  12-05: "its very subtle so I'd say go for stronger"), no control of its own. Built only for a binaural chain (the own
+ *  pipeline's setBinauralAm, the shared dial's side pair), so no other mode, and never the mono, can reach it. */
+std::unique_ptr<BinauralCoherence> RxPipeline::makeBinCoh_(int rate) {
+    auto c = std::make_unique<BinauralCoherence>(rate);
+    c->setMode(BinauralCoherence::Mode::Stronger);
+    c->setBinauralAmChain(true);
+    return c;
+}
+/** Runs it on the two ears at the output rate, LAST (after the hiss ease), fed the detector's carrier envelope for the fade
+ *  guard. A rate change (never expected mid-chain) reconfigures it. */
+void RxPipeline::cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float* r, int n) {
+    if (!c || n <= 0 || binCohOff_.load(std::memory_order_relaxed)) return;
+    if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::Mode::Stronger); c->setBinauralAmChain(true); }
+    if (s) { const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
+    c->process(l, r, n);
+}
+
+/** ★★ b102 THE SIDE PAIR'S TAIL — b101 Binaural AM's two-channel tail (the AM-stereo branch above) on the second detector's
+ *  L/R, with its own instances throughout: ONE linked AGC (the louder ear's gain on both), the resamplers, the whistle
+ *  notch, the electric notch, the hiss ease. Ends in pairIlv_ with the MONO's frame count (same rate, same input count:
+ *  the resamplers agree; were they ever to differ the pair is skipped for that block). */
+void RxPipeline::pairTail_(int nc, int monoN) {
+    pairN_ = 0;
+    if (!syncP_ || !resampPL_ || !resampPR_ || nc <= 0) return;
+    float* l = pairL_.data(); float* r = pairR_.data();
+    pairLink_.resize((size_t)nc);
+    for (int i = 0; i < nc; ++i) pairLink_[i] = std::max(std::fabs(l[i]), std::fabs(r[i]));
+    agcP_.gainsFor(pairLink_.data(), nc);
+    for (int i = 0; i < nc; ++i) { l[i] *= pairLink_[i]; r[i] *= pairLink_[i]; }
+    agcP_.guard();
+    (void)agcP_.takeMeanGain();
+    pairOutL_.resize(resampPL_->maxOut(nc)); pairOutR_.resize(resampPR_->maxOut(nc));
+    const int na = resampPL_->process(l, nc, pairOutL_.data());
+    const int nb = resampPR_->process(r, nc, pairOutR_.data());
+    const int no = std::min(na, nb);
+    if (no <= 0 || no != monoN) return;
+    float* L = pairOutL_.data(); float* R = pairOutR_.data();
+    if (hetOn_.load(std::memory_order_relaxed) && hetP_) {
+        // ★ the sides as hetStep_ sets them for b101's Binaural AM on the listener's own pipeline (the pair IS that)
+        hetP_->setSides(mode_ == Mode::SAM_U || mode_ == Mode::ECSS_U ? HetNotch::Sides::Upper
+                      : mode_ == Mode::SAM_L || mode_ == Mode::ECSS_L ? HetNotch::Sides::Lower : HetNotch::Sides::Both);
+        hetP_->setAudioEdgeHz((float)audioEdgeHz(mode_, bwHz_));
+        hetP_->process(L, R, no);
+        hetPLive_ = true;
+    } else if (hetPLive_) { if (hetP_) hetP_->reset(); hetPLive_ = false; }
+    const bool mainsWant = mainsOn_.load(std::memory_order_relaxed) && !hissHold_.load(std::memory_order_relaxed);
+    if (mainsWant) {
+        if (!mainsP_) { mainsP_.reset(new MainsNotch()); mainsP_->configure((double)outRate_); }
+        mainsP_->setGridHz(mainsGrid_.load(std::memory_order_relaxed));
+        mainsP_->setWide(true);
+        mainsP_->process(L, R, no);
+        mainsPLive_ = true;
+    } else if (mainsPLive_) { if (mainsP_) mainsP_->reset(); mainsPLive_ = false; }
+    if (hissOn_.load(std::memory_order_relaxed) && !snrPkOff_.load(std::memory_order_relaxed)) {
+        if (hissP_.rate() != (double)outRate_) hissP_.configure((double)outRate_);
+        hissP_.setFamily(HissEase::Family::Music);
+        hissP_.setHold(hissHold_.load(std::memory_order_relaxed));
+        hissP_.setSnrDb(snrPk_.snrDb());
+        hissP_.process(L, no, true, R);
+    } else if (hissP_.family() != HissEase::Family::Off) hissP_.setFamily(HissEase::Family::Off);
+    cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter, last — as on the own pipeline
+    pairIlv_.resize((size_t)no * 2);
+    interleave2(L, R, pairIlv_.data(), no);
+    pairN_ = no;
+}
+
 void RxPipeline::hetFeed_(const cf32* ch, int nc) {
     if (!hetOn_.load(std::memory_order_relaxed) || !isAmFamily(mode_) || nc <= 0 || chFs_ <= 0.0) return;
     if (!het_) { het_.reset(new HetNotch()); het_->configure((double)outRate_); }
@@ -2261,7 +2373,7 @@ void RxPipeline::stop() {
     meas_.stop();
     stopDemodThread_();
     stopSpecThread_();
-    cfft_.reset(); zoom_.reset(); decs_.clear(); am_.reset(); sync_.reset(); resamp_.reset();
+    cfft_.reset(); zoom_.reset(); decs_.clear(); am_.reset(); sync_.reset(); syncP_.reset(); resamp_.reset();
 }
 
 /** Thread-safe request; the DSP thread applies it in feed(). Only a CHANGE marks dirty, so a

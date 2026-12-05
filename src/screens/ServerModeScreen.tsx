@@ -5960,8 +5960,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   </View>
                   <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
                     On one dial: older VibeSDR apps share one noise reduction made here, and a listener who wants the noise
-                    blanker the other way gets a second copy of the audio. Costs a little CPU; off, older apps have no noise
-                    reduction here and the noise blanker is the dial's, for everyone.
+                    blanker the other way gets a second copy of the audio, and in AM a second detector makes Binaural AM's two
+                    ears for the listeners who choose it. Costs a little CPU; off, older apps have no noise reduction here, the
+                    noise blanker is the dial's, for everyone, and Binaural AM is not offered on this dial.
                   </Text>
                 </View>)}
 

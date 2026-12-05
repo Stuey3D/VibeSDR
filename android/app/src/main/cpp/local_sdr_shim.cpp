@@ -11878,6 +11878,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool hissSet = false, hissOn = true;
         // ★★ b101 Binaural I/Q on a shared dial: this listener's stream is made in a FxStream (NR there too, never at the client)
         bool binIq = false;
+        // ★★ b102 Binaural AM on a shared dial: the dial's pipeline makes the pair beside the mono (RxPipeline::setBinauralPair)
+        //   while the owner's shared-dial extras are on; this listener is sent the pair, in a stream shared with every
+        //   binaural listener who chose the same NR / hiss / electric notch (onAudioFxPerListener's "bam:" groups)
+        bool binAm = false;
         // ★★ b101 the listener's WHISTLE NOTCH (vibedsp/het_notch.h): the shared pipeline runs it for everyone; a listener who
         //   switched it off gets their own stream with what it subtracted added back (onAudioFxPerListener)
         bool hetSet = false, hetOn = true;
@@ -11887,8 +11891,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     };
     std::map<std::string, SessionAudioFx> sessionFx_;
     /** ★★ b101 BINAURAL AM / I/Q on the ONE pipeline (a one-listener radio — the pipeline is that listener's): the switch,
-     *  and the shared mode's fitness (set in buildAudio). Binaural AM needs the demodulator, so on a SHARED dial it is not
-     *  offered (amModes empty); Binaural I/Q is made from the audio, so it is per listener there (SessionAudioFx::binIq). */
+     *  and the shared mode's fitness (set in buildAudio). On a SHARED dial both are per listener (SessionAudioFx::binAm /
+     *  binIq): ★★ b102 Binaural AM's pair is made by the dial's pipeline BESIDE the mono (RxPipeline::setBinauralPair — the
+     *  mono bit-identical with it on, test-binaural-pair) while the owner's shared-dial extras are on (g_vsSharedExtras),
+     *  and sent only to the listeners who chose it; with the extras off it is not offered there (amModes empty), as b101. */
     std::atomic<bool> binAmShared_{false}, binIqShared_{false}, sharedBinAmMode_{false};
     std::atomic<int> sharedIqSide_{0};
     vibedsp::BinauralIq sharedBinIq_;   // DSP side (onAudio) only
@@ -24635,7 +24641,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tag.side.hissHz = demodAudio ? srcRx.hissEaseCornerHz() : 0.0f;
         }
         // ★★ b101 iq = Binaural I/Q (this listener's pair); unhet = the whistle notch switched OFF by this listener
-        struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false, mains = false; float st = 0.5f; int mainsHz = 50; };
+        struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false, mains = false, bam = false; float st = 0.5f; int mainsHz = 50; };
+        /* ★★ b102 BINAURAL AM ON A SHARED DIAL: the dial's pipeline makes the pair beside the mono (RxPipeline::setBinauralPair,
+         *  in a Binaural AM mode while the owner's extras are on — re-asserted here each block, a no-op unless it changed).
+         *  The pair is valid inside this callback only — which this is. The NB twin (src) has none: its listeners get mono. */
+        const float* pairP = nullptr;
+        int pairN = 0;
+        if (!src) {
+            rx.setBinauralPair(g_vsSharedExtras.load(std::memory_order_relaxed) && sharedBinAmMode_.load(std::memory_order_relaxed));
+            pairP = rx.binauralPair(pairN);
+        }
+        const bool pairOk = pairP && pairN == count && ch == 1 && !audioForceMono.load();
         const int iqSide = sharedIqSide_.load(std::memory_order_relaxed);   // ★★ b101 Binaural I/Q: 0 = not this mode
         struct Group { Want w; std::vector<std::shared_ptr<net::Socket>> socks; };
         std::map<std::string, Group> groups;
@@ -24674,20 +24690,31 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (f->notchSet) w.notch = f->notchOn;
                 }
                 if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn; w.iq = false; }   // ★★★ b101 linked stereo NR (above)
+                /* ★★ b102 BINAURAL AM (the pair): LINKED NR on the two ears, run HERE as for AM stereo (a client never NRs two
+                 *  channels — kMono is cleared on these frames), whatever the listener chose for where. Their whistle notch
+                 *  choice cannot be undone on the pair (the pipeline's own notch runs on it), so "het off" is not honoured
+                 *  while binaural. */
+                w.bam = pairOk && f && f->binAm;
+                if (w.bam) { if (f->nrSet) w.nr = f->nrOn; w.iq = false; }
                 if (amFamNow) w.notch = false;   // ★★ b101 the LMS hunter never in the AM family (see kServerNotch above)
                 // ★★ b101 the whistle notch OFF for this listener: their own stream, with what it subtracted added back
-                w.unhet = amFamNow && ch == 1 && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
+                w.unhet = !w.bam && amFamNow && ch == 1 && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
                 /* ★★ b101 ELECTRIC NOTCH: this listener's own stream, the hum taken out FIRST (before AGC New's shelf, the LMS
                  *  notch and NR). Voice modes only; not while the audio is a modem's (DRM, FreeDV, DV, DAB) nor while a decoder
                  *  reads this dial (the hiss ease's hold: data tones are never touched). */
                 w.mains = f && f->mainsOn && mainsMode && !nbTwinBlocked_.load(std::memory_order_relaxed)
                        && !hissDecHold_.load(std::memory_order_relaxed);
                 if (w.mains) w.mainsHz = mainsGridFor(f->mainsHz);
-                if (!w.nr && !w.notch && !w.iq && !w.unhet && !w.mains) { raw.push_back(sk); continue; }
+                if (!w.nr && !w.notch && !w.iq && !w.unhet && !w.mains && !w.bam) { raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
                 //   the server runs)
                 w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
-                const std::string key = std::string(keyPrefix) + (w.iq ? "s:" + si->second + ":iq"
+                // ★★ b102 binaural listeners SHARE a stream (one stereo encode) per identical choice — the key is the choice
+                char bamKey[96] = "";
+                if (w.bam) std::snprintf(bamKey, sizeof bamKey, "bam:%d:%.3f:%d:%d:%d:%d", w.nr ? 1 : 0, w.nr ? w.st : 0.0f,
+                                         w.nr && w.au ? 1 : 0, w.hiss ? 1 : 0, w.mains ? 1 : 0, w.mains ? w.mainsHz : 0);
+                const std::string key = std::string(keyPrefix) + (w.bam ? std::string(bamKey)
+                                                                 : w.iq ? "s:" + si->second + ":iq"
                                                                        : (f && (f->nrSet || f->notchSet || w.unhet || w.mains)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
@@ -24713,9 +24740,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!up) up.reset(new FxStream());
             FxStream& fs = *up;
             fs.lastUsedS = now;
-            if (ch == 2) {   // ★★★ b101 AM stereo: ELECTRIC NOTCH, AGC New's shelf, LINKED NR — every stage on both channels alike
+            if (ch == 2 || gr.w.bam) {   // ★★★ b101 AM stereo / ★★ b102 Binaural AM's pair: ELECTRIC NOTCH, AGC New's shelf, LINKED NR
                 std::vector<float> L((size_t)count), R((size_t)count);
-                for (int i = 0; i < count; i++) { L[i] = data[i].l * g; R[i] = data[i].r * g; }
+                if (gr.w.bam) { for (int i = 0; i < count; i++) { L[i] = pairP[2 * i] * g; R[i] = pairP[2 * i + 1] * g; } }   // the AM trim, as the mono
+                else          { for (int i = 0; i < count; i++) { L[i] = data[i].l * g; R[i] = data[i].r * g; } }
                 const auto t0 = std::chrono::steady_clock::now();
                 if (gr.w.mains) {
                     if (!fs.mains) { fs.mains.reset(new vibedsp::MainsNotch()); fs.mains->configure(AUDIO_SR); }
@@ -24744,6 +24772,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 SideTag t2;
                 t2.side = tag.side;
                 t2.side.flags |= (uint8_t)((gr.w.nr ? kServerNr : 0) | (gr.w.hiss ? kServerHiss : 0));
+                t2.side.flags &= (uint8_t)~kMono;   // ★★ b102 two ears (the pair's frames were tagged from the mono)
                 for (auto& sk : gr.socks) if (tag.socks.count(sk.get())) t2.socks.insert(sk.get());
                 sendAudioPcmSquelchAware(gr.socks, pcm.data(), count, 2, &fs.enc, t2.socks.empty() ? nullptr : &t2);
                 continue;
@@ -24921,6 +24950,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         sharedBinAmMode_.store(binauralAmMode(mode), std::memory_order_relaxed);   // ★★ b101 Binaural AM / I/Q on the one pipeline
         sharedIqSide_.store(binauralIqSide(mode), std::memory_order_relaxed);
         rx.setBinauralAm(binAmShared_.load() && binauralAmMode(mode) && !perClientDsp() && !sharedFxPerListener());
+        // ★★ b102 a shared dial in a Binaural AM mode makes the pair beside the mono for whoever chooses it (onAudioFxPerListener
+        //   re-asserts this per block, so the owner's extras switch takes effect without a retune)
+        rx.setBinauralPair(sharedFxPerListener() && g_vsSharedExtras.load(std::memory_order_relaxed) && binauralAmMode(mode));
         m17Mode_.store(mode == "m17", std::memory_order_relaxed);      // ★ V12 M17: setBandwidth keeps its 12.5 kHz
         dvMode_.store(mode == "dvsig", std::memory_order_relaxed);     // ★ V12 DV signalling likewise
         toneSharedWant.store(mp.kind == ModeParams::NFM && mode != "m17" && mode != "dvsig" && !vsModeBlocked("tone"));   // ★ V12 tone ID (toneFeedShared); "tone" = the owner switched it off
@@ -29438,7 +29470,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 bool changed = false;
                 { std::lock_guard<std::mutex> lk(clientMtx);
                   SessionAudioFx& f = sessionFx_[ses];
-                  changed = f.binIq != iq; f.binIq = iq; }
+                  changed = f.binIq != iq || f.binAm != am; f.binIq = iq; f.binAm = am; }   // ★★ b102 binAm too
                 if (changed) deferHwInfo(sock);
                 return;
             }
@@ -30517,11 +30549,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         j += std::string(",\"nb\":")  + ((haveFx && myFx.nbSet  ? myFx.nbOn  : mine(&ClientDsp::nbOn,  nbOn))  ? "true" : "false");
         j += std::string(",\"nbx\":") + ((haveFx && myFx.nbxSet ? myFx.nbxOn : mine(&ClientDsp::nbxOn, nbxOn)) ? "true" : "false");
         /* ★★ b101 BINAURAL AM / I/Q — THIS listener's, with the modes each applies in (the clients hold no list). Binaural
-         *  AM needs the demodulator: offered on a locked range (their own pipeline) and a one-listener radio, not on a shared
-         *  dial (amModes empty there). Not on an Icom (it demodulates in the radio): not reported at all. */
+         *  AM needs the demodulator: offered on a locked range (their own pipeline) and a one-listener radio, and ★★ b102 on a
+         *  shared dial while the owner's shared-dial extras are on (the dial's pipeline makes the pair beside the mono —
+         *  RxPipeline::setBinauralPair); extras off = amModes empty there, as b101. Not on an Icom (it demodulates in the
+         *  radio): not reported at all. */
         if (!useIcom()) {
-            const bool amOk = myDsp || !sharedFxPerListener();
-            const bool amOn = myDsp ? myDsp->binAm.load() : (!sharedFxPerListener() && binAmShared_.load());
+            const bool sharedAmOk = sharedFxPerListener() && g_vsSharedExtras.load(std::memory_order_relaxed);
+            const bool amOk = myDsp || !sharedFxPerListener() || sharedAmOk;
+            const bool amOn = myDsp ? myDsp->binAm.load()
+                            : sharedFxPerListener() ? (sharedAmOk && haveFx && myFx.binAm) : binAmShared_.load();
             const bool iqOn = myDsp ? myDsp->binIq.load() : (haveFx ? myFx.binIq : (!sharedFxPerListener() && binIqShared_.load()));
             j += ",\"binaural\":{\"amModes\":" + (amOk ? binauralModesJson(true) : std::string("[]"))
                + ",\"iqModes\":" + binauralModesJson(false)
