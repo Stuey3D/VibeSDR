@@ -858,14 +858,22 @@ else()
 endif()
 
 # ── RX888 MkII (EXPERIMENTAL, V12 2026-11-30 — docs/v12/RX888.md) ─────────────────────────────────────────────────
-# ★★★ LINUX amd64 / arm64 ONLY (Stuart: the UberSDR box and its Docker image first). Our own driver on libusb, which
-#     every Linux build already links — no new dependency. The firmware is NOT in the package: it is fetched at first
-#     use, sha256-pinned (vibe_rx888_caps.h). Everywhere else rx888_source.h compiles to its inline stub.
-#  ★ -DVIBE_RX888_FORCE=ON builds it on the Mac too — a compile check only, never shipped.
-option(VIBE_RX888_FORCE "Build the RX888 driver off Linux (compile check)" OFF)
+# ★★★ LINUX amd64 / arm64 AND (b101) THE MAC SERVER (Stuart: "VibeServer on all platforms gets RX888 support including
+#     the mac server"). Our own driver on libusb, which every Linux and Mac build already links statically — no new
+#     dependency. The firmware is NOT in the package: it is fetched at first use, sha256-pinned (vibe_rx888_caps.h).
+#     Everywhere else rx888_source.h compiles to its inline stub (reports no devices — no dead control).
+#  ★ NOT armhf (a Pi 2/3 has no USB 3 and cannot convert 64.8 MS/s), and so not a Pi 4/5 on 32-bit Raspberry Pi OS
+#    either — those owners need the 64-bit OS. Not Android (docs/v12/RX888-ANDROID.md) and not Windows yet.
+#  ★ The Mac: APPLE is always 64-bit; build-app.sh builds arm64 (CMAKE_OSX_ARCHITECTURES), and an x86_64 or universal
+#    configure takes the same branch — the driver has no architecture-specific code beyond vibe_rx888_dsp.h's own
+#    SSE2/AVX2/NEON/scalar paths. The Mac app links vibeserver_core.a (build-app.sh), so the source is in its link too.
+#  ★ -DVIBE_RX888_FORCE=ON builds it anywhere else — a compile check only, never shipped.
+option(VIBE_RX888_FORCE "Build the RX888 driver where it is not shipped (compile check)" OFF)
 set(VIBE_RX888_BUILT FALSE)
 if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8
-    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$") OR VIBE_RX888_FORCE)
+    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
+   OR (APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+   OR VIBE_RX888_FORCE)
   find_path(LIBUSB_INC_RX888 libusb.h PATH_SUFFIXES libusb-1.0
             HINTS "${VIBE_DEPS_PREFIX}/include" "${VIBE_LINUX_DEPS}/include" /opt/homebrew/include /usr/local/include /usr/include)
   if(LIBUSB_INC_RX888)
@@ -874,11 +882,14 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8
     set_source_files_properties("${CPP_DIR}/rx888_source.cpp" PROPERTIES INCLUDE_DIRECTORIES "${LIBUSB_INC_RX888}")
     target_compile_definitions(vibeserver_core PUBLIC VIBE_HAVE_RX888)   # ★ PUBLIC: the shim must see the real class
     message(STATUS "RX888 MkII (EXPERIMENTAL): built (libusb ${LIBUSB_INC_RX888})")
+  elseif(VIBESERVER_STRICT_RADIOS AND (VIBE_LINUX_SELFCONTAINED OR (APPLE AND VIBE_MAC_DEPS)))
+    # ★★ Same guard as the HackRF / USRP: a release for this host class claims the RX888 — never drop it silently.
+    message(FATAL_ERROR "RX888: libusb.h not found under '${VIBE_DEPS_PREFIX}' and VIBESERVER_STRICT_RADIOS is on.")
   else()
     message(STATUS "RX888: libusb.h not found — building without RX888 support")
   endif()
 else()
-  message(STATUS "RX888: Linux amd64 / arm64 only — not built here")
+  message(STATUS "RX888: Linux amd64 / arm64 and the Mac only — not built here")
 endif()
 
 find_library(AIRSPYHF_LIB NAMES airspyhf libairspyhf.a HINTS /opt/homebrew/lib /usr/local/lib /usr/lib)

@@ -10,6 +10,7 @@
 #include "vibe_rx888_dsp.h"
 #include "vibe_rx888_fx3.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -529,9 +530,22 @@ int main() {
         ok(o.rate == 32.4e6 && o.centreHz == 16.2e6 && o.highHz == 32.4e6, "64.8 MS/s → complex 32.4 MS/s centred on 16.2 MHz");
         ok(rx888::adcRateFromConfig(129.6e6) == 129.6e6 && rx888::adcRateFromConfig(64.8e6 / 2) == 64.8e6
            && rx888::adcRateFromConfig(2.4e6) == 64.8e6, "only an explicit 129.6 chooses the wide rate");
-        ok(rx888::xfersInFlight(64.8e6) * rx888::kXferBytes <= 16 * 1024 * 1024 && rx888::xfersInFlight(129.6e6) * rx888::kXferBytes < 16 * 1024 * 1024,
-           "USB in flight within usbfs_memory_mb 16",
-           std::to_string(rx888::xfersInFlight(64.8e6) * rx888::kXferBytes >> 20) + " / " + std::to_string(rx888::xfersInFlight(129.6e6) * rx888::kXferBytes >> 20) + " MB");
+        ok(rx888::xfersInFlight(64.8e6, true) * rx888::kXferBytes <= 16 * 1024 * 1024 && rx888::xfersInFlight(129.6e6, true) * rx888::kXferBytes < 16 * 1024 * 1024,
+           "USB in flight within usbfs_memory_mb 16 (Linux / Android)",
+           std::to_string(rx888::xfersInFlight(64.8e6, true) * rx888::kXferBytes >> 20) + " / " + std::to_string(rx888::xfersInFlight(129.6e6, true) * rx888::kXferBytes >> 20) + " MB");
+        ok(rx888::xfersInFlight(64.8e6, true) == 16 && rx888::xfersInFlight(129.6e6, true) == 24,
+           "the Linux transfer shape is unchanged by the Mac's (16 / 24)");
+        {   // ★★ b101 the Mac: no usbfs cap → a deeper queue, ~100 ms or more of USB at either rate
+            const int m64 = rx888::xfersInFlight(64.8e6, false), m129 = rx888::xfersInFlight(129.6e6, false);
+            const double ms64 = m64 * (double)rx888::kXferBytes / 2.0 / 64.8e6 * 1e3, ms129 = m129 * (double)rx888::kXferBytes / 2.0 / 129.6e6 * 1e3;
+            ok(m64 == 32 && m129 == 48 && ms64 >= 95 && ms129 >= 95 && m129 * rx888::kXferBytes <= 32 * 1024 * 1024,
+               "the Mac keeps ≥ ~100 ms of USB requests queued (32 / 48 × 512 KB)", f2(ms64, "%.0f") + " / " + f2(ms129, "%.0f") + " ms");
+#if defined(__APPLE__)
+            ok(!rx888::kHostUsbfsCap && rx888::xfersInFlight(64.8e6) == 32, "this host (macOS) takes the Mac shape by default");
+#else
+            ok(rx888::kHostUsbfsCap && rx888::xfersInFlight(64.8e6) == 16, "this host (Linux) takes the usbfs shape by default");
+#endif
+        }
         ok((rx888::gpioWord(true, false, false) & rx888::kGpioRandom) && !(rx888::gpioWord(true, true, true) & rx888::kGpioVhfEn)
            && (rx888::gpioWord(false, true, true) & (rx888::kGpioDither | rx888::kGpioBiasHf)) == (rx888::kGpioDither | rx888::kGpioBiasHf),
            "GPIO word: randomiser, dither, HF bias-tee; VHF_EN never");
@@ -554,7 +568,7 @@ int main() {
     std::printf("== converter slack vs a stalled consumer\n");
     {
         auto run = [](double adcHz, int spare, double stallS) {
-            const int inflight = rx888::xfersInFlight(adcHz), total = inflight + spare;
+            const int inflight = rx888::xfersInFlight(adcHz, true), total = inflight + spare;
             rx888::XferQueue q; q.reset(total, inflight);
             const double xferS = (double)rx888::kXferBytes / 2.0 / adcHz, convS = 0.4 * xferS;
             const double stallAt = 0.5, stallEnd = stallAt + stallS;
@@ -585,8 +599,8 @@ int main() {
         const int s64 = rx888::xfersSpare(64.8e6), s129 = rx888::xfersSpare(129.6e6);
         ok(s64 == 32 && s129 == 64, "slack ~130 ms at both ADC rates",
            std::to_string(s64) + " × 4.05 ms / " + std::to_string(s129) + " × 2.02 ms");
-        const double mb64 = (rx888::xfersInFlight(64.8e6) + s64) * (double)rx888::kXferBytes / 1048576.0;
-        const double mb129 = (rx888::xfersInFlight(129.6e6) + s129) * (double)rx888::kXferBytes / 1048576.0;
+        const double mb64 = (rx888::xfersInFlight(64.8e6, true) + s64) * (double)rx888::kXferBytes / 1048576.0;
+        const double mb129 = (rx888::xfersInFlight(129.6e6, true) + s129) * (double)rx888::kXferBytes / 1048576.0;
         ok(mb64 <= 24.0 && mb129 <= 44.0, "transfer buffers in all (reserved; spare pages resident only once used)",
            f2(mb64, "%.0f") + " MB / " + f2(mb129, "%.0f") + " MB");
         for (double adc : {64.8e6, 129.6e6}) {
@@ -605,6 +619,31 @@ int main() {
         const auto deep = run(64.8e6, s64, 0.30);
         ok(deep.drops > 0, "a stall past the slack still drops (oldest first) rather than blocking USB",
            "drops " + std::to_string(deep.drops));
+    }
+
+    /* ★★★ b101 THE USB LINK CHECK (vibe_rx888_caps.h linkVerdict): libusb's speed → open or refuse, and the sentence. */
+    std::printf("== USB link check\n");
+    {
+        for (int sp : {4, 5, 6}) {
+            const auto v = rx888::linkVerdict(sp);
+            ok(v.ok && v.checked && v.message.empty() && v.maxAdcHz == rx888::kRateWide,
+               ("SuperSpeed (" + std::string(rx888::linkSpeedName(sp)) + "): open, both ADC rates").c_str());
+        }
+        for (int sp : {1, 2, 3}) {
+            const auto v = rx888::linkVerdict(sp);
+            ok(!v.ok && v.maxAdcHz == 0 && !v.message.empty(), ("below USB 3 (" + std::string(rx888::linkSpeedName(sp)) + "): refused, no reduced rate").c_str());
+        }
+        const auto u2 = rx888::linkVerdict(3);
+        ok(u2.message.find("USB 2") != std::string::npos && u2.message.find("USB 3 port") != std::string::npos
+           && u2.message.find('\n') == std::string::npos && u2.message.find('"') == std::string::npos
+           && std::count(u2.message.begin(), u2.message.end(), '.') == 1 && u2.message.back() == '.',
+           "USB 2: one plain sentence that names the link and the fix", u2.message);
+        const auto unk = rx888::linkVerdict(0);
+        ok(unk.ok && !unk.checked && unk.message.empty(), "speed not reported: opened, marked unverified (never a false refusal)");
+        rx888::CapsView c; c.linkSpeed = 4;
+        const std::string j = rx888::capsJson(c);
+        ok(j.find("\"usbLink\":\"USB 3 (5 Gb/s)\"") != std::string::npos && j.find("\"fwDir\":\"") != std::string::npos,
+           "hwinfo says the link and this host's firmware folder");
     }
 
     std::printf("\n%d checks, %d failed\n", checks, failures);

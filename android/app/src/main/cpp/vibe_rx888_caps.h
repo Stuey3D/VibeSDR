@@ -114,8 +114,59 @@ inline const char* wideRateNote() {
 
 // ── USB transfer shape (★ within usbfs_memory_mb = 16, the kernel default — never a host change) ───────────────
 constexpr int kXferBytes = 512 * 1024;   // 32 × 16 KB bursts — 4.05 ms at 64.8 MS/s
-/** Transfers kept in flight: 8 MB at 64.8 MS/s (64 ms of slack), 12 MB at 129.6 (48 ms). Both under 16 MB. */
-inline int xfersInFlight(double adcHz) { return adcHz > 100e6 ? 24 : 16; }
+/** ★★ b101 WHETHER THIS HOST HAS LINUX's usbfs CAP. Linux (and Android, which is Linux) refuses submitted transfers past
+ *  usbfs_memory_mb (16 MB by default); macOS has no such cap — its libusb backend hands each transfer to IOKit, which
+ *  maps the buffer as it is. */
+#if defined(__APPLE__)
+constexpr bool kHostUsbfsCap = false;
+#else
+constexpr bool kHostUsbfsCap = true;
+#endif
+/** Transfers kept in flight: 8 MB at 64.8 MS/s (64 ms of slack), 12 MB at 129.6 (48 ms). Both under 16 MB.
+ *  ★★ b101 THE MAC (no usbfs cap): 32 at 64.8 MS/s (16 MB, 129 ms) and 48 at 129.6 (24 MB, 97 ms). Same 512 KB size —
+ *  a whole number of the FX3's 16 KB bursts, and what the Linux path has proven — but twice the queue: on macOS a
+ *  completion travels IOKit → libusb's own run-loop thread → our reaper, one more hop than usbfs, and the FX3's own
+ *  buffers last well under a millisecond at 130 MB/s, so a moment with nothing queued is lost samples. More requests
+ *  queued is the cheap insurance; a Mac has the RAM. UNMEASURED on a radio — the first Mac session checks usbDrops. */
+inline int xfersInFlight(double adcHz, bool usbfsCap = kHostUsbfsCap) {
+    if (!usbfsCap) return adcHz > 100e6 ? 48 : 32;
+    return adcHz > 100e6 ? 24 : 16;
+}
+
+/** ★★★ b101 THE USB LINK CHECK (Stuart: "on a USB 2-only phone offer a reduced rate and SAY so — never silently drop
+ *  samples"). After the firmware device is open the driver asks libusb what speed it linked at and asks this what to do.
+ *  `libusbSpeed` is libusb's enum as an int (0 unknown, 1 low, 2 full, 3 high, 4 super, 5 super-plus, 6 super-plus x2),
+ *  so this header stays free of libusb.h and the test can drive every value.
+ *  ★★ NO REDUCED RATE, AND WHY (decided b101, evaluated): USB 2 carries ~35–40 MB/s in practice, so the ADC would have to
+ *     run at ≤ ~16–18 MS/s. The firmware's STARTADC would clock it there (the LTC2208 is rated from 1 MS/s), but the
+ *     RX888 MkII's own input filter is built for the 129.6 MS/s Nyquist (~60 MHz): at 16.2 MS/s everything from 8.1 MHz
+ *     to 60 MHz — the upper half of HF, plus any FM that leaks — would fold, mirrored, onto 0–8.1 MHz. That is not a
+ *     reduced radio, it is a broken one, unless the owner fits an 8 MHz low-pass first. It would also be a third span
+ *     through the locked range, the benchmark, the band plan and background decoding. So USB 2 is REFUSED, in one plain
+ *     sentence, rather than offered as something that would look like a faulty receiver.
+ *  ★ UNKNOWN (a host libusb that cannot tell) is allowed, with a note in the log: refusing a radio that may well be on
+ *    USB 3 would be worse than the drop counters that would then say so. */
+struct LinkVerdict {
+    bool ok = true;            // open it
+    bool checked = true;       // false = the speed was not reported (ok, unverified)
+    double maxAdcHz = kRateWide;
+    std::string message;       // empty when ok; else the owner's sentence (Setup page radio status)
+};
+inline const char* linkSpeedName(int s) {
+    switch (s) { case 1: return "USB 1.1 low speed"; case 2: return "USB 1.1"; case 3: return "USB 2";
+                 case 4: return "USB 3 (5 Gb/s)"; case 5: return "USB 3 (10 Gb/s)"; case 6: return "USB 3 (20 Gb/s)";
+                 default: return "unknown"; }
+}
+inline LinkVerdict linkVerdict(int libusbSpeed) {
+    LinkVerdict v;
+    if (libusbSpeed >= 4) return v;                                   // SuperSpeed or faster: both rates
+    if (libusbSpeed <= 0) { v.checked = false; return v; }            // not reported: allowed, unverified
+    v.ok = false; v.maxAdcHz = 0;
+    v.message = std::string("This RX888 is connected at ") + linkSpeedName(libusbSpeed)
+              + " speed, which cannot carry its 130 MB/s stream - plug it into a USB 3 port (usually blue or marked SS) "
+                "with a USB 3 cable, directly or through a USB 3 hub.";
+    return v;
+}
 /** ★★ b101 THE CONVERTER'S SLACK, BY TIME (2026-12-04). Extra buffers for the converter's queue (not submitted, so not
  *  counted by usbfs): what lies between a completed transfer and the oldest-dropped rule. It was 8 at every rate — 32 ms
  *  at 64.8 MS/s and only 16 ms at 129.6 — and the live server (RX888 MkII, 32.4 MS/s locked, 72 background picture
@@ -636,6 +687,7 @@ struct CapsView {
     double ovrPerSec = 0;                  // over-range samples in the last second
     unsigned clipWinPerMin = 0;            // clipping windows in the last minute
     double stableS = -1;                   // seconds since the last clipping window (−1 none yet)
+    int linkSpeed = 0;                     // ★ b101 libusb's speed enum for the open radio (linkSpeedName)
 };
 inline std::string fmt(const char* f, double v) { char b[64]; std::snprintf(b, sizeof b, f, v); return b; }
 inline std::string capsJson(const CapsView& c) {
@@ -650,6 +702,12 @@ inline std::string capsJson(const CapsView& c) {
     j += ",\"clockHz\":" + fmt("%.3f", c.clockOutHz);
     j += ",\"fw\":\"" + (c.fwMajor >= 0 ? std::to_string(c.fwMajor) + "." + std::to_string(c.fwMinor) : std::string()) + "\"";
     j += ",\"fwSource\":\"" + c.fwSource + "\"";
+    /* ★★ b101 THE OWNER'S FIRMWARE FOLDER ON THIS HOST — /etc/vibeserver/rx888-firmware on Linux, ~/Library/Application
+     *  Support/VibeServer/rx888-firmware on a Mac — so the Setup page names the real one (it said the Linux path alone). */
+    {
+        std::string d; for (char ch : ownerFirmwareDir()) { if (ch == '"' || ch == '\\') d += '\\'; if ((unsigned char)ch >= 0x20) d += ch; }
+        j += ",\"fwDir\":\"" + d + "\"";
+    }
     j += ",\"hwModel\":" + std::to_string(c.hwModel);
     j += ",\"att\":" + fmt("%.1f", c.attCode * 0.5);
     j += ",\"vga\":" + fmt("%.1f", vgaDb(c.vgaCode));
@@ -663,6 +721,7 @@ inline std::string capsJson(const CapsView& c) {
     j += ",\"ovrPerSec\":" + fmt("%.0f", c.ovrPerSec);
     j += ",\"clipWinPerMin\":" + std::to_string(c.clipWinPerMin);
     j += ",\"stableS\":" + fmt("%.0f", c.stableS);
+    j += ",\"usbLink\":\"" + std::string(linkSpeedName(c.linkSpeed)) + "\"";
     j += ",\"usbDrops\":" + std::to_string((unsigned long long)c.usbDrops);
     j += ",\"convDrops\":" + std::to_string((unsigned long long)c.convDrops);
     j += "}";

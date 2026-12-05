@@ -1,6 +1,6 @@
 // RX888 MkII capture source for VibeServer — EXPERIMENTAL (V12, 2026-11-30). docs/v12/RX888.md.
 //
-// ★★★ LINUX ONLY (amd64 / arm64), for Stuart's UberSDR box and its Docker image first. Compiled where CMake sets
+// ★★★ LINUX amd64 / arm64 AND (b101) THE MAC SERVER — Stuart's UberSDR box and its Docker image first. Compiled where CMake sets
 //     VIBE_HAVE_RX888; everywhere else this header is the INLINE STUB at the bottom, which reports zero devices — so no
 //     other build offers an RX888 (no dead control — AGENTS.md). Written against published facts (RX888-RESEARCH.md §4)
 //     and NOT YET RUN AGAINST A RADIO: the first radio session (docs/v12/RX888.md "First radio session") runs
@@ -121,6 +121,7 @@ public:
     int fwMajor() const { return fwMajor_; }
     int fwMinor() const { return fwMinor_; }
     int hwModel() const { return hwModel_; }
+    int linkSpeed() const { return linkSpeed_; }
     std::string fwSource() const { return fwSource_; }
     double clockHz() const { return clockHz_; }
     bool clockByHost() const { return clockByHost_; }
@@ -164,12 +165,13 @@ private:
     std::vector<int> gainList_;
     std::string serial_, fwSource_;
     int fwMajor_ = -1, fwMinor_ = -1, hwModel_ = -1;
+    int linkSpeed_ = 0;   // ★ b101 libusb_get_device_speed of the firmware device (vibe_rx888_caps.h linkVerdict)
     double clockHz_ = 0; bool clockByHost_ = false;
     std::atomic<bool> agcOn_{true};   // ★★ b101 read by the gain worker (rx888_source.cpp) as well
     Rx888Options opt_;   // ★ survives close()/open() — the watchdog's reopen keeps the owner's switches
 };
 
-#else   // ── not a Linux amd64/arm64 build: the inline stub ──────────────────────────────────────────────────────
+#else   // ── not a Linux amd64/arm64 or Mac build: the inline stub ──────────────────────────────────────────────────────
 
 class Rx888Source {
 public:
@@ -184,8 +186,8 @@ public:
     static bool resolveFirmware(std::vector<uint8_t>&, std::string&, std::string& err) { err = "no RX888 support in this build"; return false; }
     static bool fetchFirmware(std::string& err) { err = "no RX888 support in this build"; return false; }
     static bool resetToBootloader(const std::string&, std::string& err) { err = "no RX888 support in this build"; return false; }
-    bool open(int, double, int, std::string& err) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 only)"; return false; }
-    bool openSerial(const std::string&, double, int, std::string& err) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 only)"; return false; }
+    bool open(int, double, int, std::string& err) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 and the Mac only)"; return false; }
+    bool openSerial(const std::string&, double, int, std::string& err) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 and the Mac only)"; return false; }
     void close() {}
     bool isOpen() const { return false; }
     void setSink(IqSink) {}

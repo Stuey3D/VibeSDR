@@ -54060,7 +54060,7 @@ int LocalSdrShim::startUsrp(int index,
 int LocalSdrShim::startRx888(int index, const std::string& serial, double sampleRate, int gainTenthDb,
                              int fftSize, double fftRate, const std::string& mode, std::string& err) {
     (void)fftSize;
-    if (!vibe::Rx888Source::compiledIn()) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 only)"; return -1; }
+    if (!vibe::Rx888Source::compiledIn()) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 and the Mac only)"; return -1; }
     std::lock_guard<std::mutex> life(g_lifecycle);
     if (p) { LOGI("stale shim found on RX888 start — tearing down"); stopLocked(); }
     const double adc = sampleRate > 100e6 ? vibe::rx888::adcRateFromConfig(sampleRate) : vibe::rx888::adcForOutput(sampleRate);
