@@ -47346,15 +47346,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                             for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
                         }
                         vibe::rx888::CapsView c; rx888->fillCaps(c);
-                        char b[384];
+                        char b[448];
                         /* ★★ b101 + the RMS-steered loop's figures: rmsDbfs (last second), target, over-range samples a
                          *  second, clipping windows in the last minute, "stable for" (s since the last clipping window). */
                         std::snprintf(b, sizeof b, "{\"type\":\"rx888stat\",\"agc\":%d,\"att\":%.1f,\"vga\":%.1f,"
                                       "\"peakDbfs\":%.1f,\"clips\":%llu,\"usbDrops\":%llu,\"convDrops\":%llu,"
-                                      "\"rmsDbfs\":%.1f,\"agcTarget\":%d,\"ovrPerSec\":%.0f,\"clipWinPerMin\":%u,\"stableS\":%.0f}",
+                                      "\"rmsDbfs\":%.1f,\"agcTarget\":%d,\"ovrPerSec\":%.0f,\"clipWinPerMin\":%u,\"stableS\":%.0f,"
+                                      "\"linkLimited\":%s,\"adcRate\":%.0f,\"stepped\":%s}",   // ★★ b101 the USB 2 reduced rate, said on the line
                                       c.agc ? 1 : 0, c.attCode * 0.5, vibe::rx888::vgaDb(c.vgaCode), c.peakDbfs,
                                       (unsigned long long)c.clips, (unsigned long long)c.usbDrops, (unsigned long long)c.convDrops,
-                                      c.rmsDbfs, c.agcTarget, c.ovrPerSec, c.clipWinPerMin, c.stableS);
+                                      c.rmsDbfs, c.agcTarget, c.ovrPerSec, c.clipWinPerMin, c.stableS,
+                                      c.linkLimited ? "true" : "false", c.adcRate, (!c.stepNote.empty() || !usbStepNoteNow().empty()) ? "true" : "false");
                         for (auto& pr : allSpecPeers()) sendText(pr.sock, b);
                     }
                 }
