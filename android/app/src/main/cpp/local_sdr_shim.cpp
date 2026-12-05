@@ -2086,6 +2086,9 @@ static std::string vsGuardBuild() {
 #endif
 }
 /** ★ Set when boot() found a crash before the persist handler existed — see setConfigPersistHandler. */
+// ★★★ b101 the USB step-down hook (vibe_usb_link.h) — defined beside setUsbStepDownHook, used by the watchdog.
+static void usbStepDownCall(const std::string& drv, double from, double to, const std::string& why);
+static std::string usbStepNoteNow();
 static std::string        g_rateGuardLatePatch;   // ★ guarded by g_vsConfigMtx — see setRateGuardBase
 /** ★ The pre-beta95 give-back (setRateGuardBase): 1 = the rate switch, 2 = ISM at 2.56 — read once by the daemon,
  *  whose config was loaded before the patch landed (rateGuardGaveBack). */
@@ -47355,6 +47358,66 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         for (auto& pr : allSpecPeers()) sendText(pr.sock, b);
                     }
                 }
+                /* ★★★ b101 NEVER SILENTLY DROP SAMPLES ON A SLOW LINK (vibe_usb_link.h DropJudge; Stuart 12-05). An RX888 or a
+                 *  USRP on USB 2 runs at a reduced rate; if even that loses samples — buffers dropped, or fewer arriving than
+                 *  the rate (the radio's own FIFO overflowing says nothing else) — and the rate is bound by the link, the host
+                 *  is asked ONCE to step it down to the next rate and restart there (setUsbStepDownHook). Below the link-bound
+                 *  share, or at the lowest rate, there is nothing a lower rate would cure: the radio's hwinfo says so instead.
+                 *  Fed once a second; a paused stream or a reopen starts the judge again (it resets on a gap or a counter that
+                 *  went back). ★ USB 3 is never judged here: its drops are counted and shown as they always were. */
+                {
+                    static vibe::usblink::DropJudge usbJudge;
+                    static double usbJudgeAt = 0;
+                    const double tJ = nowSecs();
+                    if (tJ - usbJudgeAt >= 1.0) {
+                        usbJudgeAt = tJ;
+                        if (useRx888() && rx888 && rx888->linkLimited()) {
+                            vibe::rx888::CapsView c; rx888->fillCaps(c);
+                            const double adc = rx888->adcRate();
+                            if (usbJudge.feed(tJ, c.usbDrops + c.convDrops, rx888->samplesIn(), adc)) {
+                                const double next = vibe::usblink::stepDown(rx888->offeredAdcRates(), adc);
+                                const bool bound = vibe::usblink::linkBound(adc, vibe::rx888::kBytesPerSample, rx888->linkSpeed());
+                                LOGI("RX888: losing samples at %.1f MS/s on %s (%s)%s", adc / 1e6, vibe::rx888::linkSpeedName(rx888->linkSpeed()),
+                                     usbJudge.why.c_str(), next > 0 && bound ? " — stepping down" : " — nothing lower would cure it; said");
+                                if (next > 0 && bound) {
+                                    rx888->setStepNote(vibe::rx888::stepDownNote(adc, next, usbJudge.why) + " Restarting the radio now.");
+                                    usbStepDownCall("rx888", adc, next, usbJudge.why);
+                                } else {
+                                    rx888->setStepNote(vibe::rx888::stillDroppingNote(adc, usbJudge.why));
+                                    usbStepDownCall("rx888", adc, 0, usbJudge.why);
+                                }
+                                for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
+                            }
+                        } else if (useUsrp() && usrp && usrp->usbSpeed() > 0 && usrp->usbSpeed() < 3) {
+                            const double r = usrp->rateHz();
+                            const double age = usrp->secondsSinceLastRx();
+                            // ★ UHD counts no samples for us: the overflows ('O') are the evidence; delivery is taken as whole
+                            const uint64_t fakeSamples = (uint64_t)(tJ * r);
+                            if (age < 2.0 && r > 0 && usbJudge.feed(tJ, usrp->overflowsTotal(), fakeSamples, r)) {
+                                std::vector<double> rl; for (uint32_t x : usrp->sampleRates()) rl.push_back((double)x);
+                                const double next = vibe::usblink::stepDown(rl, r);
+                                const int ls = vibe::usrpcaps::toLibusb(usrp->usbSpeed());
+                                const bool bound = vibe::usblink::linkBound(r, vibe::usrpcaps::kBytesPerSample, ls);
+                                LOGI("USRP: overflowing at %.3f MS/s on USB 2 (%s)%s", r / 1e6, usbJudge.why.c_str(),
+                                     next > 0 && bound ? " — stepping down" : " — not the link's rate; said");
+                                char nb[400];
+                                if (next > 0 && bound)
+                                    std::snprintf(nb, sizeof nb, "It overflowed at %s MS/s on this USB 2 link (%s), so VibeServer stepped it "
+                                                  "down to %s MS/s. Choosing another rate tries again. Restarting the radio now.",
+                                                  vibe::usblink::msps(r).c_str(), usbJudge.why.c_str(), vibe::usblink::msps(next).c_str());
+                                else
+                                    std::snprintf(nb, sizeof nb, "It is overflowing at %s MS/s (%s) - below what USB 2 can carry, so the "
+                                                  "host is busy or the port is shared; a lower rate in Setup or a USB 3 port cures it.",
+                                                  vibe::usblink::msps(r).c_str(), usbJudge.why.c_str());
+                                LocalSdrShim::setUsbStepNote(nb);
+                                usbStepDownCall("usrp", r, next > 0 && bound ? next : 0, usbJudge.why);
+                                for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
+                            }
+                        } else {
+                            usbJudge.reset();
+                        }
+                    }
+                }
                 /* ★★ A RADIO BEING RETUNED IS ALLOWED A LONGER PAUSE. 3 s of silence is the
                  *    unplugged-dongle figure; an RSP that had a tuner write inside the last 3 s
                  *    gets 8 s before it is called stalled, so a block-stepping burst is never
@@ -52629,6 +52692,19 @@ void LocalSdrShim::setBenchmarkHandlers(BenchRunFn run, BenchGetFn get) {
     std::lock_guard<std::mutex> lk(g_vsBenchMtx);
     g_vsBenchRun = std::move(run);
     g_vsBenchGet = std::move(get);
+}
+
+/* ★★★ b101 THE STEP-DOWN HOOK (vibe_usb_link.h) — see LocalSdrShim::setUsbStepDownHook. */
+static std::mutex g_usbStepMtx;
+static LocalSdrShim::UsbStepDownHook g_usbStepHook;
+static std::string g_usbStepNote;
+void LocalSdrShim::setUsbStepDownHook(UsbStepDownHook hook) { std::lock_guard<std::mutex> lk(g_usbStepMtx); g_usbStepHook = std::move(hook); }
+void LocalSdrShim::setUsbStepNote(const std::string& note) { std::lock_guard<std::mutex> lk(g_usbStepMtx); g_usbStepNote = note; }
+static std::string usbStepNoteNow() { std::lock_guard<std::mutex> lk(g_usbStepMtx); return g_usbStepNote; }
+static void usbStepDownCall(const std::string& drv, double from, double to, const std::string& why) {
+    LocalSdrShim::UsbStepDownHook h;
+    { std::lock_guard<std::mutex> lk(g_usbStepMtx); h = g_usbStepHook; }
+    if (h) h(drv, from, to, why);
 }
 
 void LocalSdrShim::setRadioBusyHook(RadioBusyHook hook) {
@@ -59671,6 +59747,7 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
         auto& r = *p->rx888;
         vibe::rx888::CapsView c;
         r.fillCaps(c);
+        if (c.stepNote.empty()) c.stepNote = usbStepNoteNow();   // ★ b101 a step-down remembered from before this start
         std::string ser;   // ★ a USB serial string — kept to what a JSON string can carry as it is
         for (char ch : r.serial()) if (std::isalnum((unsigned char)ch) || ch == '-' || ch == '_') ser += ch;
         char head[256];
@@ -59697,6 +59774,9 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
         c.antennaLocked = vsAntennaLocked();
         u.fillOptionView(c);   // ★ V12 the owner's options: what the radio offers, what is in force, ref/GPS lock
         c.gateHz = vibe::usrpcaps::gateHzFor(vibe::usrpcaps::rateGate()); c.gateLocked = vibe::usrpcaps::rateGate().locked;
+        // ★★ b101 the link, said (vibe_usrp_caps.h usbNote) — and a step-down's words (the DropJudge / the host's cap)
+        c.usbNote = vibe::usrpcaps::usbNote(c.usbSpeed, c.rates.empty() ? 8e6 : (double)*std::max_element(c.rates.begin(), c.rates.end()));
+        c.stepNote = usbStepNoteNow();
         return vibe::usrpcaps::capsJson(c);
     }
     if (!p->useSdrplay()) {

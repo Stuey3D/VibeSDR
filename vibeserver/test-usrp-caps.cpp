@@ -71,6 +71,30 @@ int main() {
     ok(nearestRate(r2, 2048000.0, Host::Arm64) == 2048000u && nearestRate(r3, 2048000.0, Host::X86_64) == 2048000u,
        "DAB's 2.048 MS/s is offered exactly (it was 2.0 -> readback fail -> 2.4: two re-rates every DAB block change)");
 
+    std::printf("== the USB link (b101, vibe_usb_link.h — the same rule as the RX888)\n");
+    {
+        ok(toLibusb(2) == vibe::usblink::kHigh && toLibusb(3) == vibe::usblink::kSuper && toLibusb(0) == vibe::usblink::kUnknown,
+           "this radio's speed scale maps onto libusb's");
+        ok(vibe::usblink::fits(8e6, kBytesPerSample, vibe::usblink::kHigh) && !vibe::usblink::fits(10e6, kBytesPerSample, vibe::usblink::kHigh),
+           "8 MS/s of sc16 (32 MB/s) fits USB 2's 35 MB/s; 10 does not — the old typed 8 MS/s top, now derived");
+        const std::string n2 = usbNote(2, 8e6);
+        ok(n2.find("USB 2") != std::string::npos && n2.find("8 MS/s") != std::string::npos && n2.find("USB 3 port") != std::string::npos
+           && n2.find("power supply") != std::string::npos && usbNote(3, 16e6).empty() && usbNote(0, 8e6).empty(),
+           "USB 2: the words name the link, the top, the fix and the B210's power; none on USB 3 or unknown", n2);
+        linkCap() = 5e6;
+        const auto c2 = ratesFor(2), c3 = ratesFor(3);
+        ok(!c2.empty() && c2.back() == 5000000u && c3.back() == 16000000u, "a remembered step-down caps USB 2 (5 MS/s), never USB 3");
+        ok(vibe::usblink::stepDown(std::vector<double>(r2.begin(), r2.end()), 8e6) == 5e6, "the step from 8 MS/s is 5");
+        ok(vibe::usblink::linkBound(8e6, kBytesPerSample, vibe::usblink::kHigh) && vibe::usblink::linkBound(5e6, kBytesPerSample, vibe::usblink::kHigh)
+           && !vibe::usblink::linkBound(4e6, kBytesPerSample, vibe::usblink::kHigh), "link-bound on USB 2 above 4.4 MS/s; at 4 a drop is the host's");
+        linkCap() = 0;
+        ok(ratesFor(2).back() == 8000000u, "no cap: 8 MS/s again");
+        CapsView c; c.usbSpeed = 2; c.rates = ratesFor(2); c.usbNote = usbNote(2, 8e6); c.stepNote = "It overflowed at 8 MS/s";
+        const std::string j = capsJson(c);
+        ok(j.find("\"usbNote\":\"This USRP is connected at USB 2") != std::string::npos && j.find("\"stepNote\":\"It overflowed") != std::string::npos,
+           "hwinfo carries the link note and the step-down");
+    }
+
     std::printf("== gain\n");
     const auto g = gainList(0, 76, 1);   // UHD 4.9.0.1's AD9361 RX range (ad9361_ctrl.hpp)
     ok(g.size() == 77 && g.front() == 0 && g.back() == 760, "0-76 dB in 1 dB steps = 77 entries, in tenths");

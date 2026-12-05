@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 #include <sys/stat.h>
+#include <algorithm>
+#include "vibe_usb_link.h"   // ★ b101 link speed → allowed rates → words (shared with the RX888)
 
 namespace vibe {
 namespace usrpcaps {
@@ -116,6 +118,24 @@ inline const std::vector<uint32_t>& gatedRates() {
                                              40000000u, 50000000u, 56000000u };
     return g;
 }
+/** ★★★ b101 THE LINK's SHARE OF THE RULE (vibe_usb_link.h — the same one the RX888 uses; Stuart 12-05: "RX888 offer limited
+ *  rates same for the B210 and other USB 3 WideBand SDR's"). One sc16 sample is 4 bytes; USB 2's sustained budget is
+ *  35 MB/s, so the top that fits is 8 MS/s (32 MB/s) — the figure this file always used, now derived rather than typed.
+ *  This radio's speed scale is its own (0 unknown, 1 USB 1.1, 2 USB 2, 3 USB 3); toLibusb maps it for vibe_usb_link.h. */
+constexpr double kBytesPerSample = 4.0;
+inline int toLibusb(int usbSpeed) { return usbSpeed >= 3 ? usblink::kSuper : usbSpeed == 2 ? usblink::kHigh : usbSpeed == 1 ? usblink::kFull : usblink::kUnknown; }
+/** ★★ A STEP-DOWN REMEMBERED FOR A USB 2 LINK (main.cpp reads it from the cap file before the radio opens; the shim's
+ *  DropJudge wrote it when the chosen rate lost samples there). 0 = none. Applies only below USB 3. */
+inline double& linkCap() { static double c = 0; return c; }
+/** The owner's words for a USRP on USB 2 — the link, why, what to do. Plain ASCII (hwinfo JSON). */
+inline std::string usbNote(int usbSpeed, double topHz) {
+    if (usbSpeed >= 3 || usbSpeed <= 0) return "";
+    char top[32]; std::snprintf(top, sizeof top, "%g", topHz / 1e6);
+    return std::string("This USRP is connected at ") + (usbSpeed == 2 ? "USB 2" : "USB 1.1")
+         + ", which carries about 35 MB/s: rates above " + top + " MS/s (" + top + " MHz of spectrum) are not offered. "
+           "Plug it into a USB 3 port for up to 16 MS/s, and more where this machine's benchmark allows. A B210 may also "
+           "need its external power supply on USB 2.";
+}
 inline std::vector<uint32_t> ratesFor(int usbSpeed, double gateHz = 0, double keepHz = 0) {
     /* ★★ 2.048 MS/s IS LISTED (V12, 2026-11-04): DAB's own rate, an exact 32.768 MHz / 16 on the AD9361. Without it DAB
      *  asked for 2.048, got the nearest (2.0), failed its readback and fell to 2.4 — two re-rates on entry, and two more
@@ -123,9 +143,16 @@ inline std::vector<uint32_t> ratesFor(int usbSpeed, double gateHz = 0, double ke
     static const uint32_t all[] = { 1000000u, 2000000u, 2048000u, 2400000u, 3200000u, 4000000u, 5000000u,
                                     8000000u, 10000000u, 12500000u, 16000000u };
     // ★ Unknown speed (0) is treated as USB 2 — the conservative reading, never the optimistic one.
-    const uint32_t top = usbSpeed >= 3 ? 16000000u : 8000000u;
+    // ★★ b101 USB 2's top is what fits its budget (vibe_usb_link.h): 8 MS/s — less a remembered step-down (linkCap).
+    uint32_t top = 16000000u;
+    if (usbSpeed < 3) {
+        top = 0;
+        for (uint32_t r : all) if (usblink::fits(r, kBytesPerSample, usblink::kHigh)) top = std::max(top, r);
+        if (linkCap() > 0 && linkCap() < top) top = (uint32_t)linkCap();
+    }
     std::vector<uint32_t> out;
     for (uint32_t r : all) if (r <= top) out.push_back(r);
+    if (out.empty()) out.push_back(all[0]);
     if (usbSpeed >= 3)
         for (uint32_t r : gatedRates())
             if ((gateHz > 0 && r <= gateHz + 0.5) || (keepHz > 0 && std::fabs((double)r - keepHz) < 1.0)) out.push_back(r);
@@ -485,6 +512,8 @@ struct CapsView {
     std::string optionsNote;              // a saved choice the radio refused, in words ("" = none)
     // ★ V12 the rate gate (ratesFor): the highest wide rate this machine's benchmark passed, and which path judged it
     double gateHz = 0; bool gateLocked = false;
+    // ★★ b101 the link, said (usbNote) — and a step-down or still-dropping sentence from the DropJudge
+    std::string usbNote, stepNote;
 };
 inline std::string jsonQ(const std::string& s) {
     std::string o = "\"";
@@ -552,6 +581,8 @@ inline std::string capsJson(const CapsView& c) {
     }
     if (c.rxBwHz > 0) { char b[48]; std::snprintf(b, sizeof b, ",\"rxBwHz\":%.0f", c.rxBwHz); j += b; }
     if (!c.optionsNote.empty()) j += ",\"optionsNote\":" + jsonQ(c.optionsNote);
+    if (!c.usbNote.empty()) j += ",\"usbNote\":" + jsonQ(c.usbNote);
+    if (!c.stepNote.empty()) j += ",\"stepNote\":" + jsonQ(c.stepNote);
     j += ",\"hasBiasT\":false,\"noDirectSampling\":true,\"noTunerBw\":true,\"experimental\":true}";
     return j;
 }
