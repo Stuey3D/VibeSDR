@@ -118,6 +118,7 @@ flags_for() {
     test-watch|test-watch-cost) echo "-O2 -I $VDSP -I $KISS -lpthread" ;;   # ★ V12 VFO A/B (vibe_watch.h)
     # ★★ b101 BINAURAL AM (SyncAm L = lower / R = upper) + BINAURAL I/Q (vibedsp/binaural_iq.h) — separation, level, 90°, cost
     test-binaural-am-iq)   echo "-O2 -I $VDSP -I $KISS" ;;
+    test-binaural-coherence) echo "-O2 -I $VDSP" ;;   # ★★ b102 Binaural AM coherence hiss filter (vibedsp/binaural_coherence.h)
     test-am-sync)          echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 SAM / ECSS / AM stereo / AM auto bandwidth (amsync.cpp)
     test-dsb)              echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 b101 DSB — carrier recovered from the sidebands (amsync.cpp Det::DSB)
     test-auto-bw)          echo "-O2 -I $VDSP -I $KISS" ;;
@@ -497,6 +498,7 @@ deps_for() {
     test-passband-cost)   echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
+    test-binaural-coherence) echo "$VDSP/binaural_coherence.cpp $VDSP/third_party/pffft/pffft.c" ;;
     test-pll-iq)          echo "$VDSP/ddc.cpp $VDSP/iqclean.cpp" ;;
     test-am-sync)         echo "$VDSP/amsync.cpp $VDSP/ddc.cpp $VDSP/fft.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-dsb)             echo "$VDSP/amsync.cpp $VDSP/ddc.cpp $VDSP/fft.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
