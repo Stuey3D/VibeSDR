@@ -25,7 +25,7 @@ ok(/useState\(true\);\n  useEffect\(\(\) => \{ AsyncStorage\.getItem\(OTHER_RADI
 ok(/on \? AsyncStorage\.removeItem\(OTHER_RADIOS_KEY_APP\) : AsyncStorage\.setItem\(OTHER_RADIOS_KEY_APP, '0'\)/.test(sc), '…written per client, never sent to the server');
 ok(/otherRadiosOffered\(\{ mine: mapRadio\.mine, radioCount: mapRadio\.count, viewer: asViewer,/.test(sc), 'the switch: only with 2+ sources, never on the viewer');
 ok(/const asSessOk = sessionOffered\(\{ viewer: asViewer, onRadio: true \}\)/.test(sc), 'THIS SESSION: never on the viewer');
-ok(/n: c\.id === 'airports' \|\| c\.id === 'areas' \? undefined : showN\[c\.id\] \?\? undefined, colour: LIVE_CHIP_COLOUR\[c\.id\]/.test(sc), 'SHOW: every chip carries its count and colour (the web\'s)');
+ok(/n: c\.id === 'airports' \|\| c\.id === 'areas'(?: \|\| c\.id === 'sondetracks')? \? undefined : showN\[c\.id\] \?\? undefined, colour: LIVE_CHIP_COLOUR\[c\.id\]/.test(sc), 'SHOW: every chip carries its count and colour (the web\'s)');
 ok(/\.\.\.\(asOthersOffered \? \[\{ id: OTHER_RADIOS_CHIP, label: OTHER_RADIOS_LABEL, words: OTHER_RADIOS_WORDS \}\] : \[\]\)/.test(sc) && /if \(id === OTHER_RADIOS_CHIP\) \{ mapOthersSet\(v\); return; \}/.test(sc),
    'the OTHER RADIOS ON THIS SERVER chip after the layer chips, its own handler');
 ok(/withSession\(navWin \? \(ship\.ranges \?\? \[\]\) : \[\], asSessOk\)/.test(sc) && /if \(id === SESSION_ID\) \{ setAsSess\(true\); return; \}/.test(sc), 'THIS SESSION beside the maritime window (ALL | THIS SESSION where none)');
