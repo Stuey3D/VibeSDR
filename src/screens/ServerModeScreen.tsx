@@ -325,6 +325,8 @@ import { advertiseServer, stopAdvertiseRtlTcp } from '../services/mdns';
 import { keepAvailLocal, keepGate, keepMirror, keepMigrate, keepName, keepParse, keepSatWords, keepRateWords, keepBase, keepModeSwitch, singleOptionsLocal, singleFromTicks, singleWords, MAP_AVMAR, MAP_AMATEUR, KEEP_GROUP_WORDS, type KeepMap,
          keepBgMigrate, keepBgNormal, keepMapKeepMirror, keepIsmOrder, keepIsmDefault, keepIsCombo } from '../utils/keepRun';
 import { dabOwnText } from '../utils/dabOwnStation';   // ★★★ b101-setup-parity
+import AntennaPortsSetup from '../components/AntennaPortsSetup';   // ★★★ b101-setup-parity the Antenna ports card
+import { antInUse, antPortsParse } from '../utils/antennaPorts';
 import { rateGuardIsBad, rateGuardLine, type RateGuardState } from '../services/rateGuard';
 import * as NM from '../utils/newModes';   // ★★★ beta96 new modes off on a restricted radio
 // ★★★ beta96 SERVER CHOICE (b96-serverchoice, docs/v12/SERVER-CHOICE.md): START/STOP at the top, the device-only password /
@@ -511,7 +513,7 @@ const K = {
   dcRepair: 'vs_dcrepair', sharedExtras: 'vs_sharedextras', dabOwnStation: 'vs_dabown',
   idleGrace: 'vs_idlegrace', alwaysOn: 'vs_alwayson', antenna: 'vs_antenna', antennaIcon: 'vs_antennaicon', antSwitch: 'vs_antswitch', antRanges: 'vs_antranges', antFilters: 'vs_antfilters',
   antNames: 'vs_antnames', antPorts: 'vs_antports',
-  antCover: 'vs_antcover',   // ★★ b101 the Setup page's ANTENNA PORTS group (`antennaPorts` JSON: coverage, order, auto) — kept, never edited here   // ★ V12 per-port names, and the ports the radio last listed
+  antCover: 'vs_antcover',   // ★★ b101 the Setup page's ANTENNA PORTS group (`antennaPorts` JSON: in use, default, auto rows, return, hfDual) — ★★★ b101-setup-parity edited here (AntennaPortsSetup)   // ★ V12 per-port names, and the ports the radio last listed
   adminPw: 'vs_adminpw', adminPwCleared: 'vs_adminpw_cleared',   // ★★★ b101 the owner emptied it on purpose
   uncomp: 'vs_uncompressed', limitMin: 'vs_sessionlimit',
   advanced: 'vs_advanced', maxUsers: 'vs_maxusers',
@@ -760,8 +762,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  stopped. The app knows no radio's ports of its own. */
   const [antNames, setAntNames] = useState('');
   const [antPorts, setAntPorts] = useState<string[]>([]);
-  /** ★★ b101 `antennaPorts` (the remote Setup page's Antenna ports card) — the screen has no editor, it only KEEPS it so a
-   *  Start does not wipe what the page set (check-remote-keys: every page-set key is taken back). */
+  /** ★★ b101 `antennaPorts` (the Setup page's Antenna ports card) — ★★★ b101-setup-parity edited here too (AntennaPortsSetup),
+   *  and sent by every Start (check-remote-keys: every page-set key is taken back). */
   const [antCover, setAntCover] = useState('');
   /**
    * ★★★ HOW WILL THIS RADIO BE USED — and it is asked FIRST in Advanced, because it decides which
@@ -5336,8 +5338,22 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               description.
             </Text>
             {/* ★★ What it covers and which filters are fitted (Stuart, 2026-10-09: "no option to say it has an FM filter"). */}
-            <AntennaBandsEditor ranges={antRanges} filters={antFilters} C={C} F={F}
-              onChange={(r, f) => { setAntRanges(r); setAntFilters(f); }} />
+            {/* ★★★ b101-setup-parity ONE BLOCK PER AERIAL, as the Setup page's antDetailBlocks: an HF+ Dual Port's two band inputs, or
+                each port in use on a radio with several (rows tagged [port]); else the single block. */}
+            {(() => {
+              const ap = antPortsParse(antCover);
+              const blocks = radio?.driver === 'airspyhf' && ap.hfDual ? [{ port: 'HF', title: 'HF Antenna' }, { port: 'VHF', title: 'VHF Antenna' }]
+                : antPorts.length >= 2 && !antSwitch.enabled ? antPorts.filter((p) => antInUse(ap, p)).map((p) => ({ port: p, title: 'Antenna ' + p })) : [];
+              if (!blocks.length) return (
+                <AntennaBandsEditor ranges={antRanges} filters={antFilters} C={C} F={F}
+                  onChange={(r, f) => { setAntRanges(r); setAntFilters(f); }} />);
+              return blocks.map((b) => (
+                <View key={b.port} style={{ borderTopWidth: 1, borderTopColor: C.border, marginTop: 10, paddingTop: 8 }}>
+                  <Text style={[styles.hint, { color: C.text, fontFamily: F }]}>{b.title}</Text>
+                  <AntennaBandsEditor port={b.port} ranges={antRanges} filters={antFilters} C={C} F={F}
+                    onChange={(r, f) => { setAntRanges(r); setAntFilters(f); }} />
+                </View>));
+            })()}
             {/* ★★ V12 A NAME FOR EACH OF THE RADIO'S OWN PORTS — one box per port the radio listed (hwinfo `antennas`), for
                 every driver with more than one input. Listeners then pick "Discone (RX2)". Not with an external switch:
                 its antennas are named in the switch section above. Applied live while serving. */}
@@ -5365,6 +5381,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 the bare port; an empty box shows just the port.
               </Text>
             </>)}
+            {/* ★★★ b101-setup-parity THE ANTENNA PORTS CARD (the Setup page's #antPortCard) — in use, default, automatic switching,
+                return to default; the HF+ Dual Port tick. Not with an external switch (its antennas are the switch section's). */}
+            {!antSwitch.enabled && (
+              <AntennaPortsSetup C={C} F={F} json={antCover} onChange={setAntCover} ports={antPorts} driver={radio?.driver ?? 'rtl'}
+                names={portNamesFrom((() => { try { return JSON.parse(antNames || '{}'); } catch { return {}; } })())} />)}
   </>) : null;
   const secBody_power = (<>
             {/* ★★★ POWER DOWN WHEN NOBODY IS LISTENING — ON by default, and it never lets the

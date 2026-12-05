@@ -9,6 +9,8 @@
 import fs from 'node:fs';
 import * as N from '../src/utils/bgInRange';
 import { dabOwnText } from '../src/utils/dabOwnStation';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+declare const require: any;
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; if (!c || process.env.VERBOSE) console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -23,6 +25,8 @@ function grab(name: string): string {
   for (let j = page.indexOf('{', m.index); j < page.length; j++) {
     const ch = page[j];
     if (q) { if (ch === '\\') { j++; continue; } if (ch === q) q = ''; continue; }
+    if (ch === '/' && page[j + 1] === '/') { j = page.indexOf('\n', j); continue; }            // ★ a comment's apostrophe is not a quote
+    if (ch === '/' && page[j + 1] === '*') { j = page.indexOf('*/', j + 2) + 1; continue; }
     if (ch === '"' || ch === "'" || ch === '`') q = ch;
     else if (ch === '{') depth++;
     else if (ch === '}' && --depth === 0) return page.slice(m.index, j + 1);
@@ -96,6 +100,38 @@ for (const b of benches) for (const slots of [0, 3, 12]) for (const vt of [undef
 
 console.log('── 5. DAB own station\'s note ──');
 for (const s of [-1, 0, 1]) for (const n of [0, 2, 8]) for (const lim of [1, 4, 8]) ok(P.dabOwnText(s, n, lim) === dabOwnText(s, n, lim), `dabOwnText(${s}, ${n}, ${lim})`);
+
+console.log('── 5b. the Antenna ports card ──');
+{
+  const A = require('../src/utils/antennaPorts');
+  const aSrc = ['const antPortRows = new WeakMap();', konst('AP_UNIT', '{', '}'), konst('AP_UNAME', '{', '}'),
+    ...['antHz', 'antLegacyRows', 'antRowFromHz', 'antPortsState', 'antInUse', 'antAutoRowHz', 'antPortsCommit', 'antAutoMsg'].map(grab)].join('\n');
+  // eslint-disable-next-line no-new-func
+  const PA: any = new Function('$', `${aSrc}\nreturn { antRowFromHz, antPortsState, antInUse, antAutoRowHz, antPortsCommit, antAutoMsg };`)(
+    (id: string) => (id === 'antAutoMsg' ? (globalThis as any).__msgEl : null));
+  for (const [lo, hi, u] of [[87.5e6, 108e6, ''], [0, 1e12, ''], [3e9, 1e12, ''], [530e3, 1.7e6, ''], [144e6, 146e6, 'MHz'], [7e6, 7.3e6, 'kHz'], [1e9, 2e9, '']] as [number, number, string][])
+    ok(same(PA.antRowFromHz(lo, hi, u, 'A'), A.antRowFromHz(lo, hi, u, 'A')), `antRowFromHz(${lo}, ${hi}, ${u})`);
+  for (const row of [{ from: '87.5', to: '108', unit: 'MHz', port: 'A' }, { from: '0', to: '', unit: 'MHz', port: 'B' }, { from: '10', to: '5', unit: 'kHz', port: 'A' },
+                     { from: 'x', to: '1', unit: 'MHz', port: 'A' }, { from: '1', to: '2', unit: 'THz', port: 'A' }])
+    ok(same(PA.antAutoRowHz(row), A.antAutoRowHz(row)), `antAutoRowHz(${JSON.stringify(row)})`);
+  const stored = ['', 'junk', '{"inUse":["A","B"],"default":"B","auto":true,"returnDefault":true,"rows":[{"lo":0,"hi":30000000,"unit":"MHz","port":"A"},{"lo":30000000,"hi":1000000000000,"port":"B"}]}',
+                  '{"inUse":[],"default":"","auto":false,"returnDefault":false,"rows":[],"hfDual":true}', '{"auto":true,"rows":[{"lo":"x","hi":1,"port":"A"},{"lo":5,"hi":9,"port":3}]}'];
+  for (const j of stored) {
+    const r: any = { antennaPorts: j, antennaMap: '' };
+    PA.antPortsState(r); PA.antPortsCommit(r);
+    ok(r.antennaPorts === A.antPortsCollect({ ...A.antPortsParse(j), saved: true }), `antennaPorts round trip: ${j.slice(0, 40) || '(never set)'}`);
+    for (const port of ['A', 'B', 'C']) ok(PA.antInUse(PA.antPortsState({ antennaPorts: j }), port) === A.antInUse(A.antPortsParse(j), port), `antInUse ${port} for ${j.slice(0, 30)}`);
+  }
+  const rowsCase = '{"inUse":[],"auto":true,"rows":[{"lo":0,"hi":30000000,"port":"A"},{"lo":20000000,"hi":40000000,"port":"B"}]}';
+  const r2: any = { antennaPorts: rowsCase };
+  const st2 = PA.antPortsState(r2); st2.rows.push({ from: '9', to: '3', unit: 'MHz', port: 'A' });
+  (globalThis as any).__msgEl = { textContent: '', style: {} }; PA.antAutoMsg(r2);
+  const mine = A.antPortsParse(rowsCase); mine.rows.push({ from: '9', to: '3', unit: 'MHz', port: 'A' });
+  ok((globalThis as any).__msgEl.textContent === A.antAutoMsgText(mine) && /overlap/.test(A.antAutoMsgText(mine)), `antAutoMsg: "${A.antAutoMsgText(mine)}"`);
+  const t = A.antToggleInUse(A.antPortsParse('{"default":"B"}'), ['A', 'B', 'C'], 'B', false);
+  ok(same(t.inUse, ['A', 'C']) && t.def === '' && A.antToggleInUse(A.antPortsParse('{"inUse":["A"]}'), ['A', 'B'], 'A', false).inUse[0] === 'A',
+     'a port untick: the default goes with it; the last port in use stays (the page\'s rule)');
+}
 
 console.log('── 6. the native editor\'s wiring ──');
 const ed = read('src/components/BgInRangeSetup.tsx'), bg = read('src/components/BackgroundDecodingSetup.tsx'), vs = read('src/services/vibeServer.ts');

@@ -25,33 +25,44 @@ type FilterRow = { kind: FilterKind | ''; lo: string; hi: string; unit: BandUnit
 const KINDS: FilterKind[] = ['bandpass', 'bandstop', 'highpass', 'lowpass'];
 const UNITS: BandUnit[] = ['kHz', 'MHz'];
 
-const rangesFrom = (t: string): RangeRow[] => parseAntennaRanges(t).map((r) => ({
+/* ★★★ b101-setup-parity ONE AERIAL'S ROWS (`port`; '' = the untagged ones a one-aerial radio has). The Setup page writes a block
+ *  per aerial on a radio with several, each row tagged "[port] …" (antennaRanges / antennaFilters, vibe_setup_page.h
+ *  antDetailBlocks). This editor used to read every row as its own and write them all back untagged — one edit on the phone
+ *  collapsed the page's per-aerial blocks into one. Now it edits its own aerial's rows and carries every other row as it was. */
+const rangesFrom = (t: string, port = ''): RangeRow[] => parseAntennaRanges(t).filter((r) => (r.port || '') === port).map((r) => ({
   name: r.name, lo: fmtInUnit(r.loHz, r.unit), hi: fmtInUnit(r.hiHz, r.unit), unit: r.unit }));
-const filtersFrom = (t: string): FilterRow[] => parseAntennaFilters(t).map((f) => ({
+const filtersFrom = (t: string, port = ''): FilterRow[] => parseAntennaFilters(t).filter((f) => (f.port || '') === port).map((f) => ({
   kind: f.kind, unit: f.unit, name: f.name,
   lo: f.kind === 'lowpass' ? fmtInUnit(f.hiHz, f.unit) : fmtInUnit(f.loHz, f.unit),
   hi: f.kind === 'bandstop' || f.kind === 'bandpass' ? fmtInUnit(f.hiHz, f.unit) : '' }));
-const rangesText = (rows: RangeRow[]) => formatAntennaRanges(parseAntennaRanges(
-  rows.filter((r) => r.lo.trim() && r.hi.trim()).map((r) => `${r.lo.trim()}-${r.hi.trim()}${r.unit} ${r.name.trim()}`).join('; ')));
-const filtersText = (rows: FilterRow[]) => formatAntennaFilters(parseAntennaFilters(
+const tag = (port: string) => (port ? `[${port}] ` : '');
+const join = (a: string, b: string) => [a, b].filter(Boolean).join('; ');
+/** This aerial's finished rows (tagged), after every OTHER aerial's rows exactly as stored. */
+const rangesText = (rows: RangeRow[], port = '', all = '') => formatAntennaRanges(parseAntennaRanges(join(
+  formatAntennaRanges(parseAntennaRanges(all).filter((r) => (r.port || '') !== port)),
+  rows.filter((r) => r.lo.trim() && r.hi.trim()).map((r) => `${tag(port)}${r.lo.trim()}-${r.hi.trim()}${r.unit} ${r.name.trim()}`).join('; '))));
+const filtersText = (rows: FilterRow[], port = '', all = '') => formatAntennaFilters(parseAntennaFilters(join(
+  formatAntennaFilters(parseAntennaFilters(all).filter((f) => (f.port || '') !== port)),
   rows.filter((f) => f.kind && f.lo.trim() && ((f.kind !== 'bandstop' && f.kind !== 'bandpass') || f.hi.trim()))
-      .map((f) => `${f.kind} ${f.kind === 'bandstop' || f.kind === 'bandpass' ? `${f.lo.trim()}-${f.hi.trim()}` : f.lo.trim()}${f.unit} ${f.name.trim()}`)
-      .join('; ')));
+      .map((f) => `${tag(port)}${f.kind} ${f.kind === 'bandstop' || f.kind === 'bandpass' ? `${f.lo.trim()}-${f.hi.trim()}` : f.lo.trim()}${f.unit} ${f.name.trim()}`)
+      .join('; '))));
 
-export default function AntennaBandsEditor({ ranges, filters, onChange, C, F }: {
+export default function AntennaBandsEditor({ ranges, filters, onChange, C, F, port = '' }: {
   ranges: string; filters: string; onChange: (ranges: string, filters: string) => void; C: Colours; F: string;
+  /** ★★★ b101-setup-parity whose rows these are ('' = untagged — a radio with one aerial). */
+  port?: string;
 }) {
-  const [rr, setRr] = useState<RangeRow[]>(() => rangesFrom(ranges));
-  const [fr, setFr] = useState<FilterRow[]>(() => filtersFrom(filters));
+  const [rr, setRr] = useState<RangeRow[]>(() => rangesFrom(ranges, port));
+  const [fr, setFr] = useState<FilterRow[]>(() => filtersFrom(filters, port));
   const [presets, setPresets] = useState<'' | 'range' | 'filter'>('');
   // ★ Re-read when the stored text arrives (the screen loads it after mount) — but never over the owner's own typing.
-  const last = useRef({ r: rangesText(rangesFrom(ranges)), f: filtersText(filtersFrom(filters)) });
+  const last = useRef({ r: rangesText(rangesFrom(ranges, port), port, ranges), f: filtersText(filtersFrom(filters, port), port, filters) });
   useEffect(() => {
-    if (ranges !== last.current.r) { setRr(rangesFrom(ranges)); last.current.r = ranges; }
-    if (filters !== last.current.f) { setFr(filtersFrom(filters)); last.current.f = filters; }
-  }, [ranges, filters]);
+    if (ranges !== last.current.r) { setRr(rangesFrom(ranges, port)); last.current.r = ranges; }
+    if (filters !== last.current.f) { setFr(filtersFrom(filters, port)); last.current.f = filters; }
+  }, [ranges, filters, port]);
   const emit = (r: RangeRow[], f: FilterRow[]) => {
-    const rt = rangesText(r), ft = filtersText(f);
+    const rt = rangesText(r, port, ranges), ft = filtersText(f, port, filters);
     last.current = { r: rt, f: ft };
     onChange(rt, ft);
   };
