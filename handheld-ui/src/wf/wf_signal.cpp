@@ -23,6 +23,13 @@ static constexpr double FLOOR_FREEZE_SPAN_HZ = 25000;
 static constexpr double FLOOR_CLIMB_MAX = 12;
 static constexpr double MIN_RANGE_DB = 30;
 static constexpr double MAX_SLEW_DB_PER_SEC = 40;
+// ★★ The few-giants waterfall ceiling (signalProcessor.ts WF_GIANT_* — the why lives there): on HF, when a FEW bins are
+//    giants, only the WATERFALL's top follows the 98th percentile and they clip to white. Otherwise bit-identical.
+static constexpr double WF_GIANT_PCT = 0.98;
+static constexpr double WF_GIANT_GAP_DB = 12;
+static constexpr double WF_GIANT_SPAN_DB = 45;
+static constexpr double WF_GIANT_HF_HZ = 30e6;
+static constexpr double WF_GIANT_HEAD_DB = 0;
 
 static inline double sgn(double x) { return x > 0 ? 1 : x < 0 ? -1 : 0; }
 
@@ -47,7 +54,7 @@ double SignalProcessor::slewFloor(double want, double now) {
 
 void SignalProcessor::reset() {
   haveBufs_ = false; peakOn_ = false;
-  minHistory_.clear(); maxHistory_.clear();
+  minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear();
   lastFrameMs_ = 0; prevCenterHz_ = 0;
 }
 
@@ -59,7 +66,7 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
   // 0. view change: drop stale range samples, adopt the next measurement outright
   if (centerHz > 0 && bwHz > 0) {
     const bool moved = std::fabs(centerHz - lastCenterHz_) > bwHz * 0.25 || std::fabs(bwHz - lastBwHz_) > lastBwHz_ * 0.05;
-    if (moved && lastBwHz_ > 0) { maxHistory_.clear(); minHistory_.clear(); adoptRange_ = true; }
+    if (moved && lastBwHz_ > 0) { maxHistory_.clear(); wfMaxHistory_.clear(); minHistory_.clear(); adoptRange_ = true; }
     lastCenterHz_ = centerHz; lastBwHz_ = bwHz;
   }
   // 0a. buffers
@@ -68,21 +75,21 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
     peakOn_ = false;
     tmp_.assign(n, 0); normRow_.assign(n, 0); outRow_.assign(n, 0); outSpec_.assign(n, 0); outPeak_.assign(n, 0);
     peakLine_.assign(n, 0);
-    minHistory_.clear(); maxHistory_.clear(); hasFrozen_ = false;
+    minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear(); hasFrozen_ = false;
     haveBufs_ = true;
   }
   // 0b. settings flush
   if (settingsVerApp_ != settingsVer_) {
     settingsVerApp_ = settingsVer_;
     std::memcpy(dbAvg_.data(), bins, n * sizeof(float));
-    minHistory_.clear(); maxHistory_.clear(); hasFrozen_ = false;
+    minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear(); hasFrozen_ = false;
   }
   // 0c. band flush
   if (centerHz != 0 && prevCenterHz_ != 0 && bwHz > 0 && std::fabs(centerHz - prevCenterHz_) > bwHz * BAND_FLUSH_FRAC) {
     std::memcpy(dbAvg_.data(), bins, n * sizeof(float));
     std::memcpy(specSmooth_.data(), bins, n * sizeof(float));
     peakOn_ = false;
-    minHistory_.clear(); maxHistory_.clear(); hasFrozen_ = false;
+    minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear(); hasFrozen_ = false;
   }
   if (centerHz != 0) prevCenterHz_ = centerHz;
 
@@ -94,7 +101,7 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
   } else std::memcpy(dbAvg_.data(), bins, n * sizeof(float));
 
   // 2. auto-range
-  if (s.manual) { actualMinDb_ = s.manualMinDb; actualMaxDb_ = s.manualMaxDb; }
+  if (s.manual) { actualMinDb_ = s.manualMinDb; actualMaxDb_ = s.manualMaxDb; wfMaxDb_ = actualMaxDb_; }
   else {
     uint32_t* hist = dbHist_;
     std::memset(hist, 0, sizeof(dbHist_));
@@ -126,17 +133,36 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
         for (int b = 299; b >= 0; b--) { accTop += hist[b]; if (accTop > drop) { peakDb = b - 280; break; } }
       }
       const double targetMax = std::ceil(peakDb + RANGE_MARGIN);
+      // the few-giants test — the same histogram, walked from the top to the WF_GIANT_PCT percentile
+      double wfTargetMax = targetMax;
+      {
+        const double above = count - std::floor(count * WF_GIANT_PCT);
+        if (above >= 1 && centerHz > 0 && centerHz < WF_GIANT_HF_HZ) {
+          double accTop = 0, pctDb = peakDb;
+          for (int b = 299; b >= 0; b--) { accTop += hist[b]; if (accTop >= above) { pctDb = b - 280; break; } }
+          if (peakDb - pctDb >= WF_GIANT_GAP_DB && peakDb - floorDb >= WF_GIANT_SPAN_DB)
+            wfTargetMax = std::min(targetMax, std::ceil(pctDb + WF_GIANT_HEAD_DB + RANGE_MARGIN));
+        }
+      }
 
       maxHistory_.push_back({ targetMax, now });
       while (!maxHistory_.empty() && (now - maxHistory_.front().ts > MAX_HISTORY_MS || maxHistory_.front().ts > now)) maxHistory_.pop_front();
       double sumMax = 0; for (const Sample& x : maxHistory_) sumMax += x.value;
       const double wantMaxDb = sumMax / maxHistory_.size() - s.autoContrast;
-      if (lastMaxAt_ == 0 || !std::isfinite(actualMaxDb_) || adoptRange_) actualMaxDb_ = wantMaxDb;
+      // the waterfall ceiling's own history — the SAME ops, so equal inputs give an equal result
+      wfMaxHistory_.push_back({ wfTargetMax, now });
+      while (!wfMaxHistory_.empty() && (now - wfMaxHistory_.front().ts > MAX_HISTORY_MS || wfMaxHistory_.front().ts > now)) wfMaxHistory_.pop_front();
+      double sumWf = 0; for (const Sample& x : wfMaxHistory_) sumWf += x.value;
+      const double wantWfMaxDb = sumWf / wfMaxHistory_.size() - s.autoContrast;
+      if (lastMaxAt_ == 0 || !std::isfinite(actualMaxDb_) || adoptRange_) { actualMaxDb_ = wantMaxDb; wfMaxDb_ = wantWfMaxDb; }
       else {
         const double dt = lastMaxAt_ != 0 ? std::max(0.0, std::min(0.25, (now - lastMaxAt_) / 1000)) : 0.05;
         const double maxStep = MAX_SLEW_DB_PER_SEC * dt;
         const double delta = wantMaxDb - actualMaxDb_;
         actualMaxDb_ += std::fabs(delta) <= maxStep ? delta : sgn(delta) * maxStep;
+        if (!std::isfinite(wfMaxDb_)) wfMaxDb_ = actualMaxDb_;
+        const double wDelta = wantWfMaxDb - wfMaxDb_;
+        wfMaxDb_ += std::fabs(wDelta) <= maxStep ? wDelta : sgn(wDelta) * maxStep;
       }
       lastMaxAt_ = now;
 
@@ -158,6 +184,10 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
   const double minRange = std::isfinite(s.minRangeDb) && s.minRangeDb > 0 ? s.minRangeDb : MIN_RANGE_DB;
   if (actualMaxDb_ - actualMinDb_ < minRange) actualMaxDb_ = actualMinDb_ + minRange;
   const double dbRange = actualMaxDb_ - actualMinDb_;
+  // the waterfall ceiling: the same minimum window, never past today's ceiling (a NaN lands there too)
+  if (wfMaxDb_ - actualMinDb_ < minRange) wfMaxDb_ = actualMinDb_ + minRange;
+  if (!(wfMaxDb_ <= actualMaxDb_)) wfMaxDb_ = actualMaxDb_;
+  const double wfRange = wfMaxDb_ - actualMinDb_;
 
   // 4. spatial 5-tap [1,2,3,2,1]/9
   float* tmp = tmp_.data();
@@ -195,7 +225,7 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
       const double cur = spec[j];
       pk[j] = (float)(cur > pk[j] ? cur : (double)pk[j] - PEAK_DECAY_DB_PER_S * dtSec);
     }
-    const double nrm = std::max(0.0, std::min(1.0, ((double)tmp[j] + brightDb - actualMinDb_) / dbRange));
+    const double nrm = std::max(0.0, std::min(1.0, ((double)tmp[j] + brightDb - actualMinDb_) / wfRange));
     double mag = nrm * 255;
     mag = mag < CLIP_THRESHOLD ? 0 : ((mag - CLIP_THRESHOLD) / (255 - CLIP_THRESHOLD)) * 255;
     norm[j] = (float)(mag / 255);
@@ -213,7 +243,7 @@ ProcessedFrame SignalProcessor::process(const float* bins, int n, double centerH
       outPeak_[j] = (float)std::max(0.0, std::min(1.0, (np + sf) * sp));
     } else outPeak_[j] = 0;
   }
-  return { out, outSpec_.data(), outPeak_.data(), n, actualMinDb_, actualMaxDb_ };
+  return { out, outSpec_.data(), outPeak_.data(), n, actualMinDb_, actualMaxDb_, wfMaxDb_ };
 }
 
 }  // namespace wf

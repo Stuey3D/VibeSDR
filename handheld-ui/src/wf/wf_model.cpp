@@ -119,7 +119,7 @@ void WaterfallModel::pushFrameDb(const float* db, int n, double centreHz, double
   if (onClock) {
     const long long id = ++clockSeq_;
     CombFrame& slot = clockFrames_[id];
-    slot.row.assign(frame.row, frame.row + frame.n); slot.c = rowCentre; slot.h = rowHzBin; slot.k = dbPerUnit(frame.dbMin, frame.dbMax);
+    slot.row.assign(frame.row, frame.row + frame.n); slot.c = rowCentre; slot.h = rowHzBin; slot.k = dbPerUnit(frame.dbMin, frame.wfDbMax);   // ★ the waterfall range (few giants)
     clockSetRate(clock_, rowTarget, now);
     /* ★★ THE A/V HOLD (Stuart, 2026-11-07: "dont forget to align the waterfall and spectrum … I noticed earlier they
      *    appeared slightly out of sync"). The speaker now holds ~150 ms (vibe_local_speaker.h, the web clients' jitter
@@ -264,7 +264,7 @@ void WaterfallModel::pushRow(const uint8_t* srcRow, int srcN, double rowCenterHz
     const double w = traceW_;   // (the app's frameCfg.width — the same width the trace is sampled at)
     layer_->fadeTx = w > 0 ? std::max(2.0, std::min(24.0, 6.0 * RING_W / w)) : 6;
     layerWriteRow(*layer_, slot, wideSt_.get(), placedStart_, placedSpan_, now,
-                  makeToIdx(proc_.dbMin(), proc_.dbMax(), proc_.settings().wfBrightness, wideSt_ ? wideSt_->off : 0));
+                  makeToIdx(proc_.dbMin(), proc_.wfDbMax(), proc_.settings().wfBrightness, wideSt_ ? wideSt_->off : 0));
     fanRow(fan_, ring_.data(), RING_W, slot, RING_ROWS);
   }
   frameCount_ += 1;
