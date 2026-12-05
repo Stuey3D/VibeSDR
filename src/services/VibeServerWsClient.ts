@@ -997,9 +997,10 @@ export abstract class VibeServerWsClient {
   nrRouteNow(): NrRoute { return nrRoute('vibeserver', this.clientNrV, clientNrState(this.uuid).fresh); }
   /** The level Adaptive is running at on the PHONE (client route), NaN otherwise — the badge's NRnn. */
   clientNrLive(): number { return this.nrRouteNow() === 'client' ? clientNrState(this.uuid).live : NaN; }
+  /** ★★★ b101 the phone engine's live level and when it last came (a stale one: the engine is idle on these frames) */
+  clientNrLiveAt(): { live: number; at: number } { const st = clientNrState(this.uuid); return { live: st.live, at: st.liveAt }; }
   /** Tell the native pump what to run — only when it is OUR pump (a second server rides its own voice, server NR). */
   private _pushClientNr() {
-    this._pushClientHiss();
     if (this.clientNrV < 1 || !nativeOwnedBy(this.uuid)) return;
     const w = this.nrWant;
     try {
@@ -1188,23 +1189,10 @@ export abstract class VibeServerWsClient {
   setBinaural(am: boolean, iq: boolean) { this._sendCtl(binauralMessage(am, iq)); }
   /** ★ NFM audio: true = Voice (300 Hz-3 kHz), false = Raw. Same wire word as the web: `nfmvoice`. */
   setNfmVoice(on: boolean) { this._sendCtl({ type: 'nfmvoice', on }); }
-  /** ★★ b101 AGC NEW (true) / OLD (false) — the audio menu's AGC row; the web's `agcnew`. This listener's own. On a shared
-   *  tuner the phone applies the shelf the server sends with each frame (vibe_nr_side.h v2 — VibeClientNr.kt /
-   *  VibePowerModule.swift), so the native pump is told too. */
   /** ★★ b101 the WHISTLE NOTCH (the server's vibedsp/het_notch.h) — what AUTO NOTCH switches in the AM family. */
   setHetNotch(on: boolean) { this._sendCtl({ type: 'hetnotch', on }); }
   /** ★★ b101 ELECTRIC NOTCH (the server's vibedsp/mains_notch.h) — this listener's; hz omitted = keep the grid it has. */
   setMainsNotch(on: boolean, hz?: 50 | 60) { this._sendCtl(hz ? { type: 'mainsnotch', on, hz } : { type: 'mainsnotch', on }); }
-  setAgcNew(on: boolean) { this.agcNewWant = on; this._sendCtl({ type: 'agcnew', on }); this._pushClientHiss(); }
-  /** The server's report (no message back): the pump follows the radio's word. */
-  noteAgcNew(on: boolean) { if (on === this.agcNewWant) return; this.agcNewWant = on; this._pushClientHiss(); }
-  private agcNewWant = true;
-  private _pushClientHiss() {
-    if (!nativeOwnedBy(this.uuid)) return;
-    try {
-      (VibePowerModule as unknown as { setVibeClientHiss?: (on: boolean) => void } | null)?.setVibeClientHiss?.(this.agcNewWant);
-    } catch { /* an older native build: no shelf on the phone (the server's stream is unchanged — AGC Old) */ }
-  }
   /** ★ Direct sampling on a REMOTE RTL — the web's dsSeg. The app's handler went only to its own
    *  local dongle, so on a networked server the control did nothing. 0 off, 1 I, 2 Q. */
   setHwDirectSampling(v: 0 | 1 | 2) { this._sendCtl({ type: 'directSampling', value: v }); }
@@ -3392,7 +3380,7 @@ export abstract class VibeServerWsClient {
       //     that HAS the treatment but does not talk about it, so default ON rather than OFF.
       if (typeof msg.wsp === 'boolean' || typeof msg.ims === 'boolean'
           || typeof msg.ceq === 'boolean' || typeof msg.nb === 'boolean'
-          || typeof msg.autobw === 'boolean' || typeof msg.nfmvoice === 'boolean' || typeof msg.agcNew === 'boolean'
+          || typeof msg.autobw === 'boolean' || typeof msg.nfmvoice === 'boolean'
           || typeof msg.hetNotch === 'boolean' || typeof msg.mainsNotch === 'boolean') {
         this.callbacks.onFmDsp?.({
           wsp: msg.wsp !== false, ims: msg.ims !== false,
@@ -3400,7 +3388,6 @@ export abstract class VibeServerWsClient {
           autobw: typeof msg.autobw === 'boolean' ? msg.autobw : undefined,
           nbx: typeof msg.nbx === 'boolean' ? msg.nbx : undefined,
           nfmVoice: typeof msg.nfmvoice === 'boolean' ? msg.nfmvoice : undefined,
-          agcNew: typeof msg.agcNew === 'boolean' ? msg.agcNew : undefined,   // ★★ b101 AGC New / Old (absent = not offered)
           hetNotch: typeof msg.hetNotch === 'boolean' ? msg.hetNotch : undefined,   // ★★ b101 the whistle notch (absent = not offered)
           mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH (absent = not offered)
           mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,

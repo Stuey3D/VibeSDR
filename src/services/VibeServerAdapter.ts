@@ -13,6 +13,7 @@ import { WFM_MIN_BW_HZ } from './sdrProtocol';
 import type { BackendCallbacks, BackendCapabilities, BackendKind, SDRBackend } from './SDRBackend';
 import { toHttpUrl } from '../utils/serverUrl';
 import type { WholeKind } from './wholeModeResume';
+import { nrLiveShown } from './clientNrMode';   // ★★★ b101 Adaptive NR's level on either route (audit 12-05 #14b)
 
 const VIBESERVER_CAPS: BackendCapabilities = {
   profiles:       false,
@@ -241,9 +242,11 @@ export class VibeServerAdapter implements SDRBackend {
   /** ★★★ Adaptive NR's strength in use (sig.nrLive) — NaN when stale, off, or an older server. */
   nrLive(maxAgeMs = 1500): number {
     const c = this.client;
-    // ★★★ b101: on the CLIENT route the phone's own VoiceNR is the one adapting — its level, not the server's
-    if (c.nrRouteNow() === 'client') return c.clientNrLive();
-    return Number.isFinite(c.sigNrLive) && Date.now() - c.sigAt <= maxAgeMs ? c.sigNrLive : NaN;
+    // ★★★ b101: on the CLIENT route the phone's own VoiceNR adapts — its level while it runs; where it stands down (stereo AM,
+    //     the server's linked NR on the frame — kServerNr) its level would freeze, so the server's sig.nrLive (nrLiveShown)
+    const now = Date.now();
+    const srv = Number.isFinite(c.sigNrLive) && now - c.sigAt <= maxAgeMs ? c.sigNrLive : NaN;
+    return nrLiveShown(c.nrRouteNow(), c.clientNrLiveAt(), srv, now, maxAgeMs);
   }
   /** ★★★ beta93 VFO B's own NR / auto notch / blanker — both halves (client method AND this passthrough). */
   setVfoBDsp(d: { nr?: boolean; nrStrength?: number; notch?: boolean; nbx?: boolean }) { this.client.setVfoBDsp(d); }

@@ -151,6 +151,8 @@ export interface LocalHardwarePanelProps {
   /** ★★ b101 the RX888's AGC STATUS line (utils/rx888Status.ts — "VibeAGC · ATT −0.0 dB · VGA 23.1 dB · level … · over-ranges
    *  0/s …"), amber past the over-range budget; null = not an RX888, or nothing reported yet. */
   rx888Status?: { text: string; amber: boolean } | null;
+  /** ★★ b101 GAIN HISTORY: open the SERVER ADMIN page at the RX888's charts (the owner, with a ticket) — undefined = no row */
+  onRx888History?: () => void;
   /** ★★★ THE CONVERTER IN FRONT OF THIS RADIO — absent (and the section undrawn) wherever it
    *  cannot apply. The PARENT decides that: local USB, rtl_tcp and SpyServer get one; a
    *  VibeServer does not, because its owner sets a converter on the radio's own setup page and
@@ -1581,6 +1583,19 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               <Text style={styles.section}>AGC STATUS</Text>
               <Text style={[styles.note, { fontVariant: ['tabular-nums'] }, p.rx888Status.amber && { color: '#FFB020' }]}
                     accessibilityLabel={`AGC status: ${p.rx888Status.text}`}>{p.rx888Status.text}</Text>
+            </>
+          )}
+          {/* ★★ b101 GAIN HISTORY (the web's row): the last hour and 24 h of gain, level and over-ranges live on the SERVER
+              ADMIN page — an RX888 only, and only for the signed-in owner (the page needs the admin ticket) */}
+          {!!p.onRx888History && p.radio?.driver === 'rx888' && (
+            <>
+              <Text style={styles.section}>GAIN HISTORY</Text>
+              {/* nav-registered: slot() in its style */}
+              <TouchableOpacity style={[styles.adminBtn, { alignSelf: 'flex-start' }, slot(() => p.onRx888History?.()) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]}
+                onPress={p.onRx888History} accessibilityRole="link"
+                accessibilityLabel="Gain history: the last hour and the last 24 hours of gain, level and over-ranges, on the SERVER ADMIN page">
+                <Text style={styles.adminBtnTxt}>{'SERVER ADMIN \u2192'}</Text>
+              </TouchableOpacity>
             </>
           )}
           {p.isSpy && <Text style={styles.note}>

@@ -1161,6 +1161,8 @@ export class AudioPlayer {
   cnrAt: 'client' | 'server' = 'server';
   /** Adaptive NR's strength in use on the client engine (−1 = not running here) — the status badge's live level. */
   cnrLive = -1;
+  /** ★★★ b101 when cnrLive last came (ms): the engine reports only while it RUNS the NR — stale = idle on these frames */
+  cnrLiveAt = 0;
   onClientNrAt?: (at: 'client' | 'server') => void;
   private cnrWant: ClientNrWant = { nr: false, strength: 0.5, auto: false, notch: false };
   private cnrModule: WebAssembly.Module | null = null;
@@ -1218,7 +1220,7 @@ export class AudioPlayer {
     if (doHiss) this.hissMain.apply(l, r, 48000, side.hissDb, side.hissHz);
     const ran = ch === 1 && !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);   // ★★ b101 mono only (the Worker's rule)
     if (!ran && !doHiss) return pcm;
-    if (ran && this.cnrWant.auto && this.cnrWant.nr) this.cnrLive = this.cnrEngine!.live();
+    if (ran && this.cnrWant.auto && this.cnrWant.nr) { this.cnrLive = this.cnrEngine!.live(); this.cnrLiveAt = Date.now(); }
     const out = new Int16Array(frames * ch);
     const q = (x: number) => { const v = Math.round(x * 32767); return v < -32768 ? -32768 : (v > 32767 ? 32767 : v); };
     for (let i = 0; i < frames; i++) {
@@ -1609,7 +1611,7 @@ export class AudioPlayer {
           case 'opus':     if (d.buf) this._mediaFeed(d.buf as ArrayBuffer); break;
           case 'ch':       this.playCh = d.ch || 1; break;   // ★★ b101 Binaural Tuning: mono or stereo frames now
           case 'cnrAt':    this._setCnrAt((d as { at?: string }).at === 'client' ? 'client' : 'server'); break;   // ★ b101
-          case 'cnrLive':  { const v = Number((d as { live?: number }).live); this.cnrLive = Number.isFinite(v) ? v : -1; break; }
+          case 'cnrLive':  { const v = Number((d as { live?: number }).live); this.cnrLive = Number.isFinite(v) ? v : -1; if (Number.isFinite(v)) this.cnrLiveAt = Date.now(); break; }
           case 'cnrCpu':   this.cnrCpuPct = Number((d as { pct?: number }).pct); break;
           case 'cnrTap':   if (this.cnrTaps.length < 30000) this.cnrTaps.push(d as unknown as AudioPlayer['cnrTaps'][number]); break;
           /* ★★★ A DECODER THAT WILL NOT WORK IN THE WORKER MUST NOT MEAN SILENCE. Fall the whole

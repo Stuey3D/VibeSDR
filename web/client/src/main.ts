@@ -394,6 +394,7 @@ import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type Is
 import { LandedMapLatch, landedSanitise } from '../../../src/utils/landedMap';   // ★★ b98-2 the owner's landing map, opened   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
+import { nrLiveShown as nrLevelInUse } from '../../../src/services/clientNrMode';   // ★★★ b101 Adaptive NR's level on either route (audit 12-05 #14b)
 
 /* ★★ b100 page audit (Stuart 11-29: "fix what you find"): /vibeserver.json was fetched FOUR times on every visit (each part of
  *  the page asking on its own, 18 KB each). One request answers every caller that asks for the same address within
@@ -2568,18 +2569,6 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         setToggleTo('nfmVoiceBtn', typeof want === 'boolean' ? want : s.nfmVoice, undefined,
                     (on) => on ? 'VOICE' : 'RAW');
       }
-      // ★★ b101 AGC NEW / OLD — the listener's own, remembered on this device: a saved choice the server does not hold yet
-      //   (a fresh connect: the server starts every listener on NEW) is re-stated, at most once per 5 s for one value
-      if (typeof s.agcNew === 'boolean') {
-        setHidden($('agcRow'), false);
-        const saved = prefs().agcNew;
-        const want = typeof saved === 'boolean' ? saved : s.agcNew;
-        if (want !== s.agcNew && (want !== agcNewAsserted.v || Date.now() - agcNewAsserted.at > 5000)) {
-          agcNewAsserted = { v: want, at: Date.now() };
-          spec?.setAgcNew(want);
-        } else spec?.noteAgcNew(s.agcNew);
-        paintAgcNew(want);
-      }
       binReport(s.binaural);   // ★★ b101 Binaural AM / I/Q (absent = an older server: no rows)
       if (typeof s.nbx === 'boolean') {
         setHidden($('nbxRow'), false);
@@ -3196,8 +3185,11 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
       srvOvlDbfs = typeof ovlDbfs === 'number' && Number.isFinite(ovlDbfs) ? ovlDbfs : NaN;   // ★ b101 the bar's edge
       if (adcOvl) srvAdcOvlAt = Date.now();                                                    // ★ b101 the converter overloaded
-      // ★★★ Adaptive NR: the level in use, for the status badge (NRnn) — the page's own engine's while it runs it (b101)
-      nrLiveSeen(audio?.cnrAt === 'client' ? (audio.cnrLive >= 0 ? audio.cnrLive : undefined) : nrLive);
+      // ★★★ Adaptive NR: the level in use, for the status badge (NRnn) — the page's own engine's while it runs it (b101);
+      //     where it stands down (stereo AM, the server's linked NR on the frame — kServerNr) the server's (nrLiveShown, audit #14b)
+      { const lv = nrLevelInUse(audio?.cnrAt === 'client' ? 'client' : 'server', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 },
+                               typeof nrLive === 'number' ? nrLive : NaN, Date.now());
+        nrLiveSeen(Number.isFinite(lv) ? lv : undefined); }
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
       srvSnrPkDb = typeof snrPk === 'number' && Number.isFinite(snrPk) ? snrPk : NaN;   // ★★★ b101 the display SNR
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
@@ -3747,7 +3739,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
   initAdmin(() => currentHost, () => adminPassword);
   // ★ Also honoured here, for the case where the page was ALREADY connected when the fragment
   //   arrived. The early opener below covers the normal arrival.
-  if (location.hash === '#admin' && inAdminMode()) openAdmin(currentHost, adminPassword);
+  if (adminHashAsked() && inAdminMode()) openAdmin(currentHost, adminPassword);
   window.addEventListener('resize', () => { wf!.resize(); });
   window.addEventListener('beforeunload', saveTuned);
   /* ★★ V12 HELD SESSION: a tab CLOSED (or navigated away, not kept in the back-forward cache) is a listener leaving on
@@ -7073,7 +7065,6 @@ function setupSquelchRowB() {
  *  its own VFO's report (A: hwinfo; B: the watch state). Reports PAINT, never send (ReportedControl — the echo ring). */
 /** ★★★ beta93 the last NFM VOICE re-statement (onDspState) and the last blocked-modes list (onBlockedModes) — see there. */
 let nfmVoiceAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };
-let agcNewAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };   // ★★ b101 AGC New / Old — as nfmVoiceAsserted
 /* ══ ★★ b101 BINAURAL AM / BINAURAL I/Q (binauralModes.ts) — this listener's own, remembered on this device (binAm / binIq),
  *  re-stated from the hwinfo report at most once per 5 s for one value (as AGC New). Rows only in a mode the server lists.
  *  ★★★ LAYERS with Binaural Tuning and VFO A/B STEREO (binauralModes.ts): all may be on; a press touches its own only. */
@@ -7160,11 +7151,6 @@ function binReport(b: Binaural | undefined) {
     }
   }
   paintBinaural();
-}
-/** ★★ b101 the AGC row's two keys: NEW lit, or OLD lit. */
-function paintAgcNew(on: boolean) {
-  $('agcNewBtn').classList.toggle('on', on);
-  $('agcOldBtn').classList.toggle('on', !on);
 }
 let blockedModesSig = '\u0000';
 const nrFmt = (v: number) => (v === 0 ? 'OFF' : `${v}%`);
@@ -14678,8 +14664,14 @@ void loadOwnerNotice();
  *    panel asks the radio whose page this is — the same value the connected path would have set.
  * ★ Gated on holding a ticket, so the fragment alone can never prise the panel open.
  */
+/** ★★ b101 '#admin' routes the SERVER ADMIN panel; '#admin-rx888' lands on its RX888 gain history (the app's GAIN HISTORY
+ *  link — the hardware panel's own button does the same through data-scroll-to). */
+function adminHashAsked(): boolean {
+  if (location.hash === '#admin-rx888') { const p = document.getElementById('adminPanel'); if (p) p.dataset.scrollTo = 'secRx888'; return true; }
+  return location.hash === '#admin';
+}
 function openAdminIfAsked() {
-  if (location.hash !== '#admin' || !inAdminMode()) return;
+  if (!adminHashAsked() || !inAdminMode()) return;
   const h = location.host + BASE_PATH;
   initAdmin(() => h, () => '');
   openAdmin(h, '');
@@ -21627,9 +21619,6 @@ function buildMenu() {
   paintOnOff('binTuneBtn', binTuneIs());
   if (binTuneIs()) binTuneMod.load().catch(() => {});
   paintBinaural();
-  // ★★ b101 AGC NEW / OLD — two keys, one choice; the listener's, remembered on this device (the report restates it)
-  for (const [id, on] of [['agcNewBtn', true], ['agcOldBtn', false]] as const)
-    $(id).onclick = () => { recentPress.set('agcNew', Date.now()); savePref('agcNew', on); paintAgcNew(on); spec?.setAgcNew(on); };
   // ★ The listener's own choice, remembered and restored like stereo. Voice is the default.
   toggle('nfmVoiceBtn', (on) => {
     aprsNfmRaw = false;   // ★ the listener's press stands, APRS or not

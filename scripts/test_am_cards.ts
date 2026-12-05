@@ -39,7 +39,7 @@ ok(/const CARDS = !\(kind === 'ais'/.test(mo) && /window\.__mapAuto=\{state:func
    'HFDL: SNAP is MAP CONTROLS\u2019 AUTO; every map off the track host tells React Native its LIST rows');
 ok(/\{amCards && !!amList && !!pageUri && !packError && \(\s*<MapChrome /.test(mo) && /servers=\{null\} tune=\{null\} chat=\{null\} shared=\{null\}/.test(mo),
    'the AMATEUR map draws MapChrome — no SERVERS, TUNE, CHAT or waterfall');
-ok(/ranges: \[\.\.\.DIGI_WINDOWS, \.\.\.\(amateur \? \[SESSION_RANGE\] : \[\]\)\]/.test(mo) && /extra: <AmFilters /.test(mo) && /pageCall\('__digiSet', k, v\)/.test(mo), 'MAP CONTROLS: TIME (windows + THIS SESSION), MODE / BAND / RADIO');
+ok(/ranges: \[\.\.\.DIGI_WINDOWS, \.\.\.\(amateur \? \[SESSION_RANGE\] : \[\]\)\]/.test(mo) && /AmFacetRow title=\"BAND\"/.test(mo) && /<AmFilters modes=\{null\} band=\{false\} radios=\{digiRadios/.test(mo) && /pageCall\('__digiSet', k, v\)/.test(mo), 'MAP CONTROLS: TIME (windows + THIS SESSION), MODE / BAND / RADIO');
 ok(/amStatsTell\(st,ak\);/.test(mo) && /button:null,what:'station shown'/.test(mo) && /window\.__mapAuto=\{state:function\(\)\{return digiFit\?digiFit\.state\(\)/.test(mo),
    'the spots maps: the numbers go to the STATS card; AUTO / FIT = the shared auto fit from MAP CONTROLS (no key in the page)');
 

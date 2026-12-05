@@ -5,8 +5,9 @@
  * ★ SILENT: no audio, no network.
  */
 import { CLIENT_NR_STALE_MS, NR_SIDE_FLAG, NrValuesFreshness, clientNrOffered, clientNrState, clientShouldRunNotch,
-         clientShouldRunNr, notchMessage, nrMessage, nrRoute, onClientNrFresh, parseNrSideFrame, setClientNrState }
+         clientShouldRunNr, notchMessage, nrMessage, nrRoute, onClientNrFresh, parseNrSideFrame, setClientNrState, nrLiveShown }
   from '../src/services/clientNrMode.ts';
+import { readFileSync } from 'node:fs';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -84,5 +85,37 @@ ok(!clientNrState('s2').fresh, 'another listener (the second server) is not affe
 off(); setClientNrState('s1', { fresh: false });
 ok(calls === 1, 'unsubscribed');
 
+
+console.log('\n── ★★★ b101 Adaptive NR\u2019s level for the badge on either route (audit 12-05 #14b) ──');
+{
+  const now = 1_000_000;
+  ok(nrLiveShown('client', { live: 0.8, at: now - 200 }, 0.4, now) === 0.8, 'client route, its engine running: the engine\u2019s level');
+  ok(nrLiveShown('client', { live: 0.8, at: now - 5000 }, 0.4, now) === 0.4, 'client route, its engine idle (stereo AM / kServerNr): the server\u2019s sig.nrLive — never frozen');
+  ok(Number.isNaN(nrLiveShown('client', { live: 0.8, at: now - 5000 }, NaN, now)), 'neither fresh: NaN (the badge shows the slider)');
+  ok(nrLiveShown('server', { live: 0.8, at: now }, 0.3, now) === 0.3, 'server route: the server\u2019s');
+  ok(nrLiveShown('client', { live: -1, at: now }, 0.3, now) === 0.3, 'no client level (−1): the server\u2019s');
+  setClientNrState('s9', { fresh: true, live: 0.6 });
+  const st = clientNrState('s9');
+  ok(st.live === 0.6 && Math.abs(st.liveAt - Date.now()) < 1000, 'a live level is stamped');
+  setClientNrState('s9', { fresh: true, live: NaN });
+  ok(clientNrState('s9').liveAt === st.liveAt, 'no level (the pump\u2019s −1): the stamp stays (so it goes stale)');
+  const fs = { readFileSync };
+  const ad = fs.readFileSync('src/services/VibeServerAdapter.ts', 'utf8'), wm = fs.readFileSync('web/client/src/main.ts', 'utf8');
+  ok(/return nrLiveShown\(c\.nrRouteNow\(\), c\.clientNrLiveAt\(\), srv, now, maxAgeMs\)/.test(ad), 'the app\u2019s nrLive uses it');
+  ok(/nrLevelInUse\(audio\?\.cnrAt === 'client' \? 'client' : 'server'/.test(wm) && /cnrLiveAt = Date\.now\(\)/.test(fs.readFileSync('web/client/src/audio.ts', 'utf8')), 'the web page uses it (the engine\u2019s level stamped)');
+}
+
+console.log('\n── ★★★ b101 ONE AUTO NOTCH preference in the app (audit 12-05 #8) ──');
+{
+  const fs = { readFileSync };
+  const sc = fs.readFileSync('src/screens/SDRScreen.tsx', 'utf8');
+  ok(/const AUTO_NOTCH_KEY = 'lsv_auto_notch';/.test(sc) && /AsyncStorage\.multiGet\(\[AUTO_NOTCH_KEY, HET_NOTCH_KEY\]\)/.test(sc), 'one key; the old whistle key read once as its first value');
+  ok(/const nWant = notchWantRef\.current \?\? hwNotchRef\.current;/.test(sc) && /if \(rep\.notch !== undefined && nWant !== rep\.notch\) c\?\.setNotch\?\.\(nWant\);/.test(sc), 'the NR restate states the LMS notch from it');
+  ok(/const want = notchWantRef\.current \?\? false;/.test(sc), 'the first hwinfo states the whistle notch from it');
+  ok(/const notch = notchWantRef\.current \?\? false;/.test(sc) && /notchWantRef\.current === null && typeof prefs\.notch === 'boolean'/.test(sc), 'the per-radio blob no longer decides it (it seeds it once)');
+  ok(/if \(rc\) hetNotchOnly\(on\);/.test(sc) && !/rc && hetNotchKnown\) hetNotchOnly/.test(sc), 'a press before hetNotchKnown sets both (the restate sends the preference)');
+  ok(/if \(hetNotchSentRef\.current\) \(client\.current/.test(sc), 'the whistle half is sent once this connection stated it, never twice');
+  ok(!/HET_NOTCH_KEY, on \? '1' : '0'/.test(sc), 'nothing writes the old key');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

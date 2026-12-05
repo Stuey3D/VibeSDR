@@ -245,8 +245,8 @@ export function amAgoShort(sec: number): string {
 export function amSpotKey(call: string, band: string, mode: string): string { return `spot:${call}|${band}|${String(mode || '').toUpperCase()}`; }
 const kmTxt = (km: number | null | undefined) => (km != null && Number.isFinite(km) && km >= 0 ? `${Math.round(km)} km` : '');
 /** The spots in the window, each station-band-mode once (the newest wins), newest first. */
-function spotsIn(spots: readonly AmSpotIn[] | null | undefined, win: string, nowMs: number): AmSpotIn[] {
-  const by = new Map<string, AmSpotIn>();
+export function amSpotsIn<S extends AmSpotIn>(spots: readonly S[] | null | undefined, win: string, nowMs: number): S[] {
+  const by = new Map<string, S>();
   for (const s of spots ?? []) {
     if (!s || !s.call || !amKeep((nowMs - s.time) / 1000, win)) continue;
     const k = amSpotKey(s.call, s.band, s.mode), was = by.get(k);
@@ -257,7 +257,7 @@ function spotsIn(spots: readonly AmSpotIn[] | null | undefined, win: string, now
 /** ★ How many of each layer are in the window (the tabs' counts). */
 export function amCountsOf(d: AmListIn, win: string, nowMs: number): Record<AmLayer, number> {
   return {
-    spots: spotsIn(d.spots, win, nowMs).length,
+    spots: amSpotsIn(d.spots, win, nowMs).length,
     aprs: (d.aprs ?? []).filter((a) => amKeep(a.age, win)).length,
     mesh: (d.mesh ?? []).filter((x) => amKeep(x.age, win)).length,
     beacons: (d.beacons ?? []).filter((x) => amKeep(x.age, win)).length,
@@ -268,7 +268,7 @@ export function amListRows(tab: AmLayer, d: AmListIn, win: string, nowMs: number
   const row = (key: string, colour: string, name: string, second: string, range: string, ageSec: number): AmRow =>
     ({ key, colour, flag: '', name, second, sp: '', trend: 0, range, brg: '', noPos: false, age: amAgoShort(ageSec), em: false });
   if (tab === 'spots') {
-    return spotsIn(d.spots, win, nowMs).map((s) => row(amSpotKey(s.call, s.band, s.mode), colourOf(s.mode), s.call,
+    return amSpotsIn(d.spots, win, nowMs).map((s) => row(amSpotKey(s.call, s.band, s.mode), colourOf(s.mode), s.call,
       [String(s.mode || '').toUpperCase(), s.band, s.country, s.src != null ? amSrcWords(s.src) : 'Heard by this app\u2019s decoder'].filter(Boolean).join(' \u00b7 '),
       kmTxt(s.distKm), (nowMs - s.time) / 1000));
   }

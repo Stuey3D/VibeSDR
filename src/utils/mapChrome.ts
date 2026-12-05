@@ -641,17 +641,31 @@ export const LAYER_FAMILY: Record<string, 'aircraft' | 'ship' | 'navtex' | 'ball
   adsb: 'aircraft', acars: 'aircraft', vdl2: 'aircraft', hfdl: 'aircraft', adsc: 'aircraft',
   ships: 'ship', dsc: 'ship', navst: 'navtex', sondes: 'balloon', vor: 'beacon', ndb: 'beacon',
 };
-export function layerFamilies(rows: Array<{ id: string; n?: number; nOther?: number; nPos?: number; live?: boolean; others?: string[]; colour?: string }>, toggled: Record<string, boolean>): Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'; n: number; colour: string; pos?: number }> {
-  const out: Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'; n: number; colour: string; pos?: number }> = [];
+export function layerFamilies(rows: Array<{ id: string; n?: number; nOther?: number; nPos?: number; live?: boolean; others?: string[]; colour?: string }>, toggled: Record<string, boolean>): Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'; n: number; colour: string; pos?: number; words: string }> {
+  const out: Array<{ glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon'; n: number; colour: string; pos?: number; words: string }> = [];
+  const by: Record<string, number> = {};
   for (const r of rows) {
     const f = LAYER_FAMILY[r.id];
     const n = layerSplit(r).total;   // ★★★ beta97 the row's TOTAL (both sources), never only this radio's
     if (!f || toggled[r.id] === false || !(n && n > 0)) continue;
+    by[r.id] = (by[r.id] ?? 0) + n;
     const pos = r.nPos != null ? Math.min(n, r.nPos) : n;   // ★★★ beta97 hotfix how many of them the map can draw
     const have = out.find((x) => x.glyph === f);
-    if (have) { have.n += n; have.pos = (have.pos ?? 0) + pos; } else out.push({ glyph: f, n, colour: r.colour || '#9fb0c2', pos });
+    if (have) { have.n += n; have.pos = (have.pos ?? 0) + pos; } else out.push({ glyph: f, n, colour: r.colour || '#9fb0c2', pos, words: '' });
   }
+  // ★★ b101 each family in words (the web's LAYERS chip title): the ship glyph counts AIS ships AND DSC positions — "(N AIS, M DSC)"
+  for (const f of out) f.words = layerFamilyWords(f.glyph, f.n, f.pos, by.ships ?? 0, by.dsc ?? 0);
   return out;
+}
+/** ★★ b101 a LAYERS family in words: "25 aircraft · 3 with position", "14 ships (12 AIS, 2 DSC)", "6 NAVTEX stations" … */
+export function layerFamilyWords(glyph: 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon', n: number, pos: number | undefined, ais = 0, dsc = 0): string {
+  switch (glyph) {
+    case 'aircraft': return layerPosWords(n, pos, 'aircraft', 'aircraft');
+    case 'ship': return ais && dsc ? `${n} ships (${ais} AIS, ${dsc} DSC)` : dsc && !ais ? `${dsc} ships (DSC)` : `${n} ship${n === 1 ? '' : 's'}`;
+    case 'navtex': return `${n} NAVTEX station${n === 1 ? '' : 's'}`;
+    case 'balloon': return `${n} sonde${n === 1 ? '' : 's'}`;
+    default: return `${n} beacon${n === 1 ? '' : 's'}`;
+  }
 }
 
 /** ★★★ beta97 hotfix (Stuart: "25 aircraft 0 position messages") A COUNT THAT SAYS HOW MANY ARE ON THE MAP: "0/25" (on the map /

@@ -1198,6 +1198,8 @@ if node --no-warnings scripts/test_cw_vocab.ts; then pass=$((pass+1)); else fail
 if npx tsx scripts/test_av_msgs.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b101 the AMATEUR map's MESSAGES, the shared client half (digiMsgs.ts over avMsgs.ts; spotDetail.ts — EXPAND / EXPLAIN shared with the decoder box)
 if npx tsx scripts/test_digi_msgs.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 the AMATEUR map's MESSAGES rows / station card / BAND-MODE ALL chips / LIVE rows as shared data (amMsgs.ts, skimLive.ts) — web window + app
+if npx tsx scripts/test_am_msgs.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 ISM (src/services/ism.ts): the app's ISM against the web's — sanitiser, lines in every unit, status, filter, capability.
 if npx tsx scripts/test_ism_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 the NAVTEX map's client rules (src/services/navtexMap.ts, navtexWarn.ts, navtexIcons.ts): sites, the why, the slot,

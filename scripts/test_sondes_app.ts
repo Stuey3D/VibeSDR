@@ -146,5 +146,18 @@ ok(!!t && t.sondes[4].calOf === 51 && sondeTemp(t.sondes[4]) === '−3.0 °C', '
   const cb = bare ? sondeCard(bare.sondes[0]) : '';
   ok(!/Battery|Inside|Burst-kill|GPS<|Signal|Drift|From here|Altitude/.test(cb) && /7 of 51 received/.test(cb) && /no GPS fix yet/.test(cb), `a bare sonde: only what it has (${cb.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')})`);
 }
+{
+  // ★★ b101 THE AIR & SEA MAP draws EVERY sonde's track at once (the web's allTrails), altitude-coloured; TRACKS hides them; bursts
+  const r = parseSondeReport({ type: 'sondes', sondes: [
+    { serial: 'A1', kind: 'RS41', hz: 403e6, lat: 52.6, lon: -1.2, alt: 11000, climb: -10, maxAlt: 17717, track: [[52, -1, 300], [52.3, -1.1, 9000], [52.5, -1.18, 17717], [52.6, -1.2, 11000]] },
+    { serial: 'B2', kind: 'RS41', hz: 404e6, lat: 51.0, lon: 0.1, alt: 2000, climb: 5, track: [[50.9, 0.0, 500], [51.0, 0.1, 2000]] }] });
+  const its = sondeTrackItems(r, null) as Array<{ key: string; _trk?: { pts: unknown[]; cols: string[] } }>;
+  ok(its.length === 2 && its.every((x) => !!x._trk && x._trk.pts.length >= 2 && x._trk.cols.length === x._trk.pts.length - 1), 'every sonde carries its whole track, a colour a segment');
+  ok(new Set(its[0]._trk!.cols).size > 1, 'coloured by altitude (more than one colour on a climbing track)');
+  ok(/have\.sondetracks = nt/.test(scr) && /id === 'sondetracks' \? sdTracksChip/.test(scr) && /if \(id === 'sondetracks'\) \{ setSdTracksChip\(v\); return; \}/.test(scr), 'the app: a TRACKS chip beside SONDES that acts');
+  ok(/_trk && on\('sondetracks'\) \? \{ _trk \}/.test(scr), 'TRACKS off: no tracks drawn');
+  ok(/sondeBurst\(x\)/.test(scr) && /key: `sdb:\$\{x\.serial\}`/.test(scr), 'where a falling sonde burst: a star, as the web');
+  ok(/allTrails:function\(\)\{var o=\[\];for\(var i=0;i<trkAll\.length;i\+\+\)/.test(map), 'the page draws every item\'s _trk at once');
+}
 console.log(fail ? `${fail} FAILED` : 'all passed');
 process.exit(fail ? 1 : 0);

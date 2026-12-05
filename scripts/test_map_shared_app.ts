@@ -19,7 +19,7 @@ ok(!existsSync(new URL('../src/components/MapTopStrip.tsx', import.meta.url)) &&
 ok(!/<div id="topbar">/.test(mo), '★★★ no map page has a top bar of its own (the cards)');
 // ★★★ beta97 (Stuart's controller flow): ONE walk for the chips / pill / LIST stop / bottom-right; an open card, the LIST's
 //     inside and an item's card are each a SCOPE above it (the top owner takes the pad; BACK steps out one scope)
-ok(/<NavCtx\.Provider value=\{nav\.navCtx\}>/.test(st) && (st.match(/usePanelNav\(/g) || []).length === 4
+ok(/<NavCtx\.Provider value=\{nav\.navCtx\}>/.test(st) && (st.match(/usePanelNav\(/g) || []).length === 5   /* ★ b101 + the host's item card (HostCard) */
    && /const scope = usePanelNav\(inside, \{ flat: true, onBack: \(\) => \{ setInside\(false\); setItem\(null\); return true; \} \}\);/.test(st)
    && /<NavCtx\.Provider value=\{inside \? scope\.navCtx : null\}>/.test(st), 'ONE walk; a card, the LIST\'s rows and an item\'s card are scopes above it (rows never in the walk)');
 

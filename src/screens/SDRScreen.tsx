@@ -30,7 +30,7 @@ import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf,
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
 import { setDigiModesMapOpener, openDigiModesMap } from '../services/digiModesMap';
-import { sondeStatus, sondeTrackItems, sondeTrackRows, sondeEmpty, sondeTrail, sondeRanges, type SondeBand, type SondeReport } from '../services/sondes';   // ★ V12 radiosondes
+import { sondeStatus, sondeTrackItems, sondeTrackRows, sondeEmpty, sondeTrail, sondeRanges, sondeBurst, sondeBurstIcon, sondeBurstCard, type SondeBand, type SondeReport } from '../services/sondes';   // ★ V12 radiosondes
 import { vorMapItems, vorMapTrackRows, vorMapStatus, vorFixLine, VORMAP_EMPTY, type VorMapReport } from '../services/vorMap';   // ★ V12 the VOR / ILS map
 import { kickedSentence } from '../services/kickedText';
 import { UPDATE_APP_MESSAGE, type SDRCallbacks, type AfcState } from '../services/sdrProtocol';
@@ -504,12 +504,13 @@ const SQL_AUTO_KEY = 'lsv_squelch_auto';
  *  not a property of one radio. Stuart, 2026-09-27: "default it to voice to avoid nasty static and
  *  then when user switches it in the audio menu then it is remembered for next time". Absent = Voice. */
 const NFM_VOICE_KEY = 'lsv_nfm_voice';
-/** ★★ b101 AGC NEW / OLD (the hiss ease) — the listener's choice, remembered GLOBALLY like NFM Voice ('1' / '0'; absent =
- *  the server's default, NEW). Stated to a VibeServer once per connection when it differs (onFmDsp). */
-const AGC_NEW_KEY = 'lsv_agc_new';
 const MAINS_NOTCH_KEY = 'lsv_mains_notch';   // ★★ b101 ELECTRIC NOTCH: '1' / '0' — this listener's switch
 const MAINS_HZ_KEY = 'lsv_mains_hz';         // ★★ b101 …and their grid ('50' / '60'; absent = the server's region)
-const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch: '0' = this listener switched it off
+const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch's old key — read once, as the first value of AUTO_NOTCH_KEY
+/** ★★★ b101 ONE AUTO NOTCH PREFERENCE (the web's `notch` pref): '1' / '0'. It states BOTH the LMS notch (`notch`) and the
+ *  whistle notch (`hetnotch`) on the first hwinfo of every connection, and a press anywhere sets both. Before this the app
+ *  kept two — the global whistle key and `notch` in the per-radio blob — and they could disagree (audit 12-05 #8). */
+const AUTO_NOTCH_KEY = 'lsv_auto_notch';
 /** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
 const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 /** ★ V12 BINAURAL TUNING — the listener's choice, '1' on; absent/'0' off (the default: it changes what you hear). */
@@ -1635,15 +1636,6 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ ALL while APRS is open (the effect beside paging's mute): the saved choice is never touched. */
   const aprsNfmRawRef = useRef(false);
   const aprsWasOpenRef = useRef(false);
-  /* ★★ b101 AGC NEW / OLD: what the server says this listener has, whether it offers it at all, and the remembered choice */
-  const [agcNew, setAgcNew] = useState(true);
-  const [agcNewKnown, setAgcNewKnown] = useState(false);
-  const agcNewWantRef = useRef<boolean | null>(null);
-  const agcNewSentRef = useRef(false);
-  const agcNewPressAt = useRef(0);
-  useEffect(() => {
-    AsyncStorage.getItem(AGC_NEW_KEY).then((v) => { if (v === '0' || v === '1') agcNewWantRef.current = v === '1'; }).catch(() => {});
-  }, []);
   /* ★★ b101 BINAURAL AM / I/Q — the server's word (hwinfo `binaural`; null = never sent: neither row), the remembered
    *  choice (BINAURAL_AM_KEY / BINAURAL_IQ_KEY) and whether it has been stated on THIS connection (as AGC New). */
   const [binCaps, setBinCaps] = useState<BinauralCaps | null>(null);
@@ -1680,6 +1672,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const nrReportRef = useRef<{ nr: boolean; nrStrength?: number; nrAuto?: boolean; notch?: boolean } | null>(null);
   const hwNrLevelRef = useRef(0);
   const hwNotchRef = useRef(false);
+  /** ★★★ b101 the ONE AUTO NOTCH preference (AUTO_NOTCH_KEY); null = never pressed (each server's default: off) */
+  const notchWantRef = useRef<boolean | null>(null);
   useEffect(() => { hwNrLevelRef.current = hwNrLevel; }, [hwNrLevel]);
   useEffect(() => { hwNotchRef.current = hwNotch; }, [hwNotch]);
   const restateNrRef = useRef<() => void>(() => {});
@@ -1695,7 +1689,10 @@ export default function SDRScreen({ route, navigation }: Props) {
       || (lvl > 0 && rep.nrStrength !== undefined && Math.abs(st - rep.nrStrength) > 0.02)
       || (hasAuto && auto !== rep.nrAuto);
     if (nrDiffers) c?.setNrEnabled?.(lvl > 0, st, hasAuto ? auto : undefined);
-    if (rep.notch !== undefined && hwNotchRef.current !== rep.notch) c?.setNotch?.(hwNotchRef.current);
+    // ★★★ b101 the notch half from the ONE preference (the whistle half: the hwinfo hetNotch restate below)
+    const nWant = notchWantRef.current ?? hwNotchRef.current;
+    if (rep.notch !== undefined && nWant !== rep.notch) c?.setNotch?.(nWant);
+    hwNotchRef.current = nWant; setHwNotch(nWant);
     nrPressAt.current = Date.now();   // ★ reports already in flight predate this
     hwNrAutoRef.current = auto; setHwNrAuto(auto);
   };
@@ -1705,11 +1702,16 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  row shows and switches THAT; every other mode / server, the LMS notch as before (the web page does the same). */
   const [hetNotch, setHetNotch] = useState(true);
   const [hetNotchKnown, setHetNotchKnown] = useState(false);
-  const hetNotchWantRef = useRef<boolean | null>(null);
   const hetNotchSentRef = useRef(false);
   const hetNotchPressAt = useRef(0);
   useEffect(() => {
-    AsyncStorage.getItem(HET_NOTCH_KEY).then((v) => { if (v === '0' || v === '1') hetNotchWantRef.current = v === '1'; }).catch(() => {});
+    AsyncStorage.multiGet([AUTO_NOTCH_KEY, HET_NOTCH_KEY]).then((kv) => {
+      const v = kv[0][1] === '0' || kv[0][1] === '1' ? kv[0][1] : kv[1][1];   // ★ the old whistle key, once, where the one pref is unset
+      if (v !== '0' && v !== '1') return;
+      notchWantRef.current = v === '1';
+      // ★ the blob's restore beat this read and nothing is stated yet: the one pref wins
+      if (nrRestoredRef.current && !nrSentRef.current) { hwNotchRef.current = v === '1'; setHwNotch(v === '1'); restateNrRef.current(); }
+    }).catch(() => {});
   }, []);
   /* ★★ b101 ELECTRIC NOTCH (Stuart 12-04) — mains hum / buzz, the server's vibedsp/mains_notch.h on THIS listener's audio
    *  (their own stream on a shared dial). Offered where the server reports `mainsNotch`; the switch and the grid are the
@@ -1823,7 +1825,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       /* ★ Restored now, not forced to zero — see the note on the save. The defaults keep the old
        *  behaviour for a blob written before this, and for a radio nobody has set them on. */
       const nrLvl = typeof prefs.nrLevel === 'number' ? Math.max(0, Math.min(20, prefs.nrLevel)) : 0;
-      const notch = prefs.notch === true;
+      // ★★★ b101 the ONE AUTO NOTCH preference wins; a blob written before it seeds it (once)
+      if (notchWantRef.current === null && typeof prefs.notch === 'boolean') { notchWantRef.current = prefs.notch; AsyncStorage.setItem(AUTO_NOTCH_KEY, prefs.notch ? '1' : '0').catch(() => {}); }
+      const notch = notchWantRef.current ?? false;
       /* ★★★ AND THE FM TREATMENTS, WHICH RESET ON EVERY LAUNCH BECAUSE NOTHING SAVED THEM.
        *  Defaults match the useState defaults above, so a blob written before this existed — or a
        *  radio nobody has set these on — behaves exactly as it did. They are pushed to the radio
@@ -2327,11 +2331,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
   }, [fmClient]);
+  /** ★★★ b101 the ONE AUTO NOTCH preference, kept */
+  const notchSave = useCallback((on: boolean) => { notchWantRef.current = on; AsyncStorage.setItem(AUTO_NOTCH_KEY, on ? '1' : '0').catch(() => {}); }, []);
+  /** The whistle notch's half of a press: sent once this connection's hwinfo has said the server has it and the preference was
+   *  stated (hetNotchSentRef) — before that the restate sends the preference, so a press before hetNotchKnown still lands. */
   const hetNotchOnly = useCallback((on: boolean) => {
-    hetNotchPressAt.current = Date.now(); hetNotchWantRef.current = on; setHetNotch(on);
-    (client.current as { setHetNotch?: (on: boolean) => void } | null)?.setHetNotch?.(on);
-    AsyncStorage.setItem(HET_NOTCH_KEY, on ? '1' : '0').catch(() => {});
-  }, []);
+    hetNotchPressAt.current = Date.now(); setHetNotch(on); notchSave(on);
+    if (hetNotchSentRef.current) (client.current as { setHetNotch?: (on: boolean) => void } | null)?.setHetNotch?.(on);
+  }, [notchSave]);
   /* ★★★ b101 ONE AUTO NOTCH (Stuart 12-04: "auto notch should be one button for the am and the ssb version I had it on on
    *  AM but it switched off when I moved to SSB"). A press in the AM family sets the server's LMS notch too, and a press in
    *  SSB/CW sets the whistle notch (onLocalNotch below): the server runs each only in its own family, so the listener's
@@ -2339,7 +2346,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onHetNotch = useCallback((on: boolean) => {
     hetNotchOnly(on);
     const rc = hwClient();
-    if (rc) { setHwNotch(on); rc.setNotch?.(on); }
+    if (rc) { setHwNotch(on); hwNotchRef.current = on; nrPressAt.current = Date.now(); rc.setNotch?.(on); }
   }, [hetNotchOnly, hwClient]);
   const sendMains = useCallback((on: boolean, hz: 50 | 60 | null) => {
     mainsPressAt.current = Date.now();
@@ -2355,11 +2362,6 @@ export default function SDRScreen({ route, navigation }: Props) {
     AsyncStorage.setItem(MAINS_HZ_KEY, String(hz)).catch(() => {});
     sendMains(mainsWantRef.current ?? false, hz);
   }, [sendMains]);
-  const onAgcNew = useCallback((on: boolean) => {
-    agcNewPressAt.current = Date.now(); agcNewWantRef.current = on; setAgcNew(on);
-    (client.current as { setAgcNew?: (on: boolean) => void } | null)?.setAgcNew?.(on);
-    AsyncStorage.setItem(AGC_NEW_KEY, on ? '1' : '0').catch(() => {});
-  }, []);
   const onFmNfmVoice = useCallback((on: boolean) => {
     aprsNfmRawRef.current = false;   // ★ the listener's press stands, APRS or not
     nfmVoiceWantRef.current = on;
@@ -2535,11 +2537,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => clearInterval(t);
   }, [hwNrAuto, hwNrLevel, hwClient]);
   const onLocalNotch = useCallback((on: boolean) => {
-    setHwNotch(on); nrPressAt.current = Date.now();
+    setHwNotch(on); hwNotchRef.current = on; nrPressAt.current = Date.now(); notchSave(on);
     const rc = hwClient();
     if (rc) rc.setNotch?.(on); else LocalHw?.setNotch?.(on);
-    if (rc && hetNotchKnown) hetNotchOnly(on);   // ★★★ b101 one AUTO NOTCH: the whistle notch follows (onHetNotch)
-  }, [LocalHw, hwClient, hetNotchKnown, hetNotchOnly]);
+    // ★★★ b101 one AUTO NOTCH: the whistle notch follows — before this connection's hwinfo too (the preference is what its
+    //     restate sends), never only one of the two
+    if (rc) hetNotchOnly(on);
+  }, [LocalHw, hwClient, hetNotchOnly, notchSave]);
   // Network auto notch (UberSDR/OWRX/Kiwi): client-side, applied in the audio
   // engine (iOS VibePowerModule / Android VibeStreamService). Persisted globally
   // and (re)applied whenever the connection comes up — see the effect below.
@@ -5536,6 +5540,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     2026-10-01, the Lenovo). A button that cannot work is worse than no button.
   const pageTicketQ = /(?:^|&)vs_admin_ticket=/.test(adminAuthQ) ? adminAuthQ.replace(/^&/, '') : '';
   const vibeAdminUrl = pageTicketQ ? `${connectBase.replace(/\/+$/, '')}/?${pageTicketQ}#admin` : undefined;
+  /** ★★ b101 the RX888's GAIN HISTORY (the web panel's link): the SERVER ADMIN page landing on its charts */
+  const vibeRx888HistUrl = vibeAdminUrl ? vibeAdminUrl.replace(/#admin$/, '#admin-rx888') : undefined;
   /* ★★ b101 (6c65da5a7) SETUP ONLY WHERE THE SERVER SERVES /setup — vibeserver.json "setupPage": false on a server whose
    *  setup is native (the Android app's own server, VibeServer Lite): there the key would open a page that is not there.
    *  Absent (an older server) = offered, as before. Asked once the key could be drawn. */
@@ -8879,7 +8885,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ A NEW SESSION starts at the server's default NFM audio, so the remembered choice must
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
-        agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
         mainsSentRef.current = false;      // ★★ b101 …and ELECTRIC NOTCH: a new session starts OFF — restate the remembered
         nrSentRef.current = false; nrReportRef.current = null;   // ★★★ b101 …and NR / Adaptive / notch: a new session starts OFF
@@ -9952,7 +9957,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           const c = client.current as { setHetNotch?: (on: boolean) => void } | null;
           if (!hetNotchSentRef.current) {
             hetNotchSentRef.current = true;
-            const want = hetNotchWantRef.current ?? false;   // ★★★ b101 ONE AUTO NOTCH: one state, default OFF (Stuart 12-04)
+            const want = notchWantRef.current ?? false;   // ★★★ b101 ONE AUTO NOTCH: the one preference, default OFF (Stuart 12-04)
             if (want !== st.hetNotch) c?.setHetNotch?.(want);
             setHetNotch(want);
           } else if (Date.now() - hetNotchPressAt.current > 4000) setHetNotch(st.hetNotch);
@@ -9968,17 +9973,6 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (want !== st.mainsNotch || (wantHz !== null && wantHz !== srvHz)) c?.setMainsNotch?.(want, wantHz ?? undefined);
             setMainsOn(want); setMainsHz(wantHz ?? srvHz);
           } else if (Date.now() - mainsPressAt.current > 4000) { setMainsOn(st.mainsNotch); setMainsHz(mainsHzWantRef.current ?? srvHz); }
-        }
-        /* ★★ b101 AGC NEW / OLD — the server's word, and the remembered choice stated once a connection (as NFM Voice) */
-        if (typeof st.agcNew === 'boolean') {
-          setAgcNewKnown(true);
-          const c = client.current as { setAgcNew?: (on: boolean) => void; noteAgcNew?: (on: boolean) => void } | null;
-          if (!agcNewSentRef.current) {
-            agcNewSentRef.current = true;
-            const want = agcNewWantRef.current ?? st.agcNew;
-            if (want !== st.agcNew) c?.setAgcNew?.(want); else c?.noteAgcNew?.(st.agcNew);
-            setAgcNew(want);
-          } else if (Date.now() - agcNewPressAt.current > 4000) { setAgcNew(st.agcNew); c?.noteAgcNew?.(st.agcNew); }
         }
         /* ★★ THE SERVER SAYS WHAT IT IS DOING; THE LISTENER'S REMEMBERED CHOICE IS STATED ONCE.
          *  A new connection starts at the server's default (Voice). If this listener chose Raw last
@@ -13617,6 +13611,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     const t = setInterval(go, 120_000);
     return () => { live = false; clearInterval(t); };
   }, [digiStorePolling, amMeshLoad, digiWin]);
+  /* ★★★ b101 the AMATEUR map's MESSAGES (digimsgs.json) and LIVE (skimlive.json): this server's own HTTP, the read auth */
+  const amHttp = useCallback(async (path: string): Promise<{ ok: boolean; status: number; json: unknown }> => {
+    if (!/^\/vibeserver\/(digimsgs|skimlive)\.json(\?|$)/.test(path)) return { ok: false, status: 400, json: null };
+    const r = await fetch(withReadAuth(`${connectBase.replace(/\/+$/, '')}${path}`, radioAuthSuffix || route.params.authSuffix || ''), { cache: 'no-store' } as RequestInit);
+    return r.ok ? { ok: true, status: r.status, json: await r.json() } : { ok: false, status: r.status, json: null };
+  }, [connectBase, radioAuthSuffix, route.params.authSuffix]);   // eslint-disable-line react-hooks/exhaustive-deps
   const amateur = useMemo(() => (localMapOpen && digiStorePolling ? {
     mesh: amMeshPoints(ismReport?.devices ?? [], amMeshStored ?? ismStored?.nodes ?? [], Math.floor(Date.now() / 1000)),
     beacons: amBeaconPoints(ncdxfReport, NCDXF_BANDS.map((b) => b.label)),
@@ -13804,6 +13804,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const adsbLiveHere = adsbOn && adsbViewOpen && !IS_APPLE_TV;
   const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
   const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
+  const [sdTracksChip, setSdTracksChip] = useState(true);   // ★★ b101 the AIR & SEA map's TRACKS chip beside SONDES (the web's sondetracks)
   const [asOpened, setAsOpened] = useState<LiveTab | null>(null);
   const [asSort, setAsSort] = useState<AircraftSort>('nearest');
   const [asMsgKey, setAsMsgKey] = useState('');
@@ -13933,6 +13934,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     const vmLive = airSeaMode === 'vormap', sdLive = airSeaMode === 'sondes';
     if (vmLive && vmTrk.items.length) have.vor = vmTrk.items.length;
     if (sdLive && sdTrk.items.length) have.sondes = sdTrk.items.length;
+    // ★★ b101 TRACKS (the web's): every live sonde's track at once, altitude-coloured — the chip only where a track is drawn
+    if (sdLive) { const nt = sdTrk.items.filter((it) => !!(it as { _trk?: unknown })._trk).length; if (nt) have.sondetracks = nt; }
     // ★★★ maps2 else what the gallery remembers of them (faded by age, never live)
     const vmMem = !vmOn && vmStoredS.length > 0, sdMem = !sdOn && sdStoredS.length > 0;
     if (vmMem) have.vor = vmStoredS.length;
@@ -13965,7 +13968,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const effShip = shipLayers.areasSet ? shipLayers : { ...shipLayers, areas: seaHere && seaAreasFor(trkRx ?? navReportS?.rx ?? null, navMetRepS).length > 0 };
     for (const id of present) {
       const a = avLayerOf(id), sh = shipLayerOf(id);
-      toggled[id] = a ? avLayers[a] !== false : sh ? effShip[sh] !== false : id === 'ndb' ? ndbChip : true;
+      toggled[id] = a ? avLayers[a] !== false : sh ? effShip[sh] !== false : id === 'ndb' ? ndbChip : id === 'sondetracks' ? sdTracksChip : true;
     }
     const on = (id: LiveLayerId) => present.includes(id) && toggled[id] !== false;
     // ── MESSAGES: every aircraft's last message as it changes (the owner's text only where the server sent it) ──
@@ -14050,7 +14053,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       camera: (live.layers.some((l) => shipLayerOf(l) != null || l === 'vor' || l === 'sondes' || l === 'ndb') ? 'track' : 'aircraft') as 'aircraft' | 'track',
       fitMode: airSeaMode as string,   // ★★★ beta97 FIT TO's default layer
       items: [...(vmLive && on('vor') ? vmTrk.items.map((it) => ({ ...it, key: `vor:${it.key}`, _rk: (it._rk ?? 0) + 1e12 })) : []),
-              ...(sdLive && on('sondes') ? sdTrk.items.map((it) => ({ ...it, key: `sd:${it.key}`, _rk: 1e12 })) : []),
+              /* ★★ b101 every sonde's track at once (_trk → the page's allTrails) unless TRACKS is off; and where each falling sonde
+               *  burst (its highest point) as a small star, as the web's asRender */
+              ...(sdLive && on('sondes') ? sdTrk.items.map((it) => { const { _trk, ...rest } = it as TrackItem & { _trk?: unknown };
+                return { ...rest, ...(_trk && on('sondetracks') ? { _trk } : {}), key: `sd:${it.key}`, _rk: 1e12 }; }) : []),
+              ...(sdLive && on('sondes') && on('sondetracks') && sdReportS ? sdReportS.sondes.flatMap((x) => { const b = sondeBurst(x);
+                return b ? [{ key: `sdb:${x.serial}`, lat: b.lat, lon: b.lon, _ic: sondeBurstIcon(b.alt), _lb: '', _cd: sondeBurstCard(x, b), _rk: 0, _nofit: true }] : []; }) : []),
               ...(vmMem && on('vor') ? storedVorItems(vmStoredS, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(sdStoredS, nowStored) : []),   // ★ maps2 remembered
               ...adsbItems, ...(aviationAny ? (av.items as TrackItem[]).filter((it) => !isLiveAc((it._adsb as { hex?: unknown } | undefined)?.hex)) : []), ...ship.items],
       rows,
@@ -14074,7 +14082,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★★ beta96 SHOW (Stuart 11-26, the web's): each chip's count and colour dot — this viewer's own, never sent; then the
       //     OTHER RADIOS ON THIS SERVER chip (2+ sources only, never the viewer)
       toggles: [...liveChips(present, live).map((c) => ({ id: c.id, label: c.live ? `\u25CF ${c.label}` : c.label, words: c.words,
-                  n: c.id === 'airports' || c.id === 'areas' ? undefined : showN[c.id] ?? undefined, colour: LIVE_CHIP_COLOUR[c.id],
+                  n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : showN[c.id] ?? undefined, colour: LIVE_CHIP_COLOUR[c.id],
                   /* ★★★ beta97 LAYERS' outlined LIVE: another of this server's radios or its feeds heard it in the last minute */
                   live: c.live, others: asOthersElsewhere[c.id],
                   /* ★★★ beta97 BOTH counts where this radio and others hold the layer (Stuart, build 587: "LIVE 0" with 33 from PiAware) */
@@ -14087,6 +14095,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       onToggle: (id: string, v: boolean) => {
         if (id === OTHER_RADIOS_CHIP) { mapOthersSet(v); return; }   // ★★★ beta96
         if (id === 'ndb') { setNdbChip(v); return; }
+        if (id === 'sondetracks') { setSdTracksChip(v); return; }   // ★★ b101
         const a = avLayerOf(id as LiveLayerId), sh = shipLayerOf(id as LiveLayerId);
         if (a) av.onToggle(a, v); else if (sh) ship.onToggle?.(sh, v);
       },
@@ -14113,10 +14122,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (k.startsWith('m:')) { const m = asMsgs.current.find((x) => `m:${x.id}` === k); return m ? m.key : k; }
         return k;
       },
-      trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
+      trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6
@@ -16780,8 +16789,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     { id: 'freq', title: 'The tuning menu',
       body: 'Tap the frequency to open the tuning menu. Here you will find direct frequency entry, your bookmarks, and a search bar to quickly find stations and band information. On supported servers you can also switch on a second VFO to listen to two signals at once.',
       target: tourRef('freqBox') },
+    // ★★ b101 12-05 (app-rest): the AMATEUR sentence re-read against MapOverlay — MESSAGES (+ LIVE) tab, the station card,
+    //    BAND / MODE chips with ALL in MAP CONTROLS; the rest of the card re-checked (AIR & SEA list tabs, LAYERS, MAP) — unchanged.
     { id: 'mode', title: 'Demodulators & decoders',
-      body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), MODE, BAND, and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), nothing there moves the radio \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, takes the radio to aircraft or ships (the last one you used, else ADS-B) on the same map. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
+      body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), nothing there moves the radio \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, takes the radio to aircraft or ships (the last one you used, else ADS-B) on the same map. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
       target: tourRef('modeBtn') },    { id: 'drum', title: 'Tune with the VFO drum',
       body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
       target: tourRef('vfoDrum') },
@@ -16841,8 +16852,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         + (Platform.OS === 'android' ? ' With a radio plugged into this phone, its Controls also measure what this phone can run — FM, DAB, digital voice and the decoders — under WHAT THIS PHONE CAN RUN.' : ''),
       target: tourRef('menuBtn') },
     { id: 'audio', title: 'The audio menu',
-      // ★★ b101 12-04 AGC NEW / OLD (a new AudioSheet row at the top of NOISE, VibeServer only): named here; the rest of the
-      //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
+      // ★★ b101 12-05 the AGC NEW / OLD row is retired (NEW is the AGC; no server reports agcNew) — the card never named it.
+      //    AUTO NOTCH is one preference now (the LMS notch and, in the AM family, the whistle notch) — the word stands.
       // ★★ b101 12-04 BINAURAL (renamed BINAURAL TUNING) + BINAURAL AM / I/Q: named here — Binaural Tuning's row is drawn
       //    wherever binauralModeOk (not DAB, not an Icom); AM / I/Q only on a VibeServer in a mode its hwinfo `binaural`
       //    lists. The whole sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
@@ -17255,6 +17266,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <LocalHardwarePanel
           isSpy={isSpy}
           rx888Status={radioCaps?.driver === 'rx888' ? rx888Line : null}
+          onRx888History={radioCaps?.driver === 'rx888' && vibeRx888HistUrl ? () => { setHwOpen(false); onAdminLink(vibeRx888HistUrl, 'Server admin'); } : undefined}
           bench={localBench}
           // ★ The ONE gate for the whole feature — see canConvert. A VibeServer reaches this
           //   panel too (it is `isLocal`), and there the owner's own setup page owns the
@@ -20038,8 +20050,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
         fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
         nbx={fmNbx}   onNbx={vibeFmDsp && !icom && fmReach ? askWrap(onFmNbx) : undefined}
-        /* ★★ b101 AGC NEW / OLD — this listener's own (never gated: it shapes nobody else's audio) */
-        agcNew={agcNew} onAgcNew={agcNewKnown && !icom ? onAgcNew : undefined}
         nfmVoice={fmNfmVoice}
         onNfmVoice={nfmVoiceKnown && !icom && (status.mode === 'nfm' || status.mode === 'fm') ? askWrap(onFmNfmVoice) : undefined}
         rawAudio={rawAudio}
@@ -20161,6 +20171,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         aprsPoints={digiAprs}
         aprsFocus={aprsFocus}
         amateur={amateur}
+        amHttp={digiStorePolling ? amHttp : null}
         /* ★★★ beta96 the AMATEUR map's OTHER RADIOS ON THIS SERVER switch (2+ sources: the machine's radios, or a stored station /
          *  remembered node another source heard) */
         amScope={shownMap === 'digi' ? { mine: mapRadio.mine, others: mapOthers, onOthers: mapOthersSet,
