@@ -6,7 +6,10 @@
 import fs from 'node:fs';
 
 const src = fs.readFileSync(new URL('../android/app/src/main/cpp/vibe_setup_page.h', import.meta.url), 'utf8');
-const fn = src.match(/let govHw = null, govAll = null;\nfunction govOffer\(\) \{[\s\S]*?\n\}\n/);
+// ★ b101 (117718433 / 3b0d315d7) the heat rule's functions now sit between the declaration and govOffer — matched apart
+const decl = /let govHw = null, govAll = null;\n/.test(src);
+const body = src.match(/\nfunction govOffer\(\) \{[\s\S]*?\n\}\n/);
+const fn = decl && body ? [`let govHw = null, govAll = null;${body[0]}`] : null;
 if (!fn) { console.log('   FAIL govOffer not found in the page'); process.exit(1); }
 let fail = 0;
 const ok = (c, what) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fail++; };
