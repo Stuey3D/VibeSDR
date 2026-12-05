@@ -1,0 +1,154 @@
+/* voiceSkim.ts — ★★★ b101 THE HF VOICE SKIMMER's list, its waterfall marks and the scanner's channel check, for both readers
+ * (the web client — web/client/src/main.ts — and the app — SDRScreen + useScanner). ONE RULE, TWO READERS: every label,
+ * colour and tune comes from here; scripts/test_voice_skim.ts holds them.
+ *
+ * The server (android/app/src/main/cpp/vibe_voice_skim.h) finds SSB VOICES in every HF phone segment its radio captures,
+ * off the spectrum it already computes (Stuart 11-30, goal_best_allband_skimmer.md "HF VOICE SKIMMING" and "THE COMBINED
+ * VOICE SKIMMER"):
+ *   • FAST (~1 s) — "SSB Voice": speech-shaped, sideband not yet known. Priority channels act here.
+ *   • CONFIRMED (a few s) — "LSB Voice 87%" / "USB Voice 45%": syllabic variation heard, the sideband MEASURED per voice
+ *     ("I've seen the odd user be in USB on 80m"); "LSB? Voice 87%" when it is still the band's convention (LSB below
+ *     10 MHz, USB above). Band scanning acts on CONFIRMED.
+ *
+ * Wire (spectrum socket):
+ *   → {"type":"voiceskim","on":1,"lo":…,"hi":…,"watch":[[lo,hi],…]}   lo/hi: the part of the list wanted (0 = all);
+ *                                                                     watch: extra windows the scanner needs searched
+ *   ← {"type":"voices","data":{"on":true,"why":"","tier":"A","binHz":73.2,"cap":[lo,hi],
+ *        "v":[{"id","band","hz"(the suppressed carrier — the dial),"lo","hi","sb":"L"|"U","sure","st":1|2,"conf","snr","on","ago","age"}]}}
+ *   → {"type":"scanwatch","on":1,"lo","hi","step","pbLo","pbHi"}     ← {"type":"scanact","data":{"cap":[lo,hi],"n","floor","ch":[[hz,snr],…]}}
+ * ★ A server without them (before b101) answers neither: no marks, and the scanner keeps its M1 probe.
+ */
+import type { KnownSignal } from '../utils/knownSignals.ts';
+
+export type VoiceSide = 'L' | 'U';
+export interface VoiceRow {
+  id: number; band: string;
+  /** The suppressed carrier — where a dial goes (Hz). */
+  hz: number;
+  /** The speech's edges (Hz). */
+  lo: number; hi: number;
+  sb: VoiceSide;
+  /** The sideband was MEASURED (false = the band's convention: "LSB?"). */
+  sure: boolean;
+  /** 1 = FAST ("SSB Voice"), 2 = CONFIRMED. */
+  st: 1 | 2;
+  conf: number; snr: number;
+  /** Heard in the last ~2 s. */
+  on: boolean;
+  /** Seconds since last / first heard. */
+  ago: number; age: number;
+}
+export interface VoiceList {
+  on: boolean; why: string; tier: 'A' | 'B'; binHz: number; cap: [number, number];
+  v: VoiceRow[];
+  /** When this list arrived (ms) — the readers drop it when the server falls quiet. */
+  at: number;
+}
+
+/** The most rows kept (the server sends ≤ 240). */
+export const VOICE_MAX = 240;
+/** A list older than this (ms) is stale — the server re-sends on change, and at least the empty one. */
+export const VOICE_STALE_MS = 30_000;
+
+const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
+/** A `voices` message's data, checked. null = not one. */
+export function parseVoices(d: unknown, now = Date.now()): VoiceList | null {
+  if (!d || typeof d !== 'object') return null;
+  const o = d as Record<string, unknown>;
+  const cap = Array.isArray(o.cap) && o.cap.length === 2 ? [num(o.cap[0]), num(o.cap[1])] as [number, number] : [0, 0] as [number, number];
+  const v: VoiceRow[] = [];
+  for (const x of Array.isArray(o.v) ? o.v.slice(0, VOICE_MAX) : []) {
+    if (!x || typeof x !== 'object') continue;
+    const r = x as Record<string, unknown>;
+    const hz = num(r.hz), lo = num(r.lo), hi = num(r.hi);
+    if (!(hz > 0) || !(hi > lo) || hi - lo > 6000 || Math.abs(hz - (lo + hi) / 2) > 5000) continue;
+    v.push({
+      id: num(r.id), band: typeof r.band === 'string' ? r.band.slice(0, 6) : '', hz, lo, hi,
+      sb: r.sb === 'U' ? 'U' : 'L', sure: r.sure === true, st: r.st === 2 ? 2 : 1,
+      conf: Math.max(0, Math.min(99, Math.round(num(r.conf)))), snr: num(r.snr), on: r.on === true,
+      ago: Math.max(0, num(r.ago)), age: Math.max(0, num(r.age)),
+    });
+  }
+  return {
+    on: o.on === true, why: typeof o.why === 'string' ? o.why.slice(0, 120) : '', tier: o.tier === 'B' ? 'B' : 'A',
+    binHz: num(o.binHz), cap, v, at: now,
+  };
+}
+
+/** ★★ THE LABEL (Stuart 11-30 "LABEL STAGES"): FAST "SSB Voice"; CONFIRMED "LSB Voice 87%" — "LSB? Voice 87%" while the
+ *  sideband is the band's convention, not measured. The same words as the server's vibevoice::labelOf. */
+export function voiceLabel(r: Pick<VoiceRow, 'st' | 'sb' | 'sure' | 'conf'>): string {
+  if (r.st !== 2) return 'SSB Voice';
+  return `${r.sb === 'U' ? 'USB' : 'LSB'}${r.sure ? '' : '?'} Voice ${r.conf}%`;
+}
+/** Where a tap tunes: the carrier, in the voice's own sideband. */
+export function voiceTune(r: Pick<VoiceRow, 'hz' | 'sb'>): { frequency: number; mode: 'usb' | 'lsb' } {
+  return { frequency: Math.round(r.hz), mode: r.sb === 'U' ? 'usb' : 'lsb' };
+}
+/** The marks' colour: a warm amber (speech) — apart from the labels' lilac, CW teal, RTTY olive and satellites' blue. */
+export const VOICE_LABEL_COLOUR = '#ffb454';
+/** …and a FAST one's (not yet confirmed): the same, dimmer. */
+export const VOICE_FAST_COLOUR = 'rgba(255,180,84,0.6)';
+
+/** ★★ THE WATERFALL MARKS: every voice heard now, at the middle of its speech with its span as the bar, labelled by stage;
+ *  a tap tunes the carrier in its sideband. Sorted by hz (the label layer's contract). Not heard now = not marked. */
+export function voiceMarks(list: VoiceList | null | undefined, now = Date.now()): KnownSignal[] {
+  if (!list || !list.on || now - list.at > VOICE_STALE_MS) return [];
+  const out: KnownSignal[] = [];
+  for (const r of list.v) {
+    if (!r.on) continue;
+    const t = voiceTune(r);
+    out.push({
+      hz: Math.round((r.lo + r.hi) / 2), lo: Math.round(r.lo), hi: Math.round(r.hi), label: voiceLabel(r), dec: '',
+      dialHz: t.frequency, mode: t.mode, prio: 3, src: 'voice',
+      voice: { sb: r.sb, sure: r.sure, st: r.st, conf: r.conf },
+      alts: r.st === 2 ? [`${r.sb === 'U' ? 'USB' : 'LSB'}${r.sure ? '' : '?'} ${r.conf}%`, 'Voice'] : ['Voice'],
+    });
+  }
+  return out.sort((a, b) => a.hz - b.hz);
+}
+/** True for a voice mark. */
+export function isVoiceLabel(s: KnownSignal | null | undefined): boolean { return !!s && s.src === 'voice'; }
+/** What a hover or a screen reader says for a mark. */
+export function voiceLabelHint(s: KnownSignal): string {
+  const v = s.voice;
+  if (!v) return s.label;
+  const side = v.sb === 'U' ? 'upper sideband' : 'lower sideband';
+  return v.st === 2
+    ? `Voice on ${side}${v.sure ? '' : ' (assumed)'}, ${v.conf} percent sure — ${(s.dialHz / 1e3).toFixed(2)} kHz. Tap to listen.`
+    : `Speech heard at ${(s.dialHz / 1e3).toFixed(2)} kHz, still being confirmed. Tap to listen.`;
+}
+
+/** The subscription. `watch`: windows a scan needs searched besides the amateur segments (≤ 8, each ≤ 1 MHz). */
+export function voiceSkimMsg(on: boolean, opts: { lo?: number; hi?: number; watch?: [number, number][] } = {}): Record<string, unknown> {
+  const m: Record<string, unknown> = { type: 'voiceskim', on: on ? 1 : 0 };
+  if (opts.lo != null && opts.hi != null && opts.hi > opts.lo) { m.lo = Math.round(opts.lo); m.hi = Math.round(opts.hi); }
+  if (opts.watch?.length) m.watch = opts.watch.slice(0, 8).filter(([a, b]) => b > a && b - a <= 1e6).map(([a, b]) => [Math.round(a), Math.round(b)]);
+  return m;
+}
+
+// ── THE SCANNER's CHANNEL CHECK ─────────────────────────────────────────────────────────────────────────────────────
+
+export interface ScanAct {
+  /** The capture the check covered (Hz). */
+  cap: [number, number];
+  /** Channels tested in that row. */
+  n: number;
+  floor: number;
+  /** Active channels: dial Hz and how far over the floor (dB). */
+  ch: { hz: number; snr: number }[];
+  at: number;
+}
+export function scanWatchMsg(on: boolean, r?: { lo: number; hi: number; step: number; pbLo: number; pbHi: number }): Record<string, unknown> {
+  if (!on || !r) return { type: 'scanwatch', on: 0 };
+  return { type: 'scanwatch', on: 1, lo: Math.round(r.lo), hi: Math.round(r.hi), step: r.step, pbLo: Math.round(r.pbLo), pbHi: Math.round(r.pbHi) };
+}
+export function parseScanAct(d: unknown, now = Date.now()): ScanAct | null {
+  if (!d || typeof d !== 'object') return null;
+  const o = d as Record<string, unknown>;
+  if (!Array.isArray(o.cap) || o.cap.length !== 2 || !Array.isArray(o.ch)) return null;
+  const ch: ScanAct['ch'] = [];
+  for (const x of o.ch.slice(0, 400)) if (Array.isArray(x) && x.length >= 2 && num(x[0]) > 0) ch.push({ hz: num(x[0]), snr: num(x[1]) });
+  return { cap: [num(o.cap[0]), num(o.cap[1])], n: num(o.n), floor: num(o.floor), ch, at: now };
+}

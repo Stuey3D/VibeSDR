@@ -653,6 +653,9 @@ deps_for() {
     # ★★ V12 the VARA HF tag (vibe_varatag.h — IDENTIFY ONLY, docs/v12/VARA-TAG.md): VARA-shaped generic OFDM tagged, every
     #    look-alike (PACTOR, single carriers, FreeDV/RADE, DRM, Olivia, MT63, real RADE + speech) 0 labels (pffft: cobj-ndb)
     test-varatag)       echo "-O2 $VDSP/channelizer.cpp $VDSP/fft.cpp android/app/src/main/cpp/decoders/textmodes.cpp android/app/src/main/cpp/decoders/mt63.cpp" ;;   # ★ -O2: ~40 simulated captures of 150 s at 192 kS/s (one case only — a second one above this shadowed the sources)
+    # ★★★ b101 the HF VOICE SKIMMER (vibe_voice_skim.h + vibe_voice_core.h): synthetic speech / carriers / data / AM through the
+    #     shared channeliser, tier A and tier B, the cost check, the scanner's channel check (pffft: cobj-ndb)
+    test-voice-skim)    echo "-O2 -DVIBE_DAB_PFFFT -I $VDSP $VDSP/channelizer.cpp $VDSP/fft.cpp" ;;
     test-feld-hell)     echo "android/app/src/main/cpp/decoders/feld_hell.cpp" ;;   # ★ V12 FELD HELL, drawn (pffft: cobj-ndb)
     test-msk144)        echo "android/app/src/main/cpp/decoders/digimodes/msk144_code.cpp android/app/src/main/cpp/decoders/digimodes/msk144_decoder.cpp android/app/src/main/cpp/decoders/digimodes/ldpc_small.cpp $VDSP/ddc.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-q65)           echo "android/app/src/main/cpp/decoders/digimodes/q65_code.cpp android/app/src/main/cpp/decoders/digimodes/q65_decoder.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
@@ -723,7 +726,7 @@ cobjs_for() {
           || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
-    test-sstv-snr|test-selcal|test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
+    test-sstv-snr|test-selcal|test-vormap|test-voice-skim|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-ps-balance|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
       local d="$OUT/cobj-ndb"; mkdir -p "$d"
       for f in $VDSP/third_party/pffft/pffft.c $KISS/kiss_fft.c $KISS/kiss_fftr.c; do
         local o="$d/$(basename "$f" .c).o"
@@ -1162,6 +1165,10 @@ if node --no-warnings scripts/test_listener_id.ts; then pass=$((pass+1)); else f
 # ★★★ V12 THE SCANNER ENGINE (scanner.ts, docs/v12/SCANNER.md): fake backends of every family — hang cancel on an over-change,
 #     noiseRef thresholds, ignores, priority, OWRX hijack PAUSED/resume, no tune ever outside the span (fuzzed), spikes never stop it.
 if node --no-warnings scripts/test_scanner.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 THE SCANNER M2 — watch, don't hop (the server's live voice list / channel check): find-and-land vs M1, voice only,
+#     a voice that ends, FOUND from the list, capture stepping, the QSO hopper + a live star — and the client's voice marks
+if node --no-warnings scripts/test_scanner_watch.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_voice_skim.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ EiBi SEASON FALLBACK (eibiSeason.ts, NickB 2026-10-27): an unpublished season (B26 a 404) uses the previous one,
 #     says so in words, re-asks every 6 h — same scenarios as test-eibi.cpp; the Swift port in test_eibi_season_swift.sh.
 if node --no-warnings scripts/test_eibi_season.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -2645,6 +2652,11 @@ printf '\n\033[1m── ORBCOMM: the pick keeps its decoder, the box follows it 
 node --max-old-space-size=512 scripts/test-server-orbcomm-pick.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 node --max-old-space-size=512 scripts/test-web-orbcomm-follow.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 THE HF VOICE SKIMMER end to end: the real server on Stuart's RX888 40 m capture (VIBE_VOICE_CLIP, default
+#     ~/VibeSDR-test-audio/voice-skim-2026-12-02) — voices on request, the channel check, the owner's switch. Exit 3 = not run.
+printf '\n\033[1m── the HF voice skimmer through the real server ──\033[0m\n'
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-voice-skim.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta94 THE TRANSPONDER SIGNAL FINDER end to end (docs/v12/TRANSPONDER-FINDER.md): a synthetic RS-44 clip (test-xpdr
 #     --write-clip: its beacon, G4ABC's CQ, an SSB voice) through the real server — rows, the beacon's pick opening the

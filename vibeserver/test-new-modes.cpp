@@ -50,12 +50,12 @@ int main() {
         const NewModesState s = newModesState(tokens(own));
         CHECK(s.restricted && !s.single && s.seen == kUnstampedRestrictedSeen && s.off, "restricted (dab,drm): seen = %d, new modes off, not single", s.seen);
         const std::string e = effectiveBlocked(own, 0);
-        CHECK(e == "dab,drm,sat,dsb", "…only SATELLITE (96) and DSB (101) off: %s", e.c_str());
+        CHECK(e == "dab,drm,sat,dsb,voiceskim", "…only SATELLITE (96) and DSB + the voice skimmer (101) off: %s", e.c_str());
         CHECK(!in(e, "adsb") && !in(e, "ism") && !in(e, "dvsig") && !in(e, "vormap"), "…★ ADS-B, ISM, DV signalling, VOR MAP keep the owner's ticks (on)");
         CHECK(only(e).empty(), "…several modes left: no exit lock");
         CHECK(!in(effectiveBlocked(own + ",newmodes@on", 0), "sat"), "…the owner's 'switch them on': on");
         CHECK(!in(effectiveBlocked(own + ",+sat", 0), "sat"), "…ticked by the owner (+sat): on");
-        CHECK(effectiveBlocked("rade", 0) == "rade,sat,dsb", "a benchmark-style list (rade): only SATELLITE and DSB off");
+        CHECK(effectiveBlocked("rade", 0) == "rade,sat,dsb,voiceskim", "a benchmark-style list (rade): only SATELLITE, DSB and the voice skimmer off");
         CHECK(newModesState(tokens("dab,seen@80")).seen == 80 && in(effectiveBlocked("dab,seen@80", 0), "dvsig"),
               "…but a STAMPED restricted list is judged from its stamp (80: DV signalling new, off)");
     }
@@ -105,6 +105,7 @@ int main() {
         CHECK(in(effectiveBlocked("dab,seen@87", 0), "vormap"), "restricted, seen 87, automatic: new off");
         CHECK(!in(effectiveBlocked("dab,seen@87,newmodes@on", 0), "vormap"), "restricted, seen 87, 'switch them on': on");
         CHECK(effectiveBlocked("dab,seen@101", 0) == "dab", "seen = this build: nothing is new");
+        CHECK(effectiveBlocked("dab,seen@96", 0) == "dab,dsb,voiceskim", "seen = beta96–100 on a restricted radio: DSB and the voice skimmer (b101) come in off");
         // a stamped single-mode list: the lock holds for anything newer than the stamp, whatever the answer
         const std::string p = allOffAt(87, {"adsb", "commb"}) + ",seen@87,newmodes@on";
         CHECK(only(effectiveBlocked(p, 0)) == "adsb", "stamped ADS-B only + 'switch them on': still locked");

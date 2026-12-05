@@ -65,7 +65,7 @@ export interface KnownSignal {
   dialHz: number; mode: string;
   /** Higher wins a collision (PRIO_*). */
   prio: number;
-  src: 'table' | 'eibi' | 'personal' | 'server' | 'learnt' | 'dab' | 'dx' | 'tag' | 'sat' | 'skim' | 'ism';   // 'ism' = b98 an ISM decoder channel (ismChannels.ts)   // 'skim' = beta92 a band skimmer CW / RTTY signal (services/bandSkim.ts)   // 'sat' = a satellite in range (beta91 satLabelSignals)   // 'dab' = a Band III block (dabBlockView.ts); 'tag' = the server identified its shape (sigTagSignals)
+  src: 'table' | 'eibi' | 'personal' | 'server' | 'learnt' | 'dab' | 'dx' | 'tag' | 'sat' | 'skim' | 'ism' | 'voice';   // 'voice' = ★★★ b101 the HF voice skimmer (services/voiceSkim.ts voiceMarks)   // 'ism' = b98 an ISM decoder channel (ismChannels.ts)   // 'skim' = beta92 a band skimmer CW / RTTY signal (services/bandSkim.ts)   // 'sat' = a satellite in range (beta91 satLabelSignals)   // 'dab' = a Band III block (dabBlockView.ts); 'tag' = the server identified its shape (sigTagSignals)
   /** The decoder's settings for this signal, where they are published (curated entries only). */
   preset?: KnownPreset;
   /** ★★ V12 a DX CATCH from the server's DX Log (dxDialSignals) — drawn ITALIC in DX_LABEL_COLOUR. On a wide DAB view a
@@ -80,6 +80,9 @@ export interface KnownSignal {
   sat?: { names: string[]; tx: string; el: number; labelOnly: boolean; guess?: boolean };
   /** ★★ beta92 a BAND SKIMMER signal (services/bandSkim.ts bandSkimLabels): its mode and the callsign read ("" = not yet). */
   skim?: { mode: 'CW' | 'RTTY'; call: string };
+  /** ★★★ b101 an SSB VOICE the server's voice skimmer heard (services/voiceSkim.ts voiceMarks): its sideband (measured or
+   *  not), stage (1 FAST "SSB Voice", 2 CONFIRMED) and confidence. A tap tunes its carrier in that sideband. */
+  voice?: { sb: 'L' | 'U'; sure: boolean; st: 1 | 2; conf: number };
   /** ★★ b98 AN ISM DECODER CHANNEL (utils/ismChannels.ts ismChannelSignals — Stuart 11-28: "the ism band could do with the
    *  frequency labels that the mini waterfall gets"): its network, its width, and whether a packet was decoded on it in
    *  the last ISM_HEARD_S (drawn brighter). Display only — never a tap target (ISM holds the whole radio). */
@@ -713,6 +716,7 @@ export function withSatLabels(list: readonly KnownSignal[], sats: readonly Known
 /** ★ A label's colour, line and text alike: a DX catch's lemon, a satellite's sky blue, else the labels' lilac. */
 export function knownLabelColour(s: KnownSignal | null | undefined): string {
   if (s && s.ism) return s.ism.heard ? ISM_LABEL_COLOUR : ISM_QUIET_COLOUR;   // ★★ b98 brighter where a packet was heard
+  if (s && s.voice) return s.voice.st === 2 ? VOICE_MARK_COLOUR : VOICE_MARK_FAST_COLOUR;   // ★★★ b101 the voice skimmer
   return s && s.dx ? DX_LABEL_COLOUR : s && s.src === 'sat' ? (s.sat?.guess ? SAT_GUESS_COLOUR : SAT_LABEL_COLOUR) : s && s.skim ? SKIM_LABEL_COLOUR[s.skim.mode] : KNOWN_LABEL_COLOUR;
 }
 /** ★★ b98 an ISM channel's colour: the labels' own lilac family — full where a packet was decoded on it recently, dimmed
@@ -725,6 +729,10 @@ export function isIsmLabel(s: KnownSignal | null | undefined): boolean {
 }
 /** ★★ beta92 a band skimmer mark's colour: its mode's (digiModes.ts — teal CW, olive RTTY; kept equal by test_band_skim). */
 export const SKIM_LABEL_COLOUR: Readonly<Record<'CW' | 'RTTY', string>> = { CW: '#44AA99', RTTY: '#999933' };
+/** ★★★ b101 a voice mark's colour (services/voiceSkim.ts VOICE_LABEL_COLOUR / VOICE_FAST_COLOUR — kept equal by
+ *  test_voice_skim): warm amber, dimmer while FAST. */
+export const VOICE_MARK_COLOUR = '#ffb454';
+export const VOICE_MARK_FAST_COLOUR = 'rgba(255,180,84,0.6)';
 
 /** Labels plus tags, one sorted list (tags already cleared by sigTagSignals). */
 export function withSigTags(list: readonly KnownSignal[], tags: readonly KnownSignal[]): KnownSignal[] {

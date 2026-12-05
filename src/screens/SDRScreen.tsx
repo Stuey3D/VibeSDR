@@ -229,6 +229,7 @@ import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
+import { parseVoices, voiceMarks, voiceSkimMsg, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -417,7 +418,7 @@ import { tlsTarget } from '../utils/tlsPin';
 import { useScanner } from '../hooks/useScanner';
 import { ImpulseDetector, scanPolicy, scanTiming, bandChoices, bookmarkTag, defaultTagLabel, presetFrom, clonePreset,
          normaliseConfig, nameAt, BUNDLED_PRESETS, type ScannerController, type ScanSample, type ScanBackendKind,
-         type ScanPreset, type ScanSource, type NamedFreq, type FoundSignal } from '../services/scanner';
+         type ScanPreset, type ScanSource, type NamedFreq, type FoundSignal, bandPassband as scanBandPassband } from '../services/scanner';
 import { loadScanPresets, saveScanPresets } from '../services/scanPresets';
 import { type WfSpeedSetting, loadWfSpeed, speedNumbers, DATA_FLOOR_FPS } from '../assets/wfSpeedCap';
 import { WF_BRIGHT_BASE, WF_BRIGHT_V, migrateWfBright } from '../utils/wfBright';
@@ -4880,6 +4881,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts — Stuart, 2026-10-30): Display settings' SIGNAL LABELS, ON by default,
    *  remembered with the rest of the display prefs on this device. */
   const [knownLabels,   setKnownLabels]   = useState(true);
+  // ★★★ b101 THE HF VOICE SKIMMER's list (services/voiceSkim.ts): the drawn copy (state) and the scanner's (refs, every message)
+  const [voiceList, setVoiceList] = useState<VoiceList | null>(null);
+  const voiceListRef = useRef<VoiceList | null>(null);
+  const voiceKeyRef = useRef('');
+  const scanActRef = useRef<ScanAct | null>(null);
   const [wfBrightness,  setWfBrightness]  = useState(WF_BRIGHT_BASE);   // ★★ 12-02 the old +5 is the new 0 (utils/wfBright.ts)
   const [wfContrast,    setWfContrast]    = useState(0);
   const [wfSharpness,   setWfSharpness]   = useState(5);
@@ -8893,6 +8899,16 @@ export default function SDRScreen({ route, navigation }: Props) {
           return key(cur) === key(es) ? cur : es;
         });
       },
+      // ★★★ b101 the HF voice skimmer's list: kept only when what is drawn (or what the scanner reads) changes
+      onVoices: (d: unknown) => {
+        if (destroyed.current) return;
+        const l = parseVoices(d);
+        if (!l) return;
+        voiceListRef.current = l;
+        const key = l.on ? l.v.map((r) => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${r.on ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : 'off';
+        if (key !== voiceKeyRef.current) { voiceKeyRef.current = key; setVoiceList(l); }
+      },
+      onScanAct: (d: unknown) => { if (!destroyed.current) scanActRef.current = parseScanAct(d); },
       onLightning: (rate, ago) => {
         if (destroyed.current) return;
         const next = rate > 0 ? { rate, ago } : null;
@@ -14818,8 +14834,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★ beta92 + THE BAND SKIMMER'S MARKS (Stuart: "show where CW has been detected on the waterfall, like the real CW
    *  skimmer"): every CW / RTTY signal it follows, by call (or mode until one is read), in its mode's colour — while Band
    *  runs, whether or not the signal labels are on (the decoder's own output, as its list is). The web's applyKnownSignals. */
-  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, spotsBandOn ? bandSkimLabels(bandSkim) : []),
-    [knownWithSats, spotsBandOn, bandSkim]);
+  /* ★★★ b101 + THE VOICE SKIMMER's marks (services/voiceSkim.ts voiceMarks — "SSB Voice", then "LSB Voice 87%"), with the
+   *  signal labels on; a tap tunes the carrier in its own sideband (knownTapPlan: no decoder). The web's applyKnownSignals. */
+  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceList) : [])].sort((a, b) => a.hz - b.hz)),
+    [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
    *  labels that the mini waterfall gets"): each running channel named at its frequency, brighter where a packet was decoded
    *  in the last minute — from the report's own channel list (the drawer's waterfall reads the same), only while ISM runs,
@@ -14984,8 +15002,44 @@ export default function SDRScreen({ route, navigation }: Props) {
     manualRecording: () => isRecordingRef.current,
     serverName: () => recServerName,
     nameFor: scanNameFor,
+    /* ★★★ b101 M2 — WATCH, DON'T HOP: the server's live list. An SSB scan on HF (voice only) reads the voice skimmer's
+     *  list; anything else the channel check of the scan's own raster. Fresh lists only (the server re-sends on change
+     *  and the check every 2 s at least) — none, or an older server: null, and the engine keeps its M1 probe. */
+    watch: () => {
+      const ctl = scannerCtlRef.current;
+      const now = Date.now();
+      const b = ctl?.band;
+      const ssb = (m?: string) => m === 'usb' || m === 'lsb';
+      const v = voiceListRef.current, a = scanActRef.current;
+      const wantVoices = ctl?.source !== 'band' || (ssb(b?.mode) && ctl?.config.voiceOnly);
+      if (wantVoices && v && v.on && now - v.at < 6000 && v.cap[1] > v.cap[0]) {
+        return { capLo: v.cap[0], capHi: v.cap[1], movable: !hwLockedCentre, settleMs: 1500,
+                 active: v.v.filter((r) => r.on).map((r) => ({ hz: r.hz, mode: (r.sb === 'U' ? 'usb' : 'lsb') as SDRMode, snr: r.snr, key: `v${r.id}`, confirmed: r.st === 2 })) };
+      }
+      if (ctl?.source === 'band' && a && now - a.at < 3000 && a.cap[1] > a.cap[0])
+        return { capLo: a.cap[0], capHi: a.cap[1], movable: !hwLockedCentre, settleMs: 600,
+                 active: a.ch.filter((c) => c.snr >= (ctl.config.marginDb ?? 6)).map((c) => ({ hz: c.hz, snr: c.snr, key: `c${c.hz}`, confirmed: true })) };
+      return null;
+    },
   });
   scannerCtlRef.current = scanner.ctl;
+  /* ★★★ b101 THE SUBSCRIPTIONS (services/voiceSkim.ts): the voice skimmer's list while the signal labels are on or a scan
+   *  runs — with the scan's range (or each tag ±3 kHz) as extra windows for the server to search beyond the amateur
+   *  segments — and the channel check of a band scan's raster while it runs. A VibeServer only; others never answer. */
+  const scanEngagedNow = scanner.engaged;
+  const scanSrc = scanner.ctl.source, scanBandNow = scanner.ctl.band, scanTagsNow = scanner.ctl.tags;
+  useEffect(() => {
+    const c = client.current as unknown as { voiceSkim?: (m: Record<string, unknown>) => void; scanWatch?: (m: Record<string, unknown>) => void } | null;
+    if (!c?.voiceSkim || !connected) return;
+    const watch: [number, number][] = [];
+    if (scanEngagedNow && scanSrc === 'band' && scanBandNow && scanBandNow.hiHz < 30.5e6) watch.push([scanBandNow.loHz - 3000, scanBandNow.hiHz + 3000]);
+    if (scanEngagedNow && scanSrc !== 'band') for (const t of scanTagsNow.slice(0, 8)) if (t.frequency < 30.5e6) watch.push([t.frequency - 3000, t.frequency + 3000]);
+    c.voiceSkim(voiceSkimMsg(knownLabels || scanEngagedNow, { watch }));
+    if (scanEngagedNow && scanSrc === 'band' && scanBandNow) {
+      const [pbLo, pbHi] = scanBandPassband(scanBandNow.mode, scanBandNow.stepHz);
+      c.scanWatch?.(scanWatchMsg(true, { lo: scanBandNow.loHz, hi: scanBandNow.hiHz, step: scanBandNow.stepHz, pbLo, pbHi }));
+    } else c.scanWatch?.(scanWatchMsg(false));
+  }, [connected, knownLabels, scanEngagedNow, scanSrc, scanBandNow, scanTagsNow]);   // eslint-disable-line react-hooks/exhaustive-deps
   scannerFeedRef.current = scanner.feed;
   scannerRecIdleRef.current = scanner.recIdle;
   useEffect(() => { setScanEngaged(scanner.engaged); }, [scanner.engaged]);
@@ -17931,6 +17985,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             onTagHere: onScanTagHere, onTune: onScanTune, onBookmark: onScanBookmark, onTagFound: onScanTagFound,
             nameFor: scanNameFor,
             canRecord: !!(VibePowerModule as { startRecording?: unknown } | undefined)?.startRecording,
+            voiceSkim: !!voiceList?.on,   // ★★★ b101 VOICE ONLY offered where the server runs the voice skimmer
           } : null}
           onOpenFreq={() => kbActions.current.onFreqOpen()}
           imageRef={decoderImageRef}

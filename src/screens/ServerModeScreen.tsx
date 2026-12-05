@@ -71,6 +71,8 @@ const BLOCKABLE: ModeEntry[] = [
   // ★★ beta91 satellite labels on the waterfall (vibe_sat_engine.h skyLabels) — names only (★★ 2026-11-24 ORBCOMM is decoded
   //    from a SATELLITE pick now, so the old "ORBCOMM is never decoded" was dropped — as on the server's setup page)
   { id: 'satlabels', label: 'Satellite labels on the waterfall (names only)' },
+  // ★★★ b101 the HF voice skimmer (vibe_voice_skim.h) — SSB voices marked on the waterfall, the scanner's live list
+  { id: 'voiceskim', label: 'Voice skimmer: SSB voices marked on the waterfall (HF)' },
   // ★★★ beta96 SATELLITE mode itself — off = no SATELLITE button for listeners (the engine stops offering `doppler`)
   { id: 'sat', label: 'SATELLITE mode (pick a satellite, Doppler followed)' },
   { id: 'spots', label: 'Digital spots / map' },

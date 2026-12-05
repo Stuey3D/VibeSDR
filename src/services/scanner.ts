@@ -72,6 +72,9 @@ export interface ScannerConfig {
   recordOnStop:   boolean;
   /** ★ Band-scan ignores (the brief's lockouts): `|f − frequency| ≤ halfWidthHz` is passed over. */
   lockouts:       { frequency: number; halfWidthHz: number }[];
+  /** ★★★ b101 VOICE ONLY (Stuart 11-30): on a server with the voice skimmer, an SSB band scan stops only on CONFIRMED
+   *  speech — never on a carrier, data, noise or a VOLMET-less tone. Off: any signal the channel check sees. */
+  voiceOnly:      boolean;
 }
 
 export type ScanSource = 'band' | 'bookmarks' | 'list';
@@ -108,7 +111,7 @@ export const DEFAULT_CONFIG: ScannerConfig = {
   untilStops: true, hangMs: 5000,
   timeLimit: false, timeLimitMs: 30_000,
   thresholdMode: 'auto', threshold: { snr: 10, dbfs: -100 }, marginDb: 6,
-  recordOnStop: false, lockouts: [],
+  recordOnStop: false, lockouts: [], voiceOnly: true,
 };
 
 export const HANG_MIN_MS = 1000, HANG_MAX_MS = 15_000;
@@ -141,6 +144,7 @@ export function normaliseConfig(raw: unknown): ScannerConfig {
   }
   if (Number.isFinite(r.marginDb)) c.marginDb = r.marginDb;
   if (typeof r.recordOnStop === 'boolean') c.recordOnStop = r.recordOnStop;
+  if (typeof r.voiceOnly === 'boolean') c.voiceOnly = r.voiceOnly;
   if (Array.isArray(r.lockouts)) {
     c.lockouts = r.lockouts
       .filter((l: any) => l && Number.isFinite(l.frequency) && Number.isFinite(l.halfWidthHz))
@@ -283,6 +287,8 @@ export interface ScanTarget {
   tagId?: string;
   noiseRefDb?: number;
   priority?: boolean;
+  /** ★★★ b101 a channel from the live list (WatchChannel.key): its stop ends when it drops off the list. */
+  watchKey?: string;
 }
 
 /** ★ The passband a band scan tunes with: the mode's default, never wider than the channel raster (an AM airband scan
@@ -555,7 +561,43 @@ export function defaultTagLabel(t: { frequency: number; mode: string }): string 
 
 // ═══ The controller (§4) ═════════════════════════════════════════════════════════════════════════════════════════
 
-export type ScanState = 'IDLE' | 'SETTLING' | 'SAMPLING' | 'STOPPED' | 'HOLD' | 'PAUSED';
+export type ScanState = 'IDLE' | 'SETTLING' | 'SAMPLING' | 'STOPPED' | 'HOLD' | 'PAUSED' | 'WATCHING';
+
+/* ══ ★★★ b101 M2 — "WATCH, DON'T HOP" (Stuart + Mac Ha 11-30: the scanner is SLOW "compared to a handheld scanner") ═══
+ *  M1 makes a software round trip per channel: retune → settle → sample. On a VibeServer from b101 the server already
+ *  tests EVERY channel in its capture on every spectrum frame — the HF voice skimmer's live list (SSB) and the channel
+ *  check on a raster (12.5 / 25 kHz VHF/UHF, any band's step) — so the scanner WATCHES that list and tunes straight to an
+ *  active channel, confirms it on audio (the ordinary sample), and stops. Nothing active: it waits (a wide capture —
+ *  the RX888 holds all of HF) or steps the capture a width at a time (a narrow radio that is the listener's alone). A
+ *  voice that ends drops off the list and the scan moves on at once (no silent hang). The QSO hopper and the priority
+ *  star read the same list: a tag inside the capture is never probed, a live star is snapped to within a frame.
+ *  ★ A backend with no list (old servers, OWRX, Kiwi, local hardware) gives `watch()` null → M1, exactly as before. */
+/** One active channel on the server's list. */
+export interface WatchChannel {
+  hz: number;
+  /** The channel's own mode (a voice's measured sideband); absent = the scan's mode. */
+  mode?: SDRMode;
+  snr: number;
+  /** Stable id while the server follows it (voices: the skimmer's id; raster: the dial). */
+  key: string;
+  /** CONFIRMED (a voice past its syllabic test; a raster channel always). FAST-only voices are priority-grade only. */
+  confirmed: boolean;
+}
+export interface WatchView {
+  /** Where the list is complete (Hz) — the capture, or the windows the server searches. */
+  capLo: number; capHi: number;
+  active: WatchChannel[];
+  /** The radio's capture follows this listener's tune (single-user / local): a range wider than it is stepped. */
+  movable: boolean;
+  /** After the capture moves, how long before its list stands for the new place (voices ~1.5 s, a raster ~0.6 s). */
+  settleMs: number;
+}
+/** A watched stop ends this long after its channel drops off the live list (the list's own ~2 s "on air" covers pauses). */
+export const WATCH_GONE_MS = 1000;
+/** On a stepped capture, nothing active for this long after it settled → the next capture width. */
+export const WATCH_WINDOW_DWELL_MS = 2500;
+/** A channel just left is not revisited for this long when others are live (round robin over the live list). */
+export const WATCH_REVISIT_MS = 20_000;
 
 export interface ScanHost {
   now(): number;
@@ -575,6 +617,8 @@ export interface ScanHost {
   nameFor?(hz: number, tolHz: number): string | undefined;
   /** Something the panel shows changed. */
   changed?(): void;
+  /** ★★★ b101 the server's live list for this scan (WatchView), or null where there is none (→ M1 probe). Read every tick. */
+  watch?(): WatchView | null;
 }
 
 export interface ScanRefusal {
@@ -643,6 +687,15 @@ export class ScannerController {
   private firstSampleTaken = false;
   private recording = false;
   private stopEndedByLimit = false;
+  // ★★★ b101 M2 watch state
+  /** How the last decision was made: 'watch' (the live list) or 'probe' (M1). The panel says which. */
+  coverage: 'watch' | 'probe' = 'probe';
+  /** Channels live on the list now (inside the scan) — the panel's "watching N live". */
+  watchLive = 0;
+  private visited = new Map<string, number>();
+  private watchUntil = 0;
+  private watchWin = -1;
+  private goneSince = -1;
 
   constructor(host: ScanHost, timing: ScanTiming) { this.host = host; this.timing = timing; }
 
@@ -700,7 +753,7 @@ export class ScannerController {
     const t = this.runTags()[n];
     return t ? tagTarget(t) : null;
   }
-  private keyOf(t: ScanTarget): string { return t.tagId ?? String(t.frequency); }
+  private keyOf(t: ScanTarget): string { return t.tagId ?? (t.watchKey ? `w:${t.watchKey}` : String(t.frequency)); }
   private ignored(t: ScanTarget): boolean {
     if (t.tagId) return !!this.tags.find((x) => x.id === t.tagId)?.lockedOut;
     return isLockedOut(t.frequency, this.config.lockouts);
@@ -718,6 +771,17 @@ export class ScannerController {
    *  ignored, soft-skipped nor out of reach. null when there is nothing left to scan. */
   private nextTarget(now: number): { t: ScanTarget; n: number } | null {
     const r = this.host.reach();
+    // ★★★ b101 the QSO hopper on the live list: a tag inside the capture is ACTIVE or skipped — never probed
+    const v = this.source !== 'band' ? this.watchView() : null;
+    if (v) {
+      const n = this.count();
+      for (let k = 1; k <= n; k++) {
+        const i = (this.index + k) % n;
+        const t = this.targetAt(i);
+        if (!t || this.ignored(t) || !inReach(t.frequency, r) || this.softSkipped(t, now) || !this.inCap(t.frequency, v)) continue;
+        if (this.tagLive(t, v)) { this.coverage = 'watch'; return { t, n: i }; }
+      }
+    }
     const due = this.dueStar(now, r);
     if (due) return due;
     const n = this.count();
@@ -727,7 +791,9 @@ export class ScannerController {
       const i = (this.index + k) % n;
       const t = this.targetAt(i);
       if (!t || this.ignored(t) || !inReach(t.frequency, r)) continue;
+      if (v && this.inCap(t.frequency, v)) continue;   // ★★★ b101 watched, not probed (above)
       if (this.softSkipped(t, now)) { if (!soft) soft = { t, n: i }; continue; }
+      this.coverage = 'probe';
       return { t, n: i };
     }
     // ★ Everything left is soft-skipped: a Skip is "not now", never "never", so with nothing else to visit the skips
@@ -737,7 +803,9 @@ export class ScannerController {
 
   private stars(r: ScanReach): ScanTarget[] {
     if (this.source === 'band') return [];
-    return this.runTags().filter((t) => t.priority && !t.lockedOut && inReach(t.frequency, r)).map(tagTarget);
+    const v = this.watchView();
+    // ★★★ b101 a star inside the watched capture is never probed: the live list snaps to it (watchStar)
+    return this.runTags().filter((t) => t.priority && !t.lockedOut && inReach(t.frequency, r) && !(v && this.inCap(t.frequency, v))).map(tagTarget);
   }
   private dueStar(now: number, r: ScanReach): { t: ScanTarget; n: number } | null {
     const st = this.stars(r);
@@ -765,6 +833,7 @@ export class ScannerController {
     this.unreachable = [];
     this.pauseWhy = '';
     this.lastPriorityAt = this.host.now();
+    this.visited.clear(); this.watchWin = -1; this.watchSettledAt = 0; this.watchStepping = false; this.goneSince = -1;
     this.host.announce?.('Scanning');
     return this.hop();
   }
@@ -958,8 +1027,36 @@ export class ScannerController {
           if (!building) this.sampleFailed();
         }
         break;
+      case 'WATCHING': {
+        const v = this.watchView();
+        if (!v) { this.coverage = 'probe'; this.hop(); break; }   // ★ the list went away (old server, a socket swap): M1
+        if (now < this.watchSettledAt) break;
+        if (this.source === 'band') {
+          if (this.watchPick(v, now) || (this.watchStepping && now >= this.watchUntil)) this.hop();
+          else this.noteWatchFound(v, now);
+        } else if (this.runTags().some((t) => !t.lockedOut && this.inCap(t.frequency, v) && this.tagLive(t, v))) this.hop();
+        break;
+      }
       case 'STOPPED': {
         const c = this.config;
+        // ★★★ b101 a watched stop: the channel dropped off the live list → move on now (no silent hang)
+        const wv = this.watchView();
+        if (wv && this.current && c.untilStops && this.inCap(this.current.frequency, wv)) {
+          if (this.source === 'band') this.noteWatchFound(wv, now);
+          if (this.liveAt(this.current, wv)) this.goneSince = -1;
+          else if (this.goneSince < 0) this.goneSince = now;
+          else if (now - this.goneSince >= WATCH_GONE_MS) { this.goneSince = -1; this.leaveStop(); break; }
+          // ★ a live STAR on the capture interrupts at once (FAST is enough — a false snap is undone in seconds)
+          if (!this.recording) {
+            const star = this.watchStar(wv);
+            if (star) {
+              this.probe = { kind: 'priority', returnTo: this.current, stoppedAt: this.stoppedAt, belowSince: this.belowSince };
+              this.host.setGate(false);
+              if (this.sendTune(star)) { this.current = star; this.enterSettle(now); } else this.probe = null;
+              break;
+            }
+          }
+        }
         if (c.timeLimit && now - this.stoppedAt >= c.timeLimitMs) { this.stopEndedByLimit = true; this.leaveStop(); break; }
         if (c.untilStops && this.belowSince >= 0 && now - this.belowSince >= c.hangMs) { this.leaveStop(); break; }
         // ★ Priority probe (§6.4): HOLD is exempt (Hold means hold) and so is a recording (probes would click in it).
@@ -1023,6 +1120,110 @@ export class ScannerController {
     }
   }
 
+  // ── ★★★ b101 M2: the live list ─────────────────────────────────────────────────────────────────────────────────
+
+  private watchSettledAt = 0;
+  private watchStepping = false;
+  private watchView(): WatchView | null {
+    const v = this.host.watch?.() ?? null;
+    return v && v.capHi > v.capLo ? v : null;
+  }
+  private inCap(hz: number, v: WatchView): boolean { return hz >= v.capLo && hz <= v.capHi; }
+  /** A tag is live when a channel on the list sits on it (a voice's carrier within ½ kHz, a raster channel within its
+   *  passband). A STAR counts a FAST voice (priority acts on the first second); any other tag needs CONFIRMED. */
+  private tagLive(t: ScanTarget, v: WatchView): boolean {
+    const tol = Math.max(500, (t.bwHigh - t.bwLow) / 2);
+    return v.active.some((c) => (c.confirmed || t.priority) && Math.abs(c.hz - t.frequency) <= tol);
+  }
+  /** Is the stop's channel still on the list? */
+  private liveAt(t: ScanTarget, v: WatchView): boolean {
+    if (t.tagId) return this.tagLive(t, v) || v.active.some((c) => Math.abs(c.hz - t.frequency) <= 500);
+    return v.active.some((c) => (t.watchKey && c.key === t.watchKey) || Math.abs(c.hz - t.frequency) <= 400);
+  }
+  private watchStar(v: WatchView): ScanTarget | null {
+    if (this.source === 'band' || this.probe) return null;
+    for (const t of this.runTags()) {
+      if (!t.priority || t.lockedOut || t.id === this.current?.tagId || !this.inCap(t.frequency, v)) continue;
+      const tt = tagTarget(t);
+      if (this.tagLive(tt, v)) return tt;
+    }
+    return null;
+  }
+  /** The best live channel in the band to go to next: not ignored, not skipped, least recently visited, strongest. */
+  private watchPick(v: WatchView, now: number): ScanTarget | null {
+    const b = this.runBand;
+    if (!b) return null;
+    const r = this.host.reach();
+    const live = v.active.filter((c) => c.confirmed && c.hz >= b.loHz && c.hz <= b.hiHz && this.inCap(c.hz, v) && inReach(c.hz, r)
+                                       && !isLockedOut(c.hz, this.config.lockouts));
+    this.watchLive = live.length;
+    let best: WatchChannel | null = null, bestScore = -Infinity;
+    for (const c of live) {
+      const t = { frequency: c.hz, watchKey: c.key } as ScanTarget;
+      if (this.softSkipped(t, now)) continue;
+      if (this.current && (this.current.watchKey === c.key || Math.abs(this.current.frequency - c.hz) <= 400)) continue;
+      const seen = this.visited.get(c.key) ?? -Infinity;
+      const recent = now - seen < WATCH_REVISIT_MS;
+      const score = (recent ? -1e6 : 0) - (Number.isFinite(seen) ? seen / 1e6 : 0) + c.snr;
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    if (!best) return null;
+    const mode = best.mode ?? b.mode;
+    const [bwLow, bwHigh] = bandPassband(mode, b.stepHz);
+    return { frequency: Math.round(best.hz), mode, bwLow, bwHigh, watchKey: best.key };
+  }
+  /** ★ The FOUND list fills from the live list (Stuart: "builds a list of found frequencies") — without a stop. */
+  private noteWatchFound(v: WatchView, now: number): void {
+    const b = this.runBand;
+    if (!b) return;
+    for (const c of v.active) {
+      if (!c.confirmed || c.hz < b.loHz || c.hz > b.hiHz || !this.inCap(c.hz, v)) continue;
+      let f = this.found.find((x) => Math.abs(x.frequency - c.hz) <= 400);
+      if (!f) {
+        f = { frequency: Math.round(c.hz), mode: c.mode ?? b.mode, firstHeard: now, lastHeard: now, hits: 0, peakMetric: -Infinity, dwellMs: 0, capped: 0 };
+        this.found.push(f);
+        this.host.changed?.();
+      }
+      f.lastHeard = now;
+    }
+  }
+  private watchHop(now: number, v: WatchView): boolean {
+    const b = this.runBand!;
+    this.coverage = 'watch';
+    this.noteWatchFound(v, now);
+    const t = now >= this.watchSettledAt ? this.watchPick(v, now) : null;
+    if (t) {
+      if (!this.sendTune(t)) return false;
+      this.current = t;
+      this.visited.set(t.watchKey!, now);
+      this.watchStepping = false;
+      this.enterSettle(now);
+      return true;
+    }
+    this.current = null;
+    this.state = 'WATCHING';
+    const whole = b.loHz >= v.capLo && b.hiHz <= v.capHi;
+    if (whole || !v.movable) {
+      // ★ the whole range is in the capture (a wide radio, a locked window): wait for a channel to come live
+      this.watchStepping = false;
+      this.host.changed?.();
+      return true;
+    }
+    // ★ wider than the capture, on a radio that is ours alone: step it a capture-width at a time, round and round
+    const w = Math.max(10_000, (v.capHi - v.capLo) * 0.9);
+    const n = Math.max(1, Math.ceil((b.hiHz - b.loHz) / w));
+    this.watchWin = (this.watchWin + 1) % n;
+    const centre = Math.min(b.hiHz, b.loHz + (this.watchWin + 0.5) * w);
+    const [bwLow, bwHigh] = bandPassband(b.mode, b.stepHz);
+    const step: ScanTarget = { frequency: Math.round(centre), mode: b.mode, bwLow, bwHigh };
+    if (!this.sendTune(step)) return false;
+    this.watchStepping = true;
+    this.watchSettledAt = now + v.settleMs;
+    this.watchUntil = this.watchSettledAt + WATCH_WINDOW_DWELL_MS;
+    this.host.changed?.();
+    return true;
+  }
+
   // ── Internals ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** ★★ The threshold, in the meter's own units. SNR: Auto = margin (SNR is already floor-relative). Level (dBFS /
@@ -1079,7 +1280,16 @@ export class ScannerController {
   private hop(): boolean {
     const now = this.host.now();
     this.host.setGate(false);
+    this.goneSince = -1;
+    // ★★★ b101 a band scan on a server's live list: watch, don't hop
+    if (this.source === 'band' && this.runBand) { const v = this.watchView(); if (v) return this.watchHop(now, v); }
     const nx = this.nextTarget(now);
+    if (!nx && this.source !== 'band' && this.watchView() && this.runTags().some((t) => !t.lockedOut && this.inCap(t.frequency, this.watchView()!))) {
+      // ★ every reachable tag is on the watched capture and none is live: wait for one (no probing)
+      this.state = 'WATCHING'; this.current = null; this.coverage = 'watch';
+      this.host.changed?.();
+      return true;
+    }
     if (!nx) {
       this.state = 'IDLE'; this.current = null; this.host.setGate(true);
       this.refusal = { out: [], okCount: 0, why: 'Everything in the scan is ignored or out of reach' };

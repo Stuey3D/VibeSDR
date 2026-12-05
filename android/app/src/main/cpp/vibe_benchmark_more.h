@@ -65,6 +65,7 @@
 #include "decoders/nav_tx.h"         // ★ V12 VOR / ILS (the dec_vor row) — our own transmitter
 #include "decoders/sarsat_tx.h"      // ★ V12 406 MHz beacons (the dec_sarsat row) — our own transmitter
 #include "vibe_m17.h"                // ★ V12 M17 as a mode (the dec_m17 row) — our own receiver, Codec 2 from the same library
+#include "vibe_voice_skim.h"          // ★★★ b101 the HF voice skimmer (the dec_voiceskim row)
 #include "vibe_dvsig_tx.h"           // ★ V12 DV signalling (the dec_dvsig row) — our own receiver and transmitter
 #include "benchsynth/cw_synth.h"
 #include "benchsynth/psk_synth.h"
@@ -824,6 +825,9 @@ inline RowRule ruleFor(const std::string& id) {
          *  nowhere else), anything else leaves it off with the figure beside it. Never primary: it switches nothing off. */
         { "dec_avboth",   { "avdata+8m", false, false } },
         { "dec_hfdl",     { "hfdl",   true,  true  } },
+        /* ★★★ b101 the HF VOICE SKIMMER (vibe_voice_skim.h): a server-wide engine, not a decoder slot. Not green = "voiceskim"
+         *  off by default on a fresh setup (offered, never hidden: the owner can always tick it back). */
+        { "dec_voiceskim", { "voiceskim", true, false } },
         // ★ V12 RS41 radiosondes: the SONDES mode's default (a whole-radio mode — not the decoder limit's yardstick)
         { "dec_rs41",     { "sondes", true,  false } },
         // ★ V12 the VOR / ILS map: ONE window of the sweep (40 channels at 2.4 MS/s) sets the "vormap" switch's default — a
@@ -1573,6 +1577,41 @@ inline std::vector<Row> runMoreDecoderRows(const std::vector<DecClip>& clips, co
             tx.render(x.data(), x.size(), 0);
         }
         sondeService(r, x, fs);
+        return r;
+    });
+    /* ★★★ b101 THE HF VOICE SKIMMER (vibe_voice_skim.h): what it costs a narrow radio — an RTL at 2.4 MS/s on 40 m (the
+     *  shared FFT's 73 Hz bins, tier A), 6 s of noise with SSB-shaped bursts through the server's own channeliser; only the
+     *  skimmer's work (the bin copy, the sums, the detector) is timed — the FFT is the radio's, paid already. Sets the
+     *  "voiceskim" switch's default. A wide radio (the RX888) reads its bins in slices (tier B): test-voice-skim measures it. */
+    run("dec_voiceskim", "Voice skimmer", [&] {
+        Row r; r.id = "dec_voiceskim"; r.label = "Voice skimmer (HF SSB voices, 2.4 MS/s capture on 40 m)";
+        const double fs = 2.4e6, centre = 7.15e6, secs = 6.0;
+        const int fft = 32768;
+        vibedsp::Channelizer ch(fft);
+        vibe::voiceskim::Skimmer sk;
+        sk.plan(fs, fft, centre, {});
+        const auto plan = sk.currentPlan();
+        std::mt19937 g(21); std::normal_distribution<float> nd(0.f, 0.01f);
+        std::vector<vibedsp::cf32> in(16384), gb;
+        double work = 0, ph = 0; long long n = 0;
+        while (n < (long long)(secs * fs)) {
+            for (auto& x : in) {
+                const double t = (double)(n++) / fs;
+                const bool on = std::fmod(t, 0.5) < 0.3;                     // syllables
+                ph += 2 * M_PI * (7.1185e6 - centre) / fs;
+                const float a = on ? 0.05f : 0.0f;
+                x = vibedsp::cf32(nd(g) + a * (float)std::cos(ph), nd(g) + a * (float)std::sin(ph));
+            }
+            ch.feed(in.data(), (int)in.size(), [&](const vibedsp::cf32* bins, int nb) {
+                const long long bi = ch.blockIndex();
+                if (!vibe::voiceskim::Skimmer::wants(*plan, bi)) return;
+                const double c0 = rowClock();
+                vibe::voiceskim::Skimmer::gather(*plan, bins, nb, gb);
+                sk.process(*plan, gb.data(), bi, false);
+                work += rowClock() - c0;
+            });
+        }
+        r.pct = 100.0 * work / secs;
         return r;
     });
     run("dec_hfdl", "Decoder: HFDL", [&] {

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, NativeModules } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
-  ScannerController, type ScanReach, type ScanTarget, type MeterMode, type ScanTiming, type ScanSample,
+  ScannerController, type ScanReach, type ScanTarget, type MeterMode, type ScanTiming, type ScanSample, type WatchView,
 } from '../services/scanner';
 import type { SDRBackend } from '../services/SDRBackend';
 import type { SDRMode } from '../services/sdrProtocol';
@@ -31,6 +31,8 @@ export interface ScannerHostDeps {
   /** The receiver's name for the Recordings list (recordingsIndex). */
   serverName: () => string;
   nameFor: (hz: number, tolHz: number) => string | undefined;
+  /** ★★★ b101 M2: the server's live list for this scan (voices / the channel check), or null (→ the M1 probe). */
+  watch?: () => WatchView | null;
 }
 
 type RecModule = {
@@ -60,6 +62,7 @@ export function useScanner(d: ScannerHostDeps) {
     ctlRef.current = new ScannerController({
       now: () => Date.now(),
       reach: () => deps.current.reach(),
+      watch: () => deps.current.watch?.() ?? null,
       tune: (t: ScanTarget) => {
         const c = deps.current.client(); if (!c) return;
         // ★★ recenter:false always (brief §3 — the scanner never moves the view); then the tag's own passband.

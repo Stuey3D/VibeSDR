@@ -528,6 +528,9 @@ export interface SpectrumCallbacks {
   /** ★★ beta91 satellite labels (vibe_sat_engine.h skyLabels): the birds in range in this radio's capture, Doppler-shifted —
    *  the raw message, checked by knownSignals.ts parseSatLabels. */
   onSatLabels?: (msg: unknown) => void;
+  /** ★★★ b101 the HF voice skimmer's list (services/voiceSkim.ts parseVoices) and the scanner's channel check (parseScanAct). */
+  onVoices?: (data: unknown) => void;
+  onScanAct?: (data: unknown) => void;
   /** The server's radio was unplugged (false) or came back (true). */
   /** ★ `inUse` = the server KNOWS another program has the radio (inUseElsewhere); `radioName` names it. */
   onDevice?: (present: boolean, reason?: string, inUse?: boolean, radioName?: string) => void;
@@ -2003,6 +2006,13 @@ export class SpectrumClient {
       // ★★ beta91 satellite labels — ITS OWN CASE (a message type means a CASE)
       case 'sat_labels':
         this.cb.onSatLabels?.(msg);
+        break;
+      // ★★★ b101 the voice skimmer and the scanner's channel check — each ITS OWN CASE (a message type means a CASE)
+      case 'voices':
+        this.cb.onVoices?.(msg.data);
+        break;
+      case 'scanact':
+        this.cb.onScanAct?.(msg.data);
         break;
       case 'iqout':
         this.cb.onIqOut?.({ on: Number(msg.on) === 1, rate: Number(msg.rate) || undefined, host: typeof msg.host === 'string' ? msg.host : undefined,

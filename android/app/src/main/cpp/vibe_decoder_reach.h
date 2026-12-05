@@ -360,6 +360,8 @@ inline const std::vector<ModeGen>& modeGens() {
         {"lora-meshlog",96,true},
         // 101 — DSB (the carrier recovered from the sidebands, SyncAm Det::DSB)
         {"dsb",101,false},
+        // 101 — ★★★ b101 the HF VOICE SKIMMER (vibe_voice_skim.h): voice markers on the waterfall + the scanner's live list
+        {"voiceskim",101,false},
     };
     return t;
 }

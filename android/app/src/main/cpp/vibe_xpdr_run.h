@@ -203,6 +203,7 @@ private:
         std::string id; bool voice = false, on = false, beacon = false, tlm = false;
         double car = 0; unsigned long long frames = 0;
         double offset = 0, dialSat = 0, ago = 0; float snr = 0, wpm = 0;
+        bool speech = false, lsb = false, sure = false; int conf = 0;   // ★★ b101 a voice's label refinements (vibe_voice_core.h)
         std::string call, text;
     };
     double wall_() const { return t_; }   // the stream clock (a test feeding faster than real time stays consistent)
@@ -258,6 +259,7 @@ private:
             Row r; r.id = "v" + std::to_string(s.id); r.voice = true; r.on = s.active;
             r.offset = s.centreHz; r.dialSat = o_.centreHz + s.carrierHz;
             r.ago = std::max(0.0, vf_->now() - s.lastT); r.snr = s.snrDb;
+            r.speech = s.speech; r.lsb = s.lsb; r.sure = s.sideMeasured; r.conf = s.conf;
             v.push_back(std::move(r));
         }
         if (tlm_) {
@@ -364,7 +366,12 @@ private:
                + ",\"on\":" + (r.on ? "true" : "false");
             if (r.beacon) j += ",\"beacon\":true";
             if (r.tlm) j += ",\"car\":" + num_(r.car, 0) + ",\"frames\":" + std::to_string(r.frames);
-            else if (!r.voice) {
+            else if (r.voice) {
+                // ★★ b101 THE LABEL REFINES, NEVER GATES (Stuart 11-30: on a pass FAST drives listing, LISTEN and the follow):
+                //    st 1 = "SSB Voice", st 2 = "USB Voice 82%"; sb measured per voice ("sure"), else the downlink's own
+                j += ",\"st\":" + std::string(r.speech ? "2" : "1") + ",\"sb\":\"" + (r.lsb ? "L" : "U") + "\",\"sure\":" + (r.sure ? "true" : "false")
+                   + ",\"conf\":" + std::to_string(r.conf);
+            } else {
                 if (r.wpm > 0) j += ",\"wpm\":" + num_(r.wpm, 0);
                 if (!r.call.empty()) j += ",\"call\":\"" + r.call + "\"";
                 if (!r.text.empty()) j += ",\"text\":\"" + r.text + "\"";

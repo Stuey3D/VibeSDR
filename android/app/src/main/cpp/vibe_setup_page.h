@@ -4917,6 +4917,10 @@ const BLOCKABLE = [
    *  downlink (ORBCOMM too — since 2026-11-24 a regular satellite with its own decoder, docs/v12/ORBCOMM.md). This switch
    *  stops the server sending the labels. */
   { id: "satlabels", label: "Satellite labels on the waterfall (names only)" },
+  /* ★★★ b101 THE HF VOICE SKIMMER (vibe_voice_skim.h): SSB voices found in every HF phone segment the radio captures, off
+   *  the spectrum it already computes — markers on the waterfall, tap to listen, and the scanner's live list. Its benchmark
+   *  row (dec_voiceskim) starts it off on a box where it is not green — offered, never hidden. */
+  { id: "voiceskim", label: "Voice skimmer: SSB voices marked on the waterfall (HF)" },
   /* ★★★ beta96 SATELLITE MODE ITSELF (Paul's ADS-B-only radio drew SATELLITE): off = no SATELLITE button for listeners
    *  (hwinfo's `doppler` is not sent) and a pick is refused. New in beta96, so on a restricted radio it starts OFF. */
   { id: "sat", label: "SATELLITE mode (pick a satellite, Doppler followed)" },
@@ -5296,7 +5300,7 @@ const MODE_GENS = {
   hell: 63, ndb: 63, jtty: 63, ais: 63, aisstore: 63, aprs: 63, adsb: 63, freedv: 80, rade: 80, m17: 80,
   loraaprs: 80, meshcom: 80, fanet: 80, hfdl: 80, ncdxf: 80, balloon: 80, tones: 80, commb: 80, avdata: 80,
   sondes: 80, dvsig: 87, varatag: 87, lrpt: 87, vor: 87, sarsat: 87, ale: 87, fctlm: 90, satlabels: 91,
-  orbcomm: 93, vormap: 93, sat: 96, dsb: 101
+  orbcomm: 93, vormap: 93, sat: 96, dsb: 101, voiceskim: 101
 };
 /** The options' generations — evidence of when a list was written, never a NEW switch themselves. */
 const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80, "dvsig+ids": 87, "ale+amd": 87,

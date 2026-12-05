@@ -79,6 +79,7 @@ inline const std::vector<const char*>& allModes() {
         "varatag",          // the VARA HF tag on the spectrum: HF
         "satlabels",        // satellite names on the waterfall: where a satellite downlink can be received
         "sat",              // ★★★ beta96 SATELLITE mode (vsSatModesAllowed): the same reach
+        "voiceskim",        // ★★★ b101 the HF voice skimmer: HF
     };
     return v;
 }
@@ -248,7 +249,7 @@ inline Caps compute(const Facts& f) {
         }
         if (id == "wefax") return touches(R, 2e6, 23e6);
         if (id == "sitora") return touches(R, 1.6e6, 23e6);           // ★ the maritime HF bands in use
-        if (id == "rtty" || id == "mfsk" || id == "hell" || id == "ale" || id == "varatag") return hf;
+        if (id == "rtty" || id == "mfsk" || id == "hell" || id == "ale" || id == "varatag" || id == "voiceskim") return hf;
         // ★★★ beta96 the satellite downlinks' bands (vibe_sat_engine's list: 10 m, 137 MHz, 2 m, 70 cm, 23 cm / L-band)
         if (id == "sat" || id == "satlabels")
             return touches(R, 29.3e6, 29.6e6) || touches(R, 137.0e6, 138.0e6) || touches(R, 144.0e6, 146.0e6)
