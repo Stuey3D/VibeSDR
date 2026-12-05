@@ -75,7 +75,15 @@ public:
     // ★★ (Stuart 12-04 15:00, SAM on a hissy 6095 station reading 33 dB: "maybe needs the SNR level set slightly higher")
     //    27→36 / 21→28: a carrier at 33 dB whose audio is still hissy now gets ~−1.3 dB; only very strong stations (≥ 36)
     //    are untouched. Still at most −3.5 dB, above 3.3 kHz.
-    static constexpr Curve kMusic{ 36.0f, 28.0f, 3.5f, 3300.0f, 1.2f, 3.0f, 1.0f };
+#ifdef VIBE_HISS_MUSIC_CURVE   // ★ calibration sweeps only (tool-hiss-replay): -DVIBE_HISS_MUSIC_CURVE="hi,lo,cut,corner,…"
+    static constexpr Curve kMusic{ VIBE_HISS_MUSIC_CURVE };
+#else
+    // ★★★ (Stuart 12-05, Radio Caroline 648 kHz reading a steady 41–42 dB, still hissy with NR at 75 %: "I'd rather have
+    //     it start to cut sooner"; of five curves rendered from the same IQ, D "sounds the best … we've been too
+    //     conservative") 36→50 / 28→38, max 3.5→5 dB: Caroline now gets −3.9 dB above 3.3 kHz (4.5–7 kHz hiss −3.1 dB,
+    //     300 Hz–2 kHz unchanged). Evidence: ~/VibeSDR-test-audio/am-hiss-caroline-648 (sweep/ = base, A–E).
+    static constexpr Curve kMusic{ 50.0f, 38.0f, 5.0f, 3300.0f, 1.2f, 3.0f, 1.0f };
+#endif
     // ★★ NFM VOICE (b101 12-04): on the CHANNEL SNR referred to 12.5 kHz (= the CNR of a 12.5 kHz channel). Through the real
     //    pipeline (vibeserver/tool-hiss-nfm.cpp — FM-modulated speech, ±2.5 and ±5 kHz deviation): the channel SNR reads the
     //    CNR within 1 dB whatever the deviation, the discriminator's threshold (clicks) is at ~8–10 dB, quieting is

@@ -11,7 +11,7 @@
 //   5. NEVER ON DATA: weak RTTY (2125 / 2295 Hz, 45.45 Bd), a NAVTEX-style 1615 / 1785 pair, a WEFAX-style tone holding
 //      2300 Hz with black runs at 1500, and a steady heterodyne — bypassed, bit-identical — and a decoder's hold drops
 //      the shelf to 0 dB at once;
-//   6. AM: weak music-like audio gets ≤ 3.5 dB, with 3 kHz content kept within 2 dB;
+//   6. AM: weak music-like audio gets ≤ 5 dB, with 3 kHz content kept within 2.1 dB (curve D, Stuart 12-05);
 //   7. the side info v2 round trip (vibe_nr_side.h), v1 frames still read;
 //   8. NFM VOICE (Stuart 12-04 — RAW never): the pseudo-voice FM-modulated (±2.5 kHz, CTCSS) through the real NFM chain —
 //      quieted = bit-identical, RAW = bit-identical even weak, the shelf graded by CNR (0 at 22, part at 18, the full 6 dB
@@ -117,15 +117,15 @@ int main() {
         ok(HissEase::targetDb(F::Voice, 30) == 0 && HissEase::targetDb(F::Voice, 24) == 0, "voice: 0 dB at and above 24 dB");
         ok(std::fabs(HissEase::targetDb(F::Voice, 17) + 4.0f) < 0.01f, "voice: -4 dB half way (17 dB)");
         ok(HissEase::targetDb(F::Voice, 10) == -8 && HissEase::targetDb(F::Voice, -5) == -8, "voice: -8 dB at and below 10 dB");
-        ok(HissEase::targetDb(F::Music, 36) == 0 && HissEase::targetDb(F::Music, 28) == -3.5f, "music: 0 at 36, -3.5 at 28 (carrier SNR; raised 12-04)");
+        ok(HissEase::targetDb(F::Music, 50) == 0 && HissEase::targetDb(F::Music, 38) == -5.0f, "music: 0 at 50, -5 at 38 (carrier SNR; Stuart 12-05, curve D — Caroline 648)");
         ok(HissEase::targetDb(F::Off, -20) == 0 && HissEase::targetDb(F::Voice, NAN) == 0, "no family / no SNR: 0 dB");
         const float r500 = HissEase::shelfResponseDb(FS, 2000, -8, 500), r1k = HissEase::shelfResponseDb(FS, 2000, -8, 1000),
                     r2k = HissEase::shelfResponseDb(FS, 2000, -8, 2000), r4k = HissEase::shelfResponseDb(FS, 2000, -8, 4000);
         std::printf("      voice shelf at -8 dB: 500 Hz %.2f, 1 kHz %.2f, 2 kHz %.2f, 4 kHz %.2f dB\n", r500, r1k, r2k, r4k);
         ok(r500 > -0.5f && r1k > -1.6f && std::fabs(r2k + 4) < 0.3f && r4k < -6.5f, "voice shelf: voice band kept, half at 2 kHz, the hiss down");
-        const float m2k = HissEase::shelfResponseDb(FS, 3300, -3.5f, 2000), m3k = HissEase::shelfResponseDb(FS, 3300, -3.5f, 3000);
-        std::printf("      music shelf at -3.5 dB: 2 kHz %.2f, 3 kHz %.2f dB\n", m2k, m3k);
-        ok(m2k > -1.0f && m3k > -2.0f, "music shelf: the presence region (2–3 kHz) within 2 dB");
+        const float m2k = HissEase::shelfResponseDb(FS, 3300, -5.0f, 2000), m3k = HissEase::shelfResponseDb(FS, 3300, -5.0f, 3000);
+        std::printf("      music shelf at -5 dB: 2 kHz %.2f, 3 kHz %.2f dB\n", m2k, m3k);
+        ok(m2k > -1.0f && m3k > -2.1f, "music shelf: the presence region (2–3 kHz) within 2.1 dB (curve D: 3 kHz −2.03)");
         // HissShelf = HissEase's filter at the same gain
         HissEase e; e.setFamily(F::Voice); HissShelf s;
         std::mt19937 rng(3); std::normal_distribution<float> N(0, 0.1f);
@@ -261,11 +261,11 @@ int main() {
         for (int b = 0; b < 1000; ++b) { for (auto& s : x) s = N(rng); e.setSnrDb(15); e.process(x.data(), 960, true); }
         std::printf("      very weak AM (15 dB carrier SNR): shelf %.2f dB at %.0f Hz; 3 kHz %.2f dB, 5 kHz %.2f dB\n", e.gainDb(), e.cornerHz(),
                     HissEase::shelfResponseDb(FS, e.cornerHz(), e.gainDb(), 3000), HissEase::shelfResponseDb(FS, e.cornerHz(), e.gainDb(), 5000));
-        ok(e.gainDb() >= -3.5f && e.gainDb() <= -3.4f, "the AM family's cut stops at 3.5 dB");
-        ok(HissEase::shelfResponseDb(FS, e.cornerHz(), e.gainDb(), 3000) > -2.0f, "3 kHz kept within 2 dB even then");
+        ok(e.gainDb() >= -5.0f && e.gainDb() <= -4.9f, "the AM family's cut stops at 5 dB");
+        ok(HissEase::shelfResponseDb(FS, e.cornerHz(), e.gainDb(), 3000) > -2.1f, "3 kHz kept within 2.1 dB even then");
         HissEase f; f.setFamily(HissEase::Family::Music);
-        for (int b = 0; b < 1000; ++b) { for (auto& s : x) s = N(rng); std::vector<float> y = x; f.setSnrDb(40); f.process(y.data(), 960, true); if (y != x) { f.setSnrDb(NAN); break; } }
-        ok(f.gainDb() == 0.0f, "AM at 40 dB carrier SNR: never touched (strong SW)");
+        for (int b = 0; b < 1000; ++b) { for (auto& s : x) s = N(rng); std::vector<float> y = x; f.setSnrDb(52); f.process(y.data(), 960, true); if (y != x) { f.setSnrDb(NAN); break; } }
+        ok(f.gainDb() == 0.0f, "AM at 52 dB carrier SNR: never touched (strong SW; curve D starts at 50)");
     }
 
     std::printf("── 7. the side info v2 ──\n");
