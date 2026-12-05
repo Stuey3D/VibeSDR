@@ -118,7 +118,7 @@ flags_for() {
     test-watch|test-watch-cost) echo "-O2 -I $VDSP -I $KISS -lpthread" ;;   # ★ V12 VFO A/B (vibe_watch.h)
     # ★★ b101 BINAURAL AM (SyncAm L = lower / R = upper) + BINAURAL I/Q (vibedsp/binaural_iq.h) — separation, level, 90°, cost
     test-binaural-am-iq)   echo "-O2 -I $VDSP -I $KISS" ;;
-    test-binaural-pair)    echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b102 Binaural AM on a shared dial (RxPipeline::setBinauralPair)
+    test-binaural-pair)    echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS" ;;   # ★★ b102 Binaural AM on a shared dial (RxPipeline::setBinauralPair)
     test-am-sync)          echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 SAM / ECSS / AM stereo / AM auto bandwidth (amsync.cpp)
     test-dsb)              echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 b101 DSB — carrier recovered from the sidebands (amsync.cpp Det::DSB)
     test-auto-bw)          echo "-O2 -I $VDSP -I $KISS" ;;
@@ -152,6 +152,7 @@ flags_for() {
     # ★★★ b101 client NR (after Opus, on the values the server sends — vibe_nr_side.h) against the server's NR, on off-air IQ
     #     through the real chain: noise removed, warble, peaks, and the LEVEL difference reported. NOT RUN without the IQ
     #     (~/VibeSDR-test-audio/offair-2026-12-02, or VIBE_NR_IQ) or libopus.
+    test-audio-content)    echo "-O2 -I android/app/src/main/cpp $OPUS_FLAGS" ;;   # ★★★ b102 the Opus bitrate follows the measured content
     test-nr-client-match)  echo "-O3 -ffp-contract=fast -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS -lpthread" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
@@ -474,7 +475,10 @@ deps_for() {
     # ★★★ b101 the spectrum floor across tune / pan steps (vibe_view_priming.h): no shared-row priming on a pan (RX888 12-03)
     test-spec-floor-pan) echo "$VDSP/zoomspec.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-dxscan-fm)     echo "$VDSP/fft.cpp $VDSP/channelizer.cpp $VDSP/ddc.cpp $VDSP/stereo.cpp $VDSP/rds.cpp" ;;   # ★ kiss + pffft: cobjs_for
-    test-wfm-stereo|test-listener-batch|test-binaural-am-iq|test-binaural-pair)    echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-binaural-pair) echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+                              $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
+                              $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;
+    test-wfm-stereo|test-listener-batch|test-binaural-am-iq)    echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-stereo-highblend) echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
@@ -529,6 +533,7 @@ deps_for() {
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
     test-voice-clean|test-voice-nr-linked) echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
+    test-audio-content) echo "$OPUS_LIB" ;;
     test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
                               $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp \
                               $VDSP/iqclean.cpp $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;

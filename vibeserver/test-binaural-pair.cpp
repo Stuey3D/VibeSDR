@@ -21,6 +21,9 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#ifdef VIBE_HAVE_OPUS
+#include <opus/opus.h>
+#endif
 
 using vibedsp::RxPipeline;
 using M = RxPipeline::Mode;
@@ -87,6 +90,26 @@ static Run run(const std::vector<cf32>& iq, M mode, bool autoBw, bool pairOn, bo
     return r;
 }
 
+#ifdef VIBE_HAVE_OPUS
+/** CPU seconds to Opus-encode `frames` of mono (ch 1, sent as the always-stereo wire: duplicated) or a pair, as the server's
+ *  OpusAudioEncoder does (48 kHz, 2 ch, complexity 6, MUSIC) at opusBitrateFor's rate. */
+static double encodeCpu(const std::vector<float>& a, const std::vector<float>* b, int bitrate) {
+    int e = 0; OpusEncoder* enc = opus_encoder_create(48000, 2, OPUS_APPLICATION_AUDIO, &e);
+    opus_encoder_ctl(enc, OPUS_SET_BITRATE(bitrate)); opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_MUSIC));
+    opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(6));
+    std::vector<int16_t> x(1920); unsigned char out[4000];
+    const auto q = [](float v) { const int k = (int)std::lround(v * 32767.0f); return (int16_t)std::max(-32768, std::min(32767, k)); };
+    const double t0 = cpuSecs();
+    for (size_t o = 0; o + 960 <= a.size(); o += 960) {
+        for (int i = 0; i < 960; ++i) { x[2 * i] = q(a[o + i]); x[2 * i + 1] = q(b ? (*b)[o + i] : a[o + i]); }
+        (void)opus_encode(enc, x.data(), 960, out, sizeof out);
+    }
+    const double c = cpuSecs() - t0;
+    opus_encoder_destroy(enc);
+    return c;
+}
+#endif
+
 static void bands(const std::vector<float>& x, double out[4]) {
     const int N = 4096; const double fs = 48000.0;
     const double edges[5] = { 300, 2000, 3300, 4500, 7000 };
@@ -116,7 +139,7 @@ int main(int argc, char** argv) {
     const struct { const char* name; M mode; bool autoBw; } modes[] = {
         { "AM", M::AM, false }, { "AM+AUTO", M::AM, true }, { "SAM", M::SAM, false }, { "SAM+AUTO", M::SAM, true }, { "ECSS-U", M::ECSS_U, false },
     };
-    double cpuOff = 0, cpuOn = 0, secsAll = 0;
+    double cpuOff = 0, cpuOn = 0, secsAll = 0, encMono = 0, encPair = 0, encSecs = 0;
     for (const auto& rc : recs) {
         std::vector<cf32> iq;
         if (!readIq(dir + rc.file, iq)) { std::printf("(skipped: %s — no %s)\n", rc.name, rc.file); continue; }
@@ -126,6 +149,9 @@ int main(int argc, char** argv) {
             const Run a = run(iq, md.mode, md.autoBw, false, false);
             const Run b = run(iq, md.mode, md.autoBw, !std::getenv("BP_AA"), false);
             cpuOff += a.cpu; cpuOn += b.cpu; secsAll += a.secs;
+#ifdef VIBE_HAVE_OPUS
+            encMono += encodeCpu(b.mono, nullptr, 64000); encPair += encodeCpu(b.pl, &b.pr, 96000); encSecs += a.secs;
+#endif
             const std::string tag = std::string(md.name) + ": ";
             check(a.ch == 1 && b.ch == 1, tag + "the callback stays MONO with the pair on", b.ch, "ch");
             bool same = a.mono.size() == b.mono.size();
@@ -159,6 +185,16 @@ int main(int argc, char** argv) {
         std::printf("COST (all runs): mono %.3f %% of one core, mono + pair %.3f %% → the pair +%.3f %%\n",
                     100.0 * cpuOff / secsAll, 100.0 * cpuOn / secsAll, 100.0 * (cpuOn - cpuOff) / secsAll);
     }
+#ifdef VIBE_HAVE_OPUS
+    if (encSecs > 0 && secsAll > 0) {
+        const double dm = 100.0 * cpuOff / secsAll, pr = 100.0 * (cpuOn - cpuOff) / secsAll;
+        const double em = 100.0 * encMono / encSecs, ep = 100.0 * encPair / encSecs;
+        std::printf("ENCODE: mono 64k %.3f %%, pair 96k %.3f %% of one core\n", em, ep);
+        std::printf("THE DIAL (demod + encodes, %% of one core): extras OFF (b101) %.3f · ON, 0 binaural (the pair is made) %.3f · 1 binaural %.3f"
+                    " · 3 binaural, same choice (one stream) %.3f · 3 binaural, three different NR choices (three streams; their"
+                    " linked NR not counted) %.3f\n", dm + em, dm + pr + em, dm + pr + em + ep, dm + pr + em + ep, dm + pr + em + 3 * ep);
+    }
+#endif
     std::printf("test-binaural-pair: %d passed, %d failed\n", oks, fails);
     return fails ? 1 : 0;
 }
