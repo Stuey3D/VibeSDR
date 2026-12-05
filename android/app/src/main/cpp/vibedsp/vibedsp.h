@@ -4167,6 +4167,13 @@ public:
     /** ★★ b102 BENCH ONLY (tool-binaural-coherence, tests): bypass the Binaural AM coherence hiss filter, to hear / measure
      *  Binaural AM as b101 shipped it. Never a listener control — in Binaural AM the filter is always on. */
     void setBinauralCoherenceBench(bool bypass) { binCohOff_.store(bypass, std::memory_order_relaxed); }
+    /** ★★ b102 The coherence filter's per-bin gain on the audio this callback is handing out (the own pipeline's Binaural AM /
+     *  the shared dial's pair) — for the listener's linked NR to cap the combined cut (VoiceNR::setPriorGain). nullptr when
+     *  the chain is not Binaural AM (AM stereo, mono, any other mode) or the filter is bypassed. Inside the audio callback. */
+    const float* binauralCoherenceGain(int& k) const {
+        k = 0; return binAmActive_ && binCoh_ && !binCohOff_.load(std::memory_order_relaxed) ? binCoh_->gains(k) : nullptr; }
+    const float* binauralPairCoherenceGain(int& k) const {
+        k = 0; return pairN_ > 0 && binCohP_ && !binCohOff_.load(std::memory_order_relaxed) ? binCohP_->gains(k) : nullptr; }
     /** The pair for the block being handed to the audio callback — interleaved L,R at the output rate, `n` frames (the
      *  callback's own count). nullptr / 0 outside the callback, or while the pair is not being made. */
     const float* binauralPair(int& n) const { n = pairN_; return pairN_ > 0 ? pairIlv_.data() : nullptr; }

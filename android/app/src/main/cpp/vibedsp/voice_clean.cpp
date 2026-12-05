@@ -456,6 +456,36 @@ void VoiceNR::anaEar_(float* in, float* spec) {
 
 /* One ear's synthesis: × THIS frame's gain_ (real — the ear keeps its own phase), inverse, synthesis window + overlap-add
  * — the mono synthesis, sample for sample, on another spectrum. SIMD. */
+/** ★★ b102 THE COMBINED CUT CAP (setPriorGain): per bin, gc = the coherence filter's gain already on the audio, gn = this
+ *  frame's NR gain. The combined gc·gn may go no deeper than min(gc, gn) × allow (the deeper of the two alone, plus the
+ *  allowance), nor than the fixed ceiling if one is set — so gn is raised to target / gc where it would, never above 1. Only
+ *  gain_ (what is applied) moves; gprev_ / s2_ (the NR's own memory) keep the NR's own decision, so the NR behaves exactly
+ *  as alone. */
+void VoiceNR::capStack_() {
+    const int K = k_;
+    if (gmin_ > 0.98f) return;   // NR at strength 0 = off: nothing to cap (gn = 1 would otherwise undo the coherence filter)
+    const float a = stackAllow_ > 1.0f ? 1.0f / stackAllow_ : 1.0f, ce = stackCeil_;
+    const float lgmin = std::log10(std::max(gmin_, 1e-4f)), span = stackSpanDb_ / 20.0f;
+    bool any = false;
+    for (int b = 0; b < K; ++b) {
+        const float gc = std::max(priorG_[b], 1e-4f), gn = gain_[b];
+        float t = (stackReNr_ ? gn : std::min(gc, gn)) * a;   // re NR alone (shipping) / re the deeper of the two
+        if (span > 0.0f) {
+            // ★ PRESENCE: how far NR has lifted this bin off its floor says whether programme is there. At the floor (hiss,
+            //   pauses) the two stack as before; spanDb above it (programme) the combination is held to the cap. Between, the
+            //   coherence filter's share of the cut is scaled: target = cap × gc^(1 − p).
+            const float p = std::min(1.0f, std::max(0.0f, (std::log10(std::max(gn, 1e-4f)) - lgmin) / span));
+            t *= std::pow(gc, 1.0f - p);
+        }
+        if (ce > 0.0f) t = std::max(t, std::min(ce, gc));   // a fixed floor on the total — never below coherence alone
+        // ★ up to 1 / gc, i.e. at most back to the level before the coherence filter: on a weak station the coherence
+        //   filter ALONE cuts the mids 10–12 dB (its floor) — measured 12-05 — so a cap that could only stop NR adding to it
+        //   could never hold the combination to NR alone's cut. Re NR, the coherence cut is limited, not just NR's.
+        if (gc * gn < t) { gain_[b] = std::min(stackReNr_ ? 1.0f / gc : 1.0f, t / gc); any = true; }
+    }
+    if (any) ++capFrames_;
+}
+
 void VoiceNR::synthEar_(float* spec, float* ola, float* outq) {
     const int N = n_, H = h_, K = k_;
     float* specS_ = spec;
@@ -891,6 +921,7 @@ void VoiceNR::runFrame() {
     ++frames_;
 
     if (st_) {   // ★★★ b101 linked stereo: this frame's gain on each ear; the mid itself is never synthesised
+        if (priorG_ && priorK_ == k_) capStack_();   // ★★ b102 Binaural AM: never stack with the coherence filter
         synthEar_(specL_, olaL_, outqL_);
         synthEar_(specR_, olaR_, outqR_);
         fadeFrame_();

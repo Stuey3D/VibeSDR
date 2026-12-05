@@ -88,6 +88,22 @@ public:
     void processLinked(float* l, float* r, int n);
     /** processLinked on interleaved L,R (n frames). */
     void processLinkedInterleaved(float* lr, int n);
+    /** ★★ b102 BINAURAL AM: NEVER STACK WITH THE COHERENCE FILTER (Stuart 12-05, on local4: "together they are doing too much
+     *  … set a max cut level"). The per-bin gain the Binaural AM coherence filter has ALREADY applied to this audio
+     *  (BinauralCoherence::gains — RxPipeline::binauralCoherenceGain / binauralPairCoherenceGain), k bins on this NR's own
+     *  grid (same rate, same 1024-point frame at 48 kHz), or nullptr = none. Call before each processLinked* block; it holds
+     *  for that block only (a block without it = no cap: AM stereo, Binaural I/Q and every mono are untouched).
+     *  Where coherence (gc) × NR (gn) would cut a bin more than the DEEPER OF THE TWO ALONE plus allowDb, NR's gain there is
+     *  raised until it does not — coherence is never undone (NR's gain stays ≤ 1), NR's own tracking is untouched (only the
+     *  gain applied this frame is limited), and where they don't overlap nothing changes. ceilDb (< 0) also floors the
+     *  combined cut at a fixed depth; 0 = none. */
+    void setPriorGain(const float* g, int k) { priorG_ = g; priorK_ = k; }
+    void setStackCap(float allowDb, float ceilDb, bool reNr = true, float presenceSpanDb = 0.0f) {
+        stackAllow_ = std::pow(10.0f, allowDb / 20.0f); stackCeil_ = ceilDb < 0.0f ? std::pow(10.0f, ceilDb / 20.0f) : 0.0f; stackReNr_ = reNr;
+        stackSpanDb_ = presenceSpanDb; }
+    static constexpr float kStackAllowDb = 3.0f;   // the shipping cap (chosen on weakened Caroline + 6130, 12-05)
+    /** Test hook: frames in which the cap raised at least one bin. */
+    long stackCapped() const { return capFrames_; }
     /** True while the last call was processLinked (test hook). */
     bool linkedActive() const { return st_; }
     int latency() const { return n_; }
@@ -126,6 +142,12 @@ private:
     float *inL_ = nullptr, *inR_ = nullptr, *olaL_ = nullptr, *olaR_ = nullptr, *outqL_ = nullptr, *outqR_ = nullptr,
           *frameS_ = nullptr, *specL_ = nullptr, *specR_ = nullptr;
     bool st_ = false;
+    const float* priorG_ = nullptr; int priorK_ = 0;   // ★★ b102 the coherence filter's gain for this block (setPriorGain)
+    float stackAllow_ = 1.4125375f, stackCeil_ = 0.0f;  // 10^(3/20): kStackAllowDb
+    bool stackReNr_ = true;
+    float stackSpanDb_ = 0.0f;
+    long capFrames_ = 0;
+    void capStack_();
     void enterLinked_();
     void leaveLinked_();
     void anaEar_(float* in, float* spec);

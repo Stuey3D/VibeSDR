@@ -99,6 +99,9 @@ public:
     bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger); }
     int latency() const { return active() ? n_ : 0; }
     int rate() const { return rate_; }
+    /** ★★ b102 The per-bin gain applied by the LAST frame (k = bins, the 1024-point grid at 48 kHz), fade guard included —
+     *  the listener's NR reads it to cap the combined cut (VoiceNR::setPriorGain). nullptr when not active. */
+    const float* gains(int& k) const { k = k_; return active() ? ga_ : nullptr; }
     // ── diagnostics (last frame) ──
     float relax() const { return relax_; }          ///< fade guard 0 (filter fully on) .. 1 (unity)
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz

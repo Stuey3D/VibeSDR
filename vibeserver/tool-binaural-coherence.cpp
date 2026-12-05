@@ -63,6 +63,7 @@ static void writeF32(const std::string& path, const std::vector<float>& l, const
 }
 
 struct Cap { std::vector<float> l, r, pl, pr; const RxPipeline* p = nullptr; size_t pairMiss = 0;
+             bool nrAuto = false, capOn = false, capReNr = true; float capAllowDb = 3.0f, capCeilDb = 0.0f, capSpanDb = 0.0f;   // ★★ b102 the combined-cut cap
              vibedsp::VoiceNR* nr = nullptr; std::vector<float> fx; };
 // ★ The listener's NR at the web slider's 50 % = strength 0.625 (web/client/src/vfoDsp.ts nrStrength: p ≤ 80 % → p / 80), as
 //   local_sdr_shim.cpp's per-listener path runs it: after the pipeline's callback, LINKED on Binaural AM's two ears
@@ -80,7 +81,11 @@ static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural,
             k->fx.assign(pcm, pcm + (size_t)frames * ch);
             k->nr->setBroadcastHint(true);
             k->nr->setInputGainDb(k->p->audioGainDb()); k->nr->setCarrierDb(k->p->carrierDb());
-            k->nr->setAuto(false); k->nr->setChannelSnrDb(k->p->chanSnrDb());
+            k->nr->setAuto(k->nrAuto); k->nr->setChannelSnrDb(k->p->chanSnrDb());
+            if (ch == 2) {   // ★★ b102 as local_sdr_shim.cpp: the coherence filter's gain on these ears, or none (cap off = today)
+                int gk = 0; const float* gc = k->capOn ? k->p->binauralCoherenceGain(gk) : nullptr;
+                k->nr->setPriorGain(gc, gk); k->nr->setStackCap(k->capAllowDb, k->capCeilDb, k->capReNr, k->capSpanDb);
+            }
             if (ch == 2) k->nr->processLinkedInterleaved(k->fx.data(), frames); else k->nr->process(k->fx.data(), frames);
             pcm = k->fx.data();
         }
@@ -258,6 +263,33 @@ int main(int argc, char** argv) {
         std::fprintf(d, "%.3f,%.3f,%.2f,%.2f,%.3f,%.2f,%.2f,%.2f,%.2f,%.3f\n", i * 960 / 48000.0, gen.relax[i], gen.gain[i], gen.prog[i],
                      str.relax[i], str.gain[i], str.prog[i], strNoGuard.gain[i], strNoGuard.prog[i], str.coh[i]);
     std::fclose(d);
+    // ★★ b102 COHERENCE × NR SWEEP (VIBE_BC_NRSWEEP=1): Binaural AM + coherence + the listener's NR 50 % (standard and
+    //   Adaptive), today (no cap) and capped (allowance 0 / 3 / 6 dB over the deeper of the two alone; a fixed 12 dB total),
+    //   and the references: binaural + NR without coherence, SAM mono + NR. Full-length f32s in analysis/ (+ the excerpt
+    //   WAVs of the shipping cap for both NRs).
+    if (std::getenv("VIBE_BC_NRSWEEP")) {
+        // cap: re = combined ≥ NR's own gain × allowance ("never more than NR alone + allow"); dp = re the deeper of the two
+        struct V { const char* name; bool bin, coh, cap; float allow, ceil; bool reNr; float span = 0.0f; };
+        const V vs[] = { { "bincoh_nocap", true, true, false, 0, 0, true },
+                         { "bincoh_re0", true, true, true, 0, 0, true }, { "bincoh_re3", true, true, true, 3, 0, true },
+                         { "bincoh_re6", true, true, true, 6, 0, true },
+                         { "bincoh_cap0", true, true, true, 0, 0, false }, { "bincoh_cap3", true, true, true, 3, 0, false },
+                         { "bincoh_ceil12", true, true, true, 60, -12, false }, { "bin_nocoh", true, false, false, 0, 0, true },
+                         { "bincoh_pr3", true, true, true, 0, 0, true, 3 }, { "bincoh_pr6", true, true, true, 0, 0, true, 6 },
+                         { "bincoh_pr10", true, true, true, 0, 0, true, 10 },
+                         { "sam", false, false, false, 0, 0, true } };
+        BinauralCoherence probe(48000); probe.setMode(BinauralCoherence::Mode::Stronger); probe.setBinauralAmChain(true);
+        const size_t lat = (size_t)probe.latency();
+        for (int au = 0; au < 2; ++au) for (const V& v : vs) {
+            Cap c; c.nrAuto = au == 1; c.capOn = v.cap; c.capAllowDb = v.allow; c.capCeilDb = v.ceil; c.capReNr = v.reNr; c.capSpanDb = v.span;
+            runPipe(iq, v.bin, bw, c, !v.coh, false, false, kNr50);
+            if (v.coh) for (auto* x : { &c.l, &c.r }) { const size_t n = x->size(); x->erase(x->begin(), x->begin() + (long)std::min(lat, n)); x->resize(n, 0.0f); }
+            const std::string nm = std::string(au ? "nrada_" : "nrstd_") + v.name;
+            writeF32(an + "/" + pre + nm + ".f32", c.l, c.r);
+            writeWav2(dir + "/" + pre + nm + ".wav", c.l, c.r, a, b);
+        }
+        std::fprintf(stderr, "NR sweep written\n");
+    }
     std::printf("%s: wrote %.1f s excerpt from %.1f s; audio %zu samples\n", pre.c_str(), (b - a) / 48000.0, startS, bin.l.size());
     return diff == 0 ? 0 : 1;
 }
