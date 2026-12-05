@@ -22,6 +22,15 @@ constexpr double FLOOR_FREEZE_SPAN_HZ = 25000;
 constexpr double FLOOR_CLIMB_MAX     = 12;
 constexpr double MIN_RANGE_DB        = 30;
 constexpr double MAX_SLEW_DB_PER_SEC = 40;
+// ★★ THE FEW-GIANTS WATERFALL CEILING (signalProcessor.ts WF_GIANT_* — the why lives there). On HF, when a FEW bins are
+//    giants (the trimmed peak WF_GIANT_GAP_DB clear of the WF_GIANT_PCT percentile) AND they stretch the scale (the trimmed
+//    peak WF_GIANT_SPAN_DB above the floor), only the WATERFALL's top follows the percentile instead; the giants clip to
+//    white. Otherwise its parallel history/slew/clamps take the ceiling's own inputs, so the row is today's bit for bit.
+constexpr double WF_GIANT_PCT        = 0.98;
+constexpr double WF_GIANT_GAP_DB     = 12;
+constexpr double WF_GIANT_SPAN_DB    = 45;
+constexpr double WF_GIANT_HF_HZ      = 30e6;
+constexpr double WF_GIANT_HEAD_DB    = 0;
 
 // JS semantics, so the port matches bit for bit.
 inline double jmax(double a, double b) { return (std::isnan(a) || std::isnan(b)) ? NAN : (a > b ? a : b); }
@@ -47,7 +56,8 @@ void SpectrumProcessor::applySettings(const SpectrumProcessorSettings& p) {
         p.autoContrast != s_.autoContrast || p.manual != s_.manual ||
         (p.manual && (p.manualMinDb != s_.manualMinDb || p.manualMaxDb != s_.manualMaxDb)) ||
         p.wfBrightness != s_.wfBrightness || p.wfContrast != s_.wfContrast ||
-        p.wfSharpness != s_.wfSharpness || p.minRangeDb != s_.minRangeDb;
+        p.wfSharpness != s_.wfSharpness || p.minRangeDb != s_.minRangeDb ||
+        p.hasClipFloor != s_.hasClipFloor || (p.hasClipFloor && p.clipFloorDb != s_.clipFloorDb);
     s_ = p;
     if (!p.peakHold) { peakLine_.clear(); hasPeak_ = false; }
     if (rangeChanged) settingsVer_++;
@@ -69,7 +79,7 @@ double SpectrumProcessor::slewFloor(double want, double now) {
 void SpectrumProcessor::reset() {
     haveBuffers_ = false;
     peakLine_.clear(); hasPeak_ = false;
-    minHistory_.clear(); maxHistory_.clear();
+    minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear();
     lastFrameMs_ = 0;
     prevCenterHz_ = 0;
 }
@@ -85,7 +95,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
         const bool moved = std::fabs(centerHz - lastCenterHz_) > bwHz * 0.25
                         || std::fabs(bwHz - lastBwHz_) > lastBwHz_ * 0.05;
         if (moved && lastBwHz_ > 0) {
-            maxHistory_.clear(); minHistory_.clear();
+            maxHistory_.clear(); wfMaxHistory_.clear(); minHistory_.clear();
             adoptRange_ = true;
         }
         lastCenterHz_ = centerHz;
@@ -102,7 +112,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
         outRow_.assign(n, 0);
         outSpec_.assign(n, 0.f);
         outPeak_.assign(n, 0.f);
-        minHistory_.clear(); maxHistory_.clear();
+        minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear();
         haveFrozenFloor_ = false;
         haveBuffers_ = true;
     }
@@ -111,7 +121,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
     if (settingsVerApp_ != settingsVer_) {
         settingsVerApp_ = settingsVer_;
         std::memcpy(dbAvg_.data(), bins, sizeof(float) * n);
-        minHistory_.clear(); maxHistory_.clear();
+        minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear();
         haveFrozenFloor_ = false;
     }
 
@@ -122,7 +132,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
         std::memcpy(dbAvg_.data(), bins, sizeof(float) * n);
         std::memcpy(specSmooth_.data(), bins, sizeof(float) * n);
         peakLine_.clear(); hasPeak_ = false;
-        minHistory_.clear(); maxHistory_.clear();
+        minHistory_.clear(); maxHistory_.clear(); wfMaxHistory_.clear();
         haveFrozenFloor_ = false;
     }
     if (centerTruthy) prevCenterHz_ = centerHz;
@@ -141,6 +151,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
     if (s.manual) {
         actualMinDb_ = s.manualMinDb;
         actualMaxDb_ = s.manualMaxDb;
+        wfMaxDb_ = actualMaxDb_;
     } else {
         uint32_t* hist = dbHist_;
         std::memset(hist, 0, sizeof(dbHist_));
@@ -149,10 +160,12 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
         const float* src = dbAvg_.data();
         int edge = (int)std::floor(n * EDGE_EXCLUDE_FRAC);
         if (n - 2 * edge < 16) edge = 0;
+        // ★ An Icom's clipped floor is excluded as the marker is; +0.5 dB for the wire's whole-dB bytes. -inf otherwise.
+        const double clipAt = s.hasClipFloor ? s.clipFloorDb + 0.5 : -INFINITY;
         for (int i = edge; i < n - edge; i++) {
             const double db = src[i];
             if (!std::isfinite(db)) continue;
-            if ((double)bins[i] <= NO_DATA_DBFS) continue;
+            if ((double)bins[i] <= NO_DATA_DBFS || (double)bins[i] <= clipAt) continue;
             count++;
             if (db > absoluteMax) absoluteMax = db;
             int32_t b = toInt32(db + 280);
@@ -177,20 +190,44 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
                 }
             }
             const double targetMax = std::ceil(peakDb + RANGE_MARGIN);
+            // The few-giants test — the same histogram, walked from the top to the WF_GIANT_PCT percentile.
+            double wfTargetMax = targetMax;
+            {
+                const double above = count - std::floor(count * WF_GIANT_PCT);
+                if (above >= 1 && centerHz > 0 && centerHz < WF_GIANT_HF_HZ) {
+                    double accTop = 0, pctDb = peakDb;
+                    for (int b = 299; b >= 0; b--) {
+                        accTop += hist[b];
+                        if (accTop >= above) { pctDb = b - 280; break; }
+                    }
+                    if (peakDb - pctDb >= WF_GIANT_GAP_DB && peakDb - floorDb >= WF_GIANT_SPAN_DB) {
+                        wfTargetMax = jmin(targetMax, std::ceil(pctDb + WF_GIANT_HEAD_DB + RANGE_MARGIN));
+                    }
+                }
+            }
 
             maxHistory_.push_back({targetMax, now});
             // ★ A sample stamped in the future (clock put back) would never age out — drop it too.
             while (!maxHistory_.empty() && (now - maxHistory_.front().ts > MAX_HISTORY_MS || maxHistory_.front().ts > now)) maxHistory_.pop_front();
             double sumMax = 0; for (const auto& e : maxHistory_) sumMax += e.value;
             const double wantMaxDb = sumMax / (double)maxHistory_.size() - s.autoContrast;
+            // The waterfall ceiling's own history — the SAME ops, so equal inputs give an equal result.
+            wfMaxHistory_.push_back({wfTargetMax, now});
+            while (!wfMaxHistory_.empty() && (now - wfMaxHistory_.front().ts > MAX_HISTORY_MS || wfMaxHistory_.front().ts > now)) wfMaxHistory_.pop_front();
+            double sumWf = 0; for (const auto& e : wfMaxHistory_) sumWf += e.value;
+            const double wantWfMaxDb = sumWf / (double)wfMaxHistory_.size() - s.autoContrast;
 
             if (!lastMaxAt_ || !std::isfinite(actualMaxDb_) || adoptRange_) {
                 actualMaxDb_ = wantMaxDb;
+                wfMaxDb_ = wantWfMaxDb;
             } else {
                 const double dt = lastMaxAt_ ? jmax(0.0, jmin(0.25, (now - lastMaxAt_) / 1000)) : 0.05;   // ★ >= 0: see slewFloor
                 const double maxStep = MAX_SLEW_DB_PER_SEC * dt;
                 const double delta = wantMaxDb - actualMaxDb_;
                 actualMaxDb_ += std::fabs(delta) <= maxStep ? delta : jsign(delta) * maxStep;
+                if (!std::isfinite(wfMaxDb_)) wfMaxDb_ = actualMaxDb_;
+                const double wDelta = wantWfMaxDb - wfMaxDb_;
+                wfMaxDb_ += std::fabs(wDelta) <= maxStep ? wDelta : jsign(wDelta) * maxStep;
             }
             lastMaxAt_ = now;
 
@@ -212,6 +249,10 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
     const double minRange = (std::isfinite(s.minRangeDb) && s.minRangeDb > 0) ? s.minRangeDb : MIN_RANGE_DB;
     if (actualMaxDb_ - actualMinDb_ < minRange) actualMaxDb_ = actualMinDb_ + minRange;
     const double dbRange = actualMaxDb_ - actualMinDb_;
+    // The waterfall ceiling takes the same minimum window, and never rises past today's ceiling (NaN lands there too).
+    if (wfMaxDb_ - actualMinDb_ < minRange) wfMaxDb_ = actualMinDb_ + minRange;
+    if (!(wfMaxDb_ <= actualMaxDb_)) wfMaxDb_ = actualMaxDb_;
+    const double wfRange = wfMaxDb_ - actualMinDb_;
 
     // ── 4. Spatial 5-tap smooth [1,2,3,2,1]/9 ──
     float* tmp = tmp_.data();
@@ -254,7 +295,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
             const double cur = spec[j];
             pk[j] = cur > (double)pk[j] ? (float)cur : (float)((double)pk[j] - PEAK_DECAY_DB_PER_S * dtSec);
         }
-        const double nrm = jmax(0, jmin(1, ((double)tmp[j] + brightDb - actualMinDb_) / dbRange));
+        const double nrm = jmax(0, jmin(1, ((double)tmp[j] + brightDb - actualMinDb_) / wfRange));
         double mag = nrm * 255;
         mag = mag < CLIP_THRESHOLD ? 0 : ((mag - CLIP_THRESHOLD) / (255 - CLIP_THRESHOLD)) * 255;
         norm[j] = (float)(mag / 255);
@@ -282,7 +323,7 @@ SpectrumFrameOut SpectrumProcessor::process(const float* bins, int n, double cen
 
     SpectrumFrameOut r;
     r.row = out; r.spec = oSpec; r.peak = oPeak; r.n = n;
-    r.dbMin = actualMinDb_; r.dbMax = actualMaxDb_;
+    r.dbMin = actualMinDb_; r.dbMax = actualMaxDb_; r.wfDbMax = wfMaxDb_;
     return r;
 }
 

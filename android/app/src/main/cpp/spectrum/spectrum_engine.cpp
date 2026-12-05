@@ -440,7 +440,7 @@ void SpectrumEngine::handleFrame(const Frame& f, double now) {
         }
         if (!slot) { clockRows_.emplace_back(); slot = &clockRows_.back(); }
         slot->id = id; slot->row.assign(fr.row, fr.row + n); slot->c = rowCentre; slot->h = rowHzBin;
-        slot->k = vibewf::dbPerUnit(fr.dbMin, fr.dbMax);
+        slot->k = vibewf::dbPerUnit(fr.dbMin, fr.wfDbMax);   // ★ the WATERFALL range (few giants: WaterfallView slot.k)
         vibewf::clockSetRate(rowClock_, rowTarget, now);
         // ★★★ THE WATERFALL WAITS FOR THE SOUND (wf_av_sync.h — WaterfallView's twin, Stuart 2026-10-30): the frame enters
         //     the clock `hold` ms after it arrived (the audio's playout delay less this route's own), so row and trace come
@@ -549,7 +549,7 @@ void SpectrumEngine::pushRow(const uint8_t* src, int srcN, double rowCenterHz, d
     if (fan_.layer) {
         const double w = cfgNow_.width;
         fan_.layer->fadeTx = w > 0 ? std::max(2.0, std::min(24.0, 6.0 * RING_W / w)) : 6.0;   // ~6 pt soft edge
-        const vibewf::ToIdx toIdx(proc_.dbMin(), proc_.dbMax(), proc_.settings().wfBrightness, wide_ ? wide_->off : 0);
+        const vibewf::ToIdx toIdx(proc_.dbMin(), proc_.wfDbMax(), proc_.settings().wfBrightness, wide_ ? wide_->off : 0);
         vibewf::layerWriteRow(*fan_.layer, slot, wide_.get(), placedLo_, placedSpan_, now(), toIdx);
         vibewf::fanRow(fan_, ring_.data(), n, slot, ringRows_);   // ★ a zoom's eased row: again, now its layer row exists
     }

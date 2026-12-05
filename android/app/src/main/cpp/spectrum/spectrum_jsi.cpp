@@ -130,6 +130,10 @@ public:
             s.avgFrames = num(r, o, "avgFrames", 0); s.spatialSmooth = flag(r, o, "spatialSmooth", true);
             s.peakHold = flag(r, o, "peakHold", true); s.wfBrightness = num(r, o, "wfBrightness", vibedsp::WF_BRIGHT_BASE);
             s.wfContrast = num(r, o, "wfContrast", 0); s.wfSharpness = num(r, o, "wfSharpness", 0);
+            {   // ★ An Icom's clipped floor (signalProcessor.ts clipFloorDb): a number, or absent/null = no test.
+                const jsi::Value cf = o.getProperty(r, "clipFloorDb");
+                s.hasClipFloor = cf.isNumber(); s.clipFloorDb = cf.isNumber() ? cf.asNumber() : 0;
+            }
             en.setSettings(s);
             return jsi::Value::undefined();
         });
