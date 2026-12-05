@@ -1423,11 +1423,20 @@ void SyncAm::findSpurs_() {
         }
     }
     const float heldF[2] = { spurF_[0], spurF_[1] }, heldLvl[2] = { spurLvl_[0], spurLvl_[1] };
+    /* ★★ b102 ONLY A LINE THE CUT CAN GET UNDER (Stuart 12-05, 1368 kHz Manx Radio Gold at night: "underwater", the treble
+     *  gone for 24 s). The station carries a mirrored pair at ±2.38–2.40 kHz the whole capture (its own modulation: the two
+     *  sides within ~2 dB, 1 s mirror coherence 0.1–0.87 — skywave turning the mirror's phase pulls its 8 s coherence under
+     *  the 0.35 test, so at 133 s and 144 s it counted as a spur pair). Its wall asked for a 2.0 kHz edge; AUTO's floor
+     *  (autoMin_, 2.5 kHz) is ABOVE the line, so the snap went to 2.5 kHz — every bit of 2.5–7.7 kHz programme thrown away
+     *  and the line itself still in the audio (an 8th-order cut 2.5 kHz → ~1.7 dB down at 2.39 kHz). A line under
+     *  autoMin_ + the spur guard (300 Hz) cannot be cut, so it is no wall: the search starts there. A line above it is
+     *  judged exactly as before (630's 4.85 kHz pair, the 5 / 9 / 10 kHz raster carriers). */
+    const int kWall = std::max(kLo, (int)std::ceil(((double)autoMin_ + 300.0) / bin));
     for (int sd = 0; sd < 2; ++sd) {
         spurF_[sd] = spurLvl_[sd] = 0.0f;
         const float* h = lineHits_[sd].data(); const float* o = lineHits_[sd ^ 1].data();
         const float* p = sd ? pU_.data() : pL_.data();
-        for (int k = kLo; k <= kHi; ++k) {
+        for (int k = kWall; k <= kHi; ++k) {
             const float own = h[k - 1] + h[k] + h[k + 1], mir = o[k - 1] + o[k] + o[k + 1];
             if (own >= 24.0f || (own >= 8.0f && mir >= 8.0f && own + mir >= 24.0f)) {
                 const int kp = h[k + 1] > h[k] && h[k + 1] > h[k - 1] ? k + 1 : h[k - 1] > h[k] ? k - 1 : k;   // its own bin

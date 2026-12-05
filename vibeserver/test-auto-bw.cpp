@@ -405,6 +405,35 @@ int main() {
         ok(c1.first == c0.first && c1.second == c0.second, "no spurs: the width is exactly what it was");
         ok(t1.first == t0.first && t1.second == t0.second, "a tone IN the programme (coherent mirror) is never a spur: unchanged");
     }
+    /* ★★ b102 A LINE THE CUT CANNOT GET UNDER IS NO WALL (Stuart 12-05, 1368 kHz at night: the treble gone for 24 s,
+     *  "underwater"). The station's own ±2.39 kHz pair, its mirror phase scrambled by skywave, counted as a spur pair; its
+     *  wall asked for 2.0 kHz, AUTO's floor is 2.5, so the edge snapped to 2.5 kHz — above the line, which stayed in the
+     *  audio, and every bit of treble gone. Here: the same spur shape as above (each side its own level swing and phase,
+     *  no part of the modulation) at ±2.39 kHz on a broadcast with audio to 7 kHz. The width must be exactly what it is
+     *  with the spur stop off, and never the 2.5 kHz floor. */
+    {
+        const double secs = 40;
+        std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+        addAm(z, programme(secs, 531, 7000), FC, 1.0, 0.3);
+        const double A = std::pow(10.0, -25.0 / 20.0) * 2.0;
+        for (size_t i = 0; i < z.size(); ++i) {
+            const double t = i / FS;
+            const double gu = std::pow(10.0, 8.0 * std::sin(2 * M_PI * 0.15 * t) / 20.0), gl = std::pow(10.0, 6.0 * std::sin(2 * M_PI * 0.6 * t + 1.0) / 20.0);
+            z[i] += A * gu * std::polar(1.0, 2 * M_PI * (FC + 2390.3) * t + 0.4) + A * gl * std::polar(1.0, 2 * M_PI * (FC - 2389.6) * t + 2.1);
+        }
+        const auto iq = toF(z, 0.01, 532);
+        auto widths = [&](bool stop) {
+            if (!stop) setenv("VIBE_AMAUTO_NOSPUR", "1", 1); else unsetenv("VIBE_AMAUTO_NOSPUR");
+            const AmRun r = runAmAuto(iq, M::SAM, FC, 14000);
+            unsetenv("VIBE_AMAUTO_NOSPUR");
+            return std::make_pair(median(r.widths, 12), *std::min_element(r.widths.begin() + 12, r.widths.end()));
+        };
+        const auto off = widths(false), on = widths(true);
+        std::printf("   ±2.39 kHz line pair (under AUTO's 2.5 kHz floor + guard): SAM median %.2f / narrowest %.2f kHz after 12 s "
+                    "(spur stop off: %.2f / %.2f)\n", on.first / 1000, on.second / 1000, off.first / 1000, off.second / 1000);
+        ok(on.first == off.first && on.second == off.second, "a line under AUTO's floor + guard is no wall: the width is exactly the spur-stop-off width");
+        ok(on.second > 3000, "…never the 2.5 kHz floor (the 1368 fault: the edge snapped there and the line stayed in)");
+    }
     /* ★★ b101 AN ADJACENT CHANNEL IS A WALL ON ITS OWN SIDE (Stuart 12-03, 549 kHz SAM at night beside Panjab Radio on 558,
      *  far stronger, its lower sideband down to ~553: AUTO sat at 5 kHz in the skirt, went to 3.3, back to 5 — "I'd cut the
      *  upper to 4.5"). Here: a weaker station with audio to 5 kHz, and 9 kHz above it a neighbour 10 dB stronger with
