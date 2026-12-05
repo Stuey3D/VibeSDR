@@ -202,6 +202,8 @@ const STEPS: Step[] = [
     ids: ['mMenu'],
     title: 'MENU',
     // ★ 2026-10-30: SIGNAL LABELS (src/utils/knownSignals.ts) is in the display settings' SPECTRUM section.
+    // ★★★ b101 12-05: the frequency card's search lists them, with type / band / ON AIR NOW chips (signalSearch.ts), and a
+    //    bookmark on a known signal is ONE label. The whole card re-read: MENU folds, DISPLAY → SPECTRUM → SIGNAL LABELS — unchanged.
     // ★★ 2026-11-12: the menu FOLDS (menuCats.ts) — VFO CENTRE / CENTRE / FIT on top, then SDR HARDWARE · DISPLAY ·
     //    CONTROLS · ABOUT, SAVE FOR ALL just above ABOUT. Every place below names its category (AGENTS.md copy rule).
     // ★★ 2026-11-12 (later): the owner's password box moved from the top of SDR HARDWARE to SERVER, its own block above
@@ -210,7 +212,9 @@ const STEPS: Step[] = [
         + 'them, folded until you open one, are SDR HARDWARE (the receiver\u2019s own controls), DISPLAY, CONTROLS and ABOUT. '
         + 'In DISPLAY, under SPECTRUM, SIGNAL LABELS names the decoder to use on well-known signals in view \u2014 RTTY on DWD\u2019s '
         + '4583 kHz, WEFAX on Northwood\u2019s 4610, NAVTEX, DSC, FT8, time signals \u2014 at the foot of the spectrum, with your bookmarks, the receiver\u2019s and FM names '
-        + 'learnt from RDS by name \u2014 click or tap a label to tune to it and open its decoder. '
+        + 'learnt from RDS by name \u2014 click or tap a label to tune to it and open its decoder. A bookmark on one of them '
+        + 'takes the label\u2019s place rather than adding a second. The search on the frequency card finds them too \u2014 type '
+        + 'WEFAX, RTTY or NAVTEX, or filter by type, band and what is on air now with the chips under the results. '
         + (onIcom()
           ? 'On this Icom, SDR HARDWARE holds the radio\u2019s own controls: mode, filter, span, ATT, preamp, AGC, RF gain, and its noise '
             + 'blanker, noise reduction and notch. VibeSDR only listens through it \u2014 it never transmits. '

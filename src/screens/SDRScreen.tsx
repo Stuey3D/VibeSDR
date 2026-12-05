@@ -16803,8 +16803,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★ V12 VFO A/B's ON/OFF moved HERE from the step sheet (Stuart, build 498: "it needs to be in the frequency entry
     //    screen"). Verified against FreqModal (the row above CANCEL / TUNE, VibeServer only), TunerKeys, DrumWheel and
     //    AudioSheet (VFO STEREO) — the whole card, not just the new sentence (2026-10-27).
+    // ★★★ b101 12-05 the search now lists the KNOWN SIGNALS (the spectrum's labels) with type / band / ON AIR NOW chips
+    //    (utils/signalSearch.ts). The whole card re-read against FreqModal: frequency entry, the Bookmarks tab with the
+    //    search, VFO A/B on VibeServer — unchanged.
     { id: 'freq', title: 'The tuning menu',
-      body: 'Tap the frequency to open the tuning menu. Here you will find direct frequency entry, your bookmarks, and a search bar to quickly find stations and band information. On supported servers you can also switch on a second VFO to listen to two signals at once.',
+      body: 'Tap the frequency to open the tuning menu. Here you will find direct frequency entry, your bookmarks, and a search bar to quickly find stations, band information and the known signals labelled on the spectrum \u2014 type WEFAX, RTTY or NAVTEX, or use the chips to filter by type, band and what is on air now, then tap one to tune and open its decoder. On supported servers you can also switch on a second VFO to listen to two signals at once.',
       target: tourRef('freqBox') },
     // ★★ b101 12-05 (app-rest): the AMATEUR sentence re-read against MapOverlay — MESSAGES (+ LIVE) tab, the station card,
     //    BAND / MODE chips with ALL in MAP CONTROLS; the rest of the card re-checked (AIR & SEA list tabs, LAYERS, MAP) — unchanged.
