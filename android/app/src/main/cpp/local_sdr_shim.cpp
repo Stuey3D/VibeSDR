@@ -302,6 +302,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_gallery_shift.h"     // ★★ b101 a WEFAX chart shifted / straightened for viewing (?shift=&slant=)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
+#include "vibe_log_ring.h"          // ★ b101 Setup's "Download log" (admin/log)
 #include "vibe_log_latch.h"         // ★ on-change logging: LogLatch, AudioAudit (B6)
 #include "vibe_squelch_msg.h"       // ★ squelch on/off: explicit `on`, else the legacy db > -100
 #include "vibe_tune_pace.h"         // ★ a burst of tunes: the newest wins, paced by load (2026-10-05)
@@ -32595,6 +32596,37 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
             if (!isPost && what == "status") {
                 reply(200, "OK", LocalSdrShim::instance().adminStatusJson());
+                return;
+            }
+            /* ★★ b101 DOWNLOAD LOG (Setup → the button beside Apply; Stuart 12-01, a tester away from home: "Can I do it
+             *  remotely?"). GET = THIS process's recent log (vibe_log_ring.h: the last ≤512 KB, public IPs masked) and who
+             *  it is. The page asks the front door and then every radio (/r/<serial>/…) and joins them into one file.
+             *  Admin-gated like every setup endpoint. Android: the app's own logcat lines (its log never reaches stderr). */
+            if (!isPost && what == "log") {
+                std::string txt = vibelogring::text();
+                const char* src = vibelogring::active() ? "ring" : "none";
+#if defined(__ANDROID__)
+                if (txt.empty()) {
+                    const std::string cmd = "logcat -d -t 4000 --pid=" + std::to_string((long)::getpid()) + " 2>/dev/null";
+                    if (FILE* lp = ::popen(cmd.c_str(), "r")) {
+                        char b[4096]; size_t n;
+                        while ((n = std::fread(b, 1, sizeof b, lp)) > 0 && txt.size() < vibelogring::kCap) txt.append(b, n);
+                        ::pclose(lp);
+                        txt = vibelogring::maskIps(txt);
+                        src = "logcat";
+                    }
+                }
+#endif
+                const std::string me = vibe::logradio::mine();
+                std::string j = "{\"role\":\"";
+                j += frontDoorOnly ? "front door" : decoderOnly ? "decoder" : "radio";
+                j += "\",\"radio\":\"" + jsonEscape(me) + "\",\"pid\":" + std::to_string((long)::getpid());
+#ifdef VIBESERVER_VERSION_STR
+                j += ",\"version\":\"" VIBESERVER_VERSION_STR "\"";
+#endif
+                j += std::string(",\"source\":\"") + src + "\",\"text\":\"" + jsonEscapeLines(txt) + "\"}";
+                LOGI("admin page: log downloaded by %s (%zu bytes)", ip.c_str(), txt.size());
+                reply(200, "OK", j);
                 return;
             }
             /* ★★★ V12: THE OWNER'S BAND SCANS (admin page → WHAT THIS RECEIVER HAS LEARNED). GET = both scans' state and

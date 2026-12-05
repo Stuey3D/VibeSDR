@@ -48,7 +48,10 @@ inline uintptr_t& exeTextLo() { static uintptr_t v = 0; return v; }
 inline uintptr_t& exeTextHi() { static uintptr_t v = 0; return v; }
 inline const char*& versionStr() { static const char* v = "?"; return v; }
 
-inline void put(const char* s) { if (s) { ssize_t r = ::write(2, s, std::strlen(s)); (void)r; } }
+/** ★ b101 where a crash report goes: the REAL stderr. vibe_log_ring.h puts a pipe on fd 2; a dying process must not
+ *  leave its report in that pipe, so main() points this at vibelogring::origFd() after installing the ring. */
+inline int& outFd() { static int fd = 2; return fd; }
+inline void put(const char* s) { if (s) { ssize_t r = ::write(outFd(), s, std::strlen(s)); (void)r; } }
 inline void putHex(uintptr_t v) {
     char b[2 + 2 * sizeof(uintptr_t) + 1]; char* p = b + sizeof b; *--p = 0;
     do { *--p = "0123456789abcdef"[v & 15]; v >>= 4; } while (v);
@@ -259,5 +262,5 @@ inline void install(const char* version) {
 
 }  // namespace vibecrash
 #else
-namespace vibecrash { inline void install(const char*) {} }
+namespace vibecrash { inline void install(const char*) {} inline int& outFd() { static int fd = 2; return fd; } }
 #endif
