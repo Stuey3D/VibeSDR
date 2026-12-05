@@ -86,7 +86,8 @@ const WANT_SG = [
 ];
 const WANT_RG = [
   ['Basics', ['SDR display name', 'Operating mode', 'Range', 'Listeners', 'Antenna']],
-  ['Hardware & display', ['Icom transceiver', "This radio's hardware", 'Radio', 'Gain limits', 'Impulse noise blanker', 'Broadcast FM defaults', 'Where listeners may tune']],
+  // ★ b101 Antenna ports (5c5bd1355, Stuart 12-03: "Hardware > Antenna ports") opens HARDWARE & DISPLAY
+  ['Hardware & display', ['Antenna ports', 'Icom transceiver', "This radio's hardware", 'Radio', 'Gain limits', 'Impulse noise blanker', 'Broadcast FM defaults', 'Where listeners may tune']],
   ['Decoders & background', ['Modes and decoders', 'Raw IQ', 'Background decoding']],
   ['Listener options', ['Where new listeners land', 'PIN, time limit and VFO A/B']],
 ];
