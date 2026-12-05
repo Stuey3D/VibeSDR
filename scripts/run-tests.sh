@@ -571,6 +571,9 @@ deps_for() {
     test-config-adsbfeed) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ The owner's Broadcast FM defaults + REMEMBER / RETURN (vibe_fm_defaults.h) and their config round trip.
     test-fm-defaults)   echo "$SRC/vibeserver_config.cpp" ;;
+    # ★★ b101 live settings (live_settings.h / restart_target.h) now call vsconfig::toJson / effectiveFor / mdnsLabel
+    #    (73dab5a09, 12-03) — they "did not build" in the b101 full run without the config source.
+    test-live-settings|test-restart-target) echo "$SRC/vibeserver_config.cpp" ;;
     test-connlog)       echo "" ;;
     # ★★★ An admin read must never hold the connection log's lock while it works (Pi 2 IQ overruns
     #     with the admin page open, 2026-10-01). Header-only; slow resolvers make it CPU-independent.
