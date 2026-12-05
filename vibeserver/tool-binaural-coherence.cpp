@@ -18,8 +18,10 @@
 // ★ SILENT: files only, nothing is played. Prints the CPU of the pipeline and of each stage on this core.
 #include "vibedsp/vibedsp.h"
 #include "vibedsp/binaural_coherence.h"
+#include "vibedsp/voice_clean.h"
 
 #include <chrono>
+#include <memory>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -60,22 +62,48 @@ static void writeF32(const std::string& path, const std::vector<float>& l, const
     std::fclose(f);
 }
 
-struct Cap { std::vector<float> l, r; };
+struct Cap { std::vector<float> l, r, pl, pr; const RxPipeline* p = nullptr; size_t pairMiss = 0;
+             vibedsp::VoiceNR* nr = nullptr; std::vector<float> fx; };
+// ★ The listener's NR at the web slider's 50 % = strength 0.625 (web/client/src/vfoDsp.ts nrStrength: p ≤ 80 % → p / 80), as
+//   local_sdr_shim.cpp's per-listener path runs it: after the pipeline's callback, LINKED on Binaural AM's two ears
+//   (processLinkedInterleaved), plain on mono; the broadcast (music) hint on, the AGC gain, carrier and channel SNR of the
+//   block, Adaptive NR off.
+static const float kNr50 = 50.0f / 80.0f;
 
-static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural, double bw, Cap& cap) {
+// binaural: the own pipeline's Binaural AM; pair: SAM mono + the shared dial's side pair (setBinauralPair, into pl/pr);
+// cohOff: the bench bypass of the coherence filter (= Binaural AM as b101 shipped it)
+static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural, double bw, Cap& cap, bool cohOff = true, bool pair = false, bool amMono = false, float nrStrength = -1.0f) {
     RxPipeline::Callbacks cb; cb.ctx = &cap;
     cb.audio = [](void* c, const float* pcm, int frames, int ch, int) {
         auto* k = (Cap*)c;
+        if (k->nr) {
+            k->fx.assign(pcm, pcm + (size_t)frames * ch);
+            k->nr->setBroadcastHint(true);
+            k->nr->setInputGainDb(k->p->audioGainDb()); k->nr->setCarrierDb(k->p->carrierDb());
+            k->nr->setAuto(false); k->nr->setChannelSnrDb(k->p->chanSnrDb());
+            if (ch == 2) k->nr->processLinkedInterleaved(k->fx.data(), frames); else k->nr->process(k->fx.data(), frames);
+            pcm = k->fx.data();
+        }
         for (int i = 0; i < frames; ++i) {
             if (ch == 2) { k->l.push_back(pcm[2 * i]); k->r.push_back(pcm[2 * i + 1]); }
             else { k->l.push_back(pcm[i]); k->r.push_back(pcm[i]); }
         }
+        int pn = 0; const float* pp = k->p->binauralPair(pn);
+        for (int i = 0; i < frames; ++i) {
+            if (pp && pn == frames) { k->pl.push_back(pp[2 * i]); k->pr.push_back(pp[2 * i + 1]); }
+            else if (k->p->binauralPairWanted()) { k->pl.push_back(0.0f); k->pr.push_back(0.0f); ++k->pairMiss; }
+        }
     };
     RxPipeline p; p.setMeasureThread(false);
+    cap.p = &p;
+    std::unique_ptr<vibedsp::VoiceNR> nr;
+    if (nrStrength >= 0.0f) { nr.reset(new vibedsp::VoiceNR(48000)); nr->setStrength(nrStrength); cap.nr = nr.get(); }
     p.setHissEase(true);            // ★ curve D, the shipping hiss setting
     p.setBinauralAm(binaural);
+    p.setBinauralPair(pair);
+    p.setBinauralCoherenceBench(cohOff);
     p.start(48000.0, 1024, 20.0, 48000, cb);
-    p.setTune(0.0, binaural ? M::AM : M::SAM, bw);
+    p.setTune(0.0, binaural || pair || amMono ? M::AM : M::SAM, bw);
     const auto t0 = Clk::now();
     for (size_t i = 0; i < iq.size(); i += 4800) {
         const int m = (int)std::min<size_t>(4800, iq.size() - i);
@@ -84,6 +112,11 @@ static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural,
     const double s = std::chrono::duration<double>(Clk::now() - t0).count();
     if (binaural && !p.binauralAmActive()) std::fprintf(stderr, "!! binaural AM did not become active\n");
     p.stop();
+    if (nr) {   // the NR's one-frame latency removed (as the filter's): the same excerpt, sample for sample
+        const size_t lat = (size_t)nr->latency();
+        for (auto* v : { &cap.l, &cap.r }) { const size_t n = v->size(); v->erase(v->begin(), v->begin() + (long)std::min(lat, n)); v->resize(n, 0.0f); }
+        cap.nr = nullptr;
+    }
     return s;
 }
 
@@ -138,11 +171,36 @@ int main(int argc, char** argv) {
         std::complex<double> s = 0; for (int k = 0; k < 480; ++k) s += std::complex<double>(iq[i + k]);
         carDb.push_back((float)(20.0 * std::log10(std::abs(s) / 480.0 + 1e-9)));
     }
-    Cap bin, sam;
-    const double tBin = runPipe(iq, true, bw, bin);
+    Cap bin, sam, live, pairCap;
+    const double tBin = runPipe(iq, true, bw, bin);                    // Binaural AM as b101 shipped it (filter bypassed)
     const double tSam = runPipe(iq, false, bw, sam);
+    const double tLive = runPipe(iq, true, bw, live, false);           // ★ b102 LIVE: Binaural AM with the filter wired in
+    const double tPair = runPipe(iq, false, bw, pairCap, false, true); // ★ b102 LIVE: AM mono + the shared dial's pair
     std::fprintf(stderr, "pipeline: binaural %.3f s CPU for %.1f s (%.2f %% of a core), SAM mono %.3f s (%.2f %%)\n",
                  tBin, secs, 100.0 * tBin / secs, tSam, 100.0 * tSam / secs);
+    std::fprintf(stderr, "LIVE: binaural + filter %.2f %% of a core (+%.3f), AM mono + pair + filter %.2f %%; pair blocks missed %zu\n",
+                 100.0 * tLive / secs, 100.0 * (tLive - tBin) / secs, 100.0 * tPair / secs, pairCap.pairMiss);
+    {   // the live filter's latency (one frame) removed, as for the offline stages — the same excerpt, sample for sample
+        BinauralCoherence probe(48000); probe.setMode(BinauralCoherence::Mode::Stronger); probe.setBinauralAmChain(true);
+        const size_t lat = (size_t)probe.latency();
+        for (auto* v : { &live.l, &live.r, &pairCap.pl, &pairCap.pr }) { const size_t n = v->size(); v->erase(v->begin(), v->begin() + (long)std::min(lat, n)); v->resize(n, 0.0f); }
+    }
+    // ★ with the listener's NR at 50 % (Stuart's usual): today / the coherence filter live / SAM mono — the filter's latency
+    //   comes off the live one below with the others
+    Cap binNr, liveNr, samNr;
+    runPipe(iq, true, bw, binNr, true, false, false, kNr50);
+    runPipe(iq, true, bw, liveNr, false, false, false, kNr50);
+    runPipe(iq, false, bw, samNr, true, false, false, kNr50);
+    {
+        BinauralCoherence probe(48000); probe.setMode(BinauralCoherence::Mode::Stronger); probe.setBinauralAmChain(true);
+        const size_t lat = (size_t)probe.latency();
+        for (auto* v : { &liveNr.l, &liveNr.r }) { const size_t n = v->size(); v->erase(v->begin(), v->begin() + (long)std::min(lat, n)); v->resize(n, 0.0f); }
+    }
+    {   // the shared dial's pair = the own pipeline's binaural, sample for sample? (both with the filter)
+        double e = 0, p2 = 0; const size_t n = std::min(live.l.size(), pairCap.pl.size());
+        for (size_t i = 0; i < n; ++i) { e = std::max(e, (double)std::fabs(live.l[i] - pairCap.pl[i]) + std::fabs(live.r[i] - pairCap.pr[i])); p2 += live.l[i] * (double)live.l[i]; }
+        std::fprintf(stderr, "LIVE pair vs own binaural: max |diff| %.3g over %zu samples (rms %.3g)\n", e, n, std::sqrt(p2 / std::max<size_t>(1, n)));
+    }
     using BM = BinauralCoherence::Mode;
     Run side = runStage(bin, BM::SideReduce, true, carDb);
     Run gen = runStage(bin, BM::Gentle, true, carDb);
@@ -171,6 +229,28 @@ int main(int argc, char** argv) {
     writeF32(an + "/" + pre + "stronger_noguard.f32", strNoGuard.l, strNoGuard.r);
     writeF32(an + "/" + pre + "gentle_noguard.f32", genNoGuard.l, genNoGuard.r);
     writeF32(an + "/" + pre + "sam.f32", sam.l, sam.r);
+    writeF32(an + "/" + pre + "live.f32", live.l, live.r);
+    writeF32(an + "/" + pre + "binnr.f32", binNr.l, binNr.r);
+    writeF32(an + "/" + pre + "livenr.f32", liveNr.l, liveNr.r);
+    writeF32(an + "/" + pre + "samnr.f32", samNr.l, samNr.r);
+    writeWav2(dir + "/" + pre + "4-coherence-stronger-LIVE.wav", live.l, live.r, a, b);
+    writeWav2(dir + "/" + pre + "6-binaural-today-NR50.wav", binNr.l, binNr.r, a, b);
+    writeWav2(dir + "/" + pre + "7-coherence-stronger-NR50.wav", liveNr.l, liveNr.r, a, b);
+    writeWav2(dir + "/" + pre + "8-SAM-mono-today-NR50.wav", samNr.l, samNr.r, a, b);
+    writeF32(an + "/" + pre + "pairlive.f32", pairCap.pl, pairCap.pr);
+    writeF32(an + "/" + pre + "pairmono.f32", pairCap.l, pairCap.r);
+    {   // the pair's mono must be today's AM mono: a plain AM run, filter or no filter
+        Cap am; runPipe(iq, false, bw, am, false, false, true);
+        size_t dm = am.l.size() != pairCap.l.size();
+        for (size_t i = 0; i < std::min(am.l.size(), pairCap.l.size()); ++i) dm += am.l[i] != pairCap.l[i];
+        std::fprintf(stderr, "LIVE: the pair's MONO vs plain AM (no pair): %zu samples differ (must be 0)\n", dm);
+        if (dm) diff += dm;
+    }
+    {   // live vs offline Stronger: the excerpt's level difference and the sample match
+        double d = 0, pw = 0; const size_t n = std::min(live.l.size(), str.l.size());
+        for (size_t i = a; i < b && i < n; ++i) { const double x = live.l[i] - str.l[i]; d += x * x; pw += (double)str.l[i] * str.l[i]; }
+        std::fprintf(stderr, "LIVE vs offline Stronger (excerpt): residual %.1f dB under the signal\n", 10.0 * std::log10(d / std::max(1e-30, pw)));
+    }
     FILE* c = std::fopen((an + "/" + pre + "carrier.f32").c_str(), "wb"); std::fwrite(carDb.data(), 4, carDb.size(), c); std::fclose(c);
     FILE* d = std::fopen((an + "/" + pre + "diag.csv").c_str(), "w");
     std::fprintf(d, "t,gen_relax,gen_gain,gen_prog,str_relax,str_gain,str_prog,str_ng_gain,str_ng_prog,coh\n");

@@ -27,6 +27,7 @@
 #include <vector>
 #include <string>
 #include "hiss_ease.h"   // ★★ b101 hiss ease (header-only — no build list to touch)
+#include "binaural_coherence.h"   // ★★ b102 the Binaural AM coherence hiss filter
 
 namespace vibedsp {
 
@@ -3032,6 +3033,10 @@ public:
     /** ★★ The tracked carrier amplitude (input units) and the gain the detector applies to its audio (0.5/carrier when
      *  carrier-levelled, else fixed) — RxPipeline's NR readouts (audioGainDb, carrierDb). */
     float carrierLevel() const { return lvl_; }
+    /** ★★ b102 The carrier's envelope NOW (mean |z|, two-pole 20 Hz — input units): unlike carrierLevel() (falls over 2 s)
+     *  it follows a fade as it happens — the Binaural AM coherence filter's fade guard reads it (BinauralCoherence::
+     *  setCarrierDb). */
+    float carrierEnvelope() const { return dcE2_; }
     float levelGain() const { return gb_; }
     Status status() const;
     // ── test / bench hooks ─────────────────────────────────────────────────
@@ -4142,6 +4147,9 @@ public:
     }
     bool binauralPairWanted() const { return binPair_.load(std::memory_order_relaxed); }
     bool binauralPairActive() const { return binPairActive_; }
+    /** ★★ b102 BENCH ONLY (tool-binaural-coherence, tests): bypass the Binaural AM coherence hiss filter, to hear / measure
+     *  Binaural AM as b101 shipped it. Never a listener control — in Binaural AM the filter is always on. */
+    void setBinauralCoherenceBench(bool bypass) { binCohOff_.store(bypass, std::memory_order_relaxed); }
     /** The pair for the block being handed to the audio callback — interleaved L,R at the output rate, `n` frames (the
      *  callback's own count). nullptr / 0 outside the callback, or while the pair is not being made. */
     const float* binauralPair(int& n) const { n = pairN_; return pairN_ > 0 ? pairIlv_.data() : nullptr; }
@@ -4345,6 +4353,11 @@ private:
     bool hetPLive_ = false, mainsPLive_ = false;
     HissEase hissP_;
     void pairTail_(int nc, int monoN);     // the pair's AGC → resamplers → notches → hiss ease, into pairIlv_
+    // ★★ b102 the Binaural AM coherence hiss filter (Stronger, always on in Binaural AM): the own pipeline's, the pair's
+    std::unique_ptr<BinauralCoherence> binCoh_, binCohP_;
+    std::atomic<bool> binCohOff_{false};
+    static std::unique_ptr<BinauralCoherence> makeBinCoh_(int rate);
+    void cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float* r, int n);
     /** ★★ V12 SSB / CW auto bandwidth — built with the SSB demod, run only while amAutoBw_ is on. */
     std::unique_ptr<AutoPassband> apb_;
     bool apbWasOn_ = false;

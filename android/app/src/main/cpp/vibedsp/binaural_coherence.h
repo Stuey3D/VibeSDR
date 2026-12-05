@@ -1,5 +1,10 @@
 // binaural_coherence.h — ★★ b102 BINAURAL AM HISS FILTER: inter-sideband COHERENCE gain (Stuart 12-05).
 //
+// ★★★ WIRED IN (Stuart 12-05, after listening: "its very subtle so I'd say go for stronger"): STRONGER, ALWAYS ON as part of
+//     Binaural AM — RxPipeline builds one for the own pipeline's Binaural AM (setBinauralAm) and one for the shared dial's
+//     side pair (setBinauralPair), runs it LAST on the two ears (after the hiss ease, before the host's NR), and no other
+//     chain has one. No listener control; RxPipeline::setBinauralCoherenceBench is for benches only.
+//     ★ The pair is one frame (21 ms) behind the shared dial's mono beside it.
 // ★★★ BINAURAL AM ONLY. Stuart 12-05: "this extra NR should only activate in Binaural mode". It needs the two ears to be
 //     the two SIDEBANDS of one AM signal (RxPipeline::binauralAmActive(): L = lower, R = upper, SyncAm::setBinaural) —
 //     that is the only place where "the same programme twice, with independent noise" holds. On SAM / AM mono the ears
@@ -30,8 +35,7 @@
 //     of two signs:
 //       (1) the CARRIER below its own recent level (setCarrierDb — the host's carrier magnitude, pre-AGC) by > 2 dB
 //           (fully off by 6 dB down) — a flat fade, the one that lifts the hiss under the programme. ★ The host MUST feed
-//           it — SyncAm's lvl_, the carrier level its carrier-referenced levelling divides by (needs a one-line accessor,
-//           not added yet: this stage is offline + tests only so far); without it only (2) guards;
+//           it — RxPipeline feeds SyncAm::carrierEnvelope() (mean |z|, 20 Hz) every block; without it only (2) guards;
 //       (2) the two sidebands' PROGRAMME balance (each ear's power weighted by the bin's coherence, so hiss and one-sided
 //           interference do not count) moving > 1 dB from its own recent balance (fully off by 3 dB) while programme is present
 //           (de-biased band coherence > 0.3) — a selective fade.
@@ -94,6 +98,7 @@ public:
     /** True when the coherence stage is running (chain is Binaural AM and mode is Gentle / Stronger). */
     bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger); }
     int latency() const { return active() ? n_ : 0; }
+    int rate() const { return rate_; }
     // ── diagnostics (last frame) ──
     float relax() const { return relax_; }          ///< fade guard 0 (filter fully on) .. 1 (unity)
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz

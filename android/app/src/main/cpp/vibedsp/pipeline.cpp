@@ -753,6 +753,7 @@ void RxPipeline::rebuildAudio() {
     // unit-ish audio level at the channel rate.
     am_.reset(); fm_.reset(); ssb_.reset(); sync_.reset(); audioLpf_.reset(); lmrLpf_.reset(); apb_.reset();
     syncP_.reset(); resampPL_.reset(); resampPR_.reset(); binPairActive_ = false; pairN_ = 0;   // ★★ b102 the side pair
+    binCoh_.reset(); binCohP_.reset();   // ★★ b102 the Binaural AM coherence hiss filter: built below only for a binaural chain
     // ★ Was the audio AGC already running and converged? If so its envelope is still a
     // good estimate of the signal we are listening to, and wiping it costs a full
     // re-acquisition (gain 1.0, then a 400 ms climb) — audible as a hard attenuation.
@@ -796,6 +797,7 @@ void RxPipeline::rebuildAudio() {
                 resampR_ = std::make_unique<RationalResampler>(audFs_, outRate_, RationalResampler::ExactRate{});
                 lastAmStereo_ = false;
             }
+            if (binAmActive_) binCoh_ = makeBinCoh_(outRate_);   // ★★ b102 PART OF Binaural AM — never any other chain
             /* ★★ b102 THE BINAURAL PAIR AS A SIDE OUTPUT (setBinauralPair): a second detector built exactly as Binaural AM
              *  builds the first (above), its own linked AGC and resamplers. The mono above is untouched. */
             binPairActive_ = mode_ != Mode::AM_STEREO && !binAmActive_ && binPair_.load(std::memory_order_relaxed);
@@ -816,6 +818,7 @@ void RxPipeline::rebuildAudio() {
                 if (hetP_) hetP_->reset();
                 if (mainsP_) mainsP_->reset();
                 hissP_.reset();
+                binCohP_ = makeBinCoh_(outRate_);   // ★★ b102 …and of the side pair
             }
             break;
         case Mode::SSB_USB: case Mode::SSB_LSB:
@@ -1065,6 +1068,8 @@ void RxPipeline::feed(const cf32* iq, int n) {
         //    decided for the last station must never travel with the dial ([[never_limit_permanently]])
         if (sync_) sync_->retune();
         if (syncP_) { syncP_->retune(); if (hetP_) hetP_->reset(); }   // ★★ b102 the side pair: the same "different station"
+        if (binCoh_) binCoh_->reset();   // ★★ b102 the coherence filter: back to 0 dB, its statistics and fade references rebuilt
+        if (binCohP_) binCohP_->reset();
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
@@ -1765,6 +1770,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 hetStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the whistle notch, before the hiss ease
                 mainsStep_(audioBuf_.data(), rOutBuf_.data(), no); // ★★ b101 ELECTRIC NOTCH, next (mains_notch.h)
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
+                if (binAmActive_) cohStep_(binCoh_.get(), sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102 last
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
             }
@@ -2202,6 +2208,24 @@ void HetNotchDel::operator()(HetNotch* p) const { delete p; }
 
 /** ★★ b101 THE WHISTLE NOTCH (het_notch.h). The channel IQ, as the demodulator is about to see it — the AM family only, while
  *  the listener has it on. */
+/** ★★ b102 THE BINAURAL AM COHERENCE HISS FILTER (binaural_coherence.h) — Stronger, ALWAYS ON as part of Binaural AM (Stuart
+ *  12-05: "its very subtle so I'd say go for stronger"), no control of its own. Built only for a binaural chain (the own
+ *  pipeline's setBinauralAm, the shared dial's side pair), so no other mode, and never the mono, can reach it. */
+std::unique_ptr<BinauralCoherence> RxPipeline::makeBinCoh_(int rate) {
+    auto c = std::make_unique<BinauralCoherence>(rate);
+    c->setMode(BinauralCoherence::Mode::Stronger);
+    c->setBinauralAmChain(true);
+    return c;
+}
+/** Runs it on the two ears at the output rate, LAST (after the hiss ease), fed the detector's carrier envelope for the fade
+ *  guard. A rate change (never expected mid-chain) reconfigures it. */
+void RxPipeline::cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float* r, int n) {
+    if (!c || n <= 0 || binCohOff_.load(std::memory_order_relaxed)) return;
+    if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::Mode::Stronger); c->setBinauralAmChain(true); }
+    if (s) { const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
+    c->process(l, r, n);
+}
+
 /** ★★ b102 THE SIDE PAIR'S TAIL — b101 Binaural AM's two-channel tail (the AM-stereo branch above) on the second detector's
  *  L/R, with its own instances throughout: ONE linked AGC (the louder ear's gain on both), the resamplers, the whistle
  *  notch, the electric notch, the hiss ease. Ends in pairIlv_ with the MONO's frame count (same rate, same input count:
@@ -2245,6 +2269,7 @@ void RxPipeline::pairTail_(int nc, int monoN) {
         hissP_.setSnrDb(snrPk_.snrDb());
         hissP_.process(L, no, true, R);
     } else if (hissP_.family() != HissEase::Family::Off) hissP_.setFamily(HissEase::Family::Off);
+    cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter, last — as on the own pipeline
     pairIlv_.resize((size_t)no * 2);
     interleave2(L, R, pairIlv_.data(), no);
     pairN_ = no;
