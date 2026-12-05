@@ -2277,7 +2277,8 @@ void RxPipeline::levStep_(LoudnessLeveller& lv, bool& live, const SyncAm* s, flo
     if (s && kind == LoudnessLeveller::Kind::Am) { const float e = s->carrierEnvelope(); lv.setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
     else lv.setCarrierDb(NAN);
     const bool snrOff = snrPkOff_.load(std::memory_order_relaxed);
-    lv.setSnrDb(snrOff ? NAN : snrPk_.snrDb());
+    // ★★★ b102 the AM boost cap judges the PROGRAMME SNR (display scale, dispSnrForDsp_ — as curve D); SSB / NFM never read it
+    lv.setSnrDb(snrOff ? NAN : kind == LoudnessLeveller::Kind::Am ? dispSnrForDsp_() : snrPk_.snrDb());
     lv.setChanSnrDb(snrOff ? NAN : snrPk_.chanSnrDb());
     if (own) lv.setAgcGainDb(audioGainDb_.load(std::memory_order_relaxed));   // this block's AGC gain (published before)
     lv.setHold(hissHold_.load(std::memory_order_relaxed));

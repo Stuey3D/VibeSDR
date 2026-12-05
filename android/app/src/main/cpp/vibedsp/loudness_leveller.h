@@ -54,7 +54,7 @@ public:
     static constexpr float kFraction    = 0.5f;     ///< how much of a station's distance from the target is corrected
     static constexpr float kBoundDb     = 4.0f;     ///< …and at most this much either way
     static constexpr float kBassHpHz    = 150.0f;   ///< the measurement's extra high-pass (see WHY K + 150 Hz)
-    static constexpr float kBoostSnrLo  = 26.0f;    ///< AM: display SNR at and below which no boost is allowed
+    static constexpr float kBoostSnrLo  = 26.0f;    ///< AM: display-scale SNR (b102: the PROGRAMME SNR + RxPipeline::kProgDispOffDb) at and below which no boost is allowed
     static constexpr float kBoostSnrHi  = 38.0f;    ///< … at and above which the full boost is (curve D's full-cut point)
     static constexpr float kVoiceSnrLo  = 12.0f;    ///< SSB / CW: signal over the floor (gated) at which a boost starts
     static constexpr float kVoiceSnrHi  = 24.0f;    ///< … and is full
