@@ -116,6 +116,8 @@ enum class Fix { None, Exact, Soon, Both, Exact108 };
 void runOne(Run& r, Gen g, double secs, Fix fix, bool ceqOn = true) {
     RxPipeline::Callbacks cb{}; cb.ctx = &r.sink; cb.audio = &Sink::audio;
     RxPipeline rx; rx.start(kFs, 1024, 10.0, 48000, cb);
+    rx.setLoudnessLevellerBench(true);   // ★ b102 the step at 3 s falls inside the loudness leveller's first seconds (it is still
+                                         //   arriving at the station's level): measured "re programme" that would read as the step's
     if (!ceqOn) rx.setCeq(false);
     rx.setTune(0.0, g.am ? RxPipeline::Mode::AM : RxPipeline::Mode::WFM, g.am ? 10000.0 : 250000.0);
     GainStepSmoother sm; sm.configure(kFs);

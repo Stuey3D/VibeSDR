@@ -119,6 +119,7 @@ flags_for() {
     # ★★ b101 BINAURAL AM (SyncAm L = lower / R = upper) + BINAURAL I/Q (vibedsp/binaural_iq.h) — separation, level, 90°, cost
     test-binaural-am-iq)   echo "-O2 -I $VDSP -I $KISS" ;;
     test-binaural-coherence) echo "-O2 -I $VDSP" ;;   # ★★ b102 Binaural AM coherence hiss filter (vibedsp/binaural_coherence.h)
+    test-loudness-leveller) echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b102 the AM family loudness leveller (vibedsp/loudness_leveller.h)
     test-binaural-pair)    echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS" ;;   # ★★ b102 Binaural AM on a shared dial (RxPipeline::setBinauralPair)
     test-am-sync)          echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 SAM / ECSS / AM stereo / AM auto bandwidth (amsync.cpp)
     test-dsb)              echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 b101 DSB — carrier recovered from the sidebands (amsync.cpp Det::DSB)
@@ -512,7 +513,7 @@ deps_for() {
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $RADE_LIBS" ;;
     test-dvsig)           echo "$VDSP/resampler.cpp $VDSP/ddc.cpp" ;;
     test-auto-bw-fade)    echo "$VDSP/autobw.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
-    test-auto-bw|test-auto-bw-open|test-auto-bw-music|test-hiss-ease|test-het-notch|test-m17|test-aprs-onair) echo "$VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-auto-bw|test-auto-bw-open|test-auto-bw-music|test-hiss-ease|test-loudness-leveller|test-het-notch|test-m17|test-aprs-onair) echo "$VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-mains-notch) echo "android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
