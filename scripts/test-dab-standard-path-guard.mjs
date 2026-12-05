@@ -90,7 +90,7 @@ const gainish = /setGain|setTunerGain|g_gain|dabSeedGain|vibeAgc|Agc\(|agc_|rtlA
  *  here exactly when the shim still has the same call behind the capability test (test-dab-agc-guard checks each one). */
 const rewrittenOk = (l) => /dabSeedGain\(this, learned, Impl::nowSecs\(\)\);|!remembered && g_vibeAgcRtlOn\.load\(std::memory_order_relaxed\)\)$/.test(l)
   && /!dabStdCapable\(\)\) dabSeedGain\(this, learned|\} else if \(!remembered && g_vibeAgcRtlOn|&& !dabStdCapable\(\)\)\n/.test(fs.readFileSync(path.join(root, C, 'local_sdr_shim.cpp'), 'utf8'));
-ok(!shim.some((l) => l.startsWith('-') && !l.startsWith('---') && gainish.test(l) && !rewrittenOk(l)), 'the shim removes no line that touches the gain or AGC (beyond the RTL DAB AGC\'s guarded rewrites)');
+ok(!shim.some((l) => l.startsWith('-') && !l.startsWith('---') && gainish.test(l) && !rewrittenOk(l) && !rx888HwinfoRead(l)), 'the shim removes no line that touches the gain or AGC (beyond the RTL DAB AGC\'s guarded rewrites)');
 // ★★ b101 a line that matches only because it NAMES the experimental files (their #include, a comment) is not a gain call
 const expName = /vibe_agc_experimental[\w.]*|vibe_dab_agc[\w.]*/g;
 /* ★★ b101 (reviewed 12-05, b101-triage) — added lines that match gainish but make no gain write on the RTL / DAB path:
@@ -102,7 +102,11 @@ const readOnlyOk = (l) => /->setGainLandedHook\(\[\] \{ noteOwnGainWrite\(\); \}
   || /^\+\s*autoGain = (rx888->hwAgc\(\)|g_vibeAgcRtlOn\.load\(std::memory_order_relaxed\));/.test(l)
   || /^\+\s*if \(useRx888\(\) && rx888\) return rx888->hwAgc\(\);/.test(l)
   || /^\+\s*if \(useUsrp\(\) && usrp\) return usrp->hasHwAgc\(\) && LocalSdrShim::instance\(\)\.currentGainTenthDb\(\) < 0;/.test(l)
-  || /^\+\s*(\/\*|\*|\/\/)/.test(l);   // (c) a COMMENT line that names a gain word is not a call
+  || /^\+\s*(\/\*|\*|\/\/)/.test(l)   // (c) a COMMENT line that names a gain word is not a call
+  || rx888HwinfoRead(l);
+/* (d) b101 rate-step (4415842ac): the RX888's hwinfo snprintf was re-cut to list every rate — its `r.hwAgc() ? "true" :
+ *  "false"` READ (the agcOn field) moved line, removed and re-added; an RX888 never runs the RTL DAB path. */
+function rx888HwinfoRead(l) { return /^[+-]\s*ser\.c_str\(\), r\.hwAgc\(\) \? "true" : "false", r\.adcRate\(\) \/ 2\.0/.test(l); }
 ok(!shim.some((l) => l.startsWith('+') && !l.startsWith('+++') && gainish.test(l.replace(expName, '')) && !readOnlyOk(l) && !/dabStdCapable\(\)|^\+\s*\} else if \(!remembered && g_vibeAgcRtlOn/.test(l)), 'the shim adds no gain or AGC call (the RTL DAB AGC\'s own are behind dabStdCapable — test-dab-agc-guard)');
 const rx = git('diff', '-U0', BASE, '--', C + 'vibe_dab_receiver.h').split('\n');
 const rxRemoved = rx.filter((l) => l.startsWith('-') && !l.startsWith('---'));
