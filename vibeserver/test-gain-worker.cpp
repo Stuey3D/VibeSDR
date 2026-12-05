@@ -621,6 +621,25 @@ static void testControl() {
     CHECK(h.drops.load() > 0, "the same harness DOES lose capture when the write blocks under the lock (%d dropped)", h.drops.load());
 }
 
+// ── ★★ b101 PACING (the RSP's 100 ms): writes ≥ the gap apart, the newest value wins meanwhile, dropped jobs owe no gap ──
+static void testPacing() {
+    std::printf("\nGainWorker pacing (setMinIntervalMs)\n");
+    vibe::GainWorker w("t-pace");
+    w.setEnabled(true); w.setMinIntervalMs(100);
+    std::mutex m; std::vector<double> at; std::vector<int> vals;
+    auto job = [&](int v) { return [&, v] { std::lock_guard<std::mutex> lk(m); at.push_back(nowS()); vals.push_back(v); }; };
+    for (int v = 0; v < 40; ++v) { w.post(1, job(v)); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }  // 100/s asked
+    CHECK(w.waitIdle(3000), "pacing: drains");
+    double minGap = 1e9; for (size_t i = 1; i < at.size(); ++i) minGap = std::min(minGap, at[i] - at[i - 1]);
+    CHECK(at.size() >= 3 && at.size() <= 7 && minGap >= 0.095, "pacing: 40 asks in 0.4 s → %zu writes, closest %.0f ms apart (≥ 95)",
+          at.size(), minGap * 1e3);
+    CHECK(!vals.empty() && vals.back() == 39, "pacing: the last value asked is the one that lands (%d)", vals.empty() ? -1 : vals.back());
+    at.clear();
+    const double t0 = nowS();
+    for (int k = 0; k < 5; ++k) w.post(100 + k, [&w] { w.noteNoWrite(); });   // five dropped jobs (closed device)
+    CHECK(w.waitIdle(1000) && nowS() - t0 < 0.25, "pacing: dropped jobs drain at once (%.0f ms for 5)", (nowS() - t0) * 1e3);
+}
+
 int main() {
     std::printf("vibe_gain_worker.h — gain writes off the sample path, every radio\n");
     testWorker();
@@ -630,6 +649,7 @@ int main() {
     testRsp();
     testControl();
     testRspControl();
+    testPacing();
     std::printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

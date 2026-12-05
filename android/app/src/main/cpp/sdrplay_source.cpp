@@ -433,6 +433,7 @@ struct SdrplaySource::Impl {
      *  every gain Update was DSP time lost with the 8-buffer IQ queue filling behind it. Joined (by ~SdrplaySource)
      *  before anything it touches goes. */
     vibe::GainWorker gain{"vibe-rsp-gain"};
+    Impl() { gain.setMinIntervalMs(100); }   // ★★ b101 ≤ 10 gain Updates a second — 40/s wedged OpenRSP (Lenovo bench 12-05)
 };
 
 #if defined(__ANDROID__)
@@ -1751,6 +1752,7 @@ uint64_t SdrplaySource::postGain(int key, const std::function<void(uint64_t seq)
         {
             std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
             if (epoch == gEpoch_.load(std::memory_order_relaxed)) body();   // ★ closed since: not this device any more
+            else impl_->gain.noteNoWrite();                                 // ★ b101: a dropped write owes no pacing gap
         }
         uint64_t cur = gLanded_.load(std::memory_order_relaxed);
         while (cur < seq && !gLanded_.compare_exchange_weak(cur, seq, std::memory_order_release)) {}

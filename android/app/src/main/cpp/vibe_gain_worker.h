@@ -33,6 +33,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <chrono>
 #include <string>
 #include <thread>
 #include <utility>
@@ -57,6 +58,14 @@ public:
         static const bool on = [] { const char* e = std::getenv("VIBE_GAIN_WORKER"); return !(e && e[0] == '0'); }();
         return on;
     }
+    /** ★★ b101 PACING (the RSP, 12-05 Lenovo bench): at least `ms` between the END of one write and the start of the next.
+     *  Writes posted meanwhile still supersede by key, so the newest value is what lands. 0 (the default) = no pacing —
+     *  every other radio unchanged. Why: 40 IF writes a second wedged OpenRSP's device (Update 50 ms → 5 s →
+     *  ServiceNotResponding, the stream at 4–12 %) on either path; 10 a second was clean. VibeAGC steps at ≤ 5/s. */
+    void setMinIntervalMs(int ms) { std::lock_guard<std::mutex> lk(m_); minGapMs_ = ms > 0 ? ms : 0; }
+    /** Called by a job, on the worker, when it decided NOT to touch the radio (e.g. its device was closed since it was
+     *  posted): the pacing gap is not owed for a write that never happened, so dropped jobs drain at once. */
+    void noteNoWrite() { std::lock_guard<std::mutex> lk(m_); noWrite_ = true; }
     /** Tests only: force inline (false) or worker (true) for THIS worker, whatever the environment says. */
     void setEnabled(bool on) { std::lock_guard<std::mutex> lk(m_); forced_ = on ? 1 : 0; }
 
@@ -114,14 +123,20 @@ private:
         for (;;) {
             cv_.wait(lk, [this] { return !q_.empty() || !run_; });
             if (!run_) break;
+            if (minGapMs_ > 0 && haveLast_) {   // ★★ b101 pacing: newer posts supersede while we wait
+                const auto due = lastEnd_ + std::chrono::milliseconds(minGapMs_);
+                if (cv_.wait_until(lk, due, [this] { return !run_; })) break;
+                if (q_.empty()) continue;
+            }
             Item it = std::move(q_.front()); q_.pop_front();
-            busy_ = true;
+            busy_ = true; noWrite_ = false;
             std::function<void()> landed = landed_;
             lk.unlock();
             it.job();
             written_.fetch_add(1, std::memory_order_relaxed);
             if (landed) landed();
             lk.lock();
+            if (!noWrite_) { lastEnd_ = std::chrono::steady_clock::now(); haveLast_ = true; }
             busy_ = false;
             if (q_.empty()) idleCv_.notify_all();
         }
@@ -137,6 +152,9 @@ private:
     std::function<void()> landed_;
     bool run_ = false, stopped_ = false, busy_ = false;
     int forced_ = -1;
+    int minGapMs_ = 0;
+    bool haveLast_ = false, noWrite_ = false;
+    std::chrono::steady_clock::time_point lastEnd_{};
     std::atomic<uint64_t> posted_{0}, written_{0}, superseded_{0};
 };
 

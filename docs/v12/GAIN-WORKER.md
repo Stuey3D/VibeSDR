@@ -131,3 +131,10 @@ To re-run it: build `vibeserver/tool-rsp-gain-bench.cpp` + `sdrplay_source.cpp` 
 `-DVIBE_HAVE_SDRPLAY -DVIBE_OPENRSP_LIB="/usr/lib/vibeserver/openrsp/libsdrplay_api.so.3" -I vendor/openrsp/include`.
 Then run `sudo -u vibeserver ./tool-rsp-gain-bench --serial <idle RSP> --freq 7100000 --rate 2000000 --secs 10`.
 `BENCH_FAST_DRAG_OLD=1` adds the old-path 40/s drag. Expect that to wedge the device for about 200 s.
+
+## b101 coordinator follow-up (12-05): RSP writes PACED at ≥ 100 ms
+The open decision above is settled in code: `GainWorker::setMinIntervalMs(100)` on the RSP's worker only (every other
+radio 0 = unpaced). Writes posted during the gap supersede by key, so the newest value is what lands; events (AGC on/off,
+restart) are kept in order, just spaced. A job dropped because its device closed calls `noteNoWrite()` and owes no gap,
+so close() still drains at once. 10/s was measured clean on the Lenovo, 40/s wedged OpenRSP; VibeAGC steps at ≤ 5/s, so it
+never waits. `test-gain-worker` testPacing: 40 asks in 0.4 s → 6 writes, ≥ 100 ms apart, last value lands — 68/0.
