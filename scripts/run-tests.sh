@@ -1350,6 +1350,12 @@ if npx tsx scripts/test_satellites_app.ts; then pass=$((pass+1)); else fail=$((f
 # ★★ beta91 SATELLITE LABELS on the waterfall (knownSignals.ts parseSatLabels / satLabelSignals): the message checked, one
 #    text ("ISS FM", "ORBCOMM FM114"), Doppler-shifted marks, ORBCOMM merged on the band and never a decoder, the layout.
 if node --no-warnings scripts/test_sat_labels.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ KNOWN-SIGNAL LABELS (knownSignals.ts): the curated table, EiBi, bookmarks, layout, the tap; ★ b101 a bookmark on a
+#    known signal is ONE label (Mac Ha 12-05).
+if node --no-warnings scripts/test_known_signals.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_known_signals.ts"; fi
+# ★★★ b101 KNOWN-SIGNAL SEARCH WITH PARAMETERS (signalSearch.ts — Mac Ha + Stuart 12-05): "WEFAX" lists every station,
+#    the parser ("wefax 4-9 MHz", "rtty dwd", "mode:navtex", "8.4M", "40m", "on air"), chips + counts, reach, "N of M", ★ dedupe.
+if node --no-warnings scripts/test_signal_search.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_signal_search.ts"; fi
 # ★★★ V12 SATELLITE MODE, the clients' pure half: the timetable's order + greying, the words, the box size, the half-globe
 if TZ=UTC npx tsx scripts/test_satellite_mode.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta97 PASS PREVIEW: the sampler against the server's own passes (test/fixtures/sat-preview), the player, the verdicts
