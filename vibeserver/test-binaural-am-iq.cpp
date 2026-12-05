@@ -143,6 +143,8 @@ int main() {
             Sink sink; RxPipeline::Callbacks cb{}; cb.ctx = &sink; cb.audio = &Sink::audio;
             RxPipeline rx; rx.start(kFs, 1024, 10.0, 48000, cb);
             rx.setBinauralAm(on != 0);
+            rx.setBinauralCoherenceBench(true);   // ★ the detector's LSB→L / USB→R mapping; the comparator (which centres
+                                                  //   programme and turns one-sided lines down) has its own suite
             rx.setTune(0.0, RxPipeline::Mode::AM, 10000.0);
             auto z = amIq({{1000.0, 0.3, 0.0}}, 4.0, 25.0, 0.002, 21, kFs);
             const int blk = 8192;
