@@ -46,8 +46,9 @@ static void writeWav1(const std::string& path, const std::vector<float>& l, size
 struct Row { float t, pk, ch, prog, qf, b0, b1, b2, givenDisp, givenNr, hiss, nrStr, levG, capFrac; };
 struct Cap { const RxPipeline* p = nullptr; VoiceNR* nr = nullptr; std::vector<float> fx, out; float lastStr = NAN, lastGiven = NAN; };
 
-static double run(const std::vector<std::complex<float>>& iq, double rate, M mode, bool bin, double bw, bool today,
+static double run(const std::vector<std::complex<float>>& iq, double rate, M mode, bool bin, double bw, bool today, bool nrProg,
                   std::vector<Row>& rows, std::vector<float>& audio) {
+    RxPipeline::sProgSnrNr.store(nrProg);   // ★ the Adaptive NR switch (off by default in the product)
     Cap cap;
     RxPipeline::Callbacks cb; cb.ctx = &cap;
     cb.audio = [](void* c, const float* pcm, int frames, int ch, int) {
@@ -122,9 +123,10 @@ int main(int argc, char** argv) {
     std::vector<std::complex<float>> iq(raw.size() / 2);
     for (size_t i = 0; i < iq.size(); ++i) iq[i] = { (raw[2 * i] - 127.5f) / 128.0f, (raw[2 * i + 1] - 127.5f) / 128.0f };
     const double secs = iq.size() / rate;
-    std::vector<Row> rt, rp; std::vector<float> at, ap;
-    const double ct = run(iq, rate, mode, bin, bw, true, rt, at);
-    const double cp = run(iq, rate, mode, bin, bw, false, rp, ap);
+    std::vector<Row> rt, rp, rn; std::vector<float> at, ap, an;
+    const double ct = run(iq, rate, mode, bin, bw, true, false, rt, at);
+    const double cp = run(iq, rate, mode, bin, bw, false, false, rp, ap);   // as shipped: curve D + leveller; NR as b101
+    run(iq, rate, mode, bin, bw, false, true, rn, an);                       // + Adaptive NR on the programme SNR (the switch)
     // the meter alone, on the raw IQ at its own rate (an upper bound: in the pipeline it runs at the channel rate)
     double cm = 0.0; int mN = 0;
     {
@@ -137,9 +139,9 @@ int main(int argc, char** argv) {
     std::printf(" measurements:\n");
     stat("display SNR (snrPk)", rp, &Row::pk); stat("channel SNR", rp, &Row::ch); stat("PROGRAMME SNR", rp, &Row::prog); stat("  quad floor / rx floor", rp, &Row::qf);
     stat("  prog <1.5k", rp, &Row::b0); stat("  prog 1.5-3k", rp, &Row::b1); stat("  prog >3k", rp, &Row::b2);
-    for (int k = 0; k < 2; ++k) {
-        const std::vector<Row>& r = k ? rp : rt;
-        std::printf(" %s:\n", k ? "PROGRAMME-SNR consumers" : "TODAY (carrier figures)");
+    for (int k = 0; k < 3; ++k) {
+        const std::vector<Row>& r = k == 2 ? rn : k ? rp : rt;
+        std::printf(" %s:\n", k == 2 ? "PROGRAMME SNR + Adaptive NR switch ON" : k ? "PROGRAMME SNR (curve D + leveller; NR as b101)" : "TODAY (carrier figures)");
         stat("curve D given (disp)", r, &Row::givenDisp); stat("curve D shelf dB", r, &Row::hiss);
         stat("NR given (chan)", r, &Row::givenNr); stat("NR strength in use", r, &Row::nrStr);
         stat("leveller cap frac", r, &Row::capFrac); stat("leveller gain dB", r, &Row::levG);
@@ -163,6 +165,7 @@ int main(int argc, char** argv) {
         const size_t a = (size_t)(ws * 48000), b = (size_t)((ws + wd) * 48000);
         writeWav1(wav + "-1-mono-SAM+NR75-TODAY.wav", at, a, b);
         writeWav1(wav + "-2-mono-SAM+NR75-PROGRAMME-SNR.wav", ap, a, b);
+        writeWav1(wav + "-3-mono-SAM+NR75-PROGRAMME-SNR+NR-switch-ON.wav", an, a, b);
     }
     return 0;
 }
