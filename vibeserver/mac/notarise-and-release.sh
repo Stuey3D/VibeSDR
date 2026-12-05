@@ -128,7 +128,11 @@ ditto -c -k --keepParent "$APP" "$ZIP"
 #     hash differs from the release. That is the worst kind of "same build", because the version
 #     number agrees (Stuart, 2026-08-12: "is 3.0.2 the one in my apps folder?" — it said so, and it
 #     was not). Testing a release means testing the thing that shipped.
-if [ -d "/Applications/VibeServer.app" ]; then
+# ★ VIBE_NO_INSTALL=1: notarise and zip only — leave /Applications alone (12-05: 11.0.18 shipped for 11.x users while
+#   this Mac ran the V12 beta; installing would have downgraded it).
+if [ "${VIBE_NO_INSTALL:-0}" = "1" ]; then
+  echo "==> VIBE_NO_INSTALL=1: /Applications left as it is"
+elif [ -d "/Applications/VibeServer.app" ]; then
   osascript -e 'tell application "VibeServer" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6; do pgrep -x VibeServer >/dev/null || break; sleep 0.5; done
   rm -rf "/Applications/VibeServer.app"
