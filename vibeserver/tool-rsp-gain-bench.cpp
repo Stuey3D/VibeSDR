@@ -46,7 +46,11 @@ static std::vector<Obs> takeObs() { std::lock_guard<std::mutex> lk(g_obsMx); aut
 
 // ── the shim in miniature ──────────────────────────────────────────────────────────────────────────────────────────
 struct Path {
-    static constexpr size_t kQueueMax = 8;
+    /* ★ The shim's int16 USB path (every RSP) is bounded by TIME, not by buffer count: max(262144, 0.25 s) samples
+     *   (enqueueIqInt16, V12 2026-11-24). OpenRSP hands callbacks over in bursts of ~47 ms, so a count bound of 8
+     *   drops on the bursts alone, worker or not — measured on the first run, 12-05. */
+    size_t capSamples = 524288;
+    size_t queued = 0;
     std::recursive_mutex modeMtx;
     std::mutex qm; std::condition_variable qcv;
     std::deque<std::vector<int16_t>> q;
@@ -58,8 +62,8 @@ struct Path {
     void sink(const int16_t* iq, int n) {
         std::vector<int16_t> v(iq, iq + (size_t)n * 2);
         { std::lock_guard<std::mutex> lk(qm);
-          if (q.size() >= kQueueMax) { q.pop_front(); drops.fetch_add(1); }
-          q.push_back(std::move(v)); produced.fetch_add(1); }
+          while (queued >= capSamples && !q.empty()) { queued -= q.front().size() / 2; q.pop_front(); drops.fetch_add(1); }
+          queued += (size_t)n; q.push_back(std::move(v)); produced.fetch_add(1); }
         qcv.notify_one();
     }
     void start() {
@@ -70,7 +74,7 @@ struct Path {
                   qcv.wait_for(lk, std::chrono::milliseconds(100), [this] { return !q.empty() || !run.load(); });
                   if (q.empty()) continue; }
                 std::lock_guard<std::recursive_mutex> ml(modeMtx);          // ★ once per buffer, as the shim's DSP loop
-                { std::lock_guard<std::mutex> lk(qm); if (q.empty()) continue; b = std::move(q.front()); q.pop_front(); }
+                { std::lock_guard<std::mutex> lk(qm); if (q.empty()) continue; b = std::move(q.front()); q.pop_front(); queued -= b.size() / 2; }
                 const double t = nowS();
                 { std::lock_guard<std::mutex> lk(gm); if (lastConsume > 0) gaps.push_back(t - lastConsume); lastConsume = t; }
                 consumed.fetch_add(1);
@@ -157,6 +161,7 @@ int main(int argc, char** argv) {
     }
     if (idx < 0) { std::fprintf(stderr, "no RSP with serial %s free (is a server holding it?)\n", serial.c_str()); return 1; }
     vibe::SdrplaySource s; Path p; std::string err;
+    p.capSamples = std::max<size_t>(262144, (size_t)(rate * 0.25));
     s.setSink([&p](const int16_t* iq, int k) { p.sink(iq, k); });
     vibe::SdrplaySource::setUpdateObserver(&observe);
     p.start();
@@ -178,8 +183,15 @@ int main(int argc, char** argv) {
     for (int round = 0; round < 2; ++round) {
         all.push_back(runPhase("VibeAGC 5/s  OLD", s, p, false, vMoves, 0.2, vagc));
         all.push_back(runPhase("VibeAGC 5/s  WORKER", s, p, true, vMoves, 0.2, vagc));
-        all.push_back(runPhase("IF drag 40/s OLD", s, p, false, 40, 0.025, drag));
+        all.push_back(runPhase("IF drag 10/s WORKER", s, p, true, 20, 0.1, drag));
+        all.push_back(runPhase("IF drag 10/s OLD", s, p, false, 20, 0.1, drag));
+    }
+    /* ★ The 40/s IF drag on the OLD path wedged OpenRSP's device on the first run (12-05 02:31: every Update 5 s then
+     *   ServiceNotResponding, the stream down to 4–12 %, modeMtx held 5 s a move). Only the WORKER is run at 40/s by
+     *   default, to see whether it triggers that on its own; BENCH_FAST_DRAG_OLD=1 adds the old path after it. */
+    {
         all.push_back(runPhase("IF drag 40/s WORKER", s, p, true, 40, 0.025, drag));
+        if (std::getenv("BENCH_FAST_DRAG_OLD")) all.push_back(runPhase("IF drag 40/s OLD", s, p, false, 40, 0.025, drag));
         all.push_back(runPhase("LNA drag 20/s OLD", s, p, false, 20, 0.05, lnaDrag));
         all.push_back(runPhase("LNA drag 20/s WORKER", s, p, true, 20, 0.05, lnaDrag));
     }
