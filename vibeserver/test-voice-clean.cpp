@@ -471,6 +471,73 @@ static void testAdaptive() {
     }
 }
 
+/** ★★★ b102 ADAPTIVE NR's FADE GUARD (voice_clean.cpp guardStep_; Stuart 12-05: NR stable > deep, never thin a fading
+ *  station). A synthetic AM fade as the receiver hands it on: a voice at a steady level (the AGC holds the programme), the
+ *  hiss steady until a 3 s fade at 4 s where the carrier drops 15 dB and the AGC lifts everything by 15 dB (the hiss with
+ *  it); Adaptive on, the channel SNR 30 dB → 12 dB in the fade. The programme's gain is the output's projection on the
+ *  voice (delay-aligned); the hiss is what is left. Checks: in the fade the guard keeps the voice within 1 dB of its level
+ *  before the fade and loses less than without the guard, while still taking the hiss down; it lets go after the fade;
+ *  standard NR (Adaptive off) and Adaptive with no carrier (SSB, data modes) are BIT-IDENTICAL guard on or off. */
+static void testFadeGuard() {
+    std::printf("── NR: Adaptive NR's fade guard — a fade never thins the programme ──\n");
+    const int sr = 48000; const size_t n = (size_t)sr * 12;
+    const auto v = voice(sr, 12.0, 71, 0.15);
+    const auto h0 = hiss(sr, n, 72, 0.006);
+    auto inFade = [&](double t) { return t >= 4.0 && t < 7.0; };
+    std::vector<float> x(n), hz(n);
+    for (size_t i = 0; i < n; ++i) { const float g = inFade((double)i / sr) ? 5.623f : 1.0f; hz[i] = h0[i] * g; x[i] = v[i] + hz[i]; }
+    struct R { std::vector<float> y; float guardIn = 0, guardAfter = 0; };
+    auto runIt = [&](bool autoOn, bool guard, bool carrier) {
+        VoiceNR nr(sr); nr.setStrength(0.625f); nr.setBroadcastHint(true); nr.setFadeGuardTest(guard);
+        R r; r.y = x;
+        for (size_t i = 0; i < n; i += 960) {
+            const double t = (double)i / sr;
+            nr.setAuto(autoOn);
+            nr.setInputGainDb(inFade(t) ? 15.0f : 0.0f);
+            nr.setCarrierDb(carrier ? (inFade(t) ? -25.0f : -10.0f) : NAN);
+            nr.setChannelSnrDb(inFade(t) ? 12.0f : 30.0f);
+            nr.process(r.y.data() + i, (int)std::min<size_t>(960, n - i));
+            if (std::fabs(t - 6.0) < 0.01) r.guardIn = nr.fadeGuard();
+            if (std::fabs(t - 11.0) < 0.01) r.guardAfter = nr.fadeGuard();
+        }
+        // latency out
+        const size_t L = (size_t)nr.latency();
+        r.y.erase(r.y.begin(), r.y.begin() + (long)L); r.y.resize(n, 0.0f);
+        return r;
+    };
+    // the voice's gain (projection) and the hiss left (dB vs the hiss in), over [a, b) s
+    auto meas = [&](const std::vector<float>& y, double a, double b, double& prog, double& hissDb) {
+        double yp = 0, pp = 0, hh = 0;
+        const size_t i0 = (size_t)(a * sr), i1 = (size_t)(b * sr);
+        for (size_t i = i0; i < i1; ++i) { yp += (double)y[i] * v[i]; pp += (double)v[i] * v[i]; hh += (double)hz[i] * hz[i]; }
+        const double gp = yp / pp;
+        double rr = 0; for (size_t i = i0; i < i1; ++i) { const double e = y[i] - gp * v[i]; rr += e * e; }
+        prog = 20.0 * std::log10(std::max(gp, 1e-9)); hissDb = db(rr / hh);
+    };
+    const R on = runIt(true, true, true), off = runIt(true, false, true);
+    dump(on.y);
+    double pB, hB, pF, hF, pFo, hFo;
+    meas(on.y, 2.5, 4.0, pB, hB);
+    meas(on.y, 4.5, 7.0, pF, hF);
+    meas(off.y, 4.5, 7.0, pFo, hFo);
+    std::printf("   voice before the fade %+.2f dB (hiss %+.1f dB); in the fade: guard %+.2f dB (hiss %+.1f dB), no guard %+.2f dB (hiss %+.1f dB); "
+                "guard weight in it %.2f, 4 s after %.2f\n", pB, hB, pF, hF, pFo, hFo, on.guardIn, on.guardAfter);
+    ok(pF > pB - 1.0, "the fade guard let a fade thin the programme by more than 1 dB");
+    ok(pF > pFo + 0.5, "the fade guard did not keep more of the programme than no guard");
+    // ★ the hiss in the fade is still taken down at least as far as outside it (Adaptive's job). Not as far as without the
+    //   guard: there the carrier-aware fade ducked the WHOLE output (the voice with it, −7 dB) — under the voice the guard
+    //   takes only the noise a bin carries, so the hiss between the voice's harmonics stays at the NR's own depth.
+    ok(hF < -2.0 && hF < hB + 0.5, "the fade guard gave up Adaptive's hiss control in the fade");
+    ok(on.guardIn > 0.9f && on.guardAfter < 0.1f, "the fade guard did not engage in the fade / let go after it");
+    // standard NR (Adaptive off): bit-identical, guard on or off; Adaptive with no carrier (SSB, data modes): the same
+    const R s1 = runIt(false, true, true), s0 = runIt(false, false, true);
+    ok(std::memcmp(s1.y.data(), s0.y.data(), n * sizeof(float)) == 0, "standard NR changed with the fade guard (it must stay fixed)");
+    const R c1 = runIt(true, true, false), c0 = runIt(true, false, false);
+    ok(std::memcmp(c1.y.data(), c0.y.data(), n * sizeof(float)) == 0, "Adaptive NR with no carrier (SSB / data) changed with the fade guard");
+    bool finite = true; for (float s : on.y) finite = finite && std::isfinite(s);
+    ok(finite, "the fade guard produced a NaN / inf");
+}
+
 static void testCost() {
     std::printf("── cost (%% of one core, 20 ms calls) ──\n");
     for (int sr : {12000, 48000}) {
@@ -495,6 +562,7 @@ int main(int argc, char** argv) {
     testBroadcastHint();
     testLevels();
     testAdaptive();
+    testFadeGuard();
     testNB();
     if (!dumpF) testCost();
     if (dumpF) std::fclose(dumpF);

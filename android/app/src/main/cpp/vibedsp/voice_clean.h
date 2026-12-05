@@ -59,7 +59,10 @@ public:
     /** The strength actually in use (= strength() unless AUTO has backed it off). */
     float strengthInUse() const { return strength_; }
     /** ★★★ NR AUTO: the slider becomes the maximum; the strength in use follows the channel SNR (setChannelSnrDb). Off by
-     *  default — off is today's behaviour exactly. */
+     *  default — off is today's behaviour exactly.
+     *  ★★★ b102 with AUTO on and an AM carrier (setCarrierDb), the FADE GUARD: in a fade the hiss still goes down, but a
+     *  bin clearly over the noise keeps its programme, and the carrier-aware fade acts on the hiss bins, not the output
+     *  (voice_clean.cpp guardStep_). AUTO off — standard NR — stays a fixed level, bit-identical. */
     void setAuto(bool on) { auto_ = on; }
     bool autoOn() const { return auto_; }
     /** The channel's SNR in dB (VibeServer's sig.snr: passband power over the noise in the same bandwidth); NaN = unknown.
@@ -94,6 +97,10 @@ public:
     /** ★ Test hook: the automatic tonal (music) protection on/off (default on). Not a user setting. */
     void setTonalProtect(bool on) { tonalOn_ = on; minGuard_ = on; }
     void setMinGuard(bool on) { minGuard_ = on; }   // ★ test hook
+    /** ★ Test hook: Adaptive NR's FADE GUARD on/off (default on; see guardStep_ in voice_clean.cpp). Not a user setting. */
+    void setFadeGuardTest(bool on) { fadeGuardOn_ = on; }
+    /** Test hook: the fade guard's weight now (0 = not in a fade … 1 = fully guarding). */
+    float fadeGuard() const { return guard_; }
     /** ★★ THE MODE + BAND HINT (Stuart 12-02): true while the listener is on an AM-family mode inside a broadcast band
      *  (vibebands::amBroadcastMusic) — music is likely, so mid-level content among other content is kept and every
      *  gain releases slowly. Blended over ~0.5 s either way. Any thread that owns the object; takes effect next frame. */
@@ -145,8 +152,12 @@ private:
     int carFill_ = 0, carPos_ = 0, carTick_ = 0, carEvery_ = 8;
     void compensateGain_();
     void fadeFrame_();
+    // ★★ b102 Adaptive NR's FADE GUARD (guardStep_): active this frame (Adaptive on, AM carrier known), and its weight
+    bool guardLive_ = false;
+    float guard_ = 0.0f, fadeOutG_ = 1.0f;
+    void guardStep_();
     float bm_ = 0.0f;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
-    bool tonalOn_ = true, minGuard_ = true;
+    bool tonalOn_ = true, minGuard_ = true, fadeGuardOn_ = true;
     float music_ = 0.0f, aMusic_ = 0.0f, flux_ = 0.0f;
     int broadRun_ = 0;
 };

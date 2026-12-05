@@ -370,7 +370,7 @@ void VoiceNR::reset() {
     std::memset(xi_ - 4, 0, sizeof(float) * (kp_ + 8));
     std::memset(gprev_, 0, sizeof(float) * kp_);
     subCount_ = 0; subFilled_ = 0;
-    pos_ = 0; frames_ = 0; q_ = 0.0f; refGainDb_ = inGainDb_; cnrMed_ = NAN; fadeDb_ = 0.0f; fadeG_ = 1.0f; carFill_ = 0; carPos_ = 0; carTick_ = 0; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
+    pos_ = 0; frames_ = 0; q_ = 0.0f; refGainDb_ = inGainDb_; cnrMed_ = NAN; fadeDb_ = 0.0f; fadeG_ = 1.0f; fadeOutG_ = 1.0f; carFill_ = 0; carPos_ = 0; carTick_ = 0; guard_ = 0.0f; guardLive_ = false; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
 }
 
 void VoiceNR::process(float* io, int n) {
@@ -545,8 +545,12 @@ void VoiceNR::fadeFrame_() {
     const float dt = (float)h_ / rate_;
     const float a = target < fadeDb_ ? 1.0f - std::exp(-dt / 0.20f) : 1.0f - std::exp(-dt / 0.10f);
     fadeDb_ += a * (target - fadeDb_);
-    const float g1 = std::pow(10.0f, fadeDb_ / 20.0f), g0 = fadeG_;
+    const float g1 = std::pow(10.0f, fadeDb_ / 20.0f), g0 = fadeOutG_;
     fadeG_ = g1;
+    // ★★★ b102 Adaptive's fade guard: the fade goes into the next frame's per-bin gain (the hiss bins), not onto the output.
+    //     fadeOutG_ = what the output last had (= fadeG_ whenever the guard is not live: today's ramp exactly).
+    if (guardLive_) { fadeOutG_ = 1.0f; return; }
+    fadeOutG_ = g1;
     if (g0 == 1.0f && g1 == 1.0f) return;
     // linear ramp g0 → g1 over the hop (SIMD)
     const float step = (g1 - g0) / h_;
@@ -563,10 +567,39 @@ void VoiceNR::fadeFrame_() {
     for (int i = 0; i < h_; i += 4) { vst(outq_ + i, vmul(vld(outq_ + i), g)); g = vadd(g, st4); }
 }
 
+/* ★★★ b102 ADAPTIVE NR's FADE GUARD (Stuart 12-05: "NR STABLE > DEEP — steady natural floor, never gating/pumping"; he runs
+ *     Adaptive, which raises the NR as a station fades). Measured on a fading SW music station (6130 kHz, the carrier down
+ *     up to 30 dB, NR at the web's 50 %, Adaptive on): in the fades the PROGRAMME came out ~1.2 dB thinner than outside them
+ *     at the median and up to 7–10 dB at the worst moments — two causes, both in a fade only:
+ *       • the carrier-aware fade (fadeFrame_) eased the WHOLE output down — the programme with the hiss;
+ *       • the spectral gain took programme bins down: the AGC lifts the hiss at once (compensateGain_ — rightly), the
+ *         decision-directed ξ lags a partial that climbs out of it, so a bin well over the noise is cut like noise.
+ *     In a fade, with Adaptive on, the guard keeps ADAPTIVE'S HISS CONTROL and protects the PROGRAMME:
+ *       • the carrier-aware fade goes into the per-bin gain instead of the output — the hiss bins still go down by it;
+ *       • a bin over the noise estimate (its ±1-bin mean power 3 → 7 dB over λ, ramped in) keeps at least the
+ *         power-subtraction gain √(1 − λ/P) — only the noise it carries is taken, never the programme under it. The
+ *         three bins' mean keeps hiss bins out (a hiss bin's 3-bin mean passes 2× on ~6 % of frames and only at the foot
+ *         of the ramp; one bin alone would pass 2× on 14 %) — measured: the hiss in fades is cut 2.3 dB (2.5 without).
+ *     The weight: the carrier 0 → 2 dB under its own ~10 s median (the carrier-aware fade's history) → 0 → 1, on in
+ *     ~20 ms, released over ~1.2 s (binaural_coherence's fade guard) — the NR comes back as the station does, no step.
+ *     (Swept 12-05 on 6130: a 2 → 6 dB onset left the fades' programme 0.4 dB thinner than outside them; 0 → 2 dB is level.)
+ *     ★★★ ADAPTIVE ONLY (Stuart 12-05: "the standard NR needs to just stay a fixed level"): Adaptive off — or no carrier
+ *     (SSB, CW, FM: carDb_ NaN) — is bit-identical to before. */
+void VoiceNR::guardStep_() {
+    guardLive_ = auto_ && fadeGuardOn_ && std::isfinite(carDb_) && frames_ > 4;
+    if (!guardLive_) { guard_ = 0.0f; return; }
+    const float depth = (carFill_ >= 12 && std::isfinite(cnrMed_)) ? cnrMed_ - carDb_ : 0.0f;
+    const float target = std::min(1.0f, std::max(0.0f, depth / 2.0f));
+    const float dt = (float)h_ / rate_;
+    const float a = target > guard_ ? 1.0f - std::exp(-dt / 0.02f) : 1.0f - std::exp(-dt / 1.2f);
+    guard_ += a * (target - guard_);
+}
+
 void VoiceNR::runFrame() {
     const int N = n_, H = h_, K = k_;
     compensateGain_();
     autoStep_();
+    guardStep_();
     // ── analysis window (SIMD) ──
     for (int i = 0; i < N; i += 4) vst(frame_ + i, vmul(vld(in_ + i), vld(win_ + i)));
     std::memmove(in_, in_ + H, sizeof(float) * (N - H));
@@ -825,6 +858,7 @@ void VoiceNR::runFrame() {
          *    "underwater". (Music masks the noise around it; it does not mask a gain that flutters.) */
         const V bmV = vset(bm), fifth = vset(0.2f), halfE = vset(0.5f), tinyX = vset(1e-12f);
         const V bcBeta = vset(1.0f + 8.0f * strength_);   // the slider still bites: more strength, more taken from thin content
+        const V fadeLin = vset(fadeG_), gw8 = vset(guard_), third = vset(1.0f / 3.0f), two = vset(2.0f);
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
             const V lamE = vmax(vmul(vld(lam_ + b), over), tiny);
@@ -840,6 +874,14 @@ void VoiceNR::runFrame() {
                 V gb = vmax(g, vmin(gw, one));
                 gb = vmax(gb, vmul(vld(gprev_ + b), rel));
                 g = vmla(g, bmV, vsub(gb, g));
+            }
+            if (guardLive_) {   // ★★★ b102 Adaptive's fade guard (guardStep_): the fade on the hiss, the programme kept
+                g = vmul(g, fadeLin);
+                const V Ps = vmul(third, vadd(vadd(vld(pow_ + b - 1), P), vld(pow_ + b + 1)));
+                const V gs = vdiv(Ps, lamE);
+                const V ramp = vmin(one, vmax(zero, vmul(vsub(gs, two), third)));
+                const V gp = vexp(vmul(halfE, vlog(vmax(vsub(one, vdiv(lamE, vmax(P, tiny))), tinyX))));
+                g = vmla(g, vmul(gw8, ramp), vmax(vsub(vmin(gp, one), g), zero));
             }
             vst(gprev_ + b, g);
             vst(gain_ + b, g);
