@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
         "name":"Allotment Moto","advertise":false,"landingMessage":"Hello","landingLinkUrl":"https://example.org",
         "landingLinkLabel":"Club","uncompressedAudio":1,"trustedProxies":"10.0.0.0/8","oneRadioPerIp":false,
         "decoderMax":3,"rttySkimWorkers":2,"galleryMb":250,"galleryPublic":false,"gallerySaveLive":false,"communityMap":true,"communityOff":"vor,aprs","landingLinks":"maps","landingLinksWhere":"landing+directory",
-        "aircraftFeeds":"[{\"fmt\":\"sbs\",\"dir\":\"listen\",\"port\":32010,\"label\":\"hfdl\",\"name\":\"UberSDR HFDL\"}]","mapViewers":5,"mapTimeMin":30,
+        "aircraftFeeds":"[{\"fmt\":\"sbs\",\"dir\":\"listen\",\"port\":32010,\"label\":\"hfdl\",\"name\":\"UberSDR HFDL\"}]","mapViewers":5,"mapTimeMin":30,"galleryLiveViewers":7,"heatShed":true,"heatShedC":85,
         "batteryPauseAt":15,"batteryResumeAt":35,
         "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","dmrIdLookup":true,
         "serverLocation":{"mode":"manual","lat":52.25,"lon":-0.9,"label":"Moulton","country":"GB","moving":true},
@@ -407,6 +407,30 @@ int main(int argc, char** argv) {
            && parsed(patch).get("agcLock")->t == J::Bool && parsed(patch).get("restGain")->n == -1, "the AGC lock is the phone's yes/no; the resting gain clamps to -1 (leave alone)");
     }
 
+    std::printf("== b101 (audit 12-05) Decode everything in range and the heat rule reach the phone\n");
+    {
+        auto offeredOn = [](unsigned d, const char* id, bool lite = false) { Platform pf; pf.driver = d; pf.lite = lite; return offered(pf, id); };
+        bool evAll = true;
+        for (unsigned d : { (unsigned)D_RTL, (unsigned)D_RSP, (unsigned)D_AHF, (unsigned)D_ASP, (unsigned)D_HRF })
+            for (const char* id : { "bgEverything", "bgFamCentre", "bgFamRate", "bgFamList", "bgLockedRun", "bgLockedWait" })
+                evAll = evAll && offeredOn(d, id) && offeredOn(d, id, true);
+        ok(evAll, "Decode everything in range: every radio but an Icom, main app and Lite");
+        ok(!offeredOn(D_ICOM, "bgEverything") && !offeredOn(D_ICOM, "bgFamList"), "…never on an Icom (one audio channel, no IQ — bgInRangeFlow)");
+        const std::string ev = R"({\"on\":true,\"everything\":true,\"skip\":[\"hfdl:*\"],\"famCentre\":6000000,\"famRate\":2048000,\"lockedWait\":true,\"profiles\":[]})";
+        std::string patch, err; bool restart = false;
+        const std::string rtlRaw2 = rawFor(fullSettings(""), "rtl", "");
+        ok(settingsPatch(std::string(R"({"radios":[{"bgDecode":")") + ev + R"("}]})", rtlRaw2, patch, restart, err)
+           && parsed(patch).get("bgDecode") && parsed(patch).get("bgDecode")->s.find("\"everything\":true") != std::string::npos
+           && parsed(patch).get("bgDecode")->s.find("\"lockedWait\":true") != std::string::npos, "…a page save carries it inside bgDecode, whole", patch + err);
+        J pc; ok(parse(pageConfig(rawFor(R"({"name":"x"})", "rtl", "")), pc) && pc.get("heatShed") && !pc.get("heatShed")->b
+                 && pc.get("heatShedC") && pc.get("heatShedC")->n == 90, "the heat rule: absent = OFF, 90 \xc2\xb0" "C (Linux's defaults)");
+        ok(offeredOn(D_ICOM, "heatShed") && offeredOn(D_RTL, "heatShedC", true), "…offered on every radio, Lite too (it sheds background decoding, not a radio)");
+        ok(settingsPatch(R"({"heatShed":true,"heatShedC":300})", rtlRaw2, patch, restart, err) && parsed(patch).get("heatShed")->b
+           && parsed(patch).get("heatShedC")->n == 125, "…a save stores it, the temperature clamped to 40\xe2\x80\x93" "125", patch);
+        ok(settingsPatch(R"({"heatShedC":"12"})", rtlRaw2, patch, restart, err) && parsed(patch).get("heatShedC")->n == 40 && !parsed(patch).get("heatShed"),
+           "…a low number clamps to 40; a save that does not send the switch leaves it alone", patch);
+    }
+
     std::printf("== every control in the table has a home in the page config\n");
     {
         // ids → the page config key (r: = on the radio) its controls show; the containers name what they edit.
@@ -416,7 +440,7 @@ int main(int argc, char** argv) {
             {"maxRadiosPerIp","maxRadiosPerIp"},{"decoderMax","decoderMax"},{"rttySkimWorkers","rttySkimWorkers"},{"galleryMb","galleryMb"},
             {"galleryPublic","galleryPublic"},{"gallerySaveLive","gallerySaveLive"},{"communityMap","communityMap"},{"communityModes","communityOff"},{"landingLinks","landingLinks"},{"landingLinksWhere","landingLinksWhere"},{"batteryPauseAt","batteryPauseAt"},
             // ★★ V12 beta96 the standalone AIR & SEA map's limits and the server-level aircraft feed sources
-            {"mapViewers","mapViewers"},{"mapTimeMin","mapTimeMin"},{"feedFind","aircraftFeeds"},{"feedFmt","aircraftFeeds"},{"feedDir","aircraftFeeds"},{"feedAddr","aircraftFeeds"},
+            {"mapViewers","mapViewers"},{"mapTimeMin","mapTimeMin"},{"galleryLiveViewers","galleryLiveViewers"},{"heatShed","heatShed"},{"heatShedC","heatShedC"},{"feedFind","aircraftFeeds"},{"feedFmt","aircraftFeeds"},{"feedDir","aircraftFeeds"},{"feedAddr","aircraftFeeds"},
             {"feedPort","aircraftFeeds"},{"feedLabel","aircraftFeeds"},{"feedName","aircraftFeeds"},{"feedOffsite","aircraftFeeds"},
             // ★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup
             {"pskrOn","pskrOn"},{"pskrCall","pskrCall"},{"pskrAntenna","pskrAntenna"},{"wsprnetOn","wsprnetOn"},{"wsprnetCall","wsprnetCall"},{"dmrIdLookup","dmrIdLookup"},
@@ -453,6 +477,9 @@ int main(int argc, char** argv) {
             {"icomBaud","r:icomBaud"},{"icomCiv","r:icomCiv"},{"icomScopeSpeed","r:icomScopeSpeed"},{"icomTuneLock","r:icomTuneLock"},
             {"icomPowerOn","r:icomPowerOn"},{"icomAutoOff","r:icomAutoOff"},{"icomOffDelayMin","r:icomOffDelayMin"},
             {"bgOn","r:bgDecode"},{"bgWait","r:bgDecode"},{"bgKeepInRange","r:bgDecode"},{"bgProfiles","r:bgDecode"},
+            // ★★★ b101 Decode everything in range — inside bgDecode (everything / skip / famCentre / famRate / lockedWait)
+            {"bgEverything","r:bgDecode"},{"bgFamCentre","r:bgDecode"},{"bgFamRate","r:bgDecode"},{"bgFamList","r:bgDecode"},
+            {"bgLockedRun","r:bgDecode"},{"bgLockedWait","r:bgDecode"},
             // ★★★ b96-2 unattended satellite passes — inside bgDecode (satPasses)
             {"hwSatPass","r:bgDecode"},{"spOn","r:bgDecode"},{"spMinEl","r:bgDecode"},{"spMeteor","r:bgDecode"},{"spOrbcomm","r:bgDecode"},
             {"spFirst","r:bgDecode"},{"spBirds","r:bgDecode"},{"spXpdr","r:bgDecode"},{"spSkim","r:bgDecode"},{"spSkimMode","r:bgDecode"},{"spSkimIq","r:bgDecode"},

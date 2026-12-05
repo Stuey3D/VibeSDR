@@ -8,6 +8,8 @@
 //   4. nativeServerConfig (vibeServer.ts) — the config every Start writes WHOLE into the phone's settings store, so a
 //      mirrored key it does not send would be wiped by the next Start;
 //   5. the header's capture-width lists against the screen's RATE_OPTIONS_*.
+//   6. ★★★ b101 every control id of the Setup page (vibe_setup_page.h) against the phone's control table — on it, or listed
+//      in NOT_ON_ANDROID with why (Decode everything in range and the heat rule were pruned from the phone in silence).
 // ★★★ AND THE GUARD STUART ASKED FOR: a key in the screen's K table that is neither remote nor listed (with why) as
 //     device-only or not a setting FAILS here — a future setting cannot be forgotten on the page.
 // node scripts/check-remote-keys.mjs
@@ -93,6 +95,84 @@ const headerRates = (name) => { const m = header.match(new RegExp(`static const 
 for (const [scr, hdr] of [['RATE_OPTIONS_RTL', 'rtl'], ['RATE_OPTIONS_HRF', 'hrf'], ['RATE_OPTIONS_RSP', 'rsp'], ['RATE_OPTIONS_AHF', 'ahf'], ['RATE_OPTIONS_ASP', 'asp']]) {
   const a = screenRates(scr).sort((x, y) => x - y).join(','), b = headerRates(hdr).sort((x, y) => x - y).join(',');
   ok(a && a === b, `${scr} = the header's ${hdr} list (${a})`);
+}
+
+// ── 6. ★★★ b101 (audit 12-05) EVERY SETUP-PAGE CONTROL REACHES THE PHONE'S PAGE, OR SAYS WHY NOT ──
+// The guards above start from the PHONE's screen; a control added to the Linux Setup page (vibe_setup_page.h) that the phone's
+// control table forgets is pruned from the phone's /setup page in silence (androidPrune) — Decode everything in range and the
+// heat rule both slipped through that way in b101. So every <input>/<select>/<textarea> id the page draws must be a row of
+// vibe_android_setup.h's controlTable() or listed here with the reason it is not on Android. A new Setup-page control FAILS
+// here until it is one or the other. (AGENTS.md: a control works where it is shown, or it is not shown.)
+const NOT_ON_ANDROID = {
+  // the page's own doors — sign-in, first-run claim, the one-time setup code: on the phone its own screen is the setup
+  claimPass: 'the first-run claim password — the phone\'s screen sets the admin password on the device itself',
+  claimPass2: 'the first-run claim password, typed twice — the phone\'s screen sets it on the device',
+  claimPin: 'the first-run claim PIN — the phone\'s screen is the first run',
+  pass: 'the admin sign-in box — a door to the page, not a setting',
+  adminLapsePass: 'the admin re-sign-in after an idle lapse — a door to the page, not a setting',
+  setupCode: 'the one-time setup code — the way IN from another device, not a setting',
+  codePw: 'the setup code\'s first admin password — on the phone the screen sets it',
+  codePw2: 'the setup code\'s first admin password, typed twice — on the phone the screen sets it',
+  codeRemote: 'the setup code\'s remote-access tick at Finish — the phone\'s screen has its own switch',
+  // the machine: an Android app cannot reach these
+  winAutoOn: 'Start with Windows — a Windows server\'s Scheduled Task; no such thing on a phone',
+  cpuGovernor: 'the Linux cpufreq governor — an Android app cannot set one',
+  wifiIgnore: 'Pocket (Pi image) Wi-Fi — Android owns its own network',
+  apSsid: 'Pocket (Pi image) hotspot name — Android owns its own network',
+  apPsk: 'Pocket (Pi image) hotspot password — Android owns its own network',
+  wifiCountry: 'Pocket (Pi image) Wi-Fi country — Android owns its own radio regulations',
+  sshPass: 'Pocket (Pi image) SSH password — there is no SSH on a phone',
+  sshPass2: 'Pocket (Pi image) SSH password, typed twice — there is no SSH on a phone',
+  srvPort: 'the listening port — the phone takes the first free one of 48000-48049 itself',
+  benchWideRadio: 'the WIDE benchmark\'s radio — only the desktop server offers a wide benchmark (vsWideOffer)',
+  benchWideRate: 'the WIDE benchmark\'s rate — only the desktop server offers a wide benchmark (vsWideOffer)',
+  fpsDefault: 'the machine\'s frame rate for every radio — a phone serves one radio, so its maxFps IS the server\'s',
+  // the listing: the phone registers only the Automatic tunnel (VibeTunnel.kt)
+  reachAuto: 'how listeners reach it — the phone server is always the Automatic tunnel',
+  reachOwn: 'an own address — the phone cannot make a direct listing',
+  reachHttps: 'an own HTTPS address — the phone cannot make a direct listing',
+  dirAlias: 'the vibesdr.net alias opt-out — the phone always lists through the tunnel',
+  dirPublicUrl: 'the public address — the phone\'s comes from its running tunnel (androidPrune hides it on purpose)',
+  tunnelResume: 'resume the tunnel — the phone\'s tunnel follows its own start (androidPrune hides it on purpose)',
+  batteryResumeAt: 'battery resume — derived on the phone as pause + 20 (androidPrune hides it on purpose)',
+  homeLocator: 'On tour\'s home box — a phone\'s home IS its place, which follows its moves (VibeTunnel.setTour)',
+  afServeOwn: 'the "only this server\'s own radios" switch for Beast output — not on the phone\'s ADS-B card yet (docs/v12/ADSB-FEED.md)',
+  // multi-radio boxes and radios the app cannot serve
+  rtlSerialNow: 'the RTL serial that tells several radios apart — a phone serves one radio',
+  serialA: 'a radio serial on a multi-radio box — a phone serves one radio',
+  serialB: 'a radio serial on a multi-radio box — a phone serves one radio',
+  releaseWhenIdle: 'let another program use this radio — no other program can take a USB radio the app holds',
+  icomAudio: 'the Icom\'s Linux audio device — Android finds the Icom\'s audio itself',
+  icomPort: 'the Icom\'s serial port — Android finds the Icom on USB itself',
+  icomTtyOk: 'the Linux tty permission for an Icom — not a thing on Android',
+  rx888Ppm: 'RX888 — served by rx888_source on 64-bit Linux only; not in the app\'s CMakeLists',
+  rx888AgcTarget: 'RX888 VibeAGC level — RX888 is 64-bit Linux only; not in the app\'s CMakeLists',
+  usrpRxBw: 'USRP — UHD is not built for Android',
+  usrpImgName: 'USRP FPGA image — UHD is not built for Android',
+  usrpImgFile: 'USRP FPGA image upload — UHD is not built for Android',
+  // engine defaults the phone keeps, with no switch there yet
+  autoPpm: 'auto-PPM — on by default; its switch lives in the radio menu (hwinfo afc), not the server page',
+  dabOwnStation: 'DAB own station per listener — the phone follows the benchmark rule; owner override queued (docs/v12/DAB-OWN-STATION.md)',
+  dcRepair: 'Hide DC spike — the phone\'s engine keeps it ON (g_dcRepairOn, the Linux default); no switch on the phone yet (audit 12-05 item 7)',
+  sharedExtras: 'a shared dial\'s per-listener extras — the phone\'s engine keeps them ON (the Linux default); no switch on the phone yet (audit 12-05 item 7)',
+};
+{
+  const PAGE = rd('android/app/src/main/cpp/vibe_setup_page.h');
+  const pageIds = new Set([...PAGE.matchAll(/<(?:input|select|textarea)\b[^>]*\bid="([A-Za-z][\w-]*)"/g)].map((m) => m[1]));
+  const tab = header.slice(header.indexOf('controlTable()'), header.indexOf('inline std::vector<std::string> splitIds'));
+  const table = new Set();
+  for (const m of tab.matchAll(/\{\s*((?:"[^"]*"\s*)+),\s*D_/g))
+    for (const s of m[1].matchAll(/"([^"]*)"/g)) for (const id of s[1].split(/\s+/)) if (id) table.add(id);
+  console.log(`the Setup page: ${pageIds.size} control ids; the phone's control table: ${table.size} ids; not on Android (with why): ${Object.keys(NOT_ON_ANDROID).length}`);
+  ok(pageIds.size > 200 && table.size > 150, 'read the Setup page\'s controls and the phone\'s control table');
+  const missing = [...pageIds].filter((id) => !table.has(id) && !(id in NOT_ON_ANDROID));
+  ok(missing.length === 0, '★★★ every Setup-page control is on the phone\'s /setup page (vibe_android_setup.h controlTable) or listed as not on Android, with why'
+     + (missing.length ? ` — NEITHER: ${missing.join(', ')}. Add a row to controlTable() (+ pageConfig/settingsPatch, the mirror, the screen) or list it in NOT_ON_ANDROID here with the reason.` : ''));
+  for (const [id, why] of Object.entries(NOT_ON_ANDROID)) {
+    ok(why.length > 20, `${id}: not on Android, and says why`);
+    ok(pageIds.has(id), `${id}: still a control of the Setup page (else drop it from NOT_ON_ANDROID)`);
+    ok(!table.has(id), `${id}: listed as not on Android but IS in the phone's control table — one or the other`);
+  }
 }
 
 console.log(fail ? `   ${pass} passed, ${fail} FAILED` : `   all ${pass} passed`);

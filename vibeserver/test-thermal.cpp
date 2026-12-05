@@ -247,11 +247,45 @@ static void shedding() {
     ok(!depth && steps == 0 && !sh.shedding(), "the owner unticks it → everything back at once");
 }
 
+/** ★★★ b101 (audit 12-05) the rule on a phone with no readable CPU sensor: Android's thermal status stands in (ruleReading). */
+static void androidRule() {
+    std::printf("The owner's rule on Android with no readable sensor (Android's thermal status, ruleReading):\n");
+    const vt::OwnerRule r{ true, 90 };
+    ok(vt::ruleReading(71.5, 4, 90) == 71.5, "a real sensor always wins (a TV box whose thermal zone an app may read)");
+    ok(std::isnan(vt::ruleReading(NAN, -1, 90)) && !vt::ruleTripped(r, vt::ruleReading(NAN, -1, 90), true), "no sensor and no status (Android 10 or older) \xe2\x86\x92 never trips");
+    for (int st = 0; st <= 2; st++) ok(!vt::ruleTripped(r, vt::ruleReading(NAN, st, 90), false), ("status " + std::to_string(st) + " (NONE / LIGHT / MODERATE) never STARTS it").c_str());
+    ok(vt::ruleTripped(r, vt::ruleReading(NAN, 3, 90), false) && vt::ruleTripped(r, vt::ruleReading(NAN, 6, 90), false), "SEVERE or worse trips it");
+    ok(vt::ruleTripped(r, vt::ruleReading(NAN, 2, 90), true), "MODERATE holds it once tripped (inside the hysteresis band)");
+    ok(!vt::ruleTripped(r, vt::ruleReading(NAN, 1, 90), true) && !vt::ruleTripped(r, vt::ruleReading(NAN, 0, 90), true), "LIGHT / NONE release it");
+    ok(vt::ruleTripped(vt::OwnerRule{ true, 40 }, vt::ruleReading(NAN, 3, 40), false) && vt::ruleTripped(vt::OwnerRule{ true, 125 }, vt::ruleReading(NAN, 3, 125), false),
+       "the owner's number does not matter there (40 or 125 alike)");
+    // the steps: SEVERE sheds depth at once and one decoder a minute; MODERATE holds; NONE gives back
+    vt::Shedder sh; int64_t t = 0; int steps = 0; bool depth = false;
+    auto run = [&](int st, int secs) {
+        for (int s = 0; s < secs; s += 2) {
+            t += 2000;
+            const auto a = sh.tick(t, r, vt::ruleReading(NAN, st, 90), steps, depth, true);
+            if (a == vt::Shedder::Act::TrimDepth) depth = true;
+            else if (a == vt::Shedder::Act::ShedNext) steps++;
+            else if (a == vt::Shedder::Act::GiveBack) steps--;
+            else if (a == vt::Shedder::Act::UntrimDepth || a == vt::Shedder::Act::GiveBackAll) { depth = false; steps = 0; }
+        }
+    };
+    run(3, 2);
+    ok(depth && steps == 0, "SEVERE \xe2\x86\x92 depth first, at once");
+    run(3, 122);
+    ok(steps == 2, "\xe2\x80\xa6then one decoder a minute while it stays SEVERE");
+    run(2, 300);
+    ok(steps == 2 && sh.shedding(), "MODERATE \xe2\x86\x92 holds what it has shed");
+    run(0, 4 * 60);
+    ok(steps == 0 && !sh.shedding(), "NONE \xe2\x86\x92 released, given back a step a minute");
+}
+
 int main() {
     char tmpl[] = "/tmp/vibe-thermal-XXXXXX";
     if (!mkdtemp(tmpl)) { std::perror("mkdtemp"); return 2; }
     g_base = tmpl;
-    a64(); pi500(); x86NoTrips(); lenovo(); macs(); android(); ownerRule(); shedding();
+    a64(); pi500(); x86NoTrips(); lenovo(); macs(); android(); ownerRule(); shedding(); androidRule();
     fs::remove_all(g_base);
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;

@@ -31961,6 +31961,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   /* ★★★ b101 Setup › CPU "Reduce Decoder Load when system gets warm" reads THIS sensor: none (a Mac whose sensors cannot be read, an
                    *  Android app, a container) = the option is drawn greyed with "no temperature sensor on this machine". */
                   j += std::string(",\"tempSensor\":") + (ss.haveTemp ? "true" : "false");
+                  /* ★★★ b101 (audit 12-05) no sensor, but Android's own thermal status (API 30+): the rule acts on that
+                   *  instead (vibethermal::ruleReading), and the page says so rather than greying it. */
+                  if (!ss.haveTemp && vibethermal::androidStatus() >= 0) j += ",\"thermalStatus\":true";
                   if (ss.haveTemp) { char tb[32]; snprintf(tb, sizeof tb, ",\"tempC\":%.1f", ss.tempC); j += tb; } }
                 if (!mhz.empty()) j += ",\"cpuKHz\":" + mhz;
             }
@@ -49719,6 +49722,16 @@ void LocalSdrShim::setGalleryLiveViewers(int maxViewers) {
     g.setMax(maxViewers);
     LOGI("gallery LIVE NOW: at most %d viewers%s", maxViewers, maxViewers ? "" : " (no limit)");
 }
+void LocalSdrShim::setHeatRule(bool on, int atC) {
+    const int at = vibethermal::clampRuleC(atC);
+    const bool was = vibethermal::ruleOn().exchange(on);
+    const int wasAt = vibethermal::ruleAtC().exchange(at);
+    if (was != on || wasAt != at) LOGI("heat rule: %s (%d \xc2\xb0" "C, %s)", on ? "ON" : "off", at, heatSource().c_str());
+}
+std::string LocalSdrShim::heatSource() {
+    if (vibeadmin::readSys().haveTemp) return "sensor";
+    return vibethermal::androidStatus() >= 0 ? "status" : "none";
+}
 void LocalSdrShim::setGalleryLivePeersFn(GalleryLivePeersFn fn) {
     std::lock_guard<std::mutex> lk(g_galLivePeersMtx);
     g_galLivePeersFn = std::move(fn);
@@ -52862,7 +52875,10 @@ void LocalSdrShim::healthTick() {
     const vibethermal::Verdict heat = vibethermal::monitor().poll(now);
     { const std::string said = vibethermal::monitor().takeSaid(); if (!said.empty()) LOGI("%s", said.c_str()); }
     if (heat.level == vibethermal::Critical) h.warns.push_back(vibethermal::pillWarn());
-    if (p) p->bgHeatTick(now, g_health.sensorC);
+    /* ★★★ b101 (audit 12-05) a phone with no readable CPU sensor: Android's own thermal status stands in for the owner's rule
+     *  (vibethermal::ruleReading — the Setup page says so). The status as the monitor last read it (no extra binder call). */
+    if (p) p->bgHeatTick(now, vibethermal::ruleReading(g_health.sensorC, heat.source == "android" ? heat.platformState : -1,
+                                                      vibethermal::ruleAtC().load()));
     // ★★ V12 2026-11-24: background decoding's easing governor first (it decides whether its drops are planned), then who
     //    is behind; an EASED background is a line of information, not a fault (vibe_bg_ease.h)
     if (p) p->bgEaseTick(now, g_health.machineBusyPct, g_health.cores);

@@ -279,6 +279,10 @@ inline const std::vector<Control>& controlTable() {
         { "trustedProxies",                              D_ANY,   P_ADV },
         { "maxRadiosPerIp",                              D_ANY,   0 },
         { "decoderMax rttySkimWorkers",                  D_ANY,   0 },
+        // ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE (vibe_thermal.h ruleOn / ruleAtC) — on a phone it reads the CPU sensor
+        //    where Android lets an app read one, else Android's own thermal status (ruleReading); the page says which
+        //    (/vibeserver/hardware tempSensor / thermalStatus) and greys it where neither exists. Default OFF, 90 °C (Linux's).
+        { "heatShed heatShedC",                          D_ANY,   0 },
         { "galleryMb galleryPublic gallerySaveLive",     D_ANY,   0 },
         // ★★ V12 beta94 the community map (vibe_community.h) — the owner's switch, off by default
         { "communityMap communityModes",                 D_ANY,   0 },
@@ -336,6 +340,12 @@ inline const std::vector<Control>& controlTable() {
         { "convLo convDown convHi androidConvInLo",      D_HWSETUP, 0 },
         { "icomBaud icomCiv icomScopeSpeed icomTuneLock icomPowerOn icomAutoOff icomOffDelayMin", D_ICOM, 0 },
         { "bgOn bgWait bgKeepInRange bgProfiles",        D_RADIO, 0 },
+        // ★★★ b101 (audit 12-05) DECODE EVERYTHING IN RANGE — RF centre, sample rate, the tick, the grouped list (#bgFamList: the
+        //    container of generated ticks with no ids) and the locked range's run-or-wait question. All of it is saved INSIDE
+        //    bgDecode (everything / skip / famCentre / famRate / lockedWait), so it rides the bgOn write in settingsPatch; the
+        //    shim runs it on every platform and answers GET /vibeserver/bgplan itself. With no row the page pruned the whole
+        //    box on a phone, and an Android owner could not turn it on anywhere. Every radio but an Icom (bgInRangeFlow).
+        { "bgEverything bgFamCentre bgFamRate bgFamList bgLockedRun bgLockedWait", D_RADIO, 0 },
         // ★★★ b96-2 (Stuart 11-27: "why cant i schedule satellite passes on the xcover?") UNATTENDED SATELLITE PASSES — saved
         //    INSIDE bgDecode (satPasses), so it rides the bgOn write below; run by the shim's satPassTick on every platform. With
         //    no row the whole block was pruned. #spBirds / #spXpdr are the containers of generated ticks with no ids. Lite too.
@@ -495,6 +505,9 @@ inline std::string pageConfig(const std::string& raw) {
     out.set("mapViewers", J::num(numOr(S("mapViewers"), 20)));
     out.set("mapTimeMin", J::num(numOr(S("mapTimeMin"), 0)));
     out.set("galleryLiveViewers", J::num(numOr(S("galleryLiveViewers"), 10)));   // ★★ b101 LIVE NOW's limit
+    // ★★★ b101 the owner's heat rule — absent = OFF, 90 °C (vibe_thermal.h; the Linux page's own defaults)
+    out.set("heatShed", J::boolean(boolOr(S("heatShed"), false)));
+    out.set("heatShedC", J::num(std::max(40.0, std::min(125.0, std::round(numOr(S("heatShedC"), 90))))));
     // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — absent = OFF
     out.set("pskrOn", J::boolean(boolOr(S("pskrOn"), false)));
     out.set("pskrCall", J::str(strOr(S("pskrCall"), "")));
@@ -758,6 +771,7 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
     // ★★ V12 beta96 the standalone AIR & SEA map's limits; the feed sources (a JSON LIST — the engine checks each again)
     if (on("mapViewers")) { num(&b, "mapViewers", "mapViewers", 0, 1000); num(&b, "mapTimeMin", "mapTimeMin", 0, 1440); }
     if (on("galleryLiveViewers")) num(&b, "galleryLiveViewers", "galleryLiveViewers", 0, 1000);   // ★★ b101 LIVE NOW's limit
+    if (on("heatShed")) { flag(&b, "heatShed", "heatShed"); num(&b, "heatShedC", "heatShedC", 40, 125); }   // ★★★ b101 the heat rule
     if (on("feedFmt")) if (const J* v = b.get("aircraftFeeds"); v && v->t == J::Str) {
         J chk;
         if (!v->s.empty() && (v->s.size() > 8000 || !parse(v->s, chk) || chk.t != J::Arr || chk.a.size() > 8)) { err = "the aircraft feeds could not be read"; return false; }

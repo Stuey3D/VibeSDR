@@ -106,6 +106,25 @@ inline bool ruleTripped(const OwnerRule& r, double tempC, bool wasOn) {
     return tempC >= r.atC || (wasOn && tempC > r.atC - kHysteresisC);
 }
 
+/** ★★★ b101 (audit 12-05) THE RULE ON AN ANDROID DEVICE WITH NO READABLE CPU SENSOR. Android refuses most apps the thermal
+ *  sysfs (SELinux), so on most phones there is no °C at all — but Android 11+ publishes its own thermal STATUS
+ *  (androidStatus: 0 NONE, 1 LIGHT, 2 MODERATE, 3 SEVERE, 4 CRITICAL …). There the owner's rule is judged by that status
+ *  instead, and the Setup page says so (the number is not used):
+ *      SEVERE or worse  → the reading IS their number: the rule trips, and sheds a step a minute while it stays SEVERE
+ *      MODERATE         → just under it: inside the hysteresis band — holds what it has shed, never starts shedding
+ *      NONE / LIGHT     → clear of the band: released, gives back a step a minute
+ *  A real sensor always wins (a TV box whose thermal zone an app may read gets the owner's own °C, exactly as Linux).
+ *  No sensor and no status (Android 10 or older, a container) = NaN = never trips — the page draws it greyed. Pure. */
+inline double androidRuleReading(int status, int atC) {
+    if (status < 0) return NAN;
+    if (status >= 3) return (double)atC;
+    if (status == 2) return (double)atC - 1.0;
+    return (double)atC - kHysteresisC - 1.0;
+}
+inline double ruleReading(double sensorC, int androidStatus, int atC) {
+    return std::isfinite(sensorC) ? sensorC : androidRuleReading(androidStatus, atC);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 //  Linux: the thermal zones and their trip points
 // ─────────────────────────────────────────────────────────────────────────────────────────────

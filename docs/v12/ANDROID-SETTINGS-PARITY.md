@@ -97,7 +97,10 @@ while the server is stopped, so "live" here is the next Start; the engine's tick
 | One-time setup code sign-in, its first admin password, Finish / remote access (beta96) | the page's door for setting a TV or phone up from another device; on the device itself the screen is the setup |
 | Pocket Wi-Fi, hotspot, SSH, Wi-Fi country | Android owns its network |
 | CPU governor | an app cannot set one |
-| Reduce Decoder Load when system gets warm + its temperature (`heatShed`, `heatShedC`, b101) | it triggers on the CPU temperature sensor, which Android refuses an app (SELinux) — it could never act on a phone; Android's own thermal status still raises the admin warning |
+| ~~Reduce Decoder Load when system gets warm~~ | **ported 2026-12-05** — see "b101 audit (12-05)" below |
+| Hide DC spike (`dcRepair`), a shared dial's per-listener extras (`sharedExtras`) (b101) | not configurable on the phone yet: its engine keeps both ON (the Linux defaults); the page prunes them there (audit 12-05 item 7) |
+| On tour's home box (`homeLocator`, b101) | a phone's home IS its place, which follows its moves (VibeTunnel.setTour); the On tour switch itself is ported (`publicOnTour`) |
+| RX888 options / VibeAGC level | RX888 is 64-bit Linux only |
 | Server port | the phone takes the first free port of 48000–48049 |
 | Radio serials, per-radio PIN | one radio per phone; the server PIN covers it |
 | Let another program use this radio | no other program can take a USB radio the app holds |
@@ -160,3 +163,23 @@ The same check found two more: **When an update adds new modes** (`newModesPolOn
 - **Tests:** `test-setup-android-e2e.mjs` (block + groups + generated ticks visible on the pruned page; a save carries
   `satPasses` {on, 20°, Meteor} in `bgDecode` and the phone's page config hands it back) — 5 FAIL before, all pass after;
   `test-android-setup` (198 ids, each with its home in the page config).
+
+## ★★★ b101 audit (2026-12-05) — Decode everything in range, the heat rule, and the guard (branch b101-android-setup)
+
+| Setting (Setup page words) | Config key | On Android? | Notes |
+|---|---|---|---|
+| Decode everything in range — RF Centre, Sample rate, the tick, the grouped list, run-or-wait on a locked range | inside `bgDecode`: `everything`, `skip`, `famCentre`, `famRate`, `lockedWait` | **remote page** (a row in `vibe_android_setup.h`'s table, every radio but an Icom, Lite too) | Saved inside bgDecode, which settingsPatch writes whole; the shim runs it and answers `GET /vibeserver/bgplan` on the phone too. The app's own screen keeps the values untouched (services/bgDecode.ts) and has **no editor of its own yet**. |
+| Reduce Decoder Load when system gets warm + its temperature | `heatShed` (default off), `heatShedC` (default 90, 40–125) | **ports** | Screen: VibeServer Full → Decoders at once (`heatSource()` words the switch: `sensor` = the owner's °C; `status` = Android 11+'s thermal status, the number hidden; `none` = greyed). Remote page: Processor card (`heatOffer` reads `/vibeserver/hardware` `tempSensor` / `thermalStatus`). Engine: `LocalSdrShim::setHeatRule` ← `VibeServerBoot` on every start; `vibethermal::ruleReading` — a readable thermal zone wins, else SEVERE+ trips, MODERATE holds, LIGHT/NONE releases. |
+
+**The guard:** `scripts/check-remote-keys.mjs` §6 now fails when a Setup-page control id is neither in the phone's
+`controlTable()` nor in its `NOT_ON_ANDROID` list (with the reason). This is the check that would have caught both gaps.
+
+### RESUME HERE (b101-android-setup)
+- Built: everything in the table above; tests `test-android-setup` (C++), `test-thermal` (ruleReading), `test-setup-android.mjs`
+  (prune + heatOffer), `check-remote-keys.mjs` §6, `check-android-settings-parity.mjs` (12 unclassified ids classified).
+- Not built: a native Decode-everything editor on ServerModeScreen; switches for `dcRepair` / `sharedExtras` (audit item 7);
+  `antennaPorts` is set by the remote page but not kept by the screen or sent by Start (check-remote-keys' remaining failure —
+  a Start may wipe it; belongs to the antenna-ports work).
+- Needs a device: the heat rule on (a) a phone (expect `status`), (b) a TV box whose thermal zone an app may read (`sensor`),
+  (c) Android 10 or older without one (`none`, greyed); Decode everything in range on the phone's remote page against a live
+  RTL (the plan list fills from `/vibeserver/bgplan`).
