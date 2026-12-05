@@ -10,7 +10,7 @@
  *  ★ Gallery reads go direct (galUrl → dataUrl: the free tunnel, never the directory's Worker).
  */
 import { applyLiveText, liveCleanupWords, liveHeading, liveListDelay, liveReconnectDelay, liveRowLine, liveSocketPath, liveStatusWords,
-         liveWatchingLine, parseLiveList, parseLiveMsg, parseLiveStrip, savedItemOf, toWs, LIVE_ENDED_WORDS, LIVE_FULL_WORDS, LIVE_GONE_WORDS,
+         liveWatchingLine, liveItemGone, liveShouldCheck, parseLiveList, parseLiveMsg, parseLiveStrip, savedItemOf, toWs, LIVE_ENDED_WORDS, LIVE_FULL_WORDS, LIVE_GONE_WORDS,
          LIVE_LOST_WORDS, type LiveList, type LiveRow } from '../../../src/utils/galleryLive';
 
 export interface LiveHost {
@@ -270,12 +270,12 @@ function connect(): void {
 /** ★★ (Stuart 12-04) a view that keeps failing to reconnect asks LIVE NOW whether its item is still being received; one
  *  that has finished (saved or dropped) stops retrying and says so — never "trying again…" for ever. */
 async function retryOrGone(v: ViewState): Promise<void> {
-  if (v.attempt >= 2) {
+  if (liveShouldCheck(v.attempt)) {
     try {
       const r = await fetch(H.galUrl('/vibeserver/gallery/live.json'), { cache: 'no-store' });
-      const list = r.ok ? parseLiveList(await r.json()) : null;
+      const gone = r.ok && liveItemGone(await r.json(), v.row.id);
       if (V !== v || v.finished) return;
-      if (list && !list.items.some((x) => x.id === v.row.id)) {
+      if (gone) {
         v.finished = true; note(LIVE_GONE_WORDS); $('galLiveStatus').textContent = 'no longer live'; return;
       }
     } catch { /* unknown: keep trying */ }

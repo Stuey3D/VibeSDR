@@ -173,6 +173,17 @@ export const LIVE_GONE_WORDS = 'That is no longer being received — it will be 
 export const LIVE_ENDED_WORDS = 'Reception stopped and it was not kept (too short, or no picture in it).';
 export const LIVE_LOST_WORDS = 'The live view lost its connection — trying again…';
 
+/** ★★ (Stuart 12-04) A VIEW THAT KEEPS FAILING ASKS LIVE NOW, never "trying again…" for ever. After LIVE_CHECK_AFTER
+ *  failed reconnects the client reads live.json; when the list answers and the item is not on it, the item has finished
+ *  (saved or dropped): stop and say LIVE_GONE_WORDS. Unknown (no answer, an older server) = keep trying. Web galleryLive.ts
+ *  (retryOrGone) and the app's GalleryLiveView both decide here. */
+export const LIVE_CHECK_AFTER = 2;
+export function liveShouldCheck(attempt: number): boolean { return attempt >= LIVE_CHECK_AFTER; }
+export function liveItemGone(liveJson: unknown, id: string): boolean {
+  const list = parseLiveList(liveJson);
+  return !!list && !list.items.some((x) => x.id === id);
+}
+
 /** The saved item a finished live view becomes: enough of a gallery row to open it in place (the list gets the rest on its
  *  next draw). */
 export function savedItemOf(hello: { kind: string; title: string; hz: number; started: number; o: string } | null, done: { name: string; title: string }):
