@@ -109,6 +109,8 @@ static Run runPipe(const std::vector<std::complex<float>>& iq, M mode, double bw
     RxPipeline p; p.setMeasureThread(false); ctx.p = &p;
     p.start(FS, 1024, 20.0, 48000, cb);
     p.setHetNotch(het);
+    p.setLoudnessLevellerBench(true);   // ★ b102 the notch is measured against un-notched runs sample for sample: the loudness
+                                        //   leveller (it learns the whistle as programme, so its gain differs by run) stands aside
     p.setTune(FC, mode, bw);
     const auto t0 = std::chrono::steady_clock::now();
     for (size_t i = 0; i < iq.size(); i += 960) {
