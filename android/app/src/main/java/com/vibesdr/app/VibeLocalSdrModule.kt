@@ -1836,6 +1836,18 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
+    /** ★★ b101 ON TOUR — the phone's home square and the owner's "List it as On tour" switch, for every register and ping
+     *  (VibeTunnel.setTour). Remembered in the server process, so a listing that restores itself keeps them. */
+    @ReactMethod
+    fun tunnelSetTour(homeGrid: String, onTour: Boolean, promise: Promise) {
+        if (!serverProcessUp()) { promise.resolve(VibeTunnel.statusJson()); return }
+        tunnelWork.execute {
+            val r = VibeServerLink.call(reactContext, "tunnel.tour", JSONObject().put("homeGrid", homeGrid).put("onTour", onTour))
+            if (r.optBoolean("ok", false)) promise.resolve(r.optString("json", "{}"))
+            else promise.reject("tunnel_tour", r.optString("message"))
+        }
+    }
+
     /** ★ Off means OFF: delist immediately so the public address is freed now, not at expiry. */
     @ReactMethod
     fun tunnelStop(ownerProxies: String, promise: Promise) {

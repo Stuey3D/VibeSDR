@@ -1218,6 +1218,27 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
          it can see (BeaconDB) and names the place from OpenStreetMap, so it needs Wi-Fi and an internet
          connection; without them it keeps the last place it found, or shows the home location. Only the
          place is kept.</div>
+      <!-- ★★ b101 ON TOUR (Stuart 12-02) — a server away from its normal location is listed "On tour · home <country>" with
+           a parasol over its radio on the directory map. Beside the location, as asked. The DIRECTORY decides the
+           automatic half (directory/src/tour.js: more than 25 km between grid squares, coarse on purpose — "we don't want to
+           dox people"); this page only says where home is and carries the owner's own switch. The home grid is NEVER
+           published: the directory compares it and keeps only the country. On a phone, home is the place above (the phone
+           follows its moves), so only the switch is drawn there (androidPrune: homeLocator is not in its control table). -->
+      <div id="onTourBox" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+        <label><span class="lbl">Home location (Maidenhead locator)</span>
+          <input type="text" id="homeLocator" maxlength="8" placeholder="Blank = the location above is home"></label>
+        <div class="hint">Where this server <b>normally</b> lives. Never published &mdash; the directory compares it with
+          where the server is listed and only ever shows its <b>country</b>. Leave it blank when the location above is
+          home (right for a server that follows its moves); fill it in before you change the location above for a trip.</div>
+        <label class="row" style="gap:8px;margin-top:10px">
+          <input type="checkbox" id="onTour" style="width:16px;height:16px;accent-color:var(--amber)">
+          <span>List it as <b>On tour</b></span></label>
+        <div class="note">The directory marks a server <b>On tour &middot; home &lt;country&gt;</b> by itself while the square
+          it is listed in is more than 25&nbsp;km from home, and clears it when it is back. The distance is measured between
+          grid squares, never exact positions, so the mark gives away nothing finer than the square the listing already
+          shows. Switch this on to list it as on tour whatever the distance &mdash; a rally, a field day, a club night.
+          <span id="onTourNow"></span></div>
+      </div>
     </div>
 
       <!-- ★★★ b100 MAPS AND GALLERY — ONE CARD (Stuart 11-30: "air and sea map and the maps/gallery on landing screen should
@@ -4136,7 +4157,16 @@ function renderDirReach() {
   }
 }
 
+/** ★★ b101 what the directory last decided about On tour, under the switch (null = not said: not listed, or an older
+ *  directory). */
+function renderOnTourNow(st) {
+  const el = $("onTourNow"); if (!el) return;
+  const listed = $("dirList") && $("dirList").checked && st && st.listed;
+  el.textContent = !listed || typeof st.onTour !== "boolean" ? ""
+    : st.onTour ? " The directory lists it On tour now." : " The directory lists it at home now.";
+}
 function renderDirStatus(st) {
+  renderOnTourNow(st);
   const el = $("dirStatus"); if (!el) return;
   const on = $("dirList") && $("dirList").checked;
   const h = $("tunnelResumeHint");
@@ -9879,6 +9909,8 @@ function fill() {
   $("name").value = cfg.name || "";
   $("place").value = cfg.place || "";
   $("locFollow").checked = !!cfg.locFollow;
+  $("homeLocator").value = cfg.homeLocator || "";   // ★★ b101 ON TOUR
+  $("onTour").checked = !!cfg.onTour;
   $("country").value = cfg.country || "";
   $("locator").value = cfg.locator || "";
   $("lat").value = cfg.lat || "";
@@ -12644,6 +12676,8 @@ function stashServer() {
   cfg.name = $("name").value.trim();
   cfg.place = $("place").value.trim();
   cfg.locFollow = $("locFollow").checked;
+  cfg.homeLocator = $("homeLocator").value.trim();   // ★★ b101 ON TOUR
+  cfg.onTour = $("onTour").checked;
   cfg.country = $("country").value.trim().toUpperCase();
   cfg.locator = $("locator").value.trim();
   cfg.lat = $("lat").value.trim();
@@ -12696,6 +12730,8 @@ function collect() {
     name: $("name").value.trim(),
     place: $("place").value.trim(),
     locFollow: $("locFollow").checked,
+    homeLocator: $("homeLocator").value.trim(),   // ★★ b101 ON TOUR — the directory's only; never published
+    onTour: $("onTour").checked,
     country: $("country").value.trim().toUpperCase(),
     locator: $("locator").value.trim(),
     lat: $("lat").value.trim(),
@@ -15166,7 +15202,7 @@ const SEC_SUM = {
   "server:server-name": () => secV("name") || "Not named yet",   // ★ b100 at the top of the tab
   "server:wi-fi": () => !WIFI ? "" : WIFI.wired ? "Wired network" : WIFI.mode === "client" && WIFI.ssid ? "On " + WIFI.ssid : WIFI.mode === "setup-ap" ? "Setup hotspot" : "",
   "server:local-network": () => secC("mdns") ? "Advertised as " + (secV("name") || "VibeServer") + ".local" : "Not advertised",
-  "server:where-this-receiver-is": () => [secV("place"), secV("country"), secV("locator")].filter(Boolean).join(" · ") || (secC("locFollow") ? "Follows the phone" : (secV("lat") ? secV("lat") + ", " + secV("lon") : "")),
+  "server:where-this-receiver-is": () => ([secV("place"), secV("country"), secV("locator")].filter(Boolean).join(" · ") || (secC("locFollow") ? "Follows the phone" : (secV("lat") ? secV("lat") + ", " + secV("lon") : ""))) + (secC("onTour") ? " · On tour" : ""),   // ★★ b101
   "server:network-port": () => "Port " + (secV("srvPort") || "8073"),
   "server:advertise-on-vibesdr-net": () => secC("dirList") ? "Listed" + (secV("dirName") ? " as " + secV("dirName") : "") : "Not listed",
   "server:ssh": () => WIFI && WIFI.ssh ? secOnOff(WIFI.ssh.on, "On") : "",

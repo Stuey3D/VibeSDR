@@ -295,6 +295,9 @@ inline const std::vector<Control>& controlTable() {
         { "batteryPauseAt",                              D_ANY,   P_NOT_TV },
         { "place lat lon locFollow country locator",     D_ANY,   0 },
         { "dirList dirName dirShareSec",                 D_ANY,   P_TUNNEL },
+        // ★★ b101 ON TOUR — the owner's switch (publicOnTour). No homeLocator row: a phone's home IS its place above (it
+        //    follows its moves), so the page's home box is pruned here and the place is sent as home (VibeTunnel.setTour).
+        { "onTour",                                      D_ANY,   P_TUNNEL },
         // ★ The phone's own three, which the Linux page never needed (androidSrvCard): the web client, Opus, Simple/Advanced.
         { "androidWebServer", D_ANY, 0 },   // ★★ b100 androidCompress retired (the server only reported it; the app dropped it 08-21)
           // ★★★ beta96 androidAdvanced gone (Full is the full set)
@@ -524,6 +527,7 @@ inline std::string pageConfig(const std::string& raw) {
         // ★ The page's own choices (Until I turn it off, 1 h, 6 h, 1 day, 1 week, 30 days) — the nearest, so the box is never blank.
         out.set("dirShareSec", J::num(snapTo({ 0, 3600, 21600, 86400, 604800, 2592000 }, numOr(S("publicShareSec"), 0))));
         out.set("dirStatus", li && li->t == J::Obj ? *li : J::obj());
+        out.set("onTour", J::boolean(boolOr(S("publicOnTour"), false)));   // ★★ b101 ON TOUR — absent = off
     }
 
     J r = J::obj();
@@ -807,6 +811,7 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
         num(&b, "dirShareSec", "publicShareSec", 0, 366.0 * 86400);
         flag(&b, "dirList", "publicListed");   // ★ an ACTION — VibeRemoteSetup lists or unlists, and does not store it
     }
+    if (on("onTour")) flag(&b, "onTour", "publicOnTour");   // ★★ b101 ON TOUR — stored; VibeRemoteSetup.applyTour sends it
     // ── the phone's own three (androidSrvCard) ──
     flag(&b, "webServer", "webServer");
     flag(&b, "compressAudio", "compressAudio");

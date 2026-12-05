@@ -323,6 +323,9 @@ export type VibeServerConfig = {
   serverLocation?: { mode: 'off' | 'manual'; lat?: number; lon?: number; label?: string; moving: boolean };
   /** The vibesdr.net listing's public name (PUBLIC_NAME_KEY). */
   publicName?: string;
+  /** ★★ b101 ON TOUR — the owner's "List it as On tour" switch (the directory also decides it by itself from the home
+   *  place: VibeTunnel.setTour, directory/src/tour.js). For the remote page and the listing; the engine ignores it. */
+  publicOnTour?: boolean;
 };
 
 export type VibeServerInfo = { ip: string; port: number; name: string };
@@ -529,6 +532,7 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     radioUse: cfg.radioUse === 'locked' ? 'locked' : 'single',
     ...(cfg.serverLocation ? { serverLocation: cfg.serverLocation } : {}),
     ...(cfg.publicName != null ? { publicName: cfg.publicName } : {}),
+    publicOnTour: cfg.publicOnTour === true,   // ★★ b101 ON TOUR
   };
 }
 

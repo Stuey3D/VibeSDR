@@ -928,6 +928,13 @@ struct ServerConfig {
      *  front door looks up the NEAREST LARGE POPULATION CENTRE (or a general region) as the machine moves
      *  and every listener, map and listing sees that instead of the home location — see moveloc.h. */
     bool        locFollow = false;
+    /** ★★ b101 ON TOUR (Stuart 12-02) — where this server NORMALLY lives, beside the location above. Empty = the location
+     *  above is home. Sent to the directory only, which lists the server "On tour · home <country>" while its published
+     *  square is more than 25 km from home (coarse squares, directory/src/tour.js). ★★★ NEVER published: not in
+     *  vibeserver.json, the landing page, the directory listing or any public endpoint — only its country, while away. */
+    std::string homeLocator;
+    /** ★★ b101 the owner's "list it as On tour" switch — on tour whatever the distance (a club station at a rally). */
+    bool        onTour = false;
     /** ★★ An address the owner already has — DDNS, a port forward, a reverse proxy. Empty means
      *  "make one for me", which is the Cloudflare Quick Tunnel path and needs cloudflared on the
      *  machine. Offering both matters: a tunnel is the only option that works behind CGNAT, and a

@@ -68,6 +68,10 @@ std::atomic<bool>   g_thread{false};
 std::string         g_address, g_error, g_tunnelUrl;
 bool                g_listed = false;
 long long           g_pingSec = 900;
+/** ★★ b101 ON TOUR as the directory last answered: -1 not said (an older directory), 0 at home, 1 on tour. */
+int                 g_onTour = -1;
+/** ★★ b101 a setting the listing shows changed (On tour, home, name, place): publish now rather than at the next ping. */
+std::atomic<bool>   g_kick{false};
 
 /** ★★★ IS THE TUNNEL STILL THERE? A HOSTNAME IS NOT AN ANSWER TO THAT.
  *
@@ -791,6 +795,23 @@ std::string esc(const std::string& s) {
     return o;
 }
 
+}  // namespace
+
+/** ★★ b101 ON TOUR — `,"homeGrid":"IO92","onTour":false` for the register and ping bodies (see Settings). The home grid
+ *  goes ONLY to the directory, which compares it and drops it (directory/src/tour.js) — it is not in vibeserver.json, the
+ *  landing page or anything else a listener can read. Omitted when there is no valid home; onTour is always said, so
+ *  the directory can tell "switched off" from an older server that says nothing (both read as not on tour). */
+std::string tourJson(const Settings& want) {
+    std::string h;
+    for (char c : want.homeLocator) if (std::isalnum((unsigned char)c)) h += c;
+    if (h.size() == 8) h.resize(6);   // ★ an extended square: the directory reads six at most
+    double la = 0, lo = 0;
+    const bool homeOk = (h.size() == 4 || h.size() == 6) && vssolar::gridToLatLon(h, la, lo);
+    return (homeOk ? std::string(",\"homeGrid\":\"") + h + "\"" : std::string())
+         + ",\"onTour\":" + (want.onTour ? "true" : "false");
+}
+
+namespace {
 bool publishOnce(const Settings& want, const std::string& url) {
     const std::string status = buildStatus(want.port);
     const std::string state  = loadState();
@@ -806,7 +827,8 @@ bool publishOnce(const Settings& want, const std::string& url) {
      *  vibesdr.net address". An older directory ignores both; a directory that never hears `alias` keeps the alias. */
     const bool direct = !want.publicUrl.empty();
     const std::string reach = std::string(",\"kind\":\"") + (direct ? "direct" : "tunnel") + "\""
-                            + (direct ? std::string(",\"alias\":") + (want.alias ? "true" : "false") : std::string());
+                            + (direct ? std::string(",\"alias\":") + (want.alias ? "true" : "false") : std::string())
+                            + tourJson(want);
     std::string body;
     if (!id.empty() && !key.empty()) {
         body = "{\"id\":\"" + esc(id) + "\",\"key\":\"" + esc(key) + "\""
@@ -827,6 +849,8 @@ bool publishOnce(const Settings& want, const std::string& url) {
             if (ps > 0) g_pingSec = ps;
             g_address = jsonStr(r, "address");
             g_listed  = jsonBool(r, "verified");
+            // ★★ b101 what the directory decided (absent from a directory before On tour: not said)
+            g_onTour  = r.find("\"onTour\":") == std::string::npos ? -1 : (jsonBool(r, "onTour") ? 1 : 0);
             g_error.clear();
             if (!g_listed) g_error = "the directory could not reach this address yet";
             saveState(id, key, jsonStr(state, "slug"), jsonNum(r, "until", 0));
@@ -1244,6 +1268,8 @@ void worker() {
             if (g_wakeNow.exchange(false)) break;   // ★ b101 a live save: publish what changed now, same address
             // ★ The internet went (the box fell back to its own hotspot): pause now, at the top of the lap.
             if (!g_netUp.load()) break;
+            // ★★ b101 the owner changed what the listing shows (On tour, home, name, place) — say it now
+            if (g_kick.exchange(false)) break;
             const auto now = std::chrono::steady_clock::now();
             const long long graceSec = kProbeSec << (deadRecycles < 4 ? deadRecycles : 4);
             if (usingTunnel && g_tunnelAlive && !g_tunnelUrl.empty()
@@ -1292,6 +1318,9 @@ void setStateDir(const std::string& dir) {
 void apply(const Settings& s) {
     {
         std::lock_guard<std::mutex> lk(g_mtx);
+        // ★★ b101 a change the listing shows is published at once (the worker's wait loop reads g_kick)
+        if (g_want.onTour != s.onTour || g_want.homeLocator != s.homeLocator || g_want.locator != s.locator || g_want.name != s.name)
+            g_kick = true;
         g_want = s;
     }
     // ★★★ SAY WHAT WAS ASKED FOR. This whole subsystem was SILENT — not one log line — and
@@ -1339,7 +1368,7 @@ void stop() {
     if (!slug.empty()) saveState("", "", slug, 0); else clearState();
     stopTunnel();
     std::lock_guard<std::mutex> lk(g_mtx);
-    g_listed = false; g_address.clear(); g_tunnelUrl.clear(); g_error.clear();
+    g_listed = false; g_address.clear(); g_tunnelUrl.clear(); g_error.clear(); g_onTour = -1;
 }
 
 std::string statusJson() {
@@ -1353,6 +1382,8 @@ std::string statusJson() {
          //    opted-out listing points (it has no `address` then) rather than "registering…" for ever.
          + ",\"publicUrl\":\"" + esc(g_want.publicUrl) + "\""
          + ",\"alias\":" + (g_want.publicUrl.empty() || g_want.alias ? "true" : "false")
+         // ★★ b101 whether the listing reads On tour now (null: the directory has not said — an older one, or not listed)
+         + ",\"onTour\":" + (g_onTour < 0 ? "null" : g_onTour ? "true" : "false")
          + ",\"internet\":" + (g_netUp.load() ? "true" : "false") + "}";
 }
 

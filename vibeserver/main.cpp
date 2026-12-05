@@ -3329,6 +3329,11 @@ int main(int argc, char** argv) {
         d.publicUrl = srv.dirPublicUrl;
         d.alias     = srv.dirAlias;
         d.shareForSec = ownerChanged ? srv.dirShareSec : -1;
+        /* ★★ b101 ON TOUR: home is the owner's HOME box, else the location above — so a server that follows its moves
+         *  (locFollow) is on tour, by the directory's rule, as soon as its published town is more than 25 km from the
+         *  place it was set up at, with nothing more to fill in. The home grid goes to the directory only. */
+        d.homeLocator = srv.homeLocator.empty() ? srv.locator : srv.homeLocator;
+        d.onTour      = srv.onTour;
         vibedir::apply(d);
     };
     // ★★ The handheld lists nowhere and runs no tunnel — not "listed: false", no directory code at all.

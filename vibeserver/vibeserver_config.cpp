@@ -997,6 +997,7 @@ std::string toJson(const ServerConfig& c) {
     B("dirResume", c.dirResume);
     if (c.tunnelResume >= 0) B("tunnelResume", c.tunnelResume == 1);   // ★ absent = never chosen (see the header)
     B("locFollow", c.locFollow);
+    S("homeLocator", c.homeLocator); B("onTour", c.onTour);   // ★★ b101 ON TOUR
     N("batteryPauseAt", c.batteryPauseAt); N("batteryResumeAt", c.batteryResumeAt);
     S("pin", c.pin); S("adminPass", c.adminPass);
     N("sessionLimitMin", c.sessionLimitMin);
@@ -1195,6 +1196,7 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     B("dirResume", c.dirResume);
     { bool tr; if (getBool(top, "tunnelResume", tr)) c.tunnelResume = tr ? 1 : 0; }
     B("locFollow", c.locFollow);
+    S("homeLocator", c.homeLocator); B("onTour", c.onTour);   // ★★ b101 ON TOUR
     S("pin", c.pin); S("adminPass", c.adminPass);
     I("sessionLimitMin", c.sessionLimitMin);
     I("batteryPauseAt", c.batteryPauseAt); I("batteryResumeAt", c.batteryResumeAt);

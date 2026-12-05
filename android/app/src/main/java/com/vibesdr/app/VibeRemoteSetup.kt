@@ -221,6 +221,16 @@ object VibeRemoteSetup {
         catch (t: Throwable) { Log.w(TAG, "location from the page: $t") }
     }
 
+    /** ★★ b101 ON TOUR from the stored settings: home = the phone's "Where this receiver is" place (it follows its moves, so
+     *  the place it was set up at is home), the switch = publicOnTour. The home square goes to the directory only. */
+    internal fun applyTour(ctx: Context, s: JSONObject, republish: Boolean) {
+        val loc = s.optJSONObject("serverLocation")
+        val home = if (loc != null && loc.optString("mode") == "manual" && loc.has("lat") && loc.has("lon"))
+            grid(loc.optDouble("lat"), loc.optDouble("lon")) else ""
+        try { VibeTunnel.setTour(ctx, home, s.optBoolean("publicOnTour", false), republish) }
+        catch (t: Throwable) { Log.w(TAG, "on tour from the page: $t") }
+    }
+
     private fun sameLocation(a: JSONObject?, b: JSONObject?): Boolean {
         if (a == null || b == null) return a == b
         return a.optString("mode") == b.optString("mode") && a.optBoolean("moving") == b.optBoolean("moving")
@@ -366,6 +376,9 @@ object VibeRemoteSetup {
             //   town's country name, which this one cannot — so an unchanged place is left as the screen published it).
             if (p.has("serverLocation") && !sameLocation(p.optJSONObject("serverLocation"), before.optJSONObject("serverLocation")))
                 applyLocation(ctx, merged)
+            // ★★ b101 ON TOUR — the page's switch and the home square (the phone's place) for the listing; the branches below
+            //    publish it (a restart, a listing action, or republishNow).
+            applyTour(ctx, merged, republish = false)
             // ★ The listing after the restart (a restart closes and re-opens the tunnel itself — restoreIfWanted).
             if (restart) VibeServerOps.restartFromSettings(ctx) { if (listingAct != null) applyListing(ctx, listingAct, merged) }
             else if (listingAct != null) applyListing(ctx, listingAct, merged)

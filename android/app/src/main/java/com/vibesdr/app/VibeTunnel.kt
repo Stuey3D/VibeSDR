@@ -74,6 +74,13 @@ object VibeTunnel {
      *  meant to end at nine would quietly run for ever, fifteen minutes at a time. Storing the END
      *  makes a restart carry the share forward instead of renewing it. 0 = permanent. */
     private const val K_UNTIL = "pubUntilEpoch"
+    /** ★★ b101 ON TOUR (Stuart 12-02): the phone's HOME square (its "Where this receiver is" place — the phone follows its
+     *  moves, so the place it was set up at is home) and the owner's "List it as On tour" switch. Sent on every register
+     *  and ping; the DIRECTORY decides on tour (more than 25 km between coarse grid squares, directory/src/tour.js).
+     *  ★★★ The home square goes to the directory ONLY, which compares it and drops it — never into vibeserver.json, the
+     *  landing page or anything a listener reads. Set by setTour (the screen, the remote page, the boot). */
+    private const val K_HOME = "pubHomeGrid"
+    private const val K_TOUR = "pubOnTour"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -172,6 +179,8 @@ object VibeTunnel {
     @Volatile private var address: String = ""
     @Volatile private var lastError: String = ""
     @Volatile private var listed: Boolean = false
+    /** ★★ b101 what the directory last said about On tour: null = not said (not listed yet, or an older directory). */
+    @Volatile private var onTourNow: Boolean? = null
 
     /**
      * ★★★ IT MUST BE nativeLibraryDir, AND IT MUST BE CALLED lib*.so.
@@ -247,6 +256,8 @@ object VibeTunnel {
         // ★ When this share ends, as an ABSOLUTE epoch — so the screen counts down from the same
         //   instant the directory does, rather than from a length it would have to track itself.
         put("until", pendingUntil)
+        // ★★ b101 ON TOUR as the directory decided it (absent = not said) — the setup page's line under the switch
+        onTourNow?.let { put("onTour", it) }
     }.toString()
 
     // ── the tunnel ────────────────────────────────────────────────────────────────────────────
@@ -1008,6 +1019,25 @@ object VibeTunnel {
      *    ping — up to PING_SEC (15 min) later. One ordinary ping through the same lambda as every renewal; buildStatus reads
      *    the restarted server's own /vibeserver.json, so it carries what the server now says. No-op when not listed.
      */
+    /** ★★ b101 ON TOUR — remember the home square and the switch (see K_HOME), and say them now when they changed and the
+     *  server is listed. `home` is validated here: anything but a 4/6-character square is no home. */
+    fun setTour(ctx: Context, home: String, onTour: Boolean, republish: Boolean = true) {
+        val h = home.trim().let { if (HOME_RE.matches(it)) it else "" }
+        val p = prefs(ctx)
+        if (p.getString(K_HOME, "") == h && p.getBoolean(K_TOUR, false) == onTour) return
+        p.edit().putString(K_HOME, h).putBoolean(K_TOUR, onTour).apply()
+        Log.i(TAG, "on tour: switch=$onTour, home ${if (h.isEmpty()) "not set" else "set"}")
+        if (republish) republishNow()
+    }
+    private val HOME_RE = Regex("^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$")
+
+    /** ★★ b101 the On tour fields every register and ping carries: homeGrid (only when set) and onTour (always said). */
+    private fun putTour(ctx: Context, o: JSONObject): JSONObject {
+        val p = prefs(ctx)
+        p.getString(K_HOME, "")?.takeIf { it.isNotEmpty() }?.let { o.put("homeGrid", it) }
+        return o.put("onTour", p.getBoolean(K_TOUR, false))
+    }
+
     fun republishNow() {
         if (!running.get() || lastPublish == null) return
         try {
@@ -1076,6 +1106,7 @@ object VibeTunnel {
                 put("name", name); put("status", status)
                 // ★ SAME NETWORK → GO DIRECT — see lanAddresses. Omitted when there is none.
                 lanAddresses(port).takeIf { it.length() > 0 }?.let { put("lan", it) }
+                putTour(ctx, this)   // ★★ b101 ON TOUR — see K_HOME
             })
             if (r != null && r.optInt("_status") == 200) {
                 listed = true
@@ -1102,6 +1133,7 @@ object VibeTunnel {
                 //     front of you is broken while it plainly works.
                 lastError = ""
                 r.optInt("pingSec", 0).takeIf { it > 0 }?.let { PING_SEC = it.toLong() }
+                onTourNow = if (r.has("onTour")) r.optBoolean("onTour", false) else null   // ★★ b101
                 // ★★ A returning server may have LOST its address: away longer than the hold, and
                 //    somebody else took the name. The switch must say so rather than keep showing
                 //    an address that now belongs to a stranger.
@@ -1127,6 +1159,7 @@ object VibeTunnel {
         val r = post("/api/directory/register", JSONObject().apply {
             put("name", name); put("grid", locator); put("url", url)
             put("kind", "tunnel"); put("locator", locator); put("status", status)
+            putTour(ctx, this)   // ★★ b101 ON TOUR — see K_HOME
             // ★★★ THE SHARE LENGTH TRAVELS ON THE REGISTRATION TOO. It was on the PING body only,
             //     so a temporary share set up from scratch was recorded as PERMANENT and stayed in
             //     the directory for ever — "I turned on temporary share 15 minutes and its a full
@@ -1168,6 +1201,7 @@ object VibeTunnel {
                         if (shareForSec >= 0) put("shareForSec", shareForSec)
                         put("name", name); put("status", status)
                         lanAddresses(port).takeIf { it.length() > 0 }?.let { put("lan", it) }
+                        putTour(ctx, this)   // ★★ b101 ON TOUR — see K_HOME
                     })
                     // ★★★ AND CHECK WHAT IT SAID. This threw the answer away, so a REGISTRATION
                     //     whose first challenge failed scheduled nothing and sat unlisted until
