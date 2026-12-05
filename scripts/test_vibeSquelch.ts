@@ -17,6 +17,7 @@
  *
  * Run: node --no-warnings scripts/test_vibeSquelch.ts
  */
+import { sqlPos, sqlFromPos } from '../src/constants/sigMeterModel.ts';
 import { readFileSync } from 'node:fs';
 import { VS_SQL_OFF, vsSqlOn, vsSqlEffective, vsSquelchMsg, vsSqlRestore } from '../src/services/vibeSquelch.ts';
 
@@ -30,9 +31,10 @@ const serverOn = (m: { db: number; on?: boolean }, speaksOn = true) =>
 const gateClosed = (m: { db: number; on?: boolean }, chan: number, speaksOn = true) =>
   serverOn(m, speaksOn) && chan < m.db;
 
-// The app's bar map for a VibeServer, and its exact inverse (SDRScreen posOf / onSquelchDrag), no trim.
-const posOf = (db: number) => Math.max(0, Math.min(1, (db + 130) / 90));
-const fromPos = (c: number) => c * 90 - 130;
+// The app's bar map for a VibeServer, and its exact inverse — ★ b101 the one meter model (sigMeterModel.ts, the S scale), no trim.
+const FR = { map: 'level' as const, vg: 0, floor: NaN };
+const posOf = (db: number) => sqlPos('level', FR, db);
+const fromPos = (c: number) => sqlFromPos('level', FR, c) as number;
 
 console.log('── the airband case (Airspy HF+, 127.875 MHz AM) ──');
 // A quiet channel at -110 ± 3.5 dB; the auto tracker follows the noise MINIMUM, so its baseline sits near
@@ -55,9 +57,9 @@ const hang = vsSquelchMsg(VS_SQL_OFF);
 ok(!serverOn(hang) && !serverOn(hang, false), 'the hang sends OFF, and an older server reads it as OFF too');
 
 console.log('── the MW case (RSP1A, signal S4 ≈ -100) ──');
-// Dragging to a quarter of the bar = -107.5 dBFS — just above a -110 noise floor.
-const drag = fromPos(0.25);
-ok(Math.abs(drag + 107.5) < 1e-9, 'a quarter of the bar is -107.5 dBFS');
+// Dragging to S3 on the bar (15 %, b101 S scale) = -109 dBFS — just above a -110 noise floor.
+const drag = fromPos(0.15);
+ok(Math.abs(drag + 109) < 1e-9, 'S3 on the bar (15 %) is -109 dBFS');
 ok(vsSqlOn(vsSqlEffective(drag, true)), 'NEW: that is a threshold on a current server (was OFF, handle snapped left)');
 ok(!vsSqlOn(vsSqlEffective(drag, false)), 'against an older server (no sqlOn) it is OFF here too — never a gate the server is not applying');
 ok(vsSqlEffective(-95, false) === -95, 'above -100 an older server applies it, so it stays');
