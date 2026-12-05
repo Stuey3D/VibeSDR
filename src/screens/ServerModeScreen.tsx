@@ -503,7 +503,8 @@ const K = {
   rttySkimWorkers: 'vs_rttyskimworkers',   // ★ V12 the RTTY skimmer's search workers (0 = this device's default)
   lockedCentre: 'vs_lockedcentre', zoomSpectrum: 'vs_zoomspec', spectrogram: 'vs_spectrogram',
   idleGrace: 'vs_idlegrace', alwaysOn: 'vs_alwayson', antenna: 'vs_antenna', antennaIcon: 'vs_antennaicon', antSwitch: 'vs_antswitch', antRanges: 'vs_antranges', antFilters: 'vs_antfilters',
-  antNames: 'vs_antnames', antPorts: 'vs_antports',   // ★ V12 per-port names, and the ports the radio last listed
+  antNames: 'vs_antnames', antPorts: 'vs_antports',
+  antCover: 'vs_antcover',   // ★★ b101 the Setup page's ANTENNA PORTS group (`antennaPorts` JSON: coverage, order, auto) — kept, never edited here   // ★ V12 per-port names, and the ports the radio last listed
   adminPw: 'vs_adminpw', adminPwCleared: 'vs_adminpw_cleared',   // ★★★ b101 the owner emptied it on purpose
   uncomp: 'vs_uncompressed', limitMin: 'vs_sessionlimit',
   advanced: 'vs_advanced', maxUsers: 'vs_maxusers',
@@ -746,6 +747,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  stopped. The app knows no radio's ports of its own. */
   const [antNames, setAntNames] = useState('');
   const [antPorts, setAntPorts] = useState<string[]>([]);
+  /** ★★ b101 `antennaPorts` (the remote Setup page's Antenna ports card) — the screen has no editor, it only KEEPS it so a
+   *  Start does not wipe what the page set (check-remote-keys: every page-set key is taken back). */
+  const [antCover, setAntCover] = useState('');
   /**
    * ★★★ HOW WILL THIS RADIO BE USED — and it is asked FIRST in Advanced, because it decides which
    *     of the questions below even apply. A shared radio has a locked range and a listener count;
@@ -2072,7 +2076,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           setAntennaIcon(s(K.antennaIcon));
           { const sw = parseSwitchCfg(s(K.antSwitch)); antSwitchSaved.current = sw.enabled; setAntSwitch(sw); }
           setAntRanges(s(K.antRanges)); setAntFilters(s(K.antFilters));
-          setAntNames(s(K.antNames));
+          setAntNames(s(K.antNames)); setAntCover(s(K.antCover));
           { try { const ap = JSON.parse(s(K.antPorts) || '[]'); if (Array.isArray(ap)) setAntPorts(ap.filter((x: unknown) => typeof x === 'string')); } catch {} }
           setRadioLabel(s(K.radioLabel));
           { const fd = g(K.fmDefaults); if (fd) setFmDefState(readFmDefaults(fd)); }
@@ -2845,7 +2849,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   live.current = {
     limitSoft, askFirst, idleKick, lockedCentre, zoomSpec, spectrogram, idleGrace, alwaysOn,
     antenna, antennaIcon, landingMsg, landingUrl, landingLbl, rawIq, rawIqMax, rawIqLanMaxHz,
-    landingDabCh, landingDabSid, landingDabSvc, radioLabel, decoderMax, rttySkimWorkers, antSwitch, antRanges, antFilters, antNames,
+    landingDabCh, landingDabSid, landingDabSvc, radioLabel, decoderMax, rttySkimWorkers, antSwitch, antRanges, antFilters, antNames, antCover,
     landingAdsb, adsbKeep, fmDef, mapOn, mapModes, mapKeep, mapWhich, bgWhole, singleSend: singleEff || singleMode,
     bgJson, bgProblem, galleryMb, galleryPublic, gallerySaveLive, communityMap, communityOff, rspVibeAgc, nbWide,   // ★★ V12 — read here, never stale
     landingLinks, landingLinksWhere,   // ★★ V12 beta98
@@ -2971,6 +2975,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     })(),
     antennaRanges: live.current.antRanges, antennaFilters: live.current.antFilters,
     antennaNames: live.current.antNames,   // ★ V12 — VibeServerBoot applies it (setAntennaPortNames)
+    antennaPorts: live.current.antCover,   // ★★ b101 — VibeServerBoot applies it (setAntennaPorts)
     landingMessage: live.current.landingMsg, landingLinkUrl: live.current.landingUrl, landingLinkLabel: live.current.landingLbl,
     // ★★ Locked mode only. In single-user mode the centre follows the listener, which is what
     //    the phone has always done and is right for one person retuning the radio themselves.
@@ -3090,7 +3095,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.lockedCentre, String(live.current.lockedCentre)],
       [K.zoomSpectrum, live.current.zoomSpec ? '1' : '0'], [K.spectrogram, live.current.spectrogram ? '1' : '0'],
       [K.idleGrace, String(live.current.idleGrace)], [K.alwaysOn, live.current.alwaysOn ? '1' : '0'], [K.antenna, live.current.antenna], [K.antennaIcon, live.current.antennaIcon], [K.antSwitch, JSON.stringify(live.current.antSwitch)], [K.antRanges, live.current.antRanges], [K.antFilters, live.current.antFilters],
-      [K.antNames, live.current.antNames],
+      [K.antNames, live.current.antNames], [K.antCover, live.current.antCover],
       [K.allowRanges, allowRanges], [K.blockRanges, blockRanges],
       [K.blockedModes, blockedModes], [K.dabRateBoost, dabRateBoost ? '1' : '0'], [K.vfoB, vfoB ? '1' : '0'],
       [K.adsb256, adsb256 ? '1' : '0'], [K.ism256, ism256 ? '1' : '0'],

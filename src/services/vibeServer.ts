@@ -125,6 +125,8 @@ export type VibeServerConfig = {
   antennaMap?: string;
   /** ★ V12 the owner's names for the radio's own ports — a JSON object as a string ({"RX2":"Discone"}). */
   antennaNames?: string;
+  /** ★★ b101 the Antenna ports card (coverage per port, preference order, auto) — JSON as a string; the engine's setAntennaPorts. */
+  antennaPorts?: string;
   antennaLocked?: boolean;
   /** The owner's standing message on the landing screen, and an optional link.
    *  ★ NOT the transient maintenance notice: this one stays up. http/https only — the server
@@ -415,6 +417,7 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     //    screen has set both, and this list never carried them, so neither reached the engine: the hand-maintained-list
     //    fault this function's notes record, twice more. Found by check-remote-keys.mjs (every mirrored key must be here).
     antennaNames: cfg.antennaNames ?? '',
+    antennaPorts: cfg.antennaPorts ?? '',
     rttySkimWorkers: Math.max(0, Math.min(8, Math.round(cfg.rttySkimWorkers ?? 0))),
     antennaRanges: cfg.antennaRanges ?? '',
     antennaFilters: cfg.antennaFilters ?? '',

@@ -76,6 +76,7 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'antennaRanges',    storage: 'vs_antranges',       enc: 'str' },
   { native: 'antennaFilters',   storage: 'vs_antfilters',      enc: 'str' },
   { native: 'antennaNames',     storage: 'vs_antnames',        enc: 'str' },
+  { native: 'antennaPorts',     storage: 'vs_antcover',        enc: 'str' },   // ★★ b101 the Antenna ports card
   { native: 'maxUsers',         storage: 'vs_maxusers',        enc: 'num' },
   { native: 'askBeforeTuning',  storage: 'vs_askfirst',        enc: 'bool01' },
   { native: 'zoomSpectrum',     storage: 'vs_zoomspec',        enc: 'bool01' },
