@@ -214,6 +214,10 @@ export interface MenuSheetProps {
    *  opposite control falls to whatever orthogonal axis the hardware has. */
   wheelAction?:   'zoom' | 'tune';
   onWheelAction?: (m: 'zoom' | 'tune') => void;
+  /** ★★ b101 FREQUENCY AT POINTER (the web's CONTROLS → MOUSE switch). `onPtrFreq` undefined = no mouse seen on this
+   *  device yet: the row is not drawn (it would do nothing on touch alone). */
+  ptrFreqOn?:  boolean;
+  onPtrFreq?:  (on: boolean) => void;
 
   vtsName?:    string;
   vtsFreq?:    number;
@@ -1014,12 +1018,14 @@ function CtrlRow({ label, note, children }: { label: string; note?: string; chil
 function ControlCustomisationPane({
   onBack, drumMode, onDrumMode, vfoKeys, onVfoKeys, zoomKeys, onZoomKeys,
   wheelAction, onWheelAction, mediaSkip, onMediaSkip, hapticsEnabled, onHaptics, hapticsHardware,
+  ptrFreqOn = true, onPtrFreq,
 }: {
   onBack: () => void;
   drumMode: 'normal' | 'precise';           onDrumMode?: (m: 'normal' | 'precise') => void;
   vfoKeys: boolean;                         onVfoKeys?: (on: boolean) => void;
   zoomKeys: boolean;                        onZoomKeys?: (on: boolean) => void;
   wheelAction: 'zoom' | 'tune';             onWheelAction?: (m: 'zoom' | 'tune') => void;
+  ptrFreqOn?: boolean;                      onPtrFreq?: (on: boolean) => void;
   mediaSkip: 'step' | 'bookmark';           onMediaSkip?: (m: 'step' | 'bookmark') => void;
   hapticsEnabled: boolean;                  onHaptics?: (on: boolean) => void;
   hapticsHardware: boolean;
@@ -1156,6 +1162,14 @@ function ControlCustomisationPane({
       <SelectorRow label="WHEEL" value={wheelAction}
         choices={[{ value: 'zoom', label: 'ZOOM' }, { value: 'tune', label: 'TUNE' }]}
         onPick={(v: 'zoom' | 'tune') => onWheelAction?.(v)} />
+      {/* ★★ b101 FREQUENCY AT POINTER — beside the wheel, as on the web (CONTROLS → MOUSE). Only once a mouse or trackpad
+          has been seen here (or on a Mac): a touch has no hover, so on touch alone the row would do nothing. */}
+      {!!onPtrFreq && (
+        <SelectorRow label="FREQUENCY AT POINTER" value={ptrFreqOn ? 'on' : 'off'}
+          choices={[{ value: 'off', label: 'OFF' }, { value: 'on', label: 'ON' }]}
+          onPick={(v: string) => onPtrFreq(v === 'on')}
+          note="A mouse or trackpad over the waterfall shows the frequency a click there would tune to, and the bookmark under it." />
+      )}
       {/* Lock-screen / car-stereo skip buttons: tune by step, or jump bookmarks like the VTS arrows. */}
       <SelectorRow label="MEDIA ⏮⏭" value={mediaSkip}
         choices={[{ value: 'step', label: 'TUNE STEP' }, { value: 'bookmark', label: 'BOOKMARK' }]}
@@ -1363,6 +1377,7 @@ function MenuSheetBody({
   hapticsEnabled = false, onHaptics, hapticsHardware = true,
   vfoKeys = false, zoomKeys = false, onVfoKeys, onZoomKeys,
   wheelAction = 'zoom', onWheelAction,
+  ptrFreqOn = true, onPtrFreq,
   vtsName = '', vtsFreq,
   onVtsNext, onVtsPrev,
   profiles = [], activeProfileId, sdrUsage = {}, clientCount = 0, onSelectProfile, serverType = 'ubersdr',
@@ -2179,6 +2194,7 @@ function MenuSheetBody({
                 vfoKeys={vfoKeys} onVfoKeys={onVfoKeys}
                 zoomKeys={zoomKeys} onZoomKeys={onZoomKeys}
                 wheelAction={wheelAction} onWheelAction={onWheelAction}
+                ptrFreqOn={ptrFreqOn} onPtrFreq={onPtrFreq}
                 mediaSkip={mediaSkip} onMediaSkip={onMediaSkip}
                 hapticsEnabled={hapticsEnabled} onHaptics={onHaptics} hapticsHardware={hapticsHardware}
               />

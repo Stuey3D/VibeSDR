@@ -14,6 +14,7 @@ import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
+import { pointerFreqParts, pointerTagPlace } from '../../../src/utils/pointerFreq';   // ★ FREQUENCY AT POINTER, shared with the app (b101 12-05)
 import { bandCrossingMessage, parseBandConditions, vibeConditionsTail, EMPTY_BAND_CONDITIONS, BAND_CONDITIONS_REFRESH_MS, type BandConditions } from '../../../src/utils/bandCrossing';   // ★★ shared with the app (b101 12-05)
 import { WF_BRIGHT_V, WF_BRIGHT_V_KEY, migrateWfBright, readWfBrightView, wfBrightLabel } from '../../../src/utils/wfBright';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
@@ -23306,19 +23307,9 @@ function cardFreqText(): { main: string; fine: string; unit: string; chan?: stri
 }
 
 function cardFreqPlain(hz: number): { main: string; fine: string; unit: string } | null {
-  if (freqUnit === 'hz') return { main: String(hz), fine: '', unit: 'Hz' };
-  if (freqUnit === 'khz') {
-    // kHz: three decimals is already 1 Hz, so there is nothing finer to split off.
-    return { main: (hz / 1e3).toFixed(3), fine: '', unit: 'kHz' };
-  }
-  // MHz: 3 decimals reads as kHz (what people quote), and the last two carry 100 Hz and 10 Hz.
-  const main = Math.floor(hz / 1e3) / 1e3;
-  const fine = Math.abs(hz) % 1000;                    // Hz within the kHz
-  return {
-    main: main.toFixed(3),
-    fine: String(Math.floor(fine / 10)).padStart(2, '0'),
-    unit: 'MHz',
-  };
+  // ★ kHz: three decimals is already 1 Hz; MHz: 3 decimals reads as kHz and the last two carry 100 Hz and 10 Hz.
+  //   One copy in src/utils/pointerFreq.ts — the app's pointer label reads the same (b101 12-05).
+  return pointerFreqParts(hz, freqUnit);
 }
 
 function renderFreq() {
@@ -25128,11 +25119,7 @@ function initPointerFreq(c: HTMLCanvasElement) {
       }
     }
     // Below-right of the tip, clear of the cursor; flipped to the other side near the right or bottom edge.
-    const GAP_X = 14, GAP_Y = 18;
-    let nx = x + GAP_X, ny = y + GAP_Y;
-    if (lw && nx + lw > W - 2) nx = Math.max(2, x - GAP_X - lw);
-    if (lh && ny + lh > H - 2) ny = Math.max(2, y - 8 - lh);
-    nx = Math.round(nx); ny = Math.round(ny);
+    const { x: nx, y: ny } = pointerTagPlace(x, y, W, H, lw, lh);   // ★ shared with the app (src/utils/pointerFreq.ts)
     if (nx !== tx || ny !== ty) { tx = nx; ty = ny; el.style.transform = `translate3d(${nx}px,${ny}px,0)`; }
     setShown(true);
   };

@@ -358,6 +358,9 @@ import { isoToFlag, validIso } from '../services/rdsCountry';
 import CenterVfoButton from '../components/CenterVfoButton';
 import { getVibeConditions, refreshVibeConditions } from '../services/bandConditions';   // ★★ b101 band-crossing conditions
 import { bandCrossingMessage, vibeConditionsTail } from '../utils/bandCrossing';
+import { pointerBookmarkText, PTR_FREQ_PREF } from '../utils/pointerFreq';   // ★★ b101 FREQUENCY AT POINTER
+import { bookmarkAt, buildBookmarkHoverIndex, newBookmarkHit } from '../utils/bookmarkHover';
+import { isMacHost } from '../services/macAudio';
 import PasswordModal from '../components/PasswordModal';
 import {
   fetchBookmarks, findNearest, findNextBookmark,
@@ -12272,14 +12275,15 @@ export default function SDRScreen({ route, navigation }: Props) {
     wfZoomBy(1 / scaleDelta);
   }, [wfZoomBy]);
 
-  const onWfTapTune = useCallback((hz: number) => {
-    const c = client.current; if (!c) return;
-    if (askGate()) return;                 // ★★ ask before tuning — see askGate
-    if (dabOnRef.current || adsbOnRef.current || ismOnRef.current || ndbOnRef.current) return;   // ★ see wfZoomBy — a tap is a view move too
+  /** ★★ WHERE A TAP AT `hz` WOULD TUNE — the snap and the bounds, in one place so the waterfall tap and the b101 FREQUENCY
+   *  AT POINTER label (WaterfallView ptrTarget) can never disagree. null = a tap does not tune here at all. `hz` = the
+   *  snapped frequency (true, even past an edge), `tune` = where the dial would actually go, `out` = past an edge. */
+  const wfTapTarget = useCallback((hz: number): { hz: number; tune: number; out: boolean } | null => {
+    const c = client.current; if (!c) return null;
+    if (dabOnRef.current || adsbOnRef.current || ismOnRef.current || ndbOnRef.current) return null;   // ★ see wfZoomBy — a tap is a view move too
     // Whole-profile data modes (DAB, ADS-B, ISM…) have nothing to tune — the only
     // thing a VFO can do is drag you OFF the block and kill the decode.
-    if (noTuneNow(c)) return;
-    markMove();
+    if (noTuneNow(c)) return null;
     /* ★★ SNAP TO THE STEP. A finger lands a few hundred hertz off; on 5 kHz steps 9568.45 kHz
      *  means 9570, on 1 kHz 7073.14 means 7074 — the channel, not the pixel. The web client
      *  already does this and SDR++ is the reference (DL8LDN, 2026-09-14: "Typing with finger on
@@ -12296,10 +12300,19 @@ export default function SDRScreen({ route, navigation }: Props) {
       satPk ? satPassbandOf(satListRef.current?.sats.find((x) => x.norad === satPk.norad)?.tx[satPk.tx]) : null);
     const [loHz, hiHz] = tuneBoundsOf(c);
     const clamped = Math.max(loHz, Math.min(hiHz, snapped));
+    return { hz: snapped, tune: clamped, out: clamped !== snapped };
+  }, []);
+  const onWfTapTune = useCallback((hz: number) => {
+    const c = client.current; if (!c) return;
+    if (askGate()) return;                 // ★★ ask before tuning — see askGate
+    const t = wfTapTarget(hz);
+    if (!t) return;
+    markMove();
+    const clamped = t.tune;
     userTuneSeq.current++;   // ★ a PERSON asked (entry) — see the note on userTuneSeq
     c.tune(clamped);
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: clamped }));
-  }, []);
+  }, [wfTapTarget]);
 
   // ── Mode / filter / tune ──────────────────────────────────────────────────
 
@@ -16217,6 +16230,28 @@ export default function SDRScreen({ route, navigation }: Props) {
     AsyncStorage.setItem('lsv_wheel', m).catch(() => {});
   }, []);
 
+  /* ★★ b101 FREQUENCY AT POINTER (the web's CONTROLS → MOUSE switch; utils/pointerFreq.ts). A mouse or trackpad over the
+   *  waterfall shows what a click there would tune to, and the bookmark under it. Default ON, remembered on this device
+   *  like the wheel. The switch is offered beside WHEEL only once a mouse has been seen (or on a Mac) — on a touch-only
+   *  device it would do nothing (AGENTS.md: no dead controls). Layout follows the window: nothing here asks the device. */
+  const [ptrFreqOn, setPtrFreqOn] = useState(true);
+  const [mouseSeen, setMouseSeen] = useState(() => isMacHost());
+  useEffect(() => {
+    AsyncStorage.getItem('lsv_' + PTR_FREQ_PREF).then((v: string | null) => { if (v === '0') setPtrFreqOn(false); }).catch(() => {});
+  }, []);
+  const onPtrFreq = useCallback((on: boolean) => {
+    setPtrFreqOn(on);
+    AsyncStorage.setItem('lsv_' + PTR_FREQ_PREF, on ? '1' : '0').catch(() => {});
+  }, []);
+  const onMouseSeen = useCallback(() => setMouseSeen(true), []);
+  // ★ The bookmark under the pointer (GitHub #60 — utils/bookmarkHover, the web's index): rebuilt only when a list changes.
+  const ptrBmIdx = useMemo(() => buildBookmarkHoverIndex(userBookmarks, serverBookmarks), [userBookmarks, serverBookmarks]);
+  const ptrBmHit = useRef(newBookmarkHit());
+  const ptrBookmark = useCallback((hz: number) => {
+    bookmarkAt(ptrBmIdx, hz, ptrBmHit.current);
+    return pointerBookmarkText(ptrBmHit.current.name, ptrBmHit.current.more);
+  }, [ptrBmIdx]);
+
   /* ★ SNAP TAPS TO THE STEP (Stuart, 2026-10-31) — the switch at the foot of the step sheet. ON by default, as it has
    *  always been; OFF = a tap on the waterfall tunes to exactly where it lands (a listener on a 5 kHz step kept landing
    *  beside the signal). Remembered on this device, like the wheel. Only the TAP is affected: the arrows, the drum and
@@ -17752,6 +17787,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onPanDelta={onWfPanDelta}
         onZoomDelta={onWfZoomDelta}
         onTapTune={onWfTapTune}
+        ptrFreqOn={ptrFreqOn} ptrUnit={freqUnit} ptrTarget={wfTapTarget} ptrBookmark={ptrBookmark} onMouseSeen={onMouseSeen}
         onPinchZoom={onWfPinchZoom}
         specShow={specShow}
         autoContrast={autoContrast}
@@ -19292,6 +19328,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           onZoomKeys={onZoomKeys}
           wheelAction={wheelAction}
           onWheelAction={onWheelAction} hapticsHardware={hapticsHardware}
+          ptrFreqOn={ptrFreqOn} onPtrFreq={mouseSeen ? onPtrFreq : undefined}
         onCentreVfo={onCentreVfo}       onHideControls={onHideControls}
         onKeyHelp={() => { setMenuOpen(false); setKeyHelpOpen(true); }}
         onPadGuide={() => { setMenuOpen(false); openPadGuide(); }}
