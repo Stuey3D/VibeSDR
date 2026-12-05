@@ -30,6 +30,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "vibe_rx888_caps.h"   // ★ header-only policy (rates, gain ladder, CapsView) — the stub needs it too
@@ -62,7 +63,7 @@ public:
     static constexpr bool compiledIn() { return true; }
 
     /** One RX888 on the bus — a descriptor walk (plus a string read for the serial), no claim, no firmware. */
-    struct Dev { bool boot = false; std::string serial, product; uint8_t bus = 0; std::vector<uint8_t> ports; };
+    struct Dev { bool boot = false; std::string serial, product; uint8_t bus = 0; std::vector<uint8_t> ports; int speed = 0; };
     static std::vector<Dev> list();
     static int  deviceCount();
     /** "RX888 MkII (0009070201012B2F)" — or, for a board still in the ROM bootloader, a name that says the firmware
@@ -81,8 +82,15 @@ public:
     /** ★★ THE HAND-BACK: STOPFX3 + RESETFX3 on the board with this serial ("" = every RX888 with firmware), so it
      *  re-enumerates in the ROM bootloader and the next program loads its own image. */
     static bool resetToBootloader(const std::string& serial, std::string& err);
+    /** ★★★ b101 THE LINK SPEED BEFORE THE OPEN (vibe_rx888_caps.h ratePlan — main.cpp and the Mac's Simple mode decide the
+     *  rate, and so the locked range, before the radio opens). The board with this serial ("" = the one at `index` in
+     *  list() order, or the only one); a board still in the ROM bootloader gets its firmware first (the bootloader is
+     *  always USB 2, so only the firmware device's speed means anything) — the load open() would do a moment later.
+     *  libusb's speed enum; 0 = unknown or not found. */
+    static int linkSpeedFor(const std::string& serial, int index);
 
-    /** Open by index (list() order). A board in the ROM bootloader is loaded first. `adcHz` 64.8e6 or 129.6e6.
+    /** Open by index (list() order). A board in the ROM bootloader is loaded first. `adcHz` 64.8e6 or 129.6e6 — or, b101,
+     *  on a USB 2 link 16.2e6 / 8.1e6 (rx888::reducedAdcRates); a rate the link cannot carry is refused with words. 
      *  `gainTenthDb` < 0 = AUTO (the headroom loop). */
     bool open(int index, double adcHz, int gainTenthDb, std::string& err);
     /** Open the board with this serial (loading a cold one first if the serial is not on the bus yet). */
@@ -122,6 +130,12 @@ public:
     int fwMinor() const { return fwMinor_; }
     int hwModel() const { return hwModel_; }
     int linkSpeed() const { return linkSpeed_; }
+    /** ★★ b101 the ADC rates this link offers (rx888::linkPlan), default first — adcRates() until opened. */
+    const std::vector<double>& offeredAdcRates() const { return offeredAdc_; }
+    bool linkLimited() const { return linkLimited_; }
+    /** ★★ b101 a step-down or still-dropping sentence for hwinfo (the shim's DropJudge, or the host from a remembered cap). */
+    void setStepNote(const std::string& n);
+    std::string stepNote() const;
     std::string fwSource() const { return fwSource_; }
     double clockHz() const { return clockHz_; }
     bool clockByHost() const { return clockByHost_; }
@@ -166,6 +180,10 @@ private:
     std::string serial_, fwSource_;
     int fwMajor_ = -1, fwMinor_ = -1, hwModel_ = -1;
     int linkSpeed_ = 0;   // ★ b101 libusb_get_device_speed of the firmware device (vibe_rx888_caps.h linkVerdict)
+    std::vector<double> offeredAdc_ = rx888::adcRates();
+    bool linkLimited_ = false;
+    std::string stepNote_;
+    mutable std::mutex noteMtx_;
     double clockHz_ = 0; bool clockByHost_ = false;
     std::atomic<bool> agcOn_{true};   // ★★ b101 read by the gain worker (rx888_source.cpp) as well
     Rx888Options opt_;   // ★ survives close()/open() — the watchdog's reopen keeps the owner's switches
@@ -177,7 +195,7 @@ class Rx888Source {
 public:
     using IqSink = std::function<void(const float*, int)>;
     static constexpr bool compiledIn() { return false; }
-    struct Dev { bool boot = false; std::string serial, product; uint8_t bus = 0; std::vector<uint8_t> ports; };
+    struct Dev { bool boot = false; std::string serial, product; uint8_t bus = 0; std::vector<uint8_t> ports; int speed = 0; };
     static std::vector<Dev> list() { return {}; }
     static int  deviceCount() { return 0; }
     static std::string deviceName(int) { return ""; }
@@ -186,6 +204,12 @@ public:
     static bool resolveFirmware(std::vector<uint8_t>&, std::string&, std::string& err) { err = "no RX888 support in this build"; return false; }
     static bool fetchFirmware(std::string& err) { err = "no RX888 support in this build"; return false; }
     static bool resetToBootloader(const std::string&, std::string& err) { err = "no RX888 support in this build"; return false; }
+    static int linkSpeedFor(const std::string&, int) { return 0; }
+    const std::vector<double>& offeredAdcRates() const { static const std::vector<double> e; return e; }
+    bool linkLimited() const { return false; }
+    void setStepNote(const std::string&) {}
+    std::string stepNote() const { return ""; }
+    int linkSpeed() const { return 0; }
     bool open(int, double, int, std::string& err) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 and the Mac only)"; return false; }
     bool openSerial(const std::string&, double, int, std::string& err) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 and the Mac only)"; return false; }
     void close() {}

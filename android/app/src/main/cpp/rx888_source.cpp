@@ -78,6 +78,7 @@ std::vector<Rx888Source::Dev> walk(libusb_context* ctx) {
         v.bus = libusb_get_bus_number(l[i]);
         uint8_t ports[8]; const int np = libusb_get_port_numbers(l[i], ports, 8);
         for (int k = 0; k < np; ++k) v.ports.push_back(ports[k]);
+        v.speed = libusb_get_device_speed(l[i]);   // ★ b101 meaningful only for a firmware device (the bootloader is USB 2)
         if (!v.boot) {
             // ★ The string read needs an open, but no claim and no request of ours — harmless to a radio that some
             //   other process (or we) are streaming from.
@@ -495,6 +496,22 @@ bool Rx888Source::resolveFirmware(std::vector<uint8_t>& image, std::string& sour
     return false;
 }
 
+/* ★★ b101 THE FIRMWARE A PRIME LOADED, BY SERIAL — so open() still says "pinned" / "owner:…" for a board linkSpeedFor
+ *  loaded a moment before (it would otherwise find it running and call it "resident"). */
+static std::mutex g_primedMtx;
+static std::vector<std::pair<std::string, std::string>> g_primed;   // (serial, source)
+static void notePrimed(const std::string& serial, const std::string& src) {
+    std::lock_guard<std::mutex> lk(g_primedMtx);
+    for (auto& p : g_primed) if (p.first == serial) { p.second = src; return; }
+    if (g_primed.size() < 16) g_primed.push_back({ serial, src });
+}
+static std::string takePrimed(const std::string& serial) {
+    std::lock_guard<std::mutex> lk(g_primedMtx);
+    for (size_t i = 0; i < g_primed.size(); ++i)
+        if (g_primed[i].first == serial) { const std::string s = g_primed[i].second; g_primed.erase(g_primed.begin() + (long)i); return s; }
+    return "";
+}
+
 bool Rx888Source::primeColdDevices(std::string& log, std::string& err) {
     libusb_context* ctx = nullptr;
     if (libusb_init(&ctx) != 0) { err = "libusb_init failed"; return false; }
@@ -508,11 +525,36 @@ bool Rx888Source::primeColdDevices(std::string& log, std::string& err) {
         const auto before = firmwareBoards(ctx);
         if (!loadIntoBoot(ctx, d, image, e)) { all = false; err = e; log += "RX888 on bus " + std::to_string(d.bus) + ": " + e + "\n"; continue; }
         if (!waitForFirmware(ctx, d, before, got)) { all = false; err = "the RX888 did not come back after its firmware load"; log += err + "\n"; continue; }
-        log += "RX888 on bus " + std::to_string(d.bus) + ": firmware (" + src + ") loaded, serial " + got.serial + "\n";
+        log += "RX888 on bus " + std::to_string(d.bus) + ": firmware (" + src + ") loaded, serial " + got.serial
+             + ", " + rx888::linkSpeedName(got.speed) + "\n";
+        notePrimed(got.serial, src);
     }
     libusb_exit(ctx);
     return all;
 }
+
+int Rx888Source::linkSpeedFor(const std::string& serial, int index) {
+    auto find = [&](const std::vector<Dev>& v) -> const Dev* {
+        if (!serial.empty()) { for (const auto& d : v) if (!d.boot && d.serial == serial) return &d; return nullptr; }
+        if (index >= 0 && index < (int)v.size() && !v[(size_t)index].boot) return &v[(size_t)index];
+        int fw = 0; const Dev* one = nullptr;
+        for (const auto& d : v) if (!d.boot) { ++fw; one = &d; }
+        return fw == 1 ? one : nullptr;   // ★ after a prime the order can change (the firmware is on another bus): the only one
+    };
+    auto v = list();
+    if (const Dev* d = find(v)) return d->speed;
+    bool anyBoot = false; for (const auto& d : v) anyBoot |= d.boot;
+    if (!anyBoot) return 0;
+    std::string log, err;
+    primeColdDevices(log, err);
+    if (!log.empty()) RXLOG("%s", log.c_str());
+    v = list();
+    if (const Dev* d = find(v)) return d->speed;
+    return 0;
+}
+
+void Rx888Source::setStepNote(const std::string& n) { std::lock_guard<std::mutex> lk(noteMtx_); stepNote_ = n; }
+std::string Rx888Source::stepNote() const { std::lock_guard<std::mutex> lk(noteMtx_); return stepNote_; }
 
 bool Rx888Source::resetToBootloader(const std::string& serial, std::string& err) {
     libusb_context* ctx = nullptr;
@@ -574,6 +616,7 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
     if (index < 0 || index >= (int)v.size()) { err = "no RX888 at index " + std::to_string(index); close(); return false; }
     Dev dev = v[(size_t)index];
     fwSource_ = "resident";
+    if (!dev.boot && !dev.serial.empty()) { const std::string ps = takePrimed(dev.serial); if (!ps.empty()) fwSource_ = ps; }
     if (dev.boot) {
         std::vector<uint8_t> image; std::string src;
         if (!resolveFirmware(image, src, err)) { close(); return false; }
@@ -590,9 +633,23 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
      *  the drop counters would climb from the first second; the owner gets one sentence on the Setup page instead. */
     linkSpeed_ = libusb_get_device_speed(d);
     {
+        /* ★★★ b101 …AND ON A SLOW LINK, THE REDUCED RATES (Stuart 12-05). USB 2 now opens at rx888::reducedAdcRates();
+         *  only USB 1.1 is refused. A rate the link cannot carry is refused in words — main.cpp / the Mac's Simple mode
+         *  choose the rate from the same plan before the open, so this is only met when the radio moved ports between
+         *  the two (the next start re-plans). */
         const auto lv = rx888::linkVerdict(linkSpeed_);
         if (!lv.ok) { libusb_unref_device(d); err = lv.message; RXLOG("%s", err.c_str()); close(); return false; }
         if (!lv.checked) RXLOG("libusb does not report this RX888's link speed — not checked (watch usbDrops)");
+        const auto lp = rx888::linkPlan(linkSpeed_);
+        offeredAdc_ = lp.rates; linkLimited_ = lp.limited;
+        bool offered = false; for (double r : offeredAdc_) offered |= rx888::near1(r, adcHz);
+        if (!offered) {
+            libusb_unref_device(d);
+            err = std::string("This RX888 is now connected at ") + rx888::linkSpeedName(linkSpeed_) + ", which cannot carry "
+                + usblink::msps(adcHz) + " MS/s - VibeServer restarts it at a rate that fits.";
+            RXLOG("%s", err.c_str()); close(); return false;
+        }
+        if (linkLimited_) RXLOG("%s", rx888::usbRateNote(linkSpeed_, adcHz).c_str());
     }
     const int o = libusb_open(d, &I.h);
     libusb_unref_device(d);
@@ -622,6 +679,7 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
     }
     I.ctl32(rx888::kStopFx3, 0);   // a stream left running by the last program
     adcHz_ = rx888::isAdcRate(adcHz) ? adcHz : rx888::kRateDefault;
+    rates_.clear(); for (double r : offeredAdc_) rates_.push_back((uint32_t)(r / 2));   // ★ b101 this link's (complex)
 
     // ── front end ──
     if (!I.applyGpio()) RXLOG("GPIO write refused");
@@ -904,6 +962,9 @@ void Rx888Source::fillCaps(rx888::CapsView& c) const {
     c.randomiser = o.randomiser; c.dither = o.dither; c.biasHf = o.biasHf; c.ppm = o.ppm;
     c.fwMajor = fwMajor_; c.fwMinor = fwMinor_; c.hwModel = hwModel_; c.fwSource = fwSource_;
     c.agc = agcOn_; c.clockOutHz = clockHz_; c.linkSpeed = linkSpeed_;
+    c.offeredAdc = offeredAdc_; c.linkLimited = linkLimited_;
+    if (linkLimited_ && open_) c.rateNote = rx888::usbRateNote(linkSpeed_, adcHz_);
+    c.stepNote = stepNote();
     c.agcTarget = rx888::Agc::clampTarget(o.agcTargetDbfs);
     if (impl_) {
         {

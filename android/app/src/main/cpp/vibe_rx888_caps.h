@@ -23,10 +23,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cctype>
 #include <cstdlib>
 #include <deque>
 #include <string>
 #include <vector>
+#include "vibe_usb_link.h"   // ★ b101 link speed → allowed rates → words (shared with the USRP)
 
 namespace vibe {
 namespace rx888 {
@@ -88,22 +90,50 @@ inline uint32_t gpioWord(bool randomiser, bool dither, bool biasHf) {
 constexpr double kRefHz       = 27e6;     // the board's crystal into the Si5351
 constexpr double kRateDefault = 64.8e6;   // 0–32.4 MHz (VCO 648 MHz = 27 × 24 ÷ 10: integer PLL AND integer divider)
 constexpr double kRateWide    = 129.6e6;  // 0–64.8 MHz — ADVANCED: twice the USB (259 MB/s), CPU and heat
-/** The ADC rates an owner may choose, default first. */
+/* ★★★ b101 THE REDUCED RATES FOR A USB 2 LINK (Stuart 12-05: "RX888 offer limited rates same for the B210 and other USB 3
+ *  WideBand SDR's"). USB 2 carries ~35 MB/s sustained (vibe_usb_link.h); one RX888 sample is one int16 (2 bytes), so the
+ *  ADC must run at ≤ 17.5 MS/s. Two rates, both a quarter / an eighth of the default so every figure stays exact:
+ *    · 16.2 MS/s — 32.4 MB/s (93 % of the budget): 0–8.1 MHz — LW, MW, 160 / 80 / 60 / 40 m. The default on USB 2.
+ *    · 8.1 MS/s  — 16.2 MB/s (46 %): 0–4.05 MHz — LW, MW, 160 / 80 m. Where 16.2 lost samples (the step-down).
+ *  ★ The clock: both from the same 648 MHz VCO as 64.8 MS/s (27 MHz × 24), ÷ 40 and ÷ 80 — integer PLL and integer
+ *    MultiSynth, the Si5351's lowest-jitter mode (si5351Plan picks them; the firmware's STARTADC is asked for the
+ *    frequency the same way). The LTC2208 is specified from 1 MS/s, so both are inside its range.
+ *  ★ The converter chain (vibe_rx888_dsp.h: fs/4 shift + half-band ÷ 2) is rate-relative — the output is complex fs/2 on
+ *    fs/4 at any ADC rate (8.1 MS/s on 4.05 MHz; 4.05 MS/s on 2.025 MHz) with the same image rejection, scaled: ≥ 70 dB
+ *    over 0.19–7.9 MHz at 16.2 MS/s. Transfers stay 512 KB (a whole number of USB 2's 512-byte packets): 16 ms each at
+ *    16.2 MS/s, 32 ms at 8.1, with the Linux queue of 16 = 259 / 518 ms.
+ *  ★★ THE ALIAS. The MkII's input filter is built for its full rate (~60 MHz); at a reduced ADC rate everything between
+ *     fs/2 and ~60 MHz reaches the ADC and folds back, mirrored, onto 0–fs/2. So the owner is told the span AND to fit a
+ *     low-pass filter at the span (usbRateNote) — without one, 20 m lands on 40 m's neighbours as mirrored ghosts.
+ *  ★ OFFERED ONLY ON A SLOW LINK (usbRates): on USB 3 the radio has its full rates and nothing to fall back to. */
+constexpr double kRateUsb2    = 16.2e6;   // 0–8.1 MHz  — USB 2 (reduced)
+constexpr double kRateUsb2Low = 8.1e6;    // 0–4.05 MHz — USB 2, stepped down
+constexpr double kBytesPerSample = 2.0;   // one int16 real sample on the wire
+/** The ADC rates an owner may choose on a fast link, default first. */
 inline std::vector<double> adcRates() { return { kRateDefault, kRateWide }; }
-inline bool isAdcRate(double hz) { return std::fabs(hz - kRateDefault) < 1.0 || std::fabs(hz - kRateWide) < 1.0; }
+/** ★ b101 the reduced ones, for a link that cannot carry adcRates() — default (the fastest that fits) first. */
+inline std::vector<double> reducedAdcRates() { return { kRateUsb2, kRateUsb2Low }; }
+inline bool near1(double a, double b) { return std::fabs(a - b) < 1.0; }
+inline bool isAdcRate(double hz) {
+    return near1(hz, kRateDefault) || near1(hz, kRateWide) || near1(hz, kRateUsb2) || near1(hz, kRateUsb2Low);
+}
 /** What the server sees after our real→complex stage: complex at fs/2, centred on fs/4, covering 0 … fs/2. */
 struct Output { double rate, centreHz, lowHz, highHz; };
 inline Output outputFor(double adcHz) { return { adcHz / 2.0, adcHz / 4.0, 0.0, adcHz / 2.0 }; }
-/** The complex rate the server is given → the ADC rate behind it (the shim speaks complex rates). */
+/** The complex rate the server is given → the ADC rate behind it (the shim speaks complex rates). Any of the four. */
 inline double adcForOutput(double complexHz) {
-    if (std::fabs(complexHz - kRateWide / 2) < 1.0) return kRateWide;
+    for (double a : { kRateWide, kRateDefault, kRateUsb2, kRateUsb2Low }) if (std::fabs(complexHz - a / 2) < 1.0) return a;
     return kRateDefault;
 }
 /** ★ THE CONFIG's `rate` FOR AN RX888 IS THE COMPLEX RATE the server runs at (what hwinfo's `rates` lists and the Setup
- *  page sends back): 32 400 000 = the default ADC 64.8 MS/s, 64 800 000 = the advanced ADC 129.6 MS/s. 129 600 000 is
- *  accepted too (an owner who typed the ADC figure). Anything else — a stale rate from another radio — is the default. */
+ *  page sends back): 32 400 000 = the default ADC 64.8 MS/s, 64 800 000 = the advanced ADC 129.6 MS/s, and (b101, a USB 2
+ *  link) 8 100 000 = ADC 16.2, 4 050 000 = ADC 8.1. 129 600 000 is accepted too (an owner who typed the ADC figure).
+ *  Anything else — a stale rate from another radio — is the default. ★ The link still decides what runs (ratePlan):
+ *  a reduced rate saved on USB 2 runs at the default on USB 3, and 32.4 MS/s on USB 2 runs at the reduced default. */
 inline double adcRateFromConfig(double hz) {
     if (std::fabs(hz - kRateWide) < 1e3 || std::fabs(hz - kRateWide / 2) < 1e3) return kRateWide;
+    if (std::fabs(hz - kRateUsb2 / 2) < 1e3) return kRateUsb2;
+    if (std::fabs(hz - kRateUsb2Low / 2) < 1e3) return kRateUsb2Low;
     return kRateDefault;
 }
 /** ★ The heat/CPU note the Setup page shows beside 129.6 MS/s — the words live here, with the decision. */
@@ -133,39 +163,95 @@ inline int xfersInFlight(double adcHz, bool usbfsCap = kHostUsbfsCap) {
     return adcHz > 100e6 ? 24 : 16;
 }
 
-/** ★★★ b101 THE USB LINK CHECK (Stuart: "on a USB 2-only phone offer a reduced rate and SAY so — never silently drop
- *  samples"). After the firmware device is open the driver asks libusb what speed it linked at and asks this what to do.
+/** ★★★ b101 THE USB LINK → THE RATES → THE WORDS (vibe_usb_link.h; Stuart 12-05: "RX888 offer limited rates same for the
+ *  B210 and other USB 3 WideBand SDR's"). After the firmware has re-enumerated the radio the driver asks libusb what speed
+ *  it linked at (the bootloader is always USB 2, even on a USB 3 port) and asks this what to offer.
  *  `libusbSpeed` is libusb's enum as an int (0 unknown, 1 low, 2 full, 3 high, 4 super, 5 super-plus, 6 super-plus x2),
  *  so this header stays free of libusb.h and the test can drive every value.
- *  ★★ NO REDUCED RATE, AND WHY (decided b101, evaluated): USB 2 carries ~35–40 MB/s in practice, so the ADC would have to
- *     run at ≤ ~16–18 MS/s. The firmware's STARTADC would clock it there (the LTC2208 is rated from 1 MS/s), but the
- *     RX888 MkII's own input filter is built for the 129.6 MS/s Nyquist (~60 MHz): at 16.2 MS/s everything from 8.1 MHz
- *     to 60 MHz — the upper half of HF, plus any FM that leaks — would fold, mirrored, onto 0–8.1 MHz. That is not a
- *     reduced radio, it is a broken one, unless the owner fits an 8 MHz low-pass first. It would also be a third span
- *     through the locked range, the benchmark, the band plan and background decoding. So USB 2 is REFUSED, in one plain
- *     sentence, rather than offered as something that would look like a faulty receiver.
- *  ★ UNKNOWN (a host libusb that cannot tell) is allowed, with a note in the log: refusing a radio that may well be on
- *    USB 3 would be worse than the drop counters that would then say so. */
+ *  ★ HISTORY: the first b101 cut REFUSED USB 2 outright ("no reduced rate" — the alias argument below). Stuart chose the
+ *    other way: offer the reduced rates and SAY so, alias warning and filter advice included. USB 1.1 is still refused —
+ *    nothing wideband fits ~1 MB/s.
+ *  ★ UNKNOWN (a host libusb that cannot tell) is allowed at the full rates, with a note in the log: refusing a radio that
+ *    may well be on USB 3 would be worse than the drop counters (and the step-down judge) that would then say so. */
 struct LinkVerdict {
     bool ok = true;            // open it
     bool checked = true;       // false = the speed was not reported (ok, unverified)
+    bool limited = false;      // ★ b101 a slow link: only reducedAdcRates()
     double maxAdcHz = kRateWide;
-    std::string message;       // empty when ok; else the owner's sentence (Setup page radio status)
+    std::string message;       // refused: the owner's sentence (Setup page radio status); limited: usbRateNote
 };
-inline const char* linkSpeedName(int s) {
-    switch (s) { case 1: return "USB 1.1 low speed"; case 2: return "USB 1.1"; case 3: return "USB 2";
-                 case 4: return "USB 3 (5 Gb/s)"; case 5: return "USB 3 (10 Gb/s)"; case 6: return "USB 3 (20 Gb/s)";
-                 default: return "unknown"; }
+inline const char* linkSpeedName(int s) { return usblink::speedName(s); }
+/** The ADC rates this link can carry: adcRates() on USB 3 (or unknown), reducedAdcRates() on USB 2, none on USB 1.1. */
+inline usblink::Plan linkPlan(int libusbSpeed) {
+    return usblink::plan(libusbSpeed, adcRates(), reducedAdcRates(), kBytesPerSample);
+}
+/** ★ THE OWNER'S SENTENCE FOR A REDUCED RATE — the link, why, the span, the alias and the filter, the fix. Pure ASCII
+ *  (it travels in hwinfo JSON and the status file). */
+inline std::string usbRateNote(int libusbSpeed, double adcHz) {
+    const std::string span = usblink::msps(adcHz / 2);
+    return std::string("This RX888 is connected at ") + linkSpeedName(libusbSpeed)
+         + ", which carries about 35 MB/s - not enough for its full 64.8 MS/s (130 MB/s). It runs at a reduced "
+         + usblink::msps(adcHz) + " MS/s instead and receives 0-" + span + " MHz. Its input filter is built for the full "
+           "rate, so signals above " + span + " MHz still reach it and fold back into 0-" + span + " MHz, mirrored: fit a "
+         + (adcHz > 12e6 ? "8 MHz" : "4 MHz") + " low-pass filter in front of it. For all of HF, plug it into a USB 3 port "
+           "(usually blue or marked SS) with a USB 3 cable.";
+}
+/** ★ …AND WHEN THE LINK COULD NOT CARRY EVEN THAT: the step-down, said (DropJudge fired at `fromHz`). */
+inline std::string stepDownNote(double fromHz, double toHz, const std::string& why) {
+    return std::string("It lost samples at ") + usblink::msps(fromHz) + " MS/s on this link"
+         + (why.empty() ? std::string() : " (" + why + ")") + ", so VibeServer stepped it down to " + usblink::msps(toHz)
+         + " MS/s (0-" + usblink::msps(toHz / 2) + " MHz). Choosing another rate tries again.";
+}
+/** At the lowest rate and still losing samples: nothing lower to step to — said, never hidden. */
+inline std::string stillDroppingNote(double adcHz, const std::string& why) {
+    return std::string("It is still losing samples at ") + usblink::msps(adcHz) + " MS/s"
+         + (why.empty() ? std::string() : " (" + why + ")")
+         + " - the USB 2 port is shared with other devices or this computer is busy. A USB 3 port cures it.";
 }
 inline LinkVerdict linkVerdict(int libusbSpeed) {
     LinkVerdict v;
-    if (libusbSpeed >= 4) return v;                                   // SuperSpeed or faster: both rates
-    if (libusbSpeed <= 0) { v.checked = false; return v; }            // not reported: allowed, unverified
-    v.ok = false; v.maxAdcHz = 0;
-    v.message = std::string("This RX888 is connected at ") + linkSpeedName(libusbSpeed)
-              + " speed, which cannot carry its 130 MB/s stream - plug it into a USB 3 port (usually blue or marked SS) "
-                "with a USB 3 cable, directly or through a USB 3 hub.";
+    const auto p = linkPlan(libusbSpeed);
+    v.checked = p.checked;
+    if (!p.ok) {
+        v.ok = false; v.maxAdcHz = 0;
+        v.message = std::string("This RX888 is connected at ") + linkSpeedName(libusbSpeed)
+                  + " speed, which cannot carry even its reduced USB 2 rate - plug it into a USB 3 port (usually blue or "
+                    "marked SS) with a USB 3 cable, directly or through a USB 3 hub.";
+        return v;
+    }
+    v.limited = p.limited;
+    v.maxAdcHz = *std::max_element(p.rates.begin(), p.rates.end());
+    if (v.limited) v.message = usbRateNote(libusbSpeed, p.rates.front());
     return v;
+}
+/** ★★★ THE RATE TO RUN, decided BEFORE the radio opens (main.cpp locks the range from it; the Mac's Simple mode the same):
+ *  the link's offered rates, less a remembered step-down (`capAdcHz`, vibe_usb_link.h readCap), then the owner's saved
+ *  rate if offered, else the highest offered below it, else the link's default. */
+struct RatePlan {
+    bool ok = true, checked = true, limited = false, stepped = false;
+    int speed = 0;
+    std::vector<double> adcRates;   // offered on this link (after the cap), default first
+    double adcHz = kRateDefault;    // the one to run
+    std::string note;               // empty, or the owner's words (limited / stepped / refused)
+};
+inline RatePlan ratePlan(int libusbSpeed, double configRate, const usblink::Cap& cap = usblink::Cap{}) {
+    RatePlan r; r.speed = libusbSpeed;
+    const auto p = linkPlan(libusbSpeed);
+    r.checked = p.checked;
+    if (!p.ok) { r.ok = false; r.adcRates.clear(); r.adcHz = 0; r.note = linkVerdict(libusbSpeed).message; return r; }
+    r.limited = p.limited;
+    r.adcRates = usblink::capped(p.rates, cap.capHz);
+    r.stepped = cap.capHz > 0 && r.adcRates.size() < p.rates.size();
+    r.adcHz = usblink::pick(r.adcRates, configRate > 0 ? adcRateFromConfig(configRate) : kRateDefault);
+    if (r.limited) r.note = usbRateNote(libusbSpeed, r.adcHz);
+    if (r.stepped) r.note += (r.note.empty() ? "" : " ") + stepDownNote(cap.fromHz, r.adcHz, "");
+    return r;
+}
+/** The remembered step-down's file for a radio, beside the config (`dir`): rx888-rate-cap-<serial>. */
+inline std::string capPath(const std::string& dir, const std::string& serial) {
+    std::string tag;
+    for (char c : serial) if (std::isalnum((unsigned char)c) || c == '-' || c == '_') tag += c;
+    return dir.empty() ? std::string() : dir + "/rx888-rate-cap-" + (tag.empty() ? std::string("radio") : tag);
 }
 /** ★★ b101 THE CONVERTER'S SLACK, BY TIME (2026-12-04). Extra buffers for the converter's queue (not submitted, so not
  *  counted by usbfs): what lies between a completed transfer and the oldest-dropped rule. It was 8 at every rate — 32 ms
@@ -688,12 +774,26 @@ struct CapsView {
     unsigned clipWinPerMin = 0;            // clipping windows in the last minute
     double stableS = -1;                   // seconds since the last clipping window (−1 none yet)
     int linkSpeed = 0;                     // ★ b101 libusb's speed enum for the open radio (linkSpeedName)
+    // ★★ b101 the link's rates and the owner's words (ratePlan / the step-down judge)
+    std::vector<double> offeredAdc;        // empty = adcRates() (not open yet)
+    bool linkLimited = false;
+    std::string rateNote;                  // the reduced rate, said (usbRateNote) — empty on USB 3
+    std::string stepNote;                  // a step-down or still-dropping, said — empty when none
 };
 inline std::string fmt(const char* f, double v) { char b[64]; std::snprintf(b, sizeof b, f, v); return b; }
 inline std::string capsJson(const CapsView& c) {
     std::string j = "{";
     j += "\"adcRate\":" + fmt("%.0f", c.adcRate);
-    j += ",\"adcRates\":[" + fmt("%.0f", kRateDefault) + "," + fmt("%.0f", kRateWide) + "]";
+    {   // ★★ b101 the rates THIS link offers (the reduced ones on USB 2), default first
+        const std::vector<double> ar = c.offeredAdc.empty() ? adcRates() : c.offeredAdc;
+        j += ",\"adcRates\":[";
+        for (size_t i = 0; i < ar.size(); ++i) { if (i) j += ","; j += fmt("%.0f", ar[i]); }
+        j += "]";
+    }
+    auto q = [](const std::string& in) { std::string o; for (char ch : in) { if (ch == '"' || ch == '\\') o += '\\'; if ((unsigned char)ch >= 0x20) o += ch; } return o; };
+    j += ",\"linkLimited\":" + std::string(c.linkLimited ? "true" : "false");
+    if (!c.rateNote.empty()) j += ",\"rateNote\":\"" + q(c.rateNote) + "\"";
+    if (!c.stepNote.empty()) j += ",\"stepNote\":\"" + q(c.stepNote) + "\"";
     j += ",\"wideRateNote\":\"" + std::string(wideRateNote()) + "\"";
     j += ",\"randomiser\":" + std::string(c.randomiser ? "true" : "false");
     j += ",\"dither\":" + std::string(c.dither ? "true" : "false");

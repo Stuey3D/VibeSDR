@@ -621,29 +621,125 @@ int main() {
            "drops " + std::to_string(deep.drops));
     }
 
-    /* ★★★ b101 THE USB LINK CHECK (vibe_rx888_caps.h linkVerdict): libusb's speed → open or refuse, and the sentence. */
-    std::printf("== USB link check\n");
+    /* ★★★ b101 THE USB LINK CHECK (vibe_rx888_caps.h linkVerdict / ratePlan, vibe_usb_link.h): libusb's speed → the
+     *  rates offered, the rate run, the owner's words — and the step-down judge (Stuart 12-05: "RX888 offer limited rates
+     *  same for the B210 and other USB 3 WideBand SDR's"). */
+    std::printf("== USB link → rates → words\n");
     {
         for (int sp : {4, 5, 6}) {
             const auto v = rx888::linkVerdict(sp);
-            ok(v.ok && v.checked && v.message.empty() && v.maxAdcHz == rx888::kRateWide,
-               ("SuperSpeed (" + std::string(rx888::linkSpeedName(sp)) + "): open, both ADC rates").c_str());
-        }
-        for (int sp : {1, 2, 3}) {
-            const auto v = rx888::linkVerdict(sp);
-            ok(!v.ok && v.maxAdcHz == 0 && !v.message.empty(), ("below USB 3 (" + std::string(rx888::linkSpeedName(sp)) + "): refused, no reduced rate").c_str());
+            ok(v.ok && v.checked && !v.limited && v.message.empty() && v.maxAdcHz == rx888::kRateWide,
+               ("SuperSpeed (" + std::string(rx888::linkSpeedName(sp)) + "): open, both full ADC rates").c_str());
         }
         const auto u2 = rx888::linkVerdict(3);
-        ok(u2.message.find("USB 2") != std::string::npos && u2.message.find("USB 3 port") != std::string::npos
-           && u2.message.find('\n') == std::string::npos && u2.message.find('"') == std::string::npos
-           && std::count(u2.message.begin(), u2.message.end(), '.') == 1 && u2.message.back() == '.',
-           "USB 2: one plain sentence that names the link and the fix", u2.message);
+        ok(u2.ok && u2.limited && u2.maxAdcHz == rx888::kRateUsb2, "USB 2: opened at the reduced rates (16.2 MS/s top), not refused");
+        ok(u2.message.find("USB 2") != std::string::npos && u2.message.find("16.2 MS/s") != std::string::npos
+           && u2.message.find("0-8.1 MHz") != std::string::npos && u2.message.find("fold back") != std::string::npos
+           && u2.message.find("8 MHz low-pass") != std::string::npos && u2.message.find("USB 3 port") != std::string::npos
+           && u2.message.find('\n') == std::string::npos && u2.message.find('"') == std::string::npos,
+           "USB 2: the words name the link, the reduced rate, the span, the alias, the filter and the fix", u2.message);
+        bool ascii = true; for (unsigned char ch : u2.message) ascii &= ch < 0x80;
+        ok(ascii, "the sentence is plain ASCII (status file + hwinfo JSON)");
+        for (int sp : {1, 2}) {
+            const auto v = rx888::linkVerdict(sp);
+            ok(!v.ok && v.maxAdcHz == 0 && v.message.find("USB 3 port") != std::string::npos,
+               ("USB 1.1 (" + std::string(rx888::linkSpeedName(sp)) + "): refused — nothing fits ~1 MB/s").c_str());
+        }
         const auto unk = rx888::linkVerdict(0);
-        ok(unk.ok && !unk.checked && unk.message.empty(), "speed not reported: opened, marked unverified (never a false refusal)");
+        ok(unk.ok && !unk.checked && !unk.limited && unk.message.empty(), "speed not reported: opened at the full rates, unverified");
+
+        // the plan: what each link offers, what runs for each saved rate
+        auto has = [](const std::vector<double>& v, double x) { for (double r : v) if (std::fabs(r - x) < 1) return true; return false; };
+        const auto p3 = rx888::ratePlan(4, 32.4e6), p3w = rx888::ratePlan(4, 64.8e6), p3r = rx888::ratePlan(4, 8.1e6);
+        ok(p3.adcHz == 64.8e6 && p3w.adcHz == 129.6e6 && p3r.adcHz == 64.8e6 && !p3.limited && p3.note.empty()
+           && p3.adcRates.size() == 2 && !has(p3.adcRates, 16.2e6),
+           "USB 3: the saved rate runs; a reduced rate saved on USB 2 runs the normal default; no reduced rate offered");
+        const auto p2 = rx888::ratePlan(3, 32.4e6), p2w = rx888::ratePlan(3, 64.8e6), p2l = rx888::ratePlan(3, 4.05e6), p2n = rx888::ratePlan(3, 0);
+        ok(p2.adcHz == 16.2e6 && p2w.adcHz == 16.2e6 && p2l.adcHz == 8.1e6 && p2n.adcHz == 16.2e6 && p2.limited
+           && p2.adcRates.size() == 2 && has(p2.adcRates, 8.1e6) && !has(p2.adcRates, 64.8e6) && !p2.note.empty(),
+           "USB 2: 64.8 / 129.6 saved → 16.2 MS/s; 8.1 saved → 8.1; nothing saved → 16.2; the note is set");
+        ok(rx888::ratePlan(2, 32.4e6).ok == false && rx888::ratePlan(2, 32.4e6).adcHz == 0, "USB 1.1: no plan (refused)");
+        for (double adc : {16.2e6, 8.1e6}) {
+            ok(usblink::fits(adc, rx888::kBytesPerSample, 3) && !usblink::fits(64.8e6, rx888::kBytesPerSample, 3),
+               (usblink::msps(adc) + " MS/s fits USB 2's 35 MB/s; 64.8 does not").c_str(),
+               f2(adc * 2 / 1e6, "%.1f") + " MB/s");
+            const auto o = rx888::outputFor(adc);
+            ok(o.rate == adc / 2 && o.centreHz == adc / 4 && o.highHz == adc / 2 && rx888::adcForOutput(o.rate) == adc
+               && rx888::adcRateFromConfig(o.rate) == adc && rx888::isAdcRate(adc),
+               (usblink::msps(adc) + " MS/s → complex " + usblink::msps(adc / 2) + " on " + usblink::msps(adc / 4) + " MHz, and back").c_str());
+            const auto pl = rx888::si5351Plan(adc, 0);
+            ok(pl.ok && pl.pll.b == 0 && std::fabs(pl.vcoHz - 648e6) < 1 && std::fabs(pl.outHz - adc) < 0.01 && pl.msDiv % 2 == 0,
+               (usblink::msps(adc) + " MS/s: Si5351 648 MHz ÷ " + std::to_string(pl.msDiv) + " (integer PLL, even integer MultiSynth)").c_str());
+            const auto pp = rx888::si5351Plan(adc, 37.5);
+            ok(pp.ok && std::fabs(rx888::si5351Decode(pp.refHz, pp.pll, pp.ms) - adc) < 0.05, (usblink::msps(adc) + " MS/s with +37.5 ppm: exact").c_str());
+            const int inf = rx888::xfersInFlight(adc, true), sp = rx888::xfersSpare(adc);
+            const double ms = inf * (double)rx888::kXferBytes / 2.0 / adc * 1e3;
+            ok(inf * rx888::kXferBytes <= 16 * 1024 * 1024 && sp >= 8 && ms >= 250 && rx888::kXferBytes % 512 == 0,
+               (usblink::msps(adc) + " MS/s: transfers within usbfs, whole USB 2 packets, ≥ 250 ms queued").c_str(), f2(ms, "%.0f") + " ms");
+        }
+        ok(rx888::usbRateNote(3, 8.1e6).find("4 MHz low-pass") != std::string::npos && rx888::usbRateNote(3, 8.1e6).find("0-4.05 MHz") != std::string::npos,
+           "8.1 MS/s: a 4 MHz low-pass and 0-4.05 MHz");
+
+        // the remembered step-down
+        const std::string capF = "/tmp/vibe-test-rx888-cap-" + std::to_string((long long)std::chrono::steady_clock::now().time_since_epoch().count());
+        usblink::Cap cap; cap.capHz = 8.1e6; cap.fromHz = 16.2e6; cap.speed = 3; cap.savedRate = 32.4e6;
+        ok(usblink::writeCap(capF, cap), "the step-down is written beside the config");
+        const auto rc = usblink::readCap(capF, 3, 32.4e6);
+        const auto ps = rx888::ratePlan(3, 32.4e6, rc);
+        ok(rc.capHz == 8.1e6 && ps.adcHz == 8.1e6 && ps.stepped && ps.adcRates.size() == 1
+           && ps.note.find("stepped it down to 8.1 MS/s") != std::string::npos,
+           "same link, same saved rate: it runs at the step-down, and says so", ps.note.substr(ps.note.size() > 90 ? ps.note.size() - 90 : 0));
+        ok(usblink::readCap(capF, 3, 64.8e6).capHz == 0 && std::fopen(capF.c_str(), "r") == nullptr,
+           "another saved rate: the step-down is forgotten (file removed)");
+        usblink::writeCap(capF, cap);
+        ok(usblink::readCap(capF, 4, 32.4e6).capHz == 0 && rx888::ratePlan(4, 32.4e6, usblink::readCap(capF, 4, 32.4e6)).adcHz == 64.8e6,
+           "moved to USB 3: forgotten, full rate again");
+        std::remove(capF.c_str());
+        ok(usblink::stepDown(rx888::reducedAdcRates(), 16.2e6) == 8.1e6 && usblink::stepDown(rx888::reducedAdcRates(), 8.1e6) == 0,
+           "the step-down ladder: 16.2 → 8.1 → nothing lower");
+        ok(usblink::linkBound(16.2e6, 2, 3) && !usblink::linkBound(8.1e6, 2, 3) && !usblink::linkBound(64.8e6, 2, 4),
+           "link-bound: 16.2 on USB 2 yes; 8.1 on USB 2 no (a drop there is the host's); USB 3 never");
+
+        // the judge
+        {
+            usblink::DropJudge j; const double fs = 16.2e6;
+            uint64_t smp = 0; bool fired = false;
+            for (int t = 0; t < 120 && !fired; ++t) { smp += (uint64_t)fs; fired = j.feed(t, 0, smp, fs); }
+            ok(!fired, "a clean stream: the judge never fires (2 min)");
+            j.reset(); smp = 0; fired = false; uint64_t drops = 0; int at = -1;
+            for (int t = 0; t < 120 && !fired; ++t) { smp += (uint64_t)fs; if (t == 5 || t == 6 || t == 7) drops++; fired = j.feed(t, drops, smp, fs); }
+            ok(!fired, "drops while it settles (the first 20 s) are not judged");
+            j.reset(); smp = 0; fired = false; drops = 0;
+            for (int t = 0; t < 120 && !fired; ++t) { smp += (uint64_t)fs; if (t == 30 || t == 50 || t == 70) drops++; fired = j.feed(t, drops, smp, fs); if (fired) at = t; }
+            ok(fired && at == 70 && j.why.find("3 buffers") != std::string::npos, "3 drops inside a minute: fires", j.why);
+            j.reset(); smp = 0; fired = false; drops = 0;
+            for (int t = 0; t < 200 && !fired; ++t) { smp += (uint64_t)fs; if (t % 40 == 30) drops++; fired = j.feed(t, drops, smp, fs); }
+            ok(!fired, "a drop every 40 s (2 a minute): under the bar, not fired");
+            j.reset(); smp = 0; fired = false;
+            for (int t = 0; t < 120 && !fired; ++t) { smp += (uint64_t)(fs * (t > 25 ? 0.95 : 1.0)); fired = j.feed(t, 0, smp, fs); }
+            ok(fired && j.why.find("% of the samples") != std::string::npos, "95 % of the samples arriving (FIFO overflow, no error): fires", j.why);
+            j.reset(); smp = 0; fired = false;
+            for (int t = 0; t < 120 && !fired; ++t) { smp += (uint64_t)(fs * 0.99); fired = j.feed(t, 0, smp, fs); }
+            ok(!fired, "99 % (host clock jitter, transfer granularity): not fired");
+            j.reset(); smp = 0; fired = false; drops = 0;
+            for (int t = 0; t < 120 && !fired; ++t) {
+                if (t == 40) { smp = 0; drops = 0; }   // a reopen: the counters start again
+                smp += (uint64_t)fs; if (t == 35 || t == 45 || t == 50) drops++;
+                fired = j.feed(t, drops, smp, fs);
+            }
+            ok(!fired, "a reopen (counters back to zero) starts the judge again");
+        }
         rx888::CapsView c; c.linkSpeed = 4;
         const std::string j = rx888::capsJson(c);
-        ok(j.find("\"usbLink\":\"USB 3 (5 Gb/s)\"") != std::string::npos && j.find("\"fwDir\":\"") != std::string::npos,
-           "hwinfo says the link and this host's firmware folder");
+        ok(j.find("\"usbLink\":\"USB 3 (5 Gb/s)\"") != std::string::npos && j.find("\"fwDir\":\"") != std::string::npos
+           && j.find("\"linkLimited\":false") != std::string::npos && j.find("rateNote") == std::string::npos,
+           "hwinfo says the link and this host's firmware folder; no note on USB 3");
+        rx888::CapsView c2; c2.linkSpeed = 3; c2.offeredAdc = rx888::reducedAdcRates(); c2.linkLimited = true;
+        c2.rateNote = rx888::usbRateNote(3, 16.2e6); c2.stepNote = rx888::stepDownNote(16.2e6, 8.1e6, "3 buffers were lost in the last minute");
+        const std::string j2 = rx888::capsJson(c2);
+        ok(j2.find("\"adcRates\":[16200000,8100000]") != std::string::npos && j2.find("\"linkLimited\":true") != std::string::npos
+           && j2.find("\"rateNote\":\"This RX888 is connected at USB 2") != std::string::npos && j2.find("\"stepNote\":\"It lost samples at 16.2") != std::string::npos,
+           "hwinfo on USB 2: the reduced rates, limited, the note and the step-down");
     }
 
     std::printf("\n%d checks, %d failed\n", checks, failures);
