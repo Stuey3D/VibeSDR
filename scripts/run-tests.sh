@@ -212,7 +212,8 @@ flags_for() {
     test-fd-radio-recovery) echo "-DVIBE_HAS_HACKRF -DVIBE_HACKRF_HAS_FD -DVIBE_HAVE_AIRSPY -I android/app/src/main/cpp/libairspy -lpthread" ;;
     # ★★★ b101 gain writes off the sample path (vibe_gain_worker.h): HF+, HackRF and R2/Mini against stub libraries whose
     #    gain calls sleep 50–200 ms, a simulated 8-buffer IQ queue and a DSP taking modeMtx per buffer — no capture loss.
-    test-gain-worker) echo "-O1 -DVIBE_HAVE_AIRSPYHF -DVIBE_AIRSPYHF_HAS_FD -DVIBE_HAS_HACKRF -DVIBE_HACKRF_HAS_FD -DVIBE_HAVE_AIRSPY -I android/app/src/main/cpp/libairspyhf -I android/app/src/main/cpp/libairspy -lpthread" ;;
+    #    ★ 12-05 + the SDRplay RSP against a stub sdrplay_api (VIBE_SDRPLAY_STUB_API): Updates off the caller, AGC events kept.
+    test-gain-worker) echo "-O1 -DVIBE_HAVE_AIRSPYHF -DVIBE_AIRSPYHF_HAS_FD -DVIBE_HAS_HACKRF -DVIBE_HACKRF_HAS_FD -DVIBE_HAVE_AIRSPY -DVIBE_HAVE_SDRPLAY -DVIBE_SDRPLAY_STUB_API -I android/app/src/main/cpp/libairspyhf -I android/app/src/main/cpp/libairspy -I vendor/openrsp/include -lpthread" ;;
     # ★★ FT8's extra passes, their CPU gate and the capture-clock slot (2026-10-05) — optimised, it times passes.
     test-ft8-passes)       echo "-O2 -I android/app/src/main/cpp/ft8_lib" ;;
     # ★★ FT8's fast kernels against ft8_lib's originals, bit for bit (2026-10-25) — the server's -O2.
@@ -549,7 +550,7 @@ deps_for() {
     test-airspyhf-restart) echo "android/app/src/main/cpp/airspyhf_source.cpp" ;;
     # ★★ The same recovery for the HackRF and the R2/Mini — dup ownership, deadline release, fresh-fd replay.
     test-fd-radio-recovery) echo "android/app/src/main/cpp/hackrf_source.cpp android/app/src/main/cpp/airspy_source.cpp" ;;
-    test-gain-worker) echo "android/app/src/main/cpp/airspyhf_source.cpp android/app/src/main/cpp/hackrf_source.cpp android/app/src/main/cpp/airspy_source.cpp" ;;
+    test-gain-worker) echo "android/app/src/main/cpp/airspyhf_source.cpp android/app/src/main/cpp/hackrf_source.cpp android/app/src/main/cpp/airspy_source.cpp android/app/src/main/cpp/sdrplay_source.cpp" ;;
     test-parent-watch)  echo "$SRC/parent_watch.cpp" ;;
     # ★★ The pocket image's daemon side: captive answers, the first-run claim, the Wi-Fi request.
     test-pocket)        echo "$SRC/pocket.cpp" ;;

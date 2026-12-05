@@ -204,6 +204,17 @@ Api& api() {
     static Api a;
     static std::once_flag once;
     std::call_once(once, [&]{
+#if defined(VIBE_SDRPLAY_STUB_API)
+        /* ★ TESTS ONLY (vibeserver/test-gain-worker.cpp): the API is the test's own stub functions, linked in — never a
+         *   library from disk. No build that ships defines this. */
+        a.Open = &sdrplay_api_Open; a.Close = &sdrplay_api_Close; a.GetDevices = &sdrplay_api_GetDevices;
+        a.SelectDevice = &sdrplay_api_SelectDevice; a.ReleaseDevice = &sdrplay_api_ReleaseDevice;
+        a.GetDeviceParams = &sdrplay_api_GetDeviceParams; a.Init = &sdrplay_api_Init; a.Uninit = &sdrplay_api_Uninit;
+        a.Update = &sdrplay_api_Update; a.Lock = &sdrplay_api_LockDeviceApi; a.Unlock = &sdrplay_api_UnlockDeviceApi;
+        a.GetErrorString = &sdrplay_api_GetErrorString;
+        a.ok = true;
+        return;
+#endif
 #if defined(__APPLE__)
         const std::string contents = macBundleContents();
 #endif
@@ -850,10 +861,12 @@ void SdrplaySource::close() {
      *     mutex is recursive, so reopen() closing its own device is unaffected; the release
      *     simply waits its turn and then closes whatever the reopen left. */
     if (!impl_) { open_ = false; return; }
-    std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
     /* ★ b101 a gain write still waiting on the worker belongs to THIS device and its parameter block — dropped, never
-     *  run into the next open() (which builds its struct without the lock). The shim re-applies its settings after. */
+     *  run into the next open() (which builds its struct without the lock). The shim re-applies its settings after.
+     *  ★ Bumped BEFORE taking api_mtx: the worker re-takes the lock between its jobs faster than a waiting close() is
+     *    woken, so bumping after it let ten queued writes through first (test-gain-worker, 12-05). */
     gEpoch_.fetch_add(1, std::memory_order_relaxed);
+    std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
     if (impl_->streaming) {
         const sdrplay_api_ErrT ue = api().Uninit(impl_->dev.dev);
         if (ue == sdrplay_api_ServiceNotResponding) serviceDead_.store(true, std::memory_order_relaxed);
