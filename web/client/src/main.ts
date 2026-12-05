@@ -14,6 +14,7 @@ import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
+import { bandCrossingMessage, parseBandConditions, vibeConditionsTail, EMPTY_BAND_CONDITIONS, BAND_CONDITIONS_REFRESH_MS, type BandConditions } from '../../../src/utils/bandCrossing';   // ★★ shared with the app (b101 12-05)
 import { WF_BRIGHT_V, WF_BRIGHT_V_KEY, migrateWfBright, readWfBrightView, wfBrightLabel } from '../../../src/utils/wfBright';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
 import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../../../src/services/meshNets';   // ★★ beta98
@@ -5295,17 +5296,14 @@ let logoFromIdentity = false;
  *  arrive after it had gone. Refreshed on the same slow timer that feeds the landing page.
  *  ★ The app does exactly this for UberSDR (SDRScreen's showBandNotif reads getBandSnrDb), so a
  *    listener sees the same thing on the web client as on their phone (Stuart, 2026-08-06). */
-let bandCond: { measured: Record<string, number>; predicted: Record<string, string> } =
-  { measured: {}, predicted: {} };
+let bandCond: BandConditions = EMPTY_BAND_CONDITIONS;
 
 async function refreshBandConditions(): Promise<void> {
   try {
     const r = await fetch(readAuthUrl(P('/vibeserver/conditions')), { cache: 'no-store' });
     if (!r.ok) return;
-    const j = await r.json();
-    const m: Record<string, number> = {};
-    for (const x of (j.measured || [])) m[x.band] = x.snrDb;
-    bandCond = { measured: m, predicted: j.solar?.bands || {} };
+    const c = parseBandConditions(await r.json());
+    if (c) bandCond = c;
   } catch { /* leave the previous reading; a stale one is better than none */ }
 }
 
@@ -5440,13 +5438,6 @@ function vtsHoldFor(ms: number) {
   vtsHideTimer = setTimeout(() => { vtsHideTimer = null; updateVts(); }, ms);
 }
 
-function fmtBandFreq(hz: number): string {
-  if (hz >= 1_000_000) {
-    const mhz = hz / 1_000_000;
-    return (mhz === Math.floor(mhz) ? mhz.toFixed(0) : mhz.toFixed(mhz < 10 ? 3 : 1)) + ' MHz';
-  }
-  return Math.round(hz / 1000) + ' kHz';
-}
 
 /** ★★★ ONE TRANSIENT SLOT IN THE VTS, not a new popup per thing we want to say.
  *
@@ -5558,22 +5549,9 @@ function checkBandCrossing(hz: number) {
    * ★ Dropped rather than queued: vtsBandKey is already latched above, and the band is written
    *   along the top of the spectrum anyway. The explanation has one chance; the band does not. */
   if (vtsNoticeKey) return;
-  vtsBandMsg = `${p.name} · ${fmtBandFreq(p.lo)}–${fmtBandFreq(p.hi)}`
-             + (bands.length > 1 && region ? ` (ITU R${region})` : '');
-  // ★★★ AND WHAT THE BAND IS DOING, when this receiver has something to say about it. The
-  //     measured figure is THIS aerial right now, so it is the part worth leading with; the
-  //     prediction follows as context. Silent for a band we do not measure — an FM profile has
-  //     nothing to report about HF, and inventing a verdict would be worse than saying nothing.
-  const lbl = p.bandLabel || '';
-  const meas = lbl ? bandCond.measured[lbl] : undefined;
-  const pred = lbl ? bandCond.predicted[lbl] : undefined;
-  if (meas !== undefined) {
-    const word = meas >= 15 ? 'Excellent' : meas >= 9 ? 'Good' : meas >= 4 ? 'Fair' : 'Poor';
-    vtsBandMsg += ` — Conditions: Predicted: ${pred || '—'}`
-                + ` / Actual: ${word} (${meas.toFixed(0)} dB)`;
-  } else if (pred) {
-    vtsBandMsg += ` — Conditions: Predicted: ${pred}`;
-  }
+  // ★★ AND WHAT THE BAND IS DOING, when this receiver has something to say about it — the sentence is
+  //    built in src/utils/bandCrossing.ts, which the app's showBandNotif uses too (b101 audit 12-05).
+  vtsBandMsg = bandCrossingMessage(p, bands.length > 1, region, vibeConditionsTail(bandCond, p.bandLabel || undefined));
   vtsBandSub = bands.slice(1).map(b => b.name).join('  │  ');
   vtsBandUntil = Date.now() + VTS_BAND_MS;
   vtsHoldFor(VTS_BAND_MS + 60);      // ★ re-render when it expires, or it never disappears
@@ -25629,7 +25607,7 @@ if (VIEW_TAB) {
 // ★ Slow on purpose: this is a one-minute rolling median on the server, so polling faster would
 //   re-fetch a figure that has not moved. It also keeps working after the splash is dismissed,
 //   which is when the VTS needs it.
-setInterval(() => { if (VIEW_TAB !== 'amateur') void refreshBandConditions(); }, 60000);   // ★ 11-30 not in the map's own tab
+setInterval(() => { if (VIEW_TAB !== 'amateur') void refreshBandConditions(); }, BAND_CONDITIONS_REFRESH_MS);   // ★ 11-30 not in the map's own tab
 setInterval(() => {
   const sp = document.getElementById('splash');
   if (sp && !sp.classList.contains('hidden')) drawSplashSpectrogram();

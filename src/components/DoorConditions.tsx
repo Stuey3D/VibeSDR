@@ -12,10 +12,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { withReadAuth } from '../services/vibeAuth';
+import { conditionWord } from '../utils/bandCrossing';
 import { useGlassTheme, type PopupTokens } from './PopupShell';
 
 type Cond = { measured: { band: string; snrDb: number }[]; solar?: { sfi?: number; kp?: number; bands?: Record<string, string> } };
-const rate = (db: number) => db >= 15 ? 'Excellent' : db >= 9 ? 'Good' : db >= 4 ? 'Fair' : 'Poor';
+const rate = conditionWord;   // ★ the web's 15 / 9 / 4 dB words, one copy (utils/bandCrossing)
 
 export default function DoorConditions({ base, readAuth = '' }: { base: string; readAuth?: string }) {
   const pt = useGlassTheme();

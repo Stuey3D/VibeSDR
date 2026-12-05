@@ -356,10 +356,12 @@ import { binauralAmShown, binauralIqShown, binauralRestate, binauralServerIq, bi
          sigFamily, type BinauralCaps, type LrFeature } from '../services/binauralModes';   // ★★ b101 Binaural AM / I/Q
 import { isoToFlag, validIso } from '../services/rdsCountry';
 import CenterVfoButton from '../components/CenterVfoButton';
+import { getVibeConditions, refreshVibeConditions } from '../services/bandConditions';   // ★★ b101 band-crossing conditions
+import { bandCrossingMessage, vibeConditionsTail } from '../utils/bandCrossing';
 import PasswordModal from '../components/PasswordModal';
 import {
   fetchBookmarks, findNearest, findNextBookmark,
-  fmtBandFreq, deriveItuRegion, refreshBandSnr, getBandSnrDb, propCondition,
+  deriveItuRegion, refreshBandSnr, getBandSnrDb, propCondition,
   fetchUiConfig, fetchReceiverInfo,
   VTS_ON_HZ, searchStations, type ServerBookmark, type ServerBand,
   type ServerUiConfig, type ReceiverInfo,
@@ -14678,6 +14680,8 @@ export default function SDRScreen({ route, navigation }: Props) {
          .catch(() => {});
       };
       load();
+      // ★★ The band-crossing conditions, read once on arrival so the first crossing can say them (b101 12-05).
+      if (isRemoteShim && connectBase && st === 'vibeserver') refreshVibeConditions(connectBase, radioAuthRef.current || route.params.authSuffix || '');
       /* ★★★ NO TIMER (Stuart, 2026-10-10: "They should only fetch on first load and then when the search bar is used or
        *  bookmarks menu opened"). This polled every 30 s — 307 KB a time from the XCover after the UK ATC import. A
        *  learned station is only SEEN on the frequency card (search + bookmarks), so the card's opening re-asks
@@ -15381,33 +15385,38 @@ export default function SDRScreen({ route, navigation }: Props) {
      *   lesson is the bar needs ONE owner, not three guards; this is the guard until it has one. */
     if (Date.now() < vtsNoticeUntil.current) return;
     const primary = bands[0];
-    const range = `${fmtBandFreq(primary.lo)}–${fmtBandFreq(primary.hi)}`;
-    let cond: string | null = null;
+    let tail = '';
     let color: string | undefined;
-    // Band conditions come from UberSDR's /api/noisefloor/latest (ft8_snr); only
-    // UberSDR serves it. Don't attempt it on OWRX/Kiwi — they 404 (and the cache
-    // clear in refreshBandSnr would otherwise be the only thing stopping the
-    // previous instance's numbers leaking through).
-    if (primary.type === 'ham' && (route.params.serverType ?? 'ubersdr') === 'ubersdr') {
+    const st = route.params.serverType ?? 'ubersdr';
+    const tint = (good: boolean, better: boolean, fair: boolean) =>
+      better ? 'rgba(60,220,90,0.95)' : good ? 'rgba(140,220,90,0.95)' : fair ? 'rgba(255,200,80,0.95)' : 'rgba(235,90,80,0.95)';
+    if (st === 'vibeserver') {
+      /* ★★ A VIBESERVER SAYS WHAT THE BAND IS DOING, as the web client does (b101 audit 12-05): its
+       *    /vibeserver/conditions, held by services/bandConditions (one read a minute at most), in the
+       *    web's own sentence from utils/bandCrossing — "Predicted: Good / Actual: Fair (6 dB)". */
+      const cond = getVibeConditions(connectBase, radioAuthSuffix || route.params.authSuffix || '');
+      tail = vibeConditionsTail(cond, primary.bandLabel);
+      const meas = primary.bandLabel ? cond?.measured[primary.bandLabel] : undefined;
+      if (meas !== undefined) color = tint(meas >= 9, meas >= 15, meas >= 4);
+    } else if (primary.type === 'ham' && st === 'ubersdr') {
+      // Band conditions come from UberSDR's /api/noisefloor/latest (ft8_snr); only
+      // UberSDR serves it. Don't attempt it on OWRX/Kiwi — they 404 (and the cache
+      // clear in refreshBandSnr would otherwise be the only thing stopping the
+      // previous instance's numbers leaking through).
       const snr = getBandSnrDb(baseUrl, primary.bandLabel);
-      cond = propCondition(snr);
-      if (snr !== null) {
-        color = snr >= 30 ? 'rgba(60,220,90,0.95)'
-              : snr >= 20 ? 'rgba(140,220,90,0.95)'
-              : snr >= 6  ? 'rgba(255,200,80,0.95)'
-              :             'rgba(235,90,80,0.95)';
-      }
+      const cond = propCondition(snr);
+      if (cond) tail = ` — Conditions: ${cond}`;
+      if (snr !== null) color = tint(snr >= 20, snr >= 30, snr >= 6);
     }
-    const primaryMsg = `BAND: ${range} · ${primary.name}`
-      + (cond ? ` · Conditions: ${cond}` : '')
-      + (bands.length > 1 && ituRegion ? ` (ITU R${ituRegion})` : '');
+    // ★ The web's sentence, name first (utils/bandCrossing — shared, so the two cannot drift).
+    const primaryMsg = bandCrossingMessage(primary, bands.length > 1, ituRegion, tail);
     const secondary = bands.slice(1).map((b: Band) => b.name).join('  │  ');
     vtsKey.current++;
     setVtsNotif({
       key: vtsKey.current, name: primaryMsg,
       secondary: secondary || undefined, kind: 'band', color,
     });
-  }, [baseUrl, ituRegion]);
+  }, [baseUrl, connectBase, radioAuthSuffix, ituRegion]);
 
   const vtsCheck = useCallback((hz: number) => {
     // ★ Did a PERSON tune since the last check? (See the band-defaults note below.) Read and reset on every check.
