@@ -6,7 +6,10 @@
  * ★ Drawn only where the radio could run ADS-B (adsbFeedOffered) — AGENTS.md: no control that only works on another radio.
  */
 import React from 'react';
-import { Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Switch, Text, TouchableOpacity, View } from 'react-native';
+// ★★★ b101-setup-parity a field a TV remote can get past (an Android 6 box traps D-pad focus in a plain EditText) — the same
+//     field ServerModeScreen uses; phones get the plain TextInput, untouched.
+import TextInput from './TvTextInput';
 import { newUuid, type AdsbFeedModel, type AdsbFeedRow } from '../utils/adsbFeed';
 
 type Ink = { text: string; textDim: string; border: string; trackOff: string; trackOn: string; thumb: string; accent?: string; warn?: string };

@@ -168,13 +168,13 @@ The same check found two more: **When an update adds new modes** (`newModesPolOn
 
 | Setting (Setup page words) | Config key | On Android? | Notes |
 |---|---|---|---|
-| Decode everything in range — RF Centre, Sample rate, the tick, the grouped list, run-or-wait on a locked range | inside `bgDecode`: `everything`, `skip`, `famCentre`, `famRate`, `lockedWait` | **remote page** (a row in `vibe_android_setup.h`'s table, every radio but an Icom, Lite too) | Saved inside bgDecode, which settingsPatch writes whole; the shim runs it and answers `GET /vibeserver/bgplan` on the phone too. The app's own screen keeps the values untouched (services/bgDecode.ts) and has **no editor of its own yet**. |
+| Decode everything in range — RF Centre, Sample rate, the tick, the grouped list, run-or-wait on a locked range | inside `bgDecode`: `everything`, `skip`, `famCentre`, `famRate`, `lockedWait` | **remote page** (a row in `vibe_android_setup.h`'s table, every radio but an Icom, Lite too) | Saved inside bgDecode, which settingsPatch writes whole; the shim runs it and answers `GET /vibeserver/bgplan` on the phone too. The app's own screen keeps the values untouched (services/bgDecode.ts) and has **no editor of its own yet** (→ built in b101-setup-parity, below). |
 | Reduce Decoder Load when system gets warm + its temperature | `heatShed` (default off), `heatShedC` (default 90, 40–125) | **ports** | Screen: VibeServer Full → Decoders at once (`heatSource()` words the switch: `sensor` = the owner's °C; `status` = Android 11+'s thermal status, the number hidden; `none` = greyed). Remote page: Processor card (`heatOffer` reads `/vibeserver/hardware` `tempSensor` / `thermalStatus`). Engine: `LocalSdrShim::setHeatRule` ← `VibeServerBoot` on every start; `vibethermal::ruleReading` — a readable thermal zone wins, else SEVERE+ trips, MODERATE holds, LIGHT/NONE releases. |
 
 **The guard:** `scripts/check-remote-keys.mjs` §6 now fails when a Setup-page control id is neither in the phone's
 `controlTable()` nor in its `NOT_ON_ANDROID` list (with the reason). This is the check that would have caught both gaps.
 
-### RESUME HERE (b101-android-setup)
+### (superseded — see b101-setup-parity below) b101-android-setup
 - Built: everything in the table above; tests `test-android-setup` (C++), `test-thermal` (ruleReading), `test-setup-android.mjs`
   (prune + heatOffer), `check-remote-keys.mjs` §6, `check-android-settings-parity.mjs` (12 unclassified ids classified).
 - Not built: a native Decode-everything editor on ServerModeScreen; switches for `dcRepair` / `sharedExtras` (audit item 7);
@@ -183,3 +183,46 @@ The same check found two more: **When an update adds new modes** (`newModesPolOn
 - Needs a device: the heat rule on (a) a phone (expect `status`), (b) a TV box whose thermal zone an app may read (`sensor`),
   (c) Android 10 or older without one (`none`, greyed); Decode everything in range on the phone's remote page against a live
   RTL (the plan list fills from `/vibeserver/bgplan`).
+
+## ★★★ b101-setup-parity (2026-12-05) — three-way parity: the Setup page ⇄ the phone's remote page ⇄ the phone's own screen
+
+Stuart: *"The setup screens need full feature parity regardless if on the phone tv or web."* The TV runs the same
+`ServerModeScreen` (Lite renders it verbatim; the main app on a TV too), so "phone" below means phone **and** TV.
+
+| Setting (Setup page words) | Config key | Was | Now |
+|---|---|---|---|
+| Decode everything in range — RF centre, sample rate, the tick, groups (Enable all), stations, band × mode grid, cost / Not recommended, left out and why | inside `bgDecode`: `everything`, `skip`, `famCentre`, `famRate` | remote page only | **both**: `components/BgInRangeSetup.tsx` under Background decoding (every radio but an Icom); the plan comes from the engine itself — `LocalSdrShim::bgPlanJson` (same `planFromQuery` as `GET /vibeserver/bgplan`) via `VibeLocalSDR.bgPlan` / `getBgPlan()`; the ticks/groups/cost logic is the page's, lifted into `utils/bgInRange.ts` |
+| Run them / wait until listeners leave (locked range) | `bgDecode.lockedWait` | screen had the question, page's wording/N differed | the page's question: "The decoders selected will use N VFOs…" plus the benchmark's advice |
+| Antenna ports — in use, default, auto switch rows, return to default, HF+ Dual Port | `antennaPorts` (vs_antcover) | remote page only (screen kept it) | **both**: `components/AntennaPortsSetup.tsx` (state = `utils/antennaPorts.ts`, the page's antPortsState/Commit); the aerial's ranges/filters drawn one block per aerial, `[port]`-tagged, as the page's `antDetailBlocks` |
+| (bug) the screen's aerial editor | `antennaRanges` / `antennaFilters` | **collapsed** the page's `[port]`-tagged rows into untagged ones on any edit | `AntennaBandsEditor port=` edits its own aerial's rows and carries every other row unchanged |
+| Hide DC spike | `dcRepair` | page only (not on Android at all) | **both** + engine: `nativeSetDcSpikeRepair` ← VibeServerBoot (RTL/Airspy R2/HackRF/RSP — `D_HWSETUP`) |
+| Noise reduction for older apps, and each listener's own noise blanker | `sharedExtras` | page only | **both** + engine: `nativeSetSharedExtras` (any radio not on a locked range) |
+| DAB own station (as the benchmark says / on / off) | `dabOwnStation` | page only | **both** + engine: `nativeSetDabOwnStation` (−1..1); screen: under the DAB mode, the page's note (`utils/dabOwnStation.ts`) |
+| Only this server's own radios (aircraft sharing) | `afServeOwn` + per-feed `own` | page only | **both** (`utils/adsbFeed.ts` = the page's afBlob) |
+| Radio PIN | `radioPin` | listed "not ported" | it **is** the phone's server PIN (settingsPatch writes `pin`) — reclassified |
+| Reduce decoder load when warm — server side | `heatShed` | `heatDefersHeavyWork` (vibe_admin.h) read only the sensor | uses `vibethermal::ruleReading`, so Android's thermal status counts there too |
+| TV remote | — | four setup components used a plain `TextInput` (an Android 6 box traps D-pad focus) | `AdsbFeedSetup`, `AntennaSwitchSetup`, `AircraftFeedsSetup`, `AntennaBandsEditor` use `TvTextInput` |
+
+**The guards.** `check-remote-keys.mjs` §6 (page ⇄ remote page; NOT_ON_ANDROID 46 → 42); `check-android-settings-parity.mjs`
+§3c NEW (remote page ⇄ own screen: every `controlTable()` id is a `ports` row or a container with screen evidence; the
+`REMOTE_ONLY` allow-list is empty); `serverSettingsMirror.ts` DEVICE_ONLY (own screen ⇄ page: 4 keys that are deliberately
+device-only — protocol, keep-alive, admin password, .local name); `scripts/test_bg_in_range_native.ts` NEW (the page's own
+functions run beside the TS modules: flows, ticks, groups, matrix, cost, advice, DAB own note, antenna ports state).
+
+**Still not on Android (NOT_ON_ANDROID, 42), each impossible or meaningless there:** the claim / sign-in / setup-code doors
+(the phone is set up on the phone), Windows auto-start, CPU governor, Pocket Wi-Fi/SSH, server port (fixed on Android),
+the wide benchmark (≥ 8 MS/s radios do not run on Android), fps default, reachability / directory alias / public URL /
+tunnel resume (the app runs its own tunnel and listing), battery resume (derived), home locator, serial ports and the Icom
+Linux items, release-when-idle (Android lets nothing else take the dongle), RX888 and USRP (no Android driver),
+`autoPpm` (the shim persists POST /vibeserver/autoppm; the page's checkbox is not wired live on Android — possible later).
+
+### RESUME HERE (b101-setup-parity)
+- Built and committed on `b101-setup-parity`: all of the table above.
+- Not built: VibeServer **Simple** is a deliberately short screen (name, width, PIN, location) — not in scope; `autoPpm` on the
+  phone's page (above).
+- Needs a device: (1) phone — Background decoding → Decode everything in range on an RTL: the list fills, ticks stick after a
+  Start, the run-or-wait question shows N; Antenna → an RSPdx/RSP2: ports, default, auto rows, return; edit an aerial's range
+  and check the page still shows per-aerial blocks; Hide DC spike / older apps NR / DAB own station reach the engine (the page
+  shows the same after a Start). (2) TV (Lite, D-pad only): reach every new control and the text boxes in aircraft sharing /
+  antenna switch / aerial, and Start, with the remote. (3) laptop page on a phone server: the four new rows show, save, and
+  the phone's screen shows the change.
