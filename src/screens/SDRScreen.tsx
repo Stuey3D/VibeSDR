@@ -14024,6 +14024,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     const tabHave: Partial<Record<LiveTab, number>> = { navaids: vmLive ? Math.max(1, vorRows.length) : ndbLive ? Math.max(1, ndbN) : vorRows.length,
       sondes: sdLive ? Math.max(1, sondeRowsA.length) : sondeRowsA.length,
       aircraft: liveHex.size + acRows.length || (adsbLiveHere ? 1 : 0), messages: asMsgs.current.length, ships: shipRows.length || (aisViewOpen ? 1 : 0), navtex: navRows.length };
+    /* ★ b101 A TAB'S NUMBER IS A COUNT, NEVER ITS PRESENCE (the web's tabN — Stuart 12-02, the Pi 500: "SONDES 1" while
+     *  searching, no sonde in the list). tabHave keeps a running mode's tab on screen with a floor of 1; the label shows what
+     *  is really there, so an empty search shows the tab with no figure. */
+    const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, navaids: vmLive ? vorRows.length : ndbLive ? ndbN : vorRows.length,
+      sondes: sondeRowsA.length, aircraft: liveHex.size + acRows.length, ships: shipRows.length };
     const tabs = liveTabs('airsea', tabHave, live, asOpened);
     const tab = liveTabPick(tabs, asPicked, live, asOpened) ?? 'aircraft';
     const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows
@@ -14045,7 +14050,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       rows,
       // ★★★ 11-30 THE PAGES: the noun, the true total, the chip's count (every tab's items, the web's), the context, MESSAGES' older pages
       noun: tab === 'navaids' ? 'stations' : tab === 'navtex' ? 'NAVTEX items' : tab, total: tab === 'aircraft' ? acRows.length : tabAllN,
-      count: (Object.entries(tabHave) as Array<[LiveTab, number]>).reduce((a, [t, n]) => a + (t === 'messages' ? 0 : n), 0),
+      count: (Object.entries(tabN) as Array<[LiveTab, number]>).reduce((a, [t, n]) => a + (t === 'messages' ? 0 : n), 0),
       ctx: `${tab}|${tab === 'aircraft' ? asSort : ''}|${asMsgKey}`,
       beyond: msgBeyond, fetching: 'Fetching older messages from the server\u2026',
       onBeyond: msgBeyond ? () => { const st = avKeyS.current && avKeyS.current.key === avKeyOf(asMsgKeyRef.current) ? avKeyS.current : avLogS.current;
@@ -14091,7 +14096,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         setAsSess(false);
         if (navWin) ship.onRange?.(id);
       },
-      tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })),
+      tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabN[t] ?? 0 })),
       tab, onTab: (t: string) => { setAsPicked(t as LiveTab); },
       sort: tab === 'aircraft' && !adsbLiveHere ? asSort : null,   // ★ ADS-B live: its list keeps its own order (the web's rule)
       onSort: (v: string) => { const n: AircraftSort = v === 'latest' ? 'latest' : 'nearest'; setAsSort(n); AsyncStorage.setItem('lsv_airsea_sort', n).catch(() => {}); },

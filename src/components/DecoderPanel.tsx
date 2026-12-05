@@ -79,6 +79,7 @@ import ScannerPanel, { type ScannerPanelProps, type ScannerNav } from './Scanner
 import { useLinkedList } from './LinkedList';   // ★ beta96 DSC's one list across the crease
 import { bigOffered } from '../utils/decoderShellLayout';
 import type { ScanSource } from '../services/scanner';
+import { SAME_IDLE } from '../services/alertDecoders';   // ★★ b101 SAME's empty-window words (the web's)
 /** ★ A tuning move this large (Hz) while WEFAX or NAVTEX is open is a different transmission — see the retune effects.
  *  It is wider than a USB passband, so the tones have left it; fine-tuning a station onto its tones stays under it. */
 const RETUNE_NEW_CHART_HZ = 3000;
@@ -1608,7 +1609,11 @@ export default function DecoderPanel({
   })();
   const activeDab = isDabMode ? dabProgrammes.find((x) => x.id === activeDabId) : undefined;
   // ★ V12: drawn as the plain text body draws it (TRANSCRIBE's callsign links, RTTY's EXPLAIN).
-  const flowText = (
+  /* ★★ b101 SAME's EMPTY WINDOW EXPLAINS ITSELF (the web's #decText data-idle — Stuart 12-01: "a rare decoder to see
+   *  working"): SAME only sounds before an alert or a test, so an empty window must not read as a broken decoder. */
+  const flowText = activeDecoder === 'same' && !decoderText ? (
+    <Text style={[dp.output, { color: dc.status, fontFamily: FONT }]}>{SAME_IDLE}</Text>
+  ) : (
     <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]}>
       {activeDecoder === 'transcribe'
         ? <TranscriptText text={decoderText} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
