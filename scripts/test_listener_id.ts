@@ -78,7 +78,7 @@ ok('connect() awaits the id before the preflight', /await loadListenerId\(\);[\s
 const lap = readFileSync(new URL('../src/components/LocalAudioPlayer.tsx', import.meta.url), 'utf8');
 ok('the audio socket suffix carries bid', /baseSuffix = [^;]*&bid=\$\{encodeURIComponent\(listenerId\)\}/.test(lap) && /combinedSuffix = baseSuffix \+/.test(lap));
 ok('the audio socket waits for the id', /if \(!listenerId\) \{[^}]*return; \}/.test(lap));
-ok('listenerId is in the socket effect deps', /dualId, listenerId\]\);/.test(lap));
+ok('listenerId is in the socket effect deps', /dualId, listenerId(, \w+)*\]\);/.test(lap));   // ★ b101 client NR (cc59b6caf) added clientNr after it
 const web = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
 ok('the web sends the same parameter on spectrum and audio', /'\/ws\/user-spectrum\?user_session_id=' \+ sid \+ '&bid=' \+ browserId\(\)/.test(web)
    && /'\/ws\/audio\?user_session_id=' \+ sid \+ '&bid=' \+ browserId\(\)/.test(web));
