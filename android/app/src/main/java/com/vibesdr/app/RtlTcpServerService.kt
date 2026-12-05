@@ -166,6 +166,8 @@ class RtlTcpServerService : Service() {
             applyCpuHold()
             try { tickIcomAudio() } catch (t: Throwable) { Log.w(TAG, "Icom audio tick: $t") }
             try { tickSelfHeal() } catch (t: Throwable) { Log.w(TAG, "self-heal tick: $t") }
+            // ★★★ b101 the heartbeat a mid-blip process death is judged by (VibeServerRestore.noteServing)
+            try { if (mode == "vibeserver" && VibeServerRestore.isShimServing()) VibeServerRestore.noteServing(applicationContext) } catch (_: Throwable) {}
             handler.postDelayed(this, 2000)
         }
     }

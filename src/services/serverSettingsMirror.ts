@@ -159,6 +159,7 @@ export const DEVICE_ONLY: Record<string, string> = {
 /** The screen's keys that are not settings at all. */
 export const NOT_SETTINGS: Record<string, string> = {
   vs_startonboot: 'retired 2026-09-28 — kept only so an old value can be removed',
+  vs_adminpw_cleared: 'b101 a marker, not a setting: the owner emptied the admin password field on purpose',
   vs_antports: 'the ports the radio last listed — a cache of the hardware, not a choice',
   vs_rspcaps: 'the RSP’s capabilities as last served — a cache of the hardware, not a choice',
 };
@@ -184,6 +185,16 @@ export async function getServerSettings(): Promise<ServerSettings | null> {
     return { settings: j.settings ?? {}, remote: j.remote === true, hasAdminPassword: j.hasAdminPassword === true,
              hasStore: j.hasStore === true };
   } catch { return null; }
+}
+
+/* ★★★ b101 THE ADMIN PASSWORD'S TWO COPIES (Stuart's Sony, 2026-12-04). The screen keeps its own (vs_adminpw); the
+ *  server keeps the truth (VibeRemoteSetup, guarded by VibeConfigGuard). An EMPTY screen copy means "not read, or lost"
+ *  unless the owner emptied the field themselves (vs_adminpw_cleared = '1'). */
+export { adminPwToRecover, adminPwEmptyIsOwners } from '../utils/serverChoice';   // pure, tested (test_server_choice.ts)
+/** The stored password, from the server's store (or read from disk where its process does not answer); '' = none. */
+export async function recoverAdminPassword(): Promise<string> {
+  if (typeof Local?.serverAdminPasswordRecover !== 'function') return '';
+  try { return String(await Local.serverAdminPasswordRecover() ?? ''); } catch { return ''; }
 }
 
 /** The config the screen's Start would send — the server keeps it as the truth the page shows. `dropLanding`: the owner

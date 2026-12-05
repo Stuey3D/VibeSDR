@@ -213,9 +213,24 @@ export function serverKeysToWipe(all: readonly string[], wipeData: boolean): str
   return all.filter((k) => (k.startsWith('vs_') && (wipeData || k !== 'vs_learned_bookmarks')) || RESET_EXTRA_KEYS.includes(k));
 }
 
-/** First open = never chosen a server type and no admin password: the SET UP HERE / REMOTE SETUP pair. */
-export function isFirstOpen(choice: ServerChoice | null, hasAdminPassword: boolean): boolean {
-  return !choice && !hasAdminPassword;
+/** First open = never chosen a server type and no admin password: the SET UP HERE / REMOTE SETUP pair.
+ *  ★★★ b101 `null` = the server's store could not be asked (its process did not answer). That is NOT "no password":
+ *  Stuart's Sony showed the first-time setup over intact settings after a USB attach loop (2026-12-04). Unknown is
+ *  never first open. */
+export function isFirstOpen(choice: ServerChoice | null, hasAdminPassword: boolean | null): boolean {
+  return !choice && hasAdminPassword === false;
 }
 /** REMOTE SETUP is offered only while there is no admin password (first-time only — the server refuses it too). */
 export const remoteSetupOffered = (hasAdminPassword: boolean, supported: boolean) => !hasAdminPassword && supported;
+
+/* ★★★ b101 THE ADMIN PASSWORD'S TWO COPIES (Stuart's Sony, 2026-12-04) — the screen's (vs_adminpw) and the server's store
+ *  (VibeRemoteSetup, guarded by VibeConfigGuard.kt). An EMPTY screen copy means "not read, or lost" unless the owner
+ *  emptied the field themselves (vs_adminpw_cleared = '1'). */
+/** Should the screen ask the server's store for the password? Its own copy is empty and the owner did not clear it. */
+export function adminPwToRecover(screenPw: string | null | undefined, clearedFlag: string | null | undefined): boolean {
+  return !(screenPw ?? '').trim() && clearedFlag !== '1';
+}
+/** Is an empty field the owner's own "no password"? Only when they emptied it (the server then removes the stored one). */
+export function adminPwEmptyIsOwners(adminPw: string, ownerCleared: boolean): boolean {
+  return adminPw === '' && ownerCleared;
+}

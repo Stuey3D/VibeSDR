@@ -40,6 +40,8 @@ export type VibeServerConfig = {
    *  Separate from the listening PIN: a public receiver can welcome every listener and still
    *  refuse a visitor putting DC on the feedline. Empty = nothing protected. */
   adminPassword?: string;
+  /** ★★★ b101 the owner emptied the admin password field on purpose — the only empty the server accepts. */
+  adminPasswordCleared?: boolean;
   /** 0 = off, 1 = listener's choice, 2 = compatibility fallback only.
    *  ★ Loopback is OUTSIDE this setting entirely — it rations the owner's uplink. */
   uncompressedAudio?: 0 | 1 | 2;
@@ -375,6 +377,8 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     maxFftRate: cfg.maxFftRate ?? 0,
     compressAudio: cfg.compressAudio ?? true,
     adminPassword: cfg.adminPassword ?? '',
+    // ★★★ b101 only beside an empty password the OWNER cleared — any other empty keeps the stored one (VibeConfigGuard)
+    ...(cfg.adminPasswordCleared && !(cfg.adminPassword ?? '') ? { adminPasswordCleared: true } : {}),
     uncompressedAudio: cfg.uncompressedAudio ?? 0,
     sessionLimitMin: cfg.sessionLimitMin ?? 0,
     webServer: cfg.webServer ?? true,

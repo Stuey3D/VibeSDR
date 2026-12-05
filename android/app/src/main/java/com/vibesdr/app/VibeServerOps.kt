@@ -87,6 +87,7 @@ object VibeServerOps {
         // ★★ Item B — the server's settings, one truth for the phone's screen and the /setup page. See VibeRemoteSetup.
         "settings.get"     -> VibeRemoteSetup.settingsGet(ctx)
         "settings.put"     -> VibeRemoteSetup.settingsPut(ctx, a)
+        "settings.adminRecover" -> VibeRemoteSetup.adminRecover(ctx)   // ★★★ b101 the screen lost its own copy
         "remote.set"       -> VibeRemoteSetup.setRemoteAccess(ctx, a.optBoolean("on", false))
         // ★★★ beta96 "Set up on another device" — first-time setup only (VibeRemoteSetup, vibe_setup_code.h)
         "setupCode.issue"  -> VibeRemoteSetup.setupCodeIssue(ctx)
@@ -144,16 +145,16 @@ object VibeServerOps {
         /* ★★★ beta96 VIBESERVER SIMPLE sends only its four (src/utils/serverChoice.ts simpleStartConfig). They go INTO the
          *  one settings store, which keeps every Full setting for the day the owner goes back to Full; the engine then runs
          *  the Simple view of it (VibeServerBoot.effective — local network only). */
-        val cfg = if (VibeServerBoot.isSimple(cfgIn))
+        val cfg0 = if (VibeServerBoot.isSimple(cfgIn))
             VibeServerBoot.simpleMerge(try { VibeRemoteSetup.settings(ctx) } catch (_: Throwable) { JSONObject() }, cfgIn)
         else cfgIn
         /* ★★ A START NEVER WIPES THE ADMIN PASSWORD WITH AN EMPTY ONE. The first password can now be set from another
          *  device (setupPasswordSet) while the phone's screen still holds an empty field; no server starts without one
          *  from Full, so an empty field here only ever means "the screen does not know it yet". */
-        if (cfg.optString("adminPassword", "").isEmpty()) {
-            val kept = try { VibeRemoteSetup.settings(ctx).optString("adminPassword", "") } catch (_: Throwable) { "" }
-            if (kept.isNotEmpty()) cfg.put("adminPassword", kept)
-        }
+        //  ★★★ b101 one rule with the store (VibeConfigGuard.keepPassword) — and the owner's own clear is honoured.
+        val cfg = try { VibeConfigGuard.keepPassword(VibeRemoteSetup.settings(ctx), cfg0) }
+                  catch (_: Throwable) { JSONObject(cfg0.toString()).apply { remove(VibeConfigGuard.CLEAR_MARK) } }
+        val ownerClearedPw = VibeConfigGuard.ownerCleared(cfg0)
 
         stopEngine(ctx)
         rtlStop(ctx)
@@ -205,7 +206,7 @@ object VibeServerOps {
         if (icom) VibeIcom.onServerStarted(ctx)
         if (autoRestore) VibeServerRestore.arm(ctx, cfg, dev) else VibeServerRestore.disarm(ctx)
         // ★★ THE PHONE'S OWN SETTINGS STORE IS THE TRUTH (item B) — the config just started with is what /setup shows.
-        VibeRemoteSetup.onStarted(ctx, cfg)
+        VibeRemoteSetup.onStarted(ctx, if (ownerClearedPw) JSONObject(cfg.toString()).put(VibeConfigGuard.CLEAR_MARK, true) else cfg)
         // ★★ NSD here, beside the server, not in the UI: a registration dies with the process that made it, and the UI is
         //    exactly the process that can now die without taking the server along.
         if (VibeServerBoot.advertise(cfg)) advertise(ctx, name, port, pin.isNotEmpty())

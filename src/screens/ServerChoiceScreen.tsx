@@ -21,7 +21,7 @@ import { serverPalette } from '../constants/serverPalette';
 import type { PopupTokens } from '../constants/popupTokens';
 import ServerKey, { useKeyList } from '../components/ServerKey';
 import { CHOICE_WORDS, choicesFor, isFirstOpen, remoteSetupOffered, routeFor, type ServerChoice } from '../utils/serverChoice';
-import { getChoice, setChoice, storeFacts, setupCodeSupported, adoptRemoteAdminPassword } from '../services/serverChoiceStore';
+import { getChoice, setChoice, storeFacts, storeFactsSupported, setupCodeSupported, adoptRemoteAdminPassword } from '../services/serverChoiceStore';
 import { rtlTcpServerSupported, getServerStatus, stopRtlTcpServer } from '../services/rtlTcpServer';
 import { getConnectedRadio, getVibeServerStatus, stopVibeServer } from '../services/vibeServer';
 import { icomPresence } from '../services/icomRadio';
@@ -51,15 +51,21 @@ export default function ServerChoiceScreen({ navigation, route, tokens }: Props)
   useEffect(() => {
     let gone = false;
     (async () => {
-      const [choice, facts, radio, rtl, vs] = await Promise.all([
+      let [choice, facts, radio, rtl, vs] = await Promise.all([
         getChoice(), storeFacts(), getConnectedRadio(), rtlTcpServerSupported ? getServerStatus() : Promise.resolve(null),
         getVibeServerStatus(),
       ]);
+      // ★★★ b101 a store that did not answer is ASKED AGAIN, never read as "no admin password" (isFirstOpen's note).
+      for (let i = 0; !facts && storeFactsSupported() && i < 3 && !gone; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        facts = await storeFacts();
+        if (!choice) choice = await getChoice();
+      }
       if (gone) return;
       const run = rtl?.running ? 'rtltcp' : vs?.running ? 'vibeserver' : null;
       setRunning(run);
       setIcom(icomPresence(radio as any) !== 'none');
-      setNoPassword(!facts?.hasAdminPassword);
+      setNoPassword(facts ? !facts.hasAdminPassword : false);   // ★★★ b101 unknown is not "no password"
       if (!choose) {
         if (run === 'rtltcp') { navigation.replace('RtlTcpServer', {}); return; }
         if (run === 'vibeserver') {
@@ -69,7 +75,7 @@ export default function ServerChoiceScreen({ navigation, route, tokens }: Props)
         if (choice) { navigation.replace(routeFor(choice), paramsFor(choice, false)); return; }
       }
       // ★ FIRST OPEN = never chosen and no admin password: the two big keys. Otherwise the list.
-      setPhase(!choose && isFirstOpen(choice, !!facts?.hasAdminPassword) ? 'first' : 'list');
+      setPhase(!choose && isFirstOpen(choice, facts ? facts.hasAdminPassword : null) ? 'first' : 'list');
     })();
     return () => { gone = true; };
   }, []);

@@ -50,6 +50,11 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101-lite-config (12-04, Stuart's Sony on Lite b100: "its saying no admin password … it had a password"; "i dont
+  //     want other lite users to have this issue"): VibeConfigGuard.kt (no empty password over a stored one, Start backups,
+  //     self-heal), VibeUsbAttachActivity.kt (the attach no longer opens the screen with the display off or a server armed),
+  //     VibeServerRestore.noteServing (a mid-blip process death resumes), ServerChoiceScreen/ServerModeScreen (unknown ≠ none).
+  { v: 'V12 (experimental)', detail: 'SERVER SETTINGS ARE NOW BACKED UP AND RESTORED AUTOMATICALLY, so a radio dropping off USB can no longer clear a server\u2019s setup. On an Android phone or TV serving a radio, every Start keeps a dated copy of the server\u2019s settings (the last three), and the server heals itself from them if its settings or admin password ever go missing; only you can clear the password or reset the server. A TV whose radio keeps dropping off USB as it goes into standby no longer opens the app each time the radio comes back, no longer shows \u201cno admin password\u201d while it is still reading its settings, and puts the server back by itself when the radio returns within five minutes.' },
   // ★★ b101-electric-notch (12-04, Stuart): vibedsp/mains_notch.{h,cpp} (RxPipeline::setMainsNotch; a shared dial's FxStream),
   //    the `mainsnotch` message + hwinfo mainsNotch / mainsHz / mainsHzPicked, vibe_mains_grid.h (the region's grid). Web
   //    #enRow (main.ts mainsWire) + EN badge; app AudioSheet electricNotch + ControlsBar setEnBadge. test-mains-notch.
