@@ -479,6 +479,9 @@ if(VIBE_DEPS_PREFIX)
   set(OPUS_INC      "${VIBE_DEPS_PREFIX}/include"               CACHE PATH "" FORCE)
   set(LIBUSB_INC    "${VIBE_DEPS_PREFIX}/include/libusb-1.0"    CACHE PATH "" FORCE)
   set(LIBUSB_INC_AS "${VIBE_DEPS_PREFIX}/include/libusb-1.0"    CACHE PATH "" FORCE)
+  # ★★ b101: the RX888's own find_path too — a plain configure in the same build dir (the apt compat server's Mac
+  #    build) had cached /opt/homebrew/include/libusb-1.0 there, and build-app.sh's gate refused the bundle.
+  set(LIBUSB_INC_RX888 "${VIBE_DEPS_PREFIX}/include/libusb-1.0" CACHE PATH "" FORCE)
   if(APPLE)
     message(STATUS "macOS deps: ${VIBE_DEPS_PREFIX} (built for macOS ${CMAKE_OSX_DEPLOYMENT_TARGET})")
   endif()
