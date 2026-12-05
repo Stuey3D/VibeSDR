@@ -114,6 +114,7 @@ import { setWideSink } from '../services/wideRowBus';
 import { contAtWholeRow, contPace, easeAt, easeCompose, paceToCont, paceToSettled, PLAYOUT_MS, rowPace, rowRate, shownRate, traceLagMs } from '../utils/wfPace';
 import { gapArrival, gapDraw, gapLogOn, gapPacerSlip } from '../utils/frameGapLog';
 import { WF_BRIGHT_BASE } from '../utils/wfBright';
+import { listenLabel, rfCentreLabel } from '../utils/wfMarkerLabels';   // ★ the web's wording exactly (b101 12-05)
 
 // ── Layout constants (vibeWaterfall.ts v1.5) ──────────────────────────────────
 
@@ -282,7 +283,7 @@ export interface WaterfallViewProps {
   /** ★★ V12 THE PASSBAND IS A WHOLE CHANNEL (utils/wideVfo.ts — DAB's 1.536 MHz block): filterLow / filterHigh are the
    *  channel, not an audio filter. No frosted backing; past most of the view the acrylic panels give way to the edges. */
   wideVfo?:        boolean;
-  /** The needle's label in place of "LISTEN: <frequency>" (V12: "DAB 7D · 194.064M" — wideVfoLabel). */
+  /** The needle's label in place of "LISTEN <frequency>" (V12: "DAB 7D · 194.064M" — wideVfoLabel). */
   needleLabel?:    string;
   /** ★★ V12 THE TUNED STATION'S LABEL (utils/tunedStation.ts — "[EiBi] China Radio Int"): the candidates and the receive
    *  passband once the dial has rested and the VTS has let the name go (null = no label). The choice is made HERE, so a
@@ -2910,7 +2911,7 @@ function WaterfallView({
   //     signal labels on their carrier frequency") the labels CENTRED on their carriers and stacked (up to 4 rows,
   //     knownSignals.ts labelLayout), and the VFO's box — the readout, with the tuned station's name over it — centred on
   //     the needle on the row above them (tunedStation.ts vfoLabelLayout). Laid out with the labels off too (the box).
-  const needleReadout = needle && showCenterMarker ? (needleLabel || 'LISTEN: ' + fmtHz(tuneHz)) : null;
+  const needleReadout = needle && showCenterMarker ? (needleLabel || listenLabel(tuneHz)) : null;
   const knownPlan = useMemo(() => {
     if (!(bwHz > 0) || !(width > 0)) return null;
     if (dabWideNow ? !labelList || !labelList.length : false) return null;
@@ -3537,7 +3538,7 @@ function WaterfallView({
                   left: Math.min(width - 96, centerMarker.x + 3), top: rowTop(1),
                   width: 96, textAlign: 'left', fontSize: 9,
                 }]}>
-            {'RF CENTRE: ' + fmtHz(centerMarkerHz as number)}
+            {rfCentreLabel(centerMarkerHz as number)}
           </Text>
         )}
 
@@ -3696,7 +3697,7 @@ function WaterfallView({
                   top: rowTop(liveRow),
                   width: needleLabel ? 124 : 96, textAlign: liveRow > 0 ? 'center' : 'left', fontSize: 9,
                 }]}>
-            {needleLabel || 'LISTEN: ' + fmtHz(tuneHz)}
+            {needleLabel || listenLabel(tuneHz)}
           </Text>
         )}
 

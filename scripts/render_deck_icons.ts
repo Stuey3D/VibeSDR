@@ -134,7 +134,7 @@ function spectrum(mode: string, auto: boolean, cut: boolean, lo: number, hi: num
   html += `<svg width="${W}" height="${H}" style="position:absolute"><path d="${d}" stroke="#4fb0ff" fill="none" stroke-width="1"/></svg>`;
   html += `<div style="position:absolute;left:${loX}px;top:0;width:${hiX - loX}px;height:${H}px;background:rgba(255,214,10,.13);border-left:1px solid rgba(255,214,10,.5);border-right:1px solid rgba(255,214,10,.5)"></div>`;
   html += `<div style="position:absolute;left:${tune}px;top:0;width:1px;height:${H}px;background:#ffd60a"></div>`;
-  html += `<div style="position:absolute;left:${vfo.x0}px;top:${rowTop(0)}px;width:96px;height:13px;background:rgba(0,0,0,.65);font:9px Atk;color:#ffd60a;text-align:center">LISTEN: 7.074M</div>`;
+  html += `<div style="position:absolute;left:${vfo.x0}px;top:${rowTop(0)}px;width:96px;height:13px;background:rgba(0,0,0,.65);font:9px Atk;color:#ffd60a;text-align:center">LISTEN 7.074M</div>`;
   if (placed) html += `<div style="position:absolute;left:${placed[0].lx}px;top:${rowTop(0)}px;width:90px;height:13px;background:rgba(0,0,0,.7);font:bold 9px Atk;color:#9fe;text-align:center">FT8 · 7074</div>`;
   if (plan) for (const b of [plan.lower, plan.upper]) {
     html += `<div style="position:absolute;left:${b.x - 3}px;top:${rowTop(plan.r + 2)}px;width:${b.w + 6}px;height:41px;background:rgba(0,0,0,.65);padding:0 3px">`

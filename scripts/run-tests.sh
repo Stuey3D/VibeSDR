@@ -1679,6 +1679,8 @@ if node --no-warnings scripts/test_bookmark_hover.ts >/dev/null; then pass=$((pa
 # ★★ THE BAND-CROSSING SENTENCE (bandCrossing.ts — b101 12-05): one builder for web + app, Predicted/Actual on a VibeServer,
 #    the app's conditions cache never faster than the web's 60 s.
 if node --no-warnings scripts/test_band_crossing.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_band_crossing.ts"; fi
+# ★ The needles' words (wfMarkerLabels.ts): "LISTEN 7.174M" / "RF CENTRE 100.000M" on web and app alike.
+if node --no-warnings scripts/test_wf_marker_labels.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_wf_marker_labels.ts"; fi
 if node --no-warnings scripts/test_duo_layout.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_duo_layout.ts"; fi
 if node --no-warnings scripts/test_decoder_shell_layout.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_decoder_shell_layout.ts"; fi
 if node --no-warnings scripts/test_servers_chip.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_servers_chip.ts"; fi
