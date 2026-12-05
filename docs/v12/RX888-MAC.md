@@ -3,6 +3,99 @@
 Branch `b101-rx888-all`. Stuart: *"VibeServer on all platforms gets RX888 support including the mac server."*
 Driver background: `RX888.md`. Android plan (not built): `RX888-ANDROID.md`.
 
+## ★ b101-usb3-rates (2026-12-05) — REDUCED RATES ON USB 2 (RX888 + USRP) AND THE RX888 IN MAC SIMPLE MODE
+
+Branch `b101-usb3-rates`. Stuart: *"RX888 offer limited rates same for the B210 and other USB 3 WideBand SDR's"* and
+*"RX888 could be used in Simple mode as this is the Mac equivalent of Android's local hardware mode"*. This **replaces**
+the "USB 2 is refused" decision recorded further down (kept for the history).
+
+### RESUME HERE (usb3-rates)
+
+* **Built, unit-tested, NOT run against a radio** (none attached to this Mac). The on-air checklist additions are at the
+  bottom ("USB 2 + Simple checklist").
+* **What runs where now:**
+  * RX888 on USB 3 / unknown speed: unchanged (64.8 default, 129.6 advanced).
+  * RX888 on **USB 2**: a **reduced 16.2 MS/s** (0–8.1 MHz) by default, **8.1 MS/s** (0–4.05 MHz) when 16.2 lost samples.
+    Said on the Setup tab, in the radio status line (web + app), in the log, and in the Mac Simple window.
+  * RX888 on USB 1.1: refused with words (nothing fits ~1 MB/s).
+  * USRP B2xx on USB 2: rates ≤ 8 MS/s (as before, now derived from the shared rule), said on its Setup card
+    (`usbNote`), stepped down (8 → 5 MS/s) if it overflows at a link-bound rate.
+  * **Mac Simple**: an RX888 is listed (last in the flat device list, after the USRP — no index moves) and served as a
+    locked range of its span. The window replaces "Capture width" with an RX888 section: Span (the link's rates), Keep
+    VibeAGC on (default on = the quick-setup preset's lock), and the link's words in orange.
+* **Other USB 3 wideband radios:** none. Searched the drivers: RTL-SDR, Airspy HF+, Airspy R2/Mini, HackRF, SDRplay RSP
+  are all USB 2 devices; Icom and SpyServer/rtl_tcp are not USB IQ. Only the RX888 and the USRP B2xx are USB 3.
+* **Open decisions for Stuart (one line each):**
+  * Should 16.2 / 8.1 MS/s also be offered on USB 3 (a CPU saver on a weak box)? Today: USB 2 only.
+  * The step-down restarts the radio (a few seconds off air for every listener). Alternative: say it and wait for the owner.
+
+### The rate tables chosen, and why
+
+| Link | RX888 ADC rates offered (default first) | span | bytes/s | share of the link |
+|---|---|---|---|---|
+| USB 3 (5/10/20 Gb/s), unknown | 64.8, 129.6 | 0–32.4 / 0–64.8 MHz | 130 / 259 MB/s | 37 % / 74 % of 350 MB/s |
+| USB 2 (480 Mb/s) | **16.2**, 8.1 | 0–8.1 / 0–4.05 MHz | 32.4 / 16.2 MB/s | 93 % / 46 % of 35 MB/s |
+| USB 1.1 | none — refused | | | |
+
+* **Budget = 35 MB/s sustained bulk on USB 2** (`vibe_usb_link.h kHighSpeedBytesPerSec`): 53 MB/s is the theoretical
+  bulk figure (UHD's b200 uses it), 35–40 MB/s is what real hosts sustain with other devices on the controller.
+* **Why 16.2 and 8.1**: a quarter and an eighth of the default, so the clock is the same 648 MHz VCO (27 MHz × 24) ÷ 40
+  / ÷ 80 — integer PLL and even-integer MultiSynth, the Si5351's lowest-jitter mode (tested: `si5351Plan`, ppm exact).
+  The LTC2208 is specified from 1 MS/s. The firmware's STARTADC is asked for the frequency exactly as at 64.8.
+* **The converter chain** (fs/4 + half-band ÷2) is rate-relative: complex 8.1 MS/s on 4.05 MHz (or 4.05 on 2.025), image
+  rejection scaled (≥ 70 dB over 0.19–7.9 MHz at 16.2). Transfers stay 512 KB (whole 512-byte USB 2 packets): 16 / 32 ms
+  each, 16 in flight = 259 / 518 ms queued.
+* **The alias**: the MkII's input filter is built for ~60 MHz. At 16.2 MS/s everything 8.1–60 MHz folds back, mirrored.
+  So the words always carry the span and "fit an 8 MHz low-pass filter" (4 MHz at 8.1 MS/s).
+* **USRP**: sc16 = 4 bytes a sample → 8 MS/s = 32 MB/s fits, 10 does not; the old typed 8 MS/s top is now derived.
+* **Which rate runs** (`usblink::pick`): the saved rate if the link offers it, else the highest offered below it (64.8
+  saved on USB 2 → 16.2), else the link's default (a reduced rate saved on USB 2, then moved to USB 3 → 64.8). One saved
+  setting works on both links.
+
+### Never silently drop samples — the judge and the step-down
+
+* `usblink::DropJudge`, fed once a second by the shim's watchdog for an RX888 / USRP **on USB 2 only**: fires when ≥ 3
+  buffers are lost in a minute, or fewer than 98 % of the expected samples arrive over 10 s (an FX3 overflow loses data
+  without any USB error), after 20 s of settling. A gap or a reopen restarts it.
+* It steps down only a **link-bound** rate (> 50 % of the link): 16.2 → 8.1 on the RX888, 8 → 5 on the USRP. Below that
+  a drop is the host's (CPU, a shared port) — the radio's hwinfo says so (`stillDroppingNote`), nothing restarts.
+* The step: the host writes `rx888-rate-cap-<serial>` / `usrp-rate-cap-<serial>` beside the config (Mac Simple: in
+  `~/Library/Application Support/VibeServer/`) holding `cap from linkSpeed savedRate`, and restarts **this radio** through
+  the normal restart path (`g_restartRequested`: exit for systemd / vsd-unit, execv where nothing supervises; the Mac
+  Simple window does stop + start via `vs_restart_wanted`). The cap applies only on the same link speed with the same
+  saved rate — moving to USB 3 or saving another rate forgets it.
+
+### Files
+
+| File | What |
+|---|---|
+| `android/app/src/main/cpp/vibe_usb_link.h` (new) | the shared rule: speeds, budgets, `plan`, `pick`, `stepDown`, `linkBound`, `DropJudge`, the cap file |
+| `vibe_rx888_caps.h` | reduced rates, `linkPlan`, `ratePlan`, `usbRateNote` / `stepDownNote` / `stillDroppingNote`, `capPath`, hwinfo `adcRates` per link + `linkLimited` / `rateNote` / `stepNote`; `linkVerdict` now refuses only USB 1.1 |
+| `rx888_source.{h,cpp}` | `Dev.speed`, `linkSpeedFor()` (loads a cold board's firmware to read the real speed), the link plan at open, `offeredAdcRates`, `setStepNote`, the primed-firmware source kept |
+| `vibe_usrp_caps.h`, `usrp_source.{h,cpp}` | the USB 2 top from the shared rule, `linkCap`, `usbNote`, `overflowsTotal`, `rateHz` (**not compiled here — no UHD on the Mac**; small, reviewed by eye) |
+| `local_sdr_shim.{h,cpp}` | the judge in the watchdog, `setUsbStepDownHook`, `setUsbStepNote`, rx888stat `linkLimited` / `adcRate` / `stepped`, USRP hwinfo notes |
+| `vibeserver/main.cpp` | the RX888's rate from the link before the open, the caps, the step-down hook |
+| `vibe_benchmark_hw.h` | the offline benchmark row for an RX888 on USB 2 (complex 8.1 MS/s) |
+| `vibe_setup_page.h` | reduced-rate labels, the preset takes the link's top reduced rate, the notes on the RX888 / USRP cards, the copy |
+| `src/utils/rx888Status.ts` | the status line starts "USB 2 · ADC 16.2 MS/s, 0–8.1 MHz", amber when stepped down |
+| `vibeserver/vibeserver_api.{h,cpp}`, `mac/VibeServerApp.swift` | the RX888 in Simple (see above) |
+| `src/components/AboutOverlay.tsx` | the b101 RX888 note rewritten (no longer "refused" / "not in Simple") |
+
+`website/index.html` lists neither the RX888 nor the USRP — nothing to correct.
+
+### Tested, how
+
+* `test-rx888` (standalone clang and the CMake target): **157 checks, 0 failed** — link → rates for every libusb speed,
+  the plan for every saved rate on each link, the words (ASCII, span, alias, filter, fix), Si5351 at 16.2 / 8.1 (+ppm),
+  transfer shapes, the cap file (applies / forgotten), the step ladder, link-bound, the judge (clean, settling, 3 drops,
+  2 a minute, 95 % / 99 % delivery, a reopen), hwinfo on USB 2 and 3.
+* `test-usrp-caps` **167/0** (USB 2 top derived, `usbNote`, `linkCap`, hwinfo notes), `test-bench-wide` **76/0**.
+* `scripts/test-setup-rx888-onboard.mjs` **65/0** (limited preset, labels, notes), `scripts/check-setup-page.mjs` ok,
+  `scripts/test_rx888_status.ts` **14/0**.
+* Mac build via the lock (arm64, minos from MACOS_MINIMUM, the deps prefix; STRICT off — no UHD): `vibeserver`,
+  `vibeserver_core`, `test-rx888` — see the report for the result. `swiftc -typecheck` of the five app sources: clean.
+* NOT done: the full `.app` (`build-app.sh`); Linux debs; the USRP files compiled (needs UHD — Lenovo).
+
 ## RESUME HERE
 
 * **Built and linked on the Mac, NOT YET RUN AGAINST A RADIO ON A MAC.** No RX888 is attached to this Mac. The
@@ -134,3 +227,27 @@ firmware wait tries the old exact port-path rule first.
     `rx888-probe`. The bootloader comes back and the other program loads its own firmware.
 12. Optional, briefly: 129.6 MS/s (heat warning confirm) at 48 transfers in flight. Check `usbDrops` again.
 13. **Never enable the bias-T on Stuart's filtered aerial.**
+
+## USB 2 + Simple checklist (b101-usb3-rates) — Stuart, when an RX888 is plugged into the Mac
+
+14. **USB 2, Full mode.** Plug it into a USB 2 port or hub (System Information shows 04b4:00f1 at **480 Mb/s** after the
+    firmware). Start. The log says `RX888 — USB 2, ADC 16.2 MS/s, a locked range of 8.10 MS/s on 4.050 MHz (0 - 8.10 MHz)
+    — REDUCED for a USB 2 link` and the note. The Setup tab shows **Reduced rate:** with the 8 MHz low-pass advice; the
+    rate list offers "0–8.1 MHz — ADC 16.2 MS/s (USB 2; fit an 8 MHz low-pass)" and "0–4.05 MHz". The web SDR HARDWARE
+    status line starts `USB 2 · ADC 16.2 MS/s, 0–8.1 MHz`. The waterfall spans 0–8.1 MHz.
+15. **Does the FX3 firmware stream at High Speed at all?** (the one unverified fact: ringof's descriptors for USB 2).
+    If nothing streams on USB 2 (no samples, the radio drops back to 00f3), say so — then USB 2 must go back to a refusal.
+16. **10 minutes at 16.2 MS/s on USB 2:** `usbDrops` / `convDrops` stay 0? The delivered rate is judged too: watch the
+    log for `RX888: losing samples at 16.2 MS/s`. If it fires: the radio restarts at 8.1 MS/s, the tab says
+    **Stepped down:**, the status line says "(stepped down)" in amber, and `~/Library/Application Support/VibeServer/
+    rx888-rate-cap-<serial>` (Full mode: beside config.json) exists. Choosing another rate in Setup forgets it.
+17. **Alias check at 16.2 MS/s without a filter:** tune 6.0–8.0 MHz and look for mirrored 20 m / 31 m broadcast (a
+    signal at f > 8.1 MHz lands at 16.2 − f). With an 8 MHz low-pass in, they go.
+18. **Back to USB 3** without touching Setup: 64.8 MS/s again, no note, the cap file gone.
+19. **Simple mode, USB 3.** Switch to Simple, choose the RX888 as the receiver. The window shows **RX888 MkII** (Span,
+    Keep VibeAGC on) instead of Capture width. Start: a browser on another machine on the LAN gets 0–32.4 MHz, tunes
+    7.074 USB. VibeAGC stays on (the gain control is held to AUTO while Keep VibeAGC on is ticked). Untick it, Start
+    again: the listener can set the gain.
+20. **Simple mode, USB 2:** the orange note appears under the RX888 section after Start, and Span offers only the two
+    reduced rates. From outside the LAN (a tunnel, mobile data) it is refused, as Simple always is.
+21. **Simple mode, 129.6 MS/s** (optional, briefly): Span → 0–64.8 MHz, Start; heat warning is in the caption.
