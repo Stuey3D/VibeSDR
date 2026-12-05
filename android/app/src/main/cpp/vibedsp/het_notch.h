@@ -44,12 +44,24 @@ public:
     static constexpr int   kMaxTones = 4;
     static constexpr int   kMaxCarriers = 16;
     static constexpr float kIqLineDb = 15.0f;        // a neighbour carrier's prominence in the channel IQ
-    static constexpr float kMirrorDb = 10.0f;        // stronger than its mirror by this = one-sided = not our programme
+    /* ★★ b102 13 dB, not 10 (Stuart 12-05, 1368 kHz "NOTCH 2016 Hz" mid-song): under SELECTIVE FADING one sideband of our
+     *  own programme sits up to ~12 dB under the other, and a held note read as one-sided. A neighbour's carrier stands
+     *  35–43 dB over its mirror (6140 kHz, 12-04): 13 dB keeps every real one. */
+    static constexpr float kMirrorDb = 13.0f;        // stronger than its mirror by this = one-sided = not our programme
+    /* ★★ b102 A CARRIER MOVES SMOOTHLY: a line is believed only after kStableS, and only if, from its birth until then, it
+     *  never stepped more than kMaxStepHz from one IQ frame to the next (~0.15–0.3 s) nor spread more than kMaxWanderHz
+     *  in all. A transmitter / SAM's lock drift smoothly (the test's ±15 Hz over 20 s is ≤ 1.5 Hz a frame); a sequence of
+     *  programme notes steps. Stuart's ask was "~6 Hz over seconds": a smooth 6 Hz/s drift passes, a 6 Hz jump does not. */
+    static constexpr float kMaxStepHz = 3.0f, kMaxWanderHz = 20.0f, kStableS = 2.0f;
     static constexpr float kConfirmS = 1.2f;         // a one-sided line must persist this long (a note rarely holds)
     static constexpr float kDomHz = 1500.0f;         // …and stand kDomDb over every other one-sided line this close
     static constexpr float kDomRatio = 0.25f;        //    (6 dB: the notes of the neighbour's own programme)
     static constexpr float kMirrorConfirmS = 2.5f;   // a mirrored pair: only after this long…
     static constexpr float kMaxCoherence = 0.4f;     // …and only while it is incoherent (not our own double sideband)
+    /* ★★ b102 …and only as far out as two neighbours can really sit symmetric (the 5 / 9 / 10 kHz grids): a balanced pair at
+     *  ±699 / ±437 / ±3138 Hz on Caroline 648 (held notes — the selective-fade phase made them read incoherent) engaged
+     *  the notch on clean programme. */
+    static constexpr float kMirrorMinHz = 4000.0f;
     static constexpr float kEngageDb = 15.0f;        // the predicted tone over its ±300 Hz neighbourhood, in the audio
     static constexpr float kReleaseDb = 9.0f;
     static constexpr float kMinHz = 400.0f, kMaxOffHz = 10500.0f;
@@ -92,6 +104,7 @@ private:
      *  U·L·conj(C)² (the line, its mirror, our carrier) and of its magnitude — our own programme is double-sideband, so
      *  for a held note that product holds still (coherence → 1); two independent neighbours make it spin (→ 0). */
     struct Carrier { float off = 0; float age = 0; float asym = 0; float p = 0; int miss = 0; bool live = false; bool believed = false;
+                     float offLo = 0, offHi = 0, maxStep = 0;   // ★★ b102 before belief: range, largest frame step
                      std::complex<double> q{}; double qAbs = 0; bool confirmed() const; };
     struct Canc {
         bool live = false;

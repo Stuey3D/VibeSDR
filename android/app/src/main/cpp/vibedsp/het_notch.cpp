@@ -50,7 +50,9 @@ bool HetNotch::Carrier::confirmed() const {
     if (!live) return false;
     if (believed) return true;   // ★ sticky for the line's life: a carrier does not stop being one when two beats cross
     if (age < kConfirmS) return false;
+    if (age < kStableS || offHi - offLo > kMaxWanderHz || maxStep > kMaxStepHz) return false;   // ★★ b102 a wandering line is a note, not a carrier
     if (asym >= 0.6f) return true;
+    if (std::fabs(off) < kMirrorMinHz) return false;   // ★★ b102 a balanced mirrored pair this close in is our own programme
     return age >= kMirrorConfirmS && std::abs(q) < kMaxCoherence * std::max(qAbs, 1e-300);
 }
 int HetNotch::confirmedCarriers() const { int k = 0; for (auto& c : car_) k += c.confirmed(); return k; }
@@ -153,7 +155,9 @@ void HetNotch::analyseIq_() {
         for (int j = 0; j < nc; ++j) if (!used[j] && !drop[j] && std::fabs(cand[j].off - tr.off) < bd) { bd = std::fabs(cand[j].off - tr.off); best = j; }
         if (best >= 0) {
             used[best] = true;
+            if (!tr.believed) tr.maxStep = std::max(tr.maxStep, std::fabs(cand[best].off - tr.off));
             tr.off = cand[best].off; tr.age += dt; tr.miss = 0; tr.p = (float)cand[best].p;
+            if (!tr.believed) { tr.offLo = std::min(tr.offLo, tr.off); tr.offHi = std::max(tr.offHi, tr.off); }
             tr.asym += 0.25f * ((cand[best].asym ? 1.0f : 0.0f) - tr.asym);
             tr.q += 0.15 * (cand[best].q - tr.q); tr.qAbs += 0.15 * (1.0 - tr.qAbs);
             if (!tr.believed && tr.confirmed()) tr.believed = true;
@@ -161,6 +165,7 @@ void HetNotch::analyseIq_() {
     }
     for (int j = 0; j < nc; ++j) {
         if (used[j] || drop[j]) continue;
+        if (!cand[j].asym && std::fabs(cand[j].off) < kMirrorMinHz) continue;   // ★★ b102 can never be confirmed: no slot for it
         Carrier* slot = nullptr;
         for (auto& tr : car_) if (!tr.live) { slot = &tr; break; }
         if (!slot) {   // full: the weakest line not yet believed makes way for a stronger one
@@ -168,7 +173,7 @@ void HetNotch::analyseIq_() {
             if (!slot) continue;
         }
         *slot = Carrier{};
-        slot->live = true; slot->off = cand[j].off; slot->p = (float)cand[j].p; slot->asym = cand[j].asym ? 1.0f : 0.0f;
+        slot->live = true; slot->off = cand[j].off; slot->offLo = slot->offHi = cand[j].off; slot->p = (float)cand[j].p; slot->asym = cand[j].asym ? 1.0f : 0.0f;
         slot->q = cand[j].q; slot->qAbs = 1.0;
     }
 }
