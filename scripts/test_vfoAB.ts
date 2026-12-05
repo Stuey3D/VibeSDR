@@ -579,7 +579,7 @@ console.log('── the A ⟷ B balance (Stuart, 2026-10-30) ──');
   ok(/"watchBal\\":true/.test(shim) || /\\"watchBal\\":true/.test(shim), 'the server advertises watchBal in hwinfo');
   ok(/w->mixer\.setBalance\(w->balance\)/.test(shim), 'the server applies it in the A/B mix');
   ok(/balance: vfoBalance, onBalance: abInfo\?\.balOffered \? onVfoBalance : undefined/.test(scr), 'the screen gives the row only where the server takes it');
-  const sq = sheet.indexOf('<VfoSqlLabel vfo="B"'), row = sheet.indexOf('<VfoBalanceRow'), stereoRow = sheet.indexOf('VFO STEREO</Text>');
+  const sq = sheet.indexOf('<VfoSqlLabel vfo="B"'), row = sheet.indexOf('<VfoBalanceRow'), stereoRow = sheet.indexOf('VFO A/B STEREO</Text>');   // ★ b101 renamed (the web's label)
   ok(sq > 0 && row > sq && row < stereoRow && /\{vfoRows\.onBalance && \(/.test(sheet), 'the BALANCE row sits right under VFO B\'s squelch row, drawn only with onBalance');
   ok(/VFO_BALANCE_KEY/.test(scr) && /c\?\.abSetBalance\?\.\(vfoBalanceRef\.current\)/.test(scr), 'remembered per device; re-sent with B on and on every hwinfo');
 }
