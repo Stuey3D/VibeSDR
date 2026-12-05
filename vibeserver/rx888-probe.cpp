@@ -8,7 +8,7 @@
 //   rx888-probe --list                       what is on the bus (no claim, nothing loaded)
 //   rx888-probe --fetch-firmware             download + sha256-check the pinned image into the cache
 //   rx888-probe --load-firmware              load it into every board in the ROM bootloader, wait for 04b4:00f1
-//   rx888-probe [--serial S] [--rate 64.8|129.6] [--seconds N] [--gain DB|auto] [--ppm X]
+//   rx888-probe [--serial S] [--rate 64.8|129.6|16.2|8.1] [--seconds N] [--gain DB|auto] [--ppm X]
 //               [--dither] [--no-randomiser] [--bias-hf] [--gpio-extra HEX] [--tone HZ] [--stats]
 //   rx888-probe --hand-back [--serial S]      ★ STOPFX3 + RESETFX3: back to the ROM bootloader for UberSDR's radiod
 //
@@ -33,7 +33,7 @@ using namespace vibe;
 static void usage() {
     std::printf("rx888-probe — RX888 MkII driver check (no server)\n"
                 "  --list | --fetch-firmware | --load-firmware | --hand-back\n"
-                "  --serial S  --rate 64.8|129.6  --seconds N (default 10)  --gain DB|auto  --ppm X\n"
+                "  --serial S  --rate 64.8|129.6|16.2|8.1 (16.2 / 8.1: USB 2 only)  --seconds N (default 10)  --gain DB|auto  --ppm X\n"
                 "  --dither  --no-randomiser  --bias-hf  --gpio-extra HEX  --tone HZ  --stats\n");
 }
 
@@ -110,7 +110,9 @@ int main(int argc, char** argv) {
         else if (a == "--serial") serial = next();
         else if (a == "--rate") {   // ★ the ADC rate here (64.8 or 129.6), not the server's complex one
             const double r = std::atof(next().c_str()); const double hz = r < 1000 ? r * 1e6 : r;
-            rate = std::fabs(hz - rx888::kRateWide) < 1e6 ? rx888::kRateWide : rx888::kRateDefault;
+            rate = rx888::kRateDefault;   // ★ b101 + the reduced USB 2 rates (16.2 / 8.1) — the nearest of the four
+            for (double c : { rx888::kRateWide, rx888::kRateDefault, rx888::kRateUsb2, rx888::kRateUsb2Low })
+                if (std::fabs(hz - c) < 1e6) rate = c;
         }
         else if (a == "--seconds") seconds = std::max(1.0, std::atof(next().c_str()));
         else if (a == "--gain") { const std::string g = next(); gain = g == "auto" ? -1 : (int)std::lround(std::atof(g.c_str()) * 10); }

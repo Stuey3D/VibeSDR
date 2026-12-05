@@ -93,7 +93,7 @@ the "USB 2 is refused" decision recorded further down (kept for the history).
 * `scripts/test-setup-rx888-onboard.mjs` **65/0** (limited preset, labels, notes), `scripts/check-setup-page.mjs` ok,
   `scripts/test_rx888_status.ts` **14/0**.
 * Mac build via the lock (arm64, minos from MACOS_MINIMUM, the deps prefix; STRICT off — no UHD): `vibeserver`,
-  `vibeserver_core`, `test-rx888` — see the report for the result. `swiftc -typecheck` of the five app sources: clean.
+  `vibeserver_core`, `test-rx888`, `rx888-probe`: rc 0, no warnings from the changed files; the CMake `test-rx888` 157/0; `rx888-probe --list` and `vibeserver --list-radios` run clean with nothing attached; the new strings and `linkSpeedFor` are in the engine. `swiftc -typecheck` of the five app sources: clean.
 * NOT done: the full `.app` (`build-app.sh`); Linux debs; the USRP files compiled (needs UHD — Lenovo).
 
 ## RESUME HERE
