@@ -50,6 +50,10 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101-android-setup (audit 12-05): vibe_android_setup.h controlTable rows (bgEverything…bgLockedWait, heatShed/heatShedC),
+  //     vibethermal::ruleReading (Android's thermal status where no sensor is readable), LocalSdrShim::setHeatRule/heatSource,
+  //     VibeServerBoot setHeatRule, ServerModeScreen DECODERS AT ONCE card; check-remote-keys §6 guards the class of gap.
+  { v: 'V12 (experimental)', detail: 'ANDROID AND VIBESERVER LITE SERVERS CATCH UP WITH THE SETUP PAGE. On a phone or TV serving a radio, the remote Setup page now shows DECODE EVERYTHING IN RANGE under Background Decoding (the RF centre, the sample rate, the grouped list and the run-or-wait question — every radio but an Icom), where before it was hidden there and could not be turned on. And REDUCE DECODER LOAD WHEN THE DEVICE GETS WARM now works on Android too: in Use as server → VibeServer Full, under Decoders at once, and on the remote Setup page under Processor. Off by default, 90 °C, as on every server. Where Android lets an app read the processor’s temperature (many TV boxes) it uses your number; where it does not (most phones) it goes by Android’s own thermal status instead and says so: it starts when Android reports the device as severely hot and eases back once it has cooled. It sheds background decoding only, never a listener. On a device with neither (Android 10 or older without a readable sensor) it is greyed and says why.' },
   // ★★★ b101-lite-config (12-04, Stuart's Sony on Lite b100: "its saying no admin password … it had a password"; "i dont
   //     want other lite users to have this issue"): VibeConfigGuard.kt (no empty password over a stored one, Start backups,
   //     self-heal), VibeUsbAttachActivity.kt (the attach no longer opens the screen with the display off or a server armed),
