@@ -190,7 +190,7 @@ private:
     float guard_ = 0.0f, fadeOutG_ = 1.0f;
     void guardStep_();
     float bm_ = 0.0f;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
-    bool tonalOn_ = true, minGuard_ = true, fadeGuardOn_ = true;
+    bool tonalOn_ = true, minGuard_ = true, fadeGuardOn_ = false;   // ★ OFF (12-05): its per-bin programme floor made Adaptive NR swirl (musical noise) on weak MW — b101 SAM+NR75 restored; redo with smoothed P + a real fade threshold before re-enabling
     float music_ = 0.0f, aMusic_ = 0.0f, flux_ = 0.0f;
     int broadRun_ = 0;
 };
