@@ -127,7 +127,7 @@ flags_for() {
     test-auto-bw-fade)     echo "-O2 -I $VDSP -I $KISS" ;;
     test-auto-bw-music)    echo "-O2 -I $VDSP -I $KISS" ;;   # ★★ b102 SSB AUTO on music: the bass kept, the edges steady, speech never judged music
     test-auto-bw-open)     echo "-O2 -I $VDSP -I $KISS" ;;   # ★★★ b101 SSB AUTO opens past the top only in a broadcast band   # ★★ b101 SSB auto bandwidth through QSB: the fade hold (autobw.cpp)
-    test-hiss-ease)        echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b101 AGC New (vibedsp/hiss_ease.h)
+    test-hiss-ease|test-programme-snr) echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b101 AGC New (vibedsp/hiss_ease.h)
     test-het-notch)        echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b101 the whistle notch (vibedsp/het_notch.h)
     test-mains-notch)      echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b101 ELECTRIC NOTCH (vibedsp/mains_notch.h); the 7.335 recording from VIBE_TEST_AUDIO / ~/VibeSDR-test-audio
     test-aprs-onair)       echo "-O2 -I $VDSP -I $KISS -lpthread" ;;   # ★ APRS off air through the real NFM chain (docs/v12/APRS-ON-AIR-2.md)   # ★★ V12 SSB / CW auto bandwidth (autobw.cpp) through the real pipeline
@@ -513,7 +513,7 @@ deps_for() {
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $RADE_LIBS" ;;
     test-dvsig)           echo "$VDSP/resampler.cpp $VDSP/ddc.cpp" ;;
     test-auto-bw-fade)    echo "$VDSP/autobw.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
-    test-auto-bw|test-auto-bw-open|test-auto-bw-music|test-hiss-ease|test-loudness-leveller|test-het-notch|test-m17|test-aprs-onair) echo "$VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-auto-bw|test-auto-bw-open|test-auto-bw-music|test-hiss-ease|test-programme-snr|test-loudness-leveller|test-het-notch|test-m17|test-aprs-onair) echo "$VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-mains-notch) echo "android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
