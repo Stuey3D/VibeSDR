@@ -140,6 +140,33 @@ for (const c of CASES) {
   ok(!vis(lite, 'rawIqOn') && vis(lite, 'dabScanLabels') && !vis(lite, 'dirList'), 'Lite without the tunnel: no raw IQ, the DAB label scan, no listing');
   const rsp = render({ driver: 'sdrplay', tunnel: true }).doc;
   ok(vis(rsp, 'rfNotch') && vis(rsp, 'rspVibeAgc') && vis(rsp, 'antennaMap') && vis(rsp, 'ppm') && !vis(rsp, 'adsb256'), 'RSP: its card, sockets by band and ppm; none of the RTL\'s');
+  // ★★★ b101 (audit 12-05) Decode everything in range and the heat rule reach the phone's page (they were pruned in silence)
+  const ev = ['bgEverything', 'bgFamCentre', 'bgFamRate', 'bgFamList', 'bgLockedRun', 'bgLockedWait'];
+  ok(ev.every((id) => vis(rtl, id) && vis(rsp, id) && vis(ahf, id) && vis(lite, id)), 'Decode everything in range: on the phone\'s page for every radio but an Icom, Lite too');
+  ok(ev.every((id) => !vis(icom, id)), '…never on an Icom');
+  ok(vis(rtl, 'heatShed') && vis(rtl, 'heatShedC') && vis(icom, 'heatShed') && vis(lite, 'heatShed') && !vis(rtl, 'cpuGovernor'),
+     'the heat rule: on the phone\'s page for every radio and device; the governor beside it is not');
+}
+
+// ── ★★★ b101 (audit 12-05) the heat rule's three answers (heatOffer, from /vibeserver/hardware): a sensor = live with the
+//    owner's number; Android's thermal status only = live, the number greyed and the status hint shown; neither = greyed ──
+{
+  const heatFn = cut('heatOffer');
+  ok(heatFn.includes('thermalStatus'), 'heatOffer reads the hardware answer\'s thermalStatus');
+  const run = (hw, checked) => {
+    const dom = new JSDOM(`<!doctype html><body>${body}</body>`);
+    const doc = dom.window.document;
+    doc.getElementById('heatShed').checked = checked;
+    new Function('document', '$', 'govHw', `${heatFn}\nheatOffer();`).call(dom.window, doc, (id) => doc.getElementById(id), hw);
+    const shown = (id) => doc.getElementById(id).style.display !== 'none';
+    return { box: !doc.getElementById('heatShed').disabled, num: !doc.getElementById('heatShedC').disabled, none: shown('heatNoSensor'), status: shown('heatByStatus') };
+  };
+  let r = run({ tempSensor: true, tempC: 48 }, true);
+  ok(r.box && r.num && !r.none && !r.status, 'a CPU sensor (a TV box, Linux): the box and the owner\'s number are live');
+  r = run({ tempSensor: false, thermalStatus: true }, true);
+  ok(r.box && !r.num && !r.none && r.status, 'Android\'s thermal status only: the box is live, the number greyed, and the page says it goes by the status');
+  r = run({ tempSensor: false }, true);
+  ok(!r.box && !r.num && r.none && !r.status, 'neither: greyed, "No temperature sensor on this machine"');
 }
 
 // ── The phone's own server card — ★★★ beta96 no Simple / Advanced any more: the full set follows the web client ──
