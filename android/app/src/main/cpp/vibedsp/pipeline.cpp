@@ -1076,6 +1076,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
+        psnr_.reset();                   // ★★★ b102 and the programme SNR: a different station's programme
         hissRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 …and the hiss ease starts again at 0 dB
         hetRetune_.store(true, std::memory_order_relaxed);    // ★★ b101 …and the whistle notch forgets every carrier
         mainsRetune_.store(true, std::memory_order_relaxed);  // ★★ b101 …and ELECTRIC NOTCH every hum line
@@ -1604,6 +1605,17 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             multipathValid_ = snrValid_ && wideMpOk_.load(std::memory_order_relaxed) && (blendSnrDb_ > need);
         } else { multipathCorr_ = 0.0f; multipathValid_ = false; }
         hetFeed_(chB.data(), nc);   // ★★ b101 the whistle notch reads the channel IQ (the AM family only)
+        /* ★★★ b102 THE PROGRAMME SNR (ProgrammeSnrMeter) — the channel IQ, every carrier-shaped AM mode (plain AM too: SyncAm's
+         *  own measurement runs only with auto bandwidth). ✗ Not ECSS (one sideband: nothing mirrored) nor AM stereo (its L−R
+         *  is in quadrature and would read as noise): there the consumers keep the carrier-based figures. Reads chB only. */
+        if (sync_ && progSnrMode_(mode_)) {
+            psnr_.setup(chFs_, 0.5 * bwHz_);
+            {   // the receiver's floor beside the channel (SnrPeakMeter: noise per bin, ENBW wide) → a density
+                const float fl = snrPk_.lastFloorDb(); const double enbw = snrPk_.enbwHz();
+                psnr_.setFloorHint(std::isfinite(fl) && enbw > 0.0 && snrPk_.enabled() ? std::pow(10.0, fl / 10.0) / enbw : 0.0);
+            }
+            psnr_.feed(chB.data(), nc);
+        } else if (psnr_.enabled()) psnr_.disable();
         if (sync_) {
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
             { const unsigned a = amArms_.load(std::memory_order_relaxed); sync_->setArms(a & 1, a & 2, a & 4, a & 8); }

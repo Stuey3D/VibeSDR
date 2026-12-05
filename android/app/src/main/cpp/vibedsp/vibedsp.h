@@ -403,6 +403,89 @@ private:
     std::atomic<float> chan_{NAN};
 };
 
+/** ★★★ b102 THE AM PROGRAMME SNR (Stuart 12-05: "switch it to programme please as that is what it needs to work on").
+ *  The display SNR (SnrPeakMeter) of an AM station is its CARRIER over the floor, and a strong carrier can carry weak
+ *  sidebands: 630 kHz reads 28 dB on the page with its programme ~10 dB over the noise, so curve D, Adaptive NR and the
+ *  leveller's boost cap treated it as a strong station. This measures what the listener hears: the PROGRAMME against the
+ *  noise, on the channel IQ, in every carrier-shaped AM mode (plain AM's envelope detector included — SyncAm's own
+ *  measurement only runs with auto bandwidth).
+ *  · The station's programme modulates BOTH sidebands with the same audio, mirrored about the carrier: it is all IN PHASE
+ *    with the carrier. Receiver noise is circular — as much in quadrature as in phase. Per frame (a Hann FFT ~10 times a
+ *    second) the carrier is found and derotated to DC (its frequency tracked from frame to frame, so plain AM needs no
+ *    PLL) and removed (the frame's weighted mean); for each pair of mirrored bins U = Y(+f), L = Y(−f) the cross-spectrum
+ *    with its phase referenced to the carrier c, Re{U·L·c*²}/|c|², is P_I − P_Q, so P − Re{…} = 2·P_Q: the QUADRATURE
+ *    power, which on a clean AM channel is the noise alone however loud the programme (SyncAm::measure_ in amsync.cpp
+ *    uses the same cross-spectrum on its tracker's output).
+ *  · NOISE = the quadrature power's floor: smoothed 0.3 s, a minimum per second, the lowest of the last 8 s (× kMinBias:
+ *    minimum → mean, from synthetic AM in white noise: ±0.5 dB from 0 to 30 dB). The minimum because the quadrature also
+ *    carries what a coherent or envelope detector never hears and that rises and falls with the programme — a skywave
+ *    path's or a synchronous network's unmirrored sidebands (1368 kHz at night, 693 BBC 5 Live), a transmitter's
+ *    incidental PM. ★ Where even its floor stands over the receiver's own floor beside the channel (SnrPeakMeter, handed
+ *    in by setFloorHint) by more than kFloorGrace, that floor (+3 dB) is the noise: on 693 the quadrature never falls
+ *    below ~10 dB over the floor (5 Live has no pauses), and read as noise it made a 60 dB station "as weak as Caroline".
+ *  · PROGRAMME = the band's total power (~4 s mean) − the noise. Absolute units: a fade lowers the programme against a
+ *    steady floor, and the reading follows it over its 4 s.
+ *  · Per band — < 1.5, 1.5–3, > 3 kHz to the passband edge, from 150 Hz — and overall. NaN until 1.5 s of frames, and in
+ *    modes it cannot measure (the host falls back).
+ *  Threads: feed / setup / disable on the DSP thread; the readings and reset() from any. */
+class ProgrammeSnrMeter {
+public:
+    static constexpr int kBands = 3;
+    static constexpr double kLowHz = 150.0, kB1Hz = 1500.0, kB2Hz = 3000.0;
+    ProgrammeSnrMeter();
+    ~ProgrammeSnrMeter();
+    /** (Re)build for this channel: `rate` Hz with the carrier near DC, the passband's one-sided edge `edgeHz`. Cheap when
+     *  nothing changed (a change of edge keeps the averages; a change of rate starts again). */
+    void setup(double rate, double edgeHz);
+    void disable();
+    bool enabled() const { return on_; }
+    /** A different station (any thread): the averages and the carrier search start again at the next frame. */
+    void reset() { resetReq_.store(true, std::memory_order_relaxed); }
+    void feed(const cf32* x, int n);
+    /** The receiver's noise floor beside the channel, as a density (input amplitude² per Hz, the same units as feed's
+     *  input) — SnrPeakMeter's floor. ≤ 0 = none. Any thread. */
+    void setFloorHint(double densPerHz) { floorDens_.store(densPerHz > 0.0 && std::isfinite(densPerHz) ? densPerHz : 0.0, std::memory_order_relaxed); }
+    /** The overall programme SNR, dB (programme power over noise power in the same bins, per sideband). NaN = none yet. */
+    float snrDb() const { return out_.load(std::memory_order_relaxed); }
+    float bandSnrDb(int b) const { return b >= 0 && b < kBands ? band_[b].load(std::memory_order_relaxed) : NAN; }
+    // ── diagnostics / tests ──
+    float carrierOffsetHz() const { return (float)offHz_; }
+    /** The quadrature floor over the receiver's floor (dB, all bands); > 3 dB = the receiver's floor was the noise. */
+    float quadOverFloorDb() const { return quadOverFloor_.load(std::memory_order_relaxed); }
+    int   fftN() const { return n_; }
+    long  frames() const { return frames_; }
+private:
+    void frame_();
+    void acquire_();
+    void clear_();
+    static float snrOf_(double s, double n);
+    static constexpr int kHist = 8;                 ///< the quadrature floor's history, s (a minimum per second)
+    static constexpr double kMinBias = 1.25;        ///< minimum → mean of the smoothed noise (synthetic AM + white noise)
+    static constexpr double kFloorGrace = 2.0;      ///< the receiver floor's cap on the quadrature floor (+3 dB)
+    bool on_ = false;
+    double rate_ = 0, edge_ = 0;
+    int n_ = 0, hop_ = 0, fill_ = 0, skip_ = 0;
+    std::unique_ptr<ComplexFFT> fft_;
+    std::vector<float> win_;
+    double winSum_ = 0, winSq_ = 0;
+    std::vector<cf32> buf_, tmp_, out_f_;
+    int kLo_ = 0, kB1_ = 0, kB2_ = 0, kHi_ = 0, nBin_[kBands]{};
+    bool acq_ = false;
+    double offHz_ = 0, ph_ = 0;            // the carrier's tracked offset, and the derotator's phase at the next frame start
+    std::complex<double> cPrev_{0.0, 0.0};
+    int lost_ = 0;
+    double P_[kBands]{};                    // total power per band (per sideband), ~4 s
+    double Qs_[kBands]{}, Qmin_[kBands]{};  // the quadrature power (0.3 s smoothing) and this second's minimum
+    double Qh_[kHist][kBands]{};
+    int sub_ = 0, histPos_ = 0, histN_ = 0;
+    long frames_ = 0;
+    std::atomic<double> floorDens_{0.0};
+    std::atomic<float> quadOverFloor_{NAN};
+    std::atomic<bool> resetReq_{false};
+    std::atomic<float> out_{NAN};
+    std::atomic<float> band_[kBands];
+};
+
 // ── Zoom spectrum ────────────────────────────────────────────────────────--
 //
 // ★★★ WHY THIS EXISTS. Cropping a wide FFT cannot add resolution. At 8 MSPS a 32768-point FFT
@@ -4234,6 +4317,28 @@ public:
     /** ★★★ b101 the CHANNEL SNR off the same meter (SnrPeakMeter::chanSnrDb) — `sig.snr` where it has one: what Adaptive
      *  NR, the scanner and auto squelch decide on. NaN = none yet (the host falls back to its own estimator). */
     float  chanSnrDb() const { return snrPk_.chanSnrDb(); }
+    /** ★★★ b102 THE AM PROGRAMME SNR (ProgrammeSnrMeter, Stuart 12-05): the programme over the noise, mirrored sidebands on
+     *  the channel IQ — what curve D, Adaptive NR and the leveller's boost cap judge "how weak" by in the AM family. NaN =
+     *  none yet, or a mode it does not run in (everything but AM / SAM / SAM-U/L / DSB / Binaural AM). Any thread. */
+    float  programmeSnrDb() const { return psnr_.snrDb(); }
+    float  programmeBandSnrDb(int b) const { return psnr_.bandSnrDb(b); }
+    float  programmeQuadOverFloorDb() const { return psnr_.quadOverFloorDb(); }   ///< diagnostics (ProgrammeSnrMeter)
+    /** ★★★ b102 the SNR ADAPTIVE NR decides on (VoiceNR::setChannelSnrDb) — the host passes its channel SNR (sig.snr); in a
+     *  mode with a programme SNR that reading, referred to the channel-SNR scale (+kProgNrOffDb), replaces it. Any thread. */
+    float  nrSnrDb(float chanSnr) const {
+        const float p = psnrOff_.load(std::memory_order_relaxed) ? NAN : psnr_.snrDb();
+        return std::isfinite(p) ? p + kProgNrOffDb : chanSnr;
+    }
+    /** ★★★ b102 the CALIBRATION (an offset per consumer): Radio Caroline 648 kHz as captured
+     *  (~/VibeSDR-test-audio/am-hiss-caroline-648 — display SNR 41–42, the station curve D was set on) makes the SAME
+     *  decisions as on the carrier figures: strong clean stations unchanged, a weak programme under a strong carrier now acts
+     *  weak. Display-SNR scale (curve D, the leveller's boost cap) and channel-SNR scale (Adaptive NR). */
+    static constexpr float kProgDispOffDb = 29.3f;   // Caroline: display 41.8 − programme 12.5
+    static constexpr float kProgNrOffDb = 10.2f;     // Caroline: channel 22.7 − programme 12.5
+    static bool progSnrMode_(Mode m) { return isAmShaped(m) && m != Mode::AM_STEREO; }
+    /** ★★★ b102 BENCH ONLY (tool-programme-snr, tests): the consumers back on the carrier-based figures (= b101's
+     *  decisions). The meter keeps measuring. Never a listener control. */
+    void setProgrammeSnrBench(bool bypass) { psnrOff_.store(bypass, std::memory_order_relaxed); }
     /** ★ True while the display SNR is deliberately NOT measured (WFM, or spectrum only — DAB) — so a host holding the last reading across a
      *  pipeline rebuild knows when to let it go. Any thread. */
     bool   snrPkOff() const { return snrPkOff_.load(std::memory_order_relaxed); }
@@ -4651,6 +4756,14 @@ private:
     // ── The Advanced RDS instrument — see MpxMeasure. The pipeline feeds it and reads its figures. ──
     // ★★★ b101 the display SNR (snrPkDb) — fed the dial-at-DC baseband in process(), before the cascade
     SnrPeakMeter snrPk_;
+    ProgrammeSnrMeter psnr_;                 // ★★★ b102 the AM programme SNR (programmeSnrDb) — fed the channel IQ in process()
+    /** The display-scale SNR curve D and the leveller judge by: the programme SNR (+kProgDispOffDb) where there is one,
+     *  else the display SNR as before. */
+    float dispSnrForDsp_() const {
+        const float p = psnrOff_.load(std::memory_order_relaxed) ? NAN : psnr_.snrDb();
+        return std::isfinite(p) ? p + kProgDispOffDb : snrPk_.snrDb();
+    }
+    std::atomic<bool> psnrOff_{false};
     std::atomic<double> snrFlatFrac_{0.45};
     std::atomic<bool> snrPkOff_{false};
     MpxMeasure meas_;
