@@ -738,6 +738,8 @@ public:
     void healthTick();
     static std::string healthJson();
     static void setConfigured(bool on);
+    /** ★★★ the server itself has been set up (config.json configured), even with no radio ready — see g_vsServerSetUp. */
+    static void setServerSetUp(bool on);
 
     /** ★★★ THIS PLATFORM SETS ITSELF UP IN ITS OWN WINDOW, so the browser setup wizard must not
      *  be served at all — not at GET / and not at GET /setup.
