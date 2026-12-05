@@ -74,6 +74,17 @@ static const float kNr50 = 50.0f / 80.0f;
 
 // binaural: the own pipeline's Binaural AM; pair: SAM mono + the shared dial's side pair (setBinauralPair, into pl/pr);
 // cohOff: the bench bypass of the coherence filter (= Binaural AM as b101 shipped it)
+// ★★ b102 THE LISTENER'S LIVE CHAIN (VIBE_BC_LIVE="sam,an,nb,en,abw" — each word = on): SAM instead of AM under Binaural,
+//   AUTO NOTCH (in the AM family = the whistle notch, setHetNotch), NB (the audio menu's blanker, setNoiseBlankerHf),
+//   ELECTRIC NOTCH (setMainsNotch, 50 Hz), AUTO bandwidth (setAmAutoBandwidth). Unset = the bench as before.
+struct LiveCfg { bool on = false, sam = false, an = true, nb = false, en = false, abw = false; };
+static LiveCfg liveCfg() {
+    LiveCfg c; const char* e = std::getenv("VIBE_BC_LIVE"); if (!e) return c;
+    const std::string s = std::string(",") + e + ",";
+    auto has = [&](const char* w) { return s.find(std::string(",") + w + ",") != std::string::npos; };
+    c.on = true; c.sam = has("sam"); c.an = has("an"); c.nb = has("nb"); c.en = has("en"); c.abw = has("abw");
+    return c;
+}
 static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural, double bw, Cap& cap, bool cohOff = true, bool pair = false, bool amMono = false, float nrStrength = -1.0f) {
     RxPipeline::Callbacks cb; cb.ctx = &cap;
     cb.audio = [](void* c, const float* pcm, int frames, int ch, int) {
@@ -106,11 +117,13 @@ static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural,
     std::unique_ptr<vibedsp::VoiceNR> nr;
     if (nrStrength >= 0.0f) { nr.reset(new vibedsp::VoiceNR(48000)); nr->setStrength(nrStrength); cap.nr = nr.get(); }
     p.setHissEase(true);            // ★ curve D, the shipping hiss setting
+    const LiveCfg lc = liveCfg();
+    if (lc.on) { p.setHetNotch(lc.an); p.setNoiseBlankerHf(lc.nb); p.setMainsNotch(lc.en, 50); p.setAmAutoBandwidth(lc.abw); }
     p.setBinauralAm(binaural);
     p.setBinauralPair(pair);
     p.setBinauralCoherenceBench(cohOff);
     p.start(48000.0, 1024, 20.0, 48000, cb);
-    p.setTune(0.0, binaural || pair || amMono ? M::AM : M::SAM, bw);
+    p.setTune(0.0, (binaural || pair || amMono) && !(lc.on && lc.sam && !amMono) ? M::AM : M::SAM, bw);
     const auto t0 = Clk::now();
     for (size_t i = 0; i < iq.size(); i += 4800) {
         const int m = (int)std::min<size_t>(4800, iq.size() - i);
