@@ -2090,6 +2090,8 @@ static std::string vsGuardBuild() {
 static void usbStepDownCall(const std::string& drv, double from, double to, const std::string& why);
 static std::string usbStepNoteNow();
 static bool usbAutoStepDownNow();
+static void setUsbDropWarning(const std::string& w);
+static std::atomic<bool> g_usbJudgeRearm{false};   // ★ b101 rearmUsbJudge → the watchdog resets the judge
 /** ★★ b101 the judge fired and the owner's setting said WARN (or nothing lower): the radio is losing samples now, not
  *  stepped down — rx888stat says `dropping`, so the status line never calls a warning "stepped down". */
 static std::atomic<bool> g_usbDropping{false};
@@ -47387,7 +47389,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (tJ - usbJudgeAt >= 1.0) {
                         usbJudgeAt = tJ;
                         const bool autoStep = usbAutoStepDownNow();
-                        if (usbJudgeAuto != (autoStep ? 1 : 0)) { usbJudgeAuto = autoStep ? 1 : 0; usbJudge.reset(); g_usbDropping.store(false); }
+                        if (usbJudgeAuto != (autoStep ? 1 : 0) || g_usbJudgeRearm.exchange(false)) {
+                            usbJudgeAuto = autoStep ? 1 : 0; usbJudge.reset(); g_usbDropping.store(false);
+                        }
                         if (useRx888() && rx888 && rx888->isOpen() && rx888->secondsSinceLastRx() < 2.0) {   // ★ streaming: a paused radio is not judged (the gap re-arms it)
                             vibe::rx888::CapsView c; rx888->fillCaps(c);
                             const double adc = rx888->adcRate();
@@ -47405,10 +47409,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                     rx888->setStepNote(vibe::rx888::stepDownNote(adc, d.toHz, usbJudge.why) + " Restarting the radio now.");
                                     usbStepDownCall("rx888", adc, d.toHz, usbJudge.why);
                                 } else {
-                                    g_usbDropping.store(true);
-                                    rx888->setStepNote(d.action == vibe::usblink::DropAction::kAdvise
+                                    const std::string w = d.action == vibe::usblink::DropAction::kAdvise
                                                            ? vibe::usblink::adviseNote(adc, d.toHz, usbJudge.why)
-                                                           : vibe::rx888::stillDroppingNote(adc, usbJudge.why, ls));
+                                                           : vibe::rx888::stillDroppingNote(adc, usbJudge.why, ls);
+                                    setUsbDropWarning(w);
+                                    g_usbDropping.store(true);
+                                    rx888->setStepNote(w);
                                     usbStepDownCall("rx888", adc, 0, usbJudge.why);
                                 }
                                 for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
@@ -47439,7 +47445,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                     std::snprintf(nb, sizeof nb, "It is overflowing at %s MS/s (%s) and there is no lower rate - the "
                                                   "host is busy or the port is shared%s.",
                                                   vibe::usblink::msps(r).c_str(), usbJudge.why.c_str(), sp >= 3 ? "" : "; a USB 3 port cures it");
-                                if (d.action != vibe::usblink::DropAction::kStep) g_usbDropping.store(true);
+                                if (d.action != vibe::usblink::DropAction::kStep) { setUsbDropWarning(nb); g_usbDropping.store(true); }
                                 LocalSdrShim::setUsbStepNote(nb);
                                 usbStepDownCall("usrp", r, d.action == vibe::usblink::DropAction::kStep ? d.toHz : 0, usbJudge.why);
                                 for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
@@ -52753,6 +52759,10 @@ static std::atomic<bool> g_usbAutoStepDown{false};
 void LocalSdrShim::setUsbAutoStepDown(bool on) { g_usbAutoStepDown.store(on); }
 bool LocalSdrShim::usbAutoStepDown() { return g_usbAutoStepDown.load(); }
 static bool usbAutoStepDownNow() { return g_usbAutoStepDown.load(); }
+static std::string g_usbDropWarning;   // ★ guarded by g_usbStepMtx
+void LocalSdrShim::rearmUsbJudge() { g_usbDropping.store(false); g_usbJudgeRearm.store(true); }
+static void setUsbDropWarning(const std::string& w) { std::lock_guard<std::mutex> lk(g_usbStepMtx); g_usbDropWarning = w; }
+std::string LocalSdrShim::usbDropWarning() { std::lock_guard<std::mutex> lk(g_usbStepMtx); return g_usbDropping.load() ? g_usbDropWarning : std::string(); }
 static void usbStepDownCall(const std::string& drv, double from, double to, const std::string& why) {
     LocalSdrShim::UsbStepDownHook h;
     { std::lock_guard<std::mutex> lk(g_usbStepMtx); h = g_usbStepHook; }

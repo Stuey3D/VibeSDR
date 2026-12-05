@@ -941,6 +941,10 @@ public:
      *  owner settings) or the Mac Simple window; never from a listener message. */
     static void setUsbAutoStepDown(bool on);
     static bool usbAutoStepDown();
+    /** ★ b101 the live warning ("It is losing samples at …") while the judge has fired and no step was taken; "" otherwise. */
+    static std::string usbDropWarning();
+    /** ★ b101 a fresh start in the same process (the Mac Simple window's stop + start): the judge and its warning start over. */
+    static void rearmUsbJudge();
 
     using RadioBusyHook = std::function<void(const std::string& why)>;
     static void setRadioBusyHook(RadioBusyHook hook);

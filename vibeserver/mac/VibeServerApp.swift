@@ -294,6 +294,9 @@ final class Server: ObservableObject {
     ///    reduced 16.2 MS/s and the window says why. VibeAGC kept on, as the preset does, unless the owner unticks it.
     @AppStorage("rx888Rate")    var rx888Rate = 32_400_000.0
     @AppStorage("rx888AgcLock") var rx888AgcLock = true
+    /// ★★★ b101 the owner's choice when the RX888 drops samples (Stuart 12-05 "Make it an owner toggle"): off (the default)
+    ///    = warn (the health pill's USB icon + the orange words below), on = step down to a lower rate and restart.
+    @AppStorage("rx888AutoStepDown") var rx888AutoStepDown = false
     /// What the last RX888 start said about its link ("" on USB 3), the ADC rates that link offers, the one running.
     @Published var rx888Note = ""
     @Published var rx888Offered: [Double] = []
@@ -924,6 +927,7 @@ final class Server: ObservableObject {
         if vs_device_is_rx888(Int32(deviceIndex)) != 0 {
             cfg.sampleRate   = rx888Rate
             cfg.rx888AgcLock = rx888AgcLock
+            cfg.autoStepDown = rx888AutoStepDown
             cfg.lockedRate   = 0
         }
         // ★★★ b101 VIBESERVER SIMPLE (LOCAL NETWORK ONLY) — Android's VibeServerBoot.effective() on the Mac: lanOnly (anyone
@@ -1081,6 +1085,8 @@ final class Server: ObservableObject {
                     self.stop(); self.start()
                     return
                 }
+                // ★★★ b101 a live "losing samples" warning (the owner's step-down is off) reaches the window's orange words
+                if self.running && !self.fullMode && self.isRx888Selected { self.readRx888() }
                 var s = VsStatus()
                 vs_status(&s)
                 let before = self.listeners
@@ -2004,15 +2010,16 @@ struct SettingsView: View {
     private func rx888Label(_ hz: Double) -> String {
         switch hz {
         case 64_800_000: return "0\u{2013}64.8 MHz \u{00B7} ADC 129.6 MS/s (runs very hot)"
-        case 8_100_000:  return "0\u{2013}8.1 MHz \u{00B7} ADC 16.2 MS/s (USB 2)"
-        case 4_050_000:  return "0\u{2013}4.05 MHz \u{00B7} ADC 8.1 MS/s (USB 2)"
+        case 8_100_000:  return "0\u{2013}8.1 MHz \u{00B7} ADC 16.2 MS/s (CPU saver; needs an 8 MHz low-pass filter)"
+        case 4_050_000:  return "0\u{2013}4.05 MHz \u{00B7} ADC 8.1 MS/s (CPU saver; needs a 4 MHz low-pass filter)"
         default:         return "0\u{2013}32.4 MHz \u{00B7} ADC 64.8 MS/s (recommended)"
         }
     }
     private var rx888Choices: [Double] {
-        // ★ the link's own list once it has started (a USB 2 port offers only the reduced rates); else the USB 3 pair
+        // ★ the link's own list once it has started (a USB 2 port offers only the reduced rates); else USB 3's four
+        //   (★ b101 Stuart 12-05 "yes offer all rates for the rx888": 16.2 / 8.1 MS/s are CPU savers there)
         let offered = server.running ? server.rx888Offered.map { $0 / 2 } : []
-        return offered.isEmpty ? [32_400_000, 64_800_000] : offered
+        return offered.isEmpty ? [32_400_000, 64_800_000, 8_100_000, 4_050_000] : offered
     }
     private var rx888Section: some View {
         Section("RX888 MkII") {
@@ -2023,8 +2030,16 @@ struct SettingsView: View {
             }
             Text("The RX888 samples all of HF at once \u{2014} there is no centre to choose; listeners tune anywhere "
                + "inside the span. 129.6 MS/s reaches 6 m but doubles the USB traffic, the CPU and the radio\u{2019}s heat. "
-               + "Use a USB 3 port: on USB 2 it runs at a reduced 16.2 MS/s (0\u{2013}8.1 MHz) and needs an 8 MHz "
-               + "low-pass filter in front of it. Changes apply at the next Start.")
+               + "Use a USB 3 port: on USB 2 it runs at a reduced 16.2 MS/s (0\u{2013}8.1 MHz) \u{2014} 64.8 and 129.6 "
+               + "MS/s are not offered there, USB 2 cannot carry them. On USB 3 the reduced rates are CPU savers for a "
+               + "slower Mac. A reduced rate needs a low-pass filter at the span in front of the radio. Changes apply at "
+               + "the next Start.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("If this radio drops samples at the set rate, drop to a lower rate automatically", isOn: $server.rx888AutoStepDown)
+            Text("Lost samples are gaps in the signal \u{2014} clicks in the audio, streaks in the waterfall, failed decodes. "
+               + "A lower rate gives up span for a clean stream. Stepping down restarts the radio for a few seconds. Off "
+               + "(the default), it never restarts: the USB icon in the listener\u{2019}s health card lights and this window "
+               + "says what it saw.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Keep VibeAGC on", isOn: $server.rx888AgcLock)
             Text("VibeSDR\u{2019}s own gain control: it backs off at once if the ADC clips and climbs slowly when the band is "

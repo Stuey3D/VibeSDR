@@ -122,6 +122,11 @@ typedef struct {
      *  gain is gainTenthDb). The rate is `sampleRate`, the COMPLEX rate (32.4e6 = ADC 64.8 MS/s; 64.8e6 = ADC 129.6),
      *  and the link decides what runs (vs_rx888_offered / vs_rx888_note). Ignored for every other radio. */
     bool        rx888AgcLock;
+    /** ★★★ b101 "If this radio drops samples at the set rate, drop to a lower rate automatically" (Stuart 12-05 — an OWNER
+     *  toggle: this window is the owner's own app). false (the default) = WARN: the health pill's USB slot lights and the
+     *  window says it (vs_rx888_note), never a restart; true = step down to the next rate and restart (vs_restart_wanted).
+     *  The RX888 only here (the USRP is not built on the Mac). Ignored for every other radio. */
+    bool        autoStepDown;
 } VsConfig;
 
 /** Live status for a status view. Deliberately the same numbers the CLI prints. */
@@ -181,7 +186,8 @@ const char* vs_device_name(int index);
 /** ★★★ b101 THE RX888 IN SIMPLE MODE (Stuart 12-05: "RX888 could be used in Simple mode as this is the Mac equivalent of
  *  Android's local hardware mode"). It is the LAST entry in the flat device list (after the USRP).
  *   vs_device_is_rx888  1 when device `index` is an RX888 — the window draws the RX888's own settings for it.
- *   vs_rx888_note       the last start's words about its USB link ("" on USB 3): the reduced rate, the span, the alias
+ *   vs_rx888_note       the last start's words (the reduced rate, the span, the alias — on USB 2, or a CPU saver chosen on
+ *                       USB 3; "" at a full rate) + ★ b101 a live "losing samples" warning when the owner's step-down is off:
  *                       warning and the low-pass advice, and any step-down. Returns its length.
  *   vs_rx888_offered    the ADC rates its link offers (64.8 / 129.6 MS/s on USB 3; 16.2 / 8.1 on USB 2), default first;
  *                       0 = no RX888 started.

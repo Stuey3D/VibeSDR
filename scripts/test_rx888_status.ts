@@ -22,6 +22,14 @@ ok(u2.text.startsWith('USB 2 · ADC 16.2 MS/s, 0–8.1 MHz · VibeAGC') && !u2.a
 const st = rx888StatusLine({ agc: 1, linkLimited: true, adcRate: 8100000, stepped: true, clipWinPerMin: 0 }, null, 0);
 ok(st.text.startsWith('USB 2 · ADC 8.1 MS/s, 0–4.05 MHz (stepped down) · ') && st.amber, 'stepped down: said, amber');
 ok(!rx888StatusLine({ agc: 1, linkLimited: false, adcRate: 64800000 }, null, 0).text.startsWith('USB 2'), 'USB 3: no prefix');
+// ★★ b101 rate-step: a CPU saver chosen on USB 3 (no "USB 2"), and the WARN half of the owner's choice (dropping)
+const u3 = rx888StatusLine({ agc: 1, linkLimited: false, adcRate: 16200000, clipWinPerMin: 0 }, null, 0);
+ok(u3.text.startsWith('ADC 16.2 MS/s, 0–8.1 MHz (CPU saver) · VibeAGC') && !u3.amber, `USB 3 CPU saver: "${u3.text.slice(0, 44)}…"`);
+const dr = rx888StatusLine({ agc: 1, linkLimited: false, adcRate: 64800000, dropping: true, stepped: false, stepNote: 'It is losing samples at 64.8 MS/s', clipWinPerMin: 0 }, null, 0);
+ok(dr.text.startsWith('LOSING SAMPLES · VibeAGC') && dr.amber && !dr.text.includes('stepped'), `warned, never called a step: "${dr.text.slice(0, 30)}…"`);
+const d2 = rx888StatusLine({ agc: 1, linkLimited: true, adcRate: 16200000, dropping: true, stepNote: 'x', clipWinPerMin: 0 }, null, 0);
+ok(d2.text.startsWith('USB 2 · ADC 16.2 MS/s, 0–8.1 MHz · LOSING SAMPLES · ') && d2.amber, 'USB 2 + warned: the span, then LOSING SAMPLES');
+ok(!rx888StatusLine({ agc: 1, linkLimited: false, adcRate: 64800000 }, null, 0).amber, 'USB 3 full rate, clean: nothing said, not amber');
 const web = readFileSync('web/client/src/main.ts', 'utf8');
 ok(/rx888StatusLine\(rx, rx888ClipLast/.test(web), 'web: the SDR HARDWARE row draws the shared line');
 const sdr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
