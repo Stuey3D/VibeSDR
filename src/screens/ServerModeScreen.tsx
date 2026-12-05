@@ -252,7 +252,8 @@ import type { PopupTokens } from '../constants/popupTokens';
 import { saveServerName, PUBLIC_NAME_KEY, NAME_KEY } from '../services/rtlTcpServer';
 // ★★★ beta88 "Remote access to server settings" — the server's one settings store, mirrored here (serverSettingsMirror.ts)
 import { getServerSettings, onServerSettings, putServerSettings, remoteSettingsSupported, MIRROR_STORAGE_KEYS,
-         setRemoteAccess as setRemoteAccessNative, storageFromSettings } from '../services/serverSettingsMirror';
+         setRemoteAccess as setRemoteAccessNative, storageFromSettings,
+         adminPwToRecover, adminPwEmptyIsOwners, recoverAdminPassword } from '../services/serverSettingsMirror';
 import { readPrefs } from '../services/serverPrefs';
 import { adsbRangeLine, parseAdsbRange, type AdsbRangeInfo } from '../services/adsbTypes';   // ★ beta94 the range outline
 import {
@@ -462,7 +463,8 @@ const K = {
   lockedCentre: 'vs_lockedcentre', zoomSpectrum: 'vs_zoomspec', spectrogram: 'vs_spectrogram',
   idleGrace: 'vs_idlegrace', alwaysOn: 'vs_alwayson', antenna: 'vs_antenna', antennaIcon: 'vs_antennaicon', antSwitch: 'vs_antswitch', antRanges: 'vs_antranges', antFilters: 'vs_antfilters',
   antNames: 'vs_antnames', antPorts: 'vs_antports',   // ★ V12 per-port names, and the ports the radio last listed
-  adminPw: 'vs_adminpw', uncomp: 'vs_uncompressed', limitMin: 'vs_sessionlimit',
+  adminPw: 'vs_adminpw', adminPwCleared: 'vs_adminpw_cleared',   // ★★★ b101 the owner emptied it on purpose
+  uncomp: 'vs_uncompressed', limitMin: 'vs_sessionlimit',
   advanced: 'vs_advanced', maxUsers: 'vs_maxusers',
   allowRanges: 'vs_allow', blockRanges: 'vs_block', blockedModes: 'vs_blockedmodes',
   dabRateBoost: 'vs_dabboost', adsb256: 'vs_adsb256', ism256: 'vs_ism256',
@@ -632,6 +634,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   // access. Deliberately separate from the listening PIN: Hans's server is open to everyone
   // and still must not let a visitor put DC on the feedline.
   const [adminPw, setAdminPw]     = useState('');
+  /** ★★★ b101 the owner emptied the password field THEMSELVES — the only empty that may replace a stored password. */
+  const [adminPwCleared, setAdminPwCleared] = useState(false);
   // ★★★ ADVANCED MODE. NOT "Full" — the Mac and the Pi serve SEVERAL radios behind a front door,
   // and a phone serves ONE (it cannot power three over OTG), so "Full" would promise a parity it
   // cannot deliver (Stuart, 2026-08-12). It adds no process and no second port: everything it
@@ -1916,6 +1920,26 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
             }
           } catch { /* the screen's own copy stands */ }
         }
+        /* ★★★ b101 THE SCREEN'S OWN COPY OF THE ADMIN PASSWORD, PUT BACK FROM THE SERVER'S STORE when it is missing and
+         *  the owner did not clear it (adminPwToRecover). Stuart's Sony showed "no admin password" over intact settings
+         *  after a USB attach loop (2026-12-04); a screen whose copy is lost must never draw a server as unprotected, and
+         *  must never send that empty field on. Never allowed to stop the screen loading. */
+        if (remoteSettingsSupported()) {
+          try {
+            const mine = await Promise.race([AsyncStorage.multiGet([K.adminPw, K.adminPwCleared]),
+              new Promise<null>((res) => setTimeout(() => res(null), 5000))]);
+            if (mine && !cancelled) {
+              const m = Object.fromEntries(mine);
+              if (adminPwToRecover(m[K.adminPw], m[K.adminPwCleared])) {
+                const pw = await Promise.race([recoverAdminPassword(), new Promise<string>((res) => setTimeout(() => res(''), 10000))]);
+                if (pw && !cancelled) {
+                  await AsyncStorage.setItem(K.adminPw, pw);
+                  console.warn('[server] the admin password was missing from this screen\'s storage — recovered from the server\'s store');
+                }
+              }
+            }
+          } catch { /* the stored copy stands; the server keeps its own (VibeConfigGuard) */ }
+        }
         const v = await patient(readPrefs(AsyncStorage, [NAME_KEY, LOC_KEY, LOCMODE_KEY, LOC_MOVING_KEY, ...Object.values(K)]));
         if (cancelled) return;
         const g = (k: string) => v[k] ?? null;     // null = never set
@@ -1934,7 +1958,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           if (!vibeServerOnly && (p === 'rtltcp' || p === 'vibeserver')) setProto(p);
           { const a = g(K.advertise); if (a != null) setAdvertise(a !== '0'); }
           { const ws = g(K.webServer); if (ws != null) setWebServer(ws !== '0'); }
-          { const apw = g(K.adminPw); if (apw != null) setAdminPw(apw); }
+          { const apw = g(K.adminPw); if (apw != null) setAdminPw(apw); setAdminPwCleared(g(K.adminPwCleared) === '1'); }
           // ★ beta88: '0' sets 0 too — a re-read after the remote page turned it off must not keep the old value.
           { const unc = g(K.uncomp); if (unc != null) setUncomp(unc === '1' ? 1 : unc === '2' ? 2 : 0); }
           // ★ Absent = AGC OFF. An existing server must not come back with the AGC quietly enabled
@@ -2482,7 +2506,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *   is what issue #19 was, and it leaves a stranger being asked for something that does not
    *   exist anywhere they can read it.
    */
-  const needsAdminPw = !adminPw.trim();
+  // ★★★ b101 not before the settings have been READ: a default empty field is not the owner's "no password" (start()
+  //     refuses until then anyway). Stuart's Sony, 2026-12-04: "its saying no admin password … it had a password".
+  const needsAdminPw = prefsRead && !adminPw.trim();
 
   /* ★★★ beta96 WHAT STOPS A START — Start's own refusals, each with its section (the three-state rules,
    *  src/utils/setupSections.ts RULES.app.block): the admin password, the flight-tracker entry, a background profile the
@@ -2777,6 +2803,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     maxFftRate: fpsForTier(fps),
     compressAudio: compress,
     adminPassword: adminPw,
+    ...(adminPwEmptyIsOwners(adminPw, adminPwCleared) ? { adminPasswordCleared: true } : {}),   // ★★★ b101
     uncompressedAudio: uncomp,
     sessionLimitMin: limitMin,
     webServer,
@@ -2978,7 +3005,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.pinMode, pinMode], [K.pin, pin], [K.rate, String(rate)],
       [K.fps, fps], [K.compress, compress ? '1' : '0'],
       [K.webServer, webServer ? '1' : '0'],
-      [K.adminPw, adminPw], [K.uncomp, String(uncomp)], [K.limitMin, String(limitMin)],
+      [K.adminPw, adminPw], [K.adminPwCleared, adminPwEmptyIsOwners(adminPw, adminPwCleared) ? '1' : ''], [K.uncomp, String(uncomp)], [K.limitMin, String(limitMin)],
       [K.advanced, advanced ? '1' : '0'], [K.maxUsers, String(maxUsers)],
       [K.landingMsg, live.current.landingMsg], [K.landingUrl, live.current.landingUrl], [K.landingLbl, live.current.landingLbl],
       [K.limitSoft, live.current.limitSoft ? '1' : '0'], [K.askFirst, live.current.askFirst ? '1' : '0'], [K.idleKick, String(live.current.idleKick)], [K.batteryPauseAt, String(batteryPauseAt)],
@@ -3085,7 +3112,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   }, [prefsRead, prefsLoading, prefsError,
       name, proto, advertise, pinMode, pin, rate, fps, compress, effectivePin,
       webServer, locMode, locCity, checkBackgroundAllowed,
-      adminPw, uncomp, limitMin, advanced, maxUsers, allowRanges, blockRanges,
+      adminPw, adminPwCleared, uncomp, limitMin, advanced, maxUsers, allowRanges, blockRanges,
       blockedModes, dabRateBoost, vfoB, adsb256, ism256, dabScanLabels, isLite,
       gainLimits, gainLocks, gainSplits, gainCurves, ifBwLimits, isRtl, restGain, agcLock, proxies, rtlAgc, tunerBwAuto,
       oneRadioPerIp, ppm, directSampling, autoDs, autoDsMhz, convOffsetMhz, convLoMhz, convHiMhz, convDown,
@@ -3720,6 +3747,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <TextInput value={adminPw}
                 onChangeText={(v) => { setAdminPw(v); AsyncStorage.setItem(K.adminPw, v);
+                                       // ★★★ b101 emptied by the owner's own hand — the one empty the server accepts
+                                       setAdminPwCleared(v === ''); AsyncStorage.setItem(K.adminPwCleared, v === '' ? '1' : '');
                                        if (runningRef.current) setVibeServerAdminSecret(v); }}
                 placeholder="none — controls are open" placeholderTextColor={C.placeholder}
                 autoCapitalize="none" autoCorrect={false}
@@ -6217,7 +6246,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     { key: 'protocol', title: 'Protocol', body: secBody_protocol, summary: protoEff === 'vibeserver' ? 'VibeServer' : 'RTL-TCP', must: '' },
     ...(serverChoiceSections.devicePassword ? [serverChoiceSections.devicePassword] : []),
     { key: 'security', title: 'Admin password and PIN', body: vs ? secBody_security : null,
-      summary: [adminPw.trim() ? 'Admin password set' : 'No admin password', pinMode === 'off' ? 'no PIN' : 'PIN on'].join(' · '),
+      summary: [!prefsRead ? 'Reading…' : adminPw.trim() ? 'Admin password set' : 'No admin password', pinMode === 'off' ? 'no PIN' : 'PIN on'].join(' · '),
       must: blockOf('security'),
       advise: remoteAccess ? '' : 'Remote settings off: settings can only be changed on this device' },
     { key: 'serverName', title: 'Server name', body: secBody_serverName, summary: name.trim() || 'VibeSDR', must: '' },
@@ -6422,7 +6451,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 is to say plainly, at the moment it is true, that this receiver is unprotected.
                 ★ Advice, not an error: it is a perfectly reasonable way to run a radio on your own
                   network, and the colour says "read this", not "you did something wrong". */}
-            {running && !adminPw.trim() && (
+            {running && needsAdminPw && (
               <View style={[styles.card, { borderColor: C.warnBorder, marginTop: 14 }]}>
                 <Text style={{ color: C.warn, fontFamily: F, fontSize: 13 }}>
                   No admin password set

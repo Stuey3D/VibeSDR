@@ -40,13 +40,42 @@ object VibeRemoteSetup {
 
     // ── The store ────────────────────────────────────────────────────────────────────────────────────────────────
 
+    /** ★★★ b101 THE OWNER EMPTIED THE PASSWORD FIELD ON PURPOSE (VibeConfigGuard.CLEAR_MARK) — the one state in which a
+     *  missing password is NOT healed from the restore's copy or a backup. Set or cleared beside every save. */
+    private const val PW_CLEARED = "vibe_admin_pw_cleared"
+    private fun pwCleared(ctx: Context) = java.io.File(ctx.filesDir, PW_CLEARED).exists()
+    private fun notePassword(ctx: Context, cfg: JSONObject, ownerCleared: Boolean) {
+        val f = java.io.File(ctx.filesDir, PW_CLEARED)
+        try {
+            if (cfg.optString(VibeConfigGuard.PW, "").isNotEmpty()) f.delete()
+            else if (ownerCleared) f.writeText("1")
+        } catch (_: Throwable) {}
+    }
+    @Volatile private var recoveryLogged: String? = null
+
+    /**
+     * ★★★ b101 READ-ONLY AND SELF-HEALING (VibeConfigGuard.choose). The store first; a store that is missing,
+     * unreadable or empty falls back to the restore's copy (K_CONFIG), then to the newest Start backup — and a password
+     * missing from the chosen one is taken from the next that has it unless the owner cleared it. Never writes: this is
+     * also read from the UI's process when the server's process does not answer; the next save persists what it chose.
+     */
     @Synchronized
     fun settings(ctx: Context): JSONObject {
         remember(ctx)
         val f = java.io.File(ctx.filesDir, STORE)
-        if (f.exists()) try { return JSONObject(f.readText()) } catch (t: Throwable) { Log.w(TAG, "settings unreadable: $t") }
-        // ★ First run of this build: what the server last ran with is the best truth there is.
-        return VibeServerRestore.storedConfig(ctx)
+        val store: JSONObject? = if (f.exists()) try { JSONObject(f.readText()) } catch (t: Throwable) {
+            Log.w(TAG, "settings unreadable: $t"); null } else null
+        // ★ The common case costs nothing more: a store with its password needs no other source.
+        if (store != null && store.length() > 0 && (store.optString(VibeConfigGuard.PW, "").isNotEmpty() || pwCleared(ctx)))
+            return store
+        val c = VibeConfigGuard.choose(store, VibeServerRestore.storedConfig(ctx), { VibeConfigGuard.readBackups(ctx.filesDir) },
+                                       pwCleared(ctx))
+        if (c.recovered != null && c.recovered != recoveryLogged) {
+            recoveryLogged = c.recovered
+            Log.w(TAG, "server settings RECOVERED: ${c.recovered} (the store ${if (store == null) "was missing or unreadable" else "had no admin password"})")
+            try { VibeServerRestore.breadcrumb(ctx, "settings recovered: ${c.recovered}") } catch (_: Throwable) {}
+        }
+        return c.cfg
     }
 
     @Synchronized
@@ -61,7 +90,13 @@ object VibeRemoteSetup {
     /** ★ A Start (the screen's, or a restore) writes the config it started with WHOLE — Start is the owner's full answer. */
     fun onStarted(ctx: Context, cfg: JSONObject) {
         remember(ctx)
-        try { save(ctx, cfg) } catch (t: Throwable) { Log.w(TAG, "could not keep the settings: $t") }
+        try {
+            // ★★★ b101 …except an empty admin password, which never replaces a stored one unless the owner cleared it.
+            val cleared = VibeConfigGuard.ownerCleared(cfg)
+            val keep = synchronized(this) { VibeConfigGuard.keepPassword(settings(ctx), cfg).also { save(ctx, it); notePassword(ctx, it, cleared) } }
+            // ★★★ b101 and a dated copy of every successful Start, the last three (VibeConfigGuard).
+            if (!VibeConfigGuard.writeBackup(ctx.filesDir, keep, System.currentTimeMillis())) Log.w(TAG, "could not keep a backup of the settings")
+        } catch (t: Throwable) { Log.w(TAG, "could not keep the settings: $t") }
         applySwitch(ctx)
     }
 
@@ -75,6 +110,12 @@ object VibeRemoteSetup {
             .put("hasStore", java.io.File(ctx.filesDir, STORE).exists())
     }
 
+    /** ★★★ b101 settings.adminRecover — the screen's OWN copy of the admin password was lost or never read (an
+     *  AsyncStorage that did not open), while the server still has it. Asked for only by the app's own screen, through
+     *  its own binder (no HTTP route); the screen keeps the password in its own storage anyway (vs_adminpw). */
+    fun adminRecover(ctx: Context): JSONObject =
+        VibeServerOps.ok().put("password", settings(ctx).optString(VibeConfigGuard.PW, ""))
+
     /**
      * settings.put — the phone's screen sends the config its Start would send (`settings`, whole). It REPLACES the store
      * (the screen is the full editor), except that keys the screen does not send are kept (a newer page's, say).
@@ -84,10 +125,17 @@ object VibeRemoteSetup {
         val incoming = a.optJSONObject("settings") ?: return VibeServerOps.fail("bad_settings", "no settings were sent")
         synchronized(this) {
             val cur = settings(ctx)
-            val keys = incoming.keys()
-            while (keys.hasNext()) { val k = keys.next(); cur.put(k, incoming.get(k)) }
+            // ★★★ b101 AN EMPTY PASSWORD FIELD IS NOT "NO PASSWORD". The screen sends its whole form here as the owner
+            //     edits; a screen whose own copy was not read (or was lost) sent "" and this merge wrote it over the
+            //     stored password. Only the owner's own clear (CLEAR_MARK) removes it.
+            val cleared = VibeConfigGuard.ownerCleared(incoming)
+            val safe = VibeConfigGuard.keepPassword(cur, incoming)
+            val keys = safe.keys()
+            while (keys.hasNext()) { val k = keys.next(); cur.put(k, safe.get(k)) }
+            if (cleared) cur.remove(VibeConfigGuard.PW)
             if (a.optBoolean("dropLanding", false)) { cur.remove("centerFreq"); cur.remove("mode") }
             save(ctx, cur)
+            notePassword(ctx, cur, cleared)
         }
         // ★ No admin password left = the remote door closes (the shim would refuse everyone anyway; say so honestly).
         if (remoteOn(ctx) && settings(ctx).optString("adminPassword", "").isEmpty()) setRemoteAccess(ctx, false)
@@ -351,6 +399,8 @@ object VibeRemoteSetup {
         synchronized(this) {
             java.io.File(ctx.filesDir, STORE).delete()
             java.io.File(ctx.filesDir, FLAG).delete()
+            java.io.File(ctx.filesDir, PW_CLEARED).delete()
+            VibeConfigGuard.deleteBackups(ctx.filesDir)   // ★★★ b101 the Start backups go too — reset means everything
         }
         try { VibeServerRestore.forgetAll(ctx) } catch (t: Throwable) { Log.w(TAG, "reset: restore prefs: $t") }
         try { VibeLocalSDR.setVibeServerAdminSecret(""); VibeLocalSDR.setVibeServerAuth("") } catch (_: Throwable) {}
@@ -434,7 +484,8 @@ object VibeRemoteSetup {
                 val cur = settings(ctx)
                 if (cur.optString("adminPassword", "").isNotEmpty()) return "this server already has an admin password"
                 cur.put("adminPassword", pw)
-                save(ctx, cur)   // ★ the store AND the restore's config (replaceConfig) — a restored server keeps it
+                save(ctx, cur)
+                notePassword(ctx, cur, false)   // ★ the store AND the restore's config (replaceConfig) — a restored server keeps it
             }
             VibeLocalSDR.setVibeServerAdminSecret(pw)
             // ★★★ NOT a switch to permanent remote access (Stuart, 2026-11-26 correction): this window is for THIS setup

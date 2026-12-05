@@ -103,8 +103,13 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="sdr"/>
       </intent-filter>
-      <!-- Offer "Open with VibeSDR" when an RTL-SDR dongle is plugged in. The
-           device_filter lists the RTL2832U VID/PIDs VibeSDR supports. -->
+    </activity>
+    <!-- ★★★ b101 Offer "Open with VibeSDR" when a supported radio is plugged in (device_filter) — on a window-less
+         activity that tells the server and opens the screen only when the display is on and no server is armed
+         (VibeUsbAttachActivity: Stuart's Sony relaunched the app every ~10 s through a standby USB loop, 2026-12-04).
+         Android keeps the USB default per PACKAGE, so moving the filter off VibeActivity loses nobody's choice. -->
+    <activity android:name=".VibeUsbAttachActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+              android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" android:launchMode="singleInstance">
       <intent-filter>
         <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>
       </intent-filter>

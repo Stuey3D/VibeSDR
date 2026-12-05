@@ -169,5 +169,46 @@ ok(/navigate\('ServerChoice'/.test(rd('src/screens/InstancePickerScreen.tsx')), 
 const lite = rd('lite/app/index.js');
 ok(/name: 'ServerChoice'/.test(lite) && /vibeServerOnly: true/.test(lite) && !/RtlTcpServer'?:/.test(lite), 'Lite opens on the same entry, no RTL-TCP');
 
+// ── E. ★★★ b101 the settings cannot be lost or misread (Stuart's Sony, 2026-12-04: "no admin password" over intact settings
+//       after a standby USB attach loop; "i dont want other lite users to have this issue") ────────────────────────────
+ok(!SC.isFirstOpen(null, null), 'a store that did not answer is NOT first open (null = unknown, never "no password")');
+ok(SC.isFirstOpen(null, false) && !SC.isFirstOpen(null, true), 'first open still means never chosen and no password');
+ok(SC.adminPwToRecover(null, null) && SC.adminPwToRecover('', '') && SC.adminPwToRecover('  ', null), 'an empty screen copy asks the store');
+ok(!SC.adminPwToRecover('', '1'), "the owner's own clear is not undone from the store");
+ok(!SC.adminPwToRecover('hunter2', null), 'a screen with its password asks nothing');
+ok(SC.adminPwEmptyIsOwners('', true) && !SC.adminPwEmptyIsOwners('', false) && !SC.adminPwEmptyIsOwners('x', true),
+   'only an empty field the owner emptied is sent as a clear');
+{
+  const choiceSrc = rd('src/screens/ServerChoiceScreen.tsx');
+  ok(/isFirstOpen\(choice, facts \? facts\.hasAdminPassword : null\)/.test(choiceSrc) && /setNoPassword\(facts \? !facts\.hasAdminPassword : false\)/.test(choiceSrc),
+     'the entry passes "unknown" through, and never says "no password" for it');
+  ok(/for \(let i = 0; !facts && storeFactsSupported\(\) && i < 3/.test(choiceSrc), 'the entry asks a silent store again before deciding');
+  const full = rd('src/screens/ServerModeScreen.tsx');
+  ok(/const needsAdminPw = prefsRead && !adminPw\.trim\(\);/.test(full), 'Full: no "no admin password" before the settings are READ');
+  ok(/\{running && needsAdminPw && \(/.test(full) && /!prefsRead \? 'Reading…' : adminPw\.trim\(\)/.test(full), 'Full: the running warning and the summary wait for the read');
+  ok(full.indexOf('adminPwToRecover(m[K.adminPw], m[K.adminPwCleared])') > 0
+     && full.indexOf('adminPwToRecover(m[K.adminPw]') < full.indexOf('const v = await patient(readPrefs('), 'Full: a lost screen copy is put back from the store BEFORE the read');
+  ok(/setAdminPwCleared\(v === ''\)/.test(full) && /adminPwEmptyIsOwners\(adminPw, adminPwCleared\) \? \{ adminPasswordCleared: true \}/.test(full),
+     "Full: only the owner's typing marks a clear, and only then is the clear sent");
+  const vs = rd('src/services/vibeServer.ts');
+  ok(/cfg\.adminPasswordCleared && !\(cfg\.adminPassword \?\? ''\) \? \{ adminPasswordCleared: true \}/.test(vs), 'the native config carries the clear only beside an empty password');
+  const rs = rd('android/app/src/main/java/com/vibesdr/app/VibeRemoteSetup.kt');
+  const put = rs.slice(rs.indexOf('fun settingsPut('), rs.indexOf('fun remoteOn('));
+  ok(/VibeConfigGuard\.keepPassword\(cur, incoming\)/.test(put), 'settings.put keeps the stored password (VibeConfigGuard)');
+  const started = rs.slice(rs.indexOf('fun onStarted('), rs.indexOf('fun adminRecover('));
+  ok(/keepPassword\(settings\(ctx\), cfg\)/.test(started) && /writeBackup\(ctx\.filesDir/.test(started), 'a Start keeps the password and writes a backup');
+  ok(/VibeConfigGuard\.choose\(/.test(rs) && /deleteBackups\(ctx\.filesDir\)/.test(rs), 'reading heals; reset deletes the backups');
+  const ops = rd('android/app/src/main/java/com/vibesdr/app/VibeServerOps.kt');
+  ok(/VibeConfigGuard\.keepPassword\(VibeRemoteSetup\.settings\(ctx\), cfg0\)/.test(ops), 'the Start path keeps the stored password');
+  const mod = rd('android/app/src/main/java/com/vibesdr/app/VibeLocalSdrModule.kt');
+  ok(/VibeRemoteSetup\.settingsGet\(reactContext\)\.put\("local", true\)/.test(mod), 'settings.get falls back to the store on disk when the server process is silent');
+  const man = rd('android/app/src/main/AndroidManifest.xml'), lman = rd('lite/android/app/src/main/AndroidManifest.xml');
+  const attachOn = (m: string) => { const i = m.indexOf('USB_DEVICE_ATTACHED"/>'); return m.slice(m.lastIndexOf('<activity ', i), i); };
+  ok(/VibeUsbAttachActivity/.test(attachOn(man)) && /VibeUsbAttachActivity/.test(attachOn(lman)), 'the USB attach launches the window-less activity, app and Lite');
+  ok(/'VibeConfigGuard\.kt', 'VibeUsbAttachActivity\.kt'/.test(rd('lite/android/app/build.gradle')), 'Lite compiles both');
+  const rest = rd('android/app/src/main/java/com/vibesdr/app/VibeServerRestore.kt');
+  ok(/servingAgoMs\(ctx\)/.test(rest.slice(rest.indexOf('fun attachResumeWanted('))), 'an attach after a mid-blip process death resumes (same-boot heartbeat)');
+}
+
 console.log(fails ? `test_server_choice: ${passes} passed, ${fails} FAILED` : `test_server_choice: all ${passes} passed`);
 process.exit(fails ? 1 : 0);

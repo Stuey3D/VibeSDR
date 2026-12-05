@@ -1188,8 +1188,34 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
     // ── ★★★ REMOTE ACCESS TO SERVER SETTINGS (beta88) — the server's one settings store (VibeRemoteSetup) ────────────
 
     /** The server's settings (never the admin password), the remote switch, and whether a store exists yet — JSON. */
+    /* ★★★ b101 A SERVER PROCESS THAT DOES NOT ANSWER IS NOT A SERVER WITH NO SETTINGS (Stuart's Sony, 2026-12-04: the
+     *  attach loop left the screen saying "no admin password" on a server whose settings were all still stored). When
+     *  the call fails, the same files are read from HERE — the store is in this app's filesDir, which both processes
+     *  share — read-only (VibeRemoteSetup.settings never writes), marked `local`. */
     @ReactMethod
-    fun serverSettingsGet(promise: Promise) = ask("settings.get", JSONObject(), promise) { it.toString() }
+    fun serverSettingsGet(promise: Promise) {
+        askWork.execute {
+            val r = VibeServerLink.call(reactContext, "settings.get", JSONObject())
+            if (r.optBoolean("ok", false)) { promise.resolve(r.toString()); return@execute }
+            try {
+                promise.resolve(VibeRemoteSetup.settingsGet(reactContext).put("local", true).toString())
+                android.util.Log.w("VibeLocalSDR", "settings.get: the server process did not answer (${r.optString("message")}) — read the store from disk")
+            } catch (t: Throwable) {
+                promise.reject(r.optString("code", "server"), r.optString("message", "the server did not answer"))
+            }
+        }
+    }
+
+    /** ★★★ b101 the screen's own copy of the admin password was lost; the store still has it (VibeRemoteSetup.adminRecover). */
+    @ReactMethod
+    fun serverAdminPasswordRecover(promise: Promise) {
+        askWork.execute {
+            val r = VibeServerLink.call(reactContext, "settings.adminRecover", JSONObject())
+            if (r.optBoolean("ok", false)) { promise.resolve(r.optString("password", "")); return@execute }
+            try { promise.resolve(VibeRemoteSetup.adminRecover(reactContext).optString("password", "")) }
+            catch (t: Throwable) { promise.reject("server", t.message ?: "$t") }
+        }
+    }
 
     /** The config the screen's Start would send; the server keeps it as the truth the /setup page shows. */
     @ReactMethod

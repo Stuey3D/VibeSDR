@@ -25,8 +25,9 @@ export async function setMdnsName(v: string): Promise<void> {
 export type StoreFacts = { hasAdminPassword: boolean; remote: boolean; simple: boolean; hasStore: boolean;
                            /** ★ beta96 Simple's own PIN and RAW IQ OUT choice, as stored (serverChoice.ts SIMPLE_KEYS). */
                            simplePin: string; simpleRawIq: number };
+export const storeFactsSupported = () => Platform.OS === 'android' && typeof Local?.serverSettingsGet === 'function';
 export async function storeFacts(): Promise<StoreFacts | null> {
-  if (Platform.OS !== 'android' || typeof Local?.serverSettingsGet !== 'function') return null;
+  if (!storeFactsSupported()) return null;
   try {
     const j = JSON.parse(await Local.serverSettingsGet());
     const s = j?.settings ?? {};
@@ -80,7 +81,9 @@ export { setupAddressLine } from '../utils/serverChoice';
  *  the restore and the /setup page use — settings.put merges), and the running engine, live. */
 export async function saveAdminPasswordOnDevice(pw: string): Promise<void> {
   await AsyncStorage.setItem('vs_adminpw', pw);
-  try { await Local?.serverSettingsPut?.(JSON.stringify({ adminPassword: pw }), false); } catch { /* the next Start sends it */ }
+  // ★★★ b101 an empty one here is the owner's own clear (VibeConfigGuard.CLEAR_MARK); anything else is kept or replaced
+  await AsyncStorage.setItem('vs_adminpw_cleared', pw ? '' : '1');
+  try { await Local?.serverSettingsPut?.(JSON.stringify(pw ? { adminPassword: pw } : { adminPassword: '', adminPasswordCleared: true }), false); } catch { /* the next Start sends it */ }
   try { Local?.setVibeServerAdminSecret?.(pw); } catch { /* not running */ }
 }
 export async function savePinOnDevice(pin: string): Promise<void> {

@@ -199,6 +199,34 @@ object VibeServerRestore {
         return el - st.elapsed
     }
 
+    /* ★★★ b101 THE LAST MOMENT THE SERVER WAS SEEN SERVING, on the same three clocks (2026-12-04, Stuart's Sony).
+     *  The TV's standby loop cut USB power every ~10 s; the server's process could end while the radio was away WITHOUT
+     *  ever stamping the departure (the engine needs 3 s of silence to call a handle dead; the detach broadcast reaches
+     *  a live receiver only). The next attach then read "never seen to leave a running server (a restart?)", DISARMED it
+     *  and the server stayed stopped with its radio back. A same-boot heartbeat no older than the blip window answers
+     *  the question the stamp could not: the server was serving moments ago, in this boot, so this is a blip.
+     *  Written by RtlTcpServerService's tick, at most every ALIVE_EVERY_MS. */
+    private const val K_ALIVE_ELAPSED  = "aliveElapsedMs"
+    private const val K_ALIVE_BOOTWALL = "aliveBootWallMs"
+    private const val K_ALIVE_BOOTNO   = "aliveBootCount"
+    private const val ALIVE_EVERY_MS = 15_000L
+    @Volatile private var lastAliveWrite = 0L
+    fun noteServing(ctx: Context) {
+        val el = android.os.SystemClock.elapsedRealtime()
+        if (lastAliveWrite != 0L && el - lastAliveWrite < ALIVE_EVERY_MS) return
+        // ★ Only while the radio is really there: a server waiting for a gone radio is not "serving" for this purpose.
+        if (prefs(ctx).contains(K_GONE_ELAPSED) || (try { VibeLocalSDR.usbHandleDead() } catch (_: Throwable) { false })) return
+        lastAliveWrite = el
+        prefs(ctx).edit().putLong(K_ALIVE_ELAPSED, el).putLong(K_ALIVE_BOOTWALL, System.currentTimeMillis() - el)
+            .putInt(K_ALIVE_BOOTNO, bootCount(ctx)).apply()
+    }
+    /** ms since the server was last seen serving in THIS boot; -1 when unknown or in an earlier boot. */
+    fun servingAgoMs(ctx: Context): Long {
+        val all = prefs(ctx).all
+        val el = all[K_ALIVE_ELAPSED] as? Long ?: return -1
+        return goneAgeOf(ctx, GoneStamp(el, all[K_ALIVE_BOOTWALL] as? Long ?: 0L, all[K_ALIVE_BOOTNO] as? Int ?: -1))
+    }
+
     /** ★ Has the gone radio outstayed its blip window? False while it is merely away, or never went.
      *  ★★★ AND NEVER, ON THIS BOOT, WITH KEEP RADIO ALIVE ON (2026-10-06) — the verdict is
      *      vibe_usb_recovery.h's giveUpOnGoneRadio, one tested copy; this only supplies the facts.
@@ -356,6 +384,14 @@ object VibeServerRestore {
             Log.i(TAG, "radio attached at boot — start when power returns will bring the server back")
             return false
         }
+        // ★★★ b101 never seen to leave, but seen SERVING in this boot within the window: the process ended mid-blip.
+        if (!prefs(ctx).contains(K_GONE_ELAPSED)) {
+            val ago = servingAgoMs(ctx)
+            if (ago in 0..RADIO_BLIP_WINDOW_MS) {
+                Log.i(TAG, "radio attached; the server was serving ${ago / 1000} s ago in this boot — a blip, resuming the server")
+                return true
+            }
+        }
         Log.i(TAG, when {
             !prefs(ctx).contains(K_GONE_ELAPSED) ->
                 "radio attached, but it was never seen to leave a running server (a restart?) — not resuming; press Start"
@@ -371,9 +407,18 @@ object VibeServerRestore {
     fun forgetAll(ctx: Context) { disarm(ctx); prefs(ctx).edit().clear().commit() }
 
     fun disarm(ctx: Context) {
+        lastAliveWrite = 0L
         prefs(ctx).edit().putBoolean(K_ARMED, false)
-            .remove(K_GONE_ELAPSED).remove(K_GONE_BOOTWALL).remove(K_GONE_BOOTNO).apply()
+            .remove(K_GONE_ELAPSED).remove(K_GONE_BOOTWALL).remove(K_GONE_BOOTNO)
+            .remove(K_ALIVE_ELAPSED).remove(K_ALIVE_BOOTWALL).remove(K_ALIVE_BOOTNO).apply()
     }
+
+    /** ★★★ b101 armed, read FRESH from disk — for the UI process (VibeUsbAttachActivity), whose cached copy of these
+     *  prefs can be stale because the server's process writes them. */
+    @Suppress("DEPRECATION")
+    fun isArmedFresh(ctx: Context): Boolean = try {
+        ctx.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS).getBoolean(K_ARMED, false)
+    } catch (_: Throwable) { false }
 
     /**
      * ★★★ STOP A SERVER WHOSE RADIO HAS BEEN GONE TOO LONG — as the owner's Stop button would.

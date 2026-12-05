@@ -35,8 +35,14 @@
         <!-- ★ Without this the app never appears on an Android TV home screen. -->
         <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
       </intent-filter>
-      <!-- Plugging a supported radio in offers this app, and grants it the device. Same filter
-           as the main app (synced from its res/xml at build time). -->
+    </activity>
+    <!-- Plugging a supported radio in offers this app, and grants it the device. Same filter
+         as the main app (synced from its res/xml at build time).
+         ★★★ b101 on the main app's window-less VibeUsbAttachActivity (shared Kotlin): the server hears of the radio, and
+         the screen opens only when the display is on and no server is armed — the Sony's standby loop relaunched this
+         screen every ~10 s and left it showing "no admin password" over intact settings (2026-12-04). -->
+    <activity android:name=".VibeUsbAttachActivity" android:exported="true" android:theme="@android:style/Theme.NoDisplay"
+              android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" android:launchMode="singleInstance">
       <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
       <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                  android:resource="@xml/device_filter"/>
