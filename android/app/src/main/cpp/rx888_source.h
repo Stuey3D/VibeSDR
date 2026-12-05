@@ -90,7 +90,7 @@ public:
     static int linkSpeedFor(const std::string& serial, int index);
 
     /** Open by index (list() order). A board in the ROM bootloader is loaded first. `adcHz` 64.8e6 or 129.6e6 — or, b101,
-     *  on a USB 2 link 16.2e6 / 8.1e6 (rx888::reducedAdcRates); a rate the link cannot carry is refused with words. 
+     *  16.2e6 / 8.1e6 (rx888::reducedAdcRates — the only ones on USB 2, CPU savers on USB 3); a rate the link cannot carry is refused with words.
      *  `gainTenthDb` < 0 = AUTO (the headroom loop). */
     bool open(int index, double adcHz, int gainTenthDb, std::string& err);
     /** Open the board with this serial (loading a cold one first if the serial is not on the bus yet). */

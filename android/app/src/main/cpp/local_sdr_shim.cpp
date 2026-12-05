@@ -2089,6 +2089,12 @@ static std::string vsGuardBuild() {
 // ★★★ b101 the USB step-down hook (vibe_usb_link.h) — defined beside setUsbStepDownHook, used by the watchdog.
 static void usbStepDownCall(const std::string& drv, double from, double to, const std::string& why);
 static std::string usbStepNoteNow();
+static bool usbAutoStepDownNow();
+static void setUsbDropWarning(const std::string& w);
+static std::atomic<bool> g_usbJudgeRearm{false};   // ★ b101 rearmUsbJudge → the watchdog resets the judge
+/** ★★ b101 the judge fired and the owner's setting said WARN (or nothing lower): the radio is losing samples now, not
+ *  stepped down — rx888stat says `dropping`, so the status line never calls a warning "stepped down". */
+static std::atomic<bool> g_usbDropping{false};
 static std::string        g_rateGuardLatePatch;   // ★ guarded by g_vsConfigMtx — see setRateGuardBase
 /** ★ The pre-beta95 give-back (setRateGuardBase): 1 = the rate switch, 2 = ISM at 2.56 — read once by the daemon,
  *  whose config was loaded before the patch landed (rateGuardGaveBack). */
@@ -47352,71 +47358,101 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         std::snprintf(b, sizeof b, "{\"type\":\"rx888stat\",\"agc\":%d,\"att\":%.1f,\"vga\":%.1f,"
                                       "\"peakDbfs\":%.1f,\"clips\":%llu,\"usbDrops\":%llu,\"convDrops\":%llu,"
                                       "\"rmsDbfs\":%.1f,\"agcTarget\":%d,\"ovrPerSec\":%.0f,\"clipWinPerMin\":%u,\"stableS\":%.0f,"
-                                      "\"linkLimited\":%s,\"adcRate\":%.0f,\"stepped\":%s}",   // ★★ b101 the USB 2 reduced rate, said on the line
+                                      "\"linkLimited\":%s,\"adcRate\":%.0f,\"stepped\":%s,\"dropping\":%s}",   // ★★ b101 the USB 2 reduced rate, said on the line
                                       c.agc ? 1 : 0, c.attCode * 0.5, vibe::rx888::vgaDb(c.vgaCode), c.peakDbfs,
                                       (unsigned long long)c.clips, (unsigned long long)c.usbDrops, (unsigned long long)c.convDrops,
                                       c.rmsDbfs, c.agcTarget, c.ovrPerSec, c.clipWinPerMin, c.stableS,
-                                      c.linkLimited ? "true" : "false", c.adcRate, (!c.stepNote.empty() || !usbStepNoteNow().empty()) ? "true" : "false");
+                                      c.linkLimited ? "true" : "false", c.adcRate,
+                                      (!g_usbDropping.load() && (!c.stepNote.empty() || !usbStepNoteNow().empty())) ? "true" : "false",
+                                      g_usbDropping.load() ? "true" : "false");
                         for (auto& pr : allSpecPeers()) sendText(pr.sock, b);
                     }
                 }
-                /* ★★★ b101 NEVER SILENTLY DROP SAMPLES ON A SLOW LINK (vibe_usb_link.h DropJudge; Stuart 12-05). An RX888 or a
-                 *  USRP on USB 2 runs at a reduced rate; if even that loses samples — buffers dropped, or fewer arriving than
-                 *  the rate (the radio's own FIFO overflowing says nothing else) — and the rate is bound by the link, the host
-                 *  is asked ONCE to step it down to the next rate and restart there (setUsbStepDownHook). Below the link-bound
-                 *  share, or at the lowest rate, there is nothing a lower rate would cure: the radio's hwinfo says so instead.
-                 *  Fed once a second; a paused stream or a reopen starts the judge again (it resets on a gap or a counter that
-                 *  went back). ★ USB 3 is never judged here: its drops are counted and shown as they always were. */
+                /* ★★★ b101 NEVER SILENTLY DROP SAMPLES (vibe_usb_link.h DropJudge / onDrops; Stuart 12-05). An RX888 (any
+                 *  link) or a USRP (any link) is judged once a second: buffers dropped, or fewer samples arriving than the rate
+                 *  (the radio's own FIFO overflowing says nothing else). When it fires, the OWNER's per-radio setting decides
+                 *  (Stuart 12-05: "either warn users SDR is dropping samples with a breathing USB Icon in the health card …
+                 *  or automatically drop sample rate for stability"; "Make it an owner toggle"):
+                 *    · autoStepDown OFF (the default) — WARN: never restart. The health pill's USB slot lights (every
+                 *      condition that fires the judge is a reported hole: buffer drops already are, and each short second is
+                 *      counted here — sustained = UsbWatch CRIT, the breathing icon), and the radio's Setup card says it in
+                 *      words (adviseNote) — a lower rate would cure it, choose one or tick the box. Logged.
+                 *    · autoStepDown ON — the host is asked ONCE to step down to the next rate and restart there
+                 *      (setUsbStepDownHook), on any link: a lower rate cures a busy host as well as a slow cable.
+                 *    · at the lowest rate either way — said, never hidden; nothing restarts.
+                 *  A paused stream or a reopen starts the judge again; a change of the setting re-arms it. */
                 {
                     static vibe::usblink::DropJudge usbJudge;
                     static double usbJudgeAt = 0;
+                    static int usbJudgeAuto = -1;
                     const double tJ = nowSecs();
                     if (tJ - usbJudgeAt >= 1.0) {
                         usbJudgeAt = tJ;
-                        if (useRx888() && rx888 && rx888->linkLimited()) {
+                        const bool autoStep = usbAutoStepDownNow();
+                        if (usbJudgeAuto != (autoStep ? 1 : 0) || g_usbJudgeRearm.exchange(false)) {
+                            usbJudgeAuto = autoStep ? 1 : 0; usbJudge.reset(); g_usbDropping.store(false);
+                        }
+                        if (useRx888() && rx888 && rx888->isOpen() && rx888->secondsSinceLastRx() < 2.0) {   // ★ streaming: a paused radio is not judged (the gap re-arms it)
                             vibe::rx888::CapsView c; rx888->fillCaps(c);
                             const double adc = rx888->adcRate();
-                            if (usbJudge.feed(tJ, c.usbDrops + c.convDrops, rx888->samplesIn(), adc)) {
-                                const double next = vibe::usblink::stepDown(rx888->offeredAdcRates(), adc);
-                                const bool bound = vibe::usblink::linkBound(adc, vibe::rx888::kBytesPerSample, rx888->linkSpeed());
-                                LOGI("RX888: losing samples at %.1f MS/s on %s (%s)%s", adc / 1e6, vibe::rx888::linkSpeedName(rx888->linkSpeed()),
-                                     usbJudge.why.c_str(), next > 0 && bound ? " — stepping down" : " — nothing lower would cure it; said");
-                                if (next > 0 && bound) {
-                                    rx888->setStepNote(vibe::rx888::stepDownNote(adc, next, usbJudge.why) + " Restarting the radio now.");
-                                    usbStepDownCall("rx888", adc, next, usbJudge.why);
+                            const int ls = rx888->linkSpeed();
+                            const bool fired = usbJudge.feed(tJ, c.usbDrops + c.convDrops, rx888->samplesIn(), adc);
+                            // ★ the under-delivery case lights the USB slot too — one reported hole per short second
+                            if (usbJudge.shortSamples) noteUsbDrop(usbJudge.shortSamples, 1);
+                            if (fired) {
+                                const auto d = vibe::usblink::onDrops(autoStep, rx888->offeredAdcRates(), adc);
+                                LOGI("RX888: losing samples at %.1f MS/s on %s (%s)%s", adc / 1e6, vibe::rx888::linkSpeedName(ls), usbJudge.why.c_str(),
+                                     d.action == vibe::usblink::DropAction::kStep ? " — stepping down (the owner's setting)"
+                                     : d.action == vibe::usblink::DropAction::kAdvise ? " — warned (automatic step-down is off)"
+                                     : " — nothing lower would cure it; said");
+                                if (d.action == vibe::usblink::DropAction::kStep) {
+                                    rx888->setStepNote(vibe::rx888::stepDownNote(adc, d.toHz, usbJudge.why) + " Restarting the radio now.");
+                                    usbStepDownCall("rx888", adc, d.toHz, usbJudge.why);
                                 } else {
-                                    rx888->setStepNote(vibe::rx888::stillDroppingNote(adc, usbJudge.why));
+                                    const std::string w = d.action == vibe::usblink::DropAction::kAdvise
+                                                           ? vibe::usblink::adviseNote(adc, d.toHz, usbJudge.why)
+                                                           : vibe::rx888::stillDroppingNote(adc, usbJudge.why, ls);
+                                    setUsbDropWarning(w);
+                                    g_usbDropping.store(true);
+                                    rx888->setStepNote(w);
                                     usbStepDownCall("rx888", adc, 0, usbJudge.why);
                                 }
                                 for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
                             }
-                        } else if (useUsrp() && usrp && usrp->usbSpeed() > 0 && usrp->usbSpeed() < 3) {
+                        } else if (useUsrp() && usrp) {
                             const double r = usrp->rateHz();
                             const double age = usrp->secondsSinceLastRx();
-                            // ★ UHD counts no samples for us: the overflows ('O') are the evidence; delivery is taken as whole
+                            // ★ UHD counts no samples for us: the overflows ('O') are the evidence (each is already a
+                            //   reported hole in the USB slot — the sink's noteUsbDrop); delivery is taken as whole
                             const uint64_t fakeSamples = (uint64_t)(tJ * r);
                             if (age < 2.0 && r > 0 && usbJudge.feed(tJ, usrp->overflowsTotal(), fakeSamples, r)) {
                                 std::vector<double> rl; for (uint32_t x : usrp->sampleRates()) rl.push_back((double)x);
-                                const double next = vibe::usblink::stepDown(rl, r);
-                                const int ls = vibe::usrpcaps::toLibusb(usrp->usbSpeed());
-                                const bool bound = vibe::usblink::linkBound(r, vibe::usrpcaps::kBytesPerSample, ls);
-                                LOGI("USRP: overflowing at %.3f MS/s on USB 2 (%s)%s", r / 1e6, usbJudge.why.c_str(),
-                                     next > 0 && bound ? " — stepping down" : " — not the link's rate; said");
-                                char nb[400];
-                                if (next > 0 && bound)
-                                    std::snprintf(nb, sizeof nb, "It overflowed at %s MS/s on this USB 2 link (%s), so VibeServer stepped it "
+                                const auto d = vibe::usblink::onDrops(autoStep, rl, r);
+                                const int sp = usrp->usbSpeed();
+                                const char* link = sp >= 3 ? "USB 3" : sp == 2 ? "USB 2" : sp == 1 ? "USB 1.1" : "this USB link";
+                                LOGI("USRP: overflowing at %.3f MS/s on %s (%s)%s", r / 1e6, link, usbJudge.why.c_str(),
+                                     d.action == vibe::usblink::DropAction::kStep ? " — stepping down (the owner's setting)"
+                                     : d.action == vibe::usblink::DropAction::kAdvise ? " — warned (automatic step-down is off)"
+                                     : " — nothing lower; said");
+                                char nb[480];
+                                if (d.action == vibe::usblink::DropAction::kStep)
+                                    std::snprintf(nb, sizeof nb, "It overflowed at %s MS/s on %s (%s), so VibeServer stepped it "
                                                   "down to %s MS/s. Choosing another rate tries again. Restarting the radio now.",
-                                                  vibe::usblink::msps(r).c_str(), usbJudge.why.c_str(), vibe::usblink::msps(next).c_str());
+                                                  vibe::usblink::msps(r).c_str(), link, usbJudge.why.c_str(), vibe::usblink::msps(d.toHz).c_str());
+                                else if (d.action == vibe::usblink::DropAction::kAdvise)
+                                    std::snprintf(nb, sizeof nb, "%s", vibe::usblink::adviseNote(r, d.toHz, usbJudge.why).c_str());
                                 else
-                                    std::snprintf(nb, sizeof nb, "It is overflowing at %s MS/s (%s) - below what USB 2 can carry, so the "
-                                                  "host is busy or the port is shared; a lower rate in Setup or a USB 3 port cures it.",
-                                                  vibe::usblink::msps(r).c_str(), usbJudge.why.c_str());
+                                    std::snprintf(nb, sizeof nb, "It is overflowing at %s MS/s (%s) and there is no lower rate - the "
+                                                  "host is busy or the port is shared%s.",
+                                                  vibe::usblink::msps(r).c_str(), usbJudge.why.c_str(), sp >= 3 ? "" : "; a USB 3 port cures it");
+                                if (d.action != vibe::usblink::DropAction::kStep) { setUsbDropWarning(nb); g_usbDropping.store(true); }
                                 LocalSdrShim::setUsbStepNote(nb);
-                                usbStepDownCall("usrp", r, next > 0 && bound ? next : 0, usbJudge.why);
+                                usbStepDownCall("usrp", r, d.action == vibe::usblink::DropAction::kStep ? d.toHz : 0, usbJudge.why);
                                 for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
                             }
                         } else {
                             usbJudge.reset();
+                            g_usbDropping.store(false);
                         }
                     }
                 }
@@ -52718,6 +52754,15 @@ static std::string g_usbStepNote;
 void LocalSdrShim::setUsbStepDownHook(UsbStepDownHook hook) { std::lock_guard<std::mutex> lk(g_usbStepMtx); g_usbStepHook = std::move(hook); }
 void LocalSdrShim::setUsbStepNote(const std::string& note) { std::lock_guard<std::mutex> lk(g_usbStepMtx); g_usbStepNote = note; }
 static std::string usbStepNoteNow() { std::lock_guard<std::mutex> lk(g_usbStepMtx); return g_usbStepNote; }
+/* ★★★ b101 THE OWNER's "drop to a lower rate automatically" (RadioConfig autoStepDown, RX888 / USRP) — OFF by default. */
+static std::atomic<bool> g_usbAutoStepDown{false};
+void LocalSdrShim::setUsbAutoStepDown(bool on) { g_usbAutoStepDown.store(on); }
+bool LocalSdrShim::usbAutoStepDown() { return g_usbAutoStepDown.load(); }
+static bool usbAutoStepDownNow() { return g_usbAutoStepDown.load(); }
+static std::string g_usbDropWarning;   // ★ guarded by g_usbStepMtx
+void LocalSdrShim::rearmUsbJudge() { g_usbDropping.store(false); g_usbJudgeRearm.store(true); }
+static void setUsbDropWarning(const std::string& w) { std::lock_guard<std::mutex> lk(g_usbStepMtx); g_usbDropWarning = w; }
+std::string LocalSdrShim::usbDropWarning() { std::lock_guard<std::mutex> lk(g_usbStepMtx); return g_usbDropping.load() ? g_usbDropWarning : std::string(); }
 static void usbStepDownCall(const std::string& drv, double from, double to, const std::string& why) {
     LocalSdrShim::UsbStepDownHook h;
     { std::lock_guard<std::mutex> lk(g_usbStepMtx); h = g_usbStepHook; }
@@ -59766,16 +59811,18 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
         vibe::rx888::CapsView c;
         r.fillCaps(c);
         if (c.stepNote.empty()) c.stepNote = usbStepNoteNow();   // ★ b101 a step-down remembered from before this start
+        c.dropping = g_usbDropping.load();   // ★ b101 the note is a WARNING (the owner's step-down is off), not a step
         std::string ser;   // ★ a USB serial string — kept to what a JSON string can carry as it is
         for (char ch : r.serial()) if (std::isalnum((unsigned char)ch) || ch == '-' || ch == '_') ser += ch;
         char head[256];
         std::snprintf(head, sizeof head, ",\"radio\":{\"driver\":\"rx888\",\"model\":\"RX888 MkII\",\"serial\":\"%s\","
-                      "\"hwAgc\":true,\"agcOn\":%s,\"ranges\":[[0,%.0f]],\"rates\":[%u%s%u],\"rx888\":",
-                      ser.c_str(), r.hwAgc() ? "true" : "false", r.adcRate() / 2.0,
-                      r.sampleRates().empty() ? 0u : r.sampleRates()[0], r.sampleRates().size() > 1 ? "," : "",
-                      r.sampleRates().size() > 1 ? r.sampleRates()[1] : 0u);
+                      "\"hwAgc\":true,\"agcOn\":%s,\"ranges\":[[0,%.0f]],\"rates\":[",
+                      ser.c_str(), r.hwAgc() ? "true" : "false", r.adcRate() / 2.0);
         std::string j = head;
-        if (r.sampleRates().size() <= 1) { const size_t k = j.rfind(",0]"); if (k != std::string::npos) j.erase(k, 2); }
+        /* ★★ b101 EVERY rate the link offers (USB 3: 64.8 / 129.6 / 16.2 / 8.1 MS/s ADC — Stuart 12-05 "offer all rates";
+         *  the first cut wrote two at most, which dropped the CPU savers from the Setup page's list) */
+        for (size_t i = 0; i < r.sampleRates().size(); ++i) { if (i) j += ","; j += std::to_string(r.sampleRates()[i]); }
+        j += "],\"rx888\":";
         return j + vibe::rx888::capsJson(c) + "}";
     }
     if (p->useUsrp()) {
@@ -59795,6 +59842,7 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
         // ★★ b101 the link, said (vibe_usrp_caps.h usbNote) — and a step-down's words (the DropJudge / the host's cap)
         c.usbNote = vibe::usrpcaps::usbNote(c.usbSpeed, c.rates.empty() ? 8e6 : (double)*std::max_element(c.rates.begin(), c.rates.end()));
         c.stepNote = usbStepNoteNow();
+        c.dropping = g_usbDropping.load();   // ★ b101 a warning (step-down off), not a step
         return vibe::usrpcaps::capsJson(c);
     }
     if (!p->useSdrplay()) {

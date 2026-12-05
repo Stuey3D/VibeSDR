@@ -89,10 +89,34 @@ int main() {
            && !vibe::usblink::linkBound(4e6, kBytesPerSample, vibe::usblink::kHigh), "link-bound on USB 2 above 4.4 MS/s; at 4 a drop is the host's");
         linkCap() = 0;
         ok(ratesFor(2).back() == 8000000u, "no cap: 8 MS/s again");
+        /* ★★★ b101 rate-step: the owner's automatic step-down works on ANY link (Stuart 12-05) — a cap made on USB 3 applies
+         *  on USB 3 only, a USB 2 one on USB 2 (and unknown, read as USB 2) only; keepHz (the saved rate) cannot defeat it */
+        linkCap() = 12500000; linkCapSpeed() = vibe::usblink::kSuper;
+        const auto k3 = ratesFor(3, 0, 16000000), k2 = ratesFor(2);
+        ok(!k3.empty() && k3.back() == 12500000u && k2.back() == 8000000u && linkCapApplies(3) && !linkCapApplies(2),
+           "a USB 3 step-down caps USB 3 (16 → 12.5 MS/s, even with 16 the saved rate), never USB 2");
+        linkCap() = 5000000; linkCapSpeed() = vibe::usblink::kHigh;
+        ok(ratesFor(2).back() == 5000000u && ratesFor(0).back() == 5000000u && ratesFor(3).back() == 16000000u,
+           "a USB 2 step-down caps USB 2 and unknown, never USB 3");
+        linkCap() = 0; linkCapSpeed() = 0;
+        {
+            using A = vibe::usblink::DropAction;
+            const auto r3 = ratesFor(3);
+            const std::vector<double> d3(r3.begin(), r3.end());
+            ok(vibe::usblink::onDrops(false, d3, 16e6).action == A::kAdvise, "OFF (the default): a USRP overflowing at 16 MS/s is warned about, never restarted");
+            const auto st = vibe::usblink::onDrops(true, d3, 16e6);
+            ok(st.action == A::kStep && st.toHz == 12.5e6, "ON: 16 → 12.5 MS/s on USB 3 (no link-bound requirement once opted in)");
+            ok(vibe::usblink::onDrops(true, d3, 1e6).action == A::kNothingLower, "at 1 MS/s: nothing lower");
+        }
         CapsView c; c.usbSpeed = 2; c.rates = ratesFor(2); c.usbNote = usbNote(2, 8e6); c.stepNote = "It overflowed at 8 MS/s";
         const std::string j = capsJson(c);
         ok(j.find("\"usbNote\":\"This USRP is connected at USB 2") != std::string::npos && j.find("\"stepNote\":\"It overflowed") != std::string::npos,
            "hwinfo carries the link note and the step-down");
+        ok(j.find("dropping") == std::string::npos, "a step is not flagged as a warning");
+        c.dropping = true; c.stepNote = vibe::usblink::adviseNote(8e6, 5e6, "4 buffers were lost in the last minute");
+        const std::string jw = capsJson(c);
+        ok(jw.find("\"dropping\":true") != std::string::npos && jw.find("drop to a lower rate automatically") != std::string::npos,
+           "a warning (step-down off): flagged `dropping`, the words name the box to tick");
     }
 
     std::printf("== gain\n");
@@ -261,6 +285,8 @@ int main() {
     {
         vsconfig::RadioConfig r;
         ok(r.usrpClock.empty() && r.usrpDcOffset && r.usrpIqBalance && r.usrpRxBw == 0, "a new radio: internal, both corrections on, AUTO");
+        ok(!r.autoStepDown, "★ b101 a new radio: automatic step-down OFF (warn, never a surprise restart)");
+        r.autoStepDown = true;
         r.serial = "31A0B7C"; r.driver = "usrp";
         r.usrpClock = "external"; r.usrpTime = "gpsdo"; r.usrpDcOffset = false; r.usrpIqBalance = true; r.usrpRxBw = 5000000;
         vsconfig::ServerConfig s; s.radios.push_back(r);
@@ -273,10 +299,11 @@ int main() {
                "every USRP option survives the save and the load");
             const vsconfig::Config eff = vsconfig::effectiveFor(back, b);
             ok(eff.usrpClock == "external" && !eff.usrpDcOffset && eff.usrpRxBw == 5000000, "and reaches the radio's effective config");
+            ok(b.autoStepDown && eff.autoStepDown, "★ b101 the owner's autoStepDown survives the save + load and reaches the effective config");
         }
         vsconfig::ServerConfig old; std::string e2;
         ok(vsconfig::fromJson("{\"radios\":[{\"serial\":\"X1\",\"driver\":\"usrp\"}]}", old, e2) && !old.radios.empty()
-           && old.radios[0].usrpDcOffset && old.radios[0].usrpIqBalance && old.radios[0].usrpClock.empty(),
+           && old.radios[0].usrpDcOffset && old.radios[0].usrpIqBalance && old.radios[0].usrpClock.empty() && !old.radios[0].autoStepDown,
            "a config written before these existed reads as the defaults", e2);
     }
 

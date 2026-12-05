@@ -96,6 +96,7 @@ void vs_default_config(VsConfig* cfg) {
     cfg->serveWebClient = true;
     cfg->uncompressedAudio = VS_UNCOMP_OFF;
     cfg->rx888AgcLock   = true;          // ★★ b101 an RX888 starts with VibeAGC on and kept on (the quick-setup preset)
+    cfg->autoStepDown   = false;         // ★★★ b101 warn, never restart — unless the owner ticks it
 }
 
 int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
@@ -230,13 +231,16 @@ int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
     LocalSdrShim::setAgcLock(false);   // ★★ b101 a process global: only an RX888 start below sets it (cfg->rx888AgcLock)
     { std::lock_guard<std::mutex> lk(g_rxMtx); g_rxNote.clear(); g_rxOffered.clear(); g_rxAdc = 0; }
     LocalSdrShim::setUsbStepNote("");
+    LocalSdrShim::setUsbAutoStepDown(cfg->autoStepDown);   // ★★★ b101 the owner's choice — a process global, set every start
+    LocalSdrShim::rearmUsbJudge();                         //     …and the judge starts over (a stop + start is a new stream)
     g_restartWanted.store(false);
     /* ★★★ b101 THE RX888 IN SIMPLE MODE (Stuart 12-05: "RX888 could be used in Simple mode as this is the Mac equivalent of
      *  Android's local hardware mode"). Last in the flat list, after the USRP, so no index moves.
      *  An RX888 does not tune: the server always runs it as a LOCKED RANGE of complex fs/2 on fs/4 (main.cpp does the same
      *  for Full mode) — so Simple's own "Capture width" does not apply to it; its width is the ADC rate, chosen from what
-     *  its USB link carries (vibe_rx888_caps.h ratePlan: 64.8 / 129.6 MS/s on USB 3; a reduced 16.2 / 8.1 MS/s on USB 2,
-     *  said in the window), less a step-down remembered beside the app's settings. The listener tunes anywhere inside.
+     *  its USB link carries (vibe_rx888_caps.h ratePlan: 64.8 / 129.6 / 16.2 / 8.1 MS/s on USB 3 — the last two CPU savers;
+     *  only 16.2 / 8.1 on USB 2; said in the window), less a step-down remembered beside the app's settings (made only
+     *  when the owner ticked "drop to a lower rate automatically" — cfg->autoStepDown). The listener tunes anywhere inside.
      *  Gain: VibeAGC, kept on (locked) unless the owner unticks it in the window — the RX888 quick-setup preset's choice.
      *  ★ Simple's rules are untouched: lanOnly, one listener, RAW IQ local only (set above, for every radio). */
     {
@@ -551,8 +555,11 @@ int vs_device_is_rx888(int index) {
 }
 int vs_rx888_note(char* out, int cap) {
     std::lock_guard<std::mutex> lk(g_rxMtx);
-    copyStr(out, cap, g_rxNote);
-    return (int)g_rxNote.size();
+    // ★★★ b101 + the live warning (the judge fired, the owner's step-down is off) — the window polls this once a second
+    const std::string w = LocalSdrShim::usbDropWarning();
+    const std::string all = g_rxNote + (!g_rxNote.empty() && !w.empty() ? " " : "") + w;
+    copyStr(out, cap, all);
+    return (int)all.size();
 }
 int vs_rx888_offered(double* adcOut, int cap) {
     std::lock_guard<std::mutex> lk(g_rxMtx);

@@ -18,10 +18,10 @@ const ok = (c, what) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); c ? 
 const grab = (name) => { const m = page.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`)); ok(!!m, `setup page has ${name}()`); return m ? m[0] : ''; };
 const konst = (name) => { const m = page.match(new RegExp(`const ${name} = \\{[\\s\\S]*?\\};`)); ok(!!m, `setup page has ${name}`); return m ? m[0] : ''; };
 const src = [konst('BG_FAM_ROWS'), ...['rx888PresetValues', 'rx888PresetMatches', 'rx888RateLabel', 'rx888WideConfirmText', 'rx888Verdict',
-  'rx888BannerHtml', 'bgPlanCost', 'rx888LimitedRate', 'rx888LinkHtml', 'usrpLinkHtml'].map(grab)].join('\n');
+  'rx888BannerHtml', 'bgPlanCost', 'rx888LimitedRate', 'rx888LinkHtml', 'usrpLinkHtml', 'autoStepDownHtml'].map(grab)].join('\n');
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // eslint-disable-next-line no-new-func
-const f = new Function('esc', `${src}\nreturn { rx888PresetValues, rx888PresetMatches, rx888RateLabel, rx888WideConfirmText, rx888Verdict, rx888BannerHtml, bgPlanCost, rx888LimitedRate, rx888LinkHtml, usrpLinkHtml };`)(esc);
+const f = new Function('esc', `${src}\nreturn { rx888PresetValues, rx888PresetMatches, rx888RateLabel, rx888WideConfirmText, rx888Verdict, rx888BannerHtml, bgPlanCost, rx888LimitedRate, rx888LinkHtml, usrpLinkHtml, autoStepDownHtml };`)(esc);
 
 console.log('── 1. the preset ──');
 const p = f.rx888PresetValues();
@@ -93,12 +93,51 @@ console.log('── 4b. a USB 2 link (b101: limited rates, said) ──');
   ok(pl.rate === 8100000 && pl.adcHz === 16200000 && pl.lockFreqKhz === 4050 && pl.hiMHz === 8.1 && pl.limited === true, 'the preset on USB 2: complex 8.1 MS/s, ADC 16.2, centre 4 050 kHz, 0–8.1 MHz');
   ok(f.rx888PresetValues(0).rate === 32400000 && f.rx888PresetValues().rate === 32400000, '…and unchanged without a limit');
   ok(f.rx888PresetMatches({ mode: 'locked', agcLock: 1 }, '8100000', '4050', 8100000) && !f.rx888PresetMatches({ mode: 'locked', agcLock: 1 }, '32400000', '16200', 8100000), 'matches the limited preset, not the full one, on USB 2');
-  ok(/ADC 16\.2 MS\/s \(USB 2; fit an 8 MHz low-pass\)/.test(f.rx888RateLabel(8100000)) && /ADC 8\.1 MS\/s \(USB 2; fit a 4 MHz low-pass\)/.test(f.rx888RateLabel(4050000)), 'the reduced rates are labelled with the filter they need');
+  // ★★ b101 rate-step: offered on USB 3 too (Stuart 12-05 "offer all rates") — labelled as CPU savers, the filter in the label
+  ok(/ADC 16\.2 MS\/s \(CPU saver; needs an 8 MHz low-pass filter\)/.test(f.rx888RateLabel(8100000)) && /ADC 8\.1 MS\/s \(CPU saver; needs a 4 MHz low-pass filter\)/.test(f.rx888RateLabel(4050000))
+     && !/USB 2/.test(f.rx888RateLabel(8100000)), 'the reduced rates are labelled as CPU savers with the filter they need (never "USB 2" — they are offered on USB 3 too)');
+  ok(f.rx888LimitedRate({ driver: 'rx888', rx888: { linkLimited: false, adcRates: [64800000, 129600000, 16200000, 8100000] } }) === 0,
+     'USB 3 offering all four: the quick setup is the normal 0–32.4 MHz preset (a CPU saver is never the preset)');
   const h = f.rx888LinkHtml(lim);
   ok(/id="rx888RateNote"/.test(h) && /Reduced rate:/.test(h) && /8 MHz low-pass/.test(h) && !/rx888StepNote/.test(h), 'the card says the reduced rate in the radio\'s own words');
   ok(/Stepped down:/.test(f.rx888LinkHtml({ driver: 'rx888', rx888: { stepNote: 'It lost samples at 16.2 MS/s' } })) && f.rx888LinkHtml(full) === '', '…a step-down too; nothing on USB 3');
   ok(/USB 2/.test(f.usrpLinkHtml({ driver: 'usrp', usbNote: 'This USRP is connected at USB 2' })) && f.usrpLinkHtml({ driver: 'usrp' }) === '', 'the USRP card says its USB 2 note');
   ok(/runs at a <b>reduced 16\.2&nbsp;MS\/s<\/b>/.test(page) && /fit a low-pass filter<\/b>/.test(page) && !/it is refused with a note here/.test(page), 'the RX888 card: USB 2 runs reduced (no longer refused), with the filter advice');
+}
+
+console.log('── 4c. when the radio drops samples: warn or step down (b101 rate-step, the OWNER\'s choice) ──');
+{
+  const off = f.autoStepDownHtml({}), on = f.autoStepDownHtml({ autoStepDown: true });
+  ok(/<label for="autoStepDown">If this radio drops samples at the set rate, drop to a lower rate automatically<\/label>/.test(off),
+     'the row reads as Stuart worded it');
+  ok(/Lost samples are gaps in the signal &mdash; clicks in the audio, streaks in the waterfall, failed\s+decodes\. A lower rate gives up span for a clean stream\. Stepping down restarts the radio for a few seconds\./.test(off),
+     'the one-line why');
+  ok(/USB icon in the health\s+card/.test(off), 'unticked = warn, and it says where (the health card\'s USB icon)');
+  ok(!/ checked/.test(off) && / checked/.test(on), 'OFF by default (no surprise restarts); a saved true draws it ticked');
+  const card = (drv) => { const a = page.indexOf(`} else if (drv === "${drv}") {`); const b = page.indexOf('} else ', a + 20); return page.slice(a, b); };
+  ok(/autoStepDownHtml\(r\)/.test(card('usrp')) && /rx888OptsHtml\(hw && hw\.radio, r\)/.test(card('rx888'))
+     && /h \+= autoStepDownHtml\(r\);/.test(grab('rx888OptsHtml')), 'drawn on the RX888 and USRP cards');
+  ok((page.match(/autoStepDownHtml\(/g) || []).length === 3, '…and nowhere else (the definition + the two cards — no dead control on any other radio)');
+  ok(/o\.autoStepDown = \$\("autoStepDown"\)\.checked/.test(grab('rx888Collect')) && /o\.autoStepDown = \$\("autoStepDown"\)\.checked/.test(grab('usrpCollect')),
+     'saved by the two cards\' collectors (the owner\'s Setup save)');
+  ok(/Losing samples:/.test(f.rx888LinkHtml({ driver: 'rx888', rx888: { stepNote: 'It is losing samples at 64.8 MS/s', dropping: true } }))
+     && /Losing samples:/.test(f.usrpLinkHtml({ driver: 'usrp', stepNote: 'x', dropping: true })), 'a warning is said as "Losing samples:", never "Stepped down:"');
+  /* ★★★ OWNER-ONLY (Stuart 12-05 "Make it an owner toggle"): the setting is written only by the Setup page (the owner's,
+   *  behind the sign-in) and the Mac Simple window (the owner's own app). No listener path carries it: the shim (which
+   *  parses every listener socket message) never reads the key, only the host's setter sets it; neither client (web, app)
+   *  names it; Android's settingsPatch (a phone serves no RX888 / USRP) does not accept it. */
+  const rd = (p) => readFileSync(root + p, 'utf8');
+  const shim = rd('android/app/src/main/cpp/local_sdr_shim.cpp');
+  ok(!/"autoStepDown"/.test(shim) && !/autoStepDown"/.test(shim), 'the shim (every listener message) never parses "autoStepDown"');
+  const setters = (t) => (t.match(/setUsbAutoStepDown\(/g) || []).length;
+  ok(setters(shim) === 1 && setters(mainCpp) === 2 && setters(rd('vibeserver/vibeserver_api.cpp')) === 1,
+     'setUsbAutoStepDown is called only by the host: main.cpp from the config (start + live save) and the Mac Simple start');
+  ok(!/autoStepDown/.test(rd('web/client/src/main.ts')) && !/autoStepDown/.test(rd('src/screens/SDRScreen.tsx'))
+     && !/autoStepDown/.test(rd('src/components/LocalHardwarePanel.tsx')), 'no listener UI (web client, the app\'s receiver) carries it');
+  ok(!/autoStepDown/.test(rd('android/app/src/main/cpp/vibe_android_setup.h')), 'Android\'s settingsPatch does not accept it (no RX888 / USRP on a phone)');
+  const cfgCpp = rd('vibeserver/vibeserver_config.cpp');
+  ok((cfgCpp.match(/"autoStepDown"/g) || []).length >= 4, 'the config reads and writes it (per radio + the effective config)');
+  ok(/B\("autoStepDown", r\.autoStepDown\)/.test(cfgCpp), '…per radio');
 }
 
 console.log('── 5. the markup ──');

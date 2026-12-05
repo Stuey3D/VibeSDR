@@ -361,6 +361,12 @@ struct Config {
     bool rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;
     int rx888AgcTarget = -18;
+    /* ★★★ b101 "If this radio drops samples at the set rate, drop to a lower rate automatically" (Stuart 12-05: "Make it a
+     *  setting …" / "Make it an owner toggle"). RX888 and USRP only — the radios whose rate ladder the shim's DropJudge
+     *  judges (vibe_usb_link.h onDrops). OFF (the default) = WARN: the health pill's USB slot and the Setup card's words,
+     *  never a restart. ON = step down to the next rate and restart there, remembered in the cap file. Owner-only: written
+     *  by the Setup page (owner signed in) and the Mac Simple window; LIVE (setUsbAutoStepDown). */
+    bool autoStepDown = false;
     /* ★ DAB drops the IF AGC target for OFDM peak headroom — see kDabAgcSetPoint in the shim.
      *  On by default because a breaking-up ensemble on a receiver whose figures look perfect is
      *  the worst kind of fault to leave on by omission; the target itself is adjustable for an
@@ -699,6 +705,7 @@ struct RadioConfig {
     bool   rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;
     int    rx888AgcTarget = -18;   // ★ b101
+    bool   autoStepDown = false;   // ★ b101 RX888 / USRP — see Config::autoStepDown
     // ★ Icom — see the note on Config::icomPort. Carried with its neighbours at every copy site.
     std::string icomPort = "usb", icomAudio = "auto";
     int    icomBaud = 115200, icomCiv = 0, icomScopeSpeed = 0, icomOffDelayMin = 5;

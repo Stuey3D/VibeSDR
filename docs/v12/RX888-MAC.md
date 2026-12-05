@@ -3,6 +3,60 @@
 Branch `b101-rx888-all`. Stuart: *"VibeServer on all platforms gets RX888 support including the mac server."*
 Driver background: `RX888.md`. Android plan (not built): `RX888-ANDROID.md`.
 
+## ★★ b101-rate-step (2026-12-05) — ALL FOUR RATES ON USB 3, AND WARN OR STEP DOWN: THE OWNER's CHOICE
+
+Branch `b101-rate-step`. Stuart's answers to the two open decisions below:
+1. *"yes offer all rates for the rx888"* — 16.2 / 8.1 MS/s are also offered on USB 3 (and unknown speed), as CPU savers.
+2. *"Make it a setting if a SDR drops samples at the set rate do you want it to drop to a lower rate automatically?"*,
+   *"Make it an owner toggle"*, and *"so either warn users SDR is dropping samples with a breathing USB Icon in the health
+   card … or automatically drop sample rate for stability"*.
+
+### RESUME HERE (rate-step)
+
+* **Built, unit-tested, NOT run against a radio** (none on this Mac). Checklist additions: items 22–27 at the bottom.
+* **Rates.** USB 3 / unknown: **64.8 (default), 129.6, 16.2, 8.1** MS/s ADC, in that order (`rx888::linkPlan` appends
+  `reducedAdcRates()` when the link is not limited). USB 2: only 16.2 / 8.1 (`limited`) — 64.8 / 129.6 are absent
+  because USB 2 cannot carry them at all; the Setup card and the Mac window say so. A reduced rate CHOSEN on USB 3 gets
+  the link-neutral words (`rx888::reducedRateNote`: span, alias, 8 / 4 MHz low-pass, "chosen to save CPU") in hwinfo
+  `rateNote`, the log, the Mac window; the status line reads `ADC 16.2 MS/s, 0–8.1 MHz (CPU saver) · …`. Labels: "ADC
+  16.2 MS/s (CPU saver; needs an 8 MHz low-pass filter)" (Setup + Mac). Quick setup is unchanged (the 0–32.4 preset on
+  USB 3; the top reduced rate only when `linkLimited`). hwinfo `rates` now lists **every** offered rate (the shim wrote
+  two at most).
+* **The setting.** `RadioConfig.autoStepDown` (and `Config.autoStepDown`), **OFF by default**, per radio, live
+  (`LocalSdrShim::setUsbAutoStepDown` from main.cpp at start + every save; `VsConfig.autoStepDown` for Mac Simple).
+  Setup row on the **RX888 and USRP cards only** (`autoStepDownHtml`), exact wording:
+  * label: **"If this radio drops samples at the set rate, drop to a lower rate automatically"**
+  * hint: "Lost samples are gaps in the signal — clicks in the audio, streaks in the waterfall, failed decodes. A lower
+    rate gives up span for a clean stream. Stepping down restarts the radio for a few seconds. Unticked (the default),
+    VibeServer never restarts it: it warns instead — the USB icon in the health card lights (and breathes while it keeps
+    losing samples) and this card says what it saw."
+  * Mac Simple: the same label as a Toggle in the RX888 section (`@AppStorage rx888AutoStepDown`).
+  * OWNER-ONLY: written by the Setup page and the Mac window; the shim never parses the key from any socket; not in the
+    web client or the app; not in Android's settingsPatch (`NOT_ON_ANDROID`: "RX888/USRP have no Android driver").
+* **When the judge fires** (`usblink::onDrops`, pure): **OFF** → `kAdvise`: never restart; the radio's hwinfo
+  `stepNote` = `adviseNote` ("It is losing samples at X MS/s (why). A lower rate (Y MS/s) would cure it - choose one
+  above, or tick '…drop to a lower rate automatically'.") with `dropping:true`; the Setup card says **Losing samples:**
+  (never "Stepped down:"); rx888stat `dropping` → status line `LOSING SAMPLES ·` amber; the Mac window's orange words
+  (polled once a second via `vs_rx888_note` + `LocalSdrShim::usbDropWarning`); logged. **ON** → `kStep` on ANY link (the
+  link-bound requirement is gone once opted in: a lower rate cures a busy host too), the cap file + restart as before.
+  At the lowest rate → `kNothingLower` either way (`stillDroppingNote`, link-aware now: USB 3 never blames USB 2).
+* **The health pill's USB slot (the WARN half).** Existing glyph, no new indicator: `vibehealth::UsbWatch` over
+  `g_usbReportedEvents`. Buffer drops (RX888) and UHD overflows (USRP) were already reported holes. The gap was the
+  judge's under-delivery case (the FX3 FIFO overflowing — no buffer counted): `DropJudge.shortSamples` now marks every
+  settled second that delivered < 95 % of the rate (fired or not), and the shim calls `noteUsbDrop(short, 1)` — one
+  reported hole a second. Sustained = 60 a minute = **CRIT, the breathing icon**; a few = WARM/HIGH; the words
+  ("lost samples once or twice / often / constantly") fit. ±2.5 % transfer wobble never counts (tested).
+* **Now judged:** the RX888 on any link while it streams (was: USB 2 only); the USRP on any link (was: USB 2). The USRP's
+  cap applies on the link speed it was made on (`usrpcaps::linkCapSpeed` / `linkCapApplies`, `usblink::readCapAnySpeed`
+  — UHD tells the speed only at open; `usrpcaps::openSpeed` for the host's cap file). Not compiled here (no UHD).
+* **A reduced rate saved on USB 2 and then moved to USB 3 now RUNS there** (it is offered), with the CPU-saver words
+  ("Choose 64.8 MS/s for all of HF"). Before, it fell back to 64.8. One-line decision for Stuart if that is unwanted.
+* **web/client is NOT changed, but `src/utils/rx888Status.ts` is shared by the web page** → **`build-web` is owed**
+  (not run here). Setup page changes are in `vibe_setup_page.h` (compiled into the server, no build-web needed).
+* **Tests:** test-rx888 **184/0** (was 157), test-usrp-caps **176/0** (was 167), test-setup-rx888-onboard **84/0** (was
+  65), test_rx888_status **18/0** (was 14), check-setup-page ok (660 ids), check-remote-keys **695/0**,
+  check-android-settings-parity **273/0**, check-usrp-options ok.
+
 ## ★ b101-usb3-rates (2026-12-05) — REDUCED RATES ON USB 2 (RX888 + USRP) AND THE RX888 IN MAC SIMPLE MODE
 
 Branch `b101-usb3-rates`. Stuart: *"RX888 offer limited rates same for the B210 and other USB 3 WideBand SDR's"* and
@@ -25,15 +79,14 @@ the "USB 2 is refused" decision recorded further down (kept for the history).
     VibeAGC on (default on = the quick-setup preset's lock), and the link's words in orange.
 * **Other USB 3 wideband radios:** none. Searched the drivers: RTL-SDR, Airspy HF+, Airspy R2/Mini, HackRF, SDRplay RSP
   are all USB 2 devices; Icom and SpyServer/rtl_tcp are not USB IQ. Only the RX888 and the USRP B2xx are USB 3.
-* **Open decisions for Stuart (one line each):**
-  * Should 16.2 / 8.1 MS/s also be offered on USB 3 (a CPU saver on a weak box)? Today: USB 2 only.
-  * The step-down restarts the radio (a few seconds off air for every listener). Alternative: say it and wait for the owner.
+* **Open decisions for Stuart — ANSWERED 12-05, see b101-rate-step above:** 16.2 / 8.1 are offered on USB 3 too; the
+  step-down is the owner's setting (OFF = warn).
 
 ### The rate tables chosen, and why
 
 | Link | RX888 ADC rates offered (default first) | span | bytes/s | share of the link |
 |---|---|---|---|---|
-| USB 3 (5/10/20 Gb/s), unknown | 64.8, 129.6 | 0–32.4 / 0–64.8 MHz | 130 / 259 MB/s | 37 % / 74 % of 350 MB/s |
+| USB 3 (5/10/20 Gb/s), unknown | 64.8, 129.6, ★ rate-step: + 16.2, 8.1 (CPU savers) | 0–32.4 / 0–64.8 (/ 0–8.1 / 0–4.05) MHz | 130 / 259 MB/s | 37 % / 74 % of 350 MB/s |
 | USB 2 (480 Mb/s) | **16.2**, 8.1 | 0–8.1 / 0–4.05 MHz | 32.4 / 16.2 MB/s | 93 % / 46 % of 35 MB/s |
 | USB 1.1 | none — refused | | | |
 
@@ -251,3 +304,24 @@ firmware wait tries the old exact port-path rule first.
 20. **Simple mode, USB 2:** the orange note appears under the RX888 section after Start, and Span offers only the two
     reduced rates. From outside the LAN (a tunnel, mobile data) it is refused, as Simple always is.
 21. **Simple mode, 129.6 MS/s** (optional, briefly): Span → 0–64.8 MHz, Start; heat warning is in the caption.
+
+## Rate-step checklist (b101-rate-step) — Stuart, with an RX888 (and later a USRP)
+
+22. **USB 3, the rate list** (Setup tab, or Mac Simple Span): four entries — 0–32.4 (recommended), 0–64.8 (runs very hot),
+    0–8.1 "CPU saver; needs an 8 MHz low-pass filter", 0–4.05 "…4 MHz…". Choose 0–8.1, save: the tab says **Reduced
+    rate:** "…chosen to save CPU…fit an 8 MHz low-pass…"; the status line starts `ADC 16.2 MS/s, 0–8.1 MHz (CPU saver)`;
+    no "USB 2" anywhere. The CPU of the front end drops to about a quarter.
+23. **USB 2, the rate list:** only the two reduced rates, and the card's paragraph says why 64.8 / 129.6 are absent.
+24. **The new row**, on the RX888 card (and the USRP card) only — never on an RTL / RSP / HF+ card: "If this radio drops
+    samples at the set rate, drop to a lower rate automatically", unticked on a fresh config. Survives a save + reload.
+25. **WARN (unticked), provoke drops** (USB 2 at 16.2 on a busy hub, or `nice`-starve the host): within ~30 s the health
+    pill shows the USB icon, breathing while the loss continues; hover says "Radio USB link: losing samples constantly";
+    the tab says **Losing samples:** "…A lower rate (8.1 MS/s) would cure it - choose one above, or tick…"; the status
+    line says `LOSING SAMPLES` in amber; the log says "— warned (automatic step-down is off)". **Nothing restarts**
+    (listeners stay connected). Mac Simple: the orange words appear under the RX888 section within a second.
+26. **STEP (ticked), same provocation:** the radio restarts at the next rate down (on USB 3: 64.8 → 16.2), the tab says
+    **Stepped down:**, the cap file exists; choosing another rate forgets it. Ticking the box while a warning is showing
+    re-arms the judge (the next fire steps).
+27. **USRP (Lenovo, UHD):** compile `usrp_source.cpp` (not compiled on the Mac — `linkCapApplies`, `openSpeed`); an
+    overflowing B210 on USB 3 with the box ticked steps 16 → 12.5 MS/s and the cap applies only on USB 3.
+

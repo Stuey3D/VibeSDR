@@ -116,6 +116,30 @@ inline bool linkBound(double rateHz, double bytesPerSample, int s) {
     return slow(s) && linkShare(rateHz, bytesPerSample, s) > 0.5;
 }
 
+/** ★★★ b101 WHAT TO DO WHEN THE JUDGE FIRES — AN OWNER'S CHOICE (Stuart 12-05: "Make it a setting if a SDR drops samples
+ *  at the set rate do you want it to drop to a lower rate automatically?" … "Make it an owner toggle").
+ *  The Setup page's per-radio `autoStepDown` (RX888 / USRP only — the radios with a rate ladder judged here), OFF by
+ *  default: a step-down restarts the radio for a few seconds for every listener, so it never happens by surprise.
+ *    · kStep         — the owner opted in and a lower rate exists: remember it (the cap file) and restart there. On ANY
+ *                      link: on USB 3 (or a USB 2 rate below the link-bound share) a lower rate cures a busy host too,
+ *                      so the link-bound test of the first b101 cut no longer gates an opted-in step.
+ *    · kAdvise       — a lower rate exists but the owner has not opted in: never restart; SAY it (the radio's hwinfo /
+ *                      Setup card) and log it — "a lower rate would cure it: choose one, or tick the box".
+ *    · kNothingLower — already at the lowest offered rate: said, never hidden; nothing restarts either way.
+ *  Pure: test-rx888 / test-usrp-caps drive every branch. */
+enum class DropAction { kStep, kAdvise, kNothingLower };
+struct DropDecision { DropAction action = DropAction::kNothingLower; double toHz = 0; };
+inline DropDecision onDrops(bool autoStepDown, const std::vector<double>& offered, double currentHz) {
+    DropDecision d;
+    d.toHz = stepDown(offered, currentHz);
+    if (!(d.toHz > 0)) { d.toHz = 0; d.action = DropAction::kNothingLower; return d; }
+    d.action = autoStepDown ? DropAction::kStep : DropAction::kAdvise;
+    return d;
+}
+/** ★ The words when the owner has NOT opted in (kAdvise) — one sentence, plain ASCII (hwinfo JSON, the status file).
+ *  `what` names the radio ("It"), `why` what the judge saw. */
+inline std::string adviseNote(double currentHz, double lowerHz, const std::string& why);
+
 /** ★★ "NEVER SILENTLY DROP SAMPLES" — THE JUDGE. Fed about once a second with the radio's cumulative drop count (buffers
  *  lost: USB errors + the converter's oldest-dropped), its cumulative sample count and the rate it runs at. Fires ONCE
  *  (until reset) when the stream is losing samples:
@@ -123,24 +147,42 @@ inline bool linkBound(double rateHz, double bytesPerSample, int s) {
  *    · fewer than `minDeliveredPct` % of the expected samples over the last `rateWindowS` (the FX3 / AD9361 overflowing
  *      inside the radio shows up as samples that never arrive — no error is reported for them).
  *  Nothing is judged for `settleS` after a (re)start: the first second of a stream is the radio filling its buffers.
- *  A gap in feeding (paused radio, a release while idle) or a counter that went backwards (a reopen) starts again. */
+ *  A gap in feeding (paused radio, a release while idle) or a counter that went backwards (a reopen) starts again.
+ *  Once fired it stays fired until reset() (the caller resets it when the radio stops being judged, or the owner's
+ *  setting changes) — but it keeps reporting short seconds (shortSamples) for the health pill. */
 struct DropJudge {
     double settleS = 20, windowS = 60, rateWindowS = 10, minDeliveredPct = 98.0;
     int maxEvents = 3;
+    /** ★★ b101 A SHORT SECOND, for the health pill's USB slot (Stuart 12-05: "warn users SDR is dropping samples with a
+     *  breathing USB icon in the health card"). An RX888's FIFO overflowing inside the radio loses samples with NO buffer
+     *  counted — the judge's under-delivery case — and nothing else would light the slot. After settling, every feed
+     *  whose own interval (≥ 0.5 s) delivered fewer than `tickPct` % of the rate sets `shortSamples` (how many were
+     *  missing; 0 otherwise), fired or not, so the caller counts it as one reported hole (noteUsbDrop): sustained
+     *  under-delivery = one a second = UsbWatch's CRIT (≥ 60 a minute), the breathing icon. 95 % per tick, not 98: one
+     *  512 KB transfer is 32 ms at 8.1 MS/s, so a whole second legitimately wobbles by ~3 %. */
+    double tickPct = 95.0;
+    uint64_t shortSamples = 0;
     std::string why;   // what it saw, in words, when it fired
 
-    void reset() { started_ = false; fired_ = false; events_.clear(); why.clear(); }
+    void reset() { started_ = false; fired_ = false; events_.clear(); why.clear(); shortSamples = 0; }
     bool fired() const { return fired_; }
     bool feed(double t, uint64_t drops, uint64_t samples, double rateHz) {
-        if (fired_) return false;
+        shortSamples = 0;
         if (!started_ || t - lastT_ > 3.0 || drops < lastDrops_ || samples < lastSamples_ || rateHz != rate_) {
             started_ = true; t0_ = t; lastT_ = t; lastDrops_ = drops; lastSamples_ = samples; rate_ = rateHz;
             events_.clear(); winT_ = t; winSamples_ = samples;
             return false;
         }
         const uint64_t newDrops = drops - lastDrops_;
+        const double dt = t - lastT_;
+        const uint64_t got = samples - lastSamples_;
         lastT_ = t; lastDrops_ = drops; lastSamples_ = samples;
         if (t - t0_ < settleS) { winT_ = t; winSamples_ = samples; return false; }
+        if (dt >= 0.5 && rateHz > 0) {
+            const double want = dt * rateHz;
+            if ((double)got < want * tickPct / 100.0) shortSamples = (uint64_t)(want - (double)got);
+        }
+        if (fired_) return false;
         if (newDrops) events_.push_back({ t, newDrops });
         while (!events_.empty() && t - events_.front().t > windowS) events_.erase(events_.begin());
         uint64_t inWindow = 0; for (const auto& e : events_) inWindow += e.n;
@@ -194,6 +236,21 @@ inline Cap readCap(const std::string& path, int speed, double savedRate) {
     c.capHz = cap; c.fromHz = from; c.speed = sp; c.savedRate = saved;
     return c;
 }
+/** ★ b101 the cap file read BEFORE the link speed is known (the USRP: UHD tells the speed only at open). Forgotten (removed)
+ *  only when the owner's saved rate differs; the caller applies it only on the speed it records (usrpcaps::linkCapApplies),
+ *  so on another link it simply does not apply until a step there replaces it. */
+inline Cap readCapAnySpeed(const std::string& path, double savedRate) {
+    Cap c;
+    if (path.empty()) return c;
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return c;
+    double cap = 0, from = 0, saved = 0; int sp = 0;
+    const int n = std::fscanf(f, "%lf %lf %d %lf", &cap, &from, &sp, &saved);
+    std::fclose(f);
+    if (n != 4 || !(cap > 0) || std::fabs(saved - savedRate) > 1.0) { std::remove(path.c_str()); return Cap{}; }
+    c.capHz = cap; c.fromHz = from; c.speed = sp; c.savedRate = saved;
+    return c;
+}
 /** "16.2" / "8.1" / "4.05" — a rate in MS/s, no trailing zeros. */
 inline std::string msps(double hz) {
     char b[32]; std::snprintf(b, sizeof b, "%.3f", hz / 1e6);
@@ -201,6 +258,13 @@ inline std::string msps(double hz) {
     while (!s.empty() && s.back() == '0') s.pop_back();
     if (!s.empty() && s.back() == '.') s.pop_back();
     return s;
+}
+
+inline std::string adviseNote(double currentHz, double lowerHz, const std::string& why) {
+    return std::string("It is losing samples at ") + msps(currentHz) + " MS/s"
+         + (why.empty() ? std::string() : " (" + why + ")")
+         + ". A lower rate (" + msps(lowerHz) + " MS/s) would cure it - choose one above, or tick 'If this radio drops "
+           "samples at the set rate, drop to a lower rate automatically'.";
 }
 
 }  // namespace usblink

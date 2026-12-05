@@ -7600,6 +7600,21 @@ const DRIVER_HW = {
               biasT: true,  rfNotch: false, lnaState: false },
 };
 
+/* ★★★ b101 WHEN THIS RADIO DROPS SAMPLES — WARN OR STEP DOWN (Stuart 12-05: "either warn users SDR is dropping samples
+ *  with a breathing USB Icon in the health card … or automatically drop sample rate for stability"; "Make it an owner
+ *  toggle"). RadioConfig autoStepDown, OFF by default. Drawn ONLY on the RX888 and USRP cards — the radios with a rate
+ *  ladder the server judges (vibe_usb_link.h onDrops); on any other radio it would be a dead control (AGENTS.md). This
+ *  page is the owner's (signed in); no listener UI carries it. Pure: (saved radio) → HTML. */
+function autoStepDownHtml(r) {
+  r = r || {};
+  return `<div class="row"><label for="autoStepDown">If this radio drops samples at the set rate, drop to a lower rate automatically</label>`
+    + `<input type="checkbox" id="autoStepDown"${r.autoStepDown === true ? " checked" : ""} style="width:16px;height:16px;accent-color:var(--amber)"></div>`
+    + `<div class="hint">Lost samples are gaps in the signal &mdash; clicks in the audio, streaks in the waterfall, failed
+       decodes. A lower rate gives up span for a clean stream. Stepping down restarts the radio for a few seconds.
+       <b>Unticked</b> (the default), VibeServer never restarts it: it warns instead &mdash; the USB icon in the health
+       card lights (and breathes while it keeps losing samples) and this card says what it saw.</div>`;
+}
+
 /* ★★★ V12 THE RX888's OWNER SWITCHES (rx888_source.h) — the randomiser, dither and the crystal's ppm, plus what the
  *  running radio says about itself (firmware and where it came from, the clock it programmed, the gain in force, clips,
  *  drops). Drawn only for driver "rx888" (AGENTS.md: a control only for this radio appears only for it). Pure:
@@ -7615,6 +7630,7 @@ function rx888OptsHtml(rc, r) {
   let h = "";
   h += tick("rx888Randomiser", "ADC randomiser", r.rx888Randomiser !== false,
     "The ADC scrambles its output bits so that its own digital noise does not show up as spurs; VibeServer undoes it. Leave it on.");
+  h += autoStepDownHtml(r);   // ★ b101 warn or step down (the owner's choice)
   h += tick("rx888Dither", "ADC dither", r.rx888Dither === true,
     "Adds a little noise inside the ADC to smooth out its small-signal steps. Usually off; try it if a quiet band shows spurs.");
   h += `<div class="row"><label for="rx888Ppm">Clock correction (ppm)</label>`
@@ -7659,6 +7675,7 @@ function rx888Collect() {
   if ($("rx888Dither")) o.rx888Dither = $("rx888Dither").checked;
   if ($("rx888Ppm")) { const v = parseFloat($("rx888Ppm").value || "0"); o.rx888Ppm = isFinite(v) ? Math.max(-200, Math.min(200, v)) : 0; }
   if ($("rx888AgcTarget")) { const v = parseInt($("rx888AgcTarget").value, 10); if (isFinite(v)) o.rx888AgcTarget = Math.max(-25, Math.min(-14, v)); }
+  if ($("autoStepDown")) o.autoStepDown = $("autoStepDown").checked;   // ★ b101
   return o;
 }
 
@@ -7680,22 +7697,24 @@ function rx888LimitedRate(hwr) {
   if (!x || x.linkLimited !== true || !Array.isArray(x.adcRates) || !x.adcRates.length) return 0;
   return Math.max(...x.adcRates.map(Number)) / 2;
 }
-/** ★★ b101 THE LINK, SAID — an RX888 on USB 2 (the reduced rate, the span, the alias and the filter) and any step-down. */
+/** ★★ b101 THE LINK, SAID — an RX888 at a reduced rate (on USB 2, or chosen on USB 3 to save CPU: the span, the alias and
+ *  the filter) and any step-down or warning. */
 function rx888LinkHtml(hwr) {
   const x = hwr && hwr.driver === "rx888" && hwr.rx888 ? hwr.rx888 : null;
   if (!x) return "";
   let h = "";
   if (x.rateNote) h += `<div class="hint" id="rx888RateNote" style="color:var(--warn)"><b>Reduced rate:</b> ${esc(String(x.rateNote))}</div>`;
-  if (x.stepNote) h += `<div class="hint" id="rx888StepNote" style="color:var(--warn)"><b>Stepped down:</b> ${esc(String(x.stepNote))}</div>`;
+  // ★ b101 `dropping` = a warning (the owner's automatic step-down is off, or nothing lower) — never called a step
+  if (x.stepNote) h += `<div class="hint" id="rx888StepNote" style="color:var(--warn)"><b>${x.dropping === true ? "Losing samples:" : "Stepped down:"}</b> ${esc(String(x.stepNote))}</div>`;
   return h;
 }
-/** ★★ b101 the same for a USRP on USB 2 (vibe_usrp_caps.h usbNote) and any step-down. */
+/** ★★ b101 the same for a USRP on USB 2 (vibe_usrp_caps.h usbNote) and any step-down or warning. */
 function usrpLinkHtml(hwr) {
   const x = hwr && hwr.driver === "usrp" ? hwr : null;
   if (!x) return "";
   let h = "";
   if (x.usbNote) h += `<br><span id="usrpUsbNote" style="color:var(--warn)"><b>This radio:</b> ${esc(String(x.usbNote))}</span>`;
-  if (x.stepNote) h += `<br><span id="usrpStepNote" style="color:var(--warn)"><b>Stepped down:</b> ${esc(String(x.stepNote))}</span>`;
+  if (x.stepNote) h += `<br><span id="usrpStepNote" style="color:var(--warn)"><b>${x.dropping === true ? "Losing samples:" : "Stepped down:"}</b> ${esc(String(x.stepNote))}</span>`;
   return h;
 }
 /** Is the open radio already set as the preset? (the button reads "on" then) */
@@ -7709,9 +7728,10 @@ function rx888RateLabel(hz) {
   hz = Number(hz);
   if (Math.abs(hz - 32400000) < 1e3) return "0–32.4 MHz — ADC 64.8 MS/s (recommended)";
   if (Math.abs(hz - 64800000) < 1e3) return "0–64.8 MHz — ADC 129.6 MS/s (advanced: runs very hot)";
-  // ★★ b101 the reduced rates a USB 2 link offers (vibe_rx888_caps.h reducedAdcRates) — the filter they need, in the label
-  if (Math.abs(hz - 8100000) < 1e3) return "0–8.1 MHz — ADC 16.2 MS/s (USB 2; fit an 8 MHz low-pass)";
-  if (Math.abs(hz - 4050000) < 1e3) return "0–4.05 MHz — ADC 8.1 MS/s (USB 2; fit a 4 MHz low-pass)";
+  /* ★★ b101 the reduced rates (vibe_rx888_caps.h reducedAdcRates) — the only ones on USB 2, CPU savers on USB 3 (Stuart
+   *  12-05: "yes offer all rates for the rx888"); the filter they need, in the label either way */
+  if (Math.abs(hz - 8100000) < 1e3) return "0–8.1 MHz — ADC 16.2 MS/s (CPU saver; needs an 8 MHz low-pass filter)";
+  if (Math.abs(hz - 4050000) < 1e3) return "0–4.05 MHz — ADC 8.1 MS/s (CPU saver; needs a 4 MHz low-pass filter)";
   return "";
 }
 /** ★★ The words the owner must confirm before 129.6 MS/s (Stuart 12-02). Cancel keeps the rate as it was. */
@@ -7943,6 +7963,7 @@ function usrpCollect() {
   if ($("usrpDcOffset")) o.usrpDcOffset = $("usrpDcOffset").checked;
   if ($("usrpIqBalance")) o.usrpIqBalance = $("usrpIqBalance").checked;
   if ($("usrpRxBw")) o.usrpRxBw = parseInt($("usrpRxBw").value || "0", 10) || 0;
+  if ($("autoStepDown")) o.autoStepDown = $("autoStepDown").checked;   // ★ b101 drawn always on this card (a saved setting, not a radio report)
   return o;
 }
 
@@ -8842,13 +8863,15 @@ async function renderHw() {
         <br>It covers 50&nbsp;MHz&ndash;6&nbsp;GHz &mdash; no HF without an upconverter. Its driver and its
         firmware come with VibeServer; there is nothing to install.
         <br><b>Use a USB&nbsp;3 port.</b> On USB&nbsp;2 the rates stop at 8&nbsp;MS/s, and a B210 may need its
-        own power supply. If even that rate loses samples there, VibeServer steps it down and says so here.${usrpLinkHtml(hw && hw.radio)}
+        own power supply. If a rate loses samples, VibeServer warns (the USB icon in the health card, and here) &mdash; or,
+        if you tick it below, steps down to a lower rate by itself.${usrpLinkHtml(hw && hw.radio)}
         <br>Below: its <b>reference clock</b> and <b>time source</b> (internal, the 10&nbsp;MHz / PPS sockets, or a fitted
         GPSDO), the AD9361's own <b>DC-offset and IQ-balance</b> correction, and its <b>analogue bandwidth</b> &mdash;
         each only where this radio reports it, read while it is running. A board that is not Ettus's own design can be
         given <b>its maker's FPGA image</b> at the bottom.</div>
       <div class="sectionTitle" style="margin-top:14px"><b>Radio options</b></div>
       <div id="usrpOpts">${usrpOptsHtml(hw && hw.radio, r)}</div>
+      <div id="usrpStep">${autoStepDownHtml(r)}</div>
       <div id="usrpImg"></div>`;
     setTimeout(() => { usrpImgLoad(false); }, 0);
   } else if (drv === "rx888") {
@@ -8867,9 +8890,12 @@ async function renderHw() {
         published interface and its first runs are on one machine. Please report what it does.
         <br><b>Use a USB&nbsp;3 port</b> and a USB&nbsp;3 cable: the radio streams 130&nbsp;MB/s. On a USB&nbsp;2
         connection (about 35&nbsp;MB/s) it runs at a <b>reduced 16.2&nbsp;MS/s</b> instead &mdash; 0&ndash;8.1&nbsp;MHz,
-        or 8.1&nbsp;MS/s (0&ndash;4.05&nbsp;MHz) if even that loses samples, stepped down by itself and said here. Its
-        input filter is built for the full rate, so at a reduced rate everything above the span folds back into it,
-        mirrored: <b>fit a low-pass filter</b> at the span (8&nbsp;MHz for 16.2&nbsp;MS/s).${rxLink}</p>${rx888LinkHtml(hw && hw.radio)}
+        or 8.1&nbsp;MS/s (0&ndash;4.05&nbsp;MHz); 64.8 and 129.6&nbsp;MS/s are not offered there because USB&nbsp;2
+        cannot carry them at all. On USB&nbsp;3 the reduced rates are offered too, after the normal ones, as <b>CPU
+        savers</b> for a slower computer. Its input filter is built for the full rate, so at a reduced rate everything
+        above the span folds back into it, mirrored: <b>fit a low-pass filter</b> at the span (8&nbsp;MHz for
+        16.2&nbsp;MS/s, 4&nbsp;MHz for 8.1). If a rate loses samples, VibeServer warns &mdash; or steps down by itself if
+        you tick that below.${rxLink}</p>${rx888LinkHtml(hw && hw.radio)}
       <div class="hint">The RX888 samples the whole of HF at once: <b>0&ndash;32.4&nbsp;MHz</b> at its normal
         <b>64.8&nbsp;MS/s</b> (Span 32.4&nbsp;MS/s here). VibeServer serves it as one locked range &mdash; every listener
         tunes anywhere inside it, and background decoding works across all of it &mdash; so there is no centre to choose.

@@ -89,6 +89,7 @@ const TABLE = [
   P(['dcRepair'], 'Hide DC spike', 'dcRepair'),
   P(['sharedExtras'], 'Noise reduction for older apps, and each listener', 'sharedExtras'),
   N(['rx888AgcTarget'], 'RX888 VibeAGC level — the RX888 is served by rx888_source on 64-bit Linux only; it is not in the app\'s CMakeLists, so no RX888 can be served from a phone'),
+  N(['autoStepDown'], 'RX888/USRP have no Android driver — "drop to a lower rate automatically" (b101) is drawn only on the RX888 and USRP cards'),
   N(['usrpRxBw', 'usrpImgName', 'usrpImgFile'], 'USRP — UHD is not built for Android (usrp_source.cpp is not in the app\'s CMakeLists); no USRP can be served from a phone'),
   // ★ the external antenna switch: ported (components/AntennaSwitchSetup) behind the SAME gate as the Setup page's
   //   (SW_SETUP there, ANT_SWITCH_SETUP here — both false since V11, Stuart 2026-10-10; a configured switch still shows)

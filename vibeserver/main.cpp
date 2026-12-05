@@ -2454,6 +2454,7 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
         c.dcRepair = eff.dcRepair;
         c.rx888Randomiser = eff.rx888Randomiser; c.rx888Dither = eff.rx888Dither; c.rx888Ppm = eff.rx888Ppm;
         c.rx888AgcTarget = eff.rx888AgcTarget;
+        c.autoStepDown = eff.autoStepDown;
     }
     // ★★★ AND APPLY THE ONES THAT PROTECT THE RADIO, NOW. These were set ONCE, in
     //     main(), so saving them wrote the file and changed nothing until a
@@ -2489,6 +2490,7 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
     // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
     vibe::LocalSdrShim::instance().setRx888Options(eff.rx888Randomiser, eff.rx888Dither, eff.rx888Ppm,
                                        eff.rx888AgcTarget);
+    vibe::LocalSdrShim::setUsbAutoStepDown(eff.autoStepDown);   // ★ b101 the owner's warn / step-down choice, live
     vibe::LocalSdrShim::instance().setAntennaLocked(eff.antennaPortLocked);
     // ★ In the same breath as the gain ceilings, for the same reason: both are
     //   the owner's per-band rules and a path that applies one without the
@@ -3157,35 +3159,39 @@ int main(int argc, char** argv) {
             for (char c : o.radioSerial) if (std::isalnum((unsigned char)c) || c == '-' || c == '_') tag += c;
             g_usrpCapPath = vsBenchDir() + "/usrp-rate-cap-" + tag;
             g_usrpSavedRate = o.rate;
-            const auto cap = vibe::usblink::readCap(g_usrpCapPath, vibe::usblink::kHigh, o.rate);
+            // ★ b101 any link (the owner's autoStepDown): the speed is UHD's to tell at open — the cap applies on the speed it records
+            const auto cap = vibe::usblink::readCapAnySpeed(g_usrpCapPath, o.rate);
             vibe::usrpcaps::linkCap() = cap.capHz;
+            vibe::usrpcaps::linkCapSpeed() = cap.speed;
             if (cap.capHz > 0) {
-                const std::string n = "It overflowed at " + vibe::usblink::msps(cap.fromHz) + " MS/s on this USB 2 link before, so "
-                                      "VibeServer runs it at " + vibe::usblink::msps(cap.capHz) + " MS/s or lower. Choosing another rate tries again.";
+                const std::string n = "It overflowed at " + vibe::usblink::msps(cap.fromHz) + " MS/s on " + vibe::usblink::speedName(cap.speed)
+                                    + " before, so VibeServer runs it at " + vibe::usblink::msps(cap.capHz) + " MS/s or lower there. Choosing another rate tries again.";
                 LocalSdrShim::setUsbStepNote(n);
                 std::printf("VibeServer: USRP: %s\n", n.c_str());
             }
         }
         if (!g_rx888StepNote.empty()) LocalSdrShim::setUsbStepNote(g_rx888StepNote);
     }
-    /* ★★★ b101 THE STEP-DOWN, ACTED ON (local_sdr_shim.h setUsbStepDownHook): the shim's judge saw a USB 3 wideband radio on
-     *  a slow link lose samples at a link-bound rate. Remember the next rate down for this link and this saved rate (the
+    /* ★★★ b101 THE STEP-DOWN, ACTED ON (local_sdr_shim.h setUsbStepDownHook): the shim's judge saw an RX888 / USRP lose
+     *  samples and the owner had ticked "drop to a lower rate automatically" (RadioConfig autoStepDown, OFF by default —
+     *  off, the shim only warns and this hook is called with toHz 0). Remember the next rate down for this link and this saved rate (the
      *  cap file beside the config), then restart THIS radio through the path every save takes (exit for systemd /
      *  vsd-unit, execv in place where nothing supervises) — main() above then plans the lower rate and the locked range
      *  follows it. Nothing lower (toHz 0): the shim has said so in hwinfo; only logged here. */
     LocalSdrShim::setUsbStepDownHook([](const std::string& drv, double fromHz, double toHz, const std::string& why) {
         if (!(toHz > 0)) {
-            std::printf("VibeServer: %s still losing samples at %.3f MS/s (%s) — no lower rate to step to; said on the Setup page\n",
-                        drv.c_str(), fromHz / 1e6, why.c_str());
+            std::printf("VibeServer: %s losing samples at %.3f MS/s (%s) — %s; said on the Setup page and the health pill's USB slot\n",
+                        drv.c_str(), fromHz / 1e6, why.c_str(),
+                        LocalSdrShim::usbAutoStepDown() ? "no lower rate to step to" : "automatic step-down is off (the owner's setting), not restarting");
             std::fflush(stdout);
             return;
         }
         vibe::usblink::Cap c; c.capHz = toHz; c.fromHz = fromHz;
         std::string path;
         if (drv == "rx888") { c.speed = g_rx888Speed; c.savedRate = g_rx888SavedRate; path = g_rx888CapPath; }
-        else { c.speed = vibe::usblink::kHigh; c.savedRate = g_usrpSavedRate; path = g_usrpCapPath; }
+        else { const int sp = vibe::usrpcaps::openSpeed(); c.speed = vibe::usrpcaps::toLibusb(sp <= 0 ? 2 : sp); c.savedRate = g_usrpSavedRate; path = g_usrpCapPath; }
         const bool saved = vibe::usblink::writeCap(path, c);
-        std::printf("VibeServer: %s lost samples at %.3f MS/s on a USB 2 link (%s) — stepping down to %.3f MS/s%s; restarting this radio\n",
+        std::printf("VibeServer: %s lost samples at %.3f MS/s (%s) — stepping down to %.3f MS/s (the owner's automatic step-down)%s; restarting this radio\n",
                     drv.c_str(), fromHz / 1e6, why.c_str(), toHz / 1e6, saved ? "" : " (the step could not be saved — it will try the same rate again)");
         std::fflush(stdout);
         if (!saved) return;   // ★ a restart that plans the same rate would loop: stay up, counted and said
@@ -3290,6 +3296,7 @@ int main(int argc, char** argv) {
     // ★ V12 the RX888's owner switches, before it opens — inert on any other radio.
     LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm,
                                                        g_runtimeConfig.rx888AgcTarget);
+    LocalSdrShim::setUsbAutoStepDown(g_runtimeConfig.autoStepDown);   // ★ b101 RX888 / USRP: warn (off) or step down (on)
     LocalSdrShim::setVibeServerDabAgc(o.dabAgcOverride, o.dabAgcTarget);
     LocalSdrShim::setVibeServerRfAgc(o.rfAgc);
     LocalSdrShim::setVibeServerRspDabDecim(o.rspDabDecim);
