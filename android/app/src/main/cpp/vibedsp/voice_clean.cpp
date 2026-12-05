@@ -334,19 +334,7 @@ float VoiceNR::autoFactor(float snrDb) {
 
 void VoiceNR::autoStep_() {
     if (!auto_) { if (strength_ != userStrength_) { strength_ = userStrength_; applyStrength(); } return; }
-    // ★★ b102 BINAURAL AM: THE SNR OF THE AUDIO THIS NR ACTUALLY GETS (Stuart 12-05: "the NR should be last so it only has
-    //   to clean up what the rest of the processing cannot do … if the NR is running off the SNR from the unprocessed signal
-    //   its too high"). snrDb_ is the channel's, measured before the coherence filter; that filter has already taken the
-    //   hiss down by its own cut, so Adaptive is credited with it: the power-mean of the coherence gain over 1–4.5 kHz (the
-    //   hiss band), in dB, smoothed over ~1 s. No coherence gain (AM stereo, Binaural I/Q, mono, every other mode) = no
-    //   credit = as before.
-    if (creditOn_ && st_ && priorG_ && priorK_ == k_) {
-        const int b0 = (int)(1000.0f * n_ / rate_), b1 = std::min(k_ - 1, (int)(4500.0f * n_ / rate_));
-        double m = 0.0; for (int b = b0; b <= b1; ++b) m += (double)priorG_[b] * priorG_[b];
-        const float inst = -10.0f * std::log10((float)std::max(m / std::max(1, b1 - b0 + 1), 1e-6));
-        cohCut_ += (1.0f - std::exp(-(float)h_ / rate_ / 1.0f)) * (inst - cohCut_);
-    } else cohCut_ = 0.0f;
-    float target = userStrength_ * autoFactor(snrDb_ + cohCut_);
+    float target = userStrength_ * autoFactor(snrDb_);
     // ★ hysteresis: a target within 0.04 of where we are is where we are — the SNR's own wander does not pump the NR
     if (std::fabs(target - strength_) < 0.04f) target = strength_;
     if (strength_ > userStrength_) { strength_ = userStrength_; applyStrength(); return; }   // ★★★ the ceiling (setStrength)
@@ -382,7 +370,7 @@ void VoiceNR::reset() {
     std::memset(xi_ - 4, 0, sizeof(float) * (kp_ + 8));
     std::memset(gprev_, 0, sizeof(float) * kp_);
     subCount_ = 0; subFilled_ = 0;
-    pos_ = 0; frames_ = 0; q_ = 0.0f; refGainDb_ = inGainDb_; cnrMed_ = NAN; fadeDb_ = 0.0f; fadeG_ = 1.0f; fadeOutG_ = 1.0f; carFill_ = 0; carPos_ = 0; carTick_ = 0; guard_ = 0.0f; guardLive_ = false; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
+    pos_ = 0; frames_ = 0; q_ = 0.0f; refGainDb_ = inGainDb_; cnrMed_ = NAN; fadeDb_ = 0.0f; fadeG_ = 1.0f; carFill_ = 0; carPos_ = 0; carTick_ = 0; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
 }
 
 void VoiceNR::process(float* io, int n) {
@@ -468,36 +456,6 @@ void VoiceNR::anaEar_(float* in, float* spec) {
 
 /* One ear's synthesis: × THIS frame's gain_ (real — the ear keeps its own phase), inverse, synthesis window + overlap-add
  * — the mono synthesis, sample for sample, on another spectrum. SIMD. */
-/** ★★ b102 THE COMBINED CUT CAP (setPriorGain): per bin, gc = the coherence filter's gain already on the audio, gn = this
- *  frame's NR gain. The combined gc·gn may go no deeper than min(gc, gn) × allow (the deeper of the two alone, plus the
- *  allowance), nor than the fixed ceiling if one is set — so gn is raised to target / gc where it would, never above 1. Only
- *  gain_ (what is applied) moves; gprev_ / s2_ (the NR's own memory) keep the NR's own decision, so the NR behaves exactly
- *  as alone. */
-void VoiceNR::capStack_() {
-    const int K = k_;
-    if (gmin_ > 0.98f) return;   // NR at strength 0 = off: nothing to cap (gn = 1 would otherwise undo the coherence filter)
-    const float a = stackAllow_ > 1.0f ? 1.0f / stackAllow_ : 1.0f, ce = stackCeil_;
-    const float lgmin = std::log10(std::max(gmin_, 1e-4f)), span = stackSpanDb_ / 20.0f;
-    bool any = false;
-    for (int b = 0; b < K; ++b) {
-        const float gc = std::max(priorG_[b], 1e-4f), gn = gain_[b];
-        float t = (stackReNr_ ? gn : std::min(gc, gn)) * a;   // re NR alone (bench) / re the deeper of the two (shipping)
-        if (span > 0.0f) {
-            // ★ PRESENCE: how far NR has lifted this bin off its floor says whether programme is there. At the floor (hiss,
-            //   pauses) the two stack as before; spanDb above it (programme) the combination is held to the cap. Between, the
-            //   coherence filter's share of the cut is scaled: target = cap × gc^(1 − p).
-            const float p = std::min(1.0f, std::max(0.0f, (std::log10(std::max(gn, 1e-4f)) - lgmin) / span));
-            t *= std::pow(gc, 1.0f - p);
-        }
-        if (ce > 0.0f) t = std::max(t, std::min(ce, gc));   // a fixed floor on the total — never below coherence alone
-        // ★ up to 1 / gc, i.e. at most back to the level before the coherence filter: on a weak station the coherence
-        //   filter ALONE cuts the mids 10–12 dB (its floor) — measured 12-05 — so a cap that could only stop NR adding to it
-        //   could never hold the combination to NR alone's cut. Re NR, the coherence cut is limited, not just NR's.
-        if (gc * gn < t) { gain_[b] = std::min(stackReNr_ ? 1.0f / gc : 1.0f, t / gc); any = true; }
-    }
-    if (any) ++capFrames_;
-}
-
 void VoiceNR::synthEar_(float* spec, float* ola, float* outq) {
     const int N = n_, H = h_, K = k_;
     float* specS_ = spec;
@@ -587,12 +545,8 @@ void VoiceNR::fadeFrame_() {
     const float dt = (float)h_ / rate_;
     const float a = target < fadeDb_ ? 1.0f - std::exp(-dt / 0.20f) : 1.0f - std::exp(-dt / 0.10f);
     fadeDb_ += a * (target - fadeDb_);
-    const float g1 = std::pow(10.0f, fadeDb_ / 20.0f), g0 = fadeOutG_;
+    const float g1 = std::pow(10.0f, fadeDb_ / 20.0f), g0 = fadeG_;
     fadeG_ = g1;
-    // ★★★ b102 Adaptive's fade guard: the fade goes into the next frame's per-bin gain (the hiss bins), not onto the output.
-    //     fadeOutG_ = what the output last had (= fadeG_ whenever the guard is not live: today's ramp exactly).
-    if (guardLive_) { fadeOutG_ = 1.0f; return; }
-    fadeOutG_ = g1;
     if (g0 == 1.0f && g1 == 1.0f) return;
     // linear ramp g0 → g1 over the hop (SIMD)
     const float step = (g1 - g0) / h_;
@@ -609,39 +563,10 @@ void VoiceNR::fadeFrame_() {
     for (int i = 0; i < h_; i += 4) { vst(outq_ + i, vmul(vld(outq_ + i), g)); g = vadd(g, st4); }
 }
 
-/* ★★★ b102 ADAPTIVE NR's FADE GUARD (Stuart 12-05: "NR STABLE > DEEP — steady natural floor, never gating/pumping"; he runs
- *     Adaptive, which raises the NR as a station fades). Measured on a fading SW music station (6130 kHz, the carrier down
- *     up to 30 dB, NR at the web's 50 %, Adaptive on): in the fades the PROGRAMME came out ~1.2 dB thinner than outside them
- *     at the median and up to 7–10 dB at the worst moments — two causes, both in a fade only:
- *       • the carrier-aware fade (fadeFrame_) eased the WHOLE output down — the programme with the hiss;
- *       • the spectral gain took programme bins down: the AGC lifts the hiss at once (compensateGain_ — rightly), the
- *         decision-directed ξ lags a partial that climbs out of it, so a bin well over the noise is cut like noise.
- *     In a fade, with Adaptive on, the guard keeps ADAPTIVE'S HISS CONTROL and protects the PROGRAMME:
- *       • the carrier-aware fade goes into the per-bin gain instead of the output — the hiss bins still go down by it;
- *       • a bin over the noise estimate (its ±1-bin mean power 3 → 7 dB over λ, ramped in) keeps at least the
- *         power-subtraction gain √(1 − λ/P) — only the noise it carries is taken, never the programme under it. The
- *         three bins' mean keeps hiss bins out (a hiss bin's 3-bin mean passes 2× on ~6 % of frames and only at the foot
- *         of the ramp; one bin alone would pass 2× on 14 %) — measured: the hiss in fades is cut 2.3 dB (2.5 without).
- *     The weight: the carrier 0 → 2 dB under its own ~10 s median (the carrier-aware fade's history) → 0 → 1, on in
- *     ~20 ms, released over ~1.2 s (binaural_coherence's fade guard) — the NR comes back as the station does, no step.
- *     (Swept 12-05 on 6130: a 2 → 6 dB onset left the fades' programme 0.4 dB thinner than outside them; 0 → 2 dB is level.)
- *     ★★★ ADAPTIVE ONLY (Stuart 12-05: "the standard NR needs to just stay a fixed level"): Adaptive off — or no carrier
- *     (SSB, CW, FM: carDb_ NaN) — is bit-identical to before. */
-void VoiceNR::guardStep_() {
-    guardLive_ = auto_ && fadeGuardOn_ && std::isfinite(carDb_) && frames_ > 4;
-    if (!guardLive_) { guard_ = 0.0f; return; }
-    const float depth = (carFill_ >= 12 && std::isfinite(cnrMed_)) ? cnrMed_ - carDb_ : 0.0f;
-    const float target = std::min(1.0f, std::max(0.0f, depth / 2.0f));
-    const float dt = (float)h_ / rate_;
-    const float a = target > guard_ ? 1.0f - std::exp(-dt / 0.02f) : 1.0f - std::exp(-dt / 1.2f);
-    guard_ += a * (target - guard_);
-}
-
 void VoiceNR::runFrame() {
     const int N = n_, H = h_, K = k_;
     compensateGain_();
     autoStep_();
-    guardStep_();
     // ── analysis window (SIMD) ──
     for (int i = 0; i < N; i += 4) vst(frame_ + i, vmul(vld(in_ + i), vld(win_ + i)));
     std::memmove(in_, in_ + H, sizeof(float) * (N - H));
@@ -900,7 +825,6 @@ void VoiceNR::runFrame() {
          *    "underwater". (Music masks the noise around it; it does not mask a gain that flutters.) */
         const V bmV = vset(bm), fifth = vset(0.2f), halfE = vset(0.5f), tinyX = vset(1e-12f);
         const V bcBeta = vset(1.0f + 8.0f * strength_);   // the slider still bites: more strength, more taken from thin content
-        const V fadeLin = vset(fadeG_), gw8 = vset(guard_), third = vset(1.0f / 3.0f), two = vset(2.0f);
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
             const V lamE = vmax(vmul(vld(lam_ + b), over), tiny);
@@ -917,14 +841,6 @@ void VoiceNR::runFrame() {
                 gb = vmax(gb, vmul(vld(gprev_ + b), rel));
                 g = vmla(g, bmV, vsub(gb, g));
             }
-            if (guardLive_) {   // ★★★ b102 Adaptive's fade guard (guardStep_): the fade on the hiss, the programme kept
-                g = vmul(g, fadeLin);
-                const V Ps = vmul(third, vadd(vadd(vld(pow_ + b - 1), P), vld(pow_ + b + 1)));
-                const V gs = vdiv(Ps, lamE);
-                const V ramp = vmin(one, vmax(zero, vmul(vsub(gs, two), third)));
-                const V gp = vexp(vmul(halfE, vlog(vmax(vsub(one, vdiv(lamE, vmax(P, tiny))), tinyX))));
-                g = vmla(g, vmul(gw8, ramp), vmax(vsub(vmin(gp, one), g), zero));
-            }
             vst(gprev_ + b, g);
             vst(gain_ + b, g);
             vst(s2_ + b, vmul(vmul(g, g), P));
@@ -933,7 +849,6 @@ void VoiceNR::runFrame() {
     ++frames_;
 
     if (st_) {   // ★★★ b101 linked stereo: this frame's gain on each ear; the mid itself is never synthesised
-        if (auto_ && capOn_ && priorCap_ && priorG_ && priorK_ == k_) capStack_();   // ★★★ ADAPTIVE ONLY: standard NR = a fixed level, as ever   // ★★ b102 Binaural AM: never stack with the coherence filter
         synthEar_(specL_, olaL_, outqL_);
         synthEar_(specR_, olaR_, outqR_);
         fadeFrame_();

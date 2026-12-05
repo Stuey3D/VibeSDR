@@ -59,11 +59,18 @@ public:
     /** The strength actually in use (= strength() unless AUTO has backed it off). */
     float strengthInUse() const { return strength_; }
     /** ★★★ NR AUTO: the slider becomes the maximum; the strength in use follows the channel SNR (setChannelSnrDb). Off by
-     *  default — off is today's behaviour exactly.
-     *  ★★★ b102 with AUTO on and an AM carrier (setCarrierDb), the FADE GUARD: in a fade the hiss still goes down, but a
-     *  bin clearly over the noise keeps its programme, and the carrier-aware fade acts on the hiss bins, not the output
-     *  (voice_clean.cpp guardStep_). AUTO off — standard NR — stays a fixed level, bit-identical. */
+     *  default — off is today's behaviour exactly. */
     void setAuto(bool on) { auto_ = on; }
+    // ★★★ b102 (12-05, Stuart: "revert NR back to how it was yesterday"): the NR is b101's, byte for byte. The b102
+    //     hooks below are kept as NO-OPS so callers still compile — no coherence credit, no stack cap, no fade guard.
+    void setPriorGain(const float*, int, bool = true) {}
+    void setStackCap(float, float, bool = false, float = 0.0f) {}
+    static constexpr float kStackAllowDb = 0.0f;
+    void setStackTest(bool, bool) {}
+    float cohCreditDb() const { return 0.0f; }
+    long stackCapped() const { return 0; }
+    void setFadeGuardTest(bool) {}
+    float fadeGuard() const { return 0.0f; }
     bool autoOn() const { return auto_; }
     /** The channel's SNR in dB (VibeServer's sig.snr: passband power over the noise in the same bandwidth); NaN = unknown.
      *  Call per block (or whenever it is measured). */
@@ -88,32 +95,6 @@ public:
     void processLinked(float* l, float* r, int n);
     /** processLinked on interleaved L,R (n frames). */
     void processLinkedInterleaved(float* lr, int n);
-    /** ★★ b102 BINAURAL AM + ADAPTIVE NR: NEVER STACK WITH THE COHERENCE FILTER (Stuart 12-05, on local4: "together they are
-     *  doing too much … set a max cut level"; "the NR should be last so it only has to clean up what the rest of the
-     *  processing cannot do"). The per-bin gain the Binaural AM coherence filter has ALREADY applied to this audio
-     *  (BinauralCoherence::gains — RxPipeline::binauralCoherenceGain / binauralPairCoherenceGain), k bins on this NR's own
-     *  grid (same rate, same 1024-point frame at 48 kHz), or nullptr = none. Call before each processLinked* block; it holds
-     *  for that block only (none = as before: AM stereo, Binaural I/Q and every mono are untouched).
-     *  ★★★ ADAPTIVE ONLY — standard NR (Adaptive off) ignores it: a fixed level, BIT-IDENTICAL (Stuart 12-05; tested). With
-     *  Adaptive on, two things:
-     *   1. THE SNR CREDIT (autoStep_): Adaptive's strength follows the SNR of the audio it actually gets — the channel SNR
-     *      plus the coherence filter's own hiss cut (its power-mean gain over 1–4.5 kHz, ~1 s) — not the raw channel's.
-     *   2. THE CAP (capStack_): per bin, coherence (gc) × NR (gn) may cut no deeper than the DEEPER OF THE TWO ALONE — the
-     *      NR's gain there is raised (never above 1; coherence is never undone). Its own tracking is untouched (only the gain
-     *      applied this frame). Measured 12-05 on a weak Caroline 648 (+8 dB floor): today 1–2.5 kHz −13.7 dB / 2.5–4.5 kHz
-     *      −15.0 / hiss −16; capped −8.5 / −9.2 / −10 = Binaural alone's.
-     *  setStackCap: bench / test variants (allowDb over the cap; ceilDb a fixed total; reNr = re NR alone, may undo coherence;
-     *  presenceSpanDb = stack fully at NR's floor, cap where NR sees programme). The shipping cap = the defaults. */
-    void setPriorGain(const float* g, int k, bool capIt = true) { priorG_ = g; priorK_ = k; priorCap_ = capIt; }
-    void setStackCap(float allowDb, float ceilDb, bool reNr = false, float presenceSpanDb = 0.0f) {
-        stackAllow_ = std::pow(10.0f, allowDb / 20.0f); stackCeil_ = ceilDb < 0.0f ? std::pow(10.0f, ceilDb / 20.0f) : 0.0f; stackReNr_ = reNr;
-        stackSpanDb_ = presenceSpanDb; }
-    static constexpr float kStackAllowDb = 0.0f;   // the shipping cap: the deeper of the two alone, +0 (12-05)
-    /** Test hooks: the cap and the SNR credit on/off (both default on — Adaptive only either way), and the credit now (dB). */
-    void setStackTest(bool cap, bool credit) { capOn_ = cap; creditOn_ = credit; }
-    float cohCreditDb() const { return cohCut_; }
-    /** Test hook: frames in which the cap raised at least one bin. */
-    long stackCapped() const { return capFrames_; }
     /** True while the last call was processLinked (test hook). */
     bool linkedActive() const { return st_; }
     int latency() const { return n_; }
@@ -123,10 +104,6 @@ public:
     /** ★ Test hook: the automatic tonal (music) protection on/off (default on). Not a user setting. */
     void setTonalProtect(bool on) { tonalOn_ = on; minGuard_ = on; }
     void setMinGuard(bool on) { minGuard_ = on; }   // ★ test hook
-    /** ★ Test hook: Adaptive NR's FADE GUARD on/off (default on; see guardStep_ in voice_clean.cpp). Not a user setting. */
-    void setFadeGuardTest(bool on) { fadeGuardOn_ = on; }
-    /** Test hook: the fade guard's weight now (0 = not in a fade … 1 = fully guarding). */
-    float fadeGuard() const { return guard_; }
     /** ★★ THE MODE + BAND HINT (Stuart 12-02): true while the listener is on an AM-family mode inside a broadcast band
      *  (vibebands::amBroadcastMusic) — music is likely, so mid-level content among other content is kept and every
      *  gain releases slowly. Blended over ~0.5 s either way. Any thread that owns the object; takes effect next frame. */
@@ -152,13 +129,6 @@ private:
     float *inL_ = nullptr, *inR_ = nullptr, *olaL_ = nullptr, *olaR_ = nullptr, *outqL_ = nullptr, *outqR_ = nullptr,
           *frameS_ = nullptr, *specL_ = nullptr, *specR_ = nullptr;
     bool st_ = false;
-    const float* priorG_ = nullptr; int priorK_ = 0; bool priorCap_ = true;   // ★★ b102 the coherence filter's gain for this block (setPriorGain)
-    float stackAllow_ = 1.0f, stackCeil_ = 0.0f;  // 10^(kStackAllowDb/20)
-    bool stackReNr_ = false;
-    float stackSpanDb_ = 0.0f, cohCut_ = 0.0f;
-    bool capOn_ = true, creditOn_ = true;
-    long capFrames_ = 0;
-    void capStack_();
     void enterLinked_();
     void leaveLinked_();
     void anaEar_(float* in, float* spec);
@@ -185,12 +155,8 @@ private:
     int carFill_ = 0, carPos_ = 0, carTick_ = 0, carEvery_ = 8;
     void compensateGain_();
     void fadeFrame_();
-    // ★★ b102 Adaptive NR's FADE GUARD (guardStep_): active this frame (Adaptive on, AM carrier known), and its weight
-    bool guardLive_ = false;
-    float guard_ = 0.0f, fadeOutG_ = 1.0f;
-    void guardStep_();
     float bm_ = 0.0f;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
-    bool tonalOn_ = true, minGuard_ = true, fadeGuardOn_ = false;   // ★ OFF (12-05): its per-bin programme floor made Adaptive NR swirl (musical noise) on weak MW — b101 SAM+NR75 restored; redo with smoothed P + a real fade threshold before re-enabling
+    bool tonalOn_ = true, minGuard_ = true;
     float music_ = 0.0f, aMusic_ = 0.0f, flux_ = 0.0f;
     int broadRun_ = 0;
 };

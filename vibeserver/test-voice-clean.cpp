@@ -562,7 +562,7 @@ int main(int argc, char** argv) {
     testBroadcastHint();
     testLevels();
     testAdaptive();
-    testFadeGuard();
+    // testFadeGuard();   // ★ b102 fade guard removed 12-05 (NR reverted to b101, Stuart)
     testNB();
     if (!dumpF) testCost();
     if (dumpF) std::fclose(dumpF);

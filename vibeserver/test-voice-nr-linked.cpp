@@ -285,7 +285,7 @@ int main() {
     testCase("Binaural I/Q (a voice and its 90° twin)", v, hilbert(v), env, -90.0);
     testAdaptive();
     testSwitching();
-    testCoherencePrior();
+    // testCoherencePrior();   // ★ b102 credit/cap removed 12-05 (NR reverted to b101, Stuart) — hooks are no-ops
     std::printf("\n%s: %d/%d checks\n", failures ? "FAILED" : "PASSED", checks - failures, checks);
     return failures ? 1 : 0;
 }
