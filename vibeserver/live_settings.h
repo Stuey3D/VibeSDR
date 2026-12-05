@@ -108,6 +108,7 @@ inline void copyLiveRadio(vsconfig::RadioConfig& to, const vsconfig::RadioConfig
     to.dcRepair = from.dcRepair;   // ★ b101 "Hide DC spike" — display only, setDcSpikeRepair applies it to the next row
     to.rx888Randomiser = from.rx888Randomiser; to.rx888Dither = from.rx888Dither; to.rx888Ppm = from.rx888Ppm;
     to.rx888AgcTarget = from.rx888AgcTarget;
+    to.autoStepDown = from.autoStepDown;   // ★ b101 the owner's step-down choice (setUsbAutoStepDown — live)
     // ★ An Icom's power settings (setIcomPowerOptions, live in the config watch).
     to.icomPowerOn = from.icomPowerOn; to.icomAutoOff = from.icomAutoOff; to.icomOffDelayMin = from.icomOffDelayMin;
     // ★ Background decoding, the DX scanner, sharing ADS-B with flight trackers.

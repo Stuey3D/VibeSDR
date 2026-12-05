@@ -650,6 +650,7 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
             RXLOG("%s", err.c_str()); close(); return false;
         }
         if (linkLimited_) RXLOG("%s", rx888::usbRateNote(linkSpeed_, adcHz).c_str());
+        else if (rx888::isReducedRate(adcHz)) RXLOG("%s", rx888::reducedRateNote(adcHz).c_str());
     }
     const int o = libusb_open(d, &I.h);
     libusb_unref_device(d);
@@ -964,6 +965,7 @@ void Rx888Source::fillCaps(rx888::CapsView& c) const {
     c.agc = agcOn_; c.clockOutHz = clockHz_; c.linkSpeed = linkSpeed_;
     c.offeredAdc = offeredAdc_; c.linkLimited = linkLimited_;
     if (linkLimited_ && open_) c.rateNote = rx888::usbRateNote(linkSpeed_, adcHz_);
+    else if (open_) c.rateNote = rx888::reducedRateNote(adcHz_);   // ★ b101 a CPU-saver rate chosen on USB 3 (empty at a full rate)
     c.stepNote = stepNote();
     c.agcTarget = rx888::Agc::clampTarget(o.agcTargetDbfs);
     if (impl_) {

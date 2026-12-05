@@ -105,7 +105,10 @@ constexpr double kRateWide    = 129.6e6;  // 0–64.8 MHz — ADVANCED: twice th
  *  ★★ THE ALIAS. The MkII's input filter is built for its full rate (~60 MHz); at a reduced ADC rate everything between
  *     fs/2 and ~60 MHz reaches the ADC and folds back, mirrored, onto 0–fs/2. So the owner is told the span AND to fit a
  *     low-pass filter at the span (usbRateNote) — without one, 20 m lands on 40 m's neighbours as mirrored ghosts.
- *  ★ OFFERED ONLY ON A SLOW LINK (usbRates): on USB 3 the radio has its full rates and nothing to fall back to. */
+ *  ★★ b101 ALSO OFFERED ON USB 3 (Stuart 12-05: "yes offer all rates for the rx888") — after 64.8 / 129.6, as a CPU saver
+ *     for a weak machine (a quarter / an eighth of the front end's work). The alias is about the ADC rate, not the link,
+ *     so the owner who chooses one on USB 3 gets the same span / low-pass words (reducedRateNote). On USB 2 only these
+ *     two are offered: 64.8 / 129.6 cannot be carried there at all, and a control whose every use fails is not offered. */
 constexpr double kRateUsb2    = 16.2e6;   // 0–8.1 MHz  — USB 2 (reduced)
 constexpr double kRateUsb2Low = 8.1e6;    // 0–4.05 MHz — USB 2, stepped down
 constexpr double kBytesPerSample = 2.0;   // one int16 real sample on the wire
@@ -181,10 +184,20 @@ struct LinkVerdict {
     std::string message;       // refused: the owner's sentence (Setup page radio status); limited: usbRateNote
 };
 inline const char* linkSpeedName(int s) { return usblink::speedName(s); }
-/** The ADC rates this link can carry: adcRates() on USB 3 (or unknown), reducedAdcRates() on USB 2, none on USB 1.1. */
+/** The ADC rates this link can carry: on USB 3 (or unknown) adcRates() THEN reducedAdcRates() (★ b101 the CPU savers,
+ *  Stuart 12-05 — the default and order otherwise unchanged); reducedAdcRates() alone on USB 2 (`limited`); none on
+ *  USB 1.1. */
 inline usblink::Plan linkPlan(int libusbSpeed) {
-    return usblink::plan(libusbSpeed, adcRates(), reducedAdcRates(), kBytesPerSample);
+    auto p = usblink::plan(libusbSpeed, adcRates(), reducedAdcRates(), kBytesPerSample);
+    if (p.ok && !p.limited)
+        for (double r : reducedAdcRates()) {
+            bool have = false; for (double x : p.rates) have |= near1(x, r);
+            if (!have && (libusbSpeed <= usblink::kUnknown || usblink::fits(r, kBytesPerSample, libusbSpeed))) p.rates.push_back(r);
+        }
+    return p;
 }
+/** ★ b101 a reduced ADC rate (16.2 / 8.1 MS/s) — the ones that fold back without a low-pass filter. */
+inline bool isReducedRate(double adcHz) { return near1(adcHz, kRateUsb2) || near1(adcHz, kRateUsb2Low); }
 /** ★ THE OWNER'S SENTENCE FOR A REDUCED RATE — the link, why, the span, the alias and the filter, the fix. Pure ASCII
  *  (it travels in hwinfo JSON and the status file). */
 inline std::string usbRateNote(int libusbSpeed, double adcHz) {
@@ -196,6 +209,17 @@ inline std::string usbRateNote(int libusbSpeed, double adcHz) {
          + (adcHz > 12e6 ? "8 MHz" : "4 MHz") + " low-pass filter in front of it. For all of HF, plug it into a USB 3 port "
            "(usually blue or marked SS) with a USB 3 cable.";
 }
+/** ★★ b101 THE SAME WORDS WITHOUT THE LINK — a reduced rate CHOSEN on USB 3 (or an unknown link) to save CPU (Stuart
+ *  12-05). The fold-back is the ADC rate's, not the cable's, so the span, the alias and the filter are said all the same.
+ *  Empty for a full rate. Pure ASCII. */
+inline std::string reducedRateNote(double adcHz) {
+    if (!isReducedRate(adcHz)) return "";
+    const std::string span = usblink::msps(adcHz / 2);
+    return std::string("This RX888 runs at a reduced ") + usblink::msps(adcHz) + " MS/s, chosen to save CPU, and receives 0-"
+         + span + " MHz. Its input filter is built for the full rate, so signals above " + span + " MHz still reach it "
+           "and fold back into 0-" + span + " MHz, mirrored: fit a " + (adcHz > 12e6 ? "8 MHz" : "4 MHz")
+         + " low-pass filter in front of it. Choose 64.8 MS/s for all of HF.";
+}
 /** ★ …AND WHEN THE LINK COULD NOT CARRY EVEN THAT: the step-down, said (DropJudge fired at `fromHz`). */
 inline std::string stepDownNote(double fromHz, double toHz, const std::string& why) {
     return std::string("It lost samples at ") + usblink::msps(fromHz) + " MS/s on this link"
@@ -203,10 +227,13 @@ inline std::string stepDownNote(double fromHz, double toHz, const std::string& w
          + " MS/s (0-" + usblink::msps(toHz / 2) + " MHz). Choosing another rate tries again.";
 }
 /** At the lowest rate and still losing samples: nothing lower to step to — said, never hidden. */
-inline std::string stillDroppingNote(double adcHz, const std::string& why) {
+inline std::string stillDroppingNote(double adcHz, const std::string& why, int libusbSpeed = usblink::kHigh) {
     return std::string("It is still losing samples at ") + usblink::msps(adcHz) + " MS/s"
          + (why.empty() ? std::string() : " (" + why + ")")
-         + " - the USB 2 port is shared with other devices or this computer is busy. A USB 3 port cures it.";
+         + (usblink::slow(libusbSpeed)
+                ? " - the USB 2 port is shared with other devices or this computer is busy. A USB 3 port cures it."
+                : " - there is no lower rate; this computer is busy or the USB port is shared with other devices. Fewer "
+                  "background decoders, or a port of its own, cures it.");
 }
 inline LinkVerdict linkVerdict(int libusbSpeed) {
     LinkVerdict v;
@@ -244,6 +271,7 @@ inline RatePlan ratePlan(int libusbSpeed, double configRate, const usblink::Cap&
     r.stepped = cap.capHz > 0 && r.adcRates.size() < p.rates.size();
     r.adcHz = usblink::pick(r.adcRates, configRate > 0 ? adcRateFromConfig(configRate) : kRateDefault);
     if (r.limited) r.note = usbRateNote(libusbSpeed, r.adcHz);
+    else r.note = reducedRateNote(r.adcHz);   // ★ b101 a CPU-saver rate chosen on USB 3: the alias words, link-neutral
     if (r.stepped) r.note += (r.note.empty() ? "" : " ") + stepDownNote(cap.fromHz, r.adcHz, "");
     return r;
 }
@@ -777,8 +805,9 @@ struct CapsView {
     // ★★ b101 the link's rates and the owner's words (ratePlan / the step-down judge)
     std::vector<double> offeredAdc;        // empty = adcRates() (not open yet)
     bool linkLimited = false;
-    std::string rateNote;                  // the reduced rate, said (usbRateNote) — empty on USB 3
+    std::string rateNote;                  // the reduced rate, said (usbRateNote; reducedRateNote on USB 3) — empty at a full rate
     std::string stepNote;                  // a step-down or still-dropping, said — empty when none
+    bool dropping = false;                 // ★ b101 stepNote is a WARNING (losing samples, the owner's step-down off / nothing lower)
 };
 inline std::string fmt(const char* f, double v) { char b[64]; std::snprintf(b, sizeof b, f, v); return b; }
 inline std::string capsJson(const CapsView& c) {
@@ -794,6 +823,7 @@ inline std::string capsJson(const CapsView& c) {
     j += ",\"linkLimited\":" + std::string(c.linkLimited ? "true" : "false");
     if (!c.rateNote.empty()) j += ",\"rateNote\":\"" + q(c.rateNote) + "\"";
     if (!c.stepNote.empty()) j += ",\"stepNote\":\"" + q(c.stepNote) + "\"";
+    if (c.dropping) j += ",\"dropping\":true";
     j += ",\"wideRateNote\":\"" + std::string(wideRateNote()) + "\"";
     j += ",\"randomiser\":" + std::string(c.randomiser ? "true" : "false");
     j += ",\"dither\":" + std::string(c.dither ? "true" : "false");

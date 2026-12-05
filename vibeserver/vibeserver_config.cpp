@@ -394,6 +394,7 @@ std::string toJson(const Config& c) {
     B("dcRepair", c.dcRepair);   // ★ b101 Hide DC spike
     B("rx888Randomiser", c.rx888Randomiser); B("rx888Dither", c.rx888Dither); N("rx888Ppm", c.rx888Ppm);   // ★ V12 RX888
     N("rx888AgcTarget", c.rx888AgcTarget);   // ★ b101 VibeAGC's RMS target
+    B("autoStepDown", c.autoStepDown);   // ★ b101 RX888 / USRP: drop to a lower rate automatically (owner)
     S("icomPort", c.icomPort); N("icomBaud", c.icomBaud); N("icomCiv", c.icomCiv); S("icomAudio", c.icomAudio);
     N("icomScopeSpeed", c.icomScopeSpeed); B("icomTuneLock", c.icomTuneLock); B("icomRfOpen", c.icomRfOpen); B("icomTtyOk", c.icomTtyOk); B("icomPowerOn", c.icomPowerOn); N("icomOffDelayMin", c.icomOffDelayMin); B("icomAutoOff", c.icomAutoOff);
     B("dabAgcOverride", c.dabAgcOverride); N("dabAgcTarget", c.dabAgcTarget); B("rfAgc", c.rfAgc); B("rspDabDecim", c.rspDabDecim); N("rfAgcStart", c.rfAgcStart); N("rspVibeAgc", c.rspVibeAgc); N("agcSet", c.agcSet); B("agcSetLock", c.agcSetLock);
@@ -503,6 +504,7 @@ bool fromJson(const std::string& s, Config& c, std::string& err, bool validate) 
     { std::string gone; bool g2 = false; getStr(s, "agcStyle", gone); getBool(s, "agcBurstListen", g2); getBool(s, "dabTightIf", g2); }   // ★ b101 retired switches (the burst AGC; dabTightIf — the DAB AGC is now the RTL standard): read so they are dropped, never kept
     if (getNum(s, "usrpRxBw", d)) c.usrpRxBw = std::max(0, (int)d);
     getBool(s, "rx888Randomiser", c.rx888Randomiser); getBool(s, "rx888Dither", c.rx888Dither);   // ★ V12 RX888
+    getBool(s, "autoStepDown", c.autoStepDown);   // ★ b101 RX888 / USRP
     if (getNum(s, "rx888Ppm", d)) c.rx888Ppm = std::max(-200.0, std::min(200.0, d));
     // ★ b101 VibeAGC's RMS target, whole dB within vibe_rx888_caps.h Agc::kTargetMin … kTargetMax (−25 … −14)
     if (getNum(s, "rx888AgcTarget", d)) c.rx888AgcTarget = std::max(-25, std::min(-14, (int)std::lround(d)));
@@ -672,6 +674,7 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     B("rx888Randomiser", r.rx888Randomiser); B("rx888Dither", r.rx888Dither); N("rx888Ppm", r.rx888Ppm);   // ★ V12 RX888
     r.rx888Ppm = std::max(-200.0, std::min(200.0, r.rx888Ppm));
     I("rx888AgcTarget", r.rx888AgcTarget); r.rx888AgcTarget = std::max(-25, std::min(-14, r.rx888AgcTarget));   // ★ b101
+    B("autoStepDown", r.autoStepDown);   // ★ b101 RX888 / USRP
     S("icomPort", r.icomPort); I("icomBaud", r.icomBaud); I("icomCiv", r.icomCiv); S("icomAudio", r.icomAudio);   // ★ Icom, read AND written
     I("icomScopeSpeed", r.icomScopeSpeed); B("icomTuneLock", r.icomTuneLock); B("icomRfOpen", r.icomRfOpen); B("icomTtyOk", r.icomTtyOk); B("icomPowerOn", r.icomPowerOn);
     I("icomOffDelayMin", r.icomOffDelayMin); B("icomAutoOff", r.icomAutoOff); r.icomOffDelayMin = icomOffDelayValid(r.icomOffDelayMin);
@@ -790,6 +793,7 @@ std::string radioToJson(const RadioConfig& r) {
     B("dcRepair", r.dcRepair);   // ★ b101 Hide DC spike
     B("rx888Randomiser", r.rx888Randomiser); B("rx888Dither", r.rx888Dither); N("rx888Ppm", r.rx888Ppm);   // ★ V12 RX888
     N("rx888AgcTarget", r.rx888AgcTarget);   // ★ b101
+    B("autoStepDown", r.autoStepDown);   // ★ b101 RX888 / USRP
     S("icomPort", r.icomPort); N("icomBaud", r.icomBaud); N("icomCiv", r.icomCiv); S("icomAudio", r.icomAudio);   // ★ Icom, read AND written
     N("icomScopeSpeed", r.icomScopeSpeed); B("icomTuneLock", r.icomTuneLock); B("icomRfOpen", r.icomRfOpen); B("icomTtyOk", r.icomTtyOk); B("icomPowerOn", r.icomPowerOn); N("icomOffDelayMin", r.icomOffDelayMin); B("icomAutoOff", r.icomAutoOff);
     // ★ The aerial. Written HERE as well as read above — the setup page reads this writer, and
@@ -949,6 +953,7 @@ void migrateSingleRadio(const std::string& json, ServerConfig& out) {
     r.usrpIqBalance = one.usrpIqBalance; r.usrpRxBw = one.usrpRxBw;
     r.rx888Randomiser = one.rx888Randomiser; r.rx888Dither = one.rx888Dither; r.rx888Ppm = one.rx888Ppm;   // ★ V12 RX888
     r.rx888AgcTarget = one.rx888AgcTarget;   // ★ b101
+    r.autoStepDown = one.autoStepDown;   // ★ b101
     r.icomPort = one.icomPort; r.icomBaud = one.icomBaud; r.icomCiv = one.icomCiv; r.icomAudio = one.icomAudio;
     r.icomScopeSpeed = one.icomScopeSpeed; r.icomTuneLock = one.icomTuneLock; r.icomRfOpen = one.icomRfOpen; r.icomTtyOk = one.icomTtyOk; r.icomPowerOn = one.icomPowerOn; r.icomOffDelayMin = one.icomOffDelayMin; r.icomAutoOff = one.icomAutoOff;
     r.dabAgcOverride = one.dabAgcOverride; r.dabAgcTarget = one.dabAgcTarget; r.rfAgc = one.rfAgc; r.rspDabDecim = one.rspDabDecim; r.rfAgcStart = one.rfAgcStart; r.rspVibeAgc = one.rspVibeAgc;
@@ -1601,6 +1606,7 @@ Config effectiveFor(const ServerConfig& s, const RadioConfig& r) {
     c.usrpIqBalance = r.usrpIqBalance; c.usrpRxBw = r.usrpRxBw;
     c.rx888Randomiser = r.rx888Randomiser; c.rx888Dither = r.rx888Dither; c.rx888Ppm = r.rx888Ppm;   // ★ V12 RX888
     c.rx888AgcTarget = r.rx888AgcTarget;   // ★ b101
+    c.autoStepDown = r.autoStepDown;   // ★ b101
     c.icomPort = r.icomPort; c.icomBaud = r.icomBaud; c.icomCiv = r.icomCiv; c.icomAudio = r.icomAudio;
     c.icomScopeSpeed = r.icomScopeSpeed; c.icomTuneLock = r.icomTuneLock; c.icomRfOpen = r.icomRfOpen; c.icomTtyOk = r.icomTtyOk; c.icomPowerOn = r.icomPowerOn; c.icomOffDelayMin = r.icomOffDelayMin; c.icomAutoOff = r.icomAutoOff;
     c.dabAgcOverride = r.dabAgcOverride; c.dabAgcTarget = r.dabAgcTarget; c.rfAgc = r.rfAgc; c.rspDabDecim = r.rspDabDecim; c.rfAgcStart = r.rfAgcStart; c.rspVibeAgc = r.rspVibeAgc;

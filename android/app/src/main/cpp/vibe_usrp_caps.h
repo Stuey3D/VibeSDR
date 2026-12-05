@@ -124,9 +124,20 @@ inline const std::vector<uint32_t>& gatedRates() {
  *  This radio's speed scale is its own (0 unknown, 1 USB 1.1, 2 USB 2, 3 USB 3); toLibusb maps it for vibe_usb_link.h. */
 constexpr double kBytesPerSample = 4.0;
 inline int toLibusb(int usbSpeed) { return usbSpeed >= 3 ? usblink::kSuper : usbSpeed == 2 ? usblink::kHigh : usbSpeed == 1 ? usblink::kFull : usblink::kUnknown; }
-/** ★★ A STEP-DOWN REMEMBERED FOR A USB 2 LINK (main.cpp reads it from the cap file before the radio opens; the shim's
- *  DropJudge wrote it when the chosen rate lost samples there). 0 = none. Applies only below USB 3. */
+/** ★★ A STEP-DOWN REMEMBERED FOR THIS LINK (main.cpp reads it from the cap file before the radio opens; the shim's
+ *  DropJudge wrote it when the chosen rate lost samples there and the owner had ticked autoStepDown). 0 = none.
+ *  ★★ b101 (Stuart 12-05, the owner's setting) on ANY link: `linkCapSpeed()` is the libusb speed it was made on
+ *  (usblink::kHigh / kSuper …); it applies only on that speed (unknown counts as USB 2, as ratesFor reads it). 0 = the
+ *  first b101 cut's file — below USB 3 only. */
 inline double& linkCap() { static double c = 0; return c; }
+inline int& linkCapSpeed() { static int s = 0; return s; }
+/** The speed the radio opened at (this file's scale), for the host's cap file (usrp_source.cpp sets it at open). */
+inline int& openSpeed() { static int s = 0; return s; }
+inline bool linkCapApplies(int usbSpeed) {
+    if (!(linkCap() > 0)) return false;
+    if (linkCapSpeed() == 0) return usbSpeed < 3;
+    return linkCapSpeed() == toLibusb(usbSpeed <= 0 ? 2 : usbSpeed);
+}
 /** The owner's words for a USRP on USB 2 — the link, why, what to do. Plain ASCII (hwinfo JSON). */
 inline std::string usbNote(int usbSpeed, double topHz) {
     if (usbSpeed >= 3 || usbSpeed <= 0) return "";
@@ -148,7 +159,6 @@ inline std::vector<uint32_t> ratesFor(int usbSpeed, double gateHz = 0, double ke
     if (usbSpeed < 3) {
         top = 0;
         for (uint32_t r : all) if (usblink::fits(r, kBytesPerSample, usblink::kHigh)) top = std::max(top, r);
-        if (linkCap() > 0 && linkCap() < top) top = (uint32_t)linkCap();
     }
     std::vector<uint32_t> out;
     for (uint32_t r : all) if (r <= top) out.push_back(r);
@@ -156,6 +166,12 @@ inline std::vector<uint32_t> ratesFor(int usbSpeed, double gateHz = 0, double ke
     if (usbSpeed >= 3)
         for (uint32_t r : gatedRates())
             if ((gateHz > 0 && r <= gateHz + 0.5) || (keepHz > 0 && std::fabs((double)r - keepHz) < 1.0)) out.push_back(r);
+    if (linkCapApplies(usbSpeed)) {   // ★ b101 a remembered step-down on this link — after keepHz, so it cannot keep the rate it replaced
+        std::vector<uint32_t> o;
+        for (uint32_t r : out) if (r <= linkCap() + 0.5) o.push_back(r);
+        if (o.empty()) o.push_back(out.front());
+        out.swap(o);
+    }
     return out;
 }
 /** ★ The gate's verdict, set once from the saved benchmark (main.cpp, at start-up and after a run) and read when a radio
@@ -514,6 +530,7 @@ struct CapsView {
     double gateHz = 0; bool gateLocked = false;
     // ★★ b101 the link, said (usbNote) — and a step-down or still-dropping sentence from the DropJudge
     std::string usbNote, stepNote;
+    bool dropping = false;   // ★ b101 stepNote is a warning (losing samples; the owner's step-down is off), not a step
 };
 inline std::string jsonQ(const std::string& s) {
     std::string o = "\"";
@@ -582,6 +599,7 @@ inline std::string capsJson(const CapsView& c) {
     if (c.rxBwHz > 0) { char b[48]; std::snprintf(b, sizeof b, ",\"rxBwHz\":%.0f", c.rxBwHz); j += b; }
     if (!c.optionsNote.empty()) j += ",\"optionsNote\":" + jsonQ(c.optionsNote);
     if (!c.usbNote.empty()) j += ",\"usbNote\":" + jsonQ(c.usbNote);
+    if (c.dropping) j += ",\"dropping\":true";
     if (!c.stepNote.empty()) j += ",\"stepNote\":" + jsonQ(c.stepNote);
     j += ",\"hasBiasT\":false,\"noDirectSampling\":true,\"noTunerBw\":true,\"experimental\":true}";
     return j;

@@ -324,6 +324,7 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
         // ★ Link speed AFTER find(): the firmware has re-enumerated the radio by now, so this is the real link.
         usbSpeed_ = 0;
         for (const auto& g : walk(false)) if (g.vid == f.vid && g.pid == f.pid) { usbSpeed_ = std::max(usbSpeed_, g.speed); }
+        usrpcaps::openSpeed() = usbSpeed_;   // ★ b101 for the host's step-down cap file (any link — the owner's autoStepDown)
         /* ★★ V12 THE RATE GATE (vibe_usrp_caps.h ratesFor): on USB 3, the rates above 16 MS/s that THIS machine's saved
          *  benchmark passed — and the rate asked for, kept offered whatever the benchmark says (never hide one in use). */
         rates_ = usrpcaps::ratesFor(usbSpeed_, usrpcaps::gateHzFor(usrpcaps::rateGate()), sampleRateHz);
@@ -401,7 +402,7 @@ bool UsrpSource::open(int index, double sampleRateHz, double centreHz, int gainT
     if (usbSpeed_ > 0 && usbSpeed_ < 3)   // ★★ b101 the same words the Setup page shows (vibe_usrp_caps.h usbNote)
         std::fprintf(stderr, "VibeServer: USRP: %s%s\n",
                      usrpcaps::usbNote(usbSpeed_, rates_.empty() ? 8e6 : (double)rates_.back()).c_str(),
-                     usrpcaps::linkCap() > 0 ? " (a step-down remembered for this link is in force)" : "");
+                     usrpcaps::linkCapApplies(usbSpeed_) ? " (a step-down remembered for this link is in force)" : "");
     return true;
 }
 
