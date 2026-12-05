@@ -177,7 +177,6 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "vibe_airm_auto.h"            // ★★★ b101 auto interference removal: the same — the benchmark sets the default
 #include "vibe_periodic_cancel_bench.h"
 #include "vibe_wide_row.h"      // ★ V12 the full-capture row (SPWB v2)
-#include "vibe_audio_content.h" // ★★★ b102 the Opus bitrate follows the measured content (two equal channels = mono)
 #include "opus_audio_encoder.h" // VibeServer compressed audio (Opus; VIBE_HAVE_OPUS-gated)
 #include "vibe_dab_service.h"   // DAB (experimental) — see briefs/BRIEF-dab.md
 #include "vibe_dab_own.h"       // ★★ V12 DAB own station — docs/v12/DAB-OWN-STATION.md
@@ -23884,9 +23883,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //     audio dropped (Stuart, 2026-09-14: "usually on the DAB transition"). Opus codes
         //     stereo as mid+side, so a duplicated mono costs a few kb/s, not double. Stuart's
         //     call: "upscale everything to stereo Opus so no audio changes will ever be required".
-        // ★★★ b102 and the CONTENT is measured: two equal channels are mono (vibe_audio_content.h — VFO A/B with STEREO off
-        //     was billed 96 kb/s for a mono programme)
-        const int contentCh = vibe::pcmContentChannels(pcm, count, ch);
+        const int contentCh = ch;              // the bitrate follows the CONTENT, not the wrapper
         std::vector<int16_t> upBuf;
         if (ch == 1 && !c->forceMono && c->wantsOpus) {
             upBuf.resize((size_t)count * 2);
@@ -23962,7 +23959,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   stereo; the bitrate follows the content channels, as there.
             const bool mono = audioForceMono.load();
             const int wireCh = mono ? 1 : 2;
-            const int contentCh = mono ? 1 : vibe::pcmContentChannels(pcm, count, ch);   // ★★★ b102 as sendAudioPcm
+            const int contentCh = mono ? 1 : ch;
             int due = 0;
             std::vector<uint8_t> frame;
             {
@@ -24040,9 +24037,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             pcm = monoBuf.data(); ch = 1;
         }
         // ★ Same rule as the per-client path: the Opus stream is always stereo unless mono was asked.
-        // ★★★ b102 and the CONTENT is measured: two equal channels are mono (vibe_audio_content.h — VFO A/B with STEREO off
-        //     was billed 96 kb/s for a mono programme)
-        const int contentCh = vibe::pcmContentChannels(pcm, count, ch);
+        const int contentCh = ch;              // the bitrate follows the CONTENT, not the wrapper
         std::vector<int16_t> upBuf;
         if (ch == 1 && !audioForceMono.load() && audioWantsOpus.load()) {
             upBuf.resize((size_t)count * 2);
