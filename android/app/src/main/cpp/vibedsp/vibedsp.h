@@ -3268,6 +3268,7 @@ public:
         bool  fadeHold = false;  // SSB: a fade (or its recovery) is holding the top — narrowing is not voted on
         float coreDb = 0.0f;     // SSB: the voice core's (500–1500 Hz) level over the last decision, dB (bench / plots)
         float baseHz = 0.0f;     // ★★★ b101 SSB: the listener's top as THIS applied it (setBase; = hiHz's ceiling when not opened)
+        bool  music = false;     // ★★ b102 SSB: judged a MUSIC programme — the bass kept by level, the top held steady (decideSsb_)
     };
     AutoPassband();
     ~AutoPassband();
@@ -3346,6 +3347,8 @@ private:
     //    percentile, a ring of the last few blocks, the moments as they stood at the start of each of the last three
     //    blocks (a fade is rolled back out of them), and how many decisions the hold has left.
     void fadeCheckSsb_();
+    void musicCheck_(const std::vector<double>& rho);   // ★★ b102 SSB music (autobw.cpp)
+    void musicEdges_(double& lo, double& hi);
     struct Moments { std::vector<double> b, bb, bc; double c = 0.0, cc = 0.0; };
     void saveMoments_(Moments& m) const { m.b = mB_; m.bb = mBB_; m.bc = mBC_; m.c = mC_; m.cc = mCC_; }
     void loadMoments_(const Moments& m) { mB_ = m.b; mBB_ = m.bb; mBC_ = m.bc; mC_ = m.c; mCC_ = m.cc; }
@@ -3354,6 +3357,14 @@ private:
     int blkN_ = 0, blkPos_ = 0, holdLeft_ = 0;
     bool prevFaded_ = false;
     Moments snap_[3];   // [0] = the start of this block, [1] the one before, [2] the one before that
+    // ★★ b102 SSB MUSIC (autobw.cpp, decideSsb_): the core's syllabic modulation (log power, band-passed ~0.3–3 Hz and
+    //    averaged), the verdict's score, and the last 20 s of edge proposals the music rule reads.
+    double musE1_ = 0.0, musE2_ = 0.0, musMod2_ = 0.0;
+    int musN_ = 0, musRun_ = 0, musMove_ = 0;   // musRun_ = the verdict's score
+    bool music_ = false;
+    float musHeldHi_ = 0.0f;
+    std::vector<float> musHi_, musLo_;
+    int musPos_ = 0, musFill_ = 0;
 };
 
 // ── RxPipeline (the native engine) ───────────────────────────────────────--

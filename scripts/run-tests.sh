@@ -122,6 +122,7 @@ flags_for() {
     test-dsb)              echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 b101 DSB — carrier recovered from the sidebands (amsync.cpp Det::DSB)
     test-auto-bw)          echo "-O2 -I $VDSP -I $KISS" ;;
     test-auto-bw-fade)     echo "-O2 -I $VDSP -I $KISS" ;;
+    test-auto-bw-music)    echo "-O2 -I $VDSP -I $KISS" ;;   # ★★ b102 SSB AUTO on music: the bass kept, the edges steady, speech never judged music
     test-auto-bw-open)     echo "-O2 -I $VDSP -I $KISS" ;;   # ★★★ b101 SSB AUTO opens past the top only in a broadcast band   # ★★ b101 SSB auto bandwidth through QSB: the fade hold (autobw.cpp)
     test-hiss-ease)        echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b101 AGC New (vibedsp/hiss_ease.h)
     test-het-notch)        echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b101 the whistle notch (vibedsp/het_notch.h)
@@ -505,7 +506,7 @@ deps_for() {
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $RADE_LIBS" ;;
     test-dvsig)           echo "$VDSP/resampler.cpp $VDSP/ddc.cpp" ;;
     test-auto-bw-fade)    echo "$VDSP/autobw.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
-    test-auto-bw|test-auto-bw-open|test-hiss-ease|test-het-notch|test-m17|test-aprs-onair) echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-auto-bw|test-auto-bw-open|test-auto-bw-music|test-hiss-ease|test-het-notch|test-m17|test-aprs-onair) echo "$VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-mains-notch) echo "android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \

@@ -28,6 +28,23 @@ constexpr double kFadeDropDb  = 10.0;     // faded: that envelope this far under
 constexpr double kFadeAboveDb = 8.0;      // …while still this far over the floor (voice there, but faded)
 constexpr int    kFadeRecover = 2;        // decisions (1 s) the hold stays on after the last faded block
 constexpr double kLnPerDb     = 0.230258509299;   // ln(10) / 10
+/* ★★ b102 SSB MUSIC (see decideSsb_; Stuart 12-05, a music pirate in USB on 6110 kHz). Measured (tool-apb-replay, every
+ * decision after the first 4 s): the core's syllabic modulation — RAF VOLMET 5450 p10 5.2 dB, 5505 p10 7.1, a weak QSO
+ * on 5399 p10 1.4 (its noise-filled tail), test-auto-bw's pseudo-voices p1 2.3 (the S/N 0 dB case); the pirate p50 1.9,
+ * p90 3.0. Low modulation alone is also weak speech in noise, so it is music only with a STRONG band pair under the core
+ * that the core does not explain (≥ the core's own level per band, envelope correlation under kSsbCorrThr) — on the
+ * pirate its bass, 0–200 Hz. */
+constexpr double kMusModLpS   = 0.06;     // the core's log power smoothed over 60 ms (frame noise out)…
+constexpr double kMusModHpS   = 0.5;      // …less its own 0.5 s mean: what is left is syllables, not fades (~0.3–3 Hz)
+constexpr double kMusModAvgS  = 4.0;      // its power averaged over 4 s
+constexpr double kMusModDb    = 2.6;      // music under this (rms, dB)
+constexpr double kMusStrongDb = 0.0;      // a band "strong" at the core's own level per band or above
+constexpr int    kMusEnter    = 12;       // the verdict's score (+1 a music decision, −1 any other, 0…2×this): music at this (6 s net)…
+constexpr double kMusKeepDb   = -3.0;     // MUSIC: a bottom band kept while it stands within 3 dB of the core's level per band
+constexpr int    kMusSpan     = 40;       // MUSIC: the edges read the last 40 decisions (20 s)
+constexpr double kMusAboveDb  = 6.0;      // MUSIC: a top band kept by level when it stands this far over the floor (per bin)
+constexpr double kMusTopStep  = 250.0;    // MUSIC: the top moves only when that 20 s median has moved this far…
+constexpr int    kMusTopHold  = 20;       // …for this many decisions running (10 s)
 int pow2Near(double x) { int n = 1; while (n * 2 <= x * 1.4142) n *= 2; return std::max(16, n); }
 }
 
@@ -80,6 +97,7 @@ void AutoPassband::retune() {
     pendTone_ = 0.0f; pendCount_ = 0; lostCount_ = 0;
     narrowVotes_ = 0; openVotes_ = 0;
     blkEc_.clear(); blkN_ = 0; blkPos_ = 0; holdLeft_ = 0; prevFaded_ = false;
+    musN_ = 0; musRun_ = 0; musMove_ = 0; musMod2_ = 0.0; music_ = false; musHeldHi_ = 0.0f; musPos_ = musFill_ = 0; st_.music = false;   // ★★ b102
     for (Moments& m : snap_) saveMoments_(m);
     st_.fadeHold = false; st_.coreDb = 0.0f;
     // ★★★ b101 opened past the listener's top (setBase): start AT their top, never at the wider ceiling
@@ -159,6 +177,21 @@ void AutoPassband::measureSsb_(const cf32* X) {
     const double eps = 1e-20;
     const double ec = std::log((double)core + eps);
     blkEc_.push_back(ec);
+    /* ★★ b102 MUSIC: the core's SYLLABIC modulation. Speech is syllables and pauses (2–8 per second); a music programme
+     *  is continuous. A fade is slower than the 0.5 s high-pass, so a deep QSB does not look like speech. The first
+     *  second after a (re)start settles (a chain starts from silence). Read only by the music detector (decideSsb_). */
+    {
+        const int k = musN_++;
+        if (k < (int)fps_) { musE1_ = musE2_ = ec; }
+        else {
+            musE1_ += (1.0 - std::exp(-1.0 / (kMusModLpS * fps_))) * (ec - musE1_);
+            musE2_ += (1.0 - std::exp(-1.0 / (kMusModHpS * fps_))) * (musE1_ - musE2_);
+            const double hp = musE1_ - musE2_;
+            const int m = k - (int)fps_;
+            const double am = m < 8 ? 1.0 / (m + 1) : std::max(1.0 / (kMusModAvgS * fps_), 1.0 / (m + 1));
+            musMod2_ += am * (hp * hp - musMod2_);
+        }
+    }
     /* ★★★ b101 OPENED (setBase under a wider ceiling): the first 0.5 s after a (re)start stays out of the moments. A
      *  rebuilt chain starts from silence, and that rise from nothing is common to every band — measured: noise alone
      *  correlated 0.5–0.8 in every band for ~10 s after a start, which opened noise to 4.5 kHz. Capped, the old code
@@ -188,6 +221,7 @@ void AutoPassband::decideSsb_() {
     /* ★★ NOTHING TO FIT TO, NOTHING CUT. With no voice the core's log power barely moves (noise alone: a variance
      *  of ~0.05 over a 1 kHz band; a talker's syllables and pauses: well over 1). Fitting a passband to noise would
      *  leave the next voice to arrive cut until the evidence caught up. */
+    musicCheck_(rho);
     if (vc < 0.3) { propose_(0.0f, (float)baseHi_(), 0.0f); return; }   // ★★★ b101 the listener's own top (= userHi_ unless opened)
     /* ★★ A BAND COUNTS WHEN IT AND ITS INNER NEIGHBOUR BOTH CORRELATE. A three-band average leaked the voice
      *  outward — measured: 200–300 Hz kept for a 300 Hz transmitter, and a louder second talker's band at the top
@@ -203,9 +237,91 @@ void AutoPassband::decideSsb_() {
     if (std::getenv("VIBE_APB_DEBUG")) {
         std::fprintf(stderr, "[apb] vc %.2f rho:", vc);
         for (int b = 0; b < nBands_; ++b) std::fprintf(stderr, " %d:%.2f", b, rho[(size_t)b]);
-        std::fprintf(stderr, " -> %.0f-%.0f\n", lo, hi);
+        std::fprintf(stderr, " -> %.0f-%.0f", lo, hi);
     }
+    musicEdges_(lo, hi);
+    if (std::getenv("VIBE_APB_DEBUG"))
+        std::fprintf(stderr, " | music %d score %d mod %.2f dB -> %.0f-%.0f\n", music_ ? 1 : 0, musRun_, std::sqrt(musMod2_) / kLnPerDb, lo, hi);
     propose_((float)lo, (float)hi, 0.0f);
+}
+
+/* ★★ b102 IS THIS MUSIC? (Stuart 12-05: "Auto BW is opening and closing lots but its cutting the bass like it does for
+ *  SSB Voice which on Voice is desired but on Music not so much" — a music pirate in USB on 6110 kHz, heavily fading,
+ *  "the bass is the constant and its getting cut".) The voice rule keeps a band while its envelope follows the voice
+ *  core's. A steady bass line does not follow the melody over it, so its correlation sits near zero (measured on the
+ *  pirate: 0–300 Hz at −0.26…0.19 while 500–1500 Hz read 0.5–0.7 and the bass stood 4–10 dB over the core per band) —
+ *  and it was cut to 300 Hz. The top, correlated only part of the time through the fading, was opened and cut again
+ *  about 15 times a minute.
+ *  Music, judged at each decision: the core's syllabic modulation under kMusModDb AND, UNDER the core (0–500 Hz), a pair
+ *  of adjacent bands at least as strong as the core per band that the core does not explain (correlation under
+ *  kSsbCorrThr) — a bass line. Only under the core: strong unexplained content ABOVE it is a neighbour, which the voice
+ *  rule is there to cut (measured: a QSO on 5399 opened to 4.5 kHz, its noise tail beside a signal at 2.6–4 kHz, read
+ *  as music for 7 s when the pair could be anywhere). Neither holds for speech: a talker's syllables set the
+ *  modulation 5–8 dB, and speech's strong bands are its own (they correlate).
+ *  The verdict is a SCORE, not a run: a fading bass dips under the core now and then (on the pirate a run of 12 broke
+ *  four times in its first 30 s), so a music decision adds one and any other takes one away (0…24) — music at 12,
+ *  speech again at 0 (6 s net either way). Speech never scores at all, and then every decision is exactly the code
+ *  before: the voice recordings replay bit for bit, and test-auto-bw-music checks no speech case is ever judged music. */
+void AutoPassband::musicCheck_(const std::vector<double>& rho) {
+    const double coreBand = mC_ - std::log((double)std::max(1, coreHi_ - coreLo_));   // the core's level per band
+    bool strong = false;
+    for (int b = 0; b + 1 < std::min(coreLo_, nBands_) && !strong; ++b)   // ★ under the core only: a BASS LINE
+        strong = rho[(size_t)b] < kSsbCorrThr && rho[(size_t)b + 1] < kSsbCorrThr
+              && mB_[(size_t)b] - coreBand >= kMusStrongDb * kLnPerDb && mB_[(size_t)b + 1] - coreBand >= kMusStrongDb * kLnPerDb;
+    const bool cand = strong && musMod2_ < (kMusModDb * kLnPerDb) * (kMusModDb * kLnPerDb);
+    musRun_ = std::max(0, std::min(2 * kMusEnter, musRun_ + (cand ? 1 : -1)));
+    if (!music_ && musRun_ >= kMusEnter) { music_ = true; musHeldHi_ = 0.0f; musMove_ = 0; }
+    else if (music_ && musRun_ == 0) music_ = false;
+    st_.music = music_;
+}
+
+/* ★★ b102 MUSIC EDGES. The voice rule's edges are proposed as before; this only ever replaces them while music_.
+ *   BOTTOM, by LEVEL: the lowest band that, with the one above it, stands within kMusKeepDb of the core's level per band
+ *     (the 5 s mean log power — a dip weighs, so it is a STEADY level) — down to 0 Hz, no 300 Hz pin. Never above the
+ *     voice rule's bottom, and narrowed only when no decision of the last 20 s wanted it lower.
+ *   TOP, STEADY: the wider of the voice rule's top and a LEVEL top — the highest band that, with the one under it,
+ *     stands kMusAboveDb over the floor (the quietest band above the core; levels per FFT bin, as a 100 Hz band holds
+ *     one bin or two). The correlation alone wandered on a music programme: on test-auto-bw-music its 20 s median
+ *     went 3.8 → 3.1 → 2.0 → 3.0 kHz with the melody's harmonics plainly there to 3.6 kHz. The level top only ever
+ *     WIDENS it, and only over a floor that is the noise: where the programme fills the passband there is no band
+ *     6 dB over the quietest one at the top, and where it is weak (the pirate: 2–4 dB over the noise above 1.2 kHz)
+ *     the correlation's top stands. Then the median of that over the last 20 s, moved only when the median has stood
+ *     kMusTopStep (250 Hz) or more from where the top is for 10 s running (on the pirate the median alone still
+ *     swung 3975 ↔ 4275 Hz every 10–20 s). The correlation still decides where the programme ends, so the top
+ *     never opens into noise or a neighbour the voice rule would not — it just stops chasing every fade.
+ *  The record runs always (it costs 40 floats a side) so a verdict of music has its 20 s at once. */
+void AutoPassband::musicEdges_(double& lo, double& hi) {
+    if ((int)musHi_.size() != kMusSpan) { musHi_.assign(kMusSpan, 0.0f); musLo_.assign(kMusSpan, 0.0f); musPos_ = musFill_ = 0; }
+    const double coreBand = mC_ - std::log((double)std::max(1, coreHi_ - coreLo_));
+    double lvLo = lo;
+    for (int b = 0; b < (int)(kSsbLoCeil / kSsbBandHz) && b + 1 < nBands_; ++b)
+        if (mB_[(size_t)b] - coreBand >= kMusKeepDb * kLnPerDb && mB_[(size_t)b + 1] - coreBand >= kMusKeepDb * kLnPerDb) {
+            lvLo = std::min(lo, std::max(0.0, b * kSsbBandHz - 75.0)); break;
+        }
+    if (lvLo < 100.0) lvLo = 0.0;
+    double lvHi = hi;
+    if (coreHi_ + 1 < nBands_) {
+        std::vector<int> bins((size_t)nBands_, 0);
+        for (int k : bandOf_) if (k >= 0) ++bins[(size_t)k];
+        auto lev = [&](int b) { return mB_[(size_t)b] - std::log((double)std::max(1, bins[(size_t)b])); };
+        double floorL = lev(coreHi_);
+        for (int b = coreHi_ + 1; b < nBands_; ++b) floorL = std::min(floorL, lev(b));
+        for (int b = nBands_ - 1; b > coreHi_; --b)
+            if (lev(b) >= floorL + kMusAboveDb * kLnPerDb && lev(b - 1) >= floorL + kMusAboveDb * kLnPerDb) {
+                lvHi = std::max(hi, std::min(userHi_, (b + 1) * kSsbBandHz + 75.0)); break;
+            }
+    }
+    musHi_[(size_t)musPos_] = (float)lvHi; musLo_[(size_t)musPos_] = (float)lvLo;
+    musPos_ = (musPos_ + 1) % kMusSpan; musFill_ = std::min(musFill_ + 1, kMusSpan);
+    if (!music_) return;
+    std::vector<float> h(musHi_.begin(), musHi_.begin() + musFill_);
+    std::nth_element(h.begin(), h.begin() + (long)h.size() / 2, h.end());
+    const float med = h[h.size() / 2];
+    if (musHeldHi_ <= 0.0f) { musHeldHi_ = med; musMove_ = 0; }
+    else if (std::fabs(med - musHeldHi_) < (float)kMusTopStep) musMove_ = 0;
+    else if (++musMove_ >= kMusTopHold) { musHeldHi_ = med; musMove_ = 0; }
+    hi = musHeldHi_;
+    lo = *std::min_element(musLo_.begin(), musLo_.begin() + musFill_);
 }
 
 /* ★★ NOT ON: a bench experiment, off unless setFadeHold(true) (Stuart 12-04: SSB AUTO's decisions stay as they are). On
