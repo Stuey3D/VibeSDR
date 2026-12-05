@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <mutex>
 
 namespace vibe {
 
@@ -187,6 +188,21 @@ public:
     bool setGainPair(int lnaState, int gRdB);
     /** Gain writes the API has REJECTED since start (any caller) — VibeAGC's own error test reads the delta. */
     static unsigned gainRejects();
+    /** ★★★ b101 THE GAIN WORKER (vibe_gain_worker.h, docs/v12/GAIN-WORKER.md). Every gain setter — setGainTenthDb,
+     *  setLnaState, setIfGainReduction, setGainPair, setIfAgc, setIfAgcSetPoint, restartIfAgc, setIfAgcDynamics — now
+     *  records what was asked and returns; the sdrplay_api_Update runs on the worker "vibe-rsp-gain". The getters
+     *  (currentLnaState, currentIfGr, ifAgcEnabled, ifAgcSetPointDbfs) answer with the ASKED value until it has landed.
+     *  `landed` runs on the worker after each write: the shim counts it as its own gain step (noteOwnGainWrite).
+     *  VIBE_GAIN_WORKER=0 → the pre-b101 path (each setter writes on its caller). */
+    void setGainLandedHook(std::function<void()> landed);
+    /** Tests / the bench harness: true = the worker, false = the old in-line path, whatever the environment says. */
+    void setGainWorkerEnabled(bool on);
+    /** Tests / the bench harness: called with the seconds each gain-path Update blocked (on whichever thread made it). */
+    static void setUpdateObserver(void (*fn)(const char* what, double secs));
+    /** A gain write is asked for and not yet made. */
+    bool gainWritesPending() const;
+    /** Wait until the worker has nothing queued or running (tests, the bench). */
+    bool waitGainIdle(int timeoutMs);
     /** ★ Whose driver this process is talking to — see vibe_sdrplay_lib.h, whichDriver(). Decided once, at load. */
     static int driverKind();          // (int)sdrplaylib::RspDriver
     static const char* driverLabel();
@@ -496,6 +512,33 @@ public:
 private:
     struct Impl;
     Impl* impl_ = nullptr;
+    /* ★★★ b101 the gain worker's side of the class — see setGainLandedHook. Each public gain setter is its *Now body
+     *  posted to the worker; the bodies are the pre-b101 setters, unchanged, and open() calls them directly (struct
+     *  only, before Init). */
+    void setGainTenthDbNow(int tenthDb);
+    void setLnaStateNow(int state);
+    bool setIfGainReductionNow(int gRdB);
+    bool setGainPairNow(int lnaState, int gRdB);
+    void setIfAgcNow(bool on);
+    void setIfAgcSetPointNow(int dBfs);
+    void restartIfAgcNow(int gr);
+    void setIfAgcDynamicsNow(int attackMs, int decayMs, int decayDelayMs, int decayThresholdDb);
+    static int lnaStateForTenthDb(int tenthDb, int nStates);
+    bool gainAsync() const;
+    uint64_t postGain(int key, const std::function<void(uint64_t seq)>& shadows, std::function<void()> body);
+    int eventKey();
+    /** A shadow is the truth while its write (seq) has not landed yet. */
+    bool askLive(const std::atomic<uint64_t>& seq) const {
+        const uint64_t q = seq.load(std::memory_order_acquire);
+        return q != 0 && q > gLanded_.load(std::memory_order_acquire);
+    }
+    enum { kGainKeyTenth = 1, kGainKeyLna, kGainKeyGr, kGainKeyPair, kGainKeySetPoint, kGainKeyDynamics };
+    std::mutex gPostMtx_;
+    std::atomic<uint64_t> gPosted_{0}, gLanded_{0}, gEpoch_{0};
+    std::atomic<uint32_t> gUniq_{0};
+    std::atomic<int> askLna_{0}, askGr_{0}, askAgc_{0}, askSp_{0};
+    std::atomic<uint64_t> askLnaSeq_{0}, askGrSeq_{0}, askAgcSeq_{0}, askSpSeq_{0};
+    int forceGainAsync_ = -1;   // -1 = VIBE_GAIN_WORKER decides
     IqSink sink_;
     bool open_ = false;
     bool lost_ = false;
