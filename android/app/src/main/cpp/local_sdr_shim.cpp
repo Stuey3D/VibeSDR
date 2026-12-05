@@ -12940,7 +12940,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★ And the four FM treatments, for exactly the reason above. Adding a per-listener
             //   control without adding it here is how it comes to look like it is working.
             c->rx->setWeakSignalProc(c->wspOn.load());
-            c->rx->setAmAutoBandwidth(c->autoBwOn.load());   // ★ V12 this listener's AUTO (AM family, SSB, CW)
+            // ★★ b102 (Stuart 12-05: "auto BW is killing DRM … it shouldnt be active on drm mode") DRM rides the AM channel
+            //     (paramsFor: ModeParams::AM), so AM AUTO narrowed the IQ its OFDM receiver is fed. Never on DRM.
+            c->rx->setAmAutoBandwidth(c->autoBwOn.load() && c->mode != "drm");   // ★ V12 this listener's AUTO (AM family, SSB, CW)
             { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h));   // ★★★ b101 (pktTapSync)
               c->rx->setHissEaseHold(decoderHoldsHiss(h)); }   // ★★ b101 the hiss ease stands aside for any decoder
             c->rx->setHissEase(c->hissOn.load() && c->mode != "freedv");   // ★★ b101 this listener's AGC New (never a modem's input)
@@ -29637,7 +29639,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             if (auto dsp = dspFor(sock)) {
                 dsp->autoBwOn.store(on);
-                if (dsp->rx) dsp->rx->setAmAutoBandwidth(on);
+                if (dsp->rx) dsp->rx->setAmAutoBandwidth(on && dsp->mode != "drm");   // ★★ b102 never on DRM's channel
                 dsp->lastBwAuto.clear();
                 LOGI("listener DSP: auto bandwidth %s", on ? "on" : "off");
                 sendHwInfo(sock);
