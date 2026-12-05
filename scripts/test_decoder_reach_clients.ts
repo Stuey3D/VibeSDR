@@ -62,7 +62,8 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
   const web = read('web/client/src/main.ts');
   const click = web.slice(web.indexOf("const mode = b.dataset.dec as 'rtty'"), web.indexOf('decoders!.attach(decExt(mode)'));
   ok(/if \(decWhy\[mode\]\) \{ showPill\(/.test(click) && /return; \}/.test(click), 'web: a press on an out-of-reach key shows the reason and attaches nothing');
-  const paint = web.slice(web.indexOf('function decWhyPaint'), web.indexOf('function syncDecButtons'));
+  // ★ b101 the WEFAX clean-up strip (paintDecCleanup, its own el.hidden) now sits before syncDecButtons — the slice ends at decWhyPaint's own close
+  const paint = web.slice(web.indexOf('function decWhyPaint'), web.indexOf('\n}\n', web.indexOf('function decWhyPaint')) + 3);
   ok(/classList\.toggle\('unreach'/.test(paint) && /aria-disabled/.test(paint) && /b\.title = why/.test(paint), 'web: greyed, aria-disabled, the reason as the title (hover, focus)');
   ok(!/\.hidden\s*=/.test(paint), 'web: never hidden by reach');
   for (const id of ['same', 'dsc', 'cw', 'psk', 'jtty', 'selcal', 'aprs']) ok(new RegExp(`${id}Cap = j\\.${id} === true \\|\\| !!decWhy\\.${id}`).test(web), `web: ${id} stays drawn when out of reach`);
