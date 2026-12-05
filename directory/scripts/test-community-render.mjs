@@ -187,7 +187,9 @@ try {
   ok(await js(`[...ITEMS].some(i => i.kind === 'aircraft' && i.heard.some(h => h.sid === 'pi500')) && [...ITEMS].some(i => i.kind === 'dsc' && i.heard.some(h => h.sid === 'pi500'))`) && c.up === 3, `★★ its aircraft (from the V4s, not the front door's DSC radio) are on the map, the server counted ONCE (${c.up} of 3 sharing)`);
   ok(await js(`(() => { const p = [...ITEMS].filter(i => i.heard.some(h => h.sid === 'pi500')); const keys = p.map(i => i.key); return keys.length === new Set(keys).size && p.every(i => i.heard.filter(h => h.sid === 'pi500').length === 1); })()`),
      '★ the two identical V4 answers merged: one item per key, the Pi 500 once in each "heard by"');
-  ok(asked.xcover[0].split(',').sort().join() === 'adsb,ais,aprs,hfdl,meshtastic', `…for the layers it shares and that are on (${asked.xcover[0]})`);
+  // ★★ b101 (40f89bb88, Vlaardingen's AIS): the page asks for every layer that is ON, so a mode a receiver starts after its listing
+  //    is found — the request carries at least the layers the receiver lists
+  ok(['adsb', 'ais', 'aprs', 'hfdl', 'meshtastic'].every((l) => asked.xcover[0].split(',').includes(l)), `…for the layers that are on, the ones it shares among them (${asked.xcover[0]})`);
   // ★★ beta96 EACH AIRCRAFT ITS OWN GLYPH (Stuart 11-26: "the correct icon for the aircraft type like the ADS-B map"): the
   //    ADS-B map's classes (KIT = adsblayer.js iconClassOf + its shapes), from a beta96 row's aircraft data (field 11) or, from
   //    an older server (the XCover's rows: no field 11), the type alone; the merge never blanks what another server knew
@@ -588,7 +590,8 @@ try {
   // ★ Stuart 11-27: "it drops to the grouped numbers quicker than i expected" — a county-to-region view (zoom 6, SE England
   //   in his recording) shows every aircraft; grouping is for the country/continent view only (clusterMaxZoom 5, radius 22).
   await js(`gl.jumpTo({ center: [0.5, 51.8], zoom: 6.0 }); true`); await sleep(1200);
-  ok(await js(`gl.queryRenderedFeatures({ layers: clusterLayers() }).length`) === 0, 'zoom 6 (a region, e.g. SE England): no grouped numbers, every aircraft drawn');
+  // ★★ b101 (ddbd92360, Stuart 12-01) ships stay grouped to harbour zoom (11) — every OTHER kind ungroups past 5
+  ok(await js(`gl.queryRenderedFeatures({ layers: clusterLayers().filter((l) => l !== 'cm-cl-ship') }).length`) === 0, 'zoom 6 (a region, e.g. SE England): no grouped numbers, every aircraft drawn');
   ok(Object.entries(hits).every(([k, n]) => n === want(k)), `each of ${N} receivers asked once (per radio) (${Object.values(hits).join(',')})`);
   console.log(`   (largest answer per receiver, bytes: ${JSON.stringify(sizes)})`);
   console.log('── ★★★ b97 zoomed out stays rich (Stuart 11-27: "the map starts looking barren as you zoom out") — SE England, ~150 mesh + ~100 aircraft ──');
@@ -623,11 +626,12 @@ try {
     ok(at(7).ind >= 40 && at(6).ind >= 40, `zooms 7 and 6 (no clustering yet): ${at(7).ind} and ${at(6).ind} individual icons — collision thins, nothing collapses`);
     ok([8, 7, 6, 5].every((z) => (at(z).inK.mesh || 0) + (at(z).clK.mesh || 0) >= 8 && (at(z).inK.aircraft || 0) + (at(z).clK.aircraft || 0) >= 8), 'mesh AND aircraft stay drawn at every zoom (icons or their own clusters)');
     ok(at(5).ind + at(5).cl >= 40 && at(5).ind + at(5).cl >= Math.round(at(6).ind * 0.6), `zoom 5 (SE England and beyond): ${at(5).ind} icons + ${at(5).cl} kind-glyph clusters — not a few blank discs`);
-    ok([8, 7, 6].every((z) => at(z).cl === 0) && at(5).cl > 0, 'clusters only at zoom 5 and below (clusterMaxZoom 5)');
+    const clNoShip = (z) => at(z).cl - (at(z).clK.ship || 0);   // ★★ b101 ships cluster to zoom 11 (ddbd92360)
+    ok([8, 7, 6].every((z) => clNoShip(z) === 0) && at(5).cl > 0, 'clusters (ships aside) only at zoom 5 and below (clusterMaxZoom 5)');
     ok(rows.every((r) => r.glyphs.every((g) => /^cm-cl-(mesh|meshtastic|aircraft|ship|aprs)$/.test(g.k) && g.img && g.src === 'cm-d-' + g.k.slice(6))), 'every cluster is drawn as its kind\'s GLYPH from its own layer\'s source — mesh with mesh, aircraft with aircraft');
     ok(await js(`clusterLayers().every((l) => gl.getLayer(l.replace('cm-cl-', 'cm-cln-')) && gl.getLayer(l.replace('cm-cl-', 'cm-clb-')))`), '…each with its count badge');
     ok(await js(`(() => { const e = gl.getLayoutProperty('cm-cl-mesh', 'icon-image'); return Array.isArray(e) && e[0] === 'case'; })()`), '…the commonest sub-kind draws it (the repeater square for a repeater cluster)');
-    ok(await js(`DENSE_KINDS.every((k) => { const c = gl.getSource('cm-d-' + k).serialize(); return c.cluster === true && c.clusterMaxZoom === 5 && c.clusterRadius === 22; })`), 'per layer, the earlier rule: clusterMaxZoom 5, radius 22');
+    ok(await js(`DENSE_KINDS.every((k) => { const c = gl.getSource('cm-d-' + k).serialize(); return c.cluster === true && (k === 'ship' ? c.clusterMaxZoom === 11 && c.clusterRadius === 26 : c.clusterMaxZoom === 5 && c.clusterRadius === 22); })`), 'per layer: clusterMaxZoom 5, radius 22 — ships 11, 26 (b101, Stuart 12-01)');
     ok(await js(`gl.getLayoutProperty('cm-dp-mesh', 'icon-allow-overlap') === false && !!gl.getLayoutProperty('cm-dp-mesh', 'symbol-sort-key') && gl.getLayer('cm-dpa-mesh').minzoom === ALL_ZOOM`), 'collision thins the icons (sorted: repeaters, then the newest) below zoom 9; every icon from 9');
     await js(`gl.jumpTo({ center: [-0.3, 51.55], zoom: 8.5 }); true`); await sleep(1500);
     const lab85 = await js(`gl.queryRenderedFeatures({ layers: densePtLayers() }).filter((f) => f.properties.lb).length > 0`);
