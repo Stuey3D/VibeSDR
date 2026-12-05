@@ -2,7 +2,7 @@
   "expo": {
     "name": "VibeSDR",
     "slug": "VibeSDR",
-    "version": "11.0.17",
+    "version": "11.0.18",
     "scheme": [
       "vibesdr",
       "sdr"
