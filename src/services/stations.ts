@@ -310,13 +310,7 @@ export function propCondition(snr: number | null): string | null {
   return `Poor (${snr} dB)`;
 }
 
-export function fmtBandFreq(hz: number): string {
-  if (hz >= 1_000_000) {
-    const mhz = hz / 1_000_000;
-    return (mhz === Math.floor(mhz) ? mhz.toFixed(0) : mhz.toFixed(mhz < 10 ? 3 : 1)) + ' MHz';
-  }
-  return Math.round(hz / 1000) + ' kHz';
-}
+export { fmtBandFreq } from '../utils/bandCrossing';   // ★ one copy, shared with the web (b101 12-05)
 
 // ── Search (skin lsv-mp-bm-input scoring, verbatim) ─────────────────────────
 

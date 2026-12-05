@@ -10,7 +10,7 @@
  *   · The socket's address: the server's root + the item's own radio route.
  * Silent, no network. */
 import { applyLiveText, galleryKnowsLive, galleryLiveNow, galleryLiveViewersOf, liveCleanupWords, liveHeading, liveListDelay, liveReconnectDelay,
-         liveRowLine, liveSocketPath, liveStatusWords, liveWatchingLine, parseLiveList, parseLiveMsg, parseLiveStrip, savedItemOf, serverRoot, toWs,
+         liveRowLine, liveItemGone, liveShouldCheck, liveSocketPath, liveStatusWords, liveWatchingLine, parseLiveList, parseLiveMsg, parseLiveStrip, savedItemOf, serverRoot, toWs,
          withLiveNow, GALLERY_LIVE_VIEWERS_DEFAULT, LIVE_LIST_REFRESH_MS } from '../src/utils/galleryLive';
 import { galleryOffer } from '../src/services/galleryOffer';
 
@@ -84,6 +84,21 @@ async function main() {
 
   console.log('── the owner\'s limit');
   ok(GALLERY_LIVE_VIEWERS_DEFAULT === 10 && galleryLiveViewersOf('') === 10 && galleryLiveViewersOf('0') === 0 && galleryLiveViewersOf('5000') === 1000, '10 by default, 0 = no limit, clamped');
+
+  console.log('── a view that keeps failing stops (retryOrGone, web + app)');
+  ok(!liveShouldCheck(0) && !liveShouldCheck(1) && liveShouldCheck(2) && liveShouldCheck(9), 'live.json asked only after two failed reconnects');
+  const lj = { live: true, items: [{ id: '0123456789ab', kind: 'wefax', title: 'x', via: '/r/abc' }] };
+  ok(!liveItemGone(lj, '0123456789ab'), 'still on LIVE NOW → keep trying');
+  ok(liveItemGone(lj, 'fedcba987654') && liveItemGone({ live: true, items: [] }, '0123456789ab'), 'not on LIVE NOW → gone, stop');
+  ok(!liveItemGone(null, 'fedcba987654') && !liveItemGone({ items: [] }, 'fedcba987654'), 'no answer / an older server → unknown, keep trying');
+  {
+    const { readFileSync } = await import('node:fs');
+    const web = readFileSync(new URL('../web/client/src/galleryLive.ts', import.meta.url), 'utf8');
+    const app = readFileSync(new URL('../src/components/GalleryLiveView.tsx', import.meta.url), 'utf8');
+    ok(/liveShouldCheck\(v\.attempt\)/.test(web) && /liveItemGone\(/.test(web), 'web: retryOrGone decides with the shared helpers');
+    ok(/liveShouldCheck\(attempt\.current\)/.test(app) && /liveItemGone\(await r\.json\(\), row\.id\)/.test(app)
+       && /setNote\(LIVE_LOST_WORDS\); void retryOrGone\(\)/.test(app), 'app: a dropped socket goes through retryOrGone');
+  }
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

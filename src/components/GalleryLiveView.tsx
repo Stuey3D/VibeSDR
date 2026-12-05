@@ -11,7 +11,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Image, ScrollView, Text, View } from 'react-native';
 import { bytesToBase64 } from '../services/base64';
 import { withReadAuth } from '../services/vibeAuth';
-import { applyLiveText, liveCleanupWords, liveReconnectDelay, liveSocketPath, liveStatusWords, parseLiveMsg, parseLiveStrip, savedItemOf,
+import { applyLiveText, liveCleanupWords, liveItemGone, liveReconnectDelay, liveShouldCheck, liveSocketPath, liveStatusWords, parseLiveMsg, parseLiveStrip, savedItemOf,
          serverRoot, toWs, LIVE_ENDED_WORDS, LIVE_FULL_WORDS, LIVE_GONE_WORDS, LIVE_LOST_WORDS, type LiveMsg, type LiveRow } from '../utils/galleryLive';
 
 type Hello = Extract<LiveMsg, { t: 'hello' }>;
@@ -86,9 +86,24 @@ export default function GalleryLiveView({ base, readAuth, ticketQ, row, width, i
       };
       s.onclose = () => {
         if (ws.current === s) ws.current = null;
-        if (alive && !finished.current && AppState.currentState === 'active') { setNote(LIVE_LOST_WORDS); again(); }
+        if (alive && !finished.current && AppState.currentState === 'active') { setNote(LIVE_LOST_WORDS); void retryOrGone(); }
       };
       s.onerror = () => { /* onclose follows */ };
+    };
+    /* ★★ (Stuart 12-04, the web's retryOrGone — 562ec338f) after two failed reconnects, ask LIVE NOW whether this item is
+     *  still being received; one that has finished (saved or dropped) stops here and says so, never "trying again…" for ever.
+     *  Unknown (no answer) keeps trying. One read per failed attempt at most, on the reconnect back-off (2 s → 60 s). */
+    const retryOrGone = async () => {
+      if (liveShouldCheck(attempt.current)) {
+        try {
+          const r = await fetch(withReadAuth(`${base.replace(/\/+$/, '')}/vibeserver/gallery/live.json`, readAuth, ticketQ), { cache: 'no-store' } as any);
+          const gone = r.ok && liveItemGone(await r.json(), row.id);
+          if (!alive || finished.current) return;
+          if (gone) { finished.current = true; setState('over'); setNote(LIVE_GONE_WORDS); return; }
+        } catch { /* unknown: keep trying */ }
+        if (!alive) return;
+      }
+      again();
     };
     const again = () => {
       if (retry.current) return;

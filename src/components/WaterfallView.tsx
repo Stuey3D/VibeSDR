@@ -48,7 +48,7 @@ import { avHold, avNoteAudio, clockOwnMs, newAvSync } from '../assets/wfAvSync';
 import { audioPlayoutMs } from '../utils/audioPlayout';
 import { noteFault } from '../services/faultLog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Image as RNImage, NativeModules, PixelRatio, Platform, StyleSheet, Text, View, type PointerEvent as RNPointerEvent } from 'react-native';
 import {
   Canvas,
   Fill,
@@ -114,6 +114,9 @@ import { setWideSink } from '../services/wideRowBus';
 import { contAtWholeRow, contPace, easeAt, easeCompose, paceToCont, paceToSettled, PLAYOUT_MS, rowPace, rowRate, shownRate, traceLagMs } from '../utils/wfPace';
 import { gapArrival, gapDraw, gapLogOn, gapPacerSlip } from '../utils/frameGapLog';
 import { WF_BRIGHT_BASE } from '../utils/wfBright';
+import { listenLabel, rfCentreLabel } from '../utils/wfMarkerLabels';
+import { pointerFreqText, type FreqUnit } from '../utils/pointerFreq';   // ★★ b101 FREQUENCY AT POINTER
+import PointerFreqTag, { type PointerFreqTagHandle } from './PointerFreqTag';   // ★ the web's wording exactly (b101 12-05)
 
 // ── Layout constants (vibeWaterfall.ts v1.5) ──────────────────────────────────
 
@@ -282,7 +285,7 @@ export interface WaterfallViewProps {
   /** ★★ V12 THE PASSBAND IS A WHOLE CHANNEL (utils/wideVfo.ts — DAB's 1.536 MHz block): filterLow / filterHigh are the
    *  channel, not an audio filter. No frosted backing; past most of the view the acrylic panels give way to the edges. */
   wideVfo?:        boolean;
-  /** The needle's label in place of "LISTEN: <frequency>" (V12: "DAB 7D · 194.064M" — wideVfoLabel). */
+  /** The needle's label in place of "LISTEN <frequency>" (V12: "DAB 7D · 194.064M" — wideVfoLabel). */
   needleLabel?:    string;
   /** ★★ V12 THE TUNED STATION'S LABEL (utils/tunedStation.ts — "[EiBi] China Radio Int"): the candidates and the receive
    *  passband once the dial has rested and the VTS has let the name go (null = no label). The choice is made HERE, so a
@@ -362,6 +365,16 @@ export interface WaterfallViewProps {
   /** ★★ …and on such a view a TAP inside a block's bandwidth = go to that multiplex (SDRScreen: dabGoTo, the MULTIPLEXES
    *  pick's road). Outside every block a tap does nothing — DAB has no dial. */
   onDabBlockTap?: (index: number) => void;
+  /** ★★ b101 FREQUENCY AT POINTER (the web's initPointerFreq — utils/pointerFreq.ts): a mouse or trackpad pointer over the
+   *  waterfall/spectrum gets a label with what a click there would tune to. `ptrTarget` is the screen's own click
+   *  arithmetic (snap, bounds) — null = a click does not tune here (DAB, ADS-B…), no label. Off, or no mouse: nothing. */
+  ptrFreqOn?: boolean;
+  ptrUnit?: FreqUnit;
+  ptrTarget?: (hz: number) => { hz: number; out: boolean } | null;
+  /** The bookmark under the pointer, as the label's second half ('' = none) — utils/bookmarkHover via the screen. */
+  ptrBookmark?: (hz: number) => string;
+  /** Called once, the first time a MOUSE pointer is seen over the view — the menu offers the switch only then. */
+  onMouseSeen?: () => void;
   /**
    * ★★ THE OPAQUE CONTROL DECK, in WINDOW coordinates (x, y, w, h, corner radius) — or null when nothing opaque
    * covers the waterfall (Transparency on, the deck hidden, mid-rotation). The waterfall shader is then drawn only
@@ -705,6 +718,7 @@ function WaterfallView({
   panLoHz, panHiHz, showWalls = false,
   centerMarkerHz, showCenterMarker = false, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
   onKnownTap, deckOcclusion = null, dabBlocks = null, onDabBlockTap,
+  ptrFreqOn = false, ptrUnit = 'khz', ptrTarget, ptrBookmark, onMouseSeen,
 }: WaterfallViewProps) {
 
   // ── Vertical layout ─────────────────────────────────────────────────────────
@@ -2911,7 +2925,7 @@ function WaterfallView({
   //     signal labels on their carrier frequency") the labels CENTRED on their carriers and stacked (up to 4 rows,
   //     knownSignals.ts labelLayout), and the VFO's box — the readout, with the tuned station's name over it — centred on
   //     the needle on the row above them (tunedStation.ts vfoLabelLayout). Laid out with the labels off too (the box).
-  const needleReadout = needle && showCenterMarker ? (needleLabel || 'LISTEN: ' + fmtHz(tuneHz)) : null;
+  const needleReadout = needle && showCenterMarker ? (needleLabel || listenLabel(tuneHz)) : null;
   const knownPlan = useMemo(() => {
     if (!(bwHz > 0) || !(width > 0)) return null;
     if (dabWideNow ? !labelList || !labelList.length : false) return null;
@@ -2982,8 +2996,10 @@ function WaterfallView({
   // The deck arrives in WINDOW coordinates; this view's own window origin turns it into canvas coordinates.
   const rootRef = useRef<View | null>(null);
   const [rootWin, setRootWin] = useState<{ x: number; y: number } | null>(null);
+  const rootWinRef = useRef<{ x: number; y: number } | null>(null);   // ★ the pointer label's origin (onPtrMove)
   const onRootLayout = useCallback(() => {
     rootRef.current?.measureInWindow((x, y) => {
+      rootWinRef.current = { x, y };
       setRootWin(p => (p && p.x === x && p.y === y ? p : { x, y }));
     });
   }, []);
@@ -3129,6 +3145,55 @@ function WaterfallView({
   const tapStartGuarded = useRef(false);          // touch-down began in the home-bar gap
   const tapStart = useRef({ x: 0, y: 0, t: 0 });  // ★ where and when the touch went down — a label takes only a TAP
 
+  /** The frequency under (x, y) as a TAP there would tune it — the row's own scale on the waterfall (see the tap's note
+   *  below), the live scale elsewhere. The pointer label (FREQUENCY AT POINTER) reads the same, so the two never disagree. */
+  const hzAtXY = useCallback((x: number, y: number): number => {
+    let geo: [number, number] | null = null;
+    if (y >= wfTop && stampRowPt > 0) {
+      const f = rowAtLine(uHead.value, (y - wfTop) / stampRowPt, scrollFrac.value, uNSv.value, uQuantDrawSv.value > 0.5);
+      if (engine) geo = engine.rowGeom?.(f) ?? null;
+      else if (f >= 0 && f < frameCount.current && f >= frameCount.current - ringRows.current) {
+        const m = displayMap(motionSt.current!, fanSt.current!.xfA, fanSt.current!.xfB, f % ringRows.current, RING_W);
+        geo = m ? [m[0], m[1] * RING_W] : null;
+      }
+    }
+    return hzOnRow(x / width, geo, visStart, bwHz);
+  }, [wfTop, stampRowPt, engine, width, visStart, bwHz]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ★★ b101 FREQUENCY AT POINTER (the web's initPointerFreq). MOUSE ONLY — a touch has no hover, and a label would stick
+   *  where the finger lifted. Hidden while a button is down (a drag pans), outside the view, over the band strip and the
+   *  home-bar gap, and when the switch is off. CHEAP: a move only stores the point; one frame per animation frame does
+   *  the arithmetic, and only the little tag re-renders. A zoom, pan or retune under a still mouse re-reads it. */
+  const ptrTag = useRef<PointerFreqTagHandle | null>(null);
+  const ptrAt = useRef<{ x: number; y: number } | null>(null);
+  const ptrRaf = useRef(0);
+  const mouseSeen = useRef(false);
+  const ptrFrame = useRef<() => void>(() => {});
+  ptrFrame.current = () => {
+    ptrRaf.current = 0;
+    const tag = ptrTag.current, p = ptrAt.current;
+    if (!tag) return;
+    if (!p || !ptrFreqOn || !ptrTarget || !bwHz || !centerHz || p.x < 0 || p.x > width || p.y < BAND_H || p.y > height
+        || (bottomGuard > 0 && p.y >= guardTop)) { tag.hide(); return; }
+    const t = ptrTarget(Math.round(hzAtXY(p.x, p.y)));
+    if (!t) { tag.hide(); return; }
+    tag.show(p.x, p.y, width, height, pointerFreqText(t.hz, ptrUnit), ptrBookmark?.(t.hz) ?? '', t.out);
+  };
+  const ptrKick = useCallback(() => { if (!ptrRaf.current) ptrRaf.current = requestAnimationFrame(() => ptrFrame.current()); }, []);
+  const ptrStop = useCallback(() => { ptrAt.current = null; ptrTag.current?.hide(); }, []);
+  useEffect(() => { if (ptrAt.current) ptrKick(); }, [visStart, bwHz, centerHz, tuneHz, ptrFreqOn, ptrUnit, ptrTarget, ptrBookmark, ptrKick]);
+  useEffect(() => () => { if (ptrRaf.current) cancelAnimationFrame(ptrRaf.current); }, []);
+  const onPtrMove = useCallback((e: RNPointerEvent) => {
+    const n = e.nativeEvent;
+    if (n.pointerType !== 'mouse') { if (ptrAt.current) ptrStop(); return; }
+    if (!mouseSeen.current) { mouseSeen.current = true; onMouseSeen?.(); }
+    if (n.buttons) { ptrStop(); return; }
+    // ★ From the window position less the view's own (measureInWindow): offsetX is relative to whichever child is hit.
+    ptrAt.current = rootWinRef.current ? { x: n.clientX - rootWinRef.current.x, y: n.clientY - rootWinRef.current.y }
+                                       : { x: n.offsetX, y: n.offsetY };
+    ptrKick();
+  }, [ptrKick, ptrStop, onMouseSeen]);
+
   const tapGesture = useMemo(() =>
     Gesture.Tap().runOnJS(true).maxDuration(300)
       .onBegin((e: any) => {
@@ -3165,17 +3230,8 @@ function WaterfallView({
         //    now): on the waterfall, the frequency x had on THAT row (its own scale, as it was drawn — a row from before a
         //    zoom, a tune or a band change), from the same uniforms that scroll the picture. On the newest rows, the spectrum
         //    or a row with no known scale it is the live scale, exactly as before.
-        let geo: [number, number] | null = null;
-        if (e.y >= wfTop && stampRowPt > 0) {
-          const f = rowAtLine(uHead.value, (e.y - wfTop) / stampRowPt, scrollFrac.value, uNSv.value, uQuantDrawSv.value > 0.5);
-          if (engine) geo = engine.rowGeom?.(f) ?? null;
-          else if (f >= 0 && f < frameCount.current && f >= frameCount.current - ringRows.current) {
-            const m = displayMap(motionSt.current!, fanSt.current!.xfA, fanSt.current!.xfB, f % ringRows.current, RING_W);
-            geo = m ? [m[0], m[1] * RING_W] : null;
-          }
-        }
-        onTapTune?.(Math.round(hzOnRow(e.x / width, geo, visStart, bwHz)));
-      }), [bwHz, centerHz, visStart, width, onTapTune, bottomGuard, guardTop, wfTop, stampRowPt, engine, onKnownTap, knownPlaced, rowTop,
+        onTapTune?.(Math.round(hzAtXY(e.x, e.y)));
+      }), [bwHz, centerHz, visStart, width, onTapTune, bottomGuard, guardTop, hzAtXY, onKnownTap, knownPlaced, rowTop,
            dabBlocks, onDabBlockTap]);
 
   // Pan runs as a WORKLET (UI thread): event delivery + accumulation never wait
@@ -3417,7 +3473,10 @@ function WaterfallView({
   // the 10Hz data rate. The canvas bounds clip the over-tall scrolling image.
   return (
     <GestureDetector gesture={gesture}>
-      <View ref={rootRef} onLayout={onRootLayout} collapsable={false} style={[styles.root, { width, height }]}>
+      <View ref={rootRef} onLayout={onRootLayout} collapsable={false} style={[styles.root, { width, height }]}
+            onPointerMove={onPtrMove} onPointerEnter={(e) => { onRootLayout(); onPtrMove(e); }}
+            onPointerLeave={ptrStop} onPointerCancel={ptrStop} onPointerDown={ptrStop}
+            onPointerUp={onPtrMove}>
 
         {/* Instance spectrum backdrop — behind the line graph only (web
             parity); the canvases above are transparent in that region */}
@@ -3538,7 +3597,7 @@ function WaterfallView({
                   left: Math.min(width - 96, centerMarker.x + 3), top: rowTop(1),
                   width: 96, textAlign: 'left', fontSize: 9,
                 }]}>
-            {'RF CENTRE: ' + fmtHz(centerMarkerHz as number)}
+            {rfCentreLabel(centerMarkerHz as number)}
           </Text>
         )}
 
@@ -3697,7 +3756,7 @@ function WaterfallView({
                   top: rowTop(liveRow),
                   width: needleLabel ? 124 : 96, textAlign: liveRow > 0 ? 'center' : 'left', fontSize: 9,
                 }]}>
-            {needleLabel || 'LISTEN: ' + fmtHz(tuneHz)}
+            {needleLabel || listenLabel(tuneHz)}
           </Text>
         )}
 
@@ -3803,6 +3862,7 @@ function WaterfallView({
           </Animated.View>
         )}
 
+        {ptrFreqOn && <PointerFreqTag ref={ptrTag} />}
       </View>
     </GestureDetector>
   );

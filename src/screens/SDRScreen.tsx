@@ -356,10 +356,15 @@ import { binauralAmShown, binauralIqShown, binauralRestate, binauralServerIq, bi
          sigFamily, type BinauralCaps, type LrFeature } from '../services/binauralModes';   // ★★ b101 Binaural AM / I/Q
 import { isoToFlag, validIso } from '../services/rdsCountry';
 import CenterVfoButton from '../components/CenterVfoButton';
+import { getVibeConditions, refreshVibeConditions } from '../services/bandConditions';   // ★★ b101 band-crossing conditions
+import { bandCrossingMessage, vibeConditionsTail } from '../utils/bandCrossing';
+import { pointerBookmarkText, PTR_FREQ_PREF } from '../utils/pointerFreq';   // ★★ b101 FREQUENCY AT POINTER
+import { bookmarkAt, buildBookmarkHoverIndex, newBookmarkHit } from '../utils/bookmarkHover';
+import { isMacHost } from '../services/macAudio';
 import PasswordModal from '../components/PasswordModal';
 import {
   fetchBookmarks, findNearest, findNextBookmark,
-  fmtBandFreq, deriveItuRegion, refreshBandSnr, getBandSnrDb, propCondition,
+  deriveItuRegion, refreshBandSnr, getBandSnrDb, propCondition,
   fetchUiConfig, fetchReceiverInfo,
   VTS_ON_HZ, searchStations, type ServerBookmark, type ServerBand,
   type ServerUiConfig, type ReceiverInfo,
@@ -12270,14 +12275,15 @@ export default function SDRScreen({ route, navigation }: Props) {
     wfZoomBy(1 / scaleDelta);
   }, [wfZoomBy]);
 
-  const onWfTapTune = useCallback((hz: number) => {
-    const c = client.current; if (!c) return;
-    if (askGate()) return;                 // ★★ ask before tuning — see askGate
-    if (dabOnRef.current || adsbOnRef.current || ismOnRef.current || ndbOnRef.current) return;   // ★ see wfZoomBy — a tap is a view move too
+  /** ★★ WHERE A TAP AT `hz` WOULD TUNE — the snap and the bounds, in one place so the waterfall tap and the b101 FREQUENCY
+   *  AT POINTER label (WaterfallView ptrTarget) can never disagree. null = a tap does not tune here at all. `hz` = the
+   *  snapped frequency (true, even past an edge), `tune` = where the dial would actually go, `out` = past an edge. */
+  const wfTapTarget = useCallback((hz: number): { hz: number; tune: number; out: boolean } | null => {
+    const c = client.current; if (!c) return null;
+    if (dabOnRef.current || adsbOnRef.current || ismOnRef.current || ndbOnRef.current) return null;   // ★ see wfZoomBy — a tap is a view move too
     // Whole-profile data modes (DAB, ADS-B, ISM…) have nothing to tune — the only
     // thing a VFO can do is drag you OFF the block and kill the decode.
-    if (noTuneNow(c)) return;
-    markMove();
+    if (noTuneNow(c)) return null;
     /* ★★ SNAP TO THE STEP. A finger lands a few hundred hertz off; on 5 kHz steps 9568.45 kHz
      *  means 9570, on 1 kHz 7073.14 means 7074 — the channel, not the pixel. The web client
      *  already does this and SDR++ is the reference (DL8LDN, 2026-09-14: "Typing with finger on
@@ -12294,10 +12300,19 @@ export default function SDRScreen({ route, navigation }: Props) {
       satPk ? satPassbandOf(satListRef.current?.sats.find((x) => x.norad === satPk.norad)?.tx[satPk.tx]) : null);
     const [loHz, hiHz] = tuneBoundsOf(c);
     const clamped = Math.max(loHz, Math.min(hiHz, snapped));
+    return { hz: snapped, tune: clamped, out: clamped !== snapped };
+  }, []);
+  const onWfTapTune = useCallback((hz: number) => {
+    const c = client.current; if (!c) return;
+    if (askGate()) return;                 // ★★ ask before tuning — see askGate
+    const t = wfTapTarget(hz);
+    if (!t) return;
+    markMove();
+    const clamped = t.tune;
     userTuneSeq.current++;   // ★ a PERSON asked (entry) — see the note on userTuneSeq
     c.tune(clamped);
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: clamped }));
-  }, []);
+  }, [wfTapTarget]);
 
   // ── Mode / filter / tune ──────────────────────────────────────────────────
 
@@ -14009,6 +14024,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     const tabHave: Partial<Record<LiveTab, number>> = { navaids: vmLive ? Math.max(1, vorRows.length) : ndbLive ? Math.max(1, ndbN) : vorRows.length,
       sondes: sdLive ? Math.max(1, sondeRowsA.length) : sondeRowsA.length,
       aircraft: liveHex.size + acRows.length || (adsbLiveHere ? 1 : 0), messages: asMsgs.current.length, ships: shipRows.length || (aisViewOpen ? 1 : 0), navtex: navRows.length };
+    /* ★ b101 A TAB'S NUMBER IS A COUNT, NEVER ITS PRESENCE (the web's tabN — Stuart 12-02, the Pi 500: "SONDES 1" while
+     *  searching, no sonde in the list). tabHave keeps a running mode's tab on screen with a floor of 1; the label shows what
+     *  is really there, so an empty search shows the tab with no figure. */
+    const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, navaids: vmLive ? vorRows.length : ndbLive ? ndbN : vorRows.length,
+      sondes: sondeRowsA.length, aircraft: liveHex.size + acRows.length, ships: shipRows.length };
     const tabs = liveTabs('airsea', tabHave, live, asOpened);
     const tab = liveTabPick(tabs, asPicked, live, asOpened) ?? 'aircraft';
     const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows
@@ -14030,7 +14050,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       rows,
       // ★★★ 11-30 THE PAGES: the noun, the true total, the chip's count (every tab's items, the web's), the context, MESSAGES' older pages
       noun: tab === 'navaids' ? 'stations' : tab === 'navtex' ? 'NAVTEX items' : tab, total: tab === 'aircraft' ? acRows.length : tabAllN,
-      count: (Object.entries(tabHave) as Array<[LiveTab, number]>).reduce((a, [t, n]) => a + (t === 'messages' ? 0 : n), 0),
+      count: (Object.entries(tabN) as Array<[LiveTab, number]>).reduce((a, [t, n]) => a + (t === 'messages' ? 0 : n), 0),
       ctx: `${tab}|${tab === 'aircraft' ? asSort : ''}|${asMsgKey}`,
       beyond: msgBeyond, fetching: 'Fetching older messages from the server\u2026',
       onBeyond: msgBeyond ? () => { const st = avKeyS.current && avKeyS.current.key === avKeyOf(asMsgKeyRef.current) ? avKeyS.current : avLogS.current;
@@ -14076,7 +14096,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         setAsSess(false);
         if (navWin) ship.onRange?.(id);
       },
-      tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })),
+      tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabN[t] ?? 0 })),
       tab, onTab: (t: string) => { setAsPicked(t as LiveTab); },
       sort: tab === 'aircraft' && !adsbLiveHere ? asSort : null,   // ★ ADS-B live: its list keeps its own order (the web's rule)
       onSort: (v: string) => { const n: AircraftSort = v === 'latest' ? 'latest' : 'nearest'; setAsSort(n); AsyncStorage.setItem('lsv_airsea_sort', n).catch(() => {}); },
@@ -14678,6 +14698,8 @@ export default function SDRScreen({ route, navigation }: Props) {
          .catch(() => {});
       };
       load();
+      // ★★ The band-crossing conditions, read once on arrival so the first crossing can say them (b101 12-05).
+      if (isRemoteShim && connectBase && st === 'vibeserver') refreshVibeConditions(connectBase, radioAuthRef.current || route.params.authSuffix || '');
       /* ★★★ NO TIMER (Stuart, 2026-10-10: "They should only fetch on first load and then when the search bar is used or
        *  bookmarks menu opened"). This polled every 30 s — 307 KB a time from the XCover after the UK ATC import. A
        *  learned station is only SEEN on the frequency card (search + bookmarks), so the card's opening re-asks
@@ -15381,33 +15403,38 @@ export default function SDRScreen({ route, navigation }: Props) {
      *   lesson is the bar needs ONE owner, not three guards; this is the guard until it has one. */
     if (Date.now() < vtsNoticeUntil.current) return;
     const primary = bands[0];
-    const range = `${fmtBandFreq(primary.lo)}–${fmtBandFreq(primary.hi)}`;
-    let cond: string | null = null;
+    let tail = '';
     let color: string | undefined;
-    // Band conditions come from UberSDR's /api/noisefloor/latest (ft8_snr); only
-    // UberSDR serves it. Don't attempt it on OWRX/Kiwi — they 404 (and the cache
-    // clear in refreshBandSnr would otherwise be the only thing stopping the
-    // previous instance's numbers leaking through).
-    if (primary.type === 'ham' && (route.params.serverType ?? 'ubersdr') === 'ubersdr') {
+    const st = route.params.serverType ?? 'ubersdr';
+    const tint = (good: boolean, better: boolean, fair: boolean) =>
+      better ? 'rgba(60,220,90,0.95)' : good ? 'rgba(140,220,90,0.95)' : fair ? 'rgba(255,200,80,0.95)' : 'rgba(235,90,80,0.95)';
+    if (st === 'vibeserver') {
+      /* ★★ A VIBESERVER SAYS WHAT THE BAND IS DOING, as the web client does (b101 audit 12-05): its
+       *    /vibeserver/conditions, held by services/bandConditions (one read a minute at most), in the
+       *    web's own sentence from utils/bandCrossing — "Predicted: Good / Actual: Fair (6 dB)". */
+      const cond = getVibeConditions(connectBase, radioAuthSuffix || route.params.authSuffix || '');
+      tail = vibeConditionsTail(cond, primary.bandLabel);
+      const meas = primary.bandLabel ? cond?.measured[primary.bandLabel] : undefined;
+      if (meas !== undefined) color = tint(meas >= 9, meas >= 15, meas >= 4);
+    } else if (primary.type === 'ham' && st === 'ubersdr') {
+      // Band conditions come from UberSDR's /api/noisefloor/latest (ft8_snr); only
+      // UberSDR serves it. Don't attempt it on OWRX/Kiwi — they 404 (and the cache
+      // clear in refreshBandSnr would otherwise be the only thing stopping the
+      // previous instance's numbers leaking through).
       const snr = getBandSnrDb(baseUrl, primary.bandLabel);
-      cond = propCondition(snr);
-      if (snr !== null) {
-        color = snr >= 30 ? 'rgba(60,220,90,0.95)'
-              : snr >= 20 ? 'rgba(140,220,90,0.95)'
-              : snr >= 6  ? 'rgba(255,200,80,0.95)'
-              :             'rgba(235,90,80,0.95)';
-      }
+      const cond = propCondition(snr);
+      if (cond) tail = ` — Conditions: ${cond}`;
+      if (snr !== null) color = tint(snr >= 20, snr >= 30, snr >= 6);
     }
-    const primaryMsg = `BAND: ${range} · ${primary.name}`
-      + (cond ? ` · Conditions: ${cond}` : '')
-      + (bands.length > 1 && ituRegion ? ` (ITU R${ituRegion})` : '');
+    // ★ The web's sentence, name first (utils/bandCrossing — shared, so the two cannot drift).
+    const primaryMsg = bandCrossingMessage(primary, bands.length > 1, ituRegion, tail);
     const secondary = bands.slice(1).map((b: Band) => b.name).join('  │  ');
     vtsKey.current++;
     setVtsNotif({
       key: vtsKey.current, name: primaryMsg,
       secondary: secondary || undefined, kind: 'band', color,
     });
-  }, [baseUrl, ituRegion]);
+  }, [baseUrl, connectBase, radioAuthSuffix, ituRegion]);
 
   const vtsCheck = useCallback((hz: number) => {
     // ★ Did a PERSON tune since the last check? (See the band-defaults note below.) Read and reset on every check.
@@ -16207,6 +16234,28 @@ export default function SDRScreen({ route, navigation }: Props) {
     setWheelAction(m);
     AsyncStorage.setItem('lsv_wheel', m).catch(() => {});
   }, []);
+
+  /* ★★ b101 FREQUENCY AT POINTER (the web's CONTROLS → MOUSE switch; utils/pointerFreq.ts). A mouse or trackpad over the
+   *  waterfall shows what a click there would tune to, and the bookmark under it. Default ON, remembered on this device
+   *  like the wheel. The switch is offered beside WHEEL only once a mouse has been seen (or on a Mac) — on a touch-only
+   *  device it would do nothing (AGENTS.md: no dead controls). Layout follows the window: nothing here asks the device. */
+  const [ptrFreqOn, setPtrFreqOn] = useState(true);
+  const [mouseSeen, setMouseSeen] = useState(() => isMacHost());
+  useEffect(() => {
+    AsyncStorage.getItem('lsv_' + PTR_FREQ_PREF).then((v: string | null) => { if (v === '0') setPtrFreqOn(false); }).catch(() => {});
+  }, []);
+  const onPtrFreq = useCallback((on: boolean) => {
+    setPtrFreqOn(on);
+    AsyncStorage.setItem('lsv_' + PTR_FREQ_PREF, on ? '1' : '0').catch(() => {});
+  }, []);
+  const onMouseSeen = useCallback(() => setMouseSeen(true), []);
+  // ★ The bookmark under the pointer (GitHub #60 — utils/bookmarkHover, the web's index): rebuilt only when a list changes.
+  const ptrBmIdx = useMemo(() => buildBookmarkHoverIndex(userBookmarks, serverBookmarks), [userBookmarks, serverBookmarks]);
+  const ptrBmHit = useRef(newBookmarkHit());
+  const ptrBookmark = useCallback((hz: number) => {
+    bookmarkAt(ptrBmIdx, hz, ptrBmHit.current);
+    return pointerBookmarkText(ptrBmHit.current.name, ptrBmHit.current.more);
+  }, [ptrBmIdx]);
 
   /* ★ SNAP TAPS TO THE STEP (Stuart, 2026-10-31) — the switch at the foot of the step sheet. ON by default, as it has
    *  always been; OFF = a tap on the waterfall tunes to exactly where it lands (a listener on a 5 kHz step kept landing
@@ -17743,6 +17792,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onPanDelta={onWfPanDelta}
         onZoomDelta={onWfZoomDelta}
         onTapTune={onWfTapTune}
+        ptrFreqOn={ptrFreqOn} ptrUnit={freqUnit} ptrTarget={wfTapTarget} ptrBookmark={ptrBookmark} onMouseSeen={onMouseSeen}
         onPinchZoom={onWfPinchZoom}
         specShow={specShow}
         autoContrast={autoContrast}
@@ -19283,6 +19333,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           onZoomKeys={onZoomKeys}
           wheelAction={wheelAction}
           onWheelAction={onWheelAction} hapticsHardware={hapticsHardware}
+          ptrFreqOn={ptrFreqOn} onPtrFreq={mouseSeen ? onPtrFreq : undefined}
         onCentreVfo={onCentreVfo}       onHideControls={onHideControls}
         onKeyHelp={() => { setMenuOpen(false); setKeyHelpOpen(true); }}
         onPadGuide={() => { setMenuOpen(false); openPadGuide(); }}

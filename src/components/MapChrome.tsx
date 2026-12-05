@@ -42,6 +42,12 @@ import type { SnrMode } from '../utils/snrColour';
 import type { MapWfModel } from '../utils/mapWfModel';
 import type { ModeIconName } from '../utils/modeIcons';
 
+/** ★ b101 a tab's figure only when there is something to count (the web's mapChrome setTabs: `t.n > 0`) — "SONDES" while
+ *  searching, never "SONDES 0" or a floor-of-one "SONDES 1" with none heard. */
+const tabKeyLabel = (t: { label: string; n?: number }) => (t.n ?? 0) > 0 ? `${t.label} ${t.n}` : t.label;
+const tabKeyWords = (t: { label: string; n?: number }) => (t.n ?? 0) > 0 ? `${t.label}: ${t.n}` : t.label;
+
+
 // ── the map's own dark chrome (the old bar's palette — not the faceplate's; MAP-CONTROL-CARDS "Skins") ──
 const C = {
   ground: 'rgba(12,14,12,0.97)', rim: 'rgba(110,150,110,0.45)', ink: '#e8eef5', dim: '#9fb0c2', faint: '#6f8090',
@@ -1061,7 +1067,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
       </NavRow>
       {/* ★★ the side panel's tabs: their own row at its head, wrapping — the foot bar is too narrow for them beside the keys */}
       {sideTabs && <NavRow><View style={styles.sideTabs}>
-        {L.tabs!.map((t) => <Key key={t.id} label={`${t.label} ${t.n}`} on={L.tab === t.id} words={`${t.label}: ${t.n}`} onPress={() => L.onTab?.(t.id)} />)}
+        {L.tabs!.map((t) => <Key key={t.id} label={tabKeyLabel(t)} on={L.tab === t.id} words={tabKeyWords(t)} onPress={() => L.onTab?.(t.id)} />)}
       </View></NavRow>}
       {pane === 'wf' && p.wf ? (
         <>{listStop}<View style={{ height: bodyH }}>
@@ -1117,7 +1123,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
             <ModeIcon name="list" size={16 * k} color={C.ink} /><Text style={styles.lChipN}>{count}</Text><Text style={styles.lChipChev}>{'⌄'}</Text>
           </ChipKey>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ alignItems: 'center', gap: 4 }} keyboardShouldPersistTaps="handled">
-            {pane === 'list' && !g.list.side && (L.tabs?.length ?? 0) >= 2 && L.tabs!.map((t) => <Key key={t.id} label={`${t.label} ${t.n}`} on={L.tab === t.id} words={`${t.label}: ${t.n}`} onPress={() => L.onTab?.(t.id)} />)}
+            {pane === 'list' && !g.list.side && (L.tabs?.length ?? 0) >= 2 && L.tabs!.map((t) => <Key key={t.id} label={tabKeyLabel(t)} on={L.tab === t.id} words={tabKeyWords(t)} onPress={() => L.onTab?.(t.id)} />)}
             {pane === 'wf' && !!p.wf?.model && <Text style={styles.status} numberOfLines={1}>{p.wf.model.info}</Text>}
           </ScrollView>
           {pane === 'list' && !!held && <Key label={`‖ +${newN}`} words={`Paused while you scroll — ${newN} new. Press to resume`} onPress={() => { setHeld(null); scrollRef.current?.scrollTo({ y: 0, animated: true }); }} />}

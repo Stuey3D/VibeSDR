@@ -53,6 +53,7 @@ import { WaterfallGL } from './wfgl';
 import { spanChanged, mapRunsX, visibleSpan } from './wfZoomFan';
 import { TUNE_EASE_MIN_FRAC } from '../../../src/utils/wfRowPlace.ts';
 import { wideVfoFill } from '../../../src/utils/wideVfo.ts';
+import { listenLabel, rfCentreLabel } from '../../../src/utils/wfMarkerLabels.ts';   // ★ one wording, web + app (b101 12-05)
 import { WIDE_TEX, wideExtent, wideRowInto, rowInCapture, percentile, floorAt, floorIdx, cellsOf, denseRow, encodeM, type WideRow, type DenseRow } from './wfWide';
 import { newGlideScratch, easedRowAt, joinedRowAt, newRowEase, rowView, type RowView } from './wfGlide';
 import { STAMP_MIN_GAP_LABELS, newStampState, stampAlpha, stampJump, stampNoteRow, stampPrune, stampReset, stampSettleRows, stampSweepRows, stampsShown, stampTicks, stampColour, stampTimeLabel }
@@ -1518,7 +1519,7 @@ export class Waterfall {
 
   /** The selected needle's label: VFO A/B's, else a whole-channel mode's ("DAB 7D · 194.064M"), else LISTEN. */
   private liveLabel(): string {
-    return this.vfoLiveLabel || (this.vfoWide && this.vfoWideLabel) || `LISTEN ${(this.vfoHz / 1e6).toFixed(3)}M`;
+    return this.vfoLiveLabel || (this.vfoWide && this.vfoWideLabel) || listenLabel(this.vfoHz);
   }
 
   /** One needle with its acrylic passband. `primary` also draws the capture bracket, the walls and the RF centre (once
@@ -1883,7 +1884,7 @@ export class Waterfall {
     ctx.setLineDash([]);
 
     this.markerLabel(ctx, x, W, this.markerLabelY(H, 1),
-      `RF CENTRE ${(this.rfCenterHz / 1e6).toFixed(3)}M${this.rfCenterNote}`,
+      rfCentreLabel(this.rfCenterHz, this.rfCenterNote),
       'rgba(120,200,255,0.95)');
     ctx.restore();
   }
@@ -1971,7 +1972,7 @@ export class Waterfall {
         blocked.push({ row, x0: lx - 3 * dpr, x1: lx + tw + 3 * dpr });
       };
       // (LISTEN sits above every label row — on a wide DAB view above the blocks, else in the VFO's box — nothing to keep clear of)
-      if (this.rfCenterHz != null) box(1, this.hzToX(this.rfCenterHz, W), `RF CENTRE ${(this.rfCenterHz / 1e6).toFixed(3)}M${this.rfCenterNote}`);
+      if (this.rfCenterHz != null) box(1, this.hzToX(this.rfCenterHz, W), rfCentreLabel(this.rfCenterHz, this.rfCenterNote));
       // ★ the DC spike's two-line box (_drawDcSpike: row 3 down past row 2) — only the wide DAB view has rows that high
       if (this.dcSpikeHz != null) {   // (the labels stack as high as rows 2–3 now, not only on a wide DAB view)
         const x = this.hzToX(this.dcSpikeHz, W);
