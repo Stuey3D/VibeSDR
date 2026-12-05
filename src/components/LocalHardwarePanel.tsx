@@ -1215,23 +1215,33 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               {/* ★ HDR is the RSPdx family's high-dynamic-range path below 2 MHz — a plain toggle;
                   the hardware does the rest. It is where a strong medium-wave signal overloads an
                   ordinary front end, so it earns its place beside the notches. */}
-              {p.radio?.hdr && (
-                <View style={styles.toggleRow}>
+              {p.radio?.hdr && (() => {
+                // ★ b101-triage a pad or key reaches it too: Enter flips it, the row carries the ring (the AD9361 AGC row's pattern)
+                const on = slot(() => p.onRspHdr?.(!p.radio?.hdrOn));
+                return (
+                <View style={[styles.toggleRow, on && kbNav && { borderColor: focusC.ring, borderWidth: 2, borderRadius: 8 }]}>
                   <Text style={styles.toggleLabel}>HDR (below 2 MHz)</Text>
+                  {/* nav-registered: the row above is this switch's slot (Enter toggles), ring on the row */}
                   <Switch value={!!p.radio?.hdrOn}
                     onValueChange={(v) => p.onRspHdr?.(v)}
                     trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.radio?.hdrOn ? K.gold : '#ccc'} />
                 </View>
-              )}
+                );
+              })()}
               {/* ★ 24 MHz reference out (RSP2 / Duo) — the one control a Duo's two tuners share. */}
-              {p.radio?.extRef && (
-                <View style={styles.toggleRow}>
+              {p.radio?.extRef && (() => {
+                // ★ b101-triage a pad or key reaches it too: Enter flips it, the row carries the ring (the AD9361 AGC row's pattern)
+                const on = slot(() => p.onRspExtRef?.(!p.radio?.extRefOn));
+                return (
+                <View style={[styles.toggleRow, on && kbNav && { borderColor: focusC.ring, borderWidth: 2, borderRadius: 8 }]}>
                   <Text style={styles.toggleLabel}>24 MHz reference out</Text>
+                  {/* nav-registered: the row above is this switch's slot (Enter toggles), ring on the row */}
                   <Switch value={!!p.radio?.extRefOn}
                     onValueChange={(v) => p.onRspExtRef?.(v)}
                     trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.radio?.extRefOn ? K.gold : '#ccc'} />
                 </View>
-              )}
+                );
+              })()}
               {/* ★★★ BIAS-T AND PPM ON AN RSP (2026-10-22, the RSP setup audit). The server always took both
                   (rsp_control `biast`, admin-gated; `{type:"ppm"}` → SdrplaySource::setPpm), and this panel
                   only ever drew them for a dongle — so an RSP owner could not power an active aerial or
