@@ -2075,8 +2075,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
                style="width:16px;height:16px;accent-color:var(--amber)">
         <span>Noise reduction for older apps, and each listener's own noise blanker</span></label>
       <div class="hint">On one dial: older VibeSDR apps share one noise reduction made here, and a listener who wants the
-        noise blanker the other way gets a second copy of the audio. Costs a little CPU; off, older apps have no noise
-        reduction here and the noise blanker is the dial's, for everyone.</div>
+        noise blanker the other way gets a second copy of the audio, and in AM a second detector makes Binaural AM's two
+        ears for the listeners who choose it. Costs a little CPU; off, older apps have no noise reduction here, the noise
+        blanker is the dial's, for everyone, and Binaural AM is not offered on this dial.</div>
       <!-- ★ Stuart, 2026-10-24: off the locked range, each deeper zoom is recomputed on the spot and he saw the
            pause — the option stays, the owner is told. Not in locked range, where the window's full detail is
            already being computed for everyone. Shown by setMode(). -->

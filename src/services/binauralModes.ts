@@ -22,7 +22,8 @@
  */
 
 export interface BinauralCaps {
-  /** modes (lower case) where this listener may have Binaural AM — empty = not here (e.g. a shared dial) */
+  /** modes (lower case) where this listener may have Binaural AM — empty = not here (e.g. a shared dial whose owner
+   *  switched the shared-dial extras off; b102 servers offer it on a shared dial otherwise) */
   amModes: string[];
   /** modes (lower case) where this listener may have Binaural I/Q */
   iqModes: string[];

@@ -4129,6 +4129,22 @@ public:
     bool binauralAm() const { return binAm_.load(std::memory_order_relaxed); }
     /** True while the chain built is Binaural AM (the callback's audio is L = lower side, R = upper). */
     bool binauralAmActive() const { return binAmActive_; }
+    /** ★★ b102 BINAURAL AM ON A SHARED DIAL (Stuart 12-05: "decode binaural as the default and then fold back to mono for
+     *  listeners who dont want it") — the BINAURAL PAIR AS A SIDE OUTPUT. The callback's audio stays exactly today's mono
+     *  (every non-binaural listener bit-identical to b101); alongside it a second detector (SyncAm, two-sided SAM, set up
+     *  exactly as setBinauralAm's) on the same channel IQ makes L = lower sideband, R = upper, through its own linked AGC,
+     *  resamplers, whistle notch, electric notch and hiss ease — the very pair a listener with their own pipeline hears.
+     *  binauralPair() hands it out INSIDE the audio callback (as hetEstimate). The AM family only (not AM stereo, not while
+     *  setBinauralAm already makes the callback's audio the pair). Switching it rebuilds the chain. Any thread. */
+    void setBinauralPair(bool on) {
+        const bool was = binPair_.exchange(on, std::memory_order_relaxed);
+        if (was != on && isAmFamily(mode_) && mode_ != Mode::AM_STEREO) dirty_ = true;
+    }
+    bool binauralPairWanted() const { return binPair_.load(std::memory_order_relaxed); }
+    bool binauralPairActive() const { return binPairActive_; }
+    /** The pair for the block being handed to the audio callback — interleaved L,R at the output rate, `n` frames (the
+     *  callback's own count). nullptr / 0 outside the callback, or while the pair is not being made. */
+    const float* binauralPair(int& n) const { n = pairN_; return pairN_ > 0 ? pairIlv_.data() : nullptr; }
     void setHissEase(bool on) { hissOn_.store(on, std::memory_order_relaxed); }
     bool hissEase() const { return hissOn_.load(std::memory_order_relaxed); }
     /** Compute the shelf without applying it (a SHARED dial: each listener's client applies it from the side info). */
@@ -4318,6 +4334,17 @@ private:
     std::vector<float> amR_, tmpLink_;     // AM stereo: the right channel; the linked AGC's level/gain
     std::atomic<bool> binAm_{false};       // ★★ b101 Binaural AM: the listener's switch
     bool binAmActive_ = false;             // …and whether the chain was BUILT for it (DSP thread)
+    // ★★ b102 the binaural pair as a side output (setBinauralPair) — DSP thread only, except the flag
+    std::atomic<bool> binPair_{false};
+    bool binPairActive_ = false;
+    std::unique_ptr<SyncAm> syncP_;
+    Agc agcP_;
+    std::unique_ptr<RationalResampler> resampPL_, resampPR_;
+    std::vector<float> pairL_, pairR_, pairLink_, pairOutL_, pairOutR_, pairIlv_;
+    int pairN_ = 0;
+    bool hetPLive_ = false, mainsPLive_ = false;
+    HissEase hissP_;
+    void pairTail_(int nc, int monoN);     // the pair's AGC → resamplers → notches → hiss ease, into pairIlv_
     /** ★★ V12 SSB / CW auto bandwidth — built with the SSB demod, run only while amAutoBw_ is on. */
     std::unique_ptr<AutoPassband> apb_;
     bool apbWasOn_ = false;
@@ -4341,6 +4368,8 @@ private:
     void hetStep_(float* l, float* r, int n);
     // ★★ b101 ELECTRIC NOTCH — the object is the demod thread's; the switch, grid and readout are atomics
     std::unique_ptr<MainsNotch, MainsNotchDel> mains_;
+    std::unique_ptr<HetNotch, HetNotchDel> hetP_;        // ★★ b102 the binaural pair's own (setBinauralPair)
+    std::unique_ptr<MainsNotch, MainsNotchDel> mainsP_;
     std::atomic<bool> mainsOn_{false}, mainsRetune_{false};
     std::atomic<int> mainsGrid_{50}, mainsActive_{0};
     bool mainsLive_ = false;
