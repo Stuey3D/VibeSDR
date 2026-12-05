@@ -134,7 +134,7 @@ public:
     float fracMrc() const { return fracMrc_; }     ///< ★★ …and leaning to the STRONGER sideband (a selective fade)
     float crossPhaseDeg() const { return xPh_; }     ///< ★★ the programme's L·R* phase over 300–3500 Hz (in phase = 0)   ///< ★★ SideBlend: the mean side kept over 300–3500 Hz (1 = as received)
     /** ★★ What RxPipeline builds for Binaural AM (SideBlend); a bench may set Stronger to hear b102's first filter. */
-    static inline Mode sShipMode = Mode::ComparatorBlend;   // ★★ Stuart 12-05: comparator (programme centred, soft sideband weights) + side blend on the residual
+    static inline Mode sShipMode = Mode::SideBlend;   // ★ back to the side blend (12-05): the comparator PUMPED live on local8 (Stuart) — bench-only until fixed
 
 private:
     void freeAll_();
