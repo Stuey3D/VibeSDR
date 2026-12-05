@@ -33,6 +33,12 @@ import {
 } from './PopupShell';
 import { toSegCells } from '../constants/displayText';
 import { useRenderBank } from '../utils/renderBank';
+import {
+  parseSignalQuery, signalFilter, searchSignals, bandChipsFor, signalCountLine, onAirText, oldRowShownHere, fmtSigHz,
+  SIG_KINDS, SIG_KIND_TAG, KNOWN_SEARCH_HINT, SIGNAL_SEARCH_SYNTAX,
+  type SignalIndex, type SignalChips, type SigEntry, type SigKind,
+} from '../utils/signalSearch';
+import type { KnownSignal } from '../utils/knownSignals';
 
 type Unit = 'hz' | 'khz' | 'mhz';
 
@@ -163,6 +169,12 @@ interface FreqModalProps {
    *  it (VibeServer, hwinfo `watch`) and nothing else forbids it (DAB, an Icom, the scanner); absent = no row. */
   vfoAB?:   boolean;
   onVfoAB?: (on: boolean) => void;
+  /** ★★★ b101 THE KNOWN SIGNALS IN THE SEARCH (utils/signalSearch.ts — Mac Ha 12-05: "Is it possible to search them,
+   *  say all WEFAX, then just click in the list to tune?"; Stuart: "can we also add some parameters to the search"):
+   *  the index SDRScreen builds (the curated table, EiBi's schedule, the bookmarks), and the LABEL's own tap
+   *  (SDRScreen onKnownTap — the dial, the mode, the decoder with its published preset). Absent = no section, no chips. */
+  signalIndex?: SignalIndex | null;
+  onSignalTap?: (sig: KnownSignal) => void;
 }
 
 function toDisplay(hz: number, unit: Unit): string {
@@ -204,6 +216,9 @@ function fromDisplay(val: string, unit: Unit): number {
 /** Below this the "keyboard" is an accessory bar, not something to move out of the way. */
 const KB_ANCHOR_MIN = 140;
 
+/** A bookmarks-pane slot: its press, and its D-pad row (a chip row shares one — bmSlot). */
+type SlotFn = (() => void) & { navRow?: number; navGroup?: string };
+
 /* ★★★ THE SEARCH SURVIVES THE STATION YOU JUST TRIED.
  *
  *  Tuning a result closed the card and cleared the query, so a search that returns SEVERAL
@@ -222,7 +237,7 @@ const KB_ANCHOR_MIN = 140;
  *  ★ Cleared when the query is emptied by hand: that is the user saying they are finished with it.
  */
 const SEARCH_STICKY_MS = 90_000;
-let stickySearch: { q: string; at: number } | null = null;
+let stickySearch: { q: string; at: number; chips?: SignalChips } | null = null;
 
 /** The short provenance tag at the end of a search row — see the note where it is drawn.
  *  ★ 'SERVER' rather than a guess when the backend does not distinguish saved from heard: UberSDR,
@@ -250,6 +265,7 @@ export default function FreqModal({
   onAddBookmark, onDeleteBookmark, onToggleBookmarkSync, onExportBookmarks, onImportBookmarks, onPickImportFile,
   onPickShare, vfoAB = false, onVfoAB,
   onEditBookmark, onEditServerBookmark, currentPassband = null, typed = null,
+  signalIndex = null, onSignalTap,
 }: FreqModalProps) {
   const focusC = useNavFocus();   // ★ focus ring: white on green controls (Stuart, 2026-10-12)
   const picking = !!onPickShare;
@@ -284,6 +300,9 @@ export default function FreqModal({
   const [dabFilter, setDabFilter]       = useState(false);
   const [searchQuery, setSearchQuery]   = useState('');
   const searchQueryRef = useRef(searchQuery); searchQueryRef.current = searchQuery;
+  /** ★★★ b101 the search's PARAMETERS (utils/signalSearch.ts): a type chip, a band chip, ON AIR NOW. Kept with the
+   *  sticky search, so coming back to a list comes back to its filters too. */
+  const [sigChips, setSigChips] = useState<SignalChips>({});
   const [bmName, setBmName]             = useState('');
   const bmNameRefV = useRef(bmName); bmNameRefV.current = bmName;
   const [bmAll, setBmAll]               = useState(false);
@@ -327,6 +346,24 @@ export default function FreqModal({
     },
     [searchBookmarks, searchBands, deferredQuery, picking],
   );
+  /* ★★★ b101 THE KNOWN SIGNALS, WITH PARAMETERS (utils/signalSearch.ts — the web client's search runs the same module).
+   *  PLAIN text keeps the list above exactly as it was and adds the known signals that match (minus any row they already
+   *  show: a ★ bookmark, an EiBi utility entry); once a type, band or ON AIR is set the known-signal list is the answer
+   *  (the band plan's own matches stay). Never anything this radio cannot tune: minHz–maxHz is its reach. */
+  const sigOn = !!signalIndex && !!onSignalTap && !picking;
+  const sigReach = useMemo(() => [[minHz, maxHz] as [number, number]], [minHz, maxHz]);
+  const sigFilt = useMemo(() => signalFilter(parseSignalQuery(deferredQuery, unit), sigChips), [deferredQuery, unit, sigChips]);
+  const sigRes = useMemo(() => (sigOn && signalIndex ? searchSignals(signalIndex, sigFilt, sigReach) : null),
+    [sigOn, signalIndex, sigFilt, sigReach]);
+  const sigPlain = !sigRes || sigRes.plain;
+  const sigBands = useMemo(() => bandChipsFor(sigReach), [sigReach]);
+  const oldResults = useMemo(() => {
+    if (!sigOn || !signalIndex) return searchResults;
+    if (!sigPlain) return sigFilt.kinds.length ? [] : searchResults.filter((r: SearchResult) => r.isBand);
+    return searchResults.filter((r: SearchResult) => !r.bm
+      || !oldRowShownHere(signalIndex, r.bm, r.bm.source === 'user' || r.bm.source === 'server'));
+  }, [sigOn, signalIndex, sigPlain, sigFilt, searchResults]);
+  const sigActive = sigOn && (searchQuery.trim().length > 0 || !!sigChips.kind || !!sigChips.band || !!sigChips.onAir);
 
   // As the user types, resolve the nearest station to the DRAFT frequency.
   /* ★★★ ON A MAC THE FIELD IS NOT PRE-SELECTED — the first keystroke replaces it instead. A selection is
@@ -394,15 +431,15 @@ export default function FreqModal({
       setDabFilter(!!dabOnly && !picking);
       if (picking) {
         // ★ A chooser starts clean and leaves the user's sticky search alone for their next tune.
-        setCardMode('bookmarks'); setSearchQuery(''); setShowServerList(false);
+        setCardMode('bookmarks'); setSearchQuery(''); setShowServerList(false); setSigChips({});
       } else if (dabOnly) {
-        setCardMode('bookmarks'); setSearchQuery('');
+        setCardMode('bookmarks'); setSearchQuery(''); setSigChips({});
       } else if (sticky) {
         sticky.at = Date.now();          // the window restarts on every return, not on the first
-        setCardMode('bookmarks'); setSearchQuery(sticky.q);
+        setCardMode('bookmarks'); setSearchQuery(sticky.q); setSigChips(sticky.chips ?? {});
       } else {
         stickySearch = null;
-        setCardMode('tune'); setSearchQuery('');
+        setCardMode('tune'); setSearchQuery(''); setSigChips({});
       }
       setBmImportOpen(false); setBmImportMsg('');
       // ★★★ DO NOT RAISE THE KEYBOARD ON OPEN. This card is not a frequency box any more — it
@@ -654,23 +691,28 @@ export default function FreqModal({
     bmCount,
     (i) => bmDone.current[i]?.(),
     (i) => revealIn(bmScrollRef, { current: bmViews.current[i] }, -1, 90, bmScrollY),
+    undefined, undefined,
+    { rowOf: (i) => (bmDone.current[i] as SlotFn | undefined)?.navRow ?? i },
   );
 
   /**
    * Claim the next slot. Returns whether it has focus, and a ref to attach so reveal can
    * measure it. Render order = JSX order.
    */
-  const bmSlot = (onPress: () => void) => {
+  const bmSlot = (onPress: () => void, group?: string) => {
     const i = bmSlots.current.length;
-    bmSlots.current.push(onPress);
+    // ★★ b101 a CHIP ROW is one row for the D-pad (rowOf): Down passes the row in one press, Left / Right walk it
+    const prev = bmSlots.current[i - 1] as (SlotFn | undefined);
+    const navRow = group && prev && prev.navGroup === group ? prev.navRow : i;
+    bmSlots.current.push(Object.assign(() => onPress(), { navRow, navGroup: group }));
     return { on: bmNavFocus === i, ref: (r: any) => { bmViews.current[i] = r; } };
   };
   /** A bookmarks-pane button that takes part in that order. ★ Given a `label`, it is a DOME KEY on
    *  silver / black (§10.3) — `active` + `pip` for a toggle / choice, `primary` for the SAVE keys;
    *  `children` is today's legend on the default chassis. Without a label it is a list row (a saved
    *  bookmark), which stays a row in its window on every chassis. */
-  const BmBtn = ({ onPress, style, children, label, active, pip, primary, ...rest }: any) => {
-    const { on, ref } = bmSlot(onPress ?? (() => {}));
+  const BmBtn = ({ onPress, style, children, label, active, pip, primary, navGroup, ...rest }: any) => {
+    const { on, ref } = bmSlot(onPress ?? (() => {}), navGroup);
     if (pt.metal && label) {
       return (
         <PopupKey ref={ref} label={label} active={!!active} pip={!!pip} primary={!!primary} onPress={onPress}
@@ -768,6 +810,79 @@ export default function FreqModal({
       <Text style={[st.bmSegText, { color: winDim }]}>EDIT</Text>
     </BmBtn>
   );
+
+  /* ★★★ b101 THE SEARCH'S PARAMETERS — a TYPE chip row (always: it says what can be searched), and once anything is
+   *  asked a BAND row (only the bands this radio reaches) with ON AIR NOW. Each row is ONE D-pad row (navGroup). */
+  const chip = (key: string, text: string, on: boolean, press: () => void, group: string, dim = false) => (
+    <BmBtn key={key} navGroup={group} style={[st.sigChip, { borderColor: on ? bdrBrt : bdrDim, opacity: dim && !on ? 0.5 : 1 }]}
+           label={text} active={on} pip onPress={press} accessibilityState={{ selected: on }}>
+      <Text style={[st.sigChipText, { color: on ? keyOn : dimText }]}>{text}</Text>
+    </BmBtn>
+  );
+  const renderSigChips = () => {
+    const counted = sigActive && !!sigRes;
+    const n = (k: SigKind) => (counted ? sigRes!.counts[k] : 0);
+    return (<>
+      <View style={st.sigChipWrap}>
+        {chip('all', 'ALL', !sigChips.kind, () => setSigChips((c) => ({ ...c, kind: null })), 'sigType')}
+        {SIG_KINDS.map(({ k, label }) => chip(k, counted ? `${label.toUpperCase()} ${n(k)}` : label.toUpperCase(), sigChips.kind === k,
+          () => setSigChips((c) => ({ ...c, kind: c.kind === k ? null : k })), 'sigType', counted && n(k) === 0))}
+      </View>
+      {sigActive && (
+        <View style={st.sigChipWrap}>
+          {chip('band:any', 'ANY BAND', !sigChips.band, () => setSigChips((c) => ({ ...c, band: null })), 'sigBand')}
+          {sigBands.map((b) => chip(`band:${b.id}`, b.id === 'lfmf' || b.id === 'vu' ? b.label.toUpperCase() : `${b.label} MHz`,
+            sigChips.band === b.id, () => setSigChips((c) => ({ ...c, band: c.band === b.id ? null : b.id })), 'sigBand'))}
+          {chip('onair', 'ON AIR NOW', !!sigChips.onAir, () => setSigChips((c) => ({ ...c, onAir: !c.onAir })), 'sigBand')}
+        </View>
+      )}
+      {!searchQuery.trim() && <Text style={[st.bmHint, { color: plateDim, letterSpacing: 0 }]}>{SIGNAL_SEARCH_SYNTAX}</Text>}
+    </>);
+  };
+  const tapSig = (e: SigEntry) => {
+    stickySearch = { q: searchQuery, at: Date.now(), chips: sigChips };
+    // ★ a plain bookmark or a broadcast tunes as its own list does (its passband, a DAB service); a known signal as its LABEL
+    if (e.row && (e.kind === 'broadcast' || (e.kind === 'bookmark' && !e.sig.dec))) tuneBm(e.row as ServerBookmark);
+    else onSignalTap?.(e.sig);
+    onClose();
+  };
+  const renderSigResults = () => {
+    const r = sigRes;
+    if (!r) return null;
+    if (!r.total) {
+      return sigPlain ? null : <Text style={[st.bmMsg, { color: plateDim }]}>No known signals match — try fewer parameters.</Text>;
+    }
+    let lastKind: SigKind | null = null;
+    return (<>
+      <Text style={[st.bmHint, { color: plateDim, letterSpacing: 0 }]}>{KNOWN_SEARCH_HINT}</Text>
+      <Text style={[st.bmHint, { color: plateDim }]}>{signalCountLine(r).toUpperCase()}</Text>
+      <PopupWindow metalStyle={st.listWin}>
+        {r.rows.map((e, i) => {
+          const head = e.kind !== lastKind ? SIG_KINDS.find((c) => c.k === e.kind)?.label ?? '' : null;
+          lastKind = e.kind;
+          const { on, ref: slotRef } = bmSlot(() => tapSig(e));
+          const air = onAirText(e);
+          return (
+            <React.Fragment key={`sig|${e.kind}|${e.hz}|${i}`}>
+              {head ? <Text style={[st.sigGroup, { color: winDim }]}>{head.toUpperCase()}</Text> : null}
+              <TouchableOpacity ref={slotRef /* bmSlot — the pane's D-pad order */} activeOpacity={0.7}
+                style={[st.searchRow, on && { backgroundColor: focusC.tint(0.16) }]} onPress={() => tapSig(e)}
+                accessibilityRole="button"
+                accessibilityLabel={`${e.star ? 'Bookmarked, ' : ''}${e.name}, ${fmtSigHz(e.hz)}${air ? ', ' + air : ''}. Tap to tune${e.sig.dec ? ' and open its decoder' : ''}.`}>
+                <Text style={[st.searchFreq, { color: winC }]}>{fmtSigHz(e.hz)}</Text>
+                <Text style={[st.searchMode, { color: winDim }]}>{e.star && e.kind !== 'bookmark' ? '★ ' : ''}{SIG_KIND_TAG[e.kind]}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[st.searchName, { color: winName }]} numberOfLines={1}>{e.name}</Text>
+                  {e.detail ? <Text style={[st.searchMode, { color: winDim }]} numberOfLines={1}>{e.detail}</Text> : null}
+                </View>
+                {air ? <Text style={[st.searchMode, { color: e.onAir ? keyOn : winDim, minWidth: 0 }]} numberOfLines={1}>{air}</Text> : null}
+              </TouchableOpacity>
+            </React.Fragment>
+          );
+        })}
+      </PopupWindow>
+    </>);
+  };
 
   // Read through a ref so the listener above never captures a stale `value`.
   const confirmRef = useRef(confirm); confirmRef.current = confirm;
@@ -1220,10 +1335,12 @@ export default function FreqModal({
                   // ★ Emptying the box by hand is the user saying they are done with that list.
                   if (!v.trim()) stickySearch = null;
                 }}
-                placeholder={picking ? '🔍 Search bookmarks & EiBi…' : '🔍 Search bookmarks & band plan…'} placeholderTextColor={winDim}
+                placeholder={picking ? '🔍 Search bookmarks & EiBi…' : sigOn ? '🔍 Search stations, signals & band plan…' : '🔍 Search bookmarks & band plan…'} placeholderTextColor={winDim}
                 autoCorrect={false} autoCapitalize="none" spellCheck={false} textContentType="none" clearButtonMode="while-editing"
                 {...searchField.fieldProps} />
               ); })()}
+              {sigOn && !dabFilter && renderSigChips()}
+              {sigOn && !dabFilter && sigActive && renderSigResults()}
               {dabFilter && (() => {
                 const rows = searchBookmarks
                   .filter(b => (b.mode || '').toLowerCase() === 'dab' && (b.sid ?? -1) >= 0)
@@ -1252,16 +1369,17 @@ export default function FreqModal({
                   </PopupWindow>
                 </>);
               })()}
-              {!dabFilter && searchQuery.trim().length > 0 && (searchResults.length === 0 ? (
+              {!dabFilter && searchQuery.trim().length > 0 && (oldResults.length === 0 ? (
+                sigOn && (sigRes?.total ?? 0) > 0 ? null :
                 <Text style={[st.bmMsg, { color: plateDim }]}>No results for “{searchQuery.trim()}”</Text>
               ) : (<>
-                <Text style={[st.bmHint, { color: plateDim }]}>{searchResults.length} result{searchResults.length !== 1 ? 's' : ''} · tap to {picking ? 'share' : 'tune'}</Text>
+                <Text style={[st.bmHint, { color: plateDim }]}>{sigOn ? 'STATIONS & BAND PLAN · ' : ''}{oldResults.length} result{oldResults.length !== 1 ? 's' : ''} · tap to {picking ? 'share' : 'tune'}</Text>
                 <PopupWindow metalStyle={st.listWin}>
-                {searchResults.map((r: SearchResult, i: number) => {
+                {oldResults.map((r: SearchResult, i: number) => {
                   const tune = () => {
                     // ★ Keep the query rather than clearing it: this is the tap that USED the
                     //   list, which is exactly when you are most likely to want it again.
-                    if (!picking) stickySearch = { q: searchQuery, at: Date.now() };
+                    if (!picking) stickySearch = { q: searchQuery, at: Date.now(), chips: sigChips };
                     if (r.isBand && r.band) onSearchTune?.(r.band.start, r.band.mode, true);
                     else if (r.bm) tuneBm(r.bm);
                     onClose();
@@ -1571,6 +1689,11 @@ const makeSt = (pt: PopupTokens) => StyleSheet.create({
   bmEditKey:    { borderWidth: 1, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4, marginLeft: 4 },
   bmModeWrap:   { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 4 },
   bmModeKey:    { borderWidth: 1, borderRadius: 4, paddingHorizontal: 7, paddingVertical: 5, alignItems: 'center', minWidth: 48 },
+  // ★★ b101 the search's parameter chips (signalSearch.ts) — they wrap, so a phone's narrow card shows every one
+  sigChipWrap:  { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 6 },
+  sigChip:      { borderWidth: 1, borderRadius: 4, paddingHorizontal: 7, paddingVertical: 4, alignItems: 'center' },
+  sigChipText:  { fontSize: 10, fontWeight: '600' },
+  sigGroup:     { fontSize: 9, fontWeight: '700', letterSpacing: 1.2, marginTop: 6, marginBottom: 2 },
   bmSaveRow:    { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: pt.metal ? 'rgba(255,255,255,0.10)' : pt.ink.divider },
   bmName2:      { fontSize: 13, fontWeight: '600' },
   bmFreq2:      { fontSize: 10, marginTop: 1 },

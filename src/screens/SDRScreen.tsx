@@ -376,6 +376,7 @@ import {
 } from '../services/userBookmarks';
 import { getBandsAtRegion, bandTuneDefaults, bandJumpDefaults, BAND_PLAN, type Band } from '../constants/bandPlan';
 import { loadActiveEibi, eibiLanguagesAt } from '../services/eibi';
+import { buildSignalIndex } from '../utils/signalSearch';
 import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
 import { dabBlockSignals, dabMuxNames, dabFreshGrades, type DabBlockGrade } from '../utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
 import { tunedPassband, TUNED_SETTLE_MS } from '../utils/tunedStation';
@@ -14900,6 +14901,22 @@ export default function SDRScreen({ route, navigation }: Props) {
              bmHz: [...mine, ...serverBookmarks].map((b: { frequency: number }) => b.frequency) };
   }, [knownLabels, eibiEnabled, eibiBookmarks, serverBookmarks, knownClock, userBookmarks, bookmarkScope, legacyScopes,
       isLocal, route.params.serverType]);
+  /* ★★★ b101 THE KNOWN SIGNALS IN THE FREQUENCY CARD'S SEARCH (utils/signalSearch.ts — Mac Ha 12-05: "Is it possible to
+   *  search them, say all WEFAX, then just click in the list to tune?"). Whether or not the labels are on: the curated
+   *  table, EiBi's schedule (the rows the labels read, every one — the row says on air or not), and the bookmarks the labels
+   *  merge (a ★ on the signal they sit on). Built only while the card is open; a row taps as its label does (onKnownTap). */
+  const signalIndex = useMemo(() => {
+    if (!freqModalOpen) return null;
+    const d = new Date();
+    const rows = [...(eibiEnabled ? eibiBookmarks : []), ...serverBookmarks.filter((b: ServerBookmark) => b.source === 'eibi')];
+    const st = route.params.serverType ?? 'ubersdr';
+    return buildSignalIndex({
+      stations: rows, personal: bookmarksForInstance(userBookmarks, bookmarkScope, legacyScopes),
+      server: serverBookmarks, unmarkedIsSaved: isLocal || st !== 'ubersdr',
+      nowMin: d.getUTCHours() * 60 + d.getUTCMinutes(),
+    });
+  }, [freqModalOpen, eibiEnabled, eibiBookmarks, serverBookmarks, userBookmarks, bookmarkScope, legacyScopes, isLocal,
+      route.params.serverType]);
   // ★★ V12 the DX catches, clear of every channel the labels above — or any bookmark at all — hold
   const dxDialSigs = useMemo(() => (knownBase && dxDial
     ? dxDialSignals(dxDial.entries, dxServerNow(dxDial.now, dxDial.at), knownBase.list, knownBase.bmHz) : []),
@@ -20305,6 +20322,9 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  to be in the frequency entry screen"), and only where the server offers it (hwinfo `watch`). */
         vfoAB={abOn}
         onVfoAB={abOffered > 0 && !dabOn && !icom && activeDecoder !== 'scanner' ? onVfoAB : undefined}
+        /* ★★★ b101 the known signals in the search, with parameters — a row taps as the spectrum label does */
+        signalIndex={signalIndex}
+        onSignalTap={onKnownTap}
       />
       </PanelBoundary>
 
