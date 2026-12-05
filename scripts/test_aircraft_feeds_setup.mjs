@@ -18,7 +18,9 @@ const stubs = {
       loader: 'js',
       contents: a.path === 'react-native'
         ? `export const View='View', Text='Text', TouchableOpacity='TouchableOpacity', TextInput='TextInput';
-           export const Alert={alert(){}}; export const Platform={OS:'ios'}; export const NativeModules={};`
+           export const Alert={alert(){}}; export const Platform={OS:'ios'}; export const NativeModules={};
+           export const Modal='Modal', Pressable='Pressable';
+           export const StyleSheet={create:(o)=>o, flatten:(s)=>Array.isArray(s)?Object.assign({},...s.flat(9).filter(Boolean)):(s||{})};`   // ★ b101 a5531f67f the card's text boxes are TvTextInput
         : `export default { setItem: async () => {}, getItem: async () => null, removeItem: async () => {} };`,
     }));
   },
