@@ -19,6 +19,8 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, Switch, StyleSheet } from 'react-native';
 import TextInput from './TvTextInput';
+import BgInRangeSetup from './BgInRangeSetup';   // ★★★ b101-setup-parity Decode everything in range
+import { bgAskAdviceText, bgLowEnd, bgPlanCost } from '../utils/bgInRange';
 import { meaningText } from '../constants/decoderTokens';
 import {
   type BgCaps, type BgModel, type BgProfile, type BgVfo, BG_DEMODS, BG_ISM_WORDS, BG_WAIT_CHOICES,
@@ -59,6 +61,12 @@ type Props = {
   problem: string;
   /** ★★★ beta96 the radio is Single mode: SATELLITES — its linear transponders are offered (nowhere else: a dead control) */
   satSingle?: boolean;
+  /** ★★★ b101-setup-parity DECODE EVERYTHING IN RANGE (BgInRangeSetup): the rate is pinned under CAPTURE WIDTH, the rates this
+   *  radio offers, the phone's last benchmark, the owner's place. Absent rateOptions = not drawn (an older caller). */
+  rateLock?: boolean;
+  rateOptions?: { value: number; label: string }[];
+  bench?: any;
+  lat?: number; lon?: number;
 };
 
 const clone = (m: BgModel): BgModel => JSON.parse(JSON.stringify(m));
@@ -71,6 +79,7 @@ export default function BackgroundDecodingSetup(p: Props) {
   // ★ A change that moves rows (reorder, remove, a profile deleted, DSC watch) remounts the typed boxes, so no box keeps
   //   the text of the row that used to sit where it is.
   const [gen, setGen] = useState(0);
+  const [evPlan, setEvPlan] = useState<any | null>(null);   // ★★★ b101-setup-parity the plan BgInRangeSetup drew (the question's N)
   const setS = (f: (m: BgModel) => void) => { setGen((g) => g + 1); set(f); };
   const hint = [st.hint, { color: C.textDim, fontFamily: F }];
   const badHint = [st.hint, { ...meaningText(C.m, C.bad), fontFamily: F }];
@@ -81,7 +90,13 @@ export default function BackgroundDecodingSetup(p: Props) {
   const cap = tiers || !slots ? caps.maxVfos : Math.min(slots, caps.maxVfos);
   const ismBands = p.ismOk && !locked ? caps.ismBands : [];
   const aisOk = p.aisOk && !locked;
-  const utcOff = -new Date().getTimezoneOffset();   // ★ the phone IS the server: its local time is the server's
+  const utcOff = -new Date().getTimezoneOffset();
+  /* ★★★ b101-setup-parity the question's N and advice — the page's bgAskPaint: the server's plan while Decode everything in
+   *  range is on, else the most VFOs a manual profile has; the advice from the benchmark (bgLowEnd / bgAskAdviceText). */
+  const evOn = !!(model.keep as any)?.everything;
+  const askN = evOn && evPlan ? Number(evPlan.vfos) || 0 : Math.max(0, ...model.profiles.map((pr) => (pr.vfos || []).length));
+  const askCost = evOn && evPlan ? bgPlanCost(evPlan.cats || [], p.bench ?? null, slots, Number(evPlan.vfos)) : null;
+  const askAdvice = bgAskAdviceText(bgLowEnd(p.bench ?? null, askCost), locked ? 'locked' : 'inrange');   // ★ the phone IS the server: its local time is the server's
 
   const key = (label: string, onPress: () => void, active = false, disabled = false, extra?: any) => (
     <TouchableOpacity onPress={disabled ? undefined : onPress} disabled={disabled}
@@ -378,23 +393,30 @@ export default function BackgroundDecodingSetup(p: Props) {
       {/* ★★★ b101-bg-in-range (Stuart 12-02) the question per radio — AGENTS.md: a control works here or is not drawn. A
           LOCKED range never moves, so "in range" means nothing there: it asks run-alongside or wait (lockedWait) instead. */}
       {locked ? (<>
-        <Text style={[hint, { color: C.text }]}>Run background decoding while people are listening, or wait until listeners leave and use their slots?</Text>
+        <Text style={[hint, { color: C.text }]}>{'The decoders selected will use ' + askN + ' VFO' + (askN === 1 ? '' : 's')
+          + '. Run them while people are listening, or wait until listeners leave and use their slots?'}</Text>
         <View style={[st.row, { flexWrap: 'wrap' }]}>
           {key('Run while people listen', () => set((m) => { m.lockedWait = false; }), !model.lockedWait)}
           {key('Wait until listeners leave', () => set((m) => { m.lockedWait = true; }), !!model.lockedWait)}
         </View>
-        <Text style={hint}>On a low-end box (a Pi or similar) waiting is recommended {'—'} it saves CPU for listeners. The quick benchmark on the Setup page says how much room this one has.</Text>
-      </>) : (
+        <Text style={hint}>{askAdvice}</Text>
+      </>) : (<>
       <View style={[st.row, { justifyContent: 'space-between' }]}>
         <Text style={{ color: C.text, fontFamily: F, fontSize: 13, flex: 1 }}>Allow background decoding while listeners are on, for whatever is still within their range</Text>
         <Switch value={model.keepInRange} onValueChange={(v) => set((m) => { m.keepInRange = v; })}
           trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
-      </View>)}
+      </View>
+      {p.rateOptions && <Text style={hint}>{askAdvice}</Text>}</>)}
       {(!!p.keepName || p.adsbKeeps) && (
         <Text style={[hint, { borderLeftWidth: 3, borderLeftColor: C.warn, paddingLeft: 8 }]}>{p.keepName || 'ADS-B'} is this radio's background
           mode (BACKGROUND DECODING, above), so these profiles do not run. Choose Manual there to decode them instead.</Text>
       )}
       {model.on && (<>
+        {/* ★★★ b101-setup-parity DECODE EVERYTHING IN RANGE — the Setup page's box, here under the master switch and above
+            the manual profiles, exactly where the page draws it (every radio but an Icom; not with a whole-radio mode). */}
+        {!!p.rateOptions && p.driver !== 'icom' && (
+          <BgInRangeSetup C={C} F={F} model={model} onChange={p.onChange} driver={p.driver} lockCentre={p.lockCentre} rate={p.rate}
+            rateLock={!!p.rateLock} rateOptions={p.rateOptions} slots={slots} bench={p.bench ?? null} lat={p.lat} lon={p.lon} onPlan={setEvPlan} />)}
         {locked && (
           <Text style={hint}>{'This radio’s range is locked (' + (Math.max(0, p.lockCentre - half) / 1e6).toFixed(3) + '–'
             + ((p.lockCentre + half) / 1e6).toFixed(3) + ' MHz): background VFOs must sit inside it. ' + (model.lockedWait ? 'They decode once the last listener has left, and stop when anybody connects' : 'They decode all through their profile’s hours, listeners or not') + ' — the radio is never moved.'}</Text>

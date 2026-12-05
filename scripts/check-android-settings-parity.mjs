@@ -17,7 +17,8 @@ const SCREEN = read('src/screens/ServerModeScreen.tsx')
   + read('src/components/BackgroundDecodingSetup.tsx') + read('src/components/BandLimitEditor.tsx')
   + read('src/components/AntennaBandsEditor.tsx') + read('src/components/IcomSetupCard.tsx') + read('src/services/icomRadio.ts')
   + read('src/components/RspSetupCard.tsx') + read('src/components/DxScanSetup.tsx') + read('src/components/AdsbFeedSetup.tsx')
-  + read('src/components/AircraftFeedsSetup.tsx');
+  + read('src/components/AircraftFeedsSetup.tsx')
+  + read('src/components/BgInRangeSetup.tsx') + read('src/components/AntennaPortsSetup.tsx');   // ★★★ b101-setup-parity
 const VS = read('src/services/vibeServer.ts') + read('src/services/rspCard.ts');
 const BOOT = read('android/app/src/main/java/com/vibesdr/app/VibeServerBoot.kt');
 const KT = BOOT + read('android/app/src/main/java/com/vibesdr/app/VibeIcom.kt');
@@ -37,7 +38,8 @@ const TABLE = [
   N(['setupCode', 'codePw', 'codePw2', 'codeRemote'], 'the one-time setup code\'s sign-in, first admin password and Finish (remote access) — the page\'s door for setting a TV or phone up from another device; on the device the screen itself is the setup and sets these'),
   N(['wifiIgnore', 'apSsid', 'apPsk', 'wifiCountry', 'sshPass', 'sshPass2'], 'Pocket (Pi image) Wi-Fi, hotspot and SSH — Android owns its own network'),
   N(['winAutoOn'], 'Start with Windows — a Windows server\'s own Scheduled Task / sign-in list; the card shows only on Windows'),
-  N(['dabOwnStation'], 'DAB own station per listener (V12 2026-11-16): the phone\'s server follows the benchmark rule (on when N >= its user limit); the owner override is not on the app\'s screen yet — queued, see docs/v12/DAB-OWN-STATION.md'),
+  // ★★★ b101-setup-parity (Stuart 12-05: full Setup parity) DAB own station — the screen's modes tree, under DAB (dabOwn node)
+  P(['dabOwnStation'], 'DAB: each listener their own station', 'dabOwnStation'),
   N(['cpuGovernor'], 'Linux cpufreq governor — an Android app cannot set one'),
   // ★★★ b101 the owner's heat rule (Setup › CPU, beside the governor) — PORTED 12-05 (audit item 2): the screen's DECODERS AT ONCE
   //     card, VibeServerBoot's setHeatRule. It reads the CPU sensor where Android lets an app read one (TV boxes, older
@@ -57,28 +59,35 @@ const TABLE = [
   // ★★ V12 beta96 SERVER-LEVEL AIRCRAFT FEED SOURCES (vibe_feeds.h) — the screen's AIRCRAFT FEEDS card (components/AircraftFeedsSetup),
   //    VibeServerBoot's setAircraftFeeds; the Beast output's own-only switch rides the phone's one adsbFeed blob
   P(['feedFind', 'feedFmt', 'feedDir', 'feedAddr', 'feedPort', 'feedLabel', 'feedName', 'feedOffsite'], 'Add aircraft feed', 'aircraftFeeds'),   // ★★ b96-2 feedOffsite: "Not at this site"
-  N(['afServeOwn'], 'the "only this server\'s own radios" switches (Beast output and each site) are not on the phone\'s card yet: with feed sources on the phone, its Beast output and pushes send its radio\'s aircraft AND its ADS-B feeds\' (beta96, docs/v12/ADSB-FEED.md RESUME HERE)'),
+  // ★★★ b101-setup-parity the Beast output's own-only switch (and each site's) — inside the phone's one adsbFeed blob
+  P(['afServeOwn'], 'Only this server\\u2019s own radios (not its feeds)', 'adsbFeed'),
   // ★★ V12 beta96 the standalone AIR & SEA map's limits — the screen's AIR & SEA MAP card (AirSeaMapLimits), setAirSeaViewers
   P(['mapViewers', 'mapTimeMin'], 'Map viewers', 'mapViewers'),
   // ★★ b101 LIVE NOW's limit (vibe_gallery_live.h) — the same card's "Live gallery viewers" (AirSeaMapLimits), setGalleryLiveViewers
   P(['galleryLiveViewers'], 'Live gallery viewers', 'galleryLiveViewers'),
   N(['srvPort'], 'the phone takes the first free port of 48000-48049 itself (one VibeServer per device)'),
   N(['rtlSerialNow', 'serialA', 'serialB'], 'radio serials that tell several radios apart on one box — a phone serves one radio'),
-  N(['radioPin', 'radioPinClear'], 'a per-radio PIN on a multi-radio box — the phone has the server PIN (PIN — WHO MAY CONNECT)'),
+  // ★★★ b101-setup-parity the page's radio PIN IS the phone's server PIN on a phone (settingsPatch writes it as "pin")
+  P(['radioPin', 'radioPinClear'], 'K.pin', 'pin'),
   N(['releaseWhenIdle'], '"Let another program use this radio" — on Android no other program can take a USB radio the app holds, so it would be a dead control'),
   N(['rx888Ppm'], 'RX888 — a USB 3 FX3 radio served by rx888_source on Linux only; it is not in the app\'s CMakeLists, so no RX888 can be served from a phone'),
   // ★★★ b101-bg-in-range DECODE EVERYTHING IN RANGE (every radio but an Icom): on the phone it is edited on the REMOTE Setup page
   //     (vibe_android_setup.h's table — check-remote-keys holds it there); the app's own screen carries the values inside
   //     bgDecode untouched (services/bgDecode.ts "not edited in the app") and the engine runs them (the shim, /vibeserver/bgplan).
-  N(['bgEverything', 'bgFamCentre', 'bgFamRate', 'bgLockedRun', 'bgLockedWait'], 'Decode everything in range (b101) — on a phone it is set on the remote Setup page (a row in vibe_android_setup.h\'s control table, saved inside bgDecode); the app\'s own server screen keeps those values untouched and has no editor of its own yet'),
+  // ★★★ b101-setup-parity (Stuart 12-05) now ON the screen too: components/BgInRangeSetup (the page's logic, utils/bgInRange.ts; the
+  //     plan from the engine through JNI — LocalSdrShim::bgPlanJson), the run-or-wait question BackgroundDecodingSetup's own
+  P(['bgEverything', 'bgFamCentre', 'bgFamRate'], 'Decode everything in range', 'bgDecode'),
+  P(['bgLockedRun', 'bgLockedWait'], 'Wait until listeners leave', 'bgDecode'),
   // ★★ b101 ON TOUR — the switch is the screen's publicOnTour (VibeTunnel.setTour); the home box is not offered: a phone's home IS its place
   P(['onTour'], 'K.publicOnTour'),
   N(['homeLocator'], 'On tour\'s home box (b101) — a phone\'s home is its RECEIVER LOCATION, which follows its moves; VibeTunnel sends that place as home, so a typed home would be a second, disagreeing answer'),
   // ★ b101 the Antenna ports card (coverage / preference / auto) — on the remote Setup page only (table row antAuto…)
-  N(['antAuto', 'antReturn', 'antHfDual'], 'the Antenna ports card (b101 — coverage, preference order, automatic switching) is set on the phone\'s remote Setup page (vibe_android_setup.h table, antennaPorts); the app\'s own screen has no editor for it yet'),
+  // ★★★ b101-setup-parity the Antenna ports card on the screen too (components/AntennaPortsSetup, utils/antennaPorts.ts)
+  P(['antAuto', 'antReturn', 'antHfDual'], 'Auto switch antenna based on frequency range', 'antennaPorts'),
   // ★★ b101 display/CPU extras the phone's engine keeps at their defaults (audit item 7)
-  N(['dcRepair'], 'Hide DC spike (b101) — on the phone\'s server the engine keeps it ON (local_sdr_shim g_dcRepairOn, the Linux default); no switch on the phone yet (audit 12-05 item 7)'),
-  N(['sharedExtras'], 'a shared dial\'s per-listener extras (b101) — on the phone\'s server the engine keeps them ON (the Linux default); no switch on the phone yet (audit 12-05 item 7)'),
+  // ★★★ b101-setup-parity (were audit 12-05 item 7) — the ZOOM DETAIL group's two new cards; VibeServerBoot setDcSpikeRepair / setSharedExtras
+  P(['dcRepair'], 'Hide DC spike', 'dcRepair'),
+  P(['sharedExtras'], 'Noise reduction for older apps, and each listener', 'sharedExtras'),
   N(['rx888AgcTarget'], 'RX888 VibeAGC level — the RX888 is served by rx888_source on 64-bit Linux only; it is not in the app\'s CMakeLists, so no RX888 can be served from a phone'),
   N(['usrpRxBw', 'usrpImgName', 'usrpImgFile'], 'USRP — UHD is not built for Android (usrp_source.cpp is not in the app\'s CMakeLists); no USRP can be served from a phone'),
   // ★ the external antenna switch: ported (components/AntennaSwitchSetup) behind the SAME gate as the Setup page's
@@ -239,6 +248,35 @@ for (const row of TABLE.filter((r) => r.status === 'not')) ok(!!row.why && row.w
   const gone = TABLE.filter((r) => r.status === 'ports').flatMap((r) => r.ids).filter((id) => !remote.has(id) && !onPurpose.has(id));
   ok(gone.length === 0, 'every ported control is on the phone\'s remote Setup page (a row in vibe_android_setup.h\'s control table)'
      + (gone.length ? ` — PRUNED from the page: ${gone.join(', ')}` : ''));
+}
+
+// ── 3c. ★★★ b101-setup-parity THE THIRD SIDE (Stuart 12-05: "The setup screens need full feature parity regardless if on the phone
+//    tv or web"). §1-2 hold the Setup page to the phone's SCREEN; §3b and check-remote-keys §6 hold the page to the phone's REMOTE
+//    page (vibe_android_setup.h controlTable). This holds the remote page to the screen: every control the phone's remote page
+//    offers must be on the phone's own screen too — a "ports" row above, or (a CONTAINER whose generated rows have no ids of
+//    their own) its screen evidence below. Decode everything in range and the Antenna ports card were remote-page-only until
+//    b101-setup-parity; this is the check that would have said so. REMOTE_ONLY is the honest allow-list (empty today).
+{
+  const HDR = read('android/app/src/main/cpp/vibe_android_setup.h');
+  const tab = HDR.slice(HDR.indexOf('controlTable()'), HDR.indexOf('inline std::vector<std::string> splitIds'));
+  const remote = new Set();
+  for (const m of tab.matchAll(/\{\s*((?:"[^"]*"\s*)+),\s*D_/g))
+    for (const x of m[1].matchAll(/"([^"]*)"/g)) for (const id of x[1].split(/\s+/)) if (id) remote.add(id);
+  const CONTAINERS = {
+    communityModes: 'communityOff', modeSingle: 'radioUse', modeLocked: 'radioUse', modeBlockList: 'BLOCKABLE', bandModeList: "m.node === 'bandModes'",
+    singleWindow: 'RADIO USE', modeSingleUse: 'RADIO USE', gainList: "title: 'Gain limits'", gainAdd: "title: 'Gain limits'",
+    mapModeList: 'landingModes', bgModeList: 'bgMode', antPortNames: 'Name each port', antRanges: 'AntennaBandsEditor', antFilters: 'AntennaBandsEditor',
+    antAutoRows: '+ Add range', antBlocks: 'port={b.port}', swAntennas: 'AntennaSwitchSetup',
+    bgProfiles: 'Want to add another background decoding profile?', bgFamList: 'Amateur band skimming',
+    hwSatPass: 'Unattended satellite passes', spBirds: 'Other downlinks', spXpdr: 'Linear transponders',
+  };
+  const REMOTE_ONLY = {};   // id: 'why it can only be set from the remote page' — none today
+  const portedIds = new Set(TABLE.filter((r) => r.status === 'ports').flatMap((r) => r.ids));
+  const missing = [...remote].filter((id) => !portedIds.has(id) && !(id in REMOTE_ONLY) && !(CONTAINERS[id] && SCREEN.includes(CONTAINERS[id])));
+  ok(missing.length === 0, `★★★ every control on the phone's REMOTE Setup page is on its own server screen too (${remote.size} ids)`
+     + (missing.length ? ` — REMOTE PAGE ONLY: ${missing.join(', ')}. Draw it on ServerModeScreen (and mark it ports here), or list it in REMOTE_ONLY with why.` : ''));
+  for (const id of Object.keys(CONTAINERS)) ok(remote.has(id) && !portedIds.has(id), `container ${id}: still a row of the remote page and not also a ports row`);
+  for (const [id, why] of Object.entries(REMOTE_ONLY)) ok(remote.has(id) && why.length > 20, `${id}: remote page only, and says why`);
 }
 
 // ── 4. the V12 background-decoding chain, link by link (the shape a future edit could quietly break) ──

@@ -7,7 +7,10 @@
  * Also the standalone AIR & SEA map's limits ("Map viewers", "Map time limit") — AirSeaMapLimits below.
  */
 import React, { useState } from 'react';
-import { Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
+// ★★★ b101-setup-parity a field a TV remote can get past (an Android 6 box traps D-pad focus in a plain EditText) — the same
+//     field ServerModeScreen uses; phones get the plain TextInput, untouched.
+import TextInput from './TvTextInput';
 import { feedAddrWhy, feedDefaults, feedFindWords, feedFmtWord, feedFromForm, feedIsAdsb, feedKey, feedTestWords, feedTitle, feedWithSite, mapCostLine, FEED_LABEL_WORD, FEED_MAX,
          type FeedDir, type FeedFmt, type FeedHit, type FeedLabel, type FeedSource } from '../utils/aircraftFeeds';
 import { galleryLiveViewersOf, GALLERY_LIVE_VIEWERS_HINT } from '../utils/galleryLive';   // ★★ b101 LIVE NOW's limit

@@ -2054,7 +2054,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         what makes a shared receiver worth zooming into.</div>
       <!-- ★★ b101 HIDE DC SPIKE (Sloper's RSPdx, Stuart 12-03 — config dcRepair, vibe_dc_bin_repair.h). Display only and
            live; drawn only for a radio with a DC spike at a known place (dcSpikeDriver) — no dead control on an HF+, an
-           RX888, an Icom or a SpyServer. Not on a phone's page (vibe_android_setup.h does not list it: always on there). -->
+           RX888, an Icom or a SpyServer. On a phone's page too since b101-setup-parity (vibe_android_setup.h D_HWSETUP row;
+           VibeServerBoot setDcSpikeRepair). -->
       <div id="dcRepairRow">
       <label style="display:flex;align-items:center;gap:10px;margin-top:14px">
         <input type="checkbox" id="dcRepair" checked

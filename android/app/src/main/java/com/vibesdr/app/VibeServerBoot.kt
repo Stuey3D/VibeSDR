@@ -464,6 +464,13 @@ object VibeServerBoot {
         /* ★★★ b101 (audit 12-05) THE OWNER'S HEAT RULE (Server mode → DECODERS AT ONCE; the page's Processor card) — main.cpp's
          *  applyHeatRule for a one-process server. Absent = OFF, 90 °C (Linux's defaults); always a definite value. */
         VibeLocalSDR.setHeatRule(cfg.b("heatShed", false), cfg.i("heatShedC", 90).coerceIn(40, 125))
+        /* ★★★ b101-setup-parity (Stuart 12-05: full Setup parity on phone, TV and web) — the Setup page's switches that had no
+         *  hook here: Hide DC spike (RadioConfig::dcRepair, display only), a shared dial's per-listener extras
+         *  (sharedExtras), both absent = ON as on Linux; DAB own station per listener (dabOwnStation, absent = -1, the
+         *  benchmark's rule). main.cpp's setters, always a definite value, so a switch from an older run never outlives it. */
+        VibeLocalSDR.setDcSpikeRepair(cfg.b("dcRepair", true))
+        VibeLocalSDR.setSharedExtras(cfg.b("sharedExtras", true))
+        VibeLocalSDR.setDabOwnStation(cfg.i("dabOwnStation", -1).coerceIn(-1, 1))
         // ★★ V12 VibeAGC for SDRplay — the owner's choice; absent = 0 = automatic (on with the OpenRSP driver).
         VibeLocalSDR.setRspVibeAgc(cfg.i("rspVibeAgc", 0).coerceIn(0, 2))
         /* ★★★ THE SDRplay CARD (Server mode → SDRPLAY), the keys and defaults of RadioConfig — vibeserver_config.h: notches

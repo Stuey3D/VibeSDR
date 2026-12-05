@@ -18,8 +18,12 @@ export const ADSB_FEED_PRESETS: AdsbFeedPreset[] = [
 ];
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
-export interface AdsbFeedRow { preset: AdsbFeedPreset | null; on: boolean; host: string; port: number; uuid: string }
-export interface AdsbFeedModel { serve: boolean; port: number; open: boolean; push: boolean; rows: AdsbFeedRow[]; wasSet: boolean }
+export interface AdsbFeedRow { preset: AdsbFeedPreset | null; on: boolean; host: string; port: number; uuid: string;
+  /** ★★★ b101-setup-parity only this server's own radios go to this site, not its aircraft feeds (the page's row `own`) */
+  own?: boolean }
+export interface AdsbFeedModel { serve: boolean; port: number; open: boolean; push: boolean; rows: AdsbFeedRow[]; wasSet: boolean;
+  /** ★★★ b101-setup-parity the Beast output carries only this server's own radios, not its aircraft feeds (the page's afServeOwn) */
+  serveOwn?: boolean }
 
 export function newUuid(rand: () => number = Math.random): string {
   const b = new Array(16).fill(0).map(() => Math.floor(rand() * 256) & 255);
@@ -36,19 +40,19 @@ export function parseAdsbFeed(json: string): AdsbFeedModel {
   const isPreset = (f: any, p: AdsbFeedPreset) => String(f.host || '').toLowerCase() === p.host && Number(f.port) === p.port;
   const rows: AdsbFeedRow[] = ADSB_FEED_PRESETS.map((p) => {
     const f = feeds.find((x) => isPreset(x, p));
-    return { preset: p, on: !!(f && f.on !== false), host: p.host, port: p.port, uuid: f && f.uuid ? String(f.uuid) : '' };
+    return { preset: p, on: !!(f && f.on !== false), host: p.host, port: p.port, uuid: f && f.uuid ? String(f.uuid) : '', own: !!(f && f.own) };
   });
   for (const f of feeds) {
     if (ADSB_FEED_PRESETS.some((p) => isPreset(f, p))) continue;
-    rows.push({ preset: null, on: f.on !== false, host: String(f.host || ''), port: Number(f.port) || 30004, uuid: f.uuid ? String(f.uuid) : '' });
+    rows.push({ preset: null, on: f.on !== false, host: String(f.host || ''), port: Number(f.port) || 30004, uuid: f.uuid ? String(f.uuid) : '', own: !!f.own });
   }
   return { serve: c.serve === true, port: c.port >= 1024 && c.port <= 65535 ? Number(c.port) : 30005, open: c.open === true,
-           push: c.push === true, rows, wasSet: !!json };
+           push: c.push === true, rows, wasSet: !!json, serveOwn: c.serveOwn === true };
 }
 
 /** The model → the blob the server stores ('' = never set and everything off), or the refusal in words. */
 export function collectAdsbFeed(m: AdsbFeedModel): { blob: string; error?: undefined } | { blob?: undefined; error: string } {
-  const feeds: { host: string; port: number; on: boolean; uuid?: string }[] = [];
+  const feeds: { host: string; port: number; on: boolean; uuid?: string; own?: boolean }[] = [];
   for (const r of m.rows) {
     if (r.preset && !r.on) continue;
     const host = String(r.host || '').trim();
@@ -59,15 +63,20 @@ export function collectAdsbFeed(m: AdsbFeedModel): { blob: string; error?: undef
     const u = String(r.uuid || '').trim();
     if (u && !UUID_RE.test(u)) return { error: `the station UUID for ${host} is not a UUID (8-4-4-4-12 hex)` };
     if (m.push && r.on && r.preset && r.preset.uuid === 'paste' && !u) return { error: `${r.preset.name} needs the station UUID from your station page there` };
-    const f: { host: string; port: number; on: boolean; uuid?: string } = { host, port: pt, on: !!r.on };
+    const f: { host: string; port: number; on: boolean; uuid?: string; own?: boolean } = { host, port: pt, on: !!r.on };
     if (u) f.uuid = u.toLowerCase();
+    if (r.own) f.own = true;   // ★★★ b101-setup-parity the page's afBlob, the same order
     feeds.push(f);
   }
   if (feeds.length > 8) return { error: 'at most 8 flight-tracking sites' };
   const p = Number(m.port);
   if (m.serve && !(p >= 1024 && p <= 65535 && Math.floor(p) === p)) return { error: 'the Beast port must be a whole number from 1024 to 65535' };
   if (!m.serve && !m.push && !feeds.length && !m.wasSet) return { blob: '' };
-  return { blob: JSON.stringify({ serve: !!m.serve, port: p >= 1024 && p <= 65535 ? p : 30005, open: !!m.open, push: !!m.push, feeds }) };
+  // ★★★ b101-setup-parity the page's afBlob key for key (serveOwn only when set, before feeds), so a save from either keeps it
+  const o: any = { serve: !!m.serve, port: p >= 1024 && p <= 65535 ? p : 30005, open: !!m.open, push: !!m.push };
+  if (m.serveOwn) o.serveOwn = true;
+  o.feeds = feeds;
+  return { blob: JSON.stringify(o) };
 }
 
 /** Could this radio feed at all? Only where it can run ADS-B: never an Airspy HF+ (it stops near 260 MHz) or an Icom (a

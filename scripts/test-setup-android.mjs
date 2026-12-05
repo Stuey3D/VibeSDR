@@ -113,7 +113,9 @@ for (const c of CASES) {
     .filter((e) => e.type !== 'hidden' && !hiddenByPrune(e) && !inHiddenModal(e) && !supSet.has(governing(e)));
   ok(left.length === 0, `${c.name}: no control the phone does not offer is left (${left.map((e) => '#' + (e.id || governing(e) || e.tagName)).slice(0, 12).join(' ')})`);
   // ★ The radio decides: the controls of OTHER radios are gone.
-  const isCtrl = (el) => /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.classList.contains('mode');
+  // ★ b101-setup-parity a hidden input is a carrier, not a control (b101: antennaMap became one — its rules are the Antenna
+  //   ports rows now), exactly as the "no control left" check above already treats it.
+  const isCtrl = (el) => (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.type !== 'hidden') || el.classList.contains('mode');
   const notHere = ALL.filter((id) => !supSet.has(id) && doc.getElementById(id) && isCtrl(doc.getElementById(id)) && !hiddenByPrune(doc.getElementById(id)) && !inHiddenModal(doc.getElementById(id)));
   ok(notHere.length === 0, `${c.name}: no other radio's control survives${notHere.length ? ' — ' + notHere.join(' ') : ''}`);
   // ★★★ beta96 no Simple / Advanced on the phone any more: with the web client OFF (no admin page) the admin-page rows hide,
@@ -127,7 +129,7 @@ for (const c of CASES) {
 
 // ── Specific promises, by radio ──
 {
-  const vis = (doc, id) => !!doc.getElementById(id) && !hiddenByPrune(doc.getElementById(id));
+  const vis = (doc, id) => !!doc.getElementById(id) && doc.getElementById(id).type !== 'hidden' && !hiddenByPrune(doc.getElementById(id));
   const rtl = render({ driver: 'rtl', tunnel: true }).doc;
   ok(vis(rtl, 'ppm') && vis(rtl, 'adsb256') && vis(rtl, 'rtlAgc') && vis(rtl, 'androidTunerBw') && vis(rtl, 'androidDsFixed'), 'RTL: ppm, ADS-B 2.56, VibeAGC, the IF filter and the fixed branch are offered');
   ok(!vis(rtl, 'ppb') && !vis(rtl, 'icomBaud') && !vis(rtl, 'antennaMap'), 'RTL: no HF+ calibration, Icom settings or RSP socket map');
@@ -139,7 +141,7 @@ for (const c of CASES) {
   const lite = render({ driver: 'hackrf', lite: true, tunnel: false }).doc;
   ok(!vis(lite, 'rawIqOn') && vis(lite, 'dabScanLabels') && !vis(lite, 'dirList'), 'Lite without the tunnel: no raw IQ, the DAB label scan, no listing');
   const rsp = render({ driver: 'sdrplay', tunnel: true }).doc;
-  ok(vis(rsp, 'rfNotch') && vis(rsp, 'rspVibeAgc') && vis(rsp, 'antennaMap') && vis(rsp, 'ppm') && !vis(rsp, 'adsb256'), 'RSP: its card, sockets by band and ppm; none of the RTL\'s');
+  ok(vis(rsp, 'rfNotch') && vis(rsp, 'rspVibeAgc') && vis(rsp, 'antennaPortLocked') && vis(rsp, 'ppm') && !vis(rsp, 'adsb256'), 'RSP: its card, sockets by band and ppm; none of the RTL\'s');
   // ★★★ b101 (audit 12-05) Decode everything in range and the heat rule reach the phone's page (they were pruned in silence)
   const ev = ['bgEverything', 'bgFamCentre', 'bgFamRate', 'bgFamList', 'bgLockedRun', 'bgLockedWait'];
   ok(ev.every((id) => vis(rtl, id) && vis(rsp, id) && vis(ahf, id) && vis(lite, id)), 'Decode everything in range: on the phone\'s page for every radio but an Icom, Lite too');
