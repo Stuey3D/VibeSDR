@@ -4221,6 +4221,9 @@ public:
      *  handed: the total gain (dB) the AGC — and in synchronous AM the carrier levelling — applied to that block's audio,
      *  and the AM family's carrier level (dB, input units; NaN for every other mode). */
     float  audioGainDb() const { return audioGainDb_.load(std::memory_order_relaxed); }
+    /** ★★ b102 the same readout for the Binaural AM SIDE PAIR (setBinauralPair): its own linked AGC × detector level ×
+     *  its own leveller — the gain the listener NR on the pair's ears must be told, not the mono's. */
+    float  pairAudioGainDb() const { return pairAudioGainDb_.load(std::memory_order_relaxed); }
     float  carrierDb() const { return carrierDb_.load(std::memory_order_relaxed); }
     /** ★★★ b101 THE METER'S DISPLAY SNR (SnrPeakMeter: peak over floor at a fixed 100 Hz RBW, off this pipeline's own
      *  baseband) — `sig.snrPk`. Display only: squelch, Adaptive NR and the decoders keep the channel SNR. NaN = none yet
@@ -4353,6 +4356,7 @@ private:
     /** ★★ V12 the AM family's detector (plain AM included — with auto bandwidth off it IS AmDemod). */
     std::unique_ptr<SyncAm> sync_;
     std::atomic<float> audioGainDb_{0.0f}, carrierDb_{NAN};   // see audioGainDb()
+    std::atomic<float> pairAudioGainDb_{0.0f};               // see pairAudioGainDb()
     void publishNrLevels_(float agcGain);
     std::atomic<double> apbOpenHz_{0.0};   // ★★★ b101 setAutoPassbandOpen
     /** The width the SSB chain is built / retuned for: the listener's, or AUTO's open ceiling (setAutoPassbandOpen). */

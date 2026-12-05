@@ -2298,7 +2298,12 @@ void RxPipeline::pairTail_(int nc, int monoN) {
     agcP_.gainsFor(pairLink_.data(), nc);
     for (int i = 0; i < nc; ++i) { l[i] *= pairLink_[i]; r[i] *= pairLink_[i]; }
     agcP_.guard();
-    (void)agcP_.takeMeanGain();
+    {   // ★★ b102 the pair's own gain readout (the NR on its ears must follow this, not the mono's AGC)
+        float gp = agcP_.takeMeanGain();
+        if (syncP_) gp *= syncP_->levelGain();
+        const float gdbP = gp > 0.0f ? 20.0f * std::log10(gp) : 0.0f;
+        pairAudioGainDb_.store(std::isfinite(gdbP) ? gdbP : 0.0f, std::memory_order_relaxed);
+    }
     pairOutL_.resize(resampPL_->maxOut(nc)); pairOutR_.resize(resampPR_->maxOut(nc));
     const int na = resampPL_->process(l, nc, pairOutL_.data());
     const int nb = resampPR_->process(r, nc, pairOutR_.data());
@@ -2329,7 +2334,8 @@ void RxPipeline::pairTail_(int nc, int monoN) {
         hissP_.process(L, no, true, R);
     } else if (hissP_.family() != HissEase::Family::Off) hissP_.setFamily(HissEase::Family::Off);
     cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter — as on the own pipeline
-    levStep_(levP_, levPLive_, syncP_.get(), L, R, no);   // ★★ b102 the loudness leveller, last — as on the own pipeline
+    levStep_(levP_, levPLive_, syncP_.get(), L, R, no);
+    if (levPLive_) pairAudioGainDb_.store(pairAudioGainDb_.load(std::memory_order_relaxed) + levP_.gainDb(), std::memory_order_relaxed);   // ★★ b102 the loudness leveller, last — as on the own pipeline
     pairIlv_.resize((size_t)no * 2);
     interleave2(L, R, pairIlv_.data(), no);
     pairN_ = no;

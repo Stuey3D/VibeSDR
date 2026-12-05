@@ -24762,7 +24762,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (!fs.nr) fs.nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
                     if (fs.nr->strength() != gr.w.st) fs.nr->setStrength(gr.w.st);
                     fs.nr->setBroadcastHint((tag.side.flags & kBroadcast) != 0);
-                    fs.nr->setInputGainDb(tag.side.gainDb);
+                    // ★★ b102 the pair's ears carry the PAIR's AGC + leveller gain, not the mono's (tag.side is the mono's)
+                    fs.nr->setInputGainDb(gr.w.bam ? srcRx.pairAudioGainDb() : tag.side.gainDb);
                     fs.nr->setCarrierDb(tag.side.carrierDb);
                     fs.nr->setAuto(gr.w.au);
                     fs.nr->setChannelSnrDb(tag.side.snrDb);
