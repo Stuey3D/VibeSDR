@@ -3408,6 +3408,16 @@ export abstract class VibeServerWsClient {
           autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         });
       }
+      /* ★★★ b101 VFO A's NR + auto notch, as the server runs them for THIS listener (the server records them on either NR
+       *  route, so the report is the truth on the client route too). Before this the app never read them: a relaunch drew
+       *  the saved NR level and lit NRxx while the server's NR was off. PAINT ONLY in the screen — never re-sent (the
+       *  2026-11-24 echo ring). */
+      if (typeof msg.nr === 'boolean') {
+        const st = Number(msg.nrStrength);
+        this.callbacks.onNrState?.({ nr: msg.nr, nrStrength: typeof msg.nrStrength === 'number' && Number.isFinite(st) ? st : undefined,
+                                     nrAuto: typeof msg.nrAuto === 'boolean' ? msg.nrAuto : undefined,
+                                     notch: typeof msg.notch === 'boolean' ? msg.notch : undefined });
+      }
       // ★★ b101 BINAURAL AM / I/Q — only when the server sends the key (absent = an older server: neither row is drawn).
       { const bc = parseBinauralCaps(msg.binaural); if (bc) this.callbacks.onBinauralCaps?.(bc); }
       // ★★★ DE-EMPHASIS AND STEREO, AS THE SERVER RUNS THEM (from 11.0.4). The app used to draw the

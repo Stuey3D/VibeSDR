@@ -1035,7 +1035,7 @@ export default function AudioSheet({
               <VfoBalanceRow balance={vfoRows.balance ?? 0} onBalance={vfoRows.onBalance}
                              colourA={vfoRows.colourA} colourB={vfoRows.colourB} />
               <Text style={st.iqNote}>
-                Turn the louder VFO down — a broadcast station against an SSB contact. Slide towards the one you want to hear more of: the other is turned down (nothing is ever turned up), and all the way over plays that VFO on its own, in both ears. Works with VFO STEREO on or off.
+                Turn the louder VFO down — a broadcast station against an SSB contact. Slide towards the one you want to hear more of: the other is turned down (nothing is ever turned up), and all the way over plays that VFO on its own, in both ears. Works with VFO A/B STEREO on or off.
               </Text>
             </>)}
           </>) : onLocalSquelch ? (
@@ -1251,7 +1251,7 @@ export default function AudioSheet({
                   a11y={binaural ? 'Binaural Tuning on. Tap to turn off.' : 'Binaural Tuning off. Tap to turn on.'} />
               </View>
               <Text style={st.iqNote}>
-                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.{(onBinauralAm || onBinauralIq) ? ` With ${onBinauralAm ? 'Binaural AM' : 'Binaural I/Q'} on as well, this places the signal while you tune and hands over to it once you are on the signal.` : ''}{onVfoStereo ? ' A second VFO on screen takes over (VFO STEREO).' : ''}
+                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.{(onBinauralAm || onBinauralIq) ? ` With ${onBinauralAm ? 'Binaural AM' : 'Binaural I/Q'} on as well, this places the signal while you tune and hands over to it once you are on the signal.` : ''}{onVfoStereo ? ' A second VFO on screen takes over (VFO A/B STEREO).' : ''}
               </Text>
             </View>
           )}
@@ -1289,7 +1289,7 @@ export default function AudioSheet({
           {onVfoStereo && (
             <View style={{ marginTop: 2 }}>
               <View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 78 }]}>VFO STEREO</Text>
+                <Text style={[st.bwLabel, { width: 120 }]} numberOfLines={1}>VFO A/B STEREO</Text>
                 <View style={{ flex: 1 }} />
                 <Toggle label={vfoStereo ? 'ON' : 'OFF'} on={vfoStereo} onPress={() => onVfoStereo(!vfoStereo)}
                   a11y={vfoStereo ? 'VFO stereo on. Tap to put both VFOs in both ears.' : 'VFO stereo off. Tap to put each VFO in its own ear.'} />

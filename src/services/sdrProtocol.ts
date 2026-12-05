@@ -470,6 +470,9 @@ export interface SDRCallbacks {
   /** ★★ b101 BINAURAL AM / I/Q — hwinfo's `binaural` (services/binauralModes.ts), THIS listener's. Called only when the
    *  server sends the key: one that never does (older VibeServer, any other backend) draws neither row. */
   onBinauralCaps?: (caps: BinauralCaps) => void;
+  /** ★★★ b101 THIS listener's NR (VFO A) and auto notch as the SERVER runs them — hwinfo `nr` / `nrStrength` / `nrAuto` /
+   *  `notch` (the web's onDspState). `nrAuto` undefined = a server without Adaptive NR (no button is drawn). */
+  onNrState?: (s: { nr: boolean; nrStrength?: number; nrAuto?: boolean; notch?: boolean }) => void;
   /** ★★★ FM de-emphasis (SECONDS: 0, 50e-6, 75e-6) and stereo as the SERVER is running them. Each is
    *  undefined when the server did not state it — an older server, where the control keeps its default. */
   onHwAudio?:   (s: { deemph?: number; stereo?: boolean }) => void;

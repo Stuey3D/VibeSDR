@@ -9113,8 +9113,10 @@ function mainsActsHere(): boolean { const m = spec?.mode ?? ''; return isAmFamil
 function mainsPrefHz(): 50 | 60 | undefined { const v = prefs()['mainsHz']; return v === 50 || v === 60 ? v : undefined; }
 function mainsPaint() {
   const row = document.getElementById('enRow'), note = document.getElementById('enNote');
-  if (row) row.hidden = srvMains === undefined;
-  if (note) note.hidden = srvMains === undefined;
+  // ★★ b101 (audit 12-05, AGENTS.md: no inert controls) shown only where the server applies it — the AM family and SSB
+  const shown = srvMains !== undefined && mainsActsHere();
+  if (row) row.hidden = !shown;
+  if (note) note.hidden = !shown;
   if (!srvMains) return;
   if (Date.now() - (recentPress.get('enBtn') ?? 0) < 4000) return;   // ★ a press outranks a report already in flight
   setToggleTo('enBtn', srvMains.on);
@@ -9144,6 +9146,7 @@ function mainsWire() {
 }
 function amSyncSync() {
   notchPaint();   // ★★ b101 called on every mode change too: the AUTO NOTCH key follows the family
+  mainsPaint();   // ★★ b101 …and ELECTRIC NOTCH's row (the AM family and SSB only)
   const el = document.getElementById('mAmSync');
   if (!el) return;
   // ★★ b101 two lines (lock, notch) — the passband edges live in the readout over the SNR now

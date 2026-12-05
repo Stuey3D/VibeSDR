@@ -1660,6 +1660,36 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [hwNrLive,      setHwNrLive]      = useState(-1);
   const hwNrAutoRef = useRef(false);
   const [hwNotch,       setHwNotch]       = useState(false);  // auto notch — LOCAL (shim)
+  /* ★★★ b101 VFO A's NR + auto notch ON A REMOTE VIBESERVER, as the web does (onDspState + its connect restore): the server's
+   *  hwinfo report (onNrState) is PAINTED, and the remembered level / Adaptive / notch are stated ONCE a connection, when
+   *  both the report and this device's saved blob are in. Before this the app restored the level into the slider only, never
+   *  told the server, and never read its report — after a relaunch NRxx was lit with the server's NR off (audit 12-05). */
+  const [nrAutoOffered, setNrAutoOffered] = useState(false);   // ★ hwinfo carries nrAuto: this server HAS Adaptive NR
+  const nrSentRef = useRef(false);
+  const nrRestoredRef = useRef(false);
+  const nrPressAt = useRef(0);
+  const nrReportRef = useRef<{ nr: boolean; nrStrength?: number; nrAuto?: boolean; notch?: boolean } | null>(null);
+  const hwNrLevelRef = useRef(0);
+  const hwNotchRef = useRef(false);
+  useEffect(() => { hwNrLevelRef.current = hwNrLevel; }, [hwNrLevel]);
+  useEffect(() => { hwNotchRef.current = hwNotch; }, [hwNotch]);
+  const restateNrRef = useRef<() => void>(() => {});
+  restateNrRef.current = () => {
+    const rep = nrReportRef.current;
+    if (!rep || nrSentRef.current || !nrRestoredRef.current) return;
+    nrSentRef.current = true;
+    const c = client.current as { setNrEnabled?: (on: boolean, strength?: number, auto?: boolean) => void; setNotch?: (on: boolean) => void } | null;
+    const lvl = hwNrLevelRef.current, st = nrStrengthOfLevel(lvl);
+    const hasAuto = rep.nrAuto !== undefined;
+    const auto = hasAuto && hwNrAutoRef.current && lvl > 0;
+    const nrDiffers = (lvl > 0) !== rep.nr
+      || (lvl > 0 && rep.nrStrength !== undefined && Math.abs(st - rep.nrStrength) > 0.02)
+      || (hasAuto && auto !== rep.nrAuto);
+    if (nrDiffers) c?.setNrEnabled?.(lvl > 0, st, hasAuto ? auto : undefined);
+    if (rep.notch !== undefined && hwNotchRef.current !== rep.notch) c?.setNotch?.(hwNotchRef.current);
+    nrPressAt.current = Date.now();   // ★ reports already in flight predate this
+    hwNrAutoRef.current = auto; setHwNrAuto(auto);
+  };
   /* ★★ b101 THE WHISTLE NOTCH (Stuart 12-04: the LMS auto notch takes held notes out of AM music). A VibeServer that
    *  reports `hetNotch` runs a carrier-aware heterodyne canceller in the AM family — ON by default, acting only where the IQ
    *  shows a neighbour's carrier and its beat is in the audio — and no LMS notch there. So in the AM family the AUTO NOTCH
@@ -1842,6 +1872,11 @@ export default function SDRScreen({ route, navigation }: Props) {
         setHwStereo(serverAudioRef.current.stereo ?? true);
       } else { setHwDeemph(deemph); setHwStereo(stereo); }
       setHwSquelch(sql); setHwNrLevel(nrLvl); setHwNotch(notch);
+      // ★★★ b101 Adaptive NR is remembered with the level (onNrAuto), and the remembered set is stated to a remote server
+      //     once its report is in (restateNrRef) — the refs now, so a report that beat this restore is answered at once.
+      { const au = prefs.nrAuto === true && nrLvl > 0;
+        hwNrLevelRef.current = nrLvl; hwNotchRef.current = notch; hwNrAutoRef.current = au; setHwNrAuto(au);
+        nrRestoredRef.current = true; restateNrRef.current(); }
       /* ★★★ A REMOTE SERVER'S HARDWARE IS NOT RESTORED FROM HERE AT ALL — not into the panel and
        *  not into LocalHw, which is THIS PHONE's engine (and, if the phone is serving, its served
        *  radio). The server states its own gain, AGC, rate, bias-T, ppm and direct sampling in
@@ -1993,7 +2028,7 @@ export default function SDRScreen({ route, navigation }: Props) {
        *     them off. The objection was never to remembering — it was to remembering in silence.
        *     ("with indication we can have persistant NR/NB/AN options".)
        *  ★ An Airspy owner reported the missing persistence the same day, from the other side. */
-      nrLevel: hwNrLevel, notch: hwNotch,
+      nrLevel: hwNrLevel, notch: hwNotch, nrAuto: hwNrAuto,   // ★★★ b101 Adaptive NR remembered too
       /* ★★★ AND THE AIRSPY'S GAIN MODE — see aspWantModeRef for the report. Written HERE, in the
        *  effect that fires on the state change, so the choice is on disk the moment it is made:
        *  there is no later event that would retry it, and the listener leaving for the server list
@@ -2003,7 +2038,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       aspGainMode: aspGainMode,
     })).catch(() => {});
   }, [isLocal, localHwKey, hwSavedBlob, hwDeemph, hwStereo, canConvert, converter, hwSquelch,
-      fmNr, fmIms, fmCeq, fmNb, fmNbx, fmAutoBw, hwNrLevel, hwNotch, aspGainMode]);
+      fmNr, fmIms, fmCeq, fmNb, fmNbx, fmAutoBw, hwNrLevel, hwNotch, hwNrAuto, aspGainMode]);
 
   // VibeServer (remote shim): hardware controls ride the WS to the serving device
   // instead of the (non-existent) local dongle. localHost set = remote session.
@@ -2444,7 +2479,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     else if (rc) rc.setSquelchDb?.(eff); else LocalHw?.setSquelch?.(vsSqlOn(eff), eff);
   }, [LocalHw, hwClient]);
   const onLocalNR = useCallback((level: number) => {
-    setHwNrLevel(level);
+    setHwNrLevel(level); nrPressAt.current = Date.now();   // ★★★ b101 the server's next reports may predate this
     const rc = hwClient();
     /* ★★★ THE SLIDER TOPPED OUT EXACTLY AT THE BOUNDARY, so its whole travel sat in the half of the
      *     range that barely changes the sound — it behaved like an on/off switch (Stuart,
@@ -2469,7 +2504,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ The Adaptive NR button: lights while on; the slider itself never moves. */
   const onNrAuto = useCallback((on: boolean) => {
     if (on && hwNrLevel <= 0) return;   // ★★★ NR off = nothing to adapt (AudioSheet flashes the slider instead)
-    setHwNrAuto(on); hwNrAutoRef.current = on; setHwNrLive(-1);
+    setHwNrAuto(on); hwNrAutoRef.current = on; setHwNrLive(-1); nrPressAt.current = Date.now();
     const rc = hwClient();
     if (rc) rc.setNrEnabled?.(hwNrLevel > 0, nrStrengthOfLevel(hwNrLevel), on);
   }, [hwClient, hwNrLevel]);
@@ -2491,7 +2526,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => clearInterval(t);
   }, [hwNrAuto, hwNrLevel, hwClient]);
   const onLocalNotch = useCallback((on: boolean) => {
-    setHwNotch(on);
+    setHwNotch(on); nrPressAt.current = Date.now();
     const rc = hwClient();
     if (rc) rc.setNotch?.(on); else LocalHw?.setNotch?.(on);
     if (rc && hetNotchKnown) hetNotchOnly(on);   // ★★★ b101 one AUTO NOTCH: the whistle notch follows (onHetNotch)
@@ -8828,6 +8863,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
         mainsSentRef.current = false;      // ★★ b101 …and ELECTRIC NOTCH: a new session starts OFF — restate the remembered
+        nrSentRef.current = false; nrReportRef.current = null;   // ★★★ b101 …and NR / Adaptive / notch: a new session starts OFF
         hetNotchSentRef.current = false;   // ★★ b101 …and the whistle notch: a new session starts ON — restate a remembered OFF   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
@@ -9843,6 +9879,20 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       /* ★★ b101 BINAURAL AM / I/Q — the server's word on every hwinfo; the remembered choice stated ONCE a connection
        *  (binauralRestate). A report within 4 s of a press (or the restate) may predate it, so the press's state stands. */
+      /* ★★★ b101 VFO A's NR / Adaptive / notch, the server's word (see restateNrRef). Stated once; after that PAINTED, never
+       *  re-sent, and a report within 4 s of a press may predate it. */
+      onNrState: (st) => {
+        if (destroyed.current) return;
+        if (st.nrAuto !== undefined) setNrAutoOffered(true);
+        nrReportRef.current = st;
+        if (!nrSentRef.current) { restateNrRef.current(); return; }
+        if (Date.now() - nrPressAt.current < 4000) return;
+        const lvl = nrLevelOfReport(st.nr, st.nrStrength);
+        if (lvl !== hwNrLevelRef.current) { hwNrLevelRef.current = lvl; setHwNrLevel(lvl); }
+        const au = st.nrAuto === true && lvl > 0;
+        if (st.nrAuto !== undefined && au !== hwNrAutoRef.current) { hwNrAutoRef.current = au; setHwNrAuto(au); }
+        if (st.notch !== undefined && st.notch !== hwNotchRef.current) { hwNotchRef.current = st.notch; setHwNotch(st.notch); }
+      },
       onBinauralCaps: (caps) => {
         if (destroyed.current) return;
         let shown = caps;
@@ -16741,9 +16791,10 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ b101 12-04 BINAURAL (renamed BINAURAL TUNING) + BINAURAL AM / I/Q: named here — Binaural Tuning's row is drawn
       //    wherever binauralModeOk (not DAB, not an Icom); AM / I/Q only on a VibeServer in a mode its hwinfo `binaural`
       //    lists. The whole sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
+      // ★★ b101 12-05 ADAPTIVE NR (the button beside the NR slider, only where hwinfo has nrAuto) + AUTO NOTCH named (audit).
       // ★★ b101 12-04 ELECTRIC NOTCH (a new AudioSheet row under AUTO NOTCH, VibeServer only): named here; the whole
       //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch, binaural rows) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch and every noise reduction option \u2014 on a VibeServer, Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
@@ -18486,10 +18537,10 @@ export default function SDRScreen({ route, navigation }: Props) {
            * ★ NB covers either blanker the listener can switch on; they do not distinguish them
            *   when asking "why does this sound odd", and two letters would not fit anyway.
            *   `fmNbx` is every mode BUT WFM, so it is not offered — or claimed — on broadcast FM. */
-          dspNr={hwNrLevel > 0 || serverNrOn /* ★★ b101 a server's own NR lights it too (its mark + NR) */}
+          dspNr={((hwNrLevel > 0 || serverNrOn) && status.mode !== 'wfm') /* ★★ b101 a server's own NR lights it too; never on broadcast FM (the web's bcastFm) */}
           dspNb={((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn}
           dspAn={/* ★★ b101 AM family: the whistle notch IS the auto notch there (Stuart 12-04: AN missing) */
-            hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
+            status.mode !== 'wfm' && (hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch))}
           onFreqTap={onFreqOpen}
           onModeTap={onModeOpen}
           freqUnit={freqUnit}
@@ -19880,13 +19931,13 @@ export default function SDRScreen({ route, navigation }: Props) {
         sqlAutoOk={sqlAutoOk}
         localSquelch={hwSquelch}         onLocalSquelch={isLocal && !icom ? onLocalSquelch : undefined}   /* ★ an Icom: the radio squelches, not us */
         localNR={hwNrLevel}              onLocalNR={isLocal ? askWrap(onLocalNR) : undefined}
-        nrAuto={hwNrAuto} onNrAuto={isRemoteShim ? onNrAuto : undefined}
+        nrAuto={hwNrAuto} onNrAuto={isRemoteShim && nrAutoOffered ? onNrAuto : undefined /* ★★★ b101 only where hwinfo says the server has it */}
         kiwiSquelch={kiwiSquelch}        onKiwiSquelch={isKiwi ? onKiwiSquelch : undefined}
         fmSquelch={fmSquelch}            onFmSquelch={onFmSquelch}
         isFmMode={status.mode === 'fm' || status.mode === 'nfm'}
         notchOn={hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
         onNotch={hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch)}
-        electricNotch={mainsKnown ? { on: mainsOn, hz: mainsHz, onToggle: onMainsNotch, onHz: onMainsHz } : undefined}   /* ★★ b101 */
+        electricNotch={mainsKnown && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb') /* ★★ b101 only where the server applies it (AGENTS.md) */ ? { on: mainsOn, hz: mainsHz, onToggle: onMainsNotch, onHz: onMainsHz } : undefined}   /* ★★ b101 */
         /* ★ V12 binaural tuning — offered only where an offset source exists: never DAB (or any whole-profile
              mode). (FM-DX is not this screen — it has no spectrum to read, and no row.) */
         binaural={binaural}
