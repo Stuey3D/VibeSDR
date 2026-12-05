@@ -1074,7 +1074,7 @@ function drawList(servers) {
       return `<div class="rad"><span><b>${esc(r.name || r.driver || 'Radio')}</b>${dab}</span><span class="rng">${rng}</span>${st}</div>`;
     }).join('');
     const url = s.address ? `https://${s.address}` : (s.url || 'https://vibeserver.vibesdr.net');
-    return `<div class="srv"><div class="srv-h"><a href="${esc(url)}" rel="noopener"><b>${esc(s.name)}</b></a><span class="where">${esc(where)}</span>${s.temporary ? '<span class="lbl" style="color:var(--temp)">temporary</span>' : ''}<span class="host">${esc(host)}</span></div>${rows}</div>`;
+    return `<div class="srv"><div class="srv-h"><a href="${esc(url)}" rel="noopener"><b>${esc(s.name)}</b></a><span class="where">${esc(where)}</span>${s.temporary ? '<span class="lbl" style="color:var(--temp)">temporary</span>' : ''}${s.onTour === true ? `<span class="lbl" style="color:#e8c66a" title="Away from its usual home, listed where it is now">on tour${/^[A-Z]{2}$/.test(s.homeCountry || '') && names ? ` \u00b7 home ${esc(names.of(s.homeCountry))}` : ''}</span>` : ''}<span class="host">${esc(host)}</span></div>${rows}</div>`;
   }).join('');
   note.textContent = (more > 0 ? `${more} more ${more === 1 ? 'server is' : 'servers are'} listed on the directory. ` : '') + 'Live from the directory. Occupancy is what each server reports; a single-listener radio is one person at a time.';
 }

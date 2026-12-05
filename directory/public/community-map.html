@@ -253,9 +253,13 @@ const RADIO_PATHS = (col) => `<rect x="3" y="8.5" width="18" height="12.5" rx="1
   + `<path d="M14.2 11.6v6.4M16.8 11.6v6.4M19.2 11.6v6.4"/><path d="M14.6 8.5 19.3 3.2"/>` + (col ? `<circle cx="8.6" cy="14.8" r="1" fill="${col}" stroke="none"/>` : '');
 const LOCK_PATHS = (col) => `<rect x="5" y="10.5" width="14" height="10.5" rx="2"${col ? ` fill="${col}" fill-opacity=".22"` : ''}/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"/>`
   + (col ? `<circle cx="12" cy="15.8" r="1.2" fill="${col}" stroke="none"/>` : '');
+/* ★★ b101 ON TOUR — index.html tourGlyph: a big parasol over a small radio, in the receiver's STATE colour (never a colour of
+ *  its own, so it still says free / full / temporary / not responding). */
+const TOUR_PATHS = (col) => `<path d="M3 10a9 7 0 0 1 18 0z"/><path d="M12 10v11"/><path d="M7.5 10c0-3 1.5-5.5 4.5-7M16.5 10c0-3-1.5-5.5-4.5-7"/>`
+  + `<rect x="14" y="15" width="7" height="5" rx="1"/><path d="M19 15l1.5-2.5"/>` + (col ? `<circle cx="16.3" cy="17.5" r=".8" fill="${col}"/>` : '');
 function RX_SVG(s, sel) {
   const st = CM.stateOf(s), pin = !!s.pin && !s.unreachable;
-  const col = pin ? '#ffd23f' : STATE_COL[st.cls] || STATE_COL.unknown, P = pin ? LOCK_PATHS : RADIO_PATHS;
+  const col = pin ? '#ffd23f' : STATE_COL[st.cls] || STATE_COL.unknown, P = pin ? LOCK_PATHS : s.onTour === true ? TOUR_PATHS : RADIO_PATHS;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="-1 -1 26 26">`
     + (sel ? `<rect x="-0.5" y="-0.5" width="25" height="25" rx="5" fill="rgba(255,184,51,0.30)" stroke="#ffb833" stroke-width="1.5"/>` : '')
     + `<g fill="none" stroke="rgba(0,0,0,0.85)" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">${P('')}</g>`
@@ -816,7 +820,7 @@ function drawReceivers() {
     // ★ a server sharing no layer right now is never asked (nothing to fetch), so it is not "loading…" (Stuart 11-26, the Sony)
     const loading = !DATA.has(s.id) && !s.unreachable && CM.serverLayers(s).length > 0;
     return `<div class="rxRow${s.id === selected ? ' sel' : ''}${s.unreachable ? ' down' : ''}" role="button" tabindex="0" data-navrow data-id="${esc(s.id)}">`
-      + `<div><div class="nm">${s.pin ? '🔒 ' : ''}${esc(s.name)}</div><div class="where">${esc(s.country || '')}${s.grid ? ' · ' + esc(s.grid) : ''}</div></div>`
+      + `<div><div class="nm">${s.pin ? '🔒 ' : ''}${esc(s.name)}</div><div class="where">${esc(s.country || '')}${s.grid ? ' · ' + esc(s.grid) : ''}${s.onTour === true ? ' · On tour' + (/^[A-Z]{2}$/.test(s.homeCountry || '') ? ' · home ' + esc(s.homeCountry) : '') : ''}</div></div>`
       + `<div class="acts">${u ? `<a class="listen" href="${esc(u)}" target="_blank" rel="noopener noreferrer">LISTEN</a>` : ''}`
       + `<button type="button" class="btn chip" data-only="${esc(s.id)}" aria-pressed="${F.server === s.id}" title="Show only what this receiver heard">ONLY THIS</button></div>`
       + `<div class="now">${s.unreachable ? esc(s.why || 'not responding') : loading ? 'loading…' : c ? `${c} on the map now` : 'nothing on the map right now'}</div>`
@@ -1116,6 +1120,7 @@ function keyHtml() {
   let h = sec('RECEIVERS') + kr(RX_SVG({ listeners: 0, maxListeners: 4 }, false), 'A receiver sharing to this map, at the centre of its grid square — green: a free slot')
     + kr(RX_SVG({ listeners: 4, maxListeners: 4 }, false), 'Red: full (no free slot)') + kr(RX_SVG({ temporary: true }, false), 'Blue: a temporary share')
     + kr(RX_SVG({ unreachable: true }, false), 'Grey: not responding') + kr(RX_SVG({ pin: true }, false), 'The padlock: a PIN is needed to listen')
+    + kr(RX_SVG({ listeners: 0, maxListeners: 4, onTour: true }, false), 'The parasol: on tour, away from its usual home (same colours)')
     + kr(RX_SVG({ listeners: 0, maxListeners: 4 }, true), 'Chosen (in the RECEIVERS list)');
   const air = ['adsb', 'acars', 'vdl2', 'hfdl'].filter((m) => on.has(m));
   if (air.length) {
