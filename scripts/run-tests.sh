@@ -1462,6 +1462,9 @@ if node --no-warnings scripts/test_faceplate_nixie.ts; then pass=$((pass+1)); el
 if node --no-warnings scripts/test_faceplate_meters.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ b101 the signal bar's overload edge: the raw dBFS figure through the reading's calibration, moving with gain (Stuart 12-02)
 if npx tsx scripts/test_sigBarOvl.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 THE APP'S ONE METER MODEL (sigMeterModel.ts): the bar = the web's S scale; per backend the squelch line sits
+#     where the gate opens and a drag sends exactly the value drawn there (VibeServer raw dBFS, Kiwi/OWRX dBm, UberSDR SNR).
+if node --no-warnings scripts/test_sigMeterModel.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ THE READOUT COMES FIRST, THE TUNING ROW IS NEVER SMALLER THAN THE MENU ROW (2026-10-16, iPhone 12): the
 #     portrait deck at 320–430 pt and tablets, every chassis × meter × shared × TUNE (drums / keys / DAB MUX).
 if node --no-warnings scripts/test_deck_readout_first.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
