@@ -107,11 +107,20 @@ public:
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz
     float progGainDb() const { return progGainDb_; } ///< …weighted by the PROGRAMME (coherent) power: should sit ~0 dB
     float bandCoh() const { return cohNow_; }        ///< power-weighted √C over 300–3500 Hz, de-biased (noise ≈ 0)
+    float binCoh() const { return cohBins_; }        ///< ★★ the bins' mean de-biased √C over 300–3500 Hz, ~2 s (weakness)
+    float weakness() const { return weak_; }         ///< ★★ 0 = a signal the filter can read .. 1 = too weak: stepped aside
+    /** ★★ BENCH ONLY: the weak-signal back-off off (= the filter as first shipped in b102), every instance. */
+    static inline bool sWeakBackoffOffBench = false;
 
 private:
     void freeAll_();
     void frame_();
     void guardStep_(int b0, int b1);
+    void weakStep_(float cBins);
+public:
+    // ★★ the weak-signal back-off (weakStep_): band mean √C at / above kWeakHi = as before; at kWeakLo = stepped aside
+    static constexpr float kWeakHi = 0.30f, kWeakLo = 0.10f, kWeakTauS = 2.0f, kWeakSmoothS = 0.60f, kWeakBins = 4.0f, kWeakTopHz = 5000.0f;
+private:
 
     int rate_ = 48000, n_ = 1024, h_ = 512, k_ = 513, kp_ = 516;
     bool chain_ = false, guard_ = true;
@@ -131,6 +140,8 @@ private:
     // fade guard state
     float carrierDb_ = NAN, carRef_ = NAN, balRef_ = NAN;
     float relax_ = 0, meanGainDb_ = 0, progGainDb_ = 0, cohNow_ = 0;
+    float *gs_ = nullptr, *gw_ = nullptr, *lc_ = nullptr, *wl_ = nullptr;          // ★★ weak-signal back-off: the extra-smoothed gain, scratch
+    float cohBins_ = NAN, weak_ = 0, aWeak_ = 0, aGs_ = 0;
     int frames_ = 0;
     float sideK_ = 1.0f;
 };

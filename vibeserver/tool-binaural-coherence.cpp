@@ -178,6 +178,48 @@ int main(int argc, char** argv) {
         std::complex<double> s = 0; for (int k = 0; k < 480; ++k) s += std::complex<double>(iq[i + k]);
         carDb.push_back((float)(20.0 * std::log10(std::abs(s) / 480.0 + 1e-9)));
     }
+    // ★★ b102 WEAK-SIGNAL SWEEP (VIBE_BC_WEAKONLY=1): Binaural AM with the coherence filter as first shipped (TODAY: the
+    //   weak-signal back-off off) vs FIXED, with NR off and with Adaptive NR at the web slider's 75 % (= 0.9375); plus
+    //   Binaural with nothing, Binaural + NR75 without the filter, SAM mono + NR75. analysis/<pre>wk_*.f32 + excerpt WAVs.
+    if (std::getenv("VIBE_BC_WEAKONLY")) {
+        const float kNr75 = 75.0f / 80.0f;
+        const size_t a = (size_t)(startS * 48000);
+        const std::string an = dir + "/analysis"; mkdir(dir.c_str(), 0755); mkdir(an.c_str(), 0755);
+        BinauralCoherence probe(48000); probe.setMode(BinauralCoherence::Mode::Stronger); probe.setBinauralAmChain(true);
+        const size_t lat = (size_t)probe.latency();
+        struct W { const char* name; bool bin, coh, today; float nr; };
+        const W ws[] = { { "bin", true, false, false, -1 }, { "coh_today", true, true, true, -1 }, { "coh_fixed", true, true, false, -1 },
+                         { "nr75_today", true, true, true, kNr75 }, { "nr75_fixed", true, true, false, kNr75 },
+                         { "bin_nr75", true, false, false, kNr75 }, { "sam_nr75", false, false, false, kNr75 }, { "sam", false, false, false, -1 },
+                         { "nr50_today", true, true, true, kNr50 }, { "nr50_fixed", true, true, false, kNr50 } };
+        for (const W& v : ws) {
+            BinauralCoherence::sWeakBackoffOffBench = v.today;
+            Cap c; c.nrAuto = true;
+            // as local_sdr_shim.cpp: the coherence gain handed to the NR, the shipping cap (Adaptive's credit + cap)
+            c.capOn = v.coh; c.capAllowDb = vibedsp::VoiceNR::kStackAllowDb; c.capCeilDb = 0.0f; c.capReNr = false; c.capSpanDb = 0.0f;
+            runPipe(iq, v.bin, bw, c, !v.coh, false, false, v.nr);
+            if (v.coh) for (auto* x : { &c.l, &c.r }) { const size_t n = x->size(); x->erase(x->begin(), x->begin() + (long)std::min(lat, n)); x->resize(n, 0.0f); }
+            const size_t b = std::min(c.l.size(), (size_t)((startS + durS) * 48000));
+            writeF32(an + "/" + pre + "wk_" + v.name + ".f32", c.l, c.r);
+            writeWav2(dir + "/" + pre + "wk_" + v.name + ".wav", c.l, c.r, a, b);
+            if (v.nr > 0) std::fprintf(stderr, "%swk_%s: NR strength in use %.3f (slider %.4f), credit %.1f dB\n", pre.c_str(), v.name,
+                                       c.strN ? c.strSum / c.strN : 0.0, v.nr, c.strN ? c.crSum / c.strN : 0.0);
+            if (std::string(v.name) == "bin") {   // the filter's own read of this station: band √C and the weakness, standalone
+                BinauralCoherence::sWeakBackoffOffBench = false;
+                BinauralCoherence bc(48000); bc.setMode(BinauralCoherence::Mode::Stronger); bc.setBinauralAmChain(true);
+                std::vector<float> l = c.l, r = c.r, cb, wk;
+                for (size_t i = 0; i < l.size(); i += 960) {
+                    bc.process(l.data() + i, r.data() + i, (int)std::min<size_t>(960, l.size() - i));
+                    if (i > 48000 * 3) { cb.push_back(bc.binCoh()); wk.push_back(bc.weakness()); }
+                }
+                auto med = [](std::vector<float> v, double q) { if (v.empty()) return 0.0f; std::sort(v.begin(), v.end()); return v[(size_t)(q * (v.size() - 1))]; };
+                std::fprintf(stderr, "%s: filter's read: bin coh p10 %.3f med %.3f p90 %.3f | weakness p10 %.2f med %.2f p90 %.2f\n", pre.c_str(),
+                             med(cb, 0.1), med(cb, 0.5), med(cb, 0.9), med(wk, 0.1), med(wk, 0.5), med(wk, 0.9));
+            }
+        }
+        BinauralCoherence::sWeakBackoffOffBench = false;
+        return 0;
+    }
     Cap bin, sam, live, pairCap;
     const double tBin = runPipe(iq, true, bw, bin);                    // Binaural AM as b101 shipped it (filter bypassed)
     const double tSam = runPipe(iq, false, bw, sam);

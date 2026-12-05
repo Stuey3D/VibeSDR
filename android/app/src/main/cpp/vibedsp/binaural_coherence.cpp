@@ -52,7 +52,7 @@ void BinauralCoherence::configure(int sampleRate) {
     while (n < (int)std::lround(rate_ * 0.020)) n *= 2;   // ≈ 21 ms: 1024 at 48 kHz (VoiceNR's frame)
     n_ = n; h_ = n / 2; k_ = n / 2 + 1; kp_ = (k_ + 3) & ~3;
     fft_ = pffft_new_setup(n_, PFFFT_REAL);
-    const size_t total = (size_t)n_ * 9 + (size_t)h_ * 2 + (size_t)kp_ * 16 + 64;
+    const size_t total = (size_t)n_ * 9 + (size_t)h_ * 2 + (size_t)kp_ * 20 + 64;
     mem_ = (float*)pffft_aligned_malloc(total * sizeof(float));
     std::memset(mem_, 0, total * sizeof(float));
     float* q = mem_;
@@ -63,7 +63,7 @@ void BinauralCoherence::configure(int sampleRate) {
     lRe_ = take(kp_); lIm_ = take(kp_); rRe_ = take(kp_); rIm_ = take(kp_);
     pLL_ = take(kp_); pRR_ = take(kp_); xRe_ = take(kp_); xIm_ = take(kp_);
     sLL_ = take(kp_); sRR_ = take(kp_); sRe_ = take(kp_); sIm_ = take(kp_);
-    c_ = take(kp_); g_ = take(kp_); gt_ = take(kp_); ga_ = take(kp_);
+    c_ = take(kp_); g_ = take(kp_); gt_ = take(kp_); ga_ = take(kp_); gs_ = take(kp_); gw_ = take(kp_); lc_ = take(kp_); wl_ = take(kp_);
     for (int i = 0; i < n_; ++i) win_[i] = (float)std::sqrt(0.5 - 0.5 * std::cos(2.0 * M_PI * i / n_));   // √Hann: PR at 50 %
     setParams(mode_ == Mode::Stronger ? kStronger : kGentle);
     custom_ = false;
@@ -83,6 +83,8 @@ void BinauralCoherence::setParams(const Params& p) {
     aRefUp_ = onePole(0.5, hop);
     aRefSlow_ = onePole(20.0, hop);
     aWarm_ = onePole(0.3, hop);
+    aWeak_ = onePole(kWeakTauS, hop);
+    aGs_ = onePole(kWeakSmoothS, hop);
     floorLin_ = std::pow(10.0f, p_.floorDb / 20.0f);
     // de-bias: √C of pure noise averages ≈ 0.89 / √Neff; Neff = independent looks in the estimate — the one-pole's
     // equivalent length × the bins averaged, ÷ 1.5 for the √Hann frames' 50 % overlap / leakage correlation.
@@ -113,7 +115,8 @@ void BinauralCoherence::reset() {
     std::memset(inL_, 0, sizeof(float) * n_); std::memset(inR_, 0, sizeof(float) * n_);
     std::memset(olaL_, 0, sizeof(float) * n_); std::memset(olaR_, 0, sizeof(float) * n_);
     std::memset(outL_, 0, sizeof(float) * h_); std::memset(outR_, 0, sizeof(float) * h_);
-    for (int b = 0; b < kp_; ++b) { pLL_[b] = pRR_[b] = xRe_[b] = xIm_[b] = 0.0f; g_[b] = ga_[b] = 1.0f; }
+    for (int b = 0; b < kp_; ++b) { pLL_[b] = pRR_[b] = xRe_[b] = xIm_[b] = 0.0f; g_[b] = ga_[b] = gs_[b] = 1.0f; lc_[b] = -1.0f; }
+    cohBins_ = NAN; weak_ = 0.0f;
     pos_ = 0; frames_ = 0;
     carRef_ = balRef_ = NAN;
     relax_ = 0.0f; meanGainDb_ = progGainDb_ = 0.0f; cohNow_ = 0.0f;
@@ -168,12 +171,16 @@ void BinauralCoherence::frame_() {
     boxMean(pLL_, sLL_, K, w); boxMean(pRR_, sRR_, K, w); boxMean(xRe_, sRe_, K, w); boxMean(xIm_, sIm_, K, w);
     // ── √C, de-biased, → target gain → asymmetric time smoothing ──
     const float ib = 1.0f / (1.0f - bias_);
+    const int b0 = std::max(1, (int)std::lround(300.0 * N / rate_)), b1 = std::min(K - 1, (int)std::lround(3500.0 * N / rate_));
+    double cSum = 0.0;
     for (int b = 0; b < K; ++b) {
         const float den = sLL_[b] * sRR_[b];
         const float num = sRe_[b] * sRe_[b] + sIm_[b] * sIm_[b];
         float c = den > 1e-30f ? std::sqrt(std::min(1.0f, num / den)) : 1.0f;   // silence: no evidence → no cut
         c_[b] = c;
         c = std::max(0.0f, (c - bias_) * ib);
+        if (b >= b0 && b <= b1) cSum += c;
+        lc_[b] = lc_[b] < 0.0f ? c : lc_[b] + aWeak_ * (c - lc_[b]);   // ★★ the bin's own long-term √C (~2 s): the local weakness
         float t = p_.beta == 1.0f ? c : (p_.beta == 0.5f ? std::sqrt(c) : std::pow(c, p_.beta));
         t = std::max(floorLin_, t);
         gt_[b] = t;
@@ -184,8 +191,8 @@ void BinauralCoherence::frame_() {
      *  keeps a line at its own gain; the [1 2 1] still rounds every edge, so no lone bin flickers (musical noise). */
     dilate1(g_, gt_, K);         // gt_ is free now: reuse it as the scratch
     smooth121(gt_, ga_, K);
+    weakStep_((float)(cSum / (double)(b1 - b0 + 1)));
     // ── the fade guard: back off toward unity ──
-    const int b0 = std::max(1, (int)std::lround(300.0 * N / rate_)), b1 = std::min(K - 1, (int)std::lround(3500.0 * N / rate_));
     guardStep_(b0, b1);
     if (relax_ > 1e-4f) {
         const float e = 1.0f - relax_;
@@ -217,6 +224,48 @@ void BinauralCoherence::frame_() {
     std::memmove(olaL_, olaL_ + H, sizeof(float) * (N - H)); std::memset(olaL_ + (N - H), 0, sizeof(float) * H);
     std::memmove(olaR_, olaR_ + H, sizeof(float) * (N - H)); std::memset(olaR_ + (N - H), 0, sizeof(float) * H);
     ++frames_;
+}
+
+/* ★★ THE WEAK-SIGNAL BACK-OFF (Stuart 12-05, local5, a really weak AM station in Binaural + NR: "the underwater sound has
+ * come back … its the binaural that is doing too much"). Below a certain SNR the coherence estimate is mostly its own
+ * noise: per-bin gains wander from frame to frame (swirl, musical noise) and the cut stops telling programme from hiss —
+ * measured on Caroline 648 with a +14 dB floor: programme −12.0 dB, hiss −12.0 dB, i.e. a pure level cut, no gain. So as
+ * the signal weakens the filter, in turn:
+ *   1. smooths its gain far harder — in time (up to kWeakSmoothS) and across frequency (up to ±kWeakBins), so nothing can
+ *      flicker,
+ *   2. cuts less deep (gain^(1 − w)),
+ *   3. steps aside entirely (unity) and leaves the hiss to the listener's NR.
+ * The measure, w (weakness() 0..1): the band's mean per-bin de-biased √C (binCoh(), ~2 s) — the share of the band the
+ * filter can actually read — kWeakHi → 0 (as before), kWeakLo → 1 (aside). Strong and medium stations read well above
+ * kWeakHi (Caroline 648 as captured, 6130): bit-for-bit the same path, w = 0. */
+void BinauralCoherence::weakStep_(float cBins) {
+    if (std::isnan(cohBins_)) cohBins_ = cBins;
+    cohBins_ += (frames_ < (int)(1.5 * rate_ / h_) ? aWarm_ : aWeak_) * (cBins - cohBins_);
+    weak_ = sWeakBackoffOffBench ? 0.0f : clamp01((kWeakHi - cohBins_) / (kWeakHi - kWeakLo));
+    const int K = k_;
+    if (sWeakBackoffOffBench) return;
+    // the LOCAL weakness: each bin's long-term √C, ±kWeakBins wide — where the programme ends (a weak station's even
+    // sidebands ~10 dB over the hiss to ±1.5 kHz, at the floor beyond: 630 kHz, Stuart 12-05) the upper bins read low
+    // and their gain is HELD (smoothed hard) instead of flickering between kept and cut — the underwater swirl. The cut
+    // there stays (it is hiss); only its wander goes. The band's weakness (weak_) is the floor of every bin's.
+    boxMean(lc_, gw_, K, (int)kWeakBins);
+    bool any = weak_ > 0.0f;
+    const int bTop = std::min(K - 1, (int)std::lround(kWeakTopHz * n_ / rate_));   // above the AM audio band: nothing to hold
+    for (int b = 0; b < K; ++b) {
+        wl_[b] = b > bTop ? weak_ : std::max(weak_, clamp01((kWeakHi - gw_[b]) / (kWeakHi - kWeakLo)));
+        any = any || wl_[b] > 0.0f;
+    }
+    if (!any) { for (int b = 0; b < K; ++b) gs_[b] = ga_[b]; return; }   // a strong station: as before, the smoother tracks
+    // 1. time: a one-pole on the gain, its time constant growing with the bin's weakness (none at 0)
+    for (int b = 0; b < K; ++b) gs_[b] += (1.0f + wl_[b] * (aGs_ - 1.0f)) * (ga_[b] - gs_[b]);
+    // …and frequency: a box of ±kWeakBins, blended in by the bin's weakness
+    boxMean(gs_, gw_, K, (int)kWeakBins);
+    // 2–3. depth, by the BAND's weakness: gain^(1 − w) — unity at w = 1 (stepped aside: the listener's NR has it)
+    const float e = 1.0f - weak_;
+    for (int b = 0; b < K; ++b) {
+        const float g = gs_[b] + wl_[b] * (gw_[b] - gs_[b]);
+        ga_[b] = e <= 0.0f ? 1.0f : (e >= 1.0f ? g : std::exp(e * std::log(std::max(g, 1e-6f))));
+    }
 }
 
 void BinauralCoherence::guardStep_(int b0, int b1) {
