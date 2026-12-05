@@ -376,6 +376,7 @@ import {
 } from '../services/userBookmarks';
 import { getBandsAtRegion, bandTuneDefaults, bandJumpDefaults, BAND_PLAN, type Band } from '../constants/bandPlan';
 import { loadActiveEibi, eibiLanguagesAt } from '../services/eibi';
+import { buildSignalIndex } from '../utils/signalSearch';
 import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, type KnownSignal, type KnownAvail, type DxDialEntry, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../utils/knownSignals';
 import { dabBlockSignals, dabMuxNames, dabFreshGrades, type DabBlockGrade } from '../utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
 import { tunedPassband, TUNED_SETTLE_MS } from '../utils/tunedStation';
@@ -14900,6 +14901,22 @@ export default function SDRScreen({ route, navigation }: Props) {
              bmHz: [...mine, ...serverBookmarks].map((b: { frequency: number }) => b.frequency) };
   }, [knownLabels, eibiEnabled, eibiBookmarks, serverBookmarks, knownClock, userBookmarks, bookmarkScope, legacyScopes,
       isLocal, route.params.serverType]);
+  /* ★★★ b101 THE KNOWN SIGNALS IN THE FREQUENCY CARD'S SEARCH (utils/signalSearch.ts — Mac Ha 12-05: "Is it possible to
+   *  search them, say all WEFAX, then just click in the list to tune?"). Whether or not the labels are on: the curated
+   *  table, EiBi's schedule (the rows the labels read, every one — the row says on air or not), and the bookmarks the labels
+   *  merge (a ★ on the signal they sit on). Built only while the card is open; a row taps as its label does (onKnownTap). */
+  const signalIndex = useMemo(() => {
+    if (!freqModalOpen) return null;
+    const d = new Date();
+    const rows = [...(eibiEnabled ? eibiBookmarks : []), ...serverBookmarks.filter((b: ServerBookmark) => b.source === 'eibi')];
+    const st = route.params.serverType ?? 'ubersdr';
+    return buildSignalIndex({
+      stations: rows, personal: bookmarksForInstance(userBookmarks, bookmarkScope, legacyScopes),
+      server: serverBookmarks, unmarkedIsSaved: isLocal || st !== 'ubersdr',
+      nowMin: d.getUTCHours() * 60 + d.getUTCMinutes(),
+    });
+  }, [freqModalOpen, eibiEnabled, eibiBookmarks, serverBookmarks, userBookmarks, bookmarkScope, legacyScopes, isLocal,
+      route.params.serverType]);
   // ★★ V12 the DX catches, clear of every channel the labels above — or any bookmark at all — hold
   const dxDialSigs = useMemo(() => (knownBase && dxDial
     ? dxDialSignals(dxDial.entries, dxServerNow(dxDial.now, dxDial.at), knownBase.list, knownBase.bmHz) : []),
@@ -16786,8 +16803,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★ V12 VFO A/B's ON/OFF moved HERE from the step sheet (Stuart, build 498: "it needs to be in the frequency entry
     //    screen"). Verified against FreqModal (the row above CANCEL / TUNE, VibeServer only), TunerKeys, DrumWheel and
     //    AudioSheet (VFO STEREO) — the whole card, not just the new sentence (2026-10-27).
+    // ★★★ b101 12-05 the search now lists the KNOWN SIGNALS (the spectrum's labels) with type / band / ON AIR NOW chips
+    //    (utils/signalSearch.ts). The whole card re-read against FreqModal: frequency entry, the Bookmarks tab with the
+    //    search, VFO A/B on VibeServer — unchanged.
     { id: 'freq', title: 'The tuning menu',
-      body: 'Tap the frequency to open the tuning menu. Here you will find direct frequency entry, your bookmarks, and a search bar to quickly find stations and band information. On supported servers you can also switch on a second VFO to listen to two signals at once.',
+      body: 'Tap the frequency to open the tuning menu. Here you will find direct frequency entry, your bookmarks, and a search bar to quickly find stations, band information and the known signals labelled on the spectrum \u2014 type WEFAX, RTTY or NAVTEX, or use the chips to filter by type, band and what is on air now, then tap one to tune and open its decoder. On supported servers you can also switch on a second VFO to listen to two signals at once.',
       target: tourRef('freqBox') },
     // ★★ b101 12-05 (app-rest): the AMATEUR sentence re-read against MapOverlay — MESSAGES (+ LIVE) tab, the station card,
     //    BAND / MODE chips with ALL in MAP CONTROLS; the rest of the card re-checked (AIR & SEA list tabs, LAYERS, MAP) — unchanged.
@@ -20305,6 +20325,9 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  to be in the frequency entry screen"), and only where the server offers it (hwinfo `watch`). */
         vfoAB={abOn}
         onVfoAB={abOffered > 0 && !dabOn && !icom && activeDecoder !== 'scanner' ? onVfoAB : undefined}
+        /* ★★★ b101 the known signals in the search, with parameters — a row taps as the spectrum label does */
+        signalIndex={signalIndex}
+        onSignalTap={onKnownTap}
       />
       </PanelBoundary>
 

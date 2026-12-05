@@ -269,6 +269,9 @@ import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSk
 import { digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
 import { lookupStationLogo, tidyStationName } from '../../../src/services/stationLogo';
 import { dabSlideQuery } from '../../../src/services/dabSlide';
+import { buildSignalIndex, parseSignalQuery, signalFilter, searchSignals, bandChipsFor, signalCountLine, onAirText, oldRowShownHere,
+         fmtSigHz, SIG_KINDS, SIG_KIND_TAG, KNOWN_SEARCH_HINT, SIGNAL_SEARCH_SYNTAX, type SignalIndex, type SignalChips, type SigEntry,
+         type SigKind, type SignalResults } from '../../../src/utils/signalSearch';   // ★★★ b101 known-signal search
 import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, isLabelTap, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type KnownSignal, type KnownAvail, type DxDialEntry, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../../../src/utils/knownSignals';   // ★★ known-signal labels
 import { dabBlockSignals, dabMuxNames, dabWideView, dabBlockHit, dabBlockHint, parseDabBlockQ, dabFreshGrades, type DabBlockGrade } from '../../../src/utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
 import { tunedPassband, inPassband, TUNED_SETTLE_MS, type Passband, type TunedRow } from '../../../src/utils/tunedStation';   // ★★ the tuned station's label at the VFO
@@ -15225,57 +15228,208 @@ const SRC_LABEL: Record<string, string> = {
  */
 const SEARCH_STICKY_MS = 90_000;
 
+/* ★★★ b101 THE KNOWN SIGNALS IN THE SEARCH, WITH PARAMETERS (src/utils/signalSearch.ts — the app's FreqModal runs the same
+ *  module). Mac Ha 12-05: "Is it possible to search them, say all WEFAX, then just click in the list to tune?"; Stuart:
+ *  "can we also add some parameters to the search please". The index (the curated table, the server's EiBi schedule — every
+ *  row, on air or not — and the bookmarks, a ★ on the signal they sit on) is built when the search is used, and again only
+ *  when one of its lists changes or ten minutes pass (the schedule rolls). A row clicks as its spectrum LABEL does
+ *  (knownTap: the dial, the mode, the decoder with its published preset). Never what this radio cannot tune (sigReach). */
+let sigIndexCache: { st: unknown; bm: unknown; sb: unknown; bucket: number; idx: SignalIndex } | null = null;
+function sigIndexNow(): SignalIndex {
+  const st = getStations(), bm = getBookmarks(), sb = getServerBookmarks();
+  const d = new Date();
+  const bucket = Math.floor(d.getTime() / 600_000);
+  const c = sigIndexCache;
+  if (c && c.st === st && c.bm === bm && c.sb === sb && c.bucket === bucket) return c.idx;
+  const idx = buildSignalIndex({ stations: st, personal: bm, server: sb, unmarkedIsSaved: false,
+                                 nowMin: d.getUTCHours() * 60 + d.getUTCMinutes() });
+  sigIndexCache = { st, bm, sb, bucket, idx };
+  return idx;
+}
+/** What this radio can tune: the locked window, else the owner's ranges, else the hardware's (null = no limit known). */
+function sigReach(): [number, number][] | null {
+  const win = lockedWindow();
+  if (win) return [win];
+  return allowedRanges() ?? tuneRanges();
+}
+let sigChips: SignalChips = {};
+
 function initSearch() {
   const el = $<HTMLInputElement>('search');
   const list = $('searchResults');
+  const wrap = document.getElementById('searchWrap') ?? list.parentElement!;
   let results: SearchResult[] = [];
+  let sigRes: SignalResults | null = null;
+  /** The rows the arrows walk, in screen order: the known signals first, then the old list. */
+  let items: Array<{ sig?: SigEntry; r?: SearchResult }> = [];
   let sel = -1;
   /** When the list was last USED. 0 = never, so a list nobody has tuned from is not on the clock. */
   let usedAt = 0;
 
   const close = () => { list.classList.remove('open'); sel = -1; };
+  const sigOn = () => !sharePickDone;   // ★ picking for the chat chooses a STATION — the known-signal list stays out
+  const sigActive = () => sigOn() && (!!el.value.trim() || !!sigChips.kind || !!sigChips.band || !!sigChips.onAir);
+
+  const tuneSig = (e: SigEntry) => {
+    usedAt = Date.now();
+    // ★ a plain bookmark or a broadcast tunes as its own list does (its passband, a DAB service); a known signal as its LABEL
+    const row = e.row as { name: string; frequency: number; mode?: string; bandwidth_low?: number; bandwidth_high?: number; sid?: number } | undefined;
+    if (row && (e.kind === 'broadcast' || (e.kind === 'bookmark' && !e.sig.dec))) {
+      tuneTo({ name: row.name, frequency: row.frequency, mode: row.mode, source: e.kind === 'broadcast' ? 'eibi' : 'user',
+               bandwidthLow: row.bandwidth_low, bandwidthHigh: row.bandwidth_high, sid: row.sid });
+    } else knownTap(e.sig);
+  };
+  const activate = (it: { sig?: SigEntry; r?: SearchResult } | undefined) => {
+    if (!it) return;
+    if (it.sig) { tuneSig(it.sig); return; }
+    if (!it.r) return;
+    if (sharePickDone) { pickSearchResult(it.r); return; }   // ★ picking for the chat: never tunes
+    usedAt = Date.now(); tuneTo(it.r);
+  };
+
+  const chipBtn = (text: string, on: boolean, press: () => void, dim = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn sigChip' + (on ? ' on' : '') + (dim && !on ? ' dim' : '');
+    b.textContent = text;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.onclick = (ev) => {
+      ev.preventDefault();
+      // ★ a KEYBOARD / pad press (detail 0) keeps its place on the chip row; a click or tap goes back to the box
+      const at = ev.detail === 0 ? [...list.querySelectorAll('.sigChip')].indexOf(b) : -1;
+      press(); recompute();
+      const again = at >= 0 ? list.querySelectorAll<HTMLButtonElement>('.sigChip')[at] : null;
+      if (again) again.focus({ preventScroll: true }); else el.focus({ preventScroll: true });
+    };
+    b.onkeydown = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); el.focus(); close(); } };
+    return b;
+  };
+  const renderChips = (host: HTMLElement) => {
+    const counted = sigActive() && !!sigRes;
+    const rowT = document.createElement('div'); rowT.className = 'sigChipRow'; rowT.setAttribute('role', 'group');
+    rowT.setAttribute('aria-label', 'Type');
+    rowT.appendChild(chipBtn('ALL', !sigChips.kind, () => { sigChips = { ...sigChips, kind: null }; }));
+    for (const { k, label } of SIG_KINDS) {
+      const n = counted ? sigRes!.counts[k] : 0;
+      rowT.appendChild(chipBtn(counted ? `${label.toUpperCase()} ${n}` : label.toUpperCase(), sigChips.kind === k,
+        () => { sigChips = { ...sigChips, kind: sigChips.kind === k ? null : k }; }, counted && n === 0));
+    }
+    host.appendChild(rowT);
+    if (sigActive()) {
+      const rowB = document.createElement('div'); rowB.className = 'sigChipRow'; rowB.setAttribute('role', 'group');
+      rowB.setAttribute('aria-label', 'Band');
+      rowB.appendChild(chipBtn('ANY BAND', !sigChips.band, () => { sigChips = { ...sigChips, band: null }; }));
+      for (const b of bandChipsFor(sigReach())) {
+        rowB.appendChild(chipBtn(b.id === 'lfmf' || b.id === 'vu' ? b.label.toUpperCase() : `${b.label} MHz`, sigChips.band === b.id,
+          () => { sigChips = { ...sigChips, band: sigChips.band === b.id ? null : b.id }; }));
+      }
+      rowB.appendChild(chipBtn('ON AIR NOW', !!sigChips.onAir, () => { sigChips = { ...sigChips, onAir: !sigChips.onAir }; }));
+      host.appendChild(rowB);
+    }
+    if (!el.value.trim()) {
+      const h = document.createElement('div'); h.className = 'sigHint'; h.textContent = SIGNAL_SEARCH_SYNTAX; host.appendChild(h);
+    }
+  };
 
   const render = () => {
-    if (!results.length) { close(); return; }
+    if (!items.length && !sigOn()) { close(); return; }
     list.innerHTML = '';
-    results.forEach((r, i) => {
+    const sigRows = items.filter((it) => it.sig);
+    if (sigActive() && sigRes) {
+      const hint = document.createElement('div'); hint.className = 'sigHint'; hint.textContent = KNOWN_SEARCH_HINT;
+      list.appendChild(hint);
+      if (sigRes.total) {
+        const cnt = document.createElement('div'); cnt.className = 'sigHint sigCount'; cnt.textContent = signalCountLine(sigRes);
+        list.appendChild(cnt);
+      } else if (!sigRes.plain) {
+        const none = document.createElement('div'); none.className = 'sigHint'; none.textContent = 'No known signals match — try fewer parameters.';
+        list.appendChild(none);
+      }
+    }
+    let lastKind: SigKind | null = null;
+    items.forEach((it, i) => {
+      if (it.sig && it.sig.kind !== lastKind) {
+        lastKind = it.sig.kind;
+        const g = document.createElement('div'); g.className = 'sigGroup';
+        g.textContent = (SIG_KINDS.find((c) => c.k === it.sig!.kind)?.label ?? '').toUpperCase();
+        list.appendChild(g);
+      }
+      if (it.r && i === sigRows.length && sigRows.length) {
+        const g = document.createElement('div'); g.className = 'sigGroup'; g.textContent = 'STATIONS & BAND PLAN';
+        list.appendChild(g);
+      }
       const row = document.createElement('div');
       row.className = 'sres' + (i === sel ? ' sel' : '');
       row.setAttribute('role', 'button');      // ★ a game controller's highlight can reach a result (gamepad.ts)
-      row.innerHTML =
-        `<span class="f">${(r.frequency / 1e6).toFixed(3)}</span>` +
-        `<span class="n">${r.flag ? escapeHtml(r.flag) + ' ' : ''}${escapeHtml(r.name)}` +
-        (r.detail ? ` <span class="src">${escapeHtml(r.detail)}</span>` : '') +
-        `</span>` +
-        `<span class="src">${SRC_LABEL[r.source] ?? ''}</span>`;
-      // A logo makes a long result list scannable at a glance. EiBi rows carry their
-      // transmitter country, so those resolve without any guesswork at all.
-      if (r.source !== 'band') void attachBookmarkLogo(row, r.name, r.itu);
-      row.onclick = () => {
-        if (sharePickDone) { close(); pickSearchResult(r); return; }   // ★ picking for the chat: never tunes
-        usedAt = Date.now(); tuneTo(r); close();
-      };
+      if (it.sig) {
+        const e = it.sig;
+        const air = onAirText(e);
+        row.classList.add('sig');
+        row.title = `${e.name} — ${fmtSigHz(e.hz)}${e.sig.dec ? ' · click to tune and open its decoder' : ' · click to tune'}`;
+        row.innerHTML =
+          `<span class="f">${escapeHtml(fmtSigHz(e.hz))}</span>` +
+          `<span class="src">${e.star && e.kind !== 'bookmark' ? '★ ' : ''}${escapeHtml(SIG_KIND_TAG[e.kind])}</span>` +
+          `<span class="n">${escapeHtml(e.name)}${e.detail ? ` <span class="src">${escapeHtml(e.detail)}</span>` : ''}</span>` +
+          (air ? `<span class="src${e.onAir ? ' onAir' : ''}">${escapeHtml(air)}</span>` : '');
+        if (i === sel) row.scrollIntoView({ block: 'nearest' });
+      } else if (it.r) {
+        const r = it.r;
+        row.innerHTML =
+          `<span class="f">${(r.frequency / 1e6).toFixed(3)}</span>` +
+          `<span class="n">${r.flag ? escapeHtml(r.flag) + ' ' : ''}${escapeHtml(r.name)}` +
+          (r.detail ? ` <span class="src">${escapeHtml(r.detail)}</span>` : '') +
+          `</span>` +
+          `<span class="src">${SRC_LABEL[r.source] ?? ''}</span>`;
+        // A logo makes a long result list scannable at a glance. EiBi rows carry their
+        // transmitter country, so those resolve without any guesswork at all.
+        if (r.source !== 'band') void attachBookmarkLogo(row, r.name, r.itu);
+        if (i === sel) row.scrollIntoView({ block: 'nearest' });
+      }
+      row.onclick = () => { close(); activate(it); };
       list.appendChild(row);
     });
+    // ★ the parameters sit at the BOTTOM of the list — next to the box (the list floats upward over the card)
+    if (sigOn()) {
+      const foot = document.createElement('div'); foot.className = 'sigChips';
+      renderChips(foot);
+      list.appendChild(foot);
+    }
     list.classList.add('open');
   };
 
-  el.oninput = () => {
+  const recompute = () => {
     /* ★★ 200, NOT 40 — the same ceiling the app uses (stations.searchStations). The browser was
        quietly returning a THIRD of the rows for the same query against the same receiver, so a
        broad search ("china" comes back with 62 in the app) looked truncated because it WAS.
        One number with two readers, and only one of them had been raised. */
     results = search(el.value, 200);
     if (sharePickDone) results = results.filter(sharePickableResult);   // ★ a band is not a station
+    sigRes = null;
+    if (sigOn()) {
+      const idx = sigIndexNow();
+      const f = signalFilter(parseSignalQuery(el.value, freqUnit), sigChips);
+      sigRes = searchSignals(idx, f, sigReach());
+      // ★ PLAIN text keeps the old list and drops what the known signals already show (a ★ bookmark, an EiBi utility row);
+      //   a type, band or ON AIR makes the known-signal list the answer (the band plan's own matches stay, with no type)
+      if (!sigRes.plain) results = f.kinds.length ? [] : results.filter((r) => r.source === 'band');
+      else results = results.filter((r) => !oldRowShownHere(idx, { frequency: r.frequency, name: r.name, comment: r.detail, source: r.source === 'eibi' ? 'eibi' : r.source },
+                                                               r.source === 'user' || r.source === 'server'));
+    }
+    items = [...(sigRes && sigActive() ? sigRes.rows.map((sig) => ({ sig })) : []), ...results.map((r) => ({ r }))];
     sel = -1;
-    usedAt = 0;                                // a new query is a new hunt, not a stale one
     render();
   };
+
+  el.oninput = () => {
+    usedAt = 0;                                // a new query is a new hunt, not a stale one
+    recompute();
+  };
   el.onfocus = () => {
-    if (!results.length) return;
     // ★ Never tuned from this list yet? It is still the search you are typing — always reopen.
-    if (usedAt && Date.now() - usedAt > SEARCH_STICKY_MS) { results = []; usedAt = 0; return; }
+    if (usedAt && Date.now() - usedAt > SEARCH_STICKY_MS) { results = []; items = []; sigChips = {}; usedAt = 0; return; }
     if (usedAt) usedAt = Date.now();          // the window restarts on every return
+    // ★★ b101 the chips show on focus even with nothing typed — they say what can be searched
+    if (!items.length) { if (sigOn()) recompute(); return; }
     list.classList.add('open');
   };
   /* ★★★ TOUCHING THE LIST BLURS THE INPUT — so a scroll used to CLOSE it.
@@ -15284,26 +15438,30 @@ function initSearch() {
    *  and snapping back (Stuart, 2026-09-03). The 150 ms delay was only ever there so a mouse
    *  click could land before the close; a touch drag needs the same protection and never had it.
    *  ★ So a pointer that goes DOWN on the list cancels the pending close outright. Tapping a row
-   *    still closes it — that path calls close() itself, deliberately, after tuning. */
+   *    still closes it — that path calls close() itself, deliberately, after tuning.
+   *  ★★ b101 and focus moving onto a CHIP (Tab, a pad) keeps it open too: the list closes only when focus leaves
+   *     the box and its list both. */
   let holdingList = false;
   list.addEventListener('pointerdown', () => { holdingList = true; });
-  el.onblur = () => setTimeout(() => {
+  const maybeClose = () => setTimeout(() => {
     if (holdingList) { holdingList = false; return; }
+    if (wrap.contains(document.activeElement)) return;
     close();
   }, 150);
+  el.onblur = maybeClose;
+  list.addEventListener('focusout', maybeClose);
 
   el.onkeydown = (e) => {
     if (e.key === 'Escape') { el.blur(); close(); return; }
-    if (!results.length) return;
-    if (e.key === 'ArrowDown') { sel = Math.min(results.length - 1, sel + 1); render(); e.preventDefault(); }
+    if (!items.length) return;
+    if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
     else if (e.key === 'Enter') {
-      if (sharePickDone) { const r = results[Math.max(0, sel)]; el.blur(); close(); e.preventDefault(); pickSearchResult(r); return; }
-      usedAt = Date.now();
-      tuneTo(results[Math.max(0, sel)]);
+      const it = items[Math.max(0, sel)];
       el.blur();
       close();
       e.preventDefault();
+      activate(it);
     }
   };
 }

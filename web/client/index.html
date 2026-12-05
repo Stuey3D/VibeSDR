@@ -1654,6 +1654,20 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 .sres .f { color: var(--freq); font-variant-numeric: tabular-nums; min-width: 84px; }
 .sres .n { color: var(--btn-text); flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sres .src { color: var(--unit); font-size: 10px; letter-spacing: 1px; }
+/* ★★★ b101 THE SEARCH'S PARAMETERS (src/utils/signalSearch.ts — the app's frequency card has the same): type chips with
+   counts, band chips (only those this radio reaches) + ON AIR NOW, kept at the list's BOTTOM — beside the box, as the list
+   floats upward — and sticky there while the results scroll. They wrap, so a phone sees every one. */
+.sigChips { position: sticky; bottom: -4px; margin: 4px -4px -4px; padding: 6px 6px 5px;
+            background: var(--ov-panel98, rgba(8,6,2,0.98)); border-top: 1px solid var(--btn-border); }
+.sigChipRow { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.btn.sigChip { font-size: 10px; padding: 3px 7px; min-height: 0; letter-spacing: 0.5px; line-height: 1.3; }
+.btn.sigChip.dim { opacity: 0.5; }
+.btn.sigChip:focus-visible { outline: 2px solid var(--freq); outline-offset: 1px; }
+.sigHint { color: var(--unit); font-size: 10.5px; padding: 2px 9px 3px; line-height: 1.35; }
+.sigChips .sigHint { padding: 0 2px; }
+.sigCount { letter-spacing: 1px; text-transform: uppercase; font-size: 9.5px; }
+.sigGroup { color: var(--unit); font-size: 9px; font-weight: 700; letter-spacing: 1.4px; padding: 6px 9px 1px; }
+.sres.sig .src.onAir { color: var(--freq); }
 /* ★★ A second line under a menu label. Used by VIBE AGC, where the NAME is doing real work:
    everything written online says the RTL-SDR's automatic gain is broken, and it is — so a control
    simply called "AGC" would be read as that one and avoided. This says whose it is. */
@@ -5485,7 +5499,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        (Stuart). Now it is simply written here. -->
   <div class="mrow mOnly" id="mSearchHost">
     <div id="searchWrap">
-      <input id="search" type="search" placeholder="Search stations, bands, frequency…"
+      <input id="search" type="search" placeholder="Search stations, signals, bands, frequency…"
              spellcheck="false" autocomplete="off">
       <div id="searchResults"></div>
     </div>

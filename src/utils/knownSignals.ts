@@ -90,6 +90,10 @@ export interface KnownSignal {
   /** ★★ b98 SHORTER FORMS of the label, longest first ("MC 868.163", "868.163") — labelLayout tries them, in order, once
    *  every row is used up, INSTEAD of cutting the name with "…"; one that fits nowhere even so is dropped. */
   alts?: readonly string[];
+  /** ★★ b101 A BOOKMARK SITS ON THIS SIGNAL (mergeBookmarkLabels — Mac Ha 12-05: "I tried to add bookmarks, but they show
+   *  as duplicates"): the bookmark's own name (the label shows it), and whose it is. The marker, dial, decoder and preset
+   *  stay the known signal's, so a tap still opens the right decoder. */
+  bm?: { name: string; src: 'personal' | 'server' | 'learnt' };
 }
 /** What a DX label carries beyond its text: when it was last heard (unix s), its name, and its DAB block (DAB only). */
 export interface DxDialMark {
@@ -323,21 +327,31 @@ export function eibiClass(row: EibiRow): { dec: KnownDecoder; kind: string; af: 
 export function eibiKnownSignals(rows: readonly EibiRow[], nowMin: number, curated: readonly KnownSignal[] = KNOWN_SIGNALS): KnownSignal[] {
   const out: KnownSignal[] = [];
   for (const r of rows) {
-    if (!(r.frequency > 0) || r.source !== 'eibi') continue;   // ★ the schedule only — bookmarks are bookmarkSignals's
-    const c = eibiClass(r);
-    if (!c || !eibiOnAir(r.comment, nowMin)) continue;
-    const f = r.frequency;
-    const dialIsListed = c.dec === 'hfdl' || c.voice;
-    const hz = dialIsListed ? f + c.af : f;
-    const dialHz = dialIsListed ? f : f - c.af;
-    if (curated.some(k => Math.abs(k.hz - hz) <= 1000) || out.some(k => k.label.startsWith(c.kind) && Math.abs(k.hz - hz) <= 1000)) continue;
-    const place = eibiPlace(r.name);
-    const sig: KnownSignal = { hz, label: place ? `${c.kind} · ${place}` : c.kind, dec: c.dec, dialHz,
-                               mode: c.dec === 'cw' ? 'cwu' : 'usb', prio: PRIO_EIBI, src: 'eibi' };
-    if (c.voice) { sig.lo = f + 300; sig.hi = f + 2700; }
+    if (r.source !== 'eibi' || !eibiOnAir(r.comment, nowMin)) continue;   // ★ the schedule only — bookmarks are bookmarkSignals's
+    const sig = eibiSignal(r);
+    if (!sig) continue;
+    const kind = sig.label.split(' · ')[0];
+    if (curated.some(k => Math.abs(k.hz - sig.hz) <= 1000) || out.some(k => k.label.startsWith(kind) && Math.abs(k.hz - sig.hz) <= 1000)) continue;
     out.push(sig);
   }
   return out.sort((a, b) => a.hz - b.hz);
+}
+
+/** ONE EiBi utility row as a label (on air or not — the caller decides), or null for a broadcast / a bad row. Listed
+ *  frequencies are carriers (fax, teletype) or USB dials (HFDL, VOLMET). Shared by the labels and the search (signalSearch.ts). */
+export function eibiSignal(r: EibiRow): KnownSignal | null {
+  if (!(r.frequency > 0) || !Number.isFinite(r.frequency)) return null;
+  const c = eibiClass(r);
+  if (!c) return null;
+  const f = r.frequency;
+  const dialIsListed = c.dec === 'hfdl' || c.voice;
+  const hz = dialIsListed ? f + c.af : f;
+  const dialHz = dialIsListed ? f : f - c.af;
+  const place = eibiPlace(r.name);
+  const sig: KnownSignal = { hz, label: place ? `${c.kind} · ${place}` : c.kind, dec: c.dec, dialHz,
+                             mode: c.dec === 'cw' ? 'cwu' : 'usb', prio: PRIO_EIBI, src: 'eibi' };
+  if (c.voice) { sig.lo = f + 300; sig.hi = f + 2700; }
+  return sig;
 }
 
 // ── Bookmarks: personal, saved to the server, and learnt FM names ─────────────────────────────────────────────────
@@ -404,7 +418,45 @@ export function bookmarkSignals(personal: readonly BookmarkRow[], server: readon
 export function knownSignalList(eibi: readonly KnownSignal[], bookmarks: readonly KnownSignal[] = [],
                                 dx: readonly KnownSignal[] = []): KnownSignal[] {
   if (!eibi.length && !bookmarks.length && !dx.length) return KNOWN_SIGNALS as KnownSignal[];
-  return [...KNOWN_SIGNALS, ...eibi, ...bookmarks, ...dx].sort((a, b) => a.hz - b.hz);
+  const m = mergeBookmarkLabels([...KNOWN_SIGNALS, ...eibi], bookmarks);
+  return [...m.known, ...m.rest, ...dx].sort((a, b) => a.hz - b.hz);
+}
+
+/** How near a bookmark must be to a known signal's DIAL or its MARKER to be the same signal (Hz) — the 1 kHz every other
+ *  "one label a signal" rule here uses. A user saves either: the dial they tuned (4608.1) or the published carrier (4610). */
+export const BOOKMARK_ON_KNOWN_HZ = 1000;
+/** The known signal a bookmark at `hz` sits on — the nearest within BOOKMARK_ON_KNOWN_HZ of its dial or marker — or -1.
+ *  (DSC's routine channels sit 0.5 kHz apart: the NEAREST wins, never the first.) */
+export function knownIndexAt(known: readonly KnownSignal[], hz: number): number {
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < known.length; i++) {
+    const k = known[i];
+    const d = Math.min(Math.abs(k.dialHz - hz), Math.abs(k.hz - hz));
+    if (d <= BOOKMARK_ON_KNOWN_HZ && d < bestD) { best = i; bestD = d; }
+  }
+  return best;
+}
+/**
+ * ★★★ b101 ONE LABEL A SIGNAL, EVEN WHEN YOU BOOKMARK IT (Mac Ha, 12-05: "I tried to add bookmarks, but they show as
+ *     duplicates to those"). A bookmark on a known signal's frequency (its dial or its marker, ±BOOKMARK_ON_KNOWN_HZ) is
+ *     not a second label: the known signal's label takes the BOOKMARK'S NAME (yours is what you called it) and keeps its
+ *     own marker, dial, mode, decoder and preset — so the tap still tunes and opens the right decoder. `known` gets the
+ *     merged copies (never mutated in place), `rest` the bookmarks that sit on nothing known.
+ *  ★ Only the curated table and EiBi's utility rows are `known` here — never a DX catch, a tag or a satellite.
+ */
+export function mergeBookmarkLabels(known: readonly KnownSignal[], bookmarks: readonly KnownSignal[]): { known: KnownSignal[]; rest: KnownSignal[] } {
+  const out = known.slice();
+  const rest: KnownSignal[] = [];
+  const taken = new Set<number>();
+  // ★ the highest-priority bookmark first (personal > server > learnt — bookmarkSignals' own order) takes the signal
+  for (const b of [...bookmarks].sort((a, c) => c.prio - a.prio)) {
+    const i = b.src === 'personal' || b.src === 'server' || b.src === 'learnt' ? knownIndexAt(known, b.hz) : -1;
+    if (i < 0 || taken.has(i)) { if (i < 0) rest.push(b); continue; }
+    taken.add(i);
+    const k = known[i];
+    out[i] = { ...k, label: b.label, bm: { name: b.label, src: b.src as 'personal' | 'server' | 'learnt' } };
+  }
+  return { known: out, rest: rest.sort((a, c) => a.hz - c.hz) };
 }
 
 // ── DX catches on the dial ────────────────────────────────────────────────────────────────────────────────────────

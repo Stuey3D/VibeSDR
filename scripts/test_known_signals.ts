@@ -403,5 +403,20 @@ console.log('\nVARA HF tag (signal tags from the server)');
   ok(merged.every((s, i) => i === 0 || merged[i - 1].hz <= s.hz) && merged.filter(isTagLabel).length === 2, 'merged into one sorted list');
 }
 
+console.log('b101: a bookmark on a known signal is ONE label (Mac Ha 12-05: "they show as duplicates")');
+{
+  const one = (b: { name: string; frequency: number }) => knownSignalList([], bookmarkSignals([b], [], false));
+  const atDial = one({ name: 'Northwood 4 MHz', frequency: 4608100 }).filter((s) => Math.abs(s.hz - 4610000) <= 2500);
+  ok(atDial.length === 1 && atDial[0].label === 'Northwood 4 MHz' && atDial[0].dec === 'wefax' && atDial[0].dialHz === 4608100 &&
+     atDial[0].preset?.wefaxLpm === 120 && atDial[0].hz === 4610000, 'saved at the DIAL (4608.1): one label, its name, WEFAX + preset + marker kept');
+  const atCarrier = one({ name: 'GYA', frequency: 4610000 }).filter((s) => Math.abs(s.hz - 4610000) <= 2500);
+  ok(atCarrier.length === 1 && atCarrier[0].label === 'GYA' && atCarrier[0].bm?.src === 'personal', 'saved at the CARRIER (4610): the same');
+  const tap = knownTapPlan(atDial[0], { rtty: true, wefax: true, navtex: true, dsc: true, spots: true, time: true, hfdl: true, cw: true });
+  ok(tap.dec === 'wefax' && tap.hz === 4608100 && tap.preset?.wefaxLpm === 120, 'the merged label still taps to 4608.1 and opens WEFAX at 120 LPM');
+  ok(!KNOWN_SIGNALS.some((s) => s.bm), 'the curated table is never changed in place');
+  const off = one({ name: 'Somewhere', frequency: 4612000 });
+  ok(off.some((s) => s.label === 'Somewhere') && off.some((s) => s.label === 'WEFAX · Northwood'), '2 kHz away is a different signal: both labels');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
