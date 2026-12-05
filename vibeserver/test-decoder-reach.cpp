@@ -76,16 +76,16 @@ int main() {
             //    names dvsig (generation 87), so the 90+ switches are new on it and — the radio being single-mode — off.
             const std::string D = "wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig";
             const std::string adsbOnly = D + ",dab,ism,ndb,ais,avdata,sondes";
-            const std::string NEW = ",fctlm,satlabels,orbcomm,vormap,sat,dsb";   // ★ b101: DSB (101) too
+            const std::string NEW = ",fctlm,satlabels,orbcomm,vormap,sat,dsb,voiceskim";   // ★ b101: DSB (101) too
             ok(effectiveBlocked(adsbOnly, 0) == adsbOnly + NEW, "★ an ADS-B-only list saved before VOR MAP: VOR MAP (and the 90+ switches) off, still ADS-B only");
-            ok(effectiveBlocked(adsbOnly + ",+vormap", 0) == adsbOnly + ",sat,dsb", "…the owner ticked VOR MAP on (beta93's word, so the list is from 93+: nothing newer is new): on, and the + token is not published");
-            ok(effectiveBlocked(adsbOnly + ",vormap", 0) == adsbOnly + ",vormap,sat,dsb", "…the owner switched it off themselves: off once, not doubled");
+            ok(effectiveBlocked(adsbOnly + ",+vormap", 0) == adsbOnly + ",sat,dsb,voiceskim", "…the owner ticked VOR MAP on (beta93's word, so the list is from 93+: nothing newer is new): on, and the + token is not published");
+            ok(effectiveBlocked(adsbOnly + ",vormap", 0) == adsbOnly + ",vormap,sat,dsb,voiceskim", "…the owner switched it off themselves: off once, not doubled");
             ok(effectiveBlocked("", 0) == "", "a fresh config: nothing off");
-            ok(effectiveBlocked(D, 1) == D + ",same,sat,dsb", "every demodulator off but every whole-radio mode on (not single-mode), Region 1: SAME's default and only this update's switch");
+            ok(effectiveBlocked(D, 1) == D + ",same,sat,dsb,voiceskim", "every demodulator off but every whole-radio mode on (not single-mode), Region 1: SAME's default and only this update's switch");
             const std::string vorOnly = adsbOnly + ",adsb";
             // ★★★ beta96 (926ba8f56) a list that names every whole-radio mode but VOR MAP is dated by the mode it LEFT ON (VOR MAP, 93):
             //     VOR MAP stays on (its only mode — test-server-vormap's owner list), only the switches newer than 93 come in off
-            ok(effectiveBlocked(vorOnly, 0) == vorOnly + ",sat,dsb", "★ every whole-radio mode it names off but VOR MAP: dated by VOR MAP (93), so VOR MAP stays on and only SATELLITE (96) is new");
+            ok(effectiveBlocked(vorOnly, 0) == vorOnly + ",sat,dsb,voiceskim", "★ every whole-radio mode it names off but VOR MAP: dated by VOR MAP (93), so VOR MAP stays on and only SATELLITE (96) is new");
         }
 
         ok(regionJson(0).empty(), "region unknown: no region JSON at all");
