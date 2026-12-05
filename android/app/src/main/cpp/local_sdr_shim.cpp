@@ -251,6 +251,7 @@ static const char* const kSatShared = vibe::sat::kSharedKey;   // ★ the shared
 #include "vibedsp/mains_notch.h"    // ★★ b101 ELECTRIC NOTCH — mains hum / buzz, per listener (Stuart 12-04)
 #include "vibe_mains_grid.h"         // ★★ b101 …and its starting grid from the server's place
 #include "vibedsp/voice_clean.h"    // ★ VoiceNR — our own MMSE-LSA voice noise reduction (docs/v12/CLEAN-NR.md)
+#include "vibedsp/binaural_nr_mask.h"   // ★★ b102 Binaural AM + NR: the NR on the middle, the side follows (Stuart 12-05)
 #include "decoders/auto_notch.h"    // NLMS automatic notch (adaptive line enhancer)
 #include "vibe_nr_side.h"            // ★ b101 client NR on a shared tuner: the per-block values sent with the audio (format 6)
 #include "decoders/time_decoder.h"    // MSF / DCF77 time signals
@@ -710,6 +711,27 @@ bool jsonNum(const std::string& s, const char* key, double& out) {
 }
 
 constexpr double AUDIO_SR = 48000.0;
+
+/* ★★★ b102 BINAURAL AM + NR = MID NR (vibedsp/binaural_nr_mask.h — Stuart 12-05, 1368 kHz: "when both stacked at higher NR
+ *  levels the underwater low quality MP3 effect really kicks in … in stereo its expanding it into the width"). The NR's
+ *  musical noise, LINKED on the two ears, arrived DECORRELATED (each ear keeps its own sideband's hiss) — unmasked by the
+ *  centred programme (binaural masking level difference). So on Binaural AM (never AM stereo: there L / R differ) the NR runs
+ *  MONO on the middle (L + R) / 2 — VoiceNR exactly as on SAM mono — and the side gets that NR's gain smoothed: what twinkles
+ *  is centred, where the programme masks it. +10.7 ms (one 512 frame) while on. l / r: the two ears, `stride` apart. */
+static void binauralMidNr(vibedsp::VoiceNR& nr, std::unique_ptr<vibedsp::BinauralNrMask>& mk, float* l, float* r, int stride, int n) {
+    if (n <= 0) return;
+    thread_local std::vector<float> pre, mono, out;
+    if (!mk) mk.reset(new vibedsp::BinauralNrMask((int)AUDIO_SR, nr.latency()));
+    mk->setActive(true);
+    pre.resize((size_t)n * 2); mono.resize((size_t)n); out.resize((size_t)n * 2);
+    for (int i = 0; i < n; ++i) {
+        const float a = l[(size_t)i * stride], b = r[(size_t)i * stride];
+        pre[2 * (size_t)i] = a; pre[2 * (size_t)i + 1] = b; mono[(size_t)i] = 0.5f * (a + b);
+    }
+    nr.process(mono.data(), n);
+    mk->processMid(pre.data(), mono.data(), out.data(), n);
+    for (int i = 0; i < n; ++i) { l[(size_t)i * stride] = out[2 * (size_t)i]; r[(size_t)i * stride] = out[2 * (size_t)i + 1]; }
+}
 // FFT averaging: the front end runs FFT_AVG× the emit rate and we block-average
 // that many independent FFTs per emitted frame. Cuts per-frame variance so the
 // spectrum/waterfall doesn't shimmer (UberSDR/SDR++ average similarly).
@@ -9149,6 +9171,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::atomic<float> nrCpuPct{0.0f};      // rolling CPU% (NR time / wall time)
     std::mutex         nrMtx;
     vibedsp::VoiceNR*  nrEng = nullptr;
+    std::unique_ptr<vibedsp::BinauralNrMask> nrMid;   // ★★ b102 Binaural AM's MID NR (binauralMidNr), under nrMtx
     std::atomic<bool>  nrAutoShared_{false};            // ★★★ Adaptive NR on the shared dial (the `nr` message's `auto`)
     /** ★★ b101 AGC NEW (the hiss ease, vibedsp/hiss_ease.h) on the ONE pipeline where it is its listener's (a one-listener
      *  radio): ON by default — a clean signal is untouched. On a shared dial the stream goes out without it and each
@@ -11708,6 +11731,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<double> lastAdminTouch{0};
         std::mutex        fxMtx;
         vibedsp::VoiceNR* nrEng = nullptr;
+        std::unique_ptr<vibedsp::BinauralNrMask> nrMid;   // ★★ b102 Binaural AM's MID NR (binauralMidNr), under fxMtx
         AutoNotch*        notchEng = nullptr;
 #ifdef VIBE_HAVE_OPUS
         vibe::OpusAudioEncoder opus;
@@ -11912,6 +11936,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  DSP-side only (onAudio), under fxStreamsMtx_. Dropped 5 s after its last use. */
     struct FxStream {
         std::unique_ptr<vibedsp::VoiceNR> nr;
+        std::unique_ptr<vibedsp::BinauralNrMask> nrMid;   // ★★ b102 Binaural AM's MID NR (binauralMidNr)
         std::unique_ptr<AutoNotch> notch;
         vibedsp::HissShelf hiss;   // ★★ b101 AGC New for a listener whose NR the server runs
         vibedsp::BinauralIq binIq;   // ★★ b101 Binaural I/Q — this stream's last stage
@@ -12686,6 +12711,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     static void freeClientFx(ClientDsp* c) {
         std::lock_guard<std::mutex> lk(c->fxMtx);
         delete c->nrEng;    c->nrEng = nullptr;
+        c->nrMid.reset();
         delete c->notchEng; c->notchEng = nullptr;
     }
 
@@ -14301,7 +14327,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->nrEng->setAuto(c->nrAuto.load(std::memory_order_relaxed));
             c->nrEng->setChannelSnrDb(c->rx->nrSnrDb(c->chanSnr.load(std::memory_order_relaxed)));   // ★★★ b102 AM: the programme SNR
             { int gk = 0; const float* gc = c->rx->binauralCoherenceGain(gk); c->nrEng->setPriorGain(gc, gk, !c->rx->binauralCoherenceHissOnly()); }   // ★★ b102 never stack with coherence
-            c->nrEng->processLinkedInterleaved(fx.data(), frames);
+            if (c->rx->binauralAmActive()) binauralMidNr(*c->nrEng, c->nrMid, fx.data(), fx.data() + 1, 2, frames);   // ★★★ b102
+            else { c->nrMid.reset(); c->nrEng->processLinkedInterleaved(fx.data(), frames); }
             c->nrLive.store(c->nrEng->strengthInUse(), std::memory_order_relaxed);
             out = fx.data();
             outFrames = frames;
@@ -24534,7 +24561,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));
                 nrEng->setChannelSnrDb(rx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed)));   // ★★★ b102 AM: the programme SNR
                 { int gk = 0; const float* gc = rx.binauralCoherenceGain(gk); nrEng->setPriorGain(gc, gk, !rx.binauralCoherenceHissOnly()); }   // ★★ b102 (VoiceNR::setPriorGain)
-                nrEng->processLinkedInterleaved(lr.data(), count);
+                if (rx.binauralAmActive()) binauralMidNr(*nrEng, nrMid, lr.data(), lr.data() + 1, 2, count);   // ★★★ b102
+                else { nrMid.reset(); nrEng->processLinkedInterleaved(lr.data(), count); }
                 nrLiveShared_.store(nrEng->strengthInUse(), std::memory_order_relaxed);
                 auto t1 = std::chrono::steady_clock::now();
                 nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
@@ -24777,9 +24805,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         const float* gc = gr.w.bam ? rx.binauralPairCoherenceGain(gk) : srcRx.binauralCoherenceGain(gk);
                         fs.nr->setPriorGain(gc, gk, !rx.binauralCoherenceHissOnly());   // the side blend: credit only, no cap
                     }
-                    fs.nr->processLinked(L.data(), R.data(), count);
+                    if (gr.w.bam) binauralMidNr(*fs.nr, fs.nrMid, L.data(), R.data(), 1, count);   // ★★★ b102 (AM stereo: linked)
+                    else { fs.nrMid.reset(); fs.nr->processLinked(L.data(), R.data(), count); }
                     fs.nrLive.store(fs.nr->strengthInUse(), std::memory_order_relaxed);
-                } else { fs.nr.reset(); fs.nrLive.store(-1.0f, std::memory_order_relaxed); }
+                } else { fs.nr.reset(); fs.nrMid.reset(); fs.nrLive.store(-1.0f, std::memory_order_relaxed); }
                 nrBusyNs += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
                 std::vector<int16_t> pcm((size_t)count * 2);
                 const auto q = [](float v) { const int x = (int)lround(v * 32767.0f); return (int16_t)(x < -32768 ? -32768 : (x > 32767 ? 32767 : x)); };
@@ -55309,7 +55338,7 @@ void LocalSdrShim::stopLocked() {
      *  endProcessAfterStop: a library's finaliser held the Lenovo's exit for 8 s). Every decoder is down by here, so
      *  nothing more arrives; on an in-process stop (Android, the Mac app) it is simply an early flush. */
     if (g_vsStationsMade.load()) { STOP_STAGE("the station store's last flush"); vsStations().flush(); }
-    { std::lock_guard<std::mutex> lk(impl->nrMtx); delete impl->nrEng; impl->nrEng = nullptr; }
+    { std::lock_guard<std::mutex> lk(impl->nrMtx); delete impl->nrEng; impl->nrEng = nullptr; impl->nrMid.reset(); }
     { std::lock_guard<std::mutex> lk(impl->notchMtx); delete impl->notchEng; impl->notchEng = nullptr; }
     // ★ The accept and hand-off threads and every connection handler were joined near the TOP, before
     //   the radio was touched — see "NOTHING MAY ARRIVE WHILE THE RADIO IS TAKEN APART".

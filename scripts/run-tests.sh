@@ -119,6 +119,7 @@ flags_for() {
     # ★★ b101 BINAURAL AM (SyncAm L = lower / R = upper) + BINAURAL I/Q (vibedsp/binaural_iq.h) — separation, level, 90°, cost
     test-binaural-am-iq)   echo "-O2 -I $VDSP -I $KISS" ;;
     test-binaural-coherence) echo "-O2 -I $VDSP" ;;   # ★★ b102 Binaural AM coherence hiss filter (vibedsp/binaural_coherence.h)
+    test-binaural-nr-mask) echo "-O2 -I $VDSP" ;;   # ★★ b102 Binaural AM + NR: MID NR (vibedsp/binaural_nr_mask.h)
     test-loudness-leveller) echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp" ;;   # ★★ b102 the AM family loudness leveller (vibedsp/loudness_leveller.h)
     test-binaural-pair)    echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS" ;;   # ★★ b102 Binaural AM on a shared dial (RxPipeline::setBinauralPair)
     test-am-sync)          echo "-O2 -I $VDSP -I $KISS" ;;   # ★ V12 SAM / ECSS / AM stereo / AM auto bandwidth (amsync.cpp)
@@ -505,6 +506,7 @@ deps_for() {
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-binaural-coherence) echo "$VDSP/binaural_coherence.cpp $VDSP/third_party/pffft/pffft.c" ;;
+    test-binaural-nr-mask) echo "$VDSP/binaural_nr_mask.cpp $VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
     test-pll-iq)          echo "$VDSP/ddc.cpp $VDSP/iqclean.cpp" ;;
     test-am-sync)         echo "$VDSP/amsync.cpp $VDSP/ddc.cpp $VDSP/fft.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-dsb)             echo "$VDSP/amsync.cpp $VDSP/ddc.cpp $VDSP/fft.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
