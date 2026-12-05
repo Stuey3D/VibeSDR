@@ -68,6 +68,7 @@ def main():
     ap.add_argument('--keep-epochs', action='store_true', help='also save every epoch as <out>.epN.pt (to score a few on the full contest)')
     ap.add_argument('--real-min-elem', type=float, default=0.9, help='v8 spot-labelled sets (spotlabel.py): keep examples with at least this share of elements matching the keying')
     ap.add_argument('--mmap', action='store_true', help='v9: write each set\'s features once as <set>.feat.npy and read them through a memory map (host RAM capped)')
+    ap.add_argument('--syn-frac', type=float, default=1.0, help='v9: use this share of the synthetic train set (a fixed random subset, seed 9)')
     ap.add_argument('--start-epoch', type=int, default=0, help='v9: resume — with --init the last saved epoch N, run epochs N+1… on the same lr schedule (the optimiser state restarts)')
     ap.add_argument('--sleep-frac', type=float, default=0.0, help='after each batch sleep this fraction of its time — a duty cycle that keeps the Lenovo (a live server) cool and quiet')
     o = ap.parse_args()
@@ -87,8 +88,9 @@ def main():
         return np.load(side, mmap_mode='r') if os.path.exists(side) else np.load(path)['feat']
     tr = np.load(o.train)
     srcs = [feat_of(o.train)]; sels = [np.arange(len(srcs[0]))]
-    Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
-    Nsyn = len(srcs[0]); nreal = 0
+    if o.syn_frac < 1.0: sels[0] = np.sort(np.random.default_rng(9).permutation(len(srcs[0]))[:int(o.syn_frac * len(srcs[0]))])
+    Ltr = torch.tensor(tr['label'][sels[0]].astype(np.int64)); Ntr = torch.tensor(tr['label_len'][sels[0]].astype(np.int64))
+    Nsyn = len(sels[0]); nreal = 0
     # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py), seen --real-rep times per epoch, kept ONCE
     # and repeated by INDEX (12-02 v7).
     if o.real:
