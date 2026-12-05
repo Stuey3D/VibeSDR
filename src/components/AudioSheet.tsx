@@ -594,10 +594,6 @@ export interface AudioSheetProps {
   onNr?: (mode: 'off' | 'nr') => void;
   nb?:   boolean;
   onNb?: (on: boolean) => void;
-  /** ★★ b101 AGC NEW / OLD (VibeServer) — the web's agcRow. NEW = the AGC with the SNR-driven treble ease (a fading station's
-   *  hiss eased, a clean signal and data tones untouched); OLD = the AGC exactly as it was. Drawn only when passed. */
-  agcNew?:   boolean;
-  onAgcNew?: (on: boolean) => void;
   /** ★ The audio-menu NOISE BLANKER (VibeServer, every mode but WFM) — the web's nbxBtn. */
   nbx?:   boolean;
   onNbx?: (on: boolean) => void;
@@ -777,7 +773,7 @@ export interface AudioSheetProps {
 
 export default function AudioSheet({
   visible, onClose, onDismiss, serverType = 'ubersdr', signalMode = 'smeter', meterBus, isLocal = false, recordingOnly = false,
-  nr = false, onNr, nb = false, onNb, nbx = false, onNbx, agcNew = true, onAgcNew, nfmVoice = true, onNfmVoice,
+  nr = false, onNr, nb = false, onNb, nbx = false, onNbx, nfmVoice = true, onNfmVoice,
   recording = false, onRec, pagingRecSilent = false, recSeconds = 0, onRecordings, recBuffer = 0, onRecBuffer, vfoRec = null,
   snrSquelch = -999, onSnrSquelch,
   localSquelch = -100, onLocalSquelch,
@@ -1093,16 +1089,6 @@ export default function AudioSheet({
           {/* ★★ 12-03 THE NOISE GROUP (Stuart, of the web AUDIO card and "the same in the app": "NR/NB/AN need to be
               together"). In the status badges' order — NR · NB · AN — headed, and closed by a rule. Then, as on the
               web: which ear (binaural, VFO STEREO, two servers) · channel options · REC · outputs · broadcast FM. */}
-          {/* ★★ b101 AGC NEW / OLD (Stuart 12-04) — above the NOISE group, as on the web: OLD · NEW, one lit. */}
-          {onAgcNew && (
-            <NavRow><View style={st.bwRow}>
-              <Text style={[st.bwLabel, { width: 78 }]}>AGC</Text>
-              <View style={st.keyWrapEnd}>
-                <Toggle label="OLD" on={!agcNew} onPress={() => onAgcNew(false)} padH={10} marginLeft={6} />
-                <Toggle label="NEW" on={agcNew} onPress={() => onAgcNew(true)} padH={10} marginLeft={6} />
-              </View>
-            </View></NavRow>
-          )}
           {noiseGroup && <SectionLabel label="NOISE" />}
           {/* NR / NB (UberSDR client-side DSP) — first in the NOISE group. */}
           {uberDsp && (

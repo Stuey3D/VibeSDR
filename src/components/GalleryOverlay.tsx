@@ -484,7 +484,6 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
    *  and the SATELLITE box; OFF until switched). OPEN / SAVE follows the switch (?outline=1 = the server's burnt-in copy).
    *  No key without an outline; a pass that failed its checks says why; an older picture shows nothing extra. */
   const ol = useLrptOutline();
-  // ★★ b100 a WEFAX chart: CLEAN shows and saves the server's clean copy (works on every chart already saved)
   const [openOutline, setOpenOutline] = useState<Outline | null>(null);
   const [imgW, setImgW] = useState(0);
   const openOl = open ? outlineOfItem(open) : { geo: '', why: '' };

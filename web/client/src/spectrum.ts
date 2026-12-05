@@ -639,8 +639,6 @@ export interface SpectrumCallbacks {
     nb: boolean;
     /** ★ The audio-menu NOISE BLANKER (every mode but WFM); undefined from a server without it. */
     nbx?: boolean;
-    /** ★★ b101 AGC New (the hiss ease) / Old; undefined from a server without it. */
-    agcNew?: boolean;
     /** ★★ b101 Binaural AM / I/Q — the modes each is offered in and this listener's state; undefined = an older server. */
     binaural?: Binaural;
     /** ★★ b101 this listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); absent = an older server, not offered */
@@ -2098,7 +2096,6 @@ export class SpectrumClient {
             ceq: msg.ceq !== false,
             nb: msg.nb !== false,
             nbx: typeof msg.nbx === 'boolean' ? msg.nbx : undefined,
-            agcNew: typeof msg.agcNew === 'boolean' ? msg.agcNew : undefined,   // ★★ b101 AGC New / Old (absent = not offered)
             binaural: parseBinaural(msg.binaural),   // ★★ b101 Binaural AM / I/Q (absent = not offered)
             hetNotch: typeof msg.hetNotch === 'boolean' ? msg.hetNotch : undefined,   // ★★ b101 the whistle notch
             mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH
@@ -3068,15 +3065,8 @@ export class SpectrumClient {
   onNrSent?: (w: ClientNrWant) => void;
   nrWantNow(): ClientNrWant {
     return { nr: !!this.lastNr?.on, strength: this.lastNr?.strength ?? 0.5, auto: this.nrAutoLast, notch: !!this.lastNotch,
-             hiss: this.agcNew };
+             hiss: true };   // ★★ b101 AGC NEW is the AGC — the hiss shelf always applies (the OLD / NEW row retired 12-05)
   }
-  /** ★★ b101 AGC NEW (true) / OLD (false) — the AGC with the SNR-driven treble ease, or exactly today's. This listener's
-   *  own; on a shared tuner the page applies the shelf the server sends with each frame (clientNr.ts HissShelf), so the
-   *  audio player follows it (onNrSent). */
-  agcNew = true;
-  setAgcNew(on: boolean) { this.agcNew = on; this._send({ type: 'agcnew', on }); this.onNrSent?.(this.nrWantNow()); }
-  /** The server's report (no message back) — what the page applies follows the radio's word. */
-  noteAgcNew(on: boolean) { if (on === this.agcNew) return; this.agcNew = on; this.onNrSent?.(this.nrWantNow()); }
   setNrAt(at: 'client' | 'server') {
     if (at === this.nrAt) return;
     this.nrAt = at;

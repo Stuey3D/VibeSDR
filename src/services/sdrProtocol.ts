@@ -460,8 +460,6 @@ export interface SDRCallbacks {
                       autoBwModes?: string[];
                       /** ★ NFM Voice (true) vs Raw; undefined from a server without the filter. */
                       nfmVoice?: boolean;
-                      /** ★★ b101 AGC New (the hiss ease) / Old — THIS listener's; undefined from a server without it. */
-                      agcNew?: boolean;
                       /** ★★ b101 THIS listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); undefined from a server without it. */
                       hetNotch?: boolean;
                       /** ★★ b101 THIS listener's ELECTRIC NOTCH (mains hum / buzz) and the grid it runs on — their pick, else the

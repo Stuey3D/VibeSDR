@@ -1211,7 +1211,7 @@ function HostCard({ c, area, winW, winH }: { c: NonNullable<ListIn['card']>; are
           <Text style={[styles.cardTitle, { flex: 1 }]} numberOfLines={1}>{c.title}</Text>
           <NavRow><ChipKey style={styles.cardX} words={`Close the ${c.title} card`} onPress={c.onClose} hitSlop={8}><Text style={styles.cardXTxt}>{'\u00d7'}</Text></ChipKey></NavRow>
         </View>
-        <ScrollView ref={scope.scrollRef} style={{ maxHeight: maxH - 44 * k }} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} onScroll={scope.scrollProps.onScroll}>
+        <ScrollView ref={scope.scrollRef} style={{ maxHeight: maxH - 44 * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} onScroll={scope.scrollProps.onScroll}>
           {c.body}
         </ScrollView>
       </View>

@@ -500,9 +500,6 @@ const SQL_AUTO_KEY = 'lsv_squelch_auto';
  *  not a property of one radio. Stuart, 2026-09-27: "default it to voice to avoid nasty static and
  *  then when user switches it in the audio menu then it is remembered for next time". Absent = Voice. */
 const NFM_VOICE_KEY = 'lsv_nfm_voice';
-/** ★★ b101 AGC NEW / OLD (the hiss ease) — the listener's choice, remembered GLOBALLY like NFM Voice ('1' / '0'; absent =
- *  the server's default, NEW). Stated to a VibeServer once per connection when it differs (onFmDsp). */
-const AGC_NEW_KEY = 'lsv_agc_new';
 const MAINS_NOTCH_KEY = 'lsv_mains_notch';   // ★★ b101 ELECTRIC NOTCH: '1' / '0' — this listener's switch
 const MAINS_HZ_KEY = 'lsv_mains_hz';         // ★★ b101 …and their grid ('50' / '60'; absent = the server's region)
 const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch's old key — read once, as the first value of AUTO_NOTCH_KEY
@@ -1635,15 +1632,6 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ ALL while APRS is open (the effect beside paging's mute): the saved choice is never touched. */
   const aprsNfmRawRef = useRef(false);
   const aprsWasOpenRef = useRef(false);
-  /* ★★ b101 AGC NEW / OLD: what the server says this listener has, whether it offers it at all, and the remembered choice */
-  const [agcNew, setAgcNew] = useState(true);
-  const [agcNewKnown, setAgcNewKnown] = useState(false);
-  const agcNewWantRef = useRef<boolean | null>(null);
-  const agcNewSentRef = useRef(false);
-  const agcNewPressAt = useRef(0);
-  useEffect(() => {
-    AsyncStorage.getItem(AGC_NEW_KEY).then((v) => { if (v === '0' || v === '1') agcNewWantRef.current = v === '1'; }).catch(() => {});
-  }, []);
   /* ★★ b101 BINAURAL AM / I/Q — the server's word (hwinfo `binaural`; null = never sent: neither row), the remembered
    *  choice (BINAURAL_AM_KEY / BINAURAL_IQ_KEY) and whether it has been stated on THIS connection (as AGC New). */
   const [binCaps, setBinCaps] = useState<BinauralCaps | null>(null);
@@ -2370,11 +2358,6 @@ export default function SDRScreen({ route, navigation }: Props) {
     AsyncStorage.setItem(MAINS_HZ_KEY, String(hz)).catch(() => {});
     sendMains(mainsWantRef.current ?? false, hz);
   }, [sendMains]);
-  const onAgcNew = useCallback((on: boolean) => {
-    agcNewPressAt.current = Date.now(); agcNewWantRef.current = on; setAgcNew(on);
-    (client.current as { setAgcNew?: (on: boolean) => void } | null)?.setAgcNew?.(on);
-    AsyncStorage.setItem(AGC_NEW_KEY, on ? '1' : '0').catch(() => {});
-  }, []);
   const onFmNfmVoice = useCallback((on: boolean) => {
     aprsNfmRawRef.current = false;   // ★ the listener's press stands, APRS or not
     nfmVoiceWantRef.current = on;
@@ -8888,7 +8871,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ A NEW SESSION starts at the server's default NFM audio, so the remembered choice must
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
-        agcNewSentRef.current = false;   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
         mainsSentRef.current = false;      // ★★ b101 …and ELECTRIC NOTCH: a new session starts OFF — restate the remembered
         nrSentRef.current = false; nrReportRef.current = null;   // ★★★ b101 …and NR / Adaptive / notch: a new session starts OFF
@@ -9977,17 +9959,6 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (want !== st.mainsNotch || (wantHz !== null && wantHz !== srvHz)) c?.setMainsNotch?.(want, wantHz ?? undefined);
             setMainsOn(want); setMainsHz(wantHz ?? srvHz);
           } else if (Date.now() - mainsPressAt.current > 4000) { setMainsOn(st.mainsNotch); setMainsHz(mainsHzWantRef.current ?? srvHz); }
-        }
-        /* ★★ b101 AGC NEW / OLD — the server's word, and the remembered choice stated once a connection (as NFM Voice) */
-        if (typeof st.agcNew === 'boolean') {
-          setAgcNewKnown(true);
-          const c = client.current as { setAgcNew?: (on: boolean) => void; noteAgcNew?: (on: boolean) => void } | null;
-          if (!agcNewSentRef.current) {
-            agcNewSentRef.current = true;
-            const want = agcNewWantRef.current ?? st.agcNew;
-            if (want !== st.agcNew) c?.setAgcNew?.(want); else c?.noteAgcNew?.(st.agcNew);
-            setAgcNew(want);
-          } else if (Date.now() - agcNewPressAt.current > 4000) { setAgcNew(st.agcNew); c?.noteAgcNew?.(st.agcNew); }
         }
         /* ★★ THE SERVER SAYS WHAT IT IS DOING; THE LISTENER'S REMEMBERED CHOICE IS STATED ONCE.
          *  A new connection starts at the server's default (Voice). If this listener chose Raw last
@@ -16873,8 +16844,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         + (Platform.OS === 'android' ? ' With a radio plugged into this phone, its Controls also measure what this phone can run — FM, DAB, digital voice and the decoders — under WHAT THIS PHONE CAN RUN.' : ''),
       target: tourRef('menuBtn') },
     { id: 'audio', title: 'The audio menu',
-      // ★★ b101 12-04 AGC NEW / OLD (a new AudioSheet row at the top of NOISE, VibeServer only): named here; the rest of the
-      //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
+      // ★★ b101 12-05 the AGC NEW / OLD row is retired (NEW is the AGC; no server reports agcNew) — the card never named it.
+      //    AUTO NOTCH is one preference now (the LMS notch and, in the AM family, the whistle notch) — the word stands.
       // ★★ b101 12-04 BINAURAL (renamed BINAURAL TUNING) + BINAURAL AM / I/Q: named here — Binaural Tuning's row is drawn
       //    wherever binauralModeOk (not DAB, not an Icom); AM / I/Q only on a VibeServer in a mode its hwinfo `binaural`
       //    lists. The whole sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch) — unchanged.
@@ -20071,8 +20042,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
         fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
         nbx={fmNbx}   onNbx={vibeFmDsp && !icom && fmReach ? askWrap(onFmNbx) : undefined}
-        /* ★★ b101 AGC NEW / OLD — this listener's own (never gated: it shapes nobody else's audio) */
-        agcNew={agcNew} onAgcNew={agcNewKnown && !icom ? onAgcNew : undefined}
         nfmVoice={fmNfmVoice}
         onNfmVoice={nfmVoiceKnown && !icom && (status.mode === 'nfm' || status.mode === 'fm') ? askWrap(onFmNfmVoice) : undefined}
         rawAudio={rawAudio}
