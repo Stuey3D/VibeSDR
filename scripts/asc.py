@@ -50,6 +50,9 @@ WORKFLOWS = {
     "jr":  "65A79E1C-8815-4981-888C-679E44828E7B",   # WristSDRStub — Default
 }
 MAIN_REF = "a238c176-4830-4898-aece-244c4c614ffb"    # scmGitReferences id for `main`
+# ★★★ V12 betas build v12-experimental: `asc.py trigger ios v12`. b101's first runs (598 / Jr 185) built MAIN by default
+#     and failed at "Preparing build for App Store Connect" (main's build number was already uploaded) — 12-05.
+REFS = {"main": MAIN_REF, "v12": "3064b472-b02b-448b-a06d-78771cd360b7"}   # v12 = v12-experimental
 
 _tok = None
 _tok_exp = 0
@@ -148,11 +151,12 @@ def provenance_gate():
     if rc != 0:
         raise SystemExit("provenance gate FAILED (see %s.md) — not triggering a cloud build" % out)
 
-def trigger(which):
+def trigger(which, ref="main"):
     provenance_gate()
+    print("building branch", "v12-experimental" if ref == "v12" else "main")
     r = call("ciBuildRuns", "POST", {"data": {"type": "ciBuildRuns", "relationships": {
         "workflow": {"data": {"type": "ciWorkflows", "id": WORKFLOWS[which]}},
-        "sourceBranchOrTag": {"data": {"type": "scmGitReferences", "id": MAIN_REF}}}}})
+        "sourceBranchOrTag": {"data": {"type": "scmGitReferences", "id": REFS[ref]}}}}})
     print("started run", r["data"]["attributes"].get("number"), "id", r["data"]["id"])
 
 # ★★★ JR'S WORKFLOW HAS NO TESTFLIGHT POST-ACTION, so its builds stop at
@@ -196,6 +200,6 @@ if __name__ == "__main__":
     arg = sys.argv[2] if len(sys.argv) > 2 else ""
     if   cmd == "builds"   and arg in APPS:      builds(arg)
     elif cmd == "versions" and arg in APPS:      versions(arg)
-    elif cmd == "trigger"  and arg in WORKFLOWS: trigger(arg)
+    elif cmd == "trigger"  and arg in WORKFLOWS: trigger(arg, sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] in REFS else "main")
     elif cmd == "distribute" and arg in APPS:    distribute(arg, sys.argv[3] if len(sys.argv) > 3 else "")
     else: raise SystemExit(__doc__)
