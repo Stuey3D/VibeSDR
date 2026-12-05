@@ -539,14 +539,32 @@ object VibeTunnel {
         //     phone listing say "This server has not published its radios yet" while working
         //     perfectly (Stuart, 2026-08-22). So where the door lists nothing, describe the one
         //     radio this process is holding — which the app already knows the make of.
-        if (radios.length() == 0 && (radioModel.isNotEmpty() || radioDriver.isNotEmpty())) {
+        /* ★★ b101 (Stuart 12-01, the Sony Bravia TV — Lite beta100 — listed with "This server has not published its radios
+         *  yet" while its own landing page showed the stick, DAB and the map): a listing RESTORED at boot publishes the make
+         *  and driver saved weeks ago, and they can be EMPTY (saved before the radio opened, or never) — then this block
+         *  was skipped and the directory got "radios": []. So ask the server itself: /vibeserver/hardware names the radio
+         *  it is holding (driver "rtl", model "Nooelec NESDR SMArt v5"). */
+        var fbModel = radioModel
+        var fbDriver = radioDriver
+        if (radios.length() == 0 && fbModel.isEmpty() && fbDriver.isEmpty()) {
+            try {
+                val req = Request.Builder().url("http://127.0.0.1:$port/vibeserver/hardware")
+                    .header("User-Agent", "VibeServer-directory").build()
+                val hw = JSONObject(http.newCall(req).execute().use { it.body?.string() ?: "" })
+                val r = hw.optJSONObject("radio") ?: hw
+                if (r.optBoolean("present", true)) { fbModel = r.optString("model", ""); fbDriver = r.optString("driver", "") }
+            } catch (t: Throwable) {
+                Log.w(TAG, "could not read /vibeserver/hardware for the listing: ${t.message}")
+            }
+        }
+        if (radios.length() == 0 && (fbModel.isNotEmpty() || fbDriver.isNotEmpty())) {
             radios.put(JSONObject().apply {
                 /* ★★ THE OWNER'S NAME FOR IT FIRST ("SDR display name", 2026-09-28) — read from the server's
                  *  own identity, so a HEADLESS restore publishing values stored weeks ago still carries
                  *  the current name. Absent (the owner left it blank) = the USB port's name, as before. */
                 put("name", ident?.optString("radioLabel", "")?.takeIf { it.isNotEmpty() }
-                            ?: radioModel.ifEmpty { "Radio" })
-                put("driver", radioDriver)
+                            ?: fbModel.ifEmpty { "Radio" })
+                put("driver", fbDriver)
                 // ★★★ THE RADIO'S MODE, NOT A GUESS. `locked` means each listener gets their own
                 //     VFO inside a fixed window; unlocked with room for several means ONE dial that
                 //     everyone shares — which is the difference between tuning freely and taking
