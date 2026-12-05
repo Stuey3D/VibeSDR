@@ -434,7 +434,7 @@ private:
 
 /** The voices message's `v` array for a range (all when lo ≥ hi). `{"type":"voices","data":{…}}`. */
 inline std::string voicesJson(const std::vector<Row>& rows, bool on, const char* why, bool tierB, double binHz,
-                              double capLo, double capHi, double lo = 0, double hi = 0) {
+                              double capLo, double capHi, double lo = 0, double hi = 0, bool activeOnly = false) {
     std::string o;
     o.reserve(256 + rows.size() * 140);
     char b[320];
@@ -444,6 +444,7 @@ inline std::string voicesJson(const std::vector<Row>& rows, bool on, const char*
     bool first = true;
     for (const auto& r : rows) {
         if (lo < hi && (r.carrierHz < lo || r.carrierHz > hi)) continue;
+        if (activeOnly && !r.active) continue;   // ★★ b102 every client reads only the active rows (voiceSkim.ts voiceMarks, the scanner)
         std::snprintf(b, sizeof b,
             "%s{\"id\":%lld,\"band\":\"%s\",\"hz\":%.0f,\"lo\":%.0f,\"hi\":%.0f,\"sb\":\"%s\",\"sure\":%s,\"st\":%d,\"conf\":%d,"
             "\"snr\":%.1f,\"on\":%s,\"ago\":%.1f,\"age\":%.0f}",
