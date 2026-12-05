@@ -1079,7 +1079,7 @@ final class Server: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                // ★★ b101 the RX888 lost samples at a USB 2 rate: the core remembered the next rate down — a stop +
+                // ★★ b101 the RX888 lost samples and the owner ticked the automatic step-down: the core remembered the next rate down — a stop +
                 //     start applies it (the window says why: rx888Note after the restart).
                 if vs_restart_wanted() != 0 && self.running && !self.fullMode {
                     self.stop(); self.start()
