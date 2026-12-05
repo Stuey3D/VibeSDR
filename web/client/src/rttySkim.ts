@@ -3,7 +3,7 @@
  *  sends a row's last 160 characters; the card shows the whole message, joined from those windows as they arrive). */
 
 /* ★ b101 RTTY_WAITING and rttyShort live in src/services/skimLive.ts (the amateur map's LIVE rows, web and app) */
-export { RTTY_WAITING, rttyShort } from '../../../src/services/skimLive';
+export { RTTY_WAITING, rttyShort } from '../../../src/services/skimLive.ts';
 
 /** ★ Join a new window of a signal's text onto what is held: the window's start overlaps the history's end (the server
  *  sends the LAST 160 characters each time). The longest overlap wins; none at all (a gap — the list skipped past more

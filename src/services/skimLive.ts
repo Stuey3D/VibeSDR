@@ -12,8 +12,8 @@
  * last, first, call, country, text).
  * ★ Polled every SKIM_LIVE_POLL_MS (2 s, never faster), only while LIVE is on and the list is shown.
  */
-import { cwWpmText, cwAgeText } from '../utils/cwFormat';
-import { digiModeStyle } from '../utils/digiModes';
+import { cwWpmText, cwAgeText } from '../utils/cwFormat.ts';
+import { digiModeStyle } from '../utils/digiModes.ts';
 
 export const SKIM_LIVE_PATH = '/vibeserver/skimlive.json';
 /** The floor between two asks (ms). */
@@ -104,8 +104,11 @@ export class SkimLivePoller {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
   private lastAsk = 0;
-  constructor(private o: { fetchJson: (url: string) => Promise<{ ok: boolean; status: number; json: any }>; url: string;
-    wanted: () => boolean; onChange: () => void; now?: () => number }) {}
+  // ★ a plain field, not a parameter property: node's strip-only TypeScript (the tests, via web/client/src/rttySkim.ts) refuses those
+  private o: { fetchJson: (url: string) => Promise<{ ok: boolean; status: number; json: any }>; url: string;
+    wanted: () => boolean; onChange: () => void; now?: () => number };
+  constructor(o: { fetchJson: (url: string) => Promise<{ ok: boolean; status: number; json: any }>; url: string;
+    wanted: () => boolean; onChange: () => void; now?: () => number }) { this.o = o; }
   private now() { return this.o.now ? this.o.now() : Date.now(); }
   /** One ask, if the floor allows and nothing is in flight. */
   tick(force = false): void {
