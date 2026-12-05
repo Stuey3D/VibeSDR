@@ -121,6 +121,63 @@ inline std::vector<Net6> localNets6() {
 
 inline bool onLinkV6(const std::string& ip) { return onLinkV6(ip, localNets6()); }
 
+/* ── ★★ b101 TAILSCALE / A VPN ON THE BOX (Stuart 12-01: Simple and RTL-TCP are "effectively the same mode, different
+ *  protocol, local network only" — one rule for both, and for RAW IQ OUT's "Local only") ─────────────────────────────
+ *  A Tailscale peer arrives from 100.64.0.0/10 (CGNAT space). That range can NOT simply be called local: carriers give it
+ *  to their mobile subscribers, so on cellular data another subscriber of the same carrier would be "local". So a
+ *  100.64/10 peer counts as local ONLY when the connection came in on a VPN interface of THIS box — the accepted socket's
+ *  own address (getsockname) is the address of an interface named tun* / tailscale* / utun* / wg* that is itself in
+ *  100.64/10. A cellular interface (rmnet*, ccmni*, …) never is. Tailscale's IPv6 (fd7a:115c:a1e0::/48) is ULA and
+ *  already local (isLinkLocalOrUla). ★ A Tailscale Funnel or a reverse proxy ON the box arrives from loopback — local by
+ *  the caller's own test, and the owner's deliberate choice (Stuart 12-01: worst case gain / bias-T). */
+struct IfAddr4 { std::string name, addr; };
+inline bool isCgnatV4(const std::string& ip) {
+    const std::string v = ip.rfind("::ffff:", 0) == 0 ? ip.substr(7) : ip;
+    in_addr a{};
+    if (::inet_pton(AF_INET, v.c_str(), &a) != 1) return false;
+    return (ntohl(a.s_addr) >> 22) == (0x64400000u >> 22);   // 100.64.0.0/10
+}
+inline bool isVpnIfName(const std::string& n) {
+    for (const char* p : {"tun", "tailscale", "utun", "wg"}) if (n.rfind(p, 0) == 0) return true;
+    return false;
+}
+/** Pure: `peer` is a VPN peer of this box — both ends in 100.64/10 and `local` is a VPN interface's own address. */
+inline bool vpnLocal(const std::string& peer, const std::string& local, const std::vector<IfAddr4>& ifs) {
+    if (!isCgnatV4(peer) || !isCgnatV4(local)) return false;
+    const std::string l = local.rfind("::ffff:", 0) == 0 ? local.substr(7) : local;
+    for (const auto& i : ifs) if (i.addr == l && isVpnIfName(i.name)) return true;
+    return false;
+}
+/** The box's IPv4 interface addresses (name + address), cached 10 s, at most 64 — asked per connection. */
+inline std::vector<IfAddr4> ifAddrs4() {
+    static std::mutex mtx;
+    static std::vector<IfAddr4> cache;
+    static std::chrono::steady_clock::time_point at{};
+    std::lock_guard<std::mutex> lk(mtx);
+    const auto now = std::chrono::steady_clock::now();
+    if (at.time_since_epoch().count() != 0 && now - at < std::chrono::seconds(10)) return cache;
+    std::vector<IfAddr4> out;
+#if !(defined(__ANDROID__) && __ANDROID_API__ < 24)
+    struct ifaddrs* ifa = nullptr;
+    if (::getifaddrs(&ifa) == 0) {
+        for (auto* p = ifa; p && out.size() < 64; p = p->ifa_next) {
+            if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET || !p->ifa_name) continue;
+            char buf[INET_ADDRSTRLEN] = {0};
+            if (!::inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(p->ifa_addr)->sin_addr, buf, sizeof buf)) continue;
+            out.push_back({p->ifa_name, buf});
+        }
+        ::freeifaddrs(ifa);
+    }
+#endif
+    cache = out;
+    at = now;
+    return cache;
+}
+inline bool vpnLocal(const std::string& peer, const std::string& local) {
+    if (!isCgnatV4(peer)) return false;   // ★ the common case: no interface walk at all
+    return vpnLocal(peer, local, ifAddrs4());
+}
+
 /** The key a per-client lockout should count under: a REMOTE global IPv6 address → its /64 ("2a02:1:2:3::/64").
  *  ★ A LAN address (link-local, ULA, or in one of the box's own prefixes) keys on the whole address, as an IPv4
  *    LAN address does: every device in the house shares the /64, and one mistyped PIN must not lock them all out.

@@ -24,7 +24,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { plainEnglish } from '../utils/cwVocab';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Reanimated, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
-import { SAT_PLACE_TITLE, SAT_PLACE_TEXT, SAT_PLACE_PRIVATE, SAT_PLACE_ENTRY_HINT } from '../services/satPlace';
+import { SAT_PLACE_TITLE, SAT_PLACE_TEXT, SAT_PLACE_PRIVATE, SAT_PLACE_ENTRY_HINT, SAT_PLACE_SERVER_TEXT, SAT_PLACE_SERVER_PRIVATE } from '../services/satPlace';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
@@ -221,6 +221,8 @@ export interface SatPlaceProps {
   /** a town or locator; true = found and in use */
   onEnter: (text: string) => Promise<boolean>;
   onClear: () => void;
+  /** ★★ b101 the position goes to the server (a VibeServer Simple), not this phone's own engine — the words say so */
+  server?: boolean;
 }
 
 /** ★★ beta94 the position prompt (Stuart 11-25): why satellites need it, ENABLE LOCATION, or a town / locator. */
@@ -229,9 +231,9 @@ function SatPlacePrompt({ place, s, change, onDone }: { place: SatPlaceProps; s:
   const [text, setText] = useState('');
   const go = async () => { if (!text.trim() || place.busy) return; if (await place.onEnter(text)) { setText(''); onDone?.(); } };
   return (
-    <View style={s.box} accessibilityLabel={change ? 'Change the position satellites are worked out from' : `${SAT_PLACE_TITLE}. ${SAT_PLACE_TEXT}`}>
+    <View style={s.box} accessibilityLabel={change ? 'Change the position satellites are worked out from' : `${SAT_PLACE_TITLE}. ${place.server ? SAT_PLACE_SERVER_TEXT : SAT_PLACE_TEXT}`}>
       {!change && <Text style={s.sum}>{SAT_PLACE_TITLE}</Text>}
-      {!change && <Text style={s.txt}>{SAT_PLACE_TEXT}</Text>}
+      {!change && <Text style={s.txt}>{place.server ? SAT_PLACE_SERVER_TEXT : SAT_PLACE_TEXT}</Text>}
       <View style={s.keys}>
         <DecoderKey label={place.busy ? 'ASKING…' : 'ENABLE LOCATION'} disabled={place.busy} onPress={() => { place.onEnable(); onDone?.(); }}
                     accessibilityLabel="Use this phone's location (approximate; snapped to its grid square)" />
@@ -244,7 +246,7 @@ function SatPlacePrompt({ place, s, change, onDone }: { place: SatPlaceProps; s:
                    accessibilityLabel="Nearest town or Maidenhead locator" />
         <DecoderKey label="USE" disabled={place.busy || !text.trim()} onPress={go} accessibilityLabel="Use this town or locator" />
       </View>
-      <Text style={s.detailNp}>{SAT_PLACE_PRIVATE}</Text>
+      <Text style={s.detailNp}>{place.server ? SAT_PLACE_SERVER_PRIVATE : SAT_PLACE_PRIVATE}</Text>
     </View>
   );
 }

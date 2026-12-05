@@ -510,7 +510,7 @@ export interface ServerOccupancy {
    *  many radios the machine has. */
   radioId?: string; radioCount?: number;
   /** ★★ V12 satellites: `doppler` (a version) — absent where the radio reaches no listed downlink (no entry at all). */
-  sat?: { ok: boolean; why: string; need?: 'location' };   // ★★ beta94 need: the engine has no position (satPlace.ts)
+  sat?: { ok: boolean; why: string; need?: 'location'; place?: 'client' };   // ★★ b101 place: VibeServer Simple takes the listener's   // ★★ beta94 need: the engine has no position (satPlace.ts)
   /** ★ V12 MFSK (with OLIVIA, CONTESTIA, THOR — one key): this server's text-mode decoder and its grouped choices (AUTO
    *  first) — textModes.ts. */
   mfsk?: boolean;

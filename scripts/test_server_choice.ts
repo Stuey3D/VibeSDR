@@ -82,6 +82,42 @@ ok(w0.includes('vs_adminpw') && w0.includes('vs_serverchoice') && w0.includes('l
 ok(w1.includes('vs_learned_bookmarks') && !w1.includes('favourites') && !w1.includes('vibe.padProfile') && !w1.includes('lsv_local_place'),
    'the tick adds the stored data; the app\'s own things are never touched');
 
+// ── ★★ b101 Simple's optional server location + the listing section (Stuart 12-01) ─────────────────────────────────────
+{
+  ok((SC.SIMPLE_KEYS as readonly string[]).includes('serverLocation'), 'serverLocation is one of Simple\'s keys (Full\'s own key: one place)');
+  const loc = SC.simpleStartConfig({ name: 'k', mdnsName: '', rate: 0, topRate: 1, fps: 10, location: { lat: 52.2396, lon: -0.8958, label: 'Northampton' } });
+  const sl = loc.serverLocation as any;
+  ok(sl && sl.mode === 'manual' && sl.moving === false && sl.label === 'Northampton' && Math.abs(sl.lat - 52.2396) < 0.03 && (sl.lat !== 52.2396 || sl.lon !== -0.8958),
+     `a place: manual, snapped to its square's centre (${JSON.stringify(sl)})`);
+  const none = SC.simpleStartConfig({ name: 'k', mdnsName: '', rate: 0, topRate: 1, fps: 10, location: null }).serverLocation as any;
+  ok(none && none.mode === 'off' && !('lat' in none), 'empty: mode off (each listener gives their own)');
+  ok(!('serverLocation' in SC.simpleStartConfig({ name: 'k', mdnsName: '', rate: 0, topRate: 1, fps: 10 })), 'not given (remote setup\'s start): the stored place is left alone');
+  const mv = SC.simpleView(SC.simpleMerge({ serverLocation: { mode: 'manual', lat: 1, lon: 2, moving: true }, pskrOn: true }, loc));
+  ok((mv.serverLocation as any)?.label === 'Northampton', 'the Simple view runs with it');
+  ok(SC.SIMPLE_LOCATION_LABEL === 'Server location (optional)', 'the label');
+  ok(SC.SIMPLE_LOCATION_CAPTION === 'Fills in this receiver\u2019s location for everyone who connects \u2014 used for satellite passes and for range estimates on the maps. Leave it empty and each listener is asked for their own location when they open those features.',
+     'the caption, Stuart\'s words');
+  ok(/optional location/.test(SC.CHOICE_WORDS.simple.desc) && /every control/.test(SC.CHOICE_WORDS.simple.desc), 'the Simple description mentions the location and every control');
+  ok(SC.SIMPLE_LIST_TEXT === 'Currently in VibeServer Simple mode, which is for local network use only. To list publicly, switch to VibeServer Full.'
+     && SC.SIMPLE_TO_FULL_KEY === 'SWITCH TO VIBESERVER FULL' && SC.SIMPLE_LIST_HEAD === 'List publicly on VibeSDR.net', 'the listing section\'s words');
+  const scr = rd('src/screens/SimpleServerScreen.tsx');
+  const sw = scr.slice(scr.indexOf('const switchToFull = useCallback'), scr.indexOf('const toChoice = useCallback'));
+  ok(/await stopVibeServer\(\)/.test(sw) && /setChoice\('full'\)/.test(sw) && /navigation\.replace\('ServerMode'/.test(sw) && !/startVibeServer|start\(/.test(sw),
+     'SWITCH TO VIBESERVER FULL: stops Simple, saves Full, opens Full\'s setup — never auto-starts Full');
+  ok(/resolveLocation\(lt\)/.test(scr) && scr.indexOf('resolveLocation(lt)') < scr.indexOf('if (runningRef.current) { await stopVibeServer()'),
+     'the location resolves (Full\'s resolver) BEFORE a running server is stopped');
+  const full = rd('src/screens/ServerModeScreen.tsx');
+  ok(/runningSimple \? \(/.test(full) && /SIMPLE_TO_FULL_KEY/.test(full) && /setChoice\('full'\); setRunningSimple\(false\); stopAndSetup\(\)/.test(full),
+     'Full\'s screen, while Simple runs: no listing switch — the words and the key (stops Simple, stays on Full)');
+  const ops2 = rd('android/app/src/main/java/com/vibesdr/app/VibeServerOps.kt');
+  ok((ops2.match(/if \(simpleRunning\(ctx\)\) return fail\("simple"/g) || []).length === 2, 'the native tunnel start AND republish refuse while Simple runs');
+  ok(/!\(VibeServerRestore\.isShimServing\(\) && VibeServerBoot\.isSimple\(s\)\)/.test(rd('android/app/src/main/java/com/vibesdr/app/VibeRemoteSetup.kt')),
+     'the /setup page is told there is no tunnel while Simple runs (no listing switch drawn)');
+  const bt = rd('android/app/src/main/java/com/vibesdr/app/VibeServerBoot.kt');
+  ok(/if \(isSimple\(cfgIn\)\) applySimpleLocation\(cfg\)/.test(bt) && /!VibeServerBoot\.isSimple\(cfg\)\) VibeLocalSDR\.setLocationJson\(loc\)/.test(rd('android/app/src/main/java/com/vibesdr/app/VibeServerRestore.kt')),
+     'Kotlin: a Simple start applies its own location; the restore never re-applies Full\'s cached place to it');
+}
+
 // ── B. the Kotlin twins ─────────────────────────────────────────────────────────────────────────────────────────────
 const boot = rd('android/app/src/main/java/com/vibesdr/app/VibeServerBoot.kt');
 const kList = (name: string) => { const m = boot.match(new RegExp(`val ${name} = listOf\\(([^)]*)\\)`)); return m ? [...m[1].matchAll(/"([A-Za-z0-9]+)"/g)].map((x) => x[1]) : []; };
@@ -105,7 +141,7 @@ ok(/nativeSetVibeServerLanOnly/.test(rd('android/app/src/main/cpp/vibe_localsdr_
 {
   const h = shim.slice(shim.indexOf('void handleConnection('));
   const gate = h.slice(h.indexOf('g_vsLanOnly.load('), h.indexOf('g_vsLanOnly.load(') + 900);
-  ok(/!isPrivateIp\(peer\) \|\| viaTunnel\(\*sock\)/.test(gate) && /socketPeerAddress\(\)/.test(gate),
+  ok(/!isPrivateIp\(peer, sock->socketLocalAddress\(\)\) \|\| viaTunnel\(\*sock\)/.test(gate) && /socketPeerAddress\(\)/.test(gate),
      'the engine refuses a non-local client with the RTL-TCP door\'s own rule (isPrivateIp on the REAL peer), and the tunnel');
   ok(h.indexOf('g_vsLanOnly.load(') < h.indexOf('const std::string reqPath'), '…before any route answers');
 }
@@ -121,7 +157,7 @@ ok(/if \(!remote\) return ""/.test(remote) && /setRemoteAccess\(ctx, true\)/.tes
    '…only the owner\'s explicit tick at Finish does');
 ok(/adminPassword", ""\)\.isNotEmpty\(\)\)\s*return VibeServerOps\.fail\("password_exists"/.test(remote), 'no code is issued once an admin password exists (app)');
 ok(/issue\(vsAdminPasswordSet\(\)/.test(shim) && /redeem\([^;]*vsAdminPasswordSet\(\)/.test(shim), '…nor by the engine, at issue AND at use');
-ok(/isPrivateIp\(sock->socketPeerAddress\(\)\) && !viaTunnel\(\*sock\)/.test(shim), 'codes are LAN only, never through the tunnel');
+ok(/isPrivateIp\(sock->socketPeerAddress\(\), sock->socketLocalAddress\(\)\) && !viaTunnel\(\*sock\)/.test(shim), 'codes are LAN only, never through the tunnel (★★ b101 with the connection\'s own address: the Tailscale rule)');
 ok(!/LOGI\([^)]*code\.c_str\(\)/.test(shim), 'the code is never logged');
 ok(/ctEq\(stored, typed\)/.test(remote) && /"wrong_password"/.test(remote), 'reset: the admin password is checked (constant time), a wrong one changes nothing');
 ok(/"reset\.all"\s*->\s*VibeRemoteSetup\.resetAll/.test(ops) && !/reset\.all|resetAll/.test(shim), 'reset: device only — no HTTP route');

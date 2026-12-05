@@ -6,6 +6,8 @@
 // §2 the engine: no observer → no sky ("located":false, no pass); the phone's position + orbit data → "located":true and
 //    the ISS pass Skyfield found for São Paulo; CLEAR → "no location" again.
 // §3 nothing published: the list carries `located` only — never the observer's latitude / longitude.
+// §4 ★★ b101 VibeServer Simple: a listener places the sky only on a LAN-only server with no owner location (never the
+//    handheld); their position snapped to the 4-character square's centre; the owner's still wins after one.
 #include "vibe_sat_engine.h"
 #include "vibe_sat_observer.h"
 
@@ -84,11 +86,41 @@ static void s3(const std::string& dir) {
     CHECK(j.find("\"located\":true") != std::string::npos, "…only that a position is set");
 }
 
+static void s4() {
+    std::printf("§4 VibeServer Simple: the listener's position (b101)\n");
+    CHECK(clientPlaces(true, false, false), "a LAN-only server with no owner location takes a listener's position");
+    CHECK(!clientPlaces(false, false, false), "a normal server never does (a listener must not move the owner's sky)");
+    CHECK(!clientPlaces(true, false, true), "nor a LAN-only server whose owner set a location");
+    CHECK(!clientPlaces(true, true, false), "nor the handheld");
+    double la = 0, lo = 0; char g[5] = {0};
+    CHECK(snapToSquare(kIoLat, kIoLon, la, lo, g) && std::string(g) == "IO92" && near(Observer{la, lo}, 52.5, -1.0),
+          "IO92ng snaps to IO92's centre (52.5, -1.0): got %s %.4f %.4f", g, la, lo);
+    CHECK(snapToSquare(kSaoLat, kSaoLon, la, lo, g) && std::string(g) == "GG66" && near(Observer{la, lo}, -23.5, -47.0),
+          "São Paulo snaps to GG66 (-23.5, -47.0): got %s %.4f %.4f", g, la, lo);
+    CHECK(snapToSquare(90, 180, la, lo, g) && std::string(g) == "RR99" && la < 90 && lo < 180, "the pole / antimeridian stay inside (%s)", g);
+    CHECK(!snapToSquare(0, 0, la, lo, g) && !snapToSquare(91, 0, la, lo, g) && !snapToSquare(0, 181, la, lo, g)
+          && !snapToSquare(0.0 / 0.0, 1, la, lo, g), "0,0, out of range and NaN refused");
+    Engine e; ObserverSource src; Observer o;
+    snapToSquare(kSaoLat, kSaoLon, la, lo, g);
+    apply(e, src.device(true, la, lo));
+    CHECK(e.observer(o) && near(o, -23.5, -47.0), "the listener's square centre is the observer");
+    apply(e, src.owner(true, kIoLat, kIoLon));
+    CHECK(e.observer(o) && near(o, kIoLat, kIoLon) && !clientPlaces(true, false, src.ownerSet()),
+          "the owner's location arrives: it wins, and a listener may no longer place");
+    Engine e3; ObserverSource s3;
+    apply(e3, s3.owner(true, kIoLat, kIoLon, false));
+    apply(e3, s3.owner(false, 0, 0, false));
+    CHECK(!e3.haveObserver() && clientPlaces(true, false, s3.ownerSet()), "Simple: the owner empties the location → the sky is cleared, the listener's prompt returns");
+    Engine e4; ObserverSource s4;
+    apply(e4, s4.owner(false, 0, 0, false));
+    CHECK(!e4.haveObserver(), "Simple with no owner location ever: nothing to clear");
+}
+
 int main(int argc, char** argv) {
     std::string dir = "vibeserver/testdata-sat";
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--data" && i + 1 < argc) dir = argv[++i];
     if (readFile(dir + "/celestrak-amateur-2026-11-19.json").empty()) { std::printf("data missing\n"); return 3; }
-    s1(); s2(dir); s3(dir);
+    s1(); s2(dir); s3(dir); s4();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

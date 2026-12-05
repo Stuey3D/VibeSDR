@@ -153,7 +153,7 @@ import { doorVisit, backToDoor, doorReturnParams, type DoorVisit } from '../util
 import { startBookmarkAutosave, stopBookmarkAutosave,
          getLearnedBookmarksNow, resolveLocation } from '../services/vibeServer';
 // ★★ beta94 Local Hardware's own position (satellites, spot distances, maps) — never published
-import { satOwnEngine, satNeedsPlace, satOffer, satPlaceLine, localPlaceChoose, SAT_PLACE_DENIED, SAT_PLACE_NOT_FOUND,
+import { satOwnEngine, satNeedsPlace, satOffer, satPlaceTo, satDataGive, satPlaceLine, localPlaceChoose, SAT_PLACE_DENIED, SAT_PLACE_NOT_FOUND,
          type LocalPlace } from '../services/satPlace';
 import { getEnteredPlace, setEnteredPlace, phoneLocationIfAllowed, satObserverNative, sendSatObserver } from '../services/localPlace';
 import { setReceiverIso, receiverIsoFromGrid } from '../services/rdsCountry';
@@ -3051,7 +3051,10 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  asks {"op":"pick"}; the server tunes, locks the Doppler and attaches the decoder, answering {"state":"picked"}; the app
    *  follows that decoder on its decoder socket (satFollow) with the box as its view; leaving sends {"op":"drop"}. The lock's
    *  readout beside the digits (ControlsBar satTag) is what the server last said. */
-  const [satCap, setSatCap] = useState<{ ok: boolean; why: string; need?: 'location' } | undefined>(undefined);
+  const [satCap, setSatCap] = useState<{ ok: boolean; why: string; need?: 'location'; place?: 'client' } | undefined>(undefined);
+  /** ★★ b101 a VibeServer Simple asks for THIS listener's position (satPlace.ts satPlaceTo 'server') */
+  const satPlaceServerRef = useRef(false);
+  const satGiveDoneRef = useRef(false);   // ★★ b101 orbit data from this phone: once per session
   const [satOn, setSatOn] = useState(false);
   const satOnRef = useRef(false);
   /* ★★★ beta96 SINGLE MODE: SATELLITES — hwinfo singleMode, the watch view's facts (sat_single), the transponder hybrid */
@@ -7406,6 +7409,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     setLocalPlace(p);
     recvLocRef.current = p ? { lat: p.lat, lon: p.lon } : null; setRecvLoc(p ? { lat: p.lat, lon: p.lon } : null);
     if (satOwnHere) { sendSatObserver(p); satCapRefresh(); }
+    // ★★ b101 VibeServer Simple: over the socket to the server (its grid square only); the answer brings the new cap
+    else if (satPlaceServerRef.current) (client.current as unknown as { satPlace?: (q: { lat: number; lon: number } | null) => void } | null)?.satPlace?.(p);
   }, [satOwnHere, satCapRefresh]);
   useEffect(() => {
     if (!askPhoneForPlace) return;   // ★ a VibeServer with its own position never prompts for this phone's
@@ -7424,6 +7429,20 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ the engine may answer before the position does (or restart): hand it over again once the radio's answer is in
   useEffect(() => { if (satOwnHere && localPlace && satCap?.need === 'location') { sendSatObserver(localPlace); satCapRefresh(); } },
     [satCap?.need]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ b101 VIBESERVER SIMPLE (satPlaceTo 'server'): the server has no position — give it the one this phone already has
+   *  (an entered town / locator, else the phone's location where ALREADY allowed: no permission prompt from here), on
+   *  every connect. None = the SATELLITE box opens on the prompt. */
+  satPlaceServerRef.current = satPlaceTo(satCap, satOwnHere) === 'server';
+  useEffect(() => {
+    if (!satPlaceServerRef.current || satCap?.need !== 'location') return;
+    let cancelled = false;
+    (async () => {
+      const p = localPlace ?? localPlaceChoose(await getEnteredPlace(), await phoneLocationIfAllowed());
+      if (cancelled || !p || destroyed.current) return;
+      applyLocalPlace(p);
+    })().catch(() => {});
+    return () => { cancelled = true; };
+  }, [satCap?.need, satCap?.place]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [satPlaceBusy, setSatPlaceBusy] = useState(false);
   /** ENABLE LOCATION: the OS permission, then the phone's location (an entered one is dropped — this is the user's choice now). */
   const satPlaceEnable = useCallback(async () => {
@@ -9124,6 +9143,18 @@ export default function SDRScreen({ route, navigation }: Props) {
       onSatList: (l) => {
         if (destroyed.current) return;
         satListRef.current = l; setSatList(l);
+        /* ★★ b101 ORBIT DATA FROM THIS PHONE: the server could not fetch it — fetch vibesdr.net's sats.json ONCE per
+         *  session and hand it over (satPlace.ts satDataGive); a failure says why and stops (no retry loops). */
+        if (l.dataFrom === 'client' && !satGiveDoneRef.current) {
+          satGiveDoneRef.current = true;
+          const base = connectBase.replace(/\/+$/, '').replace(/^ws(s?):/, 'http$1:');
+          void satDataGive(base).then((r) => {
+            if (destroyed.current) return;
+            if (!r.ok) { appAlert('Satellite data', r.why); return; }
+            (client.current as unknown as { satList?: () => void } | null)?.satList?.();
+            fetchOccupancy(base).then(o => { if (!destroyed.current && o?.sat) setSatCap(o.sat); }).catch(() => {});
+          });
+        }
         if (satRemRef.current.size) { satRemRef.current.refresh(satSrvKeyRef.current, l); setSatRemN(satRemRef.current.size); }   // ★ 1.6 a new element set moves the reminder
         if (satSchedRef.current.all(satSrvKeyRef.current).length) { satSchedRef.current.refresh(satSrvKeyRef.current, l); satSchedSave(); }   // ★★★ beta96 … and a scheduled pass
       },
@@ -9154,6 +9185,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       /* ★★★ SATELLITE: the server tuned, locked (if asked) and attached the decoder — follow it on the decoder socket */
       onDecShared: (l) => { if (!destroyed.current) roomInRef.current(l); },   // ★★★ the room's decoder on a shared dial
+      /* ★★ b101 VibeServer Simple: the server's answer to this phone's position — its new capability, or why not */
+      onSatPlace: (r) => {
+        if (destroyed.current) return;
+        if (r.cap) setSatCap(r.cap);
+        if (r.state === 'OFF' && r.why) appAlert('Position not used', r.why);
+      },
       onSatPicked: (pk) => {
         if (destroyed.current || !satOnRef.current) return;
         satPendingRef.current = null; setSatPending(null); setSatWhy('');
@@ -18743,8 +18780,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         <SatellitePanel
           list={satList} readout={satRo} cap={satCap} autoDoppler={satAutoDoppler}
           /* ★★ beta94 Local Hardware's position: the prompt while the engine has none, then which one is in use */
-          place={satOwnHere ? {
-            need: satNeedsPlace(satCap, true),
+          place={satOwnHere || satPlaceTo(satCap, satOwnHere) === 'server' ? {
+            need: satNeedsPlace(satCap, satOwnHere),
+            server: !satOwnHere,   /* ★★ b101 a VibeServer Simple: the words say it goes to that server */
             line: satPlaceLine(localPlace, localPlace ? latLonToGrid(localPlace.lat, localPlace.lon) : ''),
             entered: localPlace?.src === 'entered',
             busy: satPlaceBusy,

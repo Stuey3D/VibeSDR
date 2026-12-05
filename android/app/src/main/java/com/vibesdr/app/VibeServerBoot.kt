@@ -141,7 +141,7 @@ object VibeServerBoot {
     // The store keeps every Full setting; a config marked "simple" RUNS a view of it: Simple's own four, the radio's own
     // front-end settings, the engine's defaults for everything else, and LOCAL NETWORK ONLY (LAN_ONLY_OFF + no tunnel).
     val SIMPLE_KEYS = listOf("name", "mdnsName", "sampleRate", "lockedRate", "rateLock", "maxFftRate", "simple",
-                             "simplePin", "simpleRawIq")
+                             "simplePin", "simpleRawIq", "serverLocation")
     val RADIO_KEYS = listOf(
         "ppm", "ppb", "biasT", "directSampling", "autoDirectSampling", "directSamplingBelowHz",
         "converterOffsetHz", "converterInputLoHz", "converterInputHiHz",
@@ -162,6 +162,21 @@ object VibeServerBoot {
     private fun simplePinOk(p: String): Boolean = p.isEmpty() || (p.length <= 12 && p.all { it in '0'..'9' })
 
     fun isSimple(cfg: JSONObject): Boolean = cfg.optBoolean("simple", false)
+
+    /** ★★ b101 setLocationJson from a Simple config's serverLocation (manual = the place; anything else = the name only). */
+    fun applySimpleLocation(cfg: JSONObject) {
+        val o = JSONObject().put("name", name(cfg))
+        val loc = cfg.optJSONObject("serverLocation")
+        if (loc != null && loc.optString("mode") == "manual" && loc.has("lat") && loc.has("lon")) {
+            val lat = loc.optDouble("lat"); val lon = loc.optDouble("lon")
+            if (!lat.isNaN() && !lon.isNaN()) {
+                o.put("lat", lat).put("lon", lon).put("grid", VibeRemoteSetup.grid(lat, lon))
+                val label = loc.optString("label", "").trim()
+                if (label.isNotEmpty()) o.put("label", label)
+            }
+        }
+        try { VibeLocalSDR.setLocationJson(o.toString()) } catch (t: Throwable) { Log.w(TAG, "Simple location: $t") }
+    }
 
     /** What the engine runs for a Simple server (serverChoice.ts simpleView). Anything else = the config itself. */
     fun effective(cfg: JSONObject): JSONObject {
@@ -341,6 +356,11 @@ object VibeServerBoot {
         VibeLocalSDR.setVibeServerWebEnabled(cfg.b("webServer", true))
         // ★★★ beta96 VibeServer Simple: refuse every client that is not on the home network (absent = false: Full as before)
         VibeLocalSDR.setVibeServerLanOnly(cfg.b("lanOnly", false))
+        /* ★★ b101 A SIMPLE SERVER's OWNER LOCATION (Stuart 12-01: "Server location (optional)") — applied here, on every start
+         *  path (the screen, the restore, a restart), from its own config: a place, or none. None = the engine's sky has no
+         *  owner position, and each listener gives their own (the shim's dopplerPlace). The restore does NOT re-apply Full's
+         *  cached place for a Simple server (VibeServerRestore). Snapped by the screen (serverChoice.ts simpleLocationValue). */
+        if (isSimple(cfgIn)) applySimpleLocation(cfg)
         // ★★★ THE CAPTURED WINDOW. Shared listening only works because everybody gets a slice of
         //     ONE window, so the centre must be pinned.
         VibeLocalSDR.setVibeServerLockedCentre(cfg.n("lockedCentre", 0.0))

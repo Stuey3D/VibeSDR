@@ -87,6 +87,9 @@ public:
     void setEffectiveAddress(const std::string& ip) { effAddr_ = ip; }
     /** The real TCP peer, ignoring any override — what the trust check itself must use. */
     std::string socketPeerAddress();
+    /** ★★ b101 THIS end's address of the connection (getsockname, cached, v4-mapped unwrapped) — which interface it came
+     *  in on, for the Tailscale rule (vibe_ipclass.h vpnLocal). "" if unavailable. */
+    std::string socketLocalAddress();
 
     // Kernel socket buffer sizing. A large send buffer lets a high-rate IQ stream
     // ride out brief WiFi radio stalls before the userspace queue starts dropping;
@@ -181,6 +184,7 @@ private:
     /** The peer's address, asked for ONCE. getpeername() fails after the peer disconnects, so a
      *  short-lived connection would otherwise be recorded with no address at all. */
     std::string cachedAddr_;
+    std::string cachedLocal_;   // ★★ b101 socketLocalAddress
 };
 
 class Listener {

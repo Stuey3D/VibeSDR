@@ -2301,6 +2301,10 @@ static bool vsSatReachFn(double lo, double hi);        // ★ V12 this radio rec
 static bool vsSatAnyReach();                           // ★ false = no Doppler button at all (no dead controls)
 static bool vsSatModesAllowed();                       // ★★★ beta96 the owner's switches leave SATELLITE something to do
 static std::string vsSatWhyNot();                      // "" = a lock can be tried now
+static bool vsSatClientPlaces();                       // ★★ b101 VibeServer Simple: the listener gives the sky's position
+static std::string vsSatCapJson();                     // ★★ b101 vibeserver.json's doppler fields (and the place answer's)
+static bool vsSatDataFromClient();                     // ★★ b101 the listener brings the orbit data (no internet here)
+static int vsSatGiven(const std::string& body, std::string& why);   // ★★ b101 …through the supply (satcat)
 static std::string vsSatReachWhy(double lo, double hi); // ★ V12 SATELLITE MODE: "" = reaches, else why (greyed in the list)
 static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty);   // ★ the orbit-data supply for sat_list (+ the on-open fetch)
 static std::string vsSondeWhyNot(const vibers41::Band* b = nullptr);   // "" = it can run here now
@@ -7548,9 +7552,14 @@ static bool vsTestTcpRelease() { const char* e = std::getenv("VIBESERVER_TEST_TC
  *  owner on Wi-Fi or a small box can keep an RTL at 2.4 MS/s off the LAN while still serving
  *  the ≤250 kHz channel streams. Used to be implicit: full for any one-listener radio. */
 static std::atomic<int> g_vsRawIqLanMaxHz{0};
-static bool isPrivateIp(const std::string& ip) {
+/** ★★ b101 `local` = THIS end's address of the connection (Socket::socketLocalAddress) — a Tailscale / VPN peer
+ *  (100.64/10) counts as local only when it came in on a VPN interface (vibe_ipclass.h vpnLocal). "" = not known: the
+ *  rule is exactly what it was. ONE rule for VibeServer Simple's lanOnly gate, the RTL-TCP door and RAW IQ OUT's "Local
+ *  only" (Stuart 12-01: Simple and RTL-TCP are "effectively the same mode, different protocol, local network only"). */
+static bool isPrivateIp(const std::string& ip, const std::string& local = "") {
     if (isLoopback(ip)) return true;
     std::string v = ip.rfind("::ffff:", 0) == 0 ? ip.substr(7) : ip;
+    if (!local.empty() && vibeip::vpnLocal(v, local)) return true;
     /* ★★ beta94 10/8, 172.16/12, 192.168/16 and 169.254/16 LINK-LOCAL (Stuart 11-25: a laptop cabled straight to the box
      *  with no DHCP; no router forwards 169.254, so it cannot arrive from the internet) — vibe_ipclass.h isPrivateV4.
      *  RAW IQ OUT's "Local only" and the RTL-TCP door both read this. */
@@ -13252,9 +13261,54 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         if (op == "pick") { satPick(sock, msg); return; }
         if (op == "doppler") { satDopplerOp(sock, msg); return; }
+        if (op == "place") { satPlaceOp(sock, msg); return; }
         if (op == "drop") { satDrop(sock); return; }
         double noradV = 0; jsonNum(msg, "norad", noradV);
         satLockOp(sock, op, (long long)noradV, -1);
+    }
+    /** ★★ b101 VIBESERVER SIMPLE — {"type":"sat","op":"place","lat":…,"lon":…} (or "clear":1): the listener's position for
+     *  the satellite engine, ONLY where vsSatClientPlaces() (a LAN-only server whose owner set none — the rule and why in
+     *  vibe_sat_observer.h). Snapped HERE to the 4-character square's centre whatever the client sent; in through the
+     *  DEVICE source (setSatObserver's path: never /location, vibeserver.json, the directory, DAB or the ITU region).
+     *  Answered {"type":"sat","op":"place","state":"placed","grid":"IO92",…the doppler fields} (or "cleared"; "OFF" + why
+     *  = refused, everywhere else) — the client reads its new capability from the answer. Moves no dial; leaving keeps it. */
+    void satPlaceOp(const std::shared_ptr<net::Socket>& sock, const std::string& msg) {
+        // ★ every answer carries the satellite capability as it now stands (vibeserver.json's fields): the client reads it
+        //   at once — hwinfo on the socket does not carry them, and the page fetched vibeserver.json at connect
+        auto reply = [&](const std::string& body) { sendText(sock, "{\"type\":\"sat\",\"op\":\"place\"," + body + vsSatCapJson() + "}"); };
+        if (!vsSatClientPlaces()) {
+            LOGI("[sat] a listener's position refused (%s)", g_vsLanOnly.load() ? "the owner's location is in use" : "not a VibeServer Simple");
+            const std::string why = g_vsLanOnly.load() && !g_vsHandheld.load()
+                ? "This server's owner has set its location \xe2\x80\x94 the passes are calculated for it"
+                : "Only a VibeServer Simple on your own network takes a listener's location \xe2\x80\x94 this server's sky is its owner's";
+            reply("\"state\":\"OFF\",\"why\":\"" + vibe::sat::jsonEsc(why) + "\"");
+            return;
+        }
+        // ★ a NUMBER, not anything strtod makes 0 of ("x", true, a string) — 0 is a real latitude
+        auto num = [&](const char* k, double& out) {
+            const std::string pat = std::string("\"") + k + "\"";
+            size_t p = msg.find(pat); if (p == std::string::npos) return false;
+            p = msg.find(':', p + pat.size()); if (p == std::string::npos) return false;
+            while (++p < msg.size() && (msg[p] == ' ' || msg[p] == '\t')) {}
+            if (p >= msg.size() || !(msg[p] == '-' || (msg[p] >= '0' && msg[p] <= '9'))) return false;
+            char* e = nullptr; out = std::strtod(msg.c_str() + p, &e);
+            return e && e != msg.c_str() + p;
+        };
+        double clr = 0;
+        if (num("clear", clr) && clr != 0) {
+            { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.device(false, 0, 0)); }
+            LOGI("[sat] VibeServer Simple: the listener cleared their position");
+            reply("\"state\":\"cleared\"");
+            return;
+        }
+        double lat = NAN, lon = NAN, sLat = 0, sLon = 0; char grid[5] = {0};
+        if (!num("lat", lat) || !num("lon", lon) || !vibe::sat::snapToSquare(lat, lon, sLat, sLon, grid)) {
+            reply("\"state\":\"OFF\",\"why\":\"That is not a position on Earth\"");
+            return;
+        }
+        { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.device(true, sLat, sLon)); }
+        LOGI("[sat] VibeServer Simple: the listener's position, grid square %s (its centre) \xe2\x80\x94 the satellite engine only", grid);
+        reply(std::string("\"state\":\"placed\",\"grid\":\"") + grid + "\"");
     }
     /** The lock / unlock — the body `sat lock` always had. `wantTx` ≥ 0 = SATELLITE MODE's pick: that downlink only.
      *  Every outcome is told to the listener in the existing `{"type":"sat",…}` words. @return true = locked / armed. */
@@ -26620,7 +26674,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const std::string token = jsonStr(msg, "token");
             const std::string ip = sock ? sock->peerAddress() : "";
             bool ok = false;
-            if (secret.empty()) {
+            if (simpleLanPeer(sock)) {
+                ok = true;   // ★★★ b101 Simple: the listener is the owner, whatever password Full stored (simpleLanPeer)
+            } else if (secret.empty()) {
                 // No password configured: nothing is protected, so "unlocked" is the honest
                 // answer rather than refusing a request that has nothing to refuse.
                 ok = true;
@@ -27319,6 +27375,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::string why = vsSatWhyNot();
             if (supply.fetching && why.rfind("NO SAT DATA", 0) == 0) why = "Fetching orbit data\xe2\x80\xa6";
             if (!why.empty()) j.insert(j.size() - 1, ",\"why\":\"" + vibe::sat::jsonEsc(why) + "\"");
+            if (vsSatDataFromClient()) j.insert(j.size() - 1, ",\"dataFrom\":\"client\"");   // ★★ b101 bring the orbit data
             sendText(sock, j);
             { const std::string sj = satSingleJson(); if (!sj.empty()) sendText(sock, sj); }   // ★★★ beta96 the watch view's timetable
             satTellRoomPick(sock);   // ★★★ beta94 a joiner's box shows the room's pick (and follows its ORBCOMM decoder)
@@ -31197,7 +31254,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (g_vsLanOnly.load(std::memory_order_relaxed)) {
             static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY: pretend the client is there
             const std::string peer = testPeer && *testPeer ? std::string(testPeer) : sock->socketPeerAddress();
-            if (!isPrivateIp(peer) || viaTunnel(*sock)) {
+            if (!isPrivateIp(peer, sock->socketLocalAddress()) || viaTunnel(*sock)) {
                 g_vsLanOnlyRefused.fetch_add(1);
                 static std::atomic<int64_t> lastSay{0};
                 const int64_t now = (int64_t)time(nullptr);
@@ -32307,6 +32364,42 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *    tunnel — the RTL-TCP door's and RAW IQ OUT's rule. ★ Only while NO admin password exists: the code opens the
          *    step that SETS the first one, and nothing else. After it, the page signs in with that password the ordinary
          *    way (vsAdminProof). The code and the password are never logged. */
+        /* ★★ b101 ORBIT DATA FROM A LISTENER (Stuart 12-01) — POST /vibeserver/sat-data, the body vibesdr.net's sats.json
+         *  exactly as the listener's device fetched it (https://vibeserver.vibesdr.net/api/sats — never CelesTrak).
+         *  ★ HOME NETWORK ONLY (the socket's own peer private, not through the tunnel — setup-code's rule): a stranger never
+         *    supplies the sky. ★ Only while this server says it needs it (vsSatDataFromClient: its own fetch failed, no data);
+         *    the supply then checks it is the mirror's file, newer than anything here, and that no fresh copy of its own exists
+         *    (vssat::acceptFromListener). ★ Bounded: Content-Length up to vssat's 256 KB, read whole only then (NO OOM). */
+        } else if (reqLine.rfind("POST /vibeserver/sat-data", 0) == 0) {
+            auto reply = [&](int code, const std::string& body) {
+                sock->sendstr("HTTP/1.1 " + std::to_string(code) + (code == 200 ? " OK" : " Refused") +
+                              "\r\nContent-Type: application/json\r\nCache-Control: no-store"
+                              "\r\nConnection: close\r\nContent-Length: " +
+                              std::to_string(body.size()) + "\r\n\r\n" + body);
+                sock->close();
+            };
+            auto no = [&](int code, const std::string& why) { reply(code, "{\"ok\":false,\"why\":\"" + jsonEscape(why) + "\"}"); };
+            static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY, as the lanOnly gate
+            const std::string peer = testPeer && *testPeer ? std::string(testPeer) : sock->socketPeerAddress();
+            if (!isPrivateIp(peer, sock->socketLocalAddress()) || viaTunnel(*sock)) { no(403, "Only a device on this server's own network can give it satellite data"); return; }
+            const long long clen = contentLength;
+            if (clen <= 0 || clen > (long long)(256 * 1024)) { no(413, "missing or oversized body"); return; }
+            if (!vsSatDataFromClient()) { no(409, "This server does not need satellite data from a listener"); return; }
+            std::string body((size_t)clen, '\0');
+            size_t got = 0;
+            while (got < body.size()) {
+                int n = sock->recv((uint8_t*)&body[got], body.size() - got, false, 5000);
+                if (n <= 0) break;
+                got += (size_t)n;
+            }
+            if (got != body.size()) { no(400, "short body"); return; }
+            std::string why;
+            const int code = vsSatGiven(body, why);
+            LOGI("[sat] orbit data from a listener at %s: %s", peer.c_str(), code == 200 ? "taken (the server could not fetch its own)" : why.c_str());
+            if (code != 200) { no(code, why); return; }
+            reply(200, "{\"ok\":true,\"satellites\":" + std::to_string(satEngine().elementCount()) + "}");
+            return;
+
         } else if (reqLine.rfind("POST /vibeserver/setup-code", 0) == 0) {
             auto reply = [&](int code, const char* status, const std::string& body) {
                 sock->sendstr("HTTP/1.1 " + std::to_string(code) + " " + status +
@@ -32316,7 +32409,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 sock->close();
             };
             const std::string ip = sock->peerAddress();
-            const bool lan = isPrivateIp(sock->socketPeerAddress()) && !viaTunnel(*sock);
+            const bool lan = isPrivateIp(sock->socketPeerAddress(), sock->socketLocalAddress()) && !viaTunnel(*sock);
             const long long clen = contentLength;
             if (clen <= 0 || clen > 2048) { reply(400, "Bad Request", "{\"ok\":false,\"why\":\"bad_body\"}"); return; }
             std::string body((size_t)clen, '\0');
@@ -32509,7 +32602,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(g_vsAdminMtx); secret = g_vsAdminSecret; }
             const std::string ip = sock->peerAddress();
             const VsAdminProof pr = vsAdminProof(secret, reqLine);
-            const bool authed = pr.ok && !g_vsAuthState.blocked(ip);
+            // ★★★ b101 Simple: the resource monitor and diagnostics for its listener, no password (simpleAdminHttp)
+            const bool authed = (pr.ok && !g_vsAuthState.blocked(ip)) || simpleAdminHttp(sock);
             if (!authed) {
                 // ★★★ ONLY A WRONG GUESS COUNTS AS A GUESS. Recording a failure for a request
                 //     that carried NO credentials at all turns the brute-force defence into a
@@ -33025,7 +33119,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                              //     the switch for EVERY LAN visitor on a local-only receiver while
                              //     the server would have said yes (a Pi owner's first try at
                              //     5.2.0, 2026-09-09). One rule, two readers — now one field.
-                             + ",\"lan\":" + (isPrivateIp(sock->peerAddress()) ? "true" : "false")
+                             + ",\"lan\":" + (isPrivateIp(sock->peerAddress(), sock->socketLocalAddress()) ? "true" : "false")
                              + ",\"admin\":" + (adminSet ? "true" : "false") + verField + hostField + vsBatteryJsonFields()
                              // ★ The owner's notice, so a client can say WHY the receiver is odd
                              //   before anybody concludes the radio is rubbish.
@@ -35709,6 +35803,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *   the top and greyed gain controls in the menu (Stuart, 2026-09-15: "in admin
                  *   mode the controls still remain locked in the menu"). */
                 sendText(sock, "{\"type\":\"admin\",\"ok\":true}");
+            } else if (simpleLanPeer(sock)) {
+                /* ★★★ b101 Simple: tell the page at once that every control is its listener's (no padlocks, no password
+                 *  box) — the same message an unlock answers with (simpleLanPeer says why). */
+                LOGI("VibeServer Simple: the listener on the home network has every control");
+                sendText(sock, "{\"type\":\"admin\",\"ok\":true}");
             }
         }
 
@@ -37685,7 +37784,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const int mode = g_vsRawIqMode.load(std::memory_order_relaxed);
         if (mode == 0) return refuse("the owner has raw IQ out switched off on this receiver");
         const std::string peer = sock->peerAddress();
-        const bool local = isPrivateIp(peer);
+        const bool local = isPrivateIp(peer, sock->socketLocalAddress());
         if (!local && mode < 2) return refuse("raw IQ out is local-network only on this receiver");
         // ★ Never on a shared dial: an rtl_tcp client's tune would move everybody.
         if (g_vsMaxUsers.load() > 1 && !perClientDsp()) return refuse("not on a shared dial — every listener here shares one VFO");
@@ -37969,7 +38068,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!conn) continue;
             std::string peer = conn->peerAddress();
             if (testPeer && *testPeer) peer = testPeer;
-            if (!isPrivateIp(peer)) { rtlDoorRefuse(conn, peer, "not on the local network (RTL-TCP is local network only)"); continue; }
+            if (!isPrivateIp(peer, conn->socketLocalAddress())) { rtlDoorRefuse(conn, peer, "not on the local network (RTL-TCP is local network only)"); continue; }
             if (deviceLost.load()) { rtlDoorRefuse(conn, peer, "the radio is not answering"); continue; }
             if (!iq->claim(conn, false)) { rtlDoorRefuse(conn, peer, "another client is connected (one at a time)"); continue; }
             if (session.joinable()) session.join();   // ★ the last one has released the slot, so it is finishing
@@ -39166,7 +39265,38 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         for (const auto& kv : sockSession) if (kv.second == sess && admins.count(kv.first)) return true;
         return false;
     }
+    /** ★★★ b101 VIBESERVER SIMPLE — ITS LISTENER IS THE OWNER (Stuart 12-01: "simple mode is effectively the local
+     *  hardware mode served over a network … all hardware controls, all decoders, everything. The admin button is simply
+     *  a resource monitor and somewhere to download diagnostics from").
+     *  ★ WHY THIS IS SAFE, and why only here: a Simple server (g_vsLanOnly) REFUSES every connection whose real TCP peer
+     *    is not on the home network BEFORE anything else is read (acceptLoop's lanOnly gate — the RTL-TCP door's rule,
+     *    isPrivateIp, with Tailscale only on a VPN interface), never runs a tunnel, serves ONE listener and asks its PIN
+     *    first when one is set. So the one person here is someone the owner let onto their own network — exactly the
+     *    person Local Hardware gives every control to. A stored admin password (from Full) is ignored while Simple runs.
+     *  ★ Checked again here, per socket, on the REAL peer (socketPeerAddress, never X-Forwarded-For) and not through the
+     *    tunnel, so a connection that somehow arrived otherwise gets nothing. A Tailscale Funnel / reverse proxy on the
+     *    box arrives from loopback: the owner's deliberate choice (Stuart 12-01 — worst case gain / bias-T).
+     *  ★ NOT the setup API (/vibeserver/config): Simple's settings are on the phone. */
+    bool simpleLanPeer(const std::shared_ptr<net::Socket>& s) {
+        if (!s || !g_vsLanOnly.load(std::memory_order_relaxed)) return false;
+        static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY, as the lanOnly gate
+        const std::string peer = testPeer && *testPeer ? std::string(testPeer) : s->socketPeerAddress();
+        return isPrivateIp(peer, s->socketLocalAddress()) && !viaTunnel(*s);
+    }
+    /** ★★★ b101 …and the admin panel's HTTP (/vibeserver/admin/*): a Simple LAN peer, and — when a PIN is set — only from
+     *  the address of the listener who is connected (it got past the PIN; the panel's requests carry no PIN). */
+    bool simpleAdminHttp(const std::shared_ptr<net::Socket>& s) {
+        if (!simpleLanPeer(s)) return false;
+        bool pinSet;
+        { std::lock_guard<std::mutex> lk(g_vsMtx); pinSet = !g_vsSecret.empty() || !g_vsRadioSecret.empty(); }
+        if (!pinSet) return true;
+        const std::string me = s->socketPeerAddress();
+        std::lock_guard<std::mutex> lk(clientMtx);
+        for (auto& k : allSpecClientsLocked()) if (k && k->isOpen() && k->socketPeerAddress() == me) return true;
+        return false;
+    }
     bool adminNow(const std::shared_ptr<net::Socket>& sock) {
+        if (simpleLanPeer(sock)) return true;   // ★★★ b101 Simple: the listener is the owner (see simpleLanPeer)
         if (auto d = dspFor(sock)) return d->adminOk.load();
         if (g_vsMaxUsers.load() > 1) {
             std::lock_guard<std::mutex> lk(adminSockMtx);
@@ -45887,6 +46017,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void enforceAdminIdle() {
         const int idleMin = g_vsAdminIdleMin.load();
         if (idleMin <= 0) return;                        // owner switched it off
+        if (g_vsLanOnly.load(std::memory_order_relaxed)) return;   // ★★★ b101 Simple: its listener IS the owner (simpleLanPeer)
         // ★★ EVERY LISTENER WHO HOLDS IT, not one flag for the radio. Each one's idle clock runs
         //    from ITS OWN last command, which is the only reading that means anything: one owner
         //    working the controls must not keep another's unlock alive, and must not be re-locked
@@ -51187,6 +51318,17 @@ static std::string g_satNote;   // ★ the supply's reason for no data (satcat.c
 // ★★ V12 SATELLITE MODE: the supply's hooks (setSatSupplyHooks) — under g_satNoteMtx
 static std::function<long long()> g_satSyncedFn;
 static std::function<bool()> g_satFetchingFn, g_satKickFn;
+static std::function<int(const std::string&, std::string&)> g_satGivenFn;   // ★★ b101 under g_satNoteMtx
+/** ★★ b101 ORBIT DATA FROM THE LISTENER — this server needs it: a supply here that has TRIED and failed (its reason in
+ *  g_satNote: no internet, the mirror unreachable), nothing being fetched now, no orbit data at all, and a radio that
+ *  reaches a downlink. The client then fetches vibesdr.net's sats.json itself and POSTs it (/vibeserver/sat-data). */
+static bool vsSatDataFromClient() {
+    if (g_vsHandheld.load() || satEngine().elementCount() > 0) return false;
+    std::function<bool()> fet; bool given, noted;
+    { std::lock_guard<std::mutex> lk(g_satNoteMtx); fet = g_satFetchingFn; given = !!g_satGivenFn; noted = !g_satNote.empty(); }
+    if (!given || !noted || (fet && fet())) return false;
+    return vsSatAnyReach();
+}
 /** sat_list's `source.synced` / `source.fetching` — and ★★ THE ON-OPEN FETCH (item 9): asked with `kickIfEmpty` (a
  *  listener's sat_list) on a server with no orbit data that has never synced, it starts the fetch at once. */
 static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty) {
@@ -51201,9 +51343,37 @@ static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty) {
         s.fetching = kick();
     return s;
 }
+/** ★★ V12 SATELLITE DOPPLER's capability fields (",\"doppler\":1,…" or ""), for vibeserver.json — and ★★ b101 the answer
+ *  to a listener's `sat op place`, so the client reads its new state at once (hwinfo on the socket does not carry it). */
+static std::string vsSatCapJson() {
+    std::string j;
+    if (vsSatAnyReach() && vsSatModesAllowed()) {   // ★★★ beta96 never on a radio whose owner left SATELLITE nothing to do
+        j += ",\"doppler\":1";
+        const std::string why = vsSatWhyNot();
+        if (!why.empty()) j += ",\"dopplerWhy\":\"" + dabEscape(why) + "\"";
+        // ★★ beta94 the machine-readable half of "no location": the app's own Local Hardware session offers its position
+        //    prompt on it (SatellitePanel); a listener on a real server reads dopplerWhy as before.
+        if (!g_vsHandheld.load() && !satEngine().haveObserver()) j += ",\"dopplerNeed\":\"location\"";
+        // ★★ b101 VIBESERVER SIMPLE: …and WHO gives it — the listener (`{"type":"sat","op":"place"}`). Sent while the
+        //    owner has none, placed or not, so the client can offer to change it (vibe_sat_observer.h clientPlaces).
+        if (vsSatClientPlaces()) j += ",\"dopplerPlace\":\"client\"";
+        // ★★ b101 …and the orbit data: this server could not fetch it — the listener's device brings it
+        if (vsSatDataFromClient()) j += ",\"dopplerData\":\"client\"";
+    }
+    return j;
+}
+/** ★★ b101 the OWNER's location is set (setLocationJson) — not a listener's / this phone's (the DEVICE source). */
+static bool vsSatOwnerLocated() { std::lock_guard<std::mutex> lk(g_satObsMtx); return g_satObs.ownerSet(); }
+/** ★★ b101 VIBESERVER SIMPLE — THE LISTENER PLACES THE SKY (the rule and why: vibe_sat_observer.h clientPlaces). */
+static bool vsSatClientPlaces() {
+    return vibe::sat::clientPlaces(g_vsLanOnly.load(std::memory_order_relaxed), g_vsHandheld.load(), vsSatOwnerLocated());
+}
 static std::string vsSatWhyNot() {
     if (g_vsHandheld.load()) return "Satellites are not on the handheld \xe2\x80\x94 it has no network to fetch the orbit data";
-    if (!satEngine().haveObserver()) return "This server has no location set \xe2\x80\x94 the owner sets its locator on the setup page";
+    if (!satEngine().haveObserver())
+        return vsSatClientPlaces()
+            ? "No location yet \xe2\x80\x94 satellites need yours to calculate Doppler: open SATELLITE and give your grid square"
+            : "This server has no location set \xe2\x80\x94 the owner sets its locator on the setup page";
     if (satEngine().elementCount() == 0) {
         std::lock_guard<std::mutex> lk(g_satNoteMtx);
         return g_satNote.empty() ? "NO SAT DATA \xe2\x80\x94 the satellite orbit data has not been downloaded yet"
@@ -51220,8 +51390,11 @@ static std::string vsSatWhyNot() {
 static bool vsSatModesAllowed() {
     return vibe::sat::offeredInModes(true, true, [](const char* m) { return vsModeBlocked(m); });
 }
+/** ★★ b101 `located` = the OWNER's location (vibe_sat_offer.h: "until the OWNER sets a locator"), never a listener's on a
+ *  Simple server or Local Hardware's own: a listing must not promise a sky somebody else's visit happened to place
+ *  (a Simple server is never listed anyway — lanOnly, no tunnel). */
 static bool vsSatOffered() {
-    return vibe::sat::offeredInModes(vsSatAnyReach(), satEngine().haveObserver(),
+    return vibe::sat::offeredInModes(vsSatAnyReach(), satEngine().haveObserver() && vsSatOwnerLocated(),
                                      [](const char* m) { return vsModeBlocked(m); });
 }
 /** "" = the mode can run here now — on `b`, or (null) on at least one band. */
@@ -51970,14 +52143,7 @@ static std::string vsTunableJson() {
      *  model-only), advertised only where this radio receives at least one listed downlink (no dead controls: an Icom, a
      *  radio below 28 MHz, a locked window holding no downlink — no button at all). Supported but not ready (no orbit
      *  data yet, no location, NO TIME): still advertised, with `dopplerWhy` — the clients grey the button with it. */
-    if (vsSatAnyReach() && vsSatModesAllowed()) {   // ★★★ beta96 never on a radio whose owner left SATELLITE nothing to do
-        j += ",\"doppler\":1";
-        const std::string why = vsSatWhyNot();
-        if (!why.empty()) j += ",\"dopplerWhy\":\"" + dabEscape(why) + "\"";
-        // ★★ beta94 the machine-readable half of "no location": the app's own Local Hardware session offers its position
-        //    prompt on it (SatellitePanel); a listener on a real server reads dopplerWhy as before.
-        if (!g_vsHandheld.load() && !satEngine().haveObserver()) j += ",\"dopplerNeed\":\"location\"";
-    }
+    j += vsSatCapJson();
     /* ★★ V12 SONDES (RS41, a whole-radio mode): offered, or DISABLED with its reason — and NOT AT ALL where the radio cannot
      *  reach 400–406 MHz (HF-only radios, the HF+, an Icom: AGENTS.md). `sondesBands`: the bands THIS radio runs now. */
     if (vsSondeAnyBand()) {
@@ -53060,6 +53226,15 @@ int LocalSdrShim::satLoadSats(const std::string& json, std::string* err) {
     return n;
 }
 bool LocalSdrShim::satWanted() { return vsSatAnyReach(); }
+void LocalSdrShim::setSatGivenHook(std::function<int(const std::string&, std::string&)> fn) {
+    std::lock_guard<std::mutex> lk(g_satNoteMtx); g_satGivenFn = std::move(fn);
+}
+static int vsSatGiven(const std::string& body, std::string& why) {
+    std::function<int(const std::string&, std::string&)> fn;
+    { std::lock_guard<std::mutex> lk(g_satNoteMtx); fn = g_satGivenFn; }
+    if (!fn) { why = "This server takes no satellite data from a listener"; return 501; }
+    return fn(body, why);
+}
 void LocalSdrShim::setSatSupplyNote(const std::string& note) { std::lock_guard<std::mutex> lk(g_satNoteMtx); g_satNote = note; }
 void LocalSdrShim::setSatSupplyHooks(std::function<long long()> synced, std::function<bool()> fetching, std::function<bool()> kick) {
     std::lock_guard<std::mutex> lk(g_satNoteMtx);
@@ -53096,7 +53271,8 @@ void LocalSdrShim::setLocationJson(const std::string& json) {
     // ★★ V12 SATELLITES: the server's sky is computed for this same published position (brief §7: the grid-square centre
     //    is ample — a 6-character square shifts AOS/LOS by about a second)
     //    ★★ beta94 through ObserverSource: the owner's position wins over Local Hardware's own (setSatObserver)
-    { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.owner(haveLL, lat, lon)); }
+    //    ★★ b101 on a VibeServer Simple an owner place taken away clears the sky (the listener gives theirs — clientPlaces)
+    { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.owner(haveLL, lat, lon, !g_vsLanOnly.load(std::memory_order_relaxed))); }
 #if defined(__ANDROID__)
     /* ★★ V12 (2026-11-03) AND THE ITU REGION, on the app's own server — the Linux and Mac servers set it from their
      *  config in main.cpp; nothing on Android ever did, so it stayed Region 1 and unknown. Known here = the region

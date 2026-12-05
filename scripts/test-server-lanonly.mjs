@@ -10,9 +10,14 @@
 //   · fd00::5 (IPv6 ULA) → served;
 //   · without --lan-only the public peer is served (Full / the daemon exactly as before);
 //   · a request that came THROUGH the tunnel (a trusted proxy naming a visitor) is refused even from loopback.
+//   · ★★★ b101 SIMPLE'S LISTENER IS THE OWNER (Stuart 12-01): with --lan-only and a STORED admin password, a home-network
+//     listener is told it is unlocked on connect, bias-T and PPM are accepted with no password, and the admin panel's
+//     /vibeserver/admin/status answers; /vibeserver/config does NOT. Without --lan-only the same requests are refused.
+//     With a PIN, the admin panel answers only the address of the connected listener.
 // ★ SILENT: no audio. Loopback only.
 // usage: VIBESERVER_BIN=… node scripts/test-server-lanonly.mjs   (~20 s)
 import net from 'node:net';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +54,7 @@ async function server({ env = {}, args = [], label, extraCfg = {} }) {
   for (let i = 0; i < 100; i++) { const r = await get('/vibeserver.json'); if (r) break; await sleep(100); }
   await sleep(300);
   console.log(`\n── ${label}`);
-  return { get, L: () => { try { return fs.readFileSync(logPath, 'utf8'); } catch { return ''; } },
+  return { port, get, L: () => { try { return fs.readFileSync(logPath, 'utf8'); } catch { return ''; } },
            stop: () => { try { srv.kill('SIGTERM'); } catch {} try { fake.kill(); } catch {} try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} } };
 }
 
@@ -91,6 +96,81 @@ for (const peer of ['192.168.1.20', '169.254.10.20', '10.1.2.3', 'fd00::5']) {
     ok(plain?.status === 200, `loopback itself is served (${plain?.status})`);
     const tun = await S.get('/vibeserver.json', { 'X-Forwarded-For': '81.2.69.160' });
     ok(tun?.status === 403, `through the tunnel: refused (${tun?.status})`);
+  } finally { S.stop(); }
+}
+
+// ── 5. ★★★ b101 Simple: the home-network listener has every control and the admin panel, whatever password Full stored ──
+function ws(port, pathq) {
+  const key = crypto.randomBytes(16).toString('base64');
+  const s = net.connect(port, '127.0.0.1');
+  const st = { txt: [], open: false };
+  let hs = false, buf = Buffer.alloc(0);
+  s.on('connect', () => s.write(`GET ${pathq} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+  s.on('error', () => {});
+  s.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    if (!hs) { const j = buf.indexOf('\r\n\r\n'); if (j < 0) return; hs = true; st.open = true; buf = buf.subarray(j + 4); }
+    for (;;) {
+      if (buf.length < 2) break;
+      const op = buf[0] & 0x0f; let len = buf[1] & 0x7f, off = 2;
+      if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (buf.length < 10) break; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      if (buf.length < off + len) break;
+      const p = buf.subarray(off, off + len); buf = buf.subarray(off + len);
+      if (op === 0x1) st.txt.push(p.toString());
+    }
+  });
+  st.send = (o) => {
+    const b = Buffer.from(JSON.stringify(o));
+    const h = Buffer.alloc(b.length < 126 ? 6 : 8);
+    h[0] = 0x81;
+    if (b.length < 126) { h[1] = 0x80 | b.length; h.writeUInt32BE(0, 2); } else { h[1] = 0x80 | 126; h.writeUInt16BE(b.length, 2); h.writeUInt32BE(0, 4); }
+    s.write(Buffer.concat([h, b]));
+  };
+  st.close = () => { try { s.write(Buffer.from([0x88, 0x80, 0, 0, 0, 0])); } catch {} s.end(); };
+  return st;
+}
+const until = async (f, ms) => { for (let i = 0; i < ms / 100; i++) { if (await f()) return true; await sleep(100); } return !!(await f()); };
+const portOf = (S) => S.port;
+for (const simple of [true, false]) {
+  const S = await server({ label: simple ? 'b101 Simple (--lan-only) with a STORED admin password, a home-network listener'
+                                         : 'b101 not Simple, admin password set, the same listener',
+                           args: simple ? ['--lan-only'] : [], env: simple ? { VIBE_TEST_LANONLY_PEER: '192.168.1.20' } : {} });
+  try {
+    const st0 = await S.get('/vibeserver/admin/status');
+    const sp = ws(S.port, '/ws/user-spectrum?user_session_id=simple0001&bins=256&proto=1');
+    await until(() => sp.open, 3000); await sleep(1200);
+    const unlocked = sp.txt.some((t) => /"type":"admin","ok":true/.test(t));
+    sp.send({ type: 'biasT', on: true });
+    sp.send({ type: 'ppm', value: 3 });
+    await sleep(800);
+    const refused = /refused bias-T|refused ppm/.test(S.L());
+    const st = await S.get('/vibeserver/admin/status');
+    const cfg = await S.get('/vibeserver/config');
+    if (simple) {
+      ok(unlocked, 'the listener is told on connect: every control unlocked (no padlocks, no password box)');
+      ok(!refused && /admin password required/.test(S.L()) === false, 'bias-T and PPM accepted with no password');
+      ok(st?.status === 200 && /\{/.test(st.text), `the admin panel (/vibeserver/admin/status) answers without a password (${st?.status})`);
+      ok(cfg?.status === 401, `…but the setup API (/vibeserver/config) does not (${cfg?.status}) — Simple's settings are on the phone`);
+    } else {
+      ok(!unlocked, 'not told it is unlocked');
+      ok(refused, 'bias-T / PPM refused without the password');
+      ok(st?.status === 401 && st0?.status === 401, `the admin panel refuses (${st?.status})`);
+    }
+    sp.close();
+  } finally { S.stop(); }
+}
+{
+  const S = await server({ label: 'b101 Simple with a PIN: the admin panel only for the connected listener', args: ['--lan-only', '--pin', '4321'],
+                           env: { VIBE_TEST_LANONLY_PEER: '192.168.1.20' } });
+  try {
+    const before = await S.get('/vibeserver/admin/status');
+    ok(before?.status === 401, `nobody connected: the admin panel refuses (${before?.status})`);
+    const sp = ws(S.port, '/ws/user-spectrum?user_session_id=simplepin1&bins=256&proto=1');
+    await until(() => sp.open, 3000); await sleep(1000);
+    const after = await S.get('/vibeserver/admin/status');
+    ok(after?.status === 200, `the connected listener's address: it answers (${after?.status})`);
+    sp.close();
   } finally { S.stop(); }
 }
 

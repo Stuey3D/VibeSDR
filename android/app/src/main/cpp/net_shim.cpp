@@ -101,6 +101,31 @@ std::string Socket::socketPeerAddress() {
     return cachedAddr_;
 }
 
+std::string Socket::socketLocalAddress() {
+    if (!cachedLocal_.empty()) return cachedLocal_;
+    if (fd_ < 0) return "";
+    struct sockaddr_storage ss {};
+    socklen_t len = sizeof(ss);
+    if (::getsockname(fd_, (struct sockaddr*)&ss, &len) != 0) return "";
+    char buf[INET6_ADDRSTRLEN] = {0};
+    if (ss.ss_family == AF_INET) {
+        if (!::inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&ss)->sin_addr, buf, sizeof buf)) return "";
+    } else if (ss.ss_family == AF_INET6) {
+        const auto* a6 = reinterpret_cast<const sockaddr_in6*>(&ss);
+        if (IN6_IS_ADDR_V4MAPPED(&a6->sin6_addr)) {
+            struct in_addr v4 {};
+            std::memcpy(&v4, reinterpret_cast<const uint8_t*>(&a6->sin6_addr) + 12, 4);
+            if (!::inet_ntop(AF_INET, &v4, buf, sizeof buf)) return "";
+        } else if (!::inet_ntop(AF_INET6, &a6->sin6_addr, buf, sizeof buf)) {
+            return "";
+        }
+    } else {
+        return "";
+    }
+    cachedLocal_ = buf;
+    return cachedLocal_;
+}
+
 bool Socket::setSendBufferSize(int bytes) {
     if (fd_ < 0) return false;
     return ::setsockopt(fd_, SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes)) == 0;

@@ -11,11 +11,18 @@
 //      distances worked out again (and nearest first) when it changes; one stored place shared by all three editors.
 //   §7 MY LOCATION never published (source guards): the picker's position code, myPlace.ts and the directories never
 //      reach publishLocation / setLocationJson / the server location, and no directory request carries lat/lon.
+//   §8 ★★ b101 VIBESERVER SIMPLE (`dopplerPlace: "client"`): the cap carries it; the key is SELECTABLE on a remote session
+//      and the position goes to the SERVER (satPlaceTo 'server'), snapped to its 4-character square; the message, the
+//      answer (with the new capability), the stored square per server; the web page and the app both wired.
+//   §9 ★★ b101 ORBIT DATA FROM THIS DEVICE (satDataGive): vibesdr.net's mirror only (never CelesTrak), ONE request, no
+//      retry on a failure, the body handed over unchanged, bounded, the server's refusal in its words; both clients wired.
 // Pure; no device, no network, no audio.   npx tsx scripts/test_sat_place.ts
 import fs from 'node:fs';
 import path from 'node:path';
 import { satCapFrom } from '../src/services/satellites';
-import { satOwnEngine, satNeedsPlace, satOffer, satPlaceLine, localPlaceChoose,
+import { satDataGive, SAT_DATA_URL, SAT_DATA_MAX_BYTES } from '../src/services/satPlace';
+import { satOwnEngine, satNeedsPlace, satOffer, satPlaceLine, localPlaceChoose, satPlaceTo, satSquare, satLocatorSquare,
+         satPlaceMsg, parseSatPlaceReply, satPlaceStoreKey, SAT_PLACE_SERVER_TEXT, SAT_PLACE_SERVER_PRIVATE, SAT_PLACE_WEB_TEXT,
          SAT_PLACE_TITLE, SAT_PLACE_TEXT, SAT_PLACE_PRIVATE, SAT_PLACE_DENIED } from '../src/services/satPlace';
 import { gridCentre, latLonToGrid, haversineKm } from '../src/services/grid';
 import { directoryPlace, myPlaceLine, relocate, relocateMeta, myPlaceDenied, MY_PLACE_HELP, MY_PLACE_TITLE } from '../src/services/myPlace';
@@ -165,5 +172,77 @@ const dirs = strip(read('src/services/directories.ts')) + strip(read('src/servic
 ok(!/[?&](lat|lon|latitude|longitude)=\$\{/.test(dirs) && !/searchParams\.(set|append)\(['"](lat|lon)/.test(dirs),
    'no directory request carries the listener’s lat/lon (distances are a haversine on the phone)');
 
+console.log('§8 VibeServer Simple: the listener gives the position (b101)');
+const SIMPLE_WHY = 'No location yet — satellites need yours to calculate Doppler: open SATELLITE and give your grid square';
+const capSimple = satCapFrom({ doppler: 1, dopplerWhy: SIMPLE_WHY, dopplerNeed: 'location', dopplerPlace: 'client' });
+ok(!!capSimple && !capSimple.ok && capSimple.need === 'location' && capSimple.place === 'client', 'the cap: need location, place client');
+const capPlaced = satCapFrom({ doppler: 1, dopplerPlace: 'client' });
+ok(!!capPlaced && capPlaced.ok && capPlaced.place === 'client' && capPlaced.need === undefined, 'placed: ready, still place client (it can be changed)');
+ok(satCapFrom({ doppler: 1, dopplerWhy: NOLOC, dopplerNeed: 'location', dopplerPlace: 'owner' })?.place === undefined, 'an unknown place is not read');
+ok(satPlaceTo(capSimple, false) === 'server' && satPlaceTo(capSimple, true) === 'engine' && satPlaceTo(capNoLoc, false) === null && satPlaceTo(null, false) === null,
+   'where it goes: the server (Simple, remote), this phone (own engine), nowhere (a real server with no location)');
+o = satOffer({ cap: capSimple, on: false, isVibe: true, ownEngine: false });
+ok(o.avail && o.prompt && o.why === undefined, 'Simple, remote, no position: drawn, SELECTABLE, opens on the prompt');
+ok(satNeedsPlace(capSimple, false) && !satNeedsPlace(capPlaced, false), 'the prompt only while the server has none');
+ok(!satOffer({ cap: capNoLoc, on: false, isVibe: true, ownEngine: false }).avail, 'a real server with no location is still not drawn (the owner’s to fix)');
+const sq = satSquare(52.2396, -0.8958);
+ok(!!sq && sq.grid === 'IO92' && sq.lat === 52.5 && sq.lon === -1, `a precise position → IO92's centre (${JSON.stringify(sq)})`);
+ok(satSquare(0, 0) === null && satSquare(NaN, 1) === null && satSquare(91, 0) === null, '0,0 / NaN / out of range: none');
+ok(satLocatorSquare('io92nf')?.grid === 'IO92' && satLocatorSquare(' IO92 ')?.lat === 52.5 && satLocatorSquare('IO9') === null && satLocatorSquare('Northampton') === null,
+   'a typed locator (4 or 6, any case) → its square; anything else none');
+const pm = satPlaceMsg({ lat: 52.2396, lon: -0.8958 }) as Record<string, unknown>;
+ok(pm.type === 'sat' && pm.op === 'place' && pm.lat === 52.5 && pm.lon === -1 && Object.keys(pm).length === 4, `the message carries the square's centre only: ${JSON.stringify(pm)}`);
+ok(JSON.stringify(satPlaceMsg(null)) === '{"type":"sat","op":"place","clear":1}', 'CLEAR');
+const rp = parseSatPlaceReply({ type: 'sat', op: 'place', state: 'placed', grid: 'IO92', doppler: 1, dopplerPlace: 'client' });
+ok(!!rp && rp.state === 'placed' && rp.grid === 'IO92' && rp.cap?.ok === true && rp.cap.place === 'client', 'the answer: placed, its square, the new capability');
+const rf = parseSatPlaceReply({ type: 'sat', op: 'place', state: 'OFF', why: 'Only a VibeServer Simple…' });
+ok(!!rf && rf.state === 'OFF' && /Simple/.test(rf.why || '') && rf.cap === null, 'a refusal: OFF with why');
+ok(parseSatPlaceReply({ type: 'sat', state: 'OFF', why: 'x' }) === null, 'the lock\'s OFF is not a place answer');
+ok(satPlaceStoreKey('192.168.1.20:8073') === 'vibe.satPlace.192.168.1.20:8073', 'the square is kept per server');
+ok(/need your location to calculate Doppler/.test(SAT_PLACE_SERVER_TEXT) && /Nearest town \/ grid square is enough/.test(SAT_PLACE_SERVER_TEXT), 'the app’s words');
+ok(/grid square is enough/.test(SAT_PLACE_WEB_TEXT) && /grid square/.test(SAT_PLACE_SERVER_PRIVATE) && /never published/.test(SAT_PLACE_SERVER_PRIVATE)
+   && !/never\s+sent to a server/.test(SAT_PLACE_SERVER_PRIVATE), 'the page’s words; the privacy line says it goes to this server (not "never sent")');
+ok(!/\b(color|center|meter)\b/i.test(SAT_PLACE_SERVER_TEXT + SAT_PLACE_SERVER_PRIVATE + SAT_PLACE_WEB_TEXT), 'UK English');
+const web = read('web/client/src/main.ts'), webSat = read('web/client/src/satellites.ts'), webSpec = read('web/client/src/spectrum.ts');
+ok(/satCap:\s+\(\) => satMenuCap\(\)/.test(web) && /add\('sat', 'SATELLITE', [^\n]*satMenuCap\(\)/.test(web), 'web: BOTH SATELLITE keys (the mode menu and the decoder panel) use the selectable cap');
+ok(/satPlaceAuto\(\)/.test(web) && /localStorage\.setItem\(satPlaceStoreKey\(location\.host\)/.test(web), 'web: the square kept per server and sent again when the server has none');
+ok(/isSecureContext/.test(webSat) && /navigator\.geolocation/.test(webSat) && /hidden = !satGeoUsable\(\)/.test(webSat), 'web: USE THIS DEVICE’S LOCATION only in a secure context (no dead control on http)');
+ok(/parseSatPlaceReply\(msg\)/.test(webSpec) && /parseSatPlaceReply\(msg\)/.test(read('src/services/VibeServerClient.ts')), 'web + app: the answer is read before the lock\'s OFF');
+const scr3 = read('src/screens/SDRScreen.tsx');
+ok(/satPlaceTo\(satCap, satOwnHere\) === 'server'/.test(scr3) && /satPlace\?\.\(p\)/.test(scr3) && /server: !satOwnHere/.test(scr3), 'app: a Simple session prompts and sends over the socket');
+ok(/phoneLocationIfAllowed\(\)/.test(scr3.slice(scr3.indexOf('satPlaceServerRef.current = satPlaceTo'))), 'app: an automatic send never prompts for the permission');
+
+(async () => {
+console.log('§9 orbit data from this device (b101)');
+ok(SAT_DATA_URL === 'https://vibeserver.vibesdr.net/api/sats' && !/celestrak/i.test(SAT_DATA_URL), 'vibesdr.net’s mirror — never CelesTrak');
+ok(satCapFrom({ doppler: 1, dopplerWhy: 'NO SAT DATA — x', dopplerData: 'client' })?.data === 'client', 'the cap carries dopplerData');
+const { parseSatList } = await import('../src/services/satellites');
+ok(parseSatList({ type: 'sat_list', time: 'ok', located: true, sats: [], dataFrom: 'client' })?.dataFrom === 'client', 'sat_list carries dataFrom');
+const SATS = JSON.stringify({ satellites: [], orbits: { amateur: { fetched: new Date().toISOString() } } });
+const calls: Array<{ url: string; init?: any }> = [];
+const fake = (answers: Array<{ status: number; body: string }>) => (async (url: any, init?: any) => {
+  calls.push({ url: String(url), init });
+  const a = answers.shift() ?? { status: 599, body: '' };
+  return { status: a.status, text: async () => a.body, json: async () => JSON.parse(a.body) } as any;
+}) as typeof fetch;
+calls.length = 0;
+let g = await satDataGive('http://192.168.1.20:8073/', fake([{ status: 200, body: SATS }, { status: 200, body: '{"ok":true,"satellites":16}' }]));
+ok(g.ok && calls.length === 2 && calls[0].url === SAT_DATA_URL && calls[1].url === 'http://192.168.1.20:8073/vibeserver/sat-data'
+   && calls[1].init?.method === 'POST' && calls[1].init?.body === SATS, 'fetched once, POSTed unchanged to the server');
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 503, body: '' }]));
+ok(!g.ok && calls.length === 1 && /HTTP 503/.test(g.why), `a refusal from the mirror: ONE request, no retry, the reason (${g.why})`);
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 200, body: '{"satellites":' + ' '.repeat(SAT_DATA_MAX_BYTES) + '}' }]));
+ok(!g.ok && calls.length === 1, 'an oversized answer is not handed over');
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 200, body: '<html>captive portal</html>' }]));
+ok(!g.ok && calls.length === 1, 'a captive portal’s page is not handed over');
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 200, body: SATS }, { status: 409, body: '{"ok":false,"why":"This server already has fresh satellite data of its own"}' }]));
+ok(!g.ok && /fresh satellite data of its own/.test(g.why), 'the server’s refusal in its words');
+ok(/satDataFromHere\(\)/.test(read('web/client/src/main.ts')) && /satGiveDone = true/.test(read('web/client/src/main.ts')), 'web: once per connection, on dataFrom');
+ok(/satGiveDoneRef\.current = true/.test(read('src/screens/SDRScreen.tsx')), 'app: once per session, on dataFrom');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+})();

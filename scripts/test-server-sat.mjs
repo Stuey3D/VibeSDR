@@ -11,6 +11,14 @@
 //      the tracker (no AGC reset), and the lock is the listener's own.
 //   4. no orbit data: doppler advertised GREYED with the reason, a lock refused in words. ★★ beta94 4a: no location →
 //      `dopplerNeed: "location"` (the app's Local Hardware position prompt); a located server has none.
+//   4b. ★★ b101 VIBESERVER SIMPLE (--lan-only, no locator): `dopplerPlace: "client"`; a listener's `sat op place` is
+//      accepted, snapped to the 4-character square's centre, the sky computed (passes, no location reason, /location and
+//      the directory's "sat" untouched), kept when that listener leaves; CLEAR; refused on a normal server and on a Simple
+//      server whose owner set a locator (their location wins).
+//   4c. ★★ b101 ORBIT DATA FROM THE LISTENER: a server whose own fetch failed (no data) says `dopplerData: "client"` (and
+//      sat_list `dataFrom`); POST /vibeserver/sat-data takes vibesdr.net's sats.json (stored as its own copy — survives a
+//      restart), refuses garbage, an oversized body, out-of-date data, and anything once it has data; a server with its
+//      own fresh copy never asks and refuses.
 //   9b. ★★★ beta94 UNATTENDED ORBCOMM MONITORING: started with nobody here under an ORBCOMM bird, the dial + capture +
 //      IF filter on the band, the admin line, a listener arriving takes it back.
 //  10. ★★★ beta92 OPEN IN VFO B: ISS 145.800 → 145.825 APRS only (437.x outside the capture); nothing offered with VFO B
@@ -306,6 +314,74 @@ try {
     } finally { T.stop(); }
   }
 
+  // ── 4b. ★★ b101 VibeServer Simple: the listener places the sky ──
+  {
+    console.log('── VibeServer Simple: the listener gives the position (b101) ──');
+    const placed = (sp) => jsons(sp, 'sat').filter((m) => m.op === 'place');
+    const S = await server('satsimple', { loc: '', args: ['--lan-only'] });
+    try {
+      let st = await S.status();
+      ok(st && st.doppler === 1 && st.dopplerNeed === 'location' && st.dopplerPlace === 'client' && /give your grid square/.test(st.dopplerWhy || ''),
+         `Simple, no location: dopplerNeed ${st && st.dopplerNeed}, dopplerPlace ${st && st.dopplerPlace}, why "${st && st.dopplerWhy}"`);
+      const sp = await sock(S, 'satsmp001');
+      sp.send({ type: 'sat', op: 'place', lat: 'x', lon: 5 });
+      ok(await until(() => placed(sp).some((m) => m.state === 'OFF' && /not a position/.test(m.why || '')), 3000), 'a nonsense position ("x") is refused in words, not read as 0');
+      sp.send({ type: 'sat', op: 'place', lat: 0, lon: 0 });
+      ok(await until(() => placed(sp).filter((m) => m.state === 'OFF').length >= 2, 3000), '0,0 (no fix) is refused');
+      ok(placed(sp)[0]?.dopplerNeed === 'location' && placed(sp)[0]?.dopplerPlace === 'client', 'a refusal carries the capability as it stands (still no position)');
+      // ★ a precise position (Northampton, IO92nf): the server keeps only IO92's centre
+      sp.send({ type: 'sat', op: 'place', lat: 52.2396, lon: -0.8958 });
+      ok(await until(() => placed(sp).some((m) => m.state === 'placed' && m.grid === 'IO92'), 3000), `placed: ${JSON.stringify(placed(sp).slice(-1)[0])}`);
+      const hw = placed(sp).find((m) => m.state === 'placed');
+      ok(hw && hw.doppler === 1 && hw.dopplerNeed === undefined && !/location/.test(hw.dopplerWhy || '') && hw.dopplerPlace === 'client',
+         `the answer carries the new capability: no dopplerNeed, why "${hw && (hw.dopplerWhy || '')}", still dopplerPlace (it can be changed)`);
+      st = await S.status();
+      ok(st && st.doppler === 1 && st.dopplerNeed === undefined && st.dopplerPlace === 'client', 'vibeserver.json agrees (a page fetched now)');
+      ok(/VibeServer Simple: the listener's position, grid square IO92/.test(S.L()) && !/52\.2396|-0\.8958/.test(S.L()), 'the log says the square, never the position sent');
+      sp.send({ type: 'sat_list' });
+      ok(await until(() => lastOf(sp, 'sat_list')?.located === true, 4000), 'sat_list: located — the server computes the passes');
+      const l = lastOf(sp, 'sat_list');
+      ok(l && !/location/i.test(l.why || '') && l.sats.some((x) => x.next || x.up || (x.passes && x.passes.length)), `passes listed (why "${l && (l.why || '')}")`);
+      const loc = await fetch(`http://127.0.0.1:${S.port}/location`, { signal: AbortSignal.timeout(3000) }).then((r) => r.text()).catch(() => '');
+      ok(!/"lat"/.test(loc), `/location still publishes no position: ${loc.slice(0, 80)}`);
+      st = await S.status();
+      ok(st && !/"sat"/.test(JSON.stringify(st.modes || [])), `the directory's "sat" mode is not earned by a listener's position: modes ${JSON.stringify(st && st.modes)}`);
+      sp.close();
+      await sleep(800);
+      st = await S.status();
+      ok(st && st.dopplerNeed === undefined, 'that listener left: the position is kept (one-listener home server)');
+      const sp2 = await sock(S, 'satsmp002');
+      sp2.send({ type: 'sat', op: 'place', clear: 1 });
+      ok(await until(() => placed(sp2).some((m) => m.state === 'cleared'), 3000), 'CLEAR answered');
+      ok(placed(sp2).find((m) => m.state === 'cleared')?.dopplerNeed === 'location' && (await S.status())?.dopplerNeed === 'location',
+         '…and the sky has no position again (dopplerNeed back)');
+      sp2.close();
+    } finally { S.stop(); }
+    // ── a normal server (not LAN-only) with no location: no dopplerPlace, a place refused ──
+    const N = await server('satnosimple', { loc: '' });
+    try {
+      const st = await N.status();
+      ok(st && st.dopplerNeed === 'location' && st.dopplerPlace === undefined && /owner sets its locator/.test(st.dopplerWhy || ''),
+         `a normal server with no location: no dopplerPlace (why "${st && st.dopplerWhy}")`);
+      const sp = await sock(N, 'satnsp001');
+      sp.send({ type: 'sat', op: 'place', lat: 52.2396, lon: -0.8958 });
+      ok(await until(() => placed(sp).some((m) => m.state === 'OFF' && /Only a VibeServer Simple/.test(m.why || '')), 3000), `refused: ${placed(sp).slice(-1)[0]?.why}`);
+      await sleep(400);
+      ok((await N.status())?.dopplerNeed === 'location', 'the owner\'s sky is untouched (still no location)');
+      sp.close();
+    } finally { N.stop(); }
+    // ── a Simple server whose owner set a locator: theirs wins, nothing asked, a place refused ──
+    const O = await server('satsimpleloc', { loc: 'IO92ng', args: ['--lan-only'] });
+    try {
+      const st = await O.status();
+      ok(st && st.dopplerNeed === undefined && st.dopplerPlace === undefined, 'Simple with the owner\'s locator: no dopplerNeed, no dopplerPlace');
+      const sp = await sock(O, 'satolp001');
+      sp.send({ type: 'sat', op: 'place', lat: -23.5, lon: -46.6 });
+      ok(await until(() => placed(sp).some((m) => m.state === 'OFF' && /owner has set its location/.test(m.why || '')), 3000), `refused: ${placed(sp).slice(-1)[0]?.why}`);
+      sp.close();
+    } finally { O.stop(); }
+  }
+
   // ── 4. no orbit data ──
   {
     console.log('── no orbit data yet ──');
@@ -331,6 +407,53 @@ try {
       ok(!/satellite data refreshed|satellite data not refreshed/.test(S.L()), 'and nothing was asked');
       sp.close();
     } finally { S.stop(); }
+  }
+
+  // ── 4c. ★★ b101 orbit data from the listener (the server has no internet) ──
+  {
+    console.log('── orbit data from the listener (b101) ──');
+    const post = async (S, body, len) => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${S.port}/vibeserver/sat-data`, { method: 'POST', body, headers: { 'Content-Type': 'application/json', ...(len ? { 'Content-Length': String(len) } : {}) }, signal: AbortSignal.timeout(5000) });
+        return { code: r.status, j: await r.json().catch(() => null) };
+      } catch (e) { return { code: 0, j: null }; }
+    };
+    const fail0 = syncState(`until ${Math.floor(Date.now() / 1000) + 5400}\nfails 1\ncode 0\nmsg vibesdr.net could not be reached for the satellite data (curl: (6) Could not resolve host) \u2014 VibeServer has stopped asking and will try again after 2026-11-20 03:00 UTC\n`);
+    const S = await server('satgiven', { orbits: false, state: fail0, loc: 'IO92ng' });
+    try {
+      let st = await S.status();
+      ok(st && st.doppler === 1 && st.dopplerData === 'client' && /NO SAT DATA/.test(st.dopplerWhy || ''), `no internet, no data: dopplerData ${st && st.dopplerData} (${st && st.dopplerWhy})`);
+      const sp = await sock(S, 'satgv0001');
+      sp.send({ type: 'sat_list' });
+      ok(await until(() => lastOf(sp, 'sat_list')?.dataFrom === 'client', 3000), 'sat_list says dataFrom "client" too');
+      let r = await post(S, 'this is not satellite data');
+      ok(r.code === 400 && /not vibesdr\.net/.test(r.j?.why || ''), `garbage refused: ${r.code} ${r.j?.why}`);
+      r = await post(S, 'x'.repeat(300 * 1024));
+      ok(r.code === 413, `oversized (300 KB) refused: ${r.code}`);
+      const old = JSON.parse(freshSats());
+      for (const g of Object.keys(old.orbits)) old.orbits[g].fetched = new Date(Date.now() - 20 * 86400e3).toISOString();
+      r = await post(S, JSON.stringify(old));
+      ok(r.code === 400 && /out of date/.test(r.j?.why || ''), `20-day-old data refused: ${r.code} ${r.j?.why}`);
+      const good = freshSats();
+      r = await post(S, good);
+      ok(r.code === 200 && r.j?.ok === true && r.j.satellites > 0, `vibesdr.net's sats.json taken: ${r.code} ${JSON.stringify(r.j)}`);
+      ok(fs.existsSync(path.join(S.dir, 'data/sat/sats.json')) && fs.readFileSync(path.join(S.dir, 'data/sat/sats.json'), 'utf8') === good, 'stored where the server keeps its own copy (survives a restart)');
+      ok(/orbit data from a listener at 127\.0\.0\.1: taken/.test(S.L()), 'logged');
+      st = await S.status();
+      ok(st && st.dopplerData === undefined && !/NO SAT DATA/.test(st.dopplerWhy || ''), `the capability: no dopplerData, why "${st && (st.dopplerWhy || '')}"`);
+      sp.send({ type: 'sat_list' });
+      ok(await until(() => (lastOf(sp, 'sat_list')?.sats?.length ?? 0) > 0 && lastOf(sp, 'sat_list').dataFrom === undefined, 3000), `sat_list: ${lastOf(sp, 'sat_list')?.sats?.length} satellites`);
+      r = await post(S, good);
+      ok(r.code === 409, `once it has data: refused (${r.code} ${r.j?.why})`);
+      sp.close();
+    } finally { S.stop(); }
+    const T = await server('satown', { loc: 'IO92ng' });
+    try {
+      const st = await T.status();
+      ok(st && st.dopplerData === undefined, 'its own fresh copy: dopplerData never sent');
+      const r = await post(T, freshSats());
+      ok(r.code === 409, `…and an upload is refused (${r.code} ${r.j?.why})`);
+    } finally { T.stop(); }
   }
 
   // ── 5. ★★ SATELLITE MODE on the shared dial: the list's new fields, pick / doppler / drop ──
