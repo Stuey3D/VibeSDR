@@ -205,7 +205,11 @@ int main(int argc, char** argv) {
                          { "nr75_today", true, true, true, kNr75 }, { "nr75_fixed", true, true, false, kNr75 },
                          { "bin_nr75", true, false, false, kNr75 }, { "sam_nr75", false, false, false, kNr75 }, { "sam", false, false, false, -1 },
                          { "nr50_today", true, true, true, kNr50 }, { "nr50_fixed", true, true, false, kNr50 } };
+        // ★★ b102 ORDER SWEEP (VIBE_BC_ORDER=1, Stuart 12-05 "let NR work first then use coherence to remove whats left"):
+        //   only Binaural + NR75 with no filter, then the filter standalone on the NR's output (side blend / Stronger)
+        const bool orderOnly = std::getenv("VIBE_BC_ORDER") != nullptr;
         for (const W& v : ws) {
+            if (orderOnly && std::string(v.name) != "bin_nr75") continue;
             BinauralCoherence::sShipMode = v.today ? BinauralCoherence::Mode::Stronger : BinauralCoherence::Mode::SideBlend;
             Cap c; c.nrAuto = true;
             // as local_sdr_shim.cpp: the coherence gain handed to the NR, the shipping cap (Adaptive's credit + cap)
@@ -217,6 +221,15 @@ int main(int argc, char** argv) {
             writeWav2(dir + "/" + pre + "wk_" + v.name + ".wav", c.l, c.r, a, b);
             if (v.nr > 0) std::fprintf(stderr, "%swk_%s: NR strength in use %.3f (slider %.4f), credit %.1f dB\n", pre.c_str(), v.name,
                                        c.strN ? c.strSum / c.strN : 0.0, v.nr, c.strN ? c.crSum / c.strN : 0.0);
+            if (orderOnly) {
+                for (auto [nm, md] : { std::pair<const char*, BinauralCoherence::Mode>{ "nrfirst_blend", BinauralCoherence::Mode::SideBlend },
+                                       { "nrfirst_stronger", BinauralCoherence::Mode::Stronger } }) {
+                    Cap in; in.l = c.l; in.r = c.r;
+                    Run o = runStage(in, md, true, carDb);
+                    writeF32(an + "/" + pre + "wk_" + nm + ".f32", o.l, o.r);
+                    writeWav2(dir + "/" + pre + "wk_" + nm + ".wav", o.l, o.r, a, b);
+                }
+            }
             if (std::string(v.name) == "bin") {   // the filter's own read of this station: band √C and the weakness, standalone
                 BinauralCoherence bc(48000); bc.setMode(BinauralCoherence::Mode::SideBlend); bc.setBinauralAmChain(true);
                 std::vector<float> l = c.l, r = c.r, cb, wk, bm;
