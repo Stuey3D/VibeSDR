@@ -60,7 +60,7 @@ namespace vibedsp {
 
 class BinauralCoherence {
 public:
-    enum class Mode { Off, SideReduce, Gentle, Stronger, SideBlend };
+    enum class Mode { Off, SideReduce, Gentle, Stronger, SideBlend, Comparator, ComparatorBlend };
     struct Params {
         float floorDb;     ///< the deepest cut (dB, negative)
         float beta;        ///< target gain = (de-biased √C)^beta — 0.5 = half the Wiener cut in dB, 1 = Wiener
@@ -96,13 +96,19 @@ public:
     void setCarrierDb(float db) { carrierDb_ = db; }
     /** Bench only: the fade guard off (shows what it saves). */
     void setFadeGuard(bool on) { guard_ = on; }
+    /** ★★ b102 Comparator: the cut each ear's detector applies NOW (SyncAm::Status appLoHz / appHiHz, Hz; ≤ 0 = unknown /
+     *  the same both sides). Above an ear's edge that ear is empty, not clean: the comparator takes the open ear there. */
+    void setEarEdgesHz(float loHz, float hiHz) { edgeLo_ = loHz; edgeHi_ = hiHz; }
+    /** ★★ Comparator: each ear's own residual (hiss, splatter leftovers) kept in that ear: 1 = all of it (default — the
+     *  programme centred, the hiss binaural), 0 = the combined bin alone in both ears (mono). */
+    void setWidth(float w) { width_ = w < 0.0f ? 0.0f : (w > 1.0f ? 1.0f : w); }
     /** Forget everything (retune): gains back to 0 dB, statistics rebuilt. */
     void reset();
     /** In place, two ears. Same count out as in. */
     void process(float* l, float* r, int n);
 
     /** True when the coherence stage is running (chain is Binaural AM and mode is Gentle / Stronger). */
-    bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend); }
+    bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend || isComparator()); }
     int latency() const { return active() ? n_ : 0; }
     int rate() const { return rate_; }
     /** ★★ b102 The per-bin gain applied by the LAST frame (k = bins, the 1024-point grid at 48 kHz), fade guard included —
@@ -111,7 +117,10 @@ public:
     /** ★★ True in SideBlend: gains() is then the HISS power the blend takes off each ear per bin, as an amplitude
      *  (√((1 + b²) / 2): −3 dB at full mono) — no programme is cut, so the NR uses it for Adaptive's credit only, never
      *  for the stack cap (VoiceNR::setPriorGain capIt = false). */
-    bool gainsHissOnly() const { return mode_ == Mode::SideBlend; }
+    bool gainsHissOnly() const { return mode_ == Mode::SideBlend || isComparator(); }
+    /** ★★ The sideband comparator, alone or with the side blend on its residual (ComparatorBlend: the residual's L−R
+     *  blended to mono from kBlendFLoHz to kBlendFHiHz up — the harsh hiss's width thinned; the centred programme untouched). */
+    bool isComparator() const { return mode_ == Mode::Comparator || mode_ == Mode::ComparatorBlend; }
     // ── diagnostics (last frame) ──
     float relax() const { return relax_; }          ///< fade guard 0 (filter fully on) .. 1 (unity)
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz
@@ -119,7 +128,11 @@ public:
     float bandCoh() const { return cohNow_; }        ///< power-weighted √C over 300–3500 Hz, de-biased (noise ≈ 0)
     float binCoh() const { return cohBins_; }        ///< ★★ the bins' mean de-biased √C over 300–3500 Hz, ~2 s (weakness)
     float weakness() const { return weak_; }         ///< ★★ 0 = programme the filter can read .. 1 = too weak (blend: all mono)
-    float blendMean() const { return blendMean_; }   ///< ★★ SideBlend: the mean side kept over 300–3500 Hz (1 = as received)
+    float blendMean() const { return blendMean_; }
+    float compRight() const { return compR_; }       ///< ★★ Comparator: mean weight of the UPPER sideband (R), 300–3500 Hz (0.5 = equal)
+    float fracReject() const { return fracRej_; }  ///< ★★ Comparator: share of 300–3500 Hz bins taking the CLEAN sideband (splatter)
+    float fracMrc() const { return fracMrc_; }     ///< ★★ …and leaning to the STRONGER sideband (a selective fade)
+    float crossPhaseDeg() const { return xPh_; }     ///< ★★ the programme's L·R* phase over 300–3500 Hz (in phase = 0)   ///< ★★ SideBlend: the mean side kept over 300–3500 Hz (1 = as received)
     /** ★★ What RxPipeline builds for Binaural AM (SideBlend); a bench may set Stronger to hear b102's first filter. */
     static inline Mode sShipMode = Mode::SideBlend;
 
@@ -130,12 +143,18 @@ private:
     void weakStep_(float cBins);
     void sideBlend_(int b0, int b1, float cBins);
     void synth_();
+    void comparator_(int b0, int b1);
 public:
     // ★★ the programme's weakness (weakStep_): band mean de-biased √C at / above kWeakHi = 0; at / below kWeakLo = 1
     static constexpr float kWeakHi = 0.30f, kWeakLo = 0.10f, kWeakTauS = 2.0f;
     // ★★ the side blend: per-bin √C kBlendLo → mono … kBlendHi → as received; kBlendS slow both ways, ±kBlendBins wide
     static constexpr float kBlendLo = 0.10f, kBlendHi = 0.50f, kBlendS = 0.50f, kBlendFLoHz = 1000.0f, kBlendFHiHz = 2000.0f;
     static constexpr int kBlendBins = 3;
+    // ★★ the sideband comparator: incoherence gate (de-biased √C: one-sided power fully believed below Lo, not at all above
+    //   Hi), toward-an-extreme / back time constants (s), the weight's floor, the hiss floor's rise (dB/s), smoothing (± bins)
+    static constexpr float kCompIncLo = 0.80f, kCompIncHi = 0.97f, kCompFloorK = 1.5f, kCompFloorMinFrac = 0.1f;
+    static constexpr float kCompAttS = 0.05f, kCompRelS = 0.40f, kCompWMin = 0.03f, kCompFloorRiseDbS = 2.0f;
+    static constexpr int kCompRatioBins = 3, kCompWBins = 2, kCompFloorBins = 6;
 private:
 
     int rate_ = 48000, n_ = 1024, h_ = 512, k_ = 513, kp_ = 516;
@@ -156,10 +175,13 @@ private:
     // fade guard state
     float carrierDb_ = NAN, carRef_ = NAN, balRef_ = NAN;
     float relax_ = 0, meanGainDb_ = 0, progGainDb_ = 0, cohNow_ = 0;
-    float *gs_ = nullptr, *gw_ = nullptr;          // ★★ SideBlend: the side gain b (slow), scratch
+    float *gs_ = nullptr, *gw_ = nullptr;
+    float *flL_ = nullptr, *flR_ = nullptr, *nf_ = nullptr;   // ★★ Comparator: each ear's hiss floor, the common one
+    float floorRise_ = 1.0f;          // ★★ SideBlend: the side gain b (slow), scratch
     float cohBins_ = NAN, weak_ = 0, aWeak_ = 0, aGs_ = 0, blendMean_ = 1.0f;
     int frames_ = 0;
     float sideK_ = 1.0f;
+    float edgeLo_ = 0.0f, edgeHi_ = 0.0f, width_ = 1.0f, compR_ = 0.5f, xPh_ = 0.0f, fracRej_ = 0.0f, fracMrc_ = 0.0f, aCAtt_ = 0.0f, aCRel_ = 0.0f;
 };
 
 } // namespace vibedsp

@@ -2227,7 +2227,10 @@ std::unique_ptr<BinauralCoherence> RxPipeline::makeBinCoh_(int rate) {
 void RxPipeline::cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float* r, int n) {
     if (!c || n <= 0 || binCohOff_.load(std::memory_order_relaxed)) return;
     if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::sShipMode); c->setBinauralAmChain(true); }
-    if (s) { const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
+    if (s) {
+        const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN);
+        if (c->isComparator()) { const auto st = s->status(); c->setEarEdgesHz(st.appLoHz, st.appHiHz); }   // ★★ AUTO BW: an ear cut is empty, not clean
+    }
     c->process(l, r, n);
 }
 

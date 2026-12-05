@@ -267,6 +267,30 @@ int main() {
         ok(z.l == in.l && z.r == in.r, "side blend, not a Binaural AM chain: bit-identical");
         int gk = 0; ok(off.gains(gk) == nullptr, "side blend exports no gain (the NR's stack cap / credit have nothing to act on)");
     }
+    {   // ★★ b102 THE SIDEBAND COMPARATOR (Stuart 12-05): programme centred in both ears; a one-sided interferer turned down
+        //    in its own ear and kept out of the other; a selective fade stays centred and is never thinned
+        std::printf("§ sideband comparator (\"enhance the same thing in both sidebands, discard the splatter\")\n");
+        char buf[200];
+        Pair in = make(12.0, 0.05, 0.01, 51, nullptr, nullptr, nullptr, 2600.0, 0.05);   // tones + hiss, a 2.6 kHz line on R only
+        Pair o = run(in, BM::Comparator, true, true, steadyCar);
+        const double iR = toneDb(in.r, 2600, 4, 11), oR = toneDb(o.r, 2600, 4, 11), oL = toneDb(o.l, 2600, 4, 11);
+        std::snprintf(buf, sizeof buf, "one-sided line: its ear %.1f dB, the other ear %.1f dB (vs as received)", oR - iR, oL - iR);
+        ok(oR - iR < -6.0 && oL - iR < -10.0, buf);
+        const double pl = progDb(o.l, in.pl, 4, 11), pr = progDb(o.r, in.pr, 4, 11);
+        std::snprintf(buf, sizeof buf, "programme kept: L %+.2f dB, R %+.2f dB", pl, pr);
+        ok(std::fabs(pl) < 0.5 && std::fabs(pr) < 0.5, buf);
+        // a selective fade: the LOWER sideband's programme 12 dB down at 8 s, the carrier steady
+        Pair f = make(14.0, 0.05, 0.01, 52, selL, nullptr, nullptr);
+        Pair of = run(f, BM::Comparator, true, true, steadyCar);
+        const double l1 = toneDb(of.l, 1170, 7.5, 8.5), r1 = toneDb(of.r, 1170, 7.5, 8.5), up = toneDb(f.r, 1170, 7.5, 8.5);
+        const double asL = toneDb(f.l, 1170, 7.5, 8.5);
+        std::snprintf(buf, sizeof buf, "selective fade: image centred (L−R %+.2f dB; as received %+.1f), level vs the strong side %+.1f dB",
+                      l1 - r1, asL - up, 0.5 * (l1 + r1) - up);
+        ok(std::fabs(l1 - r1) < 1.0 && 0.5 * (l1 + r1) - up > -4.0, buf);
+        BinauralCoherence off(48000); off.setMode(BM::Comparator);   // not a Binaural AM chain: bit-identical
+        Pair z = in; for (size_t i = 0; i < z.l.size(); i += 960) off.process(z.l.data() + i, z.r.data() + i, (int)std::min<size_t>(960, z.l.size() - i));
+        ok(z.l == in.l && z.r == in.r, "comparator, not a Binaural AM chain: bit-identical");
+    }
     std::printf("── %d passed, %d failed ──\n", pass, fail);
     return fail ? 1 : 0;
 }
