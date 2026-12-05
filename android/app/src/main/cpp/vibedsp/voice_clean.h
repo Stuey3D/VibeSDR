@@ -104,7 +104,7 @@ public:
      *      −15.0 / hiss −16; capped −8.5 / −9.2 / −10 = Binaural alone's.
      *  setStackCap: bench / test variants (allowDb over the cap; ceilDb a fixed total; reNr = re NR alone, may undo coherence;
      *  presenceSpanDb = stack fully at NR's floor, cap where NR sees programme). The shipping cap = the defaults. */
-    void setPriorGain(const float* g, int k) { priorG_ = g; priorK_ = k; }
+    void setPriorGain(const float* g, int k, bool capIt = true) { priorG_ = g; priorK_ = k; priorCap_ = capIt; }
     void setStackCap(float allowDb, float ceilDb, bool reNr = false, float presenceSpanDb = 0.0f) {
         stackAllow_ = std::pow(10.0f, allowDb / 20.0f); stackCeil_ = ceilDb < 0.0f ? std::pow(10.0f, ceilDb / 20.0f) : 0.0f; stackReNr_ = reNr;
         stackSpanDb_ = presenceSpanDb; }
@@ -152,7 +152,7 @@ private:
     float *inL_ = nullptr, *inR_ = nullptr, *olaL_ = nullptr, *olaR_ = nullptr, *outqL_ = nullptr, *outqR_ = nullptr,
           *frameS_ = nullptr, *specL_ = nullptr, *specR_ = nullptr;
     bool st_ = false;
-    const float* priorG_ = nullptr; int priorK_ = 0;   // ★★ b102 the coherence filter's gain for this block (setPriorGain)
+    const float* priorG_ = nullptr; int priorK_ = 0; bool priorCap_ = true;   // ★★ b102 the coherence filter's gain for this block (setPriorGain)
     float stackAllow_ = 1.0f, stackCeil_ = 0.0f;  // 10^(kStackAllowDb/20)
     bool stackReNr_ = false;
     float stackSpanDb_ = 0.0f, cohCut_ = 0.0f;

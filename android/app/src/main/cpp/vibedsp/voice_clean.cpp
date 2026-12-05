@@ -933,7 +933,7 @@ void VoiceNR::runFrame() {
     ++frames_;
 
     if (st_) {   // ★★★ b101 linked stereo: this frame's gain on each ear; the mid itself is never synthesised
-        if (auto_ && capOn_ && priorG_ && priorK_ == k_) capStack_();   // ★★★ ADAPTIVE ONLY: standard NR = a fixed level, as ever   // ★★ b102 Binaural AM: never stack with the coherence filter
+        if (auto_ && capOn_ && priorCap_ && priorG_ && priorK_ == k_) capStack_();   // ★★★ ADAPTIVE ONLY: standard NR = a fixed level, as ever   // ★★ b102 Binaural AM: never stack with the coherence filter
         synthEar_(specL_, olaL_, outqL_);
         synthEar_(specR_, olaR_, outqR_);
         fadeFrame_();

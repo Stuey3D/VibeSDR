@@ -279,7 +279,7 @@ void BinauralCoherence::sideBlend_(int b0, int b1, float cBins) {
     double sb = 0.0;
     for (int b = 0; b < K; ++b) {
         gw_[b] += relax_ * (1.0f - gw_[b]);
-        ga_[b] = 1.0f;
+        ga_[b] = std::sqrt(0.5f * (1.0f + gw_[b] * gw_[b]));   // the hiss each ear keeps (gainsHissOnly): Adaptive's credit
         if (b >= b0 && b <= b1) sb += gw_[b];
     }
     blendMean_ = (float)(sb / (double)(b1 - b0 + 1));

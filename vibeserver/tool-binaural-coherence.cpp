@@ -85,7 +85,7 @@ static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural,
             k->nr->setAuto(k->nrAuto); k->nr->setChannelSnrDb(k->p->chanSnrDb());
             if (ch == 2) {   // ★★ b102 as local_sdr_shim.cpp: the coherence filter's gain on these ears, or none (cap off = today)
                 int gk = 0; const float* gc = k->capOn ? k->p->binauralCoherenceGain(gk) : nullptr;
-                k->nr->setPriorGain(gc, gk); k->nr->setStackCap(k->capAllowDb, k->capCeilDb, k->capReNr, k->capSpanDb); k->nr->setStackTest(k->stackCap, k->credit);
+                k->nr->setPriorGain(gc, gk, !k->p->binauralCoherenceHissOnly()); k->nr->setStackCap(k->capAllowDb, k->capCeilDb, k->capReNr, k->capSpanDb); k->nr->setStackTest(k->stackCap, k->credit);
             }
             if (ch == 2) k->nr->processLinkedInterleaved(k->fx.data(), frames); else k->nr->process(k->fx.data(), frames);
             pcm = k->fx.data();

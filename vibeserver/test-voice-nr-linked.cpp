@@ -266,6 +266,14 @@ static void testCoherencePrior() {
     for (size_t i = from; i < lb.size(); ++i) { pin += (double)L0[i] * L0[i]; pout += (double)lb[i] * lb[i]; }
     std::snprintf(buf, sizeof buf, "Adaptive + cap: NR adds no cut under a deeper coherence cut (%.2f dB, want ≈0)", db(pout / pin));
     ok(std::fabs(db(pout / pin)) < 0.5, buf);
+    {   // ★★ the side blend's hiss-only prior (capIt = false): Adaptive credited, never capped
+        static std::vector<float> gh; gh.assign((size_t)K, 0.7071f);   // full mono: −3 dB of hiss per ear
+        VoiceNR nr(SR); nr.setStrength(0.9375f); nr.setAuto(true); nr.setChannelSnrDb(15.0f);
+        std::vector<float> l = L0, r = R0;
+        for (size_t i = 0; i < l.size(); i += 480) { nr.setPriorGain(gh.data(), K, false); nr.processLinked(l.data() + i, r.data() + i, (int)std::min<size_t>(480, l.size() - i)); }
+        std::snprintf(buf, sizeof buf, "side blend prior: credit %.1f dB (want ≈3), never capped (%ld frames)", nr.cohCreditDb(), nr.stackCapped());
+        ok(nr.cohCreditDb() > 2.5f && nr.cohCreditDb() < 3.5f && nr.stackCapped() == 0, buf);
+    }
 }
 
 int main() {

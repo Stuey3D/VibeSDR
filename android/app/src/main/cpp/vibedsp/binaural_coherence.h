@@ -107,7 +107,11 @@ public:
     int rate() const { return rate_; }
     /** ★★ b102 The per-bin gain applied by the LAST frame (k = bins, the 1024-point grid at 48 kHz), fade guard included —
      *  the listener's NR reads it to cap the combined cut (VoiceNR::setPriorGain). nullptr when not active. */
-    const float* gains(int& k) const { k = k_; return active() && mode_ != Mode::SideBlend ? ga_ : nullptr; }   // the blend cuts no programme: nothing to cap
+    const float* gains(int& k) const { k = k_; return active() ? ga_ : nullptr; }
+    /** ★★ True in SideBlend: gains() is then the HISS power the blend takes off each ear per bin, as an amplitude
+     *  (√((1 + b²) / 2): −3 dB at full mono) — no programme is cut, so the NR uses it for Adaptive's credit only, never
+     *  for the stack cap (VoiceNR::setPriorGain capIt = false). */
+    bool gainsHissOnly() const { return mode_ == Mode::SideBlend; }
     // ── diagnostics (last frame) ──
     float relax() const { return relax_; }          ///< fade guard 0 (filter fully on) .. 1 (unity)
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz

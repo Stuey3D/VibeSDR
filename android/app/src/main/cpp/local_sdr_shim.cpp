@@ -14300,7 +14300,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb());
             c->nrEng->setAuto(c->nrAuto.load(std::memory_order_relaxed));
             c->nrEng->setChannelSnrDb(c->chanSnr.load(std::memory_order_relaxed));
-            { int gk = 0; const float* gc = c->rx->binauralCoherenceGain(gk); c->nrEng->setPriorGain(gc, gk); }   // ★★ b102 never stack with coherence
+            { int gk = 0; const float* gc = c->rx->binauralCoherenceGain(gk); c->nrEng->setPriorGain(gc, gk, !c->rx->binauralCoherenceHissOnly()); }   // ★★ b102 never stack with coherence
             c->nrEng->processLinkedInterleaved(fx.data(), frames);
             c->nrLive.store(c->nrEng->strengthInUse(), std::memory_order_relaxed);
             out = fx.data();
@@ -24531,7 +24531,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 nrEng->setCarrierDb(rx.carrierDb());
                 nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));
                 nrEng->setChannelSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
-                { int gk = 0; const float* gc = rx.binauralCoherenceGain(gk); nrEng->setPriorGain(gc, gk); }   // ★★ b102 (VoiceNR::setPriorGain)
+                { int gk = 0; const float* gc = rx.binauralCoherenceGain(gk); nrEng->setPriorGain(gc, gk, !rx.binauralCoherenceHissOnly()); }   // ★★ b102 (VoiceNR::setPriorGain)
                 nrEng->processLinkedInterleaved(lr.data(), count);
                 nrLiveShared_.store(nrEng->strengthInUse(), std::memory_order_relaxed);
                 auto t1 = std::chrono::steady_clock::now();
@@ -24770,7 +24770,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     {   // ★★ b102 Binaural AM: never stack with the coherence filter — its gain on these ears (none on AM stereo)
                         int gk = 0;
                         const float* gc = gr.w.bam ? rx.binauralPairCoherenceGain(gk) : srcRx.binauralCoherenceGain(gk);
-                        fs.nr->setPriorGain(gc, gk);
+                        fs.nr->setPriorGain(gc, gk, !rx.binauralCoherenceHissOnly());   // the side blend: credit only, no cap
                     }
                     fs.nr->processLinked(L.data(), R.data(), count);
                     fs.nrLive.store(fs.nr->strengthInUse(), std::memory_order_relaxed);
