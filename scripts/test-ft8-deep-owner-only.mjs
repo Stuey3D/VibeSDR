@@ -48,7 +48,7 @@ const pageAuto = (bench) => new Function('BENCH', `${page.slice(a, b)}\nreturn f
 const app = rd('src/screens/ServerModeScreen.tsx');
 const fa = app.indexOf('function ft8DeepAutoFrom('), fb = app.indexOf('const AVDATA_TEXT_NOTICE', fa);
 ok(fa > 0 && fb > fa, 'the app has ft8DeepAutoFrom');
-const appSrc = app.slice(fa, fb).replace(/\(rows: any\[\]\): boolean \| null/, '(rows)');
+const appSrc = app.slice(fa, fb).replace(/\(rows: any\[\]\): boolean \| null/g, '(rows)');   // ★ b101 airmAutoFrom (9ee4060b5) sits in the same slice
 const appAuto = (bench) => new Function(`${appSrc}\nreturn ft8DeepAutoFrom;`)()(bench ? bench.rows || [] : []);
 const r = (id, pct) => ({ id, pct, grade: 'green' });
 const cases = [
