@@ -40451,6 +40451,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  into HF and someone listening — or nothing runs. */
     vibe::voiceskim::Hub voiceHub_;
     struct VoiceSub { bool on = false; double lo = 0, hi = 0; std::vector<std::pair<double, double>> watch; uint64_t sentGen = ~0ull;
+                      uint64_t sentSig = 0; double sentAt = -1e18;   // ★★ b102 what the listener last got (voicesSig) and when
                       bool scan = false; double sLo = 0, sHi = 0, sStep = 0, sPbLo = 0, sPbHi = 0; double scanAt = 0, scanBeat = 0; std::string scanLast; };
     std::mutex voiceSubMtx_;
     std::map<net::Socket*, VoiceSub> voiceSubs_;
@@ -40528,6 +40529,20 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  st.tierB ? "B" : "A", st.binHz, st.tiles, st.workPct, st.dspPct, (unsigned long long)st.dropped);
         }
     }
+    /** ★★ b102 the voices list's signature over what clients USE (id, band, stage, confidence, sideband, sure, on, span to
+     *  50 Hz) inside the listener's range — never ago / age / snr, which change every second. FNV-1a. */
+    static uint64_t voicesSig(const std::vector<vibe::voiceskim::Row>& rows, bool on, double lo, double hi) {
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](int64_t v) { for (int i = 0; i < 8; i++) { h ^= (uint64_t)((v >> (i * 8)) & 0xff); h *= 1099511628211ull; } };
+        mix(on ? 1 : 2);
+        for (const auto& r : rows) {
+            if (lo < hi && (r.carrierHz < lo || r.carrierHz > hi)) continue;
+            mix(r.id); mix(r.stage); mix(r.conf / 5); mix(r.lsb ? 1 : 0); mix(r.sure ? 1 : 0); mix(r.active ? 1 : 0);
+            mix((int64_t)std::llround(r.loHz / 50.0)); mix((int64_t)std::llround(r.hiHz / 50.0));
+            for (char c : r.band) mix(c);
+        }
+        return h;
+    }
     /** One peer, this frame: its voices (on change) and its channel check (≤ 5 a second, on change / 2 s). */
     void voiceSkimSend(const std::shared_ptr<net::Socket>& sk, const float* row, int bins) {
         VoiceSub s;
@@ -40540,12 +40555,24 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const double c = rtlCenter.load() + hwOffsetHz();
         if (s.on) {
             const uint64_t g = voiceHub_.listGen() ^ (voiceHub_.enabled() ? 0x5a5aull << 40 : 0);
-            if (g != s.sentGen) {
+            /* ★★★ b102 ONLY WHAT CHANGED GOES OUT (Stuart 12-05, RX888 Beast 0–32 MHz: his page's link climbed 20 → 40 KB/s
+             *  the longer he stayed — a 17 KB `voices` message EVERY SECOND, 16.6 KB/s, more than the waterfall). The hub
+             *  republishes its rows every second and each row's `ago` / `age` / `snr` tick with it, so "on change" meant
+             *  "always", in full, for the whole capture. No client reads ago / age / the per-second snr (voiceSkim.ts keeps
+             *  them; the marks and the list use id, stage, confidence, sideband, span, on). So: a new list is SENT only when
+             *  its signature over those fields changes, or every 30 s as a refresh. Same message, no client change. */
+            const auto now0 = Impl::nowSecs();
+            const uint64_t sig = g == s.sentGen ? s.sentSig : voicesSig(voiceHub_.rows(), voiceHub_.enabled(), s.lo, s.hi);
+            if (g != s.sentGen && (sig != s.sentSig || now0 - s.sentAt >= 30.0)) {
                 const auto pl = voiceHub_.plan();
                 const std::string j = vibe::voiceskim::voicesJson(voiceHub_.rows(), voiceHub_.enabled(), voiceHub_.why().c_str(),
                                                                   pl && pl->tierB, pl ? pl->binHz : sampleRate / bins,
                                                                   c - sampleRate / 2, c + sampleRate / 2, s.lo, s.hi);
                 if (teleDue(sk.get(), 4, j.c_str(), 1e18)) sendText(sk, j, Out::Voices);
+                std::lock_guard<std::mutex> lk(voiceSubMtx_);
+                auto it = voiceSubs_.find(sk.get());
+                if (it != voiceSubs_.end()) { it->second.sentGen = g; it->second.sentSig = sig; it->second.sentAt = now0; }
+            } else if (g != s.sentGen) {   // ★ unchanged in what clients use: remember the list was seen, send nothing
                 std::lock_guard<std::mutex> lk(voiceSubMtx_);
                 auto it = voiceSubs_.find(sk.get());
                 if (it != voiceSubs_.end()) it->second.sentGen = g;
