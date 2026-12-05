@@ -39,7 +39,7 @@ constexpr double kLowRiseDbS  = 2.0;      // the floor (each band's minimum) cli
 constexpr double kLowOverDb   = 6.0;      // a low band holds something at this far over the floor (5 s mean, per bin)
 constexpr double kLowCarrier  = 0.7;      // …a carrier: one bin a sharp peak in this share of the frames
 constexpr double kLowNbrModDb = 5.0;      // …a neighbour: its own syllabic modulation this high (it and a band beside it)…
-constexpr double kLowNbrRho   = 0.2;      // …while following the core less than this…
+constexpr double kLowNbrRho   = 0.15;     // …while following the core less than this… (0.2 cut real 80 m voices' own bass, below)
 constexpr int    kLowNbrHold  = 10;       // …and held so for 10 decisions (5 s) after: a neighbour does not leave between words
 constexpr double kMusModLpS   = 0.06;     // the core's log power smoothed over 60 ms (frame noise out)…
 constexpr double kMusModHpS   = 0.5;      // …less its own 0.5 s mean: what is left is syllables, not fades (~0.3–3 Hz)
@@ -299,6 +299,11 @@ void AutoPassband::decideSsb_() {
  *     someone else's audio crowding the bottom of a congested band. A fade cannot do this: a faded bass is steady (the
  *     pirate's 0–500 Hz bands: modulation never over 4.9 dB in 120 s, two side by side never over 4.4); a neighbour's
  *     speech 5–6 dB (test-auto-bw-music, 20 dB up). This station's own speech bands are 5.7–12 dB but follow the core.
+ *     ★ CROWDED 80 m (Stuart 12-05, the Beast, LSB voices every few kHz, 13 dials over 3.640–3.732 MHz, 2848 decisions):
+ *     real voices' OWN 0–300 Hz bands reach 5.0–5.6 dB of their own modulation at a correlation of 0.12–0.2 — at 0.2
+ *     that cut two stations' own bass to 300 Hz for ~5 s, 3 times; at 0.15 never. No dial there had another station's
+ *     audio in its bass region, so the neighbour half is proven only on the synthetic case: its margin is THIN (own bass
+ *     up to 5.6 dB, a neighbour 5–6) and the correlation is what separates them.
  *  A carrier UNDER A BASS LINE is not seen (100 Hz bands of 1–2 FFT bins, the bass's harmonics beside it) — the bass is
  *  kept and the carrier left to the whistle notch, which is what Stuart's rule asks.
  *  The bottom is then where two kept bands in a row start (as before: 0 Hz under 100, never above 300 Hz), and at least
