@@ -102,7 +102,7 @@ console.log('\n── ★★★ b101 Adaptive NR\u2019s level for the badge on e
   const fs = { readFileSync };
   const ad = fs.readFileSync('src/services/VibeServerAdapter.ts', 'utf8'), wm = fs.readFileSync('web/client/src/main.ts', 'utf8');
   ok(/return nrLiveShown\(c\.nrRouteNow\(\), c\.clientNrLiveAt\(\), srv, now, maxAgeMs\)/.test(ad), 'the app\u2019s nrLive uses it');
-  ok(/nrLiveShown\(audio\?\.cnrAt === 'client' \? 'client' : 'server'/.test(wm) && /cnrLiveAt = Date\.now\(\)/.test(fs.readFileSync('web/client/src/audio.ts', 'utf8')), 'the web page uses it (the engine\u2019s level stamped)');
+  ok(/nrLevelInUse\(audio\?\.cnrAt === 'client' \? 'client' : 'server'/.test(wm) && /cnrLiveAt = Date\.now\(\)/.test(fs.readFileSync('web/client/src/audio.ts', 'utf8')), 'the web page uses it (the engine\u2019s level stamped)');
 }
 
 console.log('\n── ★★★ b101 ONE AUTO NOTCH preference in the app (audit 12-05 #8) ──');

@@ -110,7 +110,7 @@ export interface MapChromeProps {
   tune: { rows: AirSeaTuneRow[]; facts?: string; onPick: (id: string) => void; onRefused: (why: string) => void;
           gain: GainRow; gainH: MapGainHandlers } | null;
   layers: { rows: MapLayerRow[]; toggled: Record<string, boolean>; onToggle: (id: string, on: boolean) => void;
-            fam: Array<{ glyph: ModeIconName; n: number; colour: string; pos?: number }>; note?: string } | null;
+            fam: Array<{ glyph: ModeIconName; n: number; colour: string; pos?: number; words?: string }>; note?: string } | null;
   stats: { sections: MapStatsSection[]; onPick: (key: string) => void } | null;
   map: { ctl: MapCtlState; onCtl: (k: 'auto' | 'fit' | 'rings' | 'range' | 'labels' | 'centre') => void;
          ranges?: Array<{ id: string; label: string; words: string }>; range?: string; onRange?: (id: string) => void;
@@ -445,7 +445,7 @@ export default function MapChrome(p: MapChromeProps) {
     if (id === 'layers' && p.layers) {
       const fam = g.famCompact ? p.layers.fam.slice(0, 1) : p.layers.fam;
       return (
-        <ChipKey key={id} style={[s.chip, shape, pos, isOpen && s.chipOpen]} words={`Layers: ${p.layers.fam.map((f) => (f.pos != null && f.pos !== f.n ? `${f.n}, ${f.pos} on the map` : `${f.n}`)).join('; ') || 'what is on the map'}`} onPress={() => toggle('layers')}>
+        <ChipKey key={id} style={[s.chip, shape, pos, isOpen && s.chipOpen]} words={`Layers: ${p.layers.fam.map((f) => f.words || (f.pos != null && f.pos !== f.n ? `${f.n}, ${f.pos} on the map` : `${f.n}`)).join('; ') || 'what is on the map'}`} onPress={() => toggle('layers')}>
           <View style={g.short ? s.famRow : s.famCol}>
             {fam.length ? fam.map((f, i) => (
               <View key={i} style={g.short ? s.famItemRow : s.famItem}>

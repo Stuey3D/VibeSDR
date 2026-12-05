@@ -5550,6 +5550,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     2026-10-01, the Lenovo). A button that cannot work is worse than no button.
   const pageTicketQ = /(?:^|&)vs_admin_ticket=/.test(adminAuthQ) ? adminAuthQ.replace(/^&/, '') : '';
   const vibeAdminUrl = pageTicketQ ? `${connectBase.replace(/\/+$/, '')}/?${pageTicketQ}#admin` : undefined;
+  /** ★★ b101 the RX888's GAIN HISTORY (the web panel's link): the SERVER ADMIN page landing on its charts */
+  const vibeRx888HistUrl = vibeAdminUrl ? vibeAdminUrl.replace(/#admin$/, '#admin-rx888') : undefined;
   /* ★★ b101 (6c65da5a7) SETUP ONLY WHERE THE SERVER SERVES /setup — vibeserver.json "setupPage": false on a server whose
    *  setup is native (the Android app's own server, VibeServer Lite): there the key would open a page that is not there.
    *  Absent (an older server) = offered, as before. Asked once the key could be drawn. */
@@ -17285,6 +17287,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <LocalHardwarePanel
           isSpy={isSpy}
           rx888Status={radioCaps?.driver === 'rx888' ? rx888Line : null}
+          onRx888History={radioCaps?.driver === 'rx888' && vibeRx888HistUrl ? () => { setHwOpen(false); onAdminLink(vibeRx888HistUrl, 'Server admin'); } : undefined}
           bench={localBench}
           // ★ The ONE gate for the whole feature — see canConvert. A VibeServer reaches this
           //   panel too (it is `isLocal`), and there the owner's own setup page owns the

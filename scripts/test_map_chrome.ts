@@ -547,5 +547,13 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(s1.short && s1.boxes.map!.w === s0.boxes.map!.w + MAP_TIME_W && s1.boxes.map!.h === TAB_H && !overlaps(s1) && inside(s1), `short row: MAP ${s0.boxes.map!.w} → ${s1.boxes.map!.w} wide, still one row inside the safe rectangle`);
   ok(/timeChipFor\(p\.map\.ranges, p\.map\.range\)/.test(readFileSync('src/components/MapChrome.tsx', 'utf8')) && /<TimeMark /.test(readFileSync('src/components/MapChrome.tsx', 'utf8')), 'MapChrome draws it from the MAP card\'s own ranges (read-only — no press of its own)');
 }
+{
+  // ★★ b101 the LAYERS chip's families in words — the ship glyph counts AIS and DSC (the web's "(N AIS, M DSC)")
+  const f = layerFamiliesX([{ id: 'ships', n: 12 }, { id: 'dsc', n: 2 }, { id: 'vdl2', n: 25, nPos: 3 }, { id: 'navst', n: 1 }], {});
+  const w = Object.fromEntries(f.map((x) => [x.glyph, x.words]));
+  ok(w.ship === '14 ships (12 AIS, 2 DSC)' && w.aircraft === '25 aircraft \u00b7 3 with position' && w.navtex === '1 NAVTEX station', `families in words — ${JSON.stringify(w)}`);
+  ok(layerFamiliesX([{ id: 'dsc', n: 3 }], {})[0].words === '3 ships (DSC)' && layerFamiliesX([{ id: 'ships', n: 5 }, { id: 'dsc', n: 2 }], { dsc: false })[0].words === '5 ships', 'DSC alone; DSC switched off');
+  ok(/f\.words \|\| \(f\.pos != null/.test(readFileSync('src/components/MapChrome.tsx', 'utf8')), 'the LAYERS chip says them');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

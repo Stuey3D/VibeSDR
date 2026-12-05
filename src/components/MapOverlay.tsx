@@ -3560,7 +3560,7 @@ function MapCardsHost(p: {
   // ── LAYERS: the SHOW toggles with their counts and LIVE (this radio's own layers) ──
   const layerRows: MapLayerRow[] = (t.toggles ?? []).map((x) => ({ id: x.id, label: x.label.replace(/^●\s*/, ''), words: x.words, n: x.n, colour: x.colour,
     live: x.live ?? /^●/.test(x.label), others: x.others, group: x.group, nOther: x.nOther, nPos: x.nPos }));
-  const fam = layerFamilies(layerRows, t.toggled ?? {}).map((f) => ({ glyph: f.glyph as ModeIconName, n: f.n, colour: f.colour, pos: f.pos }));
+  const fam = layerFamilies(layerRows, t.toggled ?? {}).map((f) => ({ glyph: f.glyph as ModeIconName, n: f.n, colour: f.colour, pos: f.pos, words: f.words }));   // ★★ b101 + its words ("(N AIS, M DSC)")
   // ── TUNE: the modes (2+), the one-row gain (ADS-B live: the server's ramp), the live mode's facts ──
   const g = p.adsbGain;
   const gain: GainRow = g ? adsbGainRow(g.view, false) : p.cards?.gain ?? { kind: 'none', more: false };
