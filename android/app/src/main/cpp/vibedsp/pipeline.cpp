@@ -2218,7 +2218,7 @@ void HetNotchDel::operator()(HetNotch* p) const { delete p; }
  *  pipeline's setBinauralAm, the shared dial's side pair), so no other mode, and never the mono, can reach it. */
 std::unique_ptr<BinauralCoherence> RxPipeline::makeBinCoh_(int rate) {
     auto c = std::make_unique<BinauralCoherence>(rate);
-    c->setMode(BinauralCoherence::Mode::Stronger);
+    c->setMode(BinauralCoherence::sShipMode);   // ★★ b102 the SIDE BLEND (Stuart 12-05: "only work on the hiss like the FM L+R blend")
     c->setBinauralAmChain(true);
     return c;
 }
@@ -2226,7 +2226,7 @@ std::unique_ptr<BinauralCoherence> RxPipeline::makeBinCoh_(int rate) {
  *  guard. A rate change (never expected mid-chain) reconfigures it. */
 void RxPipeline::cohStep_(BinauralCoherence* c, const SyncAm* s, float* l, float* r, int n) {
     if (!c || n <= 0 || binCohOff_.load(std::memory_order_relaxed)) return;
-    if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::Mode::Stronger); c->setBinauralAmChain(true); }
+    if (c->rate() != outRate_) { c->configure(outRate_); c->setMode(BinauralCoherence::sShipMode); c->setBinauralAmChain(true); }
     if (s) { const float e = s->carrierEnvelope(); c->setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
     c->process(l, r, n);
 }

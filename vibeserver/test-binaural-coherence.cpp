@@ -231,6 +231,42 @@ int main() {
             ok(s / 60.0 < 0.01, "under 1 % of a core here (a Pi 2 is ~15–20× slower)");
         }
     }
+    {   // ★★ b102 THE SIDE BLEND (the shipping mode): the MIDDLE is never touched; the side of the hiss is blended to mono
+        //    from 2 kHz up (none under 1 kHz); a very weak programme blends the whole top to mono; nothing flickers
+        std::printf("§ side blend (Stuart: \"only work on the hiss like the FM L+R blend\")\n");
+        Pair in = make(12.0, 0.02, 0.05, 41, nullptr, nullptr, nullptr);   // weak tones in hiss
+        Pair o = run(in, BM::SideBlend);
+        const size_t a = (size_t)(3 * FS), b = in.l.size() - 2048;
+        double em = 0, pm = 0;
+        for (size_t i = a; i < b; ++i) {
+            const double mi = 0.5 * (in.l[i] + in.r[i]), mo = 0.5 * (o.l[i] + o.r[i]);
+            em += (mo - mi) * (mo - mi); pm += mi * mi;
+        }
+        char buf[200];
+        std::snprintf(buf, sizeof buf, "the middle (L+R) is untouched: residual %.1f dB under it", db(em / pm));
+        ok(db(em / pm) < -60.0, buf);
+        // the side, by band: under 1 kHz kept, above 2 kHz blended down
+        auto sideBand = [&](const Pair& p, double lo, double hi) {
+            std::vector<float> s(p.l.size()); for (size_t i = 0; i < s.size(); ++i) s[i] = 0.5f * (p.l[i] - p.r[i]);
+            double acc = 0; const int N = 4096; int frames = 0;
+            for (size_t st = a; st + N < b; st += N) {
+                for (int k = (int)(lo * N / FS); k <= (int)(hi * N / FS); ++k) {
+                    double re = 0, im = 0;
+                    for (int j = 0; j < N; ++j) { const double w = 2 * M_PI * k * j / N; re += s[st + j] * std::cos(w); im += s[st + j] * std::sin(w); }
+                    acc += re * re + im * im;
+                }
+                if (++frames >= 6) break;
+            }
+            return acc;
+        };
+        const double lo = db(sideBand(o, 300, 900) / sideBand(in, 300, 900)), hi = db(sideBand(o, 2500, 4500) / sideBand(in, 2500, 4500));
+        std::snprintf(buf, sizeof buf, "side under 1 kHz kept (%.1f dB), side 2.5–4.5 kHz blended down (%.1f dB)", lo, hi);
+        ok(std::fabs(lo) < 1.0 && hi < -6.0, buf);
+        BinauralCoherence off(48000); off.setMode(BM::SideBlend);   // not a Binaural AM chain: bit-identical
+        Pair z = in; for (size_t i = 0; i < z.l.size(); i += 960) off.process(z.l.data() + i, z.r.data() + i, (int)std::min<size_t>(960, z.l.size() - i));
+        ok(z.l == in.l && z.r == in.r, "side blend, not a Binaural AM chain: bit-identical");
+        int gk = 0; ok(off.gains(gk) == nullptr, "side blend exports no gain (the NR's stack cap / credit have nothing to act on)");
+    }
     std::printf("── %d passed, %d failed ──\n", pass, fail);
     return fail ? 1 : 0;
 }

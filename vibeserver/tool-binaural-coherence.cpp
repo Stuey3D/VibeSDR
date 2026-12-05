@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
                          { "bin_nr75", true, false, false, kNr75 }, { "sam_nr75", false, false, false, kNr75 }, { "sam", false, false, false, -1 },
                          { "nr50_today", true, true, true, kNr50 }, { "nr50_fixed", true, true, false, kNr50 } };
         for (const W& v : ws) {
-            BinauralCoherence::sWeakBackoffOffBench = v.today;
+            BinauralCoherence::sShipMode = v.today ? BinauralCoherence::Mode::Stronger : BinauralCoherence::Mode::SideBlend;
             Cap c; c.nrAuto = true;
             // as local_sdr_shim.cpp: the coherence gain handed to the NR, the shipping cap (Adaptive's credit + cap)
             c.capOn = v.coh; c.capAllowDb = vibedsp::VoiceNR::kStackAllowDb; c.capCeilDb = 0.0f; c.capReNr = false; c.capSpanDb = 0.0f;
@@ -205,19 +205,18 @@ int main(int argc, char** argv) {
             if (v.nr > 0) std::fprintf(stderr, "%swk_%s: NR strength in use %.3f (slider %.4f), credit %.1f dB\n", pre.c_str(), v.name,
                                        c.strN ? c.strSum / c.strN : 0.0, v.nr, c.strN ? c.crSum / c.strN : 0.0);
             if (std::string(v.name) == "bin") {   // the filter's own read of this station: band √C and the weakness, standalone
-                BinauralCoherence::sWeakBackoffOffBench = false;
-                BinauralCoherence bc(48000); bc.setMode(BinauralCoherence::Mode::Stronger); bc.setBinauralAmChain(true);
-                std::vector<float> l = c.l, r = c.r, cb, wk;
+                BinauralCoherence bc(48000); bc.setMode(BinauralCoherence::Mode::SideBlend); bc.setBinauralAmChain(true);
+                std::vector<float> l = c.l, r = c.r, cb, wk, bm;
                 for (size_t i = 0; i < l.size(); i += 960) {
                     bc.process(l.data() + i, r.data() + i, (int)std::min<size_t>(960, l.size() - i));
-                    if (i > 48000 * 3) { cb.push_back(bc.binCoh()); wk.push_back(bc.weakness()); }
+                    if (i > 48000 * 3) { cb.push_back(bc.binCoh()); wk.push_back(bc.weakness()); bm.push_back(bc.blendMean()); }
                 }
                 auto med = [](std::vector<float> v, double q) { if (v.empty()) return 0.0f; std::sort(v.begin(), v.end()); return v[(size_t)(q * (v.size() - 1))]; };
-                std::fprintf(stderr, "%s: filter's read: bin coh p10 %.3f med %.3f p90 %.3f | weakness p10 %.2f med %.2f p90 %.2f\n", pre.c_str(),
-                             med(cb, 0.1), med(cb, 0.5), med(cb, 0.9), med(wk, 0.1), med(wk, 0.5), med(wk, 0.9));
+                std::fprintf(stderr, "%s: filter's read: bin coh p10 %.3f med %.3f p90 %.3f | weakness p10 %.2f med %.2f p90 %.2f | side kept (blend) med %.2f\n", pre.c_str(),
+                             med(cb, 0.1), med(cb, 0.5), med(cb, 0.9), med(wk, 0.1), med(wk, 0.5), med(wk, 0.9), med(bm, 0.5));
             }
         }
-        BinauralCoherence::sWeakBackoffOffBench = false;
+        BinauralCoherence::sShipMode = BinauralCoherence::Mode::SideBlend;
         return 0;
     }
     Cap bin, sam, live, pairCap;

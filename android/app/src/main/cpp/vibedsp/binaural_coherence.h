@@ -1,5 +1,11 @@
 // binaural_coherence.h — ★★ b102 BINAURAL AM HISS FILTER: inter-sideband COHERENCE gain (Stuart 12-05).
 //
+// ★★★★ SHIPS AS THE SIDE BLEND (Stuart 12-05, 630 kHz on local5: "the underwater sound has come back … its the binaural that
+//     is doing too much"; "coherence should only work on the hiss like the FM L+R blend"; "lower frequency hiss is easier
+//     on the ears … aiming to remove the harsher stuff"). Mode::SideBlend (sShipMode): the MIDDLE (L+R) is never touched,
+//     only the side (L−R) is blended toward mono, per bin, by how incoherent the bin is — none under 1 kHz, fully from
+//     2 kHz — slowly and smoothly (see sideBlend_). Stronger (the gain on both ears, below) stays for benches: on a weak
+//     station its gain wandered with a noisy estimate (swirl) and cut the programme with the hiss.
 // ★★★ WIRED IN (Stuart 12-05, after listening: "its very subtle so I'd say go for stronger"): STRONGER, ALWAYS ON as part of
 //     Binaural AM — RxPipeline builds one for the own pipeline's Binaural AM (setBinauralAm) and one for the shared dial's
 //     side pair (setBinauralPair), runs it LAST on the two ears (after the hiss ease, before the host's NR), and no other
@@ -54,7 +60,7 @@ namespace vibedsp {
 
 class BinauralCoherence {
 public:
-    enum class Mode { Off, SideReduce, Gentle, Stronger };
+    enum class Mode { Off, SideReduce, Gentle, Stronger, SideBlend };
     struct Params {
         float floorDb;     ///< the deepest cut (dB, negative)
         float beta;        ///< target gain = (de-biased √C)^beta — 0.5 = half the Wiener cut in dB, 1 = Wiener
@@ -96,30 +102,36 @@ public:
     void process(float* l, float* r, int n);
 
     /** True when the coherence stage is running (chain is Binaural AM and mode is Gentle / Stronger). */
-    bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger); }
+    bool active() const { return chain_ && (mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend); }
     int latency() const { return active() ? n_ : 0; }
     int rate() const { return rate_; }
     /** ★★ b102 The per-bin gain applied by the LAST frame (k = bins, the 1024-point grid at 48 kHz), fade guard included —
      *  the listener's NR reads it to cap the combined cut (VoiceNR::setPriorGain). nullptr when not active. */
-    const float* gains(int& k) const { k = k_; return active() ? ga_ : nullptr; }
+    const float* gains(int& k) const { k = k_; return active() && mode_ != Mode::SideBlend ? ga_ : nullptr; }   // the blend cuts no programme: nothing to cap
     // ── diagnostics (last frame) ──
     float relax() const { return relax_; }          ///< fade guard 0 (filter fully on) .. 1 (unity)
     float meanGainDb() const { return meanGainDb_; } ///< the applied gain, power-mean over 300–3500 Hz
     float progGainDb() const { return progGainDb_; } ///< …weighted by the PROGRAMME (coherent) power: should sit ~0 dB
     float bandCoh() const { return cohNow_; }        ///< power-weighted √C over 300–3500 Hz, de-biased (noise ≈ 0)
     float binCoh() const { return cohBins_; }        ///< ★★ the bins' mean de-biased √C over 300–3500 Hz, ~2 s (weakness)
-    float weakness() const { return weak_; }         ///< ★★ 0 = a signal the filter can read .. 1 = too weak: stepped aside
-    /** ★★ BENCH ONLY: the weak-signal back-off off (= the filter as first shipped in b102), every instance. */
-    static inline bool sWeakBackoffOffBench = false;
+    float weakness() const { return weak_; }         ///< ★★ 0 = programme the filter can read .. 1 = too weak (blend: all mono)
+    float blendMean() const { return blendMean_; }   ///< ★★ SideBlend: the mean side kept over 300–3500 Hz (1 = as received)
+    /** ★★ What RxPipeline builds for Binaural AM (SideBlend); a bench may set Stronger to hear b102's first filter. */
+    static inline Mode sShipMode = Mode::SideBlend;
 
 private:
     void freeAll_();
     void frame_();
     void guardStep_(int b0, int b1);
     void weakStep_(float cBins);
+    void sideBlend_(int b0, int b1, float cBins);
+    void synth_();
 public:
-    // ★★ the weak-signal back-off (weakStep_): band mean √C at / above kWeakHi = as before; at kWeakLo = stepped aside
-    static constexpr float kWeakHi = 0.30f, kWeakLo = 0.10f, kWeakTauS = 2.0f, kWeakSmoothS = 0.60f, kWeakBins = 4.0f, kWeakTopHz = 5000.0f;
+    // ★★ the programme's weakness (weakStep_): band mean de-biased √C at / above kWeakHi = 0; at / below kWeakLo = 1
+    static constexpr float kWeakHi = 0.30f, kWeakLo = 0.10f, kWeakTauS = 2.0f;
+    // ★★ the side blend: per-bin √C kBlendLo → mono … kBlendHi → as received; kBlendS slow both ways, ±kBlendBins wide
+    static constexpr float kBlendLo = 0.10f, kBlendHi = 0.50f, kBlendS = 0.50f, kBlendFLoHz = 1000.0f, kBlendFHiHz = 2000.0f;
+    static constexpr int kBlendBins = 3;
 private:
 
     int rate_ = 48000, n_ = 1024, h_ = 512, k_ = 513, kp_ = 516;
@@ -140,8 +152,8 @@ private:
     // fade guard state
     float carrierDb_ = NAN, carRef_ = NAN, balRef_ = NAN;
     float relax_ = 0, meanGainDb_ = 0, progGainDb_ = 0, cohNow_ = 0;
-    float *gs_ = nullptr, *gw_ = nullptr, *lc_ = nullptr, *wl_ = nullptr;          // ★★ weak-signal back-off: the extra-smoothed gain, scratch
-    float cohBins_ = NAN, weak_ = 0, aWeak_ = 0, aGs_ = 0;
+    float *gs_ = nullptr, *gw_ = nullptr;          // ★★ SideBlend: the side gain b (slow), scratch
+    float cohBins_ = NAN, weak_ = 0, aWeak_ = 0, aGs_ = 0, blendMean_ = 1.0f;
     int frames_ = 0;
     float sideK_ = 1.0f;
 };
