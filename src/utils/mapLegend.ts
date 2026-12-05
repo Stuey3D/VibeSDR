@@ -34,7 +34,57 @@ export function legendSvg(v: unknown): string | undefined {
   const s = v.trim();
   if (!/^<svg[\s>]/i.test(s) || !/<\/svg>$/i.test(s)) return undefined;
   if (/<script|<foreignObject|\son[a-z]+\s*=|javascript:|href\s*=\s*["']?(?!#)/i.test(s)) return undefined;
-  return s;
+  return svgForRn(s);
+}
+
+/** ★★★ b101 (Mac Ha, Android, 12-05: AIR & SEA → MAP → KEY closed the whole map, "Map hit an error and was closed"). The AIS
+ *  ship icon (shippingMap aisIcon) points along its heading with a CSS transform on its ROOT element —
+ *  `<svg width="14" height="26" viewBox="0 0 14 26" style="transform:rotate(45deg)">`. A browser draws that; react-native-svg's
+ *  SvgXml hands the style's transform to its SVG transform grammar, which has no units, and THROWS ("Expected transform
+ *  functions but "r" found") inside Svg's render — outside SvgXml's own try, so it took the map down. So an SVG for React
+ *  Native: a root CSS rotate becomes an SVG rotate about the viewBox centre (the heading kept); no transform / transform-origin
+ *  left in any style; a declaration without a value dropped (its parser splits on ':'); a transform ATTRIBUTE kept only when it
+ *  is plain SVG grammar (deg units stripped first). MapChrome's KeyIcon catches anything this misses. */
+const TF_ATTR = /^\s*((matrix|translate|scale|rotate|skewX|skewY)\s*\(\s*[-+\d.eE\s,]*\)\s*,?\s*)*$/;
+export function svgForRn(s: string): string {
+  let rot = 0;
+  const cleanStyle = (css: string, root: boolean) => css.split(';').filter((d) => {
+    const c = d.indexOf(':');
+    if (c <= 0 || !d.slice(c + 1).trim()) return false;
+    const p = d.slice(0, c).trim().toLowerCase();
+    if (p === 'transform' && root) {
+      const m = /^rotate\(\s*(-?[\d.]+)\s*(deg|rad|turn)?\s*\)$/i.exec(d.slice(c + 1).trim());
+      if (m) { const v = parseFloat(m[1]), u = (m[2] ?? 'deg').toLowerCase(); rot = u === 'rad' ? v * 180 / Math.PI : u === 'turn' ? v * 360 : v; }
+    }
+    return !/^transform/.test(p);
+  }).map((d) => d.trim()).join(';');
+  const fixStyles = (tag: string, root: boolean) => tag.replace(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_m, a?: string, b?: string) => {
+    const css = cleanStyle(a ?? b ?? '', root);
+    return css ? ` style="${css}"` : '';
+  });
+  const open = /^<svg\b[^>]*>/i.exec(s)?.[0] ?? '';
+  let out = fixStyles(open, true) + s.slice(open.length).replace(/<[a-zA-Z][^>]*>/g, (t) => fixStyles(t, false));
+  out = out.replace(/\stransform\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_m, a?: string, b?: string) => {
+    const v = (a ?? b ?? '').replace(/(-?[\d.]+)\s*deg\b/gi, '$1');
+    return TF_ATTR.test(v) ? ` transform="${v}"` : '';
+  });
+  rot = Number.isFinite(rot) ? Math.round((rot % 360) * 100) / 100 : 0;
+  if (rot) {
+    const head = /^<svg\b[^>]*>/i.exec(out)![0];
+    const vb = /\sviewBox\s*=\s*["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)/i.exec(head);
+    const w = parseFloat(/\swidth\s*=\s*["']?([\d.]+)/i.exec(head)?.[1] ?? '0'), h = parseFloat(/\sheight\s*=\s*["']?([\d.]+)/i.exec(head)?.[1] ?? '0');
+    const cx = vb ? +vb[1] + +vb[3] / 2 : w / 2, cy = vb ? +vb[2] + +vb[4] / 2 : h / 2;
+    const bw = vb ? +vb[3] : w, bh = vb ? +vb[4] : h;
+    if (Number.isFinite(cx) && Number.isFinite(cy) && bw > 0 && bh > 0) {
+      // the browser turns the whole box; here the viewBox grows to the turned box's bounds, so no corner is clipped
+      const r = rot * Math.PI / 180, c = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
+      const W = Math.round((bw * c + bh * sn) * 100) / 100, H = Math.round((bw * sn + bh * c) * 100) / 100;
+      const vbNew = `viewBox="${Math.round((cx - W / 2) * 100) / 100} ${Math.round((cy - H / 2) * 100) / 100} ${W} ${H}"`;
+      const head2 = vb ? head.replace(/viewBox\s*=\s*("[^"]*"|'[^']*')/i, vbNew) : head.replace(/^<svg\b/i, `<svg ${vbNew}`);
+      out = `${head2}<g transform="rotate(${rot} ${cx} ${cy})">${out.slice(head.length, -'</svg>'.length)}</g></svg>`;
+    }
+  }
+  return out;
 }
 
 /** React Native's side: the page's items, checked. */

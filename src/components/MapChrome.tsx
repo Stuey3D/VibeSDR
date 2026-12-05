@@ -874,7 +874,7 @@ function KeyFold({ items, onCheck }: { items: LegendItem[]; onCheck?: (i: number
         return (
           <View key={i} style={styles.legRow} accessible accessibilityLabel={`${it.text}${it.n ? ', ' + it.n : ''}`}>
             <View style={styles.keySw}>
-              {it.svg ? <SvgXml xml={it.svg} width={18 * k} height={18 * k} color={it.gc} />
+              {it.svg ? <KeyIcon xml={it.svg} size={18 * k} gc={it.gc} />
                 : it.dot ? <View style={{ width: sz, height: sz, borderRadius: it.sq ? 3 * k : sz / 2, backgroundColor: it.dot, alignItems: 'center', justifyContent: 'center' }}>
                     {!!it.letter && <Text style={[styles.keyLetter, { color: it.ink ?? '#000' }]}>{it.letter}</Text>}</View>
                 : it.glyph ? <Text style={[styles.keyGlyph, !!it.gc && { color: it.gc }]}>{it.glyph}</Text> : null}
@@ -886,6 +886,24 @@ function KeyFold({ items, onCheck }: { items: LegendItem[]; onCheck?: (i: number
       })}
     </View>
   );
+}
+/** ★★★ b101 (Mac Ha, 12-05): ONE KEY ICON CAN NEVER CLOSE THE MAP. The AIS ship's root CSS rotate made react-native-svg throw
+ *  inside Svg's render — past SvgXml's own try — and the throw reached the map's PanelBoundary ("Map hit an error and was
+ *  closed"). mapLegend.svgForRn now rewrites that SVG; this boundary is the floor under every other: an icon that throws, at
+ *  parse (onError) or at render, draws a small dot in its colour (or nothing) and the rest of the KEY, and the map, carry on. */
+/* SvgXml's own parse failure: it already draws `fallback`; a warning, never console.error (a red box in development) */
+const keyIconParseError = (e: Error) => console.warn('KEY icon not parsed:', String(e?.message ?? e).split('\n')[0]);
+class KeyIcon extends React.Component<{ xml: string; size: number; gc?: string }, { bad: boolean }> {
+  state = { bad: false };
+  static getDerivedStateFromError() { return { bad: true }; }
+  componentDidCatch(e: unknown) { console.warn('KEY icon not drawn:', String((e as Error)?.message ?? e).split('\n')[0]); }
+  componentDidUpdate(prev: { xml: string }) { if (prev.xml !== this.props.xml && this.state.bad) this.setState({ bad: false }); }
+  render() {
+    const { xml, size, gc } = this.props;
+    const dot = gc ? <View style={{ width: size / 2, height: size / 2, borderRadius: size / 4, backgroundColor: gc }} /> : null;
+    if (this.state.bad) return dot;
+    return <SvgXml xml={xml} width={size} height={size} color={gc} onError={keyIconParseError} fallback={dot ?? undefined} />;
+  }
 }
 /** ★★★ AUTO's words: a fit (frame everything shown) — or, on the HFDL map, FOLLOW LATEST (the camera goes to the newest flight). */
 export const AUTO_FOLLOW_LABEL = 'AUTO \u00b7 follow latest';

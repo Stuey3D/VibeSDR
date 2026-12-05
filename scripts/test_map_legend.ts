@@ -6,7 +6,14 @@
 // The fixture is the reader's real output, run in headless Edge over each map's legend markup (the track maps' / HFDL
 // .lg-row, the ADS-B layer's .t / .r / .bar / .ax and its All-time switch, the digital map's .lrow with counts and SVGs).
 import { readFileSync } from 'node:fs';
-import { legendClean, legendColour, legendSvg, LEGEND_READ_JS } from '../src/utils/mapLegend';
+import { createRequire } from 'node:module';
+import { legendClean, legendColour, legendSvg, svgForRn, LEGEND_READ_JS } from '../src/utils/mapLegend';
+import { NAV_HAZARDS, NAV_HAZARD_COLOURS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../src/services/navtexIcons';
+import { shipLegendRows, windLegendRows } from '../src/services/shippingMap';
+import { STORED_SONDE_ICON, STORED_VOR_ICON } from '../src/services/storedLayers';
+import { seaLegendRows } from '../src/services/seaAreas';
+import { APRS_LEGEND, aprsIcon } from '../src/utils/aprsSymbols';
+const { renderSvg } = createRequire(import.meta.url)('./lib/rnSvgRender.cjs') as { renderSvg: (xml: string) => string | null };
 
 let pass = 0, fail = 0;
 const ok = (c: unknown, what: string) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -54,6 +61,36 @@ ok(/\{!!credits && <ChipKey style=\{\[styles\.help, credits\.on && styles\.chipO
    'the (i) is a chip of the native bottom-right group (scale · [− +] · ? · (i)), a pad / keyboard stop like its neighbours');
 ok((mo.match(/onBrTop=\{\(px\) => (p\.)?pageCall\('__cardsBr', px\)\}/g) ?? []).length === 3 && /onLayout=\{\(e\) => onTop\?\.\(Math\.round\(pos\.bottom \+ e\.nativeEvent\.layout\.height \+ 6\)\)\}/.test(mc2),
    'shown, the credits open just ABOVE the measured group on every map — never under it');
+
+
+console.log('── ★★★ b101 the KEY can never close the AIR & SEA map (Mac Ha, Android, 12-05) ──');
+// The exact icon: shippingMap aisIcon, a ship under way pointing along its heading — a CSS rotate on the ROOT <svg>.
+const SHIP = shipLegendRows(['ships'])[0][0].match(/<svg[\s\S]*<\/svg>/)![0];
+ok(/^<svg width="14" height="26" viewBox="0 0 14 26" style="transform:rotate\(45deg\)">/.test(SHIP), 'the AIS ship icon still carries its root style="transform:rotate(45deg)" (the fixture of the fault)');
+ok(/Expected transform functions/.test(renderSvg(SHIP) ?? ''), 'raw, react-native-svg THROWS on it in Svg.render ("Expected transform functions but "r" found") — what closed the map');
+const shipRn = legendSvg(SHIP)!;
+ok(!!shipRn && !/style=|deg/.test(shipRn) && /<g transform="rotate\(45 7 13\)">/.test(shipRn) && /viewBox="-7\.14 -1\.14 28\.28 28\.28"/.test(shipRn),
+   'cleaned: the CSS rotate becomes an SVG rotate about the viewBox centre, the viewBox grown to the turned box (no clipped bow)');
+ok(renderSvg(shipRn) === null, 'cleaned, it draws through react-native-svg');
+ok(svgForRn('<svg viewBox="0 0 4 4"><g transform="rotate(30deg 2 2)"/><g transform="rotate(10) foo(1)"/><path style="transform:scale(2);fill:red;bad" d="M0 0"/></svg>')
+   === '<svg viewBox="0 0 4 4"><g transform="rotate(30 2 2)"/><g/><path style="fill:red" d="M0 0"/></svg>',
+   'a transform attribute keeps plain SVG grammar only (deg stripped, unknown functions dropped); no CSS transform or valueless declaration in any style');
+// Every icon any KEY can carry — the AIR & SEA map's (warnings, marks, ships, DSC, wind, sea areas, the remembered VOR / sonde),
+// the spots map's APRS symbols, and the reader's fixture — cleaned as legendClean does, then drawn by react-native-svg.
+const every: Array<[string, string]> = [
+  ...NAV_HAZARDS.map((h) => [`warning ${h.id}`, navGlyphSvg(h.id, 14, NAV_HAZARD_COLOURS[h.id])] as [string, string]),
+  ...NAV_MARK_ROWS.map((h) => [`mark ${h.words}`, navMarkRowSvg(h, 14)] as [string, string]),
+  ...shipLegendRows(['ships', 'dsc']).map(([g, w]) => [w, g] as [string, string]),
+  ...windLegendRows().map(([g, w]) => [w, g] as [string, string]), ...seaLegendRows(true).map(([g, w]) => [w, g] as [string, string]),
+  ['remembered VOR', STORED_VOR_ICON.html], ['remembered sonde', STORED_SONDE_ICON.html],
+  ...APRS_LEGEND.map((r) => [`APRS ${r.words}`, aprsIcon(r, 20).html] as [string, string]),
+  ...(['hfdl', 'adsb', 'digi'] as const).flatMap((k) => (fx[k] as Array<{ svg?: string; text: string }>).filter((x) => x.svg).map((x) => [`fixture ${x.text}`, x.svg!] as [string, string])),
+];
+const bad = every.map(([w, h]) => { const m = h.match(/<svg[\s\S]*<\/svg>/); const c = m && legendSvg(m[0]); return !c ? `${w}: refused` : (renderSvg(c) ? `${w}: ${renderSvg(c)}` : ''); }).filter(Boolean);
+ok(every.length > 40 && bad.length === 0, `every KEY icon (${every.length}) is accepted and draws through react-native-svg${bad.length ? ' — ' + bad.join('; ') : ''}`);
+ok(/\{it\.svg \? <KeyIcon xml=\{it\.svg\}/.test(mc) && !/<SvgXml xml=\{it\.svg\}/.test(mc), 'KeyFold draws each SVG through KeyIcon, never a bare SvgXml');
+ok(/class KeyIcon extends React\.Component[\s\S]{0,200}static getDerivedStateFromError\(\) \{ return \{ bad: true \}; \}/.test(mc)
+   && /<SvgXml xml=\{xml\}[^>]*onError=\{keyIconParseError\} fallback=/.test(mc), 'KeyIcon is an error boundary (a throw at render draws its dot) and SvgXml\'s own parse error draws the fallback');
 
 console.log(`test_map_legend: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

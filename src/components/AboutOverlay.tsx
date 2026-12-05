@@ -50,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101-mapkey (Mac Ha, Discord 12-05, Android on beta100): AIR & SEA → MAP → KEY tore the map down ("Map hit an error and
+  //     was closed"). The AIS ship icon's root CSS rotate threw in react-native-svg — mapLegend.svgForRn + MapChrome KeyIcon.
+  { v: 'V12 (experimental)', detail: 'FIXED: THE KEY ON THE AIR & SEA MAP NO LONGER CLOSES THE MAP. In the app, opening KEY in the MAP card (“What the colours and symbols mean”) on the air & sea map closed the whole map with “Map hit an error and was closed”. One symbol in the key, the ship pointing along its heading, was drawn in a way the app could not read. It now shows, pointing the right way, and a symbol the app cannot draw is shown as a small dot instead of closing the map.' },
   // ★★★ b101-app-rest (12-05, the b101 parity audit #7 #8 #8b #10 #16 #6): utils/amMsgs.ts + services/skimLive.ts (shared with
   //     the web map), components/AmMsgViews.tsx, MapOverlay amListIn / amCardEl, MapChrome keys + HostCard; SDRScreen sdTracksChip
   //     + sondeBurst; AUTO_NOTCH_KEY; clientNrMode nrLiveShown; LocalHardwarePanel GAIN HISTORY; mapChrome layerFamilyWords.
