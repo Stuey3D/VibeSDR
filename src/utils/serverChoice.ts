@@ -17,7 +17,7 @@
  *     ★ The same lists are in VibeServerBoot.kt — test_server_choice.ts reads that file and fails if they drift.
  */
 
-import { gridCentre } from '../services/grid';
+import { gridCentre } from '../services/grid.ts';
 
 export type ServerChoice = 'simple' | 'full' | 'rtltcp';
 
