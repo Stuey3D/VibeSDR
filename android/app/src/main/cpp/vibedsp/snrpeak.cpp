@@ -206,4 +206,161 @@ void SnrPeakMeter::update_() {
     out_.store(std::max(0.0f, std::min(kMaxDb, snr)), std::memory_order_relaxed);
 }
 
+// ══ ProgrammeSnrMeter — ★★★ b102 the AM programme SNR (see the class note in vibedsp.h) ══════════════════════════════════
+ProgrammeSnrMeter::ProgrammeSnrMeter() { for (auto& b : band_) b.store(NAN, std::memory_order_relaxed); }
+ProgrammeSnrMeter::~ProgrammeSnrMeter() = default;
+
+void ProgrammeSnrMeter::disable() {
+    on_ = false; rate_ = 0; edge_ = 0; fft_.reset();
+    clear_();
+}
+
+void ProgrammeSnrMeter::clear_() {
+    acq_ = false; fill_ = 0; skip_ = 0; offHz_ = 0; ph_ = 0; cPrev_ = { 0.0, 0.0 }; lost_ = 0; frames_ = 0; sub_ = 0; histPos_ = 0; histN_ = 0;
+    for (int b = 0; b < kBands; ++b) { P_[b] = Qs_[b] = 0.0; Qmin_[b] = 1e300; band_[b].store(NAN, std::memory_order_relaxed); }
+    out_.store(NAN, std::memory_order_relaxed);
+}
+
+void ProgrammeSnrMeter::setup(double rate, double edgeHz) {
+    if (on_ && rate == rate_ && edgeHz == edge_) return;
+    if (!(rate > 0.0) || !(edgeHz > kLowHz)) { if (on_) disable(); return; }
+    if (!on_ || rate != rate_) {
+        rate_ = rate;
+        n_ = rate > 24000.0 ? 1024 : 512;               // ~12–47 Hz bins, a frame of 43–85 ms (SyncAm's measurement's size)
+        hop_ = std::max(n_, (int)(rate / 10.0));         // ~10 frames a second
+        win_.resize((size_t)n_); winSum_ = 0.0; winSq_ = 0.0;
+        for (int i = 0; i < n_; ++i) { win_[i] = (float)(0.5 - 0.5 * std::cos(2.0 * M_PI * i / n_)); winSum_ += win_[i]; winSq_ += (double)win_[i] * win_[i]; }
+        fft_ = std::make_unique<ComplexFFT>(n_);
+        buf_.assign((size_t)n_, cf32(0.0f, 0.0f)); tmp_.assign((size_t)n_, cf32(0.0f, 0.0f)); out_f_.assign((size_t)n_, cf32(0.0f, 0.0f));
+        clear_();
+    }
+    edge_ = edgeHz;
+    const double bin = rate_ / n_;
+    kLo_ = std::max(2, (int)std::ceil(kLowHz / bin));
+    kB1_ = (int)std::lround(kB1Hz / bin);
+    kB2_ = (int)std::lround(kB2Hz / bin);
+    kHi_ = std::min(n_ / 2 - 1, (int)std::floor(std::min(edgeHz, 0.45 * rate_) / bin));
+    on_ = kHi_ > kLo_;
+    for (int b = 0; b < kBands; ++b) nBin_[b] = 0;
+    for (int k = kLo_; k <= kHi_; ++k) ++nBin_[k < kB1_ ? 0 : k < kB2_ ? 1 : 2];
+}
+
+void ProgrammeSnrMeter::feed(const cf32* x, int n) {
+    if (!on_ || n <= 0) return;
+    if (resetReq_.exchange(false, std::memory_order_relaxed)) clear_();
+    int i = 0;
+    while (i < n) {
+        if (skip_ > 0) { const int k = std::min(skip_, n - i); skip_ -= k; i += k; continue; }
+        const int k = std::min(n_ - fill_, n - i);
+        std::copy(x + i, x + i + k, buf_.begin() + fill_);
+        fill_ += k; i += k;
+        if (fill_ < n_) break;
+        fill_ = 0; skip_ = hop_ - n_;
+        frame_();
+    }
+}
+
+/** The carrier: the strongest bin within ±300 Hz (or half the passband) of the dial, parabola-interpolated, and only if it
+ *  stands 10 dB over the passband's median — no carrier (DSB-SC, a dead channel) = no measurement. */
+void ProgrammeSnrMeter::acquire_() {
+    for (int j = 0; j < n_; ++j) tmp_[(size_t)j] = buf_[(size_t)j] * win_[(size_t)j];
+    fft_->forward(tmp_.data(), out_f_.data());
+    const double bin = rate_ / n_;
+    const int K = std::max(1, std::min((int)(300.0 / bin), kHi_ / 2));
+    auto pw = [&](int k) { return std::norm(out_f_[(size_t)((k + n_) % n_)]); };
+    int best = 0; float bp = -1.0f;
+    for (int k = -K; k <= K; ++k) { const float p = pw(k); if (p > bp) { bp = p; best = k; } }
+    std::vector<float> m; m.reserve((size_t)(2 * kHi_));
+    for (int k = kLo_; k <= kHi_; ++k) { m.push_back(pw(k)); m.push_back(pw(-k)); }
+    std::nth_element(m.begin(), m.begin() + (long)(m.size() / 2), m.end());
+    if (!(bp > 10.0f * std::max(m[m.size() / 2], 1e-30f))) return;
+    const double a = std::log(pw(best - 1) + 1e-30), b = std::log((double)bp + 1e-30), c = std::log(pw(best + 1) + 1e-30);
+    const double den = a - 2.0 * b + c;
+    const double d = den < 0.0 ? std::max(-0.5, std::min(0.5, 0.5 * (a - c) / den)) : 0.0;
+    offHz_ = (best + d) * bin;
+    ph_ = 0.0; cPrev_ = { 0.0, 0.0 }; lost_ = 0;
+    acq_ = true;
+}
+
+void ProgrammeSnrMeter::frame_() {
+    if (!acq_) { acquire_(); return; }
+    // 1. derotate the carrier to DC; its phasor = the frame's window-weighted mean
+    const double w = -2.0 * M_PI * offHz_ / rate_;
+    std::complex<double> rot(std::cos(ph_), std::sin(ph_));
+    const std::complex<double> step(std::cos(w), std::sin(w));
+    std::complex<double> cs(0.0, 0.0);
+    double pt = 0.0;
+    for (int j = 0; j < n_; ++j) {
+        const std::complex<double> z = std::complex<double>(buf_[(size_t)j]) * rot;
+        tmp_[(size_t)j] = cf32((float)z.real(), (float)z.imag());
+        cs += (double)win_[(size_t)j] * z; pt += win_[(size_t)j] * std::norm(z);
+        rot *= step;
+    }
+    ph_ = std::remainder(ph_ + w * hop_, 2.0 * M_PI);
+    const std::complex<double> c = cs / winSum_;
+    const double pc = std::norm(c);
+    pt /= winSum_;
+    // 2. track it: the phase step between frames is the frequency error (unambiguous to ±rate/(2·hop) = ±5 Hz)
+    if (!(pc > 0.1 * pt)) {                              // ★ a carrier this weak is no reference: skip, and re-find it if it stays gone
+        if (++lost_ >= 10) { acq_ = false; lost_ = 0; }
+        cPrev_ = { 0.0, 0.0 };
+        return;
+    }
+    lost_ = 0;
+    if (std::abs(cPrev_) > 0.0) offHz_ += 0.3 * std::arg(c * std::conj(cPrev_)) * rate_ / (2.0 * M_PI * hop_);
+    cPrev_ = c;
+    // 3. the carrier out, the window on, the FFT
+    const cf32 cf((float)c.real(), (float)c.imag());
+    for (int j = 0; j < n_; ++j) tmp_[(size_t)j] = (tmp_[(size_t)j] - cf) * win_[(size_t)j];
+    fft_->forward(tmp_.data(), out_f_.data());
+    // 4. per band: the total P and the QUADRATURE power 2·P_Q = P − Re{U·L·c*²}/|c|² — the mirrored cross-spectrum with its
+    //    phase referenced to the carrier is P_I − P_Q (the programme is all in phase: an AM station's sidebands mirror)
+    const std::complex<double> e = std::conj(c) * std::conj(c) / pc;
+    const float er = (float)e.real(), ei = (float)e.imag();
+    double q[kBands] = { 0, 0, 0 }, p[kBands] = { 0, 0, 0 };
+    for (int k = kLo_; k <= kHi_; ++k) {
+        const cf32 U = out_f_[(size_t)k], L = out_f_[(size_t)(n_ - k)];
+        const float xr = U.real() * L.real() - U.imag() * L.imag(), xi = U.real() * L.imag() + U.imag() * L.real();
+        const int bd = k < kB1_ ? 0 : k < kB2_ ? 1 : 2;
+        const float pp = 0.5f * (std::norm(U) + std::norm(L));
+        p[bd] += pp; q[bd] += pp - (xr * er - xi * ei);
+    }
+    const double a = std::max(0.025, 1.0 / (double)(frames_ + 1));    // ~4 s (10 frames/s); a running mean while it warms up
+    for (int b = 0; b < kBands; ++b) {
+        P_[b] += a * (p[b] - P_[b]);
+        const double qb = std::max(q[b], 1e-6 * p[b]);
+        Qs_[b] = frames_ == 0 ? qb : Qs_[b] + 0.3 * (qb - Qs_[b]);
+        Qmin_[b] = std::min(Qmin_[b], Qs_[b]);
+    }
+    if (++sub_ >= 10) {                                                 // one second's minimum into the 8 s history
+        for (int b = 0; b < kBands; ++b) { Qh_[histPos_][b] = Qmin_[b]; Qmin_[b] = 1e300; }
+        histPos_ = (histPos_ + 1) % kHist; histN_ = std::min(kHist, histN_ + 1); sub_ = 0;
+    }
+    ++frames_;
+    if (frames_ < 15) return;                                           // ★ 1.5 s of evidence before any reading
+    double PT = 0, NT = 0, QT = 0, FT = 0;
+    const double fl = floorDens_.load(std::memory_order_relaxed);
+    for (int b = 0; b < kBands; ++b) {
+        if (nBin_[b] <= 0) { band_[b].store(NAN, std::memory_order_relaxed); continue; }
+        double nq = Qmin_[b];
+        for (int h = 0; h < histN_; ++h) nq = std::min(nq, Qh_[h][b]);
+        double nb = kMinBias * nq;                                      // the quadrature's floor = the noise, unless…
+        // …the band's quadrature carries more than noise (a transmitter's incidental PM, a synchronous network's or a
+        // skywave path's unmirrored sidebands — none of it reaches a coherent or envelope detector): the receiver's own
+        // floor beside the channel (SnrPeakMeter), 3 dB of grace for in-band splatter, caps it
+        QT += nb;
+        if (fl > 0.0) { FT += fl * rate_ * winSq_ * nBin_[b]; nb = std::min(nb, kFloorGrace * fl * rate_ * winSq_ * nBin_[b]); }
+        nb = std::max(nb, 1e-12 * P_[b] + 1e-30);
+        band_[b].store(snrOf_(P_[b] - nb, nb), std::memory_order_relaxed);
+        PT += P_[b]; NT += nb;
+    }
+    out_.store(NT > 0.0 ? snrOf_(PT - NT, NT) : NAN, std::memory_order_relaxed);
+    quadOverFloor_.store(FT > 0.0 && QT > 0.0 ? (float)(10.0 * std::log10(QT / FT)) : NAN, std::memory_order_relaxed);
+}
+
+float ProgrammeSnrMeter::snrOf_(double s, double n) {
+    if (!(n > 0.0)) return NAN;
+    return (float)std::max(-20.0, std::min(80.0, 10.0 * std::log10(std::max(s, 1e-2 * n) / n)));
+}
+
 }  // namespace vibedsp

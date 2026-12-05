@@ -1076,6 +1076,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
+        psnr_.reset();                   // ★★★ b102 and the programme SNR: a different station's programme
         hissRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 …and the hiss ease starts again at 0 dB
         hetRetune_.store(true, std::memory_order_relaxed);    // ★★ b101 …and the whistle notch forgets every carrier
         mainsRetune_.store(true, std::memory_order_relaxed);  // ★★ b101 …and ELECTRIC NOTCH every hum line
@@ -1604,6 +1605,17 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             multipathValid_ = snrValid_ && wideMpOk_.load(std::memory_order_relaxed) && (blendSnrDb_ > need);
         } else { multipathCorr_ = 0.0f; multipathValid_ = false; }
         hetFeed_(chB.data(), nc);   // ★★ b101 the whistle notch reads the channel IQ (the AM family only)
+        /* ★★★ b102 THE PROGRAMME SNR (ProgrammeSnrMeter) — the channel IQ, every carrier-shaped AM mode (plain AM too: SyncAm's
+         *  own measurement runs only with auto bandwidth). ✗ Not ECSS (one sideband: nothing mirrored) nor AM stereo (its L−R
+         *  is in quadrature and would read as noise): there the consumers keep the carrier-based figures. Reads chB only. */
+        if (sync_ && progSnrMode_(mode_)) {
+            psnr_.setup(chFs_, 0.5 * bwHz_);
+            {   // the receiver's floor beside the channel (SnrPeakMeter: noise per bin, ENBW wide) → a density
+                const float fl = snrPk_.lastFloorDb(); const double enbw = snrPk_.enbwHz();
+                psnr_.setFloorHint(std::isfinite(fl) && enbw > 0.0 && snrPk_.enabled() ? std::pow(10.0, fl / 10.0) / enbw : 0.0);
+            }
+            psnr_.feed(chB.data(), nc);
+        } else if (psnr_.enabled()) psnr_.disable();
         if (sync_) {
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
             { const unsigned a = amArms_.load(std::memory_order_relaxed); sync_->setArms(a & 1, a & 2, a & 4, a & 8); }
@@ -2265,7 +2277,8 @@ void RxPipeline::levStep_(LoudnessLeveller& lv, bool& live, const SyncAm* s, flo
     if (s && kind == LoudnessLeveller::Kind::Am) { const float e = s->carrierEnvelope(); lv.setCarrierDb(e > 0.0f ? 20.0f * std::log10(e) : NAN); }
     else lv.setCarrierDb(NAN);
     const bool snrOff = snrPkOff_.load(std::memory_order_relaxed);
-    lv.setSnrDb(snrOff ? NAN : snrPk_.snrDb());
+    // ★★★ b102 the AM boost cap judges the PROGRAMME SNR (display scale, dispSnrForDsp_ — as curve D); SSB / NFM never read it
+    lv.setSnrDb(snrOff ? NAN : kind == LoudnessLeveller::Kind::Am ? dispSnrForDsp_() : snrPk_.snrDb());
     lv.setChanSnrDb(snrOff ? NAN : snrPk_.chanSnrDb());
     if (own) lv.setAgcGainDb(audioGainDb_.load(std::memory_order_relaxed));   // this block's AGC gain (published before)
     lv.setHold(hissHold_.load(std::memory_order_relaxed));
@@ -2333,7 +2346,7 @@ void RxPipeline::pairTail_(int nc, int monoN) {
         if (hissP_.rate() != (double)outRate_) hissP_.configure((double)outRate_);
         hissP_.setFamily(HissEase::Family::Music);
         hissP_.setHold(hissHold_.load(std::memory_order_relaxed));
-        hissP_.setSnrDb(snrPk_.snrDb());
+        hissP_.setSnrDb(dispSnrForDsp_());   // ★★★ b102 the programme SNR, as hissStep_
         hissP_.process(L, no, true, R);
     } else if (hissP_.family() != HissEase::Family::Off) hissP_.setFamily(HissEase::Family::Off);
     cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter — as on the own pipeline
@@ -2399,7 +2412,11 @@ void RxPipeline::mainsStep_(float* l, float* r, int n) {
  *  listener's switch applies it; a shared dial's advisory mode only tracks it (each client applies its own from the side
  *  info). Neither: nothing runs and the readout is 0 dB. Off-family modes (WFM, NFM RAW, CW) cost one compare.
  *  ★★ NFM VOICE (12-04) reads the CHANNEL SNR, referred to 12.5 kHz (HissEase::kNfm): the display SNR's peak bin sinks
- *  as the deviation spreads the carrier; the channel SNR is the carrier-to-noise the discriminator's quieting follows. */
+ *  as the deviation spreads the carrier; the channel SNR is the carrier-to-noise the discriminator's quieting follows.
+ *  ★★★ b102 THE AM FAMILY reads the PROGRAMME SNR (ProgrammeSnrMeter, Stuart 12-05: "switch it to programme please as that
+ *  is what it needs to work on") + kProgDispOffDb — the curve stays on the display scale it was set on, and Caroline 648
+ *  as captured gets the same −3.9 dB; a strong carrier over a weak programme now gets the cut a weak station gets. SSB /
+ *  NFM / modes without a programme reading: exactly as before (dispSnrForDsp_ is the display SNR there). */
 void RxPipeline::hissStep_(float* l, float* r, int n) {
     const bool on = hissOn_.load(std::memory_order_relaxed), adv = hissAdvise_.load(std::memory_order_relaxed);
     const HissEase::Family fam = hissFamily(mode_, nfmVoice_.load(std::memory_order_relaxed));
@@ -2417,7 +2434,7 @@ void RxPipeline::hissStep_(float* l, float* r, int n) {
     else if (fam == HissEase::Family::Nfm) {
         const float ch = snrPk_.chanSnrDb();
         hiss_.setSnrDb(std::isfinite(ch) ? ch + (float)(10.0 * std::log10(std::max(1000.0, bwHz_) / HissEase::kNfmRefBwHz)) : NAN);
-    } else hiss_.setSnrDb(snrPk_.snrDb());
+    } else hiss_.setSnrDb(dispSnrForDsp_());   // ★★★ b102 AM: the PROGRAMME SNR on the display scale (else the display SNR)
     hiss_.process(l, n, on, r);
     hissDb_.store(hiss_.gainDb(), std::memory_order_relaxed);
     hissCorner_.store(hiss_.cornerHz(), std::memory_order_relaxed);

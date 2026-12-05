@@ -14299,7 +14299,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->nrEng->setBroadcastHint(c->nrMusic.load(std::memory_order_relaxed));
             c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb());
             c->nrEng->setAuto(c->nrAuto.load(std::memory_order_relaxed));
-            c->nrEng->setChannelSnrDb(c->chanSnr.load(std::memory_order_relaxed));
+            c->nrEng->setChannelSnrDb(c->rx->nrSnrDb(c->chanSnr.load(std::memory_order_relaxed)));   // ★★★ b102 AM: the programme SNR
             { int gk = 0; const float* gc = c->rx->binauralCoherenceGain(gk); c->nrEng->setPriorGain(gc, gk, !c->rx->binauralCoherenceHissOnly()); }   // ★★ b102 never stack with coherence
             c->nrEng->processLinkedInterleaved(fx.data(), frames);
             c->nrLive.store(c->nrEng->strengthInUse(), std::memory_order_relaxed);
@@ -14323,7 +14323,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //     noise estimate follows every AGC move, and the AM carrier for the carrier-aware fade
                 if (c->rx) { c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb()); }
                 c->nrEng->setAuto(c->nrAuto.load(std::memory_order_relaxed));                 // ★★★ Adaptive NR
-                c->nrEng->setChannelSnrDb(c->chanSnr.load(std::memory_order_relaxed));
+                /* ★★★ b102 in the AM family the PROGRAMME SNR (RxPipeline::nrSnrDb — Stuart 12-05): a strong carrier over a weak
+                 *  programme is a weak station to the NR; every other mode the channel SNR exactly as before */
+                { const float ch = c->chanSnr.load(std::memory_order_relaxed); c->nrEng->setChannelSnrDb(c->rx ? c->rx->nrSnrDb(ch) : ch); }
                 c->nrEng->process(fx.data(), (int)fx.size());
                 c->nrLive.store(c->nrEng->strengthInUse(), std::memory_order_relaxed);
             }
@@ -24530,7 +24532,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 nrEng->setInputGainDb(rx.audioGainDb());
                 nrEng->setCarrierDb(rx.carrierDb());
                 nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));
-                nrEng->setChannelSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
+                nrEng->setChannelSnrDb(rx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed)));   // ★★★ b102 AM: the programme SNR
                 { int gk = 0; const float* gc = rx.binauralCoherenceGain(gk); nrEng->setPriorGain(gc, gk, !rx.binauralCoherenceHissOnly()); }   // ★★ b102 (VoiceNR::setPriorGain)
                 nrEng->processLinkedInterleaved(lr.data(), count);
                 nrLiveShared_.store(nrEng->strengthInUse(), std::memory_order_relaxed);
@@ -24564,7 +24566,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     nrEng->setInputGainDb(rx.audioGainDb());   // ★★★ the shared demodulator's AGC gain and AM carrier for this block
                     nrEng->setCarrierDb(rx.carrierDb());
                     nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));   // ★★★ Adaptive NR on the shared dial
-                    nrEng->setChannelSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
+                    nrEng->setChannelSnrDb(rx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed)));   // ★★★ b102 AM: the programme SNR
                 }
                 nrEng->process(nrOut.data(), count);
                 nrLiveShared_.store(nrEng->strengthInUse(), std::memory_order_relaxed);
@@ -24631,7 +24633,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
             tag.side.gainDb = srcRx.audioGainDb();
             tag.side.carrierDb = srcRx.carrierDb();
-            tag.side.snrDb = sharedChanSnr_.load(std::memory_order_relaxed);
+            /* ★★★ b102 the SNR the listener's Adaptive NR decides on (vibe_nr_side.h +4): in the AM family the dial's PROGRAMME
+             *  SNR on the channel-SNR scale (RxPipeline::nrSnrDb), every other mode the channel SNR as before — so client NR
+             *  (web, Android, iOS, old builds alike) and the server's own FxStream NR below follow it with no wire change */
+            tag.side.snrDb = srcRx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
             tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : 0));
             /* ★★ b101 THE AM FAMILY'S NOTCHING IS THE SERVER'S: its whistle notch (vibedsp/het_notch.h) already ran in the
              *  pipeline — so a client must not run its LMS auto notch on these frames (it takes held notes out of music,
