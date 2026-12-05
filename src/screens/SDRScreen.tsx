@@ -408,7 +408,9 @@ import { chipCollapsed, CHIP_EXPAND_DELAY_MS, type ChipRect } from '../utils/ser
 import { EDGE_TAB_W, EDGE_TAB_H } from '../components/edgeChipGeometry';
 import { useGlassTheme, type PopupTokens } from '../components/PopupShell';
 import { meaningText } from '../constants/decoderTokens';
-import { ovlEdgeDb, peakStep, sigDenorm, sigNorm, snrOvlEdge, SIG_BAR_ADC_OVL_HOLD_MS, type SigBarMap } from '../constants/sigBar';
+import { ovlEdgeDb, peakStep, snrOvlEdge, SIG_BAR_ADC_OVL_HOLD_MS, type SigBarMap } from '../constants/sigBar';
+import { backendHasSnr, barMapFor, barPos, levelPos, meterBackendOf, sqlClosed, sqlFromPos, sqlGateOf, sqlIsOn, sqlPos, sqlReadout, uberSnrGateWire,
+         S_BAR_TOP_DB, type MeterBackend, type MeterFrame } from '../constants/sigMeterModel';   // ★★★ b101 the ONE meter model
 import { transcribeCaps, refreshTranscribeCaps, downloadTranscribeLanguage, keepTranscribeLanguages, startTranscribe, stopTranscribe, setTranscribeTuning, onTranscribe, pickLocale, langName, transcribeLanguageList, transcribeChoiceCode, sameLanguage, translateTargetLabel, type TranscribeCaps } from '../services/transcriber';
 import { autoOrder, autoLikely, togglePreferred, parsePreferred, receiverLanguageMissing, PREFERRED_MAX, type LikelyWhy } from '../services/transcribeOrder';
 import { translateRows } from '../services/translateTargets';
@@ -444,7 +446,9 @@ const VFO_FINE_MULT  = 4;    // sensitivity multiplier at the slow end
 const VFO_VEL_FINE   = 40;   // px/s and below → fully fine
 const VFO_VEL_FAST   = 350;  // px/s and above → full speed
 
-// ★ sigNorm / sigDenorm (the SNR bar's compression curve) live in constants/sigBar.ts since 12-02 — unchanged.
+/* ★★★ b101 THE BAR, THE SQUELCH LINE AND EVERY SQUELCH DRAG GO THROUGH ONE MODEL — constants/sigMeterModel.ts: every absolute
+ *  level on the web's S scale (sScaleNorm), the SNR readout on sigNorm, the line placed per backend gate. No dB ↔ position
+ *  maths in this file any more; the per-frame emit builds a MeterFrame and the drags invert it. */
 
 /* ── AUTO SQUELCH ────────────────────────────────────────────────────────────────────────────────
  *
@@ -4915,6 +4919,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  LEDs, the bar and the S text read the gain-compensated level — and is taken back off wherever the trim is (the squelch
    *  drags), so the gate and every saved threshold stay RAW. 0 off a VibeServer / an older one. */
   const meterCalRef = useRef(0);
+  /** ★★★ b101 the meter's last frame geometry (sigMeterModel.ts MeterFrame): which map the bar is on, and whether the
+   *  VibeServer sends the display SNR. The drags and the line read it (frameNow) — never their own copy of a map. */
+  const meterMapRef = useRef<SigBarMap>('level');
   useEffect(() => { visualGainRef.current = visualGain; }, [visualGain]);
   const [specPeakScale, setSpecPeakScale] = useState(10);
   const [peakHold,      setPeakHold]      = useState(true);
@@ -6085,29 +6092,36 @@ export default function SDRScreen({ route, navigation }: Props) {
   // (the 'snr' mode reads dead on those backends).
   useEffect(() => { if ((isOwrx || isKiwi) && signalMode === 'snr') setSignalMode('smeter'); }, [isOwrx, isKiwi, signalMode]);
   // Squelch → red line position on the signal bar, in the SAME scale the bar draws, so the line sits
-  // on the shown meter. -1 = off/none. Read live in the meter emit via sqlNormRef. NB v1: the SNR gate
-  // is on-scale only in 'snr' mode (the UberSDR/VibeServer default — the demo case); OWRX & FM squelch
-  // positioning are follow-ups (OWRX's value lives in the AudioSheet, not here yet).
+  // on the shown meter. -1 = off/none. Written by the meter emit every frame (sigMeterModel.ts sqlPos) and read by
+  // the controllers' squelch steps.
   const sqlNormRef = useRef(-1);
-  const floorEmaRef = useRef(-1000);   // smoothed noise floor (chDbfs − SNR) for the dBFS squelch line
+  /** Smoothed level − displayed SNR (raw units): converts an SNR gate onto the level bar (UberSDR) and a level gate onto
+   *  the SNR bar (a VibeServer in SNR mode). −1000 = not settled. */
+  const floorEmaRef = useRef(-1000);
   const snrSquelchRef = useRef(snrSquelch);
   useEffect(() => { snrSquelchRef.current = snrSquelch; }, [snrSquelch]);
   // OWRX squelch (server squelch_level, dB) lives in the AudioSheet — mirror it here for the line.
   // Seed from the profile preset, then track user changes via onOwrxSquelch. -150/-130 = off.
   const owrxSquelchRef = useRef(-150);
   useEffect(() => { if (owrxDspDefaults?.squelchDb !== undefined) owrxSquelchRef.current = owrxDspDefaults.squelchDb; }, [owrxDspDefaults]);
+  /* ★★★ b101 THE ONE METER MODEL'S INPUTS (constants/sigMeterModel.ts). Which backend this is, the threshold its gate holds
+   *  in its own units, and the frame geometry the bar is drawn on NOW — so the per-frame emit, the drags, the controllers'
+   *  steps and this seed all place and invert the squelch on the same map the bar is on. The visual trim + a VibeServer's
+   *  sig.cal ride on every drawn level and come back off in every drag; the floor (level − displayed SNR) is frozen while
+   *  a finger is on the bar. */
+  const meterBackendNow = (): MeterBackend => meterBackendOf({ isLocal, isKiwi, isOwrx, icom: !!icomRef.current });
+  const sqlThrOf = (b: MeterBackend): number =>
+    b === 'vibe' ? hwSquelchRef.current : b === 'kiwi' ? kiwiSqDbmRef.current
+    : b === 'owrx' ? owrxSquelchRef.current : b === 'ubersdr' ? snrSquelchRef.current : NaN;
+  const frameNow = (): MeterFrame => ({ map: meterMapRef.current, vg: visualGainRef.current + meterCalRef.current, floor: floorEmaRef.current });
   useEffect(() => {
-    const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
-    let s = -1;
-    /* ★★★ THE MARKER LIVES ON THE TRIMMED SCALE. The meter level has `vg` added (see the meter
-     *  emit) and the gate is set by subtracting it (onSquelchDrag) — but this marker was drawn
-     *  from the RAW threshold, so a −20 dB trim left the red line 20 dB away from where the user
-     *  had put it. DL8LDN, 2026-09-14: the S-meter moved with the trim, the squelch did not. */
-    const vg = visualGain;
-    if (isKiwi)       { if (kiwiSquelch > -130) s = clamp01((kiwiSquelch + vg + 130) / 90); }
-    else if (isLocal) { if (vsSqlOn(hwSquelch)) s = clamp01((hwSquelch   + vg + meterCalRef.current + 130) / 90); }   // ★ b101 + cal (re-drawn per frame in the emit)
-    else if (!isOwrx) { if (snrSquelch  > -999 && signalMode === 'snr') s = sigNorm(snrSquelch); }
-    sqlNormRef.current = s;   // SNR-gate in S-meter/dBFS mode is filled live in the meter emit (needs floor)
+    /* ★★★ THE MARKER LIVES ON THE TRIMMED SCALE (DL8LDN, 2026-09-14: the S-meter moved with the trim, the squelch did
+     *  not) — sqlPos adds the frame's `vg` exactly as the emit adds it to the level. Re-drawn per frame in the emit; this
+     *  seeds it for the controllers' steps before the first frame. */
+    const b = meterBackendNow();
+    const thr = sqlThrOf(b);
+    sqlNormRef.current = sqlIsOn(b, thr) ? sqlPos(sqlGateOf(b), { ...frameNow(), vg: visualGain + meterCalRef.current }, thr) : -1;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isKiwi, isLocal, isOwrx, kiwiSquelch, hwSquelch, snrSquelch, signalMode, visualGain]);
   const handleChatJoin = useCallback((cs: string) => {
     const clean = sanitizeCallsign(cs);
@@ -10461,18 +10475,24 @@ export default function SDRScreen({ route, navigation }: Props) {
           const chA0 = abRows ? (abc?.channelLevelVfoDb?.('A') ?? NaN) : NaN;
           const chA = Number.isFinite(chA0) ? chA0 : chDbfs;
           const chB = abRows ? (abc?.channelLevelVfoDb?.('B') ?? NaN) : NaN;
-          // Bar source follows the meter mode: SNR uses the compression curve
-          // (sigNorm, calibrated for honest 0–50 dB); S-meter/dBFS use the
-          // absolute level mapping off the dBm level. OWRX's smeter dB spans
-          // roughly −110 (noise) … −10 (strong), a different scale to UberSDR's
-          // spectrum, so it gets its own linear mapping.
-          const norm = owrxDbm != null
-            ? Math.max(0, Math.min(1, (owrxDbm + vg + 110) / 100))
-            : signalModeRef.current === 'snr'
-              // ★ SNR is a DIFFERENCE, so the trim cancels in it exactly — and must, because
-              //   turning real gain down moves signal and noise together. Deliberately un-shifted.
-              ? sigNorm(snrShowDb)
-              : Math.max(0, Math.min(1, (chDbfs + vg + 130) / 90));
+          /* ★★★ b101 THE BAR — ONE MODEL (constants/sigMeterModel.ts). Every absolute level on the web's S scale (sScaleNorm:
+           *  S1 … S9+60 at their true dB), so the app's bar is the web's bar on a VibeServer; the SNR readout on sigNorm. The
+           *  level is the backend's own: a VibeServer's sig.chan, a Kiwi's / OpenWebRX's / an Icom's S-meter dBm, UberSDR's
+           *  baseband power — always with `vg` (trim + cal) on it. ★ SNR is a DIFFERENCE, so the trim cancels in it exactly —
+           *  and must, because turning real gain down moves signal and noise together. Deliberately un-shifted. */
+          const meterBk = meterBackendOf({ isLocal, isKiwi, isOwrx, icom: !!icomRef.current });
+          const sqlGate = sqlGateOf(meterBk);
+          const barMap = barMapFor(meterBk, signalModeRef.current, snrIsPk);
+          meterMapRef.current = barMap;
+          const levelRaw = owrxDbm ?? chDbfs;
+          // NOISE FLOOR (level − displayed SNR), tracked UNCONDITIONALLY whenever this backend has both numbers — see below.
+          if (backendHasSnr(meterBk) && !sqlDraggingRef.current && Number.isFinite(levelRaw) && Number.isFinite(snrShowDb)) {
+            const floorInst = levelRaw - snrShowDb;
+            const f = floorEmaRef.current;
+            floorEmaRef.current = f <= -900 ? floorInst : f + 0.1 * (floorInst - f);
+          }
+          const frame: MeterFrame = { map: barMap, vg, floor: floorEmaRef.current };
+          const norm = levelPos(frame, levelRaw, snrShowDb);
           // Skin-feel smoothing rescaled for 10Hz updates (the skin's 0.55/0.18
           // alphas assumed its ~60Hz rAF loop — at 10Hz they felt sluggish).
           const sm = meterSmooth.current;
@@ -10496,24 +10516,14 @@ export default function SDRScreen({ route, navigation }: Props) {
           // up chasing your own control. Stuart: "freeze the noise floor fluctuations so the needle
           // doesn't wiggle about... it can wiggle after setting as it's not aggressive." Frozen for
           // the length of the gesture only; the EMA resumes from where it left off on release.
-          if (owrxDbm == null && !isKiwi && !isLocal && !sqlDraggingRef.current) {
-            const floorInst = chDbfs - snrDb;
-            const f = floorEmaRef.current;
-            floorEmaRef.current = f <= -900 ? floorInst : f + 0.1 * (floorInst - f);
-          }
-          let sqlN = sqlNormRef.current;
-          // ★ b101 a VibeServer's line is re-drawn every frame: its calibration moves with the gain, the effect's seed does not.
-          if (isLocal) sqlN = vsSqlOn(hwSquelchRef.current) ? Math.max(0, Math.min(1, (hwSquelchRef.current + vg + 130) / 90)) : -1;
-          if (owrxDbm != null) {
-            // OWRX server squelch (dB on the smeter scale) → the same linear map the OWRX bar uses.
-            // ★ Same trim as the bar above: the line must stay level with what it is gating.
-            if (owrxSquelchRef.current > -130) sqlN = Math.max(0, Math.min(1, (owrxSquelchRef.current + vg + 110) / 100));
-          } else if (sqlN < 0 && !isKiwi && !isLocal
-              && signalModeRef.current !== 'snr' && snrSquelchRef.current > -999) {
-            // dBFS/S-meter mode: line sits at the (unconditionally tracked) noise floor + threshold.
-            // /90 = dBFS bar scale.
-            sqlN = Math.max(0, Math.min(1, (floorEmaRef.current + snrSquelchRef.current + vg + 130) / 90));
-          }
+          // (The tracking itself is above, where the frame is built: UberSDR's chDbfs − SNR, a VibeServer's chan − its
+          //  displayed SNR. It converts UberSDR's SNR gate onto the level bar and a VibeServer's dBFS gate onto the SNR bar.)
+          /* ★★★ THE LINE — the threshold each backend's gate holds, placed by the model on the bar actually drawn (it was six
+           *  hand-written maps, some on another bar's scale: a Kiwi's line on the dBFS map over an OpenWebRX-mapped fill, a
+           *  VibeServer's on the dBFS map over the SNR bar). Re-drawn every frame: a VibeServer's calibration moves with the
+           *  gain, and the floor breathes. `sqlThr` is the threshold SHOWN (auto replaces it below with its setting). */
+          let sqlThr = sqlIsOn(meterBk, sqlThrOf(meterBk)) ? sqlThrOf(meterBk) : NaN;
+          let sqlN = Number.isFinite(sqlThr) ? sqlPos(sqlGate, frame, sqlThr) : -1;
           // IS THE GATE ACTUALLY CLOSED? Compare the quantity each backend's gate itself compares,
           // not the bar geometry: in S-meter/dBFS mode the bar is a smoothed dBFS fill while the
           // UberSDR gate compares raw SNR, so "fill below line" could redden while audio flowed —
@@ -10524,10 +10534,11 @@ export default function SDRScreen({ route, navigation }: Props) {
            *  slider must not be able to appear to change it. `levelDbm` now carries the trim, so
            *  the raw value is reconstructed for the comparison. */
           const rawLevelDbm = levelDbm - vg;
-          const gate = isKiwi  ? (kiwiSqDbmRef.current > -130 ? rawLevelDbm < kiwiSqDbmRef.current : false)
-            : isLocal          ? (vsSqlOn(hwSquelchRef.current) ? chA      < hwSquelchRef.current : false)
-            : owrxDbm != null  ? undefined
-            : (snrSquelchRef.current > -999 ? snrDb < snrSquelchRef.current : false);
+          const gate = meterBk === 'kiwi' ? sqlClosed('kiwi', kiwiSqDbmRef.current, rawLevelDbm)
+            : meterBk === 'vibe'           ? sqlClosed('vibe', hwSquelchRef.current, chA)
+            : meterBk === 'ubersdr'        ? sqlClosed('ubersdr', snrSquelchRef.current, snrDb)
+            : meterBk === 'icom'           ? false
+            : undefined;   // OpenWebRX gates server-side
           /* ── AUTO SQUELCH ────────────────────────────────────────────────────────────────────
            * The brief's algorithm, once, here — where the channel figure, the noise floor, the trim
            * and the channel's identity are all already in hand. Constants and rationale: the top of
@@ -10537,20 +10548,17 @@ export default function SDRScreen({ route, navigation }: Props) {
            *     below are lifted straight off the `gate` verdict above, so the tracker and the gate
            *     can never be looking at different numbers. That is what lets ONE algorithm cover
            *     five backends: the Kiwi's S-meter dBm, a dongle's channel dBFS, radiod's SNR.
-           * ★★★ AND THE THRESHOLD GOES OUT THROUGH onSquelchDrag — the existing, single, per-backend
-           *     inverse map (which also carries the visualGain correction). ✗ A second mapping here
-           *     is exactly how the automatic line and the manual ball would come to disagree.
+           * ★★★ b101 AND THE THRESHOLD GOES OUT AS ITSELF, in the gate's own units, through the one sender the drags
+           *     use (applySqlThr) — it no longer makes a round trip through a bar position. That trip clamped it to the
+           *     bar (an SNR bar's flat 0–5 dB foot inverts to 5 dB) and needed the floor just to send. The LINE is placed by
+           *     the same model the manual line uses (sqlPos), so the automatic line and the manual ball cannot disagree.
            * ★ True OWRX gates SERVER-side and has no bar to drive: no channel figure we may steer
-           *   from, so `autoChan` is NaN and the toggle is offered disabled with the reason. */
-          const autoChan = isKiwi ? rawLevelDbm
-            : isLocal            ? chA
-            : owrxDbm != null    ? NaN
-            : snrDb;
-          /* ★ THE dBFS-MODE BRANCH NEEDS A SETTLED FLOOR, because its position map is the one that
-           *   goes through it (see onSquelchDrag). Until then there is no honest answer, so the
-           *   toggle says so rather than the gate jumping somewhere arbitrary. */
-          const autoNeedsFloor = !isKiwi && !isLocal && owrxDbm == null && signalModeRef.current !== 'snr';
-          const autoOk = Number.isFinite(autoChan) && (!autoNeedsFloor || floorEmaRef.current > -900);
+           *   from, so `autoChan` is NaN and the toggle is offered disabled with the reason. An Icom squelches itself. */
+          const autoChan = meterBk === 'kiwi' ? rawLevelDbm
+            : meterBk === 'vibe'            ? chA
+            : meterBk === 'ubersdr'         ? snrDb
+            : NaN;
+          const autoOk = Number.isFinite(autoChan);
           if (autoOk !== sqlAutoOkRef.current) { sqlAutoOkRef.current = autoOk; setSqlAutoOk(autoOk); }
           if (sqlAutoRef.current && autoOk) {
             const trk = sqlAutoTrk.current;
@@ -10616,25 +10624,20 @@ export default function SDRScreen({ route, navigation }: Props) {
              *  in 24 s, median 50 ms, not one over a second — a 700 ms hang cannot produce a 50 ms
              *  gap. In a syllable gap the signal falls all the way to the noise, straight past a
              *  threshold only 3 dB down, so during the hang the gate is held GENUINELY OPEN — the
-             *  drag path's own "off" (-1), which is each backend's real open sentinel (-999 / -130 /
-             *  -100), not merely the bottom of the bar.
+             *  sender's own "off" (null), which is each backend's real open sentinel (-999 / -130 /
+             *  VS_SQL_OFF), not merely the bottom of the bar.
              *  ★★ ✗ NOT position 0. The bottom of the bar is not open on every backend: in SNR mode
              *     it inverts to sigDenorm(0) = 5 dB, and a syllable gap dips below 5 dB SNR — so the
              *     gate would close inside the hang and chop exactly what the hang exists to carry.
              *  ★★ `decide` judges presence and is never applied; judging on the APPLIED value
              *     latches permanently open, because during a hang everything is above it. */
-            const posOf = (db: number) => Math.max(0, Math.min(1,
-              isKiwi || isLocal ? (db + vg + 130) / 90
-              : signalModeRef.current === 'snr' ? sigNorm(db)
-              // dBFS/S-meter mode: the threshold is an SNR figure, drawn against the tracked floor —
-              // the exact forward map onSquelchDrag inverts.
-              : (db + floorEmaRef.current + vg + 130) / 90));
             /* ★★★ THE RED LINE DRAWS THE SETTING, NOT WHAT IS MOMENTARILY APPLIED. During a hang the
              *  applied threshold is OFF — that is HOW the gate is held open — so a line drawn from it
              *  would slam to the far left, or vanish, every time somebody spoke. An indicator that
              *  jumps about is worse than none. This is also the number the margin slider sets, so
              *  moving the slider moves the line, which is what Stuart asked for. */
-            sqlN = posOf(decide);
+            sqlThr = decide;
+            sqlN = sqlPos(sqlGate, frame, decide);
             // ★ Only on a real change: every apply is a message to the server (and a React state
             //   update), and this runs on every frame. 1 dB granularity, like the web client's round.
             const wantDb = Math.round(decide);
@@ -10644,23 +10647,16 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (gateOpen ? !trk.sentOpen : (trk.sentOpen || wantDb !== trk.sentDb)) {
               trk.sentOpen = gateOpen;
               if (!gateOpen) trk.sentDb = wantDb;
-              sqlDragRef.current?.(gateOpen ? -1 : sqlN, true);
+              sqlApplyRef.current?.(meterBk, gateOpen ? null : decide);
             }
           }
           /* ★★★ THE SQUELCH THRESHOLD IN THE READOUT'S OWN QUANTITY — what the LED ring and the analogue
            *  red hand are placed from (constants/meters.ts scaleMeterValues), so they stand under the label
-           *  the mode box would name at the gate. `sqlN` is on the BAR's map, which differs per backend;
-           *  this inverts exactly the map it was drawn with (the effect above, onSquelchDrag's forward
-           *  maps, posOf). Everything the bar maps is TRIMMED, like `levelDbm`, so the two compare.
-           *  ★ Local in SNR mode: its gate is a dBFS threshold while the readout is SNR — the same gap
-           *    above the channel level, expressed as SNR (local SNR = chDbfs − floor, frame by frame). */
-          let sqlVal = NaN;
-          if (sqlN >= 0) {
-            if (owrxDbm != null) sqlVal = sqlN * 100 - 110;
-            else if (signalModeRef.current !== 'snr') sqlVal = sqlN * 90 - 130;
-            else if (isKiwi || isLocal) sqlVal = (sqlN * 90 - 130) - levelDbm + snrShowDb;
-            else sqlVal = sigDenorm(sqlN);
-          }
+           *  the mode box would name at the gate. sigMeterModel.ts sqlReadout: the trimmed level in the S-meter / dB
+           *  readouts, SNR dB in the SNR readout (a level gate there = the threshold minus the floor, the same relation the
+           *  SNR bar's line uses). */
+          const sqlVal = sqlN >= 0 ? sqlReadout(sqlGate, frame, signalModeRef.current === 'snr', sqlThr) : NaN;
+          sqlNormRef.current = sqlN;   // ★ the controllers' squelch steps start from the line as drawn
           // Send the meter TEXT THE PHONE DRAWS, not a metric of the watch's choosing.
           // OWRX/Kiwi have no SNR (snrDb is hardcoded 0 on them), so a wrist that
           // rendered SNR showed a permanent "—" while its bar moved perfectly well.
@@ -10716,25 +10712,32 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (sqlBAutoRef.current && Number.isFinite(chB) && bSl) {
               const bKey = `${Math.round(bSl.frequency)}|${bSl.mode}|${bSl.bandwidthLow}|${bSl.bandwidthHigh}`;
               const bEx = channelExcessDb(newBins, s.trueCenterHz ?? s.centerHz, s.trueBwHz ?? s.bwHz, bSl.frequency, bSl.bandwidthLow, bSl.bandwidthHigh);
-              const want = sqlBTrack.current.tick(chB, bKey, bEx, sqlAutoMarginRef.current, Date.now(), 90 - 130 - vg);
+              const want = sqlBTrack.current.tick(chB, bKey, bEx, sqlAutoMarginRef.current, Date.now(), S_BAR_TOP_DB - vg);   // ★ b101 the bar's top, raw
               if (want !== null && want !== abNow.squelchB) {
                 (client.current as { setSquelchVfo?: (v: 'A' | 'B', db: number) => void } | null)?.setSquelchVfo?.('B', want);
               }
             }
             const sqB = abNow.squelchB;
-            const bPos = (db: number) => Math.max(0, Math.min(1, (db + vg + 130) / 90));
+            /* ★★★ b101 THE TWO ROWS ARE LEVEL BARS, ALWAYS (the S scale, sigMeterModel.ts) — each VFO's own sig.chan +
+             *  trim + cal, each threshold placed on the same map, whatever the main bar's readout. A's row used to carry
+             *  the MAIN bar's line, which in SNR mode sat on the SNR map over this row's level fill. */
+            const rowFrame: MeterFrame = { map: 'level', vg, floor: NaN };
+            const bPos = (db: number) => barPos('level', db + vg);
             const nB = Number.isFinite(chB) ? bPos(chB) : 0;
             const nA = bPos(chA);
             const sab = abRowSmooth.current;
             sab.a += (nA > sab.a ? 0.85 : 0.35) * (nA - sab.a);
             sab.b += (nB > sab.b ? 0.85 : 0.35) * (nB - sab.b);
-            const bSqlN = sqlBAutoRef.current && Number.isFinite(sqlBTrack.current.shown) ? bPos(sqlBTrack.current.shown)
-              : vsSqlOn(sqB) ? bPos(sqB) : -1;
-            const bGate = vsSqlOn(sqB) && Number.isFinite(chB) && chB < sqB;
-            abEmit = { aLevel: sab.a, aRaw: nA, aSql: sqlN, aGate: !!gate, bLevel: sab.b, bRaw: nB, bSql: bSqlN, bGate };
+            const bThr = sqlBAutoRef.current && Number.isFinite(sqlBTrack.current.shown) ? sqlBTrack.current.shown
+              : vsSqlOn(sqB) ? sqB : NaN;
+            const bSqlN = Number.isFinite(bThr) ? sqlPos('level', rowFrame, bThr) : -1;
+            const aSqlRow = Number.isFinite(sqlThr) ? sqlPos('level', rowFrame, sqlThr) : -1;
+            const bGate = sqlClosed('vibe', sqB, chB);
+            abEmit = { aLevel: sab.a, aRaw: nA, aSql: aSqlRow, aGate: !!gate, bLevel: sab.b, bRaw: nB, bSql: bSqlN, bGate };
             if (abActiveRef.current === 'B') {
-              mSql = bSqlN; mGate = bGate;
-              mSqlVal = bSqlN < 0 ? NaN : signalModeRef.current !== 'snr' ? bSqlN * 90 - 130 : (bSqlN * 90 - 130) - levelDbm + snrShowDb;
+              // ★ the MAIN bar shows B now: B's threshold on the main bar's own map (its frame's floor is B's — the meter's)
+              mSql = Number.isFinite(bThr) ? sqlPos('level', frame, bThr) : -1; mGate = bGate;
+              mSqlVal = mSql < 0 ? NaN : sqlReadout('level', frame, signalModeRef.current === 'snr', bThr);
             }
           }
           /* ★★★ b101 THE BAR'S OVERLOAD EDGE + THE CONVERTER'S OWN OVERLOAD — a VibeServer radio that sends them only
@@ -10758,7 +10761,7 @@ export default function SDRScreen({ route, navigation }: Props) {
               // ★ The unsmoothed level, for the faceplate meters (the needle springs from it).
               raw: norm,
               // ★ 12-02 the map `norm` was drawn on, so the bar's colour zones sit on the same scale (constants/sigBar.ts)
-              barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? (snrIsPk ? 'snrpk' : 'snr') : 'dbfs') as SigBarMap,
+              barMap,
               ...barOvl,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6,
               sql: mSql, sqlVal: mSqlVal, gate: mGate,
@@ -12497,14 +12500,28 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   // ── SNR squelch (audio gate) ──────────────────────────────────────────────
-  // The slider/state are in OUR meter's units (spectrum-derived passband
-  // SNR). The server gates on radiod's raw audio-stream SNR, which reads
-  // ~30dB higher (floors at ~30 — madpsy/ka9q_ubersdr#77, same offset the
-  // signal meter compensates for), so shift +30 on the wire.
+  // The slider/state are in OUR meter's units (the SNR the meter shows). The server gates on radiod's raw audio-stream
+  // SNR, bb − N0 (a density, dB·Hz).
+  /* ★★★ b101 THE WIRE FIGURE IS THE METER'S OWN INVERSE (sigMeterModel.ts uberSnrGateWire): + 10·log10(filter width), the
+   *  term the meter takes off since 30f36c1df. It sent the old fixed +30 (a 1 kHz filter), so the audio opened 4.3 dB below
+   *  the line on SSB and 10 dB below it on AM. Re-sent when the filter width changes, so the line stays the opening point. */
+  const sqlBwRef = useRef({ lo: status.bandwidthLow, hi: status.bandwidthHigh });
+  sqlBwRef.current = { lo: status.bandwidthLow, hi: status.bandwidthHigh };
+  const sqlBwWidth = Math.round(Math.abs(status.bandwidthHigh - status.bandwidthLow));
+  const sqlBwSentRef = useRef(sqlBwWidth);
   const onSnrSquelch = useCallback((minSnr: number) => {
     setSnrSquelch(minSnr);
-    sendAudioCmd({ type: 'set_audio_gate', min_snr: minSnr <= -999 ? -999 : minSnr + 30 });
+    sqlBwSentRef.current = Math.round(Math.abs(sqlBwRef.current.hi - sqlBwRef.current.lo));
+    sendAudioCmd({ type: 'set_audio_gate', min_snr: uberSnrGateWire(minSnr, sqlBwRef.current.lo, sqlBwRef.current.hi) });
   }, [sendAudioCmd]);
+  useEffect(() => {
+    if (isLocal || isKiwi || isOwrx || !(snrSquelch > -999) || sqlBwWidth === sqlBwSentRef.current) return;
+    const t = setTimeout(() => {
+      sqlBwSentRef.current = sqlBwWidth;
+      sendAudioCmd({ type: 'set_audio_gate', min_snr: uberSnrGateWire(snrSquelchRef.current, sqlBwRef.current.lo, sqlBwRef.current.hi) });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [sqlBwWidth, snrSquelch, isLocal, isKiwi, isOwrx, sendAudioCmd]);
 
   /* ── AUTO SQUELCH: the switch, the margin, and what is remembered ─────────────────────────────
    * ★★ THE MANUAL VALUE IS MIRRORED CONTINUOUSLY WHILE AUTO IS OFF, not captured at the moment the
@@ -12572,65 +12589,59 @@ export default function SDRScreen({ route, navigation }: Props) {
   // under a stationary finger. See the emit for why that matters.
   const sqlDraggingRef = useRef(false);
   const onSquelchDragEnd = useCallback(() => { sqlDraggingRef.current = false; }, []);
-  /* `auto` = this came from the auto-squelch tracker, not from a finger, and it changes two things.
-   * ★★★ IT MUST NOT FREEZE THE NOISE FLOOR. The freeze exists so the needle cannot wander under a
-   *     stationary finger; an automatic apply arrives ~20 times a second for as long as auto is on,
-   *     which would freeze the EMA permanently — and the dBFS-mode branch below READS that floor, so
-   *     it would end up inverting its own stale map for the rest of the session.
-   * ★★★ AND A DRAG MEANS "I WANT MANUAL". Chosen over ignoring the touch: the bar still LOOKS
-   *     draggable under auto (it is faded, not gone), and a control that visibly moves nowhere reads
-   *     as broken rather than as disabled — the same trap as a dead control in FmdxSettings. Taken
-   *     over BEFORE the mapping below, so the tracker's next tick cannot fight the finger. */
-  const onSquelchDrag = useCallback((x: number, auto = false) => {
-    if (!auto) {
-      sqlDraggingRef.current = true;
-      if (sqlAutoRef.current) setSquelchAuto(false);
+  /* ★★★ b101 THE ONE SENDER: a threshold in the backend gate's OWN units (sigMeterModel.ts), or null = OFF. Every manual
+   *  drag, the watch, the controllers and the auto tracker end here, so nothing else needs to know a backend's units:
+   *    VibeServer (+ own radio / rtl_tcp / SpyServer) → raw dBFS to setSquelchVfo('A') via onLocalSquelch
+   *    Kiwi → dBm, the app's own gate        OpenWebRX → its squelch_level in the mapped dBm (the adapter takes it raw)
+   *    UberSDR → the SNR the meter shows (onSnrSquelch puts radiod's own figure on the wire)    Icom → nothing (its own). */
+  const applySqlThr = useCallback((b: MeterBackend, thr: number | null) => {
+    if (b === 'kiwi') onKiwiSquelch(thr ?? -130);
+    else if (b === 'vibe') onLocalSquelch(thr ?? VS_SQL_OFF);
+    else if (b === 'owrx') {
+      const db = thr == null ? -150 : Math.round(thr);
+      owrxSquelchRef.current = db; client.current?.setSquelch?.(db);
     }
-    if (x < 0) {
-      if (isKiwi) onKiwiSquelch(-130);
-      else if (isLocal) onLocalSquelch(VS_SQL_OFF);
-      else onSnrSquelch(-999);
-      return;
-    }
-    const c = Math.max(0, Math.min(1, x));
-    /* ★★★ THE TRIM COMES BACK OFF ON THE WAY OUT. Stuart: "the squelch should show a -20db
-     *  reading but be sending the correct 0db reading to the server for the squelch trigger."
-     *
-     *  The BAR the user is dragging on now reads trimmed, so the position `c` they chose means a
-     *  TRIMMED decibel. Every inversion below is of a display scale that the trim shifted, so the
-     *  trim has to be subtracted to recover the real threshold the receiver must gate on.
-     *  ★★★ WITHOUT THIS THE TRIM WOULD SILENTLY MOVE THE GATE. A listener who set the squelch and
-     *      then trimmed the display by -20 dB would have their gate shifted 20 dB with it — a
-     *      display control changing what the radio does, which is the one thing this must never be.
-     *  ★ The SNR branch is deliberately untouched: SNR is a difference and the trim cancels in it,
-     *    so its scale never moved and there is nothing to take back off. */
-    const vg = visualGainRef.current;
-    if (isKiwi)       onKiwiSquelch(c * 90 - 130 - vg);
-    // ★ No floor here any more: -100 was the old OFF sentinel, and clamping to it made the bottom third
-    //   of the bar OFF (vibeSquelch.ts). onLocalSquelch decides what this server can honour.
-    else if (isLocal) onLocalSquelch(c * 90 - 130 - vg - meterCalRef.current);   // ★ b101 the calibration off too: the gate is raw
-    else if (signalMode === 'snr') onSnrSquelch(sigDenorm(c));
-    else {
-      // dBFS/S-meter mode: invert `(floor + threshold + vg + 130) / 90`. Without a settled floor
-      // there is no honest answer, so leave the gate alone rather than jumping it somewhere
-      // arbitrary.
-      const floor = floorEmaRef.current;
-      if (floor <= -900) return;
-      onSnrSquelch(c * 90 - 130 - vg - floor);
-    }
-  }, [isKiwi, isLocal, signalMode, onKiwiSquelch, onLocalSquelch, onSnrSquelch, setSquelchAuto]);
-  /* ★★ THE AUTO TRACKER REACHES THE MAPPER THROUGH A REF, because it lives in the per-frame emit —
-   *  inside socket callbacks that are built ONCE per connection. A captured `onSquelchDrag` would be
-   *  the version from the first render, and this one is rebuilt whenever the meter mode changes, so
-   *  after one mode switch the automatic threshold would be inverted through the old map. */
+    else if (b === 'ubersdr') onSnrSquelch(thr ?? -999);
+  }, [onKiwiSquelch, onLocalSquelch, onSnrSquelch]);
+  /* ★★ THE AUTO TRACKER REACHES THE SENDER THROUGH A REF, because it lives in the per-frame emit — inside socket callbacks
+   *  that are built ONCE per connection. */
+  const sqlApplyRef = useRef(applySqlThr);
+  sqlApplyRef.current = applySqlThr;
+  /* ★★★ A DRAG MEANS "I WANT MANUAL". Chosen over ignoring the touch: the bar still LOOKS draggable under auto (it is
+   *  faded, not gone), and a control that visibly moves nowhere reads as broken rather than as disabled — the same trap as
+   *  a dead control in FmdxSettings. Taken over BEFORE the mapping below, so the tracker's next tick cannot fight the finger.
+   * ★★★ THE TRIM (and a VibeServer's sig.cal) COMES BACK OFF ON THE WAY OUT — Stuart: "the squelch should show a -20db
+   *  reading but be sending the correct 0db reading to the server for the squelch trigger." The position is inverted
+   *  through the frame the bar is drawn on NOW (frameNow: its map, trim + cal, the floor frozen under the finger), the
+   *  exact inverse of the line the emit draws — sqlFromPos ∘ sqlPos = identity (scripts/test_sigMeterModel.ts). A gate in
+   *  the other quantity than the bar (UberSDR's SNR gate on the level bar; a VibeServer's dBFS gate on the SNR bar) needs a
+   *  settled floor; until then there is no honest answer, so the gate is left alone rather than jumping somewhere. */
+  const onSquelchDrag = useCallback((x: number) => {
+    sqlDraggingRef.current = true;
+    if (sqlAutoRef.current) setSquelchAuto(false);
+    const b = meterBackendNow();
+    if (x < 0) { applySqlThr(b, null); return; }
+    const thr = sqlFromPos(sqlGateOf(b), frameNow(), Math.max(0, Math.min(1, x)));
+    if (thr != null) applySqlThr(b, thr);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isKiwi, isLocal, isOwrx, applySqlThr, setSquelchAuto]);
   const sqlDragRef = useRef(onSquelchDrag);
   sqlDragRef.current = onSquelchDrag;
-  /** ★★ V12 VFO A/B round 3 — VFO B's squelch bar: the local (dBFS) map onSquelchDrag uses for A, trim taken back off.
-   *  A drag means "I want manual", as on A's bar. */
+  /** ★★ V12 VFO A/B round 3 — the A and B rows: LEVEL bars (the S scale) whatever the main readout, so each row's drag
+   *  inverts the row's own map, trim + cal taken back off — raw dBFS to setSquelchVfo. A drag means "I want manual". */
+  const rowSqlThr = (x: number) => sqlFromPos('level', { map: 'level', vg: visualGainRef.current + meterCalRef.current, floor: NaN },
+                                              Math.max(0, Math.min(1, x)));
+  const onSquelchDragA = useCallback((x: number) => {
+    sqlDraggingRef.current = true;
+    if (sqlAutoRef.current) setSquelchAuto(false);
+    onLocalSquelch(x < 0 ? VS_SQL_OFF : (rowSqlThr(x) ?? VS_SQL_OFF));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onLocalSquelch, setSquelchAuto]);
   const onSquelchDragB = useCallback((x: number) => {
     sqlDraggingRef.current = true;
     if (sqlBAutoRef.current) setSquelchAutoB(false);
-    onSquelchB(x < 0 ? VS_SQL_OFF : Math.max(0, Math.min(1, x)) * 90 - 130 - visualGainRef.current - meterCalRef.current);
+    onSquelchB(x < 0 ? VS_SQL_OFF : (rowSqlThr(x) ?? VS_SQL_OFF));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSquelchB, setSquelchAutoB]);
 
   // ── FM squelch ────────────────────────────────────────────────────────────
@@ -13060,15 +13071,10 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  every backend already maps (onSquelchDrag inverts exactly the line the phone draws), so the
        *  wrist now gets the same gate as a finger on the phone's bar: VibeServer, Kiwi, UberSDR in any
        *  meter mode. A wrist change is a hand-set value, so it takes the gate out of auto, as a drag does.
-       *  ★ OWRX's squelch is the server's own (`squelch_level`, its AudioSheet slider), not this bar's
-       *    gate — so it is set directly, through the inverse of the line drawn for it in the meter emit. */
+       *  ★ OWRX's squelch is the server's own (`squelch_level`, its AudioSheet slider) — b101: onSquelchDrag sets it too,
+       *    through the same model (sigMeterModel.ts), so the wrist needs no map of its own. */
       onSquelchPos: (p: number) => {
         if (!Number.isFinite(p)) return;
-        if (isOwrx) {
-          const db = p < 0 ? -150 : Math.round(Math.max(0, Math.min(1, p)) * 100 - 110 - visualGainRef.current);
-          owrxSquelchRef.current = db; client.current?.setSquelch?.(db);
-          return;
-        }
         sqlDragRef.current?.(p < 0 ? -1 : Math.min(1, p));
         onSquelchDragEnd();
       },
@@ -20013,7 +20019,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           colourA: vfoNeedle, colourB: vfoBNeedle(vfoNeedle, vfoNeedleB),
           muteA: !!abInfo?.muteA, muteB: !!abInfo?.muteB, onMute: onAbMute,
           decA: !!abDecTag('A'), decB: !!abDecTag('B'),
-          onDragB: onSquelchDragB, autoB: sqlBAuto, onAutoB: setSquelchAutoB, autoOkB: sqlAutoOk,
+          onDragA: onSquelchDragA, onDragB: onSquelchDragB, autoB: sqlBAuto, onAutoB: setSquelchAutoB, autoOkB: sqlAutoOk,
           // ★★★ the A ⟷ B balance — only on a server that takes it (hwinfo watchBal): never a dead row
           balance: vfoBalance, onBalance: abInfo?.balOffered ? onVfoBalance : undefined,
           // ★★★ beta93 VFO B's own NR / notch / blanker — only when the server reports B's (never a dead B set)

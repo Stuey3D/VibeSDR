@@ -697,6 +697,8 @@ export interface AudioSheetProps {
     /** ★★ Which VFO is decoding (its row label says DEC) — decode on either VFO. */
     decA?: boolean; decB?: boolean;
     onMute: (v: 'A' | 'B', on: boolean) => void;
+    /** ★ b101 A's row drag on the row's own (level) map — absent = onSquelchDrag. */
+    onDragA?: (v: number) => void;
     onDragB: (v: number) => void; autoB: boolean; onAutoB: (on: boolean) => void; autoOkB: boolean;
     /** ★★★ The A ⟷ B BALANCE (−1 all A … +1 all B) — a row right under the two squelch rows. `onBalance` absent = this
      *  server does not take it (hwinfo watchBal): no row, never a dead one. */
@@ -1018,7 +1020,7 @@ export default function AudioSheet({
             <View style={st.bwRow}>
               <VfoSqlLabel vfo="A" colour={vfoRows.colourA} muted={vfoRows.muteA} onMute={(on) => vfoRows.onMute('A', on)} dec={vfoRows.decA} />
               <SquelchControl level={liveM?.ab?.aLevel ?? liveM?.level ?? 0} raw={liveM?.ab?.aRaw} pos={liveM?.ab?.aSql ?? -1}
-                              gate={liveM?.ab?.aGate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
+                              gate={liveM?.ab?.aGate} onDrag={vfoRows.onDragA ?? onSquelchDrag} onDragEnd={onSquelchDragEnd}
                               auto={sqlAuto} onAuto={onSqlAuto}
                               margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
                               autoOk={sqlAutoOk} />
@@ -1062,7 +1064,8 @@ export default function AudioSheet({
           )}
 
           {/* SNR Squelch — UberSDR audio gate (0–50 dB in our meter's units). */}
-          {!recordingOnly && !onLocalSquelch && !onKiwiSquelch && !isOwrx && (
+          {/* ★ b101 never on the VibeServer protocol (an Icom: the radio squelches, not us — this row would drive nothing) */}
+          {!recordingOnly && !onLocalSquelch && !onKiwiSquelch && !isOwrx && !isLocal && (
             <View style={st.bwRow}>
               <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
               <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
