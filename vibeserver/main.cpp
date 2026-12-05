@@ -2966,6 +2966,9 @@ int main(int argc, char** argv) {
                  *  ★ Pocket image only: elsewhere a zero-radio machine keeps today's behaviour. */
                 if (vibepocket::enabled()) cfg.configured = srv.configured;
             }
+            // ★★★ Set up, but no radio ready: visitors get "no radio available" + SERVER ADMIN, never the sign-in
+            //     (Stuart 12-05 — Danny's one-radio Pi 400 showed strangers the admin password box).
+            if (wantSerial.empty()) vibe::LocalSdrShim::setServerSetUp(srv.configured);
             // ★★★ A HEADLESS SERVER IS ALWAYS FULL. Simple mode is a GUI idea — plug a radio into
             //     a Mac or a phone, press start, share it on the network — and this build has no
             //     GUI to offer it in (Stuart, 2026-08-08: "only MacOS and Android with proper

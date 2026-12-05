@@ -7022,6 +7022,28 @@ static void vsPersist(const std::string& patch) {
 }
 // ★ Has the owner finished browser setup? NOT the same question as "is an admin password set".
 static std::atomic<bool>             g_vsConfigured{false};
+/** ★★★ THE SERVER HAS BEEN SET UP, whether or not a radio is ready (Stuart 12-05, Danny's Pi 400). A front door
+ *  takes `configured` from its first ready radio, so a one-radio server whose radio was not ready showed every
+ *  VISITOR the admin sign-in — a stranger asked for the owner's password. Set up ⇒ visitors get "no radio is
+ *  available right now" and a SERVER ADMIN button; only that button leads to the sign-in (/setup). */
+static std::atomic<bool>             g_vsServerSetUp{false};
+/** ★★ THE RADIO-DOWN PAGE — one look for "not answering", "in use elsewhere" and "no radio available". SERVER ADMIN
+ *  sits at the bottom, small: it opens /setup, which asks for the password. Never a password box on this page. */
+static std::string vsRadioDownPage(const std::string& sentence, bool seeRadios = false) {
+    return std::string(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>VibeServer</title>"
+        "<style>body{background:#0b0b0b;color:#ffb000;font:14px/1.6 ui-monospace,monospace;"
+        "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
+        "div{max-width:32em;padding:2em}a{color:#ffb000}"
+        ".adm{display:inline-block;margin-top:2.5em;padding:.45em 1em;border:1px solid #ffb00066;border-radius:4px;"
+        "text-decoration:none;font-size:12px;letter-spacing:.12em;opacity:.75}.adm:hover{opacity:1}</style><div>"
+        "<h1 style='font-size:1.2em;letter-spacing:.1em'>VIBESERVER</h1><p>")
+        + sentence + "</p>"
+        + (seeRadios ? "<p><a href=\"/\">See the radios on this machine</a></p>" : "")
+        + "<p style='opacity:.6'>Refreshing this page is safe — it will work again as soon as the radio is back.</p>"
+          "<a class=adm href=\"/setup\">SERVER ADMIN</a></div>";
+}
 /** True when the host has its own settings UI (macOS, Android) — then the browser setup wizard is
  *  never served, because it would be a second way to configure one server. */
 static std::atomic<bool>             g_vsNativeSetup{false};
@@ -31069,13 +31091,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         sock->close(); return;
                     }
                 }
-                const std::string body = std::string(
-                    "<!doctype html><meta charset=utf-8>"
-                    "<title>VibeServer</title>"
-                    "<style>body{background:#0b0b0b;color:#ffb000;font:14px/1.6 ui-monospace,monospace;"
-                    "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}"
-                    "div{max-width:32em;padding:2em}a{color:#ffb000}</style><div>"
-                    "<h1 style='font-size:1.2em;letter-spacing:.1em'>VIBESERVER</h1><p>")
+                const std::string body = vsRadioDownPage(std::string()
                     + (inUseElsewhere
                         ? "That radio is in use by another program on this computer, so VibeServer "
                           "cannot serve it right now. It will be back by itself as soon as that "
@@ -31084,10 +31100,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         ? "That radio is not answering at the moment. It may be starting up, or it "
                           "may have been stopped."
                         : "This is the front door. It lists the radios on this machine; the "
-                          "receivers themselves are behind it.")
-                    + "</p><p><a href=\"/\">See the radios on this machine</a></p>"
-                      "<p style='opacity:.6'>Refreshing this page is safe — it will work again as "
-                      "soon as the radio is back.</p></div>";
+                          "receivers themselves are behind it."), true);
                 sock->sendstr("HTTP/1.1 503 Service Unavailable\r\n"
                               "Content-Type: text/html; charset=utf-8\r\n"
                               "Retry-After: 5\r\nConnection: close\r\n"
@@ -35067,6 +35080,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★ The endpoints stay open while unconfigured — this page needs /vibeserver/auth and
             //    /vibeserver/config to work, and both are admin-gated in their own right.
             if (!g_vsConfigured.load() && !g_vsNativeSetup.load() && g_vsWebEnabled.load()) {
+                if (g_vsServerSetUp.load()) {   // ★★★ set up, no radio ready: a visitor's page, not the owner's sign-in
+                    const std::string body = vsRadioDownPage(
+                        "No radio is available on this server right now. It may be starting up, or the "
+                        "owner may be working on it.");
+                    sock->sendstr("HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\n"
+                                  "Retry-After: 5\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "
+                                  + std::to_string(body.size()) + "\r\n\r\n" + body);
+                    sock->close();
+                    return;
+                }
                 vsSendSetupPage(sock);
                 return;
             }
@@ -53482,6 +53505,7 @@ static void vsMapFromConfigJson(const std::string& json) {
     LocalSdrShim::setVibeServerSingle(str("singleMode"));   // ★★★ beta96 the single-mode radio rides the same JSON
 }
 void LocalSdrShim::setConfigured(bool on) { g_vsConfigured.store(on); }
+void LocalSdrShim::setServerSetUp(bool on) { g_vsServerSetUp.store(on); }
 void LocalSdrShim::setNativeSetup(bool on) { g_vsNativeSetup.store(on); }
 void LocalSdrShim::setVibeServerLandingExplicit(bool explicitlySet) {
     g_vsLandingExplicit.store(explicitlySet);
