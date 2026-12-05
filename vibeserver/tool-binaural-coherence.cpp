@@ -63,7 +63,8 @@ static void writeF32(const std::string& path, const std::vector<float>& l, const
 }
 
 struct Cap { std::vector<float> l, r, pl, pr; const RxPipeline* p = nullptr; size_t pairMiss = 0;
-             bool nrAuto = false, capOn = false, capReNr = true; float capAllowDb = 3.0f, capCeilDb = 0.0f, capSpanDb = 0.0f;   // ★★ b102 the combined-cut cap
+             bool nrAuto = false, capOn = false, capReNr = true; float capAllowDb = 3.0f, capCeilDb = 0.0f, capSpanDb = 0.0f; bool stackCap = true, credit = true;
+             double strSum = 0.0, crSum = 0.0; long strN = 0;   // ★★ b102 the combined-cut cap
              vibedsp::VoiceNR* nr = nullptr; std::vector<float> fx; };
 // ★ The listener's NR at the web slider's 50 % = strength 0.625 (web/client/src/vfoDsp.ts nrStrength: p ≤ 80 % → p / 80), as
 //   local_sdr_shim.cpp's per-listener path runs it: after the pipeline's callback, LINKED on Binaural AM's two ears
@@ -84,10 +85,11 @@ static double runPipe(const std::vector<std::complex<float>>& iq, bool binaural,
             k->nr->setAuto(k->nrAuto); k->nr->setChannelSnrDb(k->p->chanSnrDb());
             if (ch == 2) {   // ★★ b102 as local_sdr_shim.cpp: the coherence filter's gain on these ears, or none (cap off = today)
                 int gk = 0; const float* gc = k->capOn ? k->p->binauralCoherenceGain(gk) : nullptr;
-                k->nr->setPriorGain(gc, gk); k->nr->setStackCap(k->capAllowDb, k->capCeilDb, k->capReNr, k->capSpanDb);
+                k->nr->setPriorGain(gc, gk); k->nr->setStackCap(k->capAllowDb, k->capCeilDb, k->capReNr, k->capSpanDb); k->nr->setStackTest(k->stackCap, k->credit);
             }
             if (ch == 2) k->nr->processLinkedInterleaved(k->fx.data(), frames); else k->nr->process(k->fx.data(), frames);
             pcm = k->fx.data();
+            k->strSum += k->nr->strengthInUse(); k->crSum += k->nr->cohCreditDb(); ++k->strN;
         }
         for (int i = 0; i < frames; ++i) {
             if (ch == 2) { k->l.push_back(pcm[2 * i]); k->r.push_back(pcm[2 * i + 1]); }
@@ -269,23 +271,28 @@ int main(int argc, char** argv) {
     //   WAVs of the shipping cap for both NRs).
     if (std::getenv("VIBE_BC_NRSWEEP")) {
         // cap: re = combined ≥ NR's own gain × allowance ("never more than NR alone + allow"); dp = re the deeper of the two
-        struct V { const char* name; bool bin, coh, cap; float allow, ceil; bool reNr; float span = 0.0f; };
-        const V vs[] = { { "bincoh_nocap", true, true, false, 0, 0, true },
-                         { "bincoh_re0", true, true, true, 0, 0, true }, { "bincoh_re3", true, true, true, 3, 0, true },
-                         { "bincoh_re6", true, true, true, 6, 0, true },
-                         { "bincoh_cap0", true, true, true, 0, 0, false }, { "bincoh_cap3", true, true, true, 3, 0, false },
-                         { "bincoh_ceil12", true, true, true, 60, -12, false }, { "bin_nocoh", true, false, false, 0, 0, true },
-                         { "bincoh_pr3", true, true, true, 0, 0, true, 3 }, { "bincoh_pr6", true, true, true, 0, 0, true, 6 },
-                         { "bincoh_pr10", true, true, true, 0, 0, true, 10 },
-                         { "sam", false, false, false, 0, 0, true } };
+        struct V { const char* name; bool bin, coh, cap; float allow, ceil; bool reNr; float span; bool stackCap, credit; };
+        const V vs[] = { { "bincoh_nocap", true, true, false, 0, 0, true, 0, true, true },                 // today
+                         { "bincoh_cr", true, true, true, 0, 0, true, 0, false, true },                    // SNR credit only
+                         { "bincoh_re0", true, true, true, 0, 0, true, 0, true, true },                    // credit + cap re NR +0
+                         { "bincoh_re0nc", true, true, true, 0, 0, true, 0, true, false },                 // cap re NR +0, no credit
+                         { "bincoh_re3", true, true, true, 3, 0, true, 0, true, true },
+                         { "bincoh_pr6", true, true, true, 0, 0, true, 6, true, true },                    // credit + presence cap
+                         { "bincoh_pr10", true, true, true, 0, 0, true, 10, true, true },
+                         { "bincoh_ceil12", true, true, true, 60, -12, false, 0, true, true },
+                         { "bincoh_dp0", true, true, true, 0, 0, false, 0, true, true },                   // credit + cap re the deeper alone
+                         { "bin_nocoh", true, false, false, 0, 0, true, 0, true, true },
+                         { "sam", false, false, false, 0, 0, true, 0, true, true } };
         BinauralCoherence probe(48000); probe.setMode(BinauralCoherence::Mode::Stronger); probe.setBinauralAmChain(true);
         const size_t lat = (size_t)probe.latency();
         for (int au = 0; au < 2; ++au) for (const V& v : vs) {
-            Cap c; c.nrAuto = au == 1; c.capOn = v.cap; c.capAllowDb = v.allow; c.capCeilDb = v.ceil; c.capReNr = v.reNr; c.capSpanDb = v.span;
+            Cap c; c.nrAuto = au == 1; c.capOn = v.cap; c.capAllowDb = v.allow; c.capCeilDb = v.ceil; c.capReNr = v.reNr; c.capSpanDb = v.span; c.stackCap = v.stackCap; c.credit = v.credit;
             runPipe(iq, v.bin, bw, c, !v.coh, false, false, kNr50);
             if (v.coh) for (auto* x : { &c.l, &c.r }) { const size_t n = x->size(); x->erase(x->begin(), x->begin() + (long)std::min(lat, n)); x->resize(n, 0.0f); }
             const std::string nm = std::string(au ? "nrada_" : "nrstd_") + v.name;
             writeF32(an + "/" + pre + nm + ".f32", c.l, c.r);
+            std::fprintf(stderr, "%s%s: strength in use %.3f (slider %.3f), coherence credit %.1f dB\n", pre.c_str(), nm.c_str(),
+                         c.strN ? c.strSum / c.strN : 0.0, kNr50, c.strN ? c.crSum / c.strN : 0.0);
             writeWav2(dir + "/" + pre + nm + ".wav", c.l, c.r, a, b);
         }
         std::fprintf(stderr, "NR sweep written\n");

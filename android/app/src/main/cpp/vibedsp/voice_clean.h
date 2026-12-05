@@ -88,20 +88,30 @@ public:
     void processLinked(float* l, float* r, int n);
     /** processLinked on interleaved L,R (n frames). */
     void processLinkedInterleaved(float* lr, int n);
-    /** ★★ b102 BINAURAL AM: NEVER STACK WITH THE COHERENCE FILTER (Stuart 12-05, on local4: "together they are doing too much
-     *  … set a max cut level"). The per-bin gain the Binaural AM coherence filter has ALREADY applied to this audio
+    /** ★★ b102 BINAURAL AM + ADAPTIVE NR: NEVER STACK WITH THE COHERENCE FILTER (Stuart 12-05, on local4: "together they are
+     *  doing too much … set a max cut level"; "the NR should be last so it only has to clean up what the rest of the
+     *  processing cannot do"). The per-bin gain the Binaural AM coherence filter has ALREADY applied to this audio
      *  (BinauralCoherence::gains — RxPipeline::binauralCoherenceGain / binauralPairCoherenceGain), k bins on this NR's own
      *  grid (same rate, same 1024-point frame at 48 kHz), or nullptr = none. Call before each processLinked* block; it holds
-     *  for that block only (a block without it = no cap: AM stereo, Binaural I/Q and every mono are untouched).
-     *  Where coherence (gc) × NR (gn) would cut a bin more than the DEEPER OF THE TWO ALONE plus allowDb, NR's gain there is
-     *  raised until it does not — coherence is never undone (NR's gain stays ≤ 1), NR's own tracking is untouched (only the
-     *  gain applied this frame is limited), and where they don't overlap nothing changes. ceilDb (< 0) also floors the
-     *  combined cut at a fixed depth; 0 = none. */
+     *  for that block only (none = as before: AM stereo, Binaural I/Q and every mono are untouched).
+     *  ★★★ ADAPTIVE ONLY — standard NR (Adaptive off) ignores it: a fixed level, BIT-IDENTICAL (Stuart 12-05; tested). With
+     *  Adaptive on, two things:
+     *   1. THE SNR CREDIT (autoStep_): Adaptive's strength follows the SNR of the audio it actually gets — the channel SNR
+     *      plus the coherence filter's own hiss cut (its power-mean gain over 1–4.5 kHz, ~1 s) — not the raw channel's.
+     *   2. THE CAP (capStack_): per bin, coherence (gc) × NR (gn) may cut no deeper than the DEEPER OF THE TWO ALONE — the
+     *      NR's gain there is raised (never above 1; coherence is never undone). Its own tracking is untouched (only the gain
+     *      applied this frame). Measured 12-05 on a weak Caroline 648 (+8 dB floor): today 1–2.5 kHz −13.7 dB / 2.5–4.5 kHz
+     *      −15.0 / hiss −16; capped −8.5 / −9.2 / −10 = Binaural alone's.
+     *  setStackCap: bench / test variants (allowDb over the cap; ceilDb a fixed total; reNr = re NR alone, may undo coherence;
+     *  presenceSpanDb = stack fully at NR's floor, cap where NR sees programme). The shipping cap = the defaults. */
     void setPriorGain(const float* g, int k) { priorG_ = g; priorK_ = k; }
-    void setStackCap(float allowDb, float ceilDb, bool reNr = true, float presenceSpanDb = 0.0f) {
+    void setStackCap(float allowDb, float ceilDb, bool reNr = false, float presenceSpanDb = 0.0f) {
         stackAllow_ = std::pow(10.0f, allowDb / 20.0f); stackCeil_ = ceilDb < 0.0f ? std::pow(10.0f, ceilDb / 20.0f) : 0.0f; stackReNr_ = reNr;
         stackSpanDb_ = presenceSpanDb; }
-    static constexpr float kStackAllowDb = 3.0f;   // the shipping cap (chosen on weakened Caroline + 6130, 12-05)
+    static constexpr float kStackAllowDb = 0.0f;   // the shipping cap: the deeper of the two alone, +0 (12-05)
+    /** Test hooks: the cap and the SNR credit on/off (both default on — Adaptive only either way), and the credit now (dB). */
+    void setStackTest(bool cap, bool credit) { capOn_ = cap; creditOn_ = credit; }
+    float cohCreditDb() const { return cohCut_; }
     /** Test hook: frames in which the cap raised at least one bin. */
     long stackCapped() const { return capFrames_; }
     /** True while the last call was processLinked (test hook). */
@@ -143,9 +153,10 @@ private:
           *frameS_ = nullptr, *specL_ = nullptr, *specR_ = nullptr;
     bool st_ = false;
     const float* priorG_ = nullptr; int priorK_ = 0;   // ★★ b102 the coherence filter's gain for this block (setPriorGain)
-    float stackAllow_ = 1.4125375f, stackCeil_ = 0.0f;  // 10^(3/20): kStackAllowDb
-    bool stackReNr_ = true;
-    float stackSpanDb_ = 0.0f;
+    float stackAllow_ = 1.0f, stackCeil_ = 0.0f;  // 10^(kStackAllowDb/20)
+    bool stackReNr_ = false;
+    float stackSpanDb_ = 0.0f, cohCut_ = 0.0f;
+    bool capOn_ = true, creditOn_ = true;
     long capFrames_ = 0;
     void capStack_();
     void enterLinked_();

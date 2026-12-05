@@ -10,6 +10,7 @@
 //   • the wanted signal's inter-ear phase (0° binaural AM, 90° I/Q) and level are kept;
 //   • Adaptive NR backs off on a strong channel (strengthInUse — the badge's nrLive) exactly as in mono;
 //   • mono → linked → mono on one object: no NaN, no gap, mono afterwards behaves as mono.
+#include <cstring>
 #include "voice_clean.h"
 
 #include <cmath>
@@ -228,6 +229,45 @@ static void testSwitching() {
     ok(fin && e < 1e-5, "no gap, no NaN across both switches (max err vs mono-only " + std::to_string(e) + ")");
 }
 
+/* ★★ b102 Binaural AM: the coherence filter's gain handed to the NR (setPriorGain). Standard NR: BIT-IDENTICAL with or
+ * without it (Stuart 12-05: "operates as today, a fixed level only"). Adaptive: its strength follows the SNR of the audio
+ * it gets (the channel SNR + the coherence filter's hiss cut), and the combined cut is capped. */
+static void testCoherencePrior() {
+    std::printf("── b102: coherence prior — standard NR untouched, Adaptive credited ──\n");
+    std::vector<float> env;
+    auto v = voice(4.0, 21, &env);
+    auto h1 = hiss(v.size(), 51, 0.03), h2 = hiss(v.size(), 52, 0.03);
+    std::vector<float> L0 = v, R0 = v;
+    for (size_t i = 0; i < v.size(); ++i) { L0[i] += h1[i]; R0[i] += h2[i]; }
+    const int K = VoiceNR(SR).latency() / 2 + 1;
+    static std::vector<float> gc; gc.assign((size_t)K, 0.25f);   // the coherence filter at −12 dB everywhere
+    auto run = [&](bool au, bool prior, bool cap, bool credit, std::vector<float>& l, std::vector<float>& r, float& inUse, float& cr) {
+        VoiceNR nr(SR); nr.setStrength(0.625f); nr.setAuto(au); nr.setChannelSnrDb(15.0f); nr.setStackTest(cap, credit);
+        l = L0; r = R0;
+        for (size_t i = 0; i < l.size(); i += 480) {
+            nr.setPriorGain(prior ? gc.data() : nullptr, K);
+            nr.processLinked(l.data() + i, r.data() + i, (int)std::min<size_t>(480, l.size() - i));
+        }
+        inUse = nr.strengthInUse(); cr = nr.cohCreditDb();
+    };
+    auto same = [](const std::vector<float>& a, const std::vector<float>& b) { return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0; };
+    std::vector<float> la, ra, lb, rb; float ua, ub, ca, cb;
+    run(false, false, true, true, la, ra, ua, ca); run(false, true, true, true, lb, rb, ub, cb);
+    ok(same(la, lb) && same(ra, rb), "standard NR: bit-identical with the coherence prior (no cap, no credit)");
+    run(true, false, true, true, la, ra, ua, ca); run(true, true, false, false, lb, rb, ub, cb);
+    ok(same(la, lb) && same(ra, rb), "Adaptive, cap + credit off: bit-identical with the prior");
+    run(true, true, false, true, lb, rb, ub, cb);
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "Adaptive credited the coherence cut: credit %.1f dB (want ≈12), strength in use %.3f < %.3f without", cb, ub, ua);
+    ok(cb > 10.0f && cb < 13.0f && ub < ua - 0.05f, buf);
+    // the cap (shipping default): coherence at −12 dB is deeper than this NR anywhere, so NR adds nothing — unity on top
+    run(true, true, true, true, lb, rb, ub, cb);
+    double pin = 0, pout = 0; const size_t from = (size_t)SR;
+    for (size_t i = from; i < lb.size(); ++i) { pin += (double)L0[i] * L0[i]; pout += (double)lb[i] * lb[i]; }
+    std::snprintf(buf, sizeof buf, "Adaptive + cap: NR adds no cut under a deeper coherence cut (%.2f dB, want ≈0)", db(pout / pin));
+    ok(std::fabs(db(pout / pin)) < 0.5, buf);
+}
+
 int main() {
     testTransparentAndNoLeak();
     testEqualEarsIsMono();
@@ -237,6 +277,7 @@ int main() {
     testCase("Binaural I/Q (a voice and its 90° twin)", v, hilbert(v), env, -90.0);
     testAdaptive();
     testSwitching();
+    testCoherencePrior();
     std::printf("\n%s: %d/%d checks\n", failures ? "FAILED" : "PASSED", checks - failures, checks);
     return failures ? 1 : 0;
 }

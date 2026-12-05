@@ -334,7 +334,19 @@ float VoiceNR::autoFactor(float snrDb) {
 
 void VoiceNR::autoStep_() {
     if (!auto_) { if (strength_ != userStrength_) { strength_ = userStrength_; applyStrength(); } return; }
-    float target = userStrength_ * autoFactor(snrDb_);
+    // ★★ b102 BINAURAL AM: THE SNR OF THE AUDIO THIS NR ACTUALLY GETS (Stuart 12-05: "the NR should be last so it only has
+    //   to clean up what the rest of the processing cannot do … if the NR is running off the SNR from the unprocessed signal
+    //   its too high"). snrDb_ is the channel's, measured before the coherence filter; that filter has already taken the
+    //   hiss down by its own cut, so Adaptive is credited with it: the power-mean of the coherence gain over 1–4.5 kHz (the
+    //   hiss band), in dB, smoothed over ~1 s. No coherence gain (AM stereo, Binaural I/Q, mono, every other mode) = no
+    //   credit = as before.
+    if (creditOn_ && st_ && priorG_ && priorK_ == k_) {
+        const int b0 = (int)(1000.0f * n_ / rate_), b1 = std::min(k_ - 1, (int)(4500.0f * n_ / rate_));
+        double m = 0.0; for (int b = b0; b <= b1; ++b) m += (double)priorG_[b] * priorG_[b];
+        const float inst = -10.0f * std::log10((float)std::max(m / std::max(1, b1 - b0 + 1), 1e-6));
+        cohCut_ += (1.0f - std::exp(-(float)h_ / rate_ / 1.0f)) * (inst - cohCut_);
+    } else cohCut_ = 0.0f;
+    float target = userStrength_ * autoFactor(snrDb_ + cohCut_);
     // ★ hysteresis: a target within 0.04 of where we are is where we are — the SNR's own wander does not pump the NR
     if (std::fabs(target - strength_) < 0.04f) target = strength_;
     if (strength_ > userStrength_) { strength_ = userStrength_; applyStrength(); return; }   // ★★★ the ceiling (setStrength)
@@ -469,7 +481,7 @@ void VoiceNR::capStack_() {
     bool any = false;
     for (int b = 0; b < K; ++b) {
         const float gc = std::max(priorG_[b], 1e-4f), gn = gain_[b];
-        float t = (stackReNr_ ? gn : std::min(gc, gn)) * a;   // re NR alone (shipping) / re the deeper of the two
+        float t = (stackReNr_ ? gn : std::min(gc, gn)) * a;   // re NR alone (bench) / re the deeper of the two (shipping)
         if (span > 0.0f) {
             // ★ PRESENCE: how far NR has lifted this bin off its floor says whether programme is there. At the floor (hiss,
             //   pauses) the two stack as before; spanDb above it (programme) the combination is held to the cap. Between, the
@@ -921,7 +933,7 @@ void VoiceNR::runFrame() {
     ++frames_;
 
     if (st_) {   // ★★★ b101 linked stereo: this frame's gain on each ear; the mid itself is never synthesised
-        if (priorG_ && priorK_ == k_) capStack_();   // ★★ b102 Binaural AM: never stack with the coherence filter
+        if (auto_ && capOn_ && priorG_ && priorK_ == k_) capStack_();   // ★★★ ADAPTIVE ONLY: standard NR = a fixed level, as ever   // ★★ b102 Binaural AM: never stack with the coherence filter
         synthEar_(specL_, olaL_, outqL_);
         synthEar_(specR_, olaR_, outqR_);
         fadeFrame_();
