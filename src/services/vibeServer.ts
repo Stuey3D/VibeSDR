@@ -692,6 +692,17 @@ export async function validateBackgroundDecoding(json: string, rate: number, slo
 }
 /** ★★★ b101 (audit 12-05) what the owner's heat rule reads on this device: 'sensor' (a CPU temperature — their number is
  *  used), 'status' (Android's own thermal status — the number is not used), 'none' (it can never trigger here). */
+/** ★★★ b101-setup-parity DECODE EVERYTHING IN RANGE's plan for the phone's own screen — the server's planner
+ *  (vibe_bg_everything.h, the body GET /vibeserver/bgplan answers on the page) through JNI, no server running. `skip` = the
+ *  owner's unticked keys. null = this build's engine has none, or the window is not set. */
+export async function getBgPlan(centreHz: number, rateHz: number, skip: string[], lat?: number, lon?: number): Promise<any | null> {
+  if (!Local?.bgPlan || !(centreHz > 0 && rateHz > 0)) return null;
+  try {
+    const s = String(await Local.bgPlan(centreHz, rateHz, skip.join(','), Number.isFinite(lat) ? lat! : 999, Number.isFinite(lon) ? lon! : 999));   // ★ 999 = not known (NaN does not cross the bridge)
+    const j = s ? JSON.parse(s) : null;
+    return j && j.plan ? j.plan : null;
+  } catch { return null; }
+}
 export type HeatSource = 'sensor' | 'status' | 'none';
 export async function heatSource(): Promise<HeatSource | null> {
   if (!Local?.heatSource) return null;

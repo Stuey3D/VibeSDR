@@ -734,6 +734,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const [sharedExtras, setSharedExtras] = useState(true);
   const [dabOwnStation, setDabOwnStation] = useState(-1);
   const [dabOwnN, setDabOwnN] = useState(0);   // ★ the benchmark's dabStations.n (0 = not measured)
+  const [benchAll, setBenchAll] = useState<any>(null);   // ★★★ b101-setup-parity the whole last benchmark (Decode everything's estimates)
   const [spectrogram, setSpectrogram] = useState(false);
   /** Power down the radio when nobody is listening. ON by default; it never releases the dongle. */
   /* ★ OFF by default on a TELEVISION (Stuart, 2026-09-19): mains-powered, so parking saves nothing worth having,
@@ -968,7 +969,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
 
   const applyBench = React.useCallback((j: any, firstSetup: boolean) => {
     setBenchRows(Array.isArray(j?.rows) ? j.rows : []);
-    setDabOwnN(Number(j?.dabStations?.n) > 0 ? Number(j.dabStations.n) : 0);   // ★★★ b101-setup-parity DAB own station's note
+    setDabOwnN(Number(j?.dabStations?.n) > 0 ? Number(j.dabStations.n) : 0);
+    setBenchAll(j && Array.isArray(j.rows) ? j : null);   // ★★★ b101-setup-parity DAB own station's note
     setBenchProfiles(benchProfileBlocks(j));
     setBenchSec(Number(j?.benchSec) > 0 ? Number(j.benchSec) : 0);
     if (!j || !firstSetup) return;
@@ -5548,7 +5550,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   users={advanced ? maxUsers : 1} decoderMax={decoderMax}
                   adsbKeeps={bgWhole === 'adsb'} keepName={bgChosen.length ? keepName(bgChosen, BG_ISM_WORDS) : ''}
                   keepSat={bgChosen.length ? keepSatWords(bgChosen.join(','), true, BG_ISM_WORDS) : ''} problem={bgProblem}
-                  satSingle={singleEff === 'sat'} />
+                  satSingle={singleEff === 'sat'}
+                  /* ★★★ b101-setup-parity Decode everything in range: a pinned CAPTURE WIDTH is the page's "Lock the rate" */
+                  rateLock={rate > 0} rateOptions={rateOptionsAll.filter((o) => o.value > 0)} bench={benchAll}
+                  lat={locMode === 'manual' && locPoint ? locPoint.lat : undefined} lon={locMode === 'manual' && locPoint ? locPoint.lon : undefined} />
               </View>
             )}
 

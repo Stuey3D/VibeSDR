@@ -255,10 +255,11 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
     }
 
     /** ★★★ b101-setup-parity Decode everything in range on the phone's own screen: the server's planner, no server needed
-     *  (the screen is drawn while it is stopped). "" = this build's engine has none. */
+     *  (the screen is drawn while it is stopped). "" = this build's engine has none. lat/lon outside their range (the app
+     *  sends 999) = not known: the server's own place as last set. */
     @ReactMethod
     fun bgPlan(centre: Double, rate: Double, skip: String, lat: Double, lon: Double, promise: Promise) {
-        try { promise.resolve(VibeLocalSDR.bgPlan(centre, rate, skip, lat, lon)) } catch (t: Throwable) { promise.resolve("") }
+        try { promise.resolve(VibeLocalSDR.bgPlan(centre, rate, skip, if (lat in -90.0..90.0) lat else Double.NaN, if (lon in -180.0..180.0) lon else Double.NaN)) } catch (t: Throwable) { promise.resolve("") }
     }
 
     /** ★★ V12 the gallery's disk: free space where it lives and what it holds now (bytes) — the size box says both. */
