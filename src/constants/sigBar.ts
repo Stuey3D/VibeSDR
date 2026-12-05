@@ -13,7 +13,8 @@
  * only REVEALS it: the colour at the tip is the colour of that place on the scale, whatever the level.
  *
  * The zones are placed BY READING (S-units, or SNR dB on an SNR bar), never by %, and each client maps them through its
- * own bar's level → position function (web: barNormOf, the S scale; app: the bar map of the current readout):
+ * own bar's level → position function (web: barNormOf, the S scale; app: the bar map of the current readout — the
+ * same S scale on every absolute level since b101, sigMeterModel.ts):
  *   bottom → S3          red only (deep red deepening to red)
  *   S3 → S6              red blending into amber
  *   S6 → S9              amber blending into green
@@ -216,28 +217,29 @@ export function sigDenorm(x: number): number {
 export const SIG_BAR_ZONES_DBF: SigBarZones = { redTo: 15, amberAt: 25, greenAt: 40, overloadFrom: 65 };
 
 /**
- * ★★ WHICH MAP THE APP'S BAR IS DRAWN ON (SDRScreen's `norm`, the same one the squelch line is placed on):
- *   'dbfs'  S-meter / dBFS readout — calibrated level (raw + trim + cal), (dB + 130) / 90. ★ Tops out at −40 = S9+33,
- *           so the fixed S9+40 edge is past the end and NOT drawn (never squeezed); a VibeServer's moving edge often
- *           lands inside it.
- *   'owrx'  an OpenWebRX S-meter, (dBm + trim + 110) / 100.
+ * ★★ WHICH MAP THE APP'S BAR IS DRAWN ON (SDRScreen's `norm`, the same one the squelch line is placed on — the model and
+ * its squelch maths: constants/sigMeterModel.ts):
+ *   'level' every ABSOLUTE level — ★★★ b101 the web's S-meter scale (sScaleNorm), so the app's bar and the web's are the
+ *           same bar (it was a linear −130 … −40 map that topped out at S9+33, 3 dB above the web's S9+30 mark and
+ *           nothing like its shape). Calibrated level (raw + trim + cal) on a VibeServer; Kiwi / OpenWebRX / Icom dBm;
+ *           UberSDR baseband power. The fixed S9+40 edge is now ON the bar (85 %), as on the web; a VibeServer's moving
+ *           edge replaces it. (Was 'dbfs' + 'owrx' — OpenWebRX's S-meter is mapped to dBm since 2026-10-13.)
  *   'snr'   the SNR readout, sigNorm — zones in SNR dB (SIG_BAR_ZONES_SNR).
  *   'snrpk' the SNR readout on a VibeServer that sends `sig.snrPk` (the display SNR), sigNorm — SIG_BAR_ZONES_SNR_PK.
  *   'dbf'   the FM-DX tuner screen, dBf / 70.
  */
-export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'snrpk' | 'dbf';
+export type SigBarMap = 'level' | 'snr' | 'snrpk' | 'dbf';
 export function appBarStops(map: SigBarMap, colours: SigBarColours = SIG_BAR_COLOURS, edge?: number) {
   /* ★★★ b101 `edge` — the overload edge in THIS map's own quantity (SDRScreen: a VibeServer radio that sends
-   *  sig.ovlDbfs — calibrated dB on 'dbfs', SNR dB on 'snr'). Undefined, and always on 'owrx' / 'dbf' (other server
-   *  types: Stuart 12-02, safe defaults), the fixed edge as before. */
+   *  sig.ovlDbfs — calibrated dB on 'level', SNR dB on 'snr'). Undefined (every other server type: Stuart 12-02, safe
+   *  defaults) → the fixed S9+40 edge; always on 'dbf'. */
   /* ★★★ b101 'snrpk' (the display SNR, sig.snrPk) takes NO edge — its own zones (SIG_BAR_ZONES_SNR_PK) have no
    *  overload band; `edge` is ignored there. */
   switch (map) {
-    case 'dbfs': return sigBarStops(db => (db + 130) / 90, zonesWithEdge(SIG_BAR_ZONES_DB, edge), colours);
-    case 'owrx': return sigBarStops(db => (db + 110) / 100, SIG_BAR_ZONES_DB, colours);
-    case 'dbf':  return sigBarStops(v => v / 70, SIG_BAR_ZONES_DBF, colours);
+    case 'level': return sigBarStops(sScaleNorm, zonesWithEdge(SIG_BAR_ZONES_DB, edge), colours);
+    case 'dbf':   return sigBarStops(v => v / 70, SIG_BAR_ZONES_DBF, colours);
     case 'snrpk': return sigBarStops(sigNormOpen, SIG_BAR_ZONES_SNR_PK, colours);
-    default:     return sigBarStops(sigNormOpen, zonesWithEdge(SIG_BAR_ZONES_SNR, edge), colours);
+    default:      return sigBarStops(sigNormOpen, zonesWithEdge(SIG_BAR_ZONES_SNR, edge), colours);
   }
 }
 

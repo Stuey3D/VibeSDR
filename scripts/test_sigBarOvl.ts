@@ -56,18 +56,22 @@ const edgePos = (st: { colors: string[]; positions: number[] }) => {
   ok(zonesWithEdge(SIG_BAR_ZONES_DB, undefined) === SIG_BAR_ZONES_DB, 'zones untouched without an edge');
   ok(sigBarCss(sScaleNorm) === sigBarCss(sScaleNorm, zonesWithEdge(SIG_BAR_ZONES_DB, undefined)), 'CSS identical without an edge');
   ok(near(edgePos(sigBarStops(sScaleNorm)), sScaleNorm(S9_DB + 40)), 'default edge = S9+40');
-  for (const m of ['owrx', 'dbf'] as const)
+  for (const m of ['dbf'] as const)
     ok(JSON.stringify(appBarStops(m)) === JSON.stringify(appBarStops(m, SIG_BAR_COLOURS, -60)), `app '${m}' ignores an edge (safe defaults)`);
-  ok(JSON.stringify(appBarStops('dbfs')) === JSON.stringify(appBarStops('dbfs', SIG_BAR_COLOURS, undefined)), "app 'dbfs' unchanged without an edge");
+  ok(JSON.stringify(appBarStops('level')) === JSON.stringify(appBarStops('level', SIG_BAR_COLOURS, undefined)), "app 'level' unchanged without an edge");
+  // ★★★ b101 the app's level bar IS the web's bar: the same stops, the fixed S9+40 edge on it
+  ok(JSON.stringify(appBarStops('level')) === JSON.stringify(sigBarStops(sScaleNorm)), "app 'level' = the web's S-scale stops");
+  ok(near(edgePos(appBarStops('level')), sScaleNorm(S9_DB + 40)), "app 'level': the fixed S9+40 edge is drawn, where the web draws it");
 }
 
-// ── 4. the app's dBFS map: the edge at raw + trim + cal ──
+// ── 4. the app's level map (b101: the S scale): the edge at raw + trim + cal ──
 {
   const vg = 3 - 33;    // trim 3, cal −33 (an RSP at 60 dB of system gain, HF)
   const e = ovlEdgeDb(-20, vg)!;
-  const st = appBarStops('dbfs', SIG_BAR_COLOURS, e);
-  ok(near(edgePos(st), (e + 130) / 90), "app 'dbfs': edge at (raw −20 + trim + cal + 130) / 90");
-  ok(Number.isNaN(edgePos(appBarStops('dbfs', SIG_BAR_COLOURS, ovlEdgeDb(-20, 1.4)))), "app 'dbfs': an edge past −40 (its top) is not drawn");
+  const st = appBarStops('level', SIG_BAR_COLOURS, e);
+  ok(near(edgePos(st), sScaleNorm(e)), "app 'level': edge at sScaleNorm(raw −20 + trim + cal)");
+  ok(edgePos(appBarStops('level', SIG_BAR_COLOURS, ovlEdgeDb(-20, 1.4))) > 0.9, "app 'level': an RSP edge at −18.5 now lands inside the bar (S9+54)");
+  ok(Number.isNaN(edgePos(appBarStops('level', SIG_BAR_COLOURS, ovlEdgeDb(-6, 4)))), "app 'level': an edge past −3 (its top) is not drawn");
 }
 
 // ── 5. the app's SNR map: the SNR at which the channel reaches the raw edge ──
