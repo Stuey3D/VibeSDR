@@ -8811,7 +8811,10 @@ async function renderHw() {
     const rxFwDir = rxCaps && rxCaps.fwDir ? String(rxCaps.fwDir) : "/etc/vibeserver/rx888-firmware";
     const rxLink = rxCaps && rxCaps.usbLink && rxCaps.usbLink !== "unknown"
       ? ` This one is connected at <b>${esc(rxCaps.usbLink)}</b>.` : "";
-    el.innerHTML = `
+    // ★★★ b101 NOT RUNNING, AND WHY — the radio process's own words (main.cpp rx888Status), e.g. the USB 2 refusal
+    const rxWhy = !rxCaps && cfg && cfg.rx888Status && r && cfg.rx888Status[r.serial] ? String(cfg.rx888Status[r.serial]) : "";
+    const rxWhyHtml = rxWhy ? `<div style="color:var(--warn)"><b>This radio is not running: ${esc(rxWhy)}</b></div>` : "";
+    el.innerHTML = rxWhyHtml + `
       <p class="hint"><b>RX888 support is experimental</b> (Linux 64-bit and the Mac). It was written from the radio's
         published interface and its first runs are on one machine. Please report what it does.
         <br><b>Use a USB&nbsp;3 port</b> and a USB&nbsp;3 cable: the radio streams 130&nbsp;MB/s, and on a USB&nbsp;2

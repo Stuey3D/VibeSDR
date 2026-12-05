@@ -3741,16 +3741,19 @@ int main(int argc, char** argv) {
             /* ★★ V12 AND WHY A USRP IS NOT RUNNING — the clone that needs its maker's FPGA image ("upload
              *    usrp_b210_fpga.bin in Setup → this radio"), another program holding it: the radio's process wrote it
              *    into the status file (usrp_source.cpp words it for the owner); the USRP card shows it. */
-            {
+            /*  ★★★ b101 …AND AN RX888 THE SAME WAY (rx888Status): above all the USB link check — "This RX888 is connected at
+             *  USB 2 speed … plug it into a USB 3 port" (vibe_rx888_caps.h linkVerdict) — which its process writes here and
+             *  the RX888 card shows, or the owner would see only "not running". */
+            for (const char* drvKey : {"usrp", "rx888"}) {
                 std::string us;
                 for (const auto& r : out.radios) {
-                    if (r.driver != "usrp") continue;
+                    if (r.driver != drvKey) continue;
                     const RadioStatus st = radioStatusRead(r.serial);
                     if (!st.present || st.detail.empty()) continue;
                     us += std::string(us.empty() ? "" : ",") + "\"" + jsonEscape(r.serial) + "\":\"" + jsonEscape(st.detail) + "\"";
                 }
                 const size_t close = j.rfind('}');
-                if (!us.empty() && close != std::string::npos) j.insert(close, ",\"usrpStatus\":{" + us + "}");
+                if (!us.empty() && close != std::string::npos) j.insert(close, std::string(",\"") + drvKey + "Status\":{" + us + "}");
             }
             /* ★★★ V12 WHAT EACH RADIO CAN DO (vibe_radio_caps.h, Stuart 2026-11-05: "we shouldnt be offering modes etc
              *     that cannot be run on that radio"). From its CONFIG, so the door answers for a radio that is paused or

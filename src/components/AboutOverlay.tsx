@@ -50,6 +50,10 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101-rx888-all (12-05, Stuart: "VibeServer on all platforms gets RX888 support including the mac server"):
+  //     vibeserver/CMakeLists.txt RX888 gate (APPLE), rx888_source.cpp linkVerdict / waitForFirmware, vibe_setup_page.h
+  //     rx888 hint (fwDir, usbLink), docs/v12/RX888-MAC.md, docs/v12/RX888-ANDROID.md (planned, not built).
+  { v: 'V12 (experimental)', detail: 'THE RX888 ON THE MAC TOO, AND A CHECK THAT IT IS ON USB 3. The VibeServer app for the Mac now serves an RX888 MkII as the Linux server does (experimental, as on Linux): in Full mode it appears in the app’s list of radios, and the Setup page in your browser gives it the same tab — RX888 QUICK SETUP, the locked 0–32.4 MHz range, VibeAGC and its options. Its firmware is downloaded the first time it starts, as on Linux; a different image goes in Library → Application Support → VibeServer → rx888-firmware in your home folder, and the radio’s tab names the folder. On every server, an RX888 plugged into a USB 2 port (or through a USB 2 cable or hub) is now refused with one sentence on its tab saying so and what to do, instead of running with gaps in the signal: it streams 130 MB/s, about three times what USB 2 can carry, and a slower rate is not offered because the radio’s own filter is built for its full rate — at a USB 2 rate most of HF would fold back over the rest. The tab also says which USB link the radio is on. Not in the Mac’s Simple mode (an RX888 is always a locked range) and not yet on an Android phone. Needs the server updated.' },
   // ★★★ b101-lite-config (12-04, Stuart's Sony on Lite b100: "its saying no admin password … it had a password"; "i dont
   //     want other lite users to have this issue"): VibeConfigGuard.kt (no empty password over a stored one, Start backups,
   //     self-heal), VibeUsbAttachActivity.kt (the attach no longer opens the screen with the display off or a server armed),
