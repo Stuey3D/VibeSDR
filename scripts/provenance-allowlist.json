@@ -1044,6 +1044,17 @@
       "ours": "scripts/test_binauralSweep.ts",
       "upstream": "*",
       "reason": "textbook iterative radix-2 Cooley–Tukey butterfly in a test script (not shipped). Reviewed 2026-12-02."
+    },
+    {
+      "ours": "android/app/src/main/cpp/vibedsp/hiss_ease.h",
+      "upstream": "ka9q_ubersdr",
+      "upstreamPath": "/static\\/v2\\/src\\/lib\\/dsp\\/biquad\\.js$/",
+      "reason": "designShelf() is the RBJ Audio EQ Cookbook high-shelf coefficient formula (Bristow-Johnson, published reference; labelled in our code) — both files follow the same textbook, neither copies the other. The hiss ease around it (engage curves, follower, bypasses) is VibeSDR's own design (12-04). Cleared by Stuart 2026-12-05: \"yeah it is a standard\"."
+    },
+    {
+      "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+      "upstream": "*",
+      "reason": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101)."
     }
   ],
   "signatures": [

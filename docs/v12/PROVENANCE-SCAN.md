@@ -1,95 +1,18 @@
 # Provenance scan (generated)
 
-Generated 2026-12-05T04:45:33.458Z by `scripts/check-provenance.mjs` at a672ac1c67 — 3255 of our files against 66 upstreams in 3s.
+Generated 2026-12-05T12:29:45.168Z by `scripts/check-provenance.mjs` at 7b13bcca94 — 3255 of our files against 66 upstreams in 4s.
 Read docs/v12/PROVENANCE.md for what the numbers mean. **A score is a lead, not a verdict** — read both sides before calling a pair a copy.
 
 Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest ≥ 40 · tableTokens ≥ 300 · constShared ≥ 8 · strings ≥ 6 · keys ≥ 0 · palettes ≥ 1 (any one flags).
 
-## Flagged: 8
+## Flagged: 0
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **✗** | ios-lib | `android/app/src/main/cpp/vibedsp/hiss_ease.h` | ka9q_ubersdr: `static/v2/src/lib/dsp/biquad.js` | GPL-3.0-or-later | 95 | 95 | 0 | 0 | 0 | 0 | 0 | 190 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | ka9q_ubersdr: `kiwi_adpcm.go` | GPL-3.0-or-later | 44 | 44 | 342 | 0 | 0 | 0 | 0 | 259 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwisdr: `rx/csdr/ima_adpcm.cpp` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwisdr: `web/openwebrx/ima_adpcm.js` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | openwebrx: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | csdr: `include/adpcm.hpp` | GPL-3.0-or-later | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | openwebrxplus: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
-| **✗** | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | ka9q_ubersdr: `kiwi/ima_adpcm.js` | GPL-3.0-or-later | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
 
 ## Detail of flagged pairs
 
-### `android/app/src/main/cpp/vibedsp/hiss_ease.h` ↔ ka9q_ubersdr `static/v2/src/lib/dsp/biquad.js`
-
-ios-lib · GPL-3.0-or-later · flagged by: region · coverage 3.5 % of our file
-
-- code: ours L118–125 ↔ upstream L56–72 (95 tokens, 20 fp, coherence 1)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ ka9q_ubersdr `kiwi_adpcm.go`
-
-ios-swift · GPL-3.0-or-later · flagged by: table · coverage 4.2 % of our file
-
-- code: ours L48–53 ↔ upstream L77–91 (44 tokens, 8 fp, coherence 1)
-- table: ours L91–96 ↔ upstream L12–25 (171 tokens)
-- table: ours L14–20 ↔ upstream L12–18 (139 tokens)
-- table: ours L11–11 ↔ upstream L22–25 (32 tokens)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ kiwisdr `rx/csdr/ima_adpcm.cpp`
-
-ios-swift · GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) · flagged by: table · coverage 0.0 % of our file
-
-- table: ours L14–19 ↔ upstream L99–104 (132 tokens)
-- table: ours L91–94 ↔ upstream L99–104 (132 tokens)
-- table: ours L11–11 ↔ upstream L91–94 (32 tokens)
-- table: ours L96–96 ↔ upstream L91–94 (32 tokens)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ kiwisdr `web/openwebrx/ima_adpcm.js`
-
-ios-swift · GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) · flagged by: table · coverage 0.0 % of our file
-
-- table: ours L14–19 ↔ upstream L96–101 (132 tokens)
-- table: ours L91–94 ↔ upstream L96–101 (132 tokens)
-- table: ours L11–11 ↔ upstream L88–91 (32 tokens)
-- table: ours L96–96 ↔ upstream L88–91 (32 tokens)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ openwebrx `htdocs/lib/AudioEngine.js`
-
-ios-swift · AGPL-3.0-only · flagged by: table · coverage 0.0 % of our file
-
-- table: ours L14–19 ↔ upstream L343–350 (132 tokens)
-- table: ours L91–94 ↔ upstream L343–350 (132 tokens)
-- table: ours L11–11 ↔ upstream L339–339 (32 tokens)
-- table: ours L96–96 ↔ upstream L339–339 (32 tokens)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ csdr `include/adpcm.hpp`
-
-ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
-
-- table: ours L14–19 ↔ upstream L107–112 (132 tokens)
-- table: ours L91–94 ↔ upstream L107–112 (132 tokens)
-- table: ours L11–11 ↔ upstream L116–119 (32 tokens)
-- table: ours L96–96 ↔ upstream L116–119 (32 tokens)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ openwebrxplus `htdocs/lib/AudioEngine.js`
-
-ios-swift · AGPL-3.0-only · flagged by: table · coverage 0.0 % of our file
-
-- table: ours L14–19 ↔ upstream L461–468 (132 tokens)
-- table: ours L91–94 ↔ upstream L461–468 (132 tokens)
-- table: ours L11–11 ↔ upstream L457–457 (32 tokens)
-- table: ours L96–96 ↔ upstream L457–457 (32 tokens)
-
-### `spike/WristSDR/WristSDR/ImaAdpcm.swift` ↔ ka9q_ubersdr `kiwi/ima_adpcm.js`
-
-ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
-
-- table: ours L14–19 ↔ upstream L96–101 (132 tokens)
-- table: ours L91–94 ↔ upstream L96–101 (132 tokens)
-- table: ours L11–11 ↔ upstream L88–91 (32 tokens)
-- table: ours L96–96 ↔ upstream L88–91 (32 tokens)
-
-## Below threshold, allowlisted or permissive (top 250 of 2333 by score)
+## Below threshold, allowlisted or permissive (top 250 of 2341 by score)
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -102,6 +25,7 @@ ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
 | allow | ios-lib | `android/app/src/main/cpp/decoders/drm/drm_params.h` | ubersdr-drm: `src/tables/TableCarMap.cpp` | GPL-2.0-or-later (Dream) | 0 | 0 | 739 | 4 | 0 | 0 | 0 | 420 |
 | allow | app-js | `src/services/vibeAuth.ts` | ais-catcher: `Source/Utilities/SHA256.h` | GPL-3.0-or-later | 134 | 68 | 120 | 6 | 0 | 0 | 0 | 362 |
 | allow | ios-lib | `android/app/src/main/cpp/vibe_lora_crypto.h` | ais-catcher: `Source/Utilities/SHA256.h` | GPL-3.0-or-later | 142 | 83 | 126 | 0 | 0 | 0 | 0 | 288 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | ka9q_ubersdr: `kiwi_adpcm.go` | GPL-3.0-or-later | 44 | 44 | 342 | 0 | 0 | 0 | 0 | 259 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sat_engine.h` | ubersdr_ndb: `src/main.cpp` | unstated (all rights reserved by default) | 184 | 72 | 0 | 0 | 0 | 0 | 0 | 256 |
 | allow | ios-lib | `android/app/src/main/cpp/sdrplay_source.cpp` | satdump: `plugins/sdr_sources/sdrplay_sdr_support/dynload.h` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 6 | 5 | 0 | 240 |
 |  | android | `android/app/src/main/cpp/vibe_android_setup.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 139 | 76 | 0 | 0 | 0 | 0 | 0 | 215 |
@@ -118,6 +42,7 @@ ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
 |  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | sdrpp-brown: `decoder_modules/ft8_decoder/src/ft8_etc/nhash.cpp` | GPL-3.0-or-later | 130 | 72 | 0 | 0 | 0 | 0 | 0 | 202 |
 | allow | ios-lib | `android/app/src/main/cpp/vibe_dab_charset.h` | welle.io: `src/backend/charsets.cpp` | GPL-2.0-or-later | 0 | 0 | 403 | 0 | 0 | 0 | 0 | 202 |
 | perm. | ios-lib | `android/app/src/main/cpp/vibe_dab_charset.h` | abracadabra: `src/dabtables.cpp` | MIT | 0 | 0 | 403 | 0 | 0 | 0 | 0 | 202 |
+| allow | ios-lib | `android/app/src/main/cpp/vibedsp/hiss_ease.h` | ka9q_ubersdr: `static/v2/src/lib/dsp/biquad.js` | GPL-3.0-or-later | 95 | 95 | 0 | 0 | 0 | 0 | 0 | 190 |
 | allow | ios-lib | `android/app/src/main/cpp/vibe_dab_mp2_tables.h` | satdump: `plugins/xrit_support/DecompWT/Bitlevel.h` | GPL-3.0-or-later | 0 | 0 | 369 | 0 | 0 | 0 | 0 | 185 |
 |  | server-web | `handheld-ui/src/vts_core.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 108 | 76 | 0 | 0 | 0 | 0 | 0 | 184 |
 |  | server-web | `handheld-ui/src/vts_core.h` | ka9q_ubersdr: `clients/electron/whisper/whisper_core.cpp` | GPL-3.0-or-later | 100 | 76 | 0 | 0 | 0 | 0 | 0 | 176 |
@@ -129,6 +54,12 @@ ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
 |  | app-js | `src/services/imaAdpcm.ts` | openwebrx: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 55 | 28 | 164 | 0 | 0 | 0 | 0 | 165 |
 |  | app-js | `src/services/imaAdpcm.ts` | openwebrxplus: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 55 | 28 | 164 | 0 | 0 | 0 | 0 | 165 |
 |  | ios-swift | `ios/VibeSDR/VibePowerModule.swift` | ka9q_ubersdr: `clients/capacitor/ios/UberSdrPlugin/sources/AppLoad.swift` | GPL-3.0-or-later | 105 | 60 | 0 | 0 | 0 | 0 | 0 | 165 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwisdr: `rx/csdr/ima_adpcm.cpp` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwisdr: `web/openwebrx/ima_adpcm.js` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | openwebrx: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | csdr: `include/adpcm.hpp` | GPL-3.0-or-later | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | openwebrxplus: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | ka9q_ubersdr: `kiwi/ima_adpcm.js` | GPL-3.0-or-later | 0 | 0 | 328 | 0 | 0 | 0 | 0 | 164 |
 |  | android | `android/app/src/main/cpp/vibe_localsdr_jni.cpp` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 105 | 59 | 0 | 0 | 0 | 0 | 0 | 164 |
 |  | ios-lib | `android/app/src/main/cpp/vibedsp/vibedsp.h` | ubersdr_ndb: `src/dsp.h` | unstated (all rights reserved by default) | 110 | 53 | 0 | 0 | 0 | 0 | 0 | 163 |
 | allow | app-js | `src/services/vibeAuth.ts` | ka9q_ubersdr: `kiwi/pkgs/js/SHA256.js` | GPL-3.0-or-later | 0 | 0 | 124 | 6 | 0 | 0 | 0 | 162 |
@@ -176,7 +107,7 @@ ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
 |  | ios-lib | `android/app/src/main/cpp/decoders/time_decoder.cpp` | ais-catcher: `Source/Utilities/Convert.cpp` | GPL-3.0-or-later | 74 | 74 | 0 | 0 | 0 | 0 | 0 | 148 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/balloon_ssdv.h` | ssdv: `ssdv.c` | GPL-3.0-or-later | 44 | 44 | 115 | 0 | 0 | 0 | 0 | 146 |
 |  | server-web | `web/client/src/main.ts` | ka9q_ubersdr: `static/app.js` | GPL-3.0-or-later | 111 | 33 | 0 | 0 | 0 | 0 | 0 | 144 |
-|  | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwi-offload: `kweb/src/codec.hpp` | GPL-3.0-or-later | 0 | 0 | 288 | 0 | 0 | 0 | 0 | 144 |
+| allow | ios-swift | `spike/WristSDR/WristSDR/ImaAdpcm.swift` | kiwi-offload: `kweb/src/codec.hpp` | GPL-3.0-or-later | 0 | 0 | 288 | 0 | 0 | 0 | 0 | 144 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/balloon_ukhas.h` | ais-catcher: `Source/Aviation/Basestation.cpp` | GPL-3.0-or-later | 72 | 72 | 0 | 0 | 0 | 0 | 0 | 144 |
 |  | server-web | `handheld-ui/src/map_data.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 92 | 50 | 0 | 0 | 0 | 0 | 0 | 142 |
 |  | server-web | `vibeserver/test-sitora.cpp` | sdrpp-brown: `decoder_modules/tinycw_decoder/src/tinycw_calls.h` | GPL-3.0-or-later | 71 | 71 | 0 | 0 | 0 | 0 | 0 | 142 |
@@ -335,14 +266,6 @@ ios-swift · GPL-3.0-or-later · flagged by: table · coverage 0.0 % of our file
 | perm. | server-web | `vibeserver/main.cpp` | abracadabra: `src/charts/linechartitem.cpp` | MIT | 48 | 48 | 0 | 0 | 0 | 0 | 0 | 96 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_dab_receiver.h` | fldigi: `src/logbook/qso_db.cxx` | GPL-3.0-or-later | 63 | 32 | 0 | 0 | 0 | 0 | 0 | 95 |
 |  | app-js | `src/services/imaAdpcm.ts` | csdr: `src/lib/adpcm.cpp` | GPL-3.0-or-later | 58 | 37 | 0 | 0 | 0 | 0 | 0 | 95 |
-|  | ios-lib | `android/app/src/main/cpp/vibe_station_store.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 59 | 36 | 0 | 0 | 0 | 0 | 0 | 95 |
-|  | server-web | `vibeserver/handheld.cpp` | ubersdr_ndb: `src/main.cpp` | unstated (all rights reserved by default) | 50 | 45 | 0 | 0 | 0 | 0 | 0 | 95 |
-|  | ios-lib | `android/app/src/main/cpp/vibe_sat_engine.h` | kiwi-offload: `kweb/src/dsp.hpp` | GPL-3.0-or-later | 60 | 35 | 0 | 0 | 0 | 0 | 0 | 95 |
-|  | ios-lib | `android/app/src/main/cpp/decoders/mt63.cpp` | fldigi: `src/mt63/dsp.cxx` | GPL-3.0-or-later | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 94 |
-|  | ios-lib | `android/app/src/main/cpp/vibedsp/hiss_ease.h` | kiwisdr: `web/extensions/FSK/BiQuadraticFilter.js` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 57 | 37 | 0 | 0 | 0 | 0 | 0 | 94 |
-|  | server-web | `handheld-ui/src/vts.h` | openwebrx: `htdocs/lib/MessagePanel.js` | AGPL-3.0-only | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 94 |
-|  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | ka9q_ubersdr: `clients/rtl_sdr/resampler.go` | GPL-3.0-or-later | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 94 |
-|  | ios-lib | `android/app/src/main/cpp/decoders/jtty_decoder.cpp` | ka9q_ubersdr: `clients/rtl_sdr/resampler.go` | GPL-3.0-or-later | 47 | 47 | 0 | 0 | 0 | 0 | 0 | 94 |
 
 ## Upstreams
 

@@ -1,7 +1,7 @@
 {
  "meta": {
-  "generated": "2026-12-05T04:45:33.458Z",
-  "commit": "a672ac1c67d29a0d52b1fe227f7521686458c408",
+  "generated": "2026-12-05T12:29:45.168Z",
+  "commit": "7b13bcca94f0d20e735ed56a71f45d0c16e656f8",
   "lexer": 14,
   "matching": {
    "k": 12,
@@ -497,651 +497,9 @@
     "permissive": false
    }
   ],
-  "seconds": 3
+  "seconds": 4
  },
  "results": [
-  {
-   "ours": "android/app/src/main/cpp/vibedsp/hiss_ease.h",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "ka9q_ubersdr",
-   "upstreamFile": "static/v2/src/lib/dsp/biquad.js",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "region"
-   ],
-   "allowlisted": null,
-   "score": 190,
-   "metrics": {
-    "codeTokens": 95,
-    "longestRegion": 95,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 2742,
-    "coverage": 0.035
-   },
-   "regions": [
-    {
-     "ourLines": [
-      118,
-      125
-     ],
-     "upLines": [
-      56,
-      72
-     ],
-     "tokens": 95,
-     "fingerprints": 20,
-     "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "ka9q_ubersdr",
-   "upstreamFile": "kiwi_adpcm.go",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 259,
-   "metrics": {
-    "codeTokens": 44,
-    "longestRegion": 44,
-    "tableTokens": 342,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0.042
-   },
-   "regions": [
-    {
-     "ourLines": [
-      48,
-      53
-     ],
-     "upLines": [
-      77,
-      91
-     ],
-     "tokens": 44,
-     "fingerprints": 8,
-     "coherence": 1
-    }
-   ],
-   "tables": [
-    {
-     "ourLines": [
-      91,
-      96
-     ],
-     "upLines": [
-      12,
-      25
-     ],
-     "tokens": 171,
-     "fingerprints": 34,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      14,
-      20
-     ],
-     "upLines": [
-      12,
-      18
-     ],
-     "tokens": 139,
-     "fingerprints": 28,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      22,
-      25
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "kiwisdr",
-   "upstreamFile": "rx/csdr/ima_adpcm.cpp",
-   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 164,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 328,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [
-    {
-     "ourLines": [
-      14,
-      19
-     ],
-     "upLines": [
-      99,
-      104
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      91,
-      94
-     ],
-     "upLines": [
-      99,
-      104
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      91,
-      94
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      96,
-      96
-     ],
-     "upLines": [
-      91,
-      94
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "kiwisdr",
-   "upstreamFile": "web/openwebrx/ima_adpcm.js",
-   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 164,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 328,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [
-    {
-     "ourLines": [
-      14,
-      19
-     ],
-     "upLines": [
-      96,
-      101
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      91,
-      94
-     ],
-     "upLines": [
-      96,
-      101
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      88,
-      91
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      96,
-      96
-     ],
-     "upLines": [
-      88,
-      91
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "openwebrx",
-   "upstreamFile": "htdocs/lib/AudioEngine.js",
-   "licence": "AGPL-3.0-only",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 164,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 328,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [
-    {
-     "ourLines": [
-      14,
-      19
-     ],
-     "upLines": [
-      343,
-      350
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      91,
-      94
-     ],
-     "upLines": [
-      343,
-      350
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      339,
-      339
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      96,
-      96
-     ],
-     "upLines": [
-      339,
-      339
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "csdr",
-   "upstreamFile": "include/adpcm.hpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 164,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 328,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [
-    {
-     "ourLines": [
-      14,
-      19
-     ],
-     "upLines": [
-      107,
-      112
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      91,
-      94
-     ],
-     "upLines": [
-      107,
-      112
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      116,
-      119
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      96,
-      96
-     ],
-     "upLines": [
-      116,
-      119
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "openwebrxplus",
-   "upstreamFile": "htdocs/lib/AudioEngine.js",
-   "licence": "AGPL-3.0-only",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 164,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 328,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [
-    {
-     "ourLines": [
-      14,
-      19
-     ],
-     "upLines": [
-      461,
-      468
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      91,
-      94
-     ],
-     "upLines": [
-      461,
-      468
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      457,
-      457
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      96,
-      96
-     ],
-     "upLines": [
-      457,
-      457
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
-   "surface": "ios-swift",
-   "risk": 2,
-   "upstream": "ka9q_ubersdr",
-   "upstreamFile": "kiwi/ima_adpcm.js",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "table"
-   ],
-   "allowlisted": null,
-   "score": 164,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 328,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1044,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [
-    {
-     "ourLines": [
-      14,
-      19
-     ],
-     "upLines": [
-      96,
-      101
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      91,
-      94
-     ],
-     "upLines": [
-      96,
-      101
-     ],
-     "tokens": 132,
-     "fingerprints": 27,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      11,
-      11
-     ],
-     "upLines": [
-      88,
-      91
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      96,
-      96
-     ],
-     "upLines": [
-      88,
-      91
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
   {
    "ours": "android/app/src/main/cpp/vibe_sat_orbit.h",
    "surface": "ios-lib",
@@ -2234,6 +1592,92 @@
    "palettes": []
   },
   {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "kiwi_adpcm.go",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 259,
+   "metrics": {
+    "codeTokens": 44,
+    "longestRegion": 44,
+    "tableTokens": 342,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0.042
+   },
+   "regions": [
+    {
+     "ourLines": [
+      48,
+      53
+     ],
+     "upLines": [
+      77,
+      91
+     ],
+     "tokens": 44,
+     "fingerprints": 8,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      91,
+      96
+     ],
+     "upLines": [
+      12,
+      25
+     ],
+     "tokens": 171,
+     "fingerprints": 34,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      14,
+      20
+     ],
+     "upLines": [
+      12,
+      18
+     ],
+     "tokens": 139,
+     "fingerprints": 28,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      22,
+      25
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/cpp/vibe_sat_engine.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -3307,6 +2751,52 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/vibedsp/hiss_ease.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/v2/src/lib/dsp/biquad.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "region"
+   ],
+   "allowlisted": "designShelf() is the RBJ Audio EQ Cookbook high-shelf coefficient formula (Bristow-Johnson, published reference; labelled in our code) — both files follow the same textbook, neither copies the other. The hiss ease around it (engage curves, follower, bypasses) is VibeSDR's own design (12-04). Cleared by Stuart 2026-12-05: \"yeah it is a standard\".",
+   "score": 190,
+   "metrics": {
+    "codeTokens": 95,
+    "longestRegion": 95,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 2742,
+    "coverage": 0.035
+   },
+   "regions": [
+    {
+     "ourLines": [
+      118,
+      125
+     ],
+     "upLines": [
+      56,
+      72
+     ],
+     "tokens": 95,
+     "fingerprints": 20,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/cpp/vibe_dab_mp2_tables.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -4170,6 +3660,516 @@
     }
    ],
    "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "kiwisdr",
+   "upstreamFile": "rx/csdr/ima_adpcm.cpp",
+   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 164,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 328,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      14,
+      19
+     ],
+     "upLines": [
+      99,
+      104
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      91,
+      94
+     ],
+     "upLines": [
+      99,
+      104
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      91,
+      94
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      96,
+      96
+     ],
+     "upLines": [
+      91,
+      94
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "kiwisdr",
+   "upstreamFile": "web/openwebrx/ima_adpcm.js",
+   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 164,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 328,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      14,
+      19
+     ],
+     "upLines": [
+      96,
+      101
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      91,
+      94
+     ],
+     "upLines": [
+      96,
+      101
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      88,
+      91
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      96,
+      96
+     ],
+     "upLines": [
+      88,
+      91
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "openwebrx",
+   "upstreamFile": "htdocs/lib/AudioEngine.js",
+   "licence": "AGPL-3.0-only",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 164,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 328,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      14,
+      19
+     ],
+     "upLines": [
+      343,
+      350
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      91,
+      94
+     ],
+     "upLines": [
+      343,
+      350
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      339,
+      339
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      96,
+      96
+     ],
+     "upLines": [
+      339,
+      339
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "csdr",
+   "upstreamFile": "include/adpcm.hpp",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 164,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 328,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      14,
+      19
+     ],
+     "upLines": [
+      107,
+      112
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      91,
+      94
+     ],
+     "upLines": [
+      107,
+      112
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      116,
+      119
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      96,
+      96
+     ],
+     "upLines": [
+      116,
+      119
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "openwebrxplus",
+   "upstreamFile": "htdocs/lib/AudioEngine.js",
+   "licence": "AGPL-3.0-only",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 164,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 328,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      14,
+      19
+     ],
+     "upLines": [
+      461,
+      468
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      91,
+      94
+     ],
+     "upLines": [
+      461,
+      468
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      457,
+      457
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      96,
+      96
+     ],
+     "upLines": [
+      457,
+      457
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "spike/WristSDR/WristSDR/ImaAdpcm.swift",
+   "surface": "ios-swift",
+   "risk": 2,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "kiwi/ima_adpcm.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [
+    "table"
+   ],
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
+   "score": 164,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 328,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1044,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      14,
+      19
+     ],
+     "upLines": [
+      96,
+      101
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      91,
+      94
+     ],
+     "upLines": [
+      96,
+      101
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      11,
+      11
+     ],
+     "upLines": [
+      88,
+      91
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      96,
+      96
+     ],
+     "upLines": [
+      88,
+      91
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
    "constants": [],
    "strings": [],
    "keys": [],
@@ -7259,7 +7259,7 @@
    "permissive": false,
    "flagged": false,
    "why": [],
-   "allowlisted": null,
+   "allowlisted": "IMA ADPCM (IMA/DVI ADPCM, IMA Recommended Practices 1992): the 89-entry step table, the 16-entry index table and the standard nibble decode are fixed by the standard — every IMA ADPCM decoder carries them. Cleared by Stuart 2026-12-05 (b101).",
    "score": 144,
    "metrics": {
     "codeTokens": 0,
