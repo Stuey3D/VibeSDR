@@ -204,13 +204,20 @@ int main(int argc, char** argv) {
         const W ws[] = { { "bin", true, false, false, -1 }, { "coh_today", true, true, true, -1 }, { "coh_fixed", true, true, false, -1 },
                          { "nr75_today", true, true, true, kNr75 }, { "nr75_fixed", true, true, false, kNr75 },
                          { "bin_nr75", true, false, false, kNr75 }, { "sam_nr75", false, false, false, kNr75 }, { "sam", false, false, false, -1 },
-                         { "nr50_today", true, true, true, kNr50 }, { "nr50_fixed", true, true, false, kNr50 } };
+                         { "nr50_today", true, true, true, kNr50 }, { "nr50_fixed", true, true, false, kNr50 },
+                         { "cmp", true, true, false, -1 }, { "cmp_nr75", true, true, false, kNr75 } };
         // ★★ b102 ORDER SWEEP (VIBE_BC_ORDER=1, Stuart 12-05 "let NR work first then use coherence to remove whats left"):
         //   only Binaural + NR75 with no filter, then the filter standalone on the NR's output (side blend / Stronger)
         const bool orderOnly = std::getenv("VIBE_BC_ORDER") != nullptr;
         for (const W& v : ws) {
             if (orderOnly && std::string(v.name) != "bin_nr75") continue;
-            BinauralCoherence::sShipMode = v.today ? BinauralCoherence::Mode::Stronger : BinauralCoherence::Mode::SideBlend;
+            // ★★ b102 SIDEBAND COMPARATOR (VIBE_BC_CMP=1): only Binaural / SAM references, the side blend + NR75 and the comparator
+            const std::string nm = v.name;
+            const bool isCmp = nm.rfind("cmp", 0) == 0;
+            if (!isCmp && std::getenv("VIBE_BC_CMP") && nm != "bin" && nm != "bin_nr75" && nm != "sam" && nm != "sam_nr75" && nm != "nr75_fixed") continue;
+            if (isCmp && !std::getenv("VIBE_BC_CMP")) continue;
+            BinauralCoherence::sShipMode = isCmp ? BinauralCoherence::Mode::Comparator
+                                         : v.today ? BinauralCoherence::Mode::Stronger : BinauralCoherence::Mode::SideBlend;
             Cap c; c.nrAuto = true;
             // as local_sdr_shim.cpp: the coherence gain handed to the NR, the shipping cap (Adaptive's credit + cap)
             c.capOn = v.coh; c.capAllowDb = vibedsp::VoiceNR::kStackAllowDb; c.capCeilDb = 0.0f; c.capReNr = false; c.capSpanDb = 0.0f;
@@ -229,6 +236,22 @@ int main(int argc, char** argv) {
                     writeF32(an + "/" + pre + "wk_" + nm + ".f32", o.l, o.r);
                     writeWav2(dir + "/" + pre + "wk_" + nm + ".wav", o.l, o.r, a, b);
                 }
+            }
+            if (std::getenv("VIBE_BC_CMP") && std::string(v.name) == "bin") {   // ★★ the comparator's decisions, frame by frame
+                BinauralCoherence bc(48000); bc.setMode(BinauralCoherence::Mode::Comparator); bc.setBinauralAmChain(true);
+                std::vector<float> l = c.l, r = c.r;
+                FILE* fcsv = std::fopen((an + "/" + pre + "cmpdiag.csv").c_str(), "w");
+                std::fprintf(fcsv, "t,relax,wR,rej,mrc,phase,balDb,carDb\n");
+                for (size_t i = 0; i < l.size(); i += 960) {
+                    const size_t ci = i / 480;
+                    if (ci < carDb.size()) bc.setCarrierDb(carDb[ci]);
+                    const int m = (int)std::min<size_t>(960, l.size() - i);
+                    double pl = 0, pr = 0; for (int k = 0; k < m; ++k) { pl += (double)l[i + k] * l[i + k]; pr += (double)r[i + k] * r[i + k]; }
+                    bc.process(l.data() + i, r.data() + i, m);
+                    std::fprintf(fcsv, "%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%.2f,%.2f\n", i / 48000.0, bc.relax(), bc.compRight(), bc.fracReject(),
+                                 bc.fracMrc(), bc.crossPhaseDeg(), 10.0 * std::log10((pr + 1e-20) / (pl + 1e-20)), ci < carDb.size() ? carDb[ci] : 0.0f);
+                }
+                std::fclose(fcsv);
             }
             if (std::string(v.name) == "bin") {   // the filter's own read of this station: band √C and the weakness, standalone
                 BinauralCoherence bc(48000); bc.setMode(BinauralCoherence::Mode::SideBlend); bc.setBinauralAmChain(true);

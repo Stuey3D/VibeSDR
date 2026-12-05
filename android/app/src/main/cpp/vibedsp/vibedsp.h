@@ -4174,7 +4174,7 @@ public:
     const float* binauralCoherenceGain(int& k) const {
         k = 0; return binAmActive_ && binCoh_ && !binCohOff_.load(std::memory_order_relaxed) ? binCoh_->gains(k) : nullptr; }
     /** ★★ True when that gain is the side blend's hiss-only figure (BinauralCoherence::gainsHissOnly): credit, no cap. */
-    bool binauralCoherenceHissOnly() const { return BinauralCoherence::sShipMode == BinauralCoherence::Mode::SideBlend; }
+    bool binauralCoherenceHissOnly() const { return BinauralCoherence::sShipMode == BinauralCoherence::Mode::SideBlend || BinauralCoherence::sShipMode == BinauralCoherence::Mode::Comparator; }
     const float* binauralPairCoherenceGain(int& k) const {
         k = 0; return pairN_ > 0 && binCohP_ && !binCohOff_.load(std::memory_order_relaxed) ? binCohP_->gains(k) : nullptr; }
     /** ★★ b102 BENCH ONLY (tool-loudness-level, tests): bypass the loudness leveller (= the audio before b102).

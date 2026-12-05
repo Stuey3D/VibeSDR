@@ -52,7 +52,7 @@ void BinauralCoherence::configure(int sampleRate) {
     while (n < (int)std::lround(rate_ * 0.020)) n *= 2;   // ≈ 21 ms: 1024 at 48 kHz (VoiceNR's frame)
     n_ = n; h_ = n / 2; k_ = n / 2 + 1; kp_ = (k_ + 3) & ~3;
     fft_ = pffft_new_setup(n_, PFFFT_REAL);
-    const size_t total = (size_t)n_ * 9 + (size_t)h_ * 2 + (size_t)kp_ * 18 + 64;
+    const size_t total = (size_t)n_ * 9 + (size_t)h_ * 2 + (size_t)kp_ * 21 + 64;
     mem_ = (float*)pffft_aligned_malloc(total * sizeof(float));
     std::memset(mem_, 0, total * sizeof(float));
     float* q = mem_;
@@ -63,7 +63,7 @@ void BinauralCoherence::configure(int sampleRate) {
     lRe_ = take(kp_); lIm_ = take(kp_); rRe_ = take(kp_); rIm_ = take(kp_);
     pLL_ = take(kp_); pRR_ = take(kp_); xRe_ = take(kp_); xIm_ = take(kp_);
     sLL_ = take(kp_); sRR_ = take(kp_); sRe_ = take(kp_); sIm_ = take(kp_);
-    c_ = take(kp_); g_ = take(kp_); gt_ = take(kp_); ga_ = take(kp_); gs_ = take(kp_); gw_ = take(kp_);
+    c_ = take(kp_); g_ = take(kp_); gt_ = take(kp_); ga_ = take(kp_); gs_ = take(kp_); gw_ = take(kp_); flL_ = take(kp_); flR_ = take(kp_); nf_ = take(kp_);
     for (int i = 0; i < n_; ++i) win_[i] = (float)std::sqrt(0.5 - 0.5 * std::cos(2.0 * M_PI * i / n_));   // √Hann: PR at 50 %
     setParams(mode_ == Mode::Gentle ? kGentle : kStronger);
     custom_ = false;
@@ -85,6 +85,8 @@ void BinauralCoherence::setParams(const Params& p) {
     aWarm_ = onePole(0.3, hop);
     aWeak_ = onePole(kWeakTauS, hop);
     aGs_ = onePole(kBlendS, hop);
+    aCAtt_ = onePole(kCompAttS, hop); aCRel_ = onePole(kCompRelS, hop);
+    floorRise_ = std::pow(10.0f, (float)(kCompFloorRiseDbS * hop / 10.0));
     floorLin_ = std::pow(10.0f, p_.floorDb / 20.0f);
     // de-bias: √C of pure noise averages ≈ 0.89 / √Neff; Neff = independent looks in the estimate — the one-pole's
     // equivalent length × the bins averaged, ÷ 1.5 for the √Hann frames' 50 % overlap / leakage correlation.
@@ -96,12 +98,12 @@ void BinauralCoherence::setParams(const Params& p) {
 
 void BinauralCoherence::setMode(Mode m) {
     if (m == mode_) return;
-    const bool wasCoh = mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend;
+    const bool wasCoh = mode_ == Mode::Gentle || mode_ == Mode::Stronger || mode_ == Mode::SideBlend || mode_ == Mode::Comparator;
     mode_ = m;
     if (m == Mode::Gentle) setParams(kGentle);
-    else if (m == Mode::Stronger || m == Mode::SideBlend) setParams(kStronger);   // the blend: Stronger's statistics
+    else if (m == Mode::Stronger || m == Mode::SideBlend || m == Mode::Comparator) setParams(kStronger);   // the blend: Stronger's statistics
     custom_ = false;
-    if (!wasCoh) reset();
+    if (!wasCoh || m == Mode::Comparator) reset();
 }
 
 void BinauralCoherence::setBinauralAmChain(bool on) {
@@ -116,6 +118,8 @@ void BinauralCoherence::reset() {
     std::memset(olaL_, 0, sizeof(float) * n_); std::memset(olaR_, 0, sizeof(float) * n_);
     std::memset(outL_, 0, sizeof(float) * h_); std::memset(outR_, 0, sizeof(float) * h_);
     for (int b = 0; b < kp_; ++b) { pLL_[b] = pRR_[b] = xRe_[b] = xIm_[b] = 0.0f; g_[b] = ga_[b] = gs_[b] = 1.0f; }
+    if (mode_ == Mode::Comparator) for (int b = 0; b < kp_; ++b) gs_[b] = 0.5f;
+    compR_ = 0.5f; xPh_ = 0.0f;
     cohBins_ = NAN; weak_ = 0.0f;
     pos_ = 0; frames_ = 0;
     carRef_ = balRef_ = NAN;
@@ -186,6 +190,7 @@ void BinauralCoherence::frame_() {
         g_[b] += (t > g_[b] ? aUp_ : aDn_) * (t - g_[b]);
     }
     if (mode_ == Mode::SideBlend) { sideBlend_(b0, b1, (float)(cSum / (double)(b1 - b0 + 1))); return; }
+    if (mode_ == Mode::Comparator) { weakStep_((float)(cSum / (double)(b1 - b0 + 1))); comparator_(b0, b1); return; }
     /* ★ DILATE, THEN SMOOTH — not [1 2 1] twice. Twice pulled a steady tone's gain to ~0.75 (−2.5 dB) from its
      *  floor-gain neighbours (test-binaural-coherence §4, 12-05): music is lines. Widening each gain peak by a bin first
      *  keeps a line at its own gain; the [1 2 1] still rounds every edge, so no lone bin flickers (musical noise). */
@@ -289,7 +294,135 @@ void BinauralCoherence::sideBlend_(int b0, int b1, float cBins) {
     mix(spL_[0], spR_[0], gw_[0]); mix(spL_[1], spR_[1], gw_[K - 1]);
     for (int b = 1; b < K - 1; ++b) { mix(spL_[2 * b], spR_[2 * b], gw_[b]); mix(spL_[2 * b + 1], spR_[2 * b + 1], gw_[b]); }
     synth_();
-    ++frames_;
+}
+
+/* ★★★ THE SIDEBAND COMPARATOR (Stuart 12-05: "enhance the same thing in both sidebands, discard the stuff splattering
+ * from the top and bottom" — and: a sideband can be PARTLY damaged, so it is an ATTENUATOR, never a switch; and a genuine
+ * signal can fade deeper in one sideband than the other, so it is decided on COHERENCE, never on level).
+ * Binaural AM: L = the lower sideband, R = the upper. Per bin, both ears get ONE combined bin:
+ *     Y = (1 − w)·L + w·R,   w = the upper sideband's weight (soft, 0 … 1)
+ * from a per-bin model of each ear: L = a·S + hiss + splatterL, R = b·S + hiss + splatterR —
+ *   · hiss: the SAME floor N in both ears (one receiver, one filter): the lower of the two ears' slow minimum-tracked
+ *     powers (kCompFloorRiseDbS), smoothed ±kCompRatioBins;
+ *   · programme: what the two sidebands SHARE — the de-biased cross power |X|² = a²b²σ²; above-floor powers A = Pll − N,
+ *     B = Prr − N. A pure selective fade has |X|² = A·B (coherence is scale-free: the faded side is still the same
+ *     programme); anything short of that is power only ONE sideband carries — splatter or one-sided noise — and is put on
+ *     the sideband with the larger above-floor power (the only consistent place: the identity Ir − Il = (B − A)(1 + |X|²/AB));
+ *     it is scaled by the bin's INCOHERENCE (none above √C kCompIncHi), so a coherent unequal pair is always read as a fade;
+ *   · weights: maximum-ratio combining, each ear ∝ its programme amplitude / its own residual power (hiss + its splatter):
+ *     equal → ½ (the coherent average, −3 dB hiss, = mono SAM); a damaged sideband turned DOWN in proportion to the damage
+ *     and still contributing what is usable; a sideband faded deeper → weight toward the STRONGER one (the programme's level
+ *     holds through the fade). Programme amplitudes carry +N (regularised): a bin of hiss alone sits at ½.
+ *   · w kept within [kCompWMin, 1 − kCompWMin] (no ear to zero unless it is essentially all interference: that is the
+ *     floor's job too), toward an extreme in kCompAttS, back in kCompRelS, smoothed ±kCompWBins: no flicker, no pumping;
+ *   · above an ear's own detector cut (AUTO BW — setEarEdgesHz) that ear is empty, not clean: the open ear is taken;
+ *   · the fade guard (carrier dip / programme balance jump) reads every bin as a fade (no splatter is believed): the
+ *     output stays combined, co-phased and leaning to the stronger sideband — never back to the ears as received. Every
+ *     audio frequency.
+ * NO Adaptive credit (gains() = unity): mono SAM halves the hiss the same way and is never credited. */
+void BinauralCoherence::comparator_(int b0, int b1) {
+    const int K = k_;
+    guardStep_(b0, b1);
+    const float ib = 1.0f / (1.0f - bias_);
+    // the hiss floor: each ear's minimum-tracked smoothed power (falls fast, rises kCompFloorRiseDbS), the lower of the two
+    for (int b = 0; b < K; ++b) {
+        if (frames_ == 0) { flL_[b] = sLL_[b]; flR_[b] = sRR_[b]; }
+        flL_[b] = sLL_[b] < flL_[b] ? flL_[b] + 0.3f * (sLL_[b] - flL_[b]) : flL_[b] * floorRise_;
+        flR_[b] = sRR_[b] < flR_[b] ? flR_[b] + 0.3f * (sRR_[b] - flR_[b]) : flR_[b] * floorRise_;
+        gt_[b] = kCompFloorK * std::min(flL_[b], flR_[b]);   // ★ over, never under: an underestimated floor reads a deep fade as splatter
+    }
+    for (int b = 0; b < K; ++b) {   // ★ the floor's minimum across ±kCompFloorBins (programme is lines, hiss is smooth) …
+        float m = gt_[b];
+        for (int j = std::max(0, b - kCompFloorBins); j <= std::min(K - 1, b + kCompFloorBins); ++j) m = std::min(m, gt_[j]);
+        g_[b] = m;
+    }
+    boxMean(g_, nf_, K, kCompRatioBins);   // … then smoothed
+    /* ★ …and never above the CLEANER ear's own incoherent power right now (min(Pll, Prr) − the shared part): under a strong
+     *  programme the minimum tracker sits on the programme's quiet moments, far above the real hiss, and a floor that high
+     *  hides a neighbour's splatter inside "hiss". Not below kCompFloorMinFrac of the tracker either (a deep selective fade
+     *  makes the faded ear's residual read low; the fade guard and the coherence gate cover the rest). */
+    {
+        const float ib2 = 1.0f / (1.0f - bias_);
+        for (int b = 0; b < K; ++b) {
+            const float cd = std::max(0.0f, (c_[b] - bias_) * ib2);
+            gt_[b] = std::max(0.0f, std::min(sLL_[b], sRR_[b]) - cd * std::sqrt(sLL_[b] * sRR_[b]));
+        }
+        boxMean(gt_, g_, K, kCompRatioBins);
+        for (int b = 0; b < K; ++b) nf_[b] = std::min(nf_[b], std::max(g_[b], kCompFloorMinFrac * nf_[b]));
+    }
+    const float hzPerBin = (float)rate_ / n_;
+    double wSum = 0.0, pxr = 0.0, pxi = 0.0;
+    int nRej = 0, nMrc = 0;
+    for (int b = 0; b < K; ++b) {
+        const float pl = sLL_[b], pr = sRR_[b], N = std::max(nf_[b], 1e-30f);
+        const float A = std::max(0.0f, pl - N), B = std::max(0.0f, pr - N);
+        const float cd = std::max(0.0f, (c_[b] - bias_) * ib);
+        const float x = cd * std::sqrt(pl * pr);                // de-biased |X|
+        const float x2 = std::min(x * x, A * B);
+        const float inc = clamp01((kCompIncHi - cd) / (kCompIncHi - kCompIncLo)) * (1.0f - relax_);   // the fade guard: all read as fade
+        float a2, b2, il = 0.0f, ir = 0.0f;
+        if (B >= A) { a2 = A; b2 = A > 0.0f ? x2 / A : 0.0f; ir = (B - b2) * inc; b2 = B - ir; }
+        else        { b2 = B; a2 = B > 0.0f ? x2 / B : 0.0f; il = (A - a2) * inc; a2 = A - il; }
+        const float al = std::sqrt(a2 + N), ar = std::sqrt(b2 + N);          // programme amplitudes, regularised
+        const float wl = al / (N + il), wr = ar / (N + ir);
+        float tgt = wr / (wl + wr);
+        tgt = std::min(1.0f - kCompWMin, std::max(kCompWMin, tgt));
+        const float hz = b * hzPerBin;
+        const bool loCut = edgeLo_ > 0.0f && hz > edgeLo_ - 150.0f, hiCut = edgeHi_ > 0.0f && hz > edgeHi_ - 150.0f;
+        if (loCut && !hiCut) tgt = 1.0f; else if (hiCut && !loCut) tgt = 0.0f;
+        const float a = frames_ == 0 ? 1.0f : (std::fabs(tgt - 0.5f) > std::fabs(gs_[b] - 0.5f) ? aCAtt_ : aCRel_);
+        gs_[b] += a * (tgt - gs_[b]);
+        if (b >= b0 && b <= b1) {
+            pxr += xRe_[b]; pxi += xIm_[b];
+            // decisions (diagnostic): leaning AWAY from the louder ear = splatter rejection; TOWARD it = a fade's ratio combining
+            if (std::fabs(gs_[b] - 0.5f) > 0.1f) { const bool towardLouder = (gs_[b] > 0.5f) == (pr > pl); if (towardLouder) ++nMrc; else ++nRej; }
+        }
+    }
+    boxMean(gs_, gw_, K, kCompWBins);
+    xPh_ = (float)(std::atan2(pxi, pxr) * 180.0 / M_PI);
+    for (int b = 0; b < K; ++b) { ga_[b] = 1.0f; if (b >= b0 && b <= b1) wSum += gw_[b]; }
+    compR_ = (float)(wSum / (double)(b1 - b0 + 1));
+    fracRej_ = (float)nRej / (float)(b1 - b0 + 1); fracMrc_ = (float)nMrc / (float)(b1 - b0 + 1);
+    blendMean_ = 1.0f; meanGainDb_ = progGainDb_ = 0.0f;
+    /* ★★★ THE OUTPUT (Stuart 12-05: "the station should be anchored in the centre and any hiss / remaining artefacts from
+     *  splatter etc goes to the individual ears"):
+     *    Y = (1 − w)·L + w·R·u          the programme, combined — to BOTH ears equally: always centred, never wandering
+     *    rL = L − βL·Y,  rR = R·u − βR·Y each ear minus its own programme share (β = ⟨ear·Y*⟩ / ⟨|Y|²⟩ from the smoothed
+     *                                   spectra: what is left is uncorrelated with the programme — hiss, splatter leftovers)
+     *    L' = Y + gL·rL,  R' = Y + gR·rR·u*   each residual back to its OWN ear, at its sideband's weight
+     *                                   (g = width · min(1, 2·its weight): an ear turned down for splatter keeps its
+     *                                   leftovers turned down by as much; a balanced bin is the ears as received)
+     *  ★★ CO-PHASED: R is turned to L's phase (u, the smoothed L·R* phase) before it is combined — in a selective fade the
+     *  two sidebands' programme drifts out of phase and a plain sum cancels it (mono SAM's "phasey" sound). The turn is
+     *  only as sure as the bin's coherence: a hiss bin's phase is noise, so it is barely turned (u → 1). */
+    auto cmix = [this](float& lr, float& li, float& rr, float& ri, int b, bool real) {
+        const float w = gw_[b];
+        const float cd = std::max(0.0f, (c_[b] - bias_) / (1.0f - bias_));
+        float ur = 1.0f, ui = 0.0f;
+        const float mag = std::sqrt(sRe_[b] * sRe_[b] + sIm_[b] * sIm_[b]);
+        if (!real && mag > 1e-30f) {
+            ur = (1.0f - cd) + cd * sRe_[b] / mag; ui = cd * sIm_[b] / mag;
+            const float m = std::sqrt(ur * ur + ui * ui); if (m > 1e-12f) { ur /= m; ui /= m; } else { ur = 1.0f; ui = 0.0f; }
+        }
+        const float rur = rr * ur - ri * ui, rui = rr * ui + ri * ur;            // R·u
+        const float yr = (1.0f - w) * lr + w * rur, yi = (1.0f - w) * li + w * rui;
+        // smoothed statistics: X·u* (complex), Pll, Prr
+        const float xr = sRe_[b] * ur + sIm_[b] * ui, xi = sIm_[b] * ur - sRe_[b] * ui;
+        const float pll = sLL_[b], prr = sRR_[b];
+        const float pyy = (1.0f - w) * (1.0f - w) * pll + w * w * prr + 2.0f * w * (1.0f - w) * xr + 1e-30f;
+        const float blr = ((1.0f - w) * pll + w * xr) / pyy, bli = (w * xi) / pyy;                // ⟨L·Y*⟩ / ⟨|Y|²⟩
+        const float brr = ((1.0f - w) * xr + w * prr) / pyy, bri = (-(1.0f - w) * xi) / pyy;      // ⟨Ru·Y*⟩ / ⟨|Y|²⟩
+        const float rlr = lr - (blr * yr - bli * yi), rli = li - (blr * yi + bli * yr);
+        const float rrr = rur - (brr * yr - bri * yi), rri = rui - (brr * yi + bri * yr);
+        const float gL = width_ * std::min(1.0f, 2.0f * (1.0f - w)), gR = width_ * std::min(1.0f, 2.0f * w);
+        lr = yr + gL * rlr; li = yi + gL * rli;
+        const float bR = rrr * ur + rri * ui, bI = rri * ur - rrr * ui;            // rR · u*: back to R's own phase
+        rr = yr + gR * bR; ri = yi + gR * bI;
+    };
+    { float z0 = 0.0f, z1 = 0.0f, z2 = 0.0f, z3 = 0.0f;
+      cmix(spL_[0], z0, spR_[0], z1, 0, true); cmix(spL_[1], z2, spR_[1], z3, K - 1, true); }   // DC, Nyquist: real
+    for (int b = 1; b < K - 1; ++b) cmix(spL_[2 * b], spL_[2 * b + 1], spR_[2 * b], spR_[2 * b + 1], b, false);
+    synth_();
 }
 
 void BinauralCoherence::guardStep_(int b0, int b1) {
