@@ -4912,7 +4912,9 @@ const BLOCKABLE = [
   /* ★★★ b101 AUTO INTERFERENCE REMOVAL (the OTH-radar canceller, vibe_periodic_cancel.h) — AUTOMATIC from the benchmark
    *  (airmAuto, the server's vibe_airm_auto.h): on where the box can afford it, off on a Pi 2-class one; ticking or
    *  unticking is the owner's own choice ("wefax+airm" / "wefax-airm"), which always wins. Owner settings only. */
-  { id: "wefax+airm", label: "WEFAX: auto interference removal (OTH radar)", parent: "wefax", on: true },
+  /* ★ b101-triage `iq`: the canceller works on the decoder's IQ tap — an Icom (one demodulated audio channel, caps.iq false)
+   *  has none, so its WEFAX would offer a dead tick (AGENTS.md). Not drawn there; a saved value stays in the config. */
+  { id: "wefax+airm", label: "WEFAX: auto interference removal (OTH radar)", parent: "wefax", on: true, iq: true },
   { id: "ft8",    label: "FT8 / FT4" },
   /* ★ Time signals: one decoder for MSF, DCF77, WWV, WWVB, RWM and JJY — the station is the decoder's own choice. */
   { id: "time",   label: "Time signals (MSF, DCF77, TDF, WWV/WWVB, RWM, JJY)" },
@@ -5136,6 +5138,7 @@ function capSet(k, r) {
  *  (each digital-spots mode, LoRa's "every channel", the DAB label scan, Band's per-mode list) follow their parent —
  *  except an option marked `cap`, which the radio answers for itself (the datalink's 8 MS/s: only where it lists 8 MS/s). */
 function modeCapShown(tree, m) {
+  if (m.iq) { const c = radioCaps(); if (c && c.iq === false) return false; }   // ★ b101 an option that needs the IQ tap
   for (let x = m; x; x = x.parent ? tree.find(y => y.id === x.parent) : null) {
     if (x.node || (x.on && !x.cap) || x.spotMode) continue;
     if (!capMode(x.id)) return false;
