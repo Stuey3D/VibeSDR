@@ -411,6 +411,18 @@ object VibeLocalSDR {
     private external fun nativeSetHeatRule(on: Boolean, atC: Int)
     fun heatSource(): String { ensureLoaded(); return nativeHeatSource() }
     private external fun nativeHeatSource(): String
+    /** ★★★ b101-setup-parity the Setup page's controls that had no hook on Android: Hide DC spike (display only, live; default
+     *  ON), a shared dial's per-listener extras (default ON), DAB own station per listener (-1 the benchmark's rule, 0, 1). */
+    fun setDcSpikeRepair(on: Boolean) { ensureLoaded(); nativeSetDcSpikeRepair(on) }
+    private external fun nativeSetDcSpikeRepair(on: Boolean)
+    fun setSharedExtras(on: Boolean) { ensureLoaded(); nativeSetSharedExtras(on) }
+    private external fun nativeSetSharedExtras(on: Boolean)
+    fun setDabOwnStation(mode: Int) { ensureLoaded(); nativeSetDabOwnStation(mode) }
+    private external fun nativeSetDabOwnStation(mode: Int)
+    /** ★★★ b101-setup-parity Decode everything in range's plan (GET /vibeserver/bgplan's body) with no server running — the
+     *  phone's own screen. lat/lon NaN = the server's place as last set. */
+    fun bgPlan(centre: Double, rate: Double, skip: String, lat: Double, lon: Double): String { ensureLoaded(); return nativeBgPlan(centre, rate, skip, lat, lon) }
+    private external fun nativeBgPlan(centre: Double, rate: Double, skip: String, lat: Double, lon: Double): String
     /** ★★★ …and where its DX log lives (written every ~5 min when changed, and at shutdown). */
     fun setDxLogFile(path: String) { ensureLoaded(); nativeSetDxLogFile(path) }
     private external fun nativeSetDxLogFile(path: String)

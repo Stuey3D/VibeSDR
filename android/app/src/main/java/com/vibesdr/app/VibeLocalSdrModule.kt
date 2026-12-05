@@ -254,6 +254,13 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         try { promise.resolve(VibeLocalSDR.heatSource()) } catch (t: Throwable) { promise.resolve("none") }
     }
 
+    /** ★★★ b101-setup-parity Decode everything in range on the phone's own screen: the server's planner, no server needed
+     *  (the screen is drawn while it is stopped). "" = this build's engine has none. */
+    @ReactMethod
+    fun bgPlan(centre: Double, rate: Double, skip: String, lat: Double, lon: Double, promise: Promise) {
+        try { promise.resolve(VibeLocalSDR.bgPlan(centre, rate, skip, lat, lon)) } catch (t: Throwable) { promise.resolve("") }
+    }
+
     /** ★★ V12 the gallery's disk: free space where it lives and what it holds now (bytes) — the size box says both. */
     @ReactMethod
     fun galleryDisk(promise: Promise) {

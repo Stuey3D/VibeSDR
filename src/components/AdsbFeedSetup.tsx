@@ -53,6 +53,9 @@ export default function AdsbFeedSetup({ C, F, model, onChange, status, error, ke
           </View>
           <Text style={hint}>30005 is the usual Beast port.</Text>
           {sw('Allow any address, not only this network', model.open, (v) => set({ open: v }))}
+          {/* ★★★ b101-setup-parity the Setup page's afServeOwn — the phone has aircraft feed sources too, so its Beast output
+              may carry them or not (vibe_beast.h serveOwn) */}
+          {sw('Only this server\u2019s own radios (not its feeds)', !!model.serveOwn, (v) => set({ serveOwn: v }))}
           <Text style={hint}>
             Off: only this phone and your local network can connect. On: anyone who can reach this port can read it {'—'} only
             for a feeder elsewhere that you run yourself.
@@ -95,6 +98,14 @@ export default function AdsbFeedSetup({ C, F, model, onChange, status, error, ke
                              placeholder={r.preset?.uuid === 'paste' ? 'station UUID from your map.flights station page' : 'station UUID (optional)'}
                              onChangeText={(t) => setRow(i, { uuid: t.trim() })} style={[input, { flex: 1 }]} />
                   {r.preset?.uuid !== 'paste' && key('New', () => setRow(i, { uuid: newUuid() }), `u${i}`)}
+                </View>
+              )}
+              {/* ★★★ b101-setup-parity the page's per-site "own" tick (vibe_beast.h feeds[].own) */}
+              {r.on && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginLeft: 8 }}>
+                  <Text style={{ color: C.textDim, fontFamily: F, fontSize: 12, flex: 1, paddingRight: 12 }}>Only this server{'\u2019'}s own radios (not its feeds)</Text>
+                  <Switch value={!!r.own} onValueChange={(v) => setRow(i, { own: v })} trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb}
+                          accessibilityLabel={`Only this server's own radios to ${r.preset ? r.preset.name : r.host || 'this site'}`} />
                 </View>
               )}
             </View>

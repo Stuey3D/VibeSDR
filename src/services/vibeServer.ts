@@ -92,6 +92,11 @@ export type VibeServerConfig = {
   /** Real bins at deep zoom instead of interpolation. Without it a shared, locked receiver goes
    *  blocky the moment anybody zooms, which is the whole point of the mode. */
   zoomSpectrum?: boolean;
+  /** ★★★ b101-setup-parity the Setup page's Hide DC spike (display only; default ON), a shared dial's per-listener extras
+   *  (default ON) and DAB own station per listener (-1 the benchmark's rule, 0 off, 1 on). VibeServerBoot applies all three. */
+  dcRepair?: boolean;
+  sharedExtras?: boolean;
+  dabOwnStation?: number;
   /** Draw the landing page's 24-hour spectrogram from this radio. Not available when the radio
    *  powers down while idle — it cannot picture a band it is not listening to. */
   spectrogram?: boolean;
@@ -403,6 +408,9 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     askBeforeTuning: cfg.askBeforeTuning ?? false,
     idleKickMin: cfg.idleKickMin ?? 0,
     lockedCentre: cfg.lockedCentre ?? 0,
+    dcRepair: cfg.dcRepair !== false,             // ★★★ b101-setup-parity absent = ON (setDcSpikeRepair)
+    sharedExtras: cfg.sharedExtras !== false,     // ★★★ absent = ON (setSharedExtras)
+    dabOwnStation: cfg.dabOwnStation === 0 || cfg.dabOwnStation === 1 ? cfg.dabOwnStation : -1,   // ★★★ (setDabOwnStation)
     zoomSpectrum: cfg.zoomSpectrum ?? true,   // ★ keep-sharp ON unless the benchmark grades it red (2026-10-29)
     spectrogram: cfg.spectrogram ?? false,
     rawIq: cfg.rawIq ?? 0,

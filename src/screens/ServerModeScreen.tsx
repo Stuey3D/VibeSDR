@@ -60,6 +60,8 @@ const BLOCKABLE: ModeEntry[] = [
   { id: 'rade', label: 'FreeDV: RADE V1', parent: 'freedv' },
   { id: 'm17', label: 'M17 (digital voice)' },
   { id: 'dab', label: 'DAB' }, { id: 'dabScan', label: '', parent: 'dab', node: 'dabScan' },
+  // ★★★ b101-setup-parity DAB own station per listener — the Setup page's dabOwnRow node under DAB (not a switch of its own)
+  { id: 'dabOwn', label: '', parent: 'dab', node: 'dabOwn' },
   { id: 'rtty', label: 'RTTY (and RTTY AUTO)' }, { id: 'navtex', label: 'NAVTEX' },
   { id: 'wefax', label: 'WEFAX' }, { id: 'sstv', label: 'SSTV' },
   /* ★★★ b101 AUTO INTERFERENCE REMOVAL (the OTH-radar canceller) — AUTOMATIC from the benchmark (airmAutoFrom); a press is
@@ -267,7 +269,7 @@ function modeOffAncestor(tree: ModeEntry[], id: string, off: Set<string>): ModeE
 /** ★ What an Icom can never offer, so its server screen never offers to block it (the rest work on its audio). Band spots
  *  need IQ, which an Icom's audio is not; ISM / LoRa / NDB / AIS / ADS-B / DRM / tone ID need IQ too; the Icom
  *  demodulates the AM family itself. */
-const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'lora-meshlog', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
+const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'dabOwn', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'lora-meshlog', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
   'avdata', 'avdata+text', 'avdata+8m', 'ais+8m', 'sondes', 'vormap',
   'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb'];
 import {
@@ -322,6 +324,7 @@ import { androidIcomFacts, icomAskForAudio, type AndroidIcomFacts, type AndroidC
 import { advertiseServer, stopAdvertiseRtlTcp } from '../services/mdns';
 import { keepAvailLocal, keepGate, keepMirror, keepMigrate, keepName, keepParse, keepSatWords, keepRateWords, keepBase, keepModeSwitch, singleOptionsLocal, singleFromTicks, singleWords, MAP_AVMAR, MAP_AMATEUR, KEEP_GROUP_WORDS, type KeepMap,
          keepBgMigrate, keepBgNormal, keepMapKeepMirror, keepIsmOrder, keepIsmDefault, keepIsCombo } from '../utils/keepRun';
+import { dabOwnText } from '../utils/dabOwnStation';   // ★★★ b101-setup-parity
 import { rateGuardIsBad, rateGuardLine, type RateGuardState } from '../services/rateGuard';
 import * as NM from '../utils/newModes';   // ★★★ beta96 new modes off on a restricted radio
 // ★★★ beta96 SERVER CHOICE (b96-serverchoice, docs/v12/SERVER-CHOICE.md): START/STOP at the top, the device-only password /
@@ -502,6 +505,10 @@ const K = {
   decoderMax: 'vs_decodermax',
   rttySkimWorkers: 'vs_rttyskimworkers',   // ★ V12 the RTTY skimmer's search workers (0 = this device's default)
   lockedCentre: 'vs_lockedcentre', zoomSpectrum: 'vs_zoomspec', spectrogram: 'vs_spectrogram',
+  /** ★★★ b101-setup-parity (Stuart 12-05: full Setup parity on phone, TV and web) the Setup page's Hide DC spike, a shared
+   *  dial's per-listener extras (both absent = ON, Linux's defaults) and DAB own station per listener (absent = -1, the
+   *  benchmark's rule) — RadioConfig dcRepair / sharedExtras / dabOwnStation. */
+  dcRepair: 'vs_dcrepair', sharedExtras: 'vs_sharedextras', dabOwnStation: 'vs_dabown',
   idleGrace: 'vs_idlegrace', alwaysOn: 'vs_alwayson', antenna: 'vs_antenna', antennaIcon: 'vs_antennaicon', antSwitch: 'vs_antswitch', antRanges: 'vs_antranges', antFilters: 'vs_antfilters',
   antNames: 'vs_antnames', antPorts: 'vs_antports',
   antCover: 'vs_antcover',   // ★★ b101 the Setup page's ANTENNA PORTS group (`antennaPorts` JSON: coverage, order, auto) — kept, never edited here   // ★ V12 per-port names, and the ports the radio last listed
@@ -722,6 +729,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   //   moment somebody zooms reads as a poor receiver rather than as a setting nobody switched on.
   //   The cost is a little CPU, which is the trade the label now states.
   const [zoomSpec, setZoomSpec]     = useState(true);
+  /** ★★★ b101-setup-parity Hide DC spike / the shared dial's extras (ON) and DAB own station (-1 = the benchmark's rule). */
+  const [dcRepair, setDcRepair] = useState(true);
+  const [sharedExtras, setSharedExtras] = useState(true);
+  const [dabOwnStation, setDabOwnStation] = useState(-1);
+  const [dabOwnN, setDabOwnN] = useState(0);   // ★ the benchmark's dabStations.n (0 = not measured)
   const [spectrogram, setSpectrogram] = useState(false);
   /** Power down the radio when nobody is listening. ON by default; it never releases the dongle. */
   /* ★ OFF by default on a TELEVISION (Stuart, 2026-09-19): mains-powered, so parking saves nothing worth having,
@@ -956,6 +968,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
 
   const applyBench = React.useCallback((j: any, firstSetup: boolean) => {
     setBenchRows(Array.isArray(j?.rows) ? j.rows : []);
+    setDabOwnN(Number(j?.dabStations?.n) > 0 ? Number(j.dabStations.n) : 0);   // ★★★ b101-setup-parity DAB own station's note
     setBenchProfiles(benchProfileBlocks(j));
     setBenchSec(Number(j?.benchSec) > 0 ? Number(j.benchSec) : 0);
     if (!j || !firstSetup) return;
@@ -2065,6 +2078,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           // ★ Absent means "never chosen", which must read as the DEFAULT (on) and not as off —
           //   the same trap as any stored boolean whose default is true.
           { const z = s(K.zoomSpectrum); if (z) setZoomSpec(z === '1'); }
+          // ★★★ b101-setup-parity absent = ON (dcRepair, sharedExtras), absent = -1 (dabOwnStation)
+          { const v = s(K.dcRepair); if (v) setDcRepair(v !== '0'); }
+          { const v = s(K.sharedExtras); if (v) setSharedExtras(v !== '0'); }
+          { const v = s(K.dabOwnStation); if (v === '0' || v === '1' || v === '-1') setDabOwnStation(Number(v)); }
           // ★ Absent = refuse, the server's own default — an older install must not read as "allow".
           { const o = s(K.oneRadioPerIp); if (o) setOneRadioPerIp(o === '1'); }
           setSpectrogram(s(K.spectrogram) === '1');
@@ -2848,6 +2865,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const live = useRef<any>({});
   live.current = {
     limitSoft, askFirst, idleKick, lockedCentre, zoomSpec, spectrogram, idleGrace, alwaysOn,
+    dcRepair, sharedExtras, dabOwnStation,   // ★★★ b101-setup-parity
     antenna, antennaIcon, landingMsg, landingUrl, landingLbl, rawIq, rawIqMax, rawIqLanMaxHz,
     landingDabCh, landingDabSid, landingDabSvc, radioLabel, decoderMax, rttySkimWorkers, antSwitch, antRanges, antFilters, antNames, antCover,
     landingAdsb, adsbKeep, fmDef, mapOn, mapModes, mapKeep, mapWhich, bgWhole, singleSend: singleEff || singleMode,
@@ -2984,6 +3002,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       : {}),
     // ★ Sent in EVERY mode — see the ZOOM DETAIL card's note.
     zoomSpectrum: live.current.zoomSpec,
+    // ★★★ b101-setup-parity (VibeServerBoot: setDcSpikeRepair / setSharedExtras / setDabOwnStation)
+    dcRepair: live.current.dcRepair, sharedExtras: live.current.sharedExtras, dabOwnStation: live.current.dabOwnStation,
     gainLimits, gainLocks, gainSplits, gainCurves, restGain, agcLock,
     // ★ The per-band IF filter — only a dongle has the filter it sets, so nothing is sent for others.
     ifBwLimits: isRtl ? ifBwLimits : '',
@@ -3094,6 +3114,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.decoderMax, String(live.current.decoderMax)], [K.rttySkimWorkers, String(live.current.rttySkimWorkers)],
       [K.lockedCentre, String(live.current.lockedCentre)],
       [K.zoomSpectrum, live.current.zoomSpec ? '1' : '0'], [K.spectrogram, live.current.spectrogram ? '1' : '0'],
+      [K.dcRepair, live.current.dcRepair ? '1' : '0'], [K.sharedExtras, live.current.sharedExtras ? '1' : '0'], [K.dabOwnStation, String(live.current.dabOwnStation)],
       [K.idleGrace, String(live.current.idleGrace)], [K.alwaysOn, live.current.alwaysOn ? '1' : '0'], [K.antenna, live.current.antenna], [K.antennaIcon, live.current.antennaIcon], [K.antSwitch, JSON.stringify(live.current.antSwitch)], [K.antRanges, live.current.antRanges], [K.antFilters, live.current.antFilters],
       [K.antNames, live.current.antNames], [K.antCover, live.current.antCover],
       [K.allowRanges, allowRanges], [K.blockRanges, blockRanges],
@@ -5878,6 +5899,45 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                         + 'rather than recomputed.'}
                   </Text>
                 </View>
+                {/* ★★★ b101-setup-parity (Stuart 12-05: "The setup screens need full feature parity regardless if on the phone tv
+                    or web") HIDE DC SPIKE — the Setup page's row (vibe_dc_bin_repair.h, display only, live), drawn only where
+                    the page draws it (dcSpikeDriver: an RTL, an RSP, a HackRF, an Airspy = hasHwSetup) — AGENTS.md: no
+                    dead control on an HF+ or an Icom. The same words as the page. */}
+                {hasHwSetup && (
+                <View style={[styles.card, { borderColor: C.border }]}>
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12, textAlign: 'left', marginLeft: 0 }]}>
+                      Hide DC spike
+                    </Text>
+                    <Switch value={dcRepair} onValueChange={(v) => { setDcRepair(v); void AsyncStorage.setItem(K.dcRepair, v ? '1' : '0'); }}
+                      trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+                  </View>
+                  <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
+                    Most SDRs show a narrow spike in the middle of their spectrum. It comes from the radio itself: it mixes the
+                    signal straight down to zero frequency, and tiny mismatches between its two signal paths (I and Q) leave a
+                    small offset that shows up exactly at the tuned centre. VibeSDR already tunes the radio slightly to one side
+                    of where you are listening, so the spike never lands on the station you hear. This also hides it from the
+                    spectrum and waterfall, by filling that one spot in from the signal either side. Switch it off if you
+                    would rather see the raw display.
+                  </Text>
+                </View>)}
+                {/* ★★★ b101-setup-parity A SHARED DIAL'S PER-LISTENER EXTRAS (sharedExtras) — off the locked range only, as the
+                    page (a locked range has no one dial to share). The page's words. */}
+                {radioUseEff !== 'locked' && (
+                <View style={[styles.card, { borderColor: C.border }]}>
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12, textAlign: 'left', marginLeft: 0 }]}>
+                      Noise reduction for older apps, and each listener's own noise blanker
+                    </Text>
+                    <Switch value={sharedExtras} onValueChange={(v) => { setSharedExtras(v); void AsyncStorage.setItem(K.sharedExtras, v ? '1' : '0'); }}
+                      trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+                  </View>
+                  <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
+                    On one dial: older VibeSDR apps share one noise reduction made here, and a listener who wants the noise
+                    blanker the other way gets a second copy of the audio. Costs a little CPU; off, older apps have no noise
+                    reduction here and the noise blanker is the dial's, for everyone.
+                  </Text>
+                </View>)}
 
   </>) : null;
   const secBody_whereTune = (advanced && radioUseEff === 'single') ? (<>
@@ -6056,6 +6116,31 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                               setDabScanLabels(v); AsyncStorage.setItem(K.dabScanLabels, String(v));
                               (NativeModules as any).VibeLocalSDR?.setDabScanLabels?.(v);   // ★★ applied now as well as saved
                             }} />
+                        </View>
+                      );
+                    }
+                    if (m.node === 'dabOwn') {
+                      /* ★★★ b101-setup-parity DAB: EACH LISTENER THEIR OWN STATION (RadioConfig::dabOwnStation; the Setup page's
+                       *  select and note, utils/dabOwnStation.ts the same rule as its dabOwnText). Greyed with DAB. */
+                      const limit = Math.max(1, parseInt(usersText, 10) || 1);
+                      const pick = (v: number) => { setDabOwnStation(v); void AsyncStorage.setItem(K.dabOwnStation, String(v)); };
+                      return (
+                        <View key={m.id} style={{ flexBasis: '100%', gap: 6, opacity: inert ? 0.45 : 1 }}>
+                          <Text style={[styles.hint, { color: C.text, fontFamily: F }]}>DAB: each listener their own station</Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                            {([[-1, 'As the benchmark says'], [1, 'On'], [0, 'Off']] as [number, string][]).map(([v, l]) => (
+                              <TouchableOpacity key={v} disabled={!!inert} onPress={() => pick(v)}
+                                style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1,
+                                         borderColor: dabOwnStation === v ? C.keyBorderAct : C.keyBorder }}>
+                                <Text style={{ color: dabOwnStation === v ? C.keyAct : C.key, fontFamily: F, fontSize: 12 }}>{l}</Text>
+                              </TouchableOpacity>))}
+                          </View>
+                          <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+                            On, every listener on a shared dial can pick their own station inside the multiplex, and the rest keep
+                            theirs. Listeners on the same station share one decode. The multiplex itself stays shared. Off, a pick
+                            changes the station for everyone, as before.
+                          </Text>
+                          <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>{dabOwnText(dabOwnStation, dabOwnN, limit)}</Text>
                         </View>
                       );
                     }

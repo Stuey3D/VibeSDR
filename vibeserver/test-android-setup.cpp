@@ -181,6 +181,7 @@ int main(int argc, char** argv) {
         "serverLocation":{"mode":"manual","lat":52.25,"lon":-0.9,"label":"Moulton","country":"GB","moving":true},
         "publicName":"Moulton V4","publicShareSec":86400,"publicOnTour":true,"webServer":true,"compressAudio":false,"advanced":true,
         "radioLabel":"V4 on the mast","antenna":"Discone","maxUsers":4,"askBeforeTuning":true,"zoomSpectrum":false,
+        "dcRepair":false,"sharedExtras":false,"dabOwnStation":1,
         "radioUse":"locked","lockedCentre":100000000,"spectrogram":true,
         "centerFreq":198000,"mode":"am","sessionLimitMin":30,"sessionLimitSoft":true,"idleKickMin":10,"nbWide":2,
         "vfoB":0,"idleGraceSec":120,"alwaysOn":true,"pin":"123456","adminPassword":"never-on-the-page",
@@ -449,7 +450,8 @@ int main(int argc, char** argv) {
             {"androidWebServer","a:webServer"},{"androidCompress","a:compressAudio"},{"androidAdvanced","a:advanced"},
             {"radioName","r:label"},{"antenna","r:antenna"},{"radioPin","r:pin"},{"radioPinClear","r:pin"},{"users","r:users"},
             {"askFirst","r:askBeforeTuning"},{"modeSingle","r:mode"},{"modeLocked","r:mode"},{"lockFreq","r:lockFreq"},
-            {"zoomSpectrum","r:zoomSpectrum"},{"landingFreq","r:landingFreq"},{"demodMode","r:demodMode"},
+            {"zoomSpectrum","r:zoomSpectrum"},{"dcRepair","r:dcRepair"},{"sharedExtras","r:sharedExtras"},{"dabOwnStation","r:dabOwnStation"},   // ★★★ b101-setup-parity
+            {"landingFreq","r:landingFreq"},{"demodMode","r:demodMode"},
             {"sessionLimit","r:sessionLimitMin"},{"sessionLimitMode","r:sessionLimitSoft"},{"idleKick","r:idleKickMin"},
             {"nbWide","r:nbWide"},{"vfoB","r:vfoB"},{"idleGrace","r:idleGrace"},{"spectrogram","r:spectrogram"},
             {"rate","r:rate"},{"rateLock","r:rateLock"},{"maxFps","r:maxFps"},{"modeBlockList","r:blockedModes"},{"radioUseGeneral","r:singleMode"},{"radioUseSingle","r:singleMode"},{"singlePick","r:singleMode"},{"bandModeList","r:blockedModes"},{"newModesPolOn","r:blockedModes"},{"newModesPolOff","r:blockedModes"},
@@ -465,7 +467,7 @@ int main(int argc, char** argv) {
             {"adsbLandOn","r:landingAdsb"},{"adsbKeep","r:adsbKeepRunning"},{"mapLandOn","r:landingMap"},{"mapLandWhich","r:landingMap"},{"mapModeList","r:landingModes"},
             {"landKindPlain","r:landingMap"},{"landKindDab","r:landingDabChannel"},{"landKindMap","r:landingMap"},   // ★★★ b96-bgsplit
             {"bgKindManual","r:bgMode"},{"bgKindWhole","r:bgMode"},{"bgModeList","r:bgMode"},{"singleWindow","r:mode"},{"modeSingleUse","r:singleMode"},
-            {"afServe","r:adsbFeed"},{"afPort","r:adsbFeed"},{"afOpen","r:adsbFeed"},{"afPush","r:adsbFeed"},   // ★★ beta96
+            {"afServe","r:adsbFeed"},{"afPort","r:adsbFeed"},{"afOpen","r:adsbFeed"},{"afPush","r:adsbFeed"},{"afServeOwn","r:adsbFeed"},   // ★★ beta96
             {"fmDeemph","r:fmDeemph"},{"fmStereo","r:fmStereo"},{"fmNr","r:fmNr"},{"fmIms","r:fmIms"},{"fmCeq","r:fmCeq"},
             {"fmAutoBw","r:fmAutoBw"},{"fmNb","r:fmNb"},{"fmReturn","r:fmRemember"},{"fmRemember","r:fmRemember"},
             {"antRangePreset","r:antennaRanges"},{"antFilterPreset","r:antennaFilters"},{"antPortNames","r:antennaNames"},{"antAuto","r:antennaPorts"},{"antAutoRows","r:antennaPorts"},{"antReturn","r:antennaPorts"},{"antHfDual","r:antennaPorts"},{"antBlocks","r:antennaRanges"},{"antRanges","r:antennaRanges"},{"antFilters","r:antennaFilters"},   // ★ beta96 the row containers (Stuart 11-26)

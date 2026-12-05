@@ -80,6 +80,9 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'maxUsers',         storage: 'vs_maxusers',        enc: 'num' },
   { native: 'askBeforeTuning',  storage: 'vs_askfirst',        enc: 'bool01' },
   { native: 'zoomSpectrum',     storage: 'vs_zoomspec',        enc: 'bool01' },
+  { native: 'dcRepair',         storage: 'vs_dcrepair',        enc: 'bool01' },   // ★★★ b101-setup-parity Hide DC spike
+  { native: 'sharedExtras',     storage: 'vs_sharedextras',    enc: 'bool01' },   // ★★★ b101-setup-parity a shared dial's extras
+  { native: 'dabOwnStation',    storage: 'vs_dabown',          enc: 'num' },      // ★★★ b101-setup-parity DAB own station (-1/0/1)
   { native: 'radioUse',         storage: 'vs_radiouse',        enc: 'str' },
   { native: 'lockedCentre',     storage: 'vs_lockedcentre',    enc: 'num' },
   { native: 'spectrogram',      storage: 'vs_spectrogram',     enc: 'bool01' },

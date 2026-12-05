@@ -1924,6 +1924,26 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeHeatSource(JNIEnv* env, jobject) {
     return env->NewStringUTF(vibe::LocalSdrShim::heatSource().c_str());
 }
+// ★★★ b101-setup-parity (Stuart 12-05: "The setup screens need full feature parity regardless if on the phone tv or web") —
+//    the Setup page's controls that had no engine hook on Android (check-remote-keys NOT_ON_ANDROID): Hide DC spike, a shared
+//    dial's per-listener extras, DAB own station per listener — main.cpp's setters, one process, applied by VibeServerBoot.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetDcSpikeRepair(JNIEnv*, jobject, jboolean on) {
+    vibe::LocalSdrShim::setDcSpikeRepair(on == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetSharedExtras(JNIEnv*, jobject, jboolean on) {
+    vibe::LocalSdrShim::setVibeServerSharedExtras(on == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetDabOwnStation(JNIEnv*, jobject, jint mode) {
+    vibe::LocalSdrShim::instance().setDabOwnStation(mode < -1 ? -1 : mode > 1 ? 1 : (int)mode);
+}
+// ★★★ b101-setup-parity Decode everything in range's plan for the phone's own screen (drawn while the server is stopped)
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeBgPlan(JNIEnv* env, jobject, jdouble centre, jdouble rate, jstring skip, jdouble lat, jdouble lon) {
+    return env->NewStringUTF(vibe::LocalSdrShim::bgPlanJson((double)centre, (double)rate, jstr(env, skip), (double)lat, (double)lon).c_str());
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetDxLogFile(JNIEnv* env, jobject, jstring path) {
     vibe::LocalSdrShim::setDxLogFile(jstr(env, path));

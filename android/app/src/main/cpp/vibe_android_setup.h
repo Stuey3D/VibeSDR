@@ -311,6 +311,14 @@ inline const std::vector<Control>& controlTable() {
         { "users askFirst",                              D_ANY,   P_ADV },
         { "modeSingle modeLocked lockFreq",              D_RADIO, P_ADV },
         { "zoomSpectrum",                                D_RADIO, 0 },
+        // ★★★ b101-setup-parity (Stuart 12-05: "full feature parity regardless if on the phone tv or web") — were NOT_ON_ANDROID
+        //    ("the phone's engine keeps it ON, no switch"): Hide DC spike only where the page draws it (dcSpikeDriver: an RTL,
+        //    an RSP, a HackRF, an Airspy = D_HWSETUP); a shared dial's per-listener extras on every radio but an Icom (the page
+        //    hides it on a locked range itself); DAB own station per listener (the modes tree's DAB node, where DAB runs).
+        //    VibeServerBoot: setDcSpikeRepair / setSharedExtras / setDabOwnStation.
+        { "dcRepair",                                    D_HWSETUP, 0 },
+        { "sharedExtras",                                D_RADIO, 0 },
+        { "dabOwnStation",                               D_RADIO, 0 },
         { "landingFreq demodMode",                       D_RADIO, 0 },
         { "sessionLimit sessionLimitMode idleKick",      D_ANY,   0 },
         { "nbWide vfoB",                                 D_RADIO, 0 },
@@ -351,7 +359,7 @@ inline const std::vector<Control>& controlTable() {
         //    no row the whole block was pruned. #spBirds / #spXpdr are the containers of generated ticks with no ids. Lite too.
         { "hwSatPass spOn spMinEl spMeteor spOrbcomm spFirst spBirds spXpdr spSkim spSkimMode spSkimIq", D_RADIO, 0 },   // ★★★ beta97 the satellite skimmer
         { "dxOn dxWait dxBands dxRaster dxOirt dxExt dxViewAdmin", D_RADIO, 0 },
-        { "afServe afPort afOpen afPush",                D_RADIO, 0 },   // ★★ V12 beta96 flight trackers (the phone's adsbFeed; the page's adsbShare)
+        { "afServe afPort afOpen afPush afServeOwn",     D_RADIO, 0 },   // ★★★ b101-setup-parity + "only this server's own radios" (adsbFeed serveOwn — the phone has feed sources too)   // ★★ V12 beta96 flight trackers (the phone's adsbFeed; the page's adsbShare)
         { "rawIqOn rawIqLan rawIqStreams rawIqLocalOnly", D_RADIO, P_NOT_LITE },
         { "rspVibeAgc rfNotch dabNotch rspAmNotch rspHdr rspExtRef rspDabDecim rfAgc autoNotch userNotch "
           "dabAgcOverride dabAgcTarget agcSet agcSetLock", D_RSP, 0 },
@@ -556,6 +564,10 @@ inline std::string pageConfig(const std::string& raw) {
     r.set("users", J::num(std::max(1.0, numOr(S("maxUsers"), 1))));
     r.set("askBeforeTuning", J::boolean(boolOr(S("askBeforeTuning"), false)));
     r.set("zoomSpectrum", J::boolean(boolOr(S("zoomSpectrum"), true)));
+    // ★★★ b101-setup-parity Hide DC spike, the shared dial's extras (absent = ON, Linux's defaults), DAB own station (absent = -1)
+    r.set("dcRepair", J::boolean(boolOr(S("dcRepair"), true)));
+    r.set("sharedExtras", J::boolean(boolOr(S("sharedExtras"), true)));
+    { const double d = numOr(S("dabOwnStation"), -1); r.set("dabOwnStation", J::num(d == 0 || d == 1 ? d : -1)); }
     // ★ The landing: the phone sends centerFreq + mode only when the owner chose one (0 = "say nothing").
     r.set("landingFreq", J::num(numOr(S("centerFreq"), 0)));
     r.set("demodMode", J::str(strOr(S("mode"), "am")));
@@ -842,6 +854,9 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
         num(r, "users", "maxUsers", 1, 50);
         flag(r, "askBeforeTuning", "askBeforeTuning");
         if (on("zoomSpectrum")) flag(r, "zoomSpectrum", "zoomSpectrum");
+        if (on("dcRepair")) flag(r, "dcRepair", "dcRepair");               // ★★★ b101-setup-parity
+        if (on("sharedExtras")) flag(r, "sharedExtras", "sharedExtras");
+        if (on("dabOwnStation")) num(r, "dabOwnStation", "dabOwnStation", -1, 1);
         if (on("landingFreq")) if (const J* v = r->get("landingFreq"); v && v->t == J::Num) {
             if (v->n > 0) {
                 p.set("centerFreq", J::num(std::round(v->n)));

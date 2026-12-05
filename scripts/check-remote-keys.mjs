@@ -136,7 +136,6 @@ const NOT_ON_ANDROID = {
   tunnelResume: 'resume the tunnel — the phone\'s tunnel follows its own start (androidPrune hides it on purpose)',
   batteryResumeAt: 'battery resume — derived on the phone as pause + 20 (androidPrune hides it on purpose)',
   homeLocator: 'On tour\'s home box — a phone\'s home IS its place, which follows its moves (VibeTunnel.setTour)',
-  afServeOwn: 'the "only this server\'s own radios" switch for Beast output — not on the phone\'s ADS-B card yet (docs/v12/ADSB-FEED.md)',
   // multi-radio boxes and radios the app cannot serve
   rtlSerialNow: 'the RTL serial that tells several radios apart — a phone serves one radio',
   serialA: 'a radio serial on a multi-radio box — a phone serves one radio',
@@ -150,11 +149,9 @@ const NOT_ON_ANDROID = {
   usrpRxBw: 'USRP — UHD is not built for Android',
   usrpImgName: 'USRP FPGA image — UHD is not built for Android',
   usrpImgFile: 'USRP FPGA image upload — UHD is not built for Android',
-  // engine defaults the phone keeps, with no switch there yet
+  // ★★★ b101-setup-parity dcRepair, sharedExtras, dabOwnStation and afServeOwn are no longer here: each is a row of the
+  //     phone's table, a switch on its screen and applied by VibeServerBoot. What stays: the phone keeps it in another place.
   autoPpm: 'auto-PPM — on by default; its switch lives in the radio menu (hwinfo afc), not the server page',
-  dabOwnStation: 'DAB own station per listener — the phone follows the benchmark rule; owner override queued (docs/v12/DAB-OWN-STATION.md)',
-  dcRepair: 'Hide DC spike — the phone\'s engine keeps it ON (g_dcRepairOn, the Linux default); no switch on the phone yet (audit 12-05 item 7)',
-  sharedExtras: 'a shared dial\'s per-listener extras — the phone\'s engine keeps them ON (the Linux default); no switch on the phone yet (audit 12-05 item 7)',
 };
 {
   const PAGE = rd('android/app/src/main/cpp/vibe_setup_page.h');

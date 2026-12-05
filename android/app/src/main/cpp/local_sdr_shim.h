@@ -459,6 +459,12 @@ public:
     /** What the heat rule reads on THIS device: "sensor" (a CPU °C the owner's number is judged against), "status"
      *  (Android's own thermal status — the number is not used), or "none" (it can never trigger here). */
     static std::string heatSource();
+    /** ★★★ b101-setup-parity (Stuart 12-05: "full feature parity regardless if on the phone tv or web") DECODE EVERYTHING IN
+     *  RANGE's plan for the phone's OWN screen, which is drawn while the server is stopped (so GET /vibeserver/bgplan has
+     *  nobody to answer it): the same vibe::bg::everything::planFromQuery the endpoint runs, tables in, JSON out — no radio.
+     *  lat/lon = the owner's place (the region's 2 m APRS channel); NaN = the server's own place as last set. `skip` = the
+     *  owner's unticked keys, comma-separated. The answer is the endpoint's body, word for word. */
+    static std::string bgPlanJson(double centreHz, double rateHz, const std::string& skip, double lat, double lon);
     /** ★★ …and the OTHER radio processes' live rows (a front door, or a radio behind one — the gallery is the machine's):
      *  JSON objects joined by commas, each already carrying its "via" (/r/<id>). Set by main.cpp; unset = none. */
     using GalleryLivePeersFn = std::function<std::string()>;

@@ -37,7 +37,8 @@ const TABLE = [
   N(['setupCode', 'codePw', 'codePw2', 'codeRemote'], 'the one-time setup code\'s sign-in, first admin password and Finish (remote access) — the page\'s door for setting a TV or phone up from another device; on the device the screen itself is the setup and sets these'),
   N(['wifiIgnore', 'apSsid', 'apPsk', 'wifiCountry', 'sshPass', 'sshPass2'], 'Pocket (Pi image) Wi-Fi, hotspot and SSH — Android owns its own network'),
   N(['winAutoOn'], 'Start with Windows — a Windows server\'s own Scheduled Task / sign-in list; the card shows only on Windows'),
-  N(['dabOwnStation'], 'DAB own station per listener (V12 2026-11-16): the phone\'s server follows the benchmark rule (on when N >= its user limit); the owner override is not on the app\'s screen yet — queued, see docs/v12/DAB-OWN-STATION.md'),
+  // ★★★ b101-setup-parity (Stuart 12-05: full Setup parity) DAB own station — the screen's modes tree, under DAB (dabOwn node)
+  P(['dabOwnStation'], 'DAB: each listener their own station', 'dabOwnStation'),
   N(['cpuGovernor'], 'Linux cpufreq governor — an Android app cannot set one'),
   // ★★★ b101 the owner's heat rule (Setup › CPU, beside the governor) — PORTED 12-05 (audit item 2): the screen's DECODERS AT ONCE
   //     card, VibeServerBoot's setHeatRule. It reads the CPU sensor where Android lets an app read one (TV boxes, older
@@ -57,7 +58,8 @@ const TABLE = [
   // ★★ V12 beta96 SERVER-LEVEL AIRCRAFT FEED SOURCES (vibe_feeds.h) — the screen's AIRCRAFT FEEDS card (components/AircraftFeedsSetup),
   //    VibeServerBoot's setAircraftFeeds; the Beast output's own-only switch rides the phone's one adsbFeed blob
   P(['feedFind', 'feedFmt', 'feedDir', 'feedAddr', 'feedPort', 'feedLabel', 'feedName', 'feedOffsite'], 'Add aircraft feed', 'aircraftFeeds'),   // ★★ b96-2 feedOffsite: "Not at this site"
-  N(['afServeOwn'], 'the "only this server\'s own radios" switches (Beast output and each site) are not on the phone\'s card yet: with feed sources on the phone, its Beast output and pushes send its radio\'s aircraft AND its ADS-B feeds\' (beta96, docs/v12/ADSB-FEED.md RESUME HERE)'),
+  // ★★★ b101-setup-parity the Beast output's own-only switch (and each site's) — inside the phone's one adsbFeed blob
+  P(['afServeOwn'], 'Only this server\\u2019s own radios (not its feeds)', 'adsbFeed'),
   // ★★ V12 beta96 the standalone AIR & SEA map's limits — the screen's AIR & SEA MAP card (AirSeaMapLimits), setAirSeaViewers
   P(['mapViewers', 'mapTimeMin'], 'Map viewers', 'mapViewers'),
   // ★★ b101 LIVE NOW's limit (vibe_gallery_live.h) — the same card's "Live gallery viewers" (AirSeaMapLimits), setGalleryLiveViewers
@@ -77,8 +79,9 @@ const TABLE = [
   // ★ b101 the Antenna ports card (coverage / preference / auto) — on the remote Setup page only (table row antAuto…)
   N(['antAuto', 'antReturn', 'antHfDual'], 'the Antenna ports card (b101 — coverage, preference order, automatic switching) is set on the phone\'s remote Setup page (vibe_android_setup.h table, antennaPorts); the app\'s own screen has no editor for it yet'),
   // ★★ b101 display/CPU extras the phone's engine keeps at their defaults (audit item 7)
-  N(['dcRepair'], 'Hide DC spike (b101) — on the phone\'s server the engine keeps it ON (local_sdr_shim g_dcRepairOn, the Linux default); no switch on the phone yet (audit 12-05 item 7)'),
-  N(['sharedExtras'], 'a shared dial\'s per-listener extras (b101) — on the phone\'s server the engine keeps them ON (the Linux default); no switch on the phone yet (audit 12-05 item 7)'),
+  // ★★★ b101-setup-parity (were audit 12-05 item 7) — the ZOOM DETAIL group's two new cards; VibeServerBoot setDcSpikeRepair / setSharedExtras
+  P(['dcRepair'], 'Hide DC spike', 'dcRepair'),
+  P(['sharedExtras'], 'Noise reduction for older apps, and each listener', 'sharedExtras'),
   N(['rx888AgcTarget'], 'RX888 VibeAGC level — the RX888 is served by rx888_source on 64-bit Linux only; it is not in the app\'s CMakeLists, so no RX888 can be served from a phone'),
   N(['usrpRxBw', 'usrpImgName', 'usrpImgFile'], 'USRP — UHD is not built for Android (usrp_source.cpp is not in the app\'s CMakeLists); no USRP can be served from a phone'),
   // ★ the external antenna switch: ported (components/AntennaSwitchSetup) behind the SAME gate as the Setup page's

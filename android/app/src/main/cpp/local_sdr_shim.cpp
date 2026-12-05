@@ -49722,6 +49722,21 @@ void LocalSdrShim::setGalleryLiveViewers(int maxViewers) {
     g.setMax(maxViewers);
     LOGI("gallery LIVE NOW: at most %d viewers%s", maxViewers, maxViewers ? "" : " (no limit)");
 }
+std::string LocalSdrShim::bgPlanJson(double centreHz, double rateHz, const std::string& skip, double lat, double lon) {
+    // ★★★ b101-setup-parity the endpoint's query, built here, so the phone's screen and the page read ONE planner
+    if (!std::isfinite(lat) || !std::isfinite(lon)) { lat = g_bgLat.load(); lon = g_bgLon.load(); }
+    std::string q = "GET /vibeserver/bgplan?centre=" + std::to_string((long long)std::llround(centreHz))
+                  + "&rate=" + std::to_string((long long)std::llround(rateHz)) + "&all=1";
+    std::string sk;   // ★ every key percent-encoded: planFromQuery's queryParam decodes it, so no key can break the line
+    for (char c : skip.substr(0, 16000)) {
+        if (std::isalnum((unsigned char)c) || c == ',' || c == ':' || c == '.' || c == '-' || c == '_') sk += c;
+        else { char h[4]; std::snprintf(h, sizeof h, "%%%02X", (unsigned)(unsigned char)c); sk += h; }
+    }
+    if (!sk.empty()) q += "&skip=" + sk;
+    q += " HTTP/1.1";
+    const double aprs = (std::isfinite(lat) && std::isfinite(lon)) ? vibeaprs::regionalHz(lat, lon) : 144.800e6;
+    return vibe::bg::everything::planFromQuery(q, aprs, {});
+}
 void LocalSdrShim::setHeatRule(bool on, int atC) {
     const int at = vibethermal::clampRuleC(atC);
     const bool was = vibethermal::ruleOn().exchange(on);
