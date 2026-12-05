@@ -9,6 +9,7 @@
 #include "vibe_rx888_caps.h"
 #include "vibe_rx888_dsp.h"
 #include "vibe_rx888_fx3.h"
+#include "vibe_health.h"   // ★ b101 rate-step: the USB slot an under-delivery lights
 
 #include <algorithm>
 #include <chrono>
@@ -651,9 +652,30 @@ int main() {
         // the plan: what each link offers, what runs for each saved rate
         auto has = [](const std::vector<double>& v, double x) { for (double r : v) if (std::fabs(r - x) < 1) return true; return false; };
         const auto p3 = rx888::ratePlan(4, 32.4e6), p3w = rx888::ratePlan(4, 64.8e6), p3r = rx888::ratePlan(4, 8.1e6);
-        ok(p3.adcHz == 64.8e6 && p3w.adcHz == 129.6e6 && p3r.adcHz == 64.8e6 && !p3.limited && p3.note.empty()
-           && p3.adcRates.size() == 2 && !has(p3.adcRates, 16.2e6),
-           "USB 3: the saved rate runs; a reduced rate saved on USB 2 runs the normal default; no reduced rate offered");
+        /* ★★ b101 rate-step (Stuart 12-05: "yes offer all rates for the rx888"): USB 3 offers all four, the normal pair
+         *  first (default 64.8 unchanged), then 16.2 / 8.1 as CPU savers — a reduced rate chosen there runs, with the
+         *  link-neutral alias words */
+        ok(p3.adcHz == 64.8e6 && p3w.adcHz == 129.6e6 && p3r.adcHz == 16.2e6 && !p3.limited && p3.note.empty()
+           && p3.adcRates.size() == 4 && p3.adcRates[0] == 64.8e6 && p3.adcRates[1] == 129.6e6 && p3.adcRates[2] == 16.2e6 && p3.adcRates[3] == 8.1e6,
+           "USB 3: all four offered (64.8 default, 129.6, then the CPU savers 16.2 / 8.1); the saved rate runs; no note at a full rate");
+        for (int sp : {0, 4, 5, 6}) {
+            const auto lp = rx888::linkPlan(sp);
+            ok(lp.ok && !lp.limited && lp.rates.size() == 4 && lp.rates.front() == rx888::kRateDefault,
+               ("linkPlan(" + std::string(rx888::linkSpeedName(sp)) + "): all four, default first, not limited").c_str());
+        }
+        ok(rx888::linkPlan(3).rates.size() == 2 && rx888::linkPlan(3).limited, "linkPlan(USB 2): only the two that fit, limited");
+        ok(!p3r.limited && p3r.note.find("chosen to save CPU") != std::string::npos && p3r.note.find("0-8.1 MHz") != std::string::npos
+           && p3r.note.find("8 MHz low-pass") != std::string::npos && p3r.note.find("fold back") != std::string::npos
+           && p3r.note.find("USB 2") == std::string::npos && p3r.note.find("connected at") == std::string::npos,
+           "USB 3 + 16.2 chosen: the link-neutral words (span, alias, 8 MHz filter, CPU) — no USB 2", p3r.note);
+        {
+            const auto p38 = rx888::ratePlan(4, 4.05e6), pu = rx888::ratePlan(0, 8.1e6);
+            ok(p38.adcHz == 8.1e6 && p38.note.find("4 MHz low-pass") != std::string::npos && p38.note.find("0-4.05 MHz") != std::string::npos,
+               "USB 3 + 8.1 chosen: a 4 MHz low-pass, 0-4.05 MHz");
+            ok(pu.adcHz == 16.2e6 && !pu.checked && pu.note.find("chosen to save CPU") != std::string::npos, "unknown speed + 16.2: runs, said link-neutrally");
+            bool a2 = true; for (unsigned char ch : p38.note) a2 &= ch < 0x80;
+            ok(a2 && rx888::reducedRateNote(64.8e6).empty() && rx888::reducedRateNote(129.6e6).empty(), "the words are ASCII; none at a full rate");
+        }
         const auto p2 = rx888::ratePlan(3, 32.4e6), p2w = rx888::ratePlan(3, 64.8e6), p2l = rx888::ratePlan(3, 4.05e6), p2n = rx888::ratePlan(3, 0);
         ok(p2.adcHz == 16.2e6 && p2w.adcHz == 16.2e6 && p2l.adcHz == 8.1e6 && p2n.adcHz == 16.2e6 && p2.limited
            && p2.adcRates.size() == 2 && has(p2.adcRates, 8.1e6) && !has(p2.adcRates, 64.8e6) && !p2.note.empty(),
@@ -729,6 +751,63 @@ int main() {
             }
             ok(!fired, "a reopen (counters back to zero) starts the judge again");
         }
+        /* ★★★ b101 rate-step: THE OWNER's CHOICE WHEN THE JUDGE FIRES (vibe_usb_link.h onDrops; Stuart 12-05 "Make it a
+         *  setting …" / "an owner toggle" / "warn … or automatically drop sample rate"). Pure: every branch. */
+        std::printf("== the judge fired: warn or step down (the owner's setting)\n");
+        {
+            const auto all3 = rx888::linkPlan(4).rates, all2 = rx888::linkPlan(3).rates;
+            using A = usblink::DropAction;
+            auto d = usblink::onDrops(false, all3, 64.8e6);
+            ok(d.action == A::kAdvise && d.toHz == 16.2e6, "OFF (the default), USB 3 at 64.8: warn, never restart (a lower rate exists: 16.2)");
+            d = usblink::onDrops(true, all3, 64.8e6);
+            ok(d.action == A::kStep && d.toHz == 16.2e6, "ON, USB 3 at 64.8: step down to 16.2 — no link-bound requirement once opted in");
+            d = usblink::onDrops(true, all3, 129.6e6);
+            ok(d.action == A::kStep && d.toHz == 64.8e6, "ON, USB 3 at 129.6: step down to 64.8");
+            d = usblink::onDrops(true, all2, 16.2e6);
+            ok(d.action == A::kStep && d.toHz == 8.1e6, "ON, USB 2 at 16.2: step down to 8.1");
+            d = usblink::onDrops(false, all2, 16.2e6);
+            ok(d.action == A::kAdvise && d.toHz == 8.1e6, "OFF, USB 2 at 16.2: warn (8.1 would cure it)");
+            for (bool on : {false, true}) {
+                d = usblink::onDrops(on, all3, 8.1e6);
+                ok(d.action == A::kNothingLower && d.toHz == 0, (std::string(on ? "ON" : "OFF") + ", at the lowest (8.1): nothing lower — said, no restart").c_str());
+            }
+            ok(usblink::onDrops(true, {}, 64.8e6).action == A::kNothingLower, "no rates known: nothing to step to");
+            const std::string w = usblink::adviseNote(64.8e6, 16.2e6, "only 95.0 % of the samples arrived over 10 s");
+            bool a3 = true; for (unsigned char ch : w) a3 &= ch < 0x80;
+            ok(w.find("losing samples at 64.8 MS/s") != std::string::npos && w.find("16.2 MS/s") != std::string::npos
+               && w.find("choose one above") != std::string::npos && w.find("drop to a lower rate automatically") != std::string::npos
+               && w.find("95.0 %") != std::string::npos && a3 && w.find('"') == std::string::npos,
+               "the warning's words: the rate, why, the cure, the box to tick (ASCII, no quotes)", w);
+            const std::string s3 = rx888::stillDroppingNote(8.1e6, "x", 4), s2 = rx888::stillDroppingNote(8.1e6, "x", 3);
+            ok(s3.find("USB 2") == std::string::npos && s3.find("no lower rate") != std::string::npos && s2.find("USB 3 port cures it") != std::string::npos,
+               "nothing lower: USB 3's words never blame USB 2; USB 2's name the fix");
+        }
+        /* ★★ b101 THE HEALTH PILL's USB SLOT LIGHTS FOR AN UNDER-DELIVERY (Stuart 12-05: "a breathing USB icon in the health
+         *  card"): every short second after settling is one reported hole (shortSamples), fired or not — sustained = one a
+         *  second = UsbWatch CRIT (≥ 60 in a minute), the breathing level. Simulated here exactly as the shim feeds it. */
+        std::printf("== under-delivery lights the USB slot\n");
+        {
+            usblink::DropJudge j; const double fs = 64.8e6;
+            vibehealth::UsbWatch uw; uint64_t holes = 0; uint64_t smp = 0; bool fired = false; int firedAt = -1;
+            vibehealth::Level lv = vibehealth::OK, maxLv = vibehealth::OK;
+            for (int t = 0; t < 120; ++t) {
+                smp += (uint64_t)(fs * (t >= 25 ? 0.93 : 1.0));   // the FIFO overflowing: no buffer counted, 7 % missing
+                if (j.feed(t, 0, smp, fs) && !fired) { fired = true; firedAt = t; }
+                if (j.shortSamples) ++holes;                       // = noteUsbDrop(shortSamples, 1) in the shim
+                lv = uw.note(holes, (int64_t)t * 1000);
+                if (lv > maxLv) maxLv = lv;
+                if (t == 26) ok(lv == vibehealth::WARM, "the first short second: the slot lights (WARM)");
+                if (t == 32) ok(lv == vibehealth::HIGH, "a few seconds of it: HIGH");
+            }
+            ok(fired && firedAt > 25 && firedAt <= 40 && j.why.find("% of the samples") != std::string::npos, "the judge fires on the under-delivery", j.why);
+            ok(lv == vibehealth::CRIT && maxLv == vibehealth::CRIT, "a minute and more of it: CRIT — the breathing icon (keeps counting after the judge fired)");
+            usblink::DropJudge k; uint64_t s2 = 0; int shortN = 0;
+            for (int t = 0; t < 120; ++t) { s2 += (uint64_t)(fs * ((t % 2) ? 0.975 : 1.025)); k.feed(t, 0, s2, fs); shortN += k.shortSamples ? 1 : 0; }
+            ok(shortN == 0, "transfer-granularity wobble (±2.5 % a second): never a short second");
+            usblink::DropJudge q; uint64_t s3 = 0; int early = 0;
+            for (int t = 0; t < 20; ++t) { s3 += (uint64_t)(fs * 0.5); q.feed(t, 0, s3, fs); early += q.shortSamples ? 1 : 0; }
+            ok(early == 0, "while it settles (the first 20 s): no short seconds reported");
+        }
         rx888::CapsView c; c.linkSpeed = 4;
         const std::string j = rx888::capsJson(c);
         ok(j.find("\"usbLink\":\"USB 3 (5 Gb/s)\"") != std::string::npos && j.find("\"fwDir\":\"") != std::string::npos
@@ -740,6 +819,13 @@ int main() {
         ok(j2.find("\"adcRates\":[16200000,8100000]") != std::string::npos && j2.find("\"linkLimited\":true") != std::string::npos
            && j2.find("\"rateNote\":\"This RX888 is connected at USB 2") != std::string::npos && j2.find("\"stepNote\":\"It lost samples at 16.2") != std::string::npos,
            "hwinfo on USB 2: the reduced rates, limited, the note and the step-down");
+        ok(j2.find("dropping") == std::string::npos, "a step is not a warning: no `dropping`");
+        rx888::CapsView c3; c3.linkSpeed = 4; c3.offeredAdc = rx888::linkPlan(4).rates; c3.adcRate = 16.2e6;
+        c3.rateNote = rx888::reducedRateNote(16.2e6); c3.stepNote = usblink::adviseNote(16.2e6, 8.1e6, "x"); c3.dropping = true;
+        const std::string j3 = rx888::capsJson(c3);
+        ok(j3.find("\"adcRates\":[64800000,129600000,16200000,8100000]") != std::string::npos && j3.find("\"linkLimited\":false") != std::string::npos
+           && j3.find("\"rateNote\":\"This RX888 runs at a reduced 16.2") != std::string::npos && j3.find("\"dropping\":true") != std::string::npos,
+           "hwinfo on USB 3: all four rates, not limited, the CPU-saver note, the warning flagged `dropping`");
     }
 
     std::printf("\n%d checks, %d failed\n", checks, failures);
