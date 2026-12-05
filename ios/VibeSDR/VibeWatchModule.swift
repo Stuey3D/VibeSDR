@@ -423,6 +423,16 @@ class VibeWatchModule: RCTEventEmitter, WCSessionDelegate {
                         contrast: contrast.doubleValue, convOffsetHz: convOffsetHz.doubleValue)
   }
 
+  /// ★ b101: the phone's waterfall settings (the ones watchProvider mirrors into its JS SignalProcessor), so the
+  /// locked forwarder draws the same row as the unlocked phone. Cheap; JS sends it on every settings change.
+  @objc(setWatchSpectrumLevels:wfBrightness:spatialSmooth:manual:manualMinDb:manualMaxDb:)
+  func setWatchSpectrumLevels(_ autoContrast: NSNumber, wfBrightness: NSNumber, spatialSmooth: NSNumber,
+                              manual: NSNumber, manualMinDb: NSNumber, manualMaxDb: NSNumber) {
+    specForwarder.setLevels(autoContrast: autoContrast.doubleValue, wfBrightness: wfBrightness.doubleValue,
+                            spatialSmooth: spatialSmooth.boolValue, manual: manual.boolValue,
+                            manualMinDb: manualMinDb.doubleValue, manualMaxDb: manualMaxDb.doubleValue)
+  }
+
   @objc(retuneWatchSpectrum:)
   func retuneWatchSpectrum(_ tuneHz: NSNumber) {
     specForwarder.retune(tuneHz: tuneHz.doubleValue)

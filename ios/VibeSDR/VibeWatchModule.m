@@ -30,6 +30,15 @@ RCT_EXTERN_METHOD(startWatchSpectrum
 
 RCT_EXTERN_METHOD(retuneWatchSpectrum : (nonnull NSNumber *)tuneHz)
 
+// ★ b101: the phone's waterfall settings for the locked-phone forwarder's auto-level (same row as the JS path).
+RCT_EXTERN_METHOD(setWatchSpectrumLevels
+                  : (nonnull NSNumber *)autoContrast wfBrightness
+                  : (nonnull NSNumber *)wfBrightness spatialSmooth
+                  : (nonnull NSNumber *)spatialSmooth manual
+                  : (nonnull NSNumber *)manual manualMinDb
+                  : (nonnull NSNumber *)manualMinDb manualMaxDb
+                  : (nonnull NSNumber *)manualMaxDb)
+
 RCT_EXTERN_METHOD(stopWatchSpectrum)
 
 RCT_EXTERN_METHOD(sendFmdx : (NSString *)json)

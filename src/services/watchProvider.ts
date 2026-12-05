@@ -42,6 +42,8 @@ const Native = NativeModules.VibeWatchModule as
       sendFmdx(json: string): void;
       sendDial(json: string): void;
       sendIcom?(json: string): void;
+      setWatchSpectrumLevels?(autoContrast: number, wfBrightness: number, spatialSmooth: number,
+                              manual: number, manualMinDb: number, manualMaxDb: number): void;
       sendStations(json: string): void;
       sendDab(json: string): void;
       sendAircraft(json: string): void;
@@ -409,6 +411,11 @@ class WatchProvider {
   /** Mirror the phone renderer's own settings so the wrist looks the same. */
   setProcessorSettings(patch: Partial<SignalProcessorSettings>) {
     this.proc.applySettings(patch);
+    // ★ b101: the locked-phone native forwarder (WatchSpectrumForwarder.swift) runs the same auto-level in Swift — it
+    //   needs the same settings, or the wrist would change look the moment the phone locks.
+    const s = this.proc.getSettings();
+    Native?.setWatchSpectrumLevels?.(s.autoContrast, s.wfBrightness, s.spatialSmooth ? 1 : 0,
+      s.manualRange ? 1 : 0, s.manualRange?.minDb ?? -120, s.manualRange?.maxDb ?? -20);
   }
 
   setColormap(name: string) { this.colormap = name; }
