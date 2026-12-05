@@ -1924,12 +1924,22 @@ inline bool heatDefersHeavyWork(std::string* why = nullptr) {
     const vibethermal::OwnerRule r = vibethermal::ownerRule();
     if (!r.on) return false;
     const SysStats s = readSys();
-    if (!s.haveTemp || !vibethermal::ruleTripped(r, s.tempC, vibethermal::sheddingNow().load())) return false;
+    /* ★★★ b101-setup-parity the SAME reading the shedding rule acts on (vibethermal::ruleReading): a real CPU sensor where
+     *  there is one (Linux, a Mac, a TV box whose thermal zone an app may read), else Android 11+'s own thermal status —
+     *  so on a phone with no readable sensor the owner's rule holds heavy work too, instead of never tripping. Neither =
+     *  NaN = never (the page draws the rule greyed there). */
+    const int st = s.haveTemp ? -1 : vibethermal::androidStatus();
+    const double reading = vibethermal::ruleReading(s.haveTemp ? s.tempC : NAN, st, (int)r.atC);
+    if (!std::isfinite(reading) || !vibethermal::ruleTripped(r, reading, vibethermal::sheddingNow().load())) return false;
     if (why) {
-        char b[200];
-        std::snprintf(b, sizeof b, "the CPU is at %.0f \xc2\xb0" "C, at or above the %d \xc2\xb0" "C set in Setup \xe2\x80\xba CPU "
-                      "(Reduce Decoder Load when system gets warm) \xe2\x80\x94 it waits until the CPU is below %d \xc2\xb0" "C",
-                      s.tempC, (int)r.atC, (int)(r.atC - vibethermal::kHysteresisC));
+        char b[220];
+        if (s.haveTemp)
+            std::snprintf(b, sizeof b, "the CPU is at %.0f \xc2\xb0" "C, at or above the %d \xc2\xb0" "C set in Setup \xe2\x80\xba CPU "
+                          "(Reduce Decoder Load when system gets warm) \xe2\x80\x94 it waits until the CPU is below %d \xc2\xb0" "C",
+                          s.tempC, (int)r.atC, (int)(r.atC - vibethermal::kHysteresisC));
+        else
+            std::snprintf(b, sizeof b, "Android reports this device as hot (Reduce Decoder Load when system gets warm is on) "
+                          "\xe2\x80\x94 it waits until Android says it has cooled");
         *why = b;
     }
     return true;
