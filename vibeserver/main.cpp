@@ -52,7 +52,7 @@
 #include "vibe_serial.h"       // ★ configSerial — a radio's serial in the form the config and systemd can hold
 #include "hackrf_source.h"
 #include "usrp_source.h"   // ★ V12 Ettus USRP B2xx (inline stub on a build without UHD)
-#include "rx888_source.h"  // ★ V12 RX888 MkII (inline stub off Linux amd64/arm64)
+#include "rx888_source.h"  // ★ V12 RX888 MkII (inline stub off Linux amd64/arm64 and the Mac)
 #include "vibe_rx888_caps.h"
 #include "vibe_usrp_caps.h"   // ★ V12 the USRP owner options' save check (validateSaved)
 #include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ firmware rules: its R6 rate from the saved benchmark (vsApplyRateGate)
@@ -1384,7 +1384,7 @@ static vibe::benchhw::Hw vsBenchHw() {
         if (r.driver == "usrp") continue;
 #endif
 #if !defined(VIBE_HAVE_RX888)
-        if (r.driver == "rx888") continue;   // ★ V12: cannot open off Linux amd64/arm64
+        if (r.driver == "rx888") continue;   // ★ V12: cannot open off Linux amd64/arm64 and the Mac
 #endif
         const bool locked = r.mode == vsconfig::Mode::LockedRange && r.lockFreq > 0 && r.users > 1;
         hw.radios.push_back(vibe::benchhw::radioFor(r.driver, r.converterOffsetHz, r.converterInputLoHz,

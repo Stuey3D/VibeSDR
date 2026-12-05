@@ -5,7 +5,7 @@
 #include "hackrf_source.h"
 #include "airspy_source.h"
 #include "usrp_source.h"
-#include "rx888_source.h"   // ★ V12 RX888 MkII (inline stub off Linux amd64/arm64)
+#include "rx888_source.h"   // ★ V12 RX888 MkII (inline stub off Linux amd64/arm64 and the Mac)
 #include "vibe_usrp_caps.h"
 #include "icom_transport.h"
 #include "vibe_serial.h"      // ★ configSerial — what a radio is known by in the config

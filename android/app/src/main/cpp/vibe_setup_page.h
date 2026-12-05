@@ -7584,7 +7584,7 @@ const DRIVER_HW = {
    *  benchmark kept up at (V12 2026-11-03 — the rate gate). No bias-T, no notches, no LNA states. */
   usrp:     { rates: [1000000, 2000000, 2048000, 2400000, 3200000, 4000000, 5000000, 8000000],   // ★ 2.048: DAB's own (V12 2026-11-04)
               biasT: false, rfNotch: false, lnaState: false },
-  /* ★ V12 RX888 MkII — EXPERIMENTAL, Linux. The COMPLEX rate the server runs at: 32.4 MS/s = the ADC at 64.8 MS/s
+  /* ★ V12 RX888 MkII — EXPERIMENTAL, Linux 64-bit + the Mac (b101). The COMPLEX rate the server runs at: 32.4 MS/s = the ADC at 64.8 MS/s
    *  (0-32.4 MHz, the default). The running radio's own list adds 64.8 MS/s (the ADC at 129.6, advanced — its heat note
    *  is in the RX888 card). biasT: its HF bias-tee. */
   rx888:    { rates: [32400000],
@@ -8804,10 +8804,18 @@ async function renderHw() {
       <div id="usrpImg"></div>`;
     setTimeout(() => { usrpImgLoad(false); }, 0);
   } else if (drv === "rx888") {
-    /* ★★ V12 RX888 MkII — EXPERIMENTAL (docs/v12/RX888.md), said here for the same reason as the USRP's. */
+    /* ★★ V12 RX888 MkII — EXPERIMENTAL (docs/v12/RX888.md), said here for the same reason as the USRP's.
+     * ★★ b101 the Mac too: the firmware folder is THIS host's (hwinfo radio.rx888.fwDir — the Mac's is in the owner's
+     *    Library), and the USB link the radio is on, once it is open (radio.rx888.usbLink). */
+    const rxCaps = hw && hw.radio && hw.radio.driver === "rx888" && hw.radio.rx888 ? hw.radio.rx888 : null;
+    const rxFwDir = rxCaps && rxCaps.fwDir ? String(rxCaps.fwDir) : "/etc/vibeserver/rx888-firmware";
+    const rxLink = rxCaps && rxCaps.usbLink && rxCaps.usbLink !== "unknown"
+      ? ` This one is connected at <b>${esc(rxCaps.usbLink)}</b>.` : "";
     el.innerHTML = `
-      <p class="hint"><b>RX888 support is experimental</b> and Linux-only. It was written from the radio's published
-        interface and its first runs are on one machine. Please report what it does.</p>
+      <p class="hint"><b>RX888 support is experimental</b> (Linux 64-bit and the Mac). It was written from the radio's
+        published interface and its first runs are on one machine. Please report what it does.
+        <br><b>Use a USB&nbsp;3 port</b> and a USB&nbsp;3 cable: the radio streams 130&nbsp;MB/s, and on a USB&nbsp;2
+        connection it is refused with a note here rather than run with gaps.${rxLink}</p>
       <div class="hint">The RX888 samples the whole of HF at once: <b>0&ndash;32.4&nbsp;MHz</b> at its normal
         <b>64.8&nbsp;MS/s</b> (Span 32.4&nbsp;MS/s here). VibeServer serves it as one locked range &mdash; every listener
         tunes anywhere inside it, and background decoding works across all of it &mdash; so there is no centre to choose.
@@ -8821,7 +8829,7 @@ async function renderHw() {
         climbs slowly when the band is quiet. The HF <b>bias-tee</b> powers an active aerial &mdash; leave it off unless
         yours needs it.
         <br>Its firmware is downloaded the first time it starts (ringof v0.1.0, checked against a pinned fingerprint) and
-        is not part of VibeServer. To use a different image, put it in <code>/etc/vibeserver/rx888-firmware/</code>.
+        is not part of VibeServer. To use a different image, put it in <code>${esc(rxFwDir)}/</code>.
         <br><b>Aliases:</b> anything above 32.4&nbsp;MHz that reaches the radio folds back into the band, mirrored &mdash;
         a 32&nbsp;MHz low-pass filter in front of it keeps 10&nbsp;m and 12&nbsp;m clean.</div>
       <div class="sectionTitle" style="margin-top:14px"><b>Radio options</b></div>

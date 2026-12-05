@@ -1,5 +1,5 @@
 // RX888 MkII capture source — EXPERIMENTAL (V12, 2026-11-30). See rx888_source.h and docs/v12/RX888.md.
-// Built only where CMake defines VIBE_HAVE_RX888 (Linux amd64 / arm64; the Mac only for a compile check).
+// Built only where CMake defines VIBE_HAVE_RX888 (Linux amd64 / arm64 and, since b101, the Mac server).
 #include "rx888_source.h"
 
 #if defined(VIBE_HAVE_RX888)
@@ -167,15 +167,39 @@ bool loadIntoBoot(libusb_context* ctx, const Rx888Source::Dev& dev, const std::v
     return true;
 }
 
-/** After a load: wait (≤ 10 s) for 04b4:00f1 on the SAME bus and port path — the same board, with its own serial. */
-bool waitForFirmware(libusb_context* ctx, const Rx888Source::Dev& boot, Rx888Source::Dev& got) {
+/** The firmware-running boards on the bus now — (bus, port path, serial) — so a wait can tell which one is NEW. */
+std::vector<Rx888Source::Dev> firmwareBoards(libusb_context* ctx) {
+    std::vector<Rx888Source::Dev> out;
+    for (const auto& v : walk(ctx)) if (!v.boot) out.push_back(v);
+    return out;
+}
+/** After a load: wait (≤ 10 s) for 04b4:00f1 on the SAME port path — the same board, with its own serial.
+ *  ★★ b101 …OR THE ONE NEW 00f1 (the Mac). On Linux the ROM bootloader (USB 2 bus) and the firmware (USB 3 bus) share a
+ *     port number, so the path matches. On macOS a USB 3 port's High-Speed and SuperSpeed halves are DIFFERENT ports
+ *     to IOKit (their location IDs differ), and a USB 3 hub is two hubs — so the path can never match there. Then the
+ *     board is the single firmware device that was not on the bus before the load (`before`); two new ones at once
+ *     cannot be told apart and nothing is guessed. Linux keeps the exact rule first, so nothing changes there. */
+bool waitForFirmware(libusb_context* ctx, const Rx888Source::Dev& boot, const std::vector<Rx888Source::Dev>& before,
+                     Rx888Source::Dev& got) {
+    auto known = [&](const Rx888Source::Dev& v) {
+        for (const auto& b : before) if (b.bus == v.bus && b.ports == v.ports && b.serial == v.serial) return true;
+        return false;
+    };
     const double until = nowSec() + 10.0;
     while (nowSec() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        for (const auto& v : walk(ctx))
+        const auto now = firmwareBoards(ctx);
+        for (const auto& v : now)
             // ★ the ROM bootloader enumerates on the USB 2 bus and the firmware on the USB 3 bus of the SAME port (seen on the
             //   RX888 MkII, 11-30: 00f3 on bus 3, 00f1 on bus 4) — so the port path decides, never the bus number
-            if (!v.boot && v.ports == boot.ports) { got = v; return true; }
+            if (v.ports == boot.ports && !known(v)) { got = v; return true; }
+        const Rx888Source::Dev* fresh = nullptr; int nFresh = 0;
+        for (const auto& v : now) if (!known(v)) { fresh = &v; ++nFresh; }
+        if (nFresh == 1) {
+            got = *fresh;
+            RXLOG("firmware: the board came back on a different port path (bus %d) — taken as the one new RX888", (int)got.bus);
+            return true;
+        }
     }
     return false;
 }
@@ -481,8 +505,9 @@ bool Rx888Source::primeColdDevices(std::string& log, std::string& err) {
         if (image.empty() && !resolveFirmware(image, src, err)) { all = false; break; }
         std::string e;
         Dev got;
+        const auto before = firmwareBoards(ctx);
         if (!loadIntoBoot(ctx, d, image, e)) { all = false; err = e; log += "RX888 on bus " + std::to_string(d.bus) + ": " + e + "\n"; continue; }
-        if (!waitForFirmware(ctx, d, got)) { all = false; err = "the RX888 did not come back after its firmware load"; log += err + "\n"; continue; }
+        if (!waitForFirmware(ctx, d, before, got)) { all = false; err = "the RX888 did not come back after its firmware load"; log += err + "\n"; continue; }
         log += "RX888 on bus " + std::to_string(d.bus) + ": firmware (" + src + ") loaded, serial " + got.serial + "\n";
     }
     libusb_exit(ctx);
@@ -552,17 +577,36 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
     if (dev.boot) {
         std::vector<uint8_t> image; std::string src;
         if (!resolveFirmware(image, src, err)) { close(); return false; }
+        const auto before = firmwareBoards(I.ctx);
         if (!loadIntoBoot(I.ctx, dev, image, err)) { close(); return false; }
         Dev got;
-        if (!waitForFirmware(I.ctx, dev, got)) { err = "the RX888 did not come back within 10 s of its firmware load"; close(); return false; }
+        if (!waitForFirmware(I.ctx, dev, before, got)) { err = "the RX888 did not come back within 10 s of its firmware load"; close(); return false; }
         dev = got; fwSource_ = src;
     }
     libusb_device* d = findDevice(I.ctx, dev, false);
     if (!d) { err = "the RX888 went away"; close(); return false; }
+    /* ★★★ b101 THE USB LINK, BEFORE ANYTHING IS CLAIMED (vibe_rx888_caps.h linkVerdict). The firmware device's speed —
+     *  never the bootloader's, which is always USB 2 even on a USB 3 port. On USB 2 the 130 MB/s stream cannot fit and
+     *  the drop counters would climb from the first second; the owner gets one sentence on the Setup page instead. */
+    linkSpeed_ = libusb_get_device_speed(d);
+    {
+        const auto lv = rx888::linkVerdict(linkSpeed_);
+        if (!lv.ok) { libusb_unref_device(d); err = lv.message; RXLOG("%s", err.c_str()); close(); return false; }
+        if (!lv.checked) RXLOG("libusb does not report this RX888's link speed — not checked (watch usbDrops)");
+    }
     const int o = libusb_open(d, &I.h);
     libusb_unref_device(d);
-    if (o != 0) { err = std::string("cannot open the RX888: ") + libusb_error_name(o) + (o == LIBUSB_ERROR_ACCESS ? " (USB permissions — the udev rule, or the container's /dev/bus/usb)" : ""); close(); return false; }
+#if defined(__APPLE__)
+    const char* accessHint = " (macOS refused the USB device — is another program holding it?)";
+#else
+    const char* accessHint = " (USB permissions — the udev rule, or the container's /dev/bus/usb)";
+#endif
+    if (o != 0) { err = std::string("cannot open the RX888: ") + libusb_error_name(o) + (o == LIBUSB_ERROR_ACCESS ? accessHint : ""); close(); return false; }
+#if !defined(__APPLE__)
+    /* ★ Linux only. macOS binds no kernel driver to the FX3's vendor-class interface, and libusb's darwin "detach" is a
+     *   capture re-enumeration that needs root or an entitlement — asking for it could only do harm there. */
     libusb_set_auto_detach_kernel_driver(I.h, 1);
+#endif
     const int c = libusb_claim_interface(I.h, rx888::kIface);
     if (c != 0) { err = std::string("the RX888 is in use by another program (") + libusb_error_name(c) + ") — is UberSDR's radiod still running?"; close(); return false; }
     I.claimed = true;
@@ -608,8 +652,9 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
         libusb_fill_bulk_transfer(x.t, I.h, rx888::kEpIn, x.buf, rx888::kXferBytes, &Impl::onXfer, &I, 0);
     }
     open_ = true;
-    RXLOG("RX888 %s open: hw 0x%02x, firmware %d.%d (%s), ADC %.1f MS/s (%s %.3f Hz), gain %s",
-          serial_.c_str(), hwModel_, fwMajor_, fwMinor_, fwSource_.c_str(), adcHz_ / 1e6,
+    RXLOG("RX888 %s open: hw 0x%02x, firmware %d.%d (%s), %s, %d × 512 KB in flight, ADC %.1f MS/s (%s %.3f Hz), gain %s",
+          serial_.c_str(), hwModel_, fwMajor_, fwMinor_, fwSource_.c_str(), rx888::linkSpeedName(linkSpeed_),
+          I.inflightWanted, adcHz_ / 1e6,
           clockByHost_ ? "Si5351 by host" : "STARTADC", clockHz_, agcOn_ ? "AUTO" : std::to_string(gainTenthDb / 10.0).c_str());
     return true;
 }
@@ -742,7 +787,8 @@ bool Rx888Source::start(std::string& err) {
             J.hookAfterSeq.compare_exchange_strong(none, std::max<uint64_t>(before, 1));
         }
     });
-    if (ok == 0) { err = "no USB transfer could be submitted (usbfs_memory_mb too small?)"; stop(); return false; }
+    if (ok == 0) { err = rx888::kHostUsbfsCap ? "no USB transfer could be submitted (usbfs_memory_mb too small?)"
+                                              : "no USB transfer could be submitted to the RX888"; stop(); return false; }
     if (ok < I.inflightWanted) RXLOG("only %d of %d USB transfers could be submitted — usbfs_memory_mb?", ok, I.inflightWanted);
     uint8_t z[4] = {0};
     if (!I.ctlOut(rx888::kStartFx3, 0, 0, z, 4) && !I.ctlOut(rx888::kStartFx3, 0, 0, nullptr, 0)) {
@@ -857,7 +903,7 @@ void Rx888Source::fillCaps(rx888::CapsView& c) const {
     const auto o = options();
     c.randomiser = o.randomiser; c.dither = o.dither; c.biasHf = o.biasHf; c.ppm = o.ppm;
     c.fwMajor = fwMajor_; c.fwMinor = fwMinor_; c.hwModel = hwModel_; c.fwSource = fwSource_;
-    c.agc = agcOn_; c.clockOutHz = clockHz_;
+    c.agc = agcOn_; c.clockOutHz = clockHz_; c.linkSpeed = linkSpeed_;
     c.agcTarget = rx888::Agc::clampTarget(o.agcTargetDbfs);
     if (impl_) {
         {

@@ -1840,7 +1840,7 @@ struct SettingsView: View {
                         Spacer()
                         Button("Look again") { server.rescanFullRadios() }
                     }
-                    Text("Plug an SDR in — RTL-SDR, Airspy HF+, Airspy R2/Mini, SDRplay RSP, HackRF or an Ettus USRP B2xx (experimental).")
+                    Text("Plug an SDR in — RTL-SDR, Airspy HF+, Airspy R2/Mini, SDRplay RSP, HackRF, or (experimental) an Ettus USRP B2xx or an RX888 MkII on a USB 3 port.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     ForEach($server.fullRadios) { $r in
