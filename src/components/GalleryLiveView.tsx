@@ -11,6 +11,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Image, ScrollView, Text, View } from 'react-native';
 import { bytesToBase64 } from '../services/base64';
 import { withReadAuth } from '../services/vibeAuth';
+import { SCROLL_LANE, scrollLane } from '../constants/popupTokens';
 import { applyLiveText, liveCleanupWords, liveItemGone, liveReconnectDelay, liveShouldCheck, liveSocketPath, liveStatusWords, parseLiveMsg, parseLiveStrip, savedItemOf,
          serverRoot, toWs, LIVE_ENDED_WORDS, LIVE_FULL_WORDS, LIVE_GONE_WORDS, LIVE_LOST_WORDS, type LiveMsg, type LiveRow } from '../utils/galleryLive';
 
@@ -117,7 +118,9 @@ export default function GalleryLiveView({ base, readAuth, ticketQ, row, width, i
   }, [base, readAuth, ticketQ, row.id, row.via]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const w = Math.max(1, hello?.w || 1);
-  const scale = width / w;
+  // ★ scroll lane: the picture stops SCROLL_LANE short of the edge, so the scroll indicator never sits on it
+  const picW = Math.max(1, width - SCROLL_LANE);
+  const scale = picW / w;
   const drawn = strips.reduce((m, x) => Math.max(m, x.row0 + x.rows), 0);
   const statusLine = liveStatusWords(status, hello?.kind || row.kind);
   const clean = liveCleanupWords(status?.cleanup);
@@ -137,20 +140,21 @@ export default function GalleryLiveView({ base, readAuth, ticketQ, row, width, i
       )}
       {!!note && <Text style={dim} accessibilityLiveRegion="polite">{note}</Text>}
       {hello?.image ? (
-        <ScrollView ref={scroll} style={{ flex: 1, marginTop: 6 }}
+        <ScrollView ref={scroll} style={{ flex: 1, marginTop: 6 }} contentContainerStyle={scrollLane}
                     onScroll={(e) => { const n = e.nativeEvent; follow.current = n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 24; }}
                     scrollEventThrottle={200}
                     onContentSizeChange={() => { if (follow.current) scroll.current?.scrollToEnd({ animated: false }); }}>
-          <View style={{ width, height: Math.max(1, drawn * scale), backgroundColor: hello.ch === 3 ? '#000' : '#fff' }}
+          <View style={{ width: picW, height: Math.max(1, drawn * scale), backgroundColor: hello.ch === 3 ? '#000' : '#fff' }}
                 accessible accessibilityLabel={`${hello.title}, being received — ${drawn} lines so far`}>
             {strips.map((x) => (
               <Image key={x.seq} source={{ uri: x.uri }} fadeDuration={0}
-                     style={{ position: 'absolute', left: 0, top: x.row0 * scale, width, height: x.rows * scale }} />
+                     style={{ position: 'absolute', left: 0, top: x.row0 * scale, width: picW, height: x.rows * scale }} />
             ))}
           </View>
         </ScrollView>
       ) : hello && !hello.image ? (
         <ScrollView ref={scroll} style={{ flex: 1, marginTop: 6, borderWidth: 1, borderColor: ink.border, borderRadius: 8, padding: 10 }}
+                    contentContainerStyle={scrollLane}
                     onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}>
           <Text selectable style={{ color: ink.text, fontSize: 13, lineHeight: 19 }}>{text}</Text>
         </ScrollView>
