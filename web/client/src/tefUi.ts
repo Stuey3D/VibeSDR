@@ -719,7 +719,7 @@ function wireDial(c: HTMLCanvasElement) {
 
 // ── the hi-fi spectrum analyser ─────────────────────────────────────────────────────────────
 const SA_BANDS = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000];
-const SA_LABELS = ['25', '40', '63', '100', '160', '250', '400', '630', '1k', '1k6', '2k5', '4k', '6k3', '10k', '16k'];
+const SA_LABELS = ['25', '40', '63', '100', '160', '250', '400', '630', '1k', '1.6k', '2.5k', '4k', '6.3k', '10k', '16k'];   // ★ b103 (Stuart): 6.3k, not the engineers' 6k3
 const SA_SEGS = 22, SA_TOP = -12, SA_FLOOR = -78;
 const lvl = [new Float32Array(SA_BANDS.length), new Float32Array(SA_BANDS.length)];
 const pk = [new Float32Array(SA_BANDS.length), new Float32Array(SA_BANDS.length)];
