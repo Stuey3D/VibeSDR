@@ -14,6 +14,7 @@ import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
+import { listenerOwns, NoiseRestater, type NoiseOpt } from '../../../src/services/noiseRestate';   // ★★ b102 remembered noise options
 import { pointerFreqParts, pointerTagPlace } from '../../../src/utils/pointerFreq';   // ★ FREQUENCY AT POINTER, shared with the app (b101 12-05)
 import { bandCrossingMessage, parseBandConditions, vibeConditionsTail, EMPTY_BAND_CONDITIONS, BAND_CONDITIONS_REFRESH_MS, type BandConditions } from '../../../src/utils/bandCrossing';   // ★★ shared with the app (b101 12-05)
 import { WF_BRIGHT_V, WF_BRIGHT_V_KEY, migrateWfBright, readWfBrightView, wfBrightLabel } from '../../../src/utils/wfBright';
@@ -2508,6 +2509,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     // (Stuart, 2026-08-10, having left auto notch on for the Airspy and found the RSP showing
     // it OFF while it was on). Anything the SERVER remembers belongs in this message.
     onDspState: (s) => {
+      srvSharedExtras = s.sharedExtras;   // ★★ b102 whose blanker this is (noiseRestate.ts listenerOwns) — before any paint
       const nrEl = document.getElementById('nr') as HTMLInputElement | null;
       if (nrEl) {
         // ★★ THE SERVER'S STRENGTH WINS WHEN IT HAS ONE. Rendering `on` but keeping OUR saved
@@ -2575,8 +2577,10 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       binReport(s.binaural);   // ★★ b101 Binaural AM / I/Q (absent = an older server: no rows)
       if (typeof s.nbx === 'boolean') {
         setHidden($('nbxRow'), false);
-        setToggleTo('nbxBtn', s.nbx, 'nbx', (on) => on ? 'ON' : 'OFF');
+        // ★★ b102 the remembered choice where it is this listener's — never the report INTO the pref (only a press saves)
+        setToggleTo('nbxBtn', nbxWant() ?? s.nbx, undefined, (on) => on ? 'ON' : 'OFF');
       }
+      noiseRestateFrom(s);   // ★★ b102 NR / AUTO NOTCH / NB / ELECTRIC NOTCH: the listener's choice, said again if the server differs
       // ★ AUTO BW is decided once for the whole receiver (it changes the demodulator, not a
       //   per-listener effect), so the server's word is the only truth here.
       // ★ ONLY WHEN THE SERVER ACTUALLY STATED IT. `!!s.autobw` turned "not reported" into "off"
@@ -7180,13 +7184,14 @@ const nrCtlA = new ReportedControl<number>(-1);
 const nrCtlB = new ReportedControl<number>(-1);
 const notchCtlB = new ReportedControl<boolean | null>(null);
 const nbxCtlB = new ReportedControl<boolean | null>(null);
-/** VFO A's NR slider from a report: the value, its label and the saved value (the reconnect restore reads it). Never sent. */
+/** VFO A's NR slider from a report: the value and its label. Never sent, never saved (★★ b102 — see noiseRestateFrom). */
 function paintNrA(v: number) {
   const el = document.getElementById('nr') as HTMLInputElement | null;
   if (el) el.value = String(v);
   const l = document.getElementById('nrVal');
   if (l) l.textContent = nrFmt(v);
-  try { savePref('nr', v); } catch { /* storage blocked */ }
+  /* ★★ b102 NOT SAVED any more: the report is the server's word, the pref is the listener's choice (only the slider writes
+   *  it). Saving here let the connect's first report — OFF, built before the restored value landed — overwrite it. */
   paintNrAuto();
 }
 /** ★★★ ADAPTIVE NR IS NEVER DRAWN LIT WHILE NR IS OFF (Stuart 12-02 — his screenshot: the button lit with the slider at
@@ -9067,9 +9072,71 @@ function offeredModes(): SDRMode[] {
 let srvNotchLms = false;
 let srvHetNotch: boolean | undefined;
 function hetNotchMode(): boolean { return srvHetNotch !== undefined && !!spec && isAmFamily(spec.mode); }
+/* ★★ b102 THE NOISE OPTIONS ARE REMEMBERED (Stuart 12-05: "NB and I think Auto Notch might disable again between
+ *  sessions"). Both reported the server's word INTO the saved pref (setToggleTo's prefKey): a report built before the
+ *  restored value landed — the connect's first hwinfo, or one sent before the listener's own pipeline existed — wrote OFF
+ *  over the listener's ON, and the next session restored that OFF. NB was worse: never sent on connect at all
+ *  (pushOnInit=false), so a new session sat on the server's default (off) and its report then overwrote the choice.
+ *  Now: only a PRESS saves; a report paints the remembered choice where it is this listener's own (noiseRestate.ts
+ *  listenerOwns — on a shared dial the blanker only while the owner's extras are on) and, where the server disagrees,
+ *  the choice is sent again at most once per 5 s for one value (NoiseRestater — the nfmVoice / binaural pattern). */
+let srvSharedExtras: boolean | undefined;
+const noiseRestate = new NoiseRestater();
+function ownsNoise(o: NoiseOpt): boolean { return listenerOwns(o, { sharedDial: srvSharedDial, sharedExtras: srvSharedExtras }); }
+const prefBool = (k: string): boolean | undefined => { const v = prefs()[k]; return typeof v === 'boolean' ? v : undefined; };
+/** The remembered AUTO NOTCH (the ONE pref, both families) where it is this listener's; undefined = the server's word. */
+function notchWant(): boolean | undefined { return ownsNoise('notch') ? prefBool('notch') : undefined; }
+function nbxWant(): boolean | undefined { return ownsNoise('nbx') ? prefBool('nbx') : undefined; }
+function mainsWantOn(): boolean | undefined { return ownsNoise('mains') ? prefBool('mainsNotch') : undefined; }
 function notchPaint() {
-  if (hetNotchMode()) setToggleTo('notch', srvHetNotch === true);   // ★ never into the LMS notch's saved pref
-  else setToggleTo('notch', srvNotchLms, 'notch');
+  const w = notchWant();
+  if (hetNotchMode()) setToggleTo('notch', w ?? srvHetNotch === true);   // ★ never into the LMS notch's saved pref
+  else setToggleTo('notch', w ?? srvNotchLms);                          // ★★ b102 nor the report into it: a press saves
+}
+/** ★★ b102 a report that disagrees with the listener's remembered choice: say it again (paint only otherwise). */
+function noiseRestateFrom(s: { nr: boolean; nrStrength?: number; nrAuto?: boolean; notch: boolean; hetNotch?: boolean;
+                               nbx?: boolean; mainsNotch?: boolean; mainsHz?: number }) {
+  if (!spec) return;
+  const now = Date.now();
+  const fresh = (id: string) => now - (recentPress.get(id) ?? 0) < 4000;   // ★ a press outranks a report already in flight
+  // NR — the slider's percent and Adaptive (only where the server has Adaptive)
+  const pct = prefs()['nr'];
+  if (typeof pct === 'number' && ownsNoise('nr') && !fresh('nr') && !fresh('nrAuto')) {
+    const hasAuto = typeof s.nrAuto === 'boolean';
+    const want = { pct, auto: hasAuto && pct > 0 && prefs()['nrAuto'] === true };
+    const rep = { pct: nrSliderFromReport(s.nr, s.nrStrength, pct), auto: hasAuto && s.nr && s.nrAuto === true };
+    const same = (a: unknown, b: unknown) => {
+      const x = a as typeof want, y = b as typeof want;
+      return (x.pct > 0) === (y.pct > 0) && (x.pct <= 0 || (Math.abs(x.pct - y.pct) <= 1 && (!hasAuto || x.auto === y.auto)));
+    };
+    if (noiseRestate.should('nr', want, rep, now, same)) {
+      spec.setNr(pct > 0, nrStrength(pct), hasAuto ? want.auto : undefined);
+      nrCtlA.press(pct, now); paintNrA(pct);
+      if (hasAuto) { nrAutoOn = prefs()['nrAuto'] === true; paintNrAuto(); }
+    }
+  }
+  // AUTO NOTCH — the one pref drives both halves (the LMS notch, and the AM family's whistle notch)
+  const nw = notchWant();
+  if (nw !== undefined && !fresh('notch')) {
+    if (noiseRestate.should('notch', nw, s.notch, now)) { srvNotchLms = nw; spec.setNotch(nw); }
+    if (typeof s.hetNotch === 'boolean' && noiseRestate.should('hetNotch', nw, s.hetNotch, now)) { srvHetNotch = nw; spec.setHetNotch(nw); }
+  }
+  // NOISE BLANKER (every mode but WFM) — the listener's only where the server says so (a shared dial: the owner's extras)
+  const bw = nbxWant();
+  if (typeof s.nbx === 'boolean' && bw !== undefined && !fresh('nbxBtn') && noiseRestate.should('nbx', bw, s.nbx, now))
+    spec.setNoiseBlankerHf(bw);
+  // ELECTRIC NOTCH — the switch and, once picked, the grid
+  if (typeof s.mainsNotch === 'boolean' && !fresh('enBtn')) {
+    const on = mainsWantOn(), hz = ownsNoise('mains') ? mainsPrefHz() : undefined;
+    if (on !== undefined || hz) {
+      const want = { on: on ?? s.mainsNotch, hz: hz ?? 0 };
+      const same = (a: unknown, b: unknown) => {
+        const x = a as typeof want, y = b as typeof want;
+        return x.on === y.on && (!x.hz || x.hz === y.hz);
+      };
+      if (noiseRestate.should('mains', want, { on: s.mainsNotch, hz: s.mainsHz ?? 0 }, now, same)) spec.setMainsNotch(want.on, hz);
+    }
+  }
 }
 /* ★★ b101 ELECTRIC NOTCH (Stuart 12-04: "Keep the Electrical Notch Button but put a 50/60 option in. Status row gets an EN
  *  badge too"). The server's vibedsp/mains_notch.h on THIS listener's audio — on a shared dial too (their own stream). The
@@ -9087,7 +9154,7 @@ function mainsPaint() {
   if (note) note.hidden = !shown;
   if (!srvMains) return;
   if (Date.now() - (recentPress.get('enBtn') ?? 0) < 4000) return;   // ★ a press outranks a report already in flight
-  setToggleTo('enBtn', srvMains.on);
+  setToggleTo('enBtn', mainsWantOn() ?? srvMains.on);   // ★★ b102 the remembered switch (noiseRestateFrom says it again)
   const hz = mainsPrefHz() ?? srvMains.hz;
   document.getElementById('en50')?.classList.toggle('on', hz === 50);
   document.getElementById('en60')?.classList.toggle('on', hz === 60);
@@ -21698,7 +21765,7 @@ function buildMenu() {
 
   slider('nr', 'nrVal',
     nrFmt,
-    (v) => { nrCtlA.press(v, Date.now()); spec!.setNr(v > 0, nrStrength(v), nrAutoShown ? nrAutoOn : undefined); paintNrAuto(); },   // ★ a press — the only path to the wire
+    (v) => { nrCtlA.press(v, Date.now()); recentPress.set('nr', Date.now()); spec!.setNr(v > 0, nrStrength(v), nrAutoShown ? nrAutoOn : undefined); paintNrAuto(); },   // ★ a press — the only path to the wire
     'nr');
   /* ★★★ ADAPTIVE NR — the button beside the slider. On = it lights and the server runs the slider as a MAXIMUM (backing
    *  off while the station is strong); off = the slider works exactly as before. The slider never moves by itself. */
@@ -21769,7 +21836,8 @@ function buildMenu() {
   for (const [id, w] of [['stereoBtn', 'ST'], ['wspBtn', 'NR'], ['imsBtn', 'IMS'], ['ceqBtn', 'CEQ'], ['nbBtn', 'NB']] as const)
     $(id).textContent = `${w} ${$(id).classList.contains('on') ? 'ON' : 'OFF'}`;
   // ★ The audio-menu NOISE BLANKER — its own state, every mode but WFM. Off until chosen.
-  toggle('nbxBtn', (on) => { spec!.setNoiseBlankerHf(on); }, 'nbx', false, false);
+  // ★★ b102 first paint = the remembered choice; the report re-states it where it is the listener's (noiseRestateFrom)
+  toggle('nbxBtn', (on) => { spec!.setNoiseBlankerHf(on); }, 'nbx', prefs()['nbx'] === true, false);
   // ★★ b101 BINAURAL AM / I/Q — the listener's, remembered on this device (binSet; the report restates it)
   $('binAmBtn').onclick = () => binSet('am', !$('binAmBtn').classList.contains('on'));
   $('binIqBtn').onclick = () => binSet('iq', !$('binIqBtn').classList.contains('on'));
@@ -22187,6 +22255,7 @@ function pushSettingsToServer() {
   // Re-assert the frame rate: the shim keeps whatever it was last set to, so a
   // reconnect could otherwise land in a stuck 5 fps with no way back.
   spec.setFftRate(wantedFps());
+  noiseRestate.reset();   // ★★ b102 a new connection: the remembered noise options may be said again at once (noiseRestateFrom)
 
   // Gain and sample rate wait for hwinfo — we can't validate them until the
   // server has told us what this dongle actually supports.

@@ -225,6 +225,7 @@ import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../serv
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
 import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { listenerOwns, NoiseRestater, type NoiseOpt } from '../services/noiseRestate';   // ★★ b102 remembered noise options
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -512,6 +513,11 @@ const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch's old 
  *  whistle notch (`hetnotch`) on the first hwinfo of every connection, and a press anywhere sets both. Before this the app
  *  kept two — the global whistle key and `notch` in the per-radio blob — and they could disagree (audit 12-05 #8). */
 const AUTO_NOTCH_KEY = 'lsv_auto_notch';
+/** ★★ b102 THE NOISE BLANKER (`nbx`, every mode but WFM — the web's `nbx` pref), remembered GLOBALLY like AUTO NOTCH:
+ *  '1' / '0', written only by a press; absent = never chosen (the server's default, off). Stuart 12-05: "NB … might
+ *  disable again between sessions" — a remote VibeServer never had it restated (only the phone's own dongle, from the
+ *  per-device blob). Re-stated from hwinfo where it is this listener's (noiseRestate.ts listenerOwns). */
+const NBX_KEY = 'lsv_nbx';
 /** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
 const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 /** ★ V12 BINAURAL TUNING — the listener's choice, '1' on; absent/'0' off (the default: it changes what you hear). */
@@ -1682,6 +1688,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     const rep = nrReportRef.current;
     if (!rep || nrSentRef.current || !nrRestoredRef.current) return;
     nrSentRef.current = true;
+    // ★★ b102 never re-stated where they are the ROOM's: an older server's shared dial (no sharedExtras) ran one master NR /
+    //    notch for every listener — the reports paint it there (onNrState), a press still sets it
+    if (!ownsNoise('nr')) return;
     const c = client.current as { setNrEnabled?: (on: boolean, strength?: number, auto?: boolean) => void; setNotch?: (on: boolean) => void } | null;
     const lvl = hwNrLevelRef.current, st = nrStrengthOfLevel(lvl);
     const hasAuto = rep.nrAuto !== undefined;
@@ -1725,6 +1734,20 @@ export default function SDRScreen({ route, navigation }: Props) {
   const mainsHzWantRef = useRef<50 | 60 | null>(null);
   const mainsSentRef = useRef(false);
   const mainsPressAt = useRef(0);
+  /* ★★ b102 THE NOISE BLANKER, remembered (NBX_KEY) — null = never pressed. Re-stated from every hwinfo that disagrees, at
+   *  most once per 5 s for one value (NoiseRestater, the web's noiseRestateFrom), and only where it is this listener's own:
+   *  on a SHARED DIAL the blanker is per listener only while the owner's shared-dial extras are on (hwinfo sharedExtras);
+   *  an older server on a shared dial (no sharedExtras) switched the shared pipeline, so nothing is re-stated there. */
+  const nbxWantRef = useRef<boolean | null>(null);
+  const nbxPressAt = useRef(0);
+  const noiseRestateRef = useRef(new NoiseRestater());
+  const sharedExtrasRef = useRef<boolean | undefined>(undefined);
+  const sharedDialKnownRef = useRef(false);   // ★ b102 one dial, several listeners (set with sharedDialNow)
+  const ownsNoise = useCallback((o: NoiseOpt) =>
+    listenerOwns(o, { sharedDial: sharedDialKnownRef.current, sharedExtras: sharedExtrasRef.current }), []);
+  useEffect(() => {
+    AsyncStorage.getItem(NBX_KEY).then((v) => { if (v === '0' || v === '1') nbxWantRef.current = v === '1'; }).catch(() => {});
+  }, []);
   useEffect(() => {
     AsyncStorage.multiGet([MAINS_NOTCH_KEY, MAINS_HZ_KEY]).then((kv) => {
       const on = kv[0]?.[1], hz = kv[1]?.[1];
@@ -2331,6 +2354,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [fmClient]);
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
+    nbxPressAt.current = Date.now(); nbxWantRef.current = on;   // ★★ b102 a press is the listener's choice — remembered
+    AsyncStorage.setItem(NBX_KEY, on ? '1' : '0').catch(() => {});
   }, [fmClient]);
   /** ★★★ b101 the ONE AUTO NOTCH preference, kept */
   const notchSave = useCallback((on: boolean) => { notchWantRef.current = on; AsyncStorage.setItem(AUTO_NOTCH_KEY, on ? '1' : '0').catch(() => {}); }, []);
@@ -2448,7 +2473,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (sv.ims) c?.setIms?.(want.ims);
     if (sv.ceq) c?.setCeq?.(want.ceq);
     if (sv.nb)  c?.setNoiseBlanker?.(want.nb);
-    if (sv.nbx) c?.setNoiseBlankerHf?.(want.nbx);
+    const nbxBlob = sv.nbx && nbxWantRef.current === null;   // ★★ b102 the global choice (NBX_KEY) wins: onFmDsp states it
+    if (nbxBlob) c?.setNoiseBlankerHf?.(want.nbx);
     /* ★★ V12 (2026-10-31): `autobw` is the CURRENT mode's AUTO on the server — WFM's TEF-style one, or the passband AUTO
      *  of AM / SSB / CW, which starts OFF (Stuart: "a new untested option"). The remembered A-BW is FM's, so it is stated
      *  only when this connection starts in WFM; anywhere else the server's own default (off) stands. */
@@ -2458,7 +2484,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (sv.ims) setFmIms(want.ims);
     if (sv.ceq) setFmCeq(want.ceq);
     if (sv.nb)  setFmNb(want.nb);
-    if (sv.nbx) setFmNbx(want.nbx);
+    if (nbxBlob) setFmNbx(want.nbx);
   }, [isLocal, vibeFmDsp, fmClient, route.params.localHost]);
 
   // Mirrored into a ref so the per-frame meter emit can decide whether the gate is closed without
@@ -8889,6 +8915,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
         mainsSentRef.current = false;      // ★★ b101 …and ELECTRIC NOTCH: a new session starts OFF — restate the remembered
         nrSentRef.current = false; nrReportRef.current = null;   // ★★★ b101 …and NR / Adaptive / notch: a new session starts OFF
+        noiseRestateRef.current.reset();   // ★★ b102 …and the remembered NOISE BLANKER may be said again at once
+        sharedExtrasRef.current = undefined;
         hetNotchSentRef.current = false;   // ★★ b101 …and the whistle notch: a new session starts ON — restate a remembered OFF   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
         autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         autoBwOut.reset();   // ★★ b101 …and nothing has been sent to this socket yet
@@ -9951,7 +9979,16 @@ export default function SDRScreen({ route, navigation }: Props) {
         }
         if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         tryRestateAutoBw();   // ★★ b101 the listener's remembered AUTO, once a connection
-        if (typeof st.nbx === 'boolean') setFmNbx(st.nbx);
+        sharedExtrasRef.current = st.sharedExtras;   // ★★ b102 whose blanker this is (noiseRestate.ts listenerOwns)
+        if (typeof st.nbx === 'boolean') {
+          /* ★★ b102 the remembered NOISE BLANKER where it is this listener's: said again if the server differs (at most
+           *  once per 5 s for one value), and shown; otherwise — and within 4 s of a press — the server's word */
+          const want = ownsNoise('nbx') ? nbxWantRef.current : null;
+          const pressed = Date.now() - nbxPressAt.current < 4000;
+          if (want !== null && !pressed && noiseRestateRef.current.should('nbx', want, st.nbx, Date.now()))
+            fmClient()?.setNoiseBlankerHf?.(want);
+          if (!pressed) setFmNbx(want ?? st.nbx);
+        }
         /* ★★ b101 THE WHISTLE NOTCH — the server's word, and the remembered OFF stated once a connection (as AGC New) */
         if (typeof st.hetNotch === 'boolean') {
           setHetNotchKnown(true);
@@ -10951,6 +10988,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       } else {
         sharedNoDoorRef.current = false;
       }
+      sharedDialKnownRef.current = sharedNoDoorRef.current || isSharedDial(chosenRadio);   // ★★ b102 noise options' owner
       if (!destroyed.current) setSharedDialNow(sharedNoDoorRef.current || isSharedDial(chosenRadio));
       /* ★★★ AND "I DO NOT KNOW" MUST NOT MEAN "GO AHEAD AND TUNE THE ROOM".
        *

@@ -648,6 +648,9 @@ export interface SpectrumCallbacks {
     mainsNotch?: boolean;
     mainsHz?: number;
     mainsHzPicked?: boolean;
+    /** ★★ b102 present only on a SHARED DIAL without this listener's own pipeline: the owner's shared-dial extras (true =
+     *  the channel blanker is this listener's own — the NB twin). src/services/noiseRestate.ts listenerOwns */
+    sharedExtras?: boolean;
     /** ★ NFM audio: true = Voice (300 Hz-3 kHz), false = Raw; undefined from a server without it. */
     nfmVoice?: boolean;
     /** ★ TEF-style automatic demodulator bandwidth, and the width it has settled on (Hz). */
@@ -2101,6 +2104,7 @@ export class SpectrumClient {
             mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH
             mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,
             mainsHzPicked: msg.mainsHzPicked === true,
+            sharedExtras: typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined,   // ★★ b102 whose blanker
             nfmVoice: typeof msg.nfmvoice === 'boolean' ? msg.nfmvoice : undefined,
             // ★ Only forward what the server actually stated. `undefined` travels through as
             //   "no opinion" and the renderer leaves that control alone.

@@ -3392,6 +3392,7 @@ export abstract class VibeServerWsClient {
           mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH (absent = not offered)
           mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,
           mainsHzPicked: msg.mainsHzPicked === true,
+          sharedExtras: typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined,   // ★★ b102 whose blanker
           autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
         });
       }
