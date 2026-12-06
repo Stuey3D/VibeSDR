@@ -137,7 +137,9 @@ try {
   ok(lastHw(L1.sp)?.clientNr?.v === 1 && lastHw(L2.sp)?.clientNr?.v === 1, `hwinfo advertises clientNr v1 (${JSON.stringify(lastHw(L1.sp)?.clientNr)})`);
   const f1 = recent(L1.au, 30);
   ok(f1.every((p) => p.fmt === 6 && p.inner === 3), 'the nrside listener gets format 6 around Opus, every frame');
-  ok(f1.every((p) => p.side.ver === 1 && (p.side.flags & 2) && !(p.side.flags & 4)), `…version 1, MONO, no server NR (flags ${f1[0]?.side.flags})`);
+  // ★ b102: the side info is version 2 since b101 12-04 (vibe_nr_side.h kVersion — +8 the AGC New shelf); this run needs a
+  //   server binary, so the stale `=== 1` went unseen until the b102 release run
+  ok(f1.every((p) => p.side.ver === 2 && (p.side.flags & 2) && !(p.side.flags & 4)), `…version 2, MONO, no server NR (ver ${f1[0]?.side.ver}, flags ${f1[0]?.side.flags})`);
   ok(f1.every((p) => Number.isFinite(p.side.gainDb)), `…with the AGC gain (${f1.slice(-3).map((p) => p.side.gainDb).join(', ')} dB)`);
   ok(Number.isNaN(f1[f1.length - 1].side.carrierDb), 'USB: the carrier is NaN (not AM)');
   ok(recent(L2.au, 30).every((p) => p.fmt === 3) && recent(L3.au, 30).every((p) => p.fmt === 3), 'the older listeners get plain format 3');

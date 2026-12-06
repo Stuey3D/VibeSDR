@@ -453,7 +453,12 @@ function emit(pcm, ch, side) {
     const hissed = hissApply(l, ch === 2 ? r : null, side);   // ★★ b101 AGC New first — where the server puts it
     // ★★ b101 two-channel content (AM stereo, Binaural AM / I/Q) is never NR'd here: VoiceNR is mono, and running it on l
     //    would collapse the image to one ear. The server clears the MONO flag on such frames too; this is the belt.
-    const ran = side && cnr.ex && ch === 1 ? cnrApply(l, side) : false;
+    // ★★★ b102 FIX: MONO is the server's MONO flag (bit1), never the decoded channel count. The server upmixes every mono
+    //     stream to two identical Opus channels (one stream shape per socket, f63efdb47), so ch === 1 was never true and
+    //     a web listener on a shared dial who chose NR got NONE: "at":"client" told the server not to, and this skipped it
+    //     (b101 4d42822db → found by test-web-client-nr-e2e at the b102 release). Two-ear frames (AM stereo, Binaural
+    //     AM / I/Q) have the flag cleared by the server, so they still keep their image.
+    const ran = side && cnr.ex && (ch === 1 || (side.flags & 2)) ? cnrApply(l, side) : false;
     // ★ test driver only (AudioPlayer.debugClientNr): each frame in and out, with its values (null = none came)
     if (inp) self.postMessage({ type: 'cnrTap', inp, out: l.slice(), side, ran }, [inp.buffer]);
     if (ran || hissed) {
@@ -1218,7 +1223,7 @@ export class AudioPlayer {
     for (let i = 0; i < frames; i++) { l[i] = pcm[i * ch] / 32768; if (r) r[i] = pcm[i * 2 + 1] / 32768; }
     // ★★ b101 AGC New first (the Worker's order, the server's): the shelf, then notch / NR
     if (doHiss) this.hissMain.apply(l, r, 48000, side.hissDb, side.hissHz);
-    const ran = ch === 1 && !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);   // ★★ b101 mono only (the Worker's rule)
+    const ran = (ch === 1 || (side.flags & 2) !== 0) && !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);   // ★★★ b102 mono = the server's MONO flag, not the wrapper (the Worker's rule)
     if (!ran && !doHiss) return pcm;
     if (ran && this.cnrWant.auto && this.cnrWant.nr) { this.cnrLive = this.cnrEngine!.live(); this.cnrLiveAt = Date.now(); }
     const out = new Int16Array(frames * ch);
