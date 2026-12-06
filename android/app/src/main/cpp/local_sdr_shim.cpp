@@ -6589,7 +6589,12 @@ static std::atomic<int>    g_vsOpusBitrate{64000};
 /* ★★ b101 BINAURAL AM / I/Q (Stuart 12-04): the modes each applies in — the ONE list, reported to the clients in hwinfo
  *  ("binaural":{"amModes","iqModes"}) so neither the app nor the page holds its own. AM stereo is two channels already;
  *  DRM and FreeDV replace the audio with a decoder's. */
-static const char* const kBinAmModes[] = { "am", "sam", "sau", "sal", "ecssu", "ecssl", "dsb" };
+/* ★★★ b103 (Stuart 12-06, 7305 kHz ECSS-L: "ECSS-L which should sound like SAM but without the noise — the noise is
+ *  there"). Binaural AM IS both sidebands (L = lower, R = upper), so it belongs only where both are played: AM, SAM, DSB.
+ *  It was offered in SAM-U/L and ECSS-U/L too, where it silently swapped the mode's one-sided detector for SAM's and
+ *  brought back exactly the sideband the listener had chosen to drop. Not offered there now (a control that cannot do
+ *  what it says is not drawn), and the pipeline refuses it there as well. */
+static const char* const kBinAmModes[] = { "am", "sam", "dsb" };
 static const char* const kBinIqModes[] = { "usb", "lsb", "cwu", "cwl", "cw" };
 static inline bool binauralAmMode(const std::string& m) { for (const char* x : kBinAmModes) if (m == x) return true; return false; }
 /** 1 = USB-type audio (USB, CW), 2 = LSB, 0 = not a Binaural I/Q mode. */

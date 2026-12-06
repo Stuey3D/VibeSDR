@@ -782,7 +782,9 @@ void RxPipeline::rebuildAudio() {
         case Mode::ECSS_U: case Mode::ECSS_L: case Mode::AM_STEREO: case Mode::DSB:
             sync_ = std::make_unique<SyncAm>();
             // ★★ b101 BINAURAL AM: the two-sided coherent detector whatever the AM-family mode (see setBinauralAm)
-            binAmActive_ = mode_ != Mode::AM_STEREO && binAm_.load(std::memory_order_relaxed);
+            // ★★★ b103 never in a ONE-SIDED mode (SAM-U/L, ECSS-U/L): Binaural is both sidebands, and would undo the choice of one
+            binAmActive_ = mode_ != Mode::AM_STEREO && !isEcss(mode_) && mode_ != Mode::SAM_U && mode_ != Mode::SAM_L
+                           && binAm_.load(std::memory_order_relaxed);
             sync_->setBinaural(binAmActive_);   // ★ before setAutoRange: its first applyWide_ designs the per-ear cuts
             sync_->configure(binAmActive_ ? SyncAm::Det::SAM : syncDet(mode_), chFs_, audioEdgeHz(mode_, bwBuild));
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
@@ -802,7 +804,8 @@ void RxPipeline::rebuildAudio() {
             lev_.newStation();   // ★★ b102 a rebuilt chain (mode, width, Binaural) may sit at another level: re-learn, fast
             /* ★★ b102 THE BINAURAL PAIR AS A SIDE OUTPUT (setBinauralPair): a second detector built exactly as Binaural AM
              *  builds the first (above), its own linked AGC and resamplers. The mono above is untouched. */
-            binPairActive_ = mode_ != Mode::AM_STEREO && !binAmActive_ && binPair_.load(std::memory_order_relaxed);
+            binPairActive_ = mode_ != Mode::AM_STEREO && !isEcss(mode_) && mode_ != Mode::SAM_U && mode_ != Mode::SAM_L   // ★★★ b103 two-sided only
+                             && !binAmActive_ && binPair_.load(std::memory_order_relaxed);
             if (binPairActive_) {
                 syncP_ = std::make_unique<SyncAm>();
                 syncP_->setBinaural(true);

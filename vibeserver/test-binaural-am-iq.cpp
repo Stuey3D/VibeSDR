@@ -139,6 +139,9 @@ int main() {
                 for (int i = 0; i < frames; ++i) { s->l.push_back(pcm[i * channels]); s->r.push_back(pcm[i * channels + channels - 1]); }
             } };
         const double kFs = 240000.0;
+        /* ★★★ b103 the LSB→L / USB→R mapping is the DETECTOR's: checked with the width treble cut (width_shelf.h) bypassed —
+         *  the cut is meant to centre one-sided content above ~1 kHz, this 1 kHz tone included (checked below). */
+        setenv("VIBE_NO_WIDTHCUT", "1", 1);
         for (int on = 1; on >= 0; --on) {
             Sink sink; RxPipeline::Callbacks cb{}; cb.ctx = &sink; cb.audio = &Sink::audio;
             RxPipeline rx; rx.start(kFs, 1024, 10.0, 48000, cb);
@@ -161,6 +164,19 @@ int main() {
             } else {
                 check(sink.ch == 1, "pipeline, Binaural AM off: channels (plain AM)", sink.ch, "");
             }
+        }
+    }
+
+    std::printf("BINAURAL AM IS TWO-SIDED ONLY (b103)\n");
+    {   // ★★★ Stuart 12-06 (7305 ECSS-L): one-sided modes keep their own detector — Binaural is refused there
+        RxPipeline::Callbacks cb{}; cb.audio = [](void*, const float*, int, int, int) {};
+        for (auto md : { RxPipeline::Mode::ECSS_U, RxPipeline::Mode::ECSS_L, RxPipeline::Mode::SAM_U, RxPipeline::Mode::SAM_L }) {
+            RxPipeline rx; rx.start(240000.0, 1024, 10.0, 48000, cb);
+            rx.setBinauralAm(true);
+            rx.setTune(0.0, md, 10000.0);
+            std::vector<cf32> z(8192 * 4, cf32{0.01f, 0.0f});
+            for (size_t i = 0; i + 8192 <= z.size(); i += 8192) rx.feed(z.data() + i, 8192);
+            check(!rx.binauralAmActive(), "  one-sided mode (ECSS-U/L, SAM-U/L) refuses Binaural AM", (double)(int)md, "= mode");
         }
     }
 

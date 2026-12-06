@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
         { "MW 630 (spurs, weaker)", "/am-autobw-spikes-630/mw_630000_48000.cu8" },
     };
     const struct { const char* name; M mode; bool autoBw; } modes[] = {
-        { "AM", M::AM, false }, { "AM+AUTO", M::AM, true }, { "SAM", M::SAM, false }, { "SAM+AUTO", M::SAM, true }, { "ECSS-U", M::ECSS_U, false },
+        { "AM", M::AM, false }, { "AM+AUTO", M::AM, true }, { "SAM", M::SAM, false }, { "SAM+AUTO", M::SAM, true },   // ★★★ b103 no ECSS-U: Binaural is two-sided only (test-binaural-am-iq checks the one-sided modes refuse it)
     };
     double cpuOff = 0, cpuOn = 0, secsAll = 0, encMono = 0, encPair = 0, encSecs = 0;
     for (const auto& rc : recs) {
