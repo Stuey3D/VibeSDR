@@ -284,7 +284,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .chip.on{color:var(--btn-active-tx);border-color:var(--btn-active-bdr);background:var(--btn-active-bg)}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
-#tefView .tefLogo{height:96px;max-width:200px;object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
+#tefView .tefLogo{height:clamp(96px,11vw,180px);max-width:clamp(200px,22vw,360px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
 #tefView canvas.tefDial{width:100%;height:clamp(140px,22vh,230px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
 #tefView canvas.tefSa{width:100%;height:clamp(200px,30vh,320px);display:block;border-radius:8px;background:#030302;
