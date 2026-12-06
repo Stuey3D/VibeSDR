@@ -861,10 +861,15 @@ if(GL_OK&&window.VibeMapGL&&window.VibeMapGLCompat&&VM_STYLE){
     window.__mgWait={};window.__mgSeq=0;
     window.__mgDeliver=function(id,b64){var w=window.__mgWait[id];if(!w)return;delete window.__mgWait[id];
       if(!b64){w(null);return;}try{var bin=atob(b64),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);w(u.buffer);}catch(e){w(null);}};
-    var detailRange=DETAIL_OK&&window.ReactNativeWebView?function(off,len){return new Promise(function(res){
-      var id='mg'+(++window.__mgSeq);window.__mgWait[id]=res;
+    /* ★★ b102 WITH THE BUNDLED PACKS' RETRIES (mapPackRead.ts): one try with a 10 s limit was all the detail pack had, and
+     *  pmtiles KEEPS a failed header read (its SharedPromiseCache caches the rejection) — one slow answer on a busy bridge
+     *  and the High Detail layers were gone for the life of the page, with the coarse ones already cut at z6/z7 for them. */
+    var detailRead=DETAIL_OK&&window.ReactNativeWebView?(${PACK_READ_JS})(function(name,off,len,cb){
+      var id='mg'+(++window.__mgSeq);window.__mgWait[id]=cb;
       window.ReactNativeWebView.postMessage(JSON.stringify({t:'mgrange',id:id,off:off,len:len}));
-      setTimeout(function(){if(window.__mgWait[id]){delete window.__mgWait[id];res(null);}},10000);});}:null;
+      setTimeout(function(){delete window.__mgWait[id];},120000);
+    },{onRetry:function(n,k,why){console.warn('GPU map: detail read retried (try '+k+', '+why+')');}}):null;
+    var detailRange=detailRead?function(off,len){return detailRead('vibemap-detail.pmtiles',off,len);}:null;
     /* ★★★ beta96 THE BUNDLED PACKS BY RANGE TOO (mapglPack.ts readPackRange): basic 18 MB + relief + runways used to sit
      *  in this page whole (~30 MB) while a map was open. Same bridge and deliverer as the detail pack. */
     /* ★★★ b96-satgrace (Mac Ha: ships and no land) each piece is ASKED AGAIN when it times out or comes back empty — a
@@ -1747,7 +1752,9 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
           if(b)b.addEventListener('click',function(){trkPost({t:'trkTr',f:f});});
           trkPost({t:'trkCard',f:f,title:b?(b.getAttribute('data-title')||''):''});
         },
-        labelZoom:KIND==='ism'?6:KIND==='navtex'?3:KIND==='sondes'?5:KIND==='avdata'||KIND==='airsea'?5:KIND==='vormap'?6:undefined,focusZoom:KIND==='ism'?11:KIND==='navtex'?6:KIND==='sondes'?9:KIND==='avdata'||KIND==='airsea'?8:undefined,
+        /* ★★ b102 AIR & SEA = the web's zooms (main.ts asViewOpts: labelZoom 3, focusZoom 6 — the SHIPPING map's, as 7f85e683a
+         *  meant for both; the app had kept the aviation map's 5/8, so ship / NAVTEX / sonde names showed two zooms later) */
+        labelZoom:KIND==='ism'?6:KIND==='navtex'||KIND==='airsea'?3:KIND==='sondes'?5:KIND==='avdata'?5:KIND==='vormap'?6:undefined,focusZoom:KIND==='ism'?11:KIND==='navtex'||KIND==='airsea'?6:KIND==='sondes'?9:KIND==='avdata'?8:undefined,
         // ★★ b101 EVERY item's track at once where the items carry one (_trk: the sondes — sondes.ts sondeTrackItems)
         allTrails:function(){var o=[];for(var i=0;i<trkAll.length;i++){var it=trkAll[i];if(it&&it._trk&&Array.isArray(it._trk.pts))o.push({key:String(it.key),pts:it._trk.pts,cols:it._trk.cols});}return o;},
         trail:function(key,done){
@@ -1866,6 +1873,12 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
     if(GLVM){if(GLVM.setProfile(name)===false){if(sea)GLVM.setProfile(base);var m=GLVM.map;['airports-4','airports-6','airports-7','airports-8','runways','runway-ends'].forEach(function(id){
       if(m.getLayer(id))m.setLayoutProperty(id,'visibility',base==='aero-plain'?'none':'visible');});if(sea&&m.getLayer('ports'))m.setLayoutProperty('ports','visibility','visible');}}
     else if(VM&&VM.setProfile){if(VM.setProfile(name)===false&&sea)VM.setProfile(base);}
+    /* ★★ b102 ONCE MORE WHEN THE GPU MAP IS READY: a profile asked for while its style was still loading only set the name
+     *  (no layers to switch yet), so the map kept the build-time 'aero' — no PORTS on the app's AIR & SEA map, where the
+     *  web draws them ('airsea'). The latest name asked for wins. */
+    window.__trkProfWant=name;
+    if(GLVM&&GLVM.ready&&!window.__trkProfReady){window.__trkProfReady=true;GLVM.ready.then(function(){
+      if(window.__trkProfWant)window.__trkProfile(window.__trkProfWant);},function(){});}
   }catch(e){console.error('tracks profile',e);}};
   window.__trkTrail=function(key,pts){var d=trkWait[key];if(!d)return;delete trkWait[key];d(Array.isArray(pts)?pts:[]);};
   /* ★ A row chosen (the live list, or the APRS box before the map was up): before the first items, when they come. */
@@ -3199,6 +3212,8 @@ export default function MapOverlay(
           onLoadEnd={() => { injected.current = new Set(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
                              if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); pushOff(); }
                              if (isTrkKind) { pushTrk(trkRef.current?.items); trkFootprint(trkListW.current, trkListH.current);
+                                              // ★★ b102 the basemap profile too: the open-time injection reached a page not yet loaded
+                                              if (trkRef.current?.profile) webRef.current?.injectJavaScript(`window.__trkProfile&&window.__trkProfile(${JSON.stringify(trkRef.current.profile)});true;`);
                                               if (trkRef.current?.focus) trkFocus(trkRef.current.focus); } }}
           onMessage={(e) => {
             const d = e.nativeEvent.data;

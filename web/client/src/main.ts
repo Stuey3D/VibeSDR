@@ -11742,9 +11742,16 @@ async function navMapOpen(focus: ShipFocus = 'navtex', key = '') {
  *  decoder or background decoding appears, pulsing, without the map being reloaded. AIS mode's map polls too (its
  *  NAVTEX, DSC and stored ships; its live ships come every second over the socket). */
 let navPollSeq = 0;
+let navHiddenWait = false;
 async function navPoll(now = false) {
   if (navTimer) { clearTimeout(navTimer); navTimer = null; }
   if (!asView?.open) return;
+  // ★ b102 a hidden tab polls nothing (avPoll's rule): the next poll waits for it to be seen again
+  if (document.hidden) {
+    if (!navHiddenWait) { navHiddenWait = true; const back = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', back); navHiddenWait = false; void navPoll(); };
+      document.addEventListener('visibilitychange', back); }
+    return;
+  }
   const seq = ++navPollSeq;
   if (now) asView?.note(navBuilding(navLast.w) || '');
   const got = await navFetchAll(navRangeNow());
