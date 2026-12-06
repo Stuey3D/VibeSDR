@@ -524,13 +524,19 @@ function renderReadout() {
   ui.freq.innerHTML = '';
   ui.freq.append(document.createTextNode(f.v), Object.assign(el('small'), { textContent: f.u }));
   const ps = st.fm && rds ? rds.ps : '';
-  ui.ps.textContent = ps || (st.fm ? '' : bandOf(st.freq).id);
+  // ★★ b103 (Stuart 12-06, 648 kHz read "MW"): on AM there is no RDS, so the big name is the station the dial names on this
+  //    channel — a bookmark (Radio Caroline) before EiBi's on-air schedule — and only the band when nothing is known
+  const amName = st.fm ? '' : (stationsInView(st.freq - 1500, st.freq + 1500)
+    .filter((x) => chanKey(x.hz) === chanKey(st!.freq)).sort((a, b) => a.prio - b.prio)[0]?.name ?? '');
+  ui.ps.textContent = ps || (st.fm ? '' : amName || bandOf(st.freq).id);
   ui.rt.textContent = st.fm && rds ? rds.rt : '';
   const chips: Array<[string, boolean, string?]> = [
     [st.fm ? 'FM' : 'AM', true],
-    ['ST', st.fm && st.stereo, 'Stereo pilot'],
-    ['RDS', st.fm && st.pi >= 0, 'RDS'],
-    ['TP', !!rds && rds.tp === 1], ['TA', !!rds && rds.ta === 1],
+    // ★★ b103: stereo pilot and RDS are FM's — on AM they are not drawn at all (hidden, never greyed: AGENTS.md)
+    ...(st.fm ? [
+      ['ST', st.stereo, 'Stereo pilot'],
+      ['RDS', st.pi >= 0, 'RDS'],
+      ['TP', !!rds && rds.tp === 1], ['TA', !!rds && rds.ta === 1]] as Array<[string, boolean, string?]> : []),
     [levelKnown() ? sText(tefSDbOverS9(st.level, st.fm)) : 'S\u2014', levelKnown(), 'S-meter (IARU)'],
   ];
   ui.chips.textContent = '';
