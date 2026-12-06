@@ -34,6 +34,8 @@ export interface TefRds {
   ps: string; rt: string; pi: number; ecc: number; pty: number; ptyn: string; tp: number; ta: number; ms: number; di: number;
   ctMin: number; ctOff: number; rtpTitle: string; rtpArtist: string; longPs: string; afList: number[]; ber: number;
 }
+import { syncReads } from './deckStatus';
+
 export interface TefHost {
   tune: (hz: number) => void;
   control: (f: Record<string, unknown>) => void;
@@ -52,7 +54,7 @@ export interface TefHost {
   /** The RF AGC is the owner's (hwinfo ownerOnly "tefAgc") and this listener is not signed in: shown, not settable. */
   agcLocked: () => boolean;
   /** FM stations to name on the dial: the receiver's bookmarks (learned from RDS + the owner's) and this browser's. */
-  knownStations: () => Array<{ hz: number; name: string }>;
+  knownStations: () => Array<{ hz: number; name: string; prio?: number }>;
 }
 
 /** dB over S9 from the TEF's level, as the receiver's own screen converts it: dBm = dBµV − 10·log10(75) − 90, and the
@@ -131,6 +133,20 @@ function segColour(frac: number, on: boolean): string {
   } else [r, g, b] = inkRgb();
   return on ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},0.11)`;
 }
+/** ★★ The PEAK-HOLD CAPS' colour (Stuart 12-06): the chosen palette's TOP colour (white on Sonar Green, its hottest
+ *  colour on the others) — the analyser's caps and the L / R meters' alike. */
+function capColour(): string {
+  const lut = host?.lut();
+  if (lut && lut.length >= 1024) return `rgb(${lut[1020]},${lut[1021]},${lut[1022]})`;
+  const [r, g, b] = inkRgb();
+  return `rgb(${r},${g},${b})`;
+}
+function cssHex(c: string): string | null {
+  const m = /rgba?\(([^)]+)\)/.exec(c);
+  if (!m) return null;
+  const p = m[1].split(',').map((x) => Math.round(parseFloat(x)) || 0);
+  return '#' + p.slice(0, 3).map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+}
 function hexRgb(c: string | null): [number, number, number] | null {
   const m = c ? /^#([0-9a-f]{6})$/i.exec(c) : null;
   if (!m) return null;
@@ -148,6 +164,12 @@ function syncColourRows(on: boolean) {
   for (const id of ['tefDialColor', 'tefStnColor']) {
     const e = document.getElementById(id) as HTMLInputElement | null;
     if (e && e.dataset.unset) e.value = hex;
+  }
+  // ★ the text colours' unset rows show what the name / radiotext are drawn in now
+  for (const [id, cls] of [['tefPsColor', 'tefPs'], ['tefRtColor', 'tefRt']] as const) {
+    const e = document.getElementById(id) as HTMLInputElement | null;
+    const t = root?.querySelector('.' + cls) as HTMLElement | null;
+    if (e && e.dataset.unset && t) { const h = hexRgb(cssHex(getComputedStyle(t).color)); if (h) e.value = '#' + h.map((v) => v.toString(16).padStart(2, '0')).join(''); }
   }
 }
 function inkRgb(): [number, number, number] {
@@ -214,11 +236,17 @@ function zoom(factor: number, atHz?: number) {
 /* ★★ THE RECEIVER'S OWN BOOKMARKS — the stations its RDS learning filed (the server's bmLearn: the same store, votes and
  *  expiry as every other radio), plus the owner's and this browser's FM bookmarks; and the station on air now, from its
  *  live PS, so a new one is named before the list is next fetched. */
-function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string }> {
-  const out = new Map<number, string>();
-  for (const s of host?.knownStations() ?? []) if (s.hz >= lo && s.hz <= hi && s.name) out.set(Math.round(s.hz / 1e4) * 1e4, s.name);
-  if (st && st.fm && rds && rds.ps.trim()) out.set(Math.round(st.freq / 1e4) * 1e4, rds.ps.trim());
-  return [...out].map(([hz, name]) => ({ hz, name })).sort((a, b) => a.hz - b.hz);
+/** ★ The channel a frequency names: 10 kHz on FM (the raster), 1 kHz on AM (9 and 10 kHz rasters both fit). */
+function chanKey(hz: number): number { return hz >= 30e6 ? Math.round(hz / 1e4) * 1e4 : Math.round(hz / 1e3) * 1e3; }
+function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string; prio: number }> {
+  const out = new Map<number, { name: string; prio: number }>();
+  for (const s of host?.knownStations() ?? []) {
+    if (!(s.hz >= lo && s.hz <= hi && s.name)) continue;
+    const k = chanKey(s.hz), p = s.prio ?? 1, had = out.get(k);
+    if (!had || p < had.prio) out.set(k, { name: s.name, prio: p });   // ★ a bookmark wins over EiBi on the same channel
+  }
+  if (st && st.fm && rds && rds.ps.trim()) out.set(chanKey(st.freq), { name: rds.ps.trim(), prio: 0 });
+  return [...out].map(([hz, v]) => ({ hz, name: v.name, prio: v.prio })).sort((a, b) => a.hz - b.hz);
 }
 
 // ── DOM ─────────────────────────────────────────────────────────────────────────────────────
@@ -250,7 +278,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefTop{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 #tefView .tefFreq{font:600 clamp(28px,5vw,54px)/1 var(--mono,ui-monospace,monospace);color:var(--freq);letter-spacing:.02em}
 #tefView .tefFreq small{font-size:.42em;color:var(--unit);margin-left:.3em}
-#tefView .tefPs{font:600 clamp(20px,3.4vw,38px)/1 var(--mono,ui-monospace,monospace);color:var(--btn-active-tx);min-width:8ch;white-space:pre}
+#tefView .tefPs{font:600 clamp(20px,3.4vw,38px)/1 var(--mono,ui-monospace,monospace);color:var(--tef-ps,var(--btn-active-tx));min-width:8ch;white-space:pre}
 #tefView .tefChips{display:flex;gap:6px;flex-wrap:wrap}
 #tefView .chip{border:1px solid var(--btn-border);border-radius:4px;padding:2px 6px;font:600 11px ui-monospace,monospace;color:var(--text-dim)}
 #tefView .chip.on{color:var(--btn-active-tx);border-color:var(--btn-active-bdr);background:var(--btn-active-bg)}
@@ -264,9 +292,9 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px;
   font:13px ui-monospace,monospace;border-top:1px solid var(--bar-border);padding-top:8px}
 #tefView .tefRds .k{color:var(--text-dim);font-size:11px;display:block}
-#tefView .tefRds .v{color:var(--btn-text);word-break:break-word}
+#tefView .tefRds .v{color:var(--tef-rt,var(--btn-text));word-break:break-word}
 #tefView .tefRds .wide{grid-column:1/-1}
-#tefView .tefRt{font:500 clamp(14px,1.8vw,19px)/1.3 ui-monospace,monospace;color:var(--freq);min-height:1.3em}
+#tefView .tefRt{font:500 clamp(14px,1.8vw,19px)/1.3 ui-monospace,monospace;color:var(--tef-rt,var(--freq));min-height:1.3em}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
 `;
 
@@ -447,14 +475,17 @@ function relightBwRow() {
   const cur = curBw(st.fm ? caps.fmBw : caps.amBw);
   for (const b of Array.from(g.children) as HTMLElement[]) b.classList.toggle('on', Number(b.dataset.w) === cur);
 }
-/** The deck's passband readout (#mBwRead, where the other radios show their width): the receiver's IF width, and AUTO. */
+/** The receiver's IF width for the deck's frequency box (#mAmSync, where an SDR's "SYNC +4.7 Hz" sits): "BW 236k AUTO". */
+export function tefBwText(): string {
+  if (!st || !(st.bwKhz > 0)) return '';
+  return `BW ${st.bwKhz}k${st.fm && st.bw === 0 ? ' AUTO' : ''}`;
+}
 function paintBwRead() {
-  const rd = document.getElementById('mBwRead');
-  if (!rd || !st) return;
-  const t = st.bwKhz > 0 ? `BW ${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' AUTO' : ''}` : '';
-  if (rd.dataset.t !== t) { rd.dataset.t = t; rd.textContent = t; rd.title = 'The receiver\'s IF bandwidth — choose it in the mode menu'; }
-  rd.classList.toggle('auto', st.fm && st.bw === 0);
-  if (rd.hidden !== !t) rd.hidden = !t;
+  const el = document.getElementById('mAmSync');
+  if (!el) return;
+  const t = tefBwText();
+  if (el.textContent !== t) { el.textContent = t; el.title = t ? 'The receiver\'s IF bandwidth — choose it in the mode menu' : ''; }
+  if (el.hidden !== !t) { el.hidden = !t; syncReads(); }
 }
 /** The owner-only list or the admin sign-in changed (main.ts applyOwnerLocks). ★ The page's own FM keys (iMS, cEQ, AUTO
  *  BW, de-emphasis, stereo) DRIVE THE RECEIVER on a TEF (local_sdr_shim.cpp tefControl), so the owner's lock greys them
@@ -589,8 +620,9 @@ function drawDial() {
    *  finds no room is left off and comes back as the dial zooms in. */
   const rows: Array<Array<[number, number]>> = [[], [], []];
   g.font = '600 12px ui-monospace,monospace'; g.textAlign = 'center';
-  const tunedK = String(Math.round(st.freq / 1e4) * 1e4);
-  const rank = (s: { hz: number; name: string }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : 1);
+  const tunedK = String(chanKey(st.freq));
+  // ★ tuned, then names (bookmarks / RDS), then bare "PI:" placeholders, then EiBi's on-air schedule
+  const rank = (s: { hz: number; name: string; prio: number }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : s.prio >= 3 ? 3 : 1);
   const items = stationsInView(lo, hi).map((s) => ({ ...s, r: rank(s) })).sort((a, b) => a.r - b.r || a.hz - b.hz);
   for (const s of items) {
     const xx = x(s.hz);
@@ -752,9 +784,13 @@ function drawSa(now: number, dt: number) {
     const pseg = Math.round(((lvPk[ch] - LV_FLOOR) / (LV_TOP - LV_FLOOR)) * LV_SEGS) - 1;
     for (let sgi = 0; sgi < LV_SEGS; sgi++) {
       const x = 8 + lvLab + sgi * lvSegW;
-      const on = sgi < lit || sgi === pseg;
-      g.fillStyle = segColour(sgi / (LV_SEGS - 1), on);
+      g.fillStyle = segColour(sgi / (LV_SEGS - 1), sgi < lit);
       g.fillRect(x, y, Math.max(2, lvSegW * 0.72), lvRowH);
+    }
+    // ★ the peak-hold cap, as the analyser's: held ~1.2 s, then falls; the palette's top colour
+    if (pseg >= 0 && pseg >= lit - 1) {
+      g.fillStyle = capColour();
+      g.fillRect(8 + lvLab + Math.min(LV_SEGS - 1, pseg) * lvSegW, y, Math.max(2, lvSegW * 0.72), lvRowH);
     }
   }
   g.fillStyle = `rgba(${ir},${ig},${ib},0.6)`; g.font = '10px ui-monospace,monospace'; g.textAlign = 'center';
@@ -790,7 +826,7 @@ function drawSa(now: number, dt: number) {
       }
       if (pSeg >= 0 && pSeg >= lit - 1) {
         const y = bottom - (pSeg + 1) * segH + (segH - segFill) / 2;
-        g.fillStyle = segColour(1, true);
+        g.fillStyle = capColour();
         g.fillRect(cx, y, barW, segFill);
       }
       g.fillStyle = `rgba(${ir},${ig},${ib},0.6)`;
@@ -829,7 +865,7 @@ export function tefApplyCaps(c: unknown, h: TefHost, parent: HTMLElement | null)
       caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); syncColourRows(false); root?.remove(); root = null; ui = null;
       const c = document.getElementById('tefCtls'); if (c) { c.hidden = true; c.textContent = ''; }
       ctlKey = '';
-      const rd = document.getElementById('mBwRead'); if (rd) { delete rd.dataset.t; rd.textContent = ''; rd.hidden = true; }
+      const rd = document.getElementById('mAmSync'); if (rd) { rd.textContent = ''; rd.hidden = true; syncReads(); }
     }
     return false;
   }

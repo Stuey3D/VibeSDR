@@ -5563,6 +5563,7 @@ int main(int argc, char** argv) {
         ts.audio = tz->tefAudio.empty() ? "auto" : tz->tefAudio;
         ts.deemphUs = tz->tefDeemph == 75 ? 75 : tz->tefDeemph == 0 ? 0 : 50;
         ts.agc = tz->tefAgc >= 0 && tz->tefAgc <= 3 ? tz->tefAgc : -1;   // ★ the owner's RF AGC, re-sent on every (re)connect
+        ts.input = tz->tefInput; ts.mixer = tz->tefMixer;                   // ★ the sound card's input + levels, set before capture
         ts.freqHint = o.freq;
         ts.ownerLock = o.icomTuneLock;   // ★ the Icom's "Only I may tune this radio", the same switch for a TEF
         std::printf("VibeServer: TEF6686 receiver %s — serial %s, audio %s\n", tz->serial.c_str(), ts.port.c_str(), ts.audio.c_str());

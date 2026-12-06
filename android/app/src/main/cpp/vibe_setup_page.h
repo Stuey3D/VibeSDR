@@ -2010,7 +2010,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <!-- ★★★ THE ONBOARDING (Stuart 12-06): 1 find the receiver on USB serial, 2 ask it (XDR), 3 choose its sound input,
              4 hear and measure it — serial AND audio proven before SAVE; the rest is any radio's (label, landing, listeners,
              ask to tune, DX log, antenna). Everything here talks to /vibeserver/admin/tef-* (tef_onboard.h). -->
-        <h3 style="margin-top:14px">1 &middot; The receiver on USB serial</h3>
+        <h3 style="margin-top:14px">1 &middot; Select the USB device, then TEST it</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button type="button" class="ghost" id="tefScan">SEARCH USB SERIAL</button>
           <span class="hint" id="tefScanMsg" style="margin:0"></span></div>
@@ -2023,7 +2023,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             port &mdash; close FM-DX Webserver or XDR-GTK first. <b>Megatron firmware:</b> turn on <b>screen off in connected
             mode</b> in the receiver's menu, or its display keeps drawing (and its buttons keep working) while VibeServer drives it.</div></label>
         <div class="hint" id="tefProbeMsg"></div>
-        <h3 style="margin-top:14px">2 &middot; Its audio input</h3>
+        <h3 style="margin-top:14px">2 &middot; Select the sound-card input it is plugged into</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <select id="tefAudioPick" style="flex:1 1 260px"><option value="">Searching&hellip;</option></select>
           <button type="button" class="ghost" id="tefAudioList">REFRESH</button>
@@ -2034,22 +2034,45 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <b>alsa:hw:2,0</b> names one; <b>none</b> serves the dial and RDS only. On Linux, a sound server
             (PulseAudio/PipeWire) holding the input stops VibeServer opening it.</div></label>
         <div class="hint" id="tefMixerMsg"></div>
-        <h3 style="margin-top:14px">3 &middot; Test it</h3>
+        <input type="hidden" id="tefInput"><input type="hidden" id="tefMixerVal">
+        <!-- ★★ THE CHOSEN INPUT's OWN LEVELS (Stuart 12-06, "like the Windows Line In slider"): capture level in dB, boost,
+             capture on/off — only what the card has, in its own range, set live while LISTEN's meters run; saved with the
+             radio and set again before every start. -->
+        <!-- ★★ STUART'S ORDER (12-06): device → input → a STRONG LOCAL STATION (so the level is set on real programme) →
+             the input's level with live L/R meters, a green target zone and a clipping warning → the rest. -->
+        <h3 style="margin-top:14px">3 &middot; Tune a strong local station</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input id="tefTuneTo" inputmode="decimal" placeholder="a strong local station, e.g. 96.6 MHz" style="flex:1 1 220px">
+          <button type="button" class="ghost" id="tefTuneGo">TUNE</button></div>
+        <div class="hint" id="tefTuneMsg">MHz for FM (e.g. 96.6), kHz for AM (e.g. 909) &mdash; the receiver picks FM or AM from the
+          frequency. Levels are set on real programme, so choose a station that comes in loud and clear.</div>
+        <h3 style="margin-top:14px">4 &middot; Set the input level</h3>
+        <div id="tefLevelStep" hidden>
+        <div id="tefMixCtls" style="margin:8px 0"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button type="button" class="ghost" id="tefListen">LISTEN (LEVELS)</button>
           <button type="button" class="ghost" id="tefPlay5">PLAY 5 s</button></div>
         <div id="tefMeters" style="margin:8px 0;font-variant-numeric:tabular-nums">
           <div style="display:flex;gap:8px;align-items:center"><span style="width:14px">L</span>
-            <div style="flex:1;height:10px;background:#222;border-radius:3px;overflow:hidden"><div id="tefMeterL" style="height:100%;width:0;background:var(--good)"></div></div>
+            <div class="tefMtr"><i class="tefZone"></i><div id="tefMeterL" class="tefBar"></div><b id="tefPkL" class="tefPk"></b></div>
             <span id="tefMeterLv" style="width:84px;text-align:right">&mdash;</span></div>
           <div style="display:flex;gap:8px;align-items:center;margin-top:4px"><span style="width:14px">R</span>
-            <div style="flex:1;height:10px;background:#222;border-radius:3px;overflow:hidden"><div id="tefMeterR" style="height:100%;width:0;background:var(--good)"></div></div>
+            <div class="tefMtr"><i class="tefZone"></i><div id="tefMeterR" class="tefBar"></div><b id="tefPkR" class="tefPk"></b></div>
             <span id="tefMeterRv" style="width:84px;text-align:right">&mdash;</span></div>
+          <div class="hint" style="margin:2px 98px 0 22px;text-align:right"><span style="color:var(--good)">green zone = &minus;12&hellip;&minus;6 dBFS, aim the peaks here</span> &middot; scale &minus;60&hellip;0 dBFS</div>
         </div>
-        <div class="hint" id="tefTestMsg">LISTEN shows the input's peak levels (aim for music peaking around &minus;12 to &minus;6 dBFS);
-          PLAY 5 s plays five seconds of it here. With the receiver tested above you have proven the serial line AND the audio
-          before saving.</div>
-        <h3 style="margin-top:14px">4 &middot; The receiver's settings</h3>
+        <div id="tefClip" hidden style="margin:6px 0;padding:6px 10px;border-radius:6px;background:var(--bad);color:#fff;font-weight:700;letter-spacing:.04em">CLIPPING DETECTED &mdash; turn the input level down</div>
+        <div class="hint" id="tefTestMsg">Run LISTEN and move the level until the music peaks sit in the <b style="color:var(--good)">green zone</b>
+          (about &minus;12 to &minus;6 dBFS). PLAY 5 s plays five seconds of it here.</div>
+        <div class="hint">Headphone outputs can distort at full volume &mdash; if the meter shows clipping with the input slider low,
+          turn the receiver's volume down a notch.</div>
+        </div>
+        <div class="hint" id="tefLevelWait">Tune a station in step 3 first.</div>
+        <style>.tefMtr{flex:1;position:relative;height:12px;background:#222;border-radius:3px;overflow:hidden}
+          .tefMtr .tefZone{position:absolute;top:0;bottom:0;left:80%;width:10%;background:rgba(80,200,120,.28);border-left:1px solid var(--good);border-right:1px solid var(--good)}
+          .tefMtr .tefBar{position:relative;height:100%;width:0;background:var(--good)}
+          .tefMtr .tefPk{position:absolute;top:0;bottom:0;width:3px;left:0;background:#fff;display:none}</style>
+        <h3 style="margin-top:14px">5 &middot; The receiver's settings</h3>
         <div class="hint">Each listener takes about <b>0.1 Mb/s</b> of upload (96 kb/s stereo Opus) and no CPU worth measuring
           &mdash; no SDR benchmark here: a 10 Mb/s upload carries about 80 listeners. Set the number in <b>Listeners</b> below.</div>
         <label><span class="lbl">De-emphasis (FM)</span>
@@ -8432,33 +8455,73 @@ async function tefAudioList() {
   try { j = await tefAdmin("tef-audio"); } catch (e) { j = {devices: [], note: "The server did not answer."}; }
   tefAudioDevs = j.devices || [];
   const cur = ($("tefAudio").value || "").trim();
+  const curIn = ($("tefInput").value || "");
   sel.innerHTML = `<option value="">${tefAudioDevs.length ? "Choose the input the receiver is wired to\u2026" : tefEsc(j.note || "No sound inputs found")}</option>`
-    + `<option value="auto">auto &mdash; the USB sound card</option>`
-    + tefAudioDevs.map((d) => `<option value="${tefEsc(d.spec)}">${tefEsc(d.name)}</option>`).join("")
-    + `<option value="none">none &mdash; dial and RDS only</option>`;
-  if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+    + (j.anyUsb ? `<option value="auto|">auto &mdash; the USB sound card</option>` : "")   // ★ only where there is one
+    + tefAudioDevs.map((d) => `<option value="${tefEsc(d.spec + "|" + (d.input || ""))}" title="${tefEsc(d.detail || "")}">${tefEsc(d.name)}</option>`).join("")
+    + `<option value="none|">none &mdash; dial and RDS only</option>`;
+  const want = cur + "|" + curIn;
+  if ([...sel.options].some((o) => o.value === want)) sel.value = want;
+  else { const o = [...sel.options].find((x) => x.value.split("|")[0] === cur); if (o) sel.value = o.value; }
   tefMixerShow();
 }
 function tefMixerShow() {
   const d = tefAudioDevs.find((x) => x.spec === ($("tefAudio").value || "").trim());
   $("tefMixer").hidden = !d; $("tefMixer").dataset.card = d ? d.card : "";
+  tefMixCtls(d ? d.card : -1);
+}
+/** "Name=value;…" ⇄ {name: value} — the radio's saved levels (tefMixer). */
+function tefMixMap() { const m = {}; for (const kv of ($("tefMixerVal").value || "").split(";")) { const i = kv.indexOf("="); if (i > 0) m[kv.slice(0, i)] = Number(kv.slice(i + 1)); } return m; }
+function tefMixStore(m) { $("tefMixerVal").value = Object.entries(m).map(([k, v]) => `${k}=${v}`).join(";"); }
+async function tefMixCtls(card) {
+  const box = $("tefMixCtls");
+  if (!box) return;
+  if (!(card >= 0)) { box.innerHTML = ""; return; }
+  let j;
+  try { j = await tefAdmin("tef-mixer-ctls", {card: String(card)}); } catch (e) { box.textContent = ""; return; }
+  const ctls = (j && j.ctls) || [];
+  if (!ctls.length) { box.innerHTML = j && j.why ? `<div class="hint">${tefEsc(j.why)}</div>` : ""; return; }
+  const db = (c, v) => c.dbLo != null && c.max > c.min ? (c.dbLo + (v - c.min) * (c.dbHi - c.dbLo) / (c.max - c.min)) : null;
+  const fmt = (c, v) => c.bool ? (v ? "ON" : "OFF (muted)") : (db(c, v) != null ? `${db(c, v) >= 0 ? "+" : ""}${db(c, v).toFixed(1)} dB` : `${v} of ${c.max}`);
+  box.innerHTML = `<div class="hint" style="margin:0 0 4px">This input's own levels &mdash; set them while LISTEN runs: music peaks around &minus;12 to &minus;6 dBFS, never red.</div>`
+    + ctls.map((c, i) => c.bool
+      ? `<label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-mi="${i}" ${c.value ? "checked" : ""} style="width:16px;height:16px;accent-color:var(--amber)"><span>${tefEsc(c.name.replace(/ Switch$/, ""))}</span></label>`
+      : `<label style="margin-top:6px"><span class="lbl">${tefEsc(c.name.replace(/ Volume$/, ""))} <b data-mv="${i}">${fmt(c, c.value)}</b></span>`
+        + `<input type="range" data-mi="${i}" min="${c.min}" max="${c.max}" step="1" value="${c.value}" style="width:100%"></label>`).join("");
+  box.querySelectorAll("[data-mi]").forEach((el) => {
+    const c = ctls[+el.dataset.mi];
+    const go = async () => {
+      const v = c.bool ? (el.checked ? 1 : 0) : Math.max(c.min, Math.min(c.max, Number(el.value)));
+      const lab = box.querySelector(`[data-mv="${el.dataset.mi}"]`); if (lab) lab.textContent = fmt(c, v);
+      const m = tefMixMap(); m[c.name] = v; tefMixStore(m);
+      try { await tefAdmin("tef-mixer-set", {card: String(card), name: c.name, value: String(v)}, true); } catch (e) { /* the next move tries again */ }
+    };
+    el.addEventListener(c.bool ? "change" : "input", go);
+  });
 }
 let tefListenTimer = null;
+const tefPk = {L: {v: -200, t: 0}, R: {v: -200, t: 0}};
 function tefMeterPaint(j) {
+  const now = Date.now();
   for (const [k, v] of [["L", j.peakL], ["R", j.peakR]]) {
-    const bar = $("tefMeter" + k), lab = $("tefMeter" + k + "v");
-    const pct = Math.max(0, Math.min(100, (v + 60) / 60 * 100));
-    bar.style.width = pct + "%";
+    const bar = $("tefMeter" + k), lab = $("tefMeter" + k + "v"), cap = $("tefPk" + k);
+    const pos = (x) => Math.max(0, Math.min(100, (x + 60) / 60 * 100));
+    bar.style.width = pos(v) + "%";
     bar.style.background = v > -1 ? "var(--bad)" : v > -6 ? "var(--amber)" : "var(--good)";
     lab.textContent = v <= -139 ? "silent" : v.toFixed(1) + " dBFS";
+    const h = tefPk[k];   // ★ peak hold: 2 s, then it falls to the bar
+    if (v >= h.v || now - h.t > 2000) { h.v = v; h.t = now; }
+    if (cap) { cap.style.display = h.v > -60 ? "block" : "none"; cap.style.left = `calc(${pos(h.v)}% - 3px)`; cap.style.background = h.v > -1 ? "var(--bad)" : "#fff"; }
   }
+  if ($("tefClip")) $("tefClip").hidden = !j.clip;
   const flags = [];
   if (j.silent) flags.push("SILENT \u2014 nothing on this input: is the cable in the LINE input, and the receiver's volume up?");
-  if (j.clip) flags.push("CLIPPING (over \u22121 dBFS) \u2014 turn the receiver's volume or the capture level down");
   if (j.oneSide) flags.push("ONE SIDE ONLY \u2014 a mono plug in a stereo socket, or a half-inserted jack");
   if (j.mono) flags.push("L = R \u2014 mono: fine on a mono station; on a stereo one check the cable is stereo");
   if (j.hum) flags.push("HUM (50/60 Hz) \u2014 an earth loop: try a different USB port or a ground-loop isolator");
   $("tefTestMsg").innerHTML = flags.length ? flags.map((f) => `<div style="color:var(--warn)">${tefEsc(f)}</div>`).join("")
+    : Math.max(j.peakL, j.peakR) < -12 ? `<span style="color:var(--warn)">A little quiet</span> &mdash; raise the level until the peaks reach the green zone`
+    : Math.max(j.peakL, j.peakR) > -6 ? `<span style="color:var(--warn)">Hot</span> &mdash; a touch lower keeps loud passages off the top`
     : `<span style="color:var(--good)">Levels look right</span> &mdash; ${tefEsc(j.device || "")}`;
 }
 async function tefTest(secs, wav) {
@@ -8474,13 +8537,49 @@ function tefListenStop() { if (tefListenTimer) { clearTimeout(tefListenTimer); t
 if ($("tefScan")) {
   $("tefScan").addEventListener("click", tefScan);
   $("tefAudioList").addEventListener("click", tefAudioList);
-  $("tefAudioPick").addEventListener("change", () => { const v = $("tefAudioPick").value; if (v) { $("tefAudio").value = v; tefMixerShow(); } });
+  $("tefAudioPick").addEventListener("change", async () => {
+    const v = $("tefAudioPick").value;
+    if (!v) return;
+    const [spec, input] = v.split("|");
+    $("tefAudio").value = spec; $("tefInput").value = input || "";
+    const d = tefAudioDevs.find((x) => x.spec === spec);
+    // ★ choosing an input SETS it on the card (selector; Capture 0 dB and boost 0 for a line input), then shows its levels
+    if (d) { try { const j = await tefAdmin("tef-mixer", {card: String(d.card), input: input || ""}, true); $("tefMixerMsg").innerHTML = j.ok ? `<span style="color:var(--good)">${tefEsc(j.said)}</span>` : ""; } catch (e) { /* shown by SET below */ } }
+    $("tefMixerVal").value = "";   // ★ a new input starts from its defaults
+    tefMixerShow();
+  });
   $("tefAudio").addEventListener("input", tefMixerShow);
   $("tefMixer").addEventListener("click", async () => {
     const m = $("tefMixerMsg"); m.textContent = "Setting\u2026";
-    try { const j = await tefAdmin("tef-mixer", {card: $("tefMixer").dataset.card}, true); m.innerHTML = `<span style="color:${j.ok ? "var(--good)" : "var(--warn)"}">${tefEsc(j.said)}</span>`; }
+    try { const j = await tefAdmin("tef-mixer", {card: $("tefMixer").dataset.card, input: $("tefInput").value || ""}, true); tefMixerShow(); m.innerHTML = `<span style="color:${j.ok ? "var(--good)" : "var(--warn)"}">${tefEsc(j.said)}</span>`; }
     catch (e) { m.textContent = "The server did not answer."; }
   });
+  const levelGate = () => { const on = !!$("tefTuneTo").dataset.done; $("tefLevelStep").hidden = !on; $("tefLevelWait").hidden = on; };
+  $("tefTuneTo").addEventListener("input", () => { delete $("tefTuneTo").dataset.done; tefListenStop(); levelGate(); });
+  $("tefTuneGo").addEventListener("click", async () => {
+    const raw = parseFloat(($("tefTuneTo").value || "").replace(",", "."));
+    const m = $("tefTuneMsg");
+    if (!(raw > 0)) { m.innerHTML = `<span style="color:var(--warn)">Type a station's frequency first.</span>`; return; }
+    // ★ < 200 = MHz (FM, or short wave given in MHz), else kHz
+    const khz = raw < 200 ? Math.round(raw * 1000) : Math.round(raw);
+    m.textContent = "Tuning, then listening for the station\u2026";
+    let j;
+    try { j = await tefAdmin("tef-tune", {khz: String(khz), port: ($("tefPort").value || "").trim()}, true); } catch (e) { j = {ok: false, why: "The server did not answer."}; }
+    if (!j.ok) { m.innerHTML = `<span style="color:var(--bad)">${tefEsc(j.why || "It did not tune.")}</span>`; return; }
+    // ★★ CONFIRM what the receiver reports (Stuart 12-06): "✓ 96.6 MHz · S9+37 · Heart (C363)"; AM: no RDS
+    const k = j.khz || khz, fm = k >= 64000;
+    const fq = fm ? (k / 1000).toFixed(k % 100 ? 2 : 1) + " MHz" : k + " kHz";
+    const lv = typeof j.level === "number" ? j.level : -99;
+    // dBf → S-units (S9 = 34 dBf ≈ 50 µV/75 Ω; 6 dB per unit)
+    const su = lv <= -50 ? "" : lv >= 34 ? `S9+${Math.round(lv - 34)}` : `S${Math.max(0, Math.round(9 - (34 - lv) / 6))}`;
+    const name = fm && j.ps ? ` &middot; <b>${tefEsc(j.ps)}</b>${j.pi ? ` (${j.pi.toString(16).toUpperCase().padStart(4, "0")})` : ""}`
+      : fm && j.pi ? ` &middot; PI ${j.pi.toString(16).toUpperCase().padStart(4, "0")}` : "";
+    const weak = lv < (fm ? 20 : 30);
+    $("tefTuneTo").dataset.done = "1"; levelGate();
+    m.innerHTML = `<span style="color:${weak ? "var(--warn)" : "var(--good)"}">&#10003; ${fq} &middot; ${su} (${lv.toFixed(0)} dBf)${name}</span>`
+      + (weak ? ` &mdash; nothing strong here &mdash; try another station` : ` &mdash; now set the level below.`);
+  });
+  levelGate();
   $("tefListen").addEventListener("click", () => {
     if (tefListenTimer) { tefListenStop(); return; }
     $("tefListen").textContent = "STOP";
@@ -8512,6 +8611,8 @@ function tefRender(hw, r) {
   set("tefPort", r.tefPort || "/dev/ttyUSB0");
   if (!tefRender.done) { tefRender.done = true; tefScan(); setTimeout(tefAudioList, 0); }
   set("tefAudio", r.tefAudio || "auto");
+  set("tefInput", r.tefInput || "");
+  set("tefMixerVal", r.tefMixer || "");
   set("tefDeemph", String(r.tefDeemph === 75 || r.tefDeemph === 0 ? r.tefDeemph : 50));
   set("tefAgc", String(r.tefAgc >= 0 && r.tefAgc <= 3 ? r.tefAgc : -1));
   set("tefTuneLock", !!r.icomTuneLock);   // ★ the same owner's lock as an Icom's (local_sdr_shim.cpp tefControl)
@@ -13122,6 +13223,8 @@ function collectRadio() {
       tefAudio: ($("tefAudio").value || "auto").trim(),
       tefDeemph: parseInt($("tefDeemph").value, 10),
       tefAgc: parseInt($("tefAgc").value, 10),
+      tefInput: ($("tefInput").value || "").slice(0, 64),
+      tefMixer: ($("tefMixerVal").value || "").slice(0, 600),
       icomTuneLock: $("tefTuneLock").checked,
     } : {}),
     // ★ An Icom's own settings — only for an Icom, so no other radio's config ever carries them.

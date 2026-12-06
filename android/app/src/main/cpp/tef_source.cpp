@@ -1,6 +1,7 @@
 // tef_source.cpp — see tef_source.h.
 #include "tef_source.h"
 #include "icom_transport.h"
+#include "tef_onboard.h"
 #include "vibe_thread.h"
 #include <chrono>
 #include <cstdio>
@@ -27,6 +28,7 @@ bool TefSource::open(const TefConfig& c, std::string& err) {
     }
     // ★ The audio is the sound card's, not the serial link's: it runs (and is checked) on its own.
     if (cfg_.audio != "none") {
+        tefonboard::prepareCapture(cfg_.audio, cfg_.input, cfg_.mixer);   // ★★ the owner's input + levels, every start
         std::string e;
         audio_ = icom::makeAudio(cfg_.audio, "", e);
         if (!audio_) { err = "the TEF's audio: " + e; return false; }

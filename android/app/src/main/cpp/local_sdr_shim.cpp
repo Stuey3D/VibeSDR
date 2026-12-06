@@ -3607,6 +3607,86 @@ static std::string bmJson() {
     return bmJsonLocked();
 }
 
+/* ★★★ SHARED BOOKMARKS, AT THE READ SIDE (Stuart 12-06: the 139-row UberSDR import in the RX888's file should be on the
+ *  TEF's AM dial). Each radio still WRITES only its own bookmarks-<serial>.json — nothing migrates — and GET /bookmarks
+ *  adds the OTHER radios' rows from the same folder: every radio gets their MANUAL / imported rows; a TEF also their
+ *  LEARNED stations. Only rows this radio can tune; this radio's own row wins at the same frequency (±1 kHz below 30 MHz,
+ *  ±20 kHz above). Parsed only when a file changes (mtime/size); at most kBmShareMax rows added, so a 1,500-row ATC import
+ *  on one radio cannot balloon another's list. Shared rows carry "shared":"<file>" — the client may show them; an edit
+ *  or delete of one reaches THIS radio's list, where it is not, and changes nothing. */
+static constexpr size_t kBmShareMax = 2000;
+struct BmShareFile { long long mtime = -1; long long size = -1; std::vector<BmRow> rows; };
+static std::mutex g_bmShareMtx;
+static std::map<std::string, BmShareFile> g_bmShare;
+static bool bmInReach(double hz);   // defined below (needs the radio)
+static std::string bmJsonServed() {
+    std::string own;
+    std::vector<double> ownHz;
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lk(g_bmMtx);
+        own = bmJsonLocked();
+        path = g_bmPath;
+        for (auto& kv : g_bookmarks) ownHz.push_back((double)(kv.second.hz ? kv.second.hz : kv.first));
+    }
+    if (path.empty()) return own;
+    const size_t sl = path.find_last_of('/');
+    const std::string dir = sl == std::string::npos ? "." : path.substr(0, sl);
+    const std::string me = sl == std::string::npos ? path : path.substr(sl + 1);
+    const bool learnedToo = g_tefOn.load();   // ★ a TEF also shows the other radios' LEARNED stations
+    std::sort(ownHz.begin(), ownHz.end());
+    auto ownNear = [&](double hz) {
+        const double tol = hz < 30e6 ? 1000.0 : 20000.0;
+        auto it = std::lower_bound(ownHz.begin(), ownHz.end(), hz - tol);
+        return it != ownHz.end() && *it <= hz + tol;
+    };
+    std::string add;
+    size_t added = 0;
+    std::lock_guard<std::mutex> lk(g_bmShareMtx);
+    DIR* d = ::opendir(dir.c_str());
+    if (!d) return own;
+    std::set<std::string> seen;
+    while (dirent* e = ::readdir(d)) {
+        const std::string n = e->d_name;
+        if (n == me || n.rfind("bookmarks", 0) != 0 || n.size() < 6 || n.compare(n.size() - 5, 5, ".json") != 0) continue;
+        const std::string fp = dir + "/" + n;
+        struct stat sb;
+        if (::stat(fp.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size > 4 * 1024 * 1024) continue;
+        seen.insert(fp);
+        BmShareFile& f = g_bmShare[fp];
+        if (f.mtime != (long long)sb.st_mtime || f.size != (long long)sb.st_size) {
+            f.mtime = (long long)sb.st_mtime; f.size = (long long)sb.st_size; f.rows.clear();
+            std::string t;
+            if (FILE* fh = std::fopen(fp.c_str(), "rb")) { t.resize((size_t)sb.st_size); t.resize(std::fread(&t[0], 1, t.size(), fh)); std::fclose(fh); }
+            std::vector<BmRow> rows;
+            if (bmScanRows(t, rows)) f.rows.swap(rows);
+        }
+        const std::string tag = bmEsc(n.substr(0, n.size() - 5));
+        for (const BmRow& r : f.rows) {
+            if (added >= kBmShareMax) break;
+            auto num = [&](const char* k, double dflt) { auto it = r.n.find(k); return it == r.n.end() ? dflt : it->second; };
+            auto str = [&](const char* k) { auto it = r.s.find(k); return it == r.s.end() ? std::string() : it->second; };
+            const auto mi = r.b.find("manual");
+            const bool manual = mi != r.b.end() && mi->second;
+            const double hz = num("frequency", 0);
+            const std::string name = bmClean(str("name"), 64);
+            if (hz <= 0 || name.empty() || !(manual || learnedToo) || !bmInReach(hz) || ownNear(hz)) continue;
+            add += ",{\"frequency\":" + std::to_string((long long)llround(hz)) + ",\"name\":\"" + bmEsc(name) + "\""
+                 + ",\"pi\":" + std::to_string((long long)num("pi", 0)) + ",\"lastHeard\":" + std::to_string((long long)num("lastHeard", 0))
+                 + ",\"manual\":" + (manual ? "true" : "false") + ",\"mode\":\"" + bmEsc(bmClean(str("mode"), 16)) + "\""
+                 + (r.n.count("bandwidth_low") && r.n.count("bandwidth_high")
+                      ? ",\"bandwidth_low\":" + std::to_string((long long)num("bandwidth_low", 0)) + ",\"bandwidth_high\":" + std::to_string((long long)num("bandwidth_high", 0)) : std::string())
+                 + ",\"source\":\"server\",\"shared\":\"" + tag + "\"}";
+            ++added;
+        }
+    }
+    ::closedir(d);
+    for (auto it = g_bmShare.begin(); it != g_bmShare.end();) it = seen.count(it->first) ? std::next(it) : g_bmShare.erase(it);   // a radio removed
+    if (add.empty()) return own;
+    if (own == "[]") return "[" + add.substr(1) + "]";
+    return own.substr(0, own.size() - 1) + add + "]";
+}
+
 /** Write the list out. Called on EVERY change — a bookmark the user saved and then
  *  lost to a restart is worse than one that was never saved. Caller holds g_bmMtx. */
 static void bmSaveLocked() {
@@ -24721,7 +24801,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 tag.side.snrDb = tefSnrDb_.load(std::memory_order_relaxed);
                 tag.side.flags = (uint8_t)(kBroadcast | (ch == 1 ? kMono : 0));
                 tag.side.hissDb = 0.0f; tag.side.hissHz = 0.0f;
-                mainsMode = !fm;
+                (void)fm;
+                mainsMode = true;   // ★ line-in hum on either band
                 amFamNow = false;
                 tefExt = true;
             } else
@@ -24795,6 +24876,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (f->notchSet) w.notch = f->notchOn;
                 }
                 if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn; w.iq = false; }   // ★★★ b101 linked stereo NR (above)
+#if VIBE_HAVE_TEF
+                if (tefExt && w.nr && w.au && tefQuiet_.load(std::memory_order_relaxed)) w.nr = false;   // ★★ full quieting: AUTO = off
+#endif
                 /* ★★ b102 BINAURAL AM (the pair): LINKED NR on the two ears, run HERE as for AM stereo (a client never NRs two
                  *  channels — kMono is cleared on these frames), whatever the listener chose for where. Their whistle notch
                  *  choice cannot be undone on the pair (the pipeline's own notch runs on it), so "het off" is not honoured
@@ -26222,8 +26306,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
     std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
+    std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 35 dBf): Adaptive NR stands aside
+    // ★★ Setup's level test on a RUNNING TEF (tef-audiotest): the next `tapWant_` stereo frames of its live input.
+    std::mutex tapMtx_;
+    std::vector<int16_t> tap_;
+    size_t tapWant_ = 0;
     void onTefPcm(const int16_t* pcm, int frames, int ch, int rate) {
         if (frames <= 0 || rate != (int)AUDIO_SR) return;
+        {
+            std::lock_guard<std::mutex> lk(tapMtx_);
+            for (int i = 0; i < frames && tap_.size() < tapWant_ * 2; ++i) { tap_.push_back(pcm[i * ch]); tap_.push_back(ch == 2 ? pcm[i * ch + 1] : pcm[i * ch]); }
+        }
         lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);   // ★ alive, for every "is the radio there?" reader
         if ((int)tefPack.size() < frames) tefPack.resize((size_t)frames);
         const float k = 1.0f / 32768.0f;
@@ -26301,9 +26394,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (!tefSrc) return;
         const tef::TefState st = tefSrc->state();
         tefFmNow_.store(st.fm, std::memory_order_relaxed);
-        /* ★ Adaptive NR decides on an SNR; the TEF gives a level (dBf). A rough reading: FM is quieting ~full by ~45 dBf
-         *  (≈ 0 dB SNR at ~5 dBf), AM's noise floor sits ~10 dB higher. Only the AUTO strength reads it. */
-        if (st.linkUp) tefSnrDb_.store((float)std::max(0.0, std::min(60.0, st.level - (st.fm ? 5.0 : 15.0))), std::memory_order_relaxed);
+        /* ★★ Adaptive NR decides on an SNR; the TEF gives a level (dBf) — mapped to QUIETING (Stuart 12-06: NR at 100 % made
+         *  strong FM music sound "poorly compressed"). FM: 10 dBf → 8 dB, 35 dBf → 32 dB (VoiceNR's kAutoHiDb: fully backed
+         *  off) — and at ≥ 35 dBf AUTO runs no NR at all on FM, as an SDR's WFM stereo never has. AM quiets later: 20 → 8,
+         *  50 dBf → 32. Only the AUTO strength reads it. */
+        if (st.linkUp) {
+            const double lo = st.fm ? 10.0 : 20.0, hi = st.fm ? 35.0 : 50.0;
+            tefSnrDb_.store((float)std::max(0.0, std::min(60.0, 8.0 + (st.level - lo) * 24.0 / (hi - lo))), std::memory_order_relaxed);
+            tefQuiet_.store(st.fm && st.level >= 35.0, std::memory_order_relaxed);
+        }
         // ★★ The page's FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) read hwinfo: it goes to everyone when the receiver's
         //    own state of those five changes (NOT on AUTO's moving bandwidth, which changes many times a second).
         const int fmSig = (st.ims ? 1 : 0) | (st.eq ? 2 : 0) | ((st.fm && st.bwSet == 0) ? 4 : 0) | (st.forcedMono ? 8 : 0)
@@ -31209,8 +31308,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             j += std::string(",\"hetNotch\":") + ((haveFx && myFx.hetSet ? myFx.hetOn : mine(&ClientDsp::hetOn, hetShared_)) ? "true" : "false");
         /* ★★ b101 ELECTRIC NOTCH — THIS listener's switch and grid; their presence is the capability (an older server sends
          *  neither, and no client draws the key). mainsHz is what runs: their pick, else the server's region; mainsHzPicked
-         *  says which, so a client can keep its own remembered pick over the region's. Not on an Icom (no pipeline). */
-        if (!audioRadio()) {
+         *  says which, so a client can keep its own remembered pick over the region's. Not on an Icom (no pipeline).
+         *  ★★ A TEF: yes, on both bands — its audio comes in on a line input, where an earth loop's hum is THE common
+         *  fault; the per-listener stream runs it (onAudioFxPerListener). */
+        if (!audioRadio() || useTef()) {
             mainsRegionRefresh();
             bool mOn; int mHz;
             if (myDsp) { mOn = myDsp->mainsOn.load(); mHz = myDsp->mainsHz.load(); }
@@ -33459,9 +33560,24 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     LOGI("admin: TEF probe on %s by %s — %s", port.c_str(), ip.c_str(), j.find("\"ok\":true") != std::string::npos ? "answered" : "no answer");
                     reply(200, "OK", j); return;
                 }
-                if (isPost && what == "tef-mixer") { reply(200, "OK", tefonboard::mixerFixJson(std::atoi(arg("card").c_str()))); return; }
+                if (!isPost && what == "tef-mixer-ctls") { reply(200, "OK", tefonboard::mixerCtlsJson(std::atoi(arg("card").c_str()))); return; }
+                if (isPost && what == "tef-mixer-set") {
+                    const bool ok = tefonboard::mixerSet(std::atoi(arg("card").c_str()), arg("name"), std::atol(arg("value").c_str()));
+                    reply(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + "}"); return;
+                }
+                if (isPost && what == "tef-mixer") { reply(200, "OK", tefonboard::mixerFixJson(std::atoi(arg("card").c_str()), arg("input"))); return; }
                 if (isPost && what == "tef-audiotest") {
+                    // ★★ the RUNNING TEF holds its input: it measures its own live audio (LocalSdrShim::tefTapJson)
+                    std::string live;
+                    if (LocalSdrShim::instance().tefTapJson(std::atof(arg("secs").c_str()), arg("wav") == "1", live)) { reply(200, "OK", live); return; }
                     reply(200, "OK", tefonboard::audioTestJson(arg("spec"), std::atof(arg("secs").c_str()), arg("wav") == "1")); return;
+                }
+                if (isPost && what == "tef-tune") {
+                    // ★★ step 3: the running TEF tunes itself; otherwise the onboarding's own XDR session (refused while held)
+                    const long khz = std::atol(arg("khz").c_str());
+                    std::string j;
+                    if (LocalSdrShim::instance().tefTuneNow(khz, j)) { reply(200, "OK", j); return; }
+                    reply(200, "OK", tefonboard::tuneOnceJson(arg("port"), khz)); return;
                 }
                 reply(404, "Not Found", "{\"error\":\"unknown\"}"); return;
             }
@@ -35608,7 +35724,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!vsPinHttpOk(sock, reqLine)) { sock->close(); return; }   // ★ PIN-gated when a PIN is set — see vsPinHttpOk (audit 2026-10-03)
             // Stations this receiver has actually HEARD, learned from RDS, plus any
             // saved by hand. Expired entries are pruned on the way out (see bmPrune).
-            std::string body = bmJson();
+            std::string body = bmJsonServed();
             /* ★★★ 304 WHEN NOTHING CHANGED (Stuart, 2026-10-10, the XCover after the 1,478-row UK ATC import: "now its
              *  having to load 1500 bookmarks"). Every web page and every app polls this every 30 s so a station learned
              *  from RDS shows up — and the answer is the WHOLE list: 307 KB, ~600 KB a minute per listener, through the
@@ -35667,7 +35783,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (got != body.size()) { reply("400 Bad Request", "{\"error\":\"short body\"}"); return; }
             const int n = bmImportJson(body);
             if (n < 0) { reply("400 Bad Request", "{\"error\":\"expected a JSON array of bookmarks\"}"); return; }
-            reply("200 OK", "{\"imported\":" + std::to_string(n) + ",\"bookmarks\":" + bmJson() + "}");
+            reply("200 OK", "{\"imported\":" + std::to_string(n) + ",\"bookmarks\":" + bmJsonServed() + "}");
         } else if (reqLine.rfind("POST /bookmarks", 0) == 0 ||
                    reqLine.rfind("DELETE /bookmarks", 0) == 0) {
             // WRITE path — "save to server" / "remove from server".
@@ -35709,7 +35825,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 int code = 400;
                 if (why.empty()) why = bmEdit(wasHz, wasSidQ.empty() ? -1 : atoi(wasSidQ.c_str()), f, eName, eMode, code);
                 if (!why.empty()) { replyJson(code, "{\"error\":\"" + bmEsc(why) + "\"}"); return; }
-                replyJson(200, bmJson());
+                replyJson(200, bmJsonServed());
                 return;
             }
             double hz = atof(queryParam(reqLine, "frequency").c_str());
@@ -35729,7 +35845,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                             hasBw, hasBw ? atoi(bl.c_str()) : 0, hasBw ? atoi(bh.c_str()) : 0);
             }
 
-            std::string body = bmJson();
+            std::string body = bmJsonServed();
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
                           "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
@@ -50767,6 +50883,52 @@ void LocalSdrShim::noteConnectionClosed(const std::string& ip, const std::string
  *  line (adminStatusJson "decodersBehind"), never the pill. Written by healthTick every two seconds. */
 static std::mutex g_adminBehindMtx;
 static std::vector<std::string> g_adminBehind;
+bool LocalSdrShim::tefTuneNow(long khz, std::string& json) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return false;
+    std::string why;
+    if (!p->tefSrc->tune(khz, why)) { json = "{\"ok\":false,\"running\":true,\"why\":\"" + Impl::jsonEscape(why) + "\"}"; return true; }
+    // ★★ CONFIRM IT (Stuart 12-06): the receiver's own frequency, its signal and, on FM, the settled RDS name + PI
+    const auto t0 = std::chrono::steady_clock::now();
+    auto since = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    tef::TefState st; std::string ps; uint16_t pi = 0;
+    while (since() < 6.5) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        st = p->tefSrc->state();
+        if (since() < 0.6 || st.khz != khz) continue;
+        { std::lock_guard<std::mutex> lk(p->tefRdsMtx);
+          if (p->tefRds.psComplete()) { std::lock_guard<std::mutex> l2(p->rdsS.rdsMtx); ps = p->rdsS.rdsPsName; pi = p->rdsS.rdsPi; } }
+        if (!st.fm && since() > 1.2) break;
+        if (st.fm && (!ps.empty() || (st.level < 20 && since() > 2.0))) break;
+    }
+    while (!ps.empty() && ps.back() == ' ') ps.pop_back();
+    char x[64]; std::snprintf(x, sizeof x, ",\"level\":%.1f,\"pi\":%u", st.level, (unsigned)(st.pi ? st.pi : pi));
+    json = std::string("{\"ok\":") + (st.khz == khz ? "true" : "false") + ",\"khz\":" + std::to_string(st.khz) + ",\"running\":true" + x
+         + ",\"ps\":\"" + Impl::jsonEscape(ps) + "\"" + (st.khz == khz ? "" : ",\"why\":\"It did not confirm the frequency.\"") + "}";
+    return true;
+#else
+    (void)khz; (void)json; return false;
+#endif
+}
+bool LocalSdrShim::tefTapJson(double secs, bool wav, std::string& json) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return false;
+    secs = std::max(0.3, std::min(6.0, secs));
+    { std::lock_guard<std::mutex> lk(p->tapMtx_); p->tap_.clear(); p->tapWant_ = (size_t)(secs * AUDIO_SR); }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds((int)(secs * 1000) + 800);
+    std::vector<int16_t> got;
+    while (std::chrono::steady_clock::now() < until) {
+        { std::lock_guard<std::mutex> lk(p->tapMtx_); if (p->tap_.size() >= p->tapWant_ * 2) break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+    { std::lock_guard<std::mutex> lk(p->tapMtx_); got.swap(p->tap_); p->tapWant_ = 0; }
+    if (got.size() < 2 * 4800) { json = "{\"ok\":false,\"why\":\"The running receiver is sending no audio \xE2\x80\x94 is its sound input set?\"}"; return true; }
+    json = tefonboard::audioStatsJson(got, (int)AUDIO_SR, 2, p->tefSrc->config().audio + " (the running receiver)", wav);
+    return true;
+#else
+    (void)secs; (void)wav; (void)json; return false;
+#endif
+}
 std::string LocalSdrShim::adminStatusJson() {
     const vibeadmin::SysStats sys = vibeadmin::readSys();
     vibethermal::monitor().poll(std::chrono::duration_cast<std::chrono::milliseconds>(   // ★ b101: fresh in any process (rate-limited)
@@ -52005,6 +52167,16 @@ void LocalSdrShim::setVibeServerTuneLimits(const std::string& allowCsv, const st
  */
 /** ★ The Icom's own receive ranges, set once in startIcom() before the listener exists. */
 static vibebands::Ranges g_icomRanges;
+/** May this radio tune `hz`? A TEF: its own bands; any other radio: its tunable ranges (none known = yes). */
+static bool bmInReach(double hz) {
+#if VIBE_HAVE_TEF
+    if (g_tefOn.load()) return tef::khzTunable((long)llround(hz / 1000.0));
+#endif
+    const vibebands::Ranges r = vsTunableRanges();
+    if (r.empty()) return true;
+    for (const auto& x : r) if (hz >= double(x.lo) && hz <= double(x.hi)) return true;
+    return false;
+}
 static vibebands::Ranges vsTunableRanges() {
     // ★★★ AN ICOM FIRST: its coverage is the MODEL's (icom_models.h), never a dongle's, and a locked
     //     centre means nothing on a radio whose scope is the waterfall.
@@ -59597,7 +59769,7 @@ int LocalSdrShim::startTef(const TefStart& o, std::string& err) {
     g_icomRanges.clear();
     for (const auto& r : tef::kRanges) g_icomRanges.push_back({ (double)r.lo * 1000.0, (double)r.hi * 1000.0 });
     tef::TefConfig c;
-    c.port = o.port; c.audio = o.audio; c.baud = o.baud; c.deemphUs = o.deemphUs; c.agc = o.agc;
+    c.port = o.port; c.audio = o.audio; c.baud = o.baud; c.deemphUs = o.deemphUs; c.agc = o.agc; c.input = o.input; c.mixer = o.mixer;
     c.startKhz = tef::khzTunable(startKhz) ? startKhz : 0;
     if (c.startKhz) { const double f = (double)c.startKhz * 1000.0; impl->audioFreq.store(f); impl->rtlCenter.store(f); impl->viewCenter.store(f); }
     else { impl->audioFreq.store(96.1e6); impl->rtlCenter.store(96.1e6); impl->viewCenter.store(96.1e6); }

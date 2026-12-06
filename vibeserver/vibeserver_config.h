@@ -868,6 +868,10 @@ struct RadioConfig {
     /** ★★ The TEF's RF AGC threshold, the OWNER's front-end setting (Stuart 12-06: "like an SDR's gain") — 0..3 = A0..A3
      *  (FM 92/90/87/84 dBµV, AM 102/99/96/94); -1 = leave the receiver's own. Sent on every (re)connect. */
     int tefAgc = -1;
+    /** ★★ The TEF's sound input on its card: the selector item ("Line", "Rear Mic" — tefInput) and the owner's levels
+     *  ("Capture Volume=37;Line Boost Volume=0" — tefMixer), set before every capture start (tef_onboard.h). */
+    std::string tefInput;
+    std::string tefMixer;
 
     /** ★★★ DISCONNECT A LISTENER WHO HAS GONE AWAY — minutes of asking for nothing. 0 = OFF, and
      *  off is the default: this is an option for a busy shared receiver, not a policy.

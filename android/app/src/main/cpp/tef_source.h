@@ -30,6 +30,7 @@ struct TefConfig {
     long startKhz = 0;                   ///< tune here once the link is up (0 = leave the receiver where it is)
     int deemphUs = 50;                   ///< 50 (Europe) | 75 (Americas) | 0 (off)
     int agc = -1;                        ///< RF AGC threshold A0..A3, the owner's; sent with the de-emphasis on every hello
+    std::string input, mixer;            ///< the sound card's input selector item + saved levels, set before capture
 };
 
 struct TefState {

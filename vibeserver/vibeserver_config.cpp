@@ -767,6 +767,9 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     S("beastIn", r.beastIn);                   // ★★ V12 beta96 a Beast feed radio's source — written in radioToJson too
     if (r.beastIn.size() > 300) r.beastIn.clear();
     S("tefPort", r.tefPort); S("tefAudio", r.tefAudio); I("tefDeemph", r.tefDeemph); I("tefAgc", r.tefAgc);   // ★★ driver "tef" (tef_source.h)
+    S("tefInput", r.tefInput); S("tefMixer", r.tefMixer);
+    if (r.tefInput.size() > 64) r.tefInput.clear();
+    if (r.tefMixer.size() > 600) r.tefMixer.clear();
     if (r.tefPort.size() > 200) r.tefPort.clear();
     if (r.tefAudio.size() > 200) r.tefAudio.clear();
     I("idleKickMin", r.idleKickMin);
@@ -866,7 +869,7 @@ std::string radioToJson(const RadioConfig& r) {
     S("dxScan", r.dxScan);                     // ★★★ V12 — see the reader
     S("adsbFeed", r.adsbFeed);                 // ★★ V12 beta96 — see the reader
     S("beastIn", r.beastIn);                   // ★★ V12 beta96 — see the reader
-    S("tefPort", r.tefPort); S("tefAudio", r.tefAudio); N("tefDeemph", r.tefDeemph); N("tefAgc", r.tefAgc);   // ★★ driver "tef" — see the reader
+    S("tefPort", r.tefPort); S("tefAudio", r.tefAudio); N("tefDeemph", r.tefDeemph); N("tefAgc", r.tefAgc); S("tefInput", r.tefInput); S("tefMixer", r.tefMixer);   // ★★ driver "tef" — see the reader
     N("idleKickMin", r.idleKickMin);
     N("dabScanLabels", r.dabScanLabels);
     N("dabOwnStation", r.dabOwnStation);

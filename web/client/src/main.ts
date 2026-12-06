@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -275,7 +275,7 @@ import { dabSlideQuery } from '../../../src/services/dabSlide';
 import { buildSignalIndex, parseSignalQuery, signalFilter, searchSignals, bandChipsFor, signalCountLine, onAirText, oldRowShownHere,
          fmtSigHz, SIG_KINDS, SIG_KIND_TAG, KNOWN_SEARCH_HINT, SIGNAL_SEARCH_SYNTAX, type SignalIndex, type SignalChips, type SigEntry,
          type SigKind, type SignalResults } from '../../../src/utils/signalSearch';   // ★★★ b101 known-signal search
-import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, isLabelTap, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type KnownSignal, type KnownAvail, type DxDialEntry, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../../../src/utils/knownSignals';   // ★★ known-signal labels
+import { knownSignalList, eibiKnownSignals, eibiOnAir, bookmarkSignals, knownTapPlan, isLabelTap, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type KnownSignal, type KnownAvail, type DxDialEntry, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../../../src/utils/knownSignals';   // ★★ known-signal labels
 import { dabBlockSignals, dabMuxNames, dabWideView, dabBlockHit, dabBlockHint, parseDabBlockQ, dabFreshGrades, type DabBlockGrade } from '../../../src/utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
 import { tunedPassband, inPassband, TUNED_SETTLE_MS, type Passband, type TunedRow } from '../../../src/utils/tunedStation';   // ★★ the tuned station's label at the VFO
 import {
@@ -7566,7 +7566,8 @@ function updateStatus() {
      *  dense row. On MW and HF the same treatments are a large, audible choice the listener made,
      *  and THAT is worth a badge. A badge earns its place by being sometimes absent.
      *  ★ Narrow FM keeps them: it is a weak-signal mode like the rest, not a broadcast one. */
-    const bcastFm = (spec?.mode ?? '') === 'wfm' && !dabOn;
+    // ★★ A TEF (Stuart 12-06): its NR / AUTO NOTCH / ELECTRIC NOTCH are the listener's own choice on FM too — badged; no NB
+    const bcastFm = (spec?.mode ?? '') === 'wfm' && !dabOn && !tefActive();
     const on2 = (id: string) => !bcastFm && on(id);
     const nrOn    = !bcastFm && (Number(($('nr') as HTMLInputElement | null)?.value) || 0) > 0;
     /* ★★★ `nbxBtn` ONLY — NEVER `nbBtn`. index.html says which is which and I read it backwards:
@@ -7580,7 +7581,7 @@ function updateStatus() {
      *  which were also wrong, and left the OR that was the actual fault — so the symptom survived
      *  a commit that claimed to cure it. Fixing the half you came to fix is exactly what AGENTS.md
      *  warns about: "verify the whole sentence, not the part you came to fix." */
-    const nbOn    = on2('nbxBtn');
+    const nbOn    = on2('nbxBtn') && !tefActive();
     // ★★ b101 in the AM family the key IS the whistle notch (notchPaint shows its own state) — still an auto notch, so AN
     //    shows there too (Stuart 12-04: "auto notch icon is missing in the control deck, there should be NRxx NB AN")
     const notchOn = on2('notch');
@@ -9213,7 +9214,7 @@ function noiseRestateFrom(s: { nr: boolean; nrStrength?: number; nrAuto?: boolea
  *  connect (restorePrefs); until they pick a grid the server's region is shown (its report's mainsHz). It acts in the AM
  *  family and SSB; the EN badge shows only there, while it is on. */
 let srvMains: { on: boolean; hz: 50 | 60; picked: boolean } | undefined;
-function mainsActsHere(): boolean { const m = spec?.mode ?? ''; return isAmFamily(m) || m === 'usb' || m === 'lsb'; }
+function mainsActsHere(): boolean { const m = spec?.mode ?? ''; return tefActive() || isAmFamily(m) || m === 'usb' || m === 'lsb'; }   // ★ a TEF: both bands (line-in hum)
 function mainsPrefHz(): 50 | 60 | undefined { const v = prefs()['mainsHz']; return v === 50 || v === 60 ? v : undefined; }
 function mainsPaint() {
   const row = document.getElementById('enRow'), note = document.getElementById('enNote');
@@ -9254,7 +9255,8 @@ function amSyncSync() {
   const el = document.getElementById('mAmSync');
   if (!el) return;
   // ★★ b101 two lines (lock, notch) — the passband edges live in the readout over the SNR now
-  const txt = spec ? amSyncLines(amSyncState, spec.mode).join('\n') : '';
+  // ★★ a TEF: its IF bandwidth sits here, in the frequency box ("BW 236k AUTO" — tefUi tefBwText), never above the pill
+  const txt = tefActive() ? tefBwText() : spec ? amSyncLines(amSyncState, spec.mode).join('\n') : '';
   if (el.textContent !== txt) el.textContent = txt;
   const h = !txt;
   if (el.hidden !== h) el.hidden = h;
@@ -22198,7 +22200,8 @@ function buildMenu() {
     for (const k of ['autoContrast', 'minDb', 'maxDb', 'wfBrightness', 'wfBrightV', 'wfContrast',
                      'wfSharpness', 'smoothingFrames', 'specFloor', 'specPeakScale',
                      'specAlpha', 'specRatio', 'spatialSmooth', 'peakHold', 'specShow',
-                     'wfCoarse', 'palette', 'knownLabels']) {
+                     'wfCoarse', 'palette', 'knownLabels',
+                     'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor']) {   // ★ a TEF's colours back to the ink
       const p = localPrefs();
       delete p[k];
       localStorage.setItem(LS_PREFS, JSON.stringify(p));
@@ -22213,11 +22216,15 @@ function buildMenu() {
   wf!.vfoColor = colEl.value;
   colEl.oninput = () => { wf!.vfoColor = colEl.value; savePref('vfoColor', colEl.value); };
   // ★★ A TEF's dial colours (shown on a TEF only): unset = the ink the dial has always used (tefUi draws that)
-  for (const k of ['tefDialColor', 'tefStnColor'] as const) {
+  // ★★ …and its STATION NAME / RDS TEXT colours (Stuart 12-06) — CSS variables #tefView reads (tefUi STYLE)
+  const tefTextVar: Record<string, string> = { tefPsColor: '--tef-ps', tefRtColor: '--tef-rt' };
+  for (const k of ['tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor'] as const) {
     const e = $<HTMLInputElement>(k);
     const v = prefs()[k];
+    const apply = () => { const cv = tefTextVar[k]; if (cv) { if (e.dataset.unset) document.documentElement.style.removeProperty(cv); else document.documentElement.style.setProperty(cv, e.value); } };
     if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) e.value = v; else e.dataset.unset = '1';
-    e.oninput = () => { delete e.dataset.unset; savePref(k, e.value); tefRedraw(); };
+    apply();
+    e.oninput = () => { delete e.dataset.unset; savePref(k, e.value); apply(); tefRedraw(); };
   }
 
   slider('vfoGlow', 'vfoGlowVal', (v) => String(v),
@@ -22961,7 +22968,7 @@ function syncBw() {
     wf.edgeInfo = none ? null : { lo: khz(shown.low), hi: khz(shown.high), how: srvOn ? 'Auto' : 'Manual',
                                   cutting: !!bwAutoState?.on && !!bwAutoState?.cut };
   }
-  { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden && !tefActive()) rd.hidden = true; }   // ★ a TEF's is tefUi's
+  { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden) rd.hidden = true; }
   bwShownKey = bwReadoutKey();
 }
 /** ★ for the drivers (scripts/test-web-bw-readout.mjs): the readout drawn at the edges, and the passband it stands on */
@@ -23622,6 +23629,28 @@ function cardFreqText(): { main: string; fine: string; unit: string; chan?: stri
   return cardFreqPlain(hz);
 }
 
+/* ★★ THE TEF DIAL's NAMES (Stuart 12-06): every bookmark in its bands — the server's (now with the other radios'
+ *  manual / imported rows and their learned stations: GET /bookmarks), and this browser's — on FM and AM alike; and on
+ *  AM / SW, EiBi's stations ON AIR NOW (the schedule's time windows, as the waterfall's labels read it). A bookmark wins
+ *  over EiBi at the same frequency (±1 kHz). Rebuilt at most once a minute or when the lists change. */
+let tefDialCache: { key: string; at: number; list: Array<{ hz: number; name: string; prio: number }> } | null = null;
+function tefDialStations(): Array<{ hz: number; name: string; prio: number }> {
+  const srv = getServerBookmarks(), mine = getBookmarks(), sta = getStations();
+  const key = `${srv.length}|${mine.length}|${sta.length}`;
+  const now = Date.now();
+  if (tefDialCache && tefDialCache.key === key && now - tefDialCache.at < 60000) return tefDialCache.list;
+  const inBand = (hz: number) => (hz >= 64e6 && hz <= 108e6) || (hz >= 144e3 && hz <= 27e6);
+  const list: Array<{ hz: number; name: string; prio: number }> = [];
+  for (const b of [...srv, ...mine]) if (b.name && inBand(b.frequency)) list.push({ hz: b.frequency, name: b.name, prio: 1 });
+  const d = new Date(), nowMin = d.getUTCHours() * 60 + d.getUTCMinutes();
+  for (const r of sta) {
+    if (r.source !== 'eibi' || !r.name || !(r.frequency >= 144e3 && r.frequency <= 27e6) || !eibiOnAir(r.comment, nowMin)) continue;
+    if (list.some((x) => Math.abs(x.hz - r.frequency) <= 1000)) continue;
+    list.push({ hz: r.frequency, name: r.name, prio: 3 });
+  }
+  tefDialCache = { key, at: now, list };
+  return list;
+}
 function cardFreqPlain(hz: number): { main: string; fine: string; unit: string } | null {
   // ★ kHz: three decimals is already 1 Hz; MHz: 3 decimals reads as kHz and the last two carry 100 Hz and 10 Hz.
   //   One copy in src/utils/pointerFreq.ts — the app's pointer label reads the same (b101 12-05).
@@ -24418,9 +24447,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     locked: () => ownerLock('tefHw', false),
     agcLocked: () => ownerLock('tefAgc', true),   // ★ the RF AGC: the owner's, always
     lockTip: () => ownerOnlyTip(srvAdminProtected),
-    knownStations: () => [...getServerBookmarks(), ...getBookmarks()]
-      .filter((b) => (b.mode ?? 'wfm') === 'wfm' && b.frequency >= 64e6 && b.frequency <= 108e6)
-      .map((b) => ({ hz: b.frequency, name: b.name })),
+    knownStations: () => tefDialStations(),
   }, document.getElementById('wfWrap'));
   renderAntenna(caps);   // ★ every driver — before the per-driver branches below return
   setAntennaPort(caps?.antenna);   // ★ which socket — an RSP's ranges/filters can belong to one
