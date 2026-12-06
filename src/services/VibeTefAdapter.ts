@@ -15,8 +15,9 @@ import { VibeServerClient } from './VibeServerClient';
 import { DecoderClient } from './DecoderClient';
 import type { BackendCallbacks, BackendKind } from './SDRBackend';
 import { resolveStationIso, receiverIso } from './rdsCountry';
+import { antennaOwnerLocked } from '../utils/ownerOnly';
 import {
-  isTefRadio, parseTefRds, parseTefStatus, tefFmdxState, tefReach,
+  isTefRadio, parseTefRds, tefAntennas, parseTefStatus, tefFmdxState, tefReach,
   type HzRange, type TefRds, type TefStatus,
 } from '../utils/tefVibe';
 
@@ -54,6 +55,15 @@ export class VibeTefAdapter extends VibeServerAdapter {
   private onInfo: (i: VibeTefInfo) => void;
   private chat: DecoderClient;
   private chatJoined = '';
+  /** ★★ b103 THE SERVER'S EXTERNAL ANTENNA SWITCH (g_ext, the owner's MQTT relays — radio-independent): hwinfo radio
+   *  `antennas` (names), `antenna` (the one selected), `antennaLocked`; chosen with {type:"antenna", antenna:<name>} —
+   *  exactly what the receiver screen's ANTENNA section reads and sends (MenuSheet / selectAntenna). A TEF has one
+   *  socket of its own and lists none, so with no switch there is no list and no row. */
+  private antennas: Array<{ id: number; name: string }> = [];
+  private antNow = '';
+  private antLocked = false;
+  private ownerKeys: Set<string> | null = null;
+  private lastInfoKey = '';
 
   protected makeClient(baseUrl: string, uuid: string, callbacks: BackendCallbacks, password?: string): VibeServerClient {
     return new TefVibeClient(baseUrl, uuid, callbacks, password);
@@ -71,9 +81,19 @@ export class VibeTefAdapter extends VibeServerAdapter {
       onDial: (d) => { const s = ref.self; if (s) { s.users = d.listeners; s.emit(); } },
       onRadioCaps: (caps) => {
         const s = ref.self; if (!s) return;
+        s.antennas = tefAntennas(caps);
+        s.antNow = typeof (caps as { antenna?: unknown }).antenna === 'string' ? (caps as { antenna: string }).antenna : '';
+        s.antLocked = (caps as { antennaLocked?: unknown }).antennaLocked === true;
+        s.emit();   // ★ the ANTENNA row's lit key follows the switch's read-back
         s.setInfo({ reach: tefReach(caps) ?? s.info.reach, notTef: !isTefRadio(caps) });
+        s.emitInfo();
       },
-      onOwnerOnly: (keys) => ref.self?.setInfo({ settingsLocked: !!keys && keys.includes('tefHw') }),
+      onOwnerOnly: (keys) => {
+        const s = ref.self; if (!s) return;
+        s.setInfo({ settingsLocked: !!keys && keys.includes('tefHw') });
+        s.ownerKeys = keys ? new Set(keys) : null;
+        s.emitInfo();
+      },
       onDxLogOk: (ok) => ref.self?.setInfo({ dxLog: ok }),
       // ★ The server's refusals and terminal answers, said on the screen (its error line) rather than lost.
       onRefused: (why) => { if (why) callbacks.onError(why); },
@@ -117,11 +137,25 @@ export class VibeTefAdapter extends VibeServerAdapter {
     this.onInfo(n);
   }
 
+  /** The FM-DX screen's server info — its ANTENNA row reads `antennas` (drawn only with two or more). ★ Empty while the
+   *  switch is the owner's (hwinfo ownerOnly "tefHw" / "antenna", or antennaLocked): the server would refuse every
+   *  press, so the row is not drawn at all — the same rule as the other TEF keys. */
+  private emitInfo() {
+    // ★ The receiver screen's own rule (ownerOnly antenna / frontEnd; an older server: antennaLocked). Never signed in here.
+    const locked = antennaOwnerLocked(this.ownerKeys, false, this.antLocked);
+    const antennas = locked ? [] : this.antennas;
+    const key = JSON.stringify(antennas);
+    if (key === this.lastInfoKey) return;
+    this.lastInfoKey = key;
+    this.outer.onFmdxInfo?.({ antennas, bwSwitch: false });
+  }
+
   private emit() {
     if (!this.st) return;
     const s = tefFmdxState(this.st, this.rds, this.rdsFreq, this.users,
                            (ecc, pi) => resolveStationIso(ecc, pi, receiverIso()));
-    this.outer.onFmdxState?.(s);
+    const ai = this.antennas.find((a) => a.name.toLowerCase() === this.antNow.toLowerCase());
+    this.outer.onFmdxState?.({ ...s, ant: ai ? ai.id : -1 });
   }
 
   connect(): Promise<void> {
@@ -145,7 +179,11 @@ export class VibeTefAdapter extends VibeServerAdapter {
   setEq(on: boolean)     { (this.client as TefVibeClient).tefControl({ eq: on }); }
   setIms(on: boolean)    { (this.client as TefVibeClient).tefControl({ ims: on }); }
   forceMono(m: boolean)  { (this.client as TefVibeClient).tefControl({ mono: m }); }
-  setAntenna(id: number) { (this.client as TefVibeClient).tefControl({ antenna: id }); }
+  /** The ANTENNA row's key → the external switch, by name (VibeServerWsClient.selectAntenna, as the receiver screen sends it). */
+  setAntenna(id: number) {
+    const a = this.antennas.find((x) => x.id === id);
+    if (a) this.client.selectAntenna(a.name);
+  }
 
   sendChat(text: string, name: string) {
     if (!text || !name) return;

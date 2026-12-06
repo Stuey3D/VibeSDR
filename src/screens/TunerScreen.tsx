@@ -73,6 +73,9 @@ import { galleryOffer } from '../services/galleryOffer';
 import { withReadAuth } from '../services/vibeAuth';
 import { fetchBookmarks } from '../services/stations';
 import { IS_TV, IS_APPLE_TV } from '../utils/tv';
+import { fetchOccupancy } from '../services/sdrTypes';
+import AntennaBandNotice from '../components/AntennaBandNotice';
+import { parseAntennaBands, hasAntennaBands, type AntennaBands } from '../utils/antennaBands';
 
 // FM-DX Webserver tuner screen (v7). Single shared hardware tuner: server-side
 // demod + RDS, native MP3 audio. No waterfall — station/RDS panels fill the top,
@@ -1021,6 +1024,22 @@ export default function TunerScreen({ route, navigation }: Props) {
     if (!IS_TV) void airSeaOffer(get).then((o) => { if (live) setMapOffer(o?.show ? o : null); }).catch(() => {});
     return () => { live = false; };
   }, [vt, connected, baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ b103 THE AERIAL, as the receiver screen shows it for every VibeServer radio: the owner's aerial line (`antenna` —
+   *  the door's "↑ …" under the radio) and its ranges / filters notice (AntennaBandNotice, "Outside this antenna's
+   *  range"). From the radio's own /vibeserver.json (fetchOccupancy), once per connection — as SDRScreen reads it. */
+  const [aerial, setAerial] = useState('');
+  const [antBands, setAntBands] = useState<AntennaBands | null>(null);
+  useEffect(() => {
+    if (!vt || !connected) return;
+    let live = true;
+    fetchOccupancy(vt.radioBase.replace(/\/+$/, '')).then((o) => {
+      if (!live) return;
+      setAerial(o?.antenna ?? '');
+      const b = parseAntennaBands(o?.antennaRanges, o?.antennaFilters);
+      setAntBands(hasAntennaBands(b) ? b : null);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [vt, connected]);
   const dxLogAvail = !!vt && !!tefInfo?.dxLog;
   const serverKeys = !!vt && (galleryAvail || !!mapOffer || dxLogAvail);
   const openTefMap = useCallback(() => {
@@ -1584,7 +1603,9 @@ export default function TunerScreen({ route, navigation }: Props) {
     { id: 'mode', title: 'The demodulator menu',
       // ★ b103 a VibeServer TEF whose settings are the owner's draws no menu (tefLocked) — the card says so, not the menu.
       body: tefLocked
-        ? 'The mode shows what the receiver is doing. On this VibeServer its stereo, cEQ and iMS settings belong to the owner, so there is no menu to open here.'
+        ? ((serverInfo?.antennas.length ?? 0) > 1
+          ? 'Tap the mode to choose the antenna. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.'
+          : 'The mode shows what the receiver is doing. On this VibeServer its stereo, cEQ and iMS settings belong to the owner, so there is no menu to open here.')
         : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.',
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
@@ -1842,6 +1863,11 @@ export default function TunerScreen({ route, navigation }: Props) {
           </View>
         )}
 
+        {/* ★★ b103 the owner's aerial line — the door's own form ("↑ …"). */}
+        {!!vt && !!aerial && (
+          <Text style={styles.bandNote} numberOfLines={2}>{`\u2191 ${aerial}`}</Text>
+        )}
+
         {/* ★★ b103 THIS SERVER'S GALLERY · MAP · DX LOG — a VibeServer TEF only, each only where the server has it. */}
         {serverKeys && (
           <View ref={tourRef('tefServerKeys')} collapsable={false} style={styles.bandRow}>
@@ -1881,6 +1907,12 @@ export default function TunerScreen({ route, navigation }: Props) {
           (which was clipping the island to 59px). onLayout feeds the ScrollView's
           bottom padding so nothing hides behind them. */}
       {/* ★ The station strip — the app's VTS, floating just above the island exactly as on the SDR screen. */}
+      {/* ★★ b103 a VibeServer TEF: "Outside this antenna's range" / the owner's filters, just above the station strip. */}
+      {!!vt && !!antBands && (
+        <AntennaBandNotice hz={displayFreq} bands={antBands}
+          port={serverInfo?.antennas.find((a) => a.id === st?.ant)?.name ?? null}
+          bottom={deckBottom + bottomH + 8 + (vtsH ? vtsH + 6 : 0)} />
+      )}
       <VTSBar notif={vtsNotif} bottom={deckBottom + bottomH + 8} serverType="fmdx" onHeight={setVtsH}
         freqLabel={curBand === 'fm' ? `${(displayFreq / 1e6).toFixed(3)} MHz` : fmtFmdxFreq(displayFreq)} />
       <Animated.View

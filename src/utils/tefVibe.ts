@@ -46,6 +46,22 @@ export function tefReach(radio: unknown): HzRange | null {
   return Number.isFinite(lo) && Number.isFinite(hi) ? { lo, hi } : null;
 }
 
+/** ★★ b103 THE ANTENNAS A VIBESERVER TEF CAN BE SWITCHED BETWEEN — the server's EXTERNAL antenna switch (the owner's MQTT
+ *  relays, g_ext in local_sdr_shim.cpp vsExtAntennaFields), which hwinfo publishes for every radio as `antennas` (names),
+ *  `antenna` (the selected one) and `antennaSwitch`. As the FM-DX screen's ANTENNA row takes it: [{ id, name }], id = the
+ *  list position (the screen's key; the server is told the NAME). Names only — anything else is not a list. Fewer than
+ *  two → [] (no row: a single socket is nothing to choose, AGENTS.md). */
+export function tefAntennas(radio: unknown): Array<{ id: number; name: string }> {
+  const r = radio as { antennas?: unknown } | null;
+  if (!r || !Array.isArray(r.antennas)) return [];
+  const out: Array<{ id: number; name: string }> = [];
+  r.antennas.slice(0, 16).forEach((a, i) => {
+    const name = typeof a === 'string' ? a.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 48) : '';
+    if (name) out.push({ id: i, name });
+  });
+  return out.length >= 2 ? out : [];
+}
+
 const num = (m: Record<string, unknown>, k: string, d: number) => (Number.isFinite(Number(m[k])) && m[k] !== null && m[k] !== '' ? Number(m[k]) : d);
 const str = (m: Record<string, unknown>, k: string, max: number) =>
   // ★ Off-air text is untrusted: control characters out, length capped.

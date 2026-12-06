@@ -9,7 +9,7 @@
  * Run: node --no-warnings scripts/test_tef_vibe.ts
  */
 import {
-  isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps,
+  isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps, tefAntennas,
 } from '../src/utils/tefVibe.ts';
 
 let fails = 0, passes = 0;
@@ -74,6 +74,12 @@ ok('empty server list = mine as is', mergeServerDial([], [{ freqHz: 1, name: 'x'
 
 // ── steps ──
 ok('no 1 kHz FM step', JSON.stringify(tefFmSteps([1000, 10000, 50000, 100000, 1000000])) === '[10000,50000,100000,1000000]');
+
+// ── antennas: the external switch's names ──
+ok('unnamed indexes = no row', tefAntennas({ antennas: [0, 1] }).length === 0);
+ok('names', JSON.stringify(tefAntennas({ antennas: ['Loop', 'Dipole'] })) === '[{"id":0,"name":"Loop"},{"id":1,"name":"Dipole"}]');
+ok('one name = no row', tefAntennas({ antennas: ['Only'] }).length === 0);
+ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
 
 console.log(`${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);
