@@ -15815,6 +15815,14 @@ const secC = (id) => { const e = $(id); return !!(e && e.checked); };
 const secT = (id) => { const e = $(id); if (!e) return ""; const o = e.options && e.options[e.selectedIndex]; return o ? o.textContent.replace(/\s+/g, " ").trim() : ""; };
 const secTx = (id) => { const e = $(id); return e ? e.textContent.replace(/\s+/g, " ").trim() : ""; };
 const secShort = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > (n || 60) ? s.slice(0, (n || 60) - 1) + "…" : s; };
+/** ★★ b103: the landing frequency in the units a person reads — MHz from 30 MHz up ("96.1 MHz", never "96100.0 kHz") — and
+ *  on a TEF6686 the band picks the mode (FM 64–108 MHz, AM below 27 MHz), so the summary says that, not the hidden demod box. */
+function landSumText() {
+  const k = parseFloat(secV("landingFreq")) || 0;
+  const f = k >= 30000 ? (+(k / 1000).toFixed(3)) + " MHz" : (+k.toFixed(1)) + " kHz";
+  const tef = (radio().driver || "") === "tef";
+  return f + " " + (tef ? (k >= 64000 ? "FM" : "AM") : secT("demodMode"));
+}
 const secOnOff = (on, yes, no) => on ? yes : (no || "Off");
 function secMHz(hz) { const v = hz / 1e6; return (v >= 100 ? v.toFixed(1) : v >= 10 ? v.toFixed(2) : v.toFixed(3)).replace(/\.?0+$/, ""); }
 function secRange() {
@@ -15871,11 +15879,17 @@ const SEC_SUM = {
   "radio:raw-iq": () => radio().mode !== "locked" && (parseInt(secV("users"), 10) || 1) > 1 ? "Not available in shared mode"   // ★ b100
     : secOnOff(secC("rawIqOn"), "On" + (secV("rawIqStreams") ? " · " + secV("rawIqStreams") + " streams" : "")),
   "radio:where-new-listeners-land": () => secC("landKindMap") ? "Map · " + secT("mapLandWhich") : secC("landKindDab") ? "DAB · " + secT("dabLandStation")
-    : (secV("landingFreq") ? secV("landingFreq") + " kHz " + secT("demodMode") : "Where the last listener left it"),
+    : (secV("landingFreq") ? landSumText() : "Where the last listener left it"),
   // ★★★ b101-bg-in-range the header follows the master switch: Off, or On and what runs
-  "radio:background-decoding": () => { const r = radio(); if (!secC("bgOn")) return "Off";
-    const ids = keepParse(r.bgMode || ""); if (ids.length) return "On \u00b7 " + ids.map(keepTokName).join(" + ");
-    return secC("bgEverything") ? "On \u00b7 Decode everything in range" : "On \u00b7 Manual profiles"; },
+  // ★★ b103 (Stuart 12-06): the card holds Background Decoding AND the DX Scanner — the closed header names BOTH, so a
+  //     radio running only the DX Scanner never reads "Off" (it looked like nothing was active).
+  "radio:background-decoding": () => { const r = radio();
+    const dx = !!($("dxOn") && $("dxOn").checked && !($("hwDx") && $("hwDx").classList.contains("hide"))) ? "DX Scanner" : "";
+    if (!secC("bgOn")) return dx ? "Background Decoding off \u00b7 " + dx + " on" : "Off";
+    const ids = keepParse(r.bgMode || "");
+    const bg = ids.length ? "On \u00b7 " + ids.map(keepTokName).join(" + ")
+      : secC("bgEverything") ? "On \u00b7 Decode everything in range" : "On \u00b7 Manual profiles";
+    return dx ? bg + " \u00b7 " + dx : bg; },
   "radio:broadcast-fm-defaults": () => secT("fmDeemph"),
   "radio:impulse-noise-blanker": () => secT("nbWide"),
   // ★★★ b100 LISTENER OPTIONS, one card (Stuart 11-30): the PIN (only where its part is drawn), the time limit, VFO A/B
