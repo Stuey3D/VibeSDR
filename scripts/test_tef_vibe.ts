@@ -1,0 +1,79 @@
+/**
+ * A VibeServer-hosted TEF6686 on the app's FM-DX tuner screen — src/utils/tefVibe.ts (b103, Stuart 12-06).
+ *
+ * Proves: the hwinfo radio is recognised only by driver "tef"; its reach comes from `ranges`; the `tef` / `tefRds`
+ * messages (exactly as local_sdr_shim.cpp tefStatusJson / tefRdsJson write them) become the FM-DX screen's state; stale
+ * RDS never outlives a retune or a move to AM; the server's station list names the dial and wins a frequency; the FM
+ * step ladder keeps only steps the receiver lands on.
+ *
+ * Run: node --no-warnings scripts/test_tef_vibe.ts
+ */
+import {
+  isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps,
+} from '../src/utils/tefVibe.ts';
+
+let fails = 0, passes = 0;
+function ok(what: string, cond: boolean, detail = '') {
+  if (cond) passes++; else { fails++; console.log(`FAIL ${what}${detail ? ' — ' + detail : ''}`); }
+}
+
+// ── hwinfo ──
+const radio = { driver: 'tef', model: 'TEF6686', tuner: true, noSpectrum: true, ranges: [[144000, 27000000], [64000000, 108000000]] };
+ok('tef radio', isTefRadio(radio));
+ok('rtl is not', !isTefRadio({ driver: 'rtl' }));
+ok('null is not', !isTefRadio(null));
+const r = tefReach(radio);
+ok('reach', !!r && r.lo === 144000 && r.hi === 108000000, JSON.stringify(r));
+ok('no ranges', tefReach({ driver: 'tef' }) === null);
+
+// ── the wire, verbatim shapes ──
+const stMsg = JSON.parse('{"type":"tef","freq":96100000,"fm":true,"level":45.5,"stereo":true,"mono":false,"wam":3,"usn":5,'
+  + '"bwKhz":236,"bw":0,"eq":true,"ims":false,"deemph":50,"agc":1,"antenna":0,"link":true,"pi":50195,"piDoubt":0,'
+  + '"groups":100,"groupsBad":2,"linkWhy":"","audioProblem":""}');
+const rdsMsg = JSON.parse('{"type":"tefRds","ps":"BBC R2  ","rt":"Now playing\\u0007 x","pi":50195,"ecc":225,"pty":10,'
+  + '"ptyn":"","tp":1,"ta":0,"ms":1,"di":1,"ctMin":600,"ctOff":0,"rtpTitle":"","rtpArtist":"","longPs":"","afList":[88100,90300],"ber":2}');
+const st = parseTefStatus(stMsg);
+const rd = parseTefRds(rdsMsg);
+ok('status freq', st.freq === 96100000 && st.fm && st.level === 45.5 && st.eq && !st.ims);
+ok('rds control chars out', !/[\u0000-\u001f]/.test(rd.rt), rd.rt);
+const s = tefFmdxState(st, rd, 96100000, 3, (ecc, pi) => (ecc === 225 && pi === 'C413' ? 'GB' : ''));
+ok('state freq/sig', s.freqHz === 96100000 && s.sig === 45.5);
+ok('state pi hex', s.pi === 'C413', s.pi);
+ok('state ps trimmed', s.ps === 'BBC R2', JSON.stringify(s.ps));
+ok('state af in Hz', s.af.length === 2 && s.af[0] === 88_100_000);
+ok('state tp/ta', s.tp && !s.ta);
+ok('state pty', s.pty === 10);
+ok('state users', s.users === 3);
+ok('state country', s.countryIso === 'GB');
+ok('state stereo', s.stereo);
+ok('rds flag', s.rds);
+
+// ── stale RDS never survives ──
+const moved = tefFmdxState({ ...st, freq: 97000000 }, rd, 96100000, 1);
+ok('retune drops RDS', moved.ps === '' && moved.rt === '' && moved.af.length === 0);
+ok('retune keeps the status PI', moved.pi === 'C413');
+const am = tefFmdxState({ ...st, fm: false, freq: 909000, stereo: true, pi: -1 }, rd, 909000, 1);
+ok('AM: no RDS, no stereo, no PI', am.ps === '' && !am.stereo && am.pi === '' && !am.rds);
+
+// ── the server's stations on the dial ──
+const sd = serverDialFrom([
+  { frequency: 96_100_000, name: 'BBC R2', mode: 'wfm', pi: 50195 },
+  { frequency: 909_000, name: 'R5L', mode: 'am' },
+  { frequency: 100_000_000, name: 'Owner pick' },
+  { frequency: 7_100_000, name: 'Ham', mode: 'lsb' },
+]);
+ok('server dial FM only', sd.length === 2 && sd[0].freqHz === 96_100_000 && sd[0].pi === 'C413', JSON.stringify(sd));
+const merged = mergeServerDial(sd, [
+  { freqHz: 96_100_000, name: 'OLD NAME', pi: '1234' },
+  { freqHz: 98_500_000, name: 'Mine' },
+]);
+ok('server wins its frequency', merged.filter((d) => Math.abs(d.freqHz - 96_100_000) < 5000).length === 1
+   && merged.find((d) => d.freqHz === 96_100_000)?.name === 'BBC R2');
+ok('mine kept elsewhere', merged.some((d) => d.name === 'Mine'));
+ok('empty server list = mine as is', mergeServerDial([], [{ freqHz: 1, name: 'x' }]).length === 1);
+
+// ── steps ──
+ok('no 1 kHz FM step', JSON.stringify(tefFmSteps([1000, 10000, 50000, 100000, 1000000])) === '[10000,50000,100000,1000000]');
+
+console.log(`${passes} passed, ${fails} failed`);
+if (fails) process.exit(1);

@@ -260,7 +260,20 @@ export type RootStackParamList = {
     dualSide?:     string;
     /** ★ Always 'fmdx' when set — lets the pairing tell this route from a receiver screen's (dualServer.dualScreenOf). */
     serverType?:   'fmdx';
+    /** ★★ b103 A VIBESERVER-HOSTED TEF6686 on this same screen (src/services/VibeTefAdapter.ts). Set only by SDRScreen,
+     *  the moment the server's hwinfo says the radio is a TEF. `baseUrl` above is then the SERVER's address (the door,
+     *  for the AIR & SEA map); everything else talks to `radioBase` (…/r/<id> on a multi-radio server). */
+    vibeTef?:      VibeTefRoute;
   };
+};
+
+/** ★★ b103 The VibeServer connection a TEF6686 radio is reached through — exactly what SDRScreen held for it. */
+export type VibeTefRoute = {
+  radioBase:   string;
+  host?:       string;
+  port?:       number;
+  authSuffix?: string;
+  password?:   string;
 };
 
 export const splashBridge = {

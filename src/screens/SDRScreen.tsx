@@ -263,6 +263,7 @@ import { landingButtonOn } from '../utils/landingLinks';   // ★★ V12 beta98 
 import { galleryOffer, type GalleryOffer } from '../services/galleryOffer';   // ★★★ beta96 the chooser's GALLERY
 import { AircraftDeltaStore } from '../services/aircraftDelta';   // ★★ beta96 the shared aircraft table as deltas   // ★★★ beta96 the landing's AIR & SEA MAP (the standalone map)
 import { openAirSeaScreen } from './AirSeaScreen';
+import { isTefRadio } from '../utils/tefVibe';   // ★★ b103 a VibeServer TEF6686 → the FM-DX tuner screen
 import { useScreenHighlight, screenNavRef } from '../components/ScreenNav';
 import { NavCard, CardKey } from '../components/NavCard';
 import { bookmarkDefaultName } from '../utils/bookmarkName';
@@ -6653,6 +6654,24 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ What the serving radio IS. Everything the hardware panel offers hangs off this, so the
   // controls match the receiver instead of assuming a dongle.
   const [radioCaps, setRadioCaps] = useState<RadioCaps | null>(null);
+  /* ★★ b103 A VIBESERVER-HOSTED TEF6686 GETS THE FM-DX TUNER SCREEN (Stuart 12-06: "the same screen as it does now for
+   *  standard FM-DX"). hwinfo `radio.driver === "tef"` (a tuner with no spectrum, local_sdr_shim.cpp radioCapsJsonCore) —
+   *  nothing else ever says it, so every other radio and every older server stays exactly here. The connection is handed
+   *  over whole (the radio's address, its PIN proof, the audio socket's host / port); this screen's sockets close as it
+   *  goes and TunerScreen opens its own (src/services/VibeTefAdapter.ts). Not while two servers are paired — that machinery
+   *  belongs to this screen; the TEF then stays here as before (no spectrum, nothing that can crash: it only waits). */
+  const tefRouted = useRef(false);
+  useEffect(() => {
+    if (!isTefRadio(radioCaps) || !isVibeServer || tefRouted.current || dualShape.phase !== 'off') return;
+    tefRouted.current = true;
+    navigation.replace('Tuner', {
+      baseUrl, instanceName, viewMode: route.params.viewMode,
+      vibeTef: {
+        radioBase: connectBase, host: route.params.localHost, port: route.params.localPort,
+        authSuffix: radioAuthRef.current || route.params.authSuffix || '', password,
+      },
+    });
+  }, [radioCaps, isVibeServer, dualShape.phase]);   // eslint-disable-line react-hooks/exhaustive-deps
   // ★★ V12 11-30 can this radio reach broadcast FM at all (the owner's locked window, else its ranges) — the FM keys only if so
   const fmReach = useMemo(() => reachesFmBand(hwLockedCentre, hwSampleRate, radioCaps?.ranges ?? null),
                           [hwLockedCentre, hwSampleRate, radioCaps]);
