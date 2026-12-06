@@ -459,11 +459,23 @@ int main() {
         for (int k = 0; k < 2; ++k) { sc = c.update(tc += 2.0, win(-38, sc, 30)); }   // two in 10 s: still within budget
         ok(sc == st0, "two clipping windows in 10 s → no cut (within budget)", f2(gainOf(sc)) + " dB");
         sc = c.update(tc += 2.0, win(-38, sc, 30));                               // the third
-        ok(sc == st0 && c.budgetCuts() == 0 && c.budgetBreaches() == 1, "b102 calm: three in 10 s → budget breached, NO cut (radiod only counts)",
-           f2(gainOf(sc)) + " dB");
+        ok(std::fabs((gainOf(st0) - gainOf(sc)) - 1.0) <= 0.6 && c.budgetCuts() == 0 && c.slowCuts() == 1,
+           "b102: three in 10 s → down 1 dB (slow), not the old 2 dB + payback", f2(gainOf(st0)) + " → " + f2(gainOf(sc)) + " dB");
+        const int stSlow = sc;
         ok(c.overBudgetWithin(tc, 0.5), "…and the overload gate still sees the budget broken");
         for (int i = 0; i < 100; ++i) sc = c.update(tc += 0.1, win(-38, sc));
-        ok(!c.overBudgetWithin(tc, 0.5) && sc == st0, "the gate's evidence clears and the gain never moved");
+        ok(!c.overBudgetWithin(tc, 0.5) && sc == stSlow, "the gate's evidence clears; the cut is kept (nothing paid back)");
+        // a night of over-ranges: a breach every 3 s for 2 min walks it down 1 dB / 10 s, never faster
+        { rx888::Agc n; n.reset(24, t); double tn = 0; int sn = 24;
+          for (int i = 0; i < 12; ++i) sn = n.update(tn += 0.1, win(-40, sn));
+          const int s0 = sn; int moves = 0, last = sn; double lastT = -1e9, minGap = 1e9;
+          for (int i = 0; i < 1200; ++i) { sn = n.update(tn += 0.1, win(-40, sn, (i % 10 == 0) ? 30 : 0));
+            if (sn != last) { ++moves; minGap = std::min(minGap, tn - lastT); lastT = tn; last = sn; } }
+          ok(gainOf(s0) - gainOf(sn) >= 8.0 && gainOf(s0) - gainOf(sn) <= 13.0 && minGap >= 9.9,
+             "sustained over-ranges walk it down ~1 dB / 10 s", f2(gainOf(s0)) + " → " + f2(gainOf(sn)) + " dB, " + std::to_string(moves) + " moves, gap " + f2(minGap) + " s");
+          const int sLow = sn;
+          for (int i = 0; i < 550; ++i) sn = n.update(tn += 0.1, win(-40, sn));
+          ok(sn == sLow, "…and holds it down for 60 s after the last breach", f2(gainOf(sn)) + " dB"); }
         // b102 calm: after a protect cut, climbs are ≤ 3 dB, ≥ 10 s apart
         { rx888::Agc k; k.reset(20, t); double tk = 0; int sk = 20;
           for (int i = 0; i < 12; ++i) sk = k.update(tk += 0.1, win(-38, sk));
@@ -485,7 +497,7 @@ int main() {
           sd = d.update(td += 0.1, win(-38, sd, 4000));
           ok(sd == s1, "one window of 4000 over-ranges (6e-4 of it, under the protect line) → no cut");
           sd = d.update(td += 1.0, win(-38, sd, 4000));
-          ok(sd == s1 && d.budgetBreaches() == 1 && d.overBudgetWithin(td, 0.5), "a second in 10 s takes the 10 s fraction over 1e-5 → breach counted, no cut", f2(gainOf(s1)) + " → " + f2(gainOf(sd))); }
+          ok(sd < s1 && gainOf(s1) - gainOf(sd) <= 1.6 && d.budgetBreaches() == 1, "a second in 10 s takes the 10 s fraction over 1e-5 → down 1 dB", f2(gainOf(s1)) + " → " + f2(gainOf(sd))); }
         // the ADC's protection
         { rx888::Agc e; e.reset(20, t); double te = 0; int se = 20;
           for (int i = 0; i < 12; ++i) se = e.update(te += 0.1, win(-38, se));

@@ -518,7 +518,14 @@ struct Agc {
      *    · the ADC's protection stays (one window > 1e-3 over range = the rails genuinely driven): −6 dB at once;
      *    · after the first acquisition, a CLIMB is at most kClimbMaxDb and at most one per kClimbEveryS — a slow drift the
      *      audio AGC absorbs, never a 6 dB lurch. A cut for RMS (too loud) is still one jump. */
-    static constexpr bool   kBudgetActs      = false;
+    static constexpr bool   kBudgetActs      = false;   // (the old 2 dB cut + payback — the hunting; kept off)
+    /* ★★ …AND THE OVER-RANGES STILL HOLD IT DOWN, SLOWLY (Stuart 12-06 01:08 on local12 at −18: gain 24, level −16.4,
+     *  60 over-ranges a minute — "at night the overload detection will knock it down and keep it down"): while the budget
+     *  keeps breaking, −kSlowCutDb at most every kSlowCutEveryS; no climb for kNoClimbAfterBreachS after any breach;
+     *  nothing is paid back — the gain returns only through the slow RMS climbs once the band has been quiet. */
+    static constexpr double kSlowCutDb           = 1.0;
+    static constexpr double kSlowCutEveryS       = 10.0;
+    static constexpr double kNoClimbAfterBreachS = 60.0;
     static constexpr double kClimbMaxDb      = 3.0;
     static constexpr double kClimbEveryS     = 10.0;
     static constexpr double kActEveryS       = 1.0;     // at most one RMS move a second
@@ -541,7 +548,7 @@ struct Agc {
     void reset(int startStep, const std::vector<int>& ladderTenthDb) {
         ladder_ = ladderTenthDb; if (ladder_.empty()) ladder_.push_back(0);
         step_ = std::max(0, std::min((int)ladder_.size() - 1, startStep));
-        n_ = 0; head_ = 0; budgetFrom_ = -1e9; lastClimb_ = -1e9; acquired_ = false; for (auto& b : secs_) b = Sec{}; lastAct_ = -1e9; lastRecover_ = -1e9; holdUntil_ = -1e9; lastClipWin_ = -1e9; overAt_ = -1e9;
+        n_ = 0; head_ = 0; budgetFrom_ = -1e9; lastClimb_ = -1e9; lastSlowCut_ = -1e9; noClimbUntil_ = -1e9; acquired_ = false; slowCuts_ = 0; for (auto& b : secs_) b = Sec{}; lastAct_ = -1e9; lastRecover_ = -1e9; holdUntil_ = -1e9; lastClipWin_ = -1e9; overAt_ = -1e9;
         powSum_ = 0; powN_ = 0; skip_ = 0; debtDb_ = 0; lastRms_ = -200; started_ = false;
         budgetCuts_ = budgetBreaches_ = protectCuts_ = moves_ = 0;
     }
@@ -575,7 +582,15 @@ struct Agc {
             if (wins >= kBudgetWindows || frac > kBudgetFraction) {
                 overAt_ = now; ++budgetBreaches_;
                 if (kBudgetActs) { ++budgetCuts_; return cut(now, kBudgetCutDb); }
-                budgetFrom_ = now;   // ★ evidence counted once per breach; the ring stays for the rates
+                budgetFrom_ = now;   // ★ counted once per breach; the ring stays for the rates
+                noClimbUntil_ = now + kNoClimbAfterBreachS;
+                if (now - lastSlowCut_ >= kSlowCutEveryS && step_ > 0) {
+                    lastSlowCut_ = now; ++slowCuts_;
+                    const int before = step_;
+                    moveBy(now, -kSlowCutDb);
+                    if (step_ == before) step_ = before - 1;
+                    return step_;
+                }
             }
         }
         // ── the RMS, once a second ──
@@ -585,7 +600,7 @@ struct Agc {
         const double rms = 10.0 * std::log10(powSum_ / powN_);
         lastRms_ = rms; powSum_ = 0; powN_ = 0;
         const double err = target_ - rms;   // + = too quiet
-        if (err > kHoldBandDb && now >= holdUntil_) {
+        if (err > kHoldBandDb && now >= holdUntil_ && now >= noClimbUntil_) {
             if (!acquired_) { acquired_ = true; debtDb_ = 0; lastClimb_ = now; return moveBy(now, err); }   // the first: straight there
             if (now - lastClimb_ >= kClimbEveryS) {
                 debtDb_ = 0; lastClimb_ = now;
@@ -599,7 +614,7 @@ struct Agc {
         lastAct_ = now;
         // ── paying a cut back, inside the band ──
         if (debtDb_ > 0 && now >= holdUntil_ && now - lastClipWin_ >= kRecoverQuietS && now - lastRecover_ >= kRecoverEveryS
-            && err > 0.5) {   // ★ still more than half a rung under the target
+            && err > 0.5 && now >= noClimbUntil_) {   // ★ still more than half a rung under the target
             lastRecover_ = now;
             const int before = step_;
             moveBy(now, 1.0);
@@ -638,6 +653,7 @@ struct Agc {
     bool atLeastGain() const { return step_ == 0; }
     unsigned budgetCuts() const { return budgetCuts_; }
     unsigned budgetBreaches() const { return budgetBreaches_; }
+    unsigned slowCuts() const { return slowCuts_; }
     unsigned protectCuts() const { return protectCuts_; }
     unsigned moves() const { return moves_; }
 
@@ -656,7 +672,7 @@ private:
     int powN_ = 0, skip_ = 0;
     bool started_ = false;
     unsigned budgetCuts_ = 0, budgetBreaches_ = 0, protectCuts_ = 0, moves_ = 0;
-    double lastClimb_ = -1e9; bool acquired_ = false;
+    double lastClimb_ = -1e9, lastSlowCut_ = -1e9, noClimbUntil_ = -1e9; bool acquired_ = false; unsigned slowCuts_ = 0;
 
     void push(double now, const AgcWindow& w) {
         if (lastT_ > -1e8 && now > lastT_) windowS_ = 0.8 * windowS_ + 0.2 * std::min(1.0, now - lastT_);

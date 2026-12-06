@@ -2042,8 +2042,8 @@ struct SettingsView: View {
                + "says what it saw.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Keep VibeAGC on", isOn: $server.rx888AgcLock)
-            Text("VibeSDR\u{2019}s own gain control: it holds the band\u{2019}s average level, climbs slowly, and backs off at once "
-               + "only if the ADC is driven into its limits. Off, the listener sets the gain.")
+            Text("VibeSDR\u{2019}s own gain control: it holds the band\u{2019}s average level, climbs slowly, steps down gently while "
+               + "over-ranges keep coming, and backs off at once if the ADC is driven into its limits. Off, the listener sets the gain.")
                 .font(.caption).foregroundStyle(.secondary)
             if server.running && !server.rx888Note.isEmpty {
                 Text(server.rx888Note).font(.caption).foregroundStyle(.orange)

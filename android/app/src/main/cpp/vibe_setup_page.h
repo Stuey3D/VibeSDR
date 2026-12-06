@@ -7652,9 +7652,10 @@ function rx888OptsHtml(rc, r) {
        + `<div class="hint">Where AUTO holds the whole band's average level (RMS of the ADC). Higher = more gain for weak
          signals on the upper bands; lower = more room for the strongest. It moves only when the level drifts more than
          5.5&nbsp;dB away: down in one move, up by at most 3&nbsp;dB every 10&nbsp;s, so the band and the stations never
-         jump. <b>Over-ranges are counted, not acted on</b> (as in ka9q-radio): moments when the strongest signal touches
-         the ADC's limit show in the chart; if they come often, choose a lower level here. VibeAGC turns the gain down
-         by itself only if the ADC is really driven into its limits.</div>`;
+         jump. <b>A few over-ranges are normal</b> and are only counted. When they keep coming (3 in 10&nbsp;s) the gain steps
+         down 1&nbsp;dB at most every 10&nbsp;s and stays down until the band has been quiet for a minute &mdash; so a busy
+         night walks it down gently instead of making it jump. If the ADC is really driven into its limits it backs off
+         at once.</div>`;
   }
   if (x) {
     const src = x.fwSource === "pinned" ? "the pinned ringof v0.1.0 image"
@@ -8907,8 +8908,8 @@ async function renderHw() {
         6&nbsp;m; the benchmark never chooses it. <b>RX888 quick setup</b>, at the top of this tab, sets the usual 0&ndash;32.4&nbsp;MHz
         arrangement in one click.
         <br>Its gain is an <b>attenuator and an amplifier (VGA)</b> as one 0&ndash;34&nbsp;dB control; AUTO is VibeSDR's own
-        level control: it holds the whole band's average level, climbs slowly (3&nbsp;dB at most every 10&nbsp;s), and backs
-        off at once only if the ADC is really driven into its limits (a clipped ADC puts spurs across the whole band). The HF <b>bias-tee</b> powers an active aerial &mdash; leave it off unless
+        level control: it holds the whole band's average level, climbs slowly (3&nbsp;dB at most every 10&nbsp;s), steps down
+        1&nbsp;dB at a time while over-ranges keep coming, and backs off at once if the ADC is really driven into its limits (a clipped ADC puts spurs across the whole band). The HF <b>bias-tee</b> powers an active aerial &mdash; leave it off unless
         yours needs it.
         <br>Its firmware is downloaded the first time it starts (ringof v0.1.0, checked against a pinned fingerprint) and
         is not part of VibeServer. To use a different image, put it in <code>${esc(rxFwDir)}/</code>.
@@ -8966,8 +8967,8 @@ async function renderHw() {
        less headroom than the other radios here.`
     : drv === "rx888"
     ? `It opens on <b>AUTO</b> unless a <b>starting gain</b> is set in Gain limits below. AUTO starts on the quiet side
-       (about +11&nbsp;dB), goes straight to the VibeAGC level once, then moves slowly (up 3&nbsp;dB at most every 10&nbsp;s); it
-       backs off at once only if the ADC is really driven into its limits.`
+       (about +11&nbsp;dB), goes straight to the VibeAGC level once, then moves slowly (up 3&nbsp;dB at most every 10&nbsp;s, down
+       1&nbsp;dB at a time while over-ranges keep coming); it backs off at once if the ADC is really driven into its limits.`
     : drv === "usrp"
     ? `It opens on the <b>gain in its settings</b> &mdash; a <b>starting gain</b> in Gain limits below, or 0&nbsp;dB
        with none set &mdash; and goes back to it whenever the last listener leaves. Coming UP to a working gain
