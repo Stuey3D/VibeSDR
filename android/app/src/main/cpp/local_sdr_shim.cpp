@@ -41144,15 +41144,24 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     unsigned vagcKnownSeen_ = 0, vagcMissedSeen_ = 0, vagcAppliedSeen_ = 0; bool vagcSmallPending_ = false;   // ★ VibeAGC's mailbox — DSP thread only
     long flagRecentLeft_ = 0;      // samples since a flag still "recent" — what the log line says found a step
     vibeagc::SpectrumGainComp specComp_;   // ★ vibe_agc_rules.h §7 — DSP thread only
+    /* ★★ b102 (Stuart 12-06, RX888 Beast: "the entire noisefloor bouncing", gain 19.2 → 17.9 → 19.2 → 19.9): the RX888's
+     *  VibeAGC is its OWN loop inside rx888_source (Agc, vibe_rx888_caps.h) — it never set g_vibeAgcRtlOn and never
+     *  updated lastGainTenthDb, so §7 saw "AGC off" and every ladder step moved the whole picture. Its steps already
+     *  fire the gain-write hook when they land (noteOwnGainWrite), so only the two inputs were missing. */
+    bool specAgcOn() const {
+        if (useRx888()) return rx888->hwAgc();
+        return g_vibeAgcRtlOn.load(std::memory_order_relaxed) && !useSdrplay() && !useSpy();
+    }
+    int specGainTenth() const { return useRx888() ? rx888->gainTenthDb() : lastGainTenthDb; }
     void smoothGainSteps(cf32* iq, int n, bool flagged) {
         static const bool off = [] { const char* e = std::getenv("VIBE_GAIN_SMOOTH"); return e && e[0] == '0'; }();
         gainStepGuard_ = false;
         /* ★★★ THE PICTURE'S OFFSET, from the same block's facts (§7): VibeAGC on an RTL (an RSP's own RF AGC is
          *  not ours to undo), the gain we last wrote, and what the smoother has found and is still correcting. */
         {
-            const bool agcOn = g_vibeAgcRtlOn.load(std::memory_order_relaxed) && !useSdrplay() && !useSpy();
+            const bool agcOn = specAgcOn();
             const double comp = specComp_.update(nowSecs(), agcOn, g_ownGainWrites.load(std::memory_order_relaxed),
-                                                 lastGainTenthDb, gainSmooth_.steps(),
+                                                 specGainTenth(), gainSmooth_.steps(),
                                                  (off ? 0.0 : (double)gainSmooth_.correctionDb()),
                                                  g_specReanchor.exchange(false, std::memory_order_relaxed));
             g_specCompDb.store((float)comp, std::memory_order_relaxed);
@@ -41232,9 +41241,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (ownWriteGuardLeft_ > 0) ownWriteGuardLeft_ = std::max(0L, ownWriteGuardLeft_ - (long)n);
         if (flagRecentLeft_ > 0) flagRecentLeft_ = std::max(0L, flagRecentLeft_ - (long)n);
         if (gainSmooth_.steps() != before) {   // ★ a step found in this block: its correction applies to this block's frames
-            const bool agcOn = g_vibeAgcRtlOn.load(std::memory_order_relaxed) && !useSdrplay() && !useSpy();
+            const bool agcOn = specAgcOn();
             g_specCompDb.store((float)specComp_.update(nowSecs(), agcOn, g_ownGainWrites.load(std::memory_order_relaxed),
-                                                       lastGainTenthDb, gainSmooth_.steps(),
+                                                       specGainTenth(), gainSmooth_.steps(),
                                                        (double)gainSmooth_.correctionDb(), false),
                                std::memory_order_relaxed);
         }
