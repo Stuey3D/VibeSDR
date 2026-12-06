@@ -21,7 +21,9 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 let fails = 0;
 const ok = (c, what) => { console.log(`  ${c ? '\x1b[32mok\x1b[0m  ' : '\x1b[31mFAIL\x1b[0m'} ${what}`); if (!c) fails++; };
 
-const OTHERS = 'wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,dsb,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig,adsb,ism,ndb,ais,avdata,sondes';
+// ★ b102 (12-06): 'vormap' added — the list is what TODAY's Setup page saves for this lock (it shows VOR MAP since b93). With
+//   'dsb' (101) named and 'vormap' (93) not, the server rightly read an owner who LEFT the VOR map on: no single mode.
+const OTHERS = 'wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,dsb,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig,adsb,ism,ndb,ais,avdata,sondes,vormap';
 const BLOCK = 194_064_000;   // 7D
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-web-dabonly-'));
 const raw = path.join(T, 'clip.u8');

@@ -23,7 +23,9 @@ let fails = 0;
 const ok = (c, what) => { console.log(`  ${c ? '\x1b[32mok\x1b[0m  ' : '\x1b[31mFAIL\x1b[0m'} ${what}`); if (!c) fails++; };
 
 const DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb', 'cwu', 'cwl', 'drm', 'freedv', 'm17', 'dvsig'];
-const BLOCKED = [...DEMODS, 'dab', 'ism', 'ndb', 'ais', 'avdata', 'sondes'].join(',');
+// ★ b102 (12-06): 'vormap' added — the list is what TODAY's Setup page saves for this lock (it shows VOR MAP since b93). With
+//   'dsb' (101) named and 'vormap' (93) not, the server rightly read an owner who LEFT the VOR map on: no single mode.
+const BLOCKED = [...DEMODS, 'dab', 'ism', 'ndb', 'ais', 'avdata', 'sondes', 'vormap'].join(',');
 const RATE = 2400000;
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-web-onlymode-'));
 const procs = [];
