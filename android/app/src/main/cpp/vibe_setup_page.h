@@ -8471,7 +8471,13 @@ async function tefAudioList() {
     + `<option value="none|">none &mdash; dial and RDS only</option>`;
   const want = cur + "|" + curIn;
   if ([...sel.options].some((o) => o.value === want)) sel.value = want;
-  else { const o = [...sel.options].find((x) => x.value.split("|")[0] === cur); if (o) sel.value = o.value; }
+  else {
+    // ★★ b103: nothing saved for the input → the one the card is really on (`current`), never just the list's first entry
+    const now = !curIn && tefAudioDevs.find((d) => d.spec === cur && d.current);
+    const o = now ? [...sel.options].find((x) => x.value === now.spec + "|" + now.input)
+                  : [...sel.options].find((x) => x.value.split("|")[0] === cur);
+    if (o) sel.value = o.value;
+  }
   tefMixerShow();
 }
 function tefMixerShow() {

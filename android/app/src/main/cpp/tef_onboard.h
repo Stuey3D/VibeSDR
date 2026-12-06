@@ -389,11 +389,18 @@ inline std::string listAudioJson() {
         //   a USB card's own name ("USB Audio CODEC"), else the card's name
         std::string vendor = cname;
         if (!usb && !mixer.empty()) { vendor = mixer.substr(0, mixer.find(' ')); if (vendor == "HDA" || vendor == "Generic") vendor = cname; }
-        std::vector<std::string> sel; std::vector<std::string> names;
+        std::vector<std::string> sel; std::vector<std::string> names; std::string selNow;
         for (const auto& id : ctl.ids()) {
             const std::string n = AlsaCtl::nameOf(id);
             names.push_back(n);
-            if (sel.empty() && id.index == 0 && isSelector(n)) sel = ctl.enumItems(id);
+            if (sel.empty() && id.index == 0 && isSelector(n)) {
+                sel = ctl.enumItems(id);
+                // ★★ b103: the input the card is ON right now — the page preselects it when nothing is saved (the Beast showed
+                //    "Microphone", the list's first entry, while the card was really on Line: Stuart nearly "fixed" it)
+                snd_ctl_elem_value v; std::memset(&v, 0, sizeof v); v.id = id;
+                if (::ioctl(ctl.fd, SNDRV_CTL_IOCTL_ELEM_READ, &v) == 0 && v.value.enumerated.item[0] < sel.size())
+                    selNow = sel[v.value.enumerated.item[0]];
+            }
         }
         auto has = [&](const char* w) { for (auto& n : names) if (n.find(w) != std::string::npos) return true; return false; };
         int dev = -1;
@@ -408,7 +415,8 @@ inline std::string listAudioJson() {
             auto add = [&](const std::string& label, const std::string& input) {
                 j += std::string(first ? "" : ",") + "{\"spec\":\"" + jesc(spec) + "\",\"input\":\"" + jesc(input) + "\",\"name\":\""
                    + jesc(label) + "\",\"detail\":\"" + jesc(cname + " \xE2\x80\x94 " + pname + " (hw:" + std::to_string(c) + "," + std::to_string(dev) + ")")
-                   + "\",\"card\":" + std::to_string(c) + ",\"usb\":" + (usb ? "true" : "false") + "}";
+                   + "\",\"card\":" + std::to_string(c) + ",\"usb\":" + (usb ? "true" : "false")
+                   + (!input.empty() && input == selNow ? ",\"current\":true" : "") + "}";
                 first = false;
             };
             if (lp.find("digital") != std::string::npos || lp.find("iec958") != std::string::npos || lp.find("spdif") != std::string::npos) {
