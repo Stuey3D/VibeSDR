@@ -466,6 +466,13 @@ ${isTrk ? `<script>${TRACK_LAYER_JS}</script>` : ''}
 ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script src="${glBase}vendor/maplibre-gl.js"></script><script src="${glBase}vendor/pmtiles.js"></script><script src="${glBase}vendor/vibemapgl.js"></script><script src="${glBase}vendor/vibemapgl-compat.js"></script>` : ''}
 <style>
   html,body{margin:0;padding:0;height:100%;background:${T.bg};overflow:hidden;}
+  /* ★★ b102 THE SAFE AREA, from BOTH sides (beta101 on an Android 15 phone, 3-button nav): the page's own bottom pieces (the
+     toast, the credits, the stats sheet) sat under the navigation bar. Android's WebView does not report the system bars
+     through env(safe-area-inset-*) the way iOS's does, so React Native hands the page the insets it measured (--rnT/R/B/L,
+     pushSafeInsets — the window's, so rotation / split screen / a cutout in landscape follow) and the page takes the larger
+     of the two. iOS: both agree, nothing moves. Every inset below reads these, never env() directly. */
+  :root{--saT:max(env(safe-area-inset-top,0px),var(--rnT,0px));--saR:max(env(safe-area-inset-right,0px),var(--rnR,0px));
+    --saB:max(env(safe-area-inset-bottom,0px),var(--rnB,0px));--saL:max(env(safe-area-inset-left,0px),var(--rnL,0px));}
   /* ★ Every size here went up 2 px on 2026-09-27 (Stuart: the legend was a strain, "all fonts could be
      a little bigger"). On a Mac the iPad app is shown at 77 %, so 10 px was landing near 7.7. */
   /* ★★★ NOTHING ON THIS PAGE IS SELECTABLE OR DRAGGABLE. On a Mac the iPad app gets mouse presses as
@@ -511,7 +518,7 @@ ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script sr
   .leaflet-popup-close-button{color:rgba(${T.kt},0.50)!important;}
   .leaflet-popup-content{margin:10px 12px;font-family:'Courier New',monospace;}
   .leaflet-control-zoom a{background:rgba(${aero ? '9,6,2' : '6,9,6'},0.90);color:rgba(${T.kt},0.70);border-color:rgba(${T.k},0.20);}
-  .leaflet-bottom{padding-bottom:max(8px,env(safe-area-inset-bottom));}
+  .leaflet-bottom{padding-bottom:max(8px,var(--saB));}
   .leaflet-control-attribution{background:rgba(${aero ? '9,6,2' : '6,9,6'},0.70);color:rgba(${T.x},0.25);font-size:10px;}
   /* ★ THE GPU MAP'S CONTROLS WEAR THE SAME CLOTHES as the Leaflet ones above — same colours, font and
    *  sizes — so switching renderer does not restyle the page. */
@@ -561,9 +568,9 @@ ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script sr
      shrink, the station ellipsises — and showToast first drops it to its first part ("Riverhead")
      when the whole name will not fit. ★ The ⓘ legend sits ABOVE this lane (bottom 44 px), so the
      left side needs only the ordinary 10 px margin. */
-  #toast{position:absolute;bottom:max(10px,env(safe-area-inset-bottom));
-    left:max(10px,env(safe-area-inset-left));right:calc(52px + env(safe-area-inset-right));
-    width:fit-content;max-width:calc(100% - 62px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  #toast{position:absolute;bottom:max(10px,var(--saB));
+    left:max(10px,var(--saL));right:calc(52px + var(--saR));
+    width:fit-content;max-width:calc(100% - 62px - var(--saL) - var(--saR));
     margin:0 auto;box-sizing:border-box;display:flex;align-items:baseline;gap:0.6em;
     z-index:1000;background:rgba(${aero ? '9,6,2' : '6,9,6'},0.93);border:1px solid rgba(${T.k},0.30);border-radius:20px;
     padding:6px 14px;font-size:13px;letter-spacing:1px;
@@ -579,7 +586,7 @@ ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script sr
   /* ★ iPhone SE with Display Zoom (320 pt) is the narrowest layout the app has to survive. */
   @media (max-width:400px){#toast{padding:5px 11px;letter-spacing:0.4px;gap:0.5em;}}
   /* ── legend — skin lsv-smap-legend / lsv-hfdl-legend ── */
-  #legend{position:absolute;bottom:max(44px,calc(env(safe-area-inset-bottom) + 34px));left:max(10px,env(safe-area-inset-left));
+  #legend{position:absolute;bottom:max(44px,calc(var(--saB) + 34px));left:max(10px,var(--saL));
     z-index:1000;font-size:12px;letter-spacing:0.8px;color:rgba(${T.x},0.80);pointer-events:auto;}
   #legbody{display:none;position:absolute;bottom:0;left:0;background:rgba(${aero ? '9,6,2' : '6,9,6'},0.92);
     border:1px solid rgba(${T.k},0.18);border-radius:8px;padding:7px 9px;white-space:nowrap;
@@ -611,22 +618,22 @@ ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script sr
   /* ── stats (digi/cw) — skin lsv-st ── */
   /* ★ Above the zoom stack, not on it: at 120 px the stats button sat over the GPU map's "+" (its
      control spans roughly 74-134 px from the bottom with the attribution beneath it). 2026-09-29. */
-  #statsbtnwrap{position:absolute;bottom:max(146px,calc(env(safe-area-inset-bottom) + 136px));right:max(10px,env(safe-area-inset-right));
+  #statsbtnwrap{position:absolute;bottom:max(146px,calc(var(--saB) + 136px));right:max(10px,var(--saR));
     z-index:1000;pointer-events:auto;}
   #statsbtn{display:flex;align-items:center;justify-content:center;width:28px;height:28px;
     background:rgba(6,9,6,0.88);border:1px solid rgba(${T.k},0.30);border-radius:8px;cursor:pointer;
     font-size:15px;line-height:1;-webkit-tap-highlight-color:transparent;touch-action:manipulation;color:rgba(${T.kt},0.80);}
   #statsbtn:active{background:rgba(${T.k},0.15);}
   /* ★ ONE RIGHT EDGE for the stats key and the zoom stack (Stuart, 2026-10-30: the stats key sat inboard of the zoom
-     stack in landscape). The key keeps clear of the safe area (env(safe-area-inset-right) — the rounded corner and the
+     stack in landscape). The key keeps clear of the safe area (var(--saR) — the rounded corner and the
      island in landscape); the map's bottom-right controls only had their own 10 px margin. Both now sit max(10 px, inset)
      from the edge. */
-  .maplibregl-ctrl-bottom-right,.leaflet-bottom.leaflet-right{right:max(0px,calc(env(safe-area-inset-right) - 10px));}
+  .maplibregl-ctrl-bottom-right,.leaflet-bottom.leaflet-right{right:max(0px,calc(var(--saR) - 10px));}
   #stsheet{display:none;position:absolute;inset:0;z-index:1500;background:rgba(4,12,4,0.82);
     color:rgba(${T.x},0.80);font-size:12px;letter-spacing:0.8px;
     backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
     overflow-y:scroll;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;
-    padding:16px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+    padding:16px max(16px,var(--saR)) max(16px,var(--saB)) max(16px,var(--saL));
     scrollbar-width:thin;scrollbar-color:rgba(${T.k},0.50) rgba(${T.k},0.10);}
   #stsheet::-webkit-scrollbar{width:5px;}
   #stsheet::-webkit-scrollbar-track{background:rgba(${T.k},0.08);border-radius:3px;}
@@ -709,7 +716,7 @@ ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script sr
   /* ★★ THE ATTRIBUTION STAYS READABLE BESIDE THE LIST: its text is narrowed to the room right of the list (the list
      reports its width, __adsbListW; 0 as a pill) and wraps upwards instead of running underneath it. */
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib,.leaflet-bottom.leaflet-right .leaflet-control-attribution{
-    max-width:calc(100vw - var(--adsbListW,0px) - 40px - env(safe-area-inset-left) - env(safe-area-inset-right));white-space:normal;}` : ''}
+    max-width:calc(100vw - var(--adsbListW,0px) - 40px - var(--saL) - var(--saR));white-space:normal;}` : ''}
 </style>
 </head><body>
 ${/* ★★★ beta97 THE MAP CARDS: no map has a top bar or a filter row any more — the ✕, the count, SNAP / FIT and the filters
@@ -2502,6 +2509,15 @@ export default function MapOverlay(
 ) {
   const webRef = useRef<WebView>(null);
   const { width: winW, height: winH } = useWindowDimensions();
+  /* ★★ b102 the page's safe area (its :root --rnT/R/B/L, read through --saT/R/B/L): Android's WebView leaves
+   *  env(safe-area-inset-*) at 0 for the system bars, so the page is told the insets React Native measured. On every load
+   *  (onLoadEnd) and whenever they change (rotation, split screen, a cutout moving sides) — never baked into the HTML, which
+   *  would rebuild the map on every turn of the phone. */
+  const siT = Math.round(safeInsets?.top ?? 0), siR = Math.round(safeInsets?.right ?? 0),
+        siB = Math.round(safeInsets?.bottom ?? 0), siL = Math.round(safeInsets?.left ?? 0);
+  const pushSafeInsets = () => webRef.current?.injectJavaScript(
+    `(function(s){s.setProperty('--rnT','${siT}px');s.setProperty('--rnR','${siR}px');s.setProperty('--rnB','${siB}px');s.setProperty('--rnL','${siL}px');})(document.documentElement.style);true;`);
+  useEffect(() => { if (visible) pushSafeInsets(); }, [visible, siT, siR, siB, siL]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★ An OPAQUE full-screen modal over the receiver: the waterfall shader and the meters under it
    *  stop drawing while it is up (useScreenCovered) — otherwise the phone runs two GPU pictures, the
    *  map's and an invisible waterfall's. */
@@ -3209,7 +3225,7 @@ export default function MapOverlay(
           domStorageEnabled
           allowsInlineMediaPlayback
           setSupportMultipleWindows={false}
-          onLoadEnd={() => { injected.current = new Set(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
+          onLoadEnd={() => { injected.current = new Set(); pushSafeInsets(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
                              if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); pushOff(); }
                              if (isTrkKind) { pushTrk(trkRef.current?.items); trkFootprint(trkListW.current, trkListH.current);
                                               // ★★ b102 the basemap profile too: the open-time injection reached a page not yet loaded
