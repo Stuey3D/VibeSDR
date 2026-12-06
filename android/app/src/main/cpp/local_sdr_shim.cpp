@@ -13044,6 +13044,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //    change) starts AM AUTO afresh at ±5 kHz; tuning keys through neighbouring channels keep its width (Stuart 12-03)
         if (std::fabs(c->vfoHz - c->amAutoAtHz) > vibedsp::RxPipeline::kAmAutoJumpHz) { c->rx->amAutoNewStation(); c->amAutoAtHz = c->vfoHz; }
         else if (c->amAutoAtHz == 0) c->amAutoAtHz = c->vfoHz;
+        /* ★★★ b103 (Stuart 12-06: "upon entering DRM auto bw disables … exit DRM and … Auto BW enables again as if it were
+         *  always on") EVERY retune, not only a rebuild: AM → DRM keeps the channel width, so the pipeline is NOT rebuilt and
+         *  b102's line in the rebuild block never ran. The listener's switch (autoBwOn) is never touched — DRM only keeps it
+         *  off its own channel, and leaving DRM gives it straight back. */
+        c->rx->setAmAutoBandwidth(c->autoBwOn.load() && c->mode != "drm");
         c->rx->setAutoPassbandOpen(apbOpenFor(c->vfoHz));   // ★★★ b101 SSB AUTO's ceiling for this listener's dial
         c->rx->setTune(resid, rxModeFor(mp), bw);
         c->satRxMode = rxModeFor(mp); c->satBw = bw;   // ★ V12 sat Doppler: what satApplyClient re-points the NCO with
