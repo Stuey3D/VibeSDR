@@ -98,5 +98,5 @@ export function rx888Legend(): string {
   return `<div class="rxLegend"><span style="color:${RX888_COL.gain}">━ gain, dB (right)</span>`
     + `<span style="color:${RX888_COL.level}">━ level, dBFS RMS (left)</span>`
     + `<span style="color:${RX888_COL.ovr}">▮ over-ranges a second</span>`
-    + `<span class="dim">A few over-ranges are normal; VibeAGC acts only when they come often.</span></div>`;
+    + `<span class="dim">Over-ranges are counted, not acted on; if they come often, lower the VibeAGC level in Setup.</span></div>`;
 }
