@@ -564,6 +564,9 @@ export interface SpectrumCallbacks {
   onRefused?: (why: string) => void;
   /** ★ An Icom's `{"type":"icom"}` status line (src/services/icomRadio.ts). */
   onIcomStatus?: (st: IcomStatus) => void;
+  /** ★★ A TEF6686's `{"type":"tef"}` state and `{"type":"tefRds"}` RDS detail (tefUi.ts). */
+  onTefStatus?: (st: Record<string, unknown>) => void;
+  onTefRds?: (r: Record<string, unknown>) => void;
   /** ★ Something tried to move an Icom the owner has locked — nothing was sent (see icomFollowLocked). */
   onIcomFollowLocked?: () => void;
   /** ★ A transient server message for the VTS bar — the gain start-up, a direct-sampling
@@ -1949,6 +1952,9 @@ export class SpectrumClient {
         if (st) this.cb.onIcomStatus?.(st);
         break;
       }
+      // ★★ A TEF6686 (driver "tef"): the receiver's state for the tuning dial, and its full RDS (tefUi.ts)
+      case 'tef':    this.cb.onTefStatus?.(msg as Record<string, unknown>); break;
+      case 'tefRds': this.cb.onTefRds?.(msg as Record<string, unknown>); break;
       case 'notice':
         /* ★★★ ONE TYPE, TWO COMPLETELY DIFFERENT MESSAGES — AND ONE OF THEM WAS BEING DROPPED.
          *
@@ -2593,6 +2599,9 @@ export class SpectrumClient {
     this._send(m as unknown as Record<string, unknown>);
     return true;
   }
+
+  /** ★★ Send `{"type":"tef_control", …}` — a TEF6686's own controls (bw, ims, eq, deemph, agc, mono, antenna, band). */
+  sendTefControl(f: Record<string, unknown>) { this._send({ type: 'tef_control', ...f }); }
 
   /** Current display span (Hz). */
   spanHz(): number {

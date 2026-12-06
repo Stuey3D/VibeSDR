@@ -1043,6 +1043,21 @@ export class AudioPlayer {
 
   private ws: WebSocket | null = null;
   private ctx: AudioContext | null = null;
+  private tapBus: GainNode | null = null;
+  private analysers: { l: AnalyserNode; r: AnalyserNode } | null = null;
+  /** ★★ LEFT and RIGHT analysers on the decoded programme (pre-volume), made on first ask; null before the audio
+   *  graph exists (the page asks again on its next frame). For the TEF page's hi-fi spectrum analyser (tefUi.ts). */
+  getAnalysers(): { l: AnalyserNode; r: AnalyserNode } | null {
+    if (this.analysers) return this.analysers;
+    if (!this.ctx || !this.tapBus) return null;
+    const split = this.ctx.createChannelSplitter(2);
+    const mk = () => { const a = this.ctx!.createAnalyser(); a.fftSize = 4096; a.smoothingTimeConstant = 0; a.minDecibels = -90; a.maxDecibels = -10; return a; };
+    const l = mk(), r = mk();
+    this.tapBus.connect(split);
+    split.connect(l, 0); split.connect(r, 1);
+    this.analysers = { l, r };
+    return this.analysers;
+  }
   private node: AudioWorkletNode | null = null;
   /** Current playout cushion in ms — starts at JITTER_SEC and the worklet adapts it to the link.
    *  Read it to explain how far the audio sits behind the waterfall. */
@@ -1306,6 +1321,10 @@ export class AudioPlayer {
       this.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' });
       this.gain = this.ctx.createGain();
       this.gain.gain.value = this._muted ? 0 : this._volume;
+      // ★★ The playout's own output BEFORE the volume — where a level display taps (getAnalysers), so the TEF page's
+      //    spectrum analyser reads the programme, not the listener's volume knob or mute. Unity gain: inaudible change.
+      this.tapBus = this.ctx.createGain();
+      this.tapBus.connect(this.gain);
 
       // ── How the OS media widget gets attached: ONE mechanism per engine ──────────────────
       //
@@ -1365,7 +1384,7 @@ export class AudioPlayer {
         //   behind the waterfall?" has an answer on this side of the port — an adaptive value
         //   nobody can read is indistinguishable from a bug.
         this._wireNode(this.node);
-        this.node.connect(this.gain);
+        this.node.connect(this.tapBus ?? this.gain);
         this._connectOutput();
         this.lastDrainAt = performance.now();
         this._watchOutput();
@@ -1452,7 +1471,7 @@ export class AudioPlayer {
         this.jitterMs = Math.max(JITTER_SEC * 1000, this.jitterMs - JITTER_STEP_SEC * 1000);
       }
     };
-    sp.connect(this.gain!);
+    sp.connect(this.tapBus ?? this.gain!);
     this._connectOutput();
     this.sp = sp;
   }
@@ -3253,7 +3272,7 @@ export class AudioPlayer {
       try {
         const node = new AudioWorkletNode(ctx, 'vibe-sink', { outputChannelCount: [2] });
         this._wireNode(node);
-        node.connect(this.gain);
+        node.connect(this.tapBus ?? this.gain);
         this.node = node;
         this.lastDrainAt = now;
         // 3. A fresh decoder. In the Worker it is rebuilt there, and handed the new node's port.

@@ -169,6 +169,8 @@ import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, 
 import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeLabel, icomClientMode, icomBanner, ICOM_SCOPE_FLOOR_DB,
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
+// ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -2270,6 +2272,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onRefused: (why: string) => showPill(why, 9000),
     /* ★★★ AN ICOM'S STATUS LINE. The S-meter repaints the meter only; any other change (mode, FIL, TX, link,
      *  span, scope mode/rate) is merged into the radio and repaints the panel and the banner. */
+    // ★★ A TEF6686's state and RDS detail (tefUi.ts); the S-meter beside the controls repaints from it.
+    onTefStatus: (m) => { tefOnStatus(m); mobileUi?.paintSignal(); },
+    onTefRds: (m) => tefOnRds(m),
     onIcomStatus: (st: IcomStatus) => {
       icomSDb = st.sDbOverS9;
       if (icomR) {
@@ -6384,6 +6389,13 @@ let srvChanADb = -160, srvChanBDb = NaN;
  *  relative to the radio's REF level, not dBFS, so a meter derived from them would be a number that means
  *  nothing — and SNR/dBFS readings are not offered at all. null = not an Icom. */
 function icomSignal() {
+  // ★★ A TEF: the receiver's own level, as its screen shows it — S-units on the IARU scale (tefUi.ts tefSDbOverS9).
+  //    No SNR: the receiver does not send one over XDR, so none is shown rather than one we made up.
+  const tdb = tefSDb();
+  if (tdb != null) {
+    const s = sMeter(tdb);
+    return { level: s ? s.frac : 0, snr: NaN, dbfs: NaN, sUnit: s ? s.text : 'S\u2014', text: s ? s.text : 'S\u2014', sqlNorm: -1, sqlClosed: false };
+  }
   if (!icomR) return null;
   const s = sMeter(icomSDb);
   return { level: s ? s.frac : 0, snr: NaN, dbfs: NaN, sUnit: s ? s.text : 'S\u2014',
@@ -9068,6 +9080,9 @@ let dvState: DvState | null = null;
 /** The demodulators to offer: the fixed set, plus the synchronous AM family and DRM where this server has them (beside
  *  AM, where an AM listener looks), FreeDV beside USB / LSB — minus what the owner switched off. */
 function offeredModes(): SDRMode[] {
+  // ★★ A TEF6686: the mode follows the band — FM and AM are the band switch, nothing else can work there (AGENTS.md).
+  //    The picker keeps its GALLERY and MAP entries: only the demodulator keys go.
+  if (tefActive()) return (['wfm', 'am'] as SDRMode[]).filter((m) => !isModeBlocked(m));
   const out: SDRMode[] = [];
   for (const m of MODES) {
     out.push(m);
@@ -24332,6 +24347,13 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
   // ★★★ AN ICOM FIRST — before any per-driver branch ("else means dongle"). Its own panel, and body.icom hides
   //     every IQ-side control below whatever those branches decide (index.html, the rule beside .askLocked).
   applyIcomCaps(caps);
+  tefApplyCaps(caps, {
+    tune: (hz) => spec?.tune(hz),
+    control: (f) => spec?.sendTefControl(f),
+    analysers: () => audio?.getAnalysers() ?? null,
+    logoUrl: () => rdsLogoUrl,
+    storeKey: 'tefDial:' + location.host + BASE_PATH,
+  }, document.getElementById('wfWrap'));
   renderAntenna(caps);   // ★ every driver — before the per-driver branches below return
   setAntennaPort(caps?.antenna);   // ★ which socket — an RSP's ranges/filters can belong to one
   // ★★★ A NEW RADIO IS A NEW CONNECTION, so the once-per-connection notices are armed again.

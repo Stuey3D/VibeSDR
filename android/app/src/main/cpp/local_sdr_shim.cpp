@@ -26295,6 +26295,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (type == "zoom" || type == "reset") { sendConfig(sock); return true; }   // ★ no spectrum to zoom: the config answers
         if (type == "tune" || type == "mode") {
             double hz = 0;
+            /* ★ The mode menu sends a tune at the CURRENT frequency with the chosen mode ({"modeSet":1}). Choosing the other
+             *  band's mode is the band switch (M0 / M1: that band's last frequency); a frequency in the other band wins. */
+            double modeSetV = 0; jsonNum(msg, "modeSet", modeSetV);
+            const std::string tm = jsonStr(msg, "mode");
+            if (type == "tune" && modeSetV != 0 && (tm == "am" || tm == "wfm") && jsonNum(msg, "frequency", hz) && hz > 0
+                && tef::khzIsFm((long)llround(hz / 1000.0)) == st.fm && (tm == "wfm") != st.fm) {
+                if (!tefSrc->setFm(tm == "wfm", why)) refuse(why);
+                return true;
+            }
             if (type == "tune" && jsonNum(msg, "frequency", hz) && hz > 0) {
                 const long khz = (long)llround(hz / 1000.0);
                 if (khz == st.khz) return true;
@@ -26314,13 +26323,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             return true;
         }
-        if (type == "bandwidth") {
-            double lo = 0, hi = 0, bw = 0;
-            const double width = (jsonNum(msg, "bandwidthLow", lo) && jsonNum(msg, "bandwidthHigh", hi)) ? hi - lo
-                               : (jsonNum(msg, "bandwidth", bw) ? bw : 0);
-            if (width > 0) { const int w = nearestBw(width); if (w && w != st.bwSet && !tefSrc->setBandwidth(w, why)) refuse(why); }
-            return true;
-        }
+        /* ★ NOT the receiver's filter: every mode change and bookmark sends the page's passband, and taking it would switch
+         *  AUTO off behind the listener's back. The TEF's bandwidth is set by name (tef_control bw, autobw). */
+        if (type == "bandwidth") return true;
         if (type == "autobw") {
             if (!st.fm) { refuse("AUTO bandwidth is FM only on this receiver"); return true; }
             const bool on = jsonOn(msg, "on");
@@ -30995,7 +31000,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 #endif
 #if VIBE_HAVE_TEF
         // ★★ A TEF's state and its RDS straight after, so a joiner's dial and readout are filled at once.
-        if (useTef()) { sendText(sock, tefStatusJson()); const std::string r = tefRdsJson(); if (!r.empty()) sendText(sock, r); }
+        if (useTef()) { sendText(sock, tefStatusJson()); const std::string r = tefRdsJson(); if (!r.empty()) sendTefRds(sock, r); }
 #endif
     }
 
