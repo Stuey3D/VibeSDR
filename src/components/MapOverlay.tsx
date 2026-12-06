@@ -53,7 +53,9 @@ import { type SpotRow } from '../services/DecoderClient';
 import { ensureMapPack, writeMapPage } from '../services/mapPack';
 import { ensureMapglPack, readPackRange } from '../services/mapglPack';
 import { PACK_READ_JS } from '../services/mapPackRead';
-import { detailInstalled, readDetailRange } from '../services/mapglDetail';
+import { DETAIL_BYTES, detailInstalled, detailOutdated, readDetailRange } from '../services/mapglDetail';
+import { pickDetailSource, type DetailSource } from '../services/mapglDetailSource';
+import { dropServerDetailCache, probeServerDetail, readServerDetailRange, serverDetailUrl } from '../services/mapglServerDetail';
 import { jsStringLiteral, isAllowedHostFetchPath } from '../utils/pageSafety';
 import { wsOriginFor } from '../utils/safeUrl';
 // ★ The GPU map's style — embedded into the page, because the page creates its map synchronously.
@@ -273,6 +275,10 @@ interface MapOverlayProps {
   /** ★★★ beta96 A MAP-LOCKED RADIO (mapExit.mapLockedMode): the map is its only screen — EXIT reads LEAVE SERVER (onClose
    *  leaves the server) and Back leaves the server; no CLOSE MAP to a waterfall the listener can do nothing with. */
   leaveServer?: boolean;
+  /** ★★★ b102 (GitHub #77) the connected VIBESERVER's address, when the map may stream ITS High Detail pack: with no current copy
+   *  on this phone and the pack on the server, the detail tiles are read from the server by byte range (mapglServerDetail.ts).
+   *  Absent for every other kind of receiver and for on-device sessions — the map is then exactly as before. */
+  detailServer?: string | null;
   /** ★★ V12 beta90 THE DIGI MODES MAP (kind 'digi'): this server keeps stations (stations.json) — the age filter offers the
    *  server's windows and tells onDigiWindow when it changes; the stations come in through `spots`. */
   storeWindows?: boolean;
@@ -2503,7 +2509,7 @@ export type MapServersChip = Omit<React.ComponentProps<typeof ServersChip>,
 export default function MapOverlay(
   { visible, kind, baseUrl, radioUrl, sessionUuid, onClose, local, wsBaseOverride, rxLat, rxLon, onPickCity, spots,
     disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets, spotModes, overlay, only,
-    shared, tune, dialLock, servers, leaveServer = false, cards,
+    shared, tune, dialLock, servers, leaveServer = false, cards, detailServer,
     storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, amHttp, digiOverlay, digiRadios, digiWindow, digiTotals }:
     MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[] },
 ) {
@@ -2557,6 +2563,38 @@ export default function MapOverlay(
     const t = setTimeout(() => setGlNote(null), 15000);
     return () => clearTimeout(t);
   }, [glNote]);
+  /* ★★★ b102 (GitHub #77) WHERE THE HIGH DETAIL TILES COME FROM — this phone's copy, else the server's (mapglDetailSource.ts
+   *  pickDetailSource). The server is asked only when the map OPENS and only when this phone has no current copy: one 127-byte
+   *  read of the pack's header. The page waits for that answer (a few seconds at most) so it is built once, with the right source. */
+  const srvDetailUrl = useMemo(() => serverDetailUrl(detailServer), [detailServer]);
+  /* ★ the phone's copy is looked at once per opening (a file stat) — not on every render of a map that re-renders every few s */
+  const phoneDetail = useMemo(() => ({ installed: detailInstalled(), current: detailInstalled() && !detailOutdated() }),
+                              [visible]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const phoneDetailCurrent = phoneDetail.current;
+  /** undefined = still asking; null = the server has none; n = its pack's size */
+  const [srvDetailBytes, setSrvDetailBytes] = useState<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (!visible || glOk !== true) return;
+    if (!srvDetailUrl || phoneDetailCurrent) { setSrvDetailBytes(null); return; }
+    let dead = false;
+    probeServerDetail(srvDetailUrl).then((b) => { if (!dead) setSrvDetailBytes(b); });
+    return () => { dead = true; };
+  }, [visible, glOk, srvDetailUrl, phoneDetailCurrent]);
+  useEffect(() => { if (!visible) { setSrvDetailBytes(undefined); dropServerDetailCache(); } }, [visible]);
+  const detailSrc: DetailSource = glOk ? pickDetailSource(
+    { phoneInstalled: phoneDetail.installed, phoneCurrent: phoneDetailCurrent, serverBytes: srvDetailBytes ?? null }, DETAIL_BYTES) : 'none';
+  const detailSrcRef = useRef<DetailSource>('none');
+  detailSrcRef.current = detailSrc;
+  /** ★★ the hint, said ONCE per map opening when a streamed tile first arrives: the server's maps are in use, and the phone
+   *  can keep its own (the High Detail Maps row at the foot of the server list — InstancePickerScreen). */
+  const [srvDetailHint, setSrvDetailHint] = useState(false);
+  const srvDetailHinted = useRef(false);
+  useEffect(() => { if (!visible) { srvDetailHinted.current = false; setSrvDetailHint(false); } }, [visible]);
+  useEffect(() => {
+    if (!srvDetailHint) return;
+    const t = setTimeout(() => setSrvDetailHint(false), 9000);
+    return () => clearTimeout(t);
+  }, [srvDetailHint]);
   useEffect(() => {
     if (!visible || glOk !== null) return;
     let dead = false;
@@ -2601,12 +2639,13 @@ export default function MapOverlay(
   if (ndbPrefs && !ndbPrefsAtBuild.current) ndbPrefsAtBuild.current = ndbPrefs;
   const ndbPrefsReady = !!ndbPrefs;
   const html = useMemo(
-    () => (kind && glOk !== null && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady)) ? buildHtml(kind, baseUrl, sessionUuid,
-      { local, wsBase: wsBaseOverride, rxLat, rxLon, gl: glOk, detail: glOk && detailInstalled(), glBase,
+    () => (kind && glOk !== null && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady))
+      && (glOk === false || srvDetailBytes !== undefined) ? buildHtml(kind, baseUrl, sessionUuid,   // ★★★ b102 #77 the server asked first
+      { local, wsBase: wsBaseOverride, rxLat, rxLon, gl: glOk, detail: glOk && detailSrc !== 'none', glBase,
         adsbPrefs: adsbPrefsRef.current ?? undefined, radioUrl, ndbPrefs: ndbPrefsAtBuild.current ?? undefined, spotModes, only, leave: leaveServer, storeWindows }, ink) : ''),
     // ★ adsbPrefsRef / ndbPrefsAtBuild are read at build time only (see above) — deliberately not dependencies.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, baseUrl, radioUrl, sessionUuid, local, wsBaseOverride, rxLat, rxLon, glOk, glBase, ink, adsbPrefsReady, ndbPrefsReady, spotModes?.join(','), only, leaveServer, storeWindows],
+    [kind, baseUrl, radioUrl, sessionUuid, local, wsBaseOverride, rxLat, rxLon, glOk, glBase, ink, srvDetailBytes !== undefined, detailSrc, adsbPrefsReady, ndbPrefsReady, spotModes?.join(','), only, leaveServer, storeWindows],
   );
   /* ★★★ THE PAGE IS WRITTEN TO DISK BESIDE THE MAP PACK AND LOADED FROM THERE.
    *
@@ -3322,9 +3361,19 @@ export default function MapOverlay(
              *  file, React Native can. A few KB per close-zoom tile; null = coarse map there. */
             if (m && (m as any).t === 'mgrange' && (m as any).id) {
               const id = String((m as any).id);
-              const b64 = readDetailRange(Number((m as any).off) || 0, Number((m as any).len) || 0);
-              webRef.current?.injectJavaScript(
+              const off = Number((m as any).off) || 0, len = Number((m as any).len) || 0;
+              const deliver = (b64: string | null) => webRef.current?.injectJavaScript(
                 `window.__mgDeliver&&window.__mgDeliver(${JSON.stringify(id)},${b64 ? JSON.stringify(b64) : 'null'});true;`);
+              /* ★★★ b102 (GitHub #77) or THE SERVER's pack, by HTTP Range from React Native (mapglServerDetail.ts) — the page
+               *  cannot tell the two apart. Only what the map asks for, when it asks. */
+              if (detailSrcRef.current === 'server' && srvDetailUrl) {
+                readServerDetailRange(srvDetailUrl, off, len).then((b64) => {
+                  if (b64 && !srvDetailHinted.current) { srvDetailHinted.current = true; setSrvDetailHint(true); }
+                  deliver(b64);
+                });
+                return;
+              }
+              deliver(readDetailRange(off, len));
               return;
             }
             /* ★★★ beta96 A BYTE RANGE OF A BUNDLED PACK (basic / relief / runways — mapglPack.ts readPackRange): read by
@@ -3411,6 +3460,16 @@ export default function MapOverlay(
           }}
         />
         </MacPinch>
+        )}
+        {/* ★★★ b102 (GitHub #77) the server's High Detail Maps are being streamed — said once, briefly, out of the way */}
+        {srvDetailHint && !glNote && !packError && !!pageUri && (
+          <View pointerEvents="none" style={{ position: 'absolute', left: 12, right: 12, bottom: (safeInsets?.bottom ?? 0) + 56,
+                                              alignItems: 'center' }}>
+            <Text style={{ color: '#ffd9a0', fontSize: 12, textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.72)',
+                           paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, overflow: 'hidden' }}>
+              {'This server has High Detail Maps — streaming them. For offline use, download them to this phone at the foot of the server list.'}
+            </Text>
+          </View>
         )}
         {/* ★★★ b96-satgrace the GPU basemap could not start — said on the map, never only in a console (glfail) */}
         {!!glNote && !packError && !!pageUri && (

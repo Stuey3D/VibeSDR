@@ -20157,6 +20157,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         baseUrl={baseUrl}
         radioUrl={connectBase}
         sessionUuid={sessionUuid}
+        /* ★★★ b102 (GitHub #77) a VibeServer's High Detail Maps, streamed when this phone has none (MapOverlay detailServer) */
+        detailServer={isVibeServer ? baseUrl : null}
         /* ★★★ beta96 a map-locked radio: EXIT is LEAVE SERVER — there is no radio screen to close the map onto */
         onClose={() => (mapLockedHere ? onBackToPicker() : shownMap === 'ais' ? exitAis() : shownMap === 'aprs' ? setAprsMapOpen(false) : shownMap === 'dsc' ? setDscMapOpen(false) : shownMap === 'ism' ? closeIsmMap() : shownMap === 'navtex' ? closeNavMap() : shownMap === 'sondes' ? exitSondes() : shownMap === 'vormap' ? exitVormap() : shownMap === 'avdata' ? setAvMapOpen(false) : shownMap === 'airsea' ? closeAirSea() : setMapKind(null))}
         /* ★ ADS-B: the receiver is the server's own /location and the aircraft come from our spectrum socket — both
@@ -20219,6 +20221,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         local
         baseUrl={isLocal ? 'https://localhost' : baseUrl}
         wsBaseOverride={decoderBase}
+        detailServer={isVibeServer ? baseUrl : null}   /* ★★★ b102 (GitHub #77) */
         sessionUuid={sessionUuid}
         rxLat={(serverPos ?? recvLoc)?.lat ?? 0}
         rxLon={(serverPos ?? recvLoc)?.lon ?? 0}

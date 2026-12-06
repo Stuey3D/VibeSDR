@@ -243,6 +243,7 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
           kind="airsea"
           baseUrl={base}
           radioUrl={base}
+          detailServer={base}   /* ★★★ b102 (GitHub #77) the server's High Detail Maps when this phone has none */
           sessionUuid=""
           onClose={close}
           rxLat={rx?.lat ?? null}
