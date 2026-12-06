@@ -178,6 +178,28 @@ int main() {
         CHECK(t.mciComplete(), "both labelled with sub-channels: complete");
         CHECK(t.services[0xC221].complete(t.subChannels) && t.services[0xC222].complete(t.subChannels), "per-service completeness");
     }
+    // ── ★★★ b102 FIG 0/7 counts the DATA services too (7D NNDAB, 12-06: 7 = 6 stations + the "SPI" logo service) ──
+    {
+        Ensemble t;
+        std::vector<uint8_t> p7{ 0x07, uint8_t((3 << 2) | 0x01), 0x2A };   // 3 services
+        parseFib(makeFib({{0, p7}}).data(), t);
+        std::vector<uint8_t> p2{ 0x02, 0xC2, 0x21, 0x01, 0x00, uint8_t((3 << 2) | 0x02),
+                                       0xC2, 0x22, 0x01, 0x3F, uint8_t((5 << 2) | 0x02) };
+        parseFib(makeFib({{0, p2}}).data(), t);
+        std::vector<uint8_t> p1{ 0x01, uint8_t(3 << 2), 0x10, 0x05, uint8_t(5 << 2), 0x60, uint8_t(0x80 | (0 << 4) | (1 << 2) | 0x00), 84 };
+        parseFib(makeFib({{0, p1}}).data(), t);
+        std::vector<uint8_t> l1{ 0x01, 0xC2, 0x21 }; auto a = label16("FLEX FM"); l1.insert(l1.end(), a.begin(), a.end());
+        parseFib(makeFib({{1, l1}}).data(), t);
+        Service& spi = t.services[0xE1C0FFEEu]; spi.sid = 0xE1C0FFEEu; spi.isData = true;   // the data service, unnamed yet
+        CHECK(!t.mciComplete(), "data service: one of two stations labelled: incomplete");
+        std::vector<uint8_t> l2{ 0x01, 0xC2, 0x22 }; auto c = label16("Embrace"); l2.insert(l2.end(), c.begin(), c.end());
+        parseFib(makeFib({{1, l2}}).data(), t);
+        CHECK(!t.mciComplete(), "both stations complete, the data service not yet named: incomplete");
+        t.services[0xE1C0FFEEu].label = "SPI";
+        CHECK(t.mciComplete(), "both stations + the named SPI data service = the FIG 0/7 count: COMPLETE");
+        t.services[0xC222].label.clear();
+        CHECK(!t.mciComplete(), "a named data service never stands in for an unlabelled station");
+    }
 
     // ── FIG 0/8 + 0/13: SCIdS binds the slideshow to the component ──────────
     {

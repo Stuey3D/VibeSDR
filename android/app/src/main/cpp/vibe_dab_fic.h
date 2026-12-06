@@ -197,9 +197,12 @@ struct Ensemble {
      *  many with sub-channels. Under a weak signal this is the difference between "reading the
      *  multiplex" and a list that is genuinely finished (EN 300 401 6.4.2). */
     bool mciComplete() const {
-        int n = 0, audio = 0;
+        int n = 0, audio = 0, dataNamed = 0;
         for (const auto& kv : services) {
-            if (kv.second.isData) continue;          // ★ never listed; must not hold "complete" open
+            if (kv.second.isData) {                  // ★ never listed; must not hold "complete" open…
+                if (!kv.second.label.empty()) ++dataNamed;
+                continue;
+            }
             ++audio;
             if (kv.second.complete(subChannels)) ++n;
         }
@@ -208,7 +211,12 @@ struct Ensemble {
          *  Driven through the web client the same day, the pane sat on "14 (reading…)" for ever
          *  because the ensemble also carries data services that never get a label. */
         if (serviceCount < 0) return n > 0 && n == audio;
-        return n >= serviceCount;
+        /* ★★★ b102 …BUT FIG 0/7 COUNTS IT (Stuart 12-06, 7D NNDAB from 2 miles: 7 announced = 6 stations + the "SPI"
+         *  logo/EPG data service, so 6 >= 7 never held — every scan waited its whole 6 s, the pane said "6 of 7 (reading…)"
+         *  for ever, and the DX log's confirm never fired). Every station complete, and the named data services make up
+         *  the rest of the count. */
+        if (n >= serviceCount) return true;
+        return n > 0 && n == audio && n + dataNamed >= serviceCount;
     }
 };
 
