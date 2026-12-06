@@ -1599,7 +1599,8 @@ target_link_libraries(vibeserver_core PUBLIC Threads::Threads)
 add_library(vibe_icom STATIC
     "${CPP_DIR}/icom_source.cpp"
     "${CPP_DIR}/icom_transport.cpp"
-    "${CPP_DIR}/icom_audio.cpp")
+    "${CPP_DIR}/icom_audio.cpp"
+    "${CPP_DIR}/tef_source.cpp")   # ★★ a TEF6686 over XDR — the Icom's tty transport + audio capture, no scope
 target_include_directories(vibe_icom PUBLIC "${CPP_DIR}" "${CPP_DIR}/vibedsp")
 if(LIBUSB_INC)
   target_include_directories(vibe_icom PRIVATE "${LIBUSB_INC}")
@@ -1611,6 +1612,11 @@ if(APPLE)
 endif()
 target_link_libraries(vibeserver_core PUBLIC vibe_icom)
 target_compile_definitions(vibeserver_core PUBLIC VIBE_HAVE_ICOM)
+target_compile_definitions(vibeserver_core PUBLIC VIBE_HAVE_TEF)
+# ★★ The TEF6686 XDR codec: line parser, commands, RDS groups re-encoded into our RdsDecoder (tef_xdr.h).
+add_executable(test-tef-xdr "${CMAKE_CURRENT_SOURCE_DIR}/test-tef-xdr.cpp" "${CPP_DIR}/vibedsp/rds.cpp" "${CPP_DIR}/vibedsp/ddc.cpp")
+target_include_directories(test-tef-xdr PRIVATE "${CPP_DIR}" "${CPP_DIR}/vibedsp")
+add_test(NAME tef-xdr COMMAND test-tef-xdr)
 # ★ The pretend IC-7300 on a pty, for scripts/test-server-icom.mjs (and anyone without a radio).
 add_executable(fake-icom "${CMAKE_CURRENT_SOURCE_DIR}/../tools/icom/fake-icom.cpp")
 target_include_directories(fake-icom PRIVATE "${CPP_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")

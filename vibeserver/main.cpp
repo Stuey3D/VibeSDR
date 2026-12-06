@@ -1098,6 +1098,19 @@ static const vsconfig::RadioConfig* beastRadioFor(const Opts& o, bool frontDoor,
     if (pi >= 0 && pi < (int)cfg.radios.size() && cfg.radios[(size_t)pi].driver == "beast") return &cfg.radios[(size_t)pi];
     return nullptr;
 }
+/** ★★ A TEF6686 RECEIVER this process is to be (tef_source.h), or nullptr: the radio named (`--radio-serial`) when its
+ *  entry's driver is "tef"; on a SIMPLE server, the primary radio when it is one. Named in the config, never detected —
+ *  a CH340 serial port could be anything, and nothing here writes a byte to a port the owner did not name. */
+static const vsconfig::RadioConfig* tefRadioFor(const Opts& o, bool frontDoor, const vsconfig::ServerConfig& cfg) {
+    if (frontDoor || !o.useUsb) return nullptr;
+    if (o.radioGiven) {
+        for (const auto& r : cfg.radios) if (r.serial == o.radioSerial && r.driver == "tef") return &r;
+        return nullptr;
+    }
+    const int pi = vsconfig::primaryRadio(cfg);
+    if (pi >= 0 && pi < (int)cfg.radios.size() && cfg.radios[(size_t)pi].driver == "tef") return &cfg.radios[(size_t)pi];
+    return nullptr;
+}
 static void superviseRadios(const char* self, const vsconfig::ServerConfig& srv) {
     if (haveServiceManager()) return;   // ★ systemd is doing it; two supervisors would fight
     // ★ TEST-ONLY: the test starts the radio processes itself, as systemd's vibeserver@<serial> units do on a Linux box
@@ -5537,6 +5550,17 @@ int main(int argc, char** argv) {
             std::printf("VibeServer: ADS-B Beast feed radio %s — reading %s (no SDR)\n", bz->serial.c_str(), vibe::beast::hostPortText(h, bp).c_str());
             port = shim.startBeast(h, bp, err);
         }
+    } else if (const vsconfig::RadioConfig* tz = tefRadioFor(o, willBeFrontDoor, g_serverConfig)) {
+        /* ★★ A TEF6686 over XDR: its line-out audio and RDS, one shared dial, no spectrum (tef_source.h). The serial port
+         *  and the audio are the owner's own words (tefPort, tefAudio); a receiver not answering yet is not a failure —
+         *  the radio runs and tells every listener why it is quiet, and the link retries every 3 s. */
+        LocalSdrShim::TefStart ts;
+        ts.port = tz->tefPort.empty() ? "/dev/ttyUSB0" : tz->tefPort;
+        ts.audio = tz->tefAudio.empty() ? "auto" : tz->tefAudio;
+        ts.deemphUs = tz->tefDeemph == 75 ? 75 : tz->tefDeemph == 0 ? 0 : 50;
+        ts.freqHint = o.freq;
+        std::printf("VibeServer: TEF6686 receiver %s — serial %s, audio %s\n", tz->serial.c_str(), ts.port.c_str(), ts.audio.c_str());
+        port = shim.startTef(ts, err);
     } else if (!o.useUsb) {
         port = shim.startTcp(o.tcpHost, o.tcpPort, o.freq, o.rate, o.gain,
                              o.fftSize, o.fftRate, o.mode, err);

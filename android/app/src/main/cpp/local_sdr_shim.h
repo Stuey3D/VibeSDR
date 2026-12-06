@@ -1173,6 +1173,16 @@ public:
         double freqHint = 0;
     };
     int startIcom(const IcomStart& o, std::string& err);
+    /** ★★ A TEF6686 RECEIVER over XDR (tef_source.h): its line-out audio + RDS, one shared dial, NO spectrum (the page
+     *  draws a tuning dial). Built only where VIBE_HAVE_TEF is defined (VibeServer); returns -1 + err elsewhere. */
+    struct TefStart {
+        std::string port = "/dev/ttyUSB0", audio = "auto";
+        int baud = 115200;
+        int deemphUs = 50;      ///< 50 | 75 | 0
+        double freqHint = 0;    ///< Hz: tune here once the receiver answers (0 = leave it where it is)
+    };
+    int startTef(const TefStart& o, std::string& err);
+    bool isTef() const;
     /** ★★ V12 beta96 AN "ADS-B BEAST FEED (from another receiver)" RADIO (Stuart 11-26; docs/v12/ADSB-FEED.md): no
      *  hardware at all — the server reads another receiver's Beast output at host:port (dump1090-fa beside PiAware on the
      *  LAN, say) and serves the ADS-B map from it. ADS-B is its only mode (no waterfall, tuning, gain or rate). Returns

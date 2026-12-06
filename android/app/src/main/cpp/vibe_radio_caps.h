@@ -163,7 +163,11 @@ inline Caps compute(const Facts& f) {
         return c;
     }
     const vibebands::Ranges& R = f.ranges;
-    const bool icom = d == "icom";
+    /* ★★ TEF (a TEF6686 receiver over XDR — tef_source.h): like an Icom, the radio's own demodulated audio and no IQ,
+     *  so everything an Icom is refused it is refused too (`icom` below means "an audio radio"); its own modes are the
+     *  two its bands give — AM below 27 MHz, WFM 64–108 MHz — and RDS comes from the tuner itself. */
+    const bool tef = d == "tef";
+    const bool icom = d == "icom" || tef;
     c.iq = !icom;
     const bool rateKnown = f.maxRateHz > 0;
     auto rateAtLeast = [&](double hz) { return !rateKnown || f.maxRateHz >= hz; };
@@ -175,6 +179,7 @@ inline Caps compute(const Facts& f) {
 
     auto can = [&](const std::string& id) -> bool {
         // ── an Icom: its own modes (LSB USB AM CW RTTY FM) and the decoders that read its audio ──
+        if (tef) return id == "am" || id == "wfm" || id == "rds";
         if (icom) {
             static const char* kIcom[] = { "nfm", "am", "usb", "lsb", "cwu", "cwl", "rtty", "navtex", "wefax", "sstv",
                                            "ft8", "time", "spots", "cw", "psk", "dsc", "dsc-hf", "dsc-vhf", "sitora", "same", "selcal", "selcal-hf", "selcal-vhf", "aprs-hf", "aprs-vhf",
@@ -287,7 +292,10 @@ inline Caps compute(const Facts& f) {
     s.autoPpm = !icom && c.has("dab");
 
     // ── what the owner could change (one line each) ──
-    if (icom)
+    if (tef)
+        c.hints.push_back("A TEF6686 gives VibeServer its own demodulated audio (AM below 27 MHz, FM stereo with RDS "
+                          "64\xe2\x80\x93" "108 MHz), so only those are listed here.");
+    else if (icom)
         c.hints.push_back("An Icom gives VibeServer one demodulated audio channel, so only the radio's own modes and the "
                           "decoders that read audio are listed here.");
     else if (d == "rtl" && !f.converter && f.rtlHf == 0)

@@ -1,0 +1,244 @@
+// tef_source.cpp — see tef_source.h.
+#include "tef_source.h"
+#include "icom_transport.h"
+#include "vibe_thread.h"
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+
+#define TLOG(...) do { std::fprintf(stderr, "[VibeTef] "); std::fprintf(stderr, __VA_ARGS__); std::fprintf(stderr, "\n"); } while (0)
+
+namespace tef {
+
+static double monoSecs() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+TefSource::TefSource() = default;
+TefSource::~TefSource() { close(); }
+
+bool TefSource::open(const TefConfig& c, std::string& err) {
+    cfg_ = c;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        state_ = TefState{};
+        state_.deemphUs = c.deemphUs;
+        if (c.startKhz > 0) { state_.khz = c.startKhz; state_.fm = khzIsFm(c.startKhz); }
+    }
+    // ★ The audio is the sound card's, not the serial link's: it runs (and is checked) on its own.
+    if (cfg_.audio != "none") {
+        std::string e;
+        audio_ = icom::makeAudio(cfg_.audio, "", e);
+        if (!audio_) { err = "the TEF's audio: " + e; return false; }
+    }
+    startAudio();
+    run_.store(true);
+    th_ = std::thread([this] { loop(); });
+    return true;
+}
+
+void TefSource::startAudio() {
+    if (!audio_) return;
+    std::string e;
+    if (!audio_->start([this](const int16_t* pcm, int frames, int ch, int rate) { if (onPcm_) onPcm_(pcm, frames, ch, rate); }, e)) {
+        audioErr_ = e;
+        TLOG("audio did not start: %s", e.c_str());
+    } else {
+        audioErr_.clear();
+        TLOG("audio: %s", audio_->describe().c_str());
+    }
+}
+
+void TefSource::close() {
+    if (!run_.exchange(false) && !th_.joinable()) { if (audio_) audio_->stop(); return; }
+    if (th_.joinable()) th_.join();
+    {
+        std::lock_guard<std::mutex> lk(wmtx_);
+        if (tr_) { tr_->write((const uint8_t*)"X\n", 2); tr_->drain(200); tr_->close(); tr_.reset(); }
+    }
+    if (audio_) audio_->stop();
+}
+
+TefState TefSource::state() const { std::lock_guard<std::mutex> lk(mtx_); return state_; }
+std::string TefSource::linkProblem() const { std::lock_guard<std::mutex> lk(mtx_); return problem_; }
+std::string TefSource::audioDescription() const { return audio_ ? audio_->describe() : std::string("none"); }
+std::string TefSource::audioProblem() const {
+    if (!audio_) return cfg_.audio == "none" ? "" : "no audio source";
+    if (audio_->lost()) return "the audio device went away";
+    return audioErr_.empty() ? audio_->problem() : audioErr_;
+}
+void TefSource::setProblem(const std::string& p) { std::lock_guard<std::mutex> lk(mtx_); problem_ = p; }
+
+bool TefSource::send(const std::string& cmd, std::string& why) {
+    if (cmd.empty()) { why = "this receiver has no such setting"; return false; }
+    std::lock_guard<std::mutex> lk(wmtx_);
+    if (!tr_ || !state().linkUp) { why = "the TEF receiver is not answering"; return false; }
+    if (!tr_->write((const uint8_t*)cmd.data(), (int)cmd.size())) { why = "the TEF's serial port refused the write"; return false; }
+    return true;
+}
+
+bool TefSource::tune(long khz, std::string& why) {
+    if (!khzTunable(khz)) { why = "the TEF receives 144 kHz – 27 MHz (AM) and 64 – 108 MHz (FM)"; return false; }
+    if (!send(cmdTune(khz), why)) return false;
+    // ★ Optimistic: the echo confirms (and corrects) it within a few ms; the dial must not snap back meanwhile.
+    { std::lock_guard<std::mutex> lk(mtx_); state_.khz = khz; state_.fm = khzIsFm(khz); state_.piDoubt = -1; state_.pi = 0;
+      state_.groups = state_.groupsBad = 0; }
+    lastPi_ = 0; lastPiDoubt_ = 9;
+    return true;
+}
+bool TefSource::setFm(bool fm, std::string& why) { return send(cmdMode(fm), why); }
+bool TefSource::setBandwidth(int hz, std::string& why) {
+    const bool fm = state().fm;
+    if (!send(cmdBandwidth(fm, hz), why)) return false;
+    { std::lock_guard<std::mutex> lk(mtx_); state_.bwSet = hz; }
+    notify(kCtl);
+    return true;
+}
+bool TefSource::setEqIms(bool eq, bool ims, std::string& why) { return send(cmdEqIms(eq, ims), why); }
+bool TefSource::setDeemph(int us, std::string& why) {
+    if (us != 50 && us != 75 && us != 0) { why = "de-emphasis is 50 µs, 75 µs or off"; return false; }
+    return send(cmdDeemph(us), why);
+}
+bool TefSource::setAgc(int idx, std::string& why) {
+    if (idx < 0 || idx > 3) { why = "AGC is 0–3"; return false; }
+    return send(cmdAgc(idx), why);
+}
+bool TefSource::setMono(bool mono, std::string& why) { return send(cmdMono(mono), why); }
+bool TefSource::setAntenna(int a, std::string& why) {
+    if (a != 0 && a != 1) { why = "antenna input 1 or 2"; return false; }
+    return send(cmdAntenna(a), why);
+}
+
+void TefSource::handle(const Line& L, unsigned& what) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    TefState& s = state_;
+    switch (L.kind) {
+    case Kind::Freq:
+        if (L.value != s.khz) { s.khz = L.value; s.pi = 0; s.piDoubt = -1; s.groups = s.groupsBad = 0; what |= kFreq | kPi; }
+        if (khzIsFm(L.value) != s.fm) { s.fm = khzIsFm(L.value); what |= kMode; }
+        break;
+    case Kind::Mode: {
+        const bool fm = L.value == 0;
+        if (fm != s.fm) { s.fm = fm; what |= kMode; }
+        break;
+    }
+    case Kind::Signal: {
+        s.level = L.level; s.wam = L.wam; s.usn = L.usn;
+        if (L.bwKhz != s.bwKhz) { s.bwKhz = L.bwKhz; what |= kCtl; }
+        const bool st = s.fm && L.stereo;
+        if (st != s.stereo || L.forcedMono != s.forcedMono) { s.stereo = st; s.forcedMono = L.forcedMono; what |= kCtl; }
+        what |= kSignal;
+        break;
+    }
+    case Kind::Pi:
+        if (L.pi != s.pi || L.piDoubt != s.piDoubt) what |= kPi;
+        s.pi = L.pi; s.piDoubt = L.piDoubt;
+        break;
+    case Kind::Rds:
+        s.groups++;
+        if (L.errB >= 3 || L.errC >= 3 || L.errD >= 3) s.groupsBad++;
+        break;
+    case Kind::EqIms: if (L.eq != s.eq || L.ims != s.ims) { s.eq = L.eq; s.ims = L.ims; what |= kCtl; } break;
+    case Kind::Bw: {
+        // In AM the firmware never echoes W; on FM it does (doBW prints W<hz>, then the command echoes W<arg>).
+        const int hz = (int)L.value;
+        if (s.fm && hz != s.bwSet) { s.bwSet = hz; what |= kCtl; }
+        break;
+    }
+    case Kind::Deemph: { const int us = L.value == 1 ? 75 : L.value == 2 ? 0 : 50; if (us != s.deemphUs) { s.deemphUs = us; what |= kCtl; } break; }
+    case Kind::Agc: if (L.value != s.agc) { s.agc = (int)L.value; what |= kCtl; } break;
+    case Kind::Mono: { const bool m = L.value == 1; if (m != s.forcedMono) { s.forcedMono = m; what |= kCtl; } break; }
+    case Kind::Antenna: if (L.value != s.antenna) { s.antenna = (int)L.value; what |= kCtl; } break;
+    default: break;
+    }
+}
+
+void TefSource::loop() {
+    vibeThreadName("vibe-tef-xdr");
+    std::string buf;
+    uint8_t rb[512];
+    double lastRx = 0, lastHello = 0, lastOpenTry = -10, lastAudioTry = monoSecs();
+    bool helloOk = false;
+    while (run_.load()) {
+        const double now = monoSecs();
+        // ── the audio: a sound card that went away is restarted every 5 s ──
+        if (audio_ && audio_->lost() && now - lastAudioTry > 5.0) {
+            lastAudioTry = now; audio_->stop(); startAudio();
+        }
+        // ── open the serial port ──
+        bool haveTr;
+        { std::lock_guard<std::mutex> lk(wmtx_); haveTr = (bool)tr_; }
+        if (!haveTr) {
+            if (now - lastOpenTry < 3.0) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); continue; }
+            lastOpenTry = now;
+            std::string err;
+            auto t = icom::makeTransport(cfg_.port, cfg_.baud, true, err);
+            if (t && !t->open(err)) t.reset();
+            if (!t) { setProblem("the TEF's serial port: " + err); continue; }
+            { std::lock_guard<std::mutex> lk(wmtx_); tr_ = std::move(t); }
+            TLOG("serial %s open (DTR/RTS released) — saying hello", cfg_.port.c_str());
+            setProblem("the TEF receiver is not answering on " + cfg_.port);
+            helloOk = false; lastHello = 0; lastRx = now; buf.clear();
+        }
+        // ── hello until it answers OK ──
+        if (!helloOk && now - lastHello > 2.0) {
+            lastHello = now;
+            std::lock_guard<std::mutex> lk(wmtx_);
+            if (tr_) tr_->write((const uint8_t*)"x\n", 2);
+        }
+        int n;
+        { std::lock_guard<std::mutex> lk(wmtx_); n = tr_ ? tr_->read(rb, sizeof rb, 0) : -1; }
+        if (n == 0) {
+            // ★ Wait outside the write lock, so a listener's tune never queues behind a read.
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (n < 0 || (helloOk && now - lastRx > 4.0)) {
+            TLOG("%s", n < 0 ? "serial port gone — reopening" : "no signal lines for 4 s — reopening the link");
+            { std::lock_guard<std::mutex> lk(wmtx_); if (tr_) { tr_->close(); tr_.reset(); } }
+            { std::lock_guard<std::mutex> lk(mtx_); state_.linkUp = false; problem_ = "the TEF receiver stopped answering"; }
+            notify(kLink);
+            helloOk = false;
+            continue;
+        }
+        if (n > 0) { lastRx = now; buf.append((const char*)rb, (size_t)n); }
+        size_t nl;
+        while ((nl = buf.find('\n')) != std::string::npos) {
+            std::string line = buf.substr(0, nl);
+            buf.erase(0, nl + 1);
+            Line L;
+            if (!parseLine(line, L)) continue;
+            unsigned what = 0;
+            if (L.kind == Kind::Ok && !helloOk) {
+                helloOk = true;
+                long want = 0;
+                {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    state_.linkUp = true; problem_.clear();
+                    want = state_.khz;   // ★ the start frequency, or where the dial was before the link dropped
+                }
+                TLOG("receiver answered OK on %s", cfg_.port.c_str());
+                std::string why;
+                // ★ fm-dx-webserver's start: squelch open; then the owner's de-emphasis and start frequency.
+                { std::lock_guard<std::mutex> lk(wmtx_);
+                  const std::string init = cmdSquelchOpen() + cmdDeemph(cfg_.deemphUs);
+                  if (tr_) tr_->write((const uint8_t*)init.data(), (int)init.size()); }
+                // ★ "x" puts the firmware on FM at its last FM frequency: put the dial back where it was (AM too).
+                if (want > 0) tune(want, why);
+                what |= kLink;
+            } else if (L.kind == Kind::Pi) {
+                lastPi_ = L.pi; lastPiDoubt_ = L.piDoubt;
+                handle(L, what);
+            } else if (L.kind == Kind::Rds) {
+                handle(L, what);
+                const bool ok = groupUsable(L, lastPiDoubt_, lastPi_ != 0);
+                if (onGroup_) onGroup_(lastPi_, L.b, L.c, L.d, ok);
+            } else {
+                handle(L, what);
+            }
+            notify(what);
+        }
+        if (buf.size() > 4096) buf.clear();   // ★ never a line that long: the port is not speaking XDR
+    }
+}
+
+}  // namespace tef

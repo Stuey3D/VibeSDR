@@ -859,6 +859,12 @@ struct RadioConfig {
     /** ★★ V12 beta96 driver "beast" only: the other receiver's Beast output, "host:port" (vibe_beast.h parseHostPort —
      *  IPv4, [IPv6]:port or a name; no port = 30005). Such a radio has no hardware; ADS-B is its only mode. */
     std::string beastIn;
+    /** ★★ driver "tef" only (a TEF6686 receiver over XDR — tef_source.h): its serial device, its audio (icom::makeAudio
+     *  spec: "alsa:hw:2,0", "tone", "none") and the FM de-emphasis it is set to at start (50 | 75 | 0 µs). Like a Beast
+     *  feed it is named in the config, never detected: a CH340 serial port could be anything. */
+    std::string tefPort = "/dev/ttyUSB0";
+    std::string tefAudio = "auto";
+    int tefDeemph = 50;
 
     /** ★★★ DISCONNECT A LISTENER WHO HAS GONE AWAY — minutes of asking for nothing. 0 = OFF, and
      *  off is the default: this is an option for a busy shared receiver, not a policy.

@@ -370,6 +370,9 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #if VIBE_HAVE_ICOM
 #include "icom_source.h"            // ★★★ an Icom transceiver as a RECEIVER (docs/ICOM-SUPPORT-PLAN.md)
 #endif
+#if VIBE_HAVE_TEF
+#include "tef_source.h"             // ★★ a TEF6686 receiver over XDR (its audio + RDS; no spectrum)
+#endif
 
 #define LOG_TAG "VibeLocalSDR"
 #ifdef __ANDROID__
@@ -2475,6 +2478,11 @@ static constexpr double    kDialShowSec = 120.0;
 /** ★★★ AN ICOM IS ALWAYS A SHARED DIAL (plan §2.2): there is ONE physical receiver, so a locked
  *  centre cannot give anybody a VFO of their own. Set for the life of an Icom session. */
 static std::atomic<bool> g_icomOn{false};
+/** ★★ TEF (tef_source.h): a TEF6686 receiver — the Icom's shape without a scope (its demodulated audio, one shared dial). */
+static std::atomic<bool> g_tefOn{false};
+/** ★★ AN AUDIO RADIO: one physical receiver whose demodulated audio we serve, no IQ (an Icom, a TEF). Everything an Icom
+ *  is refused for want of IQ, a TEF is refused too. */
+static bool vsAudioRadio() { return g_icomOn.load() || g_tefOn.load(); }
 /* ★★ V12 beta96 THE BEAST FEED RADIO (startBeast): no hardware; ADS-B read from another receiver's Beast output. */
 static std::atomic<bool> g_beastOn{false};
 static vibe::beast::BeastInput& g_beastIn() { static auto* b = new vibe::beast::BeastInput(); return *b; }
@@ -2482,7 +2490,7 @@ static std::string g_beastHost; static int g_beastPort = 0;
 // ★ Android: the owner's Icom settings for the next start(fd…) of an Icom — see LocalSdrShim::setIcomNext.
 static std::mutex g_icomNextMtx;
 static LocalSdrShim::IcomStart g_icomNext;
-static bool vsSharedDial() { return (g_vsLockedCentre.load() <= 0.0 || g_icomOn.load()) && g_vsMaxUsers.load() > 1; }
+static bool vsSharedDial() { return (g_vsLockedCentre.load() <= 0.0 || vsAudioRadio()) && g_vsMaxUsers.load() > 1; }
 
 // Station list (EiBi + anything else the app has) served at GET /stations for the
 // web client's search. Supplied BY THE APP — it already downloads and caches EiBi,
@@ -8839,7 +8847,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (useAirspyHf()) {   // ★ the +6 dB preamp is compensated digitally (airspyhf_source.h); the attenuator is not
             return ahf->agc() ? NAN : kMeterCalAirspyHf + ahf->attenuation() * 6.0;
         }
-        if (useSpy() || useIcom() || useAirspy() || useHackRf() || useUsrp()) return NAN;
+        if (useSpy() || audioRadio() || useAirspy() || useHackRf() || useUsrp()) return NAN;
         if (useTcp() && !tcpHasGain()) return NAN;
         if (g_dsNow.load(std::memory_order_relaxed) > 0) return NAN;   // direct sampling: the tuner gain is bypassed
         const int t = lastGainTenthDb;                                 // RTL: the tuner gain in force (VibeAGC's too)
@@ -8862,7 +8870,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  ★★ DISPLAY ONLY, like `cal`: the squelch never reads it. */
     static constexpr double kOvlDefaultDbfs = -20.0;
     double meterOvlDbfs() const {
-        if (useIcom() || useSpy()) return NAN;
+        if (audioRadio() || useSpy()) return NAN;
         if (useSdrplay()) return vibersp::vagcProfile(vibersp::VagcBand::HfSsb).targetPk;
         if (useRx888()) return vibe::rx888::Agc::kMeterOvlDbfs;
         if (useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) return kOvlDefaultDbfs;
@@ -8901,7 +8909,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  evidence only when it broke the budget (the loop cut within the last half second), or the loop is at its
              *  floor. Manual gain keeps the raw counter, judged by the gate's manual rule. */
             if (clip && autoGain && !atFloor) clip = rx888->overBudgetWithin(0.5);
-        } else if (useIcom() || useSpy() || useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) {
+        } else if (audioRadio() || useSpy() || useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) {
             return false;
         } else {
             drv = 3; prof = &vibe::adcovl::kRtl;
@@ -8930,6 +8938,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 #else
     bool useIcom() const { return false; }
 #endif
+#if VIBE_HAVE_TEF
+    std::unique_ptr<tef::TefSource> tefSrc;   ///< ★★ a TEF6686 (tef_source.h) — the Icom's shape, no scope
+    bool useTef() const { return (bool)tefSrc; }
+#else
+    bool useTef() const { return false; }
+#endif
+    /** ★★ an audio radio (an Icom, a TEF): no IQ, no engine, one shared dial — see vsAudioRadio(). */
+    bool audioRadio() const { return useIcom() || useTef(); }
     std::atomic<double> icomSpanHz{0.0};   ///< the scope's span — what displaySpan() is on an Icom
     bool icomTuneLock = false;   // ★ tuning follows the ordinary dial rules unless the owner locks it
     std::string icomRadioMode;             ///< the radio's own mode name ("usbd", "rtty") — under modeMtx
@@ -10647,7 +10663,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
     // Tune the radio to (logical centre + HW_OFFSET_HZ).
     void tuneHw(double logicalCenter) {
-        if (useIcom()) return;               // ★ no IQ tuner here — see retune()
+        if (audioRadio()) return;               // ★ no IQ tuner here — see retune()
         noteHwMoved();                       // ★ see g_hwMovedAt — a retune is not a sferic
         /* ★★★ ONLY WHEN THE TUNER REALLY MOVED (vibe_agc_rules.h §4, Stuart 2026-10-20). A new noise floor
          *  (g_bestFloorDb) and a failed step that belongs to the OLD frequency (g_ovlBadGain) are facts about
@@ -12498,7 +12514,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ The gate. Per-client DSP exists only where it means something: a SHARED receiver, where
      *  the owner has locked the centre and more than one listener is allowed. */
     bool perClientDsp() const {
-        if (useIcom()) return false;   // ★★★ one physical receiver — see g_icomOn
+        if (audioRadio()) return false;   // ★★★ one physical receiver — see g_icomOn
         // ★ THIS IS THE LOCKED-CENTRE MODE, and vsSharedDial() is exactly its complement: a pinned
         //   window gives every listener their own VFO, an unpinned one gives them all the same
         //   dial. Two settings, two modes, no third flag to keep in step.
@@ -12585,7 +12601,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  ✗ Not the Airspy HF+, R2/Mini, HackRF or RSP: none has an IF filter here, so "IF filter on Auto" would describe a
      *    control they do not show. */
     bool drmZoomMovesRadio() const {
-        if (perClientDsp() || useIcom()) return false;
+        if (perClientDsp() || audioRadio()) return false;
         if (g_vsLockedCentre.load() > 0.0) return false;
         if (!g_tunerBwAuto.load(std::memory_order_relaxed)) return false;
         return dev != nullptr || useTcp();
@@ -13289,7 +13305,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         if (useIcom()) { if (moving) satIcomStep(t.nominalHz + t.shiftHz); }
                         else satApplyShared();
                         // ★★ beta92 the room's skimmer (a CW beacon pick) centred on the corrected frequency (setIqAim)
-                        if (auto h = decoders_.shared(); h && !useIcom()) h->setIqAim(audioFreq.load() + (moving ? t.shiftHz : 0.0));
+                        if (auto h = decoders_.shared(); h && !audioRadio()) h->setIqAim(audioFreq.load() + (moving ? t.shiftHz : 0.0));
                         // ★★★ beta97 the room's spots are heard THROUGH the bird while the lock is live (DecoderHost::setSatVia)
                         if (auto h = decoders_.shared()) h->setSatVia(moving ? satViaName(t) : std::string(), t.norad, t.aos);   // ★★★ beta97 + the pass (its AOS)
                         // ★ the readout twice a second, at once on a state change (TRACK ↔ COAST, ARMED → TRACK)
@@ -13702,7 +13718,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         handleControl(sock, "{\"type\":\"tune\",\"frequency\":" + vibe::sat::fmtNum(hz, 0) + ",\"mode\":\"" + md + "\",\"modeSet\":1}");
         double dial = 0;
         if (me) { std::lock_guard<std::mutex> lk(me->mtx); dial = me->vfoHz; } else dial = audioFreq.load();
-        if (!useIcom() && std::fabs(dial - hz) > 1000.0) {   // ★ an Icom reports its new frequency a moment later
+        if (!audioRadio() && std::fabs(dial - hz) > 1000.0) {   // ★ an Icom reports its new frequency a moment later
             // ★ a whole-radio mode (DAB, ADS-B …) owns the receiver and ignored the tune: say so, change nothing else
             satRefuse(sock, "pick", "Another whole-radio mode has the receiver \xe2\x80\x94 leave it first, then pick again");
             return;
@@ -15577,6 +15593,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★ An Icom's own controls (mode, FIL, span, scope, ATT/preamp/AGC/RF gain/NB/NR/ANF) — the same rule as
             //   every other radio's front end (2026-11-04: an Icom "acts like the shared VFO does already").
             "icom_control",
+            "tef_control",   // ★★ a TEF's own controls (bandwidth, iMS/cEQ, de-emphasis, AGC, antenna)
         };
         if (!kGated.count(type)) return false;
         // ★★ V12 own station: with it on, a station pick changes only the picker's audio — nothing to ask anyone
@@ -15649,7 +15666,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             "tune", "mode", "bandwidth", "zoom", "dab", "dab_service", "dab_scan", "adsb", "ism", "ndb", "ais", "mode_resume",
             "avdata", "sondes", "vormap", "sat", "sat_vfob",
             "iqtune", "watch", "set_rate", "sampleRate", "directSampling", "gain", "agc", "rsp_control", "rsp_agc_restart",
-            "ahf_control", "airspy_control", "hackrf_control", "icom_control", "antenna", "tunerbw",
+            "ahf_control", "airspy_control", "hackrf_control", "icom_control", "tef_control", "antenna", "tunerbw",
         };
         const std::string type = jsonStr(msg, "type");
         if (!kLocked.count(type) || adminNow(sock)) return false;
@@ -15684,7 +15701,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         static const std::set<std::string> kMoves = {
             "tune", "mode", "bandwidth", "dab", "dab_service", "adsb", "ism", "ndb", "ais", "mode_resume", "iqtune", "avdata",
             "sondes", "vormap", "sat", "gain", "agc", "rsp_control", "rsp_agc_restart", "ahf_control", "airspy_control",
-            "hackrf_control", "antenna", "tunerbw", "sampleRate", "directSampling", "freedv_sub", "icom_control", "watch" };
+            "hackrf_control", "antenna", "tunerbw", "sampleRate", "directSampling", "freedv_sub", "icom_control", "tef_control", "watch" };
         if (!kMoves.count(type)) return false;
         if (type == "sat") { const std::string op = jsonStr(msg, "op"); if (op == "drop" || op == "unlock") return false; }
         /* ★★★ beta96 THE HYBRID (a linear transponder pass): each listener has their own VFO, so what moves only THEIR channel
@@ -19757,7 +19774,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void landOnPlainLanding() {
         const double hz = g_vsLandingHz.load();
         std::string lm; { std::lock_guard<std::mutex> lk(g_vsLandingMtx); lm = g_vsLandingMode; }
-        if (useIcom()) lm.clear();   // ★ an Icom's mode is the radio's — see the connect-path landing
+        if (audioRadio()) lm.clear();   // ★ an Icom's mode is the radio's — see the connect-path landing
         if (!lm.empty() && lm != mode) { mode = lm; buildAudio(); }
         if (hz > 0) retune(hz);
     }
@@ -19871,7 +19888,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (e.kind == vibekeep::Ism) {
             const vibeism::Band* b = vibeism::bandById(e.band);
             if (!b) return "there is no " + e.band + " ISM band in this server's band plan";
-            if (g_icomOn.load() || !vsIsmReach(*b)) return std::string("this radio cannot tune the ") + b->name + " band";
+            if (vsAudioRadio() || !vsIsmReach(*b)) return std::string("this radio cannot tune the ") + b->name + " band";
             return vsIsmWhyNot();
         }
         return "no whole-radio mode";
@@ -21683,7 +21700,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  owner's own switch decides: "Change the sample rate when a mode needs it" UNTICKED means keep the span I set, and a
          *  wide RSP then takes the wide plan (fewer ADC bits above 6.048 MS/s is the owner's trade). Ticked: 2.048 as before. */
         const bool rspWide = useSdrplay() && !g_dabRateBoost.load(std::memory_order_relaxed);
-        if (!(useUsrp() || rspWide || anyRadio) || g_icomOn.load() || !(sampleRate > kWideMinHz + 1.0)) return p;
+        if (!(useUsrp() || rspWide || anyRadio) || vsAudioRadio() || !(sampleRate > kWideMinHz + 1.0)) return p;
         p.wide = true;
         const double phys = rtlCenter.load() + hwOffsetHz();
         /* ★★ b101 EXPERIMENT, OFF BY DEFAULT — VIBE_RSP_DAB_DC_OFFSET_HZ (Stuart 12-01: 10D never decodes on the RSP, the
@@ -22885,7 +22902,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ A wide locked range, now (vibe_dab_wide.h eligible), on a radio that can decode DAB at all and an owner who has
      *  not switched DAB off. */
     bool dabLrEligible() const {
-        if (!perClientDsp() || g_icomOn.load() || vsModeBlocked("dab") || !vsDabDecoderAvailable()) return false;
+        if (!perClientDsp() || vsAudioRadio() || vsModeBlocked("dab") || !vsDabDecoderAvailable()) return false;
         return vibedab::wide::eligible(lrCentre(), sampleRate);
     }
     /** ★★ The hardware's figure (Stuart, 2026-11-17): DAB listeners this machine carries with every block of THIS range
@@ -24267,14 +24284,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     bool decoderNeedsAutoKeep(const std::shared_ptr<DecoderHost>& h) const {
         if (!h || !h->wantsAudio()) return false;
-        if (h->audioOnTap() && !useIcom()) return false;
+        if (h->audioOnTap() && !audioRadio()) return false;
         return true;
     }
     /** ★★★ b101-iq-decoders2 Which input `h`'s decoder reads on this dial: "iq" when its tap is wanted and the dial's mode
      *  is one the tap serves (the HF data decoders: anything but FM; the audio decoders: SSB / CW — vibe::tapAudioMode),
      *  packet's tap ("iq" too), else "audio". An Icom has no IQ. Called after navWideSync set the tap. */
     std::string decoderInputFor(const std::shared_ptr<DecoderHost>& h, const std::string& session) {
-        if (!h || useIcom()) return "audio";
+        if (!h || audioRadio()) return "audio";
         if (h->wantsPacketTap()) return "iq";
         const DecoderHost::TapWant w = h->decoderTap();
         if (!(w.hz > 0 && w.flat)) return "audio";
@@ -25486,7 +25503,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (g_dabMode.load(std::memory_order_relaxed)) return;
         // ★★★ NOR ON AN ICOM: the radio is the dial, and only icomControl() — a PERSON's tune — moves it.
         //     A landing, a resume or a recovery is not a user action (shared_dial_contract).
-        if (useIcom()) return;
+        if (audioRadio()) return;
         // ★★ ONE LINE PER TUNE, KEPT. Tuning is a deliberate act a few times a minute, not a
         //    stream — this costs nothing and answers the question that has now been asked twice:
         //    did the server receive the tune and act on it, or not receive it at all? "It only
@@ -26099,6 +26116,245 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::string icomDecStart(const std::shared_ptr<net::Socket>&, const std::string&, const std::string&) { return {}; }
     void icomDecReconcile(bool = false) {}
 #endif
+    // ══ ★★ TEF6686 — a receiver whose AUDIO and RDS we serve (tef_source.h). The Icom's shape without a scope: no
+    //    engine, no FFT, no SPEC frames at all (the page draws a tuning dial — hwinfo radio.tuner). Its line-out enters
+    //    at onAudio() in STEREO, so Opus, NR, the notch and the audio decoders work as on an Icom. RDS arrives as whole
+    //    groups; they are re-encoded and decoded by our own RdsDecoder (tef_xdr.h), so every field the FM path shows —
+    //    PS, RT, RT+, PTY/PTYN, TP/TA, AF, ECC, CT, Long PS — comes from the same code.
+#if VIBE_HAVE_TEF
+    vibedsp::RdsDecoder tefRds;
+    std::mutex tefRdsMtx;                 ///< tefRds
+    std::vector<stereo_t> tefPack;        ///< PCM → onAudio(); grows once
+    double tefStatusAt = 0, tefRdsAt = 0;
+    std::string tefLastRds;
+    static void tefCbPs(void* ctx, uint16_t, const char* s) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsPsName = s; }
+    static void tefCbRt(void* ctx, const char* s) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsText = s; }
+    static void tefCbPi(void* ctx, uint16_t pi) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsPi = pi; }
+    static void tefCbEcc(void* ctx, uint16_t, uint8_t e) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsEcc = e; }
+    void tefRdsInit() {
+        vibedsp::RdsDecoder::Callbacks cb;
+        cb.ctx = this; cb.ps = tefCbPs; cb.radiotext = tefCbRt; cb.pi = tefCbPi; cb.ecc = tefCbEcc;
+        std::lock_guard<std::mutex> lk(tefRdsMtx);
+        tefRds.setCallbacks(cb);
+        tefRds.reset();
+    }
+    /** A new station: everything RDS knew is about the last one. */
+    void tefRdsReset() {
+        { std::lock_guard<std::mutex> lk(tefRdsMtx); tefRds.reset(); }
+        std::lock_guard<std::mutex> lk(rdsS.rdsMtx);
+        rdsS.rdsPsName.clear(); rdsS.rdsText.clear(); rdsS.rdsPi = -1; rdsS.rdsEcc = 0; rdsS.rdsBer = -1;
+        rdsS.rdsFlTp = rdsS.rdsFlTa = rdsS.rdsFlAf = -1;
+    }
+    void onTefGroup(uint16_t a, uint16_t b, uint16_t c, uint16_t d, bool usable) {
+        if (!usable) return;
+        std::lock_guard<std::mutex> lk(tefRdsMtx);
+        tef::groupBits(a, b, c, d, [this](int bit) { tefRds.pushBit(bit); });
+    }
+    void onTefPcm(const int16_t* pcm, int frames, int ch, int rate) {
+        if (frames <= 0 || rate != (int)AUDIO_SR) return;
+        lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);   // ★ alive, for every "is the radio there?" reader
+        if ((int)tefPack.size() < frames) tefPack.resize((size_t)frames);
+        const float k = 1.0f / 32768.0f;
+        for (int i = 0; i < frames; i++) {
+            tefPack[i].l = pcm[i * ch] * k;
+            tefPack[i].r = ch == 2 ? pcm[i * ch + 1] * k : tefPack[i].l;
+        }
+        onAudio(tefPack.data(), frames, ch == 2 ? 2 : 1);   // ★ STEREO: the TEF's own stereo decoder, kept
+    }
+    /** `{"type":"tef",…}` — the receiver's whole state for the dial and the readout (web tefUi.ts). */
+    std::string tefStatusJson() {
+        if (!tefSrc) return "{}";
+        const tef::TefState st = tefSrc->state();
+        char b[1024];
+        std::snprintf(b, sizeof b,
+            "{\"type\":\"tef\",\"freq\":%lld,\"fm\":%s,\"level\":%.1f,\"stereo\":%s,\"mono\":%s,\"wam\":%d,\"usn\":%d,"
+            "\"bwKhz\":%d,\"bw\":%d,\"eq\":%s,\"ims\":%s,\"deemph\":%d,\"agc\":%d,\"antenna\":%d,\"link\":%s,"
+            "\"pi\":%d,\"piDoubt\":%d,\"groups\":%llu,\"groupsBad\":%llu",
+            (long long)st.khz * 1000LL, st.fm ? "true" : "false", st.level, st.stereo ? "true" : "false",
+            st.forcedMono ? "true" : "false", st.wam, st.usn, st.bwKhz, st.bwSet, st.eq ? "true" : "false",
+            st.ims ? "true" : "false", st.deemphUs, st.agc, st.antenna, st.linkUp ? "true" : "false",
+            st.piDoubt >= 0 ? (int)st.pi : -1, st.piDoubt, (unsigned long long)st.groups, (unsigned long long)st.groupsBad);
+        std::string j = b;
+        j += ",\"linkWhy\":\"" + jsonEscape(st.linkUp ? std::string() : tefSrc->linkProblem()) + "\"";
+        j += ",\"audioProblem\":\"" + jsonEscape(tefSrc->audioProblem()) + "\"}";
+        return j;
+    }
+    /** The RDS readout — the FM path's `rds` message (so every existing reader works) plus `tefRds` with the rest. */
+    std::string tefRdsJson() {
+        if (!tefSrc) return "";
+        const tef::TefState st = tefSrc->state();
+        if (!st.fm) return "";
+        std::string ps, rt; int pi, ecc;
+        { std::lock_guard<std::mutex> lk(rdsS.rdsMtx); ps = rdsS.rdsPsName; rt = rdsS.rdsText; pi = rdsS.rdsPi; ecc = rdsS.rdsEcc; }
+        auto trim = [](std::string s) { size_t e = s.find_last_not_of(" \t\r\n"); return e == std::string::npos ? std::string() : s.substr(0, e + 1); };
+        ps = trim(ps); rt = trim(rt);
+        int pty, tp, ta, ms, ctMin, ctOff, afN, di; std::string title, artist, ptyn, lps; std::string af = "[";
+        {
+            std::lock_guard<std::mutex> lk(tefRdsMtx);
+            pty = tefRds.pty(); tp = tefRds.tp(); ta = tefRds.ta(); ms = tefRds.ms(); di = tefRds.di();
+            ctMin = tefRds.ctMinutes(); ctOff = tefRds.ctOffsetHalfHours();
+            title = tefRds.rtPlusTitle(); artist = tefRds.rtPlusArtist(); ptyn = tefRds.ptyn(); lps = tefRds.longPs();
+            afN = tefRds.afCount();
+            for (int i = 0; i < afN; i++) af += (i ? "," : "") + std::to_string(tefRds.afKhz(i));
+        }
+        af += "]";
+        const int ber = st.groups ? (int)llround(100.0 * (double)st.groupsBad / (double)st.groups) : -1;
+        char b[1600];
+        std::snprintf(b, sizeof b,
+            "{\"type\":\"rds\",\"stereo\":%s,\"ps\":\"%s\",\"radiotext\":\"%s\",\"pi\":%d,\"ecc\":%d,\"ber\":%d,\"sig\":%.1f,"
+            "\"tp\":%d,\"ta\":%d,\"af\":%d}",
+            st.stereo ? "true" : "false", jsonEscape(ps).c_str(), jsonEscape(rt).c_str(), pi, ecc, ber, st.level, tp, ta, afN);
+        std::string j = b;
+        j += "\n";   // ★ two messages, one string: split by the sender below
+        std::snprintf(b, sizeof b,
+            "{\"type\":\"tefRds\",\"ps\":\"%s\",\"rt\":\"%s\",\"pi\":%d,\"ecc\":%d,\"pty\":%d,\"ptyn\":\"%s\",\"tp\":%d,\"ta\":%d,"
+            "\"ms\":%d,\"di\":%d,\"ctMin\":%d,\"ctOff\":%d,\"rtpTitle\":\"%s\",\"rtpArtist\":\"%s\",\"longPs\":\"%s\",\"afList\":%s,"
+            "\"ber\":%d}",
+            jsonEscape(ps).c_str(), jsonEscape(rt).c_str(), pi, ecc, pty, jsonEscape(ptyn).c_str(), tp, ta, ms, di, ctMin, ctOff,
+            jsonEscape(title).c_str(), jsonEscape(artist).c_str(), jsonEscape(lps).c_str(), af.c_str(), ber);
+        j += b;
+        return j;
+    }
+    void sendTefRds(const std::shared_ptr<net::Socket>& sock, const std::string& both) {
+        const size_t nl = both.find('\n');
+        if (nl == std::string::npos) { sendText(sock, both); return; }
+        sendText(sock, both.substr(0, nl)); sendText(sock, both.substr(nl + 1));
+    }
+    /** The serial thread says something changed. ★ No source lock held. */
+    void onTefState(unsigned what) {
+        if (!tefSrc) return;
+        const tef::TefState st = tefSrc->state();
+        if (what & tef::TefSource::kLink) {
+            setRadioProblem(st.linkUp ? std::string() : tefSrc->linkProblem());
+            for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
+        }
+        if (what & (tef::TefSource::kFreq | tef::TefSource::kMode)) {
+            if (what & tef::TefSource::kFreq) tefRdsReset();
+            if (st.khz > 0) {
+                const double hz = (double)st.khz * 1000.0;
+                audioFreq.store(hz); rtlCenter.store(hz); viewCenter.store(hz);
+            }
+            { std::lock_guard<std::recursive_mutex> lk(modeMtx); mode = st.fm ? "wfm" : "am"; }
+            icomConfigAll();   // ★ every listener's dial follows the receiver (the shared-dial contract)
+        }
+        const double t = nowSecs();
+        // ★ The S line arrives 15 times a second: the status goes out on any other change, the meter at most 5 a second.
+        if ((what & ~(unsigned)tef::TefSource::kSignal) || t - tefStatusAt >= 0.2) {
+            tefStatusAt = t;
+            const std::string j = tefStatusJson();
+            for (auto& c : allSpecClients()) if (c && c->isOpen()) sendText(c, j);
+        }
+        // ★ RDS: looked at twice a second, sent only when it changed.
+        if (t - tefRdsAt >= 0.5 || (what & tef::TefSource::kFreq)) {
+            tefRdsAt = t;
+            const std::string r = tefRdsJson();
+            if (r != tefLastRds) {
+                tefLastRds = r;
+                if (!r.empty()) for (auto& c : allSpecClients()) if (c && c->isOpen()) sendTefRds(c, r);
+            }
+        }
+    }
+#else
+    std::string tefStatusJson() { return "{}"; }
+    std::string tefRdsJson() { return ""; }
+#endif
+    /** ★★ A TEF'S CONTROLS — every message that would move the receiver, judged here and turned into XDR by TefSource
+     *  (never raw text from a client). The ordinary dial rules apply before this runs (askRefuses gates tune / mode /
+     *  bandwidth / ims / ceq / stereo / deemph / autobw / tef_control). Returns true when handled.
+     *  ★ THE MODE FOLLOWS THE BAND: a tune picks AM or FM by its frequency; a mode message alone (the picker's AM / WFM)
+     *    sends the receiver to that band's last frequency (M1 / M0). Every other mode is refused — it is not offered.
+     *  ★ The FM DSP messages a page already sends (ims, ceq, stereo, deemph, autobw) drive the TUNER's own: they are real
+     *    controls here, not ours. */
+    bool tefControl(const std::shared_ptr<net::Socket>& sock, const std::string& type, const std::string& msg) {
+        if (!useTef()) return false;
+#if VIBE_HAVE_TEF
+        static const char* const kNotHere[] = {
+            "gain", "agc", "tunerbw", "rsp_control", "rsp_agc_restart", "ahf_control", "airspy_control",
+            "hackrf_control", "antenna", "sampleRate", "directSampling", "autoDirectSampling", "biasT", "ppm",
+            "rawIq", "iqout", "iqtune", "rdsx", "dab", "dab_service", "dab_scopes", "dab_resync", "dab_erase", "adsb", "ism", "ndb", "ais",
+            "avdata", "sondes", "vormap", "dabBoost", "nb", "nbx", "nfmvoice", "squelch", "fftRate", "agcnew", "icom_control", "icom_power" };
+        for (const char* k : kNotHere)
+            if (type == k) { LOGI("tef: '%s' ignored — this receiver has no such control", type.c_str()); return true; }
+        const bool radioMsg = type == "tune" || type == "mode" || type == "bandwidth" || type == "zoom" || type == "reset"
+                           || type == "tef_control" || type == "ims" || type == "ceq" || type == "stereo" || type == "deemph"
+                           || type == "autobw";
+        if (!radioMsg) return false;
+        if (!sock) { LOGI("tef: a server-side '%s' ignored — the receiver is the dial", type.c_str()); return true; }
+        std::string why;
+        auto refuse = [&](const std::string& w) {
+            LOGI("tef: refused %s — %s", type.c_str(), w.c_str());
+            sendText(sock, "{\"type\":\"notice\",\"why\":\"" + jsonEscape(w) + "\"}");
+        };
+        const tef::TefState st = tefSrc->state();
+        auto nearestBw = [&](double hz) -> int {
+            int best = 0; double bd = 1e30;
+            if (st.fm) { for (int w : tef::kFmBw) if (std::fabs(w - hz) < bd) { bd = std::fabs(w - hz); best = w; } }
+            else       { for (int w : tef::kAmBw) if (std::fabs(w - hz) < bd) { bd = std::fabs(w - hz); best = w; } }
+            return best;
+        };
+        if (type == "zoom" || type == "reset") { sendConfig(sock); return true; }   // ★ no spectrum to zoom: the config answers
+        if (type == "tune" || type == "mode") {
+            double hz = 0;
+            if (type == "tune" && jsonNum(msg, "frequency", hz) && hz > 0) {
+                const long khz = (long)llround(hz / 1000.0);
+                if (khz == st.khz) return true;
+                if (!tefSrc->tune(khz, why)) { refuse(why); sendConfig(sock); }
+                else {
+                    std::lock_guard<std::mutex> lk(clientMtx);
+                    auto it = sockSession.find(sock.get());
+                    if (it != sockSession.end() && !it->second.empty()) dialTouchLocked(it->second);
+                }
+                return true;
+            }
+            const std::string cm = jsonStr(msg, "mode");
+            if (type == "mode" && !cm.empty()) {
+                if (cm == "wfm" && !st.fm) { if (!tefSrc->setFm(true, why)) refuse(why); }
+                else if (cm == "am" && st.fm) { if (!tefSrc->setFm(false, why)) refuse(why); }
+                else if (cm != "wfm" && cm != "am") { refuse("This receiver has no " + cm + " mode \xE2\x80\x94 AM below 27 MHz, FM 64\xE2\x80\x93" "108 MHz"); sendConfig(sock); }
+            }
+            return true;
+        }
+        if (type == "bandwidth") {
+            double lo = 0, hi = 0, bw = 0;
+            const double width = (jsonNum(msg, "bandwidthLow", lo) && jsonNum(msg, "bandwidthHigh", hi)) ? hi - lo
+                               : (jsonNum(msg, "bandwidth", bw) ? bw : 0);
+            if (width > 0) { const int w = nearestBw(width); if (w && w != st.bwSet && !tefSrc->setBandwidth(w, why)) refuse(why); }
+            return true;
+        }
+        if (type == "autobw") {
+            if (!st.fm) { refuse("AUTO bandwidth is FM only on this receiver"); return true; }
+            const bool on = jsonOn(msg, "on");
+            const int w = on ? 0 : nearestBw(st.bwKhz > 0 ? st.bwKhz * 1000.0 : 236000.0);
+            if (!tefSrc->setBandwidth(w, why)) refuse(why);
+            return true;
+        }
+        if (type == "ims")    { if (!tefSrc->setEqIms(st.eq, jsonOn(msg, "on"), why)) refuse(why); return true; }
+        if (type == "ceq")    { if (!tefSrc->setEqIms(jsonOn(msg, "on"), st.ims, why)) refuse(why); return true; }
+        if (type == "stereo") { if (!tefSrc->setMono(!jsonOn(msg, "on"), why)) refuse(why); return true; }
+        if (type == "deemph") {
+            double tau = 0; if (!jsonNum(msg, "tau", tau)) return true;
+            const int us = (int)llround(tau * 1e6);
+            if (!tefSrc->setDeemph(us >= 70 ? 75 : us <= 0 ? 0 : 50, why)) refuse(why);
+            return true;
+        }
+        // type == "tef_control" — the receiver's own controls, by name.
+        double v = 0;
+        if (jsonNum(msg, "bw", v))      { if (!tefSrc->setBandwidth((int)v, why)) refuse(why); }
+        if (msg.find("\"ims\"") != std::string::npos || msg.find("\"eq\"") != std::string::npos) {
+            const bool ims = msg.find("\"ims\"") != std::string::npos ? jsonOn(msg, "ims") : st.ims;
+            const bool eq  = msg.find("\"eq\"")  != std::string::npos ? jsonOn(msg, "eq")  : st.eq;
+            if (!tefSrc->setEqIms(eq, ims, why)) refuse(why);
+        }
+        if (jsonNum(msg, "deemph", v))  { if (!tefSrc->setDeemph((int)v, why)) refuse(why); }
+        if (jsonNum(msg, "agc", v))     { if (!tefSrc->setAgc((int)v, why)) refuse(why); }
+        if (msg.find("\"mono\"") != std::string::npos) { if (!tefSrc->setMono(jsonOn(msg, "mono"), why)) refuse(why); }
+        if (jsonNum(msg, "antenna", v)) { if (!tefSrc->setAntenna((int)v, why)) refuse(why); }
+        if (!(why = jsonStr(msg, "band")).empty()) { const std::string b = why; why.clear(); if (!tefSrc->setFm(b == "fm", why)) refuse(why); }
+        return true;
+#else
+        (void)sock; (void)type; (void)msg; return false;
+#endif
+    }
     /** ★★★ AN ICOM'S CONTROLS — every message that would move the radio, judged HERE and turned into
      *  allow-listed CI-V by IcomSource (never raw bytes from a client). Returns true when handled.
      *  ★ The IQ-shaped controls (gain, IF filter, rate, DAB, raw IQ, …) are swallowed: none of them
@@ -26283,6 +26539,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         auto me = dspFor(sock);
         if (!me) pbField = roomPb.configField(mode);
         // ★ An Icom: the radio's OWN mode beside the client-vocabulary one ("usbd" shows as "usb").
+        if (useTef()) pbField = ",\"tef\":true";   // ★★ a TEF: the tuning dial, no spectrum (hwinfo radio.tuner)
         if (useIcom()) { std::lock_guard<std::recursive_mutex> lk(modeMtx); pbField = ",\"radioMode\":\"" + icomRadioMode + "\",\"icom\":true";
                          // ★★★ and `mode` IS the radio's, built from what it last reported — never a mirror some other
                          //     path wrote (a landing did, 2026-11-04). Below, `me` cannot exist on an Icom (no IQ chain).
@@ -26883,6 +27140,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         };
         // ★★★ AN ICOM ANSWERS ITS OWN CONTROLS, after the admin sign-in above and before ANY of the IQ paths below.
         if (useIcom() && icomControl(sock, type, msg, sharedGate)) return;
+        if (useTef() && tefControl(sock, type, msg)) return;   // ★★ a TEF: its own controls, likewise
         if (type == "hackrf_control") {
             /* ★★★ THE RF AMP IS BEHIND adminGate, NOT sharedGate, AND THAT IS THE WHOLE POINT OF
              *     THIS BRANCH. Every other gain control on every other radio is a listening
@@ -30070,7 +30328,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const bool loopOwner = sock && isLoopback(sock->peerAddress()) && (!needed || !g_serveOnLan.load());
         auto& S = LocalSdrShim::instance();
         const bool rsp = S.isSdrplay(), ahf = S.isAirspyHf(), hrf = S.isHackRf();
-        const bool icom = useIcom();
+        const bool icom = audioRadio();
         const bool lockedRange = g_vsLockedCentre.load() > 0.0;
         std::vector<const char*> k;
         if (!loopOwner) {
@@ -30617,7 +30875,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  shim's TEF-style one on the shared pipeline, so it is listed only where there is no per-listener DSP.
          *  NFM is not listed: measured, no automatic width helps it (docs/v12/AM-SYNC.md §11). An Icom demodulates
          *  in the radio: nothing is listed. */
-        if (!useIcom()) {
+        if (!audioRadio()) {
             std::string m = "[";
             const char* fam[] = { "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl" };
             bool first = true;
@@ -30635,7 +30893,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  shared dial while the owner's shared-dial extras are on (the dial's pipeline makes the pair beside the mono —
          *  RxPipeline::setBinauralPair); extras off = amModes empty there, as b101. Not on an Icom (it demodulates in the
          *  radio): not reported at all. */
-        if (!useIcom()) {
+        if (!audioRadio()) {
             const bool sharedAmOk = sharedFxPerListener() && g_vsSharedExtras.load(std::memory_order_relaxed);
             const bool amOk = myDsp || !sharedFxPerListener() || sharedAmOk;
             const bool amOn = myDsp ? myDsp->binAm.load()
@@ -30663,12 +30921,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ b101 THE WHISTLE NOTCH — THIS listener's, and its presence is the capability: in the AM family a client's AUTO
          *  NOTCH key shows and switches this (the `hetnotch` message) instead of the LMS notch. Not on an Icom (it
          *  demodulates in the radio). */
-        if (!useIcom())
+        if (!audioRadio())
             j += std::string(",\"hetNotch\":") + ((haveFx && myFx.hetSet ? myFx.hetOn : mine(&ClientDsp::hetOn, hetShared_)) ? "true" : "false");
         /* ★★ b101 ELECTRIC NOTCH — THIS listener's switch and grid; their presence is the capability (an older server sends
          *  neither, and no client draws the key). mainsHz is what runs: their pick, else the server's region; mainsHzPicked
          *  says which, so a client can keep its own remembered pick over the region's. Not on an Icom (no pipeline). */
-        if (!useIcom()) {
+        if (!audioRadio()) {
             mainsRegionRefresh();
             bool mOn; int mHz;
             if (myDsp) { mOn = myDsp->mainsOn.load(); mHz = myDsp->mainsHz.load(); }
@@ -30734,6 +30992,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ And the Icom's live status straight after it, so a joiner has the S-meter and TX state at once
         //   rather than at the radio's next change (which, on a quiet band, may be a long wait).
         if (useIcom()) sendText(sock, icomStatusJson(icom->state()));
+#endif
+#if VIBE_HAVE_TEF
+        // ★★ A TEF's state and its RDS straight after, so a joiner's dial and readout are filled at once.
+        if (useTef()) { sendText(sock, tefStatusJson()); const std::string r = tefRdsJson(); if (!r.empty()) sendText(sock, r); }
 #endif
     }
 
@@ -31990,7 +32252,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const bool r88 = !noRadio && LocalSdrShim::instance().isRx888();    // ★ V12 RX888 MkII
             const bool lost = noRadio || deviceLost.load();
             std::string j = std::string("{\"driver\":\"")
-                          + (lost ? "none" : useIcom() ? "icom" : rsp ? "sdrplay" : hf ? "airspyhf" : hrf ? "hackrf" : asp ? "airspy" : usr ? "usrp" : r88 ? "rx888" : "rtl")
+                          + (lost ? "none" : useTef() ? "tef" : useIcom() ? "icom" : rsp ? "sdrplay" : hf ? "airspyhf" : hrf ? "hackrf" : asp ? "airspy" : usr ? "usrp" : r88 ? "rx888" : "rtl")
                           + "\",\"present\":" + (lost ? "false" : "true")
                           + ",\"rates\":[" + supportedRates() + "]"
                           // ★★ b100 an HF+'s firmware and (R6) its rate choice — the setup page's radio line + Span list
@@ -32023,7 +32285,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //    the label travel: the page never learns an edge, so the two cannot drift into
             //    disagreeing about where "VHF airband" ends — which is the kind of difference
             //    nobody notices until a listener is somewhere the owner thought they had blocked.
-            if (!rsp && !hf && !hrf && !lost && !useIcom()) {   // ★ an Icom has no gain table
+            if (!rsp && !hf && !hrf && !lost && !audioRadio()) {   // ★ an Icom has no gain table
                 std::vector<int> g = LocalSdrShim::instance().getTunerGains();
                 for (size_t i = 0; i < g.size(); i++) { if (i) j += ','; j += std::to_string(g[i]); }
             }
@@ -32122,7 +32384,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   j += std::string(",\"adsbHw\":") + (aw.empty() ? "true" : "false");
                   if (!aw.empty()) j += ",\"adsbHwWhy\":\"" + dabEscape(aw) + "\""; }
                 // ★★★ beta96 the landing map's modes on this radio + the ACARS + VDL2 combination + the rate (the Setup page's gate)
-                if (!g_icomOn.load()) j += ",\"mapModes\":" + vsMapModesJson();
+                if (!vsAudioRadio()) j += ",\"mapModes\":" + vsMapModesJson();
                 // ★★★ beta96 the single-mode radio (the clients' watch-only SATELLITE view and the greyed modes read it)
                 { std::string sm; { std::lock_guard<std::mutex> lk(g_vsBlockedModesMtx); sm = g_vsSingleMode; }
                   if (!sm.empty()) j += ",\"singleMode\":\"" + dabEscape(sm) + "\""; }
@@ -32135,7 +32397,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //    only on these (none on an HF+ or an Icom: the control is not drawn there).
                 { j += ",\"ismHwBands\":[";
                   bool first = true;
-                  if (!g_icomOn.load()) for (const auto& b : vibeism::bands()) if (vsIsmReach(b)) { j += std::string(first ? "\"" : ",\"") + b.id + "\""; first = false; }
+                  if (!vsAudioRadio()) for (const auto& b : vibeism::bands()) if (vsIsmReach(b)) { j += std::string(first ? "\"" : ",\"") + b.id + "\""; first = false; }
                   j += "]"; }
                 /* ★★★ beta96 b96-bgsplit (Stuart 11-26: "ISM is WORLDWIDE"): the background / landing ISM choice offers ANY band of
                  *  ISM's own plan this radio reaches — the server's region's own bands first (vibeism::regionBands, the ISM mode's
@@ -32149,7 +32411,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       std::snprintf(e, sizeof e, "%s{\"id\":\"%s\",\"name\":\"%s\",\"region\":\"%s\",\"own\":%s}", first ? "" : ",", b.id, b.name, b.region, own ? "true" : "false");
                       j += e; first = false;
                   };
-                  if (!g_icomOn.load()) {
+                  if (!vsAudioRadio()) {
                       std::vector<std::string> done;
                       for (const char* id : vibeism::regionBands(rg)) if (const vibeism::Band* b = vibeism::bandById(id); b && vsIsmReach(*b)) { add(*b, true); done.push_back(id); }
                       for (const auto& b : vibeism::bands()) if (vsIsmReach(b) && std::find(done.begin(), done.end(), std::string(b.id)) == done.end()) add(b, false);
@@ -32184,7 +32446,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             // ★★ AN ICOM's setup facts — model, CI-V address, baud, the preflight in plain words, the transport —
             //    are the same object hwinfo carries (one writer, radioCapsJsonCore), as `radio` here too.
-            if (!noRadio && useIcom()) j += LocalSdrShim::instance().radioCapsJsonCore();
+            if (!noRadio && audioRadio()) j += LocalSdrShim::instance().radioCapsJsonCore();
             /* ★★★ V12 WHAT THIS RADIO CAN DO, from the radio itself (vsRadioCaps — vibe_radio_caps.h): the Setup page draws
              *  this tab's modes, decoders and settings from it, ahead of the door's config-only answer (radioCaps). */
             if (!noRadio && !lost) j += ",\"caps\":" + vibecaps::toJson(vsRadioCaps());
@@ -36612,7 +36874,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *     in LSB FIL2, so every client drew AM's key and passband over LSB audio, and the next step sent
                  *     "am" back to the radio). retune() already refuses on an Icom (the radio is the dial); the MODE
                  *     was still written here, to our mirror only. The radio's mode is the mode (onIcomState). */
-                if (useIcom()) lm.clear();
+                if (audioRadio()) lm.clear();
                 if (!lm.empty() && lm != mode) { mode = lm; buildAudio(); }
                 if (hz > 0) retune(hz);
                 if (hz > 0 || !lm.empty())
@@ -36625,7 +36887,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  is never touched — the shared-dial contract: the server says what the dial is, the client has no vote.
              *  ★ Before the config and hwinfo go out, so the arriving client paints what it will hear. An Icom
              *    demodulates in the radio, so it has no Broadcast FM row to set. */
-            if (firstOfSession && !perClientDsp() && !useIcom()) {
+            if (firstOfSession && !perClientDsp() && !audioRadio()) {
                 vibefm::State st;
                 if (vsFmSharedArrival(session, othersAtArrival, st)) {
                     if (st != fmSharedState()) {
@@ -37713,7 +37975,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** A USB dongle (not rtl_tcp, a SpyServer or any other driver), not lent away. */
     bool rtlPllUsb() const {
         return dev && !useTcp() && !useSpy() && !useSdrplay() && !useAirspyHf() && !useAirspy() && !useHackRf() && !useUsrp()
-               && !useRx888() && !useIcom() && !radioReleased.load(std::memory_order_relaxed);
+               && !useRx888() && !audioRadio() && !radioReleased.load(std::memory_order_relaxed);
     }
     /** ★ The stamp for a buffer captured NOW (IqBuf::pllHz): what afcMix is to take out of it — vibeafc::pllToRemoveHz
      *  decides (a USB R82xx in tuner mode, VIBE_PLL_IQ not 0 — whatever the auto-PPM switch: it is the tuner's exact
@@ -38290,7 +38552,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (session.joinable()) session.join();
     }
     std::string rtlDoorStart(int port) {
-        if (useIcom()) return "an Icom sends no IQ — share it with VibeServer";
+        if (audioRadio()) return "an Icom sends no IQ — share it with VibeServer";
         if (!anySource()) return "no radio is open";
         if (port <= 0 || port > 65535) return "no port";
         std::lock_guard<std::mutex> lk(rtlDoorMtx_);
@@ -39775,7 +40037,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    so a VFO B there was a toggle that made nothing. */
     bool watchAvailable() const {
         if (!g_vsVfoB.load(std::memory_order_relaxed)) return false;
-        if (useIcom() || useSpy()) return false;
+        if (audioRadio() || useSpy()) return false;
         if (g_dabMode.load(std::memory_order_relaxed) || g_adsbMode.load(std::memory_order_relaxed)
             || g_ismMode.load(std::memory_order_relaxed) || g_aisMode.load(std::memory_order_relaxed) || g_avMode.load(std::memory_order_relaxed) || g_sdMode.load(std::memory_order_relaxed) || g_vorMode.load(std::memory_order_relaxed)
             || g_ndbMode.load(std::memory_order_relaxed)) return false;
@@ -40225,7 +40487,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  shared-dial contract), never on a range-locked radio or an owner's locked centre (the window is the owner's), never
      *  on an Icom or a SpyServer (no window of ours to move). */
     bool watchCentreFollows() const {
-        return g_vsMaxUsers.load() <= 1 && g_vsLockedCentre.load() <= 0.0 && !useIcom() && !useSpy() && !perClientDsp();
+        return g_vsMaxUsers.load() <= 1 && g_vsLockedCentre.load() <= 0.0 && !audioRadio() && !useSpy() && !perClientDsp();
     }
     /** How far from a VFO of passband `bw` the capture's centre may sit — dongleForView's own figure for VFO A (the
      *  usable half-span, less the edge margin, less half the passband), so neither VFO's passband is ever in the roll-off. */
@@ -41786,6 +42048,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /// When we last tried to reopen a dongle whose stream died — see the watchdog.
     double lastReopenAt_ = 0.0;
     void pauseCaptureIdle() {
+        if (useTef()) return;   // ★★ a TEF has no capture to pause and no power switch: nothing to park
 #if VIBE_HAVE_ICOM
         /* ★★ AN ICOM HAS NO CAPTURE TO PAUSE. Its park is a real power-off — 18 00 — but ONLY with the owner's
          *  "Automatically power off the radio when not in use" AND "Power on the radio over CI-V" ticked (otherwise the
@@ -42270,7 +42533,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** Does this radio put a DC spike at its capture's physical centre? A dongle (and its rtl_tcp cousin, which gets no
      *  offset), a HackRF, an RSP — every radio that offsets its tuning to dodge one. Not the HF+ (libairspyhf's IF shift
      *  removes it), not a SpyServer or an Icom (not our tuner). */
-    bool dcAtCaptureCentre() const { return !useSpy() && !useIcom() && !useAirspyHf() && (hwOffsetHz() > 0.0 || useTcp()); }
+    bool dcAtCaptureCentre() const { return !useSpy() && !audioRadio() && !useAirspyHf() && (hwOffsetHz() > 0.0 || useTcp()); }
     /** ★ The logical centre to use instead of `centre` for a Band run on `dialHz` (its slices around that dial). */
     double bandDcSafeFor(double dialHz, double centre, double lo = -INFINITY, double hi = INFINITY) {
         // ★ VIBE_BAND_DC=0 switches the rule off (the placement exactly as before it — A/B, and the e2e test's "before")
@@ -42637,7 +42900,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     /** Start profile `idx`. Caller holds bgOpMtx_. */
     /** ★ Is this radio's window LOCKED (the owner pinned the centre)? Then background decoding never moves it. */
-    bool bgLocked() const { return g_vsLockedCentre.load() > 0.0 && !useIcom(); }
+    bool bgLocked() const { return g_vsLockedCentre.load() > 0.0 && !audioRadio(); }
     /** Build the runner's parameters for profile `idx` at the radio's CURRENT centre. */
     vibe::bg::BgRunner::Params bgParams(const vibe::bg::Config& cfg, int idx, bool listenerOn) {
         vibe::bg::BgRunner::Params p;
@@ -42689,7 +42952,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         p.skimWhyNot = [](const std::string& kind) {
             if (kind.empty()) return std::string();
             if (vsModeBlocked(kind)) return std::string("the server owner has switched ") + (kind == "cw" ? "CW" : kind == "rtty" ? "RTTY" : "PSK") + " off on this receiver";
-            if (g_icomOn.load()) return std::string("an Icom gives one audio channel \xe2\x80\x94 a skimmer needs the radio\xe2\x80\x99s IQ");
+            if (vsAudioRadio()) return std::string("an Icom gives one audio channel \xe2\x80\x94 a skimmer needs the radio\xe2\x80\x99s IQ");
             return vsDecoderWhyNot(kind);
         };
         p.rttySkimWorkers = [] { return LocalSdrShim::rttySkimWorkers(); };
@@ -43142,7 +43405,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool anyone;
         { std::lock_guard<std::mutex> lk(clientMtx); anyone = bgSomeoneHereLocked(); }
         const bool keepAdsb = keepHolds();   // ★★★ beta96 any keep-running mode
-        const bool can = cfg.on && !cfg.profiles.empty() && !useIcom() && !g_dabMode.load(std::memory_order_relaxed) && !keepAdsb;
+        const bool can = cfg.on && !cfg.profiles.empty() && !audioRadio() && !g_dabMode.load(std::memory_order_relaxed) && !keepAdsb;
         const int want = can ? vibe::bg::activeProfile(cfg, vsBgUtcMinute()) : -1;
         const double now = nowSecs();
         /* ★★★ beta94 (the Lenovo, Stuart 11-25): WHY it is paused, said HERE and only here — "If it's idle because the SDR
@@ -43155,7 +43418,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::string state, why;
         double startsIn = -1, retryIn = -1;
         if (!cfg.on || cfg.profiles.empty()) state = "off";
-        else if (!can) { state = "off"; why = useIcom() ? "not on an Icom radio"
+        else if (!can) { state = "off"; why = audioRadio() ? "not on an Icom radio"
                                              : keepAdsb ? keepName() + " is kept running on this radio when nobody is connected"
                                              : "not while the radio is on DAB"; }
         else if (want < 0 && !active) state = "idle";
@@ -43377,7 +43640,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (frontDoorOnly || decoderOnly) return "not a radio process";
         if (g_benchHold.load()) return "the benchmark is measuring this machine";
         if (g_vsHandheld.load()) return "satellites are not on the handheld";
-        if (useIcom()) return "not on an Icom radio (background work never runs there)";
+        if (audioRadio()) return "not on an Icom radio (background work never runs there)";
         if (bgLocked() && !satHybridOn_.load()) return "this radio's range is locked \xe2\x80\x94 an unattended pass would have to move it (not on a locked range in this version)";
         // ★★ beta95 WARN, DON'T BLOCK (Stuart 11-25): ADS-B kept running no longer refuses the passes — a pass takes the
         //    radio from it and gives it back at LOS (satPassTick, satKeepPaused_; the warning is satKeepWarn()).
@@ -44021,8 +44284,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** AOS of a linear-transponder pass on a SATELLITES radio: the radio becomes a locked range over the passband. */
     void satHybridBeginLocked(long long norad, int tx, const vibe::sat::SatDef& sd, const vibe::sat::Transmitter& t, const vibe::sat::Pass& ps) {
         if (satHybrid_.on) return;
-        if (g_vsMaxUsers.load() <= 1 || useIcom() || useSpy()) {
-            LOGI("[sat] hybrid: not on this radio (%s) \xe2\x80\x94 the pass runs on the one dial", useIcom() ? "an Icom" : useSpy() ? "a SpyServer" : "one listener at a time");
+        if (g_vsMaxUsers.load() <= 1 || audioRadio() || useSpy()) {
+            LOGI("[sat] hybrid: not on this radio (%s) \xe2\x80\x94 the pass runs on the one dial", audioRadio() ? "an Icom" : useSpy() ? "a SpyServer" : "one listener at a time");
             return;
         }
         const double margin = vibe::sat::hybridMarginHz(t);
@@ -44223,7 +44486,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  owner chose (famCentre) at the radio's rate — the runner tunes it there while nobody listens, as it does a manual
      *  profile. false + why where there is none. */
     bool bgFamWindow(const vibe::bg::Config& cfg, double& lc, std::string& why) const {
-        if (useIcom()) { why = "not on an Icom (one audio channel, no IQ)"; return false; }
+        if (audioRadio()) { why = "not on an Icom (one audio channel, no IQ)"; return false; }
         lc = bgLocked() ? g_vsLockedCentre.load() : cfg.famCentreHz;
         if (!(lc > 0)) { why = "this radio is not a locked range: choose the RF centre to decode around"; return false; }
         if (!(sampleRate > 0)) { why = "the radio's rate is not known yet"; return false; }
@@ -44308,8 +44571,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★★ b101-bg-in-range (Stuart 12-02) offered on EVERY radio but an Icom — whatever its window holds (an RTL on 2 m
          *  gets 2 m's modes, APRS, DSC channel 70). `hf` stays for an older page. `rateLock`: the hardware rate is locked
          *  (the page greys its rate); `rateFixed`: this radio's rate is never changed by background decoding (an HF+). */
-        const bool ok = bgFamWindow(cfg, lc, why) || (!useIcom() && !bgLocked() && !(cfg.famCentreHz > 0));
-        if (useIcom()) why = "not on an Icom (one audio channel, no IQ)";
+        const bool ok = bgFamWindow(cfg, lc, why) || (!audioRadio() && !bgLocked() && !(cfg.famCentreHz > 0));
+        if (audioRadio()) why = "not on an Icom (one audio channel, no IQ)";
         const double fr = bgFamRate(cfg);
         std::string whyWhole;
         const bool whole = lc > 0 && vibe::bg::everything::offered(fr, lc, whyWhole);
@@ -44353,7 +44616,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  be. The owner who ticked "keep ADS-B running" has said what the idle radio is FOR, more specifically than a
          *  profile does, and the setup page greys the profiles for that radio and says so. "switched off" below gives the
          *  dial back first, then adsbKeepTick enters ADS-B. */
-        const bool can = cfg.on && !cfg.profiles.empty() && !useIcom() && !g_dabMode.load(std::memory_order_relaxed)
+        const bool can = cfg.on && !cfg.profiles.empty() && !audioRadio() && !g_dabMode.load(std::memory_order_relaxed)
                       && !keepHolds();   // ★★★ beta96 any keep-running mode (the landing map's too)
         bool anyone;
         { std::lock_guard<std::mutex> lk(clientMtx); anyone = bgSomeoneHereLocked(); }
@@ -44514,7 +44777,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (!c.any()) return "switched off";
         if (frontDoorOnly || decoderOnly) return "not a radio process";
         if (g_benchHold.load()) return "the benchmark is measuring this machine";   // ★★★ see g_benchHold
-        if (useIcom()) return "not on an Icom radio (it has no IQ to sweep)";
+        if (audioRadio()) return "not on an Icom radio (it has no IQ to sweep)";
         if (bgLocked()) return "this radio's range is locked \xe2\x80\x94 the DX scanner never moves a locked radio";
         if (keepHolds()) return keepName() + " is kept running on this radio when nobody is connected";
         if (g_ownerScan.load()) return "the owner's band scan has the radio";
@@ -45007,7 +45270,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::string fmScanWhyNot() {
         if (frontDoorOnly || decoderOnly) return "this is not a radio process";
         if (vsModeBlocked("wfm")) return "Broadcast FM is switched off on this receiver";
-        if (useIcom()) return "an Icom radio gives no IQ to sweep \xe2\x80\x94 FM SCAN needs an SDR";
+        if (audioRadio()) return "an Icom radio gives no IQ to sweep \xe2\x80\x94 FM SCAN needs an SDR";
         if (bgLocked()) return "this radio's centre is locked by its owner, and a scan would have to move it \xe2\x80\x94 unlock it in setup to scan";
         vibe::dx::Config c;
         { std::lock_guard<std::mutex> lk(g_dxMtx); c = g_dxCfg; }
@@ -45212,7 +45475,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ Is the DX Log offered to THIS socket? Only where the scanner is on (or a log exists), and — if the owner locked
      *  viewing — only to the admin. hwinfo `dxLog`; absent = no DX LOG button (an older server draws nothing). */
     bool dxLogOffered(bool admin) {
-        if (frontDoorOnly || decoderOnly || useIcom()) return false;
+        if (frontDoorOnly || decoderOnly || audioRadio()) return false;
         vibe::dx::Config cfg;
         { std::lock_guard<std::mutex> lk(g_dxMtx); cfg = g_dxCfg; }
         if (cfg.viewAdmin && !admin) return false;
@@ -45890,6 +46153,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
 
     void armIdlePark() {
+        if (useTef()) return;   // ★★ see pauseCaptureIdle
         // ★★ V12: not while background decoding is due or running — see bgWanted_.
         if (bgWanted_.load()) return;
         // ★★ V12: nor during an owner's band scan — it ends with its own hand-back (ownerScanEnd), which arms this then
@@ -47414,7 +47678,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     // ★★★ b101 …or the radio was set Always on while the grace ran (a Setup save): the deadline is dropped, not obeyed
                     if (!empty || bgWanted_.load() || keepHolds() || g_ownerScan.load() || vsNeverIdles()) { idleParkDueAt.store(0.0); }
                     else if (settling) { /* hold the deadline open and re-check next tick */ }
-                    else if (g_vsReleaseWhenIdle.load() && !useIcom()) {   // ★ an Icom's park is its automatic power-off
+                    else if (g_vsReleaseWhenIdle.load() && !audioRadio()) {   // ★ an Icom's park is its automatic power-off
                         // ★★★ RELEASE, NOT PARK — and note this bypasses the shared-receiver rule
                         //     that pauseCaptureIdle enforces. Parking is skipped on a locked
                         //     receiver to keep the RSP's AGC converged; here the operator has
@@ -50209,7 +50473,7 @@ std::string LocalSdrShim::adminStatusJson() {
     {
         const bool lost = p && p->deviceLost.load();
         j += std::string(",\"radio\":{\"present\":") + (lost ? "false" : "true")
-           + ",\"driver\":\"" + (lost ? "none" : isIcom() ? "icom" : isSdrplay() ? "sdrplay"
+           + ",\"driver\":\"" + (lost ? "none" : isTef() ? "tef" : isIcom() ? "icom" : isSdrplay() ? "sdrplay"
                                               : isAirspyHf() ? "airspyhf"
                                               : isHackRf()   ? "hackrf"
                                               : isAirspy()   ? "airspy"
@@ -51418,7 +51682,7 @@ static vibebands::Ranges g_icomRanges;
 static vibebands::Ranges vsTunableRanges() {
     // ★★★ AN ICOM FIRST: its coverage is the MODEL's (icom_models.h), never a dongle's, and a locked
     //     centre means nothing on a radio whose scope is the waterfall.
-    if (g_icomOn.load()) {
+    if (vsAudioRadio()) {
         const vibebands::Ranges perm = vsPermittedRanges(g_icomRanges);
         return perm.empty() ? g_icomRanges : perm;
     }
@@ -51443,7 +51707,7 @@ static bool vsDabBlockReach(const char* block) {
     const vibedab::Channel* ch = vibedab::channelByName(block);
     if (!ch) return false;
     vibebands::Ranges r;
-    if (g_icomOn.load()) return false;
+    if (vsAudioRadio()) return false;
     auto& shim = LocalSdrShim::instance();
     const std::string drv = shim.isSdrplay() ? "sdrplay" : shim.isAirspyHf() ? "airspyhf"
                           : shim.isHackRf() ? "hackrf" : shim.isAirspy() ? "airspy"
@@ -51492,7 +51756,7 @@ static bool vsDabDecoderAvailable() {
  *  rate and the rate switch — the page reads those from its own form. */
 static std::string vsAdsbHwWhyNot() {
     if (g_beastOn.load()) return {};   // ★ beta96 a Beast feed radio IS ADS-B
-    if (g_icomOn.load()) return "this radio is a transceiver's audio, not a wideband capture";
+    if (vsAudioRadio()) return "this radio is a transceiver's audio, not a wideband capture";
     if (g_vsLockedCentre.load(std::memory_order_relaxed) > 0.0 && g_vsMaxUsers.load(std::memory_order_relaxed) > 1)
         return "this receiver's centre frequency is locked by its owner";
     const vibebands::Ranges t = vsTunableRanges();
@@ -51507,7 +51771,7 @@ static std::string vsAdsbHwWhyNot() {
 static std::string vsAdsbWhyNot() {
     if (g_beastOn.load()) return {};   // ★ beta96 a Beast feed radio IS ADS-B (nothing to tune, no rate)
     if (vsModeBlocked("adsb")) return "the server owner has switched ADS-B off on this receiver";
-    if (g_icomOn.load()) return "this radio is a transceiver's audio, not a wideband capture";
+    if (vsAudioRadio()) return "this radio is a transceiver's audio, not a wideband capture";
     if (g_vsLockedCentre.load(std::memory_order_relaxed) > 0.0 && g_vsMaxUsers.load(std::memory_order_relaxed) > 1)
         return "this receiver's centre frequency is locked by its owner";
     const vibebands::Ranges t = vsTunableRanges();
@@ -51554,7 +51818,7 @@ static bool vsIsmReach(const vibeism::Band& b) {
     return false;
 }
 static bool vsIsmAnyBand() {
-    if (g_icomOn.load()) return false;                 // ★ an HF transceiver's audio: no ISM band, no control
+    if (vsAudioRadio()) return false;                 // ★ an HF transceiver's audio: no ISM band, no control
     for (const auto& b : vibeism::bands()) if (vsIsmReach(b)) return true;
     return false;
 }
@@ -51582,7 +51846,7 @@ static std::string vsIsmWhyNot() {
  *  Airspy R2 (nothing below 1 / 24 MHz): none — no control at all. */
 static bool vsNdbReach(double& lo, double& hi) {
     lo = hi = 0;
-    if (g_icomOn.load()) return false;
+    if (vsAudioRadio()) return false;
     auto& shim = LocalSdrShim::instance();
     vibebands::Ranges t;
     const bool rtl = !shim.isSdrplay() && !shim.isAirspyHf() && !shim.isHackRf() && !shim.isAirspy() && !shim.isUsrp() && !shim.isRx888();
@@ -51621,7 +51885,7 @@ static std::string vsNdbWhyNot() {
  *  covers the band, the mode writes no gain (it leaves the listener's), and its ≤ 912 kS/s only makes the sweep slower
  *  (14 windows, ~7 min — vibe_vormap_service.h kMaxWindows). AGENTS.md: where false, no control at all. */
 static bool vsVormapReach() {
-    if (g_icomOn.load()) return false;
+    if (vsAudioRadio()) return false;
     const vibebands::Ranges t = vsTunableRanges();
     for (const auto& x : t) if (double(x.lo) <= 107.9e6 && double(x.hi) >= 118.05e6) return true;
     return false;
@@ -51652,7 +51916,7 @@ static std::string vsVormapWhyNot() {
  *     changes the rate (the HF+'s is pinned anyway), and the HF+ is low-IF with no DC spike, so the radio sitting at
  *     162.000 between the channels costs nothing there. */
 static bool vsAisReach() {
-    if (g_icomOn.load()) return false;
+    if (vsAudioRadio()) return false;
     const vibebands::Ranges t = vsTunableRanges();
     for (const auto& x : t) if (double(x.lo) <= 161.95e6 && double(x.hi) >= 162.05e6) return true;
     return false;
@@ -51694,7 +51958,7 @@ static double vsAisDscRunning() {
  *  radio to — the smallest listed rate at or above 8 MS/s — or 0: switch off, the rate pinned, the guard holding it, an Icom,
  *  a radio whose list stops short (an RTL, the HF+: the switch is not drawn there either — vibe_radio_caps.h). */
 static double vsAisDscBoostRate() {
-    if (g_icomOn.load()) return 0;
+    if (vsAudioRadio()) return 0;
     const std::vector<double> rates = LocalSdrShim::instance().listedRatesHz();
     return vibeavi::wideBoostRate(vsModeBlocked("ais+8m"), g_vsRateLock.load(std::memory_order_relaxed),
                                   !vsGuardAllows(vibeavi::boostRateFrom(rates)), rates);
@@ -51731,13 +51995,13 @@ static double vsAvdataRunning() {
 }
 /** The rate entering ACARS + VDL2 would raise this radio to (the owner's "avdata+8m" switch), or 0. */
 static double vsAvdataBoostRate() {
-    if (g_icomOn.load()) return 0;
+    if (vsAudioRadio()) return 0;
     const std::vector<double> rates = LocalSdrShim::instance().listedRatesHz();
     return vibeavi::wideBoostRate(vsModeBlocked("avdata+8m"), g_vsRateLock.load(std::memory_order_relaxed),
                                   !vsGuardAllows(vibeavi::boostRateFrom(rates)), rates);
 }
 static bool vsAvdataTunes(const vibeavi::Band& b) {
-    if (g_icomOn.load()) return false;
+    if (vsAudioRadio()) return false;
     const vibebands::Ranges t = vsTunableRanges();
     for (const auto& x : t) if (double(x.lo) <= b.lo() && double(x.hi) >= b.hi()) return true;
     return false;
@@ -51787,7 +52051,7 @@ static std::string vsAvdataWhyNot(const vibeavi::Band* b) {
  *  transceiver's audio; the Airspy HF+ is left out for AIS's reason (its VHF/UHF is one fixed-gain front end, and it stops
  *  short of 400 MHz on most units). ★ The rate is the running one: the mode never changes it. */
 static bool vsSondeTunes(const vibers41::Band& b) {
-    if (g_icomOn.load()) return false;
+    if (vsAudioRadio()) return false;
     if (LocalSdrShim::instance().isAirspyHf()) return false;
     const vibebands::Ranges t = vsTunableRanges();
     for (const auto& x : t) if (double(x.lo) <= b.loHz && double(x.hi) >= b.hiHz) return true;
@@ -51957,7 +52221,7 @@ static std::string vsSondeWhyNot(const vibers41::Band* b) {
  *  ranges. Stuart, 2026-11-03, a USRP locked to 88–96 MHz offering SAME: "what is SAME?" */
 static vibereach::Reach vsDecoderReach() {
     vibereach::Reach r;
-    if (g_icomOn.load()) { r.ranges = vsTunableRanges(); return r; }
+    if (vsAudioRadio()) { r.ranges = vsTunableRanges(); return r; }
     /* ★ A LOCKED RANGE (the owner's centre on a multi-listener radio — the rule vsAdsbWhyNot / vsAisWhyNot use): its window
      *  is the centre ± half the rate — the owner's pinned rate, else the one it runs at (the rangeLo / rangeHi it publishes). */
     {
@@ -51992,8 +52256,8 @@ static vibereach::Reach vsDecoderReach() {
 static vibecaps::Caps vsRadioCaps() {
     vibecaps::Facts f;
     auto& shim = LocalSdrShim::instance();
-    if (g_icomOn.load()) {
-        f.driver = "icom";
+    if (vsAudioRadio()) {
+        f.driver = g_tefOn.load() ? "tef" : "icom";
         f.ranges = vsTunableRanges();
         return vibecaps::compute(f);
     }
@@ -52064,7 +52328,7 @@ static std::string vsDecoderCapJson(const char* id, const vibereach::Reach& reac
  *  without direct sampling lists no HF). An Icom's audio is not IQ: no band at all, and so no Band button (AGENTS.md: a
  *  control that cannot work on this radio is not drawn). */
 static std::vector<vibe::digi::Span> vsSpotSpans() {
-    if (g_icomOn.load()) return {};
+    if (vsAudioRadio()) return {};
     /* ★★ V12 (2026-11-03) A LOCKED RANGE IS ITS WINDOW here too (vsDecoderReach): vsTunableRanges falls back to the whole
      *  coverage when the owner pinned the centre but not the rate, so a radio locked to FM still listed every HF band. */
     const vibereach::Reach rr = vsDecoderReach();
@@ -52159,7 +52423,7 @@ static std::string vsMapModesJson() {
         else if (m.kind == vibekeep::Ais) { hw = vsAisReach(); why = vsAisWhyNot(); }
         else if (m.kind == vibekeep::Vormap) { hw = vsVormapReach(); why = vsVormapWhyNot(); }
         else if (m.kind == vibekeep::Ism) {   // ★★ the bands themselves are hwinfo's ismHwBands (ISM's own plan, this radio's reach)
-            for (const auto& b : vibeism::bands()) if (!g_icomOn.load() && vsIsmReach(b)) { hw = true; break; }
+            for (const auto& b : vibeism::bands()) if (!vsAudioRadio() && vsIsmReach(b)) { hw = true; break; }
             why = vsIsmWhyNot();
         }
         const double pct = vsBenchRowPct(m.bench);
@@ -52226,7 +52490,7 @@ static bool vsDabCapable() {
     return vsDabCapableHw();
 }
 static bool vsDabCapableHw() {
-    if (g_icomOn.load()) return false;   // ★ an HF transceiver's audio is not a DAB ensemble (plan §2.3)
+    if (vsAudioRadio()) return false;   // ★ an HF transceiver's audio is not a DAB ensemble (plan §2.3)
     /* ★★ NOTHING TO DECODE WITH = NOT CAPABLE, and this comes first because it is the one
      *  restriction no amount of tuning, rate or operator setting can work around. */
     if (!vsDabDecoderAvailable()) return false;
@@ -52474,11 +52738,11 @@ static std::string vsTunableJson() {
     j += vsDecoderCapJson("psk", reach);
     /* ★★ V12 THE SKIMMERS read IQ across a segment; an Icom gives one demodulated audio channel, so its CW and PSK keys
      *  draw ONE SIGNAL only (`skim`:false — absent everywhere else, so every older client and every SDR is unchanged). */
-    if (g_icomOn.load()) j += ",\"skim\":false";
+    if (vsAudioRadio()) j += ",\"skim\":false";
     /* ★★ V12 THE RTTY SKIMMER (2026-11-14, docs/v12/RTTY-SKIMMER.md): every RTTY signal across a segment, each with its own
      *  settings. Absent on an older server, so its clients offer the one-signal RTTY decoder only; false where the owner
      *  has blocked RTTY, or on an Icom (one audio channel, no IQ — AGENTS.md: no control that cannot work here). */
-    j += std::string(",\"rttyskim\":") + (vsModeBlocked("rtty") || g_icomOn.load() ? "false" : "true");
+    j += std::string(",\"rttyskim\":") + (vsModeBlocked("rtty") || vsAudioRadio() ? "false" : "true");
     /* ★★ DSC (V12, 2026-10-26): maritime Digital Selective Calling (decoders/dsc_decoder.h). Absent on an older server, so
      *  its clients draw no DSC button there; false where the owner has blocked it on this receiver. */
     j += vsDecoderCapJson("dsc", reach);
@@ -52525,13 +52789,13 @@ static std::string vsTunableJson() {
     /* ★★ V12 METEOR-M LRPT (docs/v12/LRPT.md): weather-satellite pictures from a 140 kHz IQ slice of the dial. Absent on an
      *  older server and on an Icom (no IQ — AGENTS.md: never a control that cannot work here); false + its reason where this
      *  radio does not reach 137.1 / 137.9 MHz or the owner blocked it. */
-    if (!g_icomOn.load()) j += vsDecoderCapJson("lrpt", reach);
+    if (!vsAudioRadio()) j += vsDecoderCapJson("lrpt", reach);
     /* ★ V12 tone decoders (decoders/tones_rx.h): DTMF and 5-tone selective calling on a listener's NFM / AM audio — on any
      *  frequency (what is SHOWN depends on it: docs/v12/TONES.md). Absent on an older server; false where the owner blocked it. */
     j += std::string(",\"tones\":") + (vsModeBlocked("tones") ? "false" : "true");
     /* ★ V12 VOR / ILS (decoders/nav_rx.h) and 406 MHz beacons (decoders/sarsat_rx.h): listener's decoders on the CHANNEL IQ.
      *  Absent on an older server; false + its reason where this radio does not reach them or the owner blocked them. */
-    if (g_icomOn.load()) {   // ★ an Icom's audio is not IQ: never usable here → not drawn (vsDecoderCapJson's rule, Stuart 11-20)
+    if (vsAudioRadio()) {   // ★ an Icom's audio is not IQ: never usable here → not drawn (vsDecoderCapJson's rule, Stuart 11-20)
         j += ",\"vor\":false,\"sarsat\":false";
     } else {
         j += vsDecoderCapJson("vor", reach);
@@ -52709,7 +52973,7 @@ static std::string vsTunableJson() {
      *  and 9600 needs the channel IQ (AGENTS.md: no control that cannot work here). Nothing when APRS is switched off. */
     if (!vsModeBlocked("aprs")) {
         j += ",\"aprsFec\":true";
-        if (!g_icomOn.load()) j += vsDecoderCapJson("pkt9600", reach);
+        if (!vsAudioRadio()) j += vsDecoderCapJson("pkt9600", reach);
     }
     { char f[64]; std::snprintf(f, sizeof f, ",\"aprsHz\":%.0f", vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load())); j += f; }
     /* ★★ V12 DIGITAL SPOTS (2026-10-26): the modes this server decodes (the clients' list filter, Mode column and map
@@ -52870,21 +53134,21 @@ static std::string vsTunableJson() {
             const std::string k = id;
             if (!rc.has(k)) continue;
             // ★ an Icom demodulates in the radio: our synchronous AM family does not exist there (AGENTS.md)
-            if ((k == "sam" || k == "sau" || k == "sal" || k == "ecssu" || k == "ecssl" || k == "amst" || k == "dsb") && g_icomOn.load()) continue;
+            if ((k == "sam" || k == "sau" || k == "sal" || k == "ecssu" || k == "ecssl" || k == "amst" || k == "dsb") && vsAudioRadio()) continue;
             /* ★★ V12 NOR DRM: it needs ≥ 4.5 kHz of RF with its phase intact, and the IC-7300's widest SSB filter is 3.6 kHz
              *  (AM's 10 kHz goes through an envelope detector) — vibe_icom_decode.h. Never offered rather than never decoding. */
-            if (k == "drm" && g_icomOn.load()) continue;
+            if (k == "drm" && vsAudioRadio()) continue;
             /* ★★ V12 FreeDV: only where the system's libcodec2 loaded (vsRadioCaps already drops it otherwise — said again
              *  here because this list is what every client draws its mode buttons from). Never on an Icom: its audio is
              *  the radio's own demodulator and the modem is not wired to it this round. */
-            if (k == "freedv" && (g_icomOn.load() || !vibe::freedv::available())) continue;
+            if (k == "freedv" && (vsAudioRadio() || !vibe::freedv::available())) continue;
             /* ★★ V12 M17 likewise — and never on an Icom: the receiver reads the channel's IQ, and an Icom gives us its own
              *  demodulated, de-emphasised FM audio, which a 4-FSK slicer cannot use (vibe_radio_caps.h says the same). */
-            if (k == "m17" && (g_icomOn.load() || !vibe::m17::available())) continue;
+            if (k == "m17" && (vsAudioRadio() || !vibe::m17::available())) continue;
             /* ★★ V12 LRPT reads a 140 kHz IQ slice of the dial: an Icom gives us its demodulated audio only (AGENTS.md: never
              *  a control that only works on one radio — it is simply not offered there). */
-            if (k == "lrpt" && g_icomOn.load()) continue;
-            if (k == "dvsig" && g_icomOn.load()) continue;   // ★ V12 DV signalling reads the channel IQ, as M17
+            if (k == "lrpt" && vsAudioRadio()) continue;
+            if (k == "dvsig" && vsAudioRadio()) continue;   // ★ V12 DV signalling reads the channel IQ, as M17
             if (k == "dab") { if (!vsDabCapable()) continue; }
             else if (k == "adsb") { if (!vsAdsbWhyNot().empty()) continue; }
             else if (k == "ism") { if (!vsIsmAnyBand() || !vsIsmWhyNot().empty()) continue; }
@@ -53576,7 +53840,7 @@ void LocalSdrShim::setVibeServerFmDefaults(const std::string& json) {
                                                   : "RETURN to these for each new listener");
     /* ★★ And the running radio — but ONLY with nobody on it (never under someone), and only its one shared pipeline:
      *  on a locked range every listener has their own channel and the new defaults reach the next one to arrive. */
-    { auto* P = instance().p; if (P && !P->perClientDsp() && !P->useIcom() && P->specListenerCount() == 0) P->fmApplyShared(st); }
+    { auto* P = instance().p; if (P && !P->perClientDsp() && !P->audioRadio() && P->specListenerCount() == 0) P->fmApplyShared(st); }
 }
 /* ★★★ beta96 THE OWNER'S LANDING AND BACKGROUND, AND THE SINGLE MODE OVER THEM: the setters keep what the owner saved
  *  (g_vsOwn*) and vsApplyLanding works out what runs — b96-bgsplit: TWO choices, the LANDING (ADS-B → g_vsLandingAdsb, another
@@ -55242,6 +55506,9 @@ void LocalSdrShim::stopLocked() {
     // ★ The Icom's CI-V and audio threads call into impl — stopped (and the scope's data output switched
     //   back off) before anything they touch is destroyed.
     if (impl->useIcom()) { impl->icom->close(); g_icomOn.store(false); }
+#endif
+#if VIBE_HAVE_TEF
+    if (impl->useTef()) { impl->tefSrc->close(); g_tefOn.store(false); }   // ★★ its serial + audio threads call into impl
 #endif
     if (impl->dev) rtlsdr_cancel_async(impl->dev);
     if (impl->useSpy()) {
@@ -57911,7 +58178,7 @@ bool LocalSdrShim::benchQuiesce(bool& released, std::string& why) {
         impl->bgWanted_.store(false);
     }
     impl->idleParkDueAt.store(0.0);
-    if (impl->useIcom()) { LOGI("benchmark hold: idle work stopped (an Icom has no capture to stop)"); return true; }
+    if (impl->audioRadio()) { LOGI("benchmark hold: idle work stopped (an Icom has no capture to stop)"); return true; }
     if (!isRunning() || impl->radioReleased.load()) {
         LOGI("benchmark hold: idle work stopped; the radio was already off the air");
         return true;
@@ -58878,7 +59145,7 @@ bool LocalSdrShim::pagingCapable() const {
     const bool ownDevice = g_vsHandheld.load();
 #endif
     return vibe::pagingGateEngine(DecoderHost::pagingBuilt(), DecoderHost::pagingProcess().load(), ownDevice,
-                                  g_serveOnLan.load(), p && !p->useTcp() && !p->useSpy() && !p->useIcom());
+                                  g_serveOnLan.load(), p && !p->useTcp() && !p->useSpy() && !p->audioRadio());
 #else
     return false;
 #endif
@@ -58970,6 +59237,67 @@ int LocalSdrShim::startIcom(const IcomStart& o, std::string& err) {
     LOGI("Icom %s started (RECEIVE ONLY): %.3f kHz %s, port=%d, owner lock %s",
          impl->icom->model().name, impl->audioFreq.load() / 1e3, impl->icomRadioMode.c_str(), chosen,
          o.ownerLock ? "ON (only the owner tunes)" : "off (the ordinary dial rules)");
+    return chosen;
+#endif
+}
+bool LocalSdrShim::isTef() const { return p && p->useTef(); }
+/* ★★ A TEF6686 AS A RECEIVER (tef_source.h) — startIcom's shape exactly: no engine, no FFT, no DSP thread, no hotplug
+ *  watch (TefSource reopens its own serial link every 3 s). The serial thread feeds onTefState()/onTefGroup(), the
+ *  capture thread onTefPcm() → onAudio(). */
+int LocalSdrShim::startTef(const TefStart& o, std::string& err) {
+#if !VIBE_HAVE_TEF
+    (void)o;
+    err = "this build of VibeServer has no TEF6686 support";
+    return -1;
+#else
+    std::lock_guard<std::mutex> life(g_lifecycle);
+    if (p) { LOGI("stale shim found on TEF start — tearing down"); stopLocked(); }
+    auto* impl = new Impl();
+    impl->sampleRate = AUDIO_SR;      // ★ no IQ: the only rate is the audio's
+    impl->fftSize = 1024;
+    impl->fftRate = 20.0; impl->baseFftRate = 20.0;
+    const long startKhz = o.freqHint > 0 ? (long)llround(o.freqHint / 1000.0) : 0;
+    impl->mode = (startKhz == 0 || tef::khzIsFm(startKhz)) ? "wfm" : "am";
+    impl->audioGain.store(1.0f);
+    impl->tefSrc = std::make_unique<tef::TefSource>();
+    impl->tefRdsInit();
+    Impl* self = impl;
+    impl->tefSrc->setStateSink([self](unsigned w) { self->onTefState(w); });
+    impl->tefSrc->setGroupSink([self](uint16_t a, uint16_t b, uint16_t c, uint16_t d, bool ok) { self->onTefGroup(a, b, c, d, ok); });
+    impl->tefSrc->setPcmSink([self](const int16_t* pcm, int n, int ch, int rate) { self->onTefPcm(pcm, n, ch, rate); });
+    g_tefOn.store(true);
+    // ★ The receiver's ranges (tef_xdr.h kRanges) as the tunable ranges — the same store an Icom's model fills.
+    g_icomRanges.clear();
+    for (const auto& r : tef::kRanges) g_icomRanges.push_back({ (double)r.lo * 1000.0, (double)r.hi * 1000.0 });
+    tef::TefConfig c;
+    c.port = o.port; c.audio = o.audio; c.baud = o.baud; c.deemphUs = o.deemphUs;
+    c.startKhz = tef::khzTunable(startKhz) ? startKhz : 0;
+    if (c.startKhz) { const double f = (double)c.startKhz * 1000.0; impl->audioFreq.store(f); impl->rtlCenter.store(f); impl->viewCenter.store(f); }
+    else { impl->audioFreq.store(96.1e6); impl->rtlCenter.store(96.1e6); impl->viewCenter.store(96.1e6); }
+    if (!impl->tefSrc->open(c, err)) { g_tefOn.store(false); delete impl; return -1; }
+    setRadioProblem(impl->tefSrc->linkProblem());   // ★ "connecting…" until the receiver answers OK
+    int chosen = -1;
+    if (int want = g_vsPort.load(); want > 0) {
+        try { impl->listener = net::listen(bindHost(), want); chosen = want; }
+        catch (...) { impl->listener = nullptr; }
+    } else {
+        for (int p2 = 48000; p2 < 48050; p2++) {
+            try { impl->listener = net::listen(bindHost(), p2); chosen = p2; break; }
+            catch (...) { impl->listener = nullptr; }
+        }
+    }
+    if (!impl->listener) {
+        err = g_vsPort.load() > 0
+            ? "port " + std::to_string(g_vsPort.load()) + " is already in use — choose another"
+            : "no free port in 48000-48049";
+        impl->tefSrc->close(); g_tefOn.store(false); delete impl; return -1;
+    }
+    impl->port = chosen;
+    impl->serverRunning.store(true);
+    impl->acceptThread = std::thread([impl]{ impl->acceptLoop(); });
+    impl->startHousekeeping();
+    p = impl;
+    LOGI("TEF6686 started: serial %s, audio %s, port=%d", o.port.c_str(), impl->tefSrc->audioDescription().c_str(), chosen);
     return chosen;
 #endif
 }
@@ -59794,6 +60122,28 @@ std::string LocalSdrShim::radioCapsJson() const {
 }
 std::string LocalSdrShim::radioCapsJsonCore() const {
     if (!p) return "";
+#if VIBE_HAVE_TEF
+    /* ★★ A TEF6686 FIRST TOO — "else means dongle". THE CLIENT CONTRACT (web tefUi.ts): `tuner` = draw the tuning dial,
+     *  never a waterfall (`noSpectrum`: no SPEC frame will ever come); every list is the receiver's own. */
+    if (p->useTef()) {
+        const tef::TefSource& ts = *p->tefSrc;
+        const tef::TefState st = ts.state();
+        auto q = [](const std::string& x) { return "\"" + Impl::jsonEscape(x) + "\""; };
+        std::string j = ",\"radio\":{\"driver\":\"tef\",\"model\":\"TEF6686\",\"tuner\":true,\"noSpectrum\":true,\"noIq\":true,"
+                        "\"sharedOnly\":true,\"canTransmit\":false";
+        j += ",\"port\":" + q(ts.config().port) + ",\"ranges\":[";
+        bool first = true;
+        for (const auto& r : tef::kRanges) { j += std::string(first ? "" : ",") + "[" + std::to_string(r.lo * 1000) + "," + std::to_string(r.hi * 1000) + "]"; first = false; }
+        j += "],\"fmBw\":[";
+        for (int i = 0; i < 16; i++) j += (i ? "," : "") + std::to_string(tef::kFmBw[i]);
+        j += "],\"amBw\":[";
+        for (int i = 0; i < 4; i++) j += (i ? "," : "") + std::to_string(tef::kAmBw[i]);
+        j += "],\"deemphs\":[50,75,0],\"agcs\":[0,1,2,3],\"antennas\":[0,1]";
+        j += std::string(",\"linkUp\":") + (st.linkUp ? "true" : "false") + ",\"linkWhy\":" + q(st.linkUp ? std::string() : ts.linkProblem());
+        j += ",\"audio\":" + q(ts.audioDescription()) + ",\"audioProblem\":" + q(ts.audioProblem()) + "}";
+        return j;
+    }
+#endif
 #if VIBE_HAVE_ICOM
     /* ★★★ ICOM FIRST, BEFORE EVERY OTHER BRANCH — "else means dongle" (the HF+ was announced as an RTL in
      *     July). THE CLIENT CONTRACT is docs/ICOM-SUPPORT-PLAN.md "hwinfo + wire contract for clients
