@@ -1,7 +1,7 @@
 {
  "meta": {
-  "generated": "2026-12-05T12:29:45.168Z",
-  "commit": "7b13bcca94f0d20e735ed56a71f45d0c16e656f8",
+  "generated": "2026-12-06T02:31:42.519Z",
+  "commit": "2126081c1881f0ac10711b47cd2eccdc4d3560e9",
   "lexer": 14,
   "matching": {
    "k": 12,
@@ -32,7 +32,7 @@
    "keys": 0,
    "palettes": 1
   },
-  "ours": 3255,
+  "ours": 3284,
   "upstreams": [
    {
     "name": "rtl_433",
@@ -2772,14 +2772,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2742,
+    "ourFileTokens": 2745,
     "coverage": 0.035
    },
    "regions": [
     {
      "ourLines": [
-      118,
-      125
+      126,
+      133
      ],
      "upLines": [
       56,
@@ -4265,14 +4265,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
-    "coverage": 0.011
+    "ourFileTokens": 10859,
+    "coverage": 0.01
    },
    "regions": [
     {
      "ourLines": [
-      2394,
-      2401
+      2479,
+      2486
      ],
      "upLines": [
       154,
@@ -4284,8 +4284,8 @@
     },
     {
      "ourLines": [
-      2369,
-      2373
+      2454,
+      2458
      ],
      "upLines": [
       154,
@@ -4297,8 +4297,8 @@
     },
     {
      "ourLines": [
-      3060,
-      3060
+      3149,
+      3149
      ],
      "upLines": [
       165,
@@ -4310,8 +4310,8 @@
     },
     {
      "ourLines": [
-      2383,
-      2387
+      2468,
+      2472
      ],
      "upLines": [
       157,
@@ -4474,8 +4474,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.026
+    "ourFileTokens": 3803,
+    "coverage": 0.025
    },
    "regions": [
     {
@@ -4531,8 +4531,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.026
+    "ourFileTokens": 3803,
+    "coverage": 0.025
    },
    "regions": [
     {
@@ -5826,8 +5826,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.024
+    "ourFileTokens": 3803,
+    "coverage": 0.023
    },
    "regions": [
     {
@@ -5883,8 +5883,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.024
+    "ourFileTokens": 3803,
+    "coverage": 0.023
    },
    "regions": [
     {
@@ -6204,14 +6204,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.03
+    "ourFileTokens": 3803,
+    "coverage": 0.029
    },
    "regions": [
     {
      "ourLines": [
-      828,
-      833
+      864,
+      869
      ],
      "upLines": [
       1103,
@@ -6223,8 +6223,8 @@
     },
     {
      "ourLines": [
-      849,
-      854
+      885,
+      890
      ],
      "upLines": [
       1105,
@@ -6236,8 +6236,8 @@
     },
     {
      "ourLines": [
-      844,
-      848
+      880,
+      884
      ],
      "upLines": [
       1103,
@@ -6274,14 +6274,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.03
+    "ourFileTokens": 3803,
+    "coverage": 0.029
    },
    "regions": [
     {
      "ourLines": [
-      828,
-      833
+      864,
+      869
      ],
      "upLines": [
       228,
@@ -6293,8 +6293,8 @@
     },
     {
      "ourLines": [
-      849,
-      854
+      885,
+      890
      ],
      "upLines": [
       230,
@@ -6306,8 +6306,8 @@
     },
     {
      "ourLines": [
-      844,
-      848
+      880,
+      884
      ],
      "upLines": [
       228,
@@ -7186,14 +7186,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0.001
    },
    "regions": [
     {
      "ourLines": [
-      16917,
-      16929
+      17149,
+      17161
      ],
      "upLines": [
       8558,
@@ -7205,8 +7205,8 @@
     },
     {
      "ourLines": [
-      23979,
-      23987
+      24216,
+      24224
      ],
      "upLines": [
       8281,
@@ -7218,8 +7218,8 @@
     },
     {
      "ourLines": [
-      4291,
-      4296
+      4298,
+      4303
      ],
      "upLines": [
       1856,
@@ -7231,8 +7231,8 @@
     },
     {
      "ourLines": [
-      24135,
-      24149
+      24372,
+      24386
      ],
      "upLines": [
       8170,
@@ -7662,8 +7662,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.018
+    "ourFileTokens": 3803,
+    "coverage": 0.017
    },
    "regions": [
     {
@@ -7706,8 +7706,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.018
+    "ourFileTokens": 3803,
+    "coverage": 0.017
    },
    "regions": [
     {
@@ -8324,7 +8324,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0.003
    },
    "regions": [
@@ -9355,8 +9355,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.017
+    "ourFileTokens": 3803,
+    "coverage": 0.016
    },
    "regions": [
     {
@@ -10380,7 +10380,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.004
    },
    "regions": [
@@ -10412,8 +10412,8 @@
     },
     {
      "ourLines": [
-      5253,
-      5257
+      5256,
+      5260
      ],
      "upLines": [
       1470,
@@ -10425,8 +10425,8 @@
     },
     {
      "ourLines": [
-      6682,
-      6682
+      6685,
+      6685
      ],
      "upLines": [
       1430,
@@ -10438,8 +10438,8 @@
     },
     {
      "ourLines": [
-      6709,
-      6709
+      6712,
+      6712
      ],
      "upLines": [
       1430,
@@ -10451,8 +10451,8 @@
     },
     {
      "ourLines": [
-      6750,
-      6750
+      6753,
+      6753
      ],
      "upLines": [
       1430,
@@ -10862,14 +10862,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0.001
    },
    "regions": [
     {
      "ourLines": [
-      23982,
-      23992
+      24219,
+      24229
      ],
      "upLines": [
       462,
@@ -10881,8 +10881,8 @@
     },
     {
      "ourLines": [
-      638,
-      643
+      642,
+      647
      ],
      "upLines": [
       1137,
@@ -11593,120 +11593,6 @@
      "tokens": 55,
      "fingerprints": 12,
      "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/decoders/psk_skimmer.cpp",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "ubersdr_qsstv",
-   "upstreamFile": "src/drmrx/demodulator.cpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 109,
-   "metrics": {
-    "codeTokens": 67,
-    "longestRegion": 42,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 9933,
-    "coverage": 0.007
-   },
-   "regions": [
-    {
-     "ourLines": [
-      168,
-      168
-     ],
-     "upLines": [
-      989,
-      990
-     ],
-     "tokens": 42,
-     "fingerprints": 8,
-     "coherence": 0.75
-    },
-    {
-     "ourLines": [
-      582,
-      582
-     ],
-     "upLines": [
-      936,
-      943
-     ],
-     "tokens": 25,
-     "fingerprints": 6,
-     "coherence": 0.67
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/decoders/psk_skimmer.cpp",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "qsstv",
-   "upstreamFile": "src/drmrx/demodulator.cpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 109,
-   "metrics": {
-    "codeTokens": 67,
-    "longestRegion": 42,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 9933,
-    "coverage": 0.007
-   },
-   "regions": [
-    {
-     "ourLines": [
-      168,
-      168
-     ],
-     "upLines": [
-      989,
-      990
-     ],
-     "tokens": 42,
-     "fingerprints": 8,
-     "coherence": 0.75
-    },
-    {
-     "ourLines": [
-      582,
-      582
-     ],
-     "upLines": [
-      936,
-      943
-     ],
-     "tokens": 25,
-     "fingerprints": 6,
-     "coherence": 0.67
     }
    ],
    "tables": [],
@@ -12696,7 +12582,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0.004
    },
    "regions": [
@@ -13450,6 +13336,120 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/decoders/psk_skimmer.cpp",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ubersdr_qsstv",
+   "upstreamFile": "src/drmrx/demodulator.cpp",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 104,
+   "metrics": {
+    "codeTokens": 62,
+    "longestRegion": 42,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 9933,
+    "coverage": 0.006
+   },
+   "regions": [
+    {
+     "ourLines": [
+      168,
+      168
+     ],
+     "upLines": [
+      989,
+      990
+     ],
+     "tokens": 42,
+     "fingerprints": 8,
+     "coherence": 0.75
+    },
+    {
+     "ourLines": [
+      582,
+      582
+     ],
+     "upLines": [
+      942,
+      943
+     ],
+     "tokens": 20,
+     "fingerprints": 2,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/decoders/psk_skimmer.cpp",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "qsstv",
+   "upstreamFile": "src/drmrx/demodulator.cpp",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 104,
+   "metrics": {
+    "codeTokens": 62,
+    "longestRegion": 42,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 9933,
+    "coverage": 0.006
+   },
+   "regions": [
+    {
+     "ourLines": [
+      168,
+      168
+     ],
+     "upLines": [
+      989,
+      990
+     ],
+     "tokens": 42,
+     "fingerprints": 8,
+     "coherence": 0.75
+    },
+    {
+     "ourLines": [
+      582,
+      582
+     ],
+     "upLines": [
+      942,
+      943
+     ],
+     "tokens": 20,
+     "fingerprints": 2,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/cpp/vibe_sbs.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -14023,8 +14023,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.014
+    "ourFileTokens": 3803,
+    "coverage": 0.013
    },
    "regions": [
     {
@@ -14538,8 +14538,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.014
+    "ourFileTokens": 3803,
+    "coverage": 0.013
    },
    "regions": [
     {
@@ -14771,7 +14771,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
@@ -15385,14 +15385,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      5669,
-      5688
+      5672,
+      5691
      ],
      "upLines": [
       3824,
@@ -15404,8 +15404,8 @@
     },
     {
      "ourLines": [
-      5688,
-      5693
+      5691,
+      5696
      ],
      "upLines": [
       3824,
@@ -15771,14 +15771,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2742,
+    "ourFileTokens": 2745,
     "coverage": 0.021
    },
    "regions": [
     {
      "ourLines": [
-      119,
-      121
+      127,
+      129
      ],
      "upLines": [
       119,
@@ -15790,8 +15790,8 @@
     },
     {
      "ourLines": [
-      123,
-      124
+      131,
+      132
      ],
      "upLines": [
       127,
@@ -15960,14 +15960,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2742,
+    "ourFileTokens": 2745,
     "coverage": 0.021
    },
    "regions": [
     {
      "ourLines": [
-      119,
-      121
+      127,
+      129
      ],
      "upLines": [
       119,
@@ -15979,8 +15979,8 @@
     },
     {
      "ourLines": [
-      123,
-      124
+      131,
+      132
      ],
      "upLines": [
       127,
@@ -16149,14 +16149,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2742,
+    "ourFileTokens": 2745,
     "coverage": 0.021
    },
    "regions": [
     {
      "ourLines": [
-      119,
-      121
+      127,
+      129
      ],
      "upLines": [
       172,
@@ -16168,8 +16168,8 @@
     },
     {
      "ourLines": [
-      123,
-      124
+      131,
+      132
      ],
      "upLines": [
       176,
@@ -16926,14 +16926,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      4345,
-      4347
+      4348,
+      4350
      ],
      "upLines": [
       1194,
@@ -16945,8 +16945,8 @@
     },
     {
      "ourLines": [
-      6682,
-      6682
+      6685,
+      6685
      ],
      "upLines": [
       1295,
@@ -16958,8 +16958,8 @@
     },
     {
      "ourLines": [
-      6709,
-      6709
+      6712,
+      6712
      ],
      "upLines": [
       1295,
@@ -16971,8 +16971,8 @@
     },
     {
      "ourLines": [
-      6750,
-      6750
+      6753,
+      6753
      ],
      "upLines": [
       1295,
@@ -17110,14 +17110,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
+    "ourFileTokens": 3803,
     "coverage": 0.016
    },
    "regions": [
     {
      "ourLines": [
-      844,
-      848
+      880,
+      884
      ],
      "upLines": [
       3151,
@@ -17129,8 +17129,8 @@
     },
     {
      "ourLines": [
-      828,
-      831
+      864,
+      867
      ],
      "upLines": [
       3151,
@@ -17237,14 +17237,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
-    "coverage": 0.006
+    "ourFileTokens": 10859,
+    "coverage": 0.005
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       238,
@@ -17256,8 +17256,8 @@
     },
     {
      "ourLines": [
-      2371,
-      2372
+      2456,
+      2457
      ],
      "upLines": [
       255,
@@ -17294,14 +17294,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
-    "coverage": 0.006
+    "ourFileTokens": 10859,
+    "coverage": 0.005
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       129,
@@ -17313,8 +17313,8 @@
     },
     {
      "ourLines": [
-      2371,
-      2372
+      2456,
+      2457
      ],
      "upLines": [
       146,
@@ -17628,7 +17628,7 @@
     "strings": 3,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4329,
+    "ourFileTokens": 4487,
     "coverage": 0
    },
    "regions": [],
@@ -20132,14 +20132,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      19205,
-      19205
+      19437,
+      19437
      ],
      "upLines": [
       225,
@@ -20151,8 +20151,8 @@
     },
     {
      "ourLines": [
-      19700,
-      19703
+      19932,
+      19935
      ],
      "upLines": [
       225,
@@ -20681,7 +20681,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 38490,
+    "ourFileTokens": 38508,
     "coverage": 0.001
    },
    "regions": [
@@ -21981,7 +21981,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.003
    },
    "regions": [
@@ -22023,76 +22023,6 @@
      "tokens": 20,
      "fingerprints": 3,
      "coherence": 0.67
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/vibedsp/simd_internal.h",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "kiwi-offload",
-   "upstreamFile": "bridge/ksnap.c",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 86,
-   "metrics": {
-    "codeTokens": 54,
-    "longestRegion": 32,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 4923,
-    "coverage": 0.011
-   },
-   "regions": [
-    {
-     "ourLines": [
-      543,
-      545
-     ],
-     "upLines": [
-      144,
-      152
-     ],
-     "tokens": 32,
-     "fingerprints": 8,
-     "coherence": 0.88
-    },
-    {
-     "ourLines": [
-      552,
-      552
-     ],
-     "upLines": [
-      144,
-      144
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
-     "coherence": 0.86
-    },
-    {
-     "ourLines": [
-      554,
-      554
-     ],
-     "upLines": [
-      144,
-      144
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
-     "coherence": 0.86
     }
    ],
    "tables": [],
@@ -24488,7 +24418,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 1335,
+    "ourFileTokens": 1337,
     "coverage": 0.031
    },
    "regions": [
@@ -24576,7 +24506,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9332,
+    "ourFileTokens": 9343,
     "coverage": 0.004
    },
    "regions": [
@@ -25293,7 +25223,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
@@ -25857,50 +25787,6 @@
      ],
      "tokens": 40,
      "fingerprints": 4,
-     "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/vibe_periodic_cancel.h",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "ka9q_ubersdr",
-   "upstreamFile": "static/v2/src/lib/ecss.js",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 80,
-   "metrics": {
-    "codeTokens": 40,
-    "longestRegion": 40,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 7708,
-    "coverage": 0.005
-   },
-   "regions": [
-    {
-     "ourLines": [
-      467,
-      468
-     ],
-     "upLines": [
-      1080,
-      1121
-     ],
-     "tokens": 40,
-     "fingerprints": 12,
      "coherence": 1
     }
    ],
@@ -26725,7 +26611,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0.004
    },
    "regions": [
@@ -26744,8 +26630,8 @@
     },
     {
      "ourLines": [
-      1431,
-      1431
+      1440,
+      1440
      ],
      "upLines": [
       53,
@@ -27515,14 +27401,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      5673,
-      5688
+      5676,
+      5691
      ],
      "upLines": [
       168,
@@ -27534,8 +27420,8 @@
     },
     {
      "ourLines": [
-      5688,
-      5693
+      5691,
+      5696
      ],
      "upLines": [
       168,
@@ -27730,14 +27616,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      5673,
-      5688
+      5676,
+      5691
      ],
      "upLines": [
       61,
@@ -27749,8 +27635,8 @@
     },
     {
      "ourLines": [
-      5688,
-      5693
+      5691,
+      5696
      ],
      "upLines": [
       61,
@@ -29034,14 +28920,14 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      16358,
-      16358
+      16590,
+      16590
      ],
      "upLines": [
       612,
@@ -29057,7 +28943,7 @@
    "strings": [
     {
      "text": "(hover: hover) and (pointer: fine)",
-     "ourLine": 13792,
+     "ourLine": 13869,
      "upLine": 309
     }
    ],
@@ -29084,14 +28970,14 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      16358,
-      16358
+      16590,
+      16590
      ],
      "upLines": [
       863,
@@ -29107,7 +28993,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10293,
+     "ourLine": 10363,
      "upLine": 1359
     }
    ],
@@ -30684,6 +30570,190 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/vibedsp/binaural_nr_mask.cpp",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "kiwisdr",
+   "upstreamFile": "extensions/DRM/dream/DataIO.cpp",
+   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 73,
+   "metrics": {
+    "codeTokens": 44,
+    "longestRegion": 29,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 2092,
+    "coverage": 0.021
+   },
+   "regions": [
+    {
+     "ourLines": [
+      87,
+      88
+     ],
+     "upLines": [
+      148,
+      187
+     ],
+     "tokens": 29,
+     "fingerprints": 4,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      105,
+      106
+     ],
+     "upLines": [
+      148,
+      187
+     ],
+     "tokens": 29,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/vibedsp/binaural_nr_mask.cpp",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ubersdr-drm",
+   "upstreamFile": "src/DataIO.cpp",
+   "licence": "GPL-2.0-or-later (Dream)",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 73,
+   "metrics": {
+    "codeTokens": 44,
+    "longestRegion": 29,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 2092,
+    "coverage": 0.021
+   },
+   "regions": [
+    {
+     "ourLines": [
+      87,
+      88
+     ],
+     "upLines": [
+      274,
+      313
+     ],
+     "tokens": 29,
+     "fingerprints": 4,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      105,
+      106
+     ],
+     "upLines": [
+      274,
+      313
+     ],
+     "tokens": 29,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/vibedsp/simd_internal.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "kiwi-offload",
+   "upstreamFile": "bridge/ksnap.c",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 73,
+   "metrics": {
+    "codeTokens": 41,
+    "longestRegion": 32,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 4923,
+    "coverage": 0.008
+   },
+   "regions": [
+    {
+     "ourLines": [
+      543,
+      545
+     ],
+     "upLines": [
+      144,
+      152
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      552,
+      552
+     ],
+     "upLines": [
+      144,
+      144
+     ],
+     "tokens": 29,
+     "fingerprints": 5,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      554,
+      554
+     ],
+     "upLines": [
+      144,
+      144
+     ],
+     "tokens": 29,
+     "fingerprints": 5,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/cpp/vibe_ism_weather5.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -31156,7 +31226,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
@@ -31239,7 +31309,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
@@ -31322,7 +31392,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
@@ -31493,14 +31563,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9233,
+    "ourFileTokens": 9242,
     "coverage": 0.005
    },
    "regions": [
     {
      "ourLines": [
-      3541,
-      3546
+      3542,
+      3547
      ],
      "upLines": [
       4655,
@@ -31512,8 +31582,8 @@
     },
     {
      "ourLines": [
-      3852,
-      3860
+      3853,
+      3861
      ],
      "upLines": [
       2965,
@@ -31594,7 +31664,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.002
    },
    "regions": [
@@ -33632,14 +33702,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2742,
+    "ourFileTokens": 2745,
     "coverage": 0.016
    },
    "regions": [
     {
      "ourLines": [
-      120,
-      121
+      128,
+      129
      ],
      "upLines": [
       85,
@@ -33651,8 +33721,8 @@
     },
     {
      "ourLines": [
-      123,
-      124
+      131,
+      132
      ],
      "upLines": [
       94,
@@ -33689,14 +33759,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2742,
+    "ourFileTokens": 2745,
     "coverage": 0.016
    },
    "regions": [
     {
      "ourLines": [
-      120,
-      121
+      128,
+      129
      ],
      "upLines": [
       85,
@@ -33708,8 +33778,8 @@
     },
     {
      "ourLines": [
-      123,
-      124
+      131,
+      132
      ],
      "upLines": [
       94,
@@ -33922,14 +33992,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
-    "coverage": 0.001
+    "ourFileTokens": 92990,
+    "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      16825,
-      16828
+      17057,
+      17060
      ],
      "upLines": [
       1186,
@@ -33941,8 +34011,8 @@
     },
     {
      "ourLines": [
-      16358,
-      16358
+      16590,
+      16590
      ],
      "upLines": [
       550,
@@ -34633,63 +34703,6 @@
    "palettes": []
   },
   {
-   "ours": "vibeserver/test-dab-own.cpp",
-   "surface": "server-web",
-   "risk": 4,
-   "upstream": "ubersdr_ndb",
-   "upstreamFile": "src/channelizer.cpp",
-   "licence": "unstated (all rights reserved by default)",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 70,
-   "metrics": {
-    "codeTokens": 35,
-    "longestRegion": 35,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 1759,
-    "coverage": 0.02
-   },
-   "regions": [
-    {
-     "ourLines": [
-      53,
-      53
-     ],
-     "upLines": [
-      132,
-      134
-     ],
-     "tokens": 35,
-     "fingerprints": 7,
-     "coherence": 1
-    },
-    {
-     "ourLines": [
-      49,
-      49
-     ],
-     "upLines": [
-      132,
-      134
-     ],
-     "tokens": 20,
-     "fingerprints": 3,
-     "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
    "ours": "android/app/src/main/cpp/decoders/balloon_ukhas.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -35105,8 +35118,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
-    "coverage": 0.01
+    "ourFileTokens": 3803,
+    "coverage": 0.009
    },
    "regions": [
     {
@@ -35263,14 +35276,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8187,
+    "ourFileTokens": 9171,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1106,
-      1116
+      1221,
+      1231
      ],
      "upLines": [
       4556,
@@ -35307,14 +35320,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8187,
+    "ourFileTokens": 9171,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1106,
-      1116
+      1221,
+      1231
      ],
      "upLines": [
       4556,
@@ -35351,14 +35364,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8187,
+    "ourFileTokens": 9171,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1106,
-      1116
+      1221,
+      1231
      ],
      "upLines": [
       4550,
@@ -35395,14 +35408,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8187,
+    "ourFileTokens": 9171,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1106,
-      1116
+      1221,
+      1231
      ],
      "upLines": [
       4556,
@@ -35439,14 +35452,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8187,
+    "ourFileTokens": 9171,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1106,
-      1116
+      1221,
+      1231
      ],
      "upLines": [
       4680,
@@ -35641,14 +35654,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      899,
-      901
+      903,
+      905
      ],
      "upLines": [
       42,
@@ -35660,8 +35673,8 @@
     },
     {
      "ourLines": [
-      21695,
-      21698
+      21928,
+      21931
      ],
      "upLines": [
       230,
@@ -36725,6 +36738,50 @@
      ],
      "tokens": 34,
      "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "vibeserver/tool-loudness-level.cpp",
+   "surface": "server-web",
+   "risk": 4,
+   "upstream": "ubersdr_ndb",
+   "upstreamFile": "src/dsp.h",
+   "licence": "unstated (all rights reserved by default)",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 68,
+   "metrics": {
+    "codeTokens": 34,
+    "longestRegion": 34,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3575,
+    "coverage": 0.01
+   },
+   "regions": [
+    {
+     "ourLines": [
+      92,
+      94
+     ],
+     "upLines": [
+      160,
+      193
+     ],
+     "tokens": 34,
+     "fingerprints": 5,
      "coherence": 1
     }
    ],
@@ -38258,14 +38315,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      4141,
-      4145
+      4168,
+      4172
      ],
      "upLines": [
       98,
@@ -38302,14 +38359,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      10710,
-      10714
+      10780,
+      10784
      ],
      "upLines": [
       98,
@@ -38390,7 +38447,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
+    "ourFileTokens": 3803,
     "coverage": 0.009
    },
    "regions": [
@@ -39182,14 +39239,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      4249,
-      4256
+      4256,
+      4263
      ],
      "upLines": [
       2572,
@@ -39201,8 +39258,8 @@
     },
     {
      "ourLines": [
-      9461,
-      9464
+      9531,
+      9534
      ],
      "upLines": [
       774,
@@ -40114,7 +40171,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0.001
    },
    "regions": [
@@ -40531,14 +40588,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      15412,
-      15421
+      15644,
+      15653
      ],
      "upLines": [
       1512,
@@ -41092,6 +41149,50 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/vibe_periodic_cancel.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/v2/src/lib/ecss.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 64,
+   "metrics": {
+    "codeTokens": 32,
+    "longestRegion": 32,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 7708,
+    "coverage": 0.004
+   },
+   "regions": [
+    {
+     "ourLines": [
+      467,
+      467
+     ],
+     "upLines": [
+      1080,
+      1119
+     ],
+     "tokens": 32,
+     "fingerprints": 9,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "web/client/src/waterfall.ts",
    "surface": "server-web",
    "risk": 4,
@@ -41152,6 +41253,50 @@
      ],
      "tokens": 32,
      "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "vibeserver/tool-loudness-level.cpp",
+   "surface": "server-web",
+   "risk": 4,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/v2/src/playground/timecode/dsp.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 64,
+   "metrics": {
+    "codeTokens": 32,
+    "longestRegion": 32,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3575,
+    "coverage": 0.009
+   },
+   "regions": [
+    {
+     "ourLines": [
+      92,
+      94
+     ],
+     "upLines": [
+      26,
+      33
+     ],
+     "tokens": 32,
+     "fingerprints": 3,
      "coherence": 1
     }
    ],
@@ -43156,14 +43301,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      18839,
-      18844
+      19071,
+      19076
      ],
      "upLines": [
       9280,
@@ -43200,7 +43345,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0.003
    },
    "regions": [
@@ -44660,14 +44805,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      896,
-      901
+      900,
+      905
      ],
      "upLines": [
       8,
@@ -44805,14 +44950,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
+    "ourFileTokens": 10859,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       296,
@@ -44849,14 +44994,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
+    "ourFileTokens": 10859,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       133,
@@ -44893,14 +45038,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
+    "ourFileTokens": 10859,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       91,
@@ -44937,14 +45082,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
+    "ourFileTokens": 10859,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       165,
@@ -44981,14 +45126,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
+    "ourFileTokens": 10859,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       133,
@@ -45025,14 +45170,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10229,
+    "ourFileTokens": 10859,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3060,
-      3062
+      3149,
+      3151
      ],
      "upLines": [
       91,
@@ -45988,7 +46133,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0.003
    },
    "regions": [
@@ -46221,7 +46366,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3641,
+    "ourFileTokens": 3803,
     "coverage": 0.008
    },
    "regions": [
@@ -46854,7 +46999,7 @@
     "strings": 2,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -46863,12 +47008,12 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10293,
+     "ourLine": 10363,
      "upLine": 370
     },
     {
      "text": "rgba(255,255,255,0.15)",
-     "ourLine": 10281,
+     "ourLine": 10351,
      "upLine": 147
     }
    ],
@@ -46911,50 +47056,6 @@
      "tokens": 30,
      "fingerprints": 4,
      "coherence": 0.5
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/vibedsp/amsync.cpp",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "ka9q-radio",
-   "upstreamFile": "src/filter.c",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 12274,
-    "coverage": 0.002
-   },
-   "regions": [
-    {
-     "ourLines": [
-      716,
-      717
-     ],
-     "upLines": [
-      829,
-      876
-     ],
-     "tokens": 30,
-     "fingerprints": 12,
-     "coherence": 0.67
     }
    ],
    "tables": [],
@@ -48481,50 +48582,6 @@
    "palettes": []
   },
   {
-   "ours": "android/app/src/main/cpp/icom_audio.cpp",
-   "surface": "android",
-   "risk": 3,
-   "upstream": "ubersdr_qsstv",
-   "upstreamFile": "src/drmrx/demodulator.cpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 2151,
-    "coverage": 0.014
-   },
-   "regions": [
-    {
-     "ourLines": [
-      127,
-      127
-     ],
-     "upLines": [
-      936,
-      943
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
-     "coherence": 0.71
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
    "ours": "android/app/src/main/cpp/decoders/ndb_skimmer.cpp",
    "surface": "ios-lib",
    "risk": 1,
@@ -49181,138 +49238,6 @@
    "palettes": []
   },
   {
-   "ours": "android/app/src/main/cpp/icom_audio.cpp",
-   "surface": "android",
-   "risk": 3,
-   "upstream": "kiwi-offload",
-   "upstreamFile": "bridge/ksnap.c",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 2151,
-    "coverage": 0.014
-   },
-   "regions": [
-    {
-     "ourLines": [
-      127,
-      127
-     ],
-     "upLines": [
-      144,
-      144
-     ],
-     "tokens": 30,
-     "fingerprints": 3,
-     "coherence": 0.67
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/vibe_voice_skim.h",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "kiwi-offload",
-   "upstreamFile": "bridge/ksnap.c",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 3178,
-    "coverage": 0.009
-   },
-   "regions": [
-    {
-     "ourLines": [
-      395,
-      395
-     ],
-     "upLines": [
-      144,
-      144
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
-     "coherence": 0.86
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/vibe_xpdr.h",
-   "surface": "ios-lib",
-   "risk": 1,
-   "upstream": "kiwi-offload",
-   "upstreamFile": "bridge/ksnap.c",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 990,
-    "coverage": 0.03
-   },
-   "regions": [
-    {
-     "ourLines": [
-      127,
-      127
-     ],
-     "upLines": [
-      144,
-      144
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
-     "coherence": 0.86
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
    "ours": "android/app/src/main/cpp/vibe_lm_upsampler.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -49376,7 +49301,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3178,
+    "ourFileTokens": 3188,
     "coverage": 0.009
    },
    "regions": [
@@ -49980,6 +49905,50 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/vibedsp/binaural_coherence.cpp",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "wdsp",
+   "upstreamFile": "wdsp 2.11/Source/matchedCW.c",
+   "licence": "GPL-2.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 60,
+   "metrics": {
+    "codeTokens": 30,
+    "longestRegion": 30,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3525,
+    "coverage": 0.009
+   },
+   "regions": [
+    {
+     "ourLines": [
+      221,
+      221
+     ],
+     "upLines": [
+      83,
+      106
+     ],
+     "tokens": 30,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/cpp/decoders/psk_skimmer.cpp",
    "surface": "ios-lib",
    "risk": 1,
@@ -50072,50 +50041,6 @@
      "tokens": 30,
      "fingerprints": 12,
      "coherence": 0.5
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "android/app/src/main/cpp/icom_audio.cpp",
-   "surface": "android",
-   "risk": 3,
-   "upstream": "qsstv",
-   "upstreamFile": "src/drmrx/demodulator.cpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 2151,
-    "coverage": 0.014
-   },
-   "regions": [
-    {
-     "ourLines": [
-      127,
-      127
-     ],
-     "upLines": [
-      936,
-      943
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
-     "coherence": 0.71
     }
    ],
    "tables": [],
@@ -70794,7 +70719,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -70982,7 +70907,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -71405,7 +71330,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -71828,7 +71753,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -72627,7 +72552,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -72956,7 +72881,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -73332,7 +73257,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -73849,7 +73774,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -74131,7 +74056,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0
    },
    "regions": [],
@@ -74178,7 +74103,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12274,
+    "ourFileTokens": 12285,
     "coverage": 0
    },
    "regions": [],
@@ -74554,7 +74479,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -74883,7 +74808,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7054,
+    "ourFileTokens": 7401,
     "coverage": 0
    },
    "regions": [],
@@ -76551,7 +76476,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9233,
+    "ourFileTokens": 9242,
     "coverage": 0
    },
    "regions": [],
@@ -76587,7 +76512,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -76596,7 +76521,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 20712,
+     "ourLine": 20776,
      "upLine": 3956
     }
    ],
@@ -76623,7 +76548,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7718,
+    "ourFileTokens": 9298,
     "coverage": 0
    },
    "regions": [],
@@ -76632,7 +76557,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.08)",
-     "ourLine": 1754,
+     "ourLine": 2057,
      "upLine": 1625
     }
    ],
@@ -76731,7 +76656,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -76740,7 +76665,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10293,
+     "ourLine": 10363,
      "upLine": 1255
     }
    ],
@@ -76983,7 +76908,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9233,
+    "ourFileTokens": 9242,
     "coverage": 0
    },
    "regions": [],
@@ -77055,7 +76980,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -77064,7 +76989,7 @@
    "strings": [
     {
      "text": "${callsign} - ${name}",
-     "ourLine": 5148,
+     "ourLine": 5175,
      "upLine": 2773
     }
    ],
@@ -77163,7 +77088,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -77172,7 +77097,7 @@
    "strings": [
     {
      "text": "${Math.round(hz)} Hz",
-     "ourLine": 15805,
+     "ourLine": 15860,
      "upLine": 64
     }
    ],
@@ -77199,7 +77124,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -77208,7 +77133,7 @@
    "strings": [
     {
      "text": "${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}",
-     "ourLine": 8900,
+     "ourLine": 8908,
      "upLine": 322
     }
    ],
@@ -77235,7 +77160,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -77244,7 +77169,7 @@
    "strings": [
     {
      "text": "${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}",
-     "ourLine": 12909,
+     "ourLine": 12986,
      "upLine": 117
     }
    ],
@@ -77343,7 +77268,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -77352,7 +77277,7 @@
    "strings": [
     {
      "text": "Receiver disconnected",
-     "ourLine": 11268,
+     "ourLine": 11307,
      "upLine": 119
     }
    ],
@@ -77379,7 +77304,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0
    },
    "regions": [],
@@ -77415,7 +77340,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -77424,7 +77349,7 @@
    "strings": [
     {
      "text": "data:image/jpeg;base64,",
-     "ourLine": 7128,
+     "ourLine": 7155,
      "upLine": 2819
     }
    ],
@@ -77605,7 +77530,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -77614,7 +77539,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 20712,
+     "ourLine": 20776,
      "upLine": 1375
     }
    ],
@@ -77749,7 +77674,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -77758,7 +77683,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10293,
+     "ourLine": 10363,
      "upLine": 3021
     }
    ],
@@ -78696,6 +78621,42 @@
      "text": "Generic RTL2832U OEM",
      "ourLine": 29,
      "upLine": 344
+    }
+   ],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "scripts/test_signal_search.ts",
+   "surface": "server-web",
+   "risk": 4,
+   "upstream": "kiwisdr",
+   "upstreamFile": "dx/EiBi.h",
+   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 30,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 1,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1229,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [],
+   "constants": [],
+   "strings": [
+    {
+     "text": "GYA Northwood Meteo Fax",
+     "ourLine": 25,
+     "upLine": 12536
     }
    ],
    "keys": [],
@@ -94507,7 +94468,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0
    },
    "regions": [],
@@ -94543,7 +94504,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22454,
+    "ourFileTokens": 22458,
     "coverage": 0
    },
    "regions": [],
@@ -95899,7 +95860,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -95908,7 +95869,7 @@
    "strings": [
     {
      "text": "(hover: hover) and (pointer: fine)",
-     "ourLine": 13792,
+     "ourLine": 13869,
      "upLine": 82
     }
    ],
@@ -96223,7 +96184,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7718,
+    "ourFileTokens": 9298,
     "coverage": 0
    },
    "regions": [],
@@ -96232,7 +96193,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.08)",
-     "ourLine": 1754,
+     "ourLine": 2057,
      "upLine": 9
     }
    ],
@@ -96259,7 +96220,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4731,
+    "ourFileTokens": 4779,
     "coverage": 0
    },
    "regions": [],
@@ -96268,7 +96229,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 1722,
+     "ourLine": 1742,
      "upLine": 3956
     }
    ],
@@ -96295,7 +96256,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4731,
+    "ourFileTokens": 4779,
     "coverage": 0
    },
    "regions": [],
@@ -96304,7 +96265,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 1722,
+     "ourLine": 1742,
      "upLine": 1375
     }
    ],
@@ -97771,7 +97732,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8187,
+    "ourFileTokens": 9171,
     "coverage": 0
    },
    "regions": [],
@@ -97780,7 +97741,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.18)",
-     "ourLine": 1571,
+     "ourLine": 1689,
      "upLine": 929
     }
    ],
@@ -97915,7 +97876,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -97924,7 +97885,7 @@
    "strings": [
     {
      "text": "${Math.round(hz)} Hz",
-     "ourLine": 15805,
+     "ourLine": 15860,
      "upLine": 175
     }
    ],
@@ -98311,7 +98272,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 38490,
+    "ourFileTokens": 38508,
     "coverage": 0
    },
    "regions": [],
@@ -98491,7 +98452,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81656,
+    "ourFileTokens": 81899,
     "coverage": 0
    },
    "regions": [],
@@ -98500,7 +98461,7 @@
    "strings": [
     {
      "text": "${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}",
-     "ourLine": 14003,
+     "ourLine": 14042,
      "upLine": 117
     }
    ],
@@ -98724,6 +98685,78 @@
    "palettes": []
   },
   {
+   "ours": "src/utils/fmdxBands.ts",
+   "surface": "app-js",
+   "risk": 2,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/v2/src/lib/sstv.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 30,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 1,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 634,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [],
+   "constants": [],
+   "strings": [
+    {
+     "text": "${(hz / 1e6).toFixed(3)} MHz",
+     "ourLine": 139,
+     "upLine": 85
+    }
+   ],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "src/utils/signalSearch.ts",
+   "surface": "app-js",
+   "risk": 2,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/v2/src/lib/sstv.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 30,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 1,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 2419,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [],
+   "constants": [],
+   "strings": [
+    {
+     "text": "${(hz / 1e6).toFixed(3)} MHz",
+     "ourLine": 126,
+     "upLine": 85
+    }
+   ],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "web/client/src/admin.ts",
    "surface": "server-web",
    "risk": 4,
@@ -98779,7 +98812,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 91733,
+    "ourFileTokens": 92990,
     "coverage": 0
    },
    "regions": [],
@@ -98788,7 +98821,7 @@
    "strings": [
     {
      "text": "${(hz / 1e6).toFixed(3)} MHz",
-     "ourLine": 8888,
+     "ourLine": 8896,
      "upLine": 85
     }
    ],
@@ -99771,7 +99804,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9233,
+    "ourFileTokens": 9242,
     "coverage": 0
    },
    "regions": [],
@@ -101811,7 +101844,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 38490,
+    "ourFileTokens": 38508,
     "coverage": 0
    },
    "regions": [],
@@ -101943,7 +101976,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 38490,
+    "ourFileTokens": 38508,
     "coverage": 0
    },
    "regions": [],

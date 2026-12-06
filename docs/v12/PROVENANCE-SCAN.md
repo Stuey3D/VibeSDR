@@ -1,6 +1,6 @@
 # Provenance scan (generated)
 
-Generated 2026-12-05T12:29:45.168Z by `scripts/check-provenance.mjs` at 7b13bcca94 — 3255 of our files against 66 upstreams in 4s.
+Generated 2026-12-06T02:31:42.519Z by `scripts/check-provenance.mjs` at 2126081c18 — 3284 of our files against 66 upstreams in 4s.
 Read docs/v12/PROVENANCE.md for what the numbers mean. **A score is a lead, not a verdict** — read both sides before calling a pair a copy.
 
 Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest ≥ 40 · tableTokens ≥ 300 · constShared ≥ 8 · strings ≥ 6 · keys ≥ 0 · palettes ≥ 1 (any one flags).
@@ -12,7 +12,7 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 
 ## Detail of flagged pairs
 
-## Below threshold, allowlisted or permissive (top 250 of 2341 by score)
+## Below threshold, allowlisted or permissive (top 250 of 2342 by score)
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -188,8 +188,6 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 |  | server-web | `vibeserver/bench-frontend.cpp` | kiwi-offload: `kweb/src/dsp.hpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_ais_service.h` | ais-catcher: `Source/Services/UiFormat.cpp` | GPL-3.0-or-later | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
 |  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | dump1090: `view1090.c` | GPL-2.0-or-later (mixed BSD) | 55 | 55 | 0 | 0 | 0 | 0 | 0 | 110 |
-|  | ios-lib | `android/app/src/main/cpp/decoders/psk_skimmer.cpp` | ubersdr_qsstv: `src/drmrx/demodulator.cpp` | GPL-3.0-or-later | 67 | 42 | 0 | 0 | 0 | 0 | 0 | 109 |
-|  | ios-lib | `android/app/src/main/cpp/decoders/psk_skimmer.cpp` | qsstv: `src/drmrx/demodulator.cpp` | GPL-3.0-or-later | 67 | 42 | 0 | 0 | 0 | 0 | 0 | 109 |
 |  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/js8_ldpc.cpp` | js8call: `JS8.cpp` | GPL-3.0-or-later | 0 | 0 | 216 | 0 | 0 | 0 | 0 | 108 |
 |  | app-js | `src/services/OwrxAdapter.ts` | ka9q_ubersdr: `clients/electron/monitor/multi_monitor.js` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | app-js | `src/services/adsbTypes.ts` | ka9q_ubersdr: `clients/electron/monitor/multi_monitor.js` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
@@ -224,6 +222,8 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 | perm. | app-js | `src/services/directories.ts` | abracadabra: `src/charts/linechartitem.cpp` | MIT | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
 |  | server-web | `web/client/src/controlColours.ts` | ka9q_ubersdr: `static/v2/src/lib/uiColors.js` | GPL-3.0-or-later | 27 | 27 | 0 | 4 | 0 | 0 | 0 | 104 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_adsb.h` | ubersdr_navtex: `src/navtex_ident_bayes.h` | GPL-3.0-or-later | 67 | 37 | 0 | 0 | 0 | 0 | 0 | 104 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/psk_skimmer.cpp` | ubersdr_qsstv: `src/drmrx/demodulator.cpp` | GPL-3.0-or-later | 62 | 42 | 0 | 0 | 0 | 0 | 0 | 104 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/psk_skimmer.cpp` | qsstv: `src/drmrx/demodulator.cpp` | GPL-3.0-or-later | 62 | 42 | 0 | 0 | 0 | 0 | 0 | 104 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-ntp: `src/CivilTime.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-clock: `src/CivilTime.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
 |  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-clock: `src/main.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
