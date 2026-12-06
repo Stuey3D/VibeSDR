@@ -163,9 +163,25 @@ inline bool parseLine(std::string s, Line& L) {
         L.stereo = t == 's' || t == 'S';
         L.forcedMono = t == 'S' || t == 'M';
         L.amLine = t == 'm';
-        char* end = nullptr;
-        L.level = std::strtod(p + 2, &end);
-        if (end == p + 2) return false;
+        /* ★★★ THE FIRMWARE PRINTS A NEGATIVE LEVEL AS "-9.-1" (and -0.5 as "0.-5"): two C integer divisions, each
+         *  truncating toward zero, each carrying its own sign (comms.cpp: ((S*100)+10875)/1000 "." ((S*100)+10875)/100%10).
+         *  strtod read "-9." and stopped at the second minus — every weak or empty channel failed to parse (found on the
+         *  Beast's receiver sweeping an empty band, 2026-12-06). Read as: sign of EITHER part, |int| + |tenth|/10. */
+        const char* q = p + 2;
+        bool neg = false;
+        if (*q == '-') { neg = true; ++q; }
+        if (*q < '0' || *q > '9') return false;
+        long ip = 0;
+        while (*q >= '0' && *q <= '9') ip = ip * 10 + (*q++ - '0');
+        double frac = 0;
+        if (*q == '.') {
+            ++q;
+            if (*q == '-') { neg = true; ++q; }
+            double scale = 0.1;
+            while (*q >= '0' && *q <= '9') { frac += (*q++ - '0') * scale; scale *= 0.1; }
+        }
+        L.level = (neg ? -1.0 : 1.0) * ((double)ip + frac);
+        char* end = const_cast<char*>(q);
         if (*end == ',') { L.wam = (int)std::strtol(end + 1, &end, 10); }
         if (*end == ',') { L.usn = (int)std::strtol(end + 1, &end, 10); }
         if (*end == ',') { L.bwKhz = (int)std::strtol(end + 1, &end, 10); }

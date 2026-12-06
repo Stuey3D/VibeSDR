@@ -206,19 +206,22 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 const STYLE = `
 #tefView{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden;
-  padding:10px 12px calc(var(--mcard-bottom,0px) + var(--mcard-h,190px) + 4.5em);background:var(--bg,#080601);color:var(--btn-text);}
+  padding:10px 12px 10px;background:var(--bg,#080601);color:var(--btn-text);}
 #tefView > *{flex-shrink:0}   /* ★ a scrolling column: its blocks keep their height, never squeezed under the deck */
 body.tef #wf, body.tef #bands, body.tef #scale, body.tef #ptrFreq { visibility:hidden; }
 /* ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus
-   the server's broadcast-FM processing keys (the TEF does iMS / cEQ / AUTO / de-emphasis / stereo itself: they are in SDR
-   HARDWARE, reading the receiver), the noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall
-   settings and the spectrum / waterfall split. MENU keeps the PALETTE (it colours the meters) and the NEEDLE COLOUR. */
-body.tef .icomHide, body.tef #rowRate, body.tef #rateLocked, body.tef #rowGain, body.tef #rowAgc, body.tef #rowTunerBw,
+   our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS:
+   iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the
+   noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall
+   settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and
+   I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in SDR HARDWARE). MENU keeps the PALETTE (it colours the meters) and the NEEDLE COLOUR. */
+body.tef .icomHide:not(.fmBand), body.tef #wspBtn, body.tef #nbBtn, body.tef #rowRate, body.tef #rateLocked, body.tef #rowGain, body.tef #rowAgc, body.tef #rowTunerBw,
 body.tef .rtlOnly, body.tef .rtlRspOnly, body.tef #rspCtls, body.tef #ahfCtls, body.tef #hrfCtls, body.tef #usrpCtls,
 body.tef #aspCtls, body.tef #nbxRow, body.tef #nfmVoiceRow, body.tef #iqRow, body.tef #iqNote, body.tef #mSqlLine,
 body.tef #mModeMenu .mBwSep, body.tef #mModeMenu .bwRow, body.tef #mAbKey, body.tef #freqAbRow, body.tef .tefWfHide,
-body.tef .mrow:has(#imsBtn, #ceqBtn, #autoBwBtn, #bwAuto, #deemphSeg, #stereoBtn, #wspBtn, #nbBtn, #specRatio, #vfoGlow, #vfoFrost, #ppm, #biasT, #agc, #dsSeg),
-body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote { display:none !important; }
+body.tef .mrow:has(#specRatio, #vfoGlow, #vfoFrost, #ppm, #biasT, #agc, #dsSeg),
+body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand,
+body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow { display:none !important; }
 #tefView .tefTop{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 #tefView .tefFreq{font:600 clamp(28px,5vw,54px)/1 var(--mono,ui-monospace,monospace);color:var(--freq);letter-spacing:.02em}
 #tefView .tefFreq small{font-size:.42em;color:var(--unit);margin-left:.3em}
@@ -282,8 +285,31 @@ function build(parent: HTMLElement) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) startLoop(); });
 }
 
+/** ★★ THE VIEW ENDS ABOVE THE DECK. The VTS pill and the control deck float over the waterfall's area; a waterfall can
+ *  run under them, text cannot — on a phone the RDS block showed through both. So the scrolling view's bottom edge is the
+ *  top of whichever of the two is higher (measured, as both change height with the window and the VTS comes and goes). */
+let deckRo: ResizeObserver | null = null;
+function fitAboveDeck() {
+  if (!root) return;
+  const wrap = root.parentElement;
+  if (!wrap) return;
+  const wr = wrap.getBoundingClientRect();
+  let top = wr.bottom;
+  for (const id of ['vts', 'mcard']) {
+    const e = document.getElementById(id);
+    if (!e || e.hidden) continue;
+    const r = e.getBoundingClientRect();
+    if (r.height > 0 && r.width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') top = Math.min(top, r.top);
+  }
+  root.style.bottom = `${Math.max(0, Math.round(wr.bottom - top + 6))}px`;
+  if (!deckRo && typeof ResizeObserver !== 'undefined') {
+    deckRo = new ResizeObserver(() => fitAboveDeck());
+    for (const id of ['vts', 'mcard']) { const e = document.getElementById(id); if (e) deckRo.observe(e); }
+  }
+}
 /** ★ The analyser needs a desktop-sized WINDOW (width and height) — dropped first where there is no room. */
 function layout() {
+  fitAboveDeck();
   if (!sa) return;
   const roomy = window.innerWidth >= 820 && window.innerHeight >= 640;
   sa.style.display = roomy ? '' : 'none';
@@ -349,8 +375,24 @@ function renderControls() {
   agcSel.onchange = () => h.control({ agc: Number(agcSel.value) });
   row('RF AGC', agcSel);
 }
-/** The owner-only list or the admin sign-in changed (main.ts applyOwnerLocks). */
-export function tefLocksChanged() { if (caps) renderControls(); }
+/** The owner-only list or the admin sign-in changed (main.ts applyOwnerLocks). ★ The page's own FM keys (iMS, cEQ, AUTO
+ *  BW, de-emphasis, stereo) DRIVE THE RECEIVER on a TEF (local_sdr_shim.cpp tefControl), so the owner's lock greys them
+ *  too — the same state as SDR HARDWARE's, both painted from the receiver's report. */
+export function tefLocksChanged() {
+  if (!caps || !host) return;
+  renderControls();
+  const locked = host.locked(), tip = host.lockTip();
+  const keys = ['imsBtn', 'ceqBtn', 'autoBwBtn', 'bwAuto', 'stereoBtn'].map((id) => document.getElementById(id))
+    .concat([...document.querySelectorAll('#deemphSeg button')] as HTMLElement[]);
+  for (const e of keys) {
+    if (!e) continue;
+    const b = e as HTMLButtonElement;
+    if (locked) { b.disabled = true; b.classList.add('ownerLocked'); b.dataset.tefTitle ??= b.title; b.title = tip; }
+    else if (b.classList.contains('ownerLocked') && b.dataset.tefTitle != null) {
+      b.disabled = false; b.classList.remove('ownerLocked'); b.title = b.dataset.tefTitle; delete b.dataset.tefTitle;
+    }
+  }
+}
 
 function fmtFreq(hz: number): { v: string; u: string } {
   if (hz >= 30e6) return { v: (hz / 1e6).toFixed(hz % 1e5 ? 2 : 1), u: 'MHz' };
@@ -677,7 +719,7 @@ export function tefApplyCaps(c: unknown, h: TefHost, parent: HTMLElement | null)
   const next = parseTefCaps(c);
   if (!next) {
     if (caps) {
-      caps = null; st = null; rds = null; document.body.classList.remove('tef'); root?.remove(); root = null; ui = null;
+      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); root?.remove(); root = null; ui = null;
       const c = document.getElementById('tefCtls'); if (c) { c.hidden = true; c.textContent = ''; }
     }
     return false;
@@ -698,6 +740,9 @@ export function tefOnStatus(m: Record<string, unknown>) {
   if (pendingTuneHz) st.freq = pendingTuneHz;
   if (!prev || prev.freq !== st.freq) { if (prev && Math.abs(prev.freq - st.freq) > 1) rds = null; }
   ensureView();
+  fitAboveDeck();
+  // ★ On AM the BROADCAST FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) mean nothing to the receiver: hidden, not inert.
+  document.body.classList.toggle('tefAm', !st.fm);
   drawDial();
   renderReadout();
   if (!prev || prev.fm !== st.fm || prev.bw !== st.bw || prev.bwKhz !== st.bwKhz || prev.ims !== st.ims || prev.eq !== st.eq

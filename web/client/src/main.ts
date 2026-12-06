@@ -162,7 +162,7 @@ import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner,
  *  sections that failed — counted per source and type. Type __vibeFaults() in the console. */
 (window as unknown as { __vibeFaults: () => unknown }).__vibeFaults =
   () => ({ total: faultTotal(), faults: faultSummary() });
-import { initMobileControls, modeLegendWeb as modeLegend } from './mobile';
+import { initMobileControls, modeLegendWeb as modeLegend, setFmLegend } from './mobile';
 import { addModeIcon } from './modeIconDom';
 import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, sizeKeys } from './decoderBandsDom';   // ★ V12 decoder panel by band
 // ★★★ AN ICOM (driver "icom", RECEIVE ONLY) — the contract module the app reads too, and the browser's panel.
@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -2347,7 +2347,16 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onDabScanOk: (ok: boolean) => { const ch = ok !== dabScanOk || spec?.hwFirst !== false; dabScanOk = ok; if (!ch) return;
                                     dabScanSyncBtn(); if (dabOn) spec?.dabScanGet(); },
     onAfc: (a) => { afcNow = a; afcAt = Date.now(); paintAfc(); },   // ★★ V12 auto-PPM — the owner's line (paintAfc)   // ★ V12: hwinfo comes on every (re)connect — the kept list with it
-    onFmScan: (m: unknown) => { const s = parseFmScan(m); if (s) scanLockSet(s.running && s.lock, s.done, s.total); },
+    onFmScan: (m: unknown) => {
+      const s = parseFmScan(m);
+      if (!s) return;
+      scanLockSet(s.running && s.lock, s.done, s.total);
+      // ★★ A finished scan filed stations into the receiver's bookmarks: fetched now (a 304 if nothing changed), so the
+      //    search list — and a TEF's dial, which names its stations from them — show them without a reload.
+      const fin = (m as { finished?: unknown }).finished === true;
+      if (fin && !fmScanFinSeen) refreshServerBookmarks();
+      fmScanFinSeen = fin;
+    },
     // ★★★ 2026-11-24 ONLY ON A CHANGE. hwinfo carries `dxLog` and comes far more often than on connect; this ran
     //     dxLogSyncBtn → dxDialArm + dxAlertsArm, each of which fetches AT ONCE, on every one. Under an NR echo storm
     //     (hwinfo many times a second) that was ~6,500 GET /vibeserver/dxlog.json a minute from one page through the tunnel
@@ -8582,7 +8591,10 @@ async function showSplashRadios(): Promise<void> {
          + `text-decoration:none;color:inherit;${dim}">`
          + `<div style="display:flex;justify-content:space-between;gap:12px">`
          + `<strong style="letter-spacing:.05em">${escapeHtml(r.label)}</strong>`
-         + `<span style="display:flex;align-items:center;gap:10px">${dabBadge(r, st)}<span class="rcState" style="font-size:11px;opacity:.85">${state}</span></span></div>`
+         // ★★ AUDIO ONLY (a TEF6686 — Stuart 12-06: "newbies must not think the server is broken"): plain words beside
+         //    the name, so a visitor expects the station display, not an SDR's waterfall.
+         + `<span style="display:flex;align-items:center;gap:10px">${(r as any).audioOnly === true
+              ? '<span title="This receiver sends its audio and RDS only: there is no spectrum or waterfall" style="font-size:10px;letter-spacing:.08em;border:1px solid currentColor;border-radius:4px;padding:1px 6px;opacity:.85;white-space:nowrap">AUDIO ONLY · NO SPECTRUM</span>' : ''}${dabBadge(r, st)}<span class="rcState" style="font-size:11px;opacity:.85">${state}</span></span></div>`
          + `<div class="sub" style="margin-top:2px;font-size:11px;opacity:.7"${
               rangeTitle ? ` title="${escapeHtml(rangeTitle)}"` : ''
             }>${escapeHtml(range)} · ${kind}</div>`
@@ -15714,6 +15726,7 @@ function tuneTo(r: SearchResult) {
 /** ★ Re-read the receiver's bookmarks when the listener is about to LOOK at them (see the note at the first load).
  *  At most once every 10 s, so re-opening the panel repeatedly does not re-ask; repaints only on a real change. */
 let bmRefreshedAt = 0;
+let fmScanFinSeen = false;
 function refreshServerBookmarks() {
   const now = Date.now();
   if (now - bmRefreshedAt < 10_000) return;
@@ -22395,9 +22408,9 @@ function applyIfGainCap() {
  *  ★ Guarded: refreshAdminRow can run from the first config, before every `let` it reaches is initialised. */
 function applyOwnerLocks(): void {
   try { applyOwnerLocksNow(); } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
+  tefLocksChanged();   // ★★ a TEF: its settings (SDR HARDWARE and the FM keys) under the owner's lock — after the rest
 }
 function applyOwnerLocksNow(): void {
-  tefLocksChanged();   // ★★ a TEF's settings panel greys itself (tefUi.ts) from the same ownerOnly list
   const prot = srvAdminProtected;   // ★ the adminGate controls' rule before a server said which (an older server)
   const front = frontLockedNow();
   const tip = ownerOnlyTip(srvAdminProtected);
@@ -24353,6 +24366,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
   // ★★★ AN ICOM FIRST — before any per-driver branch ("else means dongle"). Its own panel, and body.icom hides
   //     every IQ-side control below whatever those branches decide (index.html, the rule beside .askLocked).
   applyIcomCaps(caps);
+  setFmLegend(parseTefCaps(caps) != null);   // ★ a TEF's mode pill reads FM / AM
   tefApplyCaps(caps, {
     tune: (hz) => spec?.tune(hz),
     control: (f) => spec?.sendTefControl(f),

@@ -469,6 +469,8 @@ std::string buildStatus(int port) {
                     j += ",\"name\":\"" + jsonStr(r, "label") + "\"";
                     j += ",\"driver\":\"" + jsonStr(r, "driver") + "\"";
                     j += ",\"mode\":\"" + jsonStr(r, "mode") + "\"";
+                    // ★★ AUDIO ONLY — no spectrum (a TEF6686): the directory card says so, so nobody thinks it broken
+                    if (jsonBool(r, "audioOnly")) j += ",\"audioOnly\":true";
                     j += std::string(",\"locked\":") + (jsonBool(r, "locked") ? "true" : "false");
                     /* ★★★ SHARED IS NOT LOCKED — this was the line above it, copied, so `shared`
                      *   could never differ from `locked`. An UNLOCKED radio with room for several

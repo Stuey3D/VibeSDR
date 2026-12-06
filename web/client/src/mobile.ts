@@ -34,7 +34,11 @@ import { DVSIG_LABEL, DVSIG_NAME } from '../../../src/services/dvsig';
 
 /** A demodulator's key legend: amSync.ts's (SAM-U, ECSS-L, AM-ST … everything else upper-cased), with FreeDV written as
  *  its own name ("FreeDV", not "FREEDV"). The page's one legend — the picker, the card's chip and Now Playing use it. */
+/** ★★ A TEF6686 (tefUi.ts): its two modes are its two bands, written as the receiver writes them — FM and AM, not WFM. */
+let fmLegend = false;
+export function setFmLegend(on: boolean) { fmLegend = on; }
 export function modeLegendWeb(mode: string): string {
+  if (fmLegend && mode === 'wfm') return 'FM';
   return mode === 'freedv' ? FREEDV_LABEL : mode === 'dvsig' ? DVSIG_LABEL : modeLegend(mode);
 }
 

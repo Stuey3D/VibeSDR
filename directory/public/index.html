@@ -1410,6 +1410,12 @@ function cleanRadioName(n) {
   if (m && m[1].toLowerCase().endsWith(m[2].toLowerCase())) return `${m[1]} ${m[3]}`;
   return String(n);
 }
+/** ★★ AUDIO ONLY · NO SPECTRUM (a TEF6686 — Stuart 2026-12-06: "newbies must not think the server is broken"). The
+ *  server says `audioOnly`; plain words beside the name, so a visitor expects the station display, not a waterfall. */
+function audioOnlyBadge(r) {
+  if (!r || r.audioOnly !== true) return '';
+  return `<span class="capIq" title="This receiver sends its audio and RDS only: there is no spectrum or waterfall">AUDIO ONLY · NO SPECTRUM</span>`;
+}
 function iqBadge(r) {
   if (!r || r.rawIq !== 'public') return '';
   return `<span class="capIq" title="Raw IQ out at 48 kS/s through the tunnel — pair VibeIQ or rtl_tcp software with this receiver">IQ48</span>`;
@@ -1571,7 +1577,7 @@ function radioLine(r, s) {
   //   of its own at the bottom (Stuart, 2026-09-15).
   const card = `<div class="rcard">
       <div class="rcTop"><span class="rcName">${esc(cleanRadioName(r.name || r.driver || 'Radio'))}</span>
-        <span class="rcRight">${modesTag(modesOf(r))}${iqBadge(r)}${advRdsBadge(r)}${dabBadge(r)}${adsbBadge(r)}</span></div>
+        <span class="rcRight">${audioOnlyBadge(r)}${modesTag(modesOf(r))}${iqBadge(r)}${advRdsBadge(r)}${dabBadge(r)}${adsbBadge(r)}</span></div>
       <div class="rcSub" title="${esc(kindTitle)}">${bits.join(' · ')}</div>
       ${ant ? `<div class="rcSub">⚲ ${esc(ant)}</div>` : ''}
       ${bands.covers ? `<div class="rcSub rcBands">${esc(bands.covers)}</div>` : ''}

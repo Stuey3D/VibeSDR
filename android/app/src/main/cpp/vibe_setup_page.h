@@ -5200,6 +5200,15 @@ function capsApply() {
   show("nbWideRow", capSet("nbWide"));
   show("nbCard", capSet("nbWide"));   // ★ b100 its own card in HARDWARE & DISPLAY: no IQ (an Icom), no card
   show("vfoBRow", capSet("vfoB"));
+  /* ★★ A TEF6686 (2026-12-06): the landing frequency picks the band, and the band IS the mode (FM 64–108 MHz, AM
+   *  144 kHz–27 MHz) — so no Mode box beside it (every choice but one would be ignored). */
+  {
+    const tef = String(r.driver || "") === "tef";
+    const ml = $("demodMode") ? $("demodMode").closest("label") : null;
+    if (ml) ml.classList.toggle("hide", tef);
+    if ($("landingFreq")) $("landingFreq").title = tef
+      ? "FM 64000\u2013108000 kHz or AM 144\u201327000 kHz \u2014 the band sets FM or AM. 0 = where the receiver was left." : "";
+  }
   if ($("fmDefCard")) show("fmDefCard", capSet("fmDefaults") && String(r.driver || "") !== "icom" && !modeBlockSet().has("wfm"));
   if ($("hwBg")) show("hwBg", capSet("bgDecode") && String(r.driver || "") !== "icom");
   if ($("hwDx")) {

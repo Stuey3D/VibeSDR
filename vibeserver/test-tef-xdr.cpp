@@ -31,6 +31,10 @@ int main() {
     CHECK(parseLine("Sm12.3,0,15,8", L) && L.kind == Kind::Signal && !L.stereo && L.bwKhz == 8);
     CHECK(parseLine("SM40.0,1,1,311", L) && L.kind == Kind::Signal && !L.stereo && L.forcedMono);
     CHECK(parseLine("Ss-3.5,9,9,56", L) && L.kind == Kind::Signal && L.level < -3.4);
+    // ★★★ the firmware's own negative format (each part truncated with its own sign) — seen on empty channels
+    CHECK(parseLine("Sm-9.-1,0,40,236", L) && L.kind == Kind::Signal && L.level < -9.09 && L.level > -9.11 && L.usn == 40 && L.bwKhz == 236);
+    CHECK(parseLine("Sm0.-5,1,2,3", L) && L.level < -0.49 && L.level > -0.51 && L.wam == 1);
+    CHECK(parseLine("Ss12.0,1,2,3", L) && L.level > 11.99 && L.level < 12.01);
     CHECK(parseLine("PCF9F", L) && L.kind == Kind::Pi && L.pi == 0xCF9F && L.piDoubt == 0);
     CHECK(parseLine("PCF9F??", L) && L.kind == Kind::Pi && L.piDoubt == 2);
     CHECK(!parseLine("PCF9X", L));

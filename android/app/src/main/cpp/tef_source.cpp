@@ -84,6 +84,9 @@ bool TefSource::tune(long khz, std::string& why) {
     { std::lock_guard<std::mutex> lk(mtx_); state_.khz = khz; state_.fm = khzIsFm(khz); state_.piDoubt = -1; state_.pi = 0;
       state_.groups = state_.groupsBad = 0; }
     lastPi_ = 0; lastPiDoubt_ = 9;
+    // ★ The echo will carry the same frequency, so handle() sees no change: the change is announced HERE, or the RDS of
+    //   the station just left would stay on the page (and in a scan's dwell) until the new one overwrote it.
+    notify(kFreq | kPi);
     return true;
 }
 bool TefSource::setFm(bool fm, std::string& why) { return send(cmdMode(fm), why); }

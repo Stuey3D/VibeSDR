@@ -281,6 +281,10 @@ inline Caps compute(const Facts& f) {
     s.dabLanding = c.has("dab");
     s.adsbLanding = c.has("adsb");
     s.dxScan = !icom && (c.has("wfm") || c.has("dab"));
+    /* ★★ A TEF (2026-12-06): its own landing frequency (the band sets FM or AM — its mode list is the band) and the idle
+     *  DX log (it steps FM channel by channel: local_sdr_shim.cpp tefDxHop). The owner's Broadcast FM defaults are OUR
+     *  demodulator's, which a TEF does not use — not offered. */
+    if (tef) { s.landing = true; s.dxScan = c.has("wfm"); s.fmDefaults = false; }
     s.directSampling = d == "rtl";
     s.ppm = d == "rtl" || d == "sdrplay";
     s.ppb = d == "airspyhf";

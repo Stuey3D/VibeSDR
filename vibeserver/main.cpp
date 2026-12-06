@@ -4714,6 +4714,10 @@ int main(int argc, char** argv) {
             //   name. The setup and admin pages read the config API instead and keep the full one.
             j += ",\"label\":\"" + jsonEscape(vsconfig::publicLabel(r.label.empty() ? r.driver : r.label)) + "\"";
             j += ",\"driver\":\"" + jsonEscape(r.driver) + "\"";
+            /* ★★ AUDIO ONLY (Stuart 12-06: "newbies must not think the server is broken") — a TEF6686 sends its audio and
+             *  RDS, never a spectrum or a waterfall. Said wherever the radio is listed (the landing page, the app's picker,
+             *  the directory), so a visitor expects the station display and not an SDR's waterfall. */
+            if (r.driver == "tef") j += ",\"audioOnly\":true";
             // ★ The aerial, per radio — what the listener is actually working with. Omitted when
             //   unset so an unconfigured radio renders exactly as it does today.
             if (!r.antenna.empty())
@@ -5559,6 +5563,7 @@ int main(int argc, char** argv) {
         ts.audio = tz->tefAudio.empty() ? "auto" : tz->tefAudio;
         ts.deemphUs = tz->tefDeemph == 75 ? 75 : tz->tefDeemph == 0 ? 0 : 50;
         ts.freqHint = o.freq;
+        ts.ownerLock = o.icomTuneLock;   // ★ the Icom's "Only I may tune this radio", the same switch for a TEF
         std::printf("VibeServer: TEF6686 receiver %s — serial %s, audio %s\n", tz->serial.c_str(), ts.port.c_str(), ts.audio.c_str());
         port = shim.startTef(ts, err);
     } else if (!o.useUsb) {
