@@ -8410,8 +8410,17 @@ function icomOffCountdown(ic) {
 /* ★★★ THE TEF ONBOARDING (tef_onboard.h through /vibeserver/admin/tef-*). Nothing opens a serial port but TEST. */
 async function tefAdmin(what, params, post) {
   const q = new URLSearchParams(params || {}).toString();
-  const r = await fetch(`/vibeserver/admin/${what}?${q}${q ? "&" : ""}${await authQuery()}`, {method: post ? "POST" : "GET", cache: "no-store"});
-  return r.json();
+  const go = async (pre) => (await fetch(`${pre}/vibeserver/admin/${what}?${q}${q ? "&" : ""}${await authQuery()}`,
+                                         {method: post ? "POST" : "GET", cache: "no-store"})).json();
+  // ★★ b103 (Stuart 12-06 on the Beast: "In use by vibeserver (pid 366)"): on a multi-radio server each radio runs in its OWN
+  //    process, so the page's process saw the TEF's port held by a sibling and refused. TUNE and LISTEN go to the process that
+  //    HOLDS this radio (/r/<serial>, as the wide benchmark does), which tunes / measures its own live receiver; a radio not
+  //    running yet (being added) falls back here, where the onboarding opens the port itself.
+  if (what === "tef-tune" || what === "tef-audiotest") {
+    const r = radio(), pre = r && r.serial ? await benchWidePrefix(r.serial) : "";
+    if (pre) { try { const j = await go(pre); if (j && (j.ok || j.running)) return j; } catch (e) { /* not running: below */ } }
+  }
+  return go("");
 }
 const tefEsc = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
 async function tefScan() {
