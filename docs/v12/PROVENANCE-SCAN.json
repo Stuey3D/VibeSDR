@@ -1,7 +1,7 @@
 {
  "meta": {
-  "generated": "2026-12-06T02:31:42.519Z",
-  "commit": "2126081c1881f0ac10711b47cd2eccdc4d3560e9",
+  "generated": "2026-12-06T15:41:39.180Z",
+  "commit": "f4c969e80c4520502a591aa6cd5389fb069bf911",
   "lexer": 14,
   "matching": {
    "k": 12,
@@ -497,7 +497,7 @@
     "permissive": false
    }
   ],
-  "seconds": 4
+  "seconds": 3
  },
  "results": [
   {
@@ -5237,14 +5237,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10941,
+    "ourFileTokens": 11057,
     "coverage": 0.009
    },
    "regions": [
     {
      "ourLines": [
-      1652,
-      1660
+      1693,
+      1701
      ],
      "upLines": [
       2445,
@@ -5256,8 +5256,8 @@
     },
     {
      "ourLines": [
-      1888,
-      1889
+      1929,
+      1930
      ],
      "upLines": [
       2529,
@@ -5269,8 +5269,8 @@
     },
     {
      "ourLines": [
-      1912,
-      1912
+      1953,
+      1953
      ],
      "upLines": [
       2529,
@@ -8241,14 +8241,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3074,
+    "ourFileTokens": 3099,
     "coverage": 0.032
    },
    "regions": [
     {
      "ourLines": [
-      458,
-      461
+      466,
+      469
      ],
      "upLines": [
       439,
@@ -8260,8 +8260,8 @@
     },
     {
      "ourLines": [
-      328,
-      330
+      336,
+      338
      ],
      "upLines": [
       154,
@@ -8273,8 +8273,8 @@
     },
     {
      "ourLines": [
-      579,
-      581
+      587,
+      589
      ],
      "upLines": [
       512,
@@ -8286,8 +8286,8 @@
     },
     {
      "ourLines": [
-      601,
-      602
+      609,
+      610
      ],
      "upLines": [
       551,
@@ -10919,14 +10919,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8569,
+    "ourFileTokens": 8575,
     "coverage": 0.009
    },
    "regions": [
     {
      "ourLines": [
-      767,
-      772
+      772,
+      777
      ],
      "upLines": [
       781,
@@ -10938,8 +10938,8 @@
     },
     {
      "ourLines": [
-      757,
-      761
+      762,
+      766
      ],
      "upLines": [
       770,
@@ -10951,8 +10951,8 @@
     },
     {
      "ourLines": [
-      2879,
-      2879
+      2884,
+      2884
      ],
      "upLines": [
       343,
@@ -10964,8 +10964,8 @@
     },
     {
      "ourLines": [
-      2981,
-      2981
+      2986,
+      2986
      ],
      "upLines": [
       343,
@@ -11313,14 +11313,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 18003,
+    "ourFileTokens": 18059,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      817,
-      821
+      827,
+      831
      ],
      "upLines": [
       74,
@@ -17053,14 +17053,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8569,
+    "ourFileTokens": 8575,
     "coverage": 0.007
    },
    "regions": [
     {
      "ourLines": [
-      767,
-      772
+      772,
+      777
      ],
      "upLines": [
       38,
@@ -17072,8 +17072,8 @@
     },
     {
      "ourLines": [
-      757,
-      759
+      762,
+      764
      ],
      "upLines": [
       27,
@@ -29108,14 +29108,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 18003,
+    "ourFileTokens": 18059,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      819,
-      821
+      829,
+      831
      ],
      "upLines": [
       69,
@@ -29328,14 +29328,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 18003,
+    "ourFileTokens": 18059,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      819,
-      821
+      829,
+      831
      ],
      "upLines": [
       50,
@@ -33091,14 +33091,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10941,
+    "ourFileTokens": 11057,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1888,
-      1889
+      1929,
+      1930
      ],
      "upLines": [
       2554,
@@ -33110,8 +33110,8 @@
     },
     {
      "ourLines": [
-      1912,
-      1912
+      1953,
+      1953
      ],
      "upLines": [
       2554,
@@ -35975,14 +35975,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3074,
+    "ourFileTokens": 3099,
     "coverage": 0.011
    },
    "regions": [
     {
      "ourLines": [
-      505,
-      510
+      513,
+      518
      ],
      "upLines": [
       250,
@@ -36855,14 +36855,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 3074,
+    "ourFileTokens": 3099,
     "coverage": 0.011
    },
    "regions": [
     {
      "ourLines": [
-      505,
-      510
+      513,
+      518
      ],
      "upLines": [
       260,
@@ -38491,14 +38491,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 18003,
+    "ourFileTokens": 18059,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      817,
-      819
+      827,
+      829
      ],
      "upLines": [
       85,
@@ -40500,14 +40500,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8569,
+    "ourFileTokens": 8575,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      3165,
-      3172
+      3170,
+      3177
      ],
      "upLines": [
       4655,
@@ -49562,14 +49562,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10941,
+    "ourFileTokens": 11057,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      1888,
-      1889
+      1929,
+      1930
      ],
      "upLines": [
       608,
@@ -49581,8 +49581,8 @@
     },
     {
      "ourLines": [
-      1912,
-      1912
+      1953,
+      1953
      ],
      "upLines": [
       608,
@@ -69996,14 +69996,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10941,
+    "ourFileTokens": 11057,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      1888,
-      1889
+      1929,
+      1930
      ],
      "upLines": [
       320,
@@ -70015,8 +70015,8 @@
     },
     {
      "ourLines": [
-      1912,
-      1912
+      1953,
+      1953
      ],
      "upLines": [
       320,
@@ -96220,7 +96220,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4779,
+    "ourFileTokens": 4797,
     "coverage": 0
    },
    "regions": [],
@@ -96229,7 +96229,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 1742,
+     "ourLine": 1745,
      "upLine": 3956
     }
    ],
@@ -96256,7 +96256,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4779,
+    "ourFileTokens": 4797,
     "coverage": 0
    },
    "regions": [],
@@ -96265,7 +96265,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 1742,
+     "ourLine": 1745,
      "upLine": 1375
     }
    ],
@@ -103377,15 +103377,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8569,
+    "ourFileTokens": 8575,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2002,
-      2002
+      2007,
+      2007
      ],
      "upLines": [
       64,
@@ -103397,8 +103397,8 @@
     },
     {
      "ourLines": [
-      2058,
-      2058
+      2063,
+      2063
      ],
      "upLines": [
       64,
@@ -103535,15 +103535,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8569,
+    "ourFileTokens": 8575,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      1189,
-      1189
+      1194,
+      1194
      ],
      "upLines": [
       45,
@@ -103555,8 +103555,8 @@
     },
     {
      "ourLines": [
-      1189,
-      1189
+      1194,
+      1194
      ],
      "upLines": [
       46,
@@ -103649,15 +103649,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8569,
+    "ourFileTokens": 8575,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      1189,
-      1189
+      1194,
+      1194
      ],
      "upLines": [
       98,
@@ -103669,8 +103669,8 @@
     },
     {
      "ourLines": [
-      1189,
-      1189
+      1194,
+      1194
      ],
      "upLines": [
       99,
