@@ -5699,6 +5699,17 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label>BINAURAL I/Q<span class="sub">Headphones</span></label>
     <div class="seg"><button class="btn" id="binIqBtn" title="The audio as its two quadrature channels, 90° apart, one in each ear: notes and CW of different pitch sit in different places and the noise spreads around them. For headphones. With Binaural Tuning on too, this takes over once the dial rests on the signal; a second VFO on screen takes over from both.">OFF</button></div>
   </div>
+  <!-- ★★★ b103 AUTO BANDWIDTH STYLE (Stuart 12-06): how the AM family's AUTO trades noise for fidelity. DEFAULT is b102's
+       behaviour exactly. Shown in the AM family only, and only once the server REPORTS the style (hwinfo autobwStyle) — an
+       older server has no such choice. main.ts syncAutoStyleRow. -->
+  <div class="mrow" id="autoStyleRow" hidden>
+    <label>AUTO BW<span class="sub">AM · SSB</span></label>
+    <div class="seg" id="autoStyleSeg">
+      <button class="btn" data-abs="1" title="CLEANER — less noise at the cost of clarity. On AM, AUTO prefers 3.5–5 kHz and opens wider only on a rock-solid station; it still learns the conditions and still cuts around a neighbour. On SSB, a noisy or weak voice narrows sooner; strong speech stays wide.">CLEANER</button>
+      <button class="btn on" data-abs="0" title="DEFAULT — AUTO as it has always been: wide on a strong station, narrowing with fades, weak signals and speech.">DEFAULT</button>
+      <button class="btn" data-abs="2" title="FIDELITY — more treble at the cost of noise. AUTO stays wide and rides the fades; it still cuts for a neighbour spilling over, a whistle or a carrier. (SSB: as DEFAULT.)">FIDELITY</button>
+    </div>
+  </div>
   <!-- ★★ V12 the AM AUTO BW row MOVED to the AUTO key in the bandwidth row (#bwAuto, docs/v12/AM-SYNC.md §11), which
        serves every mode the server can widen and narrow by itself. -->
   <!-- ★★★ NFM AUDIO: VOICE or RAW. Voice band-limits to 300 Hz - 3 kHz as every NFM radio does —

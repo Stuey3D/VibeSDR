@@ -395,6 +395,7 @@ void RxPipeline::copyListenerSettings(const RxPipeline& o) {
     setNoiseBlanker(o.noiseBlanker()); setNoiseBlankerHf(o.noiseBlankerHf());
     setIfBandwidth(o.ifBwReq_.load(std::memory_order_relaxed)); setAutoBandwidth(o.autoBandwidth());
     setAmAutoBandwidth(o.amAutoBandwidth());
+    setAmAutoStyle(o.amAutoStyle());   // ★★★ b103
     setAutoPassbandKeep(o.apbKeep_.load(std::memory_order_relaxed));
     setAutoPassbandOpen(o.apbOpenHz_.load(std::memory_order_relaxed));   // ★★★ b101
     setAutoPassbandForce(o.apbForceLo_.load(), o.apbForceHi_.load());
@@ -1622,6 +1623,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             { const float r = amIRatio_.load(std::memory_order_relaxed); if (r > 1.0f) sync_->setInterfRatio(r); }
             const bool two = mode_ == Mode::AM_STEREO || binAmActive_;   // ★★ b101 Binaural AM: two ears, as AM stereo
             if (two) amR_.resize((size_t)nc);
+            sync_->setAutoStyle(amAutoStyle_.load(std::memory_order_relaxed));   // ★★★ b103
             sync_->process(chB.data(), demodBuf_.data(), two ? amR_.data() : nullptr, nc);
             { std::lock_guard<std::mutex> lk(amStMtx_); amSt_ = sync_->status(); }
             if (syncP_) {   // ★★ b102 the side pair — the same channel IQ, the same listener controls
@@ -1629,6 +1631,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 { const unsigned a = amArms_.load(std::memory_order_relaxed); syncP_->setArms(a & 1, a & 2, a & 4, a & 8); }
                 { const float r = amIRatio_.load(std::memory_order_relaxed); if (r > 1.0f) syncP_->setInterfRatio(r); }
                 pairL_.resize((size_t)nc); pairR_.resize((size_t)nc);
+                syncP_->setAutoStyle(amAutoStyle_.load(std::memory_order_relaxed));   // ★★★ b103
                 syncP_->process(chB.data(), pairL_.data(), pairR_.data(), nc);
                 if (hetOn_.load(std::memory_order_relaxed)) {
                     if (!hetP_) { hetP_.reset(new HetNotch()); hetP_->configure((double)outRate_); }
@@ -1786,6 +1789,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 mainsStep_(audioBuf_.data(), rOutBuf_.data(), no); // ★★ b101 ELECTRIC NOTCH, next (mains_notch.h)
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
                 if (binAmActive_) cohStep_(binCoh_.get(), sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102
+                if (binAmActive_) widthStep_(widthS_, audioBuf_.data(), rOutBuf_.data(), no);   // ★★★ b103 the width's treble cut (width_shelf.h)
                 levStep_(lev_, levLive_, sync_.get(), audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b102 the loudness leveller, last
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
@@ -2195,6 +2199,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                     if (!apbWasOn_) apb_->retune();
                     apb_->forceEdges(apbForceLo_.load(std::memory_order_relaxed), apbForceHi_.load(std::memory_order_relaxed));
                     if (apbKeep_.load(std::memory_order_relaxed)) apb_->setKeep(300.0f, 2700.0f); else apb_->setKeep(0.0f, 0.0f);   // ★★★ b101
+                    apb_->setStyle(amAutoStyle_.load(std::memory_order_relaxed));   // ★★★ b103 CLEANER narrows SSB voice too
                     apb_->process(const_cast<float*>(audioIn), nd);
                 }
                 apbWasOn_ = on;
@@ -2350,6 +2355,7 @@ void RxPipeline::pairTail_(int nc, int monoN) {
         hissP_.process(L, no, true, R);
     } else if (hissP_.family() != HissEase::Family::Off) hissP_.setFamily(HissEase::Family::Off);
     cohStep_(binCohP_.get(), syncP_.get(), L, R, no);   // ★★ b102 the coherence hiss filter — as on the own pipeline
+    widthStep_(widthP_, L, R, no);   // ★★★ b103 the width's treble cut — as on the own pipeline
     levStep_(levP_, levPLive_, syncP_.get(), L, R, no);
     if (levPLive_) pairAudioGainDb_.store(pairAudioGainDb_.load(std::memory_order_relaxed) + levP_.gainDb(), std::memory_order_relaxed);   // ★★ b102 the loudness leveller, last — as on the own pipeline
     pairIlv_.resize((size_t)no * 2);
@@ -2391,6 +2397,16 @@ void MainsNotchDel::operator()(MainsNotch* p) const { delete p; }
  *  the hiss ease and anything the host runs (the LMS auto notch, NR), so neither of those spends itself on a mains line.
  *  Voice listening only: the AM family and SSB. Off, out of those modes, or while a decoder reads this receiver (the hiss
  *  ease's hold: data tones are never touched): not one sample is touched, and the state is forgotten. */
+/** ★★★ b103 BINAURAL WIDTH TREBLE CUT (width_shelf.h): the side (L−R) shelved −20 dB above 1.2 kHz, the centre untouched.
+ *  After the coherence filter (and the host's MID NR is gain on the centre that the side follows — the shelf, linear,
+ *  commutes with it). Bench: VIBE_NO_WIDTHCUT=1. */
+void RxPipeline::widthStep_(WidthShelf& w, float* l, float* r, int n) {
+    static const bool off = std::getenv("VIBE_NO_WIDTHCUT") != nullptr;
+    if (off || !r || n <= 0) return;
+    if (w.rate() != (double)outRate_) w.configure((double)outRate_);
+    w.process(l, r, n);
+}
+
 void RxPipeline::mainsStep_(float* l, float* r, int n) {
     const bool want = mainsOn_.load(std::memory_order_relaxed) && n > 0 && !hissHold_.load(std::memory_order_relaxed)
                    && (isAmFamily(mode_) || mode_ == Mode::SSB_USB || mode_ == Mode::SSB_LSB);

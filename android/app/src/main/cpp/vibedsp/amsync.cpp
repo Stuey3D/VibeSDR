@@ -1283,6 +1283,10 @@ void SyncAm::decideWide_() {
      *  at the new width: the walls (6 decisions), the whose-band test (7 blocks, 14 s), and the noise edge (its first
      *  verdict). Until then the edge may only come in. (Before: a flat 20 s, after which the walls alone could open it
      *  to the carriers' guard, 7.5 kHz, and the noise edge took it back a few seconds later.) */
+    {   // ★★★ b103 CLEANER's ceiling by strength (styleCap_) — under the walls, like the noise edge
+        const double cap = styleCap_(midP90Db_);
+        for (int sd = 0; sd < 2; ++sd) want[sd] = std::min(want[sd], cap);
+    }
     ++wideDec_;
     if (wideDec_ < 6 || blocks_ < 7 || noiseEdge_ <= 0.0f)
         for (int sd = 0; sd < 2; ++sd) want[sd] = std::min(want[sd], (double)tgt_[sd]);
@@ -1675,7 +1679,10 @@ void SyncAm::spurEdges_(int nb, double* e) const {
  *  the band powers are taken over), and blind to everything the walls handle — it only ever narrows under them. */
 double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu, int nb) {
     auto f0 = [](int b) { return 150.0 + 250.0 * b; };
-    constexpr double kBarIn = 1.0, kBarOut = 2.0;   // 0 dB to stay, 3 dB to come back out
+    /* ★★★ b103 the style: DEFAULT 0 dB to stay / 3 dB out (b102, exactly); CLEANER a band must stand 3 dB over its noise
+     *  to stay and 6 dB to come back; FIDELITY keeps a band down to −3 dB and lets it back at 0 dB */
+    const double kBarIn = autoStyle_ == 1 ? 2.0 : autoStyle_ == 2 ? 0.5 : 1.0;
+    const double kBarOut = autoStyle_ == 1 ? 4.0 : autoStyle_ == 2 ? 1.0 : 2.0;
     talkEdge_ = 0.0f; weak_ = 0.0f;                  // (no talk verdict unless reached below)
     if ((int)nHist_.size() < kNoiseHist * nbM_) return autoMax_;
     for (int b = 0; b < nb; ++b) {
@@ -1748,7 +1755,8 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
         else if (f0(b) < autoMax_) ++cut;
     }
     noiseHissDb_ = cut > 0 ? (float)(10.0 * std::log10(cut / std::max(prog, 1e-9))) : -99.0f;
-    if (noiseHissDb_ < kHissDb) return autoMax_;
+    // ★★★ b103 CLEANER cuts hiss 6 dB quieter than DEFAULT calls audible; FIDELITY only hiss 6 dB louder
+    if (noiseHissDb_ < kHissDb + (autoStyle_ == 1 ? -6.0f : autoStyle_ == 2 ? 6.0f : 0.0f)) return autoMax_;
     /* ★★ TALK BETWEEN SONGS, GENTLY (Stuart 12-03: "I don't mind it narrowing on a DJ talking, it just needs to be less
      *  aggressive — if a song kept it at say 6K, a DJ shouldn't drop it to 2.5K, it should drop to maybe 3.5–4K, and only
      *  really if the signal is weak like Caroline gets in the evening. A strong signal like BBC R5 should stay wide").
@@ -1770,7 +1778,8 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
     const double eNow = edgeOn(p90s, kBarIn);
     const double weak = std::max(0.0, std::min(1.0, (20.0 - midP90Db_) / 10.0));   // 1 = ≤ 10 dB, 0 = ≥ 20 dB
     weak_ = (float)weak;
-    const double talkFloor = std::min(cur, std::max(kTalkFloorHz, 0.62 * cur));
+    // ★★★ b103 CLEANER: talk may take it to 3 kHz / half the songs' width; FIDELITY: no talk rule (it rides the programme)
+    const double talkFloor = std::min(cur, autoStyle_ == 1 ? std::max(kNoiseFloorHz, 0.5 * cur) : std::max(kTalkFloorHz, 0.62 * cur));
     const double floorNow = cur - (cur - talkFloor) * weak;
     /* ENGAGED only when the programme now is clearly narrower than the songs (≤ 80 % of their width), released when it
      *  is back over 90 % — in a song the short window's edge swings 6.1…7.4 kHz with the music, and followed directly it
@@ -1778,13 +1787,31 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
     //   … and each change of mode must hold: in after 8 decisions (4 s) of talk; out after 10 (5 s) of music, and not
     //   before 15 s in talk — CNR5's own speech on 549 flicked the short window across the line every few seconds and
     //   the edge with it (21 changes in 480 s)
-    if (weak <= 0.0) { talkMode_ = false; talkCnt_ = 0; }
+    if (weak <= 0.0 || autoStyle_ == 2) { talkMode_ = false; talkCnt_ = 0; }
     else if (!talkMode_) { talkCnt_ = eNow <= 0.8 * cur ? talkCnt_ + 1 : 0; if (talkCnt_ >= 8) { talkMode_ = true; talkCnt_ = 0; talkAge_ = 0; } }
     else { ++talkAge_; talkCnt_ = eNow >= 0.9 * cur ? talkCnt_ + 1 : 0; if (talkCnt_ >= 10 && talkAge_ >= 30) { talkMode_ = false; talkCnt_ = 0; } }
     //   In talk the edge sits AT the talk floor — two states, the songs' width and the talk width, not the short window's
     //   own edge (it swung 3.5 ↔ 4.9 kHz within CNR5's talk and the edge followed)
     talkEdge_ = talkMode_ ? (float)std::min(cur, floorNow) : (float)cur;
-    return std::max(kNoiseFloorHz, (double)talkEdge_);
+    return std::max(autoStyle_ == 2 ? kFidelityFloorHz : kNoiseFloorHz, (double)talkEdge_);
+}
+
+/* ★★★ b103 CLEANER's CEILING (Stuart 12-06: "it should still learn the conditions but it prefers 3-5K for noise reduction
+ *  and only go wider on super strong stable stations like BBC 5 Live"). By the station's strength — the median of its
+ *  1.5–3.5 kHz bands' 90th-percentile S/N (midP90Db_, the same measure the talk rule weighs: 549 CNR5 +2…+6 dB, 630
+ *  +3…+5, 648 by day +9…+11, 693 / 1089 ≥ 20):
+ *     ≤ 8 dB   3.5 kHz          (weak: as the car, but the walls and the noise edge may still take it in further)
+ *     8–16 dB  3.5 → 5 kHz
+ *    16–20 dB  5 kHz
+ *    20–26 dB  5 kHz → AUTO's ceiling (9 kHz)   — only a rock-solid station opens past 5
+ *  Until the minute's history has a verdict (midP90Db_ = 99) there is no cap: the start width holds as in DEFAULT, and
+ *  widening waits for the noise edge's first verdict anyway (decideWide_), by which time this has its measure. */
+double SyncAm::styleCap_(double midDb) const {
+    if (autoStyle_ != 1 || midDb >= 90.0) return 1e9;
+    auto lerp = [](double x, double x0, double x1, double y0, double y1) {
+        const double t = std::max(0.0, std::min(1.0, (x - x0) / (x1 - x0))); return y0 + (y1 - y0) * t; };
+    double cap = midDb < 16.0 ? lerp(midDb, 8.0, 16.0, 3500.0, 5000.0) : midDb < 20.0 ? 5000.0 : lerp(midDb, 20.0, 26.0, 5000.0, (double)autoMax_);
+    return std::max((double)autoMin_, 100.0 * std::round(cap / 100.0));
 }
 
 void SyncAm::applyWide_() {

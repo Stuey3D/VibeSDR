@@ -2594,6 +2594,14 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       }
       // ★★ V12 where the AUTO key is drawn — the server's list, never ours (bwAuto.ts)
       if (s.autoBwModes) { autoBwModesSrv = s.autoBwModes; syncBw(); }
+      // ★★★ b103 the AUTO style: present = this server has the choice. The listener's remembered style wins (said again)
+      if (typeof s.autobwStyle === 'number') {
+        srvAutoStyle = s.autobwStyle;
+        const want = prefs().autobwStyle;
+        if (typeof want === 'number' && want !== s.autobwStyle && Date.now() - (recentPress.get('autoStyleSeg') || 0) > 4000) spec?.setAutoBwStyle(want);
+        else setSegmentTo('autoStyleSeg', 'abs', s.autobwStyle);
+        syncAutoStyleRow();
+      }
       restateAutoBw(typeof s.autobw === 'boolean' ? s.autobw : undefined);   // ★★ b101 the listener's remembered AUTO
       // ★ The RSP front-end notches, which are sticky in exactly the same way and were the
       //   other half of the same report. Absent = the server has no opinion; leave the
@@ -7082,7 +7090,14 @@ function binWantNow(): { am: boolean; iq: boolean } {
   return binauralWant({ am: p.binAm, iq: p.binIq }, binSrv);
 }
 /** Which rows are drawn — every spectrum frame (the mode may have changed), so cheap; data-offered tells the tutorial. */
+/** ★★★ b103 the AUTO BW style row: the AM family and SSB voice, on a server that reports the style */
+let srvAutoStyle: number | undefined;
+const AUTO_STYLE_MODES = new Set(['am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb']);   // AM family + SSB voice
+function syncAutoStyleRow() {
+  setHidden(document.getElementById('autoStyleRow'), srvAutoStyle === undefined || !AUTO_STYLE_MODES.has(String(spec?.mode ?? '')));
+}
 function syncBinauralRows() {
+  syncAutoStyleRow();
   syncBinTuneRow();   // ★★ b101 Binaural Tuning: wherever this page plays the audio itself
   const r = binauralRows(binSrv, String(spec?.mode ?? ''));
   const am = document.getElementById('binAmRow'), iq = document.getElementById('binIqRow');
@@ -21882,6 +21897,8 @@ function buildMenu() {
     syncBw();
   }, 'autobw', srvAutoBw ?? false, /*pushOnInit=*/false, () => 'AUTO');
   segment('deemphSeg', 'tau', (us) => spec!.setDeemph(us * 1e-6), 'deemph');
+  // ★★★ b103 AUTO BANDWIDTH STYLE — the listener's, remembered (autobwStyle) and said again to a server that differs
+  segment('autoStyleSeg', 'abs', (v) => spec!.setAutoBwStyle(v), 'autobwStyle');
 
   // ★★ UNCOMPRESSED AUDIO — the one control in this panel that is NOT a live setter. Every
   // other row talks to the shim's DSP over the open socket; the codec is a query parameter

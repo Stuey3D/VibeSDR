@@ -26,6 +26,7 @@
 #include <functional>
 #include <vector>
 #include <string>
+#include "width_shelf.h" // ★★★ b103 binaural width treble cut (header-only)
 #include "hiss_ease.h"   // ★★ b101 hiss ease (header-only — no build list to touch)
 #include "binaural_coherence.h"   // ★★ b102 the Binaural AM coherence hiss filter
 #include "loudness_leveller.h"    // ★★ b102 the AM family's programme loudness leveller (header-only)
@@ -3142,6 +3143,12 @@ public:
      *  that side's own edge). Each copy is at the DSB output's own level, so (L + R) / 2 is exactly SAM's plain mono. Off:
      *  byte-for-byte the shipping detector. Any thread before process(); the pipeline sets it while it builds the chain. */
     void setBinaural(bool on) { binaural_ = on; }
+    /** ★★★ b103 AUTO BANDWIDTH STYLE (Stuart 12-06, promised on Discord): 0 = DEFAULT (b102's behaviour, exactly),
+     *  1 = CLEANER (prefers 3–5 kHz; wide only on a rock-solid station), 2 = FIDELITY (stays wide and rides the fades;
+     *  still cuts for a neighbour, a spur or a carrier). Every style keeps the walls and SAM's per-side cuts. Any thread
+     *  (read at the next decision). */
+    void setAutoStyle(int s) { autoStyle_ = s < 0 || s > 2 ? 0 : s; }
+    int autoStyle() const { return autoStyle_; }
     bool binaural() const { return binaural_; }
 private:
     struct Biq { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
@@ -3182,8 +3189,11 @@ private:
     double edgeUnderWall_(double wall, int nb) const;
     void spurEdges_(int nb, double* e) const;
     void snapToWall_(int sd, double e);
+    static constexpr double kFidelityFloorHz = 4000.0;   // ★★★ b103 FIDELITY: the noise edge never under 4 kHz (walls still may)
     static constexpr double kNoiseFloorHz = 3000.0;   // the noise edge's floor (walls keep autoMin_'s 2.5 kHz); Stuart 12-03: "say 3K"
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
+    int autoStyle_ = 0;   // ★★★ b103 setAutoStyle
+    double styleCap_(double midDb) const;   // ★★★ b103 CLEANER's ceiling by the station's strength
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
     LpCut lpS_, lpYI_, lpYQ_;               // the audio cut (coherent family) / the symmetric RF cut on y (envelope, stereo)
@@ -3379,6 +3389,11 @@ public:
      *  audio (Stuart 12-02: SSB AUTO cut a weak WEFAX chart's 2175–2275 Hz phasing to 2000 Hz → the chart started 11 lines
      *  late, its header gone). Applied at once if the cut now lies inside it. */
     void setKeep(float loHz, float hiHz);
+    /** ★★★ b103 the AUTO style (Stuart 12-06: "the aggressive setting can also apply to SSB voice too, they can narrow if
+     *  lots of noise or weak signals"): 1 = CLEANER — a top band must follow the voice more firmly to be kept
+     *  (kSsbCorrThrClean), so hissy / weak voice narrows towards the 2 kHz floor and strong speech stays wide. 0 and 2
+     *  are b102's SSB exactly. CW untouched. DSP thread. */
+    void setStyle(int s) { style_ = s; }
     /** ★★★ b101 (Stuart 12-04) SSB AUTO MAY OPEN PAST THE LISTENER'S TOP — anywhere but an amateur band (the server
      *  decides: RxPipeline::setAutoPassbandOpen). The pipeline then demodulates to a wider width (the measurement
      *  ceiling, configure/setUserHi) and this is the LISTENER'S top: where AUTO starts, where it falls back with nothing
@@ -3396,6 +3411,7 @@ private:
     bool fadeHoldOn_ = false;
     double base_ = 0.0;
     int openVotes_ = 0; float openHi_ = 0.0f;
+    int style_ = 0;   // ★★★ b103 setStyle
     int nMeas_ = 0;   // SSB frames taken into the moments since the last retune (= frames_ unless opened)   // ★★★ b101 widening above the base, confirmed (propose_)
     /** The listener's own top: base_ when it is under the ceiling, else the ceiling (userHi_) — no difference at all. */
     double baseHi_() const { return base_ > 0.0 && base_ < userHi_ - 1.0 ? base_ : userHi_; }
@@ -4145,6 +4161,10 @@ public:
     /*  ★★★ b101: in the AM family AUTO CHOOSES THE WIDTH (SyncAm::setAutoRange, 2.5…9 kHz a side; ECSS 2.5…6 kHz), so
      *  switching it rebuilds the chain: ON builds AUTO's own channel (±10 kHz, ECSS ±6.5 kHz — wide enough to SEE a
      *  neighbour, the cut is SyncAm's), OFF builds the listener's width again. */
+    /** ★★★ b103 AUTO BANDWIDTH STYLE — SyncAm::setAutoStyle (0 DEFAULT, 1 CLEANER, 2 FIDELITY). The listener's own; applied
+     *  to the detector (and the binaural pair's) at the next block. Any thread. */
+    void setAmAutoStyle(int s) { amAutoStyle_.store(s < 0 || s > 2 ? 0 : s, std::memory_order_relaxed); }
+    int amAutoStyle() const { return amAutoStyle_.load(std::memory_order_relaxed); }
     void setAmAutoBandwidth(bool on) {
         const bool was = amAutoBw_.exchange(on, std::memory_order_relaxed);
         if (was != on && isAmFamily(mode_)) dirty_ = true;
@@ -4495,6 +4515,7 @@ private:
     std::atomic<bool> binPair_{false};
     bool binPairActive_ = false;
     std::unique_ptr<SyncAm> syncP_;
+    WidthShelf widthS_, widthP_;   // ★★★ b103 the binaural width's treble cut: own pipeline / the pair (DSP thread)
     Agc agcP_;
     std::unique_ptr<RationalResampler> resampPL_, resampPR_;
     std::vector<float> pairL_, pairR_, pairLink_, pairOutL_, pairOutR_, pairIlv_;
@@ -4546,6 +4567,7 @@ private:
     std::atomic<int> mainsGrid_{50}, mainsActive_{0};
     bool mainsLive_ = false;
     int mainsRate_ = 0;
+    void widthStep_(WidthShelf& w, float* l, float* r, int n);   // ★★★ b103
     void mainsStep_(float* l, float* r, int n);
     bool lastAmStereo_ = false;
     std::unique_ptr<FmDemod> fm_;
@@ -4743,6 +4765,7 @@ private:
     //   take this path without more work — see applySmoothBandwidth().
     std::atomic<bool> bwReq_{false};         // control thread asked for an absorbable width
     double chainBwLo_ = 0.0, chainBwHi_ = 0.0;   // the band the chain was BUILT for
+    std::atomic<int> amAutoStyle_{0};              // ★★★ b103 setAmAutoStyle
     bool amAutoChain_ = false;                     // ★ b101 the chain is AM-family AUTO's (setAmAutoBandwidth)
     double lastTrans_ = 0.0;                 // normalised transition of the selectivity filter
     double lastFs_    = 0.0;                 // the rate that filter runs at

@@ -17,6 +17,7 @@ constexpr double kSsbBandHz  = 100.0;     // SSB measurement band
 constexpr double kSsbHiFloor = 2000.0;    // the top is never cut below this
 constexpr double kSsbLoCeil  = 300.0;     // …and the bottom never above this
 constexpr double kSsbCorrThr = 0.15;      // a band "belongs to this voice" at this envelope correlation (see the doc)
+constexpr double kSsbCorrThrClean = 0.30; // ★★★ b103 CLEANER's top bands: twice the bar — a noise-filled band's correlation falls
 constexpr double kCwSearchHz = 250.0;     // the tone is looked for this far either side of the beat note
 constexpr double kCwHalfHz   = 150.0;     // ±150 Hz around it
 constexpr float  kCwPeakOver = 4.0f;      // 6 dB over the median bin
@@ -268,8 +269,9 @@ void AutoPassband::decideSsb_() {
      *  kept because the band below it was this voice's. Two in a row is as robust against one noisy band. */
     const int topFloor = (int)(kSsbHiFloor / kSsbBandHz);
     double hi = std::min(userHi_, kSsbHiFloor);
+    const double thrTop = style_ == 1 ? kSsbCorrThrClean : kSsbCorrThr;   // ★★★ b103 the style (setStyle)
     for (int b = nBands_ - 1; b >= topFloor; --b)
-        if (rho[(size_t)b] >= kSsbCorrThr && rho[(size_t)b - 1] >= kSsbCorrThr) { hi = std::min(userHi_, (b + 1) * kSsbBandHz + 75.0); break; }
+        if (rho[(size_t)b] >= thrTop && rho[(size_t)b - 1] >= thrTop) { hi = std::min(userHi_, (b + 1) * kSsbBandHz + 75.0); break; }
     double lo = lowEdge_(rho, std::getenv("VIBE_APB_DEBUG") != nullptr);   // ★★★ b102 open unless something is in the way
     if (std::getenv("VIBE_APB_DEBUG")) {
         std::fprintf(stderr, "[apb] vc %.2f rho:", vc);

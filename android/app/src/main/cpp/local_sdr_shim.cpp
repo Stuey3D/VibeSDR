@@ -4756,6 +4756,7 @@ static std::atomic<bool>     g_nfmVoiceShared{true};
  *     really messy and noisy". It declines to act on anything that is not FM broadcast and on
  *     anything with no pilot to measure, so the default costs a non-FM listener nothing. */
 static std::atomic<bool>     g_autoBwOn{true};
+static std::atomic<int>      g_autoBwStyle{0};   // ★★★ b103 the shared pipeline's AUTO style (`autobwstyle`)
 /* ★★ V12 THE PASSBAND AUTO (AM family, SSB, CW — vibedsp amAutoBw_) ON THE SHARED PIPELINE: ITS OWN FLAG, OFF BY DEFAULT
  *  (Stuart, 2026-10-31: "a new untested option and I didn't even realise we could get it working on SSB"). The AUTO key
  *  still shows wherever the mode supports it, so a listener can switch it on. FM's TEF-style auto above keeps its own
@@ -11701,6 +11702,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /** ★★ V12 THIS LISTENER'S AUTO (bandwidth) — the AUTO key by the passband sliders. Per listener where each has
          *  their own pipeline; ON for a new listener (a joiner inherits nobody's choice). See the `autobw` handler. */
         std::atomic<bool> autoBwOn{false};   // ★★ OFF by default (2026-10-31) — see g_autoBwPassOn
+        std::atomic<int> autoBwStyle{0};     // ★★★ b103 this listener's AUTO style (0 DEFAULT, 1 CLEANER, 2 FIDELITY) — `autobwstyle`
         /** ★★ b101 THIS LISTENER'S HISS EASE (vibedsp/hiss_ease.h; the `agcnew` handler: AGC New / Old) — ON for a new listener: a clean
          *  signal is untouched by it, so the default costs nobody anything. Re-applied on every rebuild below. */
         std::atomic<bool> hissOn{true};
@@ -12969,6 +12971,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★ b102 (Stuart 12-05: "auto BW is killing DRM … it shouldnt be active on drm mode") DRM rides the AM channel
             //     (paramsFor: ModeParams::AM), so AM AUTO narrowed the IQ its OFDM receiver is fed. Never on DRM.
             c->rx->setAmAutoBandwidth(c->autoBwOn.load() && c->mode != "drm");   // ★ V12 this listener's AUTO (AM family, SSB, CW)
+            c->rx->setAmAutoStyle(c->autoBwStyle.load());   // ★★★ b103 re-applied on every rebuild
             { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h));   // ★★★ b101 (pktTapSync)
               c->rx->setHissEaseHold(decoderHoldsHiss(h)); }   // ★★ b101 the hiss ease stands aside for any decoder
             c->rx->setHissEase(c->hissOn.load() && c->mode != "freedv");   // ★★ b101 this listener's AGC New (never a modem's input)
@@ -29703,6 +29706,26 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LocalSdrShim::instance().broadcastHwInfo();
             return;
         }
+        if (type == "autobwstyle") {
+            /* ★★★ b103 AUTO BANDWIDTH STYLE (Stuart 12-06): {"type":"autobwstyle","v":0|1|2} — DEFAULT / CLEANER / FIDELITY,
+             *  the AM family's AUTO (SyncAm::setAutoStyle). Per listener where each has their own pipeline; on the one shared
+             *  pipeline it is the dial's, like the AUTO switch itself (broadcast in hwinfo). */
+            int v = 0;
+            { const size_t k = msg.find("\"v\""); if (k != std::string::npos) { const size_t c2 = msg.find(':', k); if (c2 != std::string::npos) v = std::atoi(msg.c_str() + c2 + 1); } }
+            if (v < 0 || v > 2) v = 0;
+            if (auto dsp = dspFor(sock)) {
+                dsp->autoBwStyle.store(v);
+                if (dsp->rx) dsp->rx->setAmAutoStyle(v);
+                LOGI("listener DSP: auto bandwidth style %d", v);
+                sendHwInfo(sock);
+                return;
+            }
+            g_autoBwStyle.store(v, std::memory_order_relaxed);
+            rx.setAmAutoStyle(v);
+            LOGI("auto bandwidth style: %d", v);
+            LocalSdrShim::instance().broadcastHwInfo();
+            return;
+        }
         if (type == "ims") {
             logDsp("IMS stereo", jsonOn(msg));
             perListener(&vibedsp::RxPipeline::setIms, &ClientDsp::imsOn, &imsOn, jsonOn(msg));
@@ -30574,6 +30597,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★ …and on the shared pipeline, the AUTO of the dial's current mode (WFM's or the passband's — g_autoBwPassOn)
         j += std::string(",\"autobw\":") + ((myDsp ? myDsp->autoBwOn.load() : sharedAutoBwNow()) ? "true" : "false")
            + ",\"autobwHz\":" + std::to_string(g_autoBwNowHz.load());
+        // ★★★ b103 the AUTO style — its presence also tells a client this server has the choice (no dead control on an older one)
+        j += ",\"autobwStyle\":" + std::to_string(myDsp ? myDsp->autoBwStyle.load() : g_autoBwStyle.load());
         /* ★★ V12 WHERE AUTO CAN ACT, BY MODE — the AUTO key by the passband sliders is drawn only in these (the app
          *  and the web client hold no list of their own: feedback_app_no_hardcoded_settings). WFM's auto is the
          *  shim's TEF-style one on the shared pipeline, so it is listed only where there is no per-listener DSP.

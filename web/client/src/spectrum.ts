@@ -184,6 +184,7 @@ export interface RdsExt {
    *  (Hz). Carried beside mpxSnr because that is the figure that decides it. */
   autobw?: boolean;
   autobwHz?: number;
+  autobwStyle?: number;   // ★★★ b103
   /** ★ What IMS's multipath suppression is asking of the L-R corner (Hz); 0 = not acting, or the
    *  noise curve had already asked for narrower, in which case IMS is not the reason for it. */
   imsBlend?: number;
@@ -656,6 +657,7 @@ export interface SpectrumCallbacks {
     /** ★ TEF-style automatic demodulator bandwidth, and the width it has settled on (Hz). */
     autobw?: boolean;
     autobwHz?: number;
+    autobwStyle?: number;   // ★★★ b103
     /** ★★ V12 the modes this server's AUTO (bandwidth) can act on, for this listener (bwAuto.ts); [] = older server. */
     autoBwModes?: string[];
     imsBlend?: number;
@@ -2119,6 +2121,7 @@ export class SpectrumClient {
              *    comment above this callback says, and the renderer leaves the control alone. */
             autobw:   typeof msg.autobw === 'boolean' ? msg.autobw : undefined,
             autobwHz: typeof msg.autobwHz === 'number' ? msg.autobwHz : undefined,
+            autobwStyle: typeof msg.autobwStyle === 'number' ? msg.autobwStyle : undefined,   // ★★★ b103
             autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn
             nrStrength: typeof msg.nrStrength === 'number' ? msg.nrStrength : undefined,
             nrAuto:   typeof msg.nrAuto   === 'boolean' ? msg.nrAuto   : undefined,
@@ -3028,6 +3031,7 @@ export class SpectrumClient {
   /** ★ The tuner's IF filter in Hz; 0 = librtlsdr's automatic choice. RTL only. */
   /** ★ TEF6686-style automatic demodulator bandwidth. FM broadcast only; server-wide. */
   setAutoBw(on: boolean) { this._send({ type: 'autobw', on }); }
+  setAutoBwStyle(v: number) { this._send({ type: 'autobwstyle', v }); }   // ★★★ b103 0 DEFAULT, 1 CLEANER, 2 FIDELITY
   setTunerBandwidth(hz: number) { if (this.adsbHeld || this.ismHeld || this.aisHeld || this.ndbHeld || this.vorHeld) return; this._send({ type: 'tunerbw', value: Math.round(hz) }); }
   setHwDirectSampling(v: 0 | 1 | 2) { this._send({ type: 'directSampling', value: v }); }
   /** ★ The owner's AUTOMATIC crossover — admin-gated server side, because unlike direct sampling
