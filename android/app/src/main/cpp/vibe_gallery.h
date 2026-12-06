@@ -33,6 +33,7 @@
 //    is never written into an item.
 #pragma once
 #include <algorithm>
+#include <map>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
@@ -222,6 +223,46 @@ private:
  *  it around its forwarded call to a gallery tap, so a chart or message the tap has just saved is matched to the live item it
  *  was. Null (everywhere else) = nobody; nothing changes for any other writer. */
 inline std::vector<std::string>*& addedNames() { static thread_local std::vector<std::string>* v = nullptr; return v; }
+/** ★★★ b102 LATE NAMES (Stuart 12-06: an SSTV came in live, he watched it, then "Reception stopped and it was not kept" —
+ *  and it WAS in the gallery). b101-bg-stall moved a background picture's save off the decode thread (the TapFinisher),
+ *  where addedNames is not listened to, so the live item heard nothing and called itself not kept a moment before the save
+ *  landed. Now the tap numbers each save it hands over (`posted`), the finisher reports what came of it (the name, or ""
+ *  when it was dropped), and the live view's item waits for THAT save's word — whichever side arrives first. */
+struct LateNames {
+    std::mutex m;
+    uint64_t posted = 0;                                                     ///< saves handed to the finisher (this tee's)
+    std::map<uint64_t, std::function<void(const std::string&)>> waiting;   ///< save № → its live item's answer
+    std::map<uint64_t, std::string> early;                                  ///< saves that finished before anyone waited
+    /** The finisher thread: save `seq` came to `name` ("" = not kept). */
+    void report(uint64_t seq, const std::string& name) {
+        std::function<void(const std::string&)> f;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            auto it = waiting.find(seq);
+            if (it == waiting.end()) {
+                early[seq] = name;
+                while (early.size() > 32) early.erase(early.begin());   // ★ a save nobody is watching for: forgotten, bounded
+                return;
+            }
+            f = std::move(it->second); waiting.erase(it);
+        }
+        f(name);
+    }
+    /** The live view: call `f` with save `seq`'s outcome — now when it is already known, else when it comes. */
+    void await(uint64_t seq, std::function<void(const std::string&)> f) {
+        std::string name; bool known = false;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            auto it = early.find(seq);
+            if (it != early.end()) { name = it->second; early.erase(it); known = true; }
+            else waiting[seq] = std::move(f);
+        }
+        if (known) f(name);
+    }
+    uint64_t postedNow() { std::lock_guard<std::mutex> lk(m); return posted; }
+};
+/** Who hears of a save handed off THIS thread (set by the live view's tee around its forwarded call, like addedNames). */
+inline std::shared_ptr<LateNames>*& lateNames() { static thread_local std::shared_ptr<LateNames>* v = nullptr; return v; }
 /** A decoder tap's origin for a start on THIS thread: "background" inside an UnattendedStart (its profile filled in),
  *  else "live" — a listener's. */
 inline void stampStartOrigin(Meta& m) {

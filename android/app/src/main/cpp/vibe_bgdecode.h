@@ -503,7 +503,17 @@ private:
         // ★★★ b101-bg-stall the slow half (repair, alignment, noise test, PNG, disk) off this thread — see TapFinisher
         auto res = out_; gallery::Store* st = &store_;
         auto job = std::make_shared<Out>(std::move(o));
-        TapFinisher::shared().post([job, res, st] { writeOut_(std::move(*job), res, *st); });
+        // ★★★ b102 LATE NAMES (vibe_gallery.h): a live view watching this picture hears what its save came to, from here
+        std::shared_ptr<gallery::LateNames> late; uint64_t seq = 0;
+        if (auto* lp = gallery::lateNames()) if ((late = *lp)) { std::lock_guard<std::mutex> lk(late->m); seq = ++late->posted; }
+        TapFinisher::shared().post([job, res, st, late, seq] {
+            std::vector<std::string> got;
+            std::vector<std::string>*& slot = gallery::addedNames();
+            std::vector<std::string>* prev = slot; slot = &got;
+            writeOut_(std::move(*job), res, *st);
+            slot = prev;
+            if (late) late->report(seq, got.empty() ? std::string() : got.back());
+        });
     }
     /** ★★★ b101-bg-stall what a save hands its slow half: the picture and everything said about it at its end. */
     struct Out {

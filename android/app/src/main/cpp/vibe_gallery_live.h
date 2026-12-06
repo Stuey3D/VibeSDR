@@ -598,14 +598,29 @@ private:
         std::vector<std::string>*& slot = gallery::addedNames();
         std::vector<std::string>* prev = slot;
         slot = &added;
+        std::shared_ptr<gallery::LateNames>*& lslot = gallery::lateNames();   // ★★★ b102 …and saves handed off this thread
+        std::shared_ptr<gallery::LateNames>* lprev = lslot;
+        lslot = &late_;
+        postedBefore_ = late_->postedNow();
         f();
+        postedAfter_ = late_->postedNow();
+        lslot = lprev;
         slot = prev;
     }
     /** A name the gallery's tap saved outside any boundary we saw: it was the current picture. */
     void claim_(const std::vector<std::string>& added) { if (!added.empty() && cur_) close_(added); }
     void close_(const std::vector<std::string>& added) {
         if (!cur_) return;
-        if (!added.empty()) cur_->done(added.back(), cur_->title()); else cur_->ended();
+        if (!added.empty()) cur_->done(added.back(), cur_->title());
+        else if (postedAfter_ > postedBefore_) {
+            // ★★★ b102 LATE NAMES: the tap handed this picture's save to the finisher during this call — not "not kept"
+            //     until that save says so (vibe_gallery.h). The view keeps the picture, saying it is being saved.
+            ItemPtr it = cur_;
+            it->setPhase("saving");
+            const std::string title = it->title();
+            late_->await(postedAfter_, [it, title](const std::string& nm) { if (nm.empty()) it->ended(); else it->done(nm, title); });
+            postedBefore_ = postedAfter_;   // ★ one save, one item
+        } else cur_->ended();
         cur_.reset();
     }
     std::string freqWords_() const { return gallery::freqText(meta_.freqHz); }
@@ -783,6 +798,8 @@ private:
     bool cleanHave_ = false, cleanOn_ = false, cleanActive_ = false; std::string cleanNote_;
     // NAVTEX
     std::deque<Waiting> awaiting_;
+    std::shared_ptr<gallery::LateNames> late_ = std::make_shared<gallery::LateNames>();   // ★★★ b102 saves made off-thread
+    uint64_t postedBefore_ = 0, postedAfter_ = 0;
     std::string tail_, header_;
     bool named_ = false, locked_ = false;
     int64_t lastText_ = 0;

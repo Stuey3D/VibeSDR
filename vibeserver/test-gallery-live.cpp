@@ -325,11 +325,49 @@ static void testSnrAverage() {
     for (int i = 0; i < 50; i++) b->noteSnr(14.0);
     ok(std::fabs(b->snrAvgNow() - 14.0) < 0.01, "a steady 14 dB reads 14");
 }
+/** ★★★ b102 LATE NAMES (Stuart 12-06, the RX888: a BACKGROUND SSTV watched live to the end, then "Reception stopped and it
+ *  was not kept" — and it was in the gallery). A background tap saves off the decode thread (b101-bg-stall); the live item
+ *  must wait for that save's word: done when it was kept, ended only when the finisher dropped it. */
+static void testSstvBackgroundOffThread() {
+    std::printf("── SSTV in BACKGROUND (saved off-thread): complete → done, never \"not kept\"; a false start → ended\n");
+    galive::registry().reset();
+    const std::string dir = tmpDir("sstvbg");
+    gallery::Store s; s.setDir(dir); s.setLimitBytes(50u << 20);
+    gallery::Meta m; m.kind = "sstv"; m.origin = "background"; m.freqHz = 14230000; m.mode = "usb";
+    auto t = bg::makeLiveGalleryTap(s, m, nullptr, nullptr, "", true);
+    auto lt = std::dynamic_pointer_cast<galive::LiveTap>(t);
+    std::vector<uint8_t> f{ 0x07 }; be32(f, 320); be32(f, 256); t->frame(f.data(), f.size());
+    auto it = lt->current();
+    for (uint32_t y = 0; y < 256; y++) {
+        std::vector<uint8_t> l{ 0x01 }; be32(l, y); be32(l, 320);
+        for (uint32_t x = 0; x < 320; x++) { l.push_back((uint8_t)x); l.push_back((uint8_t)y); l.push_back((uint8_t)(x ^ y)); }
+        t->frame(l.data(), l.size());
+    }
+    const uint8_t done[5] = { 0x05, 0, 0, 0, 0 };
+    t->frame(done, 5);
+    ok(it && it->state() != galive::State::Ended, "at the picture's end, before the save lands: NOT called not kept");
+    TapFinisher::shared().drain();
+    const std::string saved = newestName(s, "sstv");
+    ok(!saved.empty() && it && it->state() == galive::State::Done && it->savedName() == saved,
+       "once the finisher saved it: the live item is DONE and is that item (" + saved + ")");
+    galive::Item::Cursor c;
+    ok(it && has(it->catchUp(c, 1 << 30), "\"t\":\"done\""), "the viewer is told done, not ended");
+    // a false start: nothing to save → ended (at once, or when the finisher says so)
+    std::vector<uint8_t> f2{ 0x07 }; be32(f2, 320); be32(f2, 256); t->frame(f2.data(), f2.size());
+    auto it2 = lt->current();
+    for (uint32_t y = 0; y < 10; y++) { std::vector<uint8_t> l{ 0x01 }; be32(l, y); be32(l, 320); l.resize(9 + 960, 80); t->frame(l.data(), l.size()); }
+    t->finish(true);
+    TapFinisher::shared().drain();
+    ok(it2 && it2->state() == galive::State::Ended, "10 lines then cut off: ENDED");
+    rmTree(dir);
+}
+
 int main() {
     testSnrAverage();
     testWefax();
     testListenerWefaxNoise();
     testSstv();
+    testSstvBackgroundOffThread();
     testNavtex();
     testShared();
     testGate();
