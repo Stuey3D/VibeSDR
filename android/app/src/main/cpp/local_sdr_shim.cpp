@@ -4756,7 +4756,6 @@ static std::atomic<bool>     g_nfmVoiceShared{true};
  *     really messy and noisy". It declines to act on anything that is not FM broadcast and on
  *     anything with no pilot to measure, so the default costs a non-FM listener nothing. */
 static std::atomic<bool>     g_autoBwOn{true};
-static std::atomic<int>      g_autoBwStyle{0};   // ★★★ b103 the shared pipeline's AUTO style (`autobwstyle`)
 /* ★★ V12 THE PASSBAND AUTO (AM family, SSB, CW — vibedsp amAutoBw_) ON THE SHARED PIPELINE: ITS OWN FLAG, OFF BY DEFAULT
  *  (Stuart, 2026-10-31: "a new untested option and I didn't even realise we could get it working on SSB"). The AUTO key
  *  still shows wherever the mode supports it, so a listener can switch it on. FM's TEF-style auto above keeps its own
@@ -29708,8 +29707,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         if (type == "autobwstyle") {
             /* ★★★ b103 AUTO BANDWIDTH STYLE (Stuart 12-06): {"type":"autobwstyle","v":0|1|2} — DEFAULT / CLEANER / FIDELITY,
-             *  the AM family's AUTO (SyncAm::setAutoStyle). Per listener where each has their own pipeline; on the one shared
-             *  pipeline it is the dial's, like the AUTO switch itself (broadcast in hwinfo). */
+             *  the AM family's (and SSB's) AUTO. ONLY where this listener has their own pipeline — see below. */
             int v = 0;
             { const size_t k = msg.find("\"v\""); if (k != std::string::npos) { const size_t c2 = msg.find(':', k); if (c2 != std::string::npos) v = std::atoi(msg.c_str() + c2 + 1); } }
             if (v < 0 || v > 2) v = 0;
@@ -29720,10 +29718,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 sendHwInfo(sock);
                 return;
             }
-            g_autoBwStyle.store(v, std::memory_order_relaxed);
-            rx.setAmAutoStyle(v);
-            LOGI("auto bandwidth style: %d", v);
-            LocalSdrShim::instance().broadcastHwInfo();
+            /* ★★★ NEVER ON A SHARED PIPELINE (Stuart 12-06: "the auto BW tuning should not be on shared VFO servers as it
+             *  effects all users"). One listener's style would change everyone's audio, so the shared pipeline stays at
+             *  DEFAULT and is not offered the choice (hwinfo omits autobwStyle there). An older / stray client's message
+             *  is ignored. */
+            LOGI("auto bandwidth style %d ignored: shared pipeline (DEFAULT for everyone)", v);
             return;
         }
         if (type == "ims") {
@@ -30598,7 +30597,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         j += std::string(",\"autobw\":") + ((myDsp ? myDsp->autoBwOn.load() : sharedAutoBwNow()) ? "true" : "false")
            + ",\"autobwHz\":" + std::to_string(g_autoBwNowHz.load());
         // ★★★ b103 the AUTO style — its presence also tells a client this server has the choice (no dead control on an older one)
-        j += ",\"autobwStyle\":" + std::to_string(myDsp ? myDsp->autoBwStyle.load() : g_autoBwStyle.load());
+        if (myDsp) j += ",\"autobwStyle\":" + std::to_string(myDsp->autoBwStyle.load());   // ★★★ only where it is this listener's own
         /* ★★ V12 WHERE AUTO CAN ACT, BY MODE — the AUTO key by the passband sliders is drawn only in these (the app
          *  and the web client hold no list of their own: feedback_app_no_hardcoded_settings). WFM's auto is the
          *  shim's TEF-style one on the shared pipeline, so it is listed only where there is no per-listener DSP.

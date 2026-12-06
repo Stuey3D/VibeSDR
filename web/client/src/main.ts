@@ -2595,6 +2595,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // ★★ V12 where the AUTO key is drawn — the server's list, never ours (bwAuto.ts)
       if (s.autoBwModes) { autoBwModesSrv = s.autoBwModes; syncBw(); }
       // ★★★ b103 the AUTO style: present = this server has the choice. The listener's remembered style wins (said again)
+      // ★★★ absent on a shared pipeline (one listener's style would be everyone's) — the row hides there
+      if (typeof s.autobwStyle !== 'number' && srvAutoStyle !== undefined && typeof s.autobw === 'boolean') { srvAutoStyle = undefined; syncAutoStyleRow(); }
       if (typeof s.autobwStyle === 'number') {
         srvAutoStyle = s.autobwStyle;
         const want = prefs().autobwStyle;
