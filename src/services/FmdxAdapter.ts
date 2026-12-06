@@ -17,6 +17,7 @@ import type {
 } from './SDRBackend';
 import { NativeModules } from 'react-native';
 import { FMDX_TUNE_LO, FMDX_TUNE_HI } from '../constants/fmBand';
+import { FMDX_AM_TOP } from '../utils/fmdxBands';
 import { USER_AGENT } from '../constants/version';
 import { guard, guardJson, noteFault } from './faultLog';
 import { cleanText } from '../utils/safeText';
@@ -327,7 +328,10 @@ export class FmdxAdapter implements SDRBackend {
     this.cb.onStatus(this.getStatus());
     if (state.sig) this.cb.onSMeter?.(state.sig);   // dBf (tuner labels accordingly)
     // Feed the shared station-name path too (now-playing / VTS).
-    this.cb.onMetadata?.({ stationName: ps || undefined, text: rt || undefined, badge: 'RDS', stereo: state.stereo });
+    // ★ AM (below 30 MHz — the tuner switches by itself, discussion #80) has no RDS to badge.
+    const am = freqHz < FMDX_AM_TOP;
+    this.cb.onMetadata?.({ stationName: ps || undefined, text: rt || undefined, badge: am ? undefined : 'RDS',
+                           stereo: am ? false : state.stereo });
   }
 
   // ── Control ─────────────────────────────────────────────────────────────────
@@ -411,16 +415,19 @@ export class FmdxAdapter implements SDRBackend {
       // tunerName = where the RECEIVER is. Every txInfo distance is measured from
       // here, so without it "46 km" is a number with no origin.
       const tunerName = j?.tunerName != null ? String(j.tunerName).trim() : undefined;
-      this.cb.onFmdxInfo?.({ antennas, bwSwitch: !!j?.bwSwitch, tunerName });
+      const lonN = parseFloat(j?.qthLongitude);
+      const lon = Number.isFinite(lonN) && Math.abs(lonN) <= 180 ? lonN : undefined;
+      this.cb.onFmdxInfo?.({ antennas, bwSwitch: !!j?.bwSwitch, tunerName, lon });
     }).catch(() => {});
   }
 
   getStatus(): SDRStatus {
     return {
       frequency:     this.freq,
-      mode:          'wfm',
-      bandwidthLow:  -100_000,
-      bandwidthHigh:  100_000,
+      // ★ Below 30 MHz the server's tuner is in AM (it switches by itself — discussion #80).
+      mode:          this.freq < FMDX_AM_TOP ? 'am' : 'wfm',
+      bandwidthLow:  this.freq < FMDX_AM_TOP ? -5_000 : -100_000,
+      bandwidthHigh: this.freq < FMDX_AM_TOP ?  5_000 :  100_000,
       binCount:       0,
       binBandwidth:   0,
       centerHz:       this.freq,

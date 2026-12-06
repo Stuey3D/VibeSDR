@@ -59,11 +59,18 @@ interface Props {
    *  the iPad/Mac's dead space). 1 = today's dial exactly; the gestures are untouched, only label sizes,
    *  tick lengths, row spacing and the label collision gap follow it. */
   scale?: number;
+  /** ★★ MW / SW (GitHub discussion #80): the same dial on an AM band. The narrowest zoom (default 2 MHz, FM's);
+   *  how near a name must be to count as the tuned station (default 60 kHz — on MW a channel is 9 kHz, so ~2.5 kHz);
+   *  and the scale in kHz (the MW dial reads 600 · 900 · 1200, not 0.6 · 0.9 · 1.2). All default to the FM dial exactly. */
+  minSpan?: number;
+  matchHz?: number;
+  khz?: boolean;
 }
 
 const MIN_SPAN = 2_000_000;   // max zoom-in = 2 MHz visible
 
-function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, view, onViewChange, ink, scale = 1 }: Props) {
+function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, view, onViewChange, ink, scale = 1,
+                   minSpan = MIN_SPAN, matchHz = 60_000, khz = false }: Props) {
   const k = scale > 0 ? scale : 1;
   const GREEN      = ink ? `rgba(${ink},1)`    : GREEN_DEF;
   const GREEN_DIM  = ink ? `rgba(${ink},0.28)` : GREEN_DIM_DEF;
@@ -100,7 +107,7 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
       .onUpdate((e) => {
         if (!w) return;
         const s = startView.current; const sp0 = s.hi - s.lo;
-        const sp = Math.max(MIN_SPAN, Math.min(fullSpan, sp0 / e.scale));
+        const sp = Math.max(Math.min(minSpan, fullSpan), Math.min(fullSpan, sp0 / e.scale));
         const focalHz = s.lo + (Math.max(0, Math.min(w, e.focalX)) / w) * sp0;
         onViewChange(clampWin(focalHz - (e.focalX / w) * sp, sp));
       });
@@ -111,7 +118,7 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
     });
     const doubleTap = Gesture.Tap().runOnJS(true).numberOfTaps(2).onEnd(() => onViewChange({ lo: loHz, hi: hiHz }));
     return Gesture.Exclusive(doubleTap, Gesture.Race(tap, Gesture.Simultaneous(pan, pinch)));
-  }, [w, loHz, hiHz, fullSpan, onTune, onViewChange]);
+  }, [w, loHz, hiHz, fullSpan, minSpan, onTune, onViewChange]);
 
   // Scale sits at the TOP; station names cascade DOWN one side (vintage-radio
   // style). Rows step down below the MHz numbers.
@@ -127,18 +134,19 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
 
   // Which learned station are we tuned to (for the highlight)?
   const curKey = useMemo(() => {
-    let best: number | null = null, bestD = 60_000;   // within ~60 kHz
+    let best: number | null = null, bestD = matchHz;   // within ~60 kHz on FM (matchHz)
     for (const s of stations) { const d = Math.abs(s.freqHz - freqHz); if (d < bestD) { bestD = d; best = s.freqHz; } }
     return best != null ? `${best}` : null;
-  }, [stations, freqHz]);
+  }, [stations, freqHz, matchHz]);
 
   // Adaptive scale: pick the finest label step that keeps ≤ ~12 labels across
   // the visible span (2 MHz → 1 → 0.5 → 0.2 → 0.1 as you zoom in). Minor ticks
   // subdivide it. Integer Hz math avoids float drift.
   const ticks = useMemo(() => {
-    if (!Number.isFinite(vLo) || !Number.isFinite(vHi) || vHi <= vLo) return [] as { hz: number; major: boolean }[];
+    if (!Number.isFinite(vLo) || !Number.isFinite(vHi) || vHi <= vLo) return { list: [] as { hz: number; major: boolean }[], labelStep: 1 };
     const span = vHi - vLo;
-    const ladder = [100_000, 200_000, 500_000, 1_000_000, 2_000_000];
+    // ★ The finer rungs only ever win on a span under ~1.2 MHz — an AM dial (MW / zoomed SW); FM's 2 MHz floor never reaches them.
+    const ladder = [1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000];
     let labelStep = 2_000_000;
     for (const s of ladder) { if (span / s <= 12) { labelStep = s; break; } }
     const minorStep = labelStep >= 500_000 ? labelStep / 5 : labelStep / 2;
@@ -147,7 +155,7 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
     for (let f = start; f <= vHi; f += minorStep) {
       out.push({ hz: f, major: f % labelStep === 0 });
     }
-    return out;
+    return { list: out, labelStep };
   }, [vLo, vHi]);
 
   // Every in-range station gets a tick (proof it was saved). NAME labels use
@@ -190,12 +198,14 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
         <View style={[styles.baseline, { top: SCALE_Y, backgroundColor: GREEN_DIM }]} />
 
         {/* Ticks (point down from the scale) + MHz labels beneath */}
-        {w > 0 && ticks.map(({ hz, major }) => {
+        {w > 0 && ticks.list.map(({ hz, major }) => {
           if (!Number.isFinite(hz)) return null;
           const px = x(hz);
           if (px < -18 || px > w + 18) return null;
           const mhz = hz / 1e6;
-          const lbl = Number.isInteger(mhz) ? String(mhz) : mhz.toFixed(1);
+          // ★ FM exactly as before (whole MHz bare, else one place); kHz on the MW dial; a zoomed SW dial to its step.
+          const dp = ticks.labelStep >= 100_000 ? 1 : ticks.labelStep >= 10_000 ? 2 : 3;
+          const lbl = khz ? String(Math.round(hz / 1000)) : Number.isInteger(mhz) ? String(mhz) : mhz.toFixed(dp);
           return (
             <React.Fragment key={`m${hz}`}>
               <View style={{ position: 'absolute', left: px - 0.5, top: SCALE_Y, width: 1, height: Math.round((major ? 12 : 6) * k), backgroundColor: GREEN_DIM }} />

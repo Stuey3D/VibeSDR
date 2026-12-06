@@ -66,6 +66,8 @@ export interface FmdxServerInfo {
    *  txInfo distance is shown: `dist` is measured from the SERVER's QTH, so "46 km"
    *  is meaningless without saying 46 km from WHERE. */
   tunerName?: string;
+  /** The receiver's longitude (/static_data `qthLongitude`) — its ITU region picks the MW raster (9 or 10 kHz). */
+  lon?: number;
 }
 
 export interface ProfileInfo {

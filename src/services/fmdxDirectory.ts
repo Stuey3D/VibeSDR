@@ -65,7 +65,7 @@ function hostKey(url: string): string {
 // One directory fetch serves every FM-DX connect for a while. The list is the
 // same for everyone and changes slowly; re-fetching it per connect would put an
 // HTTP round trip in front of the tuner for nothing.
-let limitCache: { at: number; byHost: Map<string, string> } | null = null;
+let limitCache: { at: number; byHost: Map<string, { bwLimit: string; tuner: string }> } | null = null;
 const LIMIT_TTL_MS = 10 * 60_000;
 
 /**
@@ -77,15 +77,43 @@ const LIMIT_TTL_MS = 10 * 60_000;
  * watching where the radio actually goes.
  */
 export async function fmdxDeclaredRange(baseUrl: string): Promise<{ lo: number; hi: number } | null> {
+  const e = await fmdxDirectoryEntry(baseUrl);
+  return e?.bwLimit ? parseBwLimit(e.bwLimit) : null;
+}
+
+/**
+ * ★★ The server's directory row as far as capability goes (GitHub discussion #80): its `bwLimit` ('' = the owner
+ * has set NO limit) and its `tuner` (the webserver's `device`: 'tef' | 'xdr' | 'sdr' | 'si47xx'). null = not
+ * listed, or the directory is unreachable — then the limit is UNKNOWN, which is not the same as "no limit"
+ * (utils/fmdxBands.ts). Same cache and same never-throws contract as fmdxDeclaredRange.
+ */
+export async function fmdxDirectoryEntry(baseUrl: string): Promise<{ bwLimit: string; tuner: string } | null> {
   try {
     if (!limitCache || Date.now() - limitCache.at > LIMIT_TTL_MS) {
       const list = await fetchFmdxServers();
-      limitCache = { at: Date.now(), byHost: new Map(list.map(s => [hostKey(s.url), s.bwLimit])) };
+      limitCache = { at: Date.now(),
+                     byHost: new Map(list.map(s => [hostKey(s.url), { bwLimit: s.bwLimit, tuner: s.tuner }])) };
     }
-    const raw = limitCache.byHost.get(hostKey(baseUrl));
-    return raw ? parseBwLimit(raw) : null;
+    return limitCache.byHost.get(hostKey(baseUrl)) ?? null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * ★★ An UNLISTED server's own index page — the one other place its limit and device are written (web/index.ejs:
+ * "Limit: X MHz - Y MHz" when a limit is on, and the "Device" block). One plain GET, exactly what a browser visiting
+ * the server does; nothing is tuned. Returns the raw HTML, or '' on any failure (then the limit stays unknown).
+ */
+export async function fetchFmdxIndexHtml(baseUrl: string): Promise<string> {
+  try {
+    const base = baseUrl.replace(/\/+$/, '');
+    const url = /^https?:\/\//.test(base) ? base + '/' : 'http://' + base + '/';
+    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return '';
+    return await res.text();
+  } catch {
+    return '';
   }
 }
 

@@ -36,7 +36,15 @@ import { rgba } from '../constants/faceplate';
 import FreqModal from '../components/FreqModal';
 import FmdxDial, { type DialStation } from '../components/FmdxDial';
 import { dialKeyFor, pruneDial, stampUndatedDial } from '../services/dialSync';
-import { fmdxDeclaredRange } from '../services/fmdxDirectory';
+import { fmdxDirectoryEntry, fetchFmdxIndexHtml, parseBwLimit } from '../services/fmdxDirectory';
+import {
+  fmdxAmReach, learnAm, fmdxBandOf, amBandRange, amSteps, amDefaultStep, clampToReach, fmtFmdxFreq, parseFmdxIndex,
+  FMDX_AM_TOP, type FmdxBand, type HzRange,
+} from '../utils/fmdxBands';
+import { loadActiveEibiCached } from '../services/eibi';
+import { deriveItuRegion, type ServerBookmark } from '../services/stations';
+import { usePersonalBookmarks } from '../hooks/usePersonalBookmarks';
+import { bookmarkDefaultName } from '../utils/bookmarkName';
 import { requestSync } from '../services/cloudSync';
 import { fmdxLayout, LOGO_BOX_COMPACT } from '../constants/fmdxLayout';
 import { useReservedRegions, deckClearance } from '../hooks/useReservedRegions';
@@ -102,6 +110,10 @@ const PTY = [
 const FM_HI = FMDX_TUNE_HI;
 /** Storage key for the per-server extended-band toggle and the learned floor. */
 const extKeyFor = (base: string) => `fmdx_ext:${base}`;
+/** ★★ Storage key for the AM range this server has been SEEN on (utils/fmdxBands.ts rule 2 — discussion #80). */
+const amKeyFor = (base: string) => `fmdx_am:${base}`;
+/** Narrowest dial zoom per band: FM's 2 MHz as ever; ~7 MW channels; 200 kHz of SW. */
+const MIN_SPAN: Record<FmdxBand, number> = { fm: 2_000_000, mw: 60_000, sw: 200_000 };
 /** Best country for flag/logo: transmitter ITU (reliable) → RDS country_iso
  *  (only if a real code, not 'UN'/blank). Returns ISO alpha-2 or ''. */
 function countryOf(st: FmdxState | null): string {
@@ -115,6 +127,15 @@ const FM_STEPS = [1_000, 10_000, 50_000, 100_000, 1_000_000];
 // VFO drum feel — ported from SDRScreen's velocity-adaptive tuning.
 const DRUM_VFO_SENS = 22, VFO_FINE_MULT = 4, VFO_VEL_FINE = 40, VFO_VEL_FAST = 350;
 const pad2 = (n: number) => String(n).padStart(2, '0');
+/** Slide a dial window (span kept) so `f` is inside it and it stays inside `r` — the FM dial's rule, for MW / SW. */
+function slideInto(v: HzRange, f: number, r: HzRange): HzRange {
+  if (v.lo >= r.lo && v.hi <= r.hi && f >= v.lo && f <= v.hi) return v;
+  const sp = Math.min(r.hi - r.lo, Math.max(1, v.hi - v.lo));
+  let lo = f - sp / 2, hi = lo + sp;
+  if (lo < r.lo) { lo = r.lo; hi = lo + sp; }
+  if (hi > r.hi) { hi = r.hi; lo = hi - sp; }
+  return { lo, hi };
+}
 const zulu = () => { const d = new Date(); return `${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}z`; };
 
 // Shared-tuner notice: remind ONCE PER APP RUN (listen session), not once per
@@ -276,12 +297,29 @@ export default function TunerScreen({ route, navigation }: Props) {
   // commands in silence, so it can never prove its own floor by being tuned to.
   // Matched by host, so a manually typed URL that happens to be listed benefits
   // too; anything unlisted returns null and falls back to the learned path.
-  const [declared, setDeclared] = useState<{ lo: number; hi: number } | null>(null);
+  /* ★★★ WHAT THE SERVER SAYS ABOUT ITS LIMIT AND DEVICE (discussion #80 — utils/fmdxBands.ts). The directory row first
+   *  (bwLimit '' = no limit; `tuner` = the device); for a server it does not list, the server's own index page, which
+   *  renders the same two facts. Neither reachable → the limit stays UNKNOWN, which offers nothing on device alone. */
+  const [limitInfo, setLimitInfo] = useState<{ known: boolean; limit: HzRange | null; device: string }>(
+    { known: false, limit: null, device: '' });
   useEffect(() => {
     let live = true;
-    fmdxDeclaredRange(baseUrl).then((r) => { if (live && r) setDeclared(r); }).catch(() => {});
+    (async () => {
+      const d = await fmdxDirectoryEntry(baseUrl);
+      if (!live) return;
+      if (d) {
+        const lim = d.bwLimit ? parseBwLimit(d.bwLimit) : null;
+        setLimitInfo({ known: !d.bwLimit || !!lim, limit: lim, device: d.tuner || '' });
+        return;
+      }
+      const page = parseFmdxIndex(await fetchFmdxIndexHtml(baseUrl));
+      if (live && page) setLimitInfo({ known: true, limit: page.limit, device: page.device });
+    })().catch(() => {});
     return () => { live = false; };
   }, [baseUrl]);
+  /** The FM part of the owner's limit (a limit of 0.144–108 is 64–108 on the FM dial, not an 'EXTENDED 0.1' chip). */
+  const declared = limitInfo.limit && limitInfo.limit.hi > FMDX_TUNE_LO
+    ? { lo: Math.max(limitInfo.limit.lo, FMDX_TUNE_LO), hi: limitInfo.limit.hi } : null;
 
   // A declaration sets the dial outright — including NARROWING it, which is right:
   // a server limited to 100–108 should show 100–108, not 20 MHz it will refuse.
@@ -312,8 +350,45 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  the user tune into a region the owner has told us will be dropped. */
   const bandRef = useRef({ lo: FMDX_TUNE_LO, hi: FM_HI });
   bandRef.current = { lo: declared ? fmLoFull : FMDX_TUNE_LO, hi: fmHi };
-  const clampFm = useCallback((hz: number) =>
-    Math.min(bandRef.current.hi, Math.max(bandRef.current.lo, hz)), []);
+  /* ★★★ MW / SW (discussion #80): the AM range offered on this server — or null, and then NO band controls at all.
+   *  The rule and its evidence are in utils/fmdxBands.ts; the LEARNED half is kept here per server. */
+  const AM_KEY = amKeyFor(baseUrl);
+  const [amLearned, setAmLearned] = useState<HzRange | null>(null);
+  const amLearnedRef = useRef<HzRange | null>(null);
+  const [liveAm, setLiveAm] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(AM_KEY).then((raw) => {
+      if (destroyed.current || !raw) return;
+      const j = JSON.parse(raw);
+      const lo = Number(j?.lo), hi = Number(j?.hi);
+      if (lo > 0 && hi >= lo && hi < FMDX_AM_TOP) {
+        const r = learnAm(learnAm(amLearnedRef.current, lo), hi);
+        amLearnedRef.current = r;
+        setAmLearned(r);
+      }
+    }).catch(() => {});
+  }, [AM_KEY]);
+  /** The server ITSELF reported an AM frequency: proof it tunes there. Remembered, and offered from now on. */
+  const noteAm = useCallback((hz: number) => {
+    if (!(hz > 0) || hz >= FMDX_AM_TOP) return;
+    setLiveAm(true);
+    const next = learnAm(amLearnedRef.current, hz);
+    if (next === amLearnedRef.current || !next) return;
+    amLearnedRef.current = next;
+    setAmLearned(next);
+    AsyncStorage.setItem(AM_KEY, JSON.stringify({ lo: next.lo, hi: next.hi, at: Date.now() })).catch(() => {});
+  }, [AM_KEY]);
+  const amReach = useMemo(() => fmdxAmReach({
+    limitKnown: limitInfo.known, limit: limitInfo.limit, device: limitInfo.device, learned: amLearned, liveAm,
+  }), [limitInfo, amLearned, liveAm]);
+  const amRange = amReach?.range ?? null;
+  const amRef = useRef<HzRange | null>(null);
+  amRef.current = amRange;
+  /** Inside what this server can tune — FM, or AM where it is offered. */
+  const inReach = useCallback((hz: number) =>
+    (hz >= bandRef.current.lo && hz <= bandRef.current.hi)
+    || (!!amRef.current && hz >= amRef.current.lo && hz <= amRef.current.hi), []);
+  const clampFm = useCallback((hz: number) => clampToReach(hz, bandRef.current, amRef.current), []);
   const EXT_KEY = extKeyFor(baseUrl);
   useEffect(() => {
     AsyncStorage.getItem(EXT_KEY).then((raw) => {
@@ -329,7 +404,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   /** Record a frequency the server ITSELF reported. Below 87.5 that is proof this
    *  radio tunes there, and the dial stretches to match — once, and remembered. */
   const confirmReach = useCallback((hz: number) => {
-    if (!(hz > 0) || hz >= confirmedLoRef.current) return;
+    // ★ AM is not "below the FM band" — it is its own dial (noteAm), and must not stretch this one to 64 MHz.
+    if (!(hz > 0) || hz < FMDX_AM_TOP || hz >= confirmedLoRef.current) return;
     const lo = Math.max(FMDX_TUNE_LO, hz);
     confirmedLoRef.current = lo;
     setConfirmedLo(lo);
@@ -346,7 +422,7 @@ export default function TunerScreen({ route, navigation }: Props) {
   // window can now sit somewhere the radio isn't; slide it (span preserved)
   // rather than snapping the zoom the user chose.
   useEffect(() => {
-    if (displayFreq <= 0) return;
+    if (displayFreq <= 0 || displayFreq < FMDX_AM_TOP) return;   // ★ an AM frequency is on its own dial (amViews)
     setDialView((v) => {
       const inBand = v.lo >= fmLo && v.hi <= fmHi;
       if (inBand && displayFreq >= v.lo && displayFreq <= v.hi) return v;
@@ -405,6 +481,120 @@ export default function TunerScreen({ route, navigation }: Props) {
   const serverInfoRef = useRef<FmdxServerInfo | null>(null);   // for the watch payload (static per server)
   const [showNotice, setShowNotice] = useState(false);   // first-connect shared-tuner notice
 
+  // ── MW / SW (GitHub discussion #80, Stuart 12-06) ─────────────────────────────
+  // ★★ The band is wherever the radio IS (the server switches FM ↔ AM itself below 30 MHz); the dial can be turned to
+  //    another band to LOOK (viewBand) without moving the shared tuner — only a tap on it, a bookmark or a typed
+  //    frequency tunes. Every band keeps its own step: FM's ladder, MW 9 or 10 kHz by the receiver's ITU region (its
+  //    /static_data longitude), SW 5 kHz — the steps the webserver's own client uses (web/js/api.js).
+  const curBand: FmdxBand = fmdxBandOf(displayFreq);
+  const curBandRef = useRef(curBand);
+  curBandRef.current = curBand;
+  const region = deriveItuRegion(serverInfo?.lon);
+  const regionRef = useRef(region);
+  regionRef.current = region;
+  const bandSteps = curBand === 'fm' ? FM_STEPS : amSteps(curBand);
+  const bandStepRef = useRef<Partial<Record<FmdxBand, number>>>({});
+  /** The STEP choice, remembered for the band it was made on. */
+  const chooseStep = useCallback((sHz: number) => { bandStepRef.current[curBandRef.current] = sHz; setStep(sHz); }, []);
+  useEffect(() => {
+    setStep(bandStepRef.current[curBand] ?? (curBand === 'fm' ? 100_000 : amDefaultStep(curBand, region)));
+  }, [curBand, region]);
+  const mwRange = useMemo(() => amBandRange('mw', amRange), [amRange]);
+  const swRange = useMemo(() => amBandRange('sw', amRange), [amRange]);
+  const bandRangeOf = (b: 'mw' | 'sw') => (b === 'mw' ? mwRange : swRange);
+  const [viewBand, setViewBand] = useState<FmdxBand>('fm');
+  const viewBandRef = useRef(viewBand);
+  viewBandRef.current = viewBand;
+  useEffect(() => { setViewBand(curBand); }, [curBand]);
+  // A band that stops being offered (a limit arrived) is not left on show.
+  useEffect(() => {
+    if ((viewBand === 'mw' && !mwRange) || (viewBand === 'sw' && !swRange)) setViewBand('fm');
+  }, [viewBand, !!mwRange, !!swRange]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** Each AM dial's own zoom window. */
+  const [amViews, setAmViews] = useState<Partial<Record<'mw' | 'sw', HzRange>>>({});
+  useEffect(() => {
+    if (curBand === 'fm' || !(displayFreq > 0)) return;
+    const r = curBand === 'mw' ? mwRange : swRange;
+    if (!r) return;
+    setAmViews((m) => {
+      // ★ First sight of SW: a 2 MHz window round the radio, not 25 MHz of schedule.
+      const v = m[curBand] ?? (curBand === 'sw' ? slideInto({ lo: r.lo, hi: r.lo + 2_000_000 }, displayFreq, r) : r);
+      const next = slideInto(v, displayFreq, r);
+      return m[curBand] === next ? m : { ...m, [curBand]: next };
+    });
+  }, [displayFreq, curBand, mwRange?.lo, mwRange?.hi, swRange?.lo, swRange?.hi]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Bookmarks + EiBi (discussion #80: "with SW/MW bookmarks and EiBi … in the dial view as there won't be any RDS
+  //    stations to learn") ───────────────────────────────────────────────────────
+  // ★ YOUR bookmarks, the app's one store, on this device — "this server" or "all servers" exactly as everywhere else.
+  //   Nothing is saved ON the FM-DX server (it has no bookmarks), so the card is given no server-save handler.
+  const pb = usePersonalBookmarks(baseUrl);
+  // ★ EiBi ONLY IF IT IS ALREADY ON THE DEVICE (loadActiveEibiCached never downloads), and only where AM is offered.
+  const [eibiAll, setEibiAll] = useState<ServerBookmark[]>([]);
+  const [eibiOn, setEibiOn] = useState(true);
+  useEffect(() => {
+    AsyncStorage.getItem('lsv_eibi_enabled').then((v) => { if (v === '0') setEibiOn(false); }).catch(() => {});
+  }, []);
+  const onEibiToggle = useCallback((on: boolean) => {
+    setEibiOn(on);
+    AsyncStorage.setItem('lsv_eibi_enabled', on ? '1' : '0').catch(() => {});
+  }, []);
+  const amOffered = !!amRange;
+  useEffect(() => {
+    if (!amOffered) { setEibiAll([]); return; }
+    let live = true;
+    const load = () => { loadActiveEibiCached().then((b) => { if (live) setEibiAll(b); }).catch(() => {}); };
+    load();
+    const iv = setInterval(load, 10 * 60_000);   // the schedule rolls on
+    return () => { live = false; clearInterval(iv); };
+  }, [amOffered]);
+  const eibiInReach = useMemo(() => (amRange
+    ? eibiAll.filter((b) => b.frequency >= amRange.lo && b.frequency <= amRange.hi) : []), [eibiAll, amRange]);
+  /** Yours that this server can tune — a bookmark it cannot reach would be a row that does nothing. */
+  const myBookmarks = useMemo(() => pb.visible.filter((b) => inReach(b.frequency)),
+    [pb.visible, inReach, amRange, fmLoFull, fmHi]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** What the dial WRITES: on FM the RDS names it has learned, plus your bookmarks where it has none; on MW / SW (no RDS)
+   *  your bookmarks, then EiBi's stations on air now — one name a channel, yours first. */
+  const dialList = useMemo<DialStation[]>(() => {
+    if (viewBand === 'fm') {
+      const extra = myBookmarks
+        .filter((b) => b.frequency >= FMDX_AM_TOP && !dialShown.some((d) => Math.abs(d.freqHz - b.frequency) < 50_000))
+        .map((b) => ({ freqHz: b.frequency, name: b.name }));
+      return extra.length ? [...dialShown, ...extra] : dialShown;
+    }
+    const r = bandRangeOf(viewBand);
+    if (!r) return [];
+    const seen = new Set<number>();
+    const out: DialStation[] = [];
+    const push = (hz: number, name: string) => {
+      const k = Math.round(hz / 1000);
+      if (hz < r.lo || hz > r.hi || !name || seen.has(k)) return;
+      seen.add(k);
+      out.push({ freqHz: hz, name });
+    };
+    for (const b of myBookmarks) push(b.frequency, b.name);
+    if (eibiOn) for (const b of eibiInReach) push(b.frequency, b.name);
+    return out;
+  }, [viewBand, dialShown, myBookmarks, eibiOn, eibiInReach, mwRange?.lo, mwRange?.hi, swRange?.lo, swRange?.hi]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** The RDS names this dial has learned, as the card's "ON THIS SERVER" list (tagged HEARD). */
+  const heardBookmarks = useMemo<ServerBookmark[]>(() => dialStations.map((d) => ({
+    name: psDisplay(d.name) || d.name, frequency: d.freqHz, mode: 'wfm', source: 'server' as const, manual: false,
+  })), [dialStations]);
+  /** The card's SEARCH: yours, what this dial has heard, and EiBi on MW / SW when it is on the device. */
+  const searchList = useMemo<ServerBookmark[]>(() => {
+    const mine: ServerBookmark[] = myBookmarks.map((b) => ({
+      name: b.name, frequency: b.frequency, mode: b.mode, group: b.group ?? undefined,
+      comment: b.comment ?? undefined, source: 'user' as const,
+    }));
+    const seen = new Set(mine.map((b) => `${b.name}|${b.frequency}`));
+    return [
+      ...mine,
+      ...heardBookmarks.filter((b) => !seen.has(`${b.name}|${b.frequency}`)),
+      ...(eibiOn ? eibiInReach : []).filter((b) => !seen.has(`${b.name}|${b.frequency}`)),
+    ];
+  }, [myBookmarks, heardBookmarks, eibiOn, eibiInReach]);
+  const curMode = curBand === 'fm' ? 'wfm' : 'am';
+
   // Meter bus — carries the signal fill AND the 3-bar server-connection link
   // quality (derived from /text frame arrival, since FM-DX has no FFT frames).
   const meterBus = useMemo(() => createMeterBus(), []);
@@ -439,7 +629,10 @@ export default function TunerScreen({ route, navigation }: Props) {
       // server refuses everything), so we say nothing. Either way the DIAL does
       // not move: it grows on confirmation only.
       if (missed == null || missed >= FMDX_DIAL_VIEW_LO) return;
-      setBandNote(`This server refused ${(missed / 1e6).toFixed(1)} MHz — its owner limits tuning`);
+      // ★ AM: the firmware or the aerial may simply not go there — no blame on the owner we cannot back up.
+      setBandNote(missed < FMDX_AM_TOP
+        ? `This server did not tune to ${fmtFmdxFreq(missed)}`
+        : `This server refused ${(missed / 1e6).toFixed(1)} MHz — its owner limits tuning`);
     }, 3000);
   }, []);
 
@@ -556,9 +749,11 @@ export default function TunerScreen({ route, navigation }: Props) {
         if (s.rds && s.ps) learnStation(s.freqHz, s.ps, s.pi);  // pin RDS name (+PI) to the dial
         // Lock-screen card: "STATION · 89.2" (freq beside the RDS name), or just
         // the frequency until RDS locks. Deduped so we don't spam the card.
-        const mhz = (s.freqHz / 1e6).toFixed(1);
+        // ★ AM (discussion #80): "999 kHz" / "6.070 MHz", never "1.0 MHz".
+        const am = s.freqHz < FMDX_AM_TOP;
+        const mhz = am ? fmtFmdxFreq(s.freqHz) : (s.freqHz / 1e6).toFixed(1);
         const psName = psDisplay(s.ps);   // ★ a placeholder PS labelled (12-03)
-        const npTitle = psName ? `${psName} · ${mhz}` : `${mhz} MHz`;
+        const npTitle = psName ? `${psName} · ${mhz}` : am ? mhz : `${mhz} MHz`;
         if (npTitle !== lastNpTitle.current) {
           lastNpTitle.current = npTitle;
           VibePowerModule?.setNowPlaying?.(npTitle, instanceName ?? 'FM-DX');
@@ -569,6 +764,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         // started this). An out-of-range command never gets this far: the server
         // drops it and keeps reporting the old frequency.
         confirmReach(s.freqHz);
+        noteAm(s.freqHz);   // ★★ seen on MW / SW → offered from now on (utils/fmdxBands.ts rule 2)
         if (dragFreqRef.current != null) return;          // dragging — drum owns the display
         const target = targetFreqRef.current;
         if (target != null) {
@@ -765,7 +961,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         if (hz > 0) { armTarget(hz); backendRef.current?.tune(hz); }
       },
       onMode: () => {},          // FM-DX is WFM only — no demod choice to make
-      onStep: (hz: number) => { if (hz > 0) setStep(hz); },
+      onStep: (hz: number) => { if (hz > 0) chooseStep(hz); },
       onZoomDelta: () => {},     // no spectrum, nothing to zoom
       // ── Thin-remote FM-DX server controls (the watch relayed the tap) ──
       onFmdxEq:      (on) => (backendRef.current as any)?.setEq?.(on),
@@ -868,6 +1064,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   }, [displayFreq, step, commitTune]);
 
   const onConfirmFreq = useCallback((hz: number) => {
+    // ★ With AM offered there is a GAP (27–64 MHz): a frequency in it is refused and said, never "clamped" to a band edge
+    //   — that would retune everyone's radio somewhere nobody asked for.
+    if (amRef.current && !inReach(hz)) { setBandNote(`${fmtFmdxFreq(hz)} is outside what this server tunes`); return; }
     const f = clampFm(hz);
     dragFreqRef.current = null;
     setDisplayFreq(f);
@@ -875,33 +1074,59 @@ export default function TunerScreen({ route, navigation }: Props) {
     backendRef.current?.tune(f);
   }, [armTarget]);
 
+  /** A bookmark / search row — out of this server's reach it is not offered at all (the lists are filtered), so this
+   *  is onConfirmFreq with the same refusal for safety. */
+  const onSearchTune = useCallback((hz: number) => { if (hz > 0) onConfirmFreq(Math.round(hz)); }, [onConfirmFreq]);
+  const onAddBookmark = useCallback((name: string, allInstances: boolean) => {
+    pb.add(name, allInstances, displayFreq, curMode);
+  }, [pb.add, displayFreq, curMode]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [freqUnit, setFreqUnit] = useState<'hz' | 'khz' | 'mhz'>('mhz');
+  // ★ The card opens in the unit of the band the radio is on: kHz on LW / MW, MHz elsewhere.
+  useEffect(() => { if (freqModalOpen) setFreqUnit(curBandRef.current === 'mw' ? 'khz' : 'mhz'); }, [freqModalOpen]);
+
   // Stable callback so <FmdxDial> (React.memo) isn't re-rendered every parent
   // render — the dial only needs to re-render when its own props change.
+  /** The MW / SW dial's own pinch / pan. */
+  const onAmViewChange = useCallback((v: HzRange) => {
+    const b = viewBandRef.current;
+    if (b !== 'fm') setAmViews((m) => ({ ...m, [b]: v }));
+  }, []);
   const onDialTune = useCallback((hz: number) => {
     // ★★ SNAP TO THE CHOSEN STEP, not a hardcoded 100 kHz. The STEP button has offered 1 kHz
     //    upwards for as long as it has existed, but the DIAL quantised every drag to 100 kHz — so
     //    picking a finer step changed the buttons and did nothing to the dial, and a 50/10 kHz
     //    country could not be tuned by dragging at all. Read through the ref so this callback
     //    stays stable and <FmdxDial> (React.memo) doesn't re-render on every step change.
-    const s = stepRef.current || 100_000;
+    // ★ A tap on a dial the radio is NOT on (another band on show) snaps to THAT band's raster, not the current step.
+    const b = fmdxBandOf(hz);
+    const s = b === curBandRef.current ? (stepRef.current || 100_000)
+      : b === 'fm' ? (bandStepRef.current.fm ?? 100_000)
+      : (bandStepRef.current[b] ?? amDefaultStep(b, regionRef.current));
     onConfirmFreq(Math.round(hz / s) * s);
   }, [onConfirmFreq]);
 
   // Zoom drum → zoom the dial (FM-DX has no bandwidth). Octave zoom anchored on
   // the tuned frequency, clamped to [2 MHz, full band].
   const onDialZoom = useCallback((px: number) => {
-    setDialView((v) => {
+    // ★ Zooms the dial on SHOW — FM, or the MW / SW dial (discussion #80) — anchored on the radio when it is on it.
+    const b = viewBandRef.current;
+    const r = b === 'fm' ? { lo: fmLo, hi: fmHi } : (b === 'mw' ? mwRange : swRange);
+    if (!r) return;
+    const zoomed = (v: HzRange): HzRange => {
       const sp0 = v.hi - v.lo;
-      const full = fmHi - fmLo;
-      const sp = Math.max(2_000_000, Math.min(full, sp0 * Math.pow(0.5, px / 90)));
-      const anchor = clampFm(displayFreq);
+      const full = r.hi - r.lo;
+      const sp = Math.max(Math.min(MIN_SPAN[b], full), Math.min(full, sp0 * Math.pow(0.5, px / 90)));
+      const onIt = fmdxBandOf(displayFreq) === b;
+      const anchor = onIt ? Math.min(r.hi, Math.max(r.lo, displayFreq)) : (v.lo + v.hi) / 2;
       const rel = sp0 > 0 ? (anchor - v.lo) / sp0 : 0.5;
       let lo = anchor - rel * sp, hi = lo + sp;
-      if (lo < fmLo) { lo = fmLo; hi = lo + sp; }
-      if (hi > fmHi) { hi = fmHi; lo = hi - sp; }
+      if (lo < r.lo) { lo = r.lo; hi = lo + sp; }
+      if (hi > r.hi) { hi = r.hi; lo = hi - sp; }
       return { lo, hi };
-    });
-  }, [displayFreq, fmLo, fmHi, clampFm]);
+    };
+    if (b === 'fm') setDialView(zoomed);
+    else setAmViews((m) => ({ ...m, [b]: zoomed(m[b as 'mw' | 'sw'] ?? r) }));
+  }, [displayFreq, fmLo, fmHi, mwRange, swRange]);
   // The zoom KEYS in dial terms. onDialZoom is a pixel drag (span × 0.5^(px/90)),
   // so a tap is the 90 px that makes exactly one octave — the rung the ± buttons
   // have always moved — and a held sweep is a third of one, small enough to ramp
@@ -954,7 +1179,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   // focus one item out. Up/down move, Enter toggles, Esc or Backspace closes: the same map as
   // every other menu in the app.
   const demodActions = useMemo(() => {
-    const a: Array<{ label: string; run: () => void }> = [
+    // ★★ Stereo, cEQ and iMS are FM's (stereo pilot, the FM channel equaliser, FM multipath) — on MW / SW they would
+    //    do nothing, so they are not there (AGENTS.md); the antenna choice stays.
+    const a: Array<{ label: string; run: () => void }> = curBand !== 'fm' ? [] : [
       { label: 'Stereo', run: () => { const m = !forcedMono; setForcedMono(m); (backendRef.current as any)?.forceMono?.(m); } },
       { label: 'cEQ',    run: () => (backendRef.current as any)?.setEq?.(!st?.eq) },
       { label: 'iMS',    run: () => (backendRef.current as any)?.setIms?.(!st?.ims) },
@@ -966,7 +1193,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     }
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo]);
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand]);
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1082,7 +1309,7 @@ export default function TunerScreen({ route, navigation }: Props) {
   // ── Recording (REC + Recordings live in the AUDIO sheet — control island) ────
   // ★★ One tap, one recording — the same fix as SDRScreen's (Stuart, 2026-10-17: "a few clicks and a false file").
   // ★★ V12 RECORD BUFFER — FM-DX is one tuner on one server, always WFM: the source is the server.
-  const [recBufSeconds, setRecBufSeconds] = useRecordBuffer({ freqHz: displayFreq || 0, mode: 'wfm', source: String(baseUrl ?? ''), recording: isRecording });
+  const [recBufSeconds, setRecBufSeconds] = useRecordBuffer({ freqHz: displayFreq || 0, mode: curMode, source: String(baseUrl ?? ''), recording: isRecording });
   const recBusy = useRef(false);
   const toggleRecording = useCallback(() => {
     if (recBusy.current) { noteAudioEvent('REC press ignored — a start/stop is in flight'); return; }
@@ -1092,7 +1319,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       recTimerRef.current = setInterval(() => setRecSeconds((s: number) => s + 1), 1000);
       setIsRecording(true);
       noteAudioEvent('REC press → start requested');
-      (VibePowerModule as any)?.startRecording(Math.round(displayFreq || 0), 'wfm')
+      (VibePowerModule as any)?.startRecording(Math.round(displayFreq || 0), curMode)
         .then((r: unknown) => {
           recBusy.current = false;
           // ★ The file already holds this much from the record buffer — the timer starts there.
@@ -1136,7 +1363,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         })
         .catch(() => setAudioSheetOpen(false));
     }
-  }, [isRecording, displayFreq]);
+  }, [isRecording, displayFreq, curMode]);
 
   useEffect(() => () => { if (recTimerRef.current) clearInterval(recTimerRef.current); }, []);
 
@@ -1154,9 +1381,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   const dualPs = psDisplay(st?.ps);   // ★ a placeholder PS labelled (12-03)
   useEffect(() => {
     if (!dualMyId || dualShape.phase === 'off') return;
-    noteStatus(dualMyId, { freqHz: displayFreq, mode: 'WFM', station: dualPs, name: instanceName ?? 'FM-DX',
+    noteStatus(dualMyId, { freqHz: displayFreq, mode: curMode.toUpperCase(), station: dualPs, name: instanceName ?? 'FM-DX',
                            endsAt: null, soft: false });
-  }, [dualMyId, dualShape.phase, displayFreq, dualPs, instanceName]);
+  }, [dualMyId, dualShape.phase, displayFreq, dualPs, instanceName, curMode]);
   // ★ The server ended THIS one (its error is on screen): the background server keeps playing.
   useEffect(() => { if (error && dualMyId) foregroundEnded(dualMyId); }, [error, dualMyId]);
   // ★ Gone while still in front without saying so (a crash reset, an alert's Back): it LEFT.
@@ -1172,9 +1399,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   const onListenSecond = useCallback(() => {
     if (!dualMyId) return;
     listenSecond({ id: dualMyId, name: instanceName ?? 'FM-DX', params: returnParams(dualParams), freqHz: displayFreq,
-                   mode: 'WFM', station: dualPs, endsAt: null, soft: false, kind: 'fmdx' });
+                   mode: curMode.toUpperCase(), station: dualPs, endsAt: null, soft: false, kind: 'fmdx' });
     navigation.goBack();
-  }, [dualMyId, instanceName, dualParams, displayFreq, dualPs, navigation]);
+  }, [dualMyId, instanceName, dualParams, displayFreq, dualPs, navigation, curMode]);
   /** TAP the card: the background server's screen comes up (its own route — dualServer.dualScreenOf). */
   const onDualSwap = useCallback(() => {
     const p = swapToBackground();
@@ -1233,22 +1460,23 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  out; a phone-sized window gets exactly today's sizes (fmdxLayout returns COMPACT, every scale 1). */
   /* ★★ THE FM-DX TUNER TOUR (Stuart, 2026-11-16: every screen gets one). Short overviews in the SDR tour's style —
    *  what the control is and what is in it, no manuals. AGENTS.md: every sentence was checked against THIS screen,
-   *  not the waterfall screen's — here the cog is a Back key, the frequency card has no bookmarks or search (FreqModal
-   *  is given no onSearchTune), the speaker is a REC-only sheet (AudioSheet recordingOnly) and the mode pill opens
+   *  not the waterfall screen's — here the cog is a Back key, the frequency card HAS bookmarks and search since b102
+   *  (FreqModal's BOOKMARKS tab, device-only: no save to the server — discussion #80), the FM · MW · SW keys under
+   *  the dial appear only on a server known to do AM (utils/fmdxBands.ts), the speaker is a REC-only sheet (AudioSheet recordingOnly) and the mode pill opens
    *  this screen's own DEMODULATOR sheet (Stereo, cEQ, iMS, ANTENNA). Re-read them when any of those places changes.
    *  ★ The dial and the station card live in a ScrollView, so their steps scroll it first — a target below the fold
    *    would be spotlit off the window. A target that does not measure (none drawn) falls back to a centred card. */
   const tunerTour = useCoachmarkTour([
     { id: 'dial', title: 'The tuning dial',
-      body: 'This is the tuning dial. Tap it to tune, pinch to zoom into a busy part of the band, drag to move along it and double-tap to see the whole band again. Every station name you receive is written on the dial at its frequency.',
+      body: 'This is the tuning dial. Tap it to tune, pinch to zoom into a busy part of the band, drag to move along it and double-tap to see the whole band again. Every station name you receive is written on the dial at its frequency. On a server that can also tune MW and SW, FM, MW and SW keys appear under the dial; there your bookmarks, and the EiBi schedule if it is on this device, name the stations.',
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
       body: 'This card shows the station you are tuned to: its PI code, logo and country flag, and the TP, TA and AF lights. The station name and radio text run along the strip above the controls, and the transmitter and alternative frequencies appear below when they are known.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
-    { id: 'freq', title: 'Type a frequency',
-      body: 'Tap the frequency to type one in directly.',
+    { id: 'freq', title: 'Frequency and bookmarks',
+      body: 'Tap the frequency to type one in directly. Its BOOKMARKS tab saves what you are tuned to on this device, for this server or for every server, and searches your bookmarks, the stations this dial has heard and, on MW and SW, the EiBi schedule.',
       target: tourRef('freqBox') },
     { id: 'mode', title: 'The demodulator menu',
       body: 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.',
@@ -1359,11 +1587,12 @@ export default function TunerScreen({ route, navigation }: Props) {
 
         {/* Vintage tuning dial — every RDS name we decode is pinned to its freq */}
         <View ref={tourRef('fmdxDial')} collapsable={false}>
+        {viewBand === 'fm' || !bandRangeOf(viewBand) ? (
         <FmdxDial
           freqHz={displayFreq}
           loHz={fmLo}
           hiHz={fmHi}
-          stations={dialShown}
+          stations={dialList}
           onTune={onDialTune}
           theme={theme}
           ink={dialInk}
@@ -1372,14 +1601,56 @@ export default function TunerScreen({ route, navigation }: Props) {
           height={lay.dialH}
           scale={lay.dialScale}
         />
+        ) : (
+        /* ★★ The MW / SW dial (discussion #80): your bookmarks and EiBi's stations on air now are its names. A separate
+           element (key) so its gestures and zoom are its own, not the FM dial's carried across. */
+        <FmdxDial
+          key={viewBand}
+          freqHz={displayFreq}
+          loHz={bandRangeOf(viewBand)!.lo}
+          hiHz={bandRangeOf(viewBand)!.hi}
+          stations={dialList}
+          onTune={onDialTune}
+          theme={theme}
+          ink={dialInk}
+          view={amViews[viewBand] ?? bandRangeOf(viewBand)!}
+          onViewChange={onAmViewChange}
+          height={lay.dialH}
+          scale={lay.dialScale}
+          minSpan={MIN_SPAN[viewBand]}
+          matchHz={2_500}
+          khz={viewBand === 'mw'}
+        />
+        )}
         </View>
+
+        {/* ★★ BAND KEYS — FM · MW · SW — only where this server is known to do AM (utils/fmdxBands.ts: its limit, a
+            sighting, or a TEF / XDR with no limit). Absent everywhere else: never a key that tunes nowhere. They turn the
+            DIAL to that band; the shared tuner moves only when you tune on it. */}
+        {amOffered && (
+          <View style={styles.bandRow}>
+            {(['fm', 'mw', 'sw'] as const).filter((b) => b === 'fm' || !!bandRangeOf(b)).map((b) => (
+              <TouchableOpacity key={b}
+                ref={screenNavRef(`fmdxBand_${b}`, () => { setViewBand(b); setBandNote(null); })}
+                style={[styles.bandChip, viewBand === b && styles.bandChipOn]}
+                onPress={() => { setViewBand(b); setBandNote(null); }}
+                accessibilityLabel={`Show the ${b.toUpperCase()} dial`}
+                activeOpacity={0.7}>
+                <Text style={[styles.bandChipText, viewBand === b && styles.bandChipTextOn]}>{b.toUpperCase()}</Text>
+              </TouchableOpacity>
+            ))}
+            {viewBand !== curBand && (
+              <Text style={styles.bandNote}>Tuned to {fmtFmdxFreq(displayFreq)} · tap the dial to tune here</Text>
+            )}
+          </View>
+        )}
 
         {/* Band extent. Absent entirely on a normal server — the dial reads
             87.5–108 as it always has. It appears only once the dial has GROWN,
             to say how far it grew and to offer the way back. */}
-        {(extendedAvail || !!bandNote) && (
+        {((extendedAvail && viewBand === 'fm') || !!bandNote) && (
           <View style={styles.bandRow}>
-            {extendedAvail && (
+            {extendedAvail && viewBand === 'fm' && (
               <TouchableOpacity
                 style={[styles.bandChip, styles.bandChipOn]}
                 onPress={() => { setDialCollapsed(v => !v); setBandNote(null); }}
@@ -1476,7 +1747,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           bottom padding so nothing hides behind them. */}
       {/* ★ The station strip — the app's VTS, floating just above the island exactly as on the SDR screen. */}
       <VTSBar notif={vtsNotif} bottom={deckBottom + bottomH + 8} serverType="fmdx" onHeight={setVtsH}
-        freqLabel={`${(displayFreq / 1e6).toFixed(3)} MHz`} />
+        freqLabel={curBand === 'fm' ? `${(displayFreq / 1e6).toFixed(3)} MHz` : fmtFmdxFreq(displayFreq)} />
       <Animated.View
         onLayout={(e) => {
           const { y, height } = e.nativeEvent.layout;
@@ -1501,18 +1772,18 @@ export default function TunerScreen({ route, navigation }: Props) {
         /* ★★★ REACH (iPhone Duo, folded front screen in portrait): the SHRINK / EXPAND key between the drums. */
         reachToggle={frontScreen ? reachToggle : undefined}
         frequency={displayFreq}
-        mode="wfm"
+        mode={curMode}
         step={step}
         connected={connected}
         meterBus={meterBus}
         signalActive={connected}
-        fmStereo={!!st?.stereo && !forcedMono}
+        fmStereo={curBand === 'fm' && !!st?.stereo && !forcedMono}
         freqUnit="mhz"
         bottomInset={0}
         onVfoDelta={onVfoDelta}
         onBwDelta={onDialZoom}
         onMode={() => {}}
-        onStep={setStep}
+        onStep={chooseStep}
         onMenu={onTunerBack}
         onChat={openChat}
         onAudio={() => setAudioSheetOpen(true)}
@@ -1520,12 +1791,14 @@ export default function TunerScreen({ route, navigation }: Props) {
         isRecording={isRecording}
         recSeconds={recSeconds}
         onFreqTap={() => setFreqModalOpen(true)}
-        onModeTap={() => setDemodOpen(true)}
+        /* ★ On MW / SW the sheet holds only the antenna choice — no antennas, no sheet (a mode key that opens an empty
+           box is a dead control). */
+        onModeTap={curBand === 'fm' || (serverInfo?.antennas.length ?? 0) > 1 ? () => setDemodOpen(true) : undefined}
         chatUnread={chatUnread}
         instanceHost={instanceName ?? 'FM-DX'}
         vfoNoInertia
         menuAsBack
-        stepList={FM_STEPS}
+        stepList={bandSteps}
         vfoKeys={vfoKeys}
         zoomKeys={zoomKeys}
         // ★ WITHOUT THESE THE KEYS RENDER AND DO NOTHING. ControlsBar falls back to
@@ -1580,12 +1853,14 @@ export default function TunerScreen({ route, navigation }: Props) {
         <Pressable style={styles.sheetBackdrop} onPress={() => setDemodOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
             <Text style={styles.sheetTitle}>DEMODULATOR</Text>
+            {curBand === 'fm' && (<>
             <OptToggle label="Stereo" on={!forcedMono} styles={styles} navOn={kbInUse && demodIdx === 0}
               onPress={() => { const m = !forcedMono; setForcedMono(m); (backendRef.current as any)?.forceMono?.(m); }} />
             <OptToggle label="cEQ" on={!!st?.eq} styles={styles} navOn={kbInUse && demodIdx === 1}
               onPress={() => (backendRef.current as any)?.setEq?.(!st?.eq)} />
             <OptToggle label="iMS" on={!!st?.ims} styles={styles} navOn={kbInUse && demodIdx === 2}
               onPress={() => (backendRef.current as any)?.setIms?.(!st?.ims)} />
+            </>)}
             {(serverInfo?.antennas.length ?? 0) > 1 && (
               <View style={{ marginTop: 6 }}>
                 <Text style={styles.sheetLabel}>ANTENNA</Text>
@@ -1593,7 +1868,7 @@ export default function TunerScreen({ route, navigation }: Props) {
                   {serverInfo!.antennas.map((a, i) => (
                     <TouchableOpacity key={`ant${i}`}
                       style={[styles.antBtn, st?.ant === a.id && styles.antBtnOn,
-                              kbInUse && demodIdx === 3 + i && { borderColor: focusC.ring, borderWidth: 2 }]}
+                              kbInUse && demodIdx === (curBand === 'fm' ? 3 : 0) + i && { borderColor: focusC.ring, borderWidth: 2 }]}
                       onPress={() => (backendRef.current as any)?.setAntenna?.(a.id)}>
                       <Text style={[styles.antBtnTxt, st?.ant === a.id && styles.antBtnTxtOn]} numberOfLines={1}>{a.name}</Text>
                     </TouchableOpacity>
@@ -1616,8 +1891,8 @@ export default function TunerScreen({ route, navigation }: Props) {
       <StepPicker
         visible={stepOpen}
         currentStep={step}
-        steps={FM_STEPS}
-        onSelect={setStep}
+        steps={bandSteps}
+        onSelect={chooseStep}
         onClose={() => setStepOpen(false)}
       />
       <RecordingsOverlay visible={recordingsOpen} onClose={() => setRecordingsOpen(false)} onActiveChange={onRecordingsActive}
@@ -1648,12 +1923,40 @@ export default function TunerScreen({ route, navigation }: Props) {
         currentHz={displayFreq}
         onConfirm={onConfirmFreq}
         onClose={() => setFreqModalOpen(false)}
-        unit="mhz"
-        lockUnit
+        /* ★ MHz only on an FM-only server; with MW / SW offered the unit is free (999 kHz is typed in kHz). */
+        unit={amRange ? freqUnit : 'mhz'}
+        onUnit={amRange ? setFreqUnit : undefined}
+        lockUnit={!amRange}
         // The numpad accepts the RECEIVER's range, not the dial's — typing 84.0
         // on a server nobody has proved yet must be allowed to try.
-        minHz={declared ? fmLoFull : FMDX_TUNE_LO}
+        minHz={amRange ? amRange.lo : declared ? fmLoFull : FMDX_TUNE_LO}
         maxHz={fmHi}
+        rangeMsg={amRange ? `This server tunes ${fmtFmdxFreq(amRange.lo)} – ${fmtFmdxFreq(amRange.hi)} and `
+                            + `${((declared ? fmLoFull : FMDX_TUNE_LO) / 1e6).toFixed(1)} – ${(fmHi / 1e6).toFixed(1)} MHz` : undefined}
+        /* ★★★ BOOKMARKS + SEARCH ON THE SAME CARD (Stuart 12-06: "we don't need to add any new views, just simply add the
+         *  bookmarks section and search section here. Only thing you can't do is save to server"). FreqModal's own
+         *  BOOKMARKS tab — your device bookmarks, THIS SERVER or ALL SERVERS as everywhere else (usePersonalBookmarks),
+         *  the RDS names this dial has HEARD as its "ON THIS SERVER" list, and EiBi on MW / SW when it is on the device.
+         *  ✗ No onAddServerBookmark / import-to-server / server edit: an FM-DX server keeps no bookmarks. */
+        topInset={insets.top}
+        defaultBookmarkName={bookmarkDefaultName({
+          rds: curBand === 'fm' ? st?.ps : '',
+          station: dialList.find((d) => Math.abs(d.freqHz - displayFreq) <= (curBand === 'fm' ? 50_000 : 2_500))?.name,
+          hz: displayFreq })}
+        currentMode={curMode}
+        onSearchTune={onSearchTune}
+        searchBookmarks={searchList}
+        serverBookmarks={heardBookmarks}
+        eibiEnabled={eibiOn}
+        onEibiToggle={amOffered && eibiAll.length > 0 ? onEibiToggle : undefined}
+        userBookmarks={myBookmarks}
+        onAddBookmark={onAddBookmark}
+        onDeleteBookmark={pb.remove}
+        onEditBookmark={pb.edit}
+        onToggleBookmarkSync={pb.toggleSync}
+        onExportBookmarks={pb.exportAll}
+        onImportBookmarks={pb.importText}
+        onPickImportFile={pb.pickImportFile}
       />
 
       <ChatDrawer

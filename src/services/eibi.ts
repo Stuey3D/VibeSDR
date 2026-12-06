@@ -173,10 +173,15 @@ function ensureLoaded(): Promise<void> {
   return _inFlight;
 }
 
-async function ensureLoadedOnce(): Promise<void> {
-  const now = new Date();
-  const cur = seasonFor(now);
-
+/** Read the schedule already on this device into memory (once) — never a download. */
+// ★ ONE promise, so a cache-only reader (loadActiveEibiCached) and a full load at the same moment both wait for the
+//   same read rather than the second finding the flag set and the list still empty.
+let _warmP: Promise<void> | null = null;
+function warmFromStore(cur: string = seasonFor(new Date())): Promise<void> {
+  if (!_warmP) _warmP = warmFromStoreOnce(cur);
+  return _warmP;
+}
+async function warmFromStoreOnce(cur: string): Promise<void> {
   // Warm from cache first (instant, even if stale) so stations show offline.
   // ★★ This season's file OR the previous one: the previous IS the schedule while EiBi has not
   //    published the new season yet (B26 was a 404 on 2026-10-27). Accepting only the current
@@ -201,6 +206,13 @@ async function ensureLoadedOnce(): Promise<void> {
       }
     } catch {}
   }
+}
+
+async function ensureLoadedOnce(): Promise<void> {
+  const now = new Date();
+  const cur = seasonFor(now);
+
+  await warmFromStore(cur);
 
   // Once a day; on a season change; and a season EiBi has not published every few hours.
   if (_entries && !shouldFetch(_state, now)) return;
@@ -227,6 +239,14 @@ export function eibiStatusNote(): string {
 /** Currently-active EiBi entries as bookmarks (time + weekday filtered). */
 export async function loadActiveEibi(): Promise<ServerBookmark[]> {
   await ensureLoaded();
+  return _entries ? activeNow(_entries) : [];
+}
+
+/** ★★ The schedule ONLY IF IT IS ALREADY ON THIS DEVICE (GitHub discussion #80, Stuart 12-06: EiBi on the FM-DX dial
+ *  "when downloaded to the client device"). Active-now entries from the cache; never fetches — the FM-DX screen must not
+ *  start a 1 MB download nobody asked for. [] when nothing has been downloaded yet. */
+export async function loadActiveEibiCached(): Promise<ServerBookmark[]> {
+  await warmFromStore();
   return _entries ? activeNow(_entries) : [];
 }
 
