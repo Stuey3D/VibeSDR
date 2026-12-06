@@ -24999,6 +24999,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★ b102 a shared dial in a Binaural AM mode makes the pair beside the mono for whoever chooses it (onAudioFxPerListener
         //   re-asserts this per block, so the owner's extras switch takes effect without a retune)
         rx.setBinauralPair(sharedFxPerListener() && g_vsSharedExtras.load(std::memory_order_relaxed) && binauralAmMode(mode));
+        /* ★★★ b103 (Stuart 12-06, 6110 kHz DRM on the Beast: "auto bw still triggering on DRM") b102 kept AUTO off DRM only on a
+         *  listener's OWN pipeline (clientRetune / the autobw handler); the ONE shared pipeline still narrowed the IQ DRM's OFDM
+         *  receiver is fed. Every mode change re-states it here: the listener's AUTO everywhere but DRM. */
+        rx.setAmAutoBandwidth(g_autoBwPassOn.load(std::memory_order_relaxed) && mode != "drm");
         m17Mode_.store(mode == "m17", std::memory_order_relaxed);      // ★ V12 M17: setBandwidth keeps its 12.5 kHz
         dvMode_.store(mode == "dvsig", std::memory_order_relaxed);     // ★ V12 DV signalling likewise
         toneSharedWant.store(mp.kind == ModeParams::NFM && mode != "m17" && mode != "dvsig" && !vsModeBlocked("tone"));   // ★ V12 tone ID (toneFeedShared); "tone" = the owner switched it off
@@ -29698,7 +29702,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 fmNote(sock);   // ★ part of the Broadcast FM row (vibe_fm_defaults.h)
             } else {
                 g_autoBwPassOn.store(on, std::memory_order_relaxed);
-                rx.setAmAutoBandwidth(on);
+                rx.setAmAutoBandwidth(on && md != "drm");   // ★★★ b103 never on DRM's channel — the shared pipeline too
             }
             LOGI("auto bandwidth (%s): %s", md.c_str(), on ? "on" : "off");
             lastBwAuto_.clear();
