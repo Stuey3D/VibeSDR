@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -204,7 +204,7 @@ import { tickStep, fmtTick } from './freqScale';
 import { resolveAuth, resolveAdminOverride, withAuth, fetchAuthChallenge, vibeAuthToken, readAuthUrl, setReadAuth, readAuthHeld,
          readAuthQuery, type AuthState } from './auth';
 import { viewTabOf, viewTabUrl, viewTabAuthOf, pinPairOf, AMAP_CHANNEL } from './viewTab';   // ★★★ 11-30 the viewer maps' own tabs
-import { DEFAULT_PALETTE, paletteLabel, paletteNamesByLabel } from '../../../src/assets/colormapUtils';
+import { DEFAULT_PALETTE, getColorLUT, paletteLabel, paletteNamesByLabel } from '../../../src/assets/colormapUtils';
 import { stepsForFreq } from '../../../src/services/sdrTypes';
 import { lockedWindow as sharedLockedWindow, reachesFmBand } from '../../../src/utils/tuneWindow';
 import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the receiver's clock from OUR tz rules (2026-11-12)
@@ -13962,7 +13962,7 @@ function buildControls() {
      *  drove only the retired desktop bar's hidden ◀ ▶ — the card's ‹ › kept a flat 14 steps/s that
      *  never waits for the receiver, so neither fix ever reached a listener. */
     holdSweep:  (el, tap) => attachHoldSweep(el, tap),
-    zoomBy:     (f) => { spec?.zoomBy(f); updateViewOverlays(); },
+    zoomBy:     (f) => { if (tefActive()) { tefZoom(f > 1 ? 1 : -1); return; } spec?.zoomBy(f); updateViewOverlays(); },   // ★ a TEF: − / + zoom its tuning dial
     freqHz:     () => spec?.frequency ?? null,
     freqText:   () => cardFreqText(),
     /* ★★★ DAB IS THE MODE WHILE IT IS ON. The card kept showing WFM — the demodulator the
@@ -15673,9 +15673,14 @@ function syncDialTips() {
   t('mZoomIn',  'Zoom in — show less of the band, in more detail');
 }
 
+/** ★★ The step ladder for this dial: a TEF6686 tunes in 1 kHz on AM and 10 kHz on FM (verified on the receiver
+ *  2026-12-06: T96105 stays on 96.100), so it offers only the steps it lands on (tefUi.ts tefSteps). */
+function dialSteps(hz: number): number[] {
+  return tefActive() ? tefSteps(hz) : stepsForFreq(hz, ituRegion());
+}
 function applyBandStep(hz: number) {
   if (!spec || !hz) return;
-  const d = bandTuneDefaults(hz, ituRegion());
+  const d = tefActive() ? { step: tefDefaultStep(hz) } : bandTuneDefaults(hz, ituRegion());
   if (d.step) { step = d.step; savePref('step', step); }
   syncStep();
   const m = document.getElementById('mStep');
@@ -22392,6 +22397,7 @@ function applyOwnerLocks(): void {
   try { applyOwnerLocksNow(); } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
 }
 function applyOwnerLocksNow(): void {
+  tefLocksChanged();   // ★★ a TEF's settings panel greys itself (tefUi.ts) from the same ownerOnly list
   const prot = srvAdminProtected;   // ★ the adminGate controls' rule before a server said which (an older server)
   const front = frontLockedNow();
   const tip = ownerOnlyTip(srvAdminProtected);
@@ -23134,7 +23140,7 @@ function setStep(v: number) {
 function openStepMenu(anchor?: HTMLElement) {
   if (!spec) return;
   document.getElementById('stepMenu')?.remove();
-  const steps = stepsForFreq(spec.frequency, ituRegion());
+  const steps = dialSteps(spec.frequency);
   const btn = anchor ?? $('mStep');
   const r = btn.getBoundingClientRect();
 
@@ -23208,7 +23214,7 @@ function openStepMenu(anchor?: HTMLElement) {
  *  so a step carried across 30 MHz can land off-ladder. */
 function syncStep() {
   if (!spec) return;
-  const steps = stepsForFreq(spec.frequency, ituRegion());
+  const steps = dialSteps(spec.frequency);
   if (!steps.includes(step)) {
     // Nearest step on the new ladder, so crossing the boundary doesn't jolt.
     step = steps.reduce((a, s) => Math.abs(s - step) < Math.abs(a - step) ? s : a, steps[0]);
@@ -24352,7 +24358,13 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     control: (f) => spec?.sendTefControl(f),
     analysers: () => audio?.getAnalysers() ?? null,
     logoUrl: () => rdsLogoUrl,
-    storeKey: 'tefDial:' + location.host + BASE_PATH,
+    lut: () => getColorLUT(prefs().palette as string || DEFAULT_PALETTE),
+    needle: () => wf?.vfoColor || '#ff2020',
+    locked: () => ownerLock('tefHw', false),
+    lockTip: () => ownerOnlyTip(srvAdminProtected),
+    knownStations: () => [...getServerBookmarks(), ...getBookmarks()]
+      .filter((b) => (b.mode ?? 'wfm') === 'wfm' && b.frequency >= 64e6 && b.frequency <= 108e6)
+      .map((b) => ({ hz: b.frequency, name: b.name })),
   }, document.getElementById('wfWrap'));
   renderAntenna(caps);   // ★ every driver — before the per-driver branches below return
   setAntennaPort(caps?.antenna);   // ★ which socket — an RSP's ranges/filters can belong to one
@@ -25730,7 +25742,7 @@ function initCtl() {
     modes: () => icomR ? icomR.modes.map(icomModeLabel) : offeredModes() as unknown as string[],
     mode: () => spec?.mode ?? '',
     setMode: (m) => pickModeFromUser(m),
-    steps: () => spec ? stepsForFreq(spec.frequency, ituRegion()) : [],
+    steps: () => spec ? dialSteps(spec.frequency) : [],
     step: () => step,
     setStep: (hz) => { setStep(hz); syncStep(); },
     stepLabel: (hz) => formatStep(hz),

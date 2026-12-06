@@ -26127,7 +26127,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::vector<stereo_t> tefPack;        ///< PCM → onAudio(); grows once
     double tefStatusAt = 0, tefRdsAt = 0;
     std::string tefLastRds;
-    static void tefCbPs(void* ctx, uint16_t, const char* s) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsPsName = s; }
+    static void tefCbPs(void* ctx, uint16_t pi, const char* s) {
+        auto* I = static_cast<Impl*>(ctx);
+        int ecc;
+        { std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsPsName = s; ecc = I->rdsS.rdsEcc; }
+        // ★★ Learned as on every other radio (bmLearn: the same store, the same votes and expiry) — against the
+        //    receiver's frequency, which is the one shared dial.
+        const tef::TefState ts = I->tefSrc ? I->tefSrc->state() : tef::TefState{};
+        if (s && ts.fm && ts.khz > 0) bmLearn(ts.khz * 1000.0, (int)pi, s, ecc);
+    }
     static void tefCbRt(void* ctx, const char* s) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsText = s; }
     static void tefCbPi(void* ctx, uint16_t pi) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsPi = pi; }
     static void tefCbEcc(void* ctx, uint16_t, uint8_t e) { auto* I = static_cast<Impl*>(ctx); std::lock_guard<std::mutex> lk(I->rdsS.rdsMtx); I->rdsS.rdsEcc = e; }
@@ -26265,14 +26273,24 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    sends the receiver to that band's last frequency (M1 / M0). Every other mode is refused — it is not offered.
      *  ★ The FM DSP messages a page already sends (ims, ceq, stereo, deemph, autobw) drive the TUNER's own: they are real
      *    controls here, not ours. */
-    bool tefControl(const std::shared_ptr<net::Socket>& sock, const std::string& type, const std::string& msg) {
+    /** ★★ THE RECEIVER'S SETTINGS (bandwidth / AUTO, iMS, cEQ, de-emphasis, stereo / mono, AGC, antenna) follow the shared-VFO
+     *  hardware rule: free on a personal receiver; on a SHARED dial a change is everybody's, so it is the owner's — behind
+     *  the admin password (adminGate: the signed-in admin, or the machine running the server). hwinfo ownerOnly lists
+     *  "tefHw" whenever that gate applies, so the page greys the controls with the owner's tip. Tuning and the FM / AM band
+     *  are the dial, not a setting: the shared-dial contract (ask before tuning) governs those. */
+    bool tefControl(const std::shared_ptr<net::Socket>& sock, const std::string& type, const std::string& msg,
+                    const std::function<bool(const char*)>& adminGate) {
         if (!useTef()) return false;
 #if VIBE_HAVE_TEF
         static const char* const kNotHere[] = {
             "gain", "agc", "tunerbw", "rsp_control", "rsp_agc_restart", "ahf_control", "airspy_control",
             "hackrf_control", "antenna", "sampleRate", "directSampling", "autoDirectSampling", "biasT", "ppm",
             "rawIq", "iqout", "iqtune", "rdsx", "dab", "dab_service", "dab_scopes", "dab_resync", "dab_erase", "adsb", "ism", "ndb", "ais",
-            "avdata", "sondes", "vormap", "dabBoost", "nb", "nbx", "nfmvoice", "squelch", "fftRate", "agcnew", "icom_control", "icom_power" };
+            "avdata", "sondes", "vormap", "dabBoost", "nb", "nbx", "nfmvoice", "squelch", "fftRate", "agcnew", "icom_control", "icom_power",
+            /* ★ The page's broadcast-FM processing keys (and their restore on connect): on a TEF the receiver's own iMS / cEQ /
+             *  AUTO / de-emphasis / stereo are set by name (tef_control, SDR HARDWARE) — a listener's remembered DSP choice
+             *  must never reach a shared receiver on connect. */
+            "ims", "ceq", "autobw", "deemph", "stereo", "wsp" };
         for (const char* k : kNotHere)
             if (type == k) { LOGI("tef: '%s' ignored — this receiver has no such control", type.c_str()); return true; }
         const bool radioMsg = type == "tune" || type == "mode" || type == "bandwidth" || type == "zoom" || type == "reset"
@@ -26326,6 +26344,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★ NOT the receiver's filter: every mode change and bookmark sends the page's passband, and taking it would switch
          *  AUTO off behind the listener's back. The TEF's bandwidth is set by name (tef_control bw, autobw). */
         if (type == "bandwidth") return true;
+        const bool setting = type == "autobw" || type == "ims" || type == "ceq" || type == "stereo" || type == "deemph"
+            || (type == "tef_control" && (msg.find("\"bw\"") != std::string::npos || msg.find("\"ims\"") != std::string::npos
+                || msg.find("\"eq\"") != std::string::npos || msg.find("\"deemph\"") != std::string::npos
+                || msg.find("\"agc\"") != std::string::npos || msg.find("\"mono\"") != std::string::npos
+                || msg.find("\"antenna\"") != std::string::npos));
+        if (setting && vsSharedDial() && !adminGate("TEF receiver settings")) {
+            refuse("On a shared receiver its settings are the owner's \xE2\x80\x94 sign in as ADMIN");
+            sendText(sock, tefStatusJson());
+            return true;
+        }
         if (type == "autobw") {
             if (!st.fm) { refuse("AUTO bandwidth is FM only on this receiver"); return true; }
             const bool on = jsonOn(msg, "on");
@@ -27145,7 +27173,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         };
         // ★★★ AN ICOM ANSWERS ITS OWN CONTROLS, after the admin sign-in above and before ANY of the IQ paths below.
         if (useIcom() && icomControl(sock, type, msg, sharedGate)) return;
-        if (useTef() && tefControl(sock, type, msg)) return;   // ★★ a TEF: its own controls, likewise
+        if (useTef() && tefControl(sock, type, msg, adminGate)) return;   // ★★ a TEF: its own controls, likewise
         if (type == "hackrf_control") {
             /* ★★★ THE RF AMP IS BEHIND adminGate, NOT sharedGate, AND THAT IS THE WHOLE POINT OF
              *     THIS BRANCH. Every other gain control on every other radio is a listening
@@ -30349,6 +30377,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (ahf) { k.push_back("ppb"); k.push_back("hostIq"); }
             if (rsp) k.push_back("vagcMode");
             if (vsAntennaLocked()) k.push_back("antenna");
+            if (useTef() && vsSharedDial()) k.push_back("tefHw");   // ★★ the TEF's own settings (tefControl)
             if (lockedRange && !icom) k.push_back("frontEnd");
         }
         if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial())) k.push_back("sampleRate");

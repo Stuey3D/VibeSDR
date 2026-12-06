@@ -6558,6 +6558,10 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        body.icom hides every IQ-side control instead (the CSS rule beside .askLocked) — AGENTS.md: a control that only
        works on one radio should not be there. -->
   <div id="icomCtls" hidden></div>
+  <!-- ★★ A TEF6686's own settings (tefUi.ts renderControls) — what XDR really sets, each verified on the receiver:
+       FM / AM band, IF bandwidth (AUTO + 16 FM filters; 3/4/6/8 kHz AM), iMS, cEQ, stereo / forced mono, de-emphasis,
+       RF AGC threshold, antenna input. Owner-only on a shared dial (hwinfo ownerOnly "tefHw"). -->
+  <div id="tefCtls" hidden></div>
   <div id="rspCtls" hidden>
     <!-- ★ The one number that makes two independent sliders readable: what you have
          ACTUALLY got. SDRconnect shows it above its gain controls for the same reason. -->
