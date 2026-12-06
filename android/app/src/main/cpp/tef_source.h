@@ -29,6 +29,7 @@ struct TefConfig {
     int baud = 115200;
     long startKhz = 0;                   ///< tune here once the link is up (0 = leave the receiver where it is)
     int deemphUs = 50;                   ///< 50 (Europe) | 75 (Americas) | 0 (off)
+    int agc = -1;                        ///< RF AGC threshold A0..A3, the owner's; sent with the de-emphasis on every hello
 };
 
 struct TefState {
@@ -55,7 +56,7 @@ public:
     enum : unsigned { kFreq = 1, kMode = 2, kSignal = 4, kCtl = 8, kLink = 16, kPi = 32 };
     using StateFn = std::function<void(unsigned what)>;
     /** One RDS group: block A (the last P), B, C, D, and whether every block is believable. On the serial thread. */
-    using GroupFn = std::function<void(uint16_t a, uint16_t b, uint16_t c, uint16_t d, bool usable)>;
+    using GroupFn = std::function<void(uint16_t a, uint16_t b, uint16_t c, uint16_t d, unsigned badMask)>;   // bit 0 = A … 3 = D
 
     TefSource();
     ~TefSource();

@@ -210,6 +210,14 @@ vsd_beta_restore() {
 #     that own the SDR nodes right now (plugdev and audio as the unit file says, plus e.g. 0). Nothing on the host
 #     is changed — no chmod of its device nodes — and an RX888 that re-enumerates after its firmware load comes
 #     back with the same host defaults, so the same group still opens it.
+# ★ The groups of any serial devices passed in (/dev/ttyUSB*, /dev/ttyACM*) — comma-separated, de-duplicated.
+vsd_tty_gids() {
+  local g out="" seen=" "
+  for g in $(stat -c %g /dev/ttyUSB* /dev/ttyACM* 2>/dev/null | sort -un); do
+    case "$seen" in *" $g "*) ;; *) seen="$seen$g "; out="$out${out:+,}$g" ;; esac
+  done
+  printf '%s' "$out"
+}
 vsd_usb_gids() {
   local g out="" seen=" "
   for g in $(stat -c %g /dev/bus/usb/*/* 2>/dev/null | sort -un); do

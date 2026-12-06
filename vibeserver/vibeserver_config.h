@@ -865,6 +865,9 @@ struct RadioConfig {
     std::string tefPort = "/dev/ttyUSB0";
     std::string tefAudio = "auto";
     int tefDeemph = 50;
+    /** ★★ The TEF's RF AGC threshold, the OWNER's front-end setting (Stuart 12-06: "like an SDR's gain") — 0..3 = A0..A3
+     *  (FM 92/90/87/84 dBµV, AM 102/99/96/94); -1 = leave the receiver's own. Sent on every (re)connect. */
+    int tefAgc = -1;
 
     /** ★★★ DISCONNECT A LISTENER WHO HAS GONE AWAY — minutes of asking for nothing. 0 = OFF, and
      *  off is the default: this is an option for a busy shared receiver, not a policy.

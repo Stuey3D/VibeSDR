@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -1530,7 +1530,17 @@ function refreshAdminRow() {
   const srvBlk = document.getElementById('srvBlock');
   if (srvBlk) srvBlk.hidden = !(show || adminUnlocked);
   const note = document.getElementById('adminNote');
-  if (note) note.hidden = !show || adminUnlocked;
+  if (note) {
+    note.hidden = !show || adminUnlocked;
+    /* ★★ SAY WHAT IS ACTUALLY LOCKED (Stuart 12-06): a TEF has no gain, filters, calibration or Bias-T. Its locked
+     *  setting is the RF AGC — always the owner's; the tuner's other settings only when the owner locks the dial. */
+    const t = tefActive()
+      ? (ownerLock('tefHw', false)
+        ? 'The operator has locked this receiver: its RF AGC, bandwidth, iMS, cEQ, stereo and de-emphasis change it for everyone listening. You can still see how they are set.'
+        : 'The RF AGC changes the receiver for everyone listening, so it is the operator\'s. You can still see how it is set.')
+      : 'Gain, AGC, filters, calibration and Bias-T change the radio for everyone listening, so the operator has locked them. You can still see how they are set.';
+    if (note.textContent !== t) note.textContent = t;
+  }
   const srvNote = document.getElementById('adminSrvNote');
   if (srvNote) srvNote.hidden = !adminUnlocked;
   // ★ SDR HARDWARE's one line where its controls are locked — pressing it lands on the box in SERVER.
@@ -3425,7 +3435,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       }
     },
     onRtt: (ms) => { rtt = ms; },
-    onBytes: (n) => { specBytes += n; },
+    onBytes: (n) => { specBytes += n; lastMsgAt = performance.now(); },   // ★ a TEF's link meter reads this (updateLink)
   });
   spec.connect();
 
@@ -6405,6 +6415,8 @@ function icomSignal() {
     const s = sMeter(tdb);
     return { level: s ? s.frac : 0, snr: NaN, dbfs: NaN, sUnit: s ? s.text : 'S\u2014', text: s ? s.text : 'S\u2014', sqlNorm: -1, sqlClosed: false };
   }
+  // ★ A TEF with no reading yet (link down, or before its first S line): the pill is blank — never an SNR figure
+  if (tefActive()) return { level: 0, snr: NaN, dbfs: NaN, sUnit: '', text: '', sqlNorm: -1, sqlClosed: false };
   if (!icomR) return null;
   const s = sMeter(icomSDb);
   return { level: s ? s.frac : 0, snr: NaN, dbfs: NaN, sUnit: s ? s.text : 'S\u2014',
@@ -7373,6 +7385,8 @@ function setStatus(s: string, detail?: string) {
 //   0 (✕)    socket down
 
 let lastFrameAt = 0;
+/** ★ Anything at all on the socket (status, RDS, the ping's answer): a TEF sends no spectrum frames to judge by. */
+let lastMsgAt = 0;
 let linkQ: 0 | 1 | 2 | 3 = 0;
 
 /** Spectrum frames counted in the current 1s window, and the last completed count. */
@@ -7419,7 +7433,17 @@ function updateLink() {
   //    some drops, 1 red = stalling/reconnecting, 0 = disconnected. Same four states, the same
   //    meanings and the same colours, so the two clients cannot say different things about
   //    the same link.
-  if (!spec || !lastFrameAt) linkQ = 0;
+  /* ★★ A TEF6686 SENDS NO WATERFALL FRAMES (Stuart 12-06: a healthy receiver showed the red ✕). Its link is judged on
+   *  what does arrive — its status (5 a second while the receiver answers), RDS, and the 5-second ping's answer — with
+   *  the same round-trip and audio-buffer demotions as every radio. */
+  if (tefActive()) {
+    const since = spec && lastMsgAt ? performance.now() - lastMsgAt : Infinity;
+    const q: 0 | 1 | 3 = since > 12000 ? 0 : since > 7000 ? 1 : 3;
+    const rttBars: 1 | 2 | 3 = rtt > 2500 ? 1 : rtt > 600 ? 2 : 3;
+    const bufMs = audio ? audio.jitterMs : 0;
+    const bufBars: 1 | 2 | 3 = bufMs > 2000 ? 1 : bufMs > 1000 ? 2 : 3;
+    linkQ = q > 0 ? Math.min(q, rttBars, bufBars) as 0 | 1 | 2 | 3 : 0;
+  } else if (!spec || !lastFrameAt) linkQ = 0;
   else {
     // ★ MEASURED, not requested — see medianGap(). A server sending a steady 8 fps is solid.
     const expected = medianGap();
@@ -7512,7 +7536,8 @@ function updateStatus() {
    *  KB/s, ping and buffer"). What stays is the RADIO's own rate — real spectrum frames per second — named so it cannot
    *  be read as the drawing rate, which the Performance overlay shows as "UI". Servers keep the line exactly as it was. */
   if (isHandheld()) el.textContent = `Spectrum rate ${fps} fps${idle}`;
-  else el.textContent = `${total.toFixed(0)} KB/s · ${fps} fps · ping ${rtt.toFixed(0)} ms${buf}${idle}`;
+  // ★ A TEF sends no spectrum frames, so a frame rate is a 0.0 that means nothing there: left out.
+  else el.textContent = `${total.toFixed(0)} KB/s${tefActive() ? '' : ` · ${fps} fps`} · ping ${rtt.toFixed(0)} ms${buf}${idle}`;
   /* ★★★ AND WHAT IS BEING DONE TO THE AUDIO. This page restores noise reduction, the auto-notch
    *  and the blanker on every connect and has never said so — see the note on #dspTags. Only the
    *  ones that are ON are drawn, so the row is unchanged whenever nothing is.
@@ -14023,7 +14048,7 @@ function buildControls() {
      *  but this time it stayed in DAB mode until I clicked the DAB button again."
      *  ★ Selecting FM plainly MEANS "stop doing DAB", and a picker where one entry is a toggle
      *    and the rest are a radio group is a picker that lies about what it does. */
-    modeExtra:  () => icomFilRow() ?? freedvSubRow(),
+    modeExtra:  () => icomFilRow() ?? tefBwRow() ?? freedvSubRow(),   // ★ a TEF: its own filters, where the widths live
     setMode:    (m) => pickModeFromUser(m),
     openMenu:      () => togglePanel('menu'),
     openAudio:     () => togglePanel('audioPanel'),
@@ -18985,6 +19010,10 @@ function batteryIcon(level: number, charging: boolean, paused: boolean, w = 54, 
  *  no-op (AGENTS.md). This rule used to hide the retired desktop bar's DECODERS button and nothing
  *  else, so the card kept offering the empty panel. */
 function anyDecoderLeft(): boolean {
+  /* ★★ A TEF6686: NO DECODER HERE WORKS ON IT (Stuart 12-06: "only decoders that work on the TEF's demodulated audio").
+   *  Its audio is broadcast AM / FM — no SSB to read RTTY, CW, NAVTEX, WEFAX or FT8 from — and its RDS is the receiver's
+   *  own, always on the TEF view. The VIEWS (DX LOG, GALLERY) stay, behind the views' own door. */
+  if (tefActive()) return false;
   // ★ V12: CW and APRS count only where this server has them (vibeserver.json "cw", "aprs") — hidden otherwise.
   return ['rtty', 'navtex', 'wefax', 'sstv', 'time', 'rds', 'ft8', 'spots'].some(d => !blockedModes.has(d))
     || (cwCap && !blockedModes.has('cw')) || (pskCap && !blockedModes.has('psk')) || (aprsCap && !blockedModes.has('aprs')) || (dscCap && !blockedModes.has('dsc')) || (sitoraCap && !blockedModes.has('sitora'))
@@ -19036,6 +19065,7 @@ setWholeRadioKeys(() => {
 });
 
 function soleDecoder(): { id: string; label: string; on: boolean; press: () => void } | null {
+  if (tefActive()) return null;   // ★ a TEF: none (anyDecoderLeft)
   if (!blockedModes.has('spots')) return null;
   const left = (Array.from(document.querySelectorAll('#decodersPanel [data-dec]')) as HTMLButtonElement[])
     .filter(b => !b.hidden);
@@ -22182,6 +22212,13 @@ function buildMenu() {
   if (typeof savedCol === 'string') colEl.value = savedCol;
   wf!.vfoColor = colEl.value;
   colEl.oninput = () => { wf!.vfoColor = colEl.value; savePref('vfoColor', colEl.value); };
+  // ★★ A TEF's dial colours (shown on a TEF only): unset = the ink the dial has always used (tefUi draws that)
+  for (const k of ['tefDialColor', 'tefStnColor'] as const) {
+    const e = $<HTMLInputElement>(k);
+    const v = prefs()[k];
+    if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) e.value = v; else e.dataset.unset = '1';
+    e.oninput = () => { delete e.dataset.unset; savePref(k, e.value); tefRedraw(); };
+  }
 
   slider('vfoGlow', 'vfoGlowVal', (v) => String(v),
     (v) => { wf!.vfoIntensity = v; }, 'vfoIntensity');
@@ -22924,7 +22961,7 @@ function syncBw() {
     wf.edgeInfo = none ? null : { lo: khz(shown.low), hi: khz(shown.high), how: srvOn ? 'Auto' : 'Manual',
                                   cutting: !!bwAutoState?.on && !!bwAutoState?.cut };
   }
-  { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden) rd.hidden = true; }
+  { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden && !tefActive()) rd.hidden = true; }   // ★ a TEF's is tefUi's
   bwShownKey = bwReadoutKey();
 }
 /** ★ for the drivers (scripts/test-web-bw-readout.mjs): the readout drawn at the edges, and the passband it stands on */
@@ -23588,6 +23625,8 @@ function cardFreqText(): { main: string; fine: string; unit: string; chan?: stri
 function cardFreqPlain(hz: number): { main: string; fine: string; unit: string } | null {
   // ★ kHz: three decimals is already 1 Hz; MHz: 3 decimals reads as kHz and the last two carry 100 Hz and 10 Hz.
   //   One copy in src/utils/pointerFreq.ts — the app's pointer label reads the same (b101 12-05).
+  // ★ A TEF reads as a broadcast radio does whatever unit the listener picked for the SDRs: FM in MHz, AM in kHz.
+  if (tefActive()) return pointerFreqParts(hz, hz >= 64e6 ? 'mhz' : 'khz');
   return pointerFreqParts(hz, freqUnit);
 }
 
@@ -24374,7 +24413,10 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     logoUrl: () => rdsLogoUrl,
     lut: () => getColorLUT(prefs().palette as string || DEFAULT_PALETTE),
     needle: () => wf?.vfoColor || '#ff2020',
+    dialColour: () => { const e = document.getElementById('tefDialColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
+    stnColour: () => { const e = document.getElementById('tefStnColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
     locked: () => ownerLock('tefHw', false),
+    agcLocked: () => ownerLock('tefAgc', true),   // ★ the RF AGC: the owner's, always
     lockTip: () => ownerOnlyTip(srvAdminProtected),
     knownStations: () => [...getServerBookmarks(), ...getBookmarks()]
       .filter((b) => (b.mode ?? 'wfm') === 'wfm' && b.frequency >= 64e6 && b.frequency <= 108e6)

@@ -104,7 +104,9 @@ bool TefSource::setDeemph(int us, std::string& why) {
 }
 bool TefSource::setAgc(int idx, std::string& why) {
     if (idx < 0 || idx > 3) { why = "AGC is 0–3"; return false; }
-    return send(cmdAgc(idx), why);
+    if (!send(cmdAgc(idx), why)) return false;
+    { std::lock_guard<std::mutex> lk(wmtx_); cfg_.agc = idx < 0 ? 0 : idx > 3 ? 3 : idx; }   // ★ what a reconnect re-sends
+    return true;
 }
 bool TefSource::setMono(bool mono, std::string& why) { return send(cmdMono(mono), why); }
 bool TefSource::setAntenna(int a, std::string& why) {
@@ -223,7 +225,8 @@ void TefSource::loop() {
                 std::string why;
                 // ★ fm-dx-webserver's start: squelch open; then the owner's de-emphasis and start frequency.
                 { std::lock_guard<std::mutex> lk(wmtx_);
-                  const std::string init = cmdSquelchOpen() + cmdDeemph(cfg_.deemphUs);
+                  std::string init = cmdSquelchOpen() + cmdDeemph(cfg_.deemphUs);
+                  if (cfg_.agc >= 0 && cfg_.agc <= 3) init += cmdAgc(cfg_.agc);   // ★ the owner's RF AGC, every (re)connect
                   if (tr_) tr_->write((const uint8_t*)init.data(), (int)init.size()); }
                 // ★ "x" puts the firmware on FM at its last FM frequency: put the dial back where it was (AM too).
                 if (want > 0) tune(want, why);
@@ -233,8 +236,7 @@ void TefSource::loop() {
                 handle(L, what);
             } else if (L.kind == Kind::Rds) {
                 handle(L, what);
-                const bool ok = groupUsable(L, lastPiDoubt_, lastPi_ != 0);
-                if (onGroup_) onGroup_(lastPi_, L.b, L.c, L.d, ok);
+                if (onGroup_) onGroup_(lastPi_, L.b, L.c, L.d, groupBadMask(L, lastPiDoubt_, lastPi_ != 0));
             } else {
                 handle(L, what);
             }

@@ -43,9 +43,14 @@ export interface TefHost {
   lut: () => Uint8Array | null;
   /** The menu's VFO NEEDLE COLOUR — on a TEF, the dial's needle. */
   needle: () => string;
+  /** MENU › DISPLAY's DIAL COLOUR / STATIONS ON DIAL COLOUR (a TEF only); null = the page's ink, the dial's own look. */
+  dialColour: () => string | null;
+  stnColour: () => string | null;
   /** The receiver's settings are the owner's for this listener now (hwinfo ownerOnly "tefHw", not signed in). */
   locked: () => boolean;
   lockTip: () => string;
+  /** The RF AGC is the owner's (hwinfo ownerOnly "tefAgc") and this listener is not signed in: shown, not settable. */
+  agcLocked: () => boolean;
   /** FM stations to name on the dial: the receiver's bookmarks (learned from RDS + the owner's) and this browser's. */
   knownStations: () => Array<{ hz: number; name: string }>;
 }
@@ -125,6 +130,25 @@ function segColour(frac: number, on: boolean): string {
     r = lut[i]; g = lut[i + 1]; b = lut[i + 2];
   } else [r, g, b] = inkRgb();
   return on ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},0.11)`;
+}
+function hexRgb(c: string | null): [number, number, number] | null {
+  const m = c ? /^#([0-9a-f]{6})$/i.exec(c) : null;
+  if (!m) return null;
+  const x = parseInt(m[1], 16);
+  return [(x >> 16) & 255, (x >> 8) & 255, x & 255];
+}
+/** A dial colour changed in the menu. */
+export function tefRedraw() { if (caps) drawDial(); }
+/** MENU › DISPLAY's two dial colour rows: shown on a TEF only; an unset one shows the ink it is drawn in. */
+function syncColourRows(on: boolean) {
+  for (const r of Array.from(document.querySelectorAll('.tefOnlyRow')) as HTMLElement[]) r.hidden = !on;
+  if (!on) return;
+  const [r, g, b] = inkRgb();
+  const hex = '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+  for (const id of ['tefDialColor', 'tefStnColor']) {
+    const e = document.getElementById(id) as HTMLInputElement | null;
+    if (e && e.dataset.unset) e.value = hex;
+  }
 }
 function inkRgb(): [number, number, number] {
   const c = ink();
@@ -214,14 +238,15 @@ body.tef #wf, body.tef #bands, body.tef #scale, body.tef #ptrFreq { visibility:h
    iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the
    noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall
    settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and
-   I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in SDR HARDWARE). MENU keeps the PALETTE (it colours the meters) and the NEEDLE COLOUR. */
+   I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours. */
 body.tef .icomHide:not(.fmBand), body.tef #wspBtn, body.tef #nbBtn, body.tef #rowRate, body.tef #rateLocked, body.tef #rowGain, body.tef #rowAgc, body.tef #rowTunerBw,
 body.tef .rtlOnly, body.tef .rtlRspOnly, body.tef #rspCtls, body.tef #ahfCtls, body.tef #hrfCtls, body.tef #usrpCtls,
 body.tef #aspCtls, body.tef #nbxRow, body.tef #nfmVoiceRow, body.tef #iqRow, body.tef #iqNote, body.tef #mSqlLine,
-body.tef #mModeMenu .mBwSep, body.tef #mModeMenu .bwRow, body.tef #mAbKey, body.tef #freqAbRow, body.tef .tefWfHide,
+body.tef #mModeMenu .mBwSep:not(.tefBwSep), body.tef #mModeMenu .bwRow, body.tef #mAbKey, body.tef #freqAbRow, body.tef .tefWfHide,
 body.tef .mrow:has(#specRatio, #vfoGlow, #vfoFrost, #ppm, #biasT, #agc, #dsSeg),
 body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand,
-body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow { display:none !important; }
+body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
+body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
 #tefView .tefTop{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 #tefView .tefFreq{font:600 clamp(28px,5vw,54px)/1 var(--mono,ui-monospace,monospace);color:var(--freq);letter-spacing:.02em}
 #tefView .tefFreq small{font-size:.42em;color:var(--unit);margin-left:.3em}
@@ -318,15 +343,23 @@ function layout() {
 
 // ── controls ────────────────────────────────────────────────────────────────────────────────
 /** ★★ THE RECEIVER'S SETTINGS, in MENU › SDR HARDWARE (#tefCtls) — the menu's own rows and keys, like every radio's
- *  hardware. Only what XDR sets and the receiver echoed (verified on the Beast's DP-666, 2026-12-06): bandwidth W (AUTO
- *  = W0, FM only), iMS / cEQ G, stereo / forced mono B, de-emphasis D, RF AGC A. No antenna key: Z echoes, but nothing
+ *  hardware. Only what XDR sets and the receiver echoed (verified on the Beast's DP-666, 2026-12-06; the bandwidth W — AUTO
+ *  = W0, FM only — is in the MODE MENU, tefBwRow): iMS / cEQ G, stereo / forced mono B, de-emphasis D, RF AGC A (the owner's). No antenna key: Z echoes, but nothing
  *  showed a second input on this receiver (AGENTS.md: no dead controls). The FM / AM band is the dial (free under the
  *  shared-dial contract); the rest are the owner's on a shared receiver (hwinfo ownerOnly tefHw → greyed, with the tip). */
+let ctlKey = '';
 function renderControls() {
   const c = document.getElementById('tefCtls');
   if (!c || !st || !caps || !host) return;
   const h = host;
-  const locked = h.locked();
+  const locked = h.locked(), agcLocked = h.agcLocked();
+  /* ★★★ REBUILT ONLY WHEN WHAT IT SHOWS CHANGES, AND NEVER UNDER AN OPEN CONTROL (Stuart 12-06: the dropdowns "close
+   *  immediately" — the panel was rebuilt on every status line, several a second, and a rebuilt <select> drops its
+   *  list). The key is the drawn state; the AUTO filter's moving width is not in it (that is the deck's BW readout). */
+  const key = [st.fm, st.ims, st.eq, st.mono, st.deemph, st.agc, locked, agcLocked].join('|');
+  if (key === ctlKey && c.childElementCount) return;
+  if (c.contains(document.activeElement) && document.activeElement?.tagName === 'SELECT') return;   // the next status redraws it
+  ctlKey = key;
   const tip = locked ? h.lockTip() : '';
   c.hidden = false;
   c.textContent = '';
@@ -339,47 +372,96 @@ function renderControls() {
     r.append(l, seg);
     c.append(r);
   };
-  const key = (label: string, on: boolean, f: () => void, title: string, owner = true) => {
+  const key2 = (label: string, on: boolean, f: () => void, title: string, owner = true) => {
     const b = btn(label, f, owner && locked ? tip : title);
     b.className = 'btn' + (on ? ' on' : '');
     if (owner && locked) { b.disabled = true; b.classList.add('ownerLocked'); }
     return b;
   };
   row('BAND',
-    key('FM', st.fm, () => h.control({ band: 'fm' }), 'FM broadcast, 64–108 MHz — the receiver goes to its last FM frequency', false),
-    key('AM', !st.fm, () => h.control({ band: 'am' }), 'AM: LW, MW and SW to 27 MHz — the receiver goes to its last AM frequency', false));
-  // Bandwidth: AUTO + filters (FM); 3/4/6/8 kHz (AM: no auto on this firmware)
-  const sel = el('select');
-  sel.className = 'btn';
-  const list = st.fm ? caps.fmBw : caps.amBw;
-  if (st.fm) { const o = el('option', '', `AUTO${st.bw === 0 && st.bwKhz > 0 ? ` (now ${st.bwKhz} kHz)` : ''}`); o.value = '0'; sel.append(o); }
-  for (const w of list) { const o = el('option', '', `${w / 1000} kHz`); o.value = String(w); sel.append(o); }
-  sel.value = String(st.fm ? st.bw : (list.includes(st.bw) ? st.bw : (list.find((w) => Math.abs(w / 1000 - st!.bwKhz) < 0.6) ?? list[0])));
-  sel.onchange = () => h.control({ bw: Number(sel.value) });
-  sel.disabled = locked; sel.title = locked ? tip : 'The tuner\'s IF bandwidth';
-  row('IF BANDWIDTH', sel);
+    key2('FM', st.fm, () => h.control({ band: 'fm' }), 'FM broadcast, 64–108 MHz — the receiver goes to its last FM frequency', false),
+    key2('AM', !st.fm, () => h.control({ band: 'am' }), 'AM: LW, MW and SW to 27 MHz — the receiver goes to its last AM frequency', false));
+  // ★ The IF BANDWIDTH is the receiver's PASSBAND: read on the deck (BW … kHz, AUTO), chosen in the mode menu — not here.
   if (st.fm) {
-    row('MULTIPATH (iMS)', key(st.ims ? 'ON' : 'OFF', st.ims, () => h.control({ ims: !st!.ims }), 'iMS — the tuner\'s multipath suppression'));
-    row('CHANNEL EQ (cEQ)', key(st.eq ? 'ON' : 'OFF', st.eq, () => h.control({ eq: !st!.eq }), 'cEQ — the tuner\'s channel equaliser'));
-    row('STEREO', key('STEREO', !st.mono, () => h.control({ mono: false }), 'Stereo where the station sends it'),
-                  key('MONO', st.mono, () => h.control({ mono: true }), 'Forced mono — quieter on a weak station'));
-    row('DE-EMPHASIS', ...[50, 75, 0].map((us) => key(us ? `${us} µs` : 'OFF', st!.deemph === us, () => h.control({ deemph: us }),
+    row('MULTIPATH (iMS)', key2(st.ims ? 'ON' : 'OFF', st.ims, () => h.control({ ims: !st!.ims }), 'iMS — the tuner\'s multipath suppression'));
+    row('CHANNEL EQ (cEQ)', key2(st.eq ? 'ON' : 'OFF', st.eq, () => h.control({ eq: !st!.eq }), 'cEQ — the tuner\'s channel equaliser'));
+    row('STEREO', key2('STEREO', !st.mono, () => h.control({ mono: false }), 'Stereo where the station sends it'),
+                  key2('MONO', st.mono, () => h.control({ mono: true }), 'Forced mono — quieter on a weak station'));
+    row('DE-EMPHASIS', ...[50, 75, 0].map((us) => key2(us ? `${us} µs` : 'OFF', st!.deemph === us, () => h.control({ deemph: us }),
       us === 50 ? 'Europe, Asia, Africa, Oceania' : us === 75 ? 'The Americas and South Korea' : 'Off — for measuring')));
   }
-  const agcSel = el('select');
-  agcSel.className = 'btn';
+  // ★★ RF AGC: THE OWNER'S (a front-end setting, like an SDR's gain — Stuart 12-06). A listener reads it; the signed-in
+  //    admin sets it (kept in the radio's config, sent again whenever the receiver reconnects).
   const agcLab = st.fm ? ['92', '90', '87', '84'] : ['102', '99', '96', '94'];
-  agcLab.forEach((l, i) => { const o = el('option', '', `${l} dBµV`); o.value = String(i); agcSel.append(o); });
-  agcSel.value = String(st.agc);
-  agcSel.disabled = locked; agcSel.title = locked ? tip : 'The tuner\'s RF AGC threshold — lower holds strong neighbours off';
-  agcSel.onchange = () => h.control({ agc: Number(agcSel.value) });
-  row('RF AGC', agcSel);
+  if (agcLocked) {
+    const v = el('span', 'btn on', `${agcLab[Math.max(0, Math.min(3, st.agc))]} dBµV`);
+    v.title = 'The tuner\'s RF AGC threshold — the server owner\'s setting';
+    v.classList.add('ownerLocked');
+    row('RF AGC', v);
+  } else {
+    const agcSel = el('select');
+    agcSel.className = 'btn';
+    agcLab.forEach((l, i) => { const o = el('option', '', `${l} dBµV`); o.value = String(i); agcSel.append(o); });
+    agcSel.value = String(st.agc);
+    agcSel.title = 'The tuner\'s RF AGC threshold — lower holds strong neighbours off. Saved for this receiver.';
+    agcSel.onchange = () => h.control({ agc: Number(agcSel.value) });
+    agcSel.onblur = () => { ctlKey = ''; };
+    row('RF AGC', agcSel);
+  }
+}
+/** ★★ THE TEF's BANDWIDTH, IN THE MODE MENU (main.ts modeExtra) — where every other radio's width lives: AUTO (FM; the
+ *  same state as the FM menu's AUTO BW key) and the receiver's own filters (16 on FM, 3 / 4 / 6 / 8 kHz on AM). Lit by
+ *  the receiver's report, never by the tap. A listener's control on the shared dial (ask to tune; the owner's tune lock). */
+export function tefBwRow(): HTMLElement | null {
+  if (!caps || !st || !host) return null;
+  const h = host;
+  const locked = h.locked();
+  const wrap = el('div');
+  const sep = el('div', 'mBwSep tefBwSep', 'BANDWIDTH');
+  wrap.append(sep);
+  const g = el('div', 'mModeGrid');
+  g.id = 'mTefBw';
+  const list = st.fm ? caps.fmBw : caps.amBw;
+  const cur = curBw(list);
+  const opt = (label: string, w: number, title: string) => {
+    const b = el('button', 'mModeOpt' + (cur === w ? ' on' : ''), label);
+    b.dataset.w = String(w);
+    b.title = locked ? h.lockTip() : title;
+    b.disabled = locked;
+    b.onclick = () => h.control({ bw: w });
+    g.append(b);
+  };
+  if (st.fm) opt('AUTO', 0, 'AUTO — the tuner chooses its width station by station (the FM menu\'s AUTO BW)');
+  for (const w of list) opt(`${w / 1000}`, w, `${w / 1000} kHz filter`);
+  wrap.append(g);
+  return wrap;
+}
+function curBw(list: number[]): number {
+  if (!st) return -1;
+  return st.fm ? st.bw : (list.includes(st.bw) ? st.bw : (list.find((w) => Math.abs(w / 1000 - st!.bwKhz) < 0.6) ?? -1));
+}
+/** An open mode menu's BANDWIDTH keys follow the receiver's answer (the tap only asks). */
+function relightBwRow() {
+  const g = document.getElementById('mTefBw');
+  if (!g || !caps || !st) return;
+  const cur = curBw(st.fm ? caps.fmBw : caps.amBw);
+  for (const b of Array.from(g.children) as HTMLElement[]) b.classList.toggle('on', Number(b.dataset.w) === cur);
+}
+/** The deck's passband readout (#mBwRead, where the other radios show their width): the receiver's IF width, and AUTO. */
+function paintBwRead() {
+  const rd = document.getElementById('mBwRead');
+  if (!rd || !st) return;
+  const t = st.bwKhz > 0 ? `BW ${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' AUTO' : ''}` : '';
+  if (rd.dataset.t !== t) { rd.dataset.t = t; rd.textContent = t; rd.title = 'The receiver\'s IF bandwidth — choose it in the mode menu'; }
+  rd.classList.toggle('auto', st.fm && st.bw === 0);
+  if (rd.hidden !== !t) rd.hidden = !t;
 }
 /** The owner-only list or the admin sign-in changed (main.ts applyOwnerLocks). ★ The page's own FM keys (iMS, cEQ, AUTO
  *  BW, de-emphasis, stereo) DRIVE THE RECEIVER on a TEF (local_sdr_shim.cpp tefControl), so the owner's lock greys them
  *  too — the same state as SDR HARDWARE's, both painted from the receiver's report. */
 export function tefLocksChanged() {
   if (!caps || !host) return;
+  ctlKey = '';
   renderControls();
   const locked = host.locked(), tip = host.lockTip();
   const keys = ['imsBtn', 'ceqBtn', 'autoBwBtn', 'bwAuto', 'stereoBtn'].map((id) => document.getElementById(id))
@@ -418,7 +500,7 @@ function renderReadout() {
     ['ST', st.fm && st.stereo, 'Stereo pilot'],
     ['RDS', st.fm && st.pi >= 0, 'RDS'],
     ['TP', !!rds && rds.tp === 1], ['TA', !!rds && rds.ta === 1],
-    [sText(tefSDbOverS9(st.level, st.fm)), true, 'S-meter (IARU)'],
+    [levelKnown() ? sText(tefSDbOverS9(st.level, st.fm)) : 'S\u2014', levelKnown(), 'S-meter (IARU)'],
   ];
   ui.chips.textContent = '';
   for (const [t, on, title] of chips) { const c = el('span', 'chip' + (on ? ' on' : ''), t); if (title) c.title = title; ui.chips.append(c); }
@@ -440,7 +522,7 @@ function renderRds() {
     g.append(d);
   };
   const dbm = tefDbm(st.level);
-  add('SIGNAL', `${sText(tefSDbOverS9(st.level, st.fm))} · ${dbm.toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV`);
+  add('SIGNAL', levelKnown() ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${dbm.toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '\u2014');
   add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '');
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return;
@@ -480,8 +562,9 @@ function drawDial() {
   const g = dial.getContext('2d')!;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  const [ir, ig, ib] = inkRgb();
+  const [ir, ig, ib] = hexRgb(host?.dialColour() ?? null) ?? inkRgb();
   const INK = `rgb(${ir},${ig},${ib})`, DIM = `rgba(${ir},${ig},${ib},0.35)`;
+  const [sr, sg, sb] = hexRgb(host?.stnColour() ?? null) ?? inkRgb();
   const { lo, hi } = view;
   const x = (f: number) => ((f - lo) / (hi - lo)) * w;
   const scaleY = h * 0.62;
@@ -501,22 +584,26 @@ function drawDial() {
     }
   }
   g.strokeStyle = DIM; g.beginPath(); g.moveTo(0, scaleY + 0.5); g.lineTo(w, scaleY + 0.5); g.stroke();
-  // learned station names (FM), in rows that do not collide
-  const rows: number[] = [-1e9, -1e9, -1e9];
+  /* ★★ STATION NAMES IN THREE ROWS THAT NEVER OVERPRINT (Stuart 12-06: crowded at full-band zoom). Placed by PRIORITY —
+   *  the tuned station, then names from RDS, then the bare "PI: …" placeholders — each in the first row with room; what
+   *  finds no room is left off and comes back as the dial zooms in. */
+  const rows: Array<Array<[number, number]>> = [[], [], []];
   g.font = '600 12px ui-monospace,monospace'; g.textAlign = 'center';
   const tunedK = String(Math.round(st.freq / 1e4) * 1e4);
-  const items = stationsInView(lo, hi);
+  const rank = (s: { hz: number; name: string }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : 1);
+  const items = stationsInView(lo, hi).map((s) => ({ ...s, r: rank(s) })).sort((a, b) => a.r - b.r || a.hz - b.hz);
   for (const s of items) {
     const xx = x(s.hz);
     const tw = g.measureText(s.name).width + 8;
-    let row = rows.findIndex((r) => xx - tw / 2 > r);
+    const a = xx - tw / 2, b = xx + tw / 2;
+    const row = rows.findIndex((r) => r.every(([l, rr]) => b < l || a > rr));
     if (row < 0) continue;
-    rows[row] = xx + tw / 2;
+    rows[row].push([a, b]);
     const y = scaleY - 10 - row * 16;
-    const tuned = String(s.hz) === tunedK;
-    g.fillStyle = tuned ? (host?.needle() || '#ff2020') : `rgba(${ir},${ig},${ib},0.85)`;
+    const tuned = s.r === 0;
+    g.fillStyle = tuned ? (host?.needle() || '#ff2020') : `rgba(${sr},${sg},${sb},0.85)`;
     g.fillText(s.name, xx, y);
-    g.strokeStyle = DIM; g.beginPath(); g.moveTo(Math.round(xx) + 0.5, y + 3); g.lineTo(Math.round(xx) + 0.5, scaleY); g.stroke();
+    g.strokeStyle = `rgba(${sr},${sg},${sb},0.35)`; g.beginPath(); g.moveTo(Math.round(xx) + 0.5, y + 3); g.lineTo(Math.round(xx) + 0.5, scaleY); g.stroke();
   }
   // the needle
   const nx = Math.round(x(st.freq)) + 0.5;
@@ -527,7 +614,9 @@ function drawDial() {
   g.shadowBlur = 0;
   // band name + zoom hint
   g.fillStyle = DIM; g.font = '11px ui-monospace,monospace'; g.textAlign = 'left';
-  g.fillText(`${bandOf(st.freq).id}  ·  drag to tune · wheel steps · ctrl+wheel zooms`, 8, h - 8);
+  // ★ The words for the hand in use: touch has no wheel (pinch zooms the dial, a drag tunes it).
+  const touch = window.matchMedia?.('(pointer: coarse)').matches;
+  g.fillText(`${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`, 8, h - 8);
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;
@@ -543,18 +632,36 @@ function wireDial(c: HTMLCanvasElement) {
     pendingTuneHz = f;
     if (force || now - pendingTuneAt > 120) { pendingTuneAt = now; host.tune(f); pendingTuneHz = 0; }
   };
+  // ★ Two fingers = PINCH: the dial zooms about their midpoint (the touch form of ctrl+wheel); one finger tunes.
+  const touches = new Map<number, number>();
+  let pinchD = 0;
+  const spread = () => { const xs = [...touches.values()]; return xs.length >= 2 ? Math.abs(xs[0] - xs[1]) : 0; };
   c.addEventListener('pointerdown', (e) => {
     if (!st) return;
     c.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId, e.clientX);
+    if (touches.size >= 2) { down = null; pinchD = spread(); return; }
     down = { x: e.clientX, hz: st.freq, moved: false };
   });
+  c.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); down = null; });
   c.addEventListener('pointermove', (e) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, e.clientX);
+    if (touches.size >= 2 && view) {
+      const d = spread();
+      if (pinchD > 20 && d > 20 && Math.abs(d / pinchD - 1) > 0.08) {
+        const r = c.getBoundingClientRect(), xs = [...touches.values()];
+        zoom(pinchD / d, hzAt((xs[0] + xs[1]) / 2 - r.left));
+        pinchD = d;
+      }
+      return;
+    }
     if (!down || !view) return;
     const dx = e.clientX - down.x;
     if (Math.abs(dx) > 4) down.moved = true;
     if (down.moved) send(down.hz + (dx / c.clientWidth) * (view.hi - view.lo) * 0.5);
   });
   c.addEventListener('pointerup', (e) => {
+    touches.delete(e.pointerId);
     if (!down) return;
     const r = c.getBoundingClientRect();
     if (!down.moved) send(hzAt(e.clientX - r.left), true);
@@ -719,13 +826,16 @@ export function tefApplyCaps(c: unknown, h: TefHost, parent: HTMLElement | null)
   const next = parseTefCaps(c);
   if (!next) {
     if (caps) {
-      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); root?.remove(); root = null; ui = null;
+      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); syncColourRows(false); root?.remove(); root = null; ui = null;
       const c = document.getElementById('tefCtls'); if (c) { c.hidden = true; c.textContent = ''; }
+      ctlKey = '';
+      const rd = document.getElementById('mBwRead'); if (rd) { delete rd.dataset.t; rd.textContent = ''; rd.hidden = true; }
     }
     return false;
   }
   caps = next; host = h;
   document.body.classList.add('tef');
+  syncColourRows(true);
   markWaterfallSettings();
   if (!root && parent) build(parent);
   layout();
@@ -745,8 +855,9 @@ export function tefOnStatus(m: Record<string, unknown>) {
   document.body.classList.toggle('tefAm', !st.fm);
   drawDial();
   renderReadout();
-  if (!prev || prev.fm !== st.fm || prev.bw !== st.bw || prev.bwKhz !== st.bwKhz || prev.ims !== st.ims || prev.eq !== st.eq
-      || prev.mono !== st.mono || prev.deemph !== st.deemph || prev.agc !== st.agc || prev.antenna !== st.antenna) renderControls();
+  renderControls();   // ★ redraws only when what it shows changed (ctlKey)
+  paintBwRead();
+  relightBwRow();
   renderRds();
 }
 export function tefOnRds(m: Record<string, unknown>) {
@@ -758,8 +869,11 @@ export function tefOnRds(m: Record<string, unknown>) {
 }
 /** The S-meter beside the main controls (main.ts radio-own meter): dB over S9, or null when not a TEF. */
 export function tefSDb(): number | null {
-  return caps && st && st.link ? tefSDbOverS9(st.level, st.fm) : null;
+  return caps && levelKnown() ? tefSDbOverS9(st!.level, st!.fm) : null;
 }
+/** ★ A level only once the receiver has sent one: the server's "none yet" is −99 dBf (TefState), which drew
+ *  "S0 · −218.6 dBm · −99.0 dBf" while the link was down. Below −90 dBf is no reading the firmware can give. */
+function levelKnown(): boolean { return !!st && st.link && st.level > -90; }
 
 /** ★★ The steps a TEF really lands on — XDR T is kHz; AM tunes to 1 kHz, FM to 10 kHz (T96105 → stays 96.100, T65001 →
  *  65.000: verified on the Beast's receiver 2026-12-06). LW/MW 9 kHz (Region 1), SW 5 kHz, FM 100 kHz by default. */

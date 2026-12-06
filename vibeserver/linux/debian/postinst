@@ -68,6 +68,10 @@ case "$1" in
     if getent group audio >/dev/null; then
       adduser vibeserver audio >/dev/null 2>&1 || usermod -a -G audio vibeserver >/dev/null 2>&1 || true
     fi
+    # ★★ `dialout` — a serial radio (a TEF6686's ESP32 on /dev/ttyUSB*, an Icom's CI-V) is root:dialout 0660.
+    if getent group dialout >/dev/null; then
+      adduser vibeserver dialout >/dev/null 2>&1 || usermod -a -G dialout vibeserver >/dev/null 2>&1 || true
+    fi
 
     # ── 1. The config: NEVER clobber the user's edits ────────────────────────
     # ★ Copied from /usr/share on FIRST install only. Shipping it as a packaged file would let

@@ -7214,6 +7214,16 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label for="vfoColor">NEEDLE COLOUR</label>
     <input type="color" id="vfoColor" value="#ff2020">
   </div>
+  <!-- ★★ A TEF6686 (Stuart 12-06): its dial's colours, beside the needle's — shown on a TEF alone (tefUi tefApplyCaps).
+       Unset = the page's ink, as the dial has always drawn; RESET clears them back to that. -->
+  <div class="mrow tefOnlyRow" hidden>
+    <label for="tefDialColor">DIAL COLOUR</label>
+    <input type="color" id="tefDialColor" value="#ffb833" title="The dial's scale line, ticks, MHz figures and hint">
+  </div>
+  <div class="mrow tefOnlyRow" hidden>
+    <label for="tefStnColor">STATIONS ON DIAL COLOUR</label>
+    <input type="color" id="tefStnColor" value="#ffb833" title="The station names (RDS) written on the dial">
+  </div>
   <div class="mrow">
     <label for="vfoGlow">GLOW</label>
     <input type="range" id="vfoGlow" min="1" max="10" value="5">

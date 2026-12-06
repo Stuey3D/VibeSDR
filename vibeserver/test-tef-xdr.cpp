@@ -84,6 +84,60 @@ int main() {
     CHECK(got.ecc == 0xE1);
     CHECK(dec.pty() == 7);
     std::printf("ps='%s' pi=%04X ecc=%02X pty=%d\n", got.ps.c_str(), got.pi, got.ecc, dec.pty());
+    // ── ★★ REAL R LINES, PER-BLOCK ERRORS (the Beast 2026-12-06: "FLEX F", 71 % of groups dropped). The error byte is
+    //    PE5PVB rds.cpp's: bits 1-0 = B, 3-2 = C, 5-4 = D. Every group here has block C uncorrectable (0x0C) and every
+    //    other one D too (0x3C): the old group-level drop kept NOTHING; per block, the PS still completes from B + D. ──
+    {
+        CHECK(parseLine("R00EAE0CD204600", L) && L.kind == Kind::Rds && L.b == 0x00EA && L.c == 0xE0CD && L.d == 0x2046
+              && L.errB == 0 && L.errC == 0 && L.errD == 0);
+        CHECK(parseLine("R00EAE0CD20460C", L) && L.errB == 0 && L.errC == 3 && L.errD == 0);
+        CHECK(parseLine("R00EAE0CD204630", L) && L.errB == 0 && L.errC == 0 && L.errD == 3);
+        CHECK(parseLine("R00EAE0CD204603", L) && L.errB == 3);
+        CHECK(groupBadMask(L, 0, true) == 2u && groupBadMask(L, 2, true) == 3u && groupBadMask(L, 0, false) == 3u);
+        CHECK(parseLine("R00EAE0CD204620", L) && L.errD == 2 && groupBadMask(L, 0, true) == 8u);          // large = bad
+        CHECK(parseLine("R00EAE0CD204610", L) && L.errD == 1 && groupBadMask(L, 0, true) == 0x80u);       // small = repaired
+        CHECK(groupBadMask(L, 1, true) == 0x90u);
+        vibedsp::RdsDecoder d2; Got g2; vibedsp::RdsDecoder::Callbacks c2 = cb; c2.ctx = &g2; d2.setCallbacks(c2);
+        auto push2 = [&](int b) { d2.pushBit(b); };
+        int n = 0;
+        for (int rep = 0; rep < 8; rep++)
+            for (int seg = 0; seg < 4; seg++) {
+                char line[24];
+                const uint16_t b = (uint16_t)((7 << 5) | seg);
+                const uint16_t d = (uint16_t)(((uint8_t)ps[seg * 2] << 8) | (uint8_t)ps[seg * 2 + 1]);
+                const bool dBad = (n++ % 3) == 1;   // every segment loses D sometimes, never always
+                std::snprintf(line, sizeof line, "R%04X%04X%04X%s", b, 0xBEEF, dBad ? 0x5A5A : d, dBad ? "3C" : "0C");
+                Line r;
+                CHECK(parseLine(line, r) && r.kind == Kind::Rds);
+                groupBits(0xCF9F, r.b, r.c, r.d, push2, groupBadMask(r, 0, true));
+            }
+        CHECK(g2.ps.rfind("FLEX FM", 0) == 0);
+        CHECK(rdsBadSyndrome() != 0);
+        std::printf("per-block: ps='%s'\n", g2.ps.c_str());
+        // ── ★★★ AN ERRORED BLOCK MUST NOT CHANGE THE PS (BBC R3 read "BBO \xC3\x8A5AG", Stuart 12-06). Clean "BBC R3  "
+        //    first; then the same groups with D replaced by garbage flagged 2 (large, "corrected") and 1 (small) once each:
+        //    level 2 is dropped, level 1 needs a repeat it never gets — the PS stays "BBC R3". ──
+        vibedsp::RdsDecoder d3; Got g3; vibedsp::RdsDecoder::Callbacks c3 = cb; c3.ctx = &g3; d3.setCallbacks(c3);
+        auto push3 = [&](int b) { d3.pushBit(b); };
+        const char* bbc = "BBC R3  ";
+        auto send = [&](int seg, uint16_t dv, const char* err) {
+            char line[24];
+            std::snprintf(line, sizeof line, "R%04X%04X%04X%s", (unsigned)((10 << 5) | seg), 0xBEEFu, (unsigned)dv, err);
+            Line r; CHECK(parseLine(line, r));
+            groupBits(0xC203, r.b, r.c, r.d, push3, groupBadMask(r, 0, true));
+        };
+        for (int rep = 0; rep < 6; rep++)
+            for (int seg = 0; seg < 4; seg++) send(seg, (uint16_t)(((uint8_t)bbc[seg * 2] << 8) | (uint8_t)bbc[seg * 2 + 1]), "00");
+        CHECK(g3.ps.rfind("BBC R3", 0) == 0);
+        for (int rep = 0; rep < 3; rep++) {
+            send(0, (uint16_t)(('B' << 8) | 'O'), "20");     // the "BBO" corruption, flagged large-corrected
+            send(1, (uint16_t)((0xCA << 8) | '5'), "20");
+            send(2, (uint16_t)(('A' << 8) | 'G'), rep ? "20" : "10");   // once small-corrected: never repeated, never taken
+            for (int seg = 0; seg < 4; seg++) send(seg, (uint16_t)(((uint8_t)bbc[seg * 2] << 8) | (uint8_t)bbc[seg * 2 + 1]), "00");
+        }
+        CHECK(g3.ps.rfind("BBC R3", 0) == 0);
+        std::printf("errored blocks: ps='%s'\n", g3.ps.c_str());
+    }
     if (fails) { std::printf("%d FAILED\n", fails); return 1; }
     std::printf("test-tef-xdr: all passed\n");
     return 0;

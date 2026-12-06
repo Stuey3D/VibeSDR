@@ -509,6 +509,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div style="font-weight:600;letter-spacing:.06em;font-size:12px;opacity:.8">RADIOS ON THIS MACHINE</div>
       <div id="radioTabHint" class="sub" style="margin:2px 0 8px;font-size:12px;opacity:.75"></div>
       <div id="radioTabs" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+      <!-- ★★ A TEF6686 IS ADDED, NEVER DETECTED: its CH340 serial port could be anything, so the owner names it. -->
+      <div style="margin-top:8px"><button type="button" class="ghost" id="addTefBtn"
+        title="A TEF6686 receiver (PE5PVB firmware) on a USB serial port, with its audio on a sound input">+ ADD A TEF6686 RECEIVER</button></div>
       <div id="hwScope" class="hide sub" style="margin-top:8px;font-size:12px;opacity:.8"></div>
     </div>
     <!-- ★★★ beta96 b96-setupux OPEN ALL / CLOSE ALL — every section of the tab in front of you (the rest keep theirs). -->
@@ -1994,6 +1997,79 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            if those are OFF &mdash; VibeServer checks them every time it connects and refuses to start if they are not.</p>
         <p class="why"><b>Only one program can hold the radio&rsquo;s USB port.</b> Close wfview, wfweb, WSJT-X&rsquo;s rig
            control and any logger that talks to the radio, or VibeServer cannot reach it.</p>
+      </div>
+      <!-- ★★★ A TEF6686 RECEIVER (PE5PVB's TEF6686_ESP32 firmware, XDR over USB serial — tef_source.h). Shown for driver
+           "tef" alone, and then the IQ cards are hidden as for an Icom (icomRender): it has no span, rate, gain table,
+           waterfall, converter, bias-T or ppm, and a card of dead controls would read as a broken radio (AGENTS.md). -->
+      <div class="card hide" id="tefCard">
+        <h2>TEF6686 receiver</h2>
+        <p class="why">VibeServer drives the receiver over its USB serial line (the XDR protocol FM-DX Webserver uses) and
+           streams its line-out audio. AM below 27 MHz; FM 64&ndash;108 MHz in stereo with RDS. Its own signal meter,
+           bandwidth and RDS are what listeners see &mdash; there is no waterfall.</p>
+        <div class="hint" id="tefModel"></div>
+        <!-- ★★★ THE ONBOARDING (Stuart 12-06): 1 find the receiver on USB serial, 2 ask it (XDR), 3 choose its sound input,
+             4 hear and measure it — serial AND audio proven before SAVE; the rest is any radio's (label, landing, listeners,
+             ask to tune, DX log, antenna). Everything here talks to /vibeserver/admin/tef-* (tef_onboard.h). -->
+        <h3 style="margin-top:14px">1 &middot; The receiver on USB serial</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="ghost" id="tefScan">SEARCH USB SERIAL</button>
+          <span class="hint" id="tefScanMsg" style="margin:0"></span></div>
+        <div id="tefPortRows" style="margin:8px 0"></div>
+        <label><span class="lbl">Port</span>
+          <input id="tefPort" placeholder="/dev/ttyUSB0">
+          <div class="hint">Picked from the list above, or typed. It is never guessed: a serial port could be anything, so
+            VibeServer only opens the one named here &mdash; and TEST only opens a port nothing else has open. On Linux the
+            server needs the <b>dialout</b> group (the package and the Docker image add it). Only one program can hold the
+            port &mdash; close FM-DX Webserver or XDR-GTK first. <b>Megatron firmware:</b> turn on <b>screen off in connected
+            mode</b> in the receiver's menu, or its display keeps drawing (and its buttons keep working) while VibeServer drives it.</div></label>
+        <div class="hint" id="tefProbeMsg"></div>
+        <h3 style="margin-top:14px">2 &middot; Its audio input</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select id="tefAudioPick" style="flex:1 1 260px"><option value="">Searching&hellip;</option></select>
+          <button type="button" class="ghost" id="tefAudioList">REFRESH</button>
+          <button type="button" class="ghost" id="tefMixer" hidden title="Input Source = Line, Capture 0 dB, Line Boost 0">SET THIS CARD FOR LINE IN</button></div>
+        <label><span class="lbl">Receive audio</span>
+          <input id="tefAudio" placeholder="auto">
+          <div class="hint">The sound input the receiver&rsquo;s line-out is wired to. <b>auto</b> takes the USB sound card;
+            <b>alsa:hw:2,0</b> names one; <b>none</b> serves the dial and RDS only. On Linux, a sound server
+            (PulseAudio/PipeWire) holding the input stops VibeServer opening it.</div></label>
+        <div class="hint" id="tefMixerMsg"></div>
+        <h3 style="margin-top:14px">3 &middot; Test it</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="ghost" id="tefListen">LISTEN (LEVELS)</button>
+          <button type="button" class="ghost" id="tefPlay5">PLAY 5 s</button></div>
+        <div id="tefMeters" style="margin:8px 0;font-variant-numeric:tabular-nums">
+          <div style="display:flex;gap:8px;align-items:center"><span style="width:14px">L</span>
+            <div style="flex:1;height:10px;background:#222;border-radius:3px;overflow:hidden"><div id="tefMeterL" style="height:100%;width:0;background:var(--good)"></div></div>
+            <span id="tefMeterLv" style="width:84px;text-align:right">&mdash;</span></div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:4px"><span style="width:14px">R</span>
+            <div style="flex:1;height:10px;background:#222;border-radius:3px;overflow:hidden"><div id="tefMeterR" style="height:100%;width:0;background:var(--good)"></div></div>
+            <span id="tefMeterRv" style="width:84px;text-align:right">&mdash;</span></div>
+        </div>
+        <div class="hint" id="tefTestMsg">LISTEN shows the input's peak levels (aim for music peaking around &minus;12 to &minus;6 dBFS);
+          PLAY 5 s plays five seconds of it here. With the receiver tested above you have proven the serial line AND the audio
+          before saving.</div>
+        <h3 style="margin-top:14px">4 &middot; The receiver's settings</h3>
+        <div class="hint">Each listener takes about <b>0.1 Mb/s</b> of upload (96 kb/s stereo Opus) and no CPU worth measuring
+          &mdash; no SDR benchmark here: a 10 Mb/s upload carries about 80 listeners. Set the number in <b>Listeners</b> below.</div>
+        <label><span class="lbl">De-emphasis (FM)</span>
+          <select id="tefDeemph"><option value="50">50 &micro;s &mdash; Europe, Asia, Africa, Oceania</option>
+            <option value="75">75 &micro;s &mdash; the Americas, South Korea</option><option value="0">Off</option></select>
+          <div class="hint">What the receiver starts with. Listeners may still change it on the dial.</div></label>
+        <label><span class="lbl">RF AGC threshold</span>
+          <select id="tefAgc"><option value="-1">Leave the receiver&rsquo;s own</option>
+            <option value="0">FM 92 / AM 102 dB&micro;V (highest)</option><option value="1">FM 90 / AM 99 dB&micro;V</option>
+            <option value="2">FM 87 / AM 96 dB&micro;V</option><option value="3">FM 84 / AM 94 dB&micro;V (lowest)</option></select>
+          <div class="hint">Yours, like an SDR&rsquo;s gain: listeners see it and cannot change it. Lower holds a strong
+            neighbour off a weak station. Sent to the receiver every time it connects; signed in as admin you can also
+            change it on the page (SDR HARDWARE), and that is saved here.</div></label>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:12px">
+          <input type="checkbox" id="tefTuneLock" style="width:16px;height:16px;accent-color:var(--amber)">
+          <span>Only I may tune this receiver</span></label>
+        <div class="hint">Off (the default): the ordinary dial rules &mdash; a single listener tunes it; on a shared server
+          everyone shares the dial, with <b>Ask before tuning</b> if you have it on. On: listeners hear what you chose and
+          cannot change the frequency, bandwidth, iMS, cEQ, stereo or de-emphasis. <b>Only protects the receiver once an
+          admin password is set.</b></div>
       </div>
       <div class="card" id="radioHwCard">
       <h2>This radio's hardware</h2>
@@ -8306,20 +8382,159 @@ function icomOffCountdown(ic) {
   icomOffTimer = setInterval(draw, 1000);
 }
 
+/** ★★ THE TEF CARD: the receiver's own report (hwinfo radio, while this tab's radio is the one running) and this
+ *  radio's config entry. */
+/* ★★★ THE TEF ONBOARDING (tef_onboard.h through /vibeserver/admin/tef-*). Nothing opens a serial port but TEST. */
+async function tefAdmin(what, params, post) {
+  const q = new URLSearchParams(params || {}).toString();
+  const r = await fetch(`/vibeserver/admin/${what}?${q}${q ? "&" : ""}${await authQuery()}`, {method: post ? "POST" : "GET", cache: "no-store"});
+  return r.json();
+}
+const tefEsc = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+async function tefScan() {
+  const box = $("tefPortRows"), msg = $("tefScanMsg");
+  if (!box) return;
+  msg.textContent = "Looking\u2026";
+  let j;
+  try { j = await tefAdmin("tef-ports"); } catch (e) { msg.textContent = "The server did not answer."; return; }
+  const ports = (j && j.ports) || [];
+  msg.textContent = !ports.length ? "No USB serial device found \u2014 is the receiver plugged in (a data cable, not charge-only)?"
+    : ports.length + " USB serial device" + (ports.length > 1 ? "s" : "") + " found" + (j.canOpen === false ? " \u2014 but this server cannot open them: it needs the dialout group" : "");
+  box.innerHTML = ports.map((p, i) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">`
+    + `<button type="button" class="ghost" data-tp="${i}" ${p.held ? "disabled" : ""}>TEST</button>`
+    + `<button type="button" class="ghost" data-use="${i}">USE</button>`
+    + `<span><b>${tefEsc(p.path)}</b>${p.vid ? ` &middot; ${tefEsc(p.vid)}:${tefEsc(p.pid)}` : ""}${p.chip ? ` &middot; ${tefEsc(p.chip)}` : ""}`
+    + `${p.product ? ` &middot; ${tefEsc(p.product)}` : ""}${p.byId ? `<br><span class="hint" style="margin:0">${tefEsc(p.byId)}</span>` : ""}`
+    + `${p.held ? `<br><span style="color:var(--warn)">In use by ${tefEsc(p.held)} &mdash; not touched</span>` : ""}</span></div>`).join("");
+  box.querySelectorAll("[data-use]").forEach((b) => b.onclick = () => { const p = ports[+b.dataset.use]; $("tefPort").value = p.byId || p.path; });
+  box.querySelectorAll("[data-tp]").forEach((b) => b.onclick = () => { const p = ports[+b.dataset.tp]; tefProbe(p.byId || p.path, b); });
+}
+async function tefProbe(port, btn) {
+  const m = $("tefProbeMsg");
+  port = port || ($("tefPort").value || "").trim();
+  if (!port) { m.textContent = "Name a port first."; return; }
+  m.textContent = "Asking " + port + " (up to 5 s)\u2026"; if (btn) btn.disabled = true;
+  let j;
+  try { j = await tefAdmin("tef-probe", {port}, true); } catch (e) { j = {ok: false, why: "The server did not answer."}; }
+  if (btn) btn.disabled = false;
+  if (j.ok) {
+    const f = j.khz ? (j.fm ? (j.khz / 1000).toFixed(3) + " MHz" : j.khz + " kHz") : "?";
+    m.innerHTML = `<span style="color:var(--good)">&#10003; <b>TEF6686 (XDR) answered on ${tefEsc(port)}</b> &mdash; tuned to ${f}`
+      + (j.level != null ? `, ${j.level} dBf` : "") + (j.ps ? `, ${tefEsc(j.ps)}` : j.pi ? `, PI ${tefEsc(j.pi)}` : "") + `</span>`;
+    $("tefPort").value = port;
+  } else m.innerHTML = `<span style="color:var(--bad)">&#10007; ${tefEsc(j.why || "No answer.")}</span>`;
+}
+let tefAudioDevs = [];
+async function tefAudioList() {
+  const sel = $("tefAudioPick");
+  if (!sel) return;
+  let j;
+  try { j = await tefAdmin("tef-audio"); } catch (e) { j = {devices: [], note: "The server did not answer."}; }
+  tefAudioDevs = j.devices || [];
+  const cur = ($("tefAudio").value || "").trim();
+  sel.innerHTML = `<option value="">${tefAudioDevs.length ? "Choose the input the receiver is wired to\u2026" : tefEsc(j.note || "No sound inputs found")}</option>`
+    + `<option value="auto">auto &mdash; the USB sound card</option>`
+    + tefAudioDevs.map((d) => `<option value="${tefEsc(d.spec)}">${tefEsc(d.name)}</option>`).join("")
+    + `<option value="none">none &mdash; dial and RDS only</option>`;
+  if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+  tefMixerShow();
+}
+function tefMixerShow() {
+  const d = tefAudioDevs.find((x) => x.spec === ($("tefAudio").value || "").trim());
+  $("tefMixer").hidden = !d; $("tefMixer").dataset.card = d ? d.card : "";
+}
+let tefListenTimer = null;
+function tefMeterPaint(j) {
+  for (const [k, v] of [["L", j.peakL], ["R", j.peakR]]) {
+    const bar = $("tefMeter" + k), lab = $("tefMeter" + k + "v");
+    const pct = Math.max(0, Math.min(100, (v + 60) / 60 * 100));
+    bar.style.width = pct + "%";
+    bar.style.background = v > -1 ? "var(--bad)" : v > -6 ? "var(--amber)" : "var(--good)";
+    lab.textContent = v <= -139 ? "silent" : v.toFixed(1) + " dBFS";
+  }
+  const flags = [];
+  if (j.silent) flags.push("SILENT \u2014 nothing on this input: is the cable in the LINE input, and the receiver's volume up?");
+  if (j.clip) flags.push("CLIPPING (over \u22121 dBFS) \u2014 turn the receiver's volume or the capture level down");
+  if (j.oneSide) flags.push("ONE SIDE ONLY \u2014 a mono plug in a stereo socket, or a half-inserted jack");
+  if (j.mono) flags.push("L = R \u2014 mono: fine on a mono station; on a stereo one check the cable is stereo");
+  if (j.hum) flags.push("HUM (50/60 Hz) \u2014 an earth loop: try a different USB port or a ground-loop isolator");
+  $("tefTestMsg").innerHTML = flags.length ? flags.map((f) => `<div style="color:var(--warn)">${tefEsc(f)}</div>`).join("")
+    : `<span style="color:var(--good)">Levels look right</span> &mdash; ${tefEsc(j.device || "")}`;
+}
+async function tefTest(secs, wav) {
+  const spec = ($("tefAudio").value || "").trim();
+  if (!spec || spec === "none") { $("tefTestMsg").textContent = "Choose an input first."; return null; }
+  let j;
+  try { j = await tefAdmin("tef-audiotest", {spec, secs: String(secs), wav: wav ? "1" : "0"}, true); } catch (e) { j = {ok: false, why: "The server did not answer."}; }
+  if (!j.ok) { $("tefTestMsg").innerHTML = `<span style="color:var(--bad)">${tefEsc(j.why)}</span>`; return null; }
+  tefMeterPaint(j);
+  return j;
+}
+function tefListenStop() { if (tefListenTimer) { clearTimeout(tefListenTimer); tefListenTimer = null; } if ($("tefListen")) $("tefListen").textContent = "LISTEN (LEVELS)"; }
+if ($("tefScan")) {
+  $("tefScan").addEventListener("click", tefScan);
+  $("tefAudioList").addEventListener("click", tefAudioList);
+  $("tefAudioPick").addEventListener("change", () => { const v = $("tefAudioPick").value; if (v) { $("tefAudio").value = v; tefMixerShow(); } });
+  $("tefAudio").addEventListener("input", tefMixerShow);
+  $("tefMixer").addEventListener("click", async () => {
+    const m = $("tefMixerMsg"); m.textContent = "Setting\u2026";
+    try { const j = await tefAdmin("tef-mixer", {card: $("tefMixer").dataset.card}, true); m.innerHTML = `<span style="color:${j.ok ? "var(--good)" : "var(--warn)"}">${tefEsc(j.said)}</span>`; }
+    catch (e) { m.textContent = "The server did not answer."; }
+  });
+  $("tefListen").addEventListener("click", () => {
+    if (tefListenTimer) { tefListenStop(); return; }
+    $("tefListen").textContent = "STOP";
+    const tick = async () => {
+      const j = await tefTest(0.4, false);
+      if (!j || $("tefCard").classList.contains("hide")) { tefListenStop(); return; }
+      if (tefListenTimer) tefListenTimer = setTimeout(tick, 250);
+    };
+    tefListenTimer = setTimeout(tick, 0);
+  });
+  $("tefPlay5").addEventListener("click", async () => {
+    tefListenStop();
+    const b = $("tefPlay5"); b.disabled = true; b.textContent = "RECORDING 5 s\u2026";
+    const j = await tefTest(5, true);
+    b.disabled = false; b.textContent = "PLAY 5 s";
+    if (j && j.wav) { const a = new Audio("data:audio/wav;base64," + j.wav); a.play().catch(() => {}); }
+  });
+}
+function tefRender(hw, r) {
+  const t = (hw && hw.radio && hw.radio.driver === "tef") ? hw.radio : null;
+  const esc = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+  const m = $("tefModel");
+  if (m) m.innerHTML = t
+    ? (t.linkUp ? `<b>Receiver answering</b> on ${esc(t.port)}` : `<span style="color:var(--warn)"><b>Not answering</b>${t.linkWhy ? ": " + esc(t.linkWhy) : ""}</span>`)
+      + (t.audio ? ` &middot; audio: ${esc(t.audio)}` : "")
+      + (t.audioProblem ? `<br><span style="color:var(--warn)">Audio: ${esc(t.audioProblem)}</span>` : "")
+    : "Not running \u2014 save, and VibeServer opens the port named below.";
+  const set = (id, v) => { const e = $(id); if (e && document.activeElement !== e) { if (typeof v === "boolean") e.checked = v; else e.value = v; } };
+  set("tefPort", r.tefPort || "/dev/ttyUSB0");
+  if (!tefRender.done) { tefRender.done = true; tefScan(); setTimeout(tefAudioList, 0); }
+  set("tefAudio", r.tefAudio || "auto");
+  set("tefDeemph", String(r.tefDeemph === 75 || r.tefDeemph === 0 ? r.tefDeemph : 50));
+  set("tefAgc", String(r.tefAgc >= 0 && r.tefAgc <= 3 ? r.tefAgc : -1));
+  set("tefTuneLock", !!r.icomTuneLock);   // ★ the same owner's lock as an Icom's (local_sdr_shim.cpp tefControl)
+}
 function icomRender(hw, r, drv) {
-  const isIcom = drv === "icom";
+  const isIcom = drv === "icom", isTef = drv === "tef";
   const card = $("icomCard");
   if (!card) return;
   card.classList.toggle("hide", !isIcom);
+  if ($("tefCard")) $("tefCard").classList.toggle("hide", !isTef);
+  // ★★ A TEF keeps "Where new listeners land" (its landing frequency picks FM or AM) but none of its DAB / map / ADS-B
+  //    landings, and none of the IQ cards (an Icom's rules, below).
+  if ($("landKindRow")) $("landKindRow").classList.toggle("hide", isTef);
   // ★ Hidden for an Icom and put BACK for any other radio (a tab switch must not leave them gone). The gain
   //   card is the exception: renderGain() owns its visibility for every other driver.
   // ★ startCard too: an Icom ignores the landing frequency — the radio is where its owner left it.
   for (const id of ["rangeCard", "gainCard", "radioHwCard", "radioStartCard", "startCard"]) {
     const e = document.getElementById(id);
     if (!e) continue;
-    if (isIcom) e.classList.add("hide");
+    if (isIcom || (isTef && id !== "startCard")) e.classList.add("hide");
     else if (id !== "gainCard") e.classList.remove("hide");
   }
+  if (isTef) { tefRender(hw, r); return; }
   if (!isIcom) return;
   const ic = (hw && hw.radio && hw.radio.driver === "icom") ? hw.radio : null;
   const esc = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
@@ -9266,6 +9481,15 @@ function swWire() {
   $("swSearch").addEventListener("click", () => { void swSearch(); });
 }
 
+if ($("addTefBtn")) $("addTefBtn").addEventListener("click", () => {
+  if (!cfg || !Array.isArray(cfg.radios)) return;
+  stashRadio(); if (typeof stashServer === "function") stashServer();
+  let n = 1; while (cfg.radios.some(r => r && r.serial === "tef-" + n)) n++;
+  cfg.radios.push({ serial: "tef-" + n, driver: "tef", label: "TEF6686", enabled: true, configured: false,
+                    tefPort: "/dev/ttyUSB0", tefAudio: "auto", tefDeemph: 50, tefAgc: -1, users: 1, mode: "single" });
+  curRadio = radioList().findIndex(r => r && r.serial === "tef-" + n);
+  renderTabs(); paintPanes(); fill(); refreshHw();
+});
 function renderTabs() {
   const list = radioList();
   const tabs = $("radioTabs"), hint = $("radioTabHint"), wrap = $("radioTabsWrap");
@@ -12892,6 +13116,14 @@ function collectRadio() {
     ...(drv === "usrp" ? usrpCollect() : {}),
     // ★ V12 the RX888's owner switches — only for an RX888.
     ...(drv === "rx888" ? rx888Collect() : {}),
+    // ★★ A TEF's own settings — only for a TEF.
+    ...(drv === "tef" ? {
+      tefPort: ($("tefPort").value || "/dev/ttyUSB0").trim(),
+      tefAudio: ($("tefAudio").value || "auto").trim(),
+      tefDeemph: parseInt($("tefDeemph").value, 10),
+      tefAgc: parseInt($("tefAgc").value, 10),
+      icomTuneLock: $("tefTuneLock").checked,
+    } : {}),
     // ★ An Icom's own settings — only for an Icom, so no other radio's config ever carries them.
     ...(drv === "icom" ? {
       icomBaud: parseInt($("icomBaud").value, 10) || 115200,

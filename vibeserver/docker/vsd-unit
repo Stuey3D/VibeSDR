@@ -51,6 +51,10 @@ while :; do
   GIDS=$(getent group plugdev | cut -d: -f3),$(getent group audio | cut -d: -f3)
   [ "$KIND" = rsp ] && GIDS=$(getent group plugdev | cut -d: -f3)
   G=$(vsd_usb_gids); [ -n "$G" ] && GIDS="$GIDS,$G"
+  # ★★ dialout — a serial radio (a TEF6686's ESP32 on /dev/ttyUSB*, an Icom's CI-V) is root:dialout 0660. Also the
+  #    group the passed-in tty devices really carry: a host's dialout gid need not match the image's.
+  [ "$KIND" = rsp ] || { G=$(getent group dialout | cut -d: -f3); [ -n "$G" ] && GIDS="$GIDS,$G"
+                         G=$(vsd_tty_gids); [ -n "$G" ] && GIDS="$GIDS,$G"; }
   # ★ /proc/1/fd/1 (docker logs) and the journal file, every line stamped with its unit — like the journal.
   ( umask "$MASK"; cd /
     exec setpriv --reuid=vibeserver --regid=vibeserver --groups="$GIDS" "${CAPS[@]}" --no-new-privs -- "${CMD[@]}" ) \

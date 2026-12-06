@@ -1179,6 +1179,7 @@ public:
         std::string port = "/dev/ttyUSB0", audio = "auto";
         int baud = 115200;
         int deemphUs = 50;      ///< 50 | 75 | 0
+        int agc = -1;           ///< RF AGC threshold A0..A3, the owner's (config tefAgc); -1 = the receiver's own
         double freqHint = 0;    ///< Hz: tune here once the receiver answers (0 = leave it where it is)
         bool ownerLock = false; ///< "Only I may tune this radio" (config icomTuneLock) — the dial AND its settings
     };

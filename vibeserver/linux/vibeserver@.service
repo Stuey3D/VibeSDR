@@ -30,7 +30,8 @@ SuccessExitStatus=3
 User=vibeserver
 Group=vibeserver
 # ★ `audio` for an Icom's USB audio codec (/dev/snd/pcmC*D*c) — receive audio only, never playback.
-SupplementaryGroups=plugdev audio
+# ★ `dialout` for a serial radio — a TEF6686's ESP32 (/dev/ttyUSB*), an Icom's CI-V port: root:dialout 0660.
+SupplementaryGroups=plugdev audio dialout
 # ★★★ LET THE REAL-TIME THREADS TAKE THE PRIORITY THEY ASK FOR. The DSP, the source reader, the
 # DAB decoder and each listener's encode all call setpriority(-19) on themselves; a unit running as
 # User=vibeserver cannot do that without this capability, so the call was failing and every thread

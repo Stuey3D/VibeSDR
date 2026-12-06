@@ -372,6 +372,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #endif
 #if VIBE_HAVE_TEF
 #include "tef_source.h"             // ★★ a TEF6686 receiver over XDR (its audio + RDS; no spectrum)
+#include "tef_onboard.h"            // ★★ Setup's TEF onboarding: serial ports, the XDR probe, sound inputs, the level test
 #endif
 
 #define LOG_TAG "VibeLocalSDR"
@@ -11962,7 +11963,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** Audio sockets that asked for the per-frame NR values (`/ws/audio?nrside=1`). Erased with sockSession. clientMtx. */
     std::set<const net::Socket*> nrSideSocks_;
     /** True where per-listener client / server NR applies on the shared stream (and `clientNr` is advertised). */
-    bool sharedFxPerListener() const { return vsSharedDial() && !perClientDsp(); }
+    /* ★★★ A TEF6686 ALWAYS (Stuart 12-06: "NOISE REDUCTION does nothing on the TEF"): its audio is the receiver's, never
+     *  our pipeline's, so the one-listener path's effects (inside RxPipeline, or gated on its AM sync) never touch it. The
+     *  per-listener path works on any audio — client NR from the side values, the server's FxStreams (linked stereo NR,
+     *  ELECTRIC NOTCH, AGC New's shelf) — so a TEF takes it with one listener or many. */
+    bool sharedFxPerListener() const { return (vsSharedDial() || useTef()) && !perClientDsp(); }
 #ifdef VIBE_HAVE_OPUS
     /** ★ A second Opus stream beside the shared one (a FxStream's), with its own silence counter — see sendAudioPcm. */
     struct AltEnc { vibe::OpusAudioEncoder enc; int silencePending = 0, silenceCh = 0; };
@@ -24698,7 +24703,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         using namespace vibe::nrside;
         const float g = audioGain.load();
         SideTag tag;
-        bool amFamNow = false, mainsMode = false;
+        bool amFamNow = false, mainsMode = false, tefExt = false;
         {
             using RM = vibedsp::RxPipeline::Mode;
             const RM m = rxModeDial();
@@ -24706,6 +24711,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
             tag.side.gainDb = srcRx.audioGainDb();
             tag.side.carrierDb = srcRx.carrierDb();
+#if VIBE_HAVE_TEF
+            /* ★★★ A TEF: none of the pipeline's figures describe this audio (its AGC is the receiver's). No gain or carrier
+             *  to undo, the SNR read from its level, the broadcast (music) hint always, ELECTRIC NOTCH on AM, and no server
+             *  notch has run (no kServerNotch: a listener's auto notch is theirs). */
+            if (useTef()) {
+                const bool fm = tefFmNow_.load(std::memory_order_relaxed);
+                tag.side.gainDb = 0.0f; tag.side.carrierDb = 0.0f;
+                tag.side.snrDb = tefSnrDb_.load(std::memory_order_relaxed);
+                tag.side.flags = (uint8_t)(kBroadcast | (ch == 1 ? kMono : 0));
+                tag.side.hissDb = 0.0f; tag.side.hissHz = 0.0f;
+                mainsMode = !fm;
+                amFamNow = false;
+                tefExt = true;
+            } else
+#endif
+            {
             /* ★★★ b102 the SNR the listener's Adaptive NR decides on (vibe_nr_side.h +4): in the AM family the dial's PROGRAMME
              *  SNR on the channel-SNR scale (RxPipeline::nrSnrDb), every other mode the channel SNR as before — so client NR
              *  (web, Android, iOS, old builds alike) and the server's own FxStream NR below follow it with no wire change */
@@ -24721,6 +24742,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const bool demodAudio = !nbTwinBlocked_.load(std::memory_order_relaxed);
             tag.side.hissDb = demodAudio ? srcRx.hissEaseDb() : 0.0f;
             tag.side.hissHz = demodAudio ? srcRx.hissEaseCornerHz() : 0.0f;
+            }
         }
         // ★★ b101 iq = Binaural I/Q (this listener's pair); unhet = the whistle notch switched OFF by this listener
         struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false, mains = false, bam = false; float st = 0.5f; int mainsHz = 50; };
@@ -24750,7 +24772,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // NR and the notch are mono-only on WFM stereo, as they always were. ★★★ b101 AM stereo (two channels in the AM
                 // family) gets LINKED NR here instead (VoiceNR::processLinked) — no client runs NR on two channels (they
                 // honour kMono), so the server runs it, whatever the listener chose for where.
-                const bool stereoAm = ch == 2 && amFamNow;
+                // ★★★ …and a TEF's FM stereo the same way (its audio is the receiver's: linked NR keeps the stereo image)
+                const bool stereoAm = ch == 2 && (amFamNow || tefExt);
                 if (ch != 1 && !stereoAm) { raw.push_back(sk); continue; }
                 auto si = sockSession.find(sk.get());
                 const SessionAudioFx* f = nullptr;
@@ -26164,6 +26187,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //   channels beside it would be learned as stations there. Those runs record through their own paths (bmScanFm
         //   keeps the strongest of one PI; the DX log's spill rule).
         if (g_fmScanActive.load() || I->dxRunning_.load()) return;
+        // ★★ Only a WHOLE, settled name is learned (the SDR rule: the PS callback fires per segment, and "FLEX F" went
+        //    into the bookmarks and onto the dial on the Beast, 2026-12-06). psComplete = every segment confirmed.
+        bool whole;
+        whole = I->tefRds.psComplete();   // ★ called from inside pushBit, which already holds tefRdsMtx
+        if (!whole) return;
         if (s && ts.fm && ts.khz > 0) {
             bmLearn(ts.khz * 1000.0, (int)pi, s, ecc);
             dxNoteListenerRds(ts.khz * 1000.0, (int)pi);   // ★ a listener's RDS into the DX log, as on every radio
@@ -26186,11 +26214,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         rdsS.rdsPsName.clear(); rdsS.rdsText.clear(); rdsS.rdsPi = -1; rdsS.rdsEcc = 0; rdsS.rdsBer = -1;
         rdsS.rdsFlTp = rdsS.rdsFlTa = rdsS.rdsFlAf = -1;
     }
-    void onTefGroup(uint16_t a, uint16_t b, uint16_t c, uint16_t d, bool usable) {
-        if (!usable) return;
+    void onTefGroup(uint16_t a, uint16_t b, uint16_t c, uint16_t d, unsigned badMask) {
+        // ★ Every group, bad blocks marked (tef::groupBits): the decoder keeps what is good, as it does off air.
+        if ((badMask & 0xE) == 0xE) return;   // B, C and D all lost: nothing in it
         std::lock_guard<std::mutex> lk(tefRdsMtx);
-        tef::groupBits(a, b, c, d, [this](int bit) { tefRds.pushBit(bit); });
+        tef::groupBits(a, b, c, d, [this](int bit) { tefRds.pushBit(bit); }, badMask);
     }
+    std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
+    std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
     void onTefPcm(const int16_t* pcm, int frames, int ch, int rate) {
         if (frames <= 0 || rate != (int)AUDIO_SR) return;
         lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);   // ★ alive, for every "is the radio there?" reader
@@ -26200,7 +26231,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tefPack[i].l = pcm[i * ch] * k;
             tefPack[i].r = ch == 2 ? pcm[i * ch + 1] * k : tefPack[i].l;
         }
-        onAudio(tefPack.data(), frames, ch == 2 ? 2 : 1);   // ★ STEREO: the TEF's own stereo decoder, kept
+        // ★ STEREO on FM: the TEF's own stereo decoder, kept. ★★ AM is mono on this receiver: sent as ONE channel, so a
+        //   listener's client NR / auto notch run on it (clients never process two channels — vibe_nr_side.h kMono).
+        const bool fm = tefFmNow_.load(std::memory_order_relaxed);
+        if (!fm && ch == 2) for (int i = 0; i < frames; i++) tefPack[i].l = tefPack[i].r = 0.5f * (tefPack[i].l + tefPack[i].r);
+        onAudio(tefPack.data(), frames, fm && ch == 2 ? 2 : 1);
     }
     /** `{"type":"tef",…}` — the receiver's whole state for the dial and the readout (web tefUi.ts). */
     std::string tefStatusJson() {
@@ -26265,6 +26300,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void onTefState(unsigned what) {
         if (!tefSrc) return;
         const tef::TefState st = tefSrc->state();
+        tefFmNow_.store(st.fm, std::memory_order_relaxed);
+        /* ★ Adaptive NR decides on an SNR; the TEF gives a level (dBf). A rough reading: FM is quieting ~full by ~45 dBf
+         *  (≈ 0 dB SNR at ~5 dBf), AM's noise floor sits ~10 dB higher. Only the AUTO strength reads it. */
+        if (st.linkUp) tefSnrDb_.store((float)std::max(0.0, std::min(60.0, st.level - (st.fm ? 5.0 : 15.0))), std::memory_order_relaxed);
         // ★★ The page's FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) read hwinfo: it goes to everyone when the receiver's
         //    own state of those five changes (NOT on AUTO's moving bandwidth, which changes many times a second).
         const int fmSig = (st.ims ? 1 : 0) | (st.eq ? 2 : 0) | ((st.fm && st.bwSet == 0) ? 4 : 0) | (st.forcedMono ? 8 : 0)
@@ -26579,7 +26618,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!tefSrc->setEqIms(eq, ims, why)) refuse(why);
         }
         if (jsonNum(msg, "deemph", v))  { if (!tefSrc->setDeemph((int)v, why)) refuse(why); }
-        if (jsonNum(msg, "agc", v))     { if (!tefSrc->setAgc((int)v, why)) refuse(why); }
+        /* ★★ RF AGC IS THE OWNER'S (Stuart 12-06: a front-end setting "like an SDR's gain", not a listener control) —
+         *  the signed-in admin only, kept in the radio's config (tefAgc) and sent again on every (re)connect. */
+        if (jsonNum(msg, "agc", v)) {
+            if (!admin) refuse("The RF AGC is the server owner's setting \xE2\x80\x94 sign in as admin to change it");
+            else if (!tefSrc->setAgc((int)v, why)) refuse(why);
+            else vsPersist("{\"tefAgc\":" + std::to_string(std::max(0, std::min(3, (int)v))) + "}");
+        }
         if (msg.find("\"mono\"") != std::string::npos) { if (!tefSrc->setMono(jsonOn(msg, "mono"), why)) refuse(why); }
         if (jsonNum(msg, "antenna", v)) { if (!tefSrc->setAntenna((int)v, why)) refuse(why); }
         if (!(why = jsonStr(msg, "band")).empty()) { const std::string b = why; why.clear(); if (!tefSrc->setFm(b == "fm", why)) refuse(why); }
@@ -30578,6 +30623,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (rsp) k.push_back("vagcMode");
             if (vsAntennaLocked()) k.push_back("antenna");
             if (useTef() && icomTuneLock) k.push_back("tefHw");   // ★★ the owner's lock on a TEF (tefControl)
+            if (useTef()) k.push_back("tefAgc");                   // ★★ the TEF's RF AGC: always the owner's
             if (lockedRange && !icom) k.push_back("frontEnd");
         }
         if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial())) k.push_back("sampleRate");
@@ -33397,6 +33443,29 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  (/r/<serial>/…); the front door owns no radio and says so. Additive JSON — nothing an older page reads. */
             /* ★★ V12 AUTO-PPM on the admin page (vibe_afc.h): GET = what it is doing on this radio; POST ?reset=1 (forget
              *  what was learned, lift a suspension) or ?on=0|1 (Turn off / on, persisted). Answered by the RADIO. */
+#if VIBE_HAVE_TEF
+            /* ★★★ SETUP's TEF6686 ONBOARDING (tef_onboard.h; Stuart 12-06): tef-ports (GET: the USB serial devices, nothing
+             *  opened) · tef-probe (POST ?port=: the XDR hello on that one port, refused while any process holds it) ·
+             *  tef-audio (GET: the sound inputs) · tef-mixer (POST ?card=: the line-in fix) · tef-audiotest (POST ?spec=&secs=
+             *  [&wav=1]: levels, flags and the capture). Answered by whichever process the page asks — the front door, for a
+             *  radio not yet running. Admin only, like every endpoint here. */
+            if (what.rfind("tef-", 0) == 0) {
+                const auto arg = [&](const char* k) { return urlDecode(queryParam(reqLine, k)); };
+                if (!isPost && what == "tef-ports") { reply(200, "OK", tefonboard::listPortsJson()); return; }
+                if (!isPost && what == "tef-audio") { reply(200, "OK", tefonboard::listAudioJson()); return; }
+                if (isPost && what == "tef-probe") {
+                    const std::string port = arg("port");
+                    const std::string j = tefonboard::probeJson(port);
+                    LOGI("admin: TEF probe on %s by %s — %s", port.c_str(), ip.c_str(), j.find("\"ok\":true") != std::string::npos ? "answered" : "no answer");
+                    reply(200, "OK", j); return;
+                }
+                if (isPost && what == "tef-mixer") { reply(200, "OK", tefonboard::mixerFixJson(std::atoi(arg("card").c_str()))); return; }
+                if (isPost && what == "tef-audiotest") {
+                    reply(200, "OK", tefonboard::audioTestJson(arg("spec"), std::atof(arg("secs").c_str()), arg("wav") == "1")); return;
+                }
+                reply(404, "Not Found", "{\"error\":\"unknown\"}"); return;
+            }
+#endif
             if (what == "autoppm") {
                 if (frontDoorOnly || decoderOnly) { reply(200, "OK", "{\"none\":true}"); return; }
                 if (isPost) {
@@ -59521,14 +59590,14 @@ int LocalSdrShim::startTef(const TefStart& o, std::string& err) {
     impl->tefRdsInit();
     Impl* self = impl;
     impl->tefSrc->setStateSink([self](unsigned w) { self->onTefState(w); });
-    impl->tefSrc->setGroupSink([self](uint16_t a, uint16_t b, uint16_t c, uint16_t d, bool ok) { self->onTefGroup(a, b, c, d, ok); });
+    impl->tefSrc->setGroupSink([self](uint16_t a, uint16_t b, uint16_t c, uint16_t d, unsigned bad) { self->onTefGroup(a, b, c, d, bad); });
     impl->tefSrc->setPcmSink([self](const int16_t* pcm, int n, int ch, int rate) { self->onTefPcm(pcm, n, ch, rate); });
     g_tefOn.store(true);
     // ★ The receiver's ranges (tef_xdr.h kRanges) as the tunable ranges — the same store an Icom's model fills.
     g_icomRanges.clear();
     for (const auto& r : tef::kRanges) g_icomRanges.push_back({ (double)r.lo * 1000.0, (double)r.hi * 1000.0 });
     tef::TefConfig c;
-    c.port = o.port; c.audio = o.audio; c.baud = o.baud; c.deemphUs = o.deemphUs;
+    c.port = o.port; c.audio = o.audio; c.baud = o.baud; c.deemphUs = o.deemphUs; c.agc = o.agc;
     c.startKhz = tef::khzTunable(startKhz) ? startKhz : 0;
     if (c.startKhz) { const double f = (double)c.startKhz * 1000.0; impl->audioFreq.store(f); impl->rtlCenter.store(f); impl->viewCenter.store(f); }
     else { impl->audioFreq.store(96.1e6); impl->rtlCenter.store(96.1e6); impl->viewCenter.store(96.1e6); }

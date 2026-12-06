@@ -198,8 +198,12 @@ inline bool parseLine(std::string s, Line& L) {
 //    segment confirmation, RT A/B, RT+, ECC, CT, AF, PTY/PTYN, Long PS, EON, ODAs — and it eats bits. A tuner that
 //    hands us whole groups is just a perfect demodulator: give it the same 104 bits with correct checkwords and
 //    every field the FM path shows comes for free, with one decoder and one set of rules.
-//  ★ A block the tuner could not correct (level 3) is not invented: the whole group is skipped. The grid stays
-//    aligned (a skipped group is 104 bits, a multiple of 26), so block sync is never lost by it.
+//  ★★ PER BLOCK, NOT PER GROUP (2026-12-06, the Beast at 38.9 dBf: "FLEX F" and 71 % of groups thrown away, while the
+//     firmware's own screen read FLEX FM). A block the tuner could not correct (level 3) — or block A without a
+//     believable PI — goes in with a checkword that no correctable burst explains, so our decoder marks THAT block bad
+//     and uses the rest exactly as it does off air: a PS segment needs only B and D, a bad C costs it nothing. Dropping
+//     the whole group for any bad block lost most PS segments on a fading station. Corrected levels 1–2 are the
+//     tuner's own repair and are trusted. The grid stays aligned (every group is 104 bits).
 
 /** EN 50067 checkword: the 10-bit remainder of data·x^10 modulo g(x) = x^10+x^8+x^7+x^5+x^4+x^3+1. */
 inline uint16_t rdsCheck(uint16_t data) {
@@ -209,21 +213,51 @@ inline uint16_t rdsCheck(uint16_t data) {
 }
 static constexpr uint16_t kOffA = 0x0FC, kOffB = 0x198, kOffC = 0x168, kOffCp = 0x350, kOffD = 0x1B4;
 
-/** Calls push(bit) 104 times: blocks A–D, MSB first, each 16 data bits + (checkword XOR offset). */
+/** The syndrome of a 26-bit word (linear: the data part's checkword XOR the check bits). */
+inline uint16_t rdsSyndrome(uint32_t w) { return (uint16_t)((rdsCheck((uint16_t)(w >> 10)) ^ w) & 0x3FF); }
+/** A syndrome no burst of ≤ 5 bits anywhere in a block explains (the most our decoder ever repairs): XORed into a
+ *  checkword, it makes a block our RdsDecoder can only call bad — never "repair" into invented data. */
+inline uint16_t rdsBadSyndrome() {
+    static const uint16_t s = [] {
+        bool used[1024] = {};
+        for (int len = 1; len <= 5; ++len) {
+            const uint32_t ends = len == 1 ? 1u : (1u | (1u << (len - 1)));
+            const int interior = len <= 2 ? 0 : len - 2;
+            for (uint32_t mid = 0; mid < (1u << interior); ++mid)
+                for (int sh = 0; sh + len <= 26; ++sh) used[rdsSyndrome(((ends | (mid << 1)) << sh) & 0x3FFFFFF)] = true;
+        }
+        for (uint16_t k = 1; k < 1024; ++k) if (!used[k]) return k;
+        return (uint16_t)0x3FF;
+    }();
+    return s;
+}
+
+/** Calls push(bit) 104 times: blocks A–D, MSB first, each 16 data bits + (checkword XOR offset). `badMask` bit k
+ *  (0 = A … 3 = D) marks a block the tuner could not correct: its checkword is spoiled beyond repair (rdsBadSyndrome).
+ *  Bit k + 4 marks a block the TUNER REPAIRED: one checkword bit is flipped, so our decoder repairs it too and counts
+ *  the group as repaired — untrusted — and a PS segment from it commits only once seen the same twice (rds.cpp). */
 template <class Push>
-inline void groupBits(uint16_t a, uint16_t b, uint16_t c, uint16_t d, Push&& push) {
+inline void groupBits(uint16_t a, uint16_t b, uint16_t c, uint16_t d, Push&& push, unsigned badMask = 0) {
     const bool verB = (b >> 11) & 1;
     const uint16_t data[4] = { a, b, c, d };
     const uint16_t off[4] = { kOffA, kOffB, verB ? kOffCp : kOffC, kOffD };
     for (int k = 0; k < 4; k++) {
-        const uint32_t blk = ((uint32_t)data[k] << 10) | (uint16_t)(rdsCheck(data[k]) ^ off[k]);
+        uint16_t chk = (uint16_t)(rdsCheck(data[k]) ^ off[k]);
+        if (badMask & (1u << k)) chk ^= rdsBadSyndrome();
+        else if (badMask & (16u << k)) chk ^= 1u;
+        const uint32_t blk = ((uint32_t)data[k] << 10) | chk;
         for (int i = 25; i >= 0; i--) push((int)((blk >> i) & 1));
     }
 }
 
-/** Is this group worth feeding (PI known and believable, no block uncorrectable)? */
-inline bool groupUsable(const Line& r, int piDoubt, bool havePi) {
-    return havePi && piDoubt <= 1 && r.errB < 3 && r.errC < 3 && r.errD < 3;
+/** ★★★ Which blocks of this group are bad (bits 0–3 = A–D) or merely repaired (bits 4–7). PE5PVB's error levels:
+ *  0 none, 1 small error corrected, 2 LARGE error corrected, 3 uncorrectable. A level-2 "correction" is a guess the
+ *  tuner often gets wrong — BBC R3 at S9 with 10 % multipath read "BBO Ê5AG" (Stuart 12-06) — so 2 and 3 are BAD;
+ *  1 is REPAIRED (accepted only when it repeats). PI: none yet or 2+ '?' bad, one '?' repaired. */
+inline unsigned groupBadMask(const Line& r, int piDoubt, bool havePi) {
+    const unsigned bad = (havePi && piDoubt <= 1 ? 0u : 1u) | (r.errB >= 2 ? 2u : 0u) | (r.errC >= 2 ? 4u : 0u) | (r.errD >= 2 ? 8u : 0u);
+    const unsigned fixed = (havePi && piDoubt == 1 ? 1u : 0u) | (r.errB == 1 ? 2u : 0u) | (r.errC == 1 ? 4u : 0u) | (r.errD == 1 ? 8u : 0u);
+    return bad | ((fixed & ~bad) << 4);
 }
 
 }  // namespace tef
