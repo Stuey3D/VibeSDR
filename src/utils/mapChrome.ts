@@ -10,8 +10,10 @@
  *  ★ Tall windows: the red ✕ is the top-left corner piece, RATE the top-right; SERVERS · TUNE · LAYERS · STATS down the
  *    left under the ✕, and MAP too when the stack fits (`oneSide`), else MAP on the right under CHAT; HEALTH and TIME
  *    (the app's EdgeChip pair) under the right column; LIST bottom-left; ? + scale bottom-right; the pill top-centre.
+ *  ★★★ b102 EVERY piece of chrome — corner pieces, edge chips, the pill, LIST — lies INSIDE the safe rectangle on both
+ *    platforms (Stuart 12-06: "cards should stop at the bars"); only the map is full-bleed under the system bars.
  *  ★ Short landscape (map height < SHORT_MAP_H and wider than tall): the map edge to edge, ALL chrome inside the safe
- *    rectangle; ONE top row hanging from the top edge — ✕ first, then SERVERS, TUNE, LAYERS, STATS, MAP … CHAT, HEALTH,
+ *    rectangle; ONE top row hanging from the safe top — ✕ first, then SERVERS, TUNE, LAYERS, STATS, MAP … CHAT, HEALTH,
  *    TIME, RATE last; cards drop down; LIST / waterfall a left side panel under the row; the pill at the bottom centre.
  * Pure — no React — so scripts/test_map_chrome.ts proves it.
  */
@@ -26,7 +28,7 @@ export type ChipId = typeof CHIP_ORDER[number];
 /** The left family (the gap in the short row falls after it). */
 export const LEFT_FAMILY: ReadonlySet<ChipId> = new Set<ChipId>(['exit', 'servers', 'tune', 'layers', 'stats', 'map']);
 
-/** A chip's box (pt). The corner pieces (✕, RATE) are bigger and grow by the inset they pad. */
+/** A chip's box (pt). The corner pieces (✕, RATE) are bigger (CORNER); none grows by an inset (b102: they stop at the bars). */
 export const CHIP = 44;
 export const CORNER = 52;
 export const GAP = 8;
@@ -100,9 +102,9 @@ export interface ChromeGeom {
   /** The LIST drawer: left edge, bottom distance, width, normal rows, the tallest it may grow (maximised), and whether it is
    *  the short layout's side panel (top = under the row). */
   list: { x: number; bottom: number; w: number; rows: number; maxH: number; side: boolean; top: number };
-  /** The pill: its centre band (x, w), its top y, its whole height and the inset it pads its words in by. ★★★ ATTACHED as the
-   *  web's (coordinator, beta97): tall = flush to the TOP edge (flat top, rounded bottom), short = flush to the BOTTOM edge
-   *  (flat bottom, rounded top) — the deck's material, never a floating capsule. */
+  /** The pill: its centre band (x, w), its top y, its whole height and the inset it pads its words in by (b102: always 0 —
+   *  it stops at the bars). ★★★ ATTACHED as the web's (coordinator, beta97): tall = flush to the safe TOP (flat top, rounded
+   *  bottom), short = flush to the safe BOTTOM (flat bottom, rounded top) — the deck's material, never a floating capsule. */
   pill: { x: number; w: number; y: number; at: 'top' | 'bottom'; h: number; pad: number };
   /** The bottom-right group (? scale [− +] (i)): distance from the right and the bottom screen edges. */
   br: { right: number; bottom: number; horizontal: boolean };
@@ -142,15 +144,15 @@ export function itemCardArea(g: ChromeGeom, o: { winW: number; winH: number; ins
   if (g.short) {
     const top = Math.max(o.insets.top, ...boxes.map((b) => b.y + b.h)) + gap;
     const left = o.listShown && g.list.side ? g.list.x + o.listW + gap : o.insets.left + gap;
-    return { top, right: o.insets.right + gap, bottom: Math.max(o.insets.bottom, g.pill.h, o.brTop) + gap, left };
+    return { top, right: o.insets.right + gap, bottom: Math.max(o.insets.bottom, o.winH - g.pill.y, o.brTop) + gap, left };
   }
   const leftCol = boxes.filter((b) => b.x < o.winW / 2), rightCol = boxes.filter((b) => b.x >= o.winW / 2);
-  const corner = Math.max(o.insets.top, ...boxes.filter((b) => b.y <= 1).map((b) => b.y + b.h), g.pill.at === 'top' ? g.pill.y + g.pill.h : 0);
+  const corner = Math.max(o.insets.top, ...boxes.filter((b) => b.y <= g.safe.t + 1).map((b) => b.y + b.h), g.pill.at === 'top' ? g.pill.y + g.pill.h : 0);
   const left = Math.max(o.insets.left, ...leftCol.map((b) => b.x + b.w)) + gap;
   const right = Math.max(o.insets.right, ...rightCol.map((b) => o.winW - b.x)) + gap;
   // ★ the LIST at the foot: a full-width drawer, or one under the card's column, holds the card above it
   const listUnder = o.listShown && !g.list.side && (o.listW >= o.winW - right - 40);
-  const bottom = Math.max(o.insets.bottom, o.brTop, listUnder ? o.listH : 0) + gap;
+  const bottom = Math.max(o.insets.bottom, o.brTop, listUnder ? g.list.bottom + o.listH : 0) + gap;   // b102: the drawer stands on the bottom inset
   return { top: corner + gap, right, bottom, left };
 }
 
@@ -162,7 +164,10 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
   const offered = new Set<ChipId>(['exit', ...p.chips]);
   const has = (id: ChipId) => offered.has(id);
   const short = shortMap(w, h);
-  const safe = { l: ins.left, r: w - ins.right, t: short ? 0 : ins.top, b: h - ins.bottom };
+  /* ★★★ b102 CARDS STOP AT THE BARS (Stuart 12-06, Android 15 edge-to-edge: the ✕ ran up under the status bar, the LIST chip
+   *  under the 3-button bar). Every chrome piece's BACKGROUND lies inside this rectangle, on both platforms, any window —
+   *  nothing is drawn under a system bar, a notch or a home indicator and padded in. Only the MAP is full-bleed. */
+  const safe = { l: ins.left, r: w - ins.right, t: ins.top, b: h - ins.bottom };
   const rateW = Math.max(TAB_W, finite(p.rateW ?? TAB_W + 30, TAB_W + 30));
   const boxes: ChromeGeom['boxes'] = {};
   const cardFrom: ChromeGeom['cardFrom'] = {};
@@ -174,10 +179,10 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
     const lay = (compact: boolean) => {
       const out: ChromeGeom['boxes'] = {};
       let x = safe.l;
-      for (const id of CHIP_ORDER) if (has(id) && LEFT_FAMILY.has(id)) { const bw = wOf(id, compact); out[id] = { x, y: 0, w: bw, h: TAB_H }; x += bw + GAP; }
+      for (const id of CHIP_ORDER) if (has(id) && LEFT_FAMILY.has(id)) { const bw = wOf(id, compact); out[id] = { x, y: safe.t, w: bw, h: TAB_H }; x += bw + GAP; }
       const leftEnd = x - GAP;
       let r = safe.r;
-      for (const id of [...CHIP_ORDER].reverse()) if (has(id) && !LEFT_FAMILY.has(id)) { const bw = wOf(id, compact); r -= bw; out[id] = { x: r, y: 0, w: bw, h: TAB_H }; r -= GAP; }
+      for (const id of [...CHIP_ORDER].reverse()) if (has(id) && !LEFT_FAMILY.has(id)) { const bw = wOf(id, compact); r -= bw; out[id] = { x: r, y: safe.t, w: bw, h: TAB_H }; r -= GAP; }
       return { out, gap: r + GAP - leftEnd };
     };
     let famCompact = false;
@@ -185,7 +190,7 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
     if (row.gap < GAP) { famCompact = true; row = lay(true); }
     Object.assign(boxes, row.out);
     for (const id of Object.keys(boxes) as ChipId[]) cardFrom[id] = 'D';
-    const top = TAB_H + GAP;
+    const top = safe.t + TAB_H + GAP;
     const listW = Math.min(sidePanelWidthFor(safe.r - safe.l), Math.max(0, safe.r - safe.l));
     const listMaxH = Math.max(LIST_CHIP_H, safe.b - top - GAP);
     // the bottom-right group: from the safe right, above the bottom inset; the pill between the panel and the group —
@@ -196,42 +201,43 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
     return {
       short, oneSide: false, famCompact, safe, boxes, cardFrom,
       list: { x: safe.l, bottom: ins.bottom + GAP, w: listW, rows: listRowsFor(h), maxH: listMaxH, side: true, top },
-      pill: { x: pillL, w: pw, y: h - PILL_H - ins.bottom, at: 'bottom', h: PILL_H + ins.bottom, pad: ins.bottom },
+      pill: { x: pillL, w: pw, y: safe.b - PILL_H, at: 'bottom', h: PILL_H, pad: 0 },
       br: { right: ins.right + GAP, bottom: ins.bottom + 6, horizontal: true },
       zoomTop: top,
     };
   }
 
-  // ── TALL: the corner pieces on the physical edges, padding their content in by the inset ──
-  boxes.exit = { x: 0, y: 0, w: CORNER + ins.left, h: CORNER + ins.top };
-  if (has('rate')) boxes.rate = { x: w - rateW - ins.right, y: 0, w: rateW + ins.right, h: CORNER + ins.top };
+  // ── TALL: the corner pieces in the safe rectangle's corners (b102: below the status bar / notch, never under it) ──
+  boxes.exit = { x: safe.l, y: safe.t, w: CORNER, h: CORNER };
+  if (has('rate')) boxes.rate = { x: safe.r - rateW, y: safe.t, w: rateW, h: CORNER };
   const leftIds: ChipId[] = (['servers', 'tune', 'layers', 'stats'] as ChipId[]).filter(has);
   // the whole stack MAP would join: the ✕, the chips, the LIST chip, their gaps
   const lyH = Math.max(CHIP, finite(p.layersTallH ?? CHIP, CHIP)), lyW = Math.max(CHIP, finite(p.layersTallW ?? CHIP, CHIP));
   const mapH = p.mapTime ? CHIP + MAP_TIME_H : CHIP;   // ★★★ b100 the time indicator under the glyph
   const hOf = (id: ChipId) => (id === 'layers' ? lyH : id === 'map' ? mapH : CHIP);
-  const stackH = boxes.exit.h + GAP + leftIds.length * (CHIP + GAP) + (mapH + GAP) + (leftIds.includes('layers') ? lyH - CHIP : 0) + LIST_CHIP_H;
+  const stackH = boxes.exit.y + boxes.exit.h + GAP + leftIds.length * (CHIP + GAP) + (mapH + GAP) + (leftIds.includes('layers') ? lyH - CHIP : 0) + LIST_CHIP_H + ins.bottom;   // b102: the LIST chip sits ABOVE the bottom inset
   const one = has('map') && oneSideRule(h, stackH);
   if (one) leftIds.push('map');
-  let y = boxes.exit.h + GAP;
-  for (const id of leftIds) { const hh = hOf(id); boxes[id] = { x: 0, y, w: (id === 'layers' ? lyW : CHIP) + ins.left, h: hh }; cardFrom[id] = 'L'; y += hh + GAP; }
+  let y = boxes.exit.y + boxes.exit.h + GAP;
+  for (const id of leftIds) { const hh = hOf(id); boxes[id] = { x: safe.l, y, w: id === 'layers' ? lyW : CHIP, h: hh }; cardFrom[id] = 'L'; y += hh + GAP; }
   const leftFoot = y;
   // the right column under RATE (or under the top inset when no RATE): CHAT, then MAP when flanking; then HEALTH, TIME
-  let ry = (boxes.rate ? boxes.rate.h : ins.top) + GAP;
-  for (const id of (['chat', ...(one ? [] : ['map'])] as ChipId[]).filter(has)) { const hh = hOf(id); boxes[id] = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: hh }; cardFrom[id] = 'R'; ry += hh + GAP; }
-  if (has('health')) { const hh = Math.max(CHIP, finite(p.healthH ?? CHIP, CHIP)); boxes.health = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: hh }; cardFrom.health = 'R'; ry += hh + GAP; }
-  if (has('time')) { boxes.time = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: CHIP }; cardFrom.time = 'R'; ry += CHIP + GAP; }
+  let ry = (boxes.rate ? boxes.rate.y + boxes.rate.h : safe.t) + GAP;
+  for (const id of (['chat', ...(one ? [] : ['map'])] as ChipId[]).filter(has)) { const hh = hOf(id); boxes[id] = { x: safe.r - CHIP, y: ry, w: CHIP, h: hh }; cardFrom[id] = 'R'; ry += hh + GAP; }
+  if (has('health')) { const hh = Math.max(CHIP, finite(p.healthH ?? CHIP, CHIP)); boxes.health = { x: safe.r - CHIP, y: ry, w: CHIP, h: hh }; cardFrom.health = 'R'; ry += hh + GAP; }
+  if (has('time')) { boxes.time = { x: safe.r - CHIP, y: ry, w: CHIP, h: CHIP }; cardFrom.time = 'R'; ry += CHIP + GAP; }
   if (boxes.rate) cardFrom.rate = 'R';
   cardFrom.exit = 'L';
-  const exitR = boxes.exit.w + GAP, rateL = boxes.rate ? boxes.rate.x - GAP : w - ins.right - GAP;
+  const exitR = boxes.exit.x + boxes.exit.w + GAP, rateL = boxes.rate ? boxes.rate.x - GAP : safe.r - GAP;
+  const listW = listWidthFor(safe.r - safe.l);
   return {
     short, oneSide: one, famCompact: false, safe, boxes, cardFrom,
     /* ★★★ beta97 hotfix (Stuart, TestFlight 589: a tall LIST's swap tab sat on the MAP CONTROLS chip's bottom edge) the drawer
      *  AND its folder tabs (FTAB_H above its top edge) stop below the lowest chip of every column the drawer reaches — the left
      *  one always, the right one where the drawer runs under it — at any list height */
-    list: { x: 0, bottom: 0, w: listWidthFor(w), rows: listRowsFor(h), side: false, top: 0,
-            maxH: Math.max(LIST_CHIP_H, h - Math.max(leftFoot, listWidthFor(w) > w - (CHIP + ins.right) - GAP ? ry : 0) - GAP - FTAB_H) },
-    pill: { x: exitR, w: Math.max(0, rateL - exitR), y: 0, at: 'top', h: PILL_H + ins.top, pad: ins.top },
+    list: { x: safe.l, bottom: ins.bottom, w: listW, rows: listRowsFor(h), side: false, top: 0,
+            maxH: Math.max(LIST_CHIP_H, safe.b - Math.max(leftFoot, safe.l + listW > safe.r - CHIP - GAP ? ry : 0) - GAP - FTAB_H) },
+    pill: { x: exitR, w: Math.max(0, rateL - exitR), y: safe.t, at: 'top', h: PILL_H, pad: 0 },
     br: { right: ins.right + GAP, bottom: ins.bottom + GAP, horizontal: false },
     zoomTop: ry,
   };

@@ -73,8 +73,15 @@ how many cards can be open follows the window; a phone shows one at a time.
   the earlier landscape layouts (bottom-edge family row, right-column edge tabs, inset strips, corner ✕ / RATE) were
   DELETED, not overridden: nothing relies on cascade order.
 - **Safe areas:** `viewport-fit=cover` only while a map is up (`TrackView.coverOn`); `--sai-l/-r/-t/-b` = env() as the
-  browser reports it (iOS gives both sides the same inset in landscape). Portrait's edge pieces sit on the physical edge
-  and pad their content in by the inset; landscape's chrome stands inside the safe rectangle. The island side
+  browser reports it (iOS gives both sides the same inset in landscape). WEB: portrait's edge pieces sit on the physical
+  edge and pad their content in by the inset; landscape's chrome stands inside the safe rectangle. ★★★ APP (b102, Stuart
+  12-06: "cards should stop at the bars" — on Android 15's forced edge-to-edge the ✕ ran up under the status bar, RATE
+  sat behind it and the LIST chip ran under the 3-button bar): EVERY piece of chrome — the ✕ and RATE corner pieces, the
+  edge chips, the shared-tuner pill, the LIST chip and drawer, the bottom-right group, every card — has its BACKGROUND
+  inside the safe rectangle (below the status bar / notch / Dynamic Island, above the home indicator / nav bar, inside the
+  left / right insets), portrait and landscape, iOS and Android alike; nothing is drawn under a bar and padded in. Only
+  the MAP is full-bleed. A piece's edge that meets the safe edge rather than the glass keeps its rim (a finished edge, not
+  a clipped one). `src/utils/mapChrome.ts chromeGeom` (safe.t = the top inset in both layouts) is the one rule. The island side
   (`islandSide.ts`, `<html data-island>`) is diagnostic only now — no layout value depends on it. Stuart's own device
   numbers (956×376, L62 R62 T0 B20) are the e2e's device profile, with 667×320 (SE) and three Android profiles. `?perf=1`
   shows the decision (`window.__mapGeom`). ★ The radio page itself has NOT had a safe-area pass — it keeps Safari's letterbox.
@@ -90,7 +97,8 @@ how many cards can be open follows the window; a phone shows one at a time.
   palette follows the page, lit + bursts, history kept across maximise / rotation, drawer never grows, tabs clear),
   `scripts/test-web-map-landscape.mjs` (932×370, 932×430, 852×340, 667×320; the 956×376 device profile both island sides and 667×320: every chrome rect inside the safe rectangle, the map under every corner and edge, a real touch per top-row tab opens its own card, one height / width, arrows centred, LAYERS counts; Android; `PREVIEW_URL=` drives the preview).
 - **App port:** the same model (`mapWfModel.ts`) and rules; the app's waterfall view takes the processed frames the same
-  way; short landscape the same safe rectangle (the app's own insets from react-native-safe-area-context).
+  way; short landscape AND tall the same safe rectangle (the app's own insets from react-native-safe-area-context — b102:
+  the app's cards stop at the bars in every layout, see Safe areas).
 
 ## Tweaks from Stuart (live preview, 11-27)
 
