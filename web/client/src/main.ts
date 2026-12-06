@@ -7594,7 +7594,13 @@ function updateStatus() {
     const nrSliderPct = Number(($('nr') as HTMLInputElement | null)?.value) || 0;
     // ★★ b101 (Stuart 12-02: "in manual mode for NR just show the static number"): without Adaptive the badge reads the
     //    slider's own percent (NR75) — the listener's value, so an older server that reports no strength reads the same
-    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${Math.min(nrLiveShown, nrSliderPct)}` : `NR${Math.round(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '', enOn ? 'EN' : '']
+    // ★★ b103 TEF (Stuart 12-06: "it should say NR00 so it shows its off"): a TEF sends no spectrum frames, so onSigStat — the
+    //    only caller of nrLiveSeen — never runs and the badge sat on the slider's 75 while Adaptive had stood down. Feed it the
+    //    page's own engine's level here (NR on a TEF is always the client's). Two digits, so off reads NR00.
+    if (tefActive()) { const lv = nrLevelInUse('client', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 }, NaN, Date.now());
+                       nrLiveSeen(Number.isFinite(lv) ? lv : undefined); }
+    const nr2 = (v: number) => String(Math.max(0, Math.round(v))).padStart(2, '0');
+    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${nr2(Math.min(nrLiveShown, nrSliderPct))}` : `NR${nr2(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '', enOn ? 'EN' : '']
       .filter(Boolean).map((t) => `<b class="dspTag">${t}</b>`).join('');
   }
   // ★ And say what they MEAN on hover — the row has room for a label, not for a sentence.
