@@ -1758,6 +1758,8 @@ if node --no-warnings scripts/test_reopenTune.ts >/dev/null; then pass=$((pass+1
 #     one mode_resume ask per lapse, refusals said in words, an old server's silence given up on.
 if node --no-warnings scripts/test_wholeModeResume.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_wholeModeResume.ts"; fi
 if node --no-warnings scripts/test_map_pack_read.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_map_pack_read.ts"; fi
+# ★★★ b102 GitHub #77 the High Detail map's source: phone current > server > phone older > basic; never via the Worker
+if node --no-warnings scripts/test_map_detail_source.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_map_detail_source.ts"; fi
 # ★★★ V12 HELD SESSION — "VibeSDR paused" (2026-10-27): the note only in a quiet map mode on iOS, its words and deadline
 #     (the hold, or a hard limit sooner), the permission asked once — and a CLOSED SQUELCH NEVER QUIET (read from source).
 if node --no-warnings scripts/test_sessionHoldNotice.ts >/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ scripts/test_sessionHoldNotice.ts"; fi
