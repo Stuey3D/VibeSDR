@@ -509,7 +509,18 @@ struct Agc {
     static constexpr int    kTargetDefault   = -18;     // dBFS RMS (Stuart 12-02: "go for −18")
     static constexpr int    kTargetMin       = -25;     // the owner's range, whole dB
     static constexpr int    kTargetMax       = -14;
-    static constexpr double kHoldBandDb      = 5.0;     // ± around the target: no move inside it
+    static constexpr double kHoldBandDb      = 5.5;     // ± around the target: no move inside it (radiod: −26 … −15, 11 dB)
+    /* ★★★ b102 CALM (Stuart 12-06, the Beast at 00:30: +4.7 +6.7 +5.1 −4.5 −2.7 +4.8 −4.8 dB in five minutes — "the entire
+     *  noisefloor bouncing", and the station "fading exactly the same time as the bands"). Two loops were fighting: the RMS
+     *  climb put crests on the rail, the over-range budget cut 2 dB, the debt climbed it back, the RMS jumped again.
+     *  radiod (what UberSDR runs, docs/v12/RX888-GAIN-REFERENCE.md) only COUNTS over-ranges — its floor sits still. So:
+     *    · the budget is EVIDENCE ONLY (overBudgetWithin, the rates, the chart) — it no longer moves the gain;
+     *    · the ADC's protection stays (one window > 1e-3 over range = the rails genuinely driven): −6 dB at once;
+     *    · after the first acquisition, a CLIMB is at most kClimbMaxDb and at most one per kClimbEveryS — a slow drift the
+     *      audio AGC absorbs, never a 6 dB lurch. A cut for RMS (too loud) is still one jump. */
+    static constexpr bool   kBudgetActs      = false;
+    static constexpr double kClimbMaxDb      = 3.0;
+    static constexpr double kClimbEveryS     = 10.0;
     static constexpr double kActEveryS       = 1.0;     // at most one RMS move a second
     static constexpr double kBudgetWindowS   = 10.0;    // the budget's memory
     static constexpr int    kBudgetWindows   = 3;       // clipping windows in kBudgetWindowS that break the budget
@@ -530,9 +541,9 @@ struct Agc {
     void reset(int startStep, const std::vector<int>& ladderTenthDb) {
         ladder_ = ladderTenthDb; if (ladder_.empty()) ladder_.push_back(0);
         step_ = std::max(0, std::min((int)ladder_.size() - 1, startStep));
-        n_ = 0; head_ = 0; budgetFrom_ = -1e9; for (auto& b : secs_) b = Sec{}; lastAct_ = -1e9; lastRecover_ = -1e9; holdUntil_ = -1e9; lastClipWin_ = -1e9; overAt_ = -1e9;
+        n_ = 0; head_ = 0; budgetFrom_ = -1e9; lastClimb_ = -1e9; acquired_ = false; for (auto& b : secs_) b = Sec{}; lastAct_ = -1e9; lastRecover_ = -1e9; holdUntil_ = -1e9; lastClipWin_ = -1e9; overAt_ = -1e9;
         powSum_ = 0; powN_ = 0; skip_ = 0; debtDb_ = 0; lastRms_ = -200; started_ = false;
-        budgetCuts_ = protectCuts_ = moves_ = 0;
+        budgetCuts_ = budgetBreaches_ = protectCuts_ = moves_ = 0;
     }
     void setTarget(int dbfs) { target_ = clampTarget(dbfs); }
     int  target() const { return target_; }
@@ -562,8 +573,9 @@ struct Agc {
             const double full = (double)w.samples * (kBudgetWindowS / std::max(1e-3, windowS_));
             const double frac = (double)cl / std::max((double)sa, full);
             if (wins >= kBudgetWindows || frac > kBudgetFraction) {
-                overAt_ = now; ++budgetCuts_;
-                return cut(now, kBudgetCutDb);
+                overAt_ = now; ++budgetBreaches_;
+                if (kBudgetActs) { ++budgetCuts_; return cut(now, kBudgetCutDb); }
+                budgetFrom_ = now;   // ★ evidence counted once per breach; the ring stays for the rates
             }
         }
         // ── the RMS, once a second ──
@@ -574,10 +586,16 @@ struct Agc {
         lastRms_ = rms; powSum_ = 0; powN_ = 0;
         const double err = target_ - rms;   // + = too quiet
         if (err > kHoldBandDb && now >= holdUntil_) {
-            debtDb_ = 0;
-            return moveBy(now, err);
+            if (!acquired_) { acquired_ = true; debtDb_ = 0; lastClimb_ = now; return moveBy(now, err); }   // the first: straight there
+            if (now - lastClimb_ >= kClimbEveryS) {
+                debtDb_ = 0; lastClimb_ = now;
+                return moveBy(now, std::min(err, kClimbMaxDb));
+            }
+            lastAct_ = now;
+            return step_;
         }
-        if (err < -kHoldBandDb) return moveBy(now, err);
+        if (err < -kHoldBandDb) { acquired_ = true; return moveBy(now, err); }
+        acquired_ = true;
         lastAct_ = now;
         // ── paying a cut back, inside the band ──
         if (debtDb_ > 0 && now >= holdUntil_ && now - lastClipWin_ >= kRecoverQuietS && now - lastRecover_ >= kRecoverEveryS
@@ -619,6 +637,7 @@ struct Agc {
     bool overBudgetWithin(double now, double s) const { return now - overAt_ <= s; }
     bool atLeastGain() const { return step_ == 0; }
     unsigned budgetCuts() const { return budgetCuts_; }
+    unsigned budgetBreaches() const { return budgetBreaches_; }
     unsigned protectCuts() const { return protectCuts_; }
     unsigned moves() const { return moves_; }
 
@@ -636,7 +655,8 @@ private:
     double powSum_ = 0, lastRms_ = -200, debtDb_ = 0;
     int powN_ = 0, skip_ = 0;
     bool started_ = false;
-    unsigned budgetCuts_ = 0, protectCuts_ = 0, moves_ = 0;
+    unsigned budgetCuts_ = 0, budgetBreaches_ = 0, protectCuts_ = 0, moves_ = 0;
+    double lastClimb_ = -1e9; bool acquired_ = false;
 
     void push(double now, const AgcWindow& w) {
         if (lastT_ > -1e8 && now > lastT_) windowS_ = 0.8 * windowS_ + 0.2 * std::min(1.0, now - lastT_);

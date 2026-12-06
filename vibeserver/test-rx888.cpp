@@ -459,16 +459,25 @@ int main() {
         for (int k = 0; k < 2; ++k) { sc = c.update(tc += 2.0, win(-38, sc, 30)); }   // two in 10 s: still within budget
         ok(sc == st0, "two clipping windows in 10 s → no cut (within budget)", f2(gainOf(sc)) + " dB");
         sc = c.update(tc += 2.0, win(-38, sc, 30));                               // the third
-        ok(std::fabs((gainOf(st0) - gainOf(sc)) - 2.0) <= 0.6 && c.budgetCuts() == 1, "three in 10 s → down 2 dB",
-           f2(gainOf(st0)) + " → " + f2(gainOf(sc)) + " dB");
-        ok(c.overBudgetWithin(tc, 0.5), "…and the overload gate sees the budget broken");
-        const int stCut = sc;
-        for (int i = 0; i < 280; ++i) sc = c.update(tc += 0.1, win(-38, sc));   // 28 s: the hold
-        ok(sc == stCut, "no climbing for 30 s after a budget cut", f2(gainOf(sc)) + " dB");
-        ok(!c.overBudgetWithin(tc, 0.5), "and the gate's evidence is gone once the budget holds");
-        for (int i = 0; i < 400; ++i) sc = c.update(tc += 0.1, win(-38, sc));   // 40 s quiet more
-        ok(sc == st0 && c.debtDb() < 0.6, "then the cut is paid back, 1 dB / 10 s, to the target — never above it",
-           f2(gainOf(sc)) + " dB, debt " + f2(c.debtDb()));
+        ok(sc == st0 && c.budgetCuts() == 0 && c.budgetBreaches() == 1, "b102 calm: three in 10 s → budget breached, NO cut (radiod only counts)",
+           f2(gainOf(sc)) + " dB");
+        ok(c.overBudgetWithin(tc, 0.5), "…and the overload gate still sees the budget broken");
+        for (int i = 0; i < 100; ++i) sc = c.update(tc += 0.1, win(-38, sc));
+        ok(!c.overBudgetWithin(tc, 0.5) && sc == st0, "the gate's evidence clears and the gain never moved");
+        // b102 calm: after a protect cut, climbs are ≤ 3 dB, ≥ 10 s apart
+        { rx888::Agc k; k.reset(20, t); double tk = 0; int sk = 20;
+          for (int i = 0; i < 12; ++i) sk = k.update(tk += 0.1, win(-38, sk));
+          const int s0 = sk;
+          sk = k.update(tk += 0.1, win(-38, sk, 10000));   // protect: −6 dB
+          const int sCut = sk;
+          for (int i = 0; i < 280; ++i) sk = k.update(tk += 0.1, win(-38, sk));
+          ok(sk == sCut, "no climbing for 30 s after a protect cut", f2(gainOf(sk)) + " dB");
+          int moves = 0, last = sk; double maxStep = 0, lastMoveT = -1e9, minGap = 1e9;
+          for (int i = 0; i < 600; ++i) { sk = k.update(tk += 0.1, win(-38, sk));
+            if (sk != last) { ++moves; maxStep = std::max(maxStep, gainOf(sk) - gainOf(last)); minGap = std::min(minGap, tk - lastMoveT); lastMoveT = tk; last = sk; } }
+          ok(maxStep <= 3.1 && (moves < 2 || minGap >= 9.9), "climbs back in steps of ≤ 3 dB, ≥ 10 s apart",
+             std::to_string(moves) + " moves, max " + f2(maxStep) + " dB, gap " + f2(minGap) + " s");
+          ok(std::fabs(gainOf(sk) - gainOf(s0)) <= 5.6, "…to inside the hold band of the target", f2(gainOf(sk)) + " dB"); }
         // the fraction: 2 windows with 4000 over-range samples each (8000 > 1e-5 of 10 s = 6480)
         { rx888::Agc d; d.reset(20, t); double td = 0; int sd = 20;
           for (int i = 0; i < 120; ++i) sd = d.update(td += 0.1, win(-38, sd));
@@ -476,7 +485,7 @@ int main() {
           sd = d.update(td += 0.1, win(-38, sd, 4000));
           ok(sd == s1, "one window of 4000 over-ranges (6e-4 of it, under the protect line) → no cut");
           sd = d.update(td += 1.0, win(-38, sd, 4000));
-          ok(sd < s1 && d.budgetCuts() == 1, "a second in 10 s takes the 10 s fraction over 1e-5 → cut", f2(gainOf(s1)) + " → " + f2(gainOf(sd))); }
+          ok(sd == s1 && d.budgetBreaches() == 1 && d.overBudgetWithin(td, 0.5), "a second in 10 s takes the 10 s fraction over 1e-5 → breach counted, no cut", f2(gainOf(s1)) + " → " + f2(gainOf(sd))); }
         // the ADC's protection
         { rx888::Agc e; e.reset(20, t); double te = 0; int se = 20;
           for (int i = 0; i < 12; ++i) se = e.update(te += 0.1, win(-38, se));
