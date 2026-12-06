@@ -91,6 +91,8 @@ flags_for() {
     # ★ The Advanced RDS instrument (MpxMeasure) against a signal of known deviation, at several
     #   capture rates and passbands — the real pipeline end to end, so the same deps again.
     test-mpx-measure|test-rds-ps-frames) echo "-O2 -I $VDSP -I $KISS" ;;
+    # ★ TEF6686 XDR codec (tef_xdr.h): line parser, commands, RDS groups re-encoded into our RdsDecoder.
+    test-tef-xdr) echo "-O1 -I $VDSP" ;;
     # ★ WFM DSP cost vs passband — a narrow width once cost ~5x the whole chain (the Sony's
     #   161-276 % of real time). Optimised like the server, or the ratio is not the server's.
     test-wfm-narrow-cost)  echo "-O2 -I $VDSP -I $KISS" ;;
@@ -493,6 +495,7 @@ deps_for() {
     test-multipath-meter|test-wfm-packet-size) echo "$VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
+    test-tef-xdr) echo "$VDSP/rds.cpp $VDSP/ddc.cpp" ;;
     test-mpx-measure|test-rds-ps-frames) echo "$VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
