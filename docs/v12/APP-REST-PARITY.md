@@ -12,7 +12,7 @@ Everything in the brief is committed. What is left:
    - `spectrum.ts`, `tutorial.ts`.
    - `digiMsgsStandalone.ts`: its generated source is already regenerated.
 2. **Device checks are owed** (see the list at the end).
-3. **Not ported to the app:** the altitude LEGEND for sonde tracks. The web map shows a height key. The app colours the trails the same way but has no key yet.
+3. ~~**Not ported to the app:** the altitude LEGEND for sonde tracks.~~ DONE b102 (12-06): MapOverlay airSeaLegend `sdtrk` section — heading, 24-stop bar from sondeAltColour (0–36 km, even), axis 0/12/24/36 km, burst-star row; shown while any `sd:` item carries `_trk`. Verified through LEGEND_READ_JS + legendClean in jsdom; device check still owed.
 4. **Pre-existing test failures.** They also fail at the branch base; I did not touch the files involved.
    - `test_map_scope_app`: "the map's memo follows the scope" and "THIS SESSION beside its window…".
    - `test_nav_coverage`: LocalHardwarePanel has 38 entries against a baseline of 32.

@@ -107,6 +107,7 @@ import { planGalleryTranslate, runGalleryTranslate, galleryTranslateBanner, type
 import { langName } from '../services/transcriber';
 import { NAV_HAZARDS, NAV_HAZARD_COLOURS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../services/navtexIcons';
 import { shipLegendRows, windLegendRows } from '../services/shippingMap';
+import { sondeAltColour, sondeBurstIcon } from '../services/sondes';   // ★★ b102 the sonde tracks' altitude KEY (web sondeAltLegend)
 import { STORED_SONDE_ICON, STORED_VOR_ICON } from '../services/storedLayers';   // ★★★ beta96 maps2 the remembered sondes / VOR stations' KEY rows   // ★★★ beta96 the AIR & SEA map   // ★ V12 2026-11-02 the SHIPPING MAP
 import { seaLegendRows, seaAttributionAll } from '../services/seaAreas';   // ★ beta95 every source: the areas are drawn worldwide   // ★ V12 2026-11-02 the SEA AREAS
 import { useFaceplate } from '../contexts/FaceplateContext';
@@ -454,6 +455,14 @@ function buildHtml(
   const legStored = (k: string, ic: string, words: string) => `<div class="lgLive" data-l="${k}" style="display:none"><div class="lg-row"><span style="display:inline-flex">${ic}</span><span>${words}</span></div></div>`;
   const airSeaLegend = () => `<div class="lgLive" data-l="ndb" style="display:none">${legNdb}</div><div class="lgLive" data-l="vor" style="display:none">${legVor}</div>`
     + `<div class="lgLive" data-l="sondes" style="display:none">${legSd}</div>`
+    /* ★★ b102 PARITY (web main.ts sondeAltLegend): the sonde tracks are coloured by altitude — their KEY, shown while any track
+     *  is drawn (TRACKS on). The card's bar draws its stops as equal blocks, so the stops are EVEN: 24 × 1.5 km = 0–36 km (the
+     *  colour holds from 35 km), and the axis 0 / 12 / 24 / 36 km falls exactly on them. */
+    + `<div class="lgLive" data-l="sdtrk" style="display:none"><div class="lg-sec">SONDE TRACKS \u00b7 ALTITUDE</div>`
+    + `<div class="lg-row"><span>Coloured by height: the aircraft colours to 12 km, then on to 35 km</span></div>`
+    + `<div class="bar" style="background:linear-gradient(90deg,${Array.from({ length: 24 }, (_, i) => sondeAltColour(i * 1500 + 750)).join(',')})"></div>`
+    + `<div class="ax"><span>0</span><span>12</span><span>24</span><span>36 km</span></div>`
+    + `<div class="lg-row"><span style="display:inline-flex">${sondeBurstIcon(30000).html.replace('width="16" height="16"', 'width="11" height="11"')}</span><span>Where a falling sonde burst (its highest point)</span></div></div>`
     + legStored('vos', STORED_VOR_ICON.html.replace('width="20" height="18"', 'width="16" height="14"'), 'VOR / localiser remembered by this server (7 days) &mdash; fainter as it ages')
     + legStored('sds', STORED_SONDE_ICON.html.replace('width="20" height="22"', 'width="14" height="15"'), 'Radiosonde remembered by this server (24 h) &mdash; fainter as it ages')
     + `${legAv}${legShip}`;
@@ -1855,7 +1864,8 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
       trkAll=a;   // ★★★ beta97 FIT TO's points (trkFitPoints)
       if(KIND==='ism'){trkRt={};for(var r0=0;r0<a.length;r0++)if(a[r0]&&a[r0]._rt)trkRt[String(a[r0].key)]=a[r0]._rt;}   // ★★ beta96
       if(KIND==='airsea'){var hv=false,hs=false,hvs=false,hss=false;for(var j2=0;j2<a.length;j2++){var kk=String(a[j2]&&a[j2].key||'');if(kk.indexOf('vor:')===0)hv=true;else if(kk.indexOf('sd:')===0)hs=true;else if(kk.indexOf('vos:')===0)hvs=true;else if(kk.indexOf('sds:')===0)hss=true;}
-        legShow('vor',hv);legShow('sondes',hs);legShow('vos',hvs);legShow('sds',hss);}   // ★ maps2 the remembered ones' rows too
+        var htr=false;for(var j3=0;j3<a.length;j3++){if(a[j3]&&a[j3]._trk&&String(a[j3].key||'').indexOf('sd:')===0){htr=true;break;}}
+        legShow('vor',hv);legShow('sondes',hs);legShow('vos',hvs);legShow('sds',hss);legShow('sdtrk',htr);}   // ★ maps2 the remembered ones' rows too
       var l=trkMake();if(!l)return;
       var ac=KIND==='airsea'&&!acLayer&&!a.some(function(it){return it&&it._adsb;})?null:acMake();   // ★ beta96 AIR & SEA: made when the first aircraft comes
       if(ac){var rest=[],planes=[];acHexKey={};acKeyHex={};
