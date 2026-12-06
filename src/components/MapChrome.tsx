@@ -343,13 +343,16 @@ export default function MapChrome(p: MapChromeProps) {
       default: return null;
     }
   };
-  const corner = (id: 'exit' | 'rate') => {
-    const b = box(id);
-    // ★ portrait / tall: the corner piece on the physical edge, its content padded in by the inset
-    return g.short ? { left: b.x, top: b.y, width: b.w, height: b.h }
-      : id === 'exit' ? { left: 0, top: 0, width: b.w, height: b.h, paddingLeft: p.insets.left, paddingTop: p.insets.top }
-        : { right: 0, top: 0, width: b.w, height: b.h, paddingRight: p.insets.right, paddingTop: p.insets.top };
-  };
+  /* ★★★ b102 (Stuart 12-06, Android 15 edge-to-edge: the ✕ ran up under the status bar and RATE's words sat behind it)
+   *  every piece is placed at its box, which is inside the safe rectangle — nothing drawn under a bar and padded in */
+  const corner = (id: 'exit' | 'rate') => { const b = box(id); return { left: b.x, top: b.y, width: b.w, height: b.h }; };
+  // ★ a piece's edge that no longer meets the glass (an inset between it and the bar) keeps its rim — a finished edge
+  const rimT = p.insets.top > 0 ? { borderTopWidth: 1 } : null;
+  const rimL = p.insets.left > 0 ? { borderLeftWidth: 1 } : null;
+  const rimR = p.insets.right > 0 ? { borderRightWidth: 1 } : null;
+  const shapeOf = (side: 'T' | 'L' | 'R' | 'exit' | 'rate') => (g.short ? [s.tabShape, rimT]
+    : side === 'exit' ? [s.exitCorner, rimT, rimL] : side === 'rate' ? [s.rateCorner, rimT, rimR]
+      : side === 'R' ? [s.edgeR, rimR] : side === 'L' ? [s.edgeL, rimL] : [s.tabShape, rimT]);
   const open = (id: Transient) => card === id;
 
   return (
@@ -358,7 +361,7 @@ export default function MapChrome(p: MapChromeProps) {
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none" onTouchStart={() => { noteTouchInteraction(); if (card) idleArm(); }}>
         {/* ── the ✕ — the first tab / the top-left corner piece ── */}
         <NavRow>
-          <ChipKey style={[s.exit, corner('exit'), g.short ? s.tabShape : s.exitCorner, p.exit.locked && s.dim]} words={p.exit.locked ? `${p.exit.words} — ${p.lockWhy}` : p.exit.words}
+          <ChipKey style={[s.exit, corner('exit'), ...shapeOf('exit'), p.exit.locked && s.dim]} words={p.exit.locked ? `${p.exit.words} — ${p.lockWhy}` : p.exit.words}
                    onPress={() => (p.exit.locked ? refuse() : p.exit.onPress())}>
             <Text style={s.exitX}>{'✕'}</Text>
           </ChipKey>
@@ -367,7 +370,7 @@ export default function MapChrome(p: MapChromeProps) {
           {g.short && p.health && renderShortEdge('health')}
           {g.short && p.time && renderShortEdge('time')}
           {rc.show && (
-            <ChipKey style={[s.rate, corner('rate'), g.short ? s.tabShape : s.rateCorner, open('rate') && s.chipOpen]}
+            <ChipKey style={[s.rate, corner('rate'), ...shapeOf('rate'), open('rate') && s.chipOpen]}
                      words={rc.more ? `${rc.text}, and ${rc.more} more sources — show each` : `Live: ${rc.text}`}
                      onPress={() => { if (rc.more) toggle('rate'); }}>
               <Text style={[s.rateTxt, open('rate') && { color: C.gold }]} numberOfLines={2}>{rc.text}{rc.more ? `  +${rc.more} ⌄` : ''}</Text>
@@ -386,7 +389,7 @@ export default function MapChrome(p: MapChromeProps) {
         )}
 
         {/* ── the shared-tuner pill ── */}
-        {!!p.shared && <Pill g={g} winW={p.winW} text={p.shared.text} locked={p.shared.dialLocked} pulseAt={pulseAt} reduce={reduce}
+        {!!p.shared && <Pill g={g} winW={p.winW} winH={p.winH} text={p.shared.text} locked={p.shared.dialLocked} pulseAt={pulseAt} reduce={reduce}
                              onPress={() => p.chat?.onOpen()} disabled={!p.chat || p.chat.disabled} />}
         {/* ★★★ beta97 THE MAP'S NOTICE in the cards' layout (Stuart, build 587: the page's banner sat under the pill): a strip
             centred on the window just below the pill (tall) or above it (short), clear of the chip columns; × hides it until
@@ -394,7 +397,7 @@ export default function MapChrome(p: MapChromeProps) {
         {!!p.notice && noticeX !== p.notice.text && (() => {
           const nw = Math.min(440 * k, p.winW - 2 * (CHIP + GAP) * k - p.insets.left - p.insets.right);
           const left = Math.max(p.insets.left + (CHIP + GAP) * k, p.winW / 2 - nw / 2);
-          const v = g.pill.at === 'top' ? { top: (p.shared ? g.pill.y + g.pill.h : p.insets.top) + GAP * k } : { bottom: (p.shared ? g.pill.h : p.insets.bottom) + GAP * k };
+          const v = g.pill.at === 'top' ? { top: (p.shared ? g.pill.y + g.pill.h : p.insets.top) + GAP * k } : { bottom: (p.shared ? p.winH - g.pill.y : p.insets.bottom) + GAP * k };
           return (
             <NavRow><View style={[s.notice, { left, width: nw }, v]} accessibilityRole="alert" accessibilityLabel={`${p.notice.title}: ${p.notice.text}`}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -438,10 +441,8 @@ export default function MapChrome(p: MapChromeProps) {
     const b = box(id);
     const isOpen = open(id);
     const col = isOpen ? C.gold : C.ink;
-    const pos = g.short ? { left: b.x, top: b.y, width: b.w, height: b.h }
-      : g.cardFrom[id] === 'R' ? { right: 0, top: b.y, width: b.w, height: b.h, paddingRight: p.insets.right }
-        : { left: 0, top: b.y, width: b.w, height: b.h, paddingLeft: p.insets.left };
-    const shape = g.short ? s.tabShape : g.cardFrom[id] === 'R' ? s.edgeR : s.edgeL;
+    const pos = { left: b.x, top: b.y, width: b.w, height: b.h };   // ★★★ b102 inside the safe rectangle (corner())
+    const shape = shapeOf(g.cardFrom[id] === 'R' ? 'R' : 'L');
     if (id === 'layers' && p.layers) {
       const fam = g.famCompact ? p.layers.fam.slice(0, 1) : p.layers.fam;
       return (
@@ -481,7 +482,7 @@ export default function MapChrome(p: MapChromeProps) {
     const b = g.boxes[id]; if (!b) return null;
     const v = id === 'health' ? p.health! : p.time!;
     return (
-      <ChipKey key={id} style={[s.chip, s.tabShape, { left: b.x, top: b.y, width: b.w, height: b.h }, open(id) && s.chipOpen]}
+      <ChipKey key={id} style={[s.chip, ...shapeOf('T'), { left: b.x, top: b.y, width: b.w, height: b.h }, open(id) && s.chipOpen]}
                words={id === 'health' ? 'Server health' : 'Time remaining'} onPress={() => toggle(id)}>
         {id === 'health' ? <HealthTabIcon colour={v.colour} /> : <ClockTabIcon colour={v.colour} />}
       </ChipKey>
@@ -584,7 +585,7 @@ function PulseWrap({ pulseAt, reduce, style, children }: { pulseAt: number; redu
     </View>
   );
 }
-function Pill({ g, winW, text, locked, pulseAt, reduce, onPress, disabled }: { g: ReturnType<typeof chromeGeom>; winW: number; text: string; locked: boolean; pulseAt: number; reduce: boolean; onPress: () => void; disabled: boolean }) {
+function Pill({ g, winW, winH, text, locked, pulseAt, reduce, onPress, disabled }: { g: ReturnType<typeof chromeGeom>; winW: number; winH: number; text: string; locked: boolean; pulseAt: number; reduce: boolean; onPress: () => void; disabled: boolean }) {
   const styles = useStyles();
   const k = useK();
   // ★★★ centred on the window, ALWAYS: the room is the widest CENTRED box its band allows; the words fit that room
@@ -592,8 +593,9 @@ function Pill({ g, winW, text, locked, pulseAt, reduce, onPress, disabled }: { g
   const words = pillWords(text, Math.floor((room - 24 * k) / (7.2 * k))   /* 11 pt mono ≈ 0.6 em + 0.5 spacing = 7.1 pt a character (6.4 let it ellipsise through the count) */);
   const box = pillBox(g.pill, Math.max(80 * k, (words.length * 7.2 + 26) * k), winW);
   const w = box.w;
-  // ★★★ attached to its edge (the web's): the inset is padding inside it, so its words sit clear of the notch / home bar
-  const edgePad = g.pill.at === 'top' ? { paddingTop: g.pill.pad } : { paddingBottom: g.pill.pad };
+  // ★★★ attached to its edge (the web's) — b102 the SAFE edge, below the bar / above the home bar (pad 0, kept for the geometry)
+  const edgePad = g.pill.at === 'top' ? { paddingTop: g.pill.pad, ...(g.pill.y > 0 ? { borderTopWidth: 1 } : null) }
+    : { paddingBottom: g.pill.pad, ...(g.pill.y + g.pill.h < winH - 0.5 ? { borderBottomWidth: 1 } : null) };
   return (
     <PulseWrap pulseAt={pulseAt} reduce={reduce} style={{ position: 'absolute', top: g.pill.y, left: box.left, width: w, height: g.pill.h }}>
       <NavRow>
@@ -1055,10 +1057,11 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   });   // eslint-disable-line react-hooks/exhaustive-deps
   if (!shown) {
     // ★ the collapsed chip: one rounded rectangle [☰ n ⌃ | ≋]
-    const pos = g.list.side ? { left: g.list.x, top: g.list.top } : { left: -2, bottom: -2 + pad };
+    // ★★★ b102 tucked into the SAFE bottom-left corner (its rim hidden past the safe edges), never under the nav / home bar
+    const pos = g.list.side ? { left: g.list.x, top: g.list.top } : { left: g.list.x > 0 ? g.list.x : -2, bottom: (g.list.bottom > 0 ? g.list.bottom : -2) + pad };
     return (
       <NavRow>
-        <View style={[styles.lChip, pos, !g.list.side && { paddingBottom: p.insets.bottom + 2, paddingLeft: p.insets.left + 2 }]}>
+        <View style={[styles.lChip, pos, !g.list.side && { paddingBottom: g.list.bottom > 0 ? 0 : 2, paddingLeft: g.list.x > 0 ? 0 : 2 }]}>
           <ChipKey style={styles.lChipKey} words={`Show the list, ${count}`} onPress={() => onOpen(true)}>
             <ModeIcon name="list" size={18 * k} color={C.ink} /><Text style={styles.lChipN}>{count}</Text><Text style={styles.lChipChev}>{'⌃'}</Text>
           </ChipKey>
@@ -1078,15 +1081,15 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   const sideTabs = g.list.side && pane === 'list' && (L.tabs?.length ?? 0) >= 2;
   /* ★★★ short landscape: the LIST is the LEFT SIDE PANEL, the full height under the top row (the web's) — never a short drawer */
   const pos = g.list.side ? { left: g.list.x, top: g.list.top, height: g.list.maxH }
-    : { left: 0, bottom: 0, height: height + p.insets.bottom, paddingBottom: p.insets.bottom };
-  const bodyH = (pos.height as number) - (g.list.side ? 0 : p.insets.bottom) - 34 * k - (sideTabs ? 38 * k : 0);
+    : { left: g.list.x, bottom: g.list.bottom, height };   // ★★★ b102 above the bottom inset, inside the side insets
+  const bodyH = (pos.height as number) - 34 * k - (sideTabs ? 38 * k : 0);
   const pickRow = (r: TrackRow) => { L.onPick(r); };
   /* ★ the LIST stop (the chrome's walk): ENTER steps into the rows — a tap on it is nothing more than a tap on the drawer */
   const listStop = !inside ? <NavRow><ListStop words={`The list, ${count} — Enter to step into the rows`} onEnter={() => setInside(true)} /></NavRow> : null;
   const enterRow = (r: TrackRow) => { L.onPick(r); setItem(r); };
   return (
     <>
-    <View style={[styles.drawer, { width: w }, pos, !g.list.side && styles.drawerFlush, inside && styles.drawerIn]} onTouchStart={noteTouchInteraction}>
+    <View style={[styles.drawer, { width: w }, pos, !g.list.side && styles.drawerFlush, !g.list.side && g.list.x > 0 && { borderLeftWidth: 1 }, !g.list.side && g.list.bottom > 0 && { borderBottomWidth: 1 }, inside && styles.drawerIn]} onTouchStart={noteTouchInteraction}>
       {/* ★ the LIST stop (the chrome's walk): ENTER steps into the rows — a tap on it is nothing more than a tap on the drawer */}
       <NavCtx.Provider value={inside ? scope.navCtx : outerNav}>
       {/* the folder tabs: swap (top-left), maximise (top-right) */}
