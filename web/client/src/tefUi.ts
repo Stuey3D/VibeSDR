@@ -599,7 +599,10 @@ function renderRds() {
     for (const k of r.afList) {
       const b = el('button', 'tefAf', (k / 1000).toFixed(1));
       b.title = `Tune to ${(k / 1000).toFixed(1)} MHz`;
-      b.onclick = () => host?.tune(k * 1000);
+      // ★ on PRESS: the panel is redrawn with each status (several a second), so the key under the pointer is often a new
+      //   one by the time the button comes up and the click is lost (Stuart 12-07: "lots of clicking"). Keyboard = click.
+      b.onpointerdown = (e) => { if (e.button === 0) { e.preventDefault(); host?.tune(k * 1000); } };
+      b.onclick = (e) => { if (e.detail === 0) host?.tune(k * 1000); };
       v.append(b);
     }
     d.append(el('span', 'k', 'AF'), v);
