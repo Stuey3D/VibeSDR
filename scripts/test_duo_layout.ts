@@ -60,6 +60,17 @@ const LANDL: ReservedRegions = { ...NO_REGIONS, occlusion: [{ x: 29, y: 400, w: 
 ok(deckClearance(LANDL, 330, 678, 466).bottom === 72, 'camera bottom-left lifts it the same');
 ok(deckClearance({ ...NO_REGIONS, occlusion: [{ x: 612, y: 20, w: 37, h: 37 }] }, 330, 678, 466).right === 0,
    'camera top-right (over the spectrum) leaves the deck alone');
+// ★★★ b103 iPhone in LANDSCAPE (Stuart 12-07: "the landscape controls fly off the screen"): the Dynamic Island is a tall strip
+//     at the left edge half way up — the deck must NOT lift above it (it went off the top); it insets on that side instead,
+//     and the answer does not depend on where the deck currently sits (no feedback through y0).
+{
+  const ISL: ReservedRegions = { ...NO_REGIONS, occlusion: [{ x: 11, y: 138, w: 37, h: 126 }] };
+  const a = deckClearance(ISL, 160, 874, 402), b2 = deckClearance(ISL, 20, 874, 402);
+  ok(a.bottom === 0 && b2.bottom === 0, `island landscape: the deck is never lifted (${a.bottom}, ${b2.bottom})`);
+  ok(a.left === 11 + 37 + 6 && a.right === 0, `island at the left: the deck insets past it (${a.left})`);
+  const ISR: ReservedRegions = { ...NO_REGIONS, occlusion: [{ x: 826, y: 138, w: 37, h: 126 }] };
+  ok(deckClearance(ISR, 160, 874, 402).right === 874 - 826 + 6, 'island at the right: insets the right side');
+}
 ok(rightLimitAt({ ...NO_REGIONS, statusBar: [{ x: 0, y: 0, w: 402, h: 62 }] }, 40, 100, 402) === Infinity,
    'an iPhone status band is not a corner: the name is not moved');
 ok(avoidRects({ ...NO_REGIONS, statusBar: [{ x: 0, y: 0, w: 10, h: 10 }] }).length === 1, 'the status bar frame is avoided too');

@@ -109,15 +109,24 @@ export function rightLimitAt(regions: ReservedRegions, y0: number, y1: number, w
 /** ★★ How far a bottom-anchored deck LIFTS so no avoid-rect falls on it (Stuart, Duo folded landscape, camera at
  *  the bottom right on the deck's status line: "simply shift the controls upwards to avoid the camera here"). The deck
  *  moves as a block — never inset or reshaped round the camera — just enough to sit `gap` above the highest rect in its
- *  rows [y0, windowH]; the waterfall shows beneath it as it already does. left / right stay 0 (kept for callers). */
+ *  rows [y0, windowH]; the waterfall shows beneath it as it already does. A rect higher up at a side (the Dynamic Island,
+ *  landscape) insets the deck on that side instead (left / right). */
 export function deckClearance(regions: ReservedRegions, y0: number, windowW: number, windowH: number, gap = 6):
   { left: number; right: number; bottom: number } {
-  let bottom = 0;
+  let bottom = 0, left = 0, right = 0;
   for (const r of avoidRects(regions)) {
     if (r.y + r.h <= y0 || r.y >= windowH || r.x >= windowW || r.x + r.w <= 0) continue;
-    bottom = Math.max(bottom, windowH - r.y + gap);
+    /* ★★★ b103 (Stuart 12-07, iPhone in landscape: "the landscape controls fly off the screen and are completely useless"):
+     *  only a rect LOW in the window (a camera in the bottom corner, the Duo's) is cleared by LIFTING. An iPhone's Dynamic
+     *  Island in landscape is a tall strip at the side, half way up: lifting above it put most of the deck off the top —
+     *  and the deck's own new top (y0) re-ran this every layout. A side rect higher up insets the deck on its side instead,
+     *  which never moves the deck's top, so nothing feeds back. */
+    if (r.y >= windowH * 0.6) { bottom = Math.max(bottom, windowH - r.y + gap); continue; }
+    if (r.w >= windowW * 0.5) continue;                       // a full-width band is not at a side
+    if (r.x + r.w / 2 < windowW / 2) left = Math.max(left, r.x + r.w + gap);
+    else right = Math.max(right, windowW - r.x + gap);
   }
-  return { left: 0, right: 0, bottom: Math.ceil(bottom) };
+  return { left: Math.ceil(left), right: Math.ceil(right), bottom: Math.ceil(bottom) };
 }
 
 /**
