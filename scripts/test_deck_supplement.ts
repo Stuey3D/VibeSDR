@@ -22,13 +22,13 @@ const b = (offHz: number, dir: 1 | -1 | 0 = 1, dim = false) => ({ dir, dim, offH
 eq('840 Hz', satDopFigure(843), '840 Hz');
 eq('8.5 kHz', satDopFigure(-8460), '8.5 kHz');
 eq('12 kHz', satDopFigure(12400), '12 kHz');
-eq('sat up', satSupplement(b(8460))?.text, 'DOP ▲8.5kHz');
-eq('sat down', satSupplement(b(-840, -1))?.text, 'DOP ▼840Hz');
-eq('sat armed', satSupplement({ dir: 0, dim: true, label: 'x' })?.text, 'DOP ARMED');
+eq('sat up', satSupplement(b(8460))?.text, '▲8.5kHz');
+eq('sat down', satSupplement(b(-840, -1))?.text, '▼840Hz');
+eq('sat armed', satSupplement({ dir: 0, dim: true, label: 'x' })?.text, 'ARMED');
 eq('sat armed dim', satSupplement({ dir: 0, dim: true, label: 'x' })?.dim, true);
 for (let hz = 0; hz <= 60000; hz += 37) {
   const t = satSupplement(b(hz))!.text;
-  if ([...t].length > SUPP_CHARS.sat) { eq(`sat fits at ${hz}`, t, `≤ ${SUPP_CHARS.sat} chars`); break; }
+  if ([...t].length > SUPP_CHARS.sat - 2) { eq(`sat fits at ${hz}`, t, `≤ ${SUPP_CHARS.sat - 2} chars beside the glyph`); break; }
 }
 passes++;
 
