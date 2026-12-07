@@ -87,7 +87,8 @@ const WANT_SG = [
 const WANT_RG = [
   ['Basics', ['SDR display name', 'Operating mode', 'Range', 'Listeners', 'Antenna']],
   // ★ b101 Antenna ports (5c5bd1355, Stuart 12-03: "Hardware > Antenna ports") opens HARDWARE & DISPLAY
-  ['Hardware & display', ['Antenna ports', 'Icom transceiver', "This radio's hardware", 'Radio', 'Gain limits', 'Impulse noise blanker', 'Broadcast FM defaults', 'Where listeners may tune']],
+  // ★ b103 the TEF6686 receiver's card sits beside the Icom's (only one is ever shown — by the radio's driver)
+  ['Hardware & display', ['Antenna ports', 'Icom transceiver', 'TEF6686 receiver', "This radio's hardware", 'Radio', 'Gain limits', 'Impulse noise blanker', 'Broadcast FM defaults', 'Where listeners may tune']],
   ['Decoders & background', ['Modes and decoders', 'Raw IQ', 'Background decoding']],
   ['Listener options', ['Where new listeners land', 'PIN, time limit and VFO A/B']],
 ];
