@@ -103,7 +103,13 @@ const readOnlyOk = (l) => /->setGainLandedHook\(\[\] \{ noteOwnGainWrite\(\); \}
   || /^\+\s*if \(useRx888\(\) && rx888\) return rx888->hwAgc\(\);/.test(l)
   || /^\+\s*if \(useUsrp\(\) && usrp\) return usrp->hasHwAgc\(\) && LocalSdrShim::instance\(\)\.currentGainTenthDb\(\) < 0;/.test(l)
   || /^\+\s*(\/\*|\*|\/\/)/.test(l)   // (c) a COMMENT line that names a gain word is not a call
-  || rx888HwinfoRead(l) || specAgcRead(l);
+  || rx888HwinfoRead(l) || specAgcRead(l)
+  /* (f) ★ b103 (reviewed 12-07, release): the TEF6686's OWN RF AGC — `tefSrc->setAgc(...)`, a TEF control message's
+   *  setter, sent to the chip over XDR. A TEF has no IQ and never runs the RTL DAB path; no RTL gain is touched. */
+  || /^\+\s*else if \(!tefSrc->setAgc\(\(int\)v, why\)\) refuse\(why\);$/.test(l)
+  /* (g) ★ b103: a line of message NAMES only ("gain", "agc", "rsp_agc_restart", …) — tefControl's kNotHere, the messages a
+   *  TEF REFUSES. A quoted name is not a call. */
+  || /^\+\s*("[A-Za-z_]+",\s*)+("[A-Za-z_]+",?)?\s*$/.test(l);
 /* (d) b101 rate-step (4415842ac): the RX888's hwinfo snprintf was re-cut to list every rate — its `r.hwAgc() ? "true" :
  *  "false"` READ (the agcOn field) moved line, removed and re-added; an RX888 never runs the RTL DAB path. */
 /* (e) ★ b102 (reviewed 12-06, release): e22b1502b — §7's two `const bool agcOn = g_vibeAgcRtlOn.load(...) && !useSdrplay() &&

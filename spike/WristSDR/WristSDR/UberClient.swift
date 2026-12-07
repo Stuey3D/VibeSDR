@@ -813,6 +813,7 @@ final class UberClient: ObservableObject {
     "nr", "notch", "deemph", "stereo", "nfmvoice", "wsp", "nb", "nbx", "ceq", "ims", "autobw",
     "icom_control",   // ★ an Icom's own controls (ControlMenu sends them) — the server refused them under the lock and Jr never dimmed them
     "freedv_sub",   // ★ V12 FreeDV's sub-mode choice — the server gates it with the mode (dialChat.ts ASK_SHARED_SETTINGS)
+    "tef_control",  // ★ b103 a TEF6686's own controls — the server gates them (kGated)
   ]
   /// True when this receiver shares one tuner between its listeners.
   var sharedDial: Bool { isVibe && dialMode != "exclusive" }

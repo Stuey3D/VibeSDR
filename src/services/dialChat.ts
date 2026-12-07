@@ -276,6 +276,7 @@ export const ASK_SHARED_SETTINGS = new Set<string>([
   'nr', 'notch', 'deemph', 'stereo', 'nfmvoice', 'wsp', 'nb', 'nbx', 'ceq', 'ims', 'autobw',
   'icom_control',   // ★ an Icom's own controls — the same rule as every radio's front end (2026-11-04)
   'freedv_sub',     // ★ V12 FreeDV's AUTO / sub-mode choice — what the room hears on a shared dial
+  'tef_control',    // ★ b103 a TEF6686's own controls (bandwidth, iMS/cEQ, de-emphasis, AGC, antenna) — the server gates them
 ]);
 
 

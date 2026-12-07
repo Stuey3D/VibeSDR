@@ -104,6 +104,17 @@ for (const [scr, hdr] of [['RATE_OPTIONS_RTL', 'rtl'], ['RATE_OPTIONS_HRF', 'hrf
 // vibe_android_setup.h's controlTable() or listed here with the reason it is not on Android. A new Setup-page control FAILS
 // here until it is one or the other. (AGENTS.md: a control works where it is shown, or it is not shown.)
 const NOT_ON_ANDROID = {
+  // ★ b103 a TEF6686 receiver (b103): a USB serial port + a soundcard line-in on a Linux/Mac server; Android has no TEF driver
+  tefPort: 'TEF6686 setup — no TEF driver on Android',
+  tefAudioPick: 'TEF6686 setup — no TEF driver on Android',
+  tefAudio: 'TEF6686 setup — no TEF driver on Android',
+  tefLiveVol: 'TEF6686 setup — no TEF driver on Android',
+  tefInput: 'TEF6686 setup — no TEF driver on Android',
+  tefMixerVal: 'TEF6686 setup — no TEF driver on Android',
+  tefTuneTo: 'TEF6686 setup — no TEF driver on Android',
+  tefDeemph: 'TEF6686 setup — no TEF driver on Android',
+  tefAgc: 'TEF6686 setup — no TEF driver on Android',
+  tefTuneLock: 'TEF6686 setup — no TEF driver on Android',
   // the page's own doors — sign-in, first-run claim, the one-time setup code: on the phone its own screen is the setup
   claimPass: 'the first-run claim password — the phone\'s screen sets the admin password on the device itself',
   claimPass2: 'the first-run claim password, typed twice — the phone\'s screen sets it on the device',
