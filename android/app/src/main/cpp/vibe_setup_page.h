@@ -8494,7 +8494,15 @@ async function tefMixCtls(card) {
   if (!(card >= 0)) { box.innerHTML = ""; return; }
   let j;
   try { j = await tefAdmin("tef-mixer-ctls", {card: String(card)}); } catch (e) { box.textContent = ""; return; }
-  const ctls = (j && j.ctls) || [];
+  // ★★ b103 (Stuart 12-07: "why are there 2 capture sliders?"): an HDA card has TWO capture converters, each with its own
+  //    "Capture" pair (index 0 and 1) — the server sets elements by NAME, i.e. the FIRST, which is the converter behind hw:N,0
+  //    the receiver uses; and a boost belongs to ONE socket. So: each name once, and only the boost of the chosen input
+  //    (Line → Line Boost; Rear Mic → Rear Mic Boost) — never a slider that does nothing.
+  const inSel = (($("tefInput") && $("tefInput").value) || "").trim().toLowerCase(), seenN = new Set();
+  const ctls = ((j && j.ctls) || []).filter((c) => {
+    if (seenN.has(c.name)) return false; seenN.add(c.name);
+    return !/boost/i.test(c.name) || !inSel || c.name.toLowerCase().startsWith(inSel);
+  });
   if (!ctls.length) { box.innerHTML = j && j.why ? `<div class="hint">${tefEsc(j.why)}</div>` : ""; return; }
   const db = (c, v) => c.dbLo != null && c.max > c.min ? (c.dbLo + (v - c.min) * (c.dbHi - c.dbLo) / (c.max - c.min)) : null;
   const fmt = (c, v) => c.bool ? (v ? "ON" : "OFF (muted)") : (db(c, v) != null ? `${db(c, v) >= 0 ? "+" : ""}${db(c, v).toFixed(1)} dB` : `${v} of ${c.max}`);
@@ -8607,10 +8615,23 @@ if ($("tefScan")) {
   });
   $("tefPlay5").addEventListener("click", async () => {
     tefListenStop();
+    // ★★ b103 (Stuart 12-07: "I should be able to hear the audio"): Safari lets a page start sound only inside the click — and
+    //    the clip arrives 5 s later, outside it, so play() was refused in silence. The AudioContext is made and RESUMED in the
+    //    click; the clip then plays through it.
+    const AC = window.AudioContext || window.webkitAudioContext, ac = AC ? new AC() : null;
+    if (ac) ac.resume().catch(() => {});
     const b = $("tefPlay5"); b.disabled = true; b.textContent = "RECORDING 5 s\u2026";
     const j = await tefTest(5, true);
     b.disabled = false; b.textContent = "PLAY 5 s";
-    if (j && j.wav) { const a = new Audio("data:audio/wav;base64," + j.wav); a.play().catch(() => {}); }
+    if (!(j && j.wav)) { if (ac) ac.close().catch(() => {}); return; }
+    try {
+      const bin = atob(j.wav), u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const buf = await ac.decodeAudioData(u8.buffer);
+      const src = ac.createBufferSource(); src.buffer = buf; src.connect(ac.destination);
+      b.textContent = "PLAYING\u2026"; src.onended = () => { b.textContent = "PLAY 5 s"; ac.close().catch(() => {}); };
+      src.start();
+    } catch (e) { const a = new Audio("data:audio/wav;base64," + j.wav); a.play().catch(() => {}); }
   });
 }
 function tefRender(hw, r) {
