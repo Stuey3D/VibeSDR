@@ -743,10 +743,27 @@ final class Server: ObservableObject {
     ///       SAYS it will ("Save, start and set up in the browser"), not to starting as such.
     func start(showSetup: Bool = false) {
         if fullMode { startFull(showSetup: showSetup) } else { startSimple() }
+        holdServingActivity(true)
     }
 
     func stop() {
         if fullMode { stopFull() } else { stopSimple() }
+        holdServingActivity(false)
+    }
+
+    /* ★★★ 103-2 A RECEIVER IS NOT IDLE (Stuart 12-07, the M1 Air serving an RX888: "the clocks are low" — 2.0 GHz, the
+     *  efficiency cores' ceiling). This is a menu-bar app with no window (LSUIElement), so macOS took it for idle: App Nap
+     *  and background QoS for it and the engine it launches. While serving we declare latency-critical, user-initiated
+     *  work — no App Nap, performance cores, timers kept exact. System sleep is left to the owner (Amphetamine/Energy). */
+    private var servingActivity: NSObjectProtocol?
+    private func holdServingActivity(_ on: Bool) {
+        if on, servingActivity == nil {
+            servingActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical, .suddenTerminationDisabled, .automaticTerminationDisabled],
+                reason: "VibeServer is serving a receiver")
+        } else if !on, let a = servingActivity {
+            ProcessInfo.processInfo.endActivity(a); servingActivity = nil
+        }
     }
 
     // ── FULL MODE ────────────────────────────────────────────────────────────

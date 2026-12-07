@@ -2632,7 +2632,16 @@ static std::string listingKey(const vsconfig::ServerConfig& c) {
            + r.antennaFilters + (r.enabled ? "e" : "-") + (r.configured ? "c" : "-") + (r.pin.empty() ? "-" : "p");
     return k;
 }
+#if defined(__APPLE__)
+#include <sys/resource.h>   // ★★★ 103-2 setpriority(PRIO_DARWIN_PROCESS) below
+#endif
 int main(int argc, char** argv) {
+#if defined(__APPLE__)
+    /* ★★★ 103-2 (Stuart 12-07, the M1 Air at 2.0 GHz — the efficiency cores' ceiling): launched by a menu-bar app macOS
+     *  took for idle, the engine could inherit the DARWIN BACKGROUND state (efficiency cores, throttled I/O and timers).
+     *  A receiver is never background work: clear it for this process. The app also declares latency-critical work. */
+    (void)setpriority(PRIO_DARWIN_PROCESS, 0, 0);
+#endif
     /* ★★★ LINE-BUFFER STDOUT, ALWAYS — THE FIRST THING main DOES. Under systemd (and the docker runner, vsd-unit) stdout
      *  is a PIPE, so libc block-buffers it — and every status message this server prints sat in a 4 KB buffer until the
      *  process EXITED. `journalctl -u vibeserver` showed nothing while it ran, then dumped the whole boot's worth of
