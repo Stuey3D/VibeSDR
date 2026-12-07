@@ -109,8 +109,8 @@ export function rightLimitAt(regions: ReservedRegions, y0: number, y1: number, w
 /** ★★ How far a bottom-anchored deck LIFTS so no avoid-rect falls on it (Stuart, Duo folded landscape, camera at
  *  the bottom right on the deck's status line: "simply shift the controls upwards to avoid the camera here"). The deck
  *  moves as a block — never inset or reshaped round the camera — just enough to sit `gap` above the highest rect in its
- *  rows [y0, windowH]; the waterfall shows beneath it as it already does. A rect higher up at a side (the Dynamic Island,
- *  landscape) insets the deck on that side instead (left / right). */
+ *  rows [y0, windowH]; the waterfall shows beneath it as it already does. A rect higher up at a side (an iPhone's Dynamic
+ *  Island, landscape) leaves the deck centred (103-2) — the station strip above it shortens for the island instead. */
 export function deckClearance(regions: ReservedRegions, y0: number, windowW: number, windowH: number, gap = 6):
   { left: number; right: number; bottom: number } {
   let bottom = 0, left = 0, right = 0;
@@ -122,9 +122,12 @@ export function deckClearance(regions: ReservedRegions, y0: number, windowW: num
      *  and the deck's own new top (y0) re-ran this every layout. A side rect higher up insets the deck on its side instead,
      *  which never moves the deck's top, so nothing feeds back. */
     if (r.y >= windowH * 0.6) { bottom = Math.max(bottom, windowH - r.y + gap); continue; }
-    if (r.w >= windowW * 0.5) continue;                       // a full-width band is not at a side
-    if (r.x + r.w / 2 < windowW / 2) left = Math.max(left, r.x + r.w + gap);
-    else right = Math.max(right, windowW - r.x + gap);
+    /* ★★★ 103-2 (Stuart 12-07, iPhone landscape: "the control bar is off centre when there is room under the dynamic island
+     *  for it to remain centred with the shortened VTS like it used to have … we need to make distinctions for iPhone Duo vs
+     *  iPhone layouts"): a rect higher up — an iPhone's Dynamic Island strip at the side — does NOTHING to the deck. It only
+     *  ever crosses the station strip above the deck, which shortens itself for it; the deck sits centred below. Only the
+     *  Duo's camera LOW in a corner moves the deck (the lift above). `left` / `right` stay in the answer for callers. */
+    void left; void right;
   }
   return { left: Math.ceil(left), right: Math.ceil(right), bottom: Math.ceil(bottom) };
 }

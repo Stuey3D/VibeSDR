@@ -67,9 +67,9 @@ ok(deckClearance({ ...NO_REGIONS, occlusion: [{ x: 612, y: 20, w: 37, h: 37 }] }
   const ISL: ReservedRegions = { ...NO_REGIONS, occlusion: [{ x: 11, y: 138, w: 37, h: 126 }] };
   const a = deckClearance(ISL, 160, 874, 402), b2 = deckClearance(ISL, 20, 874, 402);
   ok(a.bottom === 0 && b2.bottom === 0, `island landscape: the deck is never lifted (${a.bottom}, ${b2.bottom})`);
-  ok(a.left === 11 + 37 + 6 && a.right === 0, `island at the left: the deck insets past it (${a.left})`);
+  ok(a.left === 0 && a.right === 0, `★ 103-2 island at the left: the deck stays CENTRED (${a.left}, ${a.right})`);
   const ISR: ReservedRegions = { ...NO_REGIONS, occlusion: [{ x: 826, y: 138, w: 37, h: 126 }] };
-  ok(deckClearance(ISR, 160, 874, 402).right === 874 - 826 + 6, 'island at the right: insets the right side');
+  { const r = deckClearance(ISR, 160, 874, 402); ok(r.right === 0 && r.left === 0 && r.bottom === 0, '★ 103-2 island at the right: centred, not lifted'); }
 }
 ok(rightLimitAt({ ...NO_REGIONS, statusBar: [{ x: 0, y: 0, w: 402, h: 62 }] }, 40, 100, 402) === Infinity,
    'an iPhone status band is not a corner: the name is not moved');
