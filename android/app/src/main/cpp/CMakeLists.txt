@@ -332,4 +332,17 @@ add_library(vibespectrum SHARED spectrum/spectrum_jsi.cpp spectrum/spectrum_engi
 target_include_directories(vibespectrum PRIVATE vibedsp spectrum)
 set_target_properties(vibespectrum PROPERTIES CXX_STANDARD 20)
 target_link_libraries(vibespectrum PRIVATE vibedsp ReactAndroid::jsi shopify_react-native-skia::rnskia z log)
+# ★★ 103-2 (APK 638, 12-07): Gradle can hand this build skia's HEADER-ONLY prefab package (an INTERFACE target, no
+#    library), and the link then fails on every vibe_rnskia:: symbol though librnskia.so exports them. When that
+#    happens, link skia's own built library (the same file the full prefab package points at) directly.
+get_target_property(_vibeRnskiaType shopify_react-native-skia::rnskia TYPE)
+if (_vibeRnskiaType STREQUAL "INTERFACE_LIBRARY")
+  set(_vibeRnskiaSo "${CMAKE_CURRENT_LIST_DIR}/../../../../../node_modules/@shopify/react-native-skia/android/build/intermediates/prefab_package/release/prefab/modules/rnskia/libs/android.${ANDROID_ABI}/librnskia.so")
+  if (EXISTS "${_vibeRnskiaSo}")
+    message(STATUS "vibespectrum: skia prefab is header-only here — linking ${_vibeRnskiaSo}")
+    target_link_libraries(vibespectrum PRIVATE "${_vibeRnskiaSo}")
+  else()
+    message(WARNING "vibespectrum: skia prefab is header-only and ${_vibeRnskiaSo} is missing — the link will fail")
+  endif()
+endif()
 endif()
