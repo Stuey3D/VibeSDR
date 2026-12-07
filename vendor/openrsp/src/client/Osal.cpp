@@ -22,6 +22,7 @@
 //
 // SharedMutexLock returns kOsalError on a broken mutex (the service is gone)
 // rather than retrying for ever.
+#include <atomic>
 #include "client/ClientAbi.h"
 
 #include "core/util/Event.h"
@@ -55,9 +56,14 @@ std::uint32_t clampTimeout(unsigned long timeoutMs)
 }
 
 // perror() text of a failed open (observable on stderr; kept for compatibility).
+/* ★★★ 103-2 ONCE PER PROCESS (Stuart 12-07, Listen Amateur's Pi: `sudo vibeserver` filled the terminal with thousands of
+ *  "shm_open: No such file or directory" — the RSP client retrying for an RSP service that is not there, a machine with no
+ *  RSP at all). Every retry printed; the lines that mattered (his TEF) were buried. The first failure still says why. */
 void reportOpenError(int err)
 {
-    std::fprintf(stderr, "shm_open: %s\n", std::strerror(err));
+    static std::atomic<bool> said{false};
+    if (said.exchange(true)) return;
+    std::fprintf(stderr, "shm_open: %s (the SDRplay RSP service is not running — said once)\n", std::strerror(err));
 }
 
 InterProcessSemaphore *semOf(void *h)
