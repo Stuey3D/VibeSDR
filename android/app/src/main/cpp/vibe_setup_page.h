@@ -2050,8 +2050,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <div id="tefLevelStep" hidden>
         <div id="tefMixCtls" style="margin:8px 0"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="ghost" id="tefListen">LISTEN (LEVELS)</button>
-          <button type="button" class="ghost" id="tefPlay5">PLAY 5 s</button></div>
+          <button type="button" class="ghost" id="tefListen">LISTEN</button>
+          <button type="button" class="ghost" id="tefPlay5" hidden>PLAY 5 s</button></div>
         <div id="tefMeters" style="margin:8px 0;font-variant-numeric:tabular-nums">
           <div style="display:flex;gap:8px;align-items:center"><span style="width:14px">L</span>
             <div class="tefMtr"><i class="tefZone"></i><div id="tefMeterL" class="tefBar"></div><b id="tefPkL" class="tefPk"></b></div>
@@ -2063,7 +2063,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         </div>
         <div id="tefClip" hidden style="margin:6px 0;padding:6px 10px;border-radius:6px;background:var(--bad);color:#fff;font-weight:700;letter-spacing:.04em">CLIPPING DETECTED &mdash; turn the input level down</div>
         <div class="hint" id="tefTestMsg">Run LISTEN and move the level until the music peaks sit in the <b style="color:var(--good)">green zone</b>
-          (about &minus;12 to &minus;6 dBFS). PLAY 5 s plays five seconds of it here.</div>
+          (about &minus;12 to &minus;6 dBFS). LISTEN plays the input here while the meters run; press it again to stop.</div>
         <div class="hint">Headphone outputs can distort at full volume &mdash; if the meter shows clipping with the input slider low,
           turn the receiver's volume down a notch.</div>
         </div>
@@ -8556,7 +8556,8 @@ async function tefTest(secs, wav) {
   tefMeterPaint(j);
   return j;
 }
-function tefListenStop() { if (tefListenTimer) { clearTimeout(tefListenTimer); tefListenTimer = null; } if ($("tefListen")) $("tefListen").textContent = "LISTEN (LEVELS)"; }
+let tefListenAc = null;
+function tefListenStop() { if (tefListenAc) { tefListenAc.close().catch(() => {}); tefListenAc = null; } if (tefListenTimer) { clearTimeout(tefListenTimer); tefListenTimer = null; } if ($("tefListen")) $("tefListen").textContent = "LISTEN"; }
 if ($("tefScan")) {
   $("tefScan").addEventListener("click", tefScan);
   $("tefAudioList").addEventListener("click", tefAudioList);
@@ -8606,10 +8607,26 @@ if ($("tefScan")) {
   $("tefListen").addEventListener("click", () => {
     if (tefListenTimer) { tefListenStop(); return; }
     $("tefListen").textContent = "STOP";
+    // ★★ b103 (Stuart 12-07: "it should just live listen if I press listen"): LISTEN PLAYS as well as meters. The click makes and
+    //    resumes the AudioContext (Safari's rule: sound starts only inside a click); each second of the input then arrives with
+    //    its levels and is queued back to back — a monitor for setting the level by ear, with a hair's gap between seconds.
+    const AC = window.AudioContext || window.webkitAudioContext, ac = AC ? new AC() : null;
+    if (ac) ac.resume().catch(() => {});
+    let at = 0;
+    tefListenAc = ac;
     const tick = async () => {
-      const j = await tefTest(0.4, false);
+      const j = await tefTest(1.0, !!ac);
       if (!j || $("tefCard").classList.contains("hide")) { tefListenStop(); return; }
-      if (tefListenTimer) tefListenTimer = setTimeout(tick, 250);
+      if (ac && j.wav && tefListenTimer) {
+        try {
+          const bin = atob(j.wav), u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const buf = await ac.decodeAudioData(u8.buffer), src = ac.createBufferSource();
+          src.buffer = buf; src.connect(ac.destination);
+          at = Math.max(at, ac.currentTime + 0.05); src.start(at); at += buf.duration;
+        } catch (e) { /* a second lost; the next plays */ }
+      }
+      if (tefListenTimer) tefListenTimer = setTimeout(tick, 0);
     };
     tefListenTimer = setTimeout(tick, 0);
   });
