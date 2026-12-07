@@ -26,7 +26,7 @@ export interface TefCaps {
   audioProblem: string;
 }
 export interface TefStatus {
-  freq: number; fm: boolean; level: number; stereo: boolean; mono: boolean; wam: number; usn: number;
+  freq: number; fm: boolean; level: number; stereo: boolean; mono: boolean; wam: number; usn: number; carrier: boolean | null;
   bwKhz: number; bw: number; eq: boolean; ims: boolean; deemph: number; agc: number; antenna: number; link: boolean;
   pi: number; piDoubt: number; groups: number; groupsBad: number; linkWhy: string; audioProblem: string;
 }
@@ -79,7 +79,7 @@ export function parseTefStatus(m: Record<string, unknown>): TefStatus {
   const n = (k: string, d = 0) => (Number.isFinite(Number(m[k])) ? Number(m[k]) : d);
   return {
     freq: n('freq'), fm: m.fm === true, level: n('level', -99), stereo: m.stereo === true, mono: m.mono === true,
-    wam: n('wam', -1), usn: n('usn', -1), bwKhz: n('bwKhz', -1), bw: n('bw'), eq: m.eq === true, ims: m.ims === true,
+    wam: n('wam', -1), usn: n('usn', -1), carrier: typeof m.carrier === 'boolean' ? m.carrier : null, bwKhz: n('bwKhz', -1), bw: n('bw'), eq: m.eq === true, ims: m.ims === true,
     deemph: n('deemph', 50), agc: n('agc'), antenna: n('antenna'), link: m.link === true, pi: n('pi', -1), piDoubt: n('piDoubt', -1),
     groups: n('groups'), groupsBad: n('groupsBad'), linkWhy: String(m.linkWhy ?? ''), audioProblem: String(m.audioProblem ?? ''),
   };
@@ -814,7 +814,10 @@ function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
   else audioStereoAt = now;
 }
 /** A real carrier, not noise: the scanner's own test (local_sdr_shim tefDwell — kTefLookDbf / kTefQuietUsn). */
-function carrierOk(st: { level: number; usn: number }): boolean { return st.level >= 10 && st.usn >= 0 && st.usn <= 14; }
+function carrierOk(st: { level: number; usn: number; carrier: boolean | null }): boolean {
+  // ★ the server's verdict (its USN AVERAGED over ~4 s — the raw figure swings 4–20 % on a weak station); an older server: raw
+  return st.carrier ?? (st.level >= 10 && st.usn >= 0 && st.usn <= 16);
+}
 /** The programme is reaching us in stereo (measured) — the ST chip's second witness. */
 export function tefAudioStereo(): boolean { return audioStereo; }
 function drawSa(now: number, dt: number) {

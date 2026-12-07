@@ -26343,6 +26343,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     double tefUsnSnr_ = -99;             ///< b103: the USN's SNR estimate, smoothed (FM)
     long tefUsnKhz_ = -1;                ///< b103: the channel tefUsnSnr_ was averaged on
     int tefUsnN_ = 0;                    ///< b103: readings since the retune
+    std::atomic<float> tefUsnAvg_{-1.0f};   ///< b103: the USN averaged (%), -1 = none yet — what the stereo light judges by
     std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 45 dBf): Adaptive NR stands aside
     // ★★ Setup's level test on a RUNNING TEF (tef-audiotest): the next `tapWant_` stereo frames of its live input.
     std::mutex tapMtx_;
@@ -26371,9 +26372,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ b103 THE STEREO EVERY DISPLAY SHOWS (ST chip, the deck's stereo light, the app's FM-DX screen): the receiver's pilot
      *  flag ONLY on a real carrier — ≥ kTefLookDbf and ultrasonic noise ≤ kTefQuietUsn, the scanner's own test. The DP-666's
      *  flag stuck at STEREO in FM wherever it was tuned, noise included, and earlier at MONO on Heart (Stuart 12-07). */
-    static bool tefStereoShown(const tef::TefState& st) {
-        return st.fm && st.stereo && st.level >= kTefLookDbf && st.usn >= 0 && st.usn <= kTefQuietUsn;
+    /** A real carrier: ≥ kTefLookDbf and the AVERAGED ultrasonic noise ≤ kTefQuietUsn (Stuart 12-07: USN "swings wildly",
+     *  4–20 % on 96.3 — the raw figure made the light flicker). Before the average exists, the raw one. */
+    bool tefCarrier(const tef::TefState& st) const {
+        const float a = tefUsnAvg_.load(std::memory_order_relaxed);
+        const double u = a >= 0 ? a : (double)st.usn;
+        return st.fm && st.level >= kTefLookDbf && u >= 0 && u <= kTefQuietUsn;
     }
+    bool tefStereoShown(const tef::TefState& st) const { return st.stereo && tefCarrier(st); }
     std::string tefStatusJson() {
         if (!tefSrc) return "{}";
         const tef::TefState st = tefSrc->state();
@@ -26381,11 +26387,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::snprintf(b, sizeof b,
             "{\"type\":\"tef\",\"freq\":%lld,\"fm\":%s,\"level\":%.1f,\"stereo\":%s,\"mono\":%s,\"wam\":%d,\"usn\":%d,"
             "\"bwKhz\":%d,\"bw\":%d,\"eq\":%s,\"ims\":%s,\"deemph\":%d,\"agc\":%d,\"antenna\":%d,\"link\":%s,"
-            "\"pi\":%d,\"piDoubt\":%d,\"groups\":%llu,\"groupsBad\":%llu",
+            "\"pi\":%d,\"piDoubt\":%d,\"groups\":%llu,\"groupsBad\":%llu,\"carrier\":%s",
             (long long)st.khz * 1000LL, st.fm ? "true" : "false", st.level, tefStereoShown(st) ? "true" : "false",
             st.forcedMono ? "true" : "false", st.wam, st.usn, st.bwKhz, st.bwSet, st.eq ? "true" : "false",
             st.ims ? "true" : "false", st.deemphUs, st.agc, st.antenna, st.linkUp ? "true" : "false",
-            st.piDoubt >= 0 ? (int)st.pi : -1, st.piDoubt, (unsigned long long)st.groups, (unsigned long long)st.groupsBad);
+            st.piDoubt >= 0 ? (int)st.pi : -1, st.piDoubt, (unsigned long long)st.groups, (unsigned long long)st.groupsBad,
+            tefCarrier(st) ? "true" : "false");
         std::string j = b;
         j += ",\"linkWhy\":\"" + jsonEscape(st.linkUp ? std::string() : tefSrc->linkProblem()) + "\"";
         j += ",\"audioProblem\":\"" + jsonEscape(tefSrc->audioProblem()) + "\"}";
@@ -26455,12 +26462,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  level gets light NR (Smooth ≈ 25 dB) while a crunchy weak one still gets plenty (96.3 at 13.6 dBf, USN 12 % ≈ 14 dB).
              *  AVERAGED over ≈ 4 s (Stuart: "it swings wildly"; the S line comes every 66 ms, α 0.015) and started afresh on
              *  every retune, so a new station never carries the last one's figure. */
-            if (st.khz != tefUsnKhz_) { tefUsnKhz_ = st.khz; tefUsnSnr_ = -99; tefUsnN_ = 0; }
+            if (st.khz != tefUsnKhz_) { tefUsnKhz_ = st.khz; tefUsnSnr_ = -99; tefUsnN_ = 0; tefUsnAvg_.store(-1.0f, std::memory_order_relaxed); }
             if (st.fm && st.usn >= 0) {
                 const double u = 40.0 - 1.6 * std::min(25, st.usn);
                 // ★ a running mean of every reading for the first ~4 s on a channel, then the 4 s average (α 0.015)
                 ++tefUsnN_;
                 tefUsnSnr_ = tefUsnN_ == 1 ? u : tefUsnSnr_ + (u - tefUsnSnr_) * std::max(0.015, 1.0 / tefUsnN_);
+                tefUsnAvg_.store((float)((40.0 - tefUsnSnr_) / 1.6), std::memory_order_relaxed);   // ★ the same average, as a %
                 snr = 0.5 * (snr + tefUsnSnr_);
             }
             tefSnrDb_.store((float)std::max(0.0, std::min(60.0, snr)), std::memory_order_relaxed);
@@ -26521,7 +26529,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    scan keeps the strongest of one PI within 200 kHz). */
     static constexpr double kTefFloorDbf = 15.0;
     static constexpr double kTefLookDbf = 10.0;   // ★ b103: below the floor, sustained ≥ this is looked at more closely (tefDwell)
-    static constexpr int kTefQuietUsn = 14;        // ★ b103: …and counts when the ultrasonic noise stays this low (a carrier quiets it; 96.3 station 12 %, noise 16–20 %)
+    static constexpr int kTefQuietUsn = 16;        // ★ b103: …and counts when the ultrasonic noise stays this low (a carrier quiets it; 96.3 station 12 %, noise 16–20 %)
     struct TefDwellHit { int khz = 0; uint16_t pi = 0; std::string ps; bool psComplete = false; int pty = -1;
                          double level = -99; bool stereo = false; int groups = 0; bool quiet = false; };
     /** One channel. @return true = something is there (out filled); false = empty, or the dwell was cancelled. */
@@ -26554,17 +26562,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (lv < kTefLookDbf) return false;
             double ls = 0, us = 0; int nl = 0, nu = 0; bool piSeen = false;
             const double w0 = nowSecs();
-            while (!cancel.load() && !stopping.load() && nowSecs() - w0 < 0.6) {
+            std::vector<int> usns;
+            // ★ 1.2 s and the MEDIAN ultrasonic noise (Stuart 12-07: on 96.3 it "is going from 4 - 20odd%, hovering the teens")
+            while (!cancel.load() && !stopping.load() && nowSecs() - w0 < 1.2) {
                 nap(70);
                 const tef::TefState t = tefSrc->state();
                 if (t.khz != khz) continue;
                 if (t.pi && t.piDoubt == 0) { piSeen = true; break; }
                 ls += t.level; ++nl;
-                if (t.usn >= 0) { us += t.usn; ++nu; }
+                if (t.usn >= 0) usns.push_back(t.usn);
             }
+            (void)us; (void)nu;
             if (cancel.load() || stopping.load()) return false;
             if (!piSeen) {
-                if (nl < 4 || nu < 4 || ls / nl < kTefLookDbf || us / nu > kTefQuietUsn) return false;
+                if (nl < 6 || usns.size() < 6) return false;
+                std::nth_element(usns.begin(), usns.begin() + usns.size() / 2, usns.end());
+                if (ls / nl < kTefLookDbf || usns[usns.size() / 2] > kTefQuietUsn) return false;
                 out.quiet = true;
             }
         }
