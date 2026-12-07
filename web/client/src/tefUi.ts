@@ -542,7 +542,8 @@ function renderReadout() {
     [st.fm ? 'FM' : 'AM', true],
     // ★★ b103: stereo pilot and RDS are FM's — on AM they are not drawn at all (hidden, never greyed: AGENTS.md)
     ...(st.fm ? [
-      ['ST', st.stereo, 'Stereo pilot'],
+      // ★★ b103 the receiver's pilot flag OR the stereo measured in the audio (never while forced mono)
+      ['ST', st.stereo || (!st.mono && audioStereo), st.stereo ? 'Stereo pilot' : 'Stereo (measured in the audio)'],
       ['RDS', st.pi >= 0, 'RDS'],
       ['TP', !!rds && rds.tp === 1], ['TA', !!rds && rds.ta === 1]] as Array<[string, boolean, string?]> : []),
     [levelKnown() ? sText(tefSDbOverS9(st.level, st.fm)) : 'S\u2014', levelKnown(), 'S-meter (IARU)'],
@@ -788,9 +789,31 @@ function peakDb(a: AnalyserNode): number {
   for (let i = 0; i < tdBuf.length; i++) { const v = Math.abs(tdBuf[i]); if (v > m) m = v; }
   return m > 0 ? 20 * Math.log10(m) : -200;
 }
+/* ★★ b103 STEREO, MEASURED (Stuart 12-07: Heart at S9+37 plainly stereo, the ST chip dark — the DP-666's firmware stopped
+ *  reporting its pilot, though it follows B0 / B1). The audio itself says it: the side (L − R) against the middle (L + R).
+ *  A mono broadcast or forced mono is L = R (side ≈ nothing), so this can never light on mono. Smoothed, with hysteresis:
+ *  on above −24 dB for ~1 s, off below −34 dB. Measured in the page (the analysers the meters already read): no server cost. */
+let sdL: Float32Array<ArrayBuffer> | null = null, sdR: Float32Array<ArrayBuffer> | null = null;
+let sideDb = -99, audioStereo = false, audioStereoAt = 0;
+function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
+  const n = an.l.fftSize;
+  if (!sdL || sdL.length !== n) { sdL = new Float32Array(n); sdR = new Float32Array(n); }
+  an.l.getFloatTimeDomainData(sdL); an.r.getFloatTimeDomainData(sdR!);
+  let sd = 0, md = 0;
+  for (let i = 0; i < n; i++) { const a = sdL[i], b = sdR![i]; sd += (a - b) * (a - b); md += (a + b) * (a + b); }
+  if (md < 1e-6) return;   // silence says nothing
+  const db = 10 * Math.log10(sd / md + 1e-12);
+  sideDb += (db - sideDb) * 0.08;
+  const want = audioStereo ? sideDb > -34 : sideDb > -24;
+  if (want !== audioStereo) { if (now - audioStereoAt > 1000) { audioStereo = want; audioStereoAt = now; } }
+  else audioStereoAt = now;
+}
+/** The programme is reaching us in stereo (measured) — the ST chip's second witness. */
+export function tefAudioStereo(): boolean { return audioStereo; }
 function drawSa(now: number, dt: number) {
   if (!sa || sa.style.display === 'none' || !host) return;
   const an = host.analysers();
+  if (an) measureSide(an, now);
   const dpr = window.devicePixelRatio || 1;
   const w = sa.clientWidth, h = sa.clientHeight;
   if (!w || !h) return;
