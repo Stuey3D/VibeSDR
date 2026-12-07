@@ -343,6 +343,10 @@ export interface WaterfallViewProps {
   /** Secondary RF-centre marker (local IQ only; fed in Phase 2). */
   centerMarkerHz?:    number;
   showCenterMarker?:  boolean;
+  /** ★★★ 103-2 the needle's LISTEN readout and the passband's Lower / Upper labels — a VibeServer's, whether or not the RF
+   *  CENTRE marker shows (Stuart 12-07: missing on every radio but a locked range — they rode on showCenterMarker, which is
+   *  off on a radio with no locked range while the view follows the VFO, the default). Defaults to showCenterMarker. */
+  showNeedleReadout?: boolean;
   centerMarkerColor?: string;     // default desaturated cyan
   /** ★★ V12 beta25: the radio's DC spike (Hz; 0 = none) — a small red "DC Spike / Not a real signal" label at it. The
    *  caller decides when (FREE tuning on a radio with a real spike — SDRScreen dcSpikeShown). */
@@ -716,7 +720,7 @@ function WaterfallView({
   stationIdFadeMs, stationIdWake, stationIdMinTop,
   smoothTune = true, wfBoost: wfBoostOn = true, lastInteractAt,
   panLoHz, panHiHz, showWalls = false,
-  centerMarkerHz, showCenterMarker = false, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
+  centerMarkerHz, showCenterMarker = false, showNeedleReadout, centerMarkerColor = '#36c5f0', dcSpikeHz = 0, knownSignals = null, orbOverlay = null,
   onKnownTap, deckOcclusion = null, dabBlocks = null, onDabBlockTap,
   ptrFreqOn = false, ptrUnit = 'khz', ptrTarget, ptrBookmark, onMouseSeen,
 }: WaterfallViewProps) {
@@ -2925,7 +2929,8 @@ function WaterfallView({
   //     signal labels on their carrier frequency") the labels CENTRED on their carriers and stacked (up to 4 rows,
   //     knownSignals.ts labelLayout), and the VFO's box — the readout, with the tuned station's name over it — centred on
   //     the needle on the row above them (tunedStation.ts vfoLabelLayout). Laid out with the labels off too (the box).
-  const needleReadout = needle && showCenterMarker ? (needleLabel || listenLabel(tuneHz)) : null;
+  const needleReadoutOn = showNeedleReadout ?? showCenterMarker;   // ★★★ 103-2 (see the prop)
+  const needleReadout = needle && needleReadoutOn ? (needleLabel || listenLabel(tuneHz)) : null;
   const knownPlan = useMemo(() => {
     if (!(bwHz > 0) || !(width > 0)) return null;
     if (dabWideNow ? !labelList || !labelList.length : false) return null;
@@ -2960,7 +2965,7 @@ function WaterfallView({
    *  readout, lifted together a row at a time clear of it, RF CENTRE's label, the DC spike's note and every placed label;
    *  not drawn when there is no clean place on the spectrum. Widths estimated (RN cannot measure), as the labels' are. */
   const edgePlan = useMemo(() => {
-    if (!edgeInfo || !needle || !showCenterMarker || dabWideNow) return null;
+    if (!edgeInfo || !needle || !needleReadoutOn || dabWideNow) return null;
     const obstacles: RowBox[] = [];
     if (vfoBox) obstacles.push({ x0: vfoBox.lx, x1: vfoBox.lx + vfoBox.w, r0: vfoBox.row, r1: vfoBox.row + vfoBox.lines.length - 1 });
     if (knownCX !== null) { const l = Math.min(width - 96, knownCX + 3); obstacles.push({ x0: l, x1: l + 96, r0: 1, r1: 1 }); }
@@ -2968,7 +2973,7 @@ function WaterfallView({
     const top = specShow && specH > 40 ? specTop : 0;
     return edgeLabelPlan(edgeInfo, needle.loX, needle.hiX, width, (t) => estimateLabelWidth(t, 9, 0, 0.62),
       vfoBox ? Math.min(liveRow, vfoBox.row) : liveRow, obstacles, knownPlaced, (r) => rowTop(r + 2) >= top + 2);
-  }, [edgeInfo, needle, showCenterMarker, dabWideNow, vfoBox, knownCX, dcSpikeX, width, liveRow, knownPlaced, rowTop, specShow, specH, specTop]);
+  }, [edgeInfo, needle, needleReadoutOn, dabWideNow, vfoBox, knownCX, dcSpikeX, width, liveRow, knownPlaced, rowTop, specShow, specH, specTop]);
   // ★★★ each label's MARKER LINE ABOVE it (Stuart, 2026-11-16): from its top edge at the TRUE carrier, up past the stack,
   //     never through another label or the VFO's box (knownSignals.ts labelStems); not on a wide DAB view (its own ticks)
   const vfoIdx = vfoBox ? vfoBox.sigIdx : -1;
@@ -3747,7 +3752,7 @@ function WaterfallView({
 
         {/* The needle's own label. With an RF-centre marker on screen too, an
             unlabelled needle is ambiguous — which line am I listening to? */}
-        {needle && showCenterMarker && !readoutMerged && dabWideNow && (
+        {needle && needleReadoutOn && !readoutMerged && dabWideNow && (
           <Text pointerEvents="none"
                 style={[styles.tickLabel, {
                   fontFamily, color: needleColor,

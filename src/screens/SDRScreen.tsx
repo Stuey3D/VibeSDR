@@ -17982,6 +17982,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         centerMarkerHz={localRf?.rf ?? status.centerHz}
         deckOcclusion={deckOcclusion}
         showCenterMarker={isLocal && (!vfoLocked || hwLockedCentre > 0)}
+        showNeedleReadout={isLocal}   /* ★★★ 103-2 LISTEN + the edge labels on every VibeServer radio, as the web */
         dcSpikeHz={dcSpikeShown ? hwDcHz : 0}
         orbOverlay={satOrbOverlay}
         knownSignals={knownSignals}
