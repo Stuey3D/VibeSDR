@@ -50,6 +50,10 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 103-2 (12-07, app only — Android + iOS): TunerScreen one station card + ADVANCED RDS (tefVibe tefReadoutRows /
+  //    fmdxReadoutRows), TEF NOISE rows in the speaker sheet, AudioSheet NR 0–100 % (vfoAB nrStrengthOfLevel = the web's
+  //    curve), AUTO BW style row, NB on the server's report, deckClearance no side inset. Locations checked against the code.
+  { v: 'V12 (experimental)', detail: 'THE APP CATCHES UP WITH THE WEB PAGE. NR is now set in percent, 0 to 100, exactly as on the web page, so 75 % in the app is 75 % on the web and the NR badge means the same on both (an NR you had set above 60 % now sends a little less than before). The speaker button\u2019s sheet gains AUTO BW: CLEANER, DEFAULT or FIDELITY, how the automatic bandwidth trades noise for treble on AM and SSB, where the server offers it. The NOISE BLANKER now shows on every radio whose server offers it, not only those that reach broadcast FM. On a VibeServer TEF6686, the speaker button\u2019s sheet now has NR, Adaptive NR and the Electric Notch, run on your device. The FM-DX and TEF screens now share one station card: the logo and PI head an ADVANCED RDS readout (on a TEF: signal, multipath, IF bandwidth, PTY, clock time, BLER, RT+ and more; on an FM-DX server: its transmitter, ERP and distance), with the AF keys under it. In iPhone landscape the controls sit centred again under the Dynamic Island.' },
   // ★★ b102-fmdx-am-bands (GitHub discussion #80, Stuart 12-06): utils/fmdxBands.ts (the capability rule), TunerScreen's
   //    FM · MW · SW keys + the AM dial, FreqModal's BOOKMARKS tab on the FM-DX card (device-only), eibi.loadActiveEibiCached.
   //    Locations checked against the code: the keys sit under the dial; bookmarks + search are the frequency card's BOOKMARKS tab.
