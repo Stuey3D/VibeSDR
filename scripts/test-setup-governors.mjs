@@ -17,7 +17,7 @@ const ok = (c, what) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); if (
 const PAGE = [['performance', 'Full speed'], ['ondemand', 'On demand'], ['schedutil', 'Schedutil'],
               ['powersave', "Processor's own scaling"], ['default', 'Leave the system setting alone']];
 function select(saved) {
-  const sel = { options: [], _v: '' };
+  const sel = { options: [], _v: '', style: { display: '' } };   // ★ 103-2: $('govRow') too — the row is hidden where there is no governor
   const mk = (value, text) => ({ value, textContent: text, remove() { sel.options = sel.options.filter((o) => o !== this); } });
   sel.options = PAGE.map(([v, t]) => mk(v, t));
   Object.defineProperty(sel, 'innerHTML', { set() { sel.options = []; } });
@@ -30,7 +30,7 @@ function run(hw, saved) {
   const sel = select(saved);
   const ctx = { $: () => sel, document: { createElement: () => ({ value: '', textContent: '' }) } };
   new Function('$', 'document', 'hw', `${fn[0]}\ngovHw = hw; govOffer();`)(ctx.$, ctx.document, hw);
-  return { values: sel.options.map((o) => o.value), labels: sel.options.map((o) => o.textContent), value: sel.value };
+  return { values: sel.options.map((o) => o.value), labels: sel.options.map((o) => o.textContent), value: sel.value, hidden: sel.style.display === 'none' };
 }
 
 const lenovo = { governors: 'performance powersave', cpuFreqDriver: 'intel_pstate' };
@@ -47,9 +47,10 @@ r = run(pi, 'performance');
 ok(JSON.stringify(r.values) === JSON.stringify(['performance', 'ondemand', 'schedutil', 'default']),
    `a Pi: the three it has, and NOT powersave — on a Pi that pins the minimum clock (${r.values.join(', ')})`);
 
+// ★ 103-2 (f69f0b8a1): no governor list (a Mac, any box without cpufreq) = no row — every entry was a dead control
 r = run({}, 'performance');
-ok(!r.values.includes('powersave') && r.values.includes('schedutil'),
-   `no governor list (no cpufreq): the menu as before, without the pstate-only entry (${r.values.join(', ')})`);
+ok(r.hidden, 'no governor list (no cpufreq — a Mac): the CPU governor row is not shown');
+ok(!run(lenovo, 'performance').hidden && !run(pi, 'performance').hidden, '…and a machine with governors keeps it');
 
 const amd = { governors: 'performance powersave', cpuFreqDriver: 'amd-pstate-epp' };
 ok(run(amd, 'performance').values.includes('powersave'), 'amd-pstate: the processor\'s own scaling is offered too');

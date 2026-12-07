@@ -63,7 +63,7 @@ try {
   // ★ the panel, through the mode menu's MORE… door (the way a listener opens it)
   await ev(`document.getElementById('mMode')?.click()`);
   await sleep(700);
-  await ev(`(() => { const b = [...document.querySelectorAll('.mModeOpt')].find(x => /^DECODERS/.test(x.textContent.trim())); b && b.click(); return !!b; })()`);
+  await ev(`(() => { const b = [...document.querySelectorAll('.mModeOpt')].find(x => /^(DECODERS|MORE)/.test(x.textContent.trim()))   /* ★ b101 f09ea3cd9: the door reads MORE… */; b && b.click(); return !!b; })()`);
   ok(await until(`document.getElementById('decodersPanel')?.classList.contains('open')`, 4000), 'the DECODERS panel opens');
   for (const d of FIXED) {
     const g = JSON.parse(await ev(`JSON.stringify((() => { const b = document.querySelector('#decodersPanel [data-dec="${d}"]'); if (!b) return { gone: true }; const cs = getComputedStyle(b); return { gone: b.hidden || cs.display === 'none' || b.offsetParent === null }; })())`) || 'null');
