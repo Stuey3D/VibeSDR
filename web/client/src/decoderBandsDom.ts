@@ -109,6 +109,12 @@ function bandLabel(el: HTMLElement, inWhole: boolean): void {
  * Lay the panel out for `hz` (the DISPLAYED dial). `reset` (the panel opening) drops the user's tab pick, so it opens on
  * the dial's band; otherwise the picked tab is kept.
  */
+/* ★★★ 103-2 ONLY THE BANDS THIS RADIO CAN REACH (Stuart 12-07, the RX888 on the M1 Air, locked 0–32 MHz, showed a VHF tab
+ *  of SELCAL/DSC/APRS/ADV RDS keys it can never use). The tabs came from which KEYS exist, not from the radio: main.ts says
+ *  which bands the running radio's locked window (or, free-running, its hardware) touches. No answer = every band. */
+let bandReach: ((b: RadioBand) => boolean) | null = null;
+export function setDecoderBandReach(f: ((b: RadioBand) => boolean) | null): void { bandReach = f; }
+
 export function layoutDecoderBands(hz: number, reset = false): void {
   const park = document.getElementById('decPark');
   const groups = document.getElementById('decGroups');
@@ -122,8 +128,11 @@ export function layoutDecoderBands(hz: number, reset = false): void {
   const spots = keyEl('spots');
   if (spots) { document.getElementById('spotsPark')?.appendChild(spots); spotsLabel(spots, false); }
   layoutWholeRadio();
-  const present = (b: RadioBand) => DECODER_PLACES[b].some(g => g.ids.some(id => !!usable(id)));
-  const bands = RADIO_BANDS.map(b => b.id).filter(present);
+  const hasKeys = (b: RadioBand) => DECODER_PLACES[b].some(g => g.ids.some(id => !!usable(id)));
+  const keyed = RADIO_BANDS.map(b => b.id).filter(hasKeys);
+  const reachable = bandReach ? keyed.filter(b => bandReach!(b)) : keyed;
+  const present = (b: RadioBand) => hasKeys(b) && (reachable.length === 0 || reachable.includes(b));
+  const bands = reachable.length ? reachable : keyed;
   const cur: RadioBand = tab && bands.includes(tab) ? tab : openingBand(hz, present);
   shown = cur;
 

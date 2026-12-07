@@ -164,7 +164,7 @@ import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner,
   () => ({ total: faultTotal(), faults: faultSummary() });
 import { initMobileControls, modeLegendWeb as modeLegend, setFmLegend } from './mobile';
 import { addModeIcon } from './modeIconDom';
-import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, sizeKeys } from './decoderBandsDom';   // ★ V12 decoder panel by band
+import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, sizeKeys, setDecoderBandReach } from './decoderBandsDom';   // ★ V12 decoder panel by band
 // ★★★ AN ICOM (driver "icom", RECEIVE ONLY) — the contract module the app reads too, and the browser's panel.
 import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeLabel, icomClientMode, icomBanner, ICOM_SCOPE_FLOOR_DB,
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
@@ -23321,6 +23321,18 @@ let gapNudgeDir = 0;        // which way the last bounce was heading, 0 = not bo
 function syncFmBand(): void {
   document.body.classList.toggle('noFmBand', !reachesFmBand(hwLockedCentre, spec?.captureBandwidth() ?? 0, radioCaps?.ranges ?? null));
 }
+
+/* ★★★ 103-2 the decoder panel's HF / VHF / UHF tabs: only a band this radio can reach — its locked window when the owner
+ *  locked one (the RX888 at 0–32 MHz: no VHF), else its hardware ranges; no information = every band. */
+setDecoderBandReach((b) => {
+  const span: [number, number] = b === 'hf' ? [0, 30e6] : b === 'vhf' ? [30e6, 300e6] : [300e6, 1e12];
+  const meets = (lo: number, hi: number) => hi > span[0] && lo < span[1];
+  const w = lockedWindow();
+  if (w) return meets(w[0], w[1]);
+  const r = radioCaps?.ranges;
+  if (Array.isArray(r) && r.length) return r.some(([lo, hi]: [number, number]) => meets(lo, hi));
+  return true;
+});
 
 /** Where the running radio can actually tune, or null when it has no gaps (a dongle). */
 function tuneRanges(): [number, number][] | null {
