@@ -2046,12 +2046,14 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              radio and set again before every start. -->
         <!-- ★★ STUART'S ORDER (12-06): device → input → a STRONG LOCAL STATION (so the level is set on real programme) →
              the input's level with live L/R meters, a green target zone and a clipping warning → the rest. -->
+        <div id="tefTuneStep">
         <h3 style="margin-top:14px">3 &middot; Tune a strong local station</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <input id="tefTuneTo" inputmode="decimal" placeholder="a strong local station, e.g. 96.6 MHz" style="flex:1 1 220px">
           <button type="button" class="ghost" id="tefTuneGo">TUNE</button></div>
         <div class="hint" id="tefTuneMsg">MHz for FM (e.g. 96.6), kHz for AM (e.g. 909) &mdash; the receiver picks FM or AM from the
           frequency. Levels are set on real programme, so choose a station that comes in loud and clear.</div>
+        </div>
         <h3 style="margin-top:14px">4 &middot; Set the input level</h3>
         <div id="tefLevelStep" hidden>
         <div id="tefMixCtls" style="margin:8px 0"></div>
@@ -3885,6 +3887,31 @@ function tefLiveOpen(pre) {
   const f = $("tefLive"), want = (pre || "") + "/";
   $("tefLiveBox").hidden = false;
   if (f.dataset.src !== want) { f.dataset.src = want; f.src = want; }   // ★ opened once; never reloaded by an input switch
+  // ★★ (Stuart 12-07: "why bother showing a little line to enter 96.6 then tune"): the receiver above tunes — step 3 goes,
+  //    the level step shows at once, and its L/R bars read the LIVE stream (tefLiveMeters), not a test recording
+  if ($("tefTuneStep")) $("tefTuneStep").hidden = true;
+  $("tefLevelStep").hidden = false; $("tefLevelWait").hidden = true;
+  $("tefListen").hidden = true; if ($("tefPlay5")) $("tefPlay5").hidden = true;
+  tefLiveMeters();
+}
+/** ★★★ b103 the Setup bars = the framed receiver's own L/R taps (audio.ts getAnalysers: the decoded stream BEFORE its volume;
+ *  same origin, so readable here). ~20 a second while the box is shown; "press play" until its audio has started. */
+let tefLiveMeterOn = false;
+function tefLiveMeters() {
+  if (tefLiveMeterOn) return; tefLiveMeterOn = true;
+  let buf = null, lastPaint = 0;
+  const tick = () => {
+    if ($("tefLiveBox").hidden) { tefLiveMeterOn = false; return; }
+    requestAnimationFrame(tick);
+    const now = performance.now(); if (now - lastPaint < 50) return; lastPaint = now;
+    let an = null;
+    try { const a = $("tefLive").contentWindow && $("tefLive").contentWindow.__vibeAudio; an = a && a.getAnalysers ? a.getAnalysers() : null; } catch (e) { an = null; }
+    if (!an) { $("tefTestMsg").innerHTML = `<span style="color:var(--warn)">Waiting for the receiver's sound</span> &mdash; press its play / speaker button once above.`; return; }
+    const pk = (node) => { if (!buf || buf.length !== node.fftSize) buf = new Float32Array(node.fftSize); node.getFloatTimeDomainData(buf); let m = 0; for (let i = 0; i < buf.length; i++) { const v = Math.abs(buf[i]); if (v > m) m = v; } return m; };
+    const l = pk(an.l), r = pk(an.r), db = (x) => x > 1e-7 ? 20 * Math.log10(x) : -140;
+    tefMeterPaint({peakL: db(l), peakR: db(r), clip: Math.max(l, r) >= 0.999, silent: Math.max(l, r) < 1e-5, device: "the live stream (switch NR off while you set it)"});
+  };
+  requestAnimationFrame(tick);
 }
 /** ★ b103: this radio is one the server is running (its /vibeserver/radios list) — a radio still being added is not. */
 async function tefRadioListed(serial) {
