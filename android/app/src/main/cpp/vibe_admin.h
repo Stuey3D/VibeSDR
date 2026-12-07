@@ -1647,10 +1647,20 @@ inline SysStats readSys() {
             // ★ "Available" on macOS is free + inactive + speculative: inactive pages are
             //   reclaimable on demand, so counting only `free` reports a Mac as permanently
             //   almost-full — which is true of every Mac and useful to nobody.
+            /* ★★★ 103-2 MEMORY PRESSURE, NOT PAGE COUNTS (Stuart 12-07, the M1 Air: "on the mac the RAM icon in the health
+             *  chip needs to be driven by the memory pressure reading … MacOS handles its RAM differently and will give a
+             *  false low ram issue"). macOS keeps RAM full of cache and compressed pages by design, so free+inactive said 64 %
+             *  used while the system reported 76 % free. kern.memorystatus_level is the kernel's own "% of memory free" —
+             *  the figure memory_pressure prints and Activity Monitor's pressure graph follows. Page counts only as fallback. */
+            int level = -1; size_t lsz = sizeof level;
+            if (sysctlbyname("kern.memorystatus_level", &level, &lsz, nullptr, 0) == 0 && level >= 0 && level <= 100) {
+                s.memAvailKB = (long long)((mem / 1024) * (uint64_t)level / 100);
+                s.haveMem = true;
+            }
             vm_size_t page = 0;
             vm_statistics64_data_t vm{};
             mach_msg_type_number_t cnt = HOST_VM_INFO64_COUNT;
-            if (host_page_size(mach_host_self(), &page) == KERN_SUCCESS &&
+            if (!s.haveMem && host_page_size(mach_host_self(), &page) == KERN_SUCCESS &&
                 host_statistics64(mach_host_self(), HOST_VM_INFO64,
                                   (host_info64_t)&vm, &cnt) == KERN_SUCCESS) {
                 const uint64_t avail = (uint64_t)(vm.free_count + vm.inactive_count
