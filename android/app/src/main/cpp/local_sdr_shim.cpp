@@ -26340,6 +26340,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
     std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
+    double tefUsnSnr_ = -99;             ///< b103: the USN's SNR estimate, smoothed (FM)
     std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 45 dBf): Adaptive NR stands aside
     // ★★ Setup's level test on a RUNNING TEF (tef-audiotest): the next `tapWant_` stereo frames of its live input.
     std::mutex tapMtx_;
@@ -26445,7 +26446,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //    Then (Stuart 12-07: "taking out a bit too much on moderate stations around 28-30"): FM's top back to 40 dBf — the
             //    weak end kept at 15 (8 dB, full NR), 29 dBf now reads 21 dB (was 19), fully backed off from 40 dBf (was 45)
             const double lo = st.fm ? 15.0 : 25.0, hi = st.fm ? 40.0 : 55.0;
-            tefSnrDb_.store((float)std::max(0.0, std::min(60.0, 8.0 + (st.level - lo) * 24.0 / (hi - lo))), std::memory_order_relaxed);
+            double snr = 8.0 + (st.level - lo) * 24.0 / (hi - lo);
+            /* ★★ b103 (Stuart 12-07, Smooth at 28 dBf with USN 6 % showed NR64 — "why don't you add that now"): on FM the
+             *  receiver's ULTRASONIC NOISE is its own measure of the noise on the audio. 0 % → 40 dB, 20 % → 8 dB (an empty
+             *  channel reads 16–20 %); the estimate is the AVERAGE of the level's and the USN's, so a quiet station at a modest
+             *  level gets light NR (Smooth ≈ 25 dB) while a crunchy weak one still gets plenty (96.3 at 13.6 dBf, USN 12 % ≈ 14 dB).
+             *  Smoothed (≈ 1 s) — the S line comes every 66 ms. */
+            if (st.fm && st.usn >= 0) {
+                const double u = 40.0 - 1.6 * std::min(25, st.usn);
+                tefUsnSnr_ = tefUsnSnr_ < -50 ? u : tefUsnSnr_ + (u - tefUsnSnr_) * 0.07;
+                snr = 0.5 * (snr + tefUsnSnr_);
+            }
+            tefSnrDb_.store((float)std::max(0.0, std::min(60.0, snr)), std::memory_order_relaxed);
             tefQuiet_.store(st.fm && st.level >= hi, std::memory_order_relaxed);
         }
         // ★★ The page's FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) read hwinfo: it goes to everyone when the receiver's
