@@ -168,6 +168,11 @@ try {
       ok(!!s.config, `${what}: radio ${name}'s waterfall socket sends its config through the door`, s.err);
       ok(s.spec >= 3, `${what}: radio ${name}'s waterfall frames arrive (${s.spec} SPEC)`, s.err);
       ok(s.audio >= 3, `${what}: radio ${name}'s audio frames arrive (${s.audio}, counted, never played)`, s.err);
+      /* ★ 103-2 (03cf38b60): the one-radio-per-address rule now holds on shared radios too, and this address was just on
+       *  radio A. A close is released the moment the server has handled both sockets' close, and the heartbeat rebuilds the
+       *  claim within a second; a script reopening a few ms after close() can beat that (a person switching radios cannot —
+       *  the app sends `leave`, the web loads a new page). Wait out the second, as test-server-listener-id does. */
+      await sleep(1200);
     }
   }
   // ★ The two radios are two radios, not one answering twice.

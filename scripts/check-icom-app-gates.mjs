@@ -24,7 +24,9 @@ console.log('Icom gates in the app source');
 // ── hidden ──
 has(S, 'onLocalSquelch={isLocal && !icom ? onLocalSquelch', 'our squelch (audio sheet)');
 has(S, 'onLocalSquelch={isLocal && !icom ? onLocalSquelch : undefined}\n', 'our squelch (menu)');
-count(S, '={vibeFmDsp && !icom && fmReach ? askWrap(', 6, 'FM DSP: NR, IMS, auto bandwidth, CEQ, our NB, NBX');
+count(S, '={vibeFmDsp && !icom && fmReach ? askWrap(', 5, 'FM DSP: NR, IMS, auto bandwidth, CEQ, our NB');
+// ★ 103-2 (aeda338e5): NBX wherever the server reports it (hwinfo nbx), not only in broadcast FM reach — still never on an Icom
+has(S, 'onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) ? askWrap(onFmNbx)', 'NBX (server-offered or FM reach)');
 has(S, 'onNfmVoice={nfmVoiceKnown && !icom', 'NFM voice');
 has(S, 'onDeemph={icom || !fmReach ? undefined', 'de-emphasis');
 has(S, 'onStereo={icom || !fmReach ? undefined', 'stereo');
