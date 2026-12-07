@@ -26341,6 +26341,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
     std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
     double tefUsnSnr_ = -99;             ///< b103: the USN's SNR estimate, smoothed (FM)
+    long tefUsnKhz_ = -1;                ///< b103: the channel tefUsnSnr_ was averaged on
+    int tefUsnN_ = 0;                    ///< b103: readings since the retune
     std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 45 dBf): Adaptive NR stands aside
     // ★★ Setup's level test on a RUNNING TEF (tef-audiotest): the next `tapWant_` stereo frames of its live input.
     std::mutex tapMtx_;
@@ -26451,10 +26453,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  receiver's ULTRASONIC NOISE is its own measure of the noise on the audio. 0 % → 40 dB, 20 % → 8 dB (an empty
              *  channel reads 16–20 %); the estimate is the AVERAGE of the level's and the USN's, so a quiet station at a modest
              *  level gets light NR (Smooth ≈ 25 dB) while a crunchy weak one still gets plenty (96.3 at 13.6 dBf, USN 12 % ≈ 14 dB).
-             *  Smoothed (≈ 1 s) — the S line comes every 66 ms. */
+             *  AVERAGED over ≈ 4 s (Stuart: "it swings wildly"; the S line comes every 66 ms, α 0.015) and started afresh on
+             *  every retune, so a new station never carries the last one's figure. */
+            if (st.khz != tefUsnKhz_) { tefUsnKhz_ = st.khz; tefUsnSnr_ = -99; tefUsnN_ = 0; }
             if (st.fm && st.usn >= 0) {
                 const double u = 40.0 - 1.6 * std::min(25, st.usn);
-                tefUsnSnr_ = tefUsnSnr_ < -50 ? u : tefUsnSnr_ + (u - tefUsnSnr_) * 0.07;
+                // ★ a running mean of every reading for the first ~4 s on a channel, then the 4 s average (α 0.015)
+                ++tefUsnN_;
+                tefUsnSnr_ = tefUsnN_ == 1 ? u : tefUsnSnr_ + (u - tefUsnSnr_) * std::max(0.015, 1.0 / tefUsnN_);
                 snr = 0.5 * (snr + tefUsnSnr_);
             }
             tefSnrDb_.store((float)std::max(0.0, std::min(60.0, snr)), std::memory_order_relaxed);
