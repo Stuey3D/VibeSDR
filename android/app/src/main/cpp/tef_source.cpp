@@ -2,6 +2,7 @@
 #include "tef_source.h"
 #include "icom_transport.h"
 #include "tef_onboard.h"
+#include <algorithm>
 #include "vibe_thread.h"
 #include <chrono>
 #include <cstdio>
@@ -43,8 +44,9 @@ void TefSource::startAudio() {
     if (!audio_) return;
     std::string e;
     if (!audio_->start([this](const int16_t* pcm, int frames, int ch, int rate) { if (onPcm_) onPcm_(pcm, frames, ch, rate); }, e)) {
+        // ★★★ 103-2 logged only when the reason CHANGES — a card that stays away is retried quietly (an SD card's writes)
+        if (e != audioErr_) TLOG("audio did not start: %s (retrying quietly, up to every 60 s)", e.c_str());
         audioErr_ = e;
-        TLOG("audio did not start: %s", e.c_str());
     } else {
         audioErr_.clear();
         TLOG("audio: %s", audio_->describe().c_str());
@@ -184,12 +186,17 @@ void TefSource::loop() {
     std::string buf;
     uint8_t rb[512];
     double lastRx = 0, lastHello = 0, lastOpenTry = -10, lastAudioTry = monoSecs();
+    double audioBackoff = 5.0;   // ★★★ 103-2 the sound card's retry interval (see below)
     bool helloOk = false;
     while (run_.load()) {
         const double now = monoSecs();
         // ── the audio: a sound card that went away is restarted every 5 s ──
-        if (audio_ && audio_->lost() && now - lastAudioTry > 5.0) {
+        // ★★★ 103-2 (Stuart 12-07: "we had issues like this in the past with other sdr's") — retried when it went away OR
+        //     never started (a sound server holding it, plugged in late), backing off 5 → 10 → 20 → 40 → 60 s while it stays
+        //     away, back to 5 s once it runs. A low-end server must never spend its life restarting a missing card.
+        if (audio_ && (audio_->lost() || !audioErr_.empty()) && now - lastAudioTry > audioBackoff) {
             lastAudioTry = now; audio_->stop(); startAudio();
+            audioBackoff = audioErr_.empty() ? 5.0 : std::min(60.0, audioBackoff * 2.0);
         }
         // ── open the serial port ──
         bool haveTr;

@@ -189,6 +189,9 @@ public:
     std::string describe() const override { return "ALSA hw:" + std::to_string(card_) + "," + std::to_string(dev_) + name_; }
     bool lost() const override { return lost_.load(); }
     bool start(PcmFn fn, std::string& err) override {
+        // ★★★ 103-2 a fresh start clears "went away" — it was never cleared, so after ONE drop TefSource restarted a
+        //     working card every 5 s for ever (a dropout + a log line each time, ~17,000 a day on a Pi's SD card).
+        lost_.store(false);
         char path[64]; std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dc", card_, dev_);
         fd_ = ::open(path, O_RDWR);
         if (fd_ < 0) {
