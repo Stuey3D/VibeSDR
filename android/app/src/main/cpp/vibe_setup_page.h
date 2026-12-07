@@ -3899,10 +3899,14 @@ async function tefLiveOpen(pre) {
   // ★★ (Stuart 12-07: "why bother showing a little line to enter 96.6 then tune"): tune on the receiver; the level step shows now
   // ★ step 3 STAYS (Stuart 12-07: "the tune box disappeared after i pressed listen")
   $("tefLevelStep").hidden = false; $("tefLevelWait").hidden = true;
-  $("tefListen").hidden = true; if ($("tefPlay5")) $("tefPlay5").hidden = true;
-  const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + (pre || "") + "/ws/audio?user_session_id=setup-"
+  $("tefListen").hidden = false; if ($("tefPlay5")) $("tefPlay5").hidden = true;   // ★ LISTEN = the press that starts the sound
+  // ★★★ THE SOCKET GOES TO THE RECEIVER'S DIRECT HOST (Stuart 12-07, through the directory: the Worker carries the page, not
+  //    sockets — every dial failed and the retry made the page jump). The page carries it, as the receiver page's does.
+  const dm = document.querySelector('meta[name="vibe-direct-host"]'), dh = String((dm && dm.getAttribute("content")) || window.__VIBE_DIRECT_HOST__ || "");
+  const sockHost = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/.test(dh) ? dh : location.host;
+  const url = (location.protocol === "https:" ? "wss://" : "ws://") + sockHost + (pre || "") + "/ws/audio?user_session_id=setup-"
             + Math.random().toString(36).slice(2, 10) + "&bid=setup&proto=1&lv=1&" + (await authQuery());
-  if (tefRaw.ws && tefRaw.ws.readyState <= 1 && tefRaw.url.startsWith((location.protocol === "https:" ? "wss://" : "ws://") + location.host + (pre || "") + "/")) return;   // ★ opened once
+  if (tefRaw.ws && tefRaw.ws.readyState <= 1 && tefRaw.url.startsWith((location.protocol === "https:" ? "wss://" : "ws://") + sockHost + (pre || "") + "/")) return;   // ★ opened once
   tefRaw.url = url;
   const ws = new WebSocket(url); ws.binaryType = "arraybuffer"; tefRaw.ws = ws;
   ws.onopen = () => { $("tefLiveMsg").textContent = "connected — waiting for sound"; };
@@ -3960,8 +3964,9 @@ function tefRawMeters() {
   const iv = setInterval(() => {
     if ($("tefLiveBox").hidden) { clearInterval(iv); tefRawMeterOn = false; return; }
     const ac = tefRaw.ac;
-    if (!ac || ac.state !== "running") $("tefLiveMsg").innerHTML = `<span style="color:var(--warn)">click anywhere on this page to hear it</span> (the bars run without)`;
-    else if (tefRaw.ws && tefRaw.ws.readyState === 1) $("tefLiveMsg").textContent = "the radio\u2019s own stream, no NR / AN / EN";
+    const say = (h) => { if ($("tefLiveMsg").dataset.h !== h) { $("tefLiveMsg").dataset.h = h; $("tefLiveMsg").innerHTML = h; } };
+    if (!ac || ac.state !== "running") say(`<span style="color:var(--warn)">press LISTEN to hear it</span> (the bars run without)`);
+    else if (tefRaw.ws && tefRaw.ws.readyState === 1) say("the radio\u2019s own stream, no NR / AN / EN");
     const [l, r] = tefRaw.pk; tefRaw.pk = [0, 0];
     const db = (x) => x > 1e-7 ? 20 * Math.log10(x) : -140;
     if (tefRaw.ws && tefRaw.ws.readyState === 1)
@@ -8665,10 +8670,13 @@ function tefMeterPaint(j) {
   if (j.oneSide) flags.push("ONE SIDE ONLY \u2014 a mono plug in a stereo socket, or a half-inserted jack");
   if (j.mono) flags.push("L = R \u2014 mono: fine on a mono station; on a stereo one check the cable is stereo");
   if (j.hum) flags.push("HUM (50/60 Hz) \u2014 an earth loop: try a different USB port or a ground-loop isolator");
-  $("tefTestMsg").innerHTML = flags.length ? flags.map((f) => `<div style="color:var(--warn)">${tefEsc(f)}</div>`).join("")
+  const tm = flags.length ? flags.map((f) => `<div style="color:var(--warn)">${tefEsc(f)}</div>`).join("")
     : Math.max(j.peakL, j.peakR) < -12 ? `<span style="color:var(--warn)">A little quiet</span> &mdash; raise the level until the peaks reach the green zone`
     : Math.max(j.peakL, j.peakR) > -6 ? `<span style="color:var(--warn)">Hot</span> &mdash; a touch lower keeps loud passages off the top`
     : `<span style="color:var(--good)">Levels look right</span> &mdash; ${tefEsc(j.device || "")}`;
+  // ★ b103 the live bars repaint ~12 times a second: the words change only when they change, in a box that does not grow
+  const el = $("tefTestMsg"); el.style.minHeight = "2.6em";
+  if (el.dataset.h !== tm) { el.dataset.h = tm; el.innerHTML = tm; }
 }
 async function tefTest(secs, wav) {
   const spec = ($("tefAudio").value || "").trim();
@@ -8744,6 +8752,7 @@ if ($("tefScan")) {
   });
   levelGate();
   $("tefListen").addEventListener("click", async () => {
+    tefLiveAudioCtx();   // ★★ b103: THE press that lets the browser play the raw live path (made here, before any await)
     if (tefListenTimer) { tefListenStop(); return; }
     // ★★★ b103 (Stuart 12-07: "why is the level not just the opus stream the actual listen mode uses just with the volume
     //    control??"): a RUNNING TEF already sends its line-in to every listener — LISTEN opens the receiver itself (its own tab:
