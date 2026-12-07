@@ -322,6 +322,27 @@ registerProcessor('vibe-sink', VibeSink);
  *  ★ No imports: this is a blob-URL Worker, exactly like the worklet above, so it cannot pull in
  *    a module. That constraint is what keeps it out of the build system.
  *  ★ NOTE: this block lives inside a template literal — no backticks in here. */
+/* ★★ THE WORKER'S emit() — kept OUT of WORKER_SRC (that text ships to every visitor; the page budget):
+ *  ★★ b101 two-channel content (AM stereo, Binaural AM / I/Q) is never NR'd as mono: running VoiceNR on l would collapse the
+ *     image to one ear. The server clears the MONO flag on such frames too.
+ *  ★★★ b102 FIX: MONO is the server's MONO flag (bit1), never the decoded channel count. The server upmixes every mono stream
+ *     to two identical Opus channels (one stream shape per socket, f63efdb47), so ch === 1 was never true and a web listener
+ *     on a shared dial who chose NR got NONE (b101 4d42822db → found by test-web-client-nr-e2e at the b102 release).
+ *  ★★★ b103 two ears the server flags STEREO_OK (a TEF) are NR'd LINKED here (cnrApply → 2), image kept. */
+/* (moved out of the shipped worker text — retire()):
+ ★★★ ONE SOCKET, AND A REPLACED ONE IS RETIRED — NOT MERELY CLOSED. The self-heal's socket
+ *  reopen ('url' below) used to do closedByUs = true; ws.close(); closedByUs = false; open(). But
+ *  close() is ASYNCHRONOUS: the old socket's close event arrives after the flag is already false
+ *  again, so its onclose scheduled a reconnect of its own, and 3 s later a SECOND socket opened.
+ *  On a shared dial the server closes the older socket of the same session when a new one arrives
+ *  (local_sdr_shim.cpp, "A RECONNECT IS STILL A RECONNECT"), whose onclose again reconnected: an
+ *  audio reconnect every 3 s, for the life of the Worker, from ONE repair. On a server that does
+ *  not take over, both sockets stayed up and fed the same decoder and playout node — twice the
+ *  audio into a buffer drained at 1x. Measured with this exact source against both server rules
+ *  (2026-09-29). The page's own _reopenSocket always nulled onclose first; this copy did not.
+ *  ★ So: a replaced socket has its handlers detached before it is closed, every handler ignores a
+ *    socket that is no longer the current one, and there is one reconnect timer, cleared by
+ *    anything that opens or closes on purpose. */
 const WORKER_SRC = `
 let sink = null;         // MessagePort straight to the worklet
 let ws = null;
@@ -382,16 +403,13 @@ function cnrLoad(mod) {
     cnr.ex = ex;
   }).catch((e) => self.postMessage({ type: 'fault', kind: 'voicenr', why: String(e && e.message || e) }));
 }
-/* ★★★ b103 the frame's plan — a hand-kept copy of clientNr.ts clientNrPlan (ONE RULE, TWO READERS): ELECTRIC NOTCH on plain
- *  audio (flag 128), NR on mono or LINKED on two ears (flag 32), never where the server ran it (4), not while Adaptive stands
- *  aside (64); the auto notch on mono only (8 = the server's). */
+// b103 copy of clientNr.ts clientNrPlan (one rule, two readers)
 function cnrPlan(side, ch) {
   const w = cnr.want, f = side.flags, mono = (f & 2) !== 0, stereo = !mono && ch === 2 && (f & 32) !== 0;
   if (!mono && !stereo) return null;
   return { mains: !!w.mains && (f & 128) !== 0, stereo, nr: !!w.nr && !(f & 4) && !(w.auto && (f & 64)), notch: !!w.notch && mono && !(f & 8) };
 }
-/** VoiceNR / the notch / ELECTRIC NOTCH on one decoded frame, in place: mono in l (the caller then plays l for both ears),
- *  or two ears LINKED in l + r (b103). Returns 0 when nothing ran, 1 mono, 2 two ears. */
+// NR / notch / EN in place: 0 none, 1 mono (l), 2 two ears linked (l + r)
 function cnrApply(l, r, ch, side) {
   if (!cnr.ex || !side) return 0;
   const plan = cnrPlan(side, ch);
@@ -408,7 +426,6 @@ function cnrApply(l, r, ch, side) {
   else ex.vnr_process(cnr.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
   const out = new Float32Array(cnr.mem.buffer, p, two ? 2 * n : n);
   l.set(out.subarray(0, n)); if (two) r.set(out.subarray(n, 2 * n));
-  // ★ what it costs here: busy time per second of audio, said every 2 s of audio processed
   cnr.busyMs += performance.now() - t0; cnr.ranSamples += n;
   if (cnr.ranSamples >= 96000) { self.postMessage({ type: 'cnrCpu', pct: cnr.busyMs / (cnr.ranSamples / 48) * 100 }); cnr.busyMs = 0; cnr.ranSamples = 0; }
   const now = Date.now();
@@ -464,14 +481,7 @@ function emit(pcm, ch, side) {
     const [l, r] = toFloat(pcm, ch, frames);
     const inp = cnr.tap ? l.slice() : null;
     const hissed = hissApply(l, ch === 2 ? r : null, side);   // ★★ b101 AGC New first — where the server puts it
-    // ★★ b101 two-channel content (AM stereo, Binaural AM / I/Q) is never NR'd here: VoiceNR is mono, and running it on l
-    //    would collapse the image to one ear. The server clears the MONO flag on such frames too; this is the belt.
-    // ★★★ b102 FIX: MONO is the server's MONO flag (bit1), never the decoded channel count. The server upmixes every mono
-    //     stream to two identical Opus channels (one stream shape per socket, f63efdb47), so ch === 1 was never true and
-    //     a web listener on a shared dial who chose NR got NONE: "at":"client" told the server not to, and this skipped it
-    //     (b101 4d42822db → found by test-web-client-nr-e2e at the b102 release). Two-ear frames (AM stereo, Binaural
-    //     AM / I/Q) have the flag cleared by the server, so they still keep their image.
-    const ranK = side && cnr.ex ? cnrApply(l, r, ch, side) : 0;   // ★★★ b103 plan per frame (two ears LINKED where flagged)
+    const ranK = side && cnr.ex ? cnrApply(l, r, ch, side) : 0;
     const ran = ranK !== 0;
     // ★ test driver only (AudioPlayer.debugClientNr): each frame in and out, with its values (null = none came)
     if (inp) self.postMessage({ type: 'cnrTap', inp, out: l.slice(), side, ran }, [inp.buffer]);
@@ -592,19 +602,7 @@ function onFrame(buf) {
   self.postMessage({ type: 'unhandled', format });
 }
 
-/* ★★★ ONE SOCKET, AND A REPLACED ONE IS RETIRED — NOT MERELY CLOSED. The self-heal's socket
- *  reopen ('url' below) used to do closedByUs = true; ws.close(); closedByUs = false; open(). But
- *  close() is ASYNCHRONOUS: the old socket's close event arrives after the flag is already false
- *  again, so its onclose scheduled a reconnect of its own, and 3 s later a SECOND socket opened.
- *  On a shared dial the server closes the older socket of the same session when a new one arrives
- *  (local_sdr_shim.cpp, "A RECONNECT IS STILL A RECONNECT"), whose onclose again reconnected: an
- *  audio reconnect every 3 s, for the life of the Worker, from ONE repair. On a server that does
- *  not take over, both sockets stayed up and fed the same decoder and playout node — twice the
- *  audio into a buffer drained at 1x. Measured with this exact source against both server rules
- *  (2026-09-29). The page's own _reopenSocket always nulled onclose first; this copy did not.
- *  ★ So: a replaced socket has its handlers detached before it is closed, every handler ignores a
- *    socket that is no longer the current one, and there is one reconnect timer, cleared by
- *    anything that opens or closes on purpose. */
+// ONE SOCKET, A REPLACED ONE RETIRED (the note above WORKER_SRC)
 let reconnectTimer = null;
 function retire(s) {
   if (!s) return;
