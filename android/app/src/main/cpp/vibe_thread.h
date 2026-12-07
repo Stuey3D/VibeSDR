@@ -194,6 +194,53 @@
   #include <pthread/qos.h>
   // ★ macOS names the CALLING thread and takes no handle.
   inline void vibeThreadName(const char* name) { pthread_setname_np(name); }
+  #include <mach/mach.h>
+  #include <mach/mach_time.h>
+  #include <mach/thread_policy.h>
+  #include <cstdlib>
+  #include <cstring>
+  /* ★★★ 103-2 REAL-TIME FOR THE AUDIO PATH ON A MAC (Stuart 12-07, the M1 Air RX888 with 285 decoders: "the cpu rules are
+   *  needed it seems with realtime audio" — an ssh login or one extra listener was an audible stutter). QoS alone is a
+   *  HINT: USER_INTERACTIVE still shares the timeshare queue with every other runnable thread, and 285 decoders waking
+   *  every few ms are a lot of them. THREAD_TIME_CONSTRAINT_POLICY is what Core Audio's own I/O threads use: the thread
+   *  is scheduled ahead of all timeshare work whenever it is runnable, up to `computation` of CPU before it must yield.
+   *  ★ APERIODIC (period 0): these threads wake on data (a queue, a socket, a USB transfer), not on a fixed clock.
+   *  ★ GENEROUS BUDGET, PREEMPTIBLE: 10 ms of work within 20 ms. A thread that overruns is not killed — the kernel drops
+   *    it back to timeshare until it blocks (its fail-safe), which is no worse than the QoS-only behaviour it replaces.
+   *  ★ ONLY the audio chain, the IQ reader and the AUDIO send (vibeSendRank(true)) — the threads whose lateness is heard. Spectrum and
+   *    decoders stay on QoS: they may run late by design (NETWORK > AUDIO > SPECTRUM > DECODERS).
+   *  ★ VIBE_MAC_RT=0 in the environment turns it off (the A/B, and the way back if a machine disagrees). */
+  #include <TargetConditionals.h>
+  inline void vibeMacRealtime() {
+#if !TARGET_OS_OSX
+      return;   // ★ the server on a Mac only — the iOS app keeps its QoS behaviour
+#endif
+      static const bool off = [] { const char* e = std::getenv("VIBE_MAC_RT"); return e && std::strcmp(e, "0") == 0; }();
+      if (off) return;
+      mach_timebase_info_data_t tb{};
+      if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.numer == 0) return;
+      const auto abs = [&](double ms) { return uint32_t(ms * 1e6 * double(tb.denom) / double(tb.numer)); };
+      thread_time_constraint_policy_data_t p{};
+      p.period = 0;
+      p.computation = abs(10.0);
+      p.constraint = abs(20.0);
+      p.preemptible = TRUE;
+      (void)thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                              (thread_policy_t)&p, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+  }
+  /** ★ Back to ordinary scheduling — a send thread re-ranked from audio to the waterfall (vibeSendRank(false)). Only when it
+   *  IS real-time: the standard policy clears the QoS class for good (macOS refuses a QoS class after it), so a thread that
+   *  never was real-time must not be touched. */
+  inline void vibeMacRealtimeOff() {
+#if TARGET_OS_OSX
+      thread_time_constraint_policy_data_t cur{}; mach_msg_type_number_t n = THREAD_TIME_CONSTRAINT_POLICY_COUNT; boolean_t def = TRUE;
+      if (thread_policy_get(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&cur, &n, &def)
+          != KERN_SUCCESS || def) return;
+      thread_standard_policy_data_t sp{};
+      (void)thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_STANDARD_POLICY,
+                              (thread_policy_t)&sp, THREAD_STANDARD_POLICY_COUNT);
+#endif
+  }
   /* ★★★ THE MAC BUILD IS A SERVER TOO, and this used to do nothing but name the thread. "The Mac
    *  build is a desktop receiver, not a loaded shared server" was the comment here — and then the
    *  notarised Mac VibeServer shipped (V5), with DAB, serving the same tunnel the Pi does. Its
@@ -208,6 +255,7 @@
       pthread_setname_np(name);
       vibe::vibeFlushDenormals();
       pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+      vibeMacRealtime();   // ★★★ 103-2
   }
   // ★ macOS has no finer class above USER_INTERACTIVE; network shares it, the rest step down.
   inline void vibeNetThread(const char* name) {
@@ -218,7 +266,9 @@
   //    level with the spectrum work — macOS has no class between USER_INTERACTIVE and USER_INITIATED.
   inline void vibeSendRank(bool audio) {
       pthread_setname_np(audio ? "vibeTx-audio" : "vibeTx-wf");
+      if (!audio) vibeMacRealtimeOff();   // ★★★ 103-2 leave real-time FIRST: the standard policy clears the QoS class
       pthread_set_qos_class_self_np(audio ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED, 0);
+      if (audio) vibeMacRealtime();   // ★★★ 103-2 the audio send only
   }
   inline void vibeSpectrumThread(const char* name) {
       pthread_setname_np(name);
@@ -270,6 +320,7 @@
       pthread_setname_np(name);
       vibe::vibeFlushDenormals();
       pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+      vibeMacRealtime();   // ★★★ 103-2
   }
 #elif defined(_WIN32)
   /* ★★★ WINDOWS (2026-10-26, the port's Milestone 1): THE SAME LADDER IN WINDOWS' SEVEN LEVELS.

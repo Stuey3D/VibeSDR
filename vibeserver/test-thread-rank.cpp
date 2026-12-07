@@ -12,6 +12,10 @@
 //   so those rungs are reported NOT RUN (exit 77 = ctest SKIPPED, never a pass) and the rest of the ladder — the parts any user may take —
 //   is still checked, along with "a refused send rung did not leave the thread ABOVE the audio chain".
 #include "vibe_thread.h"
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+#endif
 
 #include <cerrno>
 #include <cstdio>
@@ -132,12 +136,21 @@ int main() {
 #elif defined(__APPLE__)
 #include <pthread.h>
 #include <pthread/qos.h>
+/* ★★★ 103-2: the audio chain, IQ reader and audio send run under THREAD_TIME_CONSTRAINT_POLICY on a Mac (vibeMacRealtime),
+ *  which replaces the QoS class (it reads back UNSPECIFIED). Real-time ranks ABOVE every QoS class, so it reads as kRt. */
+static const qos_class_t kRt = qos_class_t(0x7F);
+static bool isRt() {
+    thread_time_constraint_policy_data_t p{}; mach_msg_type_number_t n = THREAD_TIME_CONSTRAINT_POLICY_COUNT; boolean_t def = FALSE;
+    return thread_policy_get(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, &n, &def) == KERN_SUCCESS
+           && !def && p.computation > 0;
+}
 static qos_class_t on(const std::function<void()>& take) {
     qos_class_t q = QOS_CLASS_UNSPECIFIED;
-    std::thread([&] { take(); int rel = 0; pthread_get_qos_class_np(pthread_self(), &q, &rel); }).join();
+    std::thread([&] { take(); int rel = 0; pthread_get_qos_class_np(pthread_self(), &q, &rel); if (isRt()) q = kRt; }).join();
     return q;
 }
 static const char* nm(qos_class_t q) {
+    if (q == kRt) return "REALTIME";
     switch (q) {
         case QOS_CLASS_USER_INTERACTIVE: return "USER_INTERACTIVE";
         case QOS_CLASS_USER_INITIATED:   return "USER_INITIATED";
@@ -158,7 +171,7 @@ int main() {
     std::printf("  vibeTx-audio %s · vibe-dsp %s · vibeTx-wf %s · vibe-spec %s · vibe-decode %s\n",
                 nm(sendA), nm(audio), nm(sendW), nm(spec), nm(dec));
     // ★ QoS classes are ordered numerically: a larger value is the higher class.
-    ok(sendA == QOS_CLASS_USER_INTERACTIVE, "★★★ the AUDIO send at USER_INTERACTIVE");
+    ok(sendA == kRt || sendA == QOS_CLASS_USER_INTERACTIVE, "★★★ the AUDIO send real-time (or USER_INTERACTIVE with VIBE_MAC_RT=0)");
     ok(sendA >= audio, "★★★ audio send ≥ DSP");
     ok(audio > sendW, "★★ DSP > waterfall send (a writer CAN step down its own class)");
     ok(sendW >= spec, "waterfall send ≥ spectrum");
