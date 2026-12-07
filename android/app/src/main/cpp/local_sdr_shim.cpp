@@ -26372,12 +26372,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ b103 THE STEREO EVERY DISPLAY SHOWS (ST chip, the deck's stereo light, the app's FM-DX screen): the receiver's pilot
      *  flag ONLY on a real carrier — ≥ kTefLookDbf and ultrasonic noise ≤ kTefQuietUsn, the scanner's own test. The DP-666's
      *  flag stuck at STEREO in FM wherever it was tuned, noise included, and earlier at MONO on Heart (Stuart 12-07). */
-    /** A real carrier: ≥ kTefLookDbf and the AVERAGED ultrasonic noise ≤ kTefQuietUsn (Stuart 12-07: USN "swings wildly",
-     *  4–20 % on 96.3 — the raw figure made the light flicker). Before the average exists, the raw one. */
+    /** A real carrier, reading by reading: ≥ kTefLookDbf and the LIVE ultrasonic noise ≤ kTefStereoUsn. ★ Live on purpose
+     *  (Stuart 12-07: "it was flickering on when stereo was flickering in to my ears" — the light follows the stereo as a
+     *  receiver's does; an average would hide it). The scanner and Adaptive NR average; the light does not. */
     bool tefCarrier(const tef::TefState& st) const {
-        const float a = tefUsnAvg_.load(std::memory_order_relaxed);
-        const double u = a >= 0 ? a : (double)st.usn;
-        return st.fm && st.level >= kTefLookDbf && u >= 0 && u <= kTefQuietUsn;
+        return st.fm && st.level >= kTefLookDbf && st.usn >= 0 && st.usn <= kTefStereoUsn;
     }
     bool tefStereoShown(const tef::TefState& st) const { return st.stereo && tefCarrier(st); }
     std::string tefStatusJson() {
@@ -26529,6 +26528,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    scan keeps the strongest of one PI within 200 kHz). */
     static constexpr double kTefFloorDbf = 15.0;
     static constexpr double kTefLookDbf = 10.0;   // ★ b103: below the floor, sustained ≥ this is looked at more closely (tefDwell)
+    static constexpr int kTefStereoUsn = 14;       // ★ b103: the stereo light's live limit (as rc2tef9 — Stuart: accurate)
     static constexpr int kTefQuietUsn = 16;        // ★ b103: …and counts when the ultrasonic noise stays this low (a carrier quiets it; 96.3 station 12 %, noise 16–20 %)
     struct TefDwellHit { int khz = 0; uint16_t pi = 0; std::string ps; bool psComplete = false; int pty = -1;
                          double level = -99; bool stereo = false; int groups = 0; bool quiet = false; };

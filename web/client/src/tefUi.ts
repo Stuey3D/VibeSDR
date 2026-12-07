@@ -815,8 +815,8 @@ function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
 }
 /** A real carrier, not noise: the scanner's own test (local_sdr_shim tefDwell — kTefLookDbf / kTefQuietUsn). */
 function carrierOk(st: { level: number; usn: number; carrier: boolean | null }): boolean {
-  // ★ the server's verdict (its USN AVERAGED over ~4 s — the raw figure swings 4–20 % on a weak station); an older server: raw
-  return st.carrier ?? (st.level >= 10 && st.usn >= 0 && st.usn <= 16);
+  // ★ the server's verdict, reading by reading (the light follows the stereo — Stuart 12-07); an older server: the same test here
+  return st.carrier ?? (st.level >= 10 && st.usn >= 0 && st.usn <= 14);
 }
 /** The programme is reaching us in stereo (measured) — the ST chip's second witness. */
 export function tefAudioStereo(): boolean { return audioStereo; }
