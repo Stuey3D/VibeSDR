@@ -2,6 +2,11 @@
 #include "ft8_decoder.h"
 #include "../vibe_clock.h"
 #include "../vibedsp/vibe_denormals.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
 #include "ft8/vibe_simd4.h"
 #include <algorithm>
 #include <chrono>
@@ -1318,6 +1323,16 @@ Ft8Decoder::~Ft8Decoder() {
 
 void Ft8Decoder::workerLoop() {
     vibe::vibeFlushDenormals();   // ★ its own thread, not a vibe_thread.h role — see vibedsp/vibe_denormals.h
+#if defined(__APPLE__) && TARGET_OS_OSX
+    /* ★★★ 103-2 BURST, THEN DROP (Stuart 12-07, the M1 Air: "things like FT8 should cause the mac clocks to burst high and
+     *  drop but they arent and that is how the MacBook Air runs best"). This worker set no class, so it INHERITED its
+     *  creator's — background decoding at UTILITY −15, the most deferrable work on the machine: E-cores, low clocks, a
+     *  15-second slot decoded slowly. USER_INITIATED is macOS's "finish this now" class: the P-cluster boosts, the slot
+     *  is done in a fraction of the time, the cores go back to idle (race to idle). The audio path is real-time
+     *  (vibe_thread.h vibeMacRealtime) and cannot be pushed aside by it. Mac server only; Linux keeps the inherited nice. */
+    pthread_setname_np("vibe-ft8slot");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
     std::unique_lock<std::mutex> lk(wm);
     for (;;) {
         wcv.wait(lk, [this] { return pending || stop; });
