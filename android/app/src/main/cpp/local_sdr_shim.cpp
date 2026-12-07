@@ -26306,7 +26306,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
     std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
-    std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 35 dBf): Adaptive NR stands aside
+    std::atomic<bool> tefQuiet_{false};  ///< FM at full quieting (≥ 45 dBf): Adaptive NR stands aside
     // ★★ Setup's level test on a RUNNING TEF (tef-audiotest): the next `tapWant_` stereo frames of its live input.
     std::mutex tapMtx_;
     std::vector<int16_t> tap_;
@@ -26399,9 +26399,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  off) — and at ≥ 35 dBf AUTO runs no NR at all on FM, as an SDR's WFM stereo never has. AM quiets later: 20 → 8,
          *  50 dBf → 32. Only the AUTO strength reads it. */
         if (st.linkUp) {
-            const double lo = st.fm ? 10.0 : 20.0, hi = st.fm ? 35.0 : 50.0;
+            // ★★ b103 (Stuart 12-07, listening: "could do with ramping up on weaker signals a little earlier"): the window moved
+            //    up 10 dBf on FM (15 → 45) and 5 on AM (25 → 55), so a middling station already gets some NR; a local at
+            //    ≥ 45 dBf (Heart 64) still gets none
+            const double lo = st.fm ? 15.0 : 25.0, hi = st.fm ? 45.0 : 55.0;
             tefSnrDb_.store((float)std::max(0.0, std::min(60.0, 8.0 + (st.level - lo) * 24.0 / (hi - lo))), std::memory_order_relaxed);
-            tefQuiet_.store(st.fm && st.level >= 35.0, std::memory_order_relaxed);
+            tefQuiet_.store(st.fm && st.level >= hi, std::memory_order_relaxed);
         }
         // ★★ The page's FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) read hwinfo: it goes to everyone when the receiver's
         //    own state of those five changes (NOT on AUTO's moving bandwidth, which changes many times a second).
