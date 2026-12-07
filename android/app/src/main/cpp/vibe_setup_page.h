@@ -2034,12 +2034,14 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <b>alsa:hw:2,0</b> names one; <b>none</b> serves the dial and RDS only. On Linux, a sound server
             (PulseAudio/PipeWire) holding the input stops VibeServer opening it.</div></label>
         <div class="hint" id="tefMixerMsg"></div>
-        <!-- ★★★ b103 (Stuart 12-07): THE LIVE AUDIO PATH — the receiver itself, framed: its real Opus stream, its volume, its L/R
-             bars (the input's level, before the volume). Picking an input above switches what feeds it, live; it stays open. -->
+        <!-- ★★★ b103 (Stuart 12-07: "an opus stream not attached to anything simply starts at the raw audio levels no client"):
+             THE RAW LIVE PATH — Setup's own bare audio socket to the radio, uncompressed 16-bit, no NR / AN / EN / AGC (no client
+             is attached to ask for any). The bars read those samples; the volume here only sets what you hear. -->
         <div id="tefLiveBox" hidden style="margin:10px 0">
-          <div class="hint" id="tefLiveMsg">The receiver, live &mdash; if it is silent, press its play button once (Safari asks for a press).
-            Its <b>L / R bars</b> are this input&rsquo;s level. No sound? Pick another input above.</div>
-          <iframe id="tefLive" title="The receiver, live" allow="autoplay" style="width:100%;height:440px;border:1px solid var(--line,#333);border-radius:8px;background:#000"></iframe></div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <b>Raw input, live</b><span class="hint" id="tefLiveMsg" style="margin:0">starting&hellip;</span>
+            <label style="display:flex;gap:6px;align-items:center;margin:0 0 0 auto"><span class="lbl" style="margin:0">Monitor volume</span>
+              <input type="range" id="tefLiveVol" min="0" max="100" value="60" style="width:140px"></label></div></div>
         <input type="hidden" id="tefInput"><input type="hidden" id="tefMixerVal">
         <!-- ★★ THE CHOSEN INPUT's OWN LEVELS (Stuart 12-06, "like the Windows Line In slider"): capture level in dB, boost,
              capture on/off — only what the card has, in its own range, set live while LISTEN's meters run; saved with the
@@ -3869,50 +3871,75 @@ async function benchWideLive() {
 }
 /** ★★★ WHERE THE WIDE REQUEST GOES: the process that HOLDS that radio. "" when it is this one (a single-radio server, or
  *  the page served by that radio), else /r/<serial> — the front door hands it on (main.cpp refuses it anywhere else). */
-/** ★★★ b103 THE LIVE AUDIO PATH (Stuart 12-07: "at the point I choose the line in the opus decoder opens and plays what the
- *  line in hears … when the encoder has been opened once leave it open and the input switching simply changes what feeds
- *  the encoder"). A RUNNING TEF: the input switches in its own process (tef-input), and the receiver is framed here once. */
+/** ★★★ b103 THE RAW LIVE PATH (Stuart 12-07: "at the point I choose the line in … leave it open and the input switching simply
+ *  changes what feeds the encoder" · "no client … right now with the client i am getting the full NR AN EN"). A RUNNING TEF:
+ *  the input switches in its own process (tef-input), and Setup's own audio socket — opened once, kept open — plays and
+ *  meters what the card hears, raw. */
 async function tefLiveSwitch(spec, input) {
-  const r = radio(); if (!r || !r.serial || !(await tefRadioListed(r.serial))) return false;
+  const r = radio(); if (!r || !r.serial) return false;
+  tefLiveAudioCtx();   // ★ inside the picker's own press: the browser lets this audio start
+  if (!(await tefRadioListed(r.serial))) return false;
   const pre = await benchWidePrefix(r.serial);
   try {
     const q = new URLSearchParams({spec, input}).toString();
     const j = await (await fetch(`${pre}/vibeserver/admin/tef-input?${q}&${await authQuery()}`, {method: "POST", cache: "no-store"})).json();
     if (j && j.ok === false && j.running) $("tefMixerMsg").innerHTML = `<span style="color:var(--warn)">That input would not open: ${tefEsc(j.why || "")}</span>`;
-  } catch (e) { /* the live box still shows what it hears */ }
+  } catch (e) { /* the live path still shows what it hears */ }
   tefLiveOpen(pre);
   return true;
 }
-function tefLiveOpen(pre) {
-  const f = $("tefLive"), want = (pre || "") + "/";
+let tefRaw = {ac: null, gain: null, ws: null, url: "", t: 0, pk: [0, 0], last: 0};
+function tefLiveAudioCtx() {
+  if (!tefRaw.ac) { try { tefRaw.ac = new (window.AudioContext || window.webkitAudioContext)({sampleRate: 48000}); tefRaw.gain = tefRaw.ac.createGain(); tefRaw.gain.connect(tefRaw.ac.destination); tefRaw.gain.gain.value = ($("tefLiveVol").value / 100) ** 2; } catch (e) { return null; } }
+  if (tefRaw.ac.state === "suspended") tefRaw.ac.resume().catch(() => {});
+  return tefRaw.ac;
+}
+async function tefLiveOpen(pre) {
   $("tefLiveBox").hidden = false;
-  if (f.dataset.src !== want) { f.dataset.src = want; f.src = want; }   // ★ opened once; never reloaded by an input switch
-  // ★★ (Stuart 12-07: "why bother showing a little line to enter 96.6 then tune"): the receiver above tunes — step 3 goes,
-  //    the level step shows at once, and its L/R bars read the LIVE stream (tefLiveMeters), not a test recording
+  // ★★ (Stuart 12-07: "why bother showing a little line to enter 96.6 then tune"): tune on the receiver; the level step shows now
   if ($("tefTuneStep")) $("tefTuneStep").hidden = true;
   $("tefLevelStep").hidden = false; $("tefLevelWait").hidden = true;
   $("tefListen").hidden = true; if ($("tefPlay5")) $("tefPlay5").hidden = true;
-  tefLiveMeters();
+  const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + (pre || "") + "/ws/audio?user_session_id=setup-"
+            + Math.random().toString(36).slice(2, 10) + "&bid=setup&proto=1&lv=1&" + (await authQuery());
+  if (tefRaw.ws && tefRaw.ws.readyState <= 1 && tefRaw.url.startsWith((location.protocol === "https:" ? "wss://" : "ws://") + location.host + (pre || "") + "/")) return;   // ★ opened once
+  tefRaw.url = url;
+  const ws = new WebSocket(url); ws.binaryType = "arraybuffer"; tefRaw.ws = ws;
+  ws.onopen = () => { $("tefLiveMsg").textContent = "connected — waiting for sound"; };
+  ws.onclose = () => { if (tefRaw.ws === ws) { $("tefLiveMsg").textContent = "closed — pick the input again to reopen"; tefRaw.ws = null; } };
+  ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) tefRawFrame(e.data); };
+  tefRawMeters();
 }
-/** ★★★ b103 the Setup bars = the framed receiver's own L/R taps (audio.ts getAnalysers: the decoded stream BEFORE its volume;
- *  same origin, so readable here). ~20 a second while the box is shown; "press play" until its audio has started. */
-let tefLiveMeterOn = false;
-function tefLiveMeters() {
-  if (tefLiveMeterOn) return; tefLiveMeterOn = true;
-  let buf = null, lastPaint = 0;
-  const tick = () => {
-    if ($("tefLiveBox").hidden) { tefLiveMeterOn = false; return; }
-    requestAnimationFrame(tick);
-    const now = performance.now(); if (now - lastPaint < 50) return; lastPaint = now;
-    let an = null;
-    try { const a = $("tefLive").contentWindow && $("tefLive").contentWindow.__vibeAudio; an = a && a.getAnalysers ? a.getAnalysers() : null; } catch (e) { an = null; }
-    if (!an) { $("tefTestMsg").innerHTML = `<span style="color:var(--warn)">Waiting for the receiver's sound</span> &mdash; press its play / speaker button once above.`; return; }
-    const pk = (node) => { if (!buf || buf.length !== node.fftSize) buf = new Float32Array(node.fftSize); node.getFloatTimeDomainData(buf); let m = 0; for (let i = 0; i < buf.length; i++) { const v = Math.abs(buf[i]); if (v > m) m = v; } return m; };
-    const l = pk(an.l), r = pk(an.r), db = (x) => x > 1e-7 ? 20 * Math.log10(x) : -140;
-    tefMeterPaint({peakL: db(l), peakR: db(r), clip: Math.max(l, r) >= 0.999, silent: Math.max(l, r) < 1e-5, device: "the live stream (switch NR off while you set it)"});
-  };
-  requestAnimationFrame(tick);
+function tefRawFrame(buf) {
+  if (buf.byteLength < 8) return;
+  const u = new Uint8Array(buf, 0, 2);
+  if (u[1] !== 0) return;   // ★ uncompressed only (format 0) — asked for by leaving codec=opus off
+  const ch = Math.max(1, u[0] & 0x0f), rate = new DataView(buf).getUint32(2, true) || 48000;
+  const pcm = new Int16Array(buf, 6, (buf.byteLength - 6) >> 1), n = Math.floor(pcm.length / ch);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 2; c++) { const v = Math.abs(pcm[i * ch + Math.min(c, ch - 1)]); if (v > tefRaw.pk[c]) tefRaw.pk[c] = v; }
+  const ac = tefRaw.ac; if (!ac || ac.state !== "running") return;
+  const ab = ac.createBuffer(2, n, rate), L = ab.getChannelData(0), R = ab.getChannelData(1);
+  for (let i = 0; i < n; i++) { L[i] = pcm[i * ch] / 32768; R[i] = pcm[i * ch + (ch > 1 ? 1 : 0)] / 32768; }
+  const now = ac.currentTime;
+  if (tefRaw.t < now + 0.02 || tefRaw.t > now + 0.5) tefRaw.t = now + 0.15;   // ★ ~150 ms cushion, re-set after a gap or a pile-up
+  const src = ac.createBufferSource(); src.buffer = ab; src.connect(tefRaw.gain); src.start(tefRaw.t); tefRaw.t += n / rate;
 }
+let tefRawMeterOn = false;
+function tefRawMeters() {
+  if (tefRawMeterOn) return; tefRawMeterOn = true;
+  const iv = setInterval(() => {
+    if ($("tefLiveBox").hidden) { clearInterval(iv); tefRawMeterOn = false; return; }
+    const ac = tefRaw.ac;
+    if (!ac || ac.state !== "running") $("tefLiveMsg").innerHTML = `<span style="color:var(--warn)">click anywhere on this page to hear it</span> (the bars run without)`;
+    else if (tefRaw.ws && tefRaw.ws.readyState === 1) $("tefLiveMsg").textContent = "uncompressed, no NR / AN / EN";
+    const [l, r] = tefRaw.pk; tefRaw.pk = [0, 0];
+    const db = (x) => x > 0 ? 20 * Math.log10(x / 32768) : -140;
+    if (tefRaw.ws && tefRaw.ws.readyState === 1)
+      tefMeterPaint({peakL: db(l), peakR: db(r), clip: Math.max(l, r) >= 32700, silent: Math.max(l, r) < 2, device: "the raw input, live"});
+  }, 80);
+}
+if ($("tefLiveVol")) $("tefLiveVol").addEventListener("input", () => { tefLiveAudioCtx(); if (tefRaw.gain) tefRaw.gain.gain.value = ($("tefLiveVol").value / 100) ** 2; });
+document.addEventListener("pointerdown", () => { if (tefRaw.ac && tefRaw.ac.state === "suspended") tefRaw.ac.resume().catch(() => {}); }, true);
 /** ★ b103: this radio is one the server is running (its /vibeserver/radios list) — a radio still being added is not. */
 async function tefRadioListed(serial) {
   try { const dir = await (await fetch("/vibeserver/radios", {cache: "no-store"})).json(); return (dir.radios || []).some((x) => x.serial === serial); }

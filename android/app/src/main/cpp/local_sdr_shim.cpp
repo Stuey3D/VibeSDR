@@ -36141,7 +36141,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  'none' blocked it — measured headless, the client never reached the point of
                  *  opening audio. 'self' still stops a form being redirected to somebody else's
                  *  server, which is the attack this directive is for. */
-                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'\r\n";   // ★ b103: 'self' — Setup frames the receiver as its live audio path (TEF levels, Stuart 12-07); other sites still may not
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n";
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
                           + csp +
