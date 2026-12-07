@@ -161,6 +161,7 @@ import { abandon as abandonDual, dualScreenOf, isSolo, returnToSolo, useDual } f
 import { forgetListenerId } from '../services/listenerId';
 import { directoryLinksOf } from '../utils/landingLinks';   // ★★ V12 beta98 MAPS / GALLERY on a directory row
 import { openAirSeaScreen } from './AirSeaScreen';
+import { AUDIO_ONLY_TAG, isAudioOnlyRadio } from '../services/vibeserverRadios';   // ★★ b103 a TEF radio's tag
 import GalleryOverlay from '../components/GalleryOverlay';
 
 // Per-backend logo for the directory cards + per-instance type icon (receiverbook
@@ -2809,6 +2810,17 @@ export default function InstancePickerScreen({ navigation, route }: Props) {
                 <Text style={{ fontFamily: F, fontSize: fs(11), ...meaningText(C.m, C.bad), marginTop: 2 }} numberOfLines={2}>
                   ⚠ {txt}
                 </Text>
+              );
+            })()}
+            {/* ★★ b103 A TEF RADIO HAS NO SPECTRUM — said plainly before the tap, so a newcomer does not read the missing
+                waterfall as a broken server (Stuart 12-06). The radio's own `driver` (vibeserverRadios.isAudioOnlyRadio). */}
+            {(() => {
+              const rs = inst.serverType === 'vibeserver' ? (inst.radios ?? []) : [];
+              const ao = rs.filter((r) => isAudioOnlyRadio(r));
+              if (!ao.length) return null;
+              const txt = ao.length === rs.length ? AUDIO_ONLY_TAG : `${ao.map((r) => r.label).join(', ')}: ${AUDIO_ONLY_TAG.toLowerCase()}`;
+              return (
+                <Text style={{ fontFamily: F, fontSize: fs(11), color: C.textDim, marginTop: 2 }} numberOfLines={2}>{txt}</Text>
               );
             })()}
             {/* The hardware as the receiver itself reports it — "KiwiSDR 2 v1.902", "Web-888 …". */}

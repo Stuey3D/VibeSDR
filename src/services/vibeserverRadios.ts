@@ -198,9 +198,19 @@ export function isSharedDial(r: VibeRadio | null | undefined): boolean {
   return !!r && !r.locked && (r.users ?? 1) > 1;
 }
 
+/** ★★ b103 A RADIO WITH NO SPECTRUM (Stuart 12-06: so newcomers don't think the server is broken) — a TEF6686 tuner: its
+ *  own demodulated audio and RDS, never a waterfall. Keyed on the radio's `driver` ("tef"), which every list the app reads
+ *  already carries (the front door's /vibeserver/radios and the directory's radios[] — vibeserver/main.cpp), the same
+ *  word hwinfo uses (radio.driver, with noSpectrum). Every other driver has a spectrum. */
+export const AUDIO_ONLY_TAG = 'Audio only · no spectrum';
+export function isAudioOnlyRadio(r: { driver?: string } | null | undefined): boolean {
+  return !!r && r.driver === 'tef';
+}
+
 /** A short human description of what a radio is for — driver, where it is pointed, how it shares. */
 export function describeRadio(r: VibeRadio): string {
   const bits: string[] = [];
+  if (isAudioOnlyRadio(r)) bits.push(AUDIO_ONLY_TAG);   // ★★ b103 first: it is what a newcomer most needs to know
   if (r.centreHz && r.centreHz > 0) {
     const mhz = r.centreHz / 1e6;
     bits.push(`${mhz >= 100 ? mhz.toFixed(1) : mhz.toFixed(3)} MHz${r.mode ? ' ' + r.mode.toUpperCase() : ''}`);

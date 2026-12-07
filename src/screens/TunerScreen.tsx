@@ -61,6 +61,21 @@ import { canListenSecond, claimNative, releaseNative, dualSupported, foregroundE
 import { dualEligible, secondServerHint } from '../services/dualMix';
 import DualServerCard from '../components/DualServerCard';
 import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
+// ★★ b103 a VibeServer-hosted TEF6686 on this screen (route.params.vibeTef)
+import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
+import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
+import LocalAudioPlayer from '../components/LocalAudioPlayer';
+import GalleryOverlay from '../components/GalleryOverlay';
+import DxLogOverlay from '../components/DxLogOverlay';
+import { openAirSeaScreen } from './AirSeaScreen';
+import { airSeaOffer, type AirSeaOffer } from '../services/airSeaViewer';
+import { galleryOffer } from '../services/galleryOffer';
+import { withReadAuth } from '../services/vibeAuth';
+import { fetchBookmarks } from '../services/stations';
+import { IS_TV, IS_APPLE_TV } from '../utils/tv';
+import { fetchOccupancy } from '../services/sdrTypes';
+import AntennaBandNotice from '../components/AntennaBandNotice';
+import { parseAntennaBands, hasAntennaBands, type AntennaBands } from '../utils/antennaBands';
 
 // FM-DX Webserver tuner screen (v7). Single shared hardware tuner: server-side
 // demod + RDS, native MP3 audio. No waterfall — station/RDS panels fill the top,
@@ -146,20 +161,27 @@ let fmdxNoticeShownThisSession = false;
 export default function TunerScreen({ route, navigation }: Props) {
   const focusC = useNavFocus();   // ★ focus ring: white on green controls (Stuart, 2026-10-12)
   const { baseUrl, instanceName } = route.params;
+  /** ★★ b103 A VIBESERVER-HOSTED TEF6686 (SDRScreen hands it here on hwinfo radio.driver "tef"): the same screen, fed by
+   *  the VibeServer connection (VibeTefAdapter) and its Opus audio (LocalAudioPlayer) instead of FM-DX's /text + MP3.
+   *  Undefined for every FM-DX server — then nothing below changes. */
+  const vt = route.params.vibeTef;
+  /** What this device files per-receiver data under (the dial's names, AM sightings): the RADIO on a VibeServer. */
+  const storeBase = vt ? vt.radioBase : baseUrl;
   /* ★★ V12 TWO SERVERS AT ONCE — FM-DX TAKES PART TOO (Stuart, 2026-10-30: "FM-DX is probably the easiest to do all we
    *  need to do is add the option in the back button to connect a 2nd server"). Its MP3 is decoded natively into the MAIN
    *  player and only there, so an FM-DX side always has the main player: as server 2 it takes it and server 1 moves to
    *  the second voice FIRST (dualMix.attachSecond → dualServer.moveToAux) — decided on this FIRST RENDER, before any
    *  effect starts FM-DX's audio. Two FM-DX servers cannot pair (canPair): the second ends the first, as before. */
   const dualParams = useMemo(() => ({ ...route.params, serverType: 'fmdx' as const }), [route.params]);
-  const [dualSideId] = useState<string | null>(() => roleOnMount(dualParams as never, uuidv4));
+  // ★ b103 a VibeServer TEF takes no part in a pairing (its audio is the VibeServer pump, not FM-DX's MP3 player).
+  const [dualSideId] = useState<string | null>(() => (vt ? null : roleOnMount(dualParams as never, uuidv4)));
   /** ★ The listener this screen is — a side coming BACK (a swap, the server list's ‹ Back) is the same one, and adopts
    *  the adapter still playing (dualServer.takeParked), never a second session on the shared tuner. */
   const sessionUuid = useMemo(() => dualSideId
     ?? (typeof route.params.dualSide === 'string' && route.params.dualSide ? route.params.dualSide : null)
     ?? uuidv4(), [baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
   const dualShape = useDualShape();
-  const dualMyId = dualSupported && dualEligible(dualParams) ? sessionUuid : null;
+  const dualMyId = !vt && dualSupported && dualEligible(dualParams) ? sessionUuid : null;
   const dualIdRef = useRef<string | null>(null);
   dualIdRef.current = dualMyId;
   /** ★ How a recording made here is filed in Recordings: the server's name, else its host. */
@@ -211,11 +233,26 @@ export default function TunerScreen({ route, navigation }: Props) {
   // + storage debounced.
   const [dialStations, setDialStations] = useState<DialStation[]>([]);
   /** ★ What the dial DRAWS: a pinned placeholder PS labelled ("* RDS * (No Station Name)", 12-03); the stored names stay raw. */
-  const dialShown = useMemo(() => dialStations.map((d) => (psPlaceholder(d.name) && d.name.trim() ? { ...d, name: psDisplay(d.name) } : d)),
-                            [dialStations]);
+  /* ★★ b103 A VIBESERVER TEF: THE SERVER'S OWN STATION LIST ON THE DIAL (Stuart 12-06). The server learns every station
+   *  its TEF hears from RDS (bmLearn — the same store the web page's dial reads, GET /bookmarks) and the owner's saved
+   *  ones; that list names the dial, and wins a frequency over a name this device learned there (tefVibe.mergeServerDial).
+   *  Fetched on connect, and again — at most every 2 minutes — when a station is heard that the list has not got yet
+   *  (the server has just learned it). Never polled on a timer: the list can be hundreds of KB (stations.ts ETag note). */
+  const [serverDial, setServerDial] = useState<DialStation[]>([]);
+  const serverDialAt = useRef(0);
+  const refreshServerDial = useCallback(() => {
+    if (!vt) return;
+    serverDialAt.current = Date.now();
+    fetchBookmarks(vt.radioBase, vt.authSuffix ?? '')
+      .then((list) => { if (!destroyed.current) setServerDial(serverDialFrom(list)); })
+      .catch(() => {});
+  }, [vt?.radioBase, vt?.authSuffix]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dialMerged = useMemo(() => (vt ? mergeServerDial(serverDial, dialStations) : dialStations), [vt, serverDial, dialStations]);
+  const dialShown = useMemo(() => dialMerged.map((d) => (psPlaceholder(d.name) && d.name.trim() ? { ...d, name: psDisplay(d.name) } : d)),
+                            [dialMerged]);
   const dialMapRef = useRef<Map<number, DialStation>>(new Map());
   const dialFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const DIAL_KEY = dialKeyFor(baseUrl);
+  const DIAL_KEY = dialKeyFor(storeBase);
   // How stale a lastHeard has to get before a re-hear is worth a write. Without
   // this every RDS frame while parked on a station would rewrite the whole dial.
   const TOUCH_MS = 3600_000;
@@ -302,7 +339,17 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  renders the same two facts. Neither reachable → the limit stays UNKNOWN, which offers nothing on device alone. */
   const [limitInfo, setLimitInfo] = useState<{ known: boolean; limit: HzRange | null; device: string }>(
     { known: false, limit: null, device: '' });
+  /* ★★ b103 A VIBESERVER TEF: what the server says that FM-DX never does (VibeTefAdapter) — its reach, whether the
+   *  receiver's settings are the owner's here, whether it keeps a DX log. */
+  const [tefInfo, setTefInfo] = useState<VibeTefInfo | null>(null);
+  const tefLocked = !!tefInfo?.settingsLocked;
   useEffect(() => {
+    // ★★ A VibeServer TEF announces its reach itself (hwinfo ranges): THAT is the limit — the TEF device's AM and FM,
+    //    exactly (utils/fmdxBands.ts rule 1). No fm-dx.org directory, no index page to read.
+    if (vt) {
+      if (tefInfo?.reach) setLimitInfo({ known: true, limit: tefInfo.reach, device: 'tef' });
+      return;
+    }
     let live = true;
     (async () => {
       const d = await fmdxDirectoryEntry(baseUrl);
@@ -316,7 +363,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       if (live && page) setLimitInfo({ known: true, limit: page.limit, device: page.device });
     })().catch(() => {});
     return () => { live = false; };
-  }, [baseUrl]);
+  }, [baseUrl, tefInfo?.reach?.lo, tefInfo?.reach?.hi]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** The FM part of the owner's limit (a limit of 0.144–108 is 64–108 on the FM dial, not an 'EXTENDED 0.1' chip). */
   const declared = limitInfo.limit && limitInfo.limit.hi > FMDX_TUNE_LO
     ? { lo: Math.max(limitInfo.limit.lo, FMDX_TUNE_LO), hi: limitInfo.limit.hi } : null;
@@ -352,7 +399,7 @@ export default function TunerScreen({ route, navigation }: Props) {
   bandRef.current = { lo: declared ? fmLoFull : FMDX_TUNE_LO, hi: fmHi };
   /* ★★★ MW / SW (discussion #80): the AM range offered on this server — or null, and then NO band controls at all.
    *  The rule and its evidence are in utils/fmdxBands.ts; the LEARNED half is kept here per server. */
-  const AM_KEY = amKeyFor(baseUrl);
+  const AM_KEY = amKeyFor(storeBase);
   const [amLearned, setAmLearned] = useState<HzRange | null>(null);
   const amLearnedRef = useRef<HzRange | null>(null);
   const [liveAm, setLiveAm] = useState(false);
@@ -389,7 +436,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     (hz >= bandRef.current.lo && hz <= bandRef.current.hi)
     || (!!amRef.current && hz >= amRef.current.lo && hz <= amRef.current.hi), []);
   const clampFm = useCallback((hz: number) => clampToReach(hz, bandRef.current, amRef.current), []);
-  const EXT_KEY = extKeyFor(baseUrl);
+  const EXT_KEY = extKeyFor(storeBase);
   useEffect(() => {
     AsyncStorage.getItem(EXT_KEY).then((raw) => {
       if (destroyed.current || !raw) return;
@@ -492,7 +539,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   const region = deriveItuRegion(serverInfo?.lon);
   const regionRef = useRef(region);
   regionRef.current = region;
-  const bandSteps = curBand === 'fm' ? FM_STEPS : amSteps(curBand);
+  // ★ b103 a VibeServer TEF lands on 10 kHz and up on FM (tefVibe.tefFmSteps) — no 1 kHz key that tunes nowhere.
+  const bandSteps = curBand === 'fm' ? (vt ? tefFmSteps(FM_STEPS) : FM_STEPS) : amSteps(curBand);
   const bandStepRef = useRef<Partial<Record<FmdxBand, number>>>({});
   /** The STEP choice, remembered for the band it was made on. */
   const chooseStep = useCallback((sHz: number) => { bandStepRef.current[curBandRef.current] = sHz; setStep(sHz); }, []);
@@ -577,9 +625,9 @@ export default function TunerScreen({ route, navigation }: Props) {
     return out;
   }, [viewBand, dialShown, myBookmarks, eibiOn, eibiInReach, mwRange?.lo, mwRange?.hi, swRange?.lo, swRange?.hi]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** The RDS names this dial has learned, as the card's "ON THIS SERVER" list (tagged HEARD). */
-  const heardBookmarks = useMemo<ServerBookmark[]>(() => dialStations.map((d) => ({
+  const heardBookmarks = useMemo<ServerBookmark[]>(() => dialMerged.map((d) => ({
     name: psDisplay(d.name) || d.name, frequency: d.freqHz, mode: 'wfm', source: 'server' as const, manual: false,
-  })), [dialStations]);
+  })), [dialMerged]);
   /** The card's SEARCH: yours, what this dial has heard, and EiBi on MW / SW when it is on the device. */
   const searchList = useMemo<ServerBookmark[]>(() => {
     const mine: ServerBookmark[] = myBookmarks.map((b) => ({
@@ -788,7 +836,10 @@ export default function TunerScreen({ route, navigation }: Props) {
         if (!chatOpenRef.current && !own && !chatHiddenRef.current.has(name)) setChatUnread(true);
       },
     };
-    const backend = parked ?? createBackend('fmdx', baseUrl, uuid, cbs);
+    // ★★ b103 a VibeServer TEF: the VibeServer connection to its radio, reporting in FM-DX's shape (VibeTefAdapter).
+    const backend = parked ?? (vt
+      ? new VibeTefAdapter(vt.radioBase, uuid, cbs, (i) => { if (!destroyed.current) setTefInfo(i); }, vt.authSuffix ?? '', vt.password)
+      : createBackend('fmdx', baseUrl, uuid, cbs));
     backendRef.current = backend;
     noteBackend(dualIdRef.current, backend);
     // ★ The main player is FM-DX's from here on — say whose, so a screen that goes away later cannot stop it.
@@ -918,13 +969,83 @@ export default function TunerScreen({ route, navigation }: Props) {
   const onToggleFavourite = useCallback(() => {
     getFavourites()
       .then((favs) => toggleFavourite(
-        { name: instanceName ?? baseUrl, url: baseUrl, serverType: 'fmdx' }, favs))
+        // ★ b103 a VibeServer TEF is favourited as the VibeServer it is (it opens here again from its hwinfo).
+        { name: instanceName ?? baseUrl, url: baseUrl, serverType: vt ? 'vibeserver' : 'fmdx' }, favs))
       .then((next) => setIsFavourite(next.some((f) => f.url === baseUrl)))
       .catch(() => {});
   }, [baseUrl, instanceName]);
 
   // The wrist draws the SAME dial, from the same memory.
-  useEffect(() => { watchProvider.sendStations(dialStations); }, [dialStations]);
+  useEffect(() => { watchProvider.sendStations(dialMerged); }, [dialMerged]);
+  // ★★ b103 the server's station list: on connect, and when a station it has not listed yet is on air (see serverDial).
+  useEffect(() => { if (vt && connected) refreshServerDial(); }, [vt, connected, refreshServerDial]);
+  useEffect(() => {
+    if (!vt || !st?.ps?.trim() || st.freqHz < FMDX_AM_TOP) return;
+    if (serverDial.some((d) => Math.abs(d.freqHz - st.freqHz) <= 5_000)) return;
+    if (Date.now() - serverDialAt.current < 120_000) return;
+    const t = setTimeout(refreshServerDial, 15_000);   // ★ give the server time to settle the name it just learned
+    return () => clearTimeout(t);
+  }, [vt, st?.ps, st?.freqHz, serverDial, refreshServerDial]);
+  // ★★ b103 the TEF's forced mono is the SERVER's (it may be the owner's choice): the Stereo key shows it.
+  const tefMono = vt ? (st as { mono?: boolean } | null)?.mono : undefined;
+  useEffect(() => { if (typeof tefMono === 'boolean') setForcedMono(tefMono); }, [tefMono]);
+  // ★★ b103 a server refusal (ask before tuning, an owner-only setting) is said, then goes — the connection is fine.
+  useEffect(() => {
+    if (!vt || !error || !connected) return;
+    const t = setTimeout(() => setError(null), 6000);
+    return () => clearTimeout(t);
+  }, [vt, error, connected]);
+  // ★★ b103 the owner changed this radio to something that is not a TEF: back to the receiver screen for it.
+  useEffect(() => {
+    if (!vt || !tefInfo?.notTef) return;
+    navigation.replace('SDR', {
+      baseUrl: vt.radioBase, instanceName, viewMode: route.params.viewMode, serverType: 'vibeserver', isLocal: true,
+      localHost: vt.host, localPort: vt.port, authSuffix: vt.authSuffix, password: vt.password,
+    });
+  }, [tefInfo?.notTef]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ b103 THE SERVER'S GALLERY / MAP / DX LOG KEYS (Stuart 12-06: "buttons somewhere for GALLERY / MAP / DX LOG where
+   *  applicable"). Each drawn only where the server has something behind it — AGENTS.md, no dead controls — by the same
+   *  tests the receiver screen uses: galleryOffer (anything in the gallery), airSeaOffer (aircraft, ships, sondes, VOR or
+   *  a feed — the standalone AIR & SEA map, no radio taken), and hwinfo `dxLog` for the DX log. Asked once per connection,
+   *  never polled. They open the app's own gallery overlay, AIR & SEA screen and DX-log overlay. */
+  const [galleryAvail, setGalleryAvail] = useState(false);
+  const [mapOffer, setMapOffer] = useState<AirSeaOffer | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [dxLogOpen, setDxLogOpen] = useState(false);
+  useEffect(() => {
+    if (!vt || !connected) return;
+    let live = true;
+    const door = baseUrl.replace(/\/+$/, '');
+    const get = async (path: string): Promise<any | null> => {
+      try { const r = await fetch(withReadAuth(`${door}${path}`, vt.authSuffix ?? ''), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
+      catch { return null; }
+    };
+    void galleryOffer(get).then((o) => { if (live) setGalleryAvail(!!o?.show); }).catch(() => {});
+    if (!IS_TV) void airSeaOffer(get).then((o) => { if (live) setMapOffer(o?.show ? o : null); }).catch(() => {});
+    return () => { live = false; };
+  }, [vt, connected, baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ b103 THE AERIAL, as the receiver screen shows it for every VibeServer radio: the owner's aerial line (`antenna` —
+   *  the door's "↑ …" under the radio) and its ranges / filters notice (AntennaBandNotice, "Outside this antenna's
+   *  range"). From the radio's own /vibeserver.json (fetchOccupancy), once per connection — as SDRScreen reads it. */
+  const [aerial, setAerial] = useState('');
+  const [antBands, setAntBands] = useState<AntennaBands | null>(null);
+  useEffect(() => {
+    if (!vt || !connected) return;
+    let live = true;
+    fetchOccupancy(vt.radioBase.replace(/\/+$/, '')).then((o) => {
+      if (!live) return;
+      setAerial(o?.antenna ?? '');
+      const b = parseAntennaBands(o?.antennaRanges, o?.antennaFilters);
+      setAntBands(hasAntennaBands(b) ? b : null);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [vt, connected]);
+  const dxLogAvail = !!vt && !!tefInfo?.dxLog;
+  const serverKeys = !!vt && (galleryAvail || !!mapOffer || dxLogAvail);
+  const openTefMap = useCallback(() => {
+    if (!vt) return;
+    openAirSeaScreen(navigation as never, { baseUrl, name: instanceName ?? '', authSuffix: vt.authSuffix ?? '', tab: mapOffer?.tab });
+  }, [vt, navigation, baseUrl, instanceName, mapOffer?.tab]);
 
   // ── Apple Watch: FM-DX is its own screen on the wrist (no spectrum to show). ──
   //    The crown is DISARMED there by default — this server has ONE receiver and
@@ -1181,7 +1302,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   const demodActions = useMemo(() => {
     // ★★ Stereo, cEQ and iMS are FM's (stereo pilot, the FM channel equaliser, FM multipath) — on MW / SW they would
     //    do nothing, so they are not there (AGENTS.md); the antenna choice stays.
-    const a: Array<{ label: string; run: () => void }> = curBand !== 'fm' ? [] : [
+    // ★★ b103 …nor on a VibeServer TEF whose settings are the owner's here (hwinfo ownerOnly "tefHw"): every press refused.
+    const a: Array<{ label: string; run: () => void }> = curBand !== 'fm' || tefLocked ? [] : [
       { label: 'Stereo', run: () => { const m = !forcedMono; setForcedMono(m); (backendRef.current as any)?.forceMono?.(m); } },
       { label: 'cEQ',    run: () => (backendRef.current as any)?.setEq?.(!st?.eq) },
       { label: 'iMS',    run: () => (backendRef.current as any)?.setIms?.(!st?.ims) },
@@ -1193,7 +1315,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     }
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand]);
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked]);
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1479,7 +1601,12 @@ export default function TunerScreen({ route, navigation }: Props) {
       body: 'Tap the frequency to type one in directly. Its BOOKMARKS tab saves what you are tuned to on this device, for this server or for every server, and searches your bookmarks, the stations this dial has heard and, on MW and SW, the EiBi schedule.',
       target: tourRef('freqBox') },
     { id: 'mode', title: 'The demodulator menu',
-      body: 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.',
+      // ★ b103 a VibeServer TEF whose settings are the owner's draws no menu (tefLocked) — the card says so, not the menu.
+      body: tefLocked
+        ? ((serverInfo?.antennas.length ?? 0) > 1
+          ? 'Tap the mode to choose the antenna. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.'
+          : 'The mode shows what the receiver is doing. On this VibeServer its stereo, cEQ and iMS settings belong to the owner, so there is no menu to open here.')
+        : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.',
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
       body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
@@ -1490,6 +1617,11 @@ export default function TunerScreen({ route, navigation }: Props) {
     { id: 'chat', title: 'One tuner, shared',
       body: 'Everyone on this server shares one tuner, so tuning moves it for every listener. The SHARED TUNER banner says whether anyone else is listening; if they are, ask in chat before you retune.',
       target: tourRef('chatBtn') },
+    // ★★ b103 only where the keys are drawn (a VibeServer TEF whose server has a gallery, map or DX log).
+    ...(serverKeys ? [{ id: 'serverKeys', title: 'This server’s gallery, map and DX log',
+      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged. Only the ones this server has are shown.',
+      target: tourRef('tefServerKeys'),
+      onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 }] : []),
     { id: 'back', title: 'Back to the servers',
       body: 'This is your Back button: it returns you to the server list, or, where it can, lets you listen to a second server alongside this one. The heart at the top favourites this server, and the ? up there replays this tour.',
       target: tourRef('menuBtn') },
@@ -1731,6 +1863,35 @@ export default function TunerScreen({ route, navigation }: Props) {
           </View>
         )}
 
+        {/* ★★ b103 the owner's aerial line — the door's own form ("↑ …"). */}
+        {!!vt && !!aerial && (
+          <Text style={styles.bandNote} numberOfLines={2}>{`\u2191 ${aerial}`}</Text>
+        )}
+
+        {/* ★★ b103 THIS SERVER'S GALLERY · MAP · DX LOG — a VibeServer TEF only, each only where the server has it. */}
+        {serverKeys && (
+          <View ref={tourRef('tefServerKeys')} collapsable={false} style={styles.bandRow}>
+            {galleryAvail && (
+              <TouchableOpacity ref={screenNavRef('tefGallery', () => setGalleryOpen(true))} style={styles.bandChip}
+                onPress={() => setGalleryOpen(true)} accessibilityLabel="Open this server's gallery" activeOpacity={0.7}>
+                <Text style={styles.bandChipText}>GALLERY</Text>
+              </TouchableOpacity>
+            )}
+            {!!mapOffer && (
+              <TouchableOpacity ref={screenNavRef('tefMap', openTefMap)} style={styles.bandChip}
+                onPress={openTefMap} accessibilityLabel="Open this server's air and sea map" activeOpacity={0.7}>
+                <Text style={styles.bandChipText}>MAP</Text>
+              </TouchableOpacity>
+            )}
+            {dxLogAvail && (
+              <TouchableOpacity ref={screenNavRef('tefDxLog', () => setDxLogOpen(true))} style={styles.bandChip}
+                onPress={() => setDxLogOpen(true)} accessibilityLabel="Open this server's DX log" activeOpacity={0.7}>
+                <Text style={styles.bandChipText}>DX LOG</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {!connected && !error && (
           paused
             ? <View style={{ alignItems: 'center', padding: 20, gap: 6 }}>
@@ -1746,6 +1907,12 @@ export default function TunerScreen({ route, navigation }: Props) {
           (which was clipping the island to 59px). onLayout feeds the ScrollView's
           bottom padding so nothing hides behind them. */}
       {/* ★ The station strip — the app's VTS, floating just above the island exactly as on the SDR screen. */}
+      {/* ★★ b103 a VibeServer TEF: "Outside this antenna's range" / the owner's filters, just above the station strip. */}
+      {!!vt && !!antBands && (
+        <AntennaBandNotice hz={displayFreq} bands={antBands}
+          port={serverInfo?.antennas.find((a) => a.id === st?.ant)?.name ?? null}
+          bottom={deckBottom + bottomH + 8 + (vtsH ? vtsH + 6 : 0)} />
+      )}
       <VTSBar notif={vtsNotif} bottom={deckBottom + bottomH + 8} serverType="fmdx" onHeight={setVtsH}
         freqLabel={curBand === 'fm' ? `${(displayFreq / 1e6).toFixed(3)} MHz` : fmtFmdxFreq(displayFreq)} />
       <Animated.View
@@ -1793,7 +1960,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         onFreqTap={() => setFreqModalOpen(true)}
         /* ★ On MW / SW the sheet holds only the antenna choice — no antennas, no sheet (a mode key that opens an empty
            box is a dead control). */
-        onModeTap={curBand === 'fm' || (serverInfo?.antennas.length ?? 0) > 1 ? () => setDemodOpen(true) : undefined}
+        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 ? () => setDemodOpen(true) : undefined}
         chatUnread={chatUnread}
         instanceHost={instanceName ?? 'FM-DX'}
         vfoNoInertia
@@ -1853,7 +2020,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         <Pressable style={styles.sheetBackdrop} onPress={() => setDemodOpen(false)}>
           <Pressable style={styles.sheet} onPress={() => {}}>
             <Text style={styles.sheetTitle}>DEMODULATOR</Text>
-            {curBand === 'fm' && (<>
+            {curBand === 'fm' && !tefLocked && (<>
             <OptToggle label="Stereo" on={!forcedMono} styles={styles} navOn={kbInUse && demodIdx === 0}
               onPress={() => { const m = !forcedMono; setForcedMono(m); (backendRef.current as any)?.forceMono?.(m); }} />
             <OptToggle label="cEQ" on={!!st?.eq} styles={styles} navOn={kbInUse && demodIdx === 1}
@@ -1972,6 +2139,45 @@ export default function TunerScreen({ route, navigation }: Props) {
         onHideUser={(name: string) => hideChatUser(name, myCallsign)}
         onShowHidden={showChatHidden}
       />
+      {/* ★★ b103 a VibeServer TEF: its gallery and DX log (the receiver screen's own overlays) and its Opus audio. */}
+      {!!vt && (<>
+        <GalleryOverlay
+          visible={galleryOpen}
+          base={vt.radioBase}
+          readAuth={vt.authSuffix ?? ''}
+          onClose={() => setGalleryOpen(false)}
+          /* ★ The gallery's MAP keys each open a live map behind a radio's waterfall — not on this screen: no key. */
+          onNodesMap={null} onNavtexMap={null} onShipMap={null} onDigiMap={null}
+        />
+        <DxLogOverlay
+          visible={dxLogOpen}
+          base={vt.radioBase}
+          readAuth={vt.authSuffix ?? ''}
+          alertsOn={false}
+          onAlerts={() => {}}
+          /* ★ An FM row tunes this receiver; a DAB row cannot (a TEF has no DAB) and is not tuned. */
+          onTune={(t) => { if (t.kind === 'fm') { setDxLogOpen(false); onConfirmFreq(t.hz); } }}
+          onClose={() => setDxLogOpen(false)}
+        />
+        {vt.port != null && (
+          <LocalAudioPlayer
+            port={vt.port}
+            /* ★★★ CONSTANT, ON PURPOSE. This socket forwards a `tune` whenever these change (audioTuneForward.ts) — tuning
+             *  here goes through the adapter (VibeServerWsClient.tune → the same pump), so the player must never say one
+             *  itself: the shared-dial contract (assertTune off, nothing to forward). */
+            frequency={0}
+            mode="wfm"
+            bandwidthLow={0}
+            bandwidthHigh={0}
+            instanceName={instanceName}
+            host={vt.host}
+            wsBase={vt.radioBase.replace(/^http/, 'ws').replace(/\/+$/, '')}
+            authSuffix={vt.authSuffix}
+            sessionId={sessionUuid}
+            assertTune={false}
+          />
+        )}
+      </>)}
       {tunerTour.overlay}
     </SafeAreaView>
   );
