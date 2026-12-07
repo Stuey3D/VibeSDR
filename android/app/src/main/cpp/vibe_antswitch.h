@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -61,7 +62,14 @@ private:
                     case 'b': out += '\b'; break; case 'f': out += '\f'; break;
                     case 'u': {                                   // BMP only, to UTF-8; enough for device names
                         if (i_ + 4 > t_.size()) return false;
-                        unsigned cp = unsigned(std::stoul(t_.substr(i_, 4), nullptr, 16)); i_ += 4;
+                        unsigned cp = 0;   // ★ 103-2: four hex digits or the string is refused — std::stoul threw on "zzzz"
+                        for (int k = 0; k < 4; ++k) {
+                            const char h = t_[i_ + k];
+                            const int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                            if (d < 0) return false;
+                            cp = cp * 16 + unsigned(d);
+                        }
+                        i_ += 4;
                         if (cp < 0x80) out += char(cp);
                         else if (cp < 0x800) { out += char(0xC0 | (cp >> 6)); out += char(0x80 | (cp & 0x3F)); }
                         else { out += char(0xE0 | (cp >> 12)); out += char(0x80 | ((cp >> 6) & 0x3F)); out += char(0x80 | (cp & 0x3F)); }
@@ -105,6 +113,11 @@ private:
         else if (lit("true")) { v.kind = Json::Bool; v.b = true; ok = true; }
         else if (lit("false")) { v.kind = Json::Bool; ok = true; }
         else if (lit("null")) { v.kind = Json::Null; ok = true; }
+        /* ★★ 103-2 printf's words for a figure that is not a number (a DX log written with them was refused WHOLE and then
+         *  overwritten — the TEF's, twice). Not JSON, but one odd figure must not cost a file: read as a number. */
+        else if (lit("nan") || lit("-nan")) { v.kind = Json::Num; v.n = std::nan(""); ok = true; }
+        else if (lit("inf") || lit("Infinity")) { v.kind = Json::Num; v.n = HUGE_VAL; ok = true; }
+        else if (lit("-inf") || lit("-Infinity")) { v.kind = Json::Num; v.n = -HUGE_VAL; ok = true; }
         else {
             size_t start = i_;
             while (i_ < t_.size() && (std::isdigit((unsigned char)t_[i_]) || t_[i_] == '-' || t_[i_] == '+' || t_[i_] == '.' || t_[i_] == 'e' || t_[i_] == 'E')) ++i_;
@@ -114,8 +127,11 @@ private:
         return ok;
     }
 };
-inline bool parseJson(const std::string& text, Json& out) {
-    if (text.size() > 65536) return false;
+/** ★ 64 KB by default: a request body or a small config. ★★★ 103-2 a caller reading its OWN growing file says how much it
+ *  allows — the DX log borrowed this parser and a TEF's log passed 64 KB within hours, so every restart refused the
+ *  whole log and the next flush wrote an empty one over it (Stuart 12-07, the Beast: 112 KB and 94 KB lost). */
+inline bool parseJson(const std::string& text, Json& out, size_t maxBytes = 65536) {
+    if (text.size() > maxBytes) return false;
     return Parser(text).parse(out);
 }
 

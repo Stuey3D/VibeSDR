@@ -7631,7 +7631,15 @@ static void dxLogLoadLocked() {
         LOGI("DX log: %zu entries from %s", g_dxLog.size(), g_dxLogPath.c_str());
     } else {
         g_dxLog = vibe::dx::Log((int64_t)time(nullptr));
-        if (!text.empty()) LOGE("DX log: %s is not a DX log (%zu bytes) — starting a new one", g_dxLogPath.c_str(), text.size());
+        /* ★★★ 103-2 NEVER WRITE OVER A LOG WE COULD NOT READ (Stuart 12-07: the TEF's log "reset back to 24 hours and only
+         *  shows one station" — refused at 15:30 and again at 21:15, and each time the next flush wrote an empty log over
+         *  it). It is moved aside first, kept beside the new one for the owner and for us to see what broke it. */
+        if (!text.empty()) {
+            const std::string aside = g_dxLogPath + ".bad-" + std::to_string((long long)time(nullptr));
+            const bool kept = std::rename(g_dxLogPath.c_str(), aside.c_str()) == 0;
+            LOGE("DX log: %s could not be read (%zu bytes) — %s; starting a new one", g_dxLogPath.c_str(), text.size(),
+                 kept ? ("kept as " + aside).c_str() : "could NOT be moved aside");
+        }
     }
 }
 /** ★ Written whole to a temp file and renamed over the old one, so a power cut leaves the previous log intact. */

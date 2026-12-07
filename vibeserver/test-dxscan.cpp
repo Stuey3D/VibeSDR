@@ -638,5 +638,50 @@ int main() {
     }
 
     std::printf("\n%d passed, %d failed\n", pass, fail);
+    std::printf("── 103-2 a figure that is not a number never costs the log (the TEF's, Beast 12-07) ──\n");
+    {
+        Log log(T0);
+        const int64_t t = T0 + 100;
+        // a TEF hit whose level was not a number: its SNR (level − floor) is NaN too
+        log.commitFm(87500, 89400, 88450, 100, { fm(88600, 0xC0DE, "NANTEST", 8, true, std::nan(""), std::nan(""), true),
+                                                 fm(89100, 0xC1AB, "GOOD FM", 8, true, -40, 30, true) }, t);
+        const std::string file = log.toFileJson();
+        ok(file.find("nan") == std::string::npos && file.find("inf") == std::string::npos, "the file holds no nan / inf");
+        Log back(T0);
+        ok(back.fromFileJson(file), "★ and loads back");
+        ok(back.findKey(fmKey(0xC1AB, 89100)) != nullptr, "…with its stations (GOOD FM)");
+        // a file already written with them (b103's) is read, not refused whole
+        std::string old = file;
+        const size_t at = old.find("\"peakSnrDb\":");
+        if (at != std::string::npos) { const size_t e = old.find_first_of(",}", at); old.replace(at, e - at, "\"peakSnrDb\":nan"); }
+        ok(at != std::string::npos && Log(T0).fromFileJson(old), "★ a file holding `nan` is still read");
+        std::string old2 = file;
+        const size_t at2 = old2.find("\"presence\":");
+        if (at2 != std::string::npos) { const size_t e = old2.find_first_of(",}", at2); old2.replace(at2, e - at2, "\"presence\":-inf"); }
+        ok(at2 != std::string::npos && Log(T0).fromFileJson(old2), "…and one holding `-inf`");
+        ok(!Log(T0).fromFileJson("{\"v\":1,\"entries\":[{\"ps\":\"\\uzzzz\"}]}"), "a bad \\u escape is refused, not thrown");
+    }
+    std::printf("── 103-2 A LOG OVER 64 KB LOADS (the root cause: the shared parser's request cap refused the TEF's 94 KB log) ──\n");
+    {
+        Log log(T0);
+        int64_t t = T0;
+        for (int sweep = 0; sweep < 6; ++sweep) {
+            for (int lo = 87500; lo < 108000; lo += 2000) {
+                std::vector<FmHit> hits;
+                for (int k = lo; k < lo + 2000; k += 100) {
+                    char ps[16]; std::snprintf(ps, sizeof ps, "ST%05d", k);
+                    hits.push_back(fm(k, (uint16_t)(0xC000 + k / 100), ps, 8, true, -40, 30, true));
+                }
+                log.commitFm(lo, lo + 1900, lo + 950, 100, hits, t);
+                t += 120;
+            }
+            t += 3600;
+        }
+        const std::string file = log.toFileJson();
+        ok(file.size() > 65536, "the log is over 64 KB (" + std::to_string(file.size()) + " bytes, " + std::to_string(log.size()) + " stations)");
+        Log back(T0);
+        ok(back.fromFileJson(file) && back.size() == log.size(), "★★★ and loads back whole (" + std::to_string(back.size()) + " stations)");
+    }
+
     return fail ? 1 : 0;
 }

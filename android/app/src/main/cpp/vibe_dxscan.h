@@ -47,6 +47,11 @@
 namespace vibe {
 namespace dx {
 
+/** ★★★ 103-2 (Stuart 12-07: the TEF's DX log "reset back to 24 hours and only shows one station"). printf writes a NaN
+ *  or an infinity as `nan` / `inf`, which is not JSON: the loader refused the whole file and the next flush wrote an empty
+ *  log over it — twice on the Beast (112 KB at 15:30, 94 KB at 21:15). A figure that is not a number is written as `d`. */
+inline double finOr(double x, double d) { return std::isfinite(x) ? x : d; }
+
 using Json = vibe::antswitch::Json;
 
 // ── limits ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -677,10 +682,10 @@ public:
             }
         }
         std::snprintf(b, sizeof b, ",\"firstHeard\":%lld,\"lastHeard\":%lld,\"timesHeard\":%d,\"presence\":%.3f,\"openings\":%zu,\"live\":%s",
-                      (long long)e.firstHeard, (long long)e.lastHeard, e.timesHeard, e.presence, e.openings.size(), liveNow(e) ? "true" : "false");
+                      (long long)e.firstHeard, (long long)e.lastHeard, e.timesHeard, finOr(e.presence, 0), e.openings.size(), liveNow(e) ? "true" : "false");
         j += b;
-        if (e.peakLevelDb > -199) { std::snprintf(b, sizeof b, ",\"peakLevelDb\":%.1f", e.peakLevelDb); j += b; }
-        std::snprintf(b, sizeof b, ",\"peakSnrDb\":%.1f", e.peakSnrDb); j += b;
+        if (std::isfinite(e.peakLevelDb) && e.peakLevelDb > -199) { std::snprintf(b, sizeof b, ",\"peakLevelDb\":%.1f", e.peakLevelDb); j += b; }
+        std::snprintf(b, sizeof b, ",\"peakSnrDb\":%.1f", finOr(e.peakSnrDb, 0)); j += b;
         if (!e.promoted.empty()) j += ",\"promoted\":\"" + esc(e.promoted) + "\"";
         if (e.bmLocal && e.cls == Cls::Local) j += ",\"inBookmarks\":true";   // ★ a local handed to the discovered bookmarks
         if (withOpenings) {
@@ -688,9 +693,9 @@ public:
             for (size_t i = e.openings.size(); i-- > 0;) {   // newest first
                 const Opening& o = e.openings[i];
                 std::snprintf(b, sizeof b, "%s{\"start\":%lld,\"end\":%lld,\"detections\":%d,\"peakSnrDb\":%.1f",
-                              i + 1 == e.openings.size() ? "" : ",", (long long)o.start, (long long)o.end, o.detections, o.peakSnrDb);
+                              i + 1 == e.openings.size() ? "" : ",", (long long)o.start, (long long)o.end, o.detections, finOr(o.peakSnrDb, 0));
                 j += b;
-                if (o.peakLevelDb > -199) { std::snprintf(b, sizeof b, ",\"peakLevelDb\":%.1f", o.peakLevelDb); j += b; }
+                if (std::isfinite(o.peakLevelDb) && o.peakLevelDb > -199) { std::snprintf(b, sizeof b, ",\"peakLevelDb\":%.1f", o.peakLevelDb); j += b; }
                 if (!o.services.empty()) {
                     j += ",\"services\":[";
                     for (size_t s = 0; s < o.services.size(); ++s) j += (s ? ",\"" : "\"") + esc(o.services[s]) + "\"";
@@ -854,7 +859,8 @@ public:
     /** Load a file written by toFileJson. @return false on anything unreadable (the caller starts a fresh log). */
     bool fromFileJson(const std::string& text) {
         Json j;
-        if (!vibe::antswitch::parseJson(text, j) || j.kind != Json::Obj) return false;
+        // ★★★ 103-2 the file's own size limit (the loader reads up to 32 MB), not the parser's 64 KB request default
+        if (!vibe::antswitch::parseJson(text, j, size_t(32) << 20) || j.kind != Json::Obj) return false;
         auto num = [](const Json& o, const char* k, double d) { const Json* v = o.get(k); return v && v->kind == Json::Num ? v->n : d; };
         auto bo  = [](const Json& o, const char* k, bool d) { const Json* v = o.get(k); return v && v->kind == Json::Bool ? v->b : d; };
         entries_.clear(); byKey_.clear(); alerts_.clear(); remapIds_.clear(); dirty_ = false;
