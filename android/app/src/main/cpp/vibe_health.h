@@ -701,7 +701,15 @@ struct Sampler {
         /* ★★★ THE RUN QUEUE — threads that are READY and waiting for a core. This is the most
          *  direct proxy there is for "something is being starved": a load average above the core
          *  count means somebody is always queueing, whatever the percentages look like. */
+#ifdef __APPLE__
+        /* ★★★ 103-2 NO RUN QUEUE ON A MAC (Stuart 12-07, the M1 Air: "going red on the CPU when there is no issue").
+         *  macOS's load average counts every briefly-runnable thread: 285 decoders waking every few ms read load 17 on
+         *  8 cores = 212 % → score 80 and the ≥200 % force to HIGH, on a machine 38 % busy, 63 °C, unthrottled, audio
+         *  clean. There the pill is machine CPU use + dropped IQ (the radio's own samples lost) + a clock cap. */
+        const double loadRatio = -1;
+#else
         const double loadRatio = (s.haveLoad && s.cores > 0) ? 100.0 * s.load1 / s.cores : -1;
+#endif
         double pressure = cpu;
         if (cpu >= 0 && hottest >= 0) {
             /* ★ How little room there is to move work off that core. At an idle machine the hottest
@@ -788,7 +796,11 @@ struct Sampler {
             // ★ Loaded = a saturated machine OR a sustained run queue (see queueSaturated); when it
             //   is the queue, every core has work waiting, so a core at 60 % is not idling by design.
             const double busy = detail::loadedCpuPct(s.cpuPct, s.cpuIsProcess, cpu);
+#ifdef __APPLE__
+            const bool queued = false;   // ★ 103-2: no Linux run queue on a Mac (see loadRatio above)
+#else
             const bool queued = detail::queueSaturated(s.haveLoad, s.load1, s.cores, busy);
+#endif
             FwClock fw;
             if (s.haveFw) { fw.ok = true; fw.kHz = s.cpuKHz; fw.maxKHz = s.fwMaxKHz; fw.throttled = s.fwThrottled; }
             vibethermal::monitor().notePiBits(s.haveFw ? s.fwThrottled : -1);   // ★ b101: the Pi's active throttle flag
