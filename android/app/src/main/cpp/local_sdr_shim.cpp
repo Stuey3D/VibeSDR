@@ -26442,7 +26442,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★ b103 (Stuart 12-07, listening: "could do with ramping up on weaker signals a little earlier"): the window moved
             //    up 10 dBf on FM (15 → 45) and 5 on AM (25 → 55), so a middling station already gets some NR; a local at
             //    ≥ 45 dBf (Heart 64) still gets none
-            const double lo = st.fm ? 15.0 : 25.0, hi = st.fm ? 45.0 : 55.0;
+            //    Then (Stuart 12-07: "taking out a bit too much on moderate stations around 28-30"): FM's top back to 40 dBf — the
+            //    weak end kept at 15 (8 dB, full NR), 29 dBf now reads 21 dB (was 19), fully backed off from 40 dBf (was 45)
+            const double lo = st.fm ? 15.0 : 25.0, hi = st.fm ? 40.0 : 55.0;
             tefSnrDb_.store((float)std::max(0.0, std::min(60.0, 8.0 + (st.level - lo) * 24.0 / (hi - lo))), std::memory_order_relaxed);
             tefQuiet_.store(st.fm && st.level >= hi, std::memory_order_relaxed);
         }
