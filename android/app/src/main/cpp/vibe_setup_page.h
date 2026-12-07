@@ -3974,7 +3974,9 @@ function tefRawMeters() {
   }, 80);
 }
 if ($("tefLiveVol")) $("tefLiveVol").addEventListener("input", () => { tefLiveAudioCtx(); if (tefRaw.gain) tefRaw.gain.gain.value = ($("tefLiveVol").value / 100) ** 2; });
-document.addEventListener("pointerdown", () => { if (tefRaw.ac && tefRaw.ac.state === "suspended") tefRaw.ac.resume().catch(() => {}); }, true);
+// ★ b103 (Stuart 12-07: "cant hear anything but its working" — opened on load, so no player existed to resume): any press while
+//   the live path is shown MAKES the player as well as resuming it
+document.addEventListener("pointerdown", () => { if (!$("tefLiveBox").hidden) tefLiveAudioCtx(); }, true);
 /** ★ b103: this radio is one the server is running (its /vibeserver/radios list) — a radio still being added is not. */
 async function tefRadioListed(serial) {
   try { const dir = await (await fetch("/vibeserver/radios", {cache: "no-store"})).json(); return (dir.radios || []).some((x) => x.serial === serial); }
