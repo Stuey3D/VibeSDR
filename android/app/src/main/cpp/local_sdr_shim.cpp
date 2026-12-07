@@ -12190,6 +12190,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const vibedsp::RxPipeline::Mode m = rxModeDial();
         if ((int)m != t.mode || rxBwHz != t.bw) { t.mode = (int)m; t.bw = rxBwHz; t.rx->setTune(0.0, m, rxBwHz); }
         t.rx->copyListenerSettings(rx);
+        t.rx->setBinauralPair(g_vsSharedExtras.load(std::memory_order_relaxed) && sharedBinAmMode_.load(std::memory_order_relaxed));   // ★★★ 103-2
         if (m == vibedsp::RxPipeline::Mode::WFM) t.rx->setNoiseBlanker(!rx.noiseBlanker());
         else                                     t.rx->setNoiseBlankerHf(!rx.noiseBlankerHf());
         t.rx->feed(x, n);
@@ -15375,6 +15376,46 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         sockProto.erase(sk); sockSession.erase(sk); sockBrowser.erase(sk); sockSince.erase(sk);
         nrSideSocks_.erase(sk);   // ★ b101 client NR
         askRankLeaveLocked(sk, Impl::nowSecs());
+    }
+    /** ★★★ 103-2 EVERYBODY ON THIS RADIO, for the machine-wide one-radio rule (Stuart 12-07, the Beast: refused on the RX888
+     *  as "already listening on TEF6686" 55 minutes after he left it). The record used to hold ONE key — the last NEW occupant
+     *  — and was cleared only when THAT session's sockets all went. On a SHARED radio the last arrival is not the only
+     *  listener: he joined after a listener in the Netherlands, became the record, left, and the record (still his key) was
+     *  refreshed every second for as long as the other listener stayed. Now the record is the set of keys of every socket
+     *  registered here, rebuilt on every admission and every close, so it says exactly who is on, never who arrived last.
+     *  Tab-separated on line 1 (a key is an address or "b:<browser id>"; one holding a tab or a line break is dropped).
+     *  clientMtx HELD; returns what to publish with occPublish() once it is released. */
+    std::string occKeysLocked() {
+        // ★ Only a session that is LISTENING (an admitted, open audio socket) — a visitor waiting in this radio's queue, or
+        //   one being refused, is registered in sockSession too and must stay free to take another radio meanwhile.
+        std::set<std::string> live;
+        for (const auto& a : allAudioSocksLocked()) {
+            auto it = sockSession.find(a.get());
+            if (it != sockSession.end() && !it->second.empty()) live.insert(it->second);
+        }
+        // ★ Per session: its browser / install id where ANY of its sockets sent one ("b:…"), its address only where none
+        //   did — a socket opened before the app's id loaded must not put the bare address in, or a housemate on the same
+        //   router would be refused another radio (test-server-listener-id: two installs, one address = two listeners).
+        std::map<std::string, std::set<std::string>> bySes;
+        for (const auto& kv : sockSession) {
+            if (!kv.first || !live.count(kv.second)) continue;
+            std::string k = turnKeyLocked(kv.first, kv.first->peerAddress());
+            if (k.empty() || k.find_first_of("\t\r\n") != std::string::npos) continue;
+            bySes[kv.second].insert(std::move(k));
+        }
+        std::set<std::string> ks;
+        for (auto& sv : bySes) {
+            bool hasB = false;
+            for (const auto& k : sv.second) if (k.rfind("b:", 0) == 0) { hasB = true; break; }
+            for (const auto& k : sv.second) if (!hasB || k.rfind("b:", 0) == 0) ks.insert(k);
+        }
+        std::string out;
+        for (const auto& k : ks) { if (!out.empty()) out += '\t'; out += k; }
+        return out;
+    }
+    static void occPublish(const std::string& keys) {
+        { std::lock_guard<std::mutex> ol(g_occMtx); g_occHeldIp = keys; }
+        occWrite(keys);
     }
     static std::string kickedMsg(int secs) {
         return "{\"type\":\"kicked\",\"secs\":" + std::to_string(secs) + "}";
@@ -24859,12 +24900,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         struct Want { bool nr = false, notch = false, au = false, hiss = false, iq = false, unhet = false, mains = false, bam = false; float st = 0.5f; int mainsHz = 50; };
         /* ★★ b102 BINAURAL AM ON A SHARED DIAL: the dial's pipeline makes the pair beside the mono (RxPipeline::setBinauralPair,
          *  in a Binaural AM mode while the owner's extras are on — re-asserted here each block, a no-op unless it changed).
-         *  The pair is valid inside this callback only — which this is. The NB twin (src) has none: its listeners get mono. */
+         *  The pair is valid inside this callback only — which this is. ★★★ 103-2 the NB twin (src) makes its own (below). */
         const float* pairP = nullptr;
         int pairN = 0;
         if (!src) {
             rx.setBinauralPair(g_vsSharedExtras.load(std::memory_order_relaxed) && sharedBinAmMode_.load(std::memory_order_relaxed));
             pairP = rx.binauralPair(pairN);
+        } else {
+            /* ★★★ 103-2 THE NB TWIN MAKES ITS OWN PAIR (Stuart 12-07, Mac on the Lenovo's shared RSP1A: "binaural AM not
+             *  working"). A listener with the OTHER blanker setting is played the twin, which never made a pair — their
+             *  Binaural AM key read ON and they heard mono. The twin is asked for one in nbTwinFeed (the same rule as the dial's,
+             *  above) and its pair is used here, valid inside this callback as the dial's is. */
+            pairP = src->binauralPair(pairN);
         }
         const bool pairOk = pairP && pairN == count && ch == 1 && !audioForceMono.load();
         const int iqSide = sharedIqSide_.load(std::memory_order_relaxed);   // ★★ b101 Binaural I/Q: 0 = not this mode
@@ -24986,7 +25033,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     fs.nr->setChannelSnrDb(tag.side.snrDb);
                     {   // ★★ b102 Binaural AM: never stack with the coherence filter — its gain on these ears (none on AM stereo)
                         int gk = 0;
-                        const float* gc = gr.w.bam ? rx.binauralPairCoherenceGain(gk) : srcRx.binauralCoherenceGain(gk);
+                        const float* gc = gr.w.bam ? srcRx.binauralPairCoherenceGain(gk) : srcRx.binauralCoherenceGain(gk);
                         fs.nr->setPriorGain(gc, gk, !rx.binauralCoherenceHissOnly());   // the side blend: credit only, no cap
                     }
                     if (gr.w.bam) binauralMidNr(*fs.nr, fs.nrMid, L.data(), R.data(), 1, count);   // ★★★ b102 (AM stereo: linked)
@@ -36583,6 +36630,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //     queue: there is no slot to wait for — the visitor is holding one themselves, and
             //     a countdown to nothing would be a lie. Closing one radio frees them instantly.
             if (!elsewhereOn.empty() && !override_) {
+                /* ★★★ 103-2 AND FORGET THE REFUSED SOCKET, as every other refusal does (forgetRefusedSockLocked, 2026-11-01).
+                 *  This one never did: its sockBrowser / sockSession entries stayed behind, so the same listener's NEXT try
+                 *  here was refused as "this radio, in another tab" — by their own earlier refusal (found by
+                 *  test-server-listener-id's shared-radio case, Stuart 12-07 locked out of the Beast). clientMtx held. */
+                forgetRefusedSockLocked(sock.get());
                 LOGI("%s WS refused — [%s] is already listening on %s (one per listener)",
                      isAudio ? "audio" : "spectrum", sock->peerAddress().c_str(), elsewhereOn.c_str());
                 const std::string msg = std::string("{\"type\":\"elsewhere\",\"radio\":\"")
@@ -36631,10 +36683,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // socket of the same session would be a quiet bug nobody would ever see.
             const bool newOccupant = (occupantSession != me);
             if (newOccupant) {
-                // ★ Tell the rest of the machine who holds this radio, so the OTHER radios can
-                //   refuse the same address. See occHeldElsewhere.
-                { std::lock_guard<std::mutex> ol(g_occMtx); g_occHeldIp = occKeyFor(browser, sock->peerAddress()); }
-                occWrite(occKeyFor(browser, sock->peerAddress()));
                 // ★★★ NOT nowSecs() — see turnStartForLocked. A reload made a new session id and
                 //     this line handed it a brand-new half hour.
                 occupantTurnKey = turnKeyLocked(sock.get(), sock->peerAddress());
@@ -36657,6 +36705,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!newOccupant && occupantAgent.empty() && !userAgent.empty())
                 occupantAgent = userAgent;
             occupantSession = me;   // claim (or re-affirm) the slot for this client
+            // ★ Tell the rest of the machine who is on this radio, so the OTHER radios can refuse the same listener
+            //   (occHeldElsewhere). ★★★ 103-2 EVERY admitted socket republishes the whole set (occKeysLocked).
+            occPublish(occKeysLocked());
             // ★ A NEW CLIENT IS NOT THE ADMIN. Clearing here means an unlock cannot outlive the
             // session that earned it and be inherited by whoever connects next.
             // ★★★ ...UNLESS THEY PROVED THEY ARE. A client that arrives holding a valid admin
@@ -38153,8 +38204,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             sessionAudio.erase(logAudioSess);
         }
         // ★ And release the machine-wide claim, so this address may take another radio at once.
-        if (bothGone) { { std::lock_guard<std::mutex> ol(g_occMtx); g_occHeldIp.clear(); }
-                        occWrite(""); }
+        // ★★★ 103-2 republished on EVERY close: whoever is still registered, empty when nobody is (occKeysLocked)
+        (void)bothGone;
+        { std::string keys; { std::lock_guard<std::mutex> lk(clientMtx); keys = occKeysLocked(); } occPublish(keys); }
         outboxClose(sock);   // drain, then close — see outboxClose()
         /* ★★★ AND NOW, OUTSIDE clientMtx, WHAT THE CHANNEL'S FATE NEEDS.
          *  • The raw IQ port dies with the SPECTRUM socket, kept channel or not — it is the
@@ -50488,6 +50540,13 @@ static void occWrite(const std::string& ip) {
 }
 
 void LocalSdrShim::refreshOccupancy() {
+    /* ★★★ 103-2 the heartbeat REBUILDS the set (occKeysLocked), so an audio socket admitted just after the admission
+     *  publish, or one that went without a clean close, is right within a second. Nobody on: the record is removed. */
+    if (p) {
+        std::string keys; { std::lock_guard<std::mutex> lk(p->clientMtx); keys = p->occKeysLocked(); }
+        Impl::occPublish(keys);
+        return;
+    }
     std::string ip; { std::lock_guard<std::mutex> lk(g_occMtx); ip = g_occHeldIp; }
     if (!ip.empty()) occWrite(ip);
 }
@@ -50524,14 +50583,23 @@ static std::string occHeldElsewhere(const std::string& ip) {
         if (e->d_name[0] == '.' || e->d_name == serial) continue;
         FILE* f = fopen((base + "/" + e->d_name).c_str(), "r");
         if (!f) continue;
-        char cip[128] = {0}, cts[64] = {0}, clabel[160] = {0};
+        static thread_local char cip[16384]; cip[0] = 0;   // ★★★ 103-2 line 1 = every key on that radio, tab-separated
+        char cts[64] = {0}, clabel[160] = {0};
         if (fgets(cip, sizeof cip, f) && fgets(cts, sizeof cts, f)) {
             fgets(clabel, sizeof clabel, f);
             std::string sip(cip), sts(cts), slabel(clabel);
             while (!sip.empty() && (sip.back()=='\n'||sip.back()=='\r')) sip.pop_back();
             while (!slabel.empty() && (slabel.back()=='\n'||slabel.back()=='\r')) slabel.pop_back();
             const long long ts = atoll(sts.c_str());
-            if (sip == ip && (vsNowEpoch() - ts) <= 15) {
+            bool on = false;
+            for (size_t a = 0; a <= sip.size() && !on; ) {
+                const size_t b = sip.find('\t', a);
+                const size_t e = b == std::string::npos ? sip.size() : b;
+                on = sip.compare(a, e - a, ip) == 0 && e - a == ip.size();
+                if (b == std::string::npos) break;
+                a = b + 1;
+            }
+            if (on && (vsNowEpoch() - ts) <= 15) {
                 ++held;
                 if (found.empty()) found = slabel.empty() ? std::string("another radio") : slabel;
             }

@@ -197,6 +197,26 @@ try {
       //   the address rule, exactly as with none.
       const [j1, j2] = await bothRadios(M, APP, 'bad!id', 'bad!id');
       ok(j1.result === 'in' && j2.result === o2.result, `an id the server ignores changes nothing ("${j2.result}")`);
+      // ★★★ 103-2 A SHARED RADIO HAS SEVERAL LISTENERS (Stuart 12-07, the Beast: refused on the RX888 as "already listening
+      //     on TEF6686" 55 minutes after he left it — the record held only the LAST arrival, and a listener who stayed kept it
+      //     alive). Someone stays on A; Stuart joins A, leaves, and must get B; the one still on A must still be refused B.
+      if (blocked) {
+        const stayBid = id(), meBid = id();
+        const stay = await listen(APP, M.A, id(), stayBid);
+        await sleep(1200);
+        const me = await listen(APP, M.A, id(), meBid);
+        await sleep(1500);
+        const meOnB = await listen(APP, M.B, id(), meBid);
+        ok(stay.result === 'in' && me.result === 'in' && meOnB.result === 'elsewhere:Radio A', `two on A: the later one is refused B while on A ("${meOnB.result}")`);
+        await leave(meOnB, me);
+        await sleep(2500);   // ★ republished on the close, and by the 1 s heartbeat
+        const meBack = await listen(APP, M.B, id(), meBid);
+        ok(meBack.result === 'in', `★★★ …and gets B once they have left A, though someone else is still on A ("${meBack.result}")`);
+        const stayOnB = await listen(APP, M.B, id(), stayBid);
+        ok(stayOnB.result === 'elsewhere:Radio A', `the one still on A is still refused B ("${stayOnB.result}")`);
+        await leave(meBack, stayOnB, stay);
+        await M.settle();
+      }
     } finally { M.stop(); await sleep(400); }
   }
 } catch (e) { fail++; console.log(`   FAIL ${e?.stack || e}`); }
