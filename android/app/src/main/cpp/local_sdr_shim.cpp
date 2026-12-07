@@ -26431,7 +26431,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if ((what & ~(unsigned)tef::TefSource::kSignal) || t - tefStatusAt >= 0.2) {
             tefStatusAt = t;
             const std::string j = tefStatusJson();
-            for (auto& c : allSpecClients()) if (c && c->isOpen()) sendText(c, j);
+            // ★★ b103 (Stuart 12-07: "on FM it's pinned to 75"): FM is stereo, so its NR runs HERE, per listener — and its live
+            //    strength rides the SDRs' spectrum `sig` frames, which a TEF never sends. Each listener's status carries its own.
+            for (auto& c : allSpecClients()) {
+                if (!c || !c->isOpen()) continue;
+                const float live = sharedFxPerListener() ? fxLiveFor(c.get()) : -1.0f;
+                if (live >= 0.0f && j.size() > 1 && j.back() == '}') {
+                    char x[32]; std::snprintf(x, sizeof x, ",\"nrLive\":%.3f}", (double)live);
+                    sendText(c, j.substr(0, j.size() - 1) + x);
+                } else sendText(c, j);
+            }
         }
         // ★ RDS: looked at twice a second, sent only when it changed.
         if (t - tefRdsAt >= 0.5 || (what & tef::TefSource::kFreq)) {

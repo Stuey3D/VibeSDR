@@ -2284,7 +2284,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     /* ★★★ AN ICOM'S STATUS LINE. The S-meter repaints the meter only; any other change (mode, FIL, TX, link,
      *  span, scope mode/rate) is merged into the radio and repaints the panel and the banner. */
     // ★★ A TEF6686's state and RDS detail (tefUi.ts); the S-meter beside the controls repaints from it.
-    onTefStatus: (m) => { tefOnStatus(m); mobileUi?.paintSignal(); },
+    onTefStatus: (m) => { tefOnStatus(m); mobileUi?.paintSignal(); const v = Number((m as { nrLive?: unknown }).nrLive); tefNrSrv = Number.isFinite(v) && (m as { nrLive?: unknown }).nrLive != null ? v : NaN; tefNrSrvAt = Date.now(); },
     // ★★ b103 (Stuart 12-07: "any RDS learnt after the scan, by a user or the DX Log, updates the bookmarks and the dial"):
     //    the server learns a station once its name has settled — so a new settled name asks for the server's list again
     //    (refreshServerBookmarks floors itself at 10 s), and the dial and an open Bookmarks panel follow
@@ -7603,7 +7603,9 @@ function updateStatus() {
     //    page's own engine's level here (NR on a TEF is always the client's). Two digits, so off reads NR00.
     //    At full FM quieting (≥ 45 dBf, the server's tefQuiet_) AUTO runs NO NR, so the engine reports nothing and the badge
     //    fell back to the slider (Heart at 64 dBf read NR75 — Stuart 12-07): that case IS zero.
-    if (tefActive()) { const lv = nrLevelInUse('client', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 }, NaN, Date.now());
+    // ★★ FM (stereo) runs its NR on the SERVER per listener: its level rides each TEF status (nrLive) — b103
+    if (tefActive()) { const lv = nrLevelInUse('client', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 },
+                                                Date.now() - tefNrSrvAt < 1500 ? tefNrSrv : NaN, Date.now());
                        const ts = tefStatusNow(), quiet = !!ts && ts.fm && ts.level >= 45;
                        nrLiveSeen(Number.isFinite(lv) ? lv : quiet ? 0 : undefined); }
     const nr2 = (v: number) => String(Math.max(0, Math.round(v))).padStart(2, '0');
@@ -23654,6 +23656,7 @@ let tefDialCache: { key: string; at: number; list: Array<{ hz: number; name: str
  *  minutes (the scanner works only while nobody listens, so the list barely moves while you do), never under the floor. */
 let tefDx: import('./lazy/tefDialLazy').TefDx | null = null;
 let tefDxStop: (() => void) | null = null;
+let tefNrSrv = NaN, tefNrSrvAt = 0;   // ★ b103 the server's NR level for this listener on a TEF (FM)
 function tefDxArm() {
   tefDxStop?.(); tefDxStop = null; tefDx = null;
   if (!tefActive()) return;
