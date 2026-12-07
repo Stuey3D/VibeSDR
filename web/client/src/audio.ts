@@ -343,6 +343,27 @@ registerProcessor('vibe-sink', VibeSink);
  *  ★ So: a replaced socket has its handlers detached before it is closed, every handler ignores a
  *    socket that is no longer the current one, and there is one reconnect timer, cleared by
  *    anything that opens or closes on purpose. */
+/* (moved out of the shipped worker text)
+★★★ DAB+ (format 4) GOES TO THE PAGE, BUT THE SOCKET STAYS HERE. It cannot be decoded in a
+   *  worker: the AAC path negotiates a decoder configuration, falls back between 960 and 1024
+   *  frame lengths, and falls back again to MediaSource — which needs an <audio> element and a
+   *  document, neither of which exists in here.
+   *  ★★★ BUT "unhandled" TORE DOWN THE WHOLE WORKER, taking the WebSocket and the Opus decoder to
+   *      the main thread with it — so selecting one DAB+ service moved EVERYTHING onto the thread
+   *      that also draws the waterfall. Both consoles showed it: "worker path failed (format 4) —
+   *      falling back to the main thread". Forwarding the frame instead keeps the network and
+   *      every other format off the main thread, and hands over only what genuinely cannot run
+   *      here. The buffer is transferred, not copied. */
+/* (moved out of the shipped worker text)
+★★★ format:'f32-planar' IS NOT OPTIONAL, AND LEAVING IT OFF COST THE WHOLE FEATURE.
+         *     Firefox's decoder hands back INTERLEAVED f32, so copyTo with a planeIndex and no
+         *     format wants room for every channel — "destination buffer of length 3840 too small
+         *     for copying 7680 elements", which threw, which tripped the Worker's own error path,
+         *     which fell back to the main thread on EVERY session. The fallback worked perfectly;
+         *     that is why it looked like the Worker had been tried and had not helped.
+         * ★★★ AND THE WORKING LINE WAS TWENTY LINES AWAY. _onOpusData has always passed this
+         *     option. I rewrote the copy loop from memory instead of copying the one that was
+         *     already right — in a Worker, where the only symptom is a fallback that hides it. */
 const WORKER_SRC = `
 let sink = null;         // MessagePort straight to the worklet
 let ws = null;
@@ -519,15 +540,7 @@ function ensureDec(ch) {
       const pcm = new Int16Array(n * nc);
       const plane = new Float32Array(n);
       for (let c = 0; c < nc; c++) {
-        /* ★★★ format:'f32-planar' IS NOT OPTIONAL, AND LEAVING IT OFF COST THE WHOLE FEATURE.
-         *     Firefox's decoder hands back INTERLEAVED f32, so copyTo with a planeIndex and no
-         *     format wants room for every channel — "destination buffer of length 3840 too small
-         *     for copying 7680 elements", which threw, which tripped the Worker's own error path,
-         *     which fell back to the main thread on EVERY session. The fallback worked perfectly;
-         *     that is why it looked like the Worker had been tried and had not helped.
-         * ★★★ AND THE WORKING LINE WAS TWENTY LINES AWAY. _onOpusData has always passed this
-         *     option. I rewrote the copy loop from memory instead of copying the one that was
-         *     already right — in a Worker, where the only symptom is a fallback that hides it. */
+        // (note above WORKER_SRC: format:'f32-planar' IS NOT OPTION…)
         ad.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
         for (let i = 0; i < n; i++) {
           let v = Math.round(plane[i] * 32767);
@@ -584,16 +597,7 @@ function onFrame(buf) {
     return;
   }
   if (format === 0) { emit(new Int16Array(buf, 6, (buf.byteLength - 6) >> 1), channels, side); return; }
-  /* ★★★ DAB+ (format 4) GOES TO THE PAGE, BUT THE SOCKET STAYS HERE. It cannot be decoded in a
-   *  worker: the AAC path negotiates a decoder configuration, falls back between 960 and 1024
-   *  frame lengths, and falls back again to MediaSource — which needs an <audio> element and a
-   *  document, neither of which exists in here.
-   *  ★★★ BUT "unhandled" TORE DOWN THE WHOLE WORKER, taking the WebSocket and the Opus decoder to
-   *      the main thread with it — so selecting one DAB+ service moved EVERYTHING onto the thread
-   *      that also draws the waterfall. Both consoles showed it: "worker path failed (format 4) —
-   *      falling back to the main thread". Forwarding the frame instead keeps the network and
-   *      every other format off the main thread, and hands over only what genuinely cannot run
-   *      here. The buffer is transferred, not copied. */
+  // (note above WORKER_SRC: DAB+ (format 4) GOES TO THE PAGE…)
   if (format === 4) { self.postMessage({ type: 'passthru', buf }, [buf]); return; }
   // ★★ V12 PER-VFO RECORDING (format 5): one VFO's own audio, sent only while this listener records it (or holds a record
   //    buffer for it). Never played — the page's VfoTrack decodes and keeps it. Transferred, not copied.
