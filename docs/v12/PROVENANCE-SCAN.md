@@ -1,6 +1,6 @@
 # Provenance scan (generated)
 
-Generated 2026-12-06T15:41:39.180Z by `scripts/check-provenance.mjs` at f4c969e80c — 3284 of our files against 66 upstreams in 3s.
+Generated 2026-12-07T05:01:06.537Z by `scripts/check-provenance.mjs` at 0b507abe74 — 3295 of our files against 66 upstreams in 4s.
 Read docs/v12/PROVENANCE.md for what the numbers mean. **A score is a lead, not a verdict** — read both sides before calling a pair a copy.
 
 Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest ≥ 40 · tableTokens ≥ 300 · constShared ≥ 8 · strings ≥ 6 · keys ≥ 0 · palettes ≥ 1 (any one flags).
@@ -12,7 +12,7 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 
 ## Detail of flagged pairs
 
-## Below threshold, allowlisted or permissive (top 250 of 2342 by score)
+## Below threshold, allowlisted or permissive (top 250 of 2346 by score)
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|

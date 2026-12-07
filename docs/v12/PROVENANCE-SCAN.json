@@ -1,7 +1,7 @@
 {
  "meta": {
-  "generated": "2026-12-06T15:41:39.180Z",
-  "commit": "f4c969e80c4520502a591aa6cd5389fb069bf911",
+  "generated": "2026-12-07T05:01:06.537Z",
+  "commit": "0b507abe743732d38ace7980695c956efcdc9cda",
   "lexer": 14,
   "matching": {
    "k": 12,
@@ -32,7 +32,7 @@
    "keys": 0,
    "palettes": 1
   },
-  "ours": 3284,
+  "ours": 3295,
   "upstreams": [
    {
     "name": "rtl_433",
@@ -497,7 +497,7 @@
     "permissive": false
    }
   ],
-  "seconds": 3
+  "seconds": 4
  },
  "results": [
   {
@@ -3041,8 +3041,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8425,
-    "coverage": 0.015
+    "ourFileTokens": 8493,
+    "coverage": 0.014
    },
    "regions": [
     {
@@ -3060,8 +3060,8 @@
     },
     {
      "ourLines": [
-      1763,
-      1767
+      1770,
+      1774
      ],
      "upLines": [
       3439,
@@ -3073,8 +3073,8 @@
     },
     {
      "ourLines": [
-      1136,
-      1141
+      1143,
+      1148
      ],
      "upLines": [
       2707,
@@ -3628,14 +3628,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.007
    },
    "regions": [
     {
      "ourLines": [
-      1272,
-      1280
+      1306,
+      1314
      ],
      "upLines": [
       30,
@@ -3647,8 +3647,8 @@
     },
     {
      "ourLines": [
-      1289,
-      1299
+      1323,
+      1333
      ],
      "upLines": [
       36,
@@ -4265,14 +4265,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.01
    },
    "regions": [
     {
      "ourLines": [
-      2479,
-      2486
+      2480,
+      2487
      ],
      "upLines": [
       154,
@@ -4284,8 +4284,8 @@
     },
     {
      "ourLines": [
-      2454,
-      2458
+      2455,
+      2459
      ],
      "upLines": [
       154,
@@ -4297,8 +4297,8 @@
     },
     {
      "ourLines": [
-      3149,
-      3149
+      3156,
+      3156
      ],
      "upLines": [
       165,
@@ -4310,8 +4310,8 @@
     },
     {
      "ourLines": [
-      2468,
-      2472
+      2469,
+      2473
      ],
      "upLines": [
       157,
@@ -4982,14 +4982,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3175,
-      3179
+      3209,
+      3213
      ],
      "upLines": [
       77,
@@ -5003,8 +5003,8 @@
    "tables": [
     {
      "ourLines": [
-      2766,
-      2770
+      2800,
+      2804
      ],
      "upLines": [
       12,
@@ -5016,8 +5016,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       22,
@@ -7186,14 +7186,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0.001
    },
    "regions": [
     {
      "ourLines": [
-      17149,
-      17161
+      17241,
+      17253
      ],
      "upLines": [
       8558,
@@ -7205,8 +7205,8 @@
     },
     {
      "ourLines": [
-      24216,
-      24224
+      24372,
+      24380
      ],
      "upLines": [
       8281,
@@ -7218,8 +7218,8 @@
     },
     {
      "ourLines": [
-      4298,
-      4303
+      4336,
+      4341
      ],
      "upLines": [
       1856,
@@ -7231,8 +7231,8 @@
     },
     {
      "ourLines": [
-      24372,
-      24386
+      24545,
+      24559
      ],
      "upLines": [
       8170,
@@ -8324,7 +8324,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
+    "ourFileTokens": 12442,
     "coverage": 0.003
    },
    "regions": [
@@ -9311,14 +9311,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      3678,
-      3691
+      3712,
+      3725
      ],
      "upLines": [
       587,
@@ -10380,7 +10380,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.004
    },
    "regions": [
@@ -10412,8 +10412,8 @@
     },
     {
      "ourLines": [
-      5256,
-      5260
+      5273,
+      5277
      ],
      "upLines": [
       1470,
@@ -10425,8 +10425,8 @@
     },
     {
      "ourLines": [
-      6685,
-      6685
+      6716,
+      6716
      ],
      "upLines": [
       1430,
@@ -10438,8 +10438,8 @@
     },
     {
      "ourLines": [
-      6712,
-      6712
+      6743,
+      6743
      ],
      "upLines": [
       1430,
@@ -10451,8 +10451,8 @@
     },
     {
      "ourLines": [
-      6753,
-      6753
+      6784,
+      6784
      ],
      "upLines": [
       1430,
@@ -10577,7 +10577,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7689,
+    "ourFileTokens": 7714,
     "coverage": 0.011
    },
    "regions": [
@@ -10862,14 +10862,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0.001
    },
    "regions": [
     {
      "ourLines": [
-      24219,
-      24229
+      24375,
+      24385
      ],
      "upLines": [
       462,
@@ -10881,8 +10881,8 @@
     },
     {
      "ourLines": [
-      642,
-      647
+      645,
+      650
      ],
      "upLines": [
       1137,
@@ -10919,14 +10919,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8575,
+    "ourFileTokens": 8680,
     "coverage": 0.009
    },
    "regions": [
     {
      "ourLines": [
-      772,
-      777
+      788,
+      793
      ],
      "upLines": [
       781,
@@ -10938,8 +10938,8 @@
     },
     {
      "ourLines": [
-      762,
-      766
+      778,
+      782
      ],
      "upLines": [
       770,
@@ -10951,8 +10951,8 @@
     },
     {
      "ourLines": [
-      2884,
-      2884
+      2921,
+      2921
      ],
      "upLines": [
       343,
@@ -10964,8 +10964,8 @@
     },
     {
      "ourLines": [
-      2986,
-      2986
+      3023,
+      3023
      ],
      "upLines": [
       343,
@@ -12582,7 +12582,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
+    "ourFileTokens": 12442,
     "coverage": 0.004
    },
    "regions": [
@@ -12626,7 +12626,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8425,
+    "ourFileTokens": 8493,
     "coverage": 0.009
    },
    "regions": [
@@ -14771,7 +14771,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
@@ -15385,14 +15385,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      5672,
-      5691
+      5703,
+      5722
      ],
      "upLines": [
       3824,
@@ -15404,8 +15404,8 @@
     },
     {
      "ourLines": [
-      5691,
-      5696
+      5722,
+      5727
      ],
      "upLines": [
       3824,
@@ -16926,14 +16926,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      4348,
-      4350
+      4361,
+      4363
      ],
      "upLines": [
       1194,
@@ -16945,8 +16945,8 @@
     },
     {
      "ourLines": [
-      6685,
-      6685
+      6716,
+      6716
      ],
      "upLines": [
       1295,
@@ -16958,8 +16958,8 @@
     },
     {
      "ourLines": [
-      6712,
-      6712
+      6743,
+      6743
      ],
      "upLines": [
       1295,
@@ -16971,8 +16971,8 @@
     },
     {
      "ourLines": [
-      6753,
-      6753
+      6784,
+      6784
      ],
      "upLines": [
       1295,
@@ -17053,14 +17053,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8575,
+    "ourFileTokens": 8680,
     "coverage": 0.007
    },
    "regions": [
     {
      "ourLines": [
-      772,
-      777
+      788,
+      793
      ],
      "upLines": [
       38,
@@ -17072,8 +17072,8 @@
     },
     {
      "ourLines": [
-      762,
-      764
+      778,
+      780
      ],
      "upLines": [
       27,
@@ -17237,14 +17237,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.005
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       238,
@@ -17256,8 +17256,8 @@
     },
     {
      "ourLines": [
-      2456,
-      2457
+      2457,
+      2458
      ],
      "upLines": [
       255,
@@ -17294,14 +17294,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.005
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       129,
@@ -17313,8 +17313,8 @@
     },
     {
      "ourLines": [
-      2456,
-      2457
+      2457,
+      2458
      ],
      "upLines": [
       146,
@@ -20132,14 +20132,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      19437,
-      19437
+      19534,
+      19534
      ],
      "upLines": [
       225,
@@ -20151,8 +20151,8 @@
     },
     {
      "ourLines": [
-      19932,
-      19935
+      20029,
+      20032
      ],
      "upLines": [
       225,
@@ -20927,15 +20927,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2771
+      2800,
+      2805
      ],
      "upLines": [
       96,
@@ -20947,8 +20947,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       88,
@@ -21041,15 +21041,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2771
+      2800,
+      2805
      ],
      "upLines": [
       343,
@@ -21061,8 +21061,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       339,
@@ -21155,15 +21155,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2771
+      2800,
+      2805
      ],
      "upLines": [
       461,
@@ -21175,8 +21175,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       457,
@@ -21313,15 +21313,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2771
+      2800,
+      2805
      ],
      "upLines": [
       96,
@@ -21333,8 +21333,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       88,
@@ -21981,7 +21981,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.003
    },
    "regions": [
@@ -22000,8 +22000,8 @@
     },
     {
      "ourLines": [
-      1806,
-      1808
+      1819,
+      1821
      ],
      "upLines": [
       2727,
@@ -22013,8 +22013,8 @@
     },
     {
      "ourLines": [
-      2407,
-      2408
+      2420,
+      2421
      ],
      "upLines": [
       1481,
@@ -22123,6 +22123,50 @@
      ],
      "tokens": 22,
      "fingerprints": 3,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/tef_xdr.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "horusdemodlib",
+   "upstreamFile": "src/horus_api.c",
+   "licence": "LGPL-2.1-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 86,
+   "metrics": {
+    "codeTokens": 43,
+    "longestRegion": 43,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1378,
+    "coverage": 0.031
+   },
+   "regions": [
+    {
+     "ourLines": [
+      105,
+      109
+     ],
+     "upLines": [
+      322,
+      329
+     ],
+     "tokens": 43,
+     "fingerprints": 8,
      "coherence": 1
     }
    ],
@@ -23470,15 +23514,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2770
+      2800,
+      2804
      ],
      "upLines": [
       99,
@@ -23490,8 +23534,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       91,
@@ -23843,15 +23887,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2770
+      2800,
+      2804
      ],
      "upLines": [
       107,
@@ -23863,8 +23907,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       116,
@@ -24506,7 +24550,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9343,
+    "ourFileTokens": 9488,
     "coverage": 0.004
    },
    "regions": [
@@ -24858,7 +24902,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7689,
+    "ourFileTokens": 7714,
     "coverage": 0.005
    },
    "regions": [
@@ -25018,6 +25062,63 @@
      ],
      "tokens": 41,
      "fingerprints": 5,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "web/client/src/tefUi.ts",
+   "surface": "server-web",
+   "risk": 4,
+   "upstream": "ubersdr_ndb",
+   "upstreamFile": "static/app.js",
+   "licence": "unstated (all rights reserved by default)",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 82,
+   "metrics": {
+    "codeTokens": 41,
+    "longestRegion": 41,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 5889,
+    "coverage": 0.007
+   },
+   "regions": [
+    {
+     "ourLines": [
+      623,
+      627
+     ],
+     "upLines": [
+      245,
+      251
+     ],
+     "tokens": 41,
+     "fingerprints": 6,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      827,
+      831
+     ],
+     "upLines": [
+      245,
+      251
+     ],
+     "tokens": 41,
+     "fingerprints": 6,
      "coherence": 1
     }
    ],
@@ -25223,7 +25324,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
@@ -25728,14 +25829,58 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 944,
-    "coverage": 0.042
+    "ourFileTokens": 1143,
+    "coverage": 0.035
    },
    "regions": [
     {
      "ourLines": [
-      68,
-      69
+      74,
+      75
+     ],
+     "upLines": [
+      57,
+      71
+     ],
+     "tokens": 40,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/vibedsp/width_shelf.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/v2/src/lib/dsp/biquad.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 80,
+   "metrics": {
+    "codeTokens": 40,
+    "longestRegion": 40,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 293,
+    "coverage": 0.137
+   },
+   "regions": [
+    {
+     "ourLines": [
+      32,
+      34
      ],
      "upLines": [
       57,
@@ -25772,14 +25917,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      4984,
-      4985
+      5018,
+      5019
      ],
      "upLines": [
       57,
@@ -26427,7 +26572,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8425,
+    "ourFileTokens": 8493,
     "coverage": 0.005
    },
    "regions": [
@@ -26446,8 +26591,8 @@
     },
     {
      "ourLines": [
-      1136,
-      1141
+      1143,
+      1148
      ],
      "upLines": [
       165,
@@ -26611,14 +26756,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
+    "ourFileTokens": 12442,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1412,
-      1412
+      1416,
+      1416
      ],
      "upLines": [
       53,
@@ -26630,8 +26775,8 @@
     },
     {
      "ourLines": [
-      1440,
-      1440
+      1444,
+      1444
      ],
      "upLines": [
       53,
@@ -27401,14 +27546,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      5676,
-      5691
+      5707,
+      5722
      ],
      "upLines": [
       168,
@@ -27420,8 +27565,8 @@
     },
     {
      "ourLines": [
-      5691,
-      5696
+      5722,
+      5727
      ],
      "upLines": [
       168,
@@ -27616,14 +27761,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      5676,
-      5691
+      5707,
+      5722
      ],
      "upLines": [
       61,
@@ -27635,8 +27780,8 @@
     },
     {
      "ourLines": [
-      5691,
-      5696
+      5722,
+      5727
      ],
      "upLines": [
       61,
@@ -27688,6 +27833,50 @@
      ],
      "tokens": 39,
      "fingerprints": 116,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/tef_xdr.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "wmbusmeters",
+   "upstreamFile": "src/util.cc",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 78,
+   "metrics": {
+    "codeTokens": 39,
+    "longestRegion": 39,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1378,
+    "coverage": 0.028
+   },
+   "regions": [
+    {
+     "ourLines": [
+      106,
+      109
+     ],
+     "upLines": [
+      53,
+      59
+     ],
+     "tokens": 39,
+     "fingerprints": 7,
      "coherence": 1
     }
    ],
@@ -28566,7 +28755,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7689,
+    "ourFileTokens": 7714,
     "coverage": 0
    },
    "regions": [],
@@ -28614,7 +28803,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7689,
+    "ourFileTokens": 7714,
     "coverage": 0
    },
    "regions": [],
@@ -28920,14 +29109,14 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      16590,
-      16590
+      16682,
+      16682
      ],
      "upLines": [
       612,
@@ -28943,7 +29132,7 @@
    "strings": [
     {
      "text": "(hover: hover) and (pointer: fine)",
-     "ourLine": 13869,
+     "ourLine": 13955,
      "upLine": 309
     }
    ],
@@ -28970,14 +29159,14 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      16590,
-      16590
+      16682,
+      16682
      ],
      "upLines": [
       863,
@@ -28993,7 +29182,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10363,
+     "ourLine": 10449,
      "upLine": 1359
     }
    ],
@@ -30273,7 +30462,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 7689,
+    "ourFileTokens": 7714,
     "coverage": 0.005
    },
    "regions": [
@@ -31226,7 +31415,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
@@ -31309,7 +31498,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
@@ -31392,7 +31581,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
@@ -31563,14 +31752,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9242,
+    "ourFileTokens": 9358,
     "coverage": 0.005
    },
    "regions": [
     {
      "ourLines": [
-      3542,
-      3547
+      3568,
+      3573
      ],
      "upLines": [
       4655,
@@ -31582,8 +31771,8 @@
     },
     {
      "ourLines": [
-      3853,
-      3861
+      3879,
+      3887
      ],
      "upLines": [
       2965,
@@ -31620,14 +31809,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 2110,
+    "ourFileTokens": 2126,
     "coverage": 0.017
    },
    "regions": [
     {
      "ourLines": [
-      375,
-      379
+      379,
+      383
      ],
      "upLines": [
       1610,
@@ -31664,7 +31853,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.002
    },
    "regions": [
@@ -32353,15 +32542,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2766,
-      2770
+      2800,
+      2804
      ],
      "upLines": [
       44,
@@ -32373,8 +32562,8 @@
     },
     {
      "ourLines": [
-      2771,
-      2771
+      2805,
+      2805
      ],
      "upLines": [
       42,
@@ -33992,14 +34181,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      17057,
-      17060
+      17149,
+      17152
      ],
      "upLines": [
       1186,
@@ -34011,8 +34200,8 @@
     },
     {
      "ourLines": [
-      16590,
-      16590
+      16682,
+      16682
      ],
      "upLines": [
       550,
@@ -35654,14 +35843,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      903,
-      905
+      906,
+      908
      ],
      "upLines": [
       42,
@@ -35673,8 +35862,8 @@
     },
     {
      "ourLines": [
-      21928,
-      21931
+      22027,
+      22030
      ],
      "upLines": [
       230,
@@ -37887,6 +38076,50 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/tef_xdr.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "rtl_433",
+   "upstreamFile": "src/lorawan.c",
+   "licence": "GPL-2.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 66,
+   "metrics": {
+    "codeTokens": 33,
+    "longestRegion": 33,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 1378,
+    "coverage": 0.024
+   },
+   "regions": [
+    {
+     "ourLines": [
+      106,
+      108
+     ],
+     "upLines": [
+      18,
+      25
+     ],
+     "tokens": 33,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/cpp/vibe_mapgl.h",
    "surface": "ios-lib",
    "risk": 1,
@@ -38315,14 +38548,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      4168,
-      4172
+      4169,
+      4173
      ],
      "upLines": [
       98,
@@ -38359,14 +38592,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      10780,
-      10784
+      10866,
+      10870
      ],
      "upLines": [
       98,
@@ -39239,14 +39472,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      4256,
-      4263
+      4294,
+      4301
      ],
      "upLines": [
       2572,
@@ -39258,8 +39491,8 @@
     },
     {
      "ourLines": [
-      9531,
-      9534
+      9617,
+      9620
      ],
      "upLines": [
       774,
@@ -39938,14 +40171,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8425,
+    "ourFileTokens": 8493,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      1137,
-      1141
+      1144,
+      1148
      ],
      "upLines": [
       258,
@@ -40171,7 +40404,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0.001
    },
    "regions": [
@@ -40500,14 +40733,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8575,
+    "ourFileTokens": 8680,
     "coverage": 0.004
    },
    "regions": [
     {
      "ourLines": [
-      3170,
-      3177
+      3207,
+      3214
      ],
      "upLines": [
       4655,
@@ -40560,50 +40793,6 @@
      "tokens": 32,
      "fingerprints": 5,
      "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "web/client/src/main.ts",
-   "surface": "server-web",
-   "risk": 4,
-   "upstream": "ka9q_ubersdr",
-   "upstreamFile": "static/digitalspots_map.js",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 64,
-   "metrics": {
-    "codeTokens": 32,
-    "longestRegion": 32,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 92990,
-    "coverage": 0
-   },
-   "regions": [
-    {
-     "ourLines": [
-      15644,
-      15653
-     ],
-     "upLines": [
-      1512,
-      1555
-     ],
-     "tokens": 32,
-     "fingerprints": 6,
-     "coherence": 0.83
     }
    ],
    "tables": [],
@@ -41455,6 +41644,63 @@
      ],
      "tokens": 32,
      "fingerprints": 9,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "web/client/src/tefUi.ts",
+   "surface": "server-web",
+   "risk": 4,
+   "upstream": "ubersdr-ntp",
+   "upstreamFile": "src/web/flow.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 64,
+   "metrics": {
+    "codeTokens": 32,
+    "longestRegion": 32,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 5889,
+    "coverage": 0.005
+   },
+   "regions": [
+    {
+     "ourLines": [
+      624,
+      626
+     ],
+     "upLines": [
+      545,
+      552
+     ],
+     "tokens": 32,
+     "fingerprints": 5,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      828,
+      830
+     ],
+     "upLines": [
+      545,
+      552
+     ],
+     "tokens": 32,
+     "fingerprints": 5,
      "coherence": 1
     }
    ],
@@ -43150,50 +43396,6 @@
    "palettes": []
   },
   {
-   "ours": "vibeserver/test-wefax-tones-raw.cpp",
-   "surface": "server-web",
-   "risk": 4,
-   "upstream": "fldigi",
-   "upstreamFile": "src/widgets/FTextView.cxx",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 62,
-   "metrics": {
-    "codeTokens": 31,
-    "longestRegion": 31,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 3542,
-    "coverage": 0.009
-   },
-   "regions": [
-    {
-     "ourLines": [
-      459,
-      460
-     ],
-     "upLines": [
-      816,
-      825
-     ],
-     "tokens": 31,
-     "fingerprints": 20,
-     "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
    "ours": "android/app/src/main/cpp/decoders/digimodes/fst4_decoder.cpp",
    "surface": "ios-lib",
    "risk": 1,
@@ -43301,14 +43503,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      19071,
-      19076
+      19168,
+      19173
      ],
      "upLines": [
       9280,
@@ -43345,8 +43547,8 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
-    "coverage": 0.003
+    "ourFileTokens": 12442,
+    "coverage": 0.002
    },
    "regions": [
     {
@@ -43590,6 +43792,50 @@
    "palettes": []
   },
   {
+   "ours": "android/app/src/main/cpp/vibedsp/width_shelf.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/fsk/biquad.go",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 62,
+   "metrics": {
+    "codeTokens": 31,
+    "longestRegion": 31,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 293,
+    "coverage": 0.106
+   },
+   "regions": [
+    {
+     "ourLines": [
+      34,
+      35
+     ],
+     "upLines": [
+      90,
+      92
+     ],
+     "tokens": 31,
+     "fingerprints": 3,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "android/app/src/main/java/com/vibesdr/app/VibeClientNr.kt",
    "surface": "android",
    "risk": 3,
@@ -43609,14 +43855,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 944,
-    "coverage": 0.033
+    "ourFileTokens": 1143,
+    "coverage": 0.027
    },
    "regions": [
     {
      "ourLines": [
-      69,
-      70
+      75,
+      76
      ],
      "upLines": [
       90,
@@ -43653,14 +43899,58 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      4985,
-      4986
+      5019,
+      5020
+     ],
+     "upLines": [
+      90,
+      92
+     ],
+     "tokens": 31,
+     "fingerprints": 3,
+     "coherence": 1
+    }
+   ],
+   "tables": [],
+   "constants": [],
+   "strings": [],
+   "keys": [],
+   "palettes": []
+  },
+  {
+   "ours": "android/app/src/main/cpp/vibedsp/width_shelf.h",
+   "surface": "ios-lib",
+   "risk": 1,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/navtex/biquad.go",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 62,
+   "metrics": {
+    "codeTokens": 31,
+    "longestRegion": 31,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 293,
+    "coverage": 0.106
+   },
+   "regions": [
+    {
+     "ourLines": [
+      34,
+      35
      ],
      "upLines": [
       90,
@@ -43697,14 +43987,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 944,
-    "coverage": 0.033
+    "ourFileTokens": 1143,
+    "coverage": 0.027
    },
    "regions": [
     {
      "ourLines": [
-      69,
-      70
+      75,
+      76
      ],
      "upLines": [
       90,
@@ -43741,14 +44031,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      4985,
-      4986
+      5019,
+      5020
      ],
      "upLines": [
       90,
@@ -44805,14 +45095,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [
     {
      "ourLines": [
-      900,
-      905
+      903,
+      908
      ],
      "upLines": [
       8,
@@ -44950,14 +45240,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       296,
@@ -44994,14 +45284,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       133,
@@ -45038,14 +45328,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       91,
@@ -45082,14 +45372,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       165,
@@ -45126,14 +45416,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       133,
@@ -45170,14 +45460,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 10859,
+    "ourFileTokens": 10928,
     "coverage": 0.003
    },
    "regions": [
     {
      "ourLines": [
-      3149,
-      3151
+      3156,
+      3158
      ],
      "upLines": [
       91,
@@ -45621,50 +45911,6 @@
      "tokens": 31,
      "fingerprints": 6,
      "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "vibeserver/test-wefax-tones-raw.cpp",
-   "surface": "server-web",
-   "risk": 4,
-   "upstream": "kiwi-offload",
-   "upstreamFile": "kweb/src/main.cpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 62,
-   "metrics": {
-    "codeTokens": 31,
-    "longestRegion": 31,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 3542,
-    "coverage": 0.009
-   },
-   "regions": [
-    {
-     "ourLines": [
-      459,
-      460
-     ],
-     "upLines": [
-      1957,
-      1958
-     ],
-     "tokens": 31,
-     "fingerprints": 6,
-     "coherence": 0.83
     }
    ],
    "tables": [],
@@ -46133,7 +46379,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
+    "ourFileTokens": 12442,
     "coverage": 0.003
    },
    "regions": [
@@ -46303,11 +46549,11 @@
    "palettes": []
   },
   {
-   "ours": "vibeserver/test-periodic-cancel.cpp",
+   "ours": "vibeserver/test-wefax-tones-raw.cpp",
    "surface": "server-web",
    "risk": 4,
    "upstream": "fldigi",
-   "upstreamFile": "src/misc/macros.cxx",
+   "upstreamFile": "src/widgets/FTextView.cxx",
    "licence": "GPL-3.0-or-later",
    "permissive": false,
    "flagged": false,
@@ -46322,22 +46568,22 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 6605,
-    "coverage": 0.005
+    "ourFileTokens": 3542,
+    "coverage": 0.008
    },
    "regions": [
     {
      "ourLines": [
-      754,
-      755
+      459,
+      460
      ],
      "upLines": [
-      4944,
-      5030
+      816,
+      823
      ],
      "tokens": 30,
-     "fingerprints": 16,
-     "coherence": 0.63
+     "fingerprints": 19,
+     "coherence": 1
     }
    ],
    "tables": [],
@@ -46454,14 +46700,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 14588,
+    "ourFileTokens": 14830,
     "coverage": 0.002
    },
    "regions": [
     {
      "ourLines": [
-      4315,
-      4322
+      4349,
+      4356
      ],
      "upLines": [
       148,
@@ -46473,8 +46719,8 @@
     },
     {
      "ourLines": [
-      3360,
-      3363
+      3394,
+      3397
      ],
      "upLines": [
       153,
@@ -46999,7 +47245,7 @@
     "strings": 2,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -47008,12 +47254,12 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10363,
+     "ourLine": 10449,
      "upLine": 370
     },
     {
      "text": "rgba(255,255,255,0.15)",
-     "ourLine": 10351,
+     "ourLine": 10437,
      "upLine": 147
     }
    ],
@@ -49763,50 +50009,6 @@
      ],
      "tokens": 30,
      "fingerprints": 6,
-     "coherence": 1
-    }
-   ],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "vibeserver/test-periodic-cancel.cpp",
-   "surface": "server-web",
-   "risk": 4,
-   "upstream": "satdump",
-   "upstreamFile": "src-core/image/io.cpp",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 60,
-   "metrics": {
-    "codeTokens": 30,
-    "longestRegion": 30,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 6605,
-    "coverage": 0.005
-   },
-   "regions": [
-    {
-     "ourLines": [
-      754,
-      755
-     ],
-     "upLines": [
-      48,
-      80
-     ],
-     "tokens": 30,
-     "fingerprints": 7,
      "coherence": 1
     }
    ],
@@ -70053,7 +70255,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8425,
+    "ourFileTokens": 8493,
     "coverage": 0.004
    },
    "regions": [
@@ -74056,7 +74258,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
+    "ourFileTokens": 12442,
     "coverage": 0
    },
    "regions": [],
@@ -74103,7 +74305,7 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 12285,
+    "ourFileTokens": 12442,
     "coverage": 0
    },
    "regions": [],
@@ -76476,7 +76678,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9242,
+    "ourFileTokens": 9358,
     "coverage": 0
    },
    "regions": [],
@@ -76485,7 +76687,7 @@
    "strings": [
     {
      "text": "Server rejected connection",
-     "ourLine": 1903,
+     "ourLine": 1919,
      "upLine": 452
     }
    ],
@@ -76512,7 +76714,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -76521,7 +76723,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 20776,
+     "ourLine": 20795,
      "upLine": 3956
     }
    ],
@@ -76548,7 +76750,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9298,
+    "ourFileTokens": 10214,
     "coverage": 0
    },
    "regions": [],
@@ -76557,7 +76759,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.08)",
-     "ourLine": 2057,
+     "ourLine": 2263,
      "upLine": 1625
     }
    ],
@@ -76584,7 +76786,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -76656,7 +76858,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -76665,7 +76867,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10363,
+     "ourLine": 10449,
      "upLine": 1255
     }
    ],
@@ -76908,7 +77110,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9242,
+    "ourFileTokens": 9358,
     "coverage": 0
    },
    "regions": [],
@@ -76917,7 +77119,7 @@
    "strings": [
     {
      "text": "Server rejected connection",
-     "ourLine": 1903,
+     "ourLine": 1919,
      "upLine": 395
     }
    ],
@@ -76980,7 +77182,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -76989,7 +77191,7 @@
    "strings": [
     {
      "text": "${callsign} - ${name}",
-     "ourLine": 5175,
+     "ourLine": 5176,
      "upLine": 2773
     }
    ],
@@ -77088,7 +77290,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -77097,7 +77299,7 @@
    "strings": [
     {
      "text": "${Math.round(hz)} Hz",
-     "ourLine": 15860,
+     "ourLine": 15879,
      "upLine": 64
     }
    ],
@@ -77124,7 +77326,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -77133,7 +77335,7 @@
    "strings": [
     {
      "text": "${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}",
-     "ourLine": 8908,
+     "ourLine": 8990,
      "upLine": 322
     }
    ],
@@ -77160,7 +77362,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -77169,7 +77371,7 @@
    "strings": [
     {
      "text": "${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}",
-     "ourLine": 12986,
+     "ourLine": 13072,
      "upLine": 117
     }
    ],
@@ -77268,7 +77470,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -77277,7 +77479,7 @@
    "strings": [
     {
      "text": "Receiver disconnected",
-     "ourLine": 11307,
+     "ourLine": 11326,
      "upLine": 119
     }
    ],
@@ -77304,7 +77506,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0
    },
    "regions": [],
@@ -77340,7 +77542,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -77349,7 +77551,7 @@
    "strings": [
     {
      "text": "data:image/jpeg;base64,",
-     "ourLine": 7155,
+     "ourLine": 7174,
      "upLine": 2819
     }
    ],
@@ -77530,7 +77732,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -77539,7 +77741,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 20776,
+     "ourLine": 20795,
      "upLine": 1375
     }
    ],
@@ -77674,7 +77876,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -77683,7 +77885,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.5)",
-     "ourLine": 10363,
+     "ourLine": 10449,
      "upLine": 3021
     }
    ],
@@ -77818,7 +78020,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -77890,7 +78092,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -78430,7 +78632,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -78466,7 +78668,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -78502,7 +78704,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -78538,7 +78740,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4217,
+    "ourFileTokens": 4225,
     "coverage": 0
    },
    "regions": [],
@@ -94468,7 +94670,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0
    },
    "regions": [],
@@ -94504,7 +94706,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 22458,
+    "ourFileTokens": 22605,
     "coverage": 0
    },
    "regions": [],
@@ -95860,7 +96062,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -95869,7 +96071,7 @@
    "strings": [
     {
      "text": "(hover: hover) and (pointer: fine)",
-     "ourLine": 13869,
+     "ourLine": 13955,
      "upLine": 82
     }
    ],
@@ -96184,7 +96386,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9298,
+    "ourFileTokens": 10214,
     "coverage": 0
    },
    "regions": [],
@@ -96193,7 +96395,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.08)",
-     "ourLine": 2057,
+     "ourLine": 2263,
      "upLine": 9
     }
    ],
@@ -96220,7 +96422,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4797,
+    "ourFileTokens": 4827,
     "coverage": 0
    },
    "regions": [],
@@ -96229,7 +96431,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 1745,
+     "ourLine": 1752,
      "upLine": 3956
     }
    ],
@@ -96256,7 +96458,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 4797,
+    "ourFileTokens": 4827,
     "coverage": 0
    },
    "regions": [],
@@ -96265,7 +96467,7 @@
    "strings": [
     {
      "text": "rgba(255,255,255,0.85)",
-     "ourLine": 1745,
+     "ourLine": 1752,
      "upLine": 1375
     }
    ],
@@ -97876,7 +98078,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -97885,7 +98087,7 @@
    "strings": [
     {
      "text": "${Math.round(hz)} Hz",
-     "ourLine": 15860,
+     "ourLine": 15879,
      "upLine": 175
     }
    ],
@@ -98452,7 +98654,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 81899,
+    "ourFileTokens": 81959,
     "coverage": 0
    },
    "regions": [],
@@ -98461,7 +98663,7 @@
    "strings": [
     {
      "text": "${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}",
-     "ourLine": 14042,
+     "ourLine": 14061,
      "upLine": 117
     }
    ],
@@ -98812,7 +99014,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 92990,
+    "ourFileTokens": 93846,
     "coverage": 0
    },
    "regions": [],
@@ -98821,7 +99023,7 @@
    "strings": [
     {
      "text": "${(hz / 1e6).toFixed(3)} MHz",
-     "ourLine": 8896,
+     "ourLine": 8978,
      "upLine": 85
     }
    ],
@@ -99804,7 +100006,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9242,
+    "ourFileTokens": 9358,
     "coverage": 0
    },
    "regions": [],
@@ -99813,7 +100015,7 @@
    "strings": [
     {
      "text": "full frame with no bins",
-     "ourLine": 2186,
+     "ourLine": 2202,
      "upLine": 252
     }
    ],
@@ -103377,15 +103579,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8575,
+    "ourFileTokens": 8680,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      2007,
-      2007
+      2044,
+      2044
      ],
      "upLines": [
       64,
@@ -103397,8 +103599,8 @@
     },
     {
      "ourLines": [
-      2063,
-      2063
+      2100,
+      2100
      ],
      "upLines": [
       64,
@@ -103478,15 +103680,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 1492,
+    "ourFileTokens": 1847,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      108,
-      108
+      139,
+      139
      ],
      "upLines": [
       45,
@@ -103498,8 +103700,8 @@
     },
     {
      "ourLines": [
-      108,
-      108
+      139,
+      139
      ],
      "upLines": [
       46,
@@ -103535,15 +103737,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8575,
+    "ourFileTokens": 8680,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      1194,
-      1194
+      1225,
+      1225
      ],
      "upLines": [
       45,
@@ -103555,8 +103757,8 @@
     },
     {
      "ourLines": [
-      1194,
-      1194
+      1225,
+      1225
      ],
      "upLines": [
       46,
@@ -103592,15 +103794,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 1492,
+    "ourFileTokens": 1847,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      108,
-      108
+      139,
+      139
      ],
      "upLines": [
       98,
@@ -103612,8 +103814,8 @@
     },
     {
      "ourLines": [
-      108,
-      108
+      139,
+      139
      ],
      "upLines": [
       99,
@@ -103649,15 +103851,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 8575,
+    "ourFileTokens": 8680,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      1194,
-      1194
+      1225,
+      1225
      ],
      "upLines": [
       98,
@@ -103669,8 +103871,8 @@
     },
     {
      "ourLines": [
-      1194,
-      1194
+      1225,
+      1225
      ],
      "upLines": [
       99,
