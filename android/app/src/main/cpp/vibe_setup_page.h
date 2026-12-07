@@ -8418,7 +8418,12 @@ async function tefAdmin(what, params, post) {
   //    running yet (being added) falls back here, where the onboarding opens the port itself.
   if (what === "tef-tune" || what === "tef-audiotest") {
     const r = radio(), pre = r && r.serial ? await benchWidePrefix(r.serial) : "";
-    if (pre) { try { const j = await go(pre); if (j && (j.ok || j.running)) return j; } catch (e) { /* not running: below */ } }
+    if (pre) {
+      // ★★ b103: LISTEN on a RUNNING radio is answered there or not at all — the fallback here would open the sound card that
+      //    radio holds (Stuart 12-07: "did not answer", silence). TUNE may still fall back (the onboarding opens the port).
+      try { const j = await go(pre); if (j && (j.ok || j.running)) return j; }
+      catch (e) { if (what === "tef-audiotest") return {ok: false, why: "The receiver did not answer the level test — try again in a moment."}; }
+    }
   }
   return go("");
 }

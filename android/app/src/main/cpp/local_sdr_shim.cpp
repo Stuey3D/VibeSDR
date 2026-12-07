@@ -51001,8 +51001,12 @@ bool LocalSdrShim::tefTapJson(double secs, bool wav, std::string& json) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
     { std::lock_guard<std::mutex> lk(p->tapMtx_); got.swap(p->tap_); p->tapWant_ = 0; }
-    if (got.size() < 2 * 4800) { json = "{\"ok\":false,\"why\":\"The running receiver is sending no audio \xE2\x80\x94 is its sound input set?\"}"; return true; }
+    // ★★ b103 (Stuart 12-07: LISTEN on rc2tef8 = "The server did not answer", silence): every answer says "running" so the page
+    //    never falls back to the front door's own test, which opens the sound card this radio HOLDS and hangs. Logged, to see it.
+    LOGI("tef LISTEN: %.1f s asked, %zu frames got", secs, got.size() / 2);
+    if (got.size() < 2 * 4800) { json = "{\"ok\":false,\"running\":true,\"why\":\"The running receiver is sending no audio \xE2\x80\x94 is its sound input set?\"}"; return true; }
     json = tefonboard::audioStatsJson(got, (int)AUDIO_SR, 2, p->tefSrc->config().audio + " (the running receiver)", wav);
+    if (json.size() > 1 && json.back() == '}') json.insert(json.size() - 1, ",\"running\":true");
     return true;
 #else
     (void)secs; (void)wav; (void)json; return false;
