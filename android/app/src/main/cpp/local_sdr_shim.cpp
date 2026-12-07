@@ -26365,6 +26365,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         onAudio(tefPack.data(), frames, fm && ch == 2 ? 2 : 1);
     }
     /** `{"type":"tef",…}` — the receiver's whole state for the dial and the readout (web tefUi.ts). */
+    /** ★★ b103 THE STEREO EVERY DISPLAY SHOWS (ST chip, the deck's stereo light, the app's FM-DX screen): the receiver's pilot
+     *  flag ONLY on a real carrier — ≥ kTefLookDbf and ultrasonic noise ≤ kTefQuietUsn, the scanner's own test. The DP-666's
+     *  flag stuck at STEREO in FM wherever it was tuned, noise included, and earlier at MONO on Heart (Stuart 12-07). */
+    static bool tefStereoShown(const tef::TefState& st) {
+        return st.fm && st.stereo && st.level >= kTefLookDbf && st.usn >= 0 && st.usn <= kTefQuietUsn;
+    }
     std::string tefStatusJson() {
         if (!tefSrc) return "{}";
         const tef::TefState st = tefSrc->state();
@@ -26373,7 +26379,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             "{\"type\":\"tef\",\"freq\":%lld,\"fm\":%s,\"level\":%.1f,\"stereo\":%s,\"mono\":%s,\"wam\":%d,\"usn\":%d,"
             "\"bwKhz\":%d,\"bw\":%d,\"eq\":%s,\"ims\":%s,\"deemph\":%d,\"agc\":%d,\"antenna\":%d,\"link\":%s,"
             "\"pi\":%d,\"piDoubt\":%d,\"groups\":%llu,\"groupsBad\":%llu",
-            (long long)st.khz * 1000LL, st.fm ? "true" : "false", st.level, st.stereo ? "true" : "false",
+            (long long)st.khz * 1000LL, st.fm ? "true" : "false", st.level, tefStereoShown(st) ? "true" : "false",
             st.forcedMono ? "true" : "false", st.wam, st.usn, st.bwKhz, st.bwSet, st.eq ? "true" : "false",
             st.ims ? "true" : "false", st.deemphUs, st.agc, st.antenna, st.linkUp ? "true" : "false",
             st.piDoubt >= 0 ? (int)st.pi : -1, st.piDoubt, (unsigned long long)st.groups, (unsigned long long)st.groupsBad);
@@ -26406,7 +26412,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::snprintf(b, sizeof b,
             "{\"type\":\"rds\",\"stereo\":%s,\"ps\":\"%s\",\"radiotext\":\"%s\",\"pi\":%d,\"ecc\":%d,\"ber\":%d,\"sig\":%.1f,"
             "\"tp\":%d,\"ta\":%d,\"af\":%d}",
-            st.stereo ? "true" : "false", jsonEscape(ps).c_str(), jsonEscape(rt).c_str(), pi, ecc, ber, st.level, tp, ta, afN);
+            tefStereoShown(st) ? "true" : "false", jsonEscape(ps).c_str(), jsonEscape(rt).c_str(), pi, ecc, ber, st.level, tp, ta, afN);
         std::string j = b;
         j += "\n";   // ★ two messages, one string: split by the sender below
         std::snprintf(b, sizeof b,
