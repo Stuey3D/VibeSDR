@@ -33,10 +33,10 @@ for (let hz = 0; hz <= 60000; hz += 37) {
 passes++;
 
 const st = (lock: boolean, offHz: number) => ({ lock, offHz, q: 1, loHz: 0, hiHz: 0, auto: false, cut: false, pilot: false, notchHz: 0 });
-eq('sync +5.4', syncSupplement(st(true, 5.4), 'sam', true)?.text, 'SYNC +5.4 Hz');
-eq('sync -123.4', syncSupplement(st(true, -123.4), 'sam', true)?.text, 'SYNC −123.4 Hz');
-eq('dsb', syncSupplement(st(true, 12), 'dsb', true)?.text, 'DSB +12.0 Hz');
-eq('searching', syncSupplement(st(false, 0), 'sam', true)?.text, 'SYNC SEARCHING');
+eq('sync +5.4', syncSupplement(st(true, 5.4), 'sam', true)?.text, 'SYNC +5.4');
+eq('sync -123.4', syncSupplement(st(true, -123.4), 'sam', true)?.text, 'SYNC −123');
+eq('dsb', syncSupplement(st(true, 12), 'dsb', true)?.text, 'DSB +12.0');
+eq('searching', syncSupplement(st(false, 0), 'sam', true)?.text, 'SEARCHING');
 eq('not a sync mode', syncSupplement(st(true, 5), 'am', false), null);
 for (let hz = -999; hz <= 999; hz += 7.3) {
   const t = syncSupplement(st(true, hz), 'sam', true)!.text;

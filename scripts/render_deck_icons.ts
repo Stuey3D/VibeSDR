@@ -70,7 +70,7 @@ function freqWindow(face: Face, chassis: string, colour: string, sup: Supplement
   const unitFont = phone ? 13 : 16;
   const unitW = Math.round(unitFont * 2.6);
   const supH = Math.max(8, Math.round(unitFont * 0.72));
-  const supW = sup ? Math.ceil(supH * 0.62 * ({ sat: 17, sync: 14, air: 15 } as const)[sup.kind]) : 0;
+  const supW = sup ? Math.ceil(supH * 0.62 * ({ sat: 17, sync: 10, air: 15 } as const)[sup.kind]) : 0;
   const labelW = Math.max(unitW, supW);
   const digits = face === 'seg'
     ? `<span style="font: ${phone ? 32 : 40}px Seg; color:${c.core}; text-shadow:0 0 6px ${c.glow}">145.80000</span>`

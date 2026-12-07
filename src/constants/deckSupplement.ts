@@ -6,7 +6,7 @@
  *
  * ★★ THE WEB SHOWS MORE; THE DECK HAS ONE LINE, so the fat is trimmed:
  *   sat   satellite Doppler   web "A.DOPPLER ▲ +1.3 kHz" + RF line   →  "DOPPLER ▲ 1.3 kHz" (no RF line) / "DOPPLER ARMED"
- *   sync  SAM / ECSS / DSB    web "SYNC +5.4 Hz" + NOTCH line          →  "SYNC +5.4 Hz" / "DSB +5.4 Hz" / "SYNC SEARCHING"
+ *   sync  SAM / ECSS / DSB    web "SYNC +5.4 Hz" + NOTCH line          →  "SYNC +5.4" / "DSB +5.4" / "SEARCHING" (b103: 10 chars)
  *   air   airband channel     (the app's own)                         →  unchanged
  *   ✗ not here: the web card's "20 m BAND" (Band spots) and ISM band names have no app equivalent on the deck; the notch
  *     and the AUTO BW edges have homes of their own (the audio sheet; the spectrum's passband edge readouts).
@@ -31,7 +31,9 @@ export interface Supplement {
 }
 
 /** Each kind's FIXED room in characters — its longest wording ("DOPPLER ▲ 8.8 kHz", "SYNC −123.4 Hz", the tag's 15). */
-export const SUPP_CHARS: Readonly<Record<SupplementKind, number>> = { sat: 17, sync: 14, air: 15 };
+/* ★★ b103 sync 14 → 10 (Stuart 12-07, Nixie: "the SYNC SEARCHING text barely fits the Nixie display and squashes everything
+ *  up"): the deck says "SYNC +5.7" / "SEARCHING" — the Hz and the full words stay in the AUDIO sheet and the spoken label. */
+export const SUPP_CHARS: Readonly<Record<SupplementKind, number>> = { sat: 17, sync: 10, air: 15 };
 
 /** The Doppler badge as the deck reads it (services/satellites satDopplerBadge). */
 export interface SatDopLike { dir: 1 | -1 | 0; dim: boolean; offHz?: number; label: string }
@@ -60,7 +62,8 @@ export function satSupplement(b: SatDopLike | null): Supplement | null {
 export function syncSupplement(s: AmSyncState | null, mode: string, isSyncMode: boolean): Supplement | null {
   if (!s || !isSyncMode) return null;
   const w = mode === 'dsb' ? 'DSB' : 'SYNC';
-  const text = s.lock ? `${w} ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : `${w} SEARCHING`;
+  const a = Math.abs(s.offHz);
+  const text = s.lock ? `${w} ${s.offHz >= 0 ? '+' : '−'}${a.toFixed(a < 99.95 ? 1 : 0)}` : 'SEARCHING';
   return { kind: 'sync', text, dim: false,
            label: s.lock ? `${w} locked, ${s.offHz.toFixed(1)} hertz off the dial` : `${w} searching for the carrier` };
 }
