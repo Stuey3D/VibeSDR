@@ -378,6 +378,18 @@ public:
     uint32_t alertSeq() const { return alertSeq_; }
     bool dirty() const { return dirty_; }
     void clean() { dirty_ = false; }
+    /** ★★ b103 A RECEIVER WITH NO IQ HAS NO IMAGES (Stuart 12-07, the TEF's DX Log: 96.3 hidden as "image of 96.6 MHz (50 dB
+     *  weaker, no RDS)"). The mirror-about-the-DC rules are the RTL's own IQ image; a TEF6686 tunes each channel itself, so
+     *  they only ever hide real stations. Called by the TEF scanner before each visit: the rules stop, and any entry filed
+     *  as an image is restored (Provisional in the bootstrap, else DX). Spill and intermod still apply — a TEF has those. */
+    void setNoImages(int64_t now) {
+        iqImages_ = false;
+        for (auto& kv : entries_) {
+            Entry& e = kv.second;
+            if (e.dab || e.cls != Cls::Suspect || e.suspectWhy.rfind("image of ", 0) != 0) continue;
+            e.cls = bootstrapping(now) ? Cls::Provisional : Cls::Dx; e.suspectWhy.clear(); dirty_ = true;
+        }
+    }
     const std::map<int, Entry>& entries() const { return entries_; }
     const std::vector<Alert>& alerts() const { return alerts_; }
     const Entry* find(int id) const { auto it = entries_.find(id); return it == entries_.end() ? nullptr : &it->second; }
@@ -421,7 +433,8 @@ public:
                 Entry e; e.id = nextId_++; e.dab = false; e.key = k; e.khz = h.khz; e.pi = pi; e.firstHeard = now;
                 e.cls = bootstrapping(now) ? Cls::Provisional : Cls::Dx;
                 e.dcKhz = dcKhz; e.halfKhz = std::max(dcKhz - loKhz, hiKhz - dcKhz);
-                std::string mirror = rds ? mirrorOf(h, hits, dcKhz, rasterKhz) : mirrorByLevel(h, hits, dcKhz, rasterKhz);
+                std::string mirror = !iqImages_ ? std::string()
+                    : rds ? mirrorOf(h, hits, dcKhz, rasterKhz) : mirrorByLevel(h, hits, dcKhz, rasterKhz);
                 if (mirror.empty()) mirror = spillOf(h, hits, near);
                 const std::string why = !mirror.empty() ? mirror : suspectWhy(h.khz, pi, dcKhz, e.halfKhz, rasterKhz);
                 // ★ A mirror heard IN THIS VERY VISIT (the same PI, far weaker, on the other side of the DC) is an image
@@ -1016,6 +1029,7 @@ private:
     uint32_t sweepsFm_ = 0, sweepsDab_ = 0, alertSeq_ = 0;
     bool     bootDone_ = false;
     bool     dirty_ = false;
+    bool     iqImages_ = true;   // ★ b103 false on a TEF (setNoImages)
 
     void addAlert(const Entry& e, const char* kind, int64_t now, VisitResult& vr) {
         Alert a; a.seq = ++alertSeq_; a.utc = now; a.entryId = e.id; a.kind = kind;
@@ -1136,7 +1150,7 @@ private:
             locals.push_back(&e);
         }
         char b[96];
-        for (const Entry* l : locals) {
+        if (iqImages_) for (const Entry* l : locals) {   // ★ b103 no IQ, no images (setNoImages)
             /* ★ An image carries its parent's PI. A station whose own PI is known and is NOT this local's cannot be its image
              *  (the Sony, 2026-11-19: Classic FM's brief C7A1 on 100.4 filed as "image of 99.7 MHz (PI C201)" — BBC R1's). */
             if (pi != 0 && l->pi != 0 && l->pi != pi) continue;

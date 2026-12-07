@@ -85,6 +85,20 @@ int main() {
         l2.commitFm(95900, 97200, 96550, 100, { fm(96600, 0xC363, "Heart", 30, true, -2, 49, true), fm(96500, 0, "", 0, false, -40, 26) }, t2);
         const Entry* im = l2.findKey(fmKey(0, 96500));
         ok(im && im->cls == Cls::Suspect, "★ a no-RDS carrier on a much stronger station's mirror is SUSPECT (" + (im ? im->suspectWhy : std::string("none")) + ")");
+        // ★★ b103 A TEF HAS NO IQ IMAGE (Stuart 12-07: 96.3 hidden as "image of 96.6 MHz (50 dB weaker, no RDS)"): the same
+        //    visit on a TEF files the weak carrier as a station, and setNoImages restores one already filed as an image
+        Log tef(T0 + 2 * 86400 * 30);
+        tef.setNoImages(t2);
+        // the Beast's own record: 96.3 (14 dBf) heard in the hop whose centre was 96.45, Heart 96.6 at 64 dBf
+        Log rtl(T0 + 2 * 86400 * 30);
+        rtl.commitFm(95800, 97100, 96450, 100, { fm(96600, 0xC363, "Heart", 30, true, -2, 49, true), fm(96300, 0, "", 0, false, -40, 26) }, t2);
+        ok(rtl.findKey(fmKey(0, 96300)) && rtl.findKey(fmKey(0, 96300))->cls == Cls::Suspect, "(an IQ radio still files 96.3 as 96.6's image)");
+        tef.commitFm(95800, 97100, 96450, 100, { fm(96600, 0xC363, "Heart", 30, true, -2, 49, true), fm(96300, 0, "", 0, false, -40, 26) }, t2);
+        const Entry* ti = tef.findKey(fmKey(0, 96300));
+        ok(ti && ti->cls != Cls::Suspect, "★ b103 on a TEF the same carrier is a STATION, not an image (" + (ti ? ti->suspectWhy : std::string("none")) + ")");
+        l2.setNoImages(t2 + 60);
+        const Entry* back = l2.findKey(fmKey(0, 96500));
+        ok(back && back->cls == Cls::Dx && back->suspectWhy.empty(), "★ b103 …and one already filed as an image is restored (DX, past the bootstrap)");
         // ★ saved and loaded with its stereo flag
         Log l3(T0); l3.fromFileJson(log.toFileJson());
         const Entry* st = l3.findKey(fmKey(0, 96300));
