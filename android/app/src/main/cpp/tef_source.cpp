@@ -52,19 +52,38 @@ void TefSource::startAudio() {
 }
 
 void TefSource::close() {
-    if (!run_.exchange(false) && !th_.joinable()) { if (audio_) audio_->stop(); return; }
+    if (!run_.exchange(false) && !th_.joinable()) { std::lock_guard<std::mutex> lk(amtx_); if (audio_) audio_->stop(); return; }
     if (th_.joinable()) th_.join();
     {
         std::lock_guard<std::mutex> lk(wmtx_);
         if (tr_) { tr_->write((const uint8_t*)"X\n", 2); tr_->drain(200); tr_->close(); tr_.reset(); }
     }
-    if (audio_) audio_->stop();
+    { std::lock_guard<std::mutex> lk(amtx_); if (audio_) audio_->stop(); }
 }
 
 TefState TefSource::state() const { std::lock_guard<std::mutex> lk(mtx_); return state_; }
 std::string TefSource::linkProblem() const { std::lock_guard<std::mutex> lk(mtx_); return problem_; }
-std::string TefSource::audioDescription() const { return audio_ ? audio_->describe() : std::string("none"); }
+std::string TefSource::audioDescription() const { std::lock_guard<std::mutex> lk(amtx_); return audio_ ? audio_->describe() : std::string("none"); }
+
+bool TefSource::switchAudio(const std::string& spec, const std::string& input, const std::string& mixer, std::string& why) {
+    std::lock_guard<std::mutex> lk(amtx_);
+    if (audio_) { audio_->stop(); audio_.reset(); }
+    cfg_.audio = spec.empty() ? std::string("auto") : spec;
+    cfg_.input = input; cfg_.mixer = mixer;
+    if (cfg_.audio == "none") { audioErr_.clear(); TLOG("audio switched off"); return true; }
+    tefonboard::prepareCapture(cfg_.audio, cfg_.input, cfg_.mixer);
+    std::string e;
+    audio_ = icom::makeAudio(cfg_.audio, "", e);
+    if (!audio_) { audioErr_ = why = e; TLOG("audio switch to %s failed: %s", cfg_.audio.c_str(), e.c_str()); return false; }
+    if (!audio_->start([this](const int16_t* pcm, int frames, int ch, int rate) { if (onPcm_) onPcm_(pcm, frames, ch, rate); }, e)) {
+        audioErr_ = why = e; TLOG("audio switch to %s did not start: %s", cfg_.audio.c_str(), e.c_str()); return false;
+    }
+    audioErr_.clear();
+    TLOG("audio switched live to %s", audio_->describe().c_str());
+    return true;
+}
 std::string TefSource::audioProblem() const {
+    std::lock_guard<std::mutex> lk(amtx_);
     if (!audio_) return cfg_.audio == "none" ? "" : "no audio source";
     if (audio_->lost()) return "the audio device went away";
     return audioErr_.empty() ? audio_->problem() : audioErr_;

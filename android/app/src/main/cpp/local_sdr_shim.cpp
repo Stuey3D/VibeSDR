@@ -33689,6 +33689,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (LocalSdrShim::instance().tefTapJson(std::atof(arg("secs").c_str()), arg("wav") == "1", live)) { reply(200, "OK", live); return; }
                     reply(200, "OK", tefonboard::audioTestJson(arg("spec"), std::atof(arg("secs").c_str()), arg("wav") == "1")); return;
                 }
+                if (isPost && what == "tef-input") {
+                    std::string j;
+                    if (LocalSdrShim::instance().tefInputNow(arg("spec"), arg("input"), j)) { LOGI("admin: TEF input switched live to %s by %s", arg("spec").c_str(), ip.c_str()); reply(200, "OK", j); return; }
+                    reply(200, "OK", "{\"ok\":false,\"running\":false}"); return;
+                }
                 if (isPost && what == "tef-tune") {
                     // ★★ step 3: the running TEF tunes itself; otherwise the onboarding's own XDR session (refused while held)
                     const long khz = std::atol(arg("khz").c_str());
@@ -36136,7 +36141,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  'none' blocked it — measured headless, the client never reached the point of
                  *  opening audio. 'self' still stops a form being redirected to somebody else's
                  *  server, which is the attack this directive is for. */
-                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n";
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'\r\n";   // ★ b103: 'self' — Setup frames the receiver as its live audio path (TEF levels, Stuart 12-07); other sites still may not
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
                           + csp +
@@ -51005,6 +51010,23 @@ void LocalSdrShim::noteConnectionClosed(const std::string& ip, const std::string
  *  line (adminStatusJson "decodersBehind"), never the pill. Written by healthTick every two seconds. */
 static std::mutex g_adminBehindMtx;
 static std::vector<std::string> g_adminBehind;
+/** ★★ b103 (Stuart 12-07: "when the encoder has been opened once leave it open and the input switching simply changes what
+ *  feeds the encoder"): Setup's input picker on a RUNNING TEF — the capture moves to that card now; the stream carries on. */
+bool LocalSdrShim::tefInputNow(const std::string& spec, const std::string& input, std::string& json) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return false;
+    std::string mixer;
+    { const auto& c = p->tefSrc->config(); mixer = (c.audio == spec) ? c.mixer : std::string(); }
+    std::string why;
+    const bool ok = p->tefSrc->switchAudio(spec, input, mixer, why);
+    json = std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"running\":true,\"device\":\"" + Impl::jsonEscape(p->tefSrc->audioDescription())
+         + "\"" + (ok ? "" : ",\"why\":\"" + Impl::jsonEscape(why) + "\"") + "}";
+    return true;
+#else
+    (void)spec; (void)input; (void)json; return false;
+#endif
+}
+
 bool LocalSdrShim::tefTuneNow(long khz, std::string& json) {
 #if VIBE_HAVE_TEF
     if (!p || !p->useTef()) return false;

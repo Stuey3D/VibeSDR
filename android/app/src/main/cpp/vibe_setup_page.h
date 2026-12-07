@@ -2034,6 +2034,12 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <b>alsa:hw:2,0</b> names one; <b>none</b> serves the dial and RDS only. On Linux, a sound server
             (PulseAudio/PipeWire) holding the input stops VibeServer opening it.</div></label>
         <div class="hint" id="tefMixerMsg"></div>
+        <!-- ★★★ b103 (Stuart 12-07): THE LIVE AUDIO PATH — the receiver itself, framed: its real Opus stream, its volume, its L/R
+             bars (the input's level, before the volume). Picking an input above switches what feeds it, live; it stays open. -->
+        <div id="tefLiveBox" hidden style="margin:10px 0">
+          <div class="hint" id="tefLiveMsg">The receiver, live &mdash; if it is silent, press its play button once (Safari asks for a press).
+            Its <b>L / R bars</b> are this input&rsquo;s level. No sound? Pick another input above.</div>
+          <iframe id="tefLive" title="The receiver, live" allow="autoplay" style="width:100%;height:440px;border:1px solid var(--line,#333);border-radius:8px;background:#000"></iframe></div>
         <input type="hidden" id="tefInput"><input type="hidden" id="tefMixerVal">
         <!-- ★★ THE CHOSEN INPUT's OWN LEVELS (Stuart 12-06, "like the Windows Line In slider"): capture level in dB, boost,
              capture on/off — only what the card has, in its own range, set live while LISTEN's meters run; saved with the
@@ -3861,6 +3867,25 @@ async function benchWideLive() {
 }
 /** ★★★ WHERE THE WIDE REQUEST GOES: the process that HOLDS that radio. "" when it is this one (a single-radio server, or
  *  the page served by that radio), else /r/<serial> — the front door hands it on (main.cpp refuses it anywhere else). */
+/** ★★★ b103 THE LIVE AUDIO PATH (Stuart 12-07: "at the point I choose the line in the opus decoder opens and plays what the
+ *  line in hears … when the encoder has been opened once leave it open and the input switching simply changes what feeds
+ *  the encoder"). A RUNNING TEF: the input switches in its own process (tef-input), and the receiver is framed here once. */
+async function tefLiveSwitch(spec, input) {
+  const r = radio(); if (!r || !r.serial || !(await tefRadioListed(r.serial))) return false;
+  const pre = await benchWidePrefix(r.serial);
+  try {
+    const q = new URLSearchParams({spec, input}).toString();
+    const j = await (await fetch(`${pre}/vibeserver/admin/tef-input?${q}&${await authQuery()}`, {method: "POST", cache: "no-store"})).json();
+    if (j && j.ok === false && j.running) $("tefMixerMsg").innerHTML = `<span style="color:var(--warn)">That input would not open: ${tefEsc(j.why || "")}</span>`;
+  } catch (e) { /* the live box still shows what it hears */ }
+  tefLiveOpen(pre);
+  return true;
+}
+function tefLiveOpen(pre) {
+  const f = $("tefLive"), want = (pre || "") + "/";
+  $("tefLiveBox").hidden = false;
+  if (f.dataset.src !== want) { f.dataset.src = want; f.src = want; }   // ★ opened once; never reloaded by an input switch
+}
 /** ★ b103: this radio is one the server is running (its /vibeserver/radios list) — a radio still being added is not. */
 async function tefRadioListed(serial) {
   try { const dir = await (await fetch("/vibeserver/radios", {cache: "no-store"})).json(); return (dir.radios || []).some((x) => x.serial === serial); }
@@ -8576,6 +8601,7 @@ if ($("tefScan")) {
     const v = $("tefAudioPick").value;
     if (!v) return;
     const [spec, input] = v.split("|");
+    tefLiveSwitch(spec, input || "");   // ★★ b103: a running radio hears the new input NOW; the live path stays open
     // ★★ b103 (Stuart 12-07: "it was when I changed the Line in" — his saved +5 dB Capture went back to 0 dB): the levels belong
     //    to the CARD. Re-choosing an input on the same card keeps them (and puts them back after the selector fix below); only
     //    a different card starts from its defaults.
@@ -8639,8 +8665,9 @@ if ($("tefScan")) {
     //    running yet: no stream exists) falls back to the level test below.
     { const r = radio(), pre = r && r.serial ? await benchWidePrefix(r.serial) : "";
       if (pre || (r && r.serial && await tefRadioListed(r.serial))) {
-        window.open((pre || "") + "/", "_blank", "noopener");
-        $("tefTestMsg").innerHTML = `<span style="color:var(--good)">The receiver opened in its own tab</span> &mdash; listen there and watch the <b>L / R bars</b> along its top: they are this input's level (before your volume). Aim the loud peaks at &minus;12 to &minus;6 dBFS, move the sliders here, then <b>Save radio settings</b>. Switch NR off while you set it.`;
+        tefLiveOpen(pre);
+        $("tefLiveBox").scrollIntoView({block: "nearest"});
+        $("tefTestMsg").innerHTML = `<span style="color:var(--good)">Listening on the receiver itself, above</span> &mdash; its <b>L / R bars</b> are this input's level (before its volume). Aim the loud peaks at &minus;12 to &minus;6 dBFS with the sliders here, then <b>Save radio settings</b>. Switch NR off while you set it.`;
         return;
       } }
     $("tefListen").textContent = "STOP";

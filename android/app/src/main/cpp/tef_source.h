@@ -85,6 +85,9 @@ public:
     bool setAgc(int idx, std::string& why);
     bool setMono(bool mono, std::string& why);
     bool setAntenna(int a, std::string& why);
+    /** ★★ b103 (Stuart 12-07): change WHAT FEEDS the running audio path — a new sound input, live. The listeners' encoder
+     *  never closes; it just hears the new card. Sets the card's input selector + levels first, as open() does. */
+    bool switchAudio(const std::string& spec, const std::string& input, const std::string& mixer, std::string& why);
 
 private:
     TefConfig cfg_;
@@ -97,6 +100,7 @@ private:
     std::mutex wmtx_;             // the transport, for writes
     std::unique_ptr<icom::CivTransport> tr_;
     std::unique_ptr<icom::AudioCapture> audio_;
+    mutable std::mutex amtx_;     // audio_ while switchAudio replaces it
     std::string audioErr_;
     std::atomic<bool> run_{false};
     std::thread th_;
