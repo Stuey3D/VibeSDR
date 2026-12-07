@@ -46,6 +46,7 @@
 #include "vibe_mac_sensors.h" // ★★★ b101 the Mac's CPU core temperatures + cluster clocks (SMC / IOReport, unprivileged)
 
 #include <chrono>
+#include <cmath>
 #if defined(__APPLE__)
   #include <mach/mach.h>
   #include <mach/mach_host.h>
@@ -1528,6 +1529,9 @@ struct SysStats {
     /** ★ The percentage above is THIS PROCESS on one core, not the machine — see cpuUsagePct().
      *  The page must say which, or the same number means two different things on two platforms. */
     bool   cpuIsProcess = false;
+    /** ★★★ 103-2 macOS: the machine's CPU use averaged over ~15 minutes (<0 = not yet known) — what the chip's colour
+     *  follows there, because the Mac load average is not a Linux one (see loadStatus). */
+    double cpuPctAvg = -1;
     int    cores = 0;
     bool   haveTemp = false;
     double tempC = 0;
@@ -1889,6 +1893,23 @@ inline SysStats readSys() {
 #endif
     s.cpuPct = cpuUsagePct();
     s.cpuIsProcess = cpuPctIsProcess();
+#ifdef __APPLE__
+    {   // ★★★ 103-2: a ~15-minute time-weighted mean of the machine's CPU use, for the chip's colour (loadStatus)
+        static std::mutex m; static double avg = -1; static std::chrono::steady_clock::time_point last{};
+        std::lock_guard<std::mutex> lk(m);
+        const auto now = std::chrono::steady_clock::now();
+        if (s.cpuPct >= 0 && !s.cpuIsProcess) {
+            if (avg < 0) avg = s.cpuPct;
+            else {
+                const double dt = std::chrono::duration<double>(now - last).count();
+                const double a = 1.0 - std::exp(-std::max(0.0, dt) / 900.0);
+                avg += a * (s.cpuPct - avg);
+            }
+            last = now;
+        }
+        s.cpuPctAvg = avg;
+    }
+#endif
     /* ★★ EVERY CORE THE CHIP HAS, NOT JUST THE ONES AWAKE (Kiko, 2026-10-05: the TV box's admin page "only shows 2
      *  or 3 CPU cores"). hardware_concurrency() is the ONLINE count on Android/bionic, and a TV box or phone switches
      *  idle cores off — so "load 1.2 of 2 cores" bounced between 2 and 3 on a quad-core box. presentCpus() reads
@@ -1905,6 +1926,16 @@ inline SysStats readSys() {
  *  and would light the card up constantly. The 15-minute load is a mean over minutes, which is
  *  what "this machine is genuinely in trouble" actually looks like. */
 inline const char* loadStatus(const SysStats& s) {
+#ifdef __APPLE__
+    /* ★★★ 103-2 NOT THE LOAD AVERAGE ON A MAC (Stuart 12-07, the M1 Air: chip red and "breathing" at load 17 on 8 cores
+     *  while the CPU was 38 % busy, 63 °C, nothing throttled). macOS counts every briefly-runnable thread — 285 decoders
+     *  waking every few ms read as "overload" on a third-busy machine. The colour follows the 15-minute mean CPU use. */
+    if (s.cpuPctAvg >= 0) {
+        if (s.cpuPctAvg >= 95) return "critical";
+        if (s.cpuPctAvg >= 80) return "warning";
+        return "ok";
+    }
+#endif
     if (!s.haveLoad || s.cores <= 0) return "unknown";
     if (s.load15 >= s.cores * 2.0) return "critical";
     if (s.load15 >= s.cores * 1.0) return "warning";
