@@ -63,6 +63,7 @@ import DualServerCard from '../components/DualServerCard';
 import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 // ★★ b103 a VibeServer-hosted TEF6686 on this screen (route.params.vibeTef)
 import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
+import { nrStrengthOfLevel } from '../services/vfoAB';
 import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
 import LocalAudioPlayer from '../components/LocalAudioPlayer';
 import GalleryOverlay from '../components/GalleryOverlay';
@@ -158,6 +159,9 @@ const zulu = () => { const d = new Date(); return `${pad2(d.getUTCHours())}${pad
 // cold start, so each session the user is reminded a single time.
 let fmdxNoticeShownThisSession = false;
 
+/** ★★★ 103-2 the listener's NR / Adaptive / Electric Notch on a VibeServer TEF — {nr: level 0–20 (= % ÷ 5), auto, mains, hz}. */
+const TEF_DSP_KEY = 'lsv_tef_listen_dsp';
+
 export default function TunerScreen({ route, navigation }: Props) {
   const focusC = useNavFocus();   // ★ focus ring: white on green controls (Stuart, 2026-10-12)
   const { baseUrl, instanceName } = route.params;
@@ -221,6 +225,26 @@ export default function TunerScreen({ route, navigation }: Props) {
 
   const [st, setSt] = useState<FmdxState | null>(null);
   const [connected, setConnected] = useState(false);
+  /* ★★★ 103-2 (Stuart 12-07: "where we reused the FM-DX screen in the app some of our specific options such as the NR is
+   *  missing"): a VibeServer TEF's AUDIO gets the web's NOISE rows — NR (the web's percent, level = % ÷ 5), ADAPTIVE, and
+   *  the ELECTRIC NOTCH. On a TEF the server sends plain audio and the listener's own device runs these (flags kClientFx /
+   *  kStereoOk, NR LINKED on the two ears); the client picks the route (clientNrMode.ts). One remembered choice for every
+   *  TEF (TEF_DSP_KEY). An FM-DX server has none of this — its sheet stays REC-only. */
+  const [tefNr, setTefNr] = useState(0);
+  const [tefNrAuto, setTefNrAuto] = useState(false);
+  const [tefMains, setTefMains] = useState<{ on: boolean; hz: 50 | 60 }>({ on: false, hz: 50 });
+  const tefDspLoaded = useRef(false);
+  useEffect(() => {
+    AsyncStorage.getItem(TEF_DSP_KEY).then((v) => {
+      try {
+        const o = v ? JSON.parse(v) : null;
+        if (o && typeof o.nr === 'number') setTefNr(Math.max(0, Math.min(20, o.nr)));
+        if (o && typeof o.auto === 'boolean') setTefNrAuto(o.auto);
+        if (o && typeof o.mains === 'boolean') setTefMains({ on: o.mains, hz: o.hz === 60 ? 60 : 50 });
+      } catch {}
+      tefDspLoaded.current = true;
+    }).catch(() => { tefDspLoaded.current = true; });
+  }, []);
   /** ★ GitHub #52: bumped when the person trusts this server's certificate, to connect again. */
   const [tlsEpoch, setTlsEpoch] = useState(0);
   const [paused, setPaused] = useState(false);   // power-saving pause (media controls) → disconnected
@@ -1496,6 +1520,29 @@ export default function TunerScreen({ route, navigation }: Props) {
     (NativeModules.VibePowerModule as any)?.setMuted?.(active);
   }, []);
 
+  /* ★★★ 103-2 TEF NOISE rows: said to the server once connected (and again on every change); a fresh connection hears the
+   *  remembered choice. Only on a VibeServer TEF (vt) — the FM-DX adapter has no such messages. */
+  const tefAdapter = useCallback(() => (vt ? backendRef.current as unknown as VibeTefAdapter | null : null), [vt]);
+  useEffect(() => {
+    if (!vt || !connected || !tefDspLoaded.current) return;
+    const a = tefAdapter();
+    a?.setNrEnabled(tefNr > 0, nrStrengthOfLevel(tefNr), tefNr > 0 ? tefNrAuto : false);
+    a?.setMainsNotch?.(tefMains.on, tefMains.hz);
+  }, [vt, connected, tefNr, tefNrAuto, tefMains, tefAdapter]);
+  const saveTefDsp = useCallback((o: { nr: number; auto: boolean; mains: boolean; hz: 50 | 60 }) => {
+    AsyncStorage.setItem(TEF_DSP_KEY, JSON.stringify(o)).catch(() => {});
+  }, []);
+  const onTefNr = useCallback((level: number) => {
+    setTefNr(level); saveTefDsp({ nr: level, auto: tefNrAuto, mains: tefMains.on, hz: tefMains.hz });
+  }, [tefNrAuto, tefMains, saveTefDsp]);
+  const onTefNrAuto = useCallback((on: boolean) => {
+    if (tefNr <= 0) return;   // ★ the sheet flashes the slider instead (never lit while NR is off — Stuart 12-02)
+    setTefNrAuto(on); saveTefDsp({ nr: tefNr, auto: on, mains: tefMains.on, hz: tefMains.hz });
+  }, [tefNr, tefMains, saveTefDsp]);
+  const onTefMains = useCallback((m: { on: boolean; hz: 50 | 60 }) => {
+    setTefMains(m); saveTefDsp({ nr: tefNr, auto: tefNrAuto, mains: m.on, hz: m.hz });
+  }, [tefNr, tefNrAuto, saveTefDsp]);
+
   const ps = st?.ps?.trim() || (paused ? 'Paused' : connected ? '' : 'Connecting…');
 
   /* ★★ V12 TWO SERVERS AT ONCE — this screen's part (src/services/dualServer.ts), as SDRScreen's.
@@ -1619,7 +1666,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('chatBtn') },
     // ★★ b103 only where the keys are drawn (a VibeServer TEF whose server has a gallery, map or DX log).
     ...(serverKeys ? [{ id: 'serverKeys', title: 'This server’s gallery, map and DX log',
-      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged. Only the ones this server has are shown.',
+      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged (only the ones this server has are shown). Below them is the receiver\'s full RDS readout: signal, multipath, PI, PTY, clock time, BLER and more. Noise reduction and the Electric Notch are under the speaker key.',
       target: tourRef('tefServerKeys'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 }] : []),
     { id: 'back', title: 'Back to the servers',
@@ -1891,6 +1938,19 @@ export default function TunerScreen({ route, navigation }: Props) {
             )}
           </View>
         )}
+        {/* ★★★ 103-2 ADVANCED RDS, ALWAYS SHOWN on a VibeServer TEF (Stuart 12-07: "we have the space in the app to show the
+            advanced RDS at all times like we do in the web client") — the web's TEF readout, row for row (tefVibe.ts
+            tefReadoutRows). FM-DX servers: not drawn (they send none of it). */}
+        {vt && connected && (
+          <View style={styles.advBox} accessibilityLabel="Advanced RDS readout">
+            {((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []).map((row) => (
+              <View key={row.k} style={[styles.advCell, row.wide && styles.advCellWide]}>
+                <Text style={styles.advKey}>{row.k}</Text>
+                <Text style={styles.advVal} selectable>{row.v}</Text>
+              </View>
+            ))}
+          </View>
+        )}
 
         {!connected && !error && (
           paused
@@ -2079,6 +2139,13 @@ export default function TunerScreen({ route, navigation }: Props) {
         onRec={toggleRecording}
         recBuffer={recBufSeconds}
         onRecBuffer={setRecBufSeconds}
+        /* ★★★ 103-2 a VibeServer TEF: the web's NOISE rows (NR % · Adaptive · Electric Notch) — FM-DX: none */
+        localNR={tefNr}
+        onLocalNR={vt ? onTefNr : undefined}
+        nrAuto={tefNrAuto}
+        onNrAuto={vt ? onTefNrAuto : undefined}
+        electricNotch={vt ? { on: tefMains.on, hz: tefMains.hz, onToggle: (on: boolean) => onTefMains({ on, hz: tefMains.hz }),
+                              onHz: (hz: 50 | 60) => onTefMains({ on: tefMains.on, hz }) } : undefined}
         onRecordings={() => { setAudioSheetOpen(false); setRecordingsOpen(true); }}
         // ★★ V12 two servers: MUTE is THIS server's while two are playing (the other's is on its card).
         dualMuted={!!dualShape.sides.find((x) => x.id === dualMyId)?.muted}
@@ -2175,6 +2242,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             authSuffix={vt.authSuffix}
             sessionId={sessionUuid}
             assertTune={false}
+            clientNr   // ★★★ 103-2 the server's per-frame NR values (&nrside=1): a TEF's NR + Electric Notch run on this device
           />
         )}
       </>)}
@@ -2281,5 +2349,11 @@ function makeStyles(t: ThemeTokens) {
     bandChipText: { color: t.unitColor, fontFamily: F, fontSize: 11, fontWeight: 'bold', letterSpacing: 1.5 },
     bandChipTextOn: { color: t.btnActiveText },
     bandNote: { color: t.unitColor, fontFamily: F, fontSize: 11, flexShrink: 1 },
+    // ★★★ 103-2 the ADV RDS readout: label over value, two to a row; RadioText / RT+ / Long PS take the full width
+    advBox: { flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1, borderColor: t.btnBorder, borderRadius: 8, padding: 8, rowGap: 8 },
+    advCell: { width: '50%', paddingHorizontal: 4 },
+    advCellWide: { width: '100%' },
+    advKey: { color: t.unitColor, fontFamily: F, fontSize: 9, fontWeight: 'bold', letterSpacing: 1.2, opacity: 0.8 },
+    advVal: { color: t.btnActiveText, fontFamily: F, fontSize: 13, marginTop: 2 },
   });
 }

@@ -9,6 +9,7 @@
  * Run: node --no-warnings scripts/test_tef_vibe.ts
  */
 import {
+  tefReadoutRows,
   isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps, tefAntennas,
 } from '../src/utils/tefVibe.ts';
 
@@ -80,6 +81,28 @@ ok('unnamed indexes = no row', tefAntennas({ antennas: [0, 1] }).length === 0);
 ok('names', JSON.stringify(tefAntennas({ antennas: ['Loop', 'Dipole'] })) === '[{"id":0,"name":"Loop"},{"id":1,"name":"Dipole"}]');
 ok('one name = no row', tefAntennas({ antennas: ['Only'] }).length === 0);
 ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
+
+// ── ★★★ 103-2 the ADVANCED RDS readout = the web's renderRds rows ──
+{
+  const st = parseTefStatus({ freq: 96_300_000, fm: true, level: 30, bwKhz: 72, bw: 0, wam: 4, usn: 12, pi: 0xC363, piDoubt: 0, groups: 200, groupsBad: 10 });
+  const rds = parseTefRds({ ps: 'HEART   ', rt: 'Heart Radio', pi: 0xC363, ecc: 0xE1, pty: 10, tp: 1, ta: 0, ms: 1, di: 1, ctMin: 15 * 60 + 7, ctOff: 0,
+                            rtpTitle: 'Song', rtpArtist: 'Band', longPs: '' });
+  const rows = tefReadoutRows(st, rds, 96_300_000);
+  const v = (k: string) => rows.find((r) => r.k === k)?.v;
+  ok('readout: the web\'s row order', rows.map((r) => r.k).join('|') ===
+    'SIGNAL|MULTIPATH · ULTRASONIC NOISE|IF BANDWIDTH|PI|PS|PTY|TP · TA · M/S|ECC|DI|CLOCK TIME (CT)|BLER|RADIOTEXT|RT+ · NOW PLAYING');
+  ok('readout: PI hex', v('PI') === 'C363');
+  ok('readout: PTY name', v('PTY') === '10 · Pop Music');
+  ok('readout: TP TA MS', v('TP · TA · M/S') === 'TP · no TA · Music');
+  ok('readout: CT', v('CLOCK TIME (CT)') === '15:07 UTC');
+  ok('readout: BLER', v('BLER') === '5 % of 200 groups');
+  ok('readout: IF auto', v('IF BANDWIDTH') === '72 kHz (auto)');
+  ok('readout: RT+', v('RT+ · NOW PLAYING') === 'Band \u2014 Song');
+  ok('readout: wide rows', rows.filter((r) => r.wide).map((r) => r.k).join('|') === 'RADIOTEXT|RT+ · NOW PLAYING');
+  ok('readout: another frequency\'s RDS never shown', tefReadoutRows(st, rds, 96_600_000).find((r) => r.k === 'PS')?.v === '\u2014');
+  ok('readout: AM = signal rows only', tefReadoutRows({ ...st, fm: false }, rds, 96_300_000).length === 3);
+  ok('readout: no level yet', tefReadoutRows({ ...st, level: -99 }, null, 0)[0].v === '\u2014');
+}
 
 console.log(`${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);

@@ -19,6 +19,7 @@ import { antennaOwnerLocked } from '../utils/ownerOnly';
 import {
   isTefRadio, parseTefRds, tefAntennas, parseTefStatus, tefFmdxState, tefReach,
   type HzRange, type TefRds, type TefStatus,
+  tefReadoutRows, type TefReadoutRow,
 } from '../utils/tefVibe';
 
 /** What the tuner screen needs from the VibeServer that FM-DX never says. */
@@ -45,10 +46,15 @@ class TefVibeClient extends VibeServerClient {
 }
 
 export class VibeTefAdapter extends VibeServerAdapter {
+  /** ★★★ 103-2 the app's TEF page: ELECTRIC NOTCH for this listener (a TEF's plain audio — the phone runs it once the
+   *  route is 'client', clientNrMode.ts mainsMessage). The SDR screen reaches the client directly; this page has only us. */
+  setMainsNotch(on: boolean, hz?: 50 | 60) { (this.client as unknown as { setMainsNotch: (on: boolean, hz?: 50 | 60) => void }).setMainsNotch(on, hz); }
   readonly kind: BackendKind = 'vibeserver';
   private st: TefStatus | null = null;
   private rds: TefRds | null = null;
   private rdsFreq = 0;
+  /** ★★★ 103-2 the Advanced RDS readout's rows (tefVibe.ts tefReadoutRows — the web's renderRds), from the latest state. */
+  readoutRows(): TefReadoutRow[] { return tefReadoutRows(this.st, this.rds, this.rdsFreq); }
   private users = 0;
   private info: VibeTefInfo = { reach: null, settingsLocked: false, dxLog: false, notTef: false };
   private outer: BackendCallbacks;

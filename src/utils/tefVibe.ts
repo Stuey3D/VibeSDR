@@ -19,10 +19,14 @@ import type { DialStation } from '../components/FmdxDial';
 export interface TefStatus {
   freq: number; fm: boolean; level: number; stereo: boolean; mono: boolean;
   bw: number; bwKhz: number; eq: boolean; ims: boolean; deemph: number; agc: number; antenna: number; pi: number;
+  /** ★★★ 103-2 the web's readout fields (tefUi.ts): multipath / ultrasonic noise %, the PI's doubt, RDS groups (all / bad). */
+  wam: number; usn: number; piDoubt: number; groups: number; groupsBad: number;
 }
 export interface TefRds {
   ps: string; rt: string; pi: number; ecc: number; pty: number; tp: number; ta: number; afList: number[];
   rtpTitle: string; rtpArtist: string;
+  /** ★★★ 103-2 the web's readout fields: PTYN, music/speech, DI, clock time (minutes since UTC midnight + half-hour offset), Long PS. */
+  ptyn: string; ms: number; di: number; ctMin: number; ctOff: number; longPs: string;
 }
 export interface HzRange { lo: number; hi: number }
 
@@ -72,6 +76,7 @@ export function parseTefStatus(m: Record<string, unknown>): TefStatus {
     freq: num(m, 'freq', 0), fm: m.fm === true, level: num(m, 'level', -99), stereo: m.stereo === true, mono: m.mono === true,
     bw: num(m, 'bw', 0), bwKhz: num(m, 'bwKhz', -1), eq: m.eq === true, ims: m.ims === true, deemph: num(m, 'deemph', 50),
     agc: num(m, 'agc', 0), antenna: num(m, 'antenna', 0), pi: num(m, 'pi', -1),
+    wam: num(m, 'wam', -1), usn: num(m, 'usn', -1), piDoubt: num(m, 'piDoubt', -1), groups: num(m, 'groups', 0), groupsBad: num(m, 'groupsBad', 0),
   };
 }
 export function parseTefRds(m: Record<string, unknown>): TefRds {
@@ -80,6 +85,8 @@ export function parseTefRds(m: Record<string, unknown>): TefRds {
     tp: num(m, 'tp', -1), ta: num(m, 'ta', -1),
     afList: Array.isArray(m.afList) ? (m.afList as unknown[]).map(Number).filter((x) => Number.isFinite(x) && x > 0).slice(0, 32) : [],
     rtpTitle: str(m, 'rtpTitle', 64), rtpArtist: str(m, 'rtpArtist', 64),
+    ptyn: str(m, 'ptyn', 8), ms: num(m, 'ms', -1), di: num(m, 'di', -1), ctMin: num(m, 'ctMin', -1), ctOff: num(m, 'ctOff', 0),
+    longPs: str(m, 'longPs', 32),
   };
 }
 
@@ -133,4 +140,52 @@ export function mergeServerDial(server: DialStation[], mine: DialStation[]): Dia
 /** The FM step ladder a TEF really lands on: 10 kHz and up (verified 12-06 — T96105 stays on 96.100). */
 export function tefFmSteps(steps: number[]): number[] {
   return steps.filter((s) => s >= 10_000);
+}
+
+/* ★★★ 103-2 THE ADVANCED RDS READOUT on the app's TEF page (Stuart 12-07: "same as we have here but with our advanced RDS
+ *  readout") — row for row the web's tefUi.ts renderRds, so the two say the same thing. Pure (scripts/test-tef-readout.ts).
+ *  AF is not a row here: the page already draws the AF keys (tap to tune). */
+const PTY_EU = [
+  'None', 'News', 'Current Affairs', 'Information', 'Sport', 'Education', 'Drama',
+  'Culture', 'Science', 'Varied', 'Pop Music', 'Rock Music', 'Easy Listening',
+  'Light Classical', 'Serious Classical', 'Other Music', 'Weather', 'Finance',
+  "Children's", 'Social Affairs', 'Religion', 'Phone In', 'Travel', 'Leisure',
+  'Jazz Music', 'Country Music', 'National Music', 'Oldies Music', 'Folk Music',
+  'Documentary', 'Alarm Test', 'Alarm',
+];
+/** dBm from the TEF's dBf, as the receiver's own screen converts it (the web's tefDbm). */
+export function tefDbm(levelDbf: number): number { return levelDbf - 10.875 - 10 * Math.log10(75) - 90; }
+/** dB over S9 (IARU: −93 dBm above 30 MHz, −73 below) — the web's tefSDbOverS9. */
+export function tefSDbOverS9(levelDbf: number, fm: boolean): number { return tefDbm(levelDbf) - (fm ? -93 : -73); }
+function sText(db: number): string {   // ★ the web's tefUi.ts sText, exactly
+  if (!Number.isFinite(db)) return 'S\u2014';
+  if (db >= 1) return `S9+${Math.round(db)}`;
+  return `S${Math.max(0, Math.min(9, Math.round(9 + db / 6)))}`;
+}
+export interface TefReadoutRow { k: string; v: string; wide?: boolean }
+export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq: number): TefReadoutRow[] {
+  if (!st) return [];
+  const out: TefReadoutRow[] = [];
+  const add = (k: string, v: string, wide = false) => out.push({ k, v: v || '\u2014', ...(wide ? { wide } : {}) });
+  const known = st.level > -90;
+  add('SIGNAL', known ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${tefDbm(st.level).toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '');
+  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '');
+  add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
+  if (!st.fm) return out;
+  const r = rds && rdsFreq === st.freq ? rds : null;   // ★ never another frequency's RDS
+  add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(Math.min(3, st.piDoubt)) : '') : '');
+  add('PS', r?.ps ?? '');
+  add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
+  add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '\u2014'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '\u2014'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '\u2014'}` : '');
+  add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
+  add('DI', r && r.di >= 0 ? [r.di & 1 ? 'stereo' : 'mono', r.di & 2 ? 'art. head' : '', r.di & 4 ? 'compressed' : '', r.di & 8 ? 'dynamic PTY' : ''].filter(Boolean).join(', ') : '');
+  if (r && r.ctMin >= 0) {
+    const hh = String(Math.floor(r.ctMin / 60)).padStart(2, '0'), mm = String(r.ctMin % 60).padStart(2, '0');
+    add('CLOCK TIME (CT)', `${hh}:${mm} ${r.ctOff === 0 ? 'UTC' : `UTC${r.ctOff > 0 ? '+' : '\u2212'}${Math.abs(r.ctOff) / 2}`}`);
+  } else add('CLOCK TIME (CT)', st.groups ? 'waiting… (sent once a minute)' : '');
+  add('BLER', st.groups ? `${Math.round((100 * st.groupsBad) / st.groups)} % of ${st.groups} groups` : '');
+  add('RADIOTEXT', r?.rt ?? '', true);
+  if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' \u2014 ' : ''}${r.rtpTitle}`, true);
+  if (r && r.longPs) add('LONG PS', r.longPs, true);
+  return out;
 }
