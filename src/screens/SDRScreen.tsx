@@ -1037,7 +1037,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setRttySkimCapable(false);
     setSkimCapable(true);
     setPskCapable(false); setJttyCapable(false); setTimeTdfCapable(false); setNcdxfCapable(false); setBalloonCapable(false); setTonesCapable(false); setLrptCapable(false); setVorCapable(false); setSarsatCapable(false); setDscCapable(false); setSitoraCapable(false); setSameCapable(false); setSelcalCapable(false); setAleCapable(false); setTmModes({}); setHellCapable(false); setPagingModes([]); setRadioTunable([]);
-    setSpotModesSrv(undefined); setSpotsBandCap(undefined); setDrmCapable(false); setAmSyncCap([]); setFreedvCap([]); setM17Cap(false); setDvsigCap(false); setAutoBwModes([]); setAutoStyleSrv(undefined); setBwAutoState(null);
+    setSpotModesSrv(undefined); setSpotsBandCap(undefined); setDrmCapable(false); setAmSyncCap([]); setFreedvCap([]); setM17Cap(false); setDvsigCap(false); setAutoBwModes([]); setAutoStyleSrv(undefined); setNbxOffered(false); setBwAutoState(null);
     setAdsbCap(undefined);
     setIsmCap(undefined);
     setNdbCap(undefined);   // ★ V12 NDB
@@ -1669,6 +1669,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ b103 AUTO BANDWIDTH STYLE: what the server reports for this listener (undefined = no such choice — no row), and
    *  the listener's own wish (AUTO_STYLE_KEY; null = never pressed), re-stated when a server reports something else. */
   const [autoStyleSrv, setAutoStyleSrv] = useState<0 | 1 | 2 | undefined>(undefined);
+  /** ★★★ 103-2 the server reports this listener's NOISE BLANKER (hwinfo nbx) — the web draws its row on exactly that. It was
+   *  gated on fmReach (the broadcast-FM keys' rule), so a radio locked below FM — the RX888 on 0–32 MHz — had no NB at all
+   *  in the app (Stuart 12-07). */
+  const [nbxOffered, setNbxOffered] = useState(false);
   const autoStyleWantRef = useRef<0 | 1 | 2 | null>(null);
   const autoStylePressAt = useRef(0);
   useEffect(() => { AsyncStorage.getItem(AUTO_STYLE_KEY).then((v) => { if (v === '0' || v === '1' || v === '2') autoStyleWantRef.current = Number(v) as 0 | 1 | 2; }).catch(() => {}); }, []);
@@ -10027,6 +10031,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         tryRestateAutoBw();   // ★★ b101 the listener's remembered AUTO, once a connection
         sharedExtrasRef.current = st.sharedExtras;   // ★★ b102 whose blanker this is (noiseRestate.ts listenerOwns)
         if (typeof st.nbx === 'boolean') {
+          setNbxOffered(true);   // ★★★ 103-2 the web's rule: the row is drawn because the server reports it (main.ts nbxRow)
           /* ★★ b102 the remembered NOISE BLANKER where it is this listener's: said again if the server differs (at most
            *  once per 5 s for one value), and shown; otherwise — and within 4 s of a press — the server's word */
           const want = ownsNoise('nbx') ? nbxWantRef.current : null;
@@ -20154,7 +20159,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         amSyncLine={amSyncReadout(amSyncState, status.mode)}
         fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
         fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
-        nbx={fmNbx}   onNbx={vibeFmDsp && !icom && fmReach ? askWrap(onFmNbx) : undefined}
+        nbx={fmNbx}   onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) ? askWrap(onFmNbx) : undefined}
         nfmVoice={fmNfmVoice}
         onNfmVoice={nfmVoiceKnown && !icom && (status.mode === 'nfm' || status.mode === 'fm') ? askWrap(onFmNfmVoice) : undefined}
         rawAudio={rawAudio}
