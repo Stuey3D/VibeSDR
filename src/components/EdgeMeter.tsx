@@ -42,7 +42,7 @@ import {
   Canvas, Group, Image as SkImageNode, LinearGradient, Path, Rect, Skia, vec, type SkImage,
 } from '@shopify/react-native-skia';
 import {
-  METER_SCALES, VU_SEGMENTS, needleSpring, needleX, peakNeedleStep, scalePointX, sqlClosedOf, vuPos, type MeterUnit,
+  METER_SCALES, VU_SEGMENTS, needleSpring, needleSettleS, needleX, peakNeedleStep, scalePointX, sqlClosedOf, vuPos, type MeterUnit,
 } from '../constants/meters';
 import { cadenceGap } from '../services/uiCadence';
 import { FONT_HYPER } from '../constants/faceplate';
@@ -202,13 +202,20 @@ function EdgeMeter({ bus, unit, height, printH, printTop, onFault }: {
   const { wake, gen, asked, sleep } = fsleep;
   useEffect(() => {
     if (!bus) return;
-    const cfg = { ...needleSpring(reduceMotion), reduceMotion: ReduceMotion.Never };
     let lastTarget = NaN, lastClosed: boolean | null = null;
+    let lastAt = 0, gapMs = NaN;   // ★★★ 103-2 the smoothed gap between readings → the glide (needleSettleS)
     const take = (m: MeterValues) => {
       const closed = sqlClosedOf(m.sql ?? -1, m.gate, m.level);
       // ★ The RAW level (§4.5 TRAP). Squelch only DIMS the lamp — the needles keep reading (see header).
       const target = vuPos(m.raw ?? m.level);
-      if (target !== lastTarget) { lastTarget = target; needle.value = withSpring(target, cfg); wake(); }
+      if (target !== lastTarget) {
+        lastTarget = target;
+        const now = Date.now();
+        if (lastAt > 0) { const g = Math.min(2000, now - lastAt); gapMs = Number.isFinite(gapMs) ? gapMs + (g - gapMs) * 0.3 : g; }
+        lastAt = now;
+        const cfg = { ...needleSpring(reduceMotion, needleSettleS(gapMs)), reduceMotion: ReduceMotion.Never };
+        needle.value = withSpring(target, cfg); wake();
+      }
       sqlPos.value = m.sql != null && m.sql >= 0 ? vuPos(m.sql) : -1;
       // ★ The lamp's fade is decoration (the dim itself is the information): explicit, so the app's pick
       //   wins over Reanimated's own OS handling (lighting brief §3 TRAP).

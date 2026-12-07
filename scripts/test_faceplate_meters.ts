@@ -7,6 +7,7 @@
  *
  * Run: node --no-warnings scripts/test_faceplate_meters.ts   (run-tests.sh does)
  */
+import { needleSettleS } from '../src/constants/meters';
 import {
   portraitDeck, compactKeyHitSlop, sqlClosedOf, type MeterKind,
   VU_SEGMENTS, VU_LABELS, VU_THRESHOLDS, LED_SPEC, RING_OPEN, RING_CLOSED, ledColourOf, ringSegment, vuPos,
@@ -490,3 +491,13 @@ for (const W of [320, 375, 390, 393, 402, 430, 440, 768, 1024]) {
 
 console.log(`${fails ? 'FAIL' : 'ok'}  faceplate meters: ${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);
+
+// ── ★★★ 103-2 the needle glides for as long as its readings are apart (needleSettleS) ──
+{
+  const ns = needleSettleS;
+  const okk = (c: boolean, m: string) => { if (!c) { console.error('FAIL', m); process.exit(1); } else console.log('ok ', m); };
+  okk(ns(100) === 0.3, '10-a-second feed keeps the 300 ms VU swing');
+  okk(Math.abs(ns(750) - 0.7125) < 1e-9, 'display SNR every 0.75 s glides ~0.71 s');
+  okk(ns(5000) === 0.9, 'capped at 0.9 s');
+  okk(ns(NaN) === 0.3, 'no gap yet = VU');
+}

@@ -652,19 +652,30 @@ export function needleX(pos: number, w: number): number {
 }
 
 export interface SpringParams { mass: number; stiffness: number; damping: number }
+/** ★★★ 103-2 THE NEEDLE GLIDES FOR AS LONG AS ITS READINGS ARE APART (Stuart 12-07, iPhone: "analogue VU style SNR meter has
+ *  lost its smoothness and is jerking"). Since b101 a VibeServer's meter shows its DISPLAY SNR (sig.snrPk), a new reading
+ *  every ~0.75 s (SnrPeakMeter kFramesPerUpdate): a 300 ms VU swing then sat still for half a second — step, glide, freeze
+ *  (measured off his recording: 25–35 frames still, ~10 moving). The settle time follows the smoothed gap between
+ *  readings: a 10-a-second feed keeps the 300 ms VU movement, a 0.75 s feed glides ~0.7 s and is still moving when the
+ *  next one lands. Capped at 0.9 s — a meter slower than that misreads a fade. */
+export function needleSettleS(gapMs: number): number {
+  if (!Number.isFinite(gapMs) || gapMs <= 0) return 0.3;
+  return Math.max(0.3, Math.min(0.9, (gapMs / 1000) * 0.95));
+}
 /**
  * Signal ballistics (§4.5): a real VU movement — 99 % in 300 ms with ~1 % overshoot; with Reduce
  * Motion, CRITICALLY damped (no overshoot, same 300 ms). Mass 1, so ω = √k and ζ = c / 2ω.
  *   ζ = 0.82 → overshoot e^(−ζπ/√(1−ζ²)) ≈ 1.1 %; ω chosen so the envelope is inside 1 % at 300 ms.
  *   ζ = 1   → (1 + ωt)·e^(−ωt) = 0.01 at ωt ≈ 6.64.
  */
-export function needleSpring(reduceMotion: boolean): SpringParams {
+export function needleSpring(reduceMotion: boolean, settleS = 0.3): SpringParams {
+  const t = Math.max(0.3, settleS);
   if (reduceMotion) {
-    const w = 6.64 / 0.3;
+    const w = 6.64 / t;
     return { mass: 1, stiffness: w * w, damping: 2 * w };
   }
   const z = 0.82;
-  const w = Math.log(100 / Math.sqrt(1 - z * z)) / (z * 0.3);
+  const w = Math.log(100 / Math.sqrt(1 - z * z)) / (z * t);
   return { mass: 1, stiffness: w * w, damping: 2 * z * w };
 }
 
