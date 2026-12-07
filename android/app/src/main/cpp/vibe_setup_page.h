@@ -8503,7 +8503,8 @@ async function tefMixCtls(card) {
   //    "Capture" pair (index 0 and 1) — the server sets elements by NAME, i.e. the FIRST, which is the converter behind hw:N,0
   //    the receiver uses; and a boost belongs to ONE socket. So: each name once, and only the boost of the chosen input
   //    (Line → Line Boost; Rear Mic → Rear Mic Boost) — never a slider that does nothing.
-  const inSel = (($("tefInput") && $("tefInput").value) || "").trim().toLowerCase(), seenN = new Set();
+  // ★ no input named in the config (a device typed as alsa:hw:N,0): a TEF is wired to LINE IN (step 2 says so) — Line Boost only
+  const inSel = (($("tefInput") && $("tefInput").value) || "").trim().toLowerCase() || "line", seenN = new Set();
   const ctls = ((j && j.ctls) || []).filter((c) => {
     if (seenN.has(c.name)) return false; seenN.add(c.name);
     return !/boost/i.test(c.name) || !inSel || c.name.toLowerCase().startsWith(inSel);
@@ -8573,7 +8574,7 @@ if ($("tefScan")) {
     $("tefAudio").value = spec; $("tefInput").value = input || "";
     const d = tefAudioDevs.find((x) => x.spec === spec);
     // ★ choosing an input SETS it on the card (selector; Capture 0 dB and boost 0 for a line input), then shows its levels
-    if (d) { try { const j = await tefAdmin("tef-mixer", {card: String(d.card), input: input || ""}, true); $("tefMixerMsg").innerHTML = j.ok ? `<span style="color:var(--good)">${tefEsc(j.said)}</span>` : ""; } catch (e) { /* shown by SET below */ } }
+    if (d) { try { const j = await tefAdmin("tef-mixer", {card: String(d.card), input: input || ""}, true); $("tefMixerMsg").innerHTML = j.ok ? `<span style="color:var(--good)">${tefEsc([...new Set(String(j.said || "").split(/;\s*/).filter(Boolean))].join("; "))}</span>` : ""; } catch (e) { /* shown by SET below */ } }
     $("tefMixerVal").value = "";   // ★ a new input starts from its defaults
     tefMixerShow();
   });
