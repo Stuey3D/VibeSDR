@@ -168,7 +168,8 @@ const body = page.slice(at('<div id="bgBody">'), at('<!-- /bgBody -->'));
 ok(['id="bgKindRow"', 'id="bgEvBox"', 'id="bgEvAsk"', 'id="bgWait"', 'id="bgWholeBox"', 'id="hwBg"', 'id="bgProfiles"'].every((x) => body.includes(x)),
    'everything else sits under it: kind, RF centre / rate / list, the question, the wait, whole-radio modes, the manual profiles');
 ok(/function bgMasterPaint\(\) \{[\s\S]*?\$\("bgBody"\)\.classList\.toggle\("hide", !on\)/.test(page), 'off: the body is folded away');
-ok(/if \(!secC\("bgOn"\)\) return "Off";/.test(page) && /"On \\u00b7 Decode everything in range"/.test(page), 'the section header follows it: Off / On · …');
+// ★ b103: off, the header names a running DX Scanner ("Background Decoding off · DX Scanner on") — else plain "Off"
+ok(/if \(!secC\("bgOn"\)\) return (dx \? [^:]+: )?"Off";/.test(page) && /"On \\u00b7 Decode everything in range"/.test(page), 'the section header follows it: Off / On · …');
 ok((page.match(/make your radios work while the server is idle/g) || []).length === 1 && (page.match(/When the last (user|listener) leaves/g) || []).length === 1,
    'no duplicated wording: one headline, one wait sentence');
 ok(/!j\.on && j\.master !== true\) bgModel\.on = true;/.test(page) && /out\.master = true;/.test(page), 'a b101 setting (everything / families, switch off) loads ON; the save marks the new shape');
