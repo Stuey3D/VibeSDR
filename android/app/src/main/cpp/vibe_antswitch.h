@@ -18,7 +18,9 @@
 // ★★ BREAK BEFORE MAKE. Selecting an antenna turns every OTHER relay of the switch off first, then the chosen one on — two
 //    antennas joined for a moment is exactly what a coax switch must not do. A switch with its own interlock (Tasmota
 //    `Interlock`) does this as well; doing it here too costs nothing.
+#include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <cmath>
@@ -61,18 +63,18 @@ private:
                     case 'n': out += '\n'; break; case 't': out += '\t'; break; case 'r': out += '\r'; break;
                     case 'b': out += '\b'; break; case 'f': out += '\f'; break;
                     case 'u': {                                   // BMP only, to UTF-8; enough for device names
+                        // ★ 103-2: exactly four hex digits or the string is refused (std::stoul threw on "zzzz")
                         if (i_ + 4 > t_.size()) return false;
-                        unsigned cp = 0;   // ★ 103-2: four hex digits or the string is refused — std::stoul threw on "zzzz"
-                        for (int k = 0; k < 4; ++k) {
-                            const char h = t_[i_ + k];
-                            const int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
-                            if (d < 0) return false;
-                            cp = cp * 16 + unsigned(d);
-                        }
+                        const char* hx = t_.data() + i_;
+                        if (!std::all_of(hx, hx + 4, [](char h) { return std::isxdigit(static_cast<unsigned char>(h)) != 0; }))
+                            return false;
+                        unsigned cp = 0;
+                        std::from_chars(hx, hx + 4, cp, 16);
                         i_ += 4;
-                        if (cp < 0x80) out += char(cp);
-                        else if (cp < 0x800) { out += char(0xC0 | (cp >> 6)); out += char(0x80 | (cp & 0x3F)); }
-                        else { out += char(0xE0 | (cp >> 12)); out += char(0x80 | ((cp >> 6) & 0x3F)); out += char(0x80 | (cp & 0x3F)); }
+                        const int tail = cp >= 0x800 ? 2 : cp >= 0x80 ? 1 : 0;      // continuation bytes after the lead
+                        static constexpr unsigned char kLead[3] = { 0x00, 0xC0, 0xE0 };
+                        out += char(kLead[tail] | (cp >> (6 * tail)));
+                        for (int sh = 6 * (tail - 1); sh >= 0; sh -= 6) out += char(0x80 | ((cp >> sh) & 0x3F));
                         break;
                     }
                     default: out += e;
