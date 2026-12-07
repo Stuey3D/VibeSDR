@@ -3689,8 +3689,32 @@ static std::string bmJsonServed() {
 
 /** Write the list out. Called on EVERY change — a bookmark the user saved and then
  *  lost to a restart is worse than one that was never saved. Caller holds g_bmMtx. */
+/** ★★★ b103 A PI IS THE STATION (Stuart 12-07: "any RDS that gets learnt after the initial scan … gets updated in the
+ *  bookmarks and dial views"). The scan saves "PI: C2A1 101.3MHz" where it caught the identity but not the whole name; once
+ *  that PI is NAMED on any other row (Classic on 101.9), the provisional row takes the name — as a guess (kNameGuess), so the
+ *  station's own text heard there still refines it. The owner's rows are never touched. Every change passes through
+ *  bmSaveLocked, so this runs on every learn, scan and load-time save. Callers hold g_bmMtx. */
+static bool bmSharePiNamesLocked() {
+    std::map<int, std::pair<int, std::string>> best;   // pi → (nameSrc, name) — the best-sourced name of each PI
+    for (const auto& kv : g_bookmarks) {
+        const LearnedBm& b = kv.second;
+        if (b.pi <= 0 || b.nameSrc < kNameGuess || b.name.empty() || b.name.rfind("PI: ", 0) == 0) continue;
+        auto& e = best[b.pi];
+        if (e.second.empty() || b.nameSrc > e.first) e = { b.nameSrc, b.name };
+    }
+    bool changed = false;
+    for (auto& kv : g_bookmarks) {
+        LearnedBm& b = kv.second;
+        if (b.manual || b.pi <= 0 || b.nameSrc != kNameProvisional) continue;
+        auto f = best.find(b.pi);
+        if (f == best.end()) continue;
+        b.name = f->second.second; b.nameSrc = kNameGuess; changed = true;
+    }
+    return changed;
+}
 static void bmSaveLocked() {
     if (g_bmPath.empty()) return;
+    bmSharePiNamesLocked();
     const std::string body = bmJsonLocked();
     // Write-and-rename, so a kill mid-write can't leave a truncated file behind and
     // destroy the whole list.
@@ -54559,6 +54583,8 @@ void LocalSdrShim::setBookmarksPath(const std::string& path) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) body.append(buf, n);
     fclose(f);
     if (!body.empty()) bmLoadJson(body);
+    // ★★★ b103 a list saved before this release: its provisional rows take their PI's known name now (bmSharePiNamesLocked)
+    { std::lock_guard<std::mutex> lk(g_bmMtx); if (bmSharePiNamesLocked()) bmSaveLocked(); }
 }
 std::string LocalSdrShim::getBookmarksJson() { return bmJson(); }
 void LocalSdrShim::setStationsJson(const std::string& json) {
