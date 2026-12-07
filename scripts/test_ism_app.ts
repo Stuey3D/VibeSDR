@@ -151,7 +151,7 @@ eq('pressure cycles psi → kPa → bar → psi', [app.nextPressure('psi'), app.
   // ★ every renderer path reads `needle` — the needle canvas (iOS), the in-waterfall group (Android), the LISTEN label
   eq('no renderer places the needle from tuneHz itself', (wv.match(/hzToX\(tuneHz\)/g) ?? []).length, 0);
   // ★ v12-vfocentre: the LISTEN text is needleReadout (centred on the VFO above the label stack), still behind `needle &&`
-  eq('the LISTEN label is behind `needle &&`', /needleReadout = needle && showCenterMarker \?/.test(wv), true);
+  eq('the LISTEN label is behind `needle &&`', /needleReadout = needle && needleReadoutOn \?/.test(wv), true);   // ★ 103-2: gated by needleReadoutOn (every VibeServer radio)
   const scr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
   eq('the receiver screen hides it while ISM is on', /needleHidden=\{ismOn\}/.test(scr), true);
   eq('one waterfall (phone, iPad and Mac share it)', (scr.match(/<WaterfallView\b/g) ?? []).length, 1);
