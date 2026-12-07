@@ -26287,6 +26287,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     //    at onAudio() in STEREO, so Opus, NR, the notch and the audio decoders work as on an Icom. RDS arrives as whole
     //    groups; they are re-encoded and decoded by our own RdsDecoder (tef_xdr.h), so every field the FM path shows —
     //    PS, RT, RT+, PTY/PTYN, TP/TA, AF, ECC, CT, Long PS — comes from the same code.
+    std::atomic<double> setupHoldUntil_{0.0};   ///< b103 (OUTSIDE the TEF guard: the DX loop reads it on every build — Android has no TEF): Setup's TUNE holds the dial from the DX scanner until then
 #if VIBE_HAVE_TEF
     vibedsp::RdsDecoder tefRds;
     std::mutex tefRdsMtx;                 ///< tefRds
@@ -26339,7 +26340,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         tef::groupBits(a, b, c, d, [this](int bit) { tefRds.pushBit(bit); }, badMask);
     }
     std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
-    std::atomic<double> setupHoldUntil_{0.0};   ///< b103: Setup's TUNE holds the dial from the DX scanner until then
     std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
     double tefUsnSnr_ = -99;             ///< b103: the USN's SNR estimate, smoothed (FM)
     long tefUsnKhz_ = -1;                ///< b103: the channel tefUsnSnr_ was averaged on
