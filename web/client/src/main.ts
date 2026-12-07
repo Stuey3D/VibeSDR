@@ -2284,7 +2284,19 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
      *  span, scope mode/rate) is merged into the radio and repaints the panel and the banner. */
     // ★★ A TEF6686's state and RDS detail (tefUi.ts); the S-meter beside the controls repaints from it.
     onTefStatus: (m) => { tefOnStatus(m); mobileUi?.paintSignal(); },
-    onTefRds: (m) => tefOnRds(m),
+    // ★★ b103 (Stuart 12-07: "any RDS learnt after the scan, by a user or the DX Log, updates the bookmarks and the dial"):
+    //    the server learns a station once its name has settled — so a new settled name asks for the server's list again
+    //    (refreshServerBookmarks floors itself at 10 s), and the dial and an open Bookmarks panel follow
+    onTefRds: (m) => {
+      tefOnRds(m);
+      const ps = String((m as { ps?: unknown })?.ps ?? '').trim(), ts = tefStatusNow();
+      const key = ts ? `${Math.round(ts.freq / 1e4)}|${ps}` : '';
+      if (ps.length >= 2 && !/[?_]/.test(ps) && key !== tefLearnKey) {
+        tefLearnKey = key;
+        if (tefLearnTimer != null) clearTimeout(tefLearnTimer);
+        tefLearnTimer = window.setTimeout(() => { tefLearnTimer = null; tefDialCache = null; refreshServerBookmarks(); }, 8000);
+      }
+    },
     onIcomStatus: (st: IcomStatus) => {
       icomSDb = st.sDbOverS9;
       if (icomR) {
@@ -23642,20 +23654,71 @@ function cardFreqText(): { main: string; fine: string; unit: string; chan?: stri
  *  manual / imported rows and their learned stations: GET /bookmarks), and this browser's — on FM and AM alike; and on
  *  AM / SW, EiBi's stations ON AIR NOW (the schedule's time windows, as the waterfall's labels read it). A bookmark wins
  *  over EiBi at the same frequency (±1 kHz). Rebuilt at most once a minute or when the lists change. */
-let tefDialCache: { key: string; at: number; list: Array<{ hz: number; name: string; prio: number }> } | null = null;
-function tefDialStations(): Array<{ hz: number; name: string; prio: number }> {
+let tefDialCache: { key: string; at: number; list: Array<{ hz: number; name: string; prio: number; tag?: string }> } | null = null;
+/* ★★ b103 THE DX LOG ON THE TEF's DIAL (Stuart 12-07: "will the DX Log scans appear in the dial?"): the receiver's own DX
+ *  Log (GET /vibeserver/dxlog.json, the DX LOG view's request and gate — read PIN, owner's view lock) marks each station
+ *  it has classed: "(Local)" or "(DX heard 3 times)", and adds the ones nothing else names. While its first day builds
+ *  the local baseline the dial's corner says so. Fetched while a TEF is shown and the server has a DX Log, every five
+ *  minutes (the scanner works only while nobody listens, so the list barely moves while you do), never under the floor. */
+interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number }
+let tefDx: { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number } | null = null;
+let tefDxTimer: number | null = null, tefDxFetchedAt = 0;
+let tefLearnKey = '', tefLearnTimer: number | null = null;
+async function tefDxFetch() {
+  if (!tefActive() || !dxLogOk || Date.now() - tefDxFetchedAt < DX_FETCH_FLOOR_MS) return;
+  tefDxFetchedAt = Date.now();
+  try {
+    const r = await fetch(galUrl('/vibeserver/dxlog.json?limit=500'), { cache: 'no-store' });
+    if (!r.ok) { tefDx = null; return; }
+    const j = await r.json() as { entries?: TefDxEntry[]; bootstrap?: boolean; bootstrapEnds?: number; now?: number };
+    tefDx = { entries: Array.isArray(j.entries) ? j.entries.slice(0, 500) : [], bootstrap: !!j.bootstrap,
+              ends: Number(j.bootstrapEnds) || 0, now: Number(j.now) || 0, at: Date.now() };
+    tefDialCache = null; tefRedraw();
+    refreshServerBookmarks();   // ★ what the scanner learned while nobody listened
+  } catch { /* offline — the next round */ }
+}
+function tefDxArm() {
+  if (tefDxTimer != null) { clearInterval(tefDxTimer); tefDxTimer = null; }
+  tefDx = null;
+  if (!tefActive()) return;
+  tefDxFetchedAt = 0; void tefDxFetch();
+  tefDxTimer = window.setInterval(() => { if (!document.hidden) void tefDxFetch(); }, 300_000);
+}
+/** The dial's corner: the DX Log's state in a few words ("" without one). */
+function tefDxStatus(): string {
+  if (!tefDx) return '';
+  if (tefDx.bootstrap) {
+    const left = tefDx.ends - (tefDx.now + (Date.now() - tefDx.at) / 1000);
+    const h = Math.max(1, Math.ceil(left / 3600));
+    return left > 0 ? `DX Log learning locals \u00b7 DX ready in ${h} h` : 'DX Log learning locals \u00b7 DX ready soon';
+  }
+  const dx = tefDx.entries.filter((e) => e.class === 'dx').length, lo = tefDx.entries.filter((e) => e.class === 'local').length;
+  return `DX Log \u00b7 ${dx} DX \u00b7 ${lo} local`;
+}
+function tefDialStations(): Array<{ hz: number; name: string; prio: number; tag?: string }> {
   const srv = getServerBookmarks(), mine = getBookmarks(), sta = getStations();
   const key = `${srv.length}|${mine.length}|${sta.length}`;
   const now = Date.now();
   if (tefDialCache && tefDialCache.key === key && now - tefDialCache.at < 60000) return tefDialCache.list;
   const inBand = (hz: number) => (hz >= 64e6 && hz <= 108e6) || (hz >= 144e3 && hz <= 27e6);
-  const list: Array<{ hz: number; name: string; prio: number }> = [];
+  const list: Array<{ hz: number; name: string; prio: number; tag?: string }> = [];
   for (const b of [...srv, ...mine]) if (b.name && inBand(b.frequency)) list.push({ hz: b.frequency, name: b.name, prio: 1 });
   const d = new Date(), nowMin = d.getUTCHours() * 60 + d.getUTCMinutes();
   for (const r of sta) {
     if (r.source !== 'eibi' || !r.name || !(r.frequency >= 144e3 && r.frequency <= 27e6) || !eibiOnAir(r.comment, nowMin)) continue;
     if (list.some((x) => Math.abs(x.hz - r.frequency) <= 1000)) continue;
     list.push({ hz: r.frequency, name: r.name, prio: 3 });
+  }
+  // ★★ b103 the DX Log's verdicts: tag the station on that channel, or add it when nothing else names it
+  for (const e of tefDx?.entries ?? []) {
+    const hz = (Number(e.freqKhz) || 0) * 1000;
+    if (!(hz > 0) || !inBand(hz) || (e.class !== 'dx' && e.class !== 'local')) continue;
+    const n = Number(e.timesHeard) || 1;
+    const tag = e.class === 'local' ? '(Local)' : `(DX heard ${n} time${n === 1 ? '' : 's'})`;
+    const tol = hz >= 30e6 ? 20000 : 1000;
+    const had = list.find((x) => Math.abs(x.hz - hz) <= tol && x.prio < 3);
+    if (had) { if (!had.tag || e.class === 'dx') had.tag = tag; }
+    else list.push({ hz, name: (e.ps || '').trim() || (e.pi ? `PI: ${e.pi}` : ''), prio: 2, tag });
   }
   tefDialCache = { key, at: now, list };
   return list;
@@ -24457,7 +24520,9 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     agcLocked: () => ownerLock('tefAgc', true),   // ★ the RF AGC: the owner's, always
     lockTip: () => ownerOnlyTip(srvAdminProtected),
     knownStations: () => tefDialStations(),
+    dxStatus: () => tefDxStatus(),
   }, document.getElementById('wfWrap'));
+  tefDxArm();
   renderAntenna(caps);   // ★ every driver — before the per-driver branches below return
   setAntennaPort(caps?.antenna);   // ★ which socket — an RSP's ranges/filters can belong to one
   // ★★★ A NEW RADIO IS A NEW CONNECTION, so the once-per-connection notices are armed again.

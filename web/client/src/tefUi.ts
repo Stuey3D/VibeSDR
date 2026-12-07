@@ -54,7 +54,9 @@ export interface TefHost {
   /** The RF AGC is the owner's (hwinfo ownerOnly "tefAgc") and this listener is not signed in: shown, not settable. */
   agcLocked: () => boolean;
   /** FM stations to name on the dial: the receiver's bookmarks (learned from RDS + the owner's) and this browser's. */
-  knownStations: () => Array<{ hz: number; name: string; prio?: number }>;
+  knownStations: () => Array<{ hz: number; name: string; prio?: number; tag?: string }>;
+  /** ★ b103 the DX Log's state for the dial's corner ("DX Log learning locals · DX ready in 21 h"), "" without one. */
+  dxStatus?: () => string;
 }
 
 /** dB over S9 from the TEF's level, as the receiver's own screen converts it: dBm = dBµV − 10·log10(75) − 90, and the
@@ -238,15 +240,16 @@ function zoom(factor: number, atHz?: number) {
  *  live PS, so a new one is named before the list is next fetched. */
 /** ★ The channel a frequency names: 10 kHz on FM (the raster), 1 kHz on AM (9 and 10 kHz rasters both fit). */
 function chanKey(hz: number): number { return hz >= 30e6 ? Math.round(hz / 1e4) * 1e4 : Math.round(hz / 1e3) * 1e3; }
-function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string; prio: number }> {
-  const out = new Map<number, { name: string; prio: number }>();
+function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string; prio: number; tag?: string }> {
+  const out = new Map<number, { name: string; prio: number; tag?: string }>();
   for (const s of host?.knownStations() ?? []) {
     if (!(s.hz >= lo && s.hz <= hi && s.name)) continue;
     const k = chanKey(s.hz), p = s.prio ?? 1, had = out.get(k);
-    if (!had || p < had.prio) out.set(k, { name: s.name, prio: p });   // ★ a bookmark wins over EiBi on the same channel
+    if (!had || p < had.prio) out.set(k, { name: s.name, prio: p, tag: s.tag ?? had?.tag });   // ★ a bookmark wins over EiBi
+    else if (s.tag && !had.tag) had.tag = s.tag;
   }
-  if (st && st.fm && rds && rds.ps.trim()) out.set(chanKey(st.freq), { name: rds.ps.trim(), prio: 0 });
-  return [...out].map(([hz, v]) => ({ hz, name: v.name, prio: v.prio })).sort((a, b) => a.hz - b.hz);
+  if (st && st.fm && rds && rds.ps.trim()) { const k = chanKey(st.freq); out.set(k, { name: rds.ps.trim(), prio: 0, tag: out.get(k)?.tag }); }
+  return [...out].map(([hz, v]) => ({ hz, name: v.name, prio: v.prio, tag: v.tag })).sort((a, b) => a.hz - b.hz);
 }
 
 // ── DOM ─────────────────────────────────────────────────────────────────────────────────────
@@ -630,17 +633,27 @@ function drawDial() {
   // ★ tuned, then names (bookmarks / RDS), then bare "PI:" placeholders, then EiBi's on-air schedule
   const rank = (s: { hz: number; name: string; prio: number }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : s.prio >= 3 ? 3 : 1);
   const items = stationsInView(lo, hi).map((s) => ({ ...s, r: rank(s) })).sort((a, b) => a.r - b.r || a.hz - b.hz);
+  // ★★ b103 a DX Log verdict ("(Local)", "(DX heard 3 times)") is a smaller SECOND line under the name (Stuart 12-07:
+  //    "maybe 2 lines, the dial has lots of room"); rows are taller when any label carries one
+  const anyTag = items.some((s) => s.tag);
+  const pitch = anyTag ? 28 : 16;
+  const tagFont = '500 10px ui-monospace,monospace', nameFont = '600 12px ui-monospace,monospace';
   for (const s of items) {
     const xx = x(s.hz);
-    const tw = g.measureText(s.name).width + 8;
+    let tw = g.measureText(s.name).width + 8;
+    if (s.tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(s.tag).width + 8); g.font = nameFont; }
     const a = xx - tw / 2, b = xx + tw / 2;
     const row = rows.findIndex((r) => r.every(([l, rr]) => b < l || a > rr));
-    if (row < 0) continue;
+    if (row < 0 || scaleY - 10 - row * pitch - (s.tag ? 12 : 0) < 26) continue;   // ★ never above the dial's top (phones, the corner text)
     rows[row].push([a, b]);
-    const y = scaleY - 10 - row * 16;
+    const y = scaleY - 10 - row * pitch;
     const tuned = s.r === 0;
     g.fillStyle = tuned ? (host?.needle() || '#ff2020') : `rgba(${sr},${sg},${sb},0.85)`;
-    g.fillText(s.name, xx, y);
+    if (s.tag) {
+      g.fillText(s.name, xx, y - 12);
+      g.font = tagFont; g.fillStyle = tuned ? (host?.needle() || '#ff2020') : `rgba(${sr},${sg},${sb},0.6)`;
+      g.fillText(s.tag, xx, y); g.font = nameFont;
+    } else g.fillText(s.name, xx, y);
     g.strokeStyle = `rgba(${sr},${sg},${sb},0.35)`; g.beginPath(); g.moveTo(Math.round(xx) + 0.5, y + 3); g.lineTo(Math.round(xx) + 0.5, scaleY); g.stroke();
   }
   // the needle
@@ -655,6 +668,9 @@ function drawDial() {
   // ★ The words for the hand in use: touch has no wheel (pinch zooms the dial, a drag tunes it).
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
   g.fillText(`${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`, 8, h - 8);
+  // ★★ b103 the DX Log's state, top right
+  const dxs = host?.dxStatus?.() || '';
+  if (dxs) { g.textAlign = 'right'; g.fillText(dxs, w - 8, 16); g.textAlign = 'left'; }
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;

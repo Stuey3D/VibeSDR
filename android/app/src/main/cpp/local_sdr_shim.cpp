@@ -45905,7 +45905,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ Is the DX Log offered to THIS socket? Only where the scanner is on (or a log exists), and — if the owner locked
      *  viewing — only to the admin. hwinfo `dxLog`; absent = no DX LOG button (an older server draws nothing). */
     bool dxLogOffered(bool admin) {
-        if (frontDoorOnly || decoderOnly || audioRadio()) return false;
+        // ★★ b103 (Stuart 12-07, "dx log is missing"): a TEF RUNS the DX scanner (its idle sweep fills the log) — only the
+        //    Icom has none; audioRadio() hid the TEF's DX LOG key though its log was full
+        if (frontDoorOnly || decoderOnly || useIcom()) return false;
         vibe::dx::Config cfg;
         { std::lock_guard<std::mutex> lk(g_dxMtx); cfg = g_dxCfg; }
         if (cfg.viewAdmin && !admin) return false;
