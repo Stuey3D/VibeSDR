@@ -538,6 +538,12 @@ type ToggleProps = {
  *   shares the `NavRow` its caller wraps it in (left / right between them); a lone one takes a row of its own.
  */
 /** ★★ b101 ELECTRIC NOTCH's hint (Stuart 12-04) — the web's enNote says the same. */
+/** ★★★ b103 the web's #autoStyleSeg titles, said once under the row. */
+const AUTO_STYLE_HELP: Record<0 | 1 | 2, string> = {
+  0: 'AUTO bandwidth as it has always been: wide on a strong station, narrowing with fades, weak signals and speech.',
+  1: 'Cleaner: less noise at the cost of clarity. On AM, AUTO prefers 3.5–5 kHz and opens wider only on a rock-solid station.',
+  2: 'Fidelity: more treble at the cost of noise. AUTO stays wide and rides the fades; it still cuts for a neighbour, a whistle or a carrier.',
+};
 const ELECTRIC_NOTCH_HELP = 'Removes mains hum and buzz — 50 / 60 Hz and its harmonics. Pick the grid the hum comes from: a station abroad may be on the other one.';
 function Toggle(p: ToggleProps) {
   const row = React.useContext(RowCtx);
@@ -653,6 +659,8 @@ export interface AudioSheetProps {
   /** ★★ b101 ELECTRIC NOTCH — mains hum / buzz (the server's vibedsp/mains_notch.h), this listener's: on / off and the grid
    *  (50 | 60). Passed only where the server reports it; absent = no row. */
   electricNotch?: { on: boolean; hz: 50 | 60; onToggle: (on: boolean) => void; onHz: (hz: 50 | 60) => void };
+  /** ★★★ b103 AUTO BANDWIDTH STYLE (the web's #autoStyleSeg): only where the server reports it, AM family + SSB voice. */
+  autoStyle?: { v: 0 | 1 | 2; onSet: (v: 0 | 1 | 2) => void };
   /** ★★ V12 BINAURAL TUNING — the audio leans toward the ear on the side the signal lies, centring as you tune
    *  onto it (services/binauralOffset.ts). Every backend: it runs on the audio the app plays. SDRScreen passes
    *  the handler only in a mode with an offset source (not DAB, not FM-DX), so the row hides rather than sit
@@ -783,7 +791,7 @@ export default function AudioSheet({
   kiwiSquelch = 0, onKiwiSquelch, onSquelchDrag, onSquelchDragEnd,
   sqlAuto = false, onSqlAuto, sqlAutoMargin = 12, onSqlAutoMargin, sqlAutoOk = false,
   fmSquelch = -999, onFmSquelch, isFmMode = false,
-  notchOn = false, onNotch, electricNotch, binaural = false, onBinaural,
+  notchOn = false, onNotch, electricNotch, autoStyle, binaural = false, onBinaural,
   binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
@@ -1220,6 +1228,22 @@ export default function AudioSheet({
                 </View>
               </View></NavRow>
               <Text style={st.iqNote}>{ELECTRIC_NOTCH_HELP}</Text>
+            </>
+          )}
+
+          {/* ★★★ b103 AUTO BANDWIDTH STYLE — how AUTO trades noise for fidelity (DEFAULT = b102's AUTO exactly). The web's row,
+              same words: CLEANER (less noise, less clarity) · DEFAULT · FIDELITY (more treble, more noise). */}
+          {autoStyle && (
+            <>
+              <NavRow><View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 78 }]}>AUTO BW</Text>
+                <View style={st.keyWrapEnd}>
+                  <Toggle label="CLEANER"  on={autoStyle.v === 1} onPress={() => autoStyle.onSet(1)} padH={8} marginLeft={6} a11y="AUTO bandwidth cleaner: less noise, less clarity" />
+                  <Toggle label="DEFAULT"  on={autoStyle.v === 0} onPress={() => autoStyle.onSet(0)} padH={8} marginLeft={6} a11y="AUTO bandwidth default" />
+                  <Toggle label="FIDELITY" on={autoStyle.v === 2} onPress={() => autoStyle.onSet(2)} padH={8} marginLeft={6} a11y="AUTO bandwidth fidelity: more treble, more noise" />
+                </View>
+              </View></NavRow>
+              <Text style={st.iqNote}>{AUTO_STYLE_HELP[autoStyle.v]}</Text>
             </>
           )}
 

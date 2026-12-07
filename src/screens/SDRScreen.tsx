@@ -514,6 +514,10 @@ const HET_NOTCH_KEY = 'lsv_het_notch';   // ★★ b101 the whistle notch's old 
  *  whistle notch (`hetnotch`) on the first hwinfo of every connection, and a press anywhere sets both. Before this the app
  *  kept two — the global whistle key and `notch` in the per-radio blob — and they could disagree (audit 12-05 #8). */
 const AUTO_NOTCH_KEY = 'lsv_auto_notch';
+/** ★★★ b103 (103-2) the listener's AUTO BANDWIDTH STYLE, one preference for every server (the web keeps prefs().autobwStyle). */
+const AUTO_STYLE_KEY = 'lsv_autobw_style';
+/** The modes the web draws the style row in (main.ts AUTO_STYLE_MODES): AM family + SSB voice. */
+const AUTO_STYLE_MODES = new Set(['am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb']);
 /** ★★ b102 THE NOISE BLANKER (`nbx`, every mode but WFM — the web's `nbx` pref), remembered GLOBALLY like AUTO NOTCH:
  *  '1' / '0', written only by a press; absent = never chosen (the server's default, off). Stuart 12-05: "NB … might
  *  disable again between sessions" — a remote VibeServer never had it restated (only the phone's own dongle, from the
@@ -1033,7 +1037,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setRttySkimCapable(false);
     setSkimCapable(true);
     setPskCapable(false); setJttyCapable(false); setTimeTdfCapable(false); setNcdxfCapable(false); setBalloonCapable(false); setTonesCapable(false); setLrptCapable(false); setVorCapable(false); setSarsatCapable(false); setDscCapable(false); setSitoraCapable(false); setSameCapable(false); setSelcalCapable(false); setAleCapable(false); setTmModes({}); setHellCapable(false); setPagingModes([]); setRadioTunable([]);
-    setSpotModesSrv(undefined); setSpotsBandCap(undefined); setDrmCapable(false); setAmSyncCap([]); setFreedvCap([]); setM17Cap(false); setDvsigCap(false); setAutoBwModes([]); setBwAutoState(null);
+    setSpotModesSrv(undefined); setSpotsBandCap(undefined); setDrmCapable(false); setAmSyncCap([]); setFreedvCap([]); setM17Cap(false); setDvsigCap(false); setAutoBwModes([]); setAutoStyleSrv(undefined); setBwAutoState(null);
     setAdsbCap(undefined);
     setIsmCap(undefined);
     setNdbCap(undefined);   // ★ V12 NDB
@@ -1662,6 +1666,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     }).catch(() => {});
   }, []);
   const [hwSquelch,     setHwSquelch]     = useState(VS_SQL_OFF);   // audio squelch dBFS (VS_SQL_OFF = off — vibeSquelch.ts)
+  /** ★★★ b103 AUTO BANDWIDTH STYLE: what the server reports for this listener (undefined = no such choice — no row), and
+   *  the listener's own wish (AUTO_STYLE_KEY; null = never pressed), re-stated when a server reports something else. */
+  const [autoStyleSrv, setAutoStyleSrv] = useState<0 | 1 | 2 | undefined>(undefined);
+  const autoStyleWantRef = useRef<0 | 1 | 2 | null>(null);
+  const autoStylePressAt = useRef(0);
+  useEffect(() => { AsyncStorage.getItem(AUTO_STYLE_KEY).then((v) => { if (v === '0' || v === '1' || v === '2') autoStyleWantRef.current = Number(v) as 0 | 1 | 2; }).catch(() => {}); }, []);
   const [hwNrLevel,     setHwNrLevel]     = useState(0);      // audio NR strength 0=off..20 (÷15 → native 0..1.33)
   /** ★★★ ADAPTIVE NR (Stuart 12-02): the slider is the maximum, the server backs off from it while the station is strong.
    *  VibeServer only (the server measures the channel SNR it follows). `hwNrLive` = the slider % in use, for the badge. */
@@ -4675,6 +4685,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (caps && (next.binAm !== cur.binAm || next.binIq !== cur.binIq)) sendBinaural(next.binAm, next.binIq);
   }, [onBinaural, onVfoStereo, sendBinaural]);
   const onBinauralTuningPress = useCallback((on: boolean) => onLrPress('tuning', on), [onLrPress]);
+  /** ★★★ b103 (103-2) AUTO BANDWIDTH STYLE press: painted at once, sent, remembered for every server (AUTO_STYLE_KEY). */
+  const onAutoStyle = useCallback((v: 0 | 1 | 2) => {
+    autoStyleWantRef.current = v; autoStylePressAt.current = Date.now(); setAutoStyleSrv(v);
+    (client.current as { setAutoBwStyle?: (v: 0 | 1 | 2) => void } | null)?.setAutoBwStyle?.(v);
+    AsyncStorage.setItem(AUTO_STYLE_KEY, String(v)).catch(() => {});
+  }, []);
   const onVfoStereoPress = useCallback((on: boolean) => onLrPress('vfoStereo', on), [onLrPress]);
   const onBinauralAm = useCallback((on: boolean) => onLrPress('binAm', on), [onLrPress]);
   const onBinauralIq = useCallback((on: boolean) => onLrPress('binIq', on), [onLrPress]);
@@ -9997,6 +10013,17 @@ export default function SDRScreen({ route, navigation }: Props) {
           autoBwReportRef.current = { mode: String(client.current?.getStatus().mode ?? ''), on: st.autobw };   // ★ b101
         }
         if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
+        /* ★★★ b103 AUTO BANDWIDTH STYLE (the web's main.ts hwinfo handler): the server's word paints the row; a listener whose
+         *  remembered wish differs says it again (at most every 4 s — a report may predate the press). */
+        if (st.autobwStyle === undefined) setAutoStyleSrv(undefined);
+        else {
+          const want = autoStyleWantRef.current, since = Date.now() - autoStylePressAt.current;
+          if (want !== null && want !== st.autobwStyle && since > 4000) {
+            autoStylePressAt.current = Date.now();
+            (client.current as { setAutoBwStyle?: (v: 0 | 1 | 2) => void } | null)?.setAutoBwStyle?.(want);
+            setAutoStyleSrv(want);
+          } else if (since > 4000) setAutoStyleSrv(st.autobwStyle as 0 | 1 | 2);
+        }
         tryRestateAutoBw();   // ★★ b101 the listener's remembered AUTO, once a connection
         sharedExtrasRef.current = st.sharedExtras;   // ★★ b102 whose blanker this is (noiseRestate.ts listenerOwns)
         if (typeof st.nbx === 'boolean') {
@@ -20086,6 +20113,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         electricNotch={mainsKnown && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb') /* ★★ b101 only where the server applies it (AGENTS.md) */ ? { on: mainsOn, hz: mainsHz, onToggle: onMainsNotch, onHz: onMainsHz } : undefined}   /* ★★ b101 */
         /* ★ V12 binaural tuning — offered only where an offset source exists: never DAB (or any whole-profile
              mode). (FM-DX is not this screen — it has no spectrum to read, and no row.) */
+        autoStyle={autoStyleSrv !== undefined && AUTO_STYLE_MODES.has(String(status.mode)) ? { v: autoStyleSrv, onSet: onAutoStyle } : undefined}
         binaural={binaural}
         onBinaural={binauralModeOk(status.mode) && !dabOn && !icom ? onBinauralTuningPress : undefined}   /* ★ no IQ, no offset source */
         /* ★★ V12 VFO A/B's STEREO switch — beside binaural; only where the server offers VFO A/B. */

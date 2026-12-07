@@ -1177,6 +1177,8 @@ export abstract class VibeServerWsClient {
   /** IMS — multipath suppression (blends L-R by measured multipath depth); see the shim. */
   setIms(on: boolean)      { this._sendCtl({ type: 'ims', on }); }
   setAutoBw(on: boolean)   { this._sendCtl({ type: 'autobw', on }); }
+  /** ★★★ b103 (103-2 app parity with the web's #autoStyleSeg): 0 DEFAULT · 1 CLEANER · 2 FIDELITY. */
+  setAutoBwStyle(v: 0 | 1 | 2) { this._sendCtl({ type: 'autobwstyle', v }); }
   /** ★ The tuner's IF filter. -1 = AUTO (follows the zoom); 0 = wide open; else a width in Hz. */
   setTunerBandwidth(hz: number) { this._sendCtl({ type: 'tunerbw', value: Math.round(hz) }); }
   /** CEQ — blind channel equaliser, for a reflection. */
@@ -3420,6 +3422,7 @@ export abstract class VibeServerWsClient {
           mainsHzPicked: msg.mainsHzPicked === true,
           sharedExtras: typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined,   // ★★ b102 whose blanker
           autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
+          autobwStyle: msg.autobwStyle === 0 || msg.autobwStyle === 1 || msg.autobwStyle === 2 ? msg.autobwStyle : undefined,   // ★★★ b103
         });
       }
       /* ★★★ b101 VFO A's NR + auto notch, as the server runs them for THIS listener (the server records them on either NR

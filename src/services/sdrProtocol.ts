@@ -458,6 +458,9 @@ export interface SDRCallbacks {
                       /** ★★ V12 the modes this server's AUTO (bandwidth) can act on, for THIS listener (bwAuto.ts).
                        *  [] from an older server — no AUTO key is drawn. */
                       autoBwModes?: string[];
+                      /** ★★★ b103 AUTO BANDWIDTH STYLE for THIS listener: 0 DEFAULT · 1 CLEANER · 2 FIDELITY (hwinfo autobwStyle).
+                       *  undefined = this server (or this listener's pipeline) has no such choice — no row is drawn. */
+                      autobwStyle?: number;
                       /** ★ NFM Voice (true) vs Raw; undefined from a server without the filter. */
                       nfmVoice?: boolean;
                       /** ★★ b101 THIS listener's WHISTLE NOTCH (the AM family's AUTO NOTCH); undefined from a server without it. */
