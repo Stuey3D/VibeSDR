@@ -8464,8 +8464,12 @@ function govOffer() {
   const hw = govHw, gsel = $("cpuGovernor");
   if (!gsel || !hw) return;
   if (typeof hw.governors !== "string" || !hw.governors.trim()) {
-    // ★ No list (no cpufreq here): the processor's-own-scaling entry is only ever offered on a pstate machine.
-    for (const o of [...gsel.options]) if (o.value === "powersave" && gsel.value !== "powersave") o.remove();
+    // ★★★ 103-2 NO LIST = NOTHING TO CHOOSE (Stuart 12-07 on the M1 Air: "do these do anything on a Mac?" — no). A Mac
+    //     (and any machine without cpufreq) has no governor this server can set, so every entry was a dead control:
+    //     the row goes, and the saved value is "leave the system setting alone". The page's own rule — never offer a
+    //     control whose every use is a no-op.
+    const row = $("govRow"); if (row) row.style.display = "none";
+    if ([...gsel.options].some(o => o.value === "default")) gsel.value = "default";
     return;
   }
   // ★ REBUILT, NOT HIDDEN: Safari ignores display:none and `hidden` on an <option>, so a hidden one is still offered.
