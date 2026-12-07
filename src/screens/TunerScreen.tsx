@@ -64,6 +64,7 @@ import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   /
 // ★★ b103 a VibeServer-hosted TEF6686 on this screen (route.params.vibeTef)
 import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
 import { nrStrengthOfLevel } from '../services/vfoAB';
+import { fmdxReadoutRows } from '../utils/tefVibe';
 import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
 import LocalAudioPlayer from '../components/LocalAudioPlayer';
 import GalleryOverlay from '../components/GalleryOverlay';
@@ -1641,7 +1642,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code, logo and country flag, and the TP, TA and AF lights. The station name and radio text run along the strip above the controls, and the transmitter and alternative frequencies appear below when they are known.',
+      body: 'This card shows the station you are tuned to: its PI code, logo and country flag, and the TP, TA and AF lights. Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -1666,7 +1667,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('chatBtn') },
     // ★★ b103 only where the keys are drawn (a VibeServer TEF whose server has a gallery, map or DX log).
     ...(serverKeys ? [{ id: 'serverKeys', title: 'This server’s gallery, map and DX log',
-      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged (only the ones this server has are shown). Below them is the receiver\'s full RDS readout: signal, multipath, PI, PTY, clock time, BLER and more. Noise reduction and the Electric Notch are under the speaker key.',
+      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged (only the ones this server has are shown). Noise reduction and the Electric Notch are under the speaker key.',
       target: tourRef('tefServerKeys'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 }] : []),
     { id: 'back', title: 'Back to the servers',
@@ -1854,8 +1855,13 @@ export default function TunerScreen({ route, navigation }: Props) {
             portrait strip has no room for lives here — RDS mark, flag and PI on the left, the station's logo CENTRED,
             TP · TA · AF on the right. The two sides are equal flex columns, so the logo sits on the card's centre
             whatever either side holds. Shown in landscape too (the strip keeps its own icons there). */}
-        <View ref={tourRef('fmdxStation')} collapsable={false} style={[styles.panel, styles.idRow]}
+        {/* ★★★ 103-2 ONE CARD, BOTH SOURCES (Stuart 12-07: "the station logo can then sit in the advanced RDS like it does in
+            the web client … same layout between FM-DX and VibeServer TEF just with different fields"): the station row
+            (RDS mark · flag · PI | logo | TP TA AF) heads the ADVANCED RDS readout, then the AF keys — one box. A TEF
+            fills the receiver's rows (tefReadoutRows), an FM-DX server its transmitter rows (fmdxReadoutRows). */}
+        <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
               onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
+        <View style={styles.idRow}>
           <View style={[styles.idSide, big && { gap: Math.round(6 * cs) }]}>
             <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
             <View style={styles.idPiRow}>
@@ -1881,25 +1887,18 @@ export default function TunerScreen({ route, navigation }: Props) {
             </View>
           </View>
         </View>
-
-        {/* Transmitter (relative to the RECEIVER's location) */}
-        {st?.tx?.tx && (
-          <View style={styles.panel}>
-            <Text style={styles.metaLabel}>TRANSMITTER</Text>
-            <Text style={styles.txName}>{st.tx.tx}{st.tx.city ? ` · ${st.tx.city}` : ''}</Text>
-            <Text style={styles.txMeta}>
-              {[st.tx.erp ? `${st.tx.erp} kW` : '', st.tx.pol ? st.tx.pol.toUpperCase() : '',
-                Number.isFinite(st.tx.dist as number) ? `${st.tx.dist} km` : '',
-                Number.isFinite(st.tx.azi as number) ? `${st.tx.azi}°` : ''].filter(Boolean).join(' · ')}
-              {'   (from receiver)'}
-            </Text>
+          <Text style={[styles.metaLabel, { marginTop: 10 }]}>ADVANCED RDS</Text>
+          <View style={styles.advBox} accessibilityLabel="Advanced RDS readout">
+            {(vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null)).map((row) => (
+              <View key={row.k} style={[styles.advCell, row.wide && styles.advCellWide]}>
+                <Text style={styles.advKey}>{row.k}</Text>
+                <Text style={styles.advVal} selectable>{row.v}</Text>
+              </View>
+            ))}
           </View>
-        )}
-
-        {/* Alternative frequencies — tap to tune (same station elsewhere) */}
-        {!!st?.af?.length && (
-          <View style={styles.panel}>
-            <Text style={styles.metaLabel}>AF · TAP TO TUNE</Text>
+          {/* Alternative frequencies — tap to tune (same station elsewhere) */}
+          {!!st?.af?.length && (<>
+            <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
             <View style={styles.afRow}>
               {st.af.map((h, i) => (
                 <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
@@ -1907,8 +1906,8 @@ export default function TunerScreen({ route, navigation }: Props) {
                 </TouchableOpacity>
               ))}
             </View>
-          </View>
-        )}
+          </>)}
+        </View>
 
         {/* ★★ b103 the owner's aerial line — the door's own form ("↑ …"). */}
         {!!vt && !!aerial && (
@@ -1936,19 +1935,6 @@ export default function TunerScreen({ route, navigation }: Props) {
                 <Text style={styles.bandChipText}>DX LOG</Text>
               </TouchableOpacity>
             )}
-          </View>
-        )}
-        {/* ★★★ 103-2 ADVANCED RDS, ALWAYS SHOWN on a VibeServer TEF (Stuart 12-07: "we have the space in the app to show the
-            advanced RDS at all times like we do in the web client") — the web's TEF readout, row for row (tefVibe.ts
-            tefReadoutRows). FM-DX servers: not drawn (they send none of it). */}
-        {vt && connected && (
-          <View style={styles.advBox} accessibilityLabel="Advanced RDS readout">
-            {((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []).map((row) => (
-              <View key={row.k} style={[styles.advCell, row.wide && styles.advCellWide]}>
-                <Text style={styles.advKey}>{row.k}</Text>
-                <Text style={styles.advVal} selectable>{row.v}</Text>
-              </View>
-            ))}
           </View>
         )}
 
@@ -2350,7 +2336,7 @@ function makeStyles(t: ThemeTokens) {
     bandChipTextOn: { color: t.btnActiveText },
     bandNote: { color: t.unitColor, fontFamily: F, fontSize: 11, flexShrink: 1 },
     // ★★★ 103-2 the ADV RDS readout: label over value, two to a row; RadioText / RT+ / Long PS take the full width
-    advBox: { flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1, borderColor: t.btnBorder, borderRadius: 8, padding: 8, rowGap: 8 },
+    advBox: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, marginTop: 4 },
     advCell: { width: '50%', paddingHorizontal: 4 },
     advCellWide: { width: '100%' },
     advKey: { color: t.unitColor, fontFamily: F, fontSize: 9, fontWeight: 'bold', letterSpacing: 1.2, opacity: 0.8 },

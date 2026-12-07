@@ -145,7 +145,7 @@ export function tefFmSteps(steps: number[]): number[] {
 /* ★★★ 103-2 THE ADVANCED RDS READOUT on the app's TEF page (Stuart 12-07: "same as we have here but with our advanced RDS
  *  readout") — row for row the web's tefUi.ts renderRds, so the two say the same thing. Pure (scripts/test-tef-readout.ts).
  *  AF is not a row here: the page already draws the AF keys (tap to tune). */
-const PTY_EU = [
+export const PTY_EU = [
   'None', 'News', 'Current Affairs', 'Information', 'Sport', 'Education', 'Drama',
   'Culture', 'Science', 'Varied', 'Pop Music', 'Rock Music', 'Easy Listening',
   'Light Classical', 'Serious Classical', 'Other Music', 'Weather', 'Finance',
@@ -187,5 +187,35 @@ export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq
   add('RADIOTEXT', r?.rt ?? '', true);
   if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' \u2014 ' : ''}${r.rtpTitle}`, true);
   if (r && r.longPs) add('LONG PS', r.longPs, true);
+  return out;
+}
+
+/* ★★★ 103-2 THE SAME READOUT FOR AN FM-DX SERVER (Stuart 12-07: "make the layout the same between FM-DX and VibeServer TEF
+ *  just with different fields in the Advanced RDS"). Only what an FM-DX /text frame carries — its transmitter database
+ *  (TX, city, ERP, polarisation, distance and bearing from the RECEIVER) instead of the TEF's own receiver rows. A row
+ *  the source never sends is not drawn (AGENTS.md: no dead rows); one it sends but has no value for yet reads "—". */
+export interface FmdxReadoutIn {
+  sig: number; stereo: boolean; pi: string; ps: string; rt: string; pty: number; tp: boolean; ta: boolean;
+  tx?: { tx?: string; city?: string; itu?: string; erp?: number; pol?: string; dist?: number; azi?: number };
+}
+export function fmdxReadoutRows(st: FmdxReadoutIn | null): TefReadoutRow[] {
+  if (!st) return [];
+  const out: TefReadoutRow[] = [];
+  const add = (k: string, v: string, wide = false) => out.push({ k, v: v || '\u2014', ...(wide ? { wide } : {}) });
+  const known = Number.isFinite(st.sig) && st.sig > -90;
+  add('SIGNAL', known ? `${sText(tefSDbOverS9(st.sig, true))} · ${tefDbm(st.sig).toFixed(1)} dBm · ${st.sig.toFixed(1)} dBf · ${(st.sig - 10.875).toFixed(1)} dBµV` : '');
+  add('STEREO', st.stereo ? 'Stereo' : 'Mono');
+  add('PI', st.pi);
+  add('PS', st.ps);
+  add('PTY', st.pi && st.pty >= 0 ? `${st.pty} · ${PTY_EU[st.pty] ?? ''}` : '');
+  add('TP · TA', st.pi ? `${st.tp ? 'TP' : 'no TP'} · ${st.ta ? 'TA' : 'no TA'}` : '');
+  const t = st.tx;
+  if (t?.tx) {
+    add('TRANSMITTER', `${t.tx}${t.city ? ` · ${t.city}` : ''}${t.itu ? ` (${t.itu})` : ''}`, true);
+    add('ERP · POLARISATION', [Number.isFinite(t.erp as number) && (t.erp as number) > 0 ? `${t.erp} kW` : '', t.pol ? t.pol.toUpperCase() : ''].filter(Boolean).join(' · '));
+    const db = [Number.isFinite(t.dist as number) ? `${t.dist} km` : '', Number.isFinite(t.azi as number) ? `${t.azi}°` : ''].filter(Boolean).join(' · ');
+    add('DISTANCE · BEARING', db ? `${db} (from receiver)` : '');
+  }
+  add('RADIOTEXT', st.rt, true);
   return out;
 }

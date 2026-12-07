@@ -9,7 +9,7 @@
  * Run: node --no-warnings scripts/test_tef_vibe.ts
  */
 import {
-  tefReadoutRows,
+  tefReadoutRows, fmdxReadoutRows,
   isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps, tefAntennas,
 } from '../src/utils/tefVibe.ts';
 
@@ -102,6 +102,20 @@ ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
   ok('readout: another frequency\'s RDS never shown', tefReadoutRows(st, rds, 96_600_000).find((r) => r.k === 'PS')?.v === '\u2014');
   ok('readout: AM = signal rows only', tefReadoutRows({ ...st, fm: false }, rds, 96_300_000).length === 3);
   ok('readout: no level yet', tefReadoutRows({ ...st, level: -99 }, null, 0)[0].v === '\u2014');
+}
+
+// ── ★★★ 103-2 the same card on an FM-DX server: its own fields, no TEF-only rows ──
+{
+  const st = { sig: 40, stereo: true, pi: 'C363', ps: 'HEART', rt: 'Hello', pty: 10, tp: true, ta: false,
+               tx: { tx: 'Heart East', city: 'Peterborough', itu: 'G', erp: 5, pol: 'h', dist: 46, azi: 110 } };
+  const rows = fmdxReadoutRows(st);
+  const k = rows.map((r) => r.k).join('|');
+  ok('fmdx readout: its rows', k === 'SIGNAL|STEREO|PI|PS|PTY|TP · TA|TRANSMITTER|ERP · POLARISATION|DISTANCE · BEARING|RADIOTEXT');
+  ok('fmdx readout: no TEF-only rows', !/BLER|CLOCK|MULTIPATH|IF BANDWIDTH|DI\b/.test(k));
+  ok('fmdx readout: transmitter', rows.find((r) => r.k === 'TRANSMITTER')?.v === 'Heart East · Peterborough (G)');
+  ok('fmdx readout: distance', rows.find((r) => r.k === 'DISTANCE · BEARING')?.v === '46 km · 110° (from receiver)');
+  ok('fmdx readout: no tx = no tx rows', !fmdxReadoutRows({ ...st, tx: undefined }).some((r) => r.k === 'TRANSMITTER'));
+  ok('fmdx readout: same SIGNAL text as a TEF', rows[0].v === tefReadoutRows(parseTefStatus({ fm: true, level: 40 }), null, 0)[0].v);
 }
 
 console.log(`${passes} passed, ${fails} failed`);
