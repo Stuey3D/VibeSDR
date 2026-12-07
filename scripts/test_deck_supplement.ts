@@ -22,9 +22,9 @@ const b = (offHz: number, dir: 1 | -1 | 0 = 1, dim = false) => ({ dir, dim, offH
 eq('840 Hz', satDopFigure(843), '840 Hz');
 eq('8.5 kHz', satDopFigure(-8460), '8.5 kHz');
 eq('12 kHz', satDopFigure(12400), '12 kHz');
-eq('sat up', satSupplement(b(8460))?.text, 'DOPPLER ▲ 8.5 kHz');
-eq('sat down', satSupplement(b(-840, -1))?.text, 'DOPPLER ▼ 840 Hz');
-eq('sat armed', satSupplement({ dir: 0, dim: true, label: 'x' })?.text, 'DOPPLER ARMED');
+eq('sat up', satSupplement(b(8460))?.text, 'DOP ▲8.5kHz');
+eq('sat down', satSupplement(b(-840, -1))?.text, 'DOP ▼840Hz');
+eq('sat armed', satSupplement({ dir: 0, dim: true, label: 'x' })?.text, 'DOP ARMED');
 eq('sat armed dim', satSupplement({ dir: 0, dim: true, label: 'x' })?.dim, true);
 for (let hz = 0; hz <= 60000; hz += 37) {
   const t = satSupplement(b(hz))!.text;
@@ -47,7 +47,7 @@ passes++;
 const sync = syncSupplement(st(true, 5), 'sam', true);
 eq('sat wins', deckSupplement({ sat: b(3000), sync, airTag: 'CH 128.590 · 8.33' })?.kind, 'sat');
 eq('sync over air', deckSupplement({ sat: null, sync, airTag: 'CH 128.590 · 8.33' })?.kind, 'sync');
-eq('air alone, unchanged', deckSupplement({ sat: null, sync: null, airTag: 'CH 128.590 · 8.33' })?.text, 'CH 128.590 · 8.33');
+eq('air alone, unchanged', deckSupplement({ sat: null, sync: null, airTag: 'CH 128.590' })?.text, 'CH 128.590');
 eq('nothing', deckSupplement({ sat: null, sync: null, airTag: null }), null);
 
 // ── the NR badge (src/constants/nrBadge.ts) ──

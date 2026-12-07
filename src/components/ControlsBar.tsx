@@ -3530,9 +3530,10 @@ function ControlsBar({
     [frequency, freqUnit, freqFormat, chanMain, airChannel]);
   const airTag    = useMemo(() => {
     if (!airChannel) return null;
-    const sp = airChannel.spacing === 833 ? '8.33' : '25 kHz';
-    if (!chanMain) return `CH ${airChannel.name} · ${sp}`;
-    return airChannel.spacing === 833 ? `8.33 · ${airChannel.trueText}` : sp;
+    // ★★ b103 (Stuart 12-07: every supplemental line in ONE 11-character size): the channel, or — when the channel name is
+    //    the big readout — the TRUE frequency an 8.33 channel hides ("128.5917"), "25 kHz" on the 25 kHz raster.
+    if (!chanMain) return `CH ${airChannel.name}`;
+    return airChannel.spacing === 833 ? airChannel.trueText : '25 kHz';
   }, [airChannel, chanMain]);
   /* ★★ b101 THE SUPPLEMENTAL LINE (deckSupplement: sat > sync > air). The sync line is keyed on what it DRAWS, so a
    *  report that changes nothing on screen (q, the edges) does not re-render the deck. */

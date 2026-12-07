@@ -5,9 +5,9 @@
  * might be clearer to leave as it is"); only what it SAYS is new. Pure — no React — so the tests read what the deck shows.
  *
  * ★★ THE WEB SHOWS MORE; THE DECK HAS ONE LINE, so the fat is trimmed:
- *   sat   satellite Doppler   web "A.DOPPLER ▲ +1.3 kHz" + RF line   →  "DOPPLER ▲ 1.3 kHz" (no RF line) / "DOPPLER ARMED"
+ *   sat   satellite Doppler   web "A.DOPPLER ▲ +1.3 kHz" + RF line   →  "DOP ▲1.3kHz" (no RF line) / "DOP ARMED" (b103: 11 chars)
  *   sync  SAM / ECSS / DSB    web "SYNC +5.4 Hz" + NOTCH line          →  "SYNC +5.4" / "DSB +5.4" / "SEARCHING" (b103: 10 chars)
- *   air   airband channel     (the app's own)                         →  unchanged
+ *   air   airband channel     (the app's own)                         →  "CH 128.590", or the true "128.5917" / "25 kHz" (b103)
  *   ✗ not here: the web card's "20 m BAND" (Band spots) and ISM band names have no app equivalent on the deck; the notch
  *     and the AUTO BW edges have homes of their own (the audio sheet; the spectrum's passband edge readouts).
  * ★★ ONE AT A TIME, by priority: sat > sync > air. Doppler is a live correction applied to what you hear; the sync line
@@ -31,9 +31,11 @@ export interface Supplement {
 }
 
 /** Each kind's FIXED room in characters — its longest wording ("DOPPLER ▲ 8.8 kHz", "SYNC −123.4 Hz", the tag's 15). */
-/* ★★ b103 sync 14 → 10 (Stuart 12-07, Nixie: "the SYNC SEARCHING text barely fits the Nixie display and squashes everything
- *  up"): the deck says "SYNC +5.7" / "SEARCHING" — the Hz and the full words stay in the AUDIO sheet and the spoken label. */
-export const SUPP_CHARS: Readonly<Record<SupplementKind, number>> = { sat: 17, sync: 10, air: 15 };
+/* ★★ b103 ONE SIZE FOR ALL THREE, 11 (Stuart 12-07, Nixie: "the SYNC SEARCHING text barely fits the Nixie display and
+ *  squashes everything up" · "check all other supplimental text fits the same size"): "DOP ▲8.5kHz" / "DOP ARMED",
+ *  "SYNC +5.7" / "SEARCHING", "CH 128.590" / "128.5917" — the full words stay in the spoken label (and, for sync, the AUDIO
+ *  sheet). Was sat 17 · sync 14 · air 15, a column wide enough to squeeze the digits. */
+export const SUPP_CHARS: Readonly<Record<SupplementKind, number>> = { sat: 11, sync: 11, air: 11 };
 
 /** The Doppler badge as the deck reads it (services/satellites satDopplerBadge). */
 export interface SatDopLike { dir: 1 | -1 | 0; dim: boolean; offHz?: number; label: string }
@@ -54,7 +56,7 @@ export function satDopFigure(offHz: number): string {
 export function satSupplement(b: SatDopLike | null): Supplement | null {
   if (!b) return null;
   const armed = b.dir === 0 || b.offHz == null || !Number.isFinite(b.offHz);
-  return { kind: 'sat', text: armed ? 'DOPPLER ARMED' : `DOPPLER ${b.dir > 0 ? '▲' : '▼'} ${satDopFigure(b.offHz!)}`,
+  return { kind: 'sat', text: armed ? 'DOP ARMED' : `DOP ${b.dir > 0 ? '▲' : '▼'}${satDopFigure(b.offHz!).replace(' ', '')}`,
            label: b.label, dim: b.dim };
 }
 

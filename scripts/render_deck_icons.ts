@@ -70,7 +70,7 @@ function freqWindow(face: Face, chassis: string, colour: string, sup: Supplement
   const unitFont = phone ? 13 : 16;
   const unitW = Math.round(unitFont * 2.6);
   const supH = Math.max(8, Math.round(unitFont * 0.72));
-  const supW = sup ? Math.ceil(supH * 0.62 * ({ sat: 17, sync: 10, air: 15 } as const)[sup.kind]) : 0;
+  const supW = sup ? Math.ceil(supH * 0.62 * ({ sat: 11, sync: 11, air: 11 } as const)[sup.kind]) : 0;
   const labelW = Math.max(unitW, supW);
   const digits = face === 'seg'
     ? `<span style="font: ${phone ? 32 : 40}px Seg; color:${c.core}; text-shadow:0 0 6px ${c.glow}">145.80000</span>`
@@ -173,7 +173,7 @@ const SUPS: Array<[string, Supplement | null]> = [
   ['sync', syncSupplement(st(true, 5.4), 'sam', true)],
   ['sync-search', syncSupplement(st(false, 0), 'sam', true)],
   ['dsb', syncSupplement(st(true, -12.3), 'dsb', true)],
-  ['airband', deckSupplement({ sat: null, sync: null, airTag: 'CH 128.590 · 8.33' })],
+  ['airband', deckSupplement({ sat: null, sync: null, airTag: 'CH 128.590' })],
 ];
 const FACES: Array<[Face, string, string]> = [
   ['hyper', 'default', 'white'], ['hyper', 'silver', 'green'], ['hyper', 'black', 'amber'],
