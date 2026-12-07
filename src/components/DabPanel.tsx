@@ -1275,7 +1275,7 @@ const makeStyles = (T: DecoderTokens) => {
   blockTxt: { fontFamily: FONT, fontSize: 13, color: T.hdrAccent, ...engraveStyle(T) },
   blockHz:  { fontFamily: FONT, fontSize: 10, color: T.hdrMuted },
   // ★ The notes above the station list line up with the rows' text (rows pad 6), one line wide (Stuart 12-07: on the edge)
-  note:     { opacity: 0.75, fontSize: 11, marginBottom: 4, paddingHorizontal: 6, maxWidth: undefined },
+  note:     { opacity: 0.75, fontSize: 11, marginBottom: 4, paddingHorizontal: 6, maxWidth: '100%' },
   mux:      { fontFamily: FONT, fontSize: 12, color: T.hdrValue, maxWidth: 150, ...engraveStyle(T) },
   body:   { paddingHorizontal: 12, paddingVertical: 8, gap: 3 },
   notice: { fontFamily: FONT, fontSize: 12, color: C.warn, paddingVertical: 6 },
