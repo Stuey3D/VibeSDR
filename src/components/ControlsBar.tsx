@@ -2245,6 +2245,9 @@ function useHandbackFlash() {
   return value;
 }
 
+/** ★★ 103-2 the gap between the recording timer and the NR badge on the times row (Stuart 12-07: "record timer too squished
+ *  up against the NR badge" — 0:01:04 touched NR65). The measuring twin carries it too, so the row's fit sums stay true. */
+const REC_BADGE_GAP = 8;
 /** ★ The recording pulse on the AUDIO key (0↔1, 2.5 s each way, native driver) — ONE for the portrait and the
  *  landscape bars, so the two can never drift apart again (2026-10-06: landscape had lost it to a static outline). */
 function useRecPulse(isRecording: boolean | undefined): Animated.Value {
@@ -2706,7 +2709,7 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
             <Unit id="left" onUnit={onRow4Unit}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{row4Left}</View>
             </Unit>
-            {isRecording && <Unit id="rec" onUnit={onRow4Unit}><View style={por.recRow}>
+            {isRecording && <Unit id="rec" onUnit={onRow4Unit}><View style={[por.recRow, { marginRight: REC_BADGE_GAP }]}>
               <RecTimer text={recTime} font={t.font} size={CLOCK_FONT} dotStyle={por.recDot} textStyle={por.recTime} />
             </View></Unit>}
             {dspOn4 && <Unit id="dsp" onUnit={onRow4Unit}>
@@ -2731,7 +2734,7 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
             ★ It is a time, so it sits with the other times — the grouping was always wrong; it was
               only invisible while the stats were short enough to leave a gap. */}
         {isRecording && (
-          <View style={[por.recRow, { flexShrink: 0 }]}>
+          <View style={[por.recRow, { flexShrink: 0, marginRight: REC_BADGE_GAP }]}>
             <RecTimer text={recTime} font={t.font} size={CLOCK_FONT} dotStyle={por.recDot} textStyle={por.recTime} />
           </View>
         )}

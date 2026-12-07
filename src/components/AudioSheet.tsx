@@ -979,6 +979,65 @@ export default function AudioSheet({
             </BtnRow>
           )}
 
+          {/* ★★★ 103-2 THE RECORDER FIRST (Stuart 12-07: "the recorder needs to be top of the audio list on app and web client as
+              those are controls that are needed fast and shouldnt require scrolling to get to them") — REC, VFO B's REC, the
+              timers, REC BUFFER and RECORDINGS moved up together from below NFM AUDIO; the web's AUDIO card the same. */}
+          {/* REC — every backend. ★ Right-aligned, with every other key in this sheet (Stuart, B12: REC sat alone on the left). */}
+          <BtnRow end>
+            {/* No pip (the mockup): REC is an action whose state the timer below reports. */}
+            {vfoRec
+              ? <Btn label="⏺ REC A" active={vfoRec.aAt != null} pip={false} onPress={vfoRec.onRecA} />
+              : <Btn label="⏺ REC" active={recording} pip={false} onPress={onRec} />}
+          </BtnRow>
+          {/* ★★★ V12 PER-VFO RECORDING — VFO B's own REC, under A's; each records its VFO before the pan to one ear */}
+          {vfoRec && (
+            <BtnRow end>
+              <Btn label="⏺ REC B" active={vfoRec.bAt != null} pip={false} onPress={vfoRec.onRecB} />
+            </BtnRow>
+          )}
+          {vfoRec && (vfoRec.aAt != null || vfoRec.bAt != null) && (
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+              {vfoRec.aAt != null && <VfoRecClock label="A" startedAt={vfoRec.aAt} st={st} />}
+              {vfoRec.bAt != null && <VfoRecClock label="B" startedAt={vfoRec.bAt} st={st} />}
+            </View>
+          )}
+          {!vfoRec && recording && (
+            // ★ Silver / black: the timer is a readout, so it sits in a window (text colour).
+            <PopupWindow style={st.recTimer} metalStyle={st.recTimerWin}>
+              <View style={st.recDot} />
+              <Text style={st.recTime}>{fmtRecTime(recSeconds)}</Text>
+            </PopupWindow>
+          )}
+          {/* ★★★ V12 PAGE: REC (and the buffer) record silence while PAGE runs — said, never pretended otherwise */}
+          {pagingRecSilent && (
+            <Text style={st.iqNote}>{PAGING_REC_SILENT}. {PAGING_REC_NOTE}</Text>
+          )}
+          {/* ★★ RECORD BUFFER (V12) — beside REC because it changes what REC does: Stuart, 2026-10-18, "a setting so a
+              user knows why recordings are longer than they expected. Next to the record button". The note is his
+              wording. Drawn as DE-EMPH's pick-one row, so it is right on every chassis without new styles. */}
+          {onRecBuffer && (
+            <View style={{ marginTop: 2 }}>
+              <View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 88 }]}>REC BUFFER</Text>
+                <NavRow><View style={st.keyWrapEnd}>
+                {RECORD_BUFFER_CHOICES.map((v) => (
+                  <Toggle key={v} label={v === 0 ? 'OFF' : `${v} s`} on={recBuffer === v} onPress={() => onRecBuffer(v)}
+                    padH={10} marginLeft={6}
+                    a11y={v === 0 ? 'Record buffer off' : `Record buffer ${v} seconds`} />
+                ))}
+                </View></NavRow>
+              </View>
+              <Text style={st.iqNote}>
+                Record Buffer: when enabled, VibeSDR holds a live buffer of up to {recBuffer === 60 ? '60' : recBuffer === 30 ? '30' : '30 or 60'} seconds of audio, which can allow for recording of easily missed signals. This buffer is cleared on retune, so the previous station's audio is not included.
+              </Text>
+            </View>
+          )}
+          {onRecordings && (
+            <BtnRow>
+              <Btn label="RECORDINGS" full onPress={onRecordings} />
+            </BtnRow>
+          )}
+
           {/* Live signal — set the gate against what you can SEE (this sheet hides the meter bar). */}
           {!recordingOnly && liveSig ? (pt.metal ? (
             // ★ §10.3: the SIGNAL readout in a recessed window, lit in the text colour.
@@ -1354,61 +1413,6 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* REC — every backend. ★ Right-aligned, with every other key in this sheet (Stuart, B12: REC sat alone on the left). */}
-          <BtnRow end>
-            {/* No pip (the mockup): REC is an action whose state the timer below reports. */}
-            {vfoRec
-              ? <Btn label="⏺ REC A" active={vfoRec.aAt != null} pip={false} onPress={vfoRec.onRecA} />
-              : <Btn label="⏺ REC" active={recording} pip={false} onPress={onRec} />}
-          </BtnRow>
-          {/* ★★★ V12 PER-VFO RECORDING — VFO B's own REC, under A's; each records its VFO before the pan to one ear */}
-          {vfoRec && (
-            <BtnRow end>
-              <Btn label="⏺ REC B" active={vfoRec.bAt != null} pip={false} onPress={vfoRec.onRecB} />
-            </BtnRow>
-          )}
-          {vfoRec && (vfoRec.aAt != null || vfoRec.bAt != null) && (
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-              {vfoRec.aAt != null && <VfoRecClock label="A" startedAt={vfoRec.aAt} st={st} />}
-              {vfoRec.bAt != null && <VfoRecClock label="B" startedAt={vfoRec.bAt} st={st} />}
-            </View>
-          )}
-          {!vfoRec && recording && (
-            // ★ Silver / black: the timer is a readout, so it sits in a window (text colour).
-            <PopupWindow style={st.recTimer} metalStyle={st.recTimerWin}>
-              <View style={st.recDot} />
-              <Text style={st.recTime}>{fmtRecTime(recSeconds)}</Text>
-            </PopupWindow>
-          )}
-          {/* ★★★ V12 PAGE: REC (and the buffer) record silence while PAGE runs — said, never pretended otherwise */}
-          {pagingRecSilent && (
-            <Text style={st.iqNote}>{PAGING_REC_SILENT}. {PAGING_REC_NOTE}</Text>
-          )}
-          {/* ★★ RECORD BUFFER (V12) — beside REC because it changes what REC does: Stuart, 2026-10-18, "a setting so a
-              user knows why recordings are longer than they expected. Next to the record button". The note is his
-              wording. Drawn as DE-EMPH's pick-one row, so it is right on every chassis without new styles. */}
-          {onRecBuffer && (
-            <View style={{ marginTop: 2 }}>
-              <View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 88 }]}>REC BUFFER</Text>
-                <NavRow><View style={st.keyWrapEnd}>
-                {RECORD_BUFFER_CHOICES.map((v) => (
-                  <Toggle key={v} label={v === 0 ? 'OFF' : `${v} s`} on={recBuffer === v} onPress={() => onRecBuffer(v)}
-                    padH={10} marginLeft={6}
-                    a11y={v === 0 ? 'Record buffer off' : `Record buffer ${v} seconds`} />
-                ))}
-                </View></NavRow>
-              </View>
-              <Text style={st.iqNote}>
-                Record Buffer: when enabled, VibeSDR holds a live buffer of up to {recBuffer === 60 ? '60' : recBuffer === 30 ? '30' : '30 or 60'} seconds of audio, which can allow for recording of easily missed signals. This buffer is cleared on retune, so the previous station's audio is not included.
-              </Text>
-            </View>
-          )}
-          {onRecordings && (
-            <BtnRow>
-              <Btn label="RECORDINGS" full onPress={onRecordings} />
-            </BtnRow>
-          )}
 
           {/* ★ UNCOMPRESSED AUDIO — only when the owner allowed the choice. Changing it reopens
               the audio socket, because the codec is a query parameter fixed at connect. */}

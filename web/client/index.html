@@ -5538,6 +5538,31 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <span>AUDIO</span>
     <button class="btn" id="audioClose">CLOSE</button>
   </div>
+  <!-- ★★★ 103-2 THE RECORDER FIRST (Stuart 12-07: "the recorder needs to be top of the audio list on app and web client as those
+       are controls that are needed fast and shouldnt require scrolling to get to them"): REC + RECORDINGS, VFO B's REC and
+       the REC BUFFER moved up together from below NFM AUDIO. -->
+<div class="mrow mOnly mOnlyGrid">
+  <button class="mPanelBtn" id="mPanelRec" title="Start / stop recording"><span class="mRecIc"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="4" fill="currentColor"/></svg></span><span id="mRecLbl">REC</span></button>
+  <button class="mPanelBtn" id="mPanelRecs" title="Recordings">RECORDINGS</button>
+  <span></span>
+</div>
+<!-- ★★★ V12 PER-VFO RECORDING (Stuart, 2026-11-07): while VFO A/B is on, REC above is VFO A's and this is VFO B's — each
+     starts and stops on its own, with its own clock, and records its VFO as it is before the pan (mono or stereo). -->
+<div class="mrow mOnly mOnlyGrid" id="mRecBRow" hidden>
+  <button class="mPanelBtn" id="mPanelRecB" title="Start / stop recording VFO B"><span class="mRecIc"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="4" fill="currentColor"/></svg></span><span id="mRecLblB">REC B</span></button>
+  <span class="lbl wrap" id="mRecBNote" style="grid-column:span 2;white-space:normal;align-self:center">Each VFO is recorded on its own, before the pan to one ear.</span>
+</div>
+<!-- ★★ V12 RECORD BUFFER — beside REC because it changes what REC does (Stuart, 2026-10-18: "a setting so a user
+     knows why recordings are longer than they expected. Next to the record button"). The app has the same. -->
+<div class="mrow">
+  <label>REC BUFFER</label>
+  <div class="seg" id="recBufSeg">
+    <button class="btn" data-rb="0">OFF</button>
+    <button class="btn on" data-rb="30">30 s</button>
+    <button class="btn" data-rb="60">60 s</button>
+  </div>
+</div>
+<div class="lbl wrap" id="recBufNote">Record Buffer: when enabled, VibeSDR holds a live buffer of up to 30 or 60 seconds of audio, which can allow for recording of easily missed signals. This buffer is cleared on retune, so the previous station's audio is not included.</div>
   <!-- SQUELCH is a LIVE meter you drag a ball on, not a slider over a number — the same control
        the phone and watch use. You point the ball just above the noise while watching the real
        signal move underneath it, so "just above the noise" is something you SEE rather than a
@@ -5722,28 +5747,6 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label>NFM AUDIO</label>
     <div class="seg"><button class="btn on" id="nfmVoiceBtn" title="VOICE: 300 Hz to 3 kHz, as a normal NFM radio sounds — removes the repeater's sub-audible CTCSS tone and softens the hiss. RAW: the flat, unfiltered demodulator output, for piping into an external decoder (pagers, 9600-baud packet) that needs the low frequencies.">VOICE</button></div>
   </div>
-<div class="mrow mOnly mOnlyGrid">
-  <button class="mPanelBtn" id="mPanelRec" title="Start / stop recording"><span class="mRecIc"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="4" fill="currentColor"/></svg></span><span id="mRecLbl">REC</span></button>
-  <button class="mPanelBtn" id="mPanelRecs" title="Recordings">RECORDINGS</button>
-  <span></span>
-</div>
-<!-- ★★★ V12 PER-VFO RECORDING (Stuart, 2026-11-07): while VFO A/B is on, REC above is VFO A's and this is VFO B's — each
-     starts and stops on its own, with its own clock, and records its VFO as it is before the pan (mono or stereo). -->
-<div class="mrow mOnly mOnlyGrid" id="mRecBRow" hidden>
-  <button class="mPanelBtn" id="mPanelRecB" title="Start / stop recording VFO B"><span class="mRecIc"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="4" fill="currentColor"/></svg></span><span id="mRecLblB">REC B</span></button>
-  <span class="lbl wrap" id="mRecBNote" style="grid-column:span 2;white-space:normal;align-self:center">Each VFO is recorded on its own, before the pan to one ear.</span>
-</div>
-<!-- ★★ V12 RECORD BUFFER — beside REC because it changes what REC does (Stuart, 2026-10-18: "a setting so a user
-     knows why recordings are longer than they expected. Next to the record button"). The app has the same. -->
-<div class="mrow">
-  <label>REC BUFFER</label>
-  <div class="seg" id="recBufSeg">
-    <button class="btn" data-rb="0">OFF</button>
-    <button class="btn on" data-rb="30">30 s</button>
-    <button class="btn" data-rb="60">60 s</button>
-  </div>
-</div>
-<div class="lbl wrap" id="recBufNote">Record Buffer: when enabled, VibeSDR holds a live buffer of up to 30 or 60 seconds of audio, which can allow for recording of easily missed signals. This buffer is cleared on retune, so the previous station's audio is not included.</div>
 <div class="mrow" id="rawAudioRow" hidden>
     <label>UNCOMPRESSED AUDIO</label>
     <div class="seg"><button class="btn" id="rawAudio">OFF</button></div>
