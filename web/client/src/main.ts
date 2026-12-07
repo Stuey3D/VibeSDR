@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -7597,8 +7597,11 @@ function updateStatus() {
     // ★★ b103 TEF (Stuart 12-06: "it should say NR00 so it shows its off"): a TEF sends no spectrum frames, so onSigStat — the
     //    only caller of nrLiveSeen — never runs and the badge sat on the slider's 75 while Adaptive had stood down. Feed it the
     //    page's own engine's level here (NR on a TEF is always the client's). Two digits, so off reads NR00.
+    //    At full FM quieting (≥ 45 dBf, the server's tefQuiet_) AUTO runs NO NR, so the engine reports nothing and the badge
+    //    fell back to the slider (Heart at 64 dBf read NR75 — Stuart 12-07): that case IS zero.
     if (tefActive()) { const lv = nrLevelInUse('client', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 }, NaN, Date.now());
-                       nrLiveSeen(Number.isFinite(lv) ? lv : undefined); }
+                       const ts = tefStatusNow(), quiet = !!ts && ts.fm && ts.level >= 45;
+                       nrLiveSeen(Number.isFinite(lv) ? lv : quiet ? 0 : undefined); }
     const nr2 = (v: number) => String(Math.max(0, Math.round(v))).padStart(2, '0');
     tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${nr2(Math.min(nrLiveShown, nrSliderPct))}` : `NR${nr2(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '', enOn ? 'EN' : '']
       .filter(Boolean).map((t) => `<b class="dspTag">${t}</b>`).join('');
