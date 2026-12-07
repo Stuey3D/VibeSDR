@@ -8,6 +8,7 @@
 // web/client/src/generated/voicenrWasm.ts (base64), so build-web needs no WebAssembly toolchain.
 #include "vibedsp/voice_clean.h"
 #include "decoders/auto_notch.h"
+#include "vibedsp/mains_notch.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -28,10 +29,12 @@ namespace {
 struct Engine {
     vibedsp::VoiceNR nr;
     vibe::AutoNotch notch;
+    vibedsp::MainsNotch mains;   // ★★★ b103 ELECTRIC NOTCH in the browser (a TEF: the server sends plain audio)
+    int mainsHz = 0, mainsWide = -1;
     float* buf = nullptr;
     int cap = 0;
     float strength = -1.0f;
-    explicit Engine(int sr) : nr(sr) {}
+    explicit Engine(int sr) : nr(sr) { mains.configure(sr); }
 };
 }
 
@@ -61,6 +64,23 @@ __attribute__((export_name("vnr_process"))) void vnr_process(Engine* e, int n, i
     if (!e || !e->buf || n <= 0 || n > e->cap) return;
     if (doNotch) e->notch.process(e->buf, n);
     if (doNr) e->nr.process(e->buf, n);
+}
+/** ★★★ b103 TWO EARS, LINKED (Stuart 12-07: "move the NR to the browser for all modes including FM"): the server's own
+ *  stereo NR (VoiceNR::processLinked — one gain per bin from the two ears' mean power, the same on both, so the image is
+ *  kept) on a frame whose kStereoOk flag says it may run here. The buffer holds L (n floats) then R (n floats) — ask
+ *  vnr_buffer for 2n. No notch: the LMS hunter is mono, and the server never ran it on two ears either. */
+__attribute__((export_name("vnr_process_linked"))) void vnr_process_linked(Engine* e, int n) {
+    if (!e || !e->buf || n <= 0 || 2 * n > e->cap) return;
+    e->nr.processLinked(e->buf, e->buf + n, n);
+}
+/** ★★★ b103 ELECTRIC NOTCH (vibedsp/mains_notch.h — the server's own, first of all as there): in place on the buffer —
+ *  mono (n floats) or two ears (L then R, n each). hz 50 / 60, wide = the AM family's band-stop. A grid or width change
+ *  resets (the class does that itself); off → vnr_reset(…) is not needed: a later on starts from the evidence. */
+__attribute__((export_name("vnr_mains"))) void vnr_mains(Engine* e, int n, int stereo, int hz, int wide) {
+    if (!e || !e->buf || n <= 0 || (stereo ? 2 * n : n) > e->cap) return;
+    if (hz != e->mainsHz) { e->mains.setGridHz(hz); e->mainsHz = hz; }
+    if (wide != e->mainsWide) { e->mains.setWide(wide != 0); e->mainsWide = wide; }
+    e->mains.process(e->buf, stereo ? e->buf + n : nullptr, n);
 }
 __attribute__((export_name("vnr_live"))) float vnr_live(Engine* e) { return e ? e->nr.strengthInUse() : -1.0f; }
 __attribute__((export_name("vnr_reset"))) void vnr_reset(Engine* e, int nr, int notch) {

@@ -12011,6 +12011,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  listeners already have their own ClientDsp (unchanged), and a one-listener radio's single stream IS its listener's. */
     struct SessionAudioFx {
         bool nrSet = false, nrOn = false, nrAuto = false, nrAtClient = false;
+        bool nrStereoClient = false;
+        bool mainsAtClient = false;    ///< ★★★ b103 a TEF: the listener's browser runs its ELECTRIC NOTCH (`"at":"client"`)   ///< ★★★ b103 the client runs LINKED stereo NR itself (`"stereo":1` — the web page; apps are mono-only)
         float nrStrength = 0.5f;
         bool notchSet = false, notchOn = false, notchAtClient = false;
         // ★★ b101 the listener's own channel blanker (nb = broadcast FM's, nbx = every other mode's): set = they chose
@@ -24799,7 +24801,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const bool fm = tefFmNow_.load(std::memory_order_relaxed);
                 tag.side.gainDb = 0.0f; tag.side.carrierDb = 0.0f;
                 tag.side.snrDb = tefSnrDb_.load(std::memory_order_relaxed);
-                tag.side.flags = (uint8_t)(kBroadcast | (ch == 1 ? kMono : 0));
+                /* ★★★ b103 (Stuart 12-07: "a server running a TEF should be the lightest" — NR in the browser for every mode,
+                 *  FM included): two ears may be NR'd LINKED by a client that can (kStereoOk), and at full quieting Adaptive
+                 *  stands aside there as it does here (kAutoAside — the server's tefQuiet_ rule below) */
+                tag.side.flags = (uint8_t)(kBroadcast | (ch == 1 ? kMono : kStereoOk) | kClientFx
+                                           | (tefQuiet_.load(std::memory_order_relaxed) ? kAutoAside : 0));
                 tag.side.hissDb = 0.0f; tag.side.hissHz = 0.0f;
                 (void)fm;
                 mainsMode = true;   // ★ line-in hum on either band
@@ -24875,7 +24881,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (f->nrSet) w.nr = f->nrOn;
                     if (f->notchSet) w.notch = f->notchOn;
                 }
-                if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn; w.iq = false; }   // ★★★ b101 linked stereo NR (above)
+                // ★★★ b101 linked stereo NR (above) — ★★★ b103 except a TEF's two ears for a client that runs it itself
+                if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn && !(tefExt && f->nrAtClient && f->nrStereoClient); w.iq = false; }
 #if VIBE_HAVE_TEF
                 if (tefExt && w.nr && w.au && tefQuiet_.load(std::memory_order_relaxed)) w.nr = false;   // ★★ full quieting: AUTO = off
 #endif
@@ -24892,12 +24899,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  notch and NR). Voice modes only; not while the audio is a modem's (DRM, FreeDV, DV, DAB) nor while a decoder
                  *  reads this dial (the hiss ease's hold: data tones are never touched). */
                 w.mains = f && f->mainsOn && mainsMode && !nbTwinBlocked_.load(std::memory_order_relaxed)
-                       && !hissDecHold_.load(std::memory_order_relaxed);
+                       && !hissDecHold_.load(std::memory_order_relaxed)
+                       && !(tefExt && f->mainsAtClient);   // ★★★ b103 a TEF: the listener's browser runs it (kClientFx)
                 if (w.mains) w.mainsHz = mainsGridFor(f->mainsHz);
                 if (!w.nr && !w.notch && !w.iq && !w.unhet && !w.mains && !w.bam) { raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
                 //   the server runs)
-                w.hiss = side;   // ★★★ AGC New for every listener (the choice is retired, 12-04)
+                w.hiss = side && !tefExt;   // ★★★ AGC New for every listener (the choice is retired, 12-04) — ★ b103 a TEF has no AGC here
                 // ★★ b102 binaural listeners SHARE a stream (one stereo encode) per identical choice — the key is the choice
                 char bamKey[96] = "";
                 if (w.bam) std::snprintf(bamKey, sizeof bamKey, "bam:%d:%.3f:%d:%d:%d:%d", w.nr ? 1 : 0, w.nr ? w.st : 0.0f,
@@ -30068,8 +30076,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         if (msg.find("\"auto\"") != std::string::npos) f.nrAuto = jsonOn(msg, "auto");
                         if (jsonNum(msg, "strength", v) && std::isfinite(v)) f.nrStrength = (float)std::max(0.0, std::min(2.0, v));
                         f.nrAtClient = jsonStr(msg, "at") == "client";
+                        f.nrStereoClient = jsonOn(msg, "stereo");
                         changed = !was.nrSet || was.nrOn != f.nrOn || was.nrAuto != f.nrAuto || was.nrStrength != f.nrStrength
-                               || was.nrAtClient != f.nrAtClient;
+                               || was.nrAtClient != f.nrAtClient || was.nrStereoClient != f.nrStereoClient;
                     }
                     if (changed) deferHwInfo(sock);
                     return;
@@ -30269,7 +30278,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 bool changed = false;
                 { std::lock_guard<std::mutex> lk(clientMtx);
                   SessionAudioFx& f = sessionFx_[ses];
-                  changed = f.mainsOn != on || (hz && f.mainsHz != hz); f.mainsOn = on; if (hz) f.mainsHz = hz; }
+                  const bool atC = jsonStr(msg, "at") == "client";
+                  changed = f.mainsOn != on || (hz && f.mainsHz != hz) || f.mainsAtClient != atC;
+                  f.mainsOn = on; if (hz) f.mainsHz = hz; f.mainsAtClient = atC; }
                 if (changed) deferHwInfo(sock);
                 return;
             }

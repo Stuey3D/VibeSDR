@@ -51,7 +51,14 @@ constexpr uint8_t kVersion = 2;
 constexpr int kSideLen = 12;
 constexpr int kHeaderLen = 8 + kSideLen;   // the bytes in front of the inner payload
 constexpr int16_t kNaN = INT16_MIN;
-enum : uint8_t { kBroadcast = 1, kMono = 2, kServerNr = 4, kServerNotch = 8, kServerHiss = 16 };
+enum : uint8_t { kBroadcast = 1, kMono = 2, kServerNr = 4, kServerNotch = 8, kServerHiss = 16,
+                 /* ★★★ b103 (TEF): kStereoOk — two ears a client that can may NR LINKED (VoiceNR::processLinked); kAutoAside —
+                  * full quieting: Adaptive NR runs nothing (the server's own rule). Older clients ignore both: a mono-only
+                  * client never claims stereo (`"stereo":1`), so the server still runs its NR. */
+                 kStereoOk = 32, kAutoAside = 64,
+                 /* ★★★ b103 kClientFx — plain audio (a TEF): a client that can runs the listener's ELECTRIC NOTCH too (its
+                  * `mainsnotch` message says "at":"client"; the server then runs none) */
+                 kClientFx = 128 };
 
 struct Side {
     float gainDb = 0.0f;

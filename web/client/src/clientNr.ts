@@ -16,6 +16,10 @@ export const NR_SIDE_FORMAT = 6;
 /** Audio arriving without values this long → the server's NR (vibe_nr_side.h kStaleMs). */
 export const NR_STALE_MS = 1000;
 export const NR_FLAG_BROADCAST = 1, NR_FLAG_MONO = 2, NR_FLAG_SERVER_NR = 4, NR_FLAG_SERVER_NOTCH = 8, NR_FLAG_SERVER_HISS = 16;
+/** ★★★ b103 (a TEF — Stuart 12-07: "server is tuning commands and plain audio, browser handle the rest"): STEREO_OK — two ears
+ *  this client may NR LINKED (the server's VoiceNR::processLinked); AUTO_ASIDE — full quieting, Adaptive runs nothing;
+ *  CLIENT_FX — plain audio: the listener's ELECTRIC NOTCH runs here too (vibe_nr_side.h). */
+export const NR_FLAG_STEREO_OK = 32, NR_FLAG_AUTO_ASIDE = 64, NR_FLAG_CLIENT_FX = 128;
 
 /** ★★ v2 (b101 12-04): hissDb / hissHz — AGC New's treble shelf for this frame (dB ≤ 0, 0 = none; corner Hz). 0 / 0 from a
  *  v1 server. */
@@ -42,6 +46,21 @@ export function parseNrFrame(buf: ArrayBuffer): { side: NrSide; inner: ArrayBuff
 /** ★★★ Run the client's NR on THIS frame? Only with its values, on mono content, and not where the server already did. */
 export function clientShouldRunNr(side: NrSide | null): boolean {
   return !!side && (side.flags & NR_FLAG_MONO) !== 0 && (side.flags & NR_FLAG_SERVER_NR) === 0;
+}
+/** ★★★ b103 the whole plan for one frame — ONE RULE, TWO READERS (this + the Worker's cnrPlan in audio.ts): ELECTRIC NOTCH
+ *  (only on plain audio, CLIENT_FX), NR on mono or LINKED on two ears (STEREO_OK; never where the server ran it, and not
+ *  while Adaptive stands aside), the auto notch on mono only. */
+export function clientNrPlan(side: NrSide | null, want: ClientNrWant, ch: number): { mains: boolean; stereo: boolean; nr: boolean; notch: boolean } {
+  const none = { mains: false, stereo: false, nr: false, notch: false };
+  if (!side) return none;
+  const mono = (side.flags & NR_FLAG_MONO) !== 0, stereo = !mono && ch === 2 && (side.flags & NR_FLAG_STEREO_OK) !== 0;
+  if (!mono && !stereo) return none;
+  return {
+    mains: !!want.mains && (side.flags & NR_FLAG_CLIENT_FX) !== 0,
+    stereo,
+    nr: want.nr && (side.flags & NR_FLAG_SERVER_NR) === 0 && !(want.auto && (side.flags & NR_FLAG_AUTO_ASIDE) !== 0),
+    notch: want.notch && mono && (side.flags & NR_FLAG_SERVER_NOTCH) === 0,
+  };
 }
 export function clientShouldRunNotch(side: NrSide | null): boolean {
   return !!side && (side.flags & NR_FLAG_MONO) !== 0 && (side.flags & NR_FLAG_SERVER_NOTCH) === 0;
@@ -105,13 +124,14 @@ export class ClientNrMode {
 }
 
 /** What the listener chose (the Audio panel's NR slider / Adaptive / auto notch), as the Worker needs it. */
-export interface ClientNrWant { nr: boolean; strength: number; auto: boolean; notch: boolean; /** ★★ b101 AGC New */ hiss?: boolean }
+export interface ClientNrWant { nr: boolean; strength: number; auto: boolean; notch: boolean; /** ★★ b101 AGC New */ hiss?: boolean;
+  /** ★★★ b103 ELECTRIC NOTCH on plain audio (a TEF) and its grid */ mains?: boolean; mainsHz?: number }
 
 /** The `nr` message with its `at` (the server ignores `at` where it does not apply — a locked range's own DSP). */
 export function nrMsg(on: boolean, strength: number, auto: boolean | undefined, at: 'client' | 'server' | null): Record<string, unknown> {
   const m: Record<string, unknown> = { type: 'nr', on, strength };
   if (auto !== undefined) m.auto = auto;
-  if (at) m.at = at;
+  if (at) { m.at = at; m.stereo = 1; }   // ★★★ b103 the page runs two ears LINKED itself (an app's NR is mono: it never says so)
   return m;
 }
 export function notchMsg(on: boolean, at: 'client' | 'server' | null): Record<string, unknown> {
@@ -133,18 +153,20 @@ export class ClientNrEngine {
   static async create(mod: WebAssembly.Module): Promise<ClientNrEngine> {
     return new ClientNrEngine(await WebAssembly.instantiate(mod, {}));
   }
-  /** In place on `l` (mono). true when it ran. */
-  apply(l: Float32Array, side: NrSide | null, want: ClientNrWant): boolean {
-    if (!side || !(side.flags & NR_FLAG_MONO)) return false;
-    const doNr = want.nr && clientShouldRunNr(side), doNotch = want.notch && clientShouldRunNotch(side);
-    if (!doNr && !doNotch) return false;
-    const n = l.length;
-    const p = (this.ex.vnr_buffer as (h: number, n: number) => number)(this.h, n);
+  /** In place on `l` (mono), or `l` + `r` (two ears, LINKED). true when it ran. */
+  apply(l: Float32Array, side: NrSide | null, want: ClientNrWant, r: Float32Array | null = null): boolean {
+    const plan = clientNrPlan(side, want, r ? 2 : 1);
+    if (!side || (!plan.mains && !plan.nr && !plan.notch)) return false;
+    const n = l.length, two = plan.stereo && !!r;
+    const p = (this.ex.vnr_buffer as (h: number, n: number) => number)(this.h, two ? 2 * n : n);
     if (!p) return false;
     (this.ex.vnr_set as (...a: number[]) => void)(this.h, want.strength, want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
-    new Float32Array(this.ex.memory.buffer, p, n).set(l);
-    (this.ex.vnr_process as (...a: number[]) => void)(this.h, n, doNr ? 1 : 0, doNotch ? 1 : 0);
-    l.set(new Float32Array(this.ex.memory.buffer, p, n));
+    const buf = () => new Float32Array(this.ex.memory.buffer, p, two ? 2 * n : n);
+    buf().set(l); if (two) buf().set(r!, n);
+    if (plan.mains) (this.ex.vnr_mains as (...a: number[]) => void)(this.h, n, two ? 1 : 0, want.mainsHz === 60 ? 60 : 50, 0);
+    if (two) { if (plan.nr) (this.ex.vnr_process_linked as (...a: number[]) => void)(this.h, n); }
+    else (this.ex.vnr_process as (...a: number[]) => void)(this.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
+    const out = buf(); l.set(out.subarray(0, n)); if (two) r!.set(out.subarray(n, 2 * n));
     return true;
   }
   live(): number { return (this.ex.vnr_live as (h: number) => number)(this.h); }

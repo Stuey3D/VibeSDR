@@ -2564,7 +2564,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (typeof s.hetNotch === 'boolean') srvHetNotch = s.hetNotch;
       notchPaint();
       // ★★ b101 ELECTRIC NOTCH: present = offered (an older server sends nothing and the row stays hidden)
-      if (typeof s.mainsNotch === 'boolean') { srvMains = { on: s.mainsNotch, hz: s.mainsHz === 60 ? 60 : 50, picked: s.mainsHzPicked === true }; mainsPaint(); }
+      if (typeof s.mainsNotch === 'boolean') { srvMains = { on: s.mainsNotch, hz: s.mainsHz === 60 ? 60 : 50, picked: s.mainsHzPicked === true }; mainsPaint(); spec?.noteMains(srvMains.on, srvMains.hz); }
       // ★ Sticky, so it must be RESTORED from the server's own report — the button has to say
       //   what the radio is doing, not what this tab last asked for.
       /* ★★★ THE LABEL GOES THROUGH setToggleTo TOO — IT MUST OBEY THE SAME PRESS GUARD. These

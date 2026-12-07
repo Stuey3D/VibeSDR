@@ -382,25 +382,38 @@ function cnrLoad(mod) {
     cnr.ex = ex;
   }).catch((e) => self.postMessage({ type: 'fault', kind: 'voicenr', why: String(e && e.message || e) }));
 }
-/** VoiceNR / the notch on one decoded frame's mono, in place; true when it ran (the caller then plays l for both ears). */
-function cnrApply(l, side) {
-  if (!cnr.ex || !side || !(side.flags & 2)) return false;
-  const doNr = cnr.want.nr && !(side.flags & 4), doNotch = cnr.want.notch && !(side.flags & 8);
-  if (!doNr && !doNotch) return false;
-  const ex = cnr.ex, n = l.length;
+/* ★★★ b103 the frame's plan — a hand-kept copy of clientNr.ts clientNrPlan (ONE RULE, TWO READERS): ELECTRIC NOTCH on plain
+ *  audio (flag 128), NR on mono or LINKED on two ears (flag 32), never where the server ran it (4), not while Adaptive stands
+ *  aside (64); the auto notch on mono only (8 = the server's). */
+function cnrPlan(side, ch) {
+  const w = cnr.want, f = side.flags, mono = (f & 2) !== 0, stereo = !mono && ch === 2 && (f & 32) !== 0;
+  if (!mono && !stereo) return null;
+  return { mains: !!w.mains && (f & 128) !== 0, stereo, nr: !!w.nr && !(f & 4) && !(w.auto && (f & 64)), notch: !!w.notch && mono && !(f & 8) };
+}
+/** VoiceNR / the notch / ELECTRIC NOTCH on one decoded frame, in place: mono in l (the caller then plays l for both ears),
+ *  or two ears LINKED in l + r (b103). Returns 0 when nothing ran, 1 mono, 2 two ears. */
+function cnrApply(l, r, ch, side) {
+  if (!cnr.ex || !side) return 0;
+  const plan = cnrPlan(side, ch);
+  if (!plan || (!plan.mains && !plan.nr && !plan.notch)) return 0;
+  const ex = cnr.ex, n = l.length, two = plan.stereo;
   const t0 = performance.now();
-  const p = ex.vnr_buffer(cnr.h, n);
-  if (!p) return false;
+  const p = ex.vnr_buffer(cnr.h, two ? 2 * n : n);
+  if (!p) return 0;
   ex.vnr_set(cnr.h, cnr.want.strength, cnr.want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
-  new Float32Array(cnr.mem.buffer, p, n).set(l);
-  ex.vnr_process(cnr.h, n, doNr ? 1 : 0, doNotch ? 1 : 0);
-  l.set(new Float32Array(cnr.mem.buffer, p, n));
+  const buf = new Float32Array(cnr.mem.buffer, p, two ? 2 * n : n);
+  buf.set(l); if (two) buf.set(r, n);
+  if (plan.mains) ex.vnr_mains(cnr.h, n, two ? 1 : 0, cnr.want.mainsHz === 60 ? 60 : 50, 0);
+  if (two) { if (plan.nr) ex.vnr_process_linked(cnr.h, n); }
+  else ex.vnr_process(cnr.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
+  const out = new Float32Array(cnr.mem.buffer, p, two ? 2 * n : n);
+  l.set(out.subarray(0, n)); if (two) r.set(out.subarray(n, 2 * n));
   // ★ what it costs here: busy time per second of audio, said every 2 s of audio processed
   cnr.busyMs += performance.now() - t0; cnr.ranSamples += n;
   if (cnr.ranSamples >= 96000) { self.postMessage({ type: 'cnrCpu', pct: cnr.busyMs / (cnr.ranSamples / 48) * 100 }); cnr.busyMs = 0; cnr.ranSamples = 0; }
   const now = Date.now();
-  if (doNr && cnr.want.auto && now - cnr.lastLiveAt >= 500) { cnr.lastLiveAt = now; self.postMessage({ type: 'cnrLive', live: ex.vnr_live(cnr.h) }); }
-  return true;
+  if (plan.nr && cnr.want.auto && now - cnr.lastLiveAt >= 500) { cnr.lastLiveAt = now; self.postMessage({ type: 'cnrLive', live: ex.vnr_live(cnr.h) }); }
+  return two ? 2 : 1;
 }
 
 /* ★★ b101 AGC NEW on a shared tuner: the treble shelf the server decided for this frame (side v2), applied BEFORE the
@@ -458,14 +471,15 @@ function emit(pcm, ch, side) {
     //     a web listener on a shared dial who chose NR got NONE: "at":"client" told the server not to, and this skipped it
     //     (b101 4d42822db → found by test-web-client-nr-e2e at the b102 release). Two-ear frames (AM stereo, Binaural
     //     AM / I/Q) have the flag cleared by the server, so they still keep their image.
-    const ran = side && cnr.ex && (ch === 1 || (side.flags & 2)) ? cnrApply(l, side) : false;
+    const ranK = side && cnr.ex ? cnrApply(l, r, ch, side) : 0;   // ★★★ b103 plan per frame (two ears LINKED where flagged)
+    const ran = ranK !== 0;
     // ★ test driver only (AudioPlayer.debugClientNr): each frame in and out, with its values (null = none came)
     if (inp) self.postMessage({ type: 'cnrTap', inp, out: l.slice(), side, ran }, [inp.buffer]);
     if (ran || hissed) {
       const out = new Int16Array(frames * ch);
       const q = (x) => { const v = Math.round(x * 32767); return v < -32768 ? -32768 : (v > 32767 ? 32767 : v); };
       for (let i = 0; i < frames; i++) {
-        if (ch === 2 && !ran) { out[i * 2] = q(l[i]); out[i * 2 + 1] = q(r[i]); continue; }   // ★ AM stereo keeps its image
+        if (ch === 2 && ranK !== 1) { out[i * 2] = q(l[i]); out[i * 2 + 1] = q(r[i]); continue; }   // ★ two ears keep their image
         const v = q(l[i]);
         for (let c = 0; c < ch; c++) out[i * ch + c] = v;
       }
@@ -1202,7 +1216,7 @@ export class AudioPlayer {
     this.cnrWant = { ...want };
     if (!want.auto || !want.nr) this.cnrLive = -1;
     try { this.worker?.postMessage({ type: 'cnrWant', want: this.cnrWant }); } catch { /* going */ }
-    if ((want.nr || want.notch) && VOICENR_WASM_BUILT && !this.cnrModule && !this.cnrLoading) {
+    if ((want.nr || want.notch || want.mains) && VOICENR_WASM_BUILT && !this.cnrModule && !this.cnrLoading) {
       this.cnrLoading = true;
       import('./generated/voicenrWasm').then(async (m) => {
         // ★ wasm simd128 where the browser has it (this tiny module uses one v128 op), else the scalar build
@@ -1238,13 +1252,15 @@ export class AudioPlayer {
     for (let i = 0; i < frames; i++) { l[i] = pcm[i * ch] / 32768; if (r) r[i] = pcm[i * 2 + 1] / 32768; }
     // ★★ b101 AGC New first (the Worker's order, the server's): the shelf, then notch / NR
     if (doHiss) this.hissMain.apply(l, r, 48000, side.hissDb, side.hissHz);
-    const ran = (ch === 1 || (side.flags & 2) !== 0) && !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant);   // ★★★ b102 mono = the server's MONO flag, not the wrapper (the Worker's rule)
+    // ★★★ b103 the frame's plan (clientNrPlan): mono, or two ears LINKED where the server flags it (a TEF)
+    const two = !!r && (side.flags & 2) === 0;
+    const ran = !!this.cnrEngine && this.cnrAt === 'client' && this.cnrEngine.apply(l, side, this.cnrWant, two ? r : null);
     if (!ran && !doHiss) return pcm;
     if (ran && this.cnrWant.auto && this.cnrWant.nr) { this.cnrLive = this.cnrEngine!.live(); this.cnrLiveAt = Date.now(); }
     const out = new Int16Array(frames * ch);
     const q = (x: number) => { const v = Math.round(x * 32767); return v < -32768 ? -32768 : (v > 32767 ? 32767 : v); };
     for (let i = 0; i < frames; i++) {
-      if (r && !ran) { out[i * 2] = q(l[i]); out[i * 2 + 1] = q(r[i]); continue; }
+      if (r && (!ran || two)) { out[i * 2] = q(l[i]); out[i * 2 + 1] = q(r[i]); continue; }
       const v = q(l[i]);
       for (let c = 0; c < ch; c++) out[i * ch + c] = v;
     }

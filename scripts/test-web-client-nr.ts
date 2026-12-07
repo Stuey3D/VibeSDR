@@ -18,7 +18,7 @@
  */
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { ClientNrMode, NR_STALE_MS, clientShouldRunNr, clientShouldRunNotch, notchMsg, nrMsg, parseNrFrame,
+import { clientNrPlan, ClientNrMode, NR_STALE_MS, clientShouldRunNr, clientShouldRunNotch, notchMsg, nrMsg, parseNrFrame,
   clientShouldRunHiss, hissDesign, HissShelf } from '../web/client/src/clientNr.ts';
 
 let pass = 0, fail = 0;
@@ -73,7 +73,21 @@ console.log('── 2. never blind ──');
 console.log('── 3. the messages ──');
 {
   ok(JSON.stringify(nrMsg(true, 1.4, undefined, null)) === '{"type":"nr","on":true,"strength":1.4}', 'no `at` said: today\'s message exactly');
-  ok(JSON.stringify(nrMsg(true, 1.4, true, 'client')) === '{"type":"nr","on":true,"strength":1.4,"auto":true,"at":"client"}', 'with `at`');
+  ok(JSON.stringify(nrMsg(true, 1.4, true, 'client')) === '{"type":"nr","on":true,"strength":1.4,"auto":true,"at":"client","stereo":1}', 'with `at` (and b103 `stereo`: the page runs two ears itself)');
+  // ★★★ b103 the frame plan (a TEF: plain audio, two ears LINKED, ELECTRIC NOTCH here, Adaptive aside at full quieting)
+  {
+    const S = (flags: number) => ({ gainDb: 0, carrierDb: 0, snrDb: 20, flags, ver: 2, hissDb: 0, hissHz: 0 });
+    const W = { nr: true, strength: 0.75, auto: true, notch: true, mains: true, mainsHz: 50 };
+    const tefSt = clientNrPlan(S(1 | 32 | 128), W, 2);
+    ok(tefSt.stereo && tefSt.nr && tefSt.mains && !tefSt.notch, 'TEF stereo: NR linked + EN here, no LMS notch on two ears');
+    ok(!clientNrPlan(S(1 | 32 | 64 | 128), W, 2).nr, 'full quieting: Adaptive stands aside');
+    ok(clientNrPlan(S(1 | 32 | 64 | 128), { ...W, auto: false }, 2).nr, '…but a fixed NR the listener set still runs');
+    const sdrSt = clientNrPlan(S(1), W, 2);
+    ok(!sdrSt.nr && !sdrSt.mains, 'two ears WITHOUT the flag (SDR AM stereo / Binaural AM): nothing here — the server runs it');
+    ok(!clientNrPlan(S(2 | 4), W, 1).nr, 'the server ran NR (4): never twice');
+    const sdrMono = clientNrPlan(S(2), W, 1);
+    ok(sdrMono.nr && sdrMono.notch && !sdrMono.mains, 'SDR mono: NR + notch as before, EN stays the server\'s (no 128)');
+  }
   ok(JSON.stringify(notchMsg(true, null)) === '{"type":"notch","on":true}' && JSON.stringify(notchMsg(false, 'server')) === '{"type":"notch","on":false,"at":"server"}', 'the notch the same');
 }
 
@@ -103,6 +117,23 @@ console.log('── 4. the Worker\'s copy ──');
   ok(agree, `the Worker's freshness rule = ClientNrMode's over ${steps.length} steps (${posted.length} changes posted)`);
 }
 
+{ // ★★★ b103 the Worker's cnrPlan = clientNrPlan over every flag byte × want × channels (ONE RULE, TWO READERS)
+  const src = fs.readFileSync(new URL('../web/client/src/audio.ts', import.meta.url), 'utf8');
+  const grab = (name: string) => { const i = src.indexOf(`function ${name}(`); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
+  const P = new Function(`const cnr = { want: {} };\n${grab('cnrPlan')}\nreturn { cnrPlan, cnr };`)() as
+    { cnrPlan: (side: unknown, ch: number) => null | { mains: boolean; stereo: boolean; nr: boolean; notch: boolean }; cnr: { want: unknown } };
+  let same = true, n = 0;
+  for (let f = 0; f < 256; f++) for (const ch of [1, 2]) for (let k = 0; k < 16; k++) {
+    const want = { nr: !!(k & 1), strength: 0.5, auto: !!(k & 2), notch: !!(k & 4), mains: !!(k & 8), mainsHz: 50 };
+    const side = { gainDb: 0, carrierDb: 0, snrDb: 20, flags: f, ver: 2, hissDb: 0, hissHz: 0 };
+    P.cnr.want = want;
+    const a = P.cnrPlan(side, ch) ?? { mains: false, stereo: false, nr: false, notch: false }, b = clientNrPlan(side, want, ch);
+    const run = (x: typeof b) => x.mains || x.nr || x.notch;
+    if (run(a) !== run(b) || (run(b) && (a.mains !== b.mains || a.stereo !== b.stereo || a.nr !== b.nr || a.notch !== b.notch))) same = false;
+    n++;
+  }
+  ok(same, `the Worker's frame plan = clientNrPlan over ${n} cases`);
+}
 console.log('── 5. the engine module ──');
 {
   const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
@@ -112,7 +143,7 @@ console.log('── 5. the engine module ──');
   else {
     const g = fs.readFileSync(new URL('../web/client/src/generated/voicenrWasm.ts', import.meta.url), 'utf8');
     const C = 'android/app/src/main/cpp', V = `${C}/vibedsp`;
-    const files = ['web/wasm/voicenr_wasm.cpp', `${V}/voice_clean.cpp`, `${C}/decoders/auto_notch.cpp`, `${V}/voice_clean.h`, `${V}/simd_internal.h`, `${V}/third_party/pffft/pffft.c`, `${C}/decoders/auto_notch.h`];
+    const files = ['web/wasm/voicenr_wasm.cpp', `${V}/voice_clean.cpp`, `${C}/decoders/auto_notch.cpp`, `${V}/mains_notch.cpp`, `${V}/fft.cpp`, `${V}/voice_clean.h`, `${V}/simd_internal.h`, `${V}/third_party/pffft/pffft.c`, `${C}/decoders/auto_notch.h`];
     const h = crypto.createHash('sha256'); for (const f of files) h.update(fs.readFileSync(new URL(`../${f}`, import.meta.url)));
     ok(g.includes(`'${h.digest('hex').slice(0, 16)}'`), 'the committed engine is built from today\'s sources');
   }

@@ -3068,7 +3068,24 @@ export class SpectrumClient {
   /** ★★ b101 the WHISTLE NOTCH (the server's vibedsp/het_notch.h) — what AUTO NOTCH switches in the AM family. */
   setHetNotch(on: boolean) { this._send({ type: 'hetnotch', on }); }
   /** ★★ b101 ELECTRIC NOTCH (the server's vibedsp/mains_notch.h) — this listener's; hz omitted = keep the grid it has. */
-  setMainsNotch(on: boolean, hz?: 50 | 60) { this._send(hz ? { type: 'mainsnotch', on, hz } : { type: 'mainsnotch', on }); }
+  /* ★★★ b103 with `at` (the NR's): on plain audio (a TEF) the page runs it itself while its engine has the values — the
+   *  server then runs none. Elsewhere the server ignores `at` and runs it as before. */
+  setMainsNotch(on: boolean, hz?: 50 | 60) {
+    this.lastMains = on; if (hz) this.mainsHzNow = hz;
+    const m: Record<string, unknown> = { type: 'mainsnotch', on, at: this.nrAt ?? 'server' };
+    if (hz) m.hz = hz;
+    this._send(m);
+    this.onNrSent?.(this.nrWantNow());
+  }
+  /** ★★★ b103 the grid the server says this listener's ELECTRIC NOTCH runs on (hwinfo mainsHz) — the page's own engine uses it */
+  noteMains(on: boolean, hz: number) {
+    const h = hz === 60 ? 60 : 50;
+    if (on === this.lastMains && h === this.mainsHzNow) return;
+    this.lastMains = on; this.mainsHzNow = h;
+    this.onNrSent?.(this.nrWantNow());
+  }
+  private lastMains: boolean | null = null;
+  private mainsHzNow: 50 | 60 = 50;
   /* ★★★ b101 WHERE THIS LISTENER'S NR RUNS (clientNr.ts): 'client' while the page's own engine has the server's per-frame
    *  values, 'server' when not (the server then runs THIS listener's own — never the older apps' master). A
    *  change re-sends the last nr / notch with it, so the server starts or stops this listener's own stream at once. */
@@ -3082,13 +3099,14 @@ export class SpectrumClient {
   onNrSent?: (w: ClientNrWant) => void;
   nrWantNow(): ClientNrWant {
     return { nr: !!this.lastNr?.on, strength: this.lastNr?.strength ?? 0.5, auto: this.nrAutoLast, notch: !!this.lastNotch,
-             hiss: true };   // ★★ b101 AGC NEW is the AGC — the hiss shelf always applies (the OLD / NEW row retired 12-05)
+             hiss: true, mains: !!this.lastMains, mainsHz: this.mainsHzNow };   // ★★ b101 AGC NEW is the AGC — the hiss shelf always applies (the OLD / NEW row retired 12-05)
   }
   setNrAt(at: 'client' | 'server') {
     if (at === this.nrAt) return;
     this.nrAt = at;
     if (this.lastNr) this._send(nrMsg(this.lastNr.on, this.lastNr.strength, this.lastNr.auto, at));
     if (this.lastNotch !== null) this._send(notchMsg(this.lastNotch, at));
+    if (this.lastMains !== null) this._send({ type: 'mainsnotch', on: this.lastMains, at });   // ★★★ b103
   }
   /** tau in seconds: 0 = off, 50e-6 or 75e-6. */
   setDeemph(tau: number) { this._send({ type: 'deemph', tau }); }

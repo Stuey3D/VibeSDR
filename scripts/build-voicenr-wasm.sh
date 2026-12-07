@@ -22,13 +22,15 @@ SYS=(--target=wasm32-wasip1 --sysroot="$SDK/share/wasi-sysroot")
 CPP=android/app/src/main/cpp
 V=$CPP/vibedsp
 OUT="${TMPDIR:-/tmp}/voicenr-wasm.$$"; mkdir -p "$OUT"; trap 'rm -rf "$OUT"' EXIT
-SRCS=("web/wasm/voicenr_wasm.cpp" "$V/voice_clean.cpp" "$CPP/decoders/auto_notch.cpp")
+SRCS=("web/wasm/voicenr_wasm.cpp" "$V/voice_clean.cpp" "$CPP/decoders/auto_notch.cpp" "$V/mains_notch.cpp" "$V/fft.cpp")   # ★★★ b103 + ELECTRIC NOTCH (and the FFT it analyses with)
 build() {   # $1 = name, $2.. = extra flags
   local name=$1; shift
   "$SDK/bin/clang" "${SYS[@]}" -O3 -DNDEBUG -DPFFFT_SIMD_DISABLE "$@" -c "$V/third_party/pffft/pffft.c" -o "$OUT/pffft-$name.o"
+  "$SDK/bin/clang" "${SYS[@]}" -O3 -DNDEBUG "$@" -c "$V/third_party/kissfft/kiss_fft.c" -o "$OUT/kfft-$name.o"
+  "$SDK/bin/clang" "${SYS[@]}" -O3 -DNDEBUG "$@" -c "$V/third_party/kissfft/kiss_fftr.c" -o "$OUT/kfftr-$name.o"
   "$SDK/bin/clang++" "${SYS[@]}" -std=c++17 -O3 -DNDEBUG -fno-exceptions -fno-rtti -DVIBE_FORCE_SCALAR -I "$CPP" -I "$V" "$@" \
      -mexec-model=reactor -Wl,--no-entry -Wl,--strip-all -Wl,-z,stack-size=262144 \
-     "${SRCS[@]}" "$OUT/pffft-$name.o" -o "$OUT/voicenr-$name.wasm"
+     "${SRCS[@]}" "$OUT/pffft-$name.o" "$OUT/kfft-$name.o" "$OUT/kfftr-$name.o" -o "$OUT/voicenr-$name.wasm"
 }
 build simd -msimd128
 build scalar
