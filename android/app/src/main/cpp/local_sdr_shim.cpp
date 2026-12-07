@@ -26531,22 +26531,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     static constexpr double kTefLookDbf = 10.0;   // ★ b103: below the floor, sustained ≥ this is looked at more closely (tefDwell)
     static constexpr int kTefStereoUsn = 14;       // ★ b103: the stereo light's live limit (as rc2tef9 — Stuart: accurate)
     static constexpr int kTefQuietUsn = 16;        // ★ b103: …and counts when the ultrasonic noise stays this low (a carrier quiets it; 96.3 station 12 %, noise 16–20 %)
-    /* ★★ b103 THE SCANS LISTEN THROUGH A NARROW FILTER (Stuart 12-07, the Beast's DX Log: "96.2 is merging 2 signals and is
-     *  stronger even though its noise, but 96.3 which is a station is being missed"). Under the listener's AUTO / wide IF a
-     *  channel between two stations reads both of them (96.2 = FLEX 96.1 + 96.3, and a garbled PI "E96A"). At 84 kHz the
-     *  stations 100 kHz either side sit outside the passband; the TEF still decodes RDS there. Set for the length of a scan
-     *  (FM SCAN, a DX hop) and put back to whatever the receiver was on, cut short or not. */
-    static constexpr int kTefScanBwHz = 84000;
-    struct TefScanFilter {
-        tef::TefSource* src; int was = -1;
-        explicit TefScanFilter(tef::TefSource* s) : src(s) {
-            if (!src) return;
-            const tef::TefState st = src->state();
-            if (!st.fm || st.bwSet == kTefScanBwHz) return;
-            std::string why; if (src->setBandwidth(kTefScanBwHz, why)) was = st.bwSet;
-        }
-        ~TefScanFilter() { if (src && was >= 0) { std::string why; src->setBandwidth(was, why); } }
-    };
     struct TefDwellHit { int khz = 0; uint16_t pi = 0; std::string ps; bool psComplete = false; int pty = -1;
                          double level = -99; bool stereo = false; int groups = 0; bool quiet = false; };
     /** One channel. @return true = something is there (out filled); false = empty, or the dwell was cancelled. */
@@ -26639,7 +26623,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         fmScanBroadcast();
         std::vector<TefDwellHit> found;
         bool cancelled = false;
-        TefScanFilter narrow(tefSrc.get());   // ★★ b103 84 kHz for the sweep, the listener's filter after
         for (size_t i = 0; i < plan.size(); ++i) {
             if (g_fmScanCancel.load() || stopping.load()) { cancelled = true; break; }
             { std::lock_guard<std::mutex> lk(g_fmScanMtx); g_fmScan.curLoHz = g_fmScan.curHiHz = plan[i] * 1e3; g_fmScan.done = (int)i; }
@@ -26701,7 +26684,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const auto& hop = plan[(size_t)job.index];
         { std::lock_guard<std::mutex> lk(dxStatMtx_); char b[64]; std::snprintf(b, sizeof b, "FM %.1f\xe2\x80\x93%.1f MHz", hop.loHz / 1e6, hop.hiHz / 1e6); dxNow_ = b; }
         std::vector<vibe::dx::FmHit> hits;
-        TefScanFilter narrow(tefSrc.get());   // ★★ b103 84 kHz for the hop (96.2 read 96.1 + 96.3 through the wide filter)
         for (long k = (long)std::lround(hop.loHz / 1e3); k <= (long)std::lround(hop.hiHz / 1e3); k += hop.rasterKhz) {
             if (dxCancel_.load() || stopping.load()) return;   // ★ cut short: thrown away, the cursor does not move
             TefDwellHit h;
