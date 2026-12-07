@@ -26339,6 +26339,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         tef::groupBits(a, b, c, d, [this](int bit) { tefRds.pushBit(bit); }, badMask);
     }
     std::atomic<bool> tefFmNow_{true};   ///< the receiver's band, for the audio thread (onTefState)
+    std::atomic<double> setupHoldUntil_{0.0};   ///< b103: Setup's TUNE holds the dial from the DX scanner until then
     std::atomic<float> tefSnrDb_{20.0f}; ///< a rough SNR for Adaptive NR from the TEF's level (it reports no SNR)
     double tefUsnSnr_ = -99;             ///< b103: the USN's SNR estimate, smoothed (FM)
     long tefUsnKhz_ = -1;                ///< b103: the channel tefUsnSnr_ was averaged on
@@ -45401,6 +45402,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool anyone;
         { std::lock_guard<std::mutex> lk(clientMtx); anyone = bgSomeoneHereLocked(); }
         std::string why = dxWhyNot(cfg);
+        // ★★ b103 (Stuart 12-07: "i wonder if the DX-Log takes over straight away"): Setup's TUNE holds the dial for 2 minutes —
+        //    the owner setting the receiver up is not a listener, and the scanner must not retune under them
+        if (why.empty() && now < setupHoldUntil_.load(std::memory_order_relaxed)) why = "the owner is setting the receiver up";
         // ★ another whole-radio mode still on (a listener's DAB/ISM/AIS/ADS-B/NDB in its leave grace): wait for its own leave
         if (why.empty() && !dxRunning_.load() && (g_dabMode.load() || g_adsbMode.load() || g_ismMode.load() || g_aisMode.load()
                                                   || g_ndbMode.load() || modeLeaveDueAt.load() > 0.0))
@@ -51004,6 +51008,9 @@ static std::vector<std::string> g_adminBehind;
 bool LocalSdrShim::tefTuneNow(long khz, std::string& json) {
 #if VIBE_HAVE_TEF
     if (!p || !p->useTef()) return false;
+    // ★★ b103: hold the dial from the idle DX Log for 2 minutes, and stop a sweep now (it would retune under the owner)
+    p->setupHoldUntil_.store(Impl::nowSecs() + 120.0, std::memory_order_relaxed);
+    p->dxCancel_.store(true);
     std::string why;
     if (!p->tefSrc->tune(khz, why)) { json = "{\"ok\":false,\"running\":true,\"why\":\"" + Impl::jsonEscape(why) + "\"}"; return true; }
     // ★★ CONFIRM IT (Stuart 12-06): the receiver's own frequency, its signal and, on FM, the settled RDS name + PI

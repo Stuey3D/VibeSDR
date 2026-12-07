@@ -3861,6 +3861,11 @@ async function benchWideLive() {
 }
 /** ★★★ WHERE THE WIDE REQUEST GOES: the process that HOLDS that radio. "" when it is this one (a single-radio server, or
  *  the page served by that radio), else /r/<serial> — the front door hands it on (main.cpp refuses it anywhere else). */
+/** ★ b103: this radio is one the server is running (its /vibeserver/radios list) — a radio still being added is not. */
+async function tefRadioListed(serial) {
+  try { const dir = await (await fetch("/vibeserver/radios", {cache: "no-store"})).json(); return (dir.radios || []).some((x) => x.serial === serial); }
+  catch (e) { return false; }
+}
 async function benchWidePrefix(serial) {
   try {
     const dir = await (await fetch("/vibeserver/radios", {cache:"no-store"})).json();
@@ -8588,8 +8593,16 @@ if ($("tefScan")) {
   $("tefAudio").addEventListener("input", tefMixerShow);
   $("tefMixer").addEventListener("click", async () => {
     const m = $("tefMixerMsg"); m.textContent = "Setting\u2026";
-    try { const j = await tefAdmin("tef-mixer", {card: $("tefMixer").dataset.card, input: $("tefInput").value || ""}, true); tefMixerShow(); m.innerHTML = `<span style="color:${j.ok ? "var(--good)" : "var(--warn)"}">${tefEsc(j.said)}</span>`; }
-    catch (e) { m.textContent = "The server did not answer."; }
+    // ★★ b103 (Stuart 12-07: his saved +5 dB Capture back at 0 dB): the selector to Line, then the radio's SAVED levels put
+    //    back — this button never silently undoes what Save radio settings stored (the next start would restore them anyway)
+    try {
+      const card = $("tefMixer").dataset.card;
+      const j = await tefAdmin("tef-mixer", {card, input: $("tefInput").value || ""}, true);
+      for (const [name, val] of Object.entries(tefMixMap())) { try { await tefAdmin("tef-mixer-set", {card, name, value: String(val)}, true); } catch (e) { /* next start */ } }
+      tefMixerShow();
+      const said = [...new Set(String(j.said || j.why || "").split(/;\s*/).filter(Boolean))].join("; ");
+      m.innerHTML = `<span style="color:${j.ok ? "var(--good)" : "var(--warn)"}">${tefEsc(said)}${Object.keys(tefMixMap()).length ? " \u00b7 your saved levels put back" : ""}</span>`;
+    } catch (e) { m.textContent = "The server did not answer."; }
   });
   const levelGate = () => { const on = !!$("tefTuneTo").dataset.done; $("tefLevelStep").hidden = !on; $("tefLevelWait").hidden = on; };
   $("tefTuneTo").addEventListener("input", () => { delete $("tefTuneTo").dataset.done; tefListenStop(); levelGate(); });
@@ -8617,8 +8630,19 @@ if ($("tefScan")) {
       + (weak ? ` &mdash; nothing strong here &mdash; try another station` : ` &mdash; now set the level below.`);
   });
   levelGate();
-  $("tefListen").addEventListener("click", () => {
+  $("tefListen").addEventListener("click", async () => {
     if (tefListenTimer) { tefListenStop(); return; }
+    // ★★★ b103 (Stuart 12-07: "why is the level not just the opus stream the actual listen mode uses just with the volume
+    //    control??"): a RUNNING TEF already sends its line-in to every listener — LISTEN opens the receiver itself (its own tab:
+    //    the real stream, the real volume), and its L/R bars ARE the input's levels (read before the volume). The sliders here
+    //    still set the card live. Being on the receiver also keeps the idle DX Log off the dial. Only a radio being ADDED (not
+    //    running yet: no stream exists) falls back to the level test below.
+    { const r = radio(), pre = r && r.serial ? await benchWidePrefix(r.serial) : "";
+      if (pre || (r && r.serial && await tefRadioListed(r.serial))) {
+        window.open((pre || "") + "/", "_blank", "noopener");
+        $("tefTestMsg").innerHTML = `<span style="color:var(--good)">The receiver opened in its own tab</span> &mdash; listen there and watch the <b>L / R bars</b> along its top: they are this input's level (before your volume). Aim the loud peaks at &minus;12 to &minus;6 dBFS, move the sliders here, then <b>Save radio settings</b>. Switch NR off while you set it.`;
+        return;
+      } }
     $("tefListen").textContent = "STOP";
     // ★★ b103 (Stuart 12-07: "it should just live listen if I press listen"): LISTEN PLAYS as well as meters. The click makes and
     //    resumes the AudioContext (Safari's rule: sound starts only inside a click); each second of the input then arrives with
