@@ -1,6 +1,6 @@
 # Provenance scan (generated)
 
-Generated 2026-12-07T05:01:06.537Z by `scripts/check-provenance.mjs` at 0b507abe74 — 3295 of our files against 66 upstreams in 4s.
+Generated 2026-12-07T14:56:19.531Z by `scripts/check-provenance.mjs` at e7b9cf3f6c — 3295 of our files against 66 upstreams in 4s.
 Read docs/v12/PROVENANCE.md for what the numbers mean. **A score is a lead, not a verdict** — read both sides before calling a pair a copy.
 
 Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest ≥ 40 · tableTokens ≥ 300 · constShared ≥ 8 · strings ≥ 6 · keys ≥ 0 · palettes ≥ 1 (any one flags).

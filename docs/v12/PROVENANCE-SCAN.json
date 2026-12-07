@@ -1,7 +1,7 @@
 {
  "meta": {
-  "generated": "2026-12-07T05:01:06.537Z",
-  "commit": "0b507abe743732d38ace7980695c956efcdc9cda",
+  "generated": "2026-12-07T14:56:19.531Z",
+  "commit": "e7b9cf3f6c0c3b27d1f2e30111bb97c7c9029d61",
   "lexer": 14,
   "matching": {
    "k": 12,
@@ -7982,14 +7982,14 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9719,
+    "ourFileTokens": 9721,
     "coverage": 0.009
    },
    "regions": [
     {
      "ourLines": [
-      2824,
-      2829
+      2825,
+      2830
      ],
      "upLines": [
       578,
@@ -8014,8 +8014,8 @@
     },
     {
      "ourLines": [
-      2789,
-      2792
+      2790,
+      2793
      ],
      "upLines": [
       576,
@@ -19698,7 +19698,7 @@
     "strings": 3,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 17408,
+    "ourFileTokens": 17400,
     "coverage": 0
    },
    "regions": [],
@@ -69501,7 +69501,7 @@
     "strings": 2,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 17408,
+    "ourFileTokens": 17400,
     "coverage": 0
    },
    "regions": [],
@@ -77038,7 +77038,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 17408,
+    "ourFileTokens": 17400,
     "coverage": 0
    },
    "regions": [],
@@ -77229,42 +77229,6 @@
      "text": "webglcontextrestored",
      "ourLine": 2863,
      "upLine": 326
-    }
-   ],
-   "keys": [],
-   "palettes": []
-  },
-  {
-   "ours": "src/components/ControlsBar.tsx",
-   "surface": "app-js",
-   "risk": 2,
-   "upstream": "ka9q_ubersdr",
-   "upstreamFile": "static/stats_history.js",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": false,
-   "why": [],
-   "allowlisted": null,
-   "score": 30,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 1,
-    "keys": 0,
-    "palettes": 0,
-    "ourFileTokens": 17408,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [],
-   "constants": [],
-   "strings": [
-    {
-     "text": "rgba(255,255,255,0.06)",
-     "ourLine": 1843,
-     "upLine": 73
     }
    ],
    "keys": [],
@@ -96619,6 +96583,42 @@
    "palettes": []
   },
   {
+   "ours": "src/components/ControlsBar.tsx",
+   "surface": "app-js",
+   "risk": 2,
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/stats_history.js",
+   "licence": "GPL-3.0-or-later",
+   "permissive": false,
+   "flagged": false,
+   "why": [],
+   "allowlisted": null,
+   "score": 30,
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 1,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 17400,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [],
+   "constants": [],
+   "strings": [
+    {
+     "text": "rgba(255,255,255,0.06)",
+     "ourLine": 1843,
+     "upLine": 73
+    }
+   ],
+   "keys": [],
+   "palettes": []
+  },
+  {
    "ours": "src/components/DabPanel.tsx",
    "surface": "app-js",
    "risk": 2,
@@ -97898,7 +97898,7 @@
     "strings": 1,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 17408,
+    "ourFileTokens": 17400,
     "coverage": 0
    },
    "regions": [],
@@ -104110,15 +104110,15 @@
     "strings": 0,
     "keys": 0,
     "palettes": 0,
-    "ourFileTokens": 9719,
+    "ourFileTokens": 9721,
     "coverage": 0
    },
    "regions": [],
    "tables": [
     {
      "ourLines": [
-      1504,
-      1506
+      1505,
+      1507
      ],
      "upLines": [
       30,
