@@ -219,6 +219,7 @@ public:
 extern "C" {
 #endif
 void* vibe_voicenr_create(int sampleRate);
+void  vibe_voicenr_process_linked(void* h, float* l, float* r, int n);   // ★★★ b103 two ears LINKED
 void  vibe_voicenr_destroy(void* h);
 void  vibe_voicenr_configure(void* h, int sampleRate);
 void  vibe_voicenr_set_strength(void* h, float s);

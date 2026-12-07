@@ -25635,12 +25635,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ A TEF IS PUT WHERE THE SERVER SAYS — the landing, the DX scanner handing the dial back to an arrival, the
          *  remembered dial (Stuart 12-06: "the dial jumps back to where the last user left it", as the SDRs do). It has no
          *  mode of its own to disagree with (the band IS the mode), so nothing here can fight the listener. */
+#if VIBE_HAVE_TEF   // ★ the apps build without the TEF source
         if (useTef()) {
             const long khz = (long)std::llround(freq / 1e3);
             std::string why;
             if (tef::khzTunable(khz) && !tefSrc_tune(khz, why)) LOGI("tef: retune to %ld kHz refused \xe2\x80\x94 %s", khz, why.c_str());
             return;
         }
+#endif
         // ★★★ NOR ON AN ICOM: the radio is the dial, and only icomControl() — a PERSON's tune — moves it.
         //     A landing, a resume or a recovery is not a user action (shared_dial_contract).
         if (audioRadio()) return;

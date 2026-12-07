@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <cstdint>
 #include "vibedsp/voice_clean.h"
+#include "vibedsp/mains_notch.h"
 
 extern "C" int vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos);   // local_sdr_shim.cpp
 
@@ -58,3 +59,29 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeVoiceClean_nSetChannelSnr(JNIEnv*, jclass, jlong nr, jfloat db) { vibe_voicenr_set_channel_snr(H(nr), db); }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_vibesdr_app_VibeVoiceClean_nStrengthInUse(JNIEnv*, jclass, jlong nr) { return vibe_voicenr_strength_in_use(H(nr)); }
+
+/* ★★★ b103 a TEF on a VibeServer: the server sends plain audio and the phone does the rest — two ears LINKED (the server's
+ *  own stereo NR) and ELECTRIC NOTCH (vibedsp/mains_notch.h). */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nProcessLinked(JNIEnv* env, jclass, jlong nr, jfloatArray l, jfloatArray r, jint n) {
+    if (n <= 0) return;
+    auto* pl = static_cast<float*>(env->GetPrimitiveArrayCritical(l, nullptr));
+    auto* pr = pl ? static_cast<float*>(env->GetPrimitiveArrayCritical(r, nullptr)) : nullptr;
+    if (pl && pr) vibe_voicenr_process_linked(H(nr), pl, pr, n);
+    if (pr) env->ReleasePrimitiveArrayCritical(r, pr, 0);
+    if (pl) env->ReleasePrimitiveArrayCritical(l, pl, 0);
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nMainsCreate(JNIEnv*, jclass, jint sr) { return (jlong)(intptr_t)vibe_mainsnotch_create(sr); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nMainsDestroy(JNIEnv*, jclass, jlong h) { vibe_mainsnotch_destroy(H(h)); }
+/** r null = mono */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nMainsProcess(JNIEnv* env, jclass, jlong h, jfloatArray l, jfloatArray r, jint n, jint hz) {
+    if (n <= 0 || !h) return;
+    auto* pl = static_cast<float*>(env->GetPrimitiveArrayCritical(l, nullptr));
+    auto* pr = (pl && r) ? static_cast<float*>(env->GetPrimitiveArrayCritical(r, nullptr)) : nullptr;
+    if (pl) vibe_mainsnotch_process(H(h), pl, pr, n, hz, 0);
+    if (pr) env->ReleasePrimitiveArrayCritical(r, pr, 0);
+    if (pl) env->ReleasePrimitiveArrayCritical(l, pl, 0);
+}

@@ -1174,6 +1174,8 @@ void  vibe_voicenr_set_auto(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->
 void  vibe_voicenr_set_channel_snr(void* h, float db) { if (h) static_cast<VoiceNR*>(h)->setChannelSnrDb(db); }
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb) { if (h) { static_cast<VoiceNR*>(h)->setInputGainDb(gainDb); static_cast<VoiceNR*>(h)->setCarrierDb(carrierDb); } }
 void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<VoiceNR*>(h)->process(io, n); }
+// ★★★ b103 two ears LINKED (one gain per bin from both, the same on each) — the server's stereo NR, for a client (a TEF's FM)
+void  vibe_voicenr_process_linked(void* h, float* l, float* r, int n) { if (h && l && r && n > 0) static_cast<VoiceNR*>(h)->processLinked(l, r, n); }
 int   vibe_voicenr_latency(void* h) { return h ? static_cast<VoiceNR*>(h)->latency() : 0; }
 float vibe_voicenr_strength_in_use(void* h) { return h ? static_cast<VoiceNR*>(h)->strengthInUse() : -1.0f; }
 

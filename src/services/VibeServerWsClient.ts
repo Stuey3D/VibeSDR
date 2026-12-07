@@ -108,7 +108,7 @@ import { parseAsk, askLocked, ASK_SHARED_SETTINGS, setChatLangInputs } from './d
 import { SatFollowDial, type SatReadout } from './satellites';   // ★★★ beta94 the dial follows the followed station
 import { parseAutoBwModes } from './bwAuto';   // ★★ V12 the AUTO key by the passband sliders
 import { binauralMessage, parseBinauralCaps } from './binauralModes';   // ★★ b101 Binaural AM / I/Q
-import { clientNrOffered, clientNrState, nrMessage, notchMessage, nrRoute, onClientNrFresh, type NrRoute } from './clientNrMode';   // ★★★ b101 client NR
+import { clientNrOffered, clientNrState, nrMessage, notchMessage, mainsMessage, nrRoute, onClientNrFresh, type NrRoute } from './clientNrMode';   // ★★★ b101 client NR
 import { nativeOwnedBy } from './dualServer';
 import { noteAudioEvent } from './audioPathLog';
 
@@ -981,7 +981,7 @@ export abstract class VibeServerWsClient {
     this.nrWant = { on, strength: typeof strength === 'number' && Number.isFinite(strength) ? strength : this.nrWant.strength,
                     auto: typeof auto === 'boolean' ? auto : this.nrWant.auto };
     this._pushClientNr();
-    const m = nrMessage(this.nrRouteNow(), on, strength, auto);
+    const m = nrMessage(this.nrRouteNow(), on, strength, auto, this._nativeStereo());
     if (m) this._sendCtl(m);
   }
   /* ── ★★★ b101 CLIENT NR ON A SHARED TUNER (clientNrMode.ts — the decision table; vibe_nr_side.h — the wire) ──────────
@@ -1006,6 +1006,8 @@ export abstract class VibeServerWsClient {
     try {
       (VibePowerModule as unknown as { setVibeClientNr?: (en: boolean, nr: boolean, st: number, au: boolean, notch: boolean) => void } | null)
         ?.setVibeClientNr?.(true, w.on, typeof w.strength === 'number' ? w.strength : 0.5, w.auto === true, this.notchWant === true);
+      (VibePowerModule as unknown as { setVibeClientMains?: (on: boolean, hz: number) => void } | null)
+        ?.setVibeClientMains?.(this.mainsWant === true, this.mainsHz);   // ★★★ b103
     } catch { /* an older native build: it never asked for nrside values, so the route stays 'server' */ }
   }
   /** The offer (hwinfo) or the values' freshness changed: re-say NR / notch where they now run. */
@@ -1019,8 +1021,9 @@ export abstract class VibeServerWsClient {
       noteAudioEvent(`client NR: the server's AGC values stopped arriving (${why}) — this listener's NR moved to the server`);
     else if (route === 'client') noteAudioEvent(`client NR: values arriving (${why}) — NR runs on this phone`);
     this._pushClientNr();
-    if (this.nrWant.on || was === 'client') { const m = nrMessage(route, this.nrWant.on, this.nrWant.strength, this.nrWant.auto); if (m) this._sendCtl(m); }
+    if (this.nrWant.on || was === 'client') { const m = nrMessage(route, this.nrWant.on, this.nrWant.strength, this.nrWant.auto, this._nativeStereo()); if (m) this._sendCtl(m); }
     if (this.notchWant !== null) { const m = notchMessage(route, this.notchWant); if (m) this._sendCtl(m); }
+    if (this.mainsWant !== null) this._sendCtl(mainsMessage(route, this.mainsWant, undefined, this._nativeStereo()));   // ★★★ b103
   }
   /** ★★★ ON/OFF GOES OUT IN WORDS (vibeSquelch.ts). `db` alone with "<= -100 = off" made every
    *  threshold below -100 dBFS an OFF — and that is where an Airspy HF+'s quiet airband channel sits,
@@ -1192,7 +1195,20 @@ export abstract class VibeServerWsClient {
   /** ★★ b101 the WHISTLE NOTCH (the server's vibedsp/het_notch.h) — what AUTO NOTCH switches in the AM family. */
   setHetNotch(on: boolean) { this._sendCtl({ type: 'hetnotch', on }); }
   /** ★★ b101 ELECTRIC NOTCH (the server's vibedsp/mains_notch.h) — this listener's; hz omitted = keep the grid it has. */
-  setMainsNotch(on: boolean, hz?: 50 | 60) { this._sendCtl(hz ? { type: 'mainsnotch', on, hz } : { type: 'mainsnotch', on }); }
+  setMainsNotch(on: boolean, hz?: 50 | 60) {
+    this.mainsWant = on; if (hz) this.mainsHz = hz;
+    this._pushClientNr();
+    this._sendCtl(mainsMessage(this.nrRouteNow(), on, hz, this._nativeStereo()));
+  }
+  /** ★★★ b103 ELECTRIC NOTCH: what this listener chose, and the grid (theirs, or the server's region — hwinfo mainsHz) */
+  private mainsWant: boolean | null = null;
+  private mainsHz: 50 | 60 = 50;
+  /** ★★★ b103 the server's word on this listener's grid (hwinfo) — the phone's EN runs on it */
+  noteMainsHz(hz: number) { const h = hz === 60 ? 60 : 50; if (h !== this.mainsHz) { this.mainsHz = h; this._pushClientNr(); } }
+  /** ★★★ b103 does this native build run two ears LINKED + ELECTRIC NOTCH itself? (setVibeClientMains came with both) */
+  private _nativeStereo(): boolean {
+    return typeof (VibePowerModule as unknown as { setVibeClientMains?: unknown } | null)?.setVibeClientMains === 'function';
+  }
   /** ★ Direct sampling on a REMOTE RTL — the web's dsSeg. The app's handler went only to its own
    *  local dongle, so on a networked server the control did nothing. 0 off, 1 I, 2 Q. */
   setHwDirectSampling(v: 0 | 1 | 2) { this._sendCtl({ type: 'directSampling', value: v }); }
@@ -3382,6 +3398,16 @@ export abstract class VibeServerWsClient {
           || typeof msg.ceq === 'boolean' || typeof msg.nb === 'boolean'
           || typeof msg.autobw === 'boolean' || typeof msg.nfmvoice === 'boolean'
           || typeof msg.hetNotch === 'boolean' || typeof msg.mainsNotch === 'boolean') {
+        // ★★★ b103 the phone's own ELECTRIC NOTCH (a TEF's plain audio) follows the server's word on this listener's switch
+        //     and grid; an EN the server holds on for us moves here once the route is 'client'
+        if (typeof msg.mainsNotch === 'boolean') {
+          this.noteMainsHz(msg.mainsHz === 60 ? 60 : 50);
+          if (this.mainsWant === null) {
+            this.mainsWant = msg.mainsNotch; this._pushClientNr();
+            if (msg.mainsNotch && this._nativeStereo() && this.nrRouteNow() === 'client')
+              this._sendCtl(mainsMessage('client', true, undefined, true));
+          }
+        }
         this.callbacks.onFmDsp?.({
           wsp: msg.wsp !== false, ims: msg.ims !== false,
           ceq: msg.ceq !== false, nb: msg.nb !== false,

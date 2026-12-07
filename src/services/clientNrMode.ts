@@ -60,12 +60,22 @@ export function nrRoute(backend: NrBackend, offeredV: number, valuesFresh: boole
 }
 
 /** The `nr` message for a route. Legacy is byte-for-byte the old one (no `at`); null = nothing goes to a server. */
-export function nrMessage(route: NrRoute, on: boolean, strength?: number, auto?: boolean): Record<string, unknown> | null {
+/** ★★★ b103 `stereo` — this native build NRs two ears LINKED itself (a TEF's FM): only then does the server stand aside
+ *  for them. An older build never says so, and keeps the server's NR on two ears. */
+export function nrMessage(route: NrRoute, on: boolean, strength?: number, auto?: boolean, stereo = false): Record<string, unknown> | null {
   if (route === 'on-device') return null;
   const m: Record<string, unknown> = { type: 'nr', on };
   if (typeof strength === 'number' && Number.isFinite(strength)) m.strength = strength;
   if (typeof auto === 'boolean') m.auto = auto;
-  if (route !== 'server-legacy') m.at = route;
+  if (route !== 'server-legacy') { m.at = route; if (stereo) m.stereo = 1; }
+  return m;
+}
+/** ★★★ b103 ELECTRIC NOTCH with its route: 'client' only where this build runs it itself (a TEF's plain audio; the server
+ *  ignores `at` elsewhere and runs it as before). */
+export function mainsMessage(route: NrRoute, on: boolean, hz: 50 | 60 | undefined, canClient: boolean): Record<string, unknown> {
+  const m: Record<string, unknown> = { type: 'mainsnotch', on };
+  if (hz) m.hz = hz;
+  if (route !== 'server-legacy' && route !== 'on-device') m.at = canClient && route === 'client' ? 'client' : 'server';
   return m;
 }
 export function notchMessage(route: NrRoute, on: boolean): Record<string, unknown> | null {

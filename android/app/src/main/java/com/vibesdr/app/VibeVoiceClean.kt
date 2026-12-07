@@ -40,6 +40,8 @@ class VibeVoiceClean(sampleRate: Int) {
     fun setChannelSnr(db: Float) { if (ok) nSetChannelSnr(nr, db) }
     /** The strength in use (Adaptive backs it off below the set one). */
     fun strengthInUse(): Float = if (ok) nStrengthInUse(nr) else -1f
+    /** ★★★ b103 two ears LINKED (a TEF's FM on a VibeServer — the server's own stereo NR, run on the phone) */
+    fun processLinked(l: FloatArray, r: FloatArray, n: Int) { if (ok) nProcessLinked(nr, l, r, n) }
 
     /** NB's readout: the fraction of the audio being repaired, smoothed over ~1 s (0.03 = 3 %). Not shown yet. */
     fun blankedFraction(): Float = if (ok) nBlankedFraction(nb) else 0f
@@ -67,6 +69,10 @@ class VibeVoiceClean(sampleRate: Int) {
         @JvmStatic private external fun nSetAuto(nr: Long, on: Boolean)
         @JvmStatic private external fun nSetChannelSnr(nr: Long, db: Float)
         @JvmStatic private external fun nStrengthInUse(nr: Long): Float
+        @JvmStatic private external fun nProcessLinked(nr: Long, l: FloatArray, r: FloatArray, n: Int)
+        @JvmStatic external fun nMainsCreate(sr: Int): Long
+        @JvmStatic external fun nMainsDestroy(h: Long)
+        @JvmStatic external fun nMainsProcess(h: Long, l: FloatArray, r: FloatArray?, n: Int, hz: Int)
         @JvmStatic private external fun nBroadcastMusic(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean): Boolean
 
         /** VibeServer's rule and band table (vibe_bands.h amBroadcastMusic). False if the native library is missing. */

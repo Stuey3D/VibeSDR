@@ -23,6 +23,12 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         const val FORMAT = 6
         const val F_BROADCAST = 1; const val F_MONO = 2; const val F_SERVER_NR = 4; const val F_SERVER_NOTCH = 8
         const val F_SERVER_HISS = 16   // ★★ b101 the server already applied this listener's AGC New shelf
+        // ★★★ b103 (a TEF — vibe_nr_side.h): two ears this client NRs LINKED · full quieting, Adaptive stands aside · plain
+        //     audio, the listener's ELECTRIC NOTCH runs here too
+        const val F_STEREO_OK = 32; const val F_AUTO_ASIDE = 64; const val F_CLIENT_FX = 128
+        /** ★★★ b103 ELECTRIC NOTCH (VibeStreamModule.setVibeClientMains) and its grid */
+        @Volatile var mainsOn = false
+        @Volatile var mainsHz = 50
         const val STALE_MS = 1000L
         @Volatile var enabled = false
         @Volatile var nrOn = false
@@ -113,43 +119,40 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         if (side == null) { hiss.reset(); wasRunning = false; return }   // ★ never blind: no values, nothing runs
         val doHiss = hissOn && side.hissDb < 0f && side.hissHz > 0f && (side.flags and F_SERVER_HISS) == 0
         if (!doHiss) hiss.reset()
+        // ★★★ b103 the frame's plan (web/client/src/clientNr.ts clientNrPlan — one rule, every reader)
         val mono = (side.flags and F_MONO) != 0
+        val two = !mono && ch == 2 && (side.flags and F_STEREO_OK) != 0
+        val doMains = enabled && (mono || two) && mainsOn && (side.flags and F_CLIENT_FX) != 0
         val doNotch = enabled && mono && notchOn && (side.flags and F_SERVER_NOTCH) == 0
-        val doNr = enabled && mono && nrOn && (side.flags and F_SERVER_NR) == 0
-        if (!doNotch && !doNr && !doHiss) { wasRunning = false; return }   // ★ never blind: no values, nothing runs
+        val doNr = enabled && (mono || two) && nrOn && (side.flags and F_SERVER_NR) == 0 &&
+                   !(auto && (side.flags and F_AUTO_ASIDE) != 0)
+        if (!doMains) mainsFree()
+        if (!doNotch && !doNr && !doHiss && !doMains) { wasRunning = false; return }   // ★ never blind: no values, nothing runs
         val c = if (ch == 2) 2 else 1
         val n = pcm.size / c
         if (n <= 0) return
         if (buf.size < n) buf = FloatArray(n)
         val f = buf
         if (doHiss) hiss.design(rate, side.hissHz, side.hissDb)
-        if (c == 2 && !mono) {   // ★ AM stereo: the same shelf on both channels, the image kept (NR / notch are mono-only)
+        if (c == 2 && !mono) {   // ★ two ears: the shelf on both (AM stereo), and on a TEF EN + NR LINKED — the image kept
             if (bufR.size < n) bufR = FloatArray(n)
             for (i in 0 until n) { f[i] = pcm[2 * i] / 32768f; bufR[i] = pcm[2 * i + 1] / 32768f }
-            hiss.run(f, n, 0); hiss.run(bufR, n, 2)
+            if (doHiss) { hiss.run(f, n, 0); hiss.run(bufR, n, 2) }
+            if (two && doMains) mainsRun(f, bufR, n, rate)
+            if (two && doNr) { nrEngine(rate, side).processLinked(f, bufR, n); liveOut(nowMs) }
             for (i in 0 until n) {
                 pcm[2 * i] = Math.round(f[i] * 32768f).coerceIn(-32768, 32767).toShort()
                 pcm[2 * i + 1] = Math.round(bufR[i] * 32768f).coerceIn(-32768, 32767).toShort()
             }
+            wasRunning = two && (doNr || doMains)
             return
         }
         // ★ ÷32768 in, ×32768 out — the same scale both ways, so the client path adds no level offset of its own.
         for (i in 0 until n) f[i] = pcm[i * c] / 32768f
         if (doHiss) hiss.run(f, n, 0)
+        if (doMains) mainsRun(f, null, n, rate)
         if (doNotch) (notch ?: VibeStreamService.AutoNotch().also { notch = it }).process(f, n)
-        if (doNr) {
-            var v = vc
-            if (v == null || vcRate != rate) { v = VibeVoiceClean(rate); vc = v; vcRate = rate }
-            if (resetWanted) { resetWanted = false; v.reset() }   // ★ NR switched on — never on a gap in the values (that would restart the noise estimate)
-            // ★★★ Exactly as the server drives its own VoiceNR per block (local_sdr_shim.cpp, the shared NR)
-            v.setStrength(strength)
-            v.setBroadcastHint((side.flags and F_BROADCAST) != 0)
-            v.setLevels(side.gainDb, side.carrierDb)
-            v.setAuto(auto)
-            v.setChannelSnr(side.snrDb)
-            v.process(f, n, false, true)
-            if (auto && nowMs - lastLiveAt >= 500) { lastLiveAt = nowMs; emit(true, v.strengthInUse()) }
-        }
+        if (doNr) { nrEngine(rate, side).process(f, n, false, true); liveOut(nowMs) }
         wasRunning = true
         for (i in 0 until n) {
             val s = Math.round(f[i] * 32768f).coerceIn(-32768, 32767).toShort()
@@ -157,4 +160,30 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
             if (c == 2) pcm[i * c + 1] = s
         }
     }
+
+    /** The phone's VoiceNR, driven exactly as the server drives its own per block (local_sdr_shim.cpp, the shared NR). */
+    private fun nrEngine(rate: Int, side: Parsed): VibeVoiceClean {
+        var v = vc
+        if (v == null || vcRate != rate) { v = VibeVoiceClean(rate); vc = v; vcRate = rate }
+        if (resetWanted) { resetWanted = false; v.reset() }   // ★ NR switched on — never on a gap in the values (that would restart the noise estimate)
+        v.setStrength(strength)
+        v.setBroadcastHint((side.flags and F_BROADCAST) != 0)
+        v.setLevels(side.gainDb, side.carrierDb)
+        v.setAuto(auto)
+        v.setChannelSnr(side.snrDb)
+        return v
+    }
+    private fun liveOut(nowMs: Long) {
+        val v = vc ?: return
+        if (auto && nowMs - lastLiveAt >= 500) { lastLiveAt = nowMs; emit(true, v.strengthInUse()) }
+    }
+    // ★★★ b103 ELECTRIC NOTCH (vibedsp/mains_notch.h through VibeVoiceClean's JNI) — made on first use, freed when off
+    private var mainsH = 0L
+    private var mainsRate = 0
+    private fun mainsRun(l: FloatArray, r: FloatArray?, n: Int, rate: Int) {
+        if (mainsH != 0L && mainsRate != rate) mainsFree()
+        if (mainsH == 0L) { mainsH = try { VibeVoiceClean.nMainsCreate(rate) } catch (e: Throwable) { 0L }; mainsRate = rate }
+        if (mainsH != 0L) VibeVoiceClean.nMainsProcess(mainsH, l, r, n, if (mainsHz == 60) 60 else 50)
+    }
+    private fun mainsFree() { if (mainsH != 0L) { VibeVoiceClean.nMainsDestroy(mainsH); mainsH = 0L } }
 }

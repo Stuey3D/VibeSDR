@@ -486,3 +486,17 @@ bool MainsNotch::process(float* l, float* r, int n) {
 }
 
 } // namespace vibedsp
+
+// ── C API (★★★ b103 — the apps' ELECTRIC NOTCH on a TEF's plain audio: VibeClientNr.kt / VibePowerModule.swift) ──────────
+extern "C" {
+void* vibe_mainsnotch_create(int sr) { auto* m = new vibedsp::MainsNotch(); m->configure(sr); return m; }
+void  vibe_mainsnotch_destroy(void* h) { delete static_cast<vibedsp::MainsNotch*>(h); }
+/** hz 50 / 60, wide 0 / 1 — a change resets (the class's own rule); r = nullptr for mono. */
+void  vibe_mainsnotch_process(void* h, float* l, float* r, int n, int hz, int wide) {
+    if (!h || !l || n <= 0) return;
+    auto* m = static_cast<vibedsp::MainsNotch*>(h);
+    if (m->gridHz() != hz) m->setGridHz(hz);
+    if (m->wide() != (wide != 0)) m->setWide(wide != 0);
+    m->process(l, r, n);
+}
+}

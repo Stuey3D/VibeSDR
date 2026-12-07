@@ -27,6 +27,12 @@ void  vibe_voicenr_set_auto(void* h, int on);
 void  vibe_voicenr_set_channel_snr(void* h, float db);
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
 float vibe_voicenr_strength_in_use(void* h);
+/** ★★★ b103 two ears LINKED (a TEF's FM on a VibeServer — the server's own stereo NR, run here). */
+void  vibe_voicenr_process_linked(void* h, float* l, float* r, int n);
+/** ★★★ b103 ELECTRIC NOTCH (vibedsp/mains_notch.h) on plain audio: hz 50 / 60, wide 0 / 1, r = NULL for mono. */
+void* vibe_mainsnotch_create(int sampleRate);
+void  vibe_mainsnotch_destroy(void* h);
+void  vibe_mainsnotch_process(void* h, float* l, float* r, int n, int hz, int wide);
 
 void* vibe_audionb_create(int sampleRate);
 void  vibe_audionb_destroy(void* h);

@@ -537,6 +537,11 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setVibeClientHiss(on: Boolean) { VibeClientNr.hissOn = on }
 
+    /** ★★★ b103 ELECTRIC NOTCH on a TEF's plain audio, run on the phone (VibeClientNr). Its presence also tells JS this
+     *  build NRs two ears LINKED itself (the `nr` message's "stereo":1). */
+    @ReactMethod
+    fun setVibeClientMains(on: Boolean, hz: Double) { VibeClientNr.mainsHz = if (hz.toInt() == 60) 60 else 50; VibeClientNr.mainsOn = on }
+
     /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music. */
     @ReactMethod
     fun setNrContext(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean) {

@@ -105,6 +105,7 @@ const PTY_EU = [
 
 // ── state ───────────────────────────────────────────────────────────────────────────────────
 let host: TefHost | null = null;
+let tefLogoWant = '';   // the logo URL last asked for (the <img>'s own src is the resolved form)
 let caps: TefCaps | null = null;
 let st: TefStatus | null = null;
 let rds: TefRds | null = null;
@@ -288,6 +289,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
 #tefView .tefLogo{height:clamp(96px,11vw,180px);max-width:clamp(200px,22vw,360px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
+#tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(140px,22vh,230px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
 #tefView canvas.tefSa{width:100%;height:clamp(200px,30vh,320px);display:block;border-radius:8px;background:#030302;
@@ -324,6 +326,8 @@ function build(parent: HTMLElement) {
   const ps = el('div', 'tefPs');
   const chips = el('div', 'tefChips');
   const logo = el('img', 'tefLogo'); logo.alt = ''; logo.hidden = true;
+  // ★★ b103 (Stuart 12-07: "logo only in the VTS"): shown once it has DECODED, hidden on a failure — the VTS's rule
+  logo.onload = () => { logo.hidden = false; };
   logo.onerror = () => { logo.hidden = true; };
   top.append(ps, chips);   // ★ the frequency is the deck's own big readout (the deck stays as on every radio)
   const rt = el('div', 'tefRt');
@@ -336,6 +340,7 @@ function build(parent: HTMLElement) {
   root.append(dial, top, rt, sa, why, rdsSec);
   parent.appendChild(root);
   ui = { freq, ps, chips, logo, rt, why, rdsGrid };
+  tefLogoWant = '';   // a new <img>: the next paint loads it
   wireDial(dial);
   window.addEventListener('resize', layout);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) startLoop(); });
@@ -548,8 +553,11 @@ function renderReadout() {
   ui.why.textContent = why;
   ui.why.hidden = !why;
   const url = st.fm && host ? host.logoUrl() : '';
-  if (url && ui.logo.src !== url) { ui.logo.hidden = false; ui.logo.src = url; }
-  if (!url) ui.logo.hidden = true;
+  if (url !== tefLogoWant) {   // ★★ a change only: '' clears the image, so the same station again loads (and shows) it again
+    tefLogoWant = url;
+    ui.logo.hidden = true;
+    if (url) ui.logo.src = url; else ui.logo.removeAttribute('src');
+  }
 }
 
 function renderRds() {
@@ -582,7 +590,18 @@ function renderRds() {
   add('RADIOTEXT', r?.rt ?? '', true);
   if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' — ' : ''}${r.rtpTitle}`, true);
   if (r && r.longPs) add('LONG PS', r.longPs, true);
-  add('AF', r && r.afList.length ? r.afList.map((k) => (k / 1000).toFixed(1)).join('  ') : '', true);
+  // ★★ b103 (Stuart 12-07): each AF is a key — tap to tune to it
+  if (r && r.afList.length) {
+    const d = el('div', 'wide'), v = el('span', 'v');
+    for (const k of r.afList) {
+      const b = el('button', 'tefAf', (k / 1000).toFixed(1));
+      b.title = `Tune to ${(k / 1000).toFixed(1)} MHz`;
+      b.onclick = () => host?.tune(k * 1000);
+      v.append(b);
+    }
+    d.append(el('span', 'k', 'AF'), v);
+    g.append(d);
+  } else add('AF', '', true);
 }
 
 // ── the dial ────────────────────────────────────────────────────────────────────────────────

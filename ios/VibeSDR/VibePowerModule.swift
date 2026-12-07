@@ -900,6 +900,41 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     audioQ.async { [weak self] in self?.cnrHissOn = on }
   }
   private var cnrHissOn = true
+  /** ★★★ b103 ELECTRIC NOTCH on a TEF's plain audio, run on the phone. Its presence also tells JS this build NRs two ears
+   *  LINKED itself (the `nr` message's "stereo":1). */
+  @objc func setVibeClientMains(_ on: Bool, hz: NSNumber) {
+    let h: Int32 = hz.intValue == 60 ? 60 : 50
+    audioQ.async { [weak self] in self?.cnrMainsOn = on; self?.cnrMainsHz = h }
+  }
+  private var cnrMainsOn = false
+  private var cnrMainsHz: Int32 = 50
+  private var cnrMainsH: UnsafeMutableRawPointer? = nil
+  private var cnrMainsRate: Int32 = 0
+  private func cnrMainsFree() { if let h = cnrMainsH { vibe_mainsnotch_destroy(h); cnrMainsH = nil } }
+  private func cnrMainsRun(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>?, _ n: Int, _ sr: Int32) {
+    if cnrMainsH != nil && cnrMainsRate != sr { cnrMainsFree() }
+    if cnrMainsH == nil { cnrMainsH = vibe_mainsnotch_create(sr); cnrMainsRate = sr }
+    if let h = cnrMainsH { vibe_mainsnotch_process(h, l, r, Int32(n), cnrMainsHz, 0) }
+  }
+  /** The phone's VoiceNR, set up exactly as the server drives its own per block (local_sdr_shim.cpp, the shared NR). */
+  private func cnrEngine(_ sr: Int32, _ side: ClientNrSide) -> UnsafeMutableRawPointer? {
+    if cnrH == nil || cnrRate != sr { if let h = cnrH { vibe_voicenr_destroy(h) }; cnrH = vibe_voicenr_create(sr); cnrRate = sr }
+    guard let h = cnrH else { return nil }
+    if cnrReset { cnrReset = false; vibe_voicenr_reset(h) }
+    vibe_voicenr_set_strength(h, cnrStrength)
+    vibe_voicenr_set_broadcast_hint(h, side.flags & ClientNrSide.broadcast != 0 ? 1 : 0)
+    vibe_voicenr_set_levels(h, side.gainDb, side.carrierDb)
+    vibe_voicenr_set_auto(h, cnrAuto ? 1 : 0)
+    vibe_voicenr_set_channel_snr(h, side.snrDb)
+    return h
+  }
+  private func cnrLiveOut(_ h: UnsafeMutableRawPointer) {
+    let now = ProcessInfo.processInfo.systemUptime
+    if cnrAuto && now - cnrLiveAt >= 0.5 {
+      cnrLiveAt = now
+      sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": Double(vibe_voicenr_strength_in_use(h))])
+    }
+  }
   private var cnrHiss = ClientHissShelf()
   private var cnrBufR = [Float]()
 
@@ -945,17 +980,31 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // ★★ b101 AGC New: the server's shelf, before the notch / NR (where the server's own pipeline puts it) — mono or stereo
     let doHiss = cnrHissOn && side.hissDb < 0 && side.hissHz > 0 && side.flags & ClientNrSide.serverHiss == 0
     if !doHiss { cnrHiss.reset() }
+    // ★★★ b103 the frame's plan (web/client/src/clientNr.ts clientNrPlan — one rule, every reader)
     let mono = side.flags & ClientNrSide.mono != 0
+    let two = !mono && ch == 2 && side.flags & ClientNrSide.stereoOk != 0
+    let doMains = cnrEnabled && (mono || two) && cnrMainsOn && side.flags & ClientNrSide.clientFx != 0
     let doNotch = cnrEnabled && mono && cnrNotchOn && side.flags & ClientNrSide.serverNotch == 0
-    let doNr = cnrEnabled && mono && cnrNrOn && side.flags & ClientNrSide.serverNr == 0
-    guard doNotch || doNr || doHiss else { return }
+    let doNr = cnrEnabled && (mono || two) && cnrNrOn && side.flags & ClientNrSide.serverNr == 0
+               && !(cnrAuto && side.flags & ClientNrSide.autoAside != 0)
+    if !doMains { cnrMainsFree() }
+    guard doNotch || doNr || doHiss || doMains else { return }
     let c = ch == 2 ? 2 : 1
     if cnrBuf.count < n { cnrBuf = [Float](repeating: 0, count: n) }
     if doHiss { cnrHiss.design(Double(sr), side.hissHz, side.hissDb) }
     if c == 2 && !mono {   // ★ AM stereo: the same shelf on both channels, the image kept (NR / notch are mono-only)
       if cnrBufR.count < n { cnrBufR = [Float](repeating: 0, count: n) }
       for i in 0..<n { cnrBuf[i] = Float(pcm[2 * i]) / 32768; cnrBufR[i] = Float(pcm[2 * i + 1]) / 32768 }
-      cnrHiss.run(&cnrBuf, n, 0); cnrHiss.run(&cnrBufR, n, 2)
+      if doHiss { cnrHiss.run(&cnrBuf, n, 0); cnrHiss.run(&cnrBufR, n, 2) }
+      if two && (doMains || doNr) {   // ★★★ b103 a TEF's two ears: EN, then NR LINKED — the image kept
+        cnrBuf.withUnsafeMutableBufferPointer { lp in
+          cnrBufR.withUnsafeMutableBufferPointer { rp in
+            guard let l = lp.baseAddress, let r = rp.baseAddress else { return }
+            if doMains { cnrMainsRun(l, r, n, sr) }
+            if doNr, let h = cnrEngine(sr, side) { vibe_voicenr_process_linked(h, l, r, Int32(n)); cnrLiveOut(h) }
+          }
+        }
+      }
       for i in 0..<n {
         pcm[2 * i] = Int16(max(-32768, min(32767, (cnrBuf[i] * 32768).rounded())))
         pcm[2 * i + 1] = Int16(max(-32768, min(32767, (cnrBufR[i] * 32768).rounded())))
@@ -969,24 +1018,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let notchF = doNotch ? cnrNotch : nil
     cnrBuf.withUnsafeMutableBufferPointer { bp in
       guard let p = bp.baseAddress else { return }
+      if doMains { cnrMainsRun(p, nil, n, sr) }   // ★★★ b103 ELECTRIC NOTCH first of all, as on the server
       notchF?.process(p, n)
-      if doNr {
-        if cnrH == nil || cnrRate != sr { if let h = cnrH { vibe_voicenr_destroy(h) }; cnrH = vibe_voicenr_create(sr); cnrRate = sr }
-        guard let h = cnrH else { return }
-        if cnrReset { cnrReset = false; vibe_voicenr_reset(h) }
-        // ★★★ Exactly as the server drives its own VoiceNR per block (local_sdr_shim.cpp, the shared NR)
-        vibe_voicenr_set_strength(h, cnrStrength)
-        vibe_voicenr_set_broadcast_hint(h, side.flags & ClientNrSide.broadcast != 0 ? 1 : 0)
-        vibe_voicenr_set_levels(h, side.gainDb, side.carrierDb)
-        vibe_voicenr_set_auto(h, cnrAuto ? 1 : 0)
-        vibe_voicenr_set_channel_snr(h, side.snrDb)
-        vibe_voicenr_process(h, p, Int32(n))
-        let now = ProcessInfo.processInfo.systemUptime
-        if cnrAuto && now - cnrLiveAt >= 0.5 {
-          cnrLiveAt = now
-          sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": Double(vibe_voicenr_strength_in_use(h))])
-        }
-      }
+      if doNr, let h = cnrEngine(sr, side) { vibe_voicenr_process(h, p, Int32(n)); cnrLiveOut(h) }
     }
     for i in 0..<n {
       let v = Int16(max(-32768, min(32767, (cnrBuf[i] * 32768).rounded())))
@@ -4996,6 +5030,8 @@ struct ClientHissShelf {
 struct ClientNrSide {
   static let format = 6
   static let broadcast = 1, mono = 2, serverNr = 4, serverNotch = 8, serverHiss = 16
+  // ★★★ b103 (a TEF — vibe_nr_side.h): two ears NR'd LINKED here · full quieting, Adaptive aside · plain audio, EN here too
+  static let stereoOk = 32, autoAside = 64, clientFx = 128
   static let staleMs = 1000.0
   let gainDb: Float, carrierDb: Float, snrDb: Float
   let flags: Int, inner: Int, payloadOffset: Int

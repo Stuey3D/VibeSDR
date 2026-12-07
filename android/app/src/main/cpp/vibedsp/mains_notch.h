@@ -166,3 +166,11 @@ private:
 };
 
 } // namespace vibedsp
+
+// ★★★ b103 C API (mains_notch.cpp): the apps' ELECTRIC NOTCH on plain audio
+extern "C" {
+void* vibe_mainsnotch_create(int sr);
+void  vibe_mainsnotch_destroy(void* h);
+void  vibe_mainsnotch_process(void* h, float* l, float* r, int n, int hz, int wide);
+}
+
