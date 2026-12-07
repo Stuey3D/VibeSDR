@@ -252,6 +252,7 @@ struct FmHit {
     float    levelDb = -200;   // channel power, dB full scale (uncalibrated — not dBm)
     float    snrDb = 0;        // over the hop's noise floor
     bool     pilot = false;    // ★ the 19 kHz stereo pilot locked at the end of the dwell — a real FM station, RDS or not
+    bool     quiet = false;    // ★ b103: the receiver's own quieting test said a carrier is there (a TEF: sustained level + low USN)
 };
 struct DabHit {
     int      block = -1;       // index into vibedab::kBandIII
@@ -407,7 +408,7 @@ public:
              *  (a hi-fi tuner's stop level; well above a strong local's skirt). The image / intermod checks below apply as
              *  to any station. A frequency that already has an RDS station logged is not filed again without RDS. */
             const bool rds = fmConfirmed(h.groups, h.psComplete) && h.pi != 0;
-            const bool noRds = !rds && (h.pilot || h.snrDb >= kFmNoRdsMonoSnr);
+            const bool noRds = !rds && (h.pilot || h.quiet || h.snrDb >= kFmNoRdsMonoSnr);
             if (!rds && !noRds) continue;
             if (noRds && hasRdsAt(h.khz)) continue;
             const uint16_t pi = rds ? h.pi : 0;

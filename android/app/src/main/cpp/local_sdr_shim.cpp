@@ -26494,8 +26494,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    station (its spill, carrying ITS PI) 14–21 dBf — those are the spill rule's to judge (DX log markSpill; the
      *    scan keeps the strongest of one PI within 200 kHz). */
     static constexpr double kTefFloorDbf = 15.0;
+    static constexpr double kTefLookDbf = 10.0;   // ★ b103: below the floor, sustained ≥ this is looked at more closely (tefDwell)
+    static constexpr int kTefQuietUsn = 14;        // ★ b103: …and counts when the ultrasonic noise stays this low (a carrier quiets it; 96.3 station 12 %, noise 16–20 %)
     struct TefDwellHit { int khz = 0; uint16_t pi = 0; std::string ps; bool psComplete = false; int pty = -1;
-                         double level = -99; bool stereo = false; int groups = 0; };
+                         double level = -99; bool stereo = false; int groups = 0; bool quiet = false; };
     /** One channel. @return true = something is there (out filled); false = empty, or the dwell was cancelled. */
     bool tefDwell(long khz, const std::atomic<bool>& cancel, TefDwellHit& out) {
         std::string why;
@@ -26516,11 +26518,35 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (cancel.load() || stopping.load() || !n) return false;
         lv /= n;
         out = TefDwellHit{}; out.khz = (int)khz; out.level = lv;
-        if (lv < kTefFloorDbf) return false;
+        /* ★★ b103 (Stuart 12-07: 96.3 MHz, 13.6 dBf, no RDS, "with the NR you could listen to"; "DX stations will often only
+         *  come in right on the noise floor"; "anything sustained over 10 dBf investigate more"). Between kTefLookDbf and the
+         *  floor the channel is watched for 600 ms and counts when it holds a CONFIDENT PI, or when the level stays ≥ 10 dBf
+         *  AND the receiver's ULTRASONIC NOISE stays ≤ kTefQuietUsn — a real carrier quiets the receiver; noise does not
+         *  (Stuart's screenshots: 96.3 station 13.6 dBf USN 12 %; 95.8 faint 3.6 dBf USN 20 %; 86.0 noise 0.7 dBf USN 19 %).
+         *  ★ NOT the pilot flag down here: the DP-666 lit ST on pure noise (0.7 dBf) the same night. */
+        if (lv < kTefFloorDbf) {
+            if (lv < kTefLookDbf) return false;
+            double ls = 0, us = 0; int nl = 0, nu = 0; bool piSeen = false;
+            const double w0 = nowSecs();
+            while (!cancel.load() && !stopping.load() && nowSecs() - w0 < 0.6) {
+                nap(70);
+                const tef::TefState t = tefSrc->state();
+                if (t.khz != khz) continue;
+                if (t.pi && t.piDoubt == 0) { piSeen = true; break; }
+                ls += t.level; ++nl;
+                if (t.usn >= 0) { us += t.usn; ++nu; }
+            }
+            if (cancel.load() || stopping.load()) return false;
+            if (!piSeen) {
+                if (nl < 4 || nu < 4 || ls / nl < kTefLookDbf || us / nu > kTefQuietUsn) return false;
+                out.quiet = true;
+            }
+        }
         // ★ Something is here: up to 4 s for PI + a whole PS that holds for a second (no PI after 1.6 s: given up — the
         //   hit still counts where the pilot says it is a station).
         const double t0 = nowSecs();
         std::string lastPs; double psSince = nowSecs();
+        double usSum = 0; int usN = 0;   // ★ b103: above the floor too, a station without RDS must quiet the receiver
         while (!cancel.load() && !stopping.load()) {
             nap(100);
             const double el = nowSecs() - t0;
@@ -26529,6 +26555,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(rdsS.rdsMtx); ps = rdsS.rdsPsName; }
             { std::lock_guard<std::mutex> lk(tefRdsMtx); done = tefRds.psComplete(); out.pty = tefRds.pty(); }
             out.stereo = t.stereo; out.groups = (int)t.groups;
+            if (t.khz == khz && t.usn >= 0) { usSum += t.usn; ++usN; }
             if (t.pi && t.piDoubt == 0) out.pi = t.pi;
             if (ps != lastPs) { lastPs = ps; psSince = nowSecs(); }
             out.ps = ps; out.psComplete = done && !ps.empty();
@@ -26537,6 +26564,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (el >= 4.0) break;
         }
         while (!out.ps.empty() && out.ps.back() == ' ') out.ps.pop_back();
+        if (!out.quiet && usN >= 3 && usSum / usN <= kTefQuietUsn) out.quiet = true;
         return !cancel.load() && !stopping.load();
     }
     /** ★★ THE OWNER'S FM SCAN ON A TEF (admin menu › SCAN, /vibeserver/admin/bandscan?band=fm — the same control, state
@@ -26561,7 +26589,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (i % 5 == 0) fmScanBroadcast();
             TefDwellHit h;
             if (!tefDwell(plan[i], g_fmScanCancel, h)) continue;
-            if (!h.pi && !h.stereo) continue;   // ★ a station has RDS or a stereo pilot; anything else is noise above the floor
+            if (!h.pi && !h.quiet) continue;   // ★ a station has RDS or quiets the receiver (b103: the stereo flag sticks — not a test)
             // ★ one PI within 200 kHz is one station heard on its neighbours too: keep the strongest
             bool merged = false;
             for (auto& o : found) if (h.pi && o.pi == h.pi && std::abs(o.khz - h.khz) <= 200) { if (h.level > o.level) o = h; merged = true; break; }
@@ -26620,9 +26648,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (dxCancel_.load() || stopping.load()) return;   // ★ cut short: thrown away, the cursor does not move
             TefDwellHit h;
             if (!tefDwell(k, dxCancel_, h)) continue;
-            if (!h.pi && !h.stereo) continue;
+            if (!h.pi && !h.quiet) continue;   // ★ b103: a station has RDS or quiets the receiver — never the stereo flag alone (it sticks)
             vibe::dx::FmHit f; f.khz = h.khz; f.pi = h.pi; f.ps = h.ps; f.psComplete = h.psComplete; f.groups = h.groups;
-            f.levelDb = (float)h.level; f.snrDb = (float)(h.level - kTefFloorDbf); f.pilot = h.stereo;
+            f.levelDb = (float)h.level; f.snrDb = (float)(h.level - kTefFloorDbf); f.pilot = h.stereo && !h.quiet; f.quiet = h.quiet;
             hits.push_back(f);
         }
         if (dxCancel_.load() || stopping.load()) return;

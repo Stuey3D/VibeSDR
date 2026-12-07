@@ -543,7 +543,9 @@ function renderReadout() {
     // ★★ b103: stereo pilot and RDS are FM's — on AM they are not drawn at all (hidden, never greyed: AGENTS.md)
     ...(st.fm ? [
       // ★★ b103 the receiver's pilot flag OR the stereo measured in the audio (never while forced mono)
-      ['ST', st.stereo || (!st.mono && audioStereo), st.stereo ? 'Stereo pilot' : 'Stereo (measured in the audio)'],
+      // ★★ b103 the receiver's pilot flag OR the stereo measured in the audio (never while forced mono) — and only on a
+      //    real carrier (≥ 10 dBf, ultrasonic noise ≤ 14 %): the DP-666's flag stuck at STEREO on pure noise (Stuart 12-07)
+      ['ST', carrierOk(st) && (st.stereo || (!st.mono && audioStereo)), st.stereo ? 'Stereo pilot' : 'Stereo (measured in the audio)'],
       ['RDS', st.pi >= 0, 'RDS'],
       ['TP', !!rds && rds.tp === 1], ['TA', !!rds && rds.ta === 1]] as Array<[string, boolean, string?]> : []),
     [levelKnown() ? sText(tefSDbOverS9(st.level, st.fm)) : 'S\u2014', levelKnown(), 'S-meter (IARU)'],
@@ -808,6 +810,8 @@ function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
   if (want !== audioStereo) { if (now - audioStereoAt > 1000) { audioStereo = want; audioStereoAt = now; } }
   else audioStereoAt = now;
 }
+/** A real carrier, not noise: the scanner's own test (local_sdr_shim tefDwell — kTefLookDbf / kTefQuietUsn). */
+function carrierOk(st: { level: number; usn: number }): boolean { return st.level >= 10 && st.usn >= 0 && st.usn <= 14; }
 /** The programme is reaching us in stereo (measured) — the ST chip's second witness. */
 export function tefAudioStereo(): boolean { return audioStereo; }
 function drawSa(now: number, dt: number) {
