@@ -425,7 +425,10 @@ inline std::string listAudioJson() {
             if (firstAnalog && !sel.empty()) {
                 std::vector<std::string> seen;
                 for (const auto& it : sel) { const std::string p = plainInput(it); if (std::find(seen.begin(), seen.end(), p) != seen.end()) continue; seen.push_back(p); add(vendor + " " + p, it); }
-            } else add(vendor + " " + (has("Line") ? "Line In" : has("Mic") ? "Microphone" : "Input"), "");
+            } else if (sel.empty()) add(vendor + " " + (has("Line") ? "Line In" : has("Mic") ? "Microphone" : "Input"), "");
+            // ★★ b103 (Stuart 12-07: "2 line ins are listed"): an HDA card's SECOND capture converter (hw:N,2) reads the same
+            //    sockets through a second selector Setup never sets — listed, it was a second "Line In" that picked the wrong
+            //    input. A card whose first device names its inputs lists them once, there.
             firstAnalog = false;
         }
     }

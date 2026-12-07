@@ -8571,11 +8571,18 @@ if ($("tefScan")) {
     const v = $("tefAudioPick").value;
     if (!v) return;
     const [spec, input] = v.split("|");
+    // ★★ b103 (Stuart 12-07: "it was when I changed the Line in" — his saved +5 dB Capture went back to 0 dB): the levels belong
+    //    to the CARD. Re-choosing an input on the same card keeps them (and puts them back after the selector fix below); only
+    //    a different card starts from its defaults.
+    const cardOf = (sp) => { const m = /^alsa:hw:(\d+)/.exec(sp || ""); return m ? m[1] : (tefAudioDevs.find((x) => x.spec === sp) || {}).card; };
+    const sameCard = String(cardOf($("tefAudio").value)) === String(cardOf(spec)) && $("tefMixerVal").value;
     $("tefAudio").value = spec; $("tefInput").value = input || "";
     const d = tefAudioDevs.find((x) => x.spec === spec);
     // ★ choosing an input SETS it on the card (selector; Capture 0 dB and boost 0 for a line input), then shows its levels
     if (d) { try { const j = await tefAdmin("tef-mixer", {card: String(d.card), input: input || ""}, true); $("tefMixerMsg").innerHTML = j.ok ? `<span style="color:var(--good)">${tefEsc([...new Set(String(j.said || "").split(/;\s*/).filter(Boolean))].join("; "))}</span>` : ""; } catch (e) { /* shown by SET below */ } }
-    $("tefMixerVal").value = "";   // ★ a new input starts from its defaults
+    if (sameCard && d) {   // ★ the saved levels back on the card, after the fix set its defaults
+      for (const [name, val] of Object.entries(tefMixMap())) { try { await tefAdmin("tef-mixer-set", {card: String(d.card), name, value: String(val)}, true); } catch (e) { /* the next start applies them */ } }
+    } else $("tefMixerVal").value = "";   // ★ a different card starts from its defaults
     tefMixerShow();
   });
   $("tefAudio").addEventListener("input", tefMixerShow);
