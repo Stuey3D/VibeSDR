@@ -53,7 +53,7 @@ final class AppUpdater {
     nonisolated private static let testBuild = false
     #endif
 
-    var running: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0" }
+    var running: String { UpdateChecker.runningRelease }   // ★★★ 103-2 the full release name, beta included
 
     // ── Watching for the admin page's request ───────────────────────────────────────────────────────────────────
 
@@ -121,10 +121,9 @@ final class AppUpdater {
         }
         var best: (v: [Int], r: Release)?
         for r in arr {
-            guard let tag = r["tag_name"] as? String, tag.hasPrefix(Self.tagPrefix),
-                  (r["draft"] as? Bool) != true else { continue }
-            let vs = String(tag.dropFirst(Self.tagPrefix.count))
-            let v = UpdateChecker.version(vs)
+            guard let tag = r["tag_name"] as? String, (r["draft"] as? Bool) != true,
+                  let vs = UpdateChecker.releaseVersion(tag: tag) else { continue }   // ★★★ 103-2 beta tags too
+            let v = UpdateChecker.releaseKey(vs)
             // ★ The zip notarise-and-release.sh publishes: VibeServer-<version>.zip.
             let assets = (r["assets"] as? [[String: Any]]) ?? []
             guard let a = assets.first(where: { (($0["name"] as? String) ?? "").hasPrefix("VibeServer")
@@ -135,7 +134,7 @@ final class AppUpdater {
                 best = (v, Release(version: vs, tag: tag, asset: u, size: size))
             }
         }
-        guard let b = best, UpdateChecker.isNewer(b.v, than: UpdateChecker.version(running)) else { return nil }
+        guard let b = best, UpdateChecker.isNewer(b.v, than: UpdateChecker.releaseKey(running)) else { return nil }
         return b.r
     }
 
@@ -223,8 +222,9 @@ final class AppUpdater {
             throw Err("the download holds no app")
         }
         guard (info["CFBundleIdentifier"] as? String) == bundleID else { throw Err("the download is a different app") }
-        let v = (info["CFBundleShortVersionString"] as? String) ?? ""
-        guard v == expectVersion, UpdateChecker.isNewer(UpdateChecker.version(v), than: UpdateChecker.version(mine)) else {
+        // ★★★ 103-2 a beta says which beta in VibeReleaseTag (its short version is plain 12.0.0)
+        let v = (info["VibeReleaseTag"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? ""
+        guard v == expectVersion, UpdateChecker.isNewer(UpdateChecker.releaseKey(v), than: UpdateChecker.releaseKey(mine)) else {
             throw Err("the download says it is version \(v), not \(expectVersion)")
         }
         let (rc, out) = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])

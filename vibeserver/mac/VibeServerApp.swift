@@ -56,6 +56,38 @@ final class UpdateChecker: ObservableObject {
         didSet { UserDefaults.standard.set(autoCheck, forKey: "vsAutoUpdateCheck") }
     }
 
+    /* ★★★ 103-2 BETA UPDATES ON THE MAC TOO (Stuart 12-07: "make beta builds an option for MacOS too please"). A beta build
+     *  carries its full release name in Info.plist (VibeReleaseTag "12.0.0-beta103.2", build-app.sh) and, with BETA UPDATES
+     *  on, also reads the vibeserver-mac-beta-v<version> tags — before this a beta Mac read only the stable tags and called
+     *  itself plain "12.0.0", so it could never be offered the next beta. Order: a release is newer than every beta of it
+     *  (12.0.0 > 12.0.0-beta103.2 > 12.0.0-beta103 > 11.0.18). */
+    nonisolated static let betaTagPrefix = "vibeserver-mac-beta-v"
+    nonisolated static var runningRelease: String {
+        (Bundle.main.infoDictionary?["VibeReleaseTag"] as? String)
+            ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+    }
+    nonisolated static var runningIsBeta: Bool { runningRelease.contains("-") }
+    /// On by default on a beta build, off on a release; the owner's choice once made.
+    nonisolated static var betaChannel: Bool {
+        get { UserDefaults.standard.object(forKey: "vsBetaUpdates") as? Bool ?? runningIsBeta }
+        set { UserDefaults.standard.set(newValue, forKey: "vsBetaUpdates") }
+    }
+    /// The version a Mac release tag offers, or nil when it is not ours (or a beta while BETA UPDATES is off).
+    nonisolated static func releaseVersion(tag: String) -> String? {
+        if tag.hasPrefix(betaTagPrefix) { return betaChannel ? String(tag.dropFirst(betaTagPrefix.count)) : nil }
+        if tag.hasPrefix("vibeserver-mac-v") { return String(tag.dropFirst("vibeserver-mac-v".count)) }
+        return nil
+    }
+    /// The ordering key: "12.0.0" → [12,0,0,1]; "12.0.0-beta103.2" → [12,0,0,0,103,2].
+    nonisolated static func releaseKey(_ s: String) -> [Int] {
+        let parts = s.split(separator: "-", maxSplits: 1).map(String.init)
+        var k = version(parts[0])
+        if parts.count < 2 { k.append(1); return k }
+        k.append(0)
+        k += parts[1].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        return k
+    }
+
     nonisolated static func version(_ s: String) -> [Int] {
         s.split(separator: ".").map { Int($0.filter(\.isNumber)) ?? 0 }
     }
@@ -101,13 +133,13 @@ final class UpdateChecker: ObservableObject {
                     self.onChange?()
                     return
                 }
-                let mine = Self.version(self.running)
-                var best: (v: [Int], tag: String)? = nil
+                let mine = Self.releaseKey(Self.runningRelease)
+                var best: (v: [Int], tag: String, name: String)? = nil
                 for r in arr {
-                    guard let tag = r["tag_name"] as? String,
-                          tag.hasPrefix("vibeserver-mac-v") else { continue }
-                    let v = Self.version(String(tag.dropFirst("vibeserver-mac-v".count)))
-                    if best == nil || Self.isNewer(v, than: best!.v) { best = (v, tag) }
+                    guard let tag = r["tag_name"] as? String, (r["draft"] as? Bool) != true,
+                          let name = Self.releaseVersion(tag: tag) else { continue }   // ★★★ 103-2 beta tags too
+                    let v = Self.releaseKey(name)
+                    if best == nil || Self.isNewer(v, than: best!.v) { best = (v, tag, name) }
                 }
                 guard let b = best else {
                     if !quiet { self.status = "Couldn't find a published Mac release to compare with." }
@@ -115,12 +147,12 @@ final class UpdateChecker: ObservableObject {
                     return
                 }
                 if Self.isNewer(b.v, than: mine) {
-                    let s = b.v.map(String.init).joined(separator: ".")
+                    let s = b.name
                     self.newer = s
-                    self.status = "VibeServer \(s) is available — you have \(self.running)."
+                    self.status = "VibeServer \(s) is available — you have \(Self.runningRelease)."
                 } else {
                     self.newer = nil
-                    if !quiet { self.status = "You have the latest version (\(self.running))." }
+                    if !quiet { self.status = "You have the latest version (\(Self.runningRelease))." }
                 }
                 self.onChange?()
             }
@@ -1833,6 +1865,12 @@ struct SettingsView: View {
     @ViewBuilder private var updatesSection: some View {
         Section("Updates") {
             Toggle("Check for updates automatically", isOn: $updates.autoCheck)
+            // ★★★ 103-2 the beta channel (UpdateChecker.betaChannel): test builds as well as releases
+            Toggle("Include beta builds", isOn: Binding(get: { UpdateChecker.betaChannel },
+                                                        set: { UpdateChecker.betaChannel = $0; updates.objectWillChange.send() }))
+            Text("Beta builds get new features and fixes first and are tested on Stuart's own servers, but may have rough "
+                 + "edges. Off: releases only.")
+                .font(.caption).foregroundStyle(.secondary)
             Text("Once a day, quietly. A red arrow appears beside the menu-bar icon when there "
                  + "is a newer version — nothing interrupts you, and nothing installs itself.")
                 .font(.caption).foregroundStyle(.secondary)

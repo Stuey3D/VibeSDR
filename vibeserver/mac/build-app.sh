@@ -130,13 +130,16 @@ VIBE_BUILD=$(echo "$VIBE_VER" | awk -F. '{printf "%d", $1*10000 + $2*100 + $3}')
 # ★ A pre-release (VIBESERVER_PRERELEASE "b1" in CMakeLists.txt) must number BELOW its release and above
 #   the last one: 11.0.0 b1 = 110000 - 100 + 1 = 109901; 11.0.0 itself = 110000. The marketing version
 #   stays plain 11.0.0 (Apple requires digits); the label rides on the GitHub release tag.
-VIBE_PRE=$(sed -n 's/^set(VIBESERVER_PRERELEASE "\([A-Za-z0-9]*\)").*/\1/p' "$ROOT/vibeserver/CMakeLists.txt")
+VIBE_PRE=$(sed -n 's/^set(VIBESERVER_PRERELEASE "\([A-Za-z0-9.]*\)").*/\1/p' "$ROOT/vibeserver/CMakeLists.txt")
 if [ -n "$VIBE_PRE" ]; then
-  VIBE_PRE_N=$(echo "$VIBE_PRE" | tr -dc '0-9'); VIBE_PRE_N=${VIBE_PRE_N:-1}
+  # ★★★ 103-2 the FIRST number only ("beta103.2" → 103; tr -dc made it 1032); a revision rides as a second field (below)
+  VIBE_PRE_N=$(echo "$VIBE_PRE" | grep -o '[0-9][0-9]*' | head -1); VIBE_PRE_N=${VIBE_PRE_N:-1}
+  VIBE_PRE_REV=$(echo "$VIBE_PRE" | grep -o '[0-9][0-9]*' | sed -n 2p)
   # ★ A release candidate numbers ABOVE every beta (b1..b49 = 1..49, rc1 = 51): "rc1" alone gave 1 —
   #   below B20's 109920, so RC1 would have looked older than the beta it replaces.
   case "$VIBE_PRE" in rc*) VIBE_PRE_N=$((50 + VIBE_PRE_N)) ;; esac
   VIBE_BUILD=$((VIBE_BUILD - 100 + VIBE_PRE_N))
+  [ -n "$VIBE_PRE_REV" ] && VIBE_BUILD="$VIBE_BUILD.$VIBE_PRE_REV"   # "120003.2": CFBundleVersion takes dotted integers
   echo "==> pre-release $VIBE_PRE"
 fi
 echo "==> build $VIBE_BUILD (derived from $VIBE_VER)"
@@ -157,6 +160,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
        GitHub release disagreed with the product (2026-08-11). -->
   <key>CFBundleShortVersionString</key><string>${VIBE_VER}</string>
   <key>CFBundleVersion</key>           <string>${VIBE_BUILD}</string>
+  <!-- ★★★ 103-2 the full release name the updater orders by (MacUpdate / UpdateChecker.releaseKey) -->
+  <key>VibeReleaseTag</key>            <string>${VIBE_VER}${VIBE_PRE:+-$VIBE_PRE}</string>
   <key>LSMinimumSystemVersion</key>    <string>${MACOS_MIN}</string>
   <!-- Menu-bar resident: no Dock icon, no window on launch. -->
   <key>LSUIElement</key>               <true/>
