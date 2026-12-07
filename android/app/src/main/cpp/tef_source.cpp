@@ -203,7 +203,7 @@ void TefSource::loop() {
             if (!t) { setProblem("the TEF's serial port: " + err); continue; }
             { std::lock_guard<std::mutex> lk(wmtx_); tr_ = std::move(t); }
             TLOG("serial %s open (DTR/RTS released) — saying hello", cfg_.port.c_str());
-            setProblem("the TEF receiver is not answering on " + cfg_.port);
+            setProblem("the TEF receiver is not answering on " + cfg_.port + "." + tefonboard::kTefOtherProgram);   // ★★★ 103-2
             helloOk = false; lastHello = 0; lastRx = now; buf.clear();
         }
         // ── hello until it answers OK ──

@@ -50,6 +50,13 @@ inline std::string realPath(const std::string& p) {
 }
 
 /** Who has this device open — "vibeserver (pid 123)" — or "" (Linux /proc; elsewhere always ""). */
+/** ★★★ 103-2 — appended to every "the TEF did not answer" message (the probe here, the radio's status in tef_source.cpp). */
+inline constexpr const char* kTefOtherProgram =
+    " If XDR-GTK, FM-DX Webserver or any other program is connected to the TEF, close it and try again \xE2\x80\x94 only one "
+    "program can talk to it at a time, and VibeServer cannot see programs started by other users.";
+
+/** ★ Only finds a holder among the processes this server may see: under the package's unit (User=vibeserver,
+ *  ProtectProc=invisible) that is its own — a desktop user's XDR-GTK is invisible, hence kTefOtherProgram. */
 inline std::string heldBy(const std::string& dev) {
 #if defined(__linux__)
     const std::string want = realPath(dev);
@@ -223,6 +230,11 @@ inline std::string probeJson(const std::string& port) {
                                  "An ESP32 that resets as the port opens needs a few seconds \xE2\x80\x94 test again."
                     : garbage ? "Something answered, but not in XDR (" + sample.substr(0, 60) + "\xE2\x80\xA6) \xE2\x80\x94 another device, or the wrong baud rate."
                     : "It answered but never said OK to the XDR hello.";
+        // ★★★ 103-2 (Stuart 12-07, a user's first TEF: "otherwise TEF support is dead without an AI to set it up for you"):
+        //     the usual reason is a program the server CANNOT SEE — XDR-GTK or FM-DX Webserver run by the desktop user. The
+        //     unit's ProtectProc=invisible hides other users' processes, so heldBy() finds nothing and the TEF's answers go to
+        //     whichever program reads first. Say so, every time it fails.
+        why += kTefOtherProgram;
         return fail(why);
     }
     const bool fm = khz >= 64000;
