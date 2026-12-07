@@ -1119,7 +1119,7 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* Local SDR audio noise reduction — strength slider (0=off..20). */}
+          {/* Local SDR audio noise reduction — strength slider, 0 = off … 100 % (the web's percent; stored as level = % ÷ 5, 103-2). */}
           {onLocalNR && (
             <View style={[st.bwRow, askDim]}>
               <Text style={st.bwLabel}>NR</Text>
@@ -1127,9 +1127,9 @@ export default function AudioSheet({
               {/* ★★ (Stuart 12-04: "only the slider needs to flash") the Adaptive NR hint outlines the SLIDER alone */}
               <View style={st.bwSlider}>
                 <NavSlider style={{ flex: 1 }}
-                  minimumValue={0} maximumValue={20} step={1}
-                  value={localNR}
-                  onValueChange={(v: number) => onLocalNR?.(v)}
+                  minimumValue={0} maximumValue={100} step={1}
+                  value={Math.round(localNR * 5)}
+                  onValueChange={(v: number) => onLocalNR?.(v / 5)}
                   minimumTrackTintColor={localNR > 0 ? pt.gold.fill : C.track}
                   maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
                 {onNrAuto && (
@@ -1138,7 +1138,7 @@ export default function AudioSheet({
                                                        margin: -3, opacity: nrFlash }]} />
                 )}
               </View>
-              <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : String(localNR)}</Text>
+              <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : `${Math.round(localNR * 5)}%`}</Text>
             </View>
           )}
           {/* ★★★ ADAPTIVE NR — beside the NR slider: the slider becomes the most NR you want; the server backs off from it
@@ -1160,12 +1160,12 @@ export default function AudioSheet({
               <Text style={st.bwLabel}>NR</Text>
               <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
               <NavSlider style={st.bwSlider}
-                minimumValue={0} maximumValue={20} step={1}
-                value={dspB.nrLevel}
-                onValueChange={(v: number) => dspB.onNr(v)}
+                minimumValue={0} maximumValue={100} step={1}
+                value={Math.round(dspB.nrLevel * 5)}
+                onValueChange={(v: number) => dspB.onNr(v / 5)}
                 minimumTrackTintColor={dspB.nrLevel > 0 ? pt.gold.fill : C.track}
                 maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-              <Text style={st.bwVal}>{dspB.nrLevel <= 0 ? 'Off' : String(dspB.nrLevel)}</Text>
+              <Text style={st.bwVal}>{dspB.nrLevel <= 0 ? 'Off' : `${Math.round(dspB.nrLevel * 5)}%`}</Text>
             </View>
           )}
 

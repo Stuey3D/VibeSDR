@@ -118,11 +118,12 @@ function simulate(echo: boolean, rounds: number) {
 
 // ── 5. The app (src/services/vfoAB.ts): B's set from the watch state, its wire, its slider's exact inverse ──────────────
 {
-  // ★ the app's slider runs to 20: 1–12 the floor, 12–15 to 1.4 (as always), 15–20 on to 2.0 (the new NR, 2026-12-02) —
-  //   every level round-trips exactly, and levels ≤ 15 send exactly what they always did
-  for (let l = 0; l <= 20; l++) assert.strictEqual(nrLevelOfReport(l > 0, nrStrengthOfLevel(l)), l, `app level ${l} round trip`);
-  for (let l = 0; l <= 15; l++) assert.ok(Math.abs(nrStrengthOfLevel(l) - (l <= 12 ? l / 12 : 1 + ((l - 12) / 3) * 0.4)) < 1e-12,
-    `app level ${l} sends what it always sent`);
+  // ★★★ 103-2 the app's NR is the web's percent: level × 5 = %, the web's curve (vfoDsp nrStrength), every 1 % round-trips
+  const webStrength = (p: number) => (p <= 80 ? p / 80 : 1 + ((p - 80) / 20) * 1.0);
+  for (let p = 0; p <= 100; p++) {
+    assert.ok(Math.abs(nrStrengthOfLevel(p / 5) - webStrength(p)) < 1e-12, `app ${p} % sends the web's ${p} %`);
+    assert.ok(Math.abs(nrLevelOfReport(p > 0, nrStrengthOfLevel(p / 5)) * 5 - p) < 1e-9, `app ${p} % round trip`);
+  }
   assert.ok(Math.abs(nrStrengthOfLevel(20) - 2.0) < 1e-12, 'level 20 = strength 2.0');
   const status: TuneStatus = { frequency: 7074000, mode: 'usb', bandwidthLow: 100, bandwidthHigh: 2800 };
   const sent: Record<string, unknown>[] = [];
@@ -139,7 +140,7 @@ function simulate(echo: boolean, rounds: number) {
   assert.deepStrictEqual(ab.info().dspB, { nr: true, nrStrength: 0.75, notch: false, nbx: true });
   sent.length = 0;
   ab.setDspB({ nr: true, nrStrength: nrStrengthOfLevel(9) });
-  assert.deepStrictEqual(sent, [{ type: 'watch', id: 1, nr: true, nrStrength: 0.75 }]);
+  assert.deepStrictEqual(sent, [{ type: 'watch', id: 1, nr: true, nrStrength: nrStrengthOfLevel(9) }]);
   assert.deepStrictEqual(msgDspB({ notch: true }), { type: 'watch', id: 1, notch: true });
   ok('app: B\'s set appears only when the server reports B\'s DSP; it sends {"type":"watch","id":1,…}; level ⟷ strength exact');
 

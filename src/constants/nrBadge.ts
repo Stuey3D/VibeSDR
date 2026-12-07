@@ -22,7 +22,7 @@ export const isServerBlanker = (filter: string) => /blank/i.test(String(filter ?
 export function nrBadgeText(o: { serverNr: boolean; level: number; adaptive: boolean; live: number }): string {
   if (o.serverNr) return SERVER_NR;
   if (o.level <= 0) return '';
-  return o.adaptive && o.live >= 0 ? `NR${o.live}` : `NR${o.level * 5}`;
+  return o.adaptive && o.live >= 0 ? `NR${o.live}` : `NR${Math.round(o.level * 5)}`;
 }
 
 /** ★★ THE NARROW-ROW RULE (b101 12-02, "trim the fat"): the widest badge a level can make — the room a row must find for

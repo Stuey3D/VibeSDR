@@ -2555,7 +2555,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const t = setInterval(() => {
       const live = (hwClient()?.nrLive?.() ?? NaN);
       if (!Number.isFinite(live)) { if (shown !== -1) { shown = -1; setHwNrLive(-1); } return; }
-      const pct = Math.min(nrLevelOfReport(true, live), hwNrLevel) * 5;   // ★★★ never above the slider (its maximum)
+      const pct = Math.round(Math.min(nrLevelOfReport(true, live), hwNrLevel) * 5);   // ★★★ never above the slider (its maximum)
       const now = Date.now();
       if (shown < 0 || Math.abs(pct - shown) >= 5) { shown = pct; pend = -1; setHwNrLive(pct); return; }
       if (pct === shown) { pend = -1; return; }

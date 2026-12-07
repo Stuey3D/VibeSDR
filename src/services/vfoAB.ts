@@ -58,14 +58,21 @@ export interface WatchChan {
  *     always have. 15–20 used to be clamped at 1.4, so the slider's top quarter did nothing (Stuart, 2026-12-02); it now
  *     runs on to 2.0, which the new NR (vibedsp/voice_clean) takes deeper. An OLD server clamps it to 1.4, i.e. behaves
  *     as today; an old client never sends more than 1.4. */
+/* ★★★ 103-2 (Stuart 12-07: "the NR scale in the app is out of 20 not the 0-100 … the badge says it in the 0-100 scale"):
+ *  the app's NR IS THE WEB'S PERCENT. The level stays the app's stored unit (0–20, now in 0.2 steps = 1 %) so saved
+ *  settings and the on-device NR keep their meaning, but level × 5 is the web's percent EXACTLY (vfoDsp.ts nrStrength /
+ *  nrPercent): 75 % on the app sends what 75 % on the web sends, and the NR75 badge means the same on both. ★ A saved app
+ *  level above 12 now sends a little less than before (15 was 1.4, now 0.9375 — web 75 %): one curve, no second meaning. */
 export function nrStrengthOfLevel(level: number): number {
-  const l = Math.max(0, Math.min(20, level));
-  return l <= 12 ? l / 12 : l <= 15 ? 1 + ((l - 12) / 3) * 0.4 : 1.4 + ((l - 15) / 5) * 0.6;
+  const p = Math.max(0, Math.min(100, level * 5));
+  return p <= 80 ? p / 80 : 1 + ((p - 80) / 20) * 1.0;
 }
+/** The exact inverse (to the 1 % step): a report paints the slider where the web would paint it. */
 export function nrLevelOfReport(on: boolean, strength: number | undefined): number {
   if (!on) return 0;
   const s = typeof strength === 'number' && Number.isFinite(strength) ? Math.max(0, Math.min(2.0, strength)) : 0.5;
-  return Math.max(1, Math.min(20, Math.round(s <= 1 ? s * 12 : s <= 1.4 ? 12 + ((s - 1) / 0.4) * 3 : 15 + ((s - 1.4) / 0.6) * 5)));
+  const pct = Math.round(s <= 1 ? s * 80 : 80 + (s - 1) * 20);
+  return Math.max(1, Math.min(100, pct)) / 5;
 }
 
 /** ★★★ beta93 VFO B's own NR / notch / blanker, as reported (VfoABInfo.dspB). */
