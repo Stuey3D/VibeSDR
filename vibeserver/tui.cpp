@@ -278,16 +278,36 @@ bool runWizard(vsconfig::Config& cfg, std::vector<vibe::DetectedRadio>& radios,
         if (serve.size() != radios.size()) serve.assign(radios.size(), true);
 
         if (radios.empty()) {
+            /* ★★★ 103-2 A TEF6686 OWNER MUST GET PAST THIS (Stuart 12-07, Listen Amateur: a Pi with only a TEF sat on "No
+             *  radio detected" for good). A TEF is ADDED in the browser, never detected — its CH340 serial port could be
+             *  anything (vibe_setup_page.h "+ ADD A TEF6686 RECEIVER") — so this screen could never see it, and it refused
+             *  to go on. Where a USB serial port exists, `t` carries on with no SDR ticked: the password and the service as
+             *  usual, then the browser's Setup page adds the TEF (a server with no radio ready shows SERVER ADMIN). */
+            std::string serialPort;
+            for (const char* pat : { "/dev/ttyUSB", "/dev/ttyACM" })
+                for (int n = 0; n < 8 && serialPort.empty(); n++) {
+                    const std::string dev = std::string(pat) + std::to_string(n);
+                    if (::access(dev.c_str(), F_OK) == 0) serialPort = dev;
+                }
             message(4, 2, "No radio detected.");
             mvprintw(6, 2, "Plug an SDR into this machine, then press  r  to look again.");
             // ★ V12: the USRP is named only where this build can drive one (amd64 / arm64) — never offered on a Pi 2.
             mvprintw(7, 2, vibe::UsrpSource::compiledIn()
                 ? "Supported: RTL-SDR, Airspy HF+, Airspy R2/Mini, SDRplay RSP, HackRF, Ettus USRP B2xx (experimental)."
                 : "Supported: RTL-SDR, Airspy HF+, Airspy R2/Mini, SDRplay RSP, HackRF.");
-            attron(A_BOLD); mvprintw(9, 2, "r = look again    q = quit"); attroff(A_BOLD);
+            mvprintw(8, 2, "A TEF6686 receiver is not detected here: it is added in the browser's Setup page.");
+            if (!serialPort.empty()) {
+                attron(COLOR_PAIR(1));
+                mvprintw(10, 2, "USB serial port found: %s — a TEF6686?  Press  t  to carry on and add it in the browser.", serialPort.c_str());
+                attroff(COLOR_PAIR(1));
+            }
+            attron(A_BOLD);
+            mvprintw(12, 2, serialPort.empty() ? "r = look again    q = quit" : "t = carry on (TEF6686)    r = look again    q = quit");
+            attroff(A_BOLD);
             refresh();
             int c = getch();
             if (c == 'q') return false;
+            if ((c == 't' || c == 'T') && !serialPort.empty()) { serve.clear(); break; }   // ★ no SDR; the TEF is added in the browser
             continue;                      // ★ Never proceed to a server that cannot receive.
         }
 
