@@ -18,7 +18,7 @@
  *  ★ No dead controls (AGENTS.md): a card with nothing in it is not offered; RATE with one source is a reading.
  */
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path, Circle, SvgXml } from 'react-native-svg';
@@ -347,9 +347,14 @@ export default function MapChrome(p: MapChromeProps) {
    *  every piece is placed at its box, which is inside the safe rectangle — nothing drawn under a bar and padded in */
   const corner = (id: 'exit' | 'rate') => { const b = box(id); return { left: b.x, top: b.y, width: b.w, height: b.h }; };
   // ★ a piece's edge that no longer meets the glass (an inset between it and the bar) keeps its rim — a finished edge
-  const rimT = p.insets.top > 0 ? { borderTopWidth: 1 } : null;
-  const rimL = p.insets.left > 0 ? { borderLeftWidth: 1 } : null;
-  const rimR = p.insets.right > 0 ? { borderRightWidth: 1 } : null;
+  // ★★ b104 (GitHub #77, Stuart 12-08) ANDROID: the system bars are see-through (edge-to-edge), so the map ran under the
+  //   clock and the nav keys, and the ✕ / RATE pieces — square-topped, made to hang from a solid edge — hung from nothing.
+  //   A bar in the pieces' own ground fills each inset, sized from the phone's OWN insets (3-button nav tall, gesture nav
+  //   a sliver, none where there is no bar); the pieces meet it flush, so no rim on that edge. iOS keeps its glass.
+  const barred = Platform.OS === 'android';
+  const rimT = p.insets.top > 0 && !barred ? { borderTopWidth: 1 } : null;
+  const rimL = p.insets.left > 0 && !barred ? { borderLeftWidth: 1 } : null;
+  const rimR = p.insets.right > 0 && !barred ? { borderRightWidth: 1 } : null;
   const shapeOf = (side: 'T' | 'L' | 'R' | 'exit' | 'rate') => (g.short ? [s.tabShape, rimT]
     : side === 'exit' ? [s.exitCorner, rimT, rimL] : side === 'rate' ? [s.rateCorner, rimT, rimR]
       : side === 'R' ? [s.edgeR, rimR] : side === 'L' ? [s.edgeL, rimL] : [s.tabShape, rimT]);
@@ -359,6 +364,10 @@ export default function MapChrome(p: MapChromeProps) {
     <KCtx.Provider value={k}>
     <NavCtx.Provider value={nav.navCtx}>
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none" onTouchStart={() => { noteTouchInteraction(); if (card) idleArm(); }}>
+        {barred && p.insets.top > 0 && <View pointerEvents="none" style={[s.sysBar, { left: 0, right: 0, top: 0, height: p.insets.top }]} />}
+        {barred && p.insets.bottom > 0 && <View pointerEvents="none" style={[s.sysBar, { left: 0, right: 0, bottom: 0, height: p.insets.bottom }]} />}
+        {barred && p.insets.left > 0 && <View pointerEvents="none" style={[s.sysBar, { left: 0, top: 0, bottom: 0, width: p.insets.left }]} />}
+        {barred && p.insets.right > 0 && <View pointerEvents="none" style={[s.sysBar, { right: 0, top: 0, bottom: 0, width: p.insets.right }]} />}
         {/* ── the ✕ — the first tab / the top-left corner piece ── */}
         <NavRow>
           <ChipKey style={[s.exit, corner('exit'), ...shapeOf('exit'), p.exit.locked && s.dim]} words={p.exit.locked ? `${p.exit.words} — ${p.lockWhy}` : p.exit.words}
@@ -1292,6 +1301,7 @@ const RAW = {
   edgeR: { borderRightWidth: 0, borderTopLeftRadius: 12, borderBottomLeftRadius: 12 },
   tabShape: { borderTopWidth: 0, borderBottomLeftRadius: 10, borderBottomRightRadius: 10 },
   exit: { position: 'absolute', backgroundColor: C.redGround, borderColor: C.red, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  sysBar: { position: 'absolute', backgroundColor: C.ground },
   exitCorner: { borderTopWidth: 0, borderLeftWidth: 0, borderBottomRightRadius: 14 },
   exitX: { color: '#fff', fontSize: 20, fontWeight: '700' },
   rate: { position: 'absolute', backgroundColor: C.ground, borderColor: C.rim, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
