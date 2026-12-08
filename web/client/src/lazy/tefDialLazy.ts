@@ -330,21 +330,27 @@ export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean;
     const h = Math.max(1, Math.ceil(left / 3600));
     return `(L) local · DX Log learning, DX ${left > 0 ? `in ${h} h` : 'soon'}`;
   }
-  // ★ 12-08 the KEY to the labels' tags (Stuart: "a little legend … word it better and more compact")
-  return '(L) local · (DX n) DX, heard in n scans';
+  // ★ 12-08 the KEY to the labels' tags (Stuart: "a little legend … word it better and more compact"); n counts the
+  //   scanner's catches AND a listener's (vibe_dxscan.h noteListenerFm — at most one per 10 minutes a station)
+  return '(L) local · (DX n) DX, heard n times';
 }
 
 export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number; band: TefBand | null }
 /** ★★ The receiver's DX Log (GET /vibeserver/dxlog.json — the DX LOG view's request and gate), fetched while a TEF is shown
  *  and the server has one: at once, then every five minutes (the scanner works only while nobody listens), never under the
  *  page's floor, skipped while the tab is hidden. Returns the stop. */
+let dxSoonAt = 0;
 export function tefDxRun(o: { ok: () => boolean; url: () => string; floorMs: number; got: (d: TefDx) => void }): () => void {
   let last = 0, dead = false;
   const go = async () => {
     // ★★ 12-08 (Stuart: no bars after a reload) the page learns "this server has a DX Log" (hwinfo) AFTER this starts, so
     //    the first round used to find ok() false and wait the whole 5 minutes. Now it looks every 5 s until it has fetched,
     //    and then once every 5 minutes as before — never more often (the 11-24 Workers storm).
-    if (dead || !o.ok() || document.hidden || (last > 0 && Date.now() - last < Math.max(o.floorMs, 300_000))) return;
+    // ★ 12-08 …or once, ~30 s after a listener settles on a new station (tefLearnSeen): the server files a listener's catch
+    //   after 20 s of a held PI, and the dial should tag it then, not up to 5 minutes later. Never twice a minute.
+    const soon = dxSoonAt > 0 && Date.now() >= dxSoonAt && Date.now() - last >= 60_000;
+    if (dead || !o.ok() || document.hidden || (last > 0 && !soon && Date.now() - last < Math.max(o.floorMs, 300_000))) return;
+    if (soon) dxSoonAt = 0;
     last = Date.now();
     try {
       const r = await fetch(o.url(), { cache: 'no-store' });
@@ -371,6 +377,7 @@ export function tefLearnSeen(m: unknown, st: { freq: number } | null, refresh: (
   const key = st ? `${Math.round(st.freq / 1e4)}|${ps}` : '';
   if (ps.length < 2 || /[?_]/.test(ps) || key === learnKey) return;
   learnKey = key;
+  dxSoonAt = Date.now() + 30_000;   // ★ 12-08 and the DX Log again — a listener's catch is a DX spot too (tefDxRun)
   if (learnTimer != null) clearTimeout(learnTimer);
   learnTimer = window.setTimeout(() => { learnTimer = null; refresh(); }, 8000);
 }

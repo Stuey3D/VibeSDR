@@ -73,6 +73,7 @@ static constexpr int    kLocalMinVisitsBootstrap = 3;   // a baseline local must
  *  reads a weak stereo station well under the listener's figure. The skirt / image / intermod rules still mark a pilot
  *  that belongs to a stronger neighbour as Suspect. */
 static constexpr float  kFmNoRdsMonoSnr  = 25.0f;   // …or, mono, this far (a hi-fi tuner's stop level, over any local's skirt)
+static constexpr int64_t kListenCountSec = 600;   // ★ 12-08 a listener's hearing counts at most once per 10 min a station
 static constexpr int    kFmMinGroups  = 3;      // ★ brief §6: PI in at least 3 CRC-valid groups within one dwell
 static constexpr double kFmBandLoHz   = 87.5e6, kFmBandHiHz = 108.0e6;
 
@@ -303,6 +304,7 @@ struct Entry {
     int      dcKhz = 0, halfKhz = 0;     // ★ the capture it was last heard in (its DC and half-width) — the image check
     std::string psLast;
     std::vector<std::string> psVariants;
+    int64_t  listenCounted = 0;           // ★ 12-08 when a LISTENER's hearing last counted (runtime only — noteListenerFm)
     bool     stereo = false;              // ★ a pilot was locked when it was heard (shown for a station with no RDS)
     // DAB
     int      block = -1;
@@ -585,9 +587,21 @@ public:
             }
             if (now - e.lastHeard >= 60) { e.lastHeard = now; changed = true; }   // ★ heard now (a minute's grain: no churn)
         };
+        /* ★★ 12-08 (Stuart: "a user listening to a station that hasn't been saved to the DX Log as a local — that is a DX spot
+         *  and should be logged regardless of whether a scan picked it up or a user listening got it"): a listener's catch
+         *  COUNTS like a scan's — timesHeard, the opening, the alert — once per kListenCountSec, so an evening on one
+         *  station is a handful of hearings, not one a minute. (Before, a known entry only had its lastHeard touched.) */
+        auto counted = [&](Entry& e) {
+            if (now - e.listenCounted < kListenCountSec) return;
+            e.listenCounted = now;
+            VisitResult vr;
+            heardOne(e, false, -200.0f, 0.0f, now, {}, vr, sweepsFm_);
+            changed = true;
+        };
         const std::string k = fmKey(pi, khz);
         if (auto it = byKey_.find(k); it != byKey_.end()) {
             name(entries_[it->second]);
+            counted(entries_[it->second]);
         } else if (auto z = byKey_.find(fmKey(0, khz)); z != byKey_.end()) {
             // ★ the unnamed entry IS this station: same id, row, history — now with its PI, and judged again with it
             Entry e = entries_[z->second];
@@ -600,6 +614,7 @@ public:
                 else if (e.cls == Cls::Suspect) { e.cls = bootstrapping(now) ? Cls::Provisional : Cls::Dx; e.suspectWhy.clear(); }
             }
             entries_[e.id] = e; byKey_[k] = e.id;
+            counted(entries_[e.id]);
             changed = news = true;
         } else {
             if (!makeRoom()) return 0;
@@ -612,6 +627,7 @@ public:
             entries_[e.id] = e; byKey_[k] = e.id;
             VisitResult vr;
             heardOne(entries_[e.id], true, -200.0f, 0.0f, now, {}, vr, sweepsFm_);
+            entries_[e.id].listenCounted = now;
             changed = news = true;
         }
         if (changed) dirty_ = true;

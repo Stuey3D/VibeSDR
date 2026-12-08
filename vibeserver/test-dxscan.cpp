@@ -122,14 +122,20 @@ int main() {
         ok(z && z->cls == Cls::Dx, "a weak pilot with no RDS: DX, PI 0000");
         ok(log.noteListenerFm(99300, 0xC717, "", t + 60) == 2, "★ the listener's held PI is news (2)");
         const Entry* n = log.findKey(fmKey(0xC717, 99300));
-        ok(n && !log.findKey(fmKey(0, 99300)) && n->id == zid && n->firstHeard == zFirst && n->timesHeard == zHeard && n->cls == Cls::Dx && n->stereo,
-           "★ the PI 0000 entry BECOMES PI C717 — same row, first heard, times heard, stereo and class kept");
+        ok(n && !log.findKey(fmKey(0, 99300)) && n->id == zid && n->firstHeard == zFirst && n->timesHeard == zHeard + 1 && n->cls == Cls::Dx && n->stereo,
+           "★ the PI 0000 entry BECOMES PI C717 — same row, first heard, stereo and class kept; the listener's catch COUNTS (+1)");
         ok(log.noteListenerFm(99300, 0xC717, "BBC 3CR", t + 90) == 2 && log.findKey(fmKey(0xC717, 99300))->psLast == "BBC 3CR",
            "★ then its settled name: BBC 3CR");
         ok(log.noteListenerFm(99300, 0xC717, "BBC 3CR", t + 100) == 0, "the same again within the minute: nothing (no churn)");
         ok(log.noteListenerFm(99300, 0xC717, "BBC 3CR", t + 200) == 1 && log.findKey(fmKey(0xC717, 99300))->lastHeard == t + 200,
            "a minute on: only \"heard now\" moves (1)");
-        ok(log.findKey(fmKey(0xC717, 99300))->timesHeard == zHeard, "★ a listener is not a sweep: times heard (presence) untouched");
+        ok(log.findKey(fmKey(0xC717, 99300))->timesHeard == zHeard + 1, "★ 12-08 a listener's catch counts ONCE per 10 min (still +1 at 2 min)");
+        ok(log.findKey(fmKey(0xC717, 99300))->cls == Cls::Dx, "…and the class stays the sweeps' (DX)");
+        log.noteListenerFm(99300, 0xC717, "BBC 3CR", t + 60 + 600);
+        ok(log.findKey(fmKey(0xC717, 99300))->timesHeard == zHeard + 2, "★ 12-08 ten minutes on: a second hearing (+2)");
+        for (int i = 0; i < 6 * 24; ++i) log.noteListenerFm(99300, 0xC717, "BBC 3CR", t + 700 + i * 600);
+        ok(log.findKey(fmKey(0xC717, 99300))->cls == Cls::Dx,
+           "★★ a day of a listener on it NEVER makes it Local — only the sweeps' presence does");
         // a station the log never had: filed and alerted like a sweep's new DX
         const uint32_t a0 = log.alertSeq();
         ok(log.noteListenerFm(97200, 0xC7A2, "Smooth", t + 300) == 2, "a station the log has never seen (97.2 Smooth) is news");
