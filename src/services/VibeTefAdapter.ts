@@ -14,6 +14,7 @@ import { VibeServerAdapter } from './VibeServerAdapter';
 import { VibeServerClient } from './VibeServerClient';
 import { DecoderClient } from './DecoderClient';
 import type { BackendCallbacks, BackendKind } from './SDRBackend';
+import type { SDRMode } from './UberSDRClient';
 import { resolveStationIso, receiverIso } from './rdsCountry';
 import { antennaOwnerLocked } from '../utils/ownerOnly';
 import {
@@ -43,6 +44,20 @@ class TefVibeClient extends VibeServerClient {
   }
   /** `{"type":"tef_control", …}` — the receiver's own controls, by name (the web's sendTefControl). */
   tefControl(f: Record<string, unknown>): boolean { return this.sendSpectrum({ type: 'tef_control', ...f }); }
+  /** ★★★ 103-6 THE TUNE GOES ON THE SPECTRUM SOCKET (Stuart 12-08: "TEF is correctly showing 1 connection … but tuning
+   *  commands not working"). On a VibeServer the app's tune door is LocalAudioPlayer: its `frequency` prop changes and the
+   *  pump says `tune` (Vibe.sendLocalTune). The client's own tune() hands it to VibePowerModule.sendTuneCommand, which on
+   *  iOS writes to the UBERSDR audio socket — absent here, so it is dropped in silence; the receiver screen never notices
+   *  because the player's prop carries it. The TEF page pins that prop at 0 (it must never assert a dial), so NOTHING
+   *  reached the radio: the Beast logged eq / notch / nbx from the app and not one tune in two hours.
+   *  ★ Sent where every other TEF control already goes and arrives: the server reads both sockets through the same
+   *    clientFrame (pace, ask before tuning, owner lock) into tefControl. super.tune() still runs first, so every rule on
+   *    this side (ask gate, owner lock, the optimistic readout) is unchanged — the tune is said only if it passed them. */
+  tune(frequency: number, mode?: SDRMode, opts?: { recenter?: boolean }) {
+    const before = this.localTunes;
+    super.tune(frequency, mode, opts);
+    if (this.localTunes !== before && frequency > 0) this.sendSpectrum({ type: 'tune', frequency, mode: mode ?? (frequency < 30_000_000 ? 'am' : 'wfm') });
+  }
 }
 
 export class VibeTefAdapter extends VibeServerAdapter {

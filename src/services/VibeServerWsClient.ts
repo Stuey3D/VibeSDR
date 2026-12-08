@@ -590,6 +590,7 @@ export abstract class VibeServerWsClient {
     if (this.dabHeld || this.adsbHeld || this.ismHeld || this.ndbHeld || this.vormapHeld || this.aisHeld) return;   // ★ see dabHeld — the multiplex IS the tuning
     const prevFreq = this.status.frequency;   // ★ read BEFORE it is overwritten — see sameSpot below
     this.lastLocalTuneAt = Date.now();   // ★ so the server's echo is not read as somebody else
+    this.localTunes++;                   // ★ 103-6: a tune that passed every gate (VibeTefAdapter's TefVibeClient reads it)
     this._armTuneSettleAsk();
     if (frequency) this.status.frequency = frequency;
     if (mode)      this._adoptMode(mode);      // ★ the passband travels with it — see _adoptMode
@@ -1806,6 +1807,8 @@ export abstract class VibeServerWsClient {
   /** When this client last tuned itself — so the server's echo of our own tune is not mistaken
    *  for another listener moving a shared dial. */
   private lastLocalTuneAt = 0;
+  /** ★ Counts the tunes that passed the gates in tune() — a subclass learns "it went" without re-running askBlocked. */
+  protected localTunes = 0;
   /** ★★★ A WHOLE-RADIO MODE (DAB, ADS-B, ISM, NDB, AIS, sondes) or a SATELLITE pick / drop HANDS THE DIAL TO THE SERVER —
    *  the request is the person's, the frequency that follows is the server's. So the 1.5 s echo window of a tune just
    *  before it must not swallow the config that carries it: that config is sent ONCE, on the change, and a skipped one
