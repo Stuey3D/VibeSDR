@@ -866,6 +866,35 @@ static std::string vsDataDir() {
     return cached;
 }
 
+/** ★★★ THE GALLERY'S FOLDER (Stuart 12-08: "can we make the gallery folder a no index folder on install?"). On a Mac,
+ *  Spotlight imports every picture the decoders write (WEFAX, SSTV, APT…) and hands each to mediaanalysisd, which ran
+ *  at 90–200 % of a core on the Air for as long as VibeServer was writing — it stopped when VibeServer quit. A folder
+ *  whose name ends in ".noindex" is skipped by Spotlight, with no root and no setting to change, so on macOS the gallery
+ *  lives in "gallery.noindex". An existing "gallery" is RENAMED once (atomic; whichever process starts first does it,
+ *  the rest find the new name) — nothing is copied or lost. If the rename cannot be done, the old folder is used as
+ *  before. Every other platform keeps "gallery". */
+static std::string vsGalleryDir() {
+#if defined(__APPLE__)
+    static std::mutex mu;
+    static std::string cached;
+    std::lock_guard<std::mutex> lk(mu);
+    if (!cached.empty()) return cached;
+    const std::string oldDir = vsDataDir() + "/gallery", newDir = vsDataDir() + "/gallery.noindex";
+    struct stat st{};
+    const bool haveNew = ::stat(newDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    const bool haveOld = ::stat(oldDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    if (!haveNew && haveOld && std::rename(oldDir.c_str(), newDir.c_str()) != 0 &&
+        !(::stat(newDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode))) {   // ★ another process may have just done it
+        std::fprintf(stderr, "VibeServer: gallery left at %s (could not rename it to gallery.noindex)\n", oldDir.c_str());
+        return cached = oldDir;
+    }
+    if (!haveNew && haveOld) std::fprintf(stderr, "VibeServer: gallery moved to %s (Spotlight skips it)\n", newDir.c_str());
+    return cached = newDir;
+#else
+    return vsDataDir() + "/gallery";
+#endif
+}
+
 static std::string handoffDir() {
     auto usable = [](const std::string& d) {
         ::mkdir(d.c_str(), 0700);
@@ -3793,7 +3822,7 @@ int main(int argc, char** argv) {
             /* ★★ V12 THE GALLERY'S DISK — the setup page shows the space LEFT beside the size the owner sets (Stuart:
              *  "showing the REMAINING disk/SD space beside it"), and what the gallery holds now. */
             {
-                const std::string gdir = vsDataDir() + "/gallery";
+                const std::string gdir = vsGalleryDir();
                 char b[160];
                 std::snprintf(b, sizeof b, ",\"galleryFreeBytes\":%llu,\"galleryUsedBytes\":%llu",
                               (unsigned long long)vibe::gallery::Store::freeBytesAt(vsDataDir()),
@@ -4085,7 +4114,7 @@ int main(int argc, char** argv) {
             if (!vsconfig::saveServer(g_configPath, next, err)) return false;
             g_serverConfig = next;
             // ★★ V12 the gallery is the machine's — every process applies it from the saved file.
-            LocalSdrShim::setGallery(vsDataDir() + "/gallery", next.galleryMb, next.galleryPublic, next.gallerySaveLive);
+            LocalSdrShim::setGallery(vsGalleryDir(), next.galleryMb, next.galleryPublic, next.gallerySaveLive);
             LocalSdrShim::setCommunityMap(next.communityMap);   // ★★ V12 beta94 the community map (the radios re-read the file)
             LocalSdrShim::setLandingLinks(next.landingLinks, next.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setAirSeaViewers(next.mapViewers, next.mapTimeMin);   // ★★ V12 beta96 the standalone AIR & SEA map's limits, live
@@ -6381,7 +6410,7 @@ int main(int argc, char** argv) {
                 }
                 LocalSdrShim::setGallery(vsDataDir() + "/handheld/gallery-index", mb, true, true);
             } else
-            LocalSdrShim::setGallery(vsDataDir() + "/gallery", o.galleryMb >= 0 ? o.galleryMb : g_serverConfig.galleryMb,
+            LocalSdrShim::setGallery(vsGalleryDir(), o.galleryMb >= 0 ? o.galleryMb : g_serverConfig.galleryMb,
                                      g_serverConfig.galleryPublic, g_serverConfig.gallerySaveLive);
             LocalSdrShim::setCommunityMap(g_serverConfig.communityMap);   // ★★ V12 beta94 the community map — off unless the owner says
             applyHeatRule(g_serverConfig);   // ★★★ b101 the owner's heat rule (Setup › CPU)
@@ -7160,7 +7189,7 @@ int main(int argc, char** argv) {
                             const std::string gk = std::to_string(fresh.galleryMb) + (fresh.galleryPublic ? "p" : "-") + (fresh.gallerySaveLive ? "l" : "-");
                             if (gk != lastGallery) {
                                 if (!lastGallery.empty())
-                                    LocalSdrShim::setGallery(vsDataDir() + "/gallery", o.galleryMb >= 0 ? o.galleryMb : fresh.galleryMb,
+                                    LocalSdrShim::setGallery(vsGalleryDir(), o.galleryMb >= 0 ? o.galleryMb : fresh.galleryMb,
                                                              fresh.galleryPublic, fresh.gallerySaveLive);
                                 lastGallery = gk;
                             }
