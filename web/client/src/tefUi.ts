@@ -190,9 +190,9 @@ function syncColourRows(on: boolean) {
   const bc = document.getElementById('tefBarColor') as HTMLInputElement | null;
   if (bc && bc.dataset.unset) bc.value = TEF_BAR_DEFAULT;
   // ★ the text colours' unset rows show what the name / radiotext are drawn in now
-  for (const [id, cls] of [['tefPsColor', 'tefPs'], ['tefRtColor', 'tefRt']] as const) {
+  for (const [id, cls] of [['tefPsColor', '.tefRds .ps .v'], ['tefRtColor', '.tefRds .v']] as const) {
     const e = document.getElementById(id) as HTMLInputElement | null;
-    const t = root?.querySelector('.' + cls) as HTMLElement | null;
+    const t = root?.querySelector(cls) as HTMLElement | null;
     if (e && e.dataset.unset && t) { const h = hexRgb(cssHex(getComputedStyle(t).color)); if (h) e.value = '#' + h.map((v) => v.toString(16).padStart(2, '0')).join(''); }
   }
 }
@@ -312,9 +312,7 @@ body.tef .mrow:has(#specRatio, #vfoGlow, #vfoFrost, #ppm, #biasT, #agc, #dsSeg),
 body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand,
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
-#tefView .tefTop{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-#tefView .tefTop,#tefView .tefRt{display:none}
-#tefView .tefPs{font:600 clamp(20px,3.4vw,38px)/1 var(--mono,ui-monospace,monospace);color:var(--tef-ps,var(--btn-active-tx));min-width:8ch;white-space:pre}
+#tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)))}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
 #tefView .tefLogo{height:clamp(90px,9vw,150px);max-width:clamp(180px,20vw,320px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
@@ -328,7 +326,6 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .k{color:var(--text-dim);font-size:11px;display:block}
 #tefView .tefRds .v{color:var(--tef-rt,var(--btn-text));word-break:break-word}
 #tefView .tefRds .wide{grid-column:1/-1}
-#tefView .tefRt{font:500 clamp(14px,1.8vw,19px)/1.3 ui-monospace,monospace;color:var(--tef-rt,var(--freq));min-height:1.3em}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
 `;
 
@@ -341,7 +338,7 @@ function btn(label: string, on: () => void, title?: string): HTMLButtonElement {
 }
 
 let ui: {
-  freq: HTMLElement; ps: HTMLElement; chips: HTMLElement; logo: HTMLImageElement; rt: HTMLElement; why: HTMLElement;
+  logo: HTMLImageElement; why: HTMLElement;
   rdsGrid: HTMLElement;
 } | null = null;
 
@@ -350,25 +347,19 @@ function build(parent: HTMLElement) {
     const s = el('style'); s.id = 'tefStyle'; s.textContent = STYLE; document.head.appendChild(s);
   }
   root = el('div'); root.id = 'tefView';
-  const top = el('div', 'tefTop');
-  const freq = el('div', 'tefFreq');
-  const ps = el('div', 'tefPs');
-  const chips = el('div', 'tefChips');
   const logo = el('img', 'tefLogo'); logo.alt = ''; logo.hidden = true;
   // ★★ b103 (Stuart 12-07: "logo only in the VTS"): shown once it has DECODED, hidden on a failure — the VTS's rule
   logo.onload = () => { logo.hidden = false; };
   logo.onerror = () => { logo.hidden = true; };
-  top.append(ps, chips);   // ★ the frequency is the deck's own big readout (the deck stays as on every radio)
-  const rt = el('div', 'tefRt');
   dial = el('canvas', 'tefDial');
   sa = el('canvas', 'tefSa');
   const why = el('div', 'tefWhy');
   const rdsGrid = el('div', 'tefRds');
   const rdsSec = el('div', 'tefRdsSec');
   rdsSec.append(rdsGrid, logo);
-  root.append(dial, top, rt, sa, why, rdsSec);
+  root.append(dial, sa, why, rdsSec);
   parent.appendChild(root);
-  ui = { freq, ps, chips, logo, rt, why, rdsGrid };
+  ui = { logo, why, rdsGrid };
   tefLogoWant = '';   // a new <img>: the next paint loads it
   wireDial(dial);
   window.addEventListener('resize', layout);
@@ -563,30 +554,7 @@ function sText(db: number): string {
 
 function renderReadout() {
   if (!ui || !st) return;
-  const f = fmtFreq(st.freq);
-  ui.freq.innerHTML = '';
-  ui.freq.append(document.createTextNode(f.v), Object.assign(el('small'), { textContent: f.u }));
-  const ps = st.fm && rds ? rds.ps : '';
-  // ★★ b103 (Stuart 12-06, 648 kHz read "MW"): on AM there is no RDS, so the big name is the station the dial names on this
-  //    channel — a bookmark (Radio Caroline) before EiBi's on-air schedule — and only the band when nothing is known
-  const amName = st.fm ? '' : (stationsInView(st.freq - 1500, st.freq + 1500)
-    .filter((x) => chanKey(x.hz) === chanKey(st!.freq)).sort((a, b) => a.prio - b.prio)[0]?.name ?? '');
-  ui.ps.textContent = ps || (st.fm ? '' : amName || bandOf(st.freq).id);
-  ui.rt.textContent = st.fm && rds ? rds.rt : '';
-  const chips: Array<[string, boolean, string?]> = [
-    [st.fm ? 'FM' : 'AM', true],
-    // ★★ b103: stereo pilot and RDS are FM's — on AM they are not drawn at all (hidden, never greyed: AGENTS.md)
-    ...(st.fm ? [
-      // ★★ b103 the receiver's pilot flag OR the stereo measured in the audio (never while forced mono)
-      // ★★ b103 the receiver's pilot flag OR the stereo measured in the audio (never while forced mono) — and only on a
-      //    real carrier (≥ 10 dBf, ultrasonic noise ≤ 14 %): the DP-666's flag stuck at STEREO on pure noise (Stuart 12-07)
-      ['ST', carrierOk(st) && (st.stereo || (!st.mono && audioStereo)), st.stereo ? 'Stereo pilot' : 'Stereo (measured in the audio)'],
-      ['RDS', st.pi >= 0, 'RDS'],
-      ['TP', !!rds && rds.tp === 1], ['TA', !!rds && rds.ta === 1]] as Array<[string, boolean, string?]> : []),
-    [levelKnown() ? sText(tefSDbOverS9(st.level, st.fm)) : 'S\u2014', levelKnown(), 'S-meter (IARU)'],
-  ];
-  ui.chips.textContent = '';
-  for (const [t, on, title] of chips) { const c = el('span', 'chip' + (on ? ' on' : ''), t); if (title) c.title = title; ui.chips.append(c); }
+  // ★ 12-08 the name / chips / radiotext rows are gone from the TEF screen (the VTS and the deck carry them)
   const why = !st.link ? (st.linkWhy || 'The TEF receiver is not answering') : st.audioProblem ? 'Audio: ' + st.audioProblem : '';
   ui.why.textContent = why;
   ui.why.hidden = !why;
@@ -616,7 +584,7 @@ function renderRds() {
   if (!st.fm) return;
   const r = rds;
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '');
-  add('PS', r?.ps ?? '');
+  add('PS', r?.ps ?? ''); g.lastElementChild!.classList.add('ps');   // ★ 12-08 the STATION NAME COLOUR's home now
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
   add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '—'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '—'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '—'}` : '');
   add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
@@ -844,7 +812,7 @@ function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
   const db = 10 * Math.log10(sd / md + 1e-12);
   sideDb += (db - sideDb) * 0.08;
   const want = audioStereo ? sideDb > -34 : sideDb > -24;
-  if (want !== audioStereo) { if (now - audioStereoAt > 1000) { audioStereo = want; audioStereoAt = now; } }
+  if (want !== audioStereo) { if (now - audioStereoAt > 1000) { audioStereo = want; audioStereoAt = now; stLight(); } }
   else audioStereoAt = now;
   sideAt = now;
   const sep = audioSep ? sideDb > -46 : sideDb > -40;
@@ -857,7 +825,9 @@ function carrierOk(st: { level: number; usn: number; carrier: boolean | null }):
 }
 /** The deck's stereo light on a TEF: the pilot (on a real carrier) AND separation in the audio, or plainly stereo audio alone. */
 export function tefStereoLit(pilot: boolean): boolean {
-  return audioStereo || (pilot && (audioSep || performance.now() - sideAt > 3000));
+  // ★ 12-08 (Stuart: one step up from Corby Radio, "takes ages to go even though it's just noise"): nothing lights without a
+  //   real carrier — the measured path had no such test, and the light repainted only when the pilot or separation flipped
+  return !!st && carrierOk(st) && (audioStereo || (pilot && (audioSep || performance.now() - sideAt > 3000)));
 }
 let pilotNow = false;
 function stLight() { document.getElementById('mStereo')?.classList.toggle('on', tefStereoLit(pilotNow)); }
@@ -989,7 +959,9 @@ export function tefOnStatus(m: Record<string, unknown>) {
   if (!caps) return;
   const prev = st;
   st = parseTefStatus(m);
-  if (st.stereo !== pilotNow) { pilotNow = st.stereo; stLight(); }
+  // a retune forgets the last station's stereo at once; every status repaints the light (carrier gone ⇒ dark)
+  if (prev && prev.freq !== st.freq) { sideDb = -99; audioStereo = audioSep = false; audioStereoAt = sepAt = 0; }
+  pilotNow = st.stereo; stLight();
   // ★ A drag in progress owns the needle until the receiver catches up.
   if (pendingTuneHz) st.freq = pendingTuneHz;
   if (!prev || prev.freq !== st.freq) { if (prev && Math.abs(prev.freq - st.freq) > 1) rds = null; }
