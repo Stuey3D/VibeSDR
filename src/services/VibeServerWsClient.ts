@@ -300,6 +300,8 @@ export abstract class VibeServerWsClient {
    *  setMode(), setBandwidth() and dab() refuse while it is set, and the screen is nudged. Never inferred here —
    *  only the server's word sets it, and an old server's silence leaves it false (docs/TUNING-ETIQUETTE.md). */
   protected tuneLocked = false;
+  /** ★★ 103-3 hwinfo radio.noSpectrum (a TEF6686): no spectrum frame will ever come — the frame watchdogs stand down. */
+  private noSpectrum = false;
   private askStateAskedAt = 0;
   /** ★ This socket is a signed-in admin (hwinfo.adminOk / the `admin` reply) — what an Icom's owner lock asks. */
   private adminOkNow = false;
@@ -2581,7 +2583,11 @@ export abstract class VibeServerWsClient {
 
     // 2. NO FIRST FRAME — the socket opened into a session that isn't there.
     // ★ …unless it is an Icom that has told us (hwinfo, on this socket) it is transmitting or off CI-V.
-    const icomSaysWhy = !!this.icom && (this.icom.tx || !this.icom.linkUp);
+    /* ★★★ 103-3 NOR A RADIO WITH NO SPECTRUM AT ALL (hwinfo radio.noSpectrum — a TEF6686: "no SPEC frame will ever
+     *  come"). This rule reopened its socket every 10 s, held to one reopen per 15 s window: the TEF screen churned
+     *  every 16 s, never settled on the room's count (ASK BEFORE TUNING, unknown) and could not tune (Stuart 12-08).
+     *  The pong timeout above still catches a dead link. */
+    const icomSaysWhy = (!!this.icom && (this.icom.tx || !this.icom.linkUp)) || this.noSpectrum;
     if (!icomSaysWhy && this.framesThisSocket === 0 && this.wsOpenedAt > 0 &&
         now - this.wsOpenedAt > NO_FIRST_FRAME_MS) {
       this.forceResubscribe('no-first-frame');
@@ -2593,7 +2599,7 @@ export abstract class VibeServerWsClient {
     //     is easily longer than 10 s) and has no sweeps to send while the radio is not answering on CI-V;
     //     both arrive as state (radio.tx / linkUp, the icom status line). Reopening the socket then fixes
     //     nothing and churns the session — the pong timeout above still catches a dead link.
-    const icomQuiet = !!this.icom && (this.icom.tx || !this.icom.linkUp);
+    const icomQuiet = (!!this.icom && (this.icom.tx || !this.icom.linkUp)) || this.noSpectrum;
     if (!icomQuiet && this.framesThisSocket > 0 && this.lastFrameAt > 0 &&
         now - this.lastFrameAt > this._staleLimitMs()) {
       this.forceResubscribe('frames-stale');
@@ -3357,6 +3363,7 @@ export abstract class VibeServerWsClient {
       // know yet must still be able to say what it is.
       if (msg.radio && typeof msg.radio === 'object') {
         this.icom = parseIcomRadio(msg.radio);
+        this.noSpectrum = (msg.radio as { noSpectrum?: unknown }).noSpectrum === true;   // ★★ 103-3 a TEF6686
         this.callbacks.onRadioCaps?.(msg.radio as RadioCaps);
       }
       // ★★ V12: may this listener scan Band III for DAB? Absent (an older server, a shared radio, UberSDR) = no SCAN key.

@@ -50,6 +50,8 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 103-4 (12-08, app only): VibeServerWsClient watchdog stands down on hwinfo radio.noSpectrum (a TEF).
+  { v: 'V12 (experimental)', detail: 'A TEF6686 ON A VIBESERVER STAYS CONNECTED. The app was waiting for a waterfall a TEF never sends, decided the connection had died, and reconnected every 16 seconds, so the screen never learned who else was listening and your tuning never reached the radio. It now knows a TEF has no waterfall and keeps the connection, so you can tune it.' },
   // ★★★ 103-3 (12-08, app only — Android + iOS): SDRScreen hands its session on to TunerScreen for a VibeServer TEF
   //    (vibeTef.session + handOnSession, no "leave") — one listener, never two.
   { v: 'V12 (experimental)', detail: 'A TEF6686 ON A VIBESERVER CAN BE TUNED FROM THE APP. Opening one made the app arrive as two listeners for a moment, so a radio set to ask before tuning locked you out of your own dial (YOU+1, and five minutes to wait with nobody there to answer), and one on a strict one-tab rule refused your sound. The app now arrives as one listener, so you can tune it as soon as it opens.' },
