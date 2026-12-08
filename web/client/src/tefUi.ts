@@ -63,6 +63,8 @@ export interface TefHost {
   pty?: (n: number) => string;
   /** ★ 12-08 the RDS quality meter into the PS row's key (lazy) */
   rdsq?: (key: HTMLElement, freq: number, groups: number, bad: number) => void;
+  /** ★ 12-08 the two quality figures as % + a coloured bar each (lazy) */
+  pctBars?: (v: HTMLElement, a: number, b: number) => void;
   band?: (g: CanvasRenderingContext2D, lo: number, hi: number, w: number, scaleY: number, rgb: [number, number, number],
           live: { hz: number; dbf: number } | null) => string | null;
   /** MENU › DISPLAY's BAND BARS COLOUR (its own layer); null = the default blue. */
@@ -593,6 +595,8 @@ function renderRds() {
   const dbm = tefDbm(st.level);
   add('SIGNAL', levelKnown() ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${dbm.toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '\u2014');
   add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '');
+  // ★★ 12-08 (Stuart) each figure gets a little green / amber / red bar: they change too fast to read as numbers (lazy)
+  if (st.wam >= 0) host?.pctBars?.(g.lastElementChild!.lastElementChild as HTMLElement, st.wam, st.usn);
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return;
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '');

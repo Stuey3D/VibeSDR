@@ -24505,6 +24505,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
       ($('tefBarMode') as HTMLSelectElement).value, getColorLUT(prefs().palette as string || DEFAULT_PALETTE)) ?? null,
     pty: (n) => tefDialMod.now()?.tefPtyName(n) ?? '',
     rdsq: (k, f, gr, b) => tefDialMod.now()?.tefRdsMeter(k, f, gr, b),
+    pctBars: (v, a, b) => tefDialMod.now()?.tefPctBars(v, a, b),
     bandKeep: (khz, dbf) => { if (tefDx?.band) tefDialMod.now()?.tefBandKeep(tefDx.band, khz, dbf, Date.now()); },
     names: (g, items, x, scaleY, tuned, bottom, rgb, ink, needle) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, tuned, bottom, rgb, ink, needle); },
     small: (g, w, h, ink, hint, dx, foot, fy) => { tefDialMod.now()?.tefSmallPrint(g, w, h, ink, hint, dx, foot, fy); },

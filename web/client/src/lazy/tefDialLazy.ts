@@ -354,3 +354,24 @@ export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad:
   m.title = `RDS quality ${Math.round(q * 100)} %`;
   key.append(m);
 }
+
+/** ★★ 12-08 (Stuart: "a little bar that goes green amber and red the higher it goes … those numbers change so quickly
+ *  it's hard to read them") — multipath / ultrasonic noise (AM: co-channel / noise) as "NN %" + a segmented bar each, the
+ *  number padded so it never shifts the bar. Green to 15 %, amber to 40 %, red above. */
+export function tefPctBars(v: HTMLElement, a: number, b: number): void {
+  if (!document.getElementById('tefPctStyle')) {
+    const s = document.createElement('style'); s.id = 'tefPctStyle';
+    s.textContent = '#tefView .pctb{display:inline-block;width:56px;height:8px;margin:0 12px 0 6px;vertical-align:middle;'
+      + 'background:linear-gradient(90deg,var(--c) calc(var(--q)*100%),rgba(255,255,255,.14) 0);'
+      + '-webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px)}';
+    document.head.appendChild(s);
+  }
+  v.textContent = '';
+  for (const n of [a, b]) {
+    const p = Math.max(0, Math.min(100, Math.round(n)));
+    const bar = document.createElement('i'); bar.className = 'pctb';
+    bar.style.setProperty('--q', String(p / 100));
+    bar.style.setProperty('--c', p <= 15 ? '#3fd45a' : p <= 40 ? '#ffb833' : '#ff4a3d');
+    v.append(`${String(p).padStart(3, '\u2007')} %`, bar);
+  }
+}
