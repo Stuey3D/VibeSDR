@@ -197,6 +197,28 @@ try {
       //   the address rule, exactly as with none.
       const [j1, j2] = await bothRadios(M, APP, 'bad!id', 'bad!id');
       ok(j1.result === 'in' && j2.result === o2.result, `an id the server ignores changes nothing ("${j2.result}")`);
+      // ★★★ 12-08 ONE SESSION WITH TWO SPECTRUM SOCKETS IS ONE LISTENER (Stuart, the Beast's TEF: "YOU + 1" with only the
+      //     app on it — the app had orphaned a spectrum socket of its own session; every server counted sockets). Once.
+      if (tag === 'nolimit') {
+        const count = async () => { try { const r = await fetch(`http://${lan}:${M.A.port}${M.A.prefix}/vibeserver.json`);
+                                          return (await r.json()).listeners; } catch { return -1; } };
+        const sid = id(), bid = id();
+        const one = await listen(APP, M.A, sid, bid);
+        await sleep(800);
+        const c1 = await count();
+        const dup = ws(M.A.port, M.A.prefix + APP.spec(sid, bid), lan);   // ★ the orphan: same session, a second socket
+        await waitFor(() => dup.txt.length > 0, 4000);
+        await sleep(800);
+        const c2 = await count();
+        ok(one.result === 'in' && c1 === 1 && c2 === 1, `★★★ a second spectrum socket of the SAME session is still one listener (${c1} → ${c2})`);
+        const other = await listen(APP, M.A, id(), id());
+        await sleep(800);
+        const c3 = await count();
+        ok(c3 === 2, `…and a second PERSON is two (${c3})`);
+        dup.close();
+        await leave(one, other);
+        await M.settle();
+      }
       // ★★★ 103-2 A SHARED RADIO HAS SEVERAL LISTENERS (Stuart 12-07, the Beast: refused on the RX888 as "already listening
       //     on TEF6686" 55 minutes after he left it — the record held only the LAST arrival, and a listener who stayed kept it
       //     alive). Someone stays on A; Stuart joins A, leaves, and must get B; the one still on A must still be refused B.

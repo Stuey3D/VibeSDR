@@ -15192,8 +15192,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  it does not keep background decoding at the listener budget. Published beside s_listenersCached. */
     static std::atomic<int> s_streamingCached;
     int specListenerCountLocked() {
-        int n = (specClient && specClient->isOpen()) ? 1 : 0;
-        for (auto& s : specExtra) if (s && s->isOpen()) ++n;
+        /* ★★★ 12-08 SPECTRUM SOCKETS ARE COUNTED BY SESSION TOO — one listener's two sockets are ONE person (Stuart, the
+         *  Beast's TEF: "YOU + 1" with only the app connected; it held a second, orphaned spectrum socket of the SAME
+         *  session, so ask before tuning locked the only listener out). Every app in the field gets this; the app's own
+         *  leak is fixed too (VibeServerWsClient._openSpectrumWs). A socket with no session is still counted alone. */
+        int n = 0;
+        std::set<std::string> specSessionsN;
+        {
+            auto noteN = [&](const std::shared_ptr<net::Socket>& sp) {
+                if (!sp || !sp->isOpen()) return;
+                auto it = sockSession.find(sp.get());
+                if (it != sockSession.end() && !it->second.empty()) specSessionsN.insert(it->second);
+                else ++n;
+            };
+            noteN(specClient);
+            for (auto& sp : specExtra) noteN(sp);
+        }
+        n += (int)specSessionsN.size();
         // ★★★ A LISTENER WHO HAS PUT THE APP IN THEIR POCKET IS STILL A LISTENER. Backgrounding
         //     the phone app CLOSES THE SPECTRUM SOCKET to save power and keeps the audio playing —
         //     so this count, which only ever saw spectrum sockets, dropped to zero and the radio

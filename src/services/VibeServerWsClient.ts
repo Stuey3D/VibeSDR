@@ -1953,6 +1953,18 @@ export abstract class VibeServerWsClient {
   private hadConfig = false;
   private _openSpectrumWs() {
     if (this.destroyed) return;
+    /* ★★★ 12-08 NEVER TWO SPECTRUM SOCKETS — THE ONE THIS REPLACES IS CLOSED FIRST (Stuart: the Beast's TEF said "YOU + 1"
+     *  with only the app on it; the Beast held FOUR sockets from the Mac — two of them spectrum — and all four went when
+     *  the app quit). Three paths open this socket: connect()'s 1 s timer, _reopenSequenced (after an await) and
+     *  forceResubscribe. Two of them overlapping left the first socket open and unreferenced — still pinging, so the
+     *  server never reaped it — and every server counts an open spectrum socket as a LISTENER: ask before tuning locked
+     *  the only person there out. Its close is a replaced socket's close, which onclose already ignores. */
+    const prev = this.spectrumWs;
+    if (prev) {
+      this.spectrumWs = null;
+      try { prev.close(); } catch { /* already dead */ }
+      this.dbg('a spectrum socket was still open — closed before opening its replacement');
+    }
     /* ★★★ A REOPEN CARRIES OUR OWN VFO BACK — ON A PER-LISTENER DIAL ONLY (2026-10-05).
      *  Only connect() ever set wantTune, so a socket reopened by a resume from background or an
      *  auto-reconnect held no memory: the server built the returning socket a fresh channel at
