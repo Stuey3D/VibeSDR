@@ -63,10 +63,18 @@ export interface TefHost {
           live: { hz: number; dbf: number } | null) => string | null;
   /** MENU › DISPLAY's BAND BARS COLOUR (its own layer); null = the default blue. */
   barColour?: () => string | null;
+  /** ★★ 12-08 keep a settled live reading on the chart (tefBandKeep) when the dial moves on. */
+  bandKeep?: (khz: number, dbf: number) => void;
+  /** ★★ 12-08 the VFO in the waterfall's acrylic + the tuned station over it (lazy/tefDialLazy tefVfoPaint); false = not loaded. */
+  /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
+  names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
+           scaleY: number, numY: number, topY: number, rgb: [number, number, number]) => void;
+  vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, loX: number, hiX: number, needle: string,
+         rgb: [number, number, number], name: string, tag: string) => boolean;
 }
 /** The bars' default — a colour of their own so the chart reads as a layer apart from the amber dial (Stuart 12-08). */
 export const TEF_BAR_DEFAULT = '#3a9fd8';
-let liveBar: { khz: number; dbf: number } | null = null;   // ★ the tuned channel's smoothed live level
+let liveBar: { khz: number; dbf: number; since: number } | null = null;   // ★ the tuned channel's smoothed live level + when the dial landed
 
 /** dB over S9 from the TEF's level, as the receiver's own screen converts it: dBm = dBµV − 10·log10(75) − 90, and the
  *  S line's level is dBµV + 10.875 (firmware comms.cpp / ShowSignalLevel unit 2). IARU S9: −93 dBm above 30 MHz,
@@ -653,7 +661,12 @@ function drawDial() {
    *  so the dial reads as a layer above the chart. The tuned channel's bar is the LIVE level, smoothed. */
   // ★ the tuned channel's live level, smoothed as the server smooths a listener's reading (vibe_tef_band.h kEma)
   const khz = Math.round(st.freq / 1e3);
-  liveBar = st.fm && st.level > -90 ? { khz, dbf: liveBar && liveBar.khz === khz ? liveBar.dbf + 0.3 * (st.level - liveBar.dbf) : st.level } : null;
+  const nowMs = Date.now();
+  // ★★ 12-08 a settled reading is KEPT on the chart when the dial moves on (tefBand.ts tefBandKeep — the server's 3 s rule)
+  if (liveBar && liveBar.khz !== khz && nowMs - liveBar.since >= 3000) host?.bandKeep?.(liveBar.khz, liveBar.dbf);
+  liveBar = st.fm && st.level > -90
+    ? (liveBar && liveBar.khz === khz ? { khz, dbf: liveBar.dbf + 0.3 * (st.level - liveBar.dbf), since: liveBar.since } : { khz, dbf: st.level, since: nowMs })
+    : null;
   const foot = st.fm ? host?.band?.(g, lo, hi, w, scaleY, hexRgb(host?.barColour?.() ?? null) ?? hexRgb(TEF_BAR_DEFAULT)!,
                                     liveBar ? { hz: liveBar.khz * 1e3, dbf: liveBar.dbf } : null) ?? null : null;
   // ticks — they hang from the scale line; the numbers sit along the bottom, under their tick
@@ -681,90 +694,17 @@ function drawDial() {
   const tunedK = String(chanKey(st.freq));
   const rank = (s: { hz: number; name: string; prio: number }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : s.prio >= 3 ? 3 : 1);
   const items = stationsInView(lo, hi).map((s) => ({ ...s, r: rank(s) })).sort((a, b) => a.r - b.r || a.hz - b.hz);
-  // ★★ b103 a DX Log verdict ("(Local)", "(DX heard 3 times)") is a smaller SECOND line under the name (Stuart 12-07)
-  const anyTag = items.some((s) => s.tag);
-  const pitch = anyTag ? 28 : 16;
-  const tagFont = '500 10px ui-monospace,monospace', nameFont = '600 12px ui-monospace,monospace';
-  const ROWS = 3;
-  const slots: Array<{ above: boolean; row: number; used: Array<[number, number]> }> = [];
-  for (let r = 0; r < ROWS; r++) { slots.push({ above: true, row: r, used: [] }, { above: false, row: r, used: [] }); }
-  // the baseline of a slot's FIRST line (the name); a tag is the second line, 12 px under it
-  const nameY = (sl: { above: boolean; row: number }, tagged: boolean) => sl.above
-    ? scaleY - 10 - sl.row * pitch - (tagged ? 12 : 0)
-    : scaleY + 28 + sl.row * pitch;
   const tuned = items.find((s) => s.r === 0) ?? null;
-  for (const s of items) {
-    if (s === tuned) continue;
-    const xx = x(s.hz);
-    let tw = g.measureText(s.name).width + 8;
-    if (s.tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(s.tag).width + 8); g.font = nameFont; }
-    const a = xx - tw / 2, b = xx + tw / 2;
-    const fits = (sl: typeof slots[number]) => {
-      const y = nameY(sl, !!s.tag);
-      if (sl.above ? y - 10 < TOP_Y : y + (s.tag ? 12 : 0) > NUM_Y - 22) return false;   // ★ clear of the tuned label + the numbers
-      return sl.used.every(([l, rr]) => b < l || a > rr);
-    };
-    const sl = slots.find(fits);
-    if (!sl) continue;
-    sl.used.push([a, b]);
-    const y = nameY(sl, !!s.tag);
-    g.fillStyle = `rgba(${sr},${sg},${sb},0.85)`;
-    g.fillText(s.name, xx, y);
-    if (s.tag) { g.font = tagFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.6)`; g.fillText(s.tag, xx, y + 12); g.font = nameFont; }
-    // the leader line to the scale
-    const lx = Math.round(xx) + 0.5;
-    g.strokeStyle = `rgba(${sr},${sg},${sb},0.35)`; g.beginPath();
-    if (sl.above) { g.moveTo(lx, y + 3 + (s.tag ? 12 : 0)); g.lineTo(lx, scaleY); }
-    else { g.moveTo(lx, scaleY + 15); g.lineTo(lx, y - 11); }
-    g.stroke();
-  }
-  /* ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned station
-   *  sit above the VFO like it does in waterfall view") — waterfall.ts _drawNeedle at its default intensity: sideband panels
-   *  across the receiver's IF bandwidth rising toward the needle, glowing edges, an LED needle of three glow layers and a
-   *  crisp core. Its own glow replaces the layer shadow. */
+  host?.names?.(g, items.filter((s) => s !== tuned), (hz) => x(hz), scaleY, NUM_Y, TOP_Y, [sr, sg, sb]);
+  // ★★ 12-08 the VFO in the waterfall's acrylic, the tuned station over it (lazy/tefDialLazy tefVfoPaint)
   g.shadowOffsetX = 0; g.shadowOffsetY = 0; g.shadowBlur = 0;
   const needle = host?.needle() || '#ff2020';   // ★ the menu's VFO NEEDLE COLOUR
-  const [nr, ng, nb] = hexRgb(needle) ?? [255, 32, 32];
-  const col = (al: number) => `rgba(${nr},${ng},${nb},${al})`;
   const nx = Math.round(x(st.freq)) + 0.5;
   const half = st.bwKhz > 0 ? (st.bwKhz * 1e3) / 2 : 0;
-  const loX = Math.min(nx - 4, x(st.freq - half)), hiX = Math.max(nx + 4, x(st.freq + half));
-  const loC = Math.max(0, loX), hiC = Math.min(w, hiX);
-  if (nx > loC) {
-    const gr = g.createLinearGradient(loC, 0, nx, 0);
-    gr.addColorStop(0, col(0.03)); gr.addColorStop(0.15, col(0.06)); gr.addColorStop(0.55, col(0.14)); gr.addColorStop(1, col(0.28));
-    g.fillStyle = gr; g.fillRect(loC, 0, nx - loC, h);
-  }
-  if (hiC > nx) {
-    const gr = g.createLinearGradient(nx, 0, hiC, 0);
-    gr.addColorStop(0, col(0.28)); gr.addColorStop(0.45, col(0.14)); gr.addColorStop(0.85, col(0.06)); gr.addColorStop(1, col(0.03));
-    g.fillStyle = gr; g.fillRect(nx, 0, hiC - nx, h);
-  }
-  const vline = (xx: number) => { g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, h); g.stroke(); };
-  for (const ex of [loX, hiX]) {
-    if (ex <= 0 || ex >= w) continue;
-    g.strokeStyle = col(0.35); g.lineWidth = 0.75; g.shadowColor = col(0.35); g.shadowBlur = 8;
-    vline(Math.round(ex) + 0.5); g.shadowBlur = 0; vline(Math.round(ex) + 0.5);
-  }
-  if (nx >= 0 && nx <= w) {
-    for (const [al, blur, lw] of [[0.35, 28, 1.5], [0.7, 16, 0.8], [0.8, 6, 0.8]]) {
-      g.strokeStyle = col(al); g.lineWidth = lw; g.shadowColor = col(al); g.shadowBlur = blur; vline(nx);
-    }
-    g.shadowBlur = 0; g.strokeStyle = needle; g.lineWidth = 0.75; vline(nx);
-  }
-  // the tuned station over the VFO, in the waterfall's label box; with no name yet, its frequency
-  {
-    const name = tuned?.name || (st.fm ? (st.freq / 1e6).toFixed(2) : String(Math.round(st.freq / 1e3)));
-    const tag = tuned?.tag || '';
-    g.font = nameFont; let tw = g.measureText(name).width;
-    if (tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(tag).width); }
-    const bw = tw + 12, bh = tag ? 30 : 18;
-    const bx = Math.max(2, Math.min(w - bw - 2, nx - bw / 2)), by = 22;
-    g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(bx, by, bw, bh);
-    g.strokeStyle = col(0.35); g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-    g.textAlign = 'center'; g.fillStyle = needle;
-    g.font = nameFont; g.fillText(name, bx + bw / 2, by + 13);
-    if (tag) { g.font = tagFont; g.fillText(tag, bx + bw / 2, by + 25); }
+  const name = tuned?.name || (st.fm ? (st.freq / 1e6).toFixed(2) : String(Math.round(st.freq / 1e3)));
+  if (!host?.vfo?.(g, w, h, nx, Math.min(nx - 4, x(st.freq - half)), Math.max(nx + 4, x(st.freq + half)), needle,
+                   hexRgb(needle) ?? [255, 32, 32], name, tuned?.tag || '')) {
+    g.strokeStyle = needle; g.lineWidth = 2; g.beginPath(); g.moveTo(nx, 4); g.lineTo(nx, h - 4); g.stroke();   // (chunk still loading)
   }
   // band name + zoom hint
   g.fillStyle = DIM; g.font = '11px ui-monospace,monospace'; g.textAlign = 'left';

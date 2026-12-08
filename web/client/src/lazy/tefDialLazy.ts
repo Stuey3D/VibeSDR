@@ -8,7 +8,7 @@
  *   • EiBi's schedule, ON AIR NOW, on AM / HF (a bookmark wins on the same channel)
  *   • the DX Log's verdicts: "(Local)" / "(DX heard 3 times)" under the station it classed, and its own catches added
  */
-import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
+import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefBandInView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
 
 /** ★★ 12-08 one frame of the band snapshot for the dial (tefUi draws it): the bars in view and the footnote — here, in the
  *  TEF-only chunk, so no other radio's first visit carries it. null = nothing to draw (no DX Log, AM, out of the band). */
@@ -44,6 +44,87 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
   g.fillStyle = veil; g.fillRect(0, 0, w, h);
   g.shadowColor = 'rgba(0,0,0,0.95)'; g.shadowBlur = 5; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
   return f.foot;
+}
+/** ★★ STATION NAMES IN ROWS THAT NEVER OVERPRINT (Stuart 12-06: crowded at full-band zoom), ABOVE AND BELOW the scale
+ *  (12-08: "allowing the stations to sit both sides of the dial to prevent overcrowding"): each name takes the first free
+ *  slot of above-1, below-1, above-2, below-2, … so neighbours split between the sides. @p items come in PRIORITY order
+ *  (names, then bare "PI: …", then EiBi); what finds no room is left off and comes back as the dial zooms in. A DX Log
+ *  verdict ("(Local)") is a smaller second line under its name (Stuart 12-07). */
+export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>,
+                              x: (hz: number) => number, scaleY: number, numY: number, topY: number, rgb: [number, number, number]) {
+  const [sr, sg, sb] = rgb;
+  const pitch = items.some((s) => s.tag) ? 28 : 16;
+  const tagFont = '500 10px ui-monospace,monospace', nameFont = '600 12px ui-monospace,monospace';
+  const slots: Array<{ above: boolean; row: number; used: Array<[number, number]> }> = [];
+  for (let r = 0; r < 3; r++) slots.push({ above: true, row: r, used: [] }, { above: false, row: r, used: [] });
+  // the baseline of a slot's name; a tag is the line 12 px under it
+  const nameY = (sl: { above: boolean; row: number }, tagged: boolean) =>
+    sl.above ? scaleY - 10 - sl.row * pitch - (tagged ? 12 : 0) : scaleY + 28 + sl.row * pitch;
+  g.font = nameFont; g.textAlign = 'center';
+  for (const s of items) {
+    const xx = x(s.hz);
+    let tw = g.measureText(s.name).width + 8;
+    if (s.tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(s.tag).width + 8); g.font = nameFont; }
+    const a = xx - tw / 2, b = xx + tw / 2;
+    const sl = slots.find((sl) => {
+      const y = nameY(sl, !!s.tag);
+      if (sl.above ? y - 10 < topY : y + (s.tag ? 12 : 0) > numY - 22) return false;   // ★ clear of the tuned label + the numbers
+      return sl.used.every(([l, r]) => b < l || a > r);
+    });
+    if (!sl) continue;
+    sl.used.push([a, b]);
+    const y = nameY(sl, !!s.tag);
+    g.fillStyle = `rgba(${sr},${sg},${sb},0.85)`;
+    g.fillText(s.name, xx, y);
+    if (s.tag) { g.font = tagFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.6)`; g.fillText(s.tag, xx, y + 12); g.font = nameFont; }
+    const lx = Math.round(xx) + 0.5;   // the leader line to the scale
+    g.strokeStyle = `rgba(${sr},${sg},${sb},0.35)`; g.beginPath();
+    if (sl.above) { g.moveTo(lx, y + 3 + (s.tag ? 12 : 0)); g.lineTo(lx, scaleY); } else { g.moveTo(lx, scaleY + 15); g.lineTo(lx, y - 11); }
+    g.stroke();
+  }
+}
+/** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
+ *  station sit above the VFO like it does in waterfall view") — waterfall.ts _drawNeedle at its default intensity:
+ *  sideband panels across the receiver's IF bandwidth rising toward the needle, glowing edges, an LED needle of three
+ *  glow layers and a crisp core; then the tuned station in the waterfall's label box over it. */
+export function tefVfoPaint(g: CanvasRenderingContext2D, w: number, h: number, nx: number, loX: number, hiX: number, needle: string,
+                            rgb: [number, number, number], name: string, tag: string): boolean {
+  const [nr, ng, nb] = rgb;
+  const col = (al: number) => `rgba(${nr},${ng},${nb},${al})`;
+  const loC = Math.max(0, loX), hiC = Math.min(w, hiX);
+  if (nx > loC) {
+    const gr = g.createLinearGradient(loC, 0, nx, 0);
+    gr.addColorStop(0, col(0.03)); gr.addColorStop(0.15, col(0.06)); gr.addColorStop(0.55, col(0.14)); gr.addColorStop(1, col(0.28));
+    g.fillStyle = gr; g.fillRect(loC, 0, nx - loC, h);
+  }
+  if (hiC > nx) {
+    const gr = g.createLinearGradient(nx, 0, hiC, 0);
+    gr.addColorStop(0, col(0.28)); gr.addColorStop(0.45, col(0.14)); gr.addColorStop(0.85, col(0.06)); gr.addColorStop(1, col(0.03));
+    g.fillStyle = gr; g.fillRect(nx, 0, hiC - nx, h);
+  }
+  const vline = (xx: number) => { g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, h); g.stroke(); };
+  for (const ex of [loX, hiX]) {
+    if (ex <= 0 || ex >= w) continue;
+    g.strokeStyle = col(0.35); g.lineWidth = 0.75; g.shadowColor = col(0.35); g.shadowBlur = 8;
+    vline(Math.round(ex) + 0.5); g.shadowBlur = 0; vline(Math.round(ex) + 0.5);
+  }
+  if (nx >= 0 && nx <= w) {
+    for (const [al, blur, lw] of [[0.35, 28, 1.5], [0.7, 16, 0.8], [0.8, 6, 0.8]]) {
+      g.strokeStyle = col(al); g.lineWidth = lw; g.shadowColor = col(al); g.shadowBlur = blur; vline(nx);
+    }
+    g.shadowBlur = 0; g.strokeStyle = needle; g.lineWidth = 0.75; vline(nx);
+  }
+  const nameFont = '600 12px ui-monospace,monospace', tagFont = '500 10px ui-monospace,monospace';
+  g.font = nameFont; let tw = g.measureText(name).width;
+  if (tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(tag).width); }
+  const bw = tw + 12, bh = tag ? 30 : 18;
+  const bx = Math.max(2, Math.min(w - bw - 2, nx - bw / 2)), by = 22;
+  g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(bx, by, bw, bh);
+  g.strokeStyle = col(0.35); g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+  g.textAlign = 'center'; g.fillStyle = needle;
+  g.font = nameFont; g.fillText(name, bx + bw / 2, by + 13);
+  if (tag) { g.font = tagFont; g.fillText(tag, bx + bw / 2, by + 25); }
+  return true;
 }
 export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowMs: number, live: { hz: number; dbf: number } | null)
   : { bars: TefBar[]; foot: string; stepHz: number } | null {
@@ -135,3 +216,4 @@ export function tefLearnSeen(m: unknown, st: { freq: number } | null, refresh: (
   if (learnTimer != null) clearTimeout(learnTimer);
   learnTimer = window.setTimeout(() => { learnTimer = null; refresh(); }, 8000);
 }
+export { tefBandKeep };

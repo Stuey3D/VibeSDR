@@ -24,6 +24,22 @@ export interface TefBand {
   gotAtMs: number;
 }
 
+/** The settle a page's own live reading needs before it is KEPT on the chart when the dial moves on — the server's rule
+ *  (vibe_tef_band.h kSettleS: a passing tune never counts). */
+export const TEF_KEEP_SETTLE_MS = 3000;
+/** ★★ 12-08 (Stuart: "noise floor bar is being discarded when listener is tuning … it shows and then I tune away and it
+ *  goes"): the server keeps a settled listener reading, but the page's copy is only fetched every 5 minutes — so the
+ *  bar vanished on tuning away and came back minutes later. The page keeps its own settled reading straight away: that
+ *  channel reads @p dbf, now, from a listener. False when off the raster. */
+export function tefBandKeep(b: TefBand, khz: number, dbf: number, nowMs: number): boolean {
+  const i = Math.round((khz - b.loKhz) / b.stepKhz);
+  if (i < 0 || i >= b.lv.length || khz !== b.loKhz + i * b.stepKhz || !Number.isFinite(dbf)) return false;
+  b.lv[i] = dbf;
+  b.age[i] = -(nowMs - b.gotAtMs) / 1000;   // ★ ages run on from gotAtMs: this reads as 0 s old now
+  b.src = b.src.slice(0, i) + 'L' + b.src.slice(i + 1);
+  return true;
+}
+
 /** From a dxlog.json body (null when it has no usable `tefBand`). */
 export function parseTefBand(j: unknown, gotAtMs: number): TefBand | null {
   const o = j as { tefBand?: Record<string, unknown>; now?: unknown } | null;

@@ -9,6 +9,7 @@
  * Run: node --no-warnings scripts/test_tef_band.ts
  */
 import {
+  tefBandKeep,
   parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefBarFrac, tefLiveEma, TEF_BAR_STALE_S,
 } from '../src/utils/tefBand.ts';
 
@@ -87,6 +88,18 @@ ok('no scan yet', tefBandFootnote({ ...b!, scanAt: 0 }, gotAt, clock) === 'Spect
 // ── live smoothing ──
 ok('EMA first = value', tefLiveEma(null, 40) === 40);
 ok('EMA moves 30 %', Math.abs(tefLiveEma(40, 50) - 43) < 1e-9);
+
+// ★★ 12-08 a page keeps its own settled reading (the noise-floor bar vanished on tuning away)
+{
+  const b = { loKhz: 87500, stepKhz: 100, lv: [null, null, null] as Array<number | null>, age: [-1, -1, -1], src: '---', scanAt: 0, serverNow: 0, gotAtMs: 1_000_000 };
+  ok('keep: on the raster', tefBandKeep(b, 87600, 8.5, 1_060_000) === true);
+  ok('keep: level set', b.lv[1] === 8.5 && b.lv[0] === null && b.lv[2] === null);
+  ok('keep: reads as 0 s old now', Math.abs(b.age[1] + (1_060_000 - b.gotAtMs) / 1000 - 0) < 1e-9);
+  ok('keep: marked listener', b.src === '-L-');
+  ok('keep: off raster refused', tefBandKeep(b, 87650, 9, 1_060_000) === false && tefBandKeep(b, 88000, 9, 1_060_000) === false);
+  const bars = tefBandBars(b, 87.45e6, 87.75e6, 1_060_000);
+  ok('keep: shows as a bar, not stale', bars.some((x) => x.hz === 87.6e6 && !x.stale));
+}
 
 console.log(`${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);
