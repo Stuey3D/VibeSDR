@@ -40,7 +40,7 @@ export const VIEW_KEYS = [
   'palette', 'autoContrast', 'minDb', 'maxDb', 'wfBrightness', 'wfContrast', 'wfSharpness', 'wfCoarse',
   'wfSpeed', 'wfScroll', 'smoothingFrames', 'spatialSmooth', 'peakHold', 'specFloor', 'specPeakScale',
   'specAlpha', 'specRatio', 'specShow', 'vfoColor', 'vfoIntensity', 'vfoFrost', 'freqUnit', 'volume',
-  'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor',   // ★★ a TEF6686's dial colours, beside the needle's (tefUi)
+  'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefBarColor',   // ★★ a TEF6686's dial colours, beside the needle's (tefUi)
   // ★ The CONTROLS colours and transparency (controlColours.ts CTL_KEYS) — Stuart: "saved in the same way
   //   as the display settings so it can travel between servers".
   'ctlBg', 'ctlBtn', 'ctlFont', 'ctlSolid',

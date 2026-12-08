@@ -1,0 +1,99 @@
+/**
+ * ★★ THE TEF'S BAND SNAPSHOT — the bars under its dial (Stuart 12-07 / 12-08). ONE COPY for the web page (tefUi.ts) and
+ * the app (TunerScreen), so both read the same picture and say the same footnote.
+ *
+ * The server keeps one level per 100 kHz FM channel (vibe_tef_band.h): every channel the DX Log's scan stopped on (the
+ * BASE), plus the channel a listener settled on (that bar moves while they listen). It arrives inside
+ * GET /vibeserver/dxlog.json as `tefBand`, so a receiver without a DX Log never shows bars.
+ * The tuned channel's bar is drawn from the LIVE S line here as well, so it moves at once, not at the next fetch.
+ */
+
+export interface TefBand {
+  loKhz: number;
+  stepKhz: number;
+  /** dBf per channel, null = never read */
+  lv: Array<number | null>;
+  /** seconds old per channel at `serverNow` (-1 = never read) */
+  age: number[];
+  /** 'S' scan · 'L' listener · '-' never */
+  src: string;
+  /** the newest SCAN reading, server UTC seconds (0 = none yet) */
+  scanAt: number;
+  /** the server's clock when it answered (dxlog.json `now`), and ours then — ages are counted on from these */
+  serverNow: number;
+  gotAtMs: number;
+}
+
+/** From a dxlog.json body (null when it has no usable `tefBand`). */
+export function parseTefBand(j: unknown, gotAtMs: number): TefBand | null {
+  const o = j as { tefBand?: Record<string, unknown>; now?: unknown } | null;
+  const b = o?.tefBand;
+  if (!b || typeof b !== 'object') return null;
+  const lv = Array.isArray(b.lv) ? (b.lv as unknown[]).map((v) => (typeof v === 'number' && isFinite(v) ? v : null)) : [];
+  const age = Array.isArray(b.age) ? (b.age as unknown[]).map((v) => (typeof v === 'number' && isFinite(v) ? v : -1)) : [];
+  const loKhz = Number(b.lo), stepKhz = Number(b.step);
+  if (!lv.length || !(loKhz > 0) || !(stepKhz > 0) || !lv.some((v) => v != null)) return null;
+  return {
+    loKhz, stepKhz, lv, age, src: typeof b.src === 'string' ? b.src : '',
+    scanAt: Number(b.scanAt) || 0, serverNow: Number(o?.now) || 0, gotAtMs,
+  };
+}
+
+/** The dBf a bar is scaled to: empty channels read ~0–13 dBf on the DP-666, locals 50–65 — 70 is the top. */
+export const TEF_BAR_TOP_DBF = 70;
+/** A bar's height, 0..1. */
+export function tefBarFrac(dbf: number): number {
+  return Math.max(0, Math.min(1, dbf / TEF_BAR_TOP_DBF));
+}
+/** Older than this, a bar is drawn faint — it is history, not the band now. */
+export const TEF_BAR_STALE_S = 6 * 3600;
+
+export interface TefBar { hz: number; dbf: number; frac: number; live: boolean; stale: boolean }
+
+/**
+ * The bars between lo and hi (Hz). The tuned channel's bar is the LIVE level (smoothed by the caller) while the dial sits
+ * on it — the person listening sees it breathe; every other bar is the snapshot.
+ */
+export function tefBandBars(b: TefBand, loHz: number, hiHz: number, nowMs: number, live?: { hz: number; dbf: number } | null): TefBar[] {
+  const out: TefBar[] = [];
+  const add = (nowMs - b.gotAtMs) / 1000;
+  const liveKhz = live && isFinite(live.dbf) ? Math.round(live.hz / 1e3) : -1;
+  for (let i = 0; i < b.lv.length; i++) {
+    const khz = b.loKhz + i * b.stepKhz, hz = khz * 1e3;
+    if (hz < loHz || hz > hiHz) continue;
+    if (khz === liveKhz) { out.push({ hz, dbf: live!.dbf, frac: tefBarFrac(live!.dbf), live: true, stale: false }); continue; }
+    const v = b.lv[i];
+    if (v == null) continue;
+    const a = (b.age[i] ?? -1) + add;
+    out.push({ hz, dbf: v, frac: tefBarFrac(v), live: false, stale: a > TEF_BAR_STALE_S });
+  }
+  return out;
+}
+
+/** True when any of the band lies in view (a TEF on AM, or zoomed outside 87.5–108, draws no bars and no footnote). */
+export function tefBandInView(b: TefBand | null, loHz: number, hiHz: number): boolean {
+  if (!b) return false;
+  const lo = b.loKhz * 1e3, hi = (b.loKhz + (b.lv.length - 1) * b.stepKhz) * 1e3;
+  return hiHz >= lo && loHz <= hi;
+}
+
+/**
+ * The footnote: "Spectrum snapshot from the DX scan 12 min ago" — and once the scan is an hour old (someone has been
+ * listening, so the scanner has not run), the TIME it was made: "Spectrum snapshot from the DX scan at 09:14".
+ * `clock` formats a Date as the page's / app's local HH:MM.
+ */
+export function tefBandFootnote(b: TefBand, nowMs: number, clock: (d: Date) => string): string {
+  if (!(b.scanAt > 0)) return 'Spectrum snapshot: waiting for the DX scan';
+  const serverNowS = (b.serverNow > 0 ? b.serverNow : b.gotAtMs / 1000) + (nowMs - b.gotAtMs) / 1000;
+  const ageS = Math.max(0, serverNowS - b.scanAt);
+  if (ageS < 60) return 'Spectrum snapshot from the DX scan just now';
+  if (ageS < 3600) return `Spectrum snapshot from the DX scan ${Math.round(ageS / 60)} min ago`;
+  // ★ the scan's moment on OUR clock (the server's UTC moved by the skew between the two clocks)
+  const skewMs = b.serverNow > 0 ? b.gotAtMs - b.serverNow * 1000 : 0;
+  return `Spectrum snapshot from the DX scan at ${clock(new Date(b.scanAt * 1000 + skewMs))}`;
+}
+
+/** The live S line jumps ±2 dBf; a bar is smoothed like the server's (vibe_tef_band.h kEma). Returns the new value. */
+export function tefLiveEma(prev: number | null, dbf: number): number {
+  return prev == null || !isFinite(prev) ? dbf : prev + 0.3 * (dbf - prev);
+}

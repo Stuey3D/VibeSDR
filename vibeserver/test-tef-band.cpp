@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ★★ 12-08 the TEF band snapshot (vibe_tef_band.h): the raster, scan readings and scanAt, a listener's settle + refresh +
+//    smoothing, a scan taking a channel back, AM/off-raster/NaN refused, the JSON shape.
+#include "vibe_tef_band.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+using namespace vibe::tefband;
+static int fails = 0;
+#define CHECK(c, m) do { if (!(c)) { std::printf("FAIL %s\n", m); ++fails; } else std::printf("ok   %s\n", m); } while (0)
+int main() {
+    CHECK(kN == 206, "206 channels 87.5-108");
+    CHECK(indexOf(87500) == 0 && indexOf(108000) == 205 && indexOf(96100) == 86, "raster index");
+    CHECK(indexOf(96150) == -1 && indexOf(87400) == -1 && indexOf(108100) == -1 && indexOf(648) == -1, "off raster / AM refused");
+    Table t;
+    CHECK(!t.any() && t.json(100).find("null") != std::string::npos, "empty table");
+    t.scan(96100, 42.5, 1000); t.scan(87500, 3.1, 990);
+    CHECK(t.any() && t.scanAt == 1000, "scan sets scanAt to the newest");
+    std::string j = t.json(1060);
+    CHECK(j.find("\"scanAt\":1000") != std::string::npos, "json scanAt");
+    CHECK(j.find("[3.1,null") != std::string::npos, "json lv first channels");
+    CHECK(j.find("\"age\":[70,-1") != std::string::npos, "json ages");
+    CHECK(j.find("\"src\":\"S-") != std::string::npos, "json src");
+    // listener: nothing before 3 s on the channel
+    CHECK(!t.listen(96100, 50, 10.0, 2000), "first reading does not count");
+    CHECK(!t.listen(96100, 50, 12.0, 2002), "2 s in: not settled");
+    CHECK(t.listen(96100, 50, 13.1, 2003), "3 s in: counted");
+    CHECK(t.src[86] == kListener && std::fabs(t.dbf[86] - 50) < 1e-3, "listener reading stored");
+    CHECK(t.scanAt == 1000, "a listener never freshens the scan time");
+    CHECK(!t.listen(96100, 60, 14.0, 2004), "not again within 2 s");
+    CHECK(t.listen(96100, 60, 15.2, 2005), "again after 2 s");
+    CHECK(t.dbf[86] > 50 && t.dbf[86] < 60, "smoothed (EMA)");
+    CHECK(!t.listen(96200, 30, 15.3, 2005), "a new channel starts its settle again");
+    t.unhold();
+    CHECK(!t.listen(96200, 30, 20.0, 2010), "unhold restarts the settle");
+    CHECK(!t.listen(648, 30, 30.0, 2020), "AM ignored");
+    t.scan(96100, 40, 3000);
+    CHECK(t.src[86] == kScan && t.scanAt == 3000, "a later scan takes the channel back");
+    CHECK(!t.listen(96100, NAN, 40, 1), "NaN ignored");
+    std::printf("%s (%d failed)\n", fails ? "FAILED" : "ALL PASSED", fails);
+    return fails ? 1 : 0;
+}

@@ -73,6 +73,7 @@ import { openAirSeaScreen } from './AirSeaScreen';
 import { airSeaOffer, type AirSeaOffer } from '../services/airSeaViewer';
 import { galleryOffer } from '../services/galleryOffer';
 import { withReadAuth } from '../services/vibeAuth';
+import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefLiveEma, type TefBand } from '../utils/tefBand';
 import { fetchBookmarks } from '../services/stations';
 import { IS_TV, IS_APPLE_TV } from '../utils/tv';
 import { fetchOccupancy } from '../services/sdrTypes';
@@ -162,6 +163,15 @@ let fmdxNoticeShownThisSession = false;
 
 /** ★★★ 103-2 the listener's NR / Adaptive / Electric Notch on a VibeServer TEF — {nr: level 0–20 (= % ÷ 5), auto, mains, hz}. */
 const TEF_DSP_KEY = 'lsv_tef_listen_dsp';
+/** ★★ 12-08 the band snapshot's bar colour (its own layer — Stuart: "allow the user to change the colour too"). */
+const TEF_BAR_KEY = 'lsv_tef_bar_rgb';
+const TEF_BAR_SWATCHES: Array<{ name: string; rgb: string }> = [
+  { name: 'Blue', rgb: '58,159,216' }, { name: 'Cyan', rgb: '54,201,198' }, { name: 'Green', rgb: '76,196,106' },
+  { name: 'Purple', rgb: '154,106,224' }, { name: 'Pink', rgb: '214,90,176' }, { name: 'Amber', rgb: '224,160,48' },
+  { name: 'White', rgb: '216,216,216' },
+];
+/** The DX Log turns over only while nobody listens: every five minutes is plenty (the web's rate, tefDialLazy). */
+const TEF_BAND_FETCH_MS = 5 * 60_000;
 
 export default function TunerScreen({ route, navigation }: Props) {
   const focusC = useNavFocus();   // ★ focus ring: white on green controls (Stuart, 2026-10-12)
@@ -1068,6 +1078,54 @@ export default function TunerScreen({ route, navigation }: Props) {
     return () => { live = false; };
   }, [vt, connected]);
   const dxLogAvail = !!vt && !!tefInfo?.dxLog;
+  /* ★★ 12-08 THE BAND SNAPSHOT under the FM dial (src/utils/tefBand.ts): the server sends it inside the DX Log's dial answer
+   *  (GET /vibeserver/dxlog.json?dial=1 → tefBand), so it exists only where the DX Log does. Fetched every five minutes while
+   *  this screen is up; the tuned channel's bar follows the live level between fetches. */
+  const [tefBand, setTefBand] = useState<TefBand | null>(null);
+  useEffect(() => {
+    setTefBand(null);
+    if (!vt || !dxLogAvail) return;
+    let dead = false;
+    const door = vt.radioBase.replace(/\/+$/, '');
+    const load = async () => {
+      try {
+        const r = await fetch(withReadAuth(`${door}/vibeserver/dxlog.json?dial=1&limit=1`, vt.authSuffix ?? ''), { cache: 'no-store' } as any);
+        if (dead || !r.ok) return;
+        const j = await r.json();
+        if (!dead) setTefBand(parseTefBand(j, Date.now()));
+      } catch { /* offline — the next round */ }
+    };
+    void load();
+    const t = setInterval(() => { void load(); }, TEF_BAND_FETCH_MS);
+    return () => { dead = true; clearInterval(t); };
+  }, [vt, dxLogAvail]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [tefBarRgb, setTefBarRgb] = useState(TEF_BAR_SWATCHES[0].rgb);
+  useEffect(() => {
+    AsyncStorage.getItem(TEF_BAR_KEY).then((v) => { if (v && TEF_BAR_SWATCHES.some((s) => s.rgb === v)) setTefBarRgb(v); }).catch(() => {});
+  }, []);
+  const pickTefBar = useCallback((rgb: string) => { setTefBarRgb(rgb); AsyncStorage.setItem(TEF_BAR_KEY, rgb).catch(() => {}); }, []);
+  // ★ the footnote counts minutes: a tick a minute while bars show
+  const [tefBandClock, setTefBandClock] = useState(0);
+  useEffect(() => {
+    if (!tefBand) return;
+    const t = setInterval(() => setTefBandClock((n) => n + 1), 60_000);
+    return () => clearInterval(t);
+  }, [tefBand]);
+  const liveBarRef = useRef<{ khz: number; dbf: number } | null>(null);
+  const tefBandView = useMemo(() => {
+    if (!tefBand || curBand !== 'fm' || !tefBandInView(tefBand, dialView.lo, dialView.hi)) return null;
+    const khz = Math.round(displayFreq / 1e3);
+    const sig = st?.sig;
+    const prev = liveBarRef.current;
+    liveBarRef.current = typeof sig === 'number' && isFinite(sig) && sig > -90
+      ? { khz, dbf: tefLiveEma(prev && prev.khz === khz ? prev.dbf : null, sig) } : null;
+    const lb = liveBarRef.current;
+    const now = Date.now();
+    const bars = tefBandBars(tefBand, dialView.lo, dialView.hi, now, lb ? { hz: lb.khz * 1e3, dbf: lb.dbf } : null);
+    if (!bars.length) return null;
+    const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return { bars, foot: tefBandFootnote(tefBand, now, clock) };
+  }, [tefBand, curBand, dialView.lo, dialView.hi, displayFreq, st?.sig, tefBandClock]);
   const serverKeys = !!vt && (galleryAvail || !!mapOffer || dxLogAvail);
   const openTefMap = useCallback(() => {
     if (!vt) return;
@@ -1340,9 +1398,11 @@ export default function TunerScreen({ route, navigation }: Props) {
         label: ant.name, run: () => (backendRef.current as any)?.setAntenna?.(ant.id),
       }));
     }
+    // ★★ 12-08 the band bars' colour — only while bars show (a row that changes nothing is not offered)
+    if (tefBandView) TEF_BAR_SWATCHES.forEach((sw) => a.push({ label: sw.name, run: () => pickTefBar(sw.rgb) }));
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked]);
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked, !!tefBandView, pickTefBar]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1782,6 +1842,8 @@ export default function TunerScreen({ route, navigation }: Props) {
           onViewChange={setDialView}
           height={lay.dialH}
           scale={lay.dialScale}
+          bars={tefBandView?.bars}
+          barRgb={tefBarRgb}
         />
         ) : (
         /* ★★ The MW / SW dial (discussion #80): your bookmarks and EiBi's stations on air now are its names. A separate
@@ -1805,6 +1867,8 @@ export default function TunerScreen({ route, navigation }: Props) {
         />
         )}
         </View>
+        {/* ★★ 12-08 the snapshot's footnote: how old the DX scan is, or the time it was made once an hour old */}
+        {tefBandView && <Text style={styles.bandFoot}>{tefBandView.foot}</Text>}
 
         {/* ★★ BAND KEYS — FM · MW · SW — only where this server is known to do AM (utils/fmdxBands.ts: its limit, a
             sighting, or a TEF / XDR with no limit). Absent everywhere else: never a key that tunes nowhere. They turn the
@@ -2091,6 +2155,23 @@ export default function TunerScreen({ route, navigation }: Props) {
                 </View>
               </View>
             )}
+            {tefBandView && (
+              <View style={{ marginTop: 6 }}>
+                <Text style={styles.sheetLabel}>BAND BARS</Text>
+                <View style={styles.antRow}>
+                  {TEF_BAR_SWATCHES.map((sw, i) => {
+                    const idx = demodActions.length - 1 - TEF_BAR_SWATCHES.length + i;
+                    const on = sw.rgb === tefBarRgb;
+                    return (
+                      <TouchableOpacity key={`bar${sw.rgb}`} accessibilityLabel={`Band bars ${sw.name}`} accessibilityState={{ selected: on }}
+                        style={[styles.barSw, { backgroundColor: `rgb(${sw.rgb})` }, on && styles.barSwOn,
+                                kbInUse && demodIdx === idx && { borderColor: focusC.ring, borderWidth: 3 }]}
+                        onPress={() => pickTefBar(sw.rgb)} />
+                    );
+                  })}
+                </View>
+              </View>
+            )}
             <TouchableOpacity
               style={[styles.sheetClose,
                       kbInUse && demodIdx === demodActions.length - 1 && { borderColor: focusC.ring, borderWidth: 2 }]}
@@ -2314,7 +2395,10 @@ function makeStyles(t: ThemeTokens) {
     sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
     sheet: { backgroundColor: '#101018', borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, borderColor: t.barBorder, padding: 18, paddingBottom: 30, gap: 8 },
     sheetTitle: { color: t.sectionColor, fontFamily: F, fontSize: 12, fontWeight: 'bold', letterSpacing: 2, marginBottom: 6 },
-    sheetLabel: { color: t.sectionColor, fontFamily: F, fontSize: 11, fontWeight: 'bold', letterSpacing: 1, marginBottom: 6 },
+    bandFoot: { fontSize: 10, opacity: 0.7, marginTop: -6, textAlign: 'right', color: t.sectionColor },
+  barSw: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', margin: 3 },
+  barSwOn: { borderWidth: 3, borderColor: '#ffffff' },
+  sheetLabel: { color: t.sectionColor, fontFamily: F, fontSize: 11, fontWeight: 'bold', letterSpacing: 1, marginBottom: 6 },
     optRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' },
     optLabel: { color: t.freqColor, fontFamily: F, fontSize: 16 },
     optSwitch: { minWidth: 52, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: t.btnBorder, backgroundColor: t.btnBg },

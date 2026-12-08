@@ -57,7 +57,16 @@ export interface TefHost {
   knownStations: () => Array<{ hz: number; name: string; prio?: number; tag?: string }>;
   /** ★ b103 the DX Log's state for the dial's corner ("DX Log learning locals · DX ready in 21 h"), "" without one. */
   dxStatus?: () => string;
+  /** ★★ 12-08 the BAND SNAPSHOT under the dial (src/utils/tefBand.ts; painted by the TEF-only chunk, lazy/tefDialLazy
+   *  tefBandPaint): draws the bars + sets the layer shadow; returns the footnote, null = nothing drawn. */
+  band?: (g: CanvasRenderingContext2D, lo: number, hi: number, w: number, scaleY: number, rgb: [number, number, number],
+          live: { hz: number; dbf: number } | null) => string | null;
+  /** MENU › DISPLAY's BAND BARS COLOUR (its own layer); null = the default blue. */
+  barColour?: () => string | null;
 }
+/** The bars' default — a colour of their own so the chart reads as a layer apart from the amber dial (Stuart 12-08). */
+export const TEF_BAR_DEFAULT = '#3a9fd8';
+let liveBar: { khz: number; dbf: number } | null = null;   // ★ the tuned channel's smoothed live level
 
 /** dB over S9 from the TEF's level, as the receiver's own screen converts it: dBm = dBµV − 10·log10(75) − 90, and the
  *  S line's level is dBµV + 10.875 (firmware comms.cpp / ShowSignalLevel unit 2). IARU S9: −93 dBm above 30 MHz,
@@ -168,6 +177,9 @@ function syncColourRows(on: boolean) {
     const e = document.getElementById(id) as HTMLInputElement | null;
     if (e && e.dataset.unset) e.value = hex;
   }
+  // ★ 12-08 the bars' unset row shows their default, not the ink — they are a layer of their own
+  const bc = document.getElementById('tefBarColor') as HTMLInputElement | null;
+  if (bc && bc.dataset.unset) bc.value = TEF_BAR_DEFAULT;
   // ★ the text colours' unset rows show what the name / radiotext are drawn in now
   for (const [id, cls] of [['tefPsColor', 'tefPs'], ['tefRtColor', 'tefRt']] as const) {
     const e = document.getElementById(id) as HTMLInputElement | null;
@@ -633,6 +645,14 @@ function drawDial() {
   const { lo, hi } = view;
   const x = (f: number) => ((f - lo) / (hi - lo)) * w;
   const scaleY = h * 0.62;
+  /* ★★ 12-08 THE BAND SNAPSHOT (Stuart: "a little SNR bar for every stepped rate … a different colour … the dial and stations
+   *  over it with a shadow"). Drawn FIRST, rising from the scale line; everything after carries a dark shadow while bars show,
+   *  so the dial reads as a layer above the chart. The tuned channel's bar is the LIVE level, smoothed. */
+  // ★ the tuned channel's live level, smoothed as the server smooths a listener's reading (vibe_tef_band.h kEma)
+  const khz = Math.round(st.freq / 1e3);
+  liveBar = st.fm && st.level > -90 ? { khz, dbf: liveBar && liveBar.khz === khz ? liveBar.dbf + 0.3 * (st.level - liveBar.dbf) : st.level } : null;
+  const foot = st.fm ? host?.band?.(g, lo, hi, w, scaleY, hexRgb(host?.barColour?.() ?? null) ?? hexRgb(TEF_BAR_DEFAULT)!,
+                                    liveBar ? { hz: liveBar.khz * 1e3, dbf: liveBar.dbf } : null) ?? null : null;
   // ticks
   const major = niceTick(hi - lo, w);
   const minor = major / 5;
@@ -681,7 +701,8 @@ function drawDial() {
     } else g.fillText(s.name, xx, y);
     g.strokeStyle = `rgba(${sr},${sg},${sb},0.35)`; g.beginPath(); g.moveTo(Math.round(xx) + 0.5, y + 3); g.lineTo(Math.round(xx) + 0.5, scaleY); g.stroke();
   }
-  // the needle
+  // the needle (its own glow replaces the layer shadow)
+  g.shadowOffsetX = 0; g.shadowOffsetY = 0;
   const nx = Math.round(x(st.freq)) + 0.5;
   const needle = host?.needle() || '#ff2020';   // ★ the menu's VFO NEEDLE COLOUR
   g.strokeStyle = needle; g.lineWidth = 2;
@@ -696,6 +717,9 @@ function drawDial() {
   // ★★ b103 the DX Log's state, top right
   const dxs = host?.dxStatus?.() || '';
   if (dxs) { g.textAlign = 'right'; g.fillText(dxs, w - 8, 16); g.textAlign = 'left'; }
+  // ★★ 12-08 the snapshot's footnote, top left (opposite the DX Log's state; the bottom-left hint keeps its corner): how
+  //    old the scan is, or the time it was made once it is an hour old
+  if (foot) { g.textAlign = 'left'; g.fillText(foot, 8, 16); }
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;

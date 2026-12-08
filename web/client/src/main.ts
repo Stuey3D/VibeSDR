@@ -22216,7 +22216,7 @@ function buildMenu() {
                      'wfSharpness', 'smoothingFrames', 'specFloor', 'specPeakScale',
                      'specAlpha', 'specRatio', 'spatialSmooth', 'peakHold', 'specShow',
                      'wfCoarse', 'palette', 'knownLabels',
-                     'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor']) {   // ★ a TEF's colours back to the ink
+                     'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefBarColor']) {   // ★ a TEF's colours back to the ink
       const p = localPrefs();
       delete p[k];
       localStorage.setItem(LS_PREFS, JSON.stringify(p));
@@ -22233,7 +22233,7 @@ function buildMenu() {
   // ★★ A TEF's dial colours (shown on a TEF only): unset = the ink the dial has always used (tefUi draws that)
   // ★★ …and its STATION NAME / RDS TEXT colours (Stuart 12-06) — CSS variables #tefView reads (tefUi STYLE)
   const tefTextVar: Record<string, string> = { tefPsColor: '--tef-ps', tefRtColor: '--tef-rt' };
-  for (const k of ['tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor'] as const) {
+  for (const k of ['tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefBarColor'] as const) {
     const e = $<HTMLInputElement>(k);
     const v = prefs()[k];
     const apply = () => { const cv = tefTextVar[k]; if (cv) { if (e.dataset.unset) document.documentElement.style.removeProperty(cv); else document.documentElement.style.setProperty(cv, e.value); } };
@@ -24491,6 +24491,9 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     needle: () => wf?.vfoColor || '#ff2020',
     dialColour: () => { const e = document.getElementById('tefDialColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
     stnColour: () => { const e = document.getElementById('tefStnColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
+    // ★★ 12-08 the band snapshot under the dial (in the DX Log's answer) and its own colour
+    band: (g, lo, hi, w, scaleY, rgb, live) => tefDialMod.now()?.tefBandPaint(g, tefDx?.band ?? null, lo, hi, w, scaleY, rgb, live) ?? null,
+    barColour: () => { const e = document.getElementById('tefBarColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
     locked: () => ownerLock('tefHw', false),
     agcLocked: () => ownerLock('tefAgc', true),   // ★ the RF AGC: the owner's, always
     lockTip: () => ownerOnlyTip(srvAdminProtected),

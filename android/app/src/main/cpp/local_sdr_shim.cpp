@@ -372,6 +372,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #endif
 #if VIBE_HAVE_TEF
 #include "tef_source.h"             // ★★ a TEF6686 receiver over XDR (its audio + RDS; no spectrum)
+#include "vibe_tef_band.h"          // ★★ 12-08 the TEF's band snapshot: a level per FM channel, under the dial
 #include "tef_onboard.h"            // ★★ Setup's TEF onboarding: serial ports, the XDR probe, sound inputs, the level test
 #endif
 
@@ -26565,6 +26566,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             icomConfigAll();   // ★ every listener's dial follows the receiver (the shared-dial contract)
         }
         const double t = nowSecs();
+        /* ★★ 12-08 a LISTENER's settled reading moves its channel's bar (vibe_tef_band.h listen: 3 s on it, then every 2 s).
+         *  Never while a scan has the dial — the scan writes its own readings (tefDwell), and its dwell is not a person. */
+        if (g_fmScanActive.load() || dxRunning_.load()) { std::lock_guard<std::mutex> lk(tefBandMtx); tefBand.unhold(); }
+        else if (st.linkUp && st.khz > 0) { std::lock_guard<std::mutex> lk(tefBandMtx); tefBand.listen(st.khz, st.level, t, (int64_t)time(nullptr)); }
         // ★ The S line arrives 15 times a second: the status goes out on any other change, the meter at most 5 a second.
         if ((what & ~(unsigned)tef::TefSource::kSignal) || t - tefStatusAt >= 0.2) {
             tefStatusAt = t;
@@ -26601,6 +26606,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     static constexpr double kTefLookDbf = 10.0;   // ★ b103: below the floor, sustained ≥ this is looked at more closely (tefDwell)
     static constexpr int kTefStereoUsn = 14;       // ★ b103: the stereo light's live limit (as rc2tef9 — Stuart: accurate)
     static constexpr int kTefQuietUsn = 16;        // ★ b103: …and counts when the ultrasonic noise stays this low (a carrier quiets it; 96.3 station 12 %, noise 16–20 %)
+    /** ★★ 12-08 THE BAND SNAPSHOT under the TEF's dial (vibe_tef_band.h): every channel a scan stops on, and the one a
+     *  listener settles on. Served in dxlog.json as "tefBand". */
+    std::mutex tefBandMtx;
+    vibe::tefband::Table tefBand;
+    std::string tefBandJson() {
+        std::lock_guard<std::mutex> lk(tefBandMtx);
+        return tefBand.any() ? tefBand.json((int64_t)time(nullptr)) : std::string();
+    }
     struct TefDwellHit { int khz = 0; uint16_t pi = 0; std::string ps; bool psComplete = false; int pty = -1;
                          double level = -99; bool stereo = false; int groups = 0; bool quiet = false; };
     /** One channel. @return true = something is there (out filled); false = empty, or the dwell was cancelled. */
@@ -26622,6 +26635,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         for (int i = 0; i < 3 && !cancel.load(); ++i) { const tef::TefState t = tefSrc->state(); if (t.khz == khz) { lv += t.level; ++n; } nap(70); }
         if (cancel.load() || stopping.load() || !n) return false;
         lv /= n;
+        // ★★ 12-08 every channel's reading, empty ones too — the band snapshot's bars (only FM channels on the raster land)
+        { std::lock_guard<std::mutex> lk(tefBandMtx); tefBand.scan(khz, lv, (int64_t)time(nullptr)); tefBand.unhold(); }
         out = TefDwellHit{}; out.khz = (int)khz; out.level = lv;
         /* ★★ b103 (Stuart 12-07: 96.3 MHz, 13.6 dBf, no RDS, "with the NR you could listen to"; "DX stations will often only
          *  come in right on the noise floor"; "anything sustained over 10 dBf investigate more"). Between kTefLookDbf and the
@@ -26778,6 +26793,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
 #else
     std::string tefStatusJson() { return "{}"; }
+    std::string tefBandJson() { return ""; }
     std::string tefRdsJson() { return ""; }
     void tefScanRun() { g_fmScanActive.store(false); }
     std::vector<vibe::dx::FmHopPlan> tefDxPlan() { return {}; }
@@ -34817,6 +34833,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 { std::string sec; { std::lock_guard<std::mutex> lk(g_vsAdminMtx); sec = g_vsAdminSecret; }
                   owner = sec.empty() || isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock); }
                 j.insert(j.size() - 1, ",\"scanner\":" + vibe::dx::toJson(cfg) + ",\"canPromote\":" + (owner ? "true" : "false"));
+                // ★★ 12-08 a TEF's band snapshot — the bars under its dial (only here, so only where the DX Log is)
+                { const std::string tb = LocalSdrShim::instance().tefBandJson(); if (!tb.empty()) j.insert(j.size() - 1, ",\"tefBand\":" + tb); }
                 reply("200 OK", j); return;
             }
             if (!post && path == "/vibeserver/dxlog/entry") {
@@ -51117,6 +51135,13 @@ bool LocalSdrShim::tefInputNow(const std::string& spec, const std::string& input
 #else
     (void)spec; (void)input; (void)json; return false;
 #endif
+}
+
+std::string LocalSdrShim::tefBandJson() {
+#if VIBE_HAVE_TEF
+    if (p && p->useTef()) return p->tefBandJson();
+#endif
+    return std::string();
 }
 
 bool LocalSdrShim::tefTuneNow(long khz, std::string& json) {

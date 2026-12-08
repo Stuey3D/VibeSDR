@@ -8,6 +8,36 @@
  *   • EiBi's schedule, ON AIR NOW, on AM / HF (a bookmark wins on the same channel)
  *   • the DX Log's verdicts: "(Local)" / "(DX heard 3 times)" under the station it classed, and its own catches added
  */
+import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
+
+/** ★★ 12-08 one frame of the band snapshot for the dial (tefUi draws it): the bars in view and the footnote — here, in the
+ *  TEF-only chunk, so no other radio's first visit carries it. null = nothing to draw (no DX Log, AM, out of the band). */
+/** Paints the bars rising from the scale line (top margin 22 px) in rgb, the live bar strongest, stale ones faint; then sets
+ *  the dark LAYER SHADOW everything drawn after carries (Stuart 12-08: the dial and stations read as a layer above the
+ *  chart). Returns the footnote, or null when there was nothing to draw (no shadow set). */
+export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo: number, hi: number, w: number, scaleY: number,
+                             rgb: [number, number, number], live: { hz: number; dbf: number } | null): string | null {
+  const f = tefBandFrame(b, lo, hi, Date.now(), live);
+  if (!f || !f.bars.length) return null;
+  const x = (hz: number) => ((hz - lo) / (hi - lo)) * w;
+  const bw = Math.max(1, Math.min(14, (f.stepHz / (hi - lo)) * w * 0.6));
+  const top = 22, room = scaleY - top;
+  const [r, gg, bb] = rgb;
+  for (const bar of f.bars) {
+    const bh = Math.max(1, bar.frac * room);
+    g.fillStyle = `rgba(${r},${gg},${bb},${bar.live ? 0.95 : bar.stale ? 0.22 : 0.6})`;
+    g.fillRect(Math.round(x(bar.hz) - bw / 2), scaleY - bh, Math.max(1, Math.round(bw)), bh);
+  }
+  g.shadowColor = 'rgba(0,0,0,0.9)'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
+  return f.foot;
+}
+export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowMs: number, live: { hz: number; dbf: number } | null)
+  : { bars: TefBar[]; foot: string; stepHz: number } | null {
+  if (!b || !tefBandInView(b, loHz, hiHz)) return null;
+  const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return { bars: tefBandBars(b, loHz, hiHz, nowMs, live), foot: tefBandFootnote(b, nowMs, clock), stepHz: b.stepKhz * 1e3 };
+}
+
 export interface TefDialStation { hz: number; name: string; prio: number; tag?: string }
 export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number }
 interface Bm { frequency: number; name?: string }
@@ -52,7 +82,7 @@ export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean;
   return `DX Log · ${nDx} DX · ${lo} local`;
 }
 
-export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number }
+export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number; band: TefBand | null }
 /** ★★ The receiver's DX Log (GET /vibeserver/dxlog.json — the DX LOG view's request and gate), fetched while a TEF is shown
  *  and the server has one: at once, then every five minutes (the scanner works only while nobody listens), never under the
  *  page's floor, skipped while the tab is hidden. Returns the stop. */
@@ -65,8 +95,10 @@ export function tefDxRun(o: { ok: () => boolean; url: () => string; floorMs: num
       const r = await fetch(o.url(), { cache: 'no-store' });
       if (!r.ok || dead) return;
       const j = await r.json() as { entries?: TefDxEntry[]; bootstrap?: boolean; bootstrapEnds?: number; now?: number };
+      const at = Date.now();
+      // ★★ 12-08 the band snapshot rides this same answer (`tefBand`) — so bars exist only where the DX Log does
       o.got({ entries: Array.isArray(j.entries) ? j.entries.slice(0, 500) : [], bootstrap: !!j.bootstrap,
-              ends: Number(j.bootstrapEnds) || 0, now: Number(j.now) || 0, at: Date.now() });
+              ends: Number(j.bootstrapEnds) || 0, now: Number(j.now) || 0, at, band: parseTefBand(j, at) });
     } catch { /* offline — the next round */ }
   };
   void go();

@@ -539,6 +539,8 @@ public:
     std::string adminStatusJson();
     /** ★★ TEF Setup on a RUNNING TEF (it holds the port and the input): tune it / measure its own live audio. False = no TEF. */
     bool tefTuneNow(long khz, std::string& json);
+    /** ★★ 12-08 the TEF's band snapshot for dxlog.json ("" = not a TEF, or nothing read yet). */
+    std::string tefBandJson();
     bool tefInputNow(const std::string& spec, const std::string& input, std::string& json);
     bool tefTapJson(double secs, bool wav, std::string& json);
     /** The live listeners: address, session, frequency, mode, codec, drops, and who holds the

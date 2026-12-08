@@ -65,12 +65,17 @@ interface Props {
   minSpan?: number;
   matchHz?: number;
   khz?: boolean;
+  /** ★★ 12-08 A VIBESERVER TEF's BAND SNAPSHOT (src/utils/tefBand.ts): a bar per FM channel from the DX Log's scan, drawn
+   *  BEHIND the scale and names in its own colour (barRgb 'r,g,b'); the names then carry a dark shadow so the dial reads as
+   *  a layer above the chart (Stuart 12-08). Absent = the dial exactly as before (FM-DX servers, AM, no DX Log). */
+  bars?: Array<{ hz: number; frac: number; live: boolean; stale: boolean }>;
+  barRgb?: string;
 }
 
 const MIN_SPAN = 2_000_000;   // max zoom-in = 2 MHz visible
 
 function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, view, onViewChange, ink, scale = 1,
-                   minSpan = MIN_SPAN, matchHz = 60_000, khz = false }: Props) {
+                   minSpan = MIN_SPAN, matchHz = 60_000, khz = false, bars, barRgb = '58,159,216' }: Props) {
   const k = scale > 0 ? scale : 1;
   const GREEN      = ink ? `rgba(${ink},1)`    : GREEN_DEF;
   const GREEN_DIM  = ink ? `rgba(${ink},0.28)` : GREEN_DIM_DEF;
@@ -187,6 +192,8 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
   }, [stations, w, vLo, vHi, freqHz, ROWS, k]);
 
   const needleX = w ? x(freqHz) : 0;
+  // ★ 12-08 with bars under it, the dial's text carries a dark shadow — it reads as the layer above the chart
+  const shade = bars && bars.length ? styles.shade : null;
 
   return (
     <GestureDetector gesture={gesture}>
@@ -194,6 +201,19 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
         onLayout={onLayout}
         style={[styles.wrap, { height, backgroundColor: FACE, borderColor: t.barBorder }]}
       >
+        {/* ★★ 12-08 the band snapshot: rising from the bottom edge, up to just under the MHz figures — the layer UNDER the dial */}
+        {w > 0 && bars && bars.length > 0 && (() => {
+          const top = SCALE_Y + Math.round(26 * k), room = Math.max(1, height - 2 - top);
+          const bw = Math.max(1, Math.min(12, (100_000 / vSpan) * w * 0.6));
+          return bars.map((b) => {
+            const px = x(b.hz);
+            if (px < -bw || px > w + bw) return null;
+            const bh = Math.max(1, Math.round(b.frac * room));
+            return <View key={`b${b.hz}`} pointerEvents="none" style={{ position: 'absolute', left: Math.round(px - bw / 2), width: Math.max(1, Math.round(bw)),
+              top: height - 2 - bh, height: bh, backgroundColor: `rgba(${barRgb},${b.live ? 0.95 : b.stale ? 0.22 : 0.6})` }} />;
+          });
+        })()}
+
         {/* Baseline (near the top) */}
         <View style={[styles.baseline, { top: SCALE_Y, backgroundColor: GREEN_DIM }]} />
 
@@ -211,7 +231,7 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
               <View style={{ position: 'absolute', left: px - 0.5, top: SCALE_Y, width: 1, height: Math.round((major ? 12 : 6) * k), backgroundColor: GREEN_DIM }} />
               {major && (
                 <Text style={[styles.tickLbl, { left: px - MHZ_W / 2, width: MHZ_W, top: SCALE_Y + Math.round(13 * k), color: GREEN, fontFamily: t.font },
-                  k !== 1 && { fontSize: Math.round(10 * k) }]}>{lbl}</Text>
+                  k !== 1 && { fontSize: Math.round(10 * k) }, shade]}>{lbl}</Text>
               )}
             </React.Fragment>
           );
@@ -232,7 +252,7 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
               ...(k !== 1 ? { fontSize: Math.round(9 * k) } : null),
               color: key === curKey ? RED : GREEN_SOFT,
               fontWeight: key === curKey ? 'bold' : 'normal',
-            }]}
+            }, shade]}
           >{name}</Text>
         ))}
 
@@ -254,6 +274,7 @@ const styles = StyleSheet.create({
   baseline: { position: 'absolute', left: 0, right: 0, height: 1 },
   tickLbl: { position: 'absolute', width: 20, textAlign: 'center', fontSize: 10, fontWeight: 'bold' },
   staLbl: { position: 'absolute', fontSize: 9 },
+  shade: { textShadowColor: 'rgba(0,0,0,0.95)', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 3 },
 });
 
 export default React.memo(FmdxDial);
