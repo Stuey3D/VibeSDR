@@ -84,6 +84,17 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     g.stroke();
   }
 }
+/** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's
+ *  footnote top left: a heavy dark shadow, drawn twice, a touch brighter (Stuart: "some shadowing over this text as it's
+ *  really hard to read … same for all of the extra text too"). */
+export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string) {
+  g.save();
+  g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.font = '11px ui-monospace,monospace';
+  g.shadowColor = '#000'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
+  const put = (t: string, x: number, y: number, al: CanvasTextAlign) => { if (t) { g.textAlign = al; g.fillText(t, x, y); g.fillText(t, x, y); } };
+  put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); put(foot, 8, 16, 'left');
+  g.restore();
+}
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
  *  station sit above the VFO like it does in waterfall view") — waterfall.ts _drawNeedle at its default intensity:
  *  sideband panels across the receiver's IF bandwidth rising toward the needle, glowing edges, an LED needle of three

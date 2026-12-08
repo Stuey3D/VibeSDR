@@ -69,6 +69,7 @@ export interface TefHost {
   /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
   names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
            scaleY: number, numY: number, topY: number, rgb: [number, number, number], ink: [number, number, number]) => void;
+  small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string) => void;
   vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, loX: number, hiX: number, needle: string,
          rgb: [number, number, number], name: string, tag: string) => boolean;
 }
@@ -707,16 +708,11 @@ function drawDial() {
     g.strokeStyle = needle; g.lineWidth = 2; g.beginPath(); g.moveTo(nx, 4); g.lineTo(nx, h - 4); g.stroke();   // (chunk still loading)
   }
   // band name + zoom hint
-  g.fillStyle = DIM; g.font = '11px ui-monospace,monospace'; g.textAlign = 'left';
-  // ★ The words for the hand in use: touch has no wheel (pinch zooms the dial, a drag tunes it).
+  // ★★ 12-08 the small print — the hint for the hand in use (touch has no wheel), the DX Log's state top right, the
+  //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
-  g.fillText(`${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`, 8, h - 8);
-  // ★★ b103 the DX Log's state, top right
-  const dxs = host?.dxStatus?.() || '';
-  if (dxs) { g.textAlign = 'right'; g.fillText(dxs, w - 8, 16); g.textAlign = 'left'; }
-  // ★★ 12-08 the snapshot's footnote, top left (opposite the DX Log's state; the bottom-left hint keeps its corner): how
-  //    old the scan is, or the time it was made once it is an hour old
-  if (foot) { g.textAlign = 'left'; g.fillText(foot, 8, 16); }
+  host?.small?.(g, w, h, [ir, ig, ib], `${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`,
+                host?.dxStatus?.() || '', foot || '');
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;
