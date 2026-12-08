@@ -710,7 +710,8 @@ function drawDial() {
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
   //    ★ 12-08 (Stuart: "maybe the instruction doesn't need to be there") — the band only, no how-to
   host?.small?.(g, w, h, [ir, ig, ib], bandOf(st.freq).id,
-                host?.dxStatus?.() || '', foot || '', foot != null ? specTop + 15 : -1);
+                // ★ 12-08 (Stuart: "dx log learning isn't needed for AM, just FM — that's where the DX log applies")
+                (st.freq >= 64e6 ? host?.dxStatus?.() : '') || '', foot || '', foot != null ? specTop + 15 : -1);
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;

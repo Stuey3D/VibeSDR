@@ -77,7 +77,9 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
    *  many rows as the names need (to 24); drawn while they fit above `bottom`; the rows wanted are RETURNED and the dial
    *  grows to them, up to its share of the window (tefUi drawDial) — a short screen drops the last rows, zoom brings them */
   const rows: Array<Array<[number, number]>> = Array.from({ length: 24 }, () => []);
-  const fit = Math.max(1, Math.floor((bottom - scaleY - 24) / PITCH) + 1);
+  // ★ 12-08 (Stuart's screenshot: the 1.6-1.7 MHz stack wrote over "DX Log learning locals") — the dial's last line is the
+  //   FOOT (band name · DX Log state · footnote, tefSmallPrint): names stop above it, and the dial grows by it (dialFit)
+  const fit = Math.max(1, Math.floor((bottom - FOOT - scaleY - 24) / PITCH) + 1);
   const W = g.canvas.width / (window.devicePixelRatio || 1);
   let want = 0;
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
@@ -159,6 +161,7 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
  *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
  *  zoom brings them back). Grows at once; shrinks only after 15 s lower, so tuning or a passing PS never makes it bounce. */
 let fitRows = 0, fitLowSince = 0;
+const FOOT = 18;
 function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   const view = c.parentElement;
   if (!view) return;
@@ -166,7 +169,7 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   if (n > fitRows || !fitRows) { fitRows = n; fitLowSince = 0; }
   else if (n < fitRows) { if (!fitLowSince) fitLowSince = now; else if (now - fitLowSince > 15000) { fitRows = n; fitLowSince = 0; } }
   else fitLowSince = 0;
-  const px = Math.round(Math.max(200, Math.min(view.clientHeight * 0.5, 58 + (fitRows - 1) * 16 + 10 + below)));
+  const px = Math.round(Math.max(200, Math.min(view.clientHeight * 0.5, 58 + (fitRows - 1) * 16 + 10 + FOOT + below)));
   if (Math.abs(c.clientHeight - px) > 1) c.style.height = px + 'px';
 }
 /** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's
