@@ -7228,7 +7228,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <input type="color" id="tefStnColor" value="#ffb833" title="The station names (RDS) written on the dial">
   </div>
   <div class="mrow tefOnlyRow" hidden>
-    <label for="tefBarColor">BAND BARS COLOUR</label>
+    <label for="tefBarMode">BAND BARS COLOUR</label>
+    <select id="tefBarMode" title="How the bars under the dial are coloured: one colour, the COLOUR MAP by height, or by SNR above the band's floor"><option value="">Single colour</option><option value="pal">Palette</option><option value="snr">SNR</option></select>
     <input type="color" id="tefBarColor" value="#3a9fd8" title="The bars under the dial (the DX Log's scan)">
   </div>
   <div class="mrow tefOnlyRow" hidden>

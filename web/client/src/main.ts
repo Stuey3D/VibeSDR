@@ -22219,7 +22219,7 @@ function buildMenu() {
                      'wfSharpness', 'smoothingFrames', 'specFloor', 'specPeakScale',
                      'specAlpha', 'specRatio', 'spatialSmooth', 'peakHold', 'specShow',
                      'wfCoarse', 'palette', 'knownLabels',
-                     'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefBarColor']) {   // ★ a TEF's colours back to the ink
+                     'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefBarColor', 'tefBarMode']) {   // ★ a TEF's colours back to the ink
       const p = localPrefs();
       delete p[k];
       localStorage.setItem(LS_PREFS, JSON.stringify(p));
@@ -22244,6 +22244,12 @@ function buildMenu() {
     apply();
     e.oninput = () => { delete e.dataset.unset; savePref(k, e.value); apply(); tefRedraw(); };
   }
+  // ★★ 12-08 (Stuart: "a single colour can be difficult to read") the bars' mode: one colour (the picker), the COLOUR MAP, or SNR
+  const barMode = $<HTMLSelectElement>('tefBarMode');
+  const barModeApply = () => { $('tefBarColor').hidden = !!barMode.value; tefRedraw(); };
+  barMode.value = ['pal', 'snr'].includes(prefs().tefBarMode as string) ? prefs().tefBarMode as string : '';
+  barMode.onchange = () => { savePref('tefBarMode', barMode.value); barModeApply(); };
+  barModeApply();
 
   slider('vfoGlow', 'vfoGlowVal', (v) => String(v),
     (v) => { wf!.vfoIntensity = v; }, 'vfoIntensity');
@@ -24495,7 +24501,8 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     dialColour: () => { const e = document.getElementById('tefDialColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
     stnColour: () => { const e = document.getElementById('tefStnColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
     // ★★ 12-08 the band snapshot under the dial (in the DX Log's answer) and its own colour
-    band: (g, lo, hi, w, scaleY, rgb, live) => tefDialMod.now()?.tefBandPaint(g, tefDx?.band ?? null, lo, hi, w, scaleY, rgb, live) ?? null,
+    band: (g, lo, hi, w, scaleY, rgb, live) => tefDialMod.now()?.tefBandPaint(g, tefDx?.band ?? null, lo, hi, w, scaleY, rgb, live,
+      ($('tefBarMode') as HTMLSelectElement).value, getColorLUT(prefs().palette as string || DEFAULT_PALETTE)) ?? null,
     bandKeep: (khz, dbf) => { if (tefDx?.band) tefDialMod.now()?.tefBandKeep(tefDx.band, khz, dbf, Date.now()); },
     names: (g, items, x, scaleY, tuned, bottom, rgb, ink, needle) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, tuned, bottom, rgb, ink, needle); },
     small: (g, w, h, ink, hint, dx, foot, fy) => { tefDialMod.now()?.tefSmallPrint(g, w, h, ink, hint, dx, foot, fy); },

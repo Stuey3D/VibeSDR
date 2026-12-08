@@ -17,7 +17,8 @@ import { tefProgSeen } from './tefRadioVis';   // ★★ 12-08 RadioDNS programm
  *  the dark LAYER SHADOW everything drawn after carries (Stuart 12-08: the dial and stations read as a layer above the
  *  chart). Returns the footnote, or null when there was nothing to draw (no shadow set). */
 export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo: number, hi: number, w: number, specTop: number,
-                             rgb: [number, number, number], live: { hz: number; dbf: number } | null): string | null {
+                             rgb: [number, number, number], live: { hz: number; dbf: number } | null,
+                             mode = '', lut: Uint8Array | null = null): string | null {
   const f = tefBandFrame(b, lo, hi, Date.now(), live);
   if (!f || !f.bars.length) return null;
   const x = (hz: number) => ((hz - lo) / (hi - lo)) * w;
@@ -28,9 +29,23 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
   const top = specTop + 22, base = h - 3, room = Math.max(1, base - top);
   g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(1, specTop, w - 2, h - specTop - 1);
   g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1; g.strokeRect(1.5, specTop + 0.5, w - 3, h - specTop - 2);
-  const [r, gg, bb] = rgb;
+  /* ★★ 12-08 (Stuart: "a single colour can be difficult to read") three ways to colour a bar: the chosen colour (default);
+   *  'pal' — the menu's COLOUR MAP by the bar's height, as the waterfall would draw that level; 'snr' — by its height over
+   *  the band's floor (the 10th percentile of the bars in view): red under 10 dB, amber to 25, green above 35. */
+  const sorted = mode === 'snr' ? f.bars.map((x) => x.dbf).sort((a, b) => a - b) : null;
+  const floor = sorted ? sorted[Math.floor(sorted.length * 0.1)] : 0;
+  const colour = (bar: TefBar): [number, number, number] => {
+    // ★ from a quarter of the map up: a short bar stays visible
+    if (mode === 'pal' && lut && lut.length >= 1024) { const i = Math.round(64 + Math.max(0, Math.min(1, bar.frac)) * 191) * 4; return [lut[i], lut[i + 1], lut[i + 2]]; }
+    if (mode === 'snr') {
+      const t = Math.max(0, Math.min(1, (bar.dbf - floor - 5) / 30));   // 5 dB → red … 35 dB → green, through amber
+      return t < 0.5 ? [230, Math.round(60 + 340 * t), 40] : [Math.round(230 - 380 * (t - 0.5)), 230, Math.round(40 + 40 * (t - 0.5))];
+    }
+    return rgb;
+  };
   for (const bar of f.bars) {
     const bh = Math.max(1, bar.frac * room);
+    const [r, gg, bb] = colour(bar);
     g.fillStyle = `rgba(${r},${gg},${bb},${(bar.live ? 1 : bar.stale ? 0.3 : 0.8) * bar.edge})`;   // ★ edge: the fade at a cut-off end
     g.fillRect(Math.round(x(bar.hz) - bw / 2), base - bh, Math.max(1, Math.round(bw)), bh);
   }
