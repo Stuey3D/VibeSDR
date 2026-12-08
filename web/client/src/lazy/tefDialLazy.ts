@@ -372,7 +372,9 @@ export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad:
 export function tefPctBars(v: HTMLElement, a: number, b: number): void {
   if (!document.getElementById('tefPctStyle')) {
     const s = document.createElement('style'); s.id = 'tefPctStyle';
-    s.textContent = '#tefView .pctb{display:inline-block;width:56px;height:8px;margin:0 12px 0 6px;vertical-align:middle;'
+    // ★ 12-08 (Stuart: "a line of room here as the signal is already on 2 lines") — each bar on the second line, under its %
+    s.textContent = '#tefView .pctc{display:inline-block;margin-right:22px}'
+      + '#tefView .pctb{display:block;width:56px;height:8px;margin-top:6px;'
       + 'background:linear-gradient(90deg,var(--c) calc(var(--q)*100%),rgba(255,255,255,.14) 0);'
       + '-webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px)}';
     document.head.appendChild(s);
@@ -383,6 +385,8 @@ export function tefPctBars(v: HTMLElement, a: number, b: number): void {
     const bar = document.createElement('i'); bar.className = 'pctb';
     bar.style.setProperty('--q', String(p / 100));
     bar.style.setProperty('--c', p <= 15 ? '#3fd45a' : p <= 40 ? '#ffb833' : '#ff4a3d');
-    v.append(`${String(p).padStart(3, '\u2007')} %`, bar);
+    const c = document.createElement('span'); c.className = 'pctc';
+    c.append(`${String(p).padStart(3, '\u2007')} %`, bar);
+    v.append(c);
   }
 }
