@@ -873,6 +873,38 @@ static std::string vsDataDir() {
  *  lives in "gallery.noindex". An existing "gallery" is RENAMED once (atomic; whichever process starts first does it,
  *  the rest find the new name) — nothing is copied or lost. If the rename cannot be done, the old folder is used as
  *  before. Every other platform keeps "gallery". */
+#if defined(__APPLE__)
+/** ★★ 12-08 A LEFTOVER `gallery` BESIDE gallery.noindex (an older VibeServer run after the move — Stuart's Air during an
+ *  A/B with 103-2 wrote 93 files there) is merged in: every file the new folder does not already have is moved across;
+ *  one it DOES have (a day's station log written by both) is kept whole under gallery.noindex/from-old-gallery/, never
+ *  spliced into the live file. Then the old folder goes, so Spotlight and mediaanalysisd have nothing left to scan. */
+static void vsMergeGalleryInto(const std::string& from, const std::string& to, const std::string& spare) {
+    DIR* d = ::opendir(from.c_str());
+    if (!d) return;
+    while (dirent* e = ::readdir(d)) {
+        const std::string n = e->d_name;
+        if (n == "." || n == "..") continue;
+        const std::string src = from + "/" + n, dst = to + "/" + n;
+        struct stat st{};
+        if (::lstat(src.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            ::mkdir(dst.c_str(), 0755);
+            vsMergeGalleryInto(src, dst, spare + "/" + n);
+            ::rmdir(src.c_str());
+        } else if (n == ".lock") {
+            ::unlink(src.c_str());
+        } else if (::access(dst.c_str(), F_OK) != 0) {
+            std::rename(src.c_str(), dst.c_str());
+        } else {
+            std::string p;   // mkdir -p spare
+            for (size_t i = 0; i <= spare.size(); ++i) if (i == spare.size() || spare[i] == '/') { p = spare.substr(0, i); if (!p.empty()) ::mkdir(p.c_str(), 0755); }
+            std::rename(src.c_str(), (spare + "/" + n).c_str());
+        }
+    }
+    ::closedir(d);
+}
+#endif
+
 static std::string vsGalleryDir() {
 #if defined(__APPLE__)
     static std::mutex mu;
@@ -889,6 +921,14 @@ static std::string vsGalleryDir() {
         return cached = oldDir;
     }
     if (!haveNew && haveOld) std::fprintf(stderr, "VibeServer: gallery moved to %s (Spotlight skips it)\n", newDir.c_str());
+    if (haveNew && haveOld) {   // ★ claim it first (one rename — only one radio's process wins), then merge at leisure
+        const std::string claim = vsDataDir() + "/gallery-merging-" + std::to_string((long)::getpid()) + ".noindex";
+        if (std::rename(oldDir.c_str(), claim.c_str()) == 0) {
+            vsMergeGalleryInto(claim, newDir, newDir + "/from-old-gallery");
+            ::rmdir(claim.c_str());
+            std::fprintf(stderr, "VibeServer: an old gallery folder was merged into %s\n", newDir.c_str());
+        }
+    }
     return cached = newDir;
 #else
     return vsDataDir() + "/gallery";
