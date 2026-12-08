@@ -889,12 +889,14 @@ static void vsMergeGalleryInto(const std::string& from, const std::string& to, c
         if (::lstat(src.c_str(), &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
             ::mkdir(dst.c_str(), 0755);
-            vsMergeGalleryInto(src, dst, spare + "/" + n);
+            vsMergeGalleryInto(src, dst, spare.empty() ? spare : spare + "/" + n);
             ::rmdir(src.c_str());
         } else if (n == ".lock") {
             ::unlink(src.c_str());
         } else if (::access(dst.c_str(), F_OK) != 0) {
             std::rename(src.c_str(), dst.c_str());
+        } else if (spare.empty()) {
+            ::unlink(src.c_str());   // ★ keepClashes false: the new folder's copy wins
         } else {
             std::string p;   // mkdir -p spare
             for (size_t i = 0; i <= spare.size(); ++i) if (i == spare.size() || spare[i] == '/') { p = spare.substr(0, i); if (!p.empty()) ::mkdir(p.c_str(), 0755); }
@@ -905,30 +907,35 @@ static void vsMergeGalleryInto(const std::string& from, const std::string& to, c
 }
 #endif
 
-static std::string vsGalleryDir() {
+/** ★★ 12-08 A data folder Spotlight must leave alone, on a Mac: <data>/<name>.noindex. The old <data>/<name> is renamed
+ *  once; a leftover one beside it (an older build run after the move) is merged in — see vsMergeGalleryInto.
+ *  `keepClashes`: a file both have is kept aside under <name>.noindex/from-old-<name>/ (the gallery: pictures and logs
+ *  are the owner's) — or dropped (ADS-B: tables re-download, the owner's logos were copied in already). The gallery's
+ *  append-only index.jsonl is appended, never set aside. Other platforms: <data>/<name>, as always. */
+static std::string vsNoIndexDir(const std::string& name, bool keepClashes) {
 #if defined(__APPLE__)
     static std::mutex mu;
-    static std::string cached;
+    static std::map<std::string, std::string> cache;
     std::lock_guard<std::mutex> lk(mu);
-    if (!cached.empty()) return cached;
-    const std::string oldDir = vsDataDir() + "/gallery", newDir = vsDataDir() + "/gallery.noindex";
+    if (auto it = cache.find(name); it != cache.end()) return it->second;
+    const std::string oldDir = vsDataDir() + "/" + name, newDir = vsDataDir() + "/" + name + ".noindex";
     struct stat st{};
     const bool haveNew = ::stat(newDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     const bool haveOld = ::stat(oldDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     if (!haveNew && haveOld && std::rename(oldDir.c_str(), newDir.c_str()) != 0 &&
         !(::stat(newDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode))) {   // ★ another process may have just done it
-        std::fprintf(stderr, "VibeServer: gallery left at %s (could not rename it to gallery.noindex)\n", oldDir.c_str());
-        return cached = oldDir;
+        std::fprintf(stderr, "VibeServer: %s left at %s (could not rename it to %s.noindex)\n", name.c_str(), oldDir.c_str(), name.c_str());
+        return cache[name] = oldDir;
     }
-    if (!haveNew && haveOld) std::fprintf(stderr, "VibeServer: gallery moved to %s (Spotlight skips it)\n", newDir.c_str());
+    if (!haveNew && haveOld) std::fprintf(stderr, "VibeServer: %s moved to %s (Spotlight skips it)\n", name.c_str(), newDir.c_str());
     if (haveNew && haveOld) {   // ★ claim it first (one rename — only one radio's process wins), then merge at leisure
-        const std::string claim = vsDataDir() + "/gallery-merging-" + std::to_string((long)::getpid()) + ".noindex";
+        const std::string claim = vsDataDir() + "/" + name + "-merging-" + std::to_string((long)::getpid()) + ".noindex";
         if (std::rename(oldDir.c_str(), claim.c_str()) == 0) {
             /* ★ The gallery's list (index.jsonl) is APPEND-ONLY, one line per change keyed by file name (vibe_gallery.h):
              *  the old one's lines go on the end of the live one, under the gallery's own lock (another radio's process
              *  may be appending), so the pictures and logs moved across are listed too — not stranded unlisted. */
             const std::string oi = claim + "/index.jsonl", ni = newDir + "/index.jsonl";
-            if (::access(oi.c_str(), F_OK) == 0 && ::access(ni.c_str(), F_OK) == 0) {
+            if (name == "gallery" && ::access(oi.c_str(), F_OK) == 0 && ::access(ni.c_str(), F_OK) == 0) {
                 const int lf = ::open((newDir + "/.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
                 if (lf >= 0) ::flock(lf, LOCK_EX);
                 FILE* in = std::fopen(oi.c_str(), "rb");
@@ -949,18 +956,20 @@ static std::string vsGalleryDir() {
                 if (in) std::fclose(in);
                 if (out) ok = (std::fclose(out) == 0) && ok;
                 if (lf >= 0) { ::flock(lf, LOCK_UN); ::close(lf); }
-                if (ok) ::unlink(oi.c_str());   // ★ appended: gone; otherwise kept under from-old-gallery like any clash
+                if (ok) ::unlink(oi.c_str());   // ★ appended: gone; otherwise kept aside like any clash
             }
-            vsMergeGalleryInto(claim, newDir, newDir + "/from-old-gallery");
+            vsMergeGalleryInto(claim, newDir, keepClashes ? newDir + "/from-old-" + name : std::string());
             ::rmdir(claim.c_str());
-            std::fprintf(stderr, "VibeServer: an old gallery folder was merged into %s\n", newDir.c_str());
+            std::fprintf(stderr, "VibeServer: an old %s folder was merged into %s\n", name.c_str(), newDir.c_str());
         }
     }
-    return cached = newDir;
+    return cache[name] = newDir;
 #else
-    return vsDataDir() + "/gallery";
+    (void)keepClashes;
+    return vsDataDir() + "/" + name;
 #endif
 }
+static std::string vsGalleryDir() { return vsNoIndexDir("gallery", true); }
 
 static std::string handoffDir() {
     auto usable = [](const std::string& d) {
@@ -6688,7 +6697,9 @@ int main(int argc, char** argv) {
     //    them downloads (flock), the others re-map the new files. The CC0 starter is compiled in, so a server with
     //    no network still shows countries, military, operators and types.
     {
-        const std::string ad = vsDataDir() + "/adsb";
+        // ★★ 12-08 on a Mac <data>/adsb.noindex: ~17,800 logos and silhouettes Spotlight indexed on every upload (Stuart:
+        //    "a load of mdworkers … the E cores were loaded" after uploading the HFDL logos). vsNoIndexDir.
+        const std::string ad = vsNoIndexDir("adsb", false);
         vibeadsbdata::Updater::get().setDir(ad);
         vibeadsbdata::Db::images().setDir(ad);
 #ifdef VIBESERVER_VERSION_STR
