@@ -41,50 +41,57 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
  *  (names, then bare "PI: …", then EiBi); what finds no room is left off and comes back as the dial zooms in. A DX Log
  *  verdict ("(Local)") is a smaller second line under its name (Stuart 12-07). */
 export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>,
-                              x: (hz: number) => number, scaleY: number, numY: number, topY: number, rgb: [number, number, number],
-                              ink: [number, number, number]) {
-  /* ★★ 12-08 THE VINTAGE DIAL GLASS (Stuart's references: a 50s shortwave set, a radiogram's MW list, a German tuner,
-   *  a Pilot T-133): names in CAPITALS in a narrow face, a small block MARKER at the station's exact frequency with the
-   *  name running off to ONE SIDE of it ("BAY.R./NDR —"), no leader lines — so neighbours tuck in beside each other and
-   *  the dial holds more names before any are left off. Each name tries the right of its marker, then the left, in each
-   *  row (above-1, below-1, above-2, …). The marker is in the DIAL's colour (it does the old connecting line's job). */
+                              x: (hz: number) => number, scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number],
+                              ink: [number, number, number], needle: string) {
+  /* ★★ 12-08 STUART'S SKETCH (after the app's dial — "the app's dial is a better layout"):
+   *         96                             97
+   *   ------|-------------------------------|-------
+   *           Flex FM (Local)                   Smooth (Local)
+   *                 Corby Radio (DX)
+   *                          Heart (Local)
+   *  EVERY name BELOW the scale, STARTING at its frequency (a small block marker in the dial's colour, from the vintage
+   *  dial glass) and reading right, the DX Log verdict on the SAME line in brackets; rows stacked down to the dial's
+   *  bottom, each name in the first row with room (by priority: names, bare "PI: …", EiBi); what finds none is left off
+   *  and comes back as the dial zooms in. A narrow face, so more fit. */
   const [sr, sg, sb] = rgb;
-  const pitch = items.some((s) => s.tag) ? 26 : 15;
+  const PITCH = 16, MK = 5, GAP = 3, PAD = 4;   // PAD: every name reserves the tuned BOX's margin, so tuning never moves one
   const face = "'Avenir Next Condensed','Roboto Condensed','sans-serif-condensed','Arial Narrow',sans-serif";
-  const nameFont = `600 12px ${face}`, tagFont = `500 10px ${face}`;
-  const MK = 6, GAP = 3;   // the marker's width · the gap to its name
-  const slots: Array<{ above: boolean; row: number; used: Array<[number, number]> }> = [];
-  for (let r = 0; r < 3; r++) slots.push({ above: true, row: r, used: [] }, { above: false, row: r, used: [] });
-  // the baseline of a slot's name; a tag is the line 11 px under it
-  const nameY = (sl: { above: boolean; row: number }, tagged: boolean) =>
-    sl.above ? scaleY - 9 - sl.row * pitch - (tagged ? 11 : 0) : scaleY + 26 + sl.row * pitch;
-  g.textBaseline = 'alphabetic';
-  for (const s of items) {
-    const xx = Math.round(x(s.hz));
-    const name = s.name.toUpperCase(), tag = s.tag ? s.tag.toUpperCase() : '';
-    g.font = nameFont; let tw = g.measureText(name).width;
-    if (tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(tag).width); }
-    // the two spans: the name to the RIGHT of the marker, or to its LEFT
-    const spans: Array<[number, number, boolean]> = [[xx - MK / 2, xx + MK / 2 + GAP + tw, true], [xx - MK / 2 - GAP - tw, xx + MK / 2, false]];
-    let pick: { sl: typeof slots[number]; a: number; b: number; right: boolean } | null = null;
-    for (const sl of slots) {
-      const y = nameY(sl, !!tag);
-      if (sl.above ? y - 10 < topY : y + (tag ? 11 : 0) > numY - 22) continue;   // ★ clear of the tuned label + the numbers
-      for (const [a, b, right] of spans) {
-        if (sl.used.every(([l, r]) => b + 4 < l || a - 4 > r)) { pick = { sl, a, b, right }; break; }
-      }
-      if (pick) break;
+  const nameFont = `600 13px ${face}`, tagFont = `500 11px ${face}`;
+  const rows: Array<Array<[number, number]>> = [];
+  for (let y = scaleY + 24; y <= bottom; y += PITCH) rows.push([]);
+  g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  // ★★ 12-08 stations sharing a frequency (co-channel DX) are ONE BLOCK: their lines in consecutive rows under one marker
+  const groups = new Map<number, Array<{ hz: number; name: string; tag?: string }>>();
+  for (const s of items) { const gr = groups.get(s.hz); if (gr) gr.push(s); else groups.set(s.hz, [s]); }
+  for (const [hz, gr] of groups) {
+    const xx = Math.round(x(hz));
+    const lines = gr.map((s) => {
+      g.font = nameFont; const nw = g.measureText(s.name).width;
+      const tag = s.tag ? ' ' + s.tag : '';
+      let tw = 0; if (tag) { g.font = tagFont; tw = g.measureText(tag).width; }
+      return { name: s.name, tag, nw, w: nw + tw };
+    });
+    const a = xx - MK / 2 - PAD, b = xx + MK / 2 + GAP + Math.max(...lines.map((l) => l.w)) + PAD;
+    const free = (r: number) => r < rows.length && rows[r].every(([l, rr]) => b + 2 < l || a - 2 > rr);
+    let r = -1;
+    for (let i = 0; i + lines.length <= rows.length; i++) if (lines.every((_, j) => free(i + j))) { r = i; break; }
+    const tuned = hz === tunedHz;
+    if (r < 0 && !tuned) continue;
+    if (r >= 0) for (let j = 0; j < lines.length; j++) rows[r + j].push([a, b]);
+    const y0 = scaleY + 24 + Math.max(0, r) * PITCH;   // ★ a tuned name with no room still shows, boxed, in the first row
+    const tx = xx + MK / 2 + GAP;
+    if (tuned) {   // ★★ 12-08 the TUNED station in its own box in the VFO colour, where it always is: [Flex FM (Local)]
+      const bh = lines.length * PITCH + 1;
+      g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(a, y0 - 13, b - a, bh);
+      g.strokeStyle = needle; g.lineWidth = 1; g.strokeRect(a + 0.5, y0 - 12.5, b - a - 1, bh - 1);
     }
-    if (!pick) continue;
-    pick.sl.used.push([pick.a, pick.b]);
-    const y = nameY(pick.sl, !!tag);
-    // the marker — a small block at the exact frequency, on the name's line
-    g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`;
-    g.fillRect(xx - MK / 2, y - 7, MK, 4);
-    const tx = pick.right ? xx + MK / 2 + GAP : xx - MK / 2 - GAP;
-    g.textAlign = pick.right ? 'left' : 'right';
-    g.font = nameFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.9)`; g.fillText(name, tx, y);
-    if (tag) { g.font = tagFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.6)`; g.fillText(tag, tx, y + 11); }
+    g.fillStyle = tuned ? needle : `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`;
+    g.fillRect(xx - MK / 2, y0 - 8, MK, 5);   // the marker, at the exact frequency
+    lines.forEach((l, j) => {
+      const y = y0 + j * PITCH;
+      g.font = nameFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.9)`; g.fillText(l.name, tx, y);
+      if (l.tag) { g.font = tagFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.55)`; g.fillText(l.tag, tx + l.nw, y); }
+    });
   }
   g.textAlign = 'center';
 }
@@ -97,7 +104,7 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.font = '11px ui-monospace,monospace';
   g.shadowColor = '#000'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
   const put = (t: string, x: number, y: number, al: CanvasTextAlign) => { if (t) { g.textAlign = al; g.fillText(t, x, y); g.fillText(t, x, y); } };
-  put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); put(foot, 8, footY, 'left');   // ★ in the spectrum strip's top corner
+  put(hint, 8, h - 8, 'left'); put(dx, w - 8, foot ? footY : 16, 'right');   // ★ beside the footnote, clear of the tuned label at the top put(foot, 8, footY, 'left');   // ★ in the spectrum strip's top corner
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
@@ -140,16 +147,20 @@ export function tefVfoPaint(g: CanvasRenderingContext2D, w: number, h: number, n
     }
     g.shadowBlur = 0; g.strokeStyle = needle; g.lineWidth = 0.75; vline(nx);
   }
+  if (!name) return true;   // ★★ 12-08 the tuned station is boxed in its own place on the dial (tefNamesPaint)
   const nameFont = '600 12px ui-monospace,monospace', tagFont = '500 10px ui-monospace,monospace';
-  g.font = nameFont; let tw = g.measureText(name).width;
-  if (tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(tag).width); }
-  const bw = tw + 12, bh = tag ? 30 : 18;
-  const bx = Math.max(2, Math.min(w - bw - 2, nx - bw / 2)), by = 22;
+  // ★★ 12-08 ONE line at the very top, over the numbers (Stuart's sketch): "Flex FM (Local)"
+  g.font = nameFont; const nw = g.measureText(name).width;
+  const tg = tag ? ' ' + tag : '';
+  let tw = nw; if (tg) { g.font = tagFont; tw += g.measureText(tg).width; }
+  const bw = tw + 12, bh = 19;
+  const bx = Math.max(2, Math.min(w - bw - 2, nx - bw / 2)), by = 4;
   g.fillStyle = 'rgba(0,0,0,0.65)'; g.fillRect(bx, by, bw, bh);
   g.strokeStyle = col(0.35); g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-  g.textAlign = 'center'; g.fillStyle = needle;
-  g.font = nameFont; g.fillText(name, bx + bw / 2, by + 13);
-  if (tag) { g.font = tagFont; g.fillText(tag, bx + bw / 2, by + 25); }
+  g.textAlign = 'left'; g.fillStyle = needle;
+  g.font = nameFont; g.fillText(name, bx + 6, by + 14);
+  if (tg) { g.font = tagFont; g.globalAlpha = 0.7; g.fillText(tg, bx + 6 + nw, by + 14); g.globalAlpha = 1; }
+  g.textAlign = 'center';
   return true;
 }
 export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowMs: number, live: { hz: number; dbf: number } | null)
@@ -175,8 +186,31 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     if (list.some((x) => Math.abs(x.hz - r.frequency) <= 1000)) continue;
     list.push({ hz: r.frequency, name: r.name, prio: 3 });
   }
+  /* ★★ 12-08 CO-CHANNEL (Stuart: "if multiple stations on one frequency, they sit as a 2-tier block"): a channel where the
+   *  DX Log has TWO OR MORE stations with different PIs shows EACH as its own line with its own verdict (the dial stacks
+   *  them under one marker) — the log's own evidence, so a bookmark spelled unlike the RDS name never makes a phantom
+   *  second station. Such a channel's other names give way to the log's lines. */
+  const chan = (hz: number) => Math.round(hz / 1e5);
+  const byChan = new Map<number, TefDxEntry[]>();
+  for (const e of dx) {
+    const hz = (Number(e.freqKhz) || 0) * 1000;
+    if (!(hz >= 64e6 && hz <= 108e6) || (e.class !== 'dx' && e.class !== 'local') || !e.pi) continue;
+    const k = chan(hz), arr = byChan.get(k) ?? [];
+    if (!arr.some((x) => x.pi === e.pi)) arr.push(e);
+    byChan.set(k, arr);
+  }
+  const multi = new Set([...byChan].filter(([, a]) => a.length > 1).map(([k]) => k));
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].hz >= 64e6 && multi.has(chan(list[i].hz))) list.splice(i, 1);
+  for (const k of multi) {
+    for (const e of byChan.get(k)!) {
+      const n = Number(e.timesHeard) || 1;
+      const name = (e.ps || '').trim() || `PI: ${e.pi}`;
+      list.push({ hz: k * 1e5, name, prio: 1, tag: e.class === 'local' ? '(Local)' : `(DX heard ${n} time${n === 1 ? '' : 's'})` });
+    }
+  }
   // ★★ the DX Log's verdicts: tag the station on that channel, or add it when nothing else names it
   for (const e of dx) {
+    if ((Number(e.freqKhz) || 0) * 1000 >= 64e6 && multi.has(chan((Number(e.freqKhz) || 0) * 1000))) continue;   // (above)
     const hz = (Number(e.freqKhz) || 0) * 1000;
     if (!(hz > 0) || !inBand(hz) || (e.class !== 'dx' && e.class !== 'local')) continue;
     const n = Number(e.timesHeard) || 1;

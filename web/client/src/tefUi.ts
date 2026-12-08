@@ -68,7 +68,7 @@ export interface TefHost {
   /** ★★ 12-08 the VFO in the waterfall's acrylic + the tuned station over it (lazy/tefDialLazy tefVfoPaint); false = not loaded. */
   /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
   names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
-           scaleY: number, numY: number, topY: number, rgb: [number, number, number], ink: [number, number, number]) => void;
+           scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number], ink: [number, number, number], needle: string) => void;
   small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string, footY: number) => void;
   vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, halfHz: number, pxPerHz: number, needle: string,
          rgb: [number, number, number], name: string, tag: string) => boolean;
@@ -263,15 +263,25 @@ function zoom(factor: number, atHz?: number) {
 /** ★ The channel a frequency names: 10 kHz on FM (the raster), 1 kHz on AM (9 and 10 kHz rasters both fit). */
 function chanKey(hz: number): number { return hz >= 30e6 ? Math.round(hz / 1e4) * 1e4 : Math.round(hz / 1e3) * 1e3; }
 function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string; prio: number; tag?: string }> {
-  const out = new Map<number, { name: string; prio: number; tag?: string }>();
+  /* ★★ 12-08 one name per channel — EXCEPT co-channel stations the DX Log tells apart (tefDialList: each its own line):
+   *  those all stay, and the dial stacks them as a block. */
+  const out = new Map<number, Array<{ name: string; prio: number; tag?: string }>>();
   for (const s of host?.knownStations() ?? []) {
     if (!(s.hz >= lo && s.hz <= hi && s.name)) continue;
     const k = chanKey(s.hz), p = s.prio ?? 1, had = out.get(k);
-    if (!had || p < had.prio) out.set(k, { name: s.name, prio: p, tag: s.tag ?? had?.tag });   // ★ a bookmark wins over EiBi
-    else if (s.tag && !had.tag) had.tag = s.tag;
+    if (!had) out.set(k, [{ name: s.name, prio: p, tag: s.tag }]);
+    else if (s.tag && had.some((h) => h.tag) && !had.some((h) => h.name === s.name)) had.push({ name: s.name, prio: p, tag: s.tag });   // co-channel
+    else if (p < had[0].prio) had[0] = { name: s.name, prio: p, tag: s.tag ?? had[0].tag };   // ★ a bookmark wins over EiBi
+    else if (s.tag && !had[0].tag) had[0].tag = s.tag;
   }
-  if (st && st.fm && rds && rds.ps.trim()) { const k = chanKey(st.freq); out.set(k, { name: rds.ps.trim(), prio: 0, tag: out.get(k)?.tag }); }
-  return [...out].map(([hz, v]) => ({ hz, name: v.name, prio: v.prio, tag: v.tag })).sort((a, b) => a.hz - b.hz);
+  // ★ the station on air now names its channel from its live PS — unless the channel is a co-channel block, where it is
+  //   one of the lines already or joins them
+  if (st && st.fm && rds && rds.ps.trim()) {
+    const k = chanKey(st.freq), ps = rds.ps.trim(), had = out.get(k);
+    if (!had || had.length < 2) out.set(k, [{ name: ps, prio: 0, tag: had?.[0]?.tag }]);
+    else if (!had.some((h) => h.name.trim() === ps)) had.push({ name: ps, prio: 0 });
+  }
+  return [...out].flatMap(([hz, v]) => v.map((e) => ({ hz, ...e }))).sort((a, b) => a.hz - b.hz);
 }
 
 // ── DOM ─────────────────────────────────────────────────────────────────────────────────────
@@ -672,11 +682,10 @@ function drawDial() {
   const foot = st.fm ? host?.band?.(g, lo, hi, w, specTop, hexRgb(host?.barColour?.() ?? null) ?? hexRgb(TEF_BAR_DEFAULT)!,
                                     liveBar ? { hz: liveBar.khz * 1e3, dbf: liveBar.dbf } : null) ?? null : null;
   const dialH = foot != null ? specTop - 6 : h;
-  /* ★★ 12-08 (Stuart: "allowing the stations to sit both sides of the dial"): names above AND below the scale line, the
-   *  MHz numbers along the dial's bottom. */
-  const scaleY = Math.round(dialH * 0.55);
-  const NUM_Y = dialH - 10, TOP_Y = 44;   // the numbers' baseline · the highest a name may reach (under the tuned label)
-  // ticks — they hang from the scale line; the numbers sit along the bottom, under their tick
+  // ★★ 12-08 (Stuart's sketch): the MHz numbers at the top, the scale line under them, then EVERY name
+  //    below the scale, rows down to the dial's bottom (lazy/tefDialLazy tefNamesPaint)
+  const NUM_Y = 26, scaleY = 34, TOP_Y = dialH - 4;
+  // ticks — they hang from the scale line, the numbers just above it
   const major = niceTick(hi - lo, w);
   const minor = major / 5;
   g.lineWidth = 1;
@@ -689,30 +698,25 @@ function drawDial() {
       g.fillStyle = INK; g.font = '700 17px ui-monospace,monospace'; g.textAlign = 'center';   // ★ 12-08 bigger (Stuart)
       const lab = hi > 30e6 ? (f / 1e6).toFixed(major < 1e6 ? 1 : 0) : String(Math.round(f / 1e3));
       g.fillText(lab, xx, NUM_Y);
-      g.strokeStyle = DIM; g.beginPath(); g.moveTo(xx, NUM_Y - 24); g.lineTo(xx, NUM_Y - 17); g.stroke();   // a stub over the number
     }
   }
   g.strokeStyle = DIM; g.beginPath(); g.moveTo(0, scaleY + 0.5); g.lineTo(w, scaleY + 0.5); g.stroke();
-  /* ★★ STATION NAMES IN ROWS THAT NEVER OVERPRINT (Stuart 12-06: crowded at full-band zoom), ABOVE AND BELOW the scale
-   *  (12-08): each name takes the first free slot of above-1, below-1, above-2, below-2, … so neighbours split between the
-   *  two sides. Placed by PRIORITY — names from RDS / bookmarks, then the bare "PI: …" placeholders, then EiBi; what finds
-   *  no room is left off and comes back as the dial zooms in. The TUNED station is not in the rows: it sits over the VFO. */
-  g.font = '600 12px ui-monospace,monospace'; g.textAlign = 'center';
+  /* ★★ 12-08 STATION NAMES (lazy/tefDialLazy tefNamesPaint): every name below the scale, from its frequency, by PRIORITY —
+   *  names from RDS / bookmarks, then the bare "PI: …" placeholders, then EiBi. The placement never depends on what is
+   *  TUNED (Stuart: "so the dial doesn't have to keep repositioning things"): the tuned station keeps its place and is
+   *  drawn as a box in the VFO colour. Drawn AFTER the VFO, so that box sits on top of the glow. */
   const tunedK = String(chanKey(st.freq));
-  const rank = (s: { hz: number; name: string; prio: number }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : s.prio >= 3 ? 3 : 1);
+  const rank = (s: { hz: number; name: string; prio: number }) => (/^PI[: ]/i.test(s.name) ? 2 : s.prio >= 3 ? 3 : 1);
   const items = stationsInView(lo, hi).map((s) => ({ ...s, r: rank(s) })).sort((a, b) => a.r - b.r || a.hz - b.hz);
-  const tuned = items.find((s) => s.r === 0) ?? null;
-  host?.names?.(g, items.filter((s) => s !== tuned), (hz) => x(hz), scaleY, NUM_Y, TOP_Y, [sr, sg, sb], [ir, ig, ib]);
-  // ★★ 12-08 the VFO in the waterfall's acrylic, the tuned station over it (lazy/tefDialLazy tefVfoPaint)
+  // the VFO in the waterfall's acrylic (lazy/tefDialLazy tefVfoPaint)
   g.shadowOffsetX = 0; g.shadowOffsetY = 0; g.shadowBlur = 0;
   const needle = host?.needle() || '#ff2020';   // ★ the menu's VFO NEEDLE COLOUR
   const nx = Math.round(x(st.freq)) + 0.5;
   const half = st.bwKhz > 0 ? (st.bwKhz * 1e3) / 2 : 0;
-  const name = tuned?.name || (st.fm ? (st.freq / 1e6).toFixed(2) : String(Math.round(st.freq / 1e3)));
-  if (!host?.vfo?.(g, w, h, nx, half, w / (hi - lo), needle,
-                   hexRgb(needle) ?? [255, 32, 32], name, tuned?.tag || '')) {
+  if (!host?.vfo?.(g, w, h, nx, half, w / (hi - lo), needle, hexRgb(needle) ?? [255, 32, 32], '', '')) {
     g.strokeStyle = needle; g.lineWidth = 2; g.beginPath(); g.moveTo(nx, 4); g.lineTo(nx, h - 4); g.stroke();   // (chunk still loading)
   }
+  host?.names?.(g, items, (hz) => x(hz), scaleY, Number(tunedK), TOP_Y, [sr, sg, sb], [ir, ig, ib], needle);
   // band name + zoom hint
   // ★★ 12-08 the small print — the hint for the hand in use (touch has no wheel), the DX Log's state top right, the
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)

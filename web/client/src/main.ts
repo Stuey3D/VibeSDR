@@ -24494,7 +24494,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     // ★★ 12-08 the band snapshot under the dial (in the DX Log's answer) and its own colour
     band: (g, lo, hi, w, scaleY, rgb, live) => tefDialMod.now()?.tefBandPaint(g, tefDx?.band ?? null, lo, hi, w, scaleY, rgb, live) ?? null,
     bandKeep: (khz, dbf) => { if (tefDx?.band) tefDialMod.now()?.tefBandKeep(tefDx.band, khz, dbf, Date.now()); },
-    names: (g, items, x, scaleY, numY, topY, rgb, ink) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, numY, topY, rgb, ink); },
+    names: (g, items, x, scaleY, tuned, bottom, rgb, ink, needle) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, tuned, bottom, rgb, ink, needle); },
     small: (g, w, h, ink, hint, dx, foot, fy) => { tefDialMod.now()?.tefSmallPrint(g, w, h, ink, hint, dx, foot, fy); },
     vfo: (g, w, h, nx, half, pxHz, needle, rgb, name, tag) => tefDialMod.now()?.tefVfoPaint(g, w, h, nx, half, pxHz, needle, rgb, name, tag) ?? false,
     barColour: () => { const e = document.getElementById('tefBarColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
