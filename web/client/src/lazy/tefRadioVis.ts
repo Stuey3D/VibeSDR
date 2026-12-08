@@ -95,13 +95,16 @@ function place(): void {
   // ★ 12-08 (Stuart's Heart screenshot): Global's VIS text IS its radiotext — word for word, the row only repeats it. Hidden
   //   whenever it matches the RADIOTEXT or RT+ line (case and spacing aside); it comes back when they differ.
   const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-  if (cur?.text) for (const d of grid.children) {
+  for (const d of grid.children) {
     const k = d.firstElementChild?.textContent;
-    if (k === 'RADIOTEXT' || k === 'RT+ · NOW PLAYING') same = same || norm(d.lastElementChild?.textContent) === norm(cur.text);
+    if (cur?.text && (k === 'RADIOTEXT' || k === 'RT+ · NOW PLAYING')) same = same || norm(d.lastElementChild?.textContent) === norm(cur.text);
     if (k === 'RT+ · NOW PLAYING') { after = d; break; }
     if (k === 'RADIOTEXT') after = d;
   }
-  if (same) after = undefined;
+  // ★★ 12-08 (Stuart: "the radio DNS line appearing makes everything shift … hide it when it's not showing anything but
+  //    reserve the space") — on FM the row is always there under the radiotext; with nothing to add (no text, or the same
+  //    as the radiotext) it is INVISIBLE, its line kept, so the text arriving or going moves nothing below it
+  const show = !!cur?.text && !same;
   if (!after) row?.remove();
   else {
     if (!row) {
@@ -111,7 +114,9 @@ function place(): void {
       rowV = document.createElement('span'); rowV.className = 'v';
       row.append(k, rowV);
     }
-    if (rowV && rowV.textContent !== cur!.text) rowV.textContent = cur!.text;
+    const t = show ? cur!.text : '\u00a0';
+    if (rowV && rowV.textContent !== t) rowV.textContent = t;
+    row.style.visibility = show ? '' : 'hidden';
     if (after.nextElementSibling !== row) after.after(row);   // ★ only a move re-triggers the observer, and then this is a no-op
   }
   // ── the image ──
