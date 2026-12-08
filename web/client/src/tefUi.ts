@@ -703,8 +703,8 @@ function drawDial() {
   // band name + zoom hint
   // ★★ 12-08 the small print — the hint for the hand in use (touch has no wheel), the DX Log's state top right, the
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
-  const touch = window.matchMedia?.('(pointer: coarse)').matches;
-  host?.small?.(g, w, h, [ir, ig, ib], `${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`,
+  //    ★ 12-08 (Stuart: "maybe the instruction doesn't need to be there") — the band only, no how-to
+  host?.small?.(g, w, h, [ir, ig, ib], bandOf(st.freq).id,
                 host?.dxStatus?.() || '', foot || '', foot != null ? specTop + 15 : -1);
 }
 function wireDial(c: HTMLCanvasElement) {
