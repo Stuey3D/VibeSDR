@@ -57,8 +57,13 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   const PITCH = 16, MK = 5, GAP = 3, PAD = 4;   // PAD: every name reserves the tuned BOX's margin, so tuning never moves one
   const face = "'Avenir Next Condensed','Roboto Condensed','sans-serif-condensed','Arial Narrow',sans-serif";
   const nameFont = `600 13px ${face}`, tagFont = `500 11px ${face}`;
-  const rows: Array<Array<[number, number]>> = [];
-  for (let y = scaleY + 24; y <= bottom; y += PITCH) rows.push([]);
+  /* ★★ 12-08 (Stuart: "the dial needs to be sized to accommodate large blocks of stations close together"): placed in as
+   *  many rows as the names need (to 24); drawn while they fit above `bottom`; the rows wanted are RETURNED and the dial
+   *  grows to them, up to its share of the window (tefUi drawDial) — a short screen drops the last rows, zoom brings them */
+  const rows: Array<Array<[number, number]>> = Array.from({ length: 24 }, () => []);
+  const fit = Math.max(1, Math.floor((bottom - scaleY - 24) / PITCH) + 1);
+  const W = g.canvas.width / (window.devicePixelRatio || 1);
+  let want = 0;
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
   // ★★ 12-08 stations sharing a frequency (co-channel DX) are ONE BLOCK: their lines in consecutive rows under one marker
   const groups = new Map<number, Array<{ hz: number; name: string; tag?: string }>>();
@@ -71,15 +76,17 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
       let tw = 0; if (tag) { g.font = tagFont; tw = g.measureText(tag).width; }
       return { name: s.name, tag, nw, w: nw + tw };
     });
-    const a = xx - MK / 2 - PAD, b = xx + MK / 2 + GAP + Math.max(...lines.map((l) => l.w)) + PAD;
+    const mw = Math.max(...lines.map((l) => l.w));
+    // ★ 12-08 at the right edge the name reads LEFT of its marker, so it is never cut off ("Greatest |", "Ca")
+    const flip = xx + MK / 2 + GAP + mw + PAD > W - 2;
+    const a = flip ? xx - MK / 2 - GAP - mw - PAD : xx - MK / 2 - PAD, b = flip ? xx + MK / 2 + PAD : xx + MK / 2 + GAP + mw + PAD;
     const free = (r: number) => r < rows.length && rows[r].every(([l, rr]) => b + 2 < l || a - 2 > rr);
     let r = -1;
     for (let i = 0; i + lines.length <= rows.length; i++) if (lines.every((_, j) => free(i + j))) { r = i; break; }
     const tuned = hz === tunedHz;
-    if (r < 0 && !tuned) continue;
-    if (r >= 0) for (let j = 0; j < lines.length; j++) rows[r + j].push([a, b]);
-    const y0 = scaleY + 24 + Math.max(0, r) * PITCH;   // ★ a tuned name with no room still shows, boxed, in the first row
-    const tx = xx + MK / 2 + GAP;
+    if (r >= 0) { want = Math.max(want, r + lines.length); for (let j = 0; j < lines.length; j++) rows[r + j].push([a, b]); }
+    if ((r < 0 || r + lines.length > fit) && !tuned) continue;
+    const y0 = scaleY + 24 + (r >= 0 && r + lines.length <= fit ? r : 0) * PITCH;   // ★ a tuned name with no room still shows, boxed, in the first row
     if (tuned) {   // ★★ 12-08 the TUNED station in its own box in the VFO colour, where it always is: [Flex FM (Local)]
       const bh = lines.length * PITCH + 1;
       g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(a, y0 - 13, b - a, bh);
@@ -88,12 +95,27 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     g.fillStyle = tuned ? needle : `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`;
     g.fillRect(xx - MK / 2, y0 - 8, MK, 5);   // the marker, at the exact frequency
     lines.forEach((l, j) => {
-      const y = y0 + j * PITCH;
+      const y = y0 + j * PITCH, tx = flip ? xx - MK / 2 - GAP - l.w : xx + MK / 2 + GAP;
       g.font = nameFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.9)`; g.fillText(l.name, tx, y);
       if (l.tag) { g.font = tagFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.55)`; g.fillText(l.tag, tx + l.nw, y); }
     });
   }
   g.textAlign = 'center';
+  dialFit(g.canvas, want, g.canvas.clientHeight - bottom);
+}
+/* ★★ 12-08 THE DIAL IS AS TALL AS ITS NAMES (Stuart: "sized to accommodate large blocks of stations close together";
+ *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
+ *  zoom brings them back). Grows at once; shrinks only after 15 s lower, so tuning or a passing PS never makes it bounce. */
+let fitRows = 0, fitLowSince = 0;
+function dialFit(c: HTMLCanvasElement, want: number, below: number) {
+  const view = c.parentElement;
+  if (!view) return;
+  const now = Date.now(), n = Math.min(24, Math.max(3, want));
+  if (n > fitRows || !fitRows) { fitRows = n; fitLowSince = 0; }
+  else if (n < fitRows) { if (!fitLowSince) fitLowSince = now; else if (now - fitLowSince > 15000) { fitRows = n; fitLowSince = 0; } }
+  else fitLowSince = 0;
+  const px = Math.round(Math.max(200, Math.min(view.clientHeight * 0.5, 58 + (fitRows - 1) * 16 + 10 + below)));
+  if (Math.abs(c.clientHeight - px) > 1) c.style.height = px + 'px';
 }
 /** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's
  *  footnote top left: a heavy dark shadow, drawn twice, a touch brighter (Stuart: "some shadowing over this text as it's

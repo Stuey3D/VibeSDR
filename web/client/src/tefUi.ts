@@ -396,6 +396,8 @@ function fitAboveDeck() {
   //    while it is up, the view's own name + chips row and radiotext line are duplicates: hidden, the room goes to the analyser
   root.classList.toggle('vtsOn', vtsOn);
   root.style.bottom = `${Math.max(0, Math.round(wr.bottom - top + 6))}px`;
+  // ★★ 12-08 up into the waterfall's band strip + scale rows (hidden on a TEF, 42 px — Stuart: "gap at the top can move up")
+  root.style.top = `${Math.round((wrap.parentElement?.getBoundingClientRect().top ?? wr.top) - wr.top)}px`;
   if (!deckRo && typeof ResizeObserver !== 'undefined') {
     deckRo = new ResizeObserver(() => fitAboveDeck());
     for (const id of ['vts', 'mcard']) { const e = document.getElementById(id); if (e) deckRo.observe(e); }
@@ -680,7 +682,8 @@ function drawDial() {
   liveBar = st.fm && st.level > -90
     ? (liveBar && liveBar.khz === khz ? { khz, dbf: liveBar.dbf + 0.3 * (st.level - liveBar.dbf), since: liveBar.since } : { khz, dbf: st.level, since: nowMs })
     : null;
-  const specTop = Math.round(h * 0.62);
+  // ★★ 12-08 the strip keeps a fixed height; the dial above it is as tall as its names need (dialFit, below)
+  const specTop = h - (h < 260 ? 80 : 100);
   const foot = st.fm ? host?.band?.(g, lo, hi, w, specTop, hexRgb(host?.barColour?.() ?? null) ?? hexRgb(TEF_BAR_DEFAULT)!,
                                     liveBar ? { hz: liveBar.khz * 1e3, dbf: liveBar.dbf } : null) ?? null : null;
   const dialH = foot != null ? specTop - 6 : h;
@@ -718,7 +721,7 @@ function drawDial() {
   if (!host?.vfo?.(g, w, h, nx, half, w / (hi - lo), needle, hexRgb(needle) ?? [255, 32, 32], '', '')) {
     g.strokeStyle = needle; g.lineWidth = 2; g.beginPath(); g.moveTo(nx, 4); g.lineTo(nx, h - 4); g.stroke();   // (chunk still loading)
   }
-  host?.names?.(g, items, (hz) => x(hz), scaleY, Number(tunedK), TOP_Y, [sr, sg, sb], [ir, ig, ib], needle);
+  host?.names?.(g, items, (hz) => x(hz), scaleY, Number(tunedK), TOP_Y, [sr, sg, sb], [ir, ig, ib], needle);   // (sizes the dial too)
   // band name + zoom hint
   // ★★ 12-08 the small print — the hint for the hand in use (touch has no wheel), the DX Log's state top right, the
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
