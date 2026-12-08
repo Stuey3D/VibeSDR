@@ -1331,7 +1331,8 @@ void Ft8Decoder::workerLoop() {
      *  is done in a fraction of the time, the cores go back to idle (race to idle). The audio path is real-time
      *  (vibe_thread.h vibeMacRealtime) and cannot be pushed aside by it. Mac server only; Linux keeps the inherited nice. */
     pthread_setname_np("vibe-ft8slot");
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+    // ★★ 12-08 −9: under the spectrum (0) and listener decoders (−3), over the rest of background decoding (vibe_thread.h)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, -9);
 #endif
     std::unique_lock<std::mutex> lk(wm);
     for (;;) {

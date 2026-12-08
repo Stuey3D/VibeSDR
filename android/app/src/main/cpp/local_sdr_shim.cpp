@@ -41990,6 +41990,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //     ★ The idle saver is a separate matter and still applies: when capture genuinely
         //       parks there is no IQ at all and this is never called.
         if (!chan_ || chan_->fftSize() != fftSize) { chan_.reset(new vibedsp::Channelizer(fftSize)); chanFedIn_ = 0; }
+        /* ★★ rx888-multicore (12-08): at a WIDE rate (≥ 30 MS/s complex — the RX888 at 64.8/129.6, a wide USRP) one IQ
+         *  buffer completes several FFT blocks; they are transformed side by side on up to 3 workers at this thread's rank
+         *  (Channelizer::setParallel — the bins are bit-identical, the callbacks below still run here, in order). Below
+         *  that, or on one core, or VIBE_FFT_WORKERS=0: the single-thread feed, as before. Checked every feed (an integer
+         *  compare) so a rate change without an FFT-size change still turns it on or off. */
+        {
+            static const int kFftWorkers = vibedsp::defaultWorkers("VIBE_FFT_WORKERS", 3);
+            const int want = sampleRate >= 30e6 ? kFftWorkers : 0;
+            if (chan_->parallelWorkers() != want)
+                chan_->setParallel(want, [](int i, void*) { char nm[16]; std::snprintf(nm, sizeof nm, "vibe-dsp-fft%d", i); vibeAudioThread(nm); }, nullptr);
+        }
         // ★★★ b97 background decoding's blocks: the capture time of each (the runner's own rule — vibe_bgdecode.h loop)
         const bool bgBlocks = bgActive_.load(std::memory_order_relaxed) && bgRun_.sharedFront();
         const long long bgInStart = chanFedIn_, bgInEnd = chanFedIn_ + n;

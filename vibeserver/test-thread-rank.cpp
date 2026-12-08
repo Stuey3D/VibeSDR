@@ -175,12 +175,23 @@ int main() {
     ok(sendA >= audio, "★★★ audio send ≥ DSP");
     ok(audio > sendW, "★★ DSP > waterfall send (a writer CAN step down its own class)");
     ok(sendW >= spec, "waterfall send ≥ spectrum");
-    ok(spec > dec, "spectrum > decoders");
-    ok(lag == dec, "a decoder's later stage in the decoders' class (a lower priority within it)");
-    {   // ★★★ beta92: background decoding — the decoders' class at its lowest relative priority
-        qos_class_t q = QOS_CLASS_UNSPECIFIED; int rel = 0;
-        std::thread([&] { vibeBackgroundThread("vibe-bgdemod"); pthread_get_qos_class_np(pthread_self(), &q, &rel); }).join();
-        ok(q == QOS_CLASS_UTILITY && rel == -15 && dec >= q, std::string("★★★ background decoding at UTILITY -15, below every listener's thread (") + nm(q) + " " + std::to_string(rel) + ")");
+    /* ★★★ 12-08 DECODERS MAY USE THE P-CORES: every decoder role shares the spectrum's class (USER_INITIATED, P-core
+     *  eligible — UTILITY is kept on the E-cores first) and the ORDER is held by the relative priority inside it. */
+    {
+        struct R { qos_class_t q; int rel; };
+        auto rd = [](void (*f)()) { R r{QOS_CLASS_UNSPECIFIED, 0}; std::thread([&] { f(); pthread_get_qos_class_np(pthread_self(), &r.q, &r.rel); }).join(); return r; };
+        const R lad[] = { rd([] { vibeSpectrumThread("vibe-spec"); }), rd([] { vibeDecoderThread("vibe-decode"); }),
+                          rd([] { vibeDecoderLagThread("vibe-ism2"); }), rd([] { vibeBulkThread("vibe-bulk"); }),
+                          rd([] { vibeBackgroundFrontThread("vibe-bgfront"); }), rd([] { vibeBackgroundThread("vibe-bgdemod"); }) };
+        const char* names[] = { "spectrum", "listener decoders", "their later stage", "bulk HTTP", "background front", "background decoding" };
+        for (int i = 0; i < 6; ++i) std::printf("  %-20s %s %d\n", names[i], nm(lad[i].q), lad[i].rel);
+        bool same = true, down = true;
+        for (int i = 0; i < 6; ++i) same = same && lad[i].q == QOS_CLASS_USER_INITIATED;
+        for (int i = 1; i < 6; ++i) down = down && lad[i].rel < lad[i - 1].rel;
+        ok(same, "★★★ spectrum and every decoder role in USER_INITIATED (P-core eligible)");
+        ok(down, "★★★ the order held inside it: spectrum > listener decoders > later stage > bulk > background front > background");
+        ok(lad[5].rel == -15, "★★ background decoding at the class's lowest relative priority (-15)");
+        ok(audio > lad[0].q && sendW >= lad[0].q, "★★★ audio and the waterfall send still above every one of them");
     }
     std::printf("\n%s (%d failed)\n", fails ? "FAILED" : "all ok", fails);
     return fails ? 1 : 0;

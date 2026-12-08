@@ -31,8 +31,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
+
+#include "vibedsp/slice_pool.h"
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
 #  include <immintrin.h>
@@ -452,8 +460,35 @@ inline std::vector<float> designHalfband(int taps, double beta) {
     return g;
 }
 
+// ── the slice pool: one buffer's work spread over every core (rx888-multicore, 2026-12-08) ──────────────────────
+/* ★★★ WHY (Stuart 12-08: "everything that can be split, split it"). At 64.8 MS/s the half-band is ~0.8 GFLOP/s on ONE
+ *  thread — fine on an M1 or a Ryzen, ~1.5 cores' worth on a Pi 5's A76, i.e. impossible there unsplit. Every output
+ *  sample of the stage depends only on the 107 even and 54 odd input pairs before it, so a buffer cuts into SLICES that
+ *  need nothing from each other: each slice converts its own pairs plus the 107 before them (re-converted, ~1 % extra)
+ *  and filters them, writing a disjoint part of the output and its own Stats.
+ * ★★ A WORK QUEUE, NOT ONE SLICE A CORE: a buffer is ~16 small slices, handed out one at a time from an atomic counter,
+ *  so a P-core takes several while a slow E-core (or one the kernel parked) takes one or none — nobody waits on the
+ *  slowest core, and the same code runs on any number of cores (defaultWorkers: why 3). The CALLING thread takes slices too, so a
+ *  worker woken late costs nothing: the slices it would have taken are simply taken by someone else.
+ * ★★ Workers are created ONCE (start), run at whatever rank `init` gives them (the converter's: vibeIqThread), sleep on
+ *  a condition variable between buffers, and run() allocates nothing. No workers (one core, or VIBE_RX888_WORKERS=0)
+ *  means the caller runs the original single-thread code path — a one-core host does not pay for the pool. */
+using SlicePool = vibedsp::SlicePool;   // ★ vibedsp/slice_pool.h — shared with the Channelizer's parallel FFT
+
+/** ★ The workers a host gets by default: every core but the caller's, at most 3 — so a Pi 5 (4 cores) uses all four.
+ *  ★★ THE TRADE-OFF (measured 12-08, M5 Pro, NEON, one 512 KB transfer flat out — bench-rx888): the buffer's WALL time
+ *     0.39 ms single → 0.21 (1 worker) → 0.11 (3) → 0.09 (7), its CPU in all 0.39 → 0.41 → 0.42 → 0.47 ms. Past 3 the
+ *     latency barely moves (it is ~40× under the 4.05 ms deadline already) while the CPU grows ~10 % more in wake-ups
+ *     and idle claims — so 3, not "every core". VIBE_RX888_WORKERS overrides (0 = the single-thread path, ≤ 63). */
+inline int defaultWorkers() { return vibedsp::defaultWorkers("VIBE_RX888_WORKERS", 3); }
+
 /** ★★★ THE WHOLE STAGE, streaming: int16 real at fs in, complex float at fs/2 out. Not thread-safe (one per radio,
- *  on the converter thread). Buffers grow to the largest block once and are reused — no per-call allocation. */
+ *  on the converter thread). Buffers grow to the largest block once and are reused — no per-call allocation.
+ *  ★★ rx888-multicore (12-08): setThreads(n) spreads each buffer of ≥ 2 slices over the caller + n workers (SlicePool).
+ *  The output and the Stats are BIT-IDENTICAL to the single-thread path: every output sample is the same arithmetic on
+ *  the same inputs in the same order (only WHICH thread does it changes), and the Stats are exact integers (counts, Σx,
+ *  Σx², a max), so per-slice partials added in slice order equal the one-pass figures exactly — the gain loop's inputs
+ *  do not move by a bit. test-rx888 checks both against the unsplit path. */
 class RealToComplex {
 public:
     explicit RealToComplex(int taps = kTaps, double beta = kBeta, Simd s = Simd::Auto) { configure(taps, beta, s); }
@@ -464,8 +499,21 @@ public:
         const int M = (taps_ - 1) / 2;
         D_ = (M + 1) / 2;
         simd_ = (s == Simd::Auto || !simdAvailable(s)) ? bestSimd() : s;
+        sizeScratch();
         reset();
     }
+    /** ★★ rx888-multicore: `workers` threads beside the caller (0 = the single-thread path, as before). Creates the threads
+     *  NOW (call it before streaming, from the thread that will call process); `init(i, arg)` runs first on worker i
+     *  (1…n) — the driver names it and gives it the converter's rank (vibeIqThread). */
+    void setThreads(int workers, SlicePool::Init init = nullptr, void* arg = nullptr) {
+        pool_.reset();
+        if (workers > 0) { pool_.reset(new SlicePool); pool_->start(workers, init, arg); }
+        sizeScratch();
+    }
+    int threads() const { return pool_ ? pool_->workers() : 0; }
+    /** Pairs per slice (the work queue's grain). 8192 = 16 slices a 512 KB transfer; ≥ 256. Bench / tests only. */
+    void setSlicePairs(int n) { slice_ = std::max(256, n); sizeScratch(); }
+    int slicePairs() const { return slice_; }
     void reset() {
         eh_.assign((size_t)L_ - 1, 0.0f); oh_.assign((size_t)D_, 0.0f);
         pair_ = 0; haveCarry_ = false;
@@ -502,7 +550,51 @@ public:
     }
 
 private:
+    void sizeScratch() {
+        const size_t per = (size_t)(L_ - 1) + (size_t)slice_ + 64;
+        scr_.resize((size_t)threads() + 1);
+        for (auto& sc : scr_) { sc.e.assign(per, 0.0f); sc.o.assign(per, 0.0f); }
+        tmpO_.assign((size_t)L_, 0.0f);
+    }
+    /** One slice: pairs [p0, p0+cnt) → out[2·p0 …]. The 107 pairs before p0 are converted again into this participant's
+     *  scratch (Stats not counted — the slice that owns them counts them); slice 0 takes the stream's history instead. */
+    static void sliceTask(void* ctx, int t, int who) {
+        RealToComplex& R = *(RealToComplex*)ctx;
+        const int H = R.L_ - 1, p0 = t * R.slice_, cnt = std::min(R.slice_, R.jobNp_ - p0);
+        Scratch& sc = R.scr_[(size_t)who];
+        float* e = sc.e.data();
+        float* ob = sc.o.data();          // odd values in the SAME layout as e: ob[j] ↔ e[j]
+        float* o = ob + (H - R.D_);       // what fir reads: o[m] = the odd pair D before output m
+        if (p0 == 0) {
+            std::memcpy(e, R.eh_.data(), sizeof(float) * (size_t)H);
+            std::memcpy(o, R.oh_.data(), sizeof(float) * (size_t)R.D_);
+        } else {
+            Stats none;
+            splitConvert(R.simd_, R.jobIn_ + 2 * (p0 - H), H, e, ob, (int)((R.pair_ + (uint64_t)(p0 - H)) & 1), R.rnd_, none);
+        }
+        splitConvert(R.simd_, R.jobIn_ + 2 * p0, cnt, e + H, ob + H, (int)((R.pair_ + (uint64_t)p0) & 1), R.rnd_, R.part_[(size_t)t]);
+        fir(R.simd_, R.g_.data(), R.L_, e, o, cnt, R.jobOut_ + 2 * (size_t)p0);
+    }
+    void pairsParallel(const int16_t* in, int np, float* out, Stats& st) {
+        const int H = L_ - 1;
+        const int n = (np + slice_ - 1) / slice_;
+        if ((int)part_.size() < n) part_.resize((size_t)n);   // grows once, to the largest buffer
+        for (int t = 0; t < n; ++t) part_[(size_t)t] = Stats{};
+        jobIn_ = in; jobOut_ = out; jobNp_ = np;
+        pool_->run(n, &RealToComplex::sliceTask, this);
+        for (int t = 0; t < n; ++t) {   // ★ slice order — integer sums, so the order does not even matter; kept fixed anyway
+            const Stats& p = part_[(size_t)t];
+            st.clips += p.clips; st.samples += p.samples; st.sum += p.sum; st.sumSq += p.sumSq;
+            st.peak = std::max(st.peak, p.peak);
+        }
+        // the history for the next buffer: the last H pairs, converted again (Stats already counted)
+        Stats none;
+        splitConvert(simd_, in + 2 * (np - H), H, eh_.data(), tmpO_.data(), (int)((pair_ + (uint64_t)(np - H)) & 1), rnd_, none);
+        std::memcpy(oh_.data(), tmpO_.data() + (H - D_), sizeof(float) * (size_t)D_);
+        pair_ += (uint64_t)np;
+    }
     void pairs(const int16_t* in, int np, float* out, Stats& st) {
+        if (pool_ && np >= 2 * slice_) { pairsParallel(in, np, out, st); return; }
         const size_t need = (size_t)np + (size_t)L_ + 64;
         if (eb_.size() < need) { eb_.assign(need, 0.0f); ob_.assign(need, 0.0f); }
         std::memcpy(eb_.data(), eh_.data(), sizeof(float) * (size_t)(L_ - 1));
@@ -514,6 +606,13 @@ private:
         pair_ += (uint64_t)np;
     }
     std::vector<float> g_, eh_, oh_, eb_, ob_;
+    struct Scratch { std::vector<float> e, o; };
+    std::vector<Scratch> scr_;          // one per participant (0 = the caller)
+    std::vector<Stats> part_;           // one per slice
+    std::vector<float> tmpO_;
+    std::unique_ptr<SlicePool> pool_;
+    int slice_ = 8192;
+    const int16_t* jobIn_ = nullptr; float* jobOut_ = nullptr; int jobNp_ = 0;
     int L_ = 0, D_ = 0, taps_ = 0;
     Simd simd_ = Simd::Scalar;
     bool rnd_ = true;

@@ -148,7 +148,7 @@ static std::vector<float> render(const Sched& sc, double ppm, double noiseSigma,
     const double fs = 48000.0, k = 1.0 + ppm * 1e-6;
     std::mt19937 rng(seed); std::normal_distribution<double> n(0.0, 1.0);
     std::vector<float> a;
-    const double pre = 0.5, post = 4.0;
+    const double pre = 0.5, post = 10.0;   // ★ 12-08 past the decoder's 8 s end-of-picture window (a receiver always hears on)
     for (int i = 0; i < (int)(pre*fs); i++) a.push_back((float)(noiseSigma * n(rng)));
     double total = 0; for (auto& g : sc.s) total += g.dur;
     const size_t N = (size_t)(total / k * fs);
@@ -317,6 +317,48 @@ static void robotFamily() {
     }
 }
 
+/** ★★ 12-08 (Stuart: the Air's gallery, "a load that are clean then suddenly cut off") 20 m QSB: a strong picture
+ *  faded FULLY under (−60 dB, 0.3 s edges) for 3-7 s at 40 % of the way down, the sender carrying on. It must come out as
+ *  ONE picture to the bottom (a noise band where the fade was) — the old 3 s end window split it into 2-3 fragments.
+ *  And a sender that STOPS there must still be ended once, near where it stopped. 0.3 noise sigma (≈ 10 dB). */
+static int rowsKept(const Decoded& d) {
+    if (!d.W) return 0;
+    const auto& im = d.atDone.empty() ? d.fin : d.atDone; int last = 0;
+    for (int y = 0; y < d.H; y++) { long s = 0; for (int x = 0; x < d.W * 3; x++) s += im[(size_t)y*d.W*3 + x]; if (s) last = y + 1; }
+    return last;
+}
+static void qsbFades() {
+    struct Case { Mode m; double fade; };   // fade < 0: the sender stops at the fade
+    std::vector<Case> cs;
+    for (Mode m : {S1, S2, M2}) for (double f : {3.0, 5.0, 7.0, -1.0}) cs.push_back({m, f});
+    std::vector<Decoded> out(cs.size());
+    std::vector<std::thread> th;
+    for (size_t i = 0; i < cs.size(); i++) th.emplace_back([&, i] {
+        const Card c = makeCard(320, 256);
+        auto a = render(schedule(cs[i].m, c, 0.030), 0.0, 0.0, 1u);
+        const double fs = 48000, T = a.size() / fs, t0 = 0.4 * T, t1 = cs[i].fade < 0 ? 1e9 : t0 + cs[i].fade, e = 0.3;
+        std::mt19937 rng(77 + (unsigned)i); std::normal_distribution<float> nd(0.f, 0.3f);
+        for (size_t k = 0; k < a.size(); k++) {
+            const double t = k / fs; double g = 1;
+            if (t > t0 - e && t < t1 + e) { const double x = t < t0 ? (t0 - t) / e : (t > t1 ? (t - t1) / e : 0); g = 0.001 + 0.999 * std::min(1.0, x); }
+            a[k] = (float)(a[k] * g) + nd(rng);
+        }
+        out[i] = decode(a);
+    });
+    for (auto& t : th) t.join();
+    for (size_t i = 0; i < cs.size(); i++) {
+        const Decoded& d = out[i]; const int r = rowsKept(d);
+        char w[200];
+        if (cs[i].fade > 0) {
+            std::snprintf(w, sizeof w, "%s through a %.0f s QSB fade: ONE picture (%d), to the bottom (%d of %d rows)", modeName(cs[i].m), cs[i].fade, d.completes, r, d.H);
+            ok(d.completes == 1 && d.H > 0 && r >= d.H - 2, w);
+        } else {
+            std::snprintf(w, sizeof w, "%s whose sender STOPS at 40 %%: ended once (%d), near there (%d of %d rows)", modeName(cs[i].m), d.completes, r, d.H);
+            ok(d.completes == 1 && r >= d.H * 35 / 100 && r <= d.H * 62 / 100, w);
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     const bool report = argc > 1 && !std::strcmp(argv[1], "--report");
     std::printf("SSTV quality — synthetic transmissions with a known transmitter clock error, 20 dB SNR\n");
@@ -431,6 +473,7 @@ int main(int argc, char** argv) {
         ok(std::isfinite(L.top) && std::fabs(L.top) <= tol, what);
     }
     robotFamily();
+    qsbFades();
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }

@@ -4,7 +4,7 @@
 // vibe_rx888_dsp.h (de-randomiser, SIMD vs scalar bit for bit, the fs/4 + half-band stage: where tones land, the
 // image rejection, the alias of a 35–40 MHz tone at 64.8 MS/s), vibe_rx888_caps.h (the Si5351 plan, the gain ladder,
 // the headroom loop, the hwinfo object).
-//   build:  c++ -O2 -std=c++17 -I android/app/src/main/cpp vibeserver/test-rx888.cpp -o test-rx888
+//   build:  c++ -O2 -std=c++17 -pthread -I android/app/src/main/cpp vibeserver/test-rx888.cpp -o test-rx888
 //   run:    ./test-rx888            (silent, a few seconds; VIBE_RX888_REAL_IMG=<path> also parses a real image)
 #include "vibe_rx888_caps.h"
 #include "vibe_rx888_dsp.h"
@@ -12,11 +12,13 @@
 #include "vibe_health.h"   // ★ b101 rate-step: the USB slot an under-delivery lights
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <random>
 #include <string>
@@ -268,6 +270,66 @@ int main() {
             ok(eq, (std::string("whole stage, odd chunk sizes: ") + rx888dsp::simdName(s) + " = scalar one-shot").c_str(),
                std::to_string(na) + " / " + std::to_string(nb));
         }
+    }
+
+    // ════ rx888-multicore: the stage SPLIT over workers = the single-thread stage, bit for bit ═══════════════════
+    std::printf("== split over workers (SlicePool) vs single-thread (bit for bit, Stats exact)\n");
+    {
+        std::mt19937 rng(4242);
+        std::uniform_int_distribution<int> u(-32768, 32767);
+        // a stream with the rails, long flat runs at each rail (lane-counter worst case) and plain noise
+        std::vector<int16_t> in(1 << 21);
+        for (size_t i = 0; i < in.size(); ++i) in[i] = (int16_t)u(rng);
+        for (size_t i = 100000; i < 140000; ++i) in[i] = 32767;
+        for (size_t i = 700000; i < 760000; ++i) in[i] = -32768;
+        // chunk sizes: the driver's full 512 KB transfer, odd sizes (carry), sizes just either side of the parallel
+        // threshold and of a slice, a tiny one, and a short (partial) transfer
+        const int chunks[] = { 262144, 262143, 1, 262145, 16384, 16383, 16385, 40001, 3, 262144, 99999, 8191, 8193,
+                               262144, 131071, 524288, 5, 262144 };
+        std::vector<rx888dsp::Simd> paths = { rx888dsp::Simd::Scalar };
+        for (auto s : { rx888dsp::Simd::Sse2, rx888dsp::Simd::Avx2, rx888dsp::Simd::Neon }) if (rx888dsp::simdAvailable(s)) paths.push_back(s);
+        int combos = 0; bool allSame = true, allStats = true;
+        std::string bad;
+        for (auto s : paths) for (int workers : { 1, 3, 7 }) for (int slice : { 256, 1000, 8192 }) for (int rnd = 0; rnd < 2; ++rnd) {
+            rx888dsp::RealToComplex ref(rx888dsp::kTaps, rx888dsp::kBeta, s), par(rx888dsp::kTaps, rx888dsp::kBeta, s);
+            ref.setRandomiser(rnd); par.setRandomiser(rnd);
+            par.setThreads(workers); par.setSlicePairs(slice);
+            std::vector<float> a(in.size() + 16), b(in.size() + 16);
+            rx888dsp::Stats sa, sb;
+            size_t pos = 0; int na = 0, nb = 0; bool same = true, stats = true;
+            for (int rep = 0; pos < in.size(); ++rep) {
+                const int c = (int)std::min<size_t>((size_t)chunks[rep % (int)(sizeof chunks / sizeof chunks[0])], in.size() - pos);
+                if (rep == 9) { ref.setRandomiser(!rnd); par.setRandomiser(!rnd); }   // the owner flips RAND mid-stream
+                const int ga = ref.process(in.data() + pos, c, a.data() + 2 * na, sa);
+                const int gb = par.process(in.data() + pos, c, b.data() + 2 * nb, sb);
+                same &= ga == gb;
+                na += ga; nb += gb; pos += (size_t)c;
+                // ★ per call: the gain loop reads the window after any buffer
+                stats &= sa.clips == sb.clips && sa.samples == sb.samples && sa.peak == sb.peak && sa.sum == sb.sum && sa.sumSq == sb.sumSq;
+                if (rep % 5 == 4) { sa.reset(); sb.reset(); }
+            }
+            same &= na == nb && std::memcmp(a.data(), b.data(), sizeof(float) * 2 * (size_t)na) == 0;
+            ++combos;
+            if (!same || !stats) { bad += std::string(" ") + rx888dsp::simdName(s) + "/w" + std::to_string(workers) + "/s" + std::to_string(slice) + "/r" + std::to_string(rnd); }
+            allSame &= same; allStats &= stats;
+        }
+        ok(allSame, "split output = single-thread output, every path × 1/3/7 workers × slices 256/1000/8192 × RAND, odd chunks + boundaries",
+           std::to_string(combos) + " combinations" + bad);
+        ok(allStats, "split Stats (over-ranges, samples, peak, Σx, Σx²) = single-thread, after every buffer");
+        // a pool with one worker and a job of exactly one slice → the caller runs it inline; zero workers = the old path
+        rx888dsp::RealToComplex z; z.setThreads(0);
+        ok(z.threads() == 0, "setThreads(0) = no pool (the single-thread path)");
+        // the pool itself: many jobs back to back, uneven task counts, every task run exactly once
+        rx888dsp::SlicePool pool; pool.start(5);
+        std::vector<std::atomic<int>> hits(97);
+        bool once = true;
+        for (int job = 0; job < 3000; ++job) {
+            const int n = 1 + job % 97;
+            for (int i = 0; i < n; ++i) hits[(size_t)i].store(0);
+            pool.run(n, [](void* c, int t, int) { ((std::atomic<int>*)c)[t].fetch_add(1); }, hits.data());
+            for (int i = 0; i < n; ++i) once &= hits[(size_t)i].load() == 1;
+        }
+        ok(once, "SlicePool: 3000 back-to-back jobs of 1–97 tasks, every task run exactly once, run() returns after all");
     }
 
     // ════ fs/4 + half-band: where tones land, image rejection, the alias ════════════════════════════════════════

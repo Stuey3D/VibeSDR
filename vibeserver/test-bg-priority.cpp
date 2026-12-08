@@ -309,7 +309,7 @@ static void backSeat() {
             errno = 0; got = getpriority(PRIO_PROCESS, 0); what = "nice " + std::to_string(got);
 #elif defined(__APPLE__)
             qos_class_t q = QOS_CLASS_UNSPECIFIED; int rel = 0; pthread_get_qos_class_np(pthread_self(), &q, &rel);
-            got = (q == QOS_CLASS_UTILITY && rel == -15) ? 19 : -1; what = "QoS " + std::to_string((int)q) + " rel " + std::to_string(rel);
+            got = (q == QOS_CLASS_USER_INITIATED && rel == -15) ? 19 : -1;   // ★ 12-08 P-core eligible, lowest within what = "QoS " + std::to_string((int)q) + " rel " + std::to_string(rel);
 #else
             got = 19; what = "(no priorities on this platform)";
 #endif

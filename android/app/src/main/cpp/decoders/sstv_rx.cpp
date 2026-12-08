@@ -1254,14 +1254,20 @@ struct SstvDecoder::Impl {
             }
             // ★ HAS IT ENDED? Its sync train over the last stretch against the same lines read at other phases (a z-score:
             //   a −3 dB picture's pulses score only ~0.05, but still stand clear of the rest of their line). A picture whose
-            //   pulses stood clear (mean ≥ 0.3) stops crisply: ~3 s without them. A weak one wanders in and out, and ending
-            //   it early splits it in pieces: it ends when ~8 s show nothing at all (z < 0.5) or ~16 s too little (z < 1.5) —
-            //   a picture really over costs only the wait (the rows after its last line are blanked by the redraw).
+            //   pulses stood clear (mean ≥ 0.3) ends when ~8 s are without them (z < 2). A weak one wanders in and out, and
+            //   ending it early splits it in pieces: it ends when ~8 s show nothing at all (z < 0.5) or ~16 s too little
+            //   (z < 1.5) — a picture really over costs only the wait (the rows after its last line are blanked by the redraw).
+            //   ★★ 12-08 (Stuart: the Air's gallery, "a load that are clean then suddenly cut off"): the strong picture's
+            //   window was ~3 s, and 20 m's QSB takes a strong signal fully under for 3-6 s mid-picture — it ended there,
+            //   and the rest came out as a second fragment once the signal returned (74 of 390 pictures on the Air's
+            //   14.230 cut with a new one ≤8 s later). A synthetic 3-7 s full fade now keeps ONE picture with a noise band
+            //   (test-sstv-quality fade rows); a sender that stops is still ended at its last line, ~5 s later than before.
+            //   A new header still ends it at once (the mid-picture header check: its train is gone).
             double before = 0; int nb4 = 0;
             for (int k = std::max(0, pic.next - 40); k < pic.next; k++) { before += pic.ev[k]; nb4++; }
             if (nb4 >= 8 && before / nb4 >= 0.3) pic.wasStrong = true;
             const double lineS = m.lineMs * 1e-3;
-            const int N3 = std::max(6, (int)std::ceil(3.0 / lineS)), N8 = std::max(6, (int)std::ceil(8.0 / lineS)),
+            const int N8 = std::max(6, (int)std::ceil(8.0 / lineS)),
                       N16 = std::max(10, (int)std::ceil(16.0 / lineS));
             auto zOver = [&](int n, double& sm) {
                 sm = 0; for (int k = pic.next - n; k < pic.next; k++) sm += pic.ev[k];
@@ -1270,7 +1276,7 @@ struct SstvDecoder::Impl {
                 return sm >= 0.3 ? 99.0 : recentZ(pic.next - n, pic.next, sm, mu, sd);
             };
             bool ended = false; double sm = 0;
-            if (pic.wasStrong && pic.next >= N3) ended = zOver(N3, sm) < 2.0;
+            if (pic.wasStrong && pic.next >= N8) ended = zOver(N8, sm) < 2.0;
             if (!ended && pic.next >= N8) { const double z8 = zOver(N8, sm); ended = z8 < 0.5 || sm < -0.05; }
             if (!ended && !pic.wasStrong && pic.next >= N16) ended = zOver(N16, sm) < 1.5;
             if (dbg() && (ended || (l % 8) == 0)) std::fprintf(stderr, "line %d ev %.3f sm %.3f strong %d ended %d\n", l, pic.ev[l], sm, (int)pic.wasStrong, (int)ended);

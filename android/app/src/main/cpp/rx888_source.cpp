@@ -31,6 +31,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <utility>
+#include <pthread.h>
+#if defined(__APPLE__)
+#  include <mach/mach.h>
+#endif
 
 #if defined(__ANDROID__)
 #  include <android/log.h>
@@ -53,6 +57,47 @@ double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock
 /** Wall-clock seconds — the front-end history's time axis (b101). */
 double epochSec() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 double threadCpu() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
+
+/* ★★ rx888-multicore (12-08): the converter's WORKERS (vibe_rx888_dsp.h SlicePool). Each is named vibe-rx888-wN and takes
+ *  the converter's own rank (vibeIqThread) — a slice that misses the buffer's deadline is IQ dropped for every listener
+ *  and decoder, exactly as the converter missing it would be. Their CPU is read from the converter thread (a per-thread
+ *  clock, no per-slice bookkeeping) so converterCpuSeconds() still means the WHOLE converter. */
+struct ConvWorkerClocks {
+    static constexpr int kMax = 64;
+#if defined(__APPLE__)
+    std::atomic<mach_port_t> port[kMax];
+    ConvWorkerClocks() { for (auto& p : port) p.store(MACH_PORT_NULL); }
+    void self(int i) { if (i > 0 && i < kMax) port[i].store(pthread_mach_thread_np(pthread_self())); }
+    double sum(int n) const {
+        double t = 0;
+        for (int i = 1; i <= n && i < kMax; ++i) {
+            const mach_port_t pt = port[i].load();
+            if (pt == MACH_PORT_NULL) continue;
+            thread_basic_info_data_t bi{}; mach_msg_type_number_t c = THREAD_BASIC_INFO_COUNT;
+            if (thread_info(pt, THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS) continue;
+            t += bi.user_time.seconds + bi.user_time.microseconds * 1e-6 + bi.system_time.seconds + bi.system_time.microseconds * 1e-6;
+        }
+        return t;
+    }
+#else
+    clockid_t id[kMax]{}; std::atomic<bool> ok[kMax];
+    ConvWorkerClocks() { for (auto& o : ok) o.store(false); }
+    void self(int i) { if (i > 0 && i < kMax && pthread_getcpuclockid(pthread_self(), &id[i]) == 0) ok[i].store(true); }
+    double sum(int n) const {
+        double t = 0;
+        for (int i = 1; i <= n && i < kMax; ++i) {
+            if (!ok[i].load()) continue;
+            timespec ts{}; if (clock_gettime(id[i], &ts) == 0) t += (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+        }
+        return t;
+    }
+#endif
+};
+void convWorkerInit(int i, void* arg) {
+    char nm[16]; std::snprintf(nm, sizeof nm, "vibe-rx888-w%d", i);
+    vibeIqThread(nm);
+    static_cast<ConvWorkerClocks*>(arg)->self(i);
+}
 
 bool isRx888(const libusb_device_descriptor& d) {
     return d.idVendor == rx888::kVid && (d.idProduct == rx888::kPidBoot || d.idProduct == rx888::kPidFw);
@@ -744,6 +789,12 @@ bool Rx888Source::start(std::string& err) {
          *  other radio's USB thread already are: Network > Audio > Spectrum > Decoders, with the radio input above. */
         vibeIqThread("vibe-rx888");
         rx888dsp::RealToComplex r2c;
+        /* ★★ rx888-multicore: every core but this one's (≤ 7) takes slices of each buffer — the output is bit-identical to
+         *  the single thread (test-rx888). One core, or VIBE_RX888_WORKERS=0, keeps the single-thread path. */
+        ConvWorkerClocks wclk;
+        const int nWorkers = rx888dsp::defaultWorkers();
+        r2c.setThreads(nWorkers, &convWorkerInit, &wclk);
+        RXLOG("RX888 converter: %s, %d worker thread%s beside it", rx888dsp::simdName(r2c.simd()), nWorkers, nWorkers == 1 ? "" : "s");
         std::vector<float> out((size_t)rx888::kXferBytes / 2 + 64);
         rx888dsp::Stats win;
         double winStart = nowSec(), lastCpu = 0;
@@ -807,9 +858,9 @@ bool Rx888Source::start(std::string& err) {
                 (void)winStart; winStart = nowSec();
             }
             const double c = threadCpu();
-            if (c - lastCpu > 0.05) { J.convCpu.store(c); lastCpu = c; }
+            if (c - lastCpu > 0.05) { J.convCpu.store(c + wclk.sum(nWorkers)); lastCpu = c; }
         }
-        J.convCpu.store(threadCpu());
+        J.convCpu.store(threadCpu() + wclk.sum(nWorkers));
     });
     // submit, then the reaper, then start the FX3 (the ADC clock is already running)
     int ok = 0;

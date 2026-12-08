@@ -275,16 +275,23 @@
       vibe::vibeFlushDenormals();
       pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
   }
+  /* ★★★ 12-08 DECODERS MAY USE THE P-CORES (Stuart, the M1 Air: "the decoders don't seem to realise the P cores are not
+   *  really doing much"). UTILITY is the class macOS keeps on the E-cores first: with mediaanalysisd filling them (E 80 %,
+   *  P 30 %) Band decoding fell behind and the depth ladder dropped Dig deeper while the P-cluster idled. So every decoder
+   *  role is now USER_INITIATED — P-core eligible — and the ORDER is kept by macOS's relative priority inside the class:
+   *      spectrum 0 · listener decoders −3 · their later stage −5 · bulk HTTP −7 · FT8/FT4 slot worker −9 (ft8_decoder.cpp)
+   *      · background front −11 · background decoders −15
+   *  Audio, network and the IQ input stay above all of it (USER_INTERACTIVE + real-time); Idle stays BACKGROUND. */
   inline void vibeDecoderThread(const char* name) {
       pthread_setname_np(name);
       vibe::vibeFlushDenormals();
-      pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, -3);
   }
   // ★ A decoder's later stage (see the Linux note): the decoders' class, a step below the first stage within it.
   inline void vibeDecoderLagThread(const char* name) {
       pthread_setname_np(name);
       vibe::vibeFlushDenormals();
-      pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, -4);
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, -5);
   }
   // ★ The audio codec's own thread (see the Linux note): the audio class, one step below the chain within it.
   inline void vibeAudioDecodeThread(const char* name) {
@@ -295,20 +302,20 @@
   // ★ Bulk HTTP (see the Linux note): the lowest class that still makes steady progress.
   inline void vibeBulkThread(const char* name) {
       pthread_setname_np(name);
-      pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, -7);
   }
   // ★ Background decoding (see the Linux note): the decoders' class at its lowest relative priority — below every
   //   listener decoder and bulk HTTP, but not BACKGROUND (that class also throttles I/O and parks on the slowest cores).
   inline void vibeBackgroundThread(const char* name) {
       pthread_setname_np(name);
       vibe::vibeFlushDenormals();
-      pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, -15);
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, -15);
   }
   // ★ Background decoding's front end (see the Linux note): a step above its own decoders within the same class.
   inline void vibeBackgroundFrontThread(const char* name) {
       pthread_setname_np(name);
       vibe::vibeFlushDenormals();
-      pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, -10);
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, -11);
   }
   // ★ Idle (see the Linux note): BACKGROUND, the class macOS runs only when nothing else wants the core.
   inline void vibeIdleThread(const char* name) {
