@@ -391,6 +391,7 @@ function fitAboveDeck() {
   if (!deckRo && typeof ResizeObserver !== 'undefined') {
     deckRo = new ResizeObserver(() => fitAboveDeck());
     for (const id of ['vts', 'mcard']) { const e = document.getElementById(id); if (e) deckRo.observe(e); }
+    if (wrap) deckRo.observe(wrap);   // ★ 12-08 and the view's own frame (a resize that moves the deck without resizing it)
   }
 }
 /** ★ The analyser needs a desktop-sized WINDOW (width and height) — dropped where there is no room. ★★ 12-08 KEPT OFF PHONES
@@ -398,6 +399,9 @@ function fitAboveDeck() {
  *  the rest leaves, so a desktop window holds it all on one page. */
 function layout() {
   fitAboveDeck();
+  // ★ 12-08 (Stuart: maximised the window, then "the whole layout shifted" on the next tune) — the deck settles into its new
+  //   place AFTER the resize event, so the first measure was stale until a VTS change re-ran it: measure again once it has
+  requestAnimationFrame(fitAboveDeck); setTimeout(fitAboveDeck, 350);
   if (!sa) return;
   const roomy = window.innerWidth >= 820 && window.innerHeight >= 640;
   sa.style.display = roomy ? '' : 'none';
