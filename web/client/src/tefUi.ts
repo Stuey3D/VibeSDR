@@ -520,7 +520,8 @@ function relightBwRow() {
 /** The receiver's IF width for the deck's frequency box (#mAmSync, where an SDR's "SYNC +4.7 Hz" sits): "BW 236k AUTO". */
 export function tefBwText(): string {
   if (!st || !(st.bwKhz > 0)) return '';
-  return `BW ${st.bwKhz}k${st.fm && st.bw === 0 ? ' AUTO' : ''}`;
+  // ★ 12-08 (Stuart: "wobbling like mad" under AUTO, 56k ↔ 236k): always three digits wide — a FIGURE SPACE is one tabular digit
+  return `BW ${String(st.bwKhz).padStart(3, '\u2007')}k${st.fm && st.bw === 0 ? ' AUTO' : ''}`;
 }
 function paintBwRead() {
   const el = document.getElementById('mAmSync');
