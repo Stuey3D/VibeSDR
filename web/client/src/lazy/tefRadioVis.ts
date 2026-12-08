@@ -91,12 +91,17 @@ function place(): void {
   if (!grid) return;
   const cur = current();
   // ── the NOW row ──
-  let after: Element | undefined;
+  let after: Element | undefined, same = false;
+  // ★ 12-08 (Stuart's Heart screenshot): Global's VIS text IS its radiotext — word for word, the row only repeats it. Hidden
+  //   whenever it matches the RADIOTEXT or RT+ line (case and spacing aside); it comes back when they differ.
+  const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (cur?.text) for (const d of grid.children) {
     const k = d.firstElementChild?.textContent;
+    if (k === 'RADIOTEXT' || k === 'RT+ · NOW PLAYING') same = same || norm(d.lastElementChild?.textContent) === norm(cur.text);
     if (k === 'RT+ · NOW PLAYING') { after = d; break; }
     if (k === 'RADIOTEXT') after = d;
   }
+  if (same) after = undefined;
   if (!after) row?.remove();
   else {
     if (!row) {
