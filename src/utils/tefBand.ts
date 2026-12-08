@@ -48,7 +48,13 @@ export function tefBarFrac(dbf: number): number {
 /** Older than this, a bar is drawn faint — it is history, not the band now. */
 export const TEF_BAR_STALE_S = 6 * 3600;
 
-export interface TefBar { hz: number; dbf: number; frac: number; live: boolean; stale: boolean }
+export interface TefBar { hz: number; dbf: number; frac: number; live: boolean; stale: boolean;
+  /** 0–1: fades the bar out toward a dial edge with more band beyond it (1 = full) — the "more off screen" cue */
+  edge: number }
+
+/** The share of the view a bar fades over at an edge with more band past it (Stuart 12-08: "shadowing on the edges … more
+ *  off screen"). At the band's own end (87.5 / 108) the bars stop sharp: nothing is past it. */
+export const TEF_EDGE_FADE = 0.06;
 
 /**
  * The bars between lo and hi (Hz). The tuned channel's bar is the LIVE level (smoothed by the caller) while the dial sits
@@ -58,14 +64,18 @@ export function tefBandBars(b: TefBand, loHz: number, hiHz: number, nowMs: numbe
   const out: TefBar[] = [];
   const add = (nowMs - b.gotAtMs) / 1000;
   const liveKhz = live && isFinite(live.dbf) ? Math.round(live.hz / 1e3) : -1;
+  const step = b.stepKhz * 1e3, bandLo = b.loKhz * 1e3, bandHi = bandLo + (b.lv.length - 1) * step;
+  const fadeW = Math.max(1, (hiHz - loHz) * TEF_EDGE_FADE);
+  const moreL = bandLo < loHz - step / 2, moreR = bandHi > hiHz + step / 2;
+  const edgeOf = (hz: number) => Math.max(0.08, Math.min(1, moreL ? (hz - loHz) / fadeW : 1, moreR ? (hiHz - hz) / fadeW : 1));
   for (let i = 0; i < b.lv.length; i++) {
     const khz = b.loKhz + i * b.stepKhz, hz = khz * 1e3;
     if (hz < loHz || hz > hiHz) continue;
-    if (khz === liveKhz) { out.push({ hz, dbf: live!.dbf, frac: tefBarFrac(live!.dbf), live: true, stale: false }); continue; }
+    if (khz === liveKhz) { out.push({ hz, dbf: live!.dbf, frac: tefBarFrac(live!.dbf), live: true, stale: false, edge: 1 }); continue; }
     const v = b.lv[i];
     if (v == null) continue;
     const a = (b.age[i] ?? -1) + add;
-    out.push({ hz, dbf: v, frac: tefBarFrac(v), live: false, stale: a > TEF_BAR_STALE_S });
+    out.push({ hz, dbf: v, frac: tefBarFrac(v), live: false, stale: a > TEF_BAR_STALE_S, edge: edgeOf(hz) });
   }
   return out;
 }

@@ -68,7 +68,7 @@ interface Props {
   /** ★★ 12-08 A VIBESERVER TEF's BAND SNAPSHOT (src/utils/tefBand.ts): a bar per FM channel from the DX Log's scan, drawn
    *  BEHIND the scale and names in its own colour (barRgb 'r,g,b'); the names then carry a dark shadow so the dial reads as
    *  a layer above the chart (Stuart 12-08). Absent = the dial exactly as before (FM-DX servers, AM, no DX Log). */
-  bars?: Array<{ hz: number; frac: number; live: boolean; stale: boolean }>;
+  bars?: Array<{ hz: number; frac: number; live: boolean; stale: boolean; edge?: number }>;   // ★ edge: tefBand.ts fade toward a cut-off end
   barRgb?: string;
 }
 
@@ -210,7 +210,7 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
             if (px < -bw || px > w + bw) return null;
             const bh = Math.max(1, Math.round(b.frac * room));
             return <View key={`b${b.hz}`} pointerEvents="none" style={{ position: 'absolute', left: Math.round(px - bw / 2), width: Math.max(1, Math.round(bw)),
-              top: height - 2 - bh, height: bh, backgroundColor: `rgba(${barRgb},${b.live ? 0.95 : b.stale ? 0.22 : 0.6})` }} />;
+              top: height - 2 - bh, height: bh, backgroundColor: `rgba(${barRgb},${(b.live ? 0.95 : b.stale ? 0.22 : 0.6) * (b.edge ?? 1)})` }} />;
           });
         })()}
 

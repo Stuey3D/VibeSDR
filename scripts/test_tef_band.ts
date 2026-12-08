@@ -50,6 +50,17 @@ ok('tuned to an unread channel → its live bar appears', liveEmpty.some((x) => 
 const aging = tefBandBars(b!, 87.5e6, 108e6, gotAt + (TEF_BAR_STALE_S + 100) * 1000, null);
 ok('bars age on the device clock between fetches', aging.find((x) => x.hz === 87.5e6)!.stale);
 
+// ── the edge fade (Stuart 12-08: "shadowing on the edges … more off screen") ──
+ok('full band: no fade (nothing off screen)', full.every((x) => x.edge === 1));
+// 87.5 sits on the LEFT edge of a view starting at the band's own end → sharp; 96.1 near the right edge of 87.5–96.2 → faded
+const lowEnd = tefBandBars(b!, 87.5e6, 96.2e6, gotAt, null);
+ok('at the band end: the bar stays sharp', lowEnd.find((x) => x.hz === 87.5e6)!.edge === 1);
+ok('band continues right: the bar by the right edge fades', lowEnd.find((x) => x.hz === 96.1e6)!.edge < 0.5);
+const mid = tefBandBars(b!, 94e6, 98e6, gotAt, null);
+ok('mid-view bar not faded', mid.find((x) => x.hz === 96.1e6)!.edge === 1);
+ok('fade never vanishes a bar outright', lowEnd.every((x) => x.edge >= 0.08));
+ok('the live bar never fades', tefBandBars(b!, 96.05e6, 99e6, gotAt, { hz: 96.1e6, dbf: 40 }).find((x) => x.live)!.edge === 1);
+
 // ── in view ──
 ok('FM view in view', tefBandInView(b, 88e6, 90e6));
 ok('AM view not', !tefBandInView(b, 0.5e6, 1.7e6));

@@ -25,7 +25,7 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
   const [r, gg, bb] = rgb;
   for (const bar of f.bars) {
     const bh = Math.max(1, bar.frac * room);
-    g.fillStyle = `rgba(${r},${gg},${bb},${bar.live ? 0.95 : bar.stale ? 0.22 : 0.6})`;
+    g.fillStyle = `rgba(${r},${gg},${bb},${(bar.live ? 0.95 : bar.stale ? 0.22 : 0.6) * bar.edge})`;   // ★ edge: the fade at a cut-off end
     g.fillRect(Math.round(x(bar.hz) - bw / 2), scaleY - bh, Math.max(1, Math.round(bw)), bh);
   }
   g.shadowColor = 'rgba(0,0,0,0.9)'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
