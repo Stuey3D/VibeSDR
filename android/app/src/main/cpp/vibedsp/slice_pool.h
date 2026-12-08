@@ -67,11 +67,9 @@ public:
         int mine = 0;
         for (int t; (t = claim(g)) >= 0; ++mine) fn(ctx, t, 0);
         if (mine) { if (done_.fetch_add(mine, std::memory_order_acq_rel) + mine == n) return; }
-        // every task is claimed; wait for the ones still running elsewhere — a short spin, then sleep
-        for (int i = 0; i < 200; ++i) {   // ★ ~0.2 ms at most (a yield is ~1 µs): spin 0 / 200 / 4000 measured alike
-            if (done_.load(std::memory_order_acquire) == n) return;
-            std::this_thread::yield();
-        }
+        // every task is claimed; sleep until the ones still running elsewhere finish. ★ No spin: a 200-yield spin
+        // measured ~5 % MORE CPU in all at 129.6 MS/s in real time (bench-rx888, M5 Pro) for no latency that matters.
+        if (done_.load(std::memory_order_acquire) == n) return;
         std::unique_lock<std::mutex> lk(dm_);
         dcv_.wait(lk, [&] { return done_.load(std::memory_order_acquire) == n; });
     }

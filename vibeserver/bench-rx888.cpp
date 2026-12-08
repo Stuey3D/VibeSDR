@@ -17,6 +17,26 @@
 //       android/app/src/main/cpp/vibedsp/*.cpp android/app/src/main/cpp/vibedsp/third_party/pffft/pffft.c \
 //       android/app/src/main/cpp/vibedsp/third_party/kissfft/kiss_fft*.c -o bench-rx888
 //   run: nice -n 10 ./bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3]
+//
+// ★★ rx888-multicore (12-08): --workers N|auto splits the converter (vibe_rx888_dsp.h SlicePool), --fft-workers N|auto
+//    the shared FFT (Channelizer::setParallel) — the server's defaults are 3 each (auto = every core but one, ≤ 3).
+//    --prio gives the threads the server's ranks, --profile splits rx-conv into convert / half-band / queue copy (with
+//    --workers 0). The kernel section prints the split stage and the split FFT FLAT OUT (wall = latency per buffer,
+//    CPU = the true cost incl. the split's overhead) — the figures to trust on a Mac, whose real-time per-thread % moves
+//    ±30 % with core type and clock; and the NEON half-band variants (8 accumulators; FMA) as MEASUREMENT ONLY.
+//
+// ★★ ON A PI 5 / PI 4 / PI 500 (64-bit Raspberry Pi OS — the RX888 is not built for 32-bit), natively, from a checkout
+//    of this branch (sudo apt install g++ if it is missing; ~2 min on a Pi 5, ~4 on a Pi 4; ~300 MB RAM):
+//      c++ -O3 -std=c++17 -pthread -I android/app/src/main/cpp vibeserver/bench-rx888.cpp \
+//          android/app/src/main/cpp/vibedsp/*.cpp android/app/src/main/cpp/vibedsp/third_party/pffft/pffft.c \
+//          android/app/src/main/cpp/vibedsp/third_party/kissfft/kiss_fft*.c -o bench-rx888
+//    (generic armv8-a, the same as the shipped arm64 server — no -mcpu.) Then, with nobody listening on that box:
+//      nice -n 10 ./bench-rx888 --rates 64.8,129.6 --listeners 0,10 --seconds 5 --workers 0 --fft-workers 0
+//      nice -n 10 ./bench-rx888 --no-kernel --rates 64.8,129.6 --listeners 0,10 --seconds 5 --workers 3 --fft-workers 3
+//      nice -n 10 ./bench-rx888 --no-kernel --rates 64.8 --listeners 0 --seconds 5 --workers 0 --profile
+//    The second line's "hottest" column is the pass/fail (≤ 70 % of a core, no drops). --prio needs root or
+//    CAP_SYS_NICE on Linux (it falls back silently), so leave it off on the Pi unless run as the service user.
+//    Cross-building from the Mac needs an aarch64 Linux sysroot; the native build above is the simple way.
 // Silent. Memory: the 0.125 s test signal (16 MB at 64.8, 32 MB at 129.6) plus the bounded queues.
 #include "vibe_listener_queue.h"
 #include "vibe_rx888_dsp.h"
@@ -404,6 +424,50 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
     return F;
 }
 
+#if defined(VIBE_RX_NEON)
+/* ★★ MEASUREMENT ONLY — NOT ADOPTED (12-08, awaiting Stuart): two NEON half-band variants, timed beside today's so a
+ *  Pi run reports them too. (a) 8 accumulators of 4 lanes, still vadd/vmul — the SAME per-output summation order, so
+ *  bit-identical to today's (checked below); (b) 8 accumulators with FUSED multiply-add — fewer instructions, but each
+ *  product is no longer rounded before the add: the output differs from today's in the last bit (~1e-7) and from the
+ *  SSE2/AVX2/scalar paths, so the tests could no longer compare paths bit for bit. */
+static void firNeon8(const float* g, int L, const float* eb, const float* ob, int n, float* out, bool fma) {
+    const int H = L / 2; int m = 0;
+    for (; m + 32 <= n; m += 32) {
+        float32x4_t a[8]; for (auto& x : a) x = vdupq_n_f32(0);
+        const float* p = eb + m;
+        for (int k = 0; k < H; ++k) {
+            const float32x4_t c = vdupq_n_f32(g[k]); const float* q = p + L - 1 - k;
+            if (fma) { for (int j = 0; j < 8; ++j) a[j] = vfmaq_f32(a[j], c, vaddq_f32(vld1q_f32(p + k + 4 * j), vld1q_f32(q + 4 * j))); }
+            else     { for (int j = 0; j < 8; ++j) a[j] = vaddq_f32(a[j], vmulq_f32(c, vaddq_f32(vld1q_f32(p + k + 4 * j), vld1q_f32(q + 4 * j)))); }
+        }
+        for (int j = 0; j < 8; ++j) { float32x4x2_t iq; iq.val[0] = a[j]; iq.val[1] = vld1q_f32(ob + m + 4 * j); vst2q_f32(out + 2 * (m + 4 * j), iq); }
+    }
+    if (m < n) rx888dsp::firScalar(g, L, eb + m, ob + m, n - m, out + 2 * m);
+}
+static void firVariants() {
+    const auto g = rx888dsp::designHalfband(rx888dsp::kTaps, rx888dsp::kBeta); const int L = (int)g.size(), n = 131072;
+    std::vector<float> eb((size_t)n + L + 64), ob((size_t)n + 64), o0((size_t)2 * n), o1((size_t)2 * n), o2((size_t)2 * n);
+    std::mt19937 r(1); std::uniform_real_distribution<float> u(-1, 1); for (auto& v : eb) v = u(r); for (auto& v : ob) v = u(r);
+    auto best = [&](int which, std::vector<float>& o) {
+        double b = 1e9;
+        for (int rep = 0; rep < 20; ++rep) {
+            const double c0 = tcpu();
+            if (which == 0) rx888dsp::fir(rx888dsp::Simd::Neon, g.data(), L, eb.data(), ob.data(), n, o.data());
+            else firNeon8(g.data(), L, eb.data(), ob.data(), n, o.data(), which == 2);
+            b = std::min(b, tcpu() - c0);
+        }
+        return b;
+    };
+    const double t0 = best(0, o0), t1 = best(1, o1), t2 = best(2, o2);
+    double md = 0; for (size_t i = 0; i < o0.size(); i += 2) md = std::max(md, (double)std::fabs(o0[i] - o2[i]));
+    const double perS = 64.8e6 / 2 / n;   // transfers a second at 64.8 MS/s
+    std::printf("\n== MEASUREMENT ONLY, NOT ADOPTED: the NEON half-band, one 512 KB transfer, one thread (%% of a core at 64.8 MS/s)\n");
+    std::printf("   today (4 accumulators, mul + add)        %.3f ms  %5.1f %%\n", t0 * 1e3, 100 * t0 * perS);
+    std::printf("   8 accumulators, mul + add                 %.3f ms  %5.1f %%  bit-identical to today: %s\n", t1 * 1e3, 100 * t1 * perS, o0 == o1 ? "yes" : "NO");
+    std::printf("   8 accumulators, FUSED multiply-add        %.3f ms  %5.1f %%  max |diff| vs today %.1e (NOT bit-identical)\n", t2 * 1e3, 100 * t2 * perS, md);
+}
+#endif
+
 int main(int argc, char** argv) {
     std::vector<double> rates = { 64.8e6, 129.6e6 };
     std::vector<int> ns = { 0, 1, 10 };
@@ -516,6 +580,9 @@ int main(int argc, char** argv) {
         }
     }
 
+#if defined(VIBE_RX_NEON)
+    if (kernel) firVariants();
+#endif
     // ── 2. the whole front end in real time ──
     std::printf("\n== real time: USB intake → converter → shared FFT → listeners (USB 2.7 kHz), %.0f s each\n", seconds);
     std::printf("   converter: %s, %d worker%s (slice %d pairs)%s%s%s\n", rx888dsp::simdName(g_simd == rx888dsp::Simd::Auto ? rx888dsp::bestSimd() : g_simd),
