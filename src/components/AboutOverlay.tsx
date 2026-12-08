@@ -50,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 103-6 (12-08, app only): TefVibeClient.tune sends {type:"tune"} on the spectrum socket — the native tune path
+  //    (sendTuneCommand) writes to the UberSDR socket on iOS and the TEF page pins LocalAudioPlayer's frequency at 0.
+  { v: 'V12 (experimental)', detail: 'TUNING A TEF6686 ON A VIBESERVER NOW REACHES THE RADIO. The app showed you connected and alone, but every tune went down a connection the TEF page does not use, so the dial on screen moved and the radio stayed put. Tunes now travel with the TEF\'s other controls, which always arrived.' },
   // ★★★ 103-5 (12-08, app + every server): VibeServerWsClient._openSpectrumWs closes the socket it replaces; the server's
   //    specListenerCountLocked counts spectrum sockets by session. test-server-listener-id case "same session, 2nd socket".
   { v: 'V12 (experimental)', detail: 'NO MORE PHANTOM LISTENER. With only you connected, a radio could count two listeners: the app sometimes left an old connection open after opening a new one, and the server counted each connection as a person. On a radio set to ask before tuning that locked you out of your own dial, waiting for an answer from nobody. The app now closes the old connection first, and every server counts people, not connections, so older apps are counted right too.' },
