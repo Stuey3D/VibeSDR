@@ -411,7 +411,9 @@ export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad:
     const s = document.createElement('style'); s.id = 'tefRdsqStyle';
     s.textContent = '#tefView .rdsq{display:inline-flex;align-items:flex-end;gap:2px;height:11px;margin-left:6px;vertical-align:-1px}'
       + '#tefView .rdsq i{width:3px;background:rgba(255,255,255,.18);border-radius:1px}'
-      + '#tefView .rdsq i.on{background:var(--tef-ps,var(--btn-active-tx))}'
+      // ★ 12-08 (Stuart: "red amber green too please") — the lit bars all take the level's colour, as a phone's do,
+      //   the multipath/noise bars' palette: 1 bar red, 2-3 amber, 4-5 green
+      + '#tefView .rdsq.r i.on{background:#ff4a3d}#tefView .rdsq.a i.on{background:#ffb833}#tefView .rdsq.g i.on{background:#3fd45a}'
       + '#tefView .rdsqL{margin-left:16px}';
     document.head.appendChild(s);
   }
@@ -425,6 +427,7 @@ export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad:
   const lab = document.createElement('span'); lab.className = 'rdsqL'; lab.textContent = 'RDS SIGNAL';
   const m = document.createElement('span'); m.className = 'rdsq';
   const lit = q < 0.05 ? 0 : Math.max(1, Math.round(q * 5));   // 0-5 bars, a phone's
+  m.className = 'rdsq ' + (lit >= 4 ? 'g' : lit >= 2 ? 'a' : 'r');
   for (let k = 0; k < 5; k++) { const b = document.createElement('i'); b.style.height = `${(k + 1) * 20}%`; if (k < lit) b.className = 'on'; m.append(b); }
   m.title = lab.title = `RDS signal: ${Math.round(q * 100)} % of recent blocks good`;
   key.append(lab, m);
