@@ -312,7 +312,7 @@ body.tef .mrow:has(#specRatio, #vfoGlow, #vfoFrost, #ppm, #biasT, #agc, #dsSeg),
 body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand,
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
-#tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)))}
+#tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.1 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
 #tefView .tefLogo{height:clamp(90px,9vw,150px);max-width:clamp(180px,20vw,320px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
@@ -577,14 +577,21 @@ function renderRds() {
     d.append(el('span', 'k', k), el('span', 'v', v || '—'));
     g.append(d);
   };
+  const r = st.fm ? rds : null;
+  // ★★ 12-08 (Stuart): the STATION NAME and its RADIOTEXT together at the top, the name bigger and bolder — a radio's display;
+  //    the technical rows follow. Long PS / RT+ sit with them (they are the same story, longer).
+  if (st.fm) {
+    add('PS', r?.ps ?? '', true); g.lastElementChild!.classList.add('ps');   // STATION NAME COLOUR
+    add('RADIOTEXT', r?.rt ?? '', true);
+    if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' — ' : ''}${r.rtpTitle}`, true);
+    if (r && r.longPs) add('LONG PS', r.longPs, true);
+  }
   const dbm = tefDbm(st.level);
   add('SIGNAL', levelKnown() ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${dbm.toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '\u2014');
   add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '');
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return;
-  const r = rds;
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '');
-  add('PS', r?.ps ?? ''); g.lastElementChild!.classList.add('ps');   // ★ 12-08 the STATION NAME COLOUR's home now
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
   add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '—'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '—'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '—'}` : '');
   add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
@@ -595,9 +602,6 @@ function renderRds() {
     add('CLOCK TIME (CT)', `${hh}:${mm} ${r.ctOff === 0 ? 'UTC' : `UTC${r.ctOff > 0 ? '+' : '−'}${Math.abs(r.ctOff) / 2}`}`);
   } else add('CLOCK TIME (CT)', st.groups ? 'waiting… (sent once a minute)' : '');
   add('BLER', st.groups ? `${Math.round((100 * st.groupsBad) / st.groups)} % of ${st.groups} groups` : '');
-  add('RADIOTEXT', r?.rt ?? '', true);
-  if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' — ' : ''}${r.rtpTitle}`, true);
-  if (r && r.longPs) add('LONG PS', r.longPs, true);
   // ★★ b103 (Stuart 12-07): each AF is a key — tap to tune to it
   if (r && r.afList.length) {
     const d = el('div', 'wide'), v = el('span', 'v');
