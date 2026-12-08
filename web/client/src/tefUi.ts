@@ -309,11 +309,11 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .chip.on{color:var(--btn-active-tx);border-color:var(--btn-active-bdr);background:var(--btn-active-bg)}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
-#tefView .tefLogo{height:clamp(96px,11vw,180px);max-width:clamp(200px,22vw,360px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
+#tefView .tefLogo{height:clamp(90px,9vw,150px);max-width:clamp(180px,20vw,320px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
-#tefView canvas.tefSa{width:100%;height:clamp(200px,30vh,320px);display:block;border-radius:8px;background:#030302;
+#tefView canvas.tefSa{width:100%;flex:1 1 0px;height:auto;min-height:150px;max-height:340px;display:block;border-radius:8px;background:#030302;
   box-shadow:inset 0 0 0 1px var(--bar-border)}
 #tefView .tefRds{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px;
   font:13px ui-monospace,monospace;border-top:1px solid var(--bar-border);padding-top:8px}
