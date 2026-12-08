@@ -337,10 +337,12 @@ export function tefPtyName(n: number): string { return PTY_EU[n] ?? ''; }
 const rq = { f: 0, g: 0, b: 0, q: 0, t: 0 };
 export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad: number): void {
   if (!document.getElementById('tefRdsqStyle')) {
+    // ★★ 12-08 (Stuart: "called RDS signal and be a little mobile phone style signal bar — it looked like a glitch")
     const s = document.createElement('style'); s.id = 'tefRdsqStyle';
-    s.textContent = '#tefView .rdsq{display:inline-block;width:64px;height:8px;margin-left:10px;vertical-align:middle;'
-      + 'background:linear-gradient(90deg,var(--tef-ps,var(--btn-active-tx)) calc(var(--q)*100%),rgba(255,255,255,.14) 0);'
-      + '-webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px)}';
+    s.textContent = '#tefView .rdsq{display:inline-flex;align-items:flex-end;gap:2px;height:11px;margin-left:6px;vertical-align:-1px}'
+      + '#tefView .rdsq i{width:3px;background:rgba(255,255,255,.18);border-radius:1px}'
+      + '#tefView .rdsq i.on{background:var(--tef-ps,var(--btn-active-tx))}'
+      + '#tefView .rdsqL{margin-left:16px}';
     document.head.appendChild(s);
   }
   const now = performance.now(), dG = groups - rq.g;
@@ -350,9 +352,12 @@ export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad:
   if (dG || freq !== rq.f) rq.t = now;
   Object.assign(rq, { f: freq, g: groups, b: bad });
   const q = Math.max(0, Math.min(1, rq.q));
-  const m = document.createElement('i'); m.className = 'rdsq'; m.style.setProperty('--q', String(q));
-  m.title = `RDS quality ${Math.round(q * 100)} %`;
-  key.append(m);
+  const lab = document.createElement('span'); lab.className = 'rdsqL'; lab.textContent = 'RDS SIGNAL';
+  const m = document.createElement('span'); m.className = 'rdsq';
+  const lit = q < 0.05 ? 0 : Math.max(1, Math.round(q * 5));   // 0-5 bars, a phone's
+  for (let k = 0; k < 5; k++) { const b = document.createElement('i'); b.style.height = `${(k + 1) * 20}%`; if (k < lit) b.className = 'on'; m.append(b); }
+  m.title = lab.title = `RDS signal: ${Math.round(q * 100)} % of recent blocks good`;
+  key.append(lab, m);
 }
 
 /** ★★ 12-08 (Stuart: "a little bar that goes green amber and red the higher it goes … those numbers change so quickly
