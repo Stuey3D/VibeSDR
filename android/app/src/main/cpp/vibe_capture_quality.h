@@ -178,10 +178,14 @@ private:
     void estimate() {
         double pS = 0;
         const size_t ns = sigBins_.size();
+        // ★ 12-08 the windowed ring ONCE per estimate (the same doubles), not re-read through a modulo for every bin
+        wv_.resize(kN);
+        for (int i = 0; i < kN; i++) wv_[(size_t)i] = ring_[(size_t)((pos_ + i) % kN)] * win_[(size_t)i];
+        const double* wv = wv_.data();
         for (size_t b = 0; b < bins_.size(); b++) {
             double re = 0, im = 0;
             const float* c = &cs_[b * kN]; const float* s = &sn_[b * kN];
-            for (int i = 0; i < kN; i++) { const double v = ring_[(size_t)((pos_ + i) % kN)] * win_[(size_t)i]; re += v * c[i]; im += v * s[i]; }
+            for (int i = 0; i < kN; i++) { const double v = wv[i]; re += v * c[i]; im += v * s[i]; }
             const double p = re * re + im * im;
             if (b < ns) pS += p; else np_[b - ns] = p;
         }
@@ -199,7 +203,7 @@ private:
         sSum_ += sig; nSum_ += noise; n_++;
     }
     std::vector<int> sigBins_, noiseBins_, bins_;
-    std::vector<double> win_, np_, ema_, srt_;
+    std::vector<double> win_, np_, ema_, srt_, wv_;
     bool quiet_ = false; int quietK_ = 1; double quietE_ = 1; uint64_t emaN_ = 0;
     std::vector<float> cs_, sn_, ring_;
     int pos_ = 0, filled_ = 0, hop_ = 0, dec_ = 0;
