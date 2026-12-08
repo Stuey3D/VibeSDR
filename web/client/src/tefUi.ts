@@ -291,6 +291,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   if (text != null) e.textContent = text;
   return e;
 }
+/* ★★ 12-08 (Stuart): the view's name / chips / radiotext rows are never shown — the VTS (always on in the TEF screen,
+ *  main.ts) carries name, RT, RDS / TP / TA, the deck FM / ST / S-meter. */
 const STYLE = `
 #tefView{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden;
   padding:10px 12px 10px;background:var(--bg,#080601);color:var(--btn-text);}
@@ -311,11 +313,8 @@ body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
 #tefView .tefTop{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-#tefView.vtsOn .tefTop,#tefView.vtsOn .tefRt{display:none}
+#tefView .tefTop,#tefView .tefRt{display:none}
 #tefView .tefPs{font:600 clamp(20px,3.4vw,38px)/1 var(--mono,ui-monospace,monospace);color:var(--tef-ps,var(--btn-active-tx));min-width:8ch;white-space:pre}
-#tefView .tefChips{display:flex;gap:6px;flex-wrap:wrap}
-#tefView .chip{border:1px solid var(--btn-border);border-radius:4px;padding:2px 6px;font:600 11px ui-monospace,monospace;color:var(--text-dim)}
-#tefView .chip.on{color:var(--btn-active-tx);border-color:var(--btn-active-bdr);background:var(--btn-active-bg)}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
 #tefView .tefLogo{height:clamp(90px,9vw,150px);max-width:clamp(180px,20vw,320px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
@@ -385,16 +384,14 @@ function fitAboveDeck() {
   const wrap = root.parentElement;
   if (!wrap) return;
   const wr = wrap.getBoundingClientRect();
-  let top = wr.bottom, vtsOn = false;
+  let top = wr.bottom;
   for (const id of ['vts', 'mcard']) {
     const e = document.getElementById(id);
     if (!e || e.hidden) continue;
     const r = e.getBoundingClientRect();
-    if (r.height > 0 && r.width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') { top = Math.min(top, r.top); if (id === 'vts') vtsOn = true; }
+    if (r.height > 0 && r.width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') top = Math.min(top, r.top);
   }
-  // ★★ Stuart 12-08: the VTS already shows the station name, radiotext, TP / TA and RDS (the deck: FM, ST, the S-meter) —
-  //    while it is up, the view's own name + chips row and radiotext line are duplicates: hidden, the room goes to the analyser
-  root.classList.toggle('vtsOn', vtsOn);
+
   root.style.bottom = `${Math.max(0, Math.round(wr.bottom - top + 6))}px`;
   // ★★ 12-08 up into the waterfall's band strip + scale rows (hidden on a TEF, 42 px — Stuart: "gap at the top can move up")
   root.style.top = `${Math.round((wrap.parentElement?.getBoundingClientRect().top ?? wr.top) - wr.top)}px`;

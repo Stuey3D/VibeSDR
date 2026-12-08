@@ -5890,6 +5890,9 @@ function updateVts() {
   for (const id of ['vtsRds', 'vtsSrc', 'vtsLogo', 'vtsFlag', 'vtsPi', 'vtsAnn'])
     ($(id) as HTMLElement).style.removeProperty('display');
 
+  // ★★ 12-08 (Stuart): in the TEF screen the VTS is ALWAYS ON — the band's name when no station gives one, and no expiry
+  const tef = document.body.classList.contains('tef');
+  if (!name && tef) name = band ? band.bandLabel || band.name : (hz / 1e6).toFixed(3) + ' MHz';
   if (!name) {
     setClass(vts, 'show', false); setClass(vts, 'on', false);
     // ★ CLEAR THE TEXT, don't just hide it. updateMediaSession() falls back to this
@@ -5926,7 +5929,7 @@ function updateVts() {
   applyVtsScroll(lineMode);
   // ★★ Static content gets a life; live RDS does not. A PI-only identification counts as live —
   //   it is the transmitter telling us who it is, and it will keep arriving.
-  if (!live && rdsPi <= 0) {
+  if (!live && rdsPi <= 0 && !tef) {
     // ★★★ START THE CLOCK ONCE. The condition here used to ALSO fire on expiry — so the moment the
     //     deadline passed it was pushed another 8 s into the future, and the hide below could
     //     never be reached. The bar therefore renewed itself forever, which is exactly the
