@@ -26610,9 +26610,65 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  listener settles on. Served in dxlog.json as "tefBand". */
     std::mutex tefBandMtx;
     vibe::tefband::Table tefBand;
+    std::atomic<bool> tefBandLoaded_{false};
+    uint32_t tefBandSavedChanges_ = 0;   // ★ under tefBandMtx
+    /** ★★ 12-08 (Stuart: "I thought the snapshot came from the existing DX-Log … the DX-Log also needs to keep the in between
+     *  stations levels") the chart is BUILT FROM WHAT IS SAVED, so it is there straight after a restart:
+     *    1. the every-channel file beside the DX Log (dxlog-*.json.band — the floor BETWEEN stations too), read once;
+     *    2. each FM station the DX Log holds, at its last level (lastLevelDb; the peak for an entry saved before 12-08)
+     *       when it was last heard — suspects (images) left out;
+     *    3. the live table — a sweep's or a listener's reading — wherever it is newer.
+     *  ★ LOCK ORDER: g_dxLogMtx → tefBandMtx (load / save run inside the DX Log's lock); nothing holds tefBandMtx and then
+     *    takes g_dxLogMtx — here the two are taken one after the other, never nested. */
     std::string tefBandJson() {
-        std::lock_guard<std::mutex> lk(tefBandMtx);
-        return tefBand.any() ? tefBand.json((int64_t)time(nullptr)) : std::string();
+        struct Seed { int khz; float lv; int64_t at; };
+        std::vector<Seed> seeds;
+        {
+            std::lock_guard<std::mutex> lk(g_dxLogMtx);
+            dxLogLoadLocked();
+            tefBandLoadLocked(g_dxLogPath);   // ★ once: the saved every-channel file, into the live table
+            seeds.reserve(g_dxLog.entries().size());
+            for (const auto& kv : g_dxLog.entries()) {
+                const vibe::dx::Entry& e = kv.second;
+                if (e.dab || e.cls == vibe::dx::Cls::Suspect || e.lastHeard <= 0) continue;
+                const float lv = e.lastLevelDb > -199 ? e.lastLevelDb : e.peakLevelDb;
+                if (lv > -199) seeds.push_back({ e.khz, lv, e.lastHeard });
+            }
+        }
+        vibe::tefband::Table t;
+        { std::lock_guard<std::mutex> lk(tefBandMtx); t = tefBand; }
+        for (const Seed& sd : seeds) t.seed(sd.khz, sd.lv, sd.at);   // ★ only where the table has nothing, or something older
+        return t.any() ? t.json((int64_t)time(nullptr)) : std::string();
+    }
+    /** Read the every-channel file once, merged by time. Called with g_dxLogMtx held (it names the path). */
+    void tefBandLoadLocked(const std::string& logPath) {
+        if (logPath.empty() || tefBandLoaded_.load()) return;
+        std::string text;
+        if (FILE* f = std::fopen((logPath + ".band").c_str(), "rb")) {
+            char b[8192]; size_t n;
+            while ((n = std::fread(b, 1, sizeof b, f)) > 0 && text.size() < (1u << 20)) text.append(b, n);
+            std::fclose(f);
+        }
+        int took = 0;
+        { std::lock_guard<std::mutex> lk(tefBandMtx); if (!text.empty()) took = tefBand.mergeFile(text); tefBandSavedChanges_ = tefBand.changes; }
+        tefBandLoaded_.store(true);
+        if (!text.empty()) LOGI("TEF band snapshot: %d channel(s) from %s.band", took, logPath.c_str());
+    }
+    /** Written beside the DX Log at ITS flush (every ~5 min, and at shutdown) — only when a reading moved, and never before
+     *  the old file was read (a fresh table would write over the saved floor). Called with g_dxLogMtx held. */
+    void tefBandSaveLocked(const std::string& logPath) {
+        if (logPath.empty()) return;
+        if (!tefBandLoaded_.load()) tefBandLoadLocked(logPath);
+        std::string j;
+        { std::lock_guard<std::mutex> lk(tefBandMtx);
+          if (tefBand.changes == tefBandSavedChanges_ || !tefBand.any()) return;
+          j = tefBand.fileJson(); tefBandSavedChanges_ = tefBand.changes; }
+        const std::string path = logPath + ".band", tmp = path + ".tmp";
+        FILE* f = std::fopen(tmp.c_str(), "wb");
+        if (!f) return;
+        const bool ok = std::fwrite(j.data(), 1, j.size(), f) == j.size();
+        std::fclose(f);
+        if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) std::remove(tmp.c_str());
     }
     struct TefDwellHit { int khz = 0; uint16_t pi = 0; std::string ps; bool psComplete = false; int pty = -1;
                          double level = -99; bool stereo = false; int groups = 0; bool quiet = false; };
@@ -26794,6 +26850,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 #else
     std::string tefStatusJson() { return "{}"; }
     std::string tefBandJson() { return ""; }
+    void tefBandLoadLocked(const std::string&) {}
+    void tefBandSaveLocked(const std::string&) {}
     std::string tefRdsJson() { return ""; }
     void tefScanRun() { g_fmScanActive.store(false); }
     std::vector<vibe::dx::FmHopPlan> tefDxPlan() { return {}; }
@@ -45480,6 +45538,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         { std::lock_guard<std::mutex> op(dxOpMtx_); if (dxThread_.joinable() && std::this_thread::get_id() != dxThreadId_) dxThread_.join(); }
         std::lock_guard<std::mutex> lk(g_dxLogMtx);
         dxLogFlushLocked("shutdown");
+        tefBandSaveLocked(g_dxLogPath);   // ★★ 12-08 the TEF's every-channel levels, beside the log
     }
 
     /** ★★ THE TICK — after bgTick, every two seconds, on the housekeeping thread. */
@@ -45493,7 +45552,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::lock_guard<std::mutex> lk(g_dxLogMtx);
             if (cfg.on) dxLogLoadLocked();
             g_dxLog.setGapMin(cfg.gapMin);
-            if (now - g_dxLogFlushedAt >= 300) { g_dxLogFlushedAt = now; dxLogFlushLocked("the 5-minute flush"); }
+            if (now - g_dxLogFlushedAt >= 300) { g_dxLogFlushedAt = now; dxLogFlushLocked("the 5-minute flush"); tefBandSaveLocked(g_dxLogPath); }
             if (now >= dxEvalAt_ && g_dxLogLoaded) { dxEvalAt_ = now + 60; g_dxLog.evaluate((int64_t)time(nullptr)); dxLocalsDue = true; }
         }
         // ★★ V12 2026-11-16: the locals it has established, into the discovered bookmarks — once a minute, after the re-judge

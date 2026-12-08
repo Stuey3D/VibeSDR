@@ -45,6 +45,32 @@ int main() {
         int sq = 0; for (char c : rj) { if (c == '[') ++sq; if (c == ']') --sq; }
         CHECK(sq == 0, "brackets balance");
     }
+    {   // ★★ 12-08 built from the SAVED DX Log: seeds, and the every-channel file (the floor between stations)
+        Table d;
+        CHECK(d.seed(96100, 38.5, 5000) && d.src[86] == kScan && d.scanAt == 5000, "seed fills an empty channel");
+        CHECK(!d.seed(96100, 20.0, 4000) && d.dbf[86] == 38.5f, "an OLDER seed never replaces a newer reading");
+        CHECK(d.seed(96100, 30.0, 6000) && d.dbf[86] == 30.0f, "a newer seed does");
+        CHECK(!d.seed(96150, 30, 7000) && !d.seed(96100, NAN, 8000) && !d.seed(96100, 30, 0), "off-raster / NaN / no time refused");
+        const uint32_t c0 = d.changes;
+        d.seed(98000, 10, 9000);
+        CHECK(d.changes == c0, "a seed is not a new reading (nothing new to save)");
+        Table sc; sc.scan(88000, 9.5, 1796737804LL); sc.scan(88100, 2.0, 1796737804LL);   // ★ an EMPTY channel's floor
+        sc.listen(96100, 40, 0.0, 1796737900LL); sc.listen(96100, 40, 5.0, 1796737905LL);
+        CHECK(sc.changes == 3, "scan + listener readings bump changes");
+        const std::string f = sc.fileJson();
+        Table back;
+        CHECK(back.mergeFile(f) == 3, "file round trip: every kept channel back");
+        CHECK(back.src[5] == kScan && std::fabs(back.dbf[6] - 2.0f) < 0.05f && back.at[6] == 1796737804LL, "the floor between stations survives");
+        CHECK(back.src[86] == kListener && back.scanAt == 1796737804LL, "listener reading + scanAt survive");
+        Table newer; newer.scan(88000, 25, 1796740000LL);
+        newer.mergeFile(f);
+        CHECK(std::fabs(newer.dbf[5] - 25.0f) < 0.05f && newer.src[6] == kScan, "merge by time: the newer live reading wins, the gaps fill");
+        Table other;
+        std::string bad = f; bad.replace(bad.find("\"step\":100"), 11, "\"step\":50 ");
+        CHECK(other.mergeFile(bad) == 0 && !other.any(), "a file for another raster changes nothing");
+        CHECK(other.mergeFile("not json") == 0 && other.mergeFile("") == 0, "junk changes nothing");
+        CHECK(Table().fileJson().find("\"ch\":[]") != std::string::npos, "empty table → empty list");
+    }
     std::printf("%s (%d failed)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;
 }

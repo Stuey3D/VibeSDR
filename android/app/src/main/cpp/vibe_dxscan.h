@@ -322,6 +322,7 @@ struct Entry {
     int64_t  firstHeard = 0, lastHeard = 0;
     int      timesHeard = 0;
     float    peakLevelDb = -200, peakSnrDb = 0;
+    float    lastLevelDb = -200;          // ★★ 12-08 the level when LAST heard (a TEF's band snapshot is built from it)
     float    presence = 0;               // presence_ratio_7d, refreshed on every visit
     std::string promoted;                // promoted_bookmark_id ("" = not promoted)
     /** ★★ V12 2026-11-16 THIS LOCAL HAS BEEN HANDED TO THE DISCOVERED BOOKMARKS (Stuart: "once the DX Log has established
@@ -685,6 +686,7 @@ public:
                       (long long)e.firstHeard, (long long)e.lastHeard, e.timesHeard, finOr(e.presence, 0), e.openings.size(), liveNow(e) ? "true" : "false");
         j += b;
         if (std::isfinite(e.peakLevelDb) && e.peakLevelDb > -199) { std::snprintf(b, sizeof b, ",\"peakLevelDb\":%.1f", e.peakLevelDb); j += b; }
+        if (std::isfinite(e.lastLevelDb) && e.lastLevelDb > -199) { std::snprintf(b, sizeof b, ",\"lastLevelDb\":%.1f", e.lastLevelDb); j += b; }
         std::snprintf(b, sizeof b, ",\"peakSnrDb\":%.1f", finOr(e.peakSnrDb, 0)); j += b;
         if (!e.promoted.empty()) j += ",\"promoted\":\"" + esc(e.promoted) + "\"";
         if (e.bmLocal && e.cls == Cls::Local) j += ",\"inBookmarks\":true";   // ★ a local handed to the discovered bookmarks
@@ -904,6 +906,7 @@ public:
                 e.firstHeard = (int64_t)num(o, "firstHeard", 0); e.lastHeard = (int64_t)num(o, "lastHeard", 0);
                 e.timesHeard = (int)num(o, "timesHeard", 0);
                 e.peakLevelDb = (float)num(o, "peakLevelDb", -200); e.peakSnrDb = (float)num(o, "peakSnrDb", 0);
+                e.lastLevelDb = (float)num(o, "lastLevelDb", -200);   // ★ absent in a log written before 12-08
                 e.presence = (float)num(o, "presence", 0);
                 e.promoted = o.str("promoted");
                 e.bmLocal = bo(o, "inBookmarks", false) && e.cls == Cls::Local;
@@ -991,6 +994,7 @@ private:
         if (src.firstHeard && (!dst.firstHeard || src.firstHeard < dst.firstHeard)) dst.firstHeard = src.firstHeard;
         if (srcNewer) {
             dst.lastHeard = src.lastHeard;
+            if (src.lastLevelDb > -199) dst.lastLevelDb = src.lastLevelDb;
             if (src.tiiMain >= 0) { dst.tiiMain = src.tiiMain; dst.tiiSub = src.tiiSub; }
             if (!src.ensLabel.empty()) dst.ensLabel = src.ensLabel;
         }
@@ -1073,6 +1077,7 @@ private:
         // ★ a Local unheard for over the window has dropped back (judge does it on visits; this catches a band unvisited)
         if (e.cls == Cls::Local && e.lastHeard > 0 && now - e.lastHeard > kWindowSec) { e.cls = Cls::Dx; e.bmLocal = false; }
         e.lastHeard = now; ++e.timesHeard; e.lastSweep = sweepNow;
+        if (std::isfinite(level)) e.lastLevelDb = level;
         if (level > e.peakLevelDb) e.peakLevelDb = level;
         if (snr > e.peakSnrDb) e.peakSnrDb = snr;
         // ★ Alerts: DX only — never Local, Suspect or Provisional (the bootstrap floods nobody)

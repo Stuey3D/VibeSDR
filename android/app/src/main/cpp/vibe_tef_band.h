@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace vibe::tefband {
@@ -45,6 +47,7 @@ struct Table {
     long heldKhz = 0;
     double heldSince = 0, lastPut = 0, ema = 0;
     bool emaOk = false;
+    uint32_t changes = 0;   ///< bumped by every reading kept — the file is written only when this moved (SD-card wear)
 
     Table() { clear(); }
     void clear() {
@@ -57,8 +60,65 @@ struct Table {
     void scan(long khz, double levelDbf, int64_t utc) {
         const int i = indexOf(khz);
         if (i < 0 || !std::isfinite(levelDbf)) return;
+        dbf[i] = (float)levelDbf; at[i] = utc; src[i] = kScan; ++changes;
+        if (utc > scanAt) scanAt = utc;
+    }
+
+    /** ★★ 12-08 (Stuart: "I thought the snapshot came from the existing DX-Log") a reading the DX Log already HOLDS — a
+     *  station's last level when it was last heard. Kept only where the table has nothing, or something older, so a fresh
+     *  scan or listener reading always wins. @return true when it was used. */
+    bool seed(long khz, double levelDbf, int64_t utc) {
+        const int i = indexOf(khz);
+        if (i < 0 || !std::isfinite(levelDbf) || utc <= 0 || (src[i] != kNone && at[i] >= utc)) return false;
         dbf[i] = (float)levelDbf; at[i] = utc; src[i] = kScan;
         if (utc > scanAt) scanAt = utc;
+        return true;
+    }
+
+    /** ★★ 12-08 (Stuart: "DX-Log also needs to keep the in between stations levels") EVERY channel's last reading — the
+     *  empty ones too, the floor between stations — for the file beside the DX Log (dxlog-*.json.band). Absolute times,
+     *  so a restart a day later still shows how old each reading is: {"v":1,"lo":87500,"step":100,"scanAt":…,
+     *  "ch":[[index,dBf,utc,src],…]} — channels never read are left out. */
+    std::string fileJson() const {
+        std::string j;
+        char b[96];
+        std::snprintf(b, sizeof b, "{\"v\":1,\"lo\":%d,\"step\":%d,\"scanAt\":%lld,\"ch\":[", kLoKhz, kStepKhz, (long long)scanAt);
+        j += b;
+        bool first = true;
+        for (int i = 0; i < kN; ++i) {
+            if (src[i] == kNone) continue;
+            std::snprintf(b, sizeof b, "%s[%d,%.1f,%lld,%d]", first ? "" : ",", i, (double)dbf[i], (long long)at[i], (int)src[i]);
+            j += b; first = false;
+        }
+        j += "]}";
+        return j;
+    }
+    /** Read fileJson() back, MERGED by time (the newer reading of a channel wins). A file for another raster (lo/step),
+     *  or one that does not parse, changes nothing. @return the channels taken from it. */
+    int mergeFile(const std::string& t) {
+        auto num = [&](const char* key, long long& out) {
+            const size_t p = t.find(key);
+            if (p == std::string::npos) return false;
+            out = std::strtoll(t.c_str() + p + std::strlen(key), nullptr, 10);
+            return true;
+        };
+        long long lo = 0, step = 0, sa = 0;
+        if (!num("\"lo\":", lo) || !num("\"step\":", step) || lo != kLoKhz || step != kStepKhz) return 0;
+        num("\"scanAt\":", sa);
+        size_t p = t.find("\"ch\":[");
+        if (p == std::string::npos) return 0;
+        p += 6;
+        int took = 0;
+        while ((p = t.find('[', p)) != std::string::npos) {
+            int i = -1, s = 0; double lv = 0; long long a = 0;
+            if (std::sscanf(t.c_str() + p, "[%d,%lf,%lld,%d]", &i, &lv, &a, &s) != 4) break;
+            ++p;
+            if (i < 0 || i >= kN || !std::isfinite(lv) || a <= 0 || (s != kScan && s != kListener)) continue;
+            if (src[i] != kNone && at[i] >= a) continue;
+            dbf[i] = (float)lv; at[i] = a; src[i] = (uint8_t)s; ++took;
+        }
+        if (sa > scanAt) scanAt = sa;
+        return took;
     }
 
     /** The live S line while a person has the dial (NOT during a scan — the caller's rule). @p mono = seconds.
@@ -71,7 +131,7 @@ struct Table {
         emaOk = true;
         if (mono - heldSince < kSettleS || (lastPut > 0 && mono - lastPut < kEverySecs)) return false;
         lastPut = mono;
-        dbf[i] = (float)ema; at[i] = utc; src[i] = kListener;
+        dbf[i] = (float)ema; at[i] = utc; src[i] = kListener; ++changes;
         return true;
     }
     /** The dial left the band, or a scan took it: the next listener reading starts its settle again. */
