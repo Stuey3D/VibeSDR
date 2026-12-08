@@ -576,7 +576,9 @@ function renderReadout() {
   const why = !st.link ? (st.linkWhy || 'The TEF receiver is not answering') : st.audioProblem ? 'Audio: ' + st.audioProblem : '';
   ui.why.textContent = why;
   ui.why.hidden = !why;
-  const url = st.fm && host ? host.logoUrl() : '';
+  // ★★ 12-08 only while the TUNED station sends a PI (Stuart: "station logo stuck when I tuned from an RDS station to a
+  //    faint non-RDS station" — the page's logo outlived the station; the TEF's PI goes to -1 on a retune)
+  const url = st.fm && st.pi >= 0 && host ? host.logoUrl() : '';
   if (url !== tefLogoWant) {   // ★★ a change only: '' clears the image, so the same station again loads (and shows) it again
     tefLogoWant = url;
     ui.logo.hidden = true;

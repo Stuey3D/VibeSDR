@@ -43,36 +43,50 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
 export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>,
                               x: (hz: number) => number, scaleY: number, numY: number, topY: number, rgb: [number, number, number],
                               ink: [number, number, number]) {
+  /* ★★ 12-08 THE VINTAGE DIAL GLASS (Stuart's references: a 50s shortwave set, a radiogram's MW list, a German tuner,
+   *  a Pilot T-133): names in CAPITALS in a narrow face, a small block MARKER at the station's exact frequency with the
+   *  name running off to ONE SIDE of it ("BAY.R./NDR —"), no leader lines — so neighbours tuck in beside each other and
+   *  the dial holds more names before any are left off. Each name tries the right of its marker, then the left, in each
+   *  row (above-1, below-1, above-2, …). The marker is in the DIAL's colour (it does the old connecting line's job). */
   const [sr, sg, sb] = rgb;
-  const pitch = items.some((s) => s.tag) ? 28 : 16;
-  const tagFont = '500 10px ui-monospace,monospace', nameFont = '600 12px ui-monospace,monospace';
+  const pitch = items.some((s) => s.tag) ? 26 : 15;
+  const face = "'Avenir Next Condensed','Roboto Condensed','sans-serif-condensed','Arial Narrow',sans-serif";
+  const nameFont = `600 12px ${face}`, tagFont = `500 10px ${face}`;
+  const MK = 6, GAP = 3;   // the marker's width · the gap to its name
   const slots: Array<{ above: boolean; row: number; used: Array<[number, number]> }> = [];
   for (let r = 0; r < 3; r++) slots.push({ above: true, row: r, used: [] }, { above: false, row: r, used: [] });
-  // the baseline of a slot's name; a tag is the line 12 px under it
+  // the baseline of a slot's name; a tag is the line 11 px under it
   const nameY = (sl: { above: boolean; row: number }, tagged: boolean) =>
-    sl.above ? scaleY - 10 - sl.row * pitch - (tagged ? 12 : 0) : scaleY + 28 + sl.row * pitch;
-  g.font = nameFont; g.textAlign = 'center';
+    sl.above ? scaleY - 9 - sl.row * pitch - (tagged ? 11 : 0) : scaleY + 26 + sl.row * pitch;
+  g.textBaseline = 'alphabetic';
   for (const s of items) {
-    const xx = x(s.hz);
-    let tw = g.measureText(s.name).width + 8;
-    if (s.tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(s.tag).width + 8); g.font = nameFont; }
-    const a = xx - tw / 2, b = xx + tw / 2;
-    const sl = slots.find((sl) => {
-      const y = nameY(sl, !!s.tag);
-      if (sl.above ? y - 10 < topY : y + (s.tag ? 12 : 0) > numY - 22) return false;   // ★ clear of the tuned label + the numbers
-      return sl.used.every(([l, r]) => b < l || a > r);
-    });
-    if (!sl) continue;
-    sl.used.push([a, b]);
-    const y = nameY(sl, !!s.tag);
-    g.fillStyle = `rgba(${sr},${sg},${sb},0.85)`;
-    g.fillText(s.name, xx, y);
-    if (s.tag) { g.font = tagFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.6)`; g.fillText(s.tag, xx, y + 12); g.font = nameFont; }
-    const lx = Math.round(xx) + 0.5;   // the leader line to the scale — in the DIAL's colour (Stuart 12-08)
-    g.strokeStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.beginPath();
-    if (sl.above) { g.moveTo(lx, y + 3 + (s.tag ? 12 : 0)); g.lineTo(lx, scaleY); } else { g.moveTo(lx, scaleY + 15); g.lineTo(lx, y - 11); }
-    g.stroke();
+    const xx = Math.round(x(s.hz));
+    const name = s.name.toUpperCase(), tag = s.tag ? s.tag.toUpperCase() : '';
+    g.font = nameFont; let tw = g.measureText(name).width;
+    if (tag) { g.font = tagFont; tw = Math.max(tw, g.measureText(tag).width); }
+    // the two spans: the name to the RIGHT of the marker, or to its LEFT
+    const spans: Array<[number, number, boolean]> = [[xx - MK / 2, xx + MK / 2 + GAP + tw, true], [xx - MK / 2 - GAP - tw, xx + MK / 2, false]];
+    let pick: { sl: typeof slots[number]; a: number; b: number; right: boolean } | null = null;
+    for (const sl of slots) {
+      const y = nameY(sl, !!tag);
+      if (sl.above ? y - 10 < topY : y + (tag ? 11 : 0) > numY - 22) continue;   // ★ clear of the tuned label + the numbers
+      for (const [a, b, right] of spans) {
+        if (sl.used.every(([l, r]) => b + 4 < l || a - 4 > r)) { pick = { sl, a, b, right }; break; }
+      }
+      if (pick) break;
+    }
+    if (!pick) continue;
+    pick.sl.used.push([pick.a, pick.b]);
+    const y = nameY(pick.sl, !!tag);
+    // the marker — a small block at the exact frequency, on the name's line
+    g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`;
+    g.fillRect(xx - MK / 2, y - 7, MK, 4);
+    const tx = pick.right ? xx + MK / 2 + GAP : xx - MK / 2 - GAP;
+    g.textAlign = pick.right ? 'left' : 'right';
+    g.font = nameFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.9)`; g.fillText(name, tx, y);
+    if (tag) { g.font = tagFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.6)`; g.fillText(tag, tx, y + 11); }
   }
+  g.textAlign = 'center';
 }
 /** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's
  *  footnote top left: a heavy dark shadow, drawn twice, a touch brighter (Stuart: "some shadowing over this text as it's
