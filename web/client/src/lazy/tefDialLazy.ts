@@ -336,7 +336,9 @@ export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean;
   if (dx.bootstrap) {
     const left = dx.ends - (dx.now + (nowMs - dx.at) / 1000);
     const h = Math.max(1, Math.ceil(left / 3600));
-    return `(L) local · DX Log learning, DX ${left > 0 ? `in ${h} h` : 'soon'}`;
+    // ★ 12-08 (Stuart: "it only shows (L) local, doesn't mention the DX number") — the whole key from the start, then when
+    //   the DX tags begin
+    return `(L) local · (DX n) DX, heard n times · DX tags ${left > 0 ? `in ${h} h` : 'soon'}`;
   }
   // ★ 12-08 the KEY to the labels' tags (Stuart: "a little legend … word it better and more compact"); n counts the
   //   scanner's catches AND a listener's (vibe_dxscan.h noteListenerFm — at most one per 10 minutes a station)
