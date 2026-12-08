@@ -138,7 +138,12 @@ private:
     struct Block { std::vector<vibedrm::cf> iq; double rate; };
 
     void loop() {
-        vibeDecoderThread("vibe-drm");
+        /* ★★★ 12-08 THE LISTENER'S AUDIO, SO THE AUDIO DECODE RUNG (Stuart, the M1 Air: Tiganesti 6110, AAC mono, "for a
+         *  signal that strong it looked like the decoder was not working" — slow to lock, and before that locked but
+         *  SILENT). This thread IS the listener's sound, yet it took the decoders' rung: below the spectrum everywhere,
+         *  and on a Mac the class kept to the E-cores — so a busy box starved it. DAB's own codec runs at
+         *  vibeAudioDecodeThread (vibe_dab_faad.h); DRM now does the same: under the audio chain, over the spectrum. */
+        vibeAudioDecodeThread("vibe-drm");
         rx_.onLogicalFrame = [this](const vibedrm::LogicalFrame& lf) { onLogical(lf); };
         rx_.onSuperFrame = [this] { publish(); };
         for (;;) {
