@@ -37,6 +37,14 @@ int main() {
     t.scan(96100, 40, 3000);
     CHECK(t.src[86] == kScan && t.scanAt == 3000, "a later scan takes the channel back");
     CHECK(!t.listen(96100, NAN, 40, 1), "NaN ignored");
+    {   // ★★ 12-08 a REAL epoch scanAt (10 digits) — the 48-byte header buffer cut ":[" off and broke the DX Log answer
+        Table r; r.scan(96100, -12.5, 1796737804LL);
+        const std::string rj = r.json(1796737900LL);
+        CHECK(rj.find("\"scanAt\":1796737804,\"lv\":[") != std::string::npos, "real-epoch header intact");
+        CHECK(rj.front() == '{' && rj.back() == '}' && rj.find("\"age\":[") != std::string::npos && rj.find("\"src\":\"") != std::string::npos, "real-epoch json whole");
+        int sq = 0; for (char c : rj) { if (c == '[') ++sq; if (c == ']') --sq; }
+        CHECK(sq == 0, "brackets balance");
+    }
     std::printf("%s (%d failed)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;
 }

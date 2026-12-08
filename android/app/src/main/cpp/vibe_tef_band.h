@@ -81,7 +81,7 @@ struct Table {
     std::string json(int64_t now) const {
         std::string j;
         j.reserve(kN * 12 + 96);
-        char b[48];
+        char b[96];   // ★★ 12-08 was 48: the header with a REAL scanAt is 50 chars — snprintf cut the `:[` off and broke the whole DX Log answer
         std::snprintf(b, sizeof b, "{\"lo\":%d,\"step\":%d,\"scanAt\":%lld,\"lv\":[", kLoKhz, kStepKhz, (long long)scanAt);
         j += b;
         for (int i = 0; i < kN; ++i) {
