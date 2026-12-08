@@ -924,6 +924,33 @@ static std::string vsGalleryDir() {
     if (haveNew && haveOld) {   // ★ claim it first (one rename — only one radio's process wins), then merge at leisure
         const std::string claim = vsDataDir() + "/gallery-merging-" + std::to_string((long)::getpid()) + ".noindex";
         if (std::rename(oldDir.c_str(), claim.c_str()) == 0) {
+            /* ★ The gallery's list (index.jsonl) is APPEND-ONLY, one line per change keyed by file name (vibe_gallery.h):
+             *  the old one's lines go on the end of the live one, under the gallery's own lock (another radio's process
+             *  may be appending), so the pictures and logs moved across are listed too — not stranded unlisted. */
+            const std::string oi = claim + "/index.jsonl", ni = newDir + "/index.jsonl";
+            if (::access(oi.c_str(), F_OK) == 0 && ::access(ni.c_str(), F_OK) == 0) {
+                const int lf = ::open((newDir + "/.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+                if (lf >= 0) ::flock(lf, LOCK_EX);
+                FILE* in = std::fopen(oi.c_str(), "rb");
+                FILE* out = std::fopen(ni.c_str(), "ab+");
+                bool ok = in && out;
+                if (ok) {
+                    std::fseek(out, 0, SEEK_END);
+                    if (std::ftell(out) > 0) {   // ★ the live file's last line must be whole before ours start
+                        std::fseek(out, -1, SEEK_END);
+                        const int last = std::fgetc(out);
+                        std::fseek(out, 0, SEEK_END);
+                        if (last != '\n') ok = std::fputc('\n', out) != EOF;
+                    }
+                    char buf[65536]; size_t k; int lastc = '\n';
+                    while (ok && (k = std::fread(buf, 1, sizeof buf, in)) > 0) { ok = std::fwrite(buf, 1, k, out) == k; lastc = buf[k - 1]; }
+                    if (ok && lastc != '\n') ok = std::fputc('\n', out) != EOF;
+                }
+                if (in) std::fclose(in);
+                if (out) ok = (std::fclose(out) == 0) && ok;
+                if (lf >= 0) { ::flock(lf, LOCK_UN); ::close(lf); }
+                if (ok) ::unlink(oi.c_str());   // ★ appended: gone; otherwise kept under from-old-gallery like any clash
+            }
             vsMergeGalleryInto(claim, newDir, newDir + "/from-old-gallery");
             ::rmdir(claim.c_str());
             std::fprintf(stderr, "VibeServer: an old gallery folder was merged into %s\n", newDir.c_str());
