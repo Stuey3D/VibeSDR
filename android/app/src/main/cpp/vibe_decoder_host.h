@@ -58,6 +58,7 @@
 #include "vibe_sat_engine.h"   // ★ V12 the satellite engine's decoder hook (the packet decoder's satellite name)    // ★ V12 APRS (1200 Bd VHF, 300 Bd HF) on the listener's audio — docs/v12/AIS-APRS.md
 #include "vibe_dsc_run.h"
 #include "vibe_sitora_run.h"
+#include "vibe_fmt0.h"        // ★ 12-08 skimJsonLocked_'s numbers without printf
 #include "vibe_hf_iq.h"      // ★★★ b101 HFDL, DSC MF/HF and SITOR-A on the decoder tap's IQ
 #include "vibe_periodic_cancel.h"   // ★★★ b101 the OTH-radar canceller on a decoder's own copy of the tap (Stuart 12-03)
 #include "vibe_wefax_clean.h"       // ★★★ b101 …then WEFAX's chart mode, bad-line repair (Stuart 12-04)
@@ -3095,13 +3096,15 @@ private:
             return o;
         };
         std::string j = "{\"type\":\"band_skim\",\"data\":{\"windows\":[";
-        char b[320];
         bool first = true;
         for (const auto& w : wins) {
             if (w.mode != "CW" && w.mode != "RTTY") continue;   // ★ the readable skimmers (PSKW's wide PSK spots as before)
-            std::snprintf(b, sizeof b, "%s{\"mode\":\"%s\",\"lo\":%.0f,\"hi\":%.0f,\"state\":\"%s\"}", first ? "" : ",",
-                          w.mode == "CW" ? "CW" : "RTTY", w.loHz, w.hiHz, digi::stateWord(w.state));
-            j += b; first = false;
+            // ★★ 12-08 appended, not snprintf'd: the same text (vibe_fmt0.h), without Apple libc's float formatting
+            if (!first) j += ',';
+            j += w.mode == "CW" ? "{\"mode\":\"CW\",\"lo\":" : "{\"mode\":\"RTTY\",\"lo\":";
+            appendFmt0(j, w.loHz); j += ",\"hi\":"; appendFmt0(j, w.hiHz);
+            j += ",\"state\":\""; j += digi::stateWord(w.state); j += "\"}";
+            first = false;
         }
         j += "],\"signals\":[";
         first = true;
@@ -3127,13 +3130,20 @@ private:
             ++n;
             const bool cwRow = r.mode == "CW";
             const char* q = cwRow ? cw::qualityWord(r.quality) : rttysk::qualityWord(r.quality);
-            std::snprintf(b, sizeof b,
-                "%s{\"mode\":\"%s\",\"id\":%d,\"hz\":%.0f,\"snr\":%.0f,\"wpm\":%.0f,\"wpmLo\":%d,\"wpmHi\":%d,\"q\":\"%s\","
-                "\"active\":%s,\"set\":%s,\"last\":%lld,",
-                first ? "" : ",", cwRow ? "CW" : "RTTY", r.id, r.hz, std::isfinite(r.snr) ? (double)r.snr : 0.0,
-                std::isfinite(r.wpm) ? (double)r.wpm : 0.0, r.wpmLo, r.wpmHi, q ? q : "poor",
-                r.active ? "true" : "false", r.set ? "true" : "false", (long long)r.lastMs);
-            j += b; first = false;
+            // ★★ 12-08 appended field by field — exactly the text the snprintf it replaces wrote (vibe_fmt0.h)
+            if (!first) j += ',';
+            j += cwRow ? "{\"mode\":\"CW\",\"id\":" : "{\"mode\":\"RTTY\",\"id\":";
+            appendInt(j, r.id);
+            j += ",\"hz\":";    appendFmt0(j, r.hz);
+            j += ",\"snr\":";   appendFmt0(j, std::isfinite(r.snr) ? (double)r.snr : 0.0);
+            j += ",\"wpm\":";   appendFmt0(j, std::isfinite(r.wpm) ? (double)r.wpm : 0.0);
+            j += ",\"wpmLo\":"; appendInt(j, r.wpmLo);
+            j += ",\"wpmHi\":"; appendInt(j, r.wpmHi);
+            j += ",\"q\":\"";  j += q ? q : "poor";
+            j += r.active ? "\",\"active\":true" : "\",\"active\":false";
+            j += r.set ? ",\"set\":true,\"last\":" : ",\"set\":false,\"last\":";
+            appendInt(j, (long long)r.lastMs); j += ',';
+            first = false;
             j += "\"call\":\"" + clean(r.call, 16) + "\",\"country\":\""
                + clean(r.call.empty() ? std::string() : callsign::country(r.call), 40)
                + "\",\"settings\":\"" + clean(r.settings, 40) + "\",\"text\":\"" + clean(r.text, digi::kSkimTextMax) + "\"}";
