@@ -31,6 +31,13 @@
 #include "third_party/kissfft/kiss_fftr.h"
 #include "third_party/pffft/pffft.h"
 #include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <atomic>
+#if defined(VIBE_VDSP) && defined(__APPLE__)
+#include <Accelerate/Accelerate.h>
+#include <arm_neon.h>
+#endif
 
 namespace vibedsp {
 
@@ -47,7 +54,29 @@ static bool pffftCanDo(int n) {
     return m == 1;
 }
 
-ComplexFFT::ComplexFFT(int size, bool inverse) : n_(size), inverse_(inverse) {
+ComplexFFT::ComplexFFT(int size, bool inverse, bool accel) : n_(size), inverse_(inverse) {
+#if defined(VIBE_VDSP) && defined(__APPLE__) && defined(__aarch64__)
+    /* ★★ mac-vdsp-test (Stuart 12-08: "the apple specific speedup … just the stage 1 fft"). vDSP's DFT wants SPLIT
+     *  complex; the interleaved variant refused every size we use (null setup, macOS 27). The split/join is a NEON
+     *  vld2/vst2 pass each way. Unnormalised in both directions, as PFFFT and kiss are. Sizes it cannot do (and a
+     *  failed allocation) fall through to PFFFT below, so the answer is never "no transform". */
+    if (accel && n_ % 4 == 0 && !std::getenv("VIBE_NO_VDSP")) {
+        vd_ = vDSP_DFT_zop_CreateSetup(nullptr, (vDSP_Length)n_, inverse ? vDSP_DFT_INVERSE : vDSP_DFT_FORWARD);
+        if (vd_) {
+            const size_t b = (size_t)n_ * sizeof(float);
+            vre_ = (float*)pffft_aligned_malloc(b); vim_ = (float*)pffft_aligned_malloc(b);
+            vore_ = (float*)pffft_aligned_malloc(b); voim_ = (float*)pffft_aligned_malloc(b);
+            if (!vre_ || !vim_ || !vore_ || !voim_) freeVdsp();
+        }
+    }
+    if (vd_) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) std::fprintf(stderr, "[vibedsp] stage-1 FFT on Apple Accelerate (vDSP), N=%d\n", n_);
+        in_.resize(n_); out_.resize(n_); return;
+    }
+#else
+    (void)accel;
+#endif
     if (pffftCanDo(n_)) {
         pf_ = pffft_new_setup(n_, PFFFT_COMPLEX);
         if (pf_) {
@@ -68,6 +97,13 @@ ComplexFFT::ComplexFFT(int size, bool inverse) : n_(size), inverse_(inverse) {
     out_.resize(n_);
 }
 
+void ComplexFFT::freeVdsp() {
+#if defined(VIBE_VDSP) && defined(__APPLE__) && defined(__aarch64__)
+    for (float** p : { &vre_, &vim_, &vore_, &voim_ }) if (*p) { pffft_aligned_free(*p); *p = nullptr; }
+    if (vd_) { vDSP_DFT_DestroySetup((vDSP_DFT_Setup)vd_); vd_ = nullptr; }
+#endif
+}
+
 void ComplexFFT::freePffft() {
     if (work_)       { pffft_aligned_free(work_);       work_ = nullptr; }
     if (alignedIn_)  { pffft_aligned_free(alignedIn_);  alignedIn_ = nullptr; }
@@ -78,9 +114,26 @@ void ComplexFFT::freePffft() {
 ComplexFFT::~ComplexFFT() {
     if (cfg_) kiss_fft_free((kiss_fft_cfg)cfg_);
     freePffft();
+    freeVdsp();
 }
 
 void ComplexFFT::forward(const cf32* in, cf32* out) {
+#if defined(VIBE_VDSP) && defined(__APPLE__) && defined(__aarch64__)
+    if (vd_) {
+        const float* s = reinterpret_cast<const float*>(in);
+        for (int k = 0; k < n_; k += 4) {
+            const float32x4x2_t v = vld2q_f32(s + 2 * k);
+            vst1q_f32(vre_ + k, v.val[0]); vst1q_f32(vim_ + k, v.val[1]);
+        }
+        vDSP_DFT_Execute((vDSP_DFT_Setup)vd_, vre_, vim_, vore_, voim_);
+        float* d = reinterpret_cast<float*>(out);
+        for (int k = 0; k < n_; k += 4) {
+            float32x4x2_t v; v.val[0] = vld1q_f32(vore_ + k); v.val[1] = vld1q_f32(voim_ + k);
+            vst2q_f32(d + 2 * k, v);
+        }
+        return;
+    }
+#endif
     if (pf_) {
         /* ★ Neither transform normalises its inverse — kiss and pffft agree on that — so callers
          *  that already scale by 1/N keep working unchanged. */

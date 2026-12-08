@@ -82,12 +82,16 @@ class ComplexFFT {
 public:
     /** `inverse` builds an inverse transform instead — needed by the Channelizer, which
      *  forward-transforms the wide band once and inverse-transforms each channel's slice. */
-    explicit ComplexFFT(int size, bool inverse = false);
+    /** `accel` (★ mac-vdsp-test, Stuart 12-08): on a Mac server built with VIBE_VDSP, this transform runs on Apple's
+     *  Accelerate (vDSP_DFT_zop — AMX/NEON, measured 1.3–1.7x PFFFT on an M5 Pro incl. the split/join). Only the
+     *  channelizer's STAGE-1 forward transform asks for it; everything else, and every other platform, is unchanged. */
+    explicit ComplexFFT(int size, bool inverse = false, bool accel = false);
     ~ComplexFFT();
     ComplexFFT(const ComplexFFT&) = delete;
     ComplexFFT& operator=(const ComplexFFT&) = delete;
 
     int size() const { return n_; }
+    bool accelerated() const { return vd_ != nullptr; }   // ★ mac-vdsp-test
     void forward(const cf32* in, cf32* out);  // raw, DC at bin 0
 
     // Power spectrum in dB, fftshifted so bin 0 = -fs/2 and bin n/2 = DC (the
@@ -96,6 +100,7 @@ public:
 
 private:
     void freePffft();
+    void freeVdsp();
     int n_;
     bool  inverse_ = false;
     void* cfg_ = nullptr;            // kiss_fft_cfg — the reference path, and sizes pffft cannot do
@@ -107,6 +112,8 @@ private:
     void* work_       = nullptr;
     void* alignedIn_  = nullptr;
     void* alignedOut_ = nullptr;
+    void* vd_  = nullptr;            // ★ VIBE_VDSP: vDSP_DFT_Setup (null = not in use)
+    float* vre_ = nullptr; float* vim_ = nullptr; float* vore_ = nullptr; float* voim_ = nullptr;   // split planes
     std::vector<cf32> in_, out_;     // working buffers (length n_)
 };
 

@@ -13,7 +13,7 @@
 namespace vibedsp {
 
 Channelizer::Channelizer(int fftSize)
-    : n_(fftSize), fwd_(fftSize, /*inverse=*/false) {
+    : n_(fftSize), fwd_(fftSize, /*inverse=*/false, /*accel=*/true) {   // ★ mac-vdsp-test: stage 1 on vDSP where built
     hist_.assign(n_, cf32(0.0f, 0.0f));
     block_.assign(n_, cf32(0.0f, 0.0f));
     spec_.assign(n_, cf32(0.0f, 0.0f));

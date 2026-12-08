@@ -246,6 +246,11 @@ add_library(vibedsp STATIC
     "${CPP_DIR}/vibedsp/third_party/pffft/pffft.c")
 target_include_directories(vibedsp PUBLIC "${CPP_DIR}/vibedsp")
 target_compile_options(vibedsp PRIVATE -O3 -ffp-contract=fast)
+# ★ mac-vdsp-test (Stuart 12-08): the channelizer's stage-1 FFT on Apple's Accelerate — Apple Silicon Macs only
+if(APPLE AND CMAKE_OSX_ARCHITECTURES MATCHES "arm64" AND NOT IOS)
+  target_compile_definitions(vibedsp PRIVATE VIBE_VDSP=1)
+  target_link_libraries(vibedsp PUBLIC "-framework Accelerate")
+endif()
 
 # ── decoders + ft8_lib ────────────────────────────────────────────────────────
 # The shim references the decoder suite directly, so a server build needs them even though a

@@ -274,7 +274,7 @@ swiftc \
   `# AudioToolbox + CoreAudio: the DAB+ decoder fallback in vibe_dab_aacdec.h (5.0.0 broke here without them).` \
   -framework IOKit -framework CoreFoundation -framework Security -framework AppKit -framework SwiftUI \
   -framework CoreLocation \
-  -framework AudioToolbox -framework CoreAudio \
+  -framework AudioToolbox -framework CoreAudio -framework Accelerate \
   -o "$APP/Contents/MacOS/VibeServer" >"$LOGS/swift.log" 2>&1 \
   || { cat "$LOGS/swift.log"; echo "!! swiftc failed"; exit 1; }
 # Swift's own warnings used to reach the terminal; they still do.
