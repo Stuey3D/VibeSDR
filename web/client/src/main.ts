@@ -24496,7 +24496,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     bandKeep: (khz, dbf) => { if (tefDx?.band) tefDialMod.now()?.tefBandKeep(tefDx.band, khz, dbf, Date.now()); },
     names: (g, items, x, scaleY, numY, topY, rgb, ink) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, numY, topY, rgb, ink); },
     small: (g, w, h, ink, hint, dx, foot) => { tefDialMod.now()?.tefSmallPrint(g, w, h, ink, hint, dx, foot); },
-    vfo: (g, w, h, nx, loX, hiX, needle, rgb, name, tag) => tefDialMod.now()?.tefVfoPaint(g, w, h, nx, loX, hiX, needle, rgb, name, tag) ?? false,
+    vfo: (g, w, h, nx, half, pxHz, needle, rgb, name, tag) => tefDialMod.now()?.tefVfoPaint(g, w, h, nx, half, pxHz, needle, rgb, name, tag) ?? false,
     barColour: () => { const e = document.getElementById('tefBarColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
     locked: () => ownerLock('tefHw', false),
     agcLocked: () => ownerLock('tefAgc', true),   // ★ the RF AGC: the owner's, always

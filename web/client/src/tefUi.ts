@@ -70,7 +70,7 @@ export interface TefHost {
   names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
            scaleY: number, numY: number, topY: number, rgb: [number, number, number], ink: [number, number, number]) => void;
   small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string) => void;
-  vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, loX: number, hiX: number, needle: string,
+  vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, halfHz: number, pxPerHz: number, needle: string,
          rgb: [number, number, number], name: string, tag: string) => boolean;
 }
 /** The bars' default — a colour of their own so the chart reads as a layer apart from the amber dial (Stuart 12-08). */
@@ -703,7 +703,7 @@ function drawDial() {
   const nx = Math.round(x(st.freq)) + 0.5;
   const half = st.bwKhz > 0 ? (st.bwKhz * 1e3) / 2 : 0;
   const name = tuned?.name || (st.fm ? (st.freq / 1e6).toFixed(2) : String(Math.round(st.freq / 1e3)));
-  if (!host?.vfo?.(g, w, h, nx, Math.min(nx - 4, x(st.freq - half)), Math.max(nx + 4, x(st.freq + half)), needle,
+  if (!host?.vfo?.(g, w, h, nx, half, w / (hi - lo), needle,
                    hexRgb(needle) ?? [255, 32, 32], name, tuned?.tag || '')) {
     g.strokeStyle = needle; g.lineWidth = 2; g.beginPath(); g.moveTo(nx, 4); g.lineTo(nx, h - 4); g.stroke();   // (chunk still loading)
   }

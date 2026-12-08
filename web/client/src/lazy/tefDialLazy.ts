@@ -99,8 +99,17 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
  *  station sit above the VFO like it does in waterfall view") — waterfall.ts _drawNeedle at its default intensity:
  *  sideband panels across the receiver's IF bandwidth rising toward the needle, glowing edges, an LED needle of three
  *  glow layers and a crisp core; then the tuned station in the waterfall's label box over it. */
-export function tefVfoPaint(g: CanvasRenderingContext2D, w: number, h: number, nx: number, loX: number, hiX: number, needle: string,
+let vfoHalf = -1, vfoHalfAt = 0;   // the DRAWN half-width (Hz) and when it last moved
+export function tefVfoPaint(g: CanvasRenderingContext2D, w: number, h: number, nx: number, halfHz: number, pxPerHz: number, needle: string,
                             rgb: [number, number, number], name: string, tag: string): boolean {
+  /* ★★ 12-08 (Stuart: "smooth over the auto bandwidth … this looks very erratic"): AUTO moves the TEF's filter on every
+   *  reading on a weak or crowded channel, so the panels jumped wider and narrower each frame. The DRAWN width eases toward
+   *  the receiver's over ~1.5 s (time-based, so a fast redraw while dragging eases no faster); the BW readout stays exact.
+   *  In Hz, so zooming the dial never makes it lag. */
+  const now = performance.now();
+  vfoHalf = vfoHalf < 0 ? halfHz : vfoHalf + (halfHz - vfoHalf) * (1 - Math.exp(-Math.max(0, now - vfoHalfAt) / 1500));
+  vfoHalfAt = now;
+  const loX = nx - Math.max(4, vfoHalf * pxPerHz), hiX = nx + Math.max(4, vfoHalf * pxPerHz);
   const [nr, ng, nb] = rgb;
   const col = (al: number) => `rgba(${nr},${ng},${nb},${al})`;
   const loC = Math.max(0, loX), hiC = Math.min(w, hiX);
