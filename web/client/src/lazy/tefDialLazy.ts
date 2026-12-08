@@ -152,7 +152,8 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
     const right = !dx || g.measureText(left).width + g.measureText(dx).width + 32 <= w ? dx : '';
     put(left, 8, footY, 'left'); put(right, w - 8, footY, 'right');
   }
-  else { put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); }
+  // ★ 12-08 (Stuart's MW screenshot): no strip — the DX Log's state at the foot beside the band, not over the scale's numbers
+  else { put(hint, 8, h - 8, 'left'); if (dx && g.measureText(hint).width + g.measureText(dx).width + 32 <= w) put(dx, w - 8, h - 8, 'right'); }
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
