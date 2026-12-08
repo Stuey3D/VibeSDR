@@ -313,7 +313,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
-#tefView canvas.tefSa{width:100%;flex:1 1 0px;height:auto;min-height:clamp(110px,28vw,150px);max-height:340px;display:block;border-radius:8px;background:#030302;
+#tefView canvas.tefSa{width:100%;flex:1 1 0px;height:auto;min-height:150px;max-height:340px;display:block;border-radius:8px;background:#030302;
   box-shadow:inset 0 0 0 1px var(--bar-border)}
 #tefView .tefRds{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px;
   font:13px ui-monospace,monospace;border-top:1px solid var(--bar-border);padding-top:8px}
@@ -389,13 +389,13 @@ function fitAboveDeck() {
     for (const id of ['vts', 'mcard']) { const e = document.getElementById(id); if (e) deckRo.observe(e); }
   }
 }
-/** ★★ 12-08 the analyser shows on PHONES too (Stuart: "on a phone the analyser doesn't show" — it was dropped below 820 × 640
- *  when it had a fixed 30vh; it FLEXES now, min 110 px on a narrow window) — dropped only in a very SHORT window (a phone
- *  on its side), where the dial and the deck need the room. */
+/** ★ The analyser needs a desktop-sized WINDOW (width and height) — dropped where there is no room. ★★ 12-08 KEPT OFF PHONES
+ *  on purpose (Stuart: with it, a phone has to scroll to reach the advanced RDS). Where it shows it FLEXES into the space
+ *  the rest leaves, so a desktop window holds it all on one page. */
 function layout() {
   fitAboveDeck();
   if (!sa) return;
-  const roomy = window.innerHeight >= 480;
+  const roomy = window.innerWidth >= 820 && window.innerHeight >= 640;
   sa.style.display = roomy ? '' : 'none';
   drawDial();
 }
