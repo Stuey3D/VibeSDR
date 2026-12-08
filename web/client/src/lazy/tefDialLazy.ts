@@ -145,15 +145,17 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   // ★★ 12-08 (Stuart: the hint "should go to the top like the DX Log info"): with the band strip drawn, the hint and the
   //    snapshot's footnote sit in its top-left corner, the DX Log's state top right; without it (AM) the hint stays at the foot.
   //    ★ the footnote was never drawn before — a comment had swallowed its put() on this line
-  if (footY > 0) {
-    // ★ 12-08 (Stuart: "those labels overlap on small screens … maybe they need to hide") — the band · footnote and the DX
-    //   Log's state share the line only while they fit; else the DX Log's state hides
-    const left = [hint, foot].filter(Boolean).join('  ·  ');
-    const right = !dx || g.measureText(left).width + g.measureText(dx).width + 32 <= w ? dx : '';
-    put(left, 8, footY, 'left'); put(right, w - 8, footY, 'right');
-  }
-  // ★ 12-08 (Stuart's MW screenshot): no strip — the DX Log's state at the foot beside the band, not over the scale's numbers
-  else { put(hint, 8, h - 8, 'left'); if (dx && g.measureText(hint).width + g.measureText(dx).width + 32 <= w) put(dx, w - 8, h - 8, 'right'); }
+  // ★ 12-08 (Stuart: "the little tiny MW could be a nice bigger bolder one to show the band") — the band in bold at the
+  //   strip's corner (FM) or the dial's foot (AM), the footnote small after it; the DX Log's state right, hidden if they'd meet
+  const big = '700 17px ui-monospace,monospace', small = '11px ui-monospace,monospace';
+  const y = footY > 0 ? footY + 2 : h - 9;
+  g.font = big; const bw = hint ? g.measureText(hint).width : 0;
+  g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.9)`; put(hint, 8, y, 'left');
+  g.font = small; g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`;
+  const fx = 8 + bw + (hint ? 14 : 0), fw = foot ? g.measureText(foot).width : 0;
+  if (foot && footY > 0) put(foot, fx, y - 1, 'left');
+  const usedL = footY > 0 && foot ? fx + fw : 8 + bw;
+  if (dx && usedL + g.measureText(dx).width + 24 <= w) put(dx, w - 8, y - 1, 'right');
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
