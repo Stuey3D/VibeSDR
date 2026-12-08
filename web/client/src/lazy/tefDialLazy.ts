@@ -56,7 +56,7 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
  *  slot of above-1, below-1, above-2, below-2, … so neighbours split between the sides. @p items come in PRIORITY order
  *  (names, then bare "PI: …", then EiBi); what finds no room is left off and comes back as the dial zooms in. A DX Log
  *  verdict ("(Local)") is a smaller second line under its name (Stuart 12-07). */
-export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>,
+export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>,
                               x: (hz: number) => number, scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number],
                               ink: [number, number, number], needle: string) {
   /* ★★ 12-08 STUART'S SKETCH (after the app's dial — "the app's dial is a better layout"):
@@ -70,7 +70,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
    *  bottom, each name in the first row with room (by priority: names, bare "PI: …", EiBi); what finds none is left off
    *  and comes back as the dial zooms in. A narrow face, so more fit. */
   const [sr, sg, sb] = rgb;
-  const PITCH = 16, MK = 5, GAP = 3, PAD = 4;   // PAD: every name reserves the tuned BOX's margin, so tuning never moves one
+  const PITCH = 16, MK = 5, GAP = 3, PAD = 4, IW = 15;   // IW: the source icon + its gap (12-08: ". v In2Beats (Local)")   // PAD: every name reserves the tuned BOX's margin, so tuning never moves one
   const face = "'Avenir Next Condensed','Roboto Condensed','sans-serif-condensed','Arial Narrow',sans-serif";
   const nameFont = `600 13px ${face}`, tagFont = `500 11px ${face}`;
   /* ★★ 12-08 (Stuart: "the dial needs to be sized to accommodate large blocks of stations close together"): placed in as
@@ -82,7 +82,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   let want = 0;
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
   // ★★ 12-08 stations sharing a frequency (co-channel DX) are ONE BLOCK: their lines in consecutive rows under one marker
-  const groups = new Map<number, Array<{ hz: number; name: string; tag?: string }>>();
+  const groups = new Map<number, Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>>();
   for (const s of items) { const gr = groups.get(s.hz); if (gr) gr.push(s); else groups.set(s.hz, [s]); }
   for (const [hz, gr] of groups) {
     const xx = Math.round(x(hz));
@@ -90,7 +90,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
       g.font = nameFont; const nw = g.measureText(s.name).width;
       const tag = s.tag ? ' ' + s.tag : '';
       let tw = 0; if (tag) { g.font = tagFont; tw = g.measureText(tag).width; }
-      return { name: s.name, tag, nw, w: nw + tw };
+      return { name: s.name, tag, nw, w: IW + nw + tw, src: s.src };
     });
     const mw = Math.max(...lines.map((l) => l.w));
     // ★ 12-08 at the right edge the name reads LEFT of its marker, so it is never cut off ("Greatest |", "Ca")
@@ -111,13 +111,46 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     g.fillStyle = tuned ? needle : `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`;
     g.fillRect(xx - MK / 2, y0 - 8, MK, 5);   // the marker, at the exact frequency
     lines.forEach((l, j) => {
-      const y = y0 + j * PITCH, tx = flip ? xx - MK / 2 - GAP - l.w : xx + MK / 2 + GAP;
+      const y = y0 + j * PITCH, lx = flip ? xx - MK / 2 - GAP - l.w : xx + MK / 2 + GAP;
+      // ★ 12-08 marker · SOURCE icon · name — and mirrored at the right edge: name · icon · marker
+      const tx = flip ? lx : lx + IW;
+      g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.8)`;
+      srcIcon(g, l.src, flip ? lx + l.w - IW + 3 + 5.5 : lx + 5.5, y - 4.5);
       g.font = nameFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.9)`; g.fillText(l.name, tx, y);
       if (l.tag) { g.font = tagFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.55)`; g.fillText(l.tag, tx + l.nw, y); }
     });
   }
   g.textAlign = 'center';
   dialFit(g.canvas, want, g.canvas.clientHeight - bottom);
+}
+/** ★★ 12-08 (Stuart: "the dial labels need their icon for source … space is very limited") — a 9 px mark centred on the
+ *  station's frequency, in the fill colour already set: USER head and shoulders (this browser's bookmark), SERVER the
+ *  VibeServer V (the owner's), RDS the RDS ∞ loop without its letters (heard on air: learnt, the DX Log, the live PS),
+ *  EiBi a circled E (the schedule). No source: the old block. */
+/** The RDS mark's loop — the first path of src/components/rdsLogoPaths.ts (generated from assets/branding/rds/RDS_Logo.svg;
+ *  third-party artwork, see src/components/RdsMark.tsx), its own coordinates: x 102.7-518.1, y 149.8-410.2. */
+const RDS_LOOP = 'M 232.78125,149.84375 C 160.91375,149.84375 102.65625,208.11554 102.65625,280 C 102.65625,351.86683 160.91375,410.15625 232.78125,410.15625 C 298.42865,410.15624 352.72285,361.5558 361.65625,298.375 C 362.74855,299.94305 363.96945,301.43824 365.34375,302.8125 C 371.42156,308.89096 379.5271,312.25 388.125,312.25 C 405.19831,312.25 419.18745,298.91566 420.28125,282.125 L 420.25,282.0625 L 437.5625,292.125 L 437.6875,292.09375 C 432.26089,314.52239 412.04,331.1875 387.9375,331.1875 C 378.89979,331.18751 370.444,328.82392 363.0625,324.71875 C 362.25199,327.07967 361.3706,329.39707 360.4375,331.6875 C 368.79965,336.15432 378.18625,338.5625 387.9375,338.5625 C 415.49329,338.56251 438.6563,319.46539 444.875,293.8125 L 444.78125,293.71875 L 465.40625,279.84375 L 465.4375,279.75 C 465.3135,237.05979 430.6637,202.5 387.9375,202.5 C 345.14229,202.49999 310.375,237.18646 310.375,280 C 310.375,322.79591 275.59475,357.5 232.78125,357.5 C 189.98465,357.49999 155.28125,322.79592 155.28125,280 L 137.09375,267.875 C 143.05468,220.33152 183.63848,183.5625 232.78125,183.5625 C 249.71215,183.5625 265.59315,187.9296 279.40625,195.59375 L 279.40625,195.53125 C 280.93835,193.55794 282.5496,191.6352 284.1875,189.75 C 269.03541,181.0992 251.47405,176.1875 232.78125,176.1875 C 180.08295,176.1875 136.5702,215.4472 129.875,266.3125 L 129.84375,266.25 L 110.03125,276.28125 L 110.09375,276.1875 C 112.12065,210.17008 166.26985,157.25 232.78125,157.25 C 256.72445,157.25 279.0502,164.08009 297.9375,175.9375 L 297.90625,176.03125 C 299.89784,174.30462 301.9196,172.6658 304,171.0625 L 303.96875,171.03125 C 283.51276,157.65862 259.05005,149.84375 232.78125,149.84375 z M 387.96875,149.875 C 339.72866,149.87499 297.70025,176.12109 275.21875,215.09375 L 275.15625,215.125 C 262.98237,207.16132 248.4411,202.53125 232.8125,202.53125 C 189.999,202.53126 155.3125,237.23533 155.3125,280.03125 L 175.84375,293.71875 L 175.84375,293.75 C 182.02715,319.47335 205.1864,338.59375 232.8125,338.59375 C 265.1436,338.59374 291.375,312.37926 291.375,280.03125 L 291.4375,280.03125 C 291.43749,226.7698 334.70655,183.59375 387.96875,183.59375 C 437.07146,183.59376 477.6332,220.33 483.625,267.8125 L 483.59375,267.875 L 465.4375,280 L 465.46875,280.03125 C 465.46874,322.82717 430.76535,357.53125 387.96875,357.53125 C 374.98306,357.53124 362.7474,354.3255 352,348.6875 C 342.97919,364.31533 330.969,377.99227 316.75,388.96875 C 337.22301,402.35899 361.68155,410.1875 387.96875,410.1875 C 459.83626,410.1875 518.125,351.91571 518.125,280.03125 C 518.12502,208.16441 459.83625,149.875 387.96875,149.875 z M 387.96875,157.28125 C 455.04256,157.28124 509.55595,211.05111 510.71875,277.84375 L 510.65625,277.90625 L 490.9375,266.5625 C 484.33119,215.59149 440.73615,176.1875 387.96875,176.1875 C 330.61906,176.18751 284.0625,222.69987 284.0625,280.03125 C 284.06249,308.29171 261.073,331.21875 232.8125,331.21875 C 208.7284,331.21875 188.5244,314.58092 183.0625,292.1875 L 183.1875,292.15625 L 200.75,282.03125 L 200.8125,282.09375 C 201.3058,289.91647 204.5847,297.20974 210.1875,302.8125 C 216.26661,308.90858 224.37085,312.28125 232.96875,312.28125 C 250.78065,312.28126 265.21875,297.8438 265.21875,280.03125 C 265.21875,212.23434 320.17185,157.28125 387.96875,157.28125 z M 388.125,255.15625 C 401.85071,255.15626 412.96875,266.275 412.96875,280 C 412.96875,293.72499 401.8507,304.84375 388.125,304.84375 C 374.40071,304.84375 363.28125,293.725 363.28125,280 C 363.28124,266.27499 374.4007,255.15625 388.125,255.15625 z M 232.96875,255.1875 C 246.69305,255.1875 257.84375,266.30625 257.84375,280.03125 C 257.84375,293.75625 246.69305,304.875 232.96875,304.875 C 219.24305,304.87499 208.125,293.75625 208.125,280.03125 C 208.125,266.30625 219.24305,255.1875 232.96875,255.1875 z';
+let rdsLoop: Path2D | undefined;
+function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: number, cy: number) {
+  g.save();
+  g.strokeStyle = g.fillStyle as string; g.lineWidth = 1.3; g.lineCap = 'round'; g.lineJoin = 'round';
+  if (src === 'user') {
+    g.beginPath(); g.arc(cx, cy - 2.2, 2, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.moveTo(cx - 4, cy + 4.3); g.quadraticCurveTo(cx - 4, cy + 0.6, cx, cy + 0.6); g.quadraticCurveTo(cx + 4, cy + 0.6, cx + 4, cy + 4.3); g.closePath(); g.fill();
+  } else if (src === 'server') {
+    g.lineWidth = 1.8; g.beginPath(); g.moveTo(cx - 4, cy - 4); g.lineTo(cx, cy + 4); g.lineTo(cx + 4, cy - 4); g.stroke();
+  } else if (src === 'rds') {
+    // ★ 12-08 (Stuart: "the RDS Infinity symbol without the R.D.S letters … vector it so it can be colour changed — the
+    //   app has it done in this style") — the RDS mark's own loop path (src/components/rdsLogoPaths.ts, the app's
+    //   RdsMark), filled in the label's colour, 7 px high
+    const k = 7 / 260.34;
+    g.translate(cx - (415.47 * k) / 2, cy - 3.5); g.scale(k, k); g.translate(-102.66, -149.84);
+    g.fill(rdsLoop ??= new Path2D(RDS_LOOP));
+  } else if (src === 'eibi') {
+    g.lineWidth = 1.1; g.beginPath(); g.arc(cx, cy, 4.3, 0, Math.PI * 2); g.stroke();
+    g.font = '800 7px ui-sans-serif,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('E', cx, cy + 0.4);
+  } else g.fillRect(cx - 2.5, cy - 3, 5, 5);
+  g.restore();
 }
 /* ★★ 12-08 THE DIAL IS AS TALL AS ITS NAMES (Stuart: "sized to accommodate large blocks of stations close together";
  *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
@@ -221,21 +254,25 @@ export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowM
   return { bars: tefBandBars(b, loHz, hiHz, nowMs, live), foot: tefBandFootnote(b, nowMs, clock), stepHz: b.stepKhz * 1e3 };
 }
 
-export interface TefDialStation { hz: number; name: string; prio: number; tag?: string }
+/** ★ 12-08 src: where the name came from — the dial draws its icon (user / server / RDS / EiBi) */
+export type TefSrc = 'user' | 'server' | 'rds' | 'eibi';
+export interface TefDialStation { hz: number; name: string; prio: number; tag?: string; src?: TefSrc }
 export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number }
-interface Bm { frequency: number; name?: string }
+interface Bm { frequency: number; name?: string; manual?: boolean }
 interface Sta { frequency: number; name?: string; source?: string; comment?: string }
 
 export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comment: string | undefined, nowMin: number) => boolean,
                             dx: TefDxEntry[], d: Date): TefDialStation[] {
   const inBand = (hz: number) => (hz >= 64e6 && hz <= 108e6) || (hz >= 144e3 && hz <= 27e6);
   const list: TefDialStation[] = [];
-  for (const b of [...srv, ...mine]) if (b.name && inBand(b.frequency)) list.push({ hz: b.frequency, name: b.name, prio: 1 });
+  // ★ 12-08 the receiver's own: the owner's saved (manual) = SERVER, learnt from RDS (manual false) = RDS; this browser's = USER
+  for (const b of srv) if (b.name && inBand(b.frequency)) list.push({ hz: b.frequency, name: b.name, prio: 1, src: b.manual === false ? 'rds' : 'server' });
+  for (const b of mine) if (b.name && inBand(b.frequency)) list.push({ hz: b.frequency, name: b.name, prio: 1, src: 'user' });
   const nowMin = d.getUTCHours() * 60 + d.getUTCMinutes();
   for (const r of sta) {
     if (r.source !== 'eibi' || !r.name || !(r.frequency >= 144e3 && r.frequency <= 27e6) || !eibiOnAir(r.comment, nowMin)) continue;
     if (list.some((x) => Math.abs(x.hz - r.frequency) <= 1000)) continue;
-    list.push({ hz: r.frequency, name: r.name, prio: 3 });
+    list.push({ hz: r.frequency, name: r.name, prio: 3, src: 'eibi' });
   }
   /* ★★ 12-08 CO-CHANNEL (Stuart: "if multiple stations on one frequency, they sit as a 2-tier block"): a channel where the
    *  DX Log has TWO OR MORE stations with different PIs shows EACH as its own line with its own verdict (the dial stacks
@@ -256,7 +293,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     for (const e of byChan.get(k)!) {
       const n = Number(e.timesHeard) || 1;
       const name = (e.ps || '').trim() || `PI: ${e.pi}`;
-      list.push({ hz: k * 1e5, name, prio: 1, tag: e.class === 'local' ? '(Local)' : `(DX heard ${n} time${n === 1 ? '' : 's'})` });
+      list.push({ hz: k * 1e5, name, prio: 1, src: 'rds', tag: e.class === 'local' ? '(Local)' : `(DX heard ${n} time${n === 1 ? '' : 's'})` });
     }
   }
   // ★★ the DX Log's verdicts: tag the station on that channel, or add it when nothing else names it
@@ -271,7 +308,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     if (had) { if (!had.tag || e.class === 'dx') had.tag = tag; }
     else {
       const name = (e.ps || '').trim() || (e.pi ? `PI: ${e.pi}` : '');
-      if (name) list.push({ hz, name, prio: 2, tag });
+      if (name) list.push({ hz, name, prio: 2, tag, src: 'rds' });
     }
   }
   return list;

@@ -54,7 +54,7 @@ export interface TefHost {
   /** The RF AGC is the owner's (hwinfo ownerOnly "tefAgc") and this listener is not signed in: shown, not settable. */
   agcLocked: () => boolean;
   /** FM stations to name on the dial: the receiver's bookmarks (learned from RDS + the owner's) and this browser's. */
-  knownStations: () => Array<{ hz: number; name: string; prio?: number; tag?: string }>;
+  knownStations: () => Array<{ hz: number; name: string; prio?: number; tag?: string; src?: 'user' | 'server' | 'rds' | 'eibi' }>;
   /** ★ b103 the DX Log's state for the dial's corner ("DX Log learning locals · DX ready in 21 h"), "" without one. */
   dxStatus?: () => string;
   /** ★★ 12-08 the BAND SNAPSHOT under the dial (src/utils/tefBand.ts; painted by the TEF-only chunk, lazy/tefDialLazy
@@ -73,7 +73,7 @@ export interface TefHost {
   bandKeep?: (khz: number, dbf: number) => void;
   /** ★★ 12-08 the VFO in the waterfall's acrylic + the tuned station over it (lazy/tefDialLazy tefVfoPaint); false = not loaded. */
   /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
-  names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
+  names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string; src?: Src }>, x: (hz: number) => number,
            scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number], ink: [number, number, number], needle: string) => void;
   small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string, footY: number) => void;
   vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, halfHz: number, pxPerHz: number, needle: string,
@@ -260,24 +260,25 @@ function zoom(factor: number, atHz?: number) {
  *  live PS, so a new one is named before the list is next fetched. */
 /** ★ The channel a frequency names: 10 kHz on FM (the raster), 1 kHz on AM (9 and 10 kHz rasters both fit). */
 function chanKey(hz: number): number { return hz >= 30e6 ? Math.round(hz / 1e4) * 1e4 : Math.round(hz / 1e3) * 1e3; }
-function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string; prio: number; tag?: string }> {
+type Src = 'user' | 'server' | 'rds' | 'eibi';
+function stationsInView(lo: number, hi: number): Array<{ hz: number; name: string; prio: number; tag?: string; src?: Src }> {
   /* ★★ 12-08 one name per channel — EXCEPT co-channel stations the DX Log tells apart (tefDialList: each its own line):
    *  those all stay, and the dial stacks them as a block. */
-  const out = new Map<number, Array<{ name: string; prio: number; tag?: string }>>();
+  const out = new Map<number, Array<{ name: string; prio: number; tag?: string; src?: Src }>>();
   for (const s of host?.knownStations() ?? []) {
     if (!(s.hz >= lo && s.hz <= hi && s.name)) continue;
     const k = chanKey(s.hz), p = s.prio ?? 1, had = out.get(k);
-    if (!had) out.set(k, [{ name: s.name, prio: p, tag: s.tag }]);
-    else if (s.tag && had.some((h) => h.tag) && !had.some((h) => h.name === s.name)) had.push({ name: s.name, prio: p, tag: s.tag });   // co-channel
-    else if (p < had[0].prio) had[0] = { name: s.name, prio: p, tag: s.tag ?? had[0].tag };   // ★ a bookmark wins over EiBi
+    if (!had) out.set(k, [{ name: s.name, prio: p, tag: s.tag, src: s.src }]);
+    else if (s.tag && had.some((h) => h.tag) && !had.some((h) => h.name === s.name)) had.push({ name: s.name, prio: p, tag: s.tag, src: s.src });   // co-channel
+    else if (p < had[0].prio) had[0] = { name: s.name, prio: p, tag: s.tag ?? had[0].tag, src: s.src };   // ★ a bookmark wins over EiBi
     else if (s.tag && !had[0].tag) had[0].tag = s.tag;
   }
   // ★ the station on air now names its channel from its live PS — unless the channel is a co-channel block, where it is
   //   one of the lines already or joins them
   if (st && st.fm && rds && rds.ps.trim()) {
     const k = chanKey(st.freq), ps = rds.ps.trim(), had = out.get(k);
-    if (!had || had.length < 2) out.set(k, [{ name: ps, prio: 0, tag: had?.[0]?.tag }]);
-    else if (!had.some((h) => h.name.trim() === ps)) had.push({ name: ps, prio: 0 });
+    if (!had || had.length < 2) out.set(k, [{ name: ps, prio: 0, tag: had?.[0]?.tag, src: 'rds' }]);
+    else if (!had.some((h) => h.name.trim() === ps)) had.push({ name: ps, prio: 0, src: 'rds' });
   }
   return [...out].flatMap(([hz, v]) => v.map((e) => ({ hz, ...e }))).sort((a, b) => a.hz - b.hz);
 }
