@@ -7229,16 +7229,20 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   </div>
   <div class="mrow tefOnlyRow" hidden>
     <label for="tefBarMode">BAND BARS COLOUR</label>
-    <select id="tefBarMode" title="How the bars under the dial are coloured: one colour, the COLOUR MAP by height, or by SNR above the band's floor"><option value="">Single colour</option><option value="pal">Palette</option><option value="snr">SNR</option></select>
+    <select id="tefBarMode" title="Bar colouring"><option value="">Single colour</option><option value="pal">Palette</option><option value="snr">SNR</option></select>
     <input type="color" id="tefBarColor" value="#3a9fd8" title="The bars under the dial (the DX Log's scan)">
   </div>
   <div class="mrow tefOnlyRow" hidden>
     <label for="tefPsColor">STATION NAME COLOUR</label>
-    <input type="color" id="tefPsColor" value="#ffb833" title="The station name (RDS PS) in Advanced RDS">
+    <input type="color" id="tefPsColor" value="#ffb833" title="Advanced RDS: station name">
   </div>
   <div class="mrow tefOnlyRow" hidden>
-    <label for="tefRtColor">RDS TEXT COLOUR</label>
-    <input type="color" id="tefRtColor" value="#ffb833" title="The radiotext line under the name, and the RDS / signal block's values">
+    <label for="tefNpColor">NOW PLAYING COLOUR</label>
+    <input type="color" id="tefNpColor" value="#ffffff" title="Advanced RDS: radiotext, Long PS, NOW">
+  </div>
+  <div class="mrow tefOnlyRow" hidden>
+    <label for="tefRtColor">RDS STATS COLOUR</label>
+    <input type="color" id="tefRtColor" value="#ffb833" title="Advanced RDS: signal and RDS stats">
   </div>
   <div class="mrow">
     <label for="vfoGlow">GLOW</label>

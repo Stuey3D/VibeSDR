@@ -142,7 +142,11 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.font = '11px ui-monospace,monospace';
   g.shadowColor = '#000'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
   const put = (t: string, x: number, y: number, al: CanvasTextAlign) => { if (t) { g.textAlign = al; g.fillText(t, x, y); g.fillText(t, x, y); } };
-  put(hint, 8, h - 8, 'left'); put(dx, w - 8, foot ? footY : 16, 'right');   // ★ beside the footnote, clear of the tuned label at the top put(foot, 8, footY, 'left');   // ★ in the spectrum strip's top corner
+  // ★★ 12-08 (Stuart: the hint "should go to the top like the DX Log info"): with the band strip drawn, the hint and the
+  //    snapshot's footnote sit in its top-left corner, the DX Log's state top right; without it (AM) the hint stays at the foot.
+  //    ★ the footnote was never drawn before — a comment had swallowed its put() on this line
+  if (footY > 0) { put([hint, foot].filter(Boolean).join('  ·  '), 8, footY, 'left'); put(dx, w - 8, footY, 'right'); }
+  else { put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); }
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
@@ -316,3 +320,37 @@ export function tefLearnSeen(m: unknown, st: { freq: number } | null, refresh: (
   learnTimer = window.setTimeout(() => { learnTimer = null; refresh(); }, 8000);
 }
 export { tefBandKeep };
+
+/** ★ 12-08 the European PTY names — moved out of tefUi (first visit) into this chunk; the TEF screen asks via its host. */
+const PTY_EU = [
+  'None', 'News', 'Current Affairs', 'Information', 'Sport', 'Education', 'Drama',
+  'Culture', 'Science', 'Varied', 'Pop Music', 'Rock Music', 'Easy Listening',
+  'Light Classical', 'Serious Classical', 'Other Music', 'Weather', 'Finance',
+  "Children's", 'Social Affairs', 'Religion', 'Phone In', 'Travel', 'Leisure',
+  'Jazz Music', 'Country Music', 'National Music', 'Oldies Music', 'Folk Music',
+  'Documentary', 'Alarm Test', 'Alarm',
+];
+export function tefPtyName(n: number): string { return PTY_EU[n] ?? ''; }
+
+/** ★★ 12-08 (Stuart) THE RDS QUALITY METER a TEF radio's display has: the RECENT good-block share (BLER's total is the whole
+ *  visit), a segmented bar beside "PS" in the PS colour; it empties when RDS stops and starts again on a retune. */
+const rq = { f: 0, g: 0, b: 0, q: 0, t: 0 };
+export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad: number): void {
+  if (!document.getElementById('tefRdsqStyle')) {
+    const s = document.createElement('style'); s.id = 'tefRdsqStyle';
+    s.textContent = '#tefView .rdsq{display:inline-block;width:64px;height:8px;margin-left:10px;vertical-align:middle;'
+      + 'background:linear-gradient(90deg,var(--tef-ps,var(--btn-active-tx)) calc(var(--q)*100%),rgba(255,255,255,.14) 0);'
+      + '-webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 0 6px)}';
+    document.head.appendChild(s);
+  }
+  const now = performance.now(), dG = groups - rq.g;
+  if (freq !== rq.f || dG < 0) rq.q = 0;
+  else if (dG > 0) rq.q += (1 - (bad - rq.b) / dG - rq.q) * 0.35;
+  else if (now - rq.t > 2500) rq.q *= 0.5;
+  if (dG || freq !== rq.f) rq.t = now;
+  Object.assign(rq, { f: freq, g: groups, b: bad });
+  const q = Math.max(0, Math.min(1, rq.q));
+  const m = document.createElement('i'); m.className = 'rdsq'; m.style.setProperty('--q', String(q));
+  m.title = `RDS quality ${Math.round(q * 100)} %`;
+  key.append(m);
+}

@@ -59,6 +59,10 @@ export interface TefHost {
   dxStatus?: () => string;
   /** ★★ 12-08 the BAND SNAPSHOT under the dial (src/utils/tefBand.ts; painted by the TEF-only chunk, lazy/tefDialLazy
    *  tefBandPaint): draws the bars + sets the layer shadow; returns the footnote, null = nothing drawn. */
+  /** ★ 12-08 the PTY name (the table lives in the lazy chunk: first-visit budget) */
+  pty?: (n: number) => string;
+  /** ★ 12-08 the RDS quality meter into the PS row's key (lazy) */
+  rdsq?: (key: HTMLElement, freq: number, groups: number, bad: number) => void;
   band?: (g: CanvasRenderingContext2D, lo: number, hi: number, w: number, scaleY: number, rgb: [number, number, number],
           live: { hz: number; dbf: number } | null) => string | null;
   /** MENU › DISPLAY's BAND BARS COLOUR (its own layer); null = the default blue. */
@@ -112,14 +116,6 @@ export function parseTefRds(m: Record<string, unknown>): TefRds {
   };
 }
 
-const PTY_EU = [
-  'None', 'News', 'Current Affairs', 'Information', 'Sport', 'Education', 'Drama',
-  'Culture', 'Science', 'Varied', 'Pop Music', 'Rock Music', 'Easy Listening',
-  'Light Classical', 'Serious Classical', 'Other Music', 'Weather', 'Finance',
-  "Children's", 'Social Affairs', 'Religion', 'Phone In', 'Travel', 'Leisure',
-  'Jazz Music', 'Country Music', 'National Music', 'Oldies Music', 'Folk Music',
-  'Documentary', 'Alarm Test', 'Alarm',
-];
 
 // ── state ───────────────────────────────────────────────────────────────────────────────────
 let host: TefHost | null = null;
@@ -190,7 +186,7 @@ function syncColourRows(on: boolean) {
   const bc = document.getElementById('tefBarColor') as HTMLInputElement | null;
   if (bc && bc.dataset.unset) bc.value = TEF_BAR_DEFAULT;
   // ★ the text colours' unset rows show what the name / radiotext are drawn in now
-  for (const [id, cls] of [['tefPsColor', '.tefRds .ps .v'], ['tefRtColor', '.tefRds .v']] as const) {
+  for (const [id, cls] of [['tefPsColor', '.tefRds .ps .v'], ['tefNpColor', '.tefRds .np .v'], ['tefRtColor', '.tefRds .v']] as const) {
     const e = document.getElementById(id) as HTMLInputElement | null;
     const t = root?.querySelector(cls) as HTMLElement | null;
     if (e && e.dataset.unset && t) { const h = hexRgb(cssHex(getComputedStyle(t).color)); if (h) e.value = '#' + h.map((v) => v.toString(16).padStart(2, '0')).join(''); }
@@ -329,6 +325,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .k{color:var(--text-dim);font-size:11px;display:block}
 #tefView .tefRds .v{color:var(--tef-rt,var(--btn-text));word-break:break-word}
 #tefView .tefRds .wide{grid-column:1/-1}
+#tefView .tefRds .np .v{color:var(--tef-np,var(--tef-rt,var(--btn-text)))}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
 `;
 
@@ -585,9 +582,13 @@ function renderRds() {
   //    the technical rows follow. Long PS / RT+ sit with them (they are the same story, longer).
   if (st.fm) {
     add('PS', r?.ps ?? '', true); g.lastElementChild!.classList.add('ps');   // STATION NAME COLOUR
-    add('RADIOTEXT', r?.rt ?? '', true);
-    if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' — ' : ''}${r.rtpTitle}`, true);
-    if (r && r.longPs) add('LONG PS', r.longPs, true);
+    // ★★ 12-08 (Stuart) the RDS QUALITY METER a TEF radio's display has — beside "PS" (lazy/tefDialLazy tefRdsMeter)
+    host?.rdsq?.(g.lastElementChild!.firstElementChild as HTMLElement, st.freq, st.groups, st.groupsBad);
+    // ★ 12-08 (Stuart) the now-playing rows take NOW PLAYING COLOUR; the technical rows keep DETAILS COLOUR
+    const np = (k: string, v: string) => { add(k, v, true); g.lastElementChild!.classList.add('np'); };
+    np('RADIOTEXT', r?.rt ?? '');
+    if (r && (r.rtpTitle || r.rtpArtist)) np('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' — ' : ''}${r.rtpTitle}`);
+    if (r && r.longPs) np('LONG PS', r.longPs);
   }
   const dbm = tefDbm(st.level);
   add('SIGNAL', levelKnown() ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${dbm.toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '\u2014');
@@ -595,7 +596,7 @@ function renderRds() {
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return;
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '');
-  add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
+  add('PTY', r && r.pty >= 0 ? `${r.pty} · ${host?.pty?.(r.pty) ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
   add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '—'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '—'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '—'}` : '');
   add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
   add('DI', r && r.di >= 0 ? [r.di & 1 ? 'stereo' : 'mono', r.di & 2 ? 'art. head' : '', r.di & 4 ? 'compressed' : '', r.di & 8 ? 'dynamic PTY' : ''].filter(Boolean).join(', ') : '');
@@ -700,7 +701,7 @@ function drawDial() {
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
   host?.small?.(g, w, h, [ir, ig, ib], `${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`,
-                host?.dxStatus?.() || '', foot || '', specTop + 15);
+                host?.dxStatus?.() || '', foot || '', foot != null ? specTop + 15 : -1);
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;

@@ -105,7 +105,7 @@ function place(): void {
   if (!after) row?.remove();
   else {
     if (!row) {
-      row = document.createElement('div'); row.className = 'wide';
+      row = document.createElement('div'); row.className = 'wide np';
       const k = document.createElement('span'); k.className = 'k'; k.append('NOW · ');
       const src = document.createElement('span'); src.className = 'tefProgSrc'; src.textContent = 'RadioDNS'; k.append(src);
       rowV = document.createElement('span'); rowV.className = 'v';
