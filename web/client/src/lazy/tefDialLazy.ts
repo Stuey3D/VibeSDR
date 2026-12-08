@@ -145,7 +145,15 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   // ★★ 12-08 (Stuart: the hint "should go to the top like the DX Log info"): with the band strip drawn, the hint and the
   //    snapshot's footnote sit in its top-left corner, the DX Log's state top right; without it (AM) the hint stays at the foot.
   //    ★ the footnote was never drawn before — a comment had swallowed its put() on this line
-  if (footY > 0) { put([hint, foot].filter(Boolean).join('  ·  '), 8, footY, 'left'); put(dx, w - 8, footY, 'right'); }
+  if (footY > 0) {
+    // ★ 12-08 (Stuart: "those labels overlap on small screens … maybe they need to hide") — they share the line only
+    //   while they fit: first the hint goes (band · footnote stay), then the DX Log's state
+    const fits = (l: string, r: string) => g.measureText(l).width + (r ? g.measureText(r).width + 32 : 16) <= w;
+    let left = [hint, foot].filter(Boolean).join('  ·  '), right = dx;
+    if (!fits(left, right)) left = [hint.split('  ·  ')[0], foot].filter(Boolean).join('  ·  ');
+    if (!fits(left, right)) right = '';
+    put(left, 8, footY, 'left'); put(right, w - 8, footY, 'right');
+  }
   else { put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); }
   g.restore();
 }
