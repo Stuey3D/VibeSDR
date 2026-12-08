@@ -69,7 +69,7 @@ export interface TefHost {
   /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
   names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
            scaleY: number, numY: number, topY: number, rgb: [number, number, number], ink: [number, number, number]) => void;
-  small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string) => void;
+  small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string, footY: number) => void;
   vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, halfHz: number, pxPerHz: number, needle: string,
          rgb: [number, number, number], name: string, tag: string) => boolean;
 }
@@ -311,7 +311,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRdsSec .tefRds{flex:1}
 #tefView .tefLogo{height:clamp(96px,11vw,180px);max-width:clamp(200px,22vw,360px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
-#tefView canvas.tefDial{width:100%;height:clamp(140px,22vh,230px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
+#tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
 #tefView canvas.tefSa{width:100%;height:clamp(200px,30vh,320px);display:block;border-radius:8px;background:#030302;
   box-shadow:inset 0 0 0 1px var(--bar-border)}
@@ -653,14 +653,10 @@ function drawDial() {
   const [sr, sg, sb] = hexRgb(host?.stnColour() ?? null) ?? inkRgb();
   const { lo, hi } = view;
   const x = (f: number) => ((f - lo) / (hi - lo)) * w;
-  /* ★★ 12-08 (Stuart: crowded — "moving the numbers lower and allowing the stations to sit both sides of the dial"): the
-   *  scale line sits at the MIDDLE, names above AND below it, the MHz numbers along the bottom. */
-  const scaleY = Math.round(h * 0.5);
-  const NUM_Y = h - 24, TOP_Y = 44;   // the numbers' baseline · the highest a name may reach (under the tuned label)
-  /* ★★ 12-08 THE BAND SNAPSHOT (Stuart: "a little SNR bar for every stepped rate … a different colour … the dial and stations
-   *  over it with a shadow"). Drawn FIRST, rising from the scale line; everything after carries a dark shadow while bars show,
-   *  so the dial reads as a layer above the chart. The tuned channel's bar is the LIVE level, smoothed. */
-  // ★ the tuned channel's live level, smoothed as the server smooths a listener's reading (vibe_tef_band.h kEma)
+  /* ★★ 12-08 THE BAND SNAPSHOT IN ITS OWN STRIP UNDER THE DIAL (Stuart: "the under the dial look is a bit crowded so shift
+   *  the dial up and make the spectrum a separate element below it"): the bottom 40 %, framed, on the dial's frequency axis
+   *  so a bar stands straight under its station; the VFO runs down through both. No chart (AM, no DX Log) = the dial has
+   *  the whole height. The tuned channel's bar is the LIVE level, smoothed (vibe_tef_band.h kEma). */
   const khz = Math.round(st.freq / 1e3);
   const nowMs = Date.now();
   // ★★ 12-08 a settled reading is KEPT on the chart when the dial moves on (tefBand.ts tefBandKeep — the server's 3 s rule)
@@ -668,8 +664,14 @@ function drawDial() {
   liveBar = st.fm && st.level > -90
     ? (liveBar && liveBar.khz === khz ? { khz, dbf: liveBar.dbf + 0.3 * (st.level - liveBar.dbf), since: liveBar.since } : { khz, dbf: st.level, since: nowMs })
     : null;
-  const foot = st.fm ? host?.band?.(g, lo, hi, w, scaleY, hexRgb(host?.barColour?.() ?? null) ?? hexRgb(TEF_BAR_DEFAULT)!,
+  const specTop = Math.round(h * 0.62);
+  const foot = st.fm ? host?.band?.(g, lo, hi, w, specTop, hexRgb(host?.barColour?.() ?? null) ?? hexRgb(TEF_BAR_DEFAULT)!,
                                     liveBar ? { hz: liveBar.khz * 1e3, dbf: liveBar.dbf } : null) ?? null : null;
+  const dialH = foot != null ? specTop - 6 : h;
+  /* ★★ 12-08 (Stuart: "allowing the stations to sit both sides of the dial"): names above AND below the scale line, the
+   *  MHz numbers along the dial's bottom. */
+  const scaleY = Math.round(dialH * 0.55);
+  const NUM_Y = dialH - 10, TOP_Y = 44;   // the numbers' baseline · the highest a name may reach (under the tuned label)
   // ticks — they hang from the scale line; the numbers sit along the bottom, under their tick
   const major = niceTick(hi - lo, w);
   const minor = major / 5;
@@ -712,7 +714,7 @@ function drawDial() {
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
   host?.small?.(g, w, h, [ir, ig, ib], `${bandOf(st.freq).id}  ·  ${touch ? 'drag to tune · pinch to zoom' : 'drag to tune · wheel steps · ctrl+wheel zooms'}`,
-                host?.dxStatus?.() || '', foot || '');
+                host?.dxStatus?.() || '', foot || '', specTop + 15);
 }
 function wireDial(c: HTMLCanvasElement) {
   let down: { x: number; hz: number; moved: boolean } | null = null;

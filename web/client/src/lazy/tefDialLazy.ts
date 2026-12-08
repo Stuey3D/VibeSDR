@@ -15,34 +15,24 @@ import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefBandInView,
 /** Paints the bars rising from the scale line (top margin 22 px) in rgb, the live bar strongest, stale ones faint; then sets
  *  the dark LAYER SHADOW everything drawn after carries (Stuart 12-08: the dial and stations read as a layer above the
  *  chart). Returns the footnote, or null when there was nothing to draw (no shadow set). */
-export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo: number, hi: number, w: number, scaleY: number,
+export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo: number, hi: number, w: number, specTop: number,
                              rgb: [number, number, number], live: { hz: number; dbf: number } | null): string | null {
   const f = tefBandFrame(b, lo, hi, Date.now(), live);
   if (!f || !f.bars.length) return null;
   const x = (hz: number) => ((hz - lo) / (hi - lo)) * w;
   const bw = Math.max(1, Math.min(14, (f.stepHz / (hi - lo)) * w * 0.6));
-  /* ★★ 12-08 (Stuart: "the bars should be full height of the dial with the dial/vfo/stations overlaid above it … a higher
-   *  space to grow to really show the difference between say flex and heart"): from the dial's BOTTOM edge to just under
-   *  the footnote, behind the scale, names and needle (they carry the layer shadow). */
-  const h = (g.canvas as HTMLCanvasElement).clientHeight || scaleY * 2;
-  const top = 22, base = h - 1, room = Math.max(1, base - top);
+  /* ★★ 12-08 its OWN STRIP from @p specTop to the bottom (Stuart: "make the spectrum a separate element below it"),
+   *  framed; the bars fill it (full height, so Flex against Heart still shows), the footnote sits in its top corner. */
+  const h = (g.canvas as HTMLCanvasElement).clientHeight || specTop / 0.62;
+  const top = specTop + 22, base = h - 3, room = Math.max(1, base - top);
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(1, specTop, w - 2, h - specTop - 1);
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1; g.strokeRect(1.5, specTop + 0.5, w - 3, h - specTop - 2);
   const [r, gg, bb] = rgb;
   for (const bar of f.bars) {
     const bh = Math.max(1, bar.frac * room);
-    g.fillStyle = `rgba(${r},${gg},${bb},${(bar.live ? 1 : bar.stale ? 0.32 : 0.85) * bar.edge})`;   // ★ edge: the fade at a cut-off end
+    g.fillStyle = `rgba(${r},${gg},${bb},${(bar.live ? 1 : bar.stale ? 0.3 : 0.8) * bar.edge})`;   // ★ edge: the fade at a cut-off end
     g.fillRect(Math.round(x(bar.hz) - bw / 2), base - bh, Math.max(1, Math.round(bw)), bh);
   }
-  /* ★★ 12-08 THE SHADOW LAYER between the chart and the dial (Stuart: "looking crowded"): a dark veil over the bars,
-   *  deepest across the scale and names in the middle, lighter at the top and bottom where the tall bars show. The bars
-   *  are drawn brighter above so they keep their strength through it. */
-  const veil = g.createLinearGradient(0, 0, 0, h);
-  const mid = Math.min(0.9, Math.max(0.1, scaleY / h));
-  veil.addColorStop(0, 'rgba(0,0,0,0.2)');
-  veil.addColorStop(Math.max(0, mid - 0.25), 'rgba(0,0,0,0.5)');
-  veil.addColorStop(Math.min(1, mid + 0.25), 'rgba(0,0,0,0.5)');
-  veil.addColorStop(1, 'rgba(0,0,0,0.2)');
-  g.fillStyle = veil; g.fillRect(0, 0, w, h);
-  g.shadowColor = 'rgba(0,0,0,0.95)'; g.shadowBlur = 5; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
   return f.foot;
 }
 /** ★★ STATION NAMES IN ROWS THAT NEVER OVERPRINT (Stuart 12-06: crowded at full-band zoom), ABOVE AND BELOW the scale
@@ -87,12 +77,13 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
 /** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's
  *  footnote top left: a heavy dark shadow, drawn twice, a touch brighter (Stuart: "some shadowing over this text as it's
  *  really hard to read … same for all of the extra text too"). */
-export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string) {
+export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string,
+                              footY: number) {
   g.save();
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.font = '11px ui-monospace,monospace';
   g.shadowColor = '#000'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
   const put = (t: string, x: number, y: number, al: CanvasTextAlign) => { if (t) { g.textAlign = al; g.fillText(t, x, y); g.fillText(t, x, y); } };
-  put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); put(foot, 8, 16, 'left');
+  put(hint, 8, h - 8, 'left'); put(dx, w - 8, 16, 'right'); put(foot, 8, footY, 'left');   // ★ in the spectrum strip's top corner
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
