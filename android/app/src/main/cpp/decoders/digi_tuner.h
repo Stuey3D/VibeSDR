@@ -78,11 +78,13 @@ private:
     static constexpr int kPhases = 256;
     std::vector<float> h1_;           // kPhases × n1_, phase-major
     std::vector<float> br_, bi_;      // mixed input not yet consumed (separate rails)
-    double pos_ = 0;                  // next output's position in br_/bi_ (input samples)
+    size_t h0_ = 0;                   // ★ consumed front of br_/bi_ not yet dropped (positions are from here)
+    double pos_ = 0;                  // next output's position in br_/bi_ past h0_ (input samples)
     std::vector<float> mr_, mi_;      // scratch: this block's mix
     // stage 2: complex low-pass at fo_
     std::vector<float> h2_;
     std::vector<float> zr_, zi_;      // the last h2_.size()-1 stage-1 outputs, then this block's
+    size_t zh0_ = 0;                  // ★ consumed front of zr_/zi_ not yet dropped
     // up-mix + level
     double ph2_ = 0;
     float  gain_ = 0;                 // 0 = not yet measured

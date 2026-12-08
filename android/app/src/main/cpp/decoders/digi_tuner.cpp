@@ -33,6 +33,47 @@ int kaiserTaps(double db, double tw, double rate) {
 }
 } // namespace
 
+/** ★★ 12-08 Stage 2's taps are SYMMETRIC (odd length, centred): each mirrored pair of samples is added first and multiplied
+ *  once, so ~half the multiplies of a plain dot product. `z` is the window's first sample, `h` its first ⌈n/2⌉ taps. */
+static inline float dotSym(const float* h, const float* z, int n) {
+    const int m = (n - 1) / 2;            // pairs k = 0..m−1 with n−1−k; the centre tap alone
+    const float* zb = z + n - 1;          // walks down
+    int k = 0;
+    float acc = 0.0f;
+#if defined(VIBE_NEON)
+    float32x4_t a0 = vdupq_n_f32(0.0f), a1 = vdupq_n_f32(0.0f);
+    for (; k + 8 <= m; k += 8) {
+        float32x4_t r0 = vrev64q_f32(vld1q_f32(zb - k - 3)); r0 = vcombine_f32(vget_high_f32(r0), vget_low_f32(r0));
+        float32x4_t r1 = vrev64q_f32(vld1q_f32(zb - k - 7)); r1 = vcombine_f32(vget_high_f32(r1), vget_low_f32(r1));
+        a0 = vmlaq_f32(a0, vld1q_f32(h + k),     vaddq_f32(vld1q_f32(z + k),     r0));
+        a1 = vmlaq_f32(a1, vld1q_f32(h + k + 4), vaddq_f32(vld1q_f32(z + k + 4), r1));
+    }
+    for (; k + 4 <= m; k += 4) {
+        float32x4_t r0 = vrev64q_f32(vld1q_f32(zb - k - 3)); r0 = vcombine_f32(vget_high_f32(r0), vget_low_f32(r0));
+        a0 = vmlaq_f32(a0, vld1q_f32(h + k), vaddq_f32(vld1q_f32(z + k), r0));
+    }
+    a0 = vaddq_f32(a0, a1);
+    acc = vgetq_lane_f32(a0, 0) + vgetq_lane_f32(a0, 1) + vgetq_lane_f32(a0, 2) + vgetq_lane_f32(a0, 3);
+#elif defined(VIBE_SSE)
+    __m128 a0 = _mm_setzero_ps(), a1 = _mm_setzero_ps();
+    for (; k + 8 <= m; k += 8) {
+        const __m128 r0 = _mm_shuffle_ps(_mm_loadu_ps(zb - k - 3), _mm_loadu_ps(zb - k - 3), _MM_SHUFFLE(0, 1, 2, 3));
+        const __m128 r1 = _mm_shuffle_ps(_mm_loadu_ps(zb - k - 7), _mm_loadu_ps(zb - k - 7), _MM_SHUFFLE(0, 1, 2, 3));
+        a0 = _mm_add_ps(a0, _mm_mul_ps(_mm_loadu_ps(h + k),     _mm_add_ps(_mm_loadu_ps(z + k),     r0)));
+        a1 = _mm_add_ps(a1, _mm_mul_ps(_mm_loadu_ps(h + k + 4), _mm_add_ps(_mm_loadu_ps(z + k + 4), r1)));
+    }
+    for (; k + 4 <= m; k += 4) {
+        const __m128 r0 = _mm_shuffle_ps(_mm_loadu_ps(zb - k - 3), _mm_loadu_ps(zb - k - 3), _MM_SHUFFLE(0, 1, 2, 3));
+        a0 = _mm_add_ps(a0, _mm_mul_ps(_mm_loadu_ps(h + k), _mm_add_ps(_mm_loadu_ps(z + k), r0)));
+    }
+    a0 = _mm_add_ps(a0, a1);
+    alignas(16) float l[4]; _mm_store_ps(l, a0);
+    acc = l[0] + l[1] + l[2] + l[3];
+#endif
+    for (; k < m; ++k) acc += h[k] * (z[k] + zb[-k]);
+    return acc + h[m] * z[m];
+}
+
 DigiTuner::DigiTuner(double dialHz, float loHz, float hiHz, int outRate)
     : dial_(dialHz), lo_(loHz), hi_(hiHz), fo_(outRate) {
     mid_ = 0.5f * (lo_ + hi_);
@@ -55,6 +96,7 @@ DigiTuner::DigiTuner(double dialHz, float loHz, float hiHz, int outRate)
         sum += sinc * w;
     }
     for (float& t : h2_) t = (float)(t / sum);
+    for (int k = 0; k < n2 / 2; ++k) h2_[(size_t)(n2 - 1 - k)] = h2_[(size_t)k];   // ★ exactly symmetric (dotSym folds on it)
     zr_.assign((size_t)(n2 - 1), 0.0f);
     zi_.assign((size_t)(n2 - 1), 0.0f);
 }
@@ -93,6 +135,7 @@ void DigiTuner::design1(double rate) {
     }
     br_.assign((size_t)n1, 0.0f);   // ★ history before the first sample: zeros, so the first output's taps are all real
     bi_.assign((size_t)n1, 0.0f);
+    h0_ = 0;                        // ★ the offset belongs to the buffer just rebuilt
     pos_ = n1 / 2 - 1;              // ★ its base is sample 0 of that history
 }
 
@@ -107,30 +150,41 @@ void DigiTuner::feed(const cf32* x, int n, double rate, double centreHz, std::ve
     vibedsp::rotateBlockIlv(x, n, cr_, ci_, (float)std::cos(w), (float)std::sin(w), mr_.data(), mi_.data(), nullptr, nullptr);
     br_.insert(br_.end(), mr_.begin(), mr_.end());
     bi_.insert(bi_.end(), mi_.begin(), mi_.end());
+    /* ★★ 12-08 NO SHIFT PER CALL. At 64.8 MS/s a call brings ~28 slice samples; erasing the consumed front of br_/bi_
+     *  and zr_/zi_ every call moved the whole history each time (memmove in the Air's profile). The consumed front is
+     *  now skipped by an offset (h0_ / z0_) and dropped only once it is larger than what is kept — same samples, same
+     *  order, same arithmetic: the output is bit-identical. */
+    const float* BR = br_.data() + h0_;
+    const float* BI = bi_.data() + h0_;
+    const long avail = (long)br_.size() - (long)h0_;
 
     // 2. Decimate: every output whose taps are all in the buffer.
-    const size_t z0 = zr_.size();
+    const size_t z0 = zr_.size();   // ★ new outputs land from here (after the z0_ consumed + the n2−1 history)
     const double step = rate / fo_;
     const int half1 = n1_ / 2;
     for (;;) {
         const double fl = std::floor(pos_);
         const long base = (long)fl - half1 + 1;
-        if (base + n1_ > (long)br_.size()) break;
+        if (base + n1_ > avail) break;
         int p = (int)std::lround((pos_ - fl) * kPhases);
         long b = base;
-        if (p >= kPhases) { p = 0; ++b; if (b + n1_ > (long)br_.size()) break; }
+        if (p >= kPhases) { p = 0; ++b; if (b + n1_ > avail) break; }
         const float* h = &h1_[(size_t)p * (size_t)n1_];
-        zr_.push_back(vibedsp::dotReal(h, &br_[(size_t)b], n1_));
-        zi_.push_back(vibedsp::dotReal(h, &bi_[(size_t)b], n1_));
+        zr_.push_back(vibedsp::dotReal(h, BR + b, n1_));
+        zi_.push_back(vibedsp::dotReal(h, BI + b, n1_));
         pos_ += step;
     }
     // Drop what no future output can reach.
     {
         const long keepFrom = std::max(0L, (long)std::floor(pos_) - half1);
         if (keepFrom > 0) {
-            br_.erase(br_.begin(), br_.begin() + keepFrom);
-            bi_.erase(bi_.begin(), bi_.begin() + keepFrom);
+            h0_ += (size_t)keepFrom;
             pos_ -= (double)keepFrom;
+            if (h0_ > 4096 && h0_ * 2 > br_.size()) {   // ★ the dropped front outgrew what is kept: drop it now
+                br_.erase(br_.begin(), br_.begin() + (long)h0_);
+                bi_.erase(bi_.begin(), bi_.begin() + (long)h0_);
+                h0_ = 0;
+            }
         }
     }
 
@@ -148,8 +202,8 @@ void DigiTuner::feed(const cf32* x, int n, double rate, double centreHz, std::ve
     double blockPow = 0;
     for (size_t i = 0; i < produced; ++i) {
         // ★ zr_[i .. i+n2-1] is the window ending at the i-th new sample (the first n2−1 are the history).
-        const float yr = vibedsp::dotReal(h2_.data(), &zr_[i], n2);
-        const float yi = vibedsp::dotReal(h2_.data(), &zi_[i], n2);
+        const float yr = dotSym(h2_.data(), &zr_[zh0_ + i], n2);
+        const float yi = dotSym(h2_.data(), &zi_[zh0_ + i], n2);
         const float v = yr * c - yi * s;
         const float nc = c * sc - s * ss, ns = c * ss + s * sc;
         c = nc; s = ns;
@@ -157,8 +211,12 @@ void DigiTuner::feed(const cf32* x, int n, double rate, double centreHz, std::ve
         blockPow += (double)v * v;
     }
     ph2_ = std::fmod(ph2_ + w2 * (double)produced, 2.0 * kPi);
-    zr_.erase(zr_.begin(), zr_.begin() + (long)produced);
-    zi_.erase(zi_.begin(), zi_.begin() + (long)produced);
+    zh0_ += produced;
+    if (zh0_ > 4096 && zh0_ * 2 > zr_.size()) {
+        zr_.erase(zr_.begin(), zr_.begin() + (long)zh0_);
+        zi_.erase(zi_.begin(), zi_.begin() + (long)zh0_);
+        zh0_ = 0;
+    }
 
     // 5. Level: a slow mean of the power, a gain to bring it to RMS 0.05 (FT8's waterfall sits mid-range there).
     blockPow /= (double)produced;
