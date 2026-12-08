@@ -315,7 +315,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.1 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start}
 #tefView .tefRdsSec .tefRds{flex:1}
-#tefView .tefLogo{height:clamp(90px,9vw,150px);max-width:clamp(180px,20vw,320px);object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
+#tefView .tefLogo{height:clamp(90px,9vw,150px);width:clamp(180px,20vw,320px);flex:none;object-fit:contain;margin-top:8px;border-radius:6px;background:rgba(255,255,255,.04)}
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}

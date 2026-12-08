@@ -34,7 +34,7 @@ let obs: MutationObserver | null = null;
 let row: HTMLElement | null = null, rowV: HTMLElement | null = null;
 let side: HTMLElement | null = null, img: HTMLImageElement | null = null, imgUrl = '';
 
-const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px}
+const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px;flex:none;width:clamp(180px,20vw,320px)}
 #tefView .tefProg{width:clamp(180px,20vw,320px);height:auto;max-height:clamp(135px,15vw,240px);object-fit:contain;border-radius:6px;background:rgba(255,255,255,.04)}
 #tefView .tefRds .tefProgSrc{opacity:.7}`;
 
