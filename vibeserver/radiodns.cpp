@@ -512,4 +512,9 @@ void clearCache() {
     std::lock_guard<std::mutex> lk(g_mtx);
     g_cache.clear();
 }
+
+std::string fmFqdn(const std::string& piHex, const std::string& ecc, double freqHz) { return fqdnFor(piHex, ecc, freqHz); }
+std::string cnameOf(const std::string& fqdn) { g_lastQueryTransient = false; return resolveCname(fqdn); }
+std::string srvOf(const std::string& name) { g_lastQueryTransient = false; return resolveSrv(name); }
+bool lastQueryTransient() { return g_lastQueryTransient; }
 }  // namespace vsradiodns

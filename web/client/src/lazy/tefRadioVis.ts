@@ -1,0 +1,119 @@
+/**
+ * lazy/tefRadioVis.ts — RadioDNS PROGRAMME INFO in the TEF screen's Advanced RDS box (12-08, Stuart: experimental).
+ *
+ * The server follows the tuned station's RadioVIS feed (vibeserver/radiovis.h) and adds what it says to the `tefRds`
+ * message as `"prog":{"img":"https://…","text":"…","src":"RadioVIS"}` — only while there is something. Here:
+ *   • the TEXT as a wide row ("NOW · RadioDNS") under RADIOTEXT / RT+, in the box's own grid and styling;
+ *   • the IMAGE under the station logo, in the logo's column;
+ *   • nothing at all when there is no data — the box then looks exactly as before.
+ *
+ * ★★ IN THE TEF-ONLY CHUNK, NOT tefUi.ts: the first visit's budget is full (scripts/build-web.mjs). It reaches the page
+ *    through the call main.ts already makes on every tefRds (tefDialLazy tefLearnSeen), so the first visit carries not one
+ *    byte of it. tefUi redraws its grid several times a second (renderRds), so the row is put back after each redraw by a
+ *    MutationObserver on the grid — childList only, and a no-op when the row is already in place.
+ * ★★ ONLY FOR THE STATION ON SCREEN: shown while the box's PI row shows the PI the data came with. A retune empties the
+ *    PI row at once (the server's empty message follows), so the last station's picture never sits under the next one.
+ * ★ The image: decoded off the main thread, no referrer (the broadcaster's CDN need not learn this server's address),
+ *   swapped only when the URL changes, the old one released, hidden on an error. http → https for the hosts measured to
+ *   serve it (an https page would block plain http). ★ Should an on-air picture ever exist (FM has none), it wins — this
+ *   draws into its own slot only.
+ */
+
+interface Prog { pi: number; img: string; text: string }
+
+/** Hosts measured (2026-12-08) to serve the same image over https: the BBC's RadioVIS CDN and Global's slideshow host. */
+const HTTPS_OK = /(^|\.)(bbci\.co\.uk|bbc\.co\.uk|musicradio\.com)$/i;
+export function tefProgUrl(u: string): string {
+  const m = /^http:\/\/([^/:?#]+)(.*)$/i.exec(u);
+  return m && HTTPS_OK.test(m[1]) ? 'https://' + m[1] + m[2] : u;
+}
+
+let want: Prog | null = null;
+let grid: Element | null = null;
+let obs: MutationObserver | null = null;
+let row: HTMLElement | null = null, rowV: HTMLElement | null = null;
+let side: HTMLElement | null = null, img: HTMLImageElement | null = null, imgUrl = '';
+
+const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px}
+#tefView .tefProg{width:clamp(180px,20vw,320px);height:auto;max-height:clamp(135px,15vw,240px);object-fit:contain;border-radius:6px;background:rgba(255,255,255,.04)}
+#tefView .tefRds .tefProgSrc{opacity:.7}`;
+
+/** Each `tefRds` message (main.ts → tefDialLazy tefLearnSeen). */
+export function tefProgSeen(m: unknown): void {
+  const r = m as { pi?: unknown; prog?: { img?: unknown; text?: unknown } } | null;
+  const p = r?.prog, pi = Number(r?.pi);
+  want = p && Number.isFinite(pi) && pi >= 0 ? { pi, img: String(p.img ?? ''), text: String(p.text ?? '') } : null;
+  if (!want && !grid) return;   // never shown: nothing to undo
+  attach();
+  place();
+}
+
+function attach(): void {
+  const view = document.getElementById('tefView');
+  const g = view?.querySelector('.tefRds') ?? null;
+  if (g !== grid) {   // ★ the TEF view is rebuilt when the radio changes: follow the new grid
+    obs?.disconnect(); obs = null; grid = g; side = null;
+    if (g) { obs = new MutationObserver(place); obs.observe(g, { childList: true }); }
+  }
+  if (!view || !g || (side && side.isConnected)) return;
+  if (!document.getElementById('tefProgStyle')) {
+    const s = document.createElement('style'); s.id = 'tefProgStyle'; s.textContent = STYLE; document.head.appendChild(s);
+  }
+  // the logo's column: the logo stays where it was, the programme image goes under it
+  const sec = g.parentElement, logo = sec?.querySelector('img.tefLogo');
+  if (!sec || !logo) return;
+  side = document.createElement('div'); side.className = 'tefSide';
+  logo.replaceWith(side);
+  side.append(logo);
+  if (!img) {
+    img = document.createElement('img'); img.className = 'tefProg'; img.alt = ''; img.hidden = true;
+    img.decoding = 'async'; img.referrerPolicy = 'no-referrer'; img.title = 'Programme image · RadioDNS';
+    const me = img;
+    me.onload = () => { me.hidden = !imgUrl; };
+    me.onerror = () => { me.hidden = true; };
+  }
+  side.append(img);
+  imgUrl = '';   // a new slot: load it again
+}
+
+/** The data, if it is for the station the box shows (its PI row). */
+function current(): Prog | null {
+  if (!want || !grid) return null;
+  for (const d of grid.children) {
+    if (d.firstElementChild?.textContent !== 'PI') continue;
+    const v = d.lastElementChild?.textContent ?? '';
+    return v.startsWith(want.pi.toString(16).toUpperCase().padStart(4, '0')) ? want : null;
+  }
+  return null;
+}
+
+function place(): void {
+  if (!grid) return;
+  const cur = current();
+  // ── the NOW row ──
+  let after: Element | undefined;
+  if (cur?.text) for (const d of grid.children) {
+    const k = d.firstElementChild?.textContent;
+    if (k === 'RT+ · NOW PLAYING') { after = d; break; }
+    if (k === 'RADIOTEXT') after = d;
+  }
+  if (!after) row?.remove();
+  else {
+    if (!row) {
+      row = document.createElement('div'); row.className = 'wide';
+      const k = document.createElement('span'); k.className = 'k'; k.append('NOW · ');
+      const src = document.createElement('span'); src.className = 'tefProgSrc'; src.textContent = 'RadioDNS'; k.append(src);
+      rowV = document.createElement('span'); rowV.className = 'v';
+      row.append(k, rowV);
+    }
+    if (rowV && rowV.textContent !== cur!.text) rowV.textContent = cur!.text;
+    if (after.nextElementSibling !== row) after.after(row);   // ★ only a move re-triggers the observer, and then this is a no-op
+  }
+  // ── the image ──
+  if (!img) return;
+  const u = cur?.img ? tefProgUrl(cur.img) : '';
+  if (u === imgUrl) return;
+  imgUrl = u;
+  img.hidden = true;
+  if (u) img.src = u; else img.removeAttribute('src');   // ★ the old picture released
+}

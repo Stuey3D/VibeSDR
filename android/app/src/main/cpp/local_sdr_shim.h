@@ -789,6 +789,15 @@ public:
     using StationNameFn = std::function<std::string(const std::string& piHex,
                                                     const std::string& ecc, double freqHz)>;
     static void setStationNameHandler(StationNameFn fn);
+    /** ★★ 12-08 RADIOVIS — the broadcaster's PROGRAMME IMAGE + NOW text for the station the TEF is on (vibeserver/radiovis.h).
+     *  The shim says WHICH station (PI, ECC as hex or "", Hz) whenever it changes, or an empty PI when nobody is on one (no
+     *  listener, AM, no RDS); the daemon's watcher answers later through pushProgInfo with the same `gen`. A hook, so the
+     *  shim never links the daemon's STOMP client. Must return at once (the RDS path calls it). Unset (a phone) = nothing. */
+    using ProgInfoWatchFn = std::function<void(uint64_t gen, const std::string& piHex, const std::string& ecc, double freqHz)>;
+    static void setProgInfoWatcher(ProgInfoWatchFn fn);
+    /** The answer: an image URL and a text (either may be empty), for the station `gen` named. A stale `gen` is dropped.
+     *  Only stores it — the TEF's RDS tick puts it in `tefRds` (the page's Advanced RDS box), so no socket lock is taken here. */
+    static void pushProgInfo(uint64_t gen, const std::string& img, const std::string& text, const std::string& src);
     /** ★ The DAB form: by ECC, EId, SId and SCIdS (RadioDNS TS 103 270) — see setStationLogoHandler. */
     using DabLogoFn = std::function<std::string(const std::string& ecc, const std::string& eidHex,
                                                 const std::string& sidHex, int scids)>;

@@ -290,6 +290,8 @@ add_library(vibeserver_core STATIC
     # ★ Station logos from RadioDNS, looked up by PI code. Server-side because a browser can make
     #   neither the DNS SRV query nor the cross-origin fetch. Credit: radiodns.org
     "${CMAKE_CURRENT_SOURCE_DIR}/radiodns.cpp"
+    # ★ RadioVIS: the programme image + NOW text for the tuned FM station, over STOMP (radiovis.h). Relays URLs, never images.
+    "${CMAKE_CURRENT_SOURCE_DIR}/radiovis.cpp"
     # ★ Listing this machine in the public directory at vibeserver.vibesdr.net. In the CORE, not
     #   the CLI, for the same reason radios.cpp is: the .app needs it too.
     "${CMAKE_CURRENT_SOURCE_DIR}/directory.cpp"

@@ -9,6 +9,7 @@
  *   • the DX Log's verdicts: "(Local)" / "(DX heard 3 times)" under the station it classed, and its own catches added
  */
 import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefBandInView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
+import { tefProgSeen } from './tefRadioVis';   // ★★ 12-08 RadioDNS programme image + NOW text (rides tefRds)
 
 /** ★★ 12-08 one frame of the band snapshot for the dial (tefUi draws it): the bars in view and the footnote — here, in the
  *  TEF-only chunk, so no other radio's first visit carries it. null = nothing to draw (no DX Log, AM, out of the band). */
@@ -291,6 +292,7 @@ export function tefDxRun(o: { ok: () => boolean; url: () => string; floorMs: num
  *  (refreshServerBookmarks floors itself at 10 s); the dial and an open Bookmarks panel follow. */
 let learnKey = '', learnTimer: number | null = null;
 export function tefLearnSeen(m: unknown, st: { freq: number } | null, refresh: () => void): void {
+  tefProgSeen(m);   // ★★ 12-08 every tefRds passes here — RadioVIS's "prog" with it (lazy/tefRadioVis.ts: no first-visit bytes)
   const ps = String((m as { ps?: unknown })?.ps ?? '').trim();
   const key = st ? `${Math.round(st.freq / 1e4)}|${ps}` : '';
   if (ps.length < 2 || /[?_]/.test(ps) || key === learnKey) return;

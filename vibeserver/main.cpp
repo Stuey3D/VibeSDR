@@ -40,6 +40,7 @@
 #include "radios.h"
 #include "sdr_presence.h"   // ★ unplugged vs lent — the USB bus as witness
 #include "radiodns.h"
+#include "radiovis.h"
 #include "parent_watch.h"   // die-with-the-front-door; a no-op on Linux
 #include "crash_report.h"   // ★ a fatal signal names its thread and PC in the journal (2026-10-06)
 #include "vibe_log_ring.h"   // ★ b101 the Setup page's "Download log": this process's last 512 KB of log
@@ -5121,6 +5122,16 @@ int main(int argc, char** argv) {
     });
     // ★ The admin page's "clear station logo cache" — see setLogoCacheClearHandler.
     LocalSdrShim::setLogoCacheClearHandler([] { vsradiodns::clearCache(); });
+    /* ★★ 12-08 RADIOVIS — the programme image + NOW text for the station the TEF is on (radiovis.h). The shim says which
+     *  station (or none) through the watcher; the STOMP client answers through pushProgInfo. URLs and text only: the server
+     *  never downloads an image. ★ Same ECC derivation as the logos (the receiver's country first), since most encoders
+     *  never send group 1A. */
+    vsradiovis::setSink([](const std::string&, uint64_t gen, const std::string& img, const std::string& text) {
+        LocalSdrShim::pushProgInfo(gen, img, text, "RadioVIS");
+    });
+    LocalSdrShim::setProgInfoWatcher([](uint64_t gen, const std::string& pi, const std::string& ecc, double hz) {
+        vsradiovis::watch("tef", gen, pi, ecc, hz, g_runtimeConfig.country);
+    });
     // ★ The schedule goes to the shim's /stations list. A hook (not a call inside eibi.cpp) so the
     //   EiBi test does not need the whole shim; set before the first load below.
     vseibi::setPublisher([](const std::string& json) {

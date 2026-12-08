@@ -1,0 +1,290 @@
+// test-radiovis.cpp — RadioVIS (radiovis.h): the STOMP frame reader, the RadioVIS bodies and topics, the subscription
+// counting, and the whole service against a fake broker on 127.0.0.1 (subscribe on tune, the broker's last value at once,
+// a live change, unsubscribe on retune, close after the grace, no second DNS lookup for a station already resolved).
+//
+// ★ No network: the resolver is injected. The live check against the BBC/Global brokers is a separate probe (by hand).
+
+#include "radiovis.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace vsradiovis;
+
+static int fails = 0, passes = 0;
+static void ck(bool ok, const std::string& what) {
+    if (ok) ++passes; else ++fails;
+    std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
+}
+static const std::string NUL(1, '\0');
+
+static void testParser() {
+    std::printf("frame parser\n");
+    // two frames and heart-beats in one read
+    {
+        FrameParser p;
+        const std::string in = "\n\nMESSAGE\ndestination:/topic/fm/ce1/c201/09970/text\nmessage-id:1\n\nTEXT Hello" + NUL +
+                               "\nMESSAGE\ndestination:/topic/fm/ce1/c201/09970/image\n\nSHOW https://x/y.jpg" + NUL + "\n";
+        p.feed(in.data(), in.size());
+        Frame a, b, c;
+        ck(p.next(a) && a.command == "MESSAGE" && a.body == "TEXT Hello" && a.header("message-id") == "1", "first of two frames in one read");
+        ck(p.next(b) && b.header("destination") == "/topic/fm/ce1/c201/09970/image" && b.body == "SHOW https://x/y.jpg", "second of two frames");
+        ck(!p.next(c), "nothing more");
+        ck(p.heartbeats() == 4, "heart-beat newlines counted (" + std::to_string(p.heartbeats()) + ")");
+    }
+    // split byte by byte
+    {
+        FrameParser p;
+        const std::string in = "CONNECTED\r\nversion:1.2\r\nheart-beat:0,30000\r\n\r\n" + NUL + "MESSAGE\ndestination:/t/text\n\nTEXT split read" + NUL;
+        std::vector<Frame> got;
+        for (char ch : in) { p.feed(&ch, 1); Frame f; while (p.next(f)) got.push_back(f); }
+        ck(got.size() == 2, "byte-by-byte: two frames");
+        ck(got.size() == 2 && got[0].command == "CONNECTED" && got[0].header("version") == "1.2" && got[0].header("heart-beat") == "0,30000",
+           "CRLF headers (STOMP 1.2)");
+        ck(got.size() == 2 && got[1].body == "TEXT split read", "body across reads");
+    }
+    // content-length: a body holding a NUL, then a second frame straight after
+    {
+        FrameParser p;
+        const std::string body = std::string("TEXT a") + NUL + "b";
+        const std::string in = "MESSAGE\ncontent-length:" + std::to_string(body.size()) + "\ndestination:/t/text\n\n" + body + NUL +
+                               "MESSAGE\ndestination:/t/text\n\nTEXT next" + NUL;
+        p.feed(in.data(), 10);
+        Frame f;
+        ck(!p.next(f), "content-length frame incomplete → wait");
+        p.feed(in.data() + 10, in.size() - 10);
+        ck(p.next(f) && f.body == body && f.body.size() == 8, "content-length body with a NUL inside");
+        ck(p.next(f) && f.body == "TEXT next", "frame after a content-length frame");
+    }
+    // header escapes, repeated header (first wins)
+    {
+        FrameParser p;
+        const std::string in = "MESSAGE\nk\\cx:a\\nb\\\\c\nk\\cx:second\n\n" + NUL;
+        p.feed(in.data(), in.size());
+        Frame f;
+        ck(p.next(f) && f.header("k:x") == "a\nb\\c", "STOMP 1.2 header escapes; first repeated header wins");
+    }
+    // a frame that never ends is bounded
+    {
+        FrameParser p;
+        std::string junk(FrameParser::kMaxFrame + 10, 'x');
+        const std::string in = "MESSAGE\n\n" + junk;
+        p.feed(in.data(), in.size());
+        Frame f;
+        ck(!p.next(f) && p.broken(), "an endless frame marks the stream broken");
+    }
+    // a content-length frame not ended by NUL is broken
+    {
+        FrameParser p;
+        const std::string in = "MESSAGE\ncontent-length:3\n\nabcX";
+        p.feed(in.data(), in.size());
+        Frame f;
+        ck(!p.next(f) && p.broken(), "content-length frame without its NUL is broken");
+    }
+}
+
+static void testBodies() {
+    std::printf("bodies, topics, frames out\n");
+    std::string k, v;
+    ck(parseBody("SHOW https://ichef.bbci.co.uk/images/ic/320x240/p0hd0p5x.jpg", k, v) && k == "SHOW" &&
+       v == "https://ichef.bbci.co.uk/images/ic/320x240/p0hd0p5x.jpg", "SHOW <url>");
+    ck(parseBody("TEXT Now on Radio 1: Greg James\n", k, v) && k == "TEXT" && v == "Now on Radio 1: Greg James", "TEXT <string>, EOL trimmed");
+    ck(parseBody("TEXT", k, v) && k == "TEXT" && v.empty(), "TEXT with nothing");
+    ck(!parseBody("SHOWX y", k, v), "SHOWX is not SHOW");
+    ck(!parseBody("HELLO", k, v), "unknown body refused");
+    ck(topicBase("C201", "E1", 99.7e6) == "/topic/fm/ce1/c201/09970", "BBC Radio 1 99.7 C201 E1 → /topic/fm/ce1/c201/09970 (" + topicBase("C201", "E1", 99.7e6) + ")");
+    ck(topicBase("c3e0", "e1", 106.2e6) == "/topic/fm/ce1/c3e0/10620", "106.2 MHz → 10620");
+    ck(topicBase("C201", "", 99.7e6).empty() && topicBase("C20", "E1", 99.7e6).empty() && topicBase("C2G1", "E1", 99.7e6).empty(),
+       "missing / bad PI or ECC → empty");
+    ck(encodeSubscribe(3, "/topic/fm/ce1/c201/09970/image") == "SUBSCRIBE\nid:3\ndestination:/topic/fm/ce1/c201/09970/image\nack:auto\n\n" + NUL,
+       "SUBSCRIBE frame");
+    ck(encodeUnsubscribe(3, "/d") == "UNSUBSCRIBE\nid:3\ndestination:/d\n\n" + NUL, "UNSUBSCRIBE frame");
+    ck(encodeConnect("h").rfind("CONNECT\naccept-version:1.0,1.1,1.2\nhost:h\n", 0) == 0 && encodeConnect("h").back() == '\0', "CONNECT frame");
+    ck(cleanUrl("https://a/b.jpg") == "https://a/b.jpg" && cleanUrl("http://a/b.jpg") == "http://a/b.jpg", "cleanUrl keeps http(s)");
+    ck(cleanUrl("javascript:alert(1)").empty() && cleanUrl("https://a/b c").empty() && cleanUrl("https://a/\"x").empty(),
+       "cleanUrl refuses other schemes, spaces, quotes");
+    ck(cleanText("  a\tb\r\n  c  ") == "a b c", "cleanText folds controls/space");
+    std::string longUtf8;
+    for (int i = 0; i < 200; ++i) longUtf8 += "\xC3\xA9";   // é ×200 = 400 bytes
+    const std::string ct = cleanText(longUtf8);
+    ck(ct.size() == 300 && ((unsigned char)ct[ct.size() - 2] == 0xC3), "cleanText caps at 300 bytes on a UTF-8 boundary");
+}
+
+static void testRegistry() {
+    std::printf("subscription counting\n");
+    Registry r;
+    const int a = r.acquire("bbc:61613", "/t/a/image");
+    ck(a > 0, "first holder → SUBSCRIBE");
+    ck(r.acquire("bbc:61613", "/t/a/image") == 0, "second holder of the same topic → nothing to send");
+    const int b = r.acquire("bbc:61613", "/t/b/image");
+    ck(b > 0 && b != a && r.topicsOn("bbc:61613") == 2, "a second topic on the same connection");
+    ck(r.release("bbc:61613", "/t/a/image") == 0, "one of two holders lets go → still subscribed");
+    ck(r.release("bbc:61613", "/t/a/image") == a, "last holder lets go → UNSUBSCRIBE its id");
+    ck(r.release("bbc:61613", "/t/a/image") == 0, "an extra release is harmless");
+    ck(r.topicsOn("bbc:61613") == 1, "one topic left");
+    ck(r.release("bbc:61613", "/t/b/image") == b && r.topicsOn("bbc:61613") == 0 && r.hosts().empty(), "empty → the host is gone (close)");
+    const int c = r.acquire("bbc:61613", "/t/a/image");
+    ck(c > 0 && c != a, "a re-subscription takes a fresh id");
+}
+
+// ── a fake broker ──────────────────────────────────────────────────────────────────────────────
+struct Broker {
+    int lfd = -1, port = 0;
+    std::thread th;
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<std::string> log;      // "CONNECT", "SUBSCRIBE <dest>", "UNSUBSCRIBE <dest>", "DISCONNECT", "CLOSE"
+    int cfd = -1;
+    std::atomic<int> accepts{0};
+    void start() {
+        lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+        int one = 1; ::setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = 0;
+        ::bind(lfd, (sockaddr*)&a, sizeof a);
+        ::listen(lfd, 4);
+        socklen_t l = sizeof a; ::getsockname(lfd, (sockaddr*)&a, &l); port = ntohs(a.sin_port);
+        th = std::thread([this] { loop(); });
+    }
+    void note(const std::string& s) { std::lock_guard<std::mutex> lk(m); log.push_back(s); cv.notify_all(); }
+    void send(const std::string& s) { std::lock_guard<std::mutex> lk(m); if (cfd >= 0) (void)!::write(cfd, s.data(), s.size()); }
+    bool waitFor(const std::string& s, int ms = 3000) {
+        std::unique_lock<std::mutex> lk(m);
+        return cv.wait_for(lk, std::chrono::milliseconds(ms), [&] { for (auto& x : log) if (x == s) return true; return false; });
+    }
+    void loop() {
+        for (;;) {
+            const int fd = ::accept(lfd, nullptr, nullptr);
+            if (fd < 0) return;
+            ++accepts;
+            { std::lock_guard<std::mutex> lk(m); cfd = fd; }
+            FrameParser p;
+            char buf[4096];
+            for (;;) {
+                const ssize_t n = ::read(fd, buf, sizeof buf);
+                if (n <= 0) break;
+                p.feed(buf, (size_t)n);
+                Frame f;
+                while (p.next(f)) {
+                    if (f.command == "CONNECT") {
+                        note("CONNECT");
+                        send("CONNECTED\nversion:1.2\nheart-beat:0,0\n\n" + NUL);
+                    } else if (f.command == "SUBSCRIBE") {
+                        const std::string d = f.header("destination");
+                        note("SUBSCRIBE " + d);
+                        // ★ as the real brokers do: the last value straight after SUBSCRIBE
+                        const std::string body = d.size() > 6 && d.substr(d.size() - 6) == "/image" ? "SHOW https://img/" + d.substr(10, 8) + ".jpg"
+                                                                                                    : "TEXT show on " + d.substr(10, 8);
+                        send("MESSAGE\ndestination:" + d + "\nmessage-id:1\nsubscription:" + f.header("id") + "\n\n" + body + NUL + "\n");
+                    } else if (f.command == "UNSUBSCRIBE") note("UNSUBSCRIBE " + f.header("destination"));
+                    else if (f.command == "DISCONNECT") note("DISCONNECT");
+                }
+            }
+            { std::lock_guard<std::mutex> lk(m); cfd = -1; }
+            ::close(fd);
+            note("CLOSE");
+        }
+    }
+};
+
+struct Got { std::string who; uint64_t cookie; std::string img, text; };
+static std::mutex gm;
+static std::condition_variable gcv;
+static std::vector<Got> got;
+static bool waitGot(uint64_t cookie, const std::string& img, const std::string& text, int ms = 3000) {
+    std::unique_lock<std::mutex> lk(gm);
+    return gcv.wait_for(lk, std::chrono::milliseconds(ms), [&] {
+        for (auto& g : got) if (g.cookie == cookie && g.img == img && g.text == text) return true;
+        return false;
+    });
+}
+
+static void testService() {
+    std::printf("the service, against a fake broker\n");
+    Broker b; b.start();
+    std::atomic<int> resolves{0};
+    const std::string hp = "127.0.0.1:" + std::to_string(b.port);
+    setResolver([&](const std::string& pi, const std::string& ecc, double hz, const std::string& iso, std::string& hostPort,
+                    std::string& topic, bool& transient) {
+        ++resolves;
+        transient = false;
+        if (pi == "C999") return false;   // a station with no VIS
+        // ★ an ECC worked out from the country when none is sent (the real resolver uses eccCandidates)
+        const std::string e = ecc.empty() ? (iso == "GB" ? "E1" : "") : ecc;
+        hostPort = hp; topic = topicBase(pi, e, hz);
+        return !topic.empty();
+    });
+    setTimings(400, 200);
+    setSink([](const std::string& who, uint64_t cookie, const std::string& img, const std::string& text) {
+        std::lock_guard<std::mutex> lk(gm); got.push_back(Got{who, cookie, img, text}); gcv.notify_all();
+    });
+
+    watch("tef", 1, "C201", "E1", 99.7e6, "GB");
+    ck(b.waitFor("SUBSCRIBE /topic/fm/ce1/c201/09970/image") && b.waitFor("SUBSCRIBE /topic/fm/ce1/c201/09970/text"),
+       "tune: one connection, image + text subscribed");
+    ck(waitGot(1, "https://img/ce1/c201.jpg", "show on ce1/c201"), "the broker's last value reaches the page at once");
+    b.send("MESSAGE\ndestination:/topic/fm/ce1/c201/09970/text\nmessage-id:2\n\nTEXT Greg James" + NUL);
+    ck(waitGot(1, "https://img/ce1/c201.jpg", "Greg James"), "a live TEXT change");
+    b.send("MESSAGE\ndestination:/topic/fm/ce1/c201/09970/image\nmessage-id:3\n\nSHOW javascript:alert(1)" + NUL);
+    ck(waitGot(1, "", "Greg James"), "a non-http SHOW is dropped (image cleared, never relayed)");
+
+    // the ECC arrives later for the same station: no resubscribe, the value repeats for the (same) cookie
+    watch("tef", 1, "C201", "", 99.7e6, "GB");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    int subs = 0;
+    { std::lock_guard<std::mutex> lk(b.m); for (auto& x : b.log) if (x.rfind("SUBSCRIBE /topic/fm/ce1/c201", 0) == 0) ++subs; }
+    ck(subs == 2, "same station, ECC from the country → no second SUBSCRIBE (" + std::to_string(subs) + ")");
+
+    // retune to another station on the same broker
+    watch("tef", 2, "C202", "E1", 89.1e6, "GB");
+    ck(b.waitFor("SUBSCRIBE /topic/fm/ce1/c202/08910/image") && b.waitFor("UNSUBSCRIBE /topic/fm/ce1/c201/09970/image") &&
+       b.waitFor("UNSUBSCRIBE /topic/fm/ce1/c201/09970/text"), "retune: new station subscribed, old one unsubscribed");
+    ck(waitGot(2, "https://img/ce1/c202.jpg", "show on ce1/c202"), "the new station's value, under the new cookie");
+    ck(b.accepts.load() == 1, "the one connection was shared across the retune");
+
+    // a station with no VIS, twice: one lookup
+    const int before = resolves.load();
+    watch("tef", 3, "C999", "E1", 95.8e6, "GB");
+    ck(b.waitFor("UNSUBSCRIBE /topic/fm/ce1/c202/08910/image"), "tuned to a station with no VIS → the last one unsubscribed");
+    ck(b.waitFor("DISCONNECT") && b.waitFor("CLOSE", 2000), "nothing left → DISCONNECT and close after the grace");
+    watch("tef", 4, "C201", "E1", 99.7e6, "GB");
+    ck(waitGot(4, "https://img/ce1/c201.jpg", "show on ce1/c201"), "back to Radio 1 → reconnects, value at once");
+    watch("tef", 5, "C999", "E1", 95.8e6, "GB");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    ck(resolves.load() - before == 1, "no-VIS station resolved once, Radio 1 from the cache (" + std::to_string(resolves.load() - before) + " lookups)");
+
+    // a broker that drops the connection → reconnect + resubscribe
+    watch("tef", 6, "C201", "E1", 99.7e6, "GB");
+    ck(waitGot(6, "https://img/ce1/c201.jpg", "show on ce1/c201"), "Radio 1 again");
+    const int acc = b.accepts.load();
+    { std::lock_guard<std::mutex> lk(b.m); if (b.cfd >= 0) ::shutdown(b.cfd, SHUT_RDWR); }
+    for (int i = 0; i < 40 && b.accepts.load() == acc; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ck(b.accepts.load() == acc + 1, "dropped by the broker → reconnected after the backoff");
+
+    // stop
+    watch("tef", 7, "", "", 0, "");
+    ck(b.waitFor("UNSUBSCRIBE /topic/fm/ce1/c201/09970/text"), "stop → unsubscribed");
+    shutdown();
+    ::shutdown(b.lfd, SHUT_RDWR); ::close(b.lfd);
+    b.th.join();
+}
+
+int main() {
+    testParser();
+    testBodies();
+    testRegistry();
+    testService();
+    std::printf("\n%d passed, %d failed\n", passes, fails);
+    return fails ? 1 : 0;
+}

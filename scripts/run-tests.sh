@@ -625,6 +625,8 @@ deps_for() {
     test-time-decoder|test-tdf)  echo "android/app/src/main/cpp/decoders/time_decoder.cpp" ;;
     test-radiodns-ecc)  echo "$SRC/radiodns.cpp $SRC/proc.cpp" ;;
     test-radiodns-name) echo "$SRC/radiodns.cpp $SRC/proc.cpp" ;;
+    # ★★ 12-08 RadioVIS (programme image + NOW text over STOMP): frames, topics, counting, and the service on a fake broker
+    test-radiovis)      echo "$SRC/radiovis.cpp $SRC/radiodns.cpp $SRC/proc.cpp -lpthread" ;;
     test-geoip)         echo "$SRC/geoip.cpp $SRC/proc.cpp" ;;
     test-asndb)         echo "$SRC/asndb.cpp $SRC/proc.cpp" ;;
     test-moveloc)       echo "$SRC/moveloc.cpp $SRC/proc.cpp" ;;

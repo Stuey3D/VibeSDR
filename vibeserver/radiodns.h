@@ -121,4 +121,15 @@ void setFetcher(FetchFn fn);
 bool fetchIsBinarySafe();
 std::string httpGetRaw(const std::string& url);
 
+/** ★★ THE BUILDING BLOCKS, for RadioVIS (radiovis.cpp, 12-08): its broker is found from the SAME CNAME as the logo's SPI
+ *  host, under a different SRV name (_radiovis._tcp). Exposed rather than copied — the FQDN rule (10 kHz units, the GCC
+ *  is nibble + ECC) is the part that was got wrong once already.
+ *  fmFqdn: <freq>.<pi>.<gcc>.fm.radiodns.org, empty when a part is missing.
+ *  cnameOf / srvOf: DoH lookups, uncached ("host:port" for srvOf), empty on none or failure.
+ *  lastQueryTransient: the last lookup ON THIS THREAD failed for want of an answer, not because there is none. */
+std::string fmFqdn(const std::string& piHex, const std::string& ecc, double freqHz);
+std::string cnameOf(const std::string& fqdn);
+std::string srvOf(const std::string& name);
+bool lastQueryTransient();
+
 }  // namespace vsradiodns

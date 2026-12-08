@@ -6946,6 +6946,12 @@ static LocalSdrShim::GeoIpFn       g_vsGeoIpFn;
  *  beside its setter, because the ENDPOINT that reads it is thousands of lines above that. */
 static LocalSdrShim::StationLogoFn g_vsStationLogoFn;
 static LocalSdrShim::StationNameFn g_vsStationNameFn;   // ★ see setStationNameHandler
+/** ★★ 12-08 RadioVIS (setProgInfoWatcher): the daemon's watcher, and the one answer slot — the TEF's tuned station's
+ *  programme image + NOW text. `g_progGen` names the station the slot is for; an answer for another is dropped. */
+static LocalSdrShim::ProgInfoWatchFn g_vsProgWatchFn;   // ★ guarded by g_vsConfigMtx
+static std::mutex  g_progMtx;
+static uint64_t    g_progGen = 0;                        // ★ these four under g_progMtx
+static std::string g_progImg, g_progText, g_progSrc;
 static LocalSdrShim::DabLogoFn     g_vsDabLogoFn;
 static LocalSdrShim::LogoCacheClearFn g_vsLogoClearFn;
 static LocalSdrShim::AsnFn         g_vsAsnFn;
@@ -26366,6 +26372,42 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     double tefStatusAt = 0, tefRdsAt = 0;
     int tefFmSig = -1;                    ///< the five FM keys' state last told to the pages (onTefState)
     std::string tefLastRds;
+    /* ══ ★★ 12-08 RADIOVIS: the programme image + NOW text for the tuned station (vibeserver/radiovis.h, through
+     *  setProgInfoWatcher). Asked for only while somebody is listening, on FM, with a PI — and not while a scan or the DX
+     *  log steps the dial. A new station (or none) empties the slot AT ONCE, so the last station's picture never shows
+     *  under the next; the answer rides `tefRds` as "prog" (the page's Advanced RDS box). Serial thread only. */
+    std::string tefProgKey_, tefProgEcc_;   ///< the station (khz|pi) and ECC the watcher was last told; "" = none
+    std::mutex tefRejoinMtx_;
+    std::vector<std::pair<std::weak_ptr<net::Socket>, double>> tefRejoin_;   ///< joiners owed a second tefRds (see tefRdsJoined)
+    void tefProgTick(const tef::TefState& st, bool listening) {
+        int pi, ecc;
+        { std::lock_guard<std::mutex> lk(rdsS.rdsMtx); pi = rdsS.rdsPi; ecc = rdsS.rdsEcc; }
+        char piHex[8] = "", eccHex[8] = "";
+        std::string key;
+        if (listening && st.fm && st.linkUp && st.khz > 0 && pi >= 0 && !g_fmScanActive.load() && !dxRunning_.load()) {
+            std::snprintf(piHex, sizeof piHex, "%04X", (unsigned)pi & 0xFFFF);
+            key = std::to_string(st.khz) + "|" + piHex;
+            if (ecc > 0) std::snprintf(eccHex, sizeof eccHex, "%02X", (unsigned)ecc & 0xFF);
+        }
+        if (key == tefProgKey_ && eccHex == tefProgEcc_) return;
+        uint64_t gen;
+        {
+            std::lock_guard<std::mutex> lk(g_progMtx);
+            if (key != tefProgKey_) { ++g_progGen; g_progImg.clear(); g_progText.clear(); g_progSrc.clear(); }
+            gen = g_progGen;
+        }
+        tefProgKey_ = key; tefProgEcc_ = eccHex;
+        LocalSdrShim::ProgInfoWatchFn fn;
+        { std::lock_guard<std::mutex> lk(g_vsConfigMtx); fn = g_vsProgWatchFn; }
+        if (fn) fn(key.empty() ? 0 : gen, key.empty() ? std::string() : std::string(piHex), eccHex, (double)st.khz * 1000.0);
+    }
+    /** ★ A joiner gets tefRds at once (sendHwInfo's tail) — but the page draws the programme image from a chunk it fetches
+     *  on a TEF (lazy/tefRadioVis.ts), which is usually still on its way then; tefRds goes out only when it changes, so a
+     *  station with steady RDS would leave the joiner without it. One more tefRds 3 s later, only when there is a "prog". */
+    void tefRdsJoined(const std::shared_ptr<net::Socket>& sock) {
+        std::lock_guard<std::mutex> lk(tefRejoinMtx_);
+        if (tefRejoin_.size() < 64) tefRejoin_.emplace_back(sock, nowSecs() + 3.0);
+    }
     static void tefCbPs(void* ctx, uint16_t pi, const char* s) {
         auto* I = static_cast<Impl*>(ctx);
         int ecc;
@@ -26503,6 +26545,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             jsonEscape(ps).c_str(), jsonEscape(rt).c_str(), pi, ecc, pty, jsonEscape(ptyn).c_str(), tp, ta, ms, di, ctMin, ctOff,
             jsonEscape(title).c_str(), jsonEscape(artist).c_str(), jsonEscape(lps).c_str(), af.c_str(), ber);
         j += b;
+        // ★★ 12-08 RadioVIS for this station (tefProgTick) — present only when there is something to show
+        {
+            std::lock_guard<std::mutex> lk(g_progMtx);
+            if (!g_progImg.empty() || !g_progText.empty()) {
+                j.pop_back();
+                j += ",\"prog\":{\"img\":\"" + jsonEscape(g_progImg) + "\",\"text\":\"" + jsonEscape(g_progText) +
+                     "\",\"src\":\"" + jsonEscape(g_progSrc) + "\"}}";
+            }
+        }
         return j;
     }
     void sendTefRds(const std::shared_ptr<net::Socket>& sock, const std::string& both) {
@@ -26588,11 +26639,26 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ RDS: looked at twice a second, sent only when it changed.
         if (t - tefRdsAt >= 0.5 || (what & tef::TefSource::kFreq)) {
             tefRdsAt = t;
+            const auto clients = allSpecClients();
+            bool listening = false;
+            for (auto& c : clients) if (c && c->isOpen()) { listening = true; break; }
+            tefProgTick(st, listening);   // ★ 12-08 RadioVIS: follow the tuned station (or stop) — before the RDS goes out
             const std::string r = tefRdsJson();
             if (r != tefLastRds) {
                 tefLastRds = r;
-                if (!r.empty()) for (auto& c : allSpecClients()) if (c && c->isOpen()) sendTefRds(c, r);
+                if (!r.empty()) for (auto& c : clients) if (c && c->isOpen()) sendTefRds(c, r);
             }
+            std::vector<std::shared_ptr<net::Socket>> owed;
+            {
+                std::lock_guard<std::mutex> lk(tefRejoinMtx_);
+                for (auto it = tefRejoin_.begin(); it != tefRejoin_.end();) {
+                    if (t < it->second) { ++it; continue; }
+                    if (auto sp = it->first.lock()) owed.push_back(sp);
+                    it = tefRejoin_.erase(it);
+                }
+            }
+            if (!r.empty() && r.find("\"prog\":") != std::string::npos)
+                for (auto& c : owed) if (c->isOpen()) sendTefRds(c, r);
         }
     }
     /* ══ ★★ A TEF STEPS THE BAND ITSELF — one channel at a time (it has no IQ to sweep). Shared by the owner's FM SCAN
@@ -31642,7 +31708,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 #endif
 #if VIBE_HAVE_TEF
         // ★★ A TEF's state and its RDS straight after, so a joiner's dial and readout are filled at once.
-        if (useTef()) { sendText(sock, tefStatusJson()); const std::string r = tefRdsJson(); if (!r.empty()) sendTefRds(sock, r); }
+        if (useTef()) { sendText(sock, tefStatusJson()); const std::string r = tefRdsJson(); if (!r.empty()) sendTefRds(sock, r); tefRdsJoined(sock); }
 #endif
     }
 
@@ -54497,6 +54563,15 @@ void LocalSdrShim::setStationLogoHandler(StationLogoFn fn) {
 void LocalSdrShim::setStationNameHandler(StationNameFn fn) {
     std::lock_guard<std::mutex> lk(g_vsConfigMtx);
     g_vsStationNameFn = std::move(fn);
+}
+void LocalSdrShim::setProgInfoWatcher(ProgInfoWatchFn fn) {
+    std::lock_guard<std::mutex> lk(g_vsConfigMtx);
+    g_vsProgWatchFn = std::move(fn);
+}
+void LocalSdrShim::pushProgInfo(uint64_t gen, const std::string& img, const std::string& text, const std::string& src) {
+    std::lock_guard<std::mutex> lk(g_progMtx);
+    if (gen == 0 || gen != g_progGen) return;   // ★ an answer for a station the dial has left
+    g_progImg = img; g_progText = text; g_progSrc = (img.empty() && text.empty()) ? std::string() : src;
 }
 
 /** ★★★ See the call in bmLearn: the name for a station whose own text can never settle. Runs the
