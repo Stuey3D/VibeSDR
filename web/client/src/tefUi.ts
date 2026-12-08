@@ -311,8 +311,7 @@ body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
 #tefView .tefTop{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-#tefView .tefFreq{font:600 clamp(28px,5vw,54px)/1 var(--mono,ui-monospace,monospace);color:var(--freq);letter-spacing:.02em}
-#tefView .tefFreq small{font-size:.42em;color:var(--unit);margin-left:.3em}
+#tefView.vtsOn .tefTop,#tefView.vtsOn .tefRt{display:none}
 #tefView .tefPs{font:600 clamp(20px,3.4vw,38px)/1 var(--mono,ui-monospace,monospace);color:var(--tef-ps,var(--btn-active-tx));min-width:8ch;white-space:pre}
 #tefView .tefChips{display:flex;gap:6px;flex-wrap:wrap}
 #tefView .chip{border:1px solid var(--btn-border);border-radius:4px;padding:2px 6px;font:600 11px ui-monospace,monospace;color:var(--text-dim)}
@@ -386,13 +385,16 @@ function fitAboveDeck() {
   const wrap = root.parentElement;
   if (!wrap) return;
   const wr = wrap.getBoundingClientRect();
-  let top = wr.bottom;
+  let top = wr.bottom, vtsOn = false;
   for (const id of ['vts', 'mcard']) {
     const e = document.getElementById(id);
     if (!e || e.hidden) continue;
     const r = e.getBoundingClientRect();
-    if (r.height > 0 && r.width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') top = Math.min(top, r.top);
+    if (r.height > 0 && r.width > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden') { top = Math.min(top, r.top); if (id === 'vts') vtsOn = true; }
   }
+  // ★★ Stuart 12-08: the VTS already shows the station name, radiotext, TP / TA and RDS (the deck: FM, ST, the S-meter) —
+  //    while it is up, the view's own name + chips row and radiotext line are duplicates: hidden, the room goes to the analyser
+  root.classList.toggle('vtsOn', vtsOn);
   root.style.bottom = `${Math.max(0, Math.round(wr.bottom - top + 6))}px`;
   if (!deckRo && typeof ResizeObserver !== 'undefined') {
     deckRo = new ResizeObserver(() => fitAboveDeck());
@@ -869,51 +871,41 @@ function drawSa(now: number, dt: number) {
       else if (now - pkAt[ch][i] > 900) pk[ch][i] = Math.max(SA_FLOOR, pk[ch][i] - ((SA_TOP - SA_FLOOR) / 2.2) * dt);
     }
   }
-  // ── the L / R level meters, across the top ──
-  const lvRowH = 15, lvGap = 6, lvTop = 4, lvLab = 18;
-  const lvW = w - 16 - lvLab - 40;
-  const lvSegW = lvW / LV_SEGS;
+  // ── the L / R level meters (Stuart 12-08): ONE row over the two banks — L fills from the left edge over LEFT, R from
+  //    the right edge over RIGHT, full scale MEETING IN THE MIDDLE. Two rows + their own scale cost the analyser ~60 px.
+  const gap = 24, labH = 18, lvTop = 3, lvRowH = 12;
+  const bankW = (w - gap - 16) / 2;
+  const lvSegW = bankW / LV_SEGS, lvFill = Math.max(2, lvSegW * 0.72), lvScale = lvTop + lvRowH + 11;
+  const lvX = (ch: number, f: number) => (ch ? w - 8 - f * bankW : 8 + f * bankW);   // f: 0 = the floor, 1 = 0 dBFS
+  g.font = '10px ui-monospace,monospace';
   for (let ch = 0; ch < 2; ch++) {
     const v = an ? Math.max(LV_FLOOR, Math.min(LV_TOP, peakDb(ch ? an.r : an.l))) : LV_FLOOR;
     lv[ch] = v > lv[ch] ? v : Math.max(v, lv[ch] - ((LV_TOP - LV_FLOOR) / 0.45) * dt);
     if (lv[ch] >= lvPk[ch]) { lvPk[ch] = lv[ch]; lvPkAt[ch] = now; }
     else if (now - lvPkAt[ch] > 1200) lvPk[ch] = Math.max(LV_FLOOR, lvPk[ch] - ((LV_TOP - LV_FLOOR) / 2.5) * dt);
-    const y = lvTop + ch * (lvRowH + lvGap);
-    g.fillStyle = `rgba(${ir},${ig},${ib},0.8)`; g.font = '600 11px ui-monospace,monospace'; g.textAlign = 'left';
-    g.fillText(ch ? 'R' : 'L', 8, y + lvRowH - 3);
     const lit = Math.round(((lv[ch] - LV_FLOOR) / (LV_TOP - LV_FLOOR)) * LV_SEGS);
     const pseg = Math.round(((lvPk[ch] - LV_FLOOR) / (LV_TOP - LV_FLOOR)) * LV_SEGS) - 1;
-    for (let sgi = 0; sgi < LV_SEGS; sgi++) {
-      const x = 8 + lvLab + sgi * lvSegW;
-      g.fillStyle = segColour(sgi / (LV_SEGS - 1), sgi < lit);
-      g.fillRect(x, y, Math.max(2, lvSegW * 0.72), lvRowH);
-    }
+    const segX = (k: number) => (ch ? lvX(1, k / LV_SEGS) - lvFill : lvX(0, k / LV_SEGS));
+    for (let k = 0; k < LV_SEGS; k++) { g.fillStyle = segColour(k / (LV_SEGS - 1), k < lit); g.fillRect(segX(k), lvTop, lvFill, lvRowH); }
     // ★ the peak-hold cap, as the analyser's: held ~1.2 s, then falls; the palette's top colour
-    if (pseg >= 0 && pseg >= lit - 1) {
-      g.fillStyle = capColour();
-      g.fillRect(8 + lvLab + Math.min(LV_SEGS - 1, pseg) * lvSegW, y, Math.max(2, lvSegW * 0.72), lvRowH);
-    }
+    if (pseg >= 0 && pseg >= lit - 1) { g.fillStyle = capColour(); g.fillRect(segX(Math.min(LV_SEGS - 1, pseg)), lvTop, lvFill, lvRowH); }
+    // the scale under it: the bank's name at its outer end, the dB marks running in to 0 in the middle
+    g.fillStyle = `rgba(${ir},${ig},${ib},0.75)`; g.textAlign = ch ? 'right' : 'left';
+    g.fillText(ch ? 'RIGHT' : 'LEFT', lvX(ch, 0), lvScale);
+    g.fillStyle = `rgba(${ir},${ig},${ib},0.55)`; g.textAlign = 'center';
+    for (const d of [-36, -24, -12, -6]) g.fillText(String(d), lvX(ch, (d - LV_FLOOR) / (LV_TOP - LV_FLOOR)), lvScale);
   }
-  g.fillStyle = `rgba(${ir},${ig},${ib},0.6)`; g.font = '10px ui-monospace,monospace'; g.textAlign = 'center';
-  for (const d of [-48, -36, -24, -12, -6, 0]) {
-    const x = 8 + lvLab + ((d - LV_FLOOR) / (LV_TOP - LV_FLOOR)) * lvW;
-    g.fillText(String(d), Math.min(w - 12, x), lvTop + 2 * lvRowH + lvGap + 12);
-  }
-  const saTop = lvTop + 2 * lvRowH + lvGap + 22;
-  // two banks, LEFT | RIGHT
-  const gap = 24, labH = 18, chanH = saTop + 16;
-  const bankW = (w - gap - 16) / 2;
+  g.fillText('0', w / 2, lvScale);
+  const saTop = lvScale + 4;
   const n = SA_BANDS.length;
   const colW = bankW / n;
   const barW = Math.max(3, colW * 0.68);
-  const top = chanH + 4, bottom = h - labH;
+  const top = saTop + 2, bottom = h - labH;
   const segH = (bottom - top) / SA_SEGS;
   const segFill = Math.max(1.5, segH * 0.72);
   g.font = '600 10px ui-monospace,monospace'; g.textAlign = 'center';
   for (let ch = 0; ch < 2; ch++) {
     const x0 = 8 + ch * (bankW + gap);
-    g.fillStyle = `rgba(${ir},${ig},${ib},0.75)`;
-    g.textAlign = 'left'; g.fillText(ch ? 'RIGHT' : 'LEFT', x0, saTop + 10); g.textAlign = 'center';
     for (let i = 0; i < n; i++) {
       const cx = x0 + i * colW + (colW - barW) / 2;
       const lit = Math.round(((lvl[ch][i] - SA_FLOOR) / (SA_TOP - SA_FLOOR)) * SA_SEGS);
