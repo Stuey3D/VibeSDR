@@ -299,7 +299,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     for (const e of byChan.get(k)!) {
       const n = Number(e.timesHeard) || 1;
       const name = (e.ps || '').trim() || `PI: ${e.pi}`;
-      list.push({ hz: k * 1e5, name, prio: 1, src: 'rds', tag: e.class === 'local' ? '(Local)' : `(DX heard ${n} time${n === 1 ? '' : 's'})` });
+      list.push({ hz: k * 1e5, name, prio: 1, src: 'rds', tag: tefDxTag(e.class, n) });
     }
   }
   // ★★ the DX Log's verdicts: tag the station on that channel, or add it when nothing else names it
@@ -308,7 +308,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     const hz = (Number(e.freqKhz) || 0) * 1000;
     if (!(hz > 0) || !inBand(hz) || (e.class !== 'dx' && e.class !== 'local')) continue;
     const n = Number(e.timesHeard) || 1;
-    const tag = e.class === 'local' ? '(Local)' : `(DX heard ${n} time${n === 1 ? '' : 's'})`;
+    const tag = tefDxTag(e.class, n);
     const tol = hz >= 30e6 ? 20000 : 1000;
     const had = list.find((x) => Math.abs(x.hz - hz) <= tol && x.prio < 3);
     if (had) { if (!had.tag || e.class === 'dx') had.tag = tag; }
@@ -321,14 +321,17 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
 }
 
 /** The dial's corner: "DX Log learning locals · DX ready in 21 h" while the first day builds the baseline, then the counts. */
+/** ★ 12-08 (Stuart: "(L)" / "(DX 4)" — the long "(Local)" / "(DX heard 4 times)" made the labels too wide); the dial's
+ *  foot carries the key (tefDxStatusText). */
+const tefDxTag = (cls: string | undefined, n: number) => (cls === 'local' ? '(L)' : `(DX ${n})`);
 export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number }, nowMs: number): string {
   if (dx.bootstrap) {
     const left = dx.ends - (dx.now + (nowMs - dx.at) / 1000);
     const h = Math.max(1, Math.ceil(left / 3600));
-    return left > 0 ? `DX Log learning locals · DX ready in ${h} h` : 'DX Log learning locals · DX ready soon';
+    return `(L) local · DX Log learning, DX ${left > 0 ? `in ${h} h` : 'soon'}`;
   }
-  const nDx = dx.entries.filter((e) => e.class === 'dx').length, lo = dx.entries.filter((e) => e.class === 'local').length;
-  return `DX Log · ${nDx} DX · ${lo} local`;
+  // ★ 12-08 the KEY to the labels' tags (Stuart: "a little legend … word it better and more compact")
+  return '(L) local · (DX n) DX, heard in n scans';
 }
 
 export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number; band: TefBand | null }
