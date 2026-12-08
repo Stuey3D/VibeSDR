@@ -201,9 +201,10 @@ function FmdxDial({ freqHz, loHz, hiHz, stations, onTune, theme, height = 158, v
         onLayout={onLayout}
         style={[styles.wrap, { height, backgroundColor: FACE, borderColor: t.barBorder }]}
       >
-        {/* ★★ 12-08 the band snapshot: rising from the bottom edge, up to just under the MHz figures — the layer UNDER the dial */}
+        {/* ★★ 12-08 the band snapshot: FULL HEIGHT of the dial (Stuart: "a higher space to grow to really show the difference
+            between say flex and heart"), from the bottom edge to the top — the layer UNDER the scale, names and needle */}
         {w > 0 && bars && bars.length > 0 && (() => {
-          const top = SCALE_Y + Math.round(26 * k), room = Math.max(1, height - 2 - top);
+          const top = Math.round(4 * k), room = Math.max(1, height - 2 - top);
           const bw = Math.max(1, Math.min(12, (100_000 / vSpan) * w * 0.6));
           return bars.map((b) => {
             const px = x(b.hz);

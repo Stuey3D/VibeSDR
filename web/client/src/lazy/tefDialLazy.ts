@@ -21,12 +21,16 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
   if (!f || !f.bars.length) return null;
   const x = (hz: number) => ((hz - lo) / (hi - lo)) * w;
   const bw = Math.max(1, Math.min(14, (f.stepHz / (hi - lo)) * w * 0.6));
-  const top = 22, room = scaleY - top;
+  /* ★★ 12-08 (Stuart: "the bars should be full height of the dial with the dial/vfo/stations overlaid above it … a higher
+   *  space to grow to really show the difference between say flex and heart"): from the dial's BOTTOM edge to just under
+   *  the footnote, behind the scale, names and needle (they carry the layer shadow). */
+  const h = (g.canvas as HTMLCanvasElement).clientHeight || scaleY / 0.62;
+  const top = 22, base = h - 1, room = Math.max(1, base - top);
   const [r, gg, bb] = rgb;
   for (const bar of f.bars) {
     const bh = Math.max(1, bar.frac * room);
     g.fillStyle = `rgba(${r},${gg},${bb},${(bar.live ? 0.95 : bar.stale ? 0.22 : 0.6) * bar.edge})`;   // ★ edge: the fade at a cut-off end
-    g.fillRect(Math.round(x(bar.hz) - bw / 2), scaleY - bh, Math.max(1, Math.round(bw)), bh);
+    g.fillRect(Math.round(x(bar.hz) - bw / 2), base - bh, Math.max(1, Math.round(bw)), bh);
   }
   g.shadowColor = 'rgba(0,0,0,0.9)'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
   return f.foot;
