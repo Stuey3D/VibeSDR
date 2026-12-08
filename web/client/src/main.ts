@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow, tefStereoLit } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -9425,7 +9425,7 @@ let rdsStereo = false;
  *  dabServiceStereo, shared with the app), never the FM pilot's, which stayed lit from the last FM
  *  station on a mono DAB service (Stuart, 2026-10-01). Off while the service is not yet known. */
 function syncStereoLight() {
-  $('mStereo').classList.toggle('on', dabOn ? dabServiceStereo(dabState) : rdsStereo);
+  $('mStereo').classList.toggle('on', dabOn ? dabServiceStereo(dabState) : tefActive() ? tefStereoLit(rdsStereo) : rdsStereo);
 }
 /** performance.now() when the listener last picked a DAB service; 0 once it has been heard. */
 let dabPickedAt = 0;

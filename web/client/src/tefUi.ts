@@ -830,6 +830,10 @@ function peakDb(a: AnalyserNode): number {
  *  on above −24 dB for ~1 s, off below −34 dB. Measured in the page (the analysers the meters already read): no server cost. */
 let sdL: Float32Array<ArrayBuffer> | null = null, sdR: Float32Array<ArrayBuffer> | null = null;
 let sideDb = -99, audioStereo = false, audioStereoAt = 0;
+/* ★★ 12-08 (Stuart: "stereo icon coming on far too early" — 96.0 at 9.6 dBµV, the pilot found, the TEF blended to MONO: L = R
+ *  in the analyser). The pilot alone lights nothing: some separation must reach us too (above −40 dB, off below −46, ~1 s).
+ *  Fully blended, L and R are one signal through two ADC channels — far below that. Silence or no audio: the pilot's word. */
+let audioSep = false, sepAt = 0, sideAt = 0;
 function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
   const n = an.l.fftSize;
   if (!sdL || sdL.length !== n) { sdL = new Float32Array(n); sdR = new Float32Array(n); }
@@ -842,12 +846,21 @@ function measureSide(an: { l: AnalyserNode; r: AnalyserNode }, now: number) {
   const want = audioStereo ? sideDb > -34 : sideDb > -24;
   if (want !== audioStereo) { if (now - audioStereoAt > 1000) { audioStereo = want; audioStereoAt = now; } }
   else audioStereoAt = now;
+  sideAt = now;
+  const sep = audioSep ? sideDb > -46 : sideDb > -40;
+  if (sep !== audioSep) { if (now - sepAt > 1000) { audioSep = sep; sepAt = now; stLight(); } } else sepAt = now;
 }
 /** A real carrier, not noise: the scanner's own test (local_sdr_shim tefDwell — kTefLookDbf / kTefQuietUsn). */
 function carrierOk(st: { level: number; usn: number; carrier: boolean | null }): boolean {
   // ★ the server's verdict, reading by reading (the light follows the stereo — Stuart 12-07); an older server: the same test here
   return st.carrier ?? (st.level >= 10 && st.usn >= 0 && st.usn <= 14);
 }
+/** The deck's stereo light on a TEF: the pilot (on a real carrier) AND separation in the audio, or plainly stereo audio alone. */
+export function tefStereoLit(pilot: boolean): boolean {
+  return audioStereo || (pilot && (audioSep || performance.now() - sideAt > 3000));
+}
+let pilotNow = false;
+function stLight() { document.getElementById('mStereo')?.classList.toggle('on', tefStereoLit(pilotNow)); }
 /** The programme is reaching us in stereo (measured) — the ST chip's second witness. */
 export function tefAudioStereo(): boolean { return audioStereo; }
 function drawSa(now: number, dt: number) {
@@ -976,6 +989,7 @@ export function tefOnStatus(m: Record<string, unknown>) {
   if (!caps) return;
   const prev = st;
   st = parseTefStatus(m);
+  if (st.stereo !== pilotNow) { pilotNow = st.stereo; stLight(); }
   // ★ A drag in progress owns the needle until the receiver catches up.
   if (pendingTuneHz) st.freq = pendingTuneHz;
   if (!prev || prev.freq !== st.freq) { if (prev && Math.abs(prev.freq - st.freq) > 1) rds = null; }
