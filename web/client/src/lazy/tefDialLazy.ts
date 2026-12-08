@@ -89,7 +89,10 @@ export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number
 export function tefDxRun(o: { ok: () => boolean; url: () => string; floorMs: number; got: (d: TefDx) => void }): () => void {
   let last = 0, dead = false;
   const go = async () => {
-    if (dead || !o.ok() || Date.now() - last < o.floorMs || document.hidden) return;
+    // ★★ 12-08 (Stuart: no bars after a reload) the page learns "this server has a DX Log" (hwinfo) AFTER this starts, so
+    //    the first round used to find ok() false and wait the whole 5 minutes. Now it looks every 5 s until it has fetched,
+    //    and then once every 5 minutes as before — never more often (the 11-24 Workers storm).
+    if (dead || !o.ok() || document.hidden || (last > 0 && Date.now() - last < Math.max(o.floorMs, 300_000))) return;
     last = Date.now();
     try {
       const r = await fetch(o.url(), { cache: 'no-store' });
@@ -102,7 +105,7 @@ export function tefDxRun(o: { ok: () => boolean; url: () => string; floorMs: num
     } catch { /* offline — the next round */ }
   };
   void go();
-  const t = window.setInterval(() => { void go(); }, 300_000);
+  const t = window.setInterval(() => { void go(); }, 5_000);
   return () => { dead = true; clearInterval(t); };
 }
 
