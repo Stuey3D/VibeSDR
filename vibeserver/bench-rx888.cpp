@@ -157,6 +157,13 @@ static bool g_alloc = false;  // --alloc: a fresh vector per IQ buffer (the benc
 static bool g_profile = false;// --profile: the converter's time split into convert / half-band / queue copy (single thread only)
 static rx888dsp::Simd g_simd = rx888dsp::Simd::Auto;
 static ThreadClock g_wclk[64]; static std::atomic<int> g_wn{0};
+static int g_fftWorkers = 0;  // ★ rx888-multicore: Channelizer::setParallel workers for the shared FFT (rx-front)
+static ThreadClock g_fclk[64]; static std::atomic<int> g_fn{0};
+static void fftWorkerInit(int i, void*) {
+    char nm[16]; std::snprintf(nm, sizeof nm, "rx-front-w%d", i);
+    if (g_prio) vibeAudioThread(nm); else { name(nm); vibeFlushDenormals(); }
+    g_fclk[i].self(); g_fn.fetch_add(1);
+}
 static void workerInit(int i, void*) {
     char nm[16]; std::snprintf(nm, sizeof nm, "rx-conv-w%d", i);
     if (g_prio) vibeIqThread(nm); else { name(nm); vibeFlushDenormals(); }
@@ -167,6 +174,7 @@ struct Figures {
     double handoff = 0;   // ★ the front end's time posting to (and waking) the listeners, % of a core
     double usb = 0, conv = 0, front = 0, perListener = 0, listeners = 0, process = 0, hottest = 0;
     double workers = 0, workerMax = 0;                 // ★ rx888-multicore: the converter's workers, total and hottest
+    double fWorkers = 0, fWorkerMax = 0;               // ★ the shared FFT's workers
     double pSplit = 0, pFir = 0, pCopy = 0;            // --profile: rx-conv's parts
     double fFft = 0, fCopy = 0, fRow = 0;              // rx-front's parts: the FFT (+ block assembly), the listeners' copy, the waterfall row
     std::string hottestName;
@@ -242,6 +250,8 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
     // ── rx-front ──
     std::thread front([&] {
         if (g_prio) vibeAudioThread("rx-front"); else { name("rx-front"); vibeFlushDenormals(); }
+        g_fn = 0;
+        if (g_fftWorkers > 0) { chan.setParallel(g_fftWorkers, &fftWorkerInit, nullptr); while (g_fn.load() < g_fftWorkers) std::this_thread::yield(); }
         std::vector<float> row((size_t)fftSize);
         const double blockRate = outRate / (double)chan.hop();
         const int decim = std::max(1, (int)std::lround(blockRate / 80.0));
@@ -321,7 +331,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
     });
     // ── rx-usb (paced) ──
     double t0c[16] = {0}, t1c[16] = {0}; double p0 = 0, p1 = 0;
-    double w0c[64] = {0}, w1c[64] = {0};
+    double w0c[64] = {0}, w1c[64] = {0}, f0c[64] = {0}, f1c[64] = {0};
     std::vector<double> l0((size_t)nListeners), l1((size_t)nListeners);
     std::thread usb([&] {
         name("rx-usb");
@@ -334,6 +344,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
                 t0c[0] = cUsb.load(); t0c[1] = cConv.load(); t0c[2] = cFront.load(); t0c[3] = cHand.load(); p0 = pcpu();
                 t0c[4] = cFCopy.load(); t0c[5] = cFRow.load(); t0c[6] = cPSplit.load(); t0c[7] = cPFir.load(); t0c[8] = cPCopy.load();
                 for (int i = 1; i <= g_workers; ++i) w0c[i] = g_wclk[i].read();
+                for (int i = 1; i <= g_fftWorkers; ++i) f0c[i] = g_fclk[i].read();
                 for (int i = 0; i < nListeners; ++i) l0[(size_t)i] = lis[(size_t)i]->cpu.load();
             }
             int idx = -1;
@@ -356,6 +367,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
         t1c[0] = cUsb.load(); t1c[1] = cConv.load(); t1c[2] = cFront.load(); t1c[3] = cHand.load(); p1 = pcpu();
         t1c[4] = cFCopy.load(); t1c[5] = cFRow.load(); t1c[6] = cPSplit.load(); t1c[7] = cPFir.load(); t1c[8] = cPCopy.load();
         for (int i = 1; i <= g_workers; ++i) w1c[i] = g_wclk[i].read();
+        for (int i = 1; i <= g_fftWorkers; ++i) f1c[i] = g_fclk[i].read();
         for (int i = 0; i < nListeners; ++i) l1[(size_t)i] = lis[(size_t)i]->cpu.load();
     });
     usb.join();
@@ -372,6 +384,11 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
         const double p = 100 * (w1c[i] - w0c[i]) / meas;
         F.workers += p; F.workerMax = std::max(F.workerMax, p);
         if (p > F.hottest) { F.hottest = p; F.hottestName = "conv-w"; }
+    }
+    for (int i = 1; i <= g_fftWorkers; ++i) {
+        const double p = 100 * (f1c[i] - f0c[i]) / meas;
+        F.fWorkers += p; F.fWorkerMax = std::max(F.fWorkerMax, p);
+        if (p > F.hottest) { F.hottest = p; F.hottestName = "front-w"; }
     }
     for (int i = 0; i < nListeners; ++i) {
         const double p = 100 * (l1[(size_t)i] - l0[(size_t)i]) / meas;
@@ -401,6 +418,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-kernel") kernel = false;
         else if (a == "--no-batch") g_batch = false;
         else if (a == "--workers" && i + 1 < argc) { const std::string w = argv[++i]; g_workers = w == "auto" ? rx888dsp::defaultWorkers() : std::max(0, std::min(63, std::atoi(w.c_str()))); }
+        else if (a == "--fft-workers" && i + 1 < argc) { const std::string w = argv[++i]; g_fftWorkers = w == "auto" ? rx888dsp::defaultWorkers() : std::max(0, std::min(63, std::atoi(w.c_str()))); }
         else if (a == "--slice" && i + 1 < argc) g_slice = std::max(256, std::atoi(argv[++i]));
         else if (a == "--prio") g_prio = true;
         else if (a == "--alloc") g_alloc = true;
@@ -409,7 +427,7 @@ int main(int argc, char** argv) {
             g_simd = v == "scalar" ? rx888dsp::Simd::Scalar : v == "sse2" ? rx888dsp::Simd::Sse2 : v == "avx2" ? rx888dsp::Simd::Avx2 : v == "neon" ? rx888dsp::Simd::Neon : rx888dsp::Simd::Auto;
             if (!rx888dsp::simdAvailable(g_simd)) g_simd = rx888dsp::Simd::Auto; }
         else { std::printf("bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3] [--no-kernel] [--no-batch]\n"
-                           "            [--workers N|auto] [--slice PAIRS] [--prio] [--alloc] [--profile] [--simd scalar|neon|sse2|avx2]\n"); return 2; }
+                           "            [--workers N|auto] [--fft-workers N|auto] [--slice PAIRS] [--prio] [--alloc] [--profile] [--simd scalar|neon|sse2|avx2]\n"); return 2; }
     }
     if (g_profile && g_workers > 0) { std::printf("--profile times the single-thread stage: use it with --workers 0\n"); return 2;
     }
@@ -473,6 +491,29 @@ int main(int argc, char** argv) {
             }
             std::printf("   %-8d %11.3f ms %13.3f ms %16.1f %%\n", w, bestWall * 1e3, bestCpu * 1e3, 100 * bestCpu * 64.8e6 / xs);
         }
+        // ★ the shared FFT (Channelizer, 32768 points) the same way: one converter buffer (131072 complex = 5⅓ blocks)
+        std::printf("\n== the shared 32768-pt FFT, blocks side by side (Channelizer::setParallel), flat out\n");
+        std::printf("   %-8s %14s %16s %18s\n", "workers", "wall / buffer", "CPU / buffer", "CPU per s @64.8");
+        {
+            const int nc = 131072, reps = 48;
+            std::vector<cf32> iqb((size_t)nc);
+            std::mt19937 rr(7); std::normal_distribution<float> gg(0.f, 0.1f);
+            for (auto& v : iqb) v = cf32(gg(rr), gg(rr));
+            for (int w : wl) {
+                vibedsp::Channelizer ch(32768);
+                if (w > 0) ch.setParallel(w, g_prio ? &fftWorkerInit : nullptr, nullptr);
+                volatile float sinkv = 0;
+                double bestWall = 1e9, bestCpu = 1e9;
+                for (int rep = 0; rep < 6; ++rep) {
+                    const double w0 = wall(), c0 = pcpu();
+                    for (int k = 0; k < reps; ++k) ch.feed(iqb.data(), nc, [&](const cf32* b, int) { sinkv = sinkv + b[5].real(); });
+                    const double dw = (wall() - w0) / reps, dc = (pcpu() - c0) / reps;
+                    if (rep) { bestWall = std::min(bestWall, dw); bestCpu = std::min(bestCpu, dc); }
+                }
+                // a buffer at 64.8 MS/s = 131072 complex at 32.4 MS/s → 247 buffers a second
+                std::printf("   %-8d %11.3f ms %13.3f ms %16.1f %%\n", w, bestWall * 1e3, bestCpu * 1e3, 100 * bestCpu * 32.4e6 / nc);
+            }
+        }
     }
 
     // ── 2. the whole front end in real time ──
@@ -480,6 +521,7 @@ int main(int argc, char** argv) {
     std::printf("   converter: %s, %d worker%s (slice %d pairs)%s%s%s\n", rx888dsp::simdName(g_simd == rx888dsp::Simd::Auto ? rx888dsp::bestSimd() : g_simd),
                 g_workers, g_workers == 1 ? "" : "s", g_slice, g_prio ? ", server thread ranks (--prio)" : "",
                 g_alloc ? ", a fresh IQ vector per buffer (--alloc)" : ", IQ vectors recycled (as the server)", g_profile ? ", --profile" : "");
+    std::printf("   shared FFT: %d worker%s (Channelizer::setParallel)\n", g_fftWorkers, g_fftWorkers == 1 ? "" : "s");
     std::printf("   listener wake: %s\n", g_batch ? "BATCHED (~25 ms a wake — the server since 2026-11-30)" : "every block (--no-batch)");
     std::printf("   %-9s %4s | %7s %7s %8s %8s %9s | %8s %8s | %-9s | %s\n", "ADC rate", "lis", "rx-usb", "rx-conv", "rx-front", "handoff",
                 "per-lis", "process", "hottest", "thread", "drops usb/iq/lis");
@@ -501,6 +543,9 @@ int main(int argc, char** argv) {
                             F.pSplit, F.pFir, F.pCopy, F.conv - F.pSplit - F.pFir - F.pCopy);
             std::printf("   %21s  rx-front = FFT+assembly %.1f%% · listeners' block copy %.1f%% · waterfall row %.1f%%\n", "",
                         F.fFft, F.fCopy, F.fRow);
+            if (g_fftWorkers > 0)
+                std::printf("   %21s  FFT workers ×%d: %.1f%% in all, hottest %.1f%%  → front end total %.1f%%\n", "", g_fftWorkers,
+                            F.fWorkers, F.fWorkerMax, F.front + F.fWorkers);
             std::fflush(stdout);
         }
     }

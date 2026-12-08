@@ -40,6 +40,8 @@
 #include <thread>
 #include <vector>
 
+#include "vibedsp/slice_pool.h"
+
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
 #  include <immintrin.h>
 #  define VIBE_RX_X86 1
@@ -471,108 +473,14 @@ inline std::vector<float> designHalfband(int taps, double beta) {
  * ★★ Workers are created ONCE (start), run at whatever rank `init` gives them (the converter's: vibeIqThread), sleep on
  *  a condition variable between buffers, and run() allocates nothing. No workers (one core, or VIBE_RX888_WORKERS=0)
  *  means the caller runs the original single-thread code path — a one-core host does not pay for the pool. */
-class SlicePool {
-public:
-    using Fn = void (*)(void* ctx, int task, int participant);   // participant: 0 = the caller, 1..N = workers
-    using Init = void (*)(int worker, void* arg);
-    SlicePool() = default;
-    ~SlicePool() { stop(); }
-    SlicePool(const SlicePool&) = delete;
-    SlicePool& operator=(const SlicePool&) = delete;
-
-    void start(int n, Init init = nullptr, void* arg = nullptr) {
-        stop();
-        if (n <= 0) return;
-        quit_ = false;
-        for (int i = 0; i < n; ++i)
-            th_.emplace_back([this, i, init, arg] {
-                if (init) init(i + 1, arg);
-                loop(i + 1);
-            });
-    }
-    void stop() {
-        { std::lock_guard<std::mutex> lk(m_); quit_ = true; }
-        cv_.notify_all();
-        for (auto& t : th_) if (t.joinable()) t.join();
-        th_.clear();
-    }
-    int workers() const { return (int)th_.size(); }
-
-    /** Tasks 0 … n−1 on the caller and the workers; returns once every one has finished. Not re-entrant: one caller. */
-    void run(int n, Fn fn, void* ctx) {
-        if (n <= 0) return;
-        if (th_.empty() || n == 1 || n > 0xFFFF) { for (int t = 0; t < n; ++t) fn(ctx, t, 0); return; }
-        fn_ = fn; ctx_ = ctx;
-        nTasks_.store(n, std::memory_order_relaxed);
-        done_.store(0, std::memory_order_relaxed);
-        uint32_t g;
-        { std::lock_guard<std::mutex> lk(m_);
-          g = ++gen_;
-          claim_.store(((uint64_t)g << 32) | ((uint64_t)n << 16), std::memory_order_release); }
-        cv_.notify_all();
-        int mine = 0;
-        for (int t; (t = claim(g)) >= 0; ++mine) fn(ctx, t, 0);
-        if (mine) { if (done_.fetch_add(mine, std::memory_order_acq_rel) + mine == n) return; }
-        // every task is claimed; wait for the ones still running elsewhere — a short spin (a slice is ~10–100 µs),
-        // then sleep
-        for (int i = 0; i < 4000; ++i) {
-            if (done_.load(std::memory_order_acquire) == n) return;
-            std::this_thread::yield();
-        }
-        std::unique_lock<std::mutex> lk(dm_);
-        dcv_.wait(lk, [&] { return done_.load(std::memory_order_acquire) == n; });
-    }
-
-private:
-    /** The next task of job `g`, or −1 when there is none (or `g` is over). ONE word carries the job's generation, its
-     *  task count and the next index [gen:32 | n:16 | next:16], claimed by CAS — so a worker that wakes late can never
-     *  pair job g's index with job g+1's count (it did, in the first draft: an extra task, done_ overshot, run() hung). */
-    int claim(uint32_t g) {
-        uint64_t t = claim_.load(std::memory_order_acquire);
-        for (;;) {
-            if ((uint32_t)(t >> 32) != g) return -1;
-            const int idx = (int)(t & 0xFFFF), n = (int)((t >> 16) & 0xFFFF);
-            if (idx >= n) return -1;
-            if (claim_.compare_exchange_weak(t, t + 1, std::memory_order_acq_rel, std::memory_order_acquire)) return idx;
-        }
-    }
-    void loop(int me) {
-        uint32_t seen = 0;
-        for (;;) {
-            uint32_t g;
-            { std::unique_lock<std::mutex> lk(m_);
-              cv_.wait(lk, [&] { return quit_ || gen_ != seen; });
-              if (quit_) return;
-              g = seen = gen_; }
-            int mine = 0;
-            for (int t; (t = claim(g)) >= 0; ++mine) fn_(ctx_, t, me);
-            if (mine && done_.fetch_add(mine, std::memory_order_acq_rel) + mine == nTasks_.load(std::memory_order_relaxed)) {
-                std::lock_guard<std::mutex> lk(dm_);
-                dcv_.notify_one();
-            }
-        }
-    }
-    std::vector<std::thread> th_;
-    std::mutex m_, dm_;
-    std::condition_variable cv_, dcv_;
-    bool quit_ = false;
-    uint32_t gen_ = 0;
-    std::atomic<uint64_t> claim_{0};
-    std::atomic<int> nTasks_{0}, done_{0};
-    Fn fn_ = nullptr;
-    void* ctx_ = nullptr;
-};
+using SlicePool = vibedsp::SlicePool;   // ★ vibedsp/slice_pool.h — shared with the Channelizer's parallel FFT
 
 /** ★ The workers a host gets by default: every core but the caller's, at most 3 — so a Pi 5 (4 cores) uses all four.
  *  ★★ THE TRADE-OFF (measured 12-08, M5 Pro, NEON, one 512 KB transfer flat out — bench-rx888): the buffer's WALL time
  *     0.39 ms single → 0.21 (1 worker) → 0.11 (3) → 0.09 (7), its CPU in all 0.39 → 0.41 → 0.42 → 0.47 ms. Past 3 the
  *     latency barely moves (it is ~40× under the 4.05 ms deadline already) while the CPU grows ~10 % more in wake-ups
  *     and idle claims — so 3, not "every core". VIBE_RX888_WORKERS overrides (0 = the single-thread path, ≤ 63). */
-inline int defaultWorkers() {
-    if (const char* e = std::getenv("VIBE_RX888_WORKERS")) { const int v = std::atoi(e); return std::max(0, std::min(63, v)); }
-    const unsigned hc = std::thread::hardware_concurrency();
-    return hc <= 1 ? 0 : (int)std::min(3u, hc - 1);
-}
+inline int defaultWorkers() { return vibedsp::defaultWorkers("VIBE_RX888_WORKERS", 3); }
 
 /** ★★★ THE WHOLE STAGE, streaming: int16 real at fs in, complex float at fs/2 out. Not thread-safe (one per radio,
  *  on the converter thread). Buffers grow to the largest block once and are reused — no per-call allocation.

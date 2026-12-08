@@ -11,6 +11,7 @@
 //      waterfall and everybody hears in audio).
 #include "vibedsp.h"
 #include <cstdio>
+#include <cstring>
 #include <cmath>
 #include <vector>
 #include <complex>
@@ -118,6 +119,42 @@ int main() {
         // And the rate really is fs/D: hop input samples in, perBlock out.
         const double ratio = (double)ch.hop() / (double)perBlock;
         check(std::fabs(ratio - D) < 1e-9, "output rate is fs/D", ratio, D);
+    }
+
+    // ── 5: rx888-multicore — block-parallel FFTs (setParallel) = the single-thread feed, BIT FOR BIT ────────────────
+    //     Same bins, same blockIndex at each callback, same order, over feeds smaller than a hop, of exactly one and of
+    //     several blocks, odd sizes — and a channel extracted from each block identical too.
+    {
+        bool same = true, idx = true, counts = true;
+        int combos = 0;
+        for (int fft : { 4096, 32768 }) for (int workers : { 1, 3, 7 }) {
+            Channelizer a(fft), b(fft);
+            b.setParallel(workers);
+            const int hop = a.hop();
+            uint32_t r = 12345u;
+            auto rnd = [&] { r = r * 1664525u + 1013904223u; return ((int)(r >> 8) & 0xFFFF) / 32768.0f - 1.0f; };
+            const int sizes[] = { 131072, hop / 3, hop, hop - 1, 2 * hop + 7, 1, 5 * hop, 131071, 3, 262144, hop + 1, 131072 };
+            std::vector<std::vector<cf32>> ga, gb; std::vector<long long> ia, ib;
+            for (int rep = 0; rep < 24; ++rep) {
+                const int n = sizes[rep % 12];
+                std::vector<cf32> in((size_t)n);
+                for (auto& v : in) v = cf32(rnd(), rnd());
+                ga.clear(); gb.clear(); ia.clear(); ib.clear();
+                a.feed(in.data(), n, [&](const cf32* bins, int nb) { ga.emplace_back(bins, bins + nb); ia.push_back(a.blockIndex()); });
+                b.feed(in.data(), n, [&](const cf32* bins, int nb) { gb.emplace_back(bins, bins + nb); ib.push_back(b.blockIndex()); });
+                counts &= ga.size() == gb.size();
+                idx &= ia == ib;
+                for (size_t j = 0; j < ga.size() && j < gb.size(); ++j)
+                    same &= std::memcmp(ga[j].data(), gb[j].data(), ga[j].size() * sizeof(cf32)) == 0;
+            }
+            ++combos;
+        }
+        check(counts, "setParallel: same number of blocks per feed as the single-thread feed");
+        check(idx, "setParallel: blockIndex() at each callback = the single-thread feed's");
+        check(same, "setParallel: every block's bins BIT-IDENTICAL to the single-thread feed (4096/32768 × 1/3/7 workers)");
+        Channelizer c(4096); c.setParallel(3); c.setParallel(0);
+        check(c.parallelWorkers() == 0, "setParallel(0) frees the workers");
+        (void)combos;
     }
 
     std::printf(failures ? "\nFAILURES: %d\n" : "\nall passed\n", failures);

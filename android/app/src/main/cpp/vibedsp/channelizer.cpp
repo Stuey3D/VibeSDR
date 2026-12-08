@@ -20,10 +20,45 @@ Channelizer::Channelizer(int fftSize)
     have_ = 0;
 }
 
+void Channelizer::setParallel(int workers, SlicePool::Init init, void* arg) {
+    pool_.reset();
+    pfwd_.clear();
+    if (workers <= 0) { lin_.clear(); lin_.shrink_to_fit(); specs_.clear(); return; }
+    for (int w = 0; w < workers; ++w) pfwd_.emplace_back(new ComplexFFT(n_, /*inverse=*/false, /*accel=*/true));
+    pool_.reset(new SlicePool);
+    pool_->start(workers, init, arg);
+}
+
+void Channelizer::blockTask(void* ctx, int j, int who) {
+    Channelizer& C = *static_cast<Channelizer*>(ctx);
+    const int hop = C.n_ - C.n_ / OVERLAP_DIV;
+    ComplexFFT& f = who == 0 ? C.fwd_ : *C.pfwd_[(size_t)who - 1];
+    f.forward(C.lin_.data() + (size_t)j * (size_t)hop, C.specs_[(size_t)j].data());
+}
+
 void Channelizer::feed(const cf32* in, int n,
                        const std::function<void(const cf32*, int)>& onBlock) {
     const int ov  = n_ / OVERLAP_DIV;      // samples carried between blocks
     const int hop = n_ - ov;               // new samples needed to complete a block
+    /* ★★ rx888-multicore: two or more blocks in this feed → their FFTs side by side (setParallel), then the callbacks in
+     *  order. Block j's window is lin_[j·hop, j·hop + n_) — [the carried overlap + partial][this input] laid end to end is
+     *  exactly the sequence of windows the loop below assembles one at a time. */
+    if (pool_ && n > 0 && (have_ + n) / hop >= 2) {
+        const int k = (have_ + n) / hop;
+        const size_t lead = (size_t)(ov + have_), total = lead + (size_t)n;
+        if (lin_.size() < total) lin_.resize(total);                 // grows once, to the largest feed
+        if ((int)specs_.size() < k) specs_.resize((size_t)k);
+        for (int j = 0; j < k; ++j) if ((int)specs_[(size_t)j].size() != n_) specs_[(size_t)j].assign((size_t)n_, cf32(0.0f, 0.0f));
+        std::memcpy(lin_.data(), hist_.data(), lead * sizeof(cf32));
+        std::memcpy(lin_.data() + lead, in, (size_t)n * sizeof(cf32));
+        pool_->run(k, &Channelizer::blockTask, this);
+        for (int j = 0; j < k; ++j) { onBlock(specs_[(size_t)j].data(), n_); ++blocks_; }
+        // carry: the last block's overlap + whatever is left past it, as the serial path would hold it
+        const size_t used = (size_t)k * (size_t)hop;
+        have_ = (int)(total - used - (size_t)ov);
+        std::memcpy(hist_.data(), lin_.data() + used, (size_t)(ov + have_) * sizeof(cf32));
+        return;
+    }
     int i = 0;
     while (i < n) {
         const int want = hop - have_;

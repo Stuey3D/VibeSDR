@@ -28,6 +28,7 @@
 #include <string>
 #include "width_shelf.h" // ★★★ b103 binaural width treble cut (header-only)
 #include "hiss_ease.h"   // ★★ b101 hiss ease (header-only — no build list to touch)
+#include "slice_pool.h"  // ★ rx888-multicore: the Channelizer's block-parallel forward FFT (header-only)
 #include "binaural_coherence.h"   // ★★ b102 the Binaural AM coherence hiss filter
 #include "loudness_leveller.h"    // ★★ b102 the AM family's programme loudness leveller (header-only)
 
@@ -156,6 +157,17 @@ public:
      *  Bins stay valid only for the duration of the callback. */
     void feed(const cf32* in, int n, const std::function<void(const cf32* bins, int nbins)>& onBlock);
 
+    /** ★★ rx888-multicore (2026-12-08): BLOCK-PARALLEL forward FFTs. When one feed() completes two or more blocks (a wide
+     *  radio: an RX888 buffer of 131072 samples is 5⅓ blocks of a 32768-point FFT), their transforms are independent —
+     *  each is the same FFT of its own window of the input — so they run on the caller + `workers` threads (a SlicePool,
+     *  each participant its own transform object), and onBlock is then called for each IN ORDER on the calling thread,
+     *  with blockIndex() exactly as before. The bins are BIT-IDENTICAL (the same transform, the same input, the same
+     *  setup; test-channelizer-par checks it). A feed that completes fewer than two blocks takes the single-thread path.
+     *  ★ Memory: one transform per worker (~1 MB at 32768 points) and a spectrum per block of the largest feed.
+     *  `init(i, arg)` runs first on worker i (its name and rank). 0 = off (the default; frees the workers). */
+    void setParallel(int workers, SlicePool::Init init = nullptr, void* arg = nullptr);
+    int parallelWorkers() const { return pool_ ? pool_->workers() : 0; }
+
     /** ★★★ PER-CALLER SCRATCH, so several threads can extract from the SAME block at once.
      *  extract() used to use members for its slice buffer and its cache of inverse transforms.
      *  That is fine for one caller and a data race for two: the slice is overwritten under the
@@ -217,6 +229,12 @@ private:
     long long blocks_ = 0;                         // blocks transformed — the channel phase reference
     std::vector<cf32> block_, spec_;
     ExtractCtx own_;                               // scratch for the single-threaded extract()
+    // ★ rx888-multicore: setParallel's state
+    std::unique_ptr<SlicePool> pool_;
+    std::vector<std::unique_ptr<ComplexFFT>> pfwd_; // participant 1…N's transforms (0 = fwd_)
+    std::vector<cf32> lin_;                        // [overlap + carried][this feed's input], contiguous
+    std::vector<std::vector<cf32>> specs_;         // one spectrum per block of the feed
+    static void blockTask(void* ctx, int task, int who);
 };
 
 // ── Windows ──────────────────────────────────────────────────────────────--
