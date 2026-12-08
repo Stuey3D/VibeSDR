@@ -161,7 +161,7 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
  *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
  *  zoom brings them back). Grows at once; shrinks only after 15 s lower, so tuning or a passing PS never makes it bounce. */
 let fitRows = 0, fitLowSince = 0;
-const FOOT = 18;
+const FOOT = 26;   // ★ the boxed band label (24 px) and a gap
 function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   const view = c.parentElement;
   if (!view) return;
@@ -186,15 +186,23 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   //    ★ the footnote was never drawn before — a comment had swallowed its put() on this line
   // ★ 12-08 (Stuart: "the little tiny MW could be a nice bigger bolder one to show the band") — the band in bold at the
   //   strip's corner (FM) or the dial's foot (AM), the footnote small after it; the DX Log's state right, hidden if they'd meet
-  const big = '700 17px ui-monospace,monospace', small = '11px ui-monospace,monospace';
-  const y = footY > 0 ? footY + 2 : h - 9;
-  g.font = big; const bw = hint ? g.measureText(hint).width : 0;
-  g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.9)`; put(hint, 8, y, 'left');
+  // ★ 12-08 (Stuart: "this little FM label should be in a box and a little bigger to show it's the band label") — 20 px
+  //   bold in an outlined, rounded box in the ink colour; the footnote and the DX key line up after the box
+  const big = '700 20px ui-monospace,monospace', small = '11px ui-monospace,monospace';
+  const y = footY > 0 ? footY + 6 : h - 11;
+  const PX = 6, BH = 24;
+  g.font = big; const tw = hint ? g.measureText(hint).width : 0, bw = hint ? tw + PX * 2 : 0;
+  if (hint) {
+    g.save(); g.shadowColor = 'transparent';
+    g.fillStyle = 'rgba(0,0,0,0.55)'; g.strokeStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`; g.lineWidth = 1.5;
+    g.beginPath(); g.roundRect(8.5, y - 18.5, bw, BH, 4); g.fill(); g.stroke(); g.restore();
+  }
+  g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.95)`; put(hint, 8 + PX, y, 'left');
   g.font = small; g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`;
-  const fx = 8 + bw + (hint ? 14 : 0), fw = foot ? g.measureText(foot).width : 0;
-  if (foot && footY > 0) put(foot, fx, y - 1, 'left');
+  const fx = 8 + bw + (hint ? 10 : 0), fw = foot ? g.measureText(foot).width : 0;
+  if (foot && footY > 0) put(foot, fx, y - 3, 'left');
   const usedL = footY > 0 && foot ? fx + fw : 8 + bw;
-  if (dx && usedL + g.measureText(dx).width + 24 <= w) put(dx, w - 8, y - 1, 'right');
+  if (dx && usedL + g.measureText(dx).width + 24 <= w) put(dx, w - 8, y - 3, 'right');
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
