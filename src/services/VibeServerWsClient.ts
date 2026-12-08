@@ -1702,11 +1702,17 @@ export abstract class VibeServerWsClient {
   private holdTerms: { holdS: number; hardAt: number } | null = null;
   sessionHoldTerms(): { holdS: number; hardAt: number } | null { return this.holdTerms; }
 
+  /** ★★ 103-3 THE SESSION IS HANDED ON, not ended (SDRScreen → TunerScreen for a VibeServer TEF, Stuart 12-08): the next
+   *  screen connects under the SAME user_session_id, so this one must not say "leave" — the server files a leave against
+   *  the SESSION (noHoldUntil_), and would drop the very listener that just took over. */
+  private handedOn = false;
+  handOnSession() { this.handedOn = true; }
+
   destroy() {
     /* ★★ V12: LEAVING ON PURPOSE — said before the sockets close, so the server does not HOLD a session that has ended
      *  (a held place is counted and its decoders run on for three minutes). A suspended phone never gets here; that is
      *  the case the hold is for. VibeServer only: an UberSDR does not know the message. */
-    if (this.isVibe && !this.destroyed && this.spectrumWs?.readyState === WebSocket.OPEN) {
+    if (this.isVibe && !this.destroyed && !this.handedOn && this.spectrumWs?.readyState === WebSocket.OPEN) {
       try { this.spectrumWs.send(JSON.stringify({ type: 'leave' })); } catch { /* going anyway */ }
     }
     this.destroyed = true;

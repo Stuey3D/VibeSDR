@@ -274,6 +274,8 @@ export type VibeTefRoute = {
   port?:       number;
   authSuffix?: string;
   password?:   string;
+  /** ★★★ 103-3 the listener SDRScreen already is — kept, so the server sees one listener, never two (ask before tuning) */
+  session?:    string;
 };
 
 export const splashBridge = {

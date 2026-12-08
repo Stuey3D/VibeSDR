@@ -6684,11 +6684,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => {
     if (!isTefRadio(radioCaps) || !isVibeServer || tefRouted.current || dualShape.phase !== 'off') return;
     tefRouted.current = true;
+    /* ★★★ 103-3 ONE LISTENER, NOT TWO (Stuart 12-08: "the app will never be able to tune a TEF VibeServer"). The tuner
+     *  screen came up under a NEW session while this one was still leaving, so for that moment the server counted two
+     *  people: ask before tuning locked the only listener out ("YOU+1", five minutes with nobody to answer) and one tab
+     *  per listener refused the audio. The session is handed on (vibeTef.session) and this screen does not say "leave"
+     *  for it (handOnSession) — the server sees one listener whose sockets were swapped, as for any reconnect. */
+    client.current?.handOnSession?.();
     navigation.replace('Tuner', {
       baseUrl, instanceName, viewMode: route.params.viewMode,
       vibeTef: {
         radioBase: connectBase, host: route.params.localHost, port: route.params.localPort,
         authSuffix: radioAuthRef.current || route.params.authSuffix || '', password,
+        session: sessionUuid,
       },
     });
   }, [radioCaps, isVibeServer, dualShape.phase]);   // eslint-disable-line react-hooks/exhaustive-deps

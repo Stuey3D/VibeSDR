@@ -50,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 103-3 (12-08, app only — Android + iOS): SDRScreen hands its session on to TunerScreen for a VibeServer TEF
+  //    (vibeTef.session + handOnSession, no "leave") — one listener, never two.
+  { v: 'V12 (experimental)', detail: 'A TEF6686 ON A VIBESERVER CAN BE TUNED FROM THE APP. Opening one made the app arrive as two listeners for a moment, so a radio set to ask before tuning locked you out of your own dial (YOU+1, and five minutes to wait with nobody there to answer), and one on a strict one-tab rule refused your sound. The app now arrives as one listener, so you can tune it as soon as it opens.' },
   // ★★★ 103-2 (12-07, app only — Android + iOS): TunerScreen one station card + ADVANCED RDS (tefVibe tefReadoutRows /
   //    fmdxReadoutRows), TEF NOISE rows in the speaker sheet, AudioSheet NR 0–100 % (vfoAB nrStrengthOfLevel = the web's
   //    curve), AUTO BW style row, NB on the server's report, deckClearance no side inset. Locations checked against the code.

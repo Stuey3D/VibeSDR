@@ -183,6 +183,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   /** ★ The listener this screen is — a side coming BACK (a swap, the server list's ‹ Back) is the same one, and adopts
    *  the adapter still playing (dualServer.takeParked), never a second session on the shared tuner. */
   const sessionUuid = useMemo(() => dualSideId
+    // ★★★ 103-3 a VibeServer TEF keeps the session SDRScreen opened (see its hand-over): one listener, never two
+    ?? (vt?.session || null)
     ?? (typeof route.params.dualSide === 'string' && route.params.dualSide ? route.params.dualSide : null)
     ?? uuidv4(), [baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
   const dualShape = useDualShape();

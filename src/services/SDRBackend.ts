@@ -306,6 +306,8 @@ export interface SDRBackend {
    *  their own audio only ({"type":"drm_ps"}); init… sets the remembered choice without sending. VibeServer only. */
   setDrmPsRaw?(raw: boolean): void;
   initDrmPsRaw?(raw: boolean): void;
+  /** ★★ 103-3 VibeServer: the next screen carries this session on — destroy() then says no "leave" (VibeServerWsClient). */
+  handOnSession?(): void;
   /** ★ V12 FreeDV (VibeServer): AUTO or one sub-mode by hand, and the sideband (AUTO / USB / LSB); null asks for the
    *  current report (freedv.ts). */
   freedvSub?(sub: import('./freedv').FreeDvChoice | null, sb?: import('./freedv').FreeDvSideband | null): void;
