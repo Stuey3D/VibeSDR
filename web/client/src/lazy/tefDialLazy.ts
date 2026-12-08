@@ -51,7 +51,8 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
  *  (names, then bare "PI: …", then EiBi); what finds no room is left off and comes back as the dial zooms in. A DX Log
  *  verdict ("(Local)") is a smaller second line under its name (Stuart 12-07). */
 export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>,
-                              x: (hz: number) => number, scaleY: number, numY: number, topY: number, rgb: [number, number, number]) {
+                              x: (hz: number) => number, scaleY: number, numY: number, topY: number, rgb: [number, number, number],
+                              ink: [number, number, number]) {
   const [sr, sg, sb] = rgb;
   const pitch = items.some((s) => s.tag) ? 28 : 16;
   const tagFont = '500 10px ui-monospace,monospace', nameFont = '600 12px ui-monospace,monospace';
@@ -77,8 +78,8 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     g.fillStyle = `rgba(${sr},${sg},${sb},0.85)`;
     g.fillText(s.name, xx, y);
     if (s.tag) { g.font = tagFont; g.fillStyle = `rgba(${sr},${sg},${sb},0.6)`; g.fillText(s.tag, xx, y + 12); g.font = nameFont; }
-    const lx = Math.round(xx) + 0.5;   // the leader line to the scale
-    g.strokeStyle = `rgba(${sr},${sg},${sb},0.35)`; g.beginPath();
+    const lx = Math.round(xx) + 0.5;   // the leader line to the scale — in the DIAL's colour (Stuart 12-08)
+    g.strokeStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.beginPath();
     if (sl.above) { g.moveTo(lx, y + 3 + (s.tag ? 12 : 0)); g.lineTo(lx, scaleY); } else { g.moveTo(lx, scaleY + 15); g.lineTo(lx, y - 11); }
     g.stroke();
   }

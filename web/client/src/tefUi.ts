@@ -68,7 +68,7 @@ export interface TefHost {
   /** ★★ 12-08 the VFO in the waterfall's acrylic + the tuned station over it (lazy/tefDialLazy tefVfoPaint); false = not loaded. */
   /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
   names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string }>, x: (hz: number) => number,
-           scaleY: number, numY: number, topY: number, rgb: [number, number, number]) => void;
+           scaleY: number, numY: number, topY: number, rgb: [number, number, number], ink: [number, number, number]) => void;
   vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, loX: number, hiX: number, needle: string,
          rgb: [number, number, number], name: string, tag: string) => boolean;
 }
@@ -679,10 +679,10 @@ function drawDial() {
     g.strokeStyle = isMaj ? INK : DIM;
     g.beginPath(); g.moveTo(xx, scaleY); g.lineTo(xx, scaleY + (isMaj ? 14 : 7)); g.stroke();
     if (isMaj) {
-      g.fillStyle = INK; g.font = '600 13px ui-monospace,monospace'; g.textAlign = 'center';
+      g.fillStyle = INK; g.font = '700 17px ui-monospace,monospace'; g.textAlign = 'center';   // ★ 12-08 bigger (Stuart)
       const lab = hi > 30e6 ? (f / 1e6).toFixed(major < 1e6 ? 1 : 0) : String(Math.round(f / 1e3));
       g.fillText(lab, xx, NUM_Y);
-      g.strokeStyle = DIM; g.beginPath(); g.moveTo(xx, NUM_Y - 18); g.lineTo(xx, NUM_Y - 13); g.stroke();   // a stub over the number
+      g.strokeStyle = DIM; g.beginPath(); g.moveTo(xx, NUM_Y - 24); g.lineTo(xx, NUM_Y - 17); g.stroke();   // a stub over the number
     }
   }
   g.strokeStyle = DIM; g.beginPath(); g.moveTo(0, scaleY + 0.5); g.lineTo(w, scaleY + 0.5); g.stroke();
@@ -695,7 +695,7 @@ function drawDial() {
   const rank = (s: { hz: number; name: string; prio: number }) => (String(s.hz) === tunedK ? 0 : /^PI[: ]/i.test(s.name) ? 2 : s.prio >= 3 ? 3 : 1);
   const items = stationsInView(lo, hi).map((s) => ({ ...s, r: rank(s) })).sort((a, b) => a.r - b.r || a.hz - b.hz);
   const tuned = items.find((s) => s.r === 0) ?? null;
-  host?.names?.(g, items.filter((s) => s !== tuned), (hz) => x(hz), scaleY, NUM_Y, TOP_Y, [sr, sg, sb]);
+  host?.names?.(g, items.filter((s) => s !== tuned), (hz) => x(hz), scaleY, NUM_Y, TOP_Y, [sr, sg, sb], [ir, ig, ib]);
   // ★★ 12-08 the VFO in the waterfall's acrylic, the tuned station over it (lazy/tefDialLazy tefVfoPaint)
   g.shadowOffsetX = 0; g.shadowOffsetY = 0; g.shadowBlur = 0;
   const needle = host?.needle() || '#ff2020';   // ★ the menu's VFO NEEDLE COLOUR
