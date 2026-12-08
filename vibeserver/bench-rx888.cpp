@@ -22,6 +22,7 @@
 #include "vibe_rx888_dsp.h"
 #include "vibedsp/vibedsp.h"
 #include "vibedsp/vibe_denormals.h"
+#include "vibe_thread.h"   // ★ --prio: the server's ranks (vibeIqThread / vibeAudioThread)
 
 #include <atomic>
 #include <chrono>
@@ -39,8 +40,9 @@
 #include <thread>
 #include <time.h>
 #include <vector>
-#if defined(__linux__)
-#  include <pthread.h>
+#include <pthread.h>
+#if defined(__APPLE__)
+#  include <mach/mach.h>
 #endif
 
 using cf32 = std::complex<float>;
@@ -48,6 +50,23 @@ using namespace vibe;
 
 static double wall() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static double tcpu() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+/** ★ rx888-multicore: CPU seconds of ANOTHER thread (the converter's workers), read from the measuring thread. */
+struct ThreadClock {
+#if defined(__APPLE__)
+    mach_port_t port = MACH_PORT_NULL;
+    void self() { port = pthread_mach_thread_np(pthread_self()); }
+    double read() const {
+        if (port == MACH_PORT_NULL) return 0;
+        thread_basic_info_data_t bi{}; mach_msg_type_number_t c = THREAD_BASIC_INFO_COUNT;
+        if (thread_info(port, THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS) return 0;
+        return bi.user_time.seconds + bi.user_time.microseconds * 1e-6 + bi.system_time.seconds + bi.system_time.microseconds * 1e-6;
+    }
+#else
+    clockid_t id{}; bool ok = false;
+    void self() { ok = pthread_getcpuclockid(pthread_self(), &id) == 0; }
+    double read() const { if (!ok) return 0; timespec t{}; clock_gettime(id, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+#endif
+};
 static double pcpu() { rusage r{}; getrusage(RUSAGE_SELF, &r); return r.ru_utime.tv_sec + r.ru_utime.tv_usec * 1e-6 + r.ru_stime.tv_sec + r.ru_stime.tv_usec * 1e-6; }
 static long rssMaxKB() { rusage r{}; getrusage(RUSAGE_SELF, &r);
 #if defined(__APPLE__)
@@ -131,10 +150,25 @@ static std::vector<int16_t> hfBand(double fs, double seconds) {
 }
 
 static bool g_batch = true;   // --no-batch: one block per wake, as before 2026-11-30
+static int g_workers = 0;     // ★ rx888-multicore: converter workers (RealToComplex::setThreads); 0 = the single thread
+static int g_slice = 8192;    // pairs per slice
+static bool g_prio = false;   // --prio: the server's thread ranks (Mac: real-time; Linux: nice −20/−19 where allowed)
+static bool g_alloc = false;  // --alloc: a fresh vector per IQ buffer (the bench before 12-08); default recycles, as the server's takeIqBuf
+static bool g_profile = false;// --profile: the converter's time split into convert / half-band / queue copy (single thread only)
+static rx888dsp::Simd g_simd = rx888dsp::Simd::Auto;
+static ThreadClock g_wclk[64]; static std::atomic<int> g_wn{0};
+static void workerInit(int i, void*) {
+    char nm[16]; std::snprintf(nm, sizeof nm, "rx-conv-w%d", i);
+    if (g_prio) vibeIqThread(nm); else { name(nm); vibeFlushDenormals(); }
+    g_wclk[i].self(); g_wn.fetch_add(1);
+}
 
 struct Figures {
     double handoff = 0;   // ★ the front end's time posting to (and waking) the listeners, % of a core
     double usb = 0, conv = 0, front = 0, perListener = 0, listeners = 0, process = 0, hottest = 0;
+    double workers = 0, workerMax = 0;                 // ★ rx888-multicore: the converter's workers, total and hottest
+    double pSplit = 0, pFir = 0, pCopy = 0;            // --profile: rx-conv's parts
+    double fFft = 0, fCopy = 0, fRow = 0;              // rx-front's parts: the FFT (+ block assembly), the listeners' copy, the waterfall row
     std::string hottestName;
     long usbDrops = 0, iqDrops = 0, lisDrops = 0; bool behind = false;
 };
@@ -183,8 +217,8 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
         L->pipe.setTune(0.0, vibedsp::RxPipeline::Mode::SSB_USB, 2700.0);
         Lis* lp = L.get();
         L->th = std::thread([lp, &chan, chanBins, i] {
-            const std::string nm = "rx-lis-" + std::to_string(i); name(nm.c_str());
-            vibeFlushDenormals();
+            const std::string nm = "rx-lis-" + std::to_string(i);
+            if (g_prio) vibeAudioThread(nm.c_str()); else { name(nm.c_str()); vibeFlushDenormals(); }
             std::deque<Blk> batch;
             while (lp->q.popAll(batch)) {
                 for (const Blk& b : batch) {
@@ -199,59 +233,95 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
         lis.push_back(std::move(L));
     }
 
-    std::atomic<double> cUsb{0}, cConv{0}, cFront{0}, cHand{0};
+    std::atomic<double> cUsb{0}, cConv{0}, cFront{0}, cHand{0}, cFCopy{0}, cFRow{0}, cPSplit{0}, cPFir{0}, cPCopy{0};
+    // ★ the server recycles its IQ vectors (takeIqBuf / recycleIqLocked); the bench did not — a 1 MB vector made and
+    //   freed every 4 ms, page-faulted fresh each time, on the converter's own thread. --alloc keeps the old behaviour.
+    std::mutex fm; std::vector<std::vector<cf32>> freeIq;
+    auto iqTake = [&](size_t n) { std::vector<cf32> v; { std::lock_guard<std::mutex> lk(fm); if (!freeIq.empty()) { v = std::move(freeIq.back()); freeIq.pop_back(); } } v.resize(n); return v; };
+    auto iqRecycle = [&](std::vector<cf32>&& v) { std::lock_guard<std::mutex> lk(fm); if (freeIq.size() < 64) freeIq.push_back(std::move(v)); };
     // ── rx-front ──
     std::thread front([&] {
-        name("rx-front"); vibeFlushDenormals();
+        if (g_prio) vibeAudioThread("rx-front"); else { name("rx-front"); vibeFlushDenormals(); }
         std::vector<float> row((size_t)fftSize);
         const double blockRate = outRate / (double)chan.hop();
         const int decim = std::max(1, (int)std::lround(blockRate / 80.0));
         int wd = 0; volatile float sink = 0;
         std::vector<cf32> buf;
+        double tCopy = 0, tRow = 0;
         while (iq.pop(buf)) {
             if (!feOnly) chan.feed(buf.data(), (int)buf.size(), [&](const cf32* bins, int nb) {
                 if (!lis.empty()) {
+                    const double c0 = tcpu();
                     Blk b; b.bins = std::make_shared<std::vector<cf32>>(bins, bins + nb); b.index = chan.blockIndex();
                     const double h0 = wall();
                     for (auto& L : lis) L->q.push(b);
                     cHand.store(cHand.load(std::memory_order_relaxed) + (wall() - h0), std::memory_order_relaxed);
+                    tCopy += tcpu() - c0;
                 }
                 if (++wd >= decim) {
+                    const double c0 = tcpu();
                     wd = 0;
                     const int half = nb / 2; const float scale = 1.0f / ((float)nb * (float)nb);
                     for (int i = 0; i < nb; ++i) { const cf32& c = bins[(i + half) % nb]; row[(size_t)i] = 10.0f * std::log10((c.real() * c.real() + c.imag() * c.imag()) * scale + 1e-30f); }
                     sink = sink + row[(size_t)nb / 3];
+                    tRow += tcpu() - c0;
                 }
             });
             cFront.store(tcpu(), std::memory_order_relaxed);
+            cFCopy.store(tCopy, std::memory_order_relaxed); cFRow.store(tRow, std::memory_order_relaxed);
+            if (!g_alloc) iqRecycle(std::move(buf));
         }
         cFront.store(tcpu());
         (void)sink;
     });
     // ── rx-conv ──
     std::thread conv([&] {
-        name("rx-conv"); vibeFlushDenormals();
+        if (g_prio) vibeIqThread("rx-conv"); else { name("rx-conv"); vibeFlushDenormals(); }
         rx888dsp::RealToComplex r2c(rx888dsp::kTaps, rx888dsp::kBeta, simd);
         r2c.setRandomiser(true);
+        r2c.setSlicePairs(g_slice);
+        g_wn = 0;
+        if (g_workers > 0) { r2c.setThreads(g_workers, &workerInit, nullptr); while (g_wn.load() < g_workers) std::this_thread::yield(); }
         std::vector<float> out(xferSamples + 64);
         rx888dsp::Stats st;
+        // --profile: the stage by hand (RealToComplex::pairs, single thread), timed in its parts
+        const std::vector<float> pg = rx888dsp::designHalfband(rx888dsp::kTaps, rx888dsp::kBeta);
+        const int pL = (int)pg.size(), pD = ((2 * pL - 1 - 1) / 2 + 1) / 2;
+        std::vector<float> peb(xferSamples / 2 + pL + 64, 0.f), pob(xferSamples / 2 + pL + 64, 0.f);
+        uint64_t ppair = 0; double tS = 0, tF = 0, tC = 0;
+        const rx888dsp::Simd psimd = r2c.simd();
         for (;;) {
             int idx = -1;
             { std::unique_lock<std::mutex> lk(qm);
               qcv.wait(lk, [&] { return !ready.empty() || usbDone.load(); });
               if (ready.empty()) break;
               idx = ready.front(); ready.pop_front(); }
-            const int n = r2c.process(bufs[(size_t)idx].data(), (int)xferSamples, out.data(), st);
+            int n;
+            if (g_profile) {   // xferSamples is even: no carry
+                const int np = (int)xferSamples / 2;
+                const double c0 = tcpu();
+                rx888dsp::splitConvert(psimd, bufs[(size_t)idx].data(), np, peb.data() + (pL - 1), pob.data() + pD, (int)(ppair & 1), true, st);
+                const double c1 = tcpu();
+                rx888dsp::fir(psimd, pg.data(), pL, peb.data(), pob.data(), np, out.data());
+                std::memmove(peb.data(), peb.data() + np, sizeof(float) * (size_t)(pL - 1));
+                std::memmove(pob.data(), pob.data() + np, sizeof(float) * (size_t)pD);
+                ppair += (uint64_t)np;
+                tS += c1 - c0; tF += tcpu() - c1; n = np;
+            } else n = r2c.process(bufs[(size_t)idx].data(), (int)xferSamples, out.data(), st);
             { std::lock_guard<std::mutex> lk(qm); freeList.push_back(idx); }
-            std::vector<cf32> v((size_t)n);                         // enqueueIqFloat: one copy into the queue
+            const double c2 = tcpu();
+            std::vector<cf32> v = g_alloc ? std::vector<cf32>((size_t)n) : iqTake((size_t)n);   // enqueueIqFloat: one copy into the queue
             std::memcpy(v.data(), out.data(), sizeof(cf32) * (size_t)n);
             iq.push(std::move(v));
+            tC += tcpu() - c2;
             cConv.store(tcpu(), std::memory_order_relaxed);
+            cPSplit.store(tS, std::memory_order_relaxed); cPFir.store(tF, std::memory_order_relaxed); cPCopy.store(tC, std::memory_order_relaxed);
         }
         cConv.store(tcpu());
     });
     // ── rx-usb (paced) ──
-    double t0c[8] = {0}, t1c[8] = {0}; double p0 = 0, p1 = 0;
+    double t0c[16] = {0}, t1c[16] = {0}; double p0 = 0, p1 = 0;
+    double w0c[64] = {0}, w1c[64] = {0};
     std::vector<double> l0((size_t)nListeners), l1((size_t)nListeners);
     std::thread usb([&] {
         name("rx-usb");
@@ -262,6 +332,8 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
             if (!measuring && fed >= warm) {
                 measuring = true;
                 t0c[0] = cUsb.load(); t0c[1] = cConv.load(); t0c[2] = cFront.load(); t0c[3] = cHand.load(); p0 = pcpu();
+                t0c[4] = cFCopy.load(); t0c[5] = cFRow.load(); t0c[6] = cPSplit.load(); t0c[7] = cPFir.load(); t0c[8] = cPCopy.load();
+                for (int i = 1; i <= g_workers; ++i) w0c[i] = g_wclk[i].read();
                 for (int i = 0; i < nListeners; ++i) l0[(size_t)i] = lis[(size_t)i]->cpu.load();
             }
             int idx = -1;
@@ -282,6 +354,8 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
             else if (ahead < -0.05) F.behind = true;
         }
         t1c[0] = cUsb.load(); t1c[1] = cConv.load(); t1c[2] = cFront.load(); t1c[3] = cHand.load(); p1 = pcpu();
+        t1c[4] = cFCopy.load(); t1c[5] = cFRow.load(); t1c[6] = cPSplit.load(); t1c[7] = cPFir.load(); t1c[8] = cPCopy.load();
+        for (int i = 1; i <= g_workers; ++i) w1c[i] = g_wclk[i].read();
         for (int i = 0; i < nListeners; ++i) l1[(size_t)i] = lis[(size_t)i]->cpu.load();
     });
     usb.join();
@@ -292,6 +366,13 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
     F.usb = 100 * (t1c[0] - t0c[0]) / meas; F.conv = 100 * (t1c[1] - t0c[1]) / meas; F.front = 100 * (t1c[2] - t0c[2]) / meas;
     F.process = 100 * (p1 - p0) / meas;
     F.handoff = 100 * (t1c[3] - t0c[3]) / meas;
+    F.fCopy = 100 * (t1c[4] - t0c[4]) / meas; F.fRow = 100 * (t1c[5] - t0c[5]) / meas; F.fFft = F.front - F.fCopy - F.fRow;
+    F.pSplit = 100 * (t1c[6] - t0c[6]) / meas; F.pFir = 100 * (t1c[7] - t0c[7]) / meas; F.pCopy = 100 * (t1c[8] - t0c[8]) / meas;
+    for (int i = 1; i <= g_workers; ++i) {
+        const double p = 100 * (w1c[i] - w0c[i]) / meas;
+        F.workers += p; F.workerMax = std::max(F.workerMax, p);
+        if (p > F.hottest) { F.hottest = p; F.hottestName = "conv-w"; }
+    }
     for (int i = 0; i < nListeners; ++i) {
         const double p = 100 * (l1[(size_t)i] - l0[(size_t)i]) / meas;
         F.listeners += p;
@@ -319,7 +400,18 @@ int main(int argc, char** argv) {
         else if (a == "--seconds" && i + 1 < argc) seconds = std::max(1.0, std::atof(argv[++i]));
         else if (a == "--no-kernel") kernel = false;
         else if (a == "--no-batch") g_batch = false;
-        else { std::printf("bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3] [--no-kernel] [--no-batch]\n"); return 2; }
+        else if (a == "--workers" && i + 1 < argc) { const std::string w = argv[++i]; g_workers = w == "auto" ? rx888dsp::defaultWorkers() : std::max(0, std::min(63, std::atoi(w.c_str()))); }
+        else if (a == "--slice" && i + 1 < argc) g_slice = std::max(256, std::atoi(argv[++i]));
+        else if (a == "--prio") g_prio = true;
+        else if (a == "--alloc") g_alloc = true;
+        else if (a == "--profile") g_profile = true;
+        else if (a == "--simd" && i + 1 < argc) { const std::string v = argv[++i];
+            g_simd = v == "scalar" ? rx888dsp::Simd::Scalar : v == "sse2" ? rx888dsp::Simd::Sse2 : v == "avx2" ? rx888dsp::Simd::Avx2 : v == "neon" ? rx888dsp::Simd::Neon : rx888dsp::Simd::Auto;
+            if (!rx888dsp::simdAvailable(g_simd)) g_simd = rx888dsp::Simd::Auto; }
+        else { std::printf("bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3] [--no-kernel] [--no-batch]\n"
+                           "            [--workers N|auto] [--slice PAIRS] [--prio] [--alloc] [--profile] [--simd scalar|neon|sse2|avx2]\n"); return 2; }
+    }
+    if (g_profile && g_workers > 0) { std::printf("--profile times the single-thread stage: use it with --workers 0\n"); return 2;
     }
     const unsigned cores = std::thread::hardware_concurrency();
     std::printf("bench-rx888: %u hardware threads, best SIMD here: %s, half-band %d taps\n", cores,
@@ -354,10 +446,40 @@ int main(int argc, char** argv) {
             std::printf("   %-7s convert+split %5.1f %%  whole stage %5.1f %% at 64.8 MS/s  (%5.1f %% at 129.6)\n",
                         rx888dsp::simdName(s), 100 * splitPerSec, 100 * perSec, 200 * perSec);
         }
+        // ★ rx888-multicore: the SPLIT stage flat out, 512 KB transfers as the driver hands them over — the WALL time a
+        //   buffer takes (the latency that must stay under the 4.05 ms between transfers) and the CPU it costs in all
+        //   (the split's overhead: re-converted slice edges, wake-ups, the wait), against the single thread.
+        std::printf("\n== the stage split over workers, flat out (%s, 512 KB transfers, slice %d pairs)\n",
+                    rx888dsp::simdName(g_simd == rx888dsp::Simd::Auto ? rx888dsp::bestSimd() : g_simd), g_slice);
+        std::printf("   %-8s %14s %16s %18s\n", "workers", "wall / buffer", "CPU / buffer", "CPU per s @64.8");
+        const std::vector<int16_t> x2 = hfBand(64.8e6, 0.125);
+        const int xs = 262144;
+        std::vector<int> wl = { 0, 1, 3, 7 };
+        if (g_workers > 0 && g_workers != 1 && g_workers != 3 && g_workers != 7) wl.push_back(g_workers);
+        for (int w : wl) {
+            rx888dsp::RealToComplex r(rx888dsp::kTaps, rx888dsp::kBeta, g_simd);
+            r.setSlicePairs(g_slice);
+            if (w > 0) r.setThreads(w, g_prio ? &workerInit : nullptr, nullptr);
+            if (g_prio) vibeIqThread("bench-main");
+            std::vector<float> out((size_t)xs + 64);
+            rx888dsp::Stats st;
+            const int nb = (int)(x2.size() / xs);
+            double bestWall = 1e9, bestCpu = 1e9;
+            for (int rep = 0; rep < 7; ++rep) {
+                const double w0 = wall(), c0 = pcpu();
+                for (int k = 0; k < nb; ++k) r.process(x2.data() + (size_t)k * xs, xs, out.data(), st);
+                const double dw = (wall() - w0) / nb, dc = (pcpu() - c0) / nb;
+                if (rep) { bestWall = std::min(bestWall, dw); bestCpu = std::min(bestCpu, dc); }   // rep 0 warms
+            }
+            std::printf("   %-8d %11.3f ms %13.3f ms %16.1f %%\n", w, bestWall * 1e3, bestCpu * 1e3, 100 * bestCpu * 64.8e6 / xs);
+        }
     }
 
     // ── 2. the whole front end in real time ──
     std::printf("\n== real time: USB intake → converter → shared FFT → listeners (USB 2.7 kHz), %.0f s each\n", seconds);
+    std::printf("   converter: %s, %d worker%s (slice %d pairs)%s%s%s\n", rx888dsp::simdName(g_simd == rx888dsp::Simd::Auto ? rx888dsp::bestSimd() : g_simd),
+                g_workers, g_workers == 1 ? "" : "s", g_slice, g_prio ? ", server thread ranks (--prio)" : "",
+                g_alloc ? ", a fresh IQ vector per buffer (--alloc)" : ", IQ vectors recycled (as the server)", g_profile ? ", --profile" : "");
     std::printf("   listener wake: %s\n", g_batch ? "BATCHED (~25 ms a wake — the server since 2026-11-30)" : "every block (--no-batch)");
     std::printf("   %-9s %4s | %7s %7s %8s %8s %9s | %8s %8s | %-9s | %s\n", "ADC rate", "lis", "rx-usb", "rx-conv", "rx-front", "handoff",
                 "per-lis", "process", "hottest", "thread", "drops usb/iq/lis");
@@ -365,12 +487,20 @@ int main(int argc, char** argv) {
     for (double fs : rates) {
         std::vector<int16_t> sig = hfBand(fs, 0.125);
         for (int n : ns) {
-            const Figures F = run(fs, n, sig, 0.7, seconds, rx888dsp::Simd::Auto, false);
+            const Figures F = run(fs, n, sig, 0.7, seconds, g_simd, false);
             const bool ok = F.hottest <= 70.0 && F.usbDrops == 0 && F.iqDrops == 0 && F.lisDrops == 0 && !F.behind;
             allOk &= ok || fs > 100e6;
             std::printf("   %5.1f MS/s %4d | %6.1f%% %6.1f%% %7.1f%% %7.2f%% %8.2f%% | %7.1f%% %7.1f%% | %-9s | %ld/%ld/%ld%s%s\n",
                         fs / 1e6, n, F.usb, F.conv, F.front, F.handoff, F.perListener, F.process, F.hottest, F.hottestName.c_str(),
                         F.usbDrops, F.iqDrops, F.lisDrops, F.behind ? " BEHIND" : "", ok ? "" : "  ✗");
+            if (g_workers > 0)
+                std::printf("   %21s  conv workers ×%d: %.1f%% in all, hottest %.1f%%  → converter total %.1f%%\n", "", g_workers,
+                            F.workers, F.workerMax, F.conv + F.workers);
+            if (g_profile)
+                std::printf("   %21s  rx-conv = convert+split %.1f%% · half-band %.1f%% · queue copy %.1f%% · rest %.1f%%\n", "",
+                            F.pSplit, F.pFir, F.pCopy, F.conv - F.pSplit - F.pFir - F.pCopy);
+            std::printf("   %21s  rx-front = FFT+assembly %.1f%% · listeners' block copy %.1f%% · waterfall row %.1f%%\n", "",
+                        F.fFft, F.fCopy, F.fRow);
             std::fflush(stdout);
         }
     }

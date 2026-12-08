@@ -1146,6 +1146,7 @@ endif()
 #   synthetic front-end benchmark, and — where the driver is built — rx888-probe, the first radio session's tool.
 add_executable(test-rx888 "${CMAKE_CURRENT_SOURCE_DIR}/test-rx888.cpp")
 target_include_directories(test-rx888 PRIVATE "${CPP_DIR}")
+target_link_libraries(test-rx888 PRIVATE Threads::Threads)   # ★ rx888-multicore: the converter's SlicePool
 add_test(NAME rx888 COMMAND test-rx888)
 add_executable(test-adc-ovl-gate "${CMAKE_CURRENT_SOURCE_DIR}/test-adc-ovl-gate.cpp")
 target_include_directories(test-adc-ovl-gate PRIVATE "${CPP_DIR}")
