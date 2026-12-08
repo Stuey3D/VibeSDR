@@ -4,6 +4,8 @@
 #pragma once
 #include <cctype>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 
 namespace vibe {
 namespace callsign {
@@ -368,10 +370,18 @@ inline std::string country(const std::string& call) {
         if (!best.empty()) c = best;
     }
     if (c.empty() || !std::isalnum((unsigned char)c[0])) return "";
-    size_t n = 0; const PrefixRow* t = prefixTable(n);
+    /* ★★ 12-08 a hash lookup per length, not a scan of all ~340 rows per length (it ran for every skimmer row, every
+     *  band_skim frame). Built once; for a prefix listed twice the FIRST row wins, as the scan did. */
+    static const std::unordered_map<std::string_view, const char*> idx = [] {
+        std::unordered_map<std::string_view, const char*> m;
+        size_t n = 0; const PrefixRow* t = prefixTable(n);
+        m.reserve(n * 2);
+        for (size_t i = 0; i < n; i++) m.emplace(std::string_view(t[i].prefix), t[i].country);   // emplace keeps the first
+        return m;
+    }();
     for (size_t len = c.size() < 4 ? c.size() : 4; len >= 1; --len) {
-        const std::string key = c.substr(0, len);
-        for (size_t i = 0; i < n; i++) if (key == t[i].prefix) return t[i].country;
+        const auto it = idx.find(std::string_view(c.data(), len));
+        if (it != idx.end()) return it->second;
     }
     return "";
 }
