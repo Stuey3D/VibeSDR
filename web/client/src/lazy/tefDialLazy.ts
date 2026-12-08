@@ -125,7 +125,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
 }
 /** ★★ 12-08 (Stuart: "the dial labels need their icon for source … space is very limited") — a 9 px mark centred on the
  *  station's frequency, in the fill colour already set: USER head and shoulders (this browser's bookmark), SERVER the
- *  VibeServer V (the owner's), RDS the RDS ∞ loop without its letters (heard on air: learnt, the DX Log, the live PS),
+ *  VibeServer node V (the owner's), RDS the RDS ∞ loop without its letters (heard on air: learnt, the DX Log, the live PS),
  *  EiBi a circled E (the schedule). No source: the old block. */
 /** The RDS mark's loop — the first path of src/components/rdsLogoPaths.ts (generated from assets/branding/rds/RDS_Logo.svg;
  *  third-party artwork, see src/components/RdsMark.tsx), its own coordinates: x 102.7-518.1, y 149.8-410.2. */
@@ -138,7 +138,10 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
     g.beginPath(); g.arc(cx, cy - 2.2, 2, 0, Math.PI * 2); g.fill();
     g.beginPath(); g.moveTo(cx - 4, cy + 4.3); g.quadraticCurveTo(cx - 4, cy + 0.6, cx, cy + 0.6); g.quadraticCurveTo(cx + 4, cy + 0.6, cx + 4, cy + 4.3); g.closePath(); g.fill();
   } else if (src === 'server') {
-    g.lineWidth = 1.8; g.beginPath(); g.moveTo(cx - 4, cy - 4); g.lineTo(cx, cy + 4); g.lineTo(cx + 4, cy - 4); g.stroke();
+    // ★ 12-08 the VibeServer mark (assets/vibeserver-icon.png's badge): the node V — three dots joined in a triangle
+    const pts: Array<[number, number]> = [[cx - 3.6, cy - 2.8], [cx + 3.6, cy - 2.8], [cx, cy + 3.6]];
+    g.lineWidth = 1; g.beginPath(); g.moveTo(...pts[0]); g.lineTo(...pts[1]); g.lineTo(...pts[2]); g.closePath(); g.stroke();
+    for (const [px, py] of pts) { g.beginPath(); g.arc(px, py, 1.6, 0, Math.PI * 2); g.fill(); }
   } else if (src === 'rds') {
     // ★ 12-08 (Stuart: "the RDS Infinity symbol without the R.D.S letters … vector it so it can be colour changed — the
     //   app has it done in this style") — the RDS mark's own loop path (src/components/rdsLogoPaths.ts, the app's
