@@ -371,8 +371,14 @@ export default function MapChrome(p: MapChromeProps) {
   //   A bar in the pieces' own ground fills each inset, sized from the phone's OWN insets (3-button nav tall, gesture nav
   //   a sliver, none where there is no bar); the pieces meet it flush, so no rim on that edge. iOS keeps its glass.
   const barred = Platform.OS === 'android';
-  // ★★★ 12-09 (Stuart) every piece FLOATS (mapChrome.ts EDGE) and is rounded all round — no edge it hangs from
-  const shapeOf = (side: 'T' | 'L' | 'R' | 'exit' | 'rate') => [side === 'exit' || side === 'rate' ? s.cornerRound : s.chipRound];
+  const rimT = p.insets.top > 0 && !barred ? { borderTopWidth: 1 } : null;
+  const rimL = p.insets.left > 0 && !barred ? { borderLeftWidth: 1 } : null;
+  const rimR = p.insets.right > 0 && !barred ? { borderRightWidth: 1 } : null;
+  /* ★★★ 12-09 (Stuart, the Mac window: with the title bar not drawn the ✕ and RATE hung from nothing) the two TOP corner
+   *  pieces are rounded all round with their full rim, where they stand; the side chips keep hanging from their edge */
+  const shapeOf = (side: 'T' | 'L' | 'R' | 'exit' | 'rate') => (g.short ? [s.tabShape, rimT]
+    : side === 'exit' || side === 'rate' ? [s.cornerRound]
+      : side === 'R' ? [s.edgeR, rimR] : side === 'L' ? [s.edgeL, rimL] : [s.tabShape, rimT]);
   const open = (id: Transient) => card === id;
 
   return (
@@ -1114,7 +1120,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   const enterRow = (r: TrackRow) => { L.onPick(r); setItem(r); };
   return (
     <>
-    <View style={[styles.drawer, { width: w }, pos, inside && styles.drawerIn]} onTouchStart={noteTouchInteraction}>
+    <View style={[styles.drawer, { width: w }, pos, !g.list.side && styles.drawerFlush, !g.list.side && g.list.x > 0 && { borderLeftWidth: 1 }, !g.list.side && g.list.bottom > 0 && { borderBottomWidth: 1 }, inside && styles.drawerIn]} onTouchStart={noteTouchInteraction}>
       {/* ★ the LIST stop (the chrome's walk): ENTER steps into the rows — a tap on it is nothing more than a tap on the drawer */}
       <NavCtx.Provider value={inside ? scope.navCtx : outerNav}>
       {/* the folder tabs: swap (top-left), maximise (top-right) */}
@@ -1313,8 +1319,10 @@ const RAW = {
   chip: { position: 'absolute', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, alignItems: 'center', justifyContent: 'center' },
   chipPos: { position: 'absolute' },
   chipOpen: { backgroundColor: 'rgba(60,44,14,0.97)' },
-  chipRound: { borderRadius: 12 },
-  cornerRound: { borderRadius: 14 },
+  edgeL: { borderLeftWidth: 0, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
+  edgeR: { borderRightWidth: 0, borderTopLeftRadius: 12, borderBottomLeftRadius: 12 },
+  tabShape: { borderTopWidth: 0, borderBottomLeftRadius: 10, borderBottomRightRadius: 10 },
+  cornerRound: { borderRadius: 14 },   // ★★★ 12-09 the ✕ and RATE, rounded all round
   exit: { position: 'absolute', backgroundColor: C.redGround, borderColor: C.red, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   sysBar: { position: 'absolute', backgroundColor: C.ground },
   exitX: { color: '#fff', fontSize: 20, fontWeight: '700' },
@@ -1328,8 +1336,8 @@ const RAW = {
   badge: { position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff6b5a' },
   pulseRing: { borderRadius: 14, borderWidth: 2, borderColor: '#ffcf7a' },
   pill: { backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  pillTop: { borderRadius: 12 },   // ★★★ 12-09 the SHARED TUNER line floats too, rounded all round (Stuart)
-  pillBottom: { borderRadius: 12 },
+  pillTop: { borderRadius: 12 },   // ★★★ 12-09 the SHARED TUNER line rounded all round, with its full rim (Stuart)
+  pillBottom: { borderBottomWidth: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderTopLeftRadius: 12, borderTopRightRadius: 12 },
   pillLocked: { borderColor: 'rgba(255,120,100,0.6)', backgroundColor: 'rgba(58,20,16,0.96)' },
   pillTxt: { fontFamily: F, fontSize: 11, letterSpacing: 0.5, color: '#ffcf7a' },
   card: { position: 'absolute', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, borderRadius: 12, paddingHorizontal: 8, paddingTop: 4, zIndex: 40 },
@@ -1398,6 +1406,7 @@ const RAW = {
   keyAxis: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: 4, marginTop: 2, marginBottom: 4 },
   keyAxisTxt: { fontFamily: F, fontSize: 9.5, color: C.dim },
   drawer: { position: 'absolute', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, borderRadius: 12 },
+  drawerFlush: { borderLeftWidth: 0, borderBottomWidth: 0, borderBottomLeftRadius: 0, borderTopLeftRadius: 0 },
   sideTabs: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, height: 38, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: C.rim },
   drawerIn: { borderColor: '#ffd34d' },
   itemCard: { zIndex: 60, paddingBottom: 8 },
