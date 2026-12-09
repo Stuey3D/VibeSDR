@@ -126,8 +126,10 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   /* ★★ 12-09 (Stuart: "inspiration and Hits that I manually saved at 107.8 and 107.9 are missing") WHO GETS A ROW FIRST
    *  when there is not room for all: the stations SAVED (yours, the server's) and the LOCALS, then other names, then bare
    *  "PI: …", then EiBi — each tier in the order it came (frequency). Placement still never depends on what is tuned. */
+  // ★ 12-09 the SAVED ones (yours, the server owner's) ahead of the locals: nearly every name on a band is a local, so one
+  //   shared tier let a crowded patch drop the two stations Stuart saved (107.8 / 107.9)
   const tier = (s: { name: string; tag?: string; src?: TefSrc }) =>
-    s.src === 'user' || s.src === 'server' || /^ ?\(L\)/.test(s.tag ?? '') ? 0 : s.src === 'eibi' ? 3 : /^PI[: ]/i.test(s.name) ? 2 : 1;
+    s.src === 'user' || s.src === 'server' ? 0 : /^ ?\(L\)/.test(s.tag ?? '') ? 1 : s.src === 'eibi' ? 4 : /^PI[: ]/i.test(s.name) ? 3 : 2;
   items = items.map((s, i) => ({ s, i, t: tier(s) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.s);
   const groups = new Map<number, Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>>();
   for (const s of items) { const gr = groups.get(s.hz); if (gr) gr.push(s); else groups.set(s.hz, [s]); }
