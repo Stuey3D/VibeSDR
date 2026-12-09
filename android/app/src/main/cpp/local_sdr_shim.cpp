@@ -34950,7 +34950,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 q.offset = std::max(0, std::atoi(qv("offset").c_str()));
                 const int lim = std::atoi(qv("limit").c_str()); q.limit = lim > 0 ? std::min(100, lim) : 50;
                 std::string j;
-                { std::lock_guard<std::mutex> lk(g_dxLogMtx); dxLogLoadLocked(); j = g_dxLog.listJson(q, utc); }
+                bool ready;
+                { std::lock_guard<std::mutex> lk(g_dxLogMtx); dxLogLoadLocked(); ready = g_dxLogLoaded; if (ready) j = g_dxLog.listJson(q, utc); }
+                /* ★★ 12-08 (Stuart's TEF after a restart: "DX Log learning, DX in 1 h", no tags, on a log 178 stations old) — a
+                 *  request in the moment between this server listening and the log's path being set got the EMPTY default log,
+                 *  which reports a fresh bootstrap. Not loaded yet = 503, and the page asks again in seconds (tefDxRun). */
+                if (!ready) { reply("503 Service Unavailable", "{\"ok\":false,\"error\":\"the DX log is loading\"}"); return; }
                 // ★ and what the scanner is: on, the bands, the raster — the client draws from the server (no hardcoded settings)
                 // ★ canPromote: vsAdminHttpOk's own answer, without its 401 (no password set, the host itself, or the owner's proof)
                 bool owner;

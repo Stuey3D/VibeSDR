@@ -59,6 +59,11 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
 export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>,
                               x: (hz: number) => number, scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number],
                               ink: [number, number, number], needle: string) {
+  // ★ 12-08 the LOCAL · DX · BOTH switch (tefDxSwitch): only while the key shows (FM, the DX Log ready); the tuned one stays
+  if (keyShown && dxShow !== 'both' && tunedHz >= 64e6) {
+    const isDx = (t?: string) => !!t && t.startsWith('(DX');
+    items = items.filter((s) => s.hz === tunedHz || (dxShow === 'dx' ? isDx(s.tag) : !isDx(s.tag)));
+  }
   /* ★★ 12-08 STUART'S SKETCH (after the app's dial — "the app's dial is a better layout"):
    *         96                             97
    *   ------|-------------------------------|-------
@@ -175,6 +180,44 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
 /** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's
  *  footnote top left: a heavy dark shadow, drawn twice, a touch brighter (Stuart: "some shadowing over this text as it's
  *  really hard to read … same for all of the extra text too"). */
+type DxShow = 'both' | 'local' | 'dx';
+let dxShow: DxShow = (() => { try { const v = localStorage.getItem('tefDxShow'); return v === 'local' || v === 'dx' ? v : 'both'; } catch { return 'both'; } })();
+let keyShown = false;
+let dxSw: HTMLElement | null = null;
+/** ★ 12-08 the dial's LOCAL · DX · BOTH switch — a DOM chip over the canvas, right edge at `right` (css px), text baseline
+ *  `base`; right < 0 hides it. The listener's own choice, saved in this browser. Returns its width (0 hidden). */
+function tefDxSwitch(c: HTMLCanvasElement, right: number, base: number, ink: [number, number, number]): number {
+  const host = c.parentElement;
+  if (!host) return 0;
+  if (!dxSw) {
+    if (!document.getElementById('tefDxSwStyle')) {
+      const st = document.createElement('style'); st.id = 'tefDxSwStyle';
+      st.textContent = '#tefView .tefDxSw{position:absolute;display:flex;gap:2px;z-index:3;font:600 10px ui-monospace,monospace;letter-spacing:.06em}'
+        + '#tefView .tefDxSw button{all:unset;cursor:pointer;padding:1px 6px;border:1px solid currentColor;border-radius:3px;opacity:.45}'
+        + '#tefView .tefDxSw button.on{opacity:1;background:rgba(255,255,255,.08)}';
+      document.head.appendChild(st);
+    }
+    dxSw = document.createElement('div'); dxSw.className = 'tefDxSw';
+    dxSw.title = 'Station names on the dial: the DX Log\'s locals, its DX catches, or both';
+    for (const [k, t] of [['local', 'LOCAL'], ['dx', 'DX'], ['both', 'BOTH']] as Array<[DxShow, string]>) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.dataset.k = k;
+      b.addEventListener('click', () => {
+        dxShow = k; try { localStorage.setItem('tefDxShow', k); } catch { /* private mode */ }
+        dxSw!.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.k === dxShow));
+      });
+      dxSw.append(b);
+    }
+  }
+  if (dxSw.parentElement !== host) { if (getComputedStyle(host).position === 'static') host.style.position = 'relative'; host.append(dxSw); }
+  if (right < 0) { dxSw.style.display = 'none'; return 0; }
+  dxSw.style.display = 'flex';
+  dxSw.style.color = `rgb(${ink[0]},${ink[1]},${ink[2]})`;
+  dxSw.querySelectorAll('button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.k === dxShow));
+  const wd = dxSw.offsetWidth || 120;
+  dxSw.style.left = `${c.offsetLeft + right - wd}px`;
+  dxSw.style.top = `${c.offsetTop + base - 11}px`;
+  return wd;
+}
 export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string,
                               footY: number) {
   g.save();
@@ -202,7 +245,11 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   const fx = 8 + bw + (hint ? 10 : 0), fw = foot ? g.measureText(foot).width : 0;
   if (foot && footY > 0) put(foot, fx, y - 3, 'left');
   const usedL = footY > 0 && foot ? fx + fw : 8 + bw;
-  if (dx && usedL + g.measureText(dx).width + 24 <= w) put(dx, w - 8, y - 3, 'right');
+  // ★ 12-08 (Stuart: "a little toggle to show Local / DX only / Both") — beside the key, only when the key shows
+  keyShown = dx.startsWith('(L)') && footY > 0;
+  const sw = tefDxSwitch(g.canvas as HTMLCanvasElement, keyShown ? w - 8 : -1, y - 3, ink);
+  const kx = w - 8 - (sw ? sw + 10 : 0);
+  if (dx && usedL + g.measureText(dx).width + 24 <= kx) put(dx, kx, y - 3, 'right');
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
@@ -364,6 +411,8 @@ export function tefDxRun(o: { ok: () => boolean; url: () => string; floorMs: num
     last = Date.now();
     try {
       const r = await fetch(o.url(), { cache: 'no-store' });
+      // ★ 12-08 not ready (503 while the server loads the log after a restart): try again on the next 5-s tick, not in 5 min
+      if (!r.ok && r.status === 503) { last = 0; return; }
       if (!r.ok || dead) return;
       const j = await r.json() as { entries?: TefDxEntry[]; bootstrap?: boolean; bootstrapEnds?: number; now?: number };
       const at = Date.now();

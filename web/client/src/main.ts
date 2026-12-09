@@ -23684,7 +23684,7 @@ function tefDxArm() {
   tefDialMod.when((m) => {
     if (!tefActive()) return;
     tefDxStop = m.tefDxRun({
-      ok: () => tefActive() && dxLogOk, url: () => galUrl('/vibeserver/dxlog.json?limit=500'), floorMs: DX_FETCH_FLOOR_MS,
+      ok: () => tefActive() && dxLogOk, url: () => galUrl('/vibeserver/dxlog.json?local=1&limit=500'), floorMs: DX_FETCH_FLOOR_MS,   // ★ 12-08 local=1: the server's default is DX ONLY, so no (L) ever showed
       got: (d) => { tefDx = d; tefDialCache = null; tefRedraw(); refreshServerBookmarks(); },
     });
   });
