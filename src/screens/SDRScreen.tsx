@@ -1698,6 +1698,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   const notchWantRef = useRef<boolean | null>(null);
   useEffect(() => { hwNrLevelRef.current = hwNrLevel; }, [hwNrLevel]);
   useEffect(() => { hwNotchRef.current = hwNotch; }, [hwNotch]);
+  /* ★★★ 12-09 (Stuart: Adaptive "stuck on NR75" in the app after the ask-gate fix) the listener's OWN Adaptive choice —
+   *  set by a press or the restore, never by a server's report. While the ask gate refused NR the server reported
+   *  nrAuto=false; the app painted it (right) and the prefs save wrote the painted value (wrong), so every connect since
+   *  restated "Adaptive off". The save and the restate use this; the reports only paint. null = never chosen. */
+  const nrAutoWantRef = useRef<boolean | null>(null);
   const restateNrRef = useRef<() => void>(() => {});
   restateNrRef.current = () => {
     const rep = nrReportRef.current;
@@ -1709,7 +1714,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const c = client.current as { setNrEnabled?: (on: boolean, strength?: number, auto?: boolean) => void; setNotch?: (on: boolean) => void } | null;
     const lvl = hwNrLevelRef.current, st = nrStrengthOfLevel(lvl);
     const hasAuto = rep.nrAuto !== undefined;
-    const auto = hasAuto && hwNrAutoRef.current && lvl > 0;
+    const auto = hasAuto && (nrAutoWantRef.current ?? hwNrAutoRef.current) && lvl > 0;
     const nrDiffers = (lvl > 0) !== rep.nr
       || (lvl > 0 && rep.nrStrength !== undefined && Math.abs(st - rep.nrStrength) > 0.02)
       || (hasAuto && auto !== rep.nrAuto);
@@ -1927,6 +1932,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★★ b101 Adaptive NR is remembered with the level (onNrAuto), and the remembered set is stated to a remote server
       //     once its report is in (restateNrRef) — the refs now, so a report that beat this restore is answered at once.
       { const au = prefs.nrAuto === true && nrLvl > 0;
+        if (prefs.nrAuto !== undefined) nrAutoWantRef.current = prefs.nrAuto === true;
         hwNrLevelRef.current = nrLvl; hwNotchRef.current = notch; hwNrAutoRef.current = au; setHwNrAuto(au);
         nrRestoredRef.current = true; restateNrRef.current(); }
       /* ★★★ A REMOTE SERVER'S HARDWARE IS NOT RESTORED FROM HERE AT ALL — not into the panel and
@@ -2080,7 +2086,7 @@ export default function SDRScreen({ route, navigation }: Props) {
        *     them off. The objection was never to remembering — it was to remembering in silence.
        *     ("with indication we can have persistant NR/NB/AN options".)
        *  ★ An Airspy owner reported the missing persistence the same day, from the other side. */
-      nrLevel: hwNrLevel, notch: hwNotch, nrAuto: hwNrAuto,   // ★★★ b101 Adaptive NR remembered too
+      nrLevel: hwNrLevel, notch: hwNotch, nrAuto: nrAutoWantRef.current ?? hwNrAuto,   // ★★★ b101 Adaptive NR remembered too — ★★★ 12-09 the CHOICE, never a report
       /* ★★★ AND THE AIRSPY'S GAIN MODE — see aspWantModeRef for the report. Written HERE, in the
        *  effect that fires on the state change, so the choice is on disk the moment it is made:
        *  there is no later event that would retry it, and the listener leaving for the server list
@@ -2557,7 +2563,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ The Adaptive NR button: lights while on; the slider itself never moves. */
   const onNrAuto = useCallback((on: boolean) => {
     if (on && hwNrLevel <= 0) return;   // ★★★ NR off = nothing to adapt (AudioSheet flashes the slider instead)
-    setHwNrAuto(on); hwNrAutoRef.current = on; setHwNrLive(-1); nrPressAt.current = Date.now();
+    setHwNrAuto(on); hwNrAutoRef.current = on; nrAutoWantRef.current = on; setHwNrLive(-1); nrPressAt.current = Date.now();
     const rc = hwClient();
     if (rc) rc.setNrEnabled?.(hwNrLevel > 0, nrStrengthOfLevel(hwNrLevel), on);
   }, [hwClient, hwNrLevel]);

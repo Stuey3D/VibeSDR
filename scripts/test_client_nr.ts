@@ -117,5 +117,13 @@ console.log('\n── ★★★ b101 ONE AUTO NOTCH preference in the app (audit
   ok(/if \(hetNotchSentRef\.current\) \(client\.current/.test(sc), 'the whistle half is sent once this connection stated it, never twice');
   ok(!/HET_NOTCH_KEY, on \? '1' : '0'/.test(sc), 'nothing writes the old key');
 }
+{ // ★★★ 12-09 (Stuart: the app stuck on NR75) a server's REPORT of Adaptive paints; only a press or the restore is remembered
+  const sd = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
+  ok(/nrAuto: nrAutoWantRef\.current \?\? hwNrAuto,/.test(sd), 'the saved Adaptive is the listener\'s choice, not the last report');
+  ok(/hwNrAutoRef\.current = on; nrAutoWantRef\.current = on;/.test(sd), 'a press sets the choice');
+  ok(/if \(prefs\.nrAuto !== undefined\) nrAutoWantRef\.current = prefs\.nrAuto === true;/.test(sd), 'the restore sets the choice');
+  ok(/const auto = hasAuto && \(nrAutoWantRef\.current \?\? hwNrAutoRef\.current\) && lvl > 0;/.test(sd), 'the restate on connect states the choice');
+  ok(!/nrAutoWantRef\.current = au\b|nrAutoWantRef\.current = st\./.test(sd), 'no report writes the choice');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
