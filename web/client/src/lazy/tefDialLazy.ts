@@ -152,9 +152,11 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     /* ★★ 12-09 (Stuart: "lower half of the dial stations are to the right of the mark, upper half they are to the left so
      *  it avoids the edge of the screen clipping") — the side a name PREFERS is by where it sits: the left half reads
      *  right, the right half reads left; the other side only where its own row is blocked. */
-    const pref = xx > W / 2 ? [true, false] : [false, true];
-    const sides = pref.filter((fl) => (fl ? canL : canR));
-    if (!sides.length) sides.push(xx > W / 2);
+    // ★ 12-09 STRICT (Stuart's crop: right-half names that fell back to reading right took the room 107.8 / 107.9 needed):
+    //   a name reads the other way ONLY when its own side cannot hold it at all (off the dial's edge) — never because a row
+    //   is busy; then it drops a row on its own side
+    const own = xx > W / 2;
+    const sides = [(own ? canL : canR) ? own : !own];
     let r = -1, flip = sides[0];
     for (let i = 0; i + lines.length <= rows.length && r < 0; i++) {
       for (const fl of sides) {
