@@ -26675,7 +26675,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ 12-08 THE BAND SNAPSHOT under the TEF's dial (vibe_tef_band.h): every channel a scan stops on, and the one a
      *  listener settles on. Served in dxlog.json as "tefBand". */
     std::mutex tefBandMtx;
-    vibe::tefband::Table tefBand;
+    vibe::tefband::Bands tefBand;   // ★ 12-09 one table per FM range
     std::atomic<bool> tefBandLoaded_{false};
     uint32_t tefBandSavedChanges_ = 0;   // ★ under tefBandMtx
     /** ★★ 12-08 (Stuart: "I thought the snapshot came from the existing DX-Log … the DX-Log also needs to keep the in between
@@ -26701,7 +26701,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (lv > -199) seeds.push_back({ e.khz, lv, e.lastHeard });
             }
         }
-        vibe::tefband::Table t;
+        vibe::tefband::Bands t;
         { std::lock_guard<std::mutex> lk(tefBandMtx); t = tefBand; }
         for (const Seed& sd : seeds) t.seed(sd.khz, sd.lv, sd.at);   // ★ only where the table has nothing, or something older
         return t.any() ? t.json((int64_t)time(nullptr)) : std::string();
@@ -26883,12 +26883,24 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ THE IDLE DX LOG ON A TEF — the SDR scanner's loop and log, the hops stepped channel by channel (tefDwell):
      *  2 MHz hops on the 100 kHz raster, committed exactly as dxFmHop commits (commitFm, the spill rule, the cursor).
      *  dxLoop calls it while nobody is here; an arrival stops it and dxStop hands the dial back (bgPlace → retune). */
-    std::vector<vibe::dx::FmHopPlan> tefDxPlan() {
+    /*  ★★ 12-09 EVERY TICKED RANGE (Stuart: "we definitely need the scan to cover the whole lot, especially in the
+     *  netherlands with lots of pirates below 87"): OIRT 65.81–74 on 30 kHz and extended FM 76–87.45 on 50 kHz as the
+     *  owner ticks them (cfg.range, the SDR scanner's kFmRanges), then the main band on the owner's raster. Each range in
+     *  hops of about 2 MHz on its own channel grid; an empty channel costs ~0.4 s, so a station-free MHz is quick. */
+    std::vector<vibe::dx::FmHopPlan> tefDxPlan(const vibe::dx::Config& cfg) {
         std::vector<vibe::dx::FmHopPlan> plan;
         const vibebands::Ranges perm = vsPermittedRanges(vibebands::Ranges{{0.0, 2.0e9}});
-        for (double lo = 87.5e6; lo <= 108.0e6; lo += 2.0e6) {
-            vibe::dx::FmHopPlan h; h.loHz = lo; h.hiHz = std::min(108.0e6, lo + 1.9e6); h.centreHz = (h.loHz + h.hiHz) / 2; h.rasterKhz = 100;
-            if (perm.empty() || vibebands::allows(perm, h.centreHz)) plan.push_back(h);
+        for (int i = 0; i < vibe::dx::kFmRangeCount; ++i) {
+            if (!cfg.range(i)) continue;
+            const auto& r = vibe::dx::kFmRanges[i];
+            const int rk = std::max(10, cfg.rasterFor(i));
+            const long loK = std::lround(r.loHz / 1e3), hiK = std::lround(r.hiHz / 1e3);
+            const long per = std::max(1L, 2000L / rk);   // channels per hop
+            for (long k = loK; k <= hiK; k += per * rk) {
+                vibe::dx::FmHopPlan h; h.loHz = k * 1e3; h.hiHz = std::min<long>(hiK, k + (per - 1) * rk) * 1e3;
+                h.centreHz = (h.loHz + h.hiHz) / 2; h.rasterKhz = rk;
+                if (perm.empty() || vibebands::allows(perm, h.centreHz)) plan.push_back(h);
+            }
         }
         return plan;
     }
@@ -26926,7 +26938,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void tefBandSaveLocked(const std::string&) {}
     std::string tefRdsJson() { return ""; }
     void tefScanRun() { g_fmScanActive.store(false); }
-    std::vector<vibe::dx::FmHopPlan> tefDxPlan() { return {}; }
+    std::vector<vibe::dx::FmHopPlan> tefDxPlan(const vibe::dx::Config&) { return {}; }
     void tefDxHop(const vibe::dx::Config&, const std::vector<vibe::dx::FmHopPlan>&, const vibe::dx::Job&) {}
 #endif
     /** ★★ A TEF'S CONTROLS — every message that would move the receiver, judged here and turned into XDR by TefSource
@@ -45734,7 +45746,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(g_dxMtx); cfg = g_dxCfg; }
             if (!cfg.any()) break;
             const bool fmOn = cfg.fm && !vsModeBlocked("wfm");
-            const auto plan = fmOn ? (useTef() ? tefDxPlan() : dxFmPlan(cfg)) : std::vector<vibe::dx::FmHopPlan>{};
+            const auto plan = fmOn ? (useTef() ? tefDxPlan(cfg) : dxFmPlan(cfg)) : std::vector<vibe::dx::FmHopPlan>{};
             const int nDab = (cfg.dab && dabOk && !vsModeBlocked("dab") && vsDabCapable()) ? int(vibedab::kBandIIICount) : 0;
             vibe::dx::Config eff = cfg; eff.fm = !plan.empty(); eff.dab = nDab > 0;
             if (!eff.fm && !eff.dab) { LOGI("DX scanner: nothing this radio can sweep now%s", dxDabWhy_.empty() ? "" : (" (DAB: " + dxDabWhy_ + ")").c_str()); break; }

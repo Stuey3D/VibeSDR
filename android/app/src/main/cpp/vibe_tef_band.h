@@ -21,10 +21,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace vibe::tefband {
 
-constexpr int kLoKhz = 87500, kHiKhz = 108000, kStepKhz = 100;
+/* ★★ 12-09 ONE TABLE PER FM RANGE (Stuart: "no spectrum snapshot for OIRT and I'm sure I ticked to scan that band too"):
+ * the scan now covers OIRT and extended FM too (tefDxPlan), each on its own channel grid — the same ranges as the DX
+ * Log's kFmRanges. `Bands` routes a frequency to its range's table; the main band's table is the one it always was. */
+constexpr int kLoKhz = 87500, kHiKhz = 108000, kStepKhz = 100;   // the main band
 constexpr int kN = (kHiKhz - kLoKhz) / kStepKhz + 1;   // 206
 constexpr double kSettleS = 3.0;    // ★ on a channel this long before a listener's reading counts (a passing tune never does)
 constexpr double kEverySecs = 2.0;  // ★ …then refreshed this often while they stay
@@ -32,16 +36,11 @@ constexpr double kEma = 0.3;        // ★ the live S line jumps ±2 dBf: smooth
 
 enum Src : uint8_t { kNone = 0, kScan = 1, kListener = 2 };
 
-/** The channel index of a frequency, or -1 off the raster / out of the band. */
-inline int indexOf(long khz) {
-    if (khz < kLoKhz || khz > kHiKhz || (khz - kLoKhz) % kStepKhz) return -1;
-    return (int)((khz - kLoKhz) / kStepKhz);
-}
-
 struct Table {
-    float dbf[kN];
-    int64_t at[kN];
-    uint8_t src[kN];
+    int loKhz = kLoKhz, stepKhz = kStepKhz, n = kN;
+    std::vector<float> dbf;
+    std::vector<int64_t> at;
+    std::vector<uint8_t> src;
     int64_t scanAt = 0;   ///< the newest SCAN reading (UTC s) — the footnote's time
     // the listener's channel being settled on
     long heldKhz = 0;
@@ -49,12 +48,19 @@ struct Table {
     bool emaOk = false;
     uint32_t changes = 0;   ///< bumped by every reading kept — the file is written only when this moved (SD-card wear)
 
-    Table() { clear(); }
+    Table() : Table(kLoKhz, kHiKhz, kStepKhz) {}
+    Table(int lo, int hi, int step) : loKhz(lo), stepKhz(step), n((hi - lo) / step + 1) { clear(); }
     void clear() {
-        for (int i = 0; i < kN; ++i) { dbf[i] = 0; at[i] = 0; src[i] = kNone; }
+        dbf.assign((size_t)n, 0.0f); at.assign((size_t)n, 0); src.assign((size_t)n, (uint8_t)kNone);
         scanAt = 0; heldKhz = 0; emaOk = false;
     }
-    bool any() const { for (int i = 0; i < kN; ++i) if (src[i] != kNone) return true; return false; }
+    /** The channel index of a frequency, or -1 off the raster / out of the range. */
+    int indexOf(long khz) const {
+        if (khz < loKhz || khz > loKhz + (long)(n - 1) * stepKhz || (khz - loKhz) % stepKhz) return -1;
+        return (int)((khz - loKhz) / stepKhz);
+    }
+    bool covers(long khz) const { return khz >= loKhz && khz <= loKhz + (long)(n - 1) * stepKhz; }
+    bool any() const { for (int i = 0; i < n; ++i) if (src[i] != kNone) return true; return false; }
 
     /** A scan's reading of one channel (every channel the scan stopped on, empty or not). */
     void scan(long khz, double levelDbf, int64_t utc) {
@@ -82,10 +88,10 @@ struct Table {
     std::string fileJson() const {
         std::string j;
         char b[96];
-        std::snprintf(b, sizeof b, "{\"v\":1,\"lo\":%d,\"step\":%d,\"scanAt\":%lld,\"ch\":[", kLoKhz, kStepKhz, (long long)scanAt);
+        std::snprintf(b, sizeof b, "{\"v\":1,\"lo\":%d,\"step\":%d,\"scanAt\":%lld,\"ch\":[", loKhz, stepKhz, (long long)scanAt);
         j += b;
         bool first = true;
-        for (int i = 0; i < kN; ++i) {
+        for (int i = 0; i < n; ++i) {
             if (src[i] == kNone) continue;
             std::snprintf(b, sizeof b, "%s[%d,%.1f,%lld,%d]", first ? "" : ",", i, (double)dbf[i], (long long)at[i], (int)src[i]);
             j += b; first = false;
@@ -103,7 +109,7 @@ struct Table {
             return true;
         };
         long long lo = 0, step = 0, sa = 0;
-        if (!num("\"lo\":", lo) || !num("\"step\":", step) || lo != kLoKhz || step != kStepKhz) return 0;
+        if (!num("\"lo\":", lo) || !num("\"step\":", step) || lo != loKhz || step != stepKhz) return 0;
         num("\"scanAt\":", sa);
         size_t p = t.find("\"ch\":[");
         if (p == std::string::npos) return 0;
@@ -113,7 +119,7 @@ struct Table {
             int i = -1, s = 0; double lv = 0; long long a = 0;
             if (std::sscanf(t.c_str() + p, "[%d,%lf,%lld,%d]", &i, &lv, &a, &s) != 4) break;
             ++p;
-            if (i < 0 || i >= kN || !std::isfinite(lv) || a <= 0 || (s != kScan && s != kListener)) continue;
+            if (i < 0 || i >= n || !std::isfinite(lv) || a <= 0 || (s != kScan && s != kListener)) continue;
             if (src[i] != kNone && at[i] >= a) continue;
             dbf[i] = (float)lv; at[i] = a; src[i] = (uint8_t)s; ++took;
         }
@@ -140,25 +146,71 @@ struct Table {
     /** {"lo":87500,"step":100,"scanAt":…,"lv":[12.3,null,…],"age":[s,…],"src":"SSL-…"} — null / "-" = never read. */
     std::string json(int64_t now) const {
         std::string j;
-        j.reserve(kN * 12 + 96);
+        j.reserve((size_t)n * 12 + 96);
         char b[96];   // ★★ 12-08 was 48: the header with a REAL scanAt is 50 chars — snprintf cut the `:[` off and broke the whole DX Log answer
-        std::snprintf(b, sizeof b, "{\"lo\":%d,\"step\":%d,\"scanAt\":%lld,\"lv\":[", kLoKhz, kStepKhz, (long long)scanAt);
+        std::snprintf(b, sizeof b, "{\"lo\":%d,\"step\":%d,\"scanAt\":%lld,\"lv\":[", loKhz, stepKhz, (long long)scanAt);
         j += b;
-        for (int i = 0; i < kN; ++i) {
+        for (int i = 0; i < n; ++i) {
             if (i) j += ',';
             if (src[i] == kNone) { j += "null"; continue; }
             std::snprintf(b, sizeof b, "%.1f", (double)dbf[i]); j += b;
         }
         j += "],\"age\":[";
-        for (int i = 0; i < kN; ++i) {
+        for (int i = 0; i < n; ++i) {
             if (i) j += ',';
             const long long a = src[i] == kNone ? -1 : (long long)(now - at[i]);
             std::snprintf(b, sizeof b, "%lld", a < -1 ? 0 : a); j += b;
         }
         j += "],\"src\":\"";
-        for (int i = 0; i < kN; ++i) j += src[i] == kScan ? 'S' : src[i] == kListener ? 'L' : '-';
+        for (int i = 0; i < n; ++i) j += src[i] == kScan ? 'S' : src[i] == kListener ? 'L' : '-';
         j += "\"}";
         return j;
+    }
+};
+
+/** ★★ 12-09 the three FM ranges' tables (OIRT 30 kHz, extended 50 kHz, the main band 100 kHz) behind the one Table API
+ *  the shim already used. The file holds them all ({"v":2,"bands":[…v1 tables…]}); a v1 file (main band only) still loads.
+ *  The page answer is the MAIN band's object, with the others in "more" when they hold anything. */
+struct Bands {
+    Table t[3] = { Table(65810, 74000, 30), Table(76000, 87450, 50), Table(kLoKhz, kHiKhz, kStepKhz) };
+    uint32_t changes = 0;
+    Table* of(long khz) { for (auto& x : t) if (x.covers(khz)) return &x; return nullptr; }
+    void sync() { changes = t[0].changes + t[1].changes + t[2].changes; }
+    bool any() const { for (const auto& x : t) if (x.any()) return true; return false; }
+    void scan(long khz, double lv, int64_t utc) { if (Table* x = of(khz)) { x->scan(khz, lv, utc); sync(); } }
+    bool seed(long khz, double lv, int64_t utc) { Table* x = of(khz); return x && x->seed(khz, lv, utc); }
+    bool listen(long khz, double lv, double mono, int64_t utc) {
+        Table* x = of(khz);
+        for (auto& y : t) if (&y != x) y.unhold();
+        const bool ch = x && x->listen(khz, lv, mono, utc);
+        sync();
+        return ch;
+    }
+    void unhold() { for (auto& x : t) x.unhold(); }
+    std::string fileJson() const {
+        std::string j = "{\"v\":2,\"bands\":[";
+        bool first = true;
+        for (const auto& x : t) { if (!x.any()) continue; if (!first) j += ','; j += x.fileJson(); first = false; }
+        return j + "]}";
+    }
+    int mergeFile(const std::string& text) {
+        int took = 0;
+        for (size_t p = text.find("{\"v\":1,"); p != std::string::npos;) {
+            const size_t q = text.find("{\"v\":1,", p + 1);
+            const std::string part = text.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            for (auto& x : t) took += x.mergeFile(part);   // ★ each takes only its own lo/step
+            p = q;
+        }
+        sync();
+        return took;
+    }
+    std::string json(int64_t now) const {
+        std::string j = t[2].json(now);
+        std::string more;
+        for (int i = 0; i < 2; ++i) if (t[i].any()) { if (!more.empty()) more += ','; more += t[i].json(now); }
+        if (more.empty()) return j;
+        j.pop_back();   // the closing }
+        return j + ",\"more\":[" + more + "]}";
     }
 };
 

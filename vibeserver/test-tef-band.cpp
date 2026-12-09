@@ -10,8 +10,9 @@ static int fails = 0;
 #define CHECK(c, m) do { if (!(c)) { std::printf("FAIL %s\n", m); ++fails; } else std::printf("ok   %s\n", m); } while (0)
 int main() {
     CHECK(kN == 206, "206 channels 87.5-108");
-    CHECK(indexOf(87500) == 0 && indexOf(108000) == 205 && indexOf(96100) == 86, "raster index");
-    CHECK(indexOf(96150) == -1 && indexOf(87400) == -1 && indexOf(108100) == -1 && indexOf(648) == -1, "off raster / AM refused");
+    const Table m;
+    CHECK(m.indexOf(87500) == 0 && m.indexOf(108000) == 205 && m.indexOf(96100) == 86, "raster index");
+    CHECK(m.indexOf(96150) == -1 && m.indexOf(87400) == -1 && m.indexOf(108100) == -1 && m.indexOf(648) == -1, "off raster / AM refused");
     Table t;
     CHECK(!t.any() && t.json(100).find("null") != std::string::npos, "empty table");
     t.scan(96100, 42.5, 1000); t.scan(87500, 3.1, 990);
@@ -70,6 +71,29 @@ int main() {
         CHECK(other.mergeFile(bad) == 0 && !other.any(), "a file for another raster changes nothing");
         CHECK(other.mergeFile("not json") == 0 && other.mergeFile("") == 0, "junk changes nothing");
         CHECK(Table().fileJson().find("\"ch\":[]") != std::string::npos, "empty table → empty list");
+    }
+    {   // ★★ 12-09 one table per FM range: OIRT 30 kHz, extended 50 kHz, the main band
+        Bands b;
+        CHECK(b.t[0].n == 274 && b.t[1].n == 230 && b.t[2].n == 206, "OIRT 274 · ext 230 · main 206 channels");
+        b.scan(65810, 8, 1796737804LL); b.scan(74000, 30, 1796737804LL); b.scan(86500, 22, 1796737804LL); b.scan(99700, 45, 1796737804LL);
+        b.scan(75000, 50, 1796737804LL); b.scan(65820, 50, 1796737804LL);   // the gap between ranges, and off OIRT's grid
+        CHECK(b.t[0].src[0] == kScan && b.t[0].src[273] == kScan && b.t[1].src[210] == kScan && b.t[2].src[122] == kScan,
+              "each reading lands in its range's table");
+        int set = 0; for (const auto& x : b.t) for (int i = 0; i < x.n; ++i) set += x.src[i] != kNone;
+        CHECK(set == 4, "75.0 (between ranges) and 65.82 (off the 30 kHz grid) refused");
+        const std::string j = b.json(1796737900LL);
+        CHECK(j.rfind("{\"lo\":87500,", 0) == 0 && j.find("\"more\":[{\"lo\":65810,\"step\":30,") != std::string::npos
+              && j.find("{\"lo\":76000,\"step\":50,") != std::string::npos && j.back() == '}', "page JSON: the main band + \"more\"");
+        Bands back; back.mergeFile(b.fileJson());
+        CHECK(back.t[0].src[273] == kScan && back.t[1].src[210] == kScan && back.t[2].src[122] == kScan,
+              "the v2 file loads back into every range");
+        Bands old; old.mergeFile(b.t[2].fileJson());
+        CHECK(old.t[2].src[122] == kScan && !old.t[0].any(), "a v1 file (main band only) still loads");
+        Bands main; main.scan(99700, 45, 1796737804LL);
+        CHECK(main.json(1796737900LL).find("\"more\"") == std::string::npos, "no OIRT/ext readings → no \"more\"");
+        Bands l; double mono = 100;
+        for (int k = 0; k < 4; ++k, mono += 1.0) l.listen(70010, 20, mono, 1796737804LL);
+        CHECK(l.t[0].src[140] == kListener && l.changes > 0, "a listener settled on OIRT 70.01 is kept");
     }
     std::printf("%s (%d failed)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails ? 1 : 0;

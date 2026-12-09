@@ -587,7 +587,7 @@ public:
      *  a station the log has never seen is filed (and alerted, if DX) like a sweep's new one. Returns 2 when it learned something
      *  (a name, a PI, a new station), 1 when only "heard now" moved, 0 for nothing. */
     int noteListenerFm(int khz, uint16_t pi, const std::string& psIn, int64_t now) {
-        if (pi == 0 || fmRangeOf(khz) != kFmRangeCount - 1) return 0;   // the main band only (the learner's 100 kHz grid)
+        if (pi == 0 || fmRangeOf(khz) < 0) return 0;   // ★ 12-09 every FM range the scan covers (OIRT, extended, the main band)
         const std::string ps = trimRight(psIn);
         bool changed = false, news = false;
         auto name = [&](Entry& e) {

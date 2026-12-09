@@ -154,7 +154,8 @@ int main() {
         log.noteListenerFm(99400, 0xC9A1, "Classic", t + 560);
         const Entry* cl = log.findKey(fmKey(0xC9A1, 99400));
         ok(cl && cl->cls == Cls::Dx && cl->suspectWhy.empty(), "★ …and with the listener's PI C9A1 (not R4's C204) it is not an image: DX, Classic");
-        ok(log.noteListenerFm(70000, 0xC201, "X", t) == 0 && log.noteListenerFm(99300, 0, "X", t) == 0, "only the main band, only a PI");
+        ok(log.noteListenerFm(75000, 0xC201, "X", t) == 0 && log.noteListenerFm(99300, 0, "X", t) == 0, "only inside an FM range, only a PI");
+        { Log o(T0); ok(o.noteListenerFm(70010, 0x5201, "OIRT", T0 + 90000) > 0 && o.findKey(fmKey(0x5201, 70010)), "★ 12-09 a listener on OIRT 70.01 is logged too"); }
         // saved and loaded: the named entry survives
         Log back(T0); back.fromFileJson(log.toFileJson());
         ok(back.findKey(fmKey(0xC717, 99300)) && back.findKey(fmKey(0xC717, 99300))->psLast == "BBC 3CR", "saved and loaded: PI C717 BBC 3CR");
