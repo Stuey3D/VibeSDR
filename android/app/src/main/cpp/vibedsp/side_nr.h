@@ -127,21 +127,30 @@ private:
         pffft_transform_ordered((PFFFT_Setup*)fft_, buf_, specM_, work_, PFFFT_FORWARD);
         frames_++;
         const bool on = level_ > 0.f;
+        /* ★★★ 12-09 A SILENT SIDE IS NOT A NOISE FLOOR (Stuart's In2Beats clip on the TEF): the TEF blends a weak station to
+         *  MONO by itself, so most of the time the side is ~zero and the minimum learned "noise = 0" — then the hiss bursts
+         *  when the blend opens (the DJ's loud phrases) were never recognised as noise (−0.6 dB on clip 1). A frame whose
+         *  whole side sits > 30 dB under its mid is a blended-to-mono frame: it does not feed the minimum, and the last real
+         *  noise floor is held. (An SDR's own WFM has no such blend; there the side is never that quiet, so nothing changes.) */
+        float sTot = 0.f, mTot = 0.f;
+        for (int k = 1; k < kK - 1; k++) { float re, im, mr, mi; bin(k, re, im); binM(k, mr, mi); sTot += re * re + im * im; mTot += mr * mr + mi * mi; }
+        const bool blended = sTot < 1e-3f * mTot;   // ★ −30 dB: the TEF's mono measured −33…−43 dB, its stereo bursts −11…−18
         for (int k = 0; k < kK; k++) {
             float re, im;
             bin(k, re, im);
             const float p = re * re + im * im;
             P_[k] = frames_ == 1 ? p : 0.8f * P_[k] + 0.2f * p;   // smoothed power (~50 ms)
-            minCur_[k] = std::min(minCur_[k], P_[k]);
+            if (!blended) minCur_[k] = std::min(minCur_[k], P_[k]);
         }
         if (++subFrames_ >= subLen_) {   // a sub-window closes: roll the minimum
             for (int k = 0; k < kK; k++) { minSub_[subIdx_ * kK + k] = minCur_[k]; minCur_[k] = 1e30f; }
             subIdx_ = (subIdx_ + 1) % kSub; subFrames_ = 0;
+            bool any = false;
             for (int k = 0; k < kK; k++) {
                 float mn = 1e30f; for (int j = 0; j < kSub; j++) mn = std::min(mn, minSub_[j * kK + k]);
-                noise_[k] = mn < 1e29f ? kBias * mn : 0.f;
+                if (mn < 1e29f) { noise_[k] = kBias * mn; any = true; }   // ★ else HOLD the last real floor (all-blended window)
             }
-            haveNoise_ = true;
+            if (any) haveNoise_ = true;
         }
         // the prediction (always tracked, so it is warm when the level comes up)
         for (int k = 0; k < kK; k++) {
