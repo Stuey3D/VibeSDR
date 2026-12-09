@@ -95,7 +95,7 @@ __attribute__((export_name("vnr_live"))) float vnr_live(Engine* e) { return e ? 
  *  this one "90 % of the way there without neural DSP"). The slider's strength (0…1.25, NR100 = 1.25) is the CEILING; with
  *  Adaptive on, VoiceNR's own curve on the frame's SNR (VoiceNR::autoFactor) sets how much of it is used — up fast
  *  (0.25 s), down slow (4 s), as VoiceNR glides. Returns the level in use as a STRENGTH (×1.25), for the NRnn badge. */
-static constexpr float kGNudgeDb = 5.5f, kCentreAutoMax = 0.5f, kCentreOffDb = 16.0f, kCentreFullDb = 8.0f;
+static constexpr float kGNudgeDb = 5.5f, kCentreAutoMax = 0.5f, kCentreOffDb = 18.0f, kCentreFullDb = 8.0f;
 __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float strength, int autoOn, float snrDb) {
     if (!e || !e->buf || n <= 0 || 2 * n > e->cap) return -1.0f;
     const float user = std::max(0.0f, std::min(1.0f, strength / 1.25f));
@@ -126,7 +126,7 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     //     ★★ Then (Stuart, Smooth 97.2 17:10: centre 40 / 30 / 20 all left "shrill highs"; "NO centre NR is more natural";
     //        In2Beats: "a TINY amount of centre just to clean the mono crunch up"): under Adaptive the centre follows the
     //        station's (nudged) SNR, not G's level — In2Beats and Corby both sit near the top of G's level, their SNRs do not.
-    //        Off at ≥ 16 dB (Smooth ~20), rising to the cap by 8 dB (Corby ~5, a weak mono station); In2Beats (~14) → ~NR10.
+    //        Off at ≥ 18 dB (Smooth ~20), rising to the cap by 8 dB (Corby ~5, a weak mono station); In2Beats (~14) → ~NR18 ("slightly higher centre on In2Beats", from 16 dB / NR10).
     //        Never above G's own level (the slider); smoothed like it (up 0.25 s, down 4 s), so it never jumps.
     {
         const float want = std::min(e->sideLv, kCentreAutoMax * std::max(0.0f, std::min(1.0f, (kCentreOffDb - snrDb) / (kCentreOffDb - kCentreFullDb))));
