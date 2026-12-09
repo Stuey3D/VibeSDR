@@ -163,7 +163,11 @@ function renderRds() {
   //    is in circuit when none is.
   const snrEl = $('rxMpxSnr');
   const snr = rdsExt?.mpxSnr ?? 0;
-  const wspOff = !$('wspBtn').classList.contains('on');
+  /* ★★★ 12-09 THE FM 'NR' KEY (wspBtn) IS GONE — G took its job. Reading it here threw on null and took the whole
+   *     panel down from this row on (Stuart: "advanced RDS broken URGENT", Pi, b103 + sidenr9): pilot, RDS dev, MPX,
+   *     multipath, the scopes, all dashes. Without the key there is no switch to have bypassed: say what is ACTING. */
+  const wspKey = document.getElementById('wspBtn');
+  const wspOff = !!wspKey && !wspKey.classList.contains('on');
   if (rdsExt && rdsExt.snrOk === false) {
     // ★★ NO PILOT, NO FIGURE. Printing 70 dB — on a meter whose leakage floor caps it near 34 —
     //    beside 580.9% multipath was the panel reporting arithmetic as measurement.
@@ -177,13 +181,13 @@ function renderRds() {
     //    because the LISTENER turned the treatment off would be the panel telling a flat lie
     //    (Stuart, 2026-08-14: "you could put a bypass label in to show it being bypassed").
     const how = wspOff ? 'bypassed'
-              : !acting ? 'clean · no treatment'
+              : !acting ? (wspKey ? 'clean · no treatment' : '')
               : aud < 14000 ? `blend ${(lmr / 1000).toFixed(1)}k · cut ${(aud / 1000).toFixed(1)}k`
               : `blend ${(lmr / 1000).toFixed(1)}k`;
-    snrEl.textContent = `${snr.toFixed(0)} dB · ${how}`;
+    snrEl.textContent = how ? `${snr.toFixed(0)} dB · ${how}` : `${snr.toFixed(0)} dB`;
     // ★ Green only when nothing is being done. Amber is not a warning here — it means the
     //   receiver is working for its living, which on a difficult signal is the good outcome.
-    snrEl.style.color = wspOff ? '' : acting ? '#ffd479' : '#7dff9a';
+    snrEl.style.color = wspOff || !how ? '' : acting ? '#ffd479' : '#7dff9a';
   } else { snrEl.textContent = dash; snrEl.style.color = ''; }
 
   // ★★★ MULTIPATH — and it is deliberately NOT described as bad news at low levels. Every real
