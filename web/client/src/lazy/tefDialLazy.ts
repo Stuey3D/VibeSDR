@@ -58,7 +58,7 @@ export function tefBandPaint(g: CanvasRenderingContext2D, b: TefBand | null, lo:
  *  verdict ("(Local)") is a smaller second line under its name (Stuart 12-07). */
 export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>,
                               x: (hz: number) => number, scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number],
-                              ink: [number, number, number], needle: string) {
+                              ink: [number, number, number], needle: string, dxRgb?: [number, number, number]) {
   // ★ 12-08 the LOCAL · DX · BOTH switch (tefDxSwitch): only while the key shows (FM, the DX Log ready); the tuned one stays
   if (keyShown && dxShow !== 'both' && tunedHz >= 64e6) {
     const isDx = (t?: string) => !!t && t.startsWith('(DX');
@@ -89,6 +89,19 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   let want = 0, drawTuned: (() => void) | null = null;
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
   // ★★ 12-08 stations sharing a frequency (co-channel DX) are ONE BLOCK: their lines in consecutive rows under one marker
+  /* ★★ 12-09 (Stuart: "the dial is very crowded" · "your ticks can be the DX colour") A DX CATCH WITH NO NAME — a bare
+   *  "PI: …" — is a TICK across the scale line in the DX colour, not a row: the snapshot bar under it already says how
+   *  strong it was. Tuned, it is a label again (boxed, as any tuned station). Locals and named stations keep their rows. */
+  const tickC = dxRgb ?? rgb;
+  // ★ an unset DX colour row shows what DX is drawn in (the local stations' colour) — here, off the first visit
+  const dxc = document.getElementById('tefDxColor') as HTMLInputElement | null;
+  if (dxc?.dataset.unset) dxc.value = '#' + tickC.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+  g.fillStyle = `rgba(${tickC[0]},${tickC[1]},${tickC[2]},0.95)`;
+  items = items.filter((s) => {
+    if (s.hz === tunedHz || !/^PI[: ]/i.test(s.name) || !/^ ?\(DX/.test(s.tag ?? '')) return true;
+    g.fillRect(Math.round(x(s.hz)) - 1, scaleY - 4, 2, 9);
+    return false;
+  });
   const groups = new Map<number, Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>>();
   for (const s of items) { const gr = groups.get(s.hz); if (gr) gr.push(s); else groups.set(s.hz, [s]); }
   for (const [hz, gr] of groups) {
@@ -124,10 +137,12 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
       const y = y0 + j * PITCH, lx = flip ? xx - MK / 2 - GAP - l.w : xx + MK / 2 + GAP;
       // ★ 12-08 marker · SOURCE icon · name — and mirrored at the right edge: name · icon · marker
       const tx = flip ? lx : lx + IW;
-      g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.8)`;
+      // ★★ 12-09 (Stuart) DX catches in their own colour (MENU › DISPLAY › DX STATIONS COLOUR) — the listener's choice
+      const [cr, cg, cb] = dxRgb && /^ ?\(DX/.test(l.tag) ? dxRgb : [sr, sg, sb];
+      g.fillStyle = tuned ? needle : `rgba(${cr},${cg},${cb},0.8)`;
       srcIcon(g, l.src, flip ? lx + l.w - IW + 3 + 5.5 : lx + 5.5, y - 4.5);
-      g.font = nameFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.9)`; g.fillText(l.name, tx, y);
-      if (l.tag) { g.font = tagFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.55)`; g.fillText(l.tag, tx + l.nw, y); }
+      g.font = nameFont; g.fillStyle = tuned ? needle : `rgba(${cr},${cg},${cb},0.9)`; g.fillText(l.name, tx, y);
+      if (l.tag) { g.font = tagFont; g.fillStyle = tuned ? needle : `rgba(${cr},${cg},${cb},0.55)`; g.fillText(l.tag, tx + l.nw, y); }
     });
     };
     if (tuned) drawTuned = draw; else draw();

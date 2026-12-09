@@ -22219,7 +22219,7 @@ function buildMenu() {
                      'wfSharpness', 'smoothingFrames', 'specFloor', 'specPeakScale',
                      'specAlpha', 'specRatio', 'spatialSmooth', 'peakHold', 'specShow',
                      'wfCoarse', 'palette', 'knownLabels',
-                     'tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefNpColor', 'tefBarColor', 'tefBarMode']) {   // ★ a TEF's colours back to the ink
+                     ...VIEW_KEYS.filter((k) => k.startsWith('tef'))]) {   // ★ a TEF's colours back to the ink
       const p = localPrefs();
       delete p[k];
       localStorage.setItem(LS_PREFS, JSON.stringify(p));
@@ -22236,7 +22236,7 @@ function buildMenu() {
   // ★★ A TEF's dial colours (shown on a TEF only): unset = the ink the dial has always used (tefUi draws that)
   // ★★ …and its STATION NAME / RDS TEXT colours (Stuart 12-06) — CSS variables #tefView reads (tefUi STYLE)
   const tefTextVar: Record<string, string> = { tefPsColor: '--tef-ps', tefRtColor: '--tef-rt', tefNpColor: '--tef-np' };
-  for (const k of ['tefDialColor', 'tefStnColor', 'tefPsColor', 'tefRtColor', 'tefNpColor', 'tefBarColor'] as const) {
+  for (const k of VIEW_KEYS.filter((k) => /^tef.*Color$/.test(k))) {
     const e = $<HTMLInputElement>(k);
     const v = prefs()[k];
     const apply = () => { const cv = tefTextVar[k]; if (cv) { if (e.dataset.unset) document.documentElement.style.removeProperty(cv); else document.documentElement.style.setProperty(cv, e.value); } };
@@ -24491,6 +24491,8 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
   //     every IQ-side control below whatever those branches decide (index.html, the rule beside .askLocked).
   applyIcomCaps(caps);
   setFmLegend(parseTefCaps(caps) != null);   // ★ a TEF's mode pill reads FM / AM
+  // ★ a TEF colour row's pick, null while unset (the dial's own look)
+  const tefPicked = (id: string) => { const e = document.getElementById(id) as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; };
   tefApplyCaps(caps, {
     tune: (hz) => spec?.tune(hz),
     control: (f) => spec?.sendTefControl(f),
@@ -24498,8 +24500,9 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     logoUrl: () => rdsLogoUrl,
     lut: () => getColorLUT(prefs().palette as string || DEFAULT_PALETTE),
     needle: () => wf?.vfoColor || '#ff2020',
-    dialColour: () => { const e = document.getElementById('tefDialColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
-    stnColour: () => { const e = document.getElementById('tefStnColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },
+    dialColour: () => tefPicked('tefDialColor'),
+    stnColour: () => tefPicked('tefStnColor'),
+    dxColour: () => tefPicked('tefDxColor'),
     // ★★ 12-08 the band snapshot under the dial (in the DX Log's answer) and its own colour
     band: (g, lo, hi, w, scaleY, rgb, live) => tefDialMod.now()?.tefBandPaint(g, tefDx?.band ?? null, lo, hi, w, scaleY, rgb, live,
       ($('tefBarMode') as HTMLSelectElement).value, getColorLUT(prefs().palette as string || DEFAULT_PALETTE)) ?? null,
@@ -24507,7 +24510,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     rdsq: (k, f, gr, b) => tefDialMod.now()?.tefRdsMeter(k, f, gr, b),
     pctBars: (v, a, b) => tefDialMod.now()?.tefPctBars(v, a, b),
     bandKeep: (khz, dbf) => { if (tefDx?.band) tefDialMod.now()?.tefBandKeep(tefDx.band, khz, dbf, Date.now()); },
-    names: (g, items, x, scaleY, tuned, bottom, rgb, ink, needle) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, tuned, bottom, rgb, ink, needle); },
+    names: (g, items, x, scaleY, tuned, bottom, rgb, ink, needle, dx) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, tuned, bottom, rgb, ink, needle, dx); },
     small: (g, w, h, ink, hint, dx, foot, fy) => { tefDialMod.now()?.tefSmallPrint(g, w, h, ink, hint, dx, foot, fy); },
     vfo: (g, w, h, nx, half, pxHz, needle, rgb, name, tag) => tefDialMod.now()?.tefVfoPaint(g, w, h, nx, half, pxHz, needle, rgb, name, tag) ?? false,
     barColour: () => { const e = document.getElementById('tefBarColor') as HTMLInputElement | null; return e && !e.dataset.unset ? e.value : null; },

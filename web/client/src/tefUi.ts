@@ -45,9 +45,11 @@ export interface TefHost {
   lut: () => Uint8Array | null;
   /** The menu's VFO NEEDLE COLOUR — on a TEF, the dial's needle. */
   needle: () => string;
-  /** MENU › DISPLAY's DIAL COLOUR / STATIONS ON DIAL COLOUR (a TEF only); null = the page's ink, the dial's own look. */
+  /** MENU › DISPLAY's DIAL COLOUR / LOCAL STATIONS COLOUR (a TEF only); null = the page's ink, the dial's own look. */
   dialColour: () => string | null;
   stnColour: () => string | null;
+  /** ★ 12-09 the DX catches' colour on the dial (MENU › DISPLAY › DX STATIONS COLOUR) — null = the stations' colour */
+  dxColour?: () => string | null;
   /** The receiver's settings are the owner's for this listener now (hwinfo ownerOnly "tefHw", not signed in). */
   locked: () => boolean;
   lockTip: () => string;
@@ -74,7 +76,8 @@ export interface TefHost {
   /** ★★ 12-08 the VFO in the waterfall's acrylic + the tuned station over it (lazy/tefDialLazy tefVfoPaint); false = not loaded. */
   /** ★★ 12-08 the station names above AND below the scale (lazy/tefDialLazy tefNamesPaint). */
   names?: (g: CanvasRenderingContext2D, items: Array<{ hz: number; name: string; tag?: string; src?: Src }>, x: (hz: number) => number,
-           scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number], ink: [number, number, number], needle: string) => void;
+           scaleY: number, tunedHz: number, bottom: number, rgb: [number, number, number], ink: [number, number, number], needle: string,
+           dx?: [number, number, number]) => void;
   small?: (g: CanvasRenderingContext2D, w: number, h: number, ink: [number, number, number], hint: string, dx: string, foot: string, footY: number) => void;
   vfo?: (g: CanvasRenderingContext2D, w: number, h: number, nx: number, halfHz: number, pxPerHz: number, needle: string,
          rgb: [number, number, number], name: string, tag: string) => boolean;
@@ -292,17 +295,19 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 /* ★★ 12-08 (Stuart): the view's name / chips / radiotext rows are never shown — the VTS (always on in the TEF screen,
  *  main.ts) carries name, RT, RDS / TP / TA, the deck FM / ST / S-meter. */
+// ★ 12-09 the stylesheet's notes live HERE, not in the string (a CSS comment ships to every visitor — 0.7 KB gz):
+//   #tefView > * — ★ a scrolling column: its blocks keep their height, never squeezed under the deck
+//   (next rule) — ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS: iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours.
+//   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
+//   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
+//   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
+//   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
 #tefView{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden;
   padding:10px 12px 10px;background:var(--bg,#080601);color:var(--btn-text);}
-#tefView > *{flex-shrink:0}   /* ★ a scrolling column: its blocks keep their height, never squeezed under the deck */
+#tefView > *{flex-shrink:0}
 body.tef #wf, body.tef #bands, body.tef #scale, body.tef #ptrFreq { visibility:hidden; }
-/* ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus
-   our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS:
-   iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the
-   noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall
-   settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and
-   I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours. */
+
 body.tef .icomHide:not(.fmBand), body.tef #wspBtn, body.tef #nbBtn, body.tef #rowRate, body.tef #rateLocked, body.tef #rowGain, body.tef #rowAgc, body.tef #rowTunerBw,
 body.tef .rtlOnly, body.tef .rtlRspOnly, body.tef #rspCtls, body.tef #ahfCtls, body.tef #hrfCtls, body.tef #usrpCtls,
 body.tef #aspCtls, body.tef #nbxRow, body.tef #nfmVoiceRow, body.tef #iqRow, body.tef #iqNote, body.tef #mSqlLine,
@@ -311,13 +316,13 @@ body.tef .mrow:has(#specRatio, #vfoGlow, #vfoFrost, #ppm, #biasT, #agc, #dsSeg),
 body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand,
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
-#tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}   /* ★ 12-08 one line, sized to the font: the name rendering in never grows it */
-#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:none;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px)}   /* ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go */
+#tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}
+#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:none;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px)}
 #tefView .tefLogo[hidden]{display:block;visibility:hidden}
-/* ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it */
+
 #tefView .tefRdsSec:has(.tefProg:not([hidden])) .tefLogo{height:clamp(90px,9vw,150px)}
 #tefView .tefRdsSec .tefRds{flex:1;align-self:stretch;overflow-y:auto;min-height:0;align-content:start}
-#tefView .tefLogo{height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 8px);transition:height .4s ease;width:clamp(180px,20vw,320px);flex:none;object-fit:contain;margin-top:8px;border-radius:6px;mix-blend-mode:lighten}   /* ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart */
+#tefView .tefLogo{height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 8px);transition:height .4s ease;width:clamp(180px,20vw,320px);flex:none;object-fit:contain;margin-top:8px;border-radius:6px;mix-blend-mode:lighten}
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
@@ -704,7 +709,8 @@ function drawDial() {
   if (!host?.vfo?.(g, w, h, nx, half, w / (hi - lo), needle, hexRgb(needle) ?? [255, 32, 32], '', '')) {
     g.strokeStyle = needle; g.lineWidth = 2; g.beginPath(); g.moveTo(nx, 4); g.lineTo(nx, h - 4); g.stroke();   // (chunk still loading)
   }
-  host?.names?.(g, items, (hz) => x(hz), scaleY, Number(tunedK), TOP_Y, [sr, sg, sb], [ir, ig, ib], needle);   // (sizes the dial too)
+  host?.names?.(g, items, (hz) => x(hz), scaleY, Number(tunedK), TOP_Y, [sr, sg, sb], [ir, ig, ib], needle,
+                hexRgb(host?.dxColour?.() ?? null) ?? [sr, sg, sb]);   // (sizes the dial too)
   // band name + zoom hint
   // ★★ 12-08 the small print — the hint for the hand in use (touch has no wheel), the DX Log's state top right, the
   //    snapshot's footnote top left — shadowed over the bars (lazy/tefDialLazy tefSmallPrint)
