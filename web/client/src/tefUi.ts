@@ -43,6 +43,10 @@ export interface TefHost {
   control: (f: Record<string, unknown>) => void;
   analysers: () => { l: AnalyserNode; r: AnalyserNode } | null;
   logoUrl: () => string;
+  /** ★★★ 12-09 the receiver CHANGED BAND (FM ⇄ AM) — the page adopts the mode. A tune across the band edge (the dial, a
+   *  station name, a typed frequency) switches the TEF's band, but nothing told the page: it stayed in AM on 99.7 and every
+   *  FM-only display (logo, PI/name line, RDS) stayed dark until a refresh (Stuart: "logo missing after entering and exiting AM"). */
+  bandMode?: (fm: boolean) => void;
   /** The menu's waterfall PALETTE (colormapUtils getColorLUT: 256 × RGBA) — on a TEF it colours the meters. */
   lut: () => Uint8Array | null;
   /** The menu's VFO NEEDLE COLOUR — on a TEF, the dial's needle. */
@@ -1008,6 +1012,7 @@ export function tefOnStatus(m: Record<string, unknown>) {
   fitAboveDeck();
   // ★ On AM the BROADCAST FM keys (iMS, cEQ, AUTO BW, de-emphasis, stereo) mean nothing to the receiver: hidden, not inert.
   document.body.classList.toggle('tefAm', !st.fm);
+  if (prev && prev.fm !== st.fm) host?.bandMode?.(st.fm);   // ★ the EDGE only: a mode key pressed is already the page's
   drawDial();
   renderReadout();
   renderControls();   // ★ redraws only when what it shows changed (ctlKey)
