@@ -12073,6 +12073,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool mainsOn = false; int mainsHz = 0;
     };
     std::map<std::string, SessionAudioFx> sessionFx_;
+    /** ★★★ 12-09 the FxStream key each session's audio went through last (clientMtx) — Binaural AM listeners SHARE a
+     *  "bam:…" stream and Binaural I/Q has "s:<ses>:iq", so fxLiveFor cannot rebuild it from the session alone (Stuart
+     *  12-09: the app's badge stuck at NR75 with Binaural AM on a shared dial — the server ran the linked NR, sig had
+     *  no nrLive). */
+    std::map<std::string, std::string> fxKeyOfSes_;
     /** ★★ b101 BINAURAL AM / I/Q on the ONE pipeline (a one-listener radio — the pipeline is that listener's): the switch,
      *  and the shared mode's fitness (set in buildAudio). On a SHARED dial both are per listener (SessionAudioFx::binAm /
      *  binIq): ★★ b102 Binaural AM's pair is made by the dial's pipeline BESIDE the mono (RxPipeline::setBinauralPair — the
@@ -12119,7 +12124,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★ b101 Adaptive NR's strength in use for this listener's SERVER-side NR (sig `nrLive`), −1 when it is not running
      *  here — on client NR the client reads its own engine for the badge. */
     float fxLiveFor(const net::Socket* sk) {
-        std::string ses; bool autoOn = false, fallsToGlobal = false, side = false;
+        std::string ses, fxKey; bool autoOn = false, fallsToGlobal = false, side = false;
         {
             std::lock_guard<std::mutex> lk(clientMtx);
             auto si = sockSession.find(const_cast<net::Socket*>(sk));
@@ -12131,6 +12136,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //   stream — no client runs NR on two channels); that stream's nrLive is -1 whenever its NR is not running
                 if (!fi->second.nrOn || !fi->second.nrAuto) return -1.0f;
                 autoOn = true;
+                auto ki = fxKeyOfSes_.find(ses);
+                if (ki != fxKeyOfSes_.end()) fxKey = ki->second;   // ★★★ 12-09 the stream it is really in (bam:… / :iq)
             } else {
                 for (auto& kv : sockSession) if (kv.second == ses && nrSideSocks_.count(kv.first)) { side = true; break; }
                 fallsToGlobal = !side;
@@ -12138,7 +12145,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         const char* pre = nbTwinOn(sk) ? "t" : "";   // ★ b101 a listener on the NB twin has its streams there
         std::lock_guard<std::mutex> lk(fxStreamsMtx_);
-        if (autoOn) { auto it = fxStreams_.find(std::string(pre) + "s:" + ses); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
+        if (autoOn) {
+            auto it = fxKey.empty() ? fxStreams_.end() : fxStreams_.find(fxKey);
+            if (it == fxStreams_.end()) it = fxStreams_.find(std::string(pre) + "s:" + ses);
+            return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f;
+        }
         if (fallsToGlobal && nrAutoShared_.load() && nrOn.load()) { auto it = fxStreams_.find(std::string(pre) + "g"); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
         return -1.0f;
     }
@@ -24928,7 +24939,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  SNR on the channel-SNR scale (RxPipeline::nrSnrDb), every other mode the channel SNR as before — so client NR
              *  (web, Android, iOS, old builds alike) and the server's own FxStream NR below follow it with no wire change */
             tag.side.snrDb = srcRx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
-            tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : 0));
+            tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : (amFam ? kStereoOk : 0)));   // ★★★ 12-09 AM stereo: a client NRs the two ears linked
             /* ★★ b101 THE AM FAMILY'S NOTCHING IS THE SERVER'S: its whistle notch (vibedsp/het_notch.h) already ran in the
              *  pipeline — so a client must not run its LMS auto notch on these frames (it takes held notes out of music,
              *  Stuart 12-04). "The server already notched this frame" is exactly what kServerNotch says; every client honours it. */
@@ -24977,7 +24988,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // honour kMono), so the server runs it, whatever the listener chose for where.
                 // ★★★ …and a TEF's FM stereo the same way (its audio is the receiver's: linked NR keeps the stereo image)
                 const bool stereoAm = ch == 2 && (amFamNow || tefExt);
-                if (ch != 1 && !stereoAm) { raw.push_back(sk); continue; }
+                if (ch != 1 && !stereoAm) { { auto s0 = sockSession.find(sk.get()); if (s0 != sockSession.end()) fxKeyOfSes_.erase(s0->second); } raw.push_back(sk); continue; }
                 auto si = sockSession.find(sk.get());
                 const SessionAudioFx* f = nullptr;
                 if (si != sockSession.end()) { auto fi = sessionFx_.find(si->second); if (fi != sessionFx_.end()) f = &fi->second; }
@@ -24998,7 +25009,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (f->notchSet) w.notch = f->notchOn;
                 }
                 // ★★★ b101 linked stereo NR (above) — ★★★ b103 except a TEF's two ears for a client that runs it itself
-                if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn && !(tefExt && f->nrAtClient && f->nrStereoClient); w.iq = false; }
+                if (stereoAm) { if (f && f->nrSet) w.nr = f->nrOn && !(f->nrAtClient && f->nrStereoClient); w.iq = false; }
+                // ★★★ 12-09 …and AM stereo too (Stuart: "the same issue as the NR on FM stereo") — a client that NRs two ears
+                //     LINKED ('stereo':1) runs it after the server's stereo, as on a TEF (kStereoOk below)
 #if VIBE_HAVE_TEF
                 if (tefExt && w.nr && w.au && tefQuiet_.load(std::memory_order_relaxed)) w.nr = false;   // ★★ full quieting: AUTO = off
 #endif
@@ -25007,7 +25020,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  choice cannot be undone on the pair (the pipeline's own notch runs on it), so "het off" is not honoured
                  *  while binaural. */
                 w.bam = pairOk && f && f->binAm;
-                if (w.bam) { if (f->nrSet) w.nr = f->nrOn; w.iq = false; }
+                if (w.bam) { if (f->nrSet) w.nr = f->nrOn && !(f->nrAtClient && f->nrStereoClient); w.iq = false; }
+                /* ★★★ 12-09 BINAURAL AM ON A SHARED DIAL (Stuart): the server makes the pair, the CLIENT's NR runs after it —
+                 *  linked on the two ears, as a TEF's FM stereo — for a client that can ('stereo':1: web, app b103+). The
+                 *  frames say so (kStereoOk); an older client still gets the server's linked NR. On a listener's OWN VFO the
+                 *  NR is the server's, before the binaural (ClientDsp), unchanged. */
                 if (amFamNow) w.notch = false;   // ★★ b101 the LMS hunter never in the AM family (see kServerNotch above)
                 // ★★ b101 the whistle notch OFF for this listener: their own stream, with what it subtracted added back
                 w.unhet = !w.bam && amFamNow && ch == 1 && f && f->hetSet && !f->hetOn && !nbTwinBlocked_.load(std::memory_order_relaxed);
@@ -25018,7 +25035,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                        && !hissDecHold_.load(std::memory_order_relaxed)
                        && !(tefExt && f->mainsAtClient);   // ★★★ b103 a TEF: the listener's browser runs it (kClientFx)
                 if (w.mains) w.mainsHz = mainsGridFor(f->mainsHz);
-                if (!w.nr && !w.notch && !w.iq && !w.unhet && !w.mains && !w.bam) { raw.push_back(sk); continue; }
+                if (!w.nr && !w.notch && !w.iq && !w.unhet && !w.mains && !w.bam) { if (si != sockSession.end()) fxKeyOfSes_.erase(si->second); raw.push_back(sk); continue; }
                 // ★★ b101 AGC New inside THIS listener's own server-side stream (their client cannot apply it before an NR
                 //   the server runs)
                 w.hiss = side && !tefExt;   // ★★★ AGC New for every listener (the choice is retired, 12-04) — ★ b103 a TEF has no AGC here
@@ -25030,6 +25047,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                                                  : w.iq ? "s:" + si->second + ":iq"
                                                                        : (f && (f->nrSet || f->notchSet || w.unhet || w.mains)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
+                fxKeyOfSes_[si->second] = key;   // ★★★ 12-09 for fxLiveFor (the badge's nrLive)
                 gr.w = w;
                 gr.socks.push_back(sk);
             }
@@ -25093,6 +25111,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 t2.side = tag.side;
                 t2.side.flags |= (uint8_t)((gr.w.nr ? kServerNr : 0) | (gr.w.hiss ? kServerHiss : 0));
                 t2.side.flags &= (uint8_t)~kMono;   // ★★ b102 two ears (the pair's frames were tagged from the mono)
+                if (!gr.w.nr) t2.side.flags |= kStereoOk;
+                if (gr.w.bam) t2.side.gainDb = srcRx.pairAudioGainDb();   // ★★★ 12-09 the pair's AGC + leveller gain, for the client's NR as for ours   // ★★★ 12-09 the client NRs these two ears LINKED (Binaural AM / AM stereo)
                 for (auto& sk : gr.socks) if (tag.socks.count(sk.get())) t2.socks.insert(sk.get());
                 sendAudioPcmSquelchAware(gr.socks, pcm.data(), count, 2, &fs.enc, t2.socks.empty() ? nullptr : &t2);
                 continue;
@@ -38321,7 +38341,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
               if (!ses.empty()) {
                   bool left = false;
                   for (auto& kv : sockSession) if (kv.second == ses) { left = true; break; }
-                  if (!left && !heldNow) { sessionSquelch.erase(ses); sessionFx_.erase(ses); }   // ★ b101: and its NR / notch   // ★ V12: a HELD listener keeps their squelch
+                  if (!left && !heldNow) { sessionSquelch.erase(ses); sessionFx_.erase(ses); fxKeyOfSes_.erase(ses); }   // ★ b101: and its NR / notch   // ★ V12: a HELD listener keeps their squelch
                   /* ★★★ beta96 …but NOT a departure that is final ("bye"/"leave", a clean 1001 close in the foreground —
                    *  noHoldLocked): that is nobody swapping a socket, they have gone. The count dropped at once and the lock
                    *  stayed on for the 8 s grace (+ a 2 s tick) — the one listener present told "1" and locked. */

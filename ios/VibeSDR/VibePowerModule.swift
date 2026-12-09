@@ -991,8 +991,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if !doMains { cnrMainsFree() }
     // ★★★ 12-09 diagnostics (Stuart: Adaptive "stuck on NR75" on the client route) — WHY this frame's NR does not run, said
     //     once per change of reason (the export log's audio path, via LocalAudioPlayer)
-    let why = doNr ? "" : !cnrEnabled ? "not enabled (no settings from JS)" : !cnrNrOn ? "NR off" : !(mono || two) ? "two ears, not linkable"
-      : side.flags & ClientNrSide.serverNr != 0 ? "the server ran it" : "Adaptive aside (full quieting)"
+    let why = doNr ? "" : !cnrEnabled ? "not enabled (no settings from JS)" : !cnrNrOn ? "NR off"
+      : side.flags & ClientNrSide.serverNr != 0 ? "the server ran it" : !(mono || two) ? "two ears, not linkable" : "Adaptive aside (full quieting)"
     if why != cnrWhy { cnrWhy = why; sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": -1.0, "why": why.isEmpty ? "running" : why]) }
     guard doNotch || doNr || doHiss || doMains else { return }
     let c = ch == 2 ? 2 : 1
