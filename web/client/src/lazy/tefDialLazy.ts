@@ -232,18 +232,20 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
 }
 /* ★★ 12-08 THE DIAL IS AS TALL AS ITS NAMES (Stuart: "sized to accommodate large blocks of stations close together";
  *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
- *  zoom brings them back). Grows at once; shrinks only after 15 s lower, so tuning or a passing PS never makes it bounce. */
-let fitRows = 0, fitLowSince = 0;
+ *  zoom brings them back). Grows at once; never shrinks until the window does (12-09, below). */
+let fitRows = 0, fitViewH = 0;
 const FOOT = 26;
 let namesHidden = 0;
 let dxKeyRgb: [number, number, number] = [255, 184, 51];   // ★ 12-09 the DX colour the last paint drew pointers in (the key's pointers)   // ★ 12-09 the names the last paint had no room for (tefNamesPaint → tefSmallPrint's footnote)   // ★ the boxed band label (24 px) and a gap
 function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   const view = c.parentElement;
   if (!view) return;
-  const now = Date.now(), n = Math.min(24, Math.max(3, want));
-  if (n > fitRows || !fitRows) { fitRows = n; fitLowSince = 0; }
-  else if (n < fitRows) { if (!fitLowSince) fitLowSince = now; else if (now - fitLowSince > 15000) { fitRows = n; fitLowSince = 0; } }
-  else fitLowSince = 0;
+  /* ★★★ 12-09 SIZED FOR ITS LARGEST, NEVER SHRINKS ON ITS OWN (Stuart: "I zoomed in the dial so it decided to shrink and then
+   *     the whole spectrum shifted … a good few seconds after"): the 15 s shrink moved every block below. The tallest the
+   *     names have needed stays — only a new WINDOW height starts the count again. */
+  const n = Math.min(24, Math.max(3, want));
+  if (view.clientHeight !== fitViewH) { fitViewH = view.clientHeight; fitRows = 0; }
+  if (n > fitRows) fitRows = n;
   /* ★★ 12-09 NEVER MAKES THE PAGE SCROLL (Stuart: "dial has forced the page to be too big and need scrolling"): at most what the
    *  column has left once every other block has its height — the analyser counted at its floor (min-height), the one block
    *  that gives way — and never under 200 px. Rows that do not fit are dropped (fit, above); zoom brings them back. */
