@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
 import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, serverRateIn, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
-         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
+         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
 import { revealScrollTarget } from '../src/utils/navReveal';
@@ -243,6 +243,23 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   const nb = pillBox({ x: 80, w: 600 }, 500, 1200);
   ok(nb.left + nb.w / 2 === 600 && nb.w === 2 * (680 - 600) / 1 && nb.left >= 80, 'a band that cannot hold it centred: it NARROWS about the centre, never slides');
   ok(feedNotice('UberSDR HFDL lost — reconnecting · PiAware still live')?.title === 'AIRCRAFT FEED' && feedNotice('')=== null && feedNotice('Map time: 4 min on the map')?.title === 'TIME LIMIT', 'the notice\'s heading from its words; nothing to say → no strip');
+  {
+    // ★★★ 12-09 GitHub #86: the antenna warning is THIS radio's — a working readsb feed must not read as a faulty antenna
+    const w = 'The receiver is at full gain and hearing little: its noise floor is 14 dB below where a working ADS-B feed sits and nothing has been heard beyond 0 NM. The antenna or its feed may be faulty — check the cable and connectors, and any LNA or bias-T.';
+    const feed = [{ title: 'readsb / ultrafeeder', aircraft: 26, perSec: 116.4 }];
+    const o = antennaWarnOverFeed(w, feed);
+    ok(/^This radio is hearing little on 1090 MHz/.test(o) && /readsb \/ ultrafeeder feed is working \(116\/s\)/.test(o) && /AIR & SEA in VIEWS/.test(o) && !/check the cable/.test(o),
+       'a live feed: the warning names this radio and points at the AIR & SEA viewer');
+    ok(feedNotice(o)?.title === 'ADS-B ON THIS RADIO' && feedNoticeTitle(w) === 'CHECK THE ANTENNA', 'its heading is not CHECK THE ANTENNA; with no feed it still is');
+    ok(antennaWarnOverFeed(w, []) === w && antennaWarnOverFeed(w, [{ title: 'PiAware', aircraft: 0, perSec: 0 }]) === w && antennaWarnOverFeed(w, null) === w,
+       'no feed, or a feed bringing nothing: the antenna warning stands');
+    const lost = 'PiAware lost — reconnecting…';
+    ok(antennaWarnOverFeed(lost, feed) === lost && antennaWarnOverFeed('', feed) === '', 'other notices pass through');
+    const mainTs = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
+    const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
+    ok(/antennaWarnOverFeed\(adsbReport\.feedWarn, avShared\?\.feeds\)/.test(mainTs) && /lbl\.textContent = feedNoticeTitle\(w\)/.test(mainTs)
+       && /antennaWarnOverFeed\(adsbReport\?\.feedWarn, avShared\?\.feeds\)/.test(sdr), 'web and app both route the warning through the one rule');
+  }
   const mo = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
   const mc = readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8');
   ok(!/feedwarn/.test(mo) && !/__adsbFeedWarn/.test(mo), 'the page\'s own top banner (#feedwarn) is deleted');

@@ -314,7 +314,7 @@ import SpecRatioOverlay  from '../components/SpecRatioOverlay';
 import MapOverlay, { type MapKind } from '../components/MapOverlay';
 import { mwfStoreNew, type MwfFrame, type MwfStore } from '../components/MapMiniWaterfall';   // ★★★ beta97 the map drawer's waterfall
 import type { MapCardsIn } from '../components/MapChrome';
-import { gainRowFor, rateRows, rateChip, serverRateIn, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords } from '../utils/mapChrome';
+import { gainRowFor, rateRows, rateChip, serverRateIn, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords, antennaWarnOverFeed } from '../utils/mapChrome';
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
 import { avBandFor, wfModelChannels, wfModelIsm, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
 import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../utils/ismChannels';
@@ -20240,7 +20240,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★★ beta96 stage 6: ADS-B's screen is the AIR & SEA map ('airsea') — these are given only while ADS-B is live there */
         adsbAircraft={shownMap === 'airsea' && adsbLiveHere ? adsbReportS?.aircraft ?? null : undefined}   /* ★★★ beta96 through THIS SESSION */
         adsbCapture={shownMap === 'airsea' && adsbLiveHere ? adsbCaptureWarning(adsbReport) : undefined}
-        adsbFeedWarn={shownMap === 'airsea' ? ((adsbLiveHere ? adsbReport?.feedWarn : '') || avShared?.feedWarn || '') : ''}   // ★★ beta96 + the server's aircraft feeds (aircraft.json)
+        adsbFeedWarn={shownMap === 'airsea' ? ((adsbLiveHere ? antennaWarnOverFeed(adsbReport?.feedWarn, avShared?.feeds) : '') || avShared?.feedWarn || '') : ''}   // ★★ beta96 + the server's aircraft feeds (aircraft.json) · ★★★ 12-09 #86 the antenna warning names THIS radio when a feed brings the aircraft
         /* ★★ V12 the ADS-B GAIN key — only where the radio has a gain list the owner has not fixed (adsbGainView says null
          *  otherwise: an HF+, a fixed gain, an older server). AUTO hands it back to the server's ramp (19f2d603). */
         adsbGain={shownMap === 'airsea' && adsbLiveHere ? {

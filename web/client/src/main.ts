@@ -122,7 +122,7 @@ import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProf
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
 
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
-import { layerPosWords, serverRateIn } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD · ★★ b101 HFDL msg/min
+import { layerPosWords, serverRateIn, antennaWarnOverFeed, feedNoticeTitle } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD · ★★ b101 HFDL msg/min
 import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
 import { parseAvBands, hfdlStatusText, HFDL_HINT, type AvBand, type AvReport } from '../../../src/services/aviation';
 import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
@@ -12552,7 +12552,7 @@ function asSec(t: string): string { return `<div class="sec" role="heading" aria
 function asFeedWarnText(): string {
   const vb = asStandalone && asViewer ? asViewer.status().banner : '';   // ★★ beta96 the map's time limit: the last minute, the end
   if (vb) return vb;
-  const a = adsbOn && typeof adsbReport?.feedWarn === 'string' ? adsbReport.feedWarn : '';
+  const a = adsbOn && typeof adsbReport?.feedWarn === 'string' ? antennaWarnOverFeed(adsbReport.feedWarn, avShared?.feeds) : '';   // ★★★ 12-09 #86 THIS radio's, when a feed brings the aircraft
   return a || (asView?.open && avShared?.feedWarn ? avShared.feedWarn : '');
 }
 /** ★★ beta96 the standalone map's clock: once a second while there is a time limit (the banner's last minute, the end). */
@@ -12569,7 +12569,7 @@ function asFeedWarnSync() {
   el.hidden = !show;
   if (!show) return;
   const lbl = el.querySelector('b');
-  if (lbl) lbl.textContent = /on the map|Map time/.test(w) ? 'TIME LIMIT' : /reconnecting/.test(w) ? 'AIRCRAFT FEED' : 'CHECK THE ANTENNA';   // ★ a lost feed is not the antenna
+  if (lbl) lbl.textContent = feedNoticeTitle(w);   // ★ a lost feed is not the antenna — one rule with the app (mapChrome.ts)
   const tx = document.getElementById('adsbFeedWarnTx');
   if (tx && tx.textContent !== w) tx.textContent = w;
 }

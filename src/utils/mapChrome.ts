@@ -131,7 +131,29 @@ export function pillBox(band: { x: number; w: number }, wantW: number, winW: num
 export function feedNotice(w: string | null | undefined): { title: string; text: string } | null {
   const t = String(w ?? '').trim();
   if (!t) return null;
-  return { title: /on the map|Map time/.test(t) ? 'TIME LIMIT' : /reconnecting|lost/.test(t) ? 'AIRCRAFT FEED' : 'CHECK THE ANTENNA', text: t };
+  return { title: feedNoticeTitle(t), text: t };
+}
+/** The notice's heading from its words — ONE rule for the app (feedNotice) and the web page (main.ts asFeedWarnSync). */
+export function feedNoticeTitle(t: string): string {
+  return /on the map|Map time/.test(t) ? 'TIME LIMIT' : /reconnecting|lost/.test(t) ? 'AIRCRAFT FEED'
+    : /^This radio is hearing little/.test(t) ? 'ADS-B ON THIS RADIO' : 'CHECK THE ANTENNA';
+}
+
+/** ★★★ 12-09 (GitHub #86, a Pi 400 with readsb on its own dongle): THE ANTENNA WARNING IS THIS RADIO's, NOT THE FEED's.
+ *  GainControl::warning judges only the radio put into ADS-B mode — the one VibeServer serves, usually on an HF/VHF
+ *  antenna — while the map's aircraft come from the owner's readsb / PiAware feed, which works. "Check the antenna"
+ *  then sends them hunting a fault in a feed that is fine. When a server feed is bringing aircraft, say whose radio it
+ *  is and point at the map they want: VIEWS' AIR & SEA shows the same feed with nothing tuned (Stuart 12-09).
+ *  Any other notice (feed lost, time limit) passes through unchanged. */
+export function antennaWarnOverFeed(w: string | null | undefined,
+                                    feeds: ReadonlyArray<{ title: string; aircraft: number; perSec?: number }> | null | undefined): string {
+  const t = String(w ?? '');
+  if (!/full gain and hearing little/.test(t)) return t;
+  const live = (feeds ?? []).find((f) => (f.perSec ?? 0) > 0 || f.aircraft > 0);
+  if (!live) return t;
+  const rate = live.perSec != null && live.perSec > 0 ? ` (${Math.round(live.perSec)}/s)` : '';
+  return `This radio is hearing little on 1090 MHz — it is probably not on your ADS-B antenna. Your ${live.title || 'aircraft'} feed is `
+    + `working${rate} and brings the aircraft without it: close ADS-B and open AIR & SEA in VIEWS to watch them with nothing tuned.`;
 }
 
 /** ★★★ beta97 hotfix (Stuart, 11-28: a MeshCore node's card stuck UNDER the chips, its × out of reach) THE ROOM FOR A MAP
