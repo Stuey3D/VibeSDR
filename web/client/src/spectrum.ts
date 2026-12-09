@@ -41,7 +41,7 @@ import { type WatchState, watchSanitise } from './vfoAB';
 import { vfoBDspMsg } from './vfoDsp';   // ★★★ beta93 VFO B's own NR / notch / blanker on the wire
 import { clampBalance } from '../../../src/services/dualMix';
 import { roomMode, roomPassband } from '../../../src/services/roomPassband';
-import { parseAsk, askLocked, ASK_SHARED_SETTINGS, setChatLangInputs, type AskState } from '../../../src/services/dialChat';
+import { parseAsk, askLocked, askHoldsFrame, setChatLangInputs, type AskState } from '../../../src/services/dialChat';
 // ★★★ AN ICOM (driver "icom", RECEIVE ONLY) — the shared contract module the app reads too (ONE RULE, TWO READERS).
 import { parseIcomStatus, icomControlMsg, nearestSpanIndex, spanStep,
          type IcomStatus, type IcomRadio, type IcomControlFields } from '../../../src/services/icomRadio';
@@ -1380,7 +1380,7 @@ export class SpectrumClient {
     // ★★ Ask before tuning: the room's receiver settings (gain, AGC, the shared DSP…) are not ours to send yet —
     //    dropped SILENTLY, because pushSettingsToServer's restore on connect is not somebody reaching. The touch
     //    shield in main.ts is what nudges. See dialChat.ASK_SHARED_SETTINGS.
-    if (this.tuneLocked && ASK_SHARED_SETTINGS.has(String(obj.type))) return;
+    if (this.tuneLocked && askHoldsFrame(obj, this.sharedExtrasNow)) return;   // ★★★ 12-09 a listener's own NR / blanker passes
     const ws = this.ws;
     if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(obj)); return; }
     // ★★★ A CONTROL THAT GOES NOWHERE MUST NOT GO QUIETLY. This dropped every tune, mode and gain
@@ -2112,7 +2112,7 @@ export class SpectrumClient {
             mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH
             mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,
             mainsHzPicked: msg.mainsHzPicked === true,
-            sharedExtras: typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined,   // ★★ b102 whose blanker
+            sharedExtras: (this.sharedExtrasNow = typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined),   // ★★ b102 whose blanker (★ 12-09 kept for askHoldsFrame)
             nfmVoice: typeof msg.nfmvoice === 'boolean' ? msg.nfmvoice : undefined,
             // ★ Only forward what the server actually stated. `undefined` travels through as
             //   "no opinion" and the renderer leaves that control alone.
@@ -2922,6 +2922,8 @@ export class SpectrumClient {
    *  banner flash), and ask the server for the room's state so anything drawn early snaps back. Never inferred
    *  here; an old server's silence leaves it false. */
   private tuneLocked = false;
+  /** ★★★ 12-09 hwinfo sharedExtras (the blanker is this listener's own) — askHoldsFrame */
+  private sharedExtrasNow: boolean | undefined = undefined;
   private askStateAt = 0;
   isTuneLocked(): boolean { return this.tuneLocked; }
   /** ★★ AN ICOM UNDER THE OWNER LOCK ("Listeners follow the radio") for a listener who is not the signed-in

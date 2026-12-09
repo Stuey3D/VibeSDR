@@ -15768,6 +15768,20 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *     every 10 s — a `notice` `why`, the refusal pill every client already draws. An OLD client therefore just
      *     does not tune, and is told why. A new one never sends it: the dial message has already dimmed it.
      *  @return true if the frame was refused (do not hand it on). Call WITHOUT clientMtx held. */
+    /** ★★★ 12-09 (Stuart: Adaptive NR "stuck on NR75" on the Lenovo's shared RSP1A, web AND app) A GATED TYPE THAT IS ONLY
+     *  THIS LISTENER'S OWN on a shared dial — exactly where the handlers keep it per session (feedback: NR / NB / auto notch
+     *  are per-listener choices even on shared tuners):
+     *    nr / notch from a current client (it sends `at`): sessionFx_ — see the `nr` handler ("No gate: it changes nobody
+     *      else's audio"), which this gate in front of it never let them reach while anybody else was in the room;
+     *    nb / nbx where the NB twin runs them per listener (nbPerSession: the owner's shared-dial extras on).
+     *  An older client's `nr` without `at` is still the room's one master NR, and stays gated. ONE RULE, THREE READERS: the
+     *  clients' copy is src/services/dialChat.ts askHoldsFrame. Call WITHOUT clientMtx held. */
+    bool askOwnFrame(const std::shared_ptr<net::Socket>& sock, const std::string& type, const std::string& msg) {
+        if (!sharedFxPerListener()) return false;
+        if ((type == "nr" || type == "notch") && msg.find("\"at\"") != std::string::npos) return true;
+        if ((type == "nb" || type == "nbx") && g_vsSharedExtras.load(std::memory_order_relaxed) && !dspFor(sock)) return true;
+        return false;
+    }
     bool askRefuses(const std::shared_ptr<net::Socket>& sock, const std::string& msg) {
         if (!g_vsAskBeforeTuning.load() || !sock) return false;
         const std::string type = jsonStr(msg, "type");
@@ -15793,6 +15807,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             "tef_control",   // ★★ a TEF's own controls (bandwidth, iMS/cEQ, de-emphasis, AGC, antenna)
         };
         if (!kGated.count(type)) return false;
+        if (askOwnFrame(sock, type, msg)) return false;   // ★★★ 12-09 this listener's own NR / notch / blanker — nothing shared
         // ★★ V12 own station: with it on, a station pick changes only the picker's audio — nothing to ask anyone
         if (type == "dab_service" && g_dabMode.load(std::memory_order_relaxed) && dabOwnOn()) return false;
         const double now = Impl::nowSecs();

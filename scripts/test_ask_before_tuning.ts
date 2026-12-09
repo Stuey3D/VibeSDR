@@ -5,7 +5,7 @@
 //   2. the banner says what to do now, and never runs longer than today's widest banner;
 //   3. both web and app gate their tuning sends on the same reader.
 import fs from 'node:fs';
-import { parseAsk, askLocked, askBannerText, ASK_NUDGE_TEXT, ASK_SHARED_SETTINGS, dialSummary, DIAL_PHRASES, bannerLine, askGateControls, ASK_SHEET_FREE } from '../src/services/dialChat.ts';
+import { parseAsk, askLocked, askBannerText, ASK_NUDGE_TEXT, ASK_SHARED_SETTINGS, dialSummary, DIAL_PHRASES, bannerLine, askGateControls, ASK_SHEET_FREE, askHoldsFrame } from '../src/services/dialChat.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -92,8 +92,19 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
   for (const t of ['zoom', 'reset', 'squelch', 'fftRate', 'set_rate', 'rdsx', 'say', 'state', 'iqout'])
     ok(!app.includes(t) && !server.includes(t), `${t} stays free (a view, or this listener's own)`);
   const appWs = read('src/services/VibeServerWsClient.ts'), web = read('web/client/src/spectrum.ts');
-  ok(/_sendCtl\(obj[^)]*\) \{\s*\/\/[^\n]*\n\s*if \(this\.tuneLocked && ASK_SHARED_SETTINGS\.has/.test(appWs), 'app: the control sender drops a locked setting');
-  ok(/_send\(obj[^)]*\) \{[\s\S]{0,400}if \(this\.tuneLocked && ASK_SHARED_SETTINGS\.has/.test(web), 'web: the one sender drops a locked setting');
+  ok(/_sendCtl\(obj[^)]*\) \{\s*\/\/[^\n]*\n\s*if \(this\.tuneLocked && askHoldsFrame\(obj, this\.sharedExtrasNow\)\)/.test(appWs), 'app: the control sender drops a locked setting');
+  ok(/_send\(obj[^)]*\) \{[\s\S]{0,400}if \(this\.tuneLocked && askHoldsFrame\(obj, this\.sharedExtrasNow\)\)/.test(web), 'web: the one sender drops a locked setting');
+  // ★★★ 12-09 (Adaptive NR stuck on NR75 on a shared, ask-first RSP1A): a listener's OWN NR / notch / blanker is never held
+  ok(!askHoldsFrame({ type: 'nr', on: true, strength: 0.9375, auto: true, at: 'client' }, true)
+     && !askHoldsFrame({ type: 'nr', on: true, at: 'server' }, undefined) && !askHoldsFrame({ type: 'notch', on: true, at: 'client' }, false),
+     'a current client\'s nr / notch (with `at`) passes the lock — it is this listener\'s own (sessionFx_)');
+  ok(askHoldsFrame({ type: 'nr', on: true, strength: 0.5 }, true), 'an older client\'s nr without `at` (the room\'s one master NR) is still held');
+  ok(!askHoldsFrame({ type: 'nbx', on: true }, true) && !askHoldsFrame({ type: 'nb', on: true }, true) && askHoldsFrame({ type: 'nbx', on: true }, false)
+     && askHoldsFrame({ type: 'nbx', on: true }, undefined), 'the blanker passes only where the server runs it per listener (sharedExtras)');
+  ok(askHoldsFrame({ type: 'gain', v: 30 }, true) && askHoldsFrame({ type: 'agc', on: true }, true) && askHoldsFrame({ type: 'deemph', us: 50 }, true) && !askHoldsFrame({ type: 'zoom' }, true), 'everything else as before');
+  ok(/if \(askOwnFrame\(sock, type, msg\)\) return false;/.test(read('android/app/src/main/cpp/local_sdr_shim.cpp'))
+     && /bool askOwnFrame\([\s\S]{0,200}if \(!sharedFxPerListener\(\)\) return false;\n\s*if \(\(type == "nr" \|\| type == "notch"\) && msg\.find\("\\"at\\""\) != std::string::npos\) return true;\n\s*if \(\(type == "nb" \|\| type == "nbx"\) && g_vsSharedExtras/.test(read('android/app/src/main/cpp/local_sdr_shim.cpp')),
+     'the server\'s gate lets the same frames through (askOwnFrame — one rule, three readers)');
 }
 
 // ── 5. ★★★ HELD BACK, YOU CAN STILL LOOK (Stuart, 2026-11-27: "i have no way of getting to the gallery" … "we want to

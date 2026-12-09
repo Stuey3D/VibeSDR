@@ -279,6 +279,21 @@ export const ASK_SHARED_SETTINGS = new Set<string>([
   'tef_control',    // ★ b103 a TEF6686's own controls (bandwidth, iMS/cEQ, de-emphasis, AGC, antenna) — the server gates them
 ]);
 
+/** ★★★ 12-09 (Stuart: Adaptive NR "stuck on NR75" on the Lenovo's shared RSP1A, web AND app) DOES THE ASK LOCK HOLD THIS FRAME
+ *  BACK? ASK_SHARED_SETTINGS minus what is only THIS listener's own on a shared dial (feedback: NR / NB / auto notch are
+ *  per-listener choices): `nr` / `notch` from a current client (they carry `at` — the server keeps them per session,
+ *  sessionFx_, b101) and the blanker where the server runs it per listener (hwinfo sharedExtras — the NB twin). Holding
+ *  those back dropped the connect's NR restore while anybody else — even this listener's own other device — was in the
+ *  room, so the server never ran Adaptive and the badge sat on the slider. ONE RULE, THREE READERS: the server's
+ *  askRefuses (askOwnFrame) says the same. An older client's `nr` without `at` is still the room's one master NR: held. */
+export function askHoldsFrame(obj: Record<string, unknown>, sharedExtras: boolean | undefined): boolean {
+  const t = String(obj.type);
+  if (!ASK_SHARED_SETTINGS.has(t)) return false;
+  if ((t === 'nr' || t === 'notch') && obj.at !== undefined && obj.at !== null) return false;
+  if ((t === 'nb' || t === 'nbx') && sharedExtras === true) return false;
+  return true;
+}
+
 
 /** ★★★ THE APP'S MODE SHEET WHILE HELD BACK (Stuart, 2026-11-27: "we want to prevent decoder/demodulator changing but still
  *  need access to the maps/gallery"). These on…() handlers stay LIVE — the VIEWS (GALLERY, DX LOG, the maps; read-only,

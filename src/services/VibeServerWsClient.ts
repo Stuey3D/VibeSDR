@@ -104,7 +104,7 @@ import { reopenRestoreTune } from './reopenTune';
 import { TunePacer, tunePaceMs, healthThrottled } from './tunePace';
 import { vsSquelchMsg } from './vibeSquelch';
 import { VfoABCore, watchOffered, watchBalOffered, watchMaxOf, vfoB, RESYNC_MS, type VfoId, type TuneStatus, type VfoABInfo } from './vfoAB';
-import { parseAsk, askLocked, ASK_SHARED_SETTINGS, setChatLangInputs } from './dialChat';
+import { parseAsk, askLocked, askHoldsFrame, setChatLangInputs } from './dialChat';
 import { SatFollowDial, type SatReadout } from './satellites';   // ★★★ beta94 the dial follows the followed station
 import { parseAutoBwModes } from './bwAuto';   // ★★ V12 the AUTO key by the passband sliders
 import { binauralMessage, parseBinauralCaps } from './binauralModes';   // ★★ b101 Binaural AM / I/Q
@@ -300,6 +300,8 @@ export abstract class VibeServerWsClient {
    *  setMode(), setBandwidth() and dab() refuse while it is set, and the screen is nudged. Never inferred here —
    *  only the server's word sets it, and an old server's silence leaves it false (docs/TUNING-ETIQUETTE.md). */
   protected tuneLocked = false;
+  /** ★★★ 12-09 hwinfo sharedExtras (the blanker is this listener's own) — askHoldsFrame */
+  protected sharedExtrasNow: boolean | undefined = undefined;
   /** ★★ 103-3 hwinfo radio.noSpectrum (a TEF6686): no spectrum frame will ever come — the frame watchdogs stand down. */
   private noSpectrum = false;
   private askStateAskedAt = 0;
@@ -567,7 +569,7 @@ export abstract class VibeServerWsClient {
   voiceSkim(msg: Record<string, unknown>) { this.voiceSub = msg.on ? msg : null; this.sendSpectrum(msg); }
   scanWatch(msg: Record<string, unknown>) { this.scanSub = msg.on ? msg : null; this.sendSpectrum(msg); }
   protected sendSpectrum(msg: Record<string, unknown>): boolean {
-    if (this.tuneLocked && ASK_SHARED_SETTINGS.has(String(msg.type))) return false;   // ★★ ask before tuning — see _sendCtl
+    if (this.tuneLocked && askHoldsFrame(msg, this.sharedExtrasNow)) return false;   // ★★ ask before tuning — see _sendCtl
     if (!this.spectrumWs || this.spectrumWs.readyState !== WebSocket.OPEN) return false;
     try { this.spectrumWs.send(JSON.stringify(msg)); return true; } catch { return false; }
   }
@@ -923,7 +925,7 @@ export abstract class VibeServerWsClient {
   // Sent over the spectrum WS control channel; the shim applies them server-side.
   private _sendCtl(obj: Record<string, unknown>) {
     // ★★ Ask before tuning: the room's receiver settings are not ours to send yet — silently (dialChat.ASK_SHARED_SETTINGS).
-    if (this.tuneLocked && ASK_SHARED_SETTINGS.has(String(obj.type))) return;
+    if (this.tuneLocked && askHoldsFrame(obj, this.sharedExtrasNow)) return;   // ★★★ 12-09 a listener's own NR / blanker passes
     const ws = this.spectrumWs;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
@@ -3448,7 +3450,7 @@ export abstract class VibeServerWsClient {
           mainsNotch: typeof msg.mainsNotch === 'boolean' ? msg.mainsNotch : undefined,   // ★★ b101 ELECTRIC NOTCH (absent = not offered)
           mainsHz: msg.mainsHz === 60 ? 60 : msg.mainsHz === 50 ? 50 : undefined,
           mainsHzPicked: msg.mainsHzPicked === true,
-          sharedExtras: typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined,   // ★★ b102 whose blanker
+          sharedExtras: (this.sharedExtrasNow = typeof msg.sharedExtras === 'boolean' ? msg.sharedExtras : undefined),   // ★★ b102 whose blanker (★ 12-09 kept for askHoldsFrame)
           autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
           autobwStyle: msg.autobwStyle === 0 || msg.autobwStyle === 1 || msg.autobwStyle === 2 ? msg.autobwStyle : undefined,   // ★★★ b103
         });
