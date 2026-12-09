@@ -9,6 +9,7 @@
 #include "vibedsp/voice_clean.h"
 #include "decoders/auto_notch.h"
 #include "vibedsp/mains_notch.h"
+#include "vibedsp/side_nr.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -30,11 +31,13 @@ struct Engine {
     vibedsp::VoiceNR nr;
     vibe::AutoNotch notch;
     vibedsp::MainsNotch mains;   // ★★★ b103 ELECTRIC NOTCH in the browser (a TEF: the server sends plain audio)
+    vibedsp::SideNR side;        // ★★★ 12-09 FM STEREO: the side-only NR (vibedsp/side_nr.h) in place of the linked NR
+    float sideLv = 0.0f;         // its level in use (0…1), Adaptive-driven like VoiceNR's strength
     int mainsHz = 0, mainsWide = -1;
     float* buf = nullptr;
     int cap = 0;
     float strength = -1.0f;
-    explicit Engine(int sr) : nr(sr) { mains.configure(sr); }
+    explicit Engine(int sr) : nr(sr), side(sr) { mains.configure(sr); }
 };
 }
 
@@ -83,6 +86,23 @@ __attribute__((export_name("vnr_mains"))) void vnr_mains(Engine* e, int n, int s
     e->mains.process(e->buf, stereo ? e->buf + n : nullptr, n);
 }
 __attribute__((export_name("vnr_live"))) float vnr_live(Engine* e) { return e ? e->nr.strengthInUse() : -1.0f; }
+/** ★★★ 12-09 FM STEREO SIDE NR on two ears (L then R, n each — ask vnr_buffer for 2n), in place, in place of
+ *  vnr_process_linked (Stuart 12-09 on the Radio 2 ladder: the linked NR gave "the Bikini bottom sound and more noise";
+ *  this one "90 % of the way there without neural DSP"). The slider's strength (0…1.25, NR100 = 1.25) is the CEILING; with
+ *  Adaptive on, VoiceNR's own curve on the frame's SNR (VoiceNR::autoFactor) sets how much of it is used — up fast
+ *  (0.25 s), down slow (4 s), as VoiceNR glides. Returns the level in use as a STRENGTH (×1.25), for the NRnn badge. */
+__attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float strength, int autoOn, float snrDb) {
+    if (!e || !e->buf || n <= 0 || 2 * n > e->cap) return -1.0f;
+    const float user = std::max(0.0f, std::min(1.0f, strength / 1.25f));
+    const float target = autoOn ? user * vibedsp::VoiceNR::autoFactor(snrDb) : user;
+    const float dt = (float)n / 48000.0f;
+    const float a = target > e->sideLv ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
+    e->sideLv = std::min(user, e->sideLv + a * (target - e->sideLv));
+    if (std::fabs(target - e->sideLv) < 0.005f) e->sideLv = target;
+    e->side.setLevel(e->sideLv);
+    e->side.process(e->buf, e->buf + n, n);
+    return e->sideLv * 1.25f;
+}
 __attribute__((export_name("vnr_reset"))) void vnr_reset(Engine* e, int nr, int notch) {
     if (!e) return;
     if (nr) e->nr.reset();

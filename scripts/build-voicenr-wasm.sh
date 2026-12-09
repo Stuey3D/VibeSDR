@@ -36,7 +36,7 @@ build simd -msimd128
 build scalar
 mkdir -p web/wasm/built
 cp "$OUT/voicenr-simd.wasm" "$OUT/voicenr-scalar.wasm" web/wasm/built/
-HASH=$(cat "${SRCS[@]}" "$V/voice_clean.h" "$V/simd_internal.h" "$V/third_party/pffft/pffft.c" "$CPP/decoders/auto_notch.h" | shasum -a 256 | cut -c1-16)
+HASH=$(cat "${SRCS[@]}" "$V/side_nr.h" "$V/voice_clean.h" "$V/simd_internal.h" "$V/third_party/pffft/pffft.c" "$CPP/decoders/auto_notch.h" | shasum -a 256 | cut -c1-16)
 node - "$OUT/voicenr-simd.wasm" "$OUT/voicenr-scalar.wasm" "$HASH" > web/client/src/generated/voicenrWasm.ts <<'JS'
 const fs = require('fs');
 const [simd, scalar, hash] = process.argv.slice(2);

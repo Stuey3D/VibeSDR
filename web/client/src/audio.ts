@@ -446,14 +446,17 @@ function cnrApply(l, r, ch, side) {
   const buf = new Float32Array(cnr.mem.buffer, p, two ? 2 * n : n);
   buf.set(l); if (two) buf.set(r, n);
   if (plan.mains) ex.vnr_mains(cnr.h, n, two ? 1 : 0, cnr.want.mainsHz === 60 ? 60 : 50, 0);
-  if (two) { if (plan.nr) ex.vnr_process_linked(cnr.h, n); }
+  // ★★★ 12-09 FM STEREO: the SIDE NR (vibedsp/side_nr.h) where the linked NR ran — the mid untouched, panned
+  //    instruments kept, the side's hiss cleaned (Stuart 12-09, the Radio 2 ladder). Its level in use is the badge's.
+  let sideLive = -1;
+  if (two) { if (plan.nr) sideLive = ex.vnr_side(cnr.h, n, cnr.want.strength, cnr.want.auto ? 1 : 0, side.snrDb); }
   else ex.vnr_process(cnr.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
   const out = new Float32Array(cnr.mem.buffer, p, two ? 2 * n : n);
   l.set(out.subarray(0, n)); if (two) r.set(out.subarray(n, 2 * n));
   cnr.busyMs += performance.now() - t0; cnr.ranSamples += n;
   if (cnr.ranSamples >= 96000) { self.postMessage({ type: 'cnrCpu', pct: cnr.busyMs / (cnr.ranSamples / 48) * 100 }); cnr.busyMs = 0; cnr.ranSamples = 0; }
   const now = Date.now();
-  if (plan.nr && cnr.want.auto && now - cnr.lastLiveAt >= 500) { cnr.lastLiveAt = now; self.postMessage({ type: 'cnrLive', live: ex.vnr_live(cnr.h) }); }
+  if (plan.nr && cnr.want.auto && now - cnr.lastLiveAt >= 500) { cnr.lastLiveAt = now; self.postMessage({ type: 'cnrLive', live: two ? sideLive : ex.vnr_live(cnr.h) }); }
   return two ? 2 : 1;
 }
 

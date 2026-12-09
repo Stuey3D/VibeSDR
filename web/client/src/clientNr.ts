@@ -164,10 +164,15 @@ export class ClientNrEngine {
     const buf = () => new Float32Array(this.ex.memory.buffer, p, two ? 2 * n : n);
     buf().set(l); if (two) buf().set(r!, n);
     if (plan.mains) (this.ex.vnr_mains as (...a: number[]) => void)(this.h, n, two ? 1 : 0, want.mainsHz === 60 ? 60 : 50, 0);
-    if (two) { if (plan.nr) (this.ex.vnr_process_linked as (...a: number[]) => void)(this.h, n); }
+    // ★★★ 12-09 FM STEREO: the SIDE NR in place of the linked NR (see audio.ts cnrApply — one rule, two readers)
+    if (two) { if (plan.nr) this.sideLive = (this.ex.vnr_side as (...a: number[]) => number)(this.h, n, want.strength, want.auto ? 1 : 0, side.snrDb); }
     else (this.ex.vnr_process as (...a: number[]) => void)(this.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
     const out = buf(); l.set(out.subarray(0, n)); if (two) r!.set(out.subarray(n, 2 * n));
+    this.lastTwo = two;
     return true;
   }
-  live(): number { return (this.ex.vnr_live as (h: number) => number)(this.h); }
+  /** ★★★ 12-09 the side NR's level in use (as a strength) on the last two-ear frame — -1 before one ran */
+  sideLive = -1;
+  private lastTwo = false;
+  live(): number { return this.lastTwo && this.sideLive >= 0 ? this.sideLive : (this.ex.vnr_live as (h: number) => number)(this.h); }
 }
