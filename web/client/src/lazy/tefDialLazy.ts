@@ -322,6 +322,7 @@ export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?
 interface Bm { frequency: number; name?: string; manual?: boolean }
 interface Sta { frequency: number; name?: string; source?: string; comment?: string }
 
+const TEF_DIAL_DX_SEC = 24 * 3600;
 export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comment: string | undefined, nowMin: number) => boolean,
                             dx: TefDxEntry[], d: Date): TefDialStation[] {
   const inBand = (hz: number) => (hz >= 64e6 && hz <= 108e6) || (hz >= 144e3 && hz <= 27e6);
@@ -339,6 +340,11 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
    *  DX Log has TWO OR MORE stations with different PIs shows EACH as its own line with its own verdict (the dial stacks
    *  them under one marker) — the log's own evidence, so a bookmark spelled unlike the RDS name never makes a phantom
    *  second station. Such a channel's other names give way to the log's lines. */
+  // ★ 12-08 (Stuart: "the log should keep all DX, the dial maybe shows the last 24 h") — a DX catch leaves the DIAL a day
+  //   after it was last heard (the log keeps it; it returns the moment it is heard again, by the scanner or a listener).
+  //   Locals always show. The tag carries the age, so a night-old catch reads as one: (DX 3|20h).
+  const nowS = Date.now() / 1000;
+  dx = dx.filter((e) => e.class !== 'dx' || !(Number(e.lastHeard) > 0) || nowS - Number(e.lastHeard) <= TEF_DIAL_DX_SEC);
   const chan = (hz: number) => Math.round(hz / 1e5);
   const byChan = new Map<number, TefDxEntry[]>();
   for (const e of dx) {
