@@ -411,7 +411,8 @@ export default function LocalAudioPlayer(
         /* ★★★ b101 CLIENT NR: the pump says whether the server's per-frame AGC values are arriving (and, with Adaptive,
          *  the level its VoiceNR is running at). VibeServerWsClient chooses at:'client' / at:'server' from it — keyed by
          *  this listener's session, so a second server's client is not moved by it (clientNrMode.ts). */
-        if (clientNr && sessionId) nrSub = em.addListener('VibeClientNrState', (e: { fresh?: boolean; live?: number }) => {
+        if (clientNr && sessionId) nrSub = em.addListener('VibeClientNrState', (e: { fresh?: boolean; live?: number; why?: string }) => {
+          if (typeof e?.why === 'string') { noteAudioEvent(`client NR on this phone: ${e.why}`); return; }   // ★★★ 12-09 diagnostics — a reason only, never a state
           setClientNrState(sessionId, { fresh: e?.fresh === true, live: typeof e?.live === 'number' && e.live >= 0 ? e.live : NaN });
         });
       } catch { sub = null; }

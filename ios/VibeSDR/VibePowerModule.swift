@@ -892,6 +892,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var cnrNotch: AutoNotch?
   private var cnrBuf = [Float]()
   private var cnrLiveAt = 0.0
+  private var cnrWhy = "-"
   private var cnrFresh = false                     // WS queue
   private var cnrValuesAt = -1e18                  // WS queue
 
@@ -988,6 +989,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let doNr = cnrEnabled && (mono || two) && cnrNrOn && side.flags & ClientNrSide.serverNr == 0
                && !(cnrAuto && side.flags & ClientNrSide.autoAside != 0)
     if !doMains { cnrMainsFree() }
+    // ★★★ 12-09 diagnostics (Stuart: Adaptive "stuck on NR75" on the client route) — WHY this frame's NR does not run, said
+    //     once per change of reason (the export log's audio path, via LocalAudioPlayer)
+    let why = doNr ? "" : !cnrEnabled ? "not enabled (no settings from JS)" : !cnrNrOn ? "NR off" : !(mono || two) ? "two ears, not linkable"
+      : side.flags & ClientNrSide.serverNr != 0 ? "the server ran it" : "Adaptive aside (full quieting)"
+    if why != cnrWhy { cnrWhy = why; sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": -1.0, "why": why.isEmpty ? "running" : why]) }
     guard doNotch || doNr || doHiss || doMains else { return }
     let c = ch == 2 ? 2 : 1
     if cnrBuf.count < n { cnrBuf = [Float](repeating: 0, count: n) }

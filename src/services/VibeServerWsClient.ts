@@ -994,6 +994,7 @@ export abstract class VibeServerWsClient {
    *  (the native pump: VibeClientNr.kt / VibePowerModule.swift), at:'client' while they arrive, at:'server' when audio
    *  keeps coming without them (never blind NR — Stuart 12-02). Rows 2/3 (no clientNr): the old message, unchanged. */
   private clientNrV = 0;
+  private pushRefusedSaid = false;
   private nrWant: { on: boolean; strength?: number; auto?: boolean } = { on: false };
   private notchWant: boolean | null = null;
   private lastNrRoute: NrRoute | null = null;
@@ -1006,7 +1007,14 @@ export abstract class VibeServerWsClient {
   clientNrLiveAt(): { live: number; at: number } { const st = clientNrState(this.uuid); return { live: st.live, at: st.liveAt }; }
   /** Tell the native pump what to run — only when it is OUR pump (a second server rides its own voice, server NR). */
   private _pushClientNr() {
-    if (this.clientNrV < 1 || !nativeOwnedBy(this.uuid)) return;
+    if (this.clientNrV < 1 || !nativeOwnedBy(this.uuid)) {
+      // ★★★ 12-09 diagnostics: a client-route NR the pump never hears about is NR that never runs — say so, once
+      if (this.clientNrV >= 1 && this.nrWant.on && !this.pushRefusedSaid) {
+        this.pushRefusedSaid = true;
+        noteAudioEvent(`client NR: settings NOT sent to the pump — ${nativeOwnedBy(this.uuid) ? 'no offer' : 'the pump is not this session\'s'}`);
+      }
+      return;
+    }
     const w = this.nrWant;
     try {
       (VibePowerModule as unknown as { setVibeClientNr?: (en: boolean, nr: boolean, st: number, au: boolean, notch: boolean) => void } | null)
