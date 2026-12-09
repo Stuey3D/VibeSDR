@@ -30434,7 +30434,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         if (msg.find("\"auto\"") != std::string::npos) f.nrAuto = jsonOn(msg, "auto");
                         if (jsonNum(msg, "strength", v) && std::isfinite(v)) f.nrStrength = (float)std::max(0.0, std::min(2.0, v));
                         f.nrAtClient = jsonStr(msg, "at") == "client";
-                        f.nrStereoClient = jsonOn(msg, "stereo");
+                        // ★★★ 12-09 clients send "stereo":1 (clientNrMode.ts nrMessage, the page's too) — jsonOn reads only `true`,
+                        //     so no client was ever believed: the TEF's and Binaural AM's ears were always NR'd here
+                        { double sv = 0; f.nrStereoClient = jsonOn(msg, "stereo") || (jsonNum(msg, "stereo", sv) && sv >= 1.0); }
                         changed = !was.nrSet || was.nrOn != f.nrOn || was.nrAuto != f.nrAuto || was.nrStrength != f.nrStrength
                                || was.nrAtClient != f.nrAtClient || was.nrStereoClient != f.nrStereoClient;
                     }
