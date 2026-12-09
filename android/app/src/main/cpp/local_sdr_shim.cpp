@@ -26789,11 +26789,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 out.quiet = true;
             }
         }
-        // ★ Something is here: up to 4 s for PI + a whole PS that holds for a second (no PI after 1.6 s: given up — the
-        //   hit still counts where the pilot says it is a station).
+        // ★ Something is here: up to 6 s for PI + a whole PS that holds for a second (no PI after 4 s: given up — the
+        //   hit still counts where the pilot says it is a station). ★★ 12-09 (Stuart's recording: a moderate local's PS
+        //   took 3.5 s on the TEF, and the old 1.6 s / 4 s cut it off — those locals read as DX): longer waits; a strong
+        //   station still leaves after ~1–2 s. The PI is taken only once the SAME code arrived in 3 new groups.
         const double t0 = nowSecs();
         std::string lastPs; double psSince = nowSecs();
         double usSum = 0; int usN = 0;   // ★ b103: above the floor too, a station without RDS must quiet the receiver
+        uint16_t piCand = 0; int piSeen = 0; uint32_t piGroups = 0;
         while (!cancel.load() && !stopping.load()) {
             nap(100);
             const double el = nowSecs() - t0;
@@ -26803,12 +26806,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(tefRdsMtx); done = tefRds.psComplete(); out.pty = tefRds.pty(); }
             out.stereo = t.stereo; out.groups = (int)t.groups;
             if (t.khz == khz && t.usn >= 0) { usSum += t.usn; ++usN; }
-            if (t.pi && t.piDoubt == 0) out.pi = t.pi;
+            if (t.pi && t.piDoubt == 0 && (uint32_t)t.groups != piGroups) {
+                piGroups = (uint32_t)t.groups;
+                if (t.pi != piCand) { piCand = t.pi; piSeen = 1; } else if (++piSeen >= 3) out.pi = piCand;
+            }
             if (ps != lastPs) { lastPs = ps; psSince = nowSecs(); }
             out.ps = ps; out.psComplete = done && !ps.empty();
             if (out.pi && out.psComplete && nowSecs() - psSince >= 1.0) break;
-            if (!out.pi && el >= 1.6) break;
-            if (el >= 4.0) break;
+            if (!out.pi && el >= 4.0) break;
+            if (el >= 6.0) break;
         }
         while (!out.ps.empty() && out.ps.back() == ' ') out.ps.pop_back();
         if (!out.quiet && usN >= 3 && usSum / usN <= kTefQuietUsn) out.quiet = true;
