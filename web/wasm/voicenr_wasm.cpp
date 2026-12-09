@@ -12,6 +12,8 @@
 #include "vibedsp/side_nr.h"
 #include <cmath>
 #include <cstdlib>
+#include <vector>
+#include <algorithm>
 
 // ★ No stdio in the module: libc++'s verbose abort and libc++abi's operator new would pull in printf, stderr and four WASI
 //   imports (~20 KB) for messages nobody can read. A broken invariant traps instead (the Worker reports the fault), and
@@ -33,6 +35,7 @@ struct Engine {
     vibedsp::MainsNotch mains;   // ★★★ b103 ELECTRIC NOTCH in the browser (a TEF: the server sends plain audio)
     vibedsp::SideNR side;        // ★★★ 12-09 FM STEREO: the side-only NR (vibedsp/side_nr.h) in place of the linked NR
     float sideLv = 0.0f;         // its level in use (0…1), Adaptive-driven like VoiceNR's strength
+    std::vector<float> mid, sdel; size_t sp = 0;   // ★ G: the mid for VoiceNR, the side delayed by VoiceNR's latency
     int mainsHz = 0, mainsWide = -1;
     float* buf = nullptr;
     int cap = 0;
@@ -101,17 +104,28 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     if (std::fabs(target - e->sideLv) < 0.005f) e->sideLv = target;
     e->side.setLevel(e->sideLv);
     e->side.process(e->buf, e->buf + n, n);
-    /* ★★★ THE TOP RUNG — VOICE ISOLATION (Stuart 12-09: "the one thing we have now lost is the mono element … when
-     *  adaptive is off and the NR is at 100 % the voice isolation for the DJ and idents"). Above level 0.85 the side has
-     *  faded toward mono, and our VOICE NR comes in on what is left, from nothing at 0.85 to the slider's full strength at
-     *  1.0 — NR100 with Adaptive off = mono + the full voice NR, as before. It runs ALWAYS (strength 0 below 0.85 is a
-     *  pass-through, measured ≤ 1 LSB), so the delay never changes as it engages. Restored to the frame's own strength after,
-     *  so a mono frame next is untouched by this. */
-    const float t = std::max(0.0f, std::min(1.0f, (e->sideLv - 0.85f) / 0.15f));
-    e->nr.setAuto(false);
-    e->nr.setStrength(t * std::max(0.0f, strength));
-    e->nr.processLinked(e->buf, e->buf + n, n);
-    e->nr.setStrength(e->strength); e->nr.setAuto(autoOn != 0);
+    /* ★★★ G — TWO ENGINES, ONE SLIDER (Stuart's design 12-09): "run our existing music tuned NR at the same time as the
+     *  stereo cleanup … keep the voice isolation when adaptive is overridden, but keep musicality when adaptive is on and it's
+     *  running at a lower level" — and "it may take that final crunch out of the centre and mono". F (above) cleans the SIDE;
+     *  our VoiceNR now cleans the MID ONLY — never linked: linked, it judged the side's hiss too, and that was the warble.
+     *  VoiceNR runs on the frame's own settings (vnr_set: the slider as its ceiling, Adaptive on the frame's SNR, the
+     *  broadcast hint), so at NR100 + Adaptive off it is the full voice NR on a mono result (F at 1.0) — the DJ and idents
+     *  isolated as before. Measured offline (12-09): 88.3's mid hiss +1.4 dB → −0.7 / −1.3; Stuart: "88.3 is now at 88.9 as
+     *  received". The side waits VoiceNR's latency, so the two stay aligned. */
+    {
+        const int lat = e->nr.latency();
+        if ((int)e->mid.size() < n) e->mid.resize(n);
+        if ((int)e->sdel.size() != lat + e->cap) { e->sdel.assign(lat + e->cap, 0.0f); e->sp = 0; }
+        float* L = e->buf; float* R = e->buf + n; float* M = e->mid.data();
+        for (int i = 0; i < n; i++) M[i] = 0.5f * (L[i] + R[i]);
+        e->nr.process(M, n);
+        const size_t D = e->sdel.size();
+        for (int i = 0; i < n; i++) {
+            e->sdel[(e->sp + lat) % D] = 0.5f * (L[i] - R[i]);
+            const float sd = e->sdel[e->sp % D]; e->sp++;
+            L[i] = M[i] + sd; R[i] = M[i] - sd;
+        }
+    }
     return e->sideLv * 1.25f;
 }
 __attribute__((export_name("vnr_reset"))) void vnr_reset(Engine* e, int nr, int notch) {
