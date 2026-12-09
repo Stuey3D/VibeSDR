@@ -232,8 +232,8 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
 }
 /* ★★ 12-08 THE DIAL IS AS TALL AS ITS NAMES (Stuart: "sized to accommodate large blocks of stations close together";
  *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
- *  zoom brings them back). Grows at once; never shrinks until the window does (12-09, below). */
-let fitRows = 0, fitViewH = 0;
+ *  zoom brings them back). Grows at once; never shrinks (12-09, below) — the window caps it. */
+let fitRows = 0;
 const FOOT = 26;
 let namesHidden = 0;
 let dxKeyRgb: [number, number, number] = [255, 184, 51];   // ★ 12-09 the DX colour the last paint drew pointers in (the key's pointers)   // ★ 12-09 the names the last paint had no room for (tefNamesPaint → tefSmallPrint's footnote)   // ★ the boxed band label (24 px) and a gap
@@ -242,9 +242,11 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   if (!view) return;
   /* ★★★ 12-09 SIZED FOR ITS LARGEST, NEVER SHRINKS ON ITS OWN (Stuart: "I zoomed in the dial so it decided to shrink and then
    *     the whole spectrum shifted … a good few seconds after"): the 15 s shrink moved every block below. The tallest the
-   *     names have needed stays — only a new WINDOW height starts the count again. */
+   *     names have needed stays for the session. */
   const n = Math.min(24, Math.max(3, want));
-  if (view.clientHeight !== fitViewH) { fitViewH = view.clientHeight; fitRows = 0; }
+  //    ★ No reset at all (Stuart, again: "dial still shrinks when zoomed"): the first fix reset on any change of the column's
+  //      height, and fitAboveDeck moves the column's foot whenever the deck's VTS text changes — so it still shrank a few
+  //      seconds after a zoom. The window is already the cap below (half the view, and what the column has free).
   if (n > fitRows) fitRows = n;
   /* ★★ 12-09 NEVER MAKES THE PAGE SCROLL (Stuart: "dial has forced the page to be too big and need scrolling"): at most what the
    *  column has left once every other block has its height — the analyser counted at its floor (min-height), the one block
