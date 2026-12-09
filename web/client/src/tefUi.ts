@@ -301,6 +301,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
 //   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
+//   @media (max-width:640px) .np .v + .mq / tefMq — ★ 12-09 (Stuart) on a PHONE a long RadioText / RT+ / Long PS SCROLLS on one line (back and forth, paused at each end) instead of wrapping and moving the block; timed from when the text first appeared (mqStart), so the row rebuilt on every RDS update carries on where it was
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
 #tefView{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden;
@@ -334,6 +335,10 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .v{color:var(--tef-rt,var(--btn-text));word-break:break-word}
 #tefView .tefRds .wide{grid-column:1/-1}
 #tefView .tefRds .np .v{color:var(--tef-np,var(--tef-rt,var(--btn-text)))}
+@media (max-width:640px){#tefView .tefRds .np .v{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}}
+#tefView .tefRds .v .mq{display:inline-block;animation:tefMq var(--mq-t) linear infinite alternate;animation-delay:var(--mq-o)}
+@keyframes tefMq{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(var(--mq-d))}}
+@media (prefers-reduced-motion:reduce){#tefView .tefRds .v .mq{animation:none}}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
 `;
 
@@ -580,6 +585,27 @@ function renderReadout() {
   }
 }
 
+const mqStart = new Map<string, number>();   // text → when it first showed (ms): its scroll's phase
+const mqPhone = typeof matchMedia === 'function' ? matchMedia('(max-width:640px)') : null;
+function scrollLong(g: HTMLElement) {
+  if (!mqPhone?.matches) return;
+  const now = performance.now(), seen = new Set<string>();
+  for (const v of g.querySelectorAll<HTMLElement>('.np .v')) {
+    const over = v.scrollWidth - v.clientWidth;
+    if (over <= 2) continue;
+    const t = v.textContent ?? '';
+    seen.add(t);
+    if (!mqStart.has(t)) mqStart.set(t, now);
+    const dur = Math.max(4, over / 40 + 1.5);   // ~40 px/s, plus the pauses at each end
+    const span = el('span', 'mq', t);
+    span.style.setProperty('--mq-d', `-${over}px`);
+    span.style.setProperty('--mq-t', `${dur.toFixed(2)}s`);
+    span.style.setProperty('--mq-o', `${(-(((now - mqStart.get(t)!) / 1000) % (2 * dur))).toFixed(2)}s`);
+    v.textContent = ''; v.style.textOverflow = 'clip'; v.append(span);
+  }
+  for (const k of mqStart.keys()) if (!seen.has(k)) mqStart.delete(k);
+}
+
 function renderRds() {
   if (!ui || !st) return;
   const g = ui.rdsGrid;
@@ -601,6 +627,7 @@ function renderRds() {
     np('RADIOTEXT', r?.rt ?? '');
     if (r && (r.rtpTitle || r.rtpArtist)) np('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' — ' : ''}${r.rtpTitle}`);
     if (r && r.longPs) np('LONG PS', r.longPs);
+    scrollLong(g);
   }
   const dbm = tefDbm(st.level);
   // ★ 12-09 (Stuart: "the whole block wobbles" S9 → S9+13) each figure a FIXED slot, as wide as its widest, unbreakable — the
