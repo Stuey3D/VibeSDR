@@ -180,7 +180,19 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   if (n > fitRows || !fitRows) { fitRows = n; fitLowSince = 0; }
   else if (n < fitRows) { if (!fitLowSince) fitLowSince = now; else if (now - fitLowSince > 15000) { fitRows = n; fitLowSince = 0; } }
   else fitLowSince = 0;
-  const px = Math.round(Math.max(200, Math.min(view.clientHeight * 0.5, 58 + (fitRows - 1) * 16 + 10 + FOOT + below)));
+  /* ★★ 12-09 NEVER MAKES THE PAGE SCROLL (Stuart: "dial has forced the page to be too big and need scrolling"): at most what the
+   *  column has left once every other block has its height — the analyser counted at its floor (min-height), the one block
+   *  that gives way — and never under 200 px. Rows that do not fit are dropped (fit, above); zoom brings them back. */
+  let used = 0, blocks = 0;
+  for (const k of Array.from(view.children) as HTMLElement[]) {
+    if (k === c || k.offsetParent === null || getComputedStyle(k).position === 'absolute') continue;
+    ++blocks;
+    used += k.classList.contains('tefSa') ? (parseFloat(getComputedStyle(k).minHeight) || 150) : k.offsetHeight;
+  }
+  const vs = getComputedStyle(view);
+  const free = view.clientHeight - used - (parseFloat(vs.paddingTop) || 0) - (parseFloat(vs.paddingBottom) || 0)
+             - blocks * (parseFloat(vs.rowGap) || 0) - 2;
+  const px = Math.round(Math.max(200, Math.min(view.clientHeight * 0.5, free, 58 + (fitRows - 1) * 16 + 10 + FOOT + below)));
   if (Math.abs(c.clientHeight - px) > 1) c.style.height = px + 'px';
 }
 /** ★★ 12-08 the dial's small print over the bars — the hint bottom left, the DX Log's state top right, the snapshot's

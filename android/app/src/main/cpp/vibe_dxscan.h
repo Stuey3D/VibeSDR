@@ -21,7 +21,7 @@
 //   • A visit cut short (a listener arrived mid-hop) is never recorded — the caller simply does not commit it.
 //   • Presence is counted per VISIT of the hop/block that covers an entry (not per whole sweep), in 4-hour buckets over 7
 //     days, so a scanner interrupted all day still measures every station fairly.
-//   • Local = present in ≥ 90 % of its visits across a 7-day window, every day of it (a 3-day duct is not a local). The
+//   • Local = present in ≥ 75 % (kLocalRatio, 12-09) of its visits across a 7-day window, every day of it (a 3-day duct is not a local). The
 //     first 24 h of a new log are the BOOTSTRAP: everything provisional, no alerts; at its end the baseline is classified
 //     on what the bootstrap saw (so the locals land once and never alert). A Local unheard for 7 days drops back to DX.
 //   • A new FM detection on the IMAGE (mirror about the capture's DC) or a 3rd-order INTERMOD (2·f1 − f2) of known Locals
@@ -65,7 +65,11 @@ static constexpr int    kBuckets      = 42;      // 7 days of 4-hour presence bu
 static constexpr int64_t kBucketSec   = 4 * 3600;
 static constexpr int64_t kWindowSec   = 7 * 86400;
 static constexpr int64_t kBootstrapSec = 24 * 3600;
-static constexpr double kLocalRatio   = 0.90;
+/* ★★ 12-09 (Stuart, the TEF's log: BBC R1 99.7 heard in 121 of 138 scans, H F M and Classic 100.4 in 124 — "most certainly
+ *  locals", all listed as DX against a 90 % cut). A moderate local misses the odd scan because its RDS does not always
+ *  decode inside one dwell, not because it faded; nothing that is really DX is there 3 scans in 4 all day. The week's
+ *  every-day rule (judge) still keeps a duct out. */
+static constexpr double kLocalRatio   = 0.75;
 static constexpr int    kLocalMinVisitsBootstrap = 3;   // a baseline local must have been visited at least this often
 /* ★★ (2026-11-16, the G35: 107.4 / 107.6 / 107.8 stereo at 19–22 dB on the listener's meter, never logged — nothing filed
  *  under 12.6 dB in 4 sweeps) a LOCKED 19 kHz PILOT IS THE PROOF, whatever the level: there used to be a 12 dB bar on it
@@ -346,6 +350,14 @@ struct Entry {
 };
 
 inline std::string fmKey(uint16_t pi, int khz) { char b[32]; std::snprintf(b, sizeof b, "FM:%04X:%d", pi, khz); return b; }
+/** ★★ 12-09 RDS AREA-COVERAGE VARIANTS ARE ONE STATION (Stuart's TEF log: 96.6 Heart as C363 ×130 AND C663 ×7 at 50 dB SNR;
+ *  Classic C2A1 / C7A1 / C9A1, Smooth C3A2 / C7A2). The PI's second nibble is the coverage area — 2 national, 3 supra-
+ *  regional, 4–F regional R1..R12 — and a network switches it during a regional opt-out. Two PIs that differ ONLY there, one
+ *  of them regional, are the same service on that channel (a car radio's "regional off"); anything else stays apart. */
+inline bool piSameFamily(uint16_t a, uint16_t b) {
+    if (!a || !b || a == b || (a & 0xF0FF) != (b & 0xF0FF)) return false;
+    return ((a >> 8) & 0xF) >= 4 || ((b >> 8) & 0xF) >= 4;
+}
 /** ★ ONE MULTIPLEX = ONE KEY: the EId on its block. The transmitter (TII) is NOT part of it — see Entry::txs. */
 inline std::string dabKey(uint32_t eid, const std::string& block, int /*tiiMain*/ = -1, int /*tiiSub*/ = -1) {
     char b[64];
@@ -432,7 +444,7 @@ public:
             if (!rds && !noRds) continue;
             if (noRds && hasRdsAt(h.khz)) continue;
             const uint16_t pi = rds ? h.pi : 0;
-            const std::string k = fmKey(pi, h.khz);
+            const std::string k = fmFamilyKey(pi, h.khz);   // ★ 12-09 a coverage variant files under its sibling
             int id;
             auto it = byKey_.find(k);
             const bool isNew = it == byKey_.end();
@@ -598,7 +610,7 @@ public:
             heardOne(e, false, -200.0f, 0.0f, now, {}, vr, sweepsFm_);
             changed = true;
         };
-        const std::string k = fmKey(pi, khz);
+        const std::string k = fmFamilyKey(pi, khz);   // ★ 12-09 a coverage variant is the same station
         if (auto it = byKey_.find(k); it != byKey_.end()) {
             name(entries_[it->second]);
             counted(entries_[it->second]);
@@ -977,6 +989,7 @@ public:
                 entries_[e.id] = e;
             }
         }
+        foldPiFamilies();   // ★ 12-09 coverage-variant twins → one station
         if (const Json* al = j.get("alerts"); al && al->kind == Json::Arr)
             for (const auto& a : al->a) {
                 if (a.kind != Json::Obj || (int)alerts_.size() >= kMaxAlerts) continue;
@@ -1004,6 +1017,49 @@ public:
 private:
     std::map<int, int> remapIds_;   // ★ load only: a folded entry's id → the multiplex entry it went into
     /** Fold `src` (the same multiplex, filed under an old per-transmitter key) into `dst`. */
+    /** ★ 12-09 the key an FM hit files under: its own, or a coverage-variant sibling already on that channel. */
+    std::string fmFamilyKey(uint16_t pi, int khz) const {
+        const std::string k = fmKey(pi, khz);
+        if (!pi || byKey_.count(k)) return k;
+        for (int n = 0; n < 16; ++n) {
+            const uint16_t q = (uint16_t)((pi & 0xF0FF) | (n << 8));
+            if (!piSameFamily(pi, q)) continue;
+            if (auto it = byKey_.find(fmKey(q, khz)); it != byKey_.end()) return it->first;
+        }
+        return k;
+    }
+    /** ★ 12-09 on load: a channel's coverage-variant twins (filed apart before this build) fold into the one heard most —
+     *  counts add, the presence history combines (a visit that heard either is a hit), the earliest first-heard and the best
+     *  peaks are kept; Local or promoted on either side survives. Written back at the next flush. */
+    void foldPiFamilies() {
+        std::vector<int> ids;
+        for (const auto& kv : entries_) if (!kv.second.dab && kv.second.pi) ids.push_back(kv.first);
+        for (size_t i = 0; i < ids.size(); ++i) {
+            auto a = entries_.find(ids[i]);
+            if (a == entries_.end()) continue;
+            for (size_t j = i + 1; j < ids.size(); ++j) {
+                auto b = entries_.find(ids[j]);
+                if (b == entries_.end() || b->second.khz != a->second.khz || !piSameFamily(a->second.pi, b->second.pi)) continue;
+                const bool aMain = a->second.timesHeard >= b->second.timesHeard;
+                Entry& dst = aMain ? a->second : b->second;
+                Entry src = aMain ? b->second : a->second;
+                mergeInto(dst, src);
+                for (const auto& v : src.psVariants)
+                    if ((int)dst.psVariants.size() < kMaxVariants && std::find(dst.psVariants.begin(), dst.psVariants.end(), v) == dst.psVariants.end())
+                        dst.psVariants.push_back(v);
+                if (dst.psLast.empty()) dst.psLast = src.psLast;
+                dst.stereo = dst.stereo || src.stereo;
+                dst.bmLocal = dst.bmLocal || src.bmLocal;
+                if (src.cls == Cls::Local && dst.cls != Cls::Local) dst.cls = Cls::Local;
+                byKey_.erase(src.key);
+                remapIds_[src.id] = dst.id;
+                const int gone = src.id;
+                entries_.erase(gone);
+                dirty_ = true;
+                if (!aMain) { a = entries_.find(ids[i]); if (a == entries_.end()) break; }
+            }
+        }
+    }
     static void mergeInto(Entry& dst, const Entry& src) {
         const bool srcNewer = src.lastHeard > dst.lastHeard;
         dst.timesHeard += src.timesHeard;
@@ -1123,7 +1179,15 @@ private:
             return;
         }
         if (e.cls == Cls::Suspect) return;
-        // DX → Local: heard for the whole window, ≥ 90 % of its visits, and on every day of it that had visits
+        /* ★★ 12-09 THE BASELINE, RE-JUDGED: a station the bootstrap already heard (first heard inside it) that reaches the
+         *  local share in its first week is a Local now — not after a week more. The bootstrap's end judged it on a day; a
+         *  moderate local that missed a few scans that day (or a log judged under the old 90 % cut) would otherwise wear "DX"
+         *  for 7 days. Same visit floor as the bootstrap's end. */
+        if (e.firstHeard < created_ + kBootstrapSec && now - e.firstHeard < kWindowSec) {
+            if (visits >= kLocalMinVisitsBootstrap && e.presence >= kLocalRatio) e.cls = Cls::Local;
+            return;
+        }
+        // DX → Local: heard for the whole window, ≥ 75 % of its visits, and on every day of it that had visits
         if (now - e.firstHeard < kWindowSec || e.presence < kLocalRatio) return;
         const int32_t nb = (int32_t)(now / kBucketSec);
         int daysVisited = 0;
@@ -1141,7 +1205,7 @@ private:
         if (daysVisited >= 6) e.cls = Cls::Local;
     }
 
-    /** ★ The bootstrap's end: the baseline is judged on what it saw. Present in ≥ 90 % of ≥ 3 visits → Local (logged once,
+    /** ★ The bootstrap's end: the baseline is judged on what it saw. Present in ≥ 75 % (kLocalRatio) of ≥ 3 visits → Local (logged once,
      *  silent); a provisional on an image of a new Local → Suspect; the rest → DX, with no alert for having been found
      *  during the bootstrap (their NEXT opening alerts). */
     void classifyBootstrapEnd(int64_t now) {

@@ -643,7 +643,6 @@ int main() {
         ok(n == 100 && bj.size() < 16000, "bounded: at most 100 on the dial (" + std::to_string(n) + ", " + std::to_string(bj.size()) + " bytes)");
     }
 
-    std::printf("\n%d passed, %d failed\n", pass, fail);
     std::printf("── 103-2 a figure that is not a number never costs the log (the TEF's, Beast 12-07) ──\n");
     {
         Log log(T0);
@@ -689,5 +688,65 @@ int main() {
         ok(back.fromFileJson(file) && back.size() == log.size(), "★★★ and loads back whole (" + std::to_string(back.size()) + " stations)");
     }
 
+    std::printf("── 12-09 RDS coverage-area variants are ONE station (96.6 Heart C363 / C663, Classic C2A1 / C7A1) ──\n");
+    {
+        ok(piSameFamily(0xC363, 0xC663) && piSameFamily(0xC2A1, 0xC7A1) && piSameFamily(0xC2A1, 0xC9A1), "C363~C663, C2A1~C7A1, C2A1~C9A1");
+        ok(!piSameFamily(0xC363, 0xC364) && !piSameFamily(0xC263, 0xC363) && !piSameFamily(0xC363, 0xC363) && !piSameFamily(0, 0xC663),
+           "not: another programme (C364), two non-regional areas (C263/C363), itself, or no PI");
+        Log log(T0);
+        int64_t t = T0;
+        for (int i = 0; i < 20; ++i, t += 600)
+            log.commitFm(96000, 97800, 96950, 100, { fm(96600, i % 5 == 4 ? 0xC663 : 0xC363, "Heart", 8, true) }, t);
+        const Entry* h = log.findKey(fmKey(0xC363, 96600));
+        ok(h && !log.findKey(fmKey(0xC663, 96600)) && h->timesHeard == 20,
+           "★★ 20 sweeps, 4 of them on the regional C663: ONE entry, heard 20 (" + std::to_string(h ? h->timesHeard : -1) + ")");
+        log.noteListenerFm(96600, 0xC763, "Heart", t + 60);
+        ok(!log.findKey(fmKey(0xC763, 96600)) && log.findKey(fmKey(0xC363, 96600))->timesHeard == 21, "★ a listener on C763: the same entry (+1)");
+        log.commitFm(96000, 97800, 96950, 100, { fm(96600, 0xC364, "Other", 8, true) }, t + 700);
+        ok(log.findKey(fmKey(0xC364, 96600)) != nullptr, "a different programme on the channel (C364) stays its own entry");
+    }
+    {
+        // ★ the fold on load: a file with the twins filed apart (before this build) — made by moving one onto the other's channel
+        Log a(T0);
+        int64_t t = T0;
+        for (int i = 0; i < 12; ++i, t += 600) {
+            std::vector<FmHit> hs = { fm(96600, 0xC363, "Heart", 8, true) };
+            if (i % 3 == 0) hs.push_back(fm(96700, 0xC663, "Heart", 8, true));
+            a.commitFm(96000, 97800, 96950, 100, hs, t);
+        }
+        std::string f = a.toFileJson();
+        auto swap = [&](const std::string& x, const std::string& y) { for (size_t q; (q = f.find(x)) != std::string::npos;) f.replace(q, x.size(), y); };
+        swap("FM:C663:96700", "FM:C663:96600"); swap("\"khz\":96700", "\"khz\":96600");
+        Log b(T0);
+        ok(b.fromFileJson(f), "the file with twins loads");
+        const Entry* m = b.findKey(fmKey(0xC363, 96600));
+        ok(m && !b.findKey(fmKey(0xC663, 96600)) && m->timesHeard == 16,
+           "★★ the twins FOLD on load: one entry, 12 + 4 = 16 (" + std::to_string(m ? m->timesHeard : -1) + ")");
+        ok(b.dirty(), "…and the fold is written back at the next flush");
+    }
+
+    std::printf("── 12-09 the baseline re-judged: a learning-day DX that is there 3 scans in 4 is a Local in its first week ──\n");
+    {
+        Log log(T0);
+        int64_t t = T0;
+        int n = 0;
+        for (; t < T0 + 25 * 3600; t += 600, ++n)   // the bootstrap: 99.7 heard 7 visits in 10 (70 %)
+            log.commitFm(98800, 100600, 99700, 100, n % 10 < 7 ? std::vector<FmHit>{ fm(99700, 0xC201, "BBC R1", 8, true) } : std::vector<FmHit>{}, t);
+        const Entry* e = log.findKey(fmKey(0xC201, 99700));
+        ok(e && e->cls == Cls::Dx, "70 % on the learning day: DX at its end (" + std::to_string(e ? e->presence : -1.0f) + ")");
+        for (int i = 0; i < 6 * 24 && log.findKey(fmKey(0xC201, 99700))->cls != Cls::Local; ++i, t += 600)
+            log.commitFm(98800, 100600, 99700, 100, { fm(99700, 0xC201, "BBC R1", 8, true) }, t);
+        e = log.findKey(fmKey(0xC201, 99700));
+        ok(e && e->cls == Cls::Local && t - T0 < 3 * 86400,
+           "★★ heard every scan after: LOCAL within " + std::to_string((t - T0) / 3600) + " h — not a week more");
+        Log d(T0);
+        int64_t u = T0;
+        for (; u < T0 + 25 * 3600; u += 600) d.commitFm(98800, 100600, 99700, 100, {}, u);   // nothing there all day
+        for (int i = 0; i < 12; ++i, u += 600) d.commitFm(98800, 100600, 99700, 100, { fm(99300, 0xF201, "DX", 8, true) }, u);
+        const Entry* x = d.findKey(fmKey(0xF201, 99300));
+        ok(x && x->cls == Cls::Dx, "a catch first heard AFTER the learning day stays DX (the week's rule decides it)");
+    }
+
+    std::printf("\n%d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }
