@@ -35,7 +35,7 @@ import { addKeyListener } from '../utils/hardwareKeys';
 import { ListPager, pageBarItems, pageTotalWords, pageHeldWords, pageAriaWords, type PageEntry } from '../utils/listPages';   // ★★★ 11-30 the lists in pages of 100
 import { CARD_IDLE_MS, MAP_HELP, MAP_HELP_NOTES, timeChipFor, timeChipWords, type TimeChip } from '../utils/mapCards';
 import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit, layerCountText, pillBox, chromeScale, liveBadges, rateChip, pillWords, ASK_PULSE_MS, GAP, CHIP, FTAB_H, LIST_CHIP_H, ROW_H,
-         type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
+         noticeHide, noticeHidden, type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
 import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, AIR_SEA_ASK, tuneOffered, type AirSeaTuneRow } from '../services/airSeaTune';
 import type { TrackRow } from '../services/tracks';
 import type { SnrMode } from '../utils/snrColour';
@@ -234,7 +234,7 @@ export default function MapChrome(p: MapChromeProps) {
   const askSeen = useRef(0);
   const askNow = p.tune?.ask ?? 0;
   const askRows = !!p.tune && tuneOffered(p.tune.rows);
-  const [noticeX, setNoticeX] = useState<string | null>(null);   // ★★★ beta97 the notice the × hid (until its words change)
+  const [, setNoticeX] = useState(0);   // ★★★ 12-09 re-render on × — what is hidden lives in noticeHidden (mapChrome.ts), for the session
   const [listOpen, setListOpen] = useState(p.winW >= 600);
   const [listMax, setListMax] = useState(false);
   const [pane, setPane] = useState<'list' | 'wf'>('list');
@@ -418,7 +418,7 @@ export default function MapChrome(p: MapChromeProps) {
         {/* ★★★ beta97 THE MAP'S NOTICE in the cards' layout (Stuart, build 587: the page's banner sat under the pill): a strip
             centred on the window just below the pill (tall) or above it (short), clear of the chip columns; × hides it until
             the words change */}
-        {!!p.notice && noticeX !== p.notice.text && (() => {
+        {!!p.notice && !noticeHidden(p.notice.text) && (() => {
           const nw = Math.min(440 * k, p.winW - 2 * (CHIP + GAP) * k - p.insets.left - p.insets.right);
           const left = Math.max(p.insets.left + (CHIP + GAP) * k, p.winW / 2 - nw / 2);
           const v = g.pill.at === 'top' ? { top: (p.shared ? g.pill.y + g.pill.h : p.insets.top) + GAP * k } : { bottom: (p.shared ? p.winH - g.pill.y : p.insets.bottom) + GAP * k };
@@ -428,7 +428,7 @@ export default function MapChrome(p: MapChromeProps) {
                 <Text style={s.noticeHead}>{p.notice.title}</Text>
                 <Text style={s.noticeTxt}>{p.notice.text}</Text>
               </View>
-              <ChipKey style={s.cardX} words={`Hide the notice: ${p.notice.title}`} onPress={() => setNoticeX(p.notice!.text)} hitSlop={6}><Text style={s.cardXTxt}>{'\u00d7'}</Text></ChipKey>
+              <ChipKey style={s.cardX} words={`Hide the notice: ${p.notice.title}`} onPress={() => { noticeHide(p.notice!.text); setNoticeX((n) => n + 1); }} hitSlop={6}><Text style={s.cardXTxt}>{'\u00d7'}</Text></ChipKey>
             </View></NavRow>
           );
         })()}

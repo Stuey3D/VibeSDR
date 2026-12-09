@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
 import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, serverRateIn, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
-         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, EDGE, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
+         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, EDGE, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, noticeKey, noticeHide, noticeHidden, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
 import { revealScrollTarget } from '../src/utils/navReveal';
@@ -263,8 +263,8 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   const mo = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
   const mc = readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8');
   ok(!/feedwarn/.test(mo) && !/__adsbFeedWarn/.test(mo), 'the page\'s own top banner (#feedwarn) is deleted');
-  ok(/notice=\{feedNotice\(p\.feedWarn\)\}/.test(mo) && /feedWarn=\{kind === 'airsea' \? adsbFeedWarn \?\? '' : ''\}/.test(mo) && /\{!!p\.notice && noticeX !== p\.notice\.text && /.test(mc),
-     'the warning is the cards\' notice strip (radio and viewer paths), × hides it until its words change');
+  ok(/notice=\{feedNotice\(p\.feedWarn\)\}/.test(mo) && /feedWarn=\{kind === 'airsea' \? adsbFeedWarn \?\? '' : ''\}/.test(mo) && /\{!!p\.notice && !noticeHidden\(p\.notice\.text\) && /.test(mc),
+     'the warning is the cards\' notice strip (radio and viewer paths), × hides it for the session, through the running clock');
   ok(/top: \(p\.shared \? g\.pill\.y \+ g\.pill\.h : p\.insets\.top\) \+ GAP \* k/.test(mc), 'tall: directly below the pill, never under it');
 }
 
@@ -579,6 +579,16 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(w.ship === '14 ships (12 AIS, 2 DSC)' && w.aircraft === '25 aircraft \u00b7 3 with position' && w.navtex === '1 NAVTEX station', `families in words — ${JSON.stringify(w)}`);
   ok(layerFamiliesX([{ id: 'dsc', n: 3 }], {})[0].words === '3 ships (DSC)' && layerFamiliesX([{ id: 'ships', n: 5 }, { id: 'dsc', n: 2 }], { dsc: false })[0].words === '5 ships', 'DSC alone; DSC switched off');
   ok(/f\.words \|\| \(f\.pos != null/.test(readFileSync('src/components/MapChrome.tsx', 'utf8')), 'the LAYERS chip says them');
+}
+{ // ★★★ 12-09 (Stuart: a dismissed feed notice came back) × holds through the running clock, for the session
+  const a = 'UberSDR HFDL lost \u2014 reconnecting\u2026 (13 min) \u00b7 PiAware still live', b = a.replace('13 min', '14 min');
+  ok(noticeKey(a) === noticeKey(b), 'the running clock is not new words');
+  ok(noticeKey('PiAware 1,403/s') === noticeKey('PiAware 1,556/s'), 'nor a count');
+  ok(!noticeHidden(a), 'not hidden before ×');
+  noticeHide(a);
+  ok(noticeHidden(b) && noticeHidden(a), 'after ×: hidden at the next minute too');
+  ok(!noticeHidden('PiAware lost \u2014 reconnecting\u2026 (2 min) \u00b7 UberSDR HFDL still live'), 'a different feed lost: shown');
+  ok(!noticeHidden(''), 'nothing is not hidden');
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

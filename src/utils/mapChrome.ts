@@ -136,6 +136,17 @@ export function feedNotice(w: string | null | undefined): { title: string; text:
   return { title: feedNoticeTitle(t), text: t };
 }
 /** The notice's heading from its words — ONE rule for the app (feedNotice) and the web page (main.ts asFeedWarnSync). */
+/** ★★★ 12-09 (Stuart: "if I dismiss an aircraft feed message it doesn't need to come back") what a dismissed notice is
+ *  remembered BY: its words without the running clock and the counts — "UberSDR HFDL lost — reconnecting… (13 min)" and
+ *  "(14 min)" are the same notice, so × holds; a different feed or a different state is new words, and shows. */
+export function noticeKey(t: string | null | undefined): string {
+  return String(t ?? '').replace(/\(\s*\d+[^)]*\)/g, '').replace(/\d[\d,.]*/g, '#');
+}
+const noticesHidden = new Set<string>();
+/** Hidden for the rest of the session (this app run / this page), across map closes and reopens. */
+export function noticeHide(t: string | null | undefined): void { const k = noticeKey(t); if (k) noticesHidden.add(k); }
+export function noticeHidden(t: string | null | undefined): boolean { return noticesHidden.has(noticeKey(t)); }
+
 export function feedNoticeTitle(t: string): string {
   return /on the map|Map time/.test(t) ? 'TIME LIMIT' : /reconnecting|lost/.test(t) ? 'AIRCRAFT FEED'
     : /^This radio is hearing little/.test(t) ? 'ADS-B ON THIS RADIO' : 'CHECK THE ANTENNA';

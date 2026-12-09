@@ -289,7 +289,7 @@ export const ASK_SHARED_SETTINGS = new Set<string>([
 export function askHoldsFrame(obj: Record<string, unknown>, sharedExtras: boolean | undefined): boolean {
   const t = String(obj.type);
   if (!ASK_SHARED_SETTINGS.has(t)) return false;
-  if ((t === 'nr' || t === 'notch') && obj.at !== undefined && obj.at !== null) return false;
+  if ((t === 'nr' || t === 'notch') && obj.at != null) return false;
   if ((t === 'nb' || t === 'nbx') && sharedExtras === true) return false;
   return true;
 }

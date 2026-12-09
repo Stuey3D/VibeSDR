@@ -122,7 +122,7 @@ import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProf
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
 
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
-import { layerPosWords, serverRateIn, antennaWarnOverFeed, feedNoticeTitle } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD · ★★ b101 HFDL msg/min
+import { layerPosWords, serverRateIn, antennaWarnOverFeed, feedNoticeTitle, noticeHide, noticeHidden } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD · ★★ b101 HFDL msg/min
 import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
 import { parseAvBands, hfdlStatusText, HFDL_HINT, type AvBand, type AvReport } from '../../../src/services/aviation';
 import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
@@ -12576,7 +12576,7 @@ function asViewerTick() {
 function asFeedWarnSync() {
   const w = asFeedWarnText(), el = document.getElementById('adsbFeedWarn');
   if (!el) return;
-  const show = !!w && el.dataset.dismissed !== w;
+  const show = !!w && !noticeHidden(w);   // ★★★ 12-09 × holds through the running clock, for the session (mapChrome.ts noticeKey)
   el.hidden = !show;
   if (!show) return;
   const lbl = el.querySelector('b');
@@ -14173,7 +14173,7 @@ function buildControls() {
   $('adsbGainAuto').onclick = () => { adsbGainTouchAt = 0; spec?.setHwGain(0, true); };
   $('adsbFeedWarnX').onclick = () => {
     const el = $('adsbFeedWarn');
-    el.dataset.dismissed = asFeedWarnText(); el.hidden = true;
+    noticeHide(asFeedWarnText()); el.hidden = true;
   };
   ($('adsbGainSl') as HTMLInputElement).oninput = () => {
     adsbGainTouchAt = performance.now();
