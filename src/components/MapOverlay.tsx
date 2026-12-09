@@ -31,6 +31,7 @@ import { DIGI_MODE_STYLE, DIGI_MARKER_RIM, digiModeStyle, spotsListModes } from 
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the digi map's radio filter
 import { AppState, Linking, Modal, ScrollView, StyleSheet, View, Text, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { useOverlay, usePanelNav, NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
+import { tuneOffered } from '../services/airSeaTune';   // ★★★ 12-09 one TUNE rule with the web
 import MapChrome, { type MapSharedProps, type MapTuneProps, type MapCardsIn, type MapCtlState, type MapLayerRow } from './MapChrome';   // ★★★ beta97 THE MAP CONTROL CARDS
 import { useAdsbBody, type AdsbBodyInput } from './AdsbLiveList';
 import { useNdbBody, type NdbBodyInput } from './NdbLiveList';
@@ -3670,7 +3671,7 @@ function MapCardsHost(p: {
   } : p.cards?.gainH ?? { onAgc: () => {}, onSet: () => {} };
   const facts = [p.adsbCapture ? `${p.adsbCapture.short}${p.adsbCapture.rest}` : '', g?.view ? [g.view.training ? 'TRAINING' : '', g.view.note].filter(Boolean).join(' · ') : '',
                  p.cards?.facts ?? ''].filter(Boolean).join(' · ');
-  const tuneRows = p.tune && p.tune.rows.length > 1 ? p.tune : null;
+  const tuneRows = p.tune && tuneOffered(p.tune.rows) ? p.tune : null;   // ★★★ 12-09 one rule with the web (airSeaTune.ts)
   const tuneOn = !!tuneRows || gain.kind !== 'none' || gain.more;
   // ★★ V12 THE ONLY MODE: the ✕ closes the map and the mode carries on (CLOSE MAP), with the note in its words
   const exitLabel = p.only ? 'CLOSE MAP' : t.exitLabel ?? TRK_EXIT[p.kind] ?? 'CLOSE MAP';
@@ -3696,7 +3697,7 @@ function MapCardsHost(p: {
         exit={p.leaveServer ? { label: 'LEAVE SERVER', words: 'Leave this server \u2014 back to the server list. The map is this receiver\u2019s only screen', locked: false, onPress: p.onExit }
           : { label: exitLabel, words: exitWords, locked: p.exitLocked, onPress: p.onExit }}
         servers={p.cards?.servers ?? null}
-        tune={tuneOn ? { rows: tuneRows?.rows ?? [], facts, onPick: tuneRows?.onPick ?? (() => {}), onRefused: tuneRows?.onRefused ?? (() => {}), gain, gainH } : null}
+        tune={tuneOn ? { rows: tuneRows?.rows ?? [], facts, onPick: tuneRows?.onPick ?? (() => {}), onRefused: tuneRows?.onRefused ?? (() => {}), gain, gainH, ask: tuneRows?.ask } : null}
         layers={layerRows.length ? { rows: layerRows, toggled: t.toggled ?? {}, onToggle: (id, on) => t.onToggle?.(id, on), fam, note: [p.cards?.listNote ?? ''].filter(Boolean).join('') } : null}
         /* ★ a STATS row finds its aircraft: the live ADS-B report's are the map's `adsb:` items */
         stats={p.cards?.stats ? { ...p.cards.stats, onPick: (k: string) => { p.cards?.stats?.onPick(k); p.onFocus(p.adsb && /^a:[0-9a-f]{6}$/.test(k) ? `adsb:${k.slice(2)}` : k); } } : null}

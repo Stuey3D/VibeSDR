@@ -96,7 +96,7 @@ async function radioDatalink(p, url) {
   await sleep(2500);
   await p.ev(`document.getElementById('mMode')?.click()`);
   await sleep(600);
-  await p.ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); true`);
+  await p.ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="av:"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   return p.until(`!!${V}`, 10000);
 }
 /** The checks every size shares: the bar, each card, the window rule, Escape, scroll, the map's share. */

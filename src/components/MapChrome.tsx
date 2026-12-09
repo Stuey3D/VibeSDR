@@ -36,7 +36,7 @@ import { ListPager, pageBarItems, pageTotalWords, pageHeldWords, pageAriaWords, 
 import { CARD_IDLE_MS, MAP_HELP, MAP_HELP_NOTES, timeChipFor, timeChipWords, type TimeChip } from '../utils/mapCards';
 import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit, layerCountText, pillBox, chromeScale, liveBadges, rateChip, pillWords, ASK_PULSE_MS, GAP, CHIP, FTAB_H, LIST_CHIP_H, ROW_H,
          type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
-import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, type AirSeaTuneRow } from '../services/airSeaTune';
+import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, AIR_SEA_ASK, tuneOffered, type AirSeaTuneRow } from '../services/airSeaTune';
 import type { TrackRow } from '../services/tracks';
 import type { SnrMode } from '../utils/snrColour';
 import type { MapWfModel } from '../utils/mapWfModel';
@@ -80,6 +80,8 @@ export interface MapTuneProps {
   chip: string;
   onPick: (id: string) => void;
   onRefused: (why: string) => void;
+  /** ★★★ 12-09 AIR & SEA LIVE's entry: a new non-zero number opens TUNE by itself with AIR_SEA_ASK over the modes, once */
+  ask?: number;
 }
 /** ★★★ What the SCREEN works out for the cards (SDRScreen — the web's asCardsSync): SERVERS, the gain row, STATS, RATE,
  *  HEALTH / TIME, the mini waterfall, SOURCES. Everything else comes from the map's own `trk`. */
@@ -108,7 +110,7 @@ export interface MapChromeProps {
              /** the card opened (and every 10 s while it stays open): the other radios' listeners are asked for (floored by the host) */
              onOpen?: () => void } | null;
   tune: { rows: AirSeaTuneRow[]; facts?: string; onPick: (id: string) => void; onRefused: (why: string) => void;
-          gain: GainRow; gainH: MapGainHandlers } | null;
+          gain: GainRow; gainH: MapGainHandlers; /** ★★★ 12-09 see MapTuneProps.ask */ ask?: number } | null;
   layers: { rows: MapLayerRow[]; toggled: Record<string, boolean>; onToggle: (id: string, on: boolean) => void;
             fam: Array<{ glyph: ModeIconName; n: number; colour: string; pos?: number; words?: string }>; note?: string } | null;
   stats: { sections: MapStatsSection[]; onPick: (key: string) => void } | null;
@@ -224,6 +226,20 @@ type Transient = ChipId | 'help' | null;
 
 export default function MapChrome(p: MapChromeProps) {
   const [card, setCard] = useState<Transient>(null);
+  /* ★★★ 12-09 (Stuart) AIR & SEA LIVE's FIRST OPENING asks: TUNE opens by itself with "Use this radio to decode?" over the
+   *  modes — the radio is still where the listener left it. Once: the question goes when the card shuts, and later opens of
+   *  TUNE are the plain list. The VIEWER never sends `ask` (its TUNE is there, closed, asking nothing); a map with no radio
+   *  behind it has no TUNE at all. */
+  const [asking, setAsking] = useState(0);
+  const askSeen = useRef(0);
+  const askNow = p.tune?.ask ?? 0;
+  const askRows = !!p.tune && tuneOffered(p.tune.rows);
+  useEffect(() => {
+    if (!askNow || askNow === askSeen.current || !askRows) return;
+    askSeen.current = askNow;
+    setAsking(askNow); setCard('tune');
+  }, [askNow, askRows]);
+  useEffect(() => { if (card !== 'tune' && asking) setAsking(0); }, [card, asking]);
   const [noticeX, setNoticeX] = useState<string | null>(null);   // ★★★ beta97 the notice the × hid (until its words change)
   const [listOpen, setListOpen] = useState(p.winW >= 600);
   const [listMax, setListMax] = useState(false);
@@ -507,6 +523,7 @@ export default function MapChrome(p: MapChromeProps) {
         </Card>);
       case 'tune': return p.tune && (
         <Card title="TUNE" at={at} onClose={close} faded={locked}>
+          {!!asking && <Text style={s.ask} accessibilityRole="header">{AIR_SEA_ASK}</Text>}
           {!!p.tune.facts && <Text style={s.facts} numberOfLines={3}>{p.tune.facts}</Text>}
           <GainRowView row={p.tune.gain} h={p.tune.gainH} locked={locked} onLocked={refuse} />
           <TuneList t={p.tune} locked={locked} onLocked={refuse} onDone={close} />
@@ -747,7 +764,7 @@ function GainSlide({ row, onDrag, onSet }: { row: Extract<GainRow, { min: number
 }
 function TuneList({ t, locked, onLocked, onDone }: { t: NonNullable<MapChromeProps['tune']>; locked: boolean; onLocked: () => void; onDone: () => void }) {
   const styles = useStyles();
-  if (t.rows.length < 2) return null;
+  if (!tuneOffered(t.rows)) return null;   // ★★★ 12-09 one row not yet live is a choice too (AIR & SEA LIVE asks)
   let last = '';
   return (
     <>
@@ -1325,6 +1342,7 @@ const RAW = {
   cardX: { width: 44, height: 44, marginRight: -8, alignItems: 'center', justifyContent: 'center' },
   cardXTxt: { color: C.ink, fontSize: 22, lineHeight: 24 },
   facts: { fontFamily: F, fontSize: 10.5, color: C.dim, paddingHorizontal: 4, paddingVertical: 4 },
+  ask: { fontFamily: F, fontSize: 14, fontWeight: '700', color: C.gold, paddingHorizontal: 4, paddingTop: 2, paddingBottom: 6 },   // ★★★ 12-09 AIR & SEA LIVE's question
   grp: { fontFamily: F, fontSize: 9.5, letterSpacing: 1.2, color: C.faint, paddingHorizontal: 6, paddingTop: 8, paddingBottom: 3 },
   rowKey: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
   rowKeyOn: { backgroundColor: 'rgba(255,211,77,0.12)' },

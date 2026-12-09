@@ -81,7 +81,7 @@ await session('ais', AIS, 162000000, 96100000, 'wfm', async ({ ev, send, shot, u
   const opts = await ev(`[...document.querySelectorAll('.mModeOpt')].map(b => b.textContent.trim()).join(',')`);
   // ★★★ beta96 ONE AIR & SEA LIVE key (MAP-SHARED.md): last used = AIS → it lands there
   ok(/AIR & SEA LIVE/.test(opts || ''), `the demodulator menu offers AIR & SEA LIVE (AIS on its TUNE list): ${opts}`);
-  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'ais'); document.getElementById('mModeAirSea')?.click(); true`);
+  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'ais'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="ais"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   ok(await until(`[...document.querySelectorAll('.trkView')].some(v => !v.hidden)`, 6000), 'the ship map opens');
   // ★★★ beta96 AIS mode's map IS the AIR & SEA map, AIS live: the title, EXIT AIS and the SHIPS tab come from the mode
   ok(await until(`document.querySelector('.trkView:not([hidden]) .ttl')?.textContent === 'AVIATION & MARITIME \u00b7 AIS 161.975 + 162.025 MHz'`, 4000),

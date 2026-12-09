@@ -294,7 +294,7 @@ import { DecoderClient, type Spot, type DecoderMode, type DecoderParams, type Cw
 import { initChat, chatOpened, onSaid as chatSaid, onDial as chatDial,
          onDialRefused as chatRefused, chatAvailable, onListenerCount as chatListeners } from './chat';
 import { askBannerText, askLocked, ASK_NUDGE_TEXT, sharedTunerText, dabFreePhase, dabFreeText, mapBarLine, type AskState } from '../../../src/services/dialChat';
-import { airSeaTuneRows, airSeaTuneChip, TUNE_GROUP_LABEL, TUNE_ICON_PATH, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
+import { airSeaTuneRows, airSeaTuneChip, tuneOffered, airSeaLiveAction, AIR_SEA_ASK, TUNE_GROUP_LABEL, TUNE_ICON_PATH, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
 import { radiosOf } from '../../../src/services/mapScope';
 import { otherRadiosOffered, sessionOffered, otherRadiosOf, radiosSeen, sessionStart, sessionWindow, withSession, FirstSeen, scopeRadioOk, OTHER_RADIOS_KEY,
          OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_WORDS, type MapScope } from '../../../src/services/mapScope';   // ★★★ beta96 the maps' scope
@@ -12238,7 +12238,8 @@ function asViewOpts() {
  *  fetched the first time the AIR & SEA map opens. The LAST open asked for while they are on their way is the one made when
  *  they land — unless it was a mode's map and the mode has ended. */
 let asOpenSeq = 0;
-type AsOpenArgs = { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean };
+type AsOpenArgs = { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean;
+  /** ★★★ 12-09 AIR & SEA LIVE's entry: TUNE opens by itself once, asking (airSeaLiveAction 'ask') */ ask?: boolean };
 function asOpen(o: AsOpenArgs) {
   const seq = ++asOpenSeq;
   if (mapChromeNow() && seaAreaDataReady()) { asOpenNow(o); return; }
@@ -12274,6 +12275,9 @@ function asOpenNow(o: AsOpenArgs) {
   void navPoll(true);
   asStoredStart();   // ★★★ beta96 maps2 the gallery's sondes / VOR stations, drawn while their mode is not running
   if (o.key) asView.focus(o.key);
+  /* ★★★ 12-09 (Stuart) AIR & SEA LIVE asks — the radio is still on what was being listened to; TUNE opens once with the
+   *  question over the modes. asRender has just set the rows: none (no radio behind this page) → nothing opens or asks. */
+  if (o.ask && asOnRadio()) asView.tuneAsk(AIR_SEA_ASK);
 }
 /* ★★★ beta96 maps2 STORED SONDES AND VOR STATIONS (src/services/storedLayers.ts — the gallery's day cards, vibe_posgal.h): while
  *  SONDES / the VOR map is NOT running, the AIR & SEA map draws what this server remembers of them, faded by age (sondes
@@ -12424,7 +12428,7 @@ const AS_CHIP_COLOUR = LIVE_CHIP_COLOUR;   // ★★★ beta96 one table for the
  *  (else ADS-B where reachable, else the first reachable) and the map's TUNE keys switch between them. VIEWS' AIR & SEA is
  *  the VIEWER (openAirSeaViewer): the same map, nothing tuned. ISM, DAB and SATELLITE keep their own keys; HFDL stays a decoder. */
 const AS_LAST_KEY = 'vibesdr.airSeaLast';
-const AIR_SEA_LIVE_WORDS = 'AIR & SEA LIVE — the radio on aircraft or ships (ADS-B, the datalink, AIS, maritime, NDB, VOR, sondes), on one map: its TUNE keys switch between them';
+const AIR_SEA_LIVE_WORDS = 'AIR & SEA LIVE — the map on this radio: it opens with the radio where it is and asks whether to use it to decode (ADS-B, the datalink, AIS, maritime, NDB, VOR, sondes); TUNE switches between them';
 /** ★★★ beta96 the map opened as a VIEWER (VIEWS' AIR & SEA, or the landing's standalone map): no TUNE, no shared line, no scope keys */
 let asViewOnly = false;
 /* ★★★ beta96 THE MAPS' SCOPE (mapScope.ts, Stuart 11-26): OTHER RADIOS ON THIS SERVER (on by default, remembered in this
@@ -12504,8 +12508,15 @@ function airSeaLanding(): string {
 /** AIR & SEA LIVE pressed: on → ★★★ beta96 (Stuart 11-26) the map comes back (it is the mode's own screen; leaving is the
  *  map's EXIT key); off → into the landing mode. */
 function toggleAirSeaLive() {
-  if (airSeaOn()) { asOpen({ by: 'mode' }); return; }
-  const m = airSeaLanding();
+  const act = airSeaLiveAction({ anyOn: airSeaOn(), only: onlyModeNow() });
+  if (act === 'reopen') { asOpen({ by: 'mode' }); return; }
+  if (act === 'ask') {
+    /* ★★★ 12-09 (Stuart, GitHub #86) NOTHING IS TAKEN ON ENTRY: the map opens on this radio with the radio where it was, and
+     *  TUNE asks "Use this radio to decode?" over the modes. The tab: what this server already holds the most of. */
+    asOpen({ by: 'map', viewer: false, ask: true, tab: adsbCap?.ok || avCap?.ok || viewsHave.aircraft ? 'aircraft' : 'ships' });
+    return;
+  }
+  const m = airSeaLanding();   // ★ 'direct': a one-mode server — the map is that radio's only screen, nothing to choose
   if (m) asTune(m === 'av' ? 'av:' : m === 'sd' ? 'sd:' : m);
 }
 /* ★★★ beta96 VIEWS' AIR & SEA and the landing's AIR & SEA MAP are ONE function, openAirSeaViewer() (by the landing's
@@ -12519,7 +12530,7 @@ function asTuneRows(): AirSeaTuneRow[] {
                                 sondes: sdCap, sondeBands: sdBands, only: onlyModeNow(), ...asTuneSrc },
                               { mode: adsbOn ? 'adsb' : avOn ? 'avdata' : vmOn ? 'vormap' : ndbOn ? 'ndb' : aisOn ? 'ais' : sdOn ? 'sondes' : '',
                                 avBand: avReport?.band, sdBand: sdReport?.band, aisDsc: aisDscOn() });
-  return rows.length > 1 ? rows : [];
+  return tuneOffered(rows) ? rows : [];   // ★★★ 12-09 one row not yet live is a choice too (AIR & SEA LIVE asks)
 }
 function asTuneSet(v: TrackView) {
   const rows = asTuneRows();

@@ -102,7 +102,7 @@ try {
   const V = `document.querySelector('.trkView:not([hidden])')`;
   const LOG = `(window.__vibeAvLog && window.__vibeAvLog())`;
   await ev(`document.getElementById('mMode')?.click()`); await sleep(700);
-  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); true`);
+  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="av:"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   ok(await until(`!!${V}?.querySelector('.tunePop [data-tune="av:vdl2"]')`, 10000), 'the AIR & SEA map, DATALINK');
   await ev(`(() => { const r = ${V}.querySelector('.tunePop [data-tune="av:vdl2"]'); if (r && r.getAttribute('aria-checked') !== 'true') r.click(); return !!r; })()`);
   ok(await until(`${LOG}?.ok === true && ${LOG}?.n >= 1500`, 30000), `the newest page on open: ${await ev(`JSON.stringify(${LOG})`)} ${await ev(`JSON.stringify(performance.getEntriesByType('resource').filter((e) => /avmsgs/.test(e.name)).map(e => e.name.replace(/^.*avmsgs.json/, '')))`)}`);

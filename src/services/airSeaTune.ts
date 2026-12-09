@@ -115,6 +115,28 @@ export function airSeaTuneChip(rows: AirSeaTuneRow[]): string {
   return l ? `TUNE · ${l.name} ${l.freq}` : 'TUNE';
 }
 
+/** ★★★ 12-09 (Stuart, GitHub #86) Is TUNE offered for these rows? Two or more is a choice; ONE row is a choice too while it is
+ *  not live — AIR & SEA LIVE now opens with nothing tuned, and "use this radio for ADS-B or not" is the question. One live
+ *  row alone (a single-mode radio already in it) is no choice: no TUNE. ONE rule for the web (asTuneRows) and the app. */
+export function tuneOffered(rows: ReadonlyArray<{ live: boolean }>): boolean {
+  return rows.length > 1 || (rows.length === 1 && !rows[0].live);
+}
+
+/** The question over the TUNE card on AIR & SEA LIVE's first opening — short, for listeners reading a second language. */
+export const AIR_SEA_ASK = 'Use this radio to decode?';
+
+/** ★★★ 12-09 (Stuart) WHAT AIR & SEA LIVE DOES when pressed:
+ *   'reopen' — a mode is already running: its map comes back;
+ *   'ask'    — the map opens with the radio LEFT WHERE IT WAS and the TUNE card open once with AIR_SEA_ASK over the modes —
+ *              the listener chooses; nothing is taken on entry;
+ *   'direct' — a server set up for ONE air / sea mode (onlyMode): the map is that radio's only screen, there is nothing to
+ *              choose, so it goes straight in as before.
+ *  ★★★ A page with no radio behind it (the landing's standalone map, a viewer tab, the app's AirSeaScreen) never comes here:
+ *  it has no AIR & SEA LIVE and no TUNE at all — viewing the map must never take a radio someone else is listening on. */
+export function airSeaLiveAction(o: { anyOn: boolean; only: string }): 'reopen' | 'ask' | 'direct' {
+  return o.anyOn ? 'reopen' : o.only ? 'direct' : 'ask';
+}
+
 /** A row's mode in the only-mode / capability terms (for the callers' gates). */
 export function tuneRowMode(id: string): AirSeaLive['mode'] {
   return id === 'adsb' ? 'adsb' : id.startsWith('av:') ? 'avdata' : id === 'vormap' ? 'vormap' : id === 'ndb' ? 'ndb'

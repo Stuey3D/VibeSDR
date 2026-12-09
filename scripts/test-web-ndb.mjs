@@ -68,7 +68,7 @@ try {
   const opts = await ev(`[...document.querySelectorAll('.mModeOpt')].map(b => b.textContent.trim()).join(',')`);
   // ★★★ beta96 ONE AIR & SEA LIVE key in the mode menu (MAP-SHARED.md, menu consolidation): last used = NDB → it lands there
   ok(/AIR & SEA LIVE/.test(opts || '') && !/(^|,)NDB(,|$)/.test(opts || ''), `the Mode sheet offers AIR & SEA LIVE (NDB on its TUNE list), no NDB key of its own: ${opts}`);
-  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'ndb'); document.getElementById('mModeAirSea')?.click(); true`);
+  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'ndb'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="ndb"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   // ★★★ beta96 (docs/v12/ONE-MAP.md stage 8): NDB is a live state of the AIR & SEA map
   ok(await until(`window.__vibeAirSea?.()?.open === true && window.__vibeAirSea().mode === 'ndb'`, 6000), 'NDB opens the AIR & SEA map, NDB live (map-first, over the waterfall)');
   const ch = await ev(`JSON.stringify(window.__vibeAirSea())`);

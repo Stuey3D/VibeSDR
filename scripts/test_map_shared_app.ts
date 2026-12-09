@@ -39,7 +39,7 @@ ok(/const toggle = \(id: Transient\) => \{ noteTouchInteraction\(\); setCard\(\(
 ok(/setTimeout\(\(\) => setCard\(null\), CARD_IDLE_MS\)/.test(st), '5. the idle timeout folds it');
 
 console.log('── SDRScreen ──');
-ok(/const mapLine = useMemo\(\(\) => mapSharedLine\(\{\n    shared: !!sharedDial, standalone: shownMap === 'airsea' && asViewer,/.test(sc), 'the line from the bar\'s own inputs (sharedDial, dialState, the ask lock, scan, said); not in the viewer');
+ok(/const mapLine = useMemo\(\(\) => mapSharedLine\(\{\n    shared: !!sharedDial, standalone: false,/.test(sc), 'the line from the bar\'s own inputs (sharedDial, dialState, the ask lock, scan, said); ★★★ 12-09 the viewer in a session has TUNE, so the line and its lock hold there too');
 ok(/shared=\{mapLine\.show \? \{ line: mapLine, chatDisabled: isKiwi \|\| \(isVibeServer && !sharedDial\), chatUnread: chatUnread \|\| askNudge, onChat: openChat \} : null\}/.test(sc),
    'CHAT is the bar\'s chat: the same opener, greyed and pulsing as the bar\'s');
 ok(/\{chatOpen && mapLine\.show \? chatDrawerEl : null\}/.test(sc) && /\{!\(shownMap !== null && mapLine\.show\) && chatDrawerEl\}/.test(sc), 'the chat drawer opens OVER the map (inside its Modal), once');

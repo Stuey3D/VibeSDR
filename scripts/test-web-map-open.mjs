@@ -207,6 +207,13 @@ console.log('── a ONE-radio server, the owner shows NO maps on the landing s
         await B.T.call('Runtime.evaluate', { expression: `${KEY}.click(); true`, userGesture: true });
         ok(await B.T.until(`!!window.__vibeAirSea && window.__vibeAirSea()?.open === true && !!document.querySelector('.trkView:not([hidden])')`, 15000),
            'AIR & SEA LIVE: the map opens in the radio\'s own page');
+        // ★★★ 12-09 (Stuart, GitHub #86) NOTHING TAKEN ON ENTRY: no mode yet, TUNE open by itself with the question
+        ok(await B.T.js(`!window.__vibeAirSea()?.mode`) === true, '…nothing tuned on entry: the radio is where it was');
+        ok(await B.T.until(`(document.querySelector('.tuneAsk:not([hidden])')?.textContent || '') === 'Use this radio to decode?'`, 5000),
+           '…TUNE opens by itself asking "Use this radio to decode?"');
+        await B.T.js(`document.querySelector('.tunePop [data-tune]:not([aria-disabled])')?.click(); 1`);
+        ok(await B.T.until(`!!window.__vibeAirSea()?.mode`, 15000), '…a row picked: the mode starts');
+        ok(await B.T.js(`!document.querySelector('.tuneAsk:not([hidden])')`) === true, '…and the question is gone (later opens of TUNE are the plain list)');
         ok(await B.T.js(`document.getElementById('app').classList.contains('live') && !!window.__vibeAirSea()?.mode`) === true, `…live, tuned to ${await B.T.js('window.__vibeAirSea()?.mode')}`);
         ok(!(await newTab(B.cdp, ids, 2500)), '…and no new tab');
         await shot(B.T, 'map-open-airsea-live.png');

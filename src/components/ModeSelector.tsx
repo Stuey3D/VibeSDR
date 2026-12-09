@@ -1084,7 +1084,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
           onPress={() => dc.onAirSea?.()} fontSize={12} />
       ) : (
       <TouchableOpacity ref={navRef as any}
-        accessibilityLabel="AIR & SEA LIVE — the radio on aircraft or ships (ADS-B, the datalink, AIS, maritime, NDB, VOR, sondes), on one map; its TUNE chip switches between them"
+        accessibilityLabel="AIR & SEA LIVE — the map on this radio: it opens with the radio where it is and asks whether to use it to decode aircraft or ships (ADS-B, the datalink, AIS, maritime, NDB, VOR, sondes); its TUNE card switches between them"
         accessibilityState={{ selected: lit }}
         style={[st.btn, { borderColor: lit ? dec : t.btnBorder, paddingVertical: stackIco ? 4 : 10 },
                 lit && { backgroundColor: decBg },

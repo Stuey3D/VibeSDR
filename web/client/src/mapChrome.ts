@@ -56,6 +56,7 @@ const CSS = `
 .tunePop{position:fixed;z-index:950;max-height:min(70vh,520px);overflow:auto;background:#101820;border:1px solid #2c3e52;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.55);padding:6px}
 .tunePop[hidden]{display:none}
 .tunePop .tpG{font:700 9.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;color:#7f93a7;padding:8px 8px 4px}
+.tuneAsk{font:700 14px/1.3 system-ui,sans-serif;color:#ffd27a;padding:4px 8px 6px}
 .tunePop .tpRow{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:0;border-radius:6px;color:#e8eef5;padding:8px;font:600 13px/1.2 system-ui,sans-serif;cursor:pointer}
 .tunePop .tpRow:hover,.tunePop .tpRow:focus-visible{background:#1e2a36;outline:none}
 .tunePop .tpRow svg{flex:none;color:#9fc6e6}
@@ -1203,7 +1204,7 @@ export class TrackView {
       + card('rate', 'RATE', `<div class="rateBody" role="list" aria-label="Message rate by source"></div>`)
       + card('stats', 'STATS', `<div class="stTabs" role="tablist" aria-label="Modes"></div><div class="stBody" role="list"></div>`)
       + card('chat', 'CHAT', `<div class="chatBody"></div>`)
-      + card('tune', 'TUNE', `<div class="facts"></div><div class="trkSlot slot-tune"></div><div class="tunePop" role="menu" aria-label="Tune the radio"></div>`)
+      + card('tune', 'TUNE', `<div class="tuneAsk" role="heading" aria-level="3" hidden></div><div class="facts"></div><div class="trkSlot slot-tune"></div><div class="tunePop" role="menu" aria-label="Tune the radio"></div>`)
       + card('layers', 'LAYERS', `<div class="facts"></div><div class="sect"><span class="rng tgl" role="group" aria-label="Layers"${o.toggles?.length ? '' : ' hidden'}></span></div>`
         + `<div class="sect scopeSect" hidden><span class="rng scope" role="group" aria-label="Sources"></span><div class="note scopeNote2"></div></div>`)
       + card('map', 'MAP CONTROLS', `<div class="sect rngSect"${o.ranges?.length ? '' : ' hidden'}><div class="sh">TIME</div>`
@@ -1408,6 +1409,7 @@ export class TrackView {
     const t = this.cardOrder.filter((x) => !STICKY_CARDS.has(x));
     if (!t.length) return false;
     this.cardOrder = this.cardOrder.filter((x) => STICKY_CARDS.has(x));
+    this.tuneAskSet('');   // ★ 12-09 TUNE shut: its entry question with it
     this.cardsLayout();
     this.fitPauseForCards();
     this.idleArm();
@@ -1455,6 +1457,7 @@ export class TrackView {
     // ★ tweak 5: only LIST is remembered; the transient cards always start shut
     this.cardOrder = (ids ?? cardDefaults(this.root.clientWidth || window.innerWidth)).filter((x) => STICKY_CARDS.has(x));
     this.cardsNarrowWas = this.narrow();
+    this.tuneAskSet('');   // ★ 12-09 a fresh map: no question left from the last entry
   }
   private cardsSave() { try { localStorage.setItem(this.cardsKey(), JSON.stringify(this.cardOrder.filter((x) => STICKY_CARDS.has(x)))); } catch { /* private window */ } }
   /** Open / shut a card. `save` = a person's press (remembered); the host's own opening (TUNE's list from elsewhere) too. */
@@ -1469,6 +1472,7 @@ export class TrackView {
     //     is the layout's (a phone shows the newest: LIST comes back when the transient one shuts)
     void cardToggle;
     this.cardOrder = cardOpenRule(this.cardOrder.filter((x) => this.cardAvail.has(x)), id, on);
+    if (!this.cardOrder.includes('tune')) this.tuneAskSet('');   // ★★★ 12-09 the entry's question goes with the card: later opens just list
     if (on && id === 'help') { this.helpBody(); this.helpPad(); }
     if (on && !STICKY_CARDS.has(id)) this.shortEdgeTuck();
     if (on && !STICKY_CARDS.has(id) && this.narrow()) this.itemCardShut();   // ★★★ 11-30 a phone: one card at a time
@@ -2748,6 +2752,23 @@ export class TrackView {
     const any = !t.hidden || !sc.hidden;
     if (any !== this.cardAvail.has('layers')) { this.cardsAvail('layers', any); this.cardsLayout(); }
   }
+  /** ★★★ 12-09 (Stuart) AIR & SEA LIVE's FIRST OPENING: the TUNE card opens by itself with a question over the modes ("Use
+   *  this radio to decode?") — the radio is still where the listener left it; nothing is taken until a row is picked. Only
+   *  this once: the question goes when the card shuts, and every later open of TUNE is the plain list. No rows (a page with
+   *  no radio behind it): nothing opens and nothing is asked. */
+  tuneAsk(words: string) {
+    if (!this.tuneRows.length) return;
+    this.tuneAskSet(words);
+    this.cardOpen('tune', true, true);
+    if (!this.cardOrder.includes('tune')) this.tuneAskSet('');   // ★ the card could not open (a lock, a layout): no stray question
+  }
+  private tuneAskSet(words: string) {
+    const el = this.root?.querySelector('.tuneAsk') as HTMLElement | null;
+    if (!el) return;
+    el.textContent = words;
+    el.hidden = !words;
+  }
+  get tuneAsking(): string { const el = this.root?.querySelector('.tuneAsk') as HTMLElement | null; return el && !el.hidden ? el.textContent || '' : ''; }
   /** Open / shut the TUNE card (the old chip's list) — kept for the host and the drivers. */
   tuneOpen(on: boolean) {
     if (on && !this.tuneRows.length) on = false;

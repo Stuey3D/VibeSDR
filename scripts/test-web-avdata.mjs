@@ -81,7 +81,7 @@ await session('avd', CLIP, 136850000, 96100000, 'wfm', async ({ ev, send, shot, 
   const opts = await ev(`[...document.querySelectorAll('.mModeOpt')].map(b => b.textContent.trim()).join(',')`);
   // ★★★ beta96 ONE AIR & SEA LIVE key in the mode menu (menu consolidation, b96-mapchat): last used = DATALINK → it lands there
   ok(/AIR & SEA LIVE/.test(opts || ''), `the demodulator menu offers AIR & SEA LIVE (DATALINK on its TUNE list): ${opts}`);
-  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); true`);
+  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="av:"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   ok(await until(`[...document.querySelectorAll('.trkView')].some(v => !v.hidden)`, 6000), 'the datalink view opens');
   // ★ the server lands on the first band (ACARS) — pick VDL2, where the clip's aircraft are
   // ★★★ beta96 (b96-mapchat) the band is a row of the map's TUNE list (data-tune="av:vdl2"), as test-web-avmap picks it

@@ -89,7 +89,7 @@ try {
   await ev(`document.querySelector('#audioGate button')?.click(); 1`);
   await sleep(2500);
   await ev(`document.getElementById('mMode')?.click()`); await sleep(600);
-  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); true`);
+  await ev(`localStorage.setItem('vibesdr.airSeaLast', 'av'); document.getElementById('mModeAirSea')?.click(); /* ★★★ 12-09 AIR & SEA LIVE asks first: pick the mode on TUNE */ (async () => { for (let i = 0; i < 200; i++) { const b = document.querySelector('.tunePop [data-tune^="av:"]:not([aria-disabled])'); if (b) { b.click(); return true; } await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
   ok(await until(`!!${V}`, 10000), 'the AIR & SEA map is up (the DATALINK live)');
   await ev(`(() => { const t = ${V}.querySelector('.trkCard2[data-card="list"]'); if (!t || t.hidden) ${V}.querySelector('[data-cbtn="list"]')?.click(); return 1; })()`);
   ok(await until(`!!${V}.querySelector('.trkList .hd .tab[data-tab="aircraft"]') && Number(${V}.querySelector('.trkList .hd .tab[data-tab="aircraft"] .tn').textContent) >= ${N}`, 20000),
