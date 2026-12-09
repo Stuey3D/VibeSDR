@@ -35,10 +35,10 @@ let row: HTMLElement | null = null, rowV: HTMLElement | null = null;
 let side: HTMLElement | null = null, img: HTMLImageElement | null = null, imgUrl = '';
 
 const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px;flex:none;width:clamp(180px,20vw,320px)}
-#tefView .tefProg{display:block;width:clamp(180px,20vw,320px);height:auto;max-height:clamp(135px,15vw,240px);object-fit:contain;border-radius:6px;transition:transform .35s ease,opacity .35s ease}
+#tefView .tefProg{display:block;width:clamp(180px,20vw,320px);height:auto;max-height:clamp(135px,15vw,240px);object-fit:contain;border-radius:6px;transition:transform .7s cubic-bezier(.2,.7,.2,1),opacity .7s ease-out}
 #tefView .tefProgBox{overflow:hidden;border-radius:6px;flex:none}
 #tefView .tefProgBox:has(>.tefProg[hidden]){display:none}
-#tefView .tefProg.out{transform:translateY(105%);opacity:0}
+#tefView .tefProg.out{transform:translateY(105%);opacity:0;transition:transform .7s cubic-bezier(.6,0,.8,.3),opacity .7s ease-in}
 #tefView .tefProg.now{transition:none}
 #tefView .tefRds .tefProgSrc{opacity:.7}`;
 
@@ -135,7 +135,8 @@ function place(): void {
 
 /* ★★ 12-09 (Stuart: "when the next image comes in the one already loaded drops down again and then the new one slides up.
  *  Station logo remains shrunk and doesn't move … in one slick transition") — the next picture is fetched FIRST, off-screen;
- *  only once it is in hand does the old one drop out (.35 s) and the new one rise in. The slot is never empty meanwhile, so
+ *  only once it is in hand does the old one drop out and the new one rise in — ★ SLOW, .7 s each with a beat between
+ *  (Stuart: "slow the slide off and slide on so it is a deliberate transition"): it falls away accelerating, rises in easing. The slot is never empty meanwhile, so
  *  the logo (sized by tefUi on "a programme image is showing") keeps its shrunk size throughout. No picture → the slot
  *  empties and the logo grows back, as before. */
 let swapSeq = 0;
@@ -156,7 +157,7 @@ function swap(u: string): void {
       requestAnimationFrame(() => { if (seq === swapSeq) me.classList.remove('out'); });
     };
     if (me.hidden || !me.getAttribute('src')) rise();   // the first picture: it only rises
-    else { me.classList.remove('now'); me.classList.add('out'); setTimeout(rise, 360); }
+    else { me.classList.remove('now'); me.classList.add('out'); setTimeout(rise, 850); }
   };
   pre.src = u;
 }
