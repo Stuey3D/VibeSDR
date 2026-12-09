@@ -252,8 +252,16 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
     if (k === c || k.offsetParent === null || getComputedStyle(k).position === 'absolute') continue;
     ++blocks;
     // ★ the analyser (inside the lower grid) counted at its floor — the one part that gives way
+    // ★★ 12-09 (Stuart: "the spectrum analysers grew huge and forces the page to scroll") — the lower grid STRETCHES into
+    //   whatever the dial leaves; counting its height (stretch included) as used made a ratchet: dial shorter → grid taller
+    //   → dial shorter, down to the 200 px floor. Only its CONTENTS count: the analyser at its floor, the rest as they are.
     const sa = k.querySelector('canvas.tefSa') as HTMLElement | null;
-    used += sa && sa.offsetParent !== null ? k.offsetHeight - sa.offsetHeight + (parseFloat(getComputedStyle(sa).minHeight) || 150) : k.offsetHeight;
+    if (sa) {
+      const kids = (Array.from(k.children) as HTMLElement[]).filter((c) => c !== sa && !c.classList.contains('tefSide') && c.offsetParent !== null);
+      const rg = parseFloat(getComputedStyle(k).rowGap) || 0;
+      used += kids.reduce((t, c) => t + c.offsetHeight, 0) + kids.length * rg
+            + (sa.offsetParent !== null ? (parseFloat(getComputedStyle(sa).minHeight) || 150) : 0);
+    } else used += k.offsetHeight;
   }
   const vs = getComputedStyle(view);
   const free = view.clientHeight - used - (parseFloat(vs.paddingTop) || 0) - (parseFloat(vs.paddingBottom) || 0)
