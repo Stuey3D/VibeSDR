@@ -305,7 +305,15 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   g.save();
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`; g.font = '11px ui-monospace,monospace';
   g.shadowColor = '#000'; g.shadowBlur = 4; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
-  const put = (t: string, x: number, y: number, al: CanvasTextAlign) => { if (t) { g.textAlign = al; g.fillText(t, x, y); g.fillText(t, x, y); } };
+  // ★ 12-09 (Stuart: the key "needs shadowing so it doesn't blend into the green bar behind") — a solid black HALO under
+  //   every line of small print (stroked, round joins), then the shadowed fill: legible over the brightest bar
+  const put = (t: string, x: number, y: number, al: CanvasTextAlign) => {
+    if (!t) return;
+    g.textAlign = al;
+    g.save(); g.shadowColor = 'transparent'; g.strokeStyle = 'rgba(0,0,0,0.9)'; g.lineWidth = 3.5; g.lineJoin = 'round';
+    g.strokeText(t, x, y); g.restore();
+    g.fillText(t, x, y); g.fillText(t, x, y);
+  };
   // ★★ 12-08 (Stuart: the hint "should go to the top like the DX Log info"): with the band strip drawn, the hint and the
   //    snapshot's footnote sit in its top-left corner, the DX Log's state top right; without it (AM) the hint stays at the foot.
   //    ★ the footnote was never drawn before — a comment had swallowed its put() on this line
@@ -323,7 +331,7 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
     g.beginPath(); g.roundRect(8.5, y - 18.5, bw, BH, 4); g.fill(); g.stroke(); g.restore();
   }
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.95)`; put(hint, 8 + PX, y, 'left');
-  g.font = small; g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`;
+  g.font = small; g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.85)`;
   // ★★ 12-09 names left off for want of room are SAID, never silently gone (Stuart: two saved stations "missing")
   if (foot && footY > 0) foot += namesHidden ? ` \u00b7 ${namesHidden} more name${namesHidden === 1 ? '' : 's'} \u2014 zoom in` : '';
   const fx = 8 + bw + (hint ? 10 : 0), fw = foot ? g.measureText(foot).width : 0;
