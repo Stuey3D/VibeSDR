@@ -34,8 +34,7 @@ let obs: MutationObserver | null = null;
 let row: HTMLElement | null = null, rowV: HTMLElement | null = null;
 let side: HTMLElement | null = null, img: HTMLImageElement | null = null, imgUrl = '';
 
-const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px;flex:none;width:clamp(180px,20vw,320px)}
-#tefView .tefProg{width:clamp(180px,20vw,320px);height:auto;max-height:clamp(135px,15vw,240px);object-fit:contain;border-radius:6px}
+const STYLE = `#tefView .tefProg{width:100%;flex:1 1 0px;min-height:0;object-fit:contain;border-radius:6px}
 #tefView .tefRds .tefProgSrc{opacity:.7}`;
 
 /** Each `tefRds` message (main.ts → tefDialLazy tefLearnSeen). */
@@ -59,12 +58,9 @@ function attach(): void {
   if (!document.getElementById('tefProgStyle')) {
     const s = document.createElement('style'); s.id = 'tefProgStyle'; s.textContent = STYLE; document.head.appendChild(s);
   }
-  // the logo's column: the logo stays where it was, the programme image goes under it
-  const sec = g.parentElement, logo = sec?.querySelector('img.tefLogo');
-  if (!sec || !logo) return;
-  side = document.createElement('div'); side.className = 'tefSide';
-  logo.replaceWith(side);
-  side.append(logo);
+  // ★ 12-09 the art column (tefUi .tefSide, the logo in it): the programme image goes under the logo
+  side = view.querySelector('.tefSide');
+  if (!side) return;
   if (!img) {
     img = document.createElement('img'); img.className = 'tefProg'; img.alt = ''; img.hidden = true;
     img.decoding = 'async'; img.referrerPolicy = 'no-referrer'; img.title = 'Programme image · RadioDNS';

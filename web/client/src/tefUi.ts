@@ -299,7 +299,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   #tefView > * — ★ a scrolling column: its blocks keep their height, never squeezed under the deck
 //   (next rule) — ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS: iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours.
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
-//   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
+//   #tefView .tefLow>.tefRds — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
@@ -317,16 +317,19 @@ body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
 #tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}
-#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:none;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px)}
+#tefView .tefLow{display:grid;grid-template-columns:minmax(0,1fr) 0px;grid-template-rows:minmax(0,1fr) auto auto;column-gap:0;row-gap:10px;flex:1 0 auto;transition:grid-template-columns .45s ease,column-gap .45s ease}
+#tefView .tefLow.art{grid-template-columns:minmax(0,1fr) clamp(180px,20vw,320px);column-gap:14px}
+#tefView .tefLow>.tefWhy{grid-area:2/1}
+#tefView .tefLow>.tefRds{grid-area:3/1;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px);overflow-y:auto;min-height:0;align-content:start}
+#tefView .tefLow>.tefSide{grid-area:1/2/4/3;display:flex;flex-direction:column;gap:8px;overflow:hidden;min-width:0}
 #tefView .tefLogo[hidden]{display:block;visibility:hidden}
 
-#tefView .tefRdsSec:has(.tefProg:not([hidden])) .tefLogo{height:clamp(90px,9vw,150px)}
-#tefView .tefRdsSec .tefRds{flex:1;align-self:stretch;overflow-y:auto;min-height:0;align-content:start}
-#tefView .tefLogo{height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 8px);transition:height .4s ease;width:clamp(180px,20vw,320px);flex:none;object-fit:contain;margin-top:8px;border-radius:6px;mix-blend-mode:lighten}
+#tefView .tefSide:has(.tefProg:not([hidden])) .tefLogo{flex:0 0 clamp(90px,9vw,150px)}
+#tefView .tefLogo{flex:1 1 0px;min-height:0;transition:flex .45s ease;width:100%;object-fit:contain;border-radius:6px;mix-blend-mode:lighten}
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
-#tefView canvas.tefSa{width:100%;flex:1 1 0px;height:auto;min-height:150px;max-height:340px;display:block;border-radius:8px;background:#030302;
+#tefView canvas.tefSa{grid-area:1/1;width:100%;height:100%;min-height:150px;max-height:340px;display:block;border-radius:8px;background:#030302;
   box-shadow:inset 0 0 0 1px var(--bar-border)}
 #tefView .tefRds{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px 14px;
   font:13px ui-monospace,monospace;border-top:1px solid var(--bar-border);padding-top:8px}
@@ -347,8 +350,21 @@ function btn(label: string, on: () => void, title?: string): HTMLButtonElement {
 
 let ui: {
   logo: HTMLImageElement; why: HTMLElement;
-  rdsGrid: HTMLElement;
+  rdsGrid: HTMLElement; low: HTMLElement;
 } | null = null;
+/** ★★ 12-09 the art column: open the moment a logo or a RadioDNS image shows; closed only after neither has shown for
+ *  ART_CLOSE_MS, so tuning from one station with a logo to the next never makes the analyser slide out and back
+ *  (Stuart: "the analyser only moves once"). */
+const ART_CLOSE_MS = 4000;
+let artGoneAt = 0;
+function artSync(t: number) {
+  if (!ui) return;
+  const want = !ui.logo.hidden || !!ui.low.querySelector('.tefProg:not([hidden])');
+  const open = ui.low.classList.contains('art');
+  if (want) { artGoneAt = 0; if (!open) ui.low.classList.add('art'); return; }
+  if (!open) return;
+  if (!artGoneAt) artGoneAt = t; else if (t - artGoneAt >= ART_CLOSE_MS) { ui.low.classList.remove('art'); artGoneAt = 0; }
+}
 
 function build(parent: HTMLElement) {
   if (!document.getElementById('tefStyle')) {
@@ -363,11 +379,17 @@ function build(parent: HTMLElement) {
   sa = el('canvas', 'tefSa');
   const why = el('div', 'tefWhy');
   const rdsGrid = el('div', 'tefRds');
-  const rdsSec = el('div', 'tefRdsSec');
-  rdsSec.append(rdsGrid, logo);
-  root.append(dial, sa, why, rdsSec);
+  /* ★★ 12-09 (Stuart: "shrink the spectrum analyser and VU to the left and move the logo and radio DNS up into the space
+   *  so it straddles the RDS and the VU"): one grid under the dial — the analyser, the notes and the RDS on the left, the
+   *  ART COLUMN (logo, RadioDNS image under it) spanning all three on the right. The column opens when a logo shows and
+   *  stays open; it closes (the analyser slides back to full width) only when neither has shown for a few seconds (artSync). */
+  const low = el('div', 'tefLow');
+  const side = el('div', 'tefSide');
+  side.append(logo);
+  low.append(sa, why, rdsGrid, side);
+  root.append(dial, low);
   parent.appendChild(root);
-  ui = { logo, why, rdsGrid };
+  ui = { logo, why, rdsGrid, low };
   tefLogoWant = '';   // a new <img>: the next paint loads it
   wireDial(dial);
   window.addEventListener('resize', layout);
@@ -943,6 +965,7 @@ function startLoop() {
     if (t - lastFrame >= 33) {               // ~30 fps
       const dt = lastFrame ? Math.min(0.2, (t - lastFrame) / 1000) : 0.033;
       lastFrame = t;
+      artSync(t);
       drawSa(t, dt);
     }
     raf = requestAnimationFrame(tick);

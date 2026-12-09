@@ -202,7 +202,9 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   for (const k of Array.from(view.children) as HTMLElement[]) {
     if (k === c || k.offsetParent === null || getComputedStyle(k).position === 'absolute') continue;
     ++blocks;
-    used += k.classList.contains('tefSa') ? (parseFloat(getComputedStyle(k).minHeight) || 150) : k.offsetHeight;
+    // ★ the analyser (inside the lower grid) counted at its floor — the one part that gives way
+    const sa = k.querySelector('canvas.tefSa') as HTMLElement | null;
+    used += sa && sa.offsetParent !== null ? k.offsetHeight - sa.offsetHeight + (parseFloat(getComputedStyle(sa).minHeight) || 150) : k.offsetHeight;
   }
   const vs = getComputedStyle(view);
   const free = view.clientHeight - used - (parseFloat(vs.paddingTop) || 0) - (parseFloat(vs.paddingBottom) || 0)
