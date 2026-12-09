@@ -8,7 +8,7 @@
  *   • EiBi's schedule, ON AIR NOW, on AM / HF (a bookmark wins on the same channel)
  *   • the DX Log's verdicts: "(Local)" / "(DX heard 3 times)" under the station it classed, and its own catches added
  */
-import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefBandInView, tefBandForView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
+import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefFootFit, tefBandInView, tefBandForView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
 import { tefProgSeen } from './tefRadioVis';   // ★★ 12-08 RadioDNS programme image + NOW text (rides tefRds)
 
 /** ★★ 12-08 one frame of the band snapshot for the dial (tefUi draws it): the bars in view and the footnote — here, in the
@@ -332,15 +332,18 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   }
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.95)`; put(hint, 8 + PX, y, 'left');
   g.font = small; g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.85)`;
-  // ★★ 12-09 names left off for want of room are SAID, never silently gone (Stuart: two saved stations "missing")
-  if (foot && footY > 0) foot += namesHidden ? ` \u00b7 ${namesHidden} more name${namesHidden === 1 ? '' : 's'} \u2014 zoom in` : '';
-  const fx = 8 + bw + (hint ? 10 : 0), fw = foot ? g.measureText(foot).width : 0;
-  if (foot && footY > 0) put(foot, fx, y - 3, 'left');
-  const usedL = footY > 0 && foot ? fx + fw : 8 + bw;
   // ★ 12-08 (Stuart: "a little toggle to show Local / DX only / Both") — beside the key, only when the key shows
   keyShown = dx.startsWith('(L)') && footY > 0;
   const sw = tefDxSwitch(g.canvas as HTMLCanvasElement, keyShown ? w - 8 : -1, y - 3, ink);
   const kx = w - 8 - (sw ? sw + 10 : 0);
+  // ★★ 12-09 names left off for want of room are SAID, never silently gone (Stuart: two saved stations "missing")
+  // ★★ 12-09 (Stuart's phone: the footnote ran under the switch) FITTED to the room before the switch — shorter forms on a
+  //    narrow dial, never drawn under it (src/utils/tefBand.ts tefFootFit)
+  const fx = 8 + bw + (hint ? 10 : 0);
+  if (foot && footY > 0) foot = tefFootFit(foot, namesHidden, kx - 10 - fx, (t) => g.measureText(t).width);
+  const fw = foot ? g.measureText(foot).width : 0;
+  if (foot && footY > 0) put(foot, fx, y - 3, 'left');
+  const usedL = footY > 0 && foot ? fx + fw : 8 + bw;
   if (dx && usedL + g.measureText(dx).width + 24 <= kx) put(dx, kx, y - 3, 'right');
   /* ★★ 12-09 THE KEY'S OTHER LINES (Stuart's wording): the pointers and the 24 h window, under the first line, right-aligned
    *  — two little pointers drawn as the dial draws them (solid fresh, outline older) in the DX colour */

@@ -151,6 +151,21 @@ export function tefBandFootnote(b: TefBand, nowMs: number, clock: (d: Date) => s
   return `Spectrum snapshot from the DX scan at ${clock(new Date(b.scanAt * 1000 + skewMs))}`;
 }
 
+/** ★★ 12-09 (Stuart's phone screenshot: the footnote ran under the LOCAL · DX · BOTH switch) the strip's footnote FITTED to
+ *  the room left of the switch — the longest form that fits: the full sentence, then "Snapshot …", then without "— zoom in",
+ *  then cut with an ellipsis. `hidden` = station names left off the dial. Pure (the caller measures), shared with the app. */
+export function tefFootFit(foot: string, hidden: number, room: number, measure: (t: string) => number): string {
+  if (!foot || room <= 0) return '';
+  const more = hidden > 0 ? ` \u00b7 ${hidden} more name${hidden === 1 ? '' : 's'}` : '';
+  const short = foot.replace(/^Spectrum snapshot from the DX scan /, 'Snapshot ').replace(/^Spectrum snapshot: /, 'Snapshot: ');
+  const tries = [foot + (more ? more + ' \u2014 zoom in' : ''), short + (more ? more + ' \u2014 zoom in' : ''),
+                 short + (more ? ` \u00b7 +${hidden}` : ''), short];
+  for (const t of tries) if (measure(t) <= room) return t;
+  let t = short;
+  while (t.length > 1 && measure(t + '\u2026') > room) t = t.slice(0, -1);
+  return t.length > 1 ? t.trimEnd() + '\u2026' : '';
+}
+
 /** The live S line jumps ±2 dBf; a bar is smoothed like the server's (vibe_tef_band.h kEma). Returns the new value. */
 export function tefLiveEma(prev: number | null, dbf: number): number {
   return prev == null || !isFinite(prev) ? dbf : prev + 0.3 * (dbf - prev);

@@ -8,7 +8,7 @@
  *
  * Run: node --no-warnings scripts/test_tef_band.ts
  */
-import { tefBandPart, tefBandForView,
+import { tefBandPart, tefBandForView, tefFootFit,
   tefBandKeep,
   parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefBarFrac, tefLiveEma, TEF_BAR_STALE_S,
 } from '../src/utils/tefBand.ts';
@@ -116,6 +116,18 @@ ok('EMA moves 30 %', Math.abs(tefLiveEma(40, 50) - 43) < 1e-9);
   const only = parseTefBand({ now: 1, tefBand: { lo: 87500, step: 100, scanAt: 0, lv: Array(206).fill(null), age: [], src: '',
     more: [{ lo: 65810, step: 30, scanAt: 1, lv: lvO, age: [], src: '' }] } }, 0);
   ok('only OIRT readings yet: the OIRT strip stands in', only?.loKhz === 65810);
+}
+{ // ★★ 12-09 the footnote fitted before the LOCAL · DX · BOTH switch (Stuart's phone: it ran under it)
+  const m = (t: string) => t.length * 6.6;
+  const full = 'Spectrum snapshot from the DX scan just now';
+  ok('room enough: the whole sentence + names', tefFootFit(full, 36, 2000, m) === full + ' \u00b7 36 more names \u2014 zoom in');
+  ok('no names hidden: nothing added', tefFootFit(full, 0, 2000, m) === full);
+  const phone = tefFootFit(full, 36, 300, m);
+  ok('a phone: the short form, still counting the names', phone.startsWith('Snapshot just now') && phone.includes('36') && m(phone) <= 300);
+  const tiny = tefFootFit(full, 36, 80, m);
+  ok('very narrow: cut with an ellipsis, never wider than the room', tiny.endsWith('\u2026') && m(tiny) <= 80);
+  ok('no room: nothing drawn', tefFootFit(full, 3, 0, m) === '');
+  for (const r of [40, 120, 200, 260, 340, 420]) ok(`room ${r}: fits`, m(tefFootFit(full, 12, r, m)) <= r);
 }
 console.log(`${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);
