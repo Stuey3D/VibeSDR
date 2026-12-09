@@ -126,10 +126,15 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     const span = (fl: boolean): [number, number] => fl ? [xx - MK / 2 - GAP - mw - PAD, xx + MK / 2 + PAD] : [xx - MK / 2 - PAD, xx + MK / 2 + GAP + mw + PAD];
     const canR = xx + MK / 2 + GAP + mw + PAD <= W - 2, canL = xx - MK / 2 - GAP - mw - PAD >= 2;
     const freeAt = (r: number, [l0, r0]: [number, number]) => r < rows.length && rows[r].every(([l, rr]) => r0 + 2 < l || l0 - 2 > rr);
-    let r = -1, flip = !canR;
+    /* ★★ 12-09 (Stuart: "lower half of the dial stations are to the right of the mark, upper half they are to the left so
+     *  it avoids the edge of the screen clipping") — the side a name PREFERS is by where it sits: the left half reads
+     *  right, the right half reads left; the other side only where its own row is blocked. */
+    const pref = xx > W / 2 ? [true, false] : [false, true];
+    const sides = pref.filter((fl) => (fl ? canL : canR));
+    if (!sides.length) sides.push(xx > W / 2);
+    let r = -1, flip = sides[0];
     for (let i = 0; i + lines.length <= rows.length && r < 0; i++) {
-      for (const fl of canR ? [false, true] : [true]) {
-        if (fl && !canL && canR) continue;
+      for (const fl of sides) {
         const sp = span(fl);
         if (lines.every((_, j) => freeAt(i + j, sp))) { r = i; flip = fl; break; }
       }
