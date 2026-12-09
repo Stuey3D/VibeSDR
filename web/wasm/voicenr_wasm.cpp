@@ -95,7 +95,7 @@ __attribute__((export_name("vnr_live"))) float vnr_live(Engine* e) { return e ? 
  *  this one "90 % of the way there without neural DSP"). The slider's strength (0…1.25, NR100 = 1.25) is the CEILING; with
  *  Adaptive on, VoiceNR's own curve on the frame's SNR (VoiceNR::autoFactor) sets how much of it is used — up fast
  *  (0.25 s), down slow (4 s), as VoiceNR glides. Returns the level in use as a STRENGTH (×1.25), for the NRnn badge. */
-static constexpr float kGNudgeDb = 5.5f, kCentreAutoMax = 0.5f, kCentreOffDb = 18.0f, kCentreFullDb = 8.0f, kSlideDbPer25 = 4.0f, kGZeroDb = 40.0f;
+static constexpr float kGNudgeDb = 5.5f, kCentreAutoMax = 0.5f, kCentreOffDb = 18.0f, kCentreFullDb = 8.0f, kSlideDbPer25 = 4.0f, kGFadeDb = 34.0f, kGZeroDb = 38.0f;
 __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float strength, int autoOn, float snrDb) {
     if (!e || !e->buf || n <= 0 || 2 * n > e->cap) return -1.0f;
     const float user = std::max(0.0f, std::min(1.0f, strength / 1.25f));
@@ -103,6 +103,7 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     //    ideal setting for In2Beats and Smooth" ("In2Beats sounds good at 50 % still"). G judges the station 5.5 dB noisier
     //    than the frame says — both engines. Slider 75: Smooth 97.2 (27 dBf, USN 5 %) → NR50, In2Beats (23 dBf, USN ~10 %) → stereo ~NR68 / centre 50, Corby stays at the
     //    ceiling (75). Mono / AM frames (vnr_process) keep the plain figure.
+    const float rawSnr = snrDb;   // ★ 12-09 the big-signal cutoff (below) reads the figure as received — no nudge, no slide
     snrDb -= kGNudgeDb;
     // ★★ THE SLIDER MOVES THE CURVE, not only its ceiling (Stuart 12-09: "these recordings assume I am NR75 Adaptive; if
     //    someone went NR100 Adaptive the NR intensity should ramp up EARLIER"). Tuned by ear at 75; every 25 points above
@@ -110,11 +111,11 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     snrDb -= kSlideDbPer25 * (user - 0.75f) / 0.25f;
     /* ★★ 12-09 A BIG SIGNAL GETS NONE (Stuart: Heart 96.6 at SNR 46 on the Pi's V4 — "not backing off enough, still NR15"):
      *    Adaptive's floor (kAutoFloor, 20 % of the slider at ≥ kAutoHiDb) is "a little hiss shaping stays" — on FM stereo there
-     *    is no hiss left to shape up there. G fades that floor to NOTHING by kGZeroDb (nudged; ~45 dB on the meter at 75).
+     *    is no hiss left to shape up there. G fades that floor to NOTHING from kGFadeDb to kGZeroDb, on the RAW figure (no
+     *    nudge, no slide — a cutoff that moved with the slider did: the first try left Heart at NR11, meter 44, Stuart 23:04).
      *    Smooth / In2Beats / Corby sit far below it — unchanged. AM / SSB (vnr_process) keep their floor. */
     float af = vibedsp::VoiceNR::autoFactor(snrDb);
-    if (snrDb > vibedsp::VoiceNR::kAutoHiDb)
-        af *= std::max(0.0f, std::min(1.0f, (kGZeroDb - snrDb) / (kGZeroDb - vibedsp::VoiceNR::kAutoHiDb)));
+    af *= std::max(0.0f, std::min(1.0f, (kGZeroDb - rawSnr) / (kGZeroDb - kGFadeDb)));
     const float target = autoOn ? user * af : user;
     const float dt = (float)n / 48000.0f;
     const float a = target > e->sideLv ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
