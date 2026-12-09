@@ -22,6 +22,27 @@ export interface TefBand {
   /** the server's clock when it answered (dxlog.json `now`), and ours then — ages are counted on from these */
   serverNow: number;
   gotAtMs: number;
+  /** ★ 12-09 the other FM ranges the scan covers (OIRT 30 kHz, extended 50 kHz), each its own strip — main band only above */
+  more?: TefBand[];
+}
+
+/** ★★ 12-09 the range's strip that covers @p khz (the main band or one of `more`), or null. */
+export function tefBandPart(b: TefBand | null, khz: number): TefBand | null {
+  if (!b) return null;
+  for (const x of [b, ...(b.more ?? [])]) if (khz >= x.loKhz && khz <= x.loKhz + (x.lv.length - 1) * x.stepKhz) return x;
+  return null;
+}
+/** ★★ 12-09 the strip to draw for a view: the one under its centre, else the one overlapping it most. */
+export function tefBandForView(b: TefBand | null, loHz: number, hiHz: number): TefBand | null {
+  if (!b) return null;
+  const mid = tefBandPart(b, Math.round((loHz + hiHz) / 2e3));
+  if (mid) return mid;
+  let best: TefBand | null = null, bestW = 0;
+  for (const x of [b, ...(b.more ?? [])]) {
+    const w = Math.min(hiHz, (x.loKhz + (x.lv.length - 1) * x.stepKhz) * 1e3) - Math.max(loHz, x.loKhz * 1e3);
+    if (w > bestW) { bestW = w; best = x; }
+  }
+  return best;
 }
 
 /** The settle a page's own live reading needs before it is KEPT on the chart when the dial moves on — the server's rule
@@ -31,7 +52,9 @@ export const TEF_KEEP_SETTLE_MS = 3000;
  *  goes"): the server keeps a settled listener reading, but the page's copy is only fetched every 5 minutes — so the
  *  bar vanished on tuning away and came back minutes later. The page keeps its own settled reading straight away: that
  *  channel reads @p dbf, now, from a listener. False when off the raster. */
-export function tefBandKeep(b: TefBand, khz: number, dbf: number, nowMs: number): boolean {
+export function tefBandKeep(whole: TefBand, khz: number, dbf: number, nowMs: number): boolean {
+  const b = tefBandPart(whole, khz);   // ★ 12-09 the strip of the range it is in
+  if (!b) return false;
   const i = Math.round((khz - b.loKhz) / b.stepKhz);
   if (i < 0 || i >= b.lv.length || khz !== b.loKhz + i * b.stepKhz || !Number.isFinite(dbf)) return false;
   b.lv[i] = dbf;
@@ -43,7 +66,16 @@ export function tefBandKeep(b: TefBand, khz: number, dbf: number, nowMs: number)
 /** From a dxlog.json body (null when it has no usable `tefBand`). */
 export function parseTefBand(j: unknown, gotAtMs: number): TefBand | null {
   const o = j as { tefBand?: Record<string, unknown>; now?: unknown } | null;
-  const b = o?.tefBand;
+  const main = o?.tefBand ? parseOne(o.tefBand, Number(o?.now) || 0, gotAtMs) : null;
+  const more = (Array.isArray(o?.tefBand?.more) ? (o!.tefBand!.more as unknown[]) : [])
+    .map((x) => parseOne(x as Record<string, unknown>, Number(o?.now) || 0, gotAtMs)).filter((x): x is TefBand => !!x);
+  if (!main && !more.length) return null;
+  // ★ 12-09 a server with only OIRT / extended readings yet: the first of them stands in as the whole
+  const top = main ?? more.shift()!;
+  if (more.length) top.more = more;
+  return top;
+}
+function parseOne(b: Record<string, unknown> | null | undefined, now: number, gotAtMs: number): TefBand | null {
   if (!b || typeof b !== 'object') return null;
   const lv = Array.isArray(b.lv) ? (b.lv as unknown[]).map((v) => (typeof v === 'number' && isFinite(v) ? v : null)) : [];
   const age = Array.isArray(b.age) ? (b.age as unknown[]).map((v) => (typeof v === 'number' && isFinite(v) ? v : -1)) : [];
@@ -51,7 +83,7 @@ export function parseTefBand(j: unknown, gotAtMs: number): TefBand | null {
   if (!lv.length || !(loKhz > 0) || !(stepKhz > 0) || !lv.some((v) => v != null)) return null;
   return {
     loKhz, stepKhz, lv, age, src: typeof b.src === 'string' ? b.src : '',
-    scanAt: Number(b.scanAt) || 0, serverNow: Number(o?.now) || 0, gotAtMs,
+    scanAt: Number(b.scanAt) || 0, serverNow: now, gotAtMs,
   };
 }
 

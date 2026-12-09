@@ -8,7 +8,7 @@
  *   • EiBi's schedule, ON AIR NOW, on AM / HF (a bookmark wins on the same channel)
  *   • the DX Log's verdicts: "(Local)" / "(DX heard 3 times)" under the station it classed, and its own catches added
  */
-import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefBandInView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
+import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefBandInView, tefBandForView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
 import { tefProgSeen } from './tefRadioVis';   // ★★ 12-08 RadioDNS programme image + NOW text (rides tefRds)
 
 /** ★★ 12-08 one frame of the band snapshot for the dial (tefUi draws it): the bars in view and the footnote — here, in the
@@ -328,6 +328,7 @@ export function tefVfoPaint(g: CanvasRenderingContext2D, w: number, h: number, n
 }
 export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowMs: number, live: { hz: number; dbf: number } | null)
   : { bars: TefBar[]; foot: string; stepHz: number } | null {
+  b = tefBandForView(b, loHz, hiHz);   // ★ 12-09 OIRT / extended / the main band — the strip in view
   if (!b || !tefBandInView(b, loHz, hiHz)) return null;
   const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return { bars: tefBandBars(b, loHz, hiHz, nowMs, live), foot: tefBandFootnote(b, nowMs, clock), stepHz: b.stepKhz * 1e3 };

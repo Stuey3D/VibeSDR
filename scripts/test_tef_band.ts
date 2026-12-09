@@ -8,7 +8,7 @@
  *
  * Run: node --no-warnings scripts/test_tef_band.ts
  */
-import {
+import { tefBandPart, tefBandForView,
   tefBandKeep,
   parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefBarFrac, tefLiveEma, TEF_BAR_STALE_S,
 } from '../src/utils/tefBand.ts';
@@ -101,5 +101,21 @@ ok('EMA moves 30 %', Math.abs(tefLiveEma(40, 50) - 43) < 1e-9);
   ok('keep: shows as a bar, not stale', bars.some((x) => x.hz === 87.6e6 && !x.stale));
 }
 
+// ★★ 12-09 OIRT / extended strips ride in "more"
+{
+  const lvO = Array(274).fill(null); lvO[140] = 20;
+  const lvM = Array(206).fill(null); lvM[122] = 45;
+  const j = { now: 1000, tefBand: { lo: 87500, step: 100, scanAt: 900, lv: lvM, age: lvM.map(() => 0), src: '',
+    more: [{ lo: 65810, step: 30, scanAt: 900, lv: lvO, age: lvO.map(() => 0), src: '' }] } };
+  const b = parseTefBand(j, 0)!;
+  ok('more parsed: one OIRT strip', b.more?.length === 1 && b.more[0].stepKhz === 30);
+  ok('the part for 70.01 is OIRT, for 99.7 the main band', tefBandPart(b, 70010)?.loKhz === 65810 && tefBandPart(b, 99700)?.loKhz === 87500);
+  ok('75.0 (between ranges) has no strip', tefBandPart(b, 75000) === null);
+  ok('a view over 68–72 MHz draws OIRT', tefBandForView(b, 68e6, 72e6)?.loKhz === 65810);
+  ok('a keep on OIRT 70.01 lands in its strip', tefBandKeep(b, 70040, 33, 0) && b.more![0].lv[141] === 33);
+  const only = parseTefBand({ now: 1, tefBand: { lo: 87500, step: 100, scanAt: 0, lv: Array(206).fill(null), age: [], src: '',
+    more: [{ lo: 65810, step: 30, scanAt: 1, lv: lvO, age: [], src: '' }] } }, 0);
+  ok('only OIRT readings yet: the OIRT strip stands in', only?.loKhz === 65810);
+}
 console.log(`${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);
