@@ -102,8 +102,15 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     g.fillRect(Math.round(x(s.hz)) - 1, scaleY - 4, 2, 9);
     return false;
   });
+  /* ★★ 12-09 (Stuart: "inspiration and Hits that I manually saved at 107.8 and 107.9 are missing") WHO GETS A ROW FIRST
+   *  when there is not room for all: the stations SAVED (yours, the server's) and the LOCALS, then other names, then bare
+   *  "PI: …", then EiBi — each tier in the order it came (frequency). Placement still never depends on what is tuned. */
+  const tier = (s: { name: string; tag?: string; src?: TefSrc }) =>
+    s.src === 'user' || s.src === 'server' || /^ ?\(L\)/.test(s.tag ?? '') ? 0 : s.src === 'eibi' ? 3 : /^PI[: ]/i.test(s.name) ? 2 : 1;
+  items = items.map((s, i) => ({ s, i, t: tier(s) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.s);
   const groups = new Map<number, Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>>();
   for (const s of items) { const gr = groups.get(s.hz); if (gr) gr.push(s); else groups.set(s.hz, [s]); }
+  let hidden = 0;
   for (const [hz, gr] of groups) {
     const xx = Math.round(x(hz));
     const lines = gr.map((s) => {
@@ -113,15 +120,24 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
       return { name: s.name, tag, nw, w: IW + nw + tw, src: s.src };
     });
     const mw = Math.max(...lines.map((l) => l.w));
-    // ★ 12-08 at the right edge the name reads LEFT of its marker, so it is never cut off ("Greatest |", "Ca")
-    const flip = xx + MK / 2 + GAP + mw + PAD > W - 2;
-    const a = flip ? xx - MK / 2 - GAP - mw - PAD : xx - MK / 2 - PAD, b = flip ? xx + MK / 2 + PAD : xx + MK / 2 + GAP + mw + PAD;
-    const free = (r: number) => r < rows.length && rows[r].every(([l, rr]) => b + 2 < l || a - 2 > rr);
-    let r = -1;
-    for (let i = 0; i + lines.length <= rows.length; i++) if (lines.every((_, j) => free(i + j))) { r = i; break; }
+    /* ★ 12-08 at the right edge the name reads LEFT of its marker, so it is never cut off ("Greatest |", "Ca").
+     * ★★ 12-09 (Stuart: "around the 98MHz mark would have to be a combination of both left and right") — anywhere: a name
+     *  reads RIGHT of its marker where that row has room, else LEFT of it, before it drops a row. */
+    const span = (fl: boolean): [number, number] => fl ? [xx - MK / 2 - GAP - mw - PAD, xx + MK / 2 + PAD] : [xx - MK / 2 - PAD, xx + MK / 2 + GAP + mw + PAD];
+    const canR = xx + MK / 2 + GAP + mw + PAD <= W - 2, canL = xx - MK / 2 - GAP - mw - PAD >= 2;
+    const freeAt = (r: number, [l0, r0]: [number, number]) => r < rows.length && rows[r].every(([l, rr]) => r0 + 2 < l || l0 - 2 > rr);
+    let r = -1, flip = !canR;
+    for (let i = 0; i + lines.length <= rows.length && r < 0; i++) {
+      for (const fl of canR ? [false, true] : [true]) {
+        if (fl && !canL && canR) continue;
+        const sp = span(fl);
+        if (lines.every((_, j) => freeAt(i + j, sp))) { r = i; flip = fl; break; }
+      }
+    }
+    const [a, b] = span(flip);
     const tuned = hz === tunedHz;
     if (r >= 0) { want = Math.max(want, r + lines.length); for (let j = 0; j < lines.length; j++) rows[r + j].push([a, b]); }
-    if ((r < 0 || r + lines.length > fit) && !tuned) continue;
+    if ((r < 0 || r + lines.length > fit) && !tuned) { hidden += lines.length; continue; }
     const y0 = scaleY + 24 + (r >= 0 && r + lines.length <= fit ? r : 0) * PITCH;   // ★ a tuned name with no room still shows, boxed, in the first row
     // ★ 12-09 (Stuart, a narrow window: "the current station needs to be clearly over the top of the others") — the tuned
     //   block is drawn LAST, on a solid ground, so no later name writes over it
@@ -148,6 +164,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     if (tuned) drawTuned = draw; else draw();
   }
   drawTuned?.();
+  namesHidden = hidden;
   g.textAlign = 'center';
   dialFit(g.canvas, want, g.canvas.clientHeight - bottom);
 }
@@ -187,7 +204,8 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
  *  screens from 720p up): the rows the names want → the height, at most HALF the view (a short screen drops the last rows,
  *  zoom brings them back). Grows at once; shrinks only after 15 s lower, so tuning or a passing PS never makes it bounce. */
 let fitRows = 0, fitLowSince = 0;
-const FOOT = 26;   // ★ the boxed band label (24 px) and a gap
+const FOOT = 26;
+let namesHidden = 0;   // ★ 12-09 the names the last paint had no room for (tefNamesPaint → tefSmallPrint's footnote)   // ★ the boxed band label (24 px) and a gap
 function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   const view = c.parentElement;
   if (!view) return;
@@ -277,6 +295,8 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   }
   g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.95)`; put(hint, 8 + PX, y, 'left');
   g.font = small; g.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},0.6)`;
+  // ★★ 12-09 names left off for want of room are SAID, never silently gone (Stuart: two saved stations "missing")
+  if (foot && footY > 0) foot += namesHidden ? ` \u00b7 ${namesHidden} more name${namesHidden === 1 ? '' : 's'} \u2014 zoom in` : '';
   const fx = 8 + bw + (hint ? 10 : 0), fw = foot ? g.measureText(foot).width : 0;
   if (foot && footY > 0) put(foot, fx, y - 3, 'left');
   const usedL = footY > 0 && foot ? fx + fw : 8 + bw;
