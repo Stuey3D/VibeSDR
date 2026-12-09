@@ -13,7 +13,10 @@
   //     ★★ It failed in the most confusing possible way: /api/directory on the same hostname DID
   //        reach the Worker and answered correctly, because no asset matches that path. So the
   //        redirect looked half-implemented rather than never-invoked.
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  // ★ 12-09 the MINIFIED copy of public/ (scripts/build-public.mjs, run by wrangler before every deploy / dev);
+  //   public/ stays the only copy anyone edits
+  "build": { "command": "node scripts/build-public.mjs" },
+  "assets": { "directory": "./dist-public", "binding": "ASSETS", "run_worker_first": true },
 
   "d1_databases": [
     {
