@@ -443,7 +443,8 @@ const PAGE_BUDGET = {
   //   for the client-side FM STEREO SIDE NR (vibedsp/side_nr.h in the browser — "we are middle of the pack for SDRs and now we
   //   are adding an advanced client side browser NR system"). br +0.5 KB too (528.0 → 528.5: it sat exactly on its line and
   //   tipped 0.1 KB the same day — the same decision). Lower both again with the next trim.
-  gz: 639488, br: 541184,
+  // ★ 12-09 +0.5 KB gz: the TEF readout's SNR = Adaptive NR's estimate, fixed figure slots, the sure-PI rule (Stuart: "set the SNR numbers to the correct readout"); the phone ticker is its own chunk
+  gz: 640000, br: 541184,
   files: {
     "page": { gz: 36412, br: 30122 },
     "app": { gz: 383297, br: 317087 },

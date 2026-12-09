@@ -11647,6 +11647,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  (onClientZoom), everybody else under clientMtx. */
         std::shared_ptr<net::Socket> spec;
         std::shared_ptr<net::Socket> audio;     // its own audio socket, or null until one opens
+        std::atomic<bool> wfmNow{false};        // ★★ 12-09 on WFM (clientRetune) — its stereo carries G's side values
         std::string session;
         /** ★★★ WHEN THIS LISTENER ARRIVED. There was no per-listener clock at all, and on a SHARED
          *  radio that made the session limit incoherent: `occupantSince` is ONE clock for the
@@ -13046,6 +13047,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //     when it is in fact per-listener and merely stale. Measured on the Pi, 2026-08-05.
         //     ★ It is the same rule the WEB client applies at its end (expireRdsIfRetuned) — a
         //       station name outliving the tune is the bug both were written to prevent.
+        c->wfmNow.store(c->mode == "wfm", std::memory_order_relaxed);   // ★★ 12-09 see onClientAudio's G side values
         if (c->mode != "wfm" || c->vfoHz != c->rdsAtHz) {
             c->rdsAtHz = c->vfoHz;
             std::lock_guard<std::mutex> lk(c->rdsS.rdsMtx);
@@ -14495,7 +14497,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //     data decoders and SELCAL read the decoder tap instead, cut before the channel filter — vibe_hf_iq.h.)
         decoders_.feedSession(c->session, pcm, frames, ch);
         std::shared_ptr<net::Socket> sock;
-        { std::lock_guard<std::mutex> lk(clientMtx); sock = c->audio; }
+        bool nrSideOk = false;   // ★★ 12-09 this socket asked for the per-frame NR values (/ws/audio?nrside=1)
+        { std::lock_guard<std::mutex> lk(clientMtx); sock = c->audio; if (sock) nrSideOk = nrSideSocks_.count(sock.get()) != 0; }
         if (!sock || !sock->isOpen()) return;
         // ── This listener's own effects ──────────────────────────────────────────────────────
         // ★ Mono only, exactly as the shared path has always been: the auto notch tracks a single
@@ -14605,7 +14608,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             v = v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v);
             buf[i] = (int16_t)std::lround(v * 32767.0f);
         }
-        sendClientAudio(c, sock, buf.data(), outFrames, ch);
+        /* ★★★ 12-09 G ON A LOCKED RANGE (Stuart on the Pi: "NR doing nothing, dead control"). FM stereo carries the per-frame
+         *  NR values, as on a shared dial, so the PAGE runs G (Broadcast FM NR) on it — no server NR ever ran on two-channel
+         *  WFM. Flags 0: not AM, no server NR, no notch; the page knows it is broadcast FM (ClientNrWant.wfm). Never for an
+         *  old client (it did not ask: nrside), and never on any other mode — their frames are exactly as before. */
+        vibe::nrside::Side gSide;
+        const bool gOn = nrSideOk && ch == 2 && !c->forceMono && c->wfmNow.load(std::memory_order_relaxed) && c->rx && !c->rx->amSyncActive();
+        if (gOn) gSide.snrDb = c->rx->nrSnrDb(c->chanSnr.load(std::memory_order_relaxed));
+        sendClientAudio(c, sock, buf.data(), outFrames, ch, gOn ? &gSide : nullptr);
     }
 
     /** ★ `dsp` is filled only by onSpectrum (once per frame, one clientMtx — see there); every
@@ -24160,7 +24170,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     bool   dabInject_ = false;
 
     void sendClientAudio(ClientDsp* c, const std::shared_ptr<net::Socket>& sock,
-                         const int16_t* pcm, int count, int ch) {
+                         const int16_t* pcm, int count, int ch, const vibe::nrside::Side* side = nullptr) {   // ★★ 12-09 side: G (onClientAudio)
         if (count <= 0) return;
         // ★ Same rule for the per-client path — see dabInject_. And ADS-B — see onAudio.
         if (g_dabMode.load(std::memory_order_relaxed) && !dabInject_) return;
@@ -24202,6 +24212,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 frame.push_back((uint8_t)(sr & 0xff));         frame.push_back((uint8_t)((sr >> 8) & 0xff));
                 frame.push_back((uint8_t)((sr >> 16) & 0xff)); frame.push_back((uint8_t)((sr >> 24) & 0xff));
                 frame.insert(frame.end(), pkt.begin(), pkt.end());
+                if (side) frame = wrapNrSide(frame, *side);
                 sendWs(sock, 0x2, frame.data(), frame.size(), Out::Audio);
                 vsAudioBytes.fetch_add(frame.size(), std::memory_order_relaxed);
             }
@@ -24212,6 +24223,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         frame[0] = (uint8_t)ch; frame[1] = 0;
         uint32_t sr = (uint32_t)AUDIO_SR; std::memcpy(&frame[2], &sr, 4);
         std::memcpy(frame.data() + 6, pcm, (size_t)count * ch * 2);
+        if (side) frame = wrapNrSide(frame, *side);
         sendWs(sock, 0x2, frame.data(), frame.size(), Out::Audio);
         vsAudioBytes.fetch_add(frame.size(), std::memory_order_relaxed);
     }
@@ -24900,6 +24912,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (int i = 0; i < count; i++) { pcm[i*2] = cvt(data[i].l); pcm[i*2+1] = cvt(data[i].r); }
         } else {
             for (int i = 0; i < count; i++) pcm[i] = cvt(data[i].l);
+        }
+        /* ★★★ 12-09 G ON A ONE-LISTENER RADIO — as on a locked range (onClientAudio): WFM stereo carries the per-frame NR
+         *  values to the sockets that asked (nrside), so the page runs G; every other frame exactly as before. */
+        if (ch == 2 && !audioForceMono.load() && rxModeDial() == vibedsp::RxPipeline::Mode::WFM && !rx.amSyncActive()) {
+            SideTag tag;
+            { std::lock_guard<std::mutex> lk(clientMtx); for (auto& sk : socks) if (sk && nrSideSocks_.count(sk.get())) tag.socks.insert(sk.get()); }
+            if (!tag.socks.empty()) {
+                tag.side.snrDb = rx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
+                sendAudioPcmSquelchAware(socks, pcm.data(), count, ch, nullptr, &tag);
+                return;
+            }
         }
         sendAudioPcmSquelchAware(socks, pcm.data(), count, ch);
     }
@@ -26563,7 +26586,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             tefCarrier(st) ? "true" : "false");
         std::string j = b;
         j += ",\"linkWhy\":\"" + jsonEscape(st.linkUp ? std::string() : tefSrc->linkProblem()) + "\"";
-        j += ",\"audioProblem\":\"" + jsonEscape(tefSrc->audioProblem()) + "\"}";
+        j += ",\"audioProblem\":\"" + jsonEscape(tefSrc->audioProblem()) + "\"";
+        // ★★ 12-09 (Stuart: "set the SNR numbers to the correct readout") the SNR ADAPTIVE NR decides on — an ESTIMATE from
+        //    the level and the noise % (onTefState), the receiver sends none — for the readout's SNR setting
+        if (st.linkUp) { char e[40]; std::snprintf(e, sizeof e, ",\"nrSnr\":%.1f", (double)tefSnrDb_.load(std::memory_order_relaxed)); j += e; }
+        j += "}";
         return j;
     }
     /** The RDS readout — the FM path's `rds` message (so every existing reader works) plus `tefRds` with the rest. */
@@ -26640,13 +26667,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  AVERAGED over ≈ 4 s (Stuart: "it swings wildly"; the S line comes every 66 ms, α 0.015) and started afresh on
              *  every retune, so a new station never carries the last one's figure. */
             if (st.khz != tefUsnKhz_) { tefUsnKhz_ = st.khz; tefUsnSnr_ = -99; tefUsnN_ = 0; tefUsnAvg_.store(-1.0f, std::memory_order_relaxed); }
-            if (st.fm && st.usn >= 0) {
-                const double u = 40.0 - 1.6 * std::min(25, st.usn);
+            /* ★★★ 12-09 AND ON AM (Stuart: Radio Caroline 648 at 59.5 dBf, NOISE 10 %, plainly noisy — Adaptive at NR12). The
+             *  level window topped out at 55 dBf, so a loud night-time skywave station "broke the window" and read clean, while a
+             *  quieter groundwave local (S9+1, ≈ 47 dBf) was the clean one: on AM the LEVEL cannot tell clean from noisy. The
+             *  receiver's AM NOISE % can: 0 % → 28 dB, 10 % → 12 dB (VoiceNR's kAutoLoDb: full NR) — and the estimate is the
+             *  LOWER of the two, so the level can only ever back NR off when the noise agrees the station is clean. */
+            if (st.usn >= 0) {
+                const double base = st.fm ? 40.0 : 28.0;
+                const double u = base - 1.6 * std::min(25, st.usn);
                 // ★ a running mean of every reading for the first ~4 s on a channel, then the 4 s average (α 0.015)
                 ++tefUsnN_;
                 tefUsnSnr_ = tefUsnN_ == 1 ? u : tefUsnSnr_ + (u - tefUsnSnr_) * std::max(0.015, 1.0 / tefUsnN_);
-                tefUsnAvg_.store((float)((40.0 - tefUsnSnr_) / 1.6), std::memory_order_relaxed);   // ★ the same average, as a %
-                snr = 0.5 * (snr + tefUsnSnr_);
+                tefUsnAvg_.store((float)((base - tefUsnSnr_) / 1.6), std::memory_order_relaxed);   // ★ the same average, as a %
+                /* ★★ 12-09 (Stuart's Radio Lab 97.1 at 5.8 dBf, 56 kHz AUTO: USN 3 %) a NARROW filter (≤ 72 kHz) takes away most of
+                 *  the band the ultrasonic noise is measured in, so on a nearly buried station it reads clean — there it may only
+                 *  LOWER the estimate, never lift it (the AM rule); wider filters keep the average Stuart tuned on 12-07 */
+                const bool narrow = st.fm && st.bwKhz > 0 && st.bwKhz <= 72;
+                snr = st.fm && !narrow ? 0.5 * (snr + tefUsnSnr_) : std::min(snr, tefUsnSnr_);
             }
             tefSnrDb_.store((float)std::max(0.0, std::min(60.0, snr)), std::memory_order_relaxed);
             tefQuiet_.store(st.fm && st.level >= hi, std::memory_order_relaxed);

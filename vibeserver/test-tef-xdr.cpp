@@ -96,7 +96,7 @@ int main() {
         CHECK(groupBadMask(L, 0, true) == 2u && groupBadMask(L, 2, true) == 3u && groupBadMask(L, 0, false) == 3u);
         CHECK(parseLine("R00EAE0CD204620", L) && L.errD == 2 && groupBadMask(L, 0, true) == 8u);          // large = bad
         CHECK(parseLine("R00EAE0CD204610", L) && L.errD == 1 && groupBadMask(L, 0, true) == 0x80u);       // small = repaired
-        CHECK(groupBadMask(L, 1, true) == 0x90u);
+        CHECK(groupBadMask(L, 1, true) == 0x81u);   // ★★ 12-09 a doubtful PI is BAD (the firmware repeats it — it cannot confirm itself)
         vibedsp::RdsDecoder d2; Got g2; vibedsp::RdsDecoder::Callbacks c2 = cb; c2.ctx = &g2; d2.setCallbacks(c2);
         auto push2 = [&](int b) { d2.pushBit(b); };
         int n = 0;

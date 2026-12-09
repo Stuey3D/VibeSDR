@@ -170,7 +170,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
          sMeter, icomFilterWidths, fmtWidth, type IcomRadio, type IcomStatus } from '../../../src/services/icomRadio';
 import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
-import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow, tefStereoLit } from './tefUi';
+import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefSnrEst, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow, tefStereoLit } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
@@ -6415,11 +6415,12 @@ let srvChanADb = -160, srvChanBDb = NaN;
  *  nothing — and SNR/dBFS readings are not offered at all. null = not an Icom. */
 function icomSignal() {
   // ★★ A TEF: the receiver's own level, as its screen shows it — S-units on the IARU scale (tefUi.ts tefSDbOverS9).
-  //    No SNR: the receiver does not send one over XDR, so none is shown rather than one we made up.
+  //    ★★ 12-09 (Stuart: "set the SNR numbers to the correct readout") SNR = the figure ADAPTIVE NR decides on — the
+  //    server's estimate from the level and the noise % (the receiver sends none over XDR), so the readout shows what NR sees.
   const tdb = tefSDb();
   if (tdb != null) {
     const s = sMeter(tdb);
-    return { level: s ? s.frac : 0, snr: NaN, dbfs: NaN, sUnit: s ? s.text : 'S\u2014', text: s ? s.text : 'S\u2014', sqlNorm: -1, sqlClosed: false };
+    return { level: s ? s.frac : 0, snr: tefSnrEst(), dbfs: NaN, sUnit: s ? s.text : 'S\u2014', text: s ? s.text : 'S\u2014', sqlNorm: -1, sqlClosed: false };
   }
   // ★ A TEF with no reading yet (link down, or before its first S line): the pill is blank — never an SNR figure
   if (tefActive()) return { level: 0, snr: NaN, dbfs: NaN, sUnit: '', text: '', sqlNorm: -1, sqlClosed: false };

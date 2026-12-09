@@ -253,10 +253,12 @@ inline void groupBits(uint16_t a, uint16_t b, uint16_t c, uint16_t d, Push&& pus
 /** ★★★ Which blocks of this group are bad (bits 0–3 = A–D) or merely repaired (bits 4–7). PE5PVB's error levels:
  *  0 none, 1 small error corrected, 2 LARGE error corrected, 3 uncorrectable. A level-2 "correction" is a guess the
  *  tuner often gets wrong — BBC R3 at S9 with 10 % multipath read "BBO Ê5AG" (Stuart 12-06) — so 2 and 3 are BAD;
- *  1 is REPAIRED (accepted only when it repeats). PI: none yet or 2+ '?' bad, one '?' repaired. */
+ *  1 is REPAIRED (accepted only when it repeats). PI: only a SURE PI (no '?') is good — ★★ 12-09 (Stuart: Heart's logo
+ *  on Diverse FM, no RDS, after half a minute) the firmware REPEATS its last PI on every group, so a '?' PI read out of the
+ *  noise "repeated" itself and the decoder confirmed it; a doubtful PI is BAD now, and only sure ones can confirm a station. */
 inline unsigned groupBadMask(const Line& r, int piDoubt, bool havePi) {
-    const unsigned bad = (havePi && piDoubt <= 1 ? 0u : 1u) | (r.errB >= 2 ? 2u : 0u) | (r.errC >= 2 ? 4u : 0u) | (r.errD >= 2 ? 8u : 0u);
-    const unsigned fixed = (havePi && piDoubt == 1 ? 1u : 0u) | (r.errB == 1 ? 2u : 0u) | (r.errC == 1 ? 4u : 0u) | (r.errD == 1 ? 8u : 0u);
+    const unsigned bad = (havePi && piDoubt == 0 ? 0u : 1u) | (r.errB >= 2 ? 2u : 0u) | (r.errC >= 2 ? 4u : 0u) | (r.errD >= 2 ? 8u : 0u);
+    const unsigned fixed = (r.errB == 1 ? 2u : 0u) | (r.errC == 1 ? 4u : 0u) | (r.errD == 1 ? 8u : 0u);
     return bad | ((fixed & ~bad) << 4);
 }
 

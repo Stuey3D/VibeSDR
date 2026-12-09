@@ -711,7 +711,8 @@ export function initMobileControls(deps: MobileDeps) {
     // ★ While the gate is shut the pill says SQL instead of a number — see the CSS.
     const snrEl = $('mSnr');
     if (snrEl.classList.contains('sql') !== sig.sqlClosed) snrEl.classList.toggle('sql', sig.sqlClosed);
-    put(snrEl, sig.sqlClosed ? 'SQL' : (sig.text ?? meterText(sig)));
+    // ★★ 12-09 a radio with its own reading (TEF, Icom) shows it — but in SNR mode a TEF's Adaptive-NR estimate, when it has one
+    put(snrEl, sig.sqlClosed ? 'SQL' : (meterMode === 'snr' && isFinite(sig.snr) ? meterText(sig) : (sig.text ?? meterText(sig))));
     const sql = $('mSqlLine');
     if (sig.sqlNorm >= 0) { if (sql.hidden) sql.hidden = false; const l = `${sig.sqlNorm * 100}%`; if (sql.style.left !== l) sql.style.left = l; }
     else if (!sql.hidden) sql.hidden = true;

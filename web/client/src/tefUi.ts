@@ -29,11 +29,13 @@ export interface TefStatus {
   freq: number; fm: boolean; level: number; stereo: boolean; mono: boolean; wam: number; usn: number; carrier: boolean | null;
   bwKhz: number; bw: number; eq: boolean; ims: boolean; deemph: number; agc: number; antenna: number; link: boolean;
   pi: number; piDoubt: number; groups: number; groupsBad: number; linkWhy: string; audioProblem: string;
+  nrSnr: number;   // ★★ 12-09 Adaptive NR's SNR ESTIMATE (level + noise %), NaN on an older server
 }
 export interface TefRds {
   ps: string; rt: string; pi: number; ecc: number; pty: number; ptyn: string; tp: number; ta: number; ms: number; di: number;
   ctMin: number; ctOff: number; rtpTitle: string; rtpArtist: string; longPs: string; afList: number[]; ber: number;
 }
+import { lazyModule } from './lazy/lazyModule';
 import { syncReads } from './deckStatus';
 
 export interface TefHost {
@@ -109,6 +111,7 @@ export function parseTefStatus(m: Record<string, unknown>): TefStatus {
     wam: n('wam', -1), usn: n('usn', -1), carrier: typeof m.carrier === 'boolean' ? m.carrier : null, bwKhz: n('bwKhz', -1), bw: n('bw'), eq: m.eq === true, ims: m.ims === true,
     deemph: n('deemph', 50), agc: n('agc'), antenna: n('antenna'), link: m.link === true, pi: n('pi', -1), piDoubt: n('piDoubt', -1),
     groups: n('groups'), groupsBad: n('groupsBad'), linkWhy: String(m.linkWhy ?? ''), audioProblem: String(m.audioProblem ?? ''),
+    nrSnr: n('nrSnr', NaN),
   };
 }
 export function parseTefRds(m: Record<string, unknown>): TefRds {
@@ -301,7 +304,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
 //   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
-//   @media (max-width:640px) .np .v + .mq / tefMq — ★ 12-09 (Stuart) on a PHONE a long RadioText / RT+ / Long PS CIRCLES on one line (the VTS's ticker: doubled, seamless, ~42 px/s) instead of wrapping and moving the block; phased per ROW from when it began circling (mqStart), so RadioText assembling in pieces never restarts it (the VTS rule)
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
 #tefView{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden;
@@ -335,10 +337,6 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .v{color:var(--tef-rt,var(--btn-text));word-break:break-word}
 #tefView .tefRds .wide{grid-column:1/-1}
 #tefView .tefRds .np .v{color:var(--tef-np,var(--tef-rt,var(--btn-text)))}
-@media (max-width:640px){#tefView .tefRds .np .v{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}}
-#tefView .tefRds .v .mq{display:inline-block;animation:tefMq var(--mq-t) linear infinite;animation-delay:var(--mq-o)}
-@keyframes tefMq{to{transform:translateX(var(--mq-d))}}
-@media (prefers-reduced-motion:reduce){#tefView .tefRds .v .mq{animation:none}}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
 `;
 
@@ -585,27 +583,10 @@ function renderReadout() {
   }
 }
 
-const mqStart = new Map<string, number>();   // row → when it began circling (ms): its phase, kept while the text assembles
+// ★★ 12-09 the phone's RDS ticker lives in its own chunk (lazy/tefMarquee.ts) — fetched only on a phone-width screen
 const mqPhone = typeof matchMedia === 'function' ? matchMedia('(max-width:640px)') : null;
-function scrollLong(g: HTMLElement) {
-  if (!mqPhone?.matches) return;
-  const now = performance.now(), seen = new Set<string>();
-  for (const d of g.querySelectorAll<HTMLElement>('.np')) {
-    const v = d.querySelector<HTMLElement>('.v'), row = d.querySelector('.k')?.textContent ?? '';
-    if (!v || v.scrollWidth - v.clientWidth <= 4) continue;
-    const t = v.textContent ?? '';
-    seen.add(row);
-    if (!mqStart.has(row)) mqStart.set(row, now);
-    const span = el('span', 'mq', t + '\u00a0\u00a0\u2022\u00a0\u00a0');
-    v.textContent = ''; v.style.textOverflow = 'clip'; v.append(span);
-    const shift = span.offsetWidth, dur = shift / 42;   // one copy + gap = one revolution, ~42 px/s (the VTS's pace)
-    span.append(t);
-    span.style.setProperty('--mq-d', `-${shift}px`);
-    span.style.setProperty('--mq-t', `${dur.toFixed(2)}s`);
-    span.style.setProperty('--mq-o', `${(-(((now - mqStart.get(row)!) / 1000) % dur)).toFixed(2)}s`);
-  }
-  for (const k of mqStart.keys()) if (!seen.has(k)) mqStart.delete(k);
-}
+const tefMq = lazyModule(() => import('./lazy/tefMarquee'), 'the RDS ticker');
+const scrollLong = (g: HTMLElement) => { if (mqPhone?.matches) tefMq.need(renderRds)?.scrollLong(g, el); };
 
 function renderRds() {
   if (!ui || !st) return;
@@ -1045,6 +1026,8 @@ export function tefOnRds(m: Record<string, unknown>) {
 export function tefSDb(): number | null {
   return caps && levelKnown() ? tefSDbOverS9(st!.level, st!.fm) : null;
 }
+/** ★★ 12-09 the readout's SNR on a TEF: Adaptive NR's estimate (the server's nrSnr), NaN when there is none. */
+export function tefSnrEst(): number { return caps && levelKnown() && st ? st.nrSnr : NaN; }
 /** ★ A level only once the receiver has sent one: the server's "none yet" is −99 dBf (TefState), which drew
  *  "S0 · −218.6 dBm · −99.0 dBf" while the link was down. Below −90 dBf is no reading the firmware can give. */
 function levelKnown(): boolean { return !!st && st.link && st.level > -90; }
