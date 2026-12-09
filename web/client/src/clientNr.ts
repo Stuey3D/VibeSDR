@@ -165,7 +165,12 @@ export class ClientNrEngine {
     buf().set(l); if (two) buf().set(r!, n);
     if (plan.mains) (this.ex.vnr_mains as (...a: number[]) => void)(this.h, n, two ? 1 : 0, want.mainsHz === 60 ? 60 : 50, 0);
     // ★★★ 12-09 FM STEREO: the SIDE NR in place of the linked NR (see audio.ts cnrApply — one rule, two readers)
-    if (two) { if (plan.nr) this.sideLive = (this.ex.vnr_side as (...a: number[]) => number)(this.h, n, want.strength, want.auto ? 1 : 0, side.snrDb); }
+    // ★★★ ONLY FM gets G (AM stereo / Binaural AM: kServerNotch → the LINKED NR); an SDR's FM −4 dB on G's curve (no
+    //    kClientFx). ONE RULE, TWO READERS: audio.ts's Worker.
+    const fmTwo = two && (side.flags & NR_FLAG_SERVER_NOTCH) === 0, gSnr = (side.flags & NR_FLAG_CLIENT_FX) !== 0 ? side.snrDb : side.snrDb - 4;
+    this.sideLive = -1;
+    if (fmTwo) { if (plan.nr) this.sideLive = (this.ex.vnr_side as (...a: number[]) => number)(this.h, n, want.strength, want.auto ? 1 : 0, gSnr); }
+    else if (two) { if (plan.nr) (this.ex.vnr_process_linked as (h: number, n: number) => void)(this.h, n); }
     else (this.ex.vnr_process as (...a: number[]) => void)(this.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
     const out = buf(); l.set(out.subarray(0, n)); if (two) r!.set(out.subarray(n, 2 * n));
     this.lastTwo = two;
