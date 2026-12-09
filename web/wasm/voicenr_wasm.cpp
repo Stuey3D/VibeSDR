@@ -34,6 +34,7 @@ struct Engine {
     vibe::AutoNotch notch;
     vibedsp::MainsNotch mains;   // ★★★ b103 ELECTRIC NOTCH in the browser (a TEF: the server sends plain audio)
     vibedsp::SideNR side;        // ★★★ 12-09 FM STEREO: the side-only NR (vibedsp/side_nr.h) in place of the linked NR
+    float centreLv = 0.0f;       // ★ G: the centre NR's Adaptive level (0…1)
     float sideLv = 0.0f;         // its level in use (0…1), Adaptive-driven like VoiceNR's strength
     std::vector<float> mid, dl; size_t dp = 0;     // ★ G: the RAW mid for VoiceNR; dl = the delay that lines the two up
     int mainsHz = 0, mainsWide = -1;
@@ -94,13 +95,13 @@ __attribute__((export_name("vnr_live"))) float vnr_live(Engine* e) { return e ? 
  *  this one "90 % of the way there without neural DSP"). The slider's strength (0…1.25, NR100 = 1.25) is the CEILING; with
  *  Adaptive on, VoiceNR's own curve on the frame's SNR (VoiceNR::autoFactor) sets how much of it is used — up fast
  *  (0.25 s), down slow (4 s), as VoiceNR glides. Returns the level in use as a STRENGTH (×1.25), for the NRnn badge. */
-static constexpr float kGNudgeDb = 4.5f;
+static constexpr float kGNudgeDb = 5.5f, kCentreAutoMax = 0.5f, kCentreOffDb = 16.0f, kCentreFullDb = 8.0f;
 __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float strength, int autoOn, float snrDb) {
     if (!e || !e->buf || n <= 0 || 2 * n > e->cap) return -1.0f;
     const float user = std::max(0.0f, std::min(1.0f, strength / 1.25f));
     // ★★ G's ADAPTIVE NUDGE (Stuart 12-09): 97.2 Smooth at 27 dBf / USN 5 % was "extremely subtle"; by ear fixed NR50 is "an
-    //    ideal setting for In2Beats and Smooth" ("In2Beats sounds good at 50 % still"). G judges the station 4.5 dB noisier
-    //    than the frame says — both engines. Slider 75: 97.2 ~NR30 → ~NR47, In2Beats ~NR38 → ~NR52, Corby stays at the
+    //    ideal setting for In2Beats and Smooth" ("In2Beats sounds good at 50 % still"). G judges the station 5.5 dB noisier
+    //    than the frame says — both engines. Slider 75: Smooth 97.2 (27 dBf, USN 5 %) → NR50, In2Beats (23 dBf, USN ~10 %) → stereo ~NR68 / centre 50, Corby stays at the
     //    ceiling (75). Mono / AM frames (vnr_process) keep the plain figure.
     snrDb -= kGNudgeDb;
     const float target = autoOn ? user * vibedsp::VoiceNR::autoFactor(snrDb) : user;
@@ -117,7 +118,23 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     if ((int)e->mid.size() < n) e->mid.resize(n);
     float* M = e->mid.data();
     for (int i = 0; i < n; i++) M[i] = 0.5f * (e->buf[i] + e->buf[n + i]);
-    e->nr.setChannelSnrDb(snrDb);                 // the nudged figure for the centre too (vnr_set gives the next frame its own)
+    // ★★★ THE CENTRE'S MUSICAL LIMIT (Stuart 12-09: "50 % was the limit at which our old NR preserved musicality, after 50 %
+    //     it started to introduce noise" — "not noise, underwater sounds"): the centre NR runs at G's own level (Adaptive-smoothed, nudged above), and under
+    //     Adaptive it never passes NR50 — the stereo cleanup may climb to the slider (Corby: 75), the centre stops at 50.
+    //     Adaptive OFF = the slider, all the way: NR100 is still the full voice isolation. vnr_set re-arms the next frame.
+    e->nr.setAuto(false);
+    //     ★★ Then (Stuart, Smooth 97.2 17:10: centre 40 / 30 / 20 all left "shrill highs"; "NO centre NR is more natural";
+    //        In2Beats: "a TINY amount of centre just to clean the mono crunch up"): under Adaptive the centre follows the
+    //        station's (nudged) SNR, not G's level — In2Beats and Corby both sit near the top of G's level, their SNRs do not.
+    //        Off at ≥ 16 dB (Smooth ~20), rising to the cap by 8 dB (Corby ~5, a weak mono station); In2Beats (~14) → ~NR10.
+    //        Never above G's own level (the slider); smoothed like it (up 0.25 s, down 4 s), so it never jumps.
+    {
+        const float want = std::min(e->sideLv, kCentreAutoMax * std::max(0.0f, std::min(1.0f, (kCentreOffDb - snrDb) / (kCentreOffDb - kCentreFullDb))));
+        const float ac = want > e->centreLv ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
+        e->centreLv += ac * (want - e->centreLv);
+    }
+    const float centreAuto = e->centreLv;
+    e->nr.setStrength((autoOn ? centreAuto : e->sideLv) * 1.25f);
     e->nr.process(M, n);
     e->side.setLevel(e->sideLv);
     e->side.process(e->buf, e->buf + n, n);
