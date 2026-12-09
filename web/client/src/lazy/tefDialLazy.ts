@@ -318,7 +318,7 @@ export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowM
 /** ★ 12-08 src: where the name came from — the dial draws its icon (user / server / RDS / EiBi) */
 export type TefSrc = 'user' | 'server' | 'rds' | 'eibi';
 export interface TefDialStation { hz: number; name: string; prio: number; tag?: string; src?: TefSrc }
-export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number }
+export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number; lastHeard?: number }
 interface Bm { frequency: number; name?: string; manual?: boolean }
 interface Sta { frequency: number; name?: string; source?: string; comment?: string }
 
@@ -354,7 +354,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     for (const e of byChan.get(k)!) {
       const n = Number(e.timesHeard) || 1;
       const name = (e.ps || '').trim() || `PI: ${e.pi}`;
-      list.push({ hz: k * 1e5, name, prio: 1, src: 'rds', tag: tefDxTag(e.class, n) });
+      list.push({ hz: k * 1e5, name, prio: 1, src: 'rds', tag: tefDxTag(e.class, n, e.lastHeard) });
     }
   }
   // ★★ the DX Log's verdicts: tag the station on that channel, or add it when nothing else names it
@@ -363,7 +363,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     const hz = (Number(e.freqKhz) || 0) * 1000;
     if (!(hz > 0) || !inBand(hz) || (e.class !== 'dx' && e.class !== 'local')) continue;
     const n = Number(e.timesHeard) || 1;
-    const tag = tefDxTag(e.class, n);
+    const tag = tefDxTag(e.class, n, e.lastHeard);
     const tol = hz >= 30e6 ? 20000 : 1000;
     const had = list.find((x) => Math.abs(x.hz - hz) <= tol && x.prio < 3);
     if (had) { if (!had.tag || e.class === 'dx') had.tag = tag; }
@@ -378,7 +378,18 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
 /** The dial's corner: "DX Log learning locals · DX ready in 21 h" while the first day builds the baseline, then the counts. */
 /** ★ 12-08 (Stuart: "(L)" / "(DX 4)" — the long "(Local)" / "(DX heard 4 times)" made the labels too wide); the dial's
  *  foot carries the key (tefDxStatusText). */
-const tefDxTag = (cls: string | undefined, n: number) => (cls === 'local' ? '(L)' : `(DX ${n})`);
+// ★ 12-08 (Stuart: "(DX7|1h) — DX, heard n times, last heard") — how long since it was last heard: now · 25m · 1h · 3d
+//   (the dial's list is rebuilt each minute — main.ts tefDialStations — so the age keeps up)
+const tefAge = (t?: number) => {
+  const s = t ? Date.now() / 1000 - t : NaN;
+  if (!(s >= 0)) return '';
+  return s < 120 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 172800 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
+const tefDxTag = (cls: string | undefined, n: number, last?: number) => {
+  if (cls === 'local') return '(L)';
+  const a = tefAge(last);
+  return a ? `(DX ${n}|${a})` : `(DX ${n})`;
+};
 export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number }, nowMs: number): string {
   if (dx.bootstrap) {
     const left = dx.ends - (dx.now + (nowMs - dx.at) / 1000);
@@ -389,7 +400,7 @@ export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean;
   }
   // ★ 12-08 the KEY to the labels' tags (Stuart: "a little legend … word it better and more compact"); n counts the
   //   scanner's catches AND a listener's (vibe_dxscan.h noteListenerFm — at most one per 10 minutes a station)
-  return '(L) local · (DX n) DX, heard n times';
+  return '(L) local · (DX n|age) DX, heard n times, last heard';
 }
 
 export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number; band: TefBand | null }
