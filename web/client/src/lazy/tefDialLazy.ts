@@ -337,11 +337,10 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   /* ★★ 12-09 THE KEY'S OTHER LINES (Stuart's wording): the pointers and the 24 h window, under the first line, right-aligned
    *  — two little pointers drawn as the dial draws them (solid fresh, outline older) in the DX colour */
   if (keyShown) {
-    const l2 = 'DX without an RDS name: bright & solid when fresh, fades to a dim outline';
-    const l3 = 'DX leaves the dial after 24 h (the DX Log keeps it)';
+    // ★ 12-09 ONE line, Stuart's wording ("the legend … covering the band spectrum too much")
+    const l2 = 'DX: No RDS, fades with age, Log only after 24 h';
     const x2 = kx + (sw ? sw + 10 : 0);   // ★ under the switch too: nothing else is there
     put(l2, x2, y + 11, 'right');
-    put(l3, x2, y + 25, 'right');
     const tx = x2 - g.measureText(l2).width - 8, ty = y + 11;
     const tri = (cx: number, solid: boolean) => {
       g.beginPath(); g.moveTo(cx - 4, ty - 8.5); g.lineTo(cx + 4, ty - 8.5); g.lineTo(cx, ty - 0.5); g.closePath();
