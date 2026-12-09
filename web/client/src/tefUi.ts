@@ -301,7 +301,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
 //   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
-//   @media (max-width:640px) .np .v + .mq / tefMq — ★ 12-09 (Stuart) on a PHONE a long RadioText / RT+ / Long PS SCROLLS on one line (back and forth, paused at each end) instead of wrapping and moving the block; timed from when the text first appeared (mqStart), so the row rebuilt on every RDS update carries on where it was
+//   @media (max-width:640px) .np .v + .mq / tefMq — ★ 12-09 (Stuart) on a PHONE a long RadioText / RT+ / Long PS CIRCLES on one line (the VTS's ticker: doubled, seamless, ~42 px/s) instead of wrapping and moving the block; phased per ROW from when it began circling (mqStart), so RadioText assembling in pieces never restarts it (the VTS rule)
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
 #tefView{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;gap:10px;overflow-y:auto;overflow-x:hidden;
@@ -336,8 +336,8 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .wide{grid-column:1/-1}
 #tefView .tefRds .np .v{color:var(--tef-np,var(--tef-rt,var(--btn-text)))}
 @media (max-width:640px){#tefView .tefRds .np .v{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}}
-#tefView .tefRds .v .mq{display:inline-block;animation:tefMq var(--mq-t) linear infinite alternate;animation-delay:var(--mq-o)}
-@keyframes tefMq{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(var(--mq-d))}}
+#tefView .tefRds .v .mq{display:inline-block;animation:tefMq var(--mq-t) linear infinite;animation-delay:var(--mq-o)}
+@keyframes tefMq{to{transform:translateX(var(--mq-d))}}
 @media (prefers-reduced-motion:reduce){#tefView .tefRds .v .mq{animation:none}}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
 `;
@@ -585,23 +585,24 @@ function renderReadout() {
   }
 }
 
-const mqStart = new Map<string, number>();   // text → when it first showed (ms): its scroll's phase
+const mqStart = new Map<string, number>();   // row → when it began circling (ms): its phase, kept while the text assembles
 const mqPhone = typeof matchMedia === 'function' ? matchMedia('(max-width:640px)') : null;
 function scrollLong(g: HTMLElement) {
   if (!mqPhone?.matches) return;
   const now = performance.now(), seen = new Set<string>();
-  for (const v of g.querySelectorAll<HTMLElement>('.np .v')) {
-    const over = v.scrollWidth - v.clientWidth;
-    if (over <= 2) continue;
+  for (const d of g.querySelectorAll<HTMLElement>('.np')) {
+    const v = d.querySelector<HTMLElement>('.v'), row = d.querySelector('.k')?.textContent ?? '';
+    if (!v || v.scrollWidth - v.clientWidth <= 4) continue;
     const t = v.textContent ?? '';
-    seen.add(t);
-    if (!mqStart.has(t)) mqStart.set(t, now);
-    const dur = Math.max(4, over / 40 + 1.5);   // ~40 px/s, plus the pauses at each end
-    const span = el('span', 'mq', t);
-    span.style.setProperty('--mq-d', `-${over}px`);
-    span.style.setProperty('--mq-t', `${dur.toFixed(2)}s`);
-    span.style.setProperty('--mq-o', `${(-(((now - mqStart.get(t)!) / 1000) % (2 * dur))).toFixed(2)}s`);
+    seen.add(row);
+    if (!mqStart.has(row)) mqStart.set(row, now);
+    const span = el('span', 'mq', t + '\u00a0\u00a0\u2022\u00a0\u00a0');
     v.textContent = ''; v.style.textOverflow = 'clip'; v.append(span);
+    const shift = span.offsetWidth, dur = shift / 42;   // one copy + gap = one revolution, ~42 px/s (the VTS's pace)
+    span.append(t);
+    span.style.setProperty('--mq-d', `-${shift}px`);
+    span.style.setProperty('--mq-t', `${dur.toFixed(2)}s`);
+    span.style.setProperty('--mq-o', `${(-(((now - mqStart.get(row)!) / 1000) % dur)).toFixed(2)}s`);
   }
   for (const k of mqStart.keys()) if (!seen.has(k)) mqStart.delete(k);
 }
