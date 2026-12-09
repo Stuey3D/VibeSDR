@@ -12728,6 +12728,12 @@ function dxRender() {
   const hops = (perHop ? Math.ceil(((108e6 - 87.5e6) / raster + 1) / perHop) : 0)
              + ($("dxOirt").checked ? hopsIn(65.81e6, 74e6, 30e3) : 0) + ($("dxExt").checked ? hopsIn(76e6, 87.45e6, 50e3) : 0);
   const bits = [];
+  // ★★ 12-09 a TEF has no IQ: it STEPS every channel (tefDxPlan) — ~0.45 s an empty one, up to 6 s where RDS is assembling
+  if (fm && r.driver === "tef") {
+    const ch = Math.round((108e6 - 87.5e6) / raster) + 1 + ($("dxOirt").checked ? 274 : 0) + ($("dxExt").checked ? 230 : 0);
+    const lo = Math.max(1, Math.round(ch * 0.45 / 60)), hi = Math.max(lo + 1, Math.round((ch * 0.45 + 60 * 4) / 60));
+    bits.push("The TEF steps every channel, " + ch + " of them: about " + lo + "\u2013" + hi + " min a sweep (an empty channel takes under half a second; a station up to 6 s while its RDS name comes in)");
+  } else
   if (fm && hops) bits.push("At " + (rate / 1e6).toFixed(3) + " MS/s FM takes about " + hops + " hops of ~4 s (about " + Math.max(1, Math.round(hops * 4.5 / 60)) + " min a sweep)");
   if ($("dxBands").value !== "fm" && r.driver !== "airspyhf") bits.push("DAB steps all 41 Band III blocks, a few seconds each where nothing is there and longer where a multiplex is being pulled in");
   $("dxPlanLine").textContent = bits.length ? bits.join("; ") + "." : "";
