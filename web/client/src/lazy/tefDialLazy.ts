@@ -93,6 +93,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
    *  "PI: …" — is a TICK across the scale line in the DX colour, not a row: the snapshot bar under it already says how
    *  strong it was. Tuned, it is a label again (boxed, as any tuned station). Locals and named stations keep their rows. */
   const tickC = dxRgb ?? rgb;
+  dxKeyRgb = tickC;
   // ★ an unset DX colour row shows what DX is drawn in (the local stations' colour) — here, off the first visit
   const dxc = document.getElementById('tefDxColor') as HTMLInputElement | null;
   if (dxc?.dataset.unset) dxc.value = '#' + tickC.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
@@ -230,7 +231,8 @@ function srcIcon(g: CanvasRenderingContext2D, src: TefSrc | undefined, cx: numbe
  *  zoom brings them back). Grows at once; shrinks only after 15 s lower, so tuning or a passing PS never makes it bounce. */
 let fitRows = 0, fitLowSince = 0;
 const FOOT = 26;
-let namesHidden = 0;   // ★ 12-09 the names the last paint had no room for (tefNamesPaint → tefSmallPrint's footnote)   // ★ the boxed band label (24 px) and a gap
+let namesHidden = 0;
+let dxKeyRgb: [number, number, number] = [255, 184, 51];   // ★ 12-09 the DX colour the last paint drew pointers in (the key's pointers)   // ★ 12-09 the names the last paint had no room for (tefNamesPaint → tefSmallPrint's footnote)   // ★ the boxed band label (24 px) and a gap
 function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   const view = c.parentElement;
   if (!view) return;
@@ -330,6 +332,23 @@ export function tefSmallPrint(g: CanvasRenderingContext2D, w: number, h: number,
   const sw = tefDxSwitch(g.canvas as HTMLCanvasElement, keyShown ? w - 8 : -1, y - 3, ink);
   const kx = w - 8 - (sw ? sw + 10 : 0);
   if (dx && usedL + g.measureText(dx).width + 24 <= kx) put(dx, kx, y - 3, 'right');
+  /* ★★ 12-09 THE KEY'S OTHER LINES (Stuart's wording): the pointers and the 24 h window, under the first line, right-aligned
+   *  — two little pointers drawn as the dial draws them (solid fresh, outline older) in the DX colour */
+  if (keyShown) {
+    const l2 = 'DX without an RDS name: bright & solid when fresh, fades to a dim outline';
+    const l3 = 'DX leaves the dial after 24 h (the DX Log keeps it)';
+    const x2 = kx + (sw ? sw + 10 : 0);   // ★ under the switch too: nothing else is there
+    put(l2, x2, y + 11, 'right');
+    put(l3, x2, y + 25, 'right');
+    const tx = x2 - g.measureText(l2).width - 8, ty = y + 11;
+    const tri = (cx: number, solid: boolean) => {
+      g.beginPath(); g.moveTo(cx - 4, ty - 8.5); g.lineTo(cx + 4, ty - 8.5); g.lineTo(cx, ty - 0.5); g.closePath();
+      g.strokeStyle = g.fillStyle = `rgb(${dxKeyRgb[0]},${dxKeyRgb[1]},${dxKeyRgb[2]})`; g.lineWidth = 1;
+      if (solid) { g.globalAlpha = 1; g.fill(); } else { g.globalAlpha = 0.45; g.stroke(); }
+      g.globalAlpha = 1;
+    };
+    g.save(); g.shadowColor = 'transparent'; tri(tx - 12, true); tri(tx, false); g.restore();
+  }
   g.restore();
 }
 /** ★★ 12-08 THE VFO IN THE WATERFALL'S ACRYLIC (Stuart: "the VFO could have its acrylic look and the currently tuned
@@ -487,7 +506,7 @@ export function tefDxStatusText(dx: { entries: TefDxEntry[]; bootstrap: boolean;
   }
   // ★ 12-08 the KEY to the labels' tags (Stuart: "a little legend … word it better and more compact"); n counts the
   //   scanner's catches AND a listener's (vibe_dxscan.h noteListenerFm — at most one per 10 minutes a station)
-  return '(L) local · (DX n|age) DX, heard n times, last heard';
+  return '(L) local \u00b7 (DX n|age) DX, heard n times, last heard';
 }
 
 export interface TefDx { entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number; band: TefBand | null }
