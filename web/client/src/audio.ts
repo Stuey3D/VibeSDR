@@ -391,7 +391,7 @@ let fault = '';
  *  frame ONLY when that frame carried them. While they are not arriving (>1 s) or the engine is not here, this says
  *  at:'server' and the server runs this listener's NR — never NR run blind (Stuart 12-02). */
 const cnr = { want: { nr: false, strength: 0.5, auto: false, notch: false, hiss: false }, ex: null, mem: null, h: 0,
-              lastSideAt: -1e12, at: 'server', pend: [], lastLiveAt: 0,
+              lastSideAt: -1e12, at: 'server', pend: [], lastLiveAt: 0, lastAsideAt: 0,
               busyMs: 0, ranSamples: 0, tap: false, dropSide: false };
 function cnrParse(buf) {
   const u = new Uint8Array(buf);
@@ -434,6 +434,9 @@ function cnrPlan(side, ch) {
 function cnrApply(l, r, ch, side) {
   if (!cnr.ex || !side) return 0;
   const plan = cnrPlan(side, ch);
+  // ★★★ 12-09 the frame says Adaptive STANDS ASIDE (kAutoAside, a TEF at full quieting): say so, so the badge reads NR00 —
+  //    it showed the slider (NR75) while no NR ran, because main.ts kept its own copy of the server's threshold (Stuart 12-09)
+  if (cnr.want.nr && cnr.want.auto && (side.flags & 64)) { const t = Date.now(); if (t - cnr.lastAsideAt >= 500) { cnr.lastAsideAt = t; self.postMessage({ type: 'cnrAside' }); } }
   if (!plan || (!plan.mains && !plan.nr && !plan.notch)) return 0;
   const ex = cnr.ex, n = l.length, two = plan.stereo;
   const t0 = performance.now();
@@ -1199,6 +1202,8 @@ export class AudioPlayer {
   cnrLive = -1;
   /** ★★★ b101 when cnrLive last came (ms): the engine reports only while it RUNS the NR — stale = idle on these frames */
   cnrLiveAt = 0;
+  /** ★★★ 12-09 when a frame last said Adaptive STANDS ASIDE (kAutoAside) while it was on — the badge then reads NR00 */
+  cnrAsideAt = 0;
   onClientNrAt?: (at: 'client' | 'server') => void;
   private cnrWant: ClientNrWant = { nr: false, strength: 0.5, auto: false, notch: false };
   private cnrModule: WebAssembly.Module | null = null;
@@ -1248,6 +1253,7 @@ export class AudioPlayer {
   private _cnrMainApply(pcm: Int16Array, ch: number, side: NrSide | null): Int16Array {
     const doHiss = clientShouldRunHiss(side, !!this.cnrWant.hiss);
     if (!doHiss) this.hissMain.reset();
+    if (side && this.cnrWant.nr && this.cnrWant.auto && (side.flags & 64)) this.cnrAsideAt = Date.now();   // ★★★ 12-09 as the Worker's cnrAside
     if (!side || (!doHiss && (!this.cnrEngine || this.cnrAt !== 'client'))) return pcm;
     const frames = Math.floor(pcm.length / Math.max(1, ch));
     const l = new Float32Array(frames), r = ch === 2 ? new Float32Array(frames) : null;
@@ -1653,6 +1659,7 @@ export class AudioPlayer {
           case 'opus':     if (d.buf) this._mediaFeed(d.buf as ArrayBuffer); break;
           case 'ch':       this.playCh = d.ch || 1; break;   // ★★ b101 Binaural Tuning: mono or stereo frames now
           case 'cnrAt':    this._setCnrAt((d as { at?: string }).at === 'client' ? 'client' : 'server'); break;   // ★ b101
+          case 'cnrAside': this.cnrAsideAt = Date.now(); break;
           case 'cnrLive':  { const v = Number((d as { live?: number }).live); this.cnrLive = Number.isFinite(v) ? v : -1; if (Number.isFinite(v)) this.cnrLiveAt = Date.now(); break; }
           case 'cnrCpu':   this.cnrCpuPct = Number((d as { pct?: number }).pct); break;
           case 'cnrTap':   if (this.cnrTaps.length < 30000) this.cnrTaps.push(d as unknown as AudioPlayer['cnrTaps'][number]); break;

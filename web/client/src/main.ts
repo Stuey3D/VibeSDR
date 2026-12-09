@@ -7609,7 +7609,9 @@ function updateStatus() {
     // ★★ FM (stereo) runs its NR on the SERVER per listener: its level rides each TEF status (nrLive) — b103
     if (tefActive()) { const lv = nrLevelInUse('client', { live: audio?.cnrLive ?? -1, at: audio?.cnrLiveAt ?? 0 },
                                                 Date.now() - tefNrSrvAt < 1500 ? tefNrSrv : NaN, Date.now());
-                       const ts = tefStatusNow(), quiet = !!ts && ts.fm && ts.level >= 45;
+                       // ★★★ 12-09 the FRAME says whether Adaptive stands aside (kAutoAside → cnrAsideAt) — never a copy of the server's
+                       //    threshold here: it was 45 dBf after the server moved to 40, so 40–45 dBf read NR75 while NO NR ran (Stuart 12-09)
+                       const quiet = Date.now() - (audio?.cnrAsideAt ?? 0) < 1500;
                        nrLiveSeen(Number.isFinite(lv) ? lv : quiet ? 0 : undefined); }
     const nr2 = (v: number) => String(Math.max(0, Math.round(v))).padStart(2, '0');
     tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${nr2(Math.min(nrLiveShown, nrSliderPct))}` : `NR${nr2(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '', enOn ? 'EN' : '']

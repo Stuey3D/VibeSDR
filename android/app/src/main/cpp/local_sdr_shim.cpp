@@ -11937,6 +11937,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  stream dies with that socket exactly as a ClientDsp's does with its listener. */
     std::shared_ptr<IqOut> iqDirect;
     std::shared_ptr<net::Socket> iqDirectSock;
+    /** ★★★ 12-09 Is a raw IQ consumer READING this socket's stream right now? Such a session is busy by definition — it
+     *  sends nothing because it is recording / feeding SDR++ — so the stale-session release must never take it (Stuart
+     *  12-09, again: a 5-minute IQ capture died at 120 s, "raw IQ out: consumer left" with the release). */
+    bool iqConsumerReading(const net::Socket* sk) {
+        std::shared_ptr<IqOut> iq;
+        { std::lock_guard<std::mutex> lk(iqDirectMtx); if (iqDirect && iqDirectSock.get() == sk) iq = iqDirect; }
+        if (!iq) {
+            std::shared_ptr<ClientDsp> c;
+            { std::lock_guard<std::mutex> lk(clientMtx); auto it = clientDsp.find(const_cast<net::Socket*>(sk)); if (it != clientDsp.end()) c = it->second; }
+            if (c) { std::lock_guard<std::mutex> lk(c->mtx); iq = c->iq; }
+        }
+        if (!iq) return false;
+        std::lock_guard<std::mutex> lk(iq->connMu);
+        return iq->conn != nullptr;
+    }
     std::mutex iqDirectMtx;
     /** The session we have already landed on the owner's chosen frequency. Guards against landing
      *  the same listener again every time one of their sockets arrives to an empty room. */
@@ -37989,7 +38004,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                  isAudio ? "audio" : "spectrum", session.c_str(), (long long)(deaf / 1000), proto, wsLiveTally().c_str());
                             break;
                         }
-                        if (quiet > kAppStaleMs) {
+                        if (quiet > kAppStaleMs && !(!isAudio && iqConsumerReading(sock.get()))) {   // ★★★ 12-09 never while IQ is being read
                             g_wsRelStale.fetch_add(1);
                             LOGI("%s WS: no application message from session %.8s for %lld s though it still answers pings (proto %d, lv) — releasing the stale session [releases: %s]",
                                  isAudio ? "audio" : "spectrum", session.c_str(), (long long)(quiet / 1000), proto, wsLiveTally().c_str());

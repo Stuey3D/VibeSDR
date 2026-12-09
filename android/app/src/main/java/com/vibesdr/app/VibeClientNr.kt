@@ -126,6 +126,9 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         val doNotch = enabled && mono && notchOn && (side.flags and F_SERVER_NOTCH) == 0
         val doNr = enabled && (mono || two) && nrOn && (side.flags and F_SERVER_NR) == 0 &&
                    !(auto && (side.flags and F_AUTO_ASIDE) != 0)
+        // ★★★ 12-09 Adaptive STANDS ASIDE on this frame (a TEF at full quieting): say NR 0 — the badge showed the slider
+        //    (NR75) while no NR ran (Stuart 12-09: "I don't think it is doing work")
+        if (enabled && nrOn && auto && (side.flags and F_AUTO_ASIDE) != 0 && nowMs - lastLiveAt >= 500) { lastLiveAt = nowMs; emit(true, 0f) }
         if (!doMains) mainsFree()
         if (!doNotch && !doNr && !doHiss && !doMains) { wasRunning = false; return }   // ★ never blind: no values, nothing runs
         val c = if (ch == 2) 2 else 1

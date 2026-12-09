@@ -988,6 +988,12 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let doNotch = cnrEnabled && mono && cnrNotchOn && side.flags & ClientNrSide.serverNotch == 0
     let doNr = cnrEnabled && (mono || two) && cnrNrOn && side.flags & ClientNrSide.serverNr == 0
                && !(cnrAuto && side.flags & ClientNrSide.autoAside != 0)
+    // ★★★ 12-09 Adaptive STANDS ASIDE on this frame (a TEF at full quieting): say NR 0 — the badge showed the slider (NR75)
+    //     while no NR ran (Stuart 12-09: "I don't think it is doing work")
+    if cnrEnabled && cnrNrOn && cnrAuto && side.flags & ClientNrSide.autoAside != 0 {
+      let now = ProcessInfo.processInfo.systemUptime
+      if now - cnrLiveAt >= 0.5 { cnrLiveAt = now; sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": 0.0]) }
+    }
     if !doMains { cnrMainsFree() }
     // ★★★ 12-09 diagnostics (Stuart: Adaptive "stuck on NR75" on the client route) — WHY this frame's NR does not run, said
     //     once per change of reason (the export log's audio path, via LocalAudioPlayer)
