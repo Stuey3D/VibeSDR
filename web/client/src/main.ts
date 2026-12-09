@@ -25818,7 +25818,8 @@ function initKeyboard() {
     },
     swapVfo: () => spec?.swapVfo(),   // ★★ V12 VFO A/B — V on a keyboard, △ / START tap on a pad (gamepad.ts)
     typeFreq: (digit) => { if (spec) openFreqEntry(digit); },   // ★★ a digit typed on the page opens the box with it
-    zoom: (d) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(d); return; } if (spec) { spec.zoomBy(d > 0 ? 1.25 : 0.8); updateViewOverlays(); } },
+    // ★ 12-09 (Stuart: "the +/- keys aren't zooming the dial like they would the waterfall") — on a TEF they zoom its dial
+    zoom: (d) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(d); return; } if (tefActive()) { tefZoom(d > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(d > 0 ? 1.25 : 0.8); updateViewOverlays(); } },
     back: () => {
       // ★ The admin panel is not a .open panel (it is shown by `hidden`), so it is asked for by name; it sits above all.
       const admin = document.getElementById('adminPanel');
@@ -25881,7 +25882,7 @@ function initCtl() {
   ctlInited = true;
   ctlRecv = ({
     tune: (n, scale) => ctlTune(n, scale),
-    zoom: (n) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(n > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(Math.pow(1.25, n)); updateViewOverlays(); } },
+    zoom: (n) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(n > 0 ? 1 : -1); return; } if (tefActive()) { if (n) tefZoom(n > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(Math.pow(1.25, n)); updateViewOverlays(); } },
     volume: () => audio?.volume ?? 0,
     setVolume: (v) => setVolumePct(v * 100),
     muted: () => !!audio?.muted,
