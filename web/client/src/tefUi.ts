@@ -677,7 +677,10 @@ function drawDial() {
   const dialH = foot != null ? specTop - 6 : h;
   // ★★ 12-08 (Stuart's sketch): the MHz numbers at the top, the scale line under them, then EVERY name
   //    below the scale, rows down to the dial's bottom (lazy/tefDialLazy tefNamesPaint)
-  const NUM_Y = 26, scaleY = 34, TOP_Y = dialH - 4;
+  // ★★ 12-09 (Stuart: "3 stations are hidden but … a big strip of black between the dial and the band spectrum") — with the
+  //   band strip the footnote + key are drawn INSIDE it, so the names' own footer reserve (FOOT, 26 px in tefNamesPaint +
+  //   dialFit) would be counted twice: hand it back, the names may run down to the strip
+  const NUM_Y = 26, scaleY = 34, TOP_Y = dialH - 4 + (foot != null ? 26 : 0);
   // ticks — they hang from the scale line, the numbers just above it
   const major = niceTick(hi - lo, w);
   const minor = major / 5;
