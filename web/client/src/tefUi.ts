@@ -322,7 +322,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefLow>.tefWhy{grid-area:2/1}
 #tefView .tefLow>.tefRds{grid-area:3/1;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px);overflow-y:auto;min-height:0;align-content:start}
 #tefView .tefLow>.tefSide{grid-area:1/2/4/3;display:flex;flex-direction:column;gap:8px;overflow:hidden;min-width:0}
-#tefView .tefLogo[hidden]{display:none}
+#tefView .tefLogo[hidden]{display:block;visibility:hidden}
 
 #tefView .tefSide:has(.tefProg:not([hidden])) .tefLogo{flex:0 0 clamp(90px,9vw,150px)}
 #tefView .tefLogo{flex:1 1 0px;min-height:0;transition:flex .45s ease;width:100%;object-fit:contain;border-radius:6px;mix-blend-mode:lighten}
