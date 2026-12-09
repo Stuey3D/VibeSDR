@@ -603,11 +603,14 @@ function renderRds() {
     if (r && r.longPs) np('LONG PS', r.longPs);
   }
   const dbm = tefDbm(st.level);
-  add('SIGNAL', levelKnown() ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${dbm.toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '\u2014');
-  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '');
+  // ★ 12-09 (Stuart: "the whole block wobbles" S9 → S9+13) each figure a FIXED slot, as wide as its widest, unbreakable — the
+  //   line wraps at the same places whatever the reading (monospace: padding = width)
+  const fx = (v: string, w: number) => v.padStart(w).replace(/ /g, '\u00a0');
+  add('SIGNAL', levelKnown() ? `${fx(sText(tefSDbOverS9(st.level, st.fm)), 5)} · ${fx(dbm.toFixed(1), 6)} dBm · ${fx(st.level.toFixed(1), 5)} dBf · ${fx((st.level - 10.875).toFixed(1), 5)}\u00a0dBµV` : '\u2014');
+  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${fx(String(st.wam), 3)}\u00a0% · ${fx(String(st.usn), 3)}\u00a0%` : '');
   // ★★ 12-08 (Stuart) each figure gets a little green / amber / red bar: they change too fast to read as numbers (lazy)
   if (st.wam >= 0) host?.pctBars?.(g.lastElementChild!.lastElementChild as HTMLElement, st.wam, st.usn);
-  add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
+  add('IF BANDWIDTH', st.bwKhz > 0 ? `${fx(String(st.bwKhz), 3)}\u00a0kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return;
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '');
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${host?.pty?.(r.pty) ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
@@ -619,7 +622,7 @@ function renderRds() {
     const hh = String(Math.floor(r.ctMin / 60)).padStart(2, '0'), mm = String(r.ctMin % 60).padStart(2, '0');
     add('CLOCK TIME (CT)', `${hh}:${mm} ${r.ctOff === 0 ? 'UTC' : `UTC${r.ctOff > 0 ? '+' : '−'}${Math.abs(r.ctOff) / 2}`}`);
   } else add('CLOCK TIME (CT)', st.groups ? 'waiting… (sent once a minute)' : '');
-  add('BLER', st.groups ? `${Math.round((100 * st.groupsBad) / st.groups)} % of ${st.groups} groups` : '');
+  add('BLER', st.groups ? `${fx(String(Math.round((100 * st.groupsBad) / st.groups)), 3)}\u00a0% of ${st.groups} groups` : '');
   // ★★ b103 (Stuart 12-07): each AF is a key — tap to tune to it
   if (r && r.afList.length) {
     const d = el('div', 'wide'), v = el('span', 'v');
