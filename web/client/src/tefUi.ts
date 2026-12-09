@@ -42,7 +42,7 @@ export interface TefHost {
   tune: (hz: number) => void;
   control: (f: Record<string, unknown>) => void;
   analysers: () => { l: AnalyserNode; r: AnalyserNode } | null;
-  logoUrl: () => string;
+  logoUrl: (pi: number) => string;
   /** ★★★ 12-09 the receiver CHANGED BAND (FM ⇄ AM) — the page adopts the mode. A tune across the band edge (the dial, a
    *  station name, a typed frequency) switches the TEF's band, but nothing told the page: it stayed in AM on 99.7 and every
    *  FM-only display (logo, PI/name line, RDS) stayed dark until a refresh (Stuart: "logo missing after entering and exiting AM"). */
@@ -579,7 +579,9 @@ function renderReadout() {
   ui.why.hidden = !why;
   // ★★ 12-08 only while the TUNED station sends a PI (Stuart: "station logo stuck when I tuned from an RDS station to a
   //    faint non-RDS station" — the page's logo outlived the station; the TEF's PI goes to -1 on a retune)
-  const url = st.fm && st.pi >= 0 && host ? host.logoUrl() : '';
+  // ★★★ 12-09 (Stuart: "still got the random logo on weak stations" — BBC R1's on 106.5 at PI 6186 ??, BLER 100 %): a SURE PI
+  //     only (no '?'), and the logo must be THAT PI's — the page's logo belongs to the PI it was found for (logoUrl(pi))
+  const url = st.fm && st.pi >= 0 && st.piDoubt <= 0 && host ? host.logoUrl(st.pi) : '';
   if (url !== tefLogoWant) {   // ★★ a change only: '' clears the image, so the same station again loads (and shows) it again
     tefLogoWant = url;
     ui.logo.hidden = true;

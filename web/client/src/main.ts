@@ -24508,7 +24508,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     tune: (hz) => spec?.tune(hz),
     control: (f) => spec?.sendTefControl(f),
     analysers: () => audio?.getAnalysers() ?? null,
-    logoUrl: () => rdsLogoUrl,
+    logoUrl: (pi) => pi === rdsLogoPi ? rdsLogoUrl : '',
     // ★★★ 12-09 the TEF changed band under the page (a tune across the edge): adopt its mode, as a refresh would
     bandMode: (fm) => { if (spec && (spec.mode === 'wfm') !== fm) setMode(fm ? 'wfm' : 'am', false); },
     lut: () => getColorLUT(prefs().palette as string || DEFAULT_PALETTE),
