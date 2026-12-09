@@ -99,7 +99,11 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   g.fillStyle = `rgba(${tickC[0]},${tickC[1]},${tickC[2]},0.95)`;
   items = items.filter((s) => {
     if (s.hz === tunedHz || !/^PI[: ]/i.test(s.name) || !/^ ?\(DX/.test(s.tag ?? '')) return true;
-    g.fillRect(Math.round(x(s.hz)) - 1, scaleY - 4, 2, 9);
+    // ★ 12-09 (Stuart: "might be easy to miss a tiny tick") a solid POINTER, 8 px wide, down onto the scale line — in the
+    //   gap between the MHz figures and the line, so it still takes no name row; a 1 px stem through the line
+    const px = Math.round(x(s.hz)) + 0.5;
+    g.beginPath(); g.moveTo(px - 4, scaleY - 8); g.lineTo(px + 4, scaleY - 8); g.lineTo(px, scaleY); g.closePath(); g.fill();
+    g.fillRect(px - 0.5, scaleY, 1, 5);
     return false;
   });
   /* ★★ 12-09 (Stuart: "inspiration and Hits that I manually saved at 107.8 and 107.9 are missing") WHO GETS A ROW FIRST
