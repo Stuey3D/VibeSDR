@@ -25014,6 +25014,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //     LINKED ('stereo':1) runs it after the server's stereo, as on a TEF (kStereoOk below)
 #if VIBE_HAVE_TEF
                 if (tefExt && w.nr && w.au && tefQuiet_.load(std::memory_order_relaxed)) w.nr = false;   // ★★ full quieting: AUTO = off
+                /* ★★★ 12-09 A TEF's NR is NEVER the server's (Stuart: "no NR is to be done on the server for TEF … the NR we have
+                 *  now is all browser based so that one client's choice does not affect the other") — whoever asks, however
+                 *  they ask, the legacy master ("g") included. Each listener's own client runs it (kStereoOk / kMono frames).
+                 *  A server-side TEF NR comes back only as its own DSP build, decided then. */
+                if (tefExt) w.nr = false;
 #endif
                 /* ★★ b102 BINAURAL AM (the pair): LINKED NR on the two ears, run HERE as for AM stereo (a client never NRs two
                  *  channels — kMono is cleared on these frames), whatever the listener chose for where. Their whistle notch
