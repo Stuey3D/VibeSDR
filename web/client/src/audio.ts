@@ -426,7 +426,7 @@ function cnrLoad(mod) {
 }
 // b103 copy of clientNr.ts clientNrPlan (one rule, two readers)
 function cnrPlan(side, ch) {
-  const w = cnr.want, f = side.flags, mono = (f & 2) !== 0, stereo = !mono && ch === 2 && (f & 32) !== 0;
+  const w = cnr.want, f = side.flags, mono = (f & 2) !== 0, stereo = !mono && ch === 2 && ((f & 32) !== 0 || (!!w.wfm && (f & 12) === 0));
   if (!mono && !stereo) return null;
   return { mains: !!w.mains && (f & 128) !== 0, stereo, nr: !!w.nr && !(f & 4) && !(w.auto && (f & 64)), notch: !!w.notch && mono && !(f & 8) };
 }
@@ -442,16 +442,13 @@ function cnrApply(l, r, ch, side) {
   const t0 = performance.now();
   const p = ex.vnr_buffer(cnr.h, two ? 2 * n : n);
   if (!p) return 0;
-  ex.vnr_set(cnr.h, cnr.want.strength, cnr.want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
+  ex.vnr_set(cnr.h, cnr.want.strength, cnr.want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, (side.flags & 1) || (cnr.want.wfm ? 1 : 0));
   const buf = new Float32Array(cnr.mem.buffer, p, two ? 2 * n : n);
   buf.set(l); if (two) buf.set(r, n);
   if (plan.mains) ex.vnr_mains(cnr.h, n, two ? 1 : 0, cnr.want.mainsHz === 60 ? 60 : 50, 0);
   // ★★★ 12-09 FM STEREO: the SIDE NR (vibedsp/side_nr.h) where the linked NR ran — the mid untouched, panned
   //    instruments kept, the side's hiss cleaned (Stuart 12-09, the Radio 2 ladder). Its level in use is the badge's.
-  //    ★★★ ONLY FM: AM stereo and Binaural AM (the server notched them, kServerNotch 8 — every AM-family frame) keep the
-  //    LINKED NR, their two ears' relation untouched — G would fold LSB-left / USB-right like an FM side. ★★ An SDR's FM (no
-  //    kClientFx 128 — the TEF's mark) sits HIGHER on G's curve: −4 dB, our demod passes the treble + hiss a TEF's high cut
-  //    has already taken (Stuart 12-09: 88.9 sounded best at slider 100 = NR75 here). ONE RULE, TWO READERS: clientNr.ts.
+  // 12-09 FM only (AM stereo/binaural: kServerNotch → linked); SDR FM (no 128) −4 dB on G's curve. See clientNr.ts.
   let sideLive = -1;
   const fmTwo = two && (side.flags & 8) === 0, gSnr = (side.flags & 128) !== 0 ? side.snrDb : side.snrDb - 4;
   if (fmTwo) { if (plan.nr) sideLive = ex.vnr_side(cnr.h, n, cnr.want.strength, cnr.want.auto ? 1 : 0, gSnr); }
@@ -1228,8 +1225,15 @@ export class AudioPlayer {
   }
   private cnrLoading = false;
   /** The listener's NR choice. The engine (WebAssembly) is fetched the first time NR or the notch is switched on. */
+  /** ★★★ 12-09 the page is on an SDR's broadcast FM (WFM, not a TEF): G runs on its stereo (ClientNrWant.wfm). */
+  private cnrWfm = false;
+  setWfmStereo(on: boolean) {
+    if (on === this.cnrWfm) return;
+    this.cnrWfm = on; this.cnrWant = { ...this.cnrWant, wfm: on };
+    try { this.worker?.postMessage({ type: 'cnrWant', want: this.cnrWant }); } catch { /* going */ }
+  }
   setClientNr(want: ClientNrWant) {
-    this.cnrWant = { ...want };
+    this.cnrWant = { ...want, wfm: this.cnrWfm };
     if (!want.auto || !want.nr) this.cnrLive = -1;
     try { this.worker?.postMessage({ type: 'cnrWant', want: this.cnrWant }); } catch { /* going */ }
     if ((want.nr || want.notch || want.mains) && VOICENR_WASM_BUILT && !this.cnrModule && !this.cnrLoading) {

@@ -53,7 +53,10 @@ export function clientShouldRunNr(side: NrSide | null): boolean {
 export function clientNrPlan(side: NrSide | null, want: ClientNrWant, ch: number): { mains: boolean; stereo: boolean; nr: boolean; notch: boolean } {
   const none = { mains: false, stereo: false, nr: false, notch: false };
   if (!side) return none;
-  const mono = (side.flags & NR_FLAG_MONO) !== 0, stereo = !mono && ch === 2 && (side.flags & NR_FLAG_STEREO_OK) !== 0;
+  const mono = (side.flags & NR_FLAG_MONO) !== 0;
+  // ★★★ 12-09 an SDR's broadcast FM stereo (the page says so — want.wfm) is G's too: never a frame the server NR'd or notched
+  const wfmTwo = !!want.wfm && (side.flags & (NR_FLAG_SERVER_NR | NR_FLAG_SERVER_NOTCH)) === 0;
+  const stereo = !mono && ch === 2 && ((side.flags & NR_FLAG_STEREO_OK) !== 0 || wfmTwo);
   if (!mono && !stereo) return none;
   return {
     mains: !!want.mains && (side.flags & NR_FLAG_CLIENT_FX) !== 0,
@@ -125,7 +128,10 @@ export class ClientNrMode {
 
 /** What the listener chose (the Audio panel's NR slider / Adaptive / auto notch), as the Worker needs it. */
 export interface ClientNrWant { nr: boolean; strength: number; auto: boolean; notch: boolean; /** ★★ b101 AGC New */ hiss?: boolean;
-  /** ★★★ b103 ELECTRIC NOTCH on plain audio (a TEF) and its grid */ mains?: boolean; mainsHz?: number }
+  /** ★★★ b103 ELECTRIC NOTCH on plain audio (a TEF) and its grid */ mains?: boolean; mainsHz?: number;
+  /** ★★★ 12-09 G ON SDR FM: the PAGE knows it is on an SDR's broadcast FM (mode WFM, not a TEF) and runs G on its two ears —
+   *  the server's frames stay exactly as before (an older APP's linked NR would turn FM stereo underwater) */
+  wfm?: boolean }
 
 /** The `nr` message with its `at` (the server ignores `at` where it does not apply — a locked range's own DSP). */
 export function nrMsg(on: boolean, strength: number, auto: boolean | undefined, at: 'client' | 'server' | null): Record<string, unknown> {
@@ -160,7 +166,7 @@ export class ClientNrEngine {
     const n = l.length, two = plan.stereo && !!r;
     const p = (this.ex.vnr_buffer as (h: number, n: number) => number)(this.h, two ? 2 * n : n);
     if (!p) return false;
-    (this.ex.vnr_set as (...a: number[]) => void)(this.h, want.strength, want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
+    (this.ex.vnr_set as (...a: number[]) => void)(this.h, want.strength, want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, (side.flags & 1) || (want.wfm ? 1 : 0));
     const buf = () => new Float32Array(this.ex.memory.buffer, p, two ? 2 * n : n);
     buf().set(l); if (two) buf().set(r!, n);
     if (plan.mains) (this.ex.vnr_mains as (...a: number[]) => void)(this.h, n, two ? 1 : 0, want.mainsHz === 60 ? 60 : 50, 0);

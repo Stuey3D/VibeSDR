@@ -24954,13 +24954,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  SNR on the channel-SNR scale (RxPipeline::nrSnrDb), every other mode the channel SNR as before — so client NR
              *  (web, Android, iOS, old builds alike) and the server's own FxStream NR below follow it with no wire change */
             tag.side.snrDb = srcRx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
-            /* ★★★ 12-09 G ON SDR FM (Stuart: "back port it to our SDR FM handling"): WFM STEREO frames are kStereoOk too — each
-             *  listener's own client runs G (vibedsp/side_nr.h + its VoiceNR on the mid), as on a TEF; broadcast music, so
-             *  kBroadcast. The client tells FM from AM stereo by kServerNotch (every AM-family frame) and an SDR from a TEF by
-             *  kClientFx (the TEF's alone). WFM MONO frames unchanged. The server's own blend / high cut still run first (shared
-             *  VFOs: one demod for all) — moving the blend to each listener is the next step. */
-            const bool wfmTwo = m == RM::WFM && ch == 2;
-            tag.side.flags = (uint8_t)(((amFam && vibebands::inAmBroadcastBand(audioFreq.load())) || wfmTwo ? kBroadcast : 0) | (ch == 1 ? kMono : (amFam || wfmTwo ? kStereoOk : 0)));   // ★★★ 12-09 AM stereo: a client NRs the two ears linked
+            tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : (amFam ? kStereoOk : 0)));   // ★★★ 12-09 AM stereo: a client NRs the two ears linked
             /* ★★ b101 THE AM FAMILY'S NOTCHING IS THE SERVER'S: its whistle notch (vibedsp/het_notch.h) already ran in the
              *  pipeline — so a client must not run its LMS auto notch on these frames (it takes held notes out of music,
              *  Stuart 12-04). "The server already notched this frame" is exactly what kServerNotch says; every client honours it. */

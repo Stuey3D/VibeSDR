@@ -1355,7 +1355,7 @@ function nudgeAsk() {
  *  auto-bandwidth, NFM voice). Squelch, the waterfall and the raw-IQ / uncompressed rows are this listener's own. */
 const ASK_SHIELD_SEL = '#mVfoDial, #mVfoDown, #mVfoUp, #bwLo, #bwHi, #bwHome, #dxTune, '
   + '#rowGain, #rspCtls, #ahfCtls, #aspCtls, #hrfCtls, #usrpCtls, #rowTunerBw, #rowRate, #agc, #dsSeg, #antSeg, #rspAntSeg, '
-  + '#nr, #notch, #deemphSeg, #stereoBtn, #wspBtn, #imsBtn, #ceqBtn, #autoBwBtn, #nbBtn, #nbxBtn, #nfmVoiceBtn';
+  + '#nr, #notch, #deemphSeg, #stereoBtn, #imsBtn, #ceqBtn, #autoBwBtn, #nbBtn, #nbxBtn, #nfmVoiceBtn';
 /** ★★ THE DIMMED CONTROLS DO NOT TUNE — a touch on one is the reach that nudges. Captured before the drum, the step
  *  keys and the passband sliders see it, and only while the server says this listener is locked. The spectrum click,
  *  entry, bookmarks and the pad all reach SpectrumClient, whose own gate nudges the same way (onTuneLocked). */
@@ -2574,7 +2574,6 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
        *      server value — a button lit up reading OFF. Stuart: "its lit up like its on but it
        *      says its off, i suspect a typo." Not a typo: two writers, one guarded.
        *  ★ One call per control now, so the pair cannot come apart again. */
-      setToggleTo('wspBtn', s.wsp, 'wsp', (on) => on ? 'NR ON'  : 'NR OFF');
       setToggleTo('imsBtn', s.ims, 'ims', (on) => on ? 'IMS ON' : 'IMS OFF');
       setToggleTo('ceqBtn', s.ceq, 'ceq', (on) => on ? 'CEQ ON' : 'CEQ OFF');
       setToggleTo('nbBtn',  s.nb,  'nb',  (on) => on ? 'NB ON'  : 'NB OFF');
@@ -7576,7 +7575,9 @@ function updateStatus() {
     // ★★ A TEF (Stuart 12-06): its NR / AUTO NOTCH / ELECTRIC NOTCH are the listener's own choice on FM too — badged; no NB
     const bcastFm = (spec?.mode ?? '') === 'wfm' && !dabOn && !tefActive();
     const on2 = (id: string) => !bcastFm && on(id);
-    const nrOn    = !bcastFm && (Number(($('nr') as HTMLInputElement | null)?.value) || 0) > 0;
+    // ★★★ 12-09 …except NR: on broadcast FM it is now G, the listener's own choice (as on a TEF) — badged. NB / AN stay hidden.
+    audio?.setWfmStereo(bcastFm);
+    const nrOn    = (Number(($('nr') as HTMLInputElement | null)?.value) || 0) > 0;
     /* ★★★ `nbxBtn` ONLY — NEVER `nbBtn`. index.html says which is which and I read it backwards:
      *  `nbxBtn` is "the listener's own impulse blanker for every mode BUT broadcast FM"; `nbBtn`
      *  is the TEF6686-style blanker in the BROADCAST FM processing row. ORing them lit the badge
@@ -21932,11 +21933,7 @@ function buildMenu() {
     $('stereoBtn').textContent = on ? 'ST ON' : 'ST OFF';
     spec!.setStereo(on);
   }, 'stereo', true, /*pushOnInit=*/false);
-  // ★ First paint OFF: the server's default since 2026-11-03 (Saber — NR off until somebody wants it).
-  toggle('wspBtn', (on) => {
-    $('wspBtn').textContent = on ? 'NR ON' : 'NR OFF';
-    spec!.setWeakProc(on);
-  }, 'wsp', false, /*pushOnInit=*/false);
+  // ★★★ 12-09 the FM 'NR' (high-blend + high-cut, wspBtn) is gone — the NOISE REDUCTION slider runs G on FM stereo.
   // ★ IMS is its OWN switch. NR works on noise, IMS works on a neighbour, and measured they want
   //   opposite actions — so one button for both would leave a listener unable to tell which of the
   //   two was helping (Stuart: "where is the IMS button to toggle it?").
@@ -21953,7 +21950,7 @@ function buildMenu() {
     spec!.setNoiseBlanker(on);
   }, 'nb', true, /*pushOnInit=*/false);
   // ★ toggle() writes a bare ON/OFF when it does not push — put the row's own labels back for the first paint.
-  for (const [id, w] of [['stereoBtn', 'ST'], ['wspBtn', 'NR'], ['imsBtn', 'IMS'], ['ceqBtn', 'CEQ'], ['nbBtn', 'NB']] as const)
+  for (const [id, w] of [['stereoBtn', 'ST'], ['imsBtn', 'IMS'], ['ceqBtn', 'CEQ'], ['nbBtn', 'NB']] as const)
     $(id).textContent = `${w} ${$(id).classList.contains('on') ? 'ON' : 'OFF'}`;
   // ★ The audio-menu NOISE BLANKER — its own state, every mode but WFM. Off until chosen.
   // ★★ b102 first paint = the remembered choice; the report re-states it where it is the listener's (noiseRestateFrom)

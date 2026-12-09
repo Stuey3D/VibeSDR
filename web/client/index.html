@@ -917,7 +917,7 @@ body.askLocked #mVfoDial, body.askLocked #mVfoDown, body.askLocked #mVfoUp, body
 body.askLocked #rowGain, body.askLocked #rspCtls, body.askLocked #ahfCtls, body.askLocked #aspCtls,
 body.askLocked #hrfCtls, body.askLocked #usrpCtls, body.askLocked #rowTunerBw, body.askLocked #rowRate, body.askLocked #agc,
 body.askLocked #dsSeg, body.askLocked #antSeg, body.askLocked #rspAntSeg, body.askLocked #nr, body.askLocked #notch,
-body.askLocked #deemphSeg, body.askLocked #stereoBtn, body.askLocked #wspBtn, body.askLocked #imsBtn,
+body.askLocked #deemphSeg, body.askLocked #stereoBtn, body.askLocked #imsBtn,
 body.askLocked #ceqBtn, body.askLocked #autoBwBtn, body.askLocked #bwAuto, body.askLocked #nbBtn, body.askLocked #nbxBtn,
 body.askLocked #nfmVoiceBtn { opacity: 0.35; }
 /* ★★★ b101 AN OWNER-ONLY CONTROL, FOR A LISTENER NOT SIGNED IN (main.ts applyOwnerLocks, from the server's hwinfo
@@ -938,7 +938,7 @@ body.scanLocked #mVfoDial, body.scanLocked #mVfoDown, body.scanLocked #mVfoUp, b
 body.scanLocked #bwHi, body.scanLocked #bwHome, body.scanLocked #rowGain, body.scanLocked #rspCtls, body.scanLocked #ahfCtls,
 body.scanLocked #aspCtls, body.scanLocked #hrfCtls, body.scanLocked #usrpCtls, body.scanLocked #rowTunerBw, body.scanLocked #rowRate,
 body.scanLocked #agc, body.scanLocked #dsSeg, body.scanLocked #antSeg, body.scanLocked #rspAntSeg, body.scanLocked #nr,
-body.scanLocked #notch, body.scanLocked #deemphSeg, body.scanLocked #stereoBtn, body.scanLocked #wspBtn, body.scanLocked #imsBtn,
+body.scanLocked #notch, body.scanLocked #deemphSeg, body.scanLocked #stereoBtn, body.scanLocked #imsBtn,
 body.scanLocked #ceqBtn, body.scanLocked #autoBwBtn, body.scanLocked #bwAuto, body.scanLocked #nbBtn, body.scanLocked #nbxBtn,
 body.scanLocked #nfmVoiceBtn { opacity: 0.35; }
 /* ★★★ AN ICOM (driver "icom", RECEIVE ONLY): everything the IQ path powers does not exist on this radio — the sample
@@ -5790,13 +5790,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        ★ NR here is NOT the NOISE REDUCTION slider above: that one is the audio denoiser (built for
        voice, and never usable on music). This is the FM weak-signal processing — stereo high-blend
        plus the matching audio high-cut, which is a pair of moving filters and has no artefacts.
+       ★ 12-09 NR (wspBtn) removed: the NR slider runs G on FM stereo.
        ★★ WHERE EACH STARTS is the SERVER's (2026-11-03): the owner's Broadcast FM defaults in Setup, and whether the
        server remembers the last listener's or returns to those (vibe_fm_defaults.h). This page paints what the server
        reports and sends a value only when one is pressed. NR starts OFF unless the owner says otherwise. -->
   <div class="mrow icomHide fmBand">
     <label>PROCESSING</label>
-    <div class="seg"><button class="btn on" id="stereoBtn" title="Stereo decoding. Off forces mono — which is a legitimate thing to want on a weak signal, though NR now treats mono hiss too, so it is no longer the only way to escape it.">ST ON</button><button class="btn"
-      id="wspBtn" title="NR — weak-signal noise treatment: stereo high-blend plus an audio high-cut. WORKS IN MONO TOO — the high-cut treats baseband hiss, which is there whether you are in stereo or not; only the stereo half needs L-R. Acts only on a noisy signal: a strong station is bypassed entirely. Off unless you (or the server's owner) switch it on — it is for a weak, hissy station.">NR OFF</button><button class="btn on"
+    <div class="seg"><button class="btn on" id="stereoBtn" title="Stereo decoding. Off forces mono — a legitimate thing to want on a weak signal, though the NOISE REDUCTION slider (G, the FM stereo cleanup) now takes the stereo's hiss out, so it is rarely needed for noise.">ST ON</button><button class="btn on"
       id="imsBtn" title="IMS — Intelligent Multipath Suppression, as on the TEF6686. Treats a REFLECTION that CEQ cannot correct: below 18 dB MPX S/N a channel equaliser would contort itself around noise, so it stands down, and until now nothing treated multipath as multipath in that range. Multipath is phase distortion and the 38 kHz stereo subcarrier suffers it far worse than the mono sum, so this blends toward mono in proportion to the measured multipath depth — suppressing the distortion specifically rather than retreating from noise. Stands down entirely while CEQ is engaged, because CEQ is correcting the same fault properly. Watch MULTIPATH in the Advanced RDS panel.">IMS ON</button><button class="btn on"
       id="ceqBtn" title="CEQ — blind channel equaliser. Undoes a REFLECTION (multipath), which is distortion rather than weakness. FM is a constant-amplitude signal, so the equaliser adapts by driving the envelope back toward constant — no training signal needed. It engages only on a good signal with real multipath, because on noise it would amplify what it cannot fix. Watch MULTIPATH in the Advanced RDS panel: it shows the depth before and after.">CEQ ON</button><button class="btn on" id="autoBwBtn"
       title="AUTO BW — automatic demodulator bandwidth, the TEF6686's trick. A strong station keeps the full width it was transmitted with; a weak one is narrowed toward 134 kHz, because at the edge of the channel there is more noise than signal. Driven by the MPX S/N, and it changes the filter WITHOUT interrupting the audio or the RDS. FM broadcast only. Watch AUTO BW in the Advanced RDS panel to see what it is choosing.">AUTO BW ON</button><button class="btn on"
