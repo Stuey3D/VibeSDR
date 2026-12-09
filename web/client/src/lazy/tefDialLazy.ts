@@ -101,9 +101,17 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     if (s.hz === tunedHz || !/^PI[: ]/i.test(s.name) || !/^ ?\(DX/.test(s.tag ?? '')) return true;
     // ★ 12-09 (Stuart: "might be easy to miss a tiny tick") a solid POINTER, 8 px wide, down onto the scale line — in the
     //   gap between the MHz figures and the line, so it still takes no name row; a 1 px stem through the line
+    // ★★ 12-09 (Stuart: "solid for recent DX then fade to an outline for older ones") — the age from the tag (DX n|age):
+    //   solid to 1 h, the fill fading out to 12 h, then the outline alone (past 24 h it is off the dial, tefDialList)
+    const m = /\|(now|(\d+)([mhd]))\)/.exec(s.tag ?? '');
+    const ageH = !m || m[1] === 'now' ? 0 : Number(m[2]) * (m[3] === 'm' ? 1 / 60 : m[3] === 'h' ? 1 : 24);
+    const fillA = Math.max(0, Math.min(1, 1 - (ageH - 1) / 11));
     const px = Math.round(x(s.hz)) + 0.5;
-    g.beginPath(); g.moveTo(px - 4, scaleY - 8); g.lineTo(px + 4, scaleY - 8); g.lineTo(px, scaleY); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(px - 4, scaleY - 8.5); g.lineTo(px + 4, scaleY - 8.5); g.lineTo(px, scaleY - 0.5); g.closePath();
+    if (fillA > 0) { g.globalAlpha = 0.95 * fillA; g.fill(); }
+    g.globalAlpha = 0.95; g.strokeStyle = g.fillStyle as string; g.lineWidth = 1; g.stroke();
     g.fillRect(px - 0.5, scaleY, 1, 5);
+    g.globalAlpha = 1;
     return false;
   });
   /* ★★ 12-09 (Stuart: "inspiration and Hits that I manually saved at 107.8 and 107.9 are missing") WHO GETS A ROW FIRST
