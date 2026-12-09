@@ -102,7 +102,10 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     const float a = target > e->sideLv ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
     e->sideLv = std::min(user, e->sideLv + a * (target - e->sideLv));
     if (std::fabs(target - e->sideLv) < 0.005f) e->sideLv = target;
-    e->side.setLevel(e->sideLv);
+    // ★★★ F STOPS AT 0.85 (Stuart 12-09, on the In2Beats DJ: full voice NR "stereo kept" over the mono top rung — "yes that's
+    //     perfect"): the slider's top end now deepens the MID's voice NR only; the side stays narrow and steady, never faded
+    //     to mono. Full mono is the Mono key's job. (side_nr.h keeps its 0.85 → 1 fade for any caller that wants it.)
+    e->side.setLevel(std::min(e->sideLv, 0.85f));
     e->side.process(e->buf, e->buf + n, n);
     /* ★★★ G — TWO ENGINES, ONE SLIDER (Stuart's design 12-09): "run our existing music tuned NR at the same time as the
      *  stereo cleanup … keep the voice isolation when adaptive is overridden, but keep musicality when adaptive is on and it's
