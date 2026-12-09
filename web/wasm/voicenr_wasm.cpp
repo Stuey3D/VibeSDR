@@ -101,6 +101,17 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     if (std::fabs(target - e->sideLv) < 0.005f) e->sideLv = target;
     e->side.setLevel(e->sideLv);
     e->side.process(e->buf, e->buf + n, n);
+    /* ★★★ THE TOP RUNG — VOICE ISOLATION (Stuart 12-09: "the one thing we have now lost is the mono element … when
+     *  adaptive is off and the NR is at 100 % the voice isolation for the DJ and idents"). Above level 0.85 the side has
+     *  faded toward mono, and our VOICE NR comes in on what is left, from nothing at 0.85 to the slider's full strength at
+     *  1.0 — NR100 with Adaptive off = mono + the full voice NR, as before. It runs ALWAYS (strength 0 below 0.85 is a
+     *  pass-through, measured ≤ 1 LSB), so the delay never changes as it engages. Restored to the frame's own strength after,
+     *  so a mono frame next is untouched by this. */
+    const float t = std::max(0.0f, std::min(1.0f, (e->sideLv - 0.85f) / 0.15f));
+    e->nr.setAuto(false);
+    e->nr.setStrength(t * std::max(0.0f, strength));
+    e->nr.processLinked(e->buf, e->buf + n, n);
+    e->nr.setStrength(e->strength); e->nr.setAuto(autoOn != 0);
     return e->sideLv * 1.25f;
 }
 __attribute__((export_name("vnr_reset"))) void vnr_reset(Engine* e, int nr, int notch) {

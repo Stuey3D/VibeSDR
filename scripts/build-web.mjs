@@ -439,7 +439,10 @@ const PAGE_BUDGET = {
   // ORBCOMM view out of the first visit), + ~5 %. ★ Only ever lowered (Stuart's rule).
   // ★ b101-web-trim (2026-12-04): 639.9 → 594.6 KB gz, 538.8 → 502.7 KB br (DRM's box, the map drawer's waterfall, the
   //   handheld profile, the chat's other languages, Advanced RDS's drawing, ISM's box and cards on first use), + ~5 %.
-  gz: 638976, br: 540672,
+  // ★ THE ONE RAISE (2026-12-09, Stuart, by name: "at the cost of 0.4KB I think we can live"): +0.5 KB gz (624.0 → 624.5)
+  //   for the client-side FM STEREO SIDE NR (vibedsp/side_nr.h in the browser — "we are middle of the pack for SDRs and now we
+  //   are adding an advanced client side browser NR system"). br unchanged (it still fits). Lower it again with the next trim.
+  gz: 639488, br: 540672,
   files: {
     "page": { gz: 36412, br: 30122 },
     "app": { gz: 383297, br: 317087 },
