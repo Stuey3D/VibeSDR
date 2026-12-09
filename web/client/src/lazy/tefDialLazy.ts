@@ -86,7 +86,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   //   FOOT (band name · DX Log state · footnote, tefSmallPrint): names stop above it, and the dial grows by it (dialFit)
   const fit = Math.max(1, Math.floor((bottom - FOOT - scaleY - 24) / PITCH) + 1);
   const W = g.canvas.width / (window.devicePixelRatio || 1);
-  let want = 0;
+  let want = 0, drawTuned: (() => void) | null = null;
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
   // ★★ 12-08 stations sharing a frequency (co-channel DX) are ONE BLOCK: their lines in consecutive rows under one marker
   const groups = new Map<number, Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>>();
@@ -110,9 +110,12 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     if (r >= 0) { want = Math.max(want, r + lines.length); for (let j = 0; j < lines.length; j++) rows[r + j].push([a, b]); }
     if ((r < 0 || r + lines.length > fit) && !tuned) continue;
     const y0 = scaleY + 24 + (r >= 0 && r + lines.length <= fit ? r : 0) * PITCH;   // ★ a tuned name with no room still shows, boxed, in the first row
+    // ★ 12-09 (Stuart, a narrow window: "the current station needs to be clearly over the top of the others") — the tuned
+    //   block is drawn LAST, on a solid ground, so no later name writes over it
+    const draw = () => {
     if (tuned) {   // ★★ 12-08 the TUNED station in its own box in the VFO colour, where it always is: [Flex FM (Local)]
       const bh = lines.length * PITCH + 1;
-      g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(a, y0 - 13, b - a, bh);
+      g.fillStyle = 'rgba(0,0,0,0.92)'; g.fillRect(a - 2, y0 - 15, b - a + 4, bh + 4);
       g.strokeStyle = needle; g.lineWidth = 1; g.strokeRect(a + 0.5, y0 - 12.5, b - a - 1, bh - 1);
     }
     g.fillStyle = tuned ? needle : `rgba(${ink[0]},${ink[1]},${ink[2]},0.75)`;
@@ -126,7 +129,10 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
       g.font = nameFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.9)`; g.fillText(l.name, tx, y);
       if (l.tag) { g.font = tagFont; g.fillStyle = tuned ? needle : `rgba(${sr},${sg},${sb},0.55)`; g.fillText(l.tag, tx + l.nw, y); }
     });
+    };
+    if (tuned) drawTuned = draw; else draw();
   }
+  drawTuned?.();
   g.textAlign = 'center';
   dialFit(g.canvas, want, g.canvas.clientHeight - bottom);
 }
