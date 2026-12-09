@@ -35,7 +35,7 @@ struct Engine {
     vibedsp::MainsNotch mains;   // ★★★ b103 ELECTRIC NOTCH in the browser (a TEF: the server sends plain audio)
     vibedsp::SideNR side;        // ★★★ 12-09 FM STEREO: the side-only NR (vibedsp/side_nr.h) in place of the linked NR
     float sideLv = 0.0f;         // its level in use (0…1), Adaptive-driven like VoiceNR's strength
-    std::vector<float> mid, sdel; size_t sp = 0;   // ★ G: the mid for VoiceNR, the side delayed by VoiceNR's latency
+    std::vector<float> mid, dl; size_t dp = 0;     // ★ G: the RAW mid for VoiceNR; dl = the delay that lines the two up
     int mainsHz = 0, mainsWide = -1;
     float* buf = nullptr;
     int cap = 0;
@@ -105,6 +105,13 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     // ★★★ THE TOP COLLAPSES TO MONO (Stuart 12-09, after hearing both: "collapsing to mono at higher depths is a good idea as
     //     it keeps the DJ crisp") — F's own 0.85 → 1 fade: NR100 = mono + the full voice NR on the centre. (Briefly capped at
     //     0.85, "stereo kept", the same afternoon; reverted on his second listen.)
+    // ★ G: the MID goes to VoiceNR straight from the input, never through SideNR (which leaves the mid alone anyway): SideNR's
+    //   latency is 2047 samples of silence at start, and silence pins VoiceNR's noise floor at zero — measured 12-09, it
+    //   cleaned NOTHING for ~4 s, ~3 dB short at 8 s (Stuart's 4.9 s 107.6 ident: "no change at all").
+    if ((int)e->mid.size() < n) e->mid.resize(n);
+    float* M = e->mid.data();
+    for (int i = 0; i < n; i++) M[i] = 0.5f * (e->buf[i] + e->buf[n + i]);
+    e->nr.process(M, n);
     e->side.setLevel(e->sideLv);
     e->side.process(e->buf, e->buf + n, n);
     /* ★★★ G — TWO ENGINES, ONE SLIDER (Stuart's design 12-09): "run our existing music tuned NR at the same time as the
@@ -116,17 +123,18 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
      *  isolated as before. Measured offline (12-09): 88.3's mid hiss +1.4 dB → −0.7 / −1.3; Stuart: "88.3 is now at 88.9 as
      *  received". The side waits VoiceNR's latency, so the two stay aligned. */
     {
-        const int lat = e->nr.latency();
-        if ((int)e->mid.size() < n) e->mid.resize(n);
-        if ((int)e->sdel.size() != lat + e->cap) { e->sdel.assign(lat + e->cap, 0.0f); e->sp = 0; }
-        float* L = e->buf; float* R = e->buf + n; float* M = e->mid.data();
-        for (int i = 0; i < n; i++) M[i] = 0.5f * (L[i] + R[i]);
-        e->nr.process(M, n);
-        const size_t D = e->sdel.size();
+        // The mid out of VoiceNR is late by its latency, the side out of SideNR by SideNR's: delay whichever is earlier.
+        const int dM = e->side.latency() - e->nr.latency();           // > 0: the mid waits (48 kHz: 2047 − 1024)
+        const int d = dM >= 0 ? dM : -dM;
+        if ((int)e->dl.size() != d + e->cap) { e->dl.assign(d + e->cap, 0.0f); e->dp = 0; }
+        const size_t D = e->dl.size();
+        float* L = e->buf; float* R = e->buf + n;
         for (int i = 0; i < n; i++) {
-            e->sdel[(e->sp + lat) % D] = 0.5f * (L[i] - R[i]);
-            const float sd = e->sdel[e->sp % D]; e->sp++;
-            L[i] = M[i] + sd; R[i] = M[i] - sd;
+            const float s = 0.5f * (L[i] - R[i]);
+            const float x = dM >= 0 ? M[i] : s;                          // what waits
+            e->dl[(e->dp + d) % D] = x; const float y = e->dl[e->dp % D]; e->dp++;
+            const float mid = dM >= 0 ? y : M[i], side = dM >= 0 ? s : y;
+            L[i] = mid + side; R[i] = mid - side;
         }
     }
     return e->sideLv * 1.25f;
