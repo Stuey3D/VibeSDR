@@ -618,6 +618,16 @@ export function webClientOf(status) {
 }
 
 const OFFICIAL_BUILD_NAMES = ['vibeserver', 'vibeserver lite', 'vibeserver inside vibesdr', 'vibesdr'];
+/** The server's version as the directory shows it ('' = not shown).
+ *  ★ V11 betas carry a label — 11.0.0~b1 (dpkg's pre-release form). Digits and dots only threw away every B1 server's
+ *    version the moment the estate moved (2026-09-28).
+ *  ★★ 12-09 (Stuart: "the newest versions … just say VibeServer without any version") the label was capped at 8
+ *    characters — 12.0.0~beta103 (7) showed, 12.0.0~beta103r5 (9) did not, so every hotfixed server lost its version.
+ *    Now up to 24, with . and - inside (beta103r12, beta100-local1); still nothing but a version string. */
+export function versionOf(v) {
+  return typeof v === 'string' && /^[0-9][0-9.]{0,15}(~[A-Za-z0-9][A-Za-z0-9.-]{0,23})?$/.test(v) ? v : '';
+}
+
 export function forkOf(status) {
   const name = typeof status?.forkName === 'string' ? status.forkName.trim().replace(/\s+/g, ' ') : '';
   // Letters, digits, combining marks (Indic, Tibetan), Tibetan tsheg/shad, ZWNJ/ZWJ, and . + - _ ( ) — no
@@ -1106,10 +1116,7 @@ async function list(env, url, request) {
       ...communityOf(status),
       // ★★ beta98 THE LANDING'S GALLERY / MAPS KEYS, as direct links beside LISTEN (see landingViewersOf).
       ...landingViewersOf(status),
-      /* ★ V11 betas carry a label — 11.0.0~b1 (dpkg's pre-release form). Digits and dots only threw
-       *  away every B1 server's version the moment the estate moved (2026-09-28). */
-      version: typeof status.version === 'string' && /^[0-9][0-9.]{0,15}(~[A-Za-z0-9]{1,8})?$/.test(status.version)
-                 ? status.version : '',
+      version: versionOf(status.version),
       /* ★★ THE OWNER'S LANDING MESSAGE (Stuart, 2026-09-28): clicking a radio straight from here skips
        *  the server's landing page, and with it what the owner wrote there. Text stays TEXT (the page
        *  renders it with textContent), bounded; the link must be http(s) or it is dropped. */
