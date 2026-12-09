@@ -108,8 +108,16 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
     const fillA = Math.max(0, Math.min(1, 1 - (ageH - 1) / 11));
     const px = Math.round(x(s.hz)) + 0.5;
     g.beginPath(); g.moveTo(px - 4, scaleY - 8.5); g.lineTo(px + 4, scaleY - 8.5); g.lineTo(px, scaleY - 0.5); g.closePath();
-    if (fillA > 0) { g.globalAlpha = 0.95 * fillA; g.fill(); }
-    g.globalAlpha = 0.95; g.strokeStyle = g.fillStyle as string; g.lineWidth = 1; g.stroke();
+    // ★ (Stuart: "brighter and more solid then fades to a dim outline") — a fresh one GLOWS, full strength; the outline
+    //   itself dims with age too, to 0.4 at a day
+    const lineA = Math.max(0.4, 1 - 0.6 * Math.min(1, ageH / 24));
+    const col = g.fillStyle as string;
+    if (fillA > 0) {
+      if (ageH < 1) { g.shadowColor = col; g.shadowBlur = 6; }
+      g.globalAlpha = fillA; g.fill();
+      g.shadowBlur = 0;
+    }
+    g.globalAlpha = lineA; g.strokeStyle = col; g.lineWidth = 1; g.stroke();
     g.fillRect(px - 0.5, scaleY, 1, 5);
     g.globalAlpha = 1;
     return false;
