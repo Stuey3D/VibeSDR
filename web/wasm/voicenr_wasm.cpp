@@ -94,9 +94,15 @@ __attribute__((export_name("vnr_live"))) float vnr_live(Engine* e) { return e ? 
  *  this one "90 % of the way there without neural DSP"). The slider's strength (0…1.25, NR100 = 1.25) is the CEILING; with
  *  Adaptive on, VoiceNR's own curve on the frame's SNR (VoiceNR::autoFactor) sets how much of it is used — up fast
  *  (0.25 s), down slow (4 s), as VoiceNR glides. Returns the level in use as a STRENGTH (×1.25), for the NRnn badge. */
+static constexpr float kGNudgeDb = 4.5f;
 __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float strength, int autoOn, float snrDb) {
     if (!e || !e->buf || n <= 0 || 2 * n > e->cap) return -1.0f;
     const float user = std::max(0.0f, std::min(1.0f, strength / 1.25f));
+    // ★★ G's ADAPTIVE NUDGE (Stuart 12-09): 97.2 Smooth at 27 dBf / USN 5 % was "extremely subtle"; by ear fixed NR50 is "an
+    //    ideal setting for In2Beats and Smooth" ("In2Beats sounds good at 50 % still"). G judges the station 4.5 dB noisier
+    //    than the frame says — both engines. Slider 75: 97.2 ~NR30 → ~NR47, In2Beats ~NR38 → ~NR52, Corby stays at the
+    //    ceiling (75). Mono / AM frames (vnr_process) keep the plain figure.
+    snrDb -= kGNudgeDb;
     const float target = autoOn ? user * vibedsp::VoiceNR::autoFactor(snrDb) : user;
     const float dt = (float)n / 48000.0f;
     const float a = target > e->sideLv ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
@@ -111,6 +117,7 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     if ((int)e->mid.size() < n) e->mid.resize(n);
     float* M = e->mid.data();
     for (int i = 0; i < n; i++) M[i] = 0.5f * (e->buf[i] + e->buf[n + i]);
+    e->nr.setChannelSnrDb(snrDb);                 // the nudged figure for the centre too (vnr_set gives the next frame its own)
     e->nr.process(M, n);
     e->side.setLevel(e->sideLv);
     e->side.process(e->buf, e->buf + n, n);
