@@ -49,8 +49,14 @@ ok(/const mapTune = shownMap === 'airsea' && tuneOffered\(airSeaRows\)/.test(sd)
 ok(/standalone: false,   \/\/ ★★★ 12-09/.test(sd), 'the shared line and its lock hold wherever TUNE is (the viewer too)');
 ok(/if \(asLiveMode && !asLiveWas\.current\) setAsViewer\(false\);/.test(sd), 'a mode picked from the viewer makes it the live map');
 ok(/ask: tuneRows\?\.ask \}/.test(mo) && /const tuneRows = p\.tune && tuneOffered\(p\.tune\.rows\)/.test(mo), 'MapOverlay passes the ask through, under the one rule');
-ok(/if \(!askNow \|\| askNow === askSeen\.current \|\| !askRows\) return;\n    askSeen\.current = askNow;\n    setAsking\(askNow\); setCard\('tune'\);/.test(ch),
-   'a new ask opens TUNE once; the same number never again');
+ok(/if \(!askNow \|\| askNow === askSeen\.current \|\| !askRows \|\| !p\.visible\) return;\n    askSeen\.current = askNow;\n    setAsking\(askNow\); setCard\('tune'\);/.test(ch),
+   'a new ask opens TUNE once, when the map shows; the same number never again');
+{ // ★★★ 12-09 (Mac app 610 never asked) the mount-time resets ran AFTER the ask and shut TUNE in the same commit
+  const askAt = ch.indexOf("setAsking(askNow); setCard('tune');");
+  const resets = [ch.indexOf('useEffect(() => { setCard(null); }, [p.mapTapSeq]);'), ch.indexOf('useEffect(() => { if (!p.visible) { setCard(null); } }, [p.visible]);'),
+                  ch.indexOf('useEffect(() => { if (hostCardKey && phone) setCard(null); }, [hostCardKey]);')];
+  ok(askAt > 0 && resets.every((r) => r > 0 && r < askAt), 'the ask effect is declared after every card reset that runs on mount');
+}
 ok(/if \(card !== 'tune' && asking\) setAsking\(0\);/.test(ch), 'the question goes with the card');
 ok(/\{!!asking && <Text style=\{s\.ask\} accessibilityRole="header">\{AIR_SEA_ASK\}<\/Text>\}/.test(ch), 'the question over the modes');
 ok(/if \(!tuneOffered\(t\.rows\)\) return null;/.test(ch), 'the list through the one rule');

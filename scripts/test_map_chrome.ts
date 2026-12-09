@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
 import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, serverRateIn, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
-         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
+         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, EDGE, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, antennaWarnOverFeed, feedNoticeTitle, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
 import { revealScrollTarget } from '../src/utils/navReveal';
@@ -30,8 +30,8 @@ const overlaps = (g: ChromeGeom) => { const bs = Object.values(g.boxes) as Array
   ok(seFull.oneSide, 'SE portrait, the app full screen (375×667 — no browser bars): the stack fits, one side');
   const se = chromeGeom({ w: 375, h: 560, insets: { top: 20, bottom: 0, left: 0, right: 0 }, chips: ALL });
   ok(!se.short && !se.oneSide && se.cardFrom.map === 'R', 'a 375×560 window (split view / slide over): flank — MAP on the right');
-  ok(se.boxes.exit!.x === 0 && se.boxes.exit!.y === 20 && se.boxes.exit!.h === 52, '★★★ b102 the ✕ is the top-left corner piece BELOW the status bar (stops at the bar, no inset padding)');
-  ok(se.boxes.rate!.x + se.boxes.rate!.w === 375 && se.boxes.rate!.y === 20 && se.boxes.rate!.h === 52, 'RATE is the top-right corner piece, below the bar');
+  ok(se.boxes.exit!.x === EDGE && se.boxes.exit!.y === 20 + EDGE && se.boxes.exit!.h === 52, '★★★ 12-09 the ✕ FLOATS EDGE in from the left and below the status bar (rounded all round — Mac title bar, any phone)');
+  ok(se.boxes.rate!.x + se.boxes.rate!.w === 375 - EDGE && se.boxes.rate!.y === 20 + EDGE && se.boxes.rate!.h === 52, 'RATE floats in the top-right, below the bar');
   ok(se.boxes.servers!.y > se.boxes.exit!.y + se.boxes.exit!.h && se.boxes.tune!.y > se.boxes.servers!.y && se.boxes.layers!.y > se.boxes.tune!.y, 'SERVERS, TUNE, LAYERS down the left under the ✕, in order');
   ok(se.boxes.chat!.y >= se.boxes.rate!.y + se.boxes.rate!.h && se.boxes.health!.y > se.boxes.chat!.y && se.boxes.time!.y > se.boxes.health!.y, 'CHAT under RATE, then HEALTH, then TIME under it');
   ok(!overlaps(se) && !overlaps(pro), 'no two chips overlap (tall)');
@@ -54,7 +54,7 @@ ok(listWidthFor(390) === 390 && listWidthFor(1440) === 432 && listWidthFor(2560)
 ok(listRowsFor(844) === 4 && listRowsFor(500) === 3 && listRowsFor(2000) === 7, `rows: 22 % in whole rows, 3–7 (${listRowsFor(844)}, ${listRowsFor(500)}, ${listRowsFor(2000)})`);
 {
   const g = chromeGeom({ w: 390, h: 844, insets: { top: 59, bottom: 34, left: 0, right: 0 }, chips: ALL });
-  ok(g.list.x === 0 && g.list.bottom === 34 && g.list.w === 390 && !g.list.side, '★★★ b102 portrait: the drawer flush left, ABOVE the home bar / nav bar, the phone’s full width');
+  ok(g.list.x === EDGE && g.list.bottom === 34 + EDGE && g.list.w === 390 - 2 * EDGE && !g.list.side, '★★★ 12-09 portrait: the drawer floats EDGE in, ABOVE the home bar / nav bar, the phone’s width less the margins');
   ok(844 - 34 - g.list.maxH >= Math.max(...(['servers', 'tune', 'layers', 'stats'] as ChipId[]).map((id) => g.boxes[id]!.y + g.boxes[id]!.h)), 'maximised from above the bottom inset: still under the left chips');
   const lastLeft = Math.max(...(['servers', 'tune', 'layers', 'stats'] as ChipId[]).map((id) => g.boxes[id]!.y + g.boxes[id]!.h));
   ok(844 - g.list.maxH >= lastLeft, 'maximised: up to just under the left chips');
@@ -71,9 +71,9 @@ for (const prof of [{ name: 'Stuart’s 17 Pro Max', w: 956, h: 376, ins: { top:
   const ids = (Object.keys(g.boxes) as ChipId[]).sort((a, b) => g.boxes[a]!.x - g.boxes[b]!.x);
   ok(ids[0] === 'exit' && ids[ids.length - 1] === 'rate', `${prof.name}: ✕ first, RATE last (${ids.join(' ')})`);
   ok(ids.join() === CHIP_ORDER.filter((c) => c === 'exit' || ALL.includes(c)).join(), `${prof.name}: the row in Stuart’s order`);
-  ok(Object.values(g.boxes).every((b) => b!.y === prof.ins.top && b!.h === TAB_H), `${prof.name}: one row hanging from the safe top, one height`);
+  ok(Object.values(g.boxes).every((b) => b!.y === prof.ins.top + EDGE && b!.h === TAB_H), `${prof.name}: one row floating EDGE below the safe top, one height`);
   ok(Object.values(g.cardFrom).every((f) => f === 'D'), `${prof.name}: every card drops down`);
-  ok(g.list.side && g.list.x === prof.ins.left && g.list.top >= prof.ins.top + TAB_H && g.list.w >= 300 && g.list.w <= 360, `${prof.name}: LIST a side panel from the safe left, under the row (${g.list.w} pt)`);
+  ok(g.list.side && g.list.x === prof.ins.left + EDGE && g.list.top >= prof.ins.top + TAB_H && g.list.w >= 300 && g.list.w <= 360, `${prof.name}: LIST a side panel from the safe left, under the row (${g.list.w} pt)`);
   ok(g.pill.at === 'bottom' && g.pill.x >= g.list.x + g.list.w && g.pill.x + g.pill.w <= g.safe.r && g.pill.y + 30 <= g.safe.b, `${prof.name}: the pill at the bottom centre, inside the safe rectangle`);
   ok(g.br.horizontal && g.br.right >= prof.ins.right && g.br.bottom >= prof.ins.bottom, `${prof.name}: the bottom-right group horizontal, inside the insets`);
   const c = cardBox(g, 'tune', prof.w, prof.h);
@@ -186,9 +186,9 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
 // ── ★★★ beta97 the pill ATTACHED (the web's) and the short layout's bottom row ──
 {
   const t = chromeGeom({ w: 402, h: 874, insets: { top: 62, bottom: 34, left: 0, right: 0 }, chips: ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'rate'] as ChipId[] });
-  ok(t.pill.at === 'top' && t.pill.y === 62 && t.pill.pad === 0 && t.pill.h === 30, '★★★ b102 tall: the pill flush to the SAFE top, below the notch / status bar (stops at the bar)');
+  ok(t.pill.at === 'top' && t.pill.y === 62 + EDGE && t.pill.pad === 0 && t.pill.h === 30, '★★★ 12-09 tall: the pill floats EDGE below the notch / status bar, rounded all round');
   const s2 = chromeGeom({ w: 956, h: 376, insets: { top: 0, bottom: 20, left: 62, right: 62 }, chips: ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'rate'] as ChipId[] });
-  ok(s2.pill.at === 'bottom' && s2.pill.y + s2.pill.h === 376 - 20 && s2.pill.pad === 0, '★★★ b102 short: the pill flush to the SAFE bottom, above the home bar');
+  ok(s2.pill.at === 'bottom' && s2.pill.y + s2.pill.h === 376 - 20 - EDGE && s2.pill.pad === 0, '★★★ 12-09 short: the pill floats EDGE above the home bar');
   ok(s2.pill.x + s2.pill.w <= s2.safe.r - BR_ROW_W, 'short: the pill\'s band ends before the bottom-right row (scale · zoom · ?) — never over the scale bar');
   ok(s2.list.side && s2.list.top >= TAB_H && s2.list.top + s2.list.maxH >= s2.safe.b - 2 * GAP, 'short: LIST is the left side panel, the full height under the top row');
   const mac = chromeGeom({ w: 993, h: 621, insets: { top: 28, bottom: 0, left: 0, right: 0 }, chips: ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'rate'] as ChipId[] });
@@ -455,7 +455,7 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(Math.abs(chromeScale(820, 1180) - 1180 / 926) < 1e-9 && chromeScale(1440, 900) === 1.45 && chromeScale(2560, 1440) === 1.45, `iPad / Mac windows: by the long side, ≤ 1.45 (${chromeScale(820, 1180).toFixed(2)}, ${chromeScale(1440, 900)})`);
   ok(Math.round(44 * chromeScale(1440, 900) * 0.77) === 49, 'a 1440-pt Mac window at the Mac’s 77 %: the chip ≈ 49 px (the web’s 48)');
   const at = chromeGeomAt({ w: 1440, h: 900, insets: { top: 24, bottom: 0, left: 0, right: 0 }, chips: ALL }, 1.45);
-  ok(at.g.boxes.servers!.h === 44 * 1.45 && !at.g.short && at.g.boxes.exit!.x === 0, 'the layout at scale: the same rules, every distance × k');
+  ok(at.g.boxes.servers!.h === 44 * 1.45 && !at.g.short && at.g.boxes.exit!.x === EDGE * 1.45, 'the layout at scale: the same rules, every distance × k');
   const c = cardBoxAt(at, 'tune', 1440, 900);
   ok(c.w <= 340 * 1.45 + 0.01 && c.x >= at.g.boxes.tune!.x + at.g.boxes.tune!.w && c.x + c.w <= 1440, 'a card at scale opens beside its chip, inside the window');
 }

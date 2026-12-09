@@ -32,6 +32,8 @@ export const LEFT_FAMILY: ReadonlySet<ChipId> = new Set<ChipId>(['exit', 'server
 export const CHIP = 44;
 export const CORNER = 52;
 export const GAP = 8;
+/** ★★★ 12-09 how far every chrome piece floats in from the safe rectangle's edges (all corners rounded). */
+export const EDGE = 8;
 /** The short landscape row's tabs: one height, one width (the web's --trk-tab-h / --trk-tab-w). */
 export const TAB_H = 40;
 export const TAB_W = 46;
@@ -189,7 +191,11 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
   /* ★★★ b102 CARDS STOP AT THE BARS (Stuart 12-06, Android 15 edge-to-edge: the ✕ ran up under the status bar, the LIST chip
    *  under the 3-button bar). Every chrome piece's BACKGROUND lies inside this rectangle, on both platforms, any window —
    *  nothing is drawn under a system bar, a notch or a home indicator and padded in. Only the MAP is full-bleed. */
-  const safe = { l: ins.left, r: w - ins.right, t: ins.top, b: h - ins.bottom };
+  /* ★★★ 12-09 (Stuart, the Mac app + a Japanese user's iPhone) FLOATING PIECES: the pieces hung from the window's edges —
+   *  square where they met it, rounded inside — so wherever an edge had no bar to hang from (a Mac window, a status bar
+   *  of a different height) they looked cut off. Every piece now floats EDGE in from the safe rectangle, rounded all
+   *  round, and looks right with a status bar or without. */
+  const safe = { l: ins.left + EDGE, r: w - ins.right - EDGE, t: ins.top + EDGE, b: h - ins.bottom - EDGE };
   const rateW = Math.max(TAB_W, finite(p.rateW ?? TAB_W + 30, TAB_W + 30));
   const boxes: ChromeGeom['boxes'] = {};
   const cardFrom: ChromeGeom['cardFrom'] = {};
@@ -222,7 +228,7 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
     const pw = Math.max(0, pillR - pillL);
     return {
       short, oneSide: false, famCompact, safe, boxes, cardFrom,
-      list: { x: safe.l, bottom: ins.bottom + GAP, w: listW, rows: listRowsFor(h), maxH: listMaxH, side: true, top },
+      list: { x: safe.l, bottom: ins.bottom + EDGE, w: listW, rows: listRowsFor(h), maxH: listMaxH, side: true, top },
       pill: { x: pillL, w: pw, y: safe.b - PILL_H, at: 'bottom', h: PILL_H, pad: 0 },
       br: { right: ins.right + GAP, bottom: ins.bottom + 6, horizontal: true },
       zoomTop: top,
@@ -257,7 +263,7 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
     /* ★★★ beta97 hotfix (Stuart, TestFlight 589: a tall LIST's swap tab sat on the MAP CONTROLS chip's bottom edge) the drawer
      *  AND its folder tabs (FTAB_H above its top edge) stop below the lowest chip of every column the drawer reaches — the left
      *  one always, the right one where the drawer runs under it — at any list height */
-    list: { x: safe.l, bottom: ins.bottom, w: listW, rows: listRowsFor(h), side: false, top: 0,
+    list: { x: safe.l, bottom: ins.bottom + EDGE, w: listW, rows: listRowsFor(h), side: false, top: 0,
             maxH: Math.max(LIST_CHIP_H, safe.b - Math.max(leftFoot, safe.l + listW > safe.r - CHIP - GAP ? ry : 0) - GAP - FTAB_H) },
     pill: { x: exitR, w: Math.max(0, rateL - exitR), y: safe.t, at: 'top', h: PILL_H, pad: 0 },
     br: { right: ins.right + GAP, bottom: ins.bottom + GAP, horizontal: false },

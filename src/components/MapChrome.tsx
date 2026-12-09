@@ -234,12 +234,6 @@ export default function MapChrome(p: MapChromeProps) {
   const askSeen = useRef(0);
   const askNow = p.tune?.ask ?? 0;
   const askRows = !!p.tune && tuneOffered(p.tune.rows);
-  useEffect(() => {
-    if (!askNow || askNow === askSeen.current || !askRows) return;
-    askSeen.current = askNow;
-    setAsking(askNow); setCard('tune');
-  }, [askNow, askRows]);
-  useEffect(() => { if (card !== 'tune' && asking) setAsking(0); }, [card, asking]);
   const [noticeX, setNoticeX] = useState<string | null>(null);   // ★★★ beta97 the notice the × hid (until its words change)
   const [listOpen, setListOpen] = useState(p.winW >= 600);
   const [listMax, setListMax] = useState(false);
@@ -300,6 +294,15 @@ export default function MapChrome(p: MapChromeProps) {
   // ★★★ b101 a host's item card opened on a phone folds the chip's card (one card at a time)
   const hostCardKey = p.list.card?.key ?? '';
   useEffect(() => { if (hostCardKey && phone) setCard(null); }, [hostCardKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★★ 12-09 the ask opens TUNE — declared AFTER the resets above: they run on MOUNT too (mapTapSeq's "a tap on the map
+   *  shuts the card"), and effects run in order, so the ask declared first was shut in the very commit that opened it
+   *  (Stuart, Mac app build 610: "AIR & SEA LIVE doesn't ask"). Waits for the map to be shown, so a hidden map never uses it up. */
+  useEffect(() => {
+    if (!askNow || askNow === askSeen.current || !askRows || !p.visible) return;
+    askSeen.current = askNow;
+    setAsking(askNow); setCard('tune');
+  }, [askNow, askRows, p.visible]);
+  useEffect(() => { if (card !== 'tune' && asking) setAsking(0); }, [card, asking]);
   const locked = !!p.lockWhy;
   const refuse = () => { setPulseAt(Date.now()); p.onLocked(p.lockWhy); };
 
@@ -368,12 +371,8 @@ export default function MapChrome(p: MapChromeProps) {
   //   A bar in the pieces' own ground fills each inset, sized from the phone's OWN insets (3-button nav tall, gesture nav
   //   a sliver, none where there is no bar); the pieces meet it flush, so no rim on that edge. iOS keeps its glass.
   const barred = Platform.OS === 'android';
-  const rimT = p.insets.top > 0 && !barred ? { borderTopWidth: 1 } : null;
-  const rimL = p.insets.left > 0 && !barred ? { borderLeftWidth: 1 } : null;
-  const rimR = p.insets.right > 0 && !barred ? { borderRightWidth: 1 } : null;
-  const shapeOf = (side: 'T' | 'L' | 'R' | 'exit' | 'rate') => (g.short ? [s.tabShape, rimT]
-    : side === 'exit' ? [s.exitCorner, rimT, rimL] : side === 'rate' ? [s.rateCorner, rimT, rimR]
-      : side === 'R' ? [s.edgeR, rimR] : side === 'L' ? [s.edgeL, rimL] : [s.tabShape, rimT]);
+  // ★★★ 12-09 (Stuart) every piece FLOATS (mapChrome.ts EDGE) and is rounded all round — no edge it hangs from
+  const shapeOf = (side: 'T' | 'L' | 'R' | 'exit' | 'rate') => [side === 'exit' || side === 'rate' ? s.cornerRound : s.chipRound];
   const open = (id: Transient) => card === id;
 
   return (
@@ -1115,7 +1114,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   const enterRow = (r: TrackRow) => { L.onPick(r); setItem(r); };
   return (
     <>
-    <View style={[styles.drawer, { width: w }, pos, !g.list.side && styles.drawerFlush, !g.list.side && g.list.x > 0 && { borderLeftWidth: 1 }, !g.list.side && g.list.bottom > 0 && { borderBottomWidth: 1 }, inside && styles.drawerIn]} onTouchStart={noteTouchInteraction}>
+    <View style={[styles.drawer, { width: w }, pos, inside && styles.drawerIn]} onTouchStart={noteTouchInteraction}>
       {/* ★ the LIST stop (the chrome's walk): ENTER steps into the rows — a tap on it is nothing more than a tap on the drawer */}
       <NavCtx.Provider value={inside ? scope.navCtx : outerNav}>
       {/* the folder tabs: swap (top-left), maximise (top-right) */}
@@ -1314,15 +1313,12 @@ const RAW = {
   chip: { position: 'absolute', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, alignItems: 'center', justifyContent: 'center' },
   chipPos: { position: 'absolute' },
   chipOpen: { backgroundColor: 'rgba(60,44,14,0.97)' },
-  edgeL: { borderLeftWidth: 0, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
-  edgeR: { borderRightWidth: 0, borderTopLeftRadius: 12, borderBottomLeftRadius: 12 },
-  tabShape: { borderTopWidth: 0, borderBottomLeftRadius: 10, borderBottomRightRadius: 10 },
+  chipRound: { borderRadius: 12 },
+  cornerRound: { borderRadius: 14 },
   exit: { position: 'absolute', backgroundColor: C.redGround, borderColor: C.red, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   sysBar: { position: 'absolute', backgroundColor: C.ground },
-  exitCorner: { borderTopWidth: 0, borderLeftWidth: 0, borderBottomRightRadius: 14 },
   exitX: { color: '#fff', fontSize: 20, fontWeight: '700' },
   rate: { position: 'absolute', backgroundColor: C.ground, borderColor: C.rim, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  rateCorner: { borderTopWidth: 0, borderRightWidth: 0, borderBottomLeftRadius: 14 },
   rateTxt: { fontFamily: F, fontSize: 11, color: C.ink, textAlign: 'center' },
   famCol: { alignItems: 'center', gap: 3 },
   famRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -1332,8 +1328,8 @@ const RAW = {
   badge: { position: 'absolute', top: 6, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: '#ff6b5a' },
   pulseRing: { borderRadius: 14, borderWidth: 2, borderColor: '#ffcf7a' },
   pill: { backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  pillTop: { borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0, borderBottomLeftRadius: 12, borderBottomRightRadius: 12 },
-  pillBottom: { borderBottomWidth: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderTopLeftRadius: 12, borderTopRightRadius: 12 },
+  pillTop: { borderRadius: 12 },   // ★★★ 12-09 the SHARED TUNER line floats too, rounded all round (Stuart)
+  pillBottom: { borderRadius: 12 },
   pillLocked: { borderColor: 'rgba(255,120,100,0.6)', backgroundColor: 'rgba(58,20,16,0.96)' },
   pillTxt: { fontFamily: F, fontSize: 11, letterSpacing: 0.5, color: '#ffcf7a' },
   card: { position: 'absolute', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, borderRadius: 12, paddingHorizontal: 8, paddingTop: 4, zIndex: 40 },
@@ -1412,7 +1408,6 @@ const RAW = {
   timeMark: { alignItems: 'center', gap: 1, borderTopWidth: 1, borderTopColor: C.rim, paddingTop: 3, minWidth: 26 },
   timeMarkShort: { borderTopWidth: 0, paddingTop: 0, borderLeftWidth: 1, borderLeftColor: C.rim, paddingLeft: 5, minWidth: 0 },
   timeTxt: { fontFamily: F, fontSize: 10, fontWeight: '700', color: C.ink },
-  drawerFlush: { borderLeftWidth: 0, borderBottomWidth: 0, borderBottomLeftRadius: 0, borderTopLeftRadius: 0 },
   ftab: { position: 'absolute', width: 34, height: FTAB_H, backgroundColor: C.ground, borderWidth: 1, borderBottomWidth: 0, borderColor: C.rim, borderTopLeftRadius: 8, borderTopRightRadius: 8, alignItems: 'center', justifyContent: 'center' },
   ftabTxt: { color: C.ink, fontSize: 13 },
   foot: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.rim },
