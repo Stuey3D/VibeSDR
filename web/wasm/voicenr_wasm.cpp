@@ -139,6 +139,9 @@ __attribute__((export_name("vnr_side"))) float vnr_side(Engine* e, int n, float 
     }
     const float centreAuto = e->centreLv;
     e->nr.setStrength((autoOn ? centreAuto : e->sideLv) * 1.25f);
+    // ★★★ 12-09 (Stuart: NR00 on AM after FM until Adaptive was toggled) the centre's strength is set HERE, past vnr_set's cache:
+    //     mark it stale, or leaving G (FM → AM) keeps the centre's level (0 on a clean station) as the AM NR's ceiling
+    e->strength = NAN;
     e->nr.process(M, n);
     e->side.setLevel(e->sideLv);
     e->side.process(e->buf, e->buf + n, n);
