@@ -31,6 +31,7 @@ export const HOLD_FAIL_SEC = 3600;
 export const HOLD_MAX_SEC = 24 * 3600;
 export const MAX_BYTES = 4 * 1024 * 1024;
 export const WSPR_TOP = 100;
+export const TOP_LISTED = 50;   // ★★ 12-10 PSK Reporter lists the top 50 a band (and in "All"), never more
 const TIMEOUT_MS = 60000;
 
 /** wspr.live's band codes (the WSPR convention: MHz, with -1 = LF and 0 = MF) → band names as PSK Reporter writes them. */
@@ -88,23 +89,29 @@ export function rankRows(rows) {
   return out;
 }
 
-/** PSK Reporter's stats page → { bands: { "40m": { reports: Map, countries: Map } } } or null when it is not that page. */
+/** PSK Reporter's stats page → { bands: { "40m": { reports: Map, countries: Map }, "all": … }, top50: { "40m": { reports: n,
+ *  countries: n }, "all": … } } or null when it is not that page.
+ *  ★★ 12-10 "all" = the page's "All" row (the overall top 50, every band together — the tab's headline). top50 = the 50th
+ *  entry's 24 h figure per band and measure (the bar to clear to be listed at all: PSK Reporter lists 50, never more), only
+ *  where the list is full; a shorter list has no bar to name. Nothing past 50 exists, and nothing past 50 is estimated. */
 export function parsePskStats(html) {
   if (typeof html !== 'string' || html.length > MAX_BYTES || !html.includes('PSKReporter')) return null;
   const rep = extractVar(html, 'reportResult'), cty = extractVar(html, 'countryResult');
   if (!rep || !cty || typeof rep !== 'object' || typeof cty !== 'object') return null;
-  const bands = {};
+  const bands = {}, top50 = {};
   let n = 0;
   for (const [table, key] of [[rep, 'reports'], [cty, 'countries']]) {
     for (const [b, list] of Object.entries(table)) {
-      const band = bandKey(b);
+      const band = b === 'All' ? 'all' : bandKey(b);
       if (!band || !Array.isArray(list) || n > 60 * 2) continue;
       const rows = list.slice(0, 100).map((x) => [callKey(x && x.callsign), Number(x && x.day)]);
       (bands[band] ||= {})[key] = rankRows(rows);
+      const days = rows.map((r) => r[1]).filter((d) => Number.isFinite(d) && d >= 0).sort((a, c) => c - a);
+      if (days.length >= TOP_LISTED) (top50[band] ||= {})[key] = days[TOP_LISTED - 1];
       n++;
     }
   }
-  return Object.keys(bands).length ? { bands } : null;
+  return Object.keys(bands).length ? { bands, top50 } : null;
 }
 
 /** wspr.live's JSONCompact answer → { bands: { "40m": Map } } or null. */
@@ -226,7 +233,8 @@ export async function runRanks(env, deps = {}) {
     for (const [call, e] of Object.entries(neu)) merged[call] = Object.assign(merged[call] || {}, e);
     await putKv(env, `b:${b}`, merged, now);
   }
-  await putKv(env, 'index', { buckets: [...names], psk: psk ? now : prev.psk, wspr: wspr ? now : prev.wspr }, now);
+  await putKv(env, 'index', { buckets: [...names], psk: psk ? now : prev.psk, wspr: wspr ? now : prev.wspr,
+    top50: psk ? psk.top50 : (prev.top50 || {}) }, now);
   summary.built = true;
   return summary;
 }
@@ -248,7 +256,13 @@ export async function serveRanks(request, env) {
   if (!idx) return new Response(JSON.stringify({ error: 'the rankings have not been fetched yet' }), { status: 503, headers: { ...h, 'retry-after': '3600', 'cache-control': 'no-store' } });
   const e = ((await getKv(env, `b:${bucketOf(call)}`)) || {})[call] || {};
   const out = { call, psk: null, wspr: null };
-  if (e.psk && idx.psk) out.psk = { fetched: idx.psk, window: SRC.psk.window, source: SRC.psk.source, bands: e.psk };
+  /* ★★ 12-10 (the gallery's PSK REPORTER tab): "all" (the overall row) apart from the bands, and the No. 50 bar per band
+   *  ("top50") — sent ALSO when this call is not listed anywhere, so a server outside the top 50 can say how far it is
+   *  from it. An older server passes the answer through; an older card reads only bands named like bands. */
+  if (idx.psk && (e.psk || idx.top50)) {
+    const { all, ...bands } = e.psk || {};
+    out.psk = { fetched: idx.psk, window: SRC.psk.window, source: SRC.psk.source, bands, ...(all ? { all } : {}), top50: idx.top50 || {} };
+  }
   if (e.wspr && idx.wspr) out.wspr = { fetched: idx.wspr, window: SRC.wspr.window, source: SRC.wspr.source, bands: e.wspr };
   return new Response(JSON.stringify(out), { status: 200, headers: h });
 }

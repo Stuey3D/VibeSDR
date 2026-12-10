@@ -49,6 +49,15 @@ console.log('── the parsers ──');
 const psk = R.parsePskStats(pskHtml);
 ok(psk && psk.bands['40m'] && psk.bands['40m'].reports && psk.bands['40m'].countries, 'the stats page: both tables, by band');
 ok(!psk.bands.All && !psk.bands.invalid, '"All" and "invalid" are not bands');
+// ★★ 12-10 the "All" row kept as "all" (the overall top 50), and the No. 50 bar per band where the list is full
+ok(psk.bands.all && psk.bands.all.reports.get('EA8/DF4UE').rank === 1, '"All" is kept as the overall row ("all")');
+{ const fullR = Object.entries(psk.top50).filter(([, v]) => typeof v.reports === 'number');
+  ok(fullR.every(([b, v]) => Number.isInteger(v.reports) && v.reports >= 0) && Object.keys(psk.top50).every((b) => b === 'all' || /m$/.test(b)),
+     `top50: a No. 50 figure only where the list is full (${fullR.length} band(s) in the fixture)`); }
+{ const html = 'PSKReporter var reportResult = {"40m":[' + Array.from({ length: 50 }, (_, i) => `{"callsign":"G${i}AA","day":${1000 - i},"week":1}`).join(',') +
+    ']}; var countryResult = {"40m":[{"callsign":"G0AA","day":9,"week":9}]};';
+  const p2 = R.parsePskStats(html);
+  ok(p2.top50['40m'].reports === 951 && p2.top50['40m'].countries === undefined, 'a full list of 50: No. 50\'s figure; a short list: no bar named (never guessed)'); }
 ok(psk.bands['40m'].reports.get('EA8BFK').rank === 1 && psk.bands['40m'].reports.get('WESSEX').rank === 3, '40 m by reports: EA8BFK 1st, WESSEX 3rd (as the page lists them)');
 ok(psk.bands['60m'].countries.get('MM9PSY').rank === 28, "60 m by countries: MM9PSY 28th");
 ok(R.extractVar('var x = {"a":"}{","b":[1,2]};', 'x').b[1] === 2, 'a brace inside a string never ends the object');
@@ -69,13 +78,16 @@ const wurl = new URL(log[1].url);
 ok([...wurl.searchParams.keys()].join() === 'query' && /subtractHours\(now\(\), 24\)/.test(wurl.searchParams.get('query')) && /LIMIT 100 BY band/.test(wurl.searchParams.get('query')),
    'wspr.live: ?query= only, the last 24 hours, the top 100 a band');
 let a = await ask('ea8bfk');
+{ const o = await ask('EA8/DF4UE');
+  ok(o.j.psk.all && o.j.psk.all.reports === 1 && !o.j.psk.bands.all && typeof o.j.psk.top50 === 'object', '12-10: the overall row as psk.all (not a band), the No. 50 bars beside it'); }
 ok(a.status === 200 && a.j.call === 'EA8BFK' && a.j.psk.bands['40m'].reports === 1 && a.j.psk.bands['40m'].countries === 3, 'EA8BFK: 1st on 40 m for reports, joint 3rd for countries (148 = WESSEX\'s 148)');
 ok(a.j.psk.window === 'last 24 hours' && a.j.psk.source === 'PSK Reporter' && a.j.psk.fetched === now, 'the answer names its source, window and age');
 ok(/max-age=900/.test(a.h.get('cache-control')), 'cacheable for a quarter of an hour');
 a = await ask('WESSEX');
 ok(a.j.wspr && a.j.wspr.bands['40m'].rank === 2 && a.j.wspr.bands['40m'].n === 434 && a.j.psk.bands['60m'].reports === 1, 'WESSEX: WSPR 2nd on 40 m (434 stations), PSK 1st on 60 m');
 a = await ask('M0NOBODY');
-ok(a.status === 200 && a.j.psk === null && a.j.wspr === null, 'a callsign not ranked: nulls, not an error');
+ok(a.status === 200 && a.j.psk && Object.keys(a.j.psk.bands).length === 0 && a.j.psk.top50 && a.j.wspr === null,
+   'a callsign not ranked: no places, not an error (12-10: PSK Reporter\'s No. 50 bars still sent, so the tab can say how far off)');
 ok((await ask('')).status === 400 && (await ask('<script>')).status === 400, 'no / a malformed callsign: 400');
 const bucketRows = db.prepare("SELECT k, length(v) AS n FROM rank_mirror WHERE k LIKE 'b:%'").all();
 ok(bucketRows.length > 5 && bucketRows.every((r) => r.n < 200000), `the lookup in ${bucketRows.length} buckets, each small (one row read a lookup)`);
