@@ -421,11 +421,12 @@ function fitAboveDeck() {
  *  wearing the RDS mark. Open, it slides over the dial; › or a flick tucks it back to the tab. Tucked by default.
  *  The window decides, never the device: a taller window puts the block back under the dial. */
 const mqShort = typeof matchMedia === 'function' ? matchMedia('(max-height:500px) and (min-aspect-ratio:4/3)') : null;
-const tefDock = lazyModule(() => import('./lazy/tefRdsDock'), 'the RDS side card');
+/* ★★ 12-10 (Stuart) and THE SERVER BOX: the health chips + the guaranteed time, which sat over the dial's top right (or
+ *  under the view, unseen) — a small boxed SERVER section in the RDS block's dead space (desktop, phone portrait), bottom
+ *  right opposite the RDS card on a short window. Both in the TEF-only chunk lazy/tefRdsDock.ts. */
+const tefDock = lazyModule(() => import('./lazy/tefRdsDock'), "the TEF screen's cards");
 function placeRds() {
-  if (!root || !ui) return;
-  if (mqShort?.matches) tefDock.need(placeRds)?.dock(root, ui.rdsSec);
-  else tefDock.now()?.undock(root, ui.rdsSec);   // ★ only ever docked once the chunk is here
+  if (root && ui) tefDock.need(placeRds)?.place(root, ui.rdsSec, !!mqShort?.matches);
 }
 
 function layout() {
@@ -1012,7 +1013,7 @@ export function tefApplyCaps(c: unknown, h: TefHost, parent: HTMLElement | null)
   const next = parseTefCaps(c);
   if (!next) {
     if (caps) {
-      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); syncColourRows(false); root?.remove(); root = null; ui = null;
+      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); syncColourRows(false); tefDock.now()?.release(); root?.remove(); root = null; ui = null;
       const c = document.getElementById('tefCtls'); if (c) { c.hidden = true; c.textContent = ''; }
       ctlKey = '';
       const rd = document.getElementById('mAmSync'); if (rd) { rd.textContent = ''; rd.hidden = true; syncReads(); }

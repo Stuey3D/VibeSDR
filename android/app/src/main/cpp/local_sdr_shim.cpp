@@ -49655,6 +49655,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!hotplugRun.load()) break;
                 if (stopping.load()) continue;
                 dxTick();
+                /* ★★ 12-10 (Stuart: "the server health and time limit cards are missing on the TEF screen") — the HEALTH
+                 *  pill's sampler ran only in the hotplug loop, which a TEF never starts, so a TEF server sent no `health`
+                 *  at all (probed: the Air sends it, the rig never did). Battery too, for a laptop host. */
+                LocalSdrShim::instance().batteryTick();
+                LocalSdrShim::instance().healthTick();
             }
         });
     }
