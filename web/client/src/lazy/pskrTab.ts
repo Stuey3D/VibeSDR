@@ -237,9 +237,14 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   for (const m of ['reports', 'countries'] as Measure[]) {
     const o = overall(r, m);
     const card = el('div', 'pk-card');
-    const pts = last24(series(hist, call, o.fromAll ? 'all' : (o.band ?? 'all'), m), nowSec);
-    card.appendChild(measureEl(m, pts, nowSec, o, psk?.top50?.all?.[m], sent?.all?.[m], true));
-    if (!o.fromAll) card.appendChild(el('div', 'pk-note', 'The all-bands place arrives with the directory’s next hourly fetch from PSK Reporter.'));
+    /* ★★ 12-10 WITHOUT PSK REPORTER'S ALL-BANDS ROW THE BOX SAYS NOTHING — no place, no "not in the top 50", no band's
+     *  place in its stead (Stuart: "I'd rather it said nothing than lie"). Only the measure's name and when it comes. */
+    if (o.fromAll) {
+      card.appendChild(measureEl(m, last24(series(hist, call, 'all', m), nowSec), nowSec, o, psk?.top50?.all?.[m], sent?.all?.[m], true));
+    } else {
+      card.appendChild(el('div', 'pk-dim', m === 'reports' ? 'Reports' : 'Countries'));
+      card.appendChild(el('div', 'pk-note', 'Not known yet — the all-bands place comes with the directory’s next hourly fetch from PSK Reporter.'));
+    }
     ov.appendChild(card);
   }
   root.appendChild(ov);
