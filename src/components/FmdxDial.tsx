@@ -193,7 +193,7 @@ function FmdxDial({ freqHz, loHz, hiHz, items, onTune, theme, height = 158, view
   const tunedKey = freqHz >= 30e6 ? Math.round(freqHz / 1e4) * 1e4 : Math.round(freqHz / 1e3) * 1e3;
   const keyShown = strip && dxStatus.startsWith('(L)');
   const layout = useMemo(() => (w ? tefDialLayout({
-    items: [...items].sort((a, b) => a.hz - b.hz), x, w, tunedHz: tunedKey, fit, measureName, measureTag, dxShow, keyShown,
+    items: items.filter((s) => s.hz >= vLo && s.hz <= vHi).sort((a, b) => a.hz - b.hz), x, w, tunedHz: tunedKey, fit, measureName, measureTag, dxShow, keyShown,
   }) : null), [items, w, vLo, vHi, tunedKey, fit, dxShow, keyShown]);   // eslint-disable-line react-hooks/exhaustive-deps
   const wantRows = layout?.wantRows ?? 0;
   useEffect(() => { if (wantRows > 0) onWantRows?.(wantRows); }, [wantRows]);   // eslint-disable-line react-hooks/exhaustive-deps
