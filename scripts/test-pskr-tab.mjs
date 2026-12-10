@@ -76,6 +76,39 @@ const gb = M.gridBands({ ranks: { psk: { bands: { '40m': {}, all: {} }, top50: {
 ok(gb.join() === '40m,20m', 'listed now, dropped out, or sent from — longest wavelength first; a silent band and "all" are not grid bands');
 ok(M.bandName('70cm') === '70 cm' && M.bandOrder('160m', '70cm') < 0, 'band names and order');
 
+console.log('── 12-10 exactly the bands this server reports ──');
+{
+  const air = { reportBands: ['40m', '2200m', '630m', '160m', '80m', '60m', '30m', '20m', '17m', '15m', '12m', '10m', 'bogus'],
+    ranks: { psk: { bands: { '40m': { reports: 40 }, '6m': { reports: 3 } } } }, sent: { bands: { '40m': { reports: 12400 } } } };
+  const gb2 = M.gridBands(air, hist, now);
+  ok(gb2[0] === '2200m' && gb2.includes('630m') && gb2.length === 12, 'every reported band gets a card, 2200 m too with no data at all, low → high');
+  ok(!gb2.includes('6m'), 'a band the server does not report is never shown, even where PSK Reporter lists the call');
+  ok(M.reportBandsLine(M.reportBands(air)) === 'This server reports 2200 / 630 / 160 / 80 / 60 / 40 / 30 / 20 / 17 / 15 / 12 / 10 m', 'the note line (the Air)');
+  const lenovo = { reportBands: ['2200m', '630m', '160m', '80m', '60m', '40m', '30m'], ranks: { psk: { bands: { '20m': { reports: 5 } } } } };
+  ok(M.gridBands(lenovo, hist, now).join() === '2200m,630m,160m,80m,60m,40m,30m', 'the Lenovo: nothing from 20 m up, though the history lists 20 m');
+  ok(M.reportBandsLine(M.reportBands(lenovo)) === 'This server reports 2200 / 630 / 160 / 80 / 60 / 40 / 30 m', 'the note line (the Lenovo)');
+  ok(M.reportBands({}) === null && M.gridBands({ ranks: { psk: { bands: { '40m': {} } } } }, null, now).join() === '40m', 'an older server (no reportBands): today\'s rule');
+  ok(M.gridBands({ reportBands: [] }, hist, now).length === 0 && /no bands/.test(M.reportBandsLine([])), 'background decoding reports nothing: no band cards, and it says so');
+  ok(M.shortOf(undefined, 0) === null, 'the "no data" card has no bar and nothing invented (it reads "No reports in 24 h")');
+  const fs = await import('node:fs');
+  const tab = fs.readFileSync(new URL('../web/client/src/lazy/pskrTab.ts', import.meta.url), 'utf8');
+  ok(/'No reports in 24 h'/.test(tab) && /rb\.includes\(b\)/.test(tab), 'web: the "no reports in 24 h" card, and WSPR filtered to the reported bands');
+}
+
+// ★★ 12-10 "currently sending": the readout's lines (rateLines / perMin) — busiest first, zero modes and junk names left out
+console.log('── currently sending ──');
+{
+  const r = M.rateLines({ on: true, total: 10543.4, modes: { FT8: 8543.2, CW: 0.4, FT4: 1999.8, WSPR: 0, '<b>': 5 } });
+  ok(r && r.total === '10,543/min', 'the total, whole and grouped');
+  ok(r && r.modes.map(([m]) => m).join(',') === 'FT8,FT4,CW', 'busiest first; a zero mode and a junk name are left out');
+  ok(r && r.modes[2][1] === '<1/min', 'under one a minute says "<1/min", never "0/min"');
+  ok(M.rateLines({ on: false }) === null && M.rateLines(null) === null, 'off (or no answer): nothing drawn');
+  ok(M.RATE_EVERY_MS === 10000, 'the refresh floor is 10 s');
+  const fs = await import('node:fs');
+  const poll = fs.readFileSync(new URL('../web/client/src/lazy/livePoll.ts', import.meta.url), 'utf8');
+  ok(/Math\.max\(floorMs, everyMs/.test(poll) && /document\.hidden\) return/.test(poll) && /if \(!alive\(\)\) \{ stop\(\)/.test(poll), 'web: the poll is floored, skips a hidden page and stops when its tab closes');
+}
+
 // ★ the web wiring: the tab replaces the card, in its own chunk
 {
   const fs = await import('node:fs');

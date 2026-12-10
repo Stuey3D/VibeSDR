@@ -362,6 +362,8 @@ flags_for() {
     # ★★ b101 THE GALLERY'S DX KEY AND SEARCH (vibe_gallery_dx.h): WEFAX / NAVTEX / NDB distances from the receiver's place,
     #    "dx" at save and on read, ?dx= / ?find= / sort=dx through listJson and its pages, the delete's view. <1 s.
     test-gallery-dx)       echo "-O2 -lpthread" ;;
+    # ★★ 12-10 AMATEUR SPOTS (vibe_spot_history.h): the summary-card classifier + ?nosum=1, the hourly history, the live readout. <1 s.
+    test-spot-history)     echo "-O2 -lpthread" ;;
     # ★★ V12 R36S handheld (handheld_card.h, the gallery's CardLayout): card names in UTC, FAT-safe, " (2)" on a clash,
     #    every write temp + rename (no .part left; the sweep removes a cut-off one), the JSON reader, the gallery's items
     #    on the card with the index off it, traversal refused, and the layout OFF = the server's flat gallery. ~1 s.
@@ -1261,6 +1263,7 @@ if npx tsx scripts/test_m17.ts; then pass=$((pass+1)); else fail=$((fail+1)); ec
 if npx tsx scripts/test_dvsig.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★ V12 DV ID (dvsig.ts)
 if npx tsx scripts/test_spot_ranks.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★ V12 beta90 the gallery's ranking card
 if node scripts/test-pskr-tab.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★★ 12-10 the gallery's PSK REPORTER tab
+if node scripts/test-amateur-spots.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★★ 12-10 the gallery's AMATEUR SPOTS tab
 if npx tsx scripts/test_adsb_feed.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★ V12 beta96 flight trackers: the app's copy
 if npx tsx scripts/test_bg_in_range_native.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★★★ b101-setup-parity the phone's Decode everything in range + DAB own station = the page's rules
 if node scripts/test-setup-adsb-feed.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi   # ★ V12 beta96 flight trackers: the Setup card

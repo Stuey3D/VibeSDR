@@ -51,7 +51,8 @@ export function galleryCount(n: number): string {
   return String(Math.max(0, Math.round(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-export type GalleryKinds = Record<string, { n: number; b: number }>;
+/** n items, b bytes; ★★ 12-10 s: how many are spot summary cards (a server that knows ?nosum=1 — vibe_spot_history.h). */
+export type GalleryKinds = Record<string, { n: number; b: number; s?: number }>;
 
 // ── ★★ b101 ONLY THE KIND KEYS THIS SERVER HAS (Stuart 12-03, the RX888's gallery: METEOR, FUNCUBE, ORBCOMM, SONDES, VOR,
 //    BALLOONS… "this server will never have") — both clients' filter row. gallery.json's "kinds" (the whole store's
@@ -68,24 +69,35 @@ export function galleryKindsOf(v: unknown): GalleryKinds | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const out: GalleryKinds = {};
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    const n = Number((x as { n?: unknown } | null)?.n), b = Number((x as { b?: unknown } | null)?.b);
-    if (Number.isFinite(n)) out[k] = { n: Math.max(0, n), b: Number.isFinite(b) ? b : 0 };
+    const n = Number((x as { n?: unknown } | null)?.n), b = Number((x as { b?: unknown } | null)?.b), s = Number((x as { s?: unknown } | null)?.s);
+    if (Number.isFinite(n)) out[k] = { n: Math.max(0, n), b: Number.isFinite(b) ? b : 0, ...(Number.isFinite(s) && s > 0 ? { s: Math.min(Math.max(0, n), s) } : {}) };
   }
   return out;
 }
+/* ★★ 12-10 AMATEUR SPOTS (Stuart 12-10; the web gallery — the app keeps DIGITAL SPOTS until it is ported): the ft8 key, renamed,
+ *  covers EVERY spot summary card — digital spots, the CW / PSK / RTTY skimmers' — and shows them as one live readout + hourly
+ *  history instead of rows (gallery.json ?nosum=1 leaves the cards out of every list). With `nosum`, the ft8 key counts the
+ *  summary cards of all four kinds ("s"), and the cw / psk keys only what they still list (their text runs: n − s). A server
+ *  without "s" (older) is counted as before. */
+export const AMATEUR_SPOT_KINDS: readonly string[] = ['ft8', 'cw', 'psk', 'rttyskim'];
+function knowsSums(kinds: GalleryKinds): boolean { return AMATEUR_SPOT_KINDS.some((k) => (kinds[k]?.s ?? 0) > 0); }
 /** How many items a key covers (its group's members summed); -1 = unknown (no "kinds"). ALL ('') = -1 too. */
-export function galleryKindCount(id: string, kinds: GalleryKinds | null | undefined): number {
+export function galleryKindCount(id: string, kinds: GalleryKinds | null | undefined, nosum = false): number {
   if (!kinds || !id) return -1;
+  if (nosum && knowsSums(kinds)) {
+    if (id === 'ft8') return AMATEUR_SPOT_KINDS.reduce((t, k) => t + (kinds[k]?.s ?? 0), 0);
+    return (GALLERY_KIND_GROUPS[id] ?? [id]).reduce((t, k) => t + Math.max(0, (kinds[k]?.n ?? 0) - (kinds[k]?.s ?? 0)), 0);
+  }
   return (GALLERY_KIND_GROUPS[id] ?? [id]).reduce((t, k) => t + (kinds[k]?.n ?? 0), 0);
 }
 /** Is this key drawn? ALL always; with no "kinds", every key; else only one that covers something. */
-export function galleryKindShown(id: string, kinds: GalleryKinds | null | undefined): boolean {
+export function galleryKindShown(id: string, kinds: GalleryKinds | null | undefined, nosum = false): boolean {
   if (!id || !kinds) return true;
-  return galleryKindCount(id, kinds) > 0;
+  return galleryKindCount(id, kinds, nosum) > 0;
 }
 /** The pick after a new "kinds": a key that now covers nothing (a clean-up emptied it) falls back to ALL (''). */
-export function galleryKindKeep(pick: string, kinds: GalleryKinds | null | undefined): string {
-  return galleryKindShown(pick, kinds) ? pick : '';
+export function galleryKindKeep(pick: string, kinds: GalleryKinds | null | undefined, nosum = false): string {
+  return galleryKindShown(pick, kinds, nosum) ? pick : '';
 }
 
 /** The gallery's footer line. `kind` '' = ALL; `label` is the filter chip's own word ("NAVTEX"). */
@@ -148,4 +160,14 @@ export function galleryRangeFooter(
   const whole = `${galleryCount(all)} item${all === 1 ? '' : 's'} on this server · ${size(j.usedBytes || 0)}`;
   const n = j.total;
   return `${galleryCount(n)} ${kind ? label + ' ' : ''}item${n === 1 ? '' : 's'} ${phrase} — ${whole}. Times are UTC.`;
+}
+
+/** ★★ 12-10 the footer's counts with the spot summary cards taken out (?nosum=1 — they are AMATEUR SPOTS' history, not
+ *  rows): each kind's n less its s, and the gallery's count less every s. Sizes are kept (the space is still used). */
+export function galleryLessSums<T extends { count?: number; kinds?: GalleryKinds }>(j: T): T {
+  if (!j.kinds) return j;
+  const kinds: GalleryKinds = {};
+  let sums = 0;
+  for (const [k, v] of Object.entries(j.kinds)) { const s = v.s ?? 0; sums += s; kinds[k] = { n: Math.max(0, v.n - s), b: v.b }; }
+  return { ...j, kinds, ...(typeof j.count === 'number' ? { count: Math.max(0, j.count - sums) } : {}) };
 }

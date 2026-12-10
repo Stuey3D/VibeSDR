@@ -18,7 +18,9 @@ export interface RanksBody {
   wspr?: { fetched?: number; window?: string; source?: string; bands?: Record<string, WsprBand> } | null;
 }
 export type SentFig = { reports?: number; countries?: number };
-export interface RanksNow { on?: boolean; call?: string; fetched?: number; ranks?: RanksBody; sent?: { since?: number; bands?: Record<string, SentFig>; all?: SentFig } }
+export interface RanksNow { on?: boolean; call?: string; fetched?: number; ranks?: RanksBody; sent?: { since?: number; bands?: Record<string, SentFig>; all?: SentFig };
+  /** ★★ 12-10 the bands this server's background decoding reports to PSK Reporter, low → high (absent = an older server) */
+  reportBands?: string[] }
 export interface RanksHistory { on?: boolean; call?: string; snaps?: { t: number; r: RanksBody }[] }
 
 export type Measure = 'reports' | 'countries';
@@ -174,9 +176,23 @@ export function overall(r: RanksBody | undefined, m: Measure): { rank: number | 
   return best ? { rank: best[1], n: best[2], band: best[0], fromAll: false } : { rank: null, n: null, band: null, fromAll: false };
 }
 
-/** The bands the grid shows: listed now, listed in the last 24 h (dropped out), or sent from by this server. A band we
- *  are silent on and not listed is left out (PSK Reporter's bars cover bands we never touch). */
+/** ★★ 12-10 the bands this server reports (ranks.json reportBands), or null from an older server that does not say. */
+export function reportBands(now: RanksNow | null | undefined): string[] | null {
+  const rb = now?.reportBands;
+  return Array.isArray(rb) ? [...new Set(rb.filter((b) => typeof b === 'string' && isBand(b)))].sort(bandOrder) : null;
+}
+/** "This server reports 2200 / 630 / 160 / 80 m" (one unit at the end when all are metres). */
+export function reportBandsLine(bands: string[]): string {
+  if (!bands.length) return 'This server’s background decoding reports no bands to PSK Reporter.';
+  const allM = bands.every((b) => /\dm$/.test(b));
+  return `This server reports ${allM ? `${bands.map((b) => b.slice(0, -1)).join(' / ')} m` : bands.map(bandName).join(' / ')}`;
+}
+/** The bands the grid shows. ★★ 12-10 a server that says which bands it reports: EXACTLY those (Stuart — a band decoded but
+ *  rarely spotted still gets its card; a band never decoded never does, even where PSK Reporter lists the call). An older
+ *  server: listed now, listed in the last 24 h (dropped out), or sent from by this server. */
 export function gridBands(now: RanksNow | null | undefined, h: RanksHistory | null | undefined, nowSec: number): string[] {
+  const rb = reportBands(now);
+  if (rb) return rb;
   const s = new Set<string>();
   for (const b of Object.keys(now?.ranks?.psk?.bands ?? {})) if (isBand(b)) s.add(b);
   for (const [b, x] of Object.entries(now?.sent?.bands ?? {})) if (isBand(b) && ((x.reports ?? 0) > 0)) s.add(b);
@@ -185,4 +201,18 @@ export function gridBands(now: RanksNow | null | undefined, h: RanksHistory | nu
     for (const b of Object.keys(snap.r?.psk?.bands ?? {})) if (isBand(b)) s.add(b);
   }
   return [...s].sort(bandOrder);
+}
+
+/** ★★ 12-10 "CURRENTLY SENDING" (pskr-rate.json): the total and each mode above 0, busiest first, as words —
+ *  "10,543/min". Under one a minute (a quiet hour) reads "<1/min", never a rounded 0 beside a mode that did send. */
+export interface RateAnswer { on?: boolean; total?: number; modes?: Record<string, number>; windowMin?: number }
+export const RATE_EVERY_MS = 10_000;   // ★ the tab's refresh, and its FLOOR: never asked more often than this
+export const perMin = (v: number) => (v > 0 && v < 1 ? '<1/min' : `${fmtN(v)}/min`);
+export function rateLines(j: RateAnswer | null | undefined): { total: string; modes: [string, string][] } | null {
+  if (!j || j.on !== true || typeof j.total !== 'number' || !Number.isFinite(j.total)) return null;
+  const modes = Object.entries(j.modes ?? {})
+    .filter(([m, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0 && /^[A-Z0-9-]{1,12}$/i.test(m))
+    .sort((a, b) => b[1] - a[1])
+    .map(([m, v]) => [m, perMin(v)] as [string, string]);
+  return { total: perMin(Math.max(0, j.total)), modes };
 }

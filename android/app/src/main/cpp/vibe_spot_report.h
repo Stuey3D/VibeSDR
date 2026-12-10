@@ -292,6 +292,18 @@ inline const char* bandOf(double hz) {
     for (const auto& x : b) if (hz >= x.lo && hz <= x.hi) return x.n;
     return "";
 }
+/** ★★ 12-10 a band's place low → high frequency in bandOf's table (-1 = not a band name). */
+inline int bandIndex(const std::string& name) {
+    static const char* const n[] = { "2200m", "630m", "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m",
+                                     "6m", "4m", "2m", "70cm", "23cm" };
+    for (int i = 0; i < (int)(sizeof n / sizeof n[0]); ++i) if (name == n[i]) return i;
+    return -1;
+}
+/** ★★ 12-10 a BACKGROUND DECODING decoder (vibe_bgdecode_config.h id) whose spots go to PSK Reporter: the FT8/FT4 spotter, the
+ *  band skimmer (FT8, FT4, WSPR, JS8, PSK… — every mode with an ADIF name) and the CW / PSK / RTTY skimmers. */
+inline bool bgDecoderReports(const std::string& dec) {
+    return dec == "ft8" || dec == "spots-band" || dec.rfind("cw-skim-", 0) == 0 || dec.rfind("psk-skim-", 0) == 0 || dec.rfind("rtty-skim-", 0) == 0;
+}
 /** The RECEIVER's name, as the owner typed it: letters (case kept), digits, '/' and '-', ≤ 20. ★★ Not a callsign check —
  *  that is plausibleCall, for the stations HEARD. PSK Reporter lists monitors by any name (its own top lists carry
  *  "WESSEX", "CMWEBSDR", "PI4NOS/LPK"), and Stuart reports as "Stuey3D-VibeSDR" beside "stuey3d" from his UberSDR
@@ -413,6 +425,8 @@ constexpr size_t kDatagramBytes = 1400;     ///< under every path MTU we will me
  *  snapshot per hourly fetch, kept 49 h (the tab reads 24 h, plus the start anchor and a margin for a late fetch), at most
  *  kRankHistMax entries and kRankHistBytes in all (an answer is ~0.3–1 KB, so ~50 KB at most in practice). */
 constexpr long kRankHistSec = 49 * 3600;
+/** ★★ 12-10 the "currently sending" rate's window: the whole batches of the last 20 minutes (about four, five minutes apart). */
+constexpr long kRateWindowSec = 20 * 60;
 constexpr size_t kRankHistMax = 64;
 constexpr size_t kRankHistBytes = 256 * 1024;
 
@@ -643,7 +657,8 @@ public:
     std::string ranksJson() const {
         std::lock_guard<std::mutex> l(m_);
         if (!active_()) return "{\"on\":false}";
-        const std::string sent = ",\"sent\":" + sentJsonLocked_();
+        std::string sent = ",\"sent\":" + sentJsonLocked_();
+        { std::vector<std::string> rb; if (reportBandsLocked_(rb)) sent += ",\"reportBands\":" + bandsJson_(rb); }
         if (ranksBody_.empty() || ranksCall_ != cfg_.call) return "{\"on\":true" + sent + "}";
         return "{\"on\":true,\"call\":\"" + cfg_.call + "\",\"fetched\":" + std::to_string(ranksAt_) + sent + ",\"ranks\":" + ranksBody_ + "}";
     }
@@ -675,6 +690,64 @@ public:
             ranksBody_ = hist_.back().body; ranksAt_ = hist_.back().t; ranksCall_ = hist_.back().call;
         }
     }
+    /** ★★ 12-10 THE BANDS THIS PROCESS'S BACKGROUND DECODING REPORTS (Stuart: the tab shows exactly those — a band decoded
+     *  but rarely spotted, his 2200 m, still gets its card; a band never decoded, the Lenovo's 20 m, never does). Set by
+     *  the shim from the effective background profiles (bgTick); kept in this process's status line ("reportBands"), so
+     *  the process that serves the gallery (the front door on a multi-radio box) can join every radio's. Cheap when
+     *  unchanged (it is called every tick). */
+    void setReportBands(std::vector<std::string> b) {
+        b.erase(std::remove_if(b.begin(), b.end(), [](const std::string& x) { return bandIndex(x) < 0; }), b.end());
+        std::sort(b.begin(), b.end(), [](const std::string& x, const std::string& y) { return bandIndex(x) < bandIndex(y); });
+        b.erase(std::unique(b.begin(), b.end()), b.end());
+        std::lock_guard<std::mutex> l(m_);
+        if (reportBandsSet_ && b == reportBands_) return;
+        reportBands_ = std::move(b); reportBandsSet_ = true;
+        writeStatusLocked_();
+    }
+    /** ★★ 12-10 where the radio processes' status lines are, for a process that sends nothing itself (the front door). */
+    void setPeerDir(const std::string& d) { std::lock_guard<std::mutex> l(m_); peerDir_ = d; }
+    /** ★★ 12-10 "CURRENTLY SENDING" (Stuart, as UberSDR's skimmer admin shows it): reports a minute to PSK Reporter, by
+     *  mode, every radio process on the machine together — {"on":true,"total":N,"modes":{"FT8":n,…},"windowMin":M}; only
+     *  modes above 0. ★ Reports go in BATCHES every five minutes, so a 60 s window would read 0, then thousands: the rate
+     *  is the reports of the whole batches in the last 20 minutes over the time they span (one batch: over five minutes).
+     *  Small and cheap: this process's own figure + the other radios' status lines (written each batch). */
+    std::string rateJson() const {
+        std::lock_guard<std::mutex> l(m_);
+        if (!active_()) return "{\"on\":false}";
+        const long now = nowS();
+        std::map<std::string, double> m = rateLocked_(now);
+        const std::string dir = peerDir_.empty() ? statusDir_ : peerDir_;
+        const std::string mine = "spotreport-" + std::to_string((long)::getpid()) + ".json";
+        if (DIR* d = dir.empty() ? nullptr : ::opendir(dir.c_str())) {
+            const long wall = (long)std::time(nullptr);
+            while (dirent* e = ::readdir(d)) {
+                const std::string n = e->d_name;
+                if (n == mine || n.rfind("spotreport-", 0) != 0 || n.size() < 17 || n.compare(n.size() - 5, 5, ".json") != 0) continue;
+                const std::string p = dir + "/" + n;
+                struct stat st{};
+                // ★ a running reporter writes its line every batch: older than 15 minutes = a radio that stopped
+                if (::stat(p.c_str(), &st) != 0 || st.st_size > 4096 || wall - (long)st.st_mtime > 15 * 60) continue;
+                FILE* f = std::fopen(p.c_str(), "r");
+                if (!f) continue;
+                char buf[4097]; const size_t k = std::fread(buf, 1, 4096, f); std::fclose(f);
+                const std::string j(buf, k);
+                const size_t at = j.find("\"rate\":{");
+                const size_t end = at == std::string::npos ? at : j.find('}', at);
+                if (end == std::string::npos) continue;
+                const std::string obj = j.substr(at + 8, end - at - 8);   // "FT8":12.5,"CW":3
+                for (size_t q = obj.find('"'); q != std::string::npos; ) {
+                    const size_t r = obj.find('"', q + 1); if (r == std::string::npos || r + 2 > obj.size()) break;
+                    const double v = std::atof(obj.c_str() + r + 2);
+                    if (v > 0 && v < 1e7 && r - q - 1 <= 12) m[obj.substr(q + 1, r - q - 1)] += v;
+                    q = obj.find('"', r + 1);
+                }
+            }
+            ::closedir(d);
+        }
+        double total = 0;
+        for (const auto& x : m) total += x.second;
+        return "{\"on\":true,\"total\":" + num1_(total) + ",\"modes\":" + modesJson_(m) + ",\"windowMin\":" + std::to_string(kRateWindowSec / 60) + "}";
+    }
     size_t historyCount() const { std::lock_guard<std::mutex> l(m_); return hist_.size(); }
     static std::string rankUrl(const std::string& call) {
         std::string u = "https://vibeserver.vibesdr.net/api/ranks?call=";
@@ -700,9 +773,11 @@ private:
         // ── PSK Reporter ──
         std::vector<Report> reps;
         SentTable inc;   // ★★ 12-10 this batch's reports and countries by band (counted only if the whole batch is sent)
+        std::map<std::string, long> modeInc;   // ★★ 12-10 …and by mode, for the "currently sending" rate
         const long hour = now - now % 3600;
         for (auto& kv : pending_) {
             const Pending& p = kv.second;
+            ++modeInc[p.mode];
             if (!p.band.empty()) { SentCell& c = inc[hour][p.band]; ++c.reports; if (p.admin >= 0) c.cty.insert(p.admin); }
             Report r; r.call = p.spot.call; r.locator = p.spot.grid; r.mode = p.mode; r.hz = (uint64_t)std::llround(p.spot.rfHz);
             r.snr = p.spot.snr; r.t = (uint32_t)(p.spot.slotUtc > 0 ? p.spot.slotUtc : now);
@@ -769,6 +844,10 @@ private:
         size_t recs = 0;
         if (sent == grams.size()) recs = reps.size();
         else { recs = 0; }   // a partial send: count nothing we cannot be sure of
+        if (counted || grams.empty()) {   // ★★ 12-10 a whole batch (or an empty one: 0 sent is a figure too) into the rate
+            rateLog_.push_back({now, counted ? modeInc : std::map<std::string, long>()});
+            while (!rateLog_.empty() && (now - rateLog_.front().first > kRateWindowSec || rateLog_.size() > 16)) rateLog_.pop_front();
+        }
         if (counted) {
             if (!sentFile_.empty()) sent_ = std::move(merged);
             else { sentAdd_(sent_, inc); sentPrune_(sent_, now); }
@@ -814,7 +893,10 @@ private:
             ? std::string("No callsign for WSPRnet: the PSK Reporter name is not a callsign — enter one for WSPRnet") : wError_;
         j += ",\"wsprError\":\"" + esc(wErrNow) + "\",\"wsprErrorAt\":" + std::to_string(wErrorAt_);
         j += ",\"droppedHour\":" + std::to_string(dh) + ",\"droppedTotal\":" + std::to_string(droppedTotal_ + (long)dropped_.size());
-        j += ",\"pending\":" + std::to_string(pending_.size()) + ",\"updated\":" + std::to_string(now) + "}";
+        j += ",\"pending\":" + std::to_string(pending_.size()) + ",\"updated\":" + std::to_string(now);
+        if (reportBandsSet_) j += ",\"reportBands\":" + bandsJson_(reportBands_);
+        j += ",\"rate\":" + modesJson_(rateLocked_(now));   // ★★ 12-10 this process's reports a minute, by mode
+        return j + "}";
         return j;
     }
     void writeStatusLocked_() const {
@@ -831,6 +913,71 @@ private:
     /* ★★ 12-10 the history file: one line a snapshot, "<t>\t<call>\t<the directory's answer>\n" (the answer is compact JSON;
      *  any line break in it is dropped before it is kept — insignificant between JSON tokens, and never valid inside one). */
     struct Snap { long t; std::string call, body; };
+    static std::string num1_(double v) { char b[32]; std::snprintf(b, sizeof b, "%.1f", v); return b; }
+    static std::string modesJson_(const std::map<std::string, double>& m) {
+        std::string j = "{";
+        for (const auto& x : m) {
+            if (!(x.second > 0)) continue;
+            if (j.size() > 1) j += ',';
+            j += "\"" + x.first + "\":" + num1_(x.second);
+        }
+        return j + "}";
+    }
+    /** This process's reports a minute by mode: the whole batches in the window — after the first, over the time from the
+     *  first to the last (so N batches five minutes apart = N−1 intervals); a single batch over one batch interval. */
+    std::map<std::string, double> rateLocked_(long now) const {
+        std::map<std::string, double> out;
+        std::vector<const std::pair<long, std::map<std::string, long>>*> b;
+        for (const auto& x : rateLog_) if (now - x.first <= kRateWindowSec) b.push_back(&x);
+        if (b.empty()) return out;
+        const double span = b.size() >= 2 ? (double)(b.back()->first - b.front()->first) : (double)kBatchSec;
+        if (!(span > 0)) return out;
+        for (size_t i = b.size() >= 2 ? 1 : 0; i < b.size(); ++i) for (const auto& m : b[i]->second) out[m.first] += m.second * 60.0 / span;
+        return out;
+    }
+    static std::string bandsJson_(const std::vector<std::string>& b) {
+        std::string j = "[";
+        for (size_t i = 0; i < b.size(); ++i) j += (i ? ",\"" : "\"") + b[i] + "\"";
+        return j + "]";
+    }
+    /** This process's bands joined with every radio process's status line (fresh within 2 h) in the peer / status dir.
+     *  False = nobody has said (an older radio process): the field is left out and the tab shows every band, as before. */
+    bool reportBandsLocked_(std::vector<std::string>& out) const {
+        bool any = reportBandsSet_;
+        out = reportBands_;
+        const std::string dir = peerDir_.empty() ? statusDir_ : peerDir_;
+        if (DIR* d = dir.empty() ? nullptr : ::opendir(dir.c_str())) {
+            const long now = (long)std::time(nullptr);
+            while (dirent* e = ::readdir(d)) {
+                const std::string n = e->d_name;
+                if (n.rfind("spotreport-", 0) != 0 || n.size() < 17 || n.compare(n.size() - 5, 5, ".json") != 0) continue;
+                const std::string p = dir + "/" + n;
+                struct stat st{};
+                if (::stat(p.c_str(), &st) != 0 || st.st_size > 4096 || now - (long)st.st_mtime > 2 * 3600) continue;
+                FILE* f = std::fopen(p.c_str(), "r");
+                if (!f) continue;
+                char buf[4097]; const size_t k = std::fread(buf, 1, 4096, f); std::fclose(f);
+                const std::string j(buf, k);
+                size_t at = j.find("\"reportBands\":[");
+                if (at == std::string::npos) continue;
+                any = true;
+                at += 15;
+                const size_t end = j.find(']', at);
+                if (end == std::string::npos) continue;
+                const std::string arr = j.substr(at, end - at);   // ["2200m","40m"] — band names carry no ']' or '"'
+                for (size_t q = arr.find('"'); q != std::string::npos; ) {
+                    const size_t r = arr.find('"', q + 1); if (r == std::string::npos) break;
+                    const std::string b = arr.substr(q + 1, r - q - 1);
+                    if (bandIndex(b) >= 0) out.push_back(b);
+                    q = arr.find('"', r + 1);
+                }
+            }
+            ::closedir(d);
+        }
+        std::sort(out.begin(), out.end(), [](const std::string& x, const std::string& y) { return bandIndex(x) < bandIndex(y); });
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return any;
+    }
     /* ★★ 12-10 THIS SERVER'S OWN 24 h, BY BAND (Stuart: "how is my 20 m doing" outside PSK Reporter's top 50): the reports
      *  we SENT (one a call + band + mode a batch — PSK Reporter de-duplicates, so its count of ours can differ a little)
      *  and the distinct countries they came from (the call's administration, vibe_callsign_entity.h — near PSK Reporter's
@@ -1007,6 +1154,10 @@ private:
     std::string ranksBody_, ranksCall_;
     std::deque<Snap> hist_;                         ///< ★★ 12-10 the ranking's history, oldest first (≤ kRankHistMax, 49 h)
     std::string histFile_;
+    std::deque<std::pair<long, std::map<std::string, long>>> rateLog_;   ///< ★★ 12-10 whole batches: time, reports by mode
+    std::vector<std::string> reportBands_;          ///< ★★ 12-10 this process's background decoding's reported bands
+    bool reportBandsSet_ = false;
+    std::string peerDir_;
     SentTable sent_;                                ///< ★★ 12-10 the sent-by-band counts (the file's copy when there is one)
     std::string sentFile_;
     // the thread

@@ -196,6 +196,24 @@ struct Meta {
     std::string capJson;
 };
 
+/** ★★ 12-10 AMATEUR SPOTS (vibe_spot_history.h): a spot SUMMARY card — ft8 / rttyskim hold nothing else; cw / psk also hold
+ *  a listener's decoded text runs (listed as before). Rows carry Store::kSpotSum; gallery.json ?nosum=1 leaves them out. */
+/** A summary card's title: "<LABEL> HH:MM–HH:MM UTC · …" (hourly) or "<LABEL> last 10 min …" (standing). */
+inline bool summaryTitle(const std::string& t) {
+    if (t.find(" last 10 min") != std::string::npos) return true;
+    const size_t sp = t.find(' ');
+    if (sp == std::string::npos || t.size() < sp + 1 + 5 + 3 + 5) return false;
+    auto hhmm = [&t](size_t p) { return p + 5 <= t.size() && isdigit((unsigned char)t[p]) && isdigit((unsigned char)t[p + 1]) && t[p + 2] == ':'
+                                        && isdigit((unsigned char)t[p + 3]) && isdigit((unsigned char)t[p + 4]); };
+    return hhmm(sp + 1) && t.compare(sp + 6, 3, "\xe2\x80\x93") == 0 && hhmm(sp + 9) && t.compare(sp + 14, 4, " UTC") == 0;
+}
+/** Is this index line a spot summary card? */
+inline bool spotSummaryLine(const std::string& kind, const std::string& l) {
+    if (kind == "ft8" || kind == "rttyskim") return true;
+    if (kind != "cw" && kind != "psk") return false;
+    const std::string d = lineStr(l, "d");
+    return d == "cwskim" || d == "pskskim" || summaryTitle(lineStr(l, "title"));
+}
 /** ★★ beta98 the kinds that are DATA for another item, not things to list in "all" (listJson): a METEOR pass's map outline
  *  and a satellite pass's record. */
 inline bool dataKind(const std::string& k) { return k == "lrptgeo" || k == "sathealth"; }
@@ -378,6 +396,7 @@ public:
     /* ★★ beta98 THE QUALITY FILTERS (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor) — a table row's bits beside kDead / kSlot:
      *  from the line's "partial" and its record ("cq": the SNR on its own scale, OUR losses), so a filtered page reads nothing. */
     static constexpr uint8_t kPartial = 4, kSnr = 8, kAmber = 16, kGreen = 32, kOurs = 64;
+    static constexpr uint8_t kSpotSum = 128;   ///< ★★ 12-10 a spot summary card (spotSummaryLine) — ?nosum=1 leaves it out
     static constexpr size_t   kMaxItems    = 1000000;           // ★ a BACKSTOP only (logged if hit): the SIZE governs
     static constexpr size_t   kKindFloor   = 50;                // ★ each kind keeps its newest 50 while anything else can go
     static constexpr uint64_t kRunMaxBytes = 1024 * 1024;       // ★ one RTTY run file — then a new one
@@ -925,11 +944,16 @@ public:
                 }
                 for (size_t i = c.firstLive; i < c.rows.size(); i++)   // ★★ b101 the furthest measured item (the DX key's gate)
                     if (!(c.rows[i].flags & kDead) && c.rows[i].dx > dxMax) dxMax = c.rows[i].dx;
+                // ★★ 12-10 "s": how many of a kind's items are spot summary cards (kSpotSum) — a client that leaves them out
+                //    (?nosum=1, the AMATEUR SPOTS tab) counts a key by n − s
+                std::vector<size_t> sumN(c.kinds.size(), 0);
+                for (size_t i = c.firstLive; i < c.rows.size(); i++)
+                    if (!(c.rows[i].flags & kDead) && (c.rows[i].flags & kSpotSum) && c.rows[i].kind < sumN.size()) ++sumN[c.rows[i].kind];
                 for (size_t k = 0; k < c.kinds.size(); k++) {
                     if (!c.kindN[k]) continue;
                     if (!kinds.empty()) kinds += ',';
                     kinds += "\"" + jsonEsc(c.kinds[k]) + "\":{\"n\":" + std::to_string(c.kindN[k]) + ",\"b\":"
-                           + std::to_string((unsigned long long)c.kindB[k]) + "}";
+                           + std::to_string((unsigned long long)c.kindB[k]) + (sumN[k] ? ",\"s\":" + std::to_string(sumN[k]) : std::string()) + "}";
                 }
                 size_t skip = offset > 0 ? (size_t)offset : 0;
                 const int fd = (want == -1 || (limit == 0 && view.words.empty())) ? -1 : openIndex(dir);
@@ -1441,7 +1465,8 @@ private:
         struct stat st{};
         if (::stat(itemPath(dir, f).c_str(), &st) != 0) { if (prev >= 0) kill((size_t)prev); return; }
         Row n; n.h = nameHash(f); n.off = (uint32_t)off; n.len = (uint16_t)l.size();
-        n.kind = kindId(k); n.flags = (uint8_t)((l.find(",\"s\":\"") == std::string::npos ? 0 : kSlot) | qualityFlags(l));
+        n.kind = kindId(k); n.flags = (uint8_t)((l.find(",\"s\":\"") == std::string::npos ? 0 : kSlot) | qualityFlags(l)
+                                                | (spotSummaryLine(k, l) ? kSpotSum : 0));
         n.bytes = (uint32_t)std::min<uint64_t>((uint64_t)st.st_size, 0xffffffffu);
         n.radios = radioBits(l);
         { const double t = lineNum(l, "t"); n.t = t > 0 && t < 4294967295.0 ? (uint32_t)t : 0; }   // ★ beta92 the time range

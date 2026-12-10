@@ -6,7 +6,8 @@
  *  ★ The idea of fetching receiver ranks is M9PSY's (UberSDR); the layout follows Stuart's badge; our own code.
  */
 import { DAY, TOP_LISTED, ago, bandName, best24, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
-         series, shortOf, snapTime, stepTrend, wsprSeries, isBand, bandOrder, type Measure, type Pt, type RanksHistory, type RanksNow } from '../../../../src/utils/pskrTab';
+         series, shortOf, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow } from '../../../../src/utils/pskrTab';
+import { startPoll } from './livePoll';
 
 const CSS = `
 #pskrTab { font-size: 12px; color: var(--btn-text); padding: 2px 2px 8px; }
@@ -14,6 +15,10 @@ const CSS = `
 #pskrTab .pk-call { font-size: 15px; letter-spacing: 1px; color: var(--freq); }
 #pskrTab .pk-dim, #pskrTab .pk-note { color: var(--unit); font-size: 11px; }
 #pskrTab .pk-note { margin: 6px 0; line-height: 1.45; }
+#pskrTab .pk-rate { margin: -2px 0 8px; font-variant-numeric: tabular-nums; display: flex; flex-wrap: wrap; gap: 0 12px; }
+#pskrTab .pk-rate:empty { display: none; }
+#pskrTab .pk-rate b { color: var(--freq); font-weight: normal; }
+#pskrTab .pk-rate span { white-space: nowrap; }
 #pskrTab .pk-gap { border: 1px solid #e0c97a; background: rgba(224,201,122,0.08); color: #e0c97a; border-radius: 6px; padding: 6px 8px; margin: 6px 0; line-height: 1.45; }
 #pskrTab h3 { font-size: 11px; letter-spacing: 2px; color: var(--unit); font-weight: normal; margin: 12px 0 6px; }
 #pskrTab .pk-ov { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
@@ -123,6 +128,11 @@ function dayEl(pts: Pt[]): HTMLElement | null {
 function shortEl(m: Measure, bar: number | undefined, you: number | undefined, listedAt: number | null): HTMLElement {
   const s = shortOf(bar, you);
   const youW = m === 'reports' ? `you: ${fmtN(you ?? 0)} sent in 24 h` : `you: ${fmtN(you ?? 0)}`;
+  if (!s && !(you && you > 0)) {   // ★★ 12-10 a band this server reports but heard nothing on, and no bar to show
+    const e = el('div', 'pk-short', m === 'reports' ? 'No reports in 24 h' : 'No countries in 24 h');
+    e.title = `Not in PSK Reporter’s top ${TOP_LISTED}`;
+    return e;
+  }
   if (!s) {
     const e = el('div', 'pk-short', `Not in the top ${TOP_LISTED} · ${youW}`);
     e.title = 'PSK Reporter’s list for this band was not full, so there is no No. 50 figure to measure against';
@@ -174,7 +184,22 @@ function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | n
   return box;
 }
 
-export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: RanksHistory | null, nowSec: number): void {
+/** ★★ 12-10 "Currently sending: 10,543/min total · 8,543/min FT8 · …" — painted into the tab's rate line. */
+export function paintRate(box: HTMLElement, j: RateAnswer | null): void {
+  const r = rateLines(j);
+  box.innerHTML = '';
+  if (!r) return;
+  box.appendChild(el('span', 'pk-dim', 'Currently sending:'));
+  const tot = el('span'); tot.appendChild(el('b', '', r.total)); tot.appendChild(document.createTextNode(' total')); box.appendChild(tot);
+  for (const [m, v] of r.modes) { const s = el('span'); s.appendChild(el('b', '', v)); s.appendChild(document.createTextNode(` ${m}`)); box.appendChild(s); }
+  box.title = `Reports a minute to PSK Reporter, every radio together — averaged over the batches of the last ${j?.windowMin ?? 20} minutes (they go every five)`;
+}
+/** ★★ 12-10 the rate's refresh — every RATE_EVERY_MS at most, only while the tab is open and the page is seen (livePoll.ts). */
+export function startRate(box: HTMLElement, get: () => Promise<RateAnswer | null>, alive: () => boolean, everyMs = RATE_EVERY_MS): () => void {
+  return startPoll<RateAnswer>((j) => paintRate(box, j), get, alive, RATE_EVERY_MS, everyMs);
+}
+
+export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: RanksHistory | null, nowSec: number): HTMLElement {
   ensureCss();
   nowRef = nowSec;
   host.innerHTML = '';
@@ -190,10 +215,11 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   if (psk?.fetched) head.appendChild(el('span', 'pk-dim', `PSK Reporter updated ${hm(psk.fetched)} (${ago(psk.fetched, nowSec)})`));
   if (now?.fetched) head.appendChild(el('span', 'pk-dim', `checked ${hm(now.fetched)}`));
   root.appendChild(head);
+  const rate = el('div', 'pk-rate'); rate.setAttribute('aria-live', 'off'); root.appendChild(rate);
 
   if (!call) {
     root.appendChild(el('div', 'pk-note', 'This server has not fetched its PSK Reporter places yet — they are asked for a few minutes after reporting starts, then hourly.'));
-    return;
+    return rate;
   }
   // ── gaps in the history (trends across a gap are less sure)
   const times = (hist?.snaps ?? []).map((s) => snapTime(s));
@@ -218,10 +244,12 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   }
   root.appendChild(ov);
 
-  // ── every band
+  // ── every band (★★ 12-10 exactly the bands this server reports, when it says which)
+  const rb = reportBands(now);
   const bands = gridBands(now, hist, nowSec);
+  if (bands.length || rb) root.appendChild(el('h3', '', 'BY BAND'));
+  if (rb) root.appendChild(el('div', 'pk-note', reportBandsLine(rb)));
   if (bands.length) {
-    root.appendChild(el('h3', '', 'BY BAND'));
     const grid = el('div', 'pk-bands');
     for (const b of bands) {
       const card = el('div', 'pk-card');
@@ -242,7 +270,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
 
   // ── WSPR (wspr.live), when there is any
   const ws = r?.wspr;
-  const wb = Object.keys(ws?.bands ?? {}).filter(isBand).sort(bandOrder);
+  const wb = Object.keys(ws?.bands ?? {}).filter((b) => isBand(b) && (!rb || rb.includes(b))).sort(bandOrder);
   if (ws && wb.length) {
     root.appendChild(el('h3', '', 'WSPR — WSPR.LIVE, LAST 24 HOURS'));
     const grid = el('div', 'pk-bands');
@@ -273,4 +301,5 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   if (!psk || (!Object.keys(psk.bands ?? {}).length && !psk.all)) notes.unshift(`${call} is not in PSK Reporter’s top ${TOP_LISTED} on any band right now.`);
   for (const n of notes) root.appendChild(el('div', 'pk-note', n));
   root.appendChild(el('div', 'pk-note', `Sources: PSK Reporter’s statistics page and wspr.live, read hourly by the VibeSDR directory. History: one snapshot an hour, kept on this server.`));
+  return rate;
 }

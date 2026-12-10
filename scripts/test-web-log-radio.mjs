@@ -55,7 +55,8 @@ for (let i = 0; i < 6; i++) item(n++, 'navtex', A, `navtex A${i}`);
 for (let i = 0; i < 4; i++) item(n++, 'navtex', B, `navtex B${i}`);
 item(n++, 'navtex', '', 'navtex OLD');                 // ★ an older build's line: no radio
 item(n++, 'fctlm', `${A},${B}`, 'funcube day both');  // ★ the shared day log both radios wrote
-for (let i = 0; i < 3; i++) item(n++, 'ft8', A, `ft8 A${i}`);
+// ★★ 12-10 SSTV (was FT8): an ft8 item is a spot summary card now — AMATEUR SPOTS' history, never a row (?nosum=1)
+for (let i = 0; i < 3; i++) item(n++, 'sstv', A, `sstv A${i}`);
 fs.writeFileSync(path.join(gdir, 'index.jsonl'), index);
 
 // ── the station store: today's day file (vibe_station_store.h Hdr/Rec), bits from <gallery>/radios.idx ──
@@ -109,8 +110,8 @@ try {
      `radio=VHF: its 4 NAVTEX + the shared log + the old one (${onlyB.total})`);
   const nvA = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25&kind=navtex&radio=${A}`).then((r) => r.json());
   ok(nvA.total === 7, `NAVTEX + radio=HF: 6 + the old one (${nvA.total})`);
-  const ft8 = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25&kind=ft8`).then((r) => r.json());
-  ok((ft8.radios || []).length === 1, 'FT8 (one radio wrote it): one radio listed');
+  const ft8 = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25&kind=sstv`).then((r) => r.json());
+  ok((ft8.radios || []).length === 1, 'SSTV (one radio wrote it): one radio listed');
   const junk = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25&radio=%3Cscript%3E`).then((r) => r.json());
   ok(junk.total === 15 && junk.radio === undefined, 'a junk radio= is dropped (every item)');
   const st = await fetch(`${H}/vibeserver/stations.json?window=24h`).then((r) => r.json());
@@ -151,9 +152,9 @@ try {
   s = await until((x) => x.rows === 6);
   ok(s.rows === 6 && !/navtex A/.test(s.titles) && /navtex OLD/.test(s.titles) && /funcube day both/.test(s.titles), `VHF discone: 6 rows, none of HF's (${s.titles})`);
   ok(/VHF discone · 5\*/.test(s.chips || ''), 'its chip is on');
-  await ev(`document.querySelector('#galFilter [data-kind="ft8"]').click()`);
+  await ev(`document.querySelector('#galFilter [data-kind="sstv"]').click()`);
   s = await until((x) => x.chips === null && x.rows === 3);
-  ok(s.chips === null && s.rows === 3, `★ FT8 (only HF wrote it): no radio row, and the pick fell back to ALL (${s.rows} rows)`);
+  ok(s.chips === null && s.rows === 3, `★ SSTV (only HF wrote it): no radio row, and the pick fell back to ALL (${s.rows} rows)`);
   await ev(`document.querySelector('#galFilter [data-kind=""]').click()`);
   s = await until((x) => x.rows === 15);
   ok(s.rows === 15 && /ALL RADIOS\*/.test(s.chips || ''), 'ALL again: every item, ALL RADIOS on');

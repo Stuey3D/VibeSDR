@@ -2,7 +2,7 @@
 // FUNCUBE, ORBCOMM, SONDES, VOR, BALLOONS… "this server will never have"). src/utils/galleryPager.ts, both clients.
 //   node --no-warnings scripts/test_gallery_kinds.ts
 import { readFileSync } from 'node:fs';
-import { galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, GALLERY_KIND_GROUPS } from '../src/utils/galleryPager.ts';
+import { galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, GALLERY_KIND_GROUPS, galleryLessSums } from '../src/utils/galleryPager.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -23,8 +23,22 @@ ok(galleryKindKeep('wefax', ks) === 'wefax' && galleryKindKeep('lrpt', ks) === '
 const app = readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
 ok(/KINDS\.filter\(\(k\) => galleryKindShown\(k\.id, kinds\)\)/.test(app) && /galleryKindKeep\(kind, ks\)/.test(app), 'app: filtered keys, fallback to ALL');
 const web = readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');
-ok(/galleryKindShown\(id, ks\)/.test(web) && /galleryKindKeep\(galKind, ks\)/.test(web), 'web: filtered keys, fallback to ALL');
+ok(/galleryKindShown\(id, ks, galSumOk\)/.test(web) && /galleryKindKeep\(galKind, ks, galSumOk\)/.test(web), 'web: filtered keys (AMATEUR SPOTS counting), fallback to ALL');
 ok(/dataset\.label/.test(web), "web: the footer and the clean-up's words read the key's own word, never its count");
+
+// ★★ 12-10 AMATEUR SPOTS (the web): with nosum the ft8 key counts every spot summary card ("s") — ft8, cw, psk, rttyskim —
+//    and cw / psk only their text runs; without (the app, an older server) nothing changes
+{
+  const k2 = galleryKindsOf({ ft8: { n: 40, b: 1, s: 40 }, cw: { n: 12, b: 1, s: 10 }, psk: { n: 3, b: 1, s: 3 }, rttyskim: { n: 5, b: 1, s: 5 }, rtty: { n: 234, b: 1 } });
+  ok(!!k2 && k2.cw.s === 10 && k2.rtty.s === undefined, '"s" kept (and absent where there are none)');
+  ok(galleryKindCount('ft8', k2, true) === 58, 'AMATEUR SPOTS: 40 + 10 + 3 + 5 summary cards');
+  ok(galleryKindCount('cw', k2, true) === 2 && !galleryKindShown('psk', k2, true), 'CW: its 2 text runs; PSK with only summaries: hidden');
+  ok(galleryKindCount('rtty', k2, true) === 234, 'the weather RTTY key: unchanged');
+  ok(galleryKindCount('ft8', k2) === 40 && galleryKindCount('cw', k2) === 12, 'without nosum (the app): as before');
+  ok(galleryKindCount('ft8', ks, true) === 0 && galleryKindCount('cw', ks, true) === 5, 'an older server (no "s"): as before');
+  const lj = galleryLessSums({ count: 300, kinds: k2 });
+  ok(lj.count === 242 && lj.kinds!.cw.n === 2 && lj.kinds!.rtty.n === 234, 'the footer\'s counts without the summary cards');
+}
 
 console.log(`\ntest_gallery_kinds: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

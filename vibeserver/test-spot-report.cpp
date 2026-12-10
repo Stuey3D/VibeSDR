@@ -536,6 +536,51 @@ int main() {
             c.on = false; rp.configure(c);
             CHECK(rp.ranksHistoryJson() == "{\"on\":false}", "reporting off: no history shown");
         }
+        {   // ★★ 12-10 the bands background decoding reports: in ranks.json, low → high; joined across processes by status line
+            Reporter rp; rp.setClock([&] { return now; }); rp.setStatusDir(dir);
+            c.on = true; rp.configure(c);
+            CHECK(rp.ranksJson().find("reportBands") == std::string::npos, "nobody has said which bands: no reportBands (an older server's answer)");
+            rp.setReportBands({"40m", "2200m", "80m", "40m", "nonsense"});
+            CHECK(rp.ranksJson().find("\"reportBands\":[\"2200m\",\"80m\",\"40m\"]") != std::string::npos, "the reported bands, low to high, once each");
+            CHECK(bgDecoderReports("spots-band") && bgDecoderReports("cw-skim-48") && bgDecoderReports("ft8") && !bgDecoderReports("navtex") && !bgDecoderReports("wefax"),
+                  "only the decoders that feed PSK Reporter count");
+            {   // another radio process's status line (the RSP on the same box) adds its bands
+                FILE* f = std::fopen((dir + "/spotreport-999999.json").c_str(), "w");
+                std::fputs("{\"on\":true,\"reportBands\":[\"630m\",\"30m\"]}", f); std::fclose(f);
+            }
+            CHECK(rp.ranksJson().find("\"reportBands\":[\"2200m\",\"630m\",\"80m\",\"40m\",\"30m\"]") != std::string::npos, "…joined with every radio process's");
+            Reporter door; door.setClock([&] { return now; }); door.setPeerDir(dir); door.configure(c);
+            CHECK(door.ranksJson().find("\"reportBands\":[\"2200m\",\"630m\",\"80m\",\"40m\",\"30m\"]") != std::string::npos, "the front door (sends nothing) reads the radios'");
+            rp.setReportBands({});
+            CHECK(rp.ranksJson().find("\"reportBands\":[\"630m\",\"30m\"]") != std::string::npos, "a radio whose background decoding reports nothing adds none");
+            std::remove((dir + "/spotreport-999999.json").c_str());
+        }
+        {   // ★★ 12-10 "currently sending": reports a minute by mode over the whole batches of the last 20 minutes
+            Reporter rp; long t = 1'950'000'000; rp.setClock([&] { return t; });
+            rp.setUdp([](const std::string&, int, const std::vector<uint8_t>&, std::string&) { return true; });
+            c.on = true; rp.configure(c);
+            int seq = 0;
+            auto spots = [&](const char* mode, int n, double hz) {
+                for (int i = 0; i < n; ++i, ++seq) {
+                    Spot x; x.mode = mode; x.rfHz = hz; x.slotUtc = t;
+                    x.call = std::string("G4") + char('A' + seq / 676 % 26) + char('A' + seq / 26 % 26) + char('A' + seq % 26);
+                    rp.note(x);
+                }
+            };
+            CHECK(rp.rateJson() == "{\"on\":true,\"total\":0.0,\"modes\":{},\"windowMin\":20}", "nothing sent yet: 0, no modes");
+            spots("FT8", 10, 7074500); rp.flushNow();
+            CHECK(rp.rateJson().find("\"total\":2.0,\"modes\":{\"FT8\":2.0}") != std::string::npos, "one batch: its reports over five minutes (10 → 2.0/min)");
+            t += 300; spots("FT8", 20, 7074500); rp.flushNow();
+            t += 300; spots("FT8", 10, 14074500); spots("CW", 5, 7020000); rp.flushNow();
+            CHECK(rp.rateJson().find("\"total\":3.5,\"modes\":{\"CW\":0.5,\"FT8\":3.0}") != std::string::npos,
+                  "three batches: the reports after the first over the ten minutes they span (FT8 30 → 3.0/min, CW 5 → 0.5)");
+            t += 300; rp.flushNow();
+            CHECK(rp.rateJson().find("\"FT8\":2.0") != std::string::npos && rp.rateJson().find("\"CW\":0.3") != std::string::npos, "an empty batch counts as 0 sent (the rate falls)");
+            t += 30 * 60;
+            CHECK(rp.rateJson().find("\"total\":0.0") != std::string::npos, "nothing in the last 20 minutes: 0");
+            c.on = false; rp.configure(c);
+            CHECK(rp.rateJson() == "{\"on\":false}", "reporting off: no rate");
+        }
         {   // ★ bounded: 49 hours, kRankHistMax entries
             Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; });
             int n = 0; rp.setHttpGet([&](const std::string&) { return "{\"call\":\"G4ABC\",\"n\":" + std::to_string(n++) + "}"; });

@@ -300,6 +300,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
 #include "vibe_gallery_rotate.h"    // ★★ b101 a picture turned for viewing (?rot=90|180|270)
+#include "vibe_spot_history.h"       // ★★ 12-10 the AMATEUR SPOTS tab (live readout + hourly history)
 #include "vibe_gallery_shift.h"     // ★★ b101 a WEFAX chart shifted / straightened for viewing (?shift=&slant=)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
@@ -35496,7 +35497,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   if (q == "good") need |= S::kGreen;
                   else if (q == "moderate") { need |= S::kAmber; none |= S::kGreen; }
                   else if (q == "poor") { need |= S::kSnr; none |= S::kAmber; }
-                  if (queryParam(reqLine, "clean") == "1") none |= S::kOurs; }
+                  if (queryParam(reqLine, "clean") == "1") none |= S::kOurs;
+                  if (queryParam(reqLine, "nosum") == "1") none |= S::kSpotSum; }
                 int64_t until = std::atoll(queryParam(reqLine, "until").c_str());
                 const bool dry = queryParam(reqLine, "dry") == "1";
                 // ★★ b101 the DX key and the search narrow DELETE ALL SHOWN exactly as they narrow the list
@@ -35613,6 +35615,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 reply("200 OK", "application/json", vibe::spotreport::Reporter::shared().ranksHistoryJson());
                 return;
             }
+            /* ★★ 12-10 "CURRENTLY SENDING" — reports a minute to PSK Reporter by mode, every radio together (a few small
+             *  status files read; the tab asks every 10 s at most, only while it is open and the page is visible). */
+            if (path == "/vibeserver/gallery/pskr-rate.json") {
+                reply("200 OK", "application/json", vibe::spotreport::Reporter::shared().rateJson());
+                return;
+            }
+            /* ★★ 12-10 AMATEUR SPOTS (vibe_spot_history.h): what the server is DECODING now — spots a minute and countries by
+             *  mode over the last 10 minutes, every radio's shared window (cached 5 s; the tab asks every 10 s at most, open +
+             *  visible only) — and the HOURLY HISTORY from the summary cards' titles (?since= the gallery's time range). */
+            if (path == "/vibeserver/gallery/spots-live.json") {
+                reply("200 OK", "application/json", vibe::spothistory::liveJson(g));
+                return;
+            }
+            if (path == "/vibeserver/gallery/spots-history.json") {
+                long since = std::max(0L, std::atol(qv("since").c_str()));
+                if (since > 400L * 86400) since = 0;
+                reply("200 OK", "application/json", vibe::spothistory::historyJson(g, since));
+                return;
+            }
             /* ★★ b101 LIVE NOW (vibe_gallery_live.h): the items being received right now — this process's, and (not asked with
              *  ?local=1 — that is how the other processes ask) every other radio process's on the machine, each with the
              *  route to its radio ("via"). {"live":true,"items":[…],"max":M} + "watching" (the box's viewers) for the owner only:
@@ -35665,12 +35686,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   if (q == "good") need |= S::kGreen;
                   else if (q == "moderate") { need |= S::kAmber; none |= S::kGreen; }
                   else if (q == "poor") { need |= S::kSnr; none |= S::kAmber; }
-                  if (qv("clean") == "1") none |= S::kOurs; }
+                  if (qv("clean") == "1") none |= S::kOurs;
+                  if (qv("nosum") == "1") none |= S::kSpotSum; }   // ★★ 12-10 AMATEUR SPOTS: the summary cards are its history, not rows
                 // ★★ b101 ?dx=<km> &find=<words> &sort=dx — the DX key, the search, furthest first (galleryViewOf)
                 std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none,
                                            galleryViewOf(qv("dx"), qv("find"), qv("sort")));
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
-                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,\"al\":true,");   // ★★ b101 rot: ?rot= on a picture; al: ?shift=&slant= on a WEFAX chart
+                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,\"rot\":true,\"al\":true,\"sum\":true,");   // ★★ b101 rot: ?rot= on a picture; al: ?shift=&slant= on a WEFAX chart
                 // ★★ b101 LIVE NOW: this server streams items being received ("live":true — the clients draw the row only
                 //    then; an older server says nothing and shows nothing new) and how many there are now — the landing's
                 //    GALLERY caption reads it from the one request it already makes ("· 2 live now"), never a new poll.
@@ -45535,6 +45557,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
         vibe::bg::Config cfg = bgEffectiveCfg();   // ★★★ rx888-everything: the whole-HF plan when its tick is on (else the owner's)
+        /* ★★ 12-10 the bands this radio's background decoding REPORTS to PSK Reporter (the gallery's PSK REPORTER tab shows
+         *  exactly those): every VFO of every profile whose decoder feeds PSK Reporter, by the band its frequency is in.
+         *  Background decoding off (or a radio that cannot run it): none. Unchanged = nothing written. */
+        {
+            std::vector<std::string> rb;
+            if (cfg.on && !audioRadio())
+                for (const auto& p : cfg.profiles) {
+                    if (p.isWhole()) continue;
+                    for (const auto& v : p.vfos) {
+                        if (!vibe::spotreport::bgDecoderReports(v.dec)) continue;
+                        const char* b = vibe::spotreport::bandOf(v.hz);
+                        if (*b) rb.emplace_back(b);
+                    }
+                }
+            vibe::spotreport::Reporter::shared().setReportBands(std::move(rb));
+        }
         /* ★★★ KEPT-RUNNING ADS-B OWNS THE IDLE RADIO, NOT BACKGROUND DECODING (V12, 2026-10-24). Both want the radio when
          *  nobody is here, and they cannot share it: ADS-B takes the whole capture on 1090 MHz, where no profile's VFO can
          *  be. The owner who ticked "keep ADS-B running" has said what the idle radio is FOR, more specifically than a
@@ -50993,6 +51031,7 @@ void LocalSdrShim::setSpotReportFetcher(std::function<std::string(const std::str
     vibe::spotreport::Reporter::shared().setHttpGet(std::move(fn));
 }
 void LocalSdrShim::setSpotReportDataDir(const std::string& dir) { vibe::spotreport::Reporter::shared().setDataDir(dir); }
+void LocalSdrShim::setSpotReportPeerDir(const std::string& dir) { vibe::spotreport::Reporter::shared().setPeerDir(dir); }
 void LocalSdrShim::setDmrIdLookup(bool on, std::function<std::string(const std::string& url)> fetch) {
     auto& d = vibe::dmrid::Lookup::shared();
     if (fetch) d.setFetcher(std::move(fetch));
