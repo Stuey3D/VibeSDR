@@ -163,7 +163,9 @@ export function overall(r: RanksBody | undefined, m: Measure): { rank: number | 
   const psk = r?.psk;
   // ★ a directory that sends the No. 50 bars (12-10) also sends the overall row whenever we are in it: its absence then
   //   means NOT in the overall top 50 (the tab shows the bar), never "use a band instead"
-  if (psk?.all || psk?.top50) {
+  /* ★★ 12-10 an EMPTY top50 ({}: the directory's code is new but its last fetch from PSK Reporter was older) is not the
+   *  overall row — it read as "Not in the top 50" while Stuart was No. 38 by countries */
+  if (psk?.all || (psk?.top50 && Object.keys(psk.top50).length)) {
     const x = psk.all?.[m], n = psk.all?.[m === 'reports' ? 'reportsN' : 'countriesN'];
     return { rank: okRank(x) ? x : null, n: okCount(n) ? n : null, band: null, fromAll: true };
   }

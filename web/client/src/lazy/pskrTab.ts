@@ -51,6 +51,10 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 /** ★ a time in the 24 h window: "15:50", or "15:50 yesterday" (the window spans two days — a bare time is ambiguous) */
 let nowRef = 0;
+/** ★★ 12-10 when this server's own "sent" count starts (it restarts with the server): "in 24 h" only when it really covers
+ *  24 h, else "since 21:00" — the count is never passed off as a day's (Stuart: "I'd rather it said nothing than lie"). */
+let sentSince = 0;
+const sentWhen = () => (sentSince && nowRef - sentSince < 23.5 * 3600 ? `since ${when(sentSince)}` : 'in 24 h');
 const when = (t: number) => hm(t) + (new Date(t * 1000).toDateString() !== new Date((nowRef || t) * 1000).toDateString() ? ' yesterday' : '');
 /** ★ held since before the history's window: "all 24 h", never "24 h 25 min" */
 const heldWords = (sec: number) => (sec >= DAY ? 'all 24 h' : fmtDur(sec));
@@ -127,7 +131,7 @@ function dayEl(pts: Pt[]): HTMLElement | null {
 /** The No. 50 bar and our own figure: "No. 50: 9,800 reports · you: 4,210 sent in 24 h · 5,590 short". */
 function shortEl(m: Measure, bar: number | undefined, you: number | undefined, listedAt: number | null): HTMLElement {
   const s = shortOf(bar, you);
-  const youW = m === 'reports' ? `you: ${fmtN(you ?? 0)} sent in 24 h` : `you: ${fmtN(you ?? 0)}`;
+  const youW = m === 'reports' ? `you: ${fmtN(you ?? 0)} sent ${sentWhen()}` : `you: ${fmtN(you ?? 0)} ${sentWhen()}`;
   if (!s && !(you && you > 0)) {   // ★★ 12-10 a band this server reports but heard nothing on, and no bar to show
     const e = el('div', 'pk-short', m === 'reports' ? 'No reports in 24 h' : 'No countries in 24 h');
     e.title = `Not in PSK Reporter’s top ${TOP_LISTED}`;
@@ -202,6 +206,7 @@ export function startRate(box: HTMLElement, get: () => Promise<RateAnswer | null
 export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: RanksHistory | null, nowSec: number): HTMLElement {
   ensureCss();
   nowRef = nowSec;
+  sentSince = Number(now?.sent?.since) || 0;
   host.innerHTML = '';
   const root = el('div'); root.id = 'pskrTab'; host.appendChild(root);
   const call = (now?.call || hist?.call || '').toUpperCase();
