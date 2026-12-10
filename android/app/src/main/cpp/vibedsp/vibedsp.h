@@ -184,9 +184,14 @@ public:
          *  ZOOM VIEW's channel: without it the zero-phase filter's anti-causal half wraps onto the kept tail of each block,
          *  and at a deep zoom (5–20 kHz views: 32–128-bin channels) a strong signal just outside the view came through as
          *  a skirt across it at −54…−58 dBc (test_view_channel). Causal: −90 dBc or better. A pure delay (chanBins/8
-         *  samples): same magnitude, same placement, one complex multiply a bin. The listeners' AUDIO channels leave it
-         *  off — they are exactly as they were. */
-        bool causal = false;
+         *  samples): same magnitude, same placement, one complex multiply a bin.
+         *  ★★★ 12-10 ON FOR EVERY CHANNEL (was: zoom views only — "the listeners' AUDIO channels leave it off"). The RX888 on
+         *  MW: a 1318.36 Hz comb (= fs/hop, the block rate) up to +50 dB in the audio of EMPTY channels (Stuart's 819/855/864
+         *  kHz recordings; it moved to exactly 2636.7 Hz at 129.6 MS/s). Offline (scratchpad comb harness, a carrier on every
+         *  MW channel, 819 empty): zero-phase 1318 +25.8 dB, 3955 +30.3, the whole floor +21; causal 3.5 / 5.9 / 7.6 — the
+         *  noise. Strong stations OUTSIDE the channel wrap in at every join; noise alone never showed it. The delay is N/(8·fs)
+         *  whatever the width (126 µs at 32.4 MS/s), so every channel stays aligned with every other. */
+        bool causal = true;
     };
 
     /** One channel taken from a transformed block.

@@ -157,8 +157,8 @@ int Channelizer::extract(const cf32* bins, int centreBin, int chanBins, cf32* ou
      *  much; a sixteenth's (Band spots' slice, flat over 7/8 of its rate) left block-rate spurs and images at −56…−63 dB
      *  (test-band-slice). So for any narrower roll-off the response is DELAYED by half the overlap — a linear phase,
      *  e^(−j2π·k·d/chanBins), d = chanBins/(2·OVERLAP_DIV) — and both halves land inside the discarded head. Cost: one
-     *  complex multiply a bin (cached per size), and d output samples of constant latency (1.7 ms at 75 kHz). The
-     *  listeners' channels (a quarter) are left exactly as they were. */
+     *  complex multiply a bin (cached per size), and d output samples of constant latency (1.7 ms at 75 kHz). ★★★ 12-10 every
+     *  channel asks for it now (ExtractCtx::causal defaults true — the RX888 MW block-rate comb, see vibedsp.h). */
     // ★★★ beta98 …and a quarter's roll-off too when the caller asks (ExtractCtx::causal — the zoom VIEWS): "short enough not
     //     to matter much" was −54 dBc of a strong signal just outside a deep-zoom view, smeared across the picture.
     if (taperDiv != 4 || ctx.causal) {
