@@ -37,6 +37,7 @@ export interface TefRds {
 }
 import { lazyModule } from './lazy/lazyModule';
 import { syncReads } from './deckStatus';
+import { edgeDockSet, wireEdgeDock } from './healthTuck';
 
 export interface TefHost {
   tune: (hz: number) => void;
@@ -342,6 +343,13 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .wide{grid-column:1/-1}
 #tefView .tefRds .np .v{color:var(--tef-np,var(--tef-rt,var(--btn-text)))}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
+#tefView .tefRdsDock{position:absolute;top:8px;right:0;bottom:8px;width:min(94%,820px);z-index:6}
+#tefView .tefRdsDock .hCard{height:100%;box-sizing:border-box;background:rgba(8,6,1,.95);cursor:default}
+#tefView .tefRdsDock .hBody{flex:1;min-width:0;display:flex;padding:4px 0}
+#tefView .tefRdsDock .tefRdsSec{height:auto;flex:1;min-height:0}
+#tefView .tefRdsDock .tefLogo{height:auto;max-height:100%;width:clamp(110px,20vw,200px)}
+#tefView .tefRdsDock .hTab{top:calc(50% - 30px);height:60px;width:calc(50px + env(safe-area-inset-right,0px))}
+#tefView .tefRdsDock .hTab img{width:38px;background:#fff;padding:1px 2px;border-radius:2px}
 `;
 
 function btn(label: string, on: () => void, title?: string): HTMLButtonElement {
@@ -354,7 +362,7 @@ function btn(label: string, on: () => void, title?: string): HTMLButtonElement {
 
 let ui: {
   logo: HTMLImageElement; why: HTMLElement;
-  rdsGrid: HTMLElement;
+  rdsGrid: HTMLElement; rdsSec: HTMLElement;
 } | null = null;
 
 function build(parent: HTMLElement) {
@@ -374,10 +382,12 @@ function build(parent: HTMLElement) {
   rdsSec.append(rdsGrid, logo);
   root.append(dial, sa, why, rdsSec);
   parent.appendChild(root);
-  ui = { logo, why, rdsGrid };
+  ui = { logo, why, rdsGrid, rdsSec };
   tefLogoWant = '';   // a new <img>: the next paint loads it
   wireDial(dial);
   window.addEventListener('resize', layout);
+  mqShort?.addEventListener?.('change', placeRds);
+  placeRds();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) startLoop(); });
 }
 
@@ -410,6 +420,38 @@ function fitAboveDeck() {
 /** ★ The analyser needs a desktop-sized WINDOW (width and height) — dropped where there is no room. ★★ 12-08 KEPT OFF PHONES
  *  on purpose (Stuart: with it, a phone has to scroll to reach the advanced RDS). Where it shows it FLEXES into the space
  *  the rest leaves, so a desktop window holds it all on one page. */
+/* ★★ 12-10 (Stuart) A SHORT, WIDE WINDOW — a phone on its side, or a desktop browser made tiny: the details panel no longer
+ *  sits under the dial (you could not scroll down to it: every touch landed on the dial and RETUNED). The dial keeps centre
+ *  stage, and the RDS block lives in a side card — the edge dock the server-health pill and the map's chips use, its tab
+ *  wearing the RDS mark. Open, it slides over the dial; › or a flick tucks it back to the tab. Tucked by default.
+ *  The window decides, never the device: a taller window puts the block back under the dial. */
+const mqShort = typeof matchMedia === 'function' ? matchMedia('(max-height:500px) and (min-aspect-ratio:4/3)') : null;
+let rdsDock: HTMLElement | null = null;
+function placeRds() {
+  if (!root || !ui) return;
+  const sec = ui.rdsSec;
+  if (mqShort?.matches) {
+    if (!rdsDock) {
+      const d = el('div', 'edgeDock tefRdsDock');
+      d.dataset.gpskip = '';
+      d.innerHTML = '<div class="hCard"><button type="button" class="hTuck" aria-label="Hide the RDS details" title="Tuck away">\u203a</button>'
+        + '<div class="hBody"></div></div><button type="button" class="hTab" aria-label="Show the RDS details" title="RDS details">'
+        + '<img alt="RDS"><span class="hTabChev" aria-hidden="true">\u2039</span></button>';
+      d.querySelector('img')!.src = (document.getElementById('vtsRds') as HTMLImageElement | null)?.src ?? '';
+      wireEdgeDock(d, 'right', () => edgeDockSet(d, false), () => edgeDockSet(d, true));
+      edgeDockSet(d, false);
+      rdsDock = d;
+    }
+    if (rdsDock.parentElement !== root) root.append(rdsDock);
+    const body = rdsDock.querySelector<HTMLElement>('.hBody')!;
+    if (sec.parentElement !== body) body.append(sec);
+  } else if (sec.parentElement !== root) {
+    rdsDock?.remove();
+    if (rdsDock) edgeDockSet(rdsDock, false);
+    root.append(sec);
+  }
+}
+
 function layout() {
   fitAboveDeck();
   // ★ 12-08 (Stuart: maximised the window, then "the whole layout shifted" on the next tune) — the deck settles into its new
@@ -594,7 +636,16 @@ const mqPhone = typeof matchMedia === 'function' ? matchMedia('(max-width:640px)
 const tefMq = lazyModule(() => import('./lazy/tefMarquee'), 'the RDS ticker');
 const scrollLong = (g: HTMLElement) => { if (mqPhone?.matches) tefMq.need(renderRds)?.scrollLong(g, el); };
 
+/* ★★ 12-10 (Stuart, phone video): the details panel SNAPPED BACK TO THE TOP a second after you scrolled it to PI / PTY / ECC.
+ *  Every RDS update empties the grid and rebuilds it, and the phone ticker (scrollLong) measures the half-built grid — a
+ *  layout with only the PS / RT rows, so the browser clamps the panel's scroll to 0. Keep the reader where they were. */
 function renderRds() {
+  if (!ui) return;
+  const g = ui.rdsGrid, top = g.scrollTop;
+  try { renderRdsRows(); } finally { if (top && g.scrollTop !== top) g.scrollTop = top; }
+}
+
+function renderRdsRows() {
   if (!ui || !st) return;
   const g = ui.rdsGrid;
   g.textContent = '';
