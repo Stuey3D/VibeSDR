@@ -32,7 +32,7 @@ const P = (ids, screen, engine) => ({ ids, status: 'ports', screen, engine });
 const N = (ids, why) => ({ ids, status: 'not', why });
 const TABLE = [
   // ── Pocket / Linux machine maintenance: the phone IS the machine and has its own screens for these ──
-  N(['tefPort', 'tefAudioPick', 'tefAudio', 'tefLiveVol', 'tefInput', 'tefMixerVal', 'tefTuneTo', 'tefDeemph', 'tefAgc', 'tefTuneLock', 'tefModeAuto', 'tefModeManual', 'tefLevelMode', 'tefLevelCal', 'tefClipGuard'], 'a TEF6686 receiver (b103): a USB serial port + a soundcard line-in on a Linux/Mac server; Android has no TEF driver'),
+  N(['tefPort', 'tefAudioPick', 'tefAudio', 'tefLiveVol', 'tefInput', 'tefMixerVal', 'tefTuneTo', 'tefDeemph', 'tefAgc', 'tefTuneLock', 'tefModeAuto', 'tefModeManual', 'tefLevelRanges', 'tefLevelMode', 'tefLevelCal', 'tefClipGuard'], 'a TEF6686 receiver (b103): a USB serial port + a soundcard line-in on a Linux/Mac server; Android has no TEF driver'),
   N(['claimPass', 'claimPass2', 'claimPin', 'pass', 'adminLapsePass'], 'the Setup page\'s own sign-in and first-run claim; the phone\'s screen is on the device itself'),
   // ★★★ beta96 b96-serverchoice: the one-time SETUP CODE sign-in (vibe_setup_code.h) — the page's door for setting a TV / phone up from
   //     another device; on the device itself the phone's screen IS the setup (and sets the admin password and remote access there).

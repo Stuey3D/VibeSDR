@@ -2081,15 +2081,19 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <label class="tefModeOpt"><input type="radio" name="tefModeSel" id="tefModeManual" value="manual">
             <span><b>MANUAL SETUP</b><br><span class="hint" style="margin:0">Tune one station and set the level by ear with the
             meters &mdash; for a receiver you never use on FM (MW only, say).</span></span></label></div>
-        <input type="hidden" id="tefLevelMode"><input type="hidden" id="tefLevelCal">
+        <input type="hidden" id="tefLevelMode"><input type="hidden" id="tefLevelCal"><input type="hidden" id="tefLevelRanges">
         <div id="tefAutoBox">
           <div class="hint" id="tefAutoWhy"></div>
+          <!-- ★★ 12-10 its OWN ranges (Stuart: it swept OIRT because the DX Log has it ticked — dead in the UK, far too long).
+               Saved as tefLevelRanges; the DX Log's ticks are never changed. Default: the main band only. -->
+          <div id="tefAutoRanges" style="display:flex;gap:6px 16px;flex-wrap:wrap;margin:6px 0"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button type="button" class="ghost" id="tefAutoGo">RUN AUTO SETUP</button>
-            <button type="button" class="ghost" id="tefAutoStop" hidden>CANCEL</button></div>
-          <div class="hint" id="tefAutoNote">The receiver steps through every FM range ticked under <b>DX Log</b> (the main band if none),
-            stays a few seconds on each station it finds and listens to its audio. It takes a few minutes; anybody listening
-            is moved with the receiver and locked out until it ends, and the dial then goes back where it was.</div>
+            <button type="button" id="tefAutoStop" hidden style="background:transparent;border:1px solid var(--bad);color:var(--bad);font-weight:700">&#9632; STOP</button>
+            <span class="hint" id="tefAutoEst" style="margin:0"></span></div>
+          <div class="hint" id="tefAutoNote">The receiver steps through the ranges ticked here (the DX Log keeps its own), stays a
+            few seconds on each station it finds and listens to its audio. Anybody listening is moved with the receiver and
+            locked out until it ends, and the dial then goes back where it was. STOP leaves the level as it was.</div>
           <div id="tefAutoProg" hidden style="margin:8px 0">
             <div class="tefMtr" style="height:8px"><div id="tefAutoBar" class="tefBar" style="background:var(--amber)"></div></div>
             <div id="tefAutoLine" style="margin:6px 0;font-variant-numeric:tabular-nums"></div>
@@ -8875,8 +8879,39 @@ async function tefLevelPoll() {
     }
   } finally { tefLvlPolling = false; }
 }
+/* ★★ 12-10 the auto setup's own ranges: one tick per FM range, the main band by default, with what it costs. */
+function tefRangesWanted() {
+  const v = ($("tefLevelRanges").value || "").split(",").filter(Boolean);
+  return v.length ? v : ["fm"];
+}
+function tefRangesPaint(j) {
+  const box = $("tefAutoRanges"), rs = (j && j.ranges) || [];
+  if (!rs.length) { box.hidden = true; $("tefAutoEst").textContent = ""; return; }
+  box.hidden = false;
+  const want = tefRangesWanted();
+  const key = rs.map((r) => r.id).join(",");
+  if (box.dataset.k !== key) {
+    box.dataset.k = key;
+    box.innerHTML = rs.map((r) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:0">`
+      + `<input type="checkbox" name="tefAutoRange" value="${tefEsc(r.id)}" style="width:16px;height:16px;accent-color:var(--amber)"> ${tefEsc(r.name)}</label>`).join("");
+    for (const c of box.querySelectorAll('input[name="tefAutoRange"]')) {
+      c.checked = want.includes(c.value);
+      c.addEventListener("change", () => {
+        const on = [...box.querySelectorAll('input[name="tefAutoRange"]')].filter((x) => x.checked).map((x) => x.value);
+        $("tefLevelRanges").value = on.join(",");
+        tefRangesPaint(tefRangesPaint.last);
+      });
+    }
+  }
+  tefRangesPaint.last = j;
+  const on = [...box.querySelectorAll('input[name="tefAutoRange"]')].filter((x) => x.checked).map((x) => x.value);
+  const secs = rs.filter((r) => on.includes(r.id)).reduce((a, r) => a + (r.estSecs || 0), 0);
+  $("tefAutoEst").textContent = !on.length ? "Tick at least one range." : `About ${Math.max(1, Math.round(secs / 60))} min for what is ticked.`;
+  $("tefAutoGo").disabled = !on.length;
+}
 function tefLevelPaint(j) {
   const why = $("tefAutoWhy"), go = $("tefAutoGo"), stop = $("tefAutoStop");
+  tefRangesPaint(j);
   const say = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
   if (!j || !j.running) {
     say(why, `<span style="color:var(--warn)">The receiver is not running yet.</span> Save radio settings first &mdash; the auto setup and the protection run on the running receiver.`);
@@ -8902,6 +8937,7 @@ function tefLevelPaint(j) {
   }
   stop.hidden = !sc.running;
   $("tefAutoProg").hidden = !sc.running;
+  for (const c of document.querySelectorAll('#tefAutoRanges input[name="tefAutoRange"]')) c.disabled = !!sc.running;   // ★ a run's ranges are fixed
   if (sc.running) {
     $("tefAutoBar").style.width = (sc.total ? Math.round(sc.done / sc.total * 100) : 0) + "%";
     say($("tefAutoLine"), `Channel <b>${sc.done + 1 > sc.total ? sc.total : sc.done + 1}</b> of ${sc.total} &middot; <b>${sc.measured}</b> station${sc.measured === 1 ? "" : "s"} measured`
@@ -8946,7 +8982,7 @@ async function tefAutoStart() {
   if (j && j.listeners > 0 && !window.confirm(`${j.listeners} listener${j.listeners === 1 ? " is" : "s are"} connected.\n\nThe auto setup scans the FM band: they are moved with the receiver and locked out until it ends (a few minutes); the dial then goes back where it was.\n\nRun it now?`)) return;
   $("tefAutoGo").disabled = true;
   let r;
-  try { r = await tefAdmin("tef-autolevel", {act: "start"}, true); } catch (e) { r = {ok: false, why: "The server did not answer."}; }
+  try { r = await tefAdmin("tef-autolevel", {act: "start", ranges: tefRangesWanted().join(",")}, true); } catch (e) { r = {ok: false, why: "The server did not answer."}; }
   $("tefAutoGo").disabled = false;
   if (!r.ok) { m.dataset.h = ""; m.innerHTML = `<span style="color:var(--bad)">${tefEsc(r.why || "It did not start.")}</span>`; return; }
   $("tefAutoResult").hidden = true; tefLvlResultSeen = "";
@@ -9141,6 +9177,7 @@ function tefRender(hw, r) {
   set("tefLevelMode", r.tefLevelMode === "auto" || r.tefLevelMode === "manual" ? r.tefLevelMode : "");
   set("tefLevelCal", r.tefLevelCal || "");
   set("tefClipGuard", r.tefClipGuard !== false);
+  set("tefLevelRanges", r.tefLevelRanges || "fm");
   if (!tefRender.mode) { tefRender.mode = true; $("tefModeManual").checked = r.tefLevelMode === "manual"; $("tefModeAuto").checked = r.tefLevelMode !== "manual"; }
   tefModeShow();
   tefLevelPoll();
@@ -13762,6 +13799,7 @@ function collectRadio() {
       tefLevelMode: $("tefLevelMode").value === "auto" || $("tefLevelMode").value === "manual" ? $("tefLevelMode").value : "",
       tefLevelCal: ($("tefLevelCal").value || "").slice(0, 400),
       tefClipGuard: $("tefClipGuard").checked,
+      tefLevelRanges: ($("tefLevelRanges").value || "fm").slice(0, 32),
       icomTuneLock: $("tefTuneLock").checked,
     } : {}),
     // ★ An Icom's own settings — only for an Icom, so no other radio's config ever carries them.

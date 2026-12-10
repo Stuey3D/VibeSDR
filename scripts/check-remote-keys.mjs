@@ -120,6 +120,7 @@ const NOT_ON_ANDROID = {
   tefLevelMode: 'TEF6686 setup — no TEF driver on Android',
   tefLevelCal: 'TEF6686 setup — no TEF driver on Android',
   tefClipGuard: 'TEF6686 setup — no TEF driver on Android',
+  tefLevelRanges: 'TEF6686 setup — no TEF driver on Android',
   // the page's own doors — sign-in, first-run claim, the one-time setup code: on the phone its own screen is the setup
   claimPass: 'the first-run claim password — the phone\'s screen sets the admin password on the device itself',
   claimPass2: 'the first-run claim password, typed twice — the phone\'s screen sets it on the device',

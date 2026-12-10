@@ -881,6 +881,9 @@ struct RadioConfig {
     /** ★★ 12-10 AUDIO CLIPPING PROTECTION (on by default): a near-clip drops the capture one step, held while loud, back to
      *  the set level after a quiet minute or at once on a retune; repeat offenders noted for the admin. */
     bool tefClipGuard = true;
+    /** ★★ 12-10 the AUTO SETUP's own FM ranges (kFmRanges ids, comma-separated: "fm", "fm,ext"…), apart from the DX Log's
+     *  ticks, which it never changes. "" = the main band only (Stuart: OIRT is dead in the UK and doubled the run). */
+    std::string tefLevelRanges;
 
     /** ★★★ DISCONNECT A LISTENER WHO HAS GONE AWAY — minutes of asking for nothing. 0 = OFF, and
      *  off is the default: this is an option for a busy shared receiver, not a policy.

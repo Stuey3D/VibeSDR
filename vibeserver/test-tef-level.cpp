@@ -65,19 +65,25 @@ int main() {
         CHECK(p.loudestAfter <= kCeilingDbfs + 1e-9 && near(p.gainDb, 0.0), "rounding never lifts the loudest over the ceiling");
     }
     {   // ★ range limits, silent stations, nothing heard, no dB scale
-        Plan top = solve({S(1, "", -40), S(2, "", -38)}, 0, -10, 10, 1);
+        Plan top = solve({S(1, "", -40), S(2, "", -38), S(3, "", -39)}, 0, -10, 10, 1);
         CHECK(top.ok && top.atTop && near(top.gainDb, 10), "a quiet input stops at the card's top (and says so)");
-        CHECK(summary(top, {S(1, "", -40), S(2, "", -38)}).find("volume up") != std::string::npos, "…and tells the owner to turn the receiver up");
-        Plan bot = solve({S(1, "", -1), S(2, "", -2)}, 0, -3, 10, 1);
+        CHECK(summary(top, {S(1, "", -40), S(2, "", -38), S(3, "", -39)}).find("volume up") != std::string::npos, "…and tells the owner to turn the receiver up");
+        Plan bot = solve({S(1, "", -1), S(2, "", -2), S(3, "", -1.5)}, 0, -3, 10, 1);
         CHECK(bot.ok && bot.atBottom && near(bot.gainDb, -3), "a hot input stops at the card's bottom");
         Plan sil = solve({S(1, "", -70), S(2, "", -12), S(3, "", -10)}, 0, -20, 20, 0.5);
         CHECK(sil.used == 2 && near(sil.midSrc, -11), "a silent carrier is left out (two left: the mean of the middle two)");
+        // ★★ 12-10 fewer than 3 measured (a stopped run, one quiet range): no level set, and why
+        CHECK(!sil.ok && sil.why.find("Only 2 stations") != std::string::npos && sil.why.find("left as it was") != std::string::npos,
+              "fewer than 3 stations: NO level is set, and the owner is told why");
+        CHECK(summary(sil, {}).find("at least 3") != std::string::npos, "…in the result text");
+        Plan three = solve({S(1, "", -12), S(2, "", -10), S(3, "", -11)}, 0, -20, 20, 0.5);
+        CHECK(three.ok, "three stations are enough");
         Plan none = solve({S(1, "", -80)}, 0, -20, 20, 0.5);
         CHECK(!none.ok && !none.why.empty(), "nothing heard: not ok, in words");
         Plan nodb = solve({S(1, "", -10)}, 0, 0, 0, 0);
         CHECK(!nodb.ok, "no dB scale: not ok");
-        Plan clip = solve({S(1, "", -0.1), S(2, "", -10)}, 0, -20, 20, 0.5);
-        CHECK(clip.clipped == 1 && summary(clip, {S(1, "", -0.1), S(2, "", -10)}).find("still clipping") != std::string::npos, "a station still clipped is flagged");
+        Plan clip = solve({S(1, "", -0.1), S(2, "", -10), S(3, "", -11)}, 0, -20, 20, 0.5);
+        CHECK(clip.clipped == 1 && summary(clip, {S(1, "", -0.1), S(2, "", -10), S(3, "", -11)}).find("still clipping") != std::string::npos, "a station still clipped is flagged");
     }
     // ══ ★★★ STUART'S BAND (12-10): the level set by hand from FLEX FM — the loudest, flattest audio on the band — so every
     //    other station sat too quiet. Block peaks from simulated songs: Flex compressed (within 1 dB of its top), the others

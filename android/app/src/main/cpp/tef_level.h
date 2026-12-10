@@ -36,6 +36,7 @@ constexpr double kTargetDbfs = -6.0;    ///< the AVERAGE station's peak (Stuart'
 constexpr double kGuardTriggerDbfs = -0.5;
 constexpr double kCeilingDbfs = -1.0;
 static_assert(kCeilingDbfs < kGuardTriggerDbfs, "the loudest station the scan sets must not trip the protection");
+constexpr int kMinStations = 3;         ///< ★ 12-10 fewer measured (a stopped or one-range run): no level is set — too few to judge by
 constexpr double kSilentDbfs = -45.0;   ///< a station peaking under this sent no programme worth measuring (a dead carrier)
 constexpr double kClipDbfs = -0.3;      ///< a measured peak here is a clipped one: its real level is unknown (≥ this)
 
@@ -100,6 +101,13 @@ inline Plan solve(const std::vector<StationPeak>& st, double gainWasDb, double m
     std::sort(srcs.begin(), srcs.end());
     const size_t n = srcs.size();
     p.midSrc = n % 2 ? srcs[n / 2] : (srcs[n / 2 - 1] + srcs[n / 2]) / 2;   // ★ the median: one loud flat station cannot pull it
+    if (p.used < kMinStations) {
+        char b[200];
+        std::snprintf(b, sizeof b, "Only %d station%s with programme audio %s measured â at least %d are needed to set a level, so it was left as it was. "
+                      "Tick more of the band and run it again.", p.used, p.used == 1 ? "" : "s", p.used == 1 ? "was" : "were", kMinStations);
+        p.why = b;
+        return p;
+    }
     const double forAvg = kTargetDbfs - p.midSrc, forCeil = kCeilingDbfs - p.loudestSrc;
     p.ceilingWon = forCeil < forAvg;
     p.wantDb = std::min(forAvg, forCeil);

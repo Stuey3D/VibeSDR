@@ -547,7 +547,7 @@ public:
      *  and result), the AUTO SETUP's start / cancel ("" = started, else why not), the protection's switch. False / "{}" when
      *  this process runs no TEF (the front door answers {"running":false} so the page knows to save first). */
     bool tefLevelJson(std::string& json);
-    std::string tefAutoLevel(bool start);
+    std::string tefAutoLevel(bool start, const std::string& ranges = "");   ///< ranges: kFmRanges ids, comma-separated ("" = the main band)
     bool tefGuardOn(bool on);
     /** ★★ 12-10 Setup's step 2: ONE card's live level — this TEF's own input from its tap, any other card opened for 0.3 s
      *  (false = not this radio's card: the caller opens it). */
