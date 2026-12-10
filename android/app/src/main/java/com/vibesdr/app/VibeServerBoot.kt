@@ -153,7 +153,7 @@ object VibeServerBoot {
         "antennaSwitch", "antennaMap", "antennaLocked", "antennaNames", "antennaPorts", "radioLabel", "keepRadioAlive",
         "adminPassword", "autoRestore", "advertise")
     /** LAN_ONLY_OFF — community map, PSK Reporter / WSPRnet, DMR ID lookups, the ADS-B feed, background decoding, DX scan. */
-    val LAN_ONLY_OFF_FALSE = listOf("communityMap", "pskrOn", "wsprnetOn", "dmrIdLookup")
+    val LAN_ONLY_OFF_FALSE = listOf("communityMap", "pskrOn", "wsprnetOn", "pskrStatsOn", "dmrIdLookup")
     val LAN_ONLY_OFF_EMPTY = listOf("adsbFeed", "aircraftFeeds", "bgDecode", "dxScan")   // ★★ beta96 + feed sources (Simple = the defaults)
     /** ★★★ beta96 (Stuart 11-26) …and the engine REFUSES a client not on the home network (the RTL-TCP door's rule). */
     val LAN_ONLY_OFF_TRUE = listOf("lanOnly")
@@ -431,7 +431,8 @@ object VibeServerBoot {
             val placed = loc != null && loc.optString("mode") == "manual" && loc.has("lat") && loc.has("lon")
             VibeLocalSDR.setSpotReporting(cfg.b("pskrOn", false), cfg.s("pskrCall").trim(),
                 if (placed) loc!!.optDouble("lat") else Double.NaN, if (placed) loc!!.optDouble("lon") else Double.NaN,
-                cfg.s("pskrAntenna").trim(), cfg.s("antennaNames"), cfg.b("wsprnetOn", false), cfg.s("wsprnetCall").trim())
+                cfg.s("pskrAntenna").trim(), cfg.s("antennaNames"), cfg.b("wsprnetOn", false), cfg.s("wsprnetCall").trim(),
+                cfg.b("pskrStatsOn", false))   // ★★ 12-10 PSK Reporter's own 24 h totals
             VibeLocalSDR.setDmrIdLookup(cfg.b("dmrIdLookup", false))
         }
         run {

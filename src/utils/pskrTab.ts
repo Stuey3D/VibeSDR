@@ -2,7 +2,8 @@
  * ★★ 12-10 THE GALLERY'S PSK REPORTER TAB — the rules (web: web/client/src/lazy/pskrTab.ts draws them; the app can reuse
  * this file). Stuart's design, modelled on his UberSDR badge: the overall places with trend, best in 24 h, how long held,
  * start / previous / current; a 24 h rank graph; every band — its place where it is listed, and where it is NOT, how far
- * this server is from PSK Reporter's No. 50 by its own sent figures; bands that dropped out; gaps in the history.
+ * No. 50's figure (and overall, with the opt-in own-totals setting, PSK Reporter's own 24 h total for this server against
+ * it — never our own sent count); bands that dropped out; gaps in the history.
  *  ★ The idea of fetching receiver ranks is M9PSY's (he built it into UberSDR); this is our own code.
  *  ★★★ NO INVENTED RANKS. PSK Reporter lists the top 50 a band (and overall), never more. Outside it there is no place:
  *    the tab shows the No. 50 figure and our own count against it, never an estimated place.
@@ -18,7 +19,13 @@ export interface RanksBody {
   wspr?: { fetched?: number; window?: string; source?: string; bands?: Record<string, WsprBand> } | null;
 }
 export type SentFig = { reports?: number; countries?: number };
+/** ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS (ranks.json "own", opt-in — vibe_spot_report.h ownJsonLocked_): the figures
+ *  PSK Reporter's map shows for this receiver, fetched hourly. The server sends the figures only when they are fresh
+ *  (< 2 h) and the last try worked; else `error` or `staleSince` says why. Absent = the setting is off. */
+export interface OwnTotals { fetched?: number; reports24?: number; countries24?: number; reportsWeek?: number; countriesWeek?: number;
+  error?: string; staleSince?: number; attemptAt?: number }
 export interface RanksNow { on?: boolean; call?: string; fetched?: number; ranks?: RanksBody; sent?: { since?: number; bands?: Record<string, SentFig>; all?: SentFig };
+  own?: OwnTotals;
   /** ★★ 12-10 the bands this server's background decoding reports to PSK Reporter, low → high (absent = an older server) */
   reportBands?: string[] }
 export interface RanksHistory { on?: boolean; call?: string; snaps?: { t: number; r: RanksBody }[] }
@@ -213,4 +220,49 @@ export function rateLines(j: RateAnswer | null | undefined): { total: string; mo
     .sort((a, b) => b[1] - a[1])
     .map(([m, v]) => [m, perMin(v)] as [string, string]);
   return { total: perMin(Math.max(0, j.total)), modes };
+}
+
+/* ══ ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS in the overall boxes ══════════════════════════════════════════════════════
+ * Stuart: "It needs to get the actual rolling 24h figure from PSKR" / "I'd rather it said nothing than lie". Both this
+ * figure and No. 50's are PSK Reporter's own, so "short by" is allowed between them — never against our own sent count. */
+export const OWN_STALE_SEC = 2 * 3600;
+export type Own =
+  | { state: 'off' }
+  | { state: 'unavailable'; why: string }
+  | { state: 'ok'; fetched: number; reports: number; countries: number; reportsWeek: number | null; countriesWeek: number | null };
+/** The figures to show, or why there are none. Older than 2 h, or a failed fetch: none (the client checks too). */
+export function ownTotals(now: RanksNow | null | undefined, nowSec: number): Own {
+  const o = now?.own;
+  if (!o || typeof o !== 'object') return { state: 'off' };
+  if (typeof o.error === 'string' && o.error) return { state: 'unavailable', why: `the last fetch failed (${o.error.slice(0, 120)})` };
+  const f = o.fetched;
+  if (!okCount(f) || !f || !okCount(o.reports24) || !okCount(o.countries24)) {
+    return { state: 'unavailable', why: okCount(o.staleSince) && o.staleSince ? 'the last good fetch is over 2 h old' : 'not fetched yet — the first comes a few minutes after the setting is switched on, then hourly' };
+  }
+  if (nowSec - f > OWN_STALE_SEC || f > nowSec + 300) return { state: 'unavailable', why: 'the last good fetch is over 2 h old' };
+  return { state: 'ok', fetched: f, reports: o.reports24, countries: o.countries24,
+    reportsWeek: okCount(o.reportsWeek) ? o.reportsWeek : null, countriesWeek: okCount(o.countriesWeek) ? o.countriesWeek : null };
+}
+const word = (n: number, m: Measure) => `${fmtN(n)} ${m === 'reports' ? (n === 1 ? 'report' : 'reports') : (n === 1 ? 'country' : 'countries')}`;
+/** An overall box NOT in the top 50: "Not in the top 50 · you: 58,551 reports · No. 50 has 61,158 · 2,607 short".
+ *  Without our figure: "Not in the top 50 · No. 50 has 61,158 reports" (as before). No "short" at 0 (never a place). */
+export function notListedLine(m: Measure, bar: number | undefined, you: number | null): string {
+  const b = okCount(bar) ? bar : null;
+  if (you == null || !okCount(you)) return b != null ? `Not in the top ${TOP_LISTED} · No. ${TOP_LISTED} has ${word(b, m)}` : `Not in the top ${TOP_LISTED}`;
+  const parts = [`Not in the top ${TOP_LISTED}`, `you: ${word(you, m)}`];
+  if (b != null) {
+    parts.push(`No. ${TOP_LISTED} has ${fmtN(b)}`);
+    if (b - you > 0) parts.push(`${fmtN(b - you)} short`);
+  }
+  return parts.join(' · ');
+}
+/** Without PSK Reporter's all-bands row (no place known either way): our figure only, never a top-50 claim. */
+export const ownOnlyLine = (m: Measure, you: number) => `You: ${word(you, m)} in the last 24 h`;
+/** The source under the overall boxes: "PSK Reporter, last 24 h, fetched 22:58" (+ the week, when it came). */
+export function ownSourceLines(o: Own, hm: (t: number) => string): string[] {
+  if (o.state === 'off') return [];
+  if (o.state === 'unavailable') return [`This server’s own 24 h totals from PSK Reporter are unavailable: ${o.why}.`];
+  const out = [`Your totals: PSK Reporter, last 24 h, fetched ${hm(o.fetched)}.`];
+  if (o.reportsWeek != null && o.countriesWeek != null) out.push(`Last week (PSK Reporter): ${word(o.reportsWeek, 'reports')}, ${word(o.countriesWeek, 'countries')}.`);
+  return out;
 }

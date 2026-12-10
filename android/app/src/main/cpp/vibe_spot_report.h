@@ -390,6 +390,9 @@ struct Config {
     std::string grid;               ///< the server's grid (from its location)
     std::string antenna;            ///< free text; the owner's, else the radio's port name / antenna
     std::string software;           ///< "VibeServer <version>"
+    /** ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS (Stuart): once an hour, ask PSK Reporter for this receiver's report and
+     *  country totals (the figures its map page shows). OFF by default — a few hundred KB an hour from PSK Reporter. */
+    bool stats = false;
     // ── where (tests point these at local sinks) ──
     std::string pskHost = "report.pskreporter.info";
     int pskPort = 4739;
@@ -436,6 +439,105 @@ using HttpPost = std::function<int(const std::string& host, int port, const std:
                                    const std::string& body, const std::string& userAgent, std::string& err)>;
 /** An HTTPS GET for the ranking; returns the body ("" = failed). */
 using HttpGet = std::function<std::string(const std::string& url)>;
+
+/* ══ ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS (docs/v12/PSK-REPORTER.md "Own totals") ═════════════════════════════════════
+ * PSK Reporter's map page shows "58551 reports, 159 countries last 24 hours" for a receiver. It gets them from the query
+ * service (retrieve.pskreporter.info/query, the map's own parameters: statistics=1 & callback=…), whose JSONP answer has
+ *   "rawReports":[{"last24hours":58551,"lastweek":335466}]   and   "countriesSeen":[{"last24hours":159,"lastweek":175}].
+ * ★ They are PSK Reporter's OWN figures — the same as the top-50 tables count — so the tab may set them against No. 50.
+ * ★ The answer also carries "activeReceiver" (every active monitor, ~1.6 MB raw; noactive=1 does not drop it on the
+ *   JSON path), so it is STREAMED through StatsScanner: only a 512-byte window is ever held, the two small arrays are
+ *   taken as they pass, and the download stops at kStatsMaxBytes. */
+constexpr size_t kStatsMaxBytes = 6 * 1024 * 1024;   ///< decompressed bytes read at most (today's answer: ~1.6 MB)
+constexpr long kStatsEverySec = 3600;                ///< hourly (PSK Reporter: "no more often than once every five minutes")
+constexpr long kStatsJitterSec = 600;                ///< + 0–10 min each time
+constexpr long kStatsStaleSec = 2 * 3600;            ///< older than this, the figure is not shown
+/** ★★ 12-10 (Stuart) only the totals are kept, and for 24 h: older figures are DELETED from the file, never shown. The
+ *  answer itself is never kept — it streams through StatsScanner and is gone. */
+constexpr long kStatsKeepSec = 24 * 3600;
+
+/** The figures. -1 = not in the answer. */
+struct OwnStats {
+    long fetched = 0;            ///< when the good answer came (unix s); 0 = never
+    long reports24 = -1, reportsWeek = -1, countries24 = -1, countriesWeek = -1;
+    std::string call;            ///< the receiver name it was asked for
+    long attemptAt = 0;          ///< the last try, good or not (shared between radio processes: one fetch a machine)
+    std::string error;           ///< the last try's failure in words ("" = it worked)
+    bool ok() const { return fetched > 0 && reports24 >= 0 && countries24 >= 0; }
+    /** Past kStatsKeepSec (or from the future): the figures go. True = something was dropped. */
+    bool expire(long now) {
+        if (fetched <= 0 || (now - fetched <= kStatsKeepSec && fetched <= now + 300)) return false;
+        fetched = 0; reports24 = reportsWeek = countries24 = countriesWeek = -1;
+        return true;
+    }
+};
+
+/** Takes "rawReports" and "countriesSeen" out of the answer as it streams past (chunks of any size). */
+class StatsScanner {
+public:
+    /** Feed the next chunk. False once the answer is too big (stop reading). */
+    bool feed(const char* p, size_t n) {
+        total_ += n;
+        if (total_ > kStatsMaxBytes) { tooBig_ = true; return false; }
+        if (done()) return true;
+        win_.append(p, n);
+        scan_();
+        if (win_.size() > kKeep) win_.erase(0, win_.size() - kKeep);
+        return true;
+    }
+    bool done() const { return rep24_ >= 0 && cty24_ >= 0; }
+    bool tooBig() const { return tooBig_; }
+    size_t total() const { return total_; }
+    OwnStats result() const { OwnStats s; s.reports24 = rep24_; s.reportsWeek = repWk_; s.countries24 = cty24_; s.countriesWeek = ctyWk_; return s; }
+
+private:
+    static constexpr size_t kKeep = 512;   ///< ≥ the longest array we take ({"last24hours":…,"lastweek":…} is ~45 bytes)
+    void scan_() {
+        take_("\"rawReports\":[", rep24_, repWk_);
+        take_("\"countriesSeen\":[", cty24_, ctyWk_);   // ★ the closing ":[" keeps "countriesSeenDetail" out
+    }
+    void take_(const char* key, long& d, long& w) {
+        if (d >= 0) return;
+        const size_t k = win_.find(key);
+        if (k == std::string::npos) return;
+        const size_t a = k + std::strlen(key), e = win_.find(']', a);
+        if (e == std::string::npos) return;   // ★ not all here yet: the window keeps it for the next chunk
+        const std::string arr = win_.substr(a, e - a);
+        long dd = num_(arr, "\"last24hours\":"), ww = num_(arr, "\"lastweek\":");
+        if (dd >= 0) { d = dd; w = ww; }
+        win_.erase(0, e);   // ★ consumed: never matched twice
+    }
+    static long num_(const std::string& s, const char* key) {
+        const size_t k = s.find(key);
+        if (k == std::string::npos) return -1;
+        size_t i = k + std::strlen(key);
+        while (i < s.size() && s[i] == ' ') ++i;
+        if (i >= s.size() || !std::isdigit((unsigned char)s[i])) return -1;
+        long v = 0; int digits = 0;
+        while (i < s.size() && std::isdigit((unsigned char)s[i]) && digits < 10) { v = v * 10 + (s[i] - '0'); ++i; ++digits; }
+        return digits < 10 ? v : -1;   // ★ ≥ 10 digits is not a count we believe
+    }
+    std::string win_;
+    size_t total_ = 0;
+    bool tooBig_ = false;
+    long rep24_ = -1, repWk_ = -1, cty24_ = -1, ctyWk_ = -1;
+};
+
+/** A streaming GET: `sink` gets each chunk of the (decompressed) body and returns false to stop. Returns true when the
+ *  answer was a 200 that was read (to the end or until the sink stopped); `err` = the words otherwise. */
+using StreamGet = std::function<bool(const std::string& url, const std::function<bool(const char*, size_t)>& sink, std::string& err)>;
+
+/** The query (the map page's own parameters, for this receiver). appcontact: a generic name, never a person's address. */
+inline std::string statsUrl(const std::string& call) {
+    std::string u = "https://retrieve.pskreporter.info/query?callback=doNothing&statistics=1&noactive=1&nolocator=1"
+                    "&flowStartSeconds=-300&rptlimit=1&receiverCallsign=";
+    static const char* hex = "0123456789ABCDEF";
+    for (unsigned char c : call) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.') u += (char)c;
+        else { u += '%'; u += hex[c >> 4]; u += hex[c & 15]; }
+    }
+    return u + "&appcontact=VibeSDR";
+}
 
 /** ★ The plain HTTP/1.1 POST WSPRnet's upload takes (http, as its note gives it) — our own, over a socket, with
  *  deadlines: 10 s to connect, 20 s for the answer. Returns the status code. */
@@ -532,6 +634,8 @@ public:
     void setUdp(UdpSend fn) { std::lock_guard<std::mutex> l(m_); udp_ = std::move(fn); }
     void setPost(HttpPost fn) { std::lock_guard<std::mutex> l(m_); post_ = std::move(fn); }
     void setHttpGet(HttpGet fn) { std::lock_guard<std::mutex> l(m_); get_ = std::move(fn); }
+    /** ★★ 12-10 the streaming GET for PSK Reporter's own totals (curl on the daemon, VibeHttp on Android). */
+    void setStatsGet(StreamGet fn) { std::lock_guard<std::mutex> l(m_); statsGet_ = std::move(fn); }
     void setRandomSeed(uint64_t s) { std::lock_guard<std::mutex> l(m_); rng_.seed(s); }
     /** ★ beta92 told the number of reports each batch delivered (the station store's spotsSent). */
     using SentHook = std::function<void(long utc, size_t reports)>;
@@ -552,11 +656,18 @@ public:
         c.software = cleanText(c.software);
         if (c.software.empty()) c.software = "VibeServer";
         std::lock_guard<std::mutex> l(m_);
-        const bool wasOn = active_();
+        const bool wasOn = active_(), wasStats = active_() && cfg_.stats;
         cfg_ = c;
         if (!c.wsprnet || !active_() || wsprCallOf(c.wsprCall, c.call).empty()) wspr_.clear();
         if (!active_()) { pending_.clear(); dropped_.clear(); }
         if (active_() && !wasOn) { ranksDue_ = nowS() + 60 + (long)(rng_() % 240); }   // first ranking a few minutes in
+        /* ★★ 12-10 own totals: 2–12 min after the switch (or a start) — never at once, never every process together; the
+         *  shared file then holds it to one fetch an hour for the whole machine, restarts included (statsFetchShared_). */
+        if (wasStats && !(active_() && cfg_.stats)) {   // ★ switched off: nothing of it is kept
+            own_ = OwnStats();
+            if (!statsFile_.empty()) std::remove(statsFile_.c_str());
+        }
+        if (active_() && cfg_.stats && !wasStats) statsDue_ = nowS() + 120 + (long)(rng_() % (kStatsJitterSec + 1));
         writeStatusLocked_();
     }
     Config config() const { std::lock_guard<std::mutex> l(m_); return cfg_; }
@@ -626,6 +737,16 @@ public:
             l.lock();
             if (validRanks_(body)) { ranksBody_ = body; ranksAt_ = now; ranksCall_ = call; histAddLocked_(now, call, body); }
         }
+        if (own_.fetched > 0 && now - own_.fetched > kStatsKeepSec) statsScrubLocked_();
+        if (active_() && cfg_.stats && statsGet_ && now >= statsDue_) {
+            statsDue_ = now + kStatsEverySec + (long)(rng_() % (kStatsJitterSec + 1));
+            const std::string call = cfg_.call, file = statsFile_;
+            StreamGet g = statsGet_;
+            l.unlock();
+            OwnStats got = statsFetchShared_(file, g, call, now);
+            l.lock();
+            own_ = std::move(got);
+        }
     }
     /** Force the batch now (tests, and a switch turned off with spots waiting). */
     void flushNow() { std::unique_lock<std::mutex> l(m_); flushLocked_(l, nowS()); }
@@ -658,6 +779,7 @@ public:
         std::lock_guard<std::mutex> l(m_);
         if (!active_()) return "{\"on\":false}";
         std::string sent = ",\"sent\":" + sentJsonLocked_();
+        if (cfg_.stats) sent += ",\"own\":" + ownJsonLocked_();   // ★★ 12-10 PSK Reporter's own 24 h totals (opt-in)
         { std::vector<std::string> rb; if (reportBandsLocked_(rb)) sent += ",\"reportBands\":" + bandsJson_(rb); }
         if (ranksBody_.empty() || ranksCall_ != cfg_.call) return "{\"on\":true" + sent + "}";
         return "{\"on\":true,\"call\":\"" + cfg_.call + "\",\"fetched\":" + std::to_string(ranksAt_) + sent + ",\"ranks\":" + ranksBody_ + "}";
@@ -685,6 +807,8 @@ public:
         std::lock_guard<std::mutex> l(m_);
         histFile_ = dir.empty() ? dir : dir + "/pskr-rank-history.txt";
         sentFile_ = dir.empty() ? dir : dir + "/pskr-sent-24h.txt";
+        statsFile_ = dir.empty() ? dir : dir + "/pskr-own-24h.txt";
+        if (!statsFile_.empty()) { own_ = statsRead_(statsFile_); statsScrubLocked_(); }
         histLoadLocked_();
         if (!hist_.empty() && ranksBody_.empty() && nowS() - hist_.back().t < 2 * 3600) {
             ranksBody_ = hist_.back().body; ranksAt_ = hist_.back().t; ranksCall_ = hist_.back().call;
@@ -763,6 +887,24 @@ public:
     long nextFlushAt() const { std::lock_guard<std::mutex> l(m_); return nextFlush_; }
     uint32_t sequence() const { std::lock_guard<std::mutex> l(m_); return seq_; }
     void forceRanksDue() { std::lock_guard<std::mutex> l(m_); ranksDue_ = 0; }
+    void forceStatsDue() { std::lock_guard<std::mutex> l(m_); statsDue_ = 0; }
+    long statsDueAt() const { std::lock_guard<std::mutex> l(m_); return statsDue_; }
+    OwnStats ownStats() const { std::lock_guard<std::mutex> l(m_); return own_; }
+    /** ★★ 12-10 one fetch of PSK Reporter's own totals through `g` (no lock, no file) — the scanner's verdict in words. */
+    static OwnStats statsFetch(const StreamGet& g, const std::string& call, long now) {
+        OwnStats o; o.call = call; o.attemptAt = now;
+        StatsScanner sc;
+        std::string err;
+        const bool ok = g && g(statsUrl(call), [&](const char* p, size_t n) { return sc.feed(p, n) && !sc.done(); }, err);
+        if (sc.done()) {
+            const OwnStats r = sc.result();
+            o.reports24 = r.reports24; o.reportsWeek = r.reportsWeek; o.countries24 = r.countries24; o.countriesWeek = r.countriesWeek;
+            o.fetched = now;
+        } else if (sc.tooBig()) o.error = "PSK Reporter's answer was over " + std::to_string(kStatsMaxBytes >> 20) + " MB, so it was not read";
+        else if (!ok) o.error = err.empty() ? std::string("PSK Reporter did not answer") : err;
+        else o.error = "PSK Reporter's answer had no 24-hour totals";
+        return o;
+    }
 
 private:
     struct Pending { Spot spot; std::string mode, band; int admin = -1; };
@@ -1070,6 +1212,98 @@ private:
         }
         return j + "},\"all\":{\"reports\":" + std::to_string(all.reports) + ",\"countries\":" + std::to_string(all.cty.size()) + "}}";
     }
+    /* ★★ 12-10 PSK Reporter's own totals, shared by every radio process on the machine through one small file, so the
+     *  machine asks once an hour whichever process gets there first: "<fetched>\t<r24>\t<rWeek>\t<c24>\t<cWeek>\t
+     *  <attemptAt>\t<call>\t<error>\n". A failed try keeps the last good figures but carries its error (the tab then shows
+     *  none of them). */
+    static OwnStats statsParse_(const std::string& t) {
+        OwnStats o;
+        std::vector<std::string> f;
+        size_t a = 0;
+        const std::string ln = t.substr(0, t.find('\n'));
+        while (f.size() < 8) { const size_t e = ln.find('\t', a); f.push_back(ln.substr(a, e == std::string::npos ? std::string::npos : e - a)); if (e == std::string::npos) break; a = e + 1; }
+        if (f.size() < 7) return o;
+        auto n = [](const std::string& x) { if (x.empty() || x.size() > 12) return -1L; for (char c : x) if (!std::isdigit((unsigned char)c) && c != '-') return -1L; return std::atol(x.c_str()); };
+        o.fetched = std::max(0L, n(f[0])); o.reports24 = n(f[1]); o.reportsWeek = n(f[2]); o.countries24 = n(f[3]); o.countriesWeek = n(f[4]);
+        o.attemptAt = std::max(0L, n(f[5])); o.call = cleanText(f[6], 24); o.error = f.size() > 7 ? cleanText(f[7], 200) : "";
+        return o;
+    }
+    static std::string statsText_(const OwnStats& o) {
+        auto cl = [](std::string x) { for (char& c : x) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return x; };
+        return std::to_string(o.fetched) + "\t" + std::to_string(o.reports24) + "\t" + std::to_string(o.reportsWeek) + "\t" +
+               std::to_string(o.countries24) + "\t" + std::to_string(o.countriesWeek) + "\t" + std::to_string(o.attemptAt) + "\t" +
+               cl(o.call) + "\t" + cl(o.error) + "\n";
+    }
+    /** Drop figures past kStatsKeepSec from memory and from the file (under its lock). */
+    void statsScrubLocked_() {
+        const long now = nowS();
+        if (!statsFile_.empty()) {
+            const int fd = ::open(statsFile_.c_str(), O_RDWR);
+            if (fd >= 0) {
+                ::flock(fd, LOCK_EX);
+                OwnStats f = statsParse_(readFd_(fd));
+                if (f.expire(now)) statsWriteFd_(fd, f);
+                ::flock(fd, LOCK_UN); ::close(fd);
+            }
+        }
+        own_.expire(now);
+    }
+    static OwnStats statsRead_(const std::string& path) {
+        const int fd = ::open(path.c_str(), O_RDONLY);
+        if (fd < 0) return OwnStats();
+        ::flock(fd, LOCK_SH);
+        const OwnStats o = statsParse_(readFd_(fd));
+        ::flock(fd, LOCK_UN); ::close(fd);
+        return o;
+    }
+    static void statsWriteFd_(int fd, const OwnStats& o) {
+        const std::string t = statsText_(o);
+        if (::ftruncate(fd, 0) == 0) { ::lseek(fd, 0, SEEK_SET); (void)!::write(fd, t.data(), t.size()); }
+    }
+    /** One machine-wide fetch: skipped (the file's answer kept) when another process tried within the hour or is trying now. */
+    static OwnStats statsFetchShared_(const std::string& path, const StreamGet& g, const std::string& call, long now) {
+        if (path.empty()) return statsFetch(g, call, now);
+        int fd = ::open(path.c_str(), O_RDWR | O_CREAT, 0644);
+        if (fd < 0) return statsFetch(g, call, now);
+        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) { ::close(fd); return statsRead_(path); }   // ★ another process is fetching
+        OwnStats cur = statsParse_(readFd_(fd));
+        cur.expire(now);
+        if (cur.call == call && cur.attemptAt > 0 && now - cur.attemptAt < kStatsEverySec - 300 && now >= cur.attemptAt) {
+            ::flock(fd, LOCK_UN); ::close(fd); return cur;   // ★ asked within the hour (this machine, any process, before a restart)
+        }
+        if (cur.call != call) cur = OwnStats();   // ★ another receiver name's figures are not ours
+        cur.call = call; cur.attemptAt = now;
+        statsWriteFd_(fd, cur);   // ★ claimed before the network, so no other process starts the same fetch
+        ::flock(fd, LOCK_UN);
+        OwnStats got = statsFetch(g, call, now);
+        ::flock(fd, LOCK_EX);
+        if (!got.ok()) {   // ★ a failure keeps the last good figures, with the error that hides them
+            OwnStats keep = statsParse_(readFd_(fd));
+            keep.expire(now);
+            if (keep.call == call) { keep.attemptAt = now; keep.error = got.error; got = keep; }
+        }
+        statsWriteFd_(fd, got);
+        ::flock(fd, LOCK_UN); ::close(fd);
+        return got;
+    }
+    /** {"fetched":T,"reports24":N,"reportsWeek":N,"countries24":N,"countriesWeek":N,"attemptAt":T,"error":"…"} — the
+     *  figures only when they are this name's, under kStatsStaleSec old and the last try worked; else none, with the why. */
+    std::string ownJsonLocked_() const {
+        OwnStats o = statsFile_.empty() ? own_ : statsRead_(statsFile_);
+        const long now = nowS();
+        o.expire(now);
+        auto esc = [](const std::string& x) { std::string r; for (char c : x) { if (c == '"' || c == '\\') r += '\\'; if ((unsigned char)c >= 0x20) r += c; } return r; };
+        std::string j = "{\"attemptAt\":" + std::to_string(o.call == cfg_.call ? o.attemptAt : 0);
+        const bool mine = o.call == cfg_.call;
+        if (mine && !o.error.empty()) j += ",\"error\":\"" + esc(o.error) + "\"";
+        if (mine && o.error.empty() && o.ok() && now - o.fetched < kStatsStaleSec && o.fetched <= now + 300) {
+            j += ",\"fetched\":" + std::to_string(o.fetched) + ",\"reports24\":" + std::to_string(o.reports24) +
+                 ",\"countries24\":" + std::to_string(o.countries24);
+            if (o.reportsWeek >= 0) j += ",\"reportsWeek\":" + std::to_string(o.reportsWeek);
+            if (o.countriesWeek >= 0) j += ",\"countriesWeek\":" + std::to_string(o.countriesWeek);
+        } else if (mine && o.error.empty() && o.ok()) j += ",\"staleSince\":" + std::to_string(o.fetched);
+        return j + "}";
+    }
     void histLoadLocked_() {
         if (histFile_.empty()) return;
         FILE* f = std::fopen(histFile_.c_str(), "r");
@@ -1159,6 +1393,10 @@ private:
     bool reportBandsSet_ = false;
     std::string peerDir_;
     SentTable sent_;                                ///< ★★ 12-10 the sent-by-band counts (the file's copy when there is one)
+    StreamGet statsGet_;                            ///< ★★ 12-10 PSK Reporter's own totals: the fetch, when it is due, the answer
+    long statsDue_ = 0;
+    OwnStats own_;
+    std::string statsFile_;
     std::string sentFile_;
     // the thread
     std::mutex tm_;

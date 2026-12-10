@@ -565,7 +565,7 @@ const K = {
   landingLinks: 'vs_landinglinks', landingLinksWhere: 'vs_landinglinkswhere',
   /** ★★ V12 beta90 PSK Reporter (switch, receiver callsign, antenna text), "Also send WSPR spots to WSPRnet", and the
    *  DMR ID lookup (RadioID.net). Absent = off / empty. */
-  pskrOn: 'vs_pskron', pskrCall: 'vs_pskrcall', pskrAntenna: 'vs_pskrantenna', wsprnetOn: 'vs_wsprneton', wsprnetCall: 'vs_wsprnetcall', dmrIdLookup: 'vs_dmridlookup',
+  pskrOn: 'vs_pskron', pskrCall: 'vs_pskrcall', pskrAntenna: 'vs_pskrantenna', wsprnetOn: 'vs_wsprneton', wsprnetCall: 'vs_wsprnetcall', pskrStatsOn: 'vs_pskrstatson', dmrIdLookup: 'vs_dmridlookup',
   /** ★★ V12 VibeAGC for SDRplay (0 automatic, 1 on, 2 off). */
   rspVibeAgc: 'vs_rspvibeagc',
   /** ★ The wide impulse blanker (0 off, 1 auto below 30 MHz, 2 on). Absent = 1, the server's default. */
@@ -882,6 +882,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const [wsprnetOn, setWsprnetOn] = useState(false);
   /** ★ WSPRnet's own callsign (Stuart 2026-11-21) — '' = the PSK Reporter name when that is a callsign (vibe_spot_report.h wsprCallOf). */
   const [wsprnetCall, setWsprnetCall] = useState('');
+  /** ★★ 12-10 PSK Reporter's own 24 h totals (hourly, opt-in) for the gallery's PSK REPORTER tab. */
+  const [pskrStatsOn, setPskrStatsOn] = useState(false);
   const [dmrIdLookup, setDmrIdLookup] = useState(false);
   const [pskrStatus, setPskrStatus] = useState('');
   /** ★★ V12 beta96 SHARE ADS-B WITH FLIGHT TRACKERS (components/AdsbFeedSetup) — off by default; its status line. */
@@ -2153,6 +2155,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — absent = off
           setPskrOn(g(K.pskrOn) === '1'); setPskrCall(g(K.pskrCall) ?? ''); setPskrAntenna(g(K.pskrAntenna) ?? '');
           setWsprnetOn(g(K.wsprnetOn) === '1'); setWsprnetCall(g(K.wsprnetCall) ?? ''); setDmrIdLookup(g(K.dmrIdLookup) === '1');
+          setPskrStatsOn(g(K.pskrStatsOn) === '1');   // ★★ 12-10 absent = off
           { const rv = g(K.rspVibeAgc); if (rv === '1' || rv === '2' || rv === '0') setRspVibeAgc(Number(rv)); }
           { const nb = g(K.nbWide); if (nb === '0' || nb === '1' || nb === '2') setNbWide(Number(nb)); }
           { const rc = g(K.rsp); if (rc != null) setRspCard(readRspCard(rc)); }
@@ -2875,7 +2878,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     landingAdsb, adsbKeep, fmDef, mapOn, mapModes, mapKeep, mapWhich, bgWhole, singleSend: singleEff || singleMode,
     bgJson, bgProblem, galleryMb, galleryPublic, gallerySaveLive, communityMap, communityOff, rspVibeAgc, nbWide,   // ★★ V12 — read here, never stale
     landingLinks, landingLinksWhere,   // ★★ V12 beta98
-    pskrOn, pskrCall, pskrAntenna, wsprnetOn, wsprnetCall, dmrIdLookup,   // ★★ V12 beta90
+    pskrOn, pskrCall, pskrAntenna, wsprnetOn, wsprnetCall, dmrIdLookup, pskrStatsOn,   // ★★ V12 beta90 (+ 12-10 own totals)
     dxJson, afJson, afProblem,   // ★★ beta96
     feedsJson: feedsBlob(feeds), mapViewers, mapTimeMin,   // ★★ beta96 feed sources + the AIR & SEA map's limits
     galleryLiveViewers,   // ★★ b101 LIVE NOW's limit
@@ -2952,6 +2955,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — VibeServerBoot applies them on every start
     pskrOn: live.current.pskrOn, pskrCall: live.current.pskrCall, pskrAntenna: live.current.pskrAntenna,
     wsprnetOn: live.current.wsprnetOn, wsprnetCall: live.current.wsprnetCall, dmrIdLookup: live.current.dmrIdLookup,
+    pskrStatsOn: live.current.pskrStatsOn,   // ★★ 12-10 PSK Reporter's own 24 h totals
     // ★ Only an RSP's — 0 (automatic) on any other radio, so a choice saved while an RSP was plugged in cannot ride along.
     rspVibeAgc: radio?.driver === 'sdrplay' ? live.current.rspVibeAgc : 0,
     nbWide: live.current.nbWide,   // ★ VibeServerBoot: setNbWide(cfg "nbWide"), auto when absent
@@ -3146,6 +3150,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.landingLinks, live.current.landingLinks], [K.landingLinksWhere, live.current.landingLinksWhere],   // ★★ V12 beta98
       [K.pskrOn, live.current.pskrOn ? '1' : '0'], [K.pskrCall, live.current.pskrCall], [K.pskrAntenna, live.current.pskrAntenna],
       [K.wsprnetOn, live.current.wsprnetOn ? '1' : '0'], [K.wsprnetCall, live.current.wsprnetCall], [K.dmrIdLookup, live.current.dmrIdLookup ? '1' : '0'],
+      [K.pskrStatsOn, live.current.pskrStatsOn ? '1' : '0'],   // ★★ 12-10
       [K.rspVibeAgc, String(live.current.rspVibeAgc)], [K.nbWide, String(live.current.nbWide)],
       [K.rsp, JSON.stringify(live.current.rspCard)], [K.ppb, live.current.ppbText],
     ]);
@@ -4350,6 +4355,22 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   </>
                 );
               })()}
+              {/* ★★ 12-10 PSK Reporter's own 24 h totals (vibe_spot_report.h OwnStats) — the Setup page's words */}
+              <View style={styles.rowBetween}>
+                <Text style={[styles.value, { color: pskrOn ? C.text : C.textDim, fontFamily: F, flex: 1, paddingRight: 12, textAlign: 'left', marginLeft: 0 }]}>
+                  Show this server{'’'}s own 24-hour totals from PSK Reporter
+                </Text>
+                <Switch value={pskrStatsOn} disabled={!pskrOn}
+                  onValueChange={(v) => { setPskrStatsOn(v); AsyncStorage.setItem(K.pskrStatsOn, v ? '1' : '0'); }}
+                  trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+              </View>
+              <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+                Once an hour, this server asks PSK Reporter for its own report and country totals for the last 24 hours
+                {' — '}the figures PSK Reporter{'’'}s map shows for this receiver{' — '}so the gallery{'’'}s PSK REPORTER tab can
+                show them even when this server is not in PSK Reporter{'’'}s top 50. Each ask downloads about 0.3 MB from PSK
+                Reporter (1.6 MB unpacked {'—'} PSK Reporter always sends its list of active receivers with the totals). Only
+                the totals are kept, for 24 hours.
+              </Text>
               {!!pskrStatus && (
                 <Text style={[styles.hint, { color: C.text, fontFamily: F }]}>{pskrStatus}</Text>
               )}
@@ -6552,7 +6573,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: [afModel.serve ? `Beast out :${afModel.port}` : '', afModel.push ? 'Feeding trackers' : ''].filter(Boolean).join(' · ') || 'Off',
       must: blockOf('adsbFeed') },
     { key: 'pskr', title: 'PSK Reporter', body: vs ? secBody_pskr : null,
-      summary: pskrOn ? 'On · ' + (pskrCall || '?') + (wsprnetOn ? ' · WSPRnet' : '') : 'Off',
+      summary: pskrOn ? 'On · ' + (pskrCall || '?') + (wsprnetOn ? ' · WSPRnet' : '') + (pskrStatsOn ? ' · 24 h totals' : '') : 'Off',
       must: '', advise: pskrAdvice(pskrOn, pskrCall) },
     { key: 'audio', title: 'Audio', body: vs ? secBody_audio : null,
       summary: (['Off — everyone gets Opus', 'Listener’s choice', 'Only as a fallback for old browsers'] as const)[uncomp] ?? '', must: '' },

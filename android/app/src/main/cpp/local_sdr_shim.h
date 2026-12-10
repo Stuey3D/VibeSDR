@@ -407,11 +407,15 @@ public:
      *  the receiver's callsign (required — nothing is sent without one), the server's grid, the antenna text, and the
      *  second switch "Also send WSPR spots to WSPRnet". Live; starts the reporter's thread on first use. */
     static void setSpotReporting(bool on, const std::string& callsign, const std::string& grid, const std::string& antenna, bool wsprnet,
-                                 const std::string& wsprCall = std::string());   // ★ WSPRnet's own callsign ("" = the PSK Reporter name if a callsign)
+                                 const std::string& wsprCall = std::string(),   // ★ WSPRnet's own callsign ("" = the PSK Reporter name if a callsign)
+                                 bool stats = false);   // ★★ 12-10 also fetch PSK Reporter's own 24 h totals hourly (pskrStatsOn)
     /** ★ Where this process writes its status line for the setup page (the runtime dir the radio processes share). */
     static void setSpotReportStatusDir(const std::string& dir);
     /** ★ The HTTPS GET the ranking uses (the daemon: curl; Android: VibeHttp). Unset = no ranking. */
     static void setSpotReportFetcher(std::function<std::string(const std::string& url)> fn);
+    /** ★★ 12-10 The STREAMING GET for PSK Reporter's own 24 h totals (~1.6 MB a time, read through a small window — the
+     *  daemon: curl; Android: VibeHttp.getCapped). The sink takes each chunk and returns false to stop. Unset = no totals. */
+    static void setSpotReportStatsFetcher(std::function<bool(const std::string& url, const std::function<bool(const char*, size_t)>& sink, std::string& err)> fn);
     /** ★★ 12-10 The server's data dir, where the ranking's history and the sent-by-band counts persist (the gallery's PSK
      *  REPORTER tab) — pskr-rank-history.txt and pskr-sent-24h.txt, shared by every radio process. */
     static void setSpotReportDataDir(const std::string& dir);

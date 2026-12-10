@@ -1040,7 +1040,7 @@ std::string toJson(const ServerConfig& c) {
     N("mapViewers", c.mapViewers); N("mapTimeMin", c.mapTimeMin);   // ★★ V12 beta96 the standalone AIR & SEA map's limits
     N("galleryLiveViewers", c.galleryLiveViewers);   // ★★ b101 LIVE NOW's limit (vibe_gallery_live.h)
     // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — machine-level, see ServerConfig.
-    B("pskrOn", c.pskrOn); S("pskrCall", c.pskrCall); S("pskrAntenna", c.pskrAntenna); B("wsprnetOn", c.wsprnetOn); S("wsprnetCall", c.wsprnetCall);
+    B("pskrOn", c.pskrOn); S("pskrCall", c.pskrCall); S("pskrAntenna", c.pskrAntenna); B("wsprnetOn", c.wsprnetOn); S("wsprnetCall", c.wsprnetCall); B("pskrStatsOn", c.pskrStatsOn);
     B("dmrIdLookup", c.dmrIdLookup);
     // ★ The owner's standing message for the landing screen, and its link. See ServerConfig.
     S("landingMessage", c.landingMessage);
@@ -1257,7 +1257,7 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     c.galleryLiveViewers = std::max(0, std::min(1000, c.galleryLiveViewers));
     if (c.galleryMb < 0) c.galleryMb = 0;
     if (c.galleryMb > 1024 * 1024) c.galleryMb = 1024 * 1024;
-    B("pskrOn", c.pskrOn); S("pskrCall", c.pskrCall); S("pskrAntenna", c.pskrAntenna); B("wsprnetOn", c.wsprnetOn); S("wsprnetCall", c.wsprnetCall);
+    B("pskrOn", c.pskrOn); S("pskrCall", c.pskrCall); S("pskrAntenna", c.pskrAntenna); B("wsprnetOn", c.wsprnetOn); S("wsprnetCall", c.wsprnetCall); B("pskrStatsOn", c.pskrStatsOn);
     B("dmrIdLookup", c.dmrIdLookup);
     if (c.pskrCall.size() > 20) c.pskrCall.resize(20);   // ★ the receiver's name, ≤ 20 (vibe_spot_report.h)
     if (c.wsprnetCall.size() > 15) c.wsprnetCall.resize(15);   // ★ WSPRnet's own callsign (vibe_spot_report.h wsprCallOf)

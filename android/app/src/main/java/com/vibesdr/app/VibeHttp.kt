@@ -51,4 +51,53 @@ object VibeHttp {
         Log.w(TAG, "GET failed: ${t.message}")
         ""
     }
+
+    // ★★ 12-10 PSK Reporter's own totals: one answer an hour, ~0.3 MB gzip / 1.6 MB raw — longer timeouts than a logo
+    private val statsHttp by lazy {
+        http.newBuilder().readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
+    }
+    private val STATS_KEYS = arrayOf("\"rawReports\":[", "\"countriesSeen\":[")
+
+    /**
+     * ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS (vibe_spot_report.h StatsScanner parses them). STREAMED: the answer is
+     * mostly a list of every active monitor (~1.6 MB raw), so it is never held whole — a 512-character window slides
+     * over it and only the two small arrays ("rawReports":[…] and "countriesSeen":[…]) are kept, one a line. OkHttp asks
+     * for gzip itself. Transport only: no figure is read here.
+     * @return those arrays; "" on any failure; "!toobig" past `maxBytes` (decompressed).
+     */
+    @JvmStatic
+    fun getStats(url: String, maxBytes: Int): String = try {
+        val b = Request.Builder().url(url).header("User-Agent", "VibeServer (+https://vibesdr.net)")
+        statsHttp.newCall(b.build()).execute().use { r ->
+            val src = r.body?.source()
+            if (!r.isSuccessful || src == null) return@use ""
+            val got = BooleanArray(STATS_KEYS.size)
+            val out = StringBuilder()
+            val buf = okio.Buffer()
+            var win = ""
+            var total = 0L
+            while (!got.all { it }) {
+                val n = src.read(buf, 16384L)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) return@use "!toobig"
+                win += buf.readString(Charsets.ISO_8859_1)   // ★ byte for byte: the keys are ASCII, a split character harmless
+                var keepFrom = maxOf(0, win.length - 512)
+                for (i in STATS_KEYS.indices) {
+                    if (got[i]) continue
+                    val at = win.indexOf(STATS_KEYS[i])
+                    if (at < 0) continue
+                    val end = win.indexOf(']', at)
+                    if (end < 0) { keepFrom = minOf(keepFrom, at); continue }
+                    out.append(win, at, end + 1).append('\n')
+                    got[i] = true
+                }
+                win = win.substring(keepFrom)
+            }
+            out.toString()
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "stats GET failed: ${t.message}")
+        ""
+    }
 }

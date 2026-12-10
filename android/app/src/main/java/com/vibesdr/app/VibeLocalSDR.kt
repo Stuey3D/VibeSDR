@@ -446,11 +446,12 @@ object VibeLocalSDR {
      *  server's position (NaN = none; the grid is worked out from it), the antenna text ("" = the radio's port name from
      *  antennaNames), and the second switch "Also send WSPR spots to WSPRnet". Live. */
     fun setSpotReporting(on: Boolean, callsign: String, lat: Double, lon: Double, antenna: String, antennaNames: String, wsprnet: Boolean,
-                         wsprCall: String = "") {   // ★ WSPRnet's own callsign ("" = the PSK Reporter name when it is a callsign)
-        ensureLoaded(); nativeSetSpotReporting(on, callsign, lat, lon, antenna, antennaNames, wsprnet, wsprCall)
+                         wsprCall: String = "",   // ★ WSPRnet's own callsign ("" = the PSK Reporter name when it is a callsign)
+                         stats: Boolean = false) {   // ★★ 12-10 PSK Reporter's own 24 h totals, hourly (pskrStatsOn)
+        ensureLoaded(); nativeSetSpotReporting(on, callsign, lat, lon, antenna, antennaNames, wsprnet, wsprCall, stats)
     }
     private external fun nativeSetSpotReporting(on: Boolean, callsign: String, lat: Double, lon: Double, antenna: String,
-                                                antennaNames: String, wsprnet: Boolean, wsprCall: String)
+                                                antennaNames: String, wsprnet: Boolean, wsprCall: String, stats: Boolean)
     /** ★★ V12 beta90 DMR ID → CALLSIGN (vibe_dmr_id.h): look new DMR IDs up at RadioID.net (through VibeHttp). OFF by default. */
     fun setDmrIdLookup(on: Boolean) { ensureLoaded(); nativeSetDmrIdLookup(on) }
     private external fun nativeSetDmrIdLookup(on: Boolean)

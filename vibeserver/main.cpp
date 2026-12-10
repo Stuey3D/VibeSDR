@@ -1397,13 +1397,44 @@ std::string spotHttpGet(const std::string& url) {
     if (rc != 0 || out.size() > 65536) return "";
     return out;
 }
+/** ★★ 12-10 PSK Reporter's own 24 h totals (vibe_spot_report.h StatsScanner): curl, no shell, gzip asked for, 60 s in
+ *  all, the body STREAMED to `sink` in 16 KB pieces — never held whole (the answer is ~1.6 MB raw, most of it a list of
+ *  every active monitor that the query always sends). The sink stops it early (figures found, or past the size cap). */
+bool spotStatsGet(const std::string& url, const std::function<bool(const char*, size_t)>& sink, std::string& err) {
+#ifdef VIBESERVER_VERSION_STR
+    const std::string ua = std::string("VibeServer/") + VIBESERVER_VERSION_STR + " (+https://vibesdr.net)";
+#else
+    const std::string ua = "VibeServer (+https://vibesdr.net)";
+#endif
+    vibeproc::Child c = vibeproc::spawn({"curl", "-sS", "-f", "--compressed", "--max-time", "60", "--connect-timeout", "10",
+                                         "-A", ua, url});
+    if (!c.ok()) { err = "could not start curl"; return false; }
+    char buf[16384];
+    bool stopped = false;
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, c.out)) > 0) {
+        if (!sink(buf, n)) { stopped = true; break; }
+    }
+    if (stopped) {
+#ifdef _WIN32
+        vibeproc::killChild(c.pid);
+#else
+        ::kill(c.pid, SIGTERM);
+#endif
+        vibeproc::reap(c);
+        return true;
+    }
+    const int rc = vibeproc::reap(c);
+    if (rc != 0) { err = rc == 28 ? "PSK Reporter did not answer within 60 s" : "PSK Reporter could not be reached (curl " + std::to_string(rc) + ")"; return false; }
+    return true;
+}
 std::string g_spotKeyApplied;   // ★ V12 beta90: what this process last applied (the config watch re-applies on a change)
 void applySpotReporting(const vsconfig::ServerConfig& c, const vsconfig::RadioConfig* mine) {
     const std::string grid = spotGridOf(c), ant = spotAntennaOf(c, mine);
-    const std::string key = std::string(c.pskrOn ? "1" : "0") + (c.wsprnetOn ? "1" : "0") + (c.dmrIdLookup ? "1" : "0") + "|" + c.pskrCall + "|" + c.wsprnetCall + "|" + grid + "|" + ant;
+    const std::string key = std::string(c.pskrOn ? "1" : "0") + (c.wsprnetOn ? "1" : "0") + (c.dmrIdLookup ? "1" : "0") + (c.pskrStatsOn ? "1" : "0") + "|" + c.pskrCall + "|" + c.wsprnetCall + "|" + grid + "|" + ant;
     if (key == g_spotKeyApplied) return;
     g_spotKeyApplied = key;
-    vibe::LocalSdrShim::setSpotReporting(c.pskrOn, c.pskrCall, grid, ant, c.wsprnetOn, c.wsprnetCall);
+    vibe::LocalSdrShim::setSpotReporting(c.pskrOn, c.pskrCall, grid, ant, c.wsprnetOn, c.wsprnetCall, c.pskrStatsOn);
     vibe::LocalSdrShim::setDmrIdLookup(c.dmrIdLookup, spotHttpGet);
 }
 std::string g_bgLastApplied;   // ★ V12: the bgDecode this radio process last applied (see the main loop's watch)
@@ -6545,6 +6576,7 @@ int main(int argc, char** argv) {
             //    nothing, so it reports nothing — it reads the radios' status files for the setup page, and keeps the ranking for
             //    the gallery it serves).
             LocalSdrShim::setSpotReportFetcher(spotHttpGet);
+            LocalSdrShim::setSpotReportStatsFetcher(spotStatsGet);   // ★★ 12-10 PSK Reporter's own 24 h totals (opt-in)
             // ★★ 12-10 the ranking's history + the sent-by-band counts (the gallery's PSK REPORTER tab) — files in the data dir
             //    for every process (the front door reads them for the gallery), kept across restarts
             LocalSdrShim::setSpotReportDataDir(vsDataDir());

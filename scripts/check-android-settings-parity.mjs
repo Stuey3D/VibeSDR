@@ -122,6 +122,7 @@ const TABLE = [
   P(['pskrAntenna'], 'Antenna (blank', 'pskrAntenna'),
   P(['wsprnetOn'], 'Also send WSPR spots to WSPRnet', 'wsprnetOn'),
   P(['wsprnetCall'], 'Callsign for WSPRnet', 'wsprnetCall'),   // ★ 11-21 WSPRnet's own callsign
+  P(['pskrStatsOn'], 'own 24-hour totals from PSK Reporter', 'pskrStatsOn'),   // ★★ 12-10 PSK Reporter's own 24 h totals
   P(['dmrIdLookup'], 'Show callsigns for DMR IDs', 'dmrIdLookup'),
   P(['uncompressed'], 'UNCOMPRESSED AUDIO', 'uncompressedAudio'),
   // ── RADIO ──

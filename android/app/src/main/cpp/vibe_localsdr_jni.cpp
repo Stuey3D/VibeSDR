@@ -70,6 +70,7 @@ static JavaVM*   g_vm = nullptr;
 /** ★★★ CACHED FROM A JAVA THREAD, AND THAT IS THE WHOLE POINT — see jniHttpGet. */
 static jclass    g_httpCls = nullptr;
 static jmethodID g_httpGet = nullptr;
+static jmethodID g_httpStats = nullptr;   // ★★ 12-10 VibeHttp.getStats (PSK Reporter's own totals, streamed)
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     g_vm = vm;
@@ -378,6 +379,7 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeInitRadioDns(JNIEnv* env, jobject /*thiz
             g_httpCls = (jclass)env->NewGlobalRef(cls);
             g_httpGet = env->GetStaticMethodID(
                 cls, "get", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+            g_httpStats = env->GetStaticMethodID(cls, "getStats", "(Ljava/lang/String;I)Ljava/lang/String;");
             env->DeleteLocalRef(cls);
         }
         if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
@@ -1832,18 +1834,44 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetRawIq(JNIEnv*, jobject, jint mode, jint max, jint lanMaxHz) {
     vibe::LocalSdrShim::setVibeServerRawIq((int)mode, (int)max, (int)lanMaxHz);
 }
+/* ★★ 12-10 PSK Reporter's own 24 h totals through VibeHttp.getStats: Kotlin streams the ~1.6 MB answer and hands back
+ *  only the two small arrays, which go to the sink (vibe_spot_report.h StatsScanner) as one chunk. */
+static bool jniStatsGet(const std::string& url, const std::function<bool(const char*, size_t)>& sink, std::string& err) {
+    if (!g_vm || !g_httpCls || !g_httpStats) { err = "the phone's web client is not ready yet"; return false; }
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (g_vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) { err = "the phone's web client is not ready yet"; return false; }
+        attached = true;
+    }
+    std::string out;
+    jstring ju = env->NewStringUTF(url.c_str());
+    if (auto r = (jstring)env->CallStaticObjectMethod(g_httpCls, g_httpStats, ju, (jint)vibe::spotreport::kStatsMaxBytes)) {
+        if (const char* c = env->GetStringUTFChars(r, nullptr)) { out = c; env->ReleaseStringUTFChars(r, c); }
+        env->DeleteLocalRef(r);
+    }
+    env->DeleteLocalRef(ju);
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); }
+    if (attached) g_vm->DetachCurrentThread();
+    if (out == "!toobig") { err = "PSK Reporter's answer was over " + std::to_string(vibe::spotreport::kStatsMaxBytes >> 20) + " MB, so it was not read"; return false; }
+    if (out.empty()) { err = "PSK Reporter could not be reached"; return false; }
+    sink(out.data(), out.size());
+    return true;
+}
 /* ★★ V12 beta90 PSK REPORTER / THE DMR ID LOOKUP (docs/v12/PSK-REPORTER.md, DMR-ID.md). The ranking and RadioID's
  *  answers come through VibeHttp (jniHttpGet — resolved by nativeInitRadioDns on a Java thread); without it they are off.
  *  The antenna: the owner's text, else the radio's one named port (antennaNames). */
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetSpotReporting(JNIEnv* env, jobject, jboolean on, jstring call, jdouble lat, jdouble lon,
-                                                       jstring antenna, jstring antennaNames, jboolean wsprnet, jstring wsprCall) {
+                                                       jstring antenna, jstring antennaNames, jboolean wsprnet, jstring wsprCall,
+                                                       jboolean stats) {
     const std::string grid = std::isfinite(lat) && std::isfinite(lon) ? vibe::spotreport::gridOf(lat, lon) : std::string();
     std::string ant = jstr(env, antenna);
     if (ant.empty()) { const auto n = vibe::portnames::parse(jstr(env, antennaNames)); if (n.size() == 1) ant = n[0].second; }
     // ★ jniHttpGet answers "" until VibeHttp is resolved (nativeInitRadioDns), whichever comes first
     vibe::LocalSdrShim::setSpotReportFetcher([](const std::string& u) { return jniHttpGet(u, "application/json"); });
-    vibe::LocalSdrShim::setSpotReporting(on == JNI_TRUE, jstr(env, call), grid, ant, wsprnet == JNI_TRUE, jstr(env, wsprCall));
+    vibe::LocalSdrShim::setSpotReportStatsFetcher(jniStatsGet);   // ★★ 12-10 PSK Reporter's own totals (opt-in)
+    vibe::LocalSdrShim::setSpotReporting(on == JNI_TRUE, jstr(env, call), grid, ant, wsprnet == JNI_TRUE, jstr(env, wsprCall), stats == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetDmrIdLookup(JNIEnv*, jobject, jboolean on) {

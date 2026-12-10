@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
         "name":"Allotment Moto","advertise":true,"landingMessage":"Hello","landingLinkUrl":"https://example.org",
         "landingLinkLabel":"Club","uncompressedAudio":1,"trustedProxies":"10.0.0.0/8","oneRadioPerIp":false,
         "decoderMax":3,"galleryMb":250,"galleryPublic":false,"gallerySaveLive":true,"batteryPauseAt":15,"batteryResumeAt":35,
-        "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","dmrIdLookup":true,
+        "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","pskrStatsOn":true,"dmrIdLookup":true,
         "radioLabel":"V4 on the mast","antenna":"Discone","maxUsers":4,"askBeforeTuning":true,"zoomSpectrum":false,
         "centerFreq":198000,"mode":"am","sessionLimitMin":30,"sessionLimitSoft":true,"idleKickMin":10,"nbWide":2,
         "vfoB":0,"idleGraceSec":120,"pin":"123456","adminPassword":"never-on-the-page","sampleRate":2400000
@@ -177,7 +177,7 @@ int main(int argc, char** argv) {
         "decoderMax":3,"rttySkimWorkers":2,"galleryMb":250,"galleryPublic":false,"gallerySaveLive":false,"communityMap":true,"communityOff":"vor,aprs","landingLinks":"maps","landingLinksWhere":"landing+directory",
         "aircraftFeeds":"[{\"fmt\":\"sbs\",\"dir\":\"listen\",\"port\":32010,\"label\":\"hfdl\",\"name\":\"UberSDR HFDL\"}]","mapViewers":5,"mapTimeMin":30,"galleryLiveViewers":7,"heatShed":true,"heatShedC":85,
         "batteryPauseAt":15,"batteryResumeAt":35,
-        "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","dmrIdLookup":true,
+        "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","pskrStatsOn":true,"dmrIdLookup":true,
         "serverLocation":{"mode":"manual","lat":52.25,"lon":-0.9,"label":"Moulton","country":"GB","moving":true},
         "publicName":"Moulton V4","publicShareSec":86400,"publicOnTour":true,"webServer":true,"compressAudio":false,"advanced":true,
         "radioLabel":"V4 on the mast","antenna":"Discone","maxUsers":4,"askBeforeTuning":true,"zoomSpectrum":false,
@@ -444,7 +444,7 @@ int main(int argc, char** argv) {
             {"mapViewers","mapViewers"},{"mapTimeMin","mapTimeMin"},{"galleryLiveViewers","galleryLiveViewers"},{"heatShed","heatShed"},{"heatShedC","heatShedC"},{"feedFind","aircraftFeeds"},{"feedFmt","aircraftFeeds"},{"feedDir","aircraftFeeds"},{"feedAddr","aircraftFeeds"},
             {"feedPort","aircraftFeeds"},{"feedLabel","aircraftFeeds"},{"feedName","aircraftFeeds"},{"feedOffsite","aircraftFeeds"},
             // ★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup
-            {"pskrOn","pskrOn"},{"pskrCall","pskrCall"},{"pskrAntenna","pskrAntenna"},{"wsprnetOn","wsprnetOn"},{"wsprnetCall","wsprnetCall"},{"dmrIdLookup","dmrIdLookup"},
+            {"pskrOn","pskrOn"},{"pskrCall","pskrCall"},{"pskrAntenna","pskrAntenna"},{"wsprnetOn","wsprnetOn"},{"wsprnetCall","wsprnetCall"},{"pskrStatsOn","pskrStatsOn"},{"dmrIdLookup","dmrIdLookup"},
             {"place","place"},{"lat","lat"},{"lon","lon"},{"locFollow","locFollow"},{"country","country"},{"locator","locator"},
             {"dirList","dirList"},{"dirName","dirName"},{"dirShareSec","dirShareSec"},{"onTour","onTour"},   // ★★ b101 ON TOUR
             {"androidWebServer","a:webServer"},{"androidCompress","a:compressAudio"},{"androidAdvanced","a:advanced"},

@@ -53,7 +53,7 @@ inline void copyHotServer(vsconfig::ServerConfig& to, const vsconfig::ServerConf
     to.galleryLiveViewers = from.galleryLiveViewers;   // ★★ b101 LIVE NOW's limit
     // ★ PSK Reporter / WSPRnet (applySpotReporting re-reads the file in every radio process).
     to.pskrOn = from.pskrOn; to.pskrCall = from.pskrCall; to.pskrAntenna = from.pskrAntenna;
-    to.wsprnetOn = from.wsprnetOn; to.wsprnetCall = from.wsprnetCall;
+    to.wsprnetOn = from.wsprnetOn; to.wsprnetCall = from.wsprnetCall; to.pskrStatsOn = from.pskrStatsOn;
     // ★ The background priority list has its own card and its own save (the save path keeps the file's copy).
     to.bgPriority = from.bgPriority;
     // ★★★ b101 the owner's heat rule (Setup › CPU) — applyServerLive stores it in every process's vibethermal atomics.

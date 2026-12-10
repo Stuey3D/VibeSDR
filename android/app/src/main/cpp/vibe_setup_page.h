@@ -1543,6 +1543,15 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <input type="text" id="wsprnetCall" maxlength="15" placeholder="same as above" autocapitalize="characters" autocorrect="off" spellcheck="false" style="max-width:200px">
         <div class="hint">WSPRnet takes a callsign. Leave it empty to use the PSK Reporter name above when that is a
           callsign; fill it in when that name is one of your own (e.g. <b>G4ABC</b> here, <b>G4ABC-SDR</b> above).</div></label>
+      <!-- ★★ 12-10 PSK Reporter's own 24 h totals (vibe_spot_report.h OwnStats) — opt-in, Stuart approved 12-10 -->
+      <label style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" id="pskrStatsOn" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Show this server's own 24-hour totals from PSK Reporter</span></label>
+      <div class="hint">Once an hour, this server asks PSK Reporter for its own report and country totals for the last 24
+          hours &mdash; the figures PSK Reporter's map shows for this receiver &mdash; so the gallery's PSK REPORTER tab can
+          show them even when this server is not in PSK Reporter's top 50. Each ask downloads about 0.3&nbsp;MB from PSK
+          Reporter (1.6&nbsp;MB unpacked &mdash; PSK Reporter always sends its list of active receivers with the totals).
+          Only the totals are kept, for 24 hours.</div>
       <div class="hint" id="pskrStatus" style="color:var(--amber)"></div>
       <div class="hint">What is sent: each station heard (its callsign, its own grid if it sent one, mode, frequency,
           signal-to-noise, time), at most once every five minutes and the same station on the same band at most once an
@@ -11099,6 +11108,7 @@ function fill() {
     $("pskrCall").value = cfg.pskrCall || "";
     $("pskrAntenna").value = cfg.pskrAntenna || "";
     $("wsprnetOn").checked = cfg.wsprnetOn === true;
+    if ($("pskrStatsOn")) $("pskrStatsOn").checked = cfg.pskrStatsOn === true;   // \u2605\u2605 12-10 absent = OFF
     if ($("wsprnetCall")) $("wsprnetCall").value = cfg.wsprnetCall || "";
     $("dmrIdLookup").checked = cfg.dmrIdLookup === true;
     pskrSync();
@@ -13906,6 +13916,7 @@ function stashServer() {
   if ($("pskrOn")) {
     cfg.pskrOn = $("pskrOn").checked; cfg.pskrCall = pskrCallValue(); cfg.pskrAntenna = $("pskrAntenna").value.trim();
     cfg.wsprnetOn = $("wsprnetOn").checked; cfg.wsprnetCall = wsprnetCallValue(); cfg.dmrIdLookup = $("dmrIdLookup").checked;
+    if ($("pskrStatsOn")) cfg.pskrStatsOn = $("pskrStatsOn").checked;
   }
   cfg.dirList       = $("dirList").checked;
   cfg.tunnelResume  = $("tunnelResume").checked;
@@ -13964,6 +13975,7 @@ function collect() {
     pskrAntenna:      $("pskrAntenna") ? $("pskrAntenna").value.trim() : "",
     wsprnetOn:        $("wsprnetOn") ? $("wsprnetOn").checked : false,
     wsprnetCall:      $("wsprnetCall") ? wsprnetCallValue() : "",
+    pskrStatsOn:      $("pskrStatsOn") ? $("pskrStatsOn").checked : false,   // \u2605\u2605 12-10 PSK Reporter's own 24 h totals
     dmrIdLookup:      $("dmrIdLookup") ? $("dmrIdLookup").checked : false,
     dirList:          $("dirList").checked,
     tunnelResume:     $("tunnelResume").checked,
@@ -15905,6 +15917,7 @@ function pskrSync() {
   if (!$("pskrOn")) return;
   const on = $("pskrOn").checked;
   $("wsprnetOn").disabled = !on;
+  if ($("pskrStatsOn")) $("pskrStatsOn").disabled = !on;   // \u2605 12-10 rides on reporting (its receiver name)
   // \u2605 WSPRnet's callsign only matters with WSPRnet on \u2014 shown with it, never a dead box
   if ($("wsprnetCallRow")) $("wsprnetCallRow").hidden = !(on && $("wsprnetOn").checked);
   const loc = ($("locator").value || "").trim();
@@ -15941,6 +15954,7 @@ if ($("pskrOn")) {
   for (const id of ["pskrOn", "locator", "lat", "lon"]) $(id).addEventListener("input", pskrSync);
   $("pskrOn").addEventListener("change", pskrSync);
   if ($("wsprnetOn")) $("wsprnetOn").addEventListener("change", pskrSync);
+  if ($("pskrStatsOn")) $("pskrStatsOn").addEventListener("change", pskrSync);
 }
 
 /** ★★★ beta96 b96-setupux the refusal's rule, on its own — the Save button stops on it and the section header goes red on it. */
@@ -16427,7 +16441,7 @@ const SEC_SUM = {
     + (secV("rttySkimWorkers") ? " · RTTY skimmer " + secV("rttySkimWorkers") + " at a time" : ""),
   "server:connections": () => [secV("trustedProxies") ? "Proxy " + secShort(secV("trustedProxies"), 30) : "No proxy",
     (secV("maxRadiosPerIp") === "0" ? "no limit" : secV("maxRadiosPerIp") + " per browser")].join(" · "),
-  "server:psk-reporter": () => secC("pskrOn") ? "On · " + (pskrCallValue() || "?") + (secC("wsprnetOn") ? " · WSPRnet" : "") : "Off",
+  "server:psk-reporter": () => secC("pskrOn") ? "On · " + (pskrCallValue() || "?") + (secC("wsprnetOn") ? " · WSPRnet" : "") + (secC("pskrStatsOn") ? " · 24 h totals" : "") : "Off",
   "server:share-ads-b-with-flight-trackers": () => [secC("afServe") ? "Beast out :" + (secV("afPort") || "30005") : "", secC("afPush") ? "Feeding trackers" : ""].filter(Boolean).join(" · ") || "Off",
   "server:aircraft-feeds-from-other-receivers": () => feedsModel.length ? feedsModel.map(f => f.name || feedsTitle(f)).join(" · ") : "None",
   "server:audio": () => secT("uncompressed"),

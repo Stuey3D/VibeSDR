@@ -220,6 +220,8 @@ export type VibeServerConfig = {
   wsprnetOn?: boolean;
   /** ★ WSPRnet's own callsign — '' = the PSK Reporter name when that is a callsign (vibe_spot_report.h wsprCallOf). */
   wsprnetCall?: string;
+  /** ★★ 12-10 PSK Reporter's own 24 h totals, fetched hourly for the gallery's PSK REPORTER tab (default off). */
+  pskrStatsOn?: boolean;
   dmrIdLookup?: boolean;
   /** ★★ V12 VibeAGC for SDRplay — 0 automatic (on with the OpenRSP driver), 1 on, 2 off (RadioConfig::rspVibeAgc). */
   rspVibeAgc?: number;
@@ -479,6 +481,7 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     pskrAntenna: (cfg.pskrAntenna ?? '').trim().slice(0, 64),
     wsprnetOn: cfg.wsprnetOn === true,
     wsprnetCall: (cfg.wsprnetCall ?? '').trim().toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 15),
+    pskrStatsOn: cfg.pskrStatsOn === true,   // ★★ 12-10
     dmrIdLookup: cfg.dmrIdLookup === true,
     rspVibeAgc: cfg.rspVibeAgc === 1 || cfg.rspVibeAgc === 2 ? cfg.rspVibeAgc : 0,
     nbWide: cfg.nbWide === 0 || cfg.nbWide === 2 ? cfg.nbWide : 1,

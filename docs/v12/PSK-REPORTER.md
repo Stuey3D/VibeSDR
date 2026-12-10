@@ -122,9 +122,10 @@ Stuart's design, modelled on his UberSDR badge. A **PSK REPORTER** key in the ga
 - **Listed** (a band, or overall, in the top 50): the place, the step trend (▲/▼ against the previous snapshot), the
   day's direction (a move of one place either way counts as Stable), and a 24 h rank graph per band and measure. Overall
   also gets Start / Previous / Current (held for) / Best in 24 h.
-- **Not listed:** no graph and **never a place**. The tab shows No. 50's 24 h figure and this server's own:
-  "No. 50: 9,800 reports · you: 4,210 sent in 24 h · 5,590 short". A band that left the list in the last 24 h is shown
-  in red with when it left and its last place.
+- **Not listed:** no graph and **never a place**. The tab shows No. 50's 24 h figure ("Not in the top 50 · No. 50 has
+  9,800 reports"). Overall, with **own totals** on (below): "Not in the top 50 · you: 58,551 reports · No. 50 has
+  61,158 · 2,607 short", both PSK Reporter's figures. This server's own *sent* count is never shown (it restarts with
+  the server). A band that left the list in the last 24 h is shown in red with when it left and its last place.
 - Gaps in the history (more than 2.5× the usual spacing, or no new snapshot) and a history younger than 24 h are named.
 - **Server, `vibe_spot_report.h`:**
   - **History:** each hourly fetch adds `{t, r: <the directory's answer>}`. It is kept 49 h (≤ 64 entries, ≤ 256 KB)
@@ -197,3 +198,56 @@ Stuart's design, modelled on his UberSDR badge. A **PSK REPORTER** key in the ga
   * The web tab draws the readout, the DIGI MODES MAP row and the history. The time range is the history's `since=`. The
     search matches band and mode words. A band row opens that hour's card.
   * The weather RTTY key (kind rtty) is unchanged.
+
+### 12-10 Own totals: PSK Reporter's own 24 h figures for this server (opt-in)
+
+Stuart approved this on 12-10: "It needs to get the actual rolling 24h figure from PSKR".
+
+* **Where the figure comes from.** PSK Reporter's map page shows "58551 reports, 159 countries last 24 hours" for a
+  receiver. It gets that from the query service with the map's own parameters:
+  `https://retrieve.pskreporter.info/query?callback=doNothing&statistics=1&noactive=1&nolocator=1&flowStartSeconds=-300&rptlimit=1&receiverCallsign=CALL&appcontact=VibeSDR`.
+  The JSONP answer carries `"rawReports":[{"last24hours":N,"lastweek":N}]` and
+  `"countriesSeen":[{"last24hours":N,"lastweek":N}]` (the key order inside varies). These are PSK Reporter's own
+  counts, the same ones as its top-50 tables, so the tab may set them against No. 50's.
+  * `appcontact=VibeSDR` is a generic name, never a person's address.
+* **What did not work (one query, 12-10 22:52 UTC).** The documented reception-report query
+  (`receiverCallsign=…&flowStartSeconds=-86400&rronly=1&rptlimit=1000000`) was cut to exactly the last **1 hour**
+  (1,133 records, one per sender). `rptlimit` makes no difference. A 24 h count cannot be built from it.
+* **Size (measured 12-10 23:03 UTC).** **301,179 bytes on the wire** (gzip) and **1,592,485 bytes unpacked**.
+  * Nearly all of it is `activeReceiver`, the list of every active monitor. The JSON path sends it even with
+    `noactive=1`, and no documented parameter drops it.
+  * The answer is **streamed**:
+    * daemon: curl `--compressed`, 16 KB reads into `StatsScanner`.
+    * Android: `VibeHttp.getStats` slides a 512-character window and returns only the two arrays.
+  * The read stops at 6 MB unpacked.
+* **Schedule.**
+  * The first fetch is 2–12 minutes after the switch (or a start), then hourly + 0–10 min.
+  * One fetch per machine: the shared file `<data dir>/pskr-own-24h.txt` is claimed under `flock` before the network
+    call. A process that finds a try in the last 55 minutes (a restart included) uses that answer instead.
+* **What is kept.** Only the totals and the fetch time: one line in that file. The answer itself is never stored.
+  * Figures older than **24 h are deleted** from the file, never shown.
+  * Switching the setting off removes the file.
+* **`ranks.json` `"own"`.** Present only with the setting on:
+  `{"attemptAt","fetched","reports24","countries24","reportsWeek","countriesWeek"}`.
+  * The figures are sent only when they are this receiver name's, under 2 h old, and the last try worked.
+  * Otherwise there are no figures: `"error"` (the failure in words) or `"staleSince"` says why.
+  * The tab checks the 2 h limit again itself.
+* **Tab** (`ownTotals`, `notListedLine`, `ownOnlyLine`, `ownSourceLines` in `src/utils/pskrTab.ts`).
+  * Overall boxes only. PSK Reporter gives no per-band total for a receiver, so the band boxes are unchanged.
+  * Listed: PSK Reporter's place and figure, unchanged.
+  * Not listed: "Not in the top 50 · you: N · No. 50 has M · K short". "Short" is shown only when it is above 0, and
+    never as a place.
+  * No all-bands row yet: "You: N reports in the last 24 h" only.
+  * Under the boxes: "Your totals: PSK Reporter, last 24 h, fetched HH:MM." and "Last week (PSK Reporter): …". When
+    the figures are stale or failed: "… are unavailable: <why>".
+* **Setting `pskrStatsOn`** (ServerConfig; OFF by default; needs `pskrOn`).
+  * The Setup page's PSK Reporter card and the phone's PSK REPORTER card both read: **"Show this server's own
+    24-hour totals from PSK Reporter"**.
+  * The hint gives the hourly ask, the ~0.3 MB download (1.6 MB unpacked), and "Only the totals are kept, for 24 hours".
+  * Plumbing: Android table + pageConfig + settingsPatch, `serverSettingsMirror`, `vibeServer.ts`, VibeServerBoot →
+    `setSpotReporting(…, stats)`, and `LAN_ONLY_OFF_FALSE` (Simple mode turns it off).
+* **Tests:**
+  * `test-spot-report`: scanner, schedule, shared file, restart, stale, failed, 24 h delete, off.
+  * `test-config-pskr`: round trip, off by default.
+  * `test-android-setup` + e2e, `check-android-settings-parity`, `check-setup-page`, `check-remote-keys`.
+  * `test-pskr-tab`: the words.

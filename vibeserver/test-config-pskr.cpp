@@ -22,6 +22,9 @@ int main() {
     const std::string old = R"({"configured": true, "name": "Loft", "radios": [{"serial":"00000001","driver":"rtlsdr","configured":true}]})";
     vsconfig::ServerConfig o;
     ok(vsconfig::fromJson(old, o, err) && !o.pskrOn && !o.wsprnetOn && !o.dmrIdLookup, "an older file: all OFF");
+    // ★★ 12-10 PSK Reporter's own 24 h totals: OFF by default, round-trips, an older file is OFF
+    ok(!vsconfig::ServerConfig().pskrStatsOn && !back.pskrStatsOn && !o.pskrStatsOn, "own 24 h totals: OFF by default and in an older file");
+    { vsconfig::ServerConfig s = d; s.pskrStatsOn = true; vsconfig::ServerConfig b2; ok(vsconfig::fromJson(vsconfig::toJson(s), b2, err) && b2.pskrStatsOn, "own 24 h totals: the switch survives"); }
     const std::string longer = R"({"configured": true, "pskrOn": true, "pskrCall": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "radios": []})";
     vsconfig::ServerConfig l;
     ok(vsconfig::fromJson(longer, l, err) && l.pskrCall.size() == 20, "the receiver's name clamped to 20");

@@ -1153,6 +1153,10 @@ struct ServerConfig {
     bool        wsprnetOn = false;
     /** ★ WSPRnet's own callsign (Stuart 2026-11-21) — "" = the PSK Reporter name when that is a callsign. ≤ 15. */
     std::string wsprnetCall;
+    /** ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS (vibe_spot_report.h OwnStats; docs/v12/PSK-REPORTER.md "Own totals"): once an
+     *  hour ask PSK Reporter for this receiver's report and country totals, so the gallery's PSK REPORTER tab can show them
+     *  outside the top 50. OFF by default (~1.6 MB an hour from PSK Reporter; only the totals are kept, for 24 h). Needs pskrOn. */
+    bool        pskrStatsOn = false;
     /** ★★ V12 beta90 DMR ID → CALLSIGN (vibe_dmr_id.h, docs/v12/DMR-ID.md): look each new DMR ID up once at RadioID.net
      *  for the DV ID box (amateur bands only). OFF by default — RadioID's policy asks approval for public-facing use. */
     bool        dmrIdLookup = false;

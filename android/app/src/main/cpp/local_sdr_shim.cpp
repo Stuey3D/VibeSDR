@@ -51601,9 +51601,9 @@ void LocalSdrShim::setRttySkimWorkers(int n) {
 /* ★★ V12 beta90 PSK REPORTER — the owner's settings into the process's reporter (vibe_spot_report.h). The software id is
  *  "VibeServer <version>" (the page shows decodingSoftware on its statistics page); the version is this build's. */
 void LocalSdrShim::setSpotReporting(bool on, const std::string& callsign, const std::string& grid, const std::string& antenna, bool wsprnet,
-                                    const std::string& wsprCall) {
+                                    const std::string& wsprCall, bool stats) {
     vibe::spotreport::Config c;
-    c.on = on; c.call = callsign; c.grid = grid; c.antenna = antenna; c.wsprnet = wsprnet; c.wsprCall = wsprCall;
+    c.on = on; c.call = callsign; c.grid = grid; c.antenna = antenna; c.wsprnet = wsprnet; c.wsprCall = wsprCall; c.stats = stats;
 #ifdef VIBESERVER_VERSION_STR
     c.software = std::string("VibeServer ") + VIBESERVER_VERSION_STR;
 #else
@@ -51613,16 +51613,21 @@ void LocalSdrShim::setSpotReporting(bool on, const std::string& callsign, const 
     const auto before = r.config();
     r.configure(c);
     const auto now = r.config();
-    if (before.on != now.on || before.call != now.call || before.wsprnet != now.wsprnet || before.wsprCall != now.wsprCall || before.grid != now.grid || before.antenna != now.antenna)
+    if (before.on != now.on || before.call != now.call || before.wsprnet != now.wsprnet || before.stats != now.stats || before.wsprCall != now.wsprCall || before.grid != now.grid || before.antenna != now.antenna)
         LOGI("PSK Reporter: %s%s%s%s", now.on && !now.call.empty() ? "on as " : "off",
              now.on && !now.call.empty() ? now.call.c_str() : (now.on ? " (no callsign — nothing is sent)" : ""),
              now.on && !now.call.empty() && now.grid.empty() ? " (no grid: set the server's location)" : "",
              now.on && now.wsprnet && !now.call.empty() ? ", WSPR spots to WSPRnet too" : "");
+    if (before.stats != now.stats || (now.stats && before.call != now.call))
+        LOGI("PSK Reporter own 24 h totals: %s", now.on && now.stats && !now.call.empty() ? "fetched hourly" : "off");
     if (now.on) r.start();
 }
 void LocalSdrShim::setSpotReportStatusDir(const std::string& dir) { vibe::spotreport::Reporter::shared().setStatusDir(dir); }
 void LocalSdrShim::setSpotReportFetcher(std::function<std::string(const std::string& url)> fn) {
     vibe::spotreport::Reporter::shared().setHttpGet(std::move(fn));
+}
+void LocalSdrShim::setSpotReportStatsFetcher(std::function<bool(const std::string&, const std::function<bool(const char*, size_t)>&, std::string&)> fn) {
+    vibe::spotreport::Reporter::shared().setStatsGet(std::move(fn));
 }
 void LocalSdrShim::setSpotReportDataDir(const std::string& dir) { vibe::spotreport::Reporter::shared().setDataDir(dir); }
 void LocalSdrShim::setSpotReportPeerDir(const std::string& dir) { vibe::spotreport::Reporter::shared().setPeerDir(dir); }

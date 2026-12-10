@@ -591,6 +591,105 @@ int main() {
         std::string rm = "rm -rf '" + dir + "'"; if (!dir.empty()) (void)!std::system(rm.c_str());
     }
 
+    // ★★ 12-10 PSK REPORTER'S OWN 24 h TOTALS (opt-in) — the scanner, the schedule, the shared file, 24 h keep, stale/failed
+    std::printf("── PSK Reporter's own totals ──\n");
+    {
+        // the answer's shape (2026-12-10 23:03 UTC, trimmed): a big activeReceiver list BEFORE the figures, as in the real one
+        std::string big = "doNothing({ \"currentSeconds\":1796943516.85\n,\"badQrg\":{\"JQ7GAD\":{\"80m\":1}}\n,\"activeReceiver\":[";
+        while (big.size() < 1'700'000) big += "{\"callsign\":\"G4ABC\",\"locator\":\"IO92\",\"frequency\":14074000,\"region\":\"rawReports countriesSeen\"},";
+        big += "{}]\n,\"receptionReport\":[{\"receiverCallsign\":\"STUEY3D-VIBESDR\"}]\n,\"rawReports\":[{\"last24hours\":57953,\"lastweek\":334901}]\n"
+               ",\"countriesSeenDetail\":[{\"last24hours\":3,\"lastweek\":9}]\n,\"countriesSeen\":[{\"lastweek\":176,\"last24hours\":160}]\n"
+               ",\"receiverInfo\":[{\"flowStartSeconds\":1796943789, \"callsign\":\"STUEY3D-VibeSDR\"}]\n});";
+        for (size_t step : {size_t(1), size_t(7), size_t(4096), size_t(16384), big.size()}) {
+            StatsScanner sc; size_t at = 0;
+            while (at < big.size() && sc.feed(big.data() + at, std::min(step, big.size() - at))) at += std::min(step, big.size() - at);
+            const OwnStats r = sc.result();
+            if (step == 1 || step == big.size()) {
+                CHECK(r.reports24 == 57953 && r.reportsWeek == 334901 && r.countries24 == 160 && r.countriesWeek == 176,
+                      step == 1 ? "scanner: the figures, fed one byte at a time (keys split across chunks)" : "scanner: the figures, in one piece");
+            } else CHECK(r.reports24 == 57953 && r.countries24 == 160, "scanner: the figures, any chunk size");
+        }
+        { StatsScanner sc; std::string t = "\"countriesSeenDetail\":[{\"last24hours\":3}]"; sc.feed(t.data(), t.size());
+          CHECK(sc.result().countries24 == -1, "\"countriesSeenDetail\" is not \"countriesSeen\""); }
+        { StatsScanner sc; std::string chunk(1 << 20, 'x'); bool go = true; for (int i = 0; i < 8 && go; ++i) go = sc.feed(chunk.data(), chunk.size());
+          CHECK(!go && sc.tooBig() && !sc.done(), "past the size cap: reading stops, nothing taken"); }
+        { StatsScanner sc; std::string t = "\"rawReports\":[{\"last24hours\":99999999999}],\"countriesSeen\":[{\"last24hours\":x}]"; sc.feed(t.data(), t.size());
+          CHECK(!sc.done() && sc.result().reports24 == -1, "nonsense numbers are not figures"); }
+        CHECK(statsUrl("STUEY3D-VibeSDR") == "https://retrieve.pskreporter.info/query?callback=doNothing&statistics=1&noactive=1&nolocator=1"
+                                               "&flowStartSeconds=-300&rptlimit=1&receiverCallsign=STUEY3D-VibeSDR&appcontact=VibeSDR",
+              "the map page's own query; appcontact is a generic name, never an address");
+        CHECK(statsUrl("G4ABC/P").find("G4ABC%2FP") != std::string::npos, "the name is URL-encoded");
+
+        char tmpl[] = "/tmp/vs-pskr-own-XXXXXX";
+        const std::string dir = ::mkdtemp(tmpl) ? std::string(tmpl) : std::string();
+        Config c; c.call = "G4ABC"; c.grid = "IO92"; c.software = "VibeServer test";
+        int asked = 0; bool fail = false; std::string lastUrl;
+        StreamGet fake = [&](const std::string& u, const std::function<bool(const char*, size_t)>& sink, std::string& err) {
+            ++asked; lastUrl = u;
+            if (fail) { err = "PSK Reporter did not answer within 60 s"; return false; }
+            for (size_t at = 0; at < big.size(); at += 16384) if (!sink(big.data() + at, std::min<size_t>(16384, big.size() - at))) break;
+            return true;
+        };
+        {   // ★ off by default: never asked, nothing in ranks.json
+            Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; }); rp.setStatsGet(fake);
+            CHECK(!Config().stats, "the switch is OFF by default");
+            c.on = true; c.stats = false; rp.configure(c);
+            for (int i = 0; i < 3; ++i) { rp.forceStatsDue(); rp.tick(); t += 3600; }
+            CHECK(asked == 0 && rp.ranksJson().find("\"own\"") == std::string::npos, "off: PSK Reporter is never asked, ranks.json has no \"own\"");
+        }
+        {   // ★ on: a few minutes in, then hourly with jitter; the figures; persisted; restart does not refetch; 24 h keep
+            Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; }); rp.setStatsGet(fake); rp.setDataDir(dir);
+            c.on = true; c.stats = true; rp.configure(c);
+            const long due = rp.statsDueAt();
+            CHECK(due >= t + 120 && due <= t + 120 + kStatsJitterSec, "switched on: the first ask 2–12 min later, never at once");
+            rp.tick(); CHECK(asked == 0, "not before it is due");
+            t = due; rp.tick();
+            CHECK(asked == 1 && lastUrl == statsUrl("G4ABC"), "due: asked once, for this receiver name");
+            const long next = rp.statsDueAt();
+            CHECK(next >= t + 3600 && next <= t + 3600 + kStatsJitterSec, "then hourly + 0–10 min");
+            const std::string j = rp.ranksJson();
+            CHECK(j.find("\"own\":{\"attemptAt\":" + std::to_string(t) + ",\"fetched\":" + std::to_string(t) + ",\"reports24\":57953,\"countries24\":160,\"reportsWeek\":334901,\"countriesWeek\":176}") != std::string::npos,
+                  "ranks.json carries PSK Reporter's own totals and when they were fetched");
+            FILE* f = std::fopen((dir + "/pskr-own-24h.txt").c_str(), "r"); char buf[512] = {0}; if (f) { (void)!std::fread(buf, 1, 511, f); std::fclose(f); }
+            CHECK(std::string(buf).find("57953") != std::string::npos && std::string(buf).size() < 200 && std::string(buf).find("activeReceiver") == std::string::npos,
+                  "only the totals are kept on disk (one short line), never the answer");
+            // a restart 10 min later: the figure is back at once, and the machine does not ask again within the hour
+            Reporter r2; long t2 = t + 600; r2.setClock([&] { return t2; }); r2.setStatsGet(fake); r2.setDataDir(dir);
+            r2.configure(c); r2.forceStatsDue(); r2.tick();
+            CHECK(asked == 1 && r2.ranksJson().find("\"reports24\":57953") != std::string::npos, "after a restart: the last answer stands, no new ask within the hour (one fetch a machine)");
+            // stale: 2 h on, nothing new → no figure (staleSince instead)
+            t2 = t + 2 * 3600 + 60;
+            const std::string js = r2.ranksJson();
+            CHECK(js.find("\"reports24\"") == std::string::npos && js.find("\"staleSince\":" + std::to_string(t)) != std::string::npos, "older than 2 h: the figure is not served (staleSince says why)");
+            // failed: the next ask fails → error, no figures
+            fail = true; r2.forceStatsDue(); r2.tick();
+            const std::string jf = r2.ranksJson();
+            CHECK(asked == 2 && jf.find("\"error\":\"PSK Reporter did not answer within 60 s\"") != std::string::npos && jf.find("\"reports24\"") == std::string::npos,
+                  "a failed fetch: the error in words, no figure");
+            // 24 h: past a day the figures are deleted from the file (the fetch due then fails too, so nothing new replaces them)
+            t2 = t + kStatsKeepSec + 60; r2.tick();
+            fail = false;
+            FILE* g = std::fopen((dir + "/pskr-own-24h.txt").c_str(), "r"); char b2[512] = {0}; if (g) { (void)!std::fread(b2, 1, 511, g); std::fclose(g); }
+            CHECK(std::string(b2).find("57953") == std::string::npos && r2.ownStats().reports24 == -1, "older than 24 h: the figures are DELETED, never shown");
+            // switched off: nothing kept
+            c.stats = false; r2.configure(c);
+            CHECK(::access((dir + "/pskr-own-24h.txt").c_str(), F_OK) != 0 && r2.ranksJson().find("\"own\"") == std::string::npos, "switched off: the file is removed");
+        }
+        {   // ★ another receiver name's figures are never ours
+            Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; }); rp.setStatsGet(fake); rp.setDataDir(dir);
+            c.on = true; c.stats = true; c.call = "G4ABC"; rp.configure(c); rp.forceStatsDue(); rp.tick();
+            c.call = "M0XYZ"; rp.configure(c);
+            CHECK(rp.ranksJson().find("\"reports24\"") == std::string::npos, "a new receiver name: the old name's figures are not shown");
+        }
+        {   // ★ an answer without the figures: said, not invented
+            Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; });
+            rp.setStatsGet([](const std::string&, const std::function<bool(const char*, size_t)>& sink, std::string&) { std::string x = "doNothing({\"x\":1});"; sink(x.data(), x.size()); return true; });
+            c.on = true; c.stats = true; c.call = "G4ABC"; rp.configure(c); rp.forceStatsDue(); rp.tick();
+            CHECK(rp.ranksJson().find("had no 24-hour totals") != std::string::npos && rp.ranksJson().find("\"reports24\"") == std::string::npos, "an answer without the totals: said in words, no figure");
+        }
+        if (!dir.empty()) { std::string rm = "rm -rf '" + dir + "'"; (void)!std::system(rm.c_str()); }
+    }
+
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

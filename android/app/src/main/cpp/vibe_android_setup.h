@@ -294,7 +294,7 @@ inline const std::vector<Control>& controlTable() {
         { "galleryLiveViewers",                          D_ANY,   0 },   // ★★ b101 LIVE NOW's limit (vibe_gallery_live.h)
         { "feedFind feedFmt feedDir feedAddr feedPort feedLabel feedName feedOffsite", D_ANY, 0 },   // ★ beta96 follow-up: + FIND (auto-detect); ★ b96-2 + "Not at this site" (pruned without it)
         // ★ V12 beta90 PSK Reporter + WSPRnet (every radio's digital spots); the DMR ID lookup only where DV ID can run
-        { "pskrOn pskrCall pskrAntenna wsprnetOn wsprnetCall", D_ANY, 0 },
+        { "pskrOn pskrCall pskrAntenna wsprnetOn wsprnetCall pskrStatsOn", D_ANY, 0 },   // ★★ 12-10 + PSK Reporter's own totals
         { "dmrIdLookup",                                 D_RADIO, 0 },
         { "batteryPauseAt",                              D_ANY,   P_NOT_TV },
         { "place lat lon locFollow country locator",     D_ANY,   0 },
@@ -522,6 +522,7 @@ inline std::string pageConfig(const std::string& raw) {
     out.set("pskrAntenna", J::str(strOr(S("pskrAntenna"), "")));
     out.set("wsprnetOn", J::boolean(boolOr(S("wsprnetOn"), false)));
     out.set("wsprnetCall", J::str(strOr(S("wsprnetCall"), "")));
+    out.set("pskrStatsOn", J::boolean(boolOr(S("pskrStatsOn"), false)));   // ★★ 12-10 PSK Reporter's own 24 h totals
     out.set("dmrIdLookup", J::boolean(boolOr(S("dmrIdLookup"), false)));
     out.set("batteryPauseAt", J::num(numOr(S("batteryPauseAt"), 0)));
     out.set("batteryResumeAt", J::num(numOr(S("batteryResumeAt"), 40)));
@@ -798,6 +799,7 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
     str(&b, "pskrAntenna", "pskrAntenna", 64);
     flag(&b, "wsprnetOn", "wsprnetOn");
     str(&b, "wsprnetCall", "wsprnetCall", 15);   // ★ WSPRnet's own callsign (vibe_spot_report.h wsprCallOf)
+    flag(&b, "pskrStatsOn", "pskrStatsOn");   // ★★ 12-10 PSK Reporter's own 24 h totals (hourly, opt-in)
     if (on("dmrIdLookup")) flag(&b, "dmrIdLookup", "dmrIdLookup");
     if (on("batteryPauseAt")) if (const J* v = b.get("batteryPauseAt"); v && v->t == J::Num) {
         double at = std::round(std::max(0.0, std::min(95.0, v->n)));

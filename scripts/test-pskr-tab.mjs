@@ -120,5 +120,39 @@ console.log('── currently sending ──');
   ok(/import\('\.\/lazy\/pskrTab'\)/.test(gal) && !/^import .*lazy\/pskrTab/m.test(gal), 'web: the tab\'s drawing is fetched when it opens (its own chunk)');
   ok(/data-kind="pskr" hidden>PSK REPORTER</.test(html), 'web: the PSK REPORTER key, hidden until ranks.json says reporting is on');
 }
+// ★★ 12-10 PSK Reporter's own 24 h totals (ranks.json "own", opt-in): fresh, failed, stale, off — and the words
+console.log('── own 24 h totals ──');
+{
+  const T = now - 600;
+  const fresh = { own: { attemptAt: T, fetched: T, reports24: 58551, countries24: 159, reportsWeek: 335466, countriesWeek: 175 } };
+  ok(M.ownTotals({}, now).state === 'off' && M.ownTotals(null, now).state === 'off', 'no "own" (the setting is off, or an older server): off — nothing said about it');
+  const o = M.ownTotals(fresh, now);
+  ok(o.state === 'ok' && o.reports === 58551 && o.countries === 159 && o.reportsWeek === 335466, 'a fresh fetch: PSK Reporter\'s own figures');
+  const st = M.ownTotals({ own: { ...fresh.own, fetched: now - 2 * H - 60, attemptAt: now - 2 * H - 60 } }, now);
+  ok(st.state === 'unavailable' && /over 2 h old/.test(st.why), 'older than 2 h (even if the server sent it): not shown, says why');
+  ok(M.ownTotals({ own: { attemptAt: T, staleSince: now - 3 * H } }, now).state === 'unavailable', 'the server says stale: not shown');
+  const fl = M.ownTotals({ own: { ...fresh.own, error: 'PSK Reporter did not answer within 60 s' } }, now);
+  ok(fl.state === 'unavailable' && /last fetch failed \(PSK Reporter did not answer within 60 s\)/.test(fl.why), 'a failed fetch: no figure, the reason in words');
+  ok(M.ownTotals({ own: { attemptAt: 0 } }, now).state === 'unavailable' && /not fetched yet/.test(M.ownTotals({ own: {} }, now).why), 'switched on, not fetched yet: says so');
+  ok(M.ownTotals({ own: { fetched: T, reports24: -5, countries24: 3 } }, now).state === 'unavailable', 'nonsense figures are not shown');
+
+  ok(M.notListedLine('reports', 61158, 58551) === 'Not in the top 50 · you: 58,551 reports · No. 50 has 61,158 · 2,607 short', 'reports: the line Stuart asked for');
+  ok(M.notListedLine('countries', 169, 159) === 'Not in the top 50 · you: 159 countries · No. 50 has 169 · 10 short', 'countries: the same, both PSK Reporter\'s');
+  ok(M.notListedLine('reports', 61158, 62000) === 'Not in the top 50 · you: 62,000 reports · No. 50 has 61,158', 'past No. 50\'s figure but not listed (the tables are older): no "short", never a place');
+  ok(M.notListedLine('reports', undefined, 58551) === 'Not in the top 50 · you: 58,551 reports', 'no No. 50 figure: ours only, nothing invented');
+  ok(M.notListedLine('reports', 61158, null) === 'Not in the top 50 · No. 50 has 61,158 reports' && M.notListedLine('countries', undefined, null) === 'Not in the top 50',
+     'without our figure (off, stale, failed): exactly the old words');
+  ok(M.ownOnlyLine('reports', 58551) === 'You: 58,551 reports in the last 24 h', 'no all-bands row yet: our total only, no top-50 claim');
+  const hm = () => '22:58';
+  const src = M.ownSourceLines(o, hm);
+  ok(src[0] === 'Your totals: PSK Reporter, last 24 h, fetched 22:58.' && src[1] === 'Last week (PSK Reporter): 335,466 reports, 175 countries.', 'the source line names PSK Reporter, the window and the fetch time; the week below');
+  ok(M.ownSourceLines(fl, hm)[0].startsWith('This server’s own 24 h totals from PSK Reporter are unavailable: the last fetch failed') && M.ownSourceLines({ state: 'off' }, hm).length === 0,
+     'unavailable says so; off says nothing');
+  const fs = await import('node:fs');
+  const tab = fs.readFileSync(new URL('../web/client/src/lazy/pskrTab.ts', import.meta.url), 'utf8');
+  ok(/psk\?\.top50\?\.\[b\]\?\.\[m\], null, false/.test(tab) && !/sent\?\./.test(tab), 'web: per band unchanged (no figure of ours — PSK Reporter gives no per-band total); the sent count is read nowhere');
+  ok(/notListedLine\(m, bar, you\)/.test(tab) && /ownSourceLines\(own, hm\)/.test(tab), 'web: the overall boxes use the rules above, and the source line is drawn');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

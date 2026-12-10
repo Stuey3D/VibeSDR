@@ -6,7 +6,8 @@
  *  ★ The idea of fetching receiver ranks is M9PSY's (UberSDR); the layout follows Stuart's badge; our own code.
  */
 import { DAY, TOP_LISTED, ago, bandName, best24, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
-         series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow } from '../../../../src/utils/pskrTab';
+         series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow,
+         ownTotals, notListedLine, ownOnlyLine, ownSourceLines } from '../../../../src/utils/pskrTab';
 import { startPoll } from './livePoll';
 
 const CSS = `
@@ -125,21 +126,20 @@ function dayEl(pts: Pt[]): HTMLElement | null {
   return e;
 }
 
-/** Not listed: "Not in the top 50 · No. 50 has 9,800 reports" — PSK Reporter's figures only. */
-function shortEl(m: Measure, bar: number | undefined, _you: number | undefined, listedAt: number | null): HTMLElement {
+/** Not listed: "Not in the top 50 · No. 50 has 9,800 reports" — PSK Reporter's figures only. `you` = PSK Reporter's own 24 h
+ *  total for this server (the overall boxes, with the opt-in setting on and a fresh fetch), else null. */
+function shortEl(m: Measure, bar: number | undefined, you: number | null, listedAt: number | null): HTMLElement {
   /* ★★ 12-10 ONLY PSK REPORTER'S OWN FIGURES (Stuart: "It needs to get the actual rolling 24h figure from PSKR"). This
-   *  server's own sent count restarts with the server, so it is never shown as a 24 h figure, nor used for "short by". */
-  const e = el('div', 'pk-short', okCountN(bar)
-    ? `Not in the top ${TOP_LISTED} · No. ${TOP_LISTED} has ${nWord(bar as number, m)}`
-    : `Not in the top ${TOP_LISTED}`);
-  e.title = listedAt != null ? `Last listed at No. ${listedAt}` : 'PSK Reporter lists only its top 50; this server\u2019s own 24 h figure comes from PSK Reporter once it is fetched';
+   *  server's own sent count restarts with the server, so it is never shown, nor used for "short by"; PSK Reporter's own
+   *  total for this receiver (ranks.json "own") is, against No. 50's — both are PSK Reporter's. */
+  const e = el('div', 'pk-short', notListedLine(m, bar, you));
+  e.title = listedAt != null ? `Last listed at No. ${listedAt}` : 'PSK Reporter lists only its top 50; both figures here are PSK Reporter\u2019s own';
   return e;
 }
-const okCountN = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 /** One measure of one band (or the overall row): listed → place, trend, graph; not listed → the No. 50 bar. */
 function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | null; n: number | null }, bar: number | undefined,
-                   you: number | undefined, big: boolean): HTMLElement {
+                   you: number | null, big: boolean): HTMLElement {
   const box = el('div', big ? '' : 'pk-m');
   const name = m === 'reports' ? 'Reports' : 'Countries';
   if (cur.rank != null) {
@@ -199,7 +199,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   const call = (now?.call || hist?.call || '').toUpperCase();
   const r = now?.ranks;
   const psk = r?.psk ?? null;
-  const sent = now?.sent;
+  const own = ownTotals(now, nowSec);   // ★★ 12-10 PSK Reporter's own 24 h totals (opt-in), or why there are none
 
   // ── the head: who, and how fresh
   const head = el('div', 'pk-h');
@@ -231,15 +231,19 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
     const card = el('div', 'pk-card');
     /* ★★ 12-10 WITHOUT PSK REPORTER'S ALL-BANDS ROW THE BOX SAYS NOTHING — no place, no "not in the top 50", no band's
      *  place in its stead (Stuart: "I'd rather it said nothing than lie"). Only the measure's name and when it comes. */
+    const you = own.state === 'ok' ? (m === 'reports' ? own.reports : own.countries) : null;
     if (o.fromAll) {
-      card.appendChild(measureEl(m, last24(series(hist, call, 'all', m), nowSec), nowSec, o, psk?.top50?.all?.[m], sent?.all?.[m], true));
+      card.appendChild(measureEl(m, last24(series(hist, call, 'all', m), nowSec), nowSec, o, psk?.top50?.all?.[m], you, true));
     } else {
       card.appendChild(el('div', 'pk-dim', m === 'reports' ? 'Reports' : 'Countries'));
-      card.appendChild(el('div', 'pk-note', 'Not known yet — the all-bands place comes with the directory’s next hourly fetch from PSK Reporter.'));
+      // ★★ 12-10 no all-bands row: PSK Reporter's own total for us may still be shown — never a place or a top-50 claim
+      if (you != null) card.appendChild(el('div', 'pk-short', ownOnlyLine(m, you)));
+      card.appendChild(el('div', 'pk-note', 'The all-bands place is not known yet — it comes with the directory’s next hourly fetch from PSK Reporter.'));
     }
     ov.appendChild(card);
   }
   root.appendChild(ov);
+  for (const line of ownSourceLines(own, hm)) root.appendChild(el('div', 'pk-note', line));   // ★★ 12-10 where "you" came from
 
   // ── every band (★★ 12-10 exactly the bands this server reports, when it says which)
   const rb = reportBands(now);
@@ -257,7 +261,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
         const pts = last24(series(hist, call, b, m), nowSec);
         const rank = typeof cur[m] === 'number' ? cur[m]! : null;
         const n = cur[m === 'reports' ? 'reportsN' : 'countriesN'];
-        card.appendChild(measureEl(m, pts, nowSec, { rank, n: typeof n === 'number' ? n : null }, psk?.top50?.[b]?.[m], sent?.bands?.[b]?.[m], false));
+        card.appendChild(measureEl(m, pts, nowSec, { rank, n: typeof n === 'number' ? n : null }, psk?.top50?.[b]?.[m], null, false));   // ★ per band: PSK Reporter gives no per-band total for us
       }
       if (!listedNow && droppedOut(last24(series(hist, call, b, 'reports'), nowSec), nowSec)) card.classList.add('pk-out');
       grid.appendChild(card);
@@ -291,9 +295,10 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   // ── what the figures are
   const notes: string[] = [
     `PSK Reporter lists the top ${TOP_LISTED} receivers per band (and overall), never more. Outside it there is no place to show, so the tab shows `
-      + `No. ${TOP_LISTED}’s figure and this server’s own.`,
-    '“Sent” is what this server sent to PSK Reporter in the last 24 hours; PSK Reporter de-duplicates, so its count of our reports can differ a little. '
-      + 'Countries are counted by callsign prefix.',
+      + `No. ${TOP_LISTED}’s figure` + (own.state === 'off' ? '.' : ', and overall this server’s own 24 h totals as PSK Reporter counts them.'),
+    own.state === 'off'
+      ? 'This server’s own 24 h totals can be shown overall: switch on “Show this server’s own 24-hour totals from PSK Reporter” in the server’s PSK Reporter settings.'
+      : 'This server’s own totals are PSK Reporter’s figures (as its map shows them), fetched hourly; nothing is shown when the last fetch failed or is over 2 h old. PSK Reporter gives no per-band total for a receiver, so the bands show No. 50’s figure only.',
   ];
   if (!psk || (!Object.keys(psk.bands ?? {}).length && !psk.all)) notes.unshift(`${call} is not in PSK Reporter’s top ${TOP_LISTED} on any band right now.`);
   for (const n of notes) root.appendChild(el('div', 'pk-note', n));
