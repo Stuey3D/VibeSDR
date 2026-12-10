@@ -37,7 +37,6 @@ export interface TefRds {
 }
 import { lazyModule } from './lazy/lazyModule';
 import { syncReads } from './deckStatus';
-import { edgeDockSet, wireEdgeDock } from './healthTuck';
 
 export interface TefHost {
   tune: (hz: number) => void;
@@ -343,13 +342,6 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .wide{grid-column:1/-1}
 #tefView .tefRds .np .v{color:var(--tef-np,var(--tef-rt,var(--btn-text)))}
 #tefView .tefWhy{color:#f0b060;font:13px ui-monospace,monospace}
-#tefView .tefRdsDock{position:absolute;top:8px;right:0;bottom:8px;width:min(94%,820px);z-index:6}
-#tefView .tefRdsDock .hCard{height:100%;box-sizing:border-box;background:rgba(8,6,1,.95);cursor:default}
-#tefView .tefRdsDock .hBody{flex:1;min-width:0;display:flex;padding:4px 0}
-#tefView .tefRdsDock .tefRdsSec{height:auto;flex:1;min-height:0}
-#tefView .tefRdsDock .tefLogo{height:auto;max-height:100%;width:clamp(110px,20vw,200px)}
-#tefView .tefRdsDock .hTab{top:calc(50% - 30px);height:60px;width:calc(50px + env(safe-area-inset-right,0px))}
-#tefView .tefRdsDock .hTab img{width:38px;background:#fff;padding:1px 2px;border-radius:2px}
 `;
 
 function btn(label: string, on: () => void, title?: string): HTMLButtonElement {
@@ -426,30 +418,11 @@ function fitAboveDeck() {
  *  wearing the RDS mark. Open, it slides over the dial; › or a flick tucks it back to the tab. Tucked by default.
  *  The window decides, never the device: a taller window puts the block back under the dial. */
 const mqShort = typeof matchMedia === 'function' ? matchMedia('(max-height:500px) and (min-aspect-ratio:4/3)') : null;
-let rdsDock: HTMLElement | null = null;
+const tefDock = lazyModule(() => import('./lazy/tefRdsDock'), 'the RDS side card');
 function placeRds() {
   if (!root || !ui) return;
-  const sec = ui.rdsSec;
-  if (mqShort?.matches) {
-    if (!rdsDock) {
-      const d = el('div', 'edgeDock tefRdsDock');
-      d.dataset.gpskip = '';
-      d.innerHTML = '<div class="hCard"><button type="button" class="hTuck" aria-label="Hide the RDS details" title="Tuck away">\u203a</button>'
-        + '<div class="hBody"></div></div><button type="button" class="hTab" aria-label="Show the RDS details" title="RDS details">'
-        + '<img alt="RDS"><span class="hTabChev" aria-hidden="true">\u2039</span></button>';
-      d.querySelector('img')!.src = (document.getElementById('vtsRds') as HTMLImageElement | null)?.src ?? '';
-      wireEdgeDock(d, 'right', () => edgeDockSet(d, false), () => edgeDockSet(d, true));
-      edgeDockSet(d, false);
-      rdsDock = d;
-    }
-    if (rdsDock.parentElement !== root) root.append(rdsDock);
-    const body = rdsDock.querySelector<HTMLElement>('.hBody')!;
-    if (sec.parentElement !== body) body.append(sec);
-  } else if (sec.parentElement !== root) {
-    rdsDock?.remove();
-    if (rdsDock) edgeDockSet(rdsDock, false);
-    root.append(sec);
-  }
+  if (mqShort?.matches) tefDock.need(placeRds)?.dock(root, ui.rdsSec);
+  else tefDock.now()?.undock(root, ui.rdsSec);   // ★ only ever docked once the chunk is here
 }
 
 function layout() {
@@ -642,7 +615,8 @@ const scrollLong = (g: HTMLElement) => { if (mqPhone?.matches) tefMq.need(render
 function renderRds() {
   if (!ui) return;
   const g = ui.rdsGrid, top = g.scrollTop;
-  try { renderRdsRows(); } finally { if (top && g.scrollTop !== top) g.scrollTop = top; }
+  renderRdsRows();
+  g.scrollTop = top;
 }
 
 function renderRdsRows() {
