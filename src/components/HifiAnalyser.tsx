@@ -23,11 +23,14 @@ interface Props {
 }
 type Bands = { l?: number[]; r?: number[]; pl?: number; pr?: number };
 
+const EMPTY_PIC: SkPicture = createPicture(() => {});
 const FONT = matchFont({ fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 10, fontWeight: '600' });
 
 export default function HifiAnalyser({ height, lut, ink }: Props) {
   const [w, setW] = useState(0);
-  const pic = useSharedValue<SkPicture | null>(null);
+  /* ★★ 12-10 NEVER null: Skia's <Picture> throws on a null picture at the first frame ("Invalid prop value for SkTextBlob"
+   *  — its SkPicture converter's message) and took the whole TEF screen down on iOS build 615. Start with an empty one. */
+  const pic = useSharedValue<SkPicture>(EMPTY_PIC);
   const st = useRef(hifiInit());
   const latest = useRef<Bands | null>(null);
   const live = useRef({ w: 0, h: height, lut, ink });
