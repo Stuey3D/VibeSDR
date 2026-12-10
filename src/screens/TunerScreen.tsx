@@ -74,6 +74,16 @@ import { airSeaOffer, type AirSeaOffer } from '../services/airSeaViewer';
 import { galleryOffer } from '../services/galleryOffer';
 import { withReadAuth } from '../services/vibeAuth';
 import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefLiveEma, type TefBand } from '../utils/tefBand';
+import { tefDialList, tefDxStatusText, type TefDxEntry } from '../utils/tefDial';
+import { TEF_LOOK_KEY, TEF_LOOK_LEGACY_BAR_KEY, TEF_LOOK_DEFAULT, TEF_BAR_DEFAULT, parseTefLook, serialiseTefLook, hexToRgbStr, type TefLook, type TefDxShow } from '../utils/tefLook';
+import { dialHeightFor } from '../utils/tefDialLayout';
+import type { DialItem } from '../utils/tefDialLayout';
+import TefLookSheet from '../components/TefLookSheet';
+import ServersChip from '../components/ServersChip';
+import { useServersChipAutoTuck } from '../components/useServersChipAutoTuck';
+import { EDGE_TAB_W, EDGE_TAB_H } from '../components/edgeChipGeometry';
+import { setDefaultInstance, getDefaultInstance, clearDefaultInstance } from '../services/defaultInstance';
+import { getColorLUT } from '../assets/colormapUtils';
 import { fetchBookmarks } from '../services/stations';
 import { IS_TV, IS_APPLE_TV } from '../utils/tv';
 import { fetchOccupancy } from '../services/sdrTypes';
@@ -163,13 +173,6 @@ let fmdxNoticeShownThisSession = false;
 
 /** ★★★ 103-2 the listener's NR / Adaptive / Electric Notch on a VibeServer TEF — {nr: level 0–20 (= % ÷ 5), auto, mains, hz}. */
 const TEF_DSP_KEY = 'lsv_tef_listen_dsp';
-/** ★★ 12-08 the band snapshot's bar colour (its own layer — Stuart: "allow the user to change the colour too"). */
-const TEF_BAR_KEY = 'lsv_tef_bar_rgb';
-const TEF_BAR_SWATCHES: Array<{ name: string; rgb: string }> = [
-  { name: 'Blue', rgb: '58,159,216' }, { name: 'Cyan', rgb: '54,201,198' }, { name: 'Green', rgb: '76,196,106' },
-  { name: 'Purple', rgb: '154,106,224' }, { name: 'Pink', rgb: '214,90,176' }, { name: 'Amber', rgb: '224,160,48' },
-  { name: 'White', rgb: '216,216,216' },
-];
 /** The DX Log turns over only while nobody listens: every five minutes is plenty (the web's rate, tefDialLazy). */
 const TEF_BAND_FETCH_MS = 5 * 60_000;
 
@@ -523,6 +526,12 @@ export default function TunerScreen({ route, navigation }: Props) {
   // (flex: 1), which does not depend on its content, so the growth below cannot feed back into it.
   const [scrollBox, setScrollBox] = useState({ w: 0, h: 0 });
   const scrollRef = useRef<ScrollView>(null);
+  /* ★★ 12-10 THE SERVERS CHIP sits BELOW THE DIAL (Stuart: it must never clip or cover the dial, its names or pointers) — at
+   *  the dial's foot in the scroll's own coordinates, riding the scroll (native driver: no re-render per frame). */
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const [scrollTop, setScrollTop] = useState(0);
+  const [dialBottom, setDialBottom] = useState(0);
+  const chipTuck = useServersChipAutoTuck();
   const stationCardY = useRef(0);   // ★ the station card's y in the scroll content, so the tour can bring it into view
   const [forcedMono, setForcedMono] = useState(false);
   const [demodOpen, setDemodOpen] = useState(false);
@@ -644,21 +653,21 @@ export default function TunerScreen({ route, navigation }: Props) {
     if (viewBand === 'fm') {
       const extra = myBookmarks
         .filter((b) => b.frequency >= FMDX_AM_TOP && !dialShown.some((d) => Math.abs(d.freqHz - b.frequency) < 50_000))
-        .map((b) => ({ freqHz: b.frequency, name: b.name }));
+        .map((b) => ({ freqHz: b.frequency, name: b.name, src: 'user' as const }));
       return extra.length ? [...dialShown, ...extra] : dialShown;
     }
     const r = bandRangeOf(viewBand);
     if (!r) return [];
     const seen = new Set<number>();
     const out: DialStation[] = [];
-    const push = (hz: number, name: string) => {
+    const push = (hz: number, name: string, src: 'user' | 'eibi') => {
       const k = Math.round(hz / 1000);
       if (hz < r.lo || hz > r.hi || !name || seen.has(k)) return;
       seen.add(k);
-      out.push({ freqHz: hz, name });
+      out.push({ freqHz: hz, name, src });
     };
-    for (const b of myBookmarks) push(b.frequency, b.name);
-    if (eibiOn) for (const b of eibiInReach) push(b.frequency, b.name);
+    for (const b of myBookmarks) push(b.frequency, b.name, 'user');
+    if (eibiOn) for (const b of eibiInReach) push(b.frequency, b.name, 'eibi');
     return out;
   }, [viewBand, dialShown, myBookmarks, eibiOn, eibiInReach, mwRange?.lo, mwRange?.hi, swRange?.lo, swRange?.hi]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** The RDS names this dial has learned, as the card's "ON THIS SERVER" list (tagged HEARD). */
@@ -1003,6 +1012,20 @@ export default function TunerScreen({ route, navigation }: Props) {
       .catch(() => {});
   }, [baseUrl]);
 
+  // ★ 12-10 the SERVERS chip's SET DEFAULT row (the waterfall screen's own toggle)
+  const [isDefault, setIsDefault] = useState(false);
+  useEffect(() => {
+    getDefaultInstance().then((d) => setIsDefault(!!d && d.url === baseUrl)).catch(() => {});
+  }, [baseUrl]);
+  const onSetDefault = useCallback(() => {
+    if (isDefault) {
+      clearDefaultInstance().then(() => { setIsDefault(false); appAlert('Default Cleared', 'No default server is set.'); }).catch(() => {});
+    } else {
+      setDefaultInstance({ name: instanceName ?? baseUrl, url: baseUrl })
+        .then(() => { setIsDefault(true); appAlert('Default Set', `${instanceName ?? baseUrl} is now your default server.`); }).catch(() => {});
+    }
+  }, [baseUrl, instanceName, isDefault, vt]);
+
   const onToggleFavourite = useCallback(() => {
     getFavourites()
       .then((favs) => toggleFavourite(
@@ -1082,35 +1105,70 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  (GET /vibeserver/dxlog.json?dial=1 → tefBand), so it exists only where the DX Log does. Fetched every five minutes while
    *  this screen is up; the tuned channel's bar follows the live level between fetches. */
   const [tefBand, setTefBand] = useState<TefBand | null>(null);
+  /* ★★ 12-10 …and the DX Log's own entries ride the same answer — the dial's (L) / (DX n|age) tags, its catches and its
+   *  pointers (the web's tefDxRun: `?local=1&limit=500` — the server's default is DX only, so no (L) would ever show). */
+  const [tefDx, setTefDx] = useState<{ entries: TefDxEntry[]; bootstrap: boolean; ends: number; now: number; at: number } | null>(null);
+  const dxFetchRef = useRef<{ last: number; load: (() => void) | null }>({ last: 0, load: null });
   useEffect(() => {
-    setTefBand(null);
+    setTefBand(null); setTefDx(null);
     if (!vt || !dxLogAvail) return;
     let dead = false;
     const door = vt.radioBase.replace(/\/+$/, '');
     const load = async () => {
+      dxFetchRef.current.last = Date.now();
       try {
-        const r = await fetch(withReadAuth(`${door}/vibeserver/dxlog.json?dial=1&limit=1`, vt.authSuffix ?? ''), { cache: 'no-store' } as any);
+        const r = await fetch(withReadAuth(`${door}/vibeserver/dxlog.json?local=1&limit=500`, vt.authSuffix ?? ''), { cache: 'no-store' } as any);
         if (dead || !r.ok) return;
-        const j = await r.json();
-        if (!dead) setTefBand(parseTefBand(j, Date.now()));
+        const j = await r.json() as { entries?: TefDxEntry[]; bootstrap?: boolean; bootstrapEnds?: number; now?: number };
+        if (dead) return;
+        const at = Date.now();
+        setTefBand(parseTefBand(j, at));
+        setTefDx({ entries: Array.isArray(j.entries) ? j.entries.slice(0, 500) : [], bootstrap: !!j.bootstrap,
+                   ends: Number(j.bootstrapEnds) || 0, now: Number(j.now) || 0, at });
       } catch { /* offline — the next round */ }
     };
+    dxFetchRef.current.load = () => { void load(); };
     void load();
     const t = setInterval(() => { void load(); }, TEF_BAND_FETCH_MS);
-    return () => { dead = true; clearInterval(t); };
+    return () => { dead = true; clearInterval(t); dxFetchRef.current.load = null; };
   }, [vt, dxLogAvail]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const [tefBarRgb, setTefBarRgb] = useState(TEF_BAR_SWATCHES[0].rgb);
+  /* ★ 12-08 (web tefLearnSeen) the server files a listener's catch after ~20 s of a held PI: ask again ~30 s after settling on a
+   *  station with a PI, so its tag appears then — never more than once a minute (the 11-24 Workers storm). */
   useEffect(() => {
-    AsyncStorage.getItem(TEF_BAR_KEY).then((v) => { if (v && TEF_BAR_SWATCHES.some((s) => s.rgb === v)) setTefBarRgb(v); }).catch(() => {});
+    if (!vt || !dxLogAvail || !st?.pi) return;
+    const t = setTimeout(() => {
+      const f = dxFetchRef.current;
+      if (f.load && Date.now() - f.last >= 60_000) f.load();
+    }, 30_000);
+    return () => clearTimeout(t);
+  }, [vt, dxLogAvail, st?.pi, Math.round((st?.freqHz ?? 0) / 1e4)]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ 12-10 THE LISTENER'S LOOK (Stuart 12-08: TEF looks are the listener's choice) — the web's DISPLAY rows, on this device.
+   *  The 12-08 bar colour key is read once into it. */
+  const [look, setLook] = useState<TefLook>(TEF_LOOK_DEFAULT);
+  useEffect(() => {
+    AsyncStorage.multiGet([TEF_LOOK_KEY, TEF_LOOK_LEGACY_BAR_KEY])
+      .then(([[, j], [, bar]]) => { if (!destroyed.current) setLook(parseTefLook(j, bar)); }).catch(() => {});
   }, []);
-  const pickTefBar = useCallback((rgb: string) => { setTefBarRgb(rgb); AsyncStorage.setItem(TEF_BAR_KEY, rgb).catch(() => {}); }, []);
+  const onLook = useCallback((l: TefLook) => { setLook(l); AsyncStorage.setItem(TEF_LOOK_KEY, serialiseTefLook(l)).catch(() => {}); }, []);
+  const onDxShow = useCallback((v: TefDxShow) => setLook((l) => {
+    const n = { ...l, dxShow: v }; AsyncStorage.setItem(TEF_LOOK_KEY, serialiseTefLook(n)).catch(() => {}); return n;
+  }), []);
+  const [lookOpen, setLookOpen] = useState(false);
+  /** the waterfall's palette (the bars' 'pal' mode) — the receiver screen's choice, read from its saved display prefs */
+  const [paletteName, setPaletteName] = useState('Jet');
+  useEffect(() => {
+    AsyncStorage.getItem('lsv_display_prefs').then((j) => {
+      try { const p = j ? JSON.parse(j) : null; if (p && typeof p.colormap === 'string') setPaletteName(p.colormap); } catch { /* default */ }
+    }).catch(() => {});
+  }, []);
+  const barLut = useMemo(() => (look.barMode === 'pal' ? getColorLUT(paletteName) : null), [look.barMode, paletteName]);
   // ★ the footnote counts minutes: a tick a minute while bars show
   const [tefBandClock, setTefBandClock] = useState(0);
   useEffect(() => {
-    if (!tefBand) return;
+    if (!tefBand && !tefDx) return;
     const t = setInterval(() => setTefBandClock((n) => n + 1), 60_000);
     return () => clearInterval(t);
-  }, [tefBand]);
+  }, [tefBand, tefDx]);
   const liveBarRef = useRef<{ khz: number; dbf: number } | null>(null);
   const tefBandView = useMemo(() => {
     if (!tefBand || curBand !== 'fm' || !tefBandInView(tefBand, dialView.lo, dialView.hi)) return null;
@@ -1126,6 +1184,27 @@ export default function TunerScreen({ route, navigation }: Props) {
     const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return { bars, foot: tefBandFootnote(tefBand, now, clock) };
   }, [tefBand, curBand, dialView.lo, dialView.hi, displayFreq, st?.sig, tefBandClock]);
+  /* ★★ 12-10 THE DIAL'S NAMES, the web's way (src/utils/tefDial.ts — one copy with the web): on a VibeServer TEF's FM the
+   *  server's list (SERVER / RDS icons), this device's bookmarks (YOU) and the DX Log's verdicts and catches; elsewhere the
+   *  names this screen already gathers, each with its source. Rebuilt each minute (the DX ages in the tags keep up). */
+  const dialItems = useMemo<DialItem[]>(() => {
+    if (vt && viewBand === 'fm') {
+      const near = (hz: number) => serverDial.some((d) => Math.abs(d.freqHz - hz) <= 5_000);
+      const srv = [
+        ...serverDial.map((d) => ({ frequency: d.freqHz, name: psDisplay(d.name) || d.name, manual: d.manual })),
+        ...dialStations.filter((d) => !near(d.freqHz)).map((d) => ({ frequency: d.freqHz, name: psDisplay(d.name) || d.name, manual: false })),
+      ];
+      const mine = myBookmarks.filter((b) => b.frequency >= 64e6).map((b) => ({ frequency: b.frequency, name: b.name }));
+      return tefDialList(srv, mine, [], () => false, tefDx?.entries ?? [], new Date())
+        .map((x) => ({ hz: x.hz, name: x.name, tag: x.tag, src: x.src }));
+    }
+    return dialList.map((d) => ({ hz: d.freqHz, name: d.name, src: d.src ?? 'rds' }));
+  }, [vt, viewBand, serverDial, dialStations, myBookmarks, tefDx, dialList, tefBandClock]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dxStatus = useMemo(() => (tefDx ? tefDxStatusText(tefDx, Date.now()) : ''), [tefDx, tefBandClock]);
+  /** the dial grows to the rows its names want (the web's dialFit) — never shrinks while this screen is up */
+  const [dialRows, setDialRows] = useState(1);
+  const onWantRows = useCallback((n: number) => setDialRows((r) => (n > r ? n : r)), []);
+  const lookRgb = (hex: string | null) => (hex ? hexToRgbStr(hex) ?? undefined : undefined);
   const serverKeys = !!vt && (galleryAvail || !!mapOffer || dxLogAvail);
   const openTefMap = useCallback(() => {
     if (!vt) return;
@@ -1398,11 +1477,9 @@ export default function TunerScreen({ route, navigation }: Props) {
         label: ant.name, run: () => (backendRef.current as any)?.setAntenna?.(ant.id),
       }));
     }
-    // ★★ 12-08 the band bars' colour — only while bars show (a row that changes nothing is not offered)
-    if (tefBandView) TEF_BAR_SWATCHES.forEach((sw) => a.push({ label: sw.name, run: () => pickTefBar(sw.rgb) }));
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked, !!tefBandView, pickTefBar]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1424,6 +1501,7 @@ export default function TunerScreen({ route, navigation }: Props) {
   useOverlay(demodOpen, { name: 'demod', onBack: () => setDemodOpen(false) });
   useOverlay(stepOpen, { name: 'step', onBack: () => setStepOpen(false) });
   useOverlay(audioSheetOpen, { name: 'audio', onBack: () => setAudioSheetOpen(false) });
+  useOverlay(lookOpen, { name: 'look', onBack: () => setLookOpen(false) });
   useOverlay(chatOpen, { name: 'chat', onBack: () => setChatOpen(false) });
   useOverlay(recordingsOpen, { name: 'recordings', onBack: () => setRecordingsOpen(false) });
   const anyOverlay = useOverlayOpen();
@@ -1651,17 +1729,6 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  ★ Nowhere to add a second server and nothing behind (a build without the second voice): Back is Back, one press.
    *  ★ The system back (Android's back, the swipe) stays plain Back: it leaves, and the other server plays on alone. */
   const offerSecond = !!dualMyId && canListenSecond(dualParams) && dualShape.phase === 'off';
-  const onTunerBack = useCallback(() => {
-    if (!offerSecond && !dualBg) { leaveTuner(); return; }
-    const rows: { text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }[] = [
-      { text: '‹ Back to server list', onPress: leaveTuner },
-    ];
-    if (offerSecond) rows.push({ text: 'Listen to a 2nd server', onPress: onListenSecond });
-    if (dualBg) rows.push({ text: `Stop listening to ${dualBg.name}`, style: 'destructive', onPress: stopBackground });
-    rows.push({ text: 'Cancel', style: 'cancel' });
-    appAlert(instanceName ?? 'FM-DX',
-             offerSecond ? secondServerHint(false) : `${dualBg?.name ?? ''} is playing too.`, rows, { cancelable: true });
-  }, [offerSecond, dualBg, leaveTuner, onListenSecond, instanceName]);
   const resumeFromPause = useCallback(() => { (VibePowerModule as any)?.setMuted?.(false); }, []);
   /* ★★★ THE STATION STRIP IS THE APP'S OWN VTS (Stuart, 2026-10-02: "make the bottom card part of the VTS
    *  instead so it matches the main theme"). It replaces the FM-DX card (logo · flag · name · ST/TP/TA ·
@@ -1692,15 +1759,17 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  out; a phone-sized window gets exactly today's sizes (fmdxLayout returns COMPACT, every scale 1). */
   /* ★★ THE FM-DX TUNER TOUR (Stuart, 2026-11-16: every screen gets one). Short overviews in the SDR tour's style —
    *  what the control is and what is in it, no manuals. AGENTS.md: every sentence was checked against THIS screen,
-   *  not the waterfall screen's — here the cog is a Back key, the frequency card HAS bookmarks and search since b102
-   *  (FreqModal's BOOKMARKS tab, device-only: no save to the server — discussion #80), the FM · MW · SW keys under
-   *  the dial appear only on a server known to do AM (utils/fmdxBands.ts), the speaker is a REC-only sheet (AudioSheet recordingOnly) and the mode pill opens
-   *  this screen's own DEMODULATOR sheet (Stereo, cEQ, iMS, ANTENNA). Re-read them when any of those places changes.
+   *  not the waterfall screen's — here the cog is the MENU of this screen's own colours (TefLookSheet — 12-10; it was
+   *  a Back key until then) and ‹ Back is the SERVERS chip under the dial, the frequency card HAS bookmarks and search
+   *  since b102 (FreqModal's BOOKMARKS tab, device-only: no save to the server — discussion #80), the FM · MW · SW keys
+   *  under the dial appear only on a server known to do AM (utils/fmdxBands.ts), the speaker opens the AUDIO sheet
+   *  (record, recordings, NR + Adaptive on every server — 12-10; the Electric Notch on a VibeServer TEF) and the mode
+   *  pill opens this screen's own DEMODULATOR sheet (Stereo, cEQ, iMS, ANTENNA). Re-read them when any of those places changes.
    *  ★ The dial and the station card live in a ScrollView, so their steps scroll it first — a target below the fold
    *    would be spotlit off the window. A target that does not measure (none drawn) falls back to a centred card. */
   const tunerTour = useCoachmarkTour([
     { id: 'dial', title: 'The tuning dial',
-      body: 'This is the tuning dial. Tap it to tune, pinch to zoom into a busy part of the band, drag to move along it and double-tap to see the whole band again. Every station name you receive is written on the dial at its frequency. On a server that can also tune MW and SW, FM, MW and SW keys appear under the dial; there your bookmarks, and the EiBi schedule if it is on this device, name the stations.',
+      body: 'This is the tuning dial. Tap it to tune, pinch to zoom into a busy part of the band, drag to move along it and double-tap to see the whole band again. Every station name you receive is written under the scale at its frequency, with a small mark for where the name came from: you, the server, RDS or the EiBi schedule. On a VibeServer TEF with a DX Log, the log marks local and distant stations, a distant station with no name is a pointer on the scale that fades as the catch gets older, the bars along the bottom show every channel’s signal from the last band scan, and the LOCAL, DX and BOTH keys choose which names show. On a server that can also tune MW and SW, FM, MW and SW keys appear under the dial; there your bookmarks, and the EiBi schedule if it is on this device, name the stations.',
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
@@ -1721,8 +1790,10 @@ export default function TunerScreen({ route, navigation }: Props) {
     { id: 'drum', title: 'Tune with the drum',
       body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
       target: tourRef('vfoDrum') },
-    { id: 'rec', title: 'The recorder',
-      body: 'This is the record menu. In here you can record what you are hearing, keep up to a minute from before you pressed REC, and open your saved recordings.',
+    { id: 'audio', title: 'Audio',
+      body: vt
+        ? 'This is the audio menu. Record what you are hearing, keep up to a minute from before you pressed REC, and open your saved recordings. Noise reduction runs on this device; Adaptive NR follows the signal and eases off on strong stations. The Electric Notch takes out mains hum.'
+        : 'This is the audio menu. Record what you are hearing, keep up to a minute from before you pressed REC, and open your saved recordings. Noise reduction runs on this device; Adaptive NR follows the signal and eases off on strong stations.',
       target: tourRef('audioBtn') },
     { id: 'chat', title: 'One tuner, shared',
       body: 'Everyone on this server shares one tuner, so tuning moves it for every listener. The SHARED TUNER banner says whether anyone else is listening; if they are, ask in chat before you retune.',
@@ -1732,10 +1803,16 @@ export default function TunerScreen({ route, navigation }: Props) {
       body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged (only the ones this server has are shown). Noise reduction and the Electric Notch are under the speaker key.',
       target: tourRef('tefServerKeys'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 }] : []),
-    { id: 'back', title: 'Back to the servers',
-      body: 'This is your Back button: it returns you to the server list, or, where it can, lets you listen to a second server alongside this one. The heart at the top favourites this server, and the ? up there replays this tour.',
+    { id: 'menu', title: 'Your display',
+      body: dxLogAvail
+        ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device.'
+        : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. They are kept on this device.',
       target: tourRef('menuBtn') },
-  ], { storageKey: 'lsv_tour_fmdx_v1' });
+    { id: 'servers', title: 'Back to the servers',
+      body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. After a few seconds it tucks into a small tab at the edge of the screen; tap the tab to open it. The heart at the top favourites this server, and the ? up there replays this tour.',
+      target: tourRef('serversChip'),
+      onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
+  ], { storageKey: 'lsv_tour_fmdx_v2' });
   // Auto-start once on the first connection, as the SDR screen does: after the launch splash has cleared, and never
   // over the SHARED TUNER notice — that is a <Modal>, which the in-tree tour cannot draw above. The effect re-runs
   // when the notice is dismissed; maybeAutoStart's own guard keeps it to once.
@@ -1756,6 +1833,13 @@ export default function TunerScreen({ route, navigation }: Props) {
     scrollBox.w - padL - padR,
     scrollBox.h - 14 - (14 + deckReserve),
   ), [scrollBox.w, scrollBox.h, padL, padR, deckReserve]);
+  /* ★★ 12-10 the dial's height grows to its names (the web's dialFit: rows · 16 + the foot + the strip), at least the old
+   *  size (200 with a strip), at most half the view — never smaller than the big-window layout gave it. */
+  const dialStrip = viewBand === 'fm' && !!tefBandView ? (lay.dialH + 80 < 260 ? 80 : 100) : 0;
+  const dialH = Math.max(lay.dialH, dialHeightFor(dialRows, 26, dialStrip, dialStrip ? 200 : 158,
+                                                  Math.max(lay.dialH, Math.floor((scrollBox.h || 600) * 0.5))));
+  /** how far the content under the dial steps in so the tucked tab (EDGE_TAB_W at the window's edge) never covers it */
+  const chipInset = Math.max(0, EDGE_TAB_W + 4 - padL);
   const cs = lay.cardScale;
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
 
@@ -1821,29 +1905,46 @@ export default function TunerScreen({ route, navigation }: Props) {
       )}
 
       {/* ★ Half-open: the scroll ends 8 pt above the fold (the deck and the strip are in the bottom half). */}
-      <ScrollView ref={scrollRef} style={[{ flex: 1 }, tabletop && { marginBottom: winH - tableFold!.y + 8 }]}
-        onLayout={(e) => { const { width, height } = e.nativeEvent.layout;
+      <Animated.ScrollView ref={scrollRef as any} style={[{ flex: 1 }, tabletop && { marginBottom: winH - tableFold!.y + 8 }]}
+        scrollEventThrottle={16}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
+        onLayout={(e) => { const { width, height, y } = e.nativeEvent.layout;
+          setScrollTop(y);
           setScrollBox(b => (b.w === width && b.h === height ? b : { w: width, h: height })); }}
         contentContainerStyle={{ paddingTop: 14, paddingBottom: 14 + deckReserve, paddingLeft: padL, paddingRight: padR, gap: 12 }}>
         {error && <Text style={styles.err}>{error}</Text>}
 
         {/* Vintage tuning dial — every RDS name we decode is pinned to its freq */}
-        <View ref={tourRef('fmdxDial')} collapsable={false}>
+        <View ref={tourRef('fmdxDial')} collapsable={false}
+              onLayout={(e) => { const { y, height } = e.nativeEvent.layout; setDialBottom(Math.round(y + height)); }}>
         {viewBand === 'fm' || !bandRangeOf(viewBand) ? (
         <FmdxDial
           freqHz={displayFreq}
           loHz={fmLo}
           hiHz={fmHi}
-          stations={dialList}
+          items={dialItems}
           onTune={onDialTune}
           theme={theme}
           ink={dialInk}
           view={dialView}
           onViewChange={setDialView}
-          height={lay.dialH}
+          height={dialH}
           scale={lay.dialScale}
           bars={tefBandView?.bars}
-          barRgb={tefBarRgb}
+          barStepHz={100_000}
+          barRgb={lookRgb(look.bar) ?? hexToRgbStr(TEF_BAR_DEFAULT)!}
+          barMode={look.barMode}
+          barLut={barLut}
+          foot={tefBandView?.foot}
+          dxStatus={dxStatus}
+          dxShow={look.dxShow}
+          onDxShow={onDxShow}
+          dialRgb={lookRgb(look.dial)}
+          stnRgb={lookRgb(look.stn)}
+          dxRgb={lookRgb(look.dx)}
+          bandLabel={fmLo < 76e6 && fmHi <= 76e6 ? 'OIRT' : 'FM'}
+          bwKhz={st?.bwKhz}
+          onWantRows={onWantRows}
         />
         ) : (
         /* ★★ The MW / SW dial (discussion #80): your bookmarks and EiBi's stations on air now are its names. A separate
@@ -1853,13 +1954,17 @@ export default function TunerScreen({ route, navigation }: Props) {
           freqHz={displayFreq}
           loHz={bandRangeOf(viewBand)!.lo}
           hiHz={bandRangeOf(viewBand)!.hi}
-          stations={dialList}
+          items={dialItems}
           onTune={onDialTune}
           theme={theme}
           ink={dialInk}
           view={amViews[viewBand] ?? bandRangeOf(viewBand)!}
           onViewChange={onAmViewChange}
-          height={lay.dialH}
+          height={dialH}
+          dialRgb={lookRgb(look.dial)}
+          stnRgb={lookRgb(look.stn)}
+          bandLabel={viewBand.toUpperCase()}
+          onWantRows={onWantRows}
           scale={lay.dialScale}
           minSpan={MIN_SPAN[viewBand]}
           matchHz={2_500}
@@ -1867,8 +1972,10 @@ export default function TunerScreen({ route, navigation }: Props) {
         />
         )}
         </View>
+        {/* ★★ 12-10 everything under the dial steps clear of the SERVERS chip's edge tab (it sits at the dial's foot) */}
+        <View style={{ marginLeft: chipInset, gap: 12 }}>
         {/* ★★ 12-08 the snapshot's footnote: how old the DX scan is, or the time it was made once an hour old */}
-        {tefBandView && <Text style={styles.bandFoot}>{tefBandView.foot}</Text>}
+        {/* ★ 12-10 the footnote is drawn inside the dial's strip now (the web's foot line) */}
 
         {/* ★★ BAND KEYS — FM · MW · SW — only where this server is known to do AM (utils/fmdxBands.ts: its limit, a
             sighting, or a TEF / XDR with no limit). Absent everywhere else: never a key that tunes nowhere. They turn the
@@ -2012,7 +2119,42 @@ export default function TunerScreen({ route, navigation }: Props) {
               </View>
             : <View style={{ alignItems: 'center', padding: 20 }}><ActivityIndicator color={theme.btnActiveText} /></View>
         )}
-      </ScrollView>
+        </View>
+      </Animated.ScrollView>
+
+      {/* ★★ 12-10 THE SERVERS CHIP (Stuart): ‹ Back to the server list, favourite, default, a 2nd server — the waterfall
+          screen's own chip. It STARTS as the full button and tucks to its edge tab after ~4 s (useServersChipAutoTuck);
+          it sits just under the dial's foot and rides the scroll, so neither the button nor the tab ever covers the dial's
+          names, pointers or band strip; the content beside it is inset (chipInset). Hidden once scrolled above the view. */}
+      {dialBottom > 0 && (
+        <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, {
+          zIndex: 50,
+          transform: [{ translateY: Animated.multiply(scrollY, -1) }],
+          opacity: scrollY.interpolate({ inputRange: [0, Math.max(1, dialBottom + 6 - 8)], outputRange: [1, 0], extrapolate: 'clamp' }),
+        }]}>
+          <ServersChip
+            top={scrollTop + dialBottom + 6}
+            left={padL}
+            serverName={instanceName ?? baseUrl}
+            isFavourite={isFavourite}
+            isDefault={isDefault}
+            canFavourite
+            onBack={leaveTuner}
+            onToggleFavourite={onToggleFavourite}
+            onSetDefault={vt ? onSetDefault : undefined}
+            onListenSecond={offerSecond ? onListenSecond : undefined}
+            otherName={dualBg?.name}
+            onStopOther={dualBg ? stopBackground : undefined}
+            compact={chipTuck.compact}
+            onExpandedChange={chipTuck.onExpandedChange}
+            navId="tunerServers"
+            anchorRef={tourRef('serversChip') as any}
+          />
+        </Animated.View>
+      )}
+      <TefLookSheet visible={lookOpen} onClose={() => setLookOpen(false)} look={look} onLook={onLook}
+        bars={!!vt && dxLogAvail} dx={!!vt && dxLogAvail} theme={theme}
+        defaults={{ bar: TEF_BAR_DEFAULT }} />
 
       {/* VTS + control island float absolutely over the scroll content — the SDR
           controls were built to overlay a fixed-fill area, not sit in flex flow
@@ -2063,10 +2205,10 @@ export default function TunerScreen({ route, navigation }: Props) {
         onBwDelta={onDialZoom}
         onMode={() => {}}
         onStep={chooseStep}
-        onMenu={onTunerBack}
+        /* ★★ 12-10 the MENU (Stuart): this screen's own DISPLAY customisation — back to the servers is the SERVERS chip now */
+        onMenu={() => setLookOpen(true)}
         onChat={openChat}
         onAudio={() => setAudioSheetOpen(true)}
-        audioAsRecord
         isRecording={isRecording}
         recSeconds={recSeconds}
         onFreqTap={() => setFreqModalOpen(true)}
@@ -2076,7 +2218,6 @@ export default function TunerScreen({ route, navigation }: Props) {
         chatUnread={chatUnread}
         instanceHost={instanceName ?? 'FM-DX'}
         vfoNoInertia
-        menuAsBack
         stepList={bandSteps}
         vfoKeys={vfoKeys}
         zoomKeys={zoomKeys}
@@ -2155,23 +2296,7 @@ export default function TunerScreen({ route, navigation }: Props) {
                 </View>
               </View>
             )}
-            {tefBandView && (
-              <View style={{ marginTop: 6 }}>
-                <Text style={styles.sheetLabel}>BAND BARS</Text>
-                <View style={styles.antRow}>
-                  {TEF_BAR_SWATCHES.map((sw, i) => {
-                    const idx = demodActions.length - 1 - TEF_BAR_SWATCHES.length + i;
-                    const on = sw.rgb === tefBarRgb;
-                    return (
-                      <TouchableOpacity key={`bar${sw.rgb}`} accessibilityLabel={`Band bars ${sw.name}`} accessibilityState={{ selected: on }}
-                        style={[styles.barSw, { backgroundColor: `rgb(${sw.rgb})` }, on && styles.barSwOn,
-                                kbInUse && demodIdx === idx && { borderColor: focusC.ring, borderWidth: 3 }]}
-                        onPress={() => pickTefBar(sw.rgb)} />
-                    );
-                  })}
-                </View>
-              </View>
-            )}
+            {/* ★ 12-10 BAND BARS moved to the MENU (DISPLAY — TefLookSheet) with the rest of the listener's colours */}
             <TouchableOpacity
               style={[styles.sheetClose,
                       kbInUse && demodIdx === demodActions.length - 1 && { borderColor: focusC.ring, borderWidth: 2 }]}
@@ -2194,7 +2319,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       <RecordingsOverlay visible={recordingsOpen} onClose={() => setRecordingsOpen(false)} onActiveChange={onRecordingsActive}
                          currentServer={recServerName} />
 
-      {/* Audio sheet — FM-DX has only REC + Recordings (no client DSP / squelch) */}
+      {/* Audio sheet — REC + Recordings, and the NR this device runs (a VibeServer TEF: + the Electric Notch) */}
       <AudioSheet
         visible={audioSheetOpen}
         onClose={() => setAudioSheetOpen(false)}

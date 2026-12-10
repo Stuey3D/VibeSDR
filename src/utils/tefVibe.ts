@@ -144,12 +144,14 @@ export function tefFmdxState(st: TefStatus, rds: TefRds | null, rdsFreq: number,
 
 /** The receiver's stations (GET /bookmarks — learned from RDS by the server, and the owner's) as dial names: FM only, as
  *  the web's tefUi knownStations takes them. */
-export function serverDialFrom(list: Array<{ frequency: number; name: string; mode?: string; pi?: number }>): DialStation[] {
+export function serverDialFrom(list: Array<{ frequency: number; name: string; mode?: string; pi?: number; manual?: boolean }>): DialStation[] {
   const out = new Map<number, DialStation>();
   for (const b of list) {
     if (!b || !(b.frequency >= 64e6 && b.frequency <= 108e6) || !b.name || (b.mode ?? 'wfm') !== 'wfm') continue;
     const hz = Math.round(b.frequency / 1e4) * 1e4;
-    out.set(hz, { freqHz: hz, name: b.name.trim(), pi: typeof b.pi === 'number' && b.pi >= 0 ? piHex(b.pi) : undefined });
+    out.set(hz, { freqHz: hz, name: b.name.trim(), pi: typeof b.pi === 'number' && b.pi >= 0 ? piHex(b.pi) : undefined,
+                  // ★ 12-10 the dial's source icon: the owner's saved one (SERVER) or learnt from RDS
+                  ...(typeof b.manual === 'boolean' ? { manual: b.manual } : {}) });
   }
   return [...out.values()].sort((a, b) => a.freqHz - b.freqHz);
 }

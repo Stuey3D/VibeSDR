@@ -667,10 +667,11 @@ console.log('every kind wired: one session per server, the player that plays it,
   ok(/roleOnMount\(dualParams as never, uuidv4\)/.test(tun) && !/abandonDual\(true\)/.test(tun), 'the Tuner screen joins the pairing on its first render');
   ok(/const parked = takeParked\(dualIdRef\.current\);/.test(tun) && /if \(!parkBackend\(dualIdRef\.current, backendRef\.current\)\)/.test(tun),
      '…adopts its adapter coming back, parks it going');
-  ok(/onMenu=\{onTunerBack\}/.test(tun) && !/onMenuLongPress/.test(tun)
-     && /if \(!offerSecond && !dualBg\) \{ leaveTuner\(\); return; \}/.test(tun)
-     && /appAlert\(instanceName \?\? 'FM-DX',/.test(tun),
-     '…a press of Back opens the menu (pad-reachable appAlert rows, Back = Cancel) — never a hold; plain Back where there is no choice');
+  // ★★ 12-10 (Stuart) ‹ Back moved to the SERVERS chip, as on the waterfall screen: the same rows — back, a 2nd server where
+  //    it can, stop the other one while paired — and the freed key is this screen's own MENU (TefLookSheet).
+  ok(/onMenu=\{\(\) => setLookOpen\(true\)\}/.test(tun) && !/onMenuLongPress/.test(tun) && !/menuAsBack/.test(tun)
+     && /<ServersChip[\s\S]{0,600}onBack=\{leaveTuner\}[\s\S]{0,300}onListenSecond=\{offerSecond \? onListenSecond : undefined\}[\s\S]{0,200}onStopOther=\{dualBg \? stopBackground : undefined\}/.test(tun),
+     '…Back is the SERVERS chip (back · a 2nd server · stop the other), the key is the MENU — never a hold');
   ok(/<DualServerCard myId=\{dualMyId\}/.test(tun) && /onDualMute=\{dualShape\.phase === 'paired' && dualMyId/.test(tun), '…the card and this server\'s MUTE');
   ok(/rebindCallbacks\(cb: BackendCallbacks\): void \{/.test(fmdx) && /!this\.audioDetached/.test(fmdx), 'FmdxAdapter adoptable and detachable');
   // The picker: one session per server per person, by address, BEFORE anything touches it.

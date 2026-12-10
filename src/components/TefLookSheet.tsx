@@ -1,0 +1,113 @@
+import React from 'react';
+import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View, StyleSheet, useWindowDimensions } from 'react-native';
+import type { ThemeTokens } from '../contexts/ThemeContext';
+import { TEF_SWATCHES, lookRows, lookLabel, TEF_LOOK_DEFAULT, type TefLook, type TefBarMode } from '../utils/tefLook';
+
+/**
+ * TefLookSheet — ★★ 12-10 THE TEF / FM-DX SCREEN'S MENU (Stuart: "the freed button becomes a MENU that opens the screen
+ * customisation"). The web's DISPLAY rows for the TEF (VIEW_KEYS tefDialColor … tefBarMode): the dial, station, DX and
+ * bar colours, how the bars are coloured, and the Advanced RDS colours. THE LISTENER'S CHOICE (feedback_tef_view_is_users_choice),
+ * saved on this device (tefLook.ts) — never the server's.
+ * ★ AGENTS.md: only rows that change something on THIS screen — no bar rows without a band snapshot, no DX row without
+ *   a DX Log (an FM-DX server has neither).
+ */
+interface Props {
+  visible: boolean;
+  onClose: () => void;
+  look: TefLook;
+  onLook: (l: TefLook) => void;
+  /** a band snapshot exists here (bars + the bar mode) */
+  bars: boolean;
+  /** the DX Log tags catches here */
+  dx: boolean;
+  theme: ThemeTokens;
+  /** the colour a row shows when unset ('#rrggbb') — so the "Default" chip says what default is */
+  defaults: Partial<Record<keyof TefLook, string>>;
+}
+
+const MODES: Array<{ k: TefBarMode; label: string }> = [
+  { k: '', label: 'ONE COLOUR' }, { k: 'pal', label: 'WATERFALL PALETTE' }, { k: 'snr', label: 'BY SNR' },
+];
+
+export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx, theme: t, defaults }: Props) {
+  const { height } = useWindowDimensions();
+  const rows = lookRows({ bars, dx, rds: true });
+  const set = (patch: Partial<TefLook>) => onLook({ ...look, ...patch });
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
+      <Pressable style={s.backdrop} onPress={onClose}>
+        <Pressable style={[s.sheet, { borderColor: t.barBorder, maxHeight: height * 0.86 }]} onPress={() => {}}>
+          <Text style={[s.title, { color: t.freqColor }]}>DISPLAY</Text>
+          <Text style={[s.note, { color: t.unitColor }]}>Your own colours for this screen, kept on this device.</Text>
+          <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>
+            {rows.map((r) => {
+              const cur = look[r];
+              return (
+                <View key={r}>
+                  <Text style={[s.label, { color: t.sectionColor }]}>{lookLabel(r, dx)}</Text>
+                  <View style={s.row}>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${lookLabel(r, dx)}: default`}
+                      accessibilityState={{ selected: cur == null }} onPress={() => set({ [r]: null } as Partial<TefLook>)}
+                      style={[s.def, { borderColor: cur == null ? '#ffffff' : 'rgba(255,255,255,0.25)' }]}>
+                      {!!defaults[r] && <View style={[s.defDot, { backgroundColor: defaults[r] }]} />}
+                      <Text style={[s.defTxt, { color: t.unitColor }]}>DEFAULT</Text>
+                    </TouchableOpacity>
+                    {TEF_SWATCHES.map((sw) => {
+                      const on = cur === sw.hex;
+                      return (
+                        <TouchableOpacity key={sw.hex} accessibilityRole="button" accessibilityLabel={`${lookLabel(r, dx)}: ${sw.name}`}
+                          accessibilityState={{ selected: on }} onPress={() => set({ [r]: sw.hex } as Partial<TefLook>)}
+                          style={[s.sw, { backgroundColor: sw.hex }, on && s.swOn]} />
+                      );
+                    })}
+                  </View>
+                  {r === 'bar' && (
+                    <View style={[s.row, { marginTop: 6 }]}>
+                      {MODES.map((m) => {
+                        const on = look.barMode === m.k;
+                        return (
+                          <TouchableOpacity key={m.k || 'one'} accessibilityRole="button" accessibilityState={{ selected: on }}
+                            onPress={() => set({ barMode: m.k })}
+                            style={[s.mode, { borderColor: on ? t.btnActiveBdr : t.btnBorder, backgroundColor: on ? t.btnActiveBg : t.btnBg }]}>
+                            <Text style={[s.modeTxt, { color: on ? t.btnActiveText : t.unitColor }]}>{m.label}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+            <TouchableOpacity accessibilityRole="button" onPress={() => onLook({ ...TEF_LOOK_DEFAULT, dxShow: look.dxShow })}
+              style={[s.reset, { borderColor: t.btnBorder }]}>
+              <Text style={[s.resetTxt, { color: t.unitColor }]}>ALL COLOURS TO DEFAULT</Text>
+            </TouchableOpacity>
+          </ScrollView>
+          <TouchableOpacity style={[s.close, { borderColor: t.btnBorder }]} onPress={onClose} accessibilityRole="button">
+            <Text style={[s.closeTxt, { color: t.freqColor }]}>CLOSE</Text>
+          </TouchableOpacity>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+const s = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end', alignItems: 'center' },
+  sheet: { width: '100%', maxWidth: 620, backgroundColor: '#101018', borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, padding: 18, paddingBottom: 30, gap: 8 },
+  title: { fontSize: 15, fontWeight: 'bold', letterSpacing: 1.5 },
+  note: { fontSize: 12, marginBottom: 4 },
+  label: { fontSize: 11, fontWeight: 'bold', letterSpacing: 1, marginBottom: 6 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  sw: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  swOn: { borderWidth: 3, borderColor: '#ffffff' },
+  def: { height: 30, borderRadius: 15, borderWidth: 1, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  defDot: { width: 12, height: 12, borderRadius: 6 },
+  defTxt: { fontSize: 10, fontWeight: 'bold', letterSpacing: 0.8 },
+  mode: { paddingVertical: 7, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1 },
+  modeTxt: { fontSize: 11, fontWeight: 'bold', letterSpacing: 0.6 },
+  reset: { marginTop: 4, alignItems: 'center', paddingVertical: 10, borderRadius: 8, borderWidth: 1 },
+  resetTxt: { fontSize: 12, fontWeight: 'bold', letterSpacing: 1 },
+  close: { marginTop: 8, alignItems: 'center', paddingVertical: 12, borderRadius: 8, borderWidth: 1 },
+  closeTxt: { fontSize: 14, fontWeight: 'bold', letterSpacing: 1 },
+});
