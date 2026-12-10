@@ -1,3 +1,5 @@
+#include <unistd.h>
+#include <string>
 // vibedsp/gpu_front.mm — PROTOTYPE: the RX888 front end on the Apple GPU (Metal). See gpu_front.h for the what and why.
 // Kernels lifted from the feasibility bench (docs/v12/RX888-GPU-PLAN.md §3: −129 dB against the CPU path on the M1 Air).
 // Hand-written FFT, not MPSGraph: the bench measured MPSGraph's encode at 3.5× the CPU.
@@ -103,7 +105,16 @@ static id<MTLComputePipelineState> g_pR2c, g_pStats, g_pF4a, g_pF4b;
 #define GLOG(...) do { std::fprintf(stderr, "[gpu-front] "); std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
 
 static bool envOn() {
-    static const bool on = [] { const char* e = std::getenv("VIBE_GPU_FRONT"); return e && std::atoi(e) == 1; }();
+    static const bool on = [] {
+        const char* e = std::getenv("VIBE_GPU_FRONT");
+        if (e) return std::atoi(e) == 1;                       // the env wins either way (0 = off)
+        /* ★ or a flag file beside the config — an app launched from the Dock/login gets no shell env,
+         *  and `launchctl setenv` from ssh never reaches the GUI session (12-10). Survives a reboot. */
+        const char* h = std::getenv("HOME");
+        if (!h) return false;
+        std::string f = std::string(h) + "/Library/Application Support/VibeServer/gpu-front.on";
+        return ::access(f.c_str(), F_OK) == 0;
+    }();
     return on;
 }
 bool enabled() { return envOn() && !g_failed.load(std::memory_order_relaxed); }

@@ -832,7 +832,14 @@ bool Rx888Source::start(std::string& err) {
             }
             const auto& x = J.xs[(size_t)idx];
             const int nS = x.bytes / 2;
+            /* ★ gpu-front-proto: NO deadline cycle while the half-band is on the GPU. The cycle would include the wait for
+             *  the GPU, so macOS saw a "slow" cycle and drove the P-cores to full clock (Stuart 12-10 03:12: 3.0 GHz, 3.9 W,
+             *  76 °C — worse than the CPU path). The GPU does the work; there is nothing for a higher CPU clock to speed up. */
+#if defined(VIBE_GPU_FRONT_BUILD)
+            if (wgJoined && !gpuR2c) wgCycle.start((double)nS / adcHz_);
+#else
             if (wgJoined) wgCycle.start((double)nS / adcHz_);   // ★★★ 12-10 the deadline = the time this buffer covers
+#endif
             bool rnd; { std::lock_guard<std::mutex> lk(J.optMtx); rnd = J.opt.randomiser; }
             r2c.setRandomiser(rnd);
             int nOut = 0;
