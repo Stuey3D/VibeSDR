@@ -132,6 +132,9 @@ function place(): void {
     row.style.visibility = show ? '' : 'hidden';
     if (after.nextElementSibling !== row) after.after(row);   // ★ only a move re-triggers the observer, and then this is a no-op
     if (show && phone?.matches) scrollLong(grid as HTMLElement, mk);
+    /* ★ 12-10 (Stuart: "a weird stuck bounce") not phone-width: plain text, as the radiotext row is. A ticker made while the
+     *  window was narrow stayed in this KEPT row, re-inserted (restarted) on every RDS update — rocking in place, and wrapping */
+    else if (rowV?.querySelector('.mq')) { rowV.textContent = t; rowV.style.textOverflow = ''; }
   }
   // ── the image ──
   if (!img) return;
