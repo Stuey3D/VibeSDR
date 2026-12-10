@@ -18,7 +18,7 @@ import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf, parseMes
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../../../src/utils/tlmCharts';
 import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
 import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds, GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter,
-         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount } from '../../../src/utils/galleryPager';
+         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, galleryLessSums } from '../../../src/utils/galleryPager';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../../../src/utils/logRadio';
 import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';
 import { galleryOriginTag, galleryOriginWords } from '../../../src/utils/galleryOrigin';
@@ -29,11 +29,11 @@ import { CAPTURE_HELP, QUALITY_FILTERS, captureDetail, captureOf, captureVerdict
 import { capChipEl, paintAct, paintGraph, paintStrip } from './captureQualityDom';
 import { openDigiModesMap } from './digiMap';
 import { digiGalCard, digiGalQuery, digiGalItemWindow } from '../../../src/utils/digiMapShared';
+import { rowTitle as rowTitleOf } from '../../../src/utils/amateurSpots';
 import { formatSize } from './recordings';
 // ★★ b101 the owner's clean-up rules, one copy for the web gallery and the app's (GalleryOverlay)
 import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDeletedWords, galleryDeleteNames, galleryDeleteAll,
          galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../../../src/utils/galleryAdmin';
-import { rankCard } from '../../../src/utils/spotRanks';
 // ★★ b101 the DX key and the search, one copy for the web gallery and the app's
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
          galleryKnowsFind, galleryViewQuery, galleryDistChip, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
@@ -83,7 +83,7 @@ export function galFromTop(): void { galPage = 1; galScroll = 0; galOpenedRow = 
 /** The receiver's GALLERY key and the SATELLITE window's: the newest page (where the list was scrolled is kept, as before). */
 export function galPageOne(): void { galPage = 1; }
 /** The viewer closed: a translation, a sky plot or charts still on their way are dropped (closeGalleryViewer). */
-export function galClosed(): void { galTrReset(); galSkySeq++; galTlmSeq++; liveClose(); liveListStop(); }
+export function galClosed(): void { pskrRateEnd(); amLiveEnd(); galTrReset(); galSkySeq++; galTlmSeq++; liveClose(); liveListStop(); }
 /* ★★ b101 LIVE NOW's view of the panel (bound on first use: H is set by then) */
 let liveBound = false;
 function liveBind(): void {
@@ -128,10 +128,11 @@ export { renderGallery, galleryBack, galTrReset, galOutlineToggle };
 function galKindsPaint(ks: ReturnType<typeof galleryKindsOf>, pick: string): void {
   for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLElement[]) {
     const id = b.dataset.kind || '';
+    if (id === PSKR_KIND) { b.classList.toggle('on', id === pick); continue; }   // ★★ 12-10 its own rule (pskrKeyCheck)
     if (b.dataset.label === undefined) b.dataset.label = (b.textContent || '').trim();
-    b.hidden = !galleryKindShown(id, ks);
+    b.hidden = !galleryKindShown(id, ks, galSumOk);
     b.classList.toggle('on', id === pick);
-    const cnt = galleryKindCount(id, ks);
+    const cnt = galleryKindCount(id, ks, galSumOk);   // ★★ 12-10 AMATEUR SPOTS counts the summary cards; CW / PSK their text runs
     let n = b.querySelector('.galN') as HTMLElement | null;
     if (cnt > 0) {
       if (!n) { n = document.createElement('span'); n.className = 'galN'; n.style.fontSize = '0.75em'; n.style.opacity = '0.7'; b.appendChild(n); }
@@ -169,8 +170,112 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
                         /** ★★ b101 the transmitter's distance, km (vibe_gallery_dx.h; absent = not measured / an older server). */
                         dx?: number }
 let galKind = '';
-/** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
-const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
+/* ★★ 12-10 THE PSK REPORTER TAB (Stuart's design, modelled on his UberSDR badge; replaces beta90's one-line RANK card):
+ *  a key in the kind row, drawn ONLY while the server reports to PSK Reporter (ranks.json "on"); pressed, the list's place
+ *  shows this server's places, trends, its 24 h graph, every band (and how far from No. 50 where not listed) and WSPR.
+ *  Its drawing is its own chunk (lazy/pskrTab.ts), fetched the first time the tab opens. */
+const PSKR_KIND = 'pskr';
+let pskrSeq = 0;
+let pskrRateStop: (() => void) | null = null;   // ★★ 12-10 the "currently sending" refresh, while the tab is open
+function pskrRateEnd(): void { pskrRateStop?.(); pskrRateStop = null; }
+/** Show the PSK REPORTER key only while reporting is on; a tab open on a server that stopped falls back to ALL. */
+function pskrKeyCheck(): void {
+  const key = $('galFilter').querySelector(`[data-kind="${PSKR_KIND}"]`) as HTMLElement | null;
+  if (!key) return;
+  void fetch(galUrl('/vibeserver/gallery/ranks.json'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    const on = !!j && j.on === true;
+    key.hidden = !on;
+    if (!on && galKind === PSKR_KIND) { galKind = ''; galFromTop(); for (const o of Array.from($('galFilter').querySelectorAll('[data-kind]'))) o.classList.toggle('on', (o as HTMLElement).dataset.kind === ''); void renderGallery(1); }
+  }).catch(() => { key.hidden = true; });
+}
+async function renderPskr(): Promise<void> {
+  const seq = ++pskrSeq;
+  pskrRateEnd();
+  const host = $('galList'), note = $('galNote');
+  $('galView').hidden = true; host.hidden = false; $('galFilter').hidden = false;
+  for (const id of ['galRadio', 'galRange', 'galDx', 'galQf', 'galQHelp', 'galAdmin', 'galPager']) $(id).hidden = true;
+  liveListStop();
+  note.textContent = '';
+  host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
+  const get = (p: string) => fetch(galUrl(p), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const [now, hist, mod] = await Promise.all([get('/vibeserver/gallery/ranks.json'), get('/vibeserver/gallery/ranks-history.json'),
+    import('./lazy/pskrTab').catch(() => null)]);
+  if (seq !== pskrSeq || galKind !== PSKR_KIND) return;
+  if (!mod) { host.innerHTML = ''; note.textContent = 'The PSK Reporter tab did not load — try again.'; return; }
+  if (!now || now.on !== true) { host.innerHTML = ''; note.textContent = 'This server is not reporting to PSK Reporter.'; return; }
+  const rateBox = mod.renderPskrTab(host, now, hist && hist.on === true ? hist : null, Date.now() / 1000);
+  // ★★ 12-10 "currently sending", every 10 s ONLY while this tab shows in an open gallery and the page is seen
+  pskrRateStop = mod.startRate(rateBox, () => get('/vibeserver/gallery/pskr-rate.json'),
+    () => seq === pskrSeq && galKind === PSKR_KIND && !$('galList').hidden && $('galView').hidden && !!document.getElementById('galleryPanel')?.classList.contains('open'));
+}
+/* ★★ 12-10 AMATEUR SPOTS (Stuart 12-10 — DIGITAL SPOTS renamed: it holds CW, PSK and RTTY spots too). The ft8 key, on a
+ *  server that knows ?nosum=1 (gallery.json "sum":true — vibe_spot_history.h): DECODING NOW at the top (spots a minute and
+ *  countries by mode, every 10 s while the tab is open and the page seen), the DIGI MODES MAP row, then ONE HOURLY HISTORY
+ *  in place of the per-dial summary cards — which no list shows any more (ALL included; every list asks nosum=1). The
+ *  time range and the search apply to the history; the radio, quality and DX keys do not (a summary has none of them).
+ *  A row opens its hour's card. An older server: the ft8 key lists its cards, as DIGITAL SPOTS did. Drawn by lazy/amateurTab.ts. */
+/** ★★★ V12 beta90 THE DIGI MODES MAP row — every station this server's station store holds (background decoding and every
+ *  listener), MAP opens it; handed to `place` only when the store answers with a station (an older server, or one that heard
+ *  nothing: no row). On the first page of ALL and the spots keys, and under AMATEUR SPOTS' live readout (12-10). */
+function galDigiRow(place: (row: HTMLElement) => void): void {
+  void fetch(galUrl(digiGalQuery(Date.now() / 1000) + radioQuery(galRadio)), { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null)).then((j) => {
+      const card = digiGalCard(j);   // ★ beta92 src/utils/digiMapShared.ts — the app's gallery says the same
+      if (!card) return;
+      const row = document.createElement('div'); row.className = 'sres galDigi'; row.tabIndex = 0; row.setAttribute('role', 'button');
+      const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SPOTS';
+      const n = document.createElement('span'); n.className = 'n';
+      n.appendChild(document.createTextNode(card.title));
+      n.appendChild(document.createElement('br'));
+      const src = document.createElement('span'); src.className = 'src';
+      src.textContent = card.src;
+      n.appendChild(src);
+      const go = () => openDigiModesMap({ layer: 'spots', window: 'all' });
+      const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.id = 'galDigiMap'; mb.textContent = 'MAP';
+      mb.title = 'Every station heard, on the DIGI MODES MAP'; mb.setAttribute('aria-label', 'Stations heard, on the digi modes map');
+      mb.onclick = (e) => { e.stopPropagation(); go(); };
+      mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
+      row.onclick = go;
+      row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+      row.appendChild(f); row.appendChild(n); row.appendChild(mb);
+      place(row);
+    }).catch(() => {});
+}
+const AM_KIND = 'ft8';
+let galSumOk = false;
+let amSeq = 0;
+let amLiveStop: (() => void) | null = null;
+function amLiveEnd(): void { amLiveStop?.(); amLiveStop = null; }
+const AM_FIND_PLACEHOLDER = 'Band or mode — 20m, FT8, CW…';
+async function renderAmateur(): Promise<void> {
+  const seq = ++amSeq;
+  amLiveEnd();
+  const host = $('galList'), note = $('galNote');
+  $('galView').hidden = true; host.hidden = false; $('galFilter').hidden = false;
+  for (const id of ['galRadio', 'galQf', 'galQHelp', 'galAdmin', 'galPager']) $(id).hidden = true;
+  liveListStop();
+  galViewing = false; $('galDel').hidden = true;
+  renderGalRange(galRangeOk);
+  renderGalDx(false, galFindOk);
+  note.textContent = '';
+  host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
+  const get = (p: string) => fetch(galUrl(p), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const [hist, mod] = await Promise.all([get(`/vibeserver/gallery/spots-history.json?v=1${galleryRangeQuery(galRange)}`),
+    import('./lazy/amateurTab').catch(() => null)]);
+  if (seq !== amSeq || galKind !== AM_KIND) return;
+  if (!mod) { host.innerHTML = ''; note.textContent = 'The AMATEUR SPOTS tab did not load — try again.'; return; }
+  const nowSec = Date.now() / 1000;
+  const { live, mapSlot } = mod.renderAmateurTab(host, hist, { nowSec, rangeWords: galleryRangePhrase(galRange), find: galFind,
+    open: (r) => {
+      const it: GalleryItem = { f: r.f!, k: r.k || 'ft8', o: r.o || 'background', t: r.t || r.h, hz: r.hz || 0, m: '', d: '', p: '', r: '',
+                                title: rowTitleOf(r), bytes: 0 };
+      galScroll = $('galleryPanel').scrollTop; galOpenedRow = -1; void openGalleryItem(it);
+    } });
+  note.textContent = 'Spots from background decoding and listeners’ decoders, every radio on this server. Times are UTC.';
+  amLiveStop = mod.startLive(live, () => get('/vibeserver/gallery/spots-live.json'),
+    () => seq === amSeq && galKind === AM_KIND && galSumOk && !$('galList').hidden && $('galView').hidden && !!document.getElementById('galleryPanel')?.classList.contains('open'));
+  if (!H.standalone()) galDigiRow((row) => { if (seq === amSeq && galKind === AM_KIND) mapSlot.appendChild(row); });
+}
 /* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per server;
  *  a row of radio chips — ALL RADIOS · each radio by its name — appears only when the list holds items from two or more
  *  radios, and asks the server for that radio's items (radio=, a view: nothing is split or deleted). */
@@ -371,6 +476,7 @@ function renderGalDx(dxOk: boolean, findOk: boolean) {
   }
   const box = $('galFind') as HTMLInputElement;
   box.hidden = !findOk;
+  box.placeholder = galKind === AM_KIND && galSumOk ? AM_FIND_PLACEHOLDER : GALLERY_FIND_PLACEHOLDER;   // ★★ 12-10 the history's words
   if (document.activeElement !== box && box.value !== galFind) box.value = galFind;
   $('galDxSeg').hidden = !dxOk;
   const b = $('galDxBtn');
@@ -546,6 +652,11 @@ let galPages = 1;
 let galScroll = 0;
 let galOpenedRow = -1;
 async function renderGallery(page = galPage) {
+  pskrKeyCheck();   // ★★ 12-10 the PSK REPORTER key, only while reporting is on
+  if (galKind === PSKR_KIND) { await renderPskr(); return; }
+  pskrSeq++; pskrRateEnd();
+  if (galKind === AM_KIND && galSumOk) { await renderAmateur(); return; }   // ★★ 12-10
+  amSeq++; amLiveEnd();
   const host = $('galList');
   const note = $('galNote');
   const pager = $('galPager');
@@ -554,10 +665,13 @@ async function renderGallery(page = galPage) {
   pager.hidden = true;
   try {
     let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
-      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '') + galViewQ()), { cache: 'no-store' });
+      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '') + galViewQ() + '&nosum=1'), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean; al?: boolean };
+                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean; al?: boolean; sum?: boolean };
     let j = await r.json() as GJ;
+    {   // ★★ 12-10 a server that leaves the spot summary cards out (?nosum=1) shows them as AMATEUR SPOTS' history instead
+      galSumOk = r.ok && j.sum === true;
+    }
     galViewing = false; $('galDel').hidden = true;
     renderGalRange(r.ok && galleryKnowsRange(j));
     galRotServer = r.ok && j.rot === true;   // ★★ b101 this server turns pictures (?rot=)
@@ -575,6 +689,7 @@ async function renderGallery(page = galPage) {
       renderGalDx(dxOk, findOk);
       if (galViewQ() !== was) { void renderGallery(1); return; }
     }
+    if (galSumOk && galKind === AM_KIND) { void renderGallery(1); return; }   // ★★ 12-10 AMATEUR SPOTS (the keys above are known now)
     {   // ★ beta92 the radio chips: only with items from 2+ radios; a pick no longer offered falls back to ALL
       const choices = logRadioChoices(j.radios);
       const kept = keepRadioPick(galRadio, choices);
@@ -583,7 +698,7 @@ async function renderGallery(page = galPage) {
     }
     if (r.ok && !j.error) {   // ★★ b101 only the kind keys this server has; a pick a clean-up emptied falls back to ALL
       const ks = galleryKindsOf(j.kinds);
-      const kk = galleryKindKeep(galKind, ks);
+      const kk = galleryKindKeep(galKind, ks, galSumOk);
       galKindsPaint(ks, kk);
       if (kk !== galKind) { galKind = kk; galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); return; }
     }
@@ -618,7 +733,7 @@ async function renderGallery(page = galPage) {
     const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`) : null;
     note.textContent = j.enabled === false ? 'This server keeps no gallery.'
       : galleryViewFooter(j.total, galView(), galDxOk, galFindOk,
-                          galleryRangeFooter(j, galKind, galKindWord(chip) || galKind, galRange, formatSize, items.length));
+                          galleryRangeFooter(galSumOk ? galleryLessSums(j) : j, galKind, galKindWord(chip) || galKind, galRange, formatSize, items.length));
     /* ★★★ beta94 the sky plot's row is a function now: an owner whose unattended ORBCOMM monitoring has filled the plot
      *  before anything else reached the gallery saw "Nothing decoded yet" and no way to the plot. */
     const skyRow = () => {
@@ -774,28 +889,10 @@ async function renderGallery(page = galPage) {
      *  only when the store answers with a station (an older server, or one that heard nothing: no row). */
     if ((galKind === '' || galKind === 'ft8' || galKind === 'cw' || galKind === 'psk' || galKind === 'rttyskim') && galPage === 1 && !H.standalone()) {
       const kindAt = galKind;
-      void fetch(galUrl(digiGalQuery(Date.now() / 1000) + radioQuery(galRadio)), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null)).then((j) => {
-          const card = digiGalCard(j);   // ★ beta92 src/utils/digiMapShared.ts — the app's gallery says the same
-          if (!card || host.querySelector('.galDigi') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-          const row = document.createElement('div'); row.className = 'sres galDigi'; row.tabIndex = 0; row.setAttribute('role', 'button');
-          const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SPOTS';
-          const n = document.createElement('span'); n.className = 'n';
-          n.appendChild(document.createTextNode(card.title));
-          n.appendChild(document.createElement('br'));
-          const src = document.createElement('span'); src.className = 'src';
-          src.textContent = card.src;
-          n.appendChild(src);
-          const go = () => openDigiModesMap({ layer: 'spots', window: 'all' });
-          const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.id = 'galDigiMap'; mb.textContent = 'MAP';
-          mb.title = 'Every station heard, on the DIGI MODES MAP'; mb.setAttribute('aria-label', 'Stations heard, on the digi modes map');
-          mb.onclick = (e) => { e.stopPropagation(); go(); };
-          mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-          row.onclick = go;
-          row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
-          row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-          host.insertBefore(row, host.firstChild);
-        }).catch(() => {});
+      galDigiRow((row) => {
+        if (host.querySelector('.galDigi') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
+        host.insertBefore(row, host.firstChild);
+      });
     }
     skyRow();   // ★★ the sky plot's standing row (below — beta94: also when the gallery is otherwise empty)
     /* ★★ beta88 THE DSC CALLS WITH A POSITION (Stuart, 2026-11-20: "i have no map button to view them from the gallery on
@@ -823,27 +920,6 @@ async function renderGallery(page = galPage) {
         row.appendChild(f); row.appendChild(n); row.appendChild(mb);
         host.insertBefore(row, host.firstChild);
       });
-    }
-    /* ★★ V12 beta90 THIS SERVER'S RANKING (src/utils/spotRanks.ts, docs/v12/PSK-REPORTER.md): on page 1 of ALL, while the
-     *  owner reports to PSK Reporter — its places as the directory published them, the source and age named. A card to
-     *  read, nothing to press; the server answers {"on":false} otherwise and nothing is drawn. */
-    // ★ beta92 (Stuart 11-23: top for 60 m / 80 m on PSK Reporter "but no mention of it on the server itself" — he was on
-    //   DIGITAL SPOTS): the card shows on ALL and on the spot kinds the ranking is about (DIGITAL SPOTS, CW, PSK).
-    if (RANK_KINDS.includes(galKind) && galPage === 1) {
-      void fetch(galUrl('/vibeserver/gallery/ranks.json'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((rj) => {
-        const card = rankCard(rj, Date.now() / 1000);
-        if (!card || host.querySelector('.galRank') || !RANK_KINDS.includes(galKind) || galPage !== 1 || !$('galView').hidden) return;
-        const row = document.createElement('div'); row.className = 'sres galRank'; row.tabIndex = 0;
-        row.setAttribute('aria-label', `${card.title}. ${card.src}`);
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'RANK';
-        const n = document.createElement('span'); n.className = 'n';
-        n.appendChild(document.createTextNode(card.title));
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src'; src.textContent = card.src;
-        n.appendChild(src);
-        row.appendChild(f); row.appendChild(n);
-        host.insertBefore(row, host.firstChild);
-      }).catch(() => { /* an older server: no card */ });
     }
     if (paged && pages > 1) renderGalleryPager(pages);
   } catch {
@@ -1135,7 +1211,7 @@ let galBusy = false;
 /** The list's filters as the server's delete reads them (gallery.json's own names). */
 function galFilterQuery(): string {   // ★★ b101 src/utils/galleryAdmin.ts — the app's clean-up reads the same
   return galleryFilterQuery({ kind: galKind, radio: galRadio, range: galRange, qfOk: galQfOk, qf: galQf, complete: galComplete, noLoss: galNoLoss,
-                              view: galView(), dxOk: galDxOk, findOk: galFindOk });
+                              view: galView(), dxOk: galDxOk, findOk: galFindOk }) + (galSumOk ? '&nosum=1' : '');   // ★★ 12-10 as the list shows
 }
 /** What the filters show, in words, for the confirm: "METEOR · last 24 hours · complete only". */
 function galFilterWords(): string {

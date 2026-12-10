@@ -29,11 +29,11 @@ const gdir = path.join(dir, 'data', 'gallery');
 fs.mkdirSync(gdir);
 let index = '';
 for (let i = 0; i < 60; i++) {
-  const ft8 = i % 3 === 0;
-  const f = `20261022-${String(100000 + i)}-${ft8 ? 'ft8-1840k0' : 'navtex-518k0'}-${(1000 + i).toString(16)}.txt`;
+  const ft8 = i % 3 === 0;   // ★★ 12-10 these are SSTV items now: an ft8 item is a spot summary card, AMATEUR SPOTS' history (?nosum=1)
+  const f = `20261022-${String(100000 + i)}-${ft8 ? 'sstv-14230k0' : 'navtex-518k0'}-${(1000 + i).toString(16)}.txt`;
   fs.writeFileSync(path.join(gdir, f), `item ${i}\n`);
-  index += JSON.stringify({ f, k: ft8 ? 'ft8' : 'navtex', o: 'background', t: 1792700000 + i, hz: ft8 ? 1840000 : 518000, m: 'usb',
-                            d: ft8 ? 'ft8' : 'navtex', p: 'Profile 1', r: 'Test radio', title: `item ${i}` }) + '\n';
+  index += JSON.stringify({ f, k: ft8 ? 'sstv' : 'navtex', o: 'background', t: 1792700000 + i, hz: ft8 ? 14230000 : 518000, m: 'usb',
+                            d: ft8 ? 'sstv' : 'navtex', p: 'Profile 1', r: 'Test radio', title: `item ${i}` }) + '\n';
 }
 fs.writeFileSync(path.join(gdir, 'index.jsonl'), index);
 
@@ -57,8 +57,8 @@ try {
   ok(j1.items.length === 25 && j1.total === 60 && j1.offset === 0 && j1.items[0].title === 'item 59', `page 1: 25, total 60, newest first (${j1.items[0]?.title})`);
   const j3 = await fetch(`${H}/vibeserver/gallery.json?offset=50&limit=25`).then((r) => r.json());
   ok(j3.items.length === 10 && j3.items[9].title === 'item 0', 'page 3: the last 10');
-  const f8 = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25&kind=ft8`).then((r) => r.json());
-  ok(f8.total === 20 && f8.items.length === 20 && f8.items.every((x) => x.k === 'ft8'), `FT8: total 20 for the filter (${f8.total})`);
+  const f8 = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25&kind=sstv`).then((r) => r.json());
+  ok(f8.total === 20 && f8.items.length === 20 && f8.items.every((x) => x.k === 'sstv'), `SSTV: total 20 for the filter (${f8.total})`);
   const nv = await fetch(`${H}/vibeserver/gallery.json?offset=25&limit=25&kind=navtex`).then((r) => r.json());
   ok(nv.total === 40 && nv.items.length === 15, `NAVTEX page 2: 15 of 40 (${nv.items.length})`);
   const big = await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=500`).then((r) => r.json());
@@ -125,9 +125,9 @@ try {
   s = await until((x) => x.lab === 'Page 2 of 2');
   ok(s.rows === 15 && s.lab === 'Page 2 of 2', `the filter kept across pages: NAVTEX page 2, 15 rows (${s.rows})`);
   ok(/Older ›-$/.test(s.keys.split(' ').slice(-2).join(' ')), `Older off on the last page ("${s.keys}")`);
-  await ev(`document.querySelector('#galFilter [data-kind="ft8"]').click()`);
+  await ev(`document.querySelector('#galFilter [data-kind="sstv"]').click()`);
   s = await until((x) => x.rows === 20);
-  ok(s.rows === 20 && !s.pager, '★ FT8: 20 items, one page — no pager');
+  ok(s.rows === 20 && !s.pager, '★ SSTV: 20 items, one page — no pager');
   ok(errs.length === 0, `no exception in the page${errs.length ? ': ' + errs[0] : ''}`);
 } catch (e) {
   fail++; console.log(`   FAIL threw: ${e && e.stack || e}`);

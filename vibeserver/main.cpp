@@ -6545,6 +6545,10 @@ int main(int argc, char** argv) {
             //    nothing, so it reports nothing — it reads the radios' status files for the setup page, and keeps the ranking for
             //    the gallery it serves).
             LocalSdrShim::setSpotReportFetcher(spotHttpGet);
+            // ★★ 12-10 the ranking's history + the sent-by-band counts (the gallery's PSK REPORTER tab) — files in the data dir
+            //    for every process (the front door reads them for the gallery), kept across restarts
+            LocalSdrShim::setSpotReportDataDir(vsDataDir());
+            LocalSdrShim::setSpotReportPeerDir(handoffDir());   // ★★ 12-10 every radio's reported bands, for the gallery
             if (!frontDoorOnly) {
                 LocalSdrShim::setSpotReportStatusDir(handoffDir());
                 /* ★★ b100 THE CW CALL BOOK's file (decoders/cw_callbook.h): the calls this server knows (FT8/WSPR/… decodes,

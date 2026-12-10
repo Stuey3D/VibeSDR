@@ -1,0 +1,109 @@
+// test-spot-history.cpp — 12-10 THE AMATEUR SPOTS TAB (vibe_spot_history.h, Stuart 12-10). What this pins:
+//    · THE CLASSIFIER: every ft8 / rttyskim item is a spot summary card; a cw / psk item is one only when it is a
+//      skimmer's or its title is a summary's ("CW 14:00–15:00 UTC · …", "PSK last 10 min · …") — a listener's decoded
+//      TEXT run stays an ordinary item. Rows carry kSpotSum; gallery.json with none=kSpotSum (?nosum=1) leaves them out,
+//      ALL and the cw key alike, and the kinds' "s" counts them; without it nothing changes (an older client).
+//    · THE HISTORY: hourly cards only (never the standing last-10 cards), by UTC hour, band and mode label; spots summed,
+//      countries the larger card's; the time range keeps the hour holding the cutoff; newest first.
+//    · THE LIVE READOUT: the shared last-10 windows, every mode, spots a minute over 10 minutes, distinct countries per
+//      mode and in all, lines older than the window ignored, a stale window = off.
+#include "vibe_spot_history.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+using namespace vibe;
+static int fails = 0;
+static void ok(bool c, const std::string& what) { std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", what.c_str()); if (!c) fails++; }
+static std::string tmpDir() {
+    char t[256]; std::snprintf(t, sizeof t, "%s/spoth-XXXXXX", std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp");
+    return mkdtemp(t) ? std::string(t) : std::string("/tmp");
+}
+static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
+static size_t count(const std::string& s, const std::string& w) { size_t n = 0; for (size_t p = 0; (p = s.find(w, p)) != std::string::npos; p += w.size()) n++; return n; }
+
+int main() {
+    std::printf("classifier\n");
+    ok(gallery::summaryTitle("FT8+WSPR 14:00\xe2\x80\x93" "15:00 UTC \xc2\xb7 222 spots \xc2\xb7 15 countries"), "an hourly title");
+    ok(gallery::summaryTitle("CW last 10 min \xc2\xb7 9 spots"), "a standing title");
+    ok(!gallery::summaryTitle("CW text \xc2\xb7 14.050 MHz CW"), "a text run's title is not one");
+    ok(gallery::spotSummaryLine("ft8", "{}") && gallery::spotSummaryLine("rttyskim", "{}"), "ft8 / rttyskim: always");
+    ok(gallery::spotSummaryLine("cw", "{\"d\":\"cwskim\",\"title\":\"x\"}"), "cw skimmer by decoder");
+    ok(!gallery::spotSummaryLine("cw", "{\"d\":\"cw\",\"title\":\"CW text \xc2\xb7 14.050 MHz CW\"}"), "cw text run: not");
+    ok(!gallery::spotSummaryLine("rtty", "{\"d\":\"rtty\",\"title\":\"RTTY 10:00\xe2\x80\x93" "11:00 UTC \xc2\xb7 3 spots\"}"), "weather RTTY never");
+
+    const std::string dir = tmpDir();
+    gallery::Store s; s.setDir(dir); s.setLimitBytes(50u << 20);
+    const int64_t now = gallery::nowUtc(), h0 = now - (now % 3600) - 3600, h1 = h0 - 3600, old = h0 - 30 * 3600;
+    auto card = [&](const char* kind, const char* dec, double hz, int64_t t, const std::string& title, const char* slot = "", bool partial = false) {
+        gallery::Meta m; m.kind = kind; m.origin = "background"; m.decoder = dec; m.freqHz = hz; m.mode = "usb"; m.utc = t; m.title = title;
+        m.slot = slot; m.partial = partial;
+        return s.add(m, "txt", "x\n");
+    };
+    const std::string D = "\xe2\x80\x93", B = " \xc2\xb7 ";
+    card("ft8", "ft8band", 14.074e6, h0, "FT8+FT4 10:00" + D + "11:00 UTC" + B + "100 spots" + B + "12 countries");
+    card("ft8", "ft8band", 14.074e6, h0 + 60, "FT8+FT4 10:01" + D + "11:00 UTC" + B + "50 spots" + B + "20 countries", "", true);
+    card("ft8", "ft8band", 7.074e6, h0, "FT8 10:00" + D + "11:00 UTC" + B + "30 spots" + B + "5 countries");
+    card("ft8", "ft8band", 7.074e6, h1, "FT8 09:00" + D + "10:00 UTC" + B + "7 spots" + B + "1 country");
+    card("ft8", "ft8band", 1.8422e6, old, "FT8+WSPR 01:00" + D + "02:00 UTC" + B + "9 spots" + B + "2 countries");
+    card("ft8", "ft8band", 14.074e6, now - 60, "FT8 last 10 min" + B + "222 spots" + B + "15 countries", "last10-ft8-14074");
+    card("cw", "cwskim", 14.03e6, h0, "CW 10:00" + D + "11:00 UTC" + B + "40 spots" + B + "33 calls" + B + "9 countries");
+    card("rttyskim", "rttyskim", 14.08e6, h0, "RTTY 10:00" + D + "11:00 UTC" + B + "6 spots" + B + "3 countries");
+    card("cw", "cw", 7.03e6, h0, "CW text" + B + "7.030 kHz CW");
+    card("rtty", "rtty", 10.1e6, h0, "RTTY" + B + "DDH47 weather");
+
+    std::printf("the list\n");
+    using S = gallery::Store;
+    const std::string all = s.listJson("", 100, 0), allNo = s.listJson("", 100, 0, "", 0, 0, S::kSpotSum);
+    ok(count(all, "\"f\":\"") == 10, "without nosum: all 10 items, as before");
+    ok(count(allNo, "\"f\":\"") == 2 && has(allNo, "CW text") && has(allNo, "DDH47"), "nosum: ALL keeps only the text runs");
+    ok(has(allNo, "\"total\":2"), "nosum: ALL's total counts 2");
+    const std::string cwNo = s.listJson("cw", 100, 0, "", 0, 0, S::kSpotSum);
+    ok(count(cwNo, "\"f\":\"") == 1 && has(cwNo, "CW text"), "nosum: the cw key lists its text run only");
+    ok(has(all, "\"ft8\":{\"n\":6,") && has(all, "\"s\":6}") && has(all, "\"cw\":{\"n\":2,") && has(all, "\"rtty\":{\"n\":1,\"b\":"), "kinds: s counts summaries");
+    ok(!has(all.substr(all.find("\"rtty\":{")), "\"rtty\":{\"n\":1,\"b\":2,\"s\""), "weather RTTY has no s");
+
+    std::printf("the history\n");
+    const std::string hj = spothistory::historyJson(s, 0, now);
+    ok(!has(hj, "\"s\":222"), "the standing last-10 card is not an hour");
+    ok(has(hj, "\"b\":\"20m\",\"m\":\"FT8+FT4\",\"s\":150,\"c\":20,\"n\":2,\"p\":true"), "two cards in one band-hour: spots summed, countries the larger, partial said");
+    ok(has(hj, "\"b\":\"40m\",\"m\":\"FT8\",\"s\":30,\"c\":5"), "40 m at h0");
+    ok(has(hj, "\"b\":\"20m\",\"m\":\"CW\",\"s\":40,\"c\":9"), "CW skimmer row (countries, not calls)");
+    ok(has(hj, "\"m\":\"RTTY\",\"s\":6,\"c\":3"), "RTTY skimmer row");
+    ok(has(hj, "\"b\":\"160m\",\"m\":\"FT8+WSPR\",\"s\":9"), "an older day kept");
+    ok(!has(hj, "CW text") && !has(hj, "DDH47") && count(hj, "\"h\":") == 6, "text runs never in the history; 6 rows");
+    ok(hj.find("\"h\":" + std::to_string(h0)) < hj.find("\"h\":" + std::to_string(h1)) && hj.find("\"h\":" + std::to_string(h1)) < hj.find("\"h\":" + std::to_string(old)), "newest hour first");
+    const std::string h24 = spothistory::historyJson(s, 86400, now);
+    ok(!has(h24, "160m") && has(h24, "\"since\":86400") && count(h24, "\"h\":") == 5, "24 H leaves the older day out");
+    const std::string h1h = spothistory::historyJson(s, 3600, now);
+    ok(has(h1h, "\"h\":" + std::to_string(h0)) || count(h1h, "\"h\":") == 0, "1 H: at most the hour holding the cutoff");
+
+    std::printf("live\n");
+    const std::string sd = gallery::sharedday::stateDir(s);
+    ::mkdir(sd.c_str(), 0755);
+    auto line = [&](int64_t t, const char* mode, const char* call, const char* ctry) {
+        return std::to_string((long long)t) + "\t1\t" + mode + "\t" + call + "\tIO91\t" + ctry + "\t100\t14074000\t0\n";
+    };
+    { FILE* f = std::fopen((sd + "/last10-ft8-14074.state").c_str(), "wb");
+      std::string t; for (int i = 0; i < 30; i++) t += line(now - 30 - i, "FT8", "G1ABC", i % 3 ? "England" : "Germany");
+      for (int i = 0; i < 10; i++) t += line(now - 40, "FT4", "F1ABC", "France");
+      t += line(now - 3600, "FT8", "OLD", "Japan");   // older than the window
+      std::fwrite(t.data(), 1, t.size(), f); std::fclose(f); }
+    { FILE* f = std::fopen((sd + "/last10-rttyskim-14080.state").c_str(), "wb");
+      std::string t; for (int i = 0; i < 5; i++) t += line(now - 100, "RTTY", "K1ABC", "United States");
+      std::fwrite(t.data(), 1, t.size(), f); std::fclose(f); }
+    const std::string lj = spothistory::liveJsonFromDir(sd, now);
+    ok(has(lj, "\"on\":true") && has(lj, "\"windowMin\":10"), "on, 10-minute window");
+    ok(has(lj, "\"total\":4.5,\"spots\":45"), "total 45 spots = 4.5/min (the old line left out)");
+    ok(has(lj, "\"countries\":4,"), "4 distinct countries in all (Japan's line too old)");
+    ok(has(lj, "\"FT8\":{\"perMin\":3.0,\"spots\":30,\"countries\":2}"), "FT8 3.0/min, 2 countries");
+    ok(has(lj, "\"FT4\":{\"perMin\":1.0,\"spots\":10,\"countries\":1}") && has(lj, "\"RTTY\":{\"perMin\":0.5,\"spots\":5,\"countries\":1}"), "FT4 and RTTY");
+    const std::string later = spothistory::liveJsonFromDir(sd, now + 3 * 3600);
+    ok(has(later, "\"on\":false") && has(later, "\"total\":0.0"), "hours later: off, nothing");
+    ok(has(spothistory::liveJsonFromDir("", now), "\"on\":false"), "no gallery: off");
+
+    std::string c = "rm -rf '" + dir + "'"; if (std::system(c.c_str())) {}
+    std::printf("%s (%d failed)\n", fails ? "FAILED" : "ALL PASS", fails);
+    return fails ? 1 : 0;
+}

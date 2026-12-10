@@ -111,6 +111,37 @@ Written from WSPRnet's upload form (https://www.wsprnet.org/olddb, "Upload your 
 - The page's tables are **24-hour** figures, not the last hour, so the card says "last 24 hours". There is no "callsigns"
   ranking on the page; the two measures it has are reports and countries.
 
+## The PSK REPORTER tab (12-10, replaces the web card)
+
+Stuart's design, modelled on his UberSDR badge. A **PSK REPORTER** key in the gallery's kind row, drawn only while
+`ranks.json` says `on`. Its drawing is a lazy chunk (`web/client/src/lazy/pskrTab.ts`); the rules are
+`src/utils/pskrTab.ts` (`scripts/test-pskr-tab.mjs`). The app still shows the one-line card (`GalleryOverlay.tsx`).
+
+- **Overall:** PSK Reporter's `All` row (directory `psk.all`). A directory that sends `top50` but no `all` means "not
+  in the overall top 50". An older directory, with neither, falls back to the best band, and the tab says so.
+- **Listed** (a band, or overall, in the top 50): the place, the step trend (▲/▼ against the previous snapshot), the
+  day's direction (a move of one place either way counts as Stable), and a 24 h rank graph per band and measure. Overall
+  also gets Start / Previous / Current (held for) / Best in 24 h.
+- **Not listed:** no graph and **never a place**. The tab shows No. 50's 24 h figure and this server's own:
+  "No. 50: 9,800 reports · you: 4,210 sent in 24 h · 5,590 short". A band that left the list in the last 24 h is shown
+  in red with when it left and its last place.
+- Gaps in the history (more than 2.5× the usual spacing, or no new snapshot) and a history younger than 24 h are named.
+- **Server, `vibe_spot_report.h`:**
+  - **History:** each hourly fetch adds `{t, r: <the directory's answer>}`. It is kept 49 h (≤ 64 entries, ≤ 256 KB)
+    in `<data dir>/pskr-rank-history.txt`, as lines `t\tcall\tbody`. Every radio process shares the file, and an
+    answer identical to the newest is not added twice. It is served at `GET /vibeserver/gallery/ranks-history.json` as
+    `{"on":true,"call","snaps":[…]}`, behind the same gallery gate as `ranks.json`. After a restart, the newest
+    snapshot (if under 2 h old) stands in for `ranks.json` until the first fetch.
+  - **Sent counts:** `ranks.json` now carries `sent: {since, bands: {band: {reports, countries}}, all}`. These are
+    the reports this server sent in the last 24 h (hourly cells), counted only for batches that went out whole.
+    Countries are distinct by the call's administration (`vibe_callsign_entity.h`). The file is
+    `<data dir>/pskr-sent-24h.txt`, merged under `flock` by every process (counts add, countries union), and the
+    front door reads it. PSK Reporter de-duplicates, so its own count of our reports can differ a little.
+- **Directory, `ranks.js` (NOT DEPLOYED, Stuart's call):** it keeps the page's `All` row as `all`. Per band and for
+  `all`, it publishes `top50: {reports, countries}`, the 50th entry's `day` figure, only where the list is full. It
+  sends `psk` (with `top50`) even for a callsign that is not listed anywhere. Older servers and the app's card pass the
+  new fields through or ignore them.
+
 ## Settings
 
 | Where | Keys |
@@ -142,3 +173,27 @@ Written from WSPRnet's upload form (https://www.wsprnet.org/olddb, "Upload your 
    (the page's fourth without iMD)? His page invites contact for software that does not fit the standard descriptors.
 3. **WSPRnet's `sync` column:** written as 5. Check the first real upload on wsprnet.org/olddb.
 4. Should CW skimmer spots go to PSK Reporter too? They are left out for now.
+
+### 12-10 additions: reported bands, "currently sending", and the AMATEUR SPOTS tab
+
+* **Exactly the bands this server reports.** `bgTick()` (local_sdr_shim.cpp) reads the effective background-decoding config
+  (every radio's plan, "decode everything" included) and hands the bands of its spotting VFOs to
+  `Reporter::setReportBands`. Each process writes them in its `spotreport-<pid>.json` status file; `ranks.json` carries the
+  union as `reportBands` (low → high). The tab shows a card for every one of them, even with no data ("No reports in 24 h"),
+  and no others. WSPR is filtered the same way. A note line lists the bands. An older server without `reportBands` keeps
+  the old behaviour.
+* **Currently sending** — `/vibeserver/gallery/pskr-rate.json`: reports a minute by mode, counted per WHOLE batch (one
+  every 5 min). Window: the batches of the last 20 min over their span. Every radio process together, via the status
+  files. The tab asks every 10 s at most (floored in code), only while it is open and the page is visible
+  (`web/client/src/lazy/livePoll.ts`).
+* **AMATEUR SPOTS** (the gallery's ft8 key, once DIGITAL SPOTS) — `vibe_spot_history.h`:
+  * Spot summary cards (all ft8 / rttyskim items; cw / psk items from a skimmer or with a summary title) carry
+    `Store::kSpotSum`. `gallery.json?nosum=1` leaves them out of every list, and `kinds` gains `"s"` (how many of each
+    kind are summaries). An older client asks without nosum and sees the cards as before.
+  * `/vibeserver/gallery/spots-live.json` — DECODING NOW: spots a minute and countries by mode over 10 min, read from the
+    shared last-10 windows (`<gallery>/.shared/last10-*.state`, each spot once whichever radio heard it). Cached 5 s.
+  * `/vibeserver/gallery/spots-history.json?since=` — the hourly cards' titles as rows of hour × band × mode label. Spots
+    are summed; countries are the larger card's, so an hour's total is a floor ("≥").
+  * The web tab draws the readout, the DIGI MODES MAP row and the history. The time range is the history's `since=`. The
+    search matches band and mode words. A band row opens that hour's card.
+  * The weather RTTY key (kind rtty) is unchanged.
