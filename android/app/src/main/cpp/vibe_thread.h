@@ -194,6 +194,9 @@
   #include <pthread/qos.h>
   // ★ macOS names the CALLING thread and takes no handle.
   inline void vibeThreadName(const char* name) { pthread_setname_np(name); }
+  // ★★ 12-10 the IQ work group (defined at the end of this file): the AUDIO CHAIN joins it too — see vibeAudioThread
+  inline bool vibeJoinIqWorkgroup();
+  inline void vibeLeaveIqWorkgroup();
   #include <mach/mach.h>
   #include <mach/mach_time.h>
   #include <mach/thread_policy.h>
@@ -256,6 +259,10 @@
       vibe::vibeFlushDenormals();
       pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
       vibeMacRealtime();   // ★★★ 103-2
+      /* ★★ 12-10 RIDE THE STORM, part 2: the audio chain (the shared DSP and its channelizer workers, each listener's DSP,
+       *  DAB's) in the IQ work group with the radio's reader — the reboot burst kept the P-cores at ~30 % while the
+       *  E-cores ran 77–92 %; the group is what the performance controller places on P. VIBE_MAC_WG=0 off. */
+      vibeJoinIqWorkgroup();
   }
   // ★ macOS has no finer class above USER_INTERACTIVE; network shares it, the rest step down.
   inline void vibeNetThread(const char* name) {
@@ -269,6 +276,7 @@
       if (!audio) vibeMacRealtimeOff();   // ★★★ 103-2 leave real-time FIRST: the standard policy clears the QoS class
       pthread_set_qos_class_self_np(audio ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED, 0);
       if (audio) vibeMacRealtime();   // ★★★ 103-2 the audio send only
+      if (audio) vibeJoinIqWorkgroup(); else vibeLeaveIqWorkgroup();   // ★★ 12-10 the audio send with the audio chain
   }
   inline void vibeSpectrumThread(const char* name) {
       pthread_setname_np(name);
@@ -414,18 +422,24 @@
   }
   /** Join the calling thread to the IQ work group (once; it leaves again when the thread ends — a thread must not exit
    *  inside a workgroup). False if there is none or the join was refused (e.g. already in another). */
+  struct VibeIqMember_ {
+      os_workgroup_t wg = nullptr; os_workgroup_join_token_s tok{};
+      ~VibeIqMember_() { if (wg) os_workgroup_leave(wg, &tok); }
+  };
+  inline VibeIqMember_& vibeIqMember_() { thread_local VibeIqMember_ m; return m; }
   inline bool vibeJoinIqWorkgroup() {
-      struct Member {
-          os_workgroup_t wg = nullptr; os_workgroup_join_token_s tok{};
-          ~Member() { if (wg) os_workgroup_leave(wg, &tok); }
-      };
-      thread_local Member m;
+      VibeIqMember_& m = vibeIqMember_();
       if (m.wg) return true;
       os_workgroup_interval_t wg = vibeMacIqWorkgroup();
       if (!wg) return false;
       if (os_workgroup_join((os_workgroup_t)wg, &m.tok) != 0) return false;
       m.wg = (os_workgroup_t)wg;
       return true;
+  }
+  /** ★★ 12-10 Leave it again — a send thread re-ranked from the audio to the waterfall's send. */
+  inline void vibeLeaveIqWorkgroup() {
+      VibeIqMember_& m = vibeIqMember_();
+      if (m.wg) { os_workgroup_leave(m.wg, &m.tok); m.wg = nullptr; }
   }
   /** One work cycle: start() when the buffer is in hand, with the time it covers as the deadline; finish() when it has
    *  been handed downstream. Only on a thread that joined. */
@@ -446,5 +460,6 @@
   };
 #else
   inline bool vibeJoinIqWorkgroup() { return false; }
+  inline void vibeLeaveIqWorkgroup() {}
   struct VibeIqInterval { void start(double) {} void finish() {} };
 #endif
