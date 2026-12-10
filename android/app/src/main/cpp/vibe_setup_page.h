@@ -26,7 +26,8 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
 <title>VibeServer setup</title>
 <style>
   :root{--bg:#0b0906;--panel:#151009;--line:#3a2c17;--ink:#f2e4cf;--dim:#a08e73;
-        --amber:#ffb833;--good:#7ddc6a;--bad:#ff6b5e}
+        --amber:#ffb833;--good:#7ddc6a;--bad:#ff6b5e;
+        --warn:#ffb833}  /* ★ 12-10 35 uses of var(--warn) (the TEF card, Setup's notes) had no value: plain text, no border */
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
        font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
@@ -2023,9 +2024,23 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             port &mdash; close FM-DX Webserver or XDR-GTK first. <b>Megatron firmware:</b> turn on <b>screen off in connected
             mode</b> in the receiver's menu, or its display keeps drawing (and its buttons keep working) while VibeServer drives it.</div></label>
         <div class="hint" id="tefProbeMsg"></div>
+        <!-- ★★ 12-10 BRLTTY (Ubuntu/Debian desktops): the braille-display service claims the TEF's CH340 and its port vanishes.
+             Shown only when the server sees it (tef-ports "brltty"); the fix is the root helper's brltty-off — never a terminal. -->
+        <div id="tefBrltty" hidden style="margin:8px 0;padding:8px 10px;border:1px solid var(--warn);border-radius:6px">
+          <b style="color:var(--warn)">The braille display service (brltty) has taken the receiver&rsquo;s USB adapter.</b>
+          <div class="hint" style="margin:4px 0">It claims every CH340 adapter &mdash; the one on most TEF6686 boards &mdash; so the
+            receiver&rsquo;s port disappears or keeps resetting. Unless a braille display is plugged into this computer, it is safe
+            to stop it.</div>
+          <button type="button" class="ghost" id="tefBrlttyFix">STOP BRLTTY TAKING USB ADAPTERS</button>
+          <span class="hint" id="tefBrlttyMsg" style="margin:0 0 0 8px"></span></div>
         <h3 style="margin-top:14px">2 &middot; Select the sound-card input it is plugged into</h3>
+        <!-- ★★ 12-10 EVERY INPUT WITH ITS LIVE LEVEL (Stuart 12-08: "cards at ~6 dB vs one at ~40 dB ⇒ the audio's input is
+             obvious at a glance") and a LISTEN of its own, for owners who do not know the card's name. The rows drive the
+             picker below (kept: everything else reads it). -->
+        <div id="tefAudioRows" style="margin:8px 0"></div>
+        <div class="hint" id="tefAudioRowsMsg"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <select id="tefAudioPick" style="flex:1 1 260px"><option value="">Searching&hellip;</option></select>
+          <select id="tefAudioPick" style="flex:1 1 260px" hidden><option value="">Searching&hellip;</option></select>
           <button type="button" class="ghost" id="tefAudioList">REFRESH</button>
           <button type="button" class="ghost" id="tefMixer" hidden title="Input Source = Line, Capture 0 dB, Line Boost 0">SET THIS CARD FOR LINE IN</button></div>
         <label><span class="lbl">Receive audio</span>
@@ -2048,15 +2063,55 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              radio and set again before every start. -->
         <!-- ★★ STUART'S ORDER (12-06): device → input → a STRONG LOCAL STATION (so the level is set on real programme) →
              the input's level with live L/R meters, a green target zone and a clipping warning → the rest. -->
+        <!-- ★★★ 12-10 STEP 3, A CHOICE (Stuart 12-08): AUTO SETUP TEF (the default) runs an FM scan, measures every station's
+             AUDIO (not its signal: Flex's audio is 2 dB hotter than Heart, the strongest signal) and sets the card's capture so
+             the MIDDLE (median) station peaks at −6 dBFS with the loudest under the ceiling — the same scan fills the dial, the DX Log
+             and the band snapshot. MANUAL SETUP: tune a station, set the slider (owners with no FM use, e.g. MW only).
+             Saved as tefLevelMode; the level itself is tefMixer, set again at every start. -->
+        <h3 style="margin-top:14px">3 &middot; Set the line-in level</h3>
+        <div id="tefLevelNever" hidden style="margin:6px 0;padding:6px 10px;border-radius:6px;border:1px solid var(--warn);color:var(--warn)">
+          <b>The line-in level has never been set.</b> Listeners may hear this receiver too quiet, or clipping. Run
+          <b>AUTO SETUP</b> below (or set it by hand with MANUAL SETUP), then <b>Save radio settings</b>.</div>
+        <div class="hint" id="tefLevelNow"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0" id="tefModeRow">
+          <label class="tefModeOpt"><input type="radio" name="tefModeSel" id="tefModeAuto" value="auto" checked>
+            <span><b>AUTO SETUP TEF</b> <span class="hint" style="margin:0">(recommended)</span><br><span class="hint" style="margin:0">An FM scan
+            measures every station&rsquo;s audio and sets the level from their typical (median) level, so one extra-loud station cannot pull it down. It also puts every RDS station on the dial
+            and in the DX Log.</span></span></label>
+          <label class="tefModeOpt"><input type="radio" name="tefModeSel" id="tefModeManual" value="manual">
+            <span><b>MANUAL SETUP</b><br><span class="hint" style="margin:0">Tune one station and set the level by ear with the
+            meters &mdash; for a receiver you never use on FM (MW only, say).</span></span></label></div>
+        <input type="hidden" id="tefLevelMode"><input type="hidden" id="tefLevelCal"><input type="hidden" id="tefLevelRanges">
+        <div id="tefAutoBox">
+          <div class="hint" id="tefAutoWhy"></div>
+          <!-- ★★ 12-10 its OWN ranges (Stuart: it swept OIRT because the DX Log has it ticked — dead in the UK, far too long).
+               Saved as tefLevelRanges; the DX Log's ticks are never changed. Default: the main band only. -->
+          <div id="tefAutoRanges" style="display:flex;gap:6px 16px;flex-wrap:wrap;margin:6px 0"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="ghost" id="tefAutoGo">RUN AUTO SETUP</button>
+            <button type="button" id="tefAutoStop" hidden style="background:transparent;border:1px solid var(--bad);color:var(--bad);font-weight:700">&#9632; STOP</button>
+            <span class="hint" id="tefAutoEst" style="margin:0"></span></div>
+          <div class="hint" id="tefAutoNote">The receiver steps through the ranges ticked here (the DX Log keeps its own), stays a
+            few seconds on each station it finds and listens to its audio. Anybody listening is moved with the receiver and
+            locked out until it ends, and the dial then goes back where it was. STOP leaves the level as it was.</div>
+          <div id="tefAutoProg" hidden style="margin:8px 0">
+            <div class="tefMtr" style="height:8px"><div id="tefAutoBar" class="tefBar" style="background:var(--amber)"></div></div>
+            <div id="tefAutoLine" style="margin:6px 0;font-variant-numeric:tabular-nums"></div>
+            <div style="display:flex;gap:8px;align-items:center"><span style="width:84px">Audio now</span>
+              <div class="tefMtr"><i class="tefZone"></i><div id="tefAutoMeter" class="tefBar"></div></div>
+              <span id="tefAutoMeterV" style="width:84px;text-align:right;font-variant-numeric:tabular-nums">&mdash;</span></div></div>
+          <div id="tefAutoResult" hidden style="margin:8px 0"></div>
+        </div>
+        <div id="tefManualBox" hidden>
         <div id="tefTuneStep">
-        <h3 style="margin-top:14px">3 &middot; Tune a strong local station</h3>
+        <h3 style="margin-top:14px">3a &middot; Tune a strong local station</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <input id="tefTuneTo" inputmode="decimal" placeholder="a strong local station, e.g. 96.6 MHz" style="flex:1 1 220px">
           <button type="button" class="ghost" id="tefTuneGo">TUNE</button></div>
         <div class="hint" id="tefTuneMsg">MHz for FM (e.g. 96.6), kHz for AM (e.g. 909) &mdash; the receiver picks FM or AM from the
           frequency. Levels are set on real programme, so choose a station that comes in loud and clear.</div>
         </div>
-        <h3 style="margin-top:14px">4 &middot; Set the input level</h3>
+        <h3 style="margin-top:14px">3b &middot; Set the input level</h3>
         <div id="tefLevelStep" hidden>
         <div id="tefMixCtls" style="margin:8px 0"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -2077,11 +2132,36 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <div class="hint">Headphone outputs can distort at full volume &mdash; if the meter shows clipping with the input slider low,
           turn the receiver's volume down a notch.</div>
         </div>
-        <div class="hint" id="tefLevelWait">Tune a station in step 3 first.</div>
+        <div class="hint" id="tefLevelWait" hidden>Tune a station in step 3a first.</div>
+        </div>
         <style>.tefMtr{flex:1;position:relative;height:12px;background:#222;border-radius:3px;overflow:hidden}
           .tefMtr .tefZone{position:absolute;top:0;bottom:0;left:80%;width:10%;background:rgba(80,200,120,.28);border-left:1px solid var(--good);border-right:1px solid var(--good)}
           .tefMtr .tefBar{position:relative;height:100%;width:0;background:var(--good)}
-          .tefMtr .tefPk{position:absolute;top:0;bottom:0;width:3px;left:0;background:#fff;display:none}</style>
+          .tefMtr .tefPk{position:absolute;top:0;bottom:0;width:3px;left:0;background:#fff;display:none}
+          .tefModeOpt{flex:1 1 240px;display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line, #444);border-radius:6px;cursor:pointer;margin:0}
+          .tefModeOpt input{width:16px;height:16px;margin-top:2px;accent-color:var(--amber)}
+          .tefModeOpt:has(input:checked){border-color:var(--amber)}
+          .tefCardRow{display:flex;gap:10px;align-items:center;padding:6px 8px;border:1px solid var(--line, #444);border-radius:6px;margin:4px 0;cursor:pointer}
+          .tefCardRow.on{border-color:var(--amber)}
+          .tefCardRow .tefMtr{flex:0 0 120px;height:8px}
+          .tefCardRow .nm{flex:1 1 auto;min-width:0}
+          .tefCardRow .lv{width:96px;text-align:right;font-variant-numeric:tabular-nums}
+          .tefRes td{padding:1px 10px 1px 0;font-variant-numeric:tabular-nums}</style>
+        <!-- ★★★ 12-10 STEP 4, BOTH MODES: AUDIO CLIPPING PROTECTION — Stuart's words, verbatim. Runs in the radio's own audio
+             input path (tef_level.h ClipGuard): a guard on the hardware level, never an AGC and never NR. Only where the card's
+             capture level has a dB scale to step (else hidden, with the reason — no dead controls). -->
+        <h3 style="margin-top:14px">4 &middot; Protection</h3>
+        <div id="tefGuardBox">
+        <label style="display:flex;gap:8px;align-items:center;margin-top:6px">
+          <input type="checkbox" id="tefClipGuard" checked style="width:16px;height:16px;accent-color:var(--amber)">
+          <span><b>AUDIO CLIPPING PROTECTION</b></span></label>
+        <div class="hint">Monitors the audio level and if a sudden strong audio signal is detected drops the audio level temporarily
+          to protect your soundcard and users' listening devices; this will return your levels back to the level set above when
+          the loud audio event is over. It will also warn admin users if a station is repeatedly triggering this protection so the
+          audio levels can be set lower if needed.</div>
+        </div>
+        <div class="hint" id="tefGuardNow"></div>
+        <div id="tefGuardNotes"></div>
         <h3 style="margin-top:14px">5 &middot; The receiver's settings</h3>
         <div class="hint">Each listener takes about <b>0.1 Mb/s</b> of upload (96 kb/s stereo Opus) and no CPU worth measuring
           &mdash; no SDR benchmark here: a 10 Mb/s upload carries about 80 listeners. Set the number in <b>Listeners</b> below.</div>
@@ -8541,7 +8621,7 @@ async function tefAdmin(what, params, post) {
   //    process, so the page's process saw the TEF's port held by a sibling and refused. TUNE and LISTEN go to the process that
   //    HOLDS this radio (/r/<serial>, as the wide benchmark does), which tunes / measures its own live receiver; a radio not
   //    running yet (being added) falls back here, where the onboarding opens the port itself.
-  if (what === "tef-tune" || what === "tef-audiotest") {
+  if (what === "tef-tune" || what === "tef-audiotest" || what === "tef-level" || what === "tef-autolevel" || what === "tef-guard" || what === "tef-cardlevel") {
     const r = radio(), pre = r && r.serial ? await benchWidePrefix(r.serial) : "";
     if (pre) {
       // ★★ b103: LISTEN on a RUNNING radio is answered there or not at all — the fallback here would open the sound card that
@@ -8553,12 +8633,39 @@ async function tefAdmin(what, params, post) {
   return go("");
 }
 const tefEsc = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+/** ★★ 12-10 brltty holds the CH340: the fix is the root helper's (brltty-off), offered only where the server runs it. */
+async function tefBrlttyShow(on) {
+  $("tefBrltty").hidden = !on;
+  if (!on) return;
+  let offered = [];
+  try { const s = await (await fetch("/vibeserver/admin/status?" + await authQuery(), {cache: "no-store"})).json(); offered = String(s.maintenance || "").split(","); } catch (e) { /* not offered */ }
+  const can = offered.includes("brltty-off");
+  $("tefBrlttyFix").hidden = !can;
+  if (!can) $("tefBrlttyMsg").textContent = "VibeServer cannot change this computer's services from here (it runs in a container, or not on Linux): remove the brltty package with the host's software manager, then SEARCH USB SERIAL again.";
+}
+async function tefBrlttyFix() {
+  const m = $("tefBrlttyMsg"), b = $("tefBrlttyFix");
+  b.disabled = true; m.textContent = "Stopping it\u2026";
+  try {
+    const r = await fetch("/vibeserver/admin/action?" + await authQuery(), {method: "POST", cache: "no-store", body: JSON.stringify({action: "brltty-off"})});
+    if (!r.ok) throw new Error("refused (" + r.status + ")");
+    for (let i = 0; i < 30; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      try { const l = await (await fetch("/vibeserver/admin/maintenance-log?" + await authQuery(), {cache: "no-store"})).json(); if (i > 2 && !l.running) break; } catch (e) { /* keep waiting */ }
+    }
+    m.textContent = "Done \u2014 looking for the receiver again\u2026";
+    await tefScan();
+    if (!$("tefBrltty").hidden) m.textContent = "It is still holding the adapter \u2014 unplug the receiver's USB and plug it back in, then SEARCH USB SERIAL.";
+  } catch (e) { m.textContent = "It could not be stopped from here (" + (e.message || e) + ")."; }
+  b.disabled = false;
+}
 async function tefScan() {
   const box = $("tefPortRows"), msg = $("tefScanMsg");
   if (!box) return;
   msg.textContent = "Looking\u2026";
   let j;
   try { j = await tefAdmin("tef-ports"); } catch (e) { msg.textContent = "The server did not answer."; return; }
+  tefBrlttyShow(!!j.brltty);
   const ports = (j && j.ports) || [];
   msg.textContent = !ports.length ? "No USB serial device found \u2014 is the receiver plugged in (a data cable, not charge-only)?"
     : ports.length + " USB serial device" + (ports.length > 1 ? "s" : "") + " found" + (j.canOpen === false ? " \u2014 but this server cannot open them: it needs the dialout group" : "");
@@ -8609,6 +8716,7 @@ async function tefAudioList() {
     if (o) sel.value = o.value;
   }
   tefMixerShow();
+  tefRowsRender();   // ★★ 12-10 every input with its live level
   // ★★ b103 (Stuart 12-07 recording: re-picking the SAME input fires no change, so nothing opened): a RUNNING TEF whose input is
   //    already chosen opens its raw live path as soon as Setup shows it — the bars run at once; the sound on the first click
   { const r = radio(); if (r && r.serial && $("tefAudio").value && $("tefAudio").value !== "none" && (await tefRadioListed(r.serial))) tefLiveOpen(await benchWidePrefix(r.serial)); }
@@ -8651,10 +8759,234 @@ async function tefMixCtls(card) {
       const v = c.bool ? (el.checked ? 1 : 0) : Math.max(c.min, Math.min(c.max, Number(el.value)));
       const lab = box.querySelector(`[data-mv="${el.dataset.mi}"]`); if (lab) lab.textContent = fmt(c, v);
       const m = tefMixMap(); m[c.name] = v; tefMixStore(m);
+      if ($("tefModeManual") && $("tefModeManual").checked) { $("tefLevelMode").value = "manual"; tefNeverShow(); }
       try { await tefAdmin("tef-mixer-set", {card: String(card), name: c.name, value: String(v)}, true); } catch (e) { /* the next move tries again */ }
     };
     el.addEventListener(c.bool ? "change" : "input", go);
   });
+}
+/* ★★★ 12-10 THE LINE-IN LEVEL (Stuart 12-08) — step 2's live level per input, step 3's AUTO SETUP | MANUAL, step 4's
+ *  AUDIO CLIPPING PROTECTION. The running receiver's process answers (tef-level / tef-autolevel / tef-guard / tef-cardlevel,
+ *  local_sdr_shim.cpp; the sums in tef_level.h). */
+const tefDbBar = (v) => Math.max(0, Math.min(100, (v + 60) / 60 * 100));
+const tefDbColour = (v) => v > -1 ? "var(--bad)" : v > -6 ? "var(--amber)" : "var(--good)";
+const tefFreqText = (k) => k >= 30000 ? (k / 1000).toFixed(k % 100 ? 2 : 1) + " MHz" : k + " kHz";
+/* ── step 2: every input as a row with its LIVE level and a LISTEN of its own ── */
+const tefRowCur = {};          // spec → the input the card is on now (what its level is of)
+let tefRowsAt = 0, tefRowsBusy = false;
+function tefRowsRender() {
+  const box = $("tefAudioRows"); if (!box) return;
+  const sel = $("tefAudioPick");
+  for (const d of tefAudioDevs) if (d.current && tefRowCur[d.spec] === undefined) tefRowCur[d.spec] = d.input || "";
+  const opts = [...sel.options].filter((o) => o.value);
+  if (!opts.length) { box.innerHTML = ""; return; }
+  box.innerHTML = opts.map((o, i) => {
+    const [spec, input] = o.value.split("|");
+    const real = spec !== "none" && spec !== "auto";
+    return `<div class="tefCardRow${sel.value === o.value ? " on" : ""}" data-row="${i}" title="${tefEsc(o.title || "")}">`
+      + `<input type="radio" name="tefCardPick" ${sel.value === o.value ? "checked" : ""} style="width:16px;height:16px;margin:0;accent-color:var(--amber)">`
+      + `<span class="nm">${o.innerHTML}</span>`
+      + (real ? `<div class="tefMtr"><i class="tefZone"></i><div class="tefBar" data-bar="${i}"></div></div><span class="lv" data-lv="${i}">&hellip;</span>`
+              + `<button type="button" class="ghost" data-listen="${i}" style="padding:4px 10px">LISTEN</button>` : "")
+      + `</div>`;
+  }).join("");
+  box.querySelectorAll("[data-row]").forEach((row) => {
+    const o = opts[+row.dataset.row];
+    const choose = () => {
+      if (sel.value === o.value) return false;
+      sel.value = o.value;
+      const [spec, input] = o.value.split("|"); tefRowCur[spec] = input || "";
+      sel.dispatchEvent(new Event("change"));
+      box.querySelectorAll(".tefCardRow").forEach((x) => { const on = x === row; x.classList.toggle("on", on); const r = x.querySelector('input[type="radio"]'); if (r) r.checked = on; });
+      return true;
+    };
+    row.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("button")) return; choose(); });
+    const lb = row.querySelector("[data-listen]");
+    if (lb) lb.addEventListener("click", async () => {
+      tefLiveAudioCtx();   // ★ inside the press: the browser lets the sound start
+      if (choose()) await new Promise((res) => setTimeout(res, 400));   // the input switches first
+      $("tefListen").click();
+      setTimeout(() => { lb.textContent = tefListenTimer ? "STOP" : "LISTEN"; }, 50);   // ★ a receiver not running yet: LISTEN loops until pressed again
+    });
+  });
+  tefRowsAt = Date.now();
+  tefRowsPoll();
+}
+async function tefRowsPoll() {
+  if (tefRowsBusy) return; tefRowsBusy = true;
+  try {
+    while (!$("tefCard").classList.contains("hide") && Date.now() - tefRowsAt < 5 * 60 * 1000) {
+      if (document.visibilityState === "hidden") { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      const opts = [...$("tefAudioPick").options].filter((o) => o.value);
+      const seen = {};
+      for (let i = 0; i < opts.length; i++) {
+        const [spec, input] = opts[i].value.split("|");
+        if (spec === "none" || spec === "auto") continue;
+        const bar = document.querySelector(`[data-bar="${i}"]`), lv = document.querySelector(`[data-lv="${i}"]`);
+        if (!bar || !lv) continue;
+        // ★ a card hears ONE input at a time: its level shows on the row of the input it is on now
+        const sameCard = opts.filter((o) => o.value.split("|")[0] === spec).length > 1;
+        if (sameCard && (tefRowCur[spec] === undefined ? i !== opts.findIndex((o) => o.value.split("|")[0] === spec) : (input || "") !== tefRowCur[spec])) {
+          bar.style.width = "0"; lv.textContent = "—"; lv.title = "The card is listening to another of its inputs — choose this one to hear it"; continue;
+        }
+        let j = seen[spec];
+        if (!j) { try { j = seen[spec] = await tefAdmin("tef-cardlevel", {spec}, true); } catch (e) { j = seen[spec] = {ok: false, why: "no answer"}; } }
+        if (j && j.ok) {
+          const v = Math.max(j.peakL, j.peakR);
+          bar.style.width = tefDbBar(v) + "%"; bar.style.background = tefDbColour(v);
+          lv.textContent = v <= -139 ? "silent" : v.toFixed(0) + " dBFS"; lv.title = j.silent ? "nothing on this input" : "";
+        } else {
+          bar.style.width = "0";
+          const busy = /busy/i.test((j && j.why) || "");
+          lv.textContent = busy ? "in use" : "—"; lv.title = (j && j.why) || "";
+        }
+      }
+      if ($("tefAudioRowsMsg")) $("tefAudioRowsMsg").textContent = "Live levels: the input the receiver is wired to shows programme (a few dB under 0); the others sit near silence.";
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    if ($("tefAudioRowsMsg") && !$("tefCard").classList.contains("hide")) $("tefAudioRowsMsg").textContent = "Live levels paused — press REFRESH to read them again.";
+  } finally { tefRowsBusy = false; }
+}
+/* ── step 3: AUTO SETUP | MANUAL ── */
+function tefCalibrated() {
+  const m = $("tefLevelMode").value;
+  return (m === "auto" && !!$("tefLevelCal").value) || (m === "manual" && !!$("tefMixerVal").value);
+}
+function tefNeverShow() {
+  if (!$("tefLevelNever")) return;
+  const m = $("tefLevelMode").value, audio = ($("tefAudio").value || "").trim();
+  $("tefLevelNever").hidden = tefCalibrated() || audio === "none";
+  $("tefLevelNow").innerHTML = m === "auto" && $("tefLevelCal").value
+    ? `Line-in level: <b>Automatic (from the FM scan)</b> &mdash; ${tefEsc($("tefLevelCal").value)}`
+    : m === "manual" && $("tefMixerVal").value ? `Line-in level: <b>Manual</b> &mdash; set by hand with the slider below.` : "";
+}
+function tefModeShow() {
+  const auto = $("tefModeAuto").checked;
+  $("tefAutoBox").hidden = !auto; $("tefManualBox").hidden = auto;
+  if (auto) tefListenStop();
+  tefNeverShow();
+}
+let tefLvl = null, tefLvlPolling = false, tefLvlResultSeen = "";
+async function tefLevelPoll() {
+  if (tefLvlPolling) return; tefLvlPolling = true;
+  try {
+    while (!$("tefCard").classList.contains("hide")) {
+      let j = null;
+      try { j = await tefAdmin("tef-level"); } catch (e) { j = null; }
+      tefLvl = j;
+      tefLevelPaint(j);
+      await new Promise((r) => setTimeout(r, j && j.scan && j.scan.running ? 700 : 2500));
+    }
+  } finally { tefLvlPolling = false; }
+}
+/* ★★ 12-10 the auto setup's own ranges: one tick per FM range, the main band by default, with what it costs. */
+function tefRangesWanted() {
+  const v = ($("tefLevelRanges").value || "").split(",").filter(Boolean);
+  return v.length ? v : ["fm"];
+}
+function tefRangesPaint(j) {
+  const box = $("tefAutoRanges"), rs = (j && j.ranges) || [];
+  if (!rs.length) { box.hidden = true; $("tefAutoEst").textContent = ""; return; }
+  box.hidden = false;
+  const want = tefRangesWanted();
+  const key = rs.map((r) => r.id).join(",");
+  if (box.dataset.k !== key) {
+    box.dataset.k = key;
+    box.innerHTML = rs.map((r) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:0">`
+      + `<input type="checkbox" name="tefAutoRange" value="${tefEsc(r.id)}" style="width:16px;height:16px;accent-color:var(--amber)"> ${tefEsc(r.name)}</label>`).join("");
+    for (const c of box.querySelectorAll('input[name="tefAutoRange"]')) {
+      c.checked = want.includes(c.value);
+      c.addEventListener("change", () => {
+        const on = [...box.querySelectorAll('input[name="tefAutoRange"]')].filter((x) => x.checked).map((x) => x.value);
+        $("tefLevelRanges").value = on.join(",");
+        tefRangesPaint(tefRangesPaint.last);
+      });
+    }
+  }
+  tefRangesPaint.last = j;
+  const on = [...box.querySelectorAll('input[name="tefAutoRange"]')].filter((x) => x.checked).map((x) => x.value);
+  const secs = rs.filter((r) => on.includes(r.id)).reduce((a, r) => a + (r.estSecs || 0), 0);
+  $("tefAutoEst").textContent = !on.length ? "Tick at least one range." : `About ${Math.max(1, Math.round(secs / 60))} min for what is ticked.`;
+  $("tefAutoGo").disabled = !on.length;
+}
+function tefLevelPaint(j) {
+  const why = $("tefAutoWhy"), go = $("tefAutoGo"), stop = $("tefAutoStop");
+  tefRangesPaint(j);
+  const say = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } };
+  if (!j || !j.running) {
+    say(why, `<span style="color:var(--warn)">The receiver is not running yet.</span> Save radio settings first &mdash; the auto setup and the protection run on the running receiver.`);
+    go.hidden = true; stop.hidden = true; $("tefAutoProg").hidden = true;
+    $("tefGuardBox").hidden = false; say($("tefGuardNow"), ""); say($("tefGuardNotes"), "");
+    return;
+  }
+  const sc = j.scan || {};
+  // ★ a card whose capture level cannot be stepped: no auto level, no protection — said, never drawn dead (AGENTS.md)
+  if (j.probed && !j.canLevel) {
+    say(why, `<span style="color:var(--warn)">This input&rsquo;s level cannot be set from here</span> (${tefEsc(j.levelWhy || "")}) &mdash; use <b>MANUAL SETUP</b> and the receiver&rsquo;s own volume.`);
+    go.hidden = true;
+    $("tefGuardBox").hidden = true;
+    say($("tefGuardNow"), `Audio clipping protection needs a capture level with a dB scale to step; this input has none (${tefEsc(j.levelWhy || "")}).`);
+  } else if (!j.probed) {
+    say(why, "Waiting for audio from the sound input… (step 2)"); go.hidden = true;
+  } else {
+    $("tefGuardBox").hidden = false;
+    go.hidden = !!sc.running;
+    say(why, !j.linkUp ? `<span style="color:var(--warn)">The receiver is not answering</span> &mdash; check step 1.`
+      : j.listeners > 0 ? `<span style="color:var(--warn)">${j.listeners} listener${j.listeners === 1 ? " is" : "s are"} connected</span> &mdash; the scan retunes the receiver: they are moved with it and locked out until it ends.`
+      : "");
+  }
+  stop.hidden = !sc.running;
+  $("tefAutoProg").hidden = !sc.running;
+  for (const c of document.querySelectorAll('#tefAutoRanges input[name="tefAutoRange"]')) c.disabled = !!sc.running;   // ★ a run's ranges are fixed
+  if (sc.running) {
+    $("tefAutoBar").style.width = (sc.total ? Math.round(sc.done / sc.total * 100) : 0) + "%";
+    say($("tefAutoLine"), `Channel <b>${sc.done + 1 > sc.total ? sc.total : sc.done + 1}</b> of ${sc.total} &middot; <b>${sc.measured}</b> station${sc.measured === 1 ? "" : "s"} measured`
+      + (sc.khz ? ` &middot; now ${tefFreqText(sc.khz)}${sc.ps ? " <b>" + tefEsc(sc.ps) + "</b>" : ""}` : "") + ` &middot; ${Math.floor(sc.secs / 60)}:${String(Math.round(sc.secs % 60)).padStart(2, "0")}`);
+    const v = typeof j.livePeak === "number" ? j.livePeak : -140;
+    $("tefAutoMeter").style.width = tefDbBar(v) + "%"; $("tefAutoMeter").style.background = tefDbColour(v);
+    $("tefAutoMeterV").textContent = v <= -139 ? "—" : v.toFixed(1) + " dBFS";
+  }
+  if (sc.finished && !sc.running) {
+    const rows = (sc.stations || []).slice().sort((a, b) => b.after - a.after);
+    const ok = sc.ok;
+    say($("tefAutoResult"), `<div style="color:${ok ? "var(--good)" : sc.cancelled ? "var(--warn)" : "var(--bad)"}"><b>${ok ? "&#10003; " : ""}${tefEsc(sc.summary || "")}</b></div>`
+      + (ok ? `<div class="hint">Saved &mdash; the receiver uses this level now and after a restart. ${sc.bmAdded || 0} new station${sc.bmAdded === 1 ? "" : "s"} on the dial, ${sc.dxAdded || 0} new in the DX Log, every channel in the band snapshot. Scan took ${Math.round((sc.secs || 0) / 60)} min.</div>` : "")
+      + (rows.length ? `<details style="margin-top:4px"><summary>The ${rows.length} station${rows.length === 1 ? "" : "s"} measured</summary><table class="tefRes">`
+        + `<tr><td class="hint">Station</td><td class="hint">Peak ${ok ? "now" : "heard"}</td></tr>`
+        + rows.map((r, i) => `<tr><td>${tefEsc(r.name)} <span class="hint" style="margin:0">${tefFreqText(r.khz)}</span></td><td style="color:${(ok ? r.after : r.peak) > -1.5 ? "var(--amber)" : "inherit"}">${(ok ? r.after : r.peak).toFixed(1)} dBFS${i === 0 ? " &middot; loudest" : ""}</td></tr>`).join("")
+        + `</table></details>` : ""));
+    $("tefAutoResult").hidden = false;
+    // ★ the page carries the same values Save would write (the radio saved them already)
+    if (ok && sc.cal && tefLvlResultSeen !== sc.cal) {
+      tefLvlResultSeen = sc.cal;
+      $("tefMixerVal").value = sc.mixer || $("tefMixerVal").value;
+      $("tefLevelMode").value = "auto"; $("tefLevelCal").value = sc.cal; $("tefModeAuto").checked = true;
+      tefModeShow(); tefMixerShow();
+    }
+  }
+  // ── step 4: the protection's state, and the stations that keep hitting the ceiling ──
+  const g = j.guard || {};
+  if (j.canLevel) {
+    say($("tefGuardNow"), !g.wanted ? "" : g.cutDb > 0
+      ? `<span style="color:var(--amber)">Protecting now</span>: capture ${g.cutDb.toFixed(1)} dB under the set level until the loud audio passes.`
+      : (j.events || []).length ? `Last stepped in: ${tefEsc(j.events[j.events.length - 1].name)}, ${new Date(j.events[j.events.length - 1].utc * 1000).toLocaleString()}.`
+      : `Watching: it steps in when the audio passes ${(g.triggerDbfs || -0.5).toFixed(1)} dBFS.`);
+    say($("tefGuardNotes"), (j.offenders || []).map((o) => `<div style="margin:6px 0;padding:6px 10px;border-radius:6px;border:1px solid var(--warn)">`
+      + `<b style="color:var(--warn)">${tefEsc(o.note)}</b> <span class="hint" style="margin:0">(${o.count} times in the last day)</span></div>`).join(""));
+  }
+}
+async function tefAutoStart() {
+  const m = $("tefAutoWhy");
+  let j = null;
+  try { j = await tefAdmin("tef-level"); } catch (e) { /* asked again below */ }
+  if (j && j.listeners > 0 && !window.confirm(`${j.listeners} listener${j.listeners === 1 ? " is" : "s are"} connected.\n\nThe auto setup scans the FM band: they are moved with the receiver and locked out until it ends (a few minutes); the dial then goes back where it was.\n\nRun it now?`)) return;
+  $("tefAutoGo").disabled = true;
+  let r;
+  try { r = await tefAdmin("tef-autolevel", {act: "start", ranges: tefRangesWanted().join(",")}, true); } catch (e) { r = {ok: false, why: "The server did not answer."}; }
+  $("tefAutoGo").disabled = false;
+  if (!r.ok) { m.dataset.h = ""; m.innerHTML = `<span style="color:var(--bad)">${tefEsc(r.why || "It did not start.")}</span>`; return; }
+  $("tefAutoResult").hidden = true; tefLvlResultSeen = "";
+  tefLevelPoll();
 }
 let tefListenTimer = null;
 const tefPk = {L: {v: -200, t: 0}, R: {v: -200, t: 0}};
@@ -8757,6 +9089,12 @@ if ($("tefScan")) {
       + (weak ? ` &mdash; nothing strong here &mdash; try another station` : ` &mdash; now set the level below.`);
   });
   levelGate();
+  // ★★ 12-10 step 3's choice, the auto setup, step 4's protection, step 1's brltty fix
+  for (const id of ["tefModeAuto", "tefModeManual"]) $(id).addEventListener("change", () => { $("tefLevelMode").value = $("tefModeAuto").checked ? "auto" : "manual"; tefModeShow(); });
+  $("tefAutoGo").addEventListener("click", tefAutoStart);
+  $("tefAutoStop").addEventListener("click", async () => { try { await tefAdmin("tef-autolevel", {act: "cancel"}, true); } catch (e) { /* the poll shows it */ } });
+  $("tefClipGuard").addEventListener("change", async () => { try { await tefAdmin("tef-guard", {on: $("tefClipGuard").checked ? "1" : "0"}, true); } catch (e) { /* Save keeps it */ } });
+  $("tefBrlttyFix").addEventListener("click", tefBrlttyFix);
   $("tefListen").addEventListener("click", async () => {
     tefLiveAudioCtx();   // ★★ b103: THE press that lets the browser play the raw live path (made here, before any await)
     if (tefListenTimer) { tefListenStop(); return; }
@@ -8835,6 +9173,14 @@ function tefRender(hw, r) {
   set("tefDeemph", String(r.tefDeemph === 75 || r.tefDeemph === 0 ? r.tefDeemph : 50));
   set("tefAgc", String(r.tefAgc >= 0 && r.tefAgc <= 3 ? r.tefAgc : -1));
   set("tefTuneLock", !!r.icomTuneLock);   // ★ the same owner's lock as an Icom's (local_sdr_shim.cpp tefControl)
+  // ★★ 12-10 the line-in level's mode + the auto setup's note, the clipping protection (on unless the owner turned it off)
+  set("tefLevelMode", r.tefLevelMode === "auto" || r.tefLevelMode === "manual" ? r.tefLevelMode : "");
+  set("tefLevelCal", r.tefLevelCal || "");
+  set("tefClipGuard", r.tefClipGuard !== false);
+  set("tefLevelRanges", r.tefLevelRanges || "fm");
+  if (!tefRender.mode) { tefRender.mode = true; $("tefModeManual").checked = r.tefLevelMode === "manual"; $("tefModeAuto").checked = r.tefLevelMode !== "manual"; }
+  tefModeShow();
+  tefLevelPoll();
 }
 function icomRender(hw, r, drv) {
   const isIcom = drv === "icom", isTef = drv === "tef";
@@ -13450,6 +13796,10 @@ function collectRadio() {
       tefAgc: parseInt($("tefAgc").value, 10),
       tefInput: ($("tefInput").value || "").slice(0, 64),
       tefMixer: ($("tefMixerVal").value || "").slice(0, 600),
+      tefLevelMode: $("tefLevelMode").value === "auto" || $("tefLevelMode").value === "manual" ? $("tefLevelMode").value : "",
+      tefLevelCal: ($("tefLevelCal").value || "").slice(0, 400),
+      tefClipGuard: $("tefClipGuard").checked,
+      tefLevelRanges: ($("tefLevelRanges").value || "fm").slice(0, 32),
       icomTuneLock: $("tefTuneLock").checked,
     } : {}),
     // ★ An Icom's own settings — only for an Icom, so no other radio's config ever carries them.

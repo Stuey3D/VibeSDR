@@ -375,6 +375,9 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "tef_source.h"             // ★★ a TEF6686 receiver over XDR (its audio + RDS; no spectrum)
 #include "vibe_tef_band.h"          // ★★ 12-08 the TEF's band snapshot: a level per FM channel, under the dial
 #include "tef_onboard.h"            // ★★ Setup's TEF onboarding: serial ports, the XDR probe, sound inputs, the level test
+#include "tef_level.h"              // ★★ 12-10 the auto setup's level sum + the audio clipping protection
+#include "tef_dwell_audio.h"        // ★★ 12-10 the audio during a TEF scan's dwell (auto level, DX Log checks)
+#include "tef_weak.h"               // ★★ 12-10 the TEF DX Log's weak-signal path: programme in the noise + the spillover hop
 #endif
 
 #define LOG_TAG "VibeLocalSDR"
@@ -26575,6 +26578,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (int i = 0; i < frames && tap_.size() < tapWant_ * 2; ++i) { tap_.push_back(pcm[i * ch]); tap_.push_back(ch == 2 ? pcm[i * ch + 1] : pcm[i * ch]); }
         }
         lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);   // ★ alive, for every "is the radio there?" reader
+        tefLevelFeed(pcm, frames, ch, rate);   // ★★ 12-10 the dwell tap, the live meter, the clipping protection
         if ((int)tefPack.size() < frames) tefPack.resize((size_t)frames);
         const float k = 1.0f / 32768.0f;
         for (int i = 0; i < frames; i++) {
@@ -26725,7 +26729,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if ((what & tef::TefSource::kLink) || fmChanged)
             for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
         if (what & (tef::TefSource::kFreq | tef::TefSource::kMode)) {
-            if (what & tef::TefSource::kFreq) tefRdsReset();
+            if (what & tef::TefSource::kFreq) { tefRdsReset(); tefLevelRetune(st.khz); }   // ★★ 12-10 a retune: the set level back
             if (st.khz > 0) {
                 const double hz = (double)st.khz * 1000.0;
                 audioFreq.store(hz); rtlCenter.store(hz); viewCenter.store(hz);
@@ -26762,6 +26766,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             bool listening = false;
             for (auto& c : clients) if (c && c->isOpen()) { listening = true; break; }
             tefProgTick(st, listening);   // ★ 12-08 RadioVIS: follow the tuned station (or stop) — before the RDS goes out
+            { std::string ps; { std::lock_guard<std::mutex> lk(rdsS.rdsMtx); ps = rdsS.rdsPsName; }
+              if (st.khz > 0 && !ps.empty()) tefLevelStation(st.khz, ps); }   // ★★ 12-10 names the protection's log
             const std::string r = tefRdsJson();
             if (r != tefLastRds) {
                 tefLastRds = r;
@@ -27023,21 +27029,146 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         return plan;
     }
+    /* ══ ★★★ 12-10 THE TEF DX LOG's WEAK-SIGNAL PATH (Stuart 12-09, dxlog_no_rds_catches_plan.md; tef_weak.h) ═══════════════
+     *  After a hop's dwells, the channels that read CLEARLY ABOVE THEIR OWN FLOOR and were not already a station (no PI, no
+     *  quieting) are LISTENED to — the TEF's edge is a weak signal on an empty-looking channel (Radio LaB 97.1, 5.8 dBf,
+     *  never reached the old 10 dBf floor). Programme in the noise, on the 56 kHz filter beside a strong local; beside a
+     *  STRONG station, symmetry and then the strong ↔ candidate hop; seen on ≥ 2 sweeps; then logged UNIDENTIFIED, no RDS.
+     *  ★★★ FAIL CLOSED: beside a strong station nothing is logged unless the hop said "a different station".
+     *  The dx thread's alone (tefDxHop): no lock for the floors and sightings. The audio comes through tefTap_ — the
+     *  auto level's tap; the two never run together (the auto setup holds the DX Log off the dial). */
+    tefweak::FloorTable tefFloors_;
+    tefweak::Sightings tefSeen_;
+    /** Wait `ms`, or until cancelled. @return false = cancelled / stopping. */
+    bool tefNap(int ms, const std::atomic<bool>& cancel) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!cancel.load() && !stopping.load()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= until) return true;
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(until - now, std::chrono::milliseconds(25)));
+        }
+        return false;
+    }
+    /** A channel's level (dBf), quickly — the mirror for the symmetry test when the hop did not read it. NAN = no reading. */
+    double tefLevelAt(long khz, const std::atomic<bool>& cancel) {
+        std::string why;
+        if (!tefSrc || !tefSrc->tune(khz, why) || !tefNap(220, cancel)) return NAN;
+        double lv = 0; int n = 0;
+        for (int i = 0; i < 3; ++i) { const tef::TefState t = tefSrc->state(); if (t.khz == khz) { lv += t.level; ++n; } if (!tefNap(70, cancel)) return NAN; }
+        return n ? lv / n : NAN;
+    }
+    /** Tune `khz` and listen `secs` (after the retune settles). @return the stretch (t0 = its own clock); empty = cancelled. */
+    tefweak::Segment tefListen(long khz, double secs, const std::atomic<bool>& cancel, int& rate) {
+        tefweak::Segment sg;
+        std::string why;
+        if (!tefSrc || !tefSrc->tune(khz, why) || !tefNap(250, cancel)) return sg;   // ★ the retune and the capture's latency
+        const double from = nowSecs();
+        if (!tefNap((int)(secs * 1000), cancel)) return sg;
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_); double st = -1; sg.x = tefTap_.pcmBetween(from, nowSecs(), rate, st); sg.t0 = st; }
+        return sg;
+    }
+    /** The weak checks of one hop. `levels`: every channel the hop read (khz → dBf); `isHit`: those already a station;
+     *  `near`: the strong neighbours just over the hop's edges. Accepted (and repeated) catches are appended to `hits`.
+     *  @return false = cancelled (the hop is thrown away, as any cut-short hop). */
+    bool tefWeakChecks(const std::map<int, double>& levels, const std::set<int>& isHit, const std::vector<vibe::dx::FmHit>& near,
+                       std::vector<vibe::dx::FmHit>& hits) {
+        using namespace tefweak;
+        const int64_t utc = (int64_t)time(nullptr);
+        std::map<int, double> nb = levels;   // the neighbours: this hop and the strong stations just over its edges
+        for (const auto& h : near) if (!nb.count(h.khz)) nb[h.khz] = h.levelDb;
+        struct Cand { int khz; double dbf, floor; };
+        std::vector<Cand> cands;
+        for (const auto& kv : levels) {
+            if (isHit.count(kv.first)) continue;
+            const double fl = tefFloors_.floorOrBand(kv.first);
+            if (std::isfinite(fl) && kv.second - fl >= kRiseDb) cands.push_back({ kv.first, kv.second, fl });
+            else tefFloors_.add(kv.first, kv.second);   // ★ an empty channel's reading is its floor
+        }
+        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.dbf - a.floor > b.dbf - b.floor; });
+        if ((int)cands.size() > kMaxChecksPerHop) cands.resize(kMaxChecksPerHop);   // ★ the scan's cost stays bounded (the rest wait for a later sweep)
+        if (cands.empty()) return true;
+        const int bwWas = tefSrc ? tefSrc->state().bwSet : 0;
+        bool narrowed = false;
+        struct Restore { Impl* s; bool& narrowed; int bw; ~Restore() {
+            if (narrowed && s->tefSrc) { std::string w; s->tefSrc->setBandwidth(bw, w); }
+            std::lock_guard<std::mutex> lk(s->tefLvlMtx_); s->tefTap_.disarm(); } } restore{ this, narrowed, bwWas };
+        for (const Cand& c : cands) {
+            const Neighbour n = strongest(c.khz, nb);
+            const Need need = needFor(c.dbf, n);
+            double mirror = NAN;
+            if (need != Need::None) {
+                const int m = 2 * n.khz - c.khz;
+                auto it = nb.find(m);
+                mirror = it != nb.end() ? it->second : tefLevelAt(m, dxCancel_);
+                if (dxCancel_.load() || stopping.load()) return false;
+                if (!std::isfinite(mirror) || c.dbf - mirror < kSymDb) {   // ★ its skirt: no need to listen
+                    LOGI("DX scanner (TEF weak): %.2f MHz %.1f dBf (floor %.1f) â symmetric about %.1f MHz (mirror %.1f dBf), not listened to",
+                         c.khz / 1e3, c.dbf, c.floor, n.khz / 1e3, mirror);
+                    continue;
+                }
+            }
+            // ★ the narrow filter beside a strong local (Radio LaB was only audible on 56 kHz)
+            const bool wantNarrow = n.known && n.dbf >= kStrongDbf && std::abs(n.khz - c.khz) <= kNarrowKhz;
+            if (wantNarrow != narrowed && tefSrc) { std::string w; if (tefSrc->setBandwidth(wantNarrow ? kNarrowHz : bwWas, w)) narrowed = wantNarrow; }
+            { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefTap_.arm(12.0, true); }
+            int rate = 0;
+            const Segment heard = tefListen(c.khz, 3.0, dxCancel_, rate);
+            if (dxCancel_.load() || stopping.load()) return false;
+            const Programme prog = programmeIn(heard.x, rate);
+            Spill hop = Spill::NotRun;
+            std::string hopWhy;
+            if (prog.programme && need == Need::Hop) {
+                // ★★ the spillover hop: learn the strong station's beat, then strong ↔ candidate ~0.5 s each, five times
+                const Segment learn = tefListen(n.khz, 3.0, dxCancel_, rate);
+                std::vector<Segment> ss, cs;
+                for (int i = 0; i < 5 && !dxCancel_.load(); ++i) {
+                    ss.push_back(tefListen(n.khz, 0.5, dxCancel_, rate));
+                    cs.push_back(tefListen(c.khz, 0.5, dxCancel_, rate));
+                }
+                if (dxCancel_.load() || stopping.load()) return false;
+                const SpillCheck sc = spillCheck(learn, ss, cs, rate);
+                hop = sc.verdict; hopWhy = sc.why;
+            }
+            const Decision d = decide(c.dbf, c.floor, prog, n, mirror, hop);
+            if (!prog.programme) tefFloors_.add(c.khz, c.dbf);   // ★ heard nothing: an empty channel after all — its floor
+            int seen = 0;
+            if (d.log) seen = tefSeen_.see(c.khz, (uint32_t)(utc / kRepeatGapSec), utc);
+            LOGI("DX scanner (TEF weak): %.2f MHz %.1f dBf (floor %.1f)%s â %s%s%s%s",
+                 c.khz / 1e3, c.dbf, c.floor, narrowed ? " [56 kHz]" : "", d.log ? "PROGRAMME" : "not logged: ", d.why.c_str(),
+                 hopWhy.empty() ? "" : (" [hop: " + hopWhy + "]").c_str(),
+                 d.log ? (seen >= kRepeatSweeps ? " â LOGGED, unidentified" : " â seen once, logged on a later sweep") : "");
+            if (!d.log || seen < kRepeatSweeps) continue;
+            vibe::dx::FmHit f; f.khz = c.khz; f.pi = 0; f.levelDb = (float)c.dbf; f.snrDb = (float)(c.dbf - kTefFloorDbf);
+            f.cleared = true;
+            hits.push_back(f);
+        }
+        return true;
+    }
     void tefDxHop(const vibe::dx::Config& cfg, const std::vector<vibe::dx::FmHopPlan>& plan, const vibe::dx::Job& job) {
         if (job.index < 0 || job.index >= (int)plan.size()) return;
         const auto& hop = plan[(size_t)job.index];
         { std::lock_guard<std::mutex> lk(dxStatMtx_); char b[64]; std::snprintf(b, sizeof b, "FM %.1f\xe2\x80\x93%.1f MHz", hop.loHz / 1e6, hop.hiHz / 1e6); dxNow_ = b; }
         std::vector<vibe::dx::FmHit> hits;
+        std::map<int, double> levels;   // ★★ 12-10 every channel's reading, for the weak-signal path
+        std::set<int> isHit;
         for (long k = (long)std::lround(hop.loHz / 1e3); k <= (long)std::lround(hop.hiHz / 1e3); k += hop.rasterKhz) {
             if (dxCancel_.load() || stopping.load()) return;   // ★ cut short: thrown away, the cursor does not move
             TefDwellHit h;
-            if (!tefDwell(k, dxCancel_, h)) continue;
+            const bool got = tefDwell(k, dxCancel_, h);
+            if (h.khz == (int)k) levels[(int)k] = h.level;
+            if (!got) continue;
             if (!h.pi && !h.quiet) continue;   // ★ b103: a station has RDS or quiets the receiver — never the stereo flag alone (it sticks)
+            isHit.insert((int)k);
             vibe::dx::FmHit f; f.khz = h.khz; f.pi = h.pi; f.ps = h.ps; f.psComplete = h.psComplete; f.groups = h.groups;
             f.levelDb = (float)h.level; f.snrDb = (float)(h.level - kTefFloorDbf); f.pilot = h.stereo && !h.quiet; f.quiet = h.quiet;
             hits.push_back(f);
         }
         if (dxCancel_.load() || stopping.load()) return;
+        {   // ★★ 12-10 the weak-signal path, before the commit (the strong neighbours over the edge: the last hop's hits)
+            std::vector<vibe::dx::FmHit> near;
+            { std::lock_guard<std::mutex> lk(g_dxLogMtx); if (dxPrevHopIdx_ >= 0 && dxPrevHopIdx_ + 1 == job.index) near = dxPrevHits_; }
+            if (!tefWeakChecks(levels, isHit, near, hits)) return;
+        }
         const int64_t utc = (int64_t)time(nullptr);
         std::lock_guard<std::mutex> lk(g_dxLogMtx);
         const bool adjacent = dxPrevHopIdx_ >= 0 && dxPrevHopIdx_ + 1 == job.index;
@@ -27050,6 +27181,419 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         vibe::dx::advance(g_dxLog, cfg, job, plan, 0);
         LOGI("DX scanner (TEF): FM %.1f\xe2\x80\x93%.1f MHz \xe2\x80\x94 %zu station(s)", hop.loHz / 1e6, hop.hiHz / 1e6, hits.size());
     }
+    /* ══ ★★★ 12-10 THE TEF's LINE-IN LEVEL (Stuart 12-08, tef_line_in_auto_level_plan.md) ══════════════════════════════════
+     *  The card's CAPTURE VOLUME (ALSA, before the ADC — tef_onboard.h captureFind) is what the AUTO SETUP sets and the
+     *  AUDIO CLIPPING PROTECTION steps (tef_level.h). The SET level is the owner's (auto or manual, saved as tefMixer); the
+     *  protection only ever cuts below it and returns to it. The audio during a scan's dwell comes through ONE tap
+     *  (tef_dwell_audio.h) that the DX Log's checks read too. Never NR, never an AGC: TEF NR is each listener's own. */
+    std::mutex tefLvlMtx_;                ///< everything below
+    tefdwell::Tap tefTap_;                ///< the audio during a dwell (armed by a scan)
+    teflevel::ClipGuard tefGuard_;
+    tefonboard::CapCtl tefCap_;           ///< the capture volume (ok = false: no auto level, no protection on this card)
+    int tefCapCard_ = -1;
+    bool tefCapProbed_ = false;           ///< looked for since the audio (re)started
+    long tefSetRaw_ = 0;                  ///< the SET level the protection returns to
+    long tefAppliedRaw_ = LONG_MIN;
+    bool tefGuardWanted_ = true;          ///< the owner's tick (config tefClipGuard)
+    std::string tefLevelMode_;            ///< "auto" | "manual" | "" (never calibrated)
+    std::deque<std::pair<double, float>> tefRecentPk_;   ///< the last second's block peaks — the wizard's live meter
+    struct TefLvlRun {
+        bool running = false, finished = false, cancelled = false, ok = false;
+        int done = 0, total = 0;
+        long khz = 0;
+        std::string ps, why, summary, mixer, cal;
+        std::vector<teflevel::StationPeak> st;
+        teflevel::Plan plan;
+        double startedAt = 0, secs = 0;
+        int dxAdded = 0, bmAdded = 0;
+    } tefRun_;                            ///< under tefLvlMtx_
+    /** Find the capture volume on the card the audio really comes from (the spec, else its description: "auto" → hw:N). */
+    void tefLevelProbeLocked() {
+        tefCapProbed_ = true;
+        const std::string spec = tefSrc ? tefSrc->config().audio : std::string();
+        int card = tefonboard::cardOf(spec);
+        if (card < 0 && tefSrc) card = tefonboard::cardOf(tefSrc->audioDescription());
+        tefCapCard_ = card;
+        tefonboard::captureFind(card, tefCap_);
+        tefSetRaw_ = tefCap_.raw; tefAppliedRaw_ = tefCap_.raw;
+        tefGuard_.configure(tefGuardWanted_ && tefCap_.ok, tefCap_.stepDb());
+        tefGuard_.retune((int)(tefSrc ? tefSrc->state().khz : 0));
+        if (tefCap_.ok) LOGI("TEF level: %s on card %d, %.2f dB now (%.2f..%.2f dB, %.2f dB a step); clipping protection %s",
+                             tefCap_.name.c_str(), card, tefCap_.dbAt(tefCap_.raw), tefCap_.dbMin, tefCap_.dbMax, tefCap_.stepDb(), tefGuard_.on() ? "on" : "off");
+        else LOGI("TEF level: no capture level to set on this input (%s) — no auto level, no clipping protection", tefCap_.why.c_str());
+    }
+    /** Put the card at the set level minus the protection's cut. Called with tefLvlMtx_ NOT held (ALSA ioctls). */
+    void tefLevelApply(int card, const std::string& name, long raw) {
+        if (card < 0 || name.empty()) return;
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_); if (raw == tefAppliedRaw_) return; tefAppliedRaw_ = raw; }
+        tefonboard::mixerSet(card, name, raw);
+    }
+    /** ★ Every block of the TEF's audio (the capture thread): the tap, the live meter, the protection. */
+    void tefLevelFeed(const int16_t* pcm, int frames, int ch, int rate) {
+        int pk = 0;
+        for (int i = 0; i < frames * ch; ++i) { const int a = pcm[i] < 0 ? -(int)pcm[i] : (int)pcm[i]; if (a > pk) pk = a; }
+        const float pkDb = tefdwell::dbfs(pk);
+        const double t = nowSecs();
+        long apply = LONG_MIN; int card = -1; std::string name;
+        {
+            std::lock_guard<std::mutex> lk(tefLvlMtx_);
+            if (!tefCapProbed_) tefLevelProbeLocked();
+            tefTap_.push(t, pcm, frames, ch, rate);
+            tefRecentPk_.push_back({ t, pkDb });
+            while (!tefRecentPk_.empty() && t - tefRecentPk_.front().first > 1.0) tefRecentPk_.pop_front();
+            if (tefCap_.ok && tefGuard_.on()) {
+                const double was = tefGuard_.cutDb();
+                // ★ the moment a loud event starts, the card IS at the set level: read it back, so the owner's own change
+                //   (the manual slider, alsamixer) is the level it returns to — never an old one
+                if (was == 0 && pkDb > teflevel::kGuardTriggerDbfs) {
+                    tefonboard::CapCtl now;
+                    if (tefonboard::captureFind(tefCapCard_, now) && now.name == tefCap_.name) { tefSetRaw_ = now.raw; tefAppliedRaw_ = now.raw; }
+                }
+                if (tefGuard_.feed(t, pkDb, (int64_t)time(nullptr))) {
+                    apply = tefCap_.rawFor(tefCap_.dbAt(tefSetRaw_) - tefGuard_.cutDb());
+                    card = tefCapCard_; name = tefCap_.name;
+                    const auto& ev = tefGuard_.events();
+                    if (was == 0 && !ev.empty())
+                        LOGI("TEF clipping protection: %.1f dBFS on %s \xe2\x80\x94 capture down %.1f dB until it passes",
+                             pkDb, teflevel::stationName(ev.back().khz, ev.back().ps).c_str(), tefGuard_.cutDb());
+                    else if (tefGuard_.cutDb() == 0) LOGI("TEF clipping protection: back at the set level");
+                }
+            }
+        }
+        if (apply != LONG_MIN) tefLevelApply(card, name, apply);
+    }
+    /** ★ A retune (the dial moved): the set level back at once; the station named for the log. */
+    void tefLevelRetune(long khz) {
+        long apply = LONG_MIN; int card = -1; std::string name;
+        {
+            std::lock_guard<std::mutex> lk(tefLvlMtx_);
+            if (tefGuard_.retune((int)khz) && tefCap_.ok) { apply = tefSetRaw_; card = tefCapCard_; name = tefCap_.name; }
+        }
+        if (apply != LONG_MIN) tefLevelApply(card, name, apply);
+    }
+    void tefLevelStation(long khz, const std::string& ps) { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefGuard_.station((int)khz, ps); }
+    /** The owner's tick, live (Setup). */
+    void tefGuardSet(bool on) {
+        long apply = LONG_MIN; int card = -1; std::string name;
+        {
+            std::lock_guard<std::mutex> lk(tefLvlMtx_);
+            tefGuardWanted_ = on;
+            const bool cut = tefGuard_.cutDb() != 0;
+            tefGuard_.configure(on && tefCap_.ok, tefCap_.stepDb());
+            if (cut && tefGuard_.cutDb() == 0 && tefCap_.ok) { apply = tefSetRaw_; card = tefCapCard_; name = tefCap_.name; }
+        }
+        if (apply != LONG_MIN) tefLevelApply(card, name, apply);
+        LOGI("TEF clipping protection turned %s", on ? "on" : "off");
+    }
+    /** The input changed (Setup's picker): look for its capture volume again on the next block. */
+    void tefLevelReprobe() { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefCapProbed_ = false; }
+
+    /** Why the AUTO SETUP may not run now ("" = it may). In words, for the wizard. */
+    std::string tefLevelWhyNot() {
+        if (!tefSrc) return "this radio is not a TEF";
+        if (!tefSrc->state().linkUp) return "the receiver is not answering \xe2\x80\x94 check step 1";
+        if (tefSrc->config().audio == "none") return "this receiver has no sound input set (step 2)";
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_);
+          if (!tefCapProbed_) return "no audio from the sound input yet \xe2\x80\x94 is it the right one (step 2)?";
+          if (!tefCap_.ok) return "this input's capture level cannot be set from here (" + tefCap_.why + ") \xe2\x80\x94 use MANUAL SETUP and the receiver's own volume"; }
+        if (vsModeBlocked("wfm")) return "Broadcast FM is switched off on this receiver";
+        return ownerScanWhyNot();
+    }
+    /** ★★ 12-10 THE AUTO SETUP's OWN RANGES (Stuart: it swept OIRT because the DX Log has it ticked — dead in the UK, and
+     *  the run took too long). Its own choice, ids of kFmRanges ("fm,ext"); "" or nothing known = the main band. The DX
+     *  Log's ticks are read for the raster only, never changed. */
+    static std::string tefLevelRangesClean(const std::string& want) {
+        std::string out;
+        for (int i = 0; i < vibe::dx::kFmRangeCount; ++i) {
+            const std::string id = vibe::dx::kFmRanges[i].id;
+            if (("," + want + ",").find("," + id + ",") != std::string::npos) out += (out.empty() ? "" : ",") + id;
+        }
+        return out.empty() ? std::string("fm") : out;
+    }
+    std::vector<vibe::dx::FmHopPlan> tefLevelPlan(const std::string& ranges) {
+        vibe::dx::Config cfg;
+        { std::lock_guard<std::mutex> lk(g_dxMtx); cfg = g_dxCfg; }
+        const std::string want = "," + tefLevelRangesClean(ranges) + ",";
+        cfg.fm = true; cfg.oirt = want.find(",oirt,") != std::string::npos; cfg.ext = want.find(",ext,") != std::string::npos;
+        std::vector<vibe::dx::FmHopPlan> plan;
+        for (const auto& h : tefDxPlan(cfg)) {
+            const int ri = vibe::dx::fmRangeOf((int)std::lround(h.centreHz / 1e3));
+            if (ri >= 0 && want.find(std::string(",") + vibe::dx::kFmRanges[ri].id + ",") == std::string::npos) continue;   // the main band unticked
+            plan.push_back(h);
+        }
+        return plan;
+    }
+    /** How long a range takes, roughly: ~0.45 s an empty channel, ~5 s a station (found, then its audio measured) — the
+     *  stations counted from the band snapshot's last scan of it, else a tenth of the channels. */
+    double tefLevelEstSecs(int ri, int& channels) {
+        vibe::dx::Config cfg;
+        { std::lock_guard<std::mutex> lk(g_dxMtx); cfg = g_dxCfg; }
+        const auto& r = vibe::dx::kFmRanges[ri];
+        const int rk = std::max(10, cfg.rasterFor(ri));
+        channels = (int)((std::lround(r.hiHz / 1e3) - std::lround(r.loHz / 1e3)) / rk) + 1;
+        int stations = -1;
+        {
+            std::lock_guard<std::mutex> lk(tefBandMtx);
+            if (const vibe::tefband::Table* t = tefBand.of(std::lround((r.loHz + r.hiHz) / 2e3)); t && t->any()) {
+                stations = 0;
+                for (int i = 0; i < t->n; ++i) if (t->src[(size_t)i] != vibe::tefband::kNone && t->dbf[(size_t)i] >= kTefLookDbf) ++stations;
+            }
+        }
+        if (stations < 0) stations = channels / 10;
+        return channels * 0.45 + stations * 5.0;
+    }
+    int tefListenersNow() {
+        int n = 0;
+        for (auto& c : allSpecClients()) if (c && c->isOpen()) ++n;
+        return n;
+    }
+    /** ★★ START THE AUTO SETUP (Setup's AUTO SETUP TEF). @return "" when started. */
+    std::string tefLevelRanges_ = "fm";   ///< the ranges the running / last auto setup swept
+    std::string tefLevelScanStart(const std::string& ranges) {
+        const std::string why = tefLevelWhyNot();
+        if (!why.empty()) return why;
+        if (g_fmScanActive.exchange(true)) return "an FM scan is already running on this radio";
+        if (g_dabScanActive.load()) { g_fmScanActive.store(false); return "a DAB scan is already running on this radio"; }
+        ownerScanBegin();
+        g_fmScanCancel.store(false);
+        g_fmScanNoRestore.store(false);
+        // ★ the idle DX Log hands the dial over first, and stays off it while this runs
+        setupHoldUntil_.store(nowSecs() + 24 * 3600.0, std::memory_order_relaxed);
+        dxCancel_.store(true);
+        {
+            std::lock_guard<std::mutex> lk(g_fmScanMtx);
+            g_fmScan = FmScanState{};
+            g_fmScan.running = true; g_fmScan.by = "admin"; g_fmScan.lock = g_scanLock.load();
+            g_fmScan.startedAt = nowSecs();
+        }
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefRun_ = TefLvlRun{}; tefRun_.running = true; tefRun_.startedAt = nowSecs();
+          tefLevelRanges_ = tefLevelRangesClean(ranges); }
+        fmScanBroadcast();
+        LOGI("TEF AUTO SETUP: started over %s (%d listener(s) connected)", tefLevelRanges_.c_str(), tefListenersNow());
+        std::thread([this] { tefLevelScanRun(); }).detach();
+        return "";
+    }
+    /** ★★★ THE AUTO SETUP's SCAN — the owner's FM scan over every ticked FM range, channel by channel (tefDwell), and on each
+     *  station it stays ~3 s more to measure its AUDIO PEAK (the tap). The stations go into the bookmarks (the dial's names),
+     *  the DX Log (each hop committed as the idle DX Log commits it) and the band snapshot (tefDwell writes every channel);
+     *  then the sum (tef_level.h solve) sets the capture volume, it is saved, and the dial goes back where it was. */
+    void tefLevelScanRun() {
+        struct Done { Impl* s; ~Done() {
+            g_fmScanActive.store(false);
+            s->setupHoldUntil_.store(nowSecs() + 30.0, std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lk(s->tefLvlMtx_); s->tefTap_.disarm(); s->tefGuard_.pause(false); } } finish{this};
+        const double t0 = nowSecs();
+        for (int i = 0; i < 100 && dxRunning_.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const tef::TefState was = tefSrc->state();
+        std::string ranges;
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_); ranges = tefLevelRanges_; }
+        const auto plan = tefLevelPlan(ranges);
+        int total = 0;
+        for (const auto& h : plan) total += (int)((std::lround(h.hiHz / 1e3) - std::lround(h.loHz / 1e3)) / std::max(1, h.rasterKhz)) + 1;
+        // ★ the protection stands aside (the card is measured as it is) and the card goes to the SET level
+        tefonboard::CapCtl cap; int card; long setRaw;
+        {
+            std::lock_guard<std::mutex> lk(tefLvlMtx_);
+            tefGuard_.pause(true);
+            cap = tefCap_; card = tefCapCard_; setRaw = tefSetRaw_;
+            tefRun_.total = total;
+        }
+        tefonboard::mixerSet(card, cap.name, setRaw);
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefAppliedRaw_ = setRaw; }
+        long curRaw = setRaw;
+        { std::lock_guard<std::mutex> lk(g_fmScanMtx); g_fmScan.total = total; }
+        fmScanBroadcast();
+        std::vector<teflevel::StationPeak> st;
+        std::vector<TefDwellHit> found;
+        std::vector<vibe::dx::FmHit> prevHits;
+        int done = 0, dxNew = 0;
+        bool cancelled = false;
+        auto napUntil = [&](double until) {
+            while (!g_fmScanCancel.load() && !stopping.load() && nowSecs() < until) std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        };
+        for (const auto& hop : plan) {
+            std::vector<vibe::dx::FmHit> hits;
+            for (long k = std::lround(hop.loHz / 1e3); k <= std::lround(hop.hiHz / 1e3); k += hop.rasterKhz, ++done) {
+                if (g_fmScanCancel.load() || stopping.load()) { cancelled = true; break; }
+                { std::lock_guard<std::mutex> lk(g_fmScanMtx); g_fmScan.curLoHz = g_fmScan.curHiHz = k * 1e3; g_fmScan.done = done; }
+                { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefRun_.done = done; tefRun_.khz = k; tefRun_.ps.clear(); tefTap_.arm(8.0, false); }
+                if (done % 5 == 0) fmScanBroadcast();
+                const double tuneAt = nowSecs();
+                TefDwellHit h;
+                if (!tefDwell(k, g_fmScanCancel, h) || (!h.pi && !h.quiet)) continue;
+                { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefRun_.ps = h.ps; }
+                // ★ the measuring window: 3 s of programme from 0.6 s after the tune (the dwell's own seconds count)
+                const double from = tuneAt + 0.6;
+                napUntil(from + 3.0);
+                float pk;
+                { std::lock_guard<std::mutex> lk(tefLvlMtx_); pk = tefTap_.peakSince(from); }
+                // ★ CLIPPED: its real level is unknown — 6 dB down and listen again (every station counts as peak − level)
+                for (int tries = 0; tries < 3 && pk >= teflevel::kClipDbfs && curRaw > cap.min && !g_fmScanCancel.load(); ++tries) {
+                    curRaw = cap.rawFor(cap.dbAt(curRaw) - 6.0);
+                    tefonboard::mixerSet(card, cap.name, curRaw);
+                    { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefAppliedRaw_ = curRaw; }
+                    const double again = nowSecs() + 0.3;
+                    napUntil(again + 2.5);
+                    std::lock_guard<std::mutex> lk(tefLvlMtx_); pk = tefTap_.peakSince(again);
+                }
+                if (g_fmScanCancel.load() || stopping.load()) { cancelled = true; break; }
+                std::string ps = h.ps;
+                { std::lock_guard<std::mutex> lk(rdsS.rdsMtx); if (ps.empty() && h.psComplete) ps = rdsS.rdsPsName; }
+                teflevel::StationPeak sp; sp.khz = (int)k; sp.ps = h.psComplete ? ps : std::string(); sp.peakDbfs = pk; sp.gainDb = cap.dbAt(curRaw);
+                st.push_back(sp);
+                { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefRun_.st = st; tefRun_.ps = sp.ps; }
+                LOGI("TEF AUTO SETUP: %.1f MHz %s \xe2\x80\x94 audio peak %.1f dBFS at %.1f dB", k / 1e3, sp.ps.c_str(), pk, sp.gainDb);
+                // ★ the DX Log's hit, exactly as the idle DX Log makes it (tefDxHop)
+                vibe::dx::FmHit f; f.khz = h.khz; f.pi = h.pi; f.ps = h.ps; f.psComplete = h.psComplete; f.groups = h.groups;
+                f.levelDb = (float)h.level; f.snrDb = (float)(h.level - kTefFloorDbf); f.pilot = h.stereo && !h.quiet; f.quiet = h.quiet;
+                hits.push_back(f);
+                // ★ the bookmarks: one PI within 200 kHz is one station heard on its neighbours too — keep the strongest
+                bool merged = false;
+                for (auto& o : found) if (h.pi && o.pi == h.pi && std::abs(o.khz - h.khz) <= 200) { if (h.level > o.level) o = h; merged = true; break; }
+                if (!merged) found.push_back(h);
+                {
+                    std::lock_guard<std::mutex> lk(g_fmScanMtx);
+                    g_fmScan.hits.clear();
+                    for (const auto& x : found) {
+                        FmScanHit fh; fh.khz = x.khz; fh.pi = x.pi; fh.ps = x.ps; fh.psComplete = x.psComplete; fh.snrDb = (float)(x.level - kTefFloorDbf);
+                        g_fmScan.hits.push_back(fh);
+                    }
+                }
+                fmScanBroadcast();
+            }
+            if (cancelled) break;
+            // ★ the hop into the DX Log, as tefDxHop commits it (without moving the idle scanner's cursor)
+            const int64_t utc = (int64_t)time(nullptr);
+            std::lock_guard<std::mutex> lk(g_dxLogMtx);
+            dxLogLoadLocked();
+            if (!g_dxLogLoaded) continue;
+            g_dxLog.setNoImages(utc);
+            const auto vr = g_dxLog.commitFm((int)std::lround(hop.loHz / 1e3), (int)std::lround(hop.hiHz / 1e3), (int)std::lround(hop.centreHz / 1e3),
+                                             hop.rasterKhz, hits, utc, &prevHits);
+            dxNew += vr.newEntries;
+            g_dxLog.markSpill(prevHits, hits);
+            prevHits = hits;
+        }
+        if (stopping.load()) { g_ownerScan.store(false); g_scanLock.store(false); return; }
+        std::vector<FmScanBmRow> rows;
+        for (const auto& f : found) if (f.pi) rows.push_back({ f.khz, (int)f.pi, f.ps, f.psComplete });
+        const int added = rows.empty() ? 0 : bmScanFm(rows);
+        const bool userTuned = g_fmScanNoRestore.load();
+        std::string why;
+        if (!userTuned && was.khz > 0) tefSrc->tune(was.khz, why);   // ★ the dial back where it was
+        // ★★ THE SUM, and the card set to it — or, cancelled / nothing heard, back to the level it had
+        teflevel::Plan p;
+        std::string summary, mixer, cal;
+        long newRaw = setRaw;
+        if (!cancelled) {
+            p = teflevel::solve(st, cap.dbAt(setRaw), cap.dbMin, cap.dbMax, cap.stepDb());
+            summary = teflevel::summary(p, st);
+            if (p.ok) {
+                newRaw = cap.rawFor(p.gainDb);
+                mixer = tefonboard::mixerWith(tefSrc->mixer(), cap.name, newRaw);
+                char when[32]; const time_t now = time(nullptr); struct tm tmv; gmtime_r(&now, &tmv);
+                std::strftime(when, sizeof when, "%Y-%m-%d %H:%M UTC", &tmv);
+                char b[96]; std::snprintf(b, sizeof b, "%s \xc2\xb7 %d station%s \xc2\xb7 ", when, p.used, p.used == 1 ? "" : "s");
+                cal = std::string(b) + summary;
+                if (cal.size() > 400) cal.resize(400);
+            }
+        }
+        tefonboard::mixerSet(card, cap.name, newRaw);
+        {
+            std::lock_guard<std::mutex> lk(tefLvlMtx_);
+            tefAppliedRaw_ = newRaw; tefSetRaw_ = newRaw;
+            tefGuard_.retune((int)(userTuned ? tefSrc->state().khz : was.khz));
+            if (p.ok) tefLevelMode_ = "auto";
+            tefRun_.running = false; tefRun_.finished = true; tefRun_.cancelled = cancelled; tefRun_.ok = p.ok;
+            tefRun_.plan = p; tefRun_.st = st; tefRun_.summary = cancelled ? std::string("Stopped \xe2\x80\x94 level unchanged.") : summary;
+            tefRun_.mixer = mixer; tefRun_.cal = cal; tefRun_.secs = nowSecs() - t0; tefRun_.dxAdded = dxNew; tefRun_.bmAdded = added;
+            tefRun_.done = tefRun_.total;
+        }
+        if (p.ok) {
+            tefSrc->setMixer(mixer);
+            // ★ saved now, from here: a restart keeps it even if Setup is never pressed (the page shows the same values)
+            vsPersist("{\"tefMixer\":\"" + jsonEscape(mixer) + "\",\"tefLevelMode\":\"auto\",\"tefLevelCal\":\"" + jsonEscape(cal) + "\"}");
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_fmScanMtx);
+            g_fmScan.running = false; g_fmScan.finished = true; g_fmScan.cancelled = cancelled;
+            g_fmScan.added = added; g_fmScan.secs = nowSecs() - t0; g_fmScan.lock = false;
+            g_fmScan.curLoHz = g_fmScan.curHiHz = 0;
+            if (!cancelled) g_fmScan.done = g_fmScan.total;
+            if (cancelled) g_fmScan.why = userTuned ? "stopped \xe2\x80\x94 the dial was tuned" : "stopped";
+        }
+        LOGI("TEF AUTO SETUP: %s after %.0f s \xe2\x80\x94 %zu station(s) measured, %d new bookmark(s), %d new DX Log entr%s. %s",
+             cancelled ? "CANCELLED" : "finished", nowSecs() - t0, st.size(), added, dxNew, dxNew == 1 ? "y" : "ies", summary.c_str());
+        fmScanBroadcast();
+        ownerScanEnd();
+    }
+    /** ★ Setup's view of all of it (GET tef-level): the card, the protection, the notes, the auto setup's progress/result. */
+    std::string tefLevelJson() {
+        // ★★ 12-10 the ranges the auto setup can sweep, each with its rough cost — built BEFORE tefLvlMtx_ (they take the
+        //   DX config's and the band snapshot's locks; nothing nests those inside this one)
+        std::string rangesJ = ",\"ranges\":[";
+        for (int i = 0; i < vibe::dx::kFmRangeCount; ++i) {
+            int ch = 0; const double est = tefLevelEstSecs(i, ch);
+            char rb[200];
+            std::snprintf(rb, sizeof rb, "%s{\"id\":\"%s\",\"name\":\"%s\",\"channels\":%d,\"estSecs\":%.0f}", i ? "," : "",
+                          vibe::dx::kFmRanges[i].id, jsonEscape(vibe::dx::kFmRanges[i].name).c_str(), ch, est);
+            rangesJ += rb;
+        }
+        rangesJ += "]";
+        std::lock_guard<std::mutex> lk(tefLvlMtx_);
+        const double t = nowSecs();
+        float live = -140.0f;
+        for (const auto& b : tefRecentPk_) if (t - b.first <= 0.35) live = std::max(live, b.second);
+        char b[512];
+        std::snprintf(b, sizeof b, "{\"running\":true,\"linkUp\":%s,\"probed\":%s,\"canLevel\":%s,\"levelWhy\":\"%s\",\"capName\":\"%s\","
+                      "\"capDb\":%.2f,\"setDb\":%.2f,\"livePeak\":%.1f,\"levelMode\":\"%s\",\"listeners\":%d",
+                      tefSrc && tefSrc->state().linkUp ? "true" : "false", tefCapProbed_ ? "true" : "false", tefCap_.ok ? "true" : "false",
+                      jsonEscape(tefCap_.why).c_str(), jsonEscape(tefCap_.name).c_str(),
+                      tefCap_.ok ? tefCap_.dbAt(tefAppliedRaw_ == LONG_MIN ? tefCap_.raw : tefAppliedRaw_) : 0.0,
+                      tefCap_.ok ? tefCap_.dbAt(tefSetRaw_) : 0.0, live, jsonEscape(tefLevelMode_).c_str(), tefListenersNow());
+        std::string j = b;
+        j += rangesJ + ",\"lastRanges\":\"" + jsonEscape(tefLevelRanges_) + "\"";
+        std::snprintf(b, sizeof b, ",\"guard\":{\"on\":%s,\"wanted\":%s,\"cutDb\":%.1f,\"triggerDbfs\":%.1f}",
+                      tefGuard_.on() ? "true" : "false", tefGuardWanted_ ? "true" : "false", tefGuard_.cutDb(), teflevel::kGuardTriggerDbfs);
+        j += b;
+        const int64_t now = (int64_t)time(nullptr);
+        j += ",\"offenders\":[";
+        bool first = true;
+        for (const auto& o : tefGuard_.offenders(now)) {
+            std::snprintf(b, sizeof b, "{\"khz\":%d,\"count\":%d,\"last\":%lld", o.khz, o.count, (long long)o.lastUtc);
+            j += std::string(first ? "" : ",") + b + ",\"name\":\"" + jsonEscape(teflevel::stationName(o.khz, o.ps))
+               + "\",\"note\":\"" + jsonEscape(teflevel::ClipGuard::note(o, tefLevelMode_ != "manual")) + "\"}";
+            first = false;
+        }
+        j += "],\"events\":[";
+        first = true;
+        const auto& ev = tefGuard_.events();
+        for (size_t i = ev.size() > 10 ? ev.size() - 10 : 0; i < ev.size(); ++i) {
+            std::snprintf(b, sizeof b, "{\"utc\":%lld,\"khz\":%d,\"peak\":%.1f,\"cut\":%.1f", (long long)ev[i].utc, ev[i].khz, ev[i].peakDbfs, ev[i].cutDb);
+            j += std::string(first ? "" : ",") + b + ",\"name\":\"" + jsonEscape(teflevel::stationName(ev[i].khz, ev[i].ps)) + "\"}";
+            first = false;
+        }
+        const TefLvlRun& r = tefRun_;
+        std::snprintf(b, sizeof b, "],\"scan\":{\"running\":%s,\"finished\":%s,\"cancelled\":%s,\"ok\":%s,\"done\":%d,\"total\":%d,\"khz\":%ld,"
+                      "\"secs\":%.0f,\"dxAdded\":%d,\"bmAdded\":%d,\"measured\":%zu",
+                      r.running ? "true" : "false", r.finished ? "true" : "false", r.cancelled ? "true" : "false", r.ok ? "true" : "false",
+                      r.done, r.total, r.khz, r.running ? t - r.startedAt : r.secs, r.dxAdded, r.bmAdded, r.st.size());
+        j += b;
+        j += ",\"ps\":\"" + jsonEscape(r.ps) + "\",\"summary\":\"" + jsonEscape(r.summary) + "\",\"mixer\":\"" + jsonEscape(r.mixer)
+           + "\",\"cal\":\"" + jsonEscape(r.cal) + "\"";
+        if (r.finished && r.plan.ok) {
+            std::snprintf(b, sizeof b, ",\"deltaDb\":%.2f,\"gainDb\":%.2f,\"gainWasDb\":%.2f,\"midAfter\":%.1f,\"loudestAfter\":%.1f,\"loudest\":%d,\"ceilingWon\":%s",
+                          r.plan.deltaDb(), r.plan.gainDb, r.plan.gainWasDb, r.plan.midAfter, r.plan.loudestAfter, r.plan.loudest, r.plan.ceilingWon ? "true" : "false");
+            j += b;
+        }
+        j += ",\"stations\":[";
+        for (size_t i = 0; i < r.st.size(); ++i) {
+            const double after = r.finished && r.plan.ok ? r.st[i].src() + r.plan.gainDb : r.st[i].peakDbfs;
+            std::snprintf(b, sizeof b, "{\"khz\":%d,\"peak\":%.1f,\"after\":%.1f", r.st[i].khz, r.st[i].peakDbfs, after);
+            j += std::string(i ? "," : "") + b + ",\"name\":\"" + jsonEscape(teflevel::stationName(r.st[i].khz, r.st[i].ps)) + "\"}";
+        }
+        return j + "]}}";
+    }
 #else
     std::string tefStatusJson() { return "{}"; }
     std::string tefBandJson() { return ""; }
@@ -27059,6 +27603,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void tefScanRun() { g_fmScanActive.store(false); }
     std::vector<vibe::dx::FmHopPlan> tefDxPlan(const vibe::dx::Config&) { return {}; }
     void tefDxHop(const vibe::dx::Config&, const std::vector<vibe::dx::FmHopPlan>&, const vibe::dx::Job&) {}
+    std::string tefLevelJson() { return "{\"running\":false}"; }
+    std::string tefLevelScanStart(const std::string&) { return "this build has no TEF support"; }
+    void tefGuardSet(bool) {}
 #endif
     /** ★★ A TEF'S CONTROLS — every message that would move the receiver, judged here and turned into XDR by TefSource
      *  (never raw text from a client). The ordinary dial rules apply before this runs (askRefuses gates tune / mode /
@@ -34043,6 +34590,30 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     std::string j;
                     if (LocalSdrShim::instance().tefInputNow(arg("spec"), arg("input"), j)) { LOGI("admin: TEF input switched live to %s by %s", arg("spec").c_str(), ip.c_str()); reply(200, "OK", j); return; }
                     reply(200, "OK", "{\"ok\":false,\"running\":false}"); return;
+                }
+                /* ★★ 12-10 THE LINE-IN LEVEL (tef_level.h) — answered by the process that RUNS the TEF (the page asks /r/<serial>):
+                 *  tef-level (GET: card, protection, notes, the auto setup's progress + result) · tef-autolevel (POST ?act=start|
+                 *  cancel: the AUTO SETUP's FM scan) · tef-guard (POST ?on=0|1: AUDIO CLIPPING PROTECTION, live; Save keeps it). */
+                if (!isPost && what == "tef-level") {
+                    std::string j;
+                    if (!LocalSdrShim::instance().tefLevelJson(j)) j = "{\"running\":false}";
+                    reply(200, "OK", j); return;
+                }
+                if (isPost && what == "tef-autolevel") {
+                    const bool start = arg("act") == "start";
+                    const std::string why = LocalSdrShim::instance().tefAutoLevel(start, arg("ranges"));
+                    LOGI("admin: TEF AUTO SETUP %s by %s%s%s", start ? "start" : "cancel", ip.c_str(), why.empty() ? "" : " \xe2\x80\x94 ", why.c_str());
+                    reply(200, "OK", std::string("{\"ok\":") + (why.empty() ? "true" : "false") + ",\"running\":" + (LocalSdrShim::instance().isTef() ? "true" : "false")
+                                    + (why.empty() ? "" : ",\"why\":\"" + jsonEscape(why) + "\"") + "}"); return;
+                }
+                if (isPost && what == "tef-cardlevel") {
+                    std::string j;
+                    if (LocalSdrShim::instance().tefCardLevel(arg("spec"), j)) { reply(200, "OK", j); return; }
+                    reply(200, "OK", tefonboard::audioTestJson(arg("spec"), 0.3, false)); return;
+                }
+                if (isPost && what == "tef-guard") {
+                    const bool ok = LocalSdrShim::instance().tefGuardOn(arg("on") == "1");
+                    reply(200, "OK", std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"running\":" + (ok ? "true" : "false") + "}"); return;
                 }
                 if (isPost && what == "tef-tune") {
                     // ★★ step 3: the running TEF tunes itself; otherwise the onboarding's own XDR session (refused while held)
@@ -49673,6 +50244,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!hotplugRun.load()) break;
                 if (stopping.load()) continue;
                 dxTick();
+                /* ★★ 12-10 (Stuart: "the server health and time limit cards are missing on the TEF screen") — the HEALTH
+                 *  pill's sampler ran only in the hotplug loop, which a TEF never starts, so a TEF server sent no `health`
+                 *  at all (probed: the Air sends it, the rig never did). Battery too, for a laptop host. */
+                LocalSdrShim::instance().batteryTick();
+                LocalSdrShim::instance().healthTick();
             }
         });
     }
@@ -51426,6 +52002,7 @@ bool LocalSdrShim::tefInputNow(const std::string& spec, const std::string& input
     { const auto& c = p->tefSrc->config(); mixer = (c.audio == spec) ? c.mixer : std::string(); }
     std::string why;
     const bool ok = p->tefSrc->switchAudio(spec, input, mixer, why);
+    p->tefLevelReprobe();   // ★★ 12-10 the new card's capture volume, found on its first block
     json = std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"running\":true,\"device\":\"" + Impl::jsonEscape(p->tefSrc->audioDescription())
          + "\"" + (ok ? "" : ",\"why\":\"" + Impl::jsonEscape(why) + "\"") + "}";
     return true;
@@ -51469,6 +52046,45 @@ bool LocalSdrShim::tefTuneNow(long khz, std::string& json) {
     return true;
 #else
     (void)khz; (void)json; return false;
+#endif
+}
+bool LocalSdrShim::tefLevelJson(std::string& json) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return false;
+    json = p->tefLevelJson();
+    return true;
+#else
+    (void)json; return false;
+#endif
+}
+std::string LocalSdrShim::tefAutoLevel(bool start, const std::string& ranges) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return "this receiver is not running yet \xe2\x80\x94 Save radio settings first, then run the AUTO SETUP";
+    if (start) return p->tefLevelScanStart(ranges);
+    if (g_fmScanActive.load()) g_fmScanCancel.store(true);
+    return "";
+#else
+    (void)start; (void)ranges; return "this build has no TEF support";
+#endif
+}
+bool LocalSdrShim::tefCardLevel(const std::string& spec, std::string& json) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return false;
+    int mine = tefonboard::cardOf(p->tefSrc->config().audio);
+    if (mine < 0) mine = tefonboard::cardOf(p->tefSrc->audioDescription());
+    if (mine < 0 || tefonboard::cardOf(spec) != mine) return false;
+    return tefTapJson(0.4, false, json);
+#else
+    (void)spec; (void)json; return false;
+#endif
+}
+bool LocalSdrShim::tefGuardOn(bool on) {
+#if VIBE_HAVE_TEF
+    if (!p || !p->useTef()) return false;
+    p->tefGuardSet(on);
+    return true;
+#else
+    (void)on; return false;
 #endif
 }
 bool LocalSdrShim::tefTapJson(double secs, bool wav, std::string& json) {

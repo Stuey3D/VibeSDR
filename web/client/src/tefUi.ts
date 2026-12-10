@@ -307,6 +307,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   (next rule) — ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS: iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours.
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
 //   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
+//   #tefView .tefSa[style*=none]~.tefRdsSec — ★★ 12-10 (Stuart: "a weird black gap … wasting space on taller phones") with the analyser
+//     hidden (layout(): not roomy) the RDS block FILLS the column down to the deck — more rows, no gap; its height follows the window only
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
@@ -326,6 +328,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:none;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px)}
 #tefView .tefLogo[hidden]{display:block;visibility:hidden}
+#tefView .tefSa[style*=none]~.tefRdsSec{flex-grow:1}
 
 #tefView .tefRdsSec:has(.tefProg:not([hidden])) .tefLogo{height:clamp(90px,9vw,150px)}
 #tefView .tefRdsSec .tefRds{flex:1;align-self:stretch;overflow-y:auto;min-height:0;align-content:start}
@@ -354,7 +357,7 @@ function btn(label: string, on: () => void, title?: string): HTMLButtonElement {
 
 let ui: {
   logo: HTMLImageElement; why: HTMLElement;
-  rdsGrid: HTMLElement;
+  rdsGrid: HTMLElement; rdsSec: HTMLElement;
 } | null = null;
 
 function build(parent: HTMLElement) {
@@ -374,10 +377,12 @@ function build(parent: HTMLElement) {
   rdsSec.append(rdsGrid, logo);
   root.append(dial, sa, why, rdsSec);
   parent.appendChild(root);
-  ui = { logo, why, rdsGrid };
+  ui = { logo, why, rdsGrid, rdsSec };
   tefLogoWant = '';   // a new <img>: the next paint loads it
   wireDial(dial);
   window.addEventListener('resize', layout);
+  mqShort?.addEventListener?.('change', placeRds);
+  placeRds();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) startLoop(); });
 }
 
@@ -410,6 +415,20 @@ function fitAboveDeck() {
 /** ★ The analyser needs a desktop-sized WINDOW (width and height) — dropped where there is no room. ★★ 12-08 KEPT OFF PHONES
  *  on purpose (Stuart: with it, a phone has to scroll to reach the advanced RDS). Where it shows it FLEXES into the space
  *  the rest leaves, so a desktop window holds it all on one page. */
+/* ★★ 12-10 (Stuart) A SHORT, WIDE WINDOW — a phone on its side, or a desktop browser made tiny: the details panel no longer
+ *  sits under the dial (you could not scroll down to it: every touch landed on the dial and RETUNED). The dial keeps centre
+ *  stage, and the RDS block lives in a side card — the edge dock the server-health pill and the map's chips use, its tab
+ *  wearing the RDS mark. Open, it slides over the dial; › or a flick tucks it back to the tab. Tucked by default.
+ *  The window decides, never the device: a taller window puts the block back under the dial. */
+const mqShort = typeof matchMedia === 'function' ? matchMedia('(max-height:500px) and (min-aspect-ratio:4/3)') : null;
+/* ★★ 12-10 (Stuart) and THE SERVER BOX: the health chips + the guaranteed time, which sat over the dial's top right (or
+ *  under the view, unseen) — a small boxed SERVER section in the RDS block's dead space (desktop, phone portrait), bottom
+ *  right opposite the RDS card on a short window. Both in the TEF-only chunk lazy/tefRdsDock.ts. */
+const tefDock = lazyModule(() => import('./lazy/tefRdsDock'), "the TEF screen's cards");
+function placeRds() {
+  if (root && ui) tefDock.need(placeRds)?.place(root, ui.rdsSec, !!mqShort?.matches);
+}
+
 function layout() {
   fitAboveDeck();
   // ★ 12-08 (Stuart: maximised the window, then "the whole layout shifted" on the next tune) — the deck settles into its new
@@ -594,7 +613,17 @@ const mqPhone = typeof matchMedia === 'function' ? matchMedia('(max-width:640px)
 const tefMq = lazyModule(() => import('./lazy/tefMarquee'), 'the RDS ticker');
 const scrollLong = (g: HTMLElement) => { if (mqPhone?.matches) tefMq.need(renderRds)?.scrollLong(g, el); };
 
+/* ★★ 12-10 (Stuart, phone video): the details panel SNAPPED BACK TO THE TOP a second after you scrolled it to PI / PTY / ECC.
+ *  Every RDS update empties the grid and rebuilds it, and the phone ticker (scrollLong) measures the half-built grid — a
+ *  layout with only the PS / RT rows, so the browser clamps the panel's scroll to 0. Keep the reader where they were. */
 function renderRds() {
+  if (!ui) return;
+  const g = ui.rdsGrid, top = g.scrollTop;
+  renderRdsRows();
+  g.scrollTop = top;
+}
+
+function renderRdsRows() {
   if (!ui || !st) return;
   const g = ui.rdsGrid;
   g.textContent = '';
@@ -984,7 +1013,7 @@ export function tefApplyCaps(c: unknown, h: TefHost, parent: HTMLElement | null)
   const next = parseTefCaps(c);
   if (!next) {
     if (caps) {
-      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); syncColourRows(false); root?.remove(); root = null; ui = null;
+      caps = null; st = null; rds = null; document.body.classList.remove('tef', 'tefAm'); syncColourRows(false); tefDock.now()?.release(); root?.remove(); root = null; ui = null;
       const c = document.getElementById('tefCtls'); if (c) { c.hidden = true; c.textContent = ''; }
       ctlKey = '';
       const rd = document.getElementById('mAmSync'); if (rd) { rd.textContent = ''; rd.hidden = true; syncReads(); }

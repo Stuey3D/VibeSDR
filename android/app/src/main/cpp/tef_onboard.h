@@ -92,6 +92,55 @@ inline std::string heldBy(const std::string& dev) {
 #endif
 }
 
+/** ★★ 12-10 BRLTTY TAKES THE TEF (Ubuntu/Debian desktops): the braille-display daemon's udev rule claims every CH340
+ *  (1a86:7523) — it opens the "display", the ESP32 resets, and the port disappears or re-enumerates under VibeServer. Seen
+ *  as: a CH340 on the USB bus with no /dev/ttyUSB* of its own, while a brltty process runs. Read-only: /sys and /proc. */
+inline bool brlttyHoldsCh340() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    bool brltty = false;
+    if (DIR* d = ::opendir("/proc")) {
+        while (dirent* e = ::readdir(d)) {
+            if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+            std::string c = slurp(std::string("/proc/") + e->d_name + "/comm", 64);
+            while (!c.empty() && (c.back() == '\n' || c.back() == ' ')) c.pop_back();
+            if (c == "brltty") { brltty = true; break; }
+        }
+        ::closedir(d);
+    }
+    if (!brltty) return false;
+    bool ch340 = false;
+    if (DIR* d = ::opendir("/sys/bus/usb/devices")) {
+        while (dirent* e = ::readdir(d)) {
+            if (e->d_name[0] == '.') continue;
+            const std::string b = std::string("/sys/bus/usb/devices/") + e->d_name;
+            auto rd = [&](const char* f) { std::string v = slurp(b + "/" + f, 16); while (!v.empty() && (v.back() == '\n' || v.back() == ' ')) v.pop_back(); return v; };
+            if (rd("idVendor") == "1a86" && rd("idProduct") == "7523") { ch340 = true; break; }
+        }
+        ::closedir(d);
+    }
+    if (!ch340) return false;
+    // a CH340 that HAS its tty is working: brltty let it go (or never wanted it)
+    if (DIR* d = ::opendir("/sys/class/tty")) {
+        bool has = false;
+        while (dirent* e = ::readdir(d)) {
+            if (std::strncmp(e->d_name, "ttyUSB", 6) != 0) continue;
+            std::string dev = realPath(std::string("/sys/class/tty/") + e->d_name + "/device");
+            for (int up = 0; up < 3 && !dev.empty() && !has; ++up) {
+                std::string v = slurp(dev + "/idVendor", 16);
+                while (!v.empty() && (v.back() == '\n' || v.back() == ' ')) v.pop_back();
+                if (!v.empty()) { has = v == "1a86"; break; }
+                dev = dev.substr(0, dev.find_last_of('/'));
+            }
+        }
+        ::closedir(d);
+        if (has) return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 /** The USB serial devices, as JSON: [{path, byId, vid, pid, chip, product, held}]. Nothing is opened. */
 inline std::string listPortsJson() {
     struct P { std::string path, byId, vid, pid, product, held; };
@@ -155,7 +204,7 @@ inline std::string listPortsJson() {
         for (const auto& p : ports) if (::stat(p.path.c_str(), &sb) == 0) { for (int i = 0; i < n; ++i) if (gs[i] == sb.st_gid) dialout = true; if (::getegid() == sb.st_gid) dialout = true; }
         if (ports.empty()) dialout = true;
     }
-    j += std::string("],\"canOpen\":") + (dialout ? "true" : "false") + "}";
+    j += std::string("],\"canOpen\":") + (dialout ? "true" : "false") + (brlttyHoldsCh340() ? ",\"brltty\":true" : "") + "}";
 #else
     j += "],\"canOpen\":true}";
 #endif
@@ -563,6 +612,88 @@ inline void mixerApplySaved(int card, const std::string& saved) {
         p = e + 1;
     }
 }
+/* ★★ 12-10 THE CAPTURE VOLUME, IN dB — what the AUTO SETUP sets and the CLIPPING PROTECTION steps (tef_level.h). One
+ *  element: "Capture Volume" where the card has it, else the first "… Capture Volume" with a dB scale (a USB card's "Mic
+ *  Capture Volume"). Only a LINEAR dB scale (DB_SCALE / DB_MINMAX) counts: without one a raw step means nothing in dB, and
+ *  neither the auto level nor the protection is offered on that card (no dead controls — AGENTS.md). */
+struct CapCtl {
+    bool ok = false;
+    std::string name, why;
+    long raw = 0, min = 0, max = 0;
+    double dbMin = 0, dbMax = 0;
+    double stepDb() const { return max > min ? (dbMax - dbMin) / (double)(max - min) : 0.0; }
+    double dbAt(long r) const { return dbMin + (double)(r - min) * stepDb(); }
+    long rawFor(double db) const {
+        const double s = stepDb();
+        if (!(s > 0)) return raw;
+        return std::max(min, std::min(max, min + (long)std::lround((db - dbMin) / s)));
+    }
+};
+/** "alsa:hw:2,0" or a capture's description ("ALSA hw:2,0 …") → 2; −1 if neither names a card. */
+inline int cardOf(const std::string& specOrDesc) {
+    size_t at = specOrDesc.find("hw:");
+    int c = -1;
+    if (at != std::string::npos && std::sscanf(specOrDesc.c_str() + at + 3, "%d", &c) == 1 && c >= 0 && c < 32) return c;
+    return -1;
+}
+inline bool captureFind(int card, CapCtl& out) {
+    out = CapCtl{};
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (card < 0) { out.why = "the input is not an ALSA sound card"; return false; }
+    AlsaCtl ctl(card);
+    if (!ctl.ok()) { out.why = "the card's control device could not be opened (the audio group?)"; return false; }
+    CapCtl best; int bestRank = 99;
+    bool anyCapture = false;
+    for (const auto& id : ctl.ids()) {
+        const std::string n = AlsaCtl::nameOf(id);
+        if (n.find("Capture Volume") == std::string::npos || id.iface != SNDRV_CTL_ELEM_IFACE_MIXER || id.index != 0) continue;
+        snd_ctl_elem_info in;
+        if (!ctl.info(id, in) || !(in.access & SNDRV_CTL_ELEM_ACCESS_WRITE) || in.type != SNDRV_CTL_ELEM_TYPE_INTEGER) continue;
+        anyCapture = true;
+        alignas(snd_ctl_tlv) unsigned char buf[sizeof(snd_ctl_tlv) + 64 * sizeof(unsigned)];
+        snd_ctl_tlv* t = (snd_ctl_tlv*)buf; std::memset(buf, 0, sizeof buf);
+        t->numid = in.id.numid; t->length = 64 * sizeof(unsigned);
+        if (::ioctl(ctl.fd, SNDRV_CTL_IOCTL_TLV_READ, t) != 0) continue;
+        const unsigned* d = t->tlv;
+        if (d[0] == 0 /* CONTAINER */ && d[1] >= 16) d += 2;   // one item inside a container
+        const long lo = in.value.integer.min, hi = in.value.integer.max;
+        double a = NAN, b = NAN;
+        if (d[0] == 1) { a = (int)d[2] / 100.0; b = a + (hi - lo) * (int)(d[3] & 0xFFFF) / 100.0; }
+        else if (d[0] == 4 || d[0] == 5) { a = (int)d[2] / 100.0; b = (int)d[3] / 100.0; }
+        if (!std::isfinite(a) || !std::isfinite(b) || hi <= lo || b <= a) continue;
+        snd_ctl_elem_value v; std::memset(&v, 0, sizeof v); v.id = id;
+        if (::ioctl(ctl.fd, SNDRV_CTL_IOCTL_ELEM_READ, &v) != 0) continue;
+        const int rank = n == "Capture Volume" ? 0 : 1;
+        if (rank >= bestRank) continue;
+        bestRank = rank;
+        best.ok = true; best.name = n; best.min = lo; best.max = hi; best.dbMin = a; best.dbMax = b; best.raw = v.value.integer.value[0];
+    }
+    if (best.ok) { out = best; return true; }
+    out.why = anyCapture ? "this card's capture level has no dB scale" : "this card has no capture level to set";
+    return false;
+#else
+    (void)card; out.why = "only on a Linux server's ALSA sound card"; return false;
+#endif
+}
+/** "Name=value;…" with `name` set to `value` (added if missing) — the radio's tefMixer after the level moved. */
+inline std::string mixerWith(const std::string& saved, const std::string& name, long value) {
+    std::string out; bool done = false;
+    size_t p = 0;
+    while (p < saved.size()) {
+        size_t e = saved.find(';', p); if (e == std::string::npos) e = saved.size();
+        const std::string kv = saved.substr(p, e - p);
+        const size_t eq = kv.find('=');
+        if (!kv.empty()) {
+            if (!out.empty()) out += ";";
+            if (eq != std::string::npos && kv.substr(0, eq) == name) { out += name + "=" + std::to_string(value); done = true; }
+            else out += kv;
+        }
+        p = e + 1;
+    }
+    if (!done) { if (!out.empty()) out += ";"; out += name + "=" + std::to_string(value); }
+    return out;
+}
+
 /** Before a TEF's capture starts: its chosen input (selector + line defaults), then the owner's saved levels. */
 inline void prepareCapture(const std::string& spec, const std::string& input, const std::string& saved) {
     int c = -1, d = 0;

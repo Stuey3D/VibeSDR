@@ -263,6 +263,11 @@ struct FmHit {
     float    snrDb = 0;        // over the hop's noise floor
     bool     pilot = false;    // ★ the 19 kHz stereo pilot locked at the end of the dwell — a real FM station, RDS or not
     bool     quiet = false;    // ★ b103: the receiver's own quieting test said a carrier is there (a TEF: sustained level + low USN)
+    /** ★★ 12-10 THE TEF's WEAK-SIGNAL PATH (tef_weak.h, Stuart 12-09): a channel clearly above its OWN floor, programme
+     *  heard in the noise, seen again on a later sweep and — beside a strong station — CLEARED by the spillover check
+     *  (symmetry + the strong ↔ candidate hop). Logged without RDS as UNIDENTIFIED; the skirt rule does not re-judge it
+     *  (the hop already did, with the audio). */
+    bool     cleared = false;
 };
 struct DabHit {
     int      block = -1;       // index into vibedab::kBandIII
@@ -310,6 +315,7 @@ struct Entry {
     std::vector<std::string> psVariants;
     int64_t  listenCounted = 0;           // ★ 12-08 when a LISTENER's hearing last counted (runtime only — noteListenerFm)
     bool     stereo = false;              // ★ a pilot was locked when it was heard (shown for a station with no RDS)
+    bool     unid = false;                // ★★ 12-10 found by the TEF's weak-signal path: no RDS, UNIDENTIFIED — named by ear
     // DAB
     int      block = -1;
     std::string blockName;
@@ -440,7 +446,7 @@ public:
              *  (a hi-fi tuner's stop level; well above a strong local's skirt). The image / intermod checks below apply as
              *  to any station. A frequency that already has an RDS station logged is not filed again without RDS. */
             const bool rds = fmConfirmed(h.groups, h.psComplete) && h.pi != 0;
-            const bool noRds = !rds && (h.pilot || h.quiet || h.snrDb >= kFmNoRdsMonoSnr);
+            const bool noRds = !rds && (h.pilot || h.quiet || h.cleared || h.snrDb >= kFmNoRdsMonoSnr);
             if (!rds && !noRds) continue;
             if (noRds && hasRdsAt(h.khz)) continue;
             const uint16_t pi = rds ? h.pi : 0;
@@ -455,7 +461,7 @@ public:
                 e.dcKhz = dcKhz; e.halfKhz = std::max(dcKhz - loKhz, hiKhz - dcKhz);
                 std::string mirror = !iqImages_ ? std::string()
                     : rds ? mirrorOf(h, hits, dcKhz, rasterKhz) : mirrorByLevel(h, hits, dcKhz, rasterKhz);
-                if (mirror.empty()) mirror = spillOf(h, hits, near);
+                if (mirror.empty() && !(h.cleared && !rds)) mirror = spillOf(h, hits, near);   // ★★ 12-10 cleared by the audio
                 const std::string why = !mirror.empty() ? mirror : suspectWhy(h.khz, pi, dcKhz, e.halfKhz, rasterKhz);
                 // ★ A mirror heard IN THIS VERY VISIT (the same PI, far weaker, on the other side of the DC) is an image
                 //   whatever the class — the bootstrap included, so a new server's first day does not log its locals twice.
@@ -468,6 +474,7 @@ public:
             } else id = it->second;
             Entry& e = entries_[id];
             if (h.pilot) e.stereo = true;
+            if (!rds && h.cleared) e.unid = true;
             e.dcKhz = dcKhz; e.halfKhz = std::max(dcKhz - loKhz, hiKhz - dcKhz); rasterKhz_ = rasterKhz;
             const std::string ps = trimRight(h.ps);
             /* ★ ONLY A WHOLE PS IS A NAME (2026-11-04: an interrupted dwell logged "FR INT" for "FR INTER"). A half-built PS is
@@ -686,6 +693,7 @@ public:
         char b[160];
         if (!e.dab) {
             std::snprintf(b, sizeof b, ",\"freqKhz\":%d,\"pi\":\"%04X\",\"rds\":%s,\"stereo\":%s", e.khz, e.pi, e.pi ? "true" : "false", e.stereo ? "true" : "false"); j += b;
+            if (e.unid && !e.pi) j += ",\"unid\":true";   // ★★ 12-10 the TEF's weak-signal path: unidentified, name it by ear
             // ★ which FM range (kFmRanges) — the views show OIRT's 30 kHz channels to two decimals (69.80)
             if (const int ri = fmRangeOf(e.khz); ri >= 0) j += std::string(",\"range\":\"") + kFmRanges[ri].id + "\"";
             j += ",\"ps\":\"" + esc(e.psLast) + "\",\"psVariants\":[";
@@ -792,6 +800,7 @@ public:
                 std::snprintf(b, sizeof b, "{\"id\":%d,\"band\":\"FM\",\"class\":\"dx\",\"freqKhz\":%d,\"range\":\"%s\",\"pi\":\"%04X\",\"rds\":%s,\"ps\":\"",
                               e->id, e->khz, ri >= 0 ? kFmRanges[ri].id : "fm", e->pi, e->pi ? "true" : "false");
                 j += std::string(n ? "," : "") + b + esc(e->psLast) + "\"";
+                if (e->unid && !e->pi) j += ",\"unid\":true";
             } else {
                 std::snprintf(b, sizeof b, "{\"id\":%d,\"band\":\"DAB\",\"class\":\"dx\",\"freqKhz\":%d,\"block\":\"%s\",\"eid\":\"%04X\",\"ensemble\":\"",
                               e->id, e->khz, esc(e->blockName).c_str(), (unsigned)e->eid);
@@ -867,8 +876,8 @@ public:
             first = false;
             j += entryJson(e, true);
             j.pop_back();   // reopen the object for the private fields
-            std::snprintf(b, sizeof b, ",\"khz\":%d,\"piN\":%u,\"st\":%d,\"dc\":%d,\"hw\":%d,\"blk\":%d,\"eidN\":%u,\"tm\":%d,\"ts\":%d,\"lastSweep\":%u,\"mv\":%u,\"buckets\":[",
-                          e.khz, e.pi, e.stereo ? 1 : 0, e.dcKhz, e.halfKhz, e.block, e.eid, e.tiiMain, e.tiiSub, e.lastSweep, e.missedVisits);
+            std::snprintf(b, sizeof b, ",\"khz\":%d,\"piN\":%u,\"st\":%d,\"dc\":%d,\"hw\":%d,\"blk\":%d,\"eidN\":%u,\"tm\":%d,\"ts\":%d,\"lastSweep\":%u,\"mv\":%u,\"un\":%d,\"buckets\":[",
+                          e.khz, e.pi, e.stereo ? 1 : 0, e.dcKhz, e.halfKhz, e.block, e.eid, e.tiiMain, e.tiiSub, e.lastSweep, e.missedVisits, e.unid ? 1 : 0);
             j += b;
             bool fb = true;
             for (int i = 0; i < kBuckets; ++i) {
@@ -915,6 +924,7 @@ public:
                 e.dcKhz = (int)num(o, "dc", 0); e.halfKhz = (int)num(o, "hw", 0);
                 e.psLast = o.str("ps");
                 e.stereo = num(o, "st", 0) != 0;
+                e.unid = num(o, "un", 0) != 0;
                 if (const Json* pv = o.get("psVariants"); pv && pv->kind == Json::Arr)
                     for (const auto& s : pv->a) if (s.kind == Json::Str && (int)e.psVariants.size() < kMaxVariants) e.psVariants.push_back(s.s);
                 e.block = (int)num(o, "blk", -1); e.blockName = o.str("block"); e.eid = (uint32_t)num(o, "eidN", 0);
@@ -1335,6 +1345,7 @@ private:
         const std::vector<FmHit> none;
         for (const auto& h : older) {
             const bool rds = fmConfirmed(h.groups, h.psComplete) && h.pi != 0;
+            if (!rds && h.cleared) continue;   // ★★ 12-10 the spillover check already heard it
             const std::string w = spillOf(h, none, &newer);
             if (w.empty()) continue;
             auto it = byKey_.find(fmKey(rds ? h.pi : 0, h.khz));

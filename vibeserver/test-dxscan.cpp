@@ -644,6 +644,32 @@ int main() {
         ok(n == 100 && bj.size() < 16000, "bounded: at most 100 on the dial (" + std::to_string(n) + ", " + std::to_string(bj.size()) + " bytes)");
     }
 
+    std::printf("── 12-10 the TEF's weak-signal path: CLEARED catches are logged UNIDENTIFIED; an uncleared one never ──\n");
+    {
+        Log log(T0);
+        const int64_t t = T0 + 30 * 3600;   // past the learning day
+        log.setNoImages(t);
+        FmHit heart = fm(96600, 0xC363, "HEART   ", 8, true, 62, 60, true);
+        // 96.7 heard beside Heart, cleared by the hop (tef_weak.h decide): logged, the skirt rule does not re-judge it
+        FmHit lab = fm(96700, 0, "", 0, false, 9, 9 - 0.5f, false); lab.cleared = true;
+        // 96.5: a weak no-RDS reading beside Heart that nothing cleared — never filed
+        FmHit skirt = fm(96500, 0, "", 0, false, 9, 9 - 0.5f, false);
+        log.commitFm(95500, 97400, 96450, 100, { heart, lab, skirt }, t);
+        const Entry* e = log.findKey(fmKey(0, 96700));
+        ok(e != nullptr && e->unid && e->cls != Cls::Suspect, "★ a CLEARED catch beside Heart is logged, unidentified, not a Suspect");
+        ok(log.findKey(fmKey(0, 96500)) == nullptr, "★★★ an uncleared weak reading beside Heart is NOT logged (fail closed)");
+        const std::string j = e ? log.entryJson(*e, false) : "";
+        ok(j.find("\"unid\":true") != std::string::npos && j.find("\"rds\":false") != std::string::npos, "the API says unid, rds false");
+        ok(log.dialJson(t).find("\"unid\":true") != std::string::npos, "…and so does the dial's list (its DX-colour tick)");
+        Log back(T0);
+        ok(back.fromFileJson(log.toFileJson()) && back.findKey(fmKey(0, 96700)) && back.findKey(fmKey(0, 96700))->unid, "unid survives a save and load");
+        // the next hop's markSpill leaves a cleared catch alone
+        std::vector<FmHit> older{ lab }, newer{ heart };
+        ok(log.markSpill(older, newer) == 0 && log.findKey(fmKey(0, 96700))->cls != Cls::Suspect, "markSpill leaves a cleared catch alone");
+        // an RDS name later folds it into the named station
+        log.commitFm(95500, 97400, 96450, 100, { heart, fm(96700, 0xC5AB, "RADIOLAB", 8, true, 12, 11, false) }, t + 3600);
+        ok(log.findKey(fmKey(0, 96700)) == nullptr && log.findKey(fmKey(0xC5AB, 96700)) != nullptr, "RDS heard later: it becomes the named station, one row");
+    }
     std::printf("── 103-2 a figure that is not a number never costs the log (the TEF's, Beast 12-07) ──\n");
     {
         Log log(T0);

@@ -25,6 +25,9 @@ export interface DxEntry {
   /** ★ FM: false for a station logged WITHOUT RDS (PI 0000 — Stuart: "include non RDS stations like a digital HiFi
    *  tuner doing a scan"); stereo = its pilot locked. Absent on an older server (then judged by the PI). */
   rds?: boolean; stereo?: boolean;
+  /** ★★ 12-10 FM, a TEF: found by the weak-signal path (programme heard in the noise, cleared of a strong neighbour's
+   *  splatter, seen on more than one sweep) — a station with NO RDS that nobody has named. Never a made-up name. */
+  unid?: boolean;
   /** ★ FM: which of the scanner's ranges (V12 2026-11-16) — 'oirt' 65.8–74 (30 kHz raster), 'ext' 76–87.5 (Japan / the
    *  Dutch pirates, 50 kHz), 'fm' 87.5–108. Absent on an older server (which only scanned 87.5–108). */
   range?: 'oirt' | 'ext' | 'fm';
@@ -94,7 +97,7 @@ export function dxWhere(e: DxEntry): string {
 export function dxNoRds(e: DxEntry): boolean { return e.band === 'FM' && (e.rds === false || e.pi === '0000'); }
 export function dxTitle(e: DxEntry): string {
   // ★ An encoder-default PS ("* RDS *") is shown as received, labelled "(No Station Name)" — psPlaceholder.ts (12-03)
-  if (e.band === 'FM') return psDisplay(e.ps) || (dxNoRds(e) ? 'No RDS' : `PI ${e.pi}`);
+  if (e.band === 'FM') return psDisplay(e.ps) || (dxNoRds(e) ? (e.unid ? 'Unidentified' : 'No RDS') : `PI ${e.pi}`);
   return (e.ensemble || '').trim() || `EId ${e.eid}`;
 }
 /** "PS seen: …" — every PS the station sent, placeholders labelled as in the title; '' when it sent only one. */
@@ -118,7 +121,7 @@ export function dxTags(e: DxEntry): string[] {
 /** The row's second line: identity, how often, when. */
 export function dxSubline(e: DxEntry, now = Date.now() / 1000): string {
   const id = e.band === 'FM'
-    ? (dxNoRds(e) ? (e.stereo ? 'stereo · no RDS' : 'mono · no RDS')
+    ? (dxNoRds(e) ? (e.unid ? 'no RDS · heard in the noise' : e.stereo ? 'stereo · no RDS' : 'mono · no RDS')
        : [`PI ${e.pi}`, e.psVariants && e.psVariants.length > 1 ? `${e.psVariants.length} PS` : ''].filter(Boolean).join(' · '))
     : [`EId ${e.eid}`, e.services && e.services.length ? `${e.services.length} service${e.services.length === 1 ? '' : 's'}` : '',
        e.tii ? `TII ${e.tii.main}/${e.tii.sub}` : ''].filter(Boolean).join(' · ');
@@ -128,9 +131,11 @@ export function dxSubline(e: DxEntry, now = Date.now() / 1000): string {
   const snr = `peak ${Math.round(e.peakSnrDb)} dB`;
   return [id, heard, snr, `last ${dxWhen(e.lastHeard, now)}`].join(' · ');
 }
-/** Why it is greyed (a Suspect) — the server's own words. */
+/** Why it is greyed (a Suspect) — the server's own words. ★★ 12-10 an UNIDENTIFIED catch asks to be named by ear. */
 export function dxSuspectLine(e: DxEntry): string {
-  return e.class === 'suspect' && e.suspectWhy ? `Possibly not a real station: ${e.suspectWhy}` : '';
+  if (e.class === 'suspect' && e.suspectWhy) return `Possibly not a real station: ${e.suspectWhy}`;
+  if (e.unid && dxNoRds(e)) return 'No RDS, heard in the noise: listen, and if you know it, bookmark it by name.';
+  return '';
 }
 
 /** What tapping an entry tunes: FM → frequency + WFM; DAB → the block's first service (the block alone when it named none). */

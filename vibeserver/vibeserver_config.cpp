@@ -770,6 +770,11 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     S("tefInput", r.tefInput); S("tefMixer", r.tefMixer);
     if (r.tefInput.size() > 64) r.tefInput.clear();
     if (r.tefMixer.size() > 600) r.tefMixer.clear();
+    S("tefLevelMode", r.tefLevelMode); S("tefLevelCal", r.tefLevelCal); B("tefClipGuard", r.tefClipGuard);   // ★★ 12-10
+    if (r.tefLevelMode != "auto" && r.tefLevelMode != "manual") r.tefLevelMode.clear();
+    if (r.tefLevelCal.size() > 400) r.tefLevelCal.clear();
+    S("tefLevelRanges", r.tefLevelRanges);   // ★★ 12-10 the auto setup's own ranges
+    if (r.tefLevelRanges.size() > 32 || r.tefLevelRanges.find_first_not_of("abcdefghijklmnopqrstuvwxyz,") != std::string::npos) r.tefLevelRanges.clear();
     if (r.tefPort.size() > 200) r.tefPort.clear();
     if (r.tefAudio.size() > 200) r.tefAudio.clear();
     I("idleKickMin", r.idleKickMin);
@@ -870,6 +875,8 @@ std::string radioToJson(const RadioConfig& r) {
     S("adsbFeed", r.adsbFeed);                 // ★★ V12 beta96 — see the reader
     S("beastIn", r.beastIn);                   // ★★ V12 beta96 — see the reader
     S("tefPort", r.tefPort); S("tefAudio", r.tefAudio); N("tefDeemph", r.tefDeemph); N("tefAgc", r.tefAgc); S("tefInput", r.tefInput); S("tefMixer", r.tefMixer);   // ★★ driver "tef" — see the reader
+    S("tefLevelMode", r.tefLevelMode); S("tefLevelCal", r.tefLevelCal); B("tefClipGuard", r.tefClipGuard);   // ★★ 12-10
+    S("tefLevelRanges", r.tefLevelRanges);
     N("idleKickMin", r.idleKickMin);
     N("dabScanLabels", r.dabScanLabels);
     N("dabOwnStation", r.dabOwnStation);
@@ -1778,6 +1785,14 @@ bool loadServerOrBackup(const std::string& path, ServerConfig& cfg, std::string&
     std::string e2;
     if (good(path + ".bak", cfg, e2)) { usedBackup = true; err.clear(); return true; }
     return false;
+}
+
+void tefLevelFromPatch(const std::string& patch, RadioConfig& r) {
+    std::string t; bool b = false;
+    if (getStr(patch, "tefMixer", t) && t.size() <= 600) r.tefMixer = t;
+    if (getStr(patch, "tefLevelMode", t) && (t == "auto" || t == "manual" || t.empty())) r.tefLevelMode = t;
+    if (getStr(patch, "tefLevelCal", t) && t.size() <= 400) r.tefLevelCal = t;
+    if (getBool(patch, "tefClipGuard", b)) r.tefClipGuard = b;
 }
 
 } // namespace vsconfig

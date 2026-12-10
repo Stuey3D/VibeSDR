@@ -19,6 +19,13 @@
  *   draws into its own slot only.
  */
 
+import { scrollLong } from './tefMarquee';
+/** ★★ 12-10 (Stuart: "only the radiotext scrolls and not the radiodns info") — tefUi starts the phone ticker right after its
+ *  redraw, BEFORE this row is put back (the observer runs after), so the row only ever got the ellipsis. It runs the
+ *  same ticker on itself once it is in place — the radiotext's pace and phasing (tefMarquee). */
+const phone = typeof matchMedia === 'function' ? matchMedia('(max-width:640px)') : null;
+const mk = (tag: 'span', cls: string, text?: string): HTMLElement => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
+
 interface Prog { pi: number; img: string; text: string }
 
 /** Hosts measured (2026-12-08) to serve the same image over https: the BBC's RadioVIS CDN and Global's slideshow host. */
@@ -121,9 +128,13 @@ function place(): void {
       row.append(k, rowV);
     }
     const t = show ? cur!.text : '\u00a0';
-    if (rowV && rowV.textContent !== t) rowV.textContent = t;
+    if (rowV && rowV.dataset.t !== t) { rowV.dataset.t = t; rowV.textContent = t; rowV.style.textOverflow = ''; }   // ★ dataset: the ticker rewrites the text
     row.style.visibility = show ? '' : 'hidden';
     if (after.nextElementSibling !== row) after.after(row);   // ★ only a move re-triggers the observer, and then this is a no-op
+    if (show && phone?.matches) scrollLong(grid as HTMLElement, mk);
+    /* ★ 12-10 (Stuart: "a weird stuck bounce") not phone-width: plain text, as the radiotext row is. A ticker made while the
+     *  window was narrow stayed in this KEPT row, re-inserted (restarted) on every RDS update — rocking in place, and wrapping */
+    else if (rowV?.querySelector('.mq')) { rowV.textContent = t; rowV.style.textOverflow = ''; }
   }
   // ── the image ──
   if (!img) return;

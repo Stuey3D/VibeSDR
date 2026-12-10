@@ -423,6 +423,10 @@ flags_for() {
     test-afc)              echo "-O2" ;;
     # ★★ 12-08 the TEF band snapshot (vibe_tef_band.h): raster, scan + listener readings, settle/refresh/EMA, JSON. Fast.
     test-tef-band)         echo "-O2" ;;
+    # ★★ 12-10 a TEF's line-in level (tef_level.h): the auto setup's sum (average at −6 dBFS, loudest under the ceiling, the
+    #    ceiling winning, Stuart's FLEX FM band) and the clipping protection's state machine on simulated peaks. Fast.
+    test-tef-level)        echo "-O2" ;;
+    test-tef-weak)         echo "-O2" ;;
     # ★★ V12 beta79 the R820T's tuning step out of the capture (test-pll-iq): a tone through the modelled tune, the capture
     #    cleaner, the one mix pass and a listener's channel lands within 1 Hz; DC; phase across a retune; the gate; the cost.
     test-pll-iq)           echo "-O2" ;;
