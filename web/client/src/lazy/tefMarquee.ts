@@ -18,11 +18,20 @@ export function scrollLong(g: HTMLElement, el: (tag: 'span', cls: string, text?:
   const now = performance.now(), seen = new Set<string>();
   for (const d of g.querySelectorAll<HTMLElement>('.np')) {
     const v = d.querySelector<HTMLElement>('.v'), row = d.querySelector('.k')?.textContent ?? '';
+    /* ★ 12-10 already circling — the RadioDNS row, which tefRadioVis keeps and RE-INSERTS after every redraw (an element put
+     *  back restarts its animation): set its phase again from when it began, so it carries on instead of jumping back */
+    const sp = v?.querySelector<HTMLElement>('.mq');
+    if (sp) {
+      const dur = parseFloat(sp.style.getPropertyValue('--mq-t')) || 1, s0 = Number(sp.dataset.s0) || now;
+      sp.style.setProperty('--mq-o', `${(-(((now - s0) / 1000) % dur)).toFixed(2)}s`);
+      seen.add(row); continue;
+    }
     if (!v || v.scrollWidth - v.clientWidth <= 4) continue;
     const t = v.textContent ?? '';
     seen.add(row);
     if (!start.has(row)) start.set(row, now);
     const span = el('span', 'mq', t + '\u00a0\u00a0\u2022\u00a0\u00a0');
+    span.dataset.s0 = String(start.get(row));
     v.textContent = ''; v.style.textOverflow = 'clip'; v.append(span);
     const shift = span.offsetWidth, dur = shift / 42;   // one copy + gap = one revolution, ~42 px/s (the VTS's pace)
     span.append(t);
