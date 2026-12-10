@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <vector>
 
@@ -120,7 +121,17 @@ static bool envOn() {
 bool enabled() { return envOn() && !g_failed.load(std::memory_order_relaxed); }
 void fail(const char* why) {
     bool was = false;
-    if (g_failed.compare_exchange_strong(was, true)) GLOG("FAILED (%s) — the CPU path from now on, for the half-band and the FFT", why);
+    if (!g_failed.compare_exchange_strong(was, true)) return;
+    GLOG("FAILED (%s) — the CPU path from now on, for the half-band and the FFT", why);
+    /* ★ 12-10 and beside the config too: the log ring rolls over in ~2 h, and the Air's 07:30–14:40 fallback left no
+     *  trace by the time anyone looked. gpu-front.failed = when and why, overwritten each run that fails. */
+    if (const char* h = std::getenv("HOME")) {
+        std::string f = std::string(h) + "/Library/Application Support/VibeServer/gpu-front.failed";
+        if (FILE* fp = std::fopen(f.c_str(), "w")) {
+            const time_t t = ::time(nullptr); char ts[32]; std::strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+            std::fprintf(fp, "%s %s\n", ts, why); std::fclose(fp);
+        }
+    }
 }
 
 static bool init() {
@@ -154,6 +165,7 @@ static bool init() {
         if (!g_q) { fail("no command queue"); return; }
         g_ready = true;
         GLOG("ON: %s — RX888 half-band + channelizer forward FFT on the GPU (VIBE_GPU_FRONT=1)", g_dev.name.UTF8String);
+        if (const char* h = std::getenv("HOME")) ::unlink((std::string(h) + "/Library/Application Support/VibeServer/gpu-front.failed").c_str());   // a fresh run: last run's failure no longer applies
     } });
     return g_ready && !g_failed.load();
 }
@@ -164,7 +176,22 @@ static bool commitAndWait(id<MTLCommandBuffer> cb, const char* what) {
     [cb addCompletedHandler:^(id<MTLCommandBuffer>) { dispatch_semaphore_signal(sem); }];
     [cb commit];
     if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)kTimeoutMs * 1000000LL)) != 0) {
-        char m[96]; std::snprintf(m, sizeof m, "%s: command buffer not done in %d ms", what, kTimeoutMs); fail(m); return false;
+        /* ★★ 12-10 A LATE BUFFER IS A STRIKE, NOT A FAILURE. One late buffer (a macOS scheduling hiccup, not a GPU
+         *  fault — the Air logged no GPU hang or error) used to switch the GPU off for the rest of the run: Stuart found
+         *  it on the CPU at 14:40 after a perfect night. Now: keep waiting for it (its data is still good) up to
+         *  kHangMs; a real hang, an error, or kStrikes late buffers inside a minute = the GPU is unusable → the CPU. */
+        const double t0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)kHangMs * 1000000LL)) != 0) {
+            char m[96]; std::snprintf(m, sizeof m, "%s: command buffer not done in %d ms (hung)", what, kTimeoutMs + kHangMs); fail(m); return false;
+        }
+        static std::mutex sm; static double first = 0; static int strikes = 0;
+        std::lock_guard<std::mutex> lk(sm);
+        if (strikes == 0 || t0 - first > 60.0) { first = t0; strikes = 0; }
+        ++strikes;
+        GLOG("%s: a command buffer took over %d ms — late %d of %d allowed in a minute, the GPU stays on", what, kTimeoutMs, strikes, kStrikes);
+        if (strikes >= kStrikes) {
+            char m[96]; std::snprintf(m, sizeof m, "%s: %d command buffers over %d ms inside a minute", what, strikes, kTimeoutMs); fail(m); return false;
+        }
     }
     if (cb.status != MTLCommandBufferStatusCompleted) {
         char m[160]; std::snprintf(m, sizeof m, "%s: command buffer error %s", what, cb.error ? cb.error.description.UTF8String : "?");

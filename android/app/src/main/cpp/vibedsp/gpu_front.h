@@ -8,7 +8,7 @@
 //    shared (unified) memory, so every consumer (listeners, background cuts, wide row, voice skimmer) reads them in place,
 //    as before, on the CPU — the per-channel extracts (and so the causal delay of 60495ce81) are UNCHANGED.
 // ★★ With it on, the CPU workers it replaces are NOT created (rx888 converter slices, vibe-dsp-fftN), so their cores idle.
-// ★★ Any Metal failure (no device, pipeline, command-buffer error, or a command buffer not done in kTimeoutMs) = the CPU
+// ★★ Any Metal failure (no device, pipeline, command-buffer error, a command buffer hung for 2 s, or 5 over kTimeoutMs in a minute) = the CPU
 //    path from then on, for both stages, logged once. The wait is a blocking semaphore (completion handler), never a spin.
 #pragma once
 #include <cstdint>
@@ -20,7 +20,9 @@ namespace vibe { namespace rx888dsp { struct Stats; } }
 namespace vibedsp {
 namespace gpufront {
 
-constexpr int kTimeoutMs = 60;   // a command buffer later than this = the GPU is unusable now: the CPU from here on
+constexpr int kTimeoutMs = 60;   // a command buffer later than this = a STRIKE (logged); the data is still waited for
+constexpr int kHangMs = 2000;    // ...up to this much longer: not done by then = hung → the CPU from here on
+constexpr int kStrikes = 5;      // this many late buffers inside a minute = the GPU is too slow now → the CPU from here on
 
 #if defined(VIBE_GPU_FRONT_BUILD)
 /** VIBE_GPU_FRONT=1 and Metal not (yet) failed. Cheap (cached env + one atomic). */
