@@ -959,6 +959,16 @@ static double rtlActualRate(double rate) {
     return real;
 }
 
+/** ★★★ 12-10 THE MODEMS' DECODER TAP (Stuart: "any data decoders DRM included treat the same and take from the RAW IQ —
+ *  we found that these all ended up with significant gains in sensitivity"): half-width of the FLAT tap each IQ modem
+ *  reads, cut before the listener's passband filter. DRM ±10 kHz: every spectrum occupancy (4.5 … 20 kHz) whole, its outer
+ *  carriers never on a filter edge. M17 / DV ±6.25 kHz: the 12.5 kHz channel they were given before, flat. 0 = none. */
+static double modemTapHalfHz(const std::string& mode) {
+    if (mode == "drm") return 10000.0;
+    if (mode == "m17" || mode == "dvsig") return 6250.0;
+    return 0.0;
+}
+
 int fftSizeForRate(double rate) {
     double want = rate / 75.0;
     int s = 4096;
@@ -11698,6 +11708,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         uint64_t drmSentVer = 0;
         double drmAtHz = 0;                         // ★ the dial `drm` was built for — a new receiver only when it moves
         std::atomic<bool> drmOn{false};             // ★ for the health watch, which must not take mtx (see there)
+        /** ★★★ 12-10 THE MODEMS ON THE DECODER TAP (Stuart: "any data decoders DRM included … take from the RAW IQ"): DRM,
+         *  M17 and DV read the pipeline's decoder tap — flat, cut BEFORE this listener's passband filter — instead of the
+         *  channel IQ, whose filter edge sat on DRM's outer carriers. Set in clientRetune; read by the IQ callbacks. */
+        bool modemTap = false;
         std::atomic<uint64_t> drmDropped{0};
         std::atomic<bool> drmPsRaw{false};          // ★ Stuart 12-03: this listener hears an out-of-spec PS station RAW (drm_ps)
         /** ★ V12 FreeDV: this listener's FreeDV receiver while their mode is "freedv" (vibe_freedv.h) — created/destroyed
@@ -12712,9 +12726,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     static void clientIqCb(void* ctx, const cf32* x, int n, double rateHz) {
         auto* c = (ClientDsp*)ctx;
         if (!c) return;
-        if (c->drm) c->drm->feedIq(x, n, rateHz);
-        if (c->m17) c->m17->feedIq(x, n, rateHz);   // ★ V12 M17: a copy into its queue (vibe_m17.h)
-        if (c->dv) c->dv->feedIq(x, n, rateHz);     // ★ V12 DV signalling likewise (vibe_dvsig.h)
+        if (!c->modemTap) {   // ★★★ 12-10 on the decoder tap instead (clientDecIqCb) — see ClientDsp::modemTap
+            if (c->drm) c->drm->feedIq(x, n, rateHz);
+            if (c->m17) c->m17->feedIq(x, n, rateHz);   // ★ V12 M17: a copy into its queue (vibe_m17.h)
+            if (c->dv) c->dv->feedIq(x, n, rateHz);     // ★ V12 DV signalling likewise (vibe_dvsig.h)
+        }
         if (c->satOn && c->owner) c->owner->satFeedClient(c, x, n, rateHz);   // ★ V12 sat Doppler: the FLL's residual
         // ★ V12 tone ID: one bool when the listener is not on NFM (and nothing left to clear)
         if ((c->toneWant || !c->toneSent.empty()) && c->owner) c->owner->toneFeedClient(c, x, n, rateHz);
@@ -12729,6 +12745,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  filter — to their host's packet decoder (DecoderHost::feedChannelIq, wide). */
     static void clientDecIqCb(void* ctx, const cf32* x, int n, double rateHz) {
         auto* c = (ClientDsp*)ctx;
+        if (c && c->modemTap) {   // ★★★ 12-10 the modems' flat tap — no host decoder holds it (clientRetune)
+            if (c->drm) c->drm->feedIq(x, n, rateHz);
+            if (c->m17) c->m17->feedIq(x, n, rateHz);
+            if (c->dv) c->dv->feedIq(x, n, rateHz);
+            return;
+        }
         if (c && c->owner) c->owner->decoders_.feedDecTapSession(c->session, x, n, rateHz);
     }
     /** ★ The {"type":"tone"} message — the label is our own fixed text ("CTCSS 88.5 Hz", "DCS 023N (= 047I)"), no
@@ -13115,7 +13137,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  pipeline rebuilt for any reason comes back with it. */
         // ★★★ b101 or the HF data decoders' flat ±3.2 kHz (HFDL, DSC MF/HF, SITOR-A — vibe_hf_iq.h): no wider channel than
         //     chanBinsFor's 24 kHz floor already gives, so only packet widens it
-        const DecoderHost::TapWant tapW = decoders_.sessionDecoderTap(c->session);
+        DecoderHost::TapWant tapW = decoders_.sessionDecoderTap(c->session);
+        // ★★★ 12-10 a modem (DRM / M17 / DV) takes the flat decoder tap when no decoder of the host already holds it
+        { const double mh = modemTapHalfHz(c->mode);
+          c->modemTap = tapW.hz <= 0 && mh > 0;
+          if (c->modemTap) tapW = DecoderHost::TapWant{ mh, true }; }
         const bool pktTap = tapW.hz > 0 && !tapW.flat;
         if (pktTap) want = std::max(want, chanBinsFor(16000.0));
         std::lock_guard<std::mutex> lk(c->mtx);
