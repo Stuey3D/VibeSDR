@@ -1,0 +1,117 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, NativeEventEmitter, NativeModules, Platform, View, type LayoutChangeEvent } from 'react-native';
+import { Canvas, Picture, Skia, createPicture, matchFont, type SkPicture } from '@shopify/react-native-skia';
+import { useSharedValue } from 'react-native-reanimated';
+import {
+  SA_BANDS, SA_LABELS, SA_SEGS, LV_SEGS, LV_FLOOR, LV_TOP, hifiInit, hifiStep, saLit, saCap, lvLit, lvCap, segRgb, capRgb,
+} from '../utils/hifiAnalyser';
+
+/**
+ * HifiAnalyser — ★★ 12-10 THE TEF SCREEN'S HI-FI SPECTRUM ANALYSER + L/R METERS on the app (the web's tefUi drawSa, rule for rule —
+ * feedback_tef_screen_vintage_hifi: "the big analyser + VU + dial ARE the appeal"; never shrunk). One row of L / R level
+ * segments meeting in the middle, then two banks (LEFT, RIGHT) of 15 third-octave columns × 22 VFD segments, palette
+ * coloured from 30 % up with dim ghosts for the unlit ones and peak-hold caps in the palette's top colour.
+ * ★ Drawn as ONE Skia picture per frame into a shared value — the screen never re-renders for it. Native measures only
+ *   while this is mounted, the app in the foreground (setAudioAnalyser).
+ */
+interface Props {
+  height: number;
+  /** the waterfall palette (256 × RGBA) — the web's segColour; null = the ink */
+  lut: Uint8Array | null;
+  /** the dial's ink 'r,g,b' (labels; segments without a palette) */
+  ink: string;
+}
+type Bands = { l?: number[]; r?: number[]; pl?: number; pr?: number };
+
+const FONT = matchFont({ fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 10, fontWeight: '600' });
+
+export default function HifiAnalyser({ height, lut, ink }: Props) {
+  const [w, setW] = useState(0);
+  const pic = useSharedValue<SkPicture | null>(null);
+  const st = useRef(hifiInit());
+  const latest = useRef<Bands | null>(null);
+  const live = useRef({ w: 0, h: height, lut, ink });
+  live.current = { w, h: height, lut, ink };
+  const inkRgb = useMemo(() => ink.split(',').map((x) => Number(x) || 0) as [number, number, number], [ink]);
+  const inkRef = useRef(inkRgb); inkRef.current = inkRgb;
+
+  useEffect(() => {
+    const mod = NativeModules.VibePowerModule as { setAudioAnalyser?: (on: boolean) => void } | undefined;
+    if (!mod?.setAudioAnalyser) return;
+    const em = new NativeEventEmitter(NativeModules.VibePowerModule);
+    const sub = em.addListener('VibeAudioBands', (b: Bands) => { latest.current = b; });
+    const set = (on: boolean) => mod.setAudioAnalyser!(on);
+    set(AppState.currentState === 'active');
+    const app = AppState.addEventListener('change', (s) => set(s === 'active'));
+    // ~30 fps: the ballistics fall even when no new measure arrives (the web's rAF loop)
+    const t = setInterval(() => {
+      const { w: W, h: H, lut: L } = live.current;
+      if (!W || AppState.currentState !== 'active') return;
+      const b = latest.current; latest.current = null;
+      const bands: [number[], number[]] | null = b?.l && b?.r ? [b.l, b.r] : null;
+      hifiStep(st.current, bands, bands ? [b!.pl ?? -200, b!.pr ?? -200] : null, Date.now());
+      pic.value = draw(st.current, W, H, L, inkRef.current);
+    }, 33);
+    return () => { clearInterval(t); sub.remove(); app.remove(); set(false); };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <View style={{ height }} onLayout={(e: LayoutChangeEvent) => setW(Math.round(e.nativeEvent.layout.width))}
+          accessibilityLabel="Audio spectrum analyser and left / right level meters">
+      {w > 0 && (
+        <Canvas style={{ width: w, height }}>
+          <Picture picture={pic as never} />
+        </Canvas>
+      )}
+    </View>
+  );
+}
+
+function draw(s: ReturnType<typeof hifiInit>, w: number, h: number, lut: Uint8Array | null, ink: [number, number, number]): SkPicture {
+  return createPicture((c) => {
+    const p = Skia.Paint();
+    const fill = (rgb: [number, number, number], a: number) => { p.setColor(Skia.Color(`rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`)); return p; };
+    const gap = 24, labH = 18, lvTop = 3, lvRowH = 12;
+    const bankW = (w - gap - 16) / 2;
+    const lvSegW = bankW / LV_SEGS, lvFillW = Math.max(2, lvSegW * 0.72), lvScale = lvTop + lvRowH + 11;
+    const lvX = (ch: number, f: number) => (ch ? w - 8 - f * bankW : 8 + f * bankW);
+    const cap = capRgb(lut, ink);
+    const text = (t: string, x: number, y: number, a: number, align: 'l' | 'c' | 'r') => {
+      const tw = FONT ? FONT.measureText(t).width : t.length * 6;
+      const tx = align === 'l' ? x : align === 'r' ? x - tw : x - tw / 2;
+      if (FONT) c.drawText(t, tx, y, fill(ink, a), FONT);
+    };
+    for (let ch = 0; ch < 2; ch++) {
+      const lit = lvLit(s.lv[ch]), pseg = lvCap(s.lvPk[ch]);
+      const segX = (k: number) => (ch ? lvX(1, k / LV_SEGS) - lvFillW : lvX(0, k / LV_SEGS));
+      for (let k = 0; k < LV_SEGS; k++) {
+        c.drawRect(Skia.XYWHRect(segX(k), lvTop, lvFillW, lvRowH), fill(segRgb(k / (LV_SEGS - 1), lut, ink), k < lit ? 1 : 0.11));
+      }
+      if (pseg >= 0 && pseg >= lit - 1) c.drawRect(Skia.XYWHRect(segX(Math.min(LV_SEGS - 1, pseg)), lvTop, lvFillW, lvRowH), fill(cap, 1));
+      text(ch ? 'RIGHT' : 'LEFT', lvX(ch, 0), lvScale, 0.75, ch ? 'r' : 'l');
+      for (const d of [-36, -24, -12, -6]) text(String(d), lvX(ch, (d - LV_FLOOR) / (LV_TOP - LV_FLOOR)), lvScale, 0.55, 'c');
+    }
+    text('0', w / 2, lvScale, 0.55, 'c');
+    const n = SA_BANDS.length, colW = bankW / n, barW = Math.max(3, colW * 0.68);
+    const top = lvScale + 6, bottom = h - labH;
+    const segH = (bottom - top) / SA_SEGS, segFill = Math.max(1.5, segH * 0.72);
+    // ★ a phone's narrow columns: every 2nd / 3rd label, so they never overprint (the web shows this only ≥ 820 px wide)
+    const every = colW >= 22 ? 1 : colW >= 12 ? 2 : 3;
+    for (let ch = 0; ch < 2; ch++) {
+      const x0 = 8 + ch * (bankW + gap);
+      for (let i = 0; i < n; i++) {
+        const cx = x0 + i * colW + (colW - barW) / 2;
+        const lit = saLit(s.lvl[ch][i]), pSeg = saCap(s.pk[ch][i]);
+        for (let k = 0; k < SA_SEGS; k++) {
+          const y = bottom - (k + 1) * segH + (segH - segFill) / 2;
+          c.drawRect(Skia.XYWHRect(cx, y, barW, segFill), fill(segRgb(k / (SA_SEGS - 1), lut, ink), k < lit ? 1 : 0.11));
+        }
+        if (pSeg >= 0 && pSeg >= lit - 1) {
+          const y = bottom - (pSeg + 1) * segH + (segH - segFill) / 2;
+          c.drawRect(Skia.XYWHRect(cx, y, barW, segFill), fill(cap, 1));
+        }
+        if (i % every === 0) text(SA_LABELS[i], cx + barW / 2, h - 5, 0.6, 'c');
+      }
+    }
+  }, { width: w, height: h });
+}

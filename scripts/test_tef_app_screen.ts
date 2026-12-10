@@ -7,6 +7,7 @@
 import { parseTefLook, serialiseTefLook, TEF_LOOK_DEFAULT, lookRows, lookLabel, hexToRgbStr, barColour, barFloor } from '../src/utils/tefLook.ts';
 import { tefDialLayout, dxAgeHours, pointerAlpha, dialRowsFit, dialHeightFor } from '../src/utils/tefDialLayout.ts';
 import { tefDialList, tefDxStatusText } from '../src/utils/tefDial.ts';
+import { hifiInit, hifiStep, saLit, saCap, SA_FLOOR, SA_TOP, SA_SEGS } from '../src/utils/hifiAnalyser.ts';
 import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending } from '../src/utils/fmdxNr.ts';
 
 let fails = 0, passes = 0;
@@ -112,6 +113,23 @@ const ok = (name: string, cond: boolean, extra = '') => {
   const after1s = (() => { let r = 0; for (let i = 50; i < 55; i++) r = b.push(45, 96.3e6, i * 200); return r; })();
   ok('avg: a 30 dB jump moves it < 1/3 in a second', after1s - 8 < (fmdxSnrFromSig(45) - 8) / 3, after1s.toFixed(2));
   ok('send: half a dB or more', snrWorthSending(10, 10.6) && !snrWorthSending(10, 10.3) && snrWorthSending(NaN, 3) && !snrWorthSending(3, NaN));
+}
+
+// ── the hi-fi analyser's ballistics (the web's drawSa) ──
+{
+  const st = hifiInit();
+  const loud = Array(15).fill(SA_TOP);
+  hifiStep(st, [loud, loud], [0, 0], 1000);
+  ok('ana: fast attack — full scale in one frame', st.lvl[0][3] === SA_TOP && saLit(st.lvl[0][3]) === SA_SEGS);
+  const quiet = Array(15).fill(-200);
+  hifiStep(st, [quiet, quiet], [-200, -200], 1100);
+  ok('ana: falls, not drops', st.lvl[0][3] < SA_TOP && st.lvl[0][3] > SA_FLOOR);
+  for (let t = 1133; t <= 1600; t += 33) hifiStep(st, [quiet, quiet], [-200, -200], t);
+  ok('ana: full scale gone in ~0.45 s', st.lvl[0][3] === SA_FLOOR);
+  ok('ana: the peak cap still held under 0.9 s', st.pk[0][3] === SA_TOP && saCap(st.pk[0][3]) === SA_SEGS - 1);
+  for (let t = 1633; t <= 3200; t += 33) hifiStep(st, [quiet, quiet], [-200, -200], t);
+  ok('ana: then the cap falls too', st.pk[0][3] < SA_TOP);
+  ok('ana: the meters fall the same way', st.lv[0] === -48);
 }
 
 console.log(`${passes} passed, ${fails} failed`);

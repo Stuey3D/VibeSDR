@@ -533,6 +533,19 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
         VibeClientNr.enabled = enabled
     }
 
+    /** ★★ 12-10 NR on an FM-DX server's audio, run on the phone (VibeFmdxNr.kt — iOS: VibePowerModule.setFmdxNr). */
+    @ReactMethod
+    fun setFmdxNr(on: Boolean, strength: Double, adaptive: Boolean) {
+        val st = strength.toFloat().coerceIn(0f, 2f)
+        if (on && !VibeFmdxNr.on) VibeFmdxNr.resetWanted = true
+        VibeFmdxNr.strength = st; VibeFmdxNr.auto = adaptive; VibeFmdxNr.on = on && st > 0f
+    }
+    @ReactMethod
+    fun setFmdxNrSnr(db: Double) { VibeFmdxNr.snrDb = db.toFloat() }
+    /** ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser on / off (VibeAudioAnalyser.kt). */
+    @ReactMethod
+    fun setAudioAnalyser(on: Boolean) { VibeAudioAnalyser.on = on }
+
     /** ★★ b101 AGC NEW / OLD on a VibeServer shared tuner: apply the shelf the server sends with each frame (VibeClientNr). */
     @ReactMethod
     fun setVibeClientHiss(on: Boolean) { VibeClientNr.hissOn = on }

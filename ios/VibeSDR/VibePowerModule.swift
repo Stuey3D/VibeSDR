@@ -1,4 +1,5 @@
 import Foundation
+import Accelerate
 import AVFoundation
 import CoreLocation
 import MediaPlayer
@@ -111,7 +112,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
             "VibeLocalAudioText",
             // ★★★ b101 CLIENT NR: are the server's per-frame NR values arriving (and Adaptive's level on this phone)?
             //     src/services/clientNrMode.ts moves this listener's NR to the server when they are not.
-            "VibeClientNrState"]
+            "VibeClientNrState", "VibeFmdxNrState", "VibeAudioBands"]
   }
 
   override static func requiresMainQueueSetup() -> Bool { return false }
@@ -1235,8 +1236,133 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         }
       }
     }
+    fmdxNrRun(left, right, frames, Int32(rate.rounded()), stereo: channels == 2)
     guard let out = convertTo48k(inBuf) else { return }
     deliver(out)   // FM-DX (never decoded while paused — playFmdxPcm's guard)
+  }
+
+  /* ★★ 12-10 NR ON AN FM-DX SERVER'S AUDIO, ON THIS PHONE (Stuart 12-09 plan item 4). The server sends MP3 and no NR of its
+   *  own; this listener's NR runs here, on the decoded PCM before the 48 k convert — LINKED on the two ears (one gain for
+   *  both, so the stereo image is kept; a mono stream is one ear run alone and copied). ADAPTIVE follows the SNR JS works
+   *  out from the server's signal level (src/utils/fmdxNr.ts — averaged over ~4 s, reset on a retune), and VoiceNR's own
+   *  glide + dead band on top: the floor moves slowly or not at all, never pumps (feedback_nr_stable_never_pump).
+   *  audioQ only (settings hop onto it). Off = not a single call. */
+  private var fxNrOn = false
+  private var fxNrStrength: Float = 0
+  private var fxNrAuto = false
+  private var fxNrSnr: Float = -1
+  private var fxNrH: UnsafeMutableRawPointer? = nil
+  private var fxNrRate: Int32 = 0
+  private var fxNrReset = false
+  private var fxNrLiveAt: TimeInterval = 0
+  @objc func setFmdxNr(_ on: Bool, strength: NSNumber, adaptive: Bool) {
+    let st = max(0, min(2, strength.floatValue))
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      if on && !self.fxNrOn { self.fxNrReset = true }
+      self.fxNrOn = on && st > 0; self.fxNrStrength = st; self.fxNrAuto = adaptive
+      if !self.fxNrOn, let h = self.fxNrH { vibe_voicenr_destroy(h); self.fxNrH = nil }
+    }
+  }
+  /* ★★ 12-10 THE HI-FI ANALYSER on the app's TEF / FM-DX screen (the web's tefUi drawSa, which reads two AnalyserNodes:
+   *  fftSize 4096, no smoothing). What the listener hears (deliver: after the NR, before the mute), L and R: 15
+   *  third-octave bands (25 Hz – 16 kHz, Σ|X/N|² over each band's bins, Blackman window — the AnalyserNode's maths) and
+   *  each ear's sample peak, ~30 times a second → "VibeAudioBands" {l, r, pl, pr} in dB. JS does the ballistics and the
+   *  drawing (src/utils/hifiAnalyser.ts). Off (the screen not showing it) = not one sample copied. */
+  private var anaOn = false
+  private let anaN = 4096
+  private var anaL = [Float](repeating: 0, count: 4096)
+  private var anaR = [Float](repeating: 0, count: 4096)
+  private var anaPos = 0
+  private var anaSince = 0
+  private var anaPkL: Float = 0, anaPkR: Float = 0
+  private var anaWin = [Float]()
+  private var anaSetup: FFTSetup? = nil
+  @objc func setAudioAnalyser(_ on: Bool) {
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      self.anaOn = on
+      if !on { self.anaPos = 0; self.anaSince = 0; self.anaPkL = 0; self.anaPkR = 0 }
+    }
+  }
+  private func anaFeed(_ buf: AVAudioPCMBuffer) {
+    guard let ch = buf.floatChannelData else { return }
+    let n = Int(buf.frameLength), sr = buf.format.sampleRate
+    let l = ch[0], r = buf.format.channelCount > 1 ? ch[1] : ch[0]
+    for i in 0..<n {
+      let a = l[i], b = r[i]
+      anaL[anaPos] = a; anaR[anaPos] = b
+      anaPos = (anaPos + 1) & (anaN - 1)
+      let aa = abs(a), bb = abs(b)
+      if aa > anaPkL { anaPkL = aa }
+      if bb > anaPkR { anaPkR = bb }
+    }
+    anaSince += n
+    let every = Int(sr / 30)
+    guard anaSince >= every else { return }
+    anaSince = 0
+    let lb = anaBands(anaL, sr), rb = anaBands(anaR, sr)
+    let db = { (p: Float) -> Double in p > 0 ? Double(20 * log10(p)) : -200 }
+    let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR)]
+    anaPkL = 0; anaPkR = 0
+    DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
+  }
+  private static let anaCentres: [Double] = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000]
+  private func anaBands(_ ring: [Float], _ sr: Double) -> [Double] {
+    let n = anaN, half = n / 2, log2n = vDSP_Length(12)
+    if anaSetup == nil { anaSetup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) }
+    if anaWin.count != n { anaWin = [Float](repeating: 0, count: n); vDSP_blkman_window(&anaWin, vDSP_Length(n), 0) }
+    guard let setup = anaSetup else { return [] }
+    // oldest → newest, windowed
+    var x = [Float](repeating: 0, count: n)
+    for i in 0..<n { x[i] = ring[(anaPos + i) & (n - 1)] * anaWin[i] }
+    var re = [Float](repeating: 0, count: half), im = [Float](repeating: 0, count: half)
+    var pw = [Float](repeating: 0, count: half)
+    re.withUnsafeMutableBufferPointer { rp in
+      im.withUnsafeMutableBufferPointer { ip in
+        var sc = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+        x.withUnsafeBufferPointer { xp in
+          xp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) { vDSP_ctoz($0, 2, &sc, 1, vDSP_Length(half)) }
+        }
+        vDSP_fft_zrip(setup, &sc, 1, log2n, FFTDirection(FFT_FORWARD))
+        vDSP_zvmags(&sc, 1, &pw, 1, vDSP_Length(half))   // |X|² (zrip's own ×2 scale)
+      }
+    }
+    // zrip returns 2·X: |X/N|² = pw / (4 N²)
+    let k = 1.0 / (4.0 * Double(n) * Double(n))
+    let hzPerBin = sr / Double(n), third = pow(2.0, 1.0 / 3.0)
+    return VibePowerModule.anaCentres.map { c in
+      var b0 = max(1, Int(floor(c / third / hzPerBin))), b1 = min(half - 1, Int(ceil(c * third / hzPerBin)))
+      if b1 < b0 { b1 = b0 }
+      if b0 >= half { b0 = half - 1 }
+      var p = 0.0
+      for b in b0...b1 { p += Double(pw[b]) * k }
+      return p > 0 ? 10 * log10(p) : -200
+    }
+  }
+
+  @objc func setFmdxNrSnr(_ db: NSNumber) {
+    let v = db.floatValue
+    audioQ.async { [weak self] in self?.fxNrSnr = v }
+  }
+  private func fmdxNrRun(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int, _ sr: Int32, stereo: Bool) {
+    guard fxNrOn, n > 0 else { return }
+    if fxNrH == nil || fxNrRate != sr { if let h = fxNrH { vibe_voicenr_destroy(h) }; fxNrH = vibe_voicenr_create(sr); fxNrRate = sr }
+    guard let h = fxNrH else { return }
+    if fxNrReset { fxNrReset = false; vibe_voicenr_reset(h) }
+    // ★ the AM-band music hint stays OFF — as on a VibeServer TEF's FM (amBroadcastMusic is AM-family only), so the NR on
+    //   the two FM screens is the same NR
+    vibe_voicenr_set_broadcast_hint(h, 0)
+    vibe_voicenr_set_auto(h, fxNrAuto ? 1 : 0)
+    if fxNrSnr >= 0 { vibe_voicenr_set_channel_snr(h, fxNrSnr) }
+    vibe_voicenr_set_strength(h, fxNrStrength)
+    if stereo { vibe_voicenr_process_linked(h, l, r, Int32(n)) }
+    else { vibe_voicenr_process(h, l, Int32(n)); memcpy(r, l, n * MemoryLayout<Float>.size) }
+    let now = ProcessInfo.processInfo.systemUptime
+    if fxNrAuto && now - fxNrLiveAt >= 0.5 {
+      fxNrLiveAt = now
+      sendEvent(withName: "VibeFmdxNrState", body: ["live": Double(vibe_voicenr_strength_in_use(h))])
+    }
   }
 
   /** Called from JS on app-foreground: instant zombie check instead of
@@ -2442,6 +2568,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
        buf.format.channelCount == 2, let chans = buf.floatChannelData {
       vibe_binaural_process_planar(binauralH, chans[0], chans[1], Int32(buf.frameLength), Int32(buf.format.sampleRate))
     }
+    if anaOn { anaFeed(buf) }   // ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser (only while it is on screen)
     if recArmed { writeRecording(buf) }
     if ringOn, let chans = buf.floatChannelData {
       recRing.append(left: chans[0], right: buf.format.channelCount > 1 ? chans[1] : nil, frames: Int(buf.frameLength))

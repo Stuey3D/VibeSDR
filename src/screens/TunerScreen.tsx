@@ -34,6 +34,7 @@ import RdsMark from '../components/RdsMark';
 import AnnunciatorLegend from '../components/AnnunciatorLegend';
 import AdvRdsReadout from '../components/AdvRdsReadout';
 import TefServerBox from '../components/TefServerBox';
+import HifiAnalyser from '../components/HifiAnalyser';
 import type { Health, HealthLevel } from '../components/HealthPill';
 import { rgba } from '../constants/faceplate';
 import FreqModal from '../components/FreqModal';
@@ -80,6 +81,7 @@ import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefLiveEma, 
 import { tefDialList, tefDxStatusText, type TefDxEntry } from '../utils/tefDial';
 import { TEF_LOOK_KEY, TEF_LOOK_LEGACY_BAR_KEY, TEF_LOOK_DEFAULT, TEF_BAR_DEFAULT, parseTefLook, serialiseTefLook, hexToRgbStr, type TefLook, type TefDxShow } from '../utils/tefLook';
 import { dialHeightFor } from '../utils/tefDialLayout';
+import { FmdxSnrAverager, snrWorthSending } from '../utils/fmdxNr';
 import type { DialItem } from '../utils/tefDialLayout';
 import TefLookSheet from '../components/TefLookSheet';
 import ServersChip from '../components/ServersChip';
@@ -248,7 +250,7 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  missing"): a VibeServer TEF's AUDIO gets the web's NOISE rows — NR (the web's percent, level = % ÷ 5), ADAPTIVE, and
    *  the ELECTRIC NOTCH. On a TEF the server sends plain audio and the listener's own device runs these (flags kClientFx /
    *  kStereoOk, NR LINKED on the two ears); the client picks the route (clientNrMode.ts). One remembered choice for every
-   *  TEF (TEF_DSP_KEY). An FM-DX server has none of this — its sheet stays REC-only. */
+   *  TEF (TEF_DSP_KEY). ★★ 12-10 an FM-DX server: the same NR + Adaptive, run on this device on its MP3 audio (below). */
   const [tefNr, setTefNr] = useState(0);
   const [tefNrAuto, setTefNrAuto] = useState(false);
   const [tefMains, setTefMains] = useState<{ on: boolean; hz: 50 | 60 }>({ on: false, hz: 50 });
@@ -1185,6 +1187,8 @@ export default function TunerScreen({ route, navigation }: Props) {
     }).catch(() => {});
   }, []);
   const barLut = useMemo(() => (look.barMode === 'pal' ? getColorLUT(paletteName) : null), [look.barMode, paletteName]);
+  /** the analyser's segments are always the palette (the web's segColour) */
+  const anaLut = useMemo(() => getColorLUT(paletteName), [paletteName]);
   // ★ the footnote counts minutes: a tick a minute while bars show
   const [tefBandClock, setTefBandClock] = useState(0);
   useEffect(() => {
@@ -1695,6 +1699,25 @@ export default function TunerScreen({ route, navigation }: Props) {
     a?.setNrEnabled(tefNr > 0, nrStrengthOfLevel(tefNr), tefNr > 0 ? tefNrAuto : false);
     a?.setMainsNotch?.(tefMains.on, tefMains.hz);
   }, [vt, connected, tefNr, tefNrAuto, tefMains, tefAdapter]);
+  /* ★★ 12-10 AN FM-DX SERVER: the same NR rows, run on THIS device on the server's MP3 audio (VibePowerModule.setFmdxNr /
+   *  VibeFmdxNr.kt) — the listener's one NR choice for the FM screens (TEF_DSP_KEY). Adaptive follows the SNR worked out
+   *  from the server's signal level (fmdxNr.ts: the server's own TEF rule, averaged ~4 s, afresh on a retune). The native
+   *  call exists only in a build that has it — no row is offered without it (AGENTS.md: never a dead control). */
+  const fmdxNrNative = useMemo(() => {
+    const m = VibePowerModule as unknown as { setFmdxNr?: (on: boolean, s: number, a: boolean) => void; setFmdxNrSnr?: (db: number) => void } | null;
+    return m && typeof m.setFmdxNr === 'function' ? m : null;
+  }, []);
+  useEffect(() => {
+    if (vt || !fmdxNrNative) return;
+    fmdxNrNative.setFmdxNr!(tefNr > 0, nrStrengthOfLevel(tefNr), tefNr > 0 && tefNrAuto);
+  }, [vt, fmdxNrNative, tefNr, tefNrAuto]);
+  useEffect(() => () => { if (!vt) fmdxNrNative?.setFmdxNr?.(false, 0, false); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const fmdxSnr = useRef({ avg: new FmdxSnrAverager(), sent: NaN });
+  useEffect(() => {
+    if (vt || !fmdxNrNative || !(tefNr > 0 && tefNrAuto) || !st) return;
+    const v = fmdxSnr.current.avg.push(st.sig, st.freqHz, Date.now());
+    if (snrWorthSending(fmdxSnr.current.sent, v)) { fmdxSnr.current.sent = v; fmdxNrNative.setFmdxNrSnr?.(v); }
+  }, [vt, fmdxNrNative, tefNr, tefNrAuto, st]);
   const saveTefDsp = useCallback((o: { nr: number; auto: boolean; mains: boolean; hz: 50 | 60 }) => {
     AsyncStorage.setItem(TEF_DSP_KEY, JSON.stringify(o)).catch(() => {});
   }, []);
@@ -1865,6 +1888,8 @@ export default function TunerScreen({ route, navigation }: Props) {
                                                   Math.max(lay.dialH, Math.floor((scrollBox.h || 600) * 0.5))));
   /** how far the content under the dial steps in so the tucked tab (EDGE_TAB_W at the window's edge) never covers it */
   const chipInset = Math.max(0, EDGE_TAB_W + 4 - padL);
+  /** the analyser's height: the web flexes 150–340 px — a phone 150, a tablet / Mac window more */
+  const anaH = Math.round(Math.max(150, Math.min(340, (scrollBox.h || 600) * 0.24)));
   const cs = lay.cardScale;
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
 
@@ -1999,6 +2024,9 @@ export default function TunerScreen({ route, navigation }: Props) {
         </View>
         {/* ★★ 12-10 everything under the dial steps clear of the SERVERS chip's edge tab (it sits at the dial's foot) */}
         <View style={{ marginLeft: chipInset, gap: 12 }}>
+        {/* ★★ 12-10 THE HI-FI ANALYSER + L/R METERS (the web's, under the dial — Stuart: the vintage hi-fi IS the appeal; never
+            shrunk): what you hear, palette coloured, on both FM screens */}
+        {connected && !paused && <HifiAnalyser height={anaH} lut={anaLut} ink={lookRgb(look.dial) ?? dialInk ?? '0,230,0'} />}
         {/* ★★ 12-08 the snapshot's footnote: how old the DX scan is, or the time it was made once an hour old */}
         {/* ★ 12-10 the footnote is drawn inside the dial's strip now (the web's foot line) */}
 
@@ -2363,9 +2391,9 @@ export default function TunerScreen({ route, navigation }: Props) {
         onRecBuffer={setRecBufSeconds}
         /* ★★★ 103-2 a VibeServer TEF: the web's NOISE rows (NR % · Adaptive · Electric Notch) — FM-DX: none */
         localNR={tefNr}
-        onLocalNR={vt ? onTefNr : undefined}
+        onLocalNR={vt || fmdxNrNative ? onTefNr : undefined}
         nrAuto={tefNrAuto}
-        onNrAuto={vt ? onTefNrAuto : undefined}
+        onNrAuto={vt || fmdxNrNative ? onTefNrAuto : undefined}
         electricNotch={vt ? { on: tefMains.on, hz: tefMains.hz, onToggle: (on: boolean) => onTefMains({ on, hz: tefMains.hz }),
                               onHz: (hz: 50 | 60) => onTefMains({ on: tefMains.on, hz }) } : undefined}
         onRecordings={() => { setAudioSheetOpen(false); setRecordingsOpen(true); }}

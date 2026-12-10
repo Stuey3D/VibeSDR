@@ -273,6 +273,16 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     private val clientNr = VibeClientNr { fresh, live ->
         emitEvent("VibeClientNrState") { it.putBoolean("fresh", fresh); it.putDouble("live", live.toDouble()) }
     }
+    /** ★★ 12-10 NR on an FM-DX server's MP3 audio — the MP3 thread's only (VibeFmdxNr.kt). */
+    /** ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser (VibeAudioAnalyser.kt) — fed what the listener hears. */
+    private val analyser = VibeAudioAnalyser { l, r, pl, pr ->
+        emitEvent("VibeAudioBands") {
+            val la = com.facebook.react.bridge.Arguments.createArray(); l.forEach { v -> la.pushDouble(v) }
+            val ra = com.facebook.react.bridge.Arguments.createArray(); r.forEach { v -> ra.pushDouble(v) }
+            it.putArray("l", la); it.putArray("r", ra); it.putDouble("pl", pl); it.putDouble("pr", pr)
+        }
+    }
+    private val fmdxNr = VibeFmdxNr { live -> emitEvent("VibeFmdxNrState") { it.putDouble("live", live.toDouble()) } }
     private var dspBuf = FloatArray(0)
     @Volatile private var streamSr = 12_000   // latest packet-header rate
 
@@ -1531,6 +1541,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                         val n = info.size / 2
                         val shorts = ShortArray(n)
                         ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                        fmdxNr.process(shorts, mp3Ch, mp3Rate, SystemClock.elapsedRealtime())   // ★★ 12-10 this listener's NR
                         extQueue.offer(Triple(mp3Rate, mp3Ch, shorts))   // drop when full (backpressure)
                     }
                     c.releaseOutputBuffer(outIdx, false)
@@ -1627,6 +1638,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                             playPcm = dualOut
                         }
                         // ★ A track released under us (it should no longer happen) ends THIS writer, not the app.
+                        analyser.feedShorts(pcm, pcmN, pcmCh, item.first)   // ★★ 12-10 (a volatile read when off)
                         try { mine?.write(playPcm, 0, playN); if (gen == extGen) extWritten += (playN / myCh).toLong() }  // blocking = backpressure
                         catch (e: IllegalStateException) { Log.w(TAG, "ext AudioTrack gone mid-write: ${e.message}"); break }
                     }
@@ -2340,6 +2352,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                             val srcB = if (outN >= 0) binDecOut else pcm
                             val nB = if (outN >= 0) outN else pcm.size
                             val sCh = if (outN >= 0) 2 else trackChannels
+                            analyser.feedBytes(srcB, nB, sCh, trackRate)   // ★★ 12-10 this server as heard, before the pair's mix
                             val n = nB / 2
                             if (decDualIn.size < n) decDualIn = ShortArray(n)
                             ByteBuffer.wrap(srcB, 0, nB).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(decDualIn, 0, n)
@@ -2349,6 +2362,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                             track?.write(decDualOut, 0, w)                    // blocking = backpressure
                             trackWritten += (w / 2).toLong()
                         } else if (!muted) {
+                            if (outN >= 0) analyser.feedBytes(binDecOut, outN, 2, trackRate)                  // ★★ 12-10
+                            else analyser.feedBytes(pcm, pcm.size, trackChannels.coerceAtLeast(1), trackRate)
                             if (outN >= 0) track?.write(binDecOut, 0, outN)  // blocking = backpressure
                             else track?.write(pcm, 0, pcm.size)              // blocking = backpressure
                             trackWritten += ((if (outN >= 0) outN else pcm.size) / (2 * trackOutChannels.coerceAtLeast(1))).toLong()
