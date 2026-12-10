@@ -74,6 +74,21 @@ public:
         }
         return out;
     }
+    /** ★ The programme of the blocks that STARTED in [t0, t1) — one stretch the scan listened to (the DX Log's hop:
+     *  strong and candidate alternating on one clock). `start` = the first block's start time (the stretch's own clock). */
+    std::vector<float> pcmBetween(double t0, double t1, int& rate, double& start) const {
+        rate = rate_; start = -1;
+        std::vector<float> out;
+        size_t at = 0;
+        for (const auto& seg : pcmT_) {
+            if (seg.first >= t0 && seg.first < t1) {
+                if (start < 0) start = seg.first;
+                out.insert(out.end(), pcm_.begin() + (long)at, pcm_.begin() + (long)(at + (size_t)seg.second));
+            }
+            at += (size_t)seg.second;
+        }
+        return out;
+    }
     const std::deque<Block>& blocks() const { return blocks_; }
 
 private:

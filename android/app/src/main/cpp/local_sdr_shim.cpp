@@ -376,6 +376,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "tef_onboard.h"            // ★★ Setup's TEF onboarding: serial ports, the XDR probe, sound inputs, the level test
 #include "tef_level.h"              // ★★ 12-10 the auto setup's level sum + the audio clipping protection
 #include "tef_dwell_audio.h"        // ★★ 12-10 the audio during a TEF scan's dwell (auto level, DX Log checks)
+#include "tef_weak.h"               // ★★ 12-10 the TEF DX Log's weak-signal path: programme in the noise + the spillover hop
 #endif
 
 #define LOG_TAG "VibeLocalSDR"
@@ -27027,21 +27028,146 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         return plan;
     }
+    /* ══ ★★★ 12-10 THE TEF DX LOG's WEAK-SIGNAL PATH (Stuart 12-09, dxlog_no_rds_catches_plan.md; tef_weak.h) ═══════════════
+     *  After a hop's dwells, the channels that read CLEARLY ABOVE THEIR OWN FLOOR and were not already a station (no PI, no
+     *  quieting) are LISTENED to — the TEF's edge is a weak signal on an empty-looking channel (Radio LaB 97.1, 5.8 dBf,
+     *  never reached the old 10 dBf floor). Programme in the noise, on the 56 kHz filter beside a strong local; beside a
+     *  STRONG station, symmetry and then the strong ↔ candidate hop; seen on ≥ 2 sweeps; then logged UNIDENTIFIED, no RDS.
+     *  ★★★ FAIL CLOSED: beside a strong station nothing is logged unless the hop said "a different station".
+     *  The dx thread's alone (tefDxHop): no lock for the floors and sightings. The audio comes through tefTap_ — the
+     *  auto level's tap; the two never run together (the auto setup holds the DX Log off the dial). */
+    tefweak::FloorTable tefFloors_;
+    tefweak::Sightings tefSeen_;
+    /** Wait `ms`, or until cancelled. @return false = cancelled / stopping. */
+    bool tefNap(int ms, const std::atomic<bool>& cancel) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!cancel.load() && !stopping.load()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= until) return true;
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(until - now, std::chrono::milliseconds(25)));
+        }
+        return false;
+    }
+    /** A channel's level (dBf), quickly — the mirror for the symmetry test when the hop did not read it. NAN = no reading. */
+    double tefLevelAt(long khz, const std::atomic<bool>& cancel) {
+        std::string why;
+        if (!tefSrc || !tefSrc->tune(khz, why) || !tefNap(220, cancel)) return NAN;
+        double lv = 0; int n = 0;
+        for (int i = 0; i < 3; ++i) { const tef::TefState t = tefSrc->state(); if (t.khz == khz) { lv += t.level; ++n; } if (!tefNap(70, cancel)) return NAN; }
+        return n ? lv / n : NAN;
+    }
+    /** Tune `khz` and listen `secs` (after the retune settles). @return the stretch (t0 = its own clock); empty = cancelled. */
+    tefweak::Segment tefListen(long khz, double secs, const std::atomic<bool>& cancel, int& rate) {
+        tefweak::Segment sg;
+        std::string why;
+        if (!tefSrc || !tefSrc->tune(khz, why) || !tefNap(250, cancel)) return sg;   // ★ the retune and the capture's latency
+        const double from = nowSecs();
+        if (!tefNap((int)(secs * 1000), cancel)) return sg;
+        { std::lock_guard<std::mutex> lk(tefLvlMtx_); double st = -1; sg.x = tefTap_.pcmBetween(from, nowSecs(), rate, st); sg.t0 = st; }
+        return sg;
+    }
+    /** The weak checks of one hop. `levels`: every channel the hop read (khz → dBf); `isHit`: those already a station;
+     *  `near`: the strong neighbours just over the hop's edges. Accepted (and repeated) catches are appended to `hits`.
+     *  @return false = cancelled (the hop is thrown away, as any cut-short hop). */
+    bool tefWeakChecks(const std::map<int, double>& levels, const std::set<int>& isHit, const std::vector<vibe::dx::FmHit>& near,
+                       std::vector<vibe::dx::FmHit>& hits) {
+        using namespace tefweak;
+        const int64_t utc = (int64_t)time(nullptr);
+        std::map<int, double> nb = levels;   // the neighbours: this hop and the strong stations just over its edges
+        for (const auto& h : near) if (!nb.count(h.khz)) nb[h.khz] = h.levelDb;
+        struct Cand { int khz; double dbf, floor; };
+        std::vector<Cand> cands;
+        for (const auto& kv : levels) {
+            if (isHit.count(kv.first)) continue;
+            const double fl = tefFloors_.floorOrBand(kv.first);
+            if (std::isfinite(fl) && kv.second - fl >= kRiseDb) cands.push_back({ kv.first, kv.second, fl });
+            else tefFloors_.add(kv.first, kv.second);   // ★ an empty channel's reading is its floor
+        }
+        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.dbf - a.floor > b.dbf - b.floor; });
+        if ((int)cands.size() > kMaxChecksPerHop) cands.resize(kMaxChecksPerHop);   // ★ the scan's cost stays bounded (the rest wait for a later sweep)
+        if (cands.empty()) return true;
+        const int bwWas = tefSrc ? tefSrc->state().bwSet : 0;
+        bool narrowed = false;
+        struct Restore { Impl* s; bool& narrowed; int bw; ~Restore() {
+            if (narrowed && s->tefSrc) { std::string w; s->tefSrc->setBandwidth(bw, w); }
+            std::lock_guard<std::mutex> lk(s->tefLvlMtx_); s->tefTap_.disarm(); } } restore{ this, narrowed, bwWas };
+        for (const Cand& c : cands) {
+            const Neighbour n = strongest(c.khz, nb);
+            const Need need = needFor(c.dbf, n);
+            double mirror = NAN;
+            if (need != Need::None) {
+                const int m = 2 * n.khz - c.khz;
+                auto it = nb.find(m);
+                mirror = it != nb.end() ? it->second : tefLevelAt(m, dxCancel_);
+                if (dxCancel_.load() || stopping.load()) return false;
+                if (!std::isfinite(mirror) || c.dbf - mirror < kSymDb) {   // ★ its skirt: no need to listen
+                    LOGI("DX scanner (TEF weak): %.2f MHz %.1f dBf (floor %.1f) â symmetric about %.1f MHz (mirror %.1f dBf), not listened to",
+                         c.khz / 1e3, c.dbf, c.floor, n.khz / 1e3, mirror);
+                    continue;
+                }
+            }
+            // ★ the narrow filter beside a strong local (Radio LaB was only audible on 56 kHz)
+            const bool wantNarrow = n.known && n.dbf >= kStrongDbf && std::abs(n.khz - c.khz) <= kNarrowKhz;
+            if (wantNarrow != narrowed && tefSrc) { std::string w; if (tefSrc->setBandwidth(wantNarrow ? kNarrowHz : bwWas, w)) narrowed = wantNarrow; }
+            { std::lock_guard<std::mutex> lk(tefLvlMtx_); tefTap_.arm(12.0, true); }
+            int rate = 0;
+            const Segment heard = tefListen(c.khz, 3.0, dxCancel_, rate);
+            if (dxCancel_.load() || stopping.load()) return false;
+            const Programme prog = programmeIn(heard.x, rate);
+            Spill hop = Spill::NotRun;
+            std::string hopWhy;
+            if (prog.programme && need == Need::Hop) {
+                // ★★ the spillover hop: learn the strong station's beat, then strong ↔ candidate ~0.5 s each, five times
+                const Segment learn = tefListen(n.khz, 3.0, dxCancel_, rate);
+                std::vector<Segment> ss, cs;
+                for (int i = 0; i < 5 && !dxCancel_.load(); ++i) {
+                    ss.push_back(tefListen(n.khz, 0.5, dxCancel_, rate));
+                    cs.push_back(tefListen(c.khz, 0.5, dxCancel_, rate));
+                }
+                if (dxCancel_.load() || stopping.load()) return false;
+                const SpillCheck sc = spillCheck(learn, ss, cs, rate);
+                hop = sc.verdict; hopWhy = sc.why;
+            }
+            const Decision d = decide(c.dbf, c.floor, prog, n, mirror, hop);
+            if (!prog.programme) tefFloors_.add(c.khz, c.dbf);   // ★ heard nothing: an empty channel after all — its floor
+            int seen = 0;
+            if (d.log) seen = tefSeen_.see(c.khz, (uint32_t)(utc / kRepeatGapSec), utc);
+            LOGI("DX scanner (TEF weak): %.2f MHz %.1f dBf (floor %.1f)%s â %s%s%s%s",
+                 c.khz / 1e3, c.dbf, c.floor, narrowed ? " [56 kHz]" : "", d.log ? "PROGRAMME" : "not logged: ", d.why.c_str(),
+                 hopWhy.empty() ? "" : (" [hop: " + hopWhy + "]").c_str(),
+                 d.log ? (seen >= kRepeatSweeps ? " â LOGGED, unidentified" : " â seen once, logged on a later sweep") : "");
+            if (!d.log || seen < kRepeatSweeps) continue;
+            vibe::dx::FmHit f; f.khz = c.khz; f.pi = 0; f.levelDb = (float)c.dbf; f.snrDb = (float)(c.dbf - kTefFloorDbf);
+            f.cleared = true;
+            hits.push_back(f);
+        }
+        return true;
+    }
     void tefDxHop(const vibe::dx::Config& cfg, const std::vector<vibe::dx::FmHopPlan>& plan, const vibe::dx::Job& job) {
         if (job.index < 0 || job.index >= (int)plan.size()) return;
         const auto& hop = plan[(size_t)job.index];
         { std::lock_guard<std::mutex> lk(dxStatMtx_); char b[64]; std::snprintf(b, sizeof b, "FM %.1f\xe2\x80\x93%.1f MHz", hop.loHz / 1e6, hop.hiHz / 1e6); dxNow_ = b; }
         std::vector<vibe::dx::FmHit> hits;
+        std::map<int, double> levels;   // ★★ 12-10 every channel's reading, for the weak-signal path
+        std::set<int> isHit;
         for (long k = (long)std::lround(hop.loHz / 1e3); k <= (long)std::lround(hop.hiHz / 1e3); k += hop.rasterKhz) {
             if (dxCancel_.load() || stopping.load()) return;   // ★ cut short: thrown away, the cursor does not move
             TefDwellHit h;
-            if (!tefDwell(k, dxCancel_, h)) continue;
+            const bool got = tefDwell(k, dxCancel_, h);
+            if (h.khz == (int)k) levels[(int)k] = h.level;
+            if (!got) continue;
             if (!h.pi && !h.quiet) continue;   // ★ b103: a station has RDS or quiets the receiver — never the stereo flag alone (it sticks)
+            isHit.insert((int)k);
             vibe::dx::FmHit f; f.khz = h.khz; f.pi = h.pi; f.ps = h.ps; f.psComplete = h.psComplete; f.groups = h.groups;
             f.levelDb = (float)h.level; f.snrDb = (float)(h.level - kTefFloorDbf); f.pilot = h.stereo && !h.quiet; f.quiet = h.quiet;
             hits.push_back(f);
         }
         if (dxCancel_.load() || stopping.load()) return;
+        {   // ★★ 12-10 the weak-signal path, before the commit (the strong neighbours over the edge: the last hop's hits)
+            std::vector<vibe::dx::FmHit> near;
+            { std::lock_guard<std::mutex> lk(g_dxLogMtx); if (dxPrevHopIdx_ >= 0 && dxPrevHopIdx_ + 1 == job.index) near = dxPrevHits_; }
+            if (!tefWeakChecks(levels, isHit, near, hits)) return;
+        }
         const int64_t utc = (int64_t)time(nullptr);
         std::lock_guard<std::mutex> lk(g_dxLogMtx);
         const bool adjacent = dxPrevHopIdx_ >= 0 && dxPrevHopIdx_ + 1 == job.index;

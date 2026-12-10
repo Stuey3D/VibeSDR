@@ -439,7 +439,7 @@ export function tefBandFrame(b: TefBand | null, loHz: number, hiHz: number, nowM
 /** ★ 12-08 src: where the name came from — the dial draws its icon (user / server / RDS / EiBi) */
 export type TefSrc = 'user' | 'server' | 'rds' | 'eibi';
 export interface TefDialStation { hz: number; name: string; prio: number; tag?: string; src?: TefSrc }
-export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number; lastHeard?: number }
+export interface TefDxEntry { freqKhz?: number; ps?: string; pi?: string; class?: string; timesHeard?: number; lastHeard?: number; unid?: boolean }
 interface Bm { frequency: number; name?: string; manual?: boolean }
 interface Sta { frequency: number; name?: string; source?: string; comment?: string }
 
@@ -495,7 +495,8 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     const had = list.find((x) => Math.abs(x.hz - hz) <= tol && x.prio < 3);
     if (had) { if (!had.tag || e.class === 'dx') had.tag = tag; }
     else {
-      const name = (e.ps || '').trim() || (e.pi ? `PI: ${e.pi}` : '');
+      // ★★ 12-10 the weak-signal path's catch has no name to show and is never given one: UNIDENTIFIED, in the DX colour
+      const name = (e.ps || '').trim() || (e.unid ? 'UNIDENTIFIED' : e.pi ? `PI: ${e.pi}` : '');
       if (name) list.push({ hz, name, prio: 2, tag, src: 'rds' });
     }
   }
