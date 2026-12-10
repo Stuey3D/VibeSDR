@@ -1,0 +1,118 @@
+/**
+ * test_tef_app_screen.ts — the app's TEF / FM-DX screen parity pieces (12-10): the listener's look (tefLook.ts), the
+ * dial's name placement (tefDialLayout.ts — the web's tefNamesPaint rules), the shared station list (tefDial.ts), and
+ * FM-DX Adaptive NR's SNR (fmdxNr.ts).
+ * Run: node --no-warnings scripts/test_tef_app_screen.ts
+ */
+import { parseTefLook, serialiseTefLook, TEF_LOOK_DEFAULT, lookRows, lookLabel, hexToRgbStr, barColour, barFloor } from '../src/utils/tefLook.ts';
+import { tefDialLayout, dxAgeHours, pointerAlpha, dialRowsFit, dialHeightFor } from '../src/utils/tefDialLayout.ts';
+import { tefDialList, tefDxStatusText } from '../src/utils/tefDial.ts';
+import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending } from '../src/utils/fmdxNr.ts';
+
+let fails = 0, passes = 0;
+const ok = (name: string, cond: boolean, extra = '') => {
+  if (cond) passes++; else { fails++; console.log(`FAIL ${name} ${extra}`); }
+};
+
+// ── the look ──
+{
+  ok('look: default from nothing', JSON.stringify(parseTefLook(null)) === JSON.stringify(TEF_LOOK_DEFAULT));
+  ok('look: garbage = default', JSON.stringify(parseTefLook('{oops')) === JSON.stringify(TEF_LOOK_DEFAULT));
+  const l = parseTefLook(JSON.stringify({ dial: '#FF0000', stn: 'red', barMode: 'snr', dxShow: 'dx', np: '#00ff00' }));
+  ok('look: hex kept (lower case)', l.dial === '#ff0000' && l.np === '#00ff00');
+  ok('look: not a hex = unset', l.stn === null);
+  ok('look: mode + switch', l.barMode === 'snr' && l.dxShow === 'dx');
+  ok('look: round trip', serialiseTefLook(parseTefLook(serialiseTefLook(l))) === serialiseTefLook(l));
+  ok('look: the 12-08 bar colour migrates', parseTefLook(null, '58,159,216').bar === '#3a9fd8');
+  ok('look: a saved look wins over the old key', parseTefLook('{}', '214,90,176').bar === null);
+  ok('rgb str', hexToRgbStr('#3a9fd8') === '58,159,216' && hexToRgbStr('nope') === null);
+  // ★ AGENTS.md: rows that change nothing are not offered
+  ok('rows: TEF with a DX Log', lookRows({ bars: true, dx: true, rds: true }).join() === 'dial,stn,dx,bar,ps,np,rt');
+  ok('rows: FM-DX = no bars, no DX', lookRows({ bars: false, dx: false, rds: true }).join() === 'dial,stn,ps,np,rt');
+  ok('label: no DX Log = plain station names', lookLabel('stn', false) === 'STATION NAMES COLOUR' && lookLabel('stn', true) === 'LOCAL STATIONS COLOUR');
+  ok('bars: single colour', barColour('', 40, 0.5, 0, [1, 2, 3], null).join() === '1,2,3');
+  ok('bars: SNR red at the floor', barColour('snr', 10, 0.1, 10, [1, 2, 3], null)[0] === 230);
+  ok('bars: SNR green well over it', barColour('snr', 50, 0.7, 10, [1, 2, 3], null)[1] === 230);
+  ok('bars: floor = 10th percentile', barFloor([50, 1, 2, 3, 4, 5, 6, 7, 8, 9]) === 2);
+}
+
+// ── the dial's names (the web's tefNamesPaint rules) ──
+{
+  const W = 400, lo = 96e6, hi = 100e6;
+  const x = (hz: number) => ((hz - lo) / (hi - lo)) * W;
+  const m = (t: string) => t.length * 7;
+  const base = { x, w: W, tunedHz: 0, fit: 6, measureName: m, measureTag: m };
+  const L = tefDialLayout({ ...base, items: [{ hz: 96.5e6, name: 'Left', src: 'rds' }, { hz: 99.5e6, name: 'Right', src: 'rds' }] });
+  ok('dial: left half reads right', L.blocks.find((b) => b.hz === 96.5e6)?.flip === false);
+  ok('dial: right half reads left', L.blocks.find((b) => b.hz === 99.5e6)?.flip === true);
+  const E = tefDialLayout({ ...base, items: [{ hz: 96.02e6, name: 'A very long station name indeed', src: 'rds' }] });
+  ok('dial: at the left edge it still reads right', E.blocks[0].flip === false);
+  // saved ones get a row before locals and other names
+  const crowd = [96.9e6, 96.95e6, 97.0e6].map((hz, i) => ({ hz, name: `Name${i}`, src: 'rds' as const }));
+  const T = tefDialLayout({ ...base, fit: 1, items: [...crowd, { hz: 96.97e6, name: 'Saved', src: 'user' }] });
+  ok('dial: a SAVED station wins the only row', T.blocks.some((b) => b.lines[0].name === 'Saved'), JSON.stringify(T.blocks.map((b) => b.lines[0].name)));
+  ok('dial: the rest are counted, not silently gone', T.hidden === 3);
+  const tuned = tefDialLayout({ ...base, fit: 1, tunedHz: 96.9e6, items: [...crowd, { hz: 96.97e6, name: 'Saved', src: 'user' }] });
+  ok('dial: the tuned one always shows, drawn last', tuned.blocks[tuned.blocks.length - 1].hz === 96.9e6 && tuned.blocks[tuned.blocks.length - 1].tuned);
+  // co-channel block
+  const C = tefDialLayout({ ...base, items: [{ hz: 97e6, name: 'One', tag: '(DX 2|3h)', src: 'rds' }, { hz: 97e6, name: 'Two', tag: '(L)', src: 'rds' }] });
+  ok('dial: co-channel = one block of two lines', C.blocks.length === 1 && C.blocks[0].lines.length === 2);
+  // a bare DX PI is a pointer, not a row
+  const P = tefDialLayout({ ...base, items: [{ hz: 98e6, name: 'PI: C201', tag: '(DX 1|5h)', src: 'rds' }] });
+  ok('dial: nameless DX = pointer', P.blocks.length === 0 && P.pointers.length === 1 && Math.abs(P.pointers[0].ageH - 5) < 1e-9);
+  const PT = tefDialLayout({ ...base, tunedHz: 98e6, items: [{ hz: 98e6, name: 'PI: C201', tag: '(DX 1|5h)', src: 'rds' }] });
+  ok('dial: …a label again when tuned', PT.blocks.length === 1 && PT.pointers.length === 0);
+  ok('dial: ages', dxAgeHours('(DX 3|now)') === 0 && dxAgeHours('(DX 3|30m)') === 0.5 && dxAgeHours('(DX 3|2d)') === 48);
+  ok('dial: fresh pointer solid + glowing', pointerAlpha(0).fillA === 1 && pointerAlpha(0).glow);
+  ok('dial: 12 h = outline only', pointerAlpha(12).fillA === 0 && !pointerAlpha(12).glow);
+  ok('dial: a day old dims to 0.4', Math.abs(pointerAlpha(24).lineA - 0.4) < 1e-9);
+  // the switch, only while the key shows
+  const items = [{ hz: 97e6, name: 'Loc', tag: '(L)', src: 'rds' as const }, { hz: 98e6, name: 'Far', tag: '(DX 1|1h)', src: 'rds' as const }];
+  ok('dial: LOCAL hides DX', tefDialLayout({ ...base, tunedHz: 99.9e6, items, dxShow: 'local', keyShown: true }).blocks.map((b) => b.lines[0].name).join() === 'Loc');
+  ok('dial: DX hides locals', tefDialLayout({ ...base, tunedHz: 99.9e6, items, dxShow: 'dx', keyShown: true }).blocks.map((b) => b.lines[0].name).join() === 'Far');
+  ok('dial: no key = no filter', tefDialLayout({ ...base, items, dxShow: 'dx', keyShown: false }).blocks.length === 2);
+  ok('dial: rows fit', dialRowsFit(34, 200, 26) === 8);
+  ok('dial: height follows rows, capped', dialHeightFor(3, 26, 100, 200, 400) === 226 && dialHeightFor(24, 26, 100, 200, 300) === 300);
+}
+
+// ── the shared station list (moved from the web chunk) ──
+{
+  const now = Date.now() / 1000;
+  const list = tefDialList([{ frequency: 96.3e6, name: 'Heart', manual: false }, { frequency: 107.8e6, name: 'Inspiration', manual: true }],
+    [{ frequency: 99e6, name: 'Mine' }], [], () => false,
+    [{ freqKhz: 96300, ps: 'Heart', pi: 'C363', class: 'local', timesHeard: 9, lastHeard: now },
+     { freqKhz: 101100, pi: 'C201', class: 'dx', timesHeard: 2, lastHeard: now - 3 * 3600 }], new Date());
+  ok('list: learnt = rds, owner = server, mine = user', list.find((s) => s.name === 'Heart')?.src === 'rds'
+     && list.find((s) => s.name === 'Inspiration')?.src === 'server' && list.find((s) => s.name === 'Mine')?.src === 'user');
+  ok('list: local tagged (L)', list.find((s) => s.name === 'Heart')?.tag === '(L)');
+  ok('list: a nameless DX catch', list.some((s) => s.name === 'PI: C201' && s.tag === '(DX 2|3h)'));
+  ok('status: learning', tefDxStatusText({ entries: [], bootstrap: true, ends: 3600 * 5, now: 0, at: Date.now() }, Date.now()).startsWith('DX Log learning'));
+  ok('status: the key', tefDxStatusText({ entries: [], bootstrap: false, ends: 0, now: 0, at: 0 }, 0).startsWith('(L)'));
+}
+
+// ── FM-DX Adaptive NR's SNR (the server's TEF FM level rule, averaged) ──
+{
+  ok('snr: 15 dBf = 8 dB (the whole slider)', fmdxSnrFromSig(15) === 8);
+  ok('snr: 40 dBf = 32 dB (backed off)', fmdxSnrFromSig(40) === 32);
+  ok('snr: clamped', fmdxSnrFromSig(-20) === 0 && fmdxSnrFromSig(200) === 60);
+  ok('snr: no reading = NaN', Number.isNaN(fmdxSnrFromSig(NaN)) && Number.isNaN(fmdxSnrFromSig(-99)));
+  // a weak station flickering ±6 dBf at 5 Hz: the average barely moves (never pumps)
+  const a = new FmdxSnrAverager();
+  let v = 0, minV = 99, maxV = -99;
+  for (let i = 0; i < 200; i++) {
+    v = a.push(20 + (i % 2 ? 6 : -6), 96.3e6, i * 200);
+    if (i > 50) { minV = Math.min(minV, v); maxV = Math.max(maxV, v); }
+  }
+  ok('avg: ±6 dBf flicker → under 1 dB of swing', maxV - minV < 1, `${minV.toFixed(2)}..${maxV.toFixed(2)}`);
+  ok('avg: settles on the mean', Math.abs(v - fmdxSnrFromSig(20)) < 0.6, v.toFixed(2));
+  ok('avg: a retune starts afresh', Math.abs(a.push(50, 97e6, 41_000) - fmdxSnrFromSig(50)) < 1e-9);
+  // a step: takes seconds, not a frame
+  const b = new FmdxSnrAverager();
+  for (let i = 0; i < 50; i++) b.push(15, 96.3e6, i * 200);
+  const after1s = (() => { let r = 0; for (let i = 50; i < 55; i++) r = b.push(45, 96.3e6, i * 200); return r; })();
+  ok('avg: a 30 dB jump moves it < 1/3 in a second', after1s - 8 < (fmdxSnrFromSig(45) - 8) / 3, after1s.toFixed(2));
+  ok('send: half a dB or more', snrWorthSending(10, 10.6) && !snrWorthSending(10, 10.3) && snrWorthSending(NaN, 3) && !snrWorthSending(3, NaN));
+}
+
+console.log(`${passes} passed, ${fails} failed`);
+if (fails) process.exit(1);

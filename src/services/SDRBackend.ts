@@ -55,6 +55,11 @@ export interface FmdxState {
   eq?:     boolean;   // cEQ filter on
   ims?:    boolean;   // iMS filter on
   ant?:    number;    // current antenna index
+  /** ★★ 12-10 a VibeServer TEF only: the receiver's IF width (kHz — the dial's VFO panels), the PI is SURE (no '?':
+   *  the logo / RadioDNS only then — the web's 12-09 rule) and RadioDNS programme info for this PI. FM-DX: absent. */
+  bwKhz?:  number;
+  piSure?: boolean;
+  prog?:   { img: string; text: string } | null;
 }
 
 /** One-shot FM-DX server capabilities (from /static_data) — drives the
