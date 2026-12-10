@@ -65,7 +65,7 @@ console.log('── overall + the No. 50 bar ──');
 const o = M.overall(snaps.at(-1).r, 'reports');
 ok(o.fromAll && o.rank === 40 && o.band === null, 'overall = PSK Reporter\'s all-bands row when the directory sends it');
 const o2 = M.overall({ psk: { bands: { '40m': { reports: 21, reportsN: 3000 }, '80m': { reports: 9 } } } }, 'reports');
-ok(!o2.fromAll && o2.rank === 9 && o2.band === '80m', 'an older directory (no all-bands row): the best band, and the tab says so');
+ok(!o2.fromAll && o2.rank === null && o2.band === null, 'no all-bands row yet: NO overall place — never a band\'s place passed off as the overall one (Stuart 12-10)');
 const sh = M.shortOf(9800, 4210);
 ok(sh.bar === 9800 && sh.you === 4210 && sh.short === 5590, '20 m: No. 50 has 9,800, we sent 4,210: 5,590 short');
 ok(M.shortOf(undefined, 4210) === null, 'no bar (PSK Reporter\'s list was not full): nothing invented');

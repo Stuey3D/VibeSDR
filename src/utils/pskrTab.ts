@@ -158,7 +158,7 @@ export function ago(t: number | undefined, now: number): string {
 }
 
 /** The headline's basis: PSK Reporter's overall row when the directory sends it (absent there = not in the overall top 50),
- *  else — an older directory — the best band (said so). */
+ *  else (the directory has not fetched it yet) no place at all — never a band's. */
 export function overall(r: RanksBody | undefined, m: Measure): { rank: number | null; n: number | null; band: string | null; fromAll: boolean } {
   const psk = r?.psk;
   // ★ a directory that sends the No. 50 bars (12-10) also sends the overall row whenever we are in it: its absence then
@@ -167,13 +167,9 @@ export function overall(r: RanksBody | undefined, m: Measure): { rank: number | 
     const x = psk.all?.[m], n = psk.all?.[m === 'reports' ? 'reportsN' : 'countriesN'];
     return { rank: okRank(x) ? x : null, n: okCount(n) ? n : null, band: null, fromAll: true };
   }
-  let best: [string, number, number | null] | null = null;
-  for (const [b, x] of Object.entries(psk?.bands ?? {})) {
-    if (!isBand(b)) continue;
-    const v = x[m], n = x[m === 'reports' ? 'reportsN' : 'countriesN'];
-    if (okRank(v) && (!best || v < best[1])) best = [b, v, okCount(n) ? n : null];
-  }
-  return best ? { rank: best[1], n: best[2], band: best[0], fromAll: false } : { rank: null, n: null, band: null, fromAll: false };
+  /* ★★ 12-10 NEVER A BAND'S PLACE AS THE OVERALL ONE (Stuart: "its lying" — the box said Countries No. 9, his 40 m place,
+   *  while PSK Reporter's overall No. 12 has 169 countries to his 139). Without the overall row there is no overall place. */
+  return { rank: null, n: null, band: null, fromAll: false };
 }
 
 /** ★★ 12-10 the bands this server reports (ranks.json reportBands), or null from an older server that does not say. */

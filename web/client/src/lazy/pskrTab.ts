@@ -239,7 +239,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
     const card = el('div', 'pk-card');
     const pts = last24(series(hist, call, o.fromAll ? 'all' : (o.band ?? 'all'), m), nowSec);
     card.appendChild(measureEl(m, pts, nowSec, o, psk?.top50?.all?.[m], sent?.all?.[m], true));
-    if (o.rank != null && !o.fromAll && o.band) card.appendChild(el('div', 'pk-note', `Best band: ${bandName(o.band)} (this directory does not send PSK Reporter’s all-bands row yet)`));
+    if (!o.fromAll) card.appendChild(el('div', 'pk-note', 'The all-bands place arrives with the directory’s next hourly fetch from PSK Reporter.'));
     ov.appendChild(card);
   }
   root.appendChild(ov);
