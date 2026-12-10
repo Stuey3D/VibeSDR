@@ -23,6 +23,13 @@
 #endif
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <spawn.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <pthread/qos.h>
+#include <pthread/spawn.h>   // ★ posix_spawnattr_set_qos_class_np
+#include <TargetConditionals.h>
+extern char** environ;
 #endif
 #include <mutex>
 #include <sstream>
@@ -1007,8 +1014,47 @@ std::string startTunnel(int port) {
     snprintf(cmd, sizeof cmd,
              "'%s' tunnel --no-autoupdate --url http://127.0.0.1:%d --protocol http2 2>&1",
              exe.c_str(), port);
+#if defined(__APPLE__) && TARGET_OS_OSX
+    /* ★★★ 12-10 ON A MAC, CLOUDFLARED STARTS AT THE TOP PRIORITY CLASS (Stuart: "i dont think cloudflared is high enough
+     *  priority" — the Air after a reboot, E-cores full of XProtect / mediaanalysisd: the tunnel refused to connect). Through
+     *  popen() it ran at the default class (ps: PRI 31 on every thread) under our own real-time audio and network threads,
+     *  though every listener's audio and waterfall pass through it. No program may make ANOTHER program's threads
+     *  real-time, and cloudflared's are Go's own — so it is SPAWNED at QOS_CLASS_USER_INTERACTIVE, the highest class a
+     *  process may be given without entitlements, which every thread it makes inherits.
+     *  ★ Directly, not through sh -c: the class is set on the process we spawn, and a shell would put a fork between it
+     *    and cloudflared. The same argv, so the command line stopTunnel()'s pkill -f matches is unchanged; stdout AND stderr
+     *    into one pipe (the 2>&1 the shell gave us); stdin /dev/null; every other descriptor closed in the child
+     *    (POSIX_SPAWN_CLOEXEC_DEFAULT — popen let it inherit our sockets). The drain thread closes it the same way:
+     *    fclose + waitpid in place of pclose. */
+    (void)cmd;
+    pid_t tunnelPid = -1;
+    FILE* f = nullptr;
+    {
+        char portArg[64];
+        snprintf(portArg, sizeof portArg, "http://127.0.0.1:%d", port);
+        const char* argv[] = { exe.c_str(), "tunnel", "--no-autoupdate", "--url", portArg, "--protocol", "http2", nullptr };
+        int fd[2];
+        if (pipe(fd) != 0) return {};
+        posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
+        posix_spawn_file_actions_adddup2(&fa, fd[1], 2);
+        posix_spawnattr_t at; posix_spawnattr_init(&at);
+        posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+        posix_spawnattr_set_qos_class_np(&at, QOS_CLASS_USER_INTERACTIVE);
+        const int rc = posix_spawn(&tunnelPid, exe.c_str(), &fa, &at, const_cast<char* const*>(argv), environ);
+        posix_spawn_file_actions_destroy(&fa);
+        posix_spawnattr_destroy(&at);
+        ::close(fd[1]);
+        if (rc != 0) { ::close(fd[0]); return {}; }
+        (void)fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+        f = fdopen(fd[0], "r");
+        if (!f) { ::close(fd[0]); ::kill(tunnelPid, SIGTERM); (void)waitpid(tunnelPid, nullptr, 0); return {}; }
+    }
+#else
     FILE* f = popen(cmd, "r");
     if (!f) return {};
+#endif
     const unsigned gen = ++g_tunnelGen;
     g_tunnelPort = port;
     g_tunnelAlive = true;
@@ -1036,10 +1082,18 @@ std::string startTunnel(int port) {
      *     while another thread sits in fgets() on the same FILE* is undefined. Reaching EOF here
      *     is therefore the one true report that the child has gone.
      */
+#if defined(__APPLE__) && TARGET_OS_OSX
+    std::thread([f, gen, tunnelPid]() {
+        char buf[1024];
+        while (fgets(buf, sizeof buf, f)) { /* discarded on purpose — see the note above */ }
+        fclose(f);
+        (void)waitpid(tunnelPid, nullptr, 0);   // ★ the spawned child, reaped as pclose() reaped the shell
+#else
     std::thread([f, gen]() {
         char buf[1024];
         while (fgets(buf, sizeof buf, f)) { /* discarded on purpose — see the note above */ }
         pclose(f);
+#endif
         // ★ Only if we are still the current tunnel. A newer one has its own drain thread and its
         //   own liveness, and must not be marked dead by its predecessor finishing.
         if (g_tunnelGen.load() == gen) g_tunnelAlive = false;
