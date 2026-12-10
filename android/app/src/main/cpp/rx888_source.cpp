@@ -96,6 +96,7 @@ struct ConvWorkerClocks {
 void convWorkerInit(int i, void* arg) {
     char nm[16]; std::snprintf(nm, sizeof nm, "vibe-rx888-w%d", i);
     vibeIqThread(nm);
+    vibeJoinIqWorkgroup();   // ★★★ 12-10 the converter's work interval (vibe_thread.h) — real-time AND P-core
     static_cast<ConvWorkerClocks*>(arg)->self(i);
 }
 
@@ -788,6 +789,9 @@ bool Rx888Source::start(std::string& err) {
          *  at -19) cost a 4 ms hole. vibeIqThread = -20 (falling back to -19), as the USRP's hand-off thread and every
          *  other radio's USB thread already are: Network > Audio > Spectrum > Decoders, with the radio input above. */
         vibeIqThread("vibe-rx888");
+        const bool wgJoined = vibeJoinIqWorkgroup();   // ★★★ 12-10 master of the IQ work interval: one cycle a USB buffer
+        RXLOG("RX888 converter: IQ work group %s", wgJoined ? "joined (real-time on the P-cores)" : "not in use");
+        VibeIqInterval wgCycle;
         rx888dsp::RealToComplex r2c;
         /* ★★ rx888-multicore: every core but this one's (≤ 7) takes slices of each buffer — the output is bit-identical to
          *  the single thread (test-rx888). One core, or VIBE_RX888_WORKERS=0, keeps the single-thread path. */
@@ -818,6 +822,7 @@ bool Rx888Source::start(std::string& err) {
             }
             const auto& x = J.xs[(size_t)idx];
             const int nS = x.bytes / 2;
+            if (wgJoined) wgCycle.start((double)nS / adcHz_);   // ★★★ 12-10 the deadline = the time this buffer covers
             bool rnd; { std::lock_guard<std::mutex> lk(J.optMtx); rnd = J.opt.randomiser; }
             r2c.setRandomiser(rnd);
             int nOut = 0;
@@ -832,6 +837,7 @@ bool Rx888Source::start(std::string& err) {
                 if (h && seq > h && J.hookAfterSeq.compare_exchange_strong(h, 0) && gainHook_) gainHook_();
             }
             if (nOut > 0 && sink_) sink_(out.data(), nOut);
+            wgCycle.finish();
             // ── the gain loop (RMS-steered, over-range budget — vibe_rx888_caps.h Agc), every ~100 ms of samples ──
             if ((double)win.samples >= winSamples) {
                 J.clips.fetch_add(win.clips, std::memory_order_relaxed);

@@ -390,3 +390,61 @@
   inline void vibeBackgroundFrontThread(const char*) { vibe::vibeFlushDenormals(); }
   inline void vibeIqThread(const char*) { vibe::vibeFlushDenormals(); }
 #endif
+
+/* ★★★ 12-10 THE IQ WORK GROUP — REAL-TIME *AND* ON THE P-CORES (Stuart, the M1 Air: "its when background shit ramps up
+ *  that then fight for the E cores whilst leaving the P cores starved"). Measured the same night: real-time threads are not
+ *  steered to the P-cluster — making MORE threads real-time moved work onto the E-cores (macmon E/P 35/27 → 56/35, reverted),
+ *  so during the post-boot burst (XProtect, mediaanalysisd, siriactionsd on the E-cores) our real-time work waited there
+ *  while the P-cores idled. Core Audio's answer for "realtime threads that operate asynchronously" (AudioWorkInterval.h) is
+ *  a WORK INTERVAL: the threads join one workgroup, and one of them marks each cycle's start and deadline, so the
+ *  performance controller sees work with a deadline and places/clocks it to make it.
+ *  ★ The cycle is a radio input buffer (the RX888: one USB transfer, ~4 ms at 64.8 MS/s): its converter is the master
+ *    (VibeIqInterval around each buffer), its slice workers join. Mac server only; a no-op everywhere else.
+ *  ★ VIBE_MAC_WG=0 turns it off (the A/B). */
+#if defined(__APPLE__) && TARGET_OS_OSX
+  #include <os/workgroup.h>
+  #include <AudioToolbox/AudioWorkInterval.h>
+  inline os_workgroup_interval_t vibeMacIqWorkgroup() {
+      static os_workgroup_interval_t wg = [] {
+          const char* e = std::getenv("VIBE_MAC_WG");
+          if (e && std::strcmp(e, "0") == 0) return (os_workgroup_interval_t)nullptr;
+          return AudioWorkIntervalCreate("VibeServer IQ", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
+      }();
+      return wg;
+  }
+  /** Join the calling thread to the IQ work group (once; it leaves again when the thread ends — a thread must not exit
+   *  inside a workgroup). False if there is none or the join was refused (e.g. already in another). */
+  inline bool vibeJoinIqWorkgroup() {
+      struct Member {
+          os_workgroup_t wg = nullptr; os_workgroup_join_token_s tok{};
+          ~Member() { if (wg) os_workgroup_leave(wg, &tok); }
+      };
+      thread_local Member m;
+      if (m.wg) return true;
+      os_workgroup_interval_t wg = vibeMacIqWorkgroup();
+      if (!wg) return false;
+      if (os_workgroup_join((os_workgroup_t)wg, &m.tok) != 0) return false;
+      m.wg = (os_workgroup_t)wg;
+      return true;
+  }
+  /** One work cycle: start() when the buffer is in hand, with the time it covers as the deadline; finish() when it has
+   *  been handed downstream. Only on a thread that joined. */
+  struct VibeIqInterval {
+      bool on = false;
+      void start(double periodSec) {
+          os_workgroup_interval_t wg = vibeMacIqWorkgroup();
+          if (!wg || periodSec <= 0) return;
+          static const double ticksPerSec = [] { mach_timebase_info_data_t tb{}; mach_timebase_info(&tb);
+                                                 return tb.numer ? 1e9 * double(tb.denom) / double(tb.numer) : 0.0; }();
+          const uint64_t now = mach_absolute_time();
+          on = os_workgroup_interval_start(wg, now, now + (uint64_t)(periodSec * ticksPerSec), nullptr) == 0;
+      }
+      void finish() {
+          if (on) os_workgroup_interval_finish(vibeMacIqWorkgroup(), nullptr);
+          on = false;
+      }
+  };
+#else
+  inline bool vibeJoinIqWorkgroup() { return false; }
+  struct VibeIqInterval { void start(double) {} void finish() {} };
+#endif
