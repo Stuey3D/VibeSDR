@@ -1625,6 +1625,10 @@ target_compile_definitions(vibeserver_core PUBLIC VIBE_HAVE_TEF)
 add_executable(test-tef-xdr "${CMAKE_CURRENT_SOURCE_DIR}/test-tef-xdr.cpp" "${CPP_DIR}/vibedsp/rds.cpp" "${CPP_DIR}/vibedsp/ddc.cpp")
 target_include_directories(test-tef-xdr PRIVATE "${CPP_DIR}" "${CPP_DIR}/vibedsp")
 add_test(NAME tef-xdr COMMAND test-tef-xdr)
+# ★★ 12-10 the TEF line-in level: the auto setup's sum + the clipping protection (tef_level.h, header-only).
+add_executable(test-tef-level "${CMAKE_CURRENT_SOURCE_DIR}/test-tef-level.cpp")
+target_include_directories(test-tef-level PRIVATE "${CPP_DIR}")
+add_test(NAME tef-level COMMAND test-tef-level)
 # ★ The pretend IC-7300 on a pty, for scripts/test-server-icom.mjs (and anyone without a radio).
 add_executable(fake-icom "${CMAKE_CURRENT_SOURCE_DIR}/../tools/icom/fake-icom.cpp")
 target_include_directories(fake-icom PRIVATE "${CPP_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")

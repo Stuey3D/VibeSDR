@@ -88,6 +88,10 @@ public:
     /** ★★ b103 (Stuart 12-07): change WHAT FEEDS the running audio path — a new sound input, live. The listeners' encoder
      *  never closes; it just hears the new card. Sets the card's input selector + levels first, as open() does. */
     bool switchAudio(const std::string& spec, const std::string& input, const std::string& mixer, std::string& why);
+    /** ★★ 12-10 the owner's levels after the AUTO SETUP moved the capture volume (or the manual slider did): what the next
+     *  switchAudio / restart puts back. The card itself is set by the caller (tef_onboard.h mixerSet). */
+    void setMixer(const std::string& mixer) { std::lock_guard<std::mutex> lk(amtx_); cfg_.mixer = mixer; }
+    std::string mixer() const { std::lock_guard<std::mutex> lk(amtx_); return cfg_.mixer; }
 
 private:
     TefConfig cfg_;

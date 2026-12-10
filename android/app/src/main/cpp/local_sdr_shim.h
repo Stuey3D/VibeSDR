@@ -543,6 +543,15 @@ public:
     std::string tefBandJson();
     bool tefInputNow(const std::string& spec, const std::string& input, std::string& json);
     bool tefTapJson(double secs, bool wav, std::string& json);
+    /** ★★ 12-10 a RUNNING TEF's line-in level (tef_level.h): Setup's view (card, protection, notes, the auto setup's progress
+     *  and result), the AUTO SETUP's start / cancel ("" = started, else why not), the protection's switch. False / "{}" when
+     *  this process runs no TEF (the front door answers {"running":false} so the page knows to save first). */
+    bool tefLevelJson(std::string& json);
+    std::string tefAutoLevel(bool start);
+    bool tefGuardOn(bool on);
+    /** ★★ 12-10 Setup's step 2: ONE card's live level — this TEF's own input from its tap, any other card opened for 0.3 s
+     *  (false = not this radio's card: the caller opens it). */
+    bool tefCardLevel(const std::string& spec, std::string& json);
     /** The live listeners: address, session, frequency, mode, codec, drops, and who holds the
      *  slot. */
     std::string adminSessionsJson();
@@ -1196,6 +1205,8 @@ public:
         int deemphUs = 50;      ///< 50 | 75 | 0
         int agc = -1;           ///< RF AGC threshold A0..A3, the owner's (config tefAgc); -1 = the receiver's own
         std::string input, mixer;   ///< the sound card's input selector item and saved levels (tefInput / tefMixer)
+        bool clipGuard = true;      ///< ★★ 12-10 AUDIO CLIPPING PROTECTION (config tefClipGuard, tef_level.h)
+        std::string levelMode;      ///< ★★ 12-10 "auto" | "manual" | "" (never calibrated) — config tefLevelMode
         double freqHint = 0;    ///< Hz: tune here once the receiver answers (0 = leave it where it is)
         bool ownerLock = false; ///< "Only I may tune this radio" (config icomTuneLock) — the dial AND its settings
     };

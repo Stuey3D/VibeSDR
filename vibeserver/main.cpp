@@ -5294,6 +5294,9 @@ int main(int argc, char** argv) {
             r.converterOffsetHz  = disk.converterOffsetHz;
             r.converterInputLoHz = disk.converterInputLoHz;
             r.converterInputHiHz = disk.converterInputHiHz;
+            // ★★ 12-10 a TEF's AUTO SETUP result (its level, mode and note) and the clipping protection's switch, saved
+            //    from the radio's own process — Config carries no TEF fields, so they are read off the patch directly.
+            vsconfig::tefLevelFromPatch(patch, r);
             break;
         }
         // ★★★ AND THE MACHINE'S OWN SETTINGS BELONG TO THE MACHINE. The loop above folds this
@@ -5448,6 +5451,7 @@ int main(int argc, char** argv) {
     //    daemon cannot create it); everywhere else the two names do not exist. The helper refuses a second run anyway.
     {
         std::string acts = "restart,reboot,shutdown,update-check,update,update-all,maps-install,maps-remove,mapgl-detail-install,mapgl-detail-remove,diagnostics,beta-on,beta-off,update-stable";
+        acts += ",brltty-off";   // ★★ 12-10 the TEF wizard's brltty fix (drawn only when brltty is seen holding the CH340)
         if (::access("/etc/vibeserver-pocket/first-update", F_OK) == 0) acts += ",first-update,first-update-cancel";
         /* ★★ V12 IN A CONTAINER (vibeserver/docker, 2026-11-30): the machine is the HOST's. Reboot and power off are
          *  not offered — the container's supervisor would only refuse them, and a button that does nothing reads as a
@@ -5689,6 +5693,7 @@ int main(int argc, char** argv) {
         ts.deemphUs = tz->tefDeemph == 75 ? 75 : tz->tefDeemph == 0 ? 0 : 50;
         ts.agc = tz->tefAgc >= 0 && tz->tefAgc <= 3 ? tz->tefAgc : -1;   // ★ the owner's RF AGC, re-sent on every (re)connect
         ts.input = tz->tefInput; ts.mixer = tz->tefMixer;                   // ★ the sound card's input + levels, set before capture
+        ts.clipGuard = tz->tefClipGuard; ts.levelMode = tz->tefLevelMode;  // ★★ 12-10 the clipping protection + level mode
         ts.freqHint = o.freq;
         ts.ownerLock = o.icomTuneLock;   // ★ the Icom's "Only I may tune this radio", the same switch for a TEF
         std::printf("VibeServer: TEF6686 receiver %s — serial %s, audio %s\n", tz->serial.c_str(), ts.port.c_str(), ts.audio.c_str());
@@ -6999,7 +7004,9 @@ int main(int argc, char** argv) {
                                           "beta-on", "beta-off", "update-stable",
                                           /* ★★ A NEW CARD'S ONE UPDATE CHECK (2026-10-28) — see the helper's
                                            *  first_update. Cancel is handled just below, never by the helper. */
-                                          "first-update", "first-update-cancel" };
+                                          "first-update", "first-update-cancel",
+                                          /* ★★ 12-10 the TEF wizard's fix when brltty holds the CH340 — see the helper. */
+                                          "brltty-off" };
         bool known = false;
         for (const char* a : kActions) if (action == a) { known = true; break; }
         if (!known) { err = "unknown action: " + action; return false; }

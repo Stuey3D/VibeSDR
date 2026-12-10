@@ -872,6 +872,15 @@ struct RadioConfig {
      *  ("Capture Volume=37;Line Boost Volume=0" — tefMixer), set before every capture start (tef_onboard.h). */
     std::string tefInput;
     std::string tefMixer;
+    /** ★★ 12-10 THE LINE-IN LEVEL's MODE (Stuart 12-08): "auto" = set by the AUTO SETUP's FM scan (the average station at
+     *  −6 dBFS, the loudest under the ceiling — tef_level.h), "manual" = the owner's own slider, "" = never calibrated (Setup
+     *  warns). Either way the level itself is tefMixer, set again at every start. tefLevelCal = the auto setup's result in
+     *  words (when, the change, the stations) for Setup to show. */
+    std::string tefLevelMode;
+    std::string tefLevelCal;
+    /** ★★ 12-10 AUDIO CLIPPING PROTECTION (on by default): a near-clip drops the capture one step, held while loud, back to
+     *  the set level after a quiet minute or at once on a retune; repeat offenders noted for the admin. */
+    bool tefClipGuard = true;
 
     /** ★★★ DISCONNECT A LISTENER WHO HAS GONE AWAY — minutes of asking for nothing. 0 = OFF, and
      *  off is the default: this is an option for a busy shared receiver, not a policy.
@@ -1283,6 +1292,10 @@ std::string publicLabel(const std::string& in);
  *    serial. */
 std::string radioId(const std::string& serial);
 
+/** ★★ 12-10 the TEF level fields a live patch carries (tefMixer, tefLevelMode, tefLevelCal, tefClipGuard) into a radio's
+ *  entry — the auto setup persists its result from the radio's own process (main.cpp's persist handler). Only what the
+ *  patch names is touched. */
+void tefLevelFromPatch(const std::string& patch, RadioConfig& r);
 Config effectiveFor(const ServerConfig& srv, const RadioConfig& radio);
 
 /** ★★★ beta96 b96-setupux THE FRAME RATE THIS RADIO RUNS AT — the machine's (fpsDefault) when it follows the server, else

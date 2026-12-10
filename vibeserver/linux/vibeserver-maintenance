@@ -590,5 +590,24 @@ case "$action" in
                 fi
                 chgrp vibeserver "$DIAG.tmp" 2>/dev/null || true
                 mv -f "$DIAG.tmp" "$DIAG" && log "diagnostics: 100% — ready" && log "diagnostics ready ($(( $(stat -c %s "$DIAG" 2>/dev/null || echo 0) / 1024 )) KB)" ;;
+  # ★★ 12-10 BRLTTY TAKES THE TEF (Setup's TEF wizard offers this only when it sees it): Ubuntu's braille-display daemon
+  #    claims every CH340 USB serial adapter — the TEF6686's — through its udev rule, so the port vanishes or resets.
+  #    Stopped and masked, its rule overridden by an empty one of the same name in /etc (the package's own file is never
+  #    edited, so an upgrade cannot bring it back), then the CH340 announced again so its port appears now.
+  brltty-off)   log "stopping the braille display service (brltty) from taking USB serial adapters"
+                for u in brltty-udev.service brltty.service; do
+                  systemctl stop "$u" 2>/dev/null || true
+                  systemctl mask "$u" 2>/dev/null && log "masked $u" || true
+                done
+                for r in /lib/udev/rules.d/85-brltty.rules /usr/lib/udev/rules.d/85-brltty.rules; do
+                  if [ -e "$r" ] && [ ! -e /etc/udev/rules.d/85-brltty.rules ]; then
+                    ln -s /dev/null /etc/udev/rules.d/85-brltty.rules && log "its udev rule overridden"; break
+                  fi
+                done
+                pkill -x brltty 2>/dev/null || true
+                udevadm control --reload 2>/dev/null || true
+                udevadm trigger --subsystem-match=usb --attr-match=idVendor=1a86 --action=add 2>/dev/null || true
+                sleep 2
+                log "done — the receiver's port should appear in a few seconds" ;;
   *)            log "ignoring unknown action '$action'"; exit 0 ;;
 esac
