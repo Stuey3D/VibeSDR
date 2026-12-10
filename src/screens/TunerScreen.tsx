@@ -32,6 +32,9 @@ import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import RdsMark from '../components/RdsMark';
 import AnnunciatorLegend from '../components/AnnunciatorLegend';
+import AdvRdsReadout from '../components/AdvRdsReadout';
+import TefServerBox from '../components/TefServerBox';
+import type { Health, HealthLevel } from '../components/HealthPill';
 import { rgba } from '../constants/faceplate';
 import FreqModal from '../components/FreqModal';
 import FmdxDial, { type DialStation } from '../components/FmdxDial';
@@ -809,6 +812,22 @@ export default function TunerScreen({ route, navigation }: Props) {
       onSpectrum: () => {},
       onStatus:   () => {},
       onError:    (m) => failed(m),
+      // ★★ 12-10 a VibeServer TEF: the SERVER box (the web's #srvHealth + #rxTimeLeft) — FM-DX sends neither
+      onHealth: (h) => {
+        if (destroyed.current) return;
+        const lv = (n: number) => (Math.max(0, Math.min(3, Math.round(n) || 0)) as HealthLevel);
+        const ps = (n: number | undefined) => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(3, n)) : undefined);
+        setHealth({
+          cpu: lv(h.cpu), ram: lv(h.ram), cpuPos: ps(h.cpuPos), ramPos: ps(h.ramPos),
+          temp: { kind: h.temp.kind, level: lv(h.temp.level), pos: ps(h.temp.pos) },
+          bat: h.bat.present ? { present: true, pct: h.bat.pct, charging: h.bat.charging, level: lv(h.bat.level ?? 0) } : { present: false },
+          behind: h.behind, usb: lv(h.usb ?? 0), notes: h.notes,
+        });
+      },
+      onSessionWarning: (secs: number) => {
+        if (destroyed.current) return;
+        setSessionEndsAt(secs < 0 ? null : Date.now() + secs * 1000);
+      },
       onConnect:  () => { if (!destroyed.current) { everConnected = true; setConnected(true); setError(null); } },
       onDisconnect: () => { if (!destroyed.current) setConnected(false); },
       onServerLost: () => failed('Server stopped responding'),
@@ -1088,6 +1107,9 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  the door's "↑ …" under the radio) and its ranges / filters notice (AntennaBandNotice, "Outside this antenna's
    *  range"). From the radio's own /vibeserver.json (fetchOccupancy), once per connection — as SDRScreen reads it. */
   const [aerial, setAerial] = useState('');
+  const [health, setHealth] = useState<Health | null>(null);
+  const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
+  const [limitSoft, setLimitSoft] = useState(false);
   const [antBands, setAntBands] = useState<AntennaBands | null>(null);
   useEffect(() => {
     if (!vt || !connected) return;
@@ -1095,6 +1117,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     fetchOccupancy(vt.radioBase.replace(/\/+$/, '')).then((o) => {
       if (!live) return;
       setAerial(o?.antenna ?? '');
+      setLimitSoft(!!o?.limitSoft);
       const b = parseAntennaBands(o?.antennaRanges, o?.antennaFilters);
       setAntBands(hasAntennaBands(b) ? b : null);
     }).catch(() => {});
@@ -1204,6 +1227,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   /** the dial grows to the rows its names want (the web's dialFit) — never shrinks while this screen is up */
   const [dialRows, setDialRows] = useState(1);
   const onWantRows = useCallback((n: number) => setDialRows((r) => (n > r ? n : r)), []);
+  /** ★ 12-08 web: the station logo shrinks while a RadioDNS programme image shows under it */
+  const [progArt, setProgArt] = useState(false);
   const lookRgb = (hex: string | null) => (hex ? hexToRgbStr(hex) ?? undefined : undefined);
   const serverKeys = !!vt && (galleryAvail || !!mapOffer || dxLogAvail);
   const openTefMap = useCallback(() => {
@@ -2045,7 +2070,8 @@ export default function TunerScreen({ route, navigation }: Props) {
             </View>
           </View>
           {/* ★ The logo box follows the window: 68 on a phone, up to 240 on a big iPad / Mac window (fmdxLayout). */}
-          <View style={[styles.idLogo, big && { width: lay.logoBox, height: lay.logoBox, borderRadius: Math.round(lay.logoBox * 0.15) }]}>
+          <View style={[styles.idLogo, big && { width: lay.logoBox, height: lay.logoBox, borderRadius: Math.round(lay.logoBox * 0.15) },
+                        progArt && { transform: [{ scale: 0.7 }] }]}>
             {logo
               ? <Image source={{ uri: logo }} style={[styles.idLogoImg, big && { width: lay.logoBox - 4, height: lay.logoBox - 4 }]} resizeMode="contain" {...LOGO_DECODE} />
               : <Text style={[styles.monogram, big && { fontSize: Math.round(22 * lay.logoBox / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
@@ -2061,14 +2087,13 @@ export default function TunerScreen({ route, navigation }: Props) {
           </View>
         </View>
           <Text style={[styles.metaLabel, { marginTop: 10 }]}>ADVANCED RDS</Text>
-          <View style={styles.advBox} accessibilityLabel="Advanced RDS readout">
-            {(vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null)).map((row) => (
-              <View key={row.k} style={[styles.advCell, row.wide && styles.advCellWide]}>
-                <Text style={styles.advKey}>{row.k}</Text>
-                <Text style={styles.advVal} selectable>{row.v}</Text>
-              </View>
-            ))}
-          </View>
+          <AdvRdsReadout
+            rows={vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null)}
+            prog={vt && st?.piSure ? st.prog : null}
+            psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
+            keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font}
+            artSize={Math.min(200, Math.max(110, Math.round(lay.logoBox * 1.6)))}
+            onArt={setProgArt} />
           {/* Alternative frequencies — tap to tune (same station elsewhere) */}
           {!!st?.af?.length && (<>
             <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
@@ -2086,6 +2111,9 @@ export default function TunerScreen({ route, navigation }: Props) {
         {!!vt && !!aerial && (
           <Text style={styles.bandNote} numberOfLines={2}>{`\u2191 ${aerial}`}</Text>
         )}
+
+        {/* ★★ 12-10 the web's SERVER box: health and, on a timed receiver, the time left (a VibeServer TEF only) */}
+        {!!vt && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
 
         {/* ★★ b103 THIS SERVER'S GALLERY · MAP · DX LOG — a VibeServer TEF only, each only where the server has it. */}
         {serverKeys && (
