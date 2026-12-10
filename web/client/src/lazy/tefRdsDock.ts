@@ -41,7 +41,7 @@ const STYLE = `#tefView .tefRdsDock{position:absolute;top:8px;left:0;bottom:8px;
 #tefView .tefSrv #srvHealth{position:static}
 #tefView .tefSrv #srvHealth .hCard{transform:none;pointer-events:auto;border:0;background:none;padding:2px 0 0}
 #tefView .tefSrv #srvHealth .hTuck,#tefView .tefSrv #srvHealth .hTab{display:none}
-#tefView .tefSrv #rxTimeLeft{color:var(--btn-text);margin-top:4px}`;
+#tefView .tefSrv #rxTimeLeft{color:var(--btn-text);margin-top:4px;font-size:13px}`;
 
 let dockEl: HTMLElement | null = null;
 
