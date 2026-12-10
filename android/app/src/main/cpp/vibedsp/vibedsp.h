@@ -168,6 +168,20 @@ public:
     void setParallel(int workers, SlicePool::Init init = nullptr, void* arg = nullptr);
     int parallelWorkers() const { return pool_ ? pool_->workers() : 0; }
 
+    /** ★ gpu-front-proto (2026-12-10, Mac server only, VIBE_GPU_FRONT=1): an OFFLOADED batch forward FFT. When set, a feed
+     *  that completes two or more blocks hands their windows to it instead of the CPU transforms: lin(total) gives a
+     *  buffer (unified memory) the input is laid out in exactly as lin_ is, run(n, hop, k) transforms the k windows and
+     *  returns their spectra back to back (n each), valid until the next lin(). nullptr from either = failed: the
+     *  channelizer drops the backend (the backend logs it) and does this feed, and every later one, on the CPU. Unset (the
+     *  default, and everywhere but the Mac server) = the code path below, untouched. */
+    struct BatchFft {
+        virtual ~BatchFft() {}
+        virtual cf32* lin(size_t samples) = 0;
+        virtual const cf32* run(int n, int hop, int k) = 0;
+    };
+    void setBatchFft(std::unique_ptr<BatchFft> b) { batch_ = std::move(b); }
+    bool hasBatchFft() const { return (bool)batch_; }
+
     /** ★★★ PER-CALLER SCRATCH, so several threads can extract from the SAME block at once.
      *  extract() used to use members for its slice buffer and its cache of inverse transforms.
      *  That is fine for one caller and a data race for two: the slice is overwritten under the
@@ -239,6 +253,7 @@ private:
     std::vector<std::unique_ptr<ComplexFFT>> pfwd_; // participant 1…N's transforms (0 = fwd_)
     std::vector<cf32> lin_;                        // [overlap + carried][this feed's input], contiguous
     std::vector<std::vector<cf32>> specs_;         // one spectrum per block of the feed
+    std::unique_ptr<BatchFft> batch_;              // ★ gpu-front-proto: the offloaded transforms (nullptr = the CPU)
     static void blockTask(void* ctx, int task, int who);
 };
 

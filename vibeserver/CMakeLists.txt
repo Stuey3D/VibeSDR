@@ -1590,6 +1590,23 @@ target_compile_definitions(test-dab-shift-hold PRIVATE VIBE_DAB_PFFFT=1)
 if(APPLE)
   target_link_libraries(dab-offline PRIVATE "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")   # the platform decoder it now exercises
 endif()
+# ── gpu-front-proto (2026-12-10, PROTOTYPE — docs/v12/RX888-GPU-PLAN.md §6): the RX888 half-band + the channelizer's
+#    forward FFT on the GPU (Metal), Mac server only, run-time switch VIBE_GPU_FRONT=1 (unset = the CPU path, unchanged).
+#    Objective-C++ (ARC) + Metal + Foundation, both system frameworks. Not iOS. ────────────────────────────────────────
+if(APPLE AND NOT IOS)
+  enable_language(OBJCXX)
+  target_sources(vibeserver_core PRIVATE "${CPP_DIR}/vibedsp/gpu_front.mm")
+  set_source_files_properties("${CPP_DIR}/vibedsp/gpu_front.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-std=c++17")
+  target_compile_definitions(vibeserver_core PUBLIC VIBE_GPU_FRONT_BUILD=1)
+  target_link_libraries(vibeserver_core PUBLIC "-framework Metal" "-framework Foundation")
+  # the correctness gate: GPU vs CPU half-band, bins and channels (≤ −100 dB) + the 819 kHz channel for the comb check
+  add_executable(test-gpu-front "${CMAKE_CURRENT_SOURCE_DIR}/test-gpu-front.mm" "${CPP_DIR}/vibedsp/gpu_front.mm")
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/test-gpu-front.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-std=c++17")
+  target_include_directories(test-gpu-front PRIVATE "${CPP_DIR}")
+  target_compile_definitions(test-gpu-front PRIVATE VIBE_GPU_FRONT_BUILD=1)
+  target_compile_options(test-gpu-front PRIVATE -O2)
+  target_link_libraries(test-gpu-front PRIVATE vibedsp "-framework Metal" "-framework Foundation")
+endif()
 if(APPLE)
   # libusb on macOS talks to IOKit; these are system frameworks, nothing to ship.
   target_link_libraries(vibeserver_core PUBLIC

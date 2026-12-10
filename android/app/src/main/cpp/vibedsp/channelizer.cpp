@@ -43,6 +43,25 @@ void Channelizer::feed(const cf32* in, int n,
     /* ★★ rx888-multicore: two or more blocks in this feed → their FFTs side by side (setParallel), then the callbacks in
      *  order. Block j's window is lin_[j·hop, j·hop + n_) — [the carried overlap + partial][this input] laid end to end is
      *  exactly the sequence of windows the loop below assembles one at a time. */
+    if (batch_ && n > 0 && (have_ + n) / hop >= 2) {   // ★ gpu-front-proto: the k windows on the offload (see setBatchFft)
+        const int k = (have_ + n) / hop;
+        const size_t lead = (size_t)(ov + have_), total = lead + (size_t)n;
+        cf32* L = batch_->lin(total);
+        const cf32* S = nullptr;
+        if (L) {
+            std::memcpy(L, hist_.data(), lead * sizeof(cf32));
+            std::memcpy(L + lead, in, (size_t)n * sizeof(cf32));
+            S = batch_->run(n_, hop, k);
+        }
+        if (S) {
+            for (int j = 0; j < k; ++j) { onBlock(S + (size_t)j * (size_t)n_, n_); ++blocks_; }
+            const size_t used = (size_t)k * (size_t)hop;
+            have_ = (int)(total - used - (size_t)ov);
+            std::memcpy(hist_.data(), L + used, (size_t)(ov + have_) * sizeof(cf32));
+            return;
+        }
+        batch_.reset();   // failed: the CPU from here on (hist_/have_ are untouched, so this feed is simply redone below)
+    }
     if (pool_ && n > 0 && (have_ + n) / hop >= 2) {
         const int k = (have_ + n) / hop;
         const size_t lead = (size_t)(ov + have_), total = lead + (size_t)n;

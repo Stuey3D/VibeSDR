@@ -164,6 +164,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #endif
 
 #include "vibedsp/vibedsp.h"        // V5 clean-room GPL-free DSP engine (RxPipeline)
+#include "vibedsp/gpu_front.h"     // ★ gpu-front-proto: VIBE_GPU_FRONT=1 on the Mac server (inline "off" elsewhere)
 #include "vibedsp/simd_internal.h"  // convI16ToF32 — the 16-bit radios' IQ conversion, vectorised
 #include "vibe_adc_ovl_gate.h"     // ★ b101 sig.adcOvl debounced + held
 #include "vibedsp/gainstep.h"       // GainStepSmoother — our own gain steps made level-continuous
@@ -42099,6 +42100,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
 
     long long chanFedIn_ = 0;   // ★ b97: samples fed to chan_ since it was made (background blocks' capture times)
+    bool gpuFftTried_ = false;  // ★ gpu-front-proto: the GPU offload asked for once per channelizer
     void feedClientChannels(const cf32* iq, int n) {
         if (!perClientDsp() || n <= 0) return;
         std::vector<std::shared_ptr<ClientDsp>> cs;
@@ -42132,7 +42134,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //        fan-out, which is the part that scales — so an idle server does the cheap half.
         //     ★ The idle saver is a separate matter and still applies: when capture genuinely
         //       parks there is no IQ at all and this is never called.
-        if (!chan_ || chan_->fftSize() != fftSize) { chan_.reset(new vibedsp::Channelizer(fftSize)); chanFedIn_ = 0; }
+        if (!chan_ || chan_->fftSize() != fftSize) { chan_.reset(new vibedsp::Channelizer(fftSize)); chanFedIn_ = 0; gpuFftTried_ = false; }
         /* ★★ rx888-multicore (12-08): at a WIDE rate (≥ 30 MS/s complex — the RX888 at 64.8/129.6, a wide USRP) one IQ
          *  buffer completes several FFT blocks; they are transformed side by side on up to 3 workers at this thread's rank
          *  (Channelizer::setParallel — the bins are bit-identical, the callbacks below still run here, in order). Below
@@ -42140,7 +42142,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  compare) so a rate change without an FFT-size change still turns it on or off. */
         {
             static const int kFftWorkers = vibedsp::defaultWorkers("VIBE_FFT_WORKERS", 3);
-            const int want = sampleRate >= 30e6 ? kFftWorkers : 0;
+            /* ★ gpu-front-proto (Mac server, VIBE_GPU_FRONT=1): at a wide rate the forward FFTs go to the GPU — one command
+             *  buffer a feed (the 5–6 blocks of an RX888 transfer) — and the vibe-dsp-fftN workers are NOT created, so
+             *  their cores idle. A GPU failure drops the offload (Channelizer::feed); the workers come back on the next feed. */
+            bool onGpu = false;
+#if defined(VIBE_GPU_FRONT_BUILD)
+            if (sampleRate >= 30e6 && vibedsp::gpufront::enabled()) {
+                if (!chan_->hasBatchFft() && !gpuFftTried_) {
+                    gpuFftTried_ = true;
+                    if (auto b = vibedsp::gpufront::makeBatchFft(fftSize)) {
+                        chan_->setBatchFft(std::move(b));
+                        LOGI("channelizer: forward FFT on the GPU (N=%d, VIBE_GPU_FRONT=1), no vibe-dsp-fft workers", fftSize);
+                    }
+                }
+                onGpu = chan_->hasBatchFft();
+            } else if (chan_->hasBatchFft()) chan_->setBatchFft(nullptr);   // a narrow rate: the CPU, as before
+#endif
+            const int want = (sampleRate >= 30e6 && !onGpu) ? kFftWorkers : 0;
             if (chan_->parallelWorkers() != want)
                 chan_->setParallel(want, [](int i, void*) { char nm[16]; std::snprintf(nm, sizeof nm, "vibe-dsp-fft%d", i); vibeAudioThread(nm); }, nullptr);
         }

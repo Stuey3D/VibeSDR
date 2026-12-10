@@ -1,0 +1,48 @@
+// vibedsp/gpu_front.h — PROTOTYPE (gpu-front-proto, 2026-12-10): the RX888 front end on the Apple GPU (Metal).
+// docs/v12/RX888-GPU-PLAN.md §6. A MEASUREMENT build for the Mac server: power / heat / per-core load against the CPU path.
+//
+// ★★ OFF unless VIBE_GPU_FRONT=1 in the environment. Off = the CPU code path exactly as before (nothing here is called).
+// ★★ What moves (gpu_front.mm): the RX888 half-band (de-randomise, fs/4 mix, 215-tap half-band, the gain loop's Stats as
+//    per-thread partials summed on the CPU — exact integers) and the channelizer's overlap-save forward FFTs (four-step,
+//    radix-2 in threadgroup memory; one command buffer per feed = the 5–6 blocks of one RX888 transfer). The bins land in
+//    shared (unified) memory, so every consumer (listeners, background cuts, wide row, voice skimmer) reads them in place,
+//    as before, on the CPU — the per-channel extracts (and so the causal delay of 60495ce81) are UNCHANGED.
+// ★★ With it on, the CPU workers it replaces are NOT created (rx888 converter slices, vibe-dsp-fftN), so their cores idle.
+// ★★ Any Metal failure (no device, pipeline, command-buffer error, or a command buffer not done in kTimeoutMs) = the CPU
+//    path from then on, for both stages, logged once. The wait is a blocking semaphore (completion handler), never a spin.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include "vibedsp.h"
+
+namespace vibe { namespace rx888dsp { struct Stats; } }
+
+namespace vibedsp {
+namespace gpufront {
+
+constexpr int kTimeoutMs = 60;   // a command buffer later than this = the GPU is unusable now: the CPU from here on
+
+#if defined(VIBE_GPU_FRONT_BUILD)
+/** VIBE_GPU_FRONT=1 and Metal not (yet) failed. Cheap (cached env + one atomic). */
+bool enabled();
+/** Sticky: the GPU path is off for the rest of the run. Logs `why` once. */
+void fail(const char* why);
+
+/** The half-band on the GPU. One per RX888 source, used from its converter thread only. */
+class R2C {
+public:
+    virtual ~R2C() {}
+    /** `n` int16 ADC samples → complex float at half the rate, same contract as rx888dsp::RealToComplex::process.
+     *  `*out` = interleaved I/Q in shared memory, valid until the next call. Returns the complex count; −1 = failed (the
+     *  caller goes back to its CPU converter; fail() has been called). */
+    virtual int process(const int16_t* in, int n, bool randomiser, const float** out, vibe::rx888dsp::Stats& st) = 0;
+};
+std::unique_ptr<R2C> makeR2C();                                  // nullptr = not available (logged)
+std::unique_ptr<Channelizer::BatchFft> makeBatchFft(int fftSize); // nullptr = not available / unsupported size
+#else
+inline bool enabled() { return false; }
+inline void fail(const char*) {}
+#endif
+
+}  // namespace gpufront
+}  // namespace vibedsp

@@ -8,6 +8,7 @@
 #include "vibe_rx888_fx3.h"
 #include "vibe_lora_crypto.h"   // ★ SHA-256 (header-only, our own) — the pinned firmware's check
 #include "vibe_thread.h"
+#include "vibedsp/gpu_front.h"   // ★ gpu-front-proto: VIBE_GPU_FRONT=1 on the Mac server (inline "off" elsewhere)
 #include "vibe_iq_hole.h"   // ★★ b101 a failed transfer's loss, measured by the completion clock
 
 #include <libusb.h>
@@ -796,7 +797,16 @@ bool Rx888Source::start(std::string& err) {
         /* ★★ rx888-multicore: every core but this one's (≤ 7) takes slices of each buffer — the output is bit-identical to
          *  the single thread (test-rx888). One core, or VIBE_RX888_WORKERS=0, keeps the single-thread path. */
         ConvWorkerClocks wclk;
+        /* ★ gpu-front-proto (Mac server, VIBE_GPU_FRONT=1): the half-band on the GPU — and then NO slice workers, so the
+         *  cores they ran on can idle. A GPU failure brings the workers back (below) and the CPU converter takes over. */
+#if defined(VIBE_GPU_FRONT_BUILD)
+        std::unique_ptr<vibedsp::gpufront::R2C> gpuR2c;
+        if (vibedsp::gpufront::enabled()) gpuR2c = vibedsp::gpufront::makeR2C();
+        if (gpuR2c) RXLOG("RX888 converter: half-band on the GPU (VIBE_GPU_FRONT=1), no CPU slice workers");
+        int nWorkers = gpuR2c ? 0 : rx888dsp::defaultWorkers();
+#else
         const int nWorkers = rx888dsp::defaultWorkers();
+#endif
         r2c.setThreads(nWorkers, &convWorkerInit, &wclk);
         RXLOG("RX888 converter: %s, %d worker thread%s beside it", rx888dsp::simdName(r2c.simd()), nWorkers, nWorkers == 1 ? "" : "s");
         std::vector<float> out((size_t)rx888::kXferBytes / 2 + 64);
@@ -826,6 +836,21 @@ bool Rx888Source::start(std::string& err) {
             bool rnd; { std::lock_guard<std::mutex> lk(J.optMtx); rnd = J.opt.randomiser; }
             r2c.setRandomiser(rnd);
             int nOut = 0;
+            const float* outP = out.data();
+#if defined(VIBE_GPU_FRONT_BUILD)
+            if (gpuR2c && !J.paused.load(std::memory_order_relaxed)) {
+                const float* g = nullptr;
+                const int r = gpuR2c->process((const int16_t*)x.buf, nS, rnd, &g, win);
+                if (r >= 0) { nOut = r; outP = g; }
+                else {   // ★ the GPU failed (logged once): the CPU converter, with its workers, from here on
+                    gpuR2c.reset();
+                    nWorkers = rx888dsp::defaultWorkers();
+                    r2c.setThreads(nWorkers, &convWorkerInit, &wclk);
+                    RXLOG("RX888 converter: back on the CPU (%d worker thread%s)", nWorkers, nWorkers == 1 ? "" : "s");
+                    nOut = r2c.process((const int16_t*)x.buf, nS, out.data(), win);
+                }
+            } else
+#endif
             if (!J.paused.load(std::memory_order_relaxed)) nOut = r2c.process((const int16_t*)x.buf, nS, out.data(), win);
             J.samples.fetch_add((uint64_t)nS, std::memory_order_relaxed);
             const uint64_t seq = x.seq;
@@ -836,7 +861,7 @@ bool Rx888Source::start(std::string& err) {
                 uint64_t h = J.hookAfterSeq.load(std::memory_order_acquire);
                 if (h && seq > h && J.hookAfterSeq.compare_exchange_strong(h, 0) && gainHook_) gainHook_();
             }
-            if (nOut > 0 && sink_) sink_(out.data(), nOut);
+            if (nOut > 0 && sink_) sink_(outP, nOut);
             wgCycle.finish();
             // ── the gain loop (RMS-steered, over-range budget — vibe_rx888_caps.h Agc), every ~100 ms of samples ──
             if ((double)win.samples >= winSamples) {
