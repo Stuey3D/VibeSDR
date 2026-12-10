@@ -376,14 +376,14 @@ int main() {
         const std::string agg = aggregateStatus(dir, (long)std::time(nullptr));
         CHECK(agg.find("\"on\":true") != std::string::npos && agg.find("\"sentHour\":1") != std::string::npos && agg.find("\"label\":\"HF loop\"") != std::string::npos,
               "the setup page's line from this process's status file (1 spot in the hour, the radio named)");
-        CHECK(rp.ranksJson() == "{\"on\":true}", "no ranking until it has been fetched");
+        CHECK(rp.ranksJson().rfind("{\"on\":true,\"sent\":", 0) == 0 && rp.ranksJson().find("\"ranks\"") == std::string::npos, "no ranking until it has been fetched (12-10: the sent counts still are)");
         rp.forceRanksDue(); rp.tick();
         CHECK(asked == 1 && url == "https://vibeserver.vibesdr.net/api/ranks?call=G4ABC", "the ranking asked of the DIRECTORY, for this callsign only");
         CHECK(rp.ranksJson().find("\"ranks\":{\"call\":\"G4ABC\"") != std::string::npos, "the gallery's ranking carries the directory's answer");
         rp.tick();
         CHECK(asked == 1, "not asked again within the hour");
         c.call = "M0XYZ"; rp.configure(c);
-        CHECK(rp.ranksJson() == "{\"on\":true}", "another callsign: the old ranking is not shown");
+        CHECK(rp.ranksJson().find("\"ranks\"") == std::string::npos && rp.ranksJson().rfind("{\"on\":true", 0) == 0, "another callsign: the old ranking is not shown");
         c.on = false; rp.configure(c);
         CHECK(rp.ranksJson() == "{\"on\":false}", "reporting off: no ranking shown");
         rp.setHttpGet([&](const std::string&) { return std::string("<html>error</html>"); });
@@ -492,6 +492,59 @@ int main() {
     CHECK(gridOf(51.5, -0.12) == "IO91wm", "grid from a position (London)");
     CHECK(plausibleCall("G4ABC") && plausibleCall("EA8/DF4UE") && !plausibleCall("CQ") && !plausibleCall("12345") && !plausibleCall("/G4ABC"), "callsign shape");
     CHECK(std::string(bandOf(7074000)) == "40m" && std::string(bandOf(14074000)) == "20m" && std::string(bandOf(9000000)).empty(), "band names");
+
+    std::printf("── 12-10 the ranking's HISTORY + this server's SENT-BY-BAND counts (the gallery's PSK REPORTER tab) ──\n");
+    {
+        char tmpl[] = "/tmp/spotreport-hist-XXXXXX";
+        const std::string dir = mkdtemp(tmpl) ? tmpl : "";
+        long now = 1'800'000'000;
+        int round = 0;
+        auto body = [&](int r) { return "{\"call\":\"G4ABC\",\"psk\":{\"fetched\":" + std::to_string(1'800'000'000 + r * 3600) + ",\"bands\":{\"40m\":{\"reports\":" + std::to_string(10 + r) + "}}}}"; };
+        Config c; c.on = true; c.call = "G4ABC"; c.grid = "IO91"; c.pskHost = "127.0.0.1"; c.pskPort = 9;
+        {
+            Reporter rp; rp.setClock([&] { return now; }); rp.setDataDir(dir);
+            rp.setUdp([](const std::string&, int, const std::vector<uint8_t>&, std::string&) { return true; });
+            rp.setHttpGet([&](const std::string&) { return body(round); });
+            rp.configure(c);
+            CHECK(rp.ranksHistoryJson() == "{\"on\":true,\"call\":\"G4ABC\",\"snaps\":[]}", "no history before the first fetch");
+            for (round = 0; round < 3; ++round) { rp.forceRanksDue(); rp.tick(); now += 3600; }
+            CHECK(rp.historyCount() == 3, "a snapshot per hourly fetch");
+            rp.forceRanksDue(); round = 2; rp.tick();
+            CHECK(rp.historyCount() == 3, "the same directory answer again (another process, a held round): not kept twice");
+            const std::string h = rp.ranksHistoryJson();
+            CHECK(h.find("{\"t\":1800000000,\"r\":{\"call\":\"G4ABC\"") != std::string::npos && h.find("\"reports\":12") != std::string::npos,
+                  "served oldest first, our fetch time + the directory's answer");
+            // ★ the sent counts: two stations on 40 m (two countries), one on 20 m; a repeat in the same batch is one report
+            Spot a; a.mode = "FT8"; a.call = "DL1XYZ"; a.rfHz = 7074500; a.slotUtc = now; rp.note(a); rp.note(a);
+            Spot b = a; b.call = "F5ABC"; rp.note(b);
+            Spot d = a; d.call = "DL2QQ"; d.rfHz = 14074500; rp.note(d);
+            rp.flushNow();
+            const std::string r = rp.ranksJson();
+            CHECK(r.find("\"40m\":{\"reports\":2,\"countries\":2}") != std::string::npos && r.find("\"20m\":{\"reports\":1,\"countries\":1}") != std::string::npos,
+                  "sent in 24 h by band: reports + distinct countries");
+            CHECK(r.find("\"all\":{\"reports\":3,\"countries\":2}") != std::string::npos, "…and over all bands (countries counted once)");
+        }
+        {   // ★ a restart (a new reporter, the same data dir): the day is still there
+            Reporter rp; rp.setClock([&] { return now + 60; }); rp.setDataDir(dir);
+            rp.setHttpGet([&](const std::string&) { return std::string(); });
+            rp.configure(c);
+            CHECK(rp.historyCount() == 3, "a restart keeps the history (read from the data dir)");
+            CHECK(rp.ranksJson().find("\"ranks\":{\"call\":\"G4ABC\"") != std::string::npos, "…and its newest snapshot stands in for ranks.json until the first fetch");
+            CHECK(rp.ranksJson().find("\"40m\":{\"reports\":2,\"countries\":2}") != std::string::npos, "…and the sent counts (another process reads the same file)");
+            now += 25 * 3600;
+            CHECK(rp.ranksJson().find("\"bands\":{}") != std::string::npos, "sent counts older than 24 hours are let go");
+            c.on = false; rp.configure(c);
+            CHECK(rp.ranksHistoryJson() == "{\"on\":false}", "reporting off: no history shown");
+        }
+        {   // ★ bounded: 49 hours, kRankHistMax entries
+            Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; });
+            int n = 0; rp.setHttpGet([&](const std::string&) { return "{\"call\":\"G4ABC\",\"n\":" + std::to_string(n++) + "}"; });
+            c.on = true; rp.configure(c);
+            for (int i = 0; i < 80; ++i) { rp.forceRanksDue(); rp.tick(); t += 3600; }
+            CHECK(rp.historyCount() <= 50, "the history is bounded (49 hours of hourly snapshots)");
+        }
+        std::string rm = "rm -rf '" + dir + "'"; if (!dir.empty()) (void)!std::system(rm.c_str());
+    }
 
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -35607,6 +35607,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 reply("200 OK", "application/json", vibe::spotreport::Reporter::shared().ranksJson());
                 return;
             }
+            /* ★★ 12-10 …and its HISTORY for the gallery's PSK REPORTER tab (trends, best in 24 h, held for, dropped-out bands):
+             *  a snapshot per hourly fetch, 49 h, kept in the data dir across restarts. Same gate, same answer when off. */
+            if (path == "/vibeserver/gallery/ranks-history.json") {
+                reply("200 OK", "application/json", vibe::spotreport::Reporter::shared().ranksHistoryJson());
+                return;
+            }
             /* ★★ b101 LIVE NOW (vibe_gallery_live.h): the items being received right now — this process's, and (not asked with
              *  ?local=1 — that is how the other processes ask) every other radio process's on the machine, each with the
              *  route to its radio ("via"). {"live":true,"items":[…],"max":M} + "watching" (the box's viewers) for the owner only:
@@ -50986,6 +50992,7 @@ void LocalSdrShim::setSpotReportStatusDir(const std::string& dir) { vibe::spotre
 void LocalSdrShim::setSpotReportFetcher(std::function<std::string(const std::string& url)> fn) {
     vibe::spotreport::Reporter::shared().setHttpGet(std::move(fn));
 }
+void LocalSdrShim::setSpotReportDataDir(const std::string& dir) { vibe::spotreport::Reporter::shared().setDataDir(dir); }
 void LocalSdrShim::setDmrIdLookup(bool on, std::function<std::string(const std::string& url)> fetch) {
     auto& d = vibe::dmrid::Lookup::shared();
     if (fetch) d.setFetcher(std::move(fetch));

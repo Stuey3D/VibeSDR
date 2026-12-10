@@ -1574,6 +1574,8 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeSetAdminPaths(JNIEnv* env, jobject,
         if (slash != std::string::npos) {
             const std::string dataDir = bp.substr(0, slash);
             vibe::LocalSdrShim::instance().setNoticePath(dataDir + "/notice.json");
+            // ★★ 12-10 the PSK Reporter ranking's history + sent-by-band counts (the gallery's PSK REPORTER tab), derived the same way
+            vibe::LocalSdrShim::setSpotReportDataDir(dataDir);
             /* ★★★ AND THE MAP DIRECTORY, FOR THE SAME REASON AND BY THE SAME DERIVATION.
              *  vibe_mapdata.h finds its data relative to the EXECUTABLE or under /usr — both of
              *  which are meaningless on Android, where the server is a library inside an APK and

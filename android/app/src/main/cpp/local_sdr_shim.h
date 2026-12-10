@@ -412,6 +412,9 @@ public:
     static void setSpotReportStatusDir(const std::string& dir);
     /** ★ The HTTPS GET the ranking uses (the daemon: curl; Android: VibeHttp). Unset = no ranking. */
     static void setSpotReportFetcher(std::function<std::string(const std::string& url)> fn);
+    /** ★★ 12-10 The server's data dir, where the ranking's history and the sent-by-band counts persist (the gallery's PSK
+     *  REPORTER tab) — pskr-rank-history.txt and pskr-sent-24h.txt, shared by every radio process. */
+    static void setSpotReportDataDir(const std::string& dir);
     /** ★★ V12 beta90 DMR ID → CALLSIGN (vibe_dmr_id.h, docs/v12/DMR-ID.md): the owner's switch (OFF by default) and the
      *  HTTPS GET it looks a new ID up with (unset = no lookups). */
     static void setDmrIdLookup(bool on, std::function<std::string(const std::string& url)> fetch);

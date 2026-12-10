@@ -63,6 +63,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <unistd.h>
 #include <dirent.h>
 
@@ -408,6 +409,12 @@ constexpr size_t kMaxDroppedTracked = kMaxPending;   ///< distinct call|band|mod
 constexpr size_t kMaxRecent = 2 * kMaxPending;       ///< the repeat memory (pruned every batch; ≥ a full batch, so no churn)
 constexpr size_t kMaxWspr = 600;            ///< WSPR lines waiting (a busy band is ~60 per two minutes)
 constexpr size_t kDatagramBytes = 1400;     ///< under every path MTU we will meet
+/** ★★ 12-10 THE RANKING'S HISTORY (the gallery's PSK REPORTER tab: trends, best in 24 h, held for, dropped-out bands): one
+ *  snapshot per hourly fetch, kept 49 h (the tab reads 24 h, plus the start anchor and a margin for a late fetch), at most
+ *  kRankHistMax entries and kRankHistBytes in all (an answer is ~0.3–1 KB, so ~50 KB at most in practice). */
+constexpr long kRankHistSec = 49 * 3600;
+constexpr size_t kRankHistMax = 64;
+constexpr size_t kRankHistBytes = 256 * 1024;
 
 using UdpSend = std::function<bool(const std::string& host, int port, const std::vector<uint8_t>& bytes, std::string& err)>;
 /** An HTTP POST; returns the status code (0 = no answer), `err` the words. */
@@ -550,10 +557,11 @@ public:
         const std::string mode = adifMode(s.mode);
         if (mode.empty() || !plausibleCall(s.call) || !(s.rfHz > 0) || s.rfHz >= 4294967295.0) return;
         s.grid = cleanGrid(s.grid);
+        int admin = -1;   // ★★ 12-10 the call's administration (its country), for the sent-by-band counts
         /* ★★ beta92 THE FALSE-DECODE FILTER (vibe_callsign_entity.h): a call no administration was allocated is never
          *  reported; a grid the call's administration cannot be at goes without it (the station is still reported). */
         {
-            const vibe::callentity::Verdict v = vibe::callentity::judge(s.call, s.grid);
+            const vibe::callentity::Verdict v = vibe::callentity::judge(s.call, s.grid, &admin);
             if (v == vibe::callentity::kNoEntity) return;
             if (v == vibe::callentity::kImplausible) s.grid.clear();
         }
@@ -568,7 +576,7 @@ public:
         if (!repeat) {
             auto p = pending_.find(rk);              // ★ each call + band + mode at most once per batch
             if (p == pending_.end()) {
-                if (pending_.size() < kMaxPending) pending_[rk] = Pending{s, mode, band};
+                if (pending_.size() < kMaxPending) pending_[rk] = Pending{s, mode, band, admin};
                 else if (dropped_.size() < kMaxDroppedTracked && dropped_.insert(rk).second) {
                     // ★★ beta94 the queue was full: counted once per station per batch, never silently. The first drop of a
                     //    batch shows at once; later ones at most every 10 s (a file write, not one per decode).
@@ -602,7 +610,7 @@ public:
             l.unlock();
             const std::string body = g(rankUrl(call));
             l.lock();
-            if (validRanks_(body)) { ranksBody_ = body; ranksAt_ = now; ranksCall_ = call; }
+            if (validRanks_(body)) { ranksBody_ = body; ranksAt_ = now; ranksCall_ = call; histAddLocked_(now, call, body); }
         }
     }
     /** Force the batch now (tests, and a switch turned off with spots waiting). */
@@ -634,9 +642,40 @@ public:
      *  only while reporting is on and the answer is for this callsign; else {"on":false}. */
     std::string ranksJson() const {
         std::lock_guard<std::mutex> l(m_);
-        if (!active_() || ranksBody_.empty() || ranksCall_ != cfg_.call) return std::string("{\"on\":") + (active_() ? "true" : "false") + "}";
-        return "{\"on\":true,\"call\":\"" + cfg_.call + "\",\"fetched\":" + std::to_string(ranksAt_) + ",\"ranks\":" + ranksBody_ + "}";
+        if (!active_()) return "{\"on\":false}";
+        const std::string sent = ",\"sent\":" + sentJsonLocked_();
+        if (ranksBody_.empty() || ranksCall_ != cfg_.call) return "{\"on\":true" + sent + "}";
+        return "{\"on\":true,\"call\":\"" + cfg_.call + "\",\"fetched\":" + std::to_string(ranksAt_) + sent + ",\"ranks\":" + ranksBody_ + "}";
     }
+    /** ★★ 12-10 THE RANKING'S HISTORY for the gallery's PSK REPORTER tab: {"on":true,"call":…,"snaps":[{"t":<unix s, our
+     *  fetch>,"r":<the directory's answer>},…]} oldest first, this callsign's only; {"on":false} while reporting is off. */
+    std::string ranksHistoryJson() const {
+        std::lock_guard<std::mutex> l(m_);
+        if (!active_()) return "{\"on\":false}";
+        std::string j = "{\"on\":true,\"call\":\"" + cfg_.call + "\",\"snaps\":[";
+        bool first = true;
+        for (const auto& h : hist_) {
+            if (h.call != cfg_.call) continue;
+            if (!first) j += ',';
+            first = false;
+            j += "{\"t\":" + std::to_string(h.t) + ",\"r\":" + h.body + "}";
+        }
+        return j + "]}";
+    }
+    /** ★★ 12-10 Where the history persists (the server's data dir), so a restart does not lose the day. Read now; the newest
+     *  snapshot also stands in for ranks.json until the first fetch (it is at most an hour or two old — its age is shown).
+     *  ★ Every radio process on a machine shares the one file: each re-reads it before adding its snapshot, and an answer
+     *    identical to the newest one kept (the same directory round, asked by another process) is not added twice. */
+    void setDataDir(const std::string& dir) {
+        std::lock_guard<std::mutex> l(m_);
+        histFile_ = dir.empty() ? dir : dir + "/pskr-rank-history.txt";
+        sentFile_ = dir.empty() ? dir : dir + "/pskr-sent-24h.txt";
+        histLoadLocked_();
+        if (!hist_.empty() && ranksBody_.empty() && nowS() - hist_.back().t < 2 * 3600) {
+            ranksBody_ = hist_.back().body; ranksAt_ = hist_.back().t; ranksCall_ = hist_.back().call;
+        }
+    }
+    size_t historyCount() const { std::lock_guard<std::mutex> l(m_); return hist_.size(); }
     static std::string rankUrl(const std::string& call) {
         std::string u = "https://vibeserver.vibesdr.net/api/ranks?call=";
         for (char c : call) { if (c == '/') u += "%2F"; else u += c; }
@@ -653,15 +692,18 @@ public:
     void forceRanksDue() { std::lock_guard<std::mutex> l(m_); ranksDue_ = 0; }
 
 private:
-    struct Pending { Spot spot; std::string mode, band; };
+    struct Pending { Spot spot; std::string mode, band; int admin = -1; };
     bool active_() const { return cfg_.on && !cfg_.call.empty(); }
     long nowS() const { return clock_ ? clock_() : (long)std::time(nullptr); }
 
     void flushLocked_(std::unique_lock<std::mutex>& l, long now) {
         // ── PSK Reporter ──
         std::vector<Report> reps;
+        SentTable inc;   // ★★ 12-10 this batch's reports and countries by band (counted only if the whole batch is sent)
+        const long hour = now - now % 3600;
         for (auto& kv : pending_) {
             const Pending& p = kv.second;
+            if (!p.band.empty()) { SentCell& c = inc[hour][p.band]; ++c.reports; if (p.admin >= 0) c.cty.insert(p.admin); }
             Report r; r.call = p.spot.call; r.locator = p.spot.grid; r.mode = p.mode; r.hz = (uint64_t)std::llround(p.spot.rfHz);
             r.snr = p.spot.snr; r.t = (uint32_t)(p.spot.slotUtc > 0 ? p.spot.slotUtc : now);
             reps.push_back(r);
@@ -698,6 +740,10 @@ private:
             if (!ok) { err = e; break; }
             ++sent;
         }
+        // ★★ 12-10 the sent-by-band counts: every report of a batch that went out whole (one shared file for every process)
+        SentTable merged;
+        const bool counted = !grams.empty() && sent == grams.size() && err.empty();
+        if (counted && !sentFile_.empty()) merged = sentMergeFile_(sentFile_, inc, now);
         int wcode = -1; std::string werr; size_t wcount = 0;
         const std::string wcall = wsprCallOf(cfg.wsprCall, cfg.call);
         if (cfg.wsprnet && !wl.empty() && !cfg.grid.empty() && !wcall.empty()) {
@@ -723,6 +769,10 @@ private:
         size_t recs = 0;
         if (sent == grams.size()) recs = reps.size();
         else { recs = 0; }   // a partial send: count nothing we cannot be sure of
+        if (counted) {
+            if (!sentFile_.empty()) sent_ = std::move(merged);
+            else { sentAdd_(sent_, inc); sentPrune_(sent_, now); }
+        }
         if (!grams.empty()) {
             if (err.empty()) { hour_.push_back({now, (long)recs}); lastSent_ = now; lastError_.clear(); }
             else { lastError_ = err; lastErrorAt_ = now; }
@@ -778,6 +828,151 @@ private:
             std::rename(tmp.c_str(), path.c_str());
         }
     }
+    /* ★★ 12-10 the history file: one line a snapshot, "<t>\t<call>\t<the directory's answer>\n" (the answer is compact JSON;
+     *  any line break in it is dropped before it is kept — insignificant between JSON tokens, and never valid inside one). */
+    struct Snap { long t; std::string call, body; };
+    /* ★★ 12-10 THIS SERVER'S OWN 24 h, BY BAND (Stuart: "how is my 20 m doing" outside PSK Reporter's top 50): the reports
+     *  we SENT (one a call + band + mode a batch — PSK Reporter de-duplicates, so its count of ours can differ a little)
+     *  and the distinct countries they came from (the call's administration, vibe_callsign_entity.h — near PSK Reporter's
+     *  DXCC entities, not the same list). Hourly cells, the last 24 hours; ≤ ~20 bands × 24 cells, a few hundred indices.
+     *  ★ One file for every radio process on the machine ("<hour>\t<band>\t<reports>\t<admin,admin,…>\n"), merged under
+     *    flock: counts add, countries union. The front door (which sends nothing) reads it for the gallery. */
+    struct SentCell { long reports = 0; std::set<int> cty; };
+    using SentTable = std::map<long, std::map<std::string, SentCell>>;   ///< hour start → band → cell
+    static void sentAdd_(SentTable& into, const SentTable& add) {
+        for (const auto& h : add) for (const auto& b : h.second) {
+            SentCell& c = into[h.first][b.first]; c.reports += b.second.reports; c.cty.insert(b.second.cty.begin(), b.second.cty.end());
+        }
+    }
+    static void sentPrune_(SentTable& t, long now) {
+        const long keep = now - now % 3600 - 23 * 3600;   // ★ this hour and the 23 before it
+        while (!t.empty() && t.begin()->first < keep) t.erase(t.begin());
+        while (t.size() > 25) t.erase(t.begin());
+    }
+    static SentTable sentParse_(const std::string& text) {
+        SentTable t;
+        size_t at = 0;
+        while (at < text.size()) {
+            size_t e = text.find('\n', at); if (e == std::string::npos) e = text.size();
+            const std::string ln = text.substr(at, e - at);
+            at = e + 1;
+            const size_t a = ln.find('\t'), b = a == std::string::npos ? a : ln.find('\t', a + 1), c = b == std::string::npos ? b : ln.find('\t', b + 1);
+            if (c == std::string::npos) continue;
+            const long h = std::atol(ln.substr(0, a).c_str());
+            const std::string band = ln.substr(a + 1, b - a - 1);
+            if (h <= 0 || band.empty() || band.size() > 8 || t.size() > 30) continue;
+            SentCell& cell = t[h][band];
+            cell.reports += std::max(0L, std::atol(ln.substr(b + 1, c - b - 1).c_str()));
+            const char* p = ln.c_str() + c + 1;
+            while (*p) { char* q; const long v = std::strtol(p, &q, 10); if (q == p) break; if (v >= 0 && v < 4096) cell.cty.insert((int)v); p = *q == ',' ? q + 1 : q; }
+        }
+        return t;
+    }
+    static std::string sentText_(const SentTable& t) {
+        std::string o;
+        for (const auto& h : t) for (const auto& b : h.second) {
+            o += std::to_string(h.first) + "\t" + b.first + "\t" + std::to_string(b.second.reports) + "\t";
+            bool first = true;
+            for (int i : b.second.cty) { if (!first) o += ','; first = false; o += std::to_string(i); }
+            o += "\n";
+        }
+        return o;
+    }
+    static std::string readFd_(int fd) {
+        std::string s; char buf[4096]; ssize_t n;
+        ::lseek(fd, 0, SEEK_SET);
+        while ((n = ::read(fd, buf, sizeof buf)) > 0 && s.size() < 512 * 1024) s.append(buf, (size_t)n);
+        return s;
+    }
+    /** Add a batch into the shared file (under its lock) and give back the merged table. */
+    static SentTable sentMergeFile_(const std::string& path, const SentTable& inc, long now) {
+        SentTable t;
+        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT, 0644);
+        if (fd < 0) { t = inc; return t; }
+        ::flock(fd, LOCK_EX);
+        t = sentParse_(readFd_(fd));
+        sentAdd_(t, inc);
+        sentPrune_(t, now);
+        const std::string o = sentText_(t);
+        if (::ftruncate(fd, 0) == 0) { ::lseek(fd, 0, SEEK_SET); (void)!::write(fd, o.data(), o.size()); }
+        ::flock(fd, LOCK_UN);
+        ::close(fd);
+        return t;
+    }
+    /** {"since":<oldest hour kept>,"bands":{"40m":{"reports":N,"countries":M},…},"all":{…}} — the last 24 hours. */
+    std::string sentJsonLocked_() const {
+        SentTable t = sent_;
+        if (!sentFile_.empty()) {
+            const int fd = ::open(sentFile_.c_str(), O_RDONLY);
+            if (fd >= 0) { ::flock(fd, LOCK_SH); t = sentParse_(readFd_(fd)); ::flock(fd, LOCK_UN); ::close(fd); }
+        }
+        const long now = nowS();
+        sentPrune_(t, now);
+        std::map<std::string, SentCell> sum;
+        SentCell all;
+        for (const auto& h : t) for (const auto& b : h.second) {
+            SentCell& c = sum[b.first]; c.reports += b.second.reports; c.cty.insert(b.second.cty.begin(), b.second.cty.end());
+            all.reports += b.second.reports; all.cty.insert(b.second.cty.begin(), b.second.cty.end());
+        }
+        std::string j = "{\"since\":" + std::to_string(t.empty() ? 0 : t.begin()->first) + ",\"bands\":{";
+        bool first = true;
+        for (const auto& b : sum) {
+            if (!first) j += ',';
+            first = false;
+            j += "\"" + b.first + "\":{\"reports\":" + std::to_string(b.second.reports) + ",\"countries\":" + std::to_string(b.second.cty.size()) + "}";
+        }
+        return j + "},\"all\":{\"reports\":" + std::to_string(all.reports) + ",\"countries\":" + std::to_string(all.cty.size()) + "}}";
+    }
+    void histLoadLocked_() {
+        if (histFile_.empty()) return;
+        FILE* f = std::fopen(histFile_.c_str(), "r");
+        if (!f) return;
+        std::deque<Snap> got;
+        std::string line;
+        auto take = [&] {
+            const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+            if (b != std::string::npos) {
+                Snap s{std::atol(line.substr(0, a).c_str()), line.substr(a + 1, b - a - 1), line.substr(b + 1)};
+                if (s.t > 0 && !s.call.empty() && validRanks_(s.body) && (got.empty() || s.t >= got.back().t)) got.push_back(std::move(s));
+            }
+            line.clear();
+        };
+        int c;
+        size_t total = 0;
+        while ((c = std::fgetc(f)) != EOF && ++total <= 2 * kRankHistBytes) { if (c == '\n') take(); else line += (char)c; }
+        std::fclose(f);
+        hist_.swap(got);
+        histPruneLocked_(nowS());
+    }
+    void histPruneLocked_(long now) {
+        size_t bytes = 0;
+        for (const auto& h : hist_) bytes += h.body.size() + h.call.size() + 24;
+        while (!hist_.empty() && (now - hist_.front().t > kRankHistSec || hist_.size() > kRankHistMax || bytes > kRankHistBytes)) {
+            bytes -= hist_.front().body.size() + hist_.front().call.size() + 24;
+            hist_.pop_front();
+        }
+    }
+    void histAddLocked_(long now, const std::string& call, const std::string& bodyIn) {
+        std::string body;
+        for (char c : bodyIn) if (c != '\n' && c != '\r') body += c;
+        histLoadLocked_();   // ★ another radio process may have added since (a missing file: what we hold stands)
+        const Snap* last = nullptr;
+        for (auto it = hist_.rbegin(); it != hist_.rend(); ++it) if (it->call == call) { last = &*it; break; }
+        if (last && last->body == body) return;   // ★ the same directory round again: nothing new to keep
+        hist_.push_back({now, call, body});
+        histPruneLocked_(now);
+        if (histFile_.empty()) return;
+        const std::string tmp = histFile_ + ".tmp." + std::to_string((long)::getpid());
+        if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+            bool ok = true;
+            for (const auto& h : hist_) {
+                const std::string ln = std::to_string(h.t) + "\t" + h.call + "\t" + h.body + "\n";
+                ok = ok && std::fwrite(ln.data(), 1, ln.size(), f) == ln.size();
+            }
+            ok = (std::fclose(f) == 0) && ok;
+            if (ok) std::rename(tmp.c_str(), histFile_.c_str()); else std::remove(tmp.c_str());
+        }
+    }
     static bool validRanks_(const std::string& b) {
         // ★ the directory's compact answer: a JSON object, small. Anything else (an error page, a proxy's HTML) is not kept.
         if (b.size() < 2 || b.size() > 16384 || b.front() != '{' || b.back() != '}') return false;
@@ -810,6 +1005,10 @@ private:
     std::string statusDir_, label_;
     long ranksDue_ = 0, ranksAt_ = 0;
     std::string ranksBody_, ranksCall_;
+    std::deque<Snap> hist_;                         ///< ★★ 12-10 the ranking's history, oldest first (≤ kRankHistMax, 49 h)
+    std::string histFile_;
+    SentTable sent_;                                ///< ★★ 12-10 the sent-by-band counts (the file's copy when there is one)
+    std::string sentFile_;
     // the thread
     std::mutex tm_;
     std::condition_variable tcv_;

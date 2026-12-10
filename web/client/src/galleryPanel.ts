@@ -33,7 +33,6 @@ import { formatSize } from './recordings';
 // ★★ b101 the owner's clean-up rules, one copy for the web gallery and the app's (GalleryOverlay)
 import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDeletedWords, galleryDeleteNames, galleryDeleteAll,
          galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../../../src/utils/galleryAdmin';
-import { rankCard } from '../../../src/utils/spotRanks';
 // ★★ b101 the DX key and the search, one copy for the web gallery and the app's
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
          galleryKnowsFind, galleryViewQuery, galleryDistChip, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
@@ -128,6 +127,7 @@ export { renderGallery, galleryBack, galTrReset, galOutlineToggle };
 function galKindsPaint(ks: ReturnType<typeof galleryKindsOf>, pick: string): void {
   for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLElement[]) {
     const id = b.dataset.kind || '';
+    if (id === PSKR_KIND) { b.classList.toggle('on', id === pick); continue; }   // ★★ 12-10 its own rule (pskrKeyCheck)
     if (b.dataset.label === undefined) b.dataset.label = (b.textContent || '').trim();
     b.hidden = !galleryKindShown(id, ks);
     b.classList.toggle('on', id === pick);
@@ -169,8 +169,38 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
                         /** ★★ b101 the transmitter's distance, km (vibe_gallery_dx.h; absent = not measured / an older server). */
                         dx?: number }
 let galKind = '';
-/** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
-const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
+/* ★★ 12-10 THE PSK REPORTER TAB (Stuart's design, modelled on his UberSDR badge; replaces beta90's one-line RANK card):
+ *  a key in the kind row, drawn ONLY while the server reports to PSK Reporter (ranks.json "on"); pressed, the list's place
+ *  shows this server's places, trends, its 24 h graph, every band (and how far from No. 50 where not listed) and WSPR.
+ *  Its drawing is its own chunk (lazy/pskrTab.ts), fetched the first time the tab opens. */
+const PSKR_KIND = 'pskr';
+let pskrSeq = 0;
+/** Show the PSK REPORTER key only while reporting is on; a tab open on a server that stopped falls back to ALL. */
+function pskrKeyCheck(): void {
+  const key = $('galFilter').querySelector(`[data-kind="${PSKR_KIND}"]`) as HTMLElement | null;
+  if (!key) return;
+  void fetch(galUrl('/vibeserver/gallery/ranks.json'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    const on = !!j && j.on === true;
+    key.hidden = !on;
+    if (!on && galKind === PSKR_KIND) { galKind = ''; galFromTop(); for (const o of Array.from($('galFilter').querySelectorAll('[data-kind]'))) o.classList.toggle('on', (o as HTMLElement).dataset.kind === ''); void renderGallery(1); }
+  }).catch(() => { key.hidden = true; });
+}
+async function renderPskr(): Promise<void> {
+  const seq = ++pskrSeq;
+  const host = $('galList'), note = $('galNote');
+  $('galView').hidden = true; host.hidden = false; $('galFilter').hidden = false;
+  for (const id of ['galRadio', 'galRange', 'galDx', 'galQf', 'galQHelp', 'galAdmin', 'galPager']) $(id).hidden = true;
+  liveListStop();
+  note.textContent = '';
+  host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
+  const get = (p: string) => fetch(galUrl(p), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const [now, hist, mod] = await Promise.all([get('/vibeserver/gallery/ranks.json'), get('/vibeserver/gallery/ranks-history.json'),
+    import('./lazy/pskrTab').catch(() => null)]);
+  if (seq !== pskrSeq || galKind !== PSKR_KIND) return;
+  if (!mod) { host.innerHTML = ''; note.textContent = 'The PSK Reporter tab did not load — try again.'; return; }
+  if (!now || now.on !== true) { host.innerHTML = ''; note.textContent = 'This server is not reporting to PSK Reporter.'; return; }
+  mod.renderPskrTab(host, now, hist && hist.on === true ? hist : null, Date.now() / 1000);
+}
 /* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per server;
  *  a row of radio chips — ALL RADIOS · each radio by its name — appears only when the list holds items from two or more
  *  radios, and asks the server for that radio's items (radio=, a view: nothing is split or deleted). */
@@ -546,6 +576,9 @@ let galPages = 1;
 let galScroll = 0;
 let galOpenedRow = -1;
 async function renderGallery(page = galPage) {
+  pskrKeyCheck();   // ★★ 12-10 the PSK REPORTER key, only while reporting is on
+  if (galKind === PSKR_KIND) { await renderPskr(); return; }
+  pskrSeq++;
   const host = $('galList');
   const note = $('galNote');
   const pager = $('galPager');
@@ -823,27 +856,6 @@ async function renderGallery(page = galPage) {
         row.appendChild(f); row.appendChild(n); row.appendChild(mb);
         host.insertBefore(row, host.firstChild);
       });
-    }
-    /* ★★ V12 beta90 THIS SERVER'S RANKING (src/utils/spotRanks.ts, docs/v12/PSK-REPORTER.md): on page 1 of ALL, while the
-     *  owner reports to PSK Reporter — its places as the directory published them, the source and age named. A card to
-     *  read, nothing to press; the server answers {"on":false} otherwise and nothing is drawn. */
-    // ★ beta92 (Stuart 11-23: top for 60 m / 80 m on PSK Reporter "but no mention of it on the server itself" — he was on
-    //   DIGITAL SPOTS): the card shows on ALL and on the spot kinds the ranking is about (DIGITAL SPOTS, CW, PSK).
-    if (RANK_KINDS.includes(galKind) && galPage === 1) {
-      void fetch(galUrl('/vibeserver/gallery/ranks.json'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((rj) => {
-        const card = rankCard(rj, Date.now() / 1000);
-        if (!card || host.querySelector('.galRank') || !RANK_KINDS.includes(galKind) || galPage !== 1 || !$('galView').hidden) return;
-        const row = document.createElement('div'); row.className = 'sres galRank'; row.tabIndex = 0;
-        row.setAttribute('aria-label', `${card.title}. ${card.src}`);
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'RANK';
-        const n = document.createElement('span'); n.className = 'n';
-        n.appendChild(document.createTextNode(card.title));
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src'; src.textContent = card.src;
-        n.appendChild(src);
-        row.appendChild(f); row.appendChild(n);
-        host.insertBefore(row, host.firstChild);
-      }).catch(() => { /* an older server: no card */ });
     }
     if (paged && pages > 1) renderGalleryPager(pages);
   } catch {

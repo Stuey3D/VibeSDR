@@ -23,8 +23,8 @@ ok(rankCard({ ...j, ranks: { call: 'G4ABC', psk: { bands: { 'All': { reports: 1 
   const web = require('node:fs').readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8')
     + require('node:fs').readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');   // ★ b100 the gallery's code moved
   const app = require('node:fs').readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
-  ok(/const RANK_KINDS = \['', 'ft8', 'cw', 'psk'\];/.test(web) && /if \(RANK_KINDS\.includes\(galKind\) && galPage === 1\)/.test(web),
-    'web: the ranking card on ALL, DIGITAL SPOTS, CW and PSK');
+  // ★★ 12-10 the web page's card became the PSK REPORTER tab (scripts/test-pskr-tab.mjs); the app keeps the card for now
+  ok(!/RANK_KINDS|rankCard/.test(web) && /PSKR_KIND = 'pskr'/.test(web), 'web: the card is replaced by the PSK REPORTER tab');
   ok(/!\['', 'ft8', 'cw', 'psk'\]\.includes\(kind\)\) \{ setRankC\(null\)/.test(app), 'app: the same kinds');
 }
 // ★ beta92: the owner typed the call in mixed case; the directory answers in capitals — the card still shows
