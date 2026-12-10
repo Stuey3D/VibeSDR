@@ -6,7 +6,7 @@
  *  ★ The idea of fetching receiver ranks is M9PSY's (UberSDR); the layout follows Stuart's badge; our own code.
  */
 import { DAY, TOP_LISTED, ago, bandName, best24, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
-         series, shortOf, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow } from '../../../../src/utils/pskrTab';
+         series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow } from '../../../../src/utils/pskrTab';
 import { startPoll } from './livePoll';
 
 const CSS = `
@@ -51,10 +51,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 /** ★ a time in the 24 h window: "15:50", or "15:50 yesterday" (the window spans two days — a bare time is ambiguous) */
 let nowRef = 0;
-/** ★★ 12-10 when this server's own "sent" count starts (it restarts with the server): "in 24 h" only when it really covers
- *  24 h, else "since 21:00" — the count is never passed off as a day's (Stuart: "I'd rather it said nothing than lie"). */
-let sentSince = 0;
-const sentWhen = () => (sentSince && nowRef - sentSince < 23.5 * 3600 ? `since ${when(sentSince)}` : 'in 24 h');
+
 const when = (t: number) => hm(t) + (new Date(t * 1000).toDateString() !== new Date((nowRef || t) * 1000).toDateString() ? ' yesterday' : '');
 /** ★ held since before the history's window: "all 24 h", never "24 h 25 min" */
 const heldWords = (sec: number) => (sec >= DAY ? 'all 24 h' : fmtDur(sec));
@@ -128,26 +125,17 @@ function dayEl(pts: Pt[]): HTMLElement | null {
   return e;
 }
 
-/** The No. 50 bar and our own figure: "No. 50: 9,800 reports · you: 4,210 sent in 24 h · 5,590 short". */
-function shortEl(m: Measure, bar: number | undefined, you: number | undefined, listedAt: number | null): HTMLElement {
-  const s = shortOf(bar, you);
-  const youW = m === 'reports' ? `you: ${fmtN(you ?? 0)} sent ${sentWhen()}` : `you: ${fmtN(you ?? 0)} ${sentWhen()}`;
-  if (!s && !(you && you > 0)) {   // ★★ 12-10 a band this server reports but heard nothing on, and no bar to show
-    const e = el('div', 'pk-short', m === 'reports' ? 'No reports in 24 h' : 'No countries in 24 h');
-    e.title = `Not in PSK Reporter’s top ${TOP_LISTED}`;
-    return e;
-  }
-  if (!s) {
-    const e = el('div', 'pk-short', `Not in the top ${TOP_LISTED} · ${youW}`);
-    e.title = 'PSK Reporter’s list for this band was not full, so there is no No. 50 figure to measure against';
-    return e;
-  }
-  const e = el('div', 'pk-short', s.short > 0
-    ? `No. ${TOP_LISTED}: ${nWord(s.bar, m)} · ${youW} · ${fmtN(s.short)} short`
-    : `No. ${TOP_LISTED}: ${nWord(s.bar, m)} · ${youW} · level with No. ${TOP_LISTED} by our count`);
-  if (listedAt != null) e.title = `Last listed at No. ${listedAt}`;
+/** Not listed: "Not in the top 50 · No. 50 has 9,800 reports" — PSK Reporter's figures only. */
+function shortEl(m: Measure, bar: number | undefined, _you: number | undefined, listedAt: number | null): HTMLElement {
+  /* ★★ 12-10 ONLY PSK REPORTER'S OWN FIGURES (Stuart: "It needs to get the actual rolling 24h figure from PSKR"). This
+   *  server's own sent count restarts with the server, so it is never shown as a 24 h figure, nor used for "short by". */
+  const e = el('div', 'pk-short', okCountN(bar)
+    ? `Not in the top ${TOP_LISTED} · No. ${TOP_LISTED} has ${nWord(bar as number, m)}`
+    : `Not in the top ${TOP_LISTED}`);
+  e.title = listedAt != null ? `Last listed at No. ${listedAt}` : 'PSK Reporter lists only its top 50; this server\u2019s own 24 h figure comes from PSK Reporter once it is fetched';
   return e;
 }
+const okCountN = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 /** One measure of one band (or the overall row): listed → place, trend, graph; not listed → the No. 50 bar. */
 function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | null; n: number | null }, bar: number | undefined,
@@ -206,7 +194,6 @@ export function startRate(box: HTMLElement, get: () => Promise<RateAnswer | null
 export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: RanksHistory | null, nowSec: number): HTMLElement {
   ensureCss();
   nowRef = nowSec;
-  sentSince = Number(now?.sent?.since) || 0;
   host.innerHTML = '';
   const root = el('div'); root.id = 'pskrTab'; host.appendChild(root);
   const call = (now?.call || hist?.call || '').toUpperCase();

@@ -94,7 +94,7 @@ console.log('── 12-10 exactly the bands this server reports ──');
   ok(M.shortOf(undefined, 0) === null, 'the "no data" card has no bar and nothing invented (it reads "No reports in 24 h")');
   const fs = await import('node:fs');
   const tab = fs.readFileSync(new URL('../web/client/src/lazy/pskrTab.ts', import.meta.url), 'utf8');
-  ok(/'No reports in 24 h'/.test(tab) && /rb\.includes\(b\)/.test(tab), 'web: the "no reports in 24 h" card, and WSPR filtered to the reported bands');
+  ok(!/'No reports in 24 h'/.test(tab) && !/sent in 24 h/.test(tab) && /rb\.includes\(b\)/.test(tab), 'web: only PSK Reporter\'s own figures — never this server\'s restart-reset sent count as a 24 h figure (Stuart 12-10); WSPR filtered to the reported bands');
 }
 
 // ★★ 12-10 "currently sending": the readout's lines (rateLines / perMin) — busiest first, zero modes and junk names left out
