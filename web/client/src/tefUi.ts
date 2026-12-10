@@ -307,6 +307,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   (next rule) — ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS: iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours.
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
 //   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
+//   #tefView .tefSa[style*=none]~.tefRdsSec — ★★ 12-10 (Stuart: "a weird black gap … wasting space on taller phones") with the analyser
+//     hidden (layout(): not roomy) the RDS block FILLS the column down to the deck — more rows, no gap; its height follows the window only
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
@@ -326,6 +328,7 @@ body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.t
 #tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}
 #tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:none;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px)}
 #tefView .tefLogo[hidden]{display:block;visibility:hidden}
+#tefView .tefSa[style*=none]~.tefRdsSec{flex-grow:1}
 
 #tefView .tefRdsSec:has(.tefProg:not([hidden])) .tefLogo{height:clamp(90px,9vw,150px)}
 #tefView .tefRdsSec .tefRds{flex:1;align-self:stretch;overflow-y:auto;min-height:0;align-content:start}
