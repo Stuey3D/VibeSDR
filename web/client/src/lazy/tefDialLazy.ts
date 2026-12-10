@@ -255,7 +255,12 @@ function dialFit(c: HTMLCanvasElement, want: number, below: number) {
   for (const k of Array.from(view.children) as HTMLElement[]) {
     if (k === c || k.offsetParent === null || getComputedStyle(k).position === 'absolute') continue;
     ++blocks;
-    used += k.classList.contains('tefSa') ? (parseFloat(getComputedStyle(k).minHeight) || 150) : k.offsetHeight;
+    if (k.classList.contains('tefSa')) { used += parseFloat(getComputedStyle(k).minHeight) || 150; continue; }
+    /* ★★ 12-10 (Stuart: the dial SHRANK by itself on a tall phone) a block that GROWS into the leftover space (the RDS
+     *  block, tefUi's gap fix) is measured at its own size, not its grown one — grown, it already holds the dial's room,
+     *  so every pass gave the dial less and the block took it, down to the 200 px floor. */
+    if (getComputedStyle(k).flexGrow !== '0') { k.style.flexGrow = '0'; used += k.offsetHeight; k.style.flexGrow = ''; }
+    else used += k.offsetHeight;
   }
   const vs = getComputedStyle(view);
   const free = view.clientHeight - used - (parseFloat(vs.paddingTop) || 0) - (parseFloat(vs.paddingBottom) || 0)
