@@ -9,8 +9,9 @@
  *  the main bundle into a chunk of its own, +1.6 KB on every first visit. Tab or a swipe in → out; › or a swipe out → tucked. */
 function set(d: HTMLElement, out: boolean): void {
   d.classList.toggle('tucked', !out);
-  d.querySelector<HTMLElement>('.hCard')!.inert = !out;
-  d.querySelector<HTMLElement>('.hTab')!.inert = out;
+  // ★ :scope > — the lent health pill is an edge dock too, with its own .hCard/.hTab nested inside this card
+  d.querySelector<HTMLElement>(':scope>.hCard')!.inert = !out;
+  d.querySelector<HTMLElement>(':scope>.hTab')!.inert = out;
 }
 function swipe(e: HTMLElement, f: (dx: number) => void): void {
   let x0 = NaN;
@@ -23,11 +24,17 @@ const STYLE = `#tefView .tefRdsDock{position:absolute;top:8px;left:0;bottom:8px;
 #tefView .tefRdsDock .hBody{flex:1;min-width:0;display:flex;padding:4px 0}
 #tefView .tefRdsDock .tefRdsSec{height:auto;flex:1;min-height:0}
 #tefView .tefRdsDock .tefLogo{height:auto;max-height:100%;width:clamp(110px,20vw,200px)}
+#tefView .tefRdsDock .tefRdsSec .tefSide{align-self:stretch;display:flex;flex-direction:column;gap:4px;min-height:0;max-height:100%;width:clamp(110px,22vw,200px);flex:none}
+#tefView .tefRdsDock .tefRdsSec .tefSide img.tefLogo{flex:0 1 auto;min-height:0;height:auto;max-height:40%;width:100%;margin-top:0}
+#tefView .tefRdsDock .tefRdsSec .tefSide .tefProgBox{flex:1 1 0;min-height:0;display:flex}
+#tefView .tefRdsDock .tefRdsSec .tefSide img.tefProg{width:100%;height:100%;max-height:none;object-fit:contain}
 #tefView .tefRdsDock .hTab{top:auto;bottom:0;height:60px;width:calc(50px + env(safe-area-inset-left,0px))}
 #tefView .tefRdsDock .hTab img{width:38px;background:#fff;padding:1px 2px;border-radius:2px}
 #tefView .tefRdsSec{position:relative}
-#tefView .tefSrv{position:absolute;right:0;bottom:0;z-index:6;width:clamp(180px,20vw,320px);box-sizing:border-box;padding:6px 8px;
+#tefView .tefSrv{position:absolute;left:0;bottom:0;z-index:6;width:max-content;box-sizing:border-box;padding:4px 8px;
   border:1px solid var(--bar-border);border-radius:6px;background:rgba(8,6,1,.9);font:11px ui-monospace,monospace;color:var(--text-dim)}
+#tefView .tefRdsSec>.tefRds{padding-bottom:64px}
+@media (max-width:640px){#tefView .tefSrv{left:auto;right:0}#tefView .tefRdsSec>.tefRds{padding-bottom:0}}
 #tefView .tefSrvDock{position:absolute;right:0;bottom:8px;z-index:6}
 #tefView .tefSrvDock .tefSrv{position:static;border:0;background:none;width:auto}
 #tefView .tefSrvDock .hTab{top:auto;bottom:0}
@@ -59,7 +66,7 @@ function makeDock(cls: string, left: boolean, label: string, tab: string): HTMLE
   d.innerHTML = `<div class="hCard"><button type="button" class="hTuck" aria-label="Hide the ${label}" title="Tuck away">${out}</button>`
     + `<div class="hBody"></div></div><button type="button" class="hTab" aria-label="Show the ${label}" title="${label}">`
     + `${tab}<span class="hTabChev" aria-hidden="true">${back}</span></button>`;
-  const card = d.querySelector<HTMLElement>('.hCard')!, t = d.querySelector<HTMLElement>('.hTab')!, sg = left ? -1 : 1;
+  const card = d.querySelector<HTMLElement>(':scope>.hCard')!, t = d.querySelector<HTMLElement>(':scope>.hTab')!, sg = left ? -1 : 1;
   d.querySelector<HTMLElement>('.hTuck')!.onclick = () => set(d, false);
   t.onclick = () => set(d, true);
   swipe(card, (dx) => { if (dx * sg > 50) set(d, false); });
@@ -69,7 +76,7 @@ function makeDock(cls: string, left: boolean, label: string, tab: string): HTMLE
 }
 function into(d: HTMLElement, root: HTMLElement, e: HTMLElement): void {
   if (d.parentElement !== root) { set(d, false); root.append(d); }
-  const body = d.querySelector<HTMLElement>('.hBody')!;
+  const body = d.querySelector<HTMLElement>(':scope>.hCard>.hBody')!;
   if (e.parentElement !== body) body.append(e);
 }
 
@@ -87,7 +94,8 @@ function undock(root: HTMLElement, sec: HTMLElement): void {
 }
 
 /* ★★ 12-10 THE SERVER BOX — the page's own health pill (#srvHealth, which main.ts redraws) and guaranteed-time line
- *  (#rxTimeLeft) LENT into a small boxed SERVER section; they go home on release(). A pill drawn after the box exists (the
+ *  (#rxTimeLeft) LENT into a small box sized to what it holds (just the chips with no time limit) — desktop: bottom LEFT
+ *  of the RDS block, under the rows (Stuart 12-10: the right covered the RadioDNS picture); phone portrait: under the art; they go home on release(). A pill drawn after the box exists (the
  *  first health message, or back from a map that borrowed it) lands on <body>: the observer lends it again. */
 let srvBox: HTMLElement | null = null, srvDock: HTMLElement | null = null, obs: MutationObserver | null = null;
 const home = new Map<HTMLElement, { p: Node | null; n: Node | null }>();
@@ -101,8 +109,7 @@ function lendAll(): void { lend(document.getElementById('srvHealth')); lend(docu
 function serverBox(): void {
   if (!srvBox) {
     srvBox = document.createElement('div'); srvBox.className = 'tefSrv';
-    srvBox.textContent = 'SERVER';
-    obs = new MutationObserver(lendAll); obs.observe(document.body, { childList: true });
+        obs = new MutationObserver(lendAll); obs.observe(document.body, { childList: true });
   }
   lendAll();
 }
