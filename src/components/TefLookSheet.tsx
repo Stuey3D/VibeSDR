@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View, StyleSheet, useWindowDimensions } from 'react-native';
 import type { ThemeTokens } from '../contexts/ThemeContext';
+import { scrollLane } from '../constants/popupTokens';
 import { TEF_SWATCHES, lookRows, lookLabel, TEF_LOOK_DEFAULT, type TefLook, type TefBarMode } from '../utils/tefLook';
 
 /**
@@ -39,7 +40,7 @@ export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx,
         <Pressable style={[s.sheet, { borderColor: t.barBorder, maxHeight: height * 0.86 }]} onPress={() => {}}>
           <Text style={[s.title, { color: t.freqColor }]}>DISPLAY</Text>
           <Text style={[s.note, { color: t.unitColor }]}>Your own colours for this screen, kept on this device.</Text>
-          <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>
+          <ScrollView contentContainerStyle={[{ gap: 12, paddingBottom: 6 }, scrollLane]}>
             {rows.map((r) => {
               const cur = look[r];
               return (
