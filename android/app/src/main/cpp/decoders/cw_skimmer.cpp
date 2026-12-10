@@ -681,6 +681,16 @@ struct Skimmer::Impl {
         {   // ★★ V12 12-02 the neural reader: Config::nnWeights, else VIBE_CW_NN (the scoring tools); one load per file per process
             std::string path = c.nnWeights;
             if (path.empty()) { const char* e = std::getenv("VIBE_CW_NN"); if (e && *e) path = e; }
+#ifdef __APPLE__
+            /* ★ 12-10 Mac server: a weights file beside the config switches it on (launchctl setenv from ssh never reaches
+             *  the app — same route as gpu-front.on). Test-build switch until the Setup setting exists. */
+            if (path.empty()) {
+                if (const char* h = std::getenv("HOME")) {
+                    const std::string f = std::string(h) + "/Library/Application Support/VibeServer/cw-nn.vcwn";
+                    if (FILE* t = std::fopen(f.c_str(), "rb")) { std::fclose(t); path = f; }
+                }
+            }
+#endif
             if (!path.empty()) {
                 static std::mutex mx; static std::map<std::string, std::shared_ptr<const nn::Model>> cache;
                 std::lock_guard<std::mutex> l(mx);
