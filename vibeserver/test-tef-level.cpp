@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ★★ 12-10 a TEF's line-in level (tef_level.h): the AUTO SETUP's sum — the average station at the −6 dBFS target, the
+// ★★ 12-10 a TEF's line-in level (tef_level.h): the AUTO SETUP's sum — the middle (median) station at the −6 dBFS target, the
 //    loudest under the ceiling, the ceiling winning a conflict, the card's steps and limits, Stuart's FLEX FM band (one very
 //    loud flat station + quieter dynamic ones: the level must RISE from where the loudest put it), the words of the result —
 //    and the AUDIO CLIPPING PROTECTION's state machine on simulated peak sequences: down one step at once, hold while loud
@@ -26,21 +26,30 @@ static std::vector<double> song(double top, double range, int blocks, unsigned s
 int main() {
     // ══ THE SUM ══
     std::printf("\nthe auto setup's sum\n");
-    {   // ★ the average at the target when the loudest has room: −12, −10, −8 at 0 dB → avg −10 → +4 dB; loudest −4 (= ceiling)
+    {   // ★ the median at the target when the loudest has room: −12, −10, −8 at 0 dB → median −10 → +4 dB; loudest −4 (under −1)
         std::vector<StationPeak> st{S(88100, "A", -12), S(90200, "B", -10), S(97000, "C", -8)};
         Plan p = solve(st, 0, -20, 20, 0.5);
         CHECK(p.ok && p.used == 3, "three stations used");
-        CHECK(near(p.avgSrc, -10), "average of the station peaks (dB)");
-        CHECK(near(p.gainDb, 4.0) && near(p.avgAfter, -6.0), "the AVERAGE station lands on the -6 dBFS target");
+        CHECK(near(p.midSrc, -10), "the median of the station peaks (dB)");
+        CHECK(near(p.gainDb, 4.0) && near(p.midAfter, -6.0), "the MIDDLE station lands on the -6 dBFS target");
         CHECK(!p.ceilingWon && p.loudestAfter <= kCeilingDbfs + 1e-9, "loudest above the target, at or under the ceiling");
     }
-    {   // ★ CEILING WINS: one station far louder — the average would put it over the ceiling
+    {   // ★ CEILING WINS: one station far louder — the median would put it over the ceiling
         std::vector<StationPeak> st{S(88100, "A", -20), S(90200, "B", -20), S(96100, "LOUD", -3)};
         Plan p = solve(st, 0, -20, 20, 0.5);
-        const double avgWant = kTargetDbfs - p.avgSrc;   // +8.3
+        const double avgWant = kTargetDbfs - p.midSrc;   // +14
         CHECK(p.ok && p.ceilingWon, "the ceiling wins the conflict");
-        CHECK(p.gainDb < avgWant && p.loudestAfter <= kCeilingDbfs + 1e-9, "the loudest station is held at/under the ceiling, the average below target");
-        CHECK(near(p.gainDb, -1.0), "-3 dBFS loudest, ceiling -4 → -1 dB");
+        CHECK(p.gainDb < avgWant && p.loudestAfter <= kCeilingDbfs + 1e-9, "the loudest station is held at/under the ceiling, the median below target");
+        CHECK(near(p.gainDb, 2.0), "-3 dBFS loudest, ceiling -1 → +2 dB");
+    }
+    {   // ★★ A MEDIAN, NOT A MEAN (Stuart 12-10: "would Flex skew the average?"): 4 locals, one very loud and flat
+        std::vector<StationPeak> st{S(96100, "FLEX FM", -2), S(96600, "HEART", -12), S(97700, "BBC R2", -13), S(99700, "BBC R1", -14)};
+        std::vector<StationPeak> quiet{S(96600, "HEART", -12), S(97700, "BBC R2", -13), S(99700, "BBC R1", -14), S(100400, "CLASSIC", -15)};
+        Plan p = solve(st, 0, -20, 20, 0.5), q = solve(quiet, 0, -20, 20, 0.5);
+        const double mean = (-2 - 12 - 13 - 14) / 4.0;   // −10.25: a mean would sit 2.25 dB nearer Flex
+        CHECK(near(p.midSrc, -12.5) && p.midSrc < mean - 2.0, "the median (-12.5, the middle two) ignores Flex where the mean (-10.25) is pulled toward it");
+        CHECK(near(p.midSrc, q.midSrc) || std::fabs(p.midSrc - q.midSrc) <= 1.0, "Flex in place of the quietest moves the median by at most one station's step");
+        CHECK(p.ceilingWon && p.loudestAfter <= kCeilingDbfs + 1e-9, "…and Flex is still held under the ceiling");
     }
     {   // ★ the measurement level does not matter: the same band heard at +6 dB (some stations after a clip drop at 0 dB)
         std::vector<StationPeak> a{S(1, "", -12, 0), S(2, "", -10, 0), S(3, "", -8, 0)};
@@ -50,10 +59,10 @@ int main() {
         CHECK(near(pb.deltaDb(), pa.gainDb - 6), "the change is measured from the level before");
     }
     {   // ★ the card's steps: 1.5 dB per step, and never over the ceiling by rounding up
-        std::vector<StationPeak> st{S(1, "", -10.2), S(2, "", -9.0), S(3, "", -4.7)};   // ceiling → +0.7; nearest step 0 or 1.5
+        std::vector<StationPeak> st{S(1, "", -14.0), S(2, "", -12.0), S(3, "", -1.9)};   // ceiling → +0.9; nearest step 1.5 breaks it → 0
         Plan p = solve(st, 0, -12, 22.5, 1.5);
         CHECK(std::fabs(std::fmod(p.gainDb + 12, 1.5)) < 1e-9, "on the card's own step");
-        CHECK(p.loudestAfter <= kCeilingDbfs + 1e-9, "rounding never lifts the loudest over the ceiling");
+        CHECK(p.loudestAfter <= kCeilingDbfs + 1e-9 && near(p.gainDb, 0.0), "rounding never lifts the loudest over the ceiling");
     }
     {   // ★ range limits, silent stations, nothing heard, no dB scale
         Plan top = solve({S(1, "", -40), S(2, "", -38)}, 0, -10, 10, 1);
@@ -62,7 +71,7 @@ int main() {
         Plan bot = solve({S(1, "", -1), S(2, "", -2)}, 0, -3, 10, 1);
         CHECK(bot.ok && bot.atBottom && near(bot.gainDb, -3), "a hot input stops at the card's bottom");
         Plan sil = solve({S(1, "", -70), S(2, "", -12), S(3, "", -10)}, 0, -20, 20, 0.5);
-        CHECK(sil.used == 2 && near(sil.avgSrc, -11), "a silent carrier is left out of the average");
+        CHECK(sil.used == 2 && near(sil.midSrc, -11), "a silent carrier is left out (two left: the mean of the middle two)");
         Plan none = solve({S(1, "", -80)}, 0, -20, 20, 0.5);
         CHECK(!none.ok && !none.why.empty(), "nothing heard: not ok, in words");
         Plan nodb = solve({S(1, "", -10)}, 0, 0, 0, 0);
@@ -77,8 +86,9 @@ int main() {
     {
         struct Stn { int khz; const char* ps; double top, range; };
         // the hand-set level put Flex's peaks at −6 dBFS (in his green zone); the rest 4–9 dB under it
-        const Stn band[] = {{96100, "FLEX FM", -6.0, 1.0}, {96600, "HEART", -10.5, 8}, {97700, "BBC R2", -13.0, 12}, {99700, "BBC R1", -11.0, 10},
-                            {100400, "CLASSIC", -15.0, 14}, {102300, "HFM", -11.5, 9}, {103300, "HEART", -10.0, 8}};
+        // ★ his VU meters on the hand-set level (12-10): Flex −7…−6, the others about −8
+        const Stn band[] = {{96100, "FLEX FM", -6.0, 1.0}, {96600, "HEART", -8.0, 8}, {97700, "BBC R2", -8.5, 12}, {99700, "BBC R1", -8.0, 10},
+                            {100400, "CLASSIC", -9.5, 14}, {102300, "HFM", -8.5, 9}, {103300, "HEART", -8.0, 8}};
         std::vector<StationPeak> st;
         unsigned seed = 7;
         for (const Stn& s : band) {
@@ -90,8 +100,10 @@ int main() {
         CHECK(p.ok && p.used == 7, "seven stations measured");
         CHECK(p.loudest == 0, "FLEX FM is the loudest AUDIO");
         CHECK(p.deltaDb() > 1.0, "the level RISES from where the loudest put it");
-        CHECK(p.loudestAfter <= kCeilingDbfs + 1e-9 && p.loudestAfter > kTargetDbfs, "Flex sits ABOVE the target and under the ceiling");
-        CHECK(p.avgAfter > p.avgSrc && p.avgAfter <= kTargetDbfs + 1e-9, "the rest come up toward the target");
+        CHECK(p.loudestAfter <= kCeilingDbfs + 1e-9 && p.loudestAfter > kTargetDbfs, "Flex sits ABOVE the target and under the -1 dBFS ceiling");
+        CHECK(!p.ceilingWon && std::fabs(p.midAfter - kTargetDbfs) <= 0.375 + 1e-9, "★★★ the MIDDLE station reaches the -6 dBFS target (to the card's step) — Flex does not hold it down");
+        CHECK(p.loudestAfter < kGuardTriggerDbfs, "…and Flex at its loudest stays under the protection's trigger");
+        std::printf("     middle %.2f dBFS, Flex %.2f dBFS, level %+.2f dB\n", p.midAfter, p.loudestAfter, p.deltaDb());
         const std::string s = summary(p, st);
         std::printf("     summary: %s\n", s.c_str());
         CHECK(s.find("was set from the loudest station, FLEX FM") != std::string::npos, "the summary says why it moved (set from FLEX FM)");
@@ -115,14 +127,15 @@ int main() {
         for (int i = 0; i < 500; ++i) { any |= g.feed(t, -8.0, utc); t += 0.02; }
         CHECK(!any && g.cutDb() == 0, "programme under the trigger: nothing moves");
         // ★ a near-clip: down ONE step at once
-        CHECK(g.feed(t, -2.0, utc) && near(g.cutDb(), 3.0), "near-clip (> -3 dBFS): down one 3 dB step at once");
+        CHECK(!g.feed(t, -1.0, utc) && g.cutDb() == 0, "a loud peak at the ceiling (-1 dBFS) is not a near-clip");
+        CHECK(g.feed(t, -0.3, utc) && near(g.cutDb(), 3.0), "near-clip (> -0.5 dBFS): down one 3 dB step at once");
         CHECK(g.events().size() == 1 && g.events().back().khz == 96100 && g.events().back().ps == "FLEX FM", "the event is logged with the station");
-        // ★ HOLD while still loud: the song carries on at the lower level (peaks −4.5 = −1.5 at the set level) for 3 minutes
+        // ★ HOLD while still loud: the song carries on at the lower level (peaks −3.3 = −0.3 at the set level) for 3 minutes
         double maxCut = 3.0, minCut = 3.0; bool rose = false;
         double loudAt = t;
         for (int i = 0; i < 9000; ++i) {   // 180 s
             t += 0.02;
-            const double atSet = (i % 50 == 0) ? -1.8 : -7.0;   // a loud peak each second, at the set level
+            const double atSet = (i % 50 == 0) ? -0.3 : -7.0;   // a loud peak each second, at the set level
             if (atSet > kGuardTriggerDbfs) loudAt = t;
             if (g.feed(t, atSet - g.cutDb(), utc)) { if (g.cutDb() < maxCut) rose = true; }
             maxCut = std::max(maxCut, g.cutDb()); minCut = std::min(minCut, g.cutDb());
@@ -150,9 +163,9 @@ int main() {
         ClipGuard g; g.configure(true, 1.0);
         g.retune(100400, "CLASSIC");
         double t = 0;
-        g.feed(t, -1.0, 1);
-        t += 0.1; CHECK(!g.feed(t, -0.5, 1) && near(g.cutDb(), 3.0), "no second step inside the settle time");
-        t += 0.5; CHECK(g.feed(t, -1.0, 1) && near(g.cutDb(), 6.0), "still clipping at the lower level: one more step");
+        g.feed(t, -0.2, 1);
+        t += 0.1; CHECK(!g.feed(t, -0.1, 1) && near(g.cutDb(), 3.0), "no second step inside the settle time");
+        t += 0.5; CHECK(g.feed(t, -0.2, 1) && near(g.cutDb(), 6.0), "still clipping at the lower level: one more step");
         for (int i = 0; i < 50; ++i) { t += 0.6; g.feed(t, -0.1, 1); }
         CHECK(g.cutDb() <= kGuardMaxCutDb + 1e-9, "never deeper than the cap");
         CHECK(g.events().size() == 1, "one loud passage = one event");
@@ -162,7 +175,7 @@ int main() {
     }
     {   // ★ the hardware step: a card with 1.5 dB steps cuts 3 dB (2 steps) down, 1.5 dB up
         ClipGuard g; g.configure(true, 1.5);
-        g.feed(0, -2, 1);
+        g.feed(0, -0.2, 1);
         CHECK(near(g.cutDb(), 3.0), "3 dB down on a 1.5 dB-step card");
         double t = 0; bool up = false;
         for (int i = 0; i < 4000 && !up; ++i) { t += 0.02; up = g.feed(t, -20, 1); }
@@ -172,7 +185,7 @@ int main() {
         ClipGuard g; g.configure(false, 1.0);
         CHECK(!g.feed(0, 0.0, 1) && g.cutDb() == 0, "off: never moves");
         g.configure(true, 1.0);
-        g.feed(1, -1, 1);
+        g.feed(1, -0.2, 1);
         CHECK(g.pause(true) && g.cutDb() == 0, "pausing for the auto scan returns to the set level");
         CHECK(!g.feed(2, 0.0, 1) && g.cutDb() == 0, "paused: never moves");
         g.pause(false);
@@ -184,7 +197,7 @@ int main() {
         double t = 0; int64_t utc = 100000;
         auto visit = [&](int khz, const char* ps, bool loud) {
             g.retune(khz); g.station(khz, ps);
-            for (int i = 0; i < 300; ++i) { t += 0.02; g.feed(t, (loud && i == 100 ? -1.0 : -9.0) - g.cutDb(), utc); }
+            for (int i = 0; i < 300; ++i) { t += 0.02; g.feed(t, (loud && i == 100 ? -0.2 : -9.0) - g.cutDb(), utc); }
             utc += 1800;
         };
         visit(96100, "FLEX FM", true); visit(96600, "HEART", false); visit(96100, "FLEX FM", true);
@@ -196,7 +209,7 @@ int main() {
         CHECK(ClipGuard::note(off[0], false).find("lower") != std::string::npos, "manual level: the note asks for a lower level");
         CHECK(g.offenders(utc + kOffenderWindow + 7200).empty(), "a day later the note is gone");
         // the PS that arrives after the event names it
-        ClipGuard h; h.configure(true, 1.0); h.retune(102300); h.feed(0, -1, 5); h.station(102300, "HFM");
+        ClipGuard h; h.configure(true, 1.0); h.retune(102300); h.feed(0, -0.2, 5); h.station(102300, "HFM");
         CHECK(h.events().back().ps == "HFM", "a PS arriving after the event names it");
     }
     std::printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "all passed", fails, fails == 1 ? "" : "s");

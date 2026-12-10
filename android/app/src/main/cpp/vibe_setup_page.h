@@ -2065,7 +2065,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              the input's level with live L/R meters, a green target zone and a clipping warning → the rest. -->
         <!-- ★★★ 12-10 STEP 3, A CHOICE (Stuart 12-08): AUTO SETUP TEF (the default) runs an FM scan, measures every station's
              AUDIO (not its signal: Flex's audio is 2 dB hotter than Heart, the strongest signal) and sets the card's capture so
-             the AVERAGE station peaks at −6 dBFS with the loudest under the ceiling — the same scan fills the dial, the DX Log
+             the MIDDLE (median) station peaks at −6 dBFS with the loudest under the ceiling — the same scan fills the dial, the DX Log
              and the band snapshot. MANUAL SETUP: tune a station, set the slider (owners with no FM use, e.g. MW only).
              Saved as tefLevelMode; the level itself is tefMixer, set again at every start. -->
         <h3 style="margin-top:14px">3 &middot; Set the line-in level</h3>
@@ -2076,7 +2076,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0" id="tefModeRow">
           <label class="tefModeOpt"><input type="radio" name="tefModeSel" id="tefModeAuto" value="auto" checked>
             <span><b>AUTO SETUP TEF</b> <span class="hint" style="margin:0">(recommended)</span><br><span class="hint" style="margin:0">An FM scan
-            measures every station&rsquo;s audio and sets the level from their average. It also puts every RDS station on the dial
+            measures every station&rsquo;s audio and sets the level from their typical (median) level, so one extra-loud station cannot pull it down. It also puts every RDS station on the dial
             and in the DX Log.</span></span></label>
           <label class="tefModeOpt"><input type="radio" name="tefModeSel" id="tefModeManual" value="manual">
             <span><b>MANUAL SETUP</b><br><span class="hint" style="margin:0">Tune one station and set the level by ear with the
@@ -8917,7 +8917,7 @@ function tefLevelPaint(j) {
       + (ok ? `<div class="hint">Saved &mdash; the receiver uses this level now and after a restart. ${sc.bmAdded || 0} new station${sc.bmAdded === 1 ? "" : "s"} on the dial, ${sc.dxAdded || 0} new in the DX Log, every channel in the band snapshot. Scan took ${Math.round((sc.secs || 0) / 60)} min.</div>` : "")
       + (rows.length ? `<details style="margin-top:4px"><summary>The ${rows.length} station${rows.length === 1 ? "" : "s"} measured</summary><table class="tefRes">`
         + `<tr><td class="hint">Station</td><td class="hint">Peak ${ok ? "now" : "heard"}</td></tr>`
-        + rows.map((r, i) => `<tr><td>${tefEsc(r.name)} <span class="hint" style="margin:0">${tefFreqText(r.khz)}</span></td><td style="color:${(ok ? r.after : r.peak) > -4.5 ? "var(--amber)" : "inherit"}">${(ok ? r.after : r.peak).toFixed(1)} dBFS${i === 0 ? " &middot; loudest" : ""}</td></tr>`).join("")
+        + rows.map((r, i) => `<tr><td>${tefEsc(r.name)} <span class="hint" style="margin:0">${tefFreqText(r.khz)}</span></td><td style="color:${(ok ? r.after : r.peak) > -1.5 ? "var(--amber)" : "inherit"}">${(ok ? r.after : r.peak).toFixed(1)} dBFS${i === 0 ? " &middot; loudest" : ""}</td></tr>`).join("")
         + `</table></details>` : ""));
     $("tefAutoResult").hidden = false;
     // ★ the page carries the same values Save would write (the radio saved them already)
@@ -8934,7 +8934,7 @@ function tefLevelPaint(j) {
     say($("tefGuardNow"), !g.wanted ? "" : g.cutDb > 0
       ? `<span style="color:var(--amber)">Protecting now</span>: capture ${g.cutDb.toFixed(1)} dB under the set level until the loud audio passes.`
       : (j.events || []).length ? `Last stepped in: ${tefEsc(j.events[j.events.length - 1].name)}, ${new Date(j.events[j.events.length - 1].utc * 1000).toLocaleString()}.`
-      : `Watching: it steps in when the audio passes ${(g.triggerDbfs || -3).toFixed(0)} dBFS.`);
+      : `Watching: it steps in when the audio passes ${(g.triggerDbfs || -0.5).toFixed(1)} dBFS.`);
     say($("tefGuardNotes"), (j.offenders || []).map((o) => `<div style="margin:6px 0;padding:6px 10px;border-radius:6px;border:1px solid var(--warn)">`
       + `<b style="color:var(--warn)">${tefEsc(o.note)}</b> <span class="hint" style="margin:0">(${o.count} times in the last day)</span></div>`).join(""));
   }

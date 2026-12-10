@@ -6,9 +6,11 @@
 // ★★★ STUART'S DESIGN (12-08, tef_line_in_auto_level_plan.md):
 //  • AUDIO LEVEL ≠ SIGNAL STRENGTH. Heart is the strongest signal on his band; Flex's AUDIO is 2 dB hotter. So the level
 //    comes from the audio each station SENDS, measured during the scan's dwell on it — never from dBf.
-//  • THE AVERAGE STATION's peaks sit at the −6 dBFS TARGET; the LOUDEST may go above that but stays under the CEILING —
+//  • THE MIDDLE (MEDIAN) STATION's peaks sit at the −6 dBFS TARGET; the LOUDEST may go above that but stays under the CEILING —
 //    and the ceiling wins when the two disagree. (12-10: his rig was set by hand from FLEX FM, the most compressed and
-//    loudest audio on the band, so every other station sat too quiet; this is the sum that fixes it.)
+//    loudest audio on the band, so every other station sat too quiet; this is the sum that fixes it.) ★★ A MEDIAN, NOT A
+//    MEAN (Stuart 12-10: would Flex skew the average up? — yes: a mean of the peaks is pulled toward one loud flat
+//    station, and a band of 3–4 locals feels it). The sorted peaks' middle one; an even count, the mean of the middle two.
 //  • PROTECTION IS TEMPORARY and never pumps: one step down at once on a near-clip, HOLD while the audio is still loud,
 //    back up in small steps a few seconds apart only after a quiet minute, and a RETUNE puts the set level back at once.
 //    It is a guard on the hardware level — NOT an AGC (no second compressor: the VU and the analyser must keep moving)
@@ -26,13 +28,14 @@ namespace teflevel {
 
 // ── the numbers ──────────────────────────────────────────────────────────────────────────────────────────────────────
 constexpr double kTargetDbfs = -6.0;    ///< the AVERAGE station's peak (Stuart's −6)
-/** ★★ THE CEILING for the LOUDEST station's measured peak. "Just below 0 dBFS" in the plan — but the protection steps in at
- *  > −3 dBFS (kGuardTriggerDbfs), so a loudest station set any hotter than that would trip the protection on every song and
- *  earn the "keeps hitting the ceiling" note for the very level the auto setup chose. A few seconds of a station is also
- *  not its loudest moment. So the ceiling sits 1 dB under the protection's trigger: the loudest station is allowed above
- *  the target (up to 2 dB), and the protection only answers what the scan did not hear. One constant, to move together. */
-constexpr double kGuardTriggerDbfs = -3.0;
-constexpr double kCeilingDbfs = kGuardTriggerDbfs - 1.0;
+/** ★★★ THE CEILING for the LOUDEST station's measured peak: just below 0 dBFS (Stuart 12-10: "I thought we were doing an
+ *  average which would allow flex to be a touch louder so that the other stations would gain"). The MEDIAN reaches the
+ *  −6 target and Flex sits above it, up to −1 dBFS. ✗ A first cut put the ceiling under a −3 protection trigger: the
+ *  middle station then stopped short of the target, held down by Flex — the very complaint. So the PROTECTION is a true
+ *  near-clip (> −0.5 dBFS), above the ceiling: it answers what the scan did not hear, never the level the scan chose. */
+constexpr double kGuardTriggerDbfs = -0.5;
+constexpr double kCeilingDbfs = -1.0;
+static_assert(kCeilingDbfs < kGuardTriggerDbfs, "the loudest station the scan sets must not trip the protection");
 constexpr double kSilentDbfs = -45.0;   ///< a station peaking under this sent no programme worth measuring (a dead carrier)
 constexpr double kClipDbfs = -0.3;      ///< a measured peak here is a clipped one: its real level is unknown (≥ this)
 
@@ -54,14 +57,14 @@ struct Plan {
     std::string why;           ///< when !ok: in words, for the owner
     int used = 0;              ///< stations in the sum (silent ones left out)
     int clipped = 0;           ///< of those, still clipped at the lowest level the scan could reach (a lower bound)
-    double avgSrc = 0, loudestSrc = 0;
+    double midSrc = 0, loudestSrc = 0;   ///< the MEDIAN station (peak − gain), the loudest
     int loudest = -1;          ///< index into the stations given
     double wantDb = 0;         ///< the capture level the sum asked for, before the card's limits and steps
     double gainDb = 0;         ///< the level chosen: on the card's step, inside its range
     double gainWasDb = 0;      ///< the level before the scan
-    bool ceilingWon = false;   ///< the loudest station held the level down (below the average's target)
+    bool ceilingWon = false;   ///< the loudest station held the level down (below the median's target)
     bool atTop = false, atBottom = false;   ///< the card ran out of range
-    double avgAfter = 0, loudestAfter = 0;  ///< where the average and the loudest station now peak (dBFS)
+    double midAfter = 0, loudestAfter = 0;  ///< where the middle (median) and the loudest station now peak (dBFS)
     double deltaDb() const { return gainDb - gainWasDb; }
 };
 
@@ -83,19 +86,21 @@ inline std::string stationName(int khz, const std::string& ps) {
 inline Plan solve(const std::vector<StationPeak>& st, double gainWasDb, double minDb, double maxDb, double stepDb) {
     Plan p;
     p.gainWasDb = gainWasDb;
-    double sum = 0;
+    std::vector<double> srcs;
     for (size_t i = 0; i < st.size(); ++i) {
         const StationPeak& s = st[i];
         if (!std::isfinite(s.peakDbfs) || s.peakDbfs < kSilentDbfs) continue;
         ++p.used;
         if (s.clipped()) ++p.clipped;
-        sum += s.src();
+        srcs.push_back(s.src());
         if (p.loudest < 0 || s.src() > p.loudestSrc) { p.loudest = (int)i; p.loudestSrc = s.src(); }
     }
     if (!p.used) { p.why = "No station with programme audio was heard \xE2\x80\x94 is the receiver's line-out wired to this input, and its volume up?"; return p; }
     if (!(stepDb > 0) || !(maxDb >= minDb)) { p.why = "This card's capture level has no dB scale to set."; return p; }
-    p.avgSrc = sum / p.used;
-    const double forAvg = kTargetDbfs - p.avgSrc, forCeil = kCeilingDbfs - p.loudestSrc;
+    std::sort(srcs.begin(), srcs.end());
+    const size_t n = srcs.size();
+    p.midSrc = n % 2 ? srcs[n / 2] : (srcs[n / 2 - 1] + srcs[n / 2]) / 2;   // ★ the median: one loud flat station cannot pull it
+    const double forAvg = kTargetDbfs - p.midSrc, forCeil = kCeilingDbfs - p.loudestSrc;
     p.ceilingWon = forCeil < forAvg;
     p.wantDb = std::min(forAvg, forCeil);
     // ★ onto the card's own steps — nearest, then one down if that put the loudest over the ceiling
@@ -104,7 +109,7 @@ inline Plan solve(const std::vector<StationPeak>& st, double gainWasDb, double m
     if (g > maxDb + 1e-9) { g = maxDb; p.atTop = true; }
     if (g < minDb - 1e-9) { g = minDb; p.atBottom = true; }
     p.gainDb = g;
-    p.avgAfter = p.avgSrc + g;
+    p.midAfter = p.midSrc + g;
     p.loudestAfter = p.loudestSrc + g;
     p.ok = true;
     return p;
@@ -123,15 +128,15 @@ inline std::string summary(const Plan& p, const std::vector<StationPeak>& st) {
     std::string why;
     if (p.loudest >= 0 && p.loudest < (int)st.size()) {
         const StationPeak& L = st[(size_t)p.loudest];
-        const double loudWas = L.src() + p.gainWasDb, avgWas = p.avgSrc + p.gainWasDb;
+        const double loudWas = L.src() + p.gainWasDb, avgWas = p.midSrc + p.gainWasDb;
         const std::string nm = stationName(L.khz, L.ps);
         if (d > 0.9 && loudWas >= kTargetDbfs - 3.0 && avgWas < kTargetDbfs - 2.0)
             why = "was set from the loudest station, " + nm;
-        else if (d > 0.9) { std::snprintf(b, sizeof b, "the average station peaked at %.0f dBFS", avgWas); why = b; }
-        else if (d < -0.9) { std::snprintf(b, sizeof b, "the average station peaked at %.0f dBFS", avgWas); why = b; }
+        else if (d > 0.9) { std::snprintf(b, sizeof b, "the middle station peaked at %.0f dBFS", avgWas); why = b; }
+        else if (d < -0.9) { std::snprintf(b, sizeof b, "the middle station peaked at %.0f dBFS", avgWas); why = b; }
     }
     if (!why.empty()) out += " (" + why + ")";
-    std::snprintf(b, sizeof b, ". The average station now peaks at %.0f dBFS", p.avgAfter);
+    std::snprintf(b, sizeof b, ". The middle station now peaks at %.0f dBFS", p.midAfter);
     out += b;
     if (p.loudest >= 0 && p.loudest < (int)st.size()) {
         std::snprintf(b, sizeof b, "; the loudest, %s, at %.0f dBFS", stationName(st[(size_t)p.loudest].khz, st[(size_t)p.loudest].ps).c_str(), p.loudestAfter);

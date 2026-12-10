@@ -27537,8 +27537,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         j += ",\"ps\":\"" + jsonEscape(r.ps) + "\",\"summary\":\"" + jsonEscape(r.summary) + "\",\"mixer\":\"" + jsonEscape(r.mixer)
            + "\",\"cal\":\"" + jsonEscape(r.cal) + "\"";
         if (r.finished && r.plan.ok) {
-            std::snprintf(b, sizeof b, ",\"deltaDb\":%.2f,\"gainDb\":%.2f,\"gainWasDb\":%.2f,\"avgAfter\":%.1f,\"loudestAfter\":%.1f,\"loudest\":%d,\"ceilingWon\":%s",
-                          r.plan.deltaDb(), r.plan.gainDb, r.plan.gainWasDb, r.plan.avgAfter, r.plan.loudestAfter, r.plan.loudest, r.plan.ceilingWon ? "true" : "false");
+            std::snprintf(b, sizeof b, ",\"deltaDb\":%.2f,\"gainDb\":%.2f,\"gainWasDb\":%.2f,\"midAfter\":%.1f,\"loudestAfter\":%.1f,\"loudest\":%d,\"ceilingWon\":%s",
+                          r.plan.deltaDb(), r.plan.gainDb, r.plan.gainWasDb, r.plan.midAfter, r.plan.loudestAfter, r.plan.loudest, r.plan.ceilingWon ? "true" : "false");
             j += b;
         }
         j += ",\"stations\":[";
