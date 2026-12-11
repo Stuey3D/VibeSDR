@@ -317,3 +317,31 @@ export function exportBaseName(vfoHz: number, mode: string, at: Date): string {
   const ts = at.toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-');
   return `VibeSDR_${ts}_${(vfoHz / 1e6).toFixed(6)}MHz_${mode.toUpperCase()}_analysis`;
 }
+
+/** The listener DSP a VibeServer reports in hwinfo, as text-file lines (only the keys it sent — an older server omits some). */
+export function dspFromHwinfo(hw: Record<string, unknown> | null | undefined): DspLine[] {
+  if (!hw) return [];
+  const out: DspLine[] = [];
+  const onOff = (v: unknown) => (v === true ? 'on' : 'off');
+  if (typeof hw.nr === 'boolean') {
+    const bits: string[] = [];
+    if (hw.nr && typeof hw.nrStrength === 'number') bits.push(`strength ${(hw.nrStrength as number).toFixed(2)}`);
+    if (hw.nr && hw.nrAuto === true) bits.push('adaptive');
+    if (hw.nr && typeof hw.nrAt === 'string') bits.push(`run by the ${hw.nrAt}`);
+    out.push({ name: 'Noise reduction', value: onOff(hw.nr) + (bits.length ? ` (${bits.join(', ')})` : '') });
+  }
+  if (typeof hw.notch === 'boolean') out.push({ name: 'Auto notch', value: onOff(hw.notch) });
+  if (typeof hw.hetNotch === 'boolean') out.push({ name: 'Whistle notch', value: onOff(hw.hetNotch) + ' (the AM family\'s auto notch)' });
+  if (typeof hw.mainsNotch === 'boolean') out.push({ name: 'Electric notch', value: onOff(hw.mainsNotch) + (hw.mainsNotch && hw.mainsHz ? ` (${hw.mainsHz} Hz)` : '') });
+  if (typeof hw.nbx === 'boolean') out.push({ name: 'Noise blanker', value: onOff(hw.nbx) + ' (every mode but WFM)' });
+  if (typeof hw.nb === 'boolean') out.push({ name: 'FM noise blanker', value: onOff(hw.nb) + ' (WFM)' });
+  if (typeof hw.autobw === 'boolean') out.push({ name: 'Auto bandwidth', value: onOff(hw.autobw) });
+  if (typeof hw.wsp === 'boolean') out.push({ name: 'FM weak-signal', value: onOff(hw.wsp) + ' (WFM)' });
+  if (typeof hw.ims === 'boolean') out.push({ name: 'FM IMS', value: onOff(hw.ims) + ' (WFM)' });
+  if (typeof hw.ceq === 'boolean') out.push({ name: 'FM channel EQ', value: onOff(hw.ceq) + ' (WFM)' });
+  if (typeof hw.deemph === 'number') out.push({ name: 'De-emphasis', value: hw.deemph > 0 ? `${Math.round((hw.deemph as number) * 1e6)} us (WFM)` : 'off' });
+  if (typeof hw.stereo === 'boolean') out.push({ name: 'Stereo', value: onOff(hw.stereo) });
+  const b = hw.binaural as { am?: boolean; iq?: boolean } | undefined;
+  if (b && typeof b === 'object') out.push({ name: 'Binaural', value: `AM ${onOff(b.am)}, I/Q ${onOff(b.iq)}` });
+  return out;
+}

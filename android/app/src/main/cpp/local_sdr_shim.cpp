@@ -32356,7 +32356,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ V12 EXPORT FOR ANALYSIS: this server sends a clean minute (format 5, tag 2) to a listener who asks — its presence
          *  is the capability (an older server never says it: the app offers RECORD AS IT IS there instead). Not where the
          *  radio demodulates (an Icom, a TEF): no pipeline to tap. */
-        if (!audioRadio()) j += ",\"cleanRec\":true";
+        if (!audioRadio() && !vsNoAudioMode()) j += ",\"cleanRec\":true";   // ★ not in DAB / a whole-radio map mode either
         if (!myDsp && sharedFxPerListener()) j += std::string(",\"sharedExtras\":") + (g_vsSharedExtras.load() ? "true" : "false");
         if (haveFx && myFx.nrSet) j += std::string(",\"nrAt\":") + (myFx.nrAtClient ? "\"client\"" : "\"server\"");   // ★ b101
         /* ★★★ DE-EMPHASIS AND STEREO WERE ACCEPTED AND NEVER REPORTED — the same shape again (Stuart,

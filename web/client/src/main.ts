@@ -487,6 +487,23 @@ let hidePtrFreq: () => void = () => {};
 const HOVER_MQ = typeof matchMedia === 'function' ? matchMedia('(any-hover: hover) and (any-pointer: fine)') : null;
 let spec: SpectrumClient | null = null;
 let audio: AudioPlayer | null = null;
+/* ★★ V12 EXPORT FOR ANALYSIS (analysisExport.ts, loaded on the first press): the spectrum rows while a clean minute records,
+ *  and the radio's name for its text file. */
+const exportMod = lazyModule(() => import('./analysisExport'), 'export for analysis');
+let exportRowTap: ((bins: Float32Array, centreHz: number, spanHz: number) => void) | null = null;
+let exportRadioName = '';
+function exportDeps() {
+  return {
+    send: (o: Record<string, unknown>) => spec?.send(o),
+    cleanTrack: () => audio?.cleanTrack ?? null,
+    tuning: () => { const a = spec!.vfoA(); return { vfoHz: a.frequency, mode: String(a.mode), loHz: a.bandwidthLow, hiHz: a.bandwidthHigh }; },
+    hw: () => spec?.lastHw ?? null,
+    serverName: () => serverName,
+    radioName: () => exportRadioName,
+    pageDsp: () => [{ name: 'Squelch', value: squelchDb === VS_SQL_OFF ? 'off' : `${squelchDb} dB` }],
+    setRowTap: (fn: typeof exportRowTap) => { exportRowTap = fn; },
+  };
+}
 // ★ A handle for drivers and bug reports: window.__vibeAudio.debugState() says where the audio
 //   stopped. Kept current by the getter below rather than copied at construction.
 Object.defineProperty(window, '__vibeAudio', { get: () => audio, configurable: true });
@@ -1919,6 +1936,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       linkFrames++;   // ★ the DATA control's AUTO controller counts what arrives
       specFramesSeen++;   // ★ for the drivers: every spectrum frame this page received (__vibeSpecFrames)
       wf!.push(bins, centerHz, bwHz);
+      exportRowTap?.(bins, centerHz, bwHz);   // ★★ V12 EXPORT FOR ANALYSIS — only while a minute records
       if (mapWfOn && mapWfInst) wf!.tick();   // ★★★ V12 the map drawer's waterfall: the page's rows are processed now (nothing is drawn under the map) — Waterfall.onProcessed feeds it
       updateSignal(bins, centerHz, bwHz);
       syncNfmVoiceRow();
@@ -2251,7 +2269,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       else syncBw();
     },
     onSessionWarning: (secs) => setTimeLeft(secs),
-    onDevice: (present, reason, inUse, radioName) => showDeviceBanner(present, reason, inUse, radioName),
+    onDevice: (present, reason, inUse, radioName) => { if (radioName) exportRadioName = radioName; showDeviceBanner(present, reason, inUse, radioName); },
+    onCleanRec: (m) => exportMod.now()?.onCleanRec(m),   // ★★ V12 EXPORT FOR ANALYSIS
     // ★ Pushed the instant the owner posts one — the people already watching the spectrum
     //   misbehave are exactly who it is for.
     onNotice: (text: string) => showOwnerNotice(text),
@@ -14088,6 +14107,12 @@ function buildControls() {
     openMenu:      () => togglePanel('menu'),
     openAudio:     () => togglePanel('audioPanel'),
     openDecoders:  () => togglePanel('decodersPanel'),
+    /* ★★ V12 EXPORT FOR ANALYSIS — beside SIGNAL ID WIKI, only where the server sends a clean minute (an Icom or a TEF
+     *  demodulates in the radio: no key there, never a dead one) and not while DAB or a whole-radio map mode runs. */
+    exportAnalysis: {
+      ok: () => !!spec?.cleanRecOk && !!audio,
+      start: () => exportMod.when((m) => m.startExport(exportDeps())),
+    },
     dcSpikeOnScreen: () => {   // ★ V12 beta25 — the red label is drawn (updateViewOverlays) and inside the view
       const dc = wf?.dcSpikeHz; const sp = wf?.spanHz || 0;
       return !!dc && sp > 0 && Math.abs(dc - wf!.displayCenterHz()) <= sp / 2;
