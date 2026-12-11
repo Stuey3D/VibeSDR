@@ -139,12 +139,12 @@ are not in the reference, the live log or any other call.
 
 This reverses a rule of Stuart's, so it is one flag (`RxGain::selfOk`, set in `dsc::gain()`) to take out again.
 
-## Results (calls / unique MMSIs, caller and called; the same IQ)
+## Results (calls / unique MMSIs in the period, caller and called; the same IQ)
 
 | period (UTC) | h per channel | shipped | + gain | extra | lost |
 |---|---|---|---|---|---|
 | 12:57–13:57 (tuning) | 1.00 | 205 / 139 | 215 / 146 | +10 (GRAM 2, self 8) | 0 |
-| **HELD-OUT** 13:57–15:21 (fragments) | 1.30 | 214 / 138 | 224 / 146 | +10 (GRAM 4, self 6) | 0 |
+| **HELD-OUT** 13:57–15:21 (fragments) | 1.30 | 214 / 138 (165 calls/h) | 224 / 146 (172 calls/h) | +10 (GRAM 4, self 6) | 0 |
 
 **Corroboration of the extras** (both periods).
 - GRAM, 6 calls: 4 have both MMSIs in the Air's own live DSC log (the shipped decoder, other hours) or in other calls
