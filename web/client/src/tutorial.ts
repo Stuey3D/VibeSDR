@@ -89,7 +89,7 @@ const STEPS: Step[] = [
           ? 'These are your main controls. While a game controller, a keyboard or a remote is driving, the ‹ › tune keys '
             + 'and the − + zoom keys are tucked away to make room — touch the screen or use a mouse and they come back '
             + '(MENU, then CONTROLS: TUCK AWAY TUNE AND ZOOM KEYS under GAME CONTROLLER turns this off). A controller tunes and zooms itself — '
-            + 'the face buttons, or the two sticks turned; SELECT opens the guide to say which. A keyboard tunes with < and > '
+            + 'the face buttons, or the two sticks turned; CONTROLLER GUIDE in MENU says which, and SELECT is FINE. A keyboard tunes with < and > (hold Shift for fine steps) '
             + 'and zooms with − and +. Each tune '
             + 'moves the dial by the amount shown on the step button [[@mStep]] — press it to change the step. '
             + 'For a finer touch without changing it, tap FINE between the tune keys: they then step a tenth of the step '
