@@ -269,6 +269,9 @@ struct FmHit {
      *  (symmetry + the strong ↔ candidate hop). Logged without RDS as UNIDENTIFIED; the skirt rule does not re-judge it
      *  (the hop already did, with the audio). */
     bool     cleared = false;
+    /** ★★★ 12-11 …and the hop heard it as a DIFFERENT station from every station with RDS within 200 kHz: a "beside X"
+     *  Suspect the log already holds for it is promoted (Stuart: "weak next to strong like radio lab is worth promoting"). */
+    bool     ownProgramme = false;
 };
 struct DabHit {
     int      block = -1;       // index into vibedab::kBandIII
@@ -522,7 +525,17 @@ public:
             } else id = it->second;
             Entry& e = entries_[id];
             if (h.pilot) e.stereo = true;
-            if (!rds && h.cleared) e.unid = true;
+            if (!rds && h.cleared) {
+                e.unid = true;
+                /* ★★★ 12-11 (Stuart: "weak next to strong like radio lab is worth promoting") — a "beside X" Suspect that the
+                 *  weak path has now HEARD as its own programme (lines in the spectrum, tef_weak.h) AND the hop called a different
+                 *  station from every RDS station within 200 kHz (ownProgramme) is that station, not X's skirt: DX (or the baseline).
+                 *  Radio LaB 97.1 was filed "beside 97.2" on its first sighting, before the weak path existed, and stayed
+                 *  hidden. Only the skirt rule's verdict is lifted — never a spill of the same PI, an image or an intermod. */
+                if (!isNew && h.ownProgramme && e.cls == Cls::Suspect && e.suspectWhy.rfind("beside ", 0) == 0 && e.promoted.empty()) {
+                    e.cls = bootstrapping(now) ? Cls::Provisional : Cls::Dx; e.suspectWhy.clear(); dirty_ = true;
+                }
+            }
             e.dcKhz = dcKhz; e.halfKhz = std::max(dcKhz - loKhz, hiKhz - dcKhz); rasterKhz_ = rasterKhz;
             const std::string ps = trimRight(h.ps);
             /* ★ ONLY A WHOLE PS IS A NAME (2026-11-04: an interrupted dwell logged "FR INT" for "FR INTER"). A half-built PS is

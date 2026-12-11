@@ -27066,6 +27066,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return true;
         }), hits.end());
     }
+    /** ★★★ 12-11 is the log's no-RDS entry on `khz` a "beside X" Suspect (the skirt rule's verdict)? */
+    bool tefBesideSuspect(int khz) {
+        std::lock_guard<std::mutex> lk(g_dxLogMtx);
+        const vibe::dx::Entry* e = g_dxLog.findKey(vibe::dx::fmKey(0, khz));
+        return e && e->cls == vibe::dx::Cls::Suspect && e->suspectWhy.rfind("beside ", 0) == 0;
+    }
     /** Wait `ms`, or until cancelled. @return false = cancelled / stopping. */
     bool tefNap(int ms, const std::atomic<bool>& cancel) {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -27155,19 +27161,44 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const Programme prog = programmeIn(heard.x, rate);
             Spill hop = Spill::NotRun;
             std::string hopWhy;
-            if (prog.programme && (need == Need::Hop || symAlike)) {
-                // ★★ the spillover hop: learn the strong station's beat, then strong ↔ candidate ~0.5 s each, five times
-                const Segment learn = tefListen(n.khz, 3.0, dxCancel_, rate);
+            // ★★ the spillover hop: learn the strong station's beat, then strong ↔ candidate ~0.5 s each, five times
+            auto runHop = [&](int strongKhz) {
+                const Segment learn = tefListen(strongKhz, 3.0, dxCancel_, rate);
                 std::vector<Segment> ss, cs;
                 for (int i = 0; i < 5 && !dxCancel_.load(); ++i) {
-                    ss.push_back(tefListen(n.khz, 0.5, dxCancel_, rate));
+                    ss.push_back(tefListen(strongKhz, 0.5, dxCancel_, rate));
                     cs.push_back(tefListen(c.khz, 0.5, dxCancel_, rate));
                 }
+                return spillCheck(learn, ss, cs, rate);
+            };
+            if (prog.programme && (need == Need::Hop || symAlike)) {
+                const SpillCheck sc = runHop(n.khz);
                 if (dxCancel_.load() || stopping.load()) return false;
-                const SpillCheck sc = spillCheck(learn, ss, cs, rate);
                 hop = sc.verdict; hopWhy = sc.why;
             }
             const Decision d = decide(c.dbf, c.floor, prog, n, mirror, hop);
+            /* ★★★ 12-11 PROMOTION (Stuart: "weak next to strong like radio lab is worth promoting"). A catch the log holds as a
+             *  "beside X" Suspect is promoted to DX only when its OWN programme was heard (the lines test) AND the hop says a
+             *  DIFFERENT station from EVERY station with RDS within 200 kHz — not only the loudest: 97.0 / 97.3 beside Smooth
+             *  97.2 carry programme too (122 / 20 lines on the rig 12-11) and may be Heart's spill on 96.9 (its PI, 23 dBf), so a
+             *  verdict against 97.2 alone would promote them. Any "inconclusive": not promoted this sweep (fail closed). */
+            bool promote = false;
+            std::string promoteWhy;
+            if (d.log && tefBesideSuspect(c.khz)) {
+                std::set<int> rdsNb;
+                for (const std::vector<vibe::dx::FmHit>* v : { static_cast<const std::vector<vibe::dx::FmHit>*>(&hits), &near })
+                    for (const auto& h : *v) if (h.pi && h.khz != c.khz && std::abs(h.khz - c.khz) <= kNearKhz) rdsNb.insert(h.khz);
+                promote = !rdsNb.empty();
+                for (int k : rdsNb) {
+                    Spill v = Spill::NotRun;
+                    if (k == n.khz && hop != Spill::NotRun) v = hop;
+                    else { const SpillCheck sc = runHop(k); if (dxCancel_.load() || stopping.load()) return false; v = sc.verdict; }
+                    promoteWhy += (promoteWhy.empty() ? "" : ", ") + std::to_string(k) + " kHz " + spillWord(v);
+                    if (v != Spill::Different) { promote = false; break; }
+                }
+                LOGI("DX scanner (TEF weak): %.2f MHz is a 'beside' Suspect \xe2\x80\x94 %s (%s)", c.khz / 1e3,
+                     promote ? "PROMOTE: a different station from every RDS neighbour" : "not promoted", promoteWhy.empty() ? "no RDS neighbour heard" : promoteWhy.c_str());
+            }
             if (!prog.programme) tefFloors_.add(c.khz, c.dbf);   // ★ heard nothing: an empty channel after all — its floor
             int seen = 0;
             if (d.log) seen = tefSeen_.see(c.khz, (uint32_t)(utc / kRepeatGapSec), utc);
@@ -27177,7 +27208,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  d.log ? (seen >= kRepeatSweeps ? " â LOGGED, unidentified" : " â seen once, logged on a later sweep") : "");
             if (!d.log || seen < kRepeatSweeps) continue;
             vibe::dx::FmHit f; f.khz = c.khz; f.pi = 0; f.levelDb = (float)c.dbf; f.snrDb = (float)(c.dbf - kTefFloorDbf);
-            f.cleared = true;
+            f.cleared = true; f.ownProgramme = promote;
             hits.push_back(f);
         }
         return true;
