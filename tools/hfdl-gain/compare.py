@@ -19,7 +19,8 @@ def ours(path):
         d = json.loads(l)
         out.append(dict(khz=int(d['khz']), down=d['down'], src=d['src'], dst=d['dst'], type=d['type'],
                         icao=d['icao'] if d['icao'] != '000000' else '', flight=d.get('flight', '').strip('\x00 '),
-                        reg=d.get('reg', '').lstrip('.'), label=d.get('label', ''), msgno=d.get('msgno', ''), t=d['t']))
+                        reg=d.get('reg', '').lstrip('.'), label=d.get('label', '').replace('\x7f', 'd'),   # libacars shows _DEL as _d
+                         msgno=d.get('msgno', ''), t=d['t']))
     return out
 
 
