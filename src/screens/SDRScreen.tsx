@@ -4470,6 +4470,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     const off = ac.registerTargets([
       { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n, F.onVfoStep), keywords: 'tuning frequency dial wheel' },
       { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
+      /* ★★ 12-11 the web's encoder targets the app never registered — presets.ts and the wizard name tune:fine, so a mapped
+       *  fine wheel did NOTHING here. Fine = a tenth of the step on its own grid (onVfoStep with kbFineRef, as Shift + , .). */
+      { id: 'tune:fine', label: 'Tune fine (step ÷ 10)', category: 'TUNING', kind: 'step', radio: true,
+        step: (n) => { kbFineRef.current = true; try { reps(n, F.onVfoStep); } finally { kbFineRef.current = false; } }, keywords: 'slow' },
+      { id: 'tune:x100', label: 'Tune very fast (step × 100)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 100, F.onVfoStep), keywords: 'coarse' },
       { id: 'zoom', label: 'Zoom', category: 'TUNING', kind: 'step', step: (n) => reps(n, F.onZoomStep), keywords: 'span waterfall' },
       { id: 'mode', label: 'Mode', category: 'MODE', kind: 'choice', radio: true, available: () => modes().length > 0,
         options: () => modes().map((m) => m.toUpperCase()), get: () => modes().indexOf(F.status().mode),
