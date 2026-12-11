@@ -554,7 +554,12 @@ function onKey(e: KeyboardEvent) {
     hooks.typeFreq(e.key);
     return;
   }
-  const a = keyAction(e.key, { ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey });
+  /* ★★ 12-11 Shift + the COMMA / FULL STOP KEY is the fine step on EVERY layout (Stuart: "is < always above , and > above
+   *  . ?" — no: on German, Nordic, Spanish and French keyboards Shift gives ; : or ? there, and < > live on their own key).
+   *  So with Shift held the physical key (e.code) decides, not the character it prints. */
+  const shiftTune = e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+    ? (e.code === 'Comma' ? 'tuneDown' : e.code === 'Period' ? 'tuneUp' : null) : null;
+  const a = shiftTune ?? keyAction(e.key, { ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey });
   if (!a) return;
   const t = e.target;
   // ★★ TYPING IS NEVER HIJACKED: W, A, S, D, comma, full stop, minus and Backspace are characters somebody needs.
