@@ -158,6 +158,7 @@ flags_for() {
     # ★★★ b101 client NR (after Opus, on the values the server sends — vibe_nr_side.h) against the server's NR, on off-air IQ
     #     through the real chain: noise removed, warble, peaks, and the LEVEL difference reported. NOT RUN without the IQ
     #     (~/VibeSDR-test-audio/offair-2026-12-02, or VIBE_NR_IQ) or libopus.
+    test-clean-feed)       echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS -lpthread" ;;   # ★★ V12 EXPORT FOR ANALYSIS: the clean tap is pre-NR / notches / hiss / leveller; stops on its own (vibe_clean_feed.h)
     test-nr-client-match)  echo "-O3 -ffp-contract=fast -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS -lpthread" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
@@ -547,7 +548,7 @@ deps_for() {
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
     test-voice-clean|test-voice-nr-linked) echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
-    test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
+    test-clean-feed|test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
                               $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp \
                               $VDSP/iqclean.cpp $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;
     test-config-radios) echo "$SRC/vibeserver_config.cpp" ;;

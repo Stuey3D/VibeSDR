@@ -1788,6 +1788,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             const int no = std::min(na, nb);
             if (no > 0) {
                 ilvBuf_.resize(no * 2);
+                cleanOut_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ V12 EXPORT FOR ANALYSIS — before every treatment below
                 hetStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the whistle notch, before the hiss ease
                 mainsStep_(audioBuf_.data(), rOutBuf_.data(), no); // ★★ b101 ELECTRIC NOTCH, next (mains_notch.h)
                 hissStep_(audioBuf_.data(), rOutBuf_.data(), no);   // ★★ b101 the same shelf on both channels
@@ -2144,6 +2145,8 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             if (no > 0) {
                 ilvBuf_.resize(no * 2);
                 interleave2(audioBuf_.data(), rOutBuf_.data(), ilvBuf_.data(), no);
+                // ★★ V12 EXPORT FOR ANALYSIS: WFM stereo has no listener treatment in the pipeline — the block itself
+                if (cb_.clean && cleanTap_.load(std::memory_order_relaxed)) cb_.clean(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
                 cb_.audio(cb_.ctx, ilvBuf_.data(), no, 2, outRate_);
             }
             const bool forced = stereoReport_.exchange(false, std::memory_order_relaxed);
@@ -2215,6 +2218,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             trace_("mono_out", audioIn, nd);
             audioBuf_.resize(resamp_->maxOut(nd));
             const int na = resamp_->process(audioIn, nd, audioBuf_.data());
+            cleanOut_(audioBuf_.data(), nullptr, na);   // ★★ V12 EXPORT FOR ANALYSIS — before every treatment below
             hetStep_(audioBuf_.data(), nullptr, na);    // ★★ b101 the whistle notch — after the AGC, before the hiss ease and NR
             mainsStep_(audioBuf_.data(), nullptr, na);  // ★★ b101 ELECTRIC NOTCH — next: before the hiss ease, the LMS notch, NR
             hissStep_(audioBuf_.data(), nullptr, na);   // ★★ b101 hiss ease — after the AGC, before any NR (the host's)
@@ -2364,6 +2368,17 @@ void RxPipeline::pairTail_(int nc, int monoN) {
     pairIlv_.resize((size_t)no * 2);
     interleave2(L, R, pairIlv_.data(), no);
     pairN_ = no;
+}
+
+/** ★★ V12 EXPORT FOR ANALYSIS — the clean tap (Callbacks::clean): this block as it leaves the resampler, before the whistle
+ *  notch, ELECTRIC NOTCH, the hiss ease and everything after. Mono: the block as it is (no copy). Two ears: interleaved into
+ *  its own buffer — the treatments below run in place on audioBuf_ / rOutBuf_. */
+void RxPipeline::cleanOut_(const float* l, const float* r, int n) {
+    if (!cb_.clean || n <= 0 || !cleanTap_.load(std::memory_order_relaxed)) return;
+    if (!r) { cb_.clean(cb_.ctx, l, n, 1, outRate_); return; }
+    cleanIlv_.resize((size_t)n * 2);
+    interleave2(l, r, cleanIlv_.data(), n);
+    cb_.clean(cb_.ctx, cleanIlv_.data(), n, 2, outRate_);
 }
 
 void RxPipeline::hetFeed_(const cf32* ch, int nc) {

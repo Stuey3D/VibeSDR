@@ -361,6 +361,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_chat_share.h"        // ★ "share a station" in the canned chat: validate, name, say
 #include "vibe_tune_etiquette.h"    // ★★ "Ask before tuning": who may move a shared dial (docs/TUNING-ETIQUETTE.md)
 #include "vibe_watch.h"            // ★★ V12 VFO A/B: a listener's watch channels (docs/v12/VFO-AB.md)
+#include "vibe_clean_feed.h"       // ★★ V12 EXPORT FOR ANALYSIS: one listener's clean minute (RxPipeline::Callbacks::clean)
 #include "vibe_vfo_dc.h"           // ★★ V12: a FREE VFO's DC spike moved out of its way (vfoDcPlace)
 #include "vibe_dc_bin_repair.h"     // ★★ b101: the tuner's DC line taken off the spectrum ROW only (Sloper's RSPdx)
 #include "vibe_icom_decode.h"      // ★★ V12: the mode / filter an Icom needs for a decoder to hear its signal
@@ -11645,6 +11646,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool activeLocked() const { return !chans.empty() || !fading.empty(); }
     };
     std::mutex watchMtx;                                                // ★ leaf, guards watchSets
+    /** ★★ V12 EXPORT FOR ANALYSIS — a listener's clean minute (vibe_clean_feed.h). By session; `own` = their own pipeline
+     *  (a locked range) feeds it, else the shared one. cleanMtx_ is a leaf. cleanSharedN_ = how many ride the shared
+     *  pipeline (its tap is on while > 0); cleanN_ = all of them (the sweep's gate). */
+    struct CleanRec {
+        std::string session;
+        std::shared_ptr<net::Socket> ctl, audio;
+        bool own = false;
+        vibe::cleanfeed::Feed feed;
+    };
+    std::mutex cleanMtx_;
+    std::map<std::string, std::shared_ptr<CleanRec>> cleanRecs_;
+    std::atomic<int> cleanN_{0}, cleanSharedN_{0};
     std::map<std::string, std::shared_ptr<WatchSet>> watchSets;
     std::atomic<int>      watchSetCount_{0};                           // the per-block gate: 0 = nobody has VFO B
     std::atomic<uint64_t> watchGen_{1};
@@ -13161,6 +13174,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             vibedsp::RxPipeline::Callbacks cb{};
             cb.ctx = c;
             cb.audio = &Impl::clientAudioCb;
+            cb.clean = &Impl::clientCleanCb;   // ★★ V12 EXPORT FOR ANALYSIS (fires only while setCleanTap)
             cb.zoomSpectrum = &Impl::clientZoomCb;
             cb.iq = &Impl::clientIqCb;   // ★ V12 DRM: costs one null check per block unless the listener is on DRM
             cb.decIq = &Impl::clientDecIqCb;   // ★★ beta92 packet's own wide tap (only fires while setDecoderTap holds)
@@ -13202,6 +13216,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
             c->rx->setNoiseBlankerHf(c->nbxOn.load());
+            c->rx->setCleanTap(cleanOwnWanted(c->session));   // ★★ V12 EXPORT FOR ANALYSIS — a rebuild mid-minute keeps it
             LOGI("client channel: %.3f kHz wide (%d bins) for %s",
                  c->chanRate / 1e3, want, c->mode.c_str());
         }
@@ -24607,6 +24622,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   in onAudioFxPerListener, never here (everyone else would hear it)
             rx.setMainsNotch(!perClientDsp() && !spl && mainsShared_.load(std::memory_order_relaxed),
                              mainsGridFor(mainsHzShared_.load(std::memory_order_relaxed)));
+            rx.setCleanTap(cleanSharedN_.load(std::memory_order_relaxed) > 0);   // ★★ V12 EXPORT FOR ANALYSIS (a rebuilt engine keeps it)
         }
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
@@ -25462,6 +25478,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  only about not carrying old hits across. */
         sfericForget(2.0);
         cb.audio    = &Impl::audioCb;
+        cb.clean    = &Impl::sharedCleanCb;   // ★★ V12 EXPORT FOR ANALYSIS (fires only while setCleanTap)
         cb.rdsPs    = &Impl::rdsPsCb;
         cb.rdsPi    = &Impl::rdsPiCb;
         cb.rdsBer   = &Impl::rdsBerCb;
@@ -31251,6 +31268,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *   · a locked range (own pipeline): ClientDsp::mainsOn / mainsHz → their RxPipeline;
          *   · a shared dial: their own stream (sessionFx_ → onAudioFxPerListener's FxStream) — never the shared pipeline;
          *   · a one-listener radio: the one pipeline (mainsShared_). */
+        if (type == "cleanrec") { cleanRequest(sock, msg); return; }   // ★★ V12 EXPORT FOR ANALYSIS
         if (type == "mainsnotch") {
             const bool on = jsonOn(msg);
             double hzD = 0; int hz = 0;
@@ -32335,6 +32353,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             j += std::string(",\"mainsNotch\":") + (mOn ? "true" : "false") + ",\"mainsHz\":" + std::to_string(mainsGridFor(mHz))
                + ",\"mainsHzPicked\":" + (mHz ? "true" : "false");
         }
+        /* ★★ V12 EXPORT FOR ANALYSIS: this server sends a clean minute (format 5, tag 2) to a listener who asks — its presence
+         *  is the capability (an older server never says it: the app offers RECORD AS IT IS there instead). Not where the
+         *  radio demodulates (an Icom, a TEF): no pipeline to tap. */
+        if (!audioRadio()) j += ",\"cleanRec\":true";
         if (!myDsp && sharedFxPerListener()) j += std::string(",\"sharedExtras\":") + (g_vsSharedExtras.load() ? "true" : "false");
         if (haveFx && myFx.nrSet) j += std::string(",\"nrAt\":") + (myFx.nrAtClient ? "\"client\"" : "\"server\"");   // ★ b101
         /* ★★★ DE-EMPHASIS AND STEREO WERE ACCEPTED AND NEVER REPORTED — the same shape again (Stuart,
@@ -42263,6 +42285,151 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         watchSendRec(w, 1, socks, b.data(), frames, 1, opus);
     }
+    // ── ★★ V12 EXPORT FOR ANALYSIS — THE CLEAN FEED (vibe_clean_feed.h) ─────────────────────────────────────────────────
+    /** Their own pipeline (a locked range) is feeding a clean minute for this session? (cleanMtx_ not held) */
+    bool cleanOwnWanted(const std::string& ses) {
+        if (ses.empty() || cleanN_.load(std::memory_order_relaxed) <= 0) return false;
+        std::lock_guard<std::mutex> lk(cleanMtx_);
+        auto it = cleanRecs_.find(ses);
+        return it != cleanRecs_.end() && it->second->own;
+    }
+    /** This session's open audio socket: their own channel's, else the shared stream's with their session. clientMtx held. */
+    std::shared_ptr<net::Socket> cleanAudioSockLocked(const std::string& ses) {
+        for (auto& kv : clientDsp)
+            if (kv.second && kv.second->session == ses && kv.second->audio && kv.second->audio->isOpen()) return kv.second->audio;
+        for (auto& sk : allAudioSocksLocked()) {
+            auto si = sockSession.find(sk.get());
+            if (si != sockSession.end() && si->second == ses) return sk;
+        }
+        return nullptr;
+    }
+    /** Encode one block for one feed and send it. ★ Outside every lock but the feed's own (cleanMtx_ is released first). */
+    void cleanSendOne(const std::shared_ptr<CleanRec>& r, const float* x, int frames, int ch) {
+        std::vector<float> pagingZeros;   // ★★★ V12 PAGING: silence while a paging receiver runs, as every other stream
+        x = vibe::pagingAudioOut(x, (size_t)frames * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        std::vector<std::vector<uint8_t>> out;
+        std::shared_ptr<net::Socket> sock;
+        {
+            std::lock_guard<std::mutex> lk(cleanMtx_);
+            if (!cleanRecs_.count(r->session) || cleanRecs_[r->session] != r) return;   // stopped meanwhile
+            r->feed.frame(x, frames, ch, opusBitrateFor(ch), out);
+            sock = r->audio;
+        }
+        if (!sock || !sock->isOpen()) return;   // the sweep re-finds it or ends the feed
+        size_t bytes = 0;
+        for (auto& f : out) { sendWs(sock, 0x2, f.data(), f.size(), Out::Audio); bytes += f.size(); }
+        vsAudioBytes.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    static void clientCleanCb(void* ctx, const float* pcm, int frames, int ch, int) {
+        auto* c = (ClientDsp*)ctx;
+        if (!c || !c->owner || frames <= 0) return;
+        Impl* im = c->owner;
+        std::shared_ptr<CleanRec> r;
+        { std::lock_guard<std::mutex> lk(im->cleanMtx_);
+          auto it = im->cleanRecs_.find(c->session);
+          if (it != im->cleanRecs_.end() && it->second->own) r = it->second; }
+        if (r) im->cleanSendOne(r, pcm, frames, ch);
+    }
+    static void sharedCleanCb(void* ctx, const float* pcm, int frames, int ch, int) {
+        Impl* im = (Impl*)ctx;
+        if (!im || frames <= 0 || im->cleanSharedN_.load(std::memory_order_relaxed) <= 0) return;
+        std::vector<std::shared_ptr<CleanRec>> rs;
+        { std::lock_guard<std::mutex> lk(im->cleanMtx_);
+          for (auto& kv : im->cleanRecs_) if (!kv.second->own) rs.push_back(kv.second); }
+        for (auto& r : rs) im->cleanSendOne(r, pcm, frames, ch);
+    }
+    /** End one session's clean minute (`why`: done · cancel · expired · gone · replaced) and tell its control socket. */
+    void cleanStop(const std::string& ses, const char* why) {
+        std::shared_ptr<CleanRec> r;
+        {
+            std::lock_guard<std::mutex> lk(cleanMtx_);
+            auto it = cleanRecs_.find(ses);
+            if (it == cleanRecs_.end()) return;
+            r = it->second;
+            cleanRecs_.erase(it);
+            cleanN_.store((int)cleanRecs_.size());
+            int sh = 0; for (auto& kv : cleanRecs_) if (!kv.second->own) sh++;
+            cleanSharedN_.store(sh);
+        }
+        if (r->own) {
+            std::shared_ptr<ClientDsp> c;
+            { std::lock_guard<std::mutex> lk(clientMtx); for (auto& kv : clientDsp) if (kv.second && kv.second->session == ses) { c = kv.second; break; } }
+            if (c) { std::lock_guard<std::mutex> lk(c->mtx); if (c->rx) c->rx->setCleanTap(false); }
+        } else if (cleanSharedN_.load() <= 0) rx.setCleanTap(false);
+        char b[160];
+        snprintf(b, sizeof b, "{\"type\":\"cleanrec\",\"on\":false,\"why\":\"%s\",\"sec\":%.1f}", why, r->feed.secondsSent());
+        if (r->ctl && r->ctl->isOpen()) sendText(r->ctl, b);
+        LOGI("clean feed: session %.8s ended (%s, %.1f s sent)", ses.c_str(), why, r->feed.secondsSent());
+    }
+    /** ★ IT STOPS ON ITS OWN: past kMaxSec, or the listener gone (no control and no audio socket). A closed audio socket
+     *  is looked for again (a reconnect keeps the session). Called once a spectrum frame while any feed is live. */
+    void cleanSweep() {
+        const auto now = vibe::cleanfeed::Clock::now();
+        std::vector<std::pair<std::string, const char*>> ends;
+        std::vector<std::shared_ptr<CleanRec>> lost;
+        {
+            std::lock_guard<std::mutex> lk(cleanMtx_);
+            for (auto& kv : cleanRecs_) {
+                if (kv.second->feed.expired(now)) ends.push_back({ kv.first, "expired" });
+                else if (!kv.second->audio || !kv.second->audio->isOpen()) lost.push_back(kv.second);
+            }
+        }
+        for (auto& r : lost) {
+            std::shared_ptr<net::Socket> a;
+            { std::lock_guard<std::mutex> lk(clientMtx); a = cleanAudioSockLocked(r->session); }
+            if (a) { std::lock_guard<std::mutex> lk(cleanMtx_); r->audio = a; }
+            else if (!r->ctl || !r->ctl->isOpen()) ends.push_back({ r->session, "gone" });
+        }
+        for (auto& e : ends) cleanStop(e.first, e.second);
+    }
+    /** {"type":"cleanrec","on":true|false} on the control socket. Answers {"type":"cleanrec","on":true,…} with what the
+     *  feed is (codec, rate, which pipeline, whether the channel blanker is in it), or on:false with an `error`. */
+    void cleanRequest(const std::shared_ptr<net::Socket>& sock, const std::string& msg) {
+        const std::string ses = sessionOfSock(sock.get());
+        if (ses.empty()) return;
+        if (!jsonOn(msg)) { cleanStop(ses, "cancel"); return; }
+        auto refuse = [&](const char* e) {
+            sendText(sock, std::string("{\"type\":\"cleanrec\",\"on\":false,\"error\":\"") + e + "\"}");
+        };
+        if (audioRadio()) { refuse("This radio demodulates in its own hardware, so there is no clean copy to send"); return; }
+        if (vsNoAudioMode() || g_dabMode.load(std::memory_order_relaxed)) { refuse("No clean copy in this mode"); return; }
+        std::shared_ptr<ClientDsp> c = dspFor(sock);
+        std::shared_ptr<net::Socket> audio;
+        { std::lock_guard<std::mutex> lk(clientMtx); audio = cleanAudioSockLocked(ses); }
+        if (!audio) { refuse("No audio stream open"); return; }
+        auto r = std::make_shared<CleanRec>();
+        r->session = ses; r->ctl = sock; r->audio = audio; r->own = (bool)c;
+        bool wantsOpus = c ? c->wantsOpus : audioWantsOpus.load();
+#ifndef VIBE_HAVE_OPUS
+        wantsOpus = false;
+#endif
+        r->feed.start(vibe::cleanfeed::Clock::now(), wantsOpus);
+        bool wfm = false, nb = false;
+        if (c) {
+            std::lock_guard<std::mutex> lk(c->mtx);
+            wfm = c->mode == "wfm";
+            if (c->rx) { nb = wfm ? c->rx->noiseBlanker() : c->rx->noiseBlankerHf(); }
+        } else {
+            wfm = rxModeDial() == vibedsp::RxPipeline::Mode::WFM;
+            nb = wfm ? rx.noiseBlanker() : rx.noiseBlankerHf();
+        }
+        {
+            std::lock_guard<std::mutex> lk(cleanMtx_);
+            cleanRecs_[ses] = r;   // ★ a second press restarts the minute (a fresh encoder)
+            cleanN_.store((int)cleanRecs_.size());
+            int sh = 0; for (auto& kv : cleanRecs_) if (!kv.second->own) sh++;
+            cleanSharedN_.store(sh);
+        }
+        if (c) { std::lock_guard<std::mutex> lk(c->mtx); if (c->rx) c->rx->setCleanTap(true); }
+        else rx.setCleanTap(true);
+        char b[320];
+        snprintf(b, sizeof b, "{\"type\":\"cleanrec\",\"on\":true,\"maxSec\":%.0f,\"codec\":\"%s\",\"rate\":48000,"
+                 "\"path\":\"%s\",\"nb\":%s,\"tap\":\"after the demodulator and AGC; before NR, auto notch, whistle notch, "
+                 "electric notch, hiss ease, leveller and squelch\"}",
+                 vibe::cleanfeed::kMaxSec, r->feed.opus() ? "opus" : "pcm16", c ? "own" : "shared", nb ? "true" : "false");
+        sendText(sock, b);
+        LOGI("clean feed: session %.8s started (%s pipeline, %s)", ses.c_str(), c ? "own" : "shared", r->feed.opus() ? "opus" : "pcm16");
+    }
     /** One session's own stream, framed exactly as the shared one (Opus if the shared stream is Opus, else PCM). */
     void watchSendPrivate(WatchSet* w, const std::vector<std::shared_ptr<net::Socket>>& socks, const int16_t* pcm, int count, int ch) {
         // ★★★ V12 PAGING: VFO B is in this mix — silence while a paging receiver runs (vibe_paging_gate.h)
@@ -42474,6 +42641,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ Before the no-watch-sets return — a listener with no VFO B still needs its toggle hidden/shown (DRM, WFM, the
         //   FM broadcast band, a whole-radio mode): at once when a tune flagged it, and once a second regardless.
         hwDeferFlush();   // ★★★ beta93 a debounced NR report whose slider has stopped (deferHwInfo)
+        if (cleanN_.load(std::memory_order_relaxed) > 0) cleanSweep();   // ★★ V12 EXPORT FOR ANALYSIS: stops on its own
         const double now = wallMs();
         if (watchAllowDirty_.exchange(false, std::memory_order_relaxed) || now - watchLastRecheck_ >= 1000.0) {
             watchLastRecheck_ = now;
