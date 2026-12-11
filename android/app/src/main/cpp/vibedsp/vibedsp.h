@@ -390,7 +390,12 @@ class SnrPeakMeter {
 public:
     static constexpr double kRbwHz = 100.0;        ///< the bandwidth the figure is quoted in (ENBW), Hz — see setup()
     static constexpr double kFramesPerSec = 16.0;
-    static constexpr int    kFramesPerUpdate = 12; ///< ~0.75 s a reading
+    static constexpr int    kFramesPerUpdate = 12; ///< ~0.75 s of frames in each reading's average
+    /** ★★ 12-11 SLIDING (Stuart: "the SNR meter … so the analogue dial in the app responds better again"): the same 12-frame
+     *  average, but a reading every kFramesPerBlock frames (~0.19 s) instead of every 12 — the window slides a block at a
+     *  time. The floor keeps its ~1.5 s minimum (the last kBlocks + 1 readings span two whole windows), so it never flickers. */
+    static constexpr int    kFramesPerBlock = 3;
+    static constexpr int    kBlocks = kFramesPerUpdate / kFramesPerBlock;
     static constexpr int    kFramesPerChan = 4;    ///< ~0.25 s a channel-SNR reading (chanSnrDb)
     static constexpr float  kMaxDb = 80.0f;
     SnrPeakMeter();
@@ -443,6 +448,10 @@ private:
     std::vector<float> scratch_;
     float floorMin_ = NAN, floorPrev_ = NAN, biasDb_ = 0.0f;
     bool floorFresh_ = false;
+    std::vector<double> blk_;            // ★ 12-11 kBlocks blocks of kFramesPerBlock frames each (the sliding window)
+    int blkCur_ = 0, blkN_ = 0, blkFull_ = 0;
+    float floorHist_[kBlocks + 1] = {};  // the last kBlocks + 1 floor readings (≈ 1.5 s): the floor's minimum
+    int floorHistN_ = 0, floorHistPos_ = 0;
     float lastPk_ = NAN, lastFloor_ = NAN;
     std::atomic<bool> retuneReq_{false};
     std::atomic<float> out_{NAN};

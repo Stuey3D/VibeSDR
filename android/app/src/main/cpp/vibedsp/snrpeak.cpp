@@ -64,6 +64,8 @@ void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double fla
         frame_.assign((size_t)n_, cf32{0.0f, 0.0f});
         acc_.assign((size_t)n_, 0.0);
         accN_ = 0;
+        blk_.assign((size_t)n_ * kBlocks, 0.0); blkCur_ = 0; blkN_ = 0; blkFull_ = 0;
+        floorHistN_ = 0; floorHistPos_ = 0;
         accS_.assign((size_t)n_, 0.0);
         accSN_ = 0;
         floorMin_ = NAN; floorPrev_ = NAN;
@@ -128,8 +130,25 @@ void SnrPeakMeter::frameDone_() {
     skipLeft_ = std::max<long long>(0, period_ - used_);
     for (int i = 0; i < n_; ++i) fftIn_[(size_t)i] = frame_[(size_t)i] * win_[(size_t)i];
     fft_->forward(fftIn_.data(), fftOut_.data());
-    for (int i = 0; i < n_; ++i) { const double p = (double)std::norm(fftOut_[(size_t)i]); acc_[(size_t)i] += p; accS_[(size_t)i] += p; }
-    if (++accN_ >= kFramesPerUpdate) update_();
+    double* b = blk_.data() + (size_t)blkCur_ * n_;
+    for (int i = 0; i < n_; ++i) { const double p = (double)std::norm(fftOut_[(size_t)i]); acc_[(size_t)i] += p; accS_[(size_t)i] += p; b[i] += p; }
+    ++accN_;
+    // ★★ 12-11 the window SLIDES a block at a time: a reading every kFramesPerBlock frames once it holds kFramesPerUpdate
+    if (++blkN_ >= kFramesPerBlock) {
+        blkN_ = 0;
+        if (++blkFull_ >= kBlocks) {
+            update_();
+            // drop the oldest block (the next one round the ring) and rebuild the sum from the rest — exact, no drift
+            const int old = (blkCur_ + 1) % kBlocks;
+            std::fill(blk_.begin() + (size_t)old * n_, blk_.begin() + (size_t)(old + 1) * n_, 0.0);
+            std::fill(acc_.begin(), acc_.end(), 0.0);
+            for (int k = 0; k < kBlocks; ++k) if (k != old) { const double* s = blk_.data() + (size_t)k * n_; for (int i = 0; i < n_; ++i) acc_[(size_t)i] += s[i]; }
+            accN_ -= kFramesPerBlock; --blkFull_;
+            blkCur_ = old;
+        } else {
+            blkCur_ = (blkCur_ + 1) % kBlocks;
+        }
+    }
     if (++accSN_ >= kFramesPerChan) chanUpdate_();
 }
 
@@ -169,8 +188,6 @@ void SnrPeakMeter::update_() {
         const double p = acc_[(size_t)((i + N / 2) % N)] * k;
         db[i] = p > 1e-30 ? (float)(10.0 * std::log10(p)) : -300.0f;
     }
-    std::fill(acc_.begin(), acc_.end(), 0.0);
-    accN_ = 0;
     const int use = std::max(1, std::min(N / 2 - 1, (int)std::floor(fUse_ / df)));
     const int iLo = std::max(N / 2 - use, N / 2 + (int)std::ceil(pbLo_ / df));
     const int iHi = std::min(N / 2 + use, N / 2 + (int)std::floor(pbHi_ / df));
@@ -197,7 +214,13 @@ void SnrPeakMeter::update_() {
      *  the waterfall-window estimate has) LAGS EVERY LEVEL CHANGE: on the RX888's raw IQ out, whose 8-bit normaliser
      *  climbs at 3 dB/s on an empty channel, the floor fell behind and pure noise read a "channel SNR" of 11 dB (23.5 MHz,
      *  12-02); the same shape follows any gain step up. */
-    floorMin_ = std::isfinite(floorPrev_) && !floorFresh_ ? std::min(fNow, floorPrev_) : fNow;
+    // ★★ 12-11 with a reading every ~0.19 s, "this and the one before" is the last kBlocks + 1 readings — the same ~1.5 s
+    if (floorFresh_) { floorHistN_ = 0; floorHistPos_ = 0; }
+    floorHist_[floorHistPos_] = fNow;
+    floorHistPos_ = (floorHistPos_ + 1) % (kBlocks + 1);
+    if (floorHistN_ < kBlocks + 1) ++floorHistN_;
+    floorMin_ = fNow;
+    for (int k = 0; k < floorHistN_; ++k) floorMin_ = std::min(floorMin_, floorHist_[k]);
     floorPrev_ = fNow;
     floorFresh_ = false;
     const float floorMean = floorMin_ + biasDb_;
