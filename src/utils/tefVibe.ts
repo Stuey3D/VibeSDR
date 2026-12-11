@@ -200,6 +200,10 @@ export interface TefReadoutRow {
 }
 /** ★★ 12-08 the web's order (tefUi renderRds — Stuart: "the STATION NAME and its RADIOTEXT together at the top, the name
  *  bigger and bolder — a radio's display; the technical rows follow"). Long PS / RT+ sit with them. */
+/** ★★ 12-11 (Stuart: "signal line wobbles in the app, we fixed this on the client by setting all the readings to their max size")
+ *  — the web's fixed slots (tefUi.ts fx): each figure padded to its widest with FIGURE spaces (U+2007, a digit's width — the
+ *  app's font is proportional, so a plain space would not hold the slot) and drawn with tabular digits (TunerScreen). */
+export const fx = (v: string, w: number) => v.padStart(w, '\u2007');
 export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq: number): TefReadoutRow[] {
   if (!st) return [];
   const out: TefReadoutRow[] = [];
@@ -213,10 +217,10 @@ export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq
     if (r && r.longPs) add('LONG PS', r.longPs, true, { kind: 'np' });
   }
   const known = st.level > -90;
-  add('SIGNAL', known ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${tefDbm(st.level).toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '');
-  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '', false,
+  add('SIGNAL', known ? `${fx(sText(tefSDbOverS9(st.level, st.fm)), 5)} · ${fx(tefDbm(st.level).toFixed(1), 6)}\u00a0dBm · ${fx(st.level.toFixed(1), 5)}\u00a0dBf · ${fx((st.level - 10.875).toFixed(1), 5)}\u00a0dBµV` : '');
+  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${fx(String(st.wam), 3)}\u00a0% · ${fx(String(st.usn), 3)}\u00a0%` : '', false,
       st.wam >= 0 ? { pct: [st.wam, Math.max(0, st.usn)] } : undefined);
-  add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
+  add('IF BANDWIDTH', st.bwKhz > 0 ? `${fx(String(st.bwKhz), 3)}\u00a0kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return out;
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(Math.min(3, st.piDoubt)) : '') : '');
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
@@ -227,7 +231,7 @@ export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq
     const hh = String(Math.floor(r.ctMin / 60)).padStart(2, '0'), mm = String(r.ctMin % 60).padStart(2, '0');
     add('CLOCK TIME (CT)', `${hh}:${mm} ${r.ctOff === 0 ? 'UTC' : `UTC${r.ctOff > 0 ? '+' : '\u2212'}${Math.abs(r.ctOff) / 2}`}`);
   } else add('CLOCK TIME (CT)', st.groups ? 'waiting… (sent once a minute)' : '');
-  add('BLER', st.groups ? `${Math.round((100 * st.groupsBad) / st.groups)} % of ${st.groups} groups` : '');
+  add('BLER', st.groups ? `${fx(String(Math.round((100 * st.groupsBad) / st.groups)), 3)}\u00a0% of ${fx(String(st.groups), 5)} groups` : '');
   return out;
 }
 
@@ -269,7 +273,7 @@ export function fmdxReadoutRows(st: FmdxReadoutIn | null): TefReadoutRow[] {
   // ★★ 12-10 the TEF layout's order (Stuart: TEF layout tweaks onto the FM-DX screen) — the name and radiotext first
   add('PS', st.ps, true, 'ps');
   add('RADIOTEXT', st.rt, true, 'np');
-  add('SIGNAL', known ? `${sText(tefSDbOverS9(st.sig, true))} · ${tefDbm(st.sig).toFixed(1)} dBm · ${st.sig.toFixed(1)} dBf · ${(st.sig - 10.875).toFixed(1)} dBµV` : '');
+  add('SIGNAL', known ? `${fx(sText(tefSDbOverS9(st.sig, true)), 5)} · ${fx(tefDbm(st.sig).toFixed(1), 6)}\u00a0dBm · ${fx(st.sig.toFixed(1), 5)}\u00a0dBf · ${fx((st.sig - 10.875).toFixed(1), 5)}\u00a0dBµV` : '');
   add('STEREO', st.stereo ? 'Stereo' : 'Mono');
   add('PI', st.pi);
   add('PTY', st.pi && st.pty >= 0 ? `${st.pty} · ${PTY_EU[st.pty] ?? ''}` : '');
