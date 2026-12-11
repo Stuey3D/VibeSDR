@@ -229,7 +229,7 @@ import { orbAttachParams } from '../../../src/services/orbAttach';
 import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
 import { skyRadioFromBase } from '../../../src/utils/skyRadio';   // ★★ 2026-11-24 THE SKY PLOT
-import { DX_SORTS, dxEmptyLine, dxFooter, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
+import { DX_SORTS, dxEmptyLine, dxFooter, dxMatches, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
          dxTuneTarget, dxPsSeen, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
 import { galleryCanTranslate, galleryGuessLanguage, galleryHintLanguage, galleryTranslatableText, galleryTranslate,
          galleryTranslateLines } from '../../../src/utils/galleryTranslate';
@@ -21109,6 +21109,7 @@ let dxDialFetchedAt = 0, dxAlertFetchedAt = 0;
 let dxBand: '' | 'FM' | 'DAB' = '';
 let dxShowLocal = false, dxShowSuspect = false;
 let dxSort: DxSort = 'last';
+let dxSearch = '';   // ★★ 12-11 the SEARCH box (dxMatches / ?q=)
 let dxPage = 1;
 let dxLast: DxPage | null = null;
 let dxAlertTimer: number | null = null;
@@ -21151,15 +21152,19 @@ function dxAlertsArm() {
 }
 async function renderDxLog(page = dxPage) {
   const host = $('dxList'), note = $('dxNote'), pager = $('dxPager');
-  $('dxView').hidden = true; host.hidden = false; $('dxFilter').hidden = false; $('dxSortRow').hidden = false;
+  $('dxView').hidden = true; host.hidden = false; $('dxFilter').hidden = false; $('dxSortRow').hidden = false; $('dxSearchRow').hidden = false;
   $('dxNote').hidden = false; $('dxAlertRow').hidden = false;
   host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
   pager.hidden = true;
   let j: DxPage | null = null;
   try {
-    const r = await fetch(galUrl(`/vibeserver/dxlog.json?${dxQuery({ band: dxBand, showLocal: dxShowLocal, showSuspect: dxShowSuspect, sort: dxSort, page })}`), { cache: 'no-store' });
+    const want = dxSearch;
+    const r = await fetch(galUrl(`/vibeserver/dxlog.json?${dxQuery({ band: dxBand, showLocal: dxShowLocal, showSuspect: dxShowSuspect, sort: dxSort, page, q: want })}`), { cache: 'no-store' });
     j = await r.json() as DxPage;
+    if (want !== dxSearch) return;   // ★ typed on meanwhile: the newer search draws
     if (!r.ok || j.error) { host.innerHTML = ''; note.textContent = j.error || 'This server keeps no DX log.'; return; }
+    // ★ an older server ignores ?q= (no "q" back): never show a row that does not match — its page, filtered here
+    if (want.trim() && j.q === undefined) j = { ...j, entries: j.entries.filter((e) => dxMatches(e, want)) };
   } catch { host.innerHTML = ''; note.textContent = 'Could not reach the server.'; return; }
   dxLast = j;
   const pages = dxPageCount(j.total);
@@ -21170,7 +21175,8 @@ async function renderDxLog(page = dxPage) {
   $('dxClearRow').hidden = !(j.canPromote || adminUnlocked);   // ★ the owner's CLEAR LOG (initDxLog)
   if (!j.entries.length) {
     const row = document.createElement('div'); row.className = 'sres';
-    const n = document.createElement('span'); n.className = 'n'; n.textContent = dxEmptyLine(j, dxShowLocal);
+    const n = document.createElement('span'); n.className = 'n';
+    n.textContent = dxSearch.trim() ? `Nothing in the log matches “${dxSearch.trim()}”.` : dxEmptyLine(j, dxShowLocal);
     row.appendChild(n); host.appendChild(row); return;
   }
   for (const e of j.entries) {
@@ -21207,7 +21213,7 @@ async function renderDxLog(page = dxPage) {
 let dxOpenId = -1;
 async function openDxEntry(id: number) {
   dxOpenId = id;
-  $('dxList').hidden = true; $('dxFilter').hidden = true; $('dxSortRow').hidden = true; $('dxPager').hidden = true; $('dxView').hidden = false;
+  $('dxList').hidden = true; $('dxFilter').hidden = true; $('dxSortRow').hidden = true; $('dxSearchRow').hidden = true; $('dxPager').hidden = true; $('dxView').hidden = false;
   $('dxNote').hidden = true; $('dxAlertRow').hidden = true;   // ★ the list's footer and the alert switch belong to the list
   $('dxLogPanel').scrollTop = 0;
   const body = $('dxViewBody'); body.textContent = 'Loading…';
@@ -21299,6 +21305,13 @@ function initDxLog() {
   };
   tog('dxShowLocal', () => dxShowLocal, (v) => { dxShowLocal = v; });
   tog('dxShowSuspect', () => dxShowSuspect, (v) => { dxShowSuspect = v; });
+  // ★★ 12-11 THE SEARCH: the whole log by frequency or name, every class (a station filed Suspect is found too, with its reason)
+  const sb = $('dxSearch') as HTMLInputElement;
+  let sbTimer: number | null = null;
+  sb.oninput = () => {
+    if (sbTimer != null) clearTimeout(sbTimer);
+    sbTimer = window.setTimeout(() => { sbTimer = null; if (sb.value === dxSearch) return; dxSearch = sb.value; void renderDxLog(1); }, 300);   // ★ one request a pause, not a keystroke
+  };
   const sortRow = $('dxSortRow');
   sortRow.innerHTML = '';
   for (const s of DX_SORTS) {

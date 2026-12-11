@@ -32,6 +32,7 @@
 //    services, kMaxAlerts alerts. At the cap the oldest Suspect go first, then Provisional, then DX, then Local; a PROMOTED
 //    entry is never pruned. Every page the API serves is paged (≤ 100 entries).
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -268,6 +269,9 @@ struct FmHit {
      *  (symmetry + the strong ↔ candidate hop). Logged without RDS as UNIDENTIFIED; the skirt rule does not re-judge it
      *  (the hop already did, with the audio). */
     bool     cleared = false;
+    /** ★★★ 12-11 …and the hop heard it as a DIFFERENT station from every station with RDS within 200 kHz: a "beside X"
+     *  Suspect the log already holds for it is promoted (Stuart: "weak next to strong like radio lab is worth promoting"). */
+    bool     ownProgramme = false;
 };
 struct DabHit {
     int      block = -1;       // index into vibedab::kBandIII
@@ -386,6 +390,53 @@ inline void noteTx(Entry& e, int main, int sub, int64_t now) {
     e.txs.push_back(t);
 }
 
+/** ★★ 12-11 THE DX LOG's SEARCH (Stuart: "need a way to search frequency as there are so many pages of junk") — GET
+ *  dxlog.json?q=. The same rule as the clients' dxMatches (src/utils/dxLog.ts; scripts/test_dxlog_search.ts holds both to
+ *  one table):
+ *    · a FREQUENCY, as typed: "97.1", "97.10", "97.100" (MHz — the decimals typed must agree) or "971" / "97" / "1042"
+ *      (the MHz digits without the point: a prefix of "97100", "104200", "65810");
+ *    · or TEXT, anywhere in the name it shows (PS, every PS seen, "Unidentified" / "No RDS"), the PI, a DAB ensemble,
+ *      service, block or EId — case ignored. */
+inline std::string dxLower(std::string s) {
+    for (auto& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+inline bool dxMatch(const Entry& e, const std::string& query) {
+    std::string q = dxLower(query);
+    while (!q.empty() && std::isspace((unsigned char)q.back())) q.pop_back();
+    while (!q.empty() && std::isspace((unsigned char)q.front())) q.erase(q.begin());
+    if (q.size() > 3 && q.compare(q.size() - 3, 3, "mhz") == 0) { q.erase(q.size() - 3); while (!q.empty() && q.back() == ' ') q.pop_back(); }
+    if (q.empty()) return true;
+    // the frequency
+    const size_t dot = q.find('.');
+    bool numeric = !q.empty() && q.find_first_not_of("0123456789.") == std::string::npos && q.find('.', dot + 1) == std::string::npos && q != ".";
+    if (numeric && !e.dab && e.khz > 0) {
+        char fr[8]; std::snprintf(fr, sizeof fr, "%03d", e.khz % 1000);
+        const std::string ip = std::to_string(e.khz / 1000), frac = fr;
+        if (dot == std::string::npos) { if ((ip + frac).compare(0, q.size(), q) == 0 && q.size() <= ip.size() + frac.size()) return true; }
+        else {
+            std::string fp = q.substr(dot + 1);
+            while (fp.size() > 3 && fp.back() == '0') fp.pop_back();
+            if (q.substr(0, dot) == ip && fp.size() <= 3 && frac.compare(0, fp.size(), fp) == 0) return true;
+        }
+    }
+    // the text
+    auto has = [&](const std::string& s) { return !s.empty() && dxLower(s).find(q) != std::string::npos; };
+    char hx[8];
+    if (!e.dab) {
+        if (has(e.psLast)) return true;
+        for (const auto& v : e.psVariants) if (has(v)) return true;
+        if (e.pi) { std::snprintf(hx, sizeof hx, "%04x", e.pi); if (has(hx) || has(std::string("pi ") + hx)) return true; }
+        else if (e.psLast.empty() && has(e.unid ? "unidentified" : "no rds")) return true;
+    } else {
+        if (has(e.ensLabel) || has(e.blockName)) return true;
+        for (const auto& s : e.services) if (has(s.second)) return true;
+        std::snprintf(hx, sizeof hx, "%04x", (unsigned)e.eid);
+        if (e.eid && (has(hx) || has(std::string("eid ") + hx))) return true;
+    }
+    return false;
+}
+
 struct Alert { uint32_t seq = 0; int64_t utc = 0; int entryId = 0; std::string kind, text; };
 
 /** What the log hands back from a committed visit, for the admin line and the server's own log. */
@@ -474,7 +525,17 @@ public:
             } else id = it->second;
             Entry& e = entries_[id];
             if (h.pilot) e.stereo = true;
-            if (!rds && h.cleared) e.unid = true;
+            if (!rds && h.cleared) {
+                e.unid = true;
+                /* ★★★ 12-11 (Stuart: "weak next to strong like radio lab is worth promoting") — a "beside X" Suspect that the
+                 *  weak path has now HEARD as its own programme (lines in the spectrum, tef_weak.h) AND the hop called a different
+                 *  station from every RDS station within 200 kHz (ownProgramme) is that station, not X's skirt: DX (or the baseline).
+                 *  Radio LaB 97.1 was filed "beside 97.2" on its first sighting, before the weak path existed, and stayed
+                 *  hidden. Only the skirt rule's verdict is lifted — never a spill of the same PI, an image or an intermod. */
+                if (!isNew && h.ownProgramme && e.cls == Cls::Suspect && e.suspectWhy.rfind("beside ", 0) == 0 && e.promoted.empty()) {
+                    e.cls = bootstrapping(now) ? Cls::Provisional : Cls::Dx; e.suspectWhy.clear(); dirty_ = true;
+                }
+            }
             e.dcKhz = dcKhz; e.halfKhz = std::max(dcKhz - loKhz, hiKhz - dcKhz); rasterKhz_ = rasterKhz;
             const std::string ps = trimRight(h.ps);
             /* ★ ONLY A WHOLE PS IS A NAME (2026-11-04: an interrupted dwell logged "FR INT" for "FR INTER"). A half-built PS is
@@ -754,6 +815,10 @@ public:
         int offset = 0, limit = 50;
         /** ★★ V12 2026-11-16 THE DIAL'S DX LABELS (?dial=1 — knownSignals.ts dxDialSignals): see dialJson. */
         bool dial = false;
+        /** ★★ 12-11 THE SEARCH (?q=, dxMatch): only the entries that match — of EVERY class, so a station the log filed as
+         *  Suspect or Local is found by its frequency too (Radio LaB 97.1 was in the log all along, filed Suspect and hidden),
+         *  each row still wearing its tag and its reason. */
+        std::string q;
     };
 
     /** ★★ HOW LONG A DX CATCH STAYS ON THE DIAL after it was last heard (Stuart, 2026-11-16: "shown for 1 week from when it
@@ -824,6 +889,7 @@ public:
             const Entry& e = kv.second;
             switch (e.cls) { case Cls::Local: ++nLocal; break; case Cls::Suspect: ++nSuspect; break; case Cls::Provisional: ++nProv; break; default: ++nDx; }
             if (!q.band.empty() && q.band != (e.dab ? "DAB" : "FM")) continue;
+            if (!q.q.empty()) { if (dxMatch(e, q.q)) v.push_back(&e); continue; }   // ★ a search: every class
             if (e.cls == Cls::Local && !q.showLocal) continue;
             if (e.cls == Cls::Suspect && !q.showSuspect) continue;
             v.push_back(&e);
@@ -844,7 +910,9 @@ public:
                       (long long)(created_ + kBootstrapSec), sweepsFm_, sweepsDab_, alertSeq_, (long long)now);
         std::string j = b;
         for (int i = off; i < std::min((int)v.size(), off + lim); ++i) j += (i > off ? "," : "") + entryJson(*v[(size_t)i], false);
-        return j + "]}";
+        j += "]";
+        if (!q.q.empty()) j += ",\"q\":\"" + esc(q.q) + "\"";   // ★ the search was applied (an older server sends no "q")
+        return j + "}";
     }
     /** Alerts newer than `since` (the client keeps the last seq it showed). */
     std::string alertsJson(uint32_t since) const {

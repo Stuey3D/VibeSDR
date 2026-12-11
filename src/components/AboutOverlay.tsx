@@ -50,6 +50,10 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 12-11 tef-dxlog: the DX Log's SEARCH (dxMatches / ?q=, web + app), the TEF hump rule (tef_hump.h) and the weak
+  //    path's floor no longer learnt from the DP-666's lone low readings. Where: the search box sits under the sort keys in
+  //    the DX LOG (web panel + DxLogOverlay) — checked against both.
+  { v: 'V12 (experimental)', detail: 'SEARCH THE DX LOG. A search box under the sort keys finds a station by its frequency, typed as you would say it (97.1, 97.10 or just 971), or by its name, PI or DAB multiplex. It searches the whole log, every page, and the locals and suspects too, each still marked as such with the reason it is a suspect. And on a VibeServer TEF6686 the DX Log no longer fills with stations made from a broad hump of noise: where a long, smooth stretch of channels all read above the noise with no named station among them, nothing there is logged unless one channel clearly stands out of it, and a channel whose level the receiver once misread far too low no longer makes its ordinary empty reading look like a station. Entries already in the log stay. The app and the web page; the TEF changes need the server updated.' },
   // ★★★ 12-10 tef-app (app only — Android + iOS): TunerScreen = the web's TEF layout (FmdxDial, AdvRdsReadout,
   //    TefServerBox, HifiAnalyser), MENU = TefLookSheet, ‹ Back = ServersChip (useServersChipAutoTuck), FM-DX NR on the
   //    device (VibeFmdxNr / fmdxNrRun + fmdxNr.ts). Every place named here checked against TunerScreen.

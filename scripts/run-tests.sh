@@ -430,6 +430,9 @@ flags_for() {
     #    ceiling winning, Stuart's FLEX FM band) and the clipping protection's state machine on simulated peaks. Fast.
     test-tef-level)        echo "-O2" ;;
     test-tef-weak)         echo "-O2" ;;
+    # ★★★ 12-11 the TEF DX Log's HUMP RULE (tef_hump.h) on the rig's own log + snapshot, and the DX Log's SEARCH (dxMatch)
+    test-tef-hump)         echo "-O2" ;;
+    test-dxlog-search)     echo "-O1" ;;
     # ★★ V12 beta79 the R820T's tuning step out of the capture (test-pll-iq): a tone through the modelled tune, the capture
     #    cleaner, the one mix pass and a listener's channel lands within 1 Hz; DC; phase across a retune; the gate; the cost.
     test-pll-iq)           echo "-O2" ;;
@@ -877,6 +880,7 @@ VIBESERVER_BIN="${VIBESERVER_BIN:-}" NRM_BIN="$OUT/test-nr-client-match" node sc
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings --max-old-space-size=512 scripts/test_client_nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ 12-08 the TEF band snapshot under the dial (src/utils/tefBand.ts — web + app) and the TEF client's wire (tefVibe.ts)
+if node --no-warnings scripts/test_dxlog_search.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_tef_band.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_tef_vibe.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 DAB ONLY: whole-radio and wide locked range — listeners land in DAB, may not leave; the admin may (2026-11-17).

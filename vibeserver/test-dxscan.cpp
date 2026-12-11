@@ -670,6 +670,37 @@ int main() {
         log.commitFm(95500, 97400, 96450, 100, { heart, fm(96700, 0xC5AB, "RADIOLAB", 8, true, 12, 11, false) }, t + 3600);
         ok(log.findKey(fmKey(0, 96700)) == nullptr && log.findKey(fmKey(0xC5AB, 96700)) != nullptr, "RDS heard later: it becomes the named station, one row");
     }
+    std::printf("── 12-11 a \"beside X\" Suspect the weak path has HEARD is promoted (Radio LaB 97.1 beside Smooth 97.2) ──\n");
+    {
+        Log log(T0);
+        const int64_t t = T0 + 30 * 3600;
+        log.setNoImages(t);
+        FmHit smooth = fm(97200, 0xC7A2, "SMOOTH  ", 8, true, 28, 13, false);
+        FmHit lab = fm(97100, 0, "", 0, false, 10, 10 - 15, false); lab.quiet = true;   // 12-08: the quiet path, no audio
+        log.commitFm(95500, 97400, 96450, 100, { smooth, lab }, t);
+        const Entry* e = log.findKey(fmKey(0, 97100));
+        ok(e && e->cls == Cls::Suspect && e->suspectWhy.rfind("beside 97.2", 0) == 0, "first sighting (no audio): Suspect, beside 97.2");
+        FmHit quiet2 = lab;
+        log.commitFm(95500, 97400, 96450, 100, { smooth, quiet2 }, t + 1800);
+        ok(log.findKey(fmKey(0, 97100))->cls == Cls::Suspect, "another sighting WITHOUT the audio check: still Suspect");
+        FmHit heard = fm(97100, 0, "", 0, false, 7, 7 - 15, false); heard.cleared = true;   // the weak path heard programme…
+        log.commitFm(95500, 97400, 96450, 100, { smooth, heard }, t + 2700);
+        ok(log.findKey(fmKey(0, 97100))->cls == Cls::Suspect, "programme heard but the hop not sure (97.0 / 97.3-type): still Suspect");
+        heard.ownProgramme = true;   // …and the hop: a different station from every RDS neighbour
+        log.commitFm(95500, 97400, 96450, 100, { smooth, heard }, t + 3600);
+        e = log.findKey(fmKey(0, 97100));
+        ok(e && e->cls == Cls::Dx && e->suspectWhy.empty() && e->unid, "★★★ heard by the weak path: promoted to DX, unidentified");
+        // a spill of the SAME PI is never lifted by a cleared reading of another hit
+        Log l2(T0);
+        l2.setNoImages(t);
+        FmHit heart = fm(96600, 0xC363, "HEART   ", 8, true, 62, 60, true);
+        FmHit spill = fm(96900, 0xC363, "HEART   ", 8, true, 24, 9, false);
+        l2.commitFm(95500, 97400, 96450, 100, { heart, spill }, t);
+        ok(l2.findKey(fmKey(0xC363, 96900)) && l2.findKey(fmKey(0xC363, 96900))->cls == Cls::Suspect, "a same-PI spill is Suspect");
+        FmHit c = fm(96900, 0, "", 0, false, 9, -6, false); c.cleared = true; c.ownProgramme = true;
+        l2.commitFm(95500, 97400, 96450, 100, { heart, c }, t + 3600);
+        ok(l2.findKey(fmKey(0xC363, 96900))->cls == Cls::Suspect, "…and stays one (only the no-RDS skirt verdict is lifted)");
+    }
     std::printf("── 103-2 a figure that is not a number never costs the log (the TEF's, Beast 12-07) ──\n");
     {
         Log log(T0);

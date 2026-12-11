@@ -19,6 +19,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -90,7 +91,71 @@ constexpr double kProgMinDb = -10.0;     ///< …or, down to this far UNDER it, 
 constexpr double kProgSwingDb = 2.0;     ///<   (hiss is steady in both bands; a fade or flutter moves both alike)
 constexpr double kProgFloorDbfs = -65.0; ///< a silent channel (soft mute, a dead carrier) is not programme
 
+/* ★★★ 12-11 THE LINES IN THE SPECTRUM — what plain hiss never has. On the rig the old test let the DP-666's own hiss
+ *  through: a dead 72.50 MHz read "+6.9 dB speech band over the hiss" (the receiver's weak-signal high cut tilts its hiss
+ *  just as programme would), and ~45 dead channels were logged UNIDENTIFIED. Speech and music are made of HARMONICS: in a
+ *  spectrum averaged over a fifth of a second they stand as lines over the spectrum around them; hiss averages SMOOTH.
+ *  Count, over the 3 s, the 150–3000 Hz bins (2048-point, Hann, 50 % overlap, 8 frames averaged) standing ≥ kLineDb over
+ *  the median of the ±12 bins around them. Measured 12-11 (this code, 3 s windows as the scan listens):
+ *    · TEF hiss, captured off the rig with nobody listening — 19 dead and hump channels (66.65 67.10 70.13 70.55 72.11 72.50
+ *      73.52 79.50 80.00 83.30 84.20 84.55 85.55 86.95 87.60 88.00 91.40 95.80 99.40 MHz), 55 windows: 0…9 lines, and all read
+ *      +6.6…+7.3 dB "speech band over the hiss" — the old test's PASS (≥ 6) — so all of them used to be programme;
+ *    · Heart's skirt on 96.50: 3…13 (the hop's to judge as before);
+ *    · real stations on the TEF as received: Radio LaB 97.1 (live, 12-11) 24…41 on the wide filter, 49…86 on 56 kHz;
+ *      107.6 at 10 dBf, 30 % multipath (12-09): 43…89; Corby 96.3 at 13.6 dBf: 96…168; Smooth 97.2: 17…338 (17 = a talk
+ *      pause); In2Beats 106.5: 145…246.
+ *  kLineBins = 15: over every hiss window (worst 9, beside a whistle), under every real station's (LaB's worst 24). */
+constexpr int    kLineN = 2048;          ///< FFT size
+constexpr int    kLineAvg = 8;           ///< frames averaged (~0.2 s at 48 kHz)
+constexpr double kLineDb = 6.0;          ///< a line stands this far over the median around it
+constexpr int    kLineBins = 15;         ///< …and at least this many such bin-blocks in the 3 s
+/** ★★★ 12-11 18:40 …at at least this many DIFFERENT pitches (bins). A steady TONE is lines too: the rig's 70.10 MHz is
+ *  hiss with a 2.56 kHz whistle on it (a beat — no station), 22…30 lines in 3 s, every one in the same 2–3 bins. Hiss,
+ *  hump and whistle: at most 3 pitches in every window measured; Radio LaB 97.1 on the wide filter 7…16, 97.3 8…13,
+ *  Smooth's talk pause 10, 107.6 at 10 dBf 19…42. */
+constexpr int    kLinePitches = 6;
+inline void fftInPlace(std::vector<std::complex<double>>& a) {
+    const size_t n = a.size();
+    for (size_t i = 1, j = 0; i < n; ++i) { size_t bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) std::swap(a[i], a[j]); }
+    for (size_t len = 2; len <= n; len <<= 1) {
+        const double ang = -2 * M_PI / (double)len; const std::complex<double> wl(std::cos(ang), std::sin(ang));
+        for (size_t i = 0; i < n; i += len) { std::complex<double> w(1);
+            for (size_t k = 0; k < len / 2; ++k) { const auto u = a[i + k], v = a[i + k + len / 2] * w; a[i + k] = u + v; a[i + k + len / 2] = u - v; w *= wl; } }
+    }
+}
+/** How many (bin, block) pairs stand ≥ kLineDb over the median of the ±12 bins around them, 150–3000 Hz. */
+inline int spectralLines(const std::vector<float>& x, int fs, int* pitches = nullptr) {
+    if (pitches) *pitches = 0;
+    if (fs <= 0 || x.size() < (size_t)kLineN * 2) return 0;
+    const int b0 = std::max(1, (int)(150.0 * kLineN / fs)), b1 = std::min(kLineN / 2, (int)(3000.0 * kLineN / fs));
+    if (b1 - b0 < 30) return 0;
+    std::vector<double> win(kLineN);
+    for (int i = 0; i < kLineN; ++i) win[i] = 0.5 - 0.5 * std::cos(2 * M_PI * i / kLineN);
+    std::vector<std::complex<double>> a(kLineN);
+    std::vector<double> acc((size_t)(b1 - b0), 0.0), tmp;
+    int frames = 0, lines = 0;
+    std::vector<char> hit((size_t)(b1 - b0), 0);   // the pitches (bins) that stood as a line in any block
+    for (size_t o = 0; o + kLineN <= x.size(); o += kLineN / 2) {
+        for (int i = 0; i < kLineN; ++i) a[i] = std::complex<double>(x[o + i] * win[i], 0);
+        fftInPlace(a);
+        for (int b = b0; b < b1; ++b) acc[(size_t)(b - b0)] += std::norm(a[b]);
+        if (++frames < kLineAvg) continue;
+        const int m = b1 - b0;
+        for (int i = 0; i < m; ++i) {
+            tmp.assign(acc.begin() + std::max(0, i - 12), acc.begin() + std::min(m, i + 13));
+            std::nth_element(tmp.begin(), tmp.begin() + tmp.size() / 2, tmp.end());
+            const double med = tmp[tmp.size() / 2];
+            if (med > 0 && 10 * std::log10(acc[(size_t)i] / med) >= kLineDb) { ++lines; hit[(size_t)i] = 1; }
+        }
+        std::fill(acc.begin(), acc.end(), 0.0); frames = 0;
+    }
+    if (pitches) for (char h : hit) *pitches += h;
+    return lines;
+}
+
 struct Programme {
+    int lines = 0;             ///< ★★★ 12-11 spectralLines — hiss has none
+    int pitches = 0;           ///< …at how many different pitches (a whistle: 2–3)
     bool programme = false;
     double ratioDb = 0;        ///< median of (200–1500 Hz) − (4–7 kHz), per 50 ms frame
     double swingLow = 0, swingHigh = 0;   ///< how much each band moves (std of its frames, dB)
@@ -109,10 +174,13 @@ inline Programme programmeIn(const std::vector<float>& x, int fs) {
     p.ratioDb = meanDb(l) - meanDb(h);
     p.swingLow = stddev(l); p.swingHigh = stddev(h);
     p.lowDbfs = median(l);
-    char b[160];
+    char b[200];
     if (p.lowDbfs < kProgFloorDbfs) { p.why = "silence"; return p; }
-    p.programme = p.ratioDb >= kProgClearDb || (p.ratioDb >= kProgMinDb && p.swingLow - p.swingHigh >= kProgSwingDb);
-    std::snprintf(b, sizeof b, "speech band %+.1f dB over the hiss, swing %.1f vs %.1f dB", p.ratioDb, p.swingLow, p.swingHigh);
+    p.lines = spectralLines(x, fs, &p.pitches);
+    // ★★★ 12-11 the band test alone passed the TEF's hiss: programme needs its LINES too (and never the reverse)
+    p.programme = p.lines >= kLineBins && p.pitches >= kLinePitches && (p.ratioDb >= kProgClearDb || (p.ratioDb >= kProgMinDb && p.swingLow - p.swingHigh >= kProgSwingDb));
+    std::snprintf(b, sizeof b, "speech band %+.1f dB over the hiss, swing %.1f vs %.1f dB, %d line%s at %d pitch%s (needs %d at %d)", p.ratioDb, p.swingLow,
+                  p.swingHigh, p.lines, p.lines == 1 ? "" : "s", p.pitches, p.pitches == 1 ? "" : "es", kLineBins, kLinePitches);
     p.why = b;
     return p;
 }

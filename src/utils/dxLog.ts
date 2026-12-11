@@ -38,6 +38,8 @@ export interface DxEntry {
   openingList?: DxOpening[];
 }
 export interface DxPage {
+  /** ★★ 12-11 the search the server applied (absent: an older server that ignores ?q= — the client filters its page) */
+  q?: string;
   ok: boolean; total: number; offset: number; limit: number;
   counts: { dx: number; local: number; suspect: number; provisional: number };
   bootstrap: boolean; bootstrapEnds: number; sweeps: { fm: number; dab: number }; alertSeq: number; now: number;
@@ -53,7 +55,9 @@ export const DX_SORTS: { id: DxSort; label: string }[] = [
   { id: 'peak', label: 'PEAK SIGNAL' }, { id: 'times', label: 'TIMES HEARD' },
 ];
 
-export interface DxQuery { band?: '' | 'FM' | 'DAB'; showLocal?: boolean; showSuspect?: boolean; sort?: DxSort; page?: number }
+export interface DxQuery { band?: '' | 'FM' | 'DAB'; showLocal?: boolean; showSuspect?: boolean; sort?: DxSort; page?: number;
+  /** ★★ 12-11 the SEARCH box (dxMatches): the server returns only what matches, of every class */
+  q?: string }
 /** The query string for GET /vibeserver/dxlog.json (page is 1-based). */
 export function dxQuery(q: DxQuery): string {
   const p: string[] = [];
@@ -61,6 +65,8 @@ export function dxQuery(q: DxQuery): string {
   if (q.showLocal) p.push('local=1');
   if (q.showSuspect) p.push('suspect=1');
   if (q.sort && q.sort !== 'last') p.push(`sort=${q.sort}`);
+  const sq = (q.q || '').trim().slice(0, 40);
+  if (sq) p.push(`q=${encodeURIComponent(sq)}`);
   p.push(`offset=${Math.max(0, ((q.page || 1) - 1) * DX_PAGE)}`, `limit=${DX_PAGE}`);
   return p.join('&');
 }
@@ -177,4 +183,42 @@ export function dxEmptyLine(p: DxPage | null, showLocal: boolean): string {
 /** ★ Per-user alerts (opt-in, this device): which of the server's alerts are new since the last one shown. */
 export function dxNewAlerts(alerts: DxAlert[], lastSeen: number): DxAlert[] {
   return alerts.filter((a) => a.seq > lastSeen).sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * ★★ 12-11 THE DX LOG's SEARCH (Stuart: "need a way to search frequency as there are so many pages of junk in the 80MHz
+ * range"). One rule with the server's dxMatch (vibe_dxscan.h — scripts/test_dxlog_search.ts holds both to one table):
+ *   · a FREQUENCY as typed: "97.1", "97.10", "97.100" (MHz — the decimals typed must agree: 97.1 finds 97.100 and 97.15
+ *     does not) or the digits without the point, "971" / "97" / "1042" (a prefix of 97100, 104200 — 65810 for OIRT);
+ *   · or TEXT anywhere in its name (PS, every PS seen, "Unidentified" / "No RDS"), its PI, a DAB ensemble, service, block or
+ *     EId — case ignored.
+ * The server searches the WHOLE log (every page, every class); against an older server that ignores ?q= the client
+ * filters the page it got with this, so a search never shows a row that does not match.
+ */
+export function dxMatches(e: DxEntry, query: string): boolean {
+  let q = (query || '').toLowerCase().trim();
+  if (q.length > 3 && q.endsWith('mhz')) q = q.slice(0, -3).trim();
+  if (!q) return true;
+  if (/^\d*\.?\d*$/.test(q) && q !== '.' && e.band === 'FM' && e.freqKhz && e.freqKhz > 0) {
+    const ip = String(Math.floor(e.freqKhz / 1000)), frac = String(e.freqKhz % 1000).padStart(3, '0');
+    const dot = q.indexOf('.');
+    if (dot < 0) { if ((ip + frac).startsWith(q)) return true; }
+    else {
+      let fp = q.slice(dot + 1);
+      while (fp.length > 3 && fp.endsWith('0')) fp = fp.slice(0, -1);
+      if (q.slice(0, dot) === ip && fp.length <= 3 && frac.startsWith(fp)) return true;
+    }
+  }
+  const has = (s?: string) => !!s && s.toLowerCase().includes(q);
+  if (e.band === 'FM') {
+    if (has(e.ps)) return true;
+    if ((e.psVariants || []).some((v) => has(v))) return true;
+    const pi = (e.pi || '').toLowerCase();
+    if (pi && pi !== '0000') return has(pi) || has(`pi ${pi}`);
+    return !e.ps && has(e.unid ? 'unidentified' : 'no rds');
+  }
+  if (has(e.ensemble) || has(e.block)) return true;
+  if ((e.services || []).some((s) => has(s.label))) return true;
+  const eid = (e.eid || '').toLowerCase();
+  return !!eid && eid !== '0000' && (has(eid) || has(`eid ${eid}`));
 }

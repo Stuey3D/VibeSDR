@@ -92,6 +92,44 @@ int main() {
         CHECK(!programmeIn(shortA, FS).programme, "half a second is too little to judge");
     }
 
+    std::printf("── 12-11 THE TEF's OWN HISS (its weak-signal high cut tilts it like programme): never programme ──\n");
+    {
+        // the rig's dead 72.50 MHz read "+6.9 dB speech band over the hiss" — white noise through a 2-pole 2.2 kHz low-pass
+        // gives that tilt. The band test alone passes it; the spectral lines never do.
+        int oldPass = 0, newPass = 0, maxLines = 0; const int W = 120;
+        for (int w = 0; w < W; ++w) {
+            auto x = hiss(3.0, -32, false);
+            Biquad l1 = Biquad::lp(2200, FS), l2 = Biquad::lp(2200, FS);
+            for (auto& v : x) v = (float)l2.run(l1.run(v));
+            const Programme p = programmeIn(x, FS);
+            if (p.ratioDb >= kProgClearDb || (p.ratioDb >= kProgMinDb && p.swingLow - p.swingHigh >= kProgSwingDb)) ++oldPass;
+            if (p.programme) ++newPass;
+            maxLines = std::max(maxLines, p.lines);
+        }
+        CHECK(oldPass > W / 2, "tilted hiss passes the band test alone (%d of %d windows) — the bug", oldPass, W);
+        CHECK(newPass == 0 && maxLines < kLineBins / 3, "…and the lines test never: %d of %d programme, at most %d lines (needs %d)", newPass, W, maxLines, kLineBins);
+        // ★★★ 18:40 …and a WHISTLE on it (the rig's 70.10 MHz: a 2.56 kHz beat, fading in and out) — lines, but one pitch
+        int toneLines = 0, toneProg = 0, maxPitches = 0;
+        for (int w = 0; w < 20; ++w) {
+            auto z = hiss(3.0, -32, false);
+            Biquad l1 = Biquad::lp(2200, FS), l2 = Biquad::lp(2200, FS);
+            for (auto& v : z) v = (float)l2.run(l1.run(v));
+            for (size_t i = 0; i < z.size(); ++i) {
+                const double t = (double)i / FS, fade = 0.5 + 0.5 * std::sin(2 * M_PI * 0.4 * t + w);
+                z[i] += (float)(0.004 * fade * std::sin(2 * M_PI * 2555.0 * t));
+            }
+            const Programme p = programmeIn(z, FS);
+            toneLines = std::max(toneLines, p.lines); maxPitches = std::max(maxPitches, p.pitches); toneProg += p.programme;
+        }
+        CHECK(toneLines >= kLineBins, "a whistle in the hiss makes lines (%d — the sum alone would pass it)", toneLines);
+        CHECK(toneProg == 0 && maxPitches < kLinePitches, "…at one pitch, so never programme: %d of 20, at most %d pitches (needs %d)", toneProg, maxPitches, kLinePitches);
+        // speech buried in that hiss still passes
+        auto y = hiss(3.0, -32, false);
+        { Biquad l1 = Biquad::lp(2200, FS), l2 = Biquad::lp(2200, FS); for (auto& v : y) v = (float)l2.run(l1.run(v)); }
+        add(y, speech(3.0, -36));
+        const Programme q = programmeIn(y, FS);
+        CHECK(q.programme, "speech at -36 dBFS in that -32 dBFS hiss is programme (%s)", q.why.c_str());
+    }
     std::printf("── the spillover hop: strong 96.6 ↔ candidate 96.7, ~0.5 s each ──\n");
     auto hopRun = [](double bpmS, double phS, bool splatter, bool candSpeech, double bpmC, double phC) {
         // learn the strong station 3 s, then 5 × (strong 0.5 s, candidate 0.5 s) with 0.15 s settle each
