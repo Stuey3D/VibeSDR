@@ -1908,6 +1908,11 @@ export default function TunerScreen({ route, navigation }: Props) {
   const chipInset = Math.max(0, EDGE_TAB_W + 4 - padL);
   /** the analyser's height: the web flexes 150–340 px — a phone 150, a tablet / Mac window more */
   const anaH = Math.round(Math.max(150, Math.min(340, (scrollBox.h || 600) * 0.24)));
+  /** ★★ 12-11 THE WEB's RULE (tefUi.ts layout(): roomy = ≥ 820 × 640): the analyser only where the WINDOW has room — kept
+   *  off phone-sized windows on purpose, so the RDS card is reached without scrolling (Stuart: "in phone mode the audio
+   *  analysis needs to go like the web client"). The window decides, never the device: a narrowed Mac window drops it too. */
+  const winDim = useWindowDimensions();
+  const anaRoomy = winDim.width >= 820 && winDim.height >= 640;
   const cs = lay.cardScale;
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
   /** ★★ 12-11 the station card's shape (the web's .tefRdsSec): WIDE = readings left, logo + programme image stacked in a
@@ -2052,7 +2057,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         <View style={{ marginLeft: chipInset, gap: 12 }}>
         {/* ★★ 12-10 THE HI-FI ANALYSER + L/R METERS (the web's, under the dial — Stuart: the vintage hi-fi IS the appeal; never
             shrunk): what you hear, palette coloured, on both FM screens */}
-        {connected && !paused && <HifiAnalyser height={anaH} lut={anaLut} ink={lookRgb(look.dial) ?? dialInk ?? '0,230,0'} />}
+        {connected && !paused && anaRoomy && <HifiAnalyser height={anaH} lut={anaLut} ink={lookRgb(look.dial) ?? dialInk ?? '0,230,0'} />}
         {/* ★★ 12-08 the snapshot's footnote: how old the DX scan is, or the time it was made once an hour old */}
         {/* ★ 12-10 the footnote is drawn inside the dial's strip now (the web's foot line) */}
 
@@ -2137,8 +2142,8 @@ export default function TunerScreen({ route, navigation }: Props) {
                   color={fp.vts.core} glow={fp.vts.glow} ghost={rgba(fp.vts.rgb, 0.16)}
                   lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
               ))}
-              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI (Stuart) */}
-              <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />
+              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI, on a WIDE card (Stuart); a phone keeps it in the readout ("in phone mode the RDS block layout is correct") */}
+              {card.wide && <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />}
             </View>
           );
           // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
@@ -2161,7 +2166,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           const readout = (<>
             <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
             <AdvRdsReadout
-              rows={rdsRows} meter={false}
+              rows={rdsRows} meter={!card.wide}
               prog={vt && st?.piSure ? st.prog : null}
               psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
               keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
