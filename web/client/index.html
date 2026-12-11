@@ -881,6 +881,22 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 }
 .mAbKey:active { background: rgba(255, 160, 0, 0.18); }
 .mAbKey[hidden], .mDialGlyph[hidden] { display: none; }
+/* ★★ 12-11 THE MIDDLE COLUMN: the glyph, the A/B key, FINE — one at full height, or A/B + FINE at half height each
+   (Stuart: "when VFO B is enabled the 2 become half height between the 2 larger tuning buttons"). */
+.mDialMid { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 0.2em; min-width: 2.6em; }
+.mDialMid > .mDialGlyph { flex: 1; }
+.mFineKey {
+  align-self: stretch; min-width: 2.6em; height: max(2em, 34px); padding: 0 0.3em;
+  background: var(--btn-bg); color: var(--btn-text); opacity: 0.75;
+  border: 1px solid var(--btn-border); border-radius: 7px;
+  font: inherit; font-weight: 700; font-size: 0.72em; letter-spacing: 0.06em; line-height: 1; cursor: pointer;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation;
+}
+.mFineKey.on { opacity: 1; color: var(--phosphor, #ffb000); border-color: currentColor; text-shadow: 0 0 6px currentColor; }
+.mFineKey:active { background: rgba(255, 160, 0, 0.18); }
+.mFineKey[hidden] { display: none; }
+.mDialMid.both > .mAbKey, .mDialMid.both > .mFineKey { height: auto; min-height: 0; flex: 1; font-size: 0.7em; }
+.mDialMid.both > .mAbKey { font-size: 0.85em; }
 /* ★★ THE STEP, ON THE ARROW THAT TAKES IT (Stuart, 2026-09-19). A tooltip answers "how far does this tune me?"
    only on a desktop, with a mouse, after a wait — and that is the one question a first-time visitor has. Dim and
    small, above the chevron, so the arrow still reads as an arrow; the step BUTTON is still how you change it. */
@@ -4892,10 +4908,16 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
              key appears BETWEEN the tune buttons, labelled with the current VFO"). Shown only while VFO A/B is on (the
              TUNING menu's toggle — the step menu here); the glyph comes back when it is off. Display font, like the
              other main controls. -->
+        <!-- ★★ 12-11 FINE (koosjooste's request, Stuart's design): one key between the tune buttons — a tap and they step a
+             tenth of the step until a few seconds pass with no tuning. With VFO A/B on, the A/B key and FINE share the
+             column at half height each (.mDialMid.both). main.ts finePaint. -->
+        <span class="mDialMid" id="mDialMid">
         <button class="mAbKey" id="mAbKey" hidden title="VFO A/B — which VFO the controls tune. Press to switch." aria-label="Switch VFO">A</button>
+        <button class="mFineKey" id="mFineKey" hidden aria-pressed="false" title="FINE — the tune buttons step a tenth of the step for a few seconds" aria-label="Fine tuning">FINE</button>
         <!-- ★★ V12 (2026-11-03): in DAB, ISM and DIGI BAND the CURRENT block / band, bold, above the glyph (main.ts
              syncDialTips) — the arrows already name where each goes (mStepCap). Stuart had been stopping one short. -->
         <span class="mDialGlyph" id="mTuneGlyph" title="Tune"><span class="mDialCur" id="mTuneCur" hidden></span><svg class="mGlyph" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 1L11.5 4.5"/><rect x="1.5" y="4.5" width="11" height="8" rx="1.2"/><circle cx="4.5" cy="9" r="2"/></svg></span>
+        </span>
         <button class="mBtn mVfoBtn" id="mVfoUp" aria-label="Tune up"><span class="mStepCap" id="mStepCapU" aria-hidden="true"></span>&rsaquo;</button>
       </div>
 

@@ -92,6 +92,8 @@ const STEPS: Step[] = [
             + 'the face buttons, or the two sticks turned; SELECT opens the guide to say which. A keyboard tunes with < and > '
             + 'and zooms with − and +. Each tune '
             + 'moves the dial by the amount shown on the step button [[@mStep]] — press it to change the step. '
+            + 'For a finer touch without changing it, tap FINE between the tune keys: they then step a tenth of the step '
+            + '(50 Hz on 500 Hz) until a few seconds pass with no tuning. '
             + (onIcom() ? 'Zoom steps the Icom\u2019s own scope span, one setting at a time.' : '')
             + ' In DAB, ISM and BAND SKIM, tuning steps one multiplex or band instead.'
             + (abOffered()

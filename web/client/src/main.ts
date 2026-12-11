@@ -14027,7 +14027,7 @@ function buildControls() {
   mobileUi = initMobileControls({
     // ★ The receiver's clock for the deck's "UTC · local" line — see clock() in mobile.ts.
     serverClock: srvClockNow,
-    nudgeSteps: (n) => nudge(n * step),
+    nudgeSteps: (n) => (fineActive() ? fineNudge(n) : nudge(n * step)),   // ★★ 12-11 FINE: a tenth of the step (fineNudge)
     /* ★★★ THE TUNE PADS SWEEP THROUGH attachHoldSweep — the accelerating, ECHO-PACED sweep Stuart asked
      *  for on 2026-09-27/28 ("it often goes faster than the connection can keep up with"; "it can
      *  overwhelm a server especially a slower one"). Both fixes were made in attachHoldSweep, which then
@@ -15675,6 +15675,7 @@ function dialCur(s: HopStrip | undefined) {
   else { glyph.removeAttribute('role'); glyph.removeAttribute('aria-label'); glyph.title = 'Tune'; }
 }
 function syncDialTips() {
+  finePaint();   // ★★ 12-11 FINE's key, and whether it is offered here at all
   const st = formatStep(step);
   const t = (id: string, s: string) => { const e = document.getElementById(id); if (e) e.title = s; };
   const cap = (id: string, s: string) => { const e = document.getElementById(id); if (e) e.textContent = s; };
@@ -15736,10 +15737,12 @@ function syncDialTips() {
     for (const id of ['mVfoDown', 'mVfoUp', 'mStep', 'mZoomOut', 'mZoomIn']) t(id, 'Locked in ADS-B — the receiver is held on 1090 MHz');
     return;
   }
-  t('mVfoDown', `Tune down ${st}`);
-  t('mVfoUp',   `Tune up ${st}`);
+  // ★★ 12-11 while FINE is on the arrows say the fine step — what a press will really do
+  const sf = fineActive() ? formatStep(fineStepHz()) : st;
+  t('mVfoDown', `Tune down ${sf}`);
+  t('mVfoUp',   `Tune up ${sf}`);
   // ★ And ON the arrows, where a phone can see it too — a tooltip is desktop-only.
-  cap('mStepCapD', st); cap('mStepCapU', st);
+  cap('mStepCapD', sf); cap('mStepCapU', sf);
   t('mStep',    `Tuning step (now ${st}) — tap to change`);
   t('mZoomOut', 'Zoom out — show more of the band');
   t('mZoomIn',  'Zoom in — show less of the band, in more detail');
@@ -23564,6 +23567,54 @@ function showTuneGapMsg(text: string) {
   gapMsgTimer = window.setTimeout(() => el.classList.remove('show'), 4000);
 }
 
+/* ★★ 12-11 FINE TUNING (koosjooste on Discord, Stuart's design — docs in memory fine_tuning_feature): the key between the tune
+ *  buttons makes them step a TENTH of the step — 50 Hz on a 500 Hz step — for FINE_MS after the last fine press, then they
+ *  go back by themselves. The step itself is never changed, so nothing has to be put back ("rather than changing to 100 Hz
+ *  and then back"). Offered only where the arrows tune a frequency (not DAB / ISM / BAND hops, not ADS-B / AIS) and the
+ *  step has a tenth worth stepping (≥ 10 Hz) — no key that does nothing. */
+const FINE_MS = 5000;
+let fineUntil = 0;
+let fineTimer: ReturnType<typeof setTimeout> | null = null;
+function fineStepHz(): number { return step >= 10 ? step / 10 : 0; }
+function fineOffered(): boolean {
+  return !!spec && fineStepHz() > 0 && !dabOn && !ismOn && !bandHere() && !adsbOn && !aisOn;
+}
+function fineActive(): boolean { return fineOffered() && Date.now() < fineUntil; }
+function fineArm(on: boolean) {
+  fineUntil = on ? Date.now() + FINE_MS : 0;
+  if (fineTimer) clearTimeout(fineTimer);
+  fineTimer = on ? setTimeout(() => { fineTimer = null; syncDialTips(); }, FINE_MS + 30) : null;
+  syncDialTips();
+}
+/** The key, its light, and the middle column's shape: the glyph alone, FINE alone, or A/B + FINE at half height each. */
+function finePaint() {
+  const key = document.getElementById('mFineKey');
+  const mid = document.getElementById('mDialMid');
+  const glyph = document.getElementById('mTuneGlyph');
+  if (!key || !mid) return;
+  const offered = fineOffered(), on = offered && Date.now() < fineUntil, ab = !!spec?.abOn;
+  key.hidden = !offered;
+  key.classList.toggle('on', on);
+  key.setAttribute('aria-pressed', on ? 'true' : 'false');
+  key.title = on ? `FINE is on — the tune buttons step ${formatStep(fineStepHz())}; back to ${formatStep(step)} a few seconds after the last press. Tap to end it now.`
+                 : offered ? `FINE — tap, and the tune buttons step ${formatStep(fineStepHz())} (a tenth of ${formatStep(step)}) until a few seconds pass with no tuning` : '';
+  mid.classList.toggle('both', offered && ab);
+  if (glyph) glyph.hidden = ab || offered;
+}
+/** One fine press: a tenth of the step, on the fine grid, and the clock starts again. */
+function fineNudge(n: number) {
+  if (!spec) return;
+  const fs = fineStepHz();
+  if (!(fs > 0)) { nudge(n * step); return; }
+  const k = Math.round(spec.frequency / fs) + (Math.sign(n) || 1) * Math.max(1, Math.abs(Math.round(n)));
+  airDesig = null;   // ★ off the airband's channel names — a fine step is between them on purpose
+  spec.tune(clampTune(Math.round(k * fs)));
+  syncStep();
+  airbandFollowPassband();
+  renderFreq();
+  fineArm(true);
+}
+
 function nudge(hz: number) {
   if (!spec) return;
   /* ★★★ IN DAB THE ARROWS STEP THE MULTIPLEX. Stuart, 2026-09-07: "the tuning buttons tuned as if
@@ -25782,6 +25833,8 @@ function abRowPaint() {
 function initVfoAB() {
   const key = document.getElementById('mAbKey');
   key?.addEventListener('click', () => spec?.swapVfo());
+  // ★★ 12-11 FINE: a tap turns it on (or ends it early); each fine press keeps it on (fineNudge)
+  document.getElementById('mFineKey')?.addEventListener('click', () => fineArm(!fineActive()));
   const t = document.getElementById('abToggle');
   if (t) {
     t.title = 'VFO A/B: a second VFO on this radio, heard at the same time — the lower frequency in your left ear, the higher in your right. The A/B key between the tune buttons picks which one the controls tune; each VFO has its own squelch and MUTE under the speaker button, and a decoder or the spots run on the VFO selected when you start them (it says DEC). Not on FM broadcast.';
