@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <string>
 #include <vector>
@@ -70,8 +71,9 @@ struct Station {
     bool stereo = true;
     size_t t = 0;
     Station(unsigned seed, bool st) : stereo(st), t((size_t)seed * 104729u) {}
+    const std::vector<float>* tab = nullptr;   // ★ §10 a programme of its own (the clipped composite)
     cf32 next(double fs) {
-        const auto& m = mpxTable(fs, stereo);
+        const auto& m = tab ? *tab : mpxTable(fs, stereo);
         const double mpx = m[t++ % m.size()];
         ph += 2 * M_PI * (offHz + kDev * mpx) / fs;
         if (ph > 1e6 || ph < -1e6) ph = std::fmod(ph, 2 * M_PI);
@@ -196,7 +198,103 @@ static Readings rfMeter(const std::vector<cf32>& x, double fs, double dialHz) {
 
 }  // namespace
 
+static void section10() {
+    // 10. ★★★ THE TWO GAPS (12-11, Pi 500 V4 anchors). Horizon 104.7 — loud, composite-clipped (deviation 72 avg / 77 peak,
+    //     "Stereo · Compressed"), clean by ear — read 1 dB (panel MPX S/N 16); Diverse 102.8 (neighbour crunch) 0, 98.8 4, Flex
+    //     96.1 (buried, multipath 20 %) 0, Radio 1 ~25. The clipped composite: (mono + L−R) driven 1.7× into a hard clip at
+    //     0.85, then the stereo coder's MPX low-pass (53 kHz, Blackman 1201 taps), then a 9 % pilot and 4 % RDS — what a
+    //     composite clipper with RDS inserted after it transmits.
+    std::printf("\n10. the two gaps — 15–19 kHz and 60–72 kHz, the lower noise wins (the Pi 500 anchors)\n");
+    {
+        constexpr double fs = 1.2e6;
+        auto clipped = [&](bool lowpass, double drive = 1.7) {
+            std::mt19937 r(91); std::uniform_real_distribution<double> u(0, 2 * M_PI); std::uniform_int_distribution<int> f(60, 14500);
+            std::vector<double> fL, pL, fD, pD;
+            for (int i = 0; i < 24; ++i) { fL.push_back(f(r)); pL.push_back(u(r)); fD.push_back(f(r)); pD.push_back(u(r)); }
+            const size_t N = (size_t)(2.0 * fs);
+            std::vector<float> c(N), m(N);
+            for (size_t t = 0; t < N; ++t) {
+                const double tt = (double)t / fs; double a = 0, d = 0;
+                for (size_t i = 0; i < fL.size(); ++i) { a += std::sin(2 * M_PI * fL[i] * tt + pL[i]); d += std::sin(2 * M_PI * fD[i] * tt + pD[i]); }
+                const double v = drive * (0.40 * a / 5.0 + 0.30 * d / 5.0 * std::sin(2 * M_PI * 38000.0 * tt));
+                c[t] = (float)std::max(-0.85, std::min(0.85, v));
+            }
+            if (lowpass) {
+                const int K = 1201, H = K / 2; std::vector<float> h((size_t)K); double sh = 0;
+                const double fc = 53000.0 / fs;
+                for (int k = 0; k < K; ++k) { const int j = k - H; const double w = 0.42 - 0.5 * std::cos(2 * M_PI * k / (K - 1)) + 0.08 * std::cos(4 * M_PI * k / (K - 1));
+                    h[(size_t)k] = (float)(w * (j == 0 ? 2 * fc : std::sin(2 * M_PI * fc * j) / (M_PI * j))); sh += h[(size_t)k]; }
+                for (auto& v : h) v = (float)(v / sh);
+                for (size_t t = 0; t < N; ++t) { double acc = 0; for (int k = 0; k < K; ++k) acc += h[(size_t)k] * c[(t + N + (size_t)k - H) % N]; m[t] = (float)acc; }
+            } else m = c;
+            for (size_t t = 0; t < N; ++t) { const double tt = (double)t / fs;
+                m[t] += (float)(0.09 * std::sin(2 * M_PI * 19000.0 * tt) + 0.04 * std::sin(2 * M_PI * 57000.0 * tt) * (std::sin(2 * M_PI * 1187.5 * tt) > 0 ? 1 : -1)); }
+            return m;
+        };
+        static const std::vector<float> clipLp = clipped(true), clipRaw = clipped(false), clipMild = clipped(true, 1.25);
+        struct Sc { const char* name; double cn; const std::vector<float>* tab; double nbOff, nbAmpl, echo, ifBw; double lo, hi; };
+        // the anchors: must-get ranges [lo, hi] for the published figure
+        std::vector<Sc> sc = {
+            {"Horizon: clipped composite, C/N 30",                30, &clipLp, 0, 0, 0, 0,         22, 32},
+            {"Horizon + 104.5 at −200 kHz, 6 dB down",            30, &clipLp, -200e3, 0.5, 0, 0,  22, 32},
+            {"Horizon, AUTO filter narrowed to 80.9 kHz",         30, &clipLp, -200e3, 0.5, 0, 80900, 22, 32},
+            {"Horizon, clipped with NO MPX low-pass (report)",    30, &clipRaw, 0, 0, 0, 0,        -1, 99},
+            {"Radio 1: clean stereo, C/N 28",                     28, nullptr, 0, 0, 0, 0,         25, 30},
+            {"98.8: clean stereo, C/N 8",                          8, nullptr, 0, 0, 0, 0,          0, 10},
+            {"Flex: C/N 6, a 20 % echo 6 µs late",                 6, nullptr, 0, 0, 0.2, 0,        0, 8},
+            {"Flex: C/N 6, a 45 % echo 6 µs late",                 6, nullptr, 0, 0, 0.45, 0,       0, 8},
+            {"clean C/N 30, a 30 % echo 6 µs late (report)",      30, nullptr, 0, 0, 0.3, 0,       -1, 99},
+            {"Diverse: C/N 25, ±200 kHz neighbours +20 dB (report)", 25, nullptr, 200e3, 10.0, 0, 0, -1, 99},
+            {"Diverse: ±200 kHz +20 dB, narrowed 110 kHz (report)",25, nullptr, 200e3, 10.0, 0, 110000, -1, 99},
+            {"Diverse: C/N 25, −200 kHz neighbour +26 dB",        25, nullptr, -200e3, 20.0, 0, 0,  0, 6},
+            {"Diverse: C/N 25, −200 kHz neighbour +30 dB",        25, nullptr, -200e3, 31.6, 0, 0,  0, 6},
+            {"Diverse: C/N 25, −200 kHz neighbour +35 dB",        25, nullptr, -200e3, 56.2, 0, 0,  0, 6},
+            {"Diverse: C/N 40, −200 kHz neighbour +35 dB",        40, nullptr, -200e3, 56.2, 0, 0,  0, 6},
+            {"Diverse: C/N 25, ±200 kHz neighbours +26 dB",       25, nullptr, 200e3, 20.0, 0, 0,  0, 6},
+            {"Horizon at C/N 20",                                 20, &clipLp, 0, 0, 0, 0,  18, 23},
+            {"Horizon at C/N 25",                                 25, &clipLp, 0, 0, 0, 0,  22, 28},
+            {"Horizon at C/N 40",                                 40, &clipLp, 0, 0, 0, 0,  22, 35},
+            {"a milder clipper (drive 1.25), C/N 30",             30, &clipMild, 0, 0, 0, 0,  22, 32},
+            {"C/N 12, a 45 % echo",                               12, nullptr, 0, 0, 0.45, 0,  0, 12},
+            {"C/N 20, a 45 % echo (report)",                      20, nullptr, 0, 0, 0.45, 0,  -1, 99},
+            {"C/N 3 (below threshold)",                            3, nullptr, 0, 0, 0, 0,  0, 3.5},
+        };
+        for (const auto& c : sc) {
+            Scene s(fs, 0.0, c.cn, true, 61);
+            s.st[0].tab = c.tab;
+            if (c.nbAmpl > 0) {
+                if (c.nbOff > 0) for (double o : {-c.nbOff, c.nbOff}) { s.st.emplace_back((unsigned)(o > 0 ? 71 : 73), true); s.st.back().offHz = o; s.st.back().ampl = c.nbAmpl; }
+                else { s.st.emplace_back(75u, true); s.st.back().offHz = c.nbOff; s.st.back().ampl = c.nbAmpl; }
+            }
+            Rx rx(fs, 0.0);
+            if (c.ifBw > 0) rx.p.setIfBandwidth(c.ifBw);
+            vibedsp::MpxMeasure panel; panel.setThreaded(false); panel.configure(fs);   // the Advanced RDS panel, same IQ
+            double panelSum = 0; int panelN = 0;
+            const int B = (int)std::lround(fs * 0.02);
+            const int D = (int)std::lround(6e-6 * fs);
+            std::vector<cf32> x((size_t)B), hist((size_t)D, cf32(0, 0));
+            std::vector<double> pub, lo, hi;
+            for (int i = 0; i < 300; ++i) {
+                s.fill(x);
+                if (c.echo > 0) for (auto& v : x) { const cf32 e = hist[(size_t)(i * B + (&v - x.data())) % D]; hist[(size_t)(i * B + (&v - x.data())) % D] = v; v += (float)c.echo * e; }
+                rx.p.feed(x.data(), B);
+                panel.feed(x.data(), B, 1);
+                if (i >= 200) { vibedsp::MpxMeasure::Out o; int ew = 0; unsigned sq = 0; panel.snapshot(o, nullptr, ew, nullptr, sq);
+                                if (o.snrOk) { panelSum += o.snrDb; ++panelN; } }
+                if (i >= 100 && i % 5 == 0) { pub.push_back(rx.p.chanSnrDb()); lo.push_back(rx.p.fmGapLoRawDb() - RxPipeline::kFmGapCnDb); hi.push_back(rx.p.fmGapHiRawDb() - RxPipeline::kFmGapCnDb); }
+            }
+            auto med = [](std::vector<double> v) { v.erase(std::remove_if(v.begin(), v.end(), [](double q) { return !std::isfinite(q); }), v.end()); if (v.empty()) return (double)NAN; std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+            const double m = med(pub);
+            std::printf("      %-50s published %6.2f   (15–19 kHz gap alone %6.2f, 60–72 kHz gap %6.2f, diff %5.1f)  panel MPX S/N %5.1f\n", c.name, m, med(lo), med(hi), med(hi) - med(lo), panelN ? panelSum / panelN : NAN);
+            if (c.tab == &clipLp && c.cn >= 30) check(panelN && panelSum / panelN >= 30.0, "…and the panel's MPX S/N stops reading the clipper as noise (≥ 30)", panelN ? panelSum / panelN : 0, 30.0);
+            if (c.lo >= 0) { char t[128]; std::snprintf(t, sizeof t, "%s: %g…%g", c.name, c.lo, c.hi); check(m >= c.lo && m <= c.hi, t, m, c.lo); }
+        }
+    }
+
+}
+
 int main() {
+    if (std::getenv("WCS_ONLY10")) { section10(); std::printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures); return failures ? 1 : 0; }
     std::printf("\nWFM channel SNR — the MPX gap against full deviation (RxPipeline::fmGapStep_)\n");
     std::printf("   kFmGapCnDb = %.1f\n", RxPipeline::kFmGapCnDb);
 
@@ -211,6 +309,7 @@ int main() {
             Rx rx(1.2e6, 0.0);
             const Readings r = runFor(rx, sc, 4.0, 1.0);
             out[2 * s] = r.medRaw(); out[2 * s + 1] = r.med();
+            if (s == 1) std::printf("              (stereo: 15–19 kHz gap %.2f, 60–72 kHz gap %.2f — the same scale)\n", rx.p.fmGapLoRawDb(), rx.p.fmGapHiRawDb());
             if (cn >= 9.0 && cn <= 25.0) { offAbove += r.medRaw() - cn; ++nAbove; }
         }
         std::printf("    %5.1f   %7.2f  %7.2f    %8.2f   %8.2f\n", cn, out[0], out[1], out[2], out[3]);
@@ -334,7 +433,8 @@ int main() {
         struct Ev { double at, landDelay; };
         // feeds `secs`; every event in `evs` stamps the guard at ev.at and lands (the transient) ev.landDelay later
         auto run = [&](Scene& sc, Rx& rx, double secs, const std::vector<Ev>& evs, bool note, double burstSec,
-                       std::vector<double>* trace, std::vector<float>* audio = nullptr, double fadeAt = -1, double fadeTo = 0) {
+                       std::vector<double>* trace, std::vector<float>* audio = nullptr, double fadeAt = -1, double fadeTo = 0,
+                       std::vector<double>* traceLo = nullptr) {
             std::vector<cf32> x((size_t)B);
             std::mt19937 rr(99); std::normal_distribution<float> gg(0.0f, 1.0f); std::uniform_real_distribution<float> uph(0.8f, 2.6f);
             double t = 0; long n0 = 0; float lvl = 1.0f, phs = 0.0f; double guardUntil = -1;
@@ -356,6 +456,7 @@ int main() {
                 rx.p.feed(x.data(), B);
                 n0 += B; t += blk;
                 if (trace) trace->push_back(rx.p.chanSnrDb());
+                if (traceLo) traceLo->push_back(rx.p.fmGapLoRawDb() - RxPipeline::kFmGapCnDb);
             }
         };
         auto minAfter = [](const std::vector<double>& tr, double from, double to, double blk) {
@@ -371,17 +472,18 @@ int main() {
         };
         { Case z{"rapid zoom: 6 steps 0.25 s apart", {}, 0.008}; for (int i = 0; i < 6; ++i) z.evs.push_back({3.0 + 0.25 * i, 0.03}); cases.push_back(z); }
         for (const auto& c : cases) {
-            double dip[2];
+            double dip[2], dipLo = 0;
             for (int note = 0; note < 2; ++note) {
                 Scene sc(fs, 0.0, 20.0, true, 41); Rx rx(fs, 0.0);
-                std::vector<double> tr; run(sc, rx, 7.0, c.evs, note == 1, c.burst, &tr);
+                std::vector<double> tr, trLo; run(sc, rx, 7.0, c.evs, note == 1, c.burst, &tr, nullptr, -1, 0, &trLo);
                 const double base = baseOf(tr, 1.5, 3.0, blk);
                 dip[note] = base - minAfter(tr, 3.0, 7.0, blk);
+                if (!note) dipLo = baseOf(trLo, 1.5, 3.0, blk) - minAfter(trLo, 3.0, 7.0, blk);
                 if (note) { char tt[128]; std::snprintf(tt, sizeof tt, "%s — WITH the note: dip ≤ 1 dB", c.name); check(dip[1] <= 1.0, tt, dip[1], 1.0); }
             }
-            std::printf("      %-42s dip without the note %5.2f dB, with %4.2f dB\n", c.name, dip[0], dip[1]);
+            std::printf("      %-42s dip without the note %5.2f dB (the 15–19 kHz gap alone %5.2f), with %4.2f dB\n", c.name, dip[0], dipLo, dip[1]);
             if (c.evs.size() == 1 && c.burst < 0.01 && c.evs[0].landDelay == 0.0)
-                check(dip[0] >= 2.0, "…and without the note it still reacts as before (the field fault reproduced)", dip[0], 2.0);
+                check(dipLo >= 2.0, "…and without the note the gap still reacts as before (the field fault reproduced)", dipLo, 2.0);
         }
         // the cap: the guard held for 5 s solid (a host that never stops stepping) and a REAL fade 20 → 8 at 3.5 s inside it
         {
@@ -428,6 +530,8 @@ int main() {
                         before, at, 20 * std::log10(at / std::max(1e-9, before)));
         }
     }
+
+    section10();
 
     // 8. cost: the gap figure itself is a log10 a call on MpxNoiseMeter's existing windows; time a WFM pipeline anyway
     {

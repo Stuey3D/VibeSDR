@@ -1532,6 +1532,99 @@ private:
     int takeN_ = 0;
 };
 
+/** ★★★ 12-11 THE UPPER GAP — 60–72 kHz of the multiplex, above RDS (57 ± 2.4 kHz) and below 76 (Stuart, Pi 500 V4: Horizon
+ *  104.7 "fine without NR" read sig.snr 1 dB and the panel's MPX S/N 16 dB — a loud, composite-clipped station: deviation
+ *  72 avg / 77 peak, "Stereo · Compressed" — while Diverse 102.8 and 98.8, which DO want NR, read 0 and 4). A processor's
+ *  clipper / overshoot products land in 15–19 kHz, where nothing is transmitted, and the gap meter counted them as hiss.
+ *  Up here nothing is transmitted either (an SCA at 67 kHz is the one exception, and it can only make this gap read
+ *  HIGH — the lower-of-two below then ignores it), and the clipper's products are cut by the stereo coder's MPX low-pass
+ *  before RDS goes in. The FM discriminator's noise rises with f², so white RF noise reads ~17 dB higher here than at
+ *  17 kHz: f2Cal() is that ratio for the two band-passes, exactly, from their responses.
+ *  The SAME band-pass as MpxNoiseMeter (five sections, Q 8), centred kFmGapHiHz; fed in STRETCHES (the pipeline's shadow
+ *  receiver's — ¼ of the time), one reading per stretch, the first 1 ms of each a warm-up (the band-pass's state is from
+ *  the stretch before). Same thread throughout. */
+class MpxUpperGap {
+public:
+    static constexpr double kHz = 66000.0;
+    void configure(double rate, double centreHz = kHz) {
+        rate_ = rate; ready_ = rate > 2.0 * (centreHz + 12000.0);
+        if (!ready_) return;
+        const double q = 8.0, w = 2.0 * M_PI * centreHz / rate, a = std::sin(w) / (2.0 * q), c = std::cos(w);
+        b0_ = (float)(a / (1.0 + a)); a1_ = (float)(-2.0 * c / (1.0 + a)); a2_ = (float)((1.0 - a) / (1.0 + a));
+        reset();
+    }
+    bool ready() const { return ready_; }
+    void reset() { for (int s = 0; s < kS; ++s) x1_[s] = x2_[s] = y1_[s] = y2_[s] = 0.0f; on_ = false; acc_ = 0; n_ = 0; warm_ = 0; sum_ = 0; k_ = 0; }
+    /** A stretch begins: the state is stale, so the first 1 ms only settles the filter. */
+    void begin() { if (!ready_) return; on_ = true; acc_ = 0.0; n_ = 0; warm_ = (long)(0.001 * rate_); }
+    /** `scale` multiplies the input (a demodulator in other units — the shadow's radians per sample). */
+    void feed(const float* x, int n, float scale = 1.0f) {
+        if (!ready_ || !on_) return;
+        for (int i = 0; i < n; ++i) {
+            float v = x[i] * scale;
+            for (int s = 0; s < kS; ++s) {
+                const float y = b0_ * (v - x2_[s]) - a1_ * y1_[s] - a2_ * y2_[s];
+                x2_[s] = x1_[s]; x1_[s] = v; y2_[s] = y1_[s]; y1_[s] = y; v = y;
+            }
+            if (warm_ > 0) { --warm_; continue; }
+            acc_ += (double)v * v; ++n_;
+        }
+        for (int s = 0; s < kS; ++s) if (!std::isfinite(y1_[s]) || !std::isfinite(y2_[s])) { reset(); return; }
+    }
+    /** The stretch ends: its mean power becomes one reading (≥ 16 ms of it, else dropped). */
+    void end(bool keep = true) {
+        if (!ready_ || !on_) return;
+        on_ = false;
+        if (keep && n_ >= (long)(0.016 * rate_) && acc_ > 0.0 && std::isfinite(acc_)) { sum_ += acc_ / (double)n_; ++k_; }
+    }
+    bool active() const { return on_; }
+    int take(double& sumMeanSq) { sumMeanSq = sum_; const int k = k_; sum_ = 0.0; k_ = 0; return k; }
+    double powerGainAt(double hz) const {
+        if (!ready_) return 0.0;
+        const std::complex<double> z1 = std::polar(1.0, -2.0 * M_PI * hz / rate_), z2 = z1 * z1;
+        return std::pow(std::norm((double)b0_ * (1.0 - z2) / (1.0 + (double)a1_ * z1 + (double)a2_ * z2)), (double)kS);
+    }
+    /** ★ What WHITE RF noise reads here over what it reads through `lo` (both fed the same discriminator at `rate`): the
+     *  f²-weighted noise power each band-pass passes — ∫|H(f)|²·f²·sinc²(f/rate) df, the sinc being a phase-difference
+     *  discriminator's own response (set `sinc` false for an MPX the sinc was equalised out of — MpxMeasure). */
+    /** ★★★ THE TWO NOISES, COMBINED (powers in deviation units, 75 kHz = 1; hi already f²-calibrated; 0 = no upper gap).
+     *  NOT simply the lower — measured (test-wfm-chan-snr §10): every impairment that reaches the ear fills BOTH gaps, but
+     *  not equally — FM clicks below threshold read up to 8 dB worse at 17 kHz, multipath (a 20–45 % echo) 6–8 dB, a
+     *  +26…+35 dB neighbour 200 kHz off 12–14 dB — and taking the lower lifted Flex 96.1 (buried, multipath) 2.5 → 8.5 and
+     *  a crunched Diverse 0 → 12. A clipper's products (Horizon 104.7) are 16–24 dB worse at 17 kHz, with the upper gap
+     *  itself CLEAN. So the upper gap is TRUSTED ONLY WHEN IT SAYS THE RF IS CLEAN: from kTrustFromDb (14) on its own C/N
+     *  scale, fully by kTrustFullDb (20) — where Adaptive NR stops anyway (≥ ~19 dB none) — interpolated in dB between the
+     *  two; below it the 15–19 kHz gap stands, so a buried or crunched station keeps its NR. An upper gap NOISIER than the
+     *  lower (an SCA, a splatter line) is never used. */
+    /** ★ kHiTrimDb: white noise through the real chain reads 1.0–1.7 dB CLEANER in the upper gap than f2Cal predicts
+     *  (C/N 9–25 dB, mono and stereo — test-wfm-chan-snr §1); the measured mean comes off, so the two agree on hiss. */
+    static constexpr double kCnDb = 36.0, kTrustFromDb = 14.0, kTrustFullDb = 20.0, kHiTrimDb = 1.3;
+    static double combine(double lo, double hi) {
+        hi *= std::pow(10.0, 0.1 * kHiTrimDb);
+        if (!(hi > 0.0) || !(lo > 0.0) || hi >= lo) return lo;
+        const double hiCn = -10.0 * std::log10(hi) - kCnDb;
+        const double w = std::max(0.0, std::min(1.0, (hiCn - kTrustFromDb) / (kTrustFullDb - kTrustFromDb)));
+        return w > 0.0 ? lo * std::pow(hi / lo, w) : lo;
+    }
+    template <class Lo> double f2Cal(const Lo& lo, bool sinc = true) const {
+        if (!ready_ || !lo.ready()) return 1.0;
+        double hi = 0.0, lw = 0.0;
+        const double df = 25.0;
+        for (double f = df; f < 0.5 * rate_; f += df) {
+            double w = f * f;
+            if (sinc) { const double x = M_PI * f / rate_; const double s = std::sin(x) / x; w *= s * s; }
+            hi += powerGainAt(f) * w; lw += lo.powerGainAt(f) * w;
+        }
+        return lw > 0.0 ? hi / lw : 1.0;
+    }
+private:
+    static constexpr int kS = 5;
+    double rate_ = 0.0; bool ready_ = false, on_ = false;
+    float b0_ = 0, a1_ = 0, a2_ = 0;
+    float x1_[kS] = {0}, x2_[kS] = {0}, y1_[kS] = {0}, y2_[kS] = {0};
+    double acc_ = 0.0, sum_ = 0.0; long n_ = 0, warm_ = 0; int k_ = 0;
+};
+
 // ── De-emphasis (one-pole, real) ─────────────────────────────────────────--
 // FM de-emphasis: y[n] = y[n-1] + a*(x[n]-y[n-1]), a = dt/(tau+dt). 50 us (EU)
 // or 75 us (US). Reconstructs the audio's HF balance after FM and helps reject
@@ -2788,6 +2881,9 @@ private:
     bool   pllNarrow_ = false;
     RdsDemod rds_;
     MpxNoiseMeter noise_;
+    // ★★★ 12-11 the upper gap (60–72 kHz — MpxUpperGap): MPX S/N takes the lower of the two noises, f² slope out (noiseHiCal_)
+    MpxNoiseMeter noiseHi_;
+    double noiseHiCal_ = 1.0;
     MultipathMeter multipath_;
     float snrDb_ = 99.0f; bool snrOk_ = false;
     float multipathCorr_ = 0.0f; bool multipathOk_ = false;
@@ -4442,6 +4538,13 @@ public:
     static constexpr double kFmGapHoleHoldSec = 0.1, kFmGapMaxHoldSec = 2.0, kFmGapQuietSec = 1.0;
     /** Blocks the gap meter held (dropped) through a front-end step. Diagnostics / tests. */
     unsigned fmGapHolds() const { return fmGapHolds_.load(std::memory_order_relaxed); }
+    /** ★★★ 12-11 the two gaps' own raw figures (as fmGapRawDb, each on the 17 kHz scale): fmGapRawDb is the higher (the
+     *  lower noise). Hi NaN = no upper gap (narrow width / none yet). Tests + diagnostics. */
+    float fmGapLoRawDb() const { return fmGapLoRaw_.load(std::memory_order_relaxed); }
+    float fmGapHiRawDb() const { return fmGapHiRaw_.load(std::memory_order_relaxed); }
+    /** The listener width (and the audio IF, else the shadow's wide copy is used) the upper gap needs: 60–72 kHz of noise
+     *  each side of the carrier inside it. */
+    static constexpr double kFmGapHiMinBwHz = 150000.0;
     /** ★★★ b102 THE AM PROGRAMME SNR (ProgrammeSnrMeter, Stuart 12-05): the programme over the noise, mirrored sidebands on
      *  the channel IQ — what curve D, Adaptive NR and the leveller's boost cap judge "how weak" by in the AM family. NaN =
      *  none yet, or a mode it does not run in (everything but AM / SAM / SAM-U/L / DSB / Binaural AM). Any thread. */
@@ -4916,6 +5019,11 @@ private:
     long fmGapHoleLeft_ = 0;
     double fmGapHeldSec_ = 0.0, fmGapQuietSec_ = 0.0;
     std::atomic<unsigned> fmGapHolds_{0};
+    // ★★★ 12-11 the upper gap (MpxUpperGap): the meter, the f² calibration, its smoother, which multiplex feeds it
+    MpxUpperGap fmHi_;
+    double fmHiCal_ = 1.0, fmHiP_ = 0.0, fmHiAt_ = 0.0;
+    int fmHiSrc_ = 0;
+    std::atomic<float> fmGapLoRaw_{NAN}, fmGapHiRaw_{NAN};
     MpxMeasure meas_;
     unsigned measGen_ = 1;                   // bumped on every retune / reset: the instrument restarts
     bool     measWas_ = false;               // was it being fed last block (a fresh open restarts it)

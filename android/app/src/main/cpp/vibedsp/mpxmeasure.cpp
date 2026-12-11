@@ -346,6 +346,8 @@ void MpxMeasure::build() {
 
     rds_.configure(kMpxRate, RdsDecoder::Callbacks{});   // ★ NO callbacks: this demod MEASURES, never names
     noise_.configure(kMpxRate);
+    noiseHi_.configure(kMpxRate, MpxUpperGap::kHz);
+    { MpxUpperGap cal; cal.configure(kMpxRate); noiseHiCal_ = cal.f2Cal(noise_, /*sinc=*/false); }   // ★ the 2:1 stage equalised the sinc
     multipath_.configure(rc_);
     if (std::getenv("VIBE_DSP_PLAN")) {
         std::fprintf(stderr, "[mpxmeasure] in=%.0f stages:", inRate);
@@ -480,7 +482,7 @@ void MpxMeasure::reset_() {
     lrFs_ = 0.0;   // ★ the L/R meter re-designs and starts empty (lrMeter_)
     rds_.reset();
     rds_.setNoiseCorrection(noiseCorr_.load(std::memory_order_relaxed));
-    noise_.reset(); multipath_.reset();
+    noise_.reset(); noiseHi_.reset(); multipath_.reset();
     snrDb_ = 99.0f; snrOk_ = false; multipathCorr_ = 0.0f; multipathOk_ = false;
     winTainted_ = false;
     holdChunks_ = 0;
@@ -564,8 +566,13 @@ void MpxMeasure::chunk_(const cf32* ch, int n) {
 
     // ── MPX S/N: the pilot against the 15-19 kHz gap — the listener's own formula ──
     noise_.process(x, nm, /*measure=*/!hold);
+    noiseHi_.process(x, nm, /*measure=*/!hold);
     if (noise_.ready() && !hold) {
-        const float noise = noise_.level();
+        /* ★★★ 12-11 THE TWO GAPS — 15–19 kHz and 60–72 kHz, combined as the listener's sig.snr combines them
+         *  (MpxUpperGap::combine): a loud processed station's clipper products fill 15–19 kHz and read as noise (Horizon
+         *  104.7: MPX S/N 16 dB, clean by ear); hiss is in both. level() is an rms: squared in, square-rooted out. */
+        const double lo = (double)noise_.level(), hi = noiseHi_.ready() ? (double)noiseHi_.level() : 0.0;
+        const float noise = (float)std::sqrt(MpxUpperGap::combine(lo * lo, hi * hi / noiseHiCal_));
         const float pilot = std::fabs(pll_.lockAmp());
         snrOk_ = (pilot > 0.027f);                         // ~2 kHz: below it there is no yardstick
         if (snrOk_) {

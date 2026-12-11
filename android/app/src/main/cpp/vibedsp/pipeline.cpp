@@ -916,6 +916,7 @@ void RxPipeline::rebuildAudio() {
             //     RSP's call is one USB packet, and per call they read high on it (MultipathMeter::process).
             mpxNoise_.configure(chFs_, 17000.0, kMeterWindowSec);
             fmGapRestart_.store(true, std::memory_order_relaxed);   // ★★★ 12-11 and WFM's channel SNR with it
+            fmHi_.configure(chFs_); fmHiCal_ = fmHi_.f2Cal(mpxNoise_);   // ★★★ 12-11 …and its upper gap (MpxUpperGap)
             // ★ b101: on the last stage's INPUT (lastFs_), not the channel — see wideMp_
             wideMpFs_ = lastFs_ > 0.0 ? lastFs_ : sampleRate_;
             wideMp_.configure(wideMpFs_, kMeterWindowSec);
@@ -1678,6 +1679,22 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         if (mode_ == Mode::WFM) {
             blockSec_ = chFs_ > 0.0 ? (float)(nc / chFs_) : 0.032f;   // ★ this call's length in TIME — see glideCorner
             mpxNoise_.process(demodBuf_.data(), nc, /*measure=*/!gainOnset);   // ★ a gain step is not noise
+            /* ★★★ 12-11 THE UPPER GAP (MpxUpperGap), in the shadow receiver's stretches (¼ of the time, contiguous ≥ 32 ms):
+             *  on THIS demodulator's multiplex while the audio IF is wide enough to pass 60–72 kHz of noise (kFmGapHiMinBwHz),
+             *  else on the SHADOW's, which is wide exactly when the audio path is narrowed (the AUTO filter at 80.9 kHz on
+             *  Horizon) — both after the listener's own channel filter, so neighbours outside it count in neither. A
+             *  listener width under kFmGapHiMinBwHz cuts it everywhere: then the 15–19 kHz gap alone, as before. */
+            {
+                const bool hiOk = fmHi_.ready() && bwHz_ >= kFmGapHiMinBwHz;
+                const int src = (ifBwHz_ > 0.0 && ifBwHz_ < kFmGapHiMinBwHz) ? 2 : 1;   // 1 this demodulator, 2 the shadow's
+                if (!hiOk) { if (fmHi_.active()) fmHi_.end(false); fmHiP_ = 0.0; }
+                else if (shadowNow) {
+                    if (fmHi_.active() && src != fmHiSrc_) fmHi_.end(false);
+                    if (!fmHi_.active()) { fmHi_.begin(); fmHiSrc_ = src; }
+                    if (src == 1) fmHi_.feed(demodBuf_.data(), nc);
+                    else fmHi_.feed(shadowMpx_.data(), nc, (float)(chFs_ / (2.0 * M_PI * 75000.0)));
+                } else if (fmHi_.active()) fmHi_.end();
+            }
             fmGapStep_(fmGapHoldNow_(gap, gainGuard, nc));                        // ★★★ 12-11 WFM's channel SNR (held over a front-end step)
             if (mpxNoise_.ready()) {
                 const float noise = mpxNoise_.level();
@@ -2529,13 +2546,16 @@ bool RxPipeline::fmGapHoldNow_(bool gap, bool gainGuard, int nc) {
 
 void RxPipeline::fmGapStep_(bool hold) {
     if (fmGapRestart_.exchange(false, std::memory_order_relaxed)) {
-        fmGapP_ = 0.0; fmGapSec_ = 0.0;
+        fmGapP_ = 0.0; fmGapSec_ = 0.0; fmHiP_ = 0.0; fmHiAt_ = 0.0;
+        { double d; fmHi_.take(d); }
         fmGapSnr_.store(NAN, std::memory_order_relaxed); fmGapRaw_.store(NAN, std::memory_order_relaxed);
         double drop; mpxNoise_.take(drop);
     }
     if (!mpxNoise_.ready()) return;
     double sum = 0.0;
     const int k = mpxNoise_.take(sum);
+    double hSum = 0.0;
+    const int hk = fmHi_.take(hSum);
     if (hold) return;   // ★ 12-11 a front-end step's windows are dropped; the published figure stays (fmGapHoldNow_)
     if (k <= 0 || !(sum > 0.0) || !std::isfinite(sum)) return;
     for (int i = 0; i < k; ++i) {   // each window in turn (a big call holds several)
@@ -2549,6 +2569,17 @@ void RxPipeline::fmGapStep_(bool hold) {
         }
         fmGapSec_ += kMeterWindowSec;
     }
+    // ★★★ 12-11 the upper gap's readings (one per shadow stretch, ~0.13 s apart): the same one-pole, per elapsed time
+    if (hk > 0 && hSum > 0.0 && std::isfinite(hSum)) {
+        const double p = hSum / hk;
+        if (!(fmHiP_ > 0.0)) fmHiP_ = p;
+        else {
+            const double dt = std::max((double)kMeterWindowSec, fmGapSec_ - fmHiAt_);
+            const double tau = fmGapSec_ < 0.6 ? 0.1 : (p > fmHiP_ ? 0.2 : 0.8);
+            fmHiP_ += (1.0 - std::exp(-dt / tau)) * (p - fmHiP_);
+        }
+        fmHiAt_ = fmGapSec_;
+    }
     if (fmGapSec_ < 0.5) return;
     /* ★★ THE PILOT'S OWN LEAK OUT. The band-pass at 17 kHz still passes the 19 kHz pilot ~34 dB down (powerGainAt) — the
      *  ceiling the panel's MPX S/N sits on (Radio 1 "locked at 34"), and with a 10 % pilot it held this figure under a C/N
@@ -2557,7 +2588,15 @@ void RxPipeline::fmGapStep_(bool hold) {
      *  (an estimate a few % out must never leave "no noise"). A mono station, or no pilot: nothing taken. */
     const double a = std::fabs((double)pll_.lockAmp());
     const double leak = 0.5 * a * a * mpxNoise_.powerGainAt(19000.0);
-    const double noise = std::max(fmGapP_ - leak, 0.05 * fmGapP_);
+    const double noiseLo = std::max(fmGapP_ - leak, 0.05 * fmGapP_);
+    /* ★★★ 12-11 THE TWO GAPS (MpxUpperGap::combine): hiss is in both, on the same scale once the f² slope is out (fmHiCal_);
+     *  a processor's clipper products are in 15–19 kHz only — so when the upper gap says the RF is clean, they no longer
+     *  read as noise. No upper reading (a narrow listener width, a slow rate, none yet): the 15–19 kHz gap alone. */
+    static_assert(MpxUpperGap::kCnDb == (double)kFmGapCnDb, "one C/N scale");
+    const double noiseHi = fmHiP_ > 0.0 && fmHiCal_ > 0.0 ? fmHiP_ / fmHiCal_ : 0.0;
+    const double noise = MpxUpperGap::combine(noiseLo, noiseHi);
+    fmGapLoRaw_.store((float)(-10.0 * std::log10(noiseLo)), std::memory_order_relaxed);
+    fmGapHiRaw_.store(noiseHi > 0.0 ? (float)(-10.0 * std::log10(noiseHi)) : NAN, std::memory_order_relaxed);
     const float raw = (float)(-10.0 * std::log10(noise));
     fmGapRaw_.store(raw, std::memory_order_relaxed);
     fmGapSnr_.store(std::max(0.0f, std::min(SnrPeakMeter::kMaxDb, raw - kFmGapCnDb)), std::memory_order_relaxed);
