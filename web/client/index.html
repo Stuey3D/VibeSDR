@@ -898,6 +898,7 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 .mDialMid.both > .mAbKey, .mDialMid.both > .mFineKey { height: auto; min-height: 0; flex: 1; font-size: 0.7em; }
 .mDialMid.both > .mAbKey { font-size: 0.85em; }
 .mDialMid.both > .mDialGlyph { flex: 1; min-height: 0; }
+.mDialMid > .mDialGlyph, .mDialMid > .mAbKey { order: -1; }   /* ★ the label on top, FINE under it (Stuart 12-11) */
 .mDialMid.both > .mDialGlyph .mGlyph { height: 0.95em; }
 /* ★★ THE STEP, ON THE ARROW THAT TAKES IT (Stuart, 2026-09-19). A tooltip answers "how far does this tune me?"
    only on a desktop, with a mouse, after a wait — and that is the one question a first-time visitor has. Dim and
