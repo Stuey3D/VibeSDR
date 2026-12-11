@@ -17,16 +17,21 @@ void SnrPeakMeter::disable() {
     chan_.store(NAN, std::memory_order_relaxed);
 }
 
-void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double flatHz) {
-    if (on_ && inRate == inRate_ && pbLoHz == pbLo_ && pbHiHz == pbHi_ && flatHz == flat_) return;
+void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double flatHz, double rbwHz, double guardHz) {
+    if (!(rbwHz > 0.0)) rbwHz = kRbwHz;
+    if (!(guardHz > 0.0)) guardHz = 0.0;
+    if (on_ && inRate == inRate_ && pbLoHz == pbLo_ && pbHiHz == pbHi_ && flatHz == flat_ && rbwHz == rbw_ && guardHz == guard_) return;
     if (!(inRate > 0.0) || !(pbHiHz > pbLoHz) || !(flatHz > 0.0)) { disable(); return; }
-    const bool sameRate = on_ && inRate == inRate_ && flatHz == flat_;
-    inRate_ = inRate; pbLo_ = pbLoHz; pbHi_ = pbHiHz; flat_ = flatHz;
+    // ★ 12-11 another resolution or guard = another scale (AM ⟷ WFM): no reading carried across
+    const bool sameScale = rbwHz == rbw_ && guardHz == guard_;
+    if (!sameScale) { out_.store(NAN, std::memory_order_relaxed); chan_.store(NAN, std::memory_order_relaxed); }
+    const bool sameRate = on_ && sameScale && inRate == inRate_ && flatHz == flat_;
+    inRate_ = inRate; pbLo_ = pbLoHz; pbHi_ = pbHiHz; flat_ = flatHz; rbw_ = rbwHz; guard_ = guardHz;
     // ★ The band we want to see: the passband plus a guard band either side — half the passband's width, at least 3 kHz.
     //   On AM the guard band is the ONLY place the noise shows (the sidebands fill the passband); on SSB the opposite
-    //   sideband helps too. Bounded by what the input holds flat.
+    //   sideband helps too. Bounded by what the input holds flat. (The WFM comparison gives its own — kWfmGuardX.)
     const double edge = std::max(std::fabs(pbLoHz), std::fabs(pbHiHz));
-    const double need = edge + std::max(3000.0, 0.5 * (pbHiHz - pbLoHz));
+    const double need = edge + (guardHz > 0.0 ? guardHz : std::max(3000.0, 0.5 * (pbHiHz - pbLoHz)));
     const double want = std::min(need, flatHz);
     // ★ Halve while the next rate still shows `want` inside 0.4 of itself (the last half-band's protected band).
     int k = 0;
@@ -37,7 +42,7 @@ void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double fla
     fUse_ = fUse;
     // ★ The FFT: Hann's ENBW is 1.5 bins, so kRbwHz/1.5 spacing; the nearest power of two (the reading is corrected to
     //   kRbwHz exactly — see update_), 64…8192.
-    const double nWant = fsM * 1.5 / kRbwHz;
+    const double nWant = fsM * 1.5 / rbw_;
     int n = 64;
     while (n < 8192 && std::fabs(std::log2((double)(n * 2) / nWant)) < std::fabs(std::log2((double)n / nWant))) n *= 2;
     const bool rebuildFft = !fft_ || n != n_;
@@ -225,7 +230,7 @@ void SnrPeakMeter::update_() {
     floorFresh_ = false;
     const float floorMean = floorMin_ + biasDb_;
     lastPk_ = pk; lastFloor_ = floorMean;
-    const float snr = pk - floorMean + (float)(10.0 * std::log10(enbwHz() / kRbwHz));
+    const float snr = pk - floorMean + (float)(10.0 * std::log10(enbwHz() / rbw_));
     out_.store(std::max(0.0f, std::min(kMaxDb, snr)), std::memory_order_relaxed);
 }
 

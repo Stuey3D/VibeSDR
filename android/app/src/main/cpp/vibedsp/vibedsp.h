@@ -402,7 +402,17 @@ public:
     ~SnrPeakMeter();
     /** (Re)build for this input: `inRate` Hz with the dial at DC, the passband [pbLoHz, pbHiHz] relative to the dial, the
      *  input flat to ±flatHz (a slice's taper, a capture's anti-alias edge). Cheap when nothing changed. */
-    void setup(double inRate, double pbLoHz, double pbHiHz, double flatHz);
+    void setup(double inRate, double pbLoHz, double pbHiHz, double flatHz) { setup(inRate, pbLoHz, pbHiHz, flatHz, kRbwHz, 0.0); }
+    /** ★★★ 12-11 THE SAME METER AT ANOTHER RESOLUTION (WFM — see kWfmRbwHz): `rbwHz` the bandwidth the frames are cut to
+     *  (the display figure is quoted in it), `guardHz` the guard band either side of the passband (≤ 0 = the default rule,
+     *  half the passband, at least 3 kHz). A change of either starts the meter again with no readings (a different scale). */
+    void setup(double inRate, double pbLoHz, double pbHiHz, double flatHz, double rbwHz, double guardHz);
+    /** ★ 12-11 THE RF ALTERNATIVE FOR WFM, MEASURED AND NOT WIRED: this meter at ~1.2 kHz bins with a guard band of
+     *  kWfmGuardX × the passband either side reads a clean FM channel's C/N to < 0.5 dB, but on a crowded band (stations every
+     *  200 kHz) its guard band is all neighbours and it reads ~10 dB for a 20 / 35 dB station — as the waterfall window does.
+     *  WFM's channel SNR is the MPX gap instead (RxPipeline::fmGapStep_); vibeserver/test-wfm-chan-snr compares the three. */
+    static constexpr double kWfmRbwHz = 2000.0;
+    static constexpr double kWfmGuardX = 1.5;
     void disable();
     bool enabled() const { return on_; }
     void feed(const cf32* x, int n);
@@ -418,6 +428,7 @@ public:
     float chanSnrDb() const { return chan_.load(std::memory_order_relaxed); }
     // ── diagnostics / tests ──
     double rateHz() const { return fsM_; }
+    double rbwHz() const { return rbw_; }
     int    fftN() const { return n_; }
     double enbwHz() const { return n_ > 0 ? 1.5 * fsM_ / n_ : 0.0; }
     double usableHz() const { return fUse_; }
@@ -431,6 +442,7 @@ private:
     void chanUpdate_();
     bool on_ = false;
     double inRate_ = 0, pbLo_ = 0, pbHi_ = 0, flat_ = 0;   // what setup() was last given
+    double rbw_ = kRbwHz, guard_ = 0;                      // ★ 12-11 the resolution and guard band (kWfmRbwHz: the RF comparison)
     double fsM_ = 0, fUse_ = 0;
     int n_ = 0;
     std::vector<std::unique_ptr<HalfbandDecimator>> hb_;
@@ -1450,9 +1462,22 @@ public:
     }
     float level() const { return level_; }
     bool  ready() const { return ready_; }
+    /** ★★★ 12-11 THE WINDOWS' OWN POWERS since the last call (mean square of the band-pass output, summed), and how many —
+     *  unsmoothed: level()'s asymmetric smoothing suits the stereo blend, the channel SNR wants its own (pipeline
+     *  fmGapStep_). Same thread as process(). */
+    /** ★★★ 12-11 the band-pass's POWER gain at `hz` (all five sections) — what a tone there leaks into level(): the 19 kHz
+     *  pilot's leak is what caps the panel's MPX S/N near 34 dB, and fmGapStep_ takes it out. */
+    double powerGainAt(double hz) const {
+        if (!ready_ || !(rate_ > 0.0)) return 0.0;
+        const std::complex<double> z1 = std::polar(1.0, -2.0 * M_PI * hz / rate_), z2 = z1 * z1;
+        const double h = std::norm((double)b0_ * (1.0 - z2) / (1.0 + (double)a1_ * z1 + (double)a2_ * z2));
+        return std::pow(h, (double)kSections);
+    }
+    int take(double& sumMeanSq) { sumMeanSq = takeSum_; const int k = takeN_; takeSum_ = 0.0; takeN_ = 0; return k; }
     void reset() {
         for (int s = 0; s < kSections; ++s) x1_[s] = x2_[s] = y1_[s] = y2_[s] = 0.0f;
         level_ = 0.0f;
+        takeSum_ = 0.0; takeN_ = 0;
         wAcc_ = 0.0; wN_ = 0; wTaint_ = false;
     }
 private:
@@ -1486,6 +1511,7 @@ private:
     void publish_(double acc, int n) {
         const float rms = (float)std::sqrt(acc / (double)n);
         if (!std::isfinite(rms)) return;
+        takeSum_ += acc / (double)n; ++takeN_;   // ★ 12-11 the raw window powers, for WFM's channel SNR (take())
         // ★ Slow, and deliberately ASYMMETRIC: rise quickly when noise appears (the hiss is
         //   already audible, so act), fall slowly when it clears (so a momentary lull does not
         //   snap the stereo image wide open and back again — that pumping is more objectionable
@@ -1502,6 +1528,8 @@ private:
     float b0_ = 0, b1_ = 0, b2_ = 0, a1_ = 0, a2_ = 0;
     float x1_[kSections] = {0}, x2_[kSections] = {0}, y1_[kSections] = {0}, y2_[kSections] = {0};
     float level_ = 0.0f;
+    double takeSum_ = 0.0;
+    int takeN_ = 0;
 };
 
 // ── De-emphasis (one-pole, real) ─────────────────────────────────────────--
@@ -4400,8 +4428,15 @@ public:
      *  (or WFM). Any thread. */
     float  snrPkDb() const { return snrPk_.snrDb(); }
     /** ★★★ b101 the CHANNEL SNR off the same meter (SnrPeakMeter::chanSnrDb) — `sig.snr` where it has one: what Adaptive
-     *  NR, the scanner and auto squelch decide on. NaN = none yet (the host falls back to its own estimator). */
-    float  chanSnrDb() const { return snrPk_.chanSnrDb(); }
+     *  NR, the scanner and auto squelch decide on. NaN = none yet (the host falls back to its own estimator). ★★★ 12-11
+     *  measured in WFM too — there it is the MPX gap's (fmGapStep_), not this meter's — though snrPkOff() stays true. */
+    float  chanSnrDb() const { return wfmChan_.load(std::memory_order_relaxed) ? fmGapSnr_.load(std::memory_order_relaxed) : snrPk_.chanSnrDb(); }
+    /** ★★★ 12-11 WFM's CHANNEL SNR, raw: the MPX gap's noise against FULL deviation, dB (−10·log10 of the 15–19 kHz gap's
+     *  mean square, the multiplex scaled 75 kHz = 1) — before kFmGapCnDb. NaN = none yet / not WFM. Tests + diagnostics. */
+    float  fmGapRawDb() const { return fmGapRaw_.load(std::memory_order_relaxed); }
+    /** ★★★ 12-11 THE GAP-TO-C/N CALIBRATION: a WFM signal over white noise above threshold reads fmGapRawDb = C/N in the
+     *  passband (200 kHz) + this, mono or stereo (vibeserver/test-wfm-chan-snr). chanSnrDb() in WFM = raw − this. */
+    static constexpr float kFmGapCnDb = 36.0f;
     /** ★★★ b102 THE AM PROGRAMME SNR (ProgrammeSnrMeter, Stuart 12-05): the programme over the noise, mirrored sidebands on
      *  the channel IQ — what curve D, Adaptive NR and the leveller's boost cap judge "how weak" by in the AM family. NaN =
      *  none yet, or a mode it does not run in (everything but AM / SAM / SAM-U/L / DSB / Binaural AM). Any thread. */
@@ -4434,6 +4469,9 @@ public:
     /** ★ How much of the INPUT is flat, as a fraction of its rate (the guard band's limit): 0.45 for a capture (the
      *  default), less for a channelizer slice whose outer quarter is tapered. Any thread; applied at the next block. */
     void   setSnrFlatFrac(double f) { snrFlatFrac_.store(f, std::memory_order_relaxed); }
+    /** ★★★ 12-11 True while there is NO channel SNR to hold (spectrum only — DAB): the host lets its held reading go. In
+     *  every demodulated mode, WFM included, chanSnrDb() is measured. Any thread. */
+    bool   chanSnrOff() const { return chanOff_.load(std::memory_order_relaxed); }
     /** ★ Diagnostics for the test: how many times each IF filter has actually been DESIGNED. The
      *  shadow is told its bandwidth on every evaluation, so without an early-out these climb
      *  forever — an allocation and a discarded filter history, on the DSP thread, about fifteen
@@ -4861,6 +4899,13 @@ private:
     std::atomic<bool> psnrOff_{false};
     std::atomic<double> snrFlatFrac_{0.45};
     std::atomic<bool> snrPkOff_{false};
+    std::atomic<bool> chanOff_{false};
+    // ★★★ 12-11 WFM's channel SNR off the MPX gap (fmGapStep_): published figure + raw, the smoother, a retune's restart
+    std::atomic<bool> wfmChan_{false};
+    std::atomic<float> fmGapSnr_{NAN}, fmGapRaw_{NAN};
+    std::atomic<bool> fmGapRestart_{true};
+    double fmGapP_ = 0.0, fmGapSec_ = 0.0;
+    void fmGapStep_();
     MpxMeasure meas_;
     unsigned measGen_ = 1;                   // bumped on every retune / reset: the instrument restarts
     bool     measWas_ = false;               // was it being fed last block (a fresh open restarts it)
