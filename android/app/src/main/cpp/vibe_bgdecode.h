@@ -46,6 +46,7 @@
 #include "vibe_decoder_host.h"
 #include "vibe_gallery.h"
 #include "vibe_gallery_shared.h"   // ★ beta92 the last-10 card, one per server
+#include "vibe_spot_ledger.h"      // ★★ 12-11 the AMATEUR SPOTS band ledger (an hour's bands, zeros included)
 #include "vibe_station_log.h"      // ★ V12 APRS: the day's packets + the station card (StationTap)
 #include "vibe_dsc_gallery.h"
 #include "vibe_fctlm_gallery.h"   // ★ V12 beta91 FUNcube telemetry: a CSV per pass + the day's log (TELEMETRY CHARTS)
@@ -1128,7 +1129,15 @@ private:
         m.partial = !(hourFrom_ % kHourSec == 0 && to - hourFrom_ >= kHourSec);
         m.title = labelFor(hour_) + " " + gallery::utcStamp(hourFrom_, "%H:%M") + "\xe2\x80\x93" + gallery::utcStamp(to, "%H:%M UTC") + " \xc2\xb7 " + hour_.headline();
         { capq::Quality q; loss_.between((double)hourFrom_, (double)to, q); m.capJson = q.json(); }   // ★★ beta98
-        store_.add(m, "txt", hourText(to));
+        const std::string name = store_.add(m, "txt", hourText(to));
+        /* ★★ 12-11 THE BAND LEDGER (vibe_spot_ledger.h): the same figures, one line in the server's hourly band table — with
+         *  the per-mode counts the card's text holds, so the AMATEUR SPOTS tab opens a band without reading the card. */
+        spotledger::TapHour th;
+        th.h = hourFrom_; th.t = hourFrom_; th.band = spotreport::bandOf(meta_.freqHz); th.kind = meta_.kind; th.f = name; th.o = meta_.origin;
+        th.s = (long)hour_.spots; th.c = (long)hour_.countrySpots.size(); th.partial = m.partial; th.hz = meta_.freqHz;
+        if (cw_) th.ms.emplace_back(label_, (long)hour_.spots);
+        else for (const auto& e : hour_.modesByCount()) th.ms.emplace_back(e.second, (long)e.first);
+        spotledger::recordTapHour(store_, th);
     }
     void trim(int64_t t) {
         while (!recent_.empty() && recent_.front().t <= t - kWindowSec) { recent_.pop_front(); rollDirty_ = true; }
