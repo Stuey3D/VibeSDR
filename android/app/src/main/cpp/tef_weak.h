@@ -323,10 +323,18 @@ inline Decision decide(double candDbf, double floorDbf, const Programme& prog, c
     if (candDbf - floorDbf < kRiseDb) { std::snprintf(b, sizeof b, "%.1f dB over its own floor (needs %.0f)", candDbf - floorDbf, kRiseDb); d.why = b; return d; }
     if (!prog.programme) { d.why = "no programme in the noise (" + prog.why + ")"; return d; }
     const Need need = needFor(candDbf, nb);
+    bool symProvedByHop = false;
     if (need != Need::None) {
         if (!std::isfinite(mirrorDbf) || candDbf - mirrorDbf < kSymDb) {
-            std::snprintf(b, sizeof b, "symmetric about %.1f MHz (%.1f vs its mirror %.1f dBf) \xe2\x80\x94 its skirt", nb.khz / 1000.0, candDbf, mirrorDbf);
-            d.why = b; return d;
+            // ★★ 12-11: beside a MODERATE station the mirror can be a weak station of its own (Radio LaB 97.1 beside Smooth
+            //   97.2, mirror 97.3 another weak catch at 4–8 dBf) — symmetry then proves nothing either way, so the hop
+            //   decides: a DIFFERENT programme from the neighbour is not its skirt. Beside a STRONG one it stays a hard no.
+            if (need == Need::Symmetry && std::isfinite(mirrorDbf) && hop == Spill::Different) symProvedByHop = true;
+            else {
+                std::snprintf(b, sizeof b, "symmetric about %.1f MHz (%.1f vs its mirror %.1f dBf) \xe2\x80\x94 its skirt%s%s", nb.khz / 1000.0, candDbf, mirrorDbf,
+                              need == Need::Symmetry && hop != Spill::NotRun ? "; the hop said " : "", need == Need::Symmetry && hop != Spill::NotRun ? spillWord(hop) : "");
+                d.why = b; return d;
+            }
         }
         if (need == Need::Hop && hop != Spill::Different) {
             std::snprintf(b, sizeof b, "beside strong %.1f MHz and the spillover check said %s", nb.khz / 1000.0, spillWord(hop));
@@ -335,7 +343,9 @@ inline Decision decide(double candDbf, double floorDbf, const Programme& prog, c
     }
     d.log = true;
     std::snprintf(b, sizeof b, "%.1f dB over its own floor, programme in the noise%s", candDbf - floorDbf,
-                  need == Need::Hop ? ", cleared of the strong neighbour's splatter" : need == Need::Symmetry ? ", clear of its neighbour's skirt" : "");
+                  need == Need::Hop ? ", cleared of the strong neighbour's splatter"
+                  : symProvedByHop ? ", a different programme from its neighbour (its mirror reads alike)"
+                  : need == Need::Symmetry ? ", clear of its neighbour's skirt" : "");
     d.why = b;
     return d;
 }

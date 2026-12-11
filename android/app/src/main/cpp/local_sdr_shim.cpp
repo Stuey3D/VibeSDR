@@ -27095,12 +27095,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const Neighbour n = strongest(c.khz, nb);
             const Need need = needFor(c.dbf, n);
             double mirror = NAN;
+            bool symAlike = false;   // ★★ 12-11: beside a MODERATE station a mirror that reads alike → the hop decides (Radio LaB 97.1)
             if (need != Need::None) {
                 const int m = 2 * n.khz - c.khz;
                 auto it = nb.find(m);
                 mirror = it != nb.end() ? it->second : tefLevelAt(m, dxCancel_);
                 if (dxCancel_.load() || stopping.load()) return false;
-                if (!std::isfinite(mirror) || c.dbf - mirror < kSymDb) {   // ★ its skirt: no need to listen
+                symAlike = std::isfinite(mirror) && c.dbf - mirror < kSymDb && need == Need::Symmetry;
+                if ((!std::isfinite(mirror) || c.dbf - mirror < kSymDb) && !symAlike) {   // ★ its skirt: no need to listen
                     LOGI("DX scanner (TEF weak): %.2f MHz %.1f dBf (floor %.1f) â symmetric about %.1f MHz (mirror %.1f dBf), not listened to",
                          c.khz / 1e3, c.dbf, c.floor, n.khz / 1e3, mirror);
                     continue;
@@ -27116,7 +27118,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const Programme prog = programmeIn(heard.x, rate);
             Spill hop = Spill::NotRun;
             std::string hopWhy;
-            if (prog.programme && need == Need::Hop) {
+            if (prog.programme && (need == Need::Hop || symAlike)) {
                 // ★★ the spillover hop: learn the strong station's beat, then strong ↔ candidate ~0.5 s each, five times
                 const Segment learn = tefListen(n.khz, 3.0, dxCancel_, rate);
                 std::vector<Segment> ss, cs;
