@@ -43,8 +43,10 @@ import { dialKeyFor, pruneDial, stampUndatedDial } from '../services/dialSync';
 import { fmdxDirectoryEntry, fetchFmdxIndexHtml, parseBwLimit } from '../services/fmdxDirectory';
 import {
   fmdxAmReach, learnAm, fmdxBandOf, amBandRange, amSteps, amDefaultStep, clampToReach, fmtFmdxFreq, parseFmdxIndex,
-  FMDX_AM_TOP, type FmdxBand, type HzRange,
+  FMDX_AM_TOP, fmdxTuneResHz, type FmdxBand, type HzRange,
 } from '../utils/fmdxBands';
+import { type DrumFinger } from '../components/DrumWheel';
+import { DrumFine, parseFineSens, tunerFineStep, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
 import { loadActiveEibiCached } from '../services/eibi';
 import { deriveItuRegion, type ServerBookmark } from '../services/stations';
 import { usePersonalBookmarks } from '../hooks/usePersonalBookmarks';
@@ -535,6 +537,7 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  the dial's foot in the scroll's own coordinates, riding the scroll (native driver: no re-render per frame). */
   const scrollY = useRef(new Animated.Value(0)).current;
   const [scrollTop, setScrollTop] = useState(0);
+  const [rdsOut, setRdsOut] = useState(false);   // ★★ 12-11 the RDS side card on a short, wide window: tucked by default
   const [dialBottom, setDialBottom] = useState(0);
   const chipTuck = useServersChipAutoTuck();
   const stationCardY = useRef(0);   // ★ the station card's y in the scroll content, so the tour can bring it into view
@@ -593,6 +596,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   // ★ b103 a VibeServer TEF lands on 10 kHz and up on FM (tefVibe.tefFmSteps) — no 1 kHz key that tunes nowhere.
   const bandSteps = curBand === 'fm' ? (vt ? tefFmSteps(FM_STEPS) : FM_STEPS) : amSteps(curBand);
   const bandStepRef = useRef<Partial<Record<FmdxBand, number>>>({});
+  /** ★★ 12-11 the SLOW DRUM row is offered only where it does something: a drum, and a step here with a fine step. */
+  const drumFineOffered = !vfoKeys && bandSteps.some((x) => tunerFineStep(x, fmdxTuneResHz(curBand)) > 0);
   /** The STEP choice, remembered for the band it was made on. */
   const chooseStep = useCallback((sHz: number) => { bandStepRef.current[curBandRef.current] = sHz; setStep(sHz); }, []);
   useEffect(() => {
@@ -706,6 +711,21 @@ export default function TunerScreen({ route, navigation }: Props) {
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vfoPendingHz = useRef(0);
   const vfoVel = useRef({ t: 0, v: 0 });   // EMA thumb speed, px/s
+  /* ★★ 12-11 FINE BY SPEED on this screen's drum too (Stuart: "hold the drum and then move the drum slow and as the haptics
+   *  click that is a fine tune step"). The SAME device setting as the SDR screen's SLOW DRUM = FINE ('vibe.drumFine') —
+   *  shown here in the MENU (TefLookSheet), as this screen has no CONTROL CUSTOMISATION. */
+  const drumFine = useRef(new DrumFine());
+  const [drumFineSens, setDrumFineSensState] = useState<FineSens>(FINE_SENS_DEFAULT);
+  const drumFineSensRef = useRef<FineSens>(FINE_SENS_DEFAULT);
+  useEffect(() => {
+    AsyncStorage.getItem('vibe.drumFine').then((v: string | null) => {
+      const x = parseFineSens(v); drumFineSensRef.current = x; setDrumFineSensState(x);
+    }).catch(() => {});
+  }, []);
+  const onDrumFine = useCallback((v: FineSens) => {
+    drumFineSensRef.current = v; setDrumFineSensState(v);
+    AsyncStorage.setItem('vibe.drumFine', v).catch(() => {});
+  }, []);
   // After we command a tune, the server keeps streaming the OLD freq for a beat
   // before it retunes. Hold our target and ignore mismatching frames until it
   // converges (or a grace timeout — a locked/spectator server never will), so
@@ -1374,8 +1394,29 @@ export default function TunerScreen({ route, navigation }: Props) {
     commitTimer.current = setTimeout(commitTune, 220);
   }, [displayFreq, step, commitTune]);
 
-  const onVfoDelta = useCallback((pxDelta: number) => {
+  const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
     const s = step;
+    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per haptic detent (DRUM_VFO_SENS px = DrumWheel's
+     *  LSV_PX_STEP, a click each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
+     *  FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on that fine grid; a normal drag steps the step as before. No fine step on
+     *  this step (FM 10 kHz, AM 1 kHz) → never fine. Committed on the same 220 ms settle — one shared tuner. */
+    const fs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
+    const df = drumFine.current.feed(fs ? finger : undefined, drumFineSensRef.current);
+    if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
+    if (df.fine) {
+      vfoPendingHz.current += (pxDelta * fs) / DRUM_VFO_SENS;
+      const n = Math.round(vfoPendingHz.current / fs);
+      if (!n) return;
+      vfoPendingHz.current -= n * fs;
+      const cur = dragFreqRef.current ?? displayFreq;
+      const newHz = clampFm(Math.round(cur / fs) * fs + n * fs);
+      if (newHz === cur) return;
+      dragFreqRef.current = newHz;
+      setDisplayFreq(newHz);
+      if (commitTimer.current) clearTimeout(commitTimer.current);
+      commitTimer.current = setTimeout(commitTune, 220);
+      return;
+    }
     const now = Date.now();
     const gap = now - vfoVel.current.t;
     vfoVel.current.t = now;
@@ -1529,9 +1570,13 @@ export default function TunerScreen({ route, navigation }: Props) {
         label: ant.name, run: () => (backendRef.current as any)?.setAntenna?.(ant.id),
       }));
     }
+    // ★★ 12-11 VIEWS — this server's GALLERY · MAP · DX LOG, in the demodulator menu as on the web (index.html #viewsRow)
+    if (galleryAvail) a.push({ label: 'GALLERY', run: () => { setDemodOpen(false); setGalleryOpen(true); } });
+    if (mapOffer) a.push({ label: 'MAP', run: () => { setDemodOpen(false); openTefMap(); } });
+    if (dxLogAvail) a.push({ label: 'DX LOG', run: () => { setDemodOpen(false); setDxLogOpen(true); } });
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked, galleryAvail, mapOffer, dxLogAvail, openTefMap]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1852,7 +1897,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -1860,14 +1905,17 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('freqBox') },
     { id: 'mode', title: 'The demodulator menu',
       // ★ b103 a VibeServer TEF whose settings are the owner's draws no menu (tefLocked) — the card says so, not the menu.
-      body: tefLocked
-        ? ((serverInfo?.antennas.length ?? 0) > 1
-          ? 'Tap the mode to choose the antenna. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.'
+      body: (tefLocked
+        ? ((serverInfo?.antennas.length ?? 0) > 1 || serverKeys
+          ? `Tap the mode to open its menu${(serverInfo?.antennas.length ?? 0) > 1 ? ' and choose the antenna' : ''}. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.`
           : 'The mode shows what the receiver is doing. On this VibeServer its stereo, cEQ and iMS settings belong to the owner, so there is no menu to open here.')
-        : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.',
+        : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.')
+        // ★★ 12-11 the server's views moved INTO this menu (as on the web)
+        + (serverKeys ? ` Its VIEWS row opens what this server keeps besides the tuner: ${[galleryAvail && 'GALLERY (what its decoders have received)', mapOffer && 'MAP (its live air and sea map)', dxLogAvail && 'DX LOG (the distant stations it has logged)'].filter(Boolean).join(', ')}.` : ''),
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
-      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
+      // ★★ 12-11 fine by speed: onVfoDelta's fine path (tunerFineStep), its row in the MENU (TefLookSheet SLOW DRUM = FINE)
+      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Keep your finger on the drum and move it very slowly and each click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW) — how slow counts is SLOW DRUM = FINE in the menu. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt
@@ -1877,15 +1925,10 @@ export default function TunerScreen({ route, navigation }: Props) {
     { id: 'chat', title: 'One tuner, shared',
       body: 'Everyone on this server shares one tuner, so tuning moves it for every listener. The SHARED TUNER banner says whether anyone else is listening; if they are, ask in chat before you retune.',
       target: tourRef('chatBtn') },
-    // ★★ b103 only where the keys are drawn (a VibeServer TEF whose server has a gallery, map or DX log).
-    ...(serverKeys ? [{ id: 'serverKeys', title: 'This server’s gallery, map and DX log',
-      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged (only the ones this server has are shown). Noise reduction and the Electric Notch are under the speaker key.',
-      target: tourRef('tefServerKeys'),
-      onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 }] : []),
     { id: 'menu', title: 'Your display',
       body: dxLogAvail
-        ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device.'
-        : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. They are kept on this device.',
+        ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.'
+        : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.',
       target: tourRef('menuBtn') },
     { id: 'servers', title: 'Back to the servers',
       body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. After a few seconds it tucks into a small tab at the edge of the screen; tap the tab to open it. The heart at the top favourites this server, and the ? up there replays this tour.',
@@ -1953,6 +1996,100 @@ export default function TunerScreen({ route, navigation }: Props) {
     return { wide, logo, art, logoArt, colH: logoArt + 8 + art };
   }, [scrollBox.w, padL, padR]);
 
+  /* ★★ 12-11 (Stuart: "the RDS needs to collapse into a card in landscape on the phone like the web client does") — the web's
+   *  rule (tefUi.ts mqShort): a SHORT, WIDE window (≤ 500 pt tall, at least 4:3) puts the station card + ADVANCED RDS in a side
+   *  card on the LEFT edge, its tab at the BOTTOM wearing the RDS mark, tucked by default; open it slides over the dial and ‹
+   *  tucks it back. The dial keeps centre stage — no scrolling down past it, where every touch landed on the dial and retuned.
+   *  The window decides, never the device. */
+  const rdsDocked = winH > 0 && winH <= 500 && winW / winH >= 4 / 3;
+  const rdsPanel = (
+        <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
+              onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
+        {/* ★★★ 12-11 THE WEB'S COMPACT BLOCK (Stuart: "the TEF screen in the app is wasting lots of space compared to the web
+            client"): the logo is no longer a big box CENTRED between the PI and TP·TA·AF with the programme image centred
+            under it, and the readings no longer sit in two half-width columns. As the web's .tefRdsSec: the readings flow
+            densely on the left, the station logo and the RadioDNS programme image STACKED ON THE RIGHT beside them. A narrow
+            (phone) card puts the logo and image beside the PI / TP·TA·AF lines instead and the readings full width under
+            them. The dial, analyser and VU are untouched — the room comes out of this card only. */}
+        {(() => {
+          const pi = (
+            <View style={[styles.idPiRow, big && { gap: Math.round(6 * cs) }]}>
+              <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
+              {!!cardFlag && <Text style={[styles.idFlag, big && { fontSize: Math.round(20 * cs) }]}>{cardFlag}</Text>}
+              <Text style={[styles.idPi, big && { fontSize: Math.round(22 * cs) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                <Text style={[styles.idPiLabel, big && { fontSize: Math.round(12 * cs) }]}>PI </Text>{st?.pi || '––––'}
+              </Text>
+            </View>
+          );
+          const rdsRows = vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null);
+          const ann = (
+            <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
+              {(['TP', 'TA', 'AF'] as const).map(nm => (
+                <AnnunciatorLegend key={nm} name={nm} height={Math.round(12 * cs)} kind="plain"
+                  color={fp.vts.core} glow={fp.vts.glow} ghost={rgba(fp.vts.rgb, 0.16)}
+                  lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
+              ))}
+              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI, on a WIDE card (Stuart); a phone keeps it in the readout ("in phone mode the RDS block layout is correct") */}
+              {card.wide && <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />}
+            </View>
+          );
+          // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
+          //   ★★ 12-11 SIDE BY SIDE on a wide card too (were stacked): logo over art stood taller than the readings and pushed a
+          //   14" Mac into scrolling (Stuart: "all the iPads are smaller") — now the pair is one logo high, two equal squares.
+          // ★★★ 12-11 (later) STACKED AGAIN, AS THE WEB (Stuart: "the analyzer gets a shrink then the radioDNS image can come in
+          //   underneath the logo like it does on the web"): the logo shrinks and the programme image comes in under it; the
+          //   analyser flexes to what is left (anaFit), so the window still holds it all. A phone stacks too — it scrolls anyway.
+          const logoSz = progArt ? card.logoArt : card.logo;
+          const logoEl = (
+            <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
+              {logo
+                ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
+                : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
+            </View>
+          );
+          const media = (
+            <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
+              {logoEl}
+              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
+            </View>
+          );
+          const readout = (<>
+            <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
+            <AdvRdsReadout
+              rows={rdsRows} meter={!card.wide}
+              prog={vt && st?.piSure ? st.prog : null}
+              psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
+              keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
+            {/* Alternative frequencies — tap to tune (same station elsewhere) */}
+            {!!st?.af?.length && (<>
+              <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
+              <View style={styles.afRow}>
+                {st.af.map((h, i) => (
+                  <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
+                    <Text style={styles.afChipTxt}>{(h / 1e6).toFixed(1)}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>)}
+          </>);
+          return card.wide ? (
+            <View style={styles.cardRow}>
+              <View style={styles.cardMain}>
+                <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
+                {readout}
+              </View>
+              {media}
+            </View>
+          ) : (<>
+            <View style={styles.cardRow}>
+              <View style={[styles.cardMain, { gap: 6 }]}>{pi}{ann}</View>
+              {media}
+            </View>
+            {readout}
+          </>);
+        })()}
+        </View>
+  );
   return (
     <SafeAreaView ref={screenHl.rootRef as any} style={styles.root} edges={['top']}>
       {screenHl.ring}
@@ -2147,92 +2284,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             the web client … same layout between FM-DX and VibeServer TEF just with different fields"): the station row
             (RDS mark · flag · PI | logo | TP TA AF) heads the ADVANCED RDS readout, then the AF keys — one box. A TEF
             fills the receiver's rows (tefReadoutRows), an FM-DX server its transmitter rows (fmdxReadoutRows). */}
-        <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
-              onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
-        {/* ★★★ 12-11 THE WEB'S COMPACT BLOCK (Stuart: "the TEF screen in the app is wasting lots of space compared to the web
-            client"): the logo is no longer a big box CENTRED between the PI and TP·TA·AF with the programme image centred
-            under it, and the readings no longer sit in two half-width columns. As the web's .tefRdsSec: the readings flow
-            densely on the left, the station logo and the RadioDNS programme image STACKED ON THE RIGHT beside them. A narrow
-            (phone) card puts the logo and image beside the PI / TP·TA·AF lines instead and the readings full width under
-            them. The dial, analyser and VU are untouched — the room comes out of this card only. */}
-        {(() => {
-          const pi = (
-            <View style={[styles.idPiRow, big && { gap: Math.round(6 * cs) }]}>
-              <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
-              {!!cardFlag && <Text style={[styles.idFlag, big && { fontSize: Math.round(20 * cs) }]}>{cardFlag}</Text>}
-              <Text style={[styles.idPi, big && { fontSize: Math.round(22 * cs) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-                <Text style={[styles.idPiLabel, big && { fontSize: Math.round(12 * cs) }]}>PI </Text>{st?.pi || '––––'}
-              </Text>
-            </View>
-          );
-          const rdsRows = vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null);
-          const ann = (
-            <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
-              {(['TP', 'TA', 'AF'] as const).map(nm => (
-                <AnnunciatorLegend key={nm} name={nm} height={Math.round(12 * cs)} kind="plain"
-                  color={fp.vts.core} glow={fp.vts.glow} ghost={rgba(fp.vts.rgb, 0.16)}
-                  lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
-              ))}
-              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI, on a WIDE card (Stuart); a phone keeps it in the readout ("in phone mode the RDS block layout is correct") */}
-              {card.wide && <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />}
-            </View>
-          );
-          // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
-          //   ★★ 12-11 SIDE BY SIDE on a wide card too (were stacked): logo over art stood taller than the readings and pushed a
-          //   14" Mac into scrolling (Stuart: "all the iPads are smaller") — now the pair is one logo high, two equal squares.
-          // ★★★ 12-11 (later) STACKED AGAIN, AS THE WEB (Stuart: "the analyzer gets a shrink then the radioDNS image can come in
-          //   underneath the logo like it does on the web"): the logo shrinks and the programme image comes in under it; the
-          //   analyser flexes to what is left (anaFit), so the window still holds it all. A phone stacks too — it scrolls anyway.
-          const logoSz = progArt ? card.logoArt : card.logo;
-          const logoEl = (
-            <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
-              {logo
-                ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
-                : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
-            </View>
-          );
-          const media = (
-            <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
-              {logoEl}
-              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
-            </View>
-          );
-          const readout = (<>
-            <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
-            <AdvRdsReadout
-              rows={rdsRows} meter={!card.wide}
-              prog={vt && st?.piSure ? st.prog : null}
-              psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
-              keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
-            {/* Alternative frequencies — tap to tune (same station elsewhere) */}
-            {!!st?.af?.length && (<>
-              <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
-              <View style={styles.afRow}>
-                {st.af.map((h, i) => (
-                  <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
-                    <Text style={styles.afChipTxt}>{(h / 1e6).toFixed(1)}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </>)}
-          </>);
-          return card.wide ? (
-            <View style={styles.cardRow}>
-              <View style={styles.cardMain}>
-                <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
-                {readout}
-              </View>
-              {media}
-            </View>
-          ) : (<>
-            <View style={styles.cardRow}>
-              <View style={[styles.cardMain, { gap: 6 }]}>{pi}{ann}</View>
-              {media}
-            </View>
-            {readout}
-          </>);
-        })()}
-        </View>
+        {!rdsDocked && rdsPanel}
 
         {/* ★★ 12-11 THE TAIL (aerial · SERVER box · GALLERY / DX LOG) sits in the room BESIDE the deck, so the scroll does not
          *  reserve the deck's whole height under it (Stuart, Mac: "still triggering scrolling even though everything is actually
@@ -2248,29 +2300,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         {/* ★★ 12-10 the web's SERVER box: health and, on a timed receiver, the time left (a VibeServer TEF only) */}
         {!!vt && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
 
-        {/* ★★ b103 THIS SERVER'S GALLERY · MAP · DX LOG — a VibeServer TEF only, each only where the server has it. */}
-        {serverKeys && (
-          <View ref={tourRef('tefServerKeys')} collapsable={false} style={styles.bandRow}>
-            {galleryAvail && (
-              <TouchableOpacity ref={screenNavRef('tefGallery', () => setGalleryOpen(true))} style={styles.bandChip}
-                onPress={() => setGalleryOpen(true)} accessibilityLabel="Open this server's gallery" activeOpacity={0.7}>
-                <Text style={styles.bandChipText}>GALLERY</Text>
-              </TouchableOpacity>
-            )}
-            {!!mapOffer && (
-              <TouchableOpacity ref={screenNavRef('tefMap', openTefMap)} style={styles.bandChip}
-                onPress={openTefMap} accessibilityLabel="Open this server's air and sea map" activeOpacity={0.7}>
-                <Text style={styles.bandChipText}>MAP</Text>
-              </TouchableOpacity>
-            )}
-            {dxLogAvail && (
-              <TouchableOpacity ref={screenNavRef('tefDxLog', () => setDxLogOpen(true))} style={styles.bandChip}
-                onPress={() => setDxLogOpen(true)} accessibilityLabel="Open this server's DX log" activeOpacity={0.7}>
-                <Text style={styles.bandChipText}>DX LOG</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
+        {/* ★★ 12-11 GALLERY · MAP · DX LOG moved to the DEMODULATOR menu's VIEWS row (as the web) — Stuart: here they did not respond */}
         </View>
 
         {!connected && !error && (
@@ -2283,6 +2313,31 @@ export default function TunerScreen({ route, navigation }: Props) {
         )}
         </View>
       </Animated.ScrollView>
+
+      {/* ★★ 12-11 THE RDS SIDE CARD (rdsDocked): open = the card over the dial from the left edge; tucked = its tab, bottom left */}
+      {rdsDocked && (
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+          {rdsOut ? (
+            <View style={{ position: 'absolute', left: 0, top: scrollTop + 8, bottom: deckReserve + 8, width: Math.min(winW * 0.94, 820),
+                           backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderLeftWidth: 0,
+                           borderTopRightRadius: 14, borderBottomRightRadius: 14, paddingLeft: insets.left, overflow: 'hidden' }}>
+              <ScrollView contentContainerStyle={{ padding: 8, paddingRight: 40 }}>{rdsPanel}</ScrollView>
+              <TouchableOpacity onPress={() => setRdsOut(false)} accessibilityRole="button" accessibilityLabel="Tuck the RDS card away"
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                style={{ position: 'absolute', right: 8, top: 8, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: theme.btnActiveText, fontSize: 20, fontWeight: 'bold' }}>‹</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity onPress={() => setRdsOut(true)} accessibilityRole="button" accessibilityLabel="RDS — open the station and advanced RDS card"
+                              style={{ position: 'absolute', left: 0, bottom: deckReserve + 8, height: 60, width: 50 + insets.left, paddingLeft: insets.left,
+                                       backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderLeftWidth: 0,
+                                       borderTopRightRadius: 10, borderBottomRightRadius: 10, alignItems: 'center', justifyContent: 'center' }}>
+              <RdsMark kind="plain" height={16} color={fp.vts.mark} glow={fp.vts.markGlow} />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* ★★ 12-10 THE SERVERS CHIP (Stuart): ‹ Back to the server list, favourite, default, a 2nd server — the waterfall
           screen's own chip. It STARTS as the full button and tucks to its edge tab after ~4 s (useServersChipAutoTuck);
@@ -2316,7 +2371,9 @@ export default function TunerScreen({ route, navigation }: Props) {
       )}
       <TefLookSheet visible={lookOpen} onClose={() => setLookOpen(false)} look={look} onLook={onLook}
         bars={!!vt && dxLogAvail} dx={!!vt && dxLogAvail} theme={theme}
-        defaults={{ bar: TEF_BAR_DEFAULT }} />
+        defaults={{ bar: TEF_BAR_DEFAULT }}
+        /* ★★ 12-11 SLOW DRUM = FINE — only while the drum tunes, and only where a step on this band has a fine step */
+        {...(drumFineOffered ? { drumFine: drumFineSens, onDrumFine } : {})} />
 
       {/* VTS + control island float absolutely over the scroll content — the SDR
           controls were built to overlay a fixed-fill area, not sit in flex flow
@@ -2377,7 +2434,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         onFreqTap={() => setFreqModalOpen(true)}
         /* ★ On MW / SW the sheet holds only the antenna choice — no antennas, no sheet (a mode key that opens an empty
            box is a dead control). */
-        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 ? () => setDemodOpen(true) : undefined}
+        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 || serverKeys ? () => setDemodOpen(true) : undefined}
         chatUnread={chatUnread}
         instanceHost={instanceName ?? 'FM-DX'}
         vfoNoInertia
@@ -2460,6 +2517,28 @@ export default function TunerScreen({ route, navigation }: Props) {
               </View>
             )}
             {/* ★ 12-10 BAND BARS moved to the MENU (DISPLAY — TefLookSheet) with the rest of the listener's colours */}
+            {/* ★★ 12-11 VIEWS (Stuart: GALLERY / DX LOG at the screen's foot did not respond — "move them to the demodulator
+                button to match the web client"): this server's keys, each only where it has it. */}
+            {serverKeys && (() => {
+              const base = demodActions.length - 1 - [galleryAvail, !!mapOffer, dxLogAvail].filter(Boolean).length;
+              const keys: Array<[string, string, () => void]> = [];
+              if (galleryAvail) keys.push(['GALLERY', "Open this server's gallery", () => { setDemodOpen(false); setGalleryOpen(true); }]);
+              if (mapOffer) keys.push(['MAP', "Open this server's air and sea map", () => { setDemodOpen(false); openTefMap(); }]);
+              if (dxLogAvail) keys.push(['DX LOG', "Open this server's DX log", () => { setDemodOpen(false); setDxLogOpen(true); }]);
+              return (
+                <View style={{ marginTop: 6 }}>
+                  <Text style={styles.sheetLabel}>VIEWS</Text>
+                  <View style={styles.antRow}>
+                    {keys.map(([label, a11y, run], i) => (
+                      <TouchableOpacity key={label} accessibilityLabel={a11y} onPress={run}
+                        style={[styles.antBtn, kbInUse && demodIdx === base + i && { borderColor: focusC.ring, borderWidth: 2 }]}>
+                        <Text style={styles.antBtnTxt} numberOfLines={1}>{label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              );
+            })()}
             <TouchableOpacity
               style={[styles.sheetClose,
                       kbInUse && demodIdx === demodActions.length - 1 && { borderColor: focusC.ring, borderWidth: 2 }]}

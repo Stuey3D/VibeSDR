@@ -7371,6 +7371,14 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label for="btnCtlCard">MAP CONTROLS</label>
     <div class="seg"><button class="btn" id="btnCtlCard">CONTROLLERS…</button></div>
   </div>
+  <!-- ★★ 12-11 FINE BY SPEED (Stuart): the left stick turned slowly steps a tenth of the step — how slow counts (gamepad.ts
+       setStickFine, src/utils/fineBySpeed). OFF = the stick always steps the step. -->
+  <div class="mrow">
+    <label>SLOW STICK = FINE</label>
+    <div class="seg" id="stickFine"><button class="btn" data-v="0">OFF</button><button class="btn" data-v="1">LOW</button><button class="btn on" data-v="2">MEDIUM</button><button class="btn" data-v="3">HIGH</button></div>
+  </div>
+  <div class="lbl wrap">The left stick turned slowly tunes a tenth of the step (50 Hz on 500 Hz). HIGH counts more
+    turning as slow.</div>
   <div class="lbl wrap">A game controller or a handheld drives this page: the D-pad moves a highlight, and the
     guide shows what every button does. SELECT on the controller opens it too. Enter on a text box opens an on-screen
     keyboard for the controller; touch, a click or a key on a real keyboard goes back to ordinary typing.</div>

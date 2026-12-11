@@ -68,6 +68,7 @@ import { getControlHaptics } from './controlHaptics';
 import DisplayFontText from './DisplayFontText';
 import { DomeKey } from './DomeKey';
 import { keyLightReach } from '../constants/keyLight';
+import { FingerSpeed } from '../utils/fineBySpeed';
 
 // ── Drum haptics (menu ✦ HAPTICS toggle) ──────────────────────────────────────
 // ★ The switch lives in controlHaptics.ts now (DomeKey needs it, and DrumWheel draws with DomeKey's
@@ -101,12 +102,16 @@ const UPDATE_RATE = 40; // Hz
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 export type DrumType = 'vfo' | 'zoom';
+/** ★★ 12-11 the finger on the drum, for fine-by-speed (see Props.onDelta). */
+export interface DrumFinger { pxS: number; touch: number }
 
 interface Props {
   type:    DrumType;
   width?:  number;   // 0/omit → onLayout measurement
   height:  number;
-  onDelta: (pxDelta: number) => void;
+  /** ★★ 12-11 `finger` = the finger is ON the drum: its smoothed speed (dp/s) and which touch this is (a new number per
+   *  touch). Absent while a flick coasts — fine-by-speed (SDRScreen onVfoDelta, utils/fineBySpeed) is never fine then. */
+  onDelta: (pxDelta: number, finger?: DrumFinger) => void;
   style?:  ViewStyle;
   fontFamily?: string;
   /** Disable fling inertia — lift = stop. FM-DX shared tuner (coasting past your
@@ -182,6 +187,9 @@ export default function DrumWheel({
   const pending   = useRef(0);
   const lastSend  = useRef(0);
   const touching  = useRef(false);
+  // ★★ 12-11 FINE BY SPEED: the finger's own speed (smoothed), and a number per touch so the screen can start each fresh
+  const finger    = useRef(new FingerSpeed()).current;
+  const touchSeq  = useRef(0);
 
   // ── Throttled send (UPDATE_RATE=40 → 25ms — UberSDR's confirmed max) ────────
   // Haptic detents: ACCUMULATED distance, one tick per LSV_PX_STEP crossing.
@@ -214,13 +222,14 @@ export default function DrumWheel({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {});
   }, []);
 
-  const sendDelta = useCallback((dPx: number) => {
+  const sendDelta = useCallback((dPx: number, held = false) => {
     const now = performance.now();
     if (now - lastSend.current < 1000 / UPDATE_RATE) return;
     lastSend.current = now;
-    onDelta(dPx);
+    if (held) onDelta(dPx, { pxS: finger.speed, touch: touchSeq.current });
+    else onDelta(dPx);
     detentTick(dPx);
-  }, [onDelta, detentTick]);
+  }, [onDelta, detentTick, finger]);
 
   // ── Inertia ──────────────────────────────────────────────────────────────────
   const inertia = useCallback((ts: number) => {
@@ -286,6 +295,8 @@ export default function DrumWheel({
       touching.current = true;
       vel.current = 0;
       pending.current = 0;
+      finger.reset();
+      touchSeq.current++;
       lastX.current = e.absoluteX;
       lastT.current = performance.now();
     })
@@ -296,9 +307,10 @@ export default function DrumWheel({
       const dx  = e.absoluteX - lastX.current;
       scrollRef.current -= dx;
       vel.current = Math.max(-MAX_VEL, Math.min(MAX_VEL, dx / (dt / 1000)));
+      finger.feed(dx, now - lastT.current);
       pending.current += dx;
       if (Math.abs(pending.current) >= LSV_PX_STEP) {
-        sendDelta(pending.current);
+        sendDelta(pending.current, true);
         pending.current = 0;
       }
       lastX.current = e.absoluteX;
@@ -311,7 +323,7 @@ export default function DrumWheel({
       // a signal, hold still, lift" replayed the pre-stop velocity as inertia
       // and ticked the tune one more step. Held still ⇒ no flick.
       if (performance.now() - lastT.current > 80) vel.current = 0;
-      if (pending.current) { sendDelta(pending.current); pending.current = 0; }
+      if (pending.current) { sendDelta(pending.current, true); pending.current = 0; }   // the finger's last movement
       startInertia();
     })
     .onFinalize(() => { touching.current = false; });

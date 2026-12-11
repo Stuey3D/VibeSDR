@@ -85,7 +85,8 @@ export type HwKey =
 /** ★ `pad`: it came from a game controller (src/utils/padActions.ts), not a keyboard — the Full Keyboard Access
  *  detector must not count it (PanelNav noteKeyForFka). Everything else treats the two alike, on purpose. */
 export interface HwKeyEvent { key: HwKey; plain: boolean; typing: boolean; pad?: boolean;
-  /** ★★ 12-11 Shift held on a TUNE key (iOS / Mac keyboard): the FINE step, a tenth of the step (SDRScreen kbFineRef). */
+  /** ★★ 12-11 Shift held on a TUNE key (iOS / Mac keyboard), or a game controller's left stick turned SLOWLY (padActions
+   *  `fine`, fineBySpeed): the FINE step, a tenth of the step (SDRScreen kbFineRef). */
   shift?: boolean }
 
 const HW_NAME: Record<KeyAction, HwKey> = {

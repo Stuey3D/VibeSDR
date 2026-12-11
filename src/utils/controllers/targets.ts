@@ -39,8 +39,9 @@ export interface Target {
   radio?: boolean;
   /** Still present and usable now (a radio-specific row hidden, a decoder not offered: false). Default true. */
   available?(): boolean;
-  /** step: move by n (signed, already accelerated). */
-  step?(n: number): void;
+  /** step: move by n (signed, already accelerated). `turned` = it came from an encoder, a knob or an axis turned (not a
+   *  button) — ★★ 12-11 the 'tune' target steps fine when one is turned SLOWLY (fineBySpeed EncoderFine). */
+  step?(n: number, turned?: boolean): void;
   /** level 0…1; toggle 1 / 0; choice the index. undefined = cannot be read (no LED, no pick-up). */
   get?(): number | undefined;
   /** level 0…1; toggle 1 / 0; choice the index. */

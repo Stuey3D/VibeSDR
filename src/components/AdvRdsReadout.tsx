@@ -153,7 +153,7 @@ const s = StyleSheet.create({
   wide: { width: '100%' },
   keyRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   key: { fontSize: 9, fontWeight: 'bold', letterSpacing: 1.2, opacity: 0.8 },
-  val: { fontSize: 13, marginTop: 2 },
+  val: { fontSize: 13, marginTop: 2, fontVariant: ['tabular-nums'] },   // ★★ 12-11 equal-width digits: the padded figures (tefVibe fx) hold their slot
   ps: { fontSize: 22, fontWeight: '800', letterSpacing: 1, marginTop: 2 },
   meter: { flexDirection: 'row', alignItems: 'flex-end', gap: 2 },
   bar: { width: 4, borderRadius: 1 },
