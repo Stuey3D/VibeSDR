@@ -469,8 +469,7 @@ static void cwRttyChips() {
     // ★★★ 12-11 DIGITAL ONLY (PSK Reporter flagged b103; ec581faf8): the band's CW and RTTY spots are shown, never sent
     ok(d.find("G4CWX") == std::string::npos, "PSK Reporter: G4CWX (CW) NOT sent (12-11: no mode without error correction)");
     ok(d.find("G4RTY") == std::string::npos, "PSK Reporter: G4RTY (RTTY) NOT sent (12-11)");
-    ok(d.find("G4PSK") != std::string::npos && d.find(std::string("\x05" "PSK63", 6)) != std::string::npos,
-       "PSK Reporter: G4PSK sent with mode \"PSK63\"");
+    ok(d.find("G4PSK") == std::string::npos, "PSK Reporter: G4PSK (wide PSK63 = BPSK, no FEC) NOT sent (12-11)");
     bool chipsLine = false;
     for (const auto& l : a.logs) if (l.find("chips:") != std::string::npos && l.find(" CW:") != std::string::npos && l.find(" RTTY:") != std::string::npos) chipsLine = true;
     ok(chipsLine, "the minute line's \"chips:\" names CW and RTTY");

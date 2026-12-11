@@ -491,6 +491,7 @@ int main() {
     CHECK(adifMode("JTTY").empty() && adifMode("jtty").empty(), "12-11: JTTY is never sent (MadPsy)");
     CHECK(adifMode("CW").empty() && adifMode("cw").empty(), "12-11: CW is never sent (the skimmer's busts repeated)");
     CHECK(adifMode("RTTY").empty() && adifMode("rtty").empty(), "12-11: RTTY is never sent (no error correction)");
+    CHECK(adifMode("PSK31").empty() && adifMode("PSK63").empty(), "12-11: plain PSK31/PSK63 (BPSK) is never sent either");
     CHECK(adifMode("BPSK31").empty() && adifMode("BPSK63").empty() && adifMode("BPSK125").empty(), "12-11: the PSK skimmer's BPSK is never sent (no error correction)");
     CHECK(adifMode("QPSK31") == "QPSK31" && adifMode("QPSK63") == "QPSK63", "…QPSK (convolutional code) still is");
     CHECK(cleanGrid("io91wm") == "IO91wm" && cleanGrid("RR73").empty() && cleanGrid("-12").empty() && cleanGrid("ZZ99").empty(), "grids: AA00aa only, never a report");

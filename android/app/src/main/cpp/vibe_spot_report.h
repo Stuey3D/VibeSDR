@@ -236,7 +236,8 @@ inline std::string adifMode(const std::string& m) {
     // ★ V12 beta91: PSK125 and QPSK31 / QPSK63 — ADIF submodes of PSK, the names PSK Reporter files them under
     if (u == "BPSK125" || u == "PSK125") return "";   // ★★★ 12-11 BPSK has no error correction: not sent
     if (u == "QPSK31" || u == "QPSK63") return u;      // QPSK carries a convolutional code
-    if (u == "FT8" || u == "FT4" || u == "JS8" || u == "WSPR" || u == "MSK144" || u == "PSK31" || u == "PSK63"
+    if (u == "PSK31" || u == "PSK63") return "";   // ★★★ 12-11 plain PSK31/63 (the wide-PSK spots' names) is BPSK: no FEC
+    if (u == "FT8" || u == "FT4" || u == "JS8" || u == "WSPR" || u == "MSK144"
         || u == "FST4" || u == "FST4W" || u == "JT65" || u == "JT9") return u;
     if (u == "JTTY") return "";   // ★★★ 12-11 not sent (MadPsy: "I wouldn't spend time on CW reporting, or RTTY, or JTTY")
     if (u == "FT2") return u;   // ★★ b100 the names PSK Reporter already files them under (see above)
