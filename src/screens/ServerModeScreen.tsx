@@ -4299,10 +4299,12 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
             <View style={[styles.card, { borderColor: C.border }]}>
               {/* ★ V12 beta90: which decoders report — the Setup page's #pskrWhat, the same words */}
               <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginBottom: 6 }]}>
-                Reported: the digital spots (FT8, FT4, WSPR, JS8, Q65, FST4, MSK144 and the rest, one mode or a whole Band {'—'} a
-                Band also skims the band{'\u2019'}s CW, RTTY and PSK segments), the CW decoder and CW skimmer, the RTTY skimmer, and the
-                PSK decoder and PSK skimmer {'—'} whether a listener was running
-                them or Background Decoding was (its per-band skimmers report all day).
+                Only error-checked digital modes are sent: FT8, FT4, FT2, WSPR, JS8, Q65, FST4, FST4W, MSK144, JT65, JT9 and QPSK.
+                Each carries a checksum or error-correcting code, so a misheard signal is thrown away, never reported. CW, RTTY,
+                plain PSK (BPSK31/63/125) and JTTY are never sent {'—'} they have no error check, and one misread letter becomes a
+                callsign that was never on the air, a false spot that pollutes PSK Reporter{'\u2019'}s data for everyone. They are
+                still decoded and shown on this server{'\u2019'}s own maps and lists. Spots go whether a listener was running a
+                decoder or Background Decoding was (its per-band skimmers report all day).
               </Text>
               <View style={styles.rowBetween}>
                 <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12, textAlign: 'left', marginLeft: 0 }]}>

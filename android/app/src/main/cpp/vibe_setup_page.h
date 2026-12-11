@@ -1517,10 +1517,13 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <h2>PSK Reporter</h2>
         <p class="why">Share what this server's decoders hear with PSK Reporter's map, so a station calling CQ can see that
           it was heard here.</p>
-        <p class="hint" id="pskrWhat">Reported: the digital spots (FT8, FT4, WSPR, JS8, Q65, FST4, MSK144 and the rest, one
-          mode or a whole Band &mdash; a Band also skims the band's CW, RTTY and PSK segments), the CW decoder and CW skimmer,
-          the RTTY skimmer, and the PSK decoder and PSK skimmer
-          &mdash; whether a listener was running them or Background Decoding was (its per-band skimmers report all day).</p>
+        <!-- ★★★ 12-11 (Stuart, after PSK Reporter flagged CW busts) only error-checked modes go — vibe_spot_report.h adifMode() -->
+        <p class="hint" id="pskrWhat"><b>Only error-checked digital modes are sent:</b> FT8, FT4, FT2, WSPR, JS8, Q65, FST4,
+          FST4W, MSK144, JT65, JT9 and QPSK. Each of these carries a checksum or error-correcting code, so a misheard signal is
+          thrown away, never reported. <b>CW, RTTY, plain PSK (BPSK31/63/125) and JTTY are never sent</b> &mdash; they have no
+          error check, and one misread letter becomes a callsign that was never on the air, a false spot that pollutes PSK
+          Reporter's data for everyone. They are still decoded and shown on this server's own maps and lists. Spots go whether
+          a listener was running a decoder or Background Decoding was (its per-band skimmers report all day).</p>
       <label style="display:flex;gap:8px;align-items:center">
         <input type="checkbox" id="pskrOn" style="width:16px;height:16px;accent-color:var(--amber)">
         <span><b>Send this server's digital spots to PSK Reporter</b></span></label>
