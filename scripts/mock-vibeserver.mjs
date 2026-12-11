@@ -29,6 +29,10 @@ const PIN = process.argv.includes('--no-pin') ? null : '123456';
  *   a broken build could produce: bad JSON, a bare null, truncated / bad-magic / header-only SPEC
  *   frames, wrong-typed RDS / config / hwinfo fields, and truncated or garbage audio frames. */
 const BAD = process.argv.includes('--bad-messages');
+/* ★★ 12-10 --tef: a VibeServer serving a TEF6686 (driver "tef", no spectrum) with a DX Log — for screenshots of the app's
+ *   TEF screen without touching the real rig: hwinfo radio + dxLog, `tef` / `tefRds` readings, health, a session limit,
+ *   and /vibeserver/dxlog.json with locals, DX catches (named and bare PI) and a band snapshot. Synthetic, never shipped. */
+const TEF = process.argv.includes('--tef');
 const BAD_SPEC = [
   () => wsText('{"type":"rds","ps":'),                                        // truncated JSON
   () => wsText('null'),
@@ -157,6 +161,7 @@ function configMsg() {
 }
 const hwinfoMsg = JSON.stringify({
   type: 'hwinfo',
+  ...(TEF ? { radio: { driver: 'tef', noSpectrum: true, ranges: [[64000000, 108000000], [144000, 27000000]] }, dxLog: true } : {}),
   gains: [0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496],
   rates: [3200000, 2400000, 1800000, 1200000, 960000],
 });
@@ -295,6 +300,32 @@ const server = createServer(async (req, res) => {
     res.end(body);
     return;
   }
+  if (req.url.startsWith('/vibeserver.json')) {
+    const body = JSON.stringify({ server: 'vibeserver', name: TEF ? 'Mock TEF6686' : 'Mock VibeServer', limitSoft: false, antenna: TEF ? 'Loft dipole, 6 m up' : '' });
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
+    return;
+  }
+  if (TEF && req.url.startsWith('/vibeserver/dxlog.json')) {
+    const now = Math.floor(Date.now() / 1000);
+    const e = (khz, ps, pi, cls, n, agoH) => ({ freqKhz: khz, ps, pi, class: cls, timesHeard: n, lastHeard: now - agoH * 3600 });
+    const entries = [
+      e(88600, 'BBC R2', 'C202', 'local', 40, 0), e(89300, 'Heart', 'C3A3', 'local', 30, 0), e(91300, 'BBC R3', 'C203', 'local', 40, 0),
+      e(93500, 'BBC R4', 'C204', 'local', 40, 0), e(96300, 'Heart', 'C363', 'local', 25, 0), e(97700, 'BBC R1', 'C201', 'local', 40, 0),
+      e(99900, 'Smooth', 'C4D9', 'local', 9, 0), e(100.7e3, 'Classic', 'C479', 'local', 12, 0), e(102600, 'Hits', 'C5E1', 'local', 7, 0),
+      e(104900, 'Greatest', 'C6A1', 'local', 5, 0), e(106500, 'Radio Ox', 'C8E2', 'dx', 3, 2), e(94800, 'Radio Ndl', 'C561', 'dx', 2, 5),
+      e(98200, '', 'C7F2', 'dx', 1, 0.3), e(101400, '', 'C2B4', 'dx', 2, 9), e(105400, '', 'CB11', 'dx', 1, 20),
+      // ★ 12-11 the weak-signal path's UNIDENTIFIED catches (no RDS): pointers on the dial, never rows of text
+      { ...e(95200, '', '0000', 'dx', 65, 0.2), rds: false, unid: true }, { ...e(103300, '', '0000', 'dx', 4, 3), rds: false, unid: true },
+      { ...e(107300, '', '0000', 'dx', 7, 0.1), rds: false, unid: true },
+    ];
+    const lv = []; for (let k = 87600; k <= 107900; k += 100) {
+      const loc = entries.find((x) => x.freqKhz === k);
+      lv.push(loc ? (loc.class === 'local' ? 45 + (k % 7) * 3 : 18 + (k % 5)) : 4 + ((k * 7919) % 9));
+    }
+    const body = JSON.stringify({ entries, bootstrap: false, now, tefBand: { lo: 87600, step: 100, lv, src: 'scan', scanAt: now - 12 * 60 } });
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
+    return;
+  }
   if (req.url === '/debug/controls') {
     const body = JSON.stringify(Object.fromEntries(lastControls));
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -303,11 +334,12 @@ const server = createServer(async (req, res) => {
   }
   // ★ The page's scripts (build-web.mjs writes them beside it). The same /r/<id>/ prefix rule as
   //   the real server, so a page opened under a radio prefix still finds them.
-  const vs = /^(?:\/r\/[^/]+)?\/vs\/([A-Za-z0-9._-]+\.js)(?:[?#]|$)/.exec(req.url);
+  // ★ 12-11 and its stylesheet (page-*.css): without it the page draws unstyled
+  const vs = /^(?:\/r\/[^/]+)?\/vs\/([A-Za-z0-9._-]+\.(js|css))(?:[?#]|$)/.exec(req.url);
   if (vs) {
     try {
       const js = await readFile(path.join(root, 'web/dist/vs', vs[1]));
-      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': `${vs[2] === 'css' ? 'text/css' : 'text/javascript'}; charset=utf-8`, 'Cache-Control': 'no-store' });
       res.end(js);
     } catch {
       res.writeHead(404).end();
@@ -356,6 +388,18 @@ server.on('upgrade', (req, sock) => {
     const t = setInterval(() => {
       send(wsBin(specFrame()));
       if (BAD && n % 5 === 0) send(BAD_SPEC[bad++ % BAD_SPEC.length]());
+      if (TEF && n % 7 === 0) {
+        const lvl = 52 + Math.random() * 3;
+        send(wsText(JSON.stringify({ type: 'tef', freq: 96300000, fm: true, level: lvl, bwKhz: 114, bw: 0, wam: 6, usn: 9, pi: 0xC363, piDoubt: 0,
+                                     groups: 400 + n, groupsBad: 8, stereo: true, eq: false, ims: true, antenna: 0, mono: false })));
+        send(wsText(JSON.stringify({ type: 'tefRds', freq: 96300000, ps: 'HEART   ', rt: 'Heart East - More music variety', pi: 0xC363, ecc: 0xE1,
+                                     pty: 10, tp: 1, ta: 0, ms: 1, di: 1, ctMin: new Date().getUTCHours() * 60 + new Date().getUTCMinutes(), ctOff: 0,
+                                     rtpTitle: 'Running Up That Hill', rtpArtist: 'Kate Bush', longPs: '',
+                                     prog: { img: '', text: 'Heart Breakfast with Jamie and Amanda' } })));
+      }
+      if (TEF && n % 60 === 1) send(wsText(JSON.stringify({ type: 'health', cpu: 0, ram: 1, cpuPos: 0.6, ramPos: 1.2, temp: { kind: 'sensor', level: 0, pos: 0.5, c: 48 }, bat: { present: false } })));
+      if (TEF && n === 3) send(wsText(JSON.stringify({ type: 'session_warning', secs: 27 * 60 })));
+      if (TEF) { ++n; return; }
       if (++n % 10 === 0 && state.mode === 'wfm') {
         send(wsText(JSON.stringify({
           type: 'rds', stereo: true, ps: 'VIBE FM',

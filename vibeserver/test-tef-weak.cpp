@@ -163,6 +163,15 @@ int main() {
         CHECK(d.log, "beside Heart: clear of the mirror AND a different station = logged (%s)", d.why.c_str());
         CHECK(decide(9, 2, yes, mid, 3, Spill::NotRun).log, "beside a moderate station: symmetry alone clears it");
         CHECK(!decide(9, 2, yes, mid, 8, Spill::NotRun).log, "  …but not when its mirror reads the same");
+        // ★★ 12-11 Radio LaB 97.1 (7 dBf) beside Smooth 97.2 (27.5), its mirror 97.3 a weak station of its own (4–8 dBf)
+        Neighbour smooth{ 97200, 27.5, true };
+        CHECK(!decide(7, -4, yes, smooth, 6, Spill::NotRun).log, "mirror alike, hop not run = NOT logged");
+        CHECK(!decide(7, -4, yes, smooth, 6, Spill::Inconclusive).log, "mirror alike, hop INCONCLUSIVE = NOT logged");
+        CHECK(!decide(7, -4, yes, smooth, 6, Spill::Splatter).log, "mirror alike, hop SPLATTER = NOT logged");
+        CHECK(!decide(7, -4, yes, smooth, NAN, Spill::Different).log, "mirror never read = NOT logged, whatever the hop");
+        Decision lab = decide(7, -4, yes, smooth, 6, Spill::Different);
+        CHECK(lab.log, "mirror alike but the hop heard a DIFFERENT programme = logged (%s)", lab.why.c_str());
+        CHECK(!decide(20, 2, yes, heart, 19, Spill::Different).log, "  …beside a STRONG one a mirror alike stays a hard no");
         std::map<int, double> lv{ { 96500, 20 }, { 96600, 62 }, { 96700, 20 }, { 96800, 8 }, { 97000, 70 } };
         Neighbour n = strongest(96700, lv);
         CHECK(n.known && n.khz == 96600, "the strongest within 200 kHz of 96.7 is 96.6 (not 97.0, 300 away)");

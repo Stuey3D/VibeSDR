@@ -441,6 +441,10 @@ interface ModeSelectorProps {
   /** ★★ V12 beta25: FREE tuning with the red "DC Spike" label on screen (SDRScreen dcSpikeOnScreen) — draws a "WHAT IS THE
    *  DC SPIKE?" key under the Signal ID Wiki key, with a short explanation for listeners. Hidden otherwise (no dead key). */
   dcSpikeOnScreen?: boolean;
+  /** ★★ V12 EXPORT FOR ANALYSIS (Stuart 12-11): the key beside SIGNAL ID WIKI — a minute of this signal, a picture of the
+   *  view and the settings in a .zip for an AI assistant (SDRScreen startAnalysisExport). Absent = not drawn (no radio that
+   *  could give one: not connected, DAB, a whole-radio map mode). */
+  onExportAnalysis?: () => void;
   /** ★ V12: the frequency the user SEES (after any converter offset) — opens the decoder panel on its band (HF / VHF / UHF)
    *  and dims the decoders whose usual frequencies are nowhere near it (utils/decoderBands). Dimmed keys stay tappable. */
   dialHz?: number;
@@ -682,7 +686,7 @@ interface ModeSelectorProps {
 export default function ModeSelector({ visible, current, modes, activeDecoder, onSelect, onClose, freedv,
   filterLow: ownLow = 0, filterHigh: ownHigh = 0, bwEdgeMax = 6000, bwEdgeMin = 0, onFilterBoth, autoBw,
   showServerMaps = false, onServerMap, serverMapHide, owrxPages,
-  decoderControls, spotsControls, transcribeControls, blocked, dcSpikeOnScreen = false, dialHz, askLocked = false }: ModeSelectorProps) {
+  decoderControls, spotsControls, transcribeControls, blocked, dcSpikeOnScreen = false, dialHz, askLocked = false, onExportAnalysis }: ModeSelectorProps) {
   /* ★★★ HELD BACK BY ASK-BEFORE-TUNING (or an owner's scan): what changes the room — the demodulators, the width, the
    *  whole-radio keys, every decoder and its options, the spots — is DIMMED, locked and never missing; SDRScreen's gate
    *  (askLockCtl) makes a press nudge. The VIEWS (GALLERY, the maps, the DX LOG), the band tabs and the links stay lit. */
@@ -2517,6 +2521,19 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
                 accessibilityLabel="Open the Signal Identification Wiki">
                 <Text style={[st.btnText, { fontFamily: t.font, fontSize: 13, color: t.btnText }]}>SIGNAL ID WIKI ↗</Text>
               </TouchableOpacity>)}</NavItem>
+              {/* ★★ V12 EXPORT FOR ANALYSIS beside it — closes the menu, then SDRScreen's panel takes over */}
+              {onExportAnalysis && (
+              <NavItem key="export" onPress={() => { onClose(); onExportAnalysis(); }}>{(nf, nr) => pt.metal ? (
+                <MetalKey navRef={nr} focused={nf} label="EXPORT FOR ANALYSIS" onPress={() => { onClose(); onExportAnalysis(); }} />
+              ) : (
+              <TouchableOpacity ref={nr as any}
+                style={[st.btn, { borderColor: t.btnBorder, paddingVertical: 10 },
+                        nf && { borderColor: focusC.ring, borderWidth: 2 }]}
+                onPress={() => { onClose(); onExportAnalysis(); }} activeOpacity={0.8}
+                accessibilityLabel="Export for analysis: record a minute of this signal with a picture of the view and the settings, in a zip for an AI assistant">
+                <Text style={[st.btnText, { fontFamily: t.font, fontSize: 13, color: t.btnText }]}>EXPORT FOR ANALYSIS</Text>
+              </TouchableOpacity>)}</NavItem>
+              )}
             </View></NavRow>
             {/* ★★ V12 (2026-10-29) QRZ.COM ↗ and THE CW TERMS GUIDE. QRZ opens in the same in-app browser as the wiki (the
                 site as it publishes it — nothing fetched or stored); every spotted or decoded callsign in the CW, PSK, JTTY

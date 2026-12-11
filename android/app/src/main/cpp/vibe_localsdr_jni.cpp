@@ -1463,11 +1463,11 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeOpusDecodeAux(JNIEnv* env, jobject,
  *  its own state and lock, the rebuild-on-failure rule above. */
 namespace {
 struct VfoDec { std::mutex m; OpusDecoder* d = nullptr; int rate = 0, ch = 0; };
-VfoDec g_opusVfo[2];
+VfoDec g_opusVfo[3];   // ★★ V12 slot 2 = EXPORT FOR ANALYSIS's clean minute (format 5 tag 2)
 }
 extern "C" JNIEXPORT jshortArray JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeOpusDecodeVfo(JNIEnv* env, jobject, jint vfo, jbyteArray packet, jint rate, jint channels) {
-    if (vfo < 0 || vfo > 1 || !packet || rate <= 0 || (channels != 1 && channels != 2)) return nullptr;
+    if (vfo < 0 || vfo > 2 || !packet || rate <= 0 || (channels != 1 && channels != 2)) return nullptr;
     const jsize n = env->GetArrayLength(packet);
     if (n <= 0) return nullptr;
     std::vector<jbyte> buf((size_t)n);

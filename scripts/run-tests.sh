@@ -158,6 +158,7 @@ flags_for() {
     # ★★★ b101 client NR (after Opus, on the values the server sends — vibe_nr_side.h) against the server's NR, on off-air IQ
     #     through the real chain: noise removed, warble, peaks, and the LEVEL difference reported. NOT RUN without the IQ
     #     (~/VibeSDR-test-audio/offair-2026-12-02, or VIBE_NR_IQ) or libopus.
+    test-clean-feed)       echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS -lpthread" ;;   # ★★ V12 EXPORT FOR ANALYSIS: the clean tap is pre-NR / notches / hiss / leveller; stops on its own (vibe_clean_feed.h)
     test-nr-client-match)  echo "-O3 -ffp-contract=fast -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS -lpthread" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
@@ -549,7 +550,7 @@ deps_for() {
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
     test-voice-clean|test-voice-nr-linked) echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
-    test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
+    test-clean-feed|test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/binaural_coherence.cpp $VDSP/het_notch.cpp $VDSP/mains_notch.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
                               $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp \
                               $VDSP/iqclean.cpp $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;
     test-config-radios) echo "$SRC/vibeserver_config.cpp" ;;
@@ -890,6 +891,10 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #    (the Servers chip inside each map's Modal, Back, LEAVE SERVER, Other radios) — src/utils/mapExit.ts.
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-map-locked.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ V12 EXPORT FOR ANALYSIS: the shared zip (unzip -t) / PNG / view / text utilities (src/utils/analysisExport.ts) — bundled
+#    with esbuild (extensionless imports), run with node
+if ./node_modules/.bin/esbuild scripts/test-analysis-export.ts --bundle --platform=node --format=esm --log-level=warning --outfile="$OUT/test-analysis-export.mjs" \
+   && node "$OUT/test-analysis-export.mjs"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_map_exit.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …and in the clients: one rule in the web page, the app and the R36S (an older server read from its blocked modes), and
 #    the real web page in headless MUTED Edge: in DAB without asking, no EXIT DAB, "DAB only on this receiver".

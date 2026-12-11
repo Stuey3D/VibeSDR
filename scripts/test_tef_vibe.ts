@@ -9,7 +9,7 @@
  * Run: node --no-warnings scripts/test_tef_vibe.ts
  */
 import {
-  tefReadoutRows, fmdxReadoutRows,
+  tefReadoutRows, fmdxReadoutRows, tefProgUrl, progTextShown, RdsQuality, pctColour,
   isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps, tefAntennas,
 } from '../src/utils/tefVibe.ts';
 
@@ -90,7 +90,7 @@ ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
   const rows = tefReadoutRows(st, rds, 96_300_000);
   const v = (k: string) => rows.find((r) => r.k === k)?.v;
   ok('readout: the web\'s row order', rows.map((r) => r.k).join('|') ===
-    'SIGNAL|MULTIPATH · ULTRASONIC NOISE|IF BANDWIDTH|PI|PS|PTY|TP · TA · M/S|ECC|DI|CLOCK TIME (CT)|BLER|RADIOTEXT|RT+ · NOW PLAYING');
+    'PS|RADIOTEXT|RT+ · NOW PLAYING|SIGNAL|MULTIPATH · ULTRASONIC NOISE|IF BANDWIDTH|PI|PTY|TP · TA · M/S|ECC|DI|CLOCK TIME (CT)|BLER');
   ok('readout: PI hex', v('PI') === 'C363');
   ok('readout: PTY name', v('PTY') === '10 · Pop Music');
   ok('readout: TP TA MS', v('TP · TA · M/S') === 'TP · no TA · Music');
@@ -98,10 +98,13 @@ ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
   ok('readout: BLER', v('BLER') === '5 % of 200 groups');
   ok('readout: IF auto', v('IF BANDWIDTH') === '72 kHz (auto)');
   ok('readout: RT+', v('RT+ · NOW PLAYING') === 'Band \u2014 Song');
-  ok('readout: wide rows', rows.filter((r) => r.wide).map((r) => r.k).join('|') === 'RADIOTEXT|RT+ · NOW PLAYING');
+  ok('readout: wide rows', rows.filter((r) => r.wide).map((r) => r.k).join('|') === 'PS|RADIOTEXT|RT+ · NOW PLAYING');
+  ok('readout: row kinds (the listener\'s colours)', rows.filter((r) => r.kind).map((r) => `${r.k}:${r.kind}`).join('|') === 'PS:ps|RADIOTEXT:np|RT+ · NOW PLAYING:np');
+  ok('readout: the % bars ride the multipath row', JSON.stringify(rows.find((r) => r.k === 'MULTIPATH · ULTRASONIC NOISE')?.pct) === '[4,12]');
+  ok('readout: the RDS SIGNAL meter rides PS', rows[0].rdsq?.groups === 200 && rows[0].rdsq?.bad === 10);
   ok('readout: another frequency\'s RDS never shown', tefReadoutRows(st, rds, 96_600_000).find((r) => r.k === 'PS')?.v === '\u2014');
   ok('readout: AM = signal rows only', tefReadoutRows({ ...st, fm: false }, rds, 96_300_000).length === 3);
-  ok('readout: no level yet', tefReadoutRows({ ...st, level: -99 }, null, 0)[0].v === '\u2014');
+  ok('readout: no level yet', tefReadoutRows({ ...st, level: -99 }, null, 0).find((r) => r.k === 'SIGNAL')?.v === '\u2014');
 }
 
 // ── ★★★ 103-2 the same card on an FM-DX server: its own fields, no TEF-only rows ──
@@ -110,12 +113,32 @@ ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
                tx: { tx: 'Heart East', city: 'Peterborough', itu: 'G', erp: 5, pol: 'h', dist: 46, azi: 110 } };
   const rows = fmdxReadoutRows(st);
   const k = rows.map((r) => r.k).join('|');
-  ok('fmdx readout: its rows', k === 'SIGNAL|STEREO|PI|PS|PTY|TP · TA|TRANSMITTER|ERP · POLARISATION|DISTANCE · BEARING|RADIOTEXT');
+  ok('fmdx readout: its rows', k === 'PS|RADIOTEXT|SIGNAL|STEREO|PI|PTY|TP · TA|TRANSMITTER|ERP · POLARISATION|DISTANCE · BEARING');
   ok('fmdx readout: no TEF-only rows', !/BLER|CLOCK|MULTIPATH|IF BANDWIDTH|DI\b/.test(k));
   ok('fmdx readout: transmitter', rows.find((r) => r.k === 'TRANSMITTER')?.v === 'Heart East · Peterborough (G)');
   ok('fmdx readout: distance', rows.find((r) => r.k === 'DISTANCE · BEARING')?.v === '46 km · 110° (from receiver)');
   ok('fmdx readout: no tx = no tx rows', !fmdxReadoutRows({ ...st, tx: undefined }).some((r) => r.k === 'TRANSMITTER'));
-  ok('fmdx readout: same SIGNAL text as a TEF', rows[0].v === tefReadoutRows(parseTefStatus({ fm: true, level: 40 }), null, 0)[0].v);
+  ok('fmdx readout: same SIGNAL text as a TEF', rows.find((r) => r.k === 'SIGNAL')?.v === tefReadoutRows(parseTefStatus({ fm: true, level: 40 }), null, 0).find((r) => r.k === 'SIGNAL')?.v);
+}
+
+// ── ★★ 12-08 RadioDNS prog on tefRds, the RDS SIGNAL meter ──
+{
+  const r = parseTefRds({ ps: 'BBC R2', pi: 0xC202, prog: { img: 'http://static.bbci.co.uk/x.jpg', text: 'Now: Song' } });
+  ok('prog: parsed', r.prog?.img === 'http://static.bbci.co.uk/x.jpg' && r.prog?.text === 'Now: Song');
+  ok('prog: absent = null', parseTefRds({ ps: 'X' }).prog === null);
+  ok('prog: not a URL = no image', parseTefRds({ prog: { img: 'javascript:alert(1)', text: '' } }).prog === null);
+  ok('prog: https for the BBC', tefProgUrl('http://static.bbci.co.uk/x.jpg') === 'https://static.bbci.co.uk/x.jpg');
+  ok('prog: others untouched', tefProgUrl('http://example.com/x.jpg') === 'http://example.com/x.jpg');
+  ok('prog: same as RT hidden', !progTextShown('Heart  radio', 'heart radio', '') && progTextShown('News at 6', 'Heart', ''));
+  const st = parseTefStatus({ freq: 96_300_000, fm: true, level: 30, pi: 0xC202, piDoubt: 0 });
+  ok('state: prog + piSure carried', tefFmdxState(st, r, 96_300_000, 1).prog?.text === 'Now: Song' && tefFmdxState(st, r, 96_300_000, 1).piSure === true);
+  ok('state: a doubtful PI is not sure', tefFmdxState({ ...st, piDoubt: 2 }, r, 96_300_000, 1).piSure === false);
+  const q = new RdsQuality();
+  q.push(96_300_000, 0, 0, 0);
+  let lit = 0; for (let i = 1; i <= 20; i++) lit = q.push(96_300_000, i * 10, 0, i * 100);
+  ok('rds meter: clean groups = 5 bars', lit === 5);
+  ok('rds meter: retune empties it', q.push(96_400_000, 210, 0, 2200) === 0);
+  ok('pct colours', pctColour(10) === '#3fd45a' && pctColour(30) === '#ffb833' && pctColour(60) === '#ff4a3d');
 }
 
 console.log(`${passes} passed, ${fails} failed`);

@@ -7,7 +7,7 @@
  * half-open split's upper panel from the top edge).
  * Run: node --no-warnings scripts/test_servers_chip.ts   (run-tests.sh does)
  */
-import { chipCollapsed, CHIP_EXPAND_DELAY_MS, DECODER_BOX_Z, SERVERS_TAB_Z, SERVERS_MENU_Z, SDR_SCREEN_LAYERS_BELOW_MENU, type ChipRect } from '../src/utils/serversChipCollapse.ts';
+import { chipCollapsed, chipAutoTucked, SERVERS_CHIP_AUTO_TUCK_MS, CHIP_EXPAND_DELAY_MS, DECODER_BOX_Z, SERVERS_TAB_Z, SERVERS_MENU_Z, SDR_SCREEN_LAYERS_BELOW_MENU, type ChipRect } from '../src/utils/serversChipCollapse.ts';
 
 let fails = 0;
 function ok(cond: boolean, what: string) {
@@ -99,4 +99,9 @@ for (const [name, W, H] of [['iPhone SE', 375, 667], ['SE Display Zoom', 320, 56
 }
 
 if (fails) { console.log(`\nservers chip: ${fails} FAILED`); process.exit(1); }
+// ★★ 12-10 the tuner screen's timed tuck: open on arrival, the tab after ~4 s, never while its menu is open
+ok(SERVERS_CHIP_AUTO_TUCK_MS === 4000, 'auto tuck: ~4 s');
+ok(!chipAutoTucked(0, 3999, false), 'auto tuck: still the full button at 3.9 s');
+ok(chipAutoTucked(0, 4000, false), 'auto tuck: the tab at 4 s');
+ok(!chipAutoTucked(0, 60_000, true), 'auto tuck: never while its menu is open');
 console.log('\nservers chip: all passed');

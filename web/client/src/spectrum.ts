@@ -861,6 +861,8 @@ export interface SpectrumCallbacks {
    *  server left while they were away back? `why` = the refusal, in words. */
   onModeResume?: (kind: WholeKind, ok: boolean, why?: string) => void;
   /** ★ Raw IQ out: the server's answer to iqOut() — where the stream is, or why not. */
+  /** ★★ V12 EXPORT FOR ANALYSIS — the server's word on the clean minute ({type:'cleanrec', on, why|error, codec, nb, tap}). */
+  onCleanRec?: (m: Record<string, unknown>) => void;
   onIqOut?: (m: { on: boolean; rate?: number; host?: string; port?: number; code?: string; token?: string; public?: boolean; full?: boolean; why?: string }) => void;
   /** Somebody said one of the canned phrases. `id` is a phrase id, never text. */
   /** `admin` is what the sender WAS when they said it — the server records it per line, so it
@@ -984,6 +986,10 @@ export class SpectrumClient {
   private lastLocalWatchAt = -Infinity;
   /** ★★★ beta93 true while handling the FIRST hwinfo on the current socket (see the hwinfo case). */
   hwFirst = false;
+  /** ★★ V12 EXPORT FOR ANALYSIS: this server sends a clean minute (hwinfo cleanRec) — and the last hwinfo, whose DSP
+   *  switches the export's text file lists. */
+  cleanRecOk = false;
+  lastHw: Record<string, unknown> | null = null;
   private hwSeenWs: WebSocket | null = null;
   /** ★★★ beta93 THIS LISTENER SWITCHED VFO B OFF and the server has not yet said B is gone (Stuart 2026-11-24, during the NR
    *  echo storm: "could NOT switch VFO B off" — the toggle stayed ON). The off went out with no echo window of its own, so
@@ -2023,6 +2029,9 @@ export class SpectrumClient {
       case 'scanact':
         this.cb.onScanAct?.(msg.data);
         break;
+      case 'cleanrec':   // ★★ V12 EXPORT FOR ANALYSIS (a message type means a CASE)
+        this.cb.onCleanRec?.(msg);
+        break;
       case 'iqout':
         this.cb.onIqOut?.({ on: Number(msg.on) === 1, rate: Number(msg.rate) || undefined, host: typeof msg.host === 'string' ? msg.host : undefined,
                             port: Number(msg.port) || undefined, code: typeof msg.code === 'string' ? msg.code : undefined,
@@ -2044,6 +2053,8 @@ export class SpectrumClient {
          *  blew the account's Workers limit (134k requests from one page in 20 min). */
         this.hwFirst = this.hwSeenWs !== this.ws;
         this.hwSeenWs = this.ws;
+        this.cleanRecOk = msg.cleanRec === true;   // ★★ V12 EXPORT FOR ANALYSIS
+        this.lastHw = msg;
         this.cb.onDcSpike?.(Number(msg.dcHz) || 0, Number(msg.rfCentre) || 0);   // ★ V12 beta25 — absent dcHz = no spike to show
         this.cb.onDabScanOk?.(msg.dabScan === true);   // ★ absent (an older server, a shared radio) = no SCAN key
         this.cb.onAfc?.(msg.afc && typeof msg.afc === 'object' ? (msg.afc as AfcState) : null);   // ★★ V12 auto-PPM

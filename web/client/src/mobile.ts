@@ -105,6 +105,8 @@ export type MobileDeps = {
   /** ★★ V12 beta25: true while FREE tuning shows the red "DC Spike" label on screen — the mode picker then offers a
    *  "WHAT IS THE DC SPIKE?" key with a short explanation for listeners. Absent / false = no key. */
   dcSpikeOnScreen?: () => boolean;
+  /** ★★ V12 EXPORT FOR ANALYSIS (analysisExport.ts): the key beside SIGNAL ID WIKI — drawn only while ok(). */
+  exportAnalysis?: { ok: () => boolean; start: () => void };
   /** ★ The one decoder left when the owner has blocked all the others (and the spots) — drawn
    *  here in place of DECODERS… so a single button does not hide behind a door. See main.ts. */
   soleDecoder: () => { id: string; label: string; on: boolean; press: () => void } | null;
@@ -523,7 +525,22 @@ export function initMobileControls(deps: MobileDeps) {
     wiki.textContent = 'SIGNAL ID WIKI ↗';
     wiki.dataset.askok = '';
     wiki.title = 'Not sure what a signal is? Search the Signal Identification Wiki';
-    menu.appendChild(wiki);
+    /* ★★ V12 EXPORT FOR ANALYSIS beside it (Stuart 12-11): a clean minute of this signal, a picture of the view and the
+     *  settings, in one .zip to hand to an AI assistant. Only where the server can send the clean copy. */
+    const ex = deps.exportAnalysis;
+    if (ex && ex.ok()) {
+      const wikiPair = document.createElement('div');
+      wikiPair.className = 'mModePair';
+      const exKey = document.createElement('button');
+      exKey.className = 'mModeClose';
+      exKey.id = 'mModeExport';
+      exKey.textContent = 'EXPORT FOR ANALYSIS';
+      exKey.dataset.askok = '';   // ★ records this listener's own copy — the radio is not touched
+      exKey.title = 'Record a clean minute of this signal (before noise reduction and notches) with a picture of the view and the settings, in a .zip to give an AI assistant';
+      exKey.onclick = () => { close(); ex.start(); };
+      wikiPair.append(wiki, exKey);
+      menu.appendChild(wikiPair);
+    } else menu.appendChild(wiki);
     /* ★★ V12 (2026-10-29) QRZ.COM ↗ — the callsign lookup, a plain link in a new tab as the wiki is (nothing fetched or
      *  stored); every spotted or decoded callsign in the lists opens its own page the same way (qrzLink.ts). Beside it
      *  CW TERMS GUIDE — the ham-CW vocabulary the PLAIN key reads from, searchable (cwGuide.ts). The app has the same pair. */

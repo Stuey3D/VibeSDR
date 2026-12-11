@@ -533,6 +533,19 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
         VibeClientNr.enabled = enabled
     }
 
+    /** ★★ 12-10 NR on an FM-DX server's audio, run on the phone (VibeFmdxNr.kt — iOS: VibePowerModule.setFmdxNr). */
+    @ReactMethod
+    fun setFmdxNr(on: Boolean, strength: Double, adaptive: Boolean) {
+        val st = strength.toFloat().coerceIn(0f, 2f)
+        if (on && !VibeFmdxNr.on) VibeFmdxNr.resetWanted = true
+        VibeFmdxNr.strength = st; VibeFmdxNr.auto = adaptive; VibeFmdxNr.on = on && st > 0f
+    }
+    @ReactMethod
+    fun setFmdxNrSnr(db: Double) { VibeFmdxNr.snrDb = db.toFloat() }
+    /** ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser on / off (VibeAudioAnalyser.kt). */
+    @ReactMethod
+    fun setAudioAnalyser(on: Boolean) { VibeAudioAnalyser.on = on }
+
     /** ★★ b101 AGC NEW / OLD on a VibeServer shared tuner: apply the shelf the server sends with each frame (VibeClientNr). */
     @ReactMethod
     fun setVibeClientHiss(on: Boolean) { VibeClientNr.hissOn = on }
@@ -613,17 +626,17 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startVfoRecording(vfo: Double, frequency: Double, mode: String, promise: Promise) {
         val v = vfo.toInt()
-        if (v !in 0..1) { promise.reject("vfo", "No such VFO"); return }
+        if (v !in 0..2) { promise.reject("vfo", "No such VFO"); return }   // ★★ V12 2 = EXPORT FOR ANALYSIS's clean minute
         VfoTrack.tracks[v].start(reactApplicationContext.filesDir, frequency, mode, promise)
     }
     @ReactMethod
     fun stopVfoRecording(vfo: Double, promise: Promise) {
         val v = vfo.toInt()
-        if (v !in 0..1) { promise.resolve(null); return }
+        if (v !in 0..2) { promise.resolve(null); return }
         VfoTrack.tracks[v].stop(promise)
     }
     @ReactMethod
-    fun setVfoRecordBuffer(seconds: Double) { for (t in VfoTrack.tracks) t.setBuffer(seconds.toInt()) }
+    fun setVfoRecordBuffer(seconds: Double) { for (t in VfoTrack.tracks.take(2)) t.setBuffer(seconds.toInt()) }   // ★ never the clean track: its minute is always fresh
     @ReactMethod
     fun clearVfoRecordBuffer(vfo: Double) { val v = vfo.toInt(); if (v in 0..1) VfoTrack.tracks[v].clearBuffer() }
 

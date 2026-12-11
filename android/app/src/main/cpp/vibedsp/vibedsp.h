@@ -3632,6 +3632,13 @@ public:
         // float audio at exactly outRate Hz. channels=1 -> mono (length frames);
         // channels=2 -> interleaved L,R (length 2*frames). WFM stereo uses 2.
         void (*audio)(void* ctx, const float* pcm, int frames, int channels, int outRate) = nullptr;
+        /** ★★ V12 EXPORT FOR ANALYSIS — THE CLEAN TAP (setCleanTap): the same block as `audio`, at the same rate and channel
+         *  count, taken AFTER the demodulator, the AGC and the resampler and BEFORE every listener treatment this pipeline
+         *  applies (whistle notch, ELECTRIC NOTCH, hiss ease, Binaural coherence / width, loudness leveller). The host's
+         *  NR, LMS notch and squelch come after `audio`, so they are not in it either. Fires just before `audio`, on the same
+         *  thread, only while setCleanTap(true). ★ NOT before the NOISE BLANKER: that acts on the channel IQ, before the
+         *  demodulator (demodTail_), so a blanked block is blanked here too. */
+        void (*clean)(void* ctx, const float* pcm, int frames, int channels, int outRate) = nullptr;
         // Optional: WFM RDS programme-service name (8 chars) + station PI code.
         void (*rdsPs)(void* ctx, uint16_t pi, const char* ps8) = nullptr;
         // Optional: WFM RDS RadioText (up to 64 chars).
@@ -4277,6 +4284,10 @@ public:
      *  (setHissEaseHold). After the whistle notch, before the hiss ease and any NR. Read at the next block. */
     void setMainsNotch(bool on, int gridHz) { mainsGrid_.store(gridHz == 60 ? 60 : 50, std::memory_order_relaxed); mainsOn_.store(on, std::memory_order_relaxed); }
     bool mainsNotch() const { return mainsOn_.load(std::memory_order_relaxed); }
+    /** ★★ V12 EXPORT FOR ANALYSIS: Callbacks::clean fires while on (one copy of the block on the AM-stereo path, nothing
+     *  extra on the others). Off by default — off costs one relaxed load per block. Read at the next block. */
+    void setCleanTap(bool on) { cleanTap_.store(on, std::memory_order_relaxed); }
+    bool cleanTap() const { return cleanTap_.load(std::memory_order_relaxed); }
     int mainsNotchGrid() const { return mainsGrid_.load(std::memory_order_relaxed); }
     /** Harmonics being subtracted now (0 = none). */
     int mainsNotchActive() const { return mainsActive_.load(std::memory_order_relaxed); }
@@ -4618,6 +4629,9 @@ private:
     std::unique_ptr<HetNotch, HetNotchDel> hetP_;        // ★★ b102 the binaural pair's own (setBinauralPair)
     std::unique_ptr<MainsNotch, MainsNotchDel> mainsP_;
     std::atomic<bool> mainsOn_{false}, mainsRetune_{false};
+    std::atomic<bool> cleanTap_{false};   // ★★ V12 EXPORT FOR ANALYSIS (setCleanTap)
+    std::vector<float> cleanIlv_;         // the AM-stereo path's interleaved clean block (demod thread only)
+    void cleanOut_(const float* l, const float* r, int n);
     std::atomic<int> mainsGrid_{50}, mainsActive_{0};
     bool mainsLive_ = false;
     int mainsRate_ = 0;

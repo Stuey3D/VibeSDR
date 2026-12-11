@@ -27,6 +27,9 @@ export interface TefRds {
   rtpTitle: string; rtpArtist: string;
   /** ★★★ 103-2 the web's readout fields: PTYN, music/speech, DI, clock time (minutes since UTC midnight + half-hour offset), Long PS. */
   ptyn: string; ms: number; di: number; ctMin: number; ctOff: number; longPs: string;
+  /** ★★ 12-08 RadioDNS programme info the server follows for this PI (vibeserver/radiovis.h) — `"prog":{img,text}` on
+   *  tefRds only while there is something; null otherwise (the web's lazy/tefRadioVis.ts reads the same). */
+  prog: { img: string; text: string } | null;
 }
 export interface HzRange { lo: number; hi: number }
 
@@ -87,7 +90,27 @@ export function parseTefRds(m: Record<string, unknown>): TefRds {
     rtpTitle: str(m, 'rtpTitle', 64), rtpArtist: str(m, 'rtpArtist', 64),
     ptyn: str(m, 'ptyn', 8), ms: num(m, 'ms', -1), di: num(m, 'di', -1), ctMin: num(m, 'ctMin', -1), ctOff: num(m, 'ctOff', 0),
     longPs: str(m, 'longPs', 32),
+    prog: parseProg(m.prog),
   };
+}
+/** The `prog` object: an https / http image URL and a line of text, both untrusted. */
+function parseProg(p: unknown): { img: string; text: string } | null {
+  const o = p as { img?: unknown; text?: unknown } | null;
+  if (!o || typeof o !== 'object') return null;
+  const img = typeof o.img === 'string' && /^https?:\/\/[^\s]{4,500}$/i.test(o.img) ? o.img : '';
+  const text = typeof o.text === 'string' ? o.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200) : '';
+  return img || text ? { img, text } : null;
+}
+/** Hosts measured (2026-12-08) to serve the same image over https — the web's tefProgUrl. */
+const HTTPS_OK = /(^|\.)(bbci\.co\.uk|bbc\.co\.uk|musicradio\.com)$/i;
+export function tefProgUrl(u: string): string {
+  const m = /^http:\/\/([^/:?#]+)(.*)$/i.exec(u);
+  return m && HTTPS_OK.test(m[1]) ? 'https://' + m[1] + m[2] : u;
+}
+/** ★★ 12-08 the RadioDNS NOW row repeats nothing: hidden when the text IS the radiotext or RT+ line (case, spacing aside). */
+export function progTextShown(text: string, rt: string, rtPlus: string): boolean {
+  const n = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+  return !!n(text) && n(text) !== n(rt) && n(text) !== n(rtPlus);
 }
 
 const piHex = (pi: number) => (pi >= 0 && pi <= 0xffff ? pi.toString(16).toUpperCase().padStart(4, '0') : '');
@@ -113,17 +136,22 @@ export function tefFmdxState(st: TefStatus, rds: TefRds | null, rdsFreq: number,
     countryIso: iso && pi ? (iso(r && r.ecc > 0 ? r.ecc : undefined, pi) || undefined) : undefined,
     eq: st.eq, ims: st.ims, ant: st.antenna,
     mono: st.mono,
+    bwKhz: st.bwKhz > 0 ? st.bwKhz : undefined,
+    piSure: st.fm && st.pi >= 0 && st.piDoubt <= 0,
+    prog: r?.prog ?? null,
   };
 }
 
 /** The receiver's stations (GET /bookmarks — learned from RDS by the server, and the owner's) as dial names: FM only, as
  *  the web's tefUi knownStations takes them. */
-export function serverDialFrom(list: Array<{ frequency: number; name: string; mode?: string; pi?: number }>): DialStation[] {
+export function serverDialFrom(list: Array<{ frequency: number; name: string; mode?: string; pi?: number; manual?: boolean }>): DialStation[] {
   const out = new Map<number, DialStation>();
   for (const b of list) {
     if (!b || !(b.frequency >= 64e6 && b.frequency <= 108e6) || !b.name || (b.mode ?? 'wfm') !== 'wfm') continue;
     const hz = Math.round(b.frequency / 1e4) * 1e4;
-    out.set(hz, { freqHz: hz, name: b.name.trim(), pi: typeof b.pi === 'number' && b.pi >= 0 ? piHex(b.pi) : undefined });
+    out.set(hz, { freqHz: hz, name: b.name.trim(), pi: typeof b.pi === 'number' && b.pi >= 0 ? piHex(b.pi) : undefined,
+                  // ★ 12-10 the dial's source icon: the owner's saved one (SERVER) or learnt from RDS
+                  ...(typeof b.manual === 'boolean' ? { manual: b.manual } : {}) });
   }
   return [...out.values()].sort((a, b) => a.freqHz - b.freqHz);
 }
@@ -162,19 +190,35 @@ function sText(db: number): string {   // ★ the web's tefUi.ts sText, exactly
   if (db >= 1) return `S9+${Math.round(db)}`;
   return `S${Math.max(0, Math.min(9, Math.round(9 + db / 6)))}`;
 }
-export interface TefReadoutRow { k: string; v: string; wide?: boolean }
+/** ★★ 12-10 a row's KIND picks its colour (the listener's STATION NAME / NOW PLAYING / RDS STATS colours — tefLook.ts):
+ *  'ps' the station name (drawn big, the RDS SIGNAL meter beside its key), 'np' now-playing, else a stat. `pct` = the
+ *  two quality figures that get a green / amber / red bar each; `rdsq` = what the RDS SIGNAL meter reads. */
+export interface TefReadoutRow {
+  k: string; v: string; wide?: boolean; kind?: 'ps' | 'np';
+  pct?: [number, number];
+  rdsq?: { freq: number; groups: number; bad: number };
+}
+/** ★★ 12-08 the web's order (tefUi renderRds — Stuart: "the STATION NAME and its RADIOTEXT together at the top, the name
+ *  bigger and bolder — a radio's display; the technical rows follow"). Long PS / RT+ sit with them. */
 export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq: number): TefReadoutRow[] {
   if (!st) return [];
   const out: TefReadoutRow[] = [];
-  const add = (k: string, v: string, wide = false) => out.push({ k, v: v || '\u2014', ...(wide ? { wide } : {}) });
+  const add = (k: string, v: string, wide = false, extra?: Partial<TefReadoutRow>) =>
+    out.push({ k, v: v || '\u2014', ...(wide ? { wide } : {}), ...(extra ?? {}) });
+  const r = st.fm && rds && rdsFreq === st.freq ? rds : null;   // ★ never another frequency's RDS
+  if (st.fm) {
+    add('PS', r?.ps ?? '', true, { kind: 'ps', rdsq: { freq: st.freq, groups: st.groups, bad: st.groupsBad } });
+    add('RADIOTEXT', r?.rt ?? '', true, { kind: 'np' });
+    if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' \u2014 ' : ''}${r.rtpTitle}`, true, { kind: 'np' });
+    if (r && r.longPs) add('LONG PS', r.longPs, true, { kind: 'np' });
+  }
   const known = st.level > -90;
   add('SIGNAL', known ? `${sText(tefSDbOverS9(st.level, st.fm))} · ${tefDbm(st.level).toFixed(1)} dBm · ${st.level.toFixed(1)} dBf · ${(st.level - 10.875).toFixed(1)} dBµV` : '');
-  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '');
+  add(st.fm ? 'MULTIPATH · ULTRASONIC NOISE' : 'CO-CHANNEL · NOISE', st.wam >= 0 ? `${st.wam} % · ${st.usn} %` : '', false,
+      st.wam >= 0 ? { pct: [st.wam, Math.max(0, st.usn)] } : undefined);
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${st.bwKhz} kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return out;
-  const r = rds && rdsFreq === st.freq ? rds : null;   // ★ never another frequency's RDS
   add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(Math.min(3, st.piDoubt)) : '') : '');
-  add('PS', r?.ps ?? '');
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
   add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '\u2014'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '\u2014'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '\u2014'}` : '');
   add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
@@ -184,11 +228,29 @@ export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq
     add('CLOCK TIME (CT)', `${hh}:${mm} ${r.ctOff === 0 ? 'UTC' : `UTC${r.ctOff > 0 ? '+' : '\u2212'}${Math.abs(r.ctOff) / 2}`}`);
   } else add('CLOCK TIME (CT)', st.groups ? 'waiting… (sent once a minute)' : '');
   add('BLER', st.groups ? `${Math.round((100 * st.groupsBad) / st.groups)} % of ${st.groups} groups` : '');
-  add('RADIOTEXT', r?.rt ?? '', true);
-  if (r && (r.rtpTitle || r.rtpArtist)) add('RT+ · NOW PLAYING', `${r.rtpArtist}${r.rtpArtist && r.rtpTitle ? ' \u2014 ' : ''}${r.rtpTitle}`, true);
-  if (r && r.longPs) add('LONG PS', r.longPs, true);
   return out;
 }
+
+/** ★★ 12-08 THE RDS SIGNAL METER a TEF radio's display has (the web's tefRdsMeter): the RECENT good-block share as 0–5
+ *  phone bars, red / amber / green; it empties when RDS stops and starts again on a retune. One per screen. */
+export class RdsQuality {
+  private f = 0; private g = 0; private b = 0; private q = 0; private t = 0;
+  /** Feed the latest (freq, groups, bad); returns the bars lit, 0–5. */
+  push(freq: number, groups: number, bad: number, nowMs: number): number {
+    const dG = groups - this.g;
+    if (freq !== this.f || dG < 0) this.q = 0;
+    else if (dG > 0) this.q += (1 - (bad - this.b) / dG - this.q) * 0.35;
+    else if (nowMs - this.t > 2500) this.q *= 0.5;
+    if (dG || freq !== this.f) this.t = nowMs;
+    this.f = freq; this.g = groups; this.b = bad;
+    const q = Math.max(0, Math.min(1, this.q));
+    return q < 0.05 ? 0 : Math.max(1, Math.round(q * 5));
+  }
+}
+/** The % bars' colour (the web's tefPctBars): green to 15 %, amber to 40 %, red above. */
+export function pctColour(p: number): string { return p <= 15 ? '#3fd45a' : p <= 40 ? '#ffb833' : '#ff4a3d'; }
+/** The RDS SIGNAL bars' colour: 1 red, 2–3 amber, 4–5 green. */
+export function rdsqColour(lit: number): string { return lit >= 4 ? '#3fd45a' : lit >= 2 ? '#ffb833' : '#ff4a3d'; }
 
 /* ★★★ 103-2 THE SAME READOUT FOR AN FM-DX SERVER (Stuart 12-07: "make the layout the same between FM-DX and VibeServer TEF
  *  just with different fields in the Advanced RDS"). Only what an FM-DX /text frame carries — its transmitter database
@@ -201,12 +263,15 @@ export interface FmdxReadoutIn {
 export function fmdxReadoutRows(st: FmdxReadoutIn | null): TefReadoutRow[] {
   if (!st) return [];
   const out: TefReadoutRow[] = [];
-  const add = (k: string, v: string, wide = false) => out.push({ k, v: v || '\u2014', ...(wide ? { wide } : {}) });
+  const add = (k: string, v: string, wide = false, kind?: 'ps' | 'np') =>
+    out.push({ k, v: v || '\u2014', ...(wide ? { wide } : {}), ...(kind ? { kind } : {}) });
   const known = Number.isFinite(st.sig) && st.sig > -90;
+  // ★★ 12-10 the TEF layout's order (Stuart: TEF layout tweaks onto the FM-DX screen) — the name and radiotext first
+  add('PS', st.ps, true, 'ps');
+  add('RADIOTEXT', st.rt, true, 'np');
   add('SIGNAL', known ? `${sText(tefSDbOverS9(st.sig, true))} · ${tefDbm(st.sig).toFixed(1)} dBm · ${st.sig.toFixed(1)} dBf · ${(st.sig - 10.875).toFixed(1)} dBµV` : '');
   add('STEREO', st.stereo ? 'Stereo' : 'Mono');
   add('PI', st.pi);
-  add('PS', st.ps);
   add('PTY', st.pi && st.pty >= 0 ? `${st.pty} · ${PTY_EU[st.pty] ?? ''}` : '');
   add('TP · TA', st.pi ? `${st.tp ? 'TP' : 'no TP'} · ${st.ta ? 'TA' : 'no TA'}` : '');
   const t = st.tx;
@@ -216,6 +281,5 @@ export function fmdxReadoutRows(st: FmdxReadoutIn | null): TefReadoutRow[] {
     const db = [Number.isFinite(t.dist as number) ? `${t.dist} km` : '', Number.isFinite(t.azi as number) ? `${t.azi}°` : ''].filter(Boolean).join(' · ');
     add('DISTANCE · BEARING', db ? `${db} (from receiver)` : '');
   }
-  add('RADIOTEXT', st.rt, true);
   return out;
 }

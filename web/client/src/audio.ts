@@ -2928,9 +2928,12 @@ export class AudioPlayer {
    *    desyncs halfway through. */
   /** ★★ V12 PER-VFO RECORDING — VFO A's and VFO B's own tracks (VfoTrack), fed by format-5 frames. */
   readonly vfo: [VfoTrack, VfoTrack] = [new VfoTrack(), new VfoTrack()];
+  /** ★★ V12 EXPORT FOR ANALYSIS — the server's clean minute (format 5, tag 2: vibe_clean_feed.h). Never played. */
+  readonly cleanTrack = new VfoTrack();
   private _vfoFeed(buf: ArrayBuffer) {
     const v = buf.byteLength >= 8 ? new Uint8Array(buf, 6, 1)[0] : -1;
     if (v === 0 || v === 1) this.vfo[v].feed(buf);
+    else if (v === 2) this.cleanTrack.feed(buf);
   }
   private _recordPcm(pcm: Int16Array, ch: number) {
     if (!this.rec && !this.rb) return;

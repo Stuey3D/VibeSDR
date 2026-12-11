@@ -51,7 +51,9 @@ type Props = {
   isDefault: boolean;
   onBack: () => void;
   onToggleFavourite: () => void;
-  onSetDefault: () => void;
+  /** ★ 12-10 optional: absent = no row (the FM-DX screen — an FM-DX server cannot be re-opened as the default: it is not
+   *  sniffable, connectFav would open it as the wrong kind of server). */
+  onSetDefault?: () => void;
   /** Network receivers favourite from here; local USB/RTL-TCP favourite via the
    *  picker, so the row is hidden (parent passes false). */
   canFavourite?: boolean;
@@ -194,7 +196,7 @@ export default function ServersChip({
     add('header', onHeader);
     if (onOtherRadios) add('radios', onOtherRadiosRow);
     if (canFavourite) add('fav', onToggleFavourite);
-    add('default', onSetDefault);
+    if (onSetDefault) add('default', onSetDefault);
     if (onRefresh) add('refresh', onRefreshRow);
     if (onListenSecond) add('second', onSecondRow);
     if (onStopOther) add('stopOther', onStopOtherRow);
@@ -296,12 +298,14 @@ export default function ServersChip({
               </Pressable>
             )}
 
+            {onSetDefault && (
             <Pressable onPress={onSetDefault} style={[styles.row, rowFocus(at.default)]}
               accessibilityRole="button"
               accessibilityLabel={isDefault ? 'Clear default server' : 'Set as default server'}>
               <Text style={[styles.rowGlyph, { color: amber, fontFamily: font }]}>{isDefault ? '★' : '☆'}</Text>
               <Text style={[styles.rowText, { color: amber, fontFamily: font }]}>{isDefault ? 'Clear default' : 'Set as default'}</Text>
             </Pressable>
+            )}
 
             {/* ★ Connection Refresh — below a separator: the rows above change how the app keeps
                 this server, this one acts on the connection itself. Two lines, because a row that

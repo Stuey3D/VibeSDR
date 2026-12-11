@@ -269,7 +269,7 @@ import { NavCard, CardKey } from '../components/NavCard';
 import { bookmarkDefaultName } from '../utils/bookmarkName';
 import { serverEditQuery, serverEditError, serverLeftOldRow, applyPersonalEdit, type BookmarkEditValue } from '../utils/bookmarkEdit';
 import { usePadField } from '../components/ControllerKeyboard';
-import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addDigitListener, injectKey, setHwExtension } from '../utils/hardwareKeys';
+import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addPadFineListener, addDigitListener, injectKey, setHwExtension } from '../utils/hardwareKeys';
 import { appControllers, openControllersCard } from '../services/appControllers';   // ★★★ beta98 MIDI controllers
 import MenuSheet, { type DspFilterDesc } from '../components/MenuSheet';
 import ServersChip from '../components/ServersChip';
@@ -282,6 +282,8 @@ import { canListenSecond, dualHolds, dualSupported, dualTransport, foregroundEnd
 import { audioKindOf, cardMode, cardStation, dualEligible, pairingStart, radioKeyOf, sideName } from '../services/dualMix';
 import { useCoachmarkTour, tourRef } from '../components/Coachmark';
 import AudioPlayer, { VibePowerModule, setNativeQuiet } from '../components/AudioPlayer';
+import AnalysisExportPanel from '../components/AnalysisExportPanel';   // ★★ V12 EXPORT FOR ANALYSIS
+import { useAnalysisExport } from '../hooks/useAnalysisExport';
 import LocalAudioPlayer, { reviveLocalAudio } from '../components/LocalAudioPlayer';
 import { connectionRefreshPlan, canRefreshConnection, restartAudioOnRegister } from '../services/connectionRefresh';
 import LocalHardwarePanel from '../components/LocalHardwarePanel';
@@ -4449,6 +4451,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★★ Phase 2: the audio / DSP / filter / gain / recording / bookmark actions too — read at call time, never captured
   const ctlFns = useRef({ onVfoStep: (_d: -1 | 1) => {}, onZoomStep: (_d: -1 | 1) => {}, onMode: (_m: SDRMode) => {}, onVfoSwap: () => {},
                           askGate: (): boolean => false, onMenuOpen: () => {}, onFreqOpen: () => {}, abOn: (): boolean => false,
+                          fineOffered: (): boolean => false, fineOn: (): boolean => false, setFine: (_on: boolean) => {},
                           status: () => ({ frequency: 0, mode: '' as string, bwLo: 0, bwHi: 0 }),
                           sqlNorm: (): number => -1, onSquelch: (_v: number) => {},
                           nrMode: (): 'off' | 'nr' => 'off', onNrMode: (_m: 'off' | 'nr') => {},
@@ -4474,6 +4477,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         options: () => modes().map((m) => m.toUpperCase()), get: () => modes().indexOf(F.status().mode),
         set: (i) => { const m = modes()[i]; if (m) F.onMode(m as SDRMode); }, keywords: 'demodulator am fm usb lsb cw' },
       { id: 'vfo:swap', label: 'Swap VFO A / B', category: 'VFO', kind: 'press', available: () => F.abOn(), press: () => F.onVfoSwap(), keywords: 'split ab' },
+      // ★★ 12-11 the FINE key as a button: the tune buttons step a tenth of the step for a few seconds (the web's the same)
+      { id: 'vfo:fine', label: 'FINE tuning (on / off)', category: 'TUNING', kind: 'toggle', available: () => F.fineOffered(),
+        get: () => (F.fineOn() ? 1 : 0), set: (v) => F.setFine(v >= 0.5), keywords: 'fine slow step tenth' },
       { id: 'freq:entry', label: 'Type a frequency', category: 'TUNING', kind: 'press', press: () => F.onFreqOpen(), keywords: 'keypad entry' },
       { id: 'nav:menu', label: 'Open the menu', category: 'NAVIGATION', kind: 'press', press: () => F.onMenuOpen(), keywords: 'settings' },
       { id: 'nav:up', label: 'Highlight up', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowUp') },
@@ -4902,6 +4908,22 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [stepOpen,  setStepOpen]  = useState(false);
   const stepRef = useRef(step);
   useEffect(() => { stepRef.current = step; }, [step]);
+  /* ★★ 12-11 FINE (the web's main.ts fineArm — koosjooste's request, Stuart's design): the key under the tune keys' glyph makes
+   *  them step a TENTH of the step for FINE_MS after the last fine press; the step itself never changes. SELECT on a pad
+   *  toggles it (the guide is MENU's CONTROLLER GUIDE). */
+  const FINE_MS = 5000;
+  const [fineOn, setFineOn] = useState(false);
+  const fineUntilRef = useRef(0);
+  const fineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** ★★ 12-11 Shift held on the keyboard's , . — fine steps for that press only (no timer; the web's kbFine). */
+  const kbFineRef = useRef(false);
+  const fineArm = useCallback((on: boolean) => {
+    fineUntilRef.current = on ? Date.now() + FINE_MS : 0;
+    if (fineTimerRef.current) clearTimeout(fineTimerRef.current);
+    fineTimerRef.current = on ? setTimeout(() => { fineTimerRef.current = null; fineUntilRef.current = 0; setFineOn(false); }, FINE_MS) : null;
+    setFineOn(on);
+  }, []);
+  useEffect(() => () => { if (fineTimerRef.current) clearTimeout(fineTimerRef.current); }, []);
   /* ★★★ beta97 THE SATELLITE VIEW TUNES IN 500 Hz (Stuart, RS-44: "can't manually move the VFO in a linear transponder
    *  window" — the step was still WFM's 100 kHz, so a tap snapped past the signal and out of the passband, ending the lock).
    *  In: 500 Hz, the listener's own step held; a step they choose in the view stands for the rest of the visit; out: theirs
@@ -6007,6 +6029,44 @@ export default function SDRScreen({ route, navigation }: Props) {
       })
       .finally(() => { vfoRecBusy.current[v] = false; });
   }, [vfoTune, stopVfoRec]);
+
+  /* ★★ V12 EXPORT FOR ANALYSIS (Stuart 12-11) — the key beside SIGNAL ID WIKI: a minute of VFO A's signal, a picture of the
+   *  view from the raw rows and the settings, in a .zip for an AI assistant (hooks/useAnalysisExport). A VibeServer that
+   *  says cleanRec sends a clean copy (before NR / notches / squelch) to native record track 2; anything else gets the
+   *  advice and RECORD AS IT IS on the main recorder. */
+  const exportTuneRef = useRef({ status, abInfo }); exportTuneRef.current = { status, abInfo };
+  const exportDspRef = useRef({ nrMode, netNotch, hwNrLevel, hwNotch, kiwiSquelch, hwSquelch });
+  exportDspRef.current = { nrMode, netNotch, hwNrLevel, hwNotch, kiwiSquelch, hwSquelch };
+  const analysisExport = useAnalysisExport({
+    client: () => client.current,
+    tuning: () => {
+      const a = vfoATune(exportTuneRef.current.status as never, exportTuneRef.current.abInfo);
+      return { vfoHz: Number(a.frequency) || 0, mode: String(a.mode || ''), loHz: Number(a.bandwidthLow) || 0, hiHz: Number(a.bandwidthHigh) || 0 };
+    },
+    serverName: () => recServerName,
+    serverKind: () => {
+      const st = String(route.params.serverType ?? '');
+      if (isLocal && !isVibeServer) return 'this device\'s own radio (VibeSDR)';
+      return st === 'vibeserver' || isVibeServer ? 'VibeServer' : st === 'owrx' ? 'OpenWebRX' : isKiwiProtocol(st) ? kiwiFamilyLabel(st)
+           : st === 'ubersdr' || !st ? 'UberSDR' : st;
+    },
+    radioName: () => '',
+    appDsp: () => {
+      const x = exportDspRef.current;
+      const out = [
+        { name: 'Noise reduction', value: isLocal ? (x.hwNrLevel > 0 ? `on (level ${x.hwNrLevel})` : 'off') : (x.nrMode !== 'off' ? 'on' : 'off') },
+        { name: 'Auto notch', value: (isLocal ? x.hwNotch : x.netNotch) ? 'on' : 'off' },
+      ];
+      if (isKiwiProtocol(String(route.params.serverType ?? ''))) out.push({ name: 'Squelch', value: x.kiwiSquelch > -130 ? `${x.kiwiSquelch} dBm` : 'off' });
+      return out;
+    },
+    native: () => VibePowerModule as any,
+    mainRecBusy: () => isRecordingRef.current || recBusy.current,
+    setMainRec: (on: boolean) => { recBusy.current = false; setIsRecording(on); setRecStartedAt(on ? Date.now() : null); },
+    alert: (title: string, text: string) => appAlert(title, text),
+  });
+  const exportRowRef = useRef(analysisExport.onRow); exportRowRef.current = analysisExport.onRow;
+  const exportCleanRef = useRef(analysisExport.onCleanRec); exportCleanRef.current = analysisExport.onCleanRec;
   // ★ What the server sends, and what each track holds — whenever A/B, a recording or the buffer changes
   useEffect(() => {
     const sec = vfoRecMode ? recBufSeconds : 0;
@@ -9999,6 +10059,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (st.nrAuto !== undefined && au !== hwNrAutoRef.current) { hwNrAutoRef.current = au; setHwNrAuto(au); }
         if (st.notch !== undefined && st.notch !== hwNotchRef.current) { hwNotchRef.current = st.notch; setHwNotch(st.notch); }
       },
+      onCleanRec: (m) => { if (!destroyed.current) exportCleanRef.current(m); },   // ★★ V12 EXPORT FOR ANALYSIS
       onBinauralCaps: (caps) => {
         if (destroyed.current) return;
         let shown = caps;
@@ -10426,6 +10487,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (destroyed.current) return;
         // Waterfall/spectrum render imperatively — no React state per frame.
         wfFrameSink.current?.(newBins, s);
+        exportRowRef.current(newBins, s.trueCenterHz ?? s.centerHz, s.trueBwHz ?? s.bwHz);   // ★★ V12 EXPORT FOR ANALYSIS (one ref read while idle)
         // ★★★ beta97 the map drawer's live waterfall (only while it is on screen — one ref read otherwise)
         if (mapWfSink.current) mapWfSink.current({ bins: newBins, centreHz: s.trueCenterHz ?? s.centerHz, spanHz: s.trueBwHz ?? s.bwHz });
         // ★ V12 binaural tuning: the AM/CW/FM offset from this frame (and the dial/source); off = one ref read.
@@ -12190,7 +12252,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (spotsBandOnRef.current && bandSpotsStepRef.current(dir)) return;   // ★ V12 Band spots: the next band
     const c = client.current; if (!c) return;
     if (noTuneNow(c)) return;   // DAB/ADS-B: nothing to tune
-    const s = stepRef.current; if (!(s > 0)) return;
+    const s0 = stepRef.current; if (!(s0 > 0)) return;
+    const keyOn = fineUntilRef.current > Date.now();
+    const fine = (keyOn || kbFineRef.current) && s0 >= 10;   // ★★ 12-11 FINE: a tenth of the step, on its own grid
+    const s = fine ? s0 / 10 : s0;
+    if (fine && keyOn) fineArm(true);   // each press keeps the KEY's FINE on (Shift alone never arms it)
 
     // Accumulate on our OWN running target, not getStatus().frequency — that
     // lags by a round trip while sends are being thinned, and re-basing each step
@@ -12198,7 +12264,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const st = sweepTune.current;
     const now = Date.now();
     if (st.hz == null || now - st.sentAt > 400) st.hz = c.getStatus().frequency;
-    const snapped = stepTarget(st.hz, s, dir, 'dir', String(c.getStatus().mode));
+    const snapped = fine ? Math.round((Math.round(st.hz / s) + dir) * s) : stepTarget(st.hz, s, dir, 'dir', String(c.getStatus().mode));
     const [loHz, hiHz] = tuneBoundsOf(c);
     const hz = Math.max(loHz, Math.min(hiHz, snapped));
     if (hz === st.hz) return;                    // already against the band edge
@@ -12219,7 +12285,18 @@ export default function SDRScreen({ route, navigation }: Props) {
       // Trailing send — the last step of a sweep must always reach the radio.
       st.timer = setTimeout(flush, SWEEP_SEND_MS - (now - st.sentAt));
     }
-  }, [markMove, stepTarget]);
+  }, [markMove, stepTarget, fineArm]);
+  /** ★★ 12-11 FINE is offered only where the tune keys step a FREQUENCY (not DAB / ISM / BAND hops) and a tenth of the step is
+   *  worth stepping (≥ 10 Hz) — no key that does nothing. */
+  const fineOffered = step >= 10 && !dabOn && !ismOn && !spotsBandOn;
+  const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineArm(!(fineUntilRef.current > Date.now())) }), [fineOn, fineArm]);
+  useEffect(() => { if (!fineOffered && fineUntilRef.current) fineArm(false); }, [fineOffered, fineArm]);
+  // ★★ 12-11 SELECT on a pad = FINE (hardwareKeys addPadFineListener — an open guide still closes on it)
+  const fineOfferedRef = useRef(fineOffered); fineOfferedRef.current = fineOffered;
+  useEffect(() => {
+    const l = addPadFineListener(() => { if (fineOfferedRef.current) fineArm(!(fineUntilRef.current > Date.now())); });
+    return () => l.remove();
+  }, [fineArm]);
   // ★ A TAP must move a WHOLE LADDER RUNG. The server snaps binBandwidth to a ladder,
   // so a fractional request is snapped straight back and nothing happens — the symptom
   // was a single tap making the waterfall lurch and return, with only a double tap
@@ -16745,6 +16822,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★★ beta98 the controllers' targets read these at call time (registered once, above)
   ctlFns.current = { onVfoStep, onZoomStep, onMode, onVfoSwap, askGate, onMenuOpen, onFreqOpen,
                      abOn: () => !!abClient()?.abInfo?.()?.on,
+                     // ★★ 12-11 FINE on a controller BUTTON (Stuart: "a midi controller without rotary encoders")
+                     fineOffered: () => fineOfferedRef.current, fineOn: () => fineUntilRef.current > Date.now(),
+                     setFine: (on) => { if (fineOfferedRef.current) fineArm(on); },
                      status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
                      sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
                      nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
@@ -16794,8 +16874,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (e.typing) return;
       // ★ Tune and zoom work from ANYWHERE, panels and the decoder box included — as a pad's do on the web page.
       switch (k) {
-        case 'TuneDown': kb.vfo.press(-1); return true;
-        case 'TuneUp':   kb.vfo.press(1);  return true;
+        case 'TuneDown': kbFineRef.current = !!e.shift; kb.vfo.press(-1); return true;   // ★★ 12-11 Shift = fine
+        case 'TuneUp':   kbFineRef.current = !!e.shift; kb.vfo.press(1);  return true;
         case 'ZoomOut':  kb.zoom.press(-1); return true;
         case 'ZoomIn':   kb.zoom.press(1);  return true;
         default: break;
@@ -16862,7 +16942,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
     const up = addKeyListener('up', (e) => {
       const k = e.key;
-      if (k === 'TuneDown' || k === 'TuneUp') kb.vfo.release();
+      if (k === 'TuneDown' || k === 'TuneUp') { kb.vfo.release(); kbFineRef.current = false; }
       if (k === 'ZoomOut'  || k === 'ZoomIn') kb.zoom.release();
     });
     return () => {
@@ -16929,9 +17009,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★ b101 12-05 (app-rest): the AMATEUR sentence re-read against MapOverlay — MESSAGES (+ LIVE) tab, the station card,
     //    BAND / MODE chips with ALL in MAP CONTROLS; the rest of the card re-checked (AIR & SEA list tabs, LAYERS, MAP) — unchanged.
     { id: 'mode', title: 'Demodulators & decoders',
-      body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
+      body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. At the foot, EXPORT FOR ANALYSIS beside SIGNAL ID WIKI records a minute of the signal you are on, with a picture of the view and your settings, in a .zip to give an AI assistant \u2014 on a VibeServer a clean copy from before noise reduction and the notches; elsewhere it says to turn them off first. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
       target: tourRef('modeBtn') },    { id: 'drum', title: 'Tune with the VFO drum',
-      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
+      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. With the buttons, FINE under the symbol between them steps a tenth of the step (50 Hz on 500 Hz) until a few seconds pass with no tuning — SELECT on a game controller does the same. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
       target: tourRef('vfoDrum') },
     // ★ VFO A/B is NOT in this sheet any more — it moved to the frequency card (the 'freq' card above says so).
     { id: 'step', title: 'Step rate',
@@ -17002,7 +17082,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
     { id: 'keys', title: 'A keyboard or controller drives it all',
-      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT shows a guide to every button, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
+      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT turns FINE tuning on and off, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
       target: tourRef('menuBtn'), illustration: keysMock },
     // ★★ v5, not v4: the two steps above are new in V10 and describe things that
     //    already shipped invisibly. Bumping the key re-runs the tour ONCE for
@@ -18711,6 +18791,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★★ V12 VFO A/B: the A/B key between the tune keys / the A/B key in the drum's window (tap; a hold elsewhere in it too). */
           vfoAB={abOn ? abActive : null}
           onVfoSwap={onVfoSwap}
+          vfoFine={fineOffered ? fineKey : null}
           zoomKeys={zoomKeys}
           onVfoStep={onVfoStep}
           onZoomStep={onZoomStep}
@@ -19649,11 +19730,17 @@ export default function SDRScreen({ route, navigation }: Props) {
       />
       </PanelBoundary>
 
+      {/* ★★ V12 EXPORT FOR ANALYSIS — the advice / countdown / result card (hooks/useAnalysisExport) */}
+      <AnalysisExportPanel phase={analysisExport.phase} onCancel={analysisExport.cancel}
+        onRecordAsIs={analysisExport.recordAsIs} onClose={analysisExport.close} bottom={Math.max(24, insets.bottom + 24)} />
       {/* Mode selector */}
       <PanelBoundary name="Mode selector" onClose={() => setModeSelOpen(false)} resetKey={modeSelOpen}>
       <ModeSelector
         visible={modeSelOpen}
         dcSpikeOnScreen={dcSpikeOnScreen}
+        /* ★★ V12 EXPORT FOR ANALYSIS beside SIGNAL ID WIKI — not in DAB (no passband to describe), not on an Icom (the radio
+         *  demodulates and records nothing here) */
+        onExportAnalysis={!dabOn && !icom && connected ? analysisExport.start : undefined}
         /* ★ V12 the decoder panel opens on this band and dims decoders far from it — the DISPLAY frequency (status is
          *  after the converter: setStatus IS the display, see VibeTuned), so an upconverter user sees HF as HF. */
         dialHz={Number(status.frequency)}

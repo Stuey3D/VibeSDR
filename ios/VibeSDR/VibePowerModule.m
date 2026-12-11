@@ -82,7 +82,10 @@ RCT_EXTERN_METHOD(setNotch:(BOOL)on)
 // ★★★ b101 client NR on a VibeServer shared tuner (src/services/clientNrMode.ts)
 RCT_EXTERN_METHOD(setVibeClientNr:(BOOL)enabled nrOn:(BOOL)nrOn strength:(nonnull NSNumber *)strength adaptive:(BOOL)adaptive notchOn:(BOOL)notchOn)
 RCT_EXTERN_METHOD(setVibeClientMains:(BOOL)on hz:(nonnull NSNumber *)hz)   // ★★★ b103 EN on a TEF's plain audio
-RCT_EXTERN_METHOD(setVibeClientHiss:(BOOL)on)   // ★★ b101 AGC New / Old (the hiss ease) on a shared tuner
+RCT_EXTERN_METHOD(setVibeClientHiss:(BOOL)on)
+RCT_EXTERN_METHOD(setFmdxNr:(BOOL)on strength:(nonnull NSNumber *)strength adaptive:(BOOL)adaptive)   // ★★ 12-10 NR on FM-DX audio, on the phone
+RCT_EXTERN_METHOD(setFmdxNrSnr:(nonnull NSNumber *)db)
+RCT_EXTERN_METHOD(setAudioAnalyser:(BOOL)on)   // ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser   // ★★ b101 AGC New / Old (the hiss ease) on a shared tuner
 RCT_EXTERN_METHOD(setBinaural:(BOOL)on)
 RCT_EXTERN_METHOD(setBinauralSource:(nonnull NSNumber *)source deadHz:(nonnull NSNumber *)deadHz fullHz:(nonnull NSNumber *)fullHz)
 RCT_EXTERN_METHOD(setBinauralOffset:(nonnull NSNumber *)hz valid:(BOOL)valid)

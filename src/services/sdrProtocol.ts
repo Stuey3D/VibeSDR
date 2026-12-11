@@ -474,6 +474,8 @@ export interface SDRCallbacks {
   /** ★★ b101 BINAURAL AM / I/Q — hwinfo's `binaural` (services/binauralModes.ts), THIS listener's. Called only when the
    *  server sends the key: one that never does (older VibeServer, any other backend) draws neither row. */
   onBinauralCaps?: (caps: BinauralCaps) => void;
+  /** ★★ V12 EXPORT FOR ANALYSIS — the server's word on the clean minute ({type:'cleanrec', on, why | error, codec, nb, tap}). */
+  onCleanRec?: (m: Record<string, unknown>) => void;
   /** ★★★ b101 THIS listener's NR (VFO A) and auto notch as the SERVER runs them — hwinfo `nr` / `nrStrength` / `nrAuto` /
    *  `notch` (the web's onDspState). `nrAuto` undefined = a server without Adaptive NR (no button is drawn). */
   onNrState?: (s: { nr: boolean; nrStrength?: number; nrAuto?: boolean; notch?: boolean }) => void;

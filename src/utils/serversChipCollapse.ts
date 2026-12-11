@@ -25,6 +25,17 @@ export function chipCollapsed(chip: ChipRect, overlays: ChipRect[], gap = 12): b
 /** How long nothing must overlap before the full button comes back (ms). */
 export const CHIP_EXPAND_DELAY_MS = 400;
 
+/** ★★ 12-10 THE TUNER SCREEN'S CHIP TUCKS ITSELF (Stuart: on the TEF / FM-DX screens it "STARTS OPEN when the screen opens, so
+ *  users see it, then collapses to its edge tab by itself after a few seconds" — open it would most likely overlap
+ *  something). The full "‹ Servers" button for this long on arrival — and again after its menu closes — then the tab.
+ *  The waterfall screen has no timed tuck (it tucks on overlap: chipCollapsed), so this is the one timer. */
+export const SERVERS_CHIP_AUTO_TUCK_MS = 4000;
+
+/** The timed tuck as a pure step: is the chip tucked `nowMs` after it was last shown (`shownAt`), its menu `open`? */
+export function chipAutoTucked(shownAt: number, nowMs: number, open: boolean): boolean {
+  return !open && nowMs - shownAt >= SERVERS_CHIP_AUTO_TUCK_MS;
+}
+
 /** ★★ LAYERS (Stuart, iPhone 17 Pro Max, DAB BIG: "the BIG DAB box COMPLETELY covers the Servers button" — the chip
  *  showed faded under the station list and could not be reached). A decoder box's wrap sits at DECODER_BOX_Z; the
  *  tucked tab — and the chip's whole layer while tucked — at SERVERS_TAB_Z, above it, with the edge tabs, so the tab is

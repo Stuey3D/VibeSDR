@@ -243,6 +243,9 @@ interface Props {
    *  keys, labelled with the VFO they tune; a press switches. Null/absent = the glyph, exactly as ever. */
   abLetter?: 'A' | 'B' | null;
   onAbPress?: () => void;
+  /** ★★ 12-11 FINE (tune pair only — the web's #mFineKey): a key UNDER the glyph (or the A/B key), half height each, so the
+   *  pair stays labelled; lit while on. Null/absent = no key (where the arrows hop blocks / bands, or the step is < 10 Hz). */
+  fine?: { on: boolean; onPress: () => void } | null;
 }
 
 /** The key legends, drawn in the mockup's 24-unit SVG space: ‹ › for tune, − + for zoom. */
@@ -260,7 +263,7 @@ function legendStrokes(type: TunerKeyType, dir: -1 | 1): IconStroke[] {
 
 export default function TunerKeys({
   type, height, onStep, sweepRate, onSweepStep, width: widthProp = 0, style, disabled = false,
-  landscape = false, centreLabel, centreStrip, lampOff = false, abLetter = null, onAbPress,
+  landscape = false, centreLabel, centreStrip, lampOff = false, abLetter = null, onAbPress, fine = null,
 }: Props) {
   const [measuredW, setMeasuredW] = useState(widthProp);
   const W = widthProp > 0 ? widthProp : measuredW;
@@ -284,9 +287,14 @@ export default function TunerKeys({
 
   const hasLabel = centreLabel != null || centreStrip != null;
   const L = useMemo(() => tunerKeysLayout(W, H, landscape, s.r, hasLabel), [W, H, landscape, s.r, hasLabel]);
+  const fineKey = type === 'vfo' && !!fine;
+  /** ★★ 12-11 the centre column in two rows when FINE shows: the top row (glyph or A/B) and FINE under it. */
+  const rowH = fineKey ? Math.max(12, (L.keyH - 4) / 2) : L.keyH;
+  const glyphCy = fineKey ? L.keyY + rowH / 2 : L.glyphCy;
+  const glyphSz = fineKey ? Math.min(L.glyphSz, rowH * 0.8) : L.glyphSz;
   const glyphPath = useMemo(
-    () => buildGlyphPath(type === 'vfo', L.glyphCx, L.glyphCy, L.glyphSz),
-    [type, L.glyphCx, L.glyphCy, L.glyphSz]);
+    () => buildGlyphPath(type === 'vfo', L.glyphCx, glyphCy, glyphSz),
+    [type, L.glyphCx, glyphCy, glyphSz]);
   const legend = useMemo(() => (lampOff ? LAMP_OFF_LEGEND : {
     color: fp.controls.core, hot: fp.controls.hot, glow: fp.controls.glow, shade: null,
   }), [fp.controls, lampOff]);
@@ -340,9 +348,9 @@ export default function TunerKeys({
       {abKey && (() => {
         const gapX = L.leftX + L.keyW, gapW = L.rightX - gapX;
         const kw = Math.max(22, Math.min(gapW - 6, s.r(40)));
-        const kh = Math.max(20, Math.min(L.keyH, kw * 1.1));
+        const kh = fineKey ? rowH : Math.max(20, Math.min(L.keyH, kw * 1.1));
         return (
-          <View style={{ position: 'absolute', left: gapX + (gapW - kw) / 2, top: L.keyY + (L.keyH - kh) / 2,
+          <View style={{ position: 'absolute', left: gapX + (gapW - kw) / 2, top: fineKey ? L.keyY : L.keyY + (L.keyH - kh) / 2,
                          width: kw, height: kh, opacity: dim }}>
             <DomeKey height={kh} radius={Math.min(TK_SLOT_R, kh / 4)} style={{ width: kw }} disabled={disabled}
               onPress={onAbPress} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
@@ -355,6 +363,33 @@ export default function TunerKeys({
                            ...(lit ? { textShadowColor: fp.controls.glow, textShadowRadius: 4,
                                        textShadowOffset: { width: 0, height: 0 } } : null) }}>
                   {abLetter as string}
+                </DisplayFontText>
+              )}
+            </DomeKey>
+          </View>
+        );
+      })()}
+
+      {/* ── ★★ 12-11 FINE under the glyph / the A/B key: the tune keys step a tenth of the step while it is lit ── */}
+      {fineKey && (() => {
+        const gapX = L.leftX + L.keyW, gapW = L.rightX - gapX;
+        const kw = Math.max(26, Math.min(gapW - 6, s.r(44)));
+        const on = !!fine?.on;
+        return (
+          <View style={{ position: 'absolute', left: gapX + (gapW - kw) / 2, top: L.keyY + rowH + 4,
+                         width: kw, height: rowH, opacity: dim }}>
+            <DomeKey height={rowH} radius={Math.min(TK_SLOT_R, rowH / 4)} style={{ width: kw }} disabled={disabled}
+              onPress={fine!.onPress} hitSlop={{ top: 2, bottom: 6, left: 2, right: 2 }}
+              lightReach={lampOff ? 0 : keyLightReach(4)}
+              accessibilityLabel={on ? 'Fine tuning, on' : 'Fine tuning'}
+              accessibilityHint="The tune keys step a tenth of the step until a few seconds pass with no tuning">
+              {() => (
+                <DisplayFontText keepColor
+                  style={{ color: on ? (fp.controls.hot ?? fp.controls.core) : G(0.6), fontSize: Math.max(8, Math.min(rowH * 0.5, s.r(11))),
+                           fontWeight: '700', letterSpacing: 0.5, includeFontPadding: false,
+                           ...(on && lit ? { textShadowColor: fp.controls.glow, textShadowRadius: 5,
+                                             textShadowOffset: { width: 0, height: 0 } } : null) }}>
+                  FINE
                 </DisplayFontText>
               )}
             </DomeKey>

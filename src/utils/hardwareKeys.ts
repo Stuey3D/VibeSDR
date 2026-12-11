@@ -132,6 +132,18 @@ export function addDigitListener(f: (digit: string) => void): { remove(): void }
   return { remove: () => { digitListeners.delete(f); } };
 }
 
+const fineListeners = new Set<() => void>();
+/** ★★ 12-11 SELECT = FINE tuning (Stuart: "select could be used as the guide is in the menu to access via the Dpad"). The
+ *  receiver screen listens; with nobody listening (another screen) SELECT still opens the guide. */
+export function addPadFineListener(f: () => void): { remove(): void } {
+  ensureNative();
+  fineListeners.add(f);
+  return { remove: () => { fineListeners.delete(f); } };
+}
+/** PadGuide says when it is up, so SELECT can close it (nobody is stuck in the guide) instead of toggling FINE under it. */
+let padGuideShown = false;
+export function setPadGuideShown(on: boolean) { padGuideShown = on; }
+
 const swapVfoListeners = new Set<() => void>();
 /** ★★ V12 VFO A/B: the pad's swap (START tap, △ on a stick pad — padActions). The receiver screen listens. */
 export function addSwapVfoListener(f: () => void): { remove(): void } {
@@ -155,7 +167,10 @@ function runPad(outs: PadOut[]) {
     // ★ Any pad press says a pad is in use — even with a field's cursor up, when the bus below drops the key: that is
     //   how a pad takes over from the system keyboard (the controller keyboard's hand-over).
     if ('kind' in o && o.kind === 'down') inputSource.set('pad');
-    if ('guide' in o) { emitGuide('toggle', o.profile); continue; }
+    if ('guide' in o) {
+      if (!padGuideShown && fineListeners.size > 0) { fineListeners.forEach((f) => { try { f(); } catch { /* a listener's fault */ } }); continue; }
+      emitGuide('toggle', o.profile); continue;
+    }
     if ('notice' in o) { padNoticeListeners.forEach((f) => { try { f(o.notice, o.profile); } catch { /* a listener's fault */ } }); continue; }
     // ★ A pad press while a field has the cursor (the system keyboard, or typing in place): the controller keyboard
     //   takes over that field (usePadField) — except Back, which lets go of the field, one layer, as Escape does.

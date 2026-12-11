@@ -1,0 +1,52 @@
+package com.vibesdr.app
+
+/**
+ * ★★ 12-10 NR ON AN FM-DX SERVER'S AUDIO, ON THIS PHONE (Stuart 12-09 plan item 4) — the twin of VibePowerModule.swift
+ * fmdxNrRun. The server sends MP3 and runs no NR for its listeners; this listener's NR runs here on the decoded PCM (the
+ * MP3 thread, VibeStreamService.drainMp3), LINKED on the two ears so the stereo image is kept. ADAPTIVE follows the SNR JS
+ * works out from the server's signal level (src/utils/fmdxNr.ts — averaged over ~4 s, reset on a retune); VoiceNR's own
+ * glide and dead band on top, so the floor never pumps (feedback_nr_stable_never_pump). Off = not a single call.
+ * Settings from JS (VibeStreamModule.setFmdxNr / setFmdxNrSnr); the DSP state is the MP3 thread's alone.
+ */
+class VibeFmdxNr(private val onLive: (Float) -> Unit) {
+    companion object {
+        @Volatile var on = false
+        @Volatile var strength = 0f
+        @Volatile var auto = false
+        @Volatile var snrDb = -1f
+        @Volatile var resetWanted = false
+    }
+    private var vc: VibeVoiceClean? = null
+    private var rate = 0
+    private var l = FloatArray(0)
+    private var r = FloatArray(0)
+    private var liveAt = 0L
+
+    /** Interleaved int16 in place (1 or 2 channels). */
+    fun process(pcm: ShortArray, ch: Int, sr: Int, nowMs: Long) {
+        if (!on || strength <= 0f || pcm.isEmpty()) { if (vc != null && !on) { vc = null; rate = 0 }; return }
+        if (vc == null || rate != sr) { vc = VibeVoiceClean(sr); rate = sr }
+        val v = vc ?: return
+        if (resetWanted) { resetWanted = false; v.reset() }
+        v.setBroadcastHint(false)   // ★ as on a VibeServer TEF's FM: the AM-band music hint stays off
+        v.setAuto(auto)
+        if (snrDb >= 0f) v.setChannelSnr(snrDb)
+        v.setStrength(strength)
+        val two = ch == 2
+        val n = if (two) pcm.size / 2 else pcm.size
+        if (l.size < n) { l = FloatArray(n); r = FloatArray(n) }
+        if (two) {
+            for (i in 0 until n) { l[i] = pcm[2 * i] / 32768f; r[i] = pcm[2 * i + 1] / 32768f }
+            v.processLinked(l, r, n)
+            for (i in 0 until n) {
+                pcm[2 * i] = (l[i] * 32768f).toInt().coerceIn(-32768, 32767).toShort()
+                pcm[2 * i + 1] = (r[i] * 32768f).toInt().coerceIn(-32768, 32767).toShort()
+            }
+        } else {
+            for (i in 0 until n) l[i] = pcm[i] / 32768f
+            v.process(l, n, false, true)
+            for (i in 0 until n) pcm[i] = (l[i] * 32768f).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        if (auto && nowMs - liveAt >= 500) { liveAt = nowMs; onLive(v.strengthInUse()) }
+    }
+}
