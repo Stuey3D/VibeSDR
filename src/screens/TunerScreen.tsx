@@ -1530,9 +1530,13 @@ export default function TunerScreen({ route, navigation }: Props) {
         label: ant.name, run: () => (backendRef.current as any)?.setAntenna?.(ant.id),
       }));
     }
+    // ★★ 12-11 VIEWS — this server's GALLERY · MAP · DX LOG, in the demodulator menu as on the web (index.html #viewsRow)
+    if (galleryAvail) a.push({ label: 'GALLERY', run: () => { setDemodOpen(false); setGalleryOpen(true); } });
+    if (mapOffer) a.push({ label: 'MAP', run: () => { setDemodOpen(false); openTefMap(); } });
+    if (dxLogAvail) a.push({ label: 'DX LOG', run: () => { setDemodOpen(false); setDxLogOpen(true); } });
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked, galleryAvail, mapOffer, dxLogAvail, openTefMap]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1861,11 +1865,13 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('freqBox') },
     { id: 'mode', title: 'The demodulator menu',
       // ★ b103 a VibeServer TEF whose settings are the owner's draws no menu (tefLocked) — the card says so, not the menu.
-      body: tefLocked
-        ? ((serverInfo?.antennas.length ?? 0) > 1
-          ? 'Tap the mode to choose the antenna. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.'
+      body: (tefLocked
+        ? ((serverInfo?.antennas.length ?? 0) > 1 || serverKeys
+          ? `Tap the mode to open its menu${(serverInfo?.antennas.length ?? 0) > 1 ? ' and choose the antenna' : ''}. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.`
           : 'The mode shows what the receiver is doing. On this VibeServer its stereo, cEQ and iMS settings belong to the owner, so there is no menu to open here.')
-        : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.',
+        : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.')
+        // ★★ 12-11 the server's views moved INTO this menu (as on the web)
+        + (serverKeys ? ` Its VIEWS row opens what this server keeps besides the tuner: ${[galleryAvail && 'GALLERY (what its decoders have received)', mapOffer && 'MAP (its live air and sea map)', dxLogAvail && 'DX LOG (the distant stations it has logged)'].filter(Boolean).join(', ')}.` : ''),
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
       body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
@@ -1878,11 +1884,6 @@ export default function TunerScreen({ route, navigation }: Props) {
     { id: 'chat', title: 'One tuner, shared',
       body: 'Everyone on this server shares one tuner, so tuning moves it for every listener. The SHARED TUNER banner says whether anyone else is listening; if they are, ask in chat before you retune.',
       target: tourRef('chatBtn') },
-    // ★★ b103 only where the keys are drawn (a VibeServer TEF whose server has a gallery, map or DX log).
-    ...(serverKeys ? [{ id: 'serverKeys', title: 'This server’s gallery, map and DX log',
-      body: 'This receiver is on a VibeServer. The keys under the station card open what the server keeps besides this tuner: GALLERY shows what its decoders have received, MAP opens its live air and sea map, and DX LOG lists the distant stations it has logged (only the ones this server has are shown). Noise reduction and the Electric Notch are under the speaker key.',
-      target: tourRef('tefServerKeys'),
-      onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 }] : []),
     { id: 'menu', title: 'Your display',
       body: dxLogAvail
         ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device.'
@@ -2258,29 +2259,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         {/* ★★ 12-10 the web's SERVER box: health and, on a timed receiver, the time left (a VibeServer TEF only) */}
         {!!vt && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
 
-        {/* ★★ b103 THIS SERVER'S GALLERY · MAP · DX LOG — a VibeServer TEF only, each only where the server has it. */}
-        {serverKeys && (
-          <View ref={tourRef('tefServerKeys')} collapsable={false} style={styles.bandRow}>
-            {galleryAvail && (
-              <TouchableOpacity ref={screenNavRef('tefGallery', () => setGalleryOpen(true))} style={styles.bandChip}
-                onPress={() => setGalleryOpen(true)} accessibilityLabel="Open this server's gallery" activeOpacity={0.7}>
-                <Text style={styles.bandChipText}>GALLERY</Text>
-              </TouchableOpacity>
-            )}
-            {!!mapOffer && (
-              <TouchableOpacity ref={screenNavRef('tefMap', openTefMap)} style={styles.bandChip}
-                onPress={openTefMap} accessibilityLabel="Open this server's air and sea map" activeOpacity={0.7}>
-                <Text style={styles.bandChipText}>MAP</Text>
-              </TouchableOpacity>
-            )}
-            {dxLogAvail && (
-              <TouchableOpacity ref={screenNavRef('tefDxLog', () => setDxLogOpen(true))} style={styles.bandChip}
-                onPress={() => setDxLogOpen(true)} accessibilityLabel="Open this server's DX log" activeOpacity={0.7}>
-                <Text style={styles.bandChipText}>DX LOG</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
+        {/* ★★ 12-11 GALLERY · MAP · DX LOG moved to the DEMODULATOR menu's VIEWS row (as the web) — Stuart: here they did not respond */}
         </View>
 
         {!connected && !error && (
@@ -2412,7 +2391,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         onFreqTap={() => setFreqModalOpen(true)}
         /* ★ On MW / SW the sheet holds only the antenna choice — no antennas, no sheet (a mode key that opens an empty
            box is a dead control). */
-        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 ? () => setDemodOpen(true) : undefined}
+        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 || serverKeys ? () => setDemodOpen(true) : undefined}
         chatUnread={chatUnread}
         instanceHost={instanceName ?? 'FM-DX'}
         vfoNoInertia
@@ -2495,6 +2474,28 @@ export default function TunerScreen({ route, navigation }: Props) {
               </View>
             )}
             {/* ★ 12-10 BAND BARS moved to the MENU (DISPLAY — TefLookSheet) with the rest of the listener's colours */}
+            {/* ★★ 12-11 VIEWS (Stuart: GALLERY / DX LOG at the screen's foot did not respond — "move them to the demodulator
+                button to match the web client"): this server's keys, each only where it has it. */}
+            {serverKeys && (() => {
+              const base = demodActions.length - 1 - [galleryAvail, !!mapOffer, dxLogAvail].filter(Boolean).length;
+              const keys: Array<[string, string, () => void]> = [];
+              if (galleryAvail) keys.push(['GALLERY', "Open this server's gallery", () => { setDemodOpen(false); setGalleryOpen(true); }]);
+              if (mapOffer) keys.push(['MAP', "Open this server's air and sea map", () => { setDemodOpen(false); openTefMap(); }]);
+              if (dxLogAvail) keys.push(['DX LOG', "Open this server's DX log", () => { setDemodOpen(false); setDxLogOpen(true); }]);
+              return (
+                <View style={{ marginTop: 6 }}>
+                  <Text style={styles.sheetLabel}>VIEWS</Text>
+                  <View style={styles.antRow}>
+                    {keys.map(([label, a11y, run], i) => (
+                      <TouchableOpacity key={label} accessibilityLabel={a11y} onPress={run}
+                        style={[styles.antBtn, kbInUse && demodIdx === base + i && { borderColor: focusC.ring, borderWidth: 2 }]}>
+                        <Text style={styles.antBtnTxt} numberOfLines={1}>{label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              );
+            })()}
             <TouchableOpacity
               style={[styles.sheetClose,
                       kbInUse && demodIdx === demodActions.length - 1 && { borderColor: focusC.ring, borderWidth: 2 }]}
