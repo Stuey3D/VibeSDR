@@ -450,7 +450,13 @@ function cnrApply(l, r, ch, side) {
   //    instruments kept, the side's hiss cleaned (Stuart 12-09, the Radio 2 ladder). Its level in use is the badge's.
   // 12-09 FM only (AM stereo/binaural: kServerNotch → linked); SDR FM (no 128) −4 dB on G's curve. See clientNr.ts.
   let sideLive = -1;
-  const fmTwo = two && (side.flags & 8) === 0, gSnr = (side.flags & 128) !== 0 ? side.snrDb : side.snrDb - 4;
+    /* ★★★ 12-11 TWO FM NRs (Stuart: "one for the audio only feed of a TEF and another for SDR where we control the demodulation
+     *  and processing ourselves" — the TEF does its own processing first). The TEF keeps the 12-09 tuning (its figure as is).
+     *  An SDR's sig.snr is the RF channel SNR, and FM's capture makes the audio far cleaner than that reads: on the Pi 500
+     *  Radio 1 99.7 reads 7.8 dB and sounds good with NR off ("just a very slight crunch") — the old −4 put it at NR75 of 75.
+     *  So an SDR's figure is put on G's scale: 15 + 2.5·SNR — ≤ 1 dB (a buried station) full slider, 3 dB ≈ NR66, 6.5 dB
+     *  ≈ NR28, 7.8 dB (Radio 1) ≈ NR16, ≥ 9 dB none (G's big-signal fade); Heart (49) none. ONE RULE, TWO READERS. */
+  const fmTwo = two && (side.flags & 8) === 0, gSnr = (side.flags & 128) !== 0 ? side.snrDb : Math.min(60, 15 + 2.5 * Math.max(0, side.snrDb));
   if (fmTwo) { if (plan.nr) sideLive = ex.vnr_side(cnr.h, n, cnr.want.strength, cnr.want.auto ? 1 : 0, gSnr); }
   else if (two) { if (plan.nr) ex.vnr_process_linked(cnr.h, n); }
   else ex.vnr_process(cnr.h, n, plan.nr ? 1 : 0, plan.notch ? 1 : 0);
