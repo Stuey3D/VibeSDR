@@ -62,9 +62,11 @@ const FACE       = '#070806';
 /** The dial's foot line (band label · footnote · key) — the web's FOOT. */
 const FOOT = 26;
 const NUM_Y = 26, SCALE_Y = 34;
-/** The names' face: narrow, so more fit (the web's 'Avenir Next Condensed', …). */
-const FACE_FONT = Platform.select({ ios: 'AvenirNextCondensed-DemiBold', android: 'sans-serif-condensed', default: undefined });
-const TAG_FONT = Platform.select({ ios: 'AvenirNextCondensed-Medium', android: 'sans-serif-condensed', default: undefined });
+/** The names' face: narrow, so more fit (the web's 'Avenir Next Condensed', …). ★ 12-11 THINNER: DemiBold + fontWeight '600'
+ *  on top read heavy and blurred on the Mac at 2–3 ft (Stuart: "the web client reads a lot clearer") — Medium names,
+ *  Regular tags, and no synthetic weight over a named face. */
+const FACE_FONT = Platform.select({ ios: 'AvenirNextCondensed-Medium', android: 'sans-serif-condensed', default: undefined });
+const TAG_FONT = Platform.select({ ios: 'AvenirNextCondensed-Regular', android: 'sans-serif-condensed', default: undefined });
 /** RN cannot measure text before it is drawn: a slightly generous per-character width for the condensed face, so the
  *  rows never overprint (a little extra room is the safe side). */
 const measureName = (t: string) => t.length * 6.6 + 2;
@@ -408,8 +410,8 @@ function SrcIcon({ src, cx, cy, fill }: { src?: string; cx: number; cy: number; 
 const styles = StyleSheet.create({
   wrap: { borderRadius: 14, borderWidth: 1, overflow: 'hidden' },
   fig: { position: 'absolute', width: 60, textAlign: 'center', fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  name: { position: 'absolute', fontSize: 13, fontFamily: FACE_FONT, fontWeight: '600' },
-  tag: { fontSize: 11, fontFamily: TAG_FONT, fontWeight: '500' },
+  name: { position: 'absolute', fontSize: 13, fontFamily: FACE_FONT, fontWeight: Platform.OS === 'ios' ? 'normal' : '500' },
+  tag: { fontSize: 11, fontFamily: TAG_FONT, fontWeight: Platform.OS === 'ios' ? 'normal' : '400' },
   band: { position: 'absolute', textAlign: 'center', fontSize: 20, fontWeight: '700', lineHeight: 24 },
   small: { position: 'absolute', fontSize: 11 },
   // ★ the web's halo: every line of small print on solid black, legible over the brightest bar
