@@ -626,17 +626,17 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startVfoRecording(vfo: Double, frequency: Double, mode: String, promise: Promise) {
         val v = vfo.toInt()
-        if (v !in 0..1) { promise.reject("vfo", "No such VFO"); return }
+        if (v !in 0..2) { promise.reject("vfo", "No such VFO"); return }   // ★★ V12 2 = EXPORT FOR ANALYSIS's clean minute
         VfoTrack.tracks[v].start(reactApplicationContext.filesDir, frequency, mode, promise)
     }
     @ReactMethod
     fun stopVfoRecording(vfo: Double, promise: Promise) {
         val v = vfo.toInt()
-        if (v !in 0..1) { promise.resolve(null); return }
+        if (v !in 0..2) { promise.resolve(null); return }
         VfoTrack.tracks[v].stop(promise)
     }
     @ReactMethod
-    fun setVfoRecordBuffer(seconds: Double) { for (t in VfoTrack.tracks) t.setBuffer(seconds.toInt()) }
+    fun setVfoRecordBuffer(seconds: Double) { for (t in VfoTrack.tracks.take(2)) t.setBuffer(seconds.toInt()) }   // ★ never the clean track: its minute is always fresh
     @ReactMethod
     fun clearVfoRecordBuffer(vfo: Double) { val v = vfo.toInt(); if (v in 0..1) VfoTrack.tracks[v].clearBuffer() }
 

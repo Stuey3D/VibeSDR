@@ -30,7 +30,8 @@ class VfoTrack private constructor(val vfo: Int) {
     companion object {
         private const val TAG = "VfoTrack"
         private const val RATE = 48_000
-        val tracks = arrayOf(VfoTrack(0), VfoTrack(1))
+        /** 0 = VFO A, 1 = VFO B, 2 = ★★ V12 EXPORT FOR ANALYSIS: the server's clean minute (format 5 tag 2 — vibe_clean_feed.h) */
+        val tracks = arrayOf(VfoTrack(0), VfoTrack(1), VfoTrack(2))
     }
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "vibe-vforec$vfo") }
     private val ring = RecordBufferRing()
@@ -43,7 +44,7 @@ class VfoTrack private constructor(val vfo: Int) {
     private var path = ""
     @Volatile private var lastCh = 1
     @Volatile private var recording = false
-    private val name get() = if (vfo == 0) "A" else "B"
+    private val name get() = when (vfo) { 0 -> "A"; 1 -> "B"; else -> "CLEAN" }
 
     /** The socket's reader thread: hand over, nothing more. */
     fun feed(b: ByteArray) {
@@ -132,10 +133,12 @@ class VfoTrack private constructor(val vfo: Int) {
             try {
                 val prefix = if (ring.isOn) ring.snapshot() else emptyList()
                 val prefixSec = prefix.sumOf { it.micros } / 1e6
-                fileCh = if (lastCh == 2 || prefix.any { it.channels == 2 }) 2 else 1
+                // ★★ V12 the clean minute starts before its first frame: a stereo mode (WFM, AM stereo) opens a stereo file
+                val stereoMode = vfo == 2 && mode.uppercase() in setOf("WFM", "AMST")
+                fileCh = if (lastCh == 2 || stereoMode || prefix.any { it.channels == 2 }) 2 else 1
                 val ts = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH-mm-ss", java.util.Locale.US).format(java.util.Date())
                 val mhz = String.format(java.util.Locale.US, "%.4fMHz", freqHz / 1e6)
-                val f = java.io.File(dir, "VibeSDR_${ts}_${mhz}_${mode.uppercase()}_VFO-$name.m4a")
+                val f = java.io.File(dir, (if (vfo == 2) "VibeSDR_${ts}_${mhz}_${mode.uppercase()}_clean.m4a" else "VibeSDR_${ts}_${mhz}_${mode.uppercase()}_VFO-$name.m4a"))
                 val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, RATE, fileCh)
                 fmt.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                 fmt.setInteger(MediaFormat.KEY_BIT_RATE, if (fileCh == 2) 128_000 else 64_000)

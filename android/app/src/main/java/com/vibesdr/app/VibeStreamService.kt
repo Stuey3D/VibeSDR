@@ -1131,7 +1131,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                     // ★★★ V12 PER-VFO RECORDING (format 5): one VFO's own audio — never played; its track decodes and
                     //     writes it on its own thread (VfoTrack.kt)
                     if (format == 5) {
-                        if (b.size > 8) { val v = b[6].toInt() and 0xFF; if (v == 0 || v == 1) VfoTrack.tracks[v].feed(b) }
+                        if (b.size > 8) { val v = b[6].toInt() and 0xFF; if (v in 0..2) VfoTrack.tracks[v].feed(b) }   // ★★ V12 2 = the clean minute (EXPORT FOR ANALYSIS)
                         return
                     }
                     val out: Triple<Int, Int, ShortArray>? = when (format) {

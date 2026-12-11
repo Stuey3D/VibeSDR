@@ -2454,18 +2454,18 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
                                resolver resolve: @escaping RCTPromiseResolveBlock,
                                rejecter reject: @escaping RCTPromiseRejectBlock) {
     let v = vfo.intValue
-    guard v == 0 || v == 1 else { reject("vfo", "No such VFO", nil); return }
+    guard v >= 0 && v <= 2 else { reject("vfo", "No such VFO", nil); return }   // ★★ V12 2 = EXPORT FOR ANALYSIS's clean minute
     VibeVfoTrack.tracks[v].start(freqHz: frequency.intValue, mode: mode as String, resolve: resolve, reject: reject)
   }
   @objc func stopVfoRecording(_ vfo: NSNumber, resolver resolve: @escaping RCTPromiseResolveBlock,
                               rejecter reject: @escaping RCTPromiseRejectBlock) {
     let v = vfo.intValue
-    guard v == 0 || v == 1 else { resolve(nil); return }
+    guard v >= 0 && v <= 2 else { resolve(nil); return }
     VibeVfoTrack.tracks[v].stop(resolve)
   }
   /// The REC BUFFER for both VFOs' own streams (0 = Off). JS sends it while VFO A/B records per VFO.
   @objc func setVfoRecordBuffer(_ seconds: NSNumber) {
-    for t in VibeVfoTrack.tracks { t.setBuffer(seconds.doubleValue) }
+    for t in VibeVfoTrack.tracks.prefix(2) { t.setBuffer(seconds.doubleValue) }   // ★ never the clean track: its minute is always fresh
   }
   @objc func clearVfoRecordBuffer(_ vfo: NSNumber) {
     let v = vfo.intValue
@@ -3251,7 +3251,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if format == 5 {
       guard b.count > 8 else { return }
       let v = Int(b[6])
-      if v == 0 || v == 1 { VibeVfoTrack.tracks[v].feed(b) }
+      if v >= 0 && v <= 2 { VibeVfoTrack.tracks[v].feed(b) }   // ★★ V12 2 = the clean minute (EXPORT FOR ANALYSIS)
       return
     }
     let rate = Int(b[2]) | (Int(b[3]) << 8) | (Int(b[4]) << 16) | (Int(b[5]) << 24)
@@ -5023,7 +5023,9 @@ enum VibeCrashLog {
 /// ★ The file keeps the VFO's channels as they are when it starts — mono stays mono, stereo stays stereo; a change midway
 ///   is folded or doubled to fit (an m4a cannot change its channel count).
 final class VibeVfoTrack {
-  static let tracks = [VibeVfoTrack(0), VibeVfoTrack(1)]
+  /// 0 = VFO A, 1 = VFO B, 2 = ★★ V12 EXPORT FOR ANALYSIS: the server's clean minute (format 5 tag 2 — vibe_clean_feed.h)
+  static let tracks = [VibeVfoTrack(0), VibeVfoTrack(1), VibeVfoTrack(2)]
+  private var label: String { vfo == 0 ? "A" : (vfo == 1 ? "B" : "CLEAN") }
   let vfo: Int
   private let q: DispatchQueue
   private var dec: OpaquePointer?
@@ -5086,7 +5088,7 @@ final class VibeVfoTrack {
       for i in 0..<n { out[0][i] = 0.5 * (l[i] + r[i]) }
     }
     do { try f.write(from: buf) } catch {
-      NSLog("[VibeVfoTrack] VFO %@ write error: %@", vfo == 0 ? "A" : "B", error.localizedDescription)
+      NSLog("[VibeVfoTrack] VFO %@ write error: %@", label, error.localizedDescription)
       file = nil
     }
   }
@@ -5096,10 +5098,13 @@ final class VibeVfoTrack {
       if file != nil { resolve(["path": path, "bufferedSeconds": 0]); return }
       let prefix = ring.isOn ? ring.snapshot() : []
       let prefixSec = ring.isOn ? ring.seconds : 0
-      let ch = prefix.contains(where: { $0.channels == 2 }) || lastCh == 2 ? 2 : 1
+      // ★★ V12 the clean minute starts before its first frame: a stereo mode (WFM, AM stereo) opens a stereo file
+      let stereoMode = vfo == 2 && ["WFM", "AMST"].contains(mode.uppercased())
+      let ch = prefix.contains(where: { $0.channels == 2 }) || lastCh == 2 || stereoMode ? 2 : 1
       let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
       let mhz = String(format: "%.4fMHz", Double(freqHz) / 1e6)
-      let name = "VibeSDR_\(df.string(from: Date()))_\(mhz)_\(mode.uppercased())_VFO-\(vfo == 0 ? "A" : "B").m4a"
+      let name = vfo == 2 ? "VibeSDR_\(df.string(from: Date()))_\(mhz)_\(mode.uppercased())_clean.m4a"
+                          : "VibeSDR_\(df.string(from: Date()))_\(mhz)_\(mode.uppercased())_VFO-\(label).m4a"
       let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
       do {
         let f = try AVAudioFile(forWriting: url, settings: [
@@ -5107,7 +5112,7 @@ final class VibeVfoTrack {
           AVEncoderBitRateKey: ch == 2 ? 128_000 : 64_000,
         ], commonFormat: .pcmFormatFloat32, interleaved: false)
         file = f; path = url.path
-        NSLog("[VibeVfoTrack] VFO %@ recording → %@ (%d ch, %.1f s from the record buffer)", vfo == 0 ? "A" : "B", name, ch, prefixSec)
+        NSLog("[VibeVfoTrack] VFO %@ recording → %@ (%d ch, %.1f s from the record buffer)", label, name, ch, prefixSec)
         resolve(["path": url.path, "bufferedSeconds": prefixSec])
         for c in prefix {
           var l = [Float](repeating: 0, count: c.frames), r = [Float](repeating: 0, count: c.frames)
@@ -5129,7 +5134,7 @@ final class VibeVfoTrack {
       file = nil      // closing the AVAudioFile finalises the .m4a
       path = ""
       ring.clear()    // ★ the next recording never repeats this one (the main recorder's rule)
-      NSLog("[VibeVfoTrack] VFO %@ recording stopped: %@", vfo == 0 ? "A" : "B", p)
+      NSLog("[VibeVfoTrack] VFO %@ recording stopped: %@", label, p)
       resolve(p.isEmpty ? nil : p)
     }
   }
