@@ -1614,6 +1614,14 @@ export default function TunerScreen({ route, navigation }: Props) {
   const padR = Math.max(14 + insets.right, cardsClear.right);
   /** What the floating deck + strip take from the bottom of the scroll (nothing in half-open: they are below the fold). */
   const deckReserve = tabletop ? 0 : deckBottom + bottomH + (vtsH ? vtsH + 8 : 0);
+  /** ★★ 12-11 the deck's box (ControlsBar onDeckBox) and the tail's (its right edge in the content's own x, its height): when
+   *  the tail ends clear of the deck's left edge it may hang beside the deck, so its height (and the gap above it) comes off
+   *  the reserve. Never more than the reserve; nothing in half-open (the deck is below the fold there). */
+  const [deckBox, setDeckBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [tailBox, setTailBox] = useState({ right: 0, h: 0 });
+  const tailRef = useRef<View>(null);
+  const tailCredit = !tabletop && deckBox && tailBox.h > 0 && tailBox.right > 0 && tailBox.right <= deckBox.x - 8
+    ? Math.min(deckReserve, tailBox.h + 12) : 0;
   const screenHl = useScreenHighlight(kbInUse && !anyOverlay && !showNotice, focusC.ring, [winW, winH]);
   useRepeatingKeys(true, (k: string) => {
     if (!k) return;
@@ -1998,7 +2006,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         onLayout={(e) => { const { width, height, y } = e.nativeEvent.layout;
           setScrollTop(y);
           setScrollBox(b => (b.w === width && b.h === height ? b : { w: width, h: height })); }}
-        contentContainerStyle={{ paddingTop: 14, paddingBottom: 14 + deckReserve, paddingLeft: padL, paddingRight: padR, gap: 12 }}>
+        contentContainerStyle={{ paddingTop: 14, paddingBottom: 14 + deckReserve - tailCredit, paddingLeft: padL, paddingRight: padR, gap: 12 }}>
         {error && <Text style={styles.err}>{error}</Text>}
 
         {/* Vintage tuning dial — every RDS name we decode is pinned to its freq */}
@@ -2206,7 +2214,13 @@ export default function TunerScreen({ route, navigation }: Props) {
         })()}
         </View>
 
-        {/* ★★ b103 the owner's aerial line — the door's own form ("↑ …"). */}
+        {/* ★★ 12-11 THE TAIL (aerial · SERVER box · GALLERY / DX LOG) sits in the room BESIDE the deck, so the scroll does not
+         *  reserve the deck's whole height under it (Stuart, Mac: "still triggering scrolling even though everything is actually
+         *  fitting") — tailCredit below. One box so its size is known; the same 12 pt gaps as before. */}
+        <View ref={tailRef} collapsable={false} style={{ gap: 12, alignSelf: 'flex-start' }}
+          onLayout={() => tailRef.current?.measureInWindow((x, _y, width, height) => {
+            const r = { right: Math.round(x + width), h: Math.round(height) };
+            setTailBox((p) => (p.right === r.right && p.h === r.h ? p : r)); })}>
         {!!vt && !!aerial && (
           <Text style={styles.bandNote} numberOfLines={2}>{`\u2191 ${aerial}`}</Text>
         )}
@@ -2237,6 +2251,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             )}
           </View>
         )}
+        </View>
 
         {!connected && !error && (
           paused
@@ -2317,6 +2332,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       >
       <UiWindowOverride.Provider value={halfDeckWin}>
       <ControlsBar
+        onDeckBox={setDeckBox}
         /* ★★★ REACH (iPhone Duo, folded front screen in portrait): the SHRINK / EXPAND key between the drums. */
         reachToggle={frontScreen ? reachToggle : undefined}
         frequency={displayFreq}

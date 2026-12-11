@@ -749,6 +749,9 @@ export interface ControlsBarProps {
   /** ★★ The deck's frame in WINDOW coordinates + corner radius while it is OPAQUE and settled (Transparency off, or a
    *  metal plate), else null — the waterfall skips shading what it hides (WaterfallView deckOcclusion). */
   onDeckFrame?: (f: (Rect & { r: number }) | null) => void;
+  /** ★★ 12-11 the deck's box in WINDOW coordinates, whatever its look (opaque or not) — the TEF screen lets its last rows
+   *  sit in the room beside the deck instead of reserving the deck's whole height under them. */
+  onDeckBox?: (f: Rect | null) => void;
   /** Changes whenever the caller moves the deck's wrapper (a lift clear of the camera): the deck re-measures. */
   measureKey?: string | number;
   /** ★★ iPhone Duo, folded front screen in portrait: the REACH key between the drums (DeckReach owns the state).
@@ -3479,7 +3482,7 @@ function ControlsBar({
   vfoMuxLabel,
   vfoHopStrip,
   vfoAB = null, onVfoSwap,
-  onControlRects, onDrumAnchors, onDeckFrame,
+  onControlRects, onDrumAnchors, onDeckFrame, onDeckBox,
   /* ★★★ AND THE FIVE THE BARS NEED. They are declared in ControlsBarProps and were arriving from SDRScreen,
    *  but this destructure never took them — so `shared` could not pass them on, and my first attempt at that
    *  fix referenced names that were not in scope, which threw "Property 'readOnly' doesn't exist" and bounced
@@ -3612,12 +3615,13 @@ function ControlsBar({
   const deckOpaque = !!plate || solidDeck;
   const deckAway = rot.hidden;
   const measureDeck = useCallback(() => {
+    if (onDeckBox) deckRef.current?.measureInWindow((x, y, w, h) => onDeckBox(w > 0 && h > 0 ? { x, y, w, h } : null));
     if (!onDeckFrame) return;
     if (!deckOpaque || deckAway || rot.sliding.current) { onDeckFrame(null); return; }
     deckRef.current?.measureInWindow((x, y, w, h) => {
       onDeckFrame(w > 0 && h > 0 ? { x, y, w, h, r: RADIUS } : null);
     });
-  }, [onDeckFrame, deckOpaque, deckAway, RADIUS]);
+  }, [onDeckFrame, onDeckBox, deckOpaque, deckAway, RADIUS]);
   deckSettled.current = measureDeck;
   useEffect(() => { measureDeck(); }, [measureDeck]);
   /* ★★ RE-MEASURE WHEN THE DECK'S PARENT MOVES IT (Stuart, Duo folded landscape: "our avoidance has left a large black
