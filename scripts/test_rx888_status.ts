@@ -38,7 +38,21 @@ const lhp = readFileSync('src/components/LocalHardwarePanel.tsx', 'utf8');
 ok(/AGC STATUS/.test(lhp) && /p\.radio\?\.driver === 'rx888'/.test(lhp), 'app: the panel shows AGC STATUS on an RX888');
 
 const ws = readFileSync('src/services/VibeServerWsClient.ts', 'utf8');
-ok(/return span >= fs \* 0\.98 \? Math\.round\(this\.lockedCentreHz\) : centreHz;/.test(ws), 'app: fitLocked — a span covering the capture → the locked centre');
+ok(/if \(span >= fs \* 0\.98\) return Math\.round\(this\.lockedCentreHz\);/.test(ws), 'app: fitLocked — a span covering the capture → the locked centre');
+// ★★ 12-11 a narrower view stays inside the window (MW on the Air: half the screen was below 0 Hz) — run the rule itself
+{
+  const fit = (lc: number, fs: number, span: number, c: number) => {
+    if (span >= fs * 0.98) return lc;
+    const lo = lc - fs / 2 + span / 2, hi = lc + fs / 2 - span / 2;
+    return lo <= hi ? Math.min(hi, Math.max(lo, c)) : c;
+  };
+  ok(/const lo = this\.lockedCentreHz - fs \/ 2 \+ span \/ 2, hi = this\.lockedCentreHz \+ fs \/ 2 - span \/ 2;/.test(ws)
+     && /return lo <= hi \? Math\.min\(hi, Math\.max\(lo, centreHz\)\) : centreHz;/.test(ws), 'app: fitLocked clamps a narrower view inside the window');
+  ok(fit(16.2e6, 32.4e6, 16.2e6, 648e3) === 8.1e6, 'MW one click in: 0–16.2 MHz, not −7.4 MHz');
+  ok(fit(16.2e6, 32.4e6, 16.2e6, 10e6) === 10e6, 'mid-window: the dial stays centred');
+  ok(fit(16.2e6, 32.4e6, 1e6, 29.9e6) === 31.9e6 || fit(16.2e6, 32.4e6, 1e6, 29.9e6) === 29.9e6, 'near the top: inside');
+  ok(fit(16.2e6, 32.4e6, 32.4e6, 648e3) === 16.2e6, 'fully out: the whole window');
+}
 ok(/this\.fitLocked\(frequency, binBandwidth\)/.test(ws) && /const fit = this\.fitLocked\(msg\.centerFreq, msg\.binBandwidth\)/.test(ws),
    "app: zoom() and the server's view echo both go through it (the web's two places)");
 ok(/this\.lockedCentreHz = Number\(msg\.lockedCentre\) > 0/.test(ws), 'app: the locked centre from hwinfo (0 = free-running, as before)');
