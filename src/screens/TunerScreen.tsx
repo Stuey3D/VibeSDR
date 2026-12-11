@@ -1246,9 +1246,14 @@ export default function TunerScreen({ route, navigation }: Props) {
     return dialList.map((d) => ({ hz: d.freqHz, name: d.name, src: d.src ?? 'rds' }));
   }, [vt, viewBand, serverDial, dialStations, myBookmarks, tefDx, dialList, tefBandClock]);   // eslint-disable-line react-hooks/exhaustive-deps
   const dxStatus = useMemo(() => (tefDx ? tefDxStatusText(tefDx, Date.now()) : ''), [tefDx, tefBandClock]);
-  /** the dial grows to the rows its names want (the web's dialFit) — never shrinks while this screen is up */
-  const [dialRows, setDialRows] = useState(1);
-  const onWantRows = useCallback((n: number) => setDialRows((r) => (n > r ? n : r)), []);
+  /** the dial grows to the rows its names want (the web's dialFit) — never shrinks while this screen is up AT ONE WIDTH.
+   *  ★★ 12-11 a new width starts again from what the names want there: narrowed to phone size the names stacked ~20 rows
+   *  deep, and widened back the dial kept that height — a screenful of dead space over the RDS (Stuart). */
+  const dialWRef = useRef(0);
+  const [dialFit, setDialFit] = useState({ w: 0, r: 1 });
+  const onWantRows = useCallback((n: number) => setDialFit((p) => (p.w === dialWRef.current ? (n > p.r ? { w: p.w, r: n } : p)
+                                                                                           : { w: dialWRef.current, r: n })), []);
+  const dialRows = dialFit.r;
   /** ★ 12-08 web: the station logo shrinks while a RadioDNS programme image shows under it */
   const [progArt, setProgArt] = useState(false);
   const lookRgb = (hex: string | null) => (hex ? hexToRgbStr(hex) ?? undefined : undefined);
@@ -1901,6 +1906,7 @@ export default function TunerScreen({ route, navigation }: Props) {
   ), [scrollBox.w, scrollBox.h, padL, padR, deckReserve]);
   /* ★★ 12-10 the dial's height grows to its names (the web's dialFit: rows · 16 + the foot + the strip), at least the old
    *  size (200 with a strip), at most half the view — never smaller than the big-window layout gave it. */
+  dialWRef.current = Math.round(scrollBox.w);
   const dialStrip = viewBand === 'fm' && !!tefBandView ? (lay.dialH + 80 < 260 ? 80 : 100) : 0;
   const dialH = Math.max(lay.dialH, dialHeightFor(dialRows, 26, dialStrip, dialStrip ? 200 : 158,
                                                   Math.max(lay.dialH, Math.floor((scrollBox.h || 600) * 0.5))));
