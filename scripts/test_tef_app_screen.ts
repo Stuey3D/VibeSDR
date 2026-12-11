@@ -63,6 +63,11 @@ const ok = (name: string, cond: boolean, extra = '') => {
   ok('dial: nameless DX = pointer', P.blocks.length === 0 && P.pointers.length === 1 && Math.abs(P.pointers[0].ageH - 5) < 1e-9);
   const PT = tefDialLayout({ ...base, tunedHz: 98e6, items: [{ hz: 98e6, name: 'PI: C201', tag: '(DX 1|5h)', src: 'rds' }] });
   ok('dial: …a label again when tuned', PT.blocks.length === 1 && PT.pointers.length === 0);
+  // ★★ 12-11 an UNIDENTIFIED (no RDS) catch is a pointer too — never a row of text; tuned, its label returns
+  const U = tefDialLayout({ ...base, items: [{ hz: 97.3e6, name: 'UNIDENTIFIED', tag: '(DX 65|10m)', src: 'rds' }, { hz: 99e6, name: 'Smooth', tag: '(DX 2|1h)', src: 'rds' }] });
+  ok('dial: UNIDENTIFIED DX = pointer', U.pointers.length === 1 && U.blocks.length === 1 && U.blocks[0].lines[0].name === 'Smooth');
+  const UT = tefDialLayout({ ...base, tunedHz: 97.3e6, items: [{ hz: 97.3e6, name: 'UNIDENTIFIED', tag: '(DX 65|10m)', src: 'rds' }] });
+  ok('dial: …UNIDENTIFIED labelled when tuned', UT.blocks.length === 1 && UT.pointers.length === 0);
   ok('dial: ages', dxAgeHours('(DX 3|now)') === 0 && dxAgeHours('(DX 3|30m)') === 0.5 && dxAgeHours('(DX 3|2d)') === 48);
   ok('dial: fresh pointer solid + glowing', pointerAlpha(0).fillA === 1 && pointerAlpha(0).glow);
   ok('dial: 12 h = outline only', pointerAlpha(12).fillA === 0 && !pointerAlpha(12).glow);

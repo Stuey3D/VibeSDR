@@ -16,6 +16,12 @@
  */
 import type { TefSrc } from './tefDial';
 
+/** ★★ 12-11 (Stuart: "loads of UNIDENTIFIED are appearing on the dial itself rather than the little red triangles to save
+ *  space") A DX CATCH WITH NO NAME — a bare "PI: …" or an UNIDENTIFIED (no RDS, tefDialList's weak-signal catch) — is a
+ *  POINTER on the scale in the DX colour, not a row (the key: "▼ ▽ DX: No RDS, fades with age"); tuned, it is a boxed
+ *  label again. ONE test for both dials: the web's lazy/tefDialLazy tefNamesPaint imports it too. */
+export const tefDialBare = (name: string) => name === 'UNIDENTIFIED' || /^PI[: ]/i.test(name);
+
 export interface DialItem { hz: number; name: string; tag?: string; src?: TefSrc }
 export interface DialPointer { hz: number; x: number; ageH: number; fillA: number; lineA: number; glow: boolean }
 export interface DialLine { name: string; tag: string; src?: TefSrc; dx: boolean; w: number }
@@ -64,13 +70,13 @@ export function tefDialLayout(o: {
   }
   const pointers: DialPointer[] = [];
   items = items.filter((s) => {
-    if (s.hz === o.tunedHz || !/^PI[: ]/i.test(s.name) || !isDxTag(s.tag)) return true;
+    if (s.hz === o.tunedHz || !tefDialBare(s.name) || !isDxTag(s.tag)) return true;
     const ageH = dxAgeHours(s.tag);
     pointers.push({ hz: s.hz, x: Math.round(o.x(s.hz)) + 0.5, ageH, ...pointerAlpha(ageH) });
     return false;
   });
   const tier = (s: DialItem) =>
-    s.src === 'user' || s.src === 'server' ? 0 : /^ ?\(L\)/.test(s.tag ?? '') ? 1 : s.src === 'eibi' ? 4 : /^PI[: ]/i.test(s.name) ? 3 : 2;
+    s.src === 'user' || s.src === 'server' ? 0 : /^ ?\(L\)/.test(s.tag ?? '') ? 1 : s.src === 'eibi' ? 4 : tefDialBare(s.name) ? 3 : 2;
   items = items.map((s, i) => ({ s, i, t: tier(s) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.s);
   const groups = new Map<number, DialItem[]>();
   for (const s of items) { const g = groups.get(s.hz); if (g) g.push(s); else groups.set(s.hz, [s]); }

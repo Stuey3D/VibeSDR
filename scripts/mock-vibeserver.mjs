@@ -314,6 +314,9 @@ const server = createServer(async (req, res) => {
       e(99900, 'Smooth', 'C4D9', 'local', 9, 0), e(100.7e3, 'Classic', 'C479', 'local', 12, 0), e(102600, 'Hits', 'C5E1', 'local', 7, 0),
       e(104900, 'Greatest', 'C6A1', 'local', 5, 0), e(106500, 'Radio Ox', 'C8E2', 'dx', 3, 2), e(94800, 'Radio Ndl', 'C561', 'dx', 2, 5),
       e(98200, '', 'C7F2', 'dx', 1, 0.3), e(101400, '', 'C2B4', 'dx', 2, 9), e(105400, '', 'CB11', 'dx', 1, 20),
+      // ★ 12-11 the weak-signal path's UNIDENTIFIED catches (no RDS): pointers on the dial, never rows of text
+      { ...e(95200, '', '0000', 'dx', 65, 0.2), rds: false, unid: true }, { ...e(103300, '', '0000', 'dx', 4, 3), rds: false, unid: true },
+      { ...e(107300, '', '0000', 'dx', 7, 0.1), rds: false, unid: true },
     ];
     const lv = []; for (let k = 87600; k <= 107900; k += 100) {
       const loc = entries.find((x) => x.freqKhz === k);
@@ -331,11 +334,12 @@ const server = createServer(async (req, res) => {
   }
   // ★ The page's scripts (build-web.mjs writes them beside it). The same /r/<id>/ prefix rule as
   //   the real server, so a page opened under a radio prefix still finds them.
-  const vs = /^(?:\/r\/[^/]+)?\/vs\/([A-Za-z0-9._-]+\.js)(?:[?#]|$)/.exec(req.url);
+  // ★ 12-11 and its stylesheet (page-*.css): without it the page draws unstyled
+  const vs = /^(?:\/r\/[^/]+)?\/vs\/([A-Za-z0-9._-]+\.(js|css))(?:[?#]|$)/.exec(req.url);
   if (vs) {
     try {
       const js = await readFile(path.join(root, 'web/dist/vs', vs[1]));
-      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': `${vs[2] === 'css' ? 'text/css' : 'text/javascript'}; charset=utf-8`, 'Cache-Control': 'no-store' });
       res.end(js);
     } catch {
       res.writeHead(404).end();

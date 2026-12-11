@@ -67,6 +67,7 @@ export function tefDialList(srv: Bm[], mine: Bm[], sta: Sta[], eibiOnAir: (comme
     if (had) { if (!had.tag || e.class === 'dx') had.tag = tag; }
     else {
       // ★★ 12-10 the weak-signal path's catch has no name to show and is never given one: UNIDENTIFIED, in the DX colour
+      //   ★★ 12-11 drawn as a DX POINTER on the scale, not a row of text, until it is tuned (tefDialLayout tefDialBare)
       const name = (e.ps || '').trim() || (e.unid ? 'UNIDENTIFIED' : e.pi ? `PI: ${e.pi}` : '');
       if (name) list.push({ hz, name, prio: 2, tag, src: 'rds' });
     }

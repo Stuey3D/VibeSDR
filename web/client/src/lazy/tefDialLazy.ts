@@ -11,6 +11,7 @@
 import { parseTefBand, tefBandKeep, tefBandBars, tefBandFootnote, tefFootFit, tefBandInView, tefBandForView, type TefBand, type TefBar } from '../../../../src/utils/tefBand';
 import { tefProgSeen } from './tefRadioVis';   // ★★ 12-08 RadioDNS programme image + NOW text (rides tefRds)
 import type { TefSrc, TefDxEntry } from '../../../../src/utils/tefDial';
+import { tefDialBare } from '../../../../src/utils/tefDialLayout';   // ★★ 12-11 PI: / UNIDENTIFIED = a pointer
 
 /** ★★ 12-08 one frame of the band snapshot for the dial (tefUi draws it): the bars in view and the footnote — here, in the
  *  TEF-only chunk, so no other radio's first visit carries it. null = nothing to draw (no DX Log, AM, out of the band). */
@@ -100,7 +101,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   if (dxc?.dataset.unset) dxc.value = '#' + tickC.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
   g.fillStyle = `rgba(${tickC[0]},${tickC[1]},${tickC[2]},0.95)`;
   items = items.filter((s) => {
-    if (s.hz === tunedHz || !/^PI[: ]/i.test(s.name) || !/^ ?\(DX/.test(s.tag ?? '')) return true;
+    if (s.hz === tunedHz || !tefDialBare(s.name) || !/^ ?\(DX/.test(s.tag ?? '')) return true;
     // ★ 12-09 (Stuart: "might be easy to miss a tiny tick") a solid POINTER, 8 px wide, down onto the scale line — in the
     //   gap between the MHz figures and the line, so it still takes no name row; a 1 px stem through the line
     // ★★ 12-09 (Stuart: "solid for recent DX then fade to an outline for older ones") — the age from the tag (DX n|age):
@@ -130,7 +131,7 @@ export function tefNamesPaint(g: CanvasRenderingContext2D, items: Array<{ hz: nu
   // ★ 12-09 the SAVED ones (yours, the server owner's) ahead of the locals: nearly every name on a band is a local, so one
   //   shared tier let a crowded patch drop the two stations Stuart saved (107.8 / 107.9)
   const tier = (s: { name: string; tag?: string; src?: TefSrc }) =>
-    s.src === 'user' || s.src === 'server' ? 0 : /^ ?\(L\)/.test(s.tag ?? '') ? 1 : s.src === 'eibi' ? 4 : /^PI[: ]/i.test(s.name) ? 3 : 2;
+    s.src === 'user' || s.src === 'server' ? 0 : /^ ?\(L\)/.test(s.tag ?? '') ? 1 : s.src === 'eibi' ? 4 : tefDialBare(s.name) ? 3 : 2;
   items = items.map((s, i) => ({ s, i, t: tier(s) })).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.s);
   const groups = new Map<number, Array<{ hz: number; name: string; tag?: string; src?: TefSrc }>>();
   for (const s of items) { const gr = groups.get(s.hz); if (gr) gr.push(s); else groups.set(s.hz, [s]); }
