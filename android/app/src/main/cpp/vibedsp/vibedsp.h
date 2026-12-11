@@ -413,6 +413,25 @@ public:
      *  WFM's channel SNR is the MPX gap instead (RxPipeline::fmGapStep_); vibeserver/test-wfm-chan-snr compares the three. */
     static constexpr double kWfmRbwHz = 2000.0;
     static constexpr double kWfmGuardX = 1.5;
+    /** ★★★ 12-11 WFM's DISPLAY SNR (sig.snrPk in WFM — what the dial shows; Adaptive NR keeps the MPX gap's sig.snr). Stuart,
+     *  Pi 500 V4: BBC Northampton 104.2 peak −32 over a band floor of −89 on the waterfall read 34 on the dial ("should be
+     *  about 50"). The eye reads PEAK DENSITY over FLOOR DENSITY, so this does too: kWfmRbwHz bins (2 kHz), the strongest in
+     *  the ±100 kHz channel over a floor taken across a guard band as wide as the input holds (kWfmGuardHz either side;
+     *  a shared dial sees ±1 MHz, a listener's slice its own ±0.27·rate) at a LOW percentile (kWfmFloorQ) — the real
+     *  gaps between stations, not the neighbours' skirts, which filled the 10th percentile on a crowded band. No ENBW
+     *  correction (setSpread): an FM channel is a density, not a tone. */
+    static constexpr double kWfmGuardHz = 1.0e6;
+    static constexpr double kWfmFloorQ = 0.03;
+    static constexpr double kWfmPeakSmoothHz = 5000.0;   ///< WFM's peak is the strongest ±this mean (update_)
+    static constexpr double kWfmMinGapHz = 12000.0;      ///< WFM: this much of flat floor in view, or no reading (update_)
+    int gapBinsDiag() const { return gapBins_; }          ///< WFM: bins within 2 dB of the floor at the last reading
+    /** The floor's percentile (0.10 = the default) — the bias correction follows it. Call before setup(). */
+    void setFloorQuantile(double q) { floorQ_ = std::max(0.005, std::min(0.5, q)); }
+    /** True = a spread signal (WFM): the display figure is peak density over floor density, no tone correction. */
+    void setSpread(bool on) { spread_ = on; }
+    /** ★ A front-end step is going through (RxPipeline's hold): drop the frame being collected; the next feed() starts a
+     *  fresh one. The published figure stands. */
+    void dropFrame() { inFrame_ = false; skipLeft_ = 0; }
     void disable();
     bool enabled() const { return on_; }
     void feed(const cf32* x, int n);
@@ -443,6 +462,7 @@ private:
     bool on_ = false;
     double inRate_ = 0, pbLo_ = 0, pbHi_ = 0, flat_ = 0;   // what setup() was last given
     double rbw_ = kRbwHz, guard_ = 0;                      // ★ 12-11 the resolution and guard band (kWfmRbwHz: the RF comparison)
+    double floorQ_ = 0.10; bool spread_ = false; int gapBins_ = 0;           // ★ 12-11 WFM's display: a low percentile, no tone correction
     double fsM_ = 0, fUse_ = 0;
     int n_ = 0;
     std::vector<std::unique_ptr<HalfbandDecimator>> hb_;
@@ -468,6 +488,109 @@ private:
     std::atomic<bool> retuneReq_{false};
     std::atomic<float> out_{NAN};
     std::atomic<float> chan_{NAN};
+};
+
+/** ★★★ 12-11 WFM's DISPLAY SNR FOR A LISTENER'S OWN CHANNEL (a ClientDsp) — the same figure as SnrPeakMeter's WFM mode
+ *  (peak density over ±kWfmPeakSmoothHz in the channel, over the kWfmFloorQ floor of 2 kHz bins, minimum over ~1.5 s), but
+ *  read off the SHARED forward FFT the channeliser already made of the whole capture, not off the listener's slice: a
+ *  slice is ±0.27 of its rate (±162 kHz at 600 kS/s), and with stations 200 kHz either side there is no gap in it at all
+ *  — measured, its floor was the neighbours' skirts and a C/N 30 station read 24 (equal neighbours) or 15 (+20 dB)
+ *  instead of 36. Here the floor is taken across ±kWfmGuardHz of the capture (its outer 1/16 left out — the anti-alias
+ *  roll-off). Units cancel: peak and floor come off the same bins.
+ *  The bins are the channeliser's rectangular-window transform; a Hann is applied in frequency (X[k] − ½(X[k−1] + X[k+1]))
+ *  so a strong station's leakage stays out of the gaps. Fed one block in `every` (~16 a second — the cost is the bins
+ *  of ±1.1 MHz once per fed block); a front-end step's hold drops the blocks it covers. One listener's thread. */
+class WfmBinsMeter {
+public:
+    void configure(int fftSize, double binHz) {
+        if (fftSize == n_ && binHz == binHz_) return;
+        n_ = fftSize; binHz_ = binHz;
+        g_ = std::max(1, (int)std::lround(SnrPeakMeter::kWfmRbwHz / binHz));
+        reset();
+    }
+    void reset() { acc_.clear(); blk_.clear(); blkN_ = 0; blkCur_ = 0; filled_ = 0; hist_.clear(); centre_ = INT32_MIN; out_ = NAN; }
+    /** ★ EVERY block, fed or not: a hole (holds kHoleHoldSec) or a gain / front-end guard on it (RxPipeline::noteGainStep's
+     *  — the shim's block flag) holds the meter; an episode at most kMaxHoldSec, ended by kQuietSec with no event (the
+     *  same rule as RxPipeline's gap meter). True = hold this block. */
+    bool holdStep(bool hole, bool guard, double sec) {
+        if (hole) holeLeft_ = std::max(holeLeft_, kHoleHoldSec);
+        const bool trig = guard || holeLeft_ > 0.0;
+        holeLeft_ = std::max(0.0, holeLeft_ - sec);
+        if (!trig) { quiet_ += sec; if (quiet_ >= kQuietSec) held_ = 0.0; return false; }
+        quiet_ = 0.0;
+        if (held_ >= kMaxHoldSec) return false;
+        held_ += sec; return true;
+    }
+    static constexpr double kHoleHoldSec = 0.1, kMaxHoldSec = 2.0, kQuietSec = 1.0;
+    /** The dial moved (another station): the floor's minimum starts again, the window empties. */
+    void retune() { reset(); }
+    /** One block's bins (natural FFT order), the dial at signed bin `cb`, the channel ±`halfHz`. */
+    void feed(const cf32* X, int cb, double halfHz) {
+        if (n_ <= 0 || !X) return;
+        const int edge = n_ / 2 - n_ / 16 - 1;
+        const int w = std::min((int)(SnrPeakMeter::kWfmGuardHz / binHz_), edge);
+        int lo = std::max(-edge, cb - w), hi = std::min(edge, cb + w);
+        const int G = (hi - lo + 1) / g_;
+        if (G < 16) return;
+        if (cb != centre_ || G != (int)acc_.size()) { reset(); centre_ = cb; acc_.assign((size_t)G, 0.0); blk_.assign((size_t)G * kBlocks, 0.0); }
+        lo_ = lo; half_ = halfHz;
+        double* b = blk_.data() + (size_t)blkCur_ * G;
+        auto at = [&](int k) { return X[(size_t)((k % n_ + n_) % n_)]; };
+        for (int j = 0; j < G; ++j) {
+            double s = 0.0;
+            for (int i = 0; i < g_; ++i) {
+                const int k = lo + j * g_ + i;
+                const cf32 h = at(k) - 0.5f * (at(k - 1) + at(k + 1));
+                s += (double)std::norm(h);
+            }
+            b[j] += s;
+        }
+        if (++blkN_ < SnrPeakMeter::kFramesPerBlock) return;
+        blkN_ = 0;
+        if (++filled_ < kBlocks) { blkCur_ = (blkCur_ + 1) % kBlocks; return; }
+        filled_ = kBlocks - 1;
+        std::fill(acc_.begin(), acc_.end(), 0.0);
+        for (int q = 0; q < kBlocks; ++q) { const double* s = blk_.data() + (size_t)q * G; for (int j = 0; j < G; ++j) acc_[(size_t)j] += s[j]; }
+        read_(G);
+        blkCur_ = (blkCur_ + 1) % kBlocks;
+        std::fill(blk_.begin() + (size_t)blkCur_ * G, blk_.begin() + (size_t)(blkCur_ + 1) * G, 0.0);
+    }
+    float snrDb() const { return out_; }
+private:
+    static constexpr int kBlocks = SnrPeakMeter::kBlocks;
+    void read_(int G) {
+        const double gHz = g_ * binHz_;
+        // the channel's groups (signed bins → group index) and the peak: the strongest ±kWfmPeakSmoothHz mean
+        const int c0 = (int)std::floor(((centre_ - half_ / binHz_) - lo_) / g_), c1 = (int)std::ceil(((centre_ + half_ / binHz_) - lo_) / g_);
+        const int sm = std::max(0, (int)std::lround(SnrPeakMeter::kWfmPeakSmoothHz / gHz));
+        double best = -1.0;
+        for (int j = std::max(0, c0); j <= std::min(G - 1, c1); ++j) {
+            double a = 0.0; int c = 0;
+            for (int q = std::max(0, j - sm); q <= std::min(G - 1, j + sm); ++q) { a += acc_[(size_t)q]; ++c; }
+            if (c && a / c > best) best = a / c;
+        }
+        if (!(best > 0.0)) return;
+        std::vector<double>& f = scratch_; f.assign(acc_.begin(), acc_.end());
+        const int q = std::min(G - 1, (int)(G * SnrPeakMeter::kWfmFloorQ));
+        std::nth_element(f.begin(), f.begin() + q, f.end());
+        if (!(f[(size_t)q] > 0.0)) return;
+        const double fNow = 10.0 * std::log10(f[(size_t)q]);
+        hist_.push_back(fNow); if ((int)hist_.size() > kBlocks + 1) hist_.erase(hist_.begin());
+        double fMin = fNow; for (double v : hist_) fMin = std::min(fMin, v);
+        // the percentile's bias to the noise MEAN (Wilson–Hilferty, as SnrPeakMeter): ν = 2 × the independent bins summed —
+        // a group's g bins through the frequency-domain Hann (ENBW 1.5 bins), kFramesPerUpdate frames
+        const double nu = 2.0 * SnrPeakMeter::kFramesPerUpdate * std::max(1.0, g_ / 1.5);
+        const double p = SnrPeakMeter::kWfmFloorQ, t = std::sqrt(-2.0 * std::log(p));
+        const double z = -(t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t));
+        const double c = 2.0 / (9.0 * nu), qq = std::pow(1.0 - c + z * std::sqrt(c), 3.0);
+        const double floorMean = fMin - 10.0 * std::log10(qq);
+        out_ = (float)std::max(0.0, std::min((double)SnrPeakMeter::kMaxDb, 10.0 * std::log10(best) - floorMean));
+    }
+    int n_ = 0, g_ = 1, lo_ = 0, centre_ = INT32_MIN, blkCur_ = 0, blkN_ = 0, filled_ = 0;
+    double holeLeft_ = 0.0, held_ = 0.0, quiet_ = 0.0;
+    double binHz_ = 0.0, half_ = 100000.0;
+    std::vector<double> acc_, blk_, scratch_, hist_;
+    float out_ = NAN;
 };
 
 /** ★★★ b102 THE AM PROGRAMME SNR (Stuart 12-05: "switch it to programme please as that is what it needs to work on").
@@ -4525,7 +4648,8 @@ public:
     float  snrPkDb() const { return snrPk_.snrDb(); }
     /** ★★★ b101 the CHANNEL SNR off the same meter (SnrPeakMeter::chanSnrDb) — `sig.snr` where it has one: what Adaptive
      *  NR, the scanner and auto squelch decide on. NaN = none yet (the host falls back to its own estimator). ★★★ 12-11
-     *  measured in WFM too — there it is the MPX gap's (fmGapStep_), not this meter's — though snrPkOff() stays true. */
+     *  measured in WFM too — there it is the MPX gap's (fmGapStep_), not this meter's. ★★★ 12-11 snrPkDb() runs in WFM
+     *  too now (the DISPLAY figure, SnrPeakMeter's WFM rule), so snrPkOff() is false there. */
     float  chanSnrDb() const { return wfmChan_.load(std::memory_order_relaxed) ? fmGapSnr_.load(std::memory_order_relaxed) : snrPk_.chanSnrDb(); }
     /** ★★★ 12-11 WFM's CHANNEL SNR, raw: the MPX gap's noise against FULL deviation, dB (−10·log10 of the 15–19 kHz gap's
      *  mean square, the multiplex scaled 75 kHz = 1) — before kFmGapCnDb. NaN = none yet / not WFM. Tests + diagnostics. */
@@ -5019,6 +5143,24 @@ private:
     long fmGapHoleLeft_ = 0;
     double fmGapHeldSec_ = 0.0, fmGapQuietSec_ = 0.0;
     std::atomic<unsigned> fmGapHolds_{0};
+    /** ★★★ 12-11 the same hold for WFM's display SNR (SnrPeakMeter), on the feeding thread: a hole holds kFmGapHoleHoldSec,
+     *  a gain / front-end guard (noteGainStep's seconds) its length; an episode at most kFmGapMaxHoldSec, ended by
+     *  kFmGapQuietSec with no event. */
+    struct FrontEndHold {
+        long hole = 0, guard = 0; double held = 0.0, quiet = 0.0;
+        bool step(bool gap, float guardSec, int n, double fs) {
+            if (!(fs > 0.0) || n <= 0) return false;
+            if (gap) hole = std::max(hole, (long)(kFmGapHoleHoldSec * fs));
+            if (guardSec > 0.0f) guard = std::max(guard, (long)(guardSec * fs));
+            const bool trig = hole > 0 || guard > 0;
+            hole = std::max(0L, hole - (long)n); guard = std::max(0L, guard - (long)n);
+            const double sec = n / fs;
+            if (!trig) { quiet += sec; if (quiet >= kFmGapQuietSec) held = 0.0; return false; }
+            quiet = 0.0;
+            if (held >= kFmGapMaxHoldSec) return false;
+            held += sec; return true;
+        }
+    } pkHold_;
     // ★★★ 12-11 the upper gap (MpxUpperGap): the meter, the f² calibration, its smoother, which multiplex feeds it
     MpxUpperGap fmHi_;
     double fmHiCal_ = 1.0, fmHiP_ = 0.0, fmHiAt_ = 0.0;

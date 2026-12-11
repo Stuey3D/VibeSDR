@@ -11972,6 +11972,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  every listener's channel land somewhere other than it asked for. */
         vibedsp::Channelizer::ExtractCtx ectx, vectx;
         vibedsp::Channelizer::ExtractCtx iqctx;   // ★ V12 raw IQ out's own slice (iqTapClient)
+        /** ★★★ 12-11 WFM's DISPLAY SNR off the shared forward FFT (vibedsp::WfmBinsMeter — this slice is too narrow to see a
+         *  gap between stations), one block in `wfmPkEvery`. This listener's thread only. */
+        vibedsp::WfmBinsMeter wfmPk;
+        long long wfmPkBlk = 0;
         /** ★ V12: a CW skimmer's slice of the same FFT (its own scratch, as above), and Band spots' EXTRA slices
          *  (vibe_band_slice.h): one buffer and extract context each. This thread only. */
         SkimCut skim;
@@ -13019,7 +13023,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const double holeSec = ((double)blk->gapN + (double)missing * (double)hop) / sampleRate;
                     if (holeSec > 0) decoders_.bridgeSession(c->session, holeSec);
                 }
-                feedOneClient(c, blk->bins.data(), blk->index, hole, int(std::min<long long>(missing, 1 << 20)));
+                feedOneClient(c, blk->bins.data(), blk->index, hole, int(std::min<long long>(missing, 1 << 20)), blk->gainGuard);
                 clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
                 c->dspNanos.fetch_add(
                     (unsigned long long)((c1.tv_sec - c0.tv_sec) * 1000000000LL
@@ -42866,7 +42870,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** Do one client's channels for this block. Pure per-client work — no shared mutable state,
      *  which is exactly why it parallelises. */
     void feedOneClient(const std::shared_ptr<ClientDsp>& c, const cf32* bins, long long blockIndex,
-                       bool gap = false, int missing = 0) {
+                       bool gap = false, int missing = 0, bool gainGuard = false) {
         std::lock_guard<std::mutex> lk(c->mtx);
         if (!c->rx || c->chanBins <= 0) return;
         if (gap) c->rx->noteInputGap();     // ★ before the feed that carries the splice
@@ -42880,7 +42884,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (got > 0) c->rx->feed(c->slice.data(), got);
         /* ★ b101 sig.snrPk (display only). A rebuilt pipeline (a new width class) starts with none: the last reading is HELD
          *  until its first, so the meter never drops to the channel-SNR scale for a second — only WFM / DAB let it go. */
-        if (c->rx->snrPkOff()) c->snrPk.store(NAN, std::memory_order_relaxed);
+        /* ★★★ 12-11 …and in WFM it is read off the SHARED FFT (WfmBinsMeter): ±1 MHz of the capture, where the gaps between
+         *  stations are — this listener's slice (±0.27 of its rate) has none when there are stations 200 kHz either side.
+         *  ~16 blocks a second; held through a front-end step (the block's gain guard, a hole) like sig.snr. */
+        if (c->wfmNow.load(std::memory_order_relaxed) && sampleRate > 0 && fftSize > 0) {
+            c->wfmPk.configure(fftSize, sampleRate / (double)fftSize);
+            const double hopSec = (double)(fftSize - fftSize / vibedsp::Channelizer::OVERLAP_DIV) / sampleRate;   // Channelizer::hop
+            const int every = std::max(1, (int)std::lround(1.0 / hopSec / vibedsp::SnrPeakMeter::kFramesPerSec));
+            if (!c->wfmPk.holdStep(gap || missing > 0, gainGuard, hopSec) && (c->wfmPkBlk++ % every) == 0)
+                c->wfmPk.feed(bins, clientCentreBin(c.get()), 0.5 * std::max(c->bwHz, 150000.0));
+            if (const float pk = c->wfmPk.snrDb(); std::isfinite(pk)) c->snrPk.store(pk, std::memory_order_relaxed);
+        } else if (c->rx->snrPkOff()) c->snrPk.store(NAN, std::memory_order_relaxed);
         else if (const float pk = c->rx->snrPkDb(); std::isfinite(pk)) c->snrPk.store(pk, std::memory_order_relaxed);
         /* ★★★ 12-11 the CHANNEL SNR is measured in WFM too now (the MPX gap — RxPipeline::fmGapStep_), so it no longer
          *  follows snrPkOff: only a pipeline with no channel SNR at all (DAB, spectrum only) lets the held reading go. The

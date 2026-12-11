@@ -1239,19 +1239,31 @@ void RxPipeline::feed(const cf32* iq, int n) {
         /* ★★★ b101 THE METER'S DISPLAY SNR (SnrPeakMeter — `sig.snrPk`): the dial at DC, BEFORE the cascade cuts the
          *  channel, because the noise floor is read in a guard band beside the passband as well as inside it (an AM
          *  station's sidebands fill its own). Gapped frames — the cost is a few % of the samples, never all of them. Reads
-         *  baseBuf_ only. ✗ Not on WFM: a peak-over-floor of a 200 kHz FM channel at 100 Hz means nothing. */
+         *  baseBuf_ only. ★★★ 12-11 WFM too, at its own resolution and floor rule (the else branch) — a peak over floor of a
+         *  200 kHz FM channel at 100 Hz meant nothing; peak DENSITY over the gaps' floor density is what the eye reads. */
         if (mode_ != Mode::WFM) {
             const double bw = bwHz_;
             double lo = -0.5 * bw, hi = 0.5 * bw;                                  // AM-shaped, NFM, DSB
             if (mode_ == Mode::SSB_USB || mode_ == Mode::ECSS_U || mode_ == Mode::CW) { lo = 0.0; hi = bw; }   // CW: 0..bw, the tone at bw/2 (SsbDemod USB)
             else if (mode_ == Mode::SSB_LSB || mode_ == Mode::ECSS_L) { lo = -bw; hi = 0.0; }
+            snrPk_.setFloorQuantile(0.10); snrPk_.setSpread(false);
             snrPk_.setup(sampleRate_, lo, hi, snrFlatFrac_.load(std::memory_order_relaxed) * sampleRate_);
             snrPk_.feed(baseBuf_.data(), n);
             snrPkOff_.store(false, std::memory_order_relaxed);
         } else {
-            // ★★★ 12-11 WFM's channel SNR is the MPX GAP's (fmGapStep_, where the multiplex is demodulated) — not this meter
-            if (snrPk_.enabled()) snrPk_.disable();
-            snrPkOff_.store(true, std::memory_order_relaxed);
+            /* ★★★ 12-11 WFM's DISPLAY SNR (SnrPeakMeter::kWfmRbwHz — the dial; Stuart: BBC Northampton 104.2, −32 over −89 on
+             *  the waterfall, read 34): peak density in ±bw/2 over the floor density of the real gaps across ±kWfmGuardHz.
+             *  The CHANNEL SNR stays the MPX gap's (fmGapStep_) — Adaptive NR follows that, never this. Held through a
+             *  front-end step like the gap (pkHold_ — gain / IF / centre writes, holes; at most 2 s an episode). */
+            const double half = 0.5 * std::max(bwHz_, 150000.0);
+            snrPk_.setFloorQuantile(SnrPeakMeter::kWfmFloorQ); snrPk_.setSpread(true);
+            // ★ the flat band is the CAPTURE's (±flatFrac of the rate about ITS centre): an off-centre dial sees only as far as
+            //   the nearer edge, or the floor would come off the anti-alias roll-off (or wrap round to the far one)
+            const double flat = std::max(half + 30000.0, snrFlatFrac_.load(std::memory_order_relaxed) * sampleRate_ - std::fabs(offsetHz_));
+            snrPk_.setup(sampleRate_, -half, half, flat, SnrPeakMeter::kWfmRbwHz, SnrPeakMeter::kWfmGuardHz);
+            if (pkHold_.step(gap, guardSec, n, sampleRate_)) snrPk_.dropFrame();
+            else snrPk_.feed(baseBuf_.data(), n);
+            snrPkOff_.store(false, std::memory_order_relaxed);
         }
         wfmChan_.store(mode_ == Mode::WFM, std::memory_order_relaxed);
         chanOff_.store(false, std::memory_order_relaxed);
@@ -2593,6 +2605,8 @@ void RxPipeline::fmGapStep_(bool hold) {
      *  a processor's clipper products are in 15–19 kHz only — so when the upper gap says the RF is clean, they no longer
      *  read as noise. No upper reading (a narrow listener width, a slow rate, none yet): the 15–19 kHz gap alone. */
     static_assert(MpxUpperGap::kCnDb == (double)kFmGapCnDb, "one C/N scale");
+    static_assert(WfmBinsMeter::kMaxHoldSec == kFmGapMaxHoldSec && WfmBinsMeter::kQuietSec == kFmGapQuietSec
+                  && WfmBinsMeter::kHoleHoldSec == kFmGapHoleHoldSec, "one front-end hold rule");
     const double noiseHi = fmHiP_ > 0.0 && fmHiCal_ > 0.0 ? fmHiP_ / fmHiCal_ : 0.0;
     const double noise = MpxUpperGap::combine(noiseLo, noiseHi);
     fmGapLoRaw_.store((float)(-10.0 * std::log10(noiseLo)), std::memory_order_relaxed);

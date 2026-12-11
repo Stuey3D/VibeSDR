@@ -198,6 +198,131 @@ static Readings rfMeter(const std::vector<cf32>& x, double fs, double dialHz) {
 
 }  // namespace
 
+/** 11. ★★★ WFM's DISPLAY SNR (sig.snrPk — the dial; SnrPeakMeter at kWfmRbwHz, the floor at kWfmFloorQ over ±kWfmGuardHz). */
+static void section11() {
+    std::printf("\n11. WFM's display SNR (sig.snrPk): peak density over the floor of the real gaps\n");
+    struct R { double med, spread; int n, of; };
+    // `nb`: neighbours {offset, amplitude}; `fs`, `dial`, flat fraction; `secs`
+    auto run = [](double fs, double dial, double cn, const std::vector<std::pair<double, double>>& nb, double flat = 0.45,
+                  int fft = 2048, double fps = 10.0, double secs = 8.0, bool mono = false) {
+        Scene sc(fs, dial, cn, !mono, 81);
+        for (size_t i = 0; i < nb.size(); ++i) { sc.st.emplace_back((unsigned)(101 + i), true); sc.st.back().offHz = nb[i].first; sc.st.back().ampl = nb[i].second; }
+        Rx rx(fs, dial, fft, fps, flat);
+        const int B = (int)std::lround(fs * 0.02); std::vector<cf32> x((size_t)B); std::vector<double> v; int of = 0;
+        for (int i = 0; i * 0.02 < secs; ++i) { sc.fill(x); rx.p.feed(x.data(), B); if (i * 0.02 >= 2.0 && i % 5 == 0) { ++of; if (std::isfinite(rx.p.snrPkDb())) v.push_back(rx.p.snrPkDb()); } }
+        std::sort(v.begin(), v.end());
+        return R{ v.empty() ? NAN : v[v.size() / 2], v.empty() ? NAN : v.back() - v.front(), (int)v.size(), of };
+    };
+    std::printf("      clean band, stereo, 2.4 MS/s, dial +300 kHz:\n");
+    double clean[64];
+    const double cns[] = {10, 15, 20, 30, 40, 55};
+    for (int i = 0; i < 6; ++i) { const R r = run(2.4e6, 300e3, cns[i], {}); clean[i] = r.med; std::printf("        C/N %4.0f → %6.2f (spread %.2f)\n", cns[i], r.med, r.spread); }
+    // a crowded band: the strong local with neighbours every 200 kHz (alternate +0 / −10 dB of it, and a +6 dB one 500 kHz off)
+    // a crowded band as a real one is: stations on most channels, the dial's neighbours both 200 kHz away, a few channels
+    // empty (−500 kHz, and −700 / +900 kHz unless the dial is there) — the only places the true floor shows
+    auto crowd = [](double dial, double a) { std::vector<std::pair<double, double>> v; int i = 0;
+        for (double o : {-900e3, -300e3, -100e3, 100e3, 500e3, 700e3}) { if (std::fabs(o - dial) < 1e3) continue; v.push_back({o, a * (i++ % 2 ? 1.0 : 0.316)}); }
+        v.push_back({-300e3 + 1.0, 2.0 * a}); return v; };
+    {
+        const R r = run(2.4e6, 300e3, 55, crowd(300e3, 1.0));
+        std::printf("      strong local C/N 55, a crowded band (neighbours ±200 kHz, 0 / −10 dB, one +6 dB, three empty channels): %.2f (clean %.2f)\n", r.med, clean[5]);
+        check(std::fabs(r.med - clean[5]) <= 2.0, "crowded band: the strong local reads its clean figure (±2 dB)", r.med, clean[5]);
+    }
+    {
+        // a weak station (C/N 15) between strong ones: ±200 kHz +20 dB, the rest +10 dB
+        Scene dummy(2.4e6, 0, 15, true);
+        std::vector<std::pair<double, double>> nb = {{100e3, 10.0}, {500e3, 10.0}, {-300e3, 3.16}, {700e3, 3.16}, {-700e3, 3.16}};
+        const R r = run(2.4e6, 300e3, 15, nb);
+        std::printf("      weak C/N 15 between +20 dB neighbours at ±200 kHz: %.2f (clean %.2f)\n", r.med, clean[1]);
+        check(std::fabs(r.med - clean[1]) <= 2.5, "weak station between strong neighbours: its own figure, not 0 (±2.5 dB)", r.med, clean[1]);
+    }
+    {
+        double lo = 1e9, hi = -1e9;
+        struct Cfg { double fs; int fft; double fps; } cfgs[] = { {2.4e6, 512, 10}, {2.4e6, 65536, 5}, {1.2e6, 2048, 10}, {2.048e6, 16384, 20}, {3.2e6, 8192, 25} };
+        for (const auto& c : cfgs) { const R r = run(c.fs, 300e3, 30, {}, 0.45, c.fft, c.fps); lo = std::min(lo, r.med); hi = std::max(hi, r.med);
+            std::printf("      fs %.3f MS/s fft %6d %3.0f fps: %.2f\n", c.fs / 1e6, c.fft, c.fps, r.med); }
+        check(hi - lo <= 1.0, "zoom-proof: FFT size / rate / capture rate spread ≤ 1 dB", hi - lo, 1.0);
+    }
+    {
+        // a listener's own slice: 600 kS/s, flat 0.27 (±162 kHz) — neighbours at ±200 kHz show only as skirts
+        const R a = run(600e3, 0, 30, {});
+        const R b = run(600e3, 0, 30, {{-200e3, 1.0}, {200e3, 1.0}});
+        const R c = run(600e3, 0, 30, {{-200e3, 10.0}, {200e3, 10.0}});
+        std::printf("      a listener's slice (600 kS/s, flat ±162 kHz), C/N 30: alone %.2f (%d/%d readings), ±200 kHz equal %.2f (%d/%d), ±200 kHz +20 dB %.2f (%d/%d) (shared dial clean %.2f)\n",
+                    a.med, a.n, a.of, b.med, b.n, b.of, c.med, c.n, c.of, clean[3]);
+        const R d = run(600e3, 0, 30, {{-200e3, 0.1}, {200e3, 0.1}});
+        const R e = run(600e3, 0, 55, {{-200e3, 0.1}, {200e3, 0.1}});
+        std::printf("      …±200 kHz −20 dB: C/N 30 %.2f (%d/%d), C/N 55 %.2f (%d/%d)\n", d.med, d.n, d.of, e.med, e.n, e.of);
+        check(std::fabs(a.med - clean[3]) <= 1.0, "slice = shared dial on a clean band (±1 dB)", a.med, clean[3]);
+    }
+    {
+        // ★ a listener's channel (ClientDsp) reads it off the SHARED forward FFT instead (WfmBinsMeter), one block in `every`
+        auto bins = [&](double cn, const std::vector<std::pair<double, double>>& nb, int fft, double secs = 8.0, double dial = 300e3) {
+            constexpr double fs = 2.4e6;
+            Scene sc(fs, dial, cn, true, 81);
+            for (size_t i = 0; i < nb.size(); ++i) { sc.st.emplace_back((unsigned)(101 + i), true); sc.st.back().offHz = nb[i].first; sc.st.back().ampl = nb[i].second; }
+            vibedsp::Channelizer ch(fft);
+            vibedsp::WfmBinsMeter m; m.configure(fft, fs / fft);
+            const int every = std::max(1, (int)std::lround(fs / ch.hop() / 16.0));
+            const int cbin = (int)std::lround(dial / (fs / fft));
+            std::vector<cf32> x((size_t)(fs * 0.02)); std::vector<double> v; long blk = 0; double t = 0; int of = 0;
+            while (t < secs) {
+                sc.fill(x);
+                ch.feed(x.data(), (int)x.size(), [&](const cf32* X, int) { if (!m.holdStep(false, false, ch.hop() / fs) && blk % every == 0) m.feed(X, cbin, 100e3); ++blk; });
+                t += 0.02;
+                if (t >= 2.0 && std::fmod(t, 0.1) < 0.02) { ++of; if (std::isfinite(m.snrDb())) v.push_back(m.snrDb()); }
+            }
+            std::sort(v.begin(), v.end());
+            return R{ v.empty() ? NAN : v[v.size() / 2], v.empty() ? NAN : v.back() - v.front(), (int)v.size(), of };
+        };
+        std::printf("      a listener's channel off the shared FFT (WfmBinsMeter, ~16 blocks/s):\n");
+        for (int fft : {8192, 32768}) {
+            const R a = bins(30, {}, fft), b = bins(30, {{100e3, 1.0}, {500e3, 1.0}}, fft), c = bins(30, {{100e3, 10.0}, {500e3, 10.0}}, fft);
+            const R d = bins(55, crowd(300e3, 1.0), fft);
+            const R e = bins(15, {{100e3, 10.0}, {500e3, 10.0}, {-300e3, 3.16}, {700e3, 3.16}, {-700e3, 3.16}}, fft);
+            std::printf("        fft %5d: C/N 30 alone %.2f, ±200 kHz equal %.2f, ±200 kHz +20 dB %.2f; crowded C/N 55 %.2f (spread %.2f); weak C/N 15 between +20 dB %.2f\n",
+                        fft, a.med, b.med, c.med, d.med, d.spread, e.med);
+            char t[128];
+            std::snprintf(t, sizeof t, "listener channel (fft %d) = shared dial, clean C/N 30 (±1 dB)", fft); check(std::fabs(a.med - clean[3]) <= 1.0, t, a.med, clean[3]);
+            std::snprintf(t, sizeof t, "listener channel (fft %d), ±200 kHz +20 dB: still its own figure (±2 dB)", fft); check(std::fabs(c.med - clean[3]) <= 2.0, t, c.med, clean[3]);
+            std::snprintf(t, sizeof t, "listener channel (fft %d), crowded C/N 55 (±2 dB)", fft); check(std::fabs(d.med - clean[5]) <= 2.0, t, d.med, clean[5]);
+            std::snprintf(t, sizeof t, "listener channel (fft %d), weak C/N 15 between +20 dB (±2.5 dB)", fft); check(std::fabs(e.med - clean[1]) <= 2.5, t, e.med, clean[1]);
+            std::snprintf(t, sizeof t, "listener channel (fft %d): steady (spread ≤ 2 dB)", fft); check(d.spread <= 2.0, t, d.spread, 2.0);
+        }
+    }
+    {
+        // the front-end hold (as §9): a burst at signal power + phase jump every 0.25 s × 6, the shim's 0.3 s guard each
+        double dip[3];
+        for (int note = 0; note < 3; ++note) {   // 2 = no step at all: the meter's own scatter over the same span
+            constexpr double fs = 2.4e6;
+            Scene sc(fs, 300e3, 30, true, 83); Rx rx(fs, 300e3);
+            const int B = (int)std::lround(fs * 0.02); std::vector<cf32> x((size_t)B);
+            std::mt19937 rr(5); std::normal_distribution<float> gg(0.0f, 1.0f);
+            std::vector<double> before, after; double guardUntil = -1;
+            for (int i = 0; i * 0.02 < 7.0; ++i) {
+                const double t = i * 0.02;
+                sc.fill(x);
+                for (int e = 0; e < (note == 2 ? 0 : 6); ++e) { const double te = 3.0 + 0.25 * e;
+                    if (t <= te && te < t + 0.02) { const int a = (int)((te - t) * fs); for (int k = a; k < std::min(B, a + (int)(0.008 * fs)); ++k) x[(size_t)k] = cf32(gg(rr) * 0.7071f, gg(rr) * 0.7071f) * 3.0f; guardUntil = te + 0.3; } }
+                if (note && t < guardUntil) rx.p.noteGainStep(0.1);
+                rx.p.feed(x.data(), B);
+                const float v = rx.p.snrPkDb();
+                if (std::isfinite(v)) { if (t >= 2.0 && t < 3.0) before.push_back(v); if (t >= 3.0) after.push_back(v); }
+            }
+            std::sort(before.begin(), before.end());
+            const double base = before[before.size() / 2], mn = *std::min_element(after.begin(), after.end());
+            dip[note] = base - mn;
+        }
+        std::printf("      a front-end step ×6 (8 ms burst 10 dB over the signal): display dip without the note %.2f dB, with %.2f dB (no step: %.2f)\n", dip[0], dip[1], dip[2]);
+        check(dip[1] - dip[2] <= 1.0, "display SNR held through front-end steps (dip ≤ 1 dB beyond its own scatter)", dip[1] - dip[2], 1.0);
+    }
+    {
+        const R r = run(2.4e6, 300e3, 40, crowd(300e3, 1.0), 0.45, 2048, 10, 32.0);
+        std::printf("      jitter: 30 s, crowded, C/N 40: median %.2f, max − min %.2f\n", r.med, r.spread);
+        check(r.spread <= 2.0, "steady: 30 s max − min ≤ 2 dB", r.spread, 2.0);
+    }
+}
+
 static void section10() {
     // 10. ★★★ THE TWO GAPS (12-11, Pi 500 V4 anchors). Horizon 104.7 — loud, composite-clipped (deviation 72 avg / 77 peak,
     //     "Stereo · Compressed"), clean by ear — read 1 dB (panel MPX S/N 16); Diverse 102.8 (neighbour crunch) 0, 98.8 4, Flex
@@ -294,6 +419,7 @@ static void section10() {
 }
 
 int main() {
+    if (std::getenv("WCS_ONLY11")) { section11(); std::printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures); return failures ? 1 : 0; }
     if (std::getenv("WCS_ONLY10")) { section10(); std::printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures); return failures ? 1 : 0; }
     std::printf("\nWFM channel SNR — the MPX gap against full deviation (RxPipeline::fmGapStep_)\n");
     std::printf("   kFmGapCnDb = %.1f\n", RxPipeline::kFmGapCnDb);
@@ -532,6 +658,7 @@ int main() {
     }
 
     section10();
+    section11();
 
     // 8. cost: the gap figure itself is a log10 a call on MpxNoiseMeter's existing windows; time a WFM pipeline anyway
     {

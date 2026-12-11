@@ -75,9 +75,14 @@ void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double fla
         accSN_ = 0;
         floorMin_ = NAN; floorPrev_ = NAN;
         // ★ out_ is KEPT until the next reading: a mode or width change must not drop the meter to its fallback scale
-        // ★ 10th percentile of the mean of kFramesPerUpdate exponentials (χ² with 2K dof / 2K), Wilson–Hilferty: the
-        //   noise MEAN sits this far above the percentile the floor reads. K = 12 → 1.85 dB (checked in test_snrpeak).
-        const double nu = 2.0 * kFramesPerUpdate, z = -1.2815516;
+    }
+    {
+        // ★ the floor's percentile (floorQ_: 10th, WFM 3rd) of the mean of kFramesPerUpdate exponentials (χ² with 2K dof /
+        //   2K), Wilson–Hilferty: the noise MEAN sits this far above the percentile the floor reads. K = 12, 10th → 1.85 dB
+        //   (checked in test_snrpeak). z from the quantile: Abramowitz–Stegun 26.2.23 (|error| < 4.5e-4).
+        const double p = floorQ_, t = std::sqrt(-2.0 * std::log(p));
+        const double z = -(t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t));
+        const double nu = 2.0 * kFramesPerUpdate;
         const double c = 2.0 / (9.0 * nu);
         const double q = std::pow(1.0 - c + z * std::sqrt(c), 3.0);
         biasDb_ = (float)(-10.0 * std::log10(q));
@@ -205,15 +210,40 @@ void SnrPeakMeter::update_() {
         const double a = db[ip - 1], b = db[ip], c = db[ip + 1], den = a - 2.0 * b + c;
         if (den < 0.0) { const double d = 0.5 * (a - c) / den; if (std::fabs(d) <= 0.5) pk = (float)(b - 0.25 * (a - c) * d); }
     }
+    /* ★★★ 12-11 WFM (spread_): the peak DENSITY over kWfmPeakSmoothHz — the strongest ±5 kHz mean in the passband, in
+     *  power. An FM programme's spectrum has lines in it (a sustained tone puts Bessel lines every f_m), and a single bin's
+     *  peak then moves with the bin width the rate forced (1.0–1.6 kHz: 1.3 dB across capture rates) and with the programme
+     *  from one window to the next; the eye reads the envelope of the hump, which this is. */
+    if (spread_) {
+        const int h = std::max(0, (int)std::lround(kWfmPeakSmoothHz / df));
+        double best = -1.0;
+        for (int i = iLo; i <= iHi; ++i) {
+            double a = 0.0; int c = 0;
+            for (int j = std::max(0, i - h); j <= std::min(N - 1, i + h); ++j) { a += acc_[(size_t)((j + N / 2) % N)]; ++c; }
+            if (c > 0 && a / c > best) { best = a / c; ip = i; }
+        }
+        pk = best > 0.0 ? (float)(10.0 * std::log10(best * k)) : -300.0f;
+    }
     // ★ the floor: every usable bin — passband AND guard band — but the peak's own skirt
     float* fl = db + N;
     int nf = 0;
     for (int i = N / 2 - use; i <= N / 2 + use; ++i) if (i < ip - 2 || i > ip + 2) fl[nf++] = db[i];
     if (nf < 8) { out_.store(NAN, std::memory_order_relaxed); return; }
-    const int q = nf / 10;
+    const int q = std::min(nf - 1, (int)(nf * floorQ_));
     std::nth_element(fl, fl + q, fl + nf);
     const float fNow = fl[q];
     if (fNow <= -299.0f) { out_.store(NAN, std::memory_order_relaxed); return; }   // nothing there (an all-zero input)
+    /* ★★★ 12-11 WFM: IS THERE A GAP AT ALL? A real gap between stations is FLAT — a run of bins at the floor, ±1.3 dB of
+     *  averaging scatter; with no gap in view (a listener's slice, ±0.27 of its rate, between two stations 200 kHz off) the
+     *  lowest bins are the bottom of a V between two skirts, and only a few sit near it. Fewer than kWfmMinGapHz of bins
+     *  within 2 dB of the percentile = no floor in view: NO reading (the host keeps its last one; with none, the dial shows
+     *  sig.snr) — never the neighbours' skirts read as noise. */
+    if (spread_) {
+        int near = 0;
+        for (int j = 0; j < nf; ++j) if (fl[j] <= fNow + 2.0f) ++near;
+        gapBins_ = near;
+        if (near * df < kWfmMinGapHz) { out_.store(NAN, std::memory_order_relaxed); return; }
+    }
     /* ★★ A SHORT MINIMUM — this reading and the one before (~1.5 s), NO slow rise. The guard band already gives the
      *  percentile its noise bins, so the minimum only has to ride out one window full of a burst. A slow rise (1 dB/s, as
      *  the waterfall-window estimate has) LAGS EVERY LEVEL CHANGE: on the RX888's raw IQ out, whose 8-bit normaliser
@@ -230,7 +260,7 @@ void SnrPeakMeter::update_() {
     floorFresh_ = false;
     const float floorMean = floorMin_ + biasDb_;
     lastPk_ = pk; lastFloor_ = floorMean;
-    const float snr = pk - floorMean + (float)(10.0 * std::log10(enbwHz() / rbw_));
+    const float snr = pk - floorMean + (spread_ ? 0.0f : (float)(10.0 * std::log10(enbwHz() / rbw_)));
     out_.store(std::max(0.0f, std::min(kMaxDb, snr)), std::memory_order_relaxed);
 }
 
