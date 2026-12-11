@@ -111,7 +111,7 @@ def why(ours_path, dhm, onlyB):
         near = [r for r in recs if int(r['khz']) == m['khz'] and abs(r['t'] - m['t']) < 2.5]
         if not near: cls['no detection'] += 1; continue
         r = min(near, key=lambda r: abs(r['t'] - m['t']))
-        if 'a' in r: cls[{1: 'preamble: A coherence low', 2: 'preamble: carrier off', 3: 'preamble: M1 unclear'}[r['why']]] += 1
+        if 'a' in r: cls[{1: 'preamble: A coherence low', 2: 'preamble: carrier off', 3: 'preamble: M1 unclear', 4: 'preamble: rescue gated'}[r['why']]] += 1
         elif r['kind'] == 1 or (r['kind'] == 3 and r['lok'] == r['lall']): cls['decoded, LPDU differs'] += 1
         else: cls[f'synced, failed CRC (kind {r["kind"]})'] += 1
     print('why ours missed them:', dict(cls))

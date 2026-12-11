@@ -37,6 +37,7 @@ def why(ours_path, ours, dhm):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--res', default='/Users/stuey3d/vibesdr-ml/hfdl/results'); ap.add_argument('--var', default='detm3')
+    ap.add_argument('--base', default='base'); ap.add_argument('--sw', default='sw')   # hfdl-gain2: base = the merged decoder (detm3), sw2
     o = ap.parse_args()
     periods = collections.defaultdict(list)
     for p in sorted(glob.glob(os.path.join(o.res, 'in', '*.json'))):
@@ -49,15 +50,15 @@ def main():
         names = periods[k]
         sets = collections.defaultdict(list); dur = 0
         for n in names:
-            sw = os.path.join(o.res, 'sw', n)
-            if not os.path.exists(f'{sw}.base.jsonl') or not os.path.exists(f'{sw}.{o.var}.jsonl'): continue
-            base = compare.ours(f'{sw}.base.jsonl'); var = compare.ours(f'{sw}.{o.var}.jsonl')
+            sw = os.path.join(o.res, o.sw, n)
+            if not os.path.exists(f'{sw}.{o.base}.jsonl') or not os.path.exists(f'{sw}.{o.var}.jsonl'): continue
+            base = compare.ours(f'{sw}.{o.base}.jsonl'); var = compare.ours(f'{sw}.{o.var}.jsonl')
             dh = compare.dh(os.path.join(o.res, 'dh', n + '.json'))
-            for l in open(f'{sw}.base.jsonl'):
+            for l in open(f'{sw}.{o.base}.jsonl'):
                 if '"sum":1' in l: dur = max(dur, json.loads(l)['sec'])
             sets['dh'] += dh; sets['base'] += base; sets['var'] += var
             sets['bu'] += timed_union(base, dh); sets['vu'] += timed_union(var, dh)
-            whyB.update(why(f'{sw}.base.jsonl', base, dh)); whyV.update(why(f'{sw}.{o.var}.jsonl', var, dh))
+            whyB.update(why(f'{sw}.{o.base}.jsonl', base, dh)); whyV.update(why(f'{sw}.{o.var}.jsonl', var, dh))
         if not sets: continue
         h = dur / 3600
         row = []

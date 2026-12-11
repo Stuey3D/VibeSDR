@@ -83,7 +83,10 @@ struct Tuning { float minCoh = 0.25f, tSpan = 4.0f; float detQ = 0.2f, detPair =
 inline Tuning& tuning() { static Tuning t; return t; }
 /** ★★ hfdl-gain (12-11, docs/v12/HFDL-GAIN.md): the second detector and the second look, measured on 4 h of the Air's
  *  RX888 against dumphfdl. Off = the decoder as it was, bit for bit. */
-struct Gain { bool cohDet = true; float cohQ = 0.45f, cohGate = 0.15f; int multi = 3; };
+struct Gain { bool cohDet = true; float cohQ = 0.45f, cohGate = 0.15f; int multi = 3;
+    /** ★★ hfdl-gain2 (12-11): the FREQUENCY RESCUE — a preamble the analysis rejects is analysed again with the carrier
+     *  found by an FFT over A1+A2, accepted only within ±rescueHz, A coherence ≥ rescueCoh and M1 ≥ rescueM1. */
+    bool freqRescue = true; float rescueHz = 80.0f, rescueCoh = 0.4f, rescueM1 = 0.4f; };
 inline Gain& gain() { static Gain g; return g; }
 inline bool debug() { static const bool d = std::getenv("HFDL_DEBUG") != nullptr; return d; }
 
@@ -337,7 +340,25 @@ inline std::vector<Message> parseMpdu(const uint8_t* b, size_t n) {
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  ONE CHANNEL
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-struct Stats { uint64_t detections = 0, noM1 = 0, bursts = 0, pdus = 0, crcBad = 0, messages = 0; };
+struct Stats { uint64_t detections = 0, noM1 = 0, bursts = 0, pdus = 0, crcBad = 0, messages = 0, rescued = 0; };
+
+/** An in-place radix-2 FFT of 512 points (the frequency rescue's carrier search). */
+inline void fft512(cf32* a) {
+    constexpr int N = 512;
+    static const std::array<cf32, N / 2> tw = [] { std::array<cf32, N / 2> t{}; for (int i = 0; i < N / 2; ++i) t[size_t(i)] = std::polar(1.0f, float(-2 * M_PI * i / N)); return t; }();
+    for (int i = 1, j = 0; i < N; ++i) {
+        int bit = N >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(a[i], a[j]);
+    }
+    for (int len = 2; len <= N; len <<= 1)
+        for (int i = 0; i < N; i += len)
+            for (int k = 0; k < len / 2; ++k) {
+                const cf32 u = a[i + k], v = a[i + k + len / 2] * tw[size_t(k * (N / len))];
+                a[i + k] = u + v; a[i + k + len / 2] = u - v;
+            }
+}
 
 class Demod {
 public:
@@ -485,21 +506,45 @@ private:
 
     void endBurst_() { if (debug()) std::fprintf(stderr, "  [hfdl ch%d] burst t=%.2f ends at %.2f s\n", chan_, burstT_, double(n_) / kWorkRate); inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; altN_ = 0; altQ_ = 0; }
 
-    /** The preamble: timing, frequency, carrier phase and the mode (M1). False = no burst here. */
+    /** The preamble: timing, frequency, carrier phase and the mode (M1). False = no burst here.
+     *  ★★ hfdl-gain2 THE FREQUENCY RESCUE (docs/v12/HFDL-GAIN.md §2). The carrier the segments are derotated by comes from
+     *  the differential correlator's phase step — on a weak burst that is noise (seen ±100 Hz and more on the Air's RX888
+     *  while the aircraft were within ±10 Hz), the 16-symbol segments lose coherence and a burst dumphfdl decodes was
+     *  rejected as "A coherence low" or "M1 unclear". Such a preamble is analysed once more with the carrier taken from an
+     *  FFT of A1+A2 at each timing candidate; the rescue keeps its own stricter gate (its search maximises over noise too). */
     bool analyse_() {
+        const int why = analyseOnce_(false);
+        if (why == 0) return true;
+        if (why == 3) st_.noM1++;
+        if (!gain().freqRescue || analyseOnce_(true) != 0) return false;
+        st_.rescued++;
+        if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] rescued: f %+.1f Hz (coarse %+.0f Hz)\n", chan_, burstT_, pF_ / (2 * M_PI) * kSymRate, coarseW_ / (2 * M_PI) * kSymRate);
+        return true;
+    }
+    /** 0 = a burst (pT_ … set); why not: 1 A coherence low, 2 the carrier > 250 Hz off, 3 M1 unclear, 4 the rescue's gate. */
+    int analyseOnce_(bool rescue) {
         const auto& A = aSeq();
         // 1. timing and frequency from A1 + A2 (254 known symbols): ¼-sample steps over ±2 samples
         double bestT = 0; float bestCoh = -1; double bestF = 0;
         for (int which = 0; which < 2; ++which)
         for (double off = -tuning().tSpan; off <= tuning().tSpan; off += 0.25) {
             const double t0 = burstOff_ - (which ? 4 * kALen : 0) + off;   // which = 1: the detection was A2
+            float w0 = coarseW_;
+            if (rescue) {   // the carrier: the strongest line of A1+A2 with the A sequence stripped, within ±260 Hz
+                cf32 buf[512];
+                for (int k = 0; k < 512; ++k) buf[k] = k < 2 * kALen ? at_(t0 + 4.0 * k) * float(A[size_t(k % kALen)]) : cf32(0, 0);
+                fft512(buf);
+                int bb = 0; float bm = -1;
+                for (int b = -74; b <= 74; ++b) { const float m = std::norm(buf[(b + 512) & 511]); if (m > bm) { bm = m; bb = b; } }
+                w0 = float(2 * M_PI * bb / 512.0);
+            }
             // 16-symbol segments
             cf32 seg[16]; float mag = 0;
             for (int s = 0; s < 15; ++s) {
                 cf32 c(0, 0);
                 for (int k = 0; k < 16; ++k) {
                     const int idx = s * 16 + k;
-                    const cf32 v = at_(t0 + 4.0 * idx) * std::polar(1.0f, -coarseW_ * float(idx));   // the coarse frequency out
+                    const cf32 v = at_(t0 + 4.0 * idx) * std::polar(1.0f, -w0 * float(idx));   // the coarse frequency out
                     c += v * float(A[size_t(idx % kALen)]);
                     mag += std::abs(v);
                 }
@@ -510,18 +555,19 @@ private:
             if (coh > bestCoh) {
                 bestCoh = coh; bestT = t0;
                 cf32 r(0, 0); for (int s = 1; s < 15; ++s) r += seg[s] * std::conj(seg[s - 1]);
-                bestF = coarseW_ + std::arg(r) / 16.0;      // rad a symbol: coarse + the segments' slope
+                bestF = w0 + std::arg(r) / 16.0;      // rad a symbol: coarse + the segments' slope
             }
         }
-        if (bestCoh < tuning().minCoh) { if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return false; }
+        if (bestCoh < tuning().minCoh) { if (debug() && !rescue) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return 1; }
         /* ★★ 12-01 AN A IS NEVER 900 Hz OFF. The pre-key (alternating symbols: a tone 900 Hz from the carrier) can pass the
          *  differential detector and then a weak coherence test with the "carrier" on the tone — and the false burst held
          *  the channel while the true A1/A2 went by. An aircraft is within tens of Hz (Doppler included); ±250 Hz is the
          *  limit, and the preamble's re-arm then takes the true pair. */
         if (std::fabs(bestF / (2 * M_PI) * kSymRate) > 250.0) {
-            if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A at %+.0f Hz: not a burst\n", chan_, burstT_, bestF / (2 * M_PI) * kSymRate);
-            return false;
+            if (debug() && !rescue) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A at %+.0f Hz: not a burst\n", chan_, burstT_, bestF / (2 * M_PI) * kSymRate);
+            return 2;
         }
+        if (rescue && (std::fabs(bestF / (2 * M_PI) * kSymRate) > gain().rescueHz || bestCoh < gain().rescueCoh)) return 4;
         // the carrier: derotate by bestF, phase from A1+A2
         auto sym = [&](int k) { return at_(bestT + 4.0 * k) * std::polar(1.0f, -float(bestF * k)); };
         cf32 ph(0, 0);
@@ -539,14 +585,14 @@ private:
             s /= (mag + 1e-12f);
             if (s > bestM) { second = bestM; bestM = s; mode = m; } else if (s > second) second = s;
         }
+        if (rescue && bestM < gain().rescueM1) return 4;
         if (mode < 0 || bestM < 0.3f || bestM < second * 1.4f) {
-            st_.noM1++;
-            if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f, M1 unclear (%.2f vs %.2f)\n", chan_, burstT_, bestCoh, bestM, second);
-            return false;
+            if (debug() && !rescue) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f, M1 unclear (%.2f vs %.2f)\n", chan_, burstT_, bestCoh, bestM, second);
+            return 3;
         }
         pT_ = bestT; pF_ = bestF; pPhi0_ = phi0; pMode_ = mode; pCoh_ = bestCoh; pM_ = bestM; pSecond_ = second;
         pTotal_ = kPreambleKnown + modeOf(mode).segments * (kDataLen + kTLen);
-        return true;
+        return 0;
     }
 
     /** The whole burst, once it is in: the equaliser, the soft bits, the Viterbi, the PDUs.

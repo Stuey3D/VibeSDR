@@ -121,6 +121,144 @@ Commit `0b0fd1627` ports the adopted pair into `android/app/src/main/cpp/vibe_hf
 - On real IQ the port gives the same messages as hfdlbench's `detm3` (17.9 MHz, 26 min: 104 = 104).
 - **Not pushed, not released.** It needs Stuart's OK.
 
+## 2. The frequency rescue (branch `hfdl-gain2`, 12-11)
+
+Stuart, 12-11: *"if there is another hfdl improvement to be had keep them and start working on it please"*. Branch
+`hfdl-gain2` (worktree `~/VibeSDR-hfdl-gain2`, off `air-1210` d00aa78a0). Not pushed, nothing deployed.
+
+**Answer: yes. +92 LPDUs an hour (+7 %) and +11 aircraft an hour (+4 %) over the merged decoder, with nothing lost.**
+On the held-out hour alone it is +97 LPDUs and +10 aircraft. It recovers 97 of dumphfdl's 124 "M1 unclear" LPDUs, and
+we now decode more than the merged decoder and dumphfdl put together.
+
+### What the 124 really were
+
+The M1-unclear misses were **not** a mode-decision problem. Logging all eight M1 scores showed the true mode (from
+dumphfdl) ranked at random, 0 to 7, under the shipped segment metric and also under a coherent M1+M2 metric with the
+phase interpolated from A2 to the T probes. The A coherence was 0.28–0.45, about the noise level of the 16-symbol metric
+(~0.22). The burst was found at the right moment (our burst times sit a constant 0.24 s after dumphfdl's), but the
+analysis looked at it with the **wrong carrier**:
+
+- the segments are derotated by the step the *differential* correlator measured (`coarseW_`);
+- on a weak burst that phase is noise: on the M1-unclear preambles it read anything up to ±260 Hz, while the aircraft
+  were within ±10 Hz;
+- 16-symbol segments then lose coherence, and A coherence and M1 both look like noise.
+
+Example: 5 720 kHz at 352.4 s in the 07:55 recording. That burst is about 4 dB above our channel floor. An 8-symbol
+coherent correlation shows A1 and A2 plainly (0.69, 0.73, exactly 508 samples apart). An FFT over A1+A2 puts the carrier
+at −1.8 Hz, and at that carrier the shipped 16-symbol metric reads **0.69**. With `coarseW_` it read 0.36, and M1 was
+"unclear".
+
+So trial decodes per mode, soft-combining the mode symbols, or the 300/600/1200 rate patterns would not have helped: the
+mode symbols were being read at the wrong frequency.
+
+### The change
+
+`vibehfdl::gain().freqRescue` (on by default). When the shipped analysis rejects a preamble (A coherence low, carrier >
+250 Hz, or M1 unclear), the analysis runs **once more**. This time, at each timing candidate, the carrier is the
+strongest line of a 512-point FFT of A1+A2 with the A sequence stripped (±260 Hz). The segment-slope refinement and the
+M1 decision are then the same as before.
+
+- **Its own gate.** The FFT search maximises over noise too, so a rescue is accepted only if the carrier is within
+  ±80 Hz, A coherence ≥ 0.40 and M1 ≥ 0.40.
+  - The gate was chosen on 07:29 + 07:55 only.
+  - Without it there are +224 / −15 LPDUs: false rescues hold the channel while real bursts pass, the same trap as the
+    loose-M1 runs.
+  - With it there are +224 / −0.
+  - On the tuning period it kept 148 of 149 good rescues.
+- **Only failures are touched.** Every preamble that passes today passes the same way, so every burst we decode today is
+  decoded identically.
+- **Off = the merged decoder, bit for bit.** `freqRescue = false` gives the same messages and the same Stats as
+  d00aa78a0 on four recordings (17.9, 13.3, 10.0 and 5.6 MHz).
+- **Port = harness.** With the rescue on, the port gives the same message count as the harness's `fresg` variant:
+  110 / 0 / 140 / 829.
+
+### Numbers (same IQ, 2.43 h × 3 bands; base = the merged decoder)
+
+| period (UTC) | h | dumphfdl | merged | **+ rescue** | merged ∪ dumphfdl | rescue ∪ dumphfdl |
+|---|---|---|---|---|---|---|
+| 07:29 | 0.43 | 182 / 62 | 225 / 78 | **250 / 81** | 234 / 78 | 253 / 81 |
+| 07:55 | 1.00 | 1 243 / 274 | 1 431 / 286 | **1 533 / 300** | 1 520 / 295 | 1 568 / 303 |
+| 08:55 (held out) | 1.00 | 1 175 / 249 | 1 444 / 278 | **1 541 / 288** | 1 519 / 284 | 1 579 / 291 |
+| per hour | | 1 071 / 241 | 1 277 / 264 | **1 369 / 276** | 1 348 / 271 | 1 400 / 278 |
+
+Cells are CRC-good LPDUs / unique named aircraft. Totals: +224 LPDUs, **0 lost**, +27 aircraft-period rows.
+
+**dumphfdl's 124 "preamble rejected" LPDUs:** 97 are recovered (60 of 73 in the tuning period, 37 of 51 in the held-out
+hour). Of the other 27, 20 are still rejected and 7 now sync but fail CRC. dumphfdl-only LPDUs overall: 173 → 76.
+
+**Synthetic** (`hfdlbench --sens`, 60 bursts a step, 300 bit/s):
+
+| condition | SNR | rescue off | rescue on |
+|---|---|---|---|
+| AWGN | −8 dB | 36 | 57 |
+| AWGN | −7 dB | 46 | 60 |
+| −3 dB echo | −7 dB | 31 | 57 |
+| −3 dB echo | −6 dB | 40 | 60 |
+
+The 50 % point moves 1–2 dB. At 600 bit/s the gain is smaller (with the echo at −6 dB: 31 → 48).
+
+### False decodes: 0
+
+- **Closed band.** The 13.3 MHz recording gives 0 LPDUs. 2 noise preambles were rescued in 26 min × 11 channels; both
+  failed CRC.
+- **Corroboration.** Of the 224 extra LPDUs:
+  - 217 come from an aircraft the merged decoder or dumphfdl also decoded in the same recordings;
+  - 4 are in the Air's live HFDL table;
+  - 3 are logons whose ICAO block matches the airline: 152018 SU1294 and 15202A SU1148 (Russia, Aeroflot), 78926A
+    CPA239 (Hong Kong, Cathay).
+- **Implausible fields:** 0.
+
+### Cost
+
+The rescue runs only on a rejected preamble: 66 timing candidates × a 512-point FFT, about 0.2 ms on an M5.
+
+- **Real IQ.** On the 5.6 MHz held-out hour (7 channels, about 2 950 rejected preambles), the whole run goes from 21.84
+  to 22.46 s user. That is +0.6 s an hour, extra bursts decoded included: about **0.0025 % of an M5 core per channel**,
+  roughly 3 % of the HFDL demodulator's own cost. A Pi, at about 8× slower, comes to about 0.02 % of a core per channel.
+- **Noise.** test-hfdl's noise run reads 0.073 % of a core, against 0.068 % before. Detections there are rare, so the
+  difference is mostly run-to-run noise.
+
+### Tried and not adopted
+
+- **The FFT carrier FIRST for every preamble** (`HX_FRESFIRST`): +16 / −12 against the rescue, a reshuffle. It would
+  also change bursts that decode today. Rejected.
+
+### Tests
+
+`VIBE_TESTS="test-hfdl" bash scripts/run-tests.sh`: **88 passed, 0 failed.**
+
+- New: 30 weak 300 bit/s bursts at −7 dB decode 22 with the rescue off and 30 with it on (8 preambles rescued). At
+  −5 dB it is 27 → 30.
+- Checked: on ≥ N − 1, on ≥ off + N/10 at −7 dB, and rescues counted.
+- Noise: 0 messages, 0 rescued.
+- The digest changes (it hashes decoded flights; more decode now).
+
+### What is left (rescue ∪ dumphfdl − rescue ≈ +31 LPDUs/h, +2 %)
+
+dumphfdl-only LPDUs, 2.43 h:
+
+| class | LPDUs |
+|---|---|
+| synced, then failed CRC (mostly 300 bit/s; probe SNR around 0 dB) | 34 |
+| still rejected at the preamble | 20 |
+| decoded, LPDU differs (multi-LPDU parsing) | 13 |
+| not detected | 9 |
+
+The headroom against dumphfdl is now small.
+
+The next most promising lever is the **"decoded, LPDU differs" 13**. They are cheap to look at, because the burst
+already passes CRC and they point at parsing. After that comes the 489 header-bad bursts a 2.4 h run still works.
+Most of them are real but below threshold; that is a soft-value problem, and the net already showed it pays little.
+
+### Tools (additions)
+
+- **`hfdlx.h` / `hfdlbench.cpp`:**
+  - `HX_FRES`, `HX_FRESHZ`, `HX_FRESCOH`, `HX_FRESM1`, `HX_FRESFIRST`;
+  - the eight M1 scores per preamble (`seg`, `cm`) and `resc` in the JSONL;
+  - `HX_TAP=chan,t0,t1,path`, which dumps a channel's 7200 S/s stream.
+- **`report.py`:** `--base` / `--sw` (here `--sw sw2 --base detm3 --var fresg`).
+- **Results:** in `~/vibesdr-ml/hfdl/results/sw2/` (`detm3`, `fres`, `fresg`, `ffirst`).
+
 ## Data and tools
 
 - **Air.** IQ came only through a listener session's raw IQ out: 3 sessions at 192 kHz u8, each on its own VFO on the

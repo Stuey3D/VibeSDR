@@ -27,6 +27,14 @@ static std::string esc(const std::string& s) {
     }
     return o;
 }
+static std::string m1json() {   // hfdl-gain2: the eight M1 scores, both metrics
+    std::string o = ",\"seg\":[";
+    char b[16];
+    for (int m = 0; m < 8; ++m) { std::snprintf(b, sizeof b, "%s%.3f", m ? "," : "", vibehfdlx::m1log().seg[m]); o += b; }
+    o += "],\"cm\":[";
+    for (int m = 0; m < 8; ++m) { std::snprintf(b, sizeof b, "%s%.3f", m ? "," : "", vibehfdlx::m1log().coh[m]); o += b; }
+    return o + "]";
+}
 static double envf(const char* k, double d) { const char* v = std::getenv(k); return v ? std::atof(v) : d; }
 
 /** --sens mode echoDb trials: decoded fraction against SNR, synthetic bursts (vibe_avi_tx.h), the switches as set. */
@@ -59,16 +67,23 @@ int main(int argc, char** argv) {
         auto& X = vibehfdlx::exp();
         X.iter = int(envf("HX_ITER", 0)); X.bidir = envf("HX_BIDIR", 0) != 0; X.multi = int(envf("HX_MULTI", 0));
         X.cohDet = envf("HX_COHDET", 0) != 0; X.cohQ = float(envf("HX_COHQ", 0.55)); X.cohGate = float(envf("HX_COHGATE", 0));
+        X.fres = envf("HX_FRES", 0) != 0; X.fresHz = float(envf("HX_FRESHZ", 250)); X.fresCoh = float(envf("HX_FRESCOH", 0)); X.fresM1 = float(envf("HX_FRESM1", 0));
         return sens(argc > 2 ? std::atoi(argv[2]) : 0, argc > 3 ? std::atof(argv[3]) : -99, argc > 4 ? std::atoi(argv[4]) : 40);
     }
     if (argc < 5) { std::fprintf(stderr, "usage: hfdlbench file.cu8 rate centre dial...\n"); return 2; }
     auto& X = vibehfdlx::exp();
     X.iter = int(envf("HX_ITER", 0)); X.always = envf("HX_ALWAYS", 0) != 0; X.bidir = envf("HX_BIDIR", 0) != 0;
-    X.clip = float(envf("HX_CLIP", 0)); X.ddOff = envf("HX_DDOFF", 0) != 0; X.multi = int(envf("HX_MULTI", 0)); X.pairSlack = int(envf("HX_SLACK", 0)); X.cohDet = envf("HX_COHDET", 0) != 0; X.cohQ = float(envf("HX_COHQ", 0.55)); X.cohGate = float(envf("HX_COHGATE", 0)); X.m1Min = float(envf("HX_M1MIN", 0.3)); X.m1Ratio = float(envf("HX_M1RATIO", 1.4)); X.muIter = float(envf("HX_MUIT", 1));
+    X.clip = float(envf("HX_CLIP", 0)); X.ddOff = envf("HX_DDOFF", 0) != 0; X.multi = int(envf("HX_MULTI", 0)); X.pairSlack = int(envf("HX_SLACK", 0)); X.cohDet = envf("HX_COHDET", 0) != 0; X.cohQ = float(envf("HX_COHQ", 0.55)); X.cohGate = float(envf("HX_COHGATE", 0)); X.m1Min = float(envf("HX_M1MIN", 0.3)); X.m1Ratio = float(envf("HX_M1RATIO", 1.4)); X.muIter = float(envf("HX_MUIT", 1)); X.fres = envf("HX_FRES", 0) != 0; X.fresHz = float(envf("HX_FRESHZ", 250)); X.fresCoh = float(envf("HX_FRESCOH", 0)); X.fresM1 = float(envf("HX_FRESM1", 0)); X.fresFirst = envf("HX_FRESFIRST", 0) != 0;
     auto& T = vibehfdlx::tuning();
     T.mu = float(envf("HX_MU", T.mu)); T.eqTaps = int(envf("HX_TAPS", T.eqTaps)); T.pllA = float(envf("HX_PLLA", T.pllA)); T.pllB = float(envf("HX_PLLB", T.pllB));
     T.segSigma = envf("HX_SEG", 1) != 0;
     T.minCoh = float(envf("HX_COH", T.minCoh)); T.detQ = float(envf("HX_DETQ", T.detQ)); T.detPair = float(envf("HX_PAIR", T.detPair));
+    // HX_TAP=chan,t0,t1,path: that channel's 7200 S/s stream (the decoder's own input) between t0 and t1 s, as cf32
+    FILE* tap = nullptr; int tapCh = -1; double tapT0 = 0, tapT1 = 0;
+    if (const char* tp = std::getenv("HX_TAP")) {
+        char path[512] = {}; std::sscanf(tp, "%d,%lf,%lf,%511s", &tapCh, &tapT0, &tapT1, path); tap = std::fopen(path, "wb");
+        vibehfdlx::tapHook() = [&](int c, int64_t n, cf32 v) { const double t = double(n) / vibehfdlx::kWorkRate; if (c == tapCh && t >= tapT0 && t < tapT1) std::fwrite(&v, sizeof v, 1, tap); };
+    }
     const char* dumpPath = std::getenv("HX_DUMP");
     FILE* dump = dumpPath ? std::fopen(dumpPath, "wb") : nullptr;
     X.dump = dump ? 1 : 0;
@@ -83,10 +98,10 @@ int main(int argc, char** argv) {
     vibehfdlx::burstHook() = [&](const vibehfdlx::BurstRec& r) {
         kinds[r.kind]++;
         lpduFirst += r.firstOk; lpduFinal += r.lpduOk;
-        std::printf("{\"b\":1,\"t\":%.2f,\"khz\":%.0f,\"mode\":%d,\"coh\":%.3f,\"m1\":%.3f,\"m1b\":%.3f,\"snr\":%.2f,\"f\":%.1f,\"kind\":%d,\"lall\":%d,\"lok\":%d,\"pass\":%d,\"fok\":%d,\"fkind\":%d,\"hdr\":\"",
-                    r.t, r.hz / 1e3, r.mode, r.coh, r.m1, r.m1b, r.snr, r.fHz, r.kind, r.lpduAll, r.lpduOk, r.pass, r.firstOk, r.firstKind);
+        std::printf("{\"b\":1,\"t\":%.2f,\"khz\":%.0f,\"mode\":%d,\"coh\":%.3f,\"m1\":%.3f,\"m1b\":%.3f,\"snr\":%.2f,\"f\":%.1f,\"kind\":%d,\"lall\":%d,\"lok\":%d,\"pass\":%d,\"fok\":%d,\"fkind\":%d,\"resc\":%d,\"hdr\":\"",
+                    r.t, r.hz / 1e3, r.mode, r.coh, r.m1, r.m1b, r.snr, r.fHz, r.kind, r.lpduAll, r.lpduOk, r.pass, r.firstOk, r.firstKind, r.rescued);
         for (size_t i = 0; i < 8 && i < r.bytes.size(); ++i) std::printf("%02x", r.bytes[i]);
-        std::printf("\"}\n");
+        std::printf("\"%s}\n", m1json().c_str());
         if (dump) {
             // record: magic, mode, kind, lpduAll, lpduOk, taps, nData, khz, t; then nData cf32 dsyms, nData f32 sigma,
             // nData*taps cf32 windows, nbits u8 bits (nbits = int32 before them), nData cf32 ref, (9+segments) f32 probe errors
@@ -107,7 +122,7 @@ int main(int argc, char** argv) {
     };
     if (envf("HX_SYNCLOG", 0) != 0)
         vibehfdlx::syncHook() = [](int, double hz, double t, int why, float coh, float m1, float m1b) {
-            std::printf("{\"a\":1,\"t\":%.2f,\"khz\":%.0f,\"why\":%d,\"coh\":%.3f,\"m1\":%.3f,\"m1b\":%.3f}\n", t, hz / 1e3, why, coh, m1, m1b);
+            std::printf("{\"a\":1,\"t\":%.2f,\"khz\":%.0f,\"why\":%d,\"coh\":%.3f,\"m1\":%.3f,\"m1b\":%.3f%s}\n", t, hz / 1e3, why, coh, m1, m1b, why == 3 ? m1json().c_str() : "");
         };
     std::vector<uint8_t> b8(2 * 65536);
     std::vector<cf32> z(65536);
@@ -133,10 +148,11 @@ int main(int argc, char** argv) {
     for (int i = 0; i < int(6 * rate / 65536) + 2; ++i) rx.feed(z.data(), z.size(), onMsg);
     std::fclose(f);
     if (dump) std::fclose(dump);
-    unsigned long long det = 0, noM1 = 0, bursts = 0;
-    for (size_t c = 0; c < rx.channels(); ++c) { const auto& s = rx.demod(c).stats(); det += s.detections; noM1 += s.noM1; bursts += s.bursts; }
-    std::printf("{\"sum\":1,\"sec\":%.0f,\"det\":%llu,\"noM1\":%llu,\"bursts\":%llu,\"spduOk\":%d,\"spduBad\":%d,\"hdrOk\":%d,\"hdrBad\":%d,\"lpduFirst\":%d,\"lpduFinal\":%d,\"msgs\":%d}\n",
-                samples / rate, det, noM1, bursts, kinds[1], kinds[2], kinds[3], kinds[4], lpduFirst, lpduFinal, nmsg);
+    if (tap) std::fclose(tap);
+    unsigned long long det = 0, noM1 = 0, bursts = 0, rescued = 0;
+    for (size_t c = 0; c < rx.channels(); ++c) { const auto& s = rx.demod(c).stats(); det += s.detections; noM1 += s.noM1; bursts += s.bursts; rescued += s.rescued; }
+    std::printf("{\"sum\":1,\"sec\":%.0f,\"det\":%llu,\"noM1\":%llu,\"bursts\":%llu,\"rescued\":%llu,\"spduOk\":%d,\"spduBad\":%d,\"hdrOk\":%d,\"hdrBad\":%d,\"lpduFirst\":%d,\"lpduFinal\":%d,\"msgs\":%d}\n",
+                samples / rate, det, noM1, bursts, rescued, kinds[1], kinds[2], kinds[3], kinds[4], lpduFirst, lpduFinal, nmsg);
     (void)firstGood; (void)finalGood;
     return 0;
 }

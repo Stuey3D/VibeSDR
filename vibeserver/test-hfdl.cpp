@@ -29,6 +29,7 @@ static std::vector<float> burstSymbols(int mode, const std::vector<uint8_t>& mpd
 static void modulate(const std::vector<cf32>& sym, std::vector<cf32>& out, double fOff, double snrDb, double echoDb, int echoDelay, std::mt19937& rng) {
     vibeavitx::hfdlModulate(sym, out, fOff, snrDb, echoDb, echoDelay, rng);
 }
+static uint64_t g_rescued = 0;   // ★ hfdl-gain2 preambles the frequency rescue saved (Stats::rescued), summed over synthOnce
 static std::vector<float> g_snr;   // ★ beta96 the decoded messages' reported SNR (Message::snrDb), for the table
 static int synthOnce(int mode, double snr, double fOff, double echoDb, int echoDelay, uint32_t seed) {
     std::mt19937 rng(seed);
@@ -47,6 +48,7 @@ static int synthOnce(int mode, double snr, double fOff, double echoDb, int echoD
     // the decoder holds a burst until its longest possible end: flush with silence
     std::vector<cf32> z(4096, cf32(0, 0));
     for (int i = 0; i < 10; ++i) d.feed(z.data(), 4096, [&](const vibehfdl::Message& m) { if (m.flight == flt) { ++good; g_snr.push_back(m.snrDb); } });
+    g_rescued += d.stats().rescued;
     return good > 0;
 }
 
@@ -470,6 +472,23 @@ int main(int argc, char** argv) {
         int ok = 0; for (int i = 0; i < N; ++i) ok += synthOnce(0, 2.0, -12.0, -3.0, 5, uint32_t(500 + i));
         std::printf("   300 bit/s, a second path 3 dB down 1.25 symbols late, -12 Hz, 2 dB: %d of %d\n", ok, N);
         CHECK(ok >= N - 2, "multipath %d of %d", ok, N);
+        /* ★★ hfdl-gain2 THE FREQUENCY RESCUE (12-11, docs/v12/HFDL-GAIN.md §2): weak 300 bit/s bursts, where the
+         *  differential correlator's carrier step is noise and the shipped analysis rejects the preamble. With the rescue
+         *  off = the decoder as merged; on, the FFT carrier search over A1+A2 saves them. */
+        {
+            const int NR = quick ? 12 : 30;
+            for (double snr : { -7.0, -5.0 }) {
+            int on = 0, off = 0;
+            vibehfdl::gain().freqRescue = false;
+            for (int i = 0; i < NR; ++i) off += synthOnce(0, snr, 3.0, -99, 0, uint32_t(7000 + i * 13));
+            g_rescued = 0;
+            vibehfdl::gain().freqRescue = true;
+            for (int i = 0; i < NR; ++i) on += synthOnce(0, snr, 3.0, -99, 0, uint32_t(7000 + i * 13));
+            std::printf("   frequency rescue, 300 bit/s at %.0f dB: off %d, on %d of %d (%llu preambles rescued)\n", snr, off, on, NR, (unsigned long long)g_rescued);
+            CHECK(on >= NR - 1 && g_rescued > 0, "the frequency rescue at %.0f dB: %d of %d, %llu rescued", snr, on, NR, (unsigned long long)g_rescued);
+            if (snr < -6) CHECK(on >= off + NR / 10, "the frequency rescue at %.0f dB gains: off %d, on %d of %d", snr, off, on, NR);
+            }
+        }
         /* ★★★ 12-01 BURSTS IN CONSECUTIVE SLOTS (2.133 s apart): the second was lost while the first was held to the longest
          *  frame's end (RX888 6535 kHz: KAC351 decoded, ANA216 two seconds later not). Three single-slot bursts, a slot apart. */
         {
@@ -505,7 +524,7 @@ int main(int argc, char** argv) {
             for (auto& v : blk) v = cf32(g(rng), g(rng));
             d.feed(blk.data(), int(blk.size()), [&](const vibehfdl::Message&) { ++got; });
         }
-        std::printf("   %d messages (detections %llu, bursts worked %llu)\n", got, (unsigned long long)d.stats().detections, (unsigned long long)d.stats().bursts);
+        std::printf("   %d messages (detections %llu, bursts worked %llu, rescued %llu)\n", got, (unsigned long long)d.stats().detections, (unsigned long long)d.stats().bursts, (unsigned long long)d.stats().rescued);
         CHECK(got == 0, "noise gave %d messages", got);
     }
 
