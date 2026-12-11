@@ -38,8 +38,10 @@ using namespace dscsynth;
 static int fails = 0;
 static void ok(bool c, const std::string& what) { std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", what.c_str()); if (!c) fails++; }
 
-static std::vector<Call> decodeAudio(const std::vector<float>& a, bool vhf, double rate = 48000, Receiver::Stats* st = nullptr) {
-    RxConfig cfg; cfg.vhf = vhf; cfg.rate = rate;
+static std::vector<Call> decodeAudio(const std::vector<float>& a, bool vhf, double rate = 48000, Receiver::Stats* st = nullptr, bool withGain = false,
+                                     bool strict = true) {
+    RxConfig cfg; cfg.vhf = vhf; cfg.rate = rate; cfg.strict = strict;
+    if (withGain) cfg.gain = gain();
     Receiver rx(cfg);
     std::vector<Call> got;
     rx.onCall = [&](const Call& c) { got.push_back(c); };
@@ -171,9 +173,11 @@ int main() {
         struct Pt { bool vhf; double snr, fade; bool inv; int minPct; const char* what; };
         const Pt pts[] = {
             { false,  -6, 0,   false, 98, "MF/HF −6 dB" },
-            { false,  -8, 0,   false, 90, "MF/HF −8 dB" },
-            { false,  -8, 0,   true,  90, "MF/HF −8 dB, the other tone sense (LSB)" },
-            { false,  -3, 0.5, false, 65, "MF/HF −3 dB, Rayleigh fade 0.5 Hz" },
+            // ★ dsc-false-fix (12-11): the strict gate withholds what it cannot be sure of at the edge — bench, 10 seeds:
+            //   −8 dB 96 → 91 %, Rayleigh −3 dB 77 → 58 % (docs/v12/DSC-FALSE.md). Stuart: accuracy over numbers.
+            { false,  -8, 0,   false, 82, "MF/HF −8 dB" },
+            { false,  -8, 0,   true,  82, "MF/HF −8 dB, the other tone sense (LSB)" },
+            { false,  -3, 0.5, false, 48, "MF/HF −3 dB, Rayleigh fade 0.5 Hz" },
             { true,    6, 0,   false, 98, "VHF +6 dB" },
             { true,    3, 0,   false, 88, "VHF +3 dB" },
         };
@@ -187,6 +191,40 @@ int main() {
                + std::to_string(s.wrongClean) + " wrong");
         }
         ok(wrong <= 1, "wrong calls passed as clean across all " + std::to_string(n) + " trials: " + std::to_string(wrong) + " (≤ 1)");
+    }
+
+    std::printf("── dsc-false-fix: no wrong call shown at the decode edge (docs/v12/DSC-FALSE.md)\n");
+    {
+        /* ★★ The receiver as shipped before 12-11 showed wrong calls at the decode edge (bench: 83 in 81,600, all within
+         *  −10 dB AWGN / a deep fade / VHF 0 dB). The same draws through the strict gate: none wrong, most of the right
+         *  ones kept. The bench's own seed for MF/HF −10 dB (dsc_bench wrongs, seed 0) and Rayleigh −6 dB. */
+        const auto cs = calls();
+        int shipWrong = 0, strictWrong = 0, shipRight = 0, strictRight = 0, n = 0;
+        for (int cond = 0; cond < 2; ++cond) {
+            const double sn = cond == 0 ? -10 : -6, fade = cond == 0 ? 0 : 0.5;
+            Rng rng((uint64_t)(1000 + sn * 10 + cond * 7));
+            for (int t = 0; t < 25; ++t)
+                for (const auto& tc : cs) {
+                    const auto bits = build::transmission(tc.syms, tc.exp, 200);
+                    const auto a = render(bits, false, sn, rng, 0.3 + rng.uni(), 0.6, fade, 1700, (rng.uni() - 0.5) * 60);
+                    ++n;
+                    for (const Call& c : decodeAudio(a, false, 48000, nullptr, false, false)) (c.symbols == tc.syms ? shipRight : shipWrong)++;
+                    for (const Call& c : decodeAudio(a, false, 48000, nullptr, false, true)) (c.symbols == tc.syms ? strictRight : strictWrong)++;
+                }
+        }
+        std::printf("  %d edge draws: as shipped %d right %d WRONG · strict %d right %d wrong\n", n, shipRight, shipWrong, strictRight, strictWrong);
+        ok(shipWrong > 0, "the 12-11 receiver shows wrong calls on these draws (" + std::to_string(shipWrong) + ") — the case the fix is for");
+        ok(strictWrong == 0, "strict: no wrong call shown (" + std::to_string(strictWrong) + ")");
+        ok(strictRight * 100 >= shipRight * 30, "strict keeps ≥ 30 % of the right calls this far past the edge (" + std::to_string(strictRight) + " of " +
+           std::to_string(shipRight) + ")");
+        // ★ an MMSI no administration holds is not shown: plausible()
+        Call c; c.self = "235012345"; c.address = "002320004";
+        bool p1 = plausible(c);
+        c.address = "001742000";   // "coast station, MID 174" — no such administration
+        bool p2 = plausible(c);
+        c.address = "999999999";   // all nines: what ships put for "unknown" (heard on the Air, 12-11)
+        bool p3 = plausible(c);
+        ok(p1 && !p2 && p3, "plausible(): a real coast station yes, MID 174 no, 999999999 yes");
     }
 
     std::printf("── time diversity and the check character\n");
@@ -222,6 +260,64 @@ int main() {
         auto g3 = decodeAudio(a, false);
         ok(!g3.empty() && g3[0].symbols == tc.syms, std::string("one symbol faded out in BOTH copies: read anyway (") +
            (g3.empty() ? "nothing" : g3[0].check == Call::Check::Corrected ? "corrected by the check character" : "clean") + ")");
+    }
+
+    std::printf("── dsc-gain GRAM: a failed call read again by its fields (docs/v12/DSC-GAIN.md)\n");
+    {
+        const auto cs = calls();
+        const TestCall& tc = cs[10];  // the test call: … 118 126 | 126 126 126 | 126 126 126 | 117
+        auto bits = build::transmission(tc.syms, tc.exp, 200);
+        // ★ FOUR symbols gone in BOTH copies (only noise there) — two in each frequency field (syms 14, 15, 17, 18 → message index i+1).
+        //   Past what the check character may put right (two at most), so the shipped receiver drops the call; GRAM reads
+        //   each field as "126 126 126 or three digits", and the ECC (untouched) confirms it.
+        const double spb = 480.0;
+        const size_t lead = (size_t)(0.5 * 48000);
+        Rng rng(11);
+        std::vector<float> a = render(bits, false, 25, rng, 0.5, 0.6);
+        for (size_t m : { 15, 16, 18, 19 })
+            for (size_t slot : { 12 + 2 * m, 17 + 2 * m })
+                for (size_t i = lead + (size_t)((200 + slot * 10) * spb); i < lead + (size_t)((200 + slot * 10 + 10) * spb) && i < a.size(); ++i) a[i] = (float)(0.01 * rng.gauss());
+        Receiver::Stats s0, s1, s2;
+        auto off = decodeAudio(a, false, 48000, &s0, false, false);
+        auto on = decodeAudio(a, false, 48000, &s1, true, false);
+        auto onStrict = decodeAudio(a, false, 48000, &s2, true, true);
+        ok(off.empty(), "four symbols lost in both copies: the shipped receiver shows nothing (" + std::to_string(off.size()) + " calls)");
+        ok(on.size() == 1 && on[0].symbols == tc.syms && on[0].check == Call::Check::Corrected && s1.rescued == 1,
+           std::string("…GRAM reads it, exactly as sent, marked corrected (") + (on.empty() ? "nothing" : describe(on[0])) + ")");
+        // ★ dsc-false-fix: four symbols of pure noise leave only the 7-bit ECC to vouch for them — strict withholds it
+        ok(onStrict.empty() && s2.withheld == 1, "…and the strict gate withholds it: four symbols nobody heard (" + std::to_string(onStrict.size()) + " shown)");
+        // ★ Off = the shipped receiver: every format, clean and at the edge, reads the same with the levers on wherever the
+        //   shipped receiver gave a call (GRAM only touches calls it dropped).
+        int same = 0, n = 0, extra = 0;
+        Rng r2(12);
+        for (double sn : { 20.0, -8.0 })
+            for (const auto& t : cs) {
+                const auto b = build::transmission(t.syms, t.exp, 200);
+                const auto au = render(b, false, sn, r2, 0.5, 0.6);
+                const auto g0 = decodeAudio(au, false, 48000, nullptr, false), g1 = decodeAudio(au, false, 48000, nullptr, true);
+                if (!g0.empty()) { ++n; if (g1.size() >= g0.size() && g1[0].symbols == g0[0].symbols && g1[0].check == g0[0].check) ++same; }
+                else if (!g1.empty()) { ++extra; if (g1[0].symbols != t.syms) extra += 1000; }
+            }
+        ok(n > 0 && same == n && extra < 1000, "levers on: every call the shipped receiver made is made the same (" + std::to_string(same) + "/" +
+           std::to_string(n) + "), " + std::to_string(extra % 1000) + " more, none wrong");
+        // ★ selfOk: a ship calling ITS OWN MMSI (heard clean on the Air, 12-11) — withheld as shipped, shown with the levers
+        {
+            std::vector<int> sc{ 120 }; build::mmsi(sc, "257139000"); sc.push_back(108); build::mmsi(sc, "257139000"); sc.push_back(118);
+            sc.push_back(126); build::noFreq(sc); build::noFreq(sc); sc.push_back(117);
+            Rng r4(13);
+            const auto au = render(build::transmission(sc, {}, 200), false, 10, r4, 0.5, 0.6);
+            const auto g0 = decodeAudio(au, false, 48000, nullptr, false), g1 = decodeAudio(au, false, 48000, nullptr, true);
+            ok(g0.empty() && g1.size() == 1 && g1[0].symbols == sc, "a clean self-call: withheld as shipped (" + std::to_string(g0.size()) +
+               "), shown with the levers (" + (g1.empty() ? std::string("nothing") : describe(g1[0])) + ")");
+        }
+        // and noise makes nothing with them on either
+        RxConfig cfg; cfg.gain = gain();
+        Receiver rx(cfg);
+        int nn = 0; rx.onCall = [&](const Call&) { ++nn; };
+        Rng r3(77);
+        std::vector<float> buf(48000);
+        for (int sec = 0; sec < 600; ++sec) { for (auto& v : buf) v = (float)(0.3 * r3.gauss()); rx.process(buf.data(), (int)buf.size()); }
+        ok(nn == 0, "levers on: 10 min of noise → " + std::to_string(nn) + " calls");
     }
 
     std::printf("── no calls from noise, at 48 kHz and from a 12 kHz recording rate\n");

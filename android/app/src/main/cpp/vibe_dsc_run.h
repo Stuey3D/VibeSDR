@@ -41,6 +41,7 @@ public:
      *  `rfHz`: the RF frequency the call was heard on (the dial and mode decide it — the caller knows them). */
     DscRun(bool vhf, double centreHz, std::function<double()> rfHz, Out out) : vhf_(vhf), centre_(centreHz), rfHz_(std::move(rfHz)), out_(std::move(out)) {
         dsc::RxConfig c; c.vhf = vhf; c.rate = 48000; c.centreHz = centreHz;
+        c.gain = dsc::gain();   // ★ dsc-gain (docs/v12/DSC-GAIN.md): GRAM — only calls the shipped reading drops
         rx_.reset(new dsc::Receiver(c));
         rx_->onCall = [this](const dsc::Call& k) { onCall(k); };
         rx_->onState = [this](int s) { if (out_.state) out_.state((uint8_t)s); };
@@ -57,6 +58,7 @@ public:
         if (!rxIq_ || rate != iqRate_) {
             iqRate_ = rate;
             dsc::RxConfig c; c.vhf = false; c.rate = rate; c.centreHz = centre_;
+            c.gain = dsc::gain();
             rxIq_.reset(new dsc::Receiver(c));
             rxIq_->onCall = [this](const dsc::Call& k) { onCall(k); };
             rxIq_->onState = [this](int s) { if (out_.state) out_.state((uint8_t)s); };

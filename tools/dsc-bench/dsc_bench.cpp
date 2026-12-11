@@ -3,6 +3,9 @@
 //
 //   dsc_bench formats            every call of dsc_synth.h once, clean, HF and VHF — the line each one reads as
 //   dsc_bench snr [trials]       decode rate against SNR (3 kHz), every format, HF and VHF; + Rayleigh fading on HF
+//   dsc_bench wrongs <trials> <seed> [cond]   the snr sweep with another seed, every call shown checked; wrong ones as TSV
+//                                (build with -DDSC_SOFT: withheld calls are marked, so one run measures shipped AND strict)
+//                                DSC_STRICT=0 = the receiver as of 12-11, DSC_GAIN=on=1 = the dsc-gain levers, DSC_ALL=1 = right calls too
 //   dsc_bench noise <minutes>    pure noise, HF and VHF: false calls (must be none) and false syncs
 //   dsc_bench cpu [seconds]      CPU per second of audio, HF and VHF, with calls in the noise
 //   dsc_bench wav <file.wav> [centreHz]   a recording (mono int16, 12/24/48 kHz) through the MF/HF receiver
@@ -50,8 +53,18 @@ void classify(const TestCall& tc, const std::vector<Call>& got, Result& r, bool 
     else ++r.ok;
 }
 
+/** ★ dsc-gain: DSC_GAIN="gram=3,selfOk=1" runs the bench with those levers on (dsc::gain() + each name=value). */
+void applyGainEnv(RxConfig& cfg) {
+    const char* e = std::getenv("DSC_GAIN");
+    if (!e || !*e) return;
+    cfg.gain = gain();
+    std::string s = e, t;
+    for (size_t i = 0; i <= s.size(); ++i) { if (i == s.size() || s[i] == ',') { if (!t.empty()) setGain(cfg.gain, t); t.clear(); } else t += s[i]; }
+}
 std::vector<Call> run(const std::vector<float>& audio, bool vhf, Receiver::Stats* st = nullptr) {
     RxConfig cfg; cfg.vhf = vhf; cfg.rate = 48000;
+    applyGainEnv(cfg);
+    if (const char* e = std::getenv("DSC_STRICT")) cfg.strict = std::atoi(e) != 0;
     Receiver rx(cfg);
     std::vector<Call> got;
     rx.onCall = [&](const Call& c) { got.push_back(c); };
@@ -108,10 +121,69 @@ int snr(int trials) {
     return 0;
 }
 
+/** ★ dsc-false-fix: `wrongs <trials> <seed> [cond]` — the snr sweep with another seed, EVERY call the receiver shows checked
+ *  against what was sent (not only the first). Each wrong one is a TSV line on stdout: cond, SNR, format, path (asis =
+ *  passed as received · ecc = only the ECC changed · fix1 / fix2 = one / two symbols corrected · gram · self), check,
+ *  corrected, fixCost, fixGap, doubt, quality, the differing positions. Totals per point on stderr. */
+int wrongs(int trials, int seed, int only) {
+    const auto cs = calls();
+    long tot = 0, totWrong = 0, totOk = 0, totRW = 0, totWW = 0;
+    for (int cond = 0; cond < 3; ++cond) {
+        if (only >= 0 && cond != only) continue;
+        const bool vhf = cond == 2;
+        const double fade = cond == 1 ? 0.5 : 0;
+        const std::vector<double> snrs = vhf ? std::vector<double>{ 6, 3, 0, -2, -4, -6 }
+                                    : fade > 0 ? std::vector<double>{ 0, -3, -6, -9, -12 }
+                                               : std::vector<double>{ -3, -6, -8, -10, -12, -14 };
+        for (double sn : snrs) {
+            long n = 0, right = 0, wrong = 0, rightW = 0, wrongW = 0;
+            Rng rng((uint64_t)(1000 + sn * 10 + cond * 7) + (uint64_t)seed * 1000003ull);
+            for (int t = 0; t < trials; ++t)
+                for (const auto& tc : cs) {
+                    const auto bits = build::transmission(tc.syms, tc.exp, vhf ? 20 : 200);
+                    const auto a = render(bits, vhf, sn, rng, 0.3 + rng.uni(), 0.6, fade, 1700, (rng.uni() - 0.5) * 60);
+                    ++n;
+                    for (const Call& c : run(a, vhf)) {
+                        const bool ok = c.symbols == tc.syms;
+                        if (ok) ++right; else ++wrong;
+                        if (c.withheld) { if (ok) ++rightW; else ++wrongW; }
+                        if (ok && !std::getenv("DSC_ALL")) continue;
+                        const char* path = c.fixGap <= -1.5f ? "gram" : (!c.address.empty() && c.address == c.self) ? "self"
+                                         : c.corrected == 1 ? "fix1" : c.corrected >= 2 ? "fix2" : c.fixCost > 0 ? "ecc" : "asis";
+                        std::string d;
+                        for (size_t i = 0; i < std::max(c.symbols.size(), tc.syms.size()); ++i) {
+                            const int x = i < tc.syms.size() ? tc.syms[i] : -1, y = i < c.symbols.size() ? c.symbols[i] : -1;
+                            if (x != y) d += " " + std::to_string(i) + ":" + std::to_string(x) + ">" + std::to_string(y);
+                        }
+                        float dT = 99;   // the sent call's total soft score minus the shown one's (>0: the sent call was MORE likely — a search miss)
+#ifdef DSC_SOFT
+                        if (c.soft.size() == tc.syms.size() + 1 && c.symbols.size() == tc.syms.size()) {
+                            dT = 0;
+                            for (size_t i = 0; i < tc.syms.size(); ++i) dT += wordScore(c.soft[i].data(), tc.syms[i]) - wordScore(c.soft[i].data(), c.symbols[i]);
+                            dT += wordScore(c.soft.back().data(), eccOf(tc.syms)) - wordScore(c.soft.back().data(), eccOf(c.symbols));
+                            float e = 0; for (auto& a : c.soft) for (float x : a) e += std::fabs(x);
+                            dT /= e / (float)c.soft.size();
+                        }
+#endif
+                        std::printf("%s\t%d\t%+.0f\t%s\t%s\t%s\t%d\t%.3f\t%.3f\t%d\t%.3f\t%d\t%.3f\t%.2f\t%.3f\t%d\t%d\t%d\t%d\t%.2f\t%zu/%zu\t%s\t%s\n", ok ? "R" : "W", cond, sn, tc.name.c_str(), path,
+                                    c.check == Call::Check::Ok ? "ok" : c.check == Call::Check::Corrected ? "corr" : "unconf", c.corrected,
+                                    c.fixCost, c.fixGap, c.doubt, c.quality, c.disagreed, c.rival, c.rivalConf, dT, (int)c.implausible, c.endEvidence, (int)c.withheld, (int)c.repeatConfirmed, 0.0f, tc.syms.size(), c.symbols.size(), d.c_str(), ok ? "" : describe(c).c_str());
+                        std::fflush(stdout);
+                    }
+                }
+            std::fprintf(stderr, "cond %d %+5.0f dB  sent %ld  right %ld  wrong %ld  | withheld: right %ld wrong %ld\n", cond, sn, n, right, wrong, rightW, wrongW);
+            tot += n; totWrong += wrong; totOk += right; totRW += rightW; totWW += wrongW;
+        }
+    }
+    std::fprintf(stderr, "TOTAL sent %ld right %ld wrong %ld | withheld: right %ld wrong %ld | SHOWN: right %ld wrong %ld\n", tot, totOk, totWrong, totRW, totWW, totOk - totRW, totWrong - totWW);
+    return 0;
+}
+
 int noise(double minutes) {
     for (int band = 0; band < 2; ++band) {
         const bool vhf = band == 1;
         RxConfig cfg; cfg.vhf = vhf;
+        applyGainEnv(cfg);
         Receiver rx(cfg);
         int calls = 0;
         rx.onCall = [&](const Call& c) { ++calls; std::printf("   FALSE CALL: %s\n", describe(c).c_str()); };
@@ -143,6 +215,7 @@ int cpu(double seconds) {
             ++k;
         }
         RxConfig cfg; cfg.vhf = vhf;
+        if (const char* e = std::getenv("DSC_STRICT")) cfg.strict = std::atoi(e) != 0;
         Receiver rx(cfg);
         int n = 0; rx.onCall = [&](const Call&) { ++n; };
         const auto t0 = std::chrono::steady_clock::now();
@@ -259,6 +332,7 @@ int main(int argc, char** argv) {
     if (m == "formats") return formats();
     if (std::getenv("DSC_CSV")) g_csv = std::fopen(std::getenv("DSC_CSV"), "w");
     if (m == "snr") return snr(argc > 2 ? std::atoi(argv[2]) : 10);
+    if (m == "wrongs") return wrongs(argc > 2 ? std::atoi(argv[2]) : 20, argc > 3 ? std::atoi(argv[3]) : 0, argc > 4 ? std::atoi(argv[4]) : -1);
     if (m == "noise") return noise(argc > 2 ? std::atof(argv[2]) : 10);
     if (m == "miss" && argc > 3) return miss(std::atoi(argv[2]) != 0, std::atof(argv[3]), argc > 4 ? std::atoi(argv[4]) : 20, argc > 5 ? std::atof(argv[5]) : 0);
     if (m == "clip" && argc > 6) return clip(argv[2], std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6]), argc > 7 && std::string(argv[7]) == "vhf",

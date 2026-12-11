@@ -114,14 +114,28 @@ struct Call {
     float fixCost = 0;                 ///< the soft evidence the check's correction overruled (share of a symbol's energy)
     float fixGap = -1;                 ///< …and how much more the next alternative would have cost (-1 = none found)
     int doubt = 0;                     ///< positions in doubt (best word barely ahead)
+    float rivalConf = -1;              ///< −log10 of the summed likelihood of its rivals against it (-1 = not computed) — dsc-false-fix
+#ifdef DSC_SOFT
+    std::vector<std::array<float, 10>> soft;   ///< the bench's look: the combined soft word of every position (F … EOS, ECC)
+#endif
+    bool repeatConfirmed = false;      ///< withheld alone, shown because the identical call was read again within 15 min (dsc-false-fix)
+    bool withheld = false;             ///< the bench only (DSC_SOFT): a call the strict gate would not show
+    int endEvidence = 0;               ///< how many of the two DX repeats after the ECC read as the same EOS
+    bool implausible = false;          ///< an MMSI with no administration (no MID in the ITU table) — dsc-false-fix (such calls are not shown)
+    float rival = -1;                  ///< the nearest OTHER valid call (one to three symbols away): its extra cost, LLR (-1 = not computed)
     bool vhf = false;
     std::vector<int> symbols;          ///< F, fields, EOS (the primary) — for the tests and the bench, never shown
     /** 3 distress · 2 urgency · 1 safety · 0 routine (and business) — what the clients and the gallery highlight. */
     int level() const;
 };
 
+#ifdef DSC_SOFT
+float wordScore(const float* w, int v);
+#endif
 /** Read a primary call: `syms` = format specifier, the fields, EOS. False (with a reason) if it is not a valid call. */
 bool parse(const std::vector<int>& syms, Call& out, std::string* why = nullptr);
+/** Every MMSI the call names has an administration (a MID in the ITU table, or a 970/972/974 beacon). */
+bool plausible(const Call& c);
 /** Add an expansion message (specifier, data …, EOS) to `c`. False if it cannot be read. */
 bool parseExpansion(const std::vector<int>& syms, Call& c);
 /** The error-check character for F … EOS (`syms` as parse takes them). */
@@ -152,11 +166,29 @@ std::vector<float> modulate(const std::vector<uint8_t>& bits, bool vhf, double r
 } // namespace build
 
 // ── The receiver ─────────────────────────────────────────────────────────────────────────────────────────────────
+/** ★★ dsc-gain (12-11, docs/v12/DSC-GAIN.md): the decode-gain levers learned on HFDL (docs/v12/HFDL-GAIN.md), each
+ *  gated so it only acts where the shipped receiver gives up. All off = the shipped receiver, bit for bit. */
+struct RxGain {
+    bool on = false;              ///< master switch: false = every lever below is ignored
+    bool selfOk = false;          ///< a station calling ITSELF is shown when it passed clean (as received, nothing in doubt)
+                                  ///<     — reverses DSC.md's "a station calling itself is a misread" for CLEAN calls only
+    int gram = 0;                 ///< >0: a failed call is read again with each symbol restricted to what its FIELD allows
+                                  ///<     (digits 0–99, an MMSI's last symbol a multiple of 10, category/telecommand sets,
+                                  ///<     126 126 126 or digits) — at most `gram` symbols changed, the ECC exact as received
+    bool gramEccCopy = false;     ///< …and one copy of the ECC is itself a valid word equal to the check
+    int gramDoubt = -1;           ///< …unless no more than this many positions are in doubt (−1: the copy always needed)
+};
 struct RxConfig {
     bool   vhf = false;
     double rate = 48000;          ///< input rate: MF/HF 48000, 24000 or 12000; VHF 48000
     double centreHz = 1700;       ///< MF/HF audio centre (VHF is fixed at 1700, the 1300/2100 pair)
+    RxGain gain;                  ///< default: off (the shipped receiver); dsc::gain() for the levers
+    bool   strict = true;         ///< dsc-false-fix: a call with a near rival, an MMSI nobody holds or an unconfirmed end is not shown (false = the 12-11 receiver)
 };
+/** The adopted levers (dsc-gain). */
+RxGain gain();
+/** Set one lever by "name=value" (the bench's --set). False if the name is unknown. */
+bool setGain(RxGain& g, const std::string& kv);
 
 class Receiver {
 public:
@@ -178,6 +210,8 @@ public:
         unsigned long falseSyncs = 0;   ///< …that did not become a call (format unreadable, signal gone)
         unsigned long calls = 0, corrected = 0, failed = 0;   ///< failed: read but not shown (in doubt, or impossible)
         unsigned long inverted = 0;     ///< calls found in the mirrored sense
+        unsigned long withheld = 0;     ///< calls that passed the check but were not shown: a near rival, an MMSI nobody holds, an unconfirmed end (dsc-false-fix)
+        unsigned long rescued = 0;      ///< calls only the dsc-gain levers produced (counted in `calls` too)
     };
     const Stats& stats() const { return st_; }
     int state() const { return state_; }
@@ -222,6 +256,8 @@ private:
     std::vector<Cand*> cands_;
     int state_ = 0;
     Stats st_;
+    struct Heard { std::vector<int> syms; int64_t t; };
+    std::vector<Heard> heard_;        ///< dsc-false-fix: calls read lately (shown or withheld) — a withheld call heard again is shown
     // the last call emitted (a transmission's repeats are the client's business; this only stops one call twice)
 public:
     ~Receiver();
