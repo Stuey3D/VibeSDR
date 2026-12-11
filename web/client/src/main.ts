@@ -23598,8 +23598,10 @@ function finePaint() {
   key.setAttribute('aria-pressed', on ? 'true' : 'false');
   key.title = on ? `FINE is on — the tune buttons step ${formatStep(fineStepHz())}; back to ${formatStep(step)} a few seconds after the last press. Tap to end it now.`
                  : offered ? `FINE — tap, and the tune buttons step ${formatStep(fineStepHz())} (a tenth of ${formatStep(step)}) until a few seconds pass with no tuning` : '';
-  mid.classList.toggle('both', offered && ab);
-  if (glyph) glyph.hidden = ab || offered;
+  // ★★ 12-11 (Stuart): the radio GLYPH stays on top, so the pair is still labelled, and FINE sits under it; with VFO A/B on
+  //   the A/B key takes the glyph's place. Two half-height rows whenever FINE is offered; the glyph alone where it is not.
+  mid.classList.toggle('both', offered);
+  if (glyph) glyph.hidden = ab;
 }
 /** One fine press: a tenth of the step, on the fine grid, and the clock starts again. */
 function fineNudge(n: number, arm = true) {

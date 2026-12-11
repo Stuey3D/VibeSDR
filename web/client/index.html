@@ -897,6 +897,8 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 .mFineKey[hidden] { display: none; }
 .mDialMid.both > .mAbKey, .mDialMid.both > .mFineKey { height: auto; min-height: 0; flex: 1; font-size: 0.7em; }
 .mDialMid.both > .mAbKey { font-size: 0.85em; }
+.mDialMid.both > .mDialGlyph { flex: 1; min-height: 0; }
+.mDialMid.both > .mDialGlyph .mGlyph { height: 0.95em; }
 /* ★★ THE STEP, ON THE ARROW THAT TAKES IT (Stuart, 2026-09-19). A tooltip answers "how far does this tune me?"
    only on a desktop, with a mouse, after a wait — and that is the one question a first-time visitor has. Dim and
    small, above the chevron, so the arrow still reads as an arrow; the step BUTTON is still how you change it. */
@@ -4909,8 +4911,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
              TUNING menu's toggle — the step menu here); the glyph comes back when it is off. Display font, like the
              other main controls. -->
         <!-- ★★ 12-11 FINE (koosjooste's request, Stuart's design): one key between the tune buttons — a tap and they step a
-             tenth of the step until a few seconds pass with no tuning. With VFO A/B on, the A/B key and FINE share the
-             column at half height each (.mDialMid.both). main.ts finePaint. -->
+             tenth of the step until a few seconds pass with no tuning. It sits UNDER the radio glyph (half height each, so
+             the pair stays labelled); with VFO A/B on the A/B key takes the glyph's place (.mDialMid.both). main.ts finePaint. -->
         <span class="mDialMid" id="mDialMid">
         <button class="mAbKey" id="mAbKey" hidden title="VFO A/B — which VFO the controls tune. Press to switch." aria-label="Switch VFO">A</button>
         <button class="mFineKey" id="mFineKey" hidden aria-pressed="false" title="FINE — the tune buttons step a tenth of the step for a few seconds" aria-label="Fine tuning">FINE</button>
