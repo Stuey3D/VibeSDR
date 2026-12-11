@@ -180,8 +180,13 @@ export class ClientNrEngine {
      *  ★ CORRECTED the same evening: the 7.8 dB above was read while the Pi's AGC was still moving — settled, Radio 1 reads
      *  47 dB ("so should be 0"). Stuart's targets on the Pi: 98.8 (5 dB) NR75, Diverse FM 102.8 (8 dB) "around 50", Radio 1
      *  (47) and Heart (49) none. So an SDR's figure goes on G's scale as 2.5 + 3·SNR: ≤ 5 dB the whole slider, 8 dB ≈ NR50,
-     *  10 dB ≈ NR25, 11 dB ≈ NR12, ≥ 12 dB none (G's big-signal fade). ONE RULE, TWO READERS. */
-    const fmTwo = two && (side.flags & NR_FLAG_SERVER_NOTCH) === 0, gSnr = (side.flags & NR_FLAG_CLIENT_FX) !== 0 ? side.snrDb : Math.min(60, Math.max(0, 2.5 + 3 * side.snrDb));
+     *  10 dB ≈ NR25, 11 dB ≈ NR12, ≥ 12 dB none (G's big-signal fade).
+     *  ★★ THEN THE METER ITSELF WAS FIXED (c9d3098fc): an SDR's WFM sig.snr is now the MPX 15–19 kHz gap noise against full
+     *  deviation — the true C/N within ±0.5 dB from 9 to 25 dB, ~32 ceiling, zoom-proof. The old figure read the band's
+     *  neighbours as the floor (~6–10 dB for any station on a busy band). Starting curve on the new scale, from FM theory
+     *  until Stuart reads his four stations on it: 3.1 + 1.6·SNR — ≤ 9 dB the whole slider, ~14.5 dB ≈ NR50, ≥ ~19 dB none.
+     *  ONE RULE, TWO READERS. */
+    const fmTwo = two && (side.flags & NR_FLAG_SERVER_NOTCH) === 0, gSnr = (side.flags & NR_FLAG_CLIENT_FX) !== 0 ? side.snrDb : Math.min(60, Math.max(0, 3.1 + 1.6 * side.snrDb));
     this.sideLive = -1;
     if (fmTwo) { if (plan.nr) this.sideLive = (this.ex.vnr_side as (...a: number[]) => number)(this.h, n, want.strength, want.auto ? 1 : 0, gSnr); }
     else if (two) { if (plan.nr) (this.ex.vnr_process_linked as (h: number, n: number) => void)(this.h, n); }
