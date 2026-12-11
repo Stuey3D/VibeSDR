@@ -53,7 +53,8 @@ import { isTextField, fieldEdited, openPadKeyboard, padKbOpen, padKbLayout, padK
          padKbSubmit, padKbCheckField, onPadKbClose, notePadInput, inputSource } from './padKeyboard';
 
 export interface GamepadHooks {
-  tune(dir: 1 | -1): void;           // one step of the current tuning step
+  tune(dir: 1 | -1, fine?: boolean): void;   // one step of the current tuning step; fine = a tenth (Shift held on the keyboard)
+  fine?(): void;                     // ★★ 12-11 SELECT: FINE on / off (main.ts fineArm) — the guide is in MENU
   zoom(dir: 1 | -1): void;           // one zoom step in (+1) or out (−1)
   back(): boolean;                   // close the top panel/menu; false if there was nothing to close
   guide(): void;                     // SELECT: open the controller guide on activePadLayout(), or close it
@@ -500,14 +501,16 @@ export function noteControllerDrive() { setDriven('pad'); mouseTravel = 0; }
 export function noteHandInput() { setDriven(null); }
 
 /** One action, from whichever device. */
+/** ★★ 12-11 Shift held with , . (< >) on the keyboard = FINE steps (koosjooste / Stuart) — set by onKey for the one act. */
+let kbFine = false;
 function act(a: KeyAction) {
   const d = keyDir(a);
   if (d) { move(d); return; }
   switch (a) {
     case 'enter': enter(); break;
     case 'back': back(); break;
-    case 'tuneDown': hooks?.tune(-1); break;
-    case 'tuneUp': hooks?.tune(1); break;
+    case 'tuneDown': hooks?.tune(-1, kbFine); break;
+    case 'tuneUp': hooks?.tune(1, kbFine); break;
     case 'zoomOut': hooks?.zoom(-1); break;
     case 'zoomIn': hooks?.zoom(1); break;
   }
@@ -572,7 +575,8 @@ function onKey(e: KeyboardEvent) {
   if (keyDir(a) && focused && focused !== current && visible(focused)) highlight(focused);
   e.preventDefault();
   setDriven('keyboard'); mouseTravel = 0;
-  act(a);
+  kbFine = e.shiftKey && (a === 'tuneDown' || a === 'tuneUp');
+  try { act(a); } finally { kbFine = false; }
   // ★ …and once the highlight has moved on, focus does not linger behind it (a button keeps focus after a click), or
   //   the next Enter would press the old control instead of the highlighted one.
   if (keyDir(a) && focused && focused !== current) focused.blur();
@@ -667,7 +671,7 @@ function poll() {
       if (since !== undefined && since > 0 && performance.now() - since < SWITCH_HOLD_MS) hooks?.swapVfo?.();
       held.delete(id + 'start');
     }
-    press(id + 'select', btn(B_SELECT), () => hooks?.guide(), false);
+    press(id + 'select', btn(B_SELECT), () => (hooks?.fine ? hooks.fine() : hooks?.guide()), false);   // ★★ 12-11 SELECT = FINE (Stuart: the guide is in MENU, reached with the D-pad)
     press(id + 'up', btn(B_UP), () => move('up'));
     press(id + 'down', btn(B_DOWN), () => move('down'));
     press(id + 'left', btn(B_LEFT), () => move('left'));

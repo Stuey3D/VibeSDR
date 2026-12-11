@@ -10,7 +10,7 @@
  *    screen, by each client, every time the window changes — never fixed points (leaderPath).
  *  • Colours are ROLES, not values: each client maps them to its own theme (green = an action, amber = BACK, ink =
  *    SELECT / START).
- * ★ SELECT opens and closes the guide (and the menu has a "Controller guide" entry); BACK closes it; the D-pad left /
+ * ★★ 12-11 SELECT is FINE tuning (Stuart) — the guide is MENU's "Controller guide" entry (SELECT still closes it); BACK closes it; the D-pad left /
  *   right moves between the two tabs; it opens on the layout in use and follows a HOLD START switch while open.
  * ★★ WHEN A CONTROL MOVES, FIX THIS COPY (AGENTS.md). These words say where every pad control is — change the scheme in
  *    gamepad.ts / padActions.ts and this file in the same commit.
@@ -114,7 +114,7 @@ export const PAD_GUIDES: Record<PadLayout, Guide> = {
     items: [
       { side: 'left',  at: [525, 274], t: 'L — PAGE BACK', s: 'a map\u2019s list: the page before', kind: 'action' },
       { side: 'left',  at: [495, 405], t: 'D-PAD', s: 'move the highlight · left / right on a list row: its pages', kind: 'action' },
-      { side: 'left',  at: [650, 385], t: 'SELECT', s: 'this guide', kind: 'meta' },
+      { side: 'left',  at: [650, 385], t: 'SELECT', s: 'FINE tuning on · off', kind: 'meta' },
       { side: 'left',  at: [600, 525], t: 'LEFT STICK — TURN IT', s: 'clockwise tunes up · anticlockwise down', kind: 'action' },
       { side: 'right', at: [875, 274], t: 'R — PAGE ON', s: 'a map\u2019s list: the next page', kind: 'action' },   // ★★★ 11-30 the lists in pages
       { side: 'right', at: [750, 385], t: 'HOLD START (1 s)', s: 'switch layout · a tap: VFO A ↔ B', kind: 'meta' },
@@ -147,7 +147,7 @@ export const PAD_GUIDES: Record<PadLayout, Guide> = {
     items: [
       { side: 'left',  at: [480, 330], t: 'L — BACK', s: 'close · step out', kind: 'back' },
       { side: 'left',  at: [520, 470], t: 'D-PAD', s: 'move the highlight · left / right on a list row: its pages', kind: 'action' },
-      { side: 'left',  at: [662, 505], t: 'SELECT', s: 'this guide', kind: 'meta' },
+      { side: 'left',  at: [662, 505], t: 'SELECT', s: 'FINE tuning on · off', kind: 'meta' },
       { side: 'left',  at: [742, 505], t: 'HOLD START (1 s)', s: 'switch layout · a tap: VFO A ↔ B', kind: 'meta' },
       { side: 'right', at: [920, 330], t: 'R — ENTER', s: 'press · select', kind: 'action' },
       { side: 'right', at: [880, 418], t: 'TOP — ZOOM IN', kind: 'action' },

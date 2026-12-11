@@ -10,7 +10,7 @@ for (const l of PAD_LAYOUTS) {
   const [vx, vy, vw, vh] = g.view;
   ok(g.items.every((it) => it.at[0] >= vx && it.at[0] <= vx + vw && it.at[1] >= vy && it.at[1] <= vy + vh),
      `${l}: every marker sits inside the drawing`);
-  ok(g.items.some((it) => it.t === 'SELECT' && it.s === 'this guide' && it.kind === 'meta'), `${l}: SELECT — this guide (ink)`);
+  ok(g.items.some((it) => it.t === 'SELECT' && it.s === 'FINE tuning on · off' && it.kind === 'meta'), `${l}: SELECT — FINE (ink)`);
   ok(g.items.some((it) => /START/.test(it.t) && it.kind === 'meta'), `${l}: HOLD START — switch layout (ink)`);
   ok(g.items.filter((it) => it.kind === 'back').length === 1 && g.items.find((it) => it.kind === 'back')!.t.includes('BACK'),
      `${l}: one BACK, coloured as back (amber)`);

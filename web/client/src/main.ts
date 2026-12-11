@@ -23602,7 +23602,7 @@ function finePaint() {
   if (glyph) glyph.hidden = ab || offered;
 }
 /** One fine press: a tenth of the step, on the fine grid, and the clock starts again. */
-function fineNudge(n: number) {
+function fineNudge(n: number, arm = true) {
   if (!spec) return;
   const fs = fineStepHz();
   if (!(fs > 0)) { nudge(n * step); return; }
@@ -23612,7 +23612,7 @@ function fineNudge(n: number) {
   syncStep();
   airbandFollowPassband();
   renderFreq();
-  fineArm(true);
+  if (arm) fineArm(true);   // ★ the key's clock — Shift held on the keyboard is fine only while it is held
 }
 
 function nudge(hz: number) {
@@ -25880,10 +25880,10 @@ function initKeyboard() {
   initGamepad({
     // ★★★ V12 ON A MAP (Stuart's scheme): tune only where TUNE applies — a locked dial gives the ask pulse, never a tune;
     //     zoom = the MAP's zoom (its own keys), never the spectrum under it
-    tune: (d) => {
+    tune: (d, fine) => {
       const mv = mapShOpenView()?.v;
       if (mv) { if (!mv.canTune) return; const lk = mv.dialLocked; if (lk.why) { mv.onDialLocked?.(lk.why); return; } }
-      if (spec) nudge(d * step);
+      if (spec) { if (fineActive()) fineNudge(d); else if (fine && fineOffered()) fineNudge(d, false); else nudge(d * step); }   // ★★ 12-11 FINE: the key's, or Shift held (no timer)
     },
     swapVfo: () => spec?.swapVfo(),   // ★★ V12 VFO A/B — V on a keyboard, △ / START tap on a pad (gamepad.ts)
     typeFreq: (digit) => { if (spec) openFreqEntry(digit); },   // ★★ a digit typed on the page opens the box with it
@@ -25908,6 +25908,8 @@ function initKeyboard() {
       return anyOpen;
     },
     guide: () => togglePadGuide(),
+    // ★★ 12-11 SELECT = FINE (Stuart); an open guide still closes on it, so nobody is stuck in it
+    fine: () => { if (isPanelOpen('padGuide')) { closePanels(); return; } if (fineOffered()) fineArm(!fineActive()); },
     // ★ A pad press resumes the audio from the pad's own poll — WPE does not unlock it from the gate's synthetic click.
     activate: () => { void audio?.resume(); },
   });
