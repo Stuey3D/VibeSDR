@@ -706,7 +706,10 @@ export abstract class VibeServerWsClient {
     const fs = this.captureBandwidth();
     if (!(this.lockedCentreHz > 0) || !(fs > 0)) return centreHz;
     const span = binBandwidth * (this.status.binCount || 4096);
-    return span >= fs * 0.98 ? Math.round(this.lockedCentreHz) : centreHz;
+    if (span >= fs * 0.98) return Math.round(this.lockedCentreHz);
+    // ★★ 12-11 a narrower view never hangs off the window's edge (the web's fitLocked, Stuart on MW: "the half black screen")
+    const lo = this.lockedCentreHz - fs / 2 + span / 2, hi = this.lockedCentreHz + fs / 2 - span / 2;
+    return lo <= hi ? Math.min(hi, Math.max(lo, centreHz)) : centreHz;
   }
   captureBandwidth(): number {
     return this.maxSpanHz > 0 ? this.maxSpanHz : this.localSampleRate;

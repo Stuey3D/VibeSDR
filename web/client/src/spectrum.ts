@@ -2621,7 +2621,13 @@ export class SpectrumClient {
     const fs = this.captureBandwidth();
     if (!(this.lockedCentreHz > 0) || !(fs > 0)) return centreHz;
     const span = binBandwidth * (this.cfg.binCount || 4096);
-    return span >= fs * 0.98 ? Math.round(this.lockedCentreHz) : centreHz;
+    if (span >= fs * 0.98) return Math.round(this.lockedCentreHz);
+    /* ★★ 12-11 …AND NO NARROWER VIEW HANGS OFF THE WINDOW'S EDGE (Stuart, the Air on MW: "when tuned to MW it shows the half
+     *  black screen"). One click in from the whole window, the view centred on a 648 kHz dial ran from −7.4 MHz: half the
+     *  screen below 0 Hz, nothing there to receive. The view keeps the dial centred wherever it can, and slides only as far
+     *  as it must to stay inside lockedCentre ± fs/2 — the dial is still on screen, just off centre near the edges. */
+    const lo = this.lockedCentreHz - fs / 2 + span / 2, hi = this.lockedCentreHz + fs / 2 - span / 2;
+    return lo <= hi ? Math.min(hi, Math.max(lo, centreHz)) : centreHz;
   }
 
   // ── Capture geometry (mirrors of the shim's own maths) ──────────────────────
