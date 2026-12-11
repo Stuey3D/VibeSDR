@@ -1678,7 +1678,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         if (mode_ == Mode::WFM) {
             blockSec_ = chFs_ > 0.0 ? (float)(nc / chFs_) : 0.032f;   // ★ this call's length in TIME — see glideCorner
             mpxNoise_.process(demodBuf_.data(), nc, /*measure=*/!gainOnset);   // ★ a gain step is not noise
-            fmGapStep_();                                                         // ★★★ 12-11 WFM's channel SNR
+            fmGapStep_(fmGapHoldNow_(gap, gainGuard, nc));                        // ★★★ 12-11 WFM's channel SNR (held over a front-end step)
             if (mpxNoise_.ready()) {
                 const float noise = mpxNoise_.level();
                 const float pilot = std::fabs(pll_.lockAmp());
@@ -2498,7 +2498,36 @@ void RxPipeline::hissStep_(float* l, float* r, int n) {
  *  Smoothing: the window powers (32 ms each) through a one-pole in POWER — τ 0.2 s when the noise rises (a fade: Adaptive
  *  NR must follow it within its own 0.25 s), 0.8 s when it falls (no pumping) — published after 0.5 s of a station, on
  *  the C/N scale (− kFmGapCnDb: a clean WFM signal then reads its C/N in the passband, mono or stereo). */
-void RxPipeline::fmGapStep_() {
+/* ★★★ 12-11 THE HOLD THROUGH A FRONT-END STEP (Stuart, Pi 500 V4: "zoom in rapidly and it drops to a low dB, then it
+ *  recovers"). On an RTL the tuner's IF filter follows the zoom and VibeClarity re-centres the tuner under the view; each
+ *  write (and every gain step) puts a few ms of garbage into the IQ — the R82xx re-locks its PLL as it sets the filter — and
+ *  the discriminator turns that into a burst of wideband noise that fills the 15–19 kHz gap. τ 0.2 s up read it within one
+ *  window, τ 0.8 s down took ~1–2 s to give it back, and rapid zooming chained them.
+ *  The host already says when its front end moves: noteGainStep() (every gain write, and — 12-11 — every IF-filter, centre
+ *  and rate write: the shim folds g_frontEndSteps into the same guard, 0.3 s after the write is stamped on the capture) and
+ *  noteInputGap() (a hole). While either is in force the gap windows are DROPPED (not averaged) and the published figure
+ *  stays where it was. A hole holds kFmGapHoleHoldSec.
+ *  ★★ NEVER HIDES A REAL FADE: only those host events hold it, and an episode holds at most kFmGapMaxHoldSec in total —
+ *     past that (holds still coming, e.g. VibeAGC stepping or a long rapid zoom) it measures through them as before, until
+ *     kFmGapQuietSec passes with no event at all. vibeserver/test-wfm-chan-snr §9. */
+bool RxPipeline::fmGapHoldNow_(bool gap, bool gainGuard, int nc) {
+    const double sec = chFs_ > 0.0 ? nc / chFs_ : 0.0;
+    if (gap && chFs_ > 0.0) fmGapHoleLeft_ = std::max(fmGapHoleLeft_, (long)(kFmGapHoleHoldSec * chFs_));
+    const bool trig = gainGuard || fmGapHoleLeft_ > 0;
+    if (fmGapHoleLeft_ > 0) fmGapHoleLeft_ = std::max(0L, fmGapHoleLeft_ - (long)nc);
+    if (!trig) {
+        fmGapQuietSec_ += sec;
+        if (fmGapQuietSec_ >= kFmGapQuietSec) fmGapHeldSec_ = 0.0;
+        return false;
+    }
+    fmGapQuietSec_ = 0.0;
+    if (fmGapHeldSec_ >= kFmGapMaxHoldSec) return false;   // ★ the cap: measure through it
+    fmGapHeldSec_ += sec;
+    fmGapHolds_.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+void RxPipeline::fmGapStep_(bool hold) {
     if (fmGapRestart_.exchange(false, std::memory_order_relaxed)) {
         fmGapP_ = 0.0; fmGapSec_ = 0.0;
         fmGapSnr_.store(NAN, std::memory_order_relaxed); fmGapRaw_.store(NAN, std::memory_order_relaxed);
@@ -2507,6 +2536,7 @@ void RxPipeline::fmGapStep_() {
     if (!mpxNoise_.ready()) return;
     double sum = 0.0;
     const int k = mpxNoise_.take(sum);
+    if (hold) return;   // ★ 12-11 a front-end step's windows are dropped; the published figure stays (fmGapHoldNow_)
     if (k <= 0 || !(sum > 0.0) || !std::isfinite(sum)) return;
     for (int i = 0; i < k; ++i) {   // each window in turn (a big call holds several)
         const double p = sum / k;

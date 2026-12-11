@@ -102,11 +102,16 @@ struct Scene {
 };
 
 struct Sink { static void audio(void*, const float*, int, int, int) {} };
+/** §9's audio tap: when `v` is set, the WFM audio (interleaved L,R) is appended to it. */
+struct AudioSink { std::vector<float>* v = nullptr;
+                   static void audio(void* c, const float* p, int n, int ch, int) { auto* s = (AudioSink*)c; if (!s->v) return;
+                       for (int i = 0; i < n; ++i) { s->v->push_back(p[i * ch]); s->v->push_back(p[i * ch + (ch > 1)]); } } };
+static AudioSink audioSink;
 
 struct Rx {
     RxPipeline p;
     explicit Rx(double fs, double dialHz, int fftSize = 2048, double fps = 10.0, double flatFrac = 0.45) {
-        RxPipeline::Callbacks cb{}; cb.audio = &Sink::audio;
+        RxPipeline::Callbacks cb{}; cb.audio = &AudioSink::audio; cb.ctx = &audioSink;
         p.setSnrFlatFrac(flatFrac);
         p.start(fs, fftSize, fps, 48000, cb);
         p.setTune(dialHz, RxPipeline::Mode::WFM, kChanBw);
@@ -315,6 +320,112 @@ int main() {
                 check(std::fabs(g - cleanG[ci]) <= 4.0, t, g, cleanG[ci]);
             }
             if (crowd && cn == 20.0) check(o2 < cn - 6.0, "crowded band: the old waterfall window reads ≥ 6 dB LOW (the field fault)", o2, cn);
+        }
+    }
+
+    // 9. a FRONT-END STEP (12-11, Stuart: "zoom in rapidly and it drops to a low dB, then it recovers") — an RTL's IF filter /
+    //    centre write: the R82xx re-locks its PLL, so a few ms of the IQ are garbage (noise at the signal's power), then the
+    //    carrier returns at another phase and level. The shim stamps the write on the capture and holds the pipelines' guard
+    //    for kFeGuardSec (noteGainStep(0.1) on every block — smoothGainSteps), modelled here block for block.
+    std::printf("\n 9. a front-end step (IF filter / centre write): burst + phase jump + level step, C/N 20 dB stereo\n");
+    {
+        constexpr double fs = 1.2e6, kFeGuardSec = 0.3, blk = 0.02;
+        const int B = (int)std::lround(fs * blk);
+        struct Ev { double at, landDelay; };
+        // feeds `secs`; every event in `evs` stamps the guard at ev.at and lands (the transient) ev.landDelay later
+        auto run = [&](Scene& sc, Rx& rx, double secs, const std::vector<Ev>& evs, bool note, double burstSec,
+                       std::vector<double>* trace, std::vector<float>* audio = nullptr, double fadeAt = -1, double fadeTo = 0) {
+            std::vector<cf32> x((size_t)B);
+            std::mt19937 rr(99); std::normal_distribution<float> gg(0.0f, 1.0f); std::uniform_real_distribution<float> uph(0.8f, 2.6f);
+            double t = 0; long n0 = 0; float lvl = 1.0f, phs = 0.0f; double guardUntil = -1;
+            std::vector<std::pair<long, long>> bursts;
+            for (const auto& e : evs) { const long a = std::lround((e.at + e.landDelay) * fs); bursts.push_back({a, a + std::lround(burstSec * fs)}); }
+            while (t < secs - 1e-9) {
+                if (fadeAt >= 0 && t >= fadeAt && t < fadeAt + blk) sc.setCn(fadeTo);
+                sc.fill(x);
+                for (int i = 0; i < B; ++i) {
+                    const long ai = n0 + i;
+                    for (const auto& b : bursts) {
+                        if (ai == b.first) { phs += uph(rr); lvl = lvl > 0.9f ? 0.7f : 1.0f; }
+                        if (ai >= b.first && ai < b.second) x[(size_t)i] = cf32(gg(rr) * 0.7071f, gg(rr) * 0.7071f);
+                    }
+                    x[(size_t)i] *= std::polar(lvl, phs);
+                }
+                for (const auto& e : evs) if (t + blk > e.at && t <= e.at + blk) guardUntil = std::max(guardUntil, e.at + kFeGuardSec);
+                if (note && t < guardUntil) rx.p.noteGainStep(0.1);
+                rx.p.feed(x.data(), B);
+                n0 += B; t += blk;
+                if (trace) trace->push_back(rx.p.chanSnrDb());
+            }
+        };
+        auto minAfter = [](const std::vector<double>& tr, double from, double to, double blk) {
+            double m = 1e9; for (size_t i = (size_t)(from / blk); i < tr.size() && i * blk < to; ++i) if (std::isfinite(tr[i])) m = std::min(m, tr[i]); return m; };
+        auto baseOf = [](const std::vector<double>& tr, double from, double to, double blk) {
+            std::vector<double> v; for (size_t i = (size_t)(from / blk); i < tr.size() && i * blk < to; ++i) if (std::isfinite(tr[i])) v.push_back(tr[i]);
+            std::sort(v.begin(), v.end()); return v.empty() ? NAN : v[v.size() / 2]; };
+        struct Case { const char* name; std::vector<Ev> evs; double burst; };
+        std::vector<Case> cases = {
+            {"one step, 8 ms burst",                {{3.0, 0.0}}, 0.008},
+            {"one step, 20 ms burst",               {{3.0, 0.0}}, 0.020},
+            {"one step landing 0.2 s after its stamp", {{3.0, 0.2}}, 0.008},
+        };
+        { Case z{"rapid zoom: 6 steps 0.25 s apart", {}, 0.008}; for (int i = 0; i < 6; ++i) z.evs.push_back({3.0 + 0.25 * i, 0.03}); cases.push_back(z); }
+        for (const auto& c : cases) {
+            double dip[2];
+            for (int note = 0; note < 2; ++note) {
+                Scene sc(fs, 0.0, 20.0, true, 41); Rx rx(fs, 0.0);
+                std::vector<double> tr; run(sc, rx, 7.0, c.evs, note == 1, c.burst, &tr);
+                const double base = baseOf(tr, 1.5, 3.0, blk);
+                dip[note] = base - minAfter(tr, 3.0, 7.0, blk);
+                if (note) { char tt[128]; std::snprintf(tt, sizeof tt, "%s — WITH the note: dip ≤ 1 dB", c.name); check(dip[1] <= 1.0, tt, dip[1], 1.0); }
+            }
+            std::printf("      %-42s dip without the note %5.2f dB, with %4.2f dB\n", c.name, dip[0], dip[1]);
+            if (c.evs.size() == 1 && c.burst < 0.01 && c.evs[0].landDelay == 0.0)
+                check(dip[0] >= 2.0, "…and without the note it still reacts as before (the field fault reproduced)", dip[0], 2.0);
+        }
+        // the cap: the guard held for 5 s solid (a host that never stops stepping) and a REAL fade 20 → 8 at 3.5 s inside it
+        {
+            Scene sc(fs, 0.0, 20.0, true, 43); Rx rx(fs, 0.0);
+            std::vector<Ev> evs; for (double e = 3.0; e < 8.0; e += 0.1) evs.push_back({e, 0.0});
+            std::vector<double> tr; run(sc, rx, 9.0, evs, true, 0.0, &tr, nullptr, 3.5, 8.0);
+            const double at55 = tr[(size_t)(5.5 / blk) - 1], at60 = tr[(size_t)(6.0 / blk) - 1];
+            std::printf("      cap: guard solid 3…8 s, a real fade 20 → 8 dB at 3.5 s: %.2f dB at 5.5 s, %.2f at 6.0 s (held ≤ %.1f s)\n",
+                        at55, at60, RxPipeline::kFmGapMaxHoldSec);
+            check(at60 <= 11.0, "the cap: a real fade under endless holds shows by 2.5 s after the hold began", at60, 11.0);
+        }
+        // a hole (noteInputGap) with the splice's phase jump
+        {
+            double dip[2];
+            for (int note = 0; note < 2; ++note) {
+                Scene sc(fs, 0.0, 20.0, true, 47); Rx rx(fs, 0.0);
+                std::vector<cf32> x((size_t)B); std::vector<double> tr; float ph = 0;
+                for (int i = 0; i < 350; ++i) {
+                    sc.fill(x);
+                    if (i == 150) { ph = 1.9f; if (note) rx.p.noteInputGap(); }
+                    for (auto& v : x) v *= std::polar(1.0f, ph);
+                    rx.p.feed(x.data(), B); tr.push_back(rx.p.chanSnrDb());
+                }
+                dip[note] = baseOf(tr, 1.5, 3.0, blk) - minAfter(tr, 3.0, 7.0, blk);
+            }
+            std::printf("      a hole (a 1.9 rad splice): dip without noteInputGap %.2f dB, with %.2f dB\n", dip[0], dip[1]);
+            check(dip[1] <= 1.0, "a hole told with noteInputGap: dip ≤ 1 dB", dip[1], 1.0);
+        }
+        // ★ AUDIO (report only): the same transient in the demodulated audio — the peak sample-to-sample step within 60 ms of
+        //   the step vs the largest anywhere in the 1 s before it
+        {
+            Scene sc(fs, 0.0, 20.0, true, 41); Rx rx(fs, 0.0);
+            std::vector<float> au; audioSink.v = &au;
+            std::vector<double> tr; run(sc, rx, 4.5, {{3.0, 0.0}}, true, 0.008, &tr, &au);
+            audioSink.v = nullptr;
+            // the RMS of the first difference (a click is broadband: the difference lifts it over the programme) in 5 ms windows
+            auto peakStep = [&](double a, double b) { double m = 0; const size_t w = 240 * 2;
+                for (size_t i0 = (size_t)(a * 48000) * 2; i0 + w + 2 <= std::min(au.size(), (size_t)(b * 48000) * 2); i0 += w) {
+                    double e = 0; for (size_t i = i0 + 2; i < i0 + w + 2; ++i) e += (double)(au[i] - au[i - 2]) * (au[i] - au[i - 2]);
+                    m = std::max(m, std::sqrt(e / w)); }
+                return m; };
+            const double before = peakStep(2.0, 2.95), at = peakStep(2.95, 3.25);
+            std::printf("      audio (report only): loudest 5 ms of the differenced audio %.4f in the second before, %.4f around the step (%+.1f dB)\n",
+                        before, at, 20 * std::log10(at / std::max(1e-9, before)));
         }
     }
 

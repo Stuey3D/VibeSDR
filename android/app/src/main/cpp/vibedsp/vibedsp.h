@@ -4437,6 +4437,11 @@ public:
     /** ★★★ 12-11 THE GAP-TO-C/N CALIBRATION: a WFM signal over white noise above threshold reads fmGapRawDb = C/N in the
      *  passband (200 kHz) + this, mono or stereo (vibeserver/test-wfm-chan-snr). chanSnrDb() in WFM = raw − this. */
     static constexpr float kFmGapCnDb = 36.0f;
+    /** ★★★ 12-11 the gap meter's hold through a front-end step (fmGapHoldNow_): after a hole; the most an episode may hold
+     *  in total; the event-free time that ends an episode. */
+    static constexpr double kFmGapHoleHoldSec = 0.1, kFmGapMaxHoldSec = 2.0, kFmGapQuietSec = 1.0;
+    /** Blocks the gap meter held (dropped) through a front-end step. Diagnostics / tests. */
+    unsigned fmGapHolds() const { return fmGapHolds_.load(std::memory_order_relaxed); }
     /** ★★★ b102 THE AM PROGRAMME SNR (ProgrammeSnrMeter, Stuart 12-05): the programme over the noise, mirrored sidebands on
      *  the channel IQ — what curve D, Adaptive NR and the leveller's boost cap judge "how weak" by in the AM family. NaN =
      *  none yet, or a mode it does not run in (everything but AM / SAM / SAM-U/L / DSB / Binaural AM). Any thread. */
@@ -4905,7 +4910,12 @@ private:
     std::atomic<float> fmGapSnr_{NAN}, fmGapRaw_{NAN};
     std::atomic<bool> fmGapRestart_{true};
     double fmGapP_ = 0.0, fmGapSec_ = 0.0;
-    void fmGapStep_();
+    void fmGapStep_(bool hold);
+    // ★★★ 12-11 the hold through a front-end step (fmGapHoldNow_) — demod thread only, but the count
+    bool fmGapHoldNow_(bool gap, bool gainGuard, int nc);
+    long fmGapHoleLeft_ = 0;
+    double fmGapHeldSec_ = 0.0, fmGapQuietSec_ = 0.0;
+    std::atomic<unsigned> fmGapHolds_{0};
     MpxMeasure meas_;
     unsigned measGen_ = 1;                   // bumped on every retune / reset: the instrument restarts
     bool     measWas_ = false;               // was it being fed last block (a fresh open restarts it)

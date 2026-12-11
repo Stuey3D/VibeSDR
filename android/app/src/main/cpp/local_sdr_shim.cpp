@@ -4426,7 +4426,17 @@ static std::atomic<double> g_hwMovedAt{0.0};
  *  coming within ~0.3 s; find it", so the level is put back and glided instead of stepping. */
 static std::atomic<unsigned> g_ownGainWrites{0};
 static inline void noteOwnGainWrite() { g_ownGainWrites.fetch_add(1, std::memory_order_relaxed); }
+/** ★★★ 12-11 THE FRONT END JUST MOVED — an IF-filter, centre, rate or gain write (Stuart, Pi 500 V4: "zoom in rapidly and
+ *  the SNR drops to a low dB, then recovers"). Each puts a few ms of garbage into the IQ (the R82xx re-locks its PLL as it
+ *  sets the filter), which WFM's gap meter read as noise. Counted here; the IQ producer stamps the next buffer it queues
+ *  (IqBuf::feStep) and the DSP loop holds every pipeline's guard for kFeGuardSec from that buffer (smoothGainSteps →
+ *  RxPipeline::noteGainStep), so the channel SNR drops the windows the transient is in. Bumped by noteHwMoved() (every
+ *  request, from any thread) and again where an RTL's write actually LANDS (the hw-writer thread), so the hold runs from
+ *  the request until kFeGuardSec after the write is done. */
+static std::atomic<unsigned> g_frontEndSteps{0};
+static inline void noteFrontEndStep() { g_frontEndSteps.fetch_add(1, std::memory_order_relaxed); }
 static inline void noteHwMoved() {
+    noteFrontEndStep();
     g_hwMovedAt.store(std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
 }
@@ -9751,7 +9761,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ b98 `gapN`: HOW MANY samples the hole before this buffer was (when this queue made it — dropOldestLocked); 0 = a
      *  hole of unknown length (the source's own) or none. A picture decoder bridges exactly that much (DecoderHost::bridgeHole). */
     /** ★★ b101 `gapHow`: how the hole's length was known (vibe_iq_hole.h How bits) — the "IQ hole" log line's source. */
-    struct IqBuf { std::vector<cf32> v; bool gap = false; bool gainStep = false; float pllHz = 0.0f; size_t gapN = 0; uint8_t gapHow = 0; };
+    /** ★★★ 12-11 `feStep`: the front end moved (g_frontEndSteps) since the last buffer was queued — see noteFrontEndStep. */
+    struct IqBuf { std::vector<cf32> v; bool gap = false; bool gainStep = false; float pllHz = 0.0f; size_t gapN = 0; uint8_t gapHow = 0;
+                   bool feStep = false; };
+    unsigned feSeenQ_ = 0;   // g_frontEndSteps as last stamped — guarded by iqMtx
+    /** Caller holds iqMtx. True once per front-end step: the first buffer queued after it carries it. */
+    bool takeFeStepLocked() {
+        const unsigned c = g_frontEndSteps.load(std::memory_order_relaxed);
+        if (c == feSeenQ_) return false;
+        feSeenQ_ = c; return true;
+    }
     std::deque<IqBuf> iqQueue;
     /** ★★ SPENT IQ BUFFERS, KEPT FOR THE NEXT BLOCK (efficiency audit 2026-10-03). Every block
      *  used to be a fresh std::vector — ~600 KB at 2.4 Msps, ~31 a second — value-initialised
@@ -41134,7 +41153,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             iqQueuedSamples += v.size();
             iqQueue.push_back(IqBuf{std::move(v), std::exchange(iqGapNext, false), false, (float)rtlPllStamp(), std::exchange(iqGapNextN, (size_t)0),
-                                    std::exchange(iqGapNextHow, (uint8_t)0)});
+                                    std::exchange(iqGapNextHow, (uint8_t)0), takeFeStepLocked()});
             if (iqMaxSamples == 0) noteIqLag((double)iqQueue.size() / (double)IQ_QUEUE_MAX);   // ★ V12 easing: the DSP's lag
         }
         iqCv.notify_one();
@@ -41190,7 +41209,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★ b101 both taken whatever gapBefore says: `gapBefore || exchange` skipped the exchange and flagged the NEXT buffer too
             const bool qGap = std::exchange(iqGapNext, false);
             iqQueue.push_back(IqBuf{std::move(v), gapBefore || qGap, gainStep, 0.0f, std::exchange(iqGapNextN, (size_t)0) + srcHoleN,
-                                    (uint8_t)(std::exchange(iqGapNextHow, (uint8_t)0) | srcHow)});
+                                    (uint8_t)(std::exchange(iqGapNextHow, (uint8_t)0) | srcHow), takeFeStepLocked()});
             if (iqMaxSamples == 0)   // ★ V12 easing: the DSP's lag
                 noteIqLag((double)iqQueuedSamples / (double)std::max<size_t>(262144, (size_t)(sampleRate > 0 ? sampleRate * 0.25 : 0)));
         }
@@ -41245,7 +41264,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             iqQueuedSamples += v.size();
             const bool qGap = std::exchange(iqGapNext, false);   // ★ b101 see enqueueIqInt16
             iqQueue.push_back(IqBuf{std::move(v), gapBefore || qGap, false, 0.0f, std::exchange(iqGapNextN, (size_t)0) + srcHoleN,
-                                    (uint8_t)(std::exchange(iqGapNextHow, (uint8_t)0) | srcHow)});
+                                    (uint8_t)(std::exchange(iqGapNextHow, (uint8_t)0) | srcHow), takeFeStepLocked()});
             if (iqMaxSamples == 0)   // ★ V12 easing: the DSP's lag
                 noteIqLag((double)iqQueuedSamples / (double)std::max<size_t>(262144, (size_t)(sampleRate > 0 ? sampleRate * 0.25 : 0)));
         }
@@ -43234,9 +43253,20 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         return g_vibeAgcRtlOn.load(std::memory_order_relaxed) && !useSdrplay() && !useSpy();
     }
     int specGainTenth() const { return useRx888() ? rx888->gainTenthDb() : lastGainTenthDb; }
-    void smoothGainSteps(cf32* iq, int n, bool flagged) {
+    /* ★★★ 12-11 A FRONT-END STEP's guard (noteFrontEndStep): kFeGuardSec of samples from the buffer the step was stamped on.
+     *  The R82xx's own disturbance is a few ms; the rest is margin for a write that lands after its stamp (the hw-writer
+     *  thread's queue, librtlsdr's USB transfers in flight) — test-wfm-chan-snr §9 holds a 0.2 s-late landing inside it.
+     *  Folded into gainStepGuard_, so every pipeline (the shared one here, each listener's via its channel blocks) hears it
+     *  as noteGainStep: the level estimators and WFM's gap SNR sit it out. Not in ADS-B (smoothGainSteps is not run there). */
+    static constexpr double kFeGuardSec = 0.3;
+    long feGuardLeft_ = 0;
+    void smoothGainSteps(cf32* iq, int n, bool flagged, bool feStep = false) {
         static const bool off = [] { const char* e = std::getenv("VIBE_GAIN_SMOOTH"); return e && e[0] == '0'; }();
         gainStepGuard_ = false;
+        if (feStep && sampleRate > 0) feGuardLeft_ = std::max(feGuardLeft_, (long)(kFeGuardSec * sampleRate));
+        const bool feGuard = feGuardLeft_ > 0;
+        if (feGuardLeft_ > 0) feGuardLeft_ = std::max(0L, feGuardLeft_ - (long)std::max(0, n));
+        if (feGuard && (off || n <= 0)) { gainStepGuard_ = true; rx.noteGainStep(0.1); }
         /* ★★★ THE PICTURE'S OFFSET, from the same block's facts (§7): VibeAGC on an RTL (an RSP's own RF AGC is
          *  not ours to undo), the gain we last wrote, and what the smoother has found and is still correcting. */
         {
@@ -43317,7 +43347,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         const bool ownWrite = ownWriteGuardLeft_ > 0;
         gainStepGuard_ = (flagged && !knownSmall) || ownWrite || gainSmooth_.steps() != before || gainSmooth_.correctingFound(1.0)
-                      || gainSmooth_.holding();
+                      || gainSmooth_.holding() || feGuard;
         if (gainStepGuard_) rx.noteGainStep(0.1);
         if (ownWriteGuardLeft_ > 0) ownWriteGuardLeft_ = std::max(0L, ownWriteGuardLeft_ - (long)n);
         if (flagRecentLeft_ > 0) flagRecentLeft_ = std::max(0L, flagRecentLeft_ - (long)n);
@@ -43354,7 +43384,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 Impl* self; std::vector<cf32>& b;
                 ~IqReturn() { std::lock_guard<std::mutex> lk(self->iqMtx); self->recycleIqLocked(std::move(b)); }
             } iqReturn{this, buf};
-            bool gap = false, gainStepFlag = false;
+            bool gap = false, gainStepFlag = false, feStep = false;
             size_t gapN = 0;   // ★ b98: the hole's length, when this queue made it (IqBuf::gapN)
             uint8_t gapHow = 0;   // ★★ b101 how that length was known (IqBuf::gapHow)
             float pllStamp = 0.0f;   // ★ beta79: this buffer's R82xx tuning step (IqBuf::pllHz)
@@ -43380,6 +43410,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 gapN = iqQueue.front().gapN;
                 gapHow = iqQueue.front().gapHow;
                 gainStepFlag = iqQueue.front().gainStep;
+                feStep = iqQueue.front().feStep;   // ★★★ 12-11 see noteFrontEndStep
                 pllStamp = iqQueue.front().pllHz;
                 iqQueue.pop_front();
                 iqQueuedSamples -= buf.size();
@@ -43465,7 +43496,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  that much and glided back over ~1 s, in front of the decoder, after every step the ADS-B gain rule took
              *  (one every 10 s while it hunted). The rule wants the real level anyway — it judges the noise floor. */
             if (!g_adsbMode.load(std::memory_order_relaxed))
-                smoothGainSteps(buf.data(), (int)buf.size(), gainStepFlag);   // ★ our own gain steps — see gainStepGuard_
+                smoothGainSteps(buf.data(), (int)buf.size(), gainStepFlag, feStep);   // ★ our own gain steps — see gainStepGuard_
             iqTapFull(buf.data(), (int)buf.size(), sampleRate);       // ★ full-rate raw IQ out, if on
             // ★★★ IN SHARED MODE THE SHARED PIPELINE IS NOT RUN AT ALL. Its FFT is replaced by the
             //     channelizer's (emitWideFromBins), and its DEMODULATOR produced audio that NOBODY
@@ -50489,6 +50520,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                         // ★★★ AND THEN ASK THE CHIP, not librtlsdr, where the mixer ended up — see checkTunerChip.
                         checkTunerChip(hz);
+                        noteFrontEndStep();   // ★★★ 12-11 the centre (+ filter) write has LANDED — the gap SNR's hold runs from here
                     }
                 }
                 if (bw >= 0) {
@@ -50498,6 +50530,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         if (bw > 0) g_rtlTunerBwFailed.store(rc != 0, std::memory_order_relaxed);   // ★★★ b101 the RTL DAB AGC's capability
                         LOGI("tuner IF bandwidth -> %d Hz (rc=%d)%s", bw, rc,
                              bw == 0 ? " [0 = automatic, librtlsdr's own choice]" : "");
+                        noteFrontEndStep();   // ★★★ 12-11 the IF filter write has LANDED (see noteFrontEndStep)
                     }
                 }
                 // ── ★★★ ONE WRITE. THREE APPROACHES WERE TESTED BY EAR; THIS ONE WON ────────
