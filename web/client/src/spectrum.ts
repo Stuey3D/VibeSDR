@@ -2616,7 +2616,17 @@ export class SpectrumClient {
    *  owner's locked range the widest view was centred on the DIAL (648 kHz), so half the screen was "negative frequencies".
    *  A view whose span covers the whole window is centred on the window's middle; any narrower view is left exactly as asked. */
   private lockedCentreHz = 0;
-  setLockedCentre(hz: number) { this.lockedCentreHz = hz > 0 ? hz : 0; }
+  setLockedCentre(hz: number) {
+    const was = this.lockedCentreHz;
+    this.lockedCentreHz = hz > 0 ? hz : 0;
+    /* ★★ 12-11 (Stuart, the Air: "still starts like this" — the first view centred on the dial, half of it below 0 Hz): the
+     *  view is applied on connect BEFORE hwinfo says the range is locked, so nothing fitted it until the next zoom. When the
+     *  lock first becomes known (or moves), fit the view we already have — one zoom, and only if it actually changes. */
+    if (this.lockedCentreHz !== was && this.lockedCentreHz > 0) {
+      const bb = this.view.binBandwidth || this.cfg.binBandwidth, c = this.viewCenterHz();
+      if (bb > 0 && c > 0 && Math.abs(this.fitLocked(c, bb) - c) > 1) this.zoom(c, bb);
+    }
+  }
   fitLocked(centreHz: number, binBandwidth: number): number {
     const fs = this.captureBandwidth();
     if (!(this.lockedCentreHz > 0) || !(fs > 0)) return centreHz;
