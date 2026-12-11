@@ -1916,7 +1916,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     const w = Math.max(0, scrollBox.w - padL - padR - 28);
     const wide = w >= 560;
     const logo = wide ? Math.round(Math.max(110, Math.min(200, w * 0.17))) : LOGO_BOX_COMPACT;
-    return { wide, logo, art: wide ? logo : 96 };
+    return { wide, logo, art: wide ? Math.round(logo * 0.85) : 96 };
   }, [scrollBox.w, padL, padR]);
 
   return (
@@ -2138,8 +2138,10 @@ export default function TunerScreen({ route, navigation }: Props) {
               ))}
             </View>
           );
-          // ★ the logo gives way (smaller) while a programme image shows under / beside it, as the web's does
-          const logoSz = progArt ? Math.round(card.logo * 0.7) : card.logo;
+          // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
+          //   ★★ 12-11 SIDE BY SIDE on a wide card too (were stacked): logo over art stood taller than the readings and pushed a
+          //   14" Mac into scrolling (Stuart: "all the iPads are smaller") — now the pair is one logo high, two equal squares.
+          const logoSz = progArt ? (card.wide ? card.art : Math.round(card.logo * 0.7)) : card.logo;
           const logoEl = (
             <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
               {logo
@@ -2148,7 +2150,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             </View>
           );
           const media = (
-            <View style={card.wide ? styles.cardMediaCol : styles.cardMediaRow}>
+            <View style={styles.cardMediaRow}>
               {logoEl}
               <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
             </View>
@@ -2603,7 +2605,6 @@ function makeStyles(t: ThemeTokens) {
     // ★★ 12-11 the compact station card: readings + PI lines left, logo + programme image right (the web's .tefRdsSec)
     cardRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
     cardMain: { flex: 1, minWidth: 0 },
-    cardMediaCol: { alignItems: 'center', gap: 8 },
     cardMediaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
     idLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4 },
     idSide: { flex: 1, minWidth: 0, gap: 6, alignItems: 'flex-start' },
