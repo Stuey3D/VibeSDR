@@ -32,7 +32,7 @@ import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import RdsMark from '../components/RdsMark';
 import AnnunciatorLegend from '../components/AnnunciatorLegend';
-import AdvRdsReadout, { ProgArt } from '../components/AdvRdsReadout';
+import AdvRdsReadout, { ProgArt, RdsSignal } from '../components/AdvRdsReadout';
 import TefServerBox from '../components/TefServerBox';
 import HifiAnalyser from '../components/HifiAnalyser';
 import type { Health, HealthLevel } from '../components/HealthPill';
@@ -1839,7 +1839,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag and the TP, TA and AF lights, with the station logo (and any RadioDNS programme picture) on the right, or beside the PI on a phone. Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in beside it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -2129,6 +2129,7 @@ export default function TunerScreen({ route, navigation }: Props) {
               </Text>
             </View>
           );
+          const rdsRows = vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null);
           const ann = (
             <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
               {(['TP', 'TA', 'AF'] as const).map(nm => (
@@ -2136,6 +2137,8 @@ export default function TunerScreen({ route, navigation }: Props) {
                   color={fp.vts.core} glow={fp.vts.glow} ghost={rgba(fp.vts.rgb, 0.16)}
                   lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
               ))}
+              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI (Stuart) */}
+              <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />
             </View>
           );
           // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
@@ -2158,7 +2161,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           const readout = (<>
             <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
             <AdvRdsReadout
-              rows={vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null)}
+              rows={rdsRows} meter={false}
               prog={vt && st?.piSure ? st.prog : null}
               psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
               keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
@@ -2177,7 +2180,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           return card.wide ? (
             <View style={styles.cardRow}>
               <View style={styles.cardMain}>
-                <View style={styles.idLine}>{pi}{ann}</View>
+                <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
                 {readout}
               </View>
               {media}

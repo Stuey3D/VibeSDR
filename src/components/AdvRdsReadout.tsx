@@ -21,10 +21,27 @@ interface Props {
   keyColor: string; valColor: string; font?: string;
 }
 
-export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColor, valColor, font }: Props) {
+/** ★★ 12-11 THE RDS SIGNAL meter on its own, so the card can put it beside the PI with TP · TA · AF (Stuart). Give the
+ *  readout `meter={false}` when this is drawn, so the meter's history is pushed once a render. */
+export function RdsSignal({ rows, keyColor, font }: { rows: Props['rows']; keyColor: string; font?: string }) {
   const meter = useRef(new RdsQuality()).current;
   const ps = rows.find((r) => r.kind === 'ps');
   const lit = ps?.rdsq ? meter.push(ps.rdsq.freq, ps.rdsq.groups, ps.rdsq.bad, Date.now()) : -1;
+  if (lit < 0) return null;
+  return (
+    <View style={s.meter} accessibilityLabel={`RDS signal ${lit} of 5`}>
+      <Text style={[s.key, { color: keyColor, fontFamily: font, marginRight: 4 }]}>RDS SIGNAL</Text>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <View key={i} style={[s.bar, { height: 4 + i * 2.5, backgroundColor: i < lit ? rdsqColour(lit) : 'rgba(255,255,255,0.14)' }]} />
+      ))}
+    </View>
+  );
+}
+
+export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColor, valColor, font, meter: showMeter = true }: Props & { meter?: boolean }) {
+  const meter = useRef(new RdsQuality()).current;
+  const ps = rows.find((r) => r.kind === 'ps');
+  const lit = showMeter && ps?.rdsq ? meter.push(ps.rdsq.freq, ps.rdsq.groups, ps.rdsq.bad, Date.now()) : -1;
   const rt = rows.find((r) => r.k === 'RADIOTEXT')?.v ?? '';
   const rtp = rows.find((r) => r.k === 'RT+ · NOW PLAYING')?.v ?? '';
   const progText = prog?.text ?? '';
@@ -102,7 +119,7 @@ export function ProgArt({ prog, artSize, onArt }: {
       Image.prefetch(want).then((ok) => {
         if (!ok) { busy.current = false; return; }
         setShown(want); onArt?.(true);
-        y.setValue(artSize * 0.4); op.setValue(0);
+        y.setValue(artSize); op.setValue(0);   // ★★ 12-11 slides in FROM THE RIGHT (Stuart), was a rise
         Animated.parallel([
           Animated.timing(y, { toValue: 0, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
           Animated.timing(op, { toValue: 1, duration: 700, useNativeDriver: true }),
@@ -111,7 +128,7 @@ export function ProgArt({ prog, artSize, onArt }: {
     };
     if (!shown) { rise(); return; }
     Animated.parallel([
-      Animated.timing(y, { toValue: artSize * 0.6, duration: 700, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(y, { toValue: artSize, duration: 700, easing: Easing.in(Easing.cubic), useNativeDriver: true }),   // out to the right
       Animated.timing(op, { toValue: 0, duration: 700, useNativeDriver: true }),
     ]).start(rise);
   }, [want, shown]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,7 +136,7 @@ export function ProgArt({ prog, artSize, onArt }: {
   if (!shown) return null;
   return (
     <View style={[s.artBox, { width: artSize, height: artSize }]} accessibilityLabel="Programme image from RadioDNS">
-      <Animated.View style={{ transform: [{ translateY: y }], opacity: op }}>
+      <Animated.View style={{ transform: [{ translateX: y }], opacity: op }}>
         <Image source={{ uri: shown }} style={{ width: artSize, height: artSize }} resizeMode="contain" />
       </Animated.View>
     </View>
