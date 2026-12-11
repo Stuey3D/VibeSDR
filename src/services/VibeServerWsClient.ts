@@ -924,6 +924,13 @@ export abstract class VibeServerWsClient {
     this._sendView(f, this.view.binBandwidth || this.status.binBandwidth);
   }
 
+  /** ★★ V12 EXPORT FOR ANALYSIS — hwinfo `cleanRec` (absent = an older server: the app offers RECORD AS IT IS instead), the
+   *  last hwinfo (the text file's DSP lines), and the switch: the server sends this listener a clean minute (format 5, tag 2)
+   *  that native record track 2 writes (VfoTrack.kt / VibeVfoTrack). It stops by itself after 65 s. */
+  cleanRecOk = false;
+  lastHw: Record<string, unknown> | null = null;
+  cleanRec(on: boolean) { this._sendCtl({ type: 'cleanrec', on }); }
+
   // ── VibeServer hardware controls (client drives the remote radio) ─────────
   // Sent over the spectrum WS control channel; the shim applies them server-side.
   private _sendCtl(obj: Record<string, unknown>) {
@@ -3055,6 +3062,7 @@ export abstract class VibeServerWsClient {
       return;
     }
     if (msg.type === 'watch') { this._onWatch(msg); return; }
+    if (msg.type === 'cleanrec') { this.callbacks.onCleanRec?.(msg); return; }   // ★★ V12 EXPORT FOR ANALYSIS
     if (msg.type === 'notice') {
       /* ★★★ ONE TYPE, TWO MESSAGES, AND THE REFUSAL WAS BEING THROWN AWAY.
        *  `text` is the owner's STANDING notice (persistent, posted from the setup page); `why` is
@@ -3302,6 +3310,8 @@ export abstract class VibeServerWsClient {
     }
     if (msg.type === 'hwinfo') {
       this.squelchSpeaksOn = msg.sqlOn === true;   // ★ see setSquelchDb / vibeSquelch.ts
+      this.cleanRecOk = msg.cleanRec === true;     // ★★ V12 EXPORT FOR ANALYSIS: this server sends a clean minute
+      this.lastHw = msg;                           //    …and the DSP switches its text file lists (dspFromHwinfo)
       {   // ★★★ b101 CLIENT NR: does this server offer it (a shared tuner on a new VibeServer)? See clientNrMode.ts.
         const v = clientNrOffered(msg);
         if (v !== this.clientNrV) {

@@ -282,6 +282,8 @@ import { canListenSecond, dualHolds, dualSupported, dualTransport, foregroundEnd
 import { audioKindOf, cardMode, cardStation, dualEligible, pairingStart, radioKeyOf, sideName } from '../services/dualMix';
 import { useCoachmarkTour, tourRef } from '../components/Coachmark';
 import AudioPlayer, { VibePowerModule, setNativeQuiet } from '../components/AudioPlayer';
+import AnalysisExportPanel from '../components/AnalysisExportPanel';   // ★★ V12 EXPORT FOR ANALYSIS
+import { useAnalysisExport } from '../hooks/useAnalysisExport';
 import LocalAudioPlayer, { reviveLocalAudio } from '../components/LocalAudioPlayer';
 import { connectionRefreshPlan, canRefreshConnection, restartAudioOnRegister } from '../services/connectionRefresh';
 import LocalHardwarePanel from '../components/LocalHardwarePanel';
@@ -6027,6 +6029,44 @@ export default function SDRScreen({ route, navigation }: Props) {
       })
       .finally(() => { vfoRecBusy.current[v] = false; });
   }, [vfoTune, stopVfoRec]);
+
+  /* ★★ V12 EXPORT FOR ANALYSIS (Stuart 12-11) — the key beside SIGNAL ID WIKI: a minute of VFO A's signal, a picture of the
+   *  view from the raw rows and the settings, in a .zip for an AI assistant (hooks/useAnalysisExport). A VibeServer that
+   *  says cleanRec sends a clean copy (before NR / notches / squelch) to native record track 2; anything else gets the
+   *  advice and RECORD AS IT IS on the main recorder. */
+  const exportTuneRef = useRef({ status, abInfo }); exportTuneRef.current = { status, abInfo };
+  const exportDspRef = useRef({ nrMode, netNotch, hwNrLevel, hwNotch, kiwiSquelch, hwSquelch });
+  exportDspRef.current = { nrMode, netNotch, hwNrLevel, hwNotch, kiwiSquelch, hwSquelch };
+  const analysisExport = useAnalysisExport({
+    client: () => client.current,
+    tuning: () => {
+      const a = vfoATune(exportTuneRef.current.status as never, exportTuneRef.current.abInfo);
+      return { vfoHz: Number(a.frequency) || 0, mode: String(a.mode || ''), loHz: Number(a.bandwidthLow) || 0, hiHz: Number(a.bandwidthHigh) || 0 };
+    },
+    serverName: () => recServerName,
+    serverKind: () => {
+      const st = String(route.params.serverType ?? '');
+      if (isLocal && !isVibeServer) return 'this device\'s own radio (VibeSDR)';
+      return st === 'vibeserver' || isVibeServer ? 'VibeServer' : st === 'owrx' ? 'OpenWebRX' : isKiwiProtocol(st) ? kiwiFamilyLabel(st)
+           : st === 'ubersdr' || !st ? 'UberSDR' : st;
+    },
+    radioName: () => '',
+    appDsp: () => {
+      const x = exportDspRef.current;
+      const out = [
+        { name: 'Noise reduction', value: isLocal ? (x.hwNrLevel > 0 ? `on (level ${x.hwNrLevel})` : 'off') : (x.nrMode !== 'off' ? 'on' : 'off') },
+        { name: 'Auto notch', value: (isLocal ? x.hwNotch : x.netNotch) ? 'on' : 'off' },
+      ];
+      if (isKiwiProtocol(String(route.params.serverType ?? ''))) out.push({ name: 'Squelch', value: x.kiwiSquelch > -130 ? `${x.kiwiSquelch} dBm` : 'off' });
+      return out;
+    },
+    native: () => VibePowerModule as any,
+    mainRecBusy: () => isRecordingRef.current || recBusy.current,
+    setMainRec: (on: boolean) => { recBusy.current = false; setIsRecording(on); setRecStartedAt(on ? Date.now() : null); },
+    alert: (title: string, text: string) => appAlert(title, text),
+  });
+  const exportRowRef = useRef(analysisExport.onRow); exportRowRef.current = analysisExport.onRow;
+  const exportCleanRef = useRef(analysisExport.onCleanRec); exportCleanRef.current = analysisExport.onCleanRec;
   // ★ What the server sends, and what each track holds — whenever A/B, a recording or the buffer changes
   useEffect(() => {
     const sec = vfoRecMode ? recBufSeconds : 0;
@@ -10019,6 +10059,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (st.nrAuto !== undefined && au !== hwNrAutoRef.current) { hwNrAutoRef.current = au; setHwNrAuto(au); }
         if (st.notch !== undefined && st.notch !== hwNotchRef.current) { hwNotchRef.current = st.notch; setHwNotch(st.notch); }
       },
+      onCleanRec: (m) => { if (!destroyed.current) exportCleanRef.current(m); },   // ★★ V12 EXPORT FOR ANALYSIS
       onBinauralCaps: (caps) => {
         if (destroyed.current) return;
         let shown = caps;
@@ -10446,6 +10487,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (destroyed.current) return;
         // Waterfall/spectrum render imperatively — no React state per frame.
         wfFrameSink.current?.(newBins, s);
+        exportRowRef.current(newBins, s.trueCenterHz ?? s.centerHz, s.trueBwHz ?? s.bwHz);   // ★★ V12 EXPORT FOR ANALYSIS (one ref read while idle)
         // ★★★ beta97 the map drawer's live waterfall (only while it is on screen — one ref read otherwise)
         if (mapWfSink.current) mapWfSink.current({ bins: newBins, centreHz: s.trueCenterHz ?? s.centerHz, spanHz: s.trueBwHz ?? s.bwHz });
         // ★ V12 binaural tuning: the AM/CW/FM offset from this frame (and the dial/source); off = one ref read.
@@ -19688,11 +19730,17 @@ export default function SDRScreen({ route, navigation }: Props) {
       />
       </PanelBoundary>
 
+      {/* ★★ V12 EXPORT FOR ANALYSIS — the advice / countdown / result card (hooks/useAnalysisExport) */}
+      <AnalysisExportPanel phase={analysisExport.phase} onCancel={analysisExport.cancel}
+        onRecordAsIs={analysisExport.recordAsIs} onClose={analysisExport.close} bottom={Math.max(24, insets.bottom + 24)} />
       {/* Mode selector */}
       <PanelBoundary name="Mode selector" onClose={() => setModeSelOpen(false)} resetKey={modeSelOpen}>
       <ModeSelector
         visible={modeSelOpen}
         dcSpikeOnScreen={dcSpikeOnScreen}
+        /* ★★ V12 EXPORT FOR ANALYSIS beside SIGNAL ID WIKI — not in DAB (no passband to describe), not on an Icom (the radio
+         *  demodulates and records nothing here) */
+        onExportAnalysis={!dabOn && !icom && connected ? analysisExport.start : undefined}
         /* ★ V12 the decoder panel opens on this band and dims decoders far from it — the DISPLAY frequency (status is
          *  after the converter: setStatus IS the display, see VibeTuned), so an upconverter user sees HF as HF. */
         dialHz={Number(status.frequency)}

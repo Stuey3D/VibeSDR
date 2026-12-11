@@ -2730,7 +2730,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
             val uri = if (uriOrPath.startsWith("content:")) android.net.Uri.parse(uriOrPath)
                       else return  // bare paths (pre-Q fallback) aren't shareable without a provider
             val send = Intent(Intent.ACTION_SEND).apply {
-                type = "audio/mp4"
+                // ★★ V12 EXPORT FOR ANALYSIS shares a .zip through the same sheet
+                type = if (uriOrPath.endsWith(".zip", ignoreCase = true)) "application/zip" else "audio/mp4"
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
