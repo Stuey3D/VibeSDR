@@ -34,6 +34,8 @@ import { Canvas, Rect, RadialGradient, vec } from '@shopify/react-native-skia';
 import { useTheme } from '../contexts/ThemeContext';
 import SectionIcon from './SectionIcon';
 import { useGlassTheme } from './PopupShell';
+import { useFaceplate } from '../contexts/FaceplateContext';
+import { contrastAccent } from '../utils/contrastAccent';
 import { screenNavRef } from './ScreenNav';
 import { secondServerHint } from '../services/dualMix';
 
@@ -89,6 +91,10 @@ type Props = {
   /** ★ The pad highlight's id (ScreenNav). The copy over a full-screen map takes its own, so it never unregisters the
    *  waterfall's chip under it. */
   navId?: string;
+  /** ★★ 12-11 THE ARRIVAL BREATH (useServersChipAutoTuck — the TEF / FM-DX screens; Stuart: the tuck was "extremely easy to
+   *  miss"): a soft glow ring round the chip or its tab pulses in and out (the tour spotlight's 0.9 s breath), touch passing
+   *  straight through. None with Reduce Motion. Absent = never (the waterfall screen's chip). */
+  breathe?: boolean;
 };
 
 // Amber pill, shrunk ~12% from the first mockup (which read a touch chunky).
@@ -107,6 +113,7 @@ export default function ServersChip({
   edgeInset = 0,
   onOtherRadios,
   navId = 'serversChip',
+  breathe = false,
 }: Props) {
   const { theme: t } = useTheme();
   const [expanded, setExpanded] = useState(false);
@@ -153,6 +160,28 @@ export default function ServersChip({
     Animated.timing(fade, { toValue: 1, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [compact, fade]);
   const tucked = compact && !expanded;
+  const glow = useRef(new Animated.Value(0)).current;
+  const [rmOn, setRmOn] = useState(false);
+  useEffect(() => { AccessibilityInfo.isReduceMotionEnabled().then(setRmOn).catch(() => {}); }, []);
+  const breathing = breathe && !expanded && !rmOn;
+  /* ★★ 12-11 (Stuart) THE ALERT COLOUR: for the whole arrival the chip (or its tab) is drawn in a bright colour that
+   *  CONTRASTS with the listener's display colour (contrastAccent: dark blue VFD → yellow, green → magenta, amber → cyan),
+   *  readable on its dark backing — breathing in it, or with Reduce Motion steadily lit in it (no pulse). A step change in
+   *  and out; then it settles to its own colours, the look it waits in. */
+  const screenRgb = useFaceplate().screen.rgb;
+  const lit = breathe && !expanded;
+  const accent = useMemo(() => contrastAccent(screenRgb), [screenRgb]);
+  const ink = lit ? accent : amber;
+  const edge = lit ? accent : border;
+  useEffect(() => {
+    if (!breathing) { glow.stopAnimation(); glow.setValue(0); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(glow, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }),
+      Animated.timing(glow, { toValue: 0, duration: 900, easing: Easing.inOut(Easing.quad), useNativeDriver: true, isInteraction: false }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [breathing, glow]);
   const onHeader = useCallback(() => { setExpanded(false); onBack(); }, [onBack]);
   // ★ Closes as it fires: the refresh replaces what is on screen, and a menu left open over the
   //   reconnect would read as the refresh not having happened.
@@ -228,6 +257,15 @@ export default function ServersChip({
 
       <View ref={anchorRef} collapsable={false}
         style={[{ position: 'absolute', top, left: tucked ? 0 : left }, tucked && TAB_LAYER]}>
+        {breathing && (
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+            margin: -4, borderWidth: 2, borderColor: accent, borderRadius: tucked ? 14 : 12,
+            ...(tucked ? { borderLeftWidth: 0, borderTopLeftRadius: 0, borderBottomLeftRadius: 0, marginLeft: 0 } : null),
+            shadowColor: accent, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 },
+            opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0.15, 0.95] }),
+            transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] }) }],
+          }]} />
+        )}
         {tucked ? (
           // ── Tucked: the icon-only edge tab (the health / time tabs mirrored onto the left edge) ──
           <Animated.View style={{ opacity: fade }}>
@@ -240,11 +278,11 @@ export default function ServersChip({
               accessibilityRole="button"
               accessibilityLabel="Servers — tap to switch receiver or return to the list"
               style={({ pressed }) => [styles.tab, {
-                borderColor: border, width: EDGE_TAB_W + edgeInset, paddingLeft: edgeInset, opacity: pressed ? 0.7 : 1,
-              }]}
+                borderColor: edge, width: EDGE_TAB_W + edgeInset, paddingLeft: edgeInset, opacity: pressed ? 0.7 : 1,
+              }, lit && { borderWidth: 2.5 }]}
             >
-              <SectionIcon name="instance" size={GLYPH - 2} color={amber} />
-              <Text style={[styles.tabChev, { color: amber }]}>‹</Text>
+              <SectionIcon name="instance" size={GLYPH - 2} color={ink} />
+              <Text style={[styles.tabChev, { color: ink }]}>‹</Text>
             </Pressable>
           </Animated.View>
         ) : !expanded ? (
@@ -258,13 +296,13 @@ export default function ServersChip({
             accessibilityRole="button"
             accessibilityLabel="Servers — tap to switch receiver or return to the list"
             style={({ pressed }) => [styles.chip, {
-              borderColor: border, opacity: pressed ? 0.85 : 1,
-            }]}
+              borderColor: edge, opacity: pressed ? 0.85 : 1,
+            }, lit && { borderWidth: 2.5 }]}
           >
             <MeasuredScrim render={scrim} />
-            <SectionIcon name="instance" size={GLYPH} color={amber} />
-            <Text style={[styles.chevron, { color: amber, fontFamily: font }]}>‹</Text>
-            <Text style={[styles.label, { color: amber, fontFamily: font }]}>Servers</Text>
+            <SectionIcon name="instance" size={GLYPH} color={ink} />
+            <Text style={[styles.chevron, { color: ink, fontFamily: font }]}>‹</Text>
+            <Text style={[styles.label, { color: ink, fontFamily: font }]}>Servers</Text>
           </Pressable>
           </Animated.View>
         ) : (
