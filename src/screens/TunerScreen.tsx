@@ -32,7 +32,7 @@ import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import RdsMark from '../components/RdsMark';
 import AnnunciatorLegend from '../components/AnnunciatorLegend';
-import AdvRdsReadout from '../components/AdvRdsReadout';
+import AdvRdsReadout, { ProgArt } from '../components/AdvRdsReadout';
 import TefServerBox from '../components/TefServerBox';
 import HifiAnalyser from '../components/HifiAnalyser';
 import type { Health, HealthLevel } from '../components/HealthPill';
@@ -986,21 +986,39 @@ export default function TunerScreen({ route, navigation }: Props) {
   //    better than the truncated RDS PS. Monogram when there's no confident hit. ──
   const logoName = st?.tx?.tx?.trim() || psAsName(st?.ps);   // ★ never a logo search for "* RDS *" (12-03)
   const logoIso = countryOf(st);
+  /* ★★★ 12-11 A VIBESERVER TEF ASKS THE SERVER FIRST, as the web page does (Stuart: "the logo is not the RadioDNS one
+   *  either although RadioDNS is working" — Heart 96.6 drew radio-browser's red-heart icon beside the web's own SPI
+   *  square). The page's order (main.ts: /vibeserver/stationlogo, then the name ladder): the server works the ECC out
+   *  itself ("00" = you work it out), which the app's own RadioDNS lookup could not with no country, so it fell to the
+   *  name search. Same rule as the page's 12-09 one too: on a TEF, a logo only for a SURE PI (no '?') and only that
+   *  PI's — a weak non-RDS station never wears the last station's logo. FM-DX: as before (it has no such route). */
+  const vtPi = vt ? (st?.piSure && st?.pi && st.pi !== '0000' ? st.pi : '') : null;
   useEffect(() => {
-    const key = `${logoName}|${logoIso}`;
-    if (!logoName || key === lastLogoName.current) return;
+    const key = `${logoName}|${logoIso}|${vtPi ?? ''}`;
+    if (vt && !vtPi) { lastLogoName.current = key; setLogo(null); return; }
+    if ((!logoName && !vtPi) || key === lastLogoName.current) return;
     lastLogoName.current = key;
     setLogo(null);
+    const hz = Math.round(st?.freqHz || 0);
+    const door = vt ? vt.radioBase.replace(/\/+$/, '') : '';
+    const askServer = vt && vtPi && hz > 0 ? async (): Promise<string | null> => {
+      try {
+        const r = await fetch(withReadAuth(`${door}/vibeserver/stationlogo?pi=${vtPi}&ecc=00&freq=${hz}`, vt.authSuffix ?? ''), { cache: 'no-store' } as any);
+        if (!r.ok) return null;
+        const u = String((await r.json())?.logo ?? '');
+        return u.startsWith('https://') ? u : null;
+      } catch { return null; }
+    } : undefined;
     // ★ Frequency too — RadioDNS keys on the BEARER (PI + ECC + frequency), and the FM-DX tuner
     //   has it to hand. Same identity-first lookup the local-hardware screen uses.
     resolveStationLogo({
-      pi: st?.pi, name: logoName, iso: logoIso || undefined, freqHz: st?.freqHz || undefined,
+      pi: vt ? vtPi || undefined : st?.pi, name: logoName, iso: logoIso || undefined, freqHz: st?.freqHz || undefined, server: askServer,
     }).then((url) => {
       if (!destroyed.current && lastLogoName.current === key) setLogo(url);
     // ★ An UNHANDLED REJECTION here is a crash risk in RN, not a missing picture. The resolver
     //   catches internally today, so this guards the next edit to it rather than a live fault.
     }).catch(() => {});
-  }, [logoName, logoIso, st?.freqHz]);
+  }, [logoName, logoIso, st?.freqHz, vtPi]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Inlay the resolved station logo on the lock-screen artwork.
   useEffect(() => { (VibePowerModule as any)?.setStationLogo?.(logo ?? ''); }, [logo]);
@@ -1821,7 +1839,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code, logo and country flag, and the TP, TA and AF lights. Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag and the TP, TA and AF lights, with the station logo (and any RadioDNS programme picture) on the right, or beside the PI on a phone. Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -1892,6 +1910,14 @@ export default function TunerScreen({ route, navigation }: Props) {
   const anaH = Math.round(Math.max(150, Math.min(340, (scrollBox.h || 600) * 0.24)));
   const cs = lay.cardScale;
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
+  /** ★★ 12-11 the station card's shape (the web's .tefRdsSec): WIDE = readings left, logo + programme image stacked in a
+   *  right column; narrow (a phone) = logo + image beside the PI lines, readings full width under. Sizes follow the card. */
+  const card = useMemo(() => {
+    const w = Math.max(0, scrollBox.w - padL - padR - 28);
+    const wide = w >= 560;
+    const logo = wide ? Math.round(Math.max(110, Math.min(200, w * 0.17))) : LOGO_BOX_COMPACT;
+    return { wide, logo, art: wide ? logo : 96 };
+  }, [scrollBox.w, padL, padR]);
 
   return (
     <SafeAreaView ref={screenHl.rootRef as any} style={styles.root} edges={['top']}>
@@ -2087,24 +2113,23 @@ export default function TunerScreen({ route, navigation }: Props) {
             fills the receiver's rows (tefReadoutRows), an FM-DX server its transmitter rows (fmdxReadoutRows). */}
         <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
               onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
-        <View style={styles.idRow}>
-          <View style={[styles.idSide, big && { gap: Math.round(6 * cs) }]}>
-            <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
-            <View style={styles.idPiRow}>
+        {/* ★★★ 12-11 THE WEB'S COMPACT BLOCK (Stuart: "the TEF screen in the app is wasting lots of space compared to the web
+            client"): the logo is no longer a big box CENTRED between the PI and TP·TA·AF with the programme image centred
+            under it, and the readings no longer sit in two half-width columns. As the web's .tefRdsSec: the readings flow
+            densely on the left, the station logo and the RadioDNS programme image STACKED ON THE RIGHT beside them. A narrow
+            (phone) card puts the logo and image beside the PI / TP·TA·AF lines instead and the readings full width under
+            them. The dial, analyser and VU are untouched — the room comes out of this card only. */}
+        {(() => {
+          const pi = (
+            <View style={[styles.idPiRow, big && { gap: Math.round(6 * cs) }]}>
+              <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
               {!!cardFlag && <Text style={[styles.idFlag, big && { fontSize: Math.round(20 * cs) }]}>{cardFlag}</Text>}
               <Text style={[styles.idPi, big && { fontSize: Math.round(22 * cs) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
                 <Text style={[styles.idPiLabel, big && { fontSize: Math.round(12 * cs) }]}>PI </Text>{st?.pi || '––––'}
               </Text>
             </View>
-          </View>
-          {/* ★ The logo box follows the window: 68 on a phone, up to 240 on a big iPad / Mac window (fmdxLayout). */}
-          <View style={[styles.idLogo, big && { width: lay.logoBox, height: lay.logoBox, borderRadius: Math.round(lay.logoBox * 0.15) },
-                        progArt && { transform: [{ scale: 0.7 }] }]}>
-            {logo
-              ? <Image source={{ uri: logo }} style={[styles.idLogoImg, big && { width: lay.logoBox - 4, height: lay.logoBox - 4 }]} resizeMode="contain" {...LOGO_DECODE} />
-              : <Text style={[styles.monogram, big && { fontSize: Math.round(22 * lay.logoBox / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
-          </View>
-          <View style={[styles.idSide, styles.idSideRight]}>
+          );
+          const ann = (
             <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
               {(['TP', 'TA', 'AF'] as const).map(nm => (
                 <AnnunciatorLegend key={nm} name={nm} height={Math.round(12 * cs)} kind="plain"
@@ -2112,27 +2137,57 @@ export default function TunerScreen({ route, navigation }: Props) {
                   lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
               ))}
             </View>
-          </View>
-        </View>
-          <Text style={[styles.metaLabel, { marginTop: 10 }]}>ADVANCED RDS</Text>
-          <AdvRdsReadout
-            rows={vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null)}
-            prog={vt && st?.piSure ? st.prog : null}
-            psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
-            keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font}
-            artSize={Math.min(200, Math.max(110, Math.round(lay.logoBox * 1.6)))}
-            onArt={setProgArt} />
-          {/* Alternative frequencies — tap to tune (same station elsewhere) */}
-          {!!st?.af?.length && (<>
-            <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
-            <View style={styles.afRow}>
-              {st.af.map((h, i) => (
-                <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
-                  <Text style={styles.afChipTxt}>{(h / 1e6).toFixed(1)}</Text>
-                </TouchableOpacity>
-              ))}
+          );
+          // ★ the logo gives way (smaller) while a programme image shows under / beside it, as the web's does
+          const logoSz = progArt ? Math.round(card.logo * 0.7) : card.logo;
+          const logoEl = (
+            <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
+              {logo
+                ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
+                : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
             </View>
-          </>)}
+          );
+          const media = (
+            <View style={card.wide ? styles.cardMediaCol : styles.cardMediaRow}>
+              {logoEl}
+              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
+            </View>
+          );
+          const readout = (<>
+            <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
+            <AdvRdsReadout
+              rows={vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null)}
+              prog={vt && st?.piSure ? st.prog : null}
+              psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
+              keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
+            {/* Alternative frequencies — tap to tune (same station elsewhere) */}
+            {!!st?.af?.length && (<>
+              <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
+              <View style={styles.afRow}>
+                {st.af.map((h, i) => (
+                  <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
+                    <Text style={styles.afChipTxt}>{(h / 1e6).toFixed(1)}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>)}
+          </>);
+          return card.wide ? (
+            <View style={styles.cardRow}>
+              <View style={styles.cardMain}>
+                <View style={styles.idLine}>{pi}{ann}</View>
+                {readout}
+              </View>
+              {media}
+            </View>
+          ) : (<>
+            <View style={styles.cardRow}>
+              <View style={[styles.cardMain, { gap: 6 }]}>{pi}{ann}</View>
+              {media}
+            </View>
+            {readout}
+          </>);
+        })()}
         </View>
 
         {/* ★★ b103 the owner's aerial line — the door's own form ("↑ …"). */}
@@ -2545,6 +2600,12 @@ function makeStyles(t: ThemeTokens) {
     station: { color: t.freqColor, fontFamily: F, fontSize: 22, fontWeight: 'bold' },
     metaRow: { flexDirection: 'row', gap: 12 },
     idRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    // ★★ 12-11 the compact station card: readings + PI lines left, logo + programme image right (the web's .tefRdsSec)
+    cardRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
+    cardMain: { flex: 1, minWidth: 0 },
+    cardMediaCol: { alignItems: 'center', gap: 8 },
+    cardMediaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    idLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4 },
     idSide: { flex: 1, minWidth: 0, gap: 6, alignItems: 'flex-start' },
     idSideRight: { alignItems: 'flex-end' },
     idPiRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },

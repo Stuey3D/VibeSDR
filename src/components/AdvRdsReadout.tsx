@@ -10,19 +10,18 @@ import { RdsQuality, pctColour, rdsqColour, progTextShown, tefProgUrl, type TefR
  *   • RadioDNS (the server follows the PI): a NOW row (hidden when it only repeats the radiotext — its space kept, so the
  *     card does not jump) and the programme IMAGE — a new one DROPS the old out (0.7 s) and RISES in once it has loaded.
  * Colours are 'r,g,b' strings or undefined (the theme's).
+ * ★★ 12-11 (Stuart: "the TEF screen in the app is wasting lots of space compared to the web client") the readings flow as
+ *  the web's do — each cell as wide as its value, side by side, wrapping — not two half-width columns with gaps; and the
+ *  programme image is its own piece (ProgArt), so the screen stacks it under the station logo BESIDE the readings.
  */
 interface Props {
   rows: TefReadoutRow[];
   prog?: { img: string; text: string } | null;
   psRgb?: string; npRgb?: string; rtRgb?: string;
   keyColor: string; valColor: string; font?: string;
-  /** the image's box (px) */
-  artSize: number;
-  /** told when the programme image shows / goes — the card shrinks the logo meanwhile */
-  onArt?: (shown: boolean) => void;
 }
 
-export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColor, valColor, font, artSize, onArt }: Props) {
+export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColor, valColor, font }: Props) {
   const meter = useRef(new RdsQuality()).current;
   const ps = rows.find((r) => r.kind === 'ps');
   const lit = ps?.rdsq ? meter.push(ps.rdsq.freq, ps.rdsq.groups, ps.rdsq.bad, Date.now()) : -1;
@@ -33,50 +32,15 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
   const col = (rgb: string | undefined, fallback: string) => (rgb ? `rgb(${rgb})` : fallback);
   const statCol = col(rtRgb, valColor);
 
-  // ── the programme image: drop the old, rise the new once loaded ──
-  const want = prog?.img ? tefProgUrl(prog.img) : '';
-  const [shown, setShown] = useState('');
-  const y = useRef(new Animated.Value(0)).current;
-  const op = useRef(new Animated.Value(0)).current;
-  const busy = useRef(false);
-  useEffect(() => {
-    if (want === shown || busy.current) return;
-    busy.current = true;
-    const rise = () => {
-      if (!want) { setShown(''); busy.current = false; onArt?.(false); return; }
-      Image.prefetch(want).then((ok) => {
-        if (!ok) { busy.current = false; return; }
-        setShown(want); onArt?.(true);
-        y.setValue(artSize * 0.4); op.setValue(0);
-        Animated.parallel([
-          Animated.timing(y, { toValue: 0, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-          Animated.timing(op, { toValue: 1, duration: 700, useNativeDriver: true }),
-        ]).start(() => { busy.current = false; });
-      }).catch(() => { busy.current = false; });
-    };
-    if (!shown) { rise(); return; }
-    Animated.parallel([
-      Animated.timing(y, { toValue: artSize * 0.6, duration: 700, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(op, { toValue: 0, duration: 700, useNativeDriver: true }),
-    ]).start(rise);
-  }, [want, shown]);   // eslint-disable-line react-hooks/exhaustive-deps
-
   return (
     <View>
-      {!!shown && (
-        <View style={[s.artBox, { height: artSize }]} accessibilityLabel="Programme image from RadioDNS">
-          <Animated.View style={{ transform: [{ translateY: y }], opacity: op }}>
-            <Image source={{ uri: shown }} style={{ width: artSize, height: artSize }} resizeMode="contain" />
-          </Animated.View>
-        </View>
-      )}
       <View style={s.box} accessibilityLabel="Advanced RDS readout">
         {rows.map((row) => {
           const isPs = row.kind === 'ps';
           const c = isPs ? col(psRgb, valColor) : row.kind === 'np' ? col(npRgb, valColor) : statCol;
           return (
             <React.Fragment key={row.k}>
-              <View style={[s.cell, row.wide && s.wide]}>
+              <View style={[s.cell, row.wide && s.wide, !!row.pct && !row.wide && s.pctCell]}>
                 <View style={s.keyRow}>
                   <Text style={[s.key, { color: keyColor, fontFamily: font }]}>{row.k}</Text>
                   {isPs && lit >= 0 && (
@@ -114,10 +78,61 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
   );
 }
 
+/** ★★ 12-11 THE RadioDNS PROGRAMME IMAGE on its own (was inside the readout, centred above it): a new one DROPS the old
+ *  out (0.7 s) and RISES in once it has loaded. The screen puts it under the station logo, beside the readings (the
+ *  web's .tefRdsSec: logo + art stacked on the right). Draws nothing while there is no image. */
+export function ProgArt({ prog, artSize, onArt }: {
+  prog?: { img: string; text: string } | null;
+  /** the image's box (px) */
+  artSize: number;
+  /** told when the programme image shows / goes — the card shrinks the logo meanwhile */
+  onArt?: (shown: boolean) => void;
+}) {
+  // ── the programme image: drop the old, rise the new once loaded ──
+  const want = prog?.img ? tefProgUrl(prog.img) : '';
+  const [shown, setShown] = useState('');
+  const y = useRef(new Animated.Value(0)).current;
+  const op = useRef(new Animated.Value(0)).current;
+  const busy = useRef(false);
+  useEffect(() => {
+    if (want === shown || busy.current) return;
+    busy.current = true;
+    const rise = () => {
+      if (!want) { setShown(''); busy.current = false; onArt?.(false); return; }
+      Image.prefetch(want).then((ok) => {
+        if (!ok) { busy.current = false; return; }
+        setShown(want); onArt?.(true);
+        y.setValue(artSize * 0.4); op.setValue(0);
+        Animated.parallel([
+          Animated.timing(y, { toValue: 0, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(op, { toValue: 1, duration: 700, useNativeDriver: true }),
+        ]).start(() => { busy.current = false; });
+      }).catch(() => { busy.current = false; });
+    };
+    if (!shown) { rise(); return; }
+    Animated.parallel([
+      Animated.timing(y, { toValue: artSize * 0.6, duration: 700, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(op, { toValue: 0, duration: 700, useNativeDriver: true }),
+    ]).start(rise);
+  }, [want, shown]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!shown) return null;
+  return (
+    <View style={[s.artBox, { width: artSize, height: artSize }]} accessibilityLabel="Programme image from RadioDNS">
+      <Animated.View style={{ transform: [{ translateY: y }], opacity: op }}>
+        <Image source={{ uri: shown }} style={{ width: artSize, height: artSize }} resizeMode="contain" />
+      </Animated.View>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
-  artBox: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginTop: 6 },
-  box: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, marginTop: 4 },
-  cell: { width: '50%', paddingHorizontal: 4 },
+  artBox: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  // ★★ 12-11 the web's dense row: each cell its value's width, a fixed gap between, wrapping as the width needs
+  box: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 6, columnGap: 18, marginTop: 2 },
+  cell: { flexShrink: 1, maxWidth: '100%' },
+  /** a cell with % bars needs a width of its own (the bars have none) */
+  pctCell: { width: 150 },
   wide: { width: '100%' },
   keyRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   key: { fontSize: 9, fontWeight: 'bold', letterSpacing: 1.2, opacity: 0.8 },
