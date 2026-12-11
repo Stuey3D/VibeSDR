@@ -7,6 +7,8 @@
 //        HX_MU / HX_TAPS / HX_PLLA / HX_PLLB / HX_SEG (the shipped Tuning)  HX_DUMP=path (per burst: equalised symbols, windows, noise, decoded bits — the NN's data)
 //   Build: tools/hfdl-gain/build.sh
 #include "hfdlx.h"
+#include "vibe_avi_tx.h"   // the synthetic transmitter (--sens)
+#include <random>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,7 +29,38 @@ static std::string esc(const std::string& s) {
 }
 static double envf(const char* k, double d) { const char* v = std::getenv(k); return v ? std::atof(v) : d; }
 
+/** --sens mode echoDb trials: decoded fraction against SNR, synthetic bursts (vibe_avi_tx.h), the switches as set. */
+static int sens(int mode, double echo, int trials) {
+    for (double snr = envf("HX_SNR0", -13); snr <= envf("HX_SNR1", -4); snr += 1) {
+        int ok = 0;
+        for (int i = 0; i < trials; ++i) {
+            const uint32_t seed = uint32_t(i * 7919 + int(snr * 100) + 50000);
+            std::mt19937 rng(seed);
+            char flt[7]; std::snprintf(flt, sizeof flt, "TST%03u", seed % 1000);
+            auto mp = vibeavitx::hfdlPerfMpdu(int(seed % 200) + 1, 6, flt, 51.5, -1.25);
+            std::vector<cf32> sym, x;
+            vibeavitx::hfdlSymbols(mode, mp, sym);
+            vibeavitx::hfdlModulate(sym, x, 3.0 + (i % 7) * 4.0, snr, echo, echo > -90 ? 5 : 0, rng);
+            vibehfdlx::Demod d(vibehfdlx::kWorkRate);
+            int good = 0;
+            auto out = [&](const vibehfdlx::Message& m) { if (m.flight == flt) ++good; };
+            for (size_t o = 0; o < x.size(); o += 4096) d.feed(x.data() + o, int(std::min<size_t>(4096, x.size() - o)), out);
+            std::vector<cf32> z(4096, cf32(0, 0));
+            for (int k = 0; k < 10; ++k) d.feed(z.data(), 4096, out);
+            ok += good > 0;
+        }
+        std::printf("SNR %+3.0f dB: %3d of %d\n", snr, ok, trials);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--sens")) {
+        auto& X = vibehfdlx::exp();
+        X.iter = int(envf("HX_ITER", 0)); X.bidir = envf("HX_BIDIR", 0) != 0; X.multi = int(envf("HX_MULTI", 0));
+        X.cohDet = envf("HX_COHDET", 0) != 0; X.cohQ = float(envf("HX_COHQ", 0.55)); X.cohGate = float(envf("HX_COHGATE", 0));
+        return sens(argc > 2 ? std::atoi(argv[2]) : 0, argc > 3 ? std::atof(argv[3]) : -99, argc > 4 ? std::atoi(argv[4]) : 40);
+    }
     if (argc < 5) { std::fprintf(stderr, "usage: hfdlbench file.cu8 rate centre dial...\n"); return 2; }
     auto& X = vibehfdlx::exp();
     X.iter = int(envf("HX_ITER", 0)); X.always = envf("HX_ALWAYS", 0) != 0; X.bidir = envf("HX_BIDIR", 0) != 0;

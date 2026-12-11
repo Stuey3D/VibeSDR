@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -80,6 +81,10 @@ inline int bitRate(int m) { static const int r[4] = { 300, 600, 1200, 1800 }; re
  *  message (the CRC). The cost is a preamble analysed now and then (~2 per minute of noise). */
 struct Tuning { float minCoh = 0.25f, tSpan = 4.0f; float detQ = 0.2f, detPair = 0.6f; float mu = 0.06f; float pllA = 0.05f, pllB = 0.002f; int eqTaps = 11; bool scrambleOld = true; bool segSigma = true; };
 inline Tuning& tuning() { static Tuning t; return t; }
+/** ★★ hfdl-gain (12-11, docs/v12/HFDL-GAIN.md): the second detector and the second look, measured on 4 h of the Air's
+ *  RX888 against dumphfdl. Off = the decoder as it was, bit for bit. */
+struct Gain { bool cohDet = true; float cohQ = 0.45f, cohGate = 0.15f; int multi = 3; };
+inline Gain& gain() { static Gain g; return g; }
 inline bool debug() { static const bool d = std::getenv("HFDL_DEBUG") != nullptr; return d; }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -390,11 +395,33 @@ private:
          *  soon as its preamble is in (the mode gives its true length), decoded at its own end, and detection resumes there. */
         const float q1 = qh_[size_t((n - 4 * kALen) & (kRing - 1))];
         const float pq = q + q1;
+        /* ★ hfdl-gain: a SECOND detector, coherent over 8-symbol segments (16 of them) of the A sequence — no noise×noise
+         *  term, so it holds where the differential one fades (a tone or a burst of noise in the channel). */
+        float sc = 0, sc1 = 0;
+        if (gain().cohDet && q < gain().cohGate) sh_[size_t(n & (kRing - 1))] = 0;   // ★ gated: no A end can be here
+        else if (gain().cohDet) {
+            const auto& A = aSeq();
+            cf32 acc(0, 0); float tot = 0, sumAbs = 0;
+            for (int k = 0; k < kALen; ++k) {
+                const cf32 v2 = ring_[size_t((n - 4 * (126 - k)) & (kRing - 1))];
+                acc += float(A[size_t(k)]) * v2; sumAbs += std::abs(v2);
+                if ((k & 7) == 7 || k == kALen - 1) { tot += std::abs(acc); acc = cf32(0, 0); }
+            }
+            sc = sumAbs > 0 ? tot / sumAbs : 0;
+            sh_[size_t(n & (kRing - 1))] = sc;
+        }
+        if (gain().cohDet) {
+            sc = sh_[size_t(n & (kRing - 1))];
+            sc1 = sh_[size_t((n - 4 * kALen) & (kRing - 1))];
+            for (int d = 1; d <= 2; ++d) sc1 = std::max(sc1, std::max(sh_[size_t((n - 4 * kALen - d) & (kRing - 1))], sh_[size_t((n - 4 * kALen + d) & (kRing - 1))]));
+        }
+        const bool cohHit = gain().cohDet && sc + sc1 > 2 * gain().cohQ + 0.1f && std::min(sc, sc1) > gain().cohQ;
         if (inBurst_) {
             burst_.push_back(v);
             /* ★★ A BETTER PAIR WHILE THE PREAMBLE IS BUFFERED: a long pre-key (or a partial overlap) can commit the detector
              *  before the true A2 end; if the preamble then fails, the burst is re-armed at the best pair seen since. */
-            if (!analysed_ && n > startN_ && pq > tuning().detPair && std::min(q, q1) > tuning().detQ && pq > altQ_) { altQ_ = pq; altN_ = n; altW_ = std::arg(D); }
+            const float metricB = pq + (gain().cohDet ? sc + sc1 : 0);
+            if (!analysed_ && n > startN_ && ((pq > tuning().detPair && std::min(q, q1) > tuning().detQ) || cohHit) && metricB > altQ_) { altQ_ = metricB; altN_ = n; altW_ = std::arg(D); }
             if (int(burst_.size()) >= need_) {
                 if (!analysed_) {
                     if (!analyse_()) {
@@ -417,7 +444,8 @@ private:
         if (debug() && !cand_) noiseP_ += 1e-4 * (std::norm(v) - noiseP_);   // ★ diagnosis only: the level between bursts
         if (n < 4 * 260) return;
         if (cand_) {
-            if (pq > bestQ_) { bestQ_ = pq; bestN_ = n; bestW_ = std::arg(D); }
+            const float metric = pq + (gain().cohDet ? sc + sc1 : 0);
+            if (metric > bestQ_) { bestQ_ = metric; bestN_ = n; bestW_ = std::arg(D); }
             /* ★★ HELD PAST THE PAIR'S OWN SPACING (2026-11-16). The hold was 256 samples (64 symbols), shorter than the 508
              *  between A1's end and A2's: on a STRONG burst (≥ 16 dB, the synthetic set — never seen in the recordings, whose
              *  bursts are weaker) the pre-key's Q passed detQ, the pair rule armed at A1's end, the hold ran out before A2's
@@ -425,11 +453,12 @@ private:
              *  A2's end (both halves of the pair) always beats A1's (one half), so the hold covers it. */
             if (n - bestN_ > 4 * kALen + 64) {   // ★ a strong burst's partial overlaps (and A1's own end) peak before the true one
                 st_.detections++;
+                if (debug()) std::fprintf(stderr, "  [hfdl ch%d] commit at %.2f s (peak %.2f s, P %.2f)\n", chan_, double(n) / kWorkRate, double(bestN_) / kWorkRate, bestQ_);
                 coarseW_ = bestW_;                 // ★ the carrier's step a symbol, from the differential correlator
                 startBurst_(bestN_ - 4 * kALen);   // A1's end
                 cand_ = false;
             }
-        } else if (pq > tuning().detPair && std::min(q, q1) > tuning().detQ) { cand_ = true; bestQ_ = pq; bestN_ = n; bestW_ = std::arg(D); }
+        } else if ((pq > tuning().detPair && std::min(q, q1) > tuning().detQ) || cohHit) { cand_ = true; bestQ_ = pq + (gain().cohDet ? sc + sc1 : 0); bestN_ = n; bestW_ = std::arg(D); }
     }
 
     /** The burst's samples from 2 symbols before A1's first symbol, to the longest frame's end (refined in process_). */
@@ -454,7 +483,7 @@ private:
         return burst_[size_t(i)] * (1 - f) + burst_[size_t(i + 1)] * f;
     }
 
-    void endBurst_() { inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; altN_ = 0; altQ_ = 0; }
+    void endBurst_() { if (debug()) std::fprintf(stderr, "  [hfdl ch%d] burst t=%.2f ends at %.2f s\n", chan_, burstT_, double(n_) / kWorkRate); inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; altN_ = 0; altQ_ = 0; }
 
     /** The preamble: timing, frequency, carrier phase and the mode (M1). False = no burst here. */
     bool analyse_() {
@@ -520,7 +549,14 @@ private:
         return true;
     }
 
-    /** The whole burst, once it is in: the equaliser, the soft bits, the Viterbi, the PDUs. */
+    /** The whole burst, once it is in: the equaliser, the soft bits, the Viterbi, the PDUs.
+     *  ★★ hfdl-gain: a burst that is not wholly good gets a SECOND LOOK (below) — data-aided re-equalisation from the
+     *  Viterbi's own re-encoded output, a backward equaliser pass averaged with the forward one. */
+    struct Att {
+        std::vector<Message> msgs; std::vector<uint8_t> bytes, bits; std::vector<float> coded;
+        std::vector<cf32> dsyms; std::vector<float> segSig, segErr; float snr = 0; int lpduOk = 0, lpduAll = 0, kind = 0;
+        std::vector<float> symSig;   // per data symbol: the noise variance used
+    };
     template <class Out> void decode_(Out& out) {
         const auto& A = aSeq();
         const double bestT = pT_, bestF = pF_;
@@ -531,26 +567,82 @@ private:
         const Mode md = modeOf(mode);
         const int nData = md.segments * kDataLen;
         const int total = kPreambleKnown + md.segments * (kDataLen + kTLen);
-        // (a retry on a CRC failure — a second step size, the timing ±½ sample — was measured to find nothing: 4373649ef)
-        float snr = 0;
-        auto attempt = [&](float muV, int tapsV, double tShift) -> std::vector<Message> {
-            // 3. the equaliser over the whole burst: taps on half-symbol spacing (2 samples at 4 a symbol)
+        const int M = 1 << md.bitsPerSym;
+        auto known = [&](int k) -> float {
+            if (k < kALen) return A[size_t(k)];
+            if (k < 2 * kALen) return A[size_t(k - kALen)];
+            if (k < 2 * kALen + kM1Len) return m1Sym(mode, k - 2 * kALen);
+            if (k < 2 * kALen + kM1Len + kM2Len) return m1Sym(mode, k - 2 * kALen - kM1Len);
+            if (k < kPreambleKnown) return tSym((k - 2 * kALen - kM1Len - kM2Len) % kTLen);
+            const int r = (k - kPreambleKnown) % (kDataLen + kTLen);
+            return r >= kDataLen ? tSym(r - kDataLen) : 0.0f;
+        };
+        auto dataIndex = [&](int k) { const int r = (k - kPreambleKnown) % (kDataLen + kTLen); return r < kDataLen ? ((k - kPreambleKnown) / (kDataLen + kTLen)) * kDataLen + r : -1; };
+        // soft values → deinterleave → Viterbi → bytes → PDUs
+        auto finish = [&](Att& a) {
+            Scrambler scr;
+            a.coded.clear(); a.coded.reserve(size_t(nData * md.bitsPerSym));
+            for (size_t di = 0; di < a.dsyms.size(); ++di) {
+                cf32 o = a.dsyms[di];
+                const float sg = a.symSig.empty() ? a.segSig[di / kDataLen] : a.symSig[di];
+                if (scr.next()) o = -o;
+                if (md.bitsPerSym == 1) a.coded.push_back(2 * o.real() / sg);
+                else {
+                    float best0[3] = { -1e30f, -1e30f, -1e30f }, best1[3] = { -1e30f, -1e30f, -1e30f };
+                    for (int i = 0; i < M; ++i) {
+                        const cf32 pt = std::polar(1.0f, float(i) * 2 * float(M_PI) / M);
+                        const float met = -std::norm(o - pt) / sg;
+                        const int lab = i ^ (i >> 1);
+                        for (int b = 0; b < md.bitsPerSym; ++b) { float& slot = ((lab >> (md.bitsPerSym - 1 - b)) & 1) ? best1[b] : best0[b]; slot = std::max(slot, met); }
+                    }
+                    for (int b = 0; b < md.bitsPerSym; ++b) a.coded.push_back(best0[b] - best1[b]);
+                }
+            }
+            const std::vector<int> order = deinterleaveOrder(int(a.coded.size()), md.colShift);
+            std::vector<float> v; v.reserve(a.coded.size());
+            for (int idx : order) v.push_back(a.coded[size_t(idx)]);
+            if (md.rate == 4) { std::vector<float> c2(v.size() / 2); for (size_t i = 0; i < c2.size(); ++i) c2[i] = v[2 * i] + v[2 * i + 1]; v.swap(c2); }
+            a.bits = viterbi27(v);
+            a.bytes.assign((a.bits.size() + 7) / 8, 0);
+            for (size_t i = 0; i < a.bits.size(); ++i) a.bytes[i / 8] |= uint8_t(a.bits[i] << (i % 8));
+            a.msgs = parseMpdu(a.bytes.data(), a.bytes.size());
+            classify_(a);
+        };
+        // re-encode decoded bits → the scrambled data symbols that were sent (the exact labels)
+        auto reencode = [&](const std::vector<uint8_t>& bits) {
+            const int coded = nData * md.bitsPerSym, info = coded / md.rate;
+            std::vector<int> c; c.reserve(size_t(coded));
+            int r = 0;
+            for (int i = 0; i < info; ++i) {
+                const int b = i < int(bits.size()) ? bits[size_t(i)] : 0;
+                r = ((r << 1) | b) & 127;
+                const int c0 = __builtin_popcount(r & 0x6D) & 1, c1 = __builtin_popcount(r & 0x4F) & 1;
+                if (md.rate == 4) { c.push_back(c0); c.push_back(c0); c.push_back(c1); c.push_back(c1); } else { c.push_back(c0); c.push_back(c1); }
+            }
+            const auto order = deinterleaveOrder(coded, md.colShift);
+            std::vector<int> tx((size_t)coded);
+            for (int i = 0; i < coded; ++i) tx[size_t(order[size_t(i)])] = c[size_t(i)];
+            std::vector<cf32> ds; ds.reserve(size_t(nData));
+            Scrambler scr; size_t ci = 0;
+            for (int d = 0; d < nData; ++d) {
+                int lab = 0; for (int b = 0; b < md.bitsPerSym; ++b) lab = (lab << 1) | tx[ci++];
+                int idx = 0; for (int i = 0; i < M; ++i) if ((i ^ (i >> 1)) == lab) idx = i;
+                cf32 v = std::polar(1.0f, float(idx) * 2 * float(M_PI) / M);
+                if (md.bitsPerSym == 1) v = cf32(lab ? -1.f : 1.f, 0);
+                if (scr.next()) v = -v;
+                ds.push_back(v);
+            }
+            return ds;
+        };
+        bool curDdOff = false;
+        auto attempt = [&](float muV, int tapsV, double tShift, const std::vector<cf32>* dref, std::vector<cf32>* bwdOut) -> Att {
+            Att a;
             const int L = std::max(5, tapsV | 1), C = L / 2;
             std::vector<cf32> w(size_t(L), cf32(0, 0));
             w[size_t(C)] = cf32(1, 0);
             float phi = phi0, dphi = float(bestF);
             const float mu = muV, pa = tuning().pllA, pb = tuning().pllB;
             const double tB = bestT + tShift;
-            // the known symbol at burst position k (preamble), or 0 for data
-            auto known = [&](int k) -> float {
-                if (k < kALen) return A[size_t(k)];
-                if (k < 2 * kALen) return A[size_t(k - kALen)];
-                if (k < 2 * kALen + kM1Len) return m1Sym(mode, k - 2 * kALen);
-                if (k < 2 * kALen + kM1Len + kM2Len) return m1Sym(mode, k - 2 * kALen - kM1Len);
-                if (k < kPreambleKnown) return tSym((k - 2 * kALen - kM1Len - kM2Len) % kTLen);
-                const int r = (k - kPreambleKnown) % (kDataLen + kTLen);
-                return r >= kDataLen ? tSym(r - kDataLen) : 0.0f;
-            };
             std::vector<cf32> x((size_t)L);
             auto eqOut = [&](int k, float ph) {
                 const double tc = tB + 4.0 * k;
@@ -565,11 +657,9 @@ private:
                 const float g = mu / (e2 + 1e-9f);
                 for (int j = 0; j < L; ++j) w[size_t(j)] += g * e * std::conj(x[size_t(j)]);
             };
-            // the scale: equaliser output amplitude on the known symbols → normalise to unit symbols
             float amp = 0; for (int k = 0; k < 2 * kALen; ++k) amp += std::abs(sym(k));
             amp /= (2 * kALen);
             for (auto& c : w) c /= amp + 1e-12f;
-            // train twice over the known preamble (non-causal: the burst is buffered)
             for (int pass = 0; pass < 2; ++pass) {
                 float p = phi0, dp = float(bestF);
                 for (int k = 0; k < kPreambleKnown; ++k) {
@@ -581,114 +671,139 @@ private:
                 }
                 if (pass == 1) { phi = p; dphi = dp; }
             }
-            // through the data: decision-directed on data, trained on every probe
-            std::vector<cf32> dsyms; dsyms.reserve(size_t(nData));
+            a.dsyms.reserve(size_t(nData));
             float noise = 0; int noiseN = 0;
-            std::vector<float> segErr;   // the probe error a segment (debug)
             float segAcc = 0; int segN = 0;
-            const int M = 1 << md.bitsPerSym;
-            Scrambler scr;
+            auto decide = [&](cf32 o) {
+                const float an = std::arg(o);
+                const int idx = int(std::lround(an / (2 * float(M_PI) / M)));
+                return std::polar(1.0f, float(idx) * 2 * float(M_PI) / M);
+            };
             for (int k = kPreambleKnown; k < total; ++k) {
                 auto [o, e2] = eqOut(k, phi);
                 const float ref = known(k);
                 cf32 dsym;
                 if (ref != 0) {
                     dsym = cf32(ref, 0); noise += std::norm(o - dsym); ++noiseN;
-                    segAcc += std::norm(o - dsym); if (++segN == kTLen) { segErr.push_back(segAcc / kTLen); segAcc = 0; segN = 0; }
+                    segAcc += std::norm(o - dsym); if (++segN == kTLen) { a.segErr.push_back(segAcc / kTLen); segAcc = 0; segN = 0; }
+                } else {
+                    const int di = dataIndex(k);
+                    dsym = dref ? (*dref)[size_t(di)] : decide(o);
+                    a.dsyms.push_back(o);
                 }
-                else {
-                    // the nearest point of the constellation (the scrambler's π is a point of every PSK used)
-                    const float a = std::arg(o);
-                    const int idx = int(std::lround(a / (2 * float(M_PI) / M)));
-                    dsym = std::polar(1.0f, float(idx) * 2 * float(M_PI) / M);
-                    dsyms.push_back(o);
-                }
-                adapt(o, dsym, e2);
+                if (ref != 0 || !curDdOff || dref) adapt(o, dsym, e2);
                 const float pe = std::arg(o * std::conj(dsym));
                 phi += dphi + pa * pe; dphi += pb * pe;
             }
+            if (bwdOut) {   // ★ the backward pass: from the forward pass's end state, back through the data to the preamble
+                bwdOut->assign(size_t(nData), cf32(0, 0));
+                for (int k = total - 1; k >= kPreambleKnown; --k) {
+                    phi -= dphi;
+                    auto [o, e2] = eqOut(k, phi);
+                    const float ref = known(k);
+                    cf32 dsym;
+                    if (ref != 0) dsym = cf32(ref, 0);
+                    else { const int di = dataIndex(k); dsym = dref ? (*dref)[size_t(di)] : decide(o); (*bwdOut)[size_t(di)] = o; }
+                    adapt(o, dsym, e2);
+                    const float pe = std::arg(o * std::conj(dsym));
+                    phi += pa * pe; dphi -= pb * pe;
+                }
+            }
             const float sigma2 = noiseN ? noise / noiseN : 0.5f;
-            /* ★★ THE NOISE A SEGMENT, NOT A BURST. HF fades: a segment in a fade carries wrong decisions as confidently as
-             *  good ones if one σ² is used for the whole burst. Each 30-symbol data block takes the mean of the probe errors
-             *  either side of it (the 9th preamble T before the first) — the soft values then say how far to trust it. */
-            std::vector<float> segSig(size_t(md.segments), sigma2);
-            if (tuning().segSigma && !segErr.empty()) {
+            a.segSig.assign(size_t(md.segments), sigma2);
+            if (tuning().segSigma && !a.segErr.empty()) {
+                const auto& segErr = a.segErr;
                 const float pre = segErr.size() > size_t(md.segments) ? segErr[segErr.size() - size_t(md.segments) - 1] : segErr.front();
                 for (int g = 0; g < md.segments; ++g) {
                     const size_t after = segErr.size() - size_t(md.segments) + size_t(g);
-                    const float b = g == 0 ? pre : segErr[after - 1], a = after < segErr.size() ? segErr[after] : b;
-                    segSig[size_t(g)] = std::max(0.05f, 0.5f * (a + b));
+                    const float b = g == 0 ? pre : segErr[after - 1], aa = after < segErr.size() ? segErr[after] : b;
+                    a.segSig[size_t(g)] = std::max(0.05f, 0.5f * (aa + b));
                 }
             }
-            // 4. soft bits: descramble (a π turn when the scrambler gives 1), BPSK/QPSK/8PSK soft values, + = 0
-            std::vector<float> coded;
-            coded.reserve(size_t(nData * md.bitsPerSym));
-            for (size_t di = 0; di < dsyms.size(); ++di) {
-                cf32 o = dsyms[di];
-                const float sg = segSig[di / kDataLen];
-                if (scr.next()) o = -o;
-                if (md.bitsPerSym == 1) coded.push_back(2 * o.real() / sg);
-                else {
-                    // ★ QPSK / 8PSK: max-log soft bits for natural Gray-coded PSK (point i at i·2π/M, label gray(i)).
-                    //   UNVERIFIED on air — the reference recordings hold only 300 and 600 bit/s.
-                    float best0[3] = { -1e30f, -1e30f, -1e30f }, best1[3] = { -1e30f, -1e30f, -1e30f };
-                    for (int i = 0; i < M; ++i) {
-                        const cf32 pt = std::polar(1.0f, float(i) * 2 * float(M_PI) / M);
-                        const float met = -std::norm(o - pt) / sg;
-                        const int lab = i ^ (i >> 1);
-                        for (int b = 0; b < md.bitsPerSym; ++b) {
-                            float& slot = ((lab >> (md.bitsPerSym - 1 - b)) & 1) ? best1[b] : best0[b];
-                            slot = std::max(slot, met);
-                        }
-                    }
-                    for (int b = 0; b < md.bitsPerSym; ++b) coded.push_back(best0[b] - best1[b]);
-                }
-            }
-            const std::vector<int> order = deinterleaveOrder(int(coded.size()), md.colShift);
-            std::vector<float> v;
-            v.reserve(coded.size());
-            for (int idx : order) v.push_back(coded[size_t(idx)]);
-            if (md.rate == 4) {   // each coded bit sent twice: add the pair
-                std::vector<float> c2(v.size() / 2);
-                for (size_t i = 0; i < c2.size(); ++i) c2[i] = v[2 * i] + v[2 * i + 1];
-                v.swap(c2);
-            }
-            const auto bits = viterbi27(v);
-            std::vector<uint8_t> bytes((bits.size() + 7) / 8, 0);
-            for (size_t i = 0; i < bits.size(); ++i) bytes[i / 8] |= uint8_t(bits[i] << (i % 8));
-            st_.pdus++;
-            snr = 10 * std::log10(1.0f / (sigma2 + 1e-12f));
-            if (debug()) {
-                double sp = 0; int sn = 0;
-                for (int k = 0; k < 2 * kALen; ++k) { sp += std::norm(at_(bestT + 4.0 * k)); ++sn; }
-                std::fprintf(stderr, "  [hfdl ch%d t=%.2f] channel level: burst %.1f dB over the floor between bursts (%.1f dBFS)\n", chan_, burstT_,
-                             10 * std::log10(sp / sn / (noiseP_ + 1e-20)), 10 * std::log10(noiseP_ + 1e-20));
-                std::fprintf(stderr, "  [hfdl ch%d t=%.2f] mode %d (%d bit/s %c), A coh %.2f, M1 %.2f/%.2f, f %+.1f Hz, probe SNR %.1f dB, bytes:", chan_, burstT_, mode,
-                             bitRate(mode), mode < 4 ? 'S' : 'D', bestCoh, bestM, second, bestF / (2 * M_PI) * kSymRate, snr);
-                for (size_t i = 0; i < 24 && i < bytes.size(); ++i) std::fprintf(stderr, " %02x", bytes[i]);
-                std::fprintf(stderr, "\n     probe error (dB) a segment:");
-                for (float e : segErr) std::fprintf(stderr, " %.0f", 10 * std::log10(e + 1e-9f));
-                std::fprintf(stderr, "\n");
-            }
-
-            return parseMpdu(bytes.data(), bytes.size());
+            a.snr = 10 * std::log10(1.0f / (sigma2 + 1e-12f));
+            return a;
         };
-        std::vector<Message> msgs = attempt(tuning().mu, tuning().eqTaps, 0.0);
-        if (msgs.empty()) st_.crcBad++;
-        for (auto& m : msgs) {
-            m.channel = chan_; m.hz = hz_; m.t = burstT_; m.mode = mode; m.snrDb = snr;
+        int pass = 0;
+        // one receiver configuration: forward (or forward+backward) equaliser, then data-aided passes while not good
+        auto runCfg = [&](float muV, int tapsV, bool ddOff, bool bidir, int iter, bool always, int& passOut) {
+            curDdOff = ddOff;
+            std::vector<cf32> bwd;
+            Att b = attempt(muV, tapsV, 0.0, nullptr, bidir ? &bwd : nullptr);
+            if (bidir) for (size_t i = 0; i < b.dsyms.size(); ++i) b.dsyms[i] = 0.5f * (b.dsyms[i] + bwd[i]);   // two looks at each symbol
+            finish(b);
+            passOut = 0;
+            // ★ data-aided passes: the Viterbi's output re-encoded and used as the equaliser's reference through the data
+            for (int it = 0; it < iter && (always || !fullyGood_(b)); ++it) {
+                const auto ref = reencode(b.bits);
+                std::vector<cf32> bw2;
+                Att a2 = attempt(muV, tapsV, 0.0, &ref, bidir ? &bw2 : nullptr);
+                if (bidir) for (size_t i = 0; i < a2.dsyms.size(); ++i) a2.dsyms[i] = 0.5f * (a2.dsyms[i] + bw2[i]);
+                finish(a2);
+                if (score_(a2) > score_(b)) { b = std::move(a2); passOut = it + 1; }
+                else if (score_(a2) == score_(b) && !fullyGood_(b)) b.bits = a2.bits;   // carry the newer decisions on
+            }
+            return b;
+        };
+        Att best = runCfg(tuning().mu, tuning().eqTaps, false, false, 0, false, pass);
+        /* ★ THE SECOND LOOK (gain().multi): a burst that is not wholly good is worked again with other receivers — the
+         *  backward+forward equaliser with data-aided passes, the equaliser frozen on the data, a smaller step — and every
+         *  CRC-good LPDU any of them gives is kept (once). */
+        if (gain().multi && !fullyGood_(best)) {
+            auto keyOf = [](const Message& m) {
+                char k[96]; std::snprintf(k, sizeof k, "%d/%d/%d/%06X/%d/", m.lpduType, m.srcId, m.dstId, m.icao, m.hfnpdu);
+                return std::string(k) + m.flight + "/" + m.acars.msgNo + "/" + m.acars.text + "/" + std::to_string(m.lat);
+            };
+            std::vector<std::string> have; for (auto& m : best.msgs) have.push_back(keyOf(m));
+            struct C { float mu; int taps; bool ddOff, bidir; int iter; };
+            const C cs[] = { { tuning().mu, tuning().eqTaps, false, true, 2 }, { tuning().mu, tuning().eqTaps, true, false, 2 }, { tuning().mu * 0.5f, tuning().eqTaps, false, false, 2 } };
+            const int nc = std::min<int>(gain().multi, int(sizeof cs / sizeof cs[0]));
+            for (int ci = 0; ci < nc && !fullyGood_(best); ++ci) {
+                int p2 = 0;
+                Att a = runCfg(cs[ci].mu, cs[ci].taps, cs[ci].ddOff, cs[ci].bidir, cs[ci].iter, false, p2);
+                bool added = false;
+                for (auto& m : a.msgs) { const auto k = keyOf(m); if (std::find(have.begin(), have.end(), k) == have.end()) { have.push_back(k); best.msgs.push_back(m); added = true; } }
+                if (score_(a) > score_(best)) { auto keep = std::move(best.msgs); best = std::move(a); best.msgs = std::move(keep); }
+                best.lpduOk = int(best.msgs.size());
+                if (added) pass = 10 + ci;
+            }
+        }
+        (void)pass;
+        if (best.msgs.empty()) st_.crcBad++;
+        if (debug()) {
+            std::fprintf(stderr, "  [hfdl ch%d t=%.2f] mode %d (%d bit/s %c), A coh %.2f, M1 %.2f/%.2f, f %+.1f Hz, probe SNR %.1f dB\n", chan_, burstT_, mode,
+                         bitRate(mode), mode < 4 ? 'S' : 'D', bestCoh, bestM, second, bestF / (2 * M_PI) * kSymRate, best.snr);
+        }
+        for (auto& m : best.msgs) {
+            m.channel = chan_; m.hz = hz_; m.t = burstT_; m.mode = mode; m.snrDb = best.snr;
             m.freqErrHz = float(bestF / (2 * M_PI) * kSymRate);
             st_.messages++;
             out(m);
         }
     }
-
+    /** kind: 1 SPDU good, 2 SPDU bad, 3 MPDU header good (lpduOk of lpduAll good), 4 header bad. */
+    static void classify_(Att& a) {
+        const auto& b = a.bytes; a.lpduOk = int(a.msgs.size()); a.lpduAll = 0;
+        if (b.size() < 66) { a.kind = 4; return; }
+        if (!(b[0] & 1)) { a.kind = crcOk(b.data(), 64) ? 1 : 2; return; }
+        const bool down = (b[0] & 2) != 0;
+        size_t hdr = 0; int L = 0;
+        if (down) { L = (b[0] >> 2) & 0x0F; hdr = 6 + size_t(L); }
+        else {
+            const int Aa = ((b[0] >> 4) & 7) + 1; size_t at = 2;
+            for (int k = 0; k < Aa && at + 2 <= b.size(); ++k) { const int La = b[at + 1] >> 4; at += 2 + size_t(La); L += La; }
+            hdr = at;
+        }
+        a.lpduAll = L;
+        a.kind = hdr + 2 <= b.size() && crcOk(b.data(), hdr) ? 3 : 4;
+    }
+    static int score_(const Att& a) { return a.kind == 1 ? 1000 : a.kind == 3 ? 100 + a.lpduOk * 10 : 0; }
+    static bool fullyGood_(const Att& a) { return a.kind == 1 || (a.kind == 3 && a.lpduOk == a.lpduAll); }
     double fs_, step_, mu_ = 0, noiseP_ = 0;
     cf32 h_[4] = {};
     std::vector<cf32> rs_, y_;
     std::unique_ptr<vibedsp::FirDecimator> lp_;
     cf32 ring_[kRing] = {}, dif_[kRing] = {};
-    float difAbs_[kRing] = {}, qh_[kRing] = {};
+    float difAbs_[kRing] = {}, qh_[kRing] = {}, sh_[kRing] = {};
     float bb_[126];
     int64_t n_ = 0;
     bool cand_ = false; float bestQ_ = 0, bestW_ = 0, coarseW_ = 0; int64_t bestN_ = 0;
