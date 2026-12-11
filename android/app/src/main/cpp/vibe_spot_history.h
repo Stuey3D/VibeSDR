@@ -33,7 +33,7 @@
 namespace vibe {
 namespace spothistory {
 
-static constexpr size_t kMaxRows = 6000;
+static constexpr size_t kMaxRows = 6000, kMaxCards = 12;
 static constexpr int64_t kLiveWindowSec = 10 * 60, kLiveCacheSec = 5;
 
 /** The number just before `word` in a title ("222 spots" → 222); -1 when absent. */
@@ -48,8 +48,15 @@ inline long numBefore(const std::string& t, const char* word) {
 /** The hourly history as JSON: {"rows":[{"h":hour,"b":"20m","m":"FT8+FT4","s":spots,"c":countries,"n":cards,"p":partial,
  *  "f","k","o","hz","t": the band-hour's first card, so the tab can open it}…], "since":…, "more":bool} — newest hour first. `sinceSec` 0 = everything kept. */
 inline std::string historyJson(const gallery::Store& st, int64_t sinceSec, int64_t now = gallery::nowUtc()) {
-    struct Cell { long s = 0, c = 0; int n = 0; bool p = false; std::string f, k, o; double hz = 0; int64_t t = 0; };
-    std::map<std::tuple<int64_t, std::string, std::string>, Cell> cells;   // (hour, band, label)
+    /* ★★ 12-11 ONE ROW A BAND-HOUR (Stuart: "these hourly summaries should show all bands … click the line to expand them to
+     *  get the full per mode breakdown"). It was one per (band, mode LABEL), so a band came back once per card — a restart
+     *  or a second run starts a new card with its own label. Now the labels are joined (the modes, busiest card's first),
+     *  and "fs" lists the band-hour's cards (≤ kMaxCards) so the tab can read their per-mode counts when a row is opened;
+     *  f/k/o/hz/t are the BUSIEST card's. */
+    struct Card { std::string f, k; long s = 0; };
+    struct Cell { long s = 0, c = 0, top = -1; int n = 0; bool p = false; std::string f, k, o; double hz = 0; int64_t t = 0;
+                  std::vector<std::pair<std::string, long>> modes; std::vector<Card> cards; };
+    std::map<std::tuple<int64_t, std::string>, Cell> cells;   // (hour, band)
     const int64_t cutoff = sinceSec > 0 ? now - sinceSec : 0;
     size_t seen = 0; bool more = false;
     for (const char* kind : { "ft8", "cw", "psk", "rttyskim" }) {
@@ -66,20 +73,37 @@ inline std::string historyJson(const gallery::Store& st, int64_t sinceSec, int64
             std::string label = title.substr(0, title.find(' '));
             std::string band = spotreport::bandOf(gallery::lineNum(l, "hz"));
             if (band.empty()) band = "other";
-            Cell& x = cells[std::make_tuple(t - (t % 3600), band, label)];
+            Cell& x = cells[std::make_tuple(t - (t % 3600), band)];
             x.s += s; x.c = std::max(x.c, c); x.n++;
             if (l.find(",\"partial\":true") != std::string::npos) x.p = true;
-            if (x.f.empty()) { x.f = gallery::lineStr(l, "f"); x.k = kind; x.o = gallery::lineStr(l, "o"); x.hz = gallery::lineNum(l, "hz"); x.t = t; }
+            for (size_t a = 0; a <= label.size();) {                       // the label's modes, weighted by this card's spots
+                size_t e = label.find('+', a); if (e == std::string::npos) e = label.size();
+                const std::string md = label.substr(a, e - a); a = e + 1;
+                if (md.empty()) continue;
+                bool found = false;
+                for (auto& pm : x.modes) if (pm.first == md) { pm.second += s; found = true; break; }
+                if (!found) x.modes.emplace_back(md, s);
+            }
+            const std::string fn = gallery::lineStr(l, "f");
+            if (x.cards.size() < kMaxCards) x.cards.push_back({ fn, kind, s });
+            if (s > x.top) { x.top = s; x.f = fn; x.k = kind; x.o = gallery::lineStr(l, "o"); x.hz = gallery::lineNum(l, "hz"); x.t = t; }
         });
     }
     std::string o = "{\"rows\":[";
     size_t n = 0;
     for (auto it = cells.rbegin(); it != cells.rend(); ++it) {
         if (n == kMaxRows) { more = true; break; }
-        const Cell& x = it->second;
+        Cell x = it->second;
         if (n++) o += ',';
+        std::stable_sort(x.modes.begin(), x.modes.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::string label;
+        for (const auto& pm : x.modes) label += (label.empty() ? "" : "+") + pm.first;
+        std::string fs;
+        for (const Card& cd : x.cards) fs += std::string(fs.empty() ? "" : ",") + "{\"f\":\"" + gallery::jsonEsc(cd.f) + "\",\"k\":\"" + cd.k
+                                             + "\",\"s\":" + std::to_string(cd.s) + "}";
         o += "{\"h\":" + std::to_string((long long)std::get<0>(it->first)) + ",\"b\":\"" + gallery::jsonEsc(std::get<1>(it->first))
-           + "\",\"m\":\"" + gallery::jsonEsc(std::get<2>(it->first)) + "\",\"s\":" + std::to_string(x.s) + ",\"c\":" + std::to_string(x.c)
+           + "\",\"m\":\"" + gallery::jsonEsc(label) + "\",\"s\":" + std::to_string(x.s) + ",\"c\":" + std::to_string(x.c)
+           + ",\"fs\":[" + fs + "]"
            + ",\"n\":" + std::to_string(x.n) + (x.p ? ",\"p\":true" : "") + ",\"f\":\"" + gallery::jsonEsc(x.f) + "\",\"k\":\"" + x.k
            + "\",\"o\":\"" + gallery::jsonEsc(x.o) + "\",\"hz\":" + std::to_string((long long)std::llround(x.hz)) + ",\"t\":" + std::to_string((long long)x.t) + "}";
     }

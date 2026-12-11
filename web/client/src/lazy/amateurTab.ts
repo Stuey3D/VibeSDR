@@ -7,7 +7,7 @@
  *    a phone; a row opens the hour's own card.
  *  ★ Text from the network is set with textContent.
  */
-import { LIVE_EVERY_MS, byHour, bandWords, dayText, findWords, fmtN, histRows, hourText, liveLines, modeTotals, rowMatches,
+import { LIVE_EVERY_MS, bandList, byHour, bandWords, modeCountsOf, sumModeCounts, trendOf, dayText, findWords, fmtN, histRows, hourText, liveLines, modeTotals, rowMatches,
          type HistAnswer, type HistRow, type LiveAnswer } from '../../../../src/utils/amateurSpots';
 import { startPoll } from './livePoll';
 
@@ -44,6 +44,11 @@ const CSS = `
 #amTab .am-tbl td.r { text-align: right; white-space: nowrap; }
 #amTab .am-tbl td.go { width: 1%; color: var(--unit); text-align: right; }
 #amTab .am-tbl tr[role=button] { cursor: pointer; }
+#amTab .am-tbl tr.am-zero td { color: var(--unit); opacity: 0.6; }
+#amTab .am-tbl td.am-tr { width: 1%; text-align: center; }
+#amTab .am-up { color: #6c6; } #amTab .am-dn { color: #e66; }
+#amTab .am-tbl tr.am-sub td { border-top: none; padding: 2px 4px 8px 18px; color: var(--unit); }
+#amTab .am-sub a { color: var(--freq); cursor: pointer; margin-right: 12px; }
 #amTab .am-tbl tr[role=button]:hover td, #amTab .am-tbl tr[role=button]:focus td { background: rgba(255,184,51,0.08); outline: none; }
 #amTab .am-part { color: #e0c97a; font-size: 10px; margin-left: 4px; }
 `;
@@ -119,7 +124,9 @@ function chart(hours: { h: number; spots: number }[]): SVGSVGElement {
 /** The tab. `rangeWords`: the time range's phrase ("in the last 24 hours"; '' = ALL); `find`: the gallery's search. Returns the live box
  *  (for startLive) and the slot the DIGI MODES MAP row goes in. */
 export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opts: { nowSec: number; rangeWords: string; find: string;
-                                 open: (r: HistRow) => void }): { live: HTMLElement; mapSlot: HTMLElement } {
+                                 open: (r: HistRow) => void;
+                                 /** ★★ 12-11 a card's text (the per-mode breakdown when a band is opened); null = could not read */
+                                 read?: (f: string) => Promise<string | null> }): { live: HTMLElement; mapSlot: HTMLElement } {
   ensureCss();
   host.innerHTML = '';
   const root = el('div'); root.id = 'amTab'; host.appendChild(root);
@@ -143,10 +150,10 @@ export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opt
   const tot = el('div', 'am-tot');
   const first = el('span'); first.appendChild(el('b', '', fmtN(sum))); first.appendChild(document.createTextNode(` spots in ${hours.length} hour${hours.length === 1 ? '' : 's'}`));
   first.style.color = 'var(--freq)'; tot.appendChild(first);
-  for (const [m, n] of modeTotals(rows)) tot.appendChild(el('span', 'am-dim', `${m} ${fmtN(n)}`));
   root.appendChild(tot);
+  const bands = bandList(hours);   // ★★ 12-11 the same bands every hour
   root.appendChild(el('div', 'am-note', `${opts.rangeWords ? `Hours ${opts.rangeWords}` : 'Every hour still in the gallery'}${words.length ? ` · matching “${opts.find.trim()}”` : ''}. `
-    + 'Countries are counted per band: an hour’s “≥” is the most on one band (a country heard on two bands is not counted twice). Press an hour for its bands, and a band for that hour’s card.'
+    + 'Countries are counted per band: an hour’s “≥” is the most on one band (a country heard on two bands is not counted twice). Press an hour for its bands; ▲ ▼ is each band against the hour before; press a band for its modes and cards.'
     + (hist.more ? ' The oldest hours are not shown — choose a shorter range.' : '')));
 
   let day = -1;
@@ -161,24 +168,52 @@ export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opt
     if (hr.partial) { const p = el('span', 'am-part', 'PART'); p.title = 'A run started or stopped inside this hour: it holds the part heard'; when.appendChild(p); }
     hh.appendChild(when);
     hh.appendChild(el('span', '', `${fmtN(hr.spots)} spots · ≥${fmtN(hr.countriesFloor)} countr${hr.countriesFloor === 1 ? 'y' : 'ies'}`));
-    hh.appendChild(el('span', 'am-dim am-hm', modeTotals(hr.rows).map(([m, n]) => `${m} ${fmtN(n)}`).join(' · ')));
     box.appendChild(hh);
     const t = el('table', 'am-tbl');
-    for (const r of hr.rows) {
-      const tr = el('tr');
-      tr.appendChild(el('td', '', bandWords(r.b)));
-      const m = el('td'); m.appendChild(el('b', '', r.m)); tr.appendChild(m);
-      tr.appendChild(el('td', 'r', `${fmtN(r.s)} spots`));
-      tr.appendChild(el('td', 'r', `${fmtN(r.c)} ctry`));
-      if (r.f) {
-        tr.appendChild(el('td', 'go', '›'));
-        tr.tabIndex = 0; tr.setAttribute('role', 'button');
-        tr.setAttribute('aria-label', `${bandWords(r.b)} ${r.m} ${hourText(r.h)}: ${r.s} spots, ${r.c} countries — open the card`);
-        tr.onclick = () => opts.open(r);
-        tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.open(r); } };
-        if ((r.n ?? 1) > 1) tr.title = `${r.n} cards this hour (two radios’ or two runs’) — the first opens`;
-      } else tr.appendChild(el('td', 'go', ''));
-      t.appendChild(tr);
+    const idx = hours.indexOf(hr), prev = hours[idx + 1] && hours[idx + 1].h === hr.h - 3600 ? hours[idx + 1] : null;
+    for (const b of bands) {
+      const r = hr.rows.find((x) => x.b === b);
+      const before = prev ? (prev.rows.find((x) => x.b === b)?.s ?? 0) : null;
+      const tr0 = el('tr');
+      tr0.appendChild(el('td', '', bandWords(b)));
+      const tw = trendOf(r?.s ?? 0, before);
+      const tc = el('td', `am-tr${tw === '▲' ? ' am-up' : tw === '▼' ? ' am-dn' : ''}`, tw === '=' ? '' : tw);
+      if (tw && before !== null) tc.title = `${fmtN(before)} spots the hour before`;
+      tr0.appendChild(tc);
+      if (!r || !r.s) {   // ★ nothing heard on this band this hour: said, nothing to open
+        tr0.className = 'am-zero';
+        tr0.appendChild(el('td', 'r', '0 spots')); tr0.appendChild(el('td', 'r', '0 ctry')); tr0.appendChild(el('td', 'go', ''));
+        t.appendChild(tr0); continue;
+      }
+      tr0.appendChild(el('td', 'r', `${fmtN(r.s)} spots`));
+      tr0.appendChild(el('td', 'r', `${fmtN(r.c)} ctry`));
+      tr0.appendChild(el('td', 'go', '▸'));
+      tr0.tabIndex = 0; tr0.setAttribute('role', 'button'); tr0.setAttribute('aria-expanded', 'false');
+      tr0.setAttribute('aria-label', `${bandWords(b)} ${hourText(r.h)}: ${r.s} spots, ${r.c} countries — show its modes`);
+      let sub: HTMLElement | null = null;
+      const toggle = () => {
+        if (sub) { sub.remove(); sub = null; tr0.setAttribute('aria-expanded', 'false'); (tr0.lastChild as HTMLElement).textContent = '▸'; return; }
+        tr0.setAttribute('aria-expanded', 'true'); (tr0.lastChild as HTMLElement).textContent = '▾';
+        sub = el('tr', 'am-sub'); const td = el('td'); td.colSpan = 5; sub.appendChild(td); tr0.after(sub);
+        const cards = r.fs && r.fs.length ? r.fs : r.f ? [{ f: r.f, k: r.k || 'ft8', s: r.s }] : [];
+        const modes = el('div', '', 'Reading…'); td.appendChild(modes);
+        const links = el('div'); td.appendChild(links);
+        for (const c of cards) {
+          const a = el('a', '', `${cards.length > 1 ? (/-(\d\d)(\d\d)\d\d-/.exec(c.f)?.slice(1, 3).join(':') ?? 'card') + ' card' : 'Open the card'} ›`);
+          a.tabIndex = 0; a.onclick = (e) => { e.stopPropagation(); opts.open({ ...r, f: c.f, k: c.k }); };
+          a.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); opts.open({ ...r, f: c.f, k: c.k }); } };
+          links.appendChild(a);
+        }
+        const read = opts.read;
+        if (!read) { modes.textContent = r.m.split('+').join(' · '); return; }
+        void Promise.all(cards.map((c) => read(c.f).then((x) => (x ? modeCountsOf(x) : [])))).then((lists) => {
+          const sum = sumModeCounts(lists);
+          modes.textContent = sum.length ? sum.map(([m, n]) => `${m} ${fmtN(n)}`).join(' · ') : r.m.split('+').join(' · ');
+        });
+      };
+      tr0.onclick = toggle;
+      tr0.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+      t.appendChild(tr0);
     }
     box.appendChild(t);
     root.appendChild(box);

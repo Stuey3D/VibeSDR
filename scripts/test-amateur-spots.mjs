@@ -41,7 +41,12 @@ ok(hours.length === 3 && hours[0].h === h0 && hours[2].h === h0 - 30 * H, 'one e
 ok(hours[0].spots === 226, 'an hour\'s spots: every band and mode summed');
 ok(hours[0].countriesFloor === 20, 'an hour\'s countries: the most on one band, a FLOOR — never the sum (36) that counts a country twice');
 ok(hours[0].partial === true, 'a part hour is said');
-ok(hours[0].rows.map((r) => `${r.b} ${r.m}`).join(',') === '40m FT8,20m FT8+FT4,20m CW,20m RTTY', 'inside an hour: band low → high, then busiest');
+ok(hours[0].rows.map((r) => `${r.b} ${r.m}`).join(',') === '40m FT8,20m FT8+FT4+CW+RTTY', 'inside an hour: ONE row a band (12-11), band low → high');
+{ const b20 = hours[0].rows[1];
+  ok(b20.s === 196 && b20.c === 20 && b20.n === 4 && b20.p === true && b20.f === 'a.txt',
+     'a band\'s cards merged: spots added, countries the most one card heard, cards counted, the busiest card opens'); }
+{ const long = M.histRows({ rows: [{ h: h0, b: '40m', m: 'FT8+FT4+WSPR+CW+JS8+RTTY+FT2+JTTY', s: 8441, c: 51, f: 'g.txt' }] });
+  ok(long.length === 1, 'a busy band\'s long mode list is KEPT (12-11: 40 m vanished at > 12 characters)'); }
 ok(M.modeTotals(rows)[0][0] === 'FT8+FT4' && M.modeTotals(rows).length === 5, 'the range\'s totals by mode label');
 
 console.log('── the search ──');

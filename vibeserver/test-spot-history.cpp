@@ -67,15 +67,16 @@ int main() {
     std::printf("the history\n");
     const std::string hj = spothistory::historyJson(s, 0, now);
     ok(!has(hj, "\"s\":222"), "the standing last-10 card is not an hour");
-    ok(has(hj, "\"b\":\"20m\",\"m\":\"FT8+FT4\",\"s\":150,\"c\":20,\"n\":2,\"p\":true"), "two cards in one band-hour: spots summed, countries the larger, partial said");
+    ok(has(hj, "\"b\":\"20m\",\"m\":\"FT8+FT4+CW+RTTY\",\"s\":196,\"c\":20,"), "12-11 ONE ROW A BAND-HOUR: every card's spots summed, modes joined busiest first, countries the most one card heard");
+    ok(has(hj, "\"n\":4,\"p\":true"), "the band-hour's four cards counted, partial said");
+    ok(count(hj.substr(hj.find("\"b\":\"20m\""), hj.find("\"n\":4") - hj.find("\"b\":\"20m\"")), "{\"f\":\"") == 4 && has(hj, "\"k\":\"cw\",\"s\":40}") && has(hj, "\"k\":\"rttyskim\",\"s\":6}"),
+       "fs lists the band-hour's cards (kind + spots) so the tab can read their modes");
     ok(has(hj, "\"b\":\"40m\",\"m\":\"FT8\",\"s\":30,\"c\":5"), "40 m at h0");
-    ok(has(hj, "\"b\":\"20m\",\"m\":\"CW\",\"s\":40,\"c\":9"), "CW skimmer row (countries, not calls)");
-    ok(has(hj, "\"m\":\"RTTY\",\"s\":6,\"c\":3"), "RTTY skimmer row");
     ok(has(hj, "\"b\":\"160m\",\"m\":\"FT8+WSPR\",\"s\":9"), "an older day kept");
-    ok(!has(hj, "CW text") && !has(hj, "DDH47") && count(hj, "\"h\":") == 6, "text runs never in the history; 6 rows");
+    ok(!has(hj, "CW text") && !has(hj, "DDH47") && count(hj, "\"h\":") == 4, "text runs never in the history; 4 band-hours");
     ok(hj.find("\"h\":" + std::to_string(h0)) < hj.find("\"h\":" + std::to_string(h1)) && hj.find("\"h\":" + std::to_string(h1)) < hj.find("\"h\":" + std::to_string(old)), "newest hour first");
     const std::string h24 = spothistory::historyJson(s, 86400, now);
-    ok(!has(h24, "160m") && has(h24, "\"since\":86400") && count(h24, "\"h\":") == 5, "24 H leaves the older day out");
+    ok(!has(h24, "160m") && has(h24, "\"since\":86400") && count(h24, "\"h\":") == 3, "24 H leaves the older day out");
     const std::string h1h = spothistory::historyJson(s, 3600, now);
     ok(has(h1h, "\"h\":" + std::to_string(h0)) || count(h1h, "\"h\":") == 0, "1 H: at most the hour holding the cutoff");
 

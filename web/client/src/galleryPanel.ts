@@ -266,6 +266,8 @@ async function renderAmateur(): Promise<void> {
   if (!mod) { host.innerHTML = ''; note.textContent = 'The AMATEUR SPOTS tab did not load — try again.'; return; }
   const nowSec = Date.now() / 1000;
   const { live, mapSlot } = mod.renderAmateurTab(host, hist, { nowSec, rangeWords: galleryRangePhrase(galRange), find: galFind,
+    // ★★ 12-11 a band opened reads its cards' per-mode counts (small text files, only on that press)
+    read: (f) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(f)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)).catch(() => null),
     open: (r) => {
       const it: GalleryItem = { f: r.f!, k: r.k || 'ft8', o: r.o || 'background', t: r.t || r.h, hz: r.hz || 0, m: '', d: '', p: '', r: '',
                                 title: rowTitleOf(r), bytes: 0 };
