@@ -1114,6 +1114,21 @@ public:
         std::lock_guard<std::mutex> ck(cacheMtx_);
         return refresh(dir) ? cache_.live : 0;
     }
+    /** ★★ 12-11 the time (UTC) of the OLDEST item the gallery still holds — 0 when it holds none. The AMATEUR SPOTS band
+     *  ledger (vibe_spot_ledger.h) is kept as long as the gallery keeps anything that old, so it rotates with the space. */
+    int64_t oldestUtc() const {
+        const std::string dir = this->dir();
+        if (dir.empty()) return 0;
+        Lock fl(dir, true);
+        std::lock_guard<std::mutex> ck(cacheMtx_);
+        if (!refresh(dir)) return 0;
+        uint32_t o = 0;
+        for (size_t i = cache_.firstLive; i < cache_.rows.size(); i++) {
+            const Row& r = cache_.rows[i];
+            if (!(r.flags & kDead) && r.t && (!o || r.t < o)) o = r.t;
+        }
+        return (int64_t)o;
+    }
     /** Space left on the disk the gallery is on — shown beside the size setting. 0 when unknown. */
     static uint64_t freeBytesAt(const std::string& path) {
         struct statvfs v{};

@@ -1,14 +1,17 @@
 /**
  * ★★ 12-10 THE GALLERY'S AMATEUR SPOTS TAB — the drawing (the rules: src/utils/amateurSpots.ts). Its own chunk, fetched the
  * first time the tab opens (galleryPanel.ts renderAmateur) — nothing here is on a first visit.
- *  • DECODING NOW at the top (spots a minute + countries, every spotting mode), refreshed by livePoll.ts.
+ *  • DECODING NOW at the top (spots a minute + countries, every spotting mode; ★★ 12-11 and every band the server is set
+ *    to decode, zeros included — the same table as an hour's), refreshed by livePoll.ts.
  *  • The DIGI MODES MAP row goes in the slot under it (galleryPanel.ts draws it, as on every other spots view).
- *  • THE HOURLY HISTORY: a bar a UTC hour (spots), then each day's hours — band · mode · spots · countries — readable on
- *    a phone; a row opens the hour's own card.
+ *  • THE HOURLY HISTORY: a bar a UTC hour (spots), then each day's hours — band · ▲▼ · spots · countries — readable on
+ *    a phone; a band opens its per-mode counts and cards. ★★ 12-11 an hour's bands are the SERVER's list (its band
+ *    ledger: every band it was set to decode, 2200m … 10m, zeros greyed and not pressable) — the page invents none; an
+ *    hour from before the ledger shows the bands in view, as it did.
  *  ★ Text from the network is set with textContent.
  */
-import { LIVE_EVERY_MS, bandList, byHour, bandWords, modeCountsOf, sumModeCounts, trendOf, dayText, findWords, fmtN, histRows, hourText, liveLines, modeTotals, rowMatches,
-         type HistAnswer, type HistRow, type LiveAnswer } from '../../../../src/utils/amateurSpots';
+import { LIVE_EVERY_MS, bandList, byHour, bandWords, hourBands, hourTable, modeCountsOf, rowModeCounts, sumModeCounts, dayText, findWords, fmtN, histRows, hourText, liveLines,
+         rowMatches, type HistAnswer, type HistRow, type LiveAnswer } from '../../../../src/utils/amateurSpots';
 import { startPoll } from './livePoll';
 
 const CSS = `
@@ -67,7 +70,7 @@ export function paintLive(box: HTMLElement, j: LiveAnswer | null): void {
   box.appendChild(el('h3', '', 'DECODING NOW'));
   box.lastElementChild!.setAttribute('style', 'margin-top:0');
   if (!r) { box.appendChild(el('div', 'am-dim', j === null ? 'Waiting for the server…' : 'This server does not say what it is decoding (an older version).')); return; }
-  if (!r.on || !r.modes.length) {
+  if (!r.on || (!r.modes.length && !r.bands.length)) {
     box.appendChild(el('div', 'am-dim', r.on ? `Nothing spotted in the last ${r.windowMin} minutes.` : 'No spotting decoder has run in the last 20 minutes — background decoding or a listener’s FT8 / CW / PSK / RTTY decoder fills this.'));
     return;
   }
@@ -77,6 +80,21 @@ export function paintLive(box: HTMLElement, j: LiveAnswer | null): void {
   head.appendChild(a); head.appendChild(c);
   head.appendChild(el('span', 'am-dim', `last ${r.windowMin} min · every radio`));
   box.appendChild(head);
+  // ★★ 12-11 THE BAND TABLE, as the hours have it (Stuart: "every hour and live shows the full bands the server is set to
+  //    decode") — every band set to decode, zeros greyed; an older server sends none and the modes alone show
+  if (r.bands.length) {
+    const t = el('table', 'am-tbl');
+    for (const b of r.bands) {
+      const tr = el('tr', b.spots ? '' : 'am-zero');
+      tr.appendChild(el('td', '', bandWords(b.band)));
+      tr.appendChild(el('td', 'r', `${fmtN(b.spots)} spots`));
+      tr.appendChild(el('td', 'r am-dim', b.spots ? b.rate : ''));
+      tr.appendChild(el('td', 'r', `${fmtN(b.countries)} ctry`));
+      if (b.spots) tr.title = `${bandWords(b.band)}: ${fmtN(b.spots)} spots from ${fmtN(b.countries)} countr${b.countries === 1 ? 'y' : 'ies'} in the last ${r.windowMin} minutes`;
+      t.appendChild(tr);
+    }
+    box.appendChild(t);
+  }
   const g = el('div', 'am-modes');
   for (const m of r.modes) {
     const d = el('div');
@@ -138,20 +156,22 @@ export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opt
   const words = findWords(opts.find);
   const all = histRows(hist);
   const rows = all.filter((r) => rowMatches(r, words));
+  const ledger = hourBands(hist);   // ★★ 12-11 the hours the server saved with their full band list
   if (!hist) { root.appendChild(el('div', 'am-note', 'The history did not load — try again.')); return { live, mapSlot }; }
-  if (!rows.length) {
+  // ★ a saved hour with no spots on any band shows (every band 0); while searching, only the hours with a band it matches
+  const hours = byHour(rows, ledger).filter((hr) => hr.rows.length || !words.length || (hr.bands ?? []).some((b) => rowMatches({ h: hr.h, b, m: '', s: 0, c: 0 }, words)));
+  if (!hours.length) {
     root.appendChild(el('div', 'am-note', all.length && words.length ? `No hours match “${opts.find.trim()}” ${opts.rangeWords || 'in the gallery'}.`
       : `No hourly spot cards ${opts.rangeWords || 'in the gallery'}. An hour is written when it closes, for each dial background decoding or a listener spotted on.`));
     return { live, mapSlot };
   }
-  const hours = byHour(rows);
   root.appendChild(chart(hours));
   const sum = rows.reduce((t, r) => t + r.s, 0);
   const tot = el('div', 'am-tot');
   const first = el('span'); first.appendChild(el('b', '', fmtN(sum))); first.appendChild(document.createTextNode(` spots in ${hours.length} hour${hours.length === 1 ? '' : 's'}`));
   first.style.color = 'var(--freq)'; tot.appendChild(first);
   root.appendChild(tot);
-  const bands = bandList(hours);   // ★★ 12-11 the same bands every hour
+  const fallback = bandList(hours.filter((x) => !x.bands));   // ★★ 12-11 an hour before the server's ledger: the bands in view
   root.appendChild(el('div', 'am-note', `${opts.rangeWords ? `Hours ${opts.rangeWords}` : 'Every hour still in the gallery'}${words.length ? ` · matching “${opts.find.trim()}”` : ''}. `
     + 'Countries are counted per band: an hour’s “≥” is the most on one band (a country heard on two bands is not counted twice). Press an hour for its bands; ▲ ▼ is each band against the hour before; press a band for its modes and cards.'
     + (hist.more ? ' The oldest hours are not shown — choose a shorter range.' : '')));
@@ -171,16 +191,15 @@ export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opt
     box.appendChild(hh);
     const t = el('table', 'am-tbl');
     const idx = hours.indexOf(hr), prev = hours[idx + 1] && hours[idx + 1].h === hr.h - 3600 ? hours[idx + 1] : null;
-    for (const b of bands) {
-      const r = hr.rows.find((x) => x.b === b);
-      const before = prev ? (prev.rows.find((x) => x.b === b)?.s ?? 0) : null;
+    for (const ln of hourTable(hr, prev, fallback, words)) {
       const tr0 = el('tr');
-      tr0.appendChild(el('td', '', bandWords(b)));
-      const tw = trendOf(r?.s ?? 0, before);
+      tr0.appendChild(el('td', '', bandWords(ln.b)));
+      const tw = ln.trend;
       const tc = el('td', `am-tr${tw === '▲' ? ' am-up' : tw === '▼' ? ' am-dn' : ''}`, tw === '=' ? '' : tw);
-      if (tw && before !== null) tc.title = `${fmtN(before)} spots the hour before`;
+      if (tw && ln.before !== null) tc.title = `${fmtN(ln.before)} spots the hour before`;
       tr0.appendChild(tc);
-      if (!r || !r.s) {   // ★ nothing heard on this band this hour: said, nothing to open
+      const r = ln.row;
+      if (!r) {   // ★ nothing heard on this band this hour: said, nothing to open
         tr0.className = 'am-zero';
         tr0.appendChild(el('td', 'r', '0 spots')); tr0.appendChild(el('td', 'r', '0 ctry')); tr0.appendChild(el('td', 'go', ''));
         t.appendChild(tr0); continue;
@@ -189,7 +208,7 @@ export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opt
       tr0.appendChild(el('td', 'r', `${fmtN(r.c)} ctry`));
       tr0.appendChild(el('td', 'go', '▸'));
       tr0.tabIndex = 0; tr0.setAttribute('role', 'button'); tr0.setAttribute('aria-expanded', 'false');
-      tr0.setAttribute('aria-label', `${bandWords(b)} ${hourText(r.h)}: ${r.s} spots, ${r.c} countries — show its modes`);
+      tr0.setAttribute('aria-label', `${bandWords(ln.b)} ${hourText(r.h)}: ${r.s} spots, ${r.c} countries — show its modes`);
       let sub: HTMLElement | null = null;
       const toggle = () => {
         if (sub) { sub.remove(); sub = null; tr0.setAttribute('aria-expanded', 'false'); (tr0.lastChild as HTMLElement).textContent = '▸'; return; }
@@ -204,12 +223,12 @@ export function renderAmateurTab(host: HTMLElement, hist: HistAnswer | null, opt
           a.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); opts.open({ ...r, f: c.f, k: c.k }); } };
           links.appendChild(a);
         }
+        const said = (l: [string, number][]) => (l.length ? l.map(([m, n]) => `${m} ${fmtN(n)}`).join(' · ') : r.m.split('+').join(' · '));
+        const ms = rowModeCounts(r);   // ★★ 12-11 the server's ledger counts: nothing to read
+        if (ms) { modes.textContent = said(ms); return; }
         const read = opts.read;
         if (!read) { modes.textContent = r.m.split('+').join(' · '); return; }
-        void Promise.all(cards.map((c) => read(c.f).then((x) => (x ? modeCountsOf(x) : [])))).then((lists) => {
-          const sum = sumModeCounts(lists);
-          modes.textContent = sum.length ? sum.map(([m, n]) => `${m} ${fmtN(n)}`).join(' · ') : r.m.split('+').join(' · ');
-        });
+        void Promise.all(cards.map((c) => read(c.f).then((x) => (x ? modeCountsOf(x) : [])))).then((lists) => { modes.textContent = said(sumModeCounts(lists)); });
       };
       tr0.onclick = toggle;
       tr0.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };

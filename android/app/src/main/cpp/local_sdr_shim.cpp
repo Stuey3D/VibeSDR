@@ -46131,6 +46131,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::unique_ptr<vibe::bg::everything::Plan> bgEvPlan_;        // ★ the plan for the window below (built once)
     double bgEvCentre_ = 0, bgEvRate_ = 0;
     std::string bgEvSig_;                                         // ★ b101 the choice the plan was built for
+    vibe::spotledger::BandsClock bandsClock_;                     // ★★ 12-11 the AMATEUR SPOTS band ledger (bgTick's thread only)
     /** ★★ THE TICK — every two seconds, on the housekeeping thread (the one that already runs the idle park). */
     void bgTick() {
         if (stopping.load() || frontDoorOnly || decoderOnly) return;
@@ -46172,6 +46173,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool anyone;
         { std::lock_guard<std::mutex> lk(clientMtx); anyone = bgSomeoneHereLocked(); }
         const int want = can ? vibe::bg::activeProfile(cfg, vsBgUtcMinute()) : -1;
+        /* ★★ 12-11 THE AMATEUR SPOTS BAND LEDGER (vibe_spot_ledger.h, Stuart 12-11: "every hour and live shows the full bands
+         *  the server is set to decode at all times regardless of activity"): the bands of the profile due now whose decoders
+         *  spot (the PSK Reporter set above, of that one profile) — whether this radio is decoding them or a listener has it.
+         *  Written once an hour (the hour's line) and on a change / every 10 minutes (the live list); nothing else. */
+        {
+            std::vector<std::string> sb;
+            if (want >= 0 && (size_t)want < cfg.profiles.size() && !cfg.profiles[(size_t)want].isWhole())
+                for (const auto& v : cfg.profiles[(size_t)want].vfos)
+                    if (vibe::spotreport::bgDecoderReports(v.dec)) { const char* b = vibe::spotreport::bandOf(v.hz); if (*b) sb.emplace_back(b); }
+            bandsClock_.tick(vibe::gallery::shared(), vibe::gallery::nowUtc(), std::move(sb), vibe::logradio::mine());
+        }
         const double now = nowSecs();
         const bool locked = bgLocked();
         std::lock_guard<std::mutex> op(bgOpMtx_);

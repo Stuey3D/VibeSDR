@@ -7,6 +7,12 @@
 //      countries the larger card's; the time range keeps the hour holding the cutoff; newest first.
 //    · THE LIVE READOUT: the shared last-10 windows, every mode, spots a minute over 10 minutes, distinct countries per
 //      mode and in all, lines older than the window ignored, a stale window = off.
+//    · ★★ 12-11 THE BAND LEDGER (vibe_spot_ledger.h): a band-hour's line, each radio's bands line at its hour's close (fixed
+//      order, every band set at any moment of the hour, one a radio an hour); the history's ledger hours = both radios'
+//      bands ∪ the bands with figures (one 20 m for two radios: spots summed, countries the most one card heard, "ms" from
+//      the ledger), a SILENT hour still a full list, a card the ledger never named added from its title (no "ms"), a
+//      dropped card not offered, hours before the ledger from the cards alone, the open hour's bands from the radios now;
+//      pruning with the gallery; LIVE by band — every band set to decode, zeros included, a stopped radio's list dropped.
 #include "vibe_spot_history.h"
 
 #include <cstdio>
@@ -80,6 +86,90 @@ int main() {
     const std::string h1h = spothistory::historyJson(s, 3600, now);
     ok(has(h1h, "\"h\":" + std::to_string(h0)) || count(h1h, "\"h\":") == 0, "1 H: at most the hour holding the cutoff");
 
+    std::printf("the band ledger (12-11)\n");
+    {
+        namespace L = spotledger;
+        const std::string dir2 = tmpDir();
+        gallery::Store s2; s2.setDir(dir2); s2.setLimitBytes(50u << 20);
+        const int64_t hc = now - now % 3600, hA = hc - 2 * 3600, hB = hc - 3600, hC = hc - 3 * 3600;
+        auto card2 = [&](double hz, int64_t t, const std::string& title, const char* kind = "ft8", const char* dec = "ft8band") {
+            gallery::Meta m; m.kind = kind; m.origin = "background"; m.decoder = dec; m.freqHz = hz; m.mode = "usb"; m.utc = t; m.title = title;
+            return s2.add(m, "txt", "x\n");
+        };
+        auto tap = [&](int64_t h, const char* band, const char* kind, long sp, long c, const std::string& f, std::vector<std::pair<std::string, long>> ms, bool part = false) {
+            L::TapHour x; x.h = h; x.t = h; x.band = band; x.kind = kind; x.s = sp; x.c = c; x.f = f; x.o = "background"; x.hz = 14083700; x.partial = part; x.ms = ms;
+            return L::recordTapHour(s2, x);
+        };
+        // hA: two radios on 20 m (both cards in the ledger), the CW skimmer on 20 m, 40 m, a card the ledger never named
+        //     (a version before it), a ledger card the gallery has since dropped; radio A set to decode 160 80 40 20 10,
+        //     radio B 20 15 6
+        const std::string a20 = card2(14.0837e6, hA, "FT8+FT4 10:00" + D + "11:00 UTC" + B + "100 spots" + B + "12 countries");
+        const std::string b20 = card2(14.0837e6, hA, "FT8 10:00" + D + "11:00 UTC" + B + "50 spots" + B + "20 countries");
+        const std::string c20 = card2(14.03e6, hA, "CW 10:00" + D + "11:00 UTC" + B + "7 spots" + B + "3 countries", "cw", "cwskim");
+        const std::string a40 = card2(7.0606e6, hA, "FT8 10:00" + D + "11:00 UTC" + B + "30 spots" + B + "5 countries");
+        const std::string pre = card2(3.5768e6, hA, "FT8+WSPR 10:00" + D + "11:00 UTC" + B + "9 spots" + B + "2 countries");
+        ok(tap(hA, "20m", "ft8", 100, 12, a20, { { "FT8", 70 }, { "FT4", 30 } }), "a band-hour written to the ledger");
+        tap(hA, "20m", "ft8", 50, 20, b20, { { "FT8", 50 } }, true);
+        tap(hA, "20m", "cw", 7, 3, c20, { { "CW", 7 } });
+        tap(hA, "40m", "ft8", 30, 5, a40, { { "FT8", 30 } });
+        tap(hA, "10m", "ft8", 3, 2, "20000101-000000-ft8-28074k0-dead.txt", { { "FT8", 3 } });
+        ok(!tap(hA, "17m", "ft8", 0, 0, "", {}), "a stretch that heard nothing writes no figures line (its zero comes from the bands set)");
+        card2(1.8422e6, hC, "FT8 10:00" + D + "11:00 UTC" + B + "4 spots" + B + "1 country");   // an hour before the ledger
+        L::BandsClock ra, rb;
+        ra.tick(s2, hA + 10, { "20m", "10m", "160m", "40m", "80m", "nonsense" }, "radioA");
+        rb.tick(s2, hA + 12, { "15m", "20m", "6m" }, "radioB");
+        rb.tick(s2, hA + 1800, { "15m", "20m", "6m", "12m" }, "radioB");      // ★ set for part of the hour: in its bands
+        ra.tick(s2, hB + 2, { "160m", "80m", "40m", "20m", "10m" }, "radioA");  // hA closes for radio A
+        rb.tick(s2, hB + 3, { "15m", "20m", "6m" }, "radioB");
+        ra.tick(s2, hc + 2, { "160m", "80m", "40m", "20m", "10m" }, "radioA");  // hB (silent) closes
+        rb.tick(s2, hc + 3, { "15m", "20m", "6m" }, "radioB");
+        std::string led; { FILE* f = std::fopen((gallery::sharedday::stateDir(s2) + "/" + L::dayFile(hA)).c_str(), "rb"); char x[8192]; size_t k;
+                           while (f && (k = std::fread(x, 1, sizeof x, f)) > 0) led.append(x, k); if (f) std::fclose(f); }
+        ok(has(led, "{\"h\":" + std::to_string(hA) + ",\"cfg\":[\"160m\",\"80m\",\"40m\",\"20m\",\"10m\"],\"r\":\"radioA\"}"),
+           "★ the hour's close writes radio A's bands, fixed order, unknown names dropped");
+        ok(has(led, "{\"h\":" + std::to_string(hA) + ",\"cfg\":[\"20m\",\"15m\",\"12m\",\"6m\"],\"r\":\"radioB\"}"), "radio B's: every band set at any moment of the hour");
+        ok(count(led, "\"cfg\"") == (L::dayFile(hA) == L::dayFile(hB) ? 4u : 2u), "one bands line an hour a radio — never one a tick");
+
+        const std::string hj = spothistory::historyJson(s2, 0, now);
+        const std::string hA_ = "{\"h\":" + std::to_string(hA) + ",\"bands\":[";
+        ok(has(hj, hA_ + "\"160m\",\"80m\",\"40m\",\"20m\",\"15m\",\"12m\",\"10m\",\"6m\"]}"),
+           "★ the hour's band list: both radios' bands (one 20 m), 2200m … 10m order, then 6 m — 80 m from the card the ledger never named");
+        ok(has(hj, "{\"h\":" + std::to_string(hB) + ",\"bands\":[\"160m\",\"80m\",\"40m\",\"20m\",\"15m\",\"10m\",\"6m\"]}"),
+           "★ a SILENT hour is still a full band list (every band 0)");
+        ok(!has(hj, "{\"h\":" + std::to_string(hC) + ",\"bands\"") && has(hj, "\"h\":" + std::to_string(hC) + ",\"b\":\"160m\",\"m\":\"FT8\",\"s\":4"),
+           "an hour before the ledger: its cards' rows, no band list (the page falls back)");
+        ok(has(hj, "\"h\":" + std::to_string(hA) + ",\"b\":\"20m\",\"m\":\"FT8+FT4+CW\",\"s\":157,\"c\":20,"),
+           "★ 20 m once: two radios' cards + the CW skimmer summed (157), countries the most one card heard (20)");
+        const size_t r20 = hj.find("\"b\":\"20m\",\"m\":\"FT8+FT4+CW\"");
+        ok(r20 != std::string::npos && hj.find("\"ms\":{\"FT8\":120,\"FT4\":30,\"CW\":7}", r20) < hj.find("}", hj.find("\"ms\"", r20) + 6) + 1,
+           "★ its per-mode counts straight from the ledger: FT8 120 · FT4 30 · CW 7");
+        ok(has(hj, "\"b\":\"20m\",\"m\":\"FT8+FT4+CW\",\"s\":157,\"c\":20,\"fs\":[{\"f\":\"" + a20 + "\""), "…and its cards to open");
+        ok(has(hj, "\"b\":\"80m\",\"m\":\"FT8+WSPR\",\"s\":9,\"c\":2,\"fs\":[{\"f\":\"" + pre + "\",\"k\":\"ft8\",\"s\":9}],\"n\":1,"),
+           "a card the ledger never named is added from its title — and has NO ms (the page reads the card)");
+        ok(has(hj, "\"b\":\"10m\",\"m\":\"FT8\",\"s\":3,\"c\":2,\"fs\":[],\"ms\":{\"FT8\":3},\"n\":1,\"f\":\"\""),
+           "a ledger card the gallery dropped: figures kept, nothing to open");
+        { const size_t a = hj.find("\"h\":" + std::to_string(hA) + ",\"b\":\"80m\""), b4 = hj.find("\"h\":" + std::to_string(hA) + ",\"b\":\"40m\""),
+                       b2 = hj.find("\"h\":" + std::to_string(hA) + ",\"b\":\"20m\""), b1 = hj.find("\"h\":" + std::to_string(hA) + ",\"b\":\"10m\"");
+          ok(a < b4 && b4 < b2 && b2 < b1 && hj.find("\"h\":" + std::to_string(hA)) < hj.find("\"h\":" + std::to_string(hC)), "rows: newest hour first, inside it 80 → 40 → 20 → 10 m"); }
+        // the hour still open: what the radios are set to decode NOW joins its list (its bands line comes when it closes)
+        tap(hc, "40m", "ft8", 2, 1, "", { { "FT8", 2 } }, true);
+        const std::string hj2 = spothistory::historyJson(s2, 0, now);
+        ok(has(hj2, "{\"h\":" + std::to_string(hc) + ",\"bands\":[\"160m\",\"80m\",\"40m\",\"20m\",\"15m\",\"10m\",\"6m\"]}"), "the open hour: the bands set now (the .bands files)");
+        const std::string h1 = spothistory::historyJson(s2, 1800, now);
+        ok(!has(h1, "\"h\":" + std::to_string(hA)) && has(h1, "{\"h\":" + std::to_string(hc) + ","), "the time range applies to ledger hours too");
+        // prune: the gallery holds nothing older than hC's day → older ledger days go, newer stay
+        { const std::string old = gallery::sharedday::stateDir(s2) + "/" + L::dayFile(hC - 3 * 86400);
+          FILE* f = std::fopen(old.c_str(), "wb"); std::fputs("{\"h\":1,\"cfg\":[]}\n", f); std::fclose(f);
+          L::prune(s2, now);
+          struct stat sb{};
+          ok(::stat(old.c_str(), &sb) != 0, "★ a ledger day older than anything the gallery holds is removed");
+          ok(::stat((gallery::sharedday::stateDir(s2) + "/" + L::dayFile(hA)).c_str(), &sb) == 0, "…the days it still reaches are kept"); }
+        ok(L::dayOfName(L::dayFile(hA)) == hA - hA % 86400 && L::dayOfName("hours-2026x211.jsonl") < 0, "day file names");
+        { const auto ms = L::modesOf("{\"h\":1,\"ms\":{\"FT8\":4922,\"FST4W-300\":1}}");
+          ok(ms.size() == 2 && ms[0].first == "FT8" && ms[0].second == 4922 && ms[1].first == "FST4W-300", "the ms object read back"); }
+        std::string c2 = "rm -rf '" + dir2 + "'"; if (std::system(c2.c_str())) {}
+    }
+
     std::printf("live\n");
     const std::string sd = gallery::sharedday::stateDir(s);
     ::mkdir(sd.c_str(), 0755);
@@ -100,6 +190,17 @@ int main() {
     ok(has(lj, "\"countries\":4,"), "4 distinct countries in all (Japan's line too old)");
     ok(has(lj, "\"FT8\":{\"perMin\":3.0,\"spots\":30,\"countries\":2}"), "FT8 3.0/min, 2 countries");
     ok(has(lj, "\"FT4\":{\"perMin\":1.0,\"spots\":10,\"countries\":1}") && has(lj, "\"RTTY\":{\"perMin\":0.5,\"spots\":5,\"countries\":1}"), "FT4 and RTTY");
+    ok(has(lj, "\"bands\":[{\"b\":\"20m\",\"perMin\":4.5,\"spots\":45,\"countries\":4}]"), "12-11 by band too, from each spot's frequency (no bands set: only the band spots came in on)");
+    { spotledger::BandsClock ra, rb;
+      ra.tick(s, now, { "160m", "40m", "20m", "10m" }, "radioA"); rb.tick(s, now, { "20m", "6m" }, "radioB");
+      const std::string lb = spothistory::liveJsonFromDir(sd, now);
+      ok(has(lb, "\"bands\":[{\"b\":\"160m\",\"perMin\":0.0,\"spots\":0,\"countries\":0},{\"b\":\"40m\",\"perMin\":0.0,\"spots\":0,\"countries\":0},"
+                 "{\"b\":\"20m\",\"perMin\":4.5,\"spots\":45,\"countries\":4},{\"b\":\"10m\",\"perMin\":0.0,\"spots\":0,\"countries\":0},"
+                 "{\"b\":\"6m\",\"perMin\":0.0,\"spots\":0,\"countries\":0}]"),
+         "★ LIVE shows every band the radios are set to decode, zeros included, in the hours' order (one 20 m for two radios)");
+      ok(has(lb, "\"FT8\":{\"perMin\":3.0,\"spots\":30,\"countries\":2}"), "the per-mode figures stay (an older page reads them)");
+      const std::string stale = spothistory::liveJsonFromDir(sd, now + 3600);
+      ok(!has(stale, "\"b\":\"160m\""), "a radio that stopped writing its bands (stale file) is not in the list"); }
     const std::string later = spothistory::liveJsonFromDir(sd, now + 3 * 3600);
     ok(has(later, "\"on\":false") && has(later, "\"total\":0.0"), "hours later: off, nothing");
     ok(has(spothistory::liveJsonFromDir("", now), "\"on\":false"), "no gallery: off");

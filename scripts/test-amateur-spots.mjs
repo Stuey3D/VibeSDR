@@ -49,6 +49,54 @@ ok(hours[0].rows.map((r) => `${r.b} ${r.m}`).join(',') === '40m FT8,20m FT8+FT4+
   ok(long.length === 1, 'a busy band\'s long mode list is KEPT (12-11: 40 m vanished at > 12 characters)'); }
 ok(M.modeTotals(rows)[0][0] === 'FT8+FT4' && M.modeTotals(rows).length === 5, 'the range\'s totals by mode label');
 
+console.log('── the band ledger (12-11) ──');
+{
+  const ans2 = { rows: [
+    { h: h0, b: '40m', m: 'FT8+FT4', s: 8441, c: 51, ms: { FT8: 6000, FT4: 2441 }, fs: [{ f: 'a.txt', k: 'ft8', s: 8441 }], f: 'a.txt' },
+    { h: h0, b: '20m', m: 'FT8', s: 900, c: 30, ms: { FT8: 900 }, f: 'b.txt' },
+    { h: h0 - H, b: '40m', m: 'FT8', s: 9000, c: 40, ms: { FT8: 9000 }, f: 'c.txt' },
+    { h: h0 - H, b: '20m', m: 'FT8', s: 900, c: 20, f: 'd.txt' },
+    { h: h0 - 30 * H, b: '160m', m: 'FT8', s: 9, c: 2, f: 'e.txt' },
+  ], hours: [
+    { h: h0, bands: ['160m', '80m', '40m', '20m', '10m'] },
+    { h: h0 - H, bands: ['160m', '80m', '40m', '20m', '10m'] },
+    { h: h0 - 2 * H, bands: ['160m', '80m', '40m', '20m', '10m'] },   // a silent hour: no rows at all
+    { h: 'x', bands: ['20m'] }, { h: h0 - 3 * H, bands: ['<b>', '20m'] },
+  ] };
+  const led = M.hourBands(ans2);
+  ok(led.size === 4 && led.get(h0 - 3 * H).join() === '20m', 'the server\'s band lists read; junk hours / names dropped');
+  ok(M.hourBands({ rows: [] }).size === 0 && M.hourBands(null).size === 0, 'an older server: no lists');
+  const hrs = M.byHour(M.histRows(ans2), led);
+  ok(hrs.length === 5 && hrs[2].h === h0 - 2 * H && hrs[2].rows.length === 0 && hrs[2].bands.length === 5,
+     '★ a SILENT saved hour is still an hour (Stuart: "even overnight … you just see 10m 0 spots 0 countries")');
+  ok(hrs[4].h === h0 - 30 * H && hrs[4].bands === undefined, 'an hour from before the ledger has no list');
+  const t0 = M.hourTable(hrs[0], hrs[1], []);
+  ok(t0.map((l) => l.b).join() === '160m,80m,40m,20m,10m', '★ the table is the SERVER\'s list, in its order — 2200m … 10m, every band, zeros included');
+  ok(t0[0].zero && t0[0].s === 0 && t0[0].c === 0 && t0[0].row === null && t0[4].zero, '★ a band with nothing: 0 spots 0 ctry, nothing to open');
+  ok(t0[2].trend === '▼' && t0[2].before === 9000 && t0[3].trend === '=' && t0[0].trend === '=', '▲ ▼ against the same band the hour before (40 m fell; 20 m the same; 0 → 0 says nothing)');
+  ok(M.hourTable(hrs[1], hrs[2], [])[2].trend === '▲', 'a band against a SILENT hour before: ▲ (from 0)');
+  ok(M.hourTable(hrs[0], null, []).every((l) => l.trend === '' && l.before === null), 'no hour before in view: no arrows');
+  ok(M.hourTable(hrs[2], hrs[3], []).every((l) => l.zero) && M.hourTable(hrs[2], hrs[3], []).length === 5, 'the silent hour: every band 0');
+  ok(M.hourTable(hrs[4], null, ['160m', '40m']).map((l) => l.b).join() === '160m,40m', 'an hour before the ledger: the fallback list (the bands in view)');
+  ok(M.hourTable(hrs[0], null, [], M.findWords('20m')).map((l) => l.b).join() === '20m'
+     && M.hourTable(hrs[0], null, [], M.findWords('ft4')).map((l) => l.b).join() === '40m', 'the search narrows the table (a band, a mode)');
+  ok(M.hourTable({ h: h0, rows: [{ h: h0, b: '6m', m: 'FT8', s: 3, c: 1 }], bands: ['20m'], spots: 3, countriesFloor: 1, partial: false }, null, []).map((l) => l.b).join() === '20m,6m',
+     'a band with spots is never hidden, even if the list lacks it');
+  ok(JSON.stringify(M.rowModeCounts(hrs[0].rows.find((r) => r.b === '40m'))) === '[["FT8",6000],["FT4",2441]]', '★ per-mode counts straight from the server\'s "ms" — no card read');
+  ok(M.rowModeCounts({ h: 1, b: '20m', m: 'FT8', s: 1, c: 1 }) === null && M.rowModeCounts({ h: 1, b: '20m', m: 'FT8', s: 1, c: 1, ms: { '<x>': 4 } }) === null,
+     'no "ms" (an older server / a card the ledger never named): null → the page reads the cards');
+  ok(M.histRows({ rows: [{ h: h0, b: '20m', m: '', s: 2, c: 1 }] }).length === 1, 'a row with no mode label is kept');
+  ok(M.trendOf(5, null) === '' && M.trendOf(5, 3) === '▲' && M.trendOf(1, 3) === '▼' && M.trendOf(2, 2) === '=', 'trendOf');
+  ok(JSON.stringify(M.modeCountsOf('Spots heard:       6597 (FT8 4922, FT4 1329, WSPR 151, CW 132, JS8 56, PSK31 7) from 631 stations'))
+     === '[["FT8",4922],["FT4",1329],["WSPR",151],["CW",132],["JS8",56],["PSK31",7]]' && M.modeCountsOf('Spots heard: 12 from 3 stations').length === 0,
+     'modeCountsOf: a card\'s per-mode line (a CW card has none)');
+  ok(JSON.stringify(M.sumModeCounts([[['FT8', 3], ['CW', 9]], [['FT8', 7]]])) === '[["FT8",10],["CW",9]]', 'sumModeCounts: added, busiest first');
+  const lv = M.liveLines({ on: true, windowMin: 10, total: 4.5, spots: 45, countries: 4, modes: { FT8: { perMin: 4.5, spots: 45, countries: 4 } },
+    bands: [{ b: '160m', perMin: 0, spots: 0, countries: 0 }, { b: '20m', perMin: 4.5, spots: 45, countries: 4 }, { b: '10m', spots: 0, countries: 3 }, { b: '<i>', spots: 9 }] });
+  ok(lv.bands.map((b) => `${b.band}:${b.spots}:${b.countries}`).join() === '160m:0:0,20m:45:4,10m:0:0', '★ LIVE: the server\'s band table, its order, zeros kept (junk dropped)');
+  ok(M.liveLines({ on: true, total: 1, modes: {} }).bands.length === 0, 'LIVE from an older server: no band table');
+}
+
 console.log('── the search ──');
 const f = (q) => rows.filter((r) => M.rowMatches(r, M.findWords(q))).length;
 ok(f('') === 6, 'no words: everything');
@@ -75,6 +123,8 @@ console.log('── the web wiring ──');
   ok(/spots-live\.json/.test(gal) && /galKind === AM_KIND && galSumOk && !\$\('galList'\)\.hidden && \$\('galView'\)\.hidden/.test(gal), 'the live readout polls only while its tab shows in an open gallery');
   ok(/spots-history\.json\?v=1\$\{galleryRangeQuery\(galRange\)\}/.test(gal), 'the time range is the history\'s since=');
   ok(/galDigiRow\(\(row\) => \{ if \(seq === amSeq/.test(gal), 'the DIGI MODES MAP row stays, under the live readout');
+  ok(/hourTable\(hr, prev, fallback, words\)/.test(tab) && /bandList\(hours\.filter\(\(x\) => !x\.bands\)\)/.test(tab), '12-11 the tab draws the server\'s list; bandList only for hours before the ledger');
+  ok(/const ms = rowModeCounts\(r\);[^\n]*\n\s*if \(ms\) \{ modes\.textContent = said\(ms\); return; \}/.test(tab), '12-11 a band opens from "ms" with no fetch when the server sent it');
   ok(/startPoll<LiveAnswer>\(.*LIVE_EVERY_MS\)/.test(tab) && !/innerHTML = [^'']/.test(tab.replace(/innerHTML = ''/g, '')), 'floored poll; network text never set as HTML');
 }
 console.log(`\n${pass} passed, ${fail} failed`);

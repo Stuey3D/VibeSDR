@@ -1124,6 +1124,21 @@ static void ft8Periodic() {
       ok(count() == 4 && l.find("FT8 20:00\xe2\x80\x93" "20:20 UTC \xc2\xb7 1 spot") != std::string::npos, "★ the run's end: the hour so far, partial (20:00–20:20)");
       ok(l.find("FT8+FT4 last 10 min to 20:20 UTC") != std::string::npos && t.rollingName() == roll, "★ ...and the last-10 card kept, \"to 20:20 UTC\" — still ONE card");
       ok(body(roll).find("The last 10 minutes of the run, to 20:20 UTC") != std::string::npos, "the kept card says it is the run's last 10 minutes"); }
+    // ★★ 12-11 THE BAND LEDGER (vibe_spot_ledger.h): each hourly card's figures are ALSO one line of the server's band table,
+    //    with the per-mode counts the card's text holds
+    {
+        std::string led; FILE* f = std::fopen((s.dir() + "/.shared/hours-20261023.jsonl").c_str(), "rb"); char x[4096]; size_t k;
+        while (f && (k = std::fread(x, 1, sizeof x, f)) > 0) led.append(x, k); if (f) std::fclose(f);
+        const std::string h18 = "{\"h\":" + std::to_string((long long)H18) + ",\"b\":\"160m\",\"k\":\"ft8\",\"s\":5,\"c\":5,\"p\":1,\"f\":\"";
+        ok(led.find(h18) != std::string::npos && led.find("\"ms\":{\"FT8\":4,\"FT4\":1}}") != std::string::npos,
+           "★ the 18:00 hour's ledger line: 160 m, 5 spots, 5 countries, partial, its card, FT8 4 · FT4 1:\n" + led.substr(0, 400));
+        ok(led.find("{\"h\":" + std::to_string((long long)(H18 + 3600)) + ",\"b\":\"160m\",\"k\":\"ft8\",\"s\":4,\"c\":2,\"f\":\"" + h19 + "\"") != std::string::npos
+           && led.find("\"ms\":{\"FT8\":4}}") != std::string::npos, "★ the 19:00 hour's: a WHOLE hour (no p), the card it wrote, FT8 4");
+        ok(led.find("{\"h\":" + std::to_string((long long)(H18 + 7200)) + ",\"b\":\"160m\",\"k\":\"ft8\",\"s\":1,\"c\":1,\"p\":1,") != std::string::npos
+           && led.find(",\"t\":" + std::to_string((long long)(H18 + 300))) != std::string::npos, "★ the run's end writes the part hour; a part hour's own start is kept (t)");
+        size_t lines = 0; for (char c : led) lines += c == '\n';
+        ok(lines == 3, "three hours, three lines — the last-10 card writes none");
+    }
     // ★ the next run on the same VFO finds the same card again (a restart, a crash) — never a second one
     {
         int64_t T2 = H18 + 3 * 3600;
