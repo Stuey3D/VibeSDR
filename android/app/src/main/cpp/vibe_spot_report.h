@@ -238,7 +238,8 @@ inline std::string adifMode(const std::string& m) {
     if (u == "QPSK31" || u == "QPSK63") return u;      // QPSK carries a convolutional code
     if (u == "FT8" || u == "FT4" || u == "JS8" || u == "WSPR" || u == "MSK144" || u == "PSK31" || u == "PSK63"
         || u == "FST4" || u == "FST4W" || u == "JT65" || u == "JT9") return u;
-    if (u == "FT2" || u == "JTTY") return u;   // ★★ b100 the names PSK Reporter already files them under (see above)
+    if (u == "JTTY") return "";   // ★★★ 12-11 not sent (MadPsy: "I wouldn't spend time on CW reporting, or RTTY, or JTTY")
+    if (u == "FT2") return u;   // ★★ b100 the names PSK Reporter already files them under (see above)
     if (u.rfind("Q65", 0) == 0) return "Q65";
     if (u.rfind("FST4W", 0) == 0) return "FST4W";
     if (u.rfind("FST4", 0) == 0) return "FST4";
