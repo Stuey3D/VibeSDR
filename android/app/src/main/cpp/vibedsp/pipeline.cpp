@@ -915,6 +915,7 @@ void RxPipeline::rebuildAudio() {
             // ★★★ b101: these meters read per WINDOW OF TIME (kMeterWindowSec, an RTL's 32 ms call), not per call — an
             //     RSP's call is one USB packet, and per call they read high on it (MultipathMeter::process).
             mpxNoise_.configure(chFs_, 17000.0, kMeterWindowSec);
+            fmGapRestart_.store(true, std::memory_order_relaxed);   // ★★★ 12-11 and WFM's channel SNR with it
             // ★ b101: on the last stage's INPUT (lastFs_), not the channel — see wideMp_
             wideMpFs_ = lastFs_ > 0.0 ? lastFs_ : sampleRate_;
             wideMp_.configure(wideMpFs_, kMeterWindowSec);
@@ -1080,6 +1081,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
         snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
+        fmGapRestart_.store(true, std::memory_order_relaxed);   // ★★★ 12-11 and WFM's channel SNR (fmGapStep_)
         psnr_.reset();                   // ★★★ b102 and the programme SNR: a different station's programme
         hissRetune_.store(true, std::memory_order_relaxed);   // ★★ b101 …and the hiss ease starts again at 0 dB
         hetRetune_.store(true, std::memory_order_relaxed);    // ★★ b101 …and the whistle notch forgets every carrier
@@ -1221,7 +1223,12 @@ void RxPipeline::feed(const cf32* iq, int n) {
      *      stream thrown away for want of DSP time — and 1981 of 2016 MP2 frames failing. The
      *      holes are punched in the IQ before the DAB receiver ever sees it.
      *  ★ The spectrum and zoom blocks above still run; only the audio half is skipped. */
-    if (spectrumOnly_.load(std::memory_order_relaxed)) { snrPkOff_.store(true, std::memory_order_relaxed); return; }
+    if (spectrumOnly_.load(std::memory_order_relaxed)) {
+        snrPkOff_.store(true, std::memory_order_relaxed);
+        // ★ 12-11 and no channel SNR either (DAB): the last analogue reading must not stand in for the multiplex
+        if (!chanOff_.load(std::memory_order_relaxed)) { if (snrPk_.enabled()) snrPk_.disable(); chanOff_.store(true, std::memory_order_relaxed); }
+        return;
+    }
 
     // ── Audio (DDC -> demod -> resample) ─────────────────────────────────────
     if (cb_.audio) {
@@ -1241,9 +1248,12 @@ void RxPipeline::feed(const cf32* iq, int n) {
             snrPk_.feed(baseBuf_.data(), n);
             snrPkOff_.store(false, std::memory_order_relaxed);
         } else {
+            // ★★★ 12-11 WFM's channel SNR is the MPX GAP's (fmGapStep_, where the multiplex is demodulated) — not this meter
             if (snrPk_.enabled()) snrPk_.disable();
             snrPkOff_.store(true, std::memory_order_relaxed);
         }
+        wfmChan_.store(mode_ == Mode::WFM, std::memory_order_relaxed);
+        chanOff_.store(false, std::memory_order_relaxed);
 
         /* ★★★ V12 RAW IQ OUT's OWN TAP (setRawIqRate, docs/v12/IQOUT-WIDE.md) — the dial at DC, BEFORE the cascade below
          *  cuts it to the listener's passband. Its own decimator (half-bands + short Blackman stages to an integer rate in
@@ -1668,6 +1678,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         if (mode_ == Mode::WFM) {
             blockSec_ = chFs_ > 0.0 ? (float)(nc / chFs_) : 0.032f;   // ★ this call's length in TIME — see glideCorner
             mpxNoise_.process(demodBuf_.data(), nc, /*measure=*/!gainOnset);   // ★ a gain step is not noise
+            fmGapStep_();                                                         // ★★★ 12-11 WFM's channel SNR
             if (mpxNoise_.ready()) {
                 const float noise = mpxNoise_.level();
                 const float pilot = std::fabs(pll_.lockAmp());
@@ -2457,6 +2468,54 @@ void RxPipeline::hissStep_(float* l, float* r, int n) {
     hiss_.process(l, n, on, r);
     hissDb_.store(hiss_.gainDb(), std::memory_order_relaxed);
     hissCorner_.store(hiss_.cornerHz(), std::memory_order_relaxed);
+}
+
+/* ★★★ 12-11 WFM's CHANNEL SNR — `sig.snr` in WFM, what Adaptive NR follows (Stuart: Radio 1 99.7 on the Pi 500 V4 read
+ *  47 / 37 / 25 dB at three zooms and then "swung wildly" at one, with the AGC still — the host's estimate came off the
+ *  WATERFALL's bins, which move with every zoom, span and FFT size, and only the AM family had a meter of its own).
+ *  The MPX GAP: the 15–19 kHz slot of the demodulated multiplex carries nothing by construction (mono audio stops at 15 kHz,
+ *  the pilot is at 19 — MpxNoiseMeter's five-section band-pass keeps its skirts out), so what is there is the hiss, in the
+ *  domain the listener hears it. Against FULL deviation, not the pilot (the panel's MPX S/N): the discriminator's output
+ *  is in deviation units whatever the RF level (75 kHz = 1), so this needs no pilot — mono, stereo, pirates, no RDS — and
+ *  it keeps going on a weak signal, where it just falls (below FM threshold the clicks count too: that is what is heard).
+ *  ✓ zoom-proof: it is this listener's own demodulator; ✓ the same on a ClientDsp and the shared dial (both are an
+ *  RxPipeline); ✓ free: MpxNoiseMeter already runs for every WFM listener (the stereo blend and the high-cut read it).
+ *  Smoothing: the window powers (32 ms each) through a one-pole in POWER — τ 0.2 s when the noise rises (a fade: Adaptive
+ *  NR must follow it within its own 0.25 s), 0.8 s when it falls (no pumping) — published after 0.5 s of a station, on
+ *  the C/N scale (− kFmGapCnDb: a clean WFM signal then reads its C/N in the passband, mono or stereo). */
+void RxPipeline::fmGapStep_() {
+    if (fmGapRestart_.exchange(false, std::memory_order_relaxed)) {
+        fmGapP_ = 0.0; fmGapSec_ = 0.0;
+        fmGapSnr_.store(NAN, std::memory_order_relaxed); fmGapRaw_.store(NAN, std::memory_order_relaxed);
+        double drop; mpxNoise_.take(drop);
+    }
+    if (!mpxNoise_.ready()) return;
+    double sum = 0.0;
+    const int k = mpxNoise_.take(sum);
+    if (k <= 0 || !(sum > 0.0) || !std::isfinite(sum)) return;
+    for (int i = 0; i < k; ++i) {   // each window in turn (a big call holds several)
+        const double p = sum / k;
+        if (!(fmGapP_ > 0.0)) fmGapP_ = p;
+        else {
+            // ★ the first 0.6 s of a station: τ 0.1 s both ways — the demodulator's start-up transient fills the gap, and
+            //   at τ 0.8 s down it took ~3 s to clear (a strong station climbed 26 → 34 dB after every tune)
+            const double kk = fmGapSec_ < 0.6 ? 0.274 : (p > fmGapP_ ? 0.148 : 0.039);   // 1 − e^(−0.032/τ): τ 0.1 / 0.2 up / 0.8 down
+            fmGapP_ += kk * (p - fmGapP_);
+        }
+        fmGapSec_ += kMeterWindowSec;
+    }
+    if (fmGapSec_ < 0.5) return;
+    /* ★★ THE PILOT'S OWN LEAK OUT. The band-pass at 17 kHz still passes the 19 kHz pilot ~34 dB down (powerGainAt) — the
+     *  ceiling the panel's MPX S/N sits on (Radio 1 "locked at 34"), and with a 10 % pilot it held this figure under a C/N
+     *  of ~20 dB on a stereo station whatever the signal. The pilot is a steady tone the PLL measures (lockAmp = its
+     *  amplitude, 75 kHz = 1), so its leak is known — A²/2 · |H(19 kHz)|² — and comes off the power; at most 13 dB of it
+     *  (an estimate a few % out must never leave "no noise"). A mono station, or no pilot: nothing taken. */
+    const double a = std::fabs((double)pll_.lockAmp());
+    const double leak = 0.5 * a * a * mpxNoise_.powerGainAt(19000.0);
+    const double noise = std::max(fmGapP_ - leak, 0.05 * fmGapP_);
+    const float raw = (float)(-10.0 * std::log10(noise));
+    fmGapRaw_.store(raw, std::memory_order_relaxed);
+    fmGapSnr_.store(std::max(0.0f, std::min(SnrPeakMeter::kMaxDb, raw - kFmGapCnDb)), std::memory_order_relaxed);
 }
 
 /** ★★ The NR's readouts for the block about to be handed to the audio callback (audioGainDb / carrierDb). */

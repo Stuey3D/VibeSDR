@@ -192,6 +192,39 @@ int main() {
         char t[96]; std::snprintf(t, sizeof t, "clean band: channel SNR %g dB (S/N in 2.7 kHz)", want);
         check(std::fabs(r[r.size() / 2] - want) <= 1.0, t, r[r.size() / 2], want);
     }
+    // 10. ★ 12-11 the WFM resolution (kWfmRbwHz, guard kWfmGuardX × 200 kHz — the RF comparison in test-wfm-chan-snr):
+    //     a 180 kHz-wide noise-like channel at a known C/N in 200 kHz, at two capture rates. The figure must not depend on
+    //     the rate (the decimation, the FFT size it forced) — nothing about a waterfall reaches it.
+    {
+        double got[2]; int gi = 0;
+        for (double fs : {1.2e6, 2.4e6}) {
+            const double want = 20.0, B = 200000.0;
+            SnrPeakMeter m; m.setup(fs, -B / 2, B / 2, 0.45 * fs, SnrPeakMeter::kWfmRbwHz, SnrPeakMeter::kWfmGuardX * B);
+            std::mt19937 rng(23); std::normal_distribution<float> g(0.0f, 1.0f); std::uniform_real_distribution<double> u(0.0, 2 * M_PI);
+            // the channel: tones every 1 kHz across ±90 kHz, together C/N `want` over N0 · 200 kHz (N0 = 1/fs)
+            std::vector<cf32> rot, ph;
+            const double pt = 1.0 / fs * B * std::pow(10.0, want / 10.0) / 181.0;
+            for (double f = -90000; f <= 90000; f += 1000) {
+                rot.push_back(cf32((float)std::cos(2 * M_PI * f / fs), (float)std::sin(2 * M_PI * f / fs)));
+                const double p0 = u(rng); ph.push_back(cf32((float)(std::sqrt(pt) * std::cos(p0)), (float)(std::sqrt(pt) * std::sin(p0))));
+            }
+            std::vector<cf32> x(8192); std::vector<double> r;
+            for (long t = 0; t < (long)(4 * fs); t += 8192) {
+                for (auto& v : x) {
+                    v = cf32(g(rng) * 0.70710678f, g(rng) * 0.70710678f);
+                    for (size_t j = 0; j < rot.size(); ++j) { v += ph[j]; ph[j] *= rot[j]; }
+                }
+                m.feed(x.data(), 8192);
+                if (t > 2 * fs && std::isfinite(m.chanSnrDb())) r.push_back(m.chanSnrDb());
+            }
+            std::sort(r.begin(), r.end());
+            got[gi++] = r.empty() ? NAN : r[r.size() / 2];
+            char t[96]; std::snprintf(t, sizeof t, "WFM resolution, %.1f MS/s: channel SNR (C/N in 200 kHz)", fs / 1e6);
+            check(std::fabs(got[gi - 1] - want) <= 1.0, t, got[gi - 1], want);
+            std::printf("       (rate %.0f Hz, N %d, ENBW %.0f Hz, usable ±%.0f Hz, %d half-bands)\n", m.rateHz(), m.fftN(), m.enbwHz(), m.usableHz(), m.stages());
+        }
+        check(std::fabs(got[0] - got[1]) <= 1.0, "WFM resolution: 1.2 vs 2.4 MS/s within 1 dB", std::fabs(got[0] - got[1]), 1.0);
+    }
     // 9. CPU: what it costs per second of input (this machine), at a capture rate and a slice rate
     for (double fs : {2.4e6, 31250.0}) {
         SnrPeakMeter m; m.setup(fs, -5000, 5000, 0.45 * fs);
@@ -203,6 +236,16 @@ int main() {
         for (long t = 0; t < total; t += (long)x.size()) m.feed(x.data(), (int)x.size());
         const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 20.0;
         std::printf("  cost %-10.0f Hz input: %.0f us per second of input (%.3f %% of one core)\n", fs, us, us / 1e4);
+    }
+    {   // ★ 12-11 the same at WFM resolution (not wired — the comparison's cost)
+        const double fs = 2.4e6;
+        SnrPeakMeter m; m.setup(fs, -100000, 100000, 0.45 * fs, SnrPeakMeter::kWfmRbwHz, SnrPeakMeter::kWfmGuardX * 200000);
+        std::vector<cf32> x(8192); std::mt19937 rng(3); std::normal_distribution<float> g(0.0f, 1.0f);
+        for (auto& v : x) v = cf32(g(rng), g(rng));
+        const auto t0 = std::chrono::steady_clock::now();
+        for (long t = 0; t < (long)(20.0 * fs); t += (long)x.size()) m.feed(x.data(), (int)x.size());
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 20.0;
+        std::printf("  cost %-10.0f Hz input, WFM resolution: %.0f us per second of input (%.3f %% of one core)\n", fs, us, us / 1e4);
     }
     std::printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;

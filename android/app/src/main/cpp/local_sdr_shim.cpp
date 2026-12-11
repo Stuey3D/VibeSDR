@@ -19092,7 +19092,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  etc, use that") — THIS ESTIMATE IS NOW THE FALLBACK. sig.snr is the listener's pipeline's own channel SNR
                  *  (RxPipeline::chanSnrDb — SnrPeakMeter: passband power over the noise in the same bandwidth, the noise read
                  *  at 100 Hz resolution in the gaps and a guard band beside the channel) wherever it has one; this window
-                 *  estimate stands in only before its first reading, in WFM / DAB, and on a server path without a pipeline.
+                 *  estimate stands in only before its first reading, in DAB, and on a server path without a pipeline (★★★ 12-11
+                 *  WFM has its own now: the MPX gap, RxPipeline::fmGapStep_ — this window moved with every zoom on FM).
                  *  Measured on the RX888 at 909 kHz: this read ~31 where the carrier's own C/N0 says ~44 — on MW the ±50 kHz
                  *  window of ~1 kHz bins has no gaps left (the 89 %-occupied case below).
                  *  `sig.snr` — CHANNEL SNR, UberSDR's definition: the power in the listener's passband over the
@@ -19186,7 +19187,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     } else if (peak > -1e8f) {
                         mySnr = chanSnrDb(sharedSnrFloor_, audioFreq.load() - rtlCenter.load() - hwOffsetHz(), vfoBwHz.load());
                         myPk = rx.snrPkOff() ? NAN : rx.snrPkDb();   // ★ b101 the shared dial's own pipeline (atomics)
-                        if (!rx.snrPkOff()) {   // ★★★ b101 and its channel SNR, held across a gap exactly as a listener's is
+                        // ★★★ b101 and its channel SNR, held across a gap exactly as a listener's is — ★★★ 12-11 WFM included
+                        //     (the MPX gap): only a pipeline with none (DAB) drops it to the window estimate below
+                        if (!rx.chanSnrOff()) {
                             if (const float ch = rx.chanSnrDb(); std::isfinite(ch)) sharedSnrCh_ = ch;
                         } else sharedSnrCh_ = NAN;
                         if (std::isfinite(sharedSnrCh_)) mySnr = sharedSnrCh_;
@@ -42616,11 +42619,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (got > 0) c->rx->feed(c->slice.data(), got);
         /* ★ b101 sig.snrPk (display only). A rebuilt pipeline (a new width class) starts with none: the last reading is HELD
          *  until its first, so the meter never drops to the channel-SNR scale for a second — only WFM / DAB let it go. */
-        if (c->rx->snrPkOff()) { c->snrPk.store(NAN, std::memory_order_relaxed); c->snrCh.store(NAN, std::memory_order_relaxed); }
-        else {
-            if (const float pk = c->rx->snrPkDb(); std::isfinite(pk)) c->snrPk.store(pk, std::memory_order_relaxed);
-            if (const float ch = c->rx->chanSnrDb(); std::isfinite(ch)) c->snrCh.store(ch, std::memory_order_relaxed);
-        }
+        if (c->rx->snrPkOff()) c->snrPk.store(NAN, std::memory_order_relaxed);
+        else if (const float pk = c->rx->snrPkDb(); std::isfinite(pk)) c->snrPk.store(pk, std::memory_order_relaxed);
+        /* ★★★ 12-11 the CHANNEL SNR is measured in WFM too now (the MPX gap — RxPipeline::fmGapStep_), so it no longer
+         *  follows snrPkOff: only a pipeline with no channel SNR at all (DAB, spectrum only) lets the held reading go. The
+         *  shared dial's branch (sharedSnrCh_) is the same rule, so the two paths can never read differently. */
+        if (c->rx->chanSnrOff()) c->snrCh.store(NAN, std::memory_order_relaxed);
+        else if (const float ch = c->rx->chanSnrDb(); std::isfinite(ch)) c->snrCh.store(ch, std::memory_order_relaxed);
         /* ★★ V12 VOR / ILS and 406 MHz beacons: THE SLICE ITSELF (the dial within half a bin of DC, ≥ 24 kHz, flat across
          *  ±0.375 of its rate) — never the demodulator's channel, which is cut to the listener's AM / NFM width: a VOR's
          *  subcarrier sits at 9.96 kHz and would be gone. The listener's audio and width are not touched. One relaxed load
