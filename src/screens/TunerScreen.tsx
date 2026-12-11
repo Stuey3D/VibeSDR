@@ -1397,26 +1397,24 @@ export default function TunerScreen({ route, navigation }: Props) {
 
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
     const s = step;
-    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per haptic detent (DRUM_VFO_SENS px = DrumWheel's
-     *  LSV_PX_STEP, a click each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
+    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per FINE detent (fineBySpeed.FINE_DETENT_PX, 4 dp —
+     *  a lean of the thumb; returned so DrumWheel ticks a haptic each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
      *  FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on that fine grid; a normal drag steps the step as before. No fine step on
      *  this step (FM 10 kHz, AM 1 kHz) → never fine. Committed on the same 220 ms settle — one shared tuner. */
     const fs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
-    const df = drumFine.current.feed(fs ? finger : undefined, drumFineSensRef.current);
+    const df = drumFine.current.step(pxDelta, fs ? finger : undefined, drumFineSensRef.current);
     if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
     if (df.fine) {
-      vfoPendingHz.current += (pxDelta * fs) / DRUM_VFO_SENS;
-      const n = Math.round(vfoPendingHz.current / fs);
-      if (!n) return;
-      vfoPendingHz.current -= n * fs;
+      const n = df.clicks;
+      if (!n) return 0;
       const cur = dragFreqRef.current ?? displayFreq;
       const newHz = clampFm(Math.round(cur / fs) * fs + n * fs);
-      if (newHz === cur) return;
+      if (newHz === cur) return 0;
       dragFreqRef.current = newHz;
       setDisplayFreq(newHz);
       if (commitTimer.current) clearTimeout(commitTimer.current);
       commitTimer.current = setTimeout(commitTune, 220);
-      return;
+      return n;
     }
     const now = Date.now();
     const gap = now - vfoVel.current.t;

@@ -12094,26 +12094,26 @@ export default function SDRScreen({ route, navigation }: Props) {
     markMove();
     const s = stepRef.current;
     /* ★★ 12-11 FINE BY SPEED (Stuart: "holding a finger on the drum and very slowly moving it is the fine tune"): the
-     *  finger crept along → a TENTH of the step, on the fine grid (the FINE key's step, onVfoStep), one per detent of
-     *  drag (DRUM_SENS px — a haptic click each); a normal drag or a flick's coast → the step, unchanged. Decided per
-     *  batch from the finger's recent speed, with hysteresis (utils/fineBySpeed DrumFine). DAB / ISM / BAND never get
-     *  here (dabDrumStep), and a step under 10 Hz has no tenth worth stepping. */
-    const df = drumFine.current.feed(s >= 10 ? finger : undefined, drumFineSensRef.current);
+     *  finger crept along → a TENTH of the step, on the fine grid (the FINE key's step, onVfoStep), one per FINE detent
+     *  (fineBySpeed.FINE_DETENT_PX, 4 dp — a lean of the thumb; ~10 in one slow drag. Was the 22 dp normal detent, so a
+     *  thumb's reach gave one fine click — build 625); a normal drag or a flick's coast → the step, unchanged. Decided
+     *  per batch from the finger's recent speed, with hysteresis (utils/fineBySpeed DrumFine). The return value = the
+     *  fine clicks, so DrumWheel ticks a haptic for each. DAB / ISM / BAND never get here (dabDrumStep), and a step
+     *  under 10 Hz has no tenth worth stepping. */
+    const df = drumFine.current.step(pxDelta, s >= 10 ? finger : undefined, drumFineSensRef.current);
     if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
     if (df.fine) {
       const fs = s / 10;
-      vfoPendingHz.current += (pxDelta * fs) / DRUM_SENS[drumModeRef.current].vfo;
-      const n = Math.round(vfoPendingHz.current / fs);
-      if (!n) return;
-      vfoPendingHz.current -= n * fs;
+      const n = df.clicks;
+      if (!n) return 0;
       const cur = c.getStatus().frequency;
       const [loF, hiF] = tuneBoundsOf(c);
       const fHz = Math.max(loF, Math.min(hiF, Math.round((Math.round(cur / fs) + n) * fs)));
-      if (fHz === cur) return;
+      if (fHz === cur) return 0;
       c.tune(fHz);
       keepVfoAtEdge(fHz);
       setStatus((prev: SDRStatus) => ({ ...prev, frequency: fHz }));
-      return;
+      return n;
     }
     // Velocity-adaptive sensitivity: EMA of |px|/dt. A gesture gap resets to
     // 0 so a fresh slow touch starts fully fine; a fast flick's EMA catches

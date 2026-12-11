@@ -604,7 +604,7 @@ export interface ControlsBarProps {
   activeDecoder?: string | null;
   bottomInset:   number;
   /** ★★ 12-11 `finger` from the drum (DrumWheel DrumFinger) — the SDR screen's fine-by-speed; others may ignore it. */
-  onVfoDelta:    (px: number, finger?: DrumFinger) => void;
+  onVfoDelta:    (px: number, finger?: DrumFinger) => number | void;   // number = fine clicks (DrumWheel.onDelta)
   onBwDelta:     (px: number) => void;
   onMode:        (m: SDRMode) => void;
   onStep:        (s: number)  => void;

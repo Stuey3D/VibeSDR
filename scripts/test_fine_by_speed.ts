@@ -1,12 +1,12 @@
 // test_fine_by_speed.ts — FINE BY SPEED (src/utils/fineBySpeed.ts, Stuart 12-11): moved slowly, the drum / stick / wheel
 // steps a tenth of the step; at normal speed the step. Thresholds per sensitivity, hysteresis, OFF never fine, a flick's
 // coast never fine, a new touch starts afresh, and the drum's whole px → decision path as SDRScreen uses it.
-import { FineGate, FingerSpeed, DrumFine, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
-         tunerFineStep, type FineSens } from '../src/utils/fineBySpeed';
-import { fmdxTuneResHz, amSteps, fmdxBandOf } from '../src/utils/fmdxBands';
-import { tefFmSteps } from '../src/utils/tefVibe';
+import { FineGate, FingerSpeed, DrumFine, FineDetent, FINE_DETENT_PX, FINE_JITTER_PX, FINE_HOLD_MS, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
+         tunerFineStep, type FineSens } from '../src/utils/fineBySpeed.ts';
+import { fmdxTuneResHz, amSteps, fmdxBandOf } from '../src/utils/fmdxBands.ts';
+import { tefFmSteps } from '../src/utils/tefVibe.ts';
 import { readFileSync } from 'fs';
-import { DetentRate, EncoderFine, tunesByTurning } from '../src/utils/controllers/encoderFine';
+import { DetentRate, EncoderFine, tunesByTurning } from '../src/utils/controllers/encoderFine.ts';
 
 let fails = 0, n = 0;
 const ok = (c: boolean, what: string) => { n++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fails++; };
@@ -51,29 +51,34 @@ ok(FINE_SENS.map((_, i) => fineSensOfIndex(i)).join() === 'off,low,medium,high' 
   ok(v < 1, `a finger held still then nudged reads as slow (${v.toFixed(2)} px/s)`);
 }
 
-// ── The drum's whole path, as SDRScreen onVfoDelta drives it (22 px a detent, 500 Hz step) ──
-type Ev = { px: number; pxS?: number; touch?: number };
+// ── The drum's whole path, as SDRScreen onVfoDelta drives it (DrumFine.step: fine = FINE_DETENT_PX a click; normal =
+//    22 px a step, the drag at its fastest — the screen's slow-end multiplier only adds travel), 500 Hz step ──
+type Ev = { px: number; pxS?: number; touch?: number; heldMs?: number };
 function drum(evs: Ev[], sens: FineSens, step = 500) {
   const d = new DrumFine();
   let hz = 7_100_000, pending = 0;
   const kinds: string[] = [];
   for (const e of evs) {
-    const finger = e.pxS === undefined ? undefined : { pxS: e.pxS, touch: e.touch ?? 1 };
-    const r = d.feed(step >= 10 ? finger : undefined, sens);
+    const finger = e.pxS === undefined ? undefined : { pxS: e.pxS, touch: e.touch ?? 1, heldMs: e.heldMs };
+    const r = d.step(e.px, step >= 10 ? finger : undefined, sens);
     if (r.switched) pending = 0;
-    const s = r.fine ? step / 10 : step;
-    pending += (e.px * s) / 22;
-    const k = Math.round(pending / s);
+    if (r.fine) {
+      if (r.clicks) { const fs = step / 10; hz = Math.round((Math.round(hz / fs) + r.clicks) * fs); kinds.push(`f${r.clicks}`); }
+      continue;
+    }
+    pending += (e.px * step) / 22;
+    const k = Math.round(pending / step);
     if (!k) continue;
-    pending -= k * s;
-    hz = Math.round((Math.round(hz / s) + k) * s);
-    kinds.push(`${r.fine ? 'f' : 'n'}${k}`);
+    pending -= k * step;
+    hz = Math.round((Math.round(hz / step) + k) * step);
+    kinds.push(`n${k}`);
   }
   return { hz, kinds: kinds.join(' ') };
 }
 {
+  // 22 px of slow creep is now 5–6 fine clicks (4 px a click, the first after the 1.25 px backlash), not one
   const slow = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'medium');
-  ok(slow.kinds === 'f1 f1 f1 f1 f1' && slow.hz === 7_100_250, `finger crept along (15 px/s): five detents = five 50 Hz steps (${slow.kinds}, ${slow.hz})`);
+  ok(slow.kinds === 'f5 f5 f6 f5 f6' && slow.hz === 7_101_350, `finger crept along (15 px/s): 110 px = 27 fine 50 Hz clicks (${slow.kinds}, ${slow.hz})`);
   const norm = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 150 })), 'medium');
   ok(norm.kinds === 'n1 n1 n1 n1 n1' && norm.hz === 7_102_500, `a normal drag (150 px/s): the 500 Hz step (${norm.kinds})`);
   const off = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'off');
@@ -84,17 +89,100 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
   ok(!tiny.kinds.includes('f'), 'a 5 Hz step has no tenth worth stepping: never fine');
   // ★ hovering at the line: 25 → 40 → 25 → 45 → 70 px/s (MEDIUM enter 30, leave 60)
   const hov = drum([15, 40, 25, 45, 55, 70, 50].map((pxS) => ({ px: 22, pxS })), 'medium');
-  ok(hov.kinds === 'f1 f1 f1 f1 f1 n1 n1', `hysteresis: fine holds through 40–55 px/s, ends above 60, does not come back at 50 (${hov.kinds})`);
+  ok(hov.kinds === 'f5 f5 f6 f5 f6 n1 n1', `hysteresis: fine holds through 40–55 px/s, ends above 60, does not come back at 50 (${hov.kinds})`);
   // ★ no jump at the change: a half-built normal step is dropped, not paid out as five tenths
   const half = drum([{ px: 10, pxS: 150 }, { px: 22, pxS: 15 }], 'medium');
-  ok(half.kinds === 'f1', `slowing mid-step: one 50 Hz step, not a lurch (${half.kinds})`);
+  ok(half.kinds === 'f5', `slowing mid-step: fine clicks only, the half-built 500 Hz step dropped (${half.kinds})`);
   // ★ a new touch starts afresh: lifted while fine, put down again at 45 px/s (between the lines) = normal
   const fresh = drum([{ px: 22, pxS: 15, touch: 1 }, { px: 22, pxS: 45, touch: 2 }], 'medium');
-  ok(fresh.kinds === 'f1 n1', `a new touch is judged on its own speed (${fresh.kinds})`);
-  // ★ the size change in Hz/s at the line is gentle, not tenfold: 30 px/s fine = 30/22×50 Hz/s; normal at the drum's
-  //   slow end is 88 px a step (SDRScreen VFO_FINE_MULT 4 × 22) = 30/88×500 Hz/s
-  const fineRate = 30 / 22 * 50, normRate = 30 / 88 * 500;
-  ok(normRate / fineRate < 3, `crossing the line changes the tuning rate ~${(normRate / fineRate).toFixed(1)}× (not 10×) — it feels like slowing, not a gear change`);
+  ok(fresh.kinds === 'f5 n1', `a new touch is judged on its own speed (${fresh.kinds})`);
+  // ★ HOLD TO ENTER FINE: not yet held FINE_HOLD_MS → normal, however slow
+  const young = drum([{ px: 22, pxS: 5, heldMs: FINE_HOLD_MS - 1 }, { px: 22, pxS: 5, heldMs: FINE_HOLD_MS + 1 }], 'medium');
+  ok(young.kinds === 'n1 f5', `a touch younger than ${FINE_HOLD_MS} ms tunes normally; held, it goes fine (${young.kinds})`);
+}
+
+// ── ★★ 12-11 THE FINE DETENT (build 625: "the click is still the same distance away … at most one fine tune click") ──
+{
+  ok(FINE_DETENT_PX <= 5 && FINE_DETENT_PX * 10 + FINE_JITTER_PX <= 50, `a fine click is ${FINE_DETENT_PX} dp of travel (was 22): ten of them (one whole step) in ${FINE_DETENT_PX * 10 + FINE_JITTER_PX} dp — one thumb's comfortable drag`);
+  const det = new FineDetent();
+  let c = 0;
+  for (let i = 0; i < 400; i++) c += det.feed(i % 2 ? 2 : -2);       // ±1 dp around a point, 400 events
+  ok(c === 0, `a still thumb jittering ±1 dp never clicks (${c})`);
+  det.reset(); c = det.feed(3.9);                                       // arrive 0.1 dp short of the first click…
+  c += det.feed(1); for (let i = 0; i < 200; i++) c += det.feed(i % 2 ? 2 : -2);   // …and jitter ±1 there
+  ok(c === 0, `…not even resting at a detent's edge (${c})`);
+  // wherever the thumb comes to rest after a forward move, its jitter adds at most the one click the arrival was
+  // already within 1 dp of — and never a click back and forth
+  let worst = 0, neg = false;
+  for (let r = 0; r <= 8; r += 0.1) {
+    det.reset(); const base = det.feed(r); let extra = det.feed(1);
+    for (let i = 0; i < 200; i++) { const k = det.feed(i % 2 ? 2 : -2); extra += k; if (k < 0) neg = true; }
+    worst = Math.max(worst, extra); void base;
+  }
+  ok(worst <= 1 && !neg, `resting anywhere after a move: jitter adds at most one click, never back and forth (${worst})`);
+  det.reset(); c = 0;
+  for (let i = 0; i < 10; i++) c += det.feed(4);
+  ok(c === 9, `40 dp one way = 9 clicks (the first pays the ${FINE_JITTER_PX} dp backlash) — the 10th at 41.25 (${c})`);
+  c = det.feed(1.25); ok(c === 1, 'the 10th click at 41.25 dp');
+  let back = 0; for (let i = 0; i < 10; i++) back += det.feed(-4);
+  ok(back === -9, `reversing: clicks back down, the backlash paid once (${back})`);
+}
+
+// ── ★★ THE GESTURE, frame by frame: DrumWheel (FingerSpeed per event, a send every ≥25 ms, the lift's last movement
+//    forced) → DrumFine.step → fine clicks / normal steps. Each frame is 16 ms; a 0 = no movement (no event fires). ──
+function gesture(touches: number[][], sens: FineSens = 'medium') {
+  const d = new DrumFine(); const sp = new FingerSpeed();
+  let t = 0, lastSend = -1e9, normPend = 0, fine = 0, normal = 0, ticks = 0, touch = 0;
+  const send = (px: number, heldMs: number) => {
+    const r = d.step(px, { pxS: sp.speed, touch, heldMs }, sens);
+    if (r.switched) normPend = 0;
+    if (r.fine) { fine += Math.abs(r.clicks); if (r.clicks) ticks++; return; }
+    normPend += px / 22; const k = Math.round(normPend); normPend -= k; normal += Math.abs(k);
+  };
+  for (const frames of touches) {
+    touch++; sp.reset(); let pending = 0; const t0 = t; let lastT = t;
+    for (const dx of frames) {
+      t += 16;
+      if (!dx) continue;
+      sp.feed(dx, t - lastT); lastT = t;
+      pending += dx;
+      if (pending !== 0 && t - lastSend >= 25) { lastSend = t; send(pending, t - t0); pending = 0; }
+    }
+    if (pending) send(pending, t - t0);
+    t += 500;
+  }
+  return { fine, normal, ticks };
+}
+const hold = (ms: number) => new Array(Math.round(ms / 16)).fill(0);
+const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return new Array(n).fill(pt / n); };
+{
+  // thumb held, then leaned 2…6 dp, a pause between leans
+  const leans = gesture([[...hold(300), ...lean(2), ...hold(200), ...lean(3), ...hold(200), ...lean(4), ...hold(200), ...lean(5), ...hold(200), ...lean(6)]]);
+  ok(leans.fine >= 4 && leans.normal === 0 && leans.ticks === leans.fine, `held, then leans of 2–6 dp (20 dp): ${leans.fine} fine clicks, ${leans.ticks} haptic ticks, ${leans.normal} normal steps`);
+  // ten fine clicks (a whole normal step) in one comfortable slow drag
+  const ten = gesture([[...hold(300), ...lean(45, 1800)]]);
+  ok(ten.fine >= 10 && ten.normal === 0, `held, then a slow 45 dp drag (25 dp/s): ${ten.fine} fine clicks — a whole step in one touch (before: 2)`);
+  // a still, held thumb with ±1 dp of jitter for two seconds
+  let pos = 0, seed = 7; const jit: number[] = [];
+  for (let i = 0; i < 125; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; const p = (seed / 2147483648) * 2 - 1; jit.push(p - pos); pos = p; }
+  const still = gesture([[...hold(300), ...jit]]);
+  ok(still.fine === 0 && still.normal === 0 && still.ticks === 0, `a still thumb, ±1 dp jitter for 2 s: no clicks (${still.fine} fine, ${still.normal} normal)`);
+  // re-touch: fine on the first touch, then a re-touch dragged at a normal 120 dp/s → normal from its first movement
+  const re = gesture([[...hold(300), ...lean(20, 800)], lean(60, 500)]);
+  const reOnly = gesture([lean(60, 500)]);
+  ok(re.fine === gesture([[...hold(300), ...lean(20, 800)]]).fine && reOnly.fine === 0 && reOnly.normal >= 2,
+     `re-touch at a normal drag: NORMAL steps (${reOnly.normal}), no fine clicks paid out first (${reOnly.fine})`);
+  // re-touch, hold, then slow again → fine again
+  const reHold = gesture([[...hold(300), ...lean(20, 800)], [...hold(300), ...lean(20, 800)]]);
+  ok(reHold.fine >= 8 && reHold.normal === 0, `re-touch, hold, creep: fine again (${reHold.fine} clicks over two touches)`);
+  // a fast flick: 100 ms at 600 dp/s
+  const flick = gesture([lean(60, 100)]);
+  ok(flick.fine === 0 && flick.normal >= 2, `a fast flick: normal steps only (${flick.normal} steps, ${flick.fine} fine)`);
+  // the setting scales the threshold: a 45 dp/s creep is fine on HIGH, the step on LOW
+  const creep45 = [[...hold(300), ...lean(36, 800)]];
+  const lo = gesture(creep45, 'low');
+  ok(gesture(creep45, 'high').fine >= 7 && lo.fine <= 1 && lo.normal >= 1 && gesture(creep45, 'off').fine === 0,
+     `SLOW DRUM = FINE: 45 dp/s is fine on HIGH; on LOW the step (after at most the first lean's click, ${lo.fine}); OFF never`);
 }
 
 // ── ★★ 12-11 THE TEF / FM-DX SCREEN's DRUM: a tenth of the step, rounded up to what the receiver tunes ──
@@ -120,21 +208,21 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
     for (const e of evs) {
       const fs = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(hz)));
       const finger = e.pxS === undefined ? undefined : { pxS: e.pxS, touch: 1 };
-      const r = d.feed(fs ? finger : undefined, sens);
+      const r = d.step(e.px, fs ? finger : undefined, sens);
       if (r.switched) pending = 0;
-      const s = r.fine ? fs : step;
-      pending += (e.px * s) / 22;
-      const k = Math.round(pending / s); if (!k) continue;
-      pending -= k * s;
-      hz = Math.round(hz / s) * s + k * s; out.push(hz);
+      if (r.fine) { if (r.clicks) { hz = Math.round(hz / fs) * fs + r.clicks * fs; out.push(hz); } continue; }
+      pending += (e.px * step) / 22;
+      const k = Math.round(pending / step); if (!k) continue;
+      pending -= k * step;
+      hz = Math.round(hz / step) * step + k * step; out.push(hz);
     }
     return out;
   };
-  const crept = tef(96_100_000, 100_000, Array.from({ length: 3 }, () => ({ px: 22, pxS: 15 })), 'medium');
-  ok(crept.join() === '96110000,96120000,96130000', `FM 100 kHz, crept: one 10 kHz step per click (${crept.join()})`);
+  const crept = tef(96_100_000, 100_000, [{ px: 5.25, pxS: 15 }, { px: 4, pxS: 15 }, { px: 4, pxS: 15 }], 'medium');
+  ok(crept.join() === '96110000,96120000,96130000', `FM 100 kHz, crept: one 10 kHz step per 4 dp fine click (${crept.join()})`);
   const off10 = tef(96_100_000, 100_000, Array.from({ length: 2 }, () => ({ px: 22, pxS: 15 })), 'off');
   ok(off10.join() === '96200000,96300000', 'OFF: the creeping finger steps 100 kHz');
-  const mwC = tef(909_000, 9_000, Array.from({ length: 3 }, () => ({ px: 22, pxS: 15 })), 'medium');
+  const mwC = tef(909_000, 9_000, [{ px: 5.25, pxS: 15 }, { px: 4, pxS: 15 }, { px: 4, pxS: 15 }], 'medium');
   ok(mwC.join() === '910000,911000,912000', `MW 9 kHz, crept: 1 kHz a click (${mwC.join()})`);
   const fm10 = tef(96_100_000, 10_000, Array.from({ length: 2 }, () => ({ px: 22, pxS: 15 })), 'medium');
   ok(fm10.join() === '96110000,96120000', 'FM 10 kHz step: no finer grid — the creeping finger steps 10 kHz');
