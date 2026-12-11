@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Image, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Image, StyleSheet, Text, View, type TextStyle } from 'react-native';
 import { RdsQuality, pctColour, rdsqColour, progTextShown, tefProgUrl, type TefReadoutRow } from '../utils/tefVibe';
 
 /**
@@ -38,7 +38,66 @@ export function RdsSignal({ rows, keyColor, font }: { rows: Props['rows']; keyCo
   );
 }
 
-export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColor, valColor, font, meter: showMeter = true }: Props & { meter?: boolean }) {
+/* ★★ 12-11 THE PHONE'S ONE-LINE TICKER (the web's lazy/tefMarquee.ts — Stuart 12-09): on a phone-width screen a long
+ *  RadioText / RT+ / Long PS / NOW line CIRCLES on one line instead of wrapping and moving the RDS block — the text, a gap,
+ *  the text again, scrolled left one copy's width at ~42 pt/s (the VTS's pace), seamless, no dwell. Phased per ROW from
+ *  when it began circling, so RadioText assembling in pieces never restarts it (the web's rule). A line that fits sits
+ *  still; Reduce Motion: no movement, the line ends in an ellipsis. */
+const MQ_PACE = 42;
+const MQ_GAP = '\u00a0\u00a0\u2022\u00a0\u00a0';
+const mqStart = new Map<string, number>();   // row → when it began circling (ms)
+let reduceMotion = false;
+AccessibilityInfo.isReduceMotionEnabled?.().then((v) => { reduceMotion = !!v; }).catch(() => {});
+function Ticker({ row, text, style }: { row: string; text: string; style: TextStyle | TextStyle[] }) {
+  const [boxW, setBoxW] = useState(0);
+  const [lineW, setLineW] = useState(0);   // the text alone, laid out on a line of its own
+  const [textW, setTextW] = useState(0);   // one copy + the gap = one revolution
+  const x = useRef(new Animated.Value(0)).current;
+  const runs = boxW > 0 && textW > 0 && lineW > boxW + 4 && !reduceMotion;
+  useEffect(() => () => { mqStart.delete(row); }, [row]);
+  useEffect(() => {
+    if (!runs) { mqStart.delete(row); x.stopAnimation(); x.setValue(0); return; }
+    const now = Date.now();
+    if (!mqStart.has(row)) mqStart.set(row, now);
+    const dur = (textW / MQ_PACE) * 1000;
+    const phase = ((now - mqStart.get(row)!) % dur) / dur;
+    x.setValue(-phase * textW);
+    const lap = Animated.loop(Animated.timing(x, { toValue: -textW, duration: dur, easing: Easing.linear, useNativeDriver: true,
+                                                   isInteraction: false }), { resetBeforeIteration: true });
+    // ★ the first lap from where the phase put it, then whole laps from 0
+    const first = Animated.timing(x, { toValue: -textW, duration: dur * (1 - phase), easing: Easing.linear, useNativeDriver: true, isInteraction: false });
+    let alive = true;
+    first.start(({ finished }) => { if (finished && alive) { x.setValue(0); lap.start(); } });
+    return () => { alive = false; first.stop(); lap.stop(); };
+  }, [runs, textW, row, x]);
+  const one = text + MQ_GAP;
+  return (
+    <View style={{ overflow: 'hidden', alignSelf: 'stretch' }} onLayout={(e) => setBoxW(Math.round(e.nativeEvent.layout.width))}>
+      {/* the measure: the line laid out unconstrained, invisible */}
+      <View style={{ position: 'absolute', left: 0, top: 0, width: 8000, flexDirection: 'row', opacity: 0 }} pointerEvents="none"
+            accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Text style={style} numberOfLines={1} onLayout={(e) => setLineW(Math.round(e.nativeEvent.layout.width))}>{text}</Text>
+      </View>
+      <View style={{ position: 'absolute', left: 0, top: 0, width: 8000, flexDirection: 'row', opacity: 0 }} pointerEvents="none"
+            accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Text style={style} numberOfLines={1} onLayout={(e) => setTextW(Math.round(e.nativeEvent.layout.width))}>{one}</Text>
+      </View>
+      {runs ? (
+        <Animated.View style={{ flexDirection: 'row', width: textW * 2 + 8, transform: [{ translateX: x }] }} accessibilityLabel={text}>
+          <Text style={style} numberOfLines={1}>{one}</Text>
+          <Text style={style} numberOfLines={1}>{one}</Text>
+        </Animated.View>
+      ) : (
+        <Text style={style} numberOfLines={1} ellipsizeMode="tail" selectable>{text}</Text>
+      )}
+    </View>
+  );
+}
+
+export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColor, valColor, font, meter: showMeter = true, oneLine = false }:
+    Props & { meter?: boolean;
+      /** ★★ 12-11 a phone-width screen: the now-playing lines (RADIOTEXT, RT+, LONG PS, NOW) circle on one line (Ticker) */
+      oneLine?: boolean }) {
   const meter = useRef(new RdsQuality()).current;
   const ps = rows.find((r) => r.kind === 'ps');
   const lit = showMeter && ps?.rdsq ? meter.push(ps.rdsq.freq, ps.rdsq.groups, ps.rdsq.bad, Date.now()) : -1;
@@ -69,7 +128,9 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
                     </View>
                   )}
                 </View>
-                <Text style={[isPs ? s.ps : s.val, { color: c, fontFamily: font }]} selectable>{row.v}</Text>
+                {oneLine && row.kind === 'np'
+                  ? <Ticker row={row.k} text={row.v} style={[s.val, { color: c, fontFamily: font }]} />
+                  : <Text style={[isPs ? s.ps : s.val, { color: c, fontFamily: font }]} selectable>{row.v}</Text>}
                 {!!row.pct && (
                   <View style={s.pctRow}>
                     {row.pct.map((p, i) => (
@@ -84,7 +145,9 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
               {row.k === 'RADIOTEXT' && !!progText && (
                 <View style={[s.cell, s.wide, !showNow && { opacity: 0 }]} accessibilityElementsHidden={!showNow}>
                   <Text style={[s.key, { color: keyColor, fontFamily: font }]}>NOW · RadioDNS</Text>
-                  <Text style={[s.val, { color: col(npRgb, valColor), fontFamily: font }]} numberOfLines={2}>{progText}</Text>
+                  {oneLine
+                    ? <Ticker row="NOW · RadioDNS" text={progText} style={[s.val, { color: col(npRgb, valColor), fontFamily: font }]} />
+                    : <Text style={[s.val, { color: col(npRgb, valColor), fontFamily: font }]} numberOfLines={2}>{progText}</Text>}
                 </View>
               )}
             </React.Fragment>
@@ -98,10 +161,12 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
 /** ★★ 12-11 THE RadioDNS PROGRAMME IMAGE on its own (was inside the readout, centred above it): a new one DROPS the old
  *  out (0.7 s) and RISES in once it has loaded. The screen puts it under the station logo, beside the readings (the
  *  web's .tefRdsSec: logo + art stacked on the right). Draws nothing while there is no image. */
-export function ProgArt({ prog, artSize, onArt }: {
+export function ProgArt({ prog, artSize, artH, onArt }: {
   prog?: { img: string; text: string } | null;
   /** the image's box (px) */
   artSize: number;
+  /** ★ 12-11 the box's height when it is not square (the card caps it to the readings beside it) — the image keeps its aspect */
+  artH?: number;
   /** told when the programme image shows / goes — the card shrinks the logo meanwhile */
   onArt?: (shown: boolean) => void;
 }) {
@@ -135,9 +200,9 @@ export function ProgArt({ prog, artSize, onArt }: {
 
   if (!shown) return null;
   return (
-    <View style={[s.artBox, { width: artSize, height: artSize }]} accessibilityLabel="Programme image from RadioDNS">
+    <View style={[s.artBox, { width: artSize, height: artH ?? artSize }]} accessibilityLabel="Programme image from RadioDNS">
       <Animated.View style={{ transform: [{ translateX: y }], opacity: op }}>
-        <Image source={{ uri: shown }} style={{ width: artSize, height: artSize }} resizeMode="contain" />
+        <Image source={{ uri: shown }} style={{ width: artSize, height: artH ?? artSize }} resizeMode="contain" />
       </Animated.View>
     </View>
   );

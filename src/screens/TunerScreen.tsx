@@ -24,7 +24,7 @@ import { resolveStationLogo } from '../services/stationLogoCache';
 import { getFavourites, toggleFavourite } from '../services/favourites';
 import { isoToFlag, ituToIso, validIso } from '../services/rdsCountry';
 import { useTheme, type ThemeTokens } from '../contexts/ThemeContext';
-import ControlsBar, { createMeterBus } from '../components/ControlsBar';
+import ControlsBar, { createMeterBus, setNrBadgeText, setEnBadge } from '../components/ControlsBar';
 import { VibePowerModule } from '../components/AudioPlayer';
 import { watchProvider } from '../services/watchProvider';
 import ChatDrawer, { type ChatMessage, useHiddenChatUsers } from '../components/ChatDrawer';
@@ -70,6 +70,7 @@ import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   /
 // ★★ b103 a VibeServer-hosted TEF6686 on this screen (route.params.vibeTef)
 import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
 import { nrStrengthOfLevel } from '../services/vfoAB';
+import { nrPercentOfStrength, tefNrBadge } from '../constants/nrBadge';
 import { fmdxReadoutRows } from '../utils/tefVibe';
 import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
 import LocalAudioPlayer from '../components/LocalAudioPlayer';
@@ -1808,6 +1809,50 @@ export default function TunerScreen({ route, navigation }: Props) {
     setTefMains(m); saveTefDsp({ nr: tefNr, auto: tefNrAuto, mains: m.on, hz: m.hz });
   }, [tefNr, tefNrAuto, saveTefDsp]);
 
+  /* ★★ 12-11 (Stuart: "also missing the NRxx status in the bottom") THE DECK's NR BADGE, the web's TEF one (main.ts status
+   *  row): NR on → "NRxx", two digits — Adaptive: the level IN USE (NR15 … NR00 while it stands aside at full quieting), never
+   *  above the slider; manual: the slider's own percent (NR75). Off → no badge. Its live level: a VibeServer TEF — this
+   *  device's engine (VibeClientNrState, via the adapter) else the server's from the TEF status (VibeTefAdapter.nrLive); an
+   *  FM-DX server — this device's FM-DX NR (VibeFmdxNrState). The web's hysteresis: the number moves on a change of 5 or
+   *  more, or once a smaller change has held for a second. The deck reads it from ControlsBar's badge store (as the
+   *  receiver screen's); the EN badge too (a VibeServer TEF's Electric Notch), both cleared on leaving. */
+  const nrOffered = !!vt || !!fmdxNrNative;
+  const fmdxNrLive = useRef({ live: NaN, at: 0 });
+  useEffect(() => {
+    if (vt || !fmdxNrNative) return;
+    let sub: { remove: () => void } | null = null;
+    try {
+      sub = new NativeEventEmitter(NativeModules.VibePowerModule).addListener('VibeFmdxNrState', (e: { live?: number }) => {
+        fmdxNrLive.current = { live: typeof e?.live === 'number' && e.live >= 0 ? e.live : NaN, at: Date.now() };
+      });
+    } catch { sub = null; }
+    return () => { try { sub?.remove(); } catch {} };
+  }, [vt, fmdxNrNative]);
+  const [tefNrShown, setTefNrShown] = useState(-1);
+  useEffect(() => {
+    if (!nrOffered || tefNr <= 0 || !tefNrAuto) { setTefNrShown(-1); return; }
+    let shown = -1, pend = -1, pendAt = 0;
+    const t = setInterval(() => {
+      const now = Date.now();
+      const live = vt
+        ? ((backendRef.current as unknown as VibeTefAdapter | null)?.nrLive?.() ?? NaN)
+        : now - fmdxNrLive.current.at <= 1500 ? fmdxNrLive.current.live : NaN;
+      if (!Number.isFinite(live)) { if (shown !== -1) { shown = -1; setTefNrShown(-1); } return; }
+      const pct = Math.round(nrPercentOfStrength(live));
+      if (shown < 0 || Math.abs(pct - shown) >= 5) { shown = pct; pend = -1; setTefNrShown(pct); return; }
+      if (pct === shown) { pend = -1; return; }
+      if (pct !== pend) { pend = pct; pendAt = now; return; }
+      if (now - pendAt >= 1000) { shown = pct; pend = -1; setTefNrShown(pct); }
+    }, 250);
+    return () => clearInterval(t);
+  }, [nrOffered, tefNr, tefNrAuto, vt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const tefNrOn = nrOffered && tefNr > 0;
+  useEffect(() => {
+    setNrBadgeText(tefNrBadge(tefNrOn, tefNr * 5, tefNrAuto, tefNrShown));
+  }, [tefNrOn, tefNr, tefNrAuto, tefNrShown]);
+  useEffect(() => { setEnBadge(!!vt && tefMains.on); }, [vt, tefMains.on]);
+  useEffect(() => () => { setNrBadgeText(''); setEnBadge(false); }, []);
+
   const ps = st?.ps?.trim() || (paused ? 'Paused' : connected ? '' : 'Connecting…');
 
   /* ★★ V12 TWO SERVERS AT ONCE — this screen's part (src/services/dualServer.ts), as SDRScreen's.
@@ -1897,7 +1942,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone the card fills the room between the dial and the controls and its readings scroll inside it, and long radio text runs along one line instead of wrapping. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -1931,7 +1976,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.',
       target: tourRef('menuBtn') },
     { id: 'servers', title: 'Back to the servers',
-      body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. After a few seconds it tucks into a small tab at the edge of the screen; tap the tab to open it. The heart at the top favourites this server, and the ? up there replays this tour.',
+      body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. When the screen opens it glows in a bright colour for a few seconds so you can spot it, then tucks into a small tab at the edge of the screen; tap the tab to open it. The heart at the top favourites this server, and the ? up there replays this tour.',
       target: tourRef('serversChip'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
   ], { storageKey: 'lsv_tour_fmdx_v2' });
@@ -1951,16 +1996,33 @@ export default function TunerScreen({ route, navigation }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected, showNotice]);
 
+  /* ★★ 12-11 (Stuart: "the RDS needs to collapse into a card in landscape on the phone like the web client does") — the web's
+   *  rule (tefUi.ts mqShort): a SHORT, WIDE window (≤ 500 pt tall, at least 4:3) puts the station card + ADVANCED RDS in a side
+   *  card on the LEFT edge, its tab at the BOTTOM wearing the RDS mark, tucked by default; open it slides over the dial and ‹
+   *  tucks it back. The dial keeps centre stage — no scrolling down past it, where every touch landed on the dial and retuned.
+   *  The window decides, never the device. */
+  const rdsDocked = winH > 0 && winH <= 500 && winW / winH >= 4 / 3;
+  /* ★★ 12-11 A PHONE-WIDTH WINDOW (the web's mqPhone, ≤ 640 wide, tefUi.ts + lazy/tefMarquee.ts) — Stuart: the full RDS
+   *  block slid up behind the station strip and peeked out round it. As the web:
+   *   · the scrolling view ENDS ABOVE the strip and the deck (tefUi fitAboveDeck) — text never runs under them;
+   *   · the station card FILLS the room between the dial and the deck (.tefRdsSec flex-grow with the analyser off) and its
+   *     ADVANCED RDS rows scroll INSIDE the card (.tefRds overflow-y:auto) — the dial and the card stay put;
+   *   · RADIOTEXT / RT+ / LONG PS / NOW circle on ONE line (AdvRdsReadout oneLine — tefMarquee) instead of wrapping.
+   *  Not the docked (short, wide) window, which has the side card; not half-open (its own fold rules). Wider windows: as before. */
+  const rdsPhone = !rdsDocked && !tabletop && winW > 0 && winW <= 640;
+  /** what the floating deck + strip take from the scrolling view's own height (on a phone the view already ends above them) */
+  const reserveIn = rdsPhone ? 0 : deckReserve;
   const lay = useMemo(() => fmdxLayout(
     scrollBox.w - padL - padR,
-    scrollBox.h - 14 - (14 + deckReserve),
-  ), [scrollBox.w, scrollBox.h, padL, padR, deckReserve]);
+    scrollBox.h - 14 - (14 + reserveIn),
+  ), [scrollBox.w, scrollBox.h, padL, padR, reserveIn]);
   /* ★★ 12-10 the dial's height grows to its names (the web's dialFit: rows · 16 + the foot + the strip), at least the old
    *  size (200 with a strip), at most half the view — never smaller than the big-window layout gave it. */
   dialWRef.current = Math.round(scrollBox.w);
   const dialStrip = viewBand === 'fm' && !!tefBandView ? (lay.dialH + 80 < 260 ? 80 : 100) : 0;
   const dialH = Math.max(lay.dialH, dialHeightFor(dialRows, 26, dialStrip, dialStrip ? 200 : 158,
-                                                  Math.max(lay.dialH, Math.floor((scrollBox.h || 600) * 0.5))));
+                                                  // ★ the view's height as before (deck included) — the dial never shrinks for the phone fold
+                                                  Math.max(lay.dialH, Math.floor(((scrollBox.h || 600) + deckReserve - reserveIn) * 0.5))));
   /** how far the content under the dial steps in so the tucked tab (EDGE_TAB_W at the window's edge) never covers it */
   const chipInset = Math.max(0, EDGE_TAB_W + 4 - padL);
   /** the analyser's height: the web flexes 150–340 px — a phone 150, a tablet / Mac window more */
@@ -1984,26 +2046,27 @@ export default function TunerScreen({ route, navigation }: Props) {
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
   /** ★★ 12-11 the station card's shape (the web's .tefRdsSec): WIDE = readings left, logo + programme image stacked in a
    *  right column; narrow (a phone) = logo + image beside the PI lines, readings full width under. Sizes follow the card. */
+  /** ★★ 12-11 the wide card's readings column height (measured) — the logo + programme image column never stands taller */
+  const [cardMainH, setCardMainH] = useState(0);
   const card = useMemo(() => {
     const w = Math.max(0, scrollBox.w - padL - padR - 28);
     const wide = w >= 560;
-    const logo = wide ? Math.round(Math.max(110, Math.min(200, w * 0.17))) : LOGO_BOX_COMPACT;
-    /* ★★ 12-11 the web's column (tefUi .tefRdsSec): with an image the logo shrinks to ~60 % and the image (the full logo size)
-     *  sits under it. A wide card keeps that column's height reserved (colH), so the card — and the analyser above it — does
-     *  not jump as an image comes and goes. */
+    /* ★★ 12-11 (Stuart: "you also have enough room to make the logo and Programme picture a bit bigger too") — the web's
+     *  column, clamp(180px, 20vw, 320px) wide (tefUi .tefLogo / tefRadioVis .tefSide): 30 % of the card here, 150–320 pt
+     *  (~178 in a 650 pt window, was 110 / 66). Its WIDTH follows the card only, never the readings, so it cannot feed back. */
+    const logo = wide ? Math.round(Math.max(150, Math.min(320, w * 0.3))) : LOGO_BOX_COMPACT;
+    /* ★★ 12-11 the web's column (tefUi .tefRdsSec): with an image the logo shrinks (~55 %) and the image (the column's full
+     *  width) sits under it. A wide card keeps that column's height reserved (colH), so the card — and the analyser above it —
+     *  does not jump as an image comes and goes. ★ Never taller than the readings beside it (cardMainH): the image's box
+     *  gives height first (kept ≥ the old 110), so the bigger column never grows the card or pushes the AF row down. */
+    const logoArt = Math.round(logo * (wide ? 0.55 : 0.7));
     const art = wide ? logo : 96;
-    const logoArt = Math.round(logo * (wide ? 0.6 : 0.7));
-    return { wide, logo, art, logoArt, colH: logoArt + 8 + art };
-  }, [scrollBox.w, padL, padR]);
+    const artH = wide && cardMainH > 0 ? Math.max(Math.min(art, 110), Math.min(art, cardMainH - logoArt - 8)) : art;
+    return { wide, logo, art, artH, logoArt, colH: logoArt + 8 + artH };
+  }, [scrollBox.w, padL, padR, cardMainH]);
 
-  /* ★★ 12-11 (Stuart: "the RDS needs to collapse into a card in landscape on the phone like the web client does") — the web's
-   *  rule (tefUi.ts mqShort): a SHORT, WIDE window (≤ 500 pt tall, at least 4:3) puts the station card + ADVANCED RDS in a side
-   *  card on the LEFT edge, its tab at the BOTTOM wearing the RDS mark, tucked by default; open it slides over the dial and ‹
-   *  tucks it back. The dial keeps centre stage — no scrolling down past it, where every touch landed on the dial and retuned.
-   *  The window decides, never the device. */
-  const rdsDocked = winH > 0 && winH <= 500 && winW / winH >= 4 / 3;
   const rdsPanel = (
-        <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
+        <View ref={tourRef('fmdxStation')} collapsable={false} style={[styles.panel, rdsPhone && { flexGrow: 1, flexBasis: 0, minHeight: 240 }]}
               onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
         {/* ★★★ 12-11 THE WEB'S COMPACT BLOCK (Stuart: "the TEF screen in the app is wasting lots of space compared to the web
             client"): the logo is no longer a big box CENTRED between the PI and TP·TA·AF with the programme image centred
@@ -2050,13 +2113,13 @@ export default function TunerScreen({ route, navigation }: Props) {
           const media = (
             <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
               {logoEl}
-              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
+              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} artH={card.artH} onArt={setProgArt} />
             </View>
           );
           const readout = (<>
             <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
             <AdvRdsReadout
-              rows={rdsRows} meter={!card.wide}
+              rows={rdsRows} meter={!card.wide} oneLine={rdsPhone}
               prog={vt && st?.piSure ? st.prog : null}
               psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
               keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
@@ -2072,11 +2135,15 @@ export default function TunerScreen({ route, navigation }: Props) {
               </View>
             </>)}
           </>);
+          // ★★ 12-11 a phone: the rows scroll INSIDE the card, which fills the room above the deck (rdsPhone)
+          const readBox = rdsPhone
+            ? <ScrollView style={{ flex: 1 }} nestedScrollEnabled showsVerticalScrollIndicator>{readout}</ScrollView>
+            : readout;
           return card.wide ? (
-            <View style={styles.cardRow}>
-              <View style={styles.cardMain}>
+            <View style={[styles.cardRow, rdsPhone && { flex: 1, alignItems: 'stretch' }]}>
+              <View style={styles.cardMain} onLayout={(e) => { const h = Math.round(e.nativeEvent.layout.height); setCardMainH((p) => (Math.abs(p - h) < 2 ? p : h)); }}>
                 <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
-                {readout}
+                {readBox}
               </View>
               {media}
             </View>
@@ -2085,7 +2152,7 @@ export default function TunerScreen({ route, navigation }: Props) {
               <View style={[styles.cardMain, { gap: 6 }]}>{pi}{ann}</View>
               {media}
             </View>
-            {readout}
+            {readBox}
           </>);
         })()}
         </View>
@@ -2152,7 +2219,8 @@ export default function TunerScreen({ route, navigation }: Props) {
       )}
 
       {/* ★ Half-open: the scroll ends 8 pt above the fold (the deck and the strip are in the bottom half). */}
-      <Animated.ScrollView ref={scrollRef as any} style={[{ flex: 1 }, tabletop && { marginBottom: winH - tableFold!.y + 8 }]}
+      <Animated.ScrollView ref={scrollRef as any} style={[{ flex: 1 }, tabletop && { marginBottom: winH - tableFold!.y + 8 },
+                                                        rdsPhone && { marginBottom: deckReserve }]}
         scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
         onLayout={(e) => { const { width, height, y } = e.nativeEvent.layout;
@@ -2160,7 +2228,8 @@ export default function TunerScreen({ route, navigation }: Props) {
           setScrollBox(b => (b.w === width && b.h === height ? b : { w: width, h: height })); }}
         onContentSizeChange={(_w, h) => { const m = { h: Math.round(h), ana: anaUsedRef.current };
           setContentM((p) => (p.h === m.h && p.ana === m.ana ? p : m)); }}
-        contentContainerStyle={{ paddingTop: 14, paddingBottom: 14 + deckReserve - tailCredit, paddingLeft: padL, paddingRight: padR, gap: 12 }}>
+        contentContainerStyle={{ paddingTop: 14, paddingBottom: 14 + (rdsPhone ? 0 : deckReserve - tailCredit), paddingLeft: padL, paddingRight: padR, gap: 12,
+                                 ...(rdsPhone ? { flexGrow: 1 } : null) }}>
         {error && <Text style={styles.err}>{error}</Text>}
 
         {/* Vintage tuning dial — every RDS name we decode is pinned to its freq */}
@@ -2222,7 +2291,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         )}
         </View>
         {/* ★★ 12-10 everything under the dial steps clear of the SERVERS chip's edge tab (it sits at the dial's foot) */}
-        <View style={{ marginLeft: chipInset, gap: 12 }}>
+        <View style={[{ marginLeft: chipInset, gap: 12 }, rdsPhone && { flexGrow: 1 }]}>
         {/* ★★ 12-10 THE HI-FI ANALYSER + L/R METERS (the web's, under the dial — Stuart: the vintage hi-fi IS the appeal; never
             shrunk): what you hear, palette coloured, on both FM screens */}
         {anaShown && <HifiAnalyser height={anaH} lut={anaLut} ink={lookRgb(look.dial) ?? dialInk ?? '0,230,0'} />}
@@ -2363,6 +2432,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             otherName={dualBg?.name}
             onStopOther={dualBg ? stopBackground : undefined}
             compact={chipTuck.compact}
+            breathe={chipTuck.breathe}
             onExpandedChange={chipTuck.onExpandedChange}
             navId="tunerServers"
             anchorRef={tourRef('serversChip') as any}
@@ -2451,6 +2521,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         onZoomStep={onZoomKeyStep}
         onZoomSweep={onZoomKeySweep}
         meterLabel={st ? `${Math.round(st.sig)} dBf` : ''}
+        dspNr={tefNrOn}
         freqFormat={(hz) => (hz / 1e6).toFixed(3)}
         /* ★ The FM tuner screen's own fixed Nixie row: 3 tubes + bulb + 3, MHz (faceplates §7). */
         tubeLayout="fm"

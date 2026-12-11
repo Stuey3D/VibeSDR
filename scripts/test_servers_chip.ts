@@ -7,7 +7,7 @@
  * half-open split's upper panel from the top edge).
  * Run: node --no-warnings scripts/test_servers_chip.ts   (run-tests.sh does)
  */
-import { chipCollapsed, chipAutoTucked, SERVERS_CHIP_AUTO_TUCK_MS, CHIP_EXPAND_DELAY_MS, DECODER_BOX_Z, SERVERS_TAB_Z, SERVERS_MENU_Z, SDR_SCREEN_LAYERS_BELOW_MENU, type ChipRect } from '../src/utils/serversChipCollapse.ts';
+import { chipCollapsed, chipAutoTucked, chipIntroPhase, SERVERS_CHIP_INTRO_MS, SERVERS_CHIP_AUTO_TUCK_MS, CHIP_EXPAND_DELAY_MS, DECODER_BOX_Z, SERVERS_TAB_Z, SERVERS_MENU_Z, SDR_SCREEN_LAYERS_BELOW_MENU, type ChipRect } from '../src/utils/serversChipCollapse.ts';
 
 let fails = 0;
 function ok(cond: boolean, what: string) {
@@ -98,10 +98,33 @@ for (const [name, W, H] of [['iPhone SE', 375, 667], ['SE Display Zoom', 320, 56
   ok(CHIP_EXPAND_DELAY_MS >= 250 && CHIP_EXPAND_DELAY_MS <= 800, `comes back after ${CHIP_EXPAND_DELAY_MS} ms clear (no flicker as a box resizes)`);
 }
 
-if (fails) { console.log(`\nservers chip: ${fails} FAILED`); process.exit(1); }
 // ★★ 12-10 the tuner screen's timed tuck: open on arrival, the tab after ~4 s, never while its menu is open
 ok(SERVERS_CHIP_AUTO_TUCK_MS === 4000, 'auto tuck: ~4 s');
 ok(!chipAutoTucked(0, 3999, false), 'auto tuck: still the full button at 3.9 s');
 ok(chipAutoTucked(0, 4000, false), 'auto tuck: the tab at 4 s');
 ok(!chipAutoTucked(0, 60_000, true), 'auto tuck: never while its menu is open');
+// ★★ 12-11 the arrival (Stuart: "extremely easy to miss"): full + breathing ~3 s → tab + breathing ~3 s → settled tab
+ok(SERVERS_CHIP_INTRO_MS === 3000, 'arrival: ~3 s a phase');
+{ const a = chipIntroPhase(0), b = chipIntroPhase(2999), c = chipIntroPhase(3000), d = chipIntroPhase(5999), e = chipIntroPhase(6000);
+  ok(!a.compact && a.breathe && !b.compact && b.breathe, 'arrival: the full button breathes first');
+  ok(c.compact && c.breathe && d.compact && d.breathe, 'arrival: then the tab breathes');
+  ok(e.compact && !e.breathe, 'arrival: then the tab settles'); }
+const hook = (await import('node:fs')).readFileSync(new URL('../src/components/useServersChipAutoTuck.ts', import.meta.url), 'utf8');
+ok(/if \(open\) \{[^}]*setBreathe\(false\)/.test(hook), 'arrival: a tap on the chip (its menu opens) ends the breath at once');
+const chipSrc = (await import('node:fs')).readFileSync(new URL('../src/components/ServersChip.tsx', import.meta.url), 'utf8');
+ok(/breathe && !expanded && !rmOn/.test(chipSrc), 'arrival: no pulse with Reduce Motion, none while the menu is open');
+ok(/breathing && \(\s*<Animated\.View pointerEvents="none"/.test(chipSrc), 'arrival: the glow takes no touches');
+// ★★ 12-11 Reduce Motion: lit in a contrasting bright colour instead of breathing
+ok(/const lit = breathe && !expanded;/.test(chipSrc), 'arrival: drawn in the contrast colour throughout (breathing, or lit steady with Reduce Motion)');
+ok(/borderColor: accent,/.test(chipSrc), 'arrival: the breathing glow is the contrast colour too');
+{ const { contrastAccent, contrastRatio } = await import('../src/utils/contrastAccent.ts');
+  ok(contrastAccent('30,80,255') === 'rgb(255,230,40)', 'contrast: a dark blue VFD → yellow (Stuart\'s example)');
+  ok(contrastAccent('0,230,0') === 'rgb(255,80,255)', 'contrast: green → magenta');
+  ok(contrastAccent('255,184,51') === 'rgb(40,230,255)', 'contrast: amber → cyan');
+  ok(contrastAccent('255,255,255') === 'rgb(255,230,40)', 'contrast: a white display → yellow');
+  for (const c of ['30,80,255', '0,230,0', '255,184,51', '255,40,40', '200,200,200', '#00ffcc']) {
+    const m = /rgb\((\d+),(\d+),(\d+)\)/.exec(contrastAccent(c))!;
+    ok(contrastRatio([+m[1], +m[2], +m[3]], [14, 10, 4]) >= 3, `contrast: ${c}'s lamp reads on the chip's backing (≥ 3:1)`);
+  } }
+if (fails) { console.log(`\nservers chip: ${fails} FAILED`); process.exit(1); }
 console.log('\nservers chip: all passed');

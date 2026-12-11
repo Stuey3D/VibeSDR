@@ -31,6 +31,18 @@ export const CHIP_EXPAND_DELAY_MS = 400;
  *  The waterfall screen has no timed tuck (it tucks on overlap: chipCollapsed), so this is the one timer. */
 export const SERVERS_CHIP_AUTO_TUCK_MS = 4000;
 
+/** ★★ 12-11 (Stuart: the tuck is "extremely easy to miss") THE ARRIVAL: the full button BREATHES this long, then it tucks
+ *  and the TAB breathes this long again, then it settles — so the eye finds it and remembers where it lives. A tap on the
+ *  chip ends it at once (the menu opens). With Reduce Motion: the same times, no pulse. */
+export const SERVERS_CHIP_INTRO_MS = 3000;
+
+/** The arrival as a pure step (useServersChipAutoTuck): `ms` after arriving, with the menu never opened. */
+export function chipIntroPhase(ms: number): { compact: boolean; breathe: boolean } {
+  if (ms < SERVERS_CHIP_INTRO_MS) return { compact: false, breathe: true };
+  if (ms < 2 * SERVERS_CHIP_INTRO_MS) return { compact: true, breathe: true };
+  return { compact: true, breathe: false };
+}
+
 /** The timed tuck as a pure step: is the chip tucked `nowMs` after it was last shown (`shownAt`), its menu `open`? */
 export function chipAutoTucked(shownAt: number, nowMs: number, open: boolean): boolean {
   return !open && nowMs - shownAt >= SERVERS_CHIP_AUTO_TUCK_MS;

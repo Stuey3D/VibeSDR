@@ -25,6 +25,20 @@ export function nrBadgeText(o: { serverNr: boolean; level: number; adaptive: boo
   return o.adaptive && o.live >= 0 ? `NR${o.live}` : `NR${Math.round(o.level * 5)}`;
 }
 
+/** The NR slider's percent for an engine strength (0–2.0) — the web's vfoDsp.ts nrPercent: 0 stays 0 (Adaptive aside). */
+export function nrPercentOfStrength(strength: number): number {
+  const v = Math.max(0, Math.min(2.0, strength));
+  return v <= 1 ? v * 80 : 80 + (v - 1) * 20;
+}
+
+/** ★★ 12-11 THE TEF SCREEN's badge text — the web's TEF rule (main.ts status row, b103 "NR00 so it shows it's off"): TWO
+ *  digits; Adaptive → the level in use (never above the slider), else the slider's own percent; '' when NR is off. */
+export function tefNrBadge(on: boolean, sliderPct: number, adaptive: boolean, live: number): string {
+  if (!on || sliderPct <= 0) return '';
+  const nr2 = (v: number) => String(Math.max(0, Math.round(v))).padStart(2, '0');
+  return adaptive && live >= 0 ? `NR${nr2(Math.min(live, sliderPct))}` : `NR${nr2(sliderPct)}`;
+}
+
 /** ★★ THE NARROW-ROW RULE (b101 12-02, "trim the fat"): the widest badge a level can make — the room a row must find for
  *  the NR badge with its digits. */
 export const NR_WORST = 'NR100';

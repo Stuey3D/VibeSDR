@@ -11,6 +11,7 @@
  *   rules (askBlocked) all stay the VibeServer's own. Nothing here runs for any other radio.
  */
 import { VibeServerAdapter } from './VibeServerAdapter';
+import { nrLiveShown } from './clientNrMode';
 import { VibeServerClient } from './VibeServerClient';
 import { DecoderClient } from './DecoderClient';
 import type { BackendCallbacks, BackendKind } from './SDRBackend';
@@ -70,6 +71,18 @@ export class VibeTefAdapter extends VibeServerAdapter {
   private rdsFreq = 0;
   /** ★★★ 103-2 the Advanced RDS readout's rows (tefVibe.ts tefReadoutRows — the web's renderRds), from the latest state. */
   readoutRows(): TefReadoutRow[] { return tefReadoutRows(this.st, this.rds, this.rdsFreq); }
+  /** ★★ 12-11 the server's per-listener NR level in use, riding each TEF status (`nrLive` — the web's tefNrSrv, main.ts
+   *  onTefStatus): a TEF sends no `sig`, so the base adapter's sig.nrLive never arrives here. */
+  private srvNrLive = NaN;
+  private srvNrLiveAt = 0;
+  /** ★★ 12-11 ADAPTIVE NR's level in use for the NRxx badge — the web's TEF rule (main.ts nrLevelInUse): this device's own
+   *  engine while it reports (VibeClientNrState live; 0 while Adaptive stands aside at full quieting), else the server's
+   *  from the TEF status while fresh, else NaN. */
+  nrLive(maxAgeMs = 1500): number {
+    const c = this.client, now = Date.now();
+    const srv = now - this.srvNrLiveAt <= maxAgeMs ? this.srvNrLive : NaN;
+    return nrLiveShown(c.nrRouteNow(), c.clientNrLiveAt(), srv, now, maxAgeMs);
+  }
   private users = 0;
   private info: VibeTefInfo = { reach: null, settingsLocked: false, dxLog: false, notTef: false };
   private outer: BackendCallbacks;
@@ -134,6 +147,8 @@ export class VibeTefAdapter extends VibeServerAdapter {
     if (authSuffix) this.setAuthSuffix(authSuffix);
     (this.client as TefVibeClient).onTef = (type, m) => {
       if (type === 'tef') {
+        const nl = (m as { nrLive?: unknown }).nrLive;
+        this.srvNrLive = typeof nl === 'number' && Number.isFinite(nl) ? nl : NaN; this.srvNrLiveAt = Date.now();
         const st = parseTefStatus(m);
         if (!(st.freq > 0)) return;
         this.st = st;
