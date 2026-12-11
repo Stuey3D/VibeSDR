@@ -335,15 +335,19 @@ function FmdxDial({ freqHz, loHz, hiHz, items, onTune, theme, height = 158, view
           const lab = khz || hz < 30e6 ? String(Math.round(hz / 1e3)) : (hz / 1e6).toFixed(ticks.labelStep < 1e6 ? (ticks.labelStep < 1e5 ? 2 : 1) : 0);
           return <Text key={`f${hz}`} style={[styles.fig, { left: px - 30, top: NUM_Y - 17, color: INK }, halo]}>{lab}</Text>;
         })}
-        {/* the names: marker · icon · name (tag), mirrored in the right half */}
-        {layout?.blocks.map((b) => b.lines.map((l, j) => {
+        {/* the names: marker · icon · name (tag), mirrored in the right half.
+            ★★ 12-11 the TUNED station's names are drawn LAST, on their own black, as the web's canvas does — before, its box
+            was SVG under every Text, so a neighbour's name printed straight over it (Stuart: "the current station in the
+            dial isn't clear like it is on the web browser"). */}
+        {layout && [...layout.blocks.filter((b) => !b.tuned), ...layout.blocks.filter((b) => b.tuned)].map((b) => b.lines.map((l, j) => {
           const y0 = SCALE_Y + 24 + b.row * DIAL_PITCH + j * DIAL_PITCH;
           const col = b.tuned ? NEEDLE : `rgba(${l.dx ? dx : stn},0.92)`;
           const tagCol = b.tuned ? NEEDLE : `rgba(${l.dx ? dx : stn},0.6)`;
           const pos = b.flip ? { right: w - (b.x - DIAL_MK / 2 - DIAL_GAP - 12) } : { left: b.x + DIAL_MK / 2 + DIAL_GAP + 12 };
           return (
             <Text key={`n${b.hz}-${j}`} numberOfLines={1} pointerEvents="none"
-                  style={[styles.name, { top: y0 - 13, color: col, textAlign: b.flip ? 'right' : 'left' }, pos, halo]}>
+                  style={[styles.name, { top: y0 - 13, color: col, textAlign: b.flip ? 'right' : 'left' }, pos, halo,
+                          b.tuned && { backgroundColor: 'rgba(0,0,0,0.92)' }]}>
               {l.name}{!!l.tag && <Text style={[styles.tag, { color: tagCol }]}>{l.tag}</Text>}
             </Text>
           );
