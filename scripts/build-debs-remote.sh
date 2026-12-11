@@ -45,21 +45,30 @@
 #   counters land in ~/<VIBE_PGO_DIR> on the build host, mounted at /pgo); then `use` builds the package with
 #   -fprofile-use=/pgo. Both passes build at /build/VibeSDR/vibeserver/build, because GCC names each counter
 #   file after its object's absolute path.
-# ★ VIBE_REMOTE_SRC_DIR: the directory on the build host the tree is synced to (default vibesdr-src). Give a
-#   test build its own, so it cannot pull the tree out from under somebody else's build there.
+# ★ VIBE_REMOTE_SRC_DIR: the directory on the build host the tree is synced to (default vibesdr-src; a test
+#   revision's default is vibesdr-src-<rev>, its own, so it cannot pull the tree out from under somebody else's build).
 # ★ VIBE_LOCAL_SRC_DIR: the same, on this Mac (default ~/vibesdr-src). build-deb.sh COPIES the whole mounted
 #   tree, so it gets the same trimmed copy the Lenovo does — never the checkout with its 9 GB of node_modules.
 # ★ Every .deb ends up in vibeserver/build/prebuilt/ (gitignored), where publish-apt-remote.sh indexes it; the
-#   build's logs stay in ~/vibeout/<arch>/ on whichever machine built it. Build trees never leave the container.
+#   build's logs stay in ~/vibeout/<arch>/ (a test revision's: ~/vibeout/<arch>-<rev>/) on whichever machine built it. Build trees never leave the container.
 # ★★ THE UNSTRIPPED BINARIES (12-03 — packages are stripped now, see vibeserver/linux/strip-deb-staging.cmake) stay on
 #    the machine that built them, in ~/vibeout/<arch>/debug/ (MANIFEST.txt: path, sizes, GNU build ID). Only the .deb is
 #    copied to prebuilt/, so they can never be published. That folder is emptied by the next build of the arch, so a
 #    RELEASE revision (a plain number) also keeps a copy in ~/vibeout/debug/<package name>/ — symbolise a crash
 #    report's "exe+0x…" with: addr2line -Cfe ~/vibeout/debug/<package>/usr/bin/vibeserver 0x…
+# ★★★ TWO BUILDS MUST NOT KILL EACH OTHER (12-11: the TEF agent's test build `docker rm -f`'d another agent's container,
+#     emptied its ~/vibeout/<arch> and rsync --delete'd its tree — all three were fixed names). So a TEST revision (anything
+#     not a plain number) gets its OWN container (vibe-build-<arch>-<rev>), output folder (~/vibeout/<arch>-<rev>) and,
+#     unless VIBE_REMOTE_SRC_DIR / VIBE_LOCAL_SRC_DIR say otherwise, its own synced tree (vibesdr-src-<rev>), on the
+#     Lenovo and on this Mac alike; <rev> made safe for a name (anything but A-Z a-z 0-9 _ . - becomes -). Two test
+#     builds of DIFFERENT revisions run side by side; a second run of the SAME revision still replaces the first (its
+#     own leftover container is removed, as before). A RELEASE revision (a plain number — publish-apt-remote.sh) keeps
+#     the names it always had: vibe-build-<arch>, ~/vibeout/<arch>, vibesdr-src. ★ Test trees and output folders are
+#     left behind on purpose (the logs and debug binaries are in them): clear old ones with
+#     `rm -rf ~/vibeout/{amd64,i386,armhf,arm64}-* ~/vibesdr-src-*` now and then (on the Lenovo: ssh first).
 set -euo pipefail
 
 HOST="${VIBE_REMOTE_HOST:-${VIBE_X86_HOST:-192.168.86.13}}"
-RSRC="${VIBE_REMOTE_SRC_DIR:-${VIBE_X86_SRC_DIR:-vibesdr-src}}"
 PGO="${VIBE_PGO:-}"; PGO_DIR="${VIBE_PGO_DIR:-}"
 case "$PGO" in ""|generate|use) ;; *) echo "!! VIBE_PGO is generate or use"; exit 1;; esac
 [ -z "$PGO" ] || [ -n "$PGO_DIR" ] || { echo "!! VIBE_PGO needs VIBE_PGO_DIR (a directory on $HOST)"; exit 1; }
@@ -82,6 +91,13 @@ done
 for A in $ARCHES; do
   case "$A" in amd64|i386|armhf|arm64) ;; *) echo "!! unknown architecture $A (amd64 i386 armhf arm64)"; exit 1;; esac
 done
+# ★★★ Each build's own names (see the header): SUF is empty for a release revision (or --sync-only with no revision),
+#     "-<rev>" for a test one.
+SUF=""
+case "$REV" in
+  ""|*[!0-9]*) [ -z "$REV" ] || SUF="-$(printf %s "$REV" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '-')" ;;
+esac
+RSRC="${VIBE_REMOTE_SRC_DIR:-${VIBE_X86_SRC_DIR:-vibesdr-src$SUF}}"
 [ -z "$PGO" ] || [ "$ARCHES" = amd64 ] || [ "$ARCHES" = i386 ] || { echo "!! VIBE_PGO is for ONE x86 architecture"; exit 1; }
 
 # ── which machine builds which ─────────────────────────────────────────────────────────────────
@@ -93,7 +109,7 @@ for A in $ARCHES; do
   esac
 done
 REMOTE_ARCHES="${REMOTE_ARCHES# }"; LOCAL_ARCHES="${LOCAL_ARCHES# }"
-LSRC="${VIBE_LOCAL_SRC_DIR:-$HOME/vibesdr-src}"
+LSRC="${VIBE_LOCAL_SRC_DIR:-$HOME/vibesdr-src$SUF}"
 LJOBS="${VIBE_LOCAL_JOBS:-8}"
 
 # ── a link that fails fast ─────────────────────────────────────────────────────────────────────
@@ -154,7 +170,7 @@ esac
 
 # ── the Lenovo's half: one architecture after another, nice 19, 4 jobs ─────────────────────────
 build_remote() {   # build_remote <arch>
-  local A="$1" IMAGE DF PLAT NAME ENVS DEB
+  local A="$1" IMAGE DF PLAT NAME ENVS DEB RO="vibeout/$1$SUF"
   case "$A" in
     amd64) IMAGE=vibeserver-build:bookworm-amd64; DF=Dockerfile.build;        PLAT=linux/amd64 ;;
     i386)  IMAGE=vibeserver-build:bookworm-i386;  DF=Dockerfile.build;        PLAT=linux/386 ;;
@@ -165,26 +181,26 @@ build_remote() {   # build_remote <arch>
   rsh "cd ~/$RSRC/vibeserver/linux && nice -n 19 docker build --platform $PLAT --build-arg DEPS_NICE=19 -q \
     -f $DF -t $IMAGE . >/dev/null" || return 1
   echo "==> [$A] build + package, revision $REV"
-  NAME="vibe-build-$A"
+  NAME="vibe-build-$A$SUF"
   ENVS="-e JOBS=4 -e VIBE_PGO=$(printf %q "$PGO") -e VIBE_EXTRA_CFLAGS=$(printf %q "${VIBE_EXTRA_CFLAGS:-}")"
   ENVS="$ENVS -e VIBE_X86_32_FLAGS=$(printf %q "${VIBE_X86_32_FLAGS:-}")"
   rsh "docker rm -f $NAME >/dev/null 2>&1 || true
-       rm -rf ~/vibeout/$A && mkdir -p ~/vibeout/$A && \
+       rm -rf ~/$RO && mkdir -p ~/$RO && \
        docker run --rm --name $NAME --platform $PLAT --cpus 4 \
-         -v \$HOME/$RSRC:/work/VibeSDR:ro -v \$HOME/vibeout/$A:/out $PGOMNT $ENVS \
+         -v \$HOME/$RSRC:/work/VibeSDR:ro -v \$HOME/$RO:/out $PGOMNT $ENVS \
          $IMAGE nice -n 19 bash /work/VibeSDR/vibeserver/linux/build-deb.sh $A $(printf %q "$REV") /out" || return 1
   if [ "$PGO" = generate ]; then
-    echo "==> [$A] instrumented binaries in $HOST:~/vibeout/$A/pgogen/ — train them (counters -> ~/$PGO_DIR), then VIBE_PGO=use"
+    echo "==> [$A] instrumented binaries in $HOST:~/$RO/pgogen/ — train them (counters -> ~/$PGO_DIR), then VIBE_PGO=use"
     return 0
   fi
-  DEB="$(rsh "ls ~/vibeout/$A/vibeserver_*_$A.deb" | head -1)"
+  DEB="$(rsh "ls ~/$RO/vibeserver_*_$A.deb" | head -1)"
   [ -n "$DEB" ] || { echo "!! [$A] no package came out"; return 1; }
   rsync_to_host "$HOST:$DEB" "$OUT/"
   keep_debug_remote "$A" "$(basename "$DEB" .deb)"
 }
 keep_debug_remote() {   # keep_debug_remote <arch> <package stem> — release revisions only (see the header)
   case "$REV" in ""|*[!0-9]*) return 0 ;; esac
-  rsh "rm -rf ~/vibeout/debug/$2 && mkdir -p ~/vibeout/debug && cp -a ~/vibeout/$1/debug ~/vibeout/debug/$2" \
+  rsh "rm -rf ~/vibeout/debug/$2 && mkdir -p ~/vibeout/debug && cp -a ~/vibeout/$1$SUF/debug ~/vibeout/debug/$2" \
     && echo "==> [$1] unstripped binaries kept in $HOST:~/vibeout/debug/$2" || echo "!! [$1] could not keep the unstripped binaries (the package is fine)"
 }
 
@@ -192,7 +208,7 @@ keep_debug_remote() {   # keep_debug_remote <arch> <package stem> — release re
 # ★ No --platform juggling: both images are linux/arm64, the VM's own architecture (armhf is a cross COMPILER
 #   in an arm64 container, not an armhf container). The image's dependency build is niced like the compile.
 build_local() {   # build_local <arch>
-  local A="$1" IMAGE DF NAME LOUT="$HOME/vibeout/$1" DEB
+  local A="$1" IMAGE DF NAME LOUT="$HOME/vibeout/$1$SUF" DEB
   case "$A" in
     arm64) IMAGE=vibeserver-build:bookworm-arm64; DF=Dockerfile.build ;;
     armhf) IMAGE=vibeserver-cross:bookworm-armhf; DF=Dockerfile.cross-armhf ;;
@@ -201,7 +217,7 @@ build_local() {   # build_local <arch>
   ( cd "$LSRC/vibeserver/linux" && nice -n 10 docker build --platform linux/arm64 --build-arg DEPS_NICE=10 \
       --build-arg DEPS_JOBS="$LJOBS" -q -f "$DF" -t "$IMAGE" . >/dev/null ) || return 1
   echo "==> [$A] build + package, revision $REV"
-  NAME="vibe-build-$A"
+  NAME="vibe-build-$A$SUF"
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$LOUT" && mkdir -p "$LOUT"
   docker run --rm --name "$NAME" --platform linux/arm64 \
