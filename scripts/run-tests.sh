@@ -889,6 +889,10 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #    (the Servers chip inside each map's Modal, Back, LEAVE SERVER, Other radios) — src/utils/mapExit.ts.
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-map-locked.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ V12 EXPORT FOR ANALYSIS: the shared zip (unzip -t) / PNG / view / text utilities (src/utils/analysisExport.ts) — bundled
+#    with esbuild (extensionless imports), run with node
+if ./node_modules/.bin/esbuild scripts/test-analysis-export.ts --bundle --platform=node --format=esm --log-level=warning --outfile="$OUT/test-analysis-export.mjs" \
+   && node "$OUT/test-analysis-export.mjs"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_map_exit.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …and in the clients: one rule in the web page, the app and the R36S (an older server read from its blocked modes), and
 #    the real web page in headless MUTED Edge: in DAB without asking, no EXIT DAB, "DAB only on this receiver".
