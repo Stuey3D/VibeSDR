@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     if (argc < 5) { std::fprintf(stderr, "usage: hfdlbench file.cu8 rate centre dial...\n"); return 2; }
     auto& X = vibehfdlx::exp();
     X.iter = int(envf("HX_ITER", 0)); X.always = envf("HX_ALWAYS", 0) != 0; X.bidir = envf("HX_BIDIR", 0) != 0;
-    X.clip = float(envf("HX_CLIP", 0)); X.ddOff = envf("HX_DDOFF", 0) != 0; X.multi = int(envf("HX_MULTI", 0)); X.m1Min = float(envf("HX_M1MIN", 0.3)); X.m1Ratio = float(envf("HX_M1RATIO", 1.4)); X.muIter = float(envf("HX_MUIT", 1));
+    X.clip = float(envf("HX_CLIP", 0)); X.ddOff = envf("HX_DDOFF", 0) != 0; X.multi = int(envf("HX_MULTI", 0)); X.pairSlack = int(envf("HX_SLACK", 0)); X.cohDet = envf("HX_COHDET", 0) != 0; X.cohQ = float(envf("HX_COHQ", 0.55)); X.cohGate = float(envf("HX_COHGATE", 0)); X.m1Min = float(envf("HX_M1MIN", 0.3)); X.m1Ratio = float(envf("HX_M1RATIO", 1.4)); X.muIter = float(envf("HX_MUIT", 1));
     auto& T = vibehfdlx::tuning();
     T.mu = float(envf("HX_MU", T.mu)); T.eqTaps = int(envf("HX_TAPS", T.eqTaps)); T.pllA = float(envf("HX_PLLA", T.pllA)); T.pllB = float(envf("HX_PLLB", T.pllB));
     T.segSigma = envf("HX_SEG", 1) != 0;
@@ -72,6 +72,10 @@ int main(int argc, char** argv) {
             std::fwrite(r.segErr.data(), 4, r.segErr.size(), dump);         // the probe errors (9 preamble T + one per segment)
         }
     };
+    if (envf("HX_SYNCLOG", 0) != 0)
+        vibehfdlx::syncHook() = [](int, double hz, double t, int why, float coh, float m1, float m1b) {
+            std::printf("{\"a\":1,\"t\":%.2f,\"khz\":%.0f,\"why\":%d,\"coh\":%.3f,\"m1\":%.3f,\"m1b\":%.3f}\n", t, hz / 1e3, why, coh, m1, m1b);
+        };
     std::vector<uint8_t> b8(2 * 65536);
     std::vector<cf32> z(65536);
     size_t samples = 0; int nmsg = 0;

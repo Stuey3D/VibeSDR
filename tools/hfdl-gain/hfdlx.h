@@ -83,7 +83,7 @@ inline int bitRate(int m) { static const int r[4] = { 300, 600, 1200, 1800 }; re
 struct Tuning { float minCoh = 0.25f, tSpan = 4.0f; float detQ = 0.2f, detPair = 0.6f; float mu = 0.06f; float pllA = 0.05f, pllB = 0.002f; int eqTaps = 11; bool scrambleOld = true; bool segSigma = true; };
 inline Tuning& tuning() { static Tuning t; return t; }
 /** ★ hfdl-gain experiments (all off = the shipped decoder, bit for bit). */
-struct Exp { float m1Min = 0.3f, m1Ratio = 1.4f; int multi = 0; bool ddOff = false; int iter = 0; bool always = false; bool bidir = false; float clip = 0; float muIter = 1.0f; int dump = 0; };
+struct Exp { bool cohDet = false; float cohQ = 0.55f, cohGate = 0; int pairSlack = 0; float m1Min = 0.3f, m1Ratio = 1.4f; int multi = 0; bool ddOff = false; int iter = 0; bool always = false; bool bidir = false; float clip = 0; float muIter = 1.0f; int dump = 0; };
 inline Exp& exp() { static Exp e; return e; }
 /** One analysed burst, as decoded (kind: 1 SPDU good, 2 SPDU bad, 3 MPDU header good, 4 header bad). */
 struct BurstRec {
@@ -91,7 +91,10 @@ struct BurstRec {
     int kind = 0, lpduAll = 0, lpduOk = 0, nMsgs = 0, pass = 0, firstOk = 0, firstKind = 0, taps = 0;
     std::vector<uint8_t> bytes, bits; std::vector<vibedsp::cf32> dsyms, win, ref; std::vector<float> segSig, segErr;
 };
+/** A preamble that was not worked: why = 1 A coherence too low, 2 the carrier > 250 Hz off, 3 M1 unclear. */
+inline std::function<void(int, double, double, int, float, float, float)>& syncHook() { static std::function<void(int, double, double, int, float, float, float)> h; return h; }
 inline std::function<void(const BurstRec&)>& burstHook() { static std::function<void(const BurstRec&)> h; return h; }
+inline bool qtrace() { static const bool d = std::getenv("HX_QTRACE") != nullptr; return d; }
 inline bool debug() { static const bool d = std::getenv("HFDL_DEBUG") != nullptr; return d; }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -400,13 +403,44 @@ private:
          *  (2.13 s on) was never seen: on the RX888's 6535 kHz (12-01) KAC351's logon was decoded and ANA216's, two seconds
          *  later, was not; KNE572 and CAL082 the same. Now the correlator runs on every sample, the burst is analysed as
          *  soon as its preamble is in (the mode gives its true length), decoded at its own end, and detection resumes there. */
-        const float q1 = qh_[size_t((n - 4 * kALen) & (kRing - 1))];
+        float q1 = qh_[size_t((n - 4 * kALen) & (kRing - 1))];
+        // ★ hfdl-gain: the A1 peak within ±slack samples of exactly 127 symbols back (multipath / a clock a little off
+        //   make the two narrow differential peaks land a sample or two from 508 apart)
+        for (int d = 1; d <= exp().pairSlack; ++d)
+            q1 = std::max(q1, std::max(qh_[size_t((n - 4 * kALen - d) & (kRing - 1))], qh_[size_t((n - 4 * kALen + d) & (kRing - 1))]));
         const float pq = q + q1;
+        /* ★ hfdl-gain: a SECOND detector, coherent over 8-symbol segments (16 of them) of the A sequence — no noise×noise
+         *  term, so it holds where the differential one fades (a tone or a burst of noise in the channel). */
+        float sc = 0, sc1 = 0;
+        if (exp().cohDet && q < exp().cohGate) sh_[size_t(n & (kRing - 1))] = 0;   // ★ gated: no A end can be here
+        else if (exp().cohDet) {
+            const auto& A = aSeq();
+            cf32 acc(0, 0); float tot = 0, sumAbs = 0;
+            for (int k = 0; k < kALen; ++k) {
+                const cf32 v2 = ring_[size_t((n - 4 * (126 - k)) & (kRing - 1))];
+                acc += float(A[size_t(k)]) * v2; sumAbs += std::abs(v2);
+                if ((k & 7) == 7 || k == kALen - 1) { tot += std::abs(acc); acc = cf32(0, 0); }
+            }
+            sc = sumAbs > 0 ? tot / sumAbs : 0;
+            sh_[size_t(n & (kRing - 1))] = sc;
+        }
+        if (exp().cohDet) {
+            sc = sh_[size_t(n & (kRing - 1))];
+            sc1 = sh_[size_t((n - 4 * kALen) & (kRing - 1))];
+            for (int d = 1; d <= 2; ++d) sc1 = std::max(sc1, std::max(sh_[size_t((n - 4 * kALen - d) & (kRing - 1))], sh_[size_t((n - 4 * kALen + d) & (kRing - 1))]));
+        }
+        const bool cohHit = exp().cohDet && sc + sc1 > 2 * exp().cohQ + 0.1f && std::min(sc, sc1) > exp().cohQ;
+        if (qtrace() && q > 0.3f) std::fprintf(stderr, "  [qq ch%d n=%lld %.4f] q %.2f\n", chan_, (long long)n, double(n) / kWorkRate, q);
+        if (qtrace()) {
+            if (pq > trPq_) { trPq_ = pq; trQ_ = q; trQ1_ = q1; }
+            if ((n & 1023) == 0) { std::fprintf(stderr, "  [q ch%d %.2f] max P %.2f (q %.2f q1 %.2f)%s\n", chan_, double(n) / kWorkRate, trPq_, trQ_, trQ1_, inBurst_ ? " IN" : ""); trPq_ = 0; }
+        }
         if (inBurst_) {
             burst_.push_back(v);
             /* ★★ A BETTER PAIR WHILE THE PREAMBLE IS BUFFERED: a long pre-key (or a partial overlap) can commit the detector
              *  before the true A2 end; if the preamble then fails, the burst is re-armed at the best pair seen since. */
-            if (!analysed_ && n > startN_ && pq > tuning().detPair && std::min(q, q1) > tuning().detQ && pq > altQ_) { altQ_ = pq; altN_ = n; altW_ = std::arg(D); }
+            const float metricB = pq + (exp().cohDet ? sc + sc1 : 0);
+            if (!analysed_ && n > startN_ && ((pq > tuning().detPair && std::min(q, q1) > tuning().detQ) || cohHit) && metricB > altQ_) { altQ_ = metricB; altN_ = n; altW_ = std::arg(D); }
             if (int(burst_.size()) >= need_) {
                 if (!analysed_) {
                     if (!analyse_()) {
@@ -429,7 +463,8 @@ private:
         if (debug() && !cand_) noiseP_ += 1e-4 * (std::norm(v) - noiseP_);   // ★ diagnosis only: the level between bursts
         if (n < 4 * 260) return;
         if (cand_) {
-            if (pq > bestQ_) { bestQ_ = pq; bestN_ = n; bestW_ = std::arg(D); }
+            const float metric = pq + (exp().cohDet ? sc + sc1 : 0);
+            if (metric > bestQ_) { bestQ_ = metric; bestN_ = n; bestW_ = std::arg(D); }
             /* ★★ HELD PAST THE PAIR'S OWN SPACING (2026-11-16). The hold was 256 samples (64 symbols), shorter than the 508
              *  between A1's end and A2's: on a STRONG burst (≥ 16 dB, the synthetic set — never seen in the recordings, whose
              *  bursts are weaker) the pre-key's Q passed detQ, the pair rule armed at A1's end, the hold ran out before A2's
@@ -437,11 +472,12 @@ private:
              *  A2's end (both halves of the pair) always beats A1's (one half), so the hold covers it. */
             if (n - bestN_ > 4 * kALen + 64) {   // ★ a strong burst's partial overlaps (and A1's own end) peak before the true one
                 st_.detections++;
+                if (debug()) std::fprintf(stderr, "  [hfdl ch%d] commit at %.2f s (peak %.2f s, P %.2f)\n", chan_, double(n) / kWorkRate, double(bestN_) / kWorkRate, bestQ_);
                 coarseW_ = bestW_;                 // ★ the carrier's step a symbol, from the differential correlator
                 startBurst_(bestN_ - 4 * kALen);   // A1's end
                 cand_ = false;
             }
-        } else if (pq > tuning().detPair && std::min(q, q1) > tuning().detQ) { cand_ = true; bestQ_ = pq; bestN_ = n; bestW_ = std::arg(D); }
+        } else if ((pq > tuning().detPair && std::min(q, q1) > tuning().detQ) || cohHit) { cand_ = true; bestQ_ = pq + (exp().cohDet ? sc + sc1 : 0); bestN_ = n; bestW_ = std::arg(D); }
     }
 
     /** The burst's samples from 2 symbols before A1's first symbol, to the longest frame's end (refined in process_). */
@@ -466,7 +502,7 @@ private:
         return burst_[size_t(i)] * (1 - f) + burst_[size_t(i + 1)] * f;
     }
 
-    void endBurst_() { inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; altN_ = 0; altQ_ = 0; }
+    void endBurst_() { if (debug()) std::fprintf(stderr, "  [hfdl ch%d] burst t=%.2f ends at %.2f s\n", chan_, burstT_, double(n_) / kWorkRate); inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; altN_ = 0; altQ_ = 0; }
 
     /** The preamble: timing, frequency, carrier phase and the mode (M1). False = no burst here. */
     bool analyse_() {
@@ -496,12 +532,13 @@ private:
                 bestF = coarseW_ + std::arg(r) / 16.0;      // rad a symbol: coarse + the segments' slope
             }
         }
-        if (bestCoh < tuning().minCoh) { if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return false; }
+        if (bestCoh < tuning().minCoh) { if (syncHook()) syncHook()(chan_, hz_, burstT_, 1, bestCoh, 0, 0); if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return false; }
         /* ★★ 12-01 AN A IS NEVER 900 Hz OFF. The pre-key (alternating symbols: a tone 900 Hz from the carrier) can pass the
          *  differential detector and then a weak coherence test with the "carrier" on the tone — and the false burst held
          *  the channel while the true A1/A2 went by. An aircraft is within tens of Hz (Doppler included); ±250 Hz is the
          *  limit, and the preamble's re-arm then takes the true pair. */
         if (std::fabs(bestF / (2 * M_PI) * kSymRate) > 250.0) {
+            if (syncHook()) syncHook()(chan_, hz_, burstT_, 2, bestCoh, 0, 0);
             if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A at %+.0f Hz: not a burst\n", chan_, burstT_, bestF / (2 * M_PI) * kSymRate);
             return false;
         }
@@ -524,6 +561,7 @@ private:
         }
         if (mode < 0 || bestM < exp().m1Min || bestM < second * exp().m1Ratio) {
             st_.noM1++;
+            if (syncHook()) syncHook()(chan_, hz_, burstT_, 3, bestCoh, bestM, second);
             if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f, M1 unclear (%.2f vs %.2f)\n", chan_, burstT_, bestCoh, bestM, second);
             return false;
         }
@@ -802,9 +840,10 @@ private:
     std::vector<cf32> rs_, y_;
     std::unique_ptr<vibedsp::FirDecimator> lp_;
     cf32 ring_[kRing] = {}, dif_[kRing] = {};
-    float difAbs_[kRing] = {}, qh_[kRing] = {};
+    float difAbs_[kRing] = {}, qh_[kRing] = {}, sh_[kRing] = {};
     float bb_[126];
     int64_t n_ = 0;
+    float trPq_ = 0, trQ_ = 0, trQ1_ = 0;
     bool cand_ = false; float bestQ_ = 0, bestW_ = 0, coarseW_ = 0; int64_t bestN_ = 0;
     int64_t startN_ = 0, altN_ = 0; float altQ_ = 0, altW_ = 0;
     bool inBurst_ = false, analysed_ = false; int need_ = 0, burstOff_ = 0, cool_ = 0; double burstT_ = 0;

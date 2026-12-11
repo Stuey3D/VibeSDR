@@ -76,7 +76,7 @@ def summary(name, ms):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('ours'); ap.add_argument('--dh'); ap.add_argument('--vs'); ap.add_argument('--names', default='ours,other')
-    ap.add_argument('--show', type=int, default=10)
+    ap.add_argument('--show', type=int, default=10); ap.add_argument('--timed', action='store_true')
     o = ap.parse_args()
     a = ours(o.ours); na = o.names.split(',')
     other = dh(o.dh) if o.dh else ours(o.vs)
@@ -84,10 +84,36 @@ def main():
     A = summary(na[0], a); B = summary(nb, other)
     ca, cb = collections.Counter(map(key, a)), collections.Counter(map(key, other))
     onlyA, onlyB = ca - cb, cb - ca
-    print(f'LPDUs only {na[0]}: {sum(onlyA.values())}, only {nb}: {sum(onlyB.values())}, both: {sum((ca & cb).values())}')
+    if o.timed:   # ★ same key AND within 3 s (both stamped with the sample time: our hfdlbench, the patched dumphfdl)
+        used = set(); ma = set()
+        for j, m in enumerate(other):
+            for i, x in enumerate(a):
+                if i not in used and key(x) == key(m) and abs(x['t'] - m['t']) < 3: used.add(i); ma.add(j); break
+        onlyA = collections.Counter(key(x) for i, x in enumerate(a) if i not in used)
+        onlyB = collections.Counter(key(m) for j, m in enumerate(other) if j not in ma)
+        o._onlyB_list = [m for j, m in enumerate(other) if j not in ma]
+    print(f'LPDUs only {na[0]}: {sum(onlyA.values())}, only {nb}: {sum(onlyB.values())}, both: {len(a) - sum(onlyA.values())}')
     print(f'aircraft only {na[0]}: {len(A - B)} {sorted(A - B)[:o.show]}')
     print(f'aircraft only {nb}: {len(B - A)} {sorted(B - A)[:o.show]}')
     for k, n in list(onlyB.items())[:o.show]: print('   only', nb, n, k)
+    if o.dh: why(o.ours, getattr(o, '_onlyB_list', other), onlyB)
+
+
+def why(ours_path, dhm, onlyB):
+    """each LPDU only dumphfdl decoded: what our decoder did with that burst (by time, same frequency, ±2.5 s)."""
+    recs = [json.loads(l) for l in open(ours_path) if '"b":1' in l or '"a":1' in l]
+    left = collections.Counter(onlyB); cls = collections.Counter()
+    for m in dhm:
+        k = key(m)
+        if left[k] <= 0: continue
+        left[k] -= 1
+        near = [r for r in recs if int(r['khz']) == m['khz'] and abs(r['t'] - m['t']) < 2.5]
+        if not near: cls['no detection'] += 1; continue
+        r = min(near, key=lambda r: abs(r['t'] - m['t']))
+        if 'a' in r: cls[{1: 'preamble: A coherence low', 2: 'preamble: carrier off', 3: 'preamble: M1 unclear'}[r['why']]] += 1
+        elif r['kind'] == 1 or (r['kind'] == 3 and r['lok'] == r['lall']): cls['decoded, LPDU differs'] += 1
+        else: cls[f'synced, failed CRC (kind {r["kind"]})'] += 1
+    print('why ours missed them:', dict(cls))
 
 
 if __name__ == '__main__':
