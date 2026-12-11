@@ -1852,7 +1852,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in beside it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -1921,12 +1921,22 @@ export default function TunerScreen({ route, navigation }: Props) {
   /** how far the content under the dial steps in so the tucked tab (EDGE_TAB_W at the window's edge) never covers it */
   const chipInset = Math.max(0, EDGE_TAB_W + 4 - padL);
   /** the analyser's height: the web flexes 150–340 px — a phone 150, a tablet / Mac window more */
-  const anaH = Math.round(Math.max(150, Math.min(340, (scrollBox.h || 600) * 0.24)));
+  /* ★★ 12-11 (Stuart: "the analyzer gets a shrink") — as the web's flex: 1 (150–340 px), the analyser takes what the rest leaves
+   *  of the window. The rest = the content's height less the analyser's own (contentH from onContentSizeChange), so the
+   *  sum never feeds back into itself. Before the first measure: the old share of the window. */
+  const winDim = useWindowDimensions();
+  const anaRoomy = winDim.width >= 820 && winDim.height >= 640;
+  const [contentM, setContentM] = useState({ h: 0, ana: 0 });   // the content's height, and the analyser's share OF THAT layout
+  const anaUsedRef = useRef(0);
+  const anaGuess = Math.round(Math.max(150, Math.min(340, (scrollBox.h || 600) * 0.24)));
+  const anaRest = contentM.h > 0 ? contentM.h - contentM.ana : 0;
+  const anaShown = connected && !paused && anaRoomy;
+  const anaH = anaRest > 0 && scrollBox.h > 0
+    ? Math.round(Math.max(150, Math.min(340, scrollBox.h - anaRest - 12))) : anaGuess;   // − the 12 pt gap above it
+  anaUsedRef.current = anaShown ? anaH + 12 : 0;   // what THIS render puts in the column — read back on the next measure
   /** ★★ 12-11 THE WEB's RULE (tefUi.ts layout(): roomy = ≥ 820 × 640): the analyser only where the WINDOW has room — kept
    *  off phone-sized windows on purpose, so the RDS card is reached without scrolling (Stuart: "in phone mode the audio
    *  analysis needs to go like the web client"). The window decides, never the device: a narrowed Mac window drops it too. */
-  const winDim = useWindowDimensions();
-  const anaRoomy = winDim.width >= 820 && winDim.height >= 640;
   const cs = lay.cardScale;
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
   /** ★★ 12-11 the station card's shape (the web's .tefRdsSec): WIDE = readings left, logo + programme image stacked in a
@@ -1935,7 +1945,12 @@ export default function TunerScreen({ route, navigation }: Props) {
     const w = Math.max(0, scrollBox.w - padL - padR - 28);
     const wide = w >= 560;
     const logo = wide ? Math.round(Math.max(110, Math.min(200, w * 0.17))) : LOGO_BOX_COMPACT;
-    return { wide, logo, art: wide ? Math.round(logo * 0.85) : 96 };
+    /* ★★ 12-11 the web's column (tefUi .tefRdsSec): with an image the logo shrinks to ~60 % and the image (the full logo size)
+     *  sits under it. A wide card keeps that column's height reserved (colH), so the card — and the analyser above it — does
+     *  not jump as an image comes and goes. */
+    const art = wide ? logo : 96;
+    const logoArt = Math.round(logo * (wide ? 0.6 : 0.7));
+    return { wide, logo, art, logoArt, colH: logoArt + 8 + art };
   }, [scrollBox.w, padL, padR]);
 
   return (
@@ -2006,6 +2021,8 @@ export default function TunerScreen({ route, navigation }: Props) {
         onLayout={(e) => { const { width, height, y } = e.nativeEvent.layout;
           setScrollTop(y);
           setScrollBox(b => (b.w === width && b.h === height ? b : { w: width, h: height })); }}
+        onContentSizeChange={(_w, h) => { const m = { h: Math.round(h), ana: anaUsedRef.current };
+          setContentM((p) => (p.h === m.h && p.ana === m.ana ? p : m)); }}
         contentContainerStyle={{ paddingTop: 14, paddingBottom: 14 + deckReserve - tailCredit, paddingLeft: padL, paddingRight: padR, gap: 12 }}>
         {error && <Text style={styles.err}>{error}</Text>}
 
@@ -2071,7 +2088,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         <View style={{ marginLeft: chipInset, gap: 12 }}>
         {/* ★★ 12-10 THE HI-FI ANALYSER + L/R METERS (the web's, under the dial — Stuart: the vintage hi-fi IS the appeal; never
             shrunk): what you hear, palette coloured, on both FM screens */}
-        {connected && !paused && anaRoomy && <HifiAnalyser height={anaH} lut={anaLut} ink={lookRgb(look.dial) ?? dialInk ?? '0,230,0'} />}
+        {anaShown && <HifiAnalyser height={anaH} lut={anaLut} ink={lookRgb(look.dial) ?? dialInk ?? '0,230,0'} />}
         {/* ★★ 12-08 the snapshot's footnote: how old the DX scan is, or the time it was made once an hour old */}
         {/* ★ 12-10 the footnote is drawn inside the dial's strip now (the web's foot line) */}
 
@@ -2163,7 +2180,10 @@ export default function TunerScreen({ route, navigation }: Props) {
           // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
           //   ★★ 12-11 SIDE BY SIDE on a wide card too (were stacked): logo over art stood taller than the readings and pushed a
           //   14" Mac into scrolling (Stuart: "all the iPads are smaller") — now the pair is one logo high, two equal squares.
-          const logoSz = progArt ? (card.wide ? card.art : Math.round(card.logo * 0.7)) : card.logo;
+          // ★★★ 12-11 (later) STACKED AGAIN, AS THE WEB (Stuart: "the analyzer gets a shrink then the radioDNS image can come in
+          //   underneath the logo like it does on the web"): the logo shrinks and the programme image comes in under it; the
+          //   analyser flexes to what is left (anaFit), so the window still holds it all. A phone stacks too — it scrolls anyway.
+          const logoSz = progArt ? card.logoArt : card.logo;
           const logoEl = (
             <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
               {logo
@@ -2172,7 +2192,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             </View>
           );
           const media = (
-            <View style={styles.cardMediaRow}>
+            <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
               {logoEl}
               <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
             </View>
@@ -2636,6 +2656,7 @@ function makeStyles(t: ThemeTokens) {
     cardRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
     cardMain: { flex: 1, minWidth: 0 },
     cardMediaRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    cardMediaCol: { flexDirection: 'column', alignItems: 'flex-end', gap: 8 },
     idLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4 },
     idSide: { flex: 1, minWidth: 0, gap: 6, alignItems: 'flex-start' },
     idSideRight: { alignItems: 'flex-end' },
