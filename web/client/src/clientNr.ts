@@ -177,9 +177,10 @@ export class ClientNrEngine {
      *  and processing ourselves" — the TEF does its own processing first). The TEF keeps the 12-09 tuning (its figure as is).
      *  An SDR's sig.snr is the RF channel SNR, and FM's capture makes the audio far cleaner than that reads: on the Pi 500
      *  Radio 1 99.7 reads 7.8 dB and sounds good with NR off ("just a very slight crunch") — the old −4 put it at NR75 of 75.
-     *  So an SDR's figure is put on G's scale: 15 + 2.5·SNR — ≤ 1 dB (a buried station) full slider, 3 dB ≈ NR66, 6.5 dB
-     *  ≈ NR28, 7.8 dB (Radio 1) ≈ NR16, ≥ 9 dB none (G's big-signal fade); Heart (49) none. ONE RULE, TWO READERS. */
-    const fmTwo = two && (side.flags & NR_FLAG_SERVER_NOTCH) === 0, gSnr = (side.flags & NR_FLAG_CLIENT_FX) !== 0 ? side.snrDb : Math.min(60, 15 + 2.5 * Math.max(0, side.snrDb));
+     *  So an SDR's figure is put on G's scale, STEEP (Stuart, same evening: a barely-there station read ~4 dB and sat at NR57
+     *  — "should really be the full NR75"): ≤ 5 dB the whole slider, 6 dB ≈ NR62, 7 dB ≈ NR34, 7.8 dB (Radio 1) ≈ NR17 and
+     *  that light touch held to 30 dB, then G's big-signal fade to none by 40 dB; Heart (49) none. ONE RULE, TWO READERS. */
+    const fmTwo = two && (side.flags & NR_FLAG_SERVER_NOTCH) === 0, gSnr = (side.flags & NR_FLAG_CLIENT_FX) !== 0 ? side.snrDb : (side.snrDb <= 7.8 ? 17.5 + 5.9 * (side.snrDb - 5) : side.snrDb <= 30 ? 34 : Math.min(60, 34 + 0.4 * (side.snrDb - 30)));
     this.sideLive = -1;
     if (fmTwo) { if (plan.nr) this.sideLive = (this.ex.vnr_side as (...a: number[]) => number)(this.h, n, want.strength, want.auto ? 1 : 0, gSnr); }
     else if (two) { if (plan.nr) (this.ex.vnr_process_linked as (h: number, n: number) => void)(this.h, n); }
