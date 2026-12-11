@@ -1,5 +1,9 @@
 # DSC decode gain on the Air's RX888 (12-11)
 
+> **Superseded in part by docs/v12/DSC-FALSE.md (12-11):** the shipped receiver's wrong calls are now withheld by a strict
+> gate (Stuart: accuracy first). Under it GRAM + selfOk still add 15 calls on the Air (both periods together), and 0 wrong in
+> 105,145 held-out bench calls; the numbers below are before the gate.
+
 Stuart, 12-11: try the HFDL decode-gain lessons (docs/v12/HFDL-GAIN.md) on DSC first; NAVTEX is not touched. Branch
 `dsc-gain` (worktree `~/VibeSDR-dsc-gain`, off `air-1210` ea30e0056). Not pushed, nothing deployed.
 

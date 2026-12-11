@@ -52,13 +52,18 @@ requests/replies, unable to comply (with its reason), semi-automatic calls with 
 
 `scripts/test-dsc.sh` (bench `tools/dsc-bench`, 20 draws × 16 formats a point, ±30 ppm clock, random phase; SNR in 3 kHz):
 
-| condition | decoded | wrong calls shown |
+| condition (before 12-11's strict gate) | decoded | wrong calls shown (20 draws) |
 |---|---|---|
 | MF/HF −6 dB / −8 dB / −10 dB | 100 % / 94.7 % / 23 % | 0 |
 | MF/HF Rayleigh 0.5 Hz, 0 dB / −3 dB / −6 dB | 93 % / 76 % / 33 % | 0 |
 | VHF +6 dB / +3 dB / 0 dB | 100 % / 96 % / 5 % | 0 |
 
-0 wrong calls shown in 5,440 trials. **Noise:** 30 min each MF/HF and VHF → 0 calls (≈100 / ≈800 phasing syncs, all
+~~0 wrong calls shown in 5,440 trials.~~ **Corrected 12-11 (docs/v12/DSC-FALSE.md):** that was a 20-draw run. At 100 draws
+over 10 seeds (272,000 trials) this receiver showed **237 wrong calls** (1 in ~500 decodes), all at the edge: −10 dB AWGN,
+fades 0 to −12 dB, VHF 0 dB. 84 % came from the check character's correction and 16 % passed as received (two misreads
+cancelling in the XOR). The **strict gate** (rival confidence, MID plausibility, a confirmed end, an identical repeat)
+shows **0 wrong in 105,055** on held-out seeds. It withholds ~10 % of edge decodes and ~4 % of real calls (the Air, 12-11).
+**Noise:** 30 min each MF/HF and VHF → 0 calls (≈100 / ≈800 phasing syncs, all
 rejected at the phasing or the format specifier).
 
 **Real signals** — Stuart's UberSDR, 2026-10-26 07:32–09:32 UTC, all six HF DSC frequencies at once (12 h of audio):
@@ -118,7 +123,7 @@ to the in-page SHIPPING MAP on 11-02 (it failed on the base commit too), now che
 ## Tests
 
 - `vibeserver/test-dsc.cpp` (run-tests.sh): the code and ECC, every format's line on MF/HF and VHF, the strict reading, the
-  MID table, decode rate vs SNR (both senses, fading, 0 wrong), a faded DX or RX stream, 10 min of noise each → 0 calls,
+  MID table, decode rate vs SNR (both senses, fading, 0 wrong), the strict gate on the bench's edge draws (dsc-false-fix), a faded DX or RX stream, 10 min of noise each → 0 calls,
   a 12 kHz input, the real 8414.5 kHz recording word for word, the host (line, JSON, repeats), the gallery, the
   background table.
 - `scripts/test-server-dsc.mjs`: the real server on a fake rtl_tcp — MF/HF on 2185.8 USB, VHF ch 70 through the real NFM

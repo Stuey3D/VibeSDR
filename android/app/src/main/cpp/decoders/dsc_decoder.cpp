@@ -69,6 +69,9 @@ const int kEoss[] = { kEosAckRq, kEosAckBq, kEosOther };
 } // namespace
 
 int decodeWord(uint16_t w) { return T().word[w & 1023]; }
+#ifdef DSC_SOFT
+float wordScore(const float* w, int v) { return score(w, v); }
+#endif
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // The symbols' meanings
@@ -1254,6 +1257,145 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
                              gramInfo[0] = maxCost / eMean; gramInfo[1] = eccCopy ? 1.0f : 0.0f; }
         }
     }
+    /* ★★★ dsc-false-fix (Stuart 12-11: ZERO false decodes). On the bench the shipped receiver showed 83 WRONG calls in
+     *  81,600 (three seeds × 27,200, all at the decode edge): 70 of them a correction (one or two symbols, or only the
+     *  ECC), 13 passed as received (two misreads that cancel in the XOR). In every one the call shown was MORE likely than
+     *  the call sent under the soft evidence — no better search finds them; they must not be shown. What tells them:
+     *
+     *  1. THE NEAREST RIVALS, searched properly. The shipped gap compares the winner only with what its correction search
+     *     tried (six least-certain positions × four words) and most wrong calls had no runner-up there at all. Here the
+     *     winner is compared with every other valid call (passes the check and parse()) one data symbol + the ECC away,
+     *     two data symbols whose changes cancel in the XOR, two data symbols (each among its eight next-best words) + the
+     *     ECC, or three data symbols. Costs are LLRs, position by position: each position's signal (its soft bits against
+     *     the winner's word) over the call's noise — a fade weakens some positions, and one scale for the whole call was
+     *     overconfident exactly there. `rivalConf` = −log10 of the summed rival likelihoods.
+     *  2. An MMSI with no administration (a misread digit usually leaves a MID nobody holds): plausible().
+     *  3. A call with a telephone number (variable length) whose end the DX repeats do not both confirm: an early EOS.
+     *
+     *  Shown: passed as received with conf ≥ 7; a CORRECTION (symbols, or only the ECC, or GRAM) with conf ≥ 11; or the
+     *  identical call read again within 15 min. Calibrated on bench seeds 0–4, held out on seeds 5–14 — docs/v12/DSC-FALSE.md.
+     *  The soft evidence of one call cannot do better: in fades a misread can look as certain as a clean read. */
+    float rivalGap = -1, rivalConf = -1;
+    if (got && cfg_.strict && eMean > 0 && (int)call.symbols.size() == nPos) {
+        std::vector<int> W = call.symbols;
+        { int x = 0; for (int p = 0; p < nPos; ++p) x ^= W[(size_t)p]; W.push_back(x); }
+        const int e = nPos;
+        std::vector<std::array<float, 128>> S((size_t)nAll);
+        for (int p = 0; p < nAll; ++p) for (int v = 0; v < 128; ++v) S[(size_t)p][(size_t)v] = score(w[(size_t)p].data(), v);
+        {   /* LLR units, position by position. ★ The signal in each copy from its ENERGY above the noise, not from how well
+             *  the chosen word fits it: in a deep fade the best of 128 words always fits the noise somewhat, and a fitted
+             *  amplitude made faded positions look strong (bench: wrong calls shown at "conf" 4–6, all in fades). The noise
+             *  per soft bit: the median, over the copies, of their spread about the chosen word. */
+            auto copyOf = [&](int side, int m) -> const float* {
+                const auto& v = side ? c.rx : c.dx;
+                return (size_t)m < v.size() ? v[(size_t)m].data() : nullptr;
+            };
+            const int nM = nPos + 2;
+            std::vector<double> res, en((size_t)nM * 2, -1);
+            for (int side = 0; side < 2; ++side)
+                for (int m = 0; m < nM; ++m) {
+                    const float* x = copyOf(side, m);
+                    if (!x) continue;
+                    const int sym = m <= 1 ? W[0] : W[(size_t)(m - 1)];
+                    double mu = 0, e2 = 0; for (int k = 0; k < 10; ++k) { mu += x[k] * T().pm[sym][k]; e2 += (double)x[k] * x[k]; }
+                    mu /= 10; e2 /= 10;
+                    double r = 0; for (int k = 0; k < 10; ++k) { const double d = x[k] * T().pm[sym][k] - mu; r += d * d; }
+                    res.push_back(r / 10);
+                    en[(size_t)(side * nM + m)] = e2;
+                }
+            std::nth_element(res.begin(), res.begin() + (long)(res.size() / 2), res.end());
+            const double var = std::max(1e-12, res.empty() ? 1.0 : res[res.size() / 2]);
+            auto ampOf = [&](int side, int m) { const double e2 = en[(size_t)(side * nM + m)]; return e2 < 0 ? 0.0 : std::sqrt(std::max(0.0, e2 - var)); };
+            double aAll = 0; int nA = 0;
+            for (int side = 0; side < 2; ++side) for (int m = 2; m < nM; ++m) { aAll += ampOf(side, m); ++nA; }
+            aAll /= std::max(1, nA);
+            for (int p = 0; p < nAll; ++p) {
+                const int m = p + 1;
+                const bool own = p >= 1 && p != nPos - 1;            // data symbols and the ECC: their two copies
+                const double a = own ? ampOf(0, m) + ampOf(1, m) : 2 * aAll;
+                const float lam = (float)(a / var);                   // w = DX + RX: signal a, noise 2·var → 2a / (2·var)
+                for (int v = 0; v < 128; ++v) S[(size_t)p][(size_t)v] *= lam;
+            }
+        }
+        auto cst = [&](int p, int v) { return S[(size_t)p][(size_t)W[(size_t)p]] - S[(size_t)p][(size_t)v]; };
+        struct R { float cost; int p, a, q, b, r, c; };
+        std::vector<R> rs;
+        rs.reserve(1 << 16);
+        const int lo = 1, hi = nPos - 2;     // data positions (not the format specifier, not the EOS)
+        for (int p = lo; p <= hi; ++p)       // one data symbol + the ECC
+            for (int v = 0; v < 128; ++v) if (v != W[(size_t)p]) { const int ev = W[(size_t)e] ^ W[(size_t)p] ^ v; rs.push_back({ cst(p, v) + cst(e, ev), p, v, e, ev, -1, 0 }); }
+        for (int p = lo; p <= hi; ++p)       // two data symbols, the same change in the XOR
+            for (int q = p + 1; q <= hi; ++q)
+                for (int d = 1; d < 128; ++d) rs.push_back({ cst(p, W[(size_t)p] ^ d) + cst(q, W[(size_t)q] ^ d), p, W[(size_t)p] ^ d, q, W[(size_t)q] ^ d, -1, 0 });
+        {   // three changes: two data symbols among their eight next-best words + the ECC, or + a third data symbol
+            std::vector<std::array<int, 8>> alt8((size_t)nPos);
+            for (int p = lo; p <= hi; ++p) {
+                std::vector<std::pair<float, int>> cs;
+                for (int v = 0; v < 128; ++v) if (v != W[(size_t)p]) cs.push_back({ cst(p, v), v });
+                std::partial_sort(cs.begin(), cs.begin() + 8, cs.end());
+                for (int i = 0; i < 8; ++i) alt8[(size_t)p][(size_t)i] = cs[(size_t)i].second;
+            }
+            std::vector<R> r3;
+            for (int p = lo; p <= hi; ++p)
+                for (int q = p + 1; q <= hi; ++q)
+                    for (int i = 0; i < 8; ++i)
+                        for (int j = 0; j < 8; ++j) {
+                            const int a = alt8[(size_t)p][(size_t)i], b = alt8[(size_t)q][(size_t)j];
+                            const int dd = W[(size_t)p] ^ a ^ W[(size_t)q] ^ b;
+                            if (!dd) continue;
+                            const float c2 = cst(p, a) + cst(q, b);
+                            r3.push_back({ c2 + cst(e, W[(size_t)e] ^ dd), p, a, q, b, e, W[(size_t)e] ^ dd });
+                            for (int r = lo; r <= hi; ++r) if (r != p && r != q) r3.push_back({ c2 + cst(r, W[(size_t)r] ^ dd), p, a, q, b, r, W[(size_t)r] ^ dd });
+                        }
+            const size_t K3 = std::min<size_t>(512, r3.size());
+            std::partial_sort(r3.begin(), r3.begin() + (long)K3, r3.end(), [](const R& x, const R& y) { return x.cost < y.cost; });
+            rs.insert(rs.end(), r3.begin(), r3.begin() + (long)K3);
+        }
+        const size_t K = std::min<size_t>(1024, rs.size());
+        std::partial_sort(rs.begin(), rs.begin() + (long)K, rs.end(), [](const R& x, const R& y) { return x.cost < y.cost; });
+        double pErr = 0;
+        for (size_t i = 0; i < K; ++i) {
+            if (rs[i].cost > 30) break;
+            std::vector<int> b(W.begin(), W.begin() + nPos);
+            b[(size_t)rs[i].p] = rs[i].a;
+            if (rs[i].q < nPos) b[(size_t)rs[i].q] = rs[i].b;
+            if (rs[i].r >= 0 && rs[i].r < nPos) b[(size_t)rs[i].r] = rs[i].c;
+            Call tmp;
+            if (!parse(b, tmp)) continue;
+            if (rivalGap < 0) rivalGap = rs[i].cost;
+            pErr += std::exp(-(double)rs[i].cost);
+        }
+        rivalConf = pErr > 0 ? (float)-std::log10(pErr) : 9.0f;
+    }
+    bool withheldHere = false, repeatHere = false;
+    if (got && cfg_.strict) {
+        const bool changed = call.check == Call::Check::Corrected || c1 > 0.0f || gramCall;
+        bool ok = rivalConf >= (changed ? 11.0f : 7.0f);
+        if (!plausible(call)) ok = false;
+        if (!call.number.empty() && endEvidence < 2) ok = false;
+        /* ★★ HEARD AGAIN: a withheld call is shown when the IDENTICAL call (every symbol) was read within 15 minutes — a
+         *  second, independent reception; noise does not misread two transmissions into the same wrong call. DSC stations
+         *  repeat: an unanswered test call is sent again, an acknowledgement three times, a distress alert five. */
+        const int64_t win = (int64_t)(900 * fd_);
+        if (plausible(call)) {
+            bool again = false;
+            for (const Heard& h : heard_) if (c.T0 - h.t <= win && h.syms == call.symbols) { again = true; break; }
+            if (!ok && again) { ok = true; repeatHere = true; }
+        }
+        heard_.erase(std::remove_if(heard_.begin(), heard_.end(), [&](const Heard& h) { return c.T0 - h.t > win; }), heard_.end());
+        if (heard_.size() < 256) heard_.push_back({ call.symbols, c.T0 });
+        if (!ok) {
+            ++st_.withheld;
+#ifdef DSC_DIAG
+            std::fprintf(stderr, "DIAG withheld conf=%.2f doubt=%d changed=%d %s\n", rivalConf, weak, changed ? 1 : 0, describe(call).c_str());
+#endif
+#ifdef DSC_SOFT
+            withheldHere = true;   // ★ the bench: shown anyway, marked, so one run measures the shipped receiver and the fix
+#else
+            c.dead = true; c.why = 8; return true;
+#endif
+        }
+    }
     if (!got && endEvidence < 2) return false;    // ★ no check passed and the DX repeats do not both say "it ended here": read on
     /* ★★ A call whose check character fails and that cannot be put right is NOT shown — not even marked: on the bench
      *  such calls were wrong more often than right (131 of 213), i.e. the marking would only have been noise. The
@@ -1269,6 +1411,15 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
     call.fixCost = eMean > 0 && found ? c1 / eMean : 0;
     call.fixGap = c2 >= 0 && eMean > 0 ? (c2 - c1) / eMean : -1;
     call.doubt = weak;
+    call.rival = rivalGap;
+    call.rivalConf = rivalConf;
+    call.withheld = withheldHere;
+    call.repeatConfirmed = repeatHere;
+    call.implausible = !plausible(call);
+    call.endEvidence = endEvidence;
+#ifdef DSC_SOFT
+    call.soft = w;
+#endif
     if (gramCall) { call.fixCost = gramInfo[0]; call.fixGap = gramInfo[1] > 0 ? -3.0f : -2.0f; }   // ★ the bench's marker: −2 / −3 = GRAM (−3: a copy confirms the ECC)
     for (int p = 1; p < nPos; ++p) {
         const size_t m = (size_t)p + 1;
@@ -1296,6 +1447,19 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
 /** ★ The adopted levers (docs/v12/DSC-GAIN.md): GRAM, gated — at most 8 symbols changed, and the ECC either confirmed by
  *  one of its own copies or no more than 5 positions in doubt (the bench's two wrong GRAM calls had 7 and 12); and
  *  SELF-CALLS shown when clean (OpenWebRX+'s decoder read the same ones off the same IQ — real transmissions). */
+/** ★ dsc-false-fix: every MMSI a call names belongs to an administration — a MID in the ITU table (ship, coast
+ *  station, group, SAR aircraft, handheld, parent craft, AtoN) or one of the AIS beacons that carry none (970 SART,
+ *  972 MOB, 974 EPIRB). A misread digit usually leaves a MID no administration holds. */
+static bool mmsiPlausible(const std::string& d9) {
+    if (d9.empty() || d9 == "999999999") return true;   // ★ all nines: what ships put for "unknown" (the Air, 8414.5 kHz, 12-11)
+    int m = -1;
+    const mid::Kind k = mid::kindOf(d9, m);
+    if (k == mid::Kind::Unknown) return false;
+    if (m < 0) return true;
+    return mid::find(m) != nullptr;
+}
+bool plausible(const Call& c) { return mmsiPlausible(c.address) && mmsiPlausible(c.self) && mmsiPlausible(c.distressId); }
+
 RxGain gain() { RxGain g; g.on = true; g.gram = 8; g.gramEccCopy = true; g.gramDoubt = 5; g.selfOk = true; return g; }
 bool setGain(RxGain& g, const std::string& kv) {
     const size_t e = kv.find('=');

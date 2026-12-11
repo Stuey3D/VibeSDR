@@ -5,9 +5,11 @@
 // The recording is brought to the server's decoder tap (vibe_hf_iq.h): the assigned frequency +1700 Hz so the tones sit at
 // +1615 / +1785 Hz, ±3.2 kHz flat, 12 kS/s analytic audio — then dsc::Receiver::processIq, exactly as the server feeds it.
 // One line per call on stdout (tab separated): file, seconds into the file, unix time, check, corrected, quality, fixCost,
-// fixGap, doubt, symbols (space separated), readable line. Stats per file on stderr.
+// fixGap, doubt, self, address, symbols (space separated), readable line, rival (LLR), rivalConf, implausible,
+// endEvidence. Stats per file on stderr.
 //
-// Options:  --gain             dsc::gain() (the new levers); default = the shipped receiver (dsc::RxConfig{})
+// Options:  --gain             dsc::gain() (the new levers); default = dsc::RxConfig{} (the receiver as it is now: strict)
+//           --shipped          the strict gate off (dsc-false-fix): the receiver as shipped before 12-11
 //           --set k=v          one lever by name (see dsc::RxGain), repeatable
 //           --skip S --len S   a window of each file, in seconds
 //           --off Hz           the DSC channel this far from the recording's centre (a wide recording; rate from its .json)
@@ -67,6 +69,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--gain") cfg.gain = gain();
+        else if (a == "--shipped") cfg.strict = false;   // ★ dsc-false-fix off: the 12-11 receiver
         else if (a == "--set" && i + 1 < argc) { if (!setGain(cfg.gain, argv[++i])) { std::fprintf(stderr, "unknown lever %s\n", argv[i]); return 2; } }
         else if (a == "--skip" && i + 1 < argc) skip = std::atof(argv[++i]);
         else if (a == "--len" && i + 1 < argc) len = std::atof(argv[++i]);
@@ -91,8 +94,8 @@ int main(int argc, char** argv) {
         rx.onCall = [&](const Call& c) {
             const double at = offS + outN / 12000.0;
             std::string s; for (size_t k = 0; k < c.symbols.size(); ++k) s += (k ? " " : "") + std::to_string(c.symbols[k]);
-            std::printf("%s\t%.1f\t%.1f\t%.1f\t%d\t%d\t%.3f\t%.3f\t%.3f\t%d\t%s\t%s\t%s\t%s\n", base.c_str(), at, t0 + at, khz,
-                        (int)c.check, c.corrected, c.quality, c.fixCost, c.fixGap, c.doubt, c.self.c_str(), c.address.c_str(), s.c_str(), describe(c).c_str());
+            std::printf("%s\t%.1f\t%.1f\t%.1f\t%d\t%d\t%.3f\t%.3f\t%.3f\t%d\t%s\t%s\t%s\t%s\t%.3f\t%.2f\t%d\t%d\t%d\n", base.c_str(), at, t0 + at, khz,
+                        (int)c.check, c.corrected, c.quality, c.fixCost, c.fixGap, c.doubt, c.self.c_str(), c.address.c_str(), s.c_str(), describe(c).c_str(), c.rival, c.rivalConf, (int)c.implausible, c.endEvidence, (int)c.repeatConfirmed);
             std::fflush(stdout);
         };
         // ── the tap: ×e^{+j2π·1700·t/48000}, 48-tap ±3.2 kHz lowpass, ÷4
@@ -141,8 +144,8 @@ int main(int argc, char** argv) {
         std::vector<cf> z(12000, cf(0, 0)); rx.processIq(z.data(), (int)z.size());
         audioS += done / R;
         const auto& st = rx.stats();
-        std::fprintf(stderr, "%s\t%.0f s\tsyncs %lu false %lu calls %lu corrected %lu failed %lu inverted %lu rescued %lu\n", base.c_str(), done / R,
-                     st.syncs, st.falseSyncs, st.calls, st.corrected, st.failed, st.inverted, st.rescued);
+        std::fprintf(stderr, "%s\t%.0f s\tsyncs %lu false %lu calls %lu corrected %lu failed %lu inverted %lu rescued %lu withheld %lu\n", base.c_str(), done / R,
+                     st.syncs, st.falseSyncs, st.calls, st.corrected, st.failed, st.inverted, st.rescued, st.withheld);
     }
     std::fprintf(stderr, "CPU (receiver only): %.4f %% of a core over %.0f s\n", audioS > 0 ? 100 * cpuS / audioS : 0, audioS);
     return 0;
