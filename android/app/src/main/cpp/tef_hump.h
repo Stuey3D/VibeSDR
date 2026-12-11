@@ -10,11 +10,11 @@
 //     and SMOOTH (no step between neighbours over kSmoothDb), at least kSpanKhz wide. Real stations never make one:
 //     each is a ~200 kHz peak, and a band full of them reads as a saw (steps of 10–40 dB), never a smooth slope.
 //     The TEF's odd lone low reading (a channel ≥ kGlitchDb under both neighbours — every few channels in the snapshot,
-//     -5 dBf in the middle of a 15 dBf hump) does not break a run.
+//     -5 dBf in the middle of a 15 dBf hump) does not break a run, nor does a pair of them.
 //  2. A catch ON a hump is discarded unless it STICKS OUT: kStandOutDb over the hump around it, 200–350 kHz either side
 //     (outside a real station's own ±150 kHz footprint, inside a hump's slow slope). The catch's own reading is left out
 //     when the hump is found, so a station on a hump cannot hide the hump under itself.
-//  3. Applied to every catch the RDS does not name: no RDS at all, or a PI with no whole PS (the noise's one-off PIs).
+//  3. Only outside 87.5–108 MHz (kMainLoKhz). Applied to every catch the RDS does not name: no RDS at all, or a PI with no whole PS (the noise's one-off PIs).
 //     A station with a whole PS is never touched (it named itself; the hump cannot).
 // Measured on the rig's live log and snapshot (12-11): of the 168 entries in 65.8–70 and 77.5–82.5 MHz, 166 are discarded
 // by this rule; nothing with RDS and a PS anywhere, and nothing in 87.5–108 MHz (Radio LaB 97.1 included), is touched.
@@ -30,10 +30,16 @@ namespace tefhump {
 
 constexpr double kGlitchDb = 4.0;      ///< a lone reading this far under both neighbours is the tuner's glitch, not a gap (the rig: -5.8 among -0.5 / -1.1)
 constexpr double kRiseDb = 4.0;        ///< ELEVATED: this far over the range's quiet floor
-constexpr double kSmoothDb = 3.0;      ///< SMOOTH: no step between neighbouring channels over this
+constexpr double kSmoothDb = 4.0;      ///< SMOOTH: no step between neighbouring channels over this (12-11 18:19: 3.0 split the
+                                       ///<   OIRT hump at a 3.5 dB jitter step and four catches got through)
 constexpr int    kSpanKhz = 500;       ///< a smooth elevated run this wide is a hump (a station's peak is ~200 kHz)
 constexpr double kStandOutDb = 6.0;    ///< a catch on a hump must stand this far over the hump around it
 constexpr int    kRingInKhz = 200, kRingOutKhz = 350;   ///< "around it": outside its own footprint, inside the hump's slope
+/** ★★★ 12-11 18:30 NOT IN 87.5–108 MHz. The humps are out of band (66–68, 78.5–81.5 MHz); in the broadcast band a dense
+ *  run of real stations on the 100 kHz raster can read as smooth — on the rig the 104.5–107.5 MHz cluster did, and the
+ *  rule dropped 106.4 / 106.5 / 106.6 at 25–30 dBf (each with its own PI) and 106.8. There the weak path's own checks
+ *  (skirt, symmetry, the hop, the lines) judge a no-RDS catch, as before. */
+constexpr int    kMainLoKhz = 87500, kMainHiKhz = 108000;
 
 /** ★ The TEF's lone low reading: `x` this far under BOTH its neighbours. Never a gap in a hump, never a channel's floor. */
 inline bool loneLow(double prev, double x, double next) { return x <= std::min(prev, next) - kGlitchDb; }
@@ -70,6 +76,7 @@ struct Verdict {
 inline Verdict judge(const std::map<int, double>& lv, int stepKhz, int khz, double dbf) {
     Verdict v;
     if (stepKhz <= 0 || !std::isfinite(dbf)) return v;
+    if (khz >= kMainLoKhz && khz <= kMainHiKhz) return v;   // ★★★ never in the broadcast band (see kMainLoKhz)
     std::vector<std::pair<int, double>> r;   // the others, in order
     r.reserve(lv.size());
     for (const auto& kv : lv) if (kv.first != khz && std::isfinite(kv.second)) r.push_back(kv);
@@ -80,6 +87,12 @@ inline Verdict judge(const std::map<int, double>& lv, int stepKhz, int khz, doub
     for (size_t i = 1; i + 1 < r.size(); ++i) {
         const double a = r[i - 1].second, b = r[i + 1].second;
         if (r[i + 1].first - r[i - 1].first <= 3 * stepKhz && loneLow(a, r[i].second, b)) c[i] = (a + b) / 2;
+    }
+    // …and a PAIR of them, which is what a lone low pair looks like once the catch between them is left out (12-11 18:19:
+    // 66.53 0.5 · [66.56 the catch] · 66.59 0.2 among 17–19 dBf — two lows side by side, neither "lone", the hump split)
+    for (size_t i = 1; i + 2 < r.size(); ++i) {
+        const double a = r[i - 1].second, b = r[i + 2].second, lo = std::min(a, b) - kGlitchDb;
+        if (r[i + 2].first - r[i - 1].first <= 4 * stepKhz && r[i].second <= lo && r[i + 1].second <= lo) c[i] = c[i + 1] = (a + b) / 2;
     }
     const double floor = pct(c, 0.2);
     // 2. the smooth elevated run through the catch's place (bridging the catch's own gap)

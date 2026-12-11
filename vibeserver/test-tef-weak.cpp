@@ -108,6 +108,21 @@ int main() {
         }
         CHECK(oldPass > W / 2, "tilted hiss passes the band test alone (%d of %d windows) — the bug", oldPass, W);
         CHECK(newPass == 0 && maxLines < kLineBins / 3, "…and the lines test never: %d of %d programme, at most %d lines (needs %d)", newPass, W, maxLines, kLineBins);
+        // ★★★ 18:40 …and a WHISTLE on it (the rig's 70.10 MHz: a 2.56 kHz beat, fading in and out) — lines, but one pitch
+        int toneLines = 0, toneProg = 0, maxPitches = 0;
+        for (int w = 0; w < 20; ++w) {
+            auto z = hiss(3.0, -32, false);
+            Biquad l1 = Biquad::lp(2200, FS), l2 = Biquad::lp(2200, FS);
+            for (auto& v : z) v = (float)l2.run(l1.run(v));
+            for (size_t i = 0; i < z.size(); ++i) {
+                const double t = (double)i / FS, fade = 0.5 + 0.5 * std::sin(2 * M_PI * 0.4 * t + w);
+                z[i] += (float)(0.004 * fade * std::sin(2 * M_PI * 2555.0 * t));
+            }
+            const Programme p = programmeIn(z, FS);
+            toneLines = std::max(toneLines, p.lines); maxPitches = std::max(maxPitches, p.pitches); toneProg += p.programme;
+        }
+        CHECK(toneLines >= kLineBins, "a whistle in the hiss makes lines (%d — the sum alone would pass it)", toneLines);
+        CHECK(toneProg == 0 && maxPitches < kLinePitches, "…at one pitch, so never programme: %d of 20, at most %d pitches (needs %d)", toneProg, maxPitches, kLinePitches);
         // speech buried in that hiss still passes
         auto y = hiss(3.0, -32, false);
         { Biquad l1 = Biquad::lp(2200, FS), l2 = Biquad::lp(2200, FS); for (auto& v : y) v = (float)l2.run(l1.run(v)); }

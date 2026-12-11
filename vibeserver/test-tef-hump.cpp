@@ -52,6 +52,24 @@ int main() {
         w[80000] += 5;
         CHECK(!judge(w, 50, 80000, w[80000]).reject(), "an 8 dB spike on the hump is kept");
     }
+    {   // ★★★ 12-11 18:30 the rig's 104.5–107.5 MHz cluster read smooth on the 100 kHz raster: never judged in 87.5–108
+        auto m = band(87500, 108000, 100, 1.0); hump(m, 104500, 107500, 24);
+        CHECK(!judge(m, 100, 106500, 25.2).onHump && !judge(m, 100, 106800, 16.3).onHump, "a smooth run in 87.5–108 MHz is never a hump");
+        auto o = band(76000, 87500, 50, 1.0); hump(o, 78500, 81500, 14);
+        CHECK(judge(o, 50, 80000, 14).reject(), "…the same run out of band is");
+    }
+    {   // ★★★ 12-11 18:19 the OIRT hump on the rig: a 3.5 dB jitter step, and a PAIR of lows once the catch is left out
+        std::map<int, double> m;
+        const double lv[] = { -9.1, 8.8, 9.6, 10.6, 9.9, 10.2, -2.5, 11.4, 11.4, 12.3, -2.1, 10.1, 13.6, 13.4, 12.1, 13.2, 11.3, 13.5,
+                              14.4, 16.0, 17.2, 15.6, 16.2, 17.2, 0.5, 18.2, 0.2, 19.0, 20.8, 20.8, 0.7, 21.0, 21.0, 0.3, 19.4,
+                              19.1, 19.7, 0.4, 18.6, 16.9, 17.3, -0.9, 17.3, 14.0, 16.9, 15.3, 14.8, 15.3, 13.0, 13.4, 13.4 };
+        for (size_t i = 0; i < sizeof lv / sizeof *lv; ++i) m[65810 + 30 * (int)i] = lv[i];
+        for (int k = 66900; k <= 69000; k += 30) if (!m.count(k)) m[k] = 9.0;   // the hump's far slope
+        for (int k = 69030; k <= 74000; k += 30) m[k] = -0.5;                    // the quiet floor beyond
+        CHECK(judge(m, 30, 65960, 10.2).reject() && judge(m, 30, 66050, 11.4).reject() && judge(m, 30, 66080, 12.3).reject(),
+              "65.96 / 66.05 / 66.08 on the hump's jittery foot: discarded");
+        CHECK(judge(m, 30, 66560, 18.2).reject(), "66.56 between two low readings: discarded");
+    }
     {   // a dense main band of real stations (a saw): never a hump
         auto m = band(87500, 108000, 100, 1.0);
         const int st[] = { 88600, 88900, 89500, 90100, 90500, 90800, 91100, 91300, 92300, 92700, 93000, 93300, 93500, 93900, 94500 };
