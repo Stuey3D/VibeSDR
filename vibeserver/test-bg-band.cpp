@@ -466,10 +466,9 @@ static void cwRttyChips() {
     }
     rp.flushNow();
     std::string d; { std::lock_guard<std::mutex> lk(um); d = dgrams; }
-    ok(d.find("G4CWX") != std::string::npos && d.find(std::string("\x02" "CW", 3)) != std::string::npos,
-       "PSK Reporter: G4CWX sent with ADIF mode \"CW\"");
-    ok(d.find("G4RTY") != std::string::npos && d.find(std::string("\x04" "RTTY", 5)) != std::string::npos,
-       "PSK Reporter: G4RTY sent with ADIF mode \"RTTY\"");
+    // ★★★ 12-11 DIGITAL ONLY (PSK Reporter flagged b103; ec581faf8): the band's CW and RTTY spots are shown, never sent
+    ok(d.find("G4CWX") == std::string::npos, "PSK Reporter: G4CWX (CW) NOT sent (12-11: no mode without error correction)");
+    ok(d.find("G4RTY") == std::string::npos, "PSK Reporter: G4RTY (RTTY) NOT sent (12-11)");
     ok(d.find("G4PSK") != std::string::npos && d.find(std::string("\x05" "PSK63", 6)) != std::string::npos,
        "PSK Reporter: G4PSK sent with mode \"PSK63\"");
     bool chipsLine = false;

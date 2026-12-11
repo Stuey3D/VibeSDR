@@ -207,7 +207,8 @@ static void endToEnd() {
     ok(body.find("2 from 2 stations") != std::string::npos && body.find("England") != std::string::npos && body.find("Germany") != std::string::npos,
        "both stations heard — G4ABC (England, normal) and DL1XYZ (Germany, reverse)");
     std::printf("%s\n", body.substr(0, 800).c_str());
-    ok(spotreport::Reporter::shared().pendingCount() >= 2, "their spots reached PSK Reporter as RTTY (" + std::to_string(spotreport::Reporter::shared().pendingCount()) + " waiting for the batch)");
+    // ★★★ 12-11 DIGITAL ONLY (PSK Reporter flagged b103; ec581faf8): RTTY has no error correction — shown, never reported
+    ok(spotreport::Reporter::shared().pendingCount() == 0, "12-11: their RTTY spots are NOT queued for PSK Reporter (" + std::to_string(spotreport::Reporter::shared().pendingCount()) + " waiting)");
     rc.on = false; spotreport::Reporter::shared().configure(rc);
 }
 

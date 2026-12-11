@@ -395,8 +395,9 @@ static void hostPath() {
         bool tapOk = false; { std::lock_guard<std::mutex> lk(tap->m); for (size_t i = 0; i < tap->calls.size(); ++i) tapOk |= tap->calls[i] == "G4ABC" && std::fabs(tap->rf[i] - (centre - 9000)) < 20; }
         ok(tapOk, "host: the gallery's summary tap hears G4ABC at its RF");
         ok(list.find("\"workers\":2") != std::string::npos, "host: the owner's worker count (2) is used");
-        ok(vibe::spotreport::Reporter::shared().pendingCount() >= 1, "host: its spots reached PSK Reporter (ADIF RTTY) — "
-           + std::to_string(vibe::spotreport::Reporter::shared().pendingCount()) + " waiting for the batch");
+        // ★★★ 12-11 DIGITAL ONLY (PSK Reporter flagged b103; ec581faf8): RTTY spots are shown, never reported
+        ok(vibe::spotreport::Reporter::shared().pendingCount() == 0, "host: 12-11 its RTTY spots are NOT queued for PSK Reporter — "
+           + std::to_string(vibe::spotreport::Reporter::shared().pendingCount()) + " waiting");
         h.stop();
         ok(DecoderHost::skimmersRunning().load() == before && !h.wantsIq(), "host: stopped — no longer counted, no IQ wanted");
     }

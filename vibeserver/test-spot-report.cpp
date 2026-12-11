@@ -304,8 +304,11 @@ int main() {
               "receiverNameOk = the page's pskrWhy rule (3–20, a letter)");
         // ★ V12 beta90: an RTTY skimmer spot (the shape vibe_decoder_host.h noteReporter_ sends) — kept on, dropped off
         c.call = "G4ABC"; c.on = true; rp.configure(c);
+        // ★★★ 12-11 digital only (ec581faf8): the RTTY skimmer's spot is never queued; a QPSK31 one (FEC) is
         Spot rt; rt.mode = "RTTY"; rt.call = "DL1XYZ"; rt.snr = 14; rt.rfHz = 7043000; rt.slotUtc = now; rp.note(rt);
-        CHECK(rp.pendingCount() == 1, "an RTTY skimmer spot reaches the reporter when it is on");
+        CHECK(rp.pendingCount() == 0, "12-11: an RTTY skimmer spot is NOT queued (no error correction), even with reporting on");
+        rt.mode = "QPSK31"; rp.note(rt);
+        CHECK(rp.pendingCount() == 1, "…a QPSK31 spot (error-corrected) reaches the reporter when it is on");
         c.on = false; rp.configure(c); Spot rt2 = rt; rt2.call = "G4XYZ"; rp.note(rt2);
         CHECK(rp.pendingCount() == 0, "…and not when it is off");
     }
@@ -483,11 +486,13 @@ int main() {
     CHECK(wsprCallOf("m0xyz", "Stuey3D-VibeSDR") == "M0XYZ" && wsprCallOf("NOTACALL", "G4ABC").empty(), "its own callsign wins; a bad one sends nothing");
     CHECK(cleanHeardCall("g4abc") == "G4ABC" && cleanHeardCall("G4ABC-") == "G4ABC" && plausibleCall(cleanHeardCall("g4abc")), "a heard call is upper-cased and cut to A–Z 0–9 /");
     CHECK(adifMode("ft8") == "FT8" && adifMode("Q65-60A") == "Q65" && adifMode("FST4W-120") == "FST4W" && adifMode("MFSK8").empty(), "ADIF mode names; a name we never send is empty");
-    CHECK(adifMode("FT2") == "FT2" && adifMode("ft2") == "FT2" && adifMode("JTTY") == "JTTY" && adifMode("jtty") == "JTTY",
-          "b100: FT2 and JTTY are sent under the names PSK Reporter already files them under");
-    CHECK(adifMode("CW") == "CW" && adifMode("cw") == "CW", "CW is reported as ADIF CW (beta90: CW skimmer spots go to PSK Reporter)");
-    CHECK(adifMode("RTTY") == "RTTY" && adifMode("rtty") == "RTTY", "RTTY is reported as ADIF RTTY (beta90: RTTY skimmer spots go to PSK Reporter)");
-    CHECK(adifMode("BPSK31") == "PSK31" && adifMode("BPSK63") == "PSK63", "the PSK skimmer's BPSK31 / BPSK63 are PSK Reporter's PSK31 / PSK63");
+    CHECK(adifMode("FT2") == "FT2" && adifMode("ft2") == "FT2", "b100: FT2 is sent under the name PSK Reporter already files it under");
+    // ★★★ 12-11 DIGITAL ONLY (PSK Reporter flagged b103; 5d33fe283, ec581faf8, 4f67a8bf1): no mode without error correction
+    CHECK(adifMode("JTTY").empty() && adifMode("jtty").empty(), "12-11: JTTY is never sent (MadPsy)");
+    CHECK(adifMode("CW").empty() && adifMode("cw").empty(), "12-11: CW is never sent (the skimmer's busts repeated)");
+    CHECK(adifMode("RTTY").empty() && adifMode("rtty").empty(), "12-11: RTTY is never sent (no error correction)");
+    CHECK(adifMode("BPSK31").empty() && adifMode("BPSK63").empty() && adifMode("BPSK125").empty(), "12-11: the PSK skimmer's BPSK is never sent (no error correction)");
+    CHECK(adifMode("QPSK31") == "QPSK31" && adifMode("QPSK63") == "QPSK63", "…QPSK (convolutional code) still is");
     CHECK(cleanGrid("io91wm") == "IO91wm" && cleanGrid("RR73").empty() && cleanGrid("-12").empty() && cleanGrid("ZZ99").empty(), "grids: AA00aa only, never a report");
     CHECK(gridOf(51.5, -0.12) == "IO91wm", "grid from a position (London)");
     CHECK(plausibleCall("G4ABC") && plausibleCall("EA8/DF4UE") && !plausibleCall("CQ") && !plausibleCall("12345") && !plausibleCall("/G4ABC"), "callsign shape");
@@ -571,11 +576,11 @@ int main() {
             spots("FT8", 10, 7074500); rp.flushNow();
             CHECK(rp.rateJson().find("\"total\":2.0,\"modes\":{\"FT8\":2.0}") != std::string::npos, "one batch: its reports over five minutes (10 → 2.0/min)");
             t += 300; spots("FT8", 20, 7074500); rp.flushNow();
-            t += 300; spots("FT8", 10, 14074500); spots("CW", 5, 7020000); rp.flushNow();
-            CHECK(rp.rateJson().find("\"total\":3.5,\"modes\":{\"CW\":0.5,\"FT8\":3.0}") != std::string::npos,
-                  "three batches: the reports after the first over the ten minutes they span (FT8 30 → 3.0/min, CW 5 → 0.5)");
+            t += 300; spots("FT8", 10, 14074500); spots("JS8", 5, 7078000); rp.flushNow();   // ★ 12-11 JS8, not CW (CW is never sent)
+            CHECK(rp.rateJson().find("\"total\":3.5,\"modes\":{\"FT8\":3.0,\"JS8\":0.5}") != std::string::npos,
+                  "three batches: the reports after the first over the ten minutes they span (FT8 30 → 3.0/min, JS8 5 → 0.5)");
             t += 300; rp.flushNow();
-            CHECK(rp.rateJson().find("\"FT8\":2.0") != std::string::npos && rp.rateJson().find("\"CW\":0.3") != std::string::npos, "an empty batch counts as 0 sent (the rate falls)");
+            CHECK(rp.rateJson().find("\"FT8\":2.0") != std::string::npos && rp.rateJson().find("\"JS8\":0.3") != std::string::npos, "an empty batch counts as 0 sent (the rate falls)");
             t += 30 * 60;
             CHECK(rp.rateJson().find("\"total\":0.0") != std::string::npos, "nothing in the last 20 minutes: 0");
             c.on = false; rp.configure(c);

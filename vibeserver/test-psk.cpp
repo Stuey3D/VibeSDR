@@ -224,9 +224,10 @@ int main() {
         ok(digi::spotModeOf("BPSK31") == "PSK31" && digi::spotModeOf("BPSK125") == "PSK125" && digi::spotModeOf("QPSK63") == "QPSK63"
            && digi::es0To2500Db("BPSK125") == 13.0f && digi::es0To2500Db("QPSK63") == 16.0f && digi::es0To2500Db("QPSK31") == 19.0f,
            "Band's spot modes PSK31 / PSK125 / QPSK63, and each one's Es/N0 → 2500 Hz (19 / 16 / 13 dB)");
-        ok(vibe::spotreport::adifMode("BPSK125") == "PSK125" && vibe::spotreport::adifMode("QPSK31") == "QPSK31" && vibe::spotreport::adifMode("QPSK63") == "QPSK63"
-           && vibe::spotreport::adifMode("PSK125") == "PSK125" && vibe::spotreport::adifMode("BPSK63") == "PSK63",
-           "PSK Reporter gets the ADIF names: PSK125, QPSK31, QPSK63 (and PSK63 as before)");
+        // ★★★ 12-11 DIGITAL ONLY (PSK Reporter flagged b103; ec581faf8): BPSK has no error correction — never sent; QPSK is
+        ok(vibe::spotreport::adifMode("BPSK125").empty() && vibe::spotreport::adifMode("PSK125").empty() && vibe::spotreport::adifMode("BPSK63").empty()
+           && vibe::spotreport::adifMode("QPSK31") == "QPSK31" && vibe::spotreport::adifMode("QPSK63") == "QPSK63",
+           "PSK Reporter (12-11): QPSK31 / QPSK63 sent under their ADIF names; BPSK63 / PSK125 never sent");
     }
     // ── ★★ V12 beta91: A STRONG STATION IS ONE CHANNEL, ONE SPOT, AT ITS FREQUENCY AND ITS LEVEL (Stuart: "no duplicate
     //    channels/spots for one station at any SNR"). +20–30 dB used to walk the channel ±2 Hz (the FLL's weight grew with
