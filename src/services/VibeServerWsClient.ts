@@ -3558,7 +3558,15 @@ export abstract class VibeServerWsClient {
       }
       // ★★ V12 auto-PPM (vibe_afc.h): what the server's automatic frequency correction is doing. Absent = an older server.
       this.callbacks.onAfc?.(msg.afc && typeof msg.afc === 'object' ? { ...(msg.afc as AfcState), receivedAt: Date.now() } : null);
-      if (msg.lockedCentre !== undefined) this.lockedCentreHz = Number(msg.lockedCentre) > 0 ? Number(msg.lockedCentre) : 0;   // ★★ fitLocked
+      if (msg.lockedCentre !== undefined) {
+        const was = this.lockedCentreHz;
+        this.lockedCentreHz = Number(msg.lockedCentre) > 0 ? Number(msg.lockedCentre) : 0;   // ★★ fitLocked
+        // ★★ 12-11 the view applied on connect came BEFORE this — fit it now that the lock is known (the web's setLockedCentre)
+        if (this.lockedCentreHz !== was && this.lockedCentreHz > 0) {
+          const v = this.getView();
+          if (v.binBandwidth > 0 && v.centerHz > 0 && Math.abs(this.fitLocked(v.centerHz, v.binBandwidth) - v.centerHz) > 1) this.zoom(v.centerHz, v.binBandwidth);
+        }
+      }
       if (msg.rfCentre !== undefined || msg.lockedCentre !== undefined)
         this.callbacks.onRfCentre?.(Number(msg.rfCentre) || 0, Number(msg.lockedCentre) || 0);
       // ★ V12 beta25: the DC spike's place (absent = none to show). See the `dc` message.
