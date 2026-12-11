@@ -27,7 +27,7 @@ import {
   PopupKey, PopupPlate, PopupScrim, PopupWindow, POPUP_FONT, type PopupTokens,
 } from './PopupShell';
 import { scrollLane } from '../constants/popupTokens';
-import { addPadGuideListener, addPadNoticeListener } from '../utils/hardwareKeys';
+import { addPadGuideListener, addPadNoticeListener, setPadGuideShown } from '../utils/hardwareKeys';
 import {
   PAD_GUIDES, PAD_LAYOUTS, guideColumns, guideTabStep, leaderPath, viewToBox,
   type ArtRole, type ArtShape, type GuideItem, type PadLayout,
@@ -58,6 +58,7 @@ export default function PadGuide() {
   const [open, setOpen] = useState(false);
   const [layout, setLayout] = useState<PadLayout>('sticks');
   const openRef = useRef(false); openRef.current = open;
+  useEffect(() => { setPadGuideShown(open); }, [open]);   // ★★ 12-11 SELECT closes an open guide, else it is FINE
   const close = useCallback(() => setOpen(false), []);
 
   // SELECT toggles, the menu key opens; HOLD START moves the tab while open.

@@ -740,6 +740,8 @@ export interface ControlsBarProps {
    *  A/B key between them, the drum a letter beside its radio glyph (and a press-and-hold on the window switches). */
   vfoAB?: 'A' | 'B' | null;
   onVfoSwap?: () => void;
+  /** ★★ 12-11 FINE under the tune keys' glyph (TunerKeys fine) — null where it is not offered. */
+  vfoFine?: { on: boolean; onPress: () => void } | null;
   /** Screen rects of the two control slots, so a pointer scroll can be
    *  HOVER-SCOPED to whichever control it is over. */
   onControlRects?: (r: { vfo?: Rect; zoom?: Rect }) => void;
@@ -2301,7 +2303,7 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
   dspNr, dspNb, dspAn,
   onVfoDelta, onBwDelta, clock, isRecording, recTime, chatUnread, csDisabled, chatOff, singleDrum, menuAsBack, vfoNoInertia,
   readOnly, sharedDial, storms, adminMode, vfoKeys, zoomKeys, onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate,
-  vfoMuxLabel, vfoHopStrip, vfoAB, onVfoSwap, onControlRects, plateInset, reachToggle }: any) {
+  vfoMuxLabel, vfoHopStrip, vfoAB, onVfoSwap, vfoFine, onControlRects, plateInset, reachToggle }: any) {
   const focusC = useNavFocus();   // ★ focus ring: white on green controls (Stuart, 2026-10-12)
   const handbackFlash = useHandbackFlash();
 
@@ -2673,7 +2675,7 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
         <ControlSlot style={{ flex: 1, opacity: askDim(sharedDial) }} report={r => onControlRects?.({ vfo: r })}>
           {vfoKeys
             ? <TunerKeys type="vfo" height={DRUM_H} onStep={onVfoStep ?? noStep} sweepRate={vfoSweepRate} centreLabel={vfoMuxLabel} centreStrip={vfoHopStrip}
-                         abLetter={vfoAB} onAbPress={onVfoSwap} />
+                         abLetter={vfoAB} onAbPress={onVfoSwap} fine={vfoFine} />
             : <DrumWheel type="vfo" height={DRUM_H} onDelta={onVfoDelta} noInertia={vfoNoInertia}
                          vfoLetter={vfoAB} onTrapHold={onVfoSwap} />}
           <AskLockShield st={sharedDial} />
@@ -2789,7 +2791,7 @@ function LandscapeBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, co
    *  it and worked; its twin did not, which is why it survived review: the same JSX, one bar broken.
    *  ★★ A destructured prop list is a hand-maintained copy of the props — anything the body uses must be in it. */
   sharedDial,
-  vfoKeys, zoomKeys, onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate, vfoMuxLabel, vfoHopStrip, vfoAB, onVfoSwap, onDrumAnchors }: any) {
+  vfoKeys, zoomKeys, onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate, vfoMuxLabel, vfoHopStrip, vfoAB, onVfoSwap, vfoFine, onDrumAnchors }: any) {
   const focusC = useNavFocus();   // ★ focus ring: white on green controls (Stuart, 2026-10-12)
   const handbackFlash = useHandbackFlash();
   const recPulse = useRecPulse(isRecording);   // ★ the AUDIO key breathes while recording, as in portrait
@@ -2917,7 +2919,7 @@ function LandscapeBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, co
         <ControlSlot style={{ flex: 1, opacity: askDim(sharedDial) }} report={onVfoRect}>
         {vfoKeys
           ? <TunerKeys type="vfo" height={BAND_H} onStep={onVfoStep ?? noStep} sweepRate={vfoSweepRate} centreLabel={vfoMuxLabel} centreStrip={vfoHopStrip} landscape
-                       abLetter={vfoAB} onAbPress={onVfoSwap} />
+                       abLetter={vfoAB} onAbPress={onVfoSwap} fine={vfoFine} />
           : <DrumWheel type="vfo" height={BAND_H} onDelta={onVfoDelta} noInertia={vfoNoInertia}
                        vfoLetter={vfoAB} onTrapHold={onVfoSwap} />}
         <AskLockShield st={sharedDial} />
@@ -3481,7 +3483,7 @@ function ControlsBar({
   vfoSweepRate,
   vfoMuxLabel,
   vfoHopStrip,
-  vfoAB = null, onVfoSwap,
+  vfoAB = null, onVfoSwap, vfoFine = null,
   onControlRects, onDrumAnchors, onDeckFrame, onDeckBox,
   /* ★★★ AND THE FIVE THE BARS NEED. They are declared in ControlsBarProps and were arriving from SDRScreen,
    *  but this destructure never took them — so `shared` could not pass them on, and my first attempt at that
@@ -3683,7 +3685,7 @@ function ControlsBar({
     csDisabled: chatShareDisabled,
     chatOff: chatShareDisabled || chatDisabled,
     singleDrum, menuAsBack, vfoNoInertia,
-    vfoKeys, zoomKeys, onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate, vfoMuxLabel, vfoHopStrip, vfoAB, onVfoSwap, onControlRects, onDrumAnchors,
+    vfoKeys, zoomKeys, onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate, vfoMuxLabel, vfoHopStrip, vfoAB, onVfoSwap, vfoFine, onControlRects, onDrumAnchors,
     /* ★★★ FIVE PROPS THE BARS DESTRUCTURE AND NEVER RECEIVED (Stuart, 2026-09-20: "no shared dial notification
      *  above the frequency"). ControlsBar took them, the bars declared them, and NOTHING carried them across
      *  this object — so `sharedDial` was undefined in both bars and the shared-tuner banner could not draw on

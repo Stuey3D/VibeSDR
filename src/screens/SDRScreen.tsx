@@ -269,7 +269,7 @@ import { NavCard, CardKey } from '../components/NavCard';
 import { bookmarkDefaultName } from '../utils/bookmarkName';
 import { serverEditQuery, serverEditError, serverLeftOldRow, applyPersonalEdit, type BookmarkEditValue } from '../utils/bookmarkEdit';
 import { usePadField } from '../components/ControllerKeyboard';
-import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addDigitListener, injectKey, setHwExtension } from '../utils/hardwareKeys';
+import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addPadFineListener, addDigitListener, injectKey, setHwExtension } from '../utils/hardwareKeys';
 import { appControllers, openControllersCard } from '../services/appControllers';   // ★★★ beta98 MIDI controllers
 import MenuSheet, { type DspFilterDesc } from '../components/MenuSheet';
 import ServersChip from '../components/ServersChip';
@@ -4902,6 +4902,20 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [stepOpen,  setStepOpen]  = useState(false);
   const stepRef = useRef(step);
   useEffect(() => { stepRef.current = step; }, [step]);
+  /* ★★ 12-11 FINE (the web's main.ts fineArm — koosjooste's request, Stuart's design): the key under the tune keys' glyph makes
+   *  them step a TENTH of the step for FINE_MS after the last fine press; the step itself never changes. SELECT on a pad
+   *  toggles it (the guide is MENU's CONTROLLER GUIDE). */
+  const FINE_MS = 5000;
+  const [fineOn, setFineOn] = useState(false);
+  const fineUntilRef = useRef(0);
+  const fineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fineArm = useCallback((on: boolean) => {
+    fineUntilRef.current = on ? Date.now() + FINE_MS : 0;
+    if (fineTimerRef.current) clearTimeout(fineTimerRef.current);
+    fineTimerRef.current = on ? setTimeout(() => { fineTimerRef.current = null; fineUntilRef.current = 0; setFineOn(false); }, FINE_MS) : null;
+    setFineOn(on);
+  }, []);
+  useEffect(() => () => { if (fineTimerRef.current) clearTimeout(fineTimerRef.current); }, []);
   /* ★★★ beta97 THE SATELLITE VIEW TUNES IN 500 Hz (Stuart, RS-44: "can't manually move the VFO in a linear transponder
    *  window" — the step was still WFM's 100 kHz, so a tap snapped past the signal and out of the passband, ending the lock).
    *  In: 500 Hz, the listener's own step held; a step they choose in the view stands for the rest of the visit; out: theirs
@@ -12190,7 +12204,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (spotsBandOnRef.current && bandSpotsStepRef.current(dir)) return;   // ★ V12 Band spots: the next band
     const c = client.current; if (!c) return;
     if (noTuneNow(c)) return;   // DAB/ADS-B: nothing to tune
-    const s = stepRef.current; if (!(s > 0)) return;
+    const s0 = stepRef.current; if (!(s0 > 0)) return;
+    const fine = fineUntilRef.current > Date.now() && s0 >= 10;   // ★★ 12-11 FINE: a tenth of the step, on its own grid
+    const s = fine ? s0 / 10 : s0;
+    if (fine) fineArm(true);   // each fine press keeps it on
 
     // Accumulate on our OWN running target, not getStatus().frequency — that
     // lags by a round trip while sends are being thinned, and re-basing each step
@@ -12198,7 +12215,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const st = sweepTune.current;
     const now = Date.now();
     if (st.hz == null || now - st.sentAt > 400) st.hz = c.getStatus().frequency;
-    const snapped = stepTarget(st.hz, s, dir, 'dir', String(c.getStatus().mode));
+    const snapped = fine ? Math.round((Math.round(st.hz / s) + dir) * s) : stepTarget(st.hz, s, dir, 'dir', String(c.getStatus().mode));
     const [loHz, hiHz] = tuneBoundsOf(c);
     const hz = Math.max(loHz, Math.min(hiHz, snapped));
     if (hz === st.hz) return;                    // already against the band edge
@@ -12219,7 +12236,18 @@ export default function SDRScreen({ route, navigation }: Props) {
       // Trailing send — the last step of a sweep must always reach the radio.
       st.timer = setTimeout(flush, SWEEP_SEND_MS - (now - st.sentAt));
     }
-  }, [markMove, stepTarget]);
+  }, [markMove, stepTarget, fineArm]);
+  /** ★★ 12-11 FINE is offered only where the tune keys step a FREQUENCY (not DAB / ISM / BAND hops) and a tenth of the step is
+   *  worth stepping (≥ 10 Hz) — no key that does nothing. */
+  const fineOffered = step >= 10 && !dabOn && !ismOn && !spotsBandOn;
+  const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineArm(!(fineUntilRef.current > Date.now())) }), [fineOn, fineArm]);
+  useEffect(() => { if (!fineOffered && fineUntilRef.current) fineArm(false); }, [fineOffered, fineArm]);
+  // ★★ 12-11 SELECT on a pad = FINE (hardwareKeys addPadFineListener — an open guide still closes on it)
+  const fineOfferedRef = useRef(fineOffered); fineOfferedRef.current = fineOffered;
+  useEffect(() => {
+    const l = addPadFineListener(() => { if (fineOfferedRef.current) fineArm(!(fineUntilRef.current > Date.now())); });
+    return () => l.remove();
+  }, [fineArm]);
   // ★ A TAP must move a WHOLE LADDER RUNG. The server snaps binBandwidth to a ladder,
   // so a fractional request is snapped straight back and nothing happens — the symptom
   // was a single tap making the waterfall lurch and return, with only a double tap
@@ -16931,7 +16959,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     { id: 'mode', title: 'Demodulators & decoders',
       body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
       target: tourRef('modeBtn') },    { id: 'drum', title: 'Tune with the VFO drum',
-      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
+      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. With the buttons, FINE under the symbol between them steps a tenth of the step (50 Hz on 500 Hz) until a few seconds pass with no tuning — SELECT on a game controller does the same. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
       target: tourRef('vfoDrum') },
     // ★ VFO A/B is NOT in this sheet any more — it moved to the frequency card (the 'freq' card above says so).
     { id: 'step', title: 'Step rate',
@@ -17002,7 +17030,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
     { id: 'keys', title: 'A keyboard or controller drives it all',
-      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT shows a guide to every button, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
+      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT turns FINE tuning on and off, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
       target: tourRef('menuBtn'), illustration: keysMock },
     // ★★ v5, not v4: the two steps above are new in V10 and describe things that
     //    already shipped invisibly. Bumping the key re-runs the tour ONCE for
@@ -18711,6 +18739,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★★ V12 VFO A/B: the A/B key between the tune keys / the A/B key in the drum's window (tap; a hold elsewhere in it too). */
           vfoAB={abOn ? abActive : null}
           onVfoSwap={onVfoSwap}
+          vfoFine={fineOffered ? fineKey : null}
           zoomKeys={zoomKeys}
           onVfoStep={onVfoStep}
           onZoomStep={onZoomStep}
