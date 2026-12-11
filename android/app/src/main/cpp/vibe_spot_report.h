@@ -229,13 +229,13 @@ inline std::string adifMode(const std::string& m) {
      *  the CW skimmer's truncated calls (SQ3M beside SQ3MZU, SP2H beside SP2HEA) were learnt as known and repeated. CW
      *  spots still show to listeners; none go to PSK Reporter until the skimmer is proven clean. (beta90 sent them.) */
     if (u == "CW") return "";
-    if (u == "RTTY") return "RTTY";   // ★ V12 beta90: RTTY skimmer spots — the listener's and background's (Stuart 2026-11-21)
+    if (u == "RTTY") return "";   // ★★★ 12-11 not sent: no error correction (MadPsy: "it'll be CW/RTTY"); beta90 sent them
     // ★ V12 beta90: the PSK skimmer names its spots BPSK31 / BPSK63 (decoders/psk_skimmer.h) — PSK Reporter's PSK31 / PSK63
-    if (u == "BPSK31") return "PSK31";
-    if (u == "BPSK63") return "PSK63";
+    if (u == "BPSK31") return "";
+    if (u == "BPSK63") return "";
     // ★ V12 beta91: PSK125 and QPSK31 / QPSK63 — ADIF submodes of PSK, the names PSK Reporter files them under
-    if (u == "BPSK125") return "PSK125";
-    if (u == "PSK125" || u == "QPSK31" || u == "QPSK63") return u;
+    if (u == "BPSK125" || u == "PSK125") return "";   // ★★★ 12-11 BPSK has no error correction: not sent
+    if (u == "QPSK31" || u == "QPSK63") return u;      // QPSK carries a convolutional code
     if (u == "FT8" || u == "FT4" || u == "JS8" || u == "WSPR" || u == "MSK144" || u == "PSK31" || u == "PSK63"
         || u == "FST4" || u == "FST4W" || u == "JT65" || u == "JT9") return u;
     if (u == "FT2" || u == "JTTY") return u;   // ★★ b100 the names PSK Reporter already files them under (see above)
