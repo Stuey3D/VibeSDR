@@ -376,6 +376,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "tef_onboard.h"            // ★★ Setup's TEF onboarding: serial ports, the XDR probe, sound inputs, the level test
 #include "tef_level.h"              // ★★ 12-10 the auto setup's level sum + the audio clipping protection
 #include "tef_dwell_audio.h"        // ★★ 12-10 the audio during a TEF scan's dwell (auto level, DX Log checks)
+#include "tef_hump.h"               // ★★★ 12-11 the TEF DX Log's HUMP RULE: a smooth noise hump is not stations
 #include "tef_weak.h"               // ★★ 12-10 the TEF DX Log's weak-signal path: programme in the noise + the spillover hop
 #endif
 
@@ -27038,6 +27039,33 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  auto level's tap; the two never run together (the auto setup holds the DX Log off the dial). */
     tefweak::FloorTable tefFloors_;
     tefweak::Sightings tefSeen_;
+    /** ★★★ 12-11 THE HUMP RULE (tef_hump.h — Stuart: "if there is a pattern like in that image maybe it should just discard it
+     *  unless one signal really sticks out, all those DX's appear to be locking onto a weird hump"). The range's readings
+     *  around a hop: the band snapshot's from the last hour (on the hop's own raster) and this hop's own, fresh. */
+    std::map<int, double> tefRangeLevels(const vibe::dx::FmHopPlan& hop, const std::map<int, double>& fresh) {
+        std::map<int, double> m;
+        const int64_t now = (int64_t)time(nullptr);
+        {
+            std::lock_guard<std::mutex> lk(tefBandMtx);
+            if (const vibe::tefband::Table* t = tefBand.of(std::lround(hop.centreHz / 1e3)); t && t->stepKhz == hop.rasterKhz)
+                for (int i = 0; i < t->n; ++i)
+                    if (t->src[(size_t)i] != vibe::tefband::kNone && now - t->at[(size_t)i] <= 3600) m[t->loKhz + i * t->stepKhz] = t->dbf[(size_t)i];
+        }
+        for (const auto& kv : fresh) m[kv.first] = kv.second;
+        return m;
+    }
+    /** Drop the hop's catches that sit on a hump without sticking out of it — every catch the RDS does not NAME (no RDS, or
+     *  a PI with no whole PS: the noise's one-off PIs). A station with its whole PS is never touched. */
+    void tefHumpFilter(const std::map<int, double>& rng, int stepKhz, std::vector<vibe::dx::FmHit>& hits) {
+        hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const vibe::dx::FmHit& h) {
+            if (h.pi && h.psComplete) return false;
+            const tefhump::Verdict v = tefhump::judge(rng, stepKhz, h.khz, h.levelDb);
+            if (!v.reject()) return false;
+            char pi[16]; std::snprintf(pi, sizeof pi, h.pi ? " PI %04X" : " (no RDS)", (unsigned)h.pi);
+            LOGI("DX scanner (TEF): %.2f MHz %.1f dBf%s not logged \xe2\x80\x94 %s", h.khz / 1e3, h.levelDb, pi, v.why().c_str());
+            return true;
+        }), hits.end());
+    }
     /** Wait `ms`, or until cancelled. @return false = cancelled / stopping. */
     bool tefNap(int ms, const std::atomic<bool>& cancel) {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -27070,18 +27098,27 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  `near`: the strong neighbours just over the hop's edges. Accepted (and repeated) catches are appended to `hits`.
      *  @return false = cancelled (the hop is thrown away, as any cut-short hop). */
     bool tefWeakChecks(const std::map<int, double>& levels, const std::set<int>& isHit, const std::vector<vibe::dx::FmHit>& near,
-                       std::vector<vibe::dx::FmHit>& hits) {
+                       std::vector<vibe::dx::FmHit>& hits, const std::map<int, double>& rng, int stepKhz) {
         using namespace tefweak;
         const int64_t utc = (int64_t)time(nullptr);
         std::map<int, double> nb = levels;   // the neighbours: this hop and the strong stations just over its edges
         for (const auto& h : near) if (!nb.count(h.khz)) nb[h.khz] = h.levelDb;
         struct Cand { int khz; double dbf, floor; };
         std::vector<Cand> cands;
-        for (const auto& kv : levels) {
+        for (auto it = levels.begin(); it != levels.end(); ++it) {
+            const auto& kv = *it;
             if (isHit.count(kv.first)) continue;
+            /* ★★★ 12-11 THE TEF's LONE LOW READING is never a floor. Every few channels the DP-666 reads one 5–6 dB under both
+             *  its neighbours (-5.8 dBf in a stretch of -0.5); a channel's floor learned from those sat ~5 dB too low, so its
+             *  ordinary empty reading came out "3 dB over its own floor" and was listened to — 45 dead channels in 70–74 and
+             *  82.5–87.5 MHz were logged UNIDENTIFIED at -1…+3 dBf on the rig (12-11). Such a reading is left out. */
+            const auto pv = it == levels.begin() ? levels.end() : std::prev(it), nx = std::next(it);
+            const bool glitch = pv != levels.end() && nx != levels.end() && tefhump::loneLow(pv->second, kv.second, nx->second);
+            // ★★★ 12-11 on a noise hump nothing is a candidate unless it sticks out of it (tef_hump.h)
+            const tefhump::Verdict hv = tefhump::judge(rng, stepKhz, kv.first, kv.second);
             const double fl = tefFloors_.floorOrBand(kv.first);
-            if (std::isfinite(fl) && kv.second - fl >= kRiseDb) cands.push_back({ kv.first, kv.second, fl });
-            else tefFloors_.add(kv.first, kv.second);   // ★ an empty channel's reading is its floor
+            if (!glitch && !hv.reject() && std::isfinite(fl) && kv.second - fl >= kRiseDb) cands.push_back({ kv.first, kv.second, fl });
+            else if (!glitch) tefFloors_.add(kv.first, kv.second);   // ★ an empty channel's reading is its floor
         }
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.dbf - a.floor > b.dbf - b.floor; });
         if ((int)cands.size() > kMaxChecksPerHop) cands.resize(kMaxChecksPerHop);   // ★ the scan's cost stays bounded (the rest wait for a later sweep)
@@ -27168,7 +27205,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         {   // ★★ 12-10 the weak-signal path, before the commit (the strong neighbours over the edge: the last hop's hits)
             std::vector<vibe::dx::FmHit> near;
             { std::lock_guard<std::mutex> lk(g_dxLogMtx); if (dxPrevHopIdx_ >= 0 && dxPrevHopIdx_ + 1 == job.index) near = dxPrevHits_; }
-            if (!tefWeakChecks(levels, isHit, near, hits)) return;
+            const std::map<int, double> rng = tefRangeLevels(hop, levels);
+            tefHumpFilter(rng, hop.rasterKhz, hits);   // ★★★ 12-11 the hump's catches
+            if (!tefWeakChecks(levels, isHit, near, hits, rng, hop.rasterKhz)) return;
         }
         const int64_t utc = (int64_t)time(nullptr);
         std::lock_guard<std::mutex> lk(g_dxLogMtx);
@@ -27464,6 +27503,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             if (cancelled) break;
             // ★ the hop into the DX Log, as tefDxHop commits it (without moving the idle scanner's cursor)
+            tefHumpFilter(tefRangeLevels(hop, {}), hop.rasterKhz, hits);   // ★★★ 12-11 the hump's catches (tef_hump.h)
             const int64_t utc = (int64_t)time(nullptr);
             std::lock_guard<std::mutex> lk(g_dxLogMtx);
             dxLogLoadLocked();
@@ -35656,6 +35696,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 vibe::dx::Log::Query q;
                 q.showLocal = qv("local") == "1"; q.showSuspect = qv("suspect") == "1";
                 q.dial = qv("dial") == "1";   // ★★ V12 the dial's DX labels (vibe_dxscan.h dialJson) — the same gate as the log
+                { std::string sq = urlDecode(qv("q")); if (sq.size() > 40) sq.resize(40); q.q = sq; }   // ★★ 12-11 the search (dxMatch)
                 const std::string band = qv("band"); if (band == "FM" || band == "DAB") q.band = band;
                 const std::string sort = qv("sort"); if (sort == "first" || sort == "peak" || sort == "times") q.sort = sort;
                 q.offset = std::max(0, std::atoi(qv("offset").c_str()));

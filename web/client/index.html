@@ -1983,6 +1983,11 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galAlign .galAlWord { font-size: 11px; letter-spacing: .06em; opacity: .75; margin: 0 2px 0 0; min-width: 3.6em; }
 #galAlign .galAlRead { margin: 0 0 0 4px; white-space: nowrap; }
 #galDx[hidden], #galDx [hidden] { display: none; }
+#dxSearchRow input[type="search"] { flex: 1 1 14em; min-width: 0; background: var(--pill-bg); border: 1px solid var(--btn-border);
+  color: var(--btn-text); padding: 6px 8px; border-radius: 6px; font-family: inherit; font-size: 13px; }
+#dxSearchRow input[type="search"]:focus { outline: none; border-color: var(--btn-active-bdr); }
+#dxSearchRow input[type="search"]::placeholder { color: var(--text-dim); }
+#dxSearchRow[hidden] { display: none; }
 #galDx input[type="search"] { flex: 1 1 14em; min-width: 0; background: var(--pill-bg); border: 1px solid var(--btn-border);
   color: var(--btn-text); padding: 6px 8px; border-radius: 6px; font-family: inherit; font-size: 13px; }
 #galDx input[type="search"]:focus { outline: none; border-color: var(--btn-active-bdr); }
@@ -6408,6 +6413,10 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <button class="btn" id="dxShowSuspect" aria-pressed="false">SHOW SUSPECTS</button>
   </div>
   <div class="btnRow" id="dxSortRow" role="group" aria-label="Sort"></div>
+  <!-- ★★ 12-11 THE SEARCH (src/utils/dxLog.ts dxMatches; the server's ?q=): a frequency (97.1 · 97.10 · 971) or a name, PI,
+       ensemble — the whole log, every class, each row still wearing its tag (Stuart: "need a way to search frequency") -->
+  <div class="btnRow" id="dxSearchRow"><input id="dxSearch" type="search" maxlength="40" autocomplete="off" spellcheck="false"
+    placeholder="Search: frequency (97.1, 971) or name, PI" aria-label="Search the DX log by frequency or name"></div>
   <div id="dxList"></div>
   <div class="btnRow" id="dxPager" hidden></div>
   <div id="dxView" hidden>

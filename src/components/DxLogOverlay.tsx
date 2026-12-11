@@ -5,17 +5,18 @@
  *
  * What the server's idle DX scanner heard on Broadcast FM (by RDS PI) and DAB (by multiplex) while nobody was listening.
  * The web client's DX LOG, the same rules (utils/dxLog.ts): DX only by default, SHOW LOCALS / SHOW SUSPECTS, ALL / FM / DAB,
- * sort by last heard / first heard / peak signal / times heard, LIVE NOW, 25 a page. A row opens its openings; TUNE goes
+ * sort by last heard / first heard / peak signal / times heard, LIVE NOW, 25 a page, and ★★ 12-11 a SEARCH box — a frequency
+ * (97.1 · 97.10 · 971) or a name / PI / ensemble, over the whole log and every class (dxMatches; the server's ?q=). A row opens its openings; TUNE goes
  * there through the screen's ordinary tune path (the server's own shared-dial rules apply); BOOKMARK (the owner) copies it
  * into the server's bookmarks.
  * ★ Text from the air is shown as text. Alerts (per user, opt-in) are the screen's — see SDRScreen dxAlerts.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePopupTheme, scrollLane, type PopupTokens } from './PopupShell';
 import { withReadAuth } from '../services/vibeAuth';
-import { DX_SORTS, dxEmptyLine, dxFooter, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle, dxTuneTarget,
+import { DX_SORTS, dxEmptyLine, dxFooter, dxMatches, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle, dxTuneTarget,
          dxPsSeen, dxWhen, dxWhere, type DxEntry, type DxPage, type DxSort, type DxTune, type DxTuneDab } from '../utils/dxLog';
 
 export default function DxLogOverlay({ visible, base, readAuth = '', ownerQuery = '', alertsOn, onAlerts, onTune, onPromoted, onClose }: {
@@ -37,6 +38,9 @@ export default function DxLogOverlay({ visible, base, readAuth = '', ownerQuery 
   const [showSuspect, setShowSuspect] = useState(false);
   const [sort, setSort] = useState<DxSort>('last');
   const [page, setPage] = useState(1);
+  const [searchText, setSearchText] = useState('');   // ★★ 12-11 what is typed…
+  const [search, setSearch] = useState('');           // …and, after a pause, what is asked (one request a pause, not a keystroke)
+  useEffect(() => { const t = setTimeout(() => { setSearch(searchText); setPage(1); }, 300); return () => clearTimeout(t); }, [searchText]);
   const [data, setData] = useState<DxPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -47,16 +51,18 @@ export default function DxLogOverlay({ visible, base, readAuth = '', ownerQuery 
   const load = useCallback(async () => {
     setLoading(true); setErr('');
     try {
-      const r = await fetch(withReadAuth(`${b}/vibeserver/dxlog.json?${dxQuery({ band, showLocal, showSuspect, sort, page })}`, readAuth), { cache: 'no-store' } as any);
-      const j = await r.json() as DxPage;
+      const r = await fetch(withReadAuth(`${b}/vibeserver/dxlog.json?${dxQuery({ band, showLocal, showSuspect, sort, page, q: search })}`, readAuth), { cache: 'no-store' } as any);
+      let j = await r.json() as DxPage;
       if (!r.ok || j.error) { setData(null); setErr(String(j.error || 'This server keeps no DX log.')); return; }
+      // ★ an older server ignores ?q= (no "q" back): never show a row that does not match — its page, filtered here
+      if (search.trim() && j.q === undefined) j = { ...j, entries: (j.entries || []).filter((e) => dxMatches(e, search)) };
       const n = dxPageCount(j.total);
       if (page > n && j.total > 0) { setPage(n); return; }
       setData(j);
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
     } catch { setData(null); setErr('Could not reach the server.'); }
     finally { setLoading(false); }
-  }, [b, band, showLocal, showSuspect, sort, page, readAuth]);
+  }, [b, band, showLocal, showSuspect, sort, page, search, readAuth]);
   useEffect(() => { if (visible) void load(); }, [visible, load]);
   useEffect(() => { if (!visible) { setOpen(null); setPage(1); } }, [visible]);
 
@@ -171,9 +177,12 @@ export default function DxLogOverlay({ visible, base, readAuth = '', ownerQuery 
                 </TouchableOpacity>
               ))}
             </View>
+            <TextInput value={searchText} onChangeText={setSearchText} style={s.search} maxLength={40} autoCorrect={false}
+                       autoCapitalize="none" clearButtonMode="while-editing" returnKeyType="search" placeholderTextColor={pt.ink.textFaint}
+                       placeholder="Search: frequency (97.1, 971) or name, PI" accessibilityLabel="Search the DX log by frequency or name" />
             {loading && !data ? <ActivityIndicator style={{ marginTop: 24 }} /> : (
               <FlatList ref={listRef} data={data?.entries || []} keyExtractor={(e) => String(e.id)} contentContainerStyle={scrollLane}
-                ListEmptyComponent={<Text style={s.dim}>{err || dxEmptyLine(data, showLocal)}</Text>}
+                ListEmptyComponent={<Text style={s.dim}>{err || (search.trim() ? `Nothing in the log matches “${search.trim()}”.` : dxEmptyLine(data, showLocal))}</Text>}
                 ListFooterComponent={pages > 1 ? (
                   <View style={s.pager} accessibilityRole="toolbar">
                     <TouchableOpacity onPress={() => setPage(Math.max(1, page - 1))} disabled={page <= 1} style={[s.key, page <= 1 && s.off]}
@@ -236,6 +245,8 @@ function makeStyles(pt: PopupTokens) {
     key: { borderWidth: 1, borderColor: pt.ink.keyBorder, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6, marginBottom: 6 },
     keyText: { color: pt.ink.key, fontSize: 13, letterSpacing: 1 },
     filters: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 4 },
+    search: { borderWidth: 1, borderColor: pt.ink.keyBorder, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 6,
+              color: pt.ink.text, fontSize: 14 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
     row: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: pt.ink.divider },
     freq: { color: pt.gold.readout, width: 72, fontVariant: ['tabular-nums'] },
