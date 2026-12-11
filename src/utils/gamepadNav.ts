@@ -61,6 +61,10 @@ export class Jog {
   /** @param degPerStep turn for one step at normal speed. @param engage how far out the stick must be to start
    *  (0..1). @param release where it lets go. @param count how far out it must be for turning to count. */
   constructor(private degPerStep: number, private engage = 0.6, private release = 0.35, private count = 0.7) {}
+  /** ★★ 12-11 the smoothed turning speed, °/s (0 = not held / not yet moving) — fineBySpeed's stick input. */
+  get rate(): number { return this.speed; }
+  /** The stick is out far enough to be turning (let go = false). */
+  get held(): boolean { return this.last !== null; }
   /** Screen convention: x right, y DOWN (the Gamepad API's), so a growing atan2(y, x) is clockwise. */
   feed(x: number, y: number, t?: number): number {
     const mag = Math.hypot(x, y);

@@ -9,7 +9,8 @@
  *  Pads WITH two analogue sticks:
  *    D-pad = move the highlight · ✕ (bottom) = enter · ○ (right) = back
  *    LEFT stick turned like a jog wheel = tune (clockwise forwards) · RIGHT stick turned = zoom (clockwise in) —
- *    the rate follows the speed, like the drum: slow turning is fine, a fast spin covers ground (gamepadNav Jog)
+ *    the rate follows the speed, like the drum: slow turning is fine, a fast spin covers ground (gamepadNav Jog) —
+ *    ★★ 12-11 and turned SLOWLY the left stick steps a TENTH of the step (fineBySpeed; SLOW STICK = FINE sets how slow)
  *  SELECT opens and closes the CONTROLLER GUIDE (padGuide.ts — the pad drawn with what each control does, Stuart
  *  approved 2026-10-19); while it is open the D-pad left / right moves between its two tabs, up / down scroll it, and
  *  back closes it. It opens on the layout in use and follows a HOLD START switch.
@@ -46,6 +47,7 @@
  *    kept the cursor). Only a real press or a stick past STICK_USE counts as using the pad; a connected pad does not.
  */
 import { pickNext, Jog, padProfile, type Box, type Dir } from '../../../src/utils/gamepadNav';
+import { FineGate, FINE_SENS_DEFAULT, type FineSens } from '../../../src/utils/fineBySpeed';
 import { keyAction, keyDigit, keyDir, keyRepeats, type KeyAction } from '../../../src/utils/keyActions';
 import { guideTabStep, type PadLayout } from '../../../src/utils/padGuide';
 import { padGuideOpen, padGuideLayout, setPadGuideLayout, scrollPadGuide } from './padGuide';
@@ -99,6 +101,12 @@ let autoTaken = '';
 let grabDepth = 0;                              // backStack depth when the box took the D-pad (see back)                             // the data-navauto token already taken (once per appearance)
 const held = new Map<string, number>();        // action → when it next repeats (ms)
 const tuneJog = new Jog(30), zoomJog = new Jog(45);
+/* ★★ 12-11 FINE BY SPEED (Stuart): the left stick turned SLOWLY steps a tenth of the step — hooks.tune(dir, true), the
+ *  same flag Shift gives the keyboard. How slow counts is the listener's (CONTROLS → GAME CONTROLLER → SLOW STICK = FINE,
+ *  main.ts setStickFine). Decided per step, with hysteresis (src/utils/fineBySpeed). */
+const tuneFine = new FineGate('stick');
+let stickFine: FineSens = FINE_SENS_DEFAULT;
+export function setStickFine(s: FineSens) { stickFine = s; }
 // ★★★ V12 WHAT IS DRIVING THE RECEIVER (Stuart, 2026-11-04: "if gamepad, keyboard, remote control detected the tune
 //    and zoom controls … disappear, if I revert back to touchscreen or trackpad/mouse then they … back"). The LAST
 //    input: 'pad' or 'keyboard' (a TV remote's D-pad arrives as keys) = driven; null = a hand (touch, mouse, trackpad).
@@ -700,7 +708,9 @@ function poll() {
       // ★ an axis learnt in the Controllers card is that rule's, not the stick-rotate jog's
       const ax = ext?.axes;
       const t = ax && (ax.has(0) || ax.has(1)) ? 0 : tuneJog.feed(gp.axes[0] ?? 0, gp.axes[1] ?? 0, now);
-      for (let k = 0; k < Math.abs(t); k++) hooks?.tune(t > 0 ? 1 : -1);
+      if (!tuneJog.held) tuneFine.reset();
+      const fine = t !== 0 && tuneFine.feed(tuneJog.rate, stickFine);   // ★★ 12-11 a slow turn = fine steps
+      for (let k = 0; k < Math.abs(t); k++) hooks?.tune(t > 0 ? 1 : -1, fine);
       const z = ax && (ax.has(2) || ax.has(3)) ? 0 : zoomJog.feed(gp.axes[2] ?? 0, gp.axes[3] ?? 0, now);
       for (let k = 0; k < Math.abs(z); k++) hooks?.zoom(z > 0 ? 1 : -1);
     }

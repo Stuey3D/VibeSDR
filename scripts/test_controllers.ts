@@ -10,6 +10,8 @@ import { CtlEngine, importJson, exportProfile, exportAll, loadStore, saveStoreTe
 import { LearnWizard, ruleText, actionsFor, suggestLayout, quickActions, controlName, type Detected } from '../src/utils/controllers/wizard';
 import { fillSysex, OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, sUnits, checkTemplate } from '../src/utils/controllers/output';
 import { PRESETS, presetFor, presetProfile } from '../src/utils/controllers/presets';
+import { type FineSens } from '../src/utils/fineBySpeed';
+import { EncoderFine } from '../src/utils/controllers/encoderFine';
 
 let fails = 0, n = 0;
 const ok = (c: boolean, what: string) => { n++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fails++; };
@@ -469,6 +471,41 @@ eq(guessEncoding([127, 127, 127, 127]), 'pulse', "guess a one-direction pulse CC
   ok(r.eng.recordingSteps === null, 'recording stops');
   const back = importJson(JSON.stringify({ kind: 'vibesdr-controller', v: 1, profile: { bindings: [], hideControls: true, outputOn: true } }));
   ok(back?.kind === 'profile' && back.profile.hideControls === true && back.profile.outputOn === true, 'HIDE and the screen switch travel with a profile');
+}
+
+// ── ★★ 12-11 FINE BY SPEED on the 'tune' target: a wheel turned slowly steps fine; a button never; tune:fine keeps its scale ──
+{
+  let clock = 50_000;
+  const log: string[] = [];
+  const enc = new EncoderFine();
+  let sens: FineSens = 'medium';
+  const reg = new TargetRegistry(() => clock);
+  // as web controllers.ts / the app's SDRScreen register it: fine only for 'tune', only when turned
+  reg.register({ id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true,
+    step: (k, turned) => { const fine = !!turned && enc.feed(k, clock, sens); log.push(`${fine ? 'fine' : 'tune'} ${k}`); } });
+  reg.register({ id: 'tune:fine', label: 'Tune fine', category: 'TUNING', kind: 'step', radio: true, step: (k, turned) => { log.push(`tune:fine ${k}${turned ? ' turned' : ''}`); } });
+  const eng = new CtlEngine({ registry: reg, gate: () => true });
+  eng.setBinding('d', { src: 'cc:1:16', target: 'tune', enc: 'twos' });
+  eng.setBinding('d', { src: 'cc:1:17', target: 'tune:fine', enc: 'twos' });
+  eng.setBinding('d', { src: 'note:1:40', target: 'tune', mode: 'up' });
+  const cc = (num: number, v: number, gap: number) => { clock += gap; eng.input({ dev: 'd', midi: [0xb0, num, v] }, clock); };
+  for (let i = 0; i < 4; i++) cc(16, 1, 400);                       // click … click (2.5 / s)
+  eq(log, ['fine 1', 'fine 1', 'fine 1', 'fine 1'], 'MIDI wheel on Tune, click … click: fine steps');
+  log.length = 0;
+  clock += 3000;
+  for (let i = 0; i < 6; i++) cc(16, 127, 40);                       // a brisk turn down (25 / s)
+  ok(log[0] === 'fine -1' && log.slice(1).every((x) => x.startsWith('tune -')), `turned briskly: the step after its first click (${log.join(', ')})`);
+  log.length = 0;
+  sens = 'off'; clock += 3000;
+  for (let i = 0; i < 3; i++) cc(16, 1, 400);
+  eq(log, ['tune 1', 'tune 1', 'tune 1'], 'SLOW WHEEL = FINE OFF: the step, however slowly');
+  log.length = 0;
+  sens = 'medium'; clock += 3000;
+  for (let i = 0; i < 3; i++) { clock += 500; eng.input({ dev: 'd', midi: [0x90, 40, 100] }, clock); eng.input({ dev: 'd', midi: [0x80, 40, 0] }, clock + 50); }
+  eq(log, ['tune 1', 'tune 1', 'tune 1'], 'a BUTTON on Tune pressed slowly is never fine (not turned)');
+  log.length = 0;
+  cc(17, 1, 400);
+  eq(log, ['tune:fine 1 turned'], 'tune:fine keeps its own fixed scale (it is told it was turned, and ignores it)');
 }
 
 console.log(`\n${n - fails}/${n} passed`);

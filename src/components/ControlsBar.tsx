@@ -42,7 +42,7 @@ import {
   Skia,
   vec,
 } from '@shopify/react-native-skia';
-import DrumWheel from './DrumWheel';
+import DrumWheel, { type DrumFinger } from './DrumWheel';
 import { askLocked, sharedBannerWords, dabFreeText, chatT, type AskState } from '../services/dialChat';
 import { DomeKey, DomeText, DomeIcon, type IconStroke } from './DomeKey';
 import ChassisPlate, { GlossPanel, RecessedWindow } from './ChassisPlate';
@@ -603,7 +603,8 @@ export interface ControlsBarProps {
    *  `<mode>: <decoder>` (e.g. USB: RTTY) so the running decoder is visible (§5.1). */
   activeDecoder?: string | null;
   bottomInset:   number;
-  onVfoDelta:    (px: number) => void;
+  /** ★★ 12-11 `finger` from the drum (DrumWheel DrumFinger) — the SDR screen's fine-by-speed; others may ignore it. */
+  onVfoDelta:    (px: number, finger?: DrumFinger) => void;
   onBwDelta:     (px: number) => void;
   onMode:        (m: SDRMode) => void;
   onStep:        (s: number)  => void;

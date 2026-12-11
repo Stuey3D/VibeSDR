@@ -252,7 +252,8 @@ import { useTheme }                                     from '../contexts/ThemeC
 import WaterfallView   from '../components/WaterfallView';
 import RotateFade from '../components/RotateFade';
 import ControlsBar, { createMeterBus, meterText, setNrBadgeText, setEnBadge, type MeterValues } from '../components/ControlsBar';
-import { setDrumHaptics } from '../components/DrumWheel';
+import { setDrumHaptics, type DrumFinger } from '../components/DrumWheel';
+import { DrumFine, parseFineSens, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
 import { sweepTargetRate, createHoldSweep } from '../components/TunerKeys';
 import KeyboardShortcuts from '../components/KeyboardShortcuts';
 import FkaSplash from '../components/FkaSplash';
@@ -4468,7 +4469,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     const reps = (n: number, f: (d: -1 | 1) => void) => { const k = Math.min(100, Math.abs(Math.round(n))); for (let i = 0; i < k; i++) f(n > 0 ? 1 : -1); };
     const modes = () => (ctlModesRef.current ?? []).map((m) => String(m.id));
     const off = ac.registerTargets([
-      { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n, F.onVfoStep), keywords: 'tuning frequency dial wheel' },
+      /* ★★ 12-11 FINE BY SPEED: a wheel / knob on Tune turned SLOWLY steps a tenth (onVfoStep's fine path via kbFineRef,
+       *  which also checks it is offered — not DAB / ISM / BAND, a step of 10 Hz or more). A button never (turned = false). */
+      { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, keywords: 'tuning frequency dial wheel',
+        step: (n, turned) => {
+          if (!(turned && ac.wheelFineNow(n))) { reps(n, F.onVfoStep); return; }
+          kbFineRef.current = true; try { reps(n, F.onVfoStep); } finally { kbFineRef.current = false; }
+        } },
       { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
       /* ★★ 12-11 the web's encoder targets the app never registered — presets.ts and the wizard name tune:fine, so a mapped
        *  fine wheel did NOTHING here. Fine = a tenth of the step on its own grid (onVfoStep with kbFineRef, as Shift + , .). */
@@ -11981,6 +11988,20 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     multiple of the step rate (7,153,000 — never 7,153,437)
   const vfoPendingHz = useRef(0);
   const vfoVel = useRef({ t: 0, v: 0 }); // EMA thumb speed, px/s
+  /* ★★ 12-11 FINE BY SPEED on the drum — the decision (utils/fineBySpeed DrumFine) and its sensitivity: MENU → CONTROL
+   *  CUSTOMISATION → SLOW DRUM = FINE (AsyncStorage, this device). */
+  const drumFine = useRef(new DrumFine());
+  const [drumFineSens, setDrumFineSensState] = useState<FineSens>(FINE_SENS_DEFAULT);
+  const drumFineSensRef = useRef<FineSens>(FINE_SENS_DEFAULT);
+  useEffect(() => {
+    AsyncStorage.getItem('vibe.drumFine').then((v: string | null) => {
+      const x = parseFineSens(v); drumFineSensRef.current = x; setDrumFineSensState(x);
+    }).catch(() => {});
+  }, []);
+  const onDrumFine = useCallback((v: FineSens) => {
+    drumFineSensRef.current = v; setDrumFineSensState(v);
+    AsyncStorage.setItem('vibe.drumFine', v).catch(() => {});
+  }, []);
 
   /** ★★★ IN DAB, THE DRUM MOVES THE BLOCK. Stuart's brief for this window: "Zoom locked out VFO
    *  moves the block". There is no VFO inside a multiplex — an ensemble is one 1.536 MHz block —
@@ -12018,7 +12039,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     return true;
   }, []);
 
-  const onVfoDelta = useCallback((pxDelta: number) => {
+  const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
     const c = client.current; if (!c) return;
     if (askGate()) return;              // ★★ ask before tuning — see askGate
     if (dabDrumStep(pxDelta)) return;   // ★ see dabDrumStep — the block IS the tuning
@@ -12030,6 +12051,28 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (noTuneNow(c)) return;
     markMove();
     const s = stepRef.current;
+    /* ★★ 12-11 FINE BY SPEED (Stuart: "holding a finger on the drum and very slowly moving it is the fine tune"): the
+     *  finger crept along → a TENTH of the step, on the fine grid (the FINE key's step, onVfoStep), one per detent of
+     *  drag (DRUM_SENS px — a haptic click each); a normal drag or a flick's coast → the step, unchanged. Decided per
+     *  batch from the finger's recent speed, with hysteresis (utils/fineBySpeed DrumFine). DAB / ISM / BAND never get
+     *  here (dabDrumStep), and a step under 10 Hz has no tenth worth stepping. */
+    const df = drumFine.current.feed(s >= 10 ? finger : undefined, drumFineSensRef.current);
+    if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
+    if (df.fine) {
+      const fs = s / 10;
+      vfoPendingHz.current += (pxDelta * fs) / DRUM_SENS[drumModeRef.current].vfo;
+      const n = Math.round(vfoPendingHz.current / fs);
+      if (!n) return;
+      vfoPendingHz.current -= n * fs;
+      const cur = c.getStatus().frequency;
+      const [loF, hiF] = tuneBoundsOf(c);
+      const fHz = Math.max(loF, Math.min(hiF, Math.round((Math.round(cur / fs) + n) * fs)));
+      if (fHz === cur) return;
+      c.tune(fHz);
+      keepVfoAtEdge(fHz);
+      setStatus((prev: SDRStatus) => ({ ...prev, frequency: fHz }));
+      return;
+    }
     // Velocity-adaptive sensitivity: EMA of |px|/dt. A gesture gap resets to
     // 0 so a fresh slow touch starts fully fine; a fast flick's EMA catches
     // up within 2–3 events. The fine↔fast blend is continuous, so easing off
@@ -16974,7 +17017,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     { id: 'mode', title: 'Demodulators & decoders',
       body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
       target: tourRef('modeBtn') },    { id: 'drum', title: 'Tune with the VFO drum',
-      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. With the buttons, FINE under the symbol between them steps a tenth of the step (50 Hz on 500 Hz) until a few seconds pass with no tuning — SELECT on a game controller does the same. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
+      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. Keep your finger on the drum and move it very slowly and it steps a tenth of the step (50 Hz on 500 Hz) — how slow counts is SLOW DRUM = FINE in the settings cog, CONTROLS, CONTROL CUSTOMISATION. With the buttons, FINE under the symbol between them steps a tenth until a few seconds pass with no tuning — SELECT on a game controller does the same. In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
       target: tourRef('vfoDrum') },
     // ★ VFO A/B is NOT in this sheet any more — it moved to the frequency card (the 'freq' card above says so).
     { id: 'step', title: 'Step rate',
@@ -17045,7 +17088,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
     { id: 'keys', title: 'A keyboard or controller drives it all',
-      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT turns FINE tuning on and off, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
+      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT turns FINE tuning on and off (the left stick turned slowly steps fine by itself), holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
       target: tourRef('menuBtn'), illustration: keysMock },
     // ★★ v5, not v4: the two steps above are new in V10 and describe things that
     //    already shipped invisibly. Bumping the key re-runs the tour ONCE for
@@ -19525,6 +19568,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         wfSpeedNums={speedNumbers(linkMode === 'lowData' && dataOk ? Math.min(DATA_FLOOR_FPS, wfNativeFps) : wfNativeFps)}
         smoothTune={smoothTune}         onSmoothTune={onSmoothTune}
         drumMode={drumMode}             onDrumMode={onDrumMode}
+        drumFine={drumFineSens}         onDrumFine={onDrumFine}
         mediaSkip={mediaSkip}           onMediaSkip={onMediaSkip}
         hapticsEnabled={hapticsEnabled} onHaptics={onHaptics}
           vfoKeys={vfoKeys}

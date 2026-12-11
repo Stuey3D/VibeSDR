@@ -172,7 +172,8 @@ import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
 import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefSnrEst, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow, tefStereoLit } from './tefUi';
 import { initPocketConn } from './pocketConn';
-import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
+import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput, setStickFine } from './gamepad';
+import { fineSensOfIndex } from '../../../src/utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
 import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
 /** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
@@ -22073,6 +22074,10 @@ function buildMenu() {
    *  CONTROLLER (now CONTROLS → GAME CONTROLLER). Default ON; remembered in this browser, and travels with SAVE FOR ALL
    *  (a VIEW_KEY since 2026-11-12 — the device in your hands is the same one on every vibesdr.net server). */
   toggle('padTuckTg', (on) => { padTuckOn = on; padTuckSync(); }, 'padTuck', true);
+  /* ★★ 12-11 SLOW STICK = FINE (fineBySpeed): how slow a turn of the left stick counts as fine — local, like the wheel.
+   *  segment() restores the highlight only, so the saved choice is applied here too (as wheelAction is). */
+  segment('stickFine', 'v', (v) => setStickFine(fineSensOfIndex(v)), 'stickFine');
+  setStickFine(fineSensOfIndex(prefs()['stickFine']));
   onDriveInput(padTuckSync);
   const showPtrRow = () => { $('rowPtrFreq').hidden = !HOVER_MQ?.matches; };
   showPtrRow();
@@ -25954,7 +25959,7 @@ function initCtl() {
   if (ctlInited) return;
   ctlInited = true;
   ctlRecv = ({
-    tune: (n, scale) => ctlTune(n, scale),
+    tune: (n, scale, fine) => ctlTune(n, scale, fine),
     zoom: (n) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(n > 0 ? 1 : -1); return; } if (tefActive()) { if (n) tefZoom(n > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(Math.pow(1.25, n)); updateViewOverlays(); } },
     volume: () => audio?.volume ?? 0,
     setVolume: (v) => setVolumePct(v * 100),
@@ -26018,10 +26023,12 @@ function initCtl() {
 /** A controller's tune: n steps of the step × scale. Normal and fast go through nudge() (the step grid, DAB blocks, ISM
  *  and band-spots steps); FINE is a tenth of the step off the grid, as SDR Console's "Tune Fine" is. On a map, the map's
  *  own rule first (the gamepad's tune hook). */
-function ctlTune(n: number, scale: number) {
+function ctlTune(n: number, scale: number, fine = false) {
   if (!spec || !n) return;
   const mv = mapShOpenView()?.v;
   if (mv) { if (!mv.canTune) return; const lk = mv.dialLocked; if (lk.why) { mv.onDialLocked?.(lk.why); return; } }
+  // ★★ 12-11 a wheel on Tune turned slowly (controllers.ts EncoderFine) — or the FINE key on — tenths on the fine grid
+  if (scale === 1 && (fine || fineActive()) && fineOffered()) { fineNudge(n, fineActive()); return; }
   if (scale >= 1 || dabOn || ismOn || bandHere() || adsbOn || aisOn) { nudge(n * step * Math.max(1, scale)); return; }
   spec.tune(clampTune(spec.frequency + Math.round(n * step * scale)));
   syncStep();

@@ -31,11 +31,14 @@ import { OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, type OutputState,
 import { PRESETS, presetFor, presetProfile } from '../../../src/utils/controllers/presets';
 import { setPadExtension, padAct, noteControllerDrive, noteHandInput, onDriveInput, pushBack } from './gamepad';
 import type { KeyAction } from '../../../src/utils/keyActions';
+import { FINE_SENS, FINE_SENS_LABEL, parseFineSens, type FineSens } from '../../../src/utils/fineBySpeed';
+import { EncoderFine, tunesByTurning } from '../../../src/utils/controllers/encoderFine';
 
 /** What the receiver gives the controller layer (main.ts). */
 export interface CtlReceiver {
-  /** n steps of the step × scale (0.1 fine, 1, 10 fast, 100) — through main.ts nudge(), the gated, eased tune path. */
-  tune(n: number, scale: number): void;
+  /** n steps of the step × scale (0.1 fine, 1, 10 fast, 100) — through main.ts nudge(), the gated, eased tune path.
+   *  ★★ 12-11 fine = the 'tune' wheel turned slowly: a tenth of the step ON THE FINE GRID (main.ts fineNudge), where offered. */
+  tune(n: number, scale: number, fine?: boolean): void;
   zoom(n: number): void;
   volume(): number; setVolume(v: number): void;
   muted(): boolean; setMuted(on: boolean): void;
@@ -234,10 +237,26 @@ function kick() {
 
 // ── The named targets (the receiver's own actions) ──────────────────────────────────────────────────────────────
 
+/* ★★ 12-11 FINE BY SPEED (Stuart): a wheel or knob on 'Tune' turned SLOWLY — click … click — steps a tenth of the step;
+ *  turned at speed it steps the step. Only 'tune' (tune:fine / coarse / x100 keep their scale), only a control TURNED
+ *  (never a button). How slow counts: the card's SLOW WHEEL = FINE, one setting for every controller in this browser. */
+const WHEEL_FINE_KEY = 'vibe.wheelFine';
+let wheelFine: FineSens | null = null;
+function wheelFineSens(): FineSens {
+  if (wheelFine === null) { try { wheelFine = parseFineSens(localStorage.getItem(WHEEL_FINE_KEY)); } catch { wheelFine = parseFineSens(null); } }
+  return wheelFine;
+}
+function setWheelFine(v: FineSens) { wheelFine = v; try { localStorage.setItem(WHEEL_FINE_KEY, v); } catch { /* private window */ } }
+const encFine = new EncoderFine();
+
 function registerNamed(r: CtlReceiver) {
   const T = (t: Target) => registry.register(t);
   const tune = (id: string, label: string, scale: number, kw: string) => T({ id, label, category: 'TUNING', kind: 'step', radio: true,
-    step: (n) => { noteControllerDrive(); r.tune(n, scale); }, keywords: `tuning frequency dial wheel ${kw}`,
+    step: (n, turned) => {
+      noteControllerDrive();
+      const fine = id === 'tune' && !!turned && encFine.feed(n, performance.now(), wheelFineSens());
+      r.tune(n, scale, fine);
+    }, keywords: `tuning frequency dial wheel ${kw}`,
     setRaw: (v) => r.setFreq(+v), getRaw: () => r.freq() });
   tune('tune', 'Tune', 1, 'vfo');
   tune('tune:fine', 'Tune fine (step ÷ 10)', 0.1, 'slow');
@@ -715,6 +734,12 @@ function render(light = false) {
       h.push(`<div class="ctlBar"><button class="btn on" id="ctlMap">MAP A CONTROL</button>
         <button class="btn${engine.identify ? ' on' : ''}" id="ctlIdent" title="Touch a control on the device to see what it does — nothing happens while this is on">WHAT DOES THIS DO?</button>
         ${undo.length ? '<button class="btn" id="ctlUndo">UNDO</button>' : ''}</div>`);
+      // ★★ 12-11 SLOW WHEEL = FINE — only where this controller turns the dial (a button on Tune would not change)
+      if (prof.bindings.some(tunesByTurning)) {
+        const cur = wheelFineSens();
+        h.push(`<div class="ctlBox"><p><b>SLOW WHEEL = FINE</b></p><div class="seg">${FINE_SENS.map((v) => `<button class="btn${v === cur ? ' on' : ''}" data-wf="${v}">${FINE_SENS_LABEL[v]}</button>`).join('')}</div>
+          <p class="ctlDim">Turn the tuning wheel slowly — click … click — and it tunes in a tenth of the step (50 Hz on a 500 Hz step); turn it at speed and it steps as usual. HIGH counts more of your turning as slow; OFF never steps fine. For every controller in this browser.</p></div>`);
+      }
     }
     h.push(`<p id="ctlLast" class="ctlLast" aria-live="polite">${lastInput && lastInput.dev === dev && now - lastInput.at < 8000 ? esc(lastInput.text) : ''}</p>`);
     h.push(rowsHtml(dev, rows));
@@ -856,6 +881,7 @@ function wire(c: HTMLElement, dev: string) {
   on('#ctlIdent', () => { engine.identify = !engine.identify; render(); });
   on('#ctlUndo', () => { const s = undo.pop(); if (s) { engine.store = loadStore(s); writeStore(engine.store); registry.invalidate(); render(); } });
   on('#ctlAdv', () => { advanced = !advanced; render(); });
+  on('[data-wf]', (el) => { setWheelFine(parseFineSens(el.dataset.wf)); render(); });
   on('[data-type]', (el) => { snapshot(); moreList = false; wizard.begin(el.dataset.type as CtlType); });
   on('[data-row]', (el) => {
     const r = engine.inventory.rowOf(dev, el.dataset.row!);

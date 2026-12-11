@@ -118,14 +118,14 @@ function relSteps(ev: { d: number }, o: AdapterOpts, st: AdapterState, now: numb
 
 function driveStep(t: Target, ev: In, o: AdapterOpts, st: AdapterState, now: number): boolean {
   if (!t.step) return false;
-  if (ev.type === 'rel') { const n = relSteps(ev, o, st, now, true); if (n) t.step(n); return !!n; }
+  if (ev.type === 'rel') { const n = relSteps(ev, o, st, now, true); if (n) t.step(n, true); return !!n; }
   if (ev.type === 'abs') {
     if (st.lastIn === null) { st.lastIn = ev.v; return false; }
     const f = (ev.v - st.lastIn) * (o.span ?? 64) + st.carry;
     st.lastIn = ev.v;
     const n = f > 0 ? Math.floor(f) : Math.ceil(f);
     st.carry = f - n;
-    if (n) t.step(n);
+    if (n) t.step(n, true);
     return !!n;
   }
   const mode = o.mode && o.mode !== 'auto' ? o.mode : 'up';

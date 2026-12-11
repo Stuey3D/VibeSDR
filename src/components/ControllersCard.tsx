@@ -27,6 +27,8 @@ import { ruleText as ruleTextRaw, quickActions, suggestLayout, rowTargets, plain
          WHEN_CHOICES, type Action, type ControlRow, type CtlType, type Detected } from '../utils/controllers/wizard';
 import { srcLabel, exportProfile, exportAll, importJson, type Binding } from '../utils/controllers/engine';
 import { PRESETS, presetFor, presetProfile } from '../utils/controllers/presets';
+import { FINE_SENS, FINE_SENS_LABEL } from '../utils/fineBySpeed';
+import { tunesByTurning } from '../utils/controllers/encoderFine';
 import { VIBESDR_DISPLAY } from '../utils/controllers/output';
 
 const CARD_BG = 'rgba(8,6,2,0.98)';
@@ -227,6 +229,13 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
         <Key label="WHAT DOES THIS DO?" on={ac.engine.identify} onPress={() => { ac.engine.identify = !ac.engine.identify; redraw(); }} />
         {undo.current.length ? <Key label="UNDO" onPress={() => { const u = undo.current.pop(); if (u) ac.restore(u); }} /> : null}
       </View>);
+      // ★★ 12-11 SLOW WHEEL = FINE (fine-by-speed) — only where this controller TURNS the dial (a button on Tune would not change)
+      if (ac.engine.store.devices[sel]?.bindings.some(tunesByTurning)) {
+        body.push(<View key="wf" style={s.box}><T style={s.bold}>SLOW WHEEL = FINE</T>
+          <View style={s.row}>{FINE_SENS.map((v) => <Key key={v} label={FINE_SENS_LABEL[v]} on={ac.wheelFine === v} onPress={() => { ac.setWheelFine(v); redraw(); }} />)}</View>
+          <T style={{ color: dim }}>Turn the tuning wheel slowly {'\u2014'} click {'\u2026'} click {'\u2014'} and it tunes in a tenth of the step (50 Hz on a 500 Hz step); turn it at speed and it steps as usual. HIGH counts more of your turning as slow; OFF never steps fine. For every controller on this device.</T>
+        </View>);
+      }
     }
     const li = ac.lastInput;
     if (li && li.dev === sel && Date.now() - li.at < 8000) {
