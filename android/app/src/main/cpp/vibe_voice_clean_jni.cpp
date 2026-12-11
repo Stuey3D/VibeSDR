@@ -57,6 +57,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeVoiceClean_nSetAuto(JNIEnv*, jclass, jlong nr, jboolean on) { vibe_voicenr_set_auto(H(nr), on ? 1 : 0); }
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeVoiceClean_nSetChannelSnr(JNIEnv*, jclass, jlong nr, jfloat db) { vibe_voicenr_set_channel_snr(H(nr), db); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nSetFmSdr(JNIEnv*, jclass, jlong nr, jboolean on, jfloat snrDb) { vibe_voicenr_set_fm_sdr(H(nr), on ? 1 : 0, snrDb); }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_vibesdr_app_VibeVoiceClean_nStrengthInUse(JNIEnv*, jclass, jlong nr) { return vibe_voicenr_strength_in_use(H(nr)); }
 

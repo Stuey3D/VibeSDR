@@ -25,6 +25,8 @@ int   vibe_voicenr_latency(void* h);
  *  unknown), the receive chain's AGC gain + AM carrier (dB, NaN = not AM) for the next block, and the strength in use. */
 void  vibe_voicenr_set_auto(void* h, int on);
 void  vibe_voicenr_set_channel_snr(void* h, float db);
+/** ★★★ 12-11 an SDR's two-ear FM frame (no kClientFx, no kServerNotch): Adaptive follows the web's curve. on 0 = off. */
+void  vibe_voicenr_set_fm_sdr(void* h, int on, float snrDb);
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
 float vibe_voicenr_strength_in_use(void* h);
 /** ★★★ b103 two ears LINKED (a TEF's FM on a VibeServer — the server's own stereo NR, run here). */

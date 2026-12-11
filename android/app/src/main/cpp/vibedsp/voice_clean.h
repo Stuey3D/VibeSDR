@@ -78,6 +78,14 @@ public:
     /** AUTO's strength curve (a pure function — tests): the fraction of the slider used at this SNR. */
     static float autoFactor(float snrDb);
     static constexpr float kAutoLoDb = 12.0f, kAutoHiDb = 32.0f, kAutoFloor = 0.2f;
+    /** ★★★ 12-11 AN SDR's TWO-EAR FM on a CLIENT (the apps' VibeClientNr — Stuart approved the web's curve by ear 12-11):
+     *  Adaptive follows the WEB's rule for these frames, not autoFactor on the raw figure. on = an SDR's stereo FM frame
+     *  (two ears, no kClientFx, no kServerNotch); snrDb = the frame's sig.snr (the MPX-gap C/N, ~32 ceiling; NaN = unknown
+     *  → the whole slider, as the web). Off (every other frame) = the curve above, exactly as before. */
+    void setFmSdr(bool on, float snrDb) { fmSdr_ = on; fmSdrSnrDb_ = snrDb; }
+    /** The web's G level for an SDR's FM (web/wasm/voicenr_wasm.cpp vnr_side, fed gSnr = 3.1 + 1.6·snr by clientNr.ts /
+     *  audio.ts): the fraction of the slider used. strength = the slider (0…1.25, NR100 = 1.25). A pure function — tests. */
+    static float fmSdrFactor(float snrDb, float strength);
     /** Forget the noise estimate and the audio in flight (on/off, retune). */
     void reset();
     /** In place: n samples in, the same n out, delayed by latency(). */
@@ -139,6 +147,7 @@ private:
     int pos_ = 0, frames_ = 0, subLen_ = 0, subCount_ = 0, subFilled_ = 0;
     float strength_ = 0.5f, userStrength_ = 0.5f, snrDb_ = NAN;
     bool auto_ = false;
+    bool fmSdr_ = false; float fmSdrSnrDb_ = NAN;   // ★★★ 12-11 setFmSdr
     void autoStep_();
     float gmin_ = 0.0f, extraDb_ = 0.0f, xiMin_ = 0.0f, q_ = 0.0f, aRel_ = 0.0f;
     float aNoise_ = 0, aPbar_ = 0, aDD_ = 0, aPs_ = 0;
@@ -229,6 +238,8 @@ void  vibe_voicenr_set_broadcast_hint(void* h, int on);
 /** NR AUTO on/off, and the channel SNR (dB, NaN = unknown) it follows. */
 void  vibe_voicenr_set_auto(void* h, int on);
 void  vibe_voicenr_set_channel_snr(void* h, float db);
+/** ★★★ 12-11 an SDR's two-ear FM frame on a client: Adaptive follows the web's curve (VoiceNR::setFmSdr). on 0 = off. */
+void  vibe_voicenr_set_fm_sdr(void* h, int on, float snrDb);
 /** The receive chain's levels for the next block: AGC gain (dB) and the AM carrier (dB, NaN = not AM). */
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
 void  vibe_voicenr_process(void* h, float* io, int n);

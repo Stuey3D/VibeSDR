@@ -38,6 +38,8 @@ class VibeVoiceClean(sampleRate: Int) {
     fun setAuto(on: Boolean) { if (ok) nSetAuto(nr, on) }
     /** The channel SNR (dB, NaN = unknown) Adaptive follows. */
     fun setChannelSnr(db: Float) { if (ok) nSetChannelSnr(nr, db) }
+    /** ★★★ 12-11 an SDR's two-ear FM frame: Adaptive follows the web's curve (VoiceNR::setFmSdr); false = its own. */
+    fun setFmSdr(on: Boolean, snrDb: Float) { if (ok) nSetFmSdr(nr, on, snrDb) }
     /** The strength in use (Adaptive backs it off below the set one). */
     fun strengthInUse(): Float = if (ok) nStrengthInUse(nr) else -1f
     /** ★★★ b103 two ears LINKED (a TEF's FM on a VibeServer — the server's own stereo NR, run on the phone) */
@@ -68,6 +70,7 @@ class VibeVoiceClean(sampleRate: Int) {
         @JvmStatic private external fun nSetLevels(nr: Long, gainDb: Float, carrierDb: Float)
         @JvmStatic private external fun nSetAuto(nr: Long, on: Boolean)
         @JvmStatic private external fun nSetChannelSnr(nr: Long, db: Float)
+        @JvmStatic private external fun nSetFmSdr(nr: Long, on: Boolean, snrDb: Float)
         @JvmStatic private external fun nStrengthInUse(nr: Long): Float
         @JvmStatic private external fun nProcessLinked(nr: Long, l: FloatArray, r: FloatArray, n: Int)
         @JvmStatic external fun nMainsCreate(sr: Int): Long

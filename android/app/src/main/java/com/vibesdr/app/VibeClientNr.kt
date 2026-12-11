@@ -142,7 +142,7 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
             for (i in 0 until n) { f[i] = pcm[2 * i] / 32768f; bufR[i] = pcm[2 * i + 1] / 32768f }
             if (doHiss) { hiss.run(f, n, 0); hiss.run(bufR, n, 2) }
             if (two && doMains) mainsRun(f, bufR, n, rate)
-            if (two && doNr) { nrEngine(rate, side).processLinked(f, bufR, n); liveOut(nowMs) }
+            if (two && doNr) { nrEngine(rate, side, twoEars = true).processLinked(f, bufR, n); liveOut(nowMs) }
             for (i in 0 until n) {
                 pcm[2 * i] = Math.round(f[i] * 32768f).coerceIn(-32768, 32767).toShort()
                 pcm[2 * i + 1] = Math.round(bufR[i] * 32768f).coerceIn(-32768, 32767).toShort()
@@ -165,7 +165,7 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
     }
 
     /** The phone's VoiceNR, driven exactly as the server drives its own per block (local_sdr_shim.cpp, the shared NR). */
-    private fun nrEngine(rate: Int, side: Parsed): VibeVoiceClean {
+    private fun nrEngine(rate: Int, side: Parsed, twoEars: Boolean = false): VibeVoiceClean {
         var v = vc
         if (v == null || vcRate != rate) { v = VibeVoiceClean(rate); vc = v; vcRate = rate }
         if (resetWanted) { resetWanted = false; v.reset() }   // ★ NR switched on — never on a gap in the values (that would restart the noise estimate)
@@ -174,6 +174,10 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         v.setLevels(side.gainDb, side.carrierDb)
         v.setAuto(auto)
         v.setChannelSnr(side.snrDb)
+        // ★★★ 12-11 an SDR's two-ear FM (no F_CLIENT_FX = not a TEF, no F_SERVER_NOTCH = not AM stereo): Adaptive follows the
+        //    web's curve (clientNr.ts gSnr = 3.1 + 1.6·snr → vnr_side; VoiceNR::fmSdrFactor) — Stuart approved it by ear 12-11.
+        //    A TEF's frames, mono and AM keep VoiceNR's own curve on the raw figure, as before.
+        v.setFmSdr(twoEars && (side.flags and F_CLIENT_FX) == 0 && (side.flags and F_SERVER_NOTCH) == 0, side.snrDb)
         return v
     }
     private fun liveOut(nowMs: Long) {

@@ -332,8 +332,29 @@ float VoiceNR::autoFactor(float snrDb) {
     return kAutoFloor + (1.0f - kAutoFloor) * c;
 }
 
+/* ★★★ 12-11 THE WEB'S FM CURVE FOR AN SDR, ON THE PHONE (Stuart approved it by ear on the web 12-11). The same numbers as
+ *  web/wasm/voicenr_wasm.cpp vnr_side (kGNudgeDb 5.5, 4 dB per 25 slider points, the 34 → 38 big-signal fade on the figure
+ *  as received) after clientNr.ts / audio.ts's SDR mapping gSnr = clamp(3.1 + 1.6·snr, 0, 60). ONE RULE, THREE READERS —
+ *  change it there and here together (test: vibedsp/test/test_fm_sdr_nr.cpp runs both side by side). */
+float VoiceNR::fmSdrFactor(float snrDb, float strength) {
+    if (!std::isfinite(snrDb)) return 1.0f;   // the web: unknown → the whole slider
+    const float g = std::min(60.0f, std::max(0.0f, 3.1f + 1.6f * snrDb));
+    const float user = std::max(0.0f, std::min(1.0f, strength / 1.25f));
+    const float s = g - 5.5f - 4.0f * (user - 0.75f) / 0.25f;
+    return autoFactor(s) * std::max(0.0f, std::min(1.0f, (38.0f - g) / (38.0f - 34.0f)));
+}
+
 void VoiceNR::autoStep_() {
     if (!auto_) { if (strength_ != userStrength_) { strength_ = userStrength_; applyStrength(); } return; }
+    if (fmSdr_) {   // ★★★ 12-11 the web's G glide too: up τ 0.25 s, down τ 4 s, snapped within 0.005 — no hysteresis
+        const float target = userStrength_ * fmSdrFactor(fmSdrSnrDb_, userStrength_);
+        const float dt = (float)h_ / rate_;
+        const float a = target > strength_ ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
+        float next = std::min(userStrength_, strength_ + a * (target - strength_));
+        if (std::fabs(target - next) < 0.005f) next = target;
+        if (next != strength_) { strength_ = next; applyStrength(); }
+        return;
+    }
     float target = userStrength_ * autoFactor(snrDb_);
     // ★ hysteresis: a target within 0.04 of where we are is where we are — the SNR's own wander does not pump the NR
     if (std::fabs(target - strength_) < 0.04f) target = strength_;
@@ -1172,6 +1193,7 @@ void  vibe_voicenr_reset(void* h) { if (h) static_cast<VoiceNR*>(h)->reset(); }
 void  vibe_voicenr_set_broadcast_hint(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->setBroadcastHint(on != 0); }
 void  vibe_voicenr_set_auto(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->setAuto(on != 0); }
 void  vibe_voicenr_set_channel_snr(void* h, float db) { if (h) static_cast<VoiceNR*>(h)->setChannelSnrDb(db); }
+void  vibe_voicenr_set_fm_sdr(void* h, int on, float snrDb) { if (h) static_cast<VoiceNR*>(h)->setFmSdr(on != 0, snrDb); }
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb) { if (h) { static_cast<VoiceNR*>(h)->setInputGainDb(gainDb); static_cast<VoiceNR*>(h)->setCarrierDb(carrierDb); } }
 void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<VoiceNR*>(h)->process(io, n); }
 // ★★★ b103 two ears LINKED (one gain per bin from both, the same on each) — the server's stereo NR, for a client (a TEF's FM)

@@ -155,3 +155,11 @@ target_compile_options(vibedsp_nan_tests PRIVATE -O2 -Wall)
 add_executable(vibedsp_view_channel_tests test_view_channel.cpp ${DSP_SRC})
 target_include_directories(vibedsp_view_channel_tests PRIVATE ${DSP})
 target_compile_options(vibedsp_view_channel_tests PRIVATE -O2 -Wall)
+
+# ★★★ 12-11 an SDR's two-ear FM: the apps' Adaptive NR strength (VoiceNR::setFmSdr) = the web's vnr_side, per SNR — the
+# web's own web/wasm/voicenr_wasm.cpp compiled for the host and driven side by side with the apps' C API path.
+set(CPPROOT ${DSP}/..)
+add_executable(vibedsp_fm_sdr_nr_tests test_fm_sdr_nr.cpp ${CPPROOT}/../../../../../web/wasm/voicenr_wasm.cpp
+    ${CPPROOT}/decoders/auto_notch.cpp ${DSP_SRC})
+target_include_directories(vibedsp_fm_sdr_nr_tests PRIVATE ${DSP} ${CPPROOT})
+target_compile_options(vibedsp_fm_sdr_nr_tests PRIVATE -O2 -Wno-unknown-attributes)

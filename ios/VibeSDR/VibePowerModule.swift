@@ -920,7 +920,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if let h = cnrMainsH { vibe_mainsnotch_process(h, l, r, Int32(n), cnrMainsHz, 0) }
   }
   /** The phone's VoiceNR, set up exactly as the server drives its own per block (local_sdr_shim.cpp, the shared NR). */
-  private func cnrEngine(_ sr: Int32, _ side: ClientNrSide) -> UnsafeMutableRawPointer? {
+  private func cnrEngine(_ sr: Int32, _ side: ClientNrSide, twoEars: Bool = false) -> UnsafeMutableRawPointer? {
     if cnrH == nil || cnrRate != sr { if let h = cnrH { vibe_voicenr_destroy(h) }; cnrH = vibe_voicenr_create(sr); cnrRate = sr }
     guard let h = cnrH else { return nil }
     if cnrReset { cnrReset = false; vibe_voicenr_reset(h) }
@@ -929,6 +929,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     vibe_voicenr_set_levels(h, side.gainDb, side.carrierDb)
     vibe_voicenr_set_auto(h, cnrAuto ? 1 : 0)
     vibe_voicenr_set_channel_snr(h, side.snrDb)
+    // ★★★ 12-11 an SDR's two-ear FM (no kClientFx = not a TEF, no kServerNotch = not AM stereo): Adaptive follows the web's
+    //     curve (clientNr.ts gSnr = 3.1 + 1.6·snr → vnr_side; VoiceNR::fmSdrFactor) — Stuart approved it by ear 12-11. A TEF's
+    //     frames, mono and AM keep VoiceNR's own curve on the raw figure, as before.
+    let fmSdr = twoEars && side.flags & ClientNrSide.clientFx == 0 && side.flags & ClientNrSide.serverNotch == 0
+    vibe_voicenr_set_fm_sdr(h, fmSdr ? 1 : 0, side.snrDb)
     return h
   }
   private func cnrLiveOut(_ h: UnsafeMutableRawPointer) {
@@ -1015,7 +1020,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
           cnrBufR.withUnsafeMutableBufferPointer { rp in
             guard let l = lp.baseAddress, let r = rp.baseAddress else { return }
             if doMains { cnrMainsRun(l, r, n, sr) }
-            if doNr, let h = cnrEngine(sr, side) { vibe_voicenr_process_linked(h, l, r, Int32(n)); cnrLiveOut(h) }
+            if doNr, let h = cnrEngine(sr, side, twoEars: true) { vibe_voicenr_process_linked(h, l, r, Int32(n)); cnrLiveOut(h) }
           }
         }
       }
