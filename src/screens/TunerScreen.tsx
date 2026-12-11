@@ -535,6 +535,7 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  the dial's foot in the scroll's own coordinates, riding the scroll (native driver: no re-render per frame). */
   const scrollY = useRef(new Animated.Value(0)).current;
   const [scrollTop, setScrollTop] = useState(0);
+  const [rdsOut, setRdsOut] = useState(false);   // ★★ 12-11 the RDS side card on a short, wide window: tucked by default
   const [dialBottom, setDialBottom] = useState(0);
   const chipTuck = useServersChipAutoTuck();
   const stationCardY = useRef(0);   // ★ the station card's y in the scroll content, so the tour can bring it into view
@@ -1852,7 +1853,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -1953,6 +1954,100 @@ export default function TunerScreen({ route, navigation }: Props) {
     return { wide, logo, art, logoArt, colH: logoArt + 8 + art };
   }, [scrollBox.w, padL, padR]);
 
+  /* ★★ 12-11 (Stuart: "the RDS needs to collapse into a card in landscape on the phone like the web client does") — the web's
+   *  rule (tefUi.ts mqShort): a SHORT, WIDE window (≤ 500 pt tall, at least 4:3) puts the station card + ADVANCED RDS in a side
+   *  card on the LEFT edge, its tab at the BOTTOM wearing the RDS mark, tucked by default; open it slides over the dial and ‹
+   *  tucks it back. The dial keeps centre stage — no scrolling down past it, where every touch landed on the dial and retuned.
+   *  The window decides, never the device. */
+  const rdsDocked = winH > 0 && winH <= 500 && winW / winH >= 4 / 3;
+  const rdsPanel = (
+        <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
+              onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
+        {/* ★★★ 12-11 THE WEB'S COMPACT BLOCK (Stuart: "the TEF screen in the app is wasting lots of space compared to the web
+            client"): the logo is no longer a big box CENTRED between the PI and TP·TA·AF with the programme image centred
+            under it, and the readings no longer sit in two half-width columns. As the web's .tefRdsSec: the readings flow
+            densely on the left, the station logo and the RadioDNS programme image STACKED ON THE RIGHT beside them. A narrow
+            (phone) card puts the logo and image beside the PI / TP·TA·AF lines instead and the readings full width under
+            them. The dial, analyser and VU are untouched — the room comes out of this card only. */}
+        {(() => {
+          const pi = (
+            <View style={[styles.idPiRow, big && { gap: Math.round(6 * cs) }]}>
+              <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
+              {!!cardFlag && <Text style={[styles.idFlag, big && { fontSize: Math.round(20 * cs) }]}>{cardFlag}</Text>}
+              <Text style={[styles.idPi, big && { fontSize: Math.round(22 * cs) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                <Text style={[styles.idPiLabel, big && { fontSize: Math.round(12 * cs) }]}>PI </Text>{st?.pi || '––––'}
+              </Text>
+            </View>
+          );
+          const rdsRows = vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null);
+          const ann = (
+            <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
+              {(['TP', 'TA', 'AF'] as const).map(nm => (
+                <AnnunciatorLegend key={nm} name={nm} height={Math.round(12 * cs)} kind="plain"
+                  color={fp.vts.core} glow={fp.vts.glow} ghost={rgba(fp.vts.rgb, 0.16)}
+                  lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
+              ))}
+              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI, on a WIDE card (Stuart); a phone keeps it in the readout ("in phone mode the RDS block layout is correct") */}
+              {card.wide && <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />}
+            </View>
+          );
+          // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
+          //   ★★ 12-11 SIDE BY SIDE on a wide card too (were stacked): logo over art stood taller than the readings and pushed a
+          //   14" Mac into scrolling (Stuart: "all the iPads are smaller") — now the pair is one logo high, two equal squares.
+          // ★★★ 12-11 (later) STACKED AGAIN, AS THE WEB (Stuart: "the analyzer gets a shrink then the radioDNS image can come in
+          //   underneath the logo like it does on the web"): the logo shrinks and the programme image comes in under it; the
+          //   analyser flexes to what is left (anaFit), so the window still holds it all. A phone stacks too — it scrolls anyway.
+          const logoSz = progArt ? card.logoArt : card.logo;
+          const logoEl = (
+            <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
+              {logo
+                ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
+                : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
+            </View>
+          );
+          const media = (
+            <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
+              {logoEl}
+              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
+            </View>
+          );
+          const readout = (<>
+            <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
+            <AdvRdsReadout
+              rows={rdsRows} meter={!card.wide}
+              prog={vt && st?.piSure ? st.prog : null}
+              psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
+              keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
+            {/* Alternative frequencies — tap to tune (same station elsewhere) */}
+            {!!st?.af?.length && (<>
+              <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
+              <View style={styles.afRow}>
+                {st.af.map((h, i) => (
+                  <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
+                    <Text style={styles.afChipTxt}>{(h / 1e6).toFixed(1)}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>)}
+          </>);
+          return card.wide ? (
+            <View style={styles.cardRow}>
+              <View style={styles.cardMain}>
+                <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
+                {readout}
+              </View>
+              {media}
+            </View>
+          ) : (<>
+            <View style={styles.cardRow}>
+              <View style={[styles.cardMain, { gap: 6 }]}>{pi}{ann}</View>
+              {media}
+            </View>
+            {readout}
+          </>);
+        })()}
+        </View>
+  );
   return (
     <SafeAreaView ref={screenHl.rootRef as any} style={styles.root} edges={['top']}>
       {screenHl.ring}
@@ -2147,92 +2242,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             the web client … same layout between FM-DX and VibeServer TEF just with different fields"): the station row
             (RDS mark · flag · PI | logo | TP TA AF) heads the ADVANCED RDS readout, then the AF keys — one box. A TEF
             fills the receiver's rows (tefReadoutRows), an FM-DX server its transmitter rows (fmdxReadoutRows). */}
-        <View ref={tourRef('fmdxStation')} collapsable={false} style={styles.panel}
-              onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
-        {/* ★★★ 12-11 THE WEB'S COMPACT BLOCK (Stuart: "the TEF screen in the app is wasting lots of space compared to the web
-            client"): the logo is no longer a big box CENTRED between the PI and TP·TA·AF with the programme image centred
-            under it, and the readings no longer sit in two half-width columns. As the web's .tefRdsSec: the readings flow
-            densely on the left, the station logo and the RadioDNS programme image STACKED ON THE RIGHT beside them. A narrow
-            (phone) card puts the logo and image beside the PI / TP·TA·AF lines instead and the readings full width under
-            them. The dial, analyser and VU are untouched — the room comes out of this card only. */}
-        {(() => {
-          const pi = (
-            <View style={[styles.idPiRow, big && { gap: Math.round(6 * cs) }]}>
-              <RdsMark kind="plain" height={Math.round(15 * cs)} color={fp.vts.mark} glow={fp.vts.markGlow} />
-              {!!cardFlag && <Text style={[styles.idFlag, big && { fontSize: Math.round(20 * cs) }]}>{cardFlag}</Text>}
-              <Text style={[styles.idPi, big && { fontSize: Math.round(22 * cs) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-                <Text style={[styles.idPiLabel, big && { fontSize: Math.round(12 * cs) }]}>PI </Text>{st?.pi || '––––'}
-              </Text>
-            </View>
-          );
-          const rdsRows = vt ? ((backendRef.current as unknown as VibeTefAdapter | null)?.readoutRows?.() ?? []) : fmdxReadoutRows(st ?? null);
-          const ann = (
-            <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
-              {(['TP', 'TA', 'AF'] as const).map(nm => (
-                <AnnunciatorLegend key={nm} name={nm} height={Math.round(12 * cs)} kind="plain"
-                  color={fp.vts.core} glow={fp.vts.glow} ghost={rgba(fp.vts.rgb, 0.16)}
-                  lit={nm === 'TP' ? !!st?.tp : nm === 'TA' ? !!st?.ta : (st?.af?.length ?? 0) > 0} />
-              ))}
-              {/* ★★ 12-11 the RDS SIGNAL meter rides with the lights, beside the PI, on a WIDE card (Stuart); a phone keeps it in the readout ("in phone mode the RDS block layout is correct") */}
-              {card.wide && <RdsSignal rows={rdsRows} keyColor={theme.unitColor} font={theme.font} />}
-            </View>
-          );
-          // ★ the logo gives way (smaller) while a programme image shows beside it, as the web's does.
-          //   ★★ 12-11 SIDE BY SIDE on a wide card too (were stacked): logo over art stood taller than the readings and pushed a
-          //   14" Mac into scrolling (Stuart: "all the iPads are smaller") — now the pair is one logo high, two equal squares.
-          // ★★★ 12-11 (later) STACKED AGAIN, AS THE WEB (Stuart: "the analyzer gets a shrink then the radioDNS image can come in
-          //   underneath the logo like it does on the web"): the logo shrinks and the programme image comes in under it; the
-          //   analyser flexes to what is left (anaFit), so the window still holds it all. A phone stacks too — it scrolls anyway.
-          const logoSz = progArt ? card.logoArt : card.logo;
-          const logoEl = (
-            <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
-              {logo
-                ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
-                : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
-            </View>
-          );
-          const media = (
-            <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
-              {logoEl}
-              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} onArt={setProgArt} />
-            </View>
-          );
-          const readout = (<>
-            <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
-            <AdvRdsReadout
-              rows={rdsRows} meter={!card.wide}
-              prog={vt && st?.piSure ? st.prog : null}
-              psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
-              keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
-            {/* Alternative frequencies — tap to tune (same station elsewhere) */}
-            {!!st?.af?.length && (<>
-              <Text style={[styles.metaLabel, { marginTop: 10 }]}>AF · TAP TO TUNE</Text>
-              <View style={styles.afRow}>
-                {st.af.map((h, i) => (
-                  <TouchableOpacity key={`${h}-${i}`} style={styles.afChip} onPress={() => onConfirmFreq(h)} activeOpacity={0.7}>
-                    <Text style={styles.afChipTxt}>{(h / 1e6).toFixed(1)}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </>)}
-          </>);
-          return card.wide ? (
-            <View style={styles.cardRow}>
-              <View style={styles.cardMain}>
-                <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
-                {readout}
-              </View>
-              {media}
-            </View>
-          ) : (<>
-            <View style={styles.cardRow}>
-              <View style={[styles.cardMain, { gap: 6 }]}>{pi}{ann}</View>
-              {media}
-            </View>
-            {readout}
-          </>);
-        })()}
-        </View>
+        {!rdsDocked && rdsPanel}
 
         {/* ★★ 12-11 THE TAIL (aerial · SERVER box · GALLERY / DX LOG) sits in the room BESIDE the deck, so the scroll does not
          *  reserve the deck's whole height under it (Stuart, Mac: "still triggering scrolling even though everything is actually
@@ -2283,6 +2293,31 @@ export default function TunerScreen({ route, navigation }: Props) {
         )}
         </View>
       </Animated.ScrollView>
+
+      {/* ★★ 12-11 THE RDS SIDE CARD (rdsDocked): open = the card over the dial from the left edge; tucked = its tab, bottom left */}
+      {rdsDocked && (
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
+          {rdsOut ? (
+            <View style={{ position: 'absolute', left: 0, top: scrollTop + 8, bottom: deckReserve + 8, width: Math.min(winW * 0.94, 820),
+                           backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderLeftWidth: 0,
+                           borderTopRightRadius: 14, borderBottomRightRadius: 14, paddingLeft: insets.left, overflow: 'hidden' }}>
+              <ScrollView contentContainerStyle={{ padding: 8, paddingRight: 40 }}>{rdsPanel}</ScrollView>
+              <TouchableOpacity onPress={() => setRdsOut(false)} accessibilityRole="button" accessibilityLabel="Tuck the RDS card away"
+                                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                style={{ position: 'absolute', right: 8, top: 8, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: theme.btnActiveText, fontSize: 20, fontWeight: 'bold' }}>‹</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity onPress={() => setRdsOut(true)} accessibilityRole="button" accessibilityLabel="RDS — open the station and advanced RDS card"
+                              style={{ position: 'absolute', left: 0, bottom: deckReserve + 8, height: 60, width: 50 + insets.left, paddingLeft: insets.left,
+                                       backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderLeftWidth: 0,
+                                       borderTopRightRadius: 10, borderBottomRightRadius: 10, alignItems: 'center', justifyContent: 'center' }}>
+              <RdsMark kind="plain" height={16} color={fp.vts.mark} glow={fp.vts.markGlow} />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* ★★ 12-10 THE SERVERS CHIP (Stuart): ‹ Back to the server list, favourite, default, a 2nd server — the waterfall
           screen's own chip. It STARTS as the full button and tucks to its edge tab after ~4 s (useServersChipAutoTuck);
