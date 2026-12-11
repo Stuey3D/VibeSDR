@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 
 namespace vibe {
 namespace dsc {
@@ -722,6 +723,8 @@ struct Receiver::Cand {
     int expStart = -1;
     int eosV = -1;                   // the EOS value that symbol read as
     bool dead = false, done = false;
+    bool rescued = false;            // dsc-gain: only a lever made this call
+    int why = 0;                     // why it died (DSC_DIAG): 1 ring 2 phasing 3 order 4 format 5 lost 6 too long 7 check
 };
 
 Receiver::Receiver(const RxConfig& cfg) : cfg_(cfg) {
@@ -862,6 +865,12 @@ void Receiver::pushSoft(float hm, float lm) {
         Cand* c = cands_[i];
         if (c->dead || c->done) {
             if (c->dead) ++st_.falseSyncs;
+#ifdef DSC_DIAG
+            if (c->dead && c->formatOk) {
+                std::string sy; for (size_t k = 0; k < c->sym.size(); ++k) sy += (k ? " " : "") + std::to_string(c->sym[k]);
+                std::fprintf(stderr, "DIAG dead t=%.2f why=%d c0=%.2f pol=%d next=%d syms=[%s]\n", (double)c->T0 / fd_, c->why, c->c0, c->pol, c->next, sy.c_str());
+            }
+#endif
             delete c; cands_.erase(cands_.begin() + (long)i);
             continue;
         }
@@ -931,7 +940,7 @@ void Receiver::advance(Cand& c) {
     while (!c.dead && !c.done) {
         const int64_t last = c.T0 + (int64_t)(10 * c.next + 10) * S_ - 1;
         if (last + 1 > n_ - 1) break;
-        if (last - (int64_t)10 * S_ < n_ - kRing) { c.dead = true; break; }
+        if (last - (int64_t)10 * S_ < n_ - kRing) { c.dead = true; c.why = 1; break; }
         if (!readSlot(c, c.next)) break;
         ++c.next;
     }
@@ -961,7 +970,7 @@ bool Receiver::readSlot(Cand& c, int j) {
         for (int k = 0; k < 10; ++k) { c.phNum += w[(size_t)k] * pm[k]; c.phDen += std::fabs(w[(size_t)k]); }
         ++c.phSlots;
         if (j == 11) {
-            if (c.phDen <= 0 || c.phNum / c.phDen < kPhasingKeep) { c.dead = true; return true; }
+            if (c.phDen <= 0 || c.phNum / c.phDen < kPhasingKeep) { c.dead = true; c.why = 2; return true; }
             c.eRef = (float)(c.phDen / (10.0 * c.phSlots));
         }
     }
@@ -976,14 +985,14 @@ bool Receiver::readSlot(Cand& c, int j) {
         if (c.rx.size() <= m) c.rx.resize(m + 1);
         c.rx[m] = w;
         // ── symbol m has both its copies
-        if (c.dx.size() <= m) { c.dead = true; return true; }
+        if (c.dx.size() <= m) { c.dead = true; c.why = 3; return true; }
         if (m == 1) {
             // ★ The format specifier, on all FOUR of its copies — and only a format specifier will do.
             float sum[10];
             for (int k = 0; k < 10; ++k) sum[k] = c.dx[0][(size_t)k] + c.dx[1][(size_t)k] + c.rx[0][(size_t)k] + c.rx[1][(size_t)k];
             const Ml f = ml(sum, kFormats, 6);
             const Ml all = ml(sum);
-            if (f.energy <= 0 || f.sBest / f.energy < kFormatMin || all.sBest > f.sBest + 0.25f * f.energy) { c.dead = true; return true; }
+            if (f.energy <= 0 || f.sBest / f.energy < kFormatMin || all.sBest > f.sBest + 0.25f * f.energy) { c.dead = true; c.why = 4; return true; }
             c.sym.assign(2, f.best);
             c.margin.assign(2, (f.sBest - f.sSecond) / f.energy);
             c.formatOk = true;
@@ -997,7 +1006,7 @@ bool Receiver::readSlot(Cand& c, int j) {
         c.sym.push_back(r.best);
         c.margin.push_back(r.energy > 0 ? (r.sBest - r.sSecond) / r.energy : 0);
         // ★ Signal gone: four symbols in a row at under a sixth of the phasing's level — the call is over or lost.
-        if (r.energy < 10.0f * c.eRef / 6.0f) { if (++c.weak >= 4) { if (c.primaryDone) { emit(c); c.done = true; } else c.dead = true; return true; } }
+        if (r.energy < 10.0f * c.eRef / 6.0f) { if (++c.weak >= 4) { if (c.primaryDone) { emit(c); c.done = true; } else { c.dead = true; c.why = 5; } return true; } }
         else c.weak = 0;
         const int mi = (int)m;
         /* ★ An EOS misread in BOTH its copies is still found: the DX stream sends it twice more after the ECC, so the
@@ -1053,7 +1062,7 @@ bool Receiver::readSlot(Cand& c, int j) {
         // ★ An EOS — or close enough to one that the check character should be asked (the shortest call ends at 9).
         if (r.energy > 0 && (isEos(r.best) || eosScore >= r.sBest - 0.08f * r.energy) && mi >= 9) { c.eosAt = mi; c.eosV = eosV; }
         if (mi > (c.primaryDone ? c.expStart + 24 : 70)) {
-            if (c.primaryDone) { emit(c); c.done = true; } else c.dead = true;
+            if (c.primaryDone) { emit(c); c.done = true; } else { c.dead = true; c.why = 6; }
 #ifdef DSC_DEBUG
             std::fprintf(stderr, "dsc: too long at %d\n", mi);
 #endif
@@ -1180,6 +1189,9 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
             continue;
         }
         found = 2; c2 = a.cost;
+#ifdef DSC_DIAG
+        if (eMean > 0) std::fprintf(stderr, "DIAG alt2 c1=%.3f c2=%.3f weak=%d | %s | %s\n", c1 / eMean, c2 / eMean, weak, describe(call).c_str(), describe(tmp).c_str());
+#endif
         break;
     }
     /* ★★★ THE GAP DECIDES. Taken: the cheapest valid assignment, if the next one costs clearly more (`gap`). A call that
@@ -1197,6 +1209,51 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
             got = true;
         }
     }
+    bool looked = false, gramCall = false; float gramInfo[2] = { 0, 0 };
+    /* ★★ dsc-gain GRAM — the call read again by its FIELDS. The shipped reading takes each symbol as the best of all 128
+     *  words and asks the ECC to both find and fix what went wrong — so a correction proves little. Here the format's own
+     *  layout decides what each position may hold (an address and a self-ID: four symbols 0–99 and a last one that is a
+     *  multiple of 10; a category, the telecommands: their tables; a frequency field: 126 126 126 or three digit symbols),
+     *  each symbol is the best word ALLOWED there, and the ECC — read as received, not changed — must then match exactly.
+     *  The ECC stays an independent 7-bit check. Only a call whose check failed and whose end the DX repeats confirm; at
+     *  most `gram` symbols differ from the free reading; the ECC confirmed by one of its own copies (a valid word equal to
+     *  the check) unless no more than `gramDoubt` positions are in doubt; parse() is the last word. Individual (120),
+     *  semi-automatic (123), group (114), geographic (102) and all-ships (116) calls of the plain layout: F, [5],
+     *  category, self-ID, tc1, tc2, two frequency fields, EOS. */
+    if (!got && endEvidence >= 2 && cfg_.gain.on && cfg_.gain.gram > 0 && eMean > 0) {
+        const int F = best[0];
+        const int head = (F == kAllShips) ? 0 : (F == kIndividual || F == kAutomatic || F == kGroup || F == kGeoArea) ? 5 : -1;
+        if (head >= 0 && nPos == 1 + head + 1 + 5 + 1 + 1 + 6 + 1) {
+            std::vector<int> b = best;
+            int pos = 1;
+            auto bestOf = [&](int p, auto ok) { int bv = -1; float bs = -1e30f; for (int v = 0; v < 128; ++v) if (ok(v)) { const float sc = score(w[(size_t)p].data(), v); if (sc > bs) { bs = sc; bv = v; } } return bv; };
+            auto digit = [](int v) { return v <= 99; };
+            auto mmsiAt = [&](int p0) { for (int k = 0; k < 4; ++k) b[(size_t)(p0 + k)] = bestOf(p0 + k, digit); b[(size_t)(p0 + 4)] = bestOf(p0 + 4, [](int v) { return v <= 90 && v % 10 == 0; }); };
+            if (head == 5) { if (F == kGeoArea) for (int k = 0; k < 5; ++k) b[(size_t)(pos + k)] = bestOf(pos + k, digit); else mmsiAt(pos); pos += 5; }
+            b[(size_t)pos] = bestOf(pos, [](int v) { return validCategory(v); }); ++pos;
+            mmsiAt(pos); pos += 5;
+            b[(size_t)pos] = bestOf(pos, [](int v) { return validTc1(v); }); ++pos;
+            b[(size_t)pos] = bestOf(pos, [](int v) { return validTc2(v); }); ++pos;
+            for (int fld = 0; fld < 2; ++fld, pos += 3) {
+                float s126 = 0, sDig = 0; int dg[3];
+                for (int k = 0; k < 3; ++k) { s126 += score(w[(size_t)(pos + k)].data(), 126); dg[k] = bestOf(pos + k, digit); sDig += score(w[(size_t)(pos + k)].data(), dg[k]); }
+                for (int k = 0; k < 3; ++k) b[(size_t)(pos + k)] = s126 >= sDig ? 126 : dg[k];
+            }
+            int x = 0; for (int p = 0; p < nPos; ++p) x ^= b[(size_t)p];
+            int k = 0; float maxCost = 0;
+            for (int p = 0; p < nPos; ++p) if (b[(size_t)p] != best[(size_t)p]) { ++k; maxCost = std::max(maxCost, costOf(p, b[(size_t)p])); }
+            // the ECC as a copy saw it: one of its two copies is itself a valid word equal to the check (its check bits right)
+            const bool eccCopy = decodeWord(hardOf(c.dx[(size_t)mEos + 1].data())) == x || decodeWord(hardOf(c.rx[(size_t)mEos + 1].data())) == x;
+            Call tmp;
+            const bool pass = x == best[(size_t)nPos] && k >= 1 && k <= cfg_.gain.gram && parse(toSyms(b), tmp);
+#ifdef DSC_DIAG
+            std::fprintf(stderr, "DIAG gram k=%d ecc=%s pass=%d %s\n", k, x == best[(size_t)nPos] ? "ok" : "bad", pass ? 1 : 0, pass ? describe(tmp).c_str() : "");
+#endif
+            if (pass && cfg_.gain.gramEccCopy && !eccCopy && weak > cfg_.gain.gramDoubt) {}
+            else if (pass) { call = tmp; call.check = Call::Check::Corrected; call.corrected = k; got = true; looked = true; gramCall = true;
+                             gramInfo[0] = maxCost / eMean; gramInfo[1] = eccCopy ? 1.0f : 0.0f; }
+        }
+    }
     if (!got && endEvidence < 2) return false;    // ★ no check passed and the DX repeats do not both say "it ended here": read on
     /* ★★ A call whose check character fails and that cannot be put right is NOT shown — not even marked: on the bench
      *  such calls were wrong more often than right (131 of 213), i.e. the marking would only have been noise. The
@@ -1204,7 +1261,7 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
 #ifdef DSC_DEBUG
     if (!got) { std::fprintf(stderr, "dsc: dead at EOS %d (evidence %d, syn %d, found %d c1 %.3f k1 %d weak %d)\n", mEos, endEvidence, syn, found, eMean > 0 ? c1 / eMean : 0, k1, weak); }
 #endif
-    if (!got) { c.dead = true; return true; }
+    if (!got) { c.dead = true; c.why = 7; return true; }
     // quality and disagreement
     float q = 0;
     for (int p = 0; p < nPos; ++p) q += std::min(1.0f, marg[(size_t)p] / (eMean > 0 ? eMean : 1));
@@ -1212,6 +1269,7 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
     call.fixCost = eMean > 0 && found ? c1 / eMean : 0;
     call.fixGap = c2 >= 0 && eMean > 0 ? (c2 - c1) / eMean : -1;
     call.doubt = weak;
+    if (gramCall) { call.fixCost = gramInfo[0]; call.fixGap = gramInfo[1] > 0 ? -3.0f : -2.0f; }   // ★ the bench's marker: −2 / −3 = GRAM (−3: a copy confirms the ECC)
     for (int p = 1; p < nPos; ++p) {
         const size_t m = (size_t)p + 1;
         uint16_t hd = 0, hr = 0;
@@ -1219,6 +1277,7 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
         if (decodeWord(hd) != decodeWord(hr) || decodeWord(hd) < 0) ++call.disagreed;
     }
     call.vhf = cfg_.vhf;
+    c.rescued = c.rescued || looked;
     if (c.pol < 0) ++st_.inverted;
     c.call = call;
     c.primaryDone = true;
@@ -1234,15 +1293,46 @@ bool Receiver::finishPrimary(Cand& c, int mEos) {
     return true;
 }
 
+/** ★ The adopted levers (docs/v12/DSC-GAIN.md): GRAM, gated — at most 8 symbols changed, and the ECC either confirmed by
+ *  one of its own copies or no more than 5 positions in doubt (the bench's two wrong GRAM calls had 7 and 12); and
+ *  SELF-CALLS shown when clean (OpenWebRX+'s decoder read the same ones off the same IQ — real transmissions). */
+RxGain gain() { RxGain g; g.on = true; g.gram = 8; g.gramEccCopy = true; g.gramDoubt = 5; g.selfOk = true; return g; }
+bool setGain(RxGain& g, const std::string& kv) {
+    const size_t e = kv.find('=');
+    const std::string k = kv.substr(0, e), v = e == std::string::npos ? "1" : kv.substr(e + 1);
+    const double x = std::atof(v.c_str());
+    if (k == "on") { g.on = x != 0; return true; }
+    if (k == "selfOk") { g.selfOk = x != 0; return true; }
+    if (k == "gram") { g.gram = (int)x; return true; }
+    if (k == "gramEccCopy") { g.gramEccCopy = x != 0; return true; }
+    if (k == "gramDoubt") { g.gramDoubt = (int)x; return true; }
+    return false;
+}
+
 void Receiver::emit(Cand& c) {
     if (!c.primaryDone) return;
     /* ★★ UNCONFIRMED IS NOT SHOWN (2026-10-26, Stuart's UberSDR, 12 h on six frequencies): of 259 calls 4 passed their
      *  check with symbols in doubt, and at least two were plainly wrong ("from 477165800 to 477165800", "from group
      *  059982000 (MID 599)"). A wrong MMSI written down is worse than a missed test call; the station repeats. Counted. */
+#ifdef DSC_DIAG
+    if (c.call.check == Call::Check::Failed || (!c.call.address.empty() && c.call.address == c.call.self)) {
+        std::string sy; for (size_t k = 0; k < c.call.symbols.size(); ++k) sy += (k ? " " : "") + std::to_string(c.call.symbols[k]);
+        std::fprintf(stderr, "DIAG failed t=%.2f doubt=%d gap=%.3f q=%.2f syms=[%s] %s\n", (double)c.T0 / fd_, c.call.doubt, c.call.fixGap, c.call.quality, sy.c_str(), describe(c.call).c_str());
+    }
+#endif
     if (c.call.check == Call::Check::Failed) { ++st_.failed; return; }
     // ★ No station calls itself — a read that says so is a misread.
-    if (!c.call.address.empty() && c.call.address == c.call.self) { ++st_.failed; return; }
+    if (!c.call.address.empty() && c.call.address == c.call.self) {
+        /* ★ dsc-gain selfOk: ships DO call their own MMSI (the Air, 12-11, 2187.5 kHz: 8 an hour, clean, nothing in doubt, and
+         *  OpenWebRX+'s independent decoder read the same calls off the same IQ with its check passing). Shown only when it
+         *  passed exactly as received with no position in doubt — the misreads this rule was made for (DSC.md, 10-26) had
+         *  symbols in doubt. */
+        const bool clean = cfg_.gain.on && cfg_.gain.selfOk && c.call.check == Call::Check::Ok && c.call.corrected == 0 && c.call.doubt == 0;
+        if (!clean) { ++st_.failed; return; }
+        c.rescued = true;
+    }
     ++st_.calls;
+    if (c.rescued) ++st_.rescued;
     if (c.call.check == Call::Check::Corrected) ++st_.corrected;
     if (onCall) onCall(c.call);
 }

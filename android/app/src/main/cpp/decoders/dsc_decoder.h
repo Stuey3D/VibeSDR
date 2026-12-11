@@ -152,11 +152,28 @@ std::vector<float> modulate(const std::vector<uint8_t>& bits, bool vhf, double r
 } // namespace build
 
 // ── The receiver ─────────────────────────────────────────────────────────────────────────────────────────────────
+/** ★★ dsc-gain (12-11, docs/v12/DSC-GAIN.md): the decode-gain levers learned on HFDL (docs/v12/HFDL-GAIN.md), each
+ *  gated so it only acts where the shipped receiver gives up. All off = the shipped receiver, bit for bit. */
+struct RxGain {
+    bool on = false;              ///< master switch: false = every lever below is ignored
+    bool selfOk = false;          ///< a station calling ITSELF is shown when it passed clean (as received, nothing in doubt)
+                                  ///<     — reverses DSC.md's "a station calling itself is a misread" for CLEAN calls only
+    int gram = 0;                 ///< >0: a failed call is read again with each symbol restricted to what its FIELD allows
+                                  ///<     (digits 0–99, an MMSI's last symbol a multiple of 10, category/telecommand sets,
+                                  ///<     126 126 126 or digits) — at most `gram` symbols changed, the ECC exact as received
+    bool gramEccCopy = false;     ///< …and one copy of the ECC is itself a valid word equal to the check
+    int gramDoubt = -1;           ///< …unless no more than this many positions are in doubt (−1: the copy always needed)
+};
 struct RxConfig {
     bool   vhf = false;
     double rate = 48000;          ///< input rate: MF/HF 48000, 24000 or 12000; VHF 48000
     double centreHz = 1700;       ///< MF/HF audio centre (VHF is fixed at 1700, the 1300/2100 pair)
+    RxGain gain;                  ///< default: off (the shipped receiver); dsc::gain() for the levers
 };
+/** The adopted levers (dsc-gain). */
+RxGain gain();
+/** Set one lever by "name=value" (the bench's --set). False if the name is unknown. */
+bool setGain(RxGain& g, const std::string& kv);
 
 class Receiver {
 public:
@@ -178,6 +195,7 @@ public:
         unsigned long falseSyncs = 0;   ///< …that did not become a call (format unreadable, signal gone)
         unsigned long calls = 0, corrected = 0, failed = 0;   ///< failed: read but not shown (in doubt, or impossible)
         unsigned long inverted = 0;     ///< calls found in the mirrored sense
+        unsigned long rescued = 0;      ///< calls only the dsc-gain levers produced (counted in `calls` too)
     };
     const Stats& stats() const { return st_; }
     int state() const { return state_; }

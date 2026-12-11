@@ -50,8 +50,17 @@ void classify(const TestCall& tc, const std::vector<Call>& got, Result& r, bool 
     else ++r.ok;
 }
 
+/** ★ dsc-gain: DSC_GAIN="gram=3,selfOk=1" runs the bench with those levers on (dsc::gain() + each name=value). */
+void applyGainEnv(RxConfig& cfg) {
+    const char* e = std::getenv("DSC_GAIN");
+    if (!e || !*e) return;
+    cfg.gain = gain();
+    std::string s = e, t;
+    for (size_t i = 0; i <= s.size(); ++i) { if (i == s.size() || s[i] == ',') { if (!t.empty()) setGain(cfg.gain, t); t.clear(); } else t += s[i]; }
+}
 std::vector<Call> run(const std::vector<float>& audio, bool vhf, Receiver::Stats* st = nullptr) {
     RxConfig cfg; cfg.vhf = vhf; cfg.rate = 48000;
+    applyGainEnv(cfg);
     Receiver rx(cfg);
     std::vector<Call> got;
     rx.onCall = [&](const Call& c) { got.push_back(c); };
@@ -112,6 +121,7 @@ int noise(double minutes) {
     for (int band = 0; band < 2; ++band) {
         const bool vhf = band == 1;
         RxConfig cfg; cfg.vhf = vhf;
+        applyGainEnv(cfg);
         Receiver rx(cfg);
         int calls = 0;
         rx.onCall = [&](const Call& c) { ++calls; std::printf("   FALSE CALL: %s\n", describe(c).c_str()); };
