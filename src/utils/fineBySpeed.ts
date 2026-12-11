@@ -96,3 +96,14 @@ export class DrumFine {
     return { fine, switched };
   }
 }
+
+/** ★★ 12-11 THE TEF / FM-DX SCREEN's DRUM (Stuart: "hold the drum and then move the drum slow and as the haptics click that
+ *  is a fine tune step"). Its fine step is a tenth of the step ROUNDED UP to what the receiver can tune (`resHz`, the
+ *  band's tuning resolution — fmdxBands.fmdxTuneResHz): FM 100 kHz → 10 kHz, 1 MHz → 100 kHz, 50 kHz → 10 kHz;
+ *  AM 9 / 10 / 5 kHz → 1 kHz. 0 = no fine on this step (the rounded tenth is the step itself: FM 10 kHz, AM 1 kHz) — the
+ *  drum then simply steps, and the screen offers no SLOW DRUM row when no step on the band has a fine one. */
+export function tunerFineStep(stepHz: number, resHz: number): number {
+  if (!(stepHz >= 10) || !(resHz > 0)) return 0;
+  const fs = Math.ceil(stepHz / 10 / resHz - 1e-9) * resHz;
+  return fs < stepHz ? fs : 0;
+}

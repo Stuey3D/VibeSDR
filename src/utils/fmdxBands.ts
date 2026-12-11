@@ -120,6 +120,13 @@ export function mwStepFor(region: number): number {
 export function amSteps(band: 'mw' | 'sw'): number[] {
   return band === 'mw' ? [1_000, 9_000, 10_000] : [1_000, 5_000, 10_000];
 }
+/** ★★ 12-11 What the receiver can really land on, per band — the grid a fine step must sit on (fineBySpeed.tunerFineStep).
+ *  The XDR tune command is `T<kHz>` (FmdxAdapter.tune, tef_xdr.h cmdTune), so AM tunes to 1 kHz. On FM the TEF668x lands
+ *  on 10 kHz whatever kHz it is sent (verified 12-06 on a VibeServer TEF: T96105 stays on 96.100 — tefVibe.tefFmSteps),
+ *  and FM-DX webservers are TEF668x receivers too, so FM's grid is 10 kHz on both: a 5 kHz "fine" step would tune nowhere. */
+export function fmdxTuneResHz(band: FmdxBand): number {
+  return band === 'fm' ? 10_000 : 1_000;
+}
 export function amDefaultStep(band: 'mw' | 'sw', region: number): number {
   return band === 'mw' ? mwStepFor(region) : 5_000;
 }

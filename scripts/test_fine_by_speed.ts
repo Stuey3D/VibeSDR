@@ -2,7 +2,10 @@
 // steps a tenth of the step; at normal speed the step. Thresholds per sensitivity, hysteresis, OFF never fine, a flick's
 // coast never fine, a new touch starts afresh, and the drum's whole px → decision path as SDRScreen uses it.
 import { FineGate, FingerSpeed, DrumFine, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
-         type FineSens } from '../src/utils/fineBySpeed';
+         tunerFineStep, type FineSens } from '../src/utils/fineBySpeed';
+import { fmdxTuneResHz, amSteps, fmdxBandOf } from '../src/utils/fmdxBands';
+import { tefFmSteps } from '../src/utils/tefVibe';
+import { readFileSync } from 'fs';
 import { DetentRate, EncoderFine, tunesByTurning } from '../src/utils/controllers/encoderFine';
 
 let fails = 0, n = 0;
@@ -92,6 +95,55 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
   //   slow end is 88 px a step (SDRScreen VFO_FINE_MULT 4 × 22) = 30/88×500 Hz/s
   const fineRate = 30 / 22 * 50, normRate = 30 / 88 * 500;
   ok(normRate / fineRate < 3, `crossing the line changes the tuning rate ~${(normRate / fineRate).toFixed(1)}× (not 10×) — it feels like slowing, not a gear change`);
+}
+
+// ── ★★ 12-11 THE TEF / FM-DX SCREEN's DRUM: a tenth of the step, rounded up to what the receiver tunes ──
+{
+  const fm = fmdxTuneResHz('fm'), mw = fmdxTuneResHz('mw'), sw = fmdxTuneResHz('sw');
+  ok(fm === 10_000 && mw === 1_000 && sw === 1_000, 'receiver grid: FM 10 kHz (the TEF lands on 10 kHz), AM 1 kHz (T<kHz>)');
+  const fmCase: Array<[number, number]> = [[1_000, 0], [10_000, 0], [50_000, 10_000], [100_000, 10_000], [1_000_000, 100_000]];
+  for (const [st, want] of fmCase) ok(tunerFineStep(st, fm) === want, `FM step ${st / 1000} kHz → fine ${want ? want / 1000 + ' kHz' : 'none'}`);
+  const amCase: Array<[number, number]> = [[1_000, 0], [5_000, 1_000], [9_000, 1_000], [10_000, 1_000]];
+  for (const [st, want] of amCase) ok(tunerFineStep(st, mw) === want, `AM step ${st / 1000} kHz → fine ${want ? want / 1000 + ' kHz' : 'none'}`);
+  ok(tunerFineStep(5, 1) === 0 && tunerFineStep(500, 0) === 0, 'under 10 Hz, or no grid: no fine');
+  // every fine step lands on the receiver's grid and is finer than the step — nothing that "tunes nowhere"
+  for (const band of ['fm', 'mw', 'sw'] as const) {
+    const res = fmdxTuneResHz(band);
+    const ladder = band === 'fm' ? [1_000, 10_000, 50_000, 100_000, 1_000_000] : amSteps(band);
+    for (const st of ladder) { const f = tunerFineStep(st, res); if (f) ok(f % res === 0 && f < st, `${band} ${st}: fine ${f} on the ${res} grid, under the step`); }
+    ok(ladder.some((st) => tunerFineStep(st, res) > 0), `${band}: the ladder has a fine step (the SLOW DRUM row is offered)`);
+  }
+  ok(tefFmSteps([1_000, 10_000, 50_000, 100_000, 1_000_000]).some((st) => tunerFineStep(st, fm) > 0), 'VibeServer TEF FM ladder: fine offered');
+  // the whole drum path as TunerScreen onVfoDelta drives it (22 px a detent), FM 100 kHz, finger crept along
+  const tef = (startHz: number, step: number, evs: Ev[], sens: FineSens) => {
+    const d = new DrumFine(); let hz = startHz, pending = 0; const out: number[] = [];
+    for (const e of evs) {
+      const fs = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(hz)));
+      const finger = e.pxS === undefined ? undefined : { pxS: e.pxS, touch: 1 };
+      const r = d.feed(fs ? finger : undefined, sens);
+      if (r.switched) pending = 0;
+      const s = r.fine ? fs : step;
+      pending += (e.px * s) / 22;
+      const k = Math.round(pending / s); if (!k) continue;
+      pending -= k * s;
+      hz = Math.round(hz / s) * s + k * s; out.push(hz);
+    }
+    return out;
+  };
+  const crept = tef(96_100_000, 100_000, Array.from({ length: 3 }, () => ({ px: 22, pxS: 15 })), 'medium');
+  ok(crept.join() === '96110000,96120000,96130000', `FM 100 kHz, crept: one 10 kHz step per click (${crept.join()})`);
+  const off10 = tef(96_100_000, 100_000, Array.from({ length: 2 }, () => ({ px: 22, pxS: 15 })), 'off');
+  ok(off10.join() === '96200000,96300000', 'OFF: the creeping finger steps 100 kHz');
+  const mwC = tef(909_000, 9_000, Array.from({ length: 3 }, () => ({ px: 22, pxS: 15 })), 'medium');
+  ok(mwC.join() === '910000,911000,912000', `MW 9 kHz, crept: 1 kHz a click (${mwC.join()})`);
+  const fm10 = tef(96_100_000, 10_000, Array.from({ length: 2 }, () => ({ px: 22, pxS: 15 })), 'medium');
+  ok(fm10.join() === '96110000,96120000', 'FM 10 kHz step: no finer grid — the creeping finger steps 10 kHz');
+  // the screen is wired: the drum's finger reaches the fine path, the row is in the MENU
+  const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
+  ok(/onVfoDelta = useCallback\(\(pxDelta: number, finger\?: DrumFinger\)/.test(ts) && ts.includes('tunerFineStep(s, fmdxTuneResHz('), 'TunerScreen onVfoDelta takes the finger and uses tunerFineStep');
+  ok(ts.includes("'vibe.drumFine'") && /drumFineOffered \? \{ drumFine: drumFineSens, onDrumFine \}/.test(ts), 'TunerScreen: the same device setting, in the MENU only where offered');
+  const ls = readFileSync(new URL('../src/components/TefLookSheet.tsx', import.meta.url), 'utf8');
+  ok(ls.includes('SLOW DRUM = FINE') && ls.includes('!!onDrumFine &&'), 'TefLookSheet draws SLOW DRUM = FINE only when handed it');
 }
 
 // ── The encoder's detent rate ──

@@ -43,8 +43,10 @@ import { dialKeyFor, pruneDial, stampUndatedDial } from '../services/dialSync';
 import { fmdxDirectoryEntry, fetchFmdxIndexHtml, parseBwLimit } from '../services/fmdxDirectory';
 import {
   fmdxAmReach, learnAm, fmdxBandOf, amBandRange, amSteps, amDefaultStep, clampToReach, fmtFmdxFreq, parseFmdxIndex,
-  FMDX_AM_TOP, type FmdxBand, type HzRange,
+  FMDX_AM_TOP, fmdxTuneResHz, type FmdxBand, type HzRange,
 } from '../utils/fmdxBands';
+import { type DrumFinger } from '../components/DrumWheel';
+import { DrumFine, parseFineSens, tunerFineStep, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
 import { loadActiveEibiCached } from '../services/eibi';
 import { deriveItuRegion, type ServerBookmark } from '../services/stations';
 import { usePersonalBookmarks } from '../hooks/usePersonalBookmarks';
@@ -594,6 +596,8 @@ export default function TunerScreen({ route, navigation }: Props) {
   // ★ b103 a VibeServer TEF lands on 10 kHz and up on FM (tefVibe.tefFmSteps) — no 1 kHz key that tunes nowhere.
   const bandSteps = curBand === 'fm' ? (vt ? tefFmSteps(FM_STEPS) : FM_STEPS) : amSteps(curBand);
   const bandStepRef = useRef<Partial<Record<FmdxBand, number>>>({});
+  /** ★★ 12-11 the SLOW DRUM row is offered only where it does something: a drum, and a step here with a fine step. */
+  const drumFineOffered = !vfoKeys && bandSteps.some((x) => tunerFineStep(x, fmdxTuneResHz(curBand)) > 0);
   /** The STEP choice, remembered for the band it was made on. */
   const chooseStep = useCallback((sHz: number) => { bandStepRef.current[curBandRef.current] = sHz; setStep(sHz); }, []);
   useEffect(() => {
@@ -707,6 +711,21 @@ export default function TunerScreen({ route, navigation }: Props) {
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vfoPendingHz = useRef(0);
   const vfoVel = useRef({ t: 0, v: 0 });   // EMA thumb speed, px/s
+  /* ★★ 12-11 FINE BY SPEED on this screen's drum too (Stuart: "hold the drum and then move the drum slow and as the haptics
+   *  click that is a fine tune step"). The SAME device setting as the SDR screen's SLOW DRUM = FINE ('vibe.drumFine') —
+   *  shown here in the MENU (TefLookSheet), as this screen has no CONTROL CUSTOMISATION. */
+  const drumFine = useRef(new DrumFine());
+  const [drumFineSens, setDrumFineSensState] = useState<FineSens>(FINE_SENS_DEFAULT);
+  const drumFineSensRef = useRef<FineSens>(FINE_SENS_DEFAULT);
+  useEffect(() => {
+    AsyncStorage.getItem('vibe.drumFine').then((v: string | null) => {
+      const x = parseFineSens(v); drumFineSensRef.current = x; setDrumFineSensState(x);
+    }).catch(() => {});
+  }, []);
+  const onDrumFine = useCallback((v: FineSens) => {
+    drumFineSensRef.current = v; setDrumFineSensState(v);
+    AsyncStorage.setItem('vibe.drumFine', v).catch(() => {});
+  }, []);
   // After we command a tune, the server keeps streaming the OLD freq for a beat
   // before it retunes. Hold our target and ignore mismatching frames until it
   // converges (or a grace timeout — a locked/spectator server never will), so
@@ -1375,8 +1394,29 @@ export default function TunerScreen({ route, navigation }: Props) {
     commitTimer.current = setTimeout(commitTune, 220);
   }, [displayFreq, step, commitTune]);
 
-  const onVfoDelta = useCallback((pxDelta: number) => {
+  const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
     const s = step;
+    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per haptic detent (DRUM_VFO_SENS px = DrumWheel's
+     *  LSV_PX_STEP, a click each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
+     *  FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on that fine grid; a normal drag steps the step as before. No fine step on
+     *  this step (FM 10 kHz, AM 1 kHz) → never fine. Committed on the same 220 ms settle — one shared tuner. */
+    const fs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
+    const df = drumFine.current.feed(fs ? finger : undefined, drumFineSensRef.current);
+    if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
+    if (df.fine) {
+      vfoPendingHz.current += (pxDelta * fs) / DRUM_VFO_SENS;
+      const n = Math.round(vfoPendingHz.current / fs);
+      if (!n) return;
+      vfoPendingHz.current -= n * fs;
+      const cur = dragFreqRef.current ?? displayFreq;
+      const newHz = clampFm(Math.round(cur / fs) * fs + n * fs);
+      if (newHz === cur) return;
+      dragFreqRef.current = newHz;
+      setDisplayFreq(newHz);
+      if (commitTimer.current) clearTimeout(commitTimer.current);
+      commitTimer.current = setTimeout(commitTune, 220);
+      return;
+    }
     const now = Date.now();
     const gap = now - vfoVel.current.t;
     vfoVel.current.t = now;
@@ -1874,7 +1914,8 @@ export default function TunerScreen({ route, navigation }: Props) {
         + (serverKeys ? ` Its VIEWS row opens what this server keeps besides the tuner: ${[galleryAvail && 'GALLERY (what its decoders have received)', mapOffer && 'MAP (its live air and sea map)', dxLogAvail && 'DX LOG (the distant stations it has logged)'].filter(Boolean).join(', ')}.` : ''),
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
-      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
+      // ★★ 12-11 fine by speed: onVfoDelta's fine path (tunerFineStep), its row in the MENU (TefLookSheet SLOW DRUM = FINE)
+      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Keep your finger on the drum and move it very slowly and each click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW) — how slow counts is SLOW DRUM = FINE in the menu. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt
@@ -1886,8 +1927,8 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('chatBtn') },
     { id: 'menu', title: 'Your display',
       body: dxLogAvail
-        ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device.'
-        : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. They are kept on this device.',
+        ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.'
+        : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.',
       target: tourRef('menuBtn') },
     { id: 'servers', title: 'Back to the servers',
       body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. After a few seconds it tucks into a small tab at the edge of the screen; tap the tab to open it. The heart at the top favourites this server, and the ? up there replays this tour.',
@@ -2330,7 +2371,9 @@ export default function TunerScreen({ route, navigation }: Props) {
       )}
       <TefLookSheet visible={lookOpen} onClose={() => setLookOpen(false)} look={look} onLook={onLook}
         bars={!!vt && dxLogAvail} dx={!!vt && dxLogAvail} theme={theme}
-        defaults={{ bar: TEF_BAR_DEFAULT }} />
+        defaults={{ bar: TEF_BAR_DEFAULT }}
+        /* ★★ 12-11 SLOW DRUM = FINE — only while the drum tunes, and only where a step on this band has a fine step */
+        {...(drumFineOffered ? { drumFine: drumFineSens, onDrumFine } : {})} />
 
       {/* VTS + control island float absolutely over the scroll content — the SDR
           controls were built to overlay a fixed-fill area, not sit in flex flow

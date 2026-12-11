@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View, StyleSheet, useWindowDimensions } from 'react-native';
 import type { ThemeTokens } from '../contexts/ThemeContext';
 import { scrollLane } from '../constants/popupTokens';
+import { FINE_SENS, FINE_SENS_LABEL, type FineSens } from '../utils/fineBySpeed';
 import { TEF_SWATCHES, lookRows, lookLabel, TEF_LOOK_DEFAULT, type TefLook, type TefBarMode } from '../utils/tefLook';
 
 /**
@@ -11,6 +12,9 @@ import { TEF_SWATCHES, lookRows, lookLabel, TEF_LOOK_DEFAULT, type TefLook, type
  * saved on this device (tefLook.ts) — never the server's.
  * ★ AGENTS.md: only rows that change something on THIS screen — no bar rows without a band snapshot, no DX row without
  *   a DX Log (an FM-DX server has neither).
+ * ★★ 12-11 + SLOW DRUM = FINE (fine-by-speed's sensitivity, the same device setting as the SDR screen's CONTROL
+ *   CUSTOMISATION row) — this screen has no other menu to hold it. Only while the drum tunes (`onDrumFine` absent under
+ *   KEYS, or where no step on the band has a fine step the receiver can tune).
  */
 interface Props {
   visible: boolean;
@@ -24,13 +28,16 @@ interface Props {
   theme: ThemeTokens;
   /** the colour a row shows when unset ('#rrggbb') — so the "Default" chip says what default is */
   defaults: Partial<Record<keyof TefLook, string>>;
+  /** ★★ 12-11 SLOW DRUM = FINE — absent = no row (keys instead of the drum, or no fine step here) */
+  drumFine?: FineSens;
+  onDrumFine?: (v: FineSens) => void;
 }
 
 const MODES: Array<{ k: TefBarMode; label: string }> = [
   { k: '', label: 'ONE COLOUR' }, { k: 'pal', label: 'WATERFALL PALETTE' }, { k: 'snr', label: 'BY SNR' },
 ];
 
-export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx, theme: t, defaults }: Props) {
+export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx, theme: t, defaults, drumFine, onDrumFine }: Props) {
   const { height } = useWindowDimensions();
   const rows = lookRows({ bars, dx, rds: true });
   const set = (patch: Partial<TefLook>) => onLook({ ...look, ...patch });
@@ -39,7 +46,9 @@ export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx,
       <Pressable style={s.backdrop} onPress={onClose}>
         <Pressable style={[s.sheet, { borderColor: t.barBorder, maxHeight: height * 0.86 }]} onPress={() => {}}>
           <Text style={[s.title, { color: t.freqColor }]}>DISPLAY</Text>
-          <Text style={[s.note, { color: t.unitColor }]}>Your own colours for this screen, kept on this device.</Text>
+          <Text style={[s.note, { color: t.unitColor }]}>{onDrumFine
+            ? 'Your own colours for this screen, and how the drum tunes, kept on this device.'
+            : 'Your own colours for this screen, kept on this device.'}</Text>
           <ScrollView contentContainerStyle={[{ gap: 12, paddingBottom: 6 }, scrollLane]}>
             {rows.map((r) => {
               const cur = look[r];
@@ -83,6 +92,24 @@ export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx,
               style={[s.reset, { borderColor: t.btnBorder }]}>
               <Text style={[s.resetTxt, { color: t.unitColor }]}>ALL COLOURS TO DEFAULT</Text>
             </TouchableOpacity>
+            {!!onDrumFine && (
+              <View>
+                <Text style={[s.label, { color: t.sectionColor }]}>SLOW DRUM = FINE</Text>
+                <View style={s.row}>
+                  {FINE_SENS.map((v) => {
+                    const on = (drumFine ?? 'medium') === v;
+                    return (
+                      <TouchableOpacity key={v} accessibilityRole="button" accessibilityLabel={`Slow drum = fine: ${FINE_SENS_LABEL[v]}`}
+                        accessibilityState={{ selected: on }} onPress={() => onDrumFine(v)}
+                        style={[s.mode, { borderColor: on ? t.btnActiveBdr : t.btnBorder, backgroundColor: on ? t.btnActiveBg : t.btnBg }]}>
+                        <Text style={[s.modeTxt, { color: on ? t.btnActiveText : t.unitColor }]}>{FINE_SENS_LABEL[v]}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <Text style={[s.note, { color: t.unitColor, marginTop: 6 }]}>Keep your finger on the tuning drum and move it very slowly: each click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW). A normal drag tunes by the step. HIGH counts more of your movement as slow; OFF never steps fine. The same setting as on the waterfall screen.</Text>
+              </View>
+            )}
           </ScrollView>
           <TouchableOpacity style={[s.close, { borderColor: t.btnBorder }]} onPress={onClose} accessibilityRole="button">
             <Text style={[s.closeTxt, { color: t.freqColor }]}>CLOSE</Text>
