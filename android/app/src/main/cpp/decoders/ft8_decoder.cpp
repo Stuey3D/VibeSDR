@@ -897,11 +897,13 @@ bool Ft8SlotDecoder::fineDecode(const float* audio, int n, double start, double 
      *  most often, then the three-symbol (FT4: four), then the one-symbol; OSD on the longest groups only. */
     const int order[3] = { 1, 2, 0 };
     int bestErr = 1 << 20;
+    int setErr[FtxFine::kMaxSets] = { 1 << 20, 1 << 20, 1 << 20 };
     for (int i = 0; i < M.nsets; ++i) {
         const int k = order[i];
         fine_->llrGroup(fine_->groupOf(k), L[k]);
         int err = 0;
         bp_decode_ex(L[k], o.ldpcIters, kFineBpStall, plain, &err);
+        setErr[k] = err;
         bestErr = std::min(bestErr, err);
         if (err == 0 && plainCrcOk(plain, a91)) { a91ToMessage(a91, msg); viaOsd = false; ++st.fineDecodes[pass - 1]; return true; }
     }
@@ -932,6 +934,22 @@ bool Ft8SlotDecoder::fineDecode(const float* audio, int n, double start, double 
         ++st.apTried[pass - 1];
         for (int k : { 1, 2 }) {
             if (apDecode(L[k], o, msg, apKind)) { viaOsd = false; ++st.apDecodes[pass - 1]; ++st.fineDecodes[pass - 1]; return true; }
+        }
+    }
+    /* ★★ V12 12-11 (ft8-osd1): OSD on the ONE-symbol set, last of all — so every candidate decoded before decodes
+     *  exactly as before, and this only ever turns a failure into a decode. Gated on that set's OWN BP coming within
+     *  fineOsdMaxBpErr checks (as found on branch ft8-nn, its docs/v12/FT8-NN.md "a free classical find"). Measured
+     *  through liveOptions on six RSP1B hours (12-10 23 … 12-11 03 UTC, 80/40/30 m): +38 decodes, 1 lost (an AP decode
+     *  pass 2 no longer reached), 37 of 38 in jt9 -d 3's list for the same slot, the other a CQ jt9 decoded in the
+     *  next slots; +0.3-0.6 ms a slot on an M5 (+2 %); 0 decodes on two hours of noise. The decode is viaOsd: the
+     *  unpack check and ft8OsdPlausible still stand between it and a spot. */
+    if (o.fineOsdOneSym && o.osdMaxErrors > 0 && M.nsets > 0
+        && setErr[0] <= (o.fineOsdMaxBpErr > 0 ? o.fineOsdMaxBpErr : kFineOsdMaxBpErr)) {
+        ++st.osd1Tried[pass - 1];
+        if (ft8Osd(L[0], o.osdMaxErrors, o.osdPairSpan, a91) >= 0) {
+            a91ToMessage(a91, msg); viaOsd = true; apKind = 0;
+            ++st.osd1Decodes[pass - 1]; ++st.fineDecodes[pass - 1];
+            return true;
         }
     }
     return false;
@@ -1445,6 +1463,7 @@ Ft8SlotOptions Ft8Decoder::liveOptions(FtxMode mode, int depth, bool loadedAtSta
     o.osdPairSpan = deep ? kOsdPairSpan : 0;
     o.ap = book;
     o.apTry = deep;
+    o.fineOsdOneSym = deep && mode == FtxMode::FT8;   // ★ ft8-osd1: measured on FT8 only (FT4/FT2/JS8 as before)
     /* ★★ V12 beta91 THE DEEP TIER — the owner's "Dig deeper" (deepTier(), set from Setup; the benchmark ticks it on a
      *  fresh setup only where it measured green). Only ever on top of full depth: a loaded slot, or one the pass gate
      *  holds to one pass, decodes exactly as before. The repeat book learns whenever the switch is on, so it is ready

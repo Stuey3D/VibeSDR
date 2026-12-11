@@ -14,6 +14,10 @@
 //   8. V12 beta91 THE DEEP TIER ("dig deeper"): off by default and off = full depth exactly; the repeat book is bounded and
 //      forgets; a repeat heard before decodes ~1 dB lower; a SIBLING heard before (the same calls, the last field one step
 //      away) is never claimed; noise with a full repeat book and every candidate tried: no decode at all.
+//   9. V12 12-11 ft8-osd1, OSD ON THE ONE-SYMBOL SET (the second look's last resort; branch ft8-nn's docs/v12/FT8-NN.md): the live options
+//      turn it on for FT8 at full depth only; a slot where it decoded nothing decodes EXACTLY as without it (byte for
+//      byte: payload, pass, Hz, start, SNR); on the band it only adds, never a false one; noise with it tried on every
+//      candidate however far BP was: no decode at all.
 #include "decoders/ft8_decoder.h"
 #include "decoders/ftx_fine.h"
 #include <algorithm>
@@ -601,6 +605,96 @@ int main() {
             }
             ok(got == 0, std::string(g.name) + " dig deeper: " + std::to_string(slots) + " slots of noise, 256 repeats + 400 calls, "
                + std::to_string(got) + " decodes");
+        }
+    }
+    std::printf("\n9. V12 12-11 ft8-osd1: OSD on the one-symbol set, last of all\n");
+    {
+        {   // ★ where the live decoder turns it on: FT8, full depth (the same gate as the second look's OSD) — nowhere else
+            FtxApBook b(false, 40);
+            const Ft8SlotOptions f8 = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 3, &b);
+            const Ft8SlotOptions f4 = Ft8Decoder::liveOptions(FtxMode::FT4, 0, false, 3, &b);
+            const Ft8SlotOptions f2 = Ft8Decoder::liveOptions(FtxMode::FT2, 0, false, 3, &b);
+            const Ft8SlotOptions ld = Ft8Decoder::liveOptions(FtxMode::FT8, 0, true, 3, &b);
+            const Ft8SlotOptions d2 = Ft8Decoder::liveOptions(FtxMode::FT8, 2, false, 3, &b);
+            const Ft8SlotOptions p1 = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 1, &b);
+            ok(f8.fineOsdOneSym && f8.osdMaxErrors > 0 && !f4.fineOsdOneSym && !f2.fineOsdOneSym && !ld.fineOsdOneSym
+               && !d2.fineOsdOneSym && !p1.fineOsdOneSym && !Ft8SlotOptions().fineOsdOneSym,
+               "on for FT8 at full depth only (off: FT4, FT2, a loaded slot, load-ladder step 2, one pass, the default options)");
+        }
+        // ★★ byte for byte: the same slots through the deep options with and without it, in lockstep. A slot where it
+        //    decoded nothing must come out identical; one where it did must keep every decode and add only true ones.
+        const Geo g = geo(FtxMode::FT8);
+        Ft8SlotDecoder d0(kFs, FtxMode::FT8), d1(kFs, FtxMode::FT8);
+        const int W = d0.windowSamples();
+        Ft8SlotOptions o0 = deepFull(nullptr), o1 = deepFull(nullptr);
+        o1.fineOsdOneSym = true;
+        std::mt19937 r2(91211u);
+        std::normal_distribution<double> N(0, kSigma);
+        std::uniform_real_distribution<double> U(0, 1);
+        const double n2500 = kSigma * kSigma * 2500.0 / (kFs / 2.0);
+        int same = 0, untouched = 0, touched = 0, offTried = 0, added = 0, lost = 0, fals = 0, tried = 0, h0 = 0, h1 = 0, sent = 0;
+        const int slots = 48;
+        for (int sl = 0; sl < slots; ++sl) {
+            const double snr = -23.0 + (sl % 4);              // -23 … -20 dB: where the sets disagree and BP comes close
+            std::vector<float> x((size_t)W);
+            for (float& v : x) v = (float)N(r2);
+            std::set<std::string> truth;
+            for (int k = 0; k < 14; ++k) {
+                ftx_message_t m; ftx_message_init(&m);
+                const std::string msg = randMsg(r2);
+                if (ftx_message_encode(&m, nullptr, msg.c_str()) != FTX_MESSAGE_RC_OK) continue;
+                uint8_t tones[FT8_NN]; ft8_encode(m.payload, tones);
+                const double hz = 200.0 + (2800.0 - 50.0) * (k + 0.1 + 0.8 * U(r2)) / 14;
+                gfskAdd(x, tones, g.nn, g.nsps, g.bt, hz, g.dtNom + g.dtLo + (g.dtHi - g.dtLo) * U(r2),
+                        std::sqrt(2 * n2500 * std::pow(10.0, snr / 10)), 2 * M_PI * U(r2));
+                truth.insert(text(m)); ++sent;
+            }
+            std::vector<Ft8Result> a, b; Ft8SlotStats sa, sb;
+            std::vector<float> y = x;                        // ★ decode() subtracts in place: each its own copy
+            d0.decode(x.data(), W, o0, a, sa);
+            d1.decode(y.data(), W, o1, b, sb);
+            const int dec1 = sb.osd1Decodes[0] + sb.osd1Decodes[1] + sb.osd1Decodes[2];
+            tried += sb.osd1Tried[0] + sb.osd1Tried[1] + sb.osd1Tried[2];
+            offTried += sa.osd1Tried[0] + sa.osd1Tried[1] + sa.osd1Tried[2];
+            bool eq = a.size() == b.size();
+            for (size_t i = 0; eq && i < a.size(); ++i)
+                eq = !std::memcmp(a[i].msg.payload, b[i].msg.payload, sizeof a[i].msg.payload) && a[i].pass == b[i].pass
+                     && a[i].hz == b[i].hz && a[i].dt == b[i].dt && a[i].snr == b[i].snr && a[i].osd == b[i].osd && a[i].ap == b[i].ap;
+            std::set<std::string> ta, tb;
+            for (const Ft8Result& r : a) ta.insert(text(r.msg));
+            for (const Ft8Result& r : b) tb.insert(text(r.msg));
+            for (const std::string& t : ta) { h0 += truth.count(t) ? 1 : 0; }
+            for (const std::string& t : tb) {
+                h1 += truth.count(t) ? 1 : 0;
+                if (!truth.count(t)) { ++fals; std::printf("     FALSE FT8 osd1: \"%s\"\n", t.c_str()); }
+                else if (!ta.count(t)) ++added;
+            }
+            for (const std::string& t : ta) if (!tb.count(t)) ++lost;
+            if (dec1 == 0) { ++untouched; same += eq ? 1 : 0; } else ++touched;
+        }
+        ok(untouched > 0 && same == untouched && offTried == 0, "slots where it decoded nothing: identical byte for byte (" + std::to_string(same) + "/"
+           + std::to_string(untouched) + "; " + std::to_string(tried) + " candidates tried it)");
+        char t[220];
+        std::snprintf(t, sizeof t, "FT8 at -23…-20 dB, %d slots: without %d/%d, with %d/%d (+%d, lost %d, slots it touched %d), false %d",
+                      slots, h0, sent, h1, sent, added, lost, touched, fals);
+        ok(touched > 0 && added > 0 && h1 >= h0 && fals == 0, t);
+        // ★★ noise: every candidate down to the weakest sync, and OSD on the one-symbol set however far BP was
+        for (int far : { 12, 200 }) {
+            Ft8SlotOptions o = deepFull(nullptr);
+            o.fineOsdOneSym = true; o.fineOsdMaxBpErr = far;
+            o.minScore = 0; o.maxCandidates = 300; o.fineMinSync = 6;
+            Ft8SlotDecoder dec(kFs, FtxMode::FT8);
+            int got = 0, tr = 0;
+            for (int sl = 0; sl < 24; ++sl) {
+                std::vector<float> x((size_t)W);
+                for (float& v : x) v = (float)N(r2);
+                std::vector<Ft8Result> res; Ft8SlotStats st;
+                dec.decode(x.data(), W, o, res, st);
+                tr += st.osd1Tried[0] + st.osd1Tried[1] + st.osd1Tried[2];
+                for (const Ft8Result& r : res) { ++got; std::printf("     FALSE FT8 osd1 noise: \"%s\"\n", text(r.msg).c_str()); }
+            }
+            ok(got == 0 && tr > 0, "noise, 24 slots, 300 candidates, OSD on the one-symbol set within " + std::to_string(far)
+               + " checks (" + std::to_string(tr) + " tried): " + std::to_string(got) + " decodes");
         }
     }
     std::printf(fails ? "\n%d FAILURE(S)\n" : "\nALL PASS (0 failures)\n", fails);

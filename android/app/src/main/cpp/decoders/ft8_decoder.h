@@ -224,6 +224,11 @@ struct Ft8SlotOptions {
     int  apRepeatMaxBpErr = 0;       ///< … for candidates BP took this close (0 = the default, kRepMaxBpErr)
     bool apRepeatLearn = false;      ///< keep repeats in the book even on a slot that does not detect them (loaded)
     int fineOsdMaxBpErr = 0;         ///< the second look's OSD only after BP came this close (0 = the default)              ///< a near miss for AP: BP within this many checks (0 = the default; tests raise it)
+    /** ★★ V12 12-11 (ft8-osd1; branch ft8-nn's docs/v12/FT8-NN.md "a free classical find"): the LAST resort of the second look — after
+     *  OSD on the two- and three-symbol sets, the repeat and a-priori trials all failed — OSD on the ONE-symbol set, for
+     *  a candidate whose own BP on that set came within fineOsdMaxBpErr checks. Same OSD (osdMaxErrors, osdPairSpan),
+     *  same CRC-14, unpack check and ft8OsdPlausible as every OSD decode. Needs osdMaxErrors > 0. false = before. */
+    bool fineOsdOneSym = false;
 };
 struct Ft8SlotStats {
     int    passes = 0;
@@ -244,6 +249,8 @@ struct Ft8SlotStats {
     int    apDecodes[3] = {0, 0, 0};    ///< … and decoded
     int    repTried[3] = {0, 0, 0};     ///< candidates held against a repeat hypothesis (the deep tier)
     int    repDecodes[3] = {0, 0, 0};   ///< … and detected
+    int    osd1Tried[3] = {0, 0, 0};    ///< candidates given OSD on the one-symbol set (fineOsdOneSym, the last resort)
+    int    osd1Decodes[3] = {0, 0, 0};  ///< … and decoded (still to pass the unpack check and ft8OsdPlausible)
 };
 
 /** One slot, decoded synchronously: what the worker thread runs, and what the bench and the tests drive directly.

@@ -5,7 +5,10 @@
 //   decoder shares a Pi 2 with the radio. This drives the same Ft8SlotDecoder the server runs, with the same options.
 //
 //   ft8_wav FILE.wav START_UTC [--ft4|--ft2] [--passes N] [--iters N] [--cands N] [--minscore N] [--lead S] [--len S]
-//                              [--from UTC] [--to UTC]
+//                              [--from UTC] [--to UTC] [--live] [--osd1 0|1]
+//     --live     the server's own options (Ft8Decoder::liveOptions: an unloaded box, three passes, Dig deeper on, the
+//                a-priori book across the recording) — FT8 only; any option after it adjusts them
+//     --osd1     the second look's last resort, OSD on the one-symbol set (Ft8SlotOptions::fineOsdOneSym; ft8-osd1)
 //     START_UTC  UTC (unix seconds, fractional) of the file's first sample.
 //     --lead     window start relative to the slot boundary (default: the decoder's own leadSec)
 //     --len      seconds of the window to decode (default: the whole window) — --lead 0.8 --len 14.6 is the OLD decoder
@@ -100,6 +103,12 @@ int main(int argc, char** argv) {
         else if (a == "--finesync") o.fineMinSync = (int)nxt();
         else if (a == "--rep") o.apRepeat = (int)nxt() != 0;          // ★ beta91 deep tier: repeat detection
         else if (a == "--repnear") o.apRepeatMaxBpErr = (int)nxt();
+        else if (a == "--live") {          // ★ ft8-osd1 (12-11): the server's options, as ft8nn decode --profile live
+            Ft8Decoder::deepTier().store(true);
+            o = Ft8Decoder::liveOptions(FtxMode::FT8, 0, false, 3, nullptr);
+            useAp = true;           // the book below, as liveOptions would set it
+        }
+        else if (a == "--osd1") o.fineOsdOneSym = (int)nxt() != 0;
         else if (a == "--deep") { o.apRepeat = true; o.apMaxCands = Ft8Decoder::kDeepApCands; deepSync = true; }   // ★ as runDecode
         else if (a == "--lead") lead = nxt();
         else if (a == "--len") len = nxt();
@@ -117,7 +126,7 @@ int main(int argc, char** argv) {
     std::vector<float> w((size_t)win);
     const double fileEnd = fileStart + (double)pcm.size() / rate;
     double totMs = 0; int slots = 0;
-    double stage[3][Ft8SlotStats::kStages] = {}; int passRuns[3] = {}; long cands[3] = {}, osdN[3] = {}, fT[3] = {}, fP[3] = {}, fD[3] = {}, aT[3] = {}, aD[3] = {};
+    double stage[3][Ft8SlotStats::kStages] = {}; int passRuns[3] = {}; long cands[3] = {}, osdN[3] = {}, fT[3] = {}, fP[3] = {}, fD[3] = {}, aT[3] = {}, aD[3] = {}, o1T[3] = {}, o1D[3] = {};
     for (int rep = 0; rep < repeat; ++rep)
     for (double S = std::ceil((fileStart - lead) / period) * period; S + lead + (double)use / rate <= fileEnd; S += period) {
         if (S < from || S >= to) continue;
@@ -140,18 +149,19 @@ int main(int argc, char** argv) {
             ++passRuns[p]; cands[p] += st.candidates[p]; osdN[p] += st.osdTried[p];
             fT[p] += st.fineTried[p]; fP[p] += st.finePassed[p]; fD[p] += st.fineDecodes[p];
             aT[p] += st.apTried[p]; aD[p] += st.apDecodes[p];
+            o1T[p] += st.osd1Tried[p]; o1D[p] += st.osd1Decodes[p];
             for (int k = 0; k < Ft8SlotStats::kStages; ++k) stage[p][k] += st.stageMs[p][k];
         }
     }
     std::fprintf(stderr, "%d slots, %.1f ms/slot mean\n", slots, slots ? totMs / slots : 0.0);
     // ★ The profile (2026-10-25): mean ms per slot that ran the pass, by stage.
-    std::fprintf(stderr, "pass  runs  subtract waterfall   search     ldpc      osd     post     fine   | cands  osd-tried  fine-tried passed decoded | ap-tried decoded\n");
+    std::fprintf(stderr, "pass  runs  subtract waterfall   search     ldpc      osd     post     fine   | cands  osd-tried  fine-tried passed decoded | ap-tried decoded | osd1-tried decoded(total)\n");
     for (int p = 0; p < 3; ++p) {
         if (!passRuns[p]) continue;
         const double r = passRuns[p];
-        std::fprintf(stderr, "  %d  %5d  %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f   | %5.1f  %5.1f  %6.1f %6.1f %6.2f | %6.1f %6.2f\n", p + 1, passRuns[p],
+        std::fprintf(stderr, "  %d  %5d  %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f   | %5.1f  %5.1f  %6.1f %6.1f %6.2f | %6.1f %6.2f | %6.2f %ld\n", p + 1, passRuns[p],
                      stage[p][0] / r, stage[p][1] / r, stage[p][2] / r, stage[p][3] / r, stage[p][4] / r, stage[p][5] / r, stage[p][6] / r,
-                     cands[p] / r, osdN[p] / r, fT[p] / r, fP[p] / r, fD[p] / r, aT[p] / r, aD[p] / r);
+                     cands[p] / r, osdN[p] / r, fT[p] / r, fP[p] / r, fD[p] / r, aT[p] / r, aD[p] / r, o1T[p] / r, o1D[p]);
     }
     return 0;
 }
