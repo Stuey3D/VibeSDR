@@ -224,7 +224,11 @@ inline std::vector<std::vector<uint8_t>> buildDatagrams(const Receiver& rx, cons
  *  The page says "should be" an ADIF value and gives no list; these are the names that service already uses. */
 inline std::string adifMode(const std::string& m) {
     std::string u; for (char c : m) u += (char)std::toupper((unsigned char)c);
-    if (u == "CW") return "CW";   // ★ V12 beta90: CW skimmer / CW decoder spots (Stuart 2026-11-21)
+    /* ★★★ 12-11 CW IS NOT SENT (Stuart 01:12: "leave it in for the viewers to see the messages but disable the PSKR").
+     *  PSK Reporter (Vijay, via MadPsy) flagged b103 for "reports the same signals, heard by nobody else, again and again";
+     *  the CW skimmer's truncated calls (SQ3M beside SQ3MZU, SP2H beside SP2HEA) were learnt as known and repeated. CW
+     *  spots still show to listeners; none go to PSK Reporter until the skimmer is proven clean. (beta90 sent them.) */
+    if (u == "CW") return "";
     if (u == "RTTY") return "RTTY";   // ★ V12 beta90: RTTY skimmer spots — the listener's and background's (Stuart 2026-11-21)
     // ★ V12 beta90: the PSK skimmer names its spots BPSK31 / BPSK63 (decoders/psk_skimmer.h) — PSK Reporter's PSK31 / PSK63
     if (u == "BPSK31") return "PSK31";
