@@ -4449,6 +4449,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★★ Phase 2: the audio / DSP / filter / gain / recording / bookmark actions too — read at call time, never captured
   const ctlFns = useRef({ onVfoStep: (_d: -1 | 1) => {}, onZoomStep: (_d: -1 | 1) => {}, onMode: (_m: SDRMode) => {}, onVfoSwap: () => {},
                           askGate: (): boolean => false, onMenuOpen: () => {}, onFreqOpen: () => {}, abOn: (): boolean => false,
+                          fineOffered: (): boolean => false, fineOn: (): boolean => false, setFine: (_on: boolean) => {},
                           status: () => ({ frequency: 0, mode: '' as string, bwLo: 0, bwHi: 0 }),
                           sqlNorm: (): number => -1, onSquelch: (_v: number) => {},
                           nrMode: (): 'off' | 'nr' => 'off', onNrMode: (_m: 'off' | 'nr') => {},
@@ -4474,6 +4475,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         options: () => modes().map((m) => m.toUpperCase()), get: () => modes().indexOf(F.status().mode),
         set: (i) => { const m = modes()[i]; if (m) F.onMode(m as SDRMode); }, keywords: 'demodulator am fm usb lsb cw' },
       { id: 'vfo:swap', label: 'Swap VFO A / B', category: 'VFO', kind: 'press', available: () => F.abOn(), press: () => F.onVfoSwap(), keywords: 'split ab' },
+      // ★★ 12-11 the FINE key as a button: the tune buttons step a tenth of the step for a few seconds (the web's the same)
+      { id: 'vfo:fine', label: 'FINE tuning (on / off)', category: 'TUNING', kind: 'toggle', available: () => F.fineOffered(),
+        get: () => (F.fineOn() ? 1 : 0), set: (v) => F.setFine(v >= 0.5), keywords: 'fine slow step tenth' },
       { id: 'freq:entry', label: 'Type a frequency', category: 'TUNING', kind: 'press', press: () => F.onFreqOpen(), keywords: 'keypad entry' },
       { id: 'nav:menu', label: 'Open the menu', category: 'NAVIGATION', kind: 'press', press: () => F.onMenuOpen(), keywords: 'settings' },
       { id: 'nav:up', label: 'Highlight up', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowUp') },
@@ -4909,6 +4913,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [fineOn, setFineOn] = useState(false);
   const fineUntilRef = useRef(0);
   const fineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** ★★ 12-11 Shift held on the keyboard's , . — fine steps for that press only (no timer; the web's kbFine). */
+  const kbFineRef = useRef(false);
   const fineArm = useCallback((on: boolean) => {
     fineUntilRef.current = on ? Date.now() + FINE_MS : 0;
     if (fineTimerRef.current) clearTimeout(fineTimerRef.current);
@@ -12205,9 +12211,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     const c = client.current; if (!c) return;
     if (noTuneNow(c)) return;   // DAB/ADS-B: nothing to tune
     const s0 = stepRef.current; if (!(s0 > 0)) return;
-    const fine = fineUntilRef.current > Date.now() && s0 >= 10;   // ★★ 12-11 FINE: a tenth of the step, on its own grid
+    const keyOn = fineUntilRef.current > Date.now();
+    const fine = (keyOn || kbFineRef.current) && s0 >= 10;   // ★★ 12-11 FINE: a tenth of the step, on its own grid
     const s = fine ? s0 / 10 : s0;
-    if (fine) fineArm(true);   // each fine press keeps it on
+    if (fine && keyOn) fineArm(true);   // each press keeps the KEY's FINE on (Shift alone never arms it)
 
     // Accumulate on our OWN running target, not getStatus().frequency — that
     // lags by a round trip while sends are being thinned, and re-basing each step
@@ -16773,6 +16780,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★★ beta98 the controllers' targets read these at call time (registered once, above)
   ctlFns.current = { onVfoStep, onZoomStep, onMode, onVfoSwap, askGate, onMenuOpen, onFreqOpen,
                      abOn: () => !!abClient()?.abInfo?.()?.on,
+                     // ★★ 12-11 FINE on a controller BUTTON (Stuart: "a midi controller without rotary encoders")
+                     fineOffered: () => fineOfferedRef.current, fineOn: () => fineUntilRef.current > Date.now(),
+                     setFine: (on) => { if (fineOfferedRef.current) fineArm(on); },
                      status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
                      sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
                      nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
@@ -16822,8 +16832,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (e.typing) return;
       // ★ Tune and zoom work from ANYWHERE, panels and the decoder box included — as a pad's do on the web page.
       switch (k) {
-        case 'TuneDown': kb.vfo.press(-1); return true;
-        case 'TuneUp':   kb.vfo.press(1);  return true;
+        case 'TuneDown': kbFineRef.current = !!e.shift; kb.vfo.press(-1); return true;   // ★★ 12-11 Shift = fine
+        case 'TuneUp':   kbFineRef.current = !!e.shift; kb.vfo.press(1);  return true;
         case 'ZoomOut':  kb.zoom.press(-1); return true;
         case 'ZoomIn':   kb.zoom.press(1);  return true;
         default: break;
@@ -16890,7 +16900,7 @@ export default function SDRScreen({ route, navigation }: Props) {
 
     const up = addKeyListener('up', (e) => {
       const k = e.key;
-      if (k === 'TuneDown' || k === 'TuneUp') kb.vfo.release();
+      if (k === 'TuneDown' || k === 'TuneUp') { kb.vfo.release(); kbFineRef.current = false; }
       if (k === 'ZoomOut'  || k === 'ZoomIn') kb.zoom.release();
     });
     return () => {

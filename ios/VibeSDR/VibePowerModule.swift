@@ -135,8 +135,9 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   /// No-ops harmlessly before JS has subscribed.
   /// ★ `plain` is true only for a physical arrow key pressed alone — the Full Keyboard Access detector's evidence.
   /// ★ `typing` is true while a text field has the cursor (only Enter and Escape are then reported).
-  static func emitKey(_ name: String, _ key: String, _ plain: Bool = false, _ typing: Bool = false) {
-    shared?.sendEvent(withName: name, body: ["key": key, "plain": plain, "typing": typing])
+  /// ★★ 12-11 `shift`: Shift held — Shift + , . is the FINE step (src/utils/keyActions.ts toHwKey, SDRScreen kbFineRef).
+  static func emitKey(_ name: String, _ key: String, _ plain: Bool = false, _ typing: Bool = false, _ shift: Bool = false) {
+    shared?.sendEvent(withName: name, body: ["key": key, "plain": plain, "typing": typing, "shift": shift])
   }
 
   /// A game controller's state (VibeGamepad) — no-ops harmlessly before JS has subscribed.

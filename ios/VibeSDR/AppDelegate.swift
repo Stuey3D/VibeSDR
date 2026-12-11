@@ -167,7 +167,8 @@ class VibeKeyWindow: UIWindow {
       guard let k = p.key, let n = VibeKeyWindow.name(for: k) else { continue }
       if typing && !VibeKeyWindow.typingPassthrough.contains(n) { continue }
       handled = true
-      VibePowerModule.emitKey(event, n, n.hasPrefix("Arrow") && VibeKeyWindow.isPlain(k), typing)
+      VibePowerModule.emitKey(event, n, n.hasPrefix("Arrow") && VibeKeyWindow.isPlain(k), typing,
+                              k.modifierFlags.contains(.shift))   // ★★ 12-11 Shift + , . = the FINE step
     }
     return (typing, handled)
   }

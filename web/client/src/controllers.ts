@@ -44,6 +44,8 @@ export interface CtlReceiver {
   modes(): string[]; mode(): string; setMode(m: string): void;
   steps(): number[]; step(): number; setStep(hz: number): void; stepLabel(hz: number): string;
   swapVfo(): void; abOn(): boolean;
+  /** ★★ 12-11 the FINE key (main.ts fineArm): offered here, on now, turn on / off. */
+  fineOffered(): boolean; fineOn(): boolean; setFine(on: boolean): void;
   freq(): number; setFreq(hz: number): void;
   openFreqEntry(): void;
   openMenu(): void;
@@ -254,6 +256,9 @@ function registerNamed(r: CtlReceiver) {
   T({ id: 'step', label: 'Step size', category: 'TUNING', kind: 'choice', options: () => r.steps().map((s) => r.stepLabel(s)),
       get: () => r.steps().indexOf(r.step()), set: (i) => { const s = r.steps()[i]; if (s) r.setStep(s); }, keywords: 'tuning step' });
   T({ id: 'vfo:swap', label: 'Swap VFO A / B', category: 'VFO', kind: 'press', available: () => r.abOn(), press: () => r.swapVfo(), keywords: 'split ab' });
+  // ★★ 12-11 the FINE key as a BUTTON (Stuart: "a midi controller without rotary encoders") — tune:fine is the encoder's
+  T({ id: 'vfo:fine', label: 'FINE tuning (on / off)', category: 'TUNING', kind: 'toggle', available: () => r.fineOffered(),
+      get: () => (r.fineOn() ? 1 : 0), set: (v) => r.setFine(v >= 0.5), keywords: 'fine slow step tenth' });
   const nav = (a: KeyAction, label: string) => T({ id: `nav:${a === 'enter' || a === 'back' ? a : a}`, label, category: 'NAVIGATION', kind: 'press',
     press: () => { noteControllerDrive(); padAct(a); }, keywords: 'highlight dpad cursor' });
   nav('up', 'Highlight up'); nav('down', 'Highlight down'); nav('left', 'Highlight left'); nav('right', 'Highlight right');

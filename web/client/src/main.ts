@@ -25974,6 +25974,7 @@ function initCtl() {
     stepLabel: (hz) => formatStep(hz),
     swapVfo: () => spec?.swapVfo(),
     abOn: () => !!spec?.abOn,
+    fineOffered: () => fineOffered(), fineOn: () => fineActive(), setFine: (on) => { if (fineOffered()) fineArm(on); },   // ★★ 12-11
     freq: () => spec?.frequency ?? 0,
     setFreq: (hz) => { if (spec && Number.isFinite(hz) && hz > 0) { spec.tune(clampTune(hz)); syncStep(); renderFreq(); } },
     openFreqEntry: () => { if (spec) openFreqEntry(); },
