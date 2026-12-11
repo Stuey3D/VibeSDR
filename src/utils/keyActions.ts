@@ -84,7 +84,9 @@ export type HwKey =
 
 /** ★ `pad`: it came from a game controller (src/utils/padActions.ts), not a keyboard — the Full Keyboard Access
  *  detector must not count it (PanelNav noteKeyForFka). Everything else treats the two alike, on purpose. */
-export interface HwKeyEvent { key: HwKey; plain: boolean; typing: boolean; pad?: boolean }
+export interface HwKeyEvent { key: HwKey; plain: boolean; typing: boolean; pad?: boolean;
+  /** ★★ 12-11 Shift held on a TUNE key (iOS / Mac keyboard): the FINE step, a tenth of the step (SDRScreen kbFineRef). */
+  shift?: boolean }
 
 const HW_NAME: Record<KeyAction, HwKey> = {
   up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight',
@@ -93,7 +95,7 @@ const HW_NAME: Record<KeyAction, HwKey> = {
 };
 
 /** A raw native report ({key, plain, typing}) → the event the app's listeners get, or null if it is not one of ours. */
-export function toHwKey(raw: { key?: string; plain?: boolean; typing?: boolean; pad?: boolean } | null | undefined): HwKeyEvent | null {
+export function toHwKey(raw: { key?: string; plain?: boolean; typing?: boolean; pad?: boolean; shift?: boolean } | null | undefined): HwKeyEvent | null {
   // ★★★ 11-30 PageUp / PageDown — not one of the KeyActions (the web page's highlight never moves with them): only a list in
   //   pages listens (MapChrome's LIST). Never while typing.
   if (raw?.key === 'PageUp' || raw?.key === 'PageDown') {
@@ -110,6 +112,7 @@ export function toHwKey(raw: { key?: string; plain?: boolean; typing?: boolean; 
   // ★ plain = the physical arrow key it stands for. W A S D are not (PanelNav's Full Keyboard Access detector).
   const e: HwKeyEvent = { key: HW_NAME[a], plain: raw?.plain !== false && /^Arrow/.test(raw?.key ?? ''), typing };
   if (raw?.pad) e.pad = true;
+  if (raw?.shift && (a === 'tuneDown' || a === 'tuneUp')) e.shift = true;
   return e;
 }
 
@@ -126,7 +129,7 @@ export class KeyBus {
     this.lists[kind].push(entry);
     return { remove: () => { const l = this.lists[kind]; const i = l.indexOf(entry); if (i >= 0) l.splice(i, 1); } };
   }
-  dispatch(kind: 'down' | 'up', raw: { key?: string; plain?: boolean; typing?: boolean; pad?: boolean } | null | undefined): void {
+  dispatch(kind: 'down' | 'up', raw: { key?: string; plain?: boolean; typing?: boolean; pad?: boolean; shift?: boolean } | null | undefined): void {
     const e = toHwKey(raw);
     if (!e) return;
     // A copy: a listener may open or close a panel, adding or removing listeners mid-dispatch.

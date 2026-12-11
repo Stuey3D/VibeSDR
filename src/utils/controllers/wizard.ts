@@ -653,7 +653,7 @@ export function quickActions(d: Detected, reg: TargetRegistry): Action[] {
 export function suggestLayout(rows: ControlRow[], reg: TargetRegistry): Binding[] {
   const wheels = ['tune', 'zoom', 'tune:coarse', 'tune:fine'];
   const faders = ['audio:volume', 'audio:squelch', 'noise:nr', 'wf:contrast', 'wf:bright'];
-  const buttons: [string, Binding['mode']?][] = [['mode', 'next'], ['audio:mute'], ['vfo:swap'], ['step', 'next'], ['nav:menu'],
+  const buttons: [string, Binding['mode']?][] = [['mode', 'next'], ['audio:mute'], ['vfo:swap'], ['vfo:fine'], ['step', 'next'], ['nav:menu'],
     ['nav:back'], ['nav:enter'], ['bookmark:step', 'up'], ['bookmark:step', 'down']];
   const have = (id: string) => !!reg.get(id);
   const w = wheels.filter(have), f = faders.filter(have), b = buttons.filter(([id]) => have(id));
