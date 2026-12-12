@@ -21,6 +21,8 @@ export interface TefStatus {
   bw: number; bwKhz: number; eq: boolean; ims: boolean; deemph: number; agc: number; antenna: number; pi: number;
   /** ★★★ 103-2 the web's readout fields (tefUi.ts): multipath / ultrasonic noise %, the PI's doubt, RDS groups (all / bad). */
   wam: number; usn: number; piDoubt: number; groups: number; groupsBad: number;
+  /** ★★ 12-12 the server's real-carrier verdict (b103+ "carrier"); null = an older server (the web's st.carrier). */
+  carrier: boolean | null;
 }
 export interface TefRds {
   ps: string; rt: string; pi: number; ecc: number; pty: number; tp: number; ta: number; afList: number[];
@@ -80,6 +82,7 @@ export function parseTefStatus(m: Record<string, unknown>): TefStatus {
     bw: num(m, 'bw', 0), bwKhz: num(m, 'bwKhz', -1), eq: m.eq === true, ims: m.ims === true, deemph: num(m, 'deemph', 50),
     agc: num(m, 'agc', 0), antenna: num(m, 'antenna', 0), pi: num(m, 'pi', -1),
     wam: num(m, 'wam', -1), usn: num(m, 'usn', -1), piDoubt: num(m, 'piDoubt', -1), groups: num(m, 'groups', 0), groupsBad: num(m, 'groupsBad', 0),
+    carrier: typeof m.carrier === 'boolean' ? m.carrier : null,
   };
 }
 export function parseTefRds(m: Record<string, unknown>): TefRds {
@@ -138,6 +141,7 @@ export function tefFmdxState(st: TefStatus, rds: TefRds | null, rdsFreq: number,
     mono: st.mono,
     bwKhz: st.bwKhz > 0 ? st.bwKhz : undefined,
     piSure: st.fm && st.pi >= 0 && st.piDoubt <= 0,
+    carrier: st.carrier, usn: st.usn,
     prog: r?.prog ?? null,
   };
 }

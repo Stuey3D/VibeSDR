@@ -112,7 +112,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
             "VibeLocalAudioText",
             // ★★★ b101 CLIENT NR: are the server's per-frame NR values arriving (and Adaptive's level on this phone)?
             //     src/services/clientNrMode.ts moves this listener's NR to the server when they are not.
-            "VibeClientNrState", "VibeFmdxNrState", "VibeAudioBands"]
+            "VibeClientNrState", "VibeFmdxNrState", "VibeAudioBands", "VibeAudioSide"]
   }
 
   override static func requiresMainQueueSetup() -> Bool { return false }
@@ -1317,6 +1317,36 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR)]
     anaPkL = 0; anaPkR = 0
     DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
+  }
+  /* ★★ 12-12 STEREO, MEASURED (Stuart: "stereo icon missing in the app" — Horizon 104.7 on the VibeServer TEF, the web's
+   *  rings lit, the app's dark). The web lights the deck's stereo rings from the AUDIO as well as the receiver's pilot flag
+   *  (tefUi.ts measureSide: the DP-666's firmware stopped reporting its pilot) — the side (L − R) against the middle (L + R).
+   *  Here: Σ(L−R)² / Σ(L+R)² over what the listener hears, ~30 times a second → "VibeAudioSide" {sd} in dB (−200 = silence,
+   *  which says nothing). JS smooths it and decides (src/utils/tefStereo.ts). Two multiplies a sample; off = nothing. */
+  private var sideOn = false
+  private var sideSd: Double = 0, sideMd: Double = 0
+  private var sideSince = 0
+  @objc func setStereoMeter(_ on: Bool) {
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      self.sideOn = on
+      self.sideSd = 0; self.sideMd = 0; self.sideSince = 0
+    }
+  }
+  private func sideFeed(_ buf: AVAudioPCMBuffer) {
+    guard let ch = buf.floatChannelData, buf.format.channelCount > 1 else { return }   // one channel: no side to measure
+    let n = Int(buf.frameLength), sr = buf.format.sampleRate
+    let l = ch[0], r = ch[1]
+    var sd: Double = 0, md: Double = 0
+    for i in 0..<n {
+      let a = Double(l[i]), b = Double(r[i])
+      sd += (a - b) * (a - b); md += (a + b) * (a + b)
+    }
+    sideSd += sd; sideMd += md; sideSince += n
+    guard sideSince >= Int(sr / 30) else { return }
+    let db: Double = sideMd < 1e-6 ? -200 : 10 * log10(sideSd / sideMd + 1e-12)
+    sideSd = 0; sideMd = 0; sideSince = 0
+    DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioSide", body: ["sd": db]) }
   }
   private static let anaCentres: [Double] = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000]
   private func anaBands(_ ring: [Float], _ sr: Double) -> [Double] {
@@ -2588,6 +2618,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
        buf.format.channelCount == 2, let chans = buf.floatChannelData {
       vibe_binaural_process_planar(binauralH, chans[0], chans[1], Int32(buf.frameLength), Int32(buf.format.sampleRate))
     }
+    if sideOn { sideFeed(buf) }   // ★★ 12-12 the TEF screen's measured stereo (the web's measureSide)
     if anaOn { anaFeed(buf) }   // ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser (only while it is on screen)
     if recArmed { writeRecording(buf) }
     if ringOn, let chans = buf.floatChannelData {

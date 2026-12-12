@@ -31,6 +31,8 @@ import ChatDrawer, { type ChatMessage, useHiddenChatUsers } from '../components/
 import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import RdsMark from '../components/RdsMark';
+import { useMeasuredStereo } from '../hooks/useMeasuredStereo';
+import { carrierOk } from '../utils/tefStereo';
 import AnnunciatorLegend from '../components/AnnunciatorLegend';
 import AdvRdsReadout, { ProgArt, RdsSignal } from '../components/AdvRdsReadout';
 import TefServerBox from '../components/TefServerBox';
@@ -2225,6 +2227,14 @@ export default function TunerScreen({ route, navigation }: Props) {
         })()}
         </View>
   );
+  /* ★★ 12-12 THE STEREO RINGS (Stuart: "stereo icon missing in the app" — Horizon 104.7 on the VibeServer TEF: the web's lit,
+   *  the app's dark). On a VibeServer TEF the web lights them from the MEASURED audio as well as the pilot (the DP-666's
+   *  firmware stopped reporting its pilot): utils/tefStereo.ts, the web's tefStereoLit rule for rule. FM-DX: its `st`. Dark
+   *  off FM and under forced mono (the listener's on FM-DX, the server's on a TEF). */
+  const fmStereo = useMeasuredStereo({
+    active: connected && !paused, freqHz: st?.freqHz ?? 0, fm: curBand === 'fm', forcedMono, vibeTef: !!vt,
+    pilot: !!st?.stereo, carrier: carrierOk(st?.sig ?? -99, st?.usn, st?.carrier),
+  });
   return (
     <SafeAreaView ref={screenHl.rootRef as any} style={styles.root} edges={['top']}>
       {screenHl.ring}
@@ -2522,7 +2532,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         connected={connected}
         meterBus={meterBus}
         signalActive={connected}
-        fmStereo={curBand === 'fm' && !!st?.stereo && !forcedMono}
+        fmStereo={fmStereo}
         freqUnit="mhz"
         bottomInset={0}
         onVfoDelta={onVfoDelta}

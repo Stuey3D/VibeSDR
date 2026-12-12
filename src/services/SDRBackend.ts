@@ -60,6 +60,11 @@ export interface FmdxState {
   bwKhz?:  number;
   piSure?: boolean;
   prog?:   { img: string; text: string } | null;
+  /** ★★ 12-12 a VibeServer TEF only: the SERVER's real-carrier verdict (status "carrier"; null = an older server — the
+   *  same test from level + USN here, utils/tefStereo carrierOk). Gates the measured stereo light. FM-DX: absent. */
+  carrier?: boolean | null;
+  /** ★ a VibeServer TEF only: ultrasonic noise % (the older server's carrier test). */
+  usn?:    number;
 }
 
 /** One-shot FM-DX server capabilities (from /static_data) — drives the
