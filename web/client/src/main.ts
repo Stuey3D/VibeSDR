@@ -7588,8 +7588,15 @@ function updateStatus() {
   /* ★★ 12-12 DAB AUDIO ARRIVES FINISHED (Stuart: "NR75 is active on a digital signal"): the server (MP2) or the browser
    *  (DAB+ AAC) decodes it and it plays as it came — no NR, NB, notch or electric notch touches it (the server sends no NR
    *  side frames in DAB, so the page's own engine never starts either). No badges, and the audio panel's NOISE section
-   *  hides with a note (index.html .dspNoise). The app already gates these on dabOn (SDRScreen dspNr). */
+   *  hides with a note (index.html .dspNoise). The app already gates these on dabOn (SDRScreen dspNr).
+   *  ★★★ 12-12 evening — AND THE ENGINE MUST BE TOLD (Stuart, Pi 500: "the control was removed but i think its still
+   *  active … I can hear the underwater effect"). The first fix was wrong to say no side frames come in DAB: on a SHARED
+   *  dial onAudioFxPerListener tags every nrside socket, DAB's stereo included (flags 0). setWfmStereo lived only in the
+   *  not-DAB branch below, so a listener who came to DAB from broadcast FM kept the engine's `wfm` want — and G (the FM
+   *  NR, clientNrPlan's wfmTwo) ran on the DAB programme. Told here, every pass, before either branch. (The server side stays as
+   *  it is — test-dab-agc-guard keeps the shim's DAB path untouched; with wfm off the plan is `none` for DAB's flags 0.) */
   document.body.classList.toggle('dabAudio', dabOn);
+  if (dabOn) audio?.setWfmStereo(false);
   const tagEl = $('dspTags');
   if (tagEl && dabOn) tagEl.innerHTML = '';
   else if (tagEl) {
