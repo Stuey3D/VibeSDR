@@ -6,7 +6,7 @@
  * FM-DX MP3 path, LINKED on the two ears so the stereo image is kept — one listener's NR is never another's) and, for
  * ADAPTIVE, needs an SNR to follow. This is it: the server's own TEF rule (local_sdr_shim.cpp tefSnrDb_, the level part
  * — FM-DX gives us no ultrasonic noise to average with):
- *     snr = 8 + (level − 15) · 24 / 25   dB, 0…60     (15 dBf → 8 dB: the whole slider; 40 dBf → 32 dB: backed off)
+ *     snr = 8 + (level − 15) · 1.6   dB, 0…60     (15 dBf → 8 dB: the whole slider; 30 dBf → 32 dB: aside — 12-12, was 24/25)
  * ★★★ STABLE, NEVER PUMPING (feedback_nr_stable_never_pump). `sig` jumps ±2 dBf frame to frame and fades fast on a
  *     weak catch, so the figure the NR follows is AVERAGED over ≈ 4 s (the server's 12-07 "it swings wildly" fix:
  *     a running mean for the first readings on a channel, then a 4-s time constant), and started afresh on every
@@ -19,7 +19,10 @@
 /** The level → SNR line (the server's TEF FM rule). NaN in, NaN out (the NR then holds where it is). */
 export function fmdxSnrFromSig(sigDbf: number): number {
   if (!Number.isFinite(sigDbf) || sigDbf <= -90) return NaN;
-  return Math.max(0, Math.min(60, 8 + ((sigDbf - 15) * 24) / 25));
+  /* ★★ 12-12 STEEPER: 1.6 dB per dBf (was 24/25). Stuart, FM-DX Pride Radio at 27 dBf: "there is no real noticable noise
+   *  when it is off yet in adaptive it wants to run NR72" — the old line held the whole slider up to 27 dBf and only stood
+   *  aside at 40. Now (slider 75): ≤ 22 dBf the whole slider, 24 → NR67, 27 → NR46, aside from 30 dBf (snr 32). */
+  return Math.max(0, Math.min(60, 8 + (sigDbf - 15) * 1.6));
 }
 
 /** The ≈ 4-s average Adaptive follows. Feed every /text frame; `freqHz` resets it on a retune. */

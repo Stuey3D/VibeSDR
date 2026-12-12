@@ -129,7 +129,8 @@ const ok = (name: string, cond: boolean, extra = '') => {
 // ── FM-DX Adaptive NR's SNR (the server's TEF FM level rule, averaged) ──
 {
   ok('snr: 15 dBf = 8 dB (the whole slider)', fmdxSnrFromSig(15) === 8);
-  ok('snr: 40 dBf = 32 dB (backed off)', fmdxSnrFromSig(40) === 32);
+  ok('snr: 30 dBf = 32 dB (aside, 12-12)', fmdxSnrFromSig(30) === 32);
+  ok('snr: 27 dBf runs light (Stuart 12-12: NR72 on a clean station)', fmdxNrSettledPct(fmdxSnrFromSig(27), 75) < 50);
   ok('snr: clamped', fmdxSnrFromSig(-20) === 0 && fmdxSnrFromSig(200) === 60);
   ok('snr: no reading = NaN', Number.isNaN(fmdxSnrFromSig(NaN)) && Number.isNaN(fmdxSnrFromSig(-99)));
   // a weak station flickering ±6 dBf at 5 Hz: the average barely moves (never pumps)
@@ -158,7 +159,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
   }
   ok('G: the phones\' fmSdrFactor on (snr − 3.1)/1.6 IS the web\'s TEF G curve', worst < 1e-5, worst.toExponential(2));
   ok('G: unknown figure = the whole slider', fmdxNrSettledPct(NaN, 75) === 75);
-  ok('aside: 40 dBf = full quieting = NR00', fmdxSnrFromSig(40) === FMDX_ASIDE_SNR_DB && fmdxNrSettledPct(fmdxSnrFromSig(40), 75) === 0);
+  ok('aside: 30 dBf and up = NR00', fmdxSnrFromSig(30) === FMDX_ASIDE_SNR_DB && fmdxNrSettledPct(fmdxSnrFromSig(40), 75) === 0);
   ok('aside: a 60 dBf local = NR00 (627 held NR15)', fmdxNrSettledPct(fmdxSnrFromSig(60), 75) === 0 && Math.round(fmdxNrOldPct(fmdxSnrFromSig(60), 75)) === 15);
   ok('weak: 15 dBf = the whole slider', Math.round(fmdxNrSettledPct(fmdxSnrFromSig(15), 75)) === 75);
   ok('never above the slider', [0, 10, 20, 30, 39].every((d) => fmdxNrSettledPct(fmdxSnrFromSig(d), 75) <= 75 + 1e-9));
