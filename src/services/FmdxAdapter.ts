@@ -307,6 +307,10 @@ export class FmdxAdapter implements SDRBackend {
       stereo: !!j?.st,
       rds:    !!j?.rds,
       pi:     String(j?.pi ?? '').replace(/\?/g, '').trim(),
+      /* ★★ 12-12 the server's own confidence: fm-dx-webserver marks an unconfirmed PI with '?' (and sends a bare '?' for
+       *  none). Only a sure PI asks RadioDNS (radioDnsProg.ts) — the VibeServer TEF's rule. */
+      piSure: /^[0-9a-f]{4}$/i.test(String(j?.pi ?? '').trim()),
+      ecc:    typeof j?.ecc === 'number' || typeof j?.ecc === 'string' ? j.ecc : undefined,
       ps,
       rt,
       pty:    Number(j?.pty) || 0,
@@ -417,7 +421,9 @@ export class FmdxAdapter implements SDRBackend {
       const tunerName = j?.tunerName != null ? String(j.tunerName).trim() : undefined;
       const lonN = parseFloat(j?.qthLongitude);
       const lon = Number.isFinite(lonN) && Math.abs(lonN) <= 180 ? lonN : undefined;
-      this.cb.onFmdxInfo?.({ antennas, bwSwitch: !!j?.bwSwitch, tunerName, lon });
+      const latN = parseFloat(j?.qthLatitude);
+      const lat = Number.isFinite(latN) && Math.abs(latN) <= 90 ? latN : undefined;
+      this.cb.onFmdxInfo?.({ antennas, bwSwitch: !!j?.bwSwitch, tunerName, lon, lat });
     }).catch(() => {});
   }
 

@@ -156,7 +156,7 @@ import { startBookmarkAutosave, stopBookmarkAutosave,
 import { satOwnEngine, satNeedsPlace, satOffer, satPlaceTo, satDataGive, satPlaceLine, localPlaceChoose, SAT_PLACE_DENIED, SAT_PLACE_NOT_FOUND,
          type LocalPlace } from '../services/satPlace';
 import { getEnteredPlace, setEnteredPlace, phoneLocationIfAllowed, satObserverNative, sendSatObserver } from '../services/localPlace';
-import { setReceiverIso, receiverIsoFromGrid } from '../services/rdsCountry';
+import { setReceiverIso, receiverIsoFromGrid, receiverIso } from '../services/rdsCountry';
 import { watchProvider } from '../services/watchProvider';
 
 /** FFT rate divisor while the phone is backgrounded but the watch is watching.
@@ -350,6 +350,8 @@ import { STEP_833, airbandStepFrom, snapToStep, airbandChannel, airbandEntry, ai
 import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { vtsHex } from '../services/vtsLine';
 import { resolveStationLogo } from '../services/stationLogoCache';
+import { OWRX_RADIODNS_PROG, type ProgInput } from '../services/radioDnsProg';
+import { useRadioDnsProg } from '../hooks/useRadioDnsProg';
 import { noteAudioPath, noteAudioEvent } from '../services/audioPathLog';
 import { fetchFrontDoor, radioBaseUrl, describeRadio,
          isSharedDial, fetchRadioSelf,
@@ -16059,6 +16061,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ searchBookmarks is the same merged list, as state — it re-runs this when the lists change
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restHz, status.frequency, vtsNotif, liveStation.name, searchBookmarks, status.mode, status.bandwidthLow, status.bandwidthHigh]);
+
+  /* ★★ 12-12 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ — WIRED, NOT SHOWN (Stuart: "the RadioDNS for OWRX hasn't been
+   *  designed yet … we have no way of displaying it (yet)"). redsea's PI (+ ECC) reach liveStation always (OwrxAdapter,
+   *  utils/owrxRds.ts — the strip's "PI:" and the logo); with OWRX_RADIODNS_PROG on, `owrxProg` holds the programme on air (useRadioDnsProg: stable PI,
+   *  cached per station, backed off, cleared on a retune / mode change). Nothing draws it yet — not the strip, not the lock
+   *  screen. OFF (today): no watcher, no requests. */
+  const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG;
+  const owrxProgInput: ProgInput | null = !owrxProgOn || status.mode !== 'wfm' || dabOn || !status.frequency ? null
+    // ★ On FM with no PI this moment (a fade, the name still assembling): hold — the watcher lets go itself on a retune.
+    : liveStation.badge !== 'RDS' || !liveStation.pi ? { pi: '', freqHz: status.frequency }
+    : { pi: liveStation.pi, ecc: liveStation.ecc, stationIso: liveStation.countryIso, receiverIso: receiverIso(), freqHz: status.frequency };
+  const owrxProg = useRadioDnsProg(owrxProgInput, owrxProgOn);   // eslint-disable-line @typescript-eslint/no-unused-vars -- for the coming OWRX display
 
   // Live RDS/DAB station name arrives async (no frequency change to trigger
   // vtsCheck), so react to it directly: drive the VTS station readout + popup,

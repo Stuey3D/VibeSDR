@@ -103,6 +103,9 @@ export function fmBearerId(piHex: string, ecc: string, freqHz: number): string {
   return `fm:${gcc}.${pi}.${f}`;
 }
 
+/** "<freq>.<pi>.<gcc>.fm.radiodns.org" — the bearer's RadioDNS name. '' when any part is missing. */
+export function fmFqdn(piHex: string, ecc: string, freqHz: number): string { return fqdnFor(piHex, ecc, freqHz); }
+
 function fqdnFor(piHex: string, ecc: string, freqHz: number): string {
   if (piHex.length !== 4 || ecc.length < 2 || !(freqHz > 0)) return '';
   const pi = piHex.toLowerCase();
@@ -170,19 +173,13 @@ export async function radioDnsLogo(piHex: string, ecc: string, freqHz: number): 
     //     resolve perfectly well a second later simply had no artwork until the app was restarted.
     let failed = false;
     try {
-      const anchor = await dns(fqdn, 'CNAME');
-      if (anchor) {
-        // ★ _radiospi is the modern name; plenty of broadcasters still publish only _radioepg.
-        const hostPort = (await srv(`_radiospi._tcp.${anchor}`))
-                      || (await srv(`_radioepg._tcp.${anchor}`));
-        if (hostPort) {
-          const tls = hostPort.endsWith(':443');
-          const base = tls ? `https://${hostPort.slice(0, -4)}` : `http://${hostPort}`;
-          const r = await fetchT(`${base}/radiodns/spi/3.1/SI.xml`, SPI_MS);
-          // ★ A 5xx from the broadcaster is a failure, not a verdict on the station.
-          if (r.ok) url = logoFromSpi(await r.text(), fmBearerId(piHex, ecc, freqHz));
-          else failed = true;
-        }
+      const sb = await radioDnsSpiBase(fqdn);
+      if (sb.failed) failed = true;
+      else if (sb.base) {
+        const r = await fetchT(`${sb.base}/radiodns/spi/3.1/SI.xml`, SPI_MS);
+        // ★ A 5xx from the broadcaster is a failure, not a verdict on the station.
+        if (r.ok) url = logoFromSpi(await r.text(), fmBearerId(piHex, ecc, freqHz));
+        else failed = true;
       }
     } catch {
       failed = true;                        // offline, host down, or we timed out asking
@@ -193,5 +190,42 @@ export async function radioDnsLogo(piHex: string, ecc: string, freqHz: number): 
     return url;
   })();
   inflight.set(fqdn, p);
+  return p;
+}
+
+/* ★★ 12-12 THE BROADCASTER'S SPI HOST, ON ITS OWN — the logo above and the programme schedule (radioDnsProg.ts) both
+ *  start here, so the CNAME + SRV pair is asked ONCE per station and kept: a day for a host, an hour for "not in
+ *  RadioDNS", a minute for "could not ask" (the same three answers, and the same reasons, as the logo's). */
+const baseCache = new Map<string, { base: string; at: number; failed: boolean }>();
+const baseInflight = new Map<string, Promise<{ base: string; failed: boolean }>>();
+
+/** "https://host" / "http://host:port" for the SPI service behind a RadioDNS name; base '' = none published.
+ *  `failed` = we could not ask (offline, DoH down, timed out) — NOT the same thing as none. */
+export async function radioDnsSpiBase(fqdn: string): Promise<{ base: string; failed: boolean }> {
+  if (!fqdn) return { base: '', failed: false };
+  const hit = baseCache.get(fqdn);
+  if (hit && Date.now() - hit.at < (hit.base ? HIT_TTL : hit.failed ? FAIL_TTL : MISS_TTL))
+    return { base: hit.base, failed: hit.failed };
+  const busy = baseInflight.get(fqdn);
+  if (busy) return busy;
+  const p = (async () => {
+    let base = '', failed = false;
+    try {
+      const anchor = await dns(fqdn, 'CNAME');
+      if (anchor) {
+        // ★ _radiospi is the modern name; plenty of broadcasters still publish only _radioepg.
+        const hostPort = (await srv(`_radiospi._tcp.${anchor}`))
+                      || (await srv(`_radioepg._tcp.${anchor}`));
+        if (hostPort) {
+          const tls = hostPort.endsWith(':443');
+          base = tls ? `https://${hostPort.slice(0, -4)}` : `http://${hostPort}`;
+        }
+      }
+    } catch { failed = true; base = ''; }
+    baseCache.set(fqdn, { base, at: Date.now(), failed });
+    baseInflight.delete(fqdn);
+    return { base, failed };
+  })();
+  baseInflight.set(fqdn, p);
   return p;
 }
