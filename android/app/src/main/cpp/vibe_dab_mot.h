@@ -16,6 +16,7 @@
 // ★ Measured on NNDAB 7D (2026-09-07): every service signals the slideshow application (FIG 0/13
 //   type 0x002) and the MOT application types run continuously; 12B/10C/11A/11D signal none.
 #pragma once
+#include <cstdio>
 #include <cstdint>
 #include <cstddef>
 #include <map>
@@ -175,8 +176,10 @@ private:
         }
         o.body = join(obj.body, obj.bodyLast);
         obj.emitted = true;
-        if (bodySize && o.body.size() != bodySize) { ++bad_; return; }
-        if (!o.isImage()) { ++other_; return; }
+        /* ★ 12-12 (Stuart, BBC Radio 2: "2 images" counted, none shown or kept) — every object says what became of it */
+        if (bodySize && o.body.size() != bodySize) { ++bad_; std::fprintf(stderr, "[DAB] slide DROPPED: '%s' body %zu of %u bytes\n", o.name.c_str(), o.body.size(), unsigned(bodySize)); return; }
+        if (!o.isImage()) { ++other_; std::fprintf(stderr, "[DAB] MOT object not an image: '%s' type %d/%d, %zu bytes\n", o.name.c_str(), int(o.contentType), int(o.subType), o.body.size()); return; }
+        std::fprintf(stderr, "[DAB] slide received: '%s' %s, %zu bytes, category %d\n", o.name.c_str(), o.mime().c_str(), o.body.size(), int(o.categoryId));
         done_ = std::move(o); ready_ = true; ++objects_;
     }
 

@@ -260,6 +260,7 @@ public:
         aacStartedKnown_ = aac_.exactFrames(); unitsOut_ = -1; unitsCfg_ = 0;   // ★ as in setChannel — the first unit answers it
         { std::lock_guard<std::mutex> ak(adtsM_); adts_.clear(); }
         pad_.reset();
+        if (slide_.seq) std::fprintf(stderr, "[DAB] slide cleared (service re-selected; had seq %u for %04x)\n", slide_.seq, unsigned(slide_.sid));
         slide_ = Slide{}; cats_.clear(); slideAlert_ = 0; slideClickUrl_.clear();
         pcmOwed_ = 0; { std::lock_guard<std::mutex> plk(pm_); pcm_.clear(); pcmPushed_ = 0; }   // ★ under pm_: vibe-faad2 pushes without m_; after aac_.reset(), so a block that slipped in before the new generation goes too
         resampleReset();
@@ -3077,10 +3078,15 @@ private:
         slide_.sid = sid_; slide_.seq = ++slideSeq_; slide_.hash = fnv1aBytes(slide_.bytes);
         /* ★★★ AND KEEP A COPY. `slide_` is cleared by every retune, which is right for the pane
          *  and is exactly why the picture kept having to be read off the air again. */
-        if (!sid_ || slide_.bytes.empty()) return;
+        // ★ 12-12 say what became of it (BBC Radio 2: two slides counted, none kept)
+        if (!sid_ || slide_.bytes.empty()) { std::fprintf(stderr, "[DAB] slide taken but NOT kept: sid %04x, %zu bytes\n", unsigned(sid_), slide_.bytes.size()); return; }
         slideRemember(sid_, slide_);
         const char* ext = slideExt(slide_.mime);
-        if (slideDir_.empty() || !ext || !rx_.ensemble().eid) return;
+        if (slideDir_.empty() || !ext || !rx_.ensemble().eid) {
+            std::fprintf(stderr, "[DAB] slide kept in memory for %04x (seq %u), not saved: %s\n", unsigned(sid_), slide_.seq,
+                         slideDir_.empty() ? "no slide folder" : !ext ? "unknown type" : "ensemble not identified yet");
+            return;
+        }
         mkdir(slideDir_.c_str(), 0755);
         const std::string p = slidePath(sid_, ext);
         const std::string tmp = p + ".tmp";
@@ -3088,7 +3094,8 @@ private:
             const bool ok = fwrite(slide_.bytes.data(), 1, slide_.bytes.size(), f) == slide_.bytes.size();
             fclose(f);
             if (ok) rename(tmp.c_str(), p.c_str()); else remove(tmp.c_str());
-        }
+            std::fprintf(stderr, "[DAB] slide kept for %04x (seq %u)%s %s\n", unsigned(sid_), slide_.seq, ok ? ", saved to" : ", SAVE FAILED:", p.c_str());
+        } else std::fprintf(stderr, "[DAB] slide kept for %04x (seq %u), SAVE FAILED (cannot open %s)\n", unsigned(sid_), slide_.seq, tmp.c_str());
     }
     /** ★★★ ONE RATIO PER AUDIO CONFIGURATION, NOT ONE PER BOX. This was a single scalar, learnt on
      *      whichever service happened to be playing, written to a file shared by every

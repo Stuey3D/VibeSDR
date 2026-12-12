@@ -1547,6 +1547,9 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 .dabSvc .lg { display:contents; }   /* the logo's wrapper takes no part in the row's layout */
 .dabSvc .dlsIn { display:inline-block; }
 .dabSvc .dlsIn.scroll { animation: dabDls 12s linear infinite; }
+/* ★ 12-12 Safari left thin "underlines" under letters of the scrolling RadioText (the moving text's own layer, stale tiles
+   past the overflow clip) until something relaid the row (the slide loading). A clip-path clips composited layers too. */
+.dabSvc .dls, .dabHeadSub .dls, #dabSignal .row .dls, .dabProgIn { clip-path: inset(0); }
 @keyframes dabDls { 0%, 12% { transform: translateX(0); } 80%, 100% { transform: translateX(var(--dx)); } }
 .dabSvc .dabLogo { width:26px; height:26px; object-fit:contain; border-radius:4px; flex:0 0 auto;
                    background:rgba(255,255,255,0.04); }
