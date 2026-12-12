@@ -101,3 +101,43 @@ final class RecordBufferRing {
     }
   }
 }
+
+/**
+ * RecordHeadroom — the RECORDER's level stage, applied to what goes into the AAC encoder and nothing else
+ * (live playback never passes through it). Same numbers on Android: RecordHeadroom.kt.
+ *
+ * ★★ WHY (Stuart 12-12, an 80 m LSB file from the iPhone recorder). What reaches the recorder is the decoded
+ *    stream at its own level: every network path decodes to Int16 (opus_decode / PCM), so speech peaks sit ON the
+ *    0 dBFS rail — the waveform arrives flat-topped at ±1.0. The recorder used to hand that straight to the AAC
+ *    encoder with no gain, and AAC's reconstruction overshoots a full-scale, clipped waveform, so the saved file
+ *    decodes ABOVE full scale (+0.06 dBFS by afconvert/ffmpeg, more in other players), and any float path that
+ *    runs past ±1 (binaural, notch) went in over the top. Live sounded fine; the file did not.
+ * ★ The fix is HEADROOM, not loudness processing:
+ *    1. a fixed TRIM of −3 dB — a 0 dBFS input lands at −3 dBFS, which AAC's overshoot cannot carry past full
+ *       scale; speech drops by exactly 3 dB (≈ −22 → −25 dBFS), nothing is normalised or compressed;
+ *    2. a per-sample SOFT KNEE from −2 dBFS that approaches −1 dBFS and never exceeds it (tanh, slope 1 at the
+ *       knee, so no corner). After the trim only an input above +1 dBFS can reach the knee — an Int16 source
+ *       never does; it is the guard for the rare float peak, not a limiter that works on normal material.
+ */
+enum RecordHeadroom {
+  /** −3 dB. */
+  static let trim: Float = 0.70794578
+  /** −2 dBFS: below it a sample is untouched (after the trim). */
+  static let knee: Float = 0.79432823
+  /** −1 dBFS: the asymptote — nothing written exceeds it. */
+  static let ceiling: Float = 0.89125094
+
+  @inline(__always) static func apply(_ x: Float) -> Float {
+    let y = x * trim
+    let a = abs(y)
+    if a <= knee { return y }
+    let span = ceiling - knee
+    let o = knee + span * Float(tanh(Double((a - knee) / span)))
+    return y < 0 ? -o : o
+  }
+
+  /** `dst[i] = apply(src[i])`; `dst` may be `src`. */
+  static func apply(_ src: UnsafePointer<Float>, _ dst: UnsafeMutablePointer<Float>, _ n: Int) {
+    for i in 0..<n { dst[i] = apply(src[i]) }
+  }
+}

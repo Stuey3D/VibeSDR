@@ -76,6 +76,7 @@ class VfoTrack private constructor(val vfo: Int) {
                 out[i * 2] = src[i * srcCh]; out[i * 2 + 1] = src[i * srcCh + srcCh - 1]
             } else out[i] = if (srcCh == 2) ((src[i * 2].toInt() + src[i * 2 + 1].toInt()) / 2).toShort() else src[i]
         }
+        RecordHeadroom.applyShorts(out)   // ★★ 12-12 the recorder's HEADROOM — the main recorder's rule
         val data = ByteArray(out.size * 2)
         ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(out)
         var off = 0

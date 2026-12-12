@@ -2591,6 +2591,10 @@ class VibeStreamService : MediaBrowserServiceCompat() {
         val data = recResampler.process(matchChannels(pcm, srcChannels, recChannels),
                                         if (srcRate > 0) srcRate else recRate, recChannels)
         if (data.isEmpty()) return
+        // ★★ 12-12 HEADROOM (RecordHeadroom.kt): −3 dB + a soft guard below −1 dBFS. In place — `data` is always this
+        //   recording's own array (shortsToBytes / matchChannels / the resampler each make a fresh one), never a
+        //   buffer the speaker plays.
+        RecordHeadroom.applyPcm16le(data)
         var off = 0
         try {
             while (off < data.size) {
