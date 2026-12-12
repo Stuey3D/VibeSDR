@@ -24,6 +24,12 @@
 import { fmFqdn, radioDnsSpiBase } from './radiodns';
 import { eccForIso } from './rdsCountry';
 
+/** ★★ 12-12 THE OWRX SWITCH — Stuart: "the RadioDNS for OWRX hasn't been designed yet, so wire it in, but we have no way of
+ *  displaying it (yet)". OFF = OpenWebRX / OWRX+ make NO RadioDNS programme requests and pass no RDS identity (PI / ECC) on
+ *  — nothing user-visible changes there. Turn it on in the same change as the OWRX display (useRadioDnsProg in SDRScreen
+ *  already holds the result as `owrxProg`). FM-DX is not behind it. */
+export const OWRX_RADIODNS_PROG = false;
+
 export interface ProgInfo { img: string; text: string }
 export interface SpiProgramme { start: number; stop: number; text: string; img: string }
 

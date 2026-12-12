@@ -250,7 +250,11 @@ const HEART = { pi: 'C363', freqHz: 96_600_000, stationIso: 'GB' };
   const ad = readFileSync('src/services/FmdxAdapter.ts', 'utf8');
   ok('wire: FM-DX adapter marks the PI sure / unsure and passes the ECC', ad.includes('piSure:') && ad.includes('ecc:'));
   const sd = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
-  ok('wire: SDR screen runs it for OWRX only', sd.includes('new RadioDnsProgWatcher') && sd.includes('isOwrx && status.mode === \'wfm\''));
+  ok('wire: OWRX holds it in state behind the switch', sd.includes('const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG') && sd.includes('useRadioDnsProg(owrxProgInput, owrxProgOn)'));
+  ok('wire: OWRX shows nothing (strip untouched)', !sd.includes('NOW · ${owrxProg') && sd.includes('const rt = liveStation.text || undefined;'));
+  ok('wire: the OWRX switch is OFF', /export const OWRX_RADIODNS_PROG = false;/.test(readFileSync('src/services/radioDnsProg.ts', 'utf8')));
+  const ow = readFileSync('src/services/OwrxAdapter.ts', 'utf8');
+  ok('wire: OWRX identity only with the switch', ow.includes('= OWRX_RADIODNS_PROG ? owrxRdsIdentity(v) : {}') && ow.includes("badge: this.rdsPs ? 'RDS' : undefined"));
 }
 
   console.log(`${passes} passed, ${fails} failed`);
