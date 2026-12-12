@@ -11,6 +11,7 @@ import { hifiInit, hifiStep, saLit, saCap, SA_FLOOR, SA_TOP, SA_SEGS } from '../
 import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending, webTefGFactor, phoneFmSdrFactor, fmdxFmSdrArg, fmdxNrSettledPct,
   fmdxNrOldPct, FMDX_ASIDE_SNR_DB } from '../src/utils/fmdxNr.ts';
 import { readFileSync } from 'node:fs';
+import { progArtFit } from '../src/utils/tefVibe.ts';
 
 let fails = 0, passes = 0;
 const ok = (name: string, cond: boolean, extra = '') => {
@@ -152,6 +153,17 @@ const ok = (name: string, cond: boolean, extra = '') => {
       console.log(`${String(d).padStart(3)}  ${f.toFixed(1).padStart(6)}  NR${String(Math.round(fmdxNrOldPct(f, 75))).padStart(2, '0')}           NR${String(Math.round(fmdxNrSettledPct(f, 75))).padStart(2, '0')}             NR${String(Math.round(fmdxNrOldPct(f, 100))).padStart(2, '0')}      NR${String(Math.round(fmdxNrSettledPct(f, 100))).padStart(2, '0')}`);
     }
   }
+}
+
+// ── ★★★ 12-12 the programme picture: fitted to its own shape in the logo's column, right edge shared ──
+{
+  const a = progArtFit(4 / 3, 168, 200);
+  ok('art: 4:3 takes the column width', a.w === 168 && a.h === 126, JSON.stringify(a));
+  const b = progArtFit(4 / 3, 320, 110);
+  ok('art: the height cap stops it first', b.h === 110 && b.w === 147, JSON.stringify(b));
+  ok('art: unknown shape = the whole box', JSON.stringify(progArtFit(0, 96, 96)) === JSON.stringify({ w: 96, h: 96 }));
+  const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
+  ok('art: logo frame + picture share the column width', ts.includes('const logoW = progArt ? card.colW : logoSz') && ts.includes('artSize={card.colW}'));
 }
 
 // ── the hi-fi analyser's ballistics (the web's drawSa) ──

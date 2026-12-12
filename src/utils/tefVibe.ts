@@ -287,3 +287,11 @@ export function fmdxReadoutRows(st: FmdxReadoutIn | null): TefReadoutRow[] {
   }
   return out;
 }
+
+/** ★★★ 12-12 the programme picture's size in a column `w` wide, at most `hMax` tall: its own shape (`ar` = width / height;
+ *  0 = unknown → the whole box). Pure (scripts/test_tef_app_screen.ts); drawn by AdvRdsReadout ProgArt. */
+export function progArtFit(ar: number, w: number, hMax: number): { w: number; h: number } {
+  if (!(ar > 0) || !(w > 0) || !(hMax > 0)) return { w, h: hMax };
+  const h = w / ar;
+  return h <= hMax ? { w, h: Math.round(h) } : { w: Math.round(hMax * ar), h: hMax };
+}

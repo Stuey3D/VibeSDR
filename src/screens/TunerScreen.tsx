@@ -2057,7 +2057,11 @@ export default function TunerScreen({ route, navigation }: Props) {
   /** ★★ 12-11 the wide card's readings column height (measured) — the logo + programme image column never stands taller */
   const [cardMainH, setCardMainH] = useState(0);
   const card = useMemo(() => {
-    const w = Math.max(0, scrollBox.w - padL - padR - 28);
+    /* ★★ 12-12 the card's OWN width: in the RDS side card (rdsDocked) it is the dock's (min(94 % of the window, 820), less
+     *  its insets and 8 + 40 padding), not the scrolling view's — the wide / narrow choice and the column size follow it */
+    const w = rdsDocked
+      ? Math.max(0, Math.min(winW * 0.94, 820) - insets.left - 48 - 28)
+      : Math.max(0, scrollBox.w - padL - padR - 28);
     const wide = w >= 560;
     /* ★★ 12-11 (Stuart: "you also have enough room to make the logo and Programme picture a bit bigger too") — the web's
      *  column, clamp(180px, 20vw, 320px) wide (tefUi .tefLogo / tefRadioVis .tefSide): 30 % of the card here, 150–320 pt
@@ -2070,8 +2074,8 @@ export default function TunerScreen({ route, navigation }: Props) {
     const logoArt = Math.round(logo * (wide ? 0.55 : 0.7));
     const art = wide ? logo : 96;
     const artH = wide && cardMainH > 0 ? Math.max(Math.min(art, 110), Math.min(art, cardMainH - logoArt - 8)) : art;
-    return { wide, logo, art, artH, logoArt, colH: logoArt + 8 + artH };
-  }, [scrollBox.w, padL, padR, cardMainH]);
+    return { wide, logo, art, artH, logoArt, colH: logoArt + 8 + artH, colW: Math.max(logo, art) };
+  }, [scrollBox.w, padL, padR, cardMainH, rdsDocked, winW, insets.left]);
 
   const rdsPanel = (
         <View ref={tourRef('fmdxStation')} collapsable={false} style={[styles.panel, rdsFill && { flexGrow: 1, flexBasis: rdsFloor, minHeight: rdsFloor }]}
@@ -2111,8 +2115,14 @@ export default function TunerScreen({ route, navigation }: Props) {
           //   underneath the logo like it does on the web"): the logo shrinks and the programme image comes in under it; the
           //   analyser flexes to what is left (anaFit), so the window still holds it all. A phone stacks too — it scrolls anyway.
           const logoSz = progArt ? card.logoArt : card.logo;
+          /* ★★★ 12-12 ONE COLUMN (Stuart, the Mac at a wide window: "the radiodns programme info and logo are misaligned" —
+           *  the shrunk logo was a small square at the right while the picture sat centred in a wider box under it). As the
+           *  web's .tefRdsSec: the logo's frame keeps the COLUMN's width while a programme picture shows (its height shrinks,
+           *  the logo centred in it — .tefLogo width:clamp(…) object-fit:contain) and the picture under it is fitted to that
+           *  same width and right edge (ProgArt). Without a picture the logo is the square it always was. */
+          const logoW = progArt ? card.colW : logoSz;
           const logoEl = (
-            <View style={[styles.idLogo, { width: logoSz, height: logoSz, borderRadius: Math.round(logoSz * 0.15) }]}>
+            <View style={[styles.idLogo, { width: logoW, height: logoSz, borderRadius: Math.round(Math.min(logoW, logoSz) * 0.15) }]}>
               {logo
                 ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
                 : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
@@ -2121,7 +2131,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           const media = (
             <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
               {logoEl}
-              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.art} artH={card.artH} onArt={setProgArt} />
+              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.colW} artH={card.artH} onArt={setProgArt} />
             </View>
           );
           const readout = (<>

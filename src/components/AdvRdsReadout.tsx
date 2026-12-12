@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Image, StyleSheet, Text, View, type TextStyle } from 'react-native';
-import { RdsQuality, pctColour, rdsqColour, progTextShown, tefProgUrl, type TefReadoutRow } from '../utils/tefVibe';
+import { RdsQuality, pctColour, rdsqColour, progTextShown, tefProgUrl, progArtFit, type TefReadoutRow } from '../utils/tefVibe';
 
 /**
  * AdvRdsReadout — ★★ 12-10 THE ADVANCED RDS block, the web's way (tefUi renderRds + lazy/tefRadioVis):
@@ -173,6 +173,8 @@ export function ProgArt({ prog, artSize, artH, onArt }: {
   // ── the programme image: drop the old, rise the new once loaded ──
   const want = prog?.img ? tefProgUrl(prog.img) : '';
   const [shown, setShown] = useState('');
+  /** the shown picture's width / height (0 = not known yet: the whole box, as before) */
+  const [ar, setAr] = useState(0);
   const y = useRef(new Animated.Value(0)).current;
   const op = useRef(new Animated.Value(0)).current;
   const busy = useRef(false);
@@ -183,7 +185,7 @@ export function ProgArt({ prog, artSize, artH, onArt }: {
       if (!want) { setShown(''); busy.current = false; onArt?.(false); return; }
       Image.prefetch(want).then((ok) => {
         if (!ok) { busy.current = false; return; }
-        setShown(want); onArt?.(true);
+        setAr(0); setShown(want); onArt?.(true);
         y.setValue(artSize); op.setValue(0);   // ★★ 12-11 slides in FROM THE RIGHT (Stuart), was a rise
         Animated.parallel([
           Animated.timing(y, { toValue: 0, duration: 700, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
@@ -198,18 +200,24 @@ export function ProgArt({ prog, artSize, artH, onArt }: {
     ]).start(rise);
   }, [want, shown]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ★★★ 12-12 (Stuart, the Mac at a wide window: "the radiodns programme info and logo are misaligned") the image is FITTED
+  //    to its own shape and set to the column's RIGHT edge — it was `contain` in a column-wide box, so a picture shorter than
+  //    the box sat CENTRED in it, left of the logo's edge, and looked small. Now it takes the column's full width (the web's
+  //    .tefProg width:clamp(…), height:auto) unless the height cap (artH) stops it first; the box is exactly the picture.
+  const fit = progArtFit(ar, artSize, artH ?? artSize);
   if (!shown) return null;
   return (
-    <View style={[s.artBox, { width: artSize, height: artH ?? artSize }]} accessibilityLabel="Programme image from RadioDNS">
+    <View style={[s.artBox, { width: artSize, height: fit.h }]} accessibilityLabel="Programme image from RadioDNS">
       <Animated.View style={{ transform: [{ translateX: y }], opacity: op }}>
-        <Image source={{ uri: shown }} style={{ width: artSize, height: artH ?? artSize }} resizeMode="contain" />
+        <Image source={{ uri: shown }} style={{ width: fit.w, height: fit.h }} resizeMode="contain"
+          onLoad={(e) => { const src = e?.nativeEvent?.source; if (src && src.width > 0 && src.height > 0) setAr(src.width / src.height); }} />
       </Animated.View>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  artBox: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  artBox: { alignItems: 'flex-end', justifyContent: 'center', overflow: 'hidden' },
   // ★★ 12-11 the web's dense row: each cell its value's width, a fixed gap between, wrapping as the width needs
   box: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 6, columnGap: 18, marginTop: 2 },
   cell: { flexShrink: 1, maxWidth: '100%' },
