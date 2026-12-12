@@ -1824,6 +1824,21 @@ export abstract class VibeServerWsClient {
   /** The tune we connected FOR, when it came from memory rather than from the server. Re-sent once
    *  the server has told us where it actually put us; cleared the moment it is honoured. */
   private wantTune: { frequency: number; mode: SDRMode } | null = null;
+  /** ★★ 12-12 THE REST OF THE LISTENER'S PLACE (listenerPlace.ts): the passband they left, put back by the same
+   *  config that honours the remembered tune — and dropped with it (shared dial, outside the window). Once. */
+  private placeBw: [number, number] | null = null;
+  /** ★★ 12-12 the last `config.shared` passed to the screen (onSharedDial); null = not said yet on this client. */
+  private cfgShared: boolean | null = null;
+  /** ★★ 12-12 Called by the screen BEFORE connect(), only when it is restoring a remembered tune on the listener's own
+   *  VFO. The view is preset so the first config's view restore (_restoreViewOnConfig — which already refuses on a
+   *  shared dial) asks for the zoom / span / pan they left instead of the constructor's empty one. */
+  setRestorePlace(p: { bwLow?: number; bwHigh?: number; viewCentre?: number; binBandwidth?: number }) {
+    this.placeBw = typeof p.bwLow === 'number' && typeof p.bwHigh === 'number' && p.bwHigh > p.bwLow ? [p.bwLow, p.bwHigh] : null;
+    if (typeof p.viewCentre === 'number' && p.viewCentre > 0 && typeof p.binBandwidth === 'number' && p.binBandwidth > 0) {
+      this.view.centerHz = p.viewCentre;
+      this.view.binBandwidth = p.binBandwidth;
+    }
+  }
   /** When this client last tuned itself — so the server's echo of our own tune is not mistaken
    *  for another listener moving a shared dial. */
   private lastLocalTuneAt = 0;
@@ -3615,6 +3630,11 @@ export abstract class VibeServerWsClient {
     }
     if (msg.type === 'config') {
       this.hadConfig = true;
+      // ★★ 12-12 the server's word on a shared dial, to the screen once and on each change (see onSharedDial)
+      if (typeof msg.shared === 'boolean' && msg.shared !== this.cfgShared) {
+        this.cfgShared = msg.shared;
+        this.callbacks.onSharedDial?.(msg.shared);
+      }
       this._restoreViewOnConfig(msg);
       /* ★★★ THE RADIO'S IF FILTER AND GAIN, FROM THE SAME MESSAGE AS ITS FREQUENCY AND ZOOM —
        *  the server's full state in one place (2026-09-22). hwinfo still carries them for older
@@ -3907,7 +3927,12 @@ export abstract class VibeServerWsClient {
             }
           }, 2500);
         }
+        // ★★ 12-12 …and the passband they left, on their own VFO only (after the tune: a mode change resets it).
+        const pb = this.placeBw;
+        this.placeBw = null;
+        if (pb && reachable && msg.shared !== true) this.setBandwidth(pb[0], pb[1]);
       }
+      this.placeBw = null;   // ★ no remembered tune, or it was spent above — never applied later
       // binBandwidth change ⇒ the session may have migrated shared↔private,
       // which resets the server-side poll divisor — re-assert ours.
       if (this.status.binBandwidth !== this.lastRateBinBw) {

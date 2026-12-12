@@ -390,6 +390,13 @@ export interface ServerOccupancy {
    * ★ 0/absent = the server did not say, which is not the same as 1.
    */
   maxUsers: number;
+  /** ★★★ 12-12 THE OWNER HAS LOCKED THE CENTRE — a window every listener tunes inside with their OWN VFO. From
+   *  `rangeHi > 0` (local_sdr_shim: rangeLo/rangeHi are 0 unless g_vsLockedCentre is set; rangeLo can be 0 on a
+   *  window starting at DC, so only rangeHi decides). With `maxUsers > 1` alone this read as a shared dial and the
+   *  Air's RX888 lost every saved tune and NR choice (listenerPlace.ts). Absent = the server did not say. */
+  locked?: boolean;
+  /** The locked window [lo, hi] in Hz, when `locked`. */
+  range?: [number, number];
   /** Seconds until the current listener's time limit expires. -1 = no limit set, so the
    *  honest answer to "how long?" is "no idea", NOT "any moment now". */
   freeInSec: number;
@@ -581,6 +588,9 @@ export async function fetchOccupancy(baseUrl: string, timeoutMs = 2500):
       busy:      j.busy === true,
       inUseElsewhere: j.inUseElsewhere === true,
       maxUsers:  typeof j.maxUsers === 'number' ? j.maxUsers : 0,
+      ...(typeof j.rangeHi === 'number' ? { locked: j.rangeHi > 0 } : {}),
+      ...(typeof j.rangeHi === 'number' && j.rangeHi > 0
+        ? { range: [typeof j.rangeLo === 'number' && j.rangeLo > 0 ? j.rangeLo : 0, j.rangeHi] as [number, number] } : {}),
       // ★ Older servers predate these fields. Defaulting freeInSec to -1 keeps "unknown"
       // distinct from "free now", which are very different things to show someone.
       freeInSec: typeof j.freeInSec === 'number' ? j.freeInSec : -1,

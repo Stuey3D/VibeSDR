@@ -432,6 +432,10 @@ export interface SDRCallbacks {
    *  ★ The screen answers it by counting it as a user tune, which is what it is: a person asked
    *    for this frequency, just not in this session. */
   onRestoredTune?: (hz: number, mode?: string) => void;
+  /** ★★ 12-12 THE SERVER'S OWN WORD on whether this radio is one dial everybody hears — `config.shared`, said on the
+   *  first config and on every change. The screen guessed it before connecting (listenerPlace.sharedBeforeConnect);
+   *  this corrects the guess, so a listener's NR / notch / NB are re-stated wherever they are the listener's. */
+  onSharedDial?: (shared: boolean) => void;
   /** ★ Somebody ELSE moved the shared dial, with the frequency they moved it to. Distinct from
    *  onStatus, which cannot say WHO caused the change — and "why did it move" needs an answer on
    *  screen or the receiver looks broken. */
