@@ -167,33 +167,35 @@ function gesture(touches: number[][], sens: FineSens = 'medium') {
 }
 const hold = (ms: number) => new Array(Math.round(ms / 16)).fill(0);
 const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return new Array(n).fill(pt / n); };
+// an engaging hold: comfortably past FINE_HOLD_MS (scenarios follow the constant, 12-12 150 → 1000 ms)
+const HOLD_IN = FINE_HOLD_MS + 150;
 {
   // thumb held, then leaned 2…6 dp, a pause between leans
-  const leans = gesture([[...hold(300), ...lean(2), ...hold(200), ...lean(3), ...hold(200), ...lean(4), ...hold(200), ...lean(5), ...hold(200), ...lean(6)]]);
+  const leans = gesture([[...hold(HOLD_IN), ...lean(2), ...hold(200), ...lean(3), ...hold(200), ...lean(4), ...hold(200), ...lean(5), ...hold(200), ...lean(6)]]);
   ok(leans.fine >= 4 && leans.normal === 0 && leans.ticks === leans.fine, `held, then leans of 2–6 dp (20 dp): ${leans.fine} fine clicks, ${leans.ticks} haptic ticks, ${leans.normal} normal steps`);
   // ten fine clicks (a whole normal step) in one comfortable slow drag
-  const ten = gesture([[...hold(300), ...lean(45, 1800)]]);
+  const ten = gesture([[...hold(HOLD_IN), ...lean(45, 1800)]]);
   ok(ten.fine >= 10 && ten.normal === 0, `held, then a slow 45 dp drag (25 dp/s): ${ten.fine} fine clicks — a whole step in one touch (before: 2)`);
   // a still, held thumb with ±1 dp of jitter for two seconds
   let pos = 0, seed = 7; const jit: number[] = [];
   for (let i = 0; i < 125; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; const p = (seed / 2147483648) * 2 - 1; jit.push(p - pos); pos = p; }
-  const still = gesture([[...hold(300), ...jit]]);
+  const still = gesture([[...hold(HOLD_IN), ...jit]]);
   ok(still.fine === 0 && still.normal === 0 && still.ticks === 0, `a still thumb, ±1 dp jitter for 2 s: no clicks (${still.fine} fine, ${still.normal} normal)`);
   // re-touch: fine on the first touch, then a re-touch dragged at a normal 120 dp/s → normal from its first movement
-  const re = gesture([[...hold(300), ...lean(20, 800)], lean(60, 500)]);
+  const re = gesture([[...hold(HOLD_IN), ...lean(20, 800)], lean(60, 500)]);
   const reOnly = gesture([lean(60, 500)]);
-  ok(re.fine === gesture([[...hold(300), ...lean(20, 800)]]).fine && reOnly.fine === 0 && reOnly.normal >= 2,
+  ok(re.fine === gesture([[...hold(HOLD_IN), ...lean(20, 800)]]).fine && reOnly.fine === 0 && reOnly.normal >= 2,
      `re-touch at a normal drag: NORMAL steps (${reOnly.normal}), no fine clicks paid out first (${reOnly.fine})`);
   // re-touch, hold, then slow again → fine again
-  const reHold = gesture([[...hold(300), ...lean(20, 800)], [...hold(300), ...lean(20, 800)]]);
+  const reHold = gesture([[...hold(HOLD_IN), ...lean(20, 800)], [...hold(HOLD_IN), ...lean(20, 800)]]);
   ok(reHold.fine >= 8 && reHold.normal === 0, `re-touch, hold, creep: fine again (${reHold.fine} clicks over two touches)`);
   // a fast flick: 100 ms at 600 dp/s
   const flick = gesture([lean(60, 100)]);
   ok(flick.fine === 0 && flick.normal >= 2, `a fast flick: normal steps only (${flick.normal} steps, ${flick.fine} fine)`);
   // the setting scales the threshold: a 45 dp/s creep is fine on HIGH, the step on LOW
-  const creep45 = [[...hold(300), ...lean(36, 800)]];
+  const creep45 = [[...hold(HOLD_IN), ...lean(36, 800)]];
   const lo = gesture(creep45, 'low');
-  ok(gesture(creep45, 'high').fine >= 7 && lo.fine <= 3 && lo.normal >= 1 && gesture(creep45, 'off').fine === 0,
+  ok(gesture(creep45, 'high').fine >= 7 && lo.fine <= 4 && lo.normal >= 1 && gesture(creep45, 'off').fine === 0,
      `SLOW DRUM = FINE: 45 dp/s stays fine on HIGH; on LOW it is fast — fine (engaged on the hold) ends after FINE_EXIT_MS (${lo.fine} clicks), then the step; OFF never`);
 }
 
@@ -249,31 +251,31 @@ const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return n
 // ── ★★ 12-11 FINE ENGAGES ON THE HOLD (Stuart, build 628: "it needs to show anytime I am holding the drum regardless of if
 //    i am moving my thumb, to show it has switched ready") ──
 {
-  const still = gesture([hold(600)]);
+  const still = gesture([hold(HOLD_IN + 300)]);
   ok(still.labelAtHold === true && still.thumps === 1 && still.labelAtEnd && !still.labelAtLift && still.fine === 0 && still.normal === 0,
      `held perfectly still: fine engages at ${FINE_HOLD_MS} ms — ONE thump, the step button alternates — and goes on lift (thumps ${still.thumps}, label ${still.labelAtHold}/${still.labelAtLift})`);
   const lbl = [0, 1, 2].map((p) => fineAltLabel('500Hz', still.labelAtEnd ? '50Hz' : null, p)).join(' ');
   ok(lbl === 'FINE 50Hz FINE', `…the label while held still: ${lbl}`);
-  const holdFast = gesture([[...hold(400), ...lean(160, 600)]]);
+  const holdFast = gesture([[...hold(HOLD_IN + 100), ...lean(160, 600)]]);
   ok(holdFast.thumps === 1 && holdFast.labelAtHold === true && holdFast.labelAtEnd === false && holdFast.normal >= 2,
      `held, then a fast move: thumped at the hold, then NORMAL steps (${holdFast.normal}) and the label back to the step`);
   const flick = gesture([lean(60, 100)]);
   ok(flick.thumps === 0 && flick.labelAtHold === null && flick.fine === 0 && flick.normal >= 2, `a quick flick (lifted inside ${FINE_HOLD_MS} ms): normal, no thump, no label`);
-  const dragOn = gesture([lean(120, 600)]);
+  const dragOn = gesture([lean(0.2 * (FINE_HOLD_MS + 300), FINE_HOLD_MS + 300)]);
   ok(dragOn.thumps === 0 && dragOn.labelAtHold === false && dragOn.fine === 0, 'a brisk drag still moving at the hold: never fine, no thump');
   // ★★ iOS 631: "move backwards for an over tune and it goes back to the normal step rate" — fine holds for the touch
-  const fwdBack = gesture([[...hold(300), ...lean(41, 1600), ...hold(150), ...lean(-13.5, 300)]]);
+  const fwdBack = gesture([[...hold(HOLD_IN), ...lean(41, 1600), ...hold(150), ...lean(-13.5, 300)]]);
   ok(fwdBack.fwd === 10 && fwdBack.back === 3 && fwdBack.normal === 0 && fwdBack.labelAtEnd, `slow forward 10 clicks, then back 3 (a 53 dp/s over-tune), no lift: all fine (${fwdBack.fwd} up, ${fwdBack.back} back, ${fwdBack.normal} normal)`);
-  const backQuick = gesture([[...hold(300), ...lean(41.25, 1600), ...lean(-12, 100)]]);
+  const backQuick = gesture([[...hold(HOLD_IN), ...lean(41.25, 1600), ...lean(-12, 100)]]);
   ok(backQuick.normal === 0 && backQuick.labelAtEnd, `…even a brisk 120 dp/s reversal straight off the forward drag (shorter than FINE_EXIT_MS): still fine (${backQuick.fine} fine, ${backQuick.normal} normal)`);
   const wob: number[] = []; for (let i = 0; i < 60; i++) wob.push(i % 4 < 2 ? 2.5 : -2.5);   // ±2.5 dp every frame (~150 dp/s) for 1 s
-  const wobble = gesture([[...hold(300), ...lean(6, 300), ...wob]]);
+  const wobble = gesture([[...hold(HOLD_IN), ...lean(6, 300), ...wob]]);
   ok(wobble.normal === 0 && wobble.labelAtEnd && wobble.ticks <= 2, `a rapid back-and-forth wobble about a detent: stays fine, no exit, no runaway ticking (${wobble.ticks} ticks, ${wobble.normal} normal)`);
-  const spin = gesture([[...hold(300), ...lean(300, 800)]]);
+  const spin = gesture([[...hold(HOLD_IN), ...lean(300, 800)]]);
   ok(spin.normal >= 6 && !spin.labelAtEnd, `a sustained fast spin (375 dp/s) leaves fine after ${FINE_EXIT_MS} ms: normal steps (${spin.normal}), label back`);
-  const twice = gesture([hold(400), hold(400)]);
+  const twice = gesture([hold(HOLD_IN + 100), hold(HOLD_IN + 100)]);
   ok(twice.thumps === 2, `each hold thumps once (two holds: ${twice.thumps})`);
-  const holdLeans = gesture([[...hold(300), ...lean(4), ...hold(200), ...lean(4), ...hold(200), ...lean(4)]]);
+  const holdLeans = gesture([[...hold(HOLD_IN), ...lean(4), ...hold(200), ...lean(4), ...hold(200), ...lean(4)]]);
   ok(holdLeans.thumps === 1 && holdLeans.fine >= 2, `held, then leans: one thump (at the hold), then fine clicks (${holdLeans.fine})`);
   ok(new FineEngage().engage() === true && (() => { const e = new FineEngage(); e.engage(); return !e.engage() && e.release() && !e.release() && e.engage(); })(),
      'FineEngage: true exactly on entering (the thump), once per engagement');

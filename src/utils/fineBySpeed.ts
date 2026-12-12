@@ -96,7 +96,7 @@ export const FINE_DETENT_PX = 4;
  *  22 dp), so without this a brisk re-touch read as slow for its first frames (the finger's speed starts from rest) and
  *  paid out a few fine clicks before the step — the "jump" on re-touch. ≈ FINGER_TAU_MS: by then a brisk drag reads
  *  brisk. */
-export const FINE_HOLD_MS = 300;   // 12-12 150 → 300: Stuart was triggering fine by accident ("increased a little")
+export const FINE_HOLD_MS = 1000;  // 12-12 150 → 300 → 1000: Stuart, "go as high as 1 second" — accidental fine on the iPhone (632)
 /** ★★ 12-11 Fine, once engaged in a held touch, ends only after this long of fast movement in ONE direction (DrumFine). */
 export const FINE_EXIT_MS = 180;
 export const FINE_JITTER_PX = 1.25;
