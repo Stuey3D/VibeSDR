@@ -113,10 +113,6 @@ export interface AdvRdsPanelProps {
    *  hardcoded "· from PI", which is a claim about PROVENANCE and was false whenever the ECC had
    *  actually arrived — the web client has shown "GB · ECC E1" all along. ONE RULE, TWO READERS. */
   ecc?: number;
-  /** ★★ Whether weak-signal processing is ON. The MPX S/N row's second clause describes what the
-   *  receiver is DOING, so with WSP switched off "clean · no treatment" is not a measurement, it
-   *  is the panel mistaking a disabled feature for a clean signal. */
-  wsp?: boolean;
   /** ★★★ THE LOGO THE REST OF THE APP IS ALREADY SHOWING, resolved once by SDRScreen with the PI
    *  and the tuned FREQUENCY — which is what RadioDNS needs and what this panel does not have.
    *  Resolving again from the NAME alone gave a different, weaker answer: the identity path could
@@ -686,23 +682,18 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
     //     with the pilot collapsed the quotients explode — 70 dB beside 580% multipath, measured on
     //     air. A confident number about an unmeasurable signal is worse than a blank.
     snrTxt = 'no pilot to measure';
-  } else if (mpxSnr > 0.5 && p.wsp === false) {
-    /* ★★★ A SWITCHED-OFF PROCESSOR IS NOT A CLEAN SIGNAL. The second clause describes what the
-     *  receiver is DOING about the noise, and with weak-signal processing off it is doing nothing
-     *  BY INSTRUCTION — which reads identically to "nothing was needed" unless we say so. The
-     *  browser has printed "bypassed" here all along and the app printed the flattering version,
-     *  so the same server produced two different stories about the same signal.
-     *  ★ No colour: neither good news nor bad, just a control the listener set. */
-    snrTxt = `${mpxSnr.toFixed(0)} dB · bypassed`;
   } else if (mpxSnr > 0.5) {
     const lmr = x?.hiCutLmr ?? 15000, aud = x?.hiCutAud ?? 15000;
     const acting = lmr < 14000 || aud < 14000;
-    snrTxt = `${mpxSnr.toFixed(0)} dB · ` + (!acting ? 'clean · no treatment'
-      : aud < 14000 ? `blend ${(lmr / 1000).toFixed(1)}k · cut ${(aud / 1000).toFixed(1)}k`
-                    : `blend ${(lmr / 1000).toFixed(1)}k`);
+    /* ★★★ 12-12 THE FM "NR" KEY (wsp) IS GONE from the app, as from the web on 12-09 (advRdsPanel.ts) — G took its job.
+     *  Without the key there is no switch to have bypassed and no "clean" to claim: say what is ACTING (an owner's
+     *  default can still run the blend), else the figure alone. */
+    snrTxt = !acting ? `${mpxSnr.toFixed(0)} dB`
+      : `${mpxSnr.toFixed(0)} dB · ` + (aud < 14000 ? `blend ${(lmr / 1000).toFixed(1)}k · cut ${(aud / 1000).toFixed(1)}k`
+                                                   : `blend ${(lmr / 1000).toFixed(1)}k`);
     // ★ Amber is not a warning — it means the receiver is working for its living, which on a
     //   difficult signal is the good outcome.
-    snrCol = acting ? C.warn : C.good;
+    snrCol = acting ? C.warn : undefined;
   }
   const mp = x?.multipath ?? 0;
   let mpTxt = DASH, mpCol: string | undefined;

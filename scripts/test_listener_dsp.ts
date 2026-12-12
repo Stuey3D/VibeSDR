@@ -9,13 +9,14 @@
 //
 // Run: npx tsx scripts/test_listener_dsp.ts
 import { readFileSync } from 'node:fs';
-import { FmMemory, fmAffectsOthers, noiseIsListeners, FM_KEYS, FM_BLOB, FM_PAINT_HOLD_MS, parseNetDsp, NET_DSP_DEFAULT,
+import { FmMemory, fmAffectsOthers, noiseIsListeners, FM_KEYS, FM_BLOB, FM_WSP_BLOB, FM_PAINT_HOLD_MS, parseNetDsp, NET_DSP_DEFAULT,
          type FmKey, type FmReport, type DspOwnerCtx } from '../src/services/listenerDsp';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
 const src = (p: string) => readFileSync(`${__dirname}/../${p}`, 'utf8');
 console.log('test_listener_dsp');
+const scr0 = readFileSync(`${__dirname}/../src/screens/SDRScreen.tsx`, 'utf8');
 
 /** A server session: starts at the owner's defaults, applies what the listener sends — only where it is the listener's
  *  (on a shared dial the room-wide keys are refused here only because a correct client never sends them; we COUNT them). */
@@ -69,7 +70,7 @@ for (const k of kinds) {
   };
   // first visit: the listener presses
   let c = connect();
-  fm.press('wsp', true, (t += 1)); c.s.sendFm('wsp', true);
+  fm.press('ims', false, (t += 1)); c.s.sendFm('ims', false);
   fm.press('ceq', false, (t += 1)); c.s.sendFm('ceq', false);
   if (k.wfm) { fm.press('autobw', false, (t += 1)); c.s.sendFm('autobw', false); }
   nr.press(15); c.s.nr = true; c.s.nrLevel = 15;
@@ -79,13 +80,13 @@ for (const k of kinds) {
   for (const round of ['reconnect', 'reconnect again']) {
     c = connect();
     ok(blob.nrLevel === 15, `${round}: NR level still 15 in storage`);
-    ok(blob.fmNr === true && blob.fmCeq === false && (!k.wfm || blob.fmAutoBw === false), `${round}: FM choices unchanged in storage`);
+    ok(blob.fmIms === false && blob.fmCeq === false && (!k.wfm || blob.fmAutoBw === false), `${round}: FM choices unchanged in storage`);
     ok(c.s.nr && c.s.nrLevel === 15, `${round}: the server runs NR 15 (re-stated — NR is the listener's on every server)`);
-    const wspMine = !fmAffectsOthers('wsp', k.ctx);
-    ok(wspMine ? c.s.fm.wsp === true && c.s.fm.ceq === false : c.s.fm.wsp === false && c.s.fm.ceq === true,
-       wspMine ? `${round}: weak-signal NR on, channel EQ off — re-stated` : `${round}: shared pipeline — the room's row is left alone`);
+    const imsMine = !fmAffectsOthers('ims', k.ctx);
+    ok(imsMine ? c.s.fm.ims === false && c.s.fm.ceq === false : c.s.fm.ims === true && c.s.fm.ceq === true,
+       imsMine ? `${round}: IMS off, channel EQ off — re-stated` : `${round}: shared pipeline — the room's row is left alone`);
     ok(c.s.roomWide.length === 0, `${round}: nothing that moves other listeners was sent`);
-    ok(c.show.wsp === c.s.fm.wsp, `${round}: the button shows what the server runs`);
+    ok(c.show.ims === c.s.fm.ims, `${round}: the button shows what the server runs`);
   }
   const fm2 = new FmMemory(), nr2 = new NrMemory();
   fm2.load(blob); nr2.load(blob);
@@ -101,7 +102,7 @@ for (const o of ['nr', 'notch', 'hetNotch', 'mains', 'squelch'] as const)
      `${o}: the listener's on every server, shared dials included`);
 ok(noiseIsListeners('nbx', own) && noiseIsListeners('nbx', shOn) && !noiseIsListeners('nbx', shOff), 'NB: the room\'s only on a shared dial with the extras off');
 for (const key of FM_KEYS) ok(!fmAffectsOthers(key, own), `${key}: the listener's on their own pipeline`);
-for (const key of ['wsp', 'ims', 'ceq', 'autobw'] as FmKey[]) ok(fmAffectsOthers(key, shOn), `${key}: the shared pipeline on a shared dial — the room's`);
+for (const key of ['ims', 'ceq', 'autobw'] as FmKey[]) ok(fmAffectsOthers(key, shOn), `${key}: the shared pipeline on a shared dial — the room's`);
 ok(!fmAffectsOthers('nb', shOn) && fmAffectsOthers('nb', shOff), 'FM blanker: per session with the extras on, the room\'s with them off');
 
 // ── never a report into storage; unchosen keys are the owner's ──
@@ -112,14 +113,55 @@ ok(!fmAffectsOthers('nb', shOn) && fmAffectsOthers('nb', shOff), 'FM blanker: pe
   const n = new FmMemory();
   const r = n.onReport({ wsp: false, ims: true, ceq: true, nb: true }, { sharedDial: false, wfm: true, ready: false }, 1);
   ok(Object.keys(r.send).length === 0, 'before the blob is read nothing is stated…');
-  n.load({ fmNr: true });
+  n.load({ fmCeq: false });
   const r2 = n.onReport({ wsp: false, ims: true, ceq: true, nb: true }, { sharedDial: false, wfm: true, ready: true }, 2);
-  ok(r2.send.wsp === true, '…and the next report states it (the restate was not spent early)');
+  ok(r2.send.ceq === false, '…and the next report states it (the restate was not spent early)');
   const r3 = n.onReport({ wsp: false, ims: true, ceq: true, nb: true }, { sharedDial: false, wfm: true, ready: true }, 3);
-  ok(Object.keys(r3.send).length === 0 && r3.show.wsp === true, 'once a connection; a stale report inside the hold paints the choice');
+  ok(Object.keys(r3.send).length === 0 && r3.show.ceq === false, 'once a connection; a stale report inside the hold paints the choice');
   const m2 = new FmMemory(); m2.load({ fmAutoBw: false });
   ok(m2.onReport({ wsp: false, ims: true, ceq: true, nb: true, autobw: true }, { sharedDial: false, wfm: false, ready: true }, 1).send.autobw === undefined,
      'A-BW is WFM\'s — not stated on an HF connection');
+}
+
+
+// ── ★★★ 12-12 THE RETIRED FM "NR" (wsp: the server's high-blend + high-cut) — gone from the app as from the web (Stuart) ──
+{
+  ok(!(FM_KEYS as readonly string[]).includes('wsp') && !Object.values(FM_BLOB).includes('fmNr'), 'wsp is no longer a remembered FM choice');
+  // a listener who had it ON, on their OWN pipeline: OFF once, then forgotten
+  const own1 = new FmMemory(); own1.load({ fmNr: true, fmCeq: false });
+  ok(own1.blob()[FM_WSP_BLOB] === true, 'own VFO: kept in storage until it has been switched off');
+  const s1 = new FakeSession({ sharedDial: false }); s1.fm.wsp = true;
+  const a1 = own1.onReport(s1.fm, { sharedDial: false, wfm: true, ready: true }, 1);
+  ok(a1.wspOff === true && a1.send.ceq === false && !('wsp' in a1.send), 'own VFO: a saved ON is sent OFF once (beside the real choices), never re-sent ON');
+  own1.newConnection();
+  ok(own1.onReport(s1.fm, { sharedDial: false, wfm: true, ready: true }, 2).wspOff === false, 'own VFO: …only once — the next connection says nothing');
+  ok(own1.blob()[FM_WSP_BLOB] === undefined, 'own VFO: retired — gone from storage');
+  // older report (no wsp key): sent to be sure; a server already OFF: nothing sent, still retired
+  const own2 = new FmMemory(); own2.load({ fmNr: true });
+  ok(own2.onReport({ ims: true, ceq: true, nb: true }, { sharedDial: false, wfm: true, ready: true }, 1).wspOff === true, 'own VFO, report without wsp: OFF sent to be sure');
+  const own3 = new FmMemory(); own3.load({ fmNr: true });
+  ok(own3.onReport({ wsp: false, ims: true, ceq: true, nb: true }, { sharedDial: false, wfm: true, ready: true }, 1).wspOff === false
+     && own3.blob()[FM_WSP_BLOB] === undefined, 'own VFO, server already off: nothing sent, retired');
+  // a SHARED dial: never touched, whatever the extras; still owed for the listener's next own-pipeline connection
+  for (const ctx of [{ sharedDial: true, sharedExtras: true }, { sharedDial: true, sharedExtras: false }, { sharedDial: true }] as DspOwnerCtx[]) {
+    const sh = new FmMemory(); sh.load({ fmNr: true });
+    const r = sh.onReport({ wsp: true, ims: true, ceq: true, nb: true }, { ...ctx, wfm: true, ready: true }, 1);
+    ok(r.wspOff === false && !('wsp' in r.send) && sh.blob()[FM_WSP_BLOB] === true,
+       `shared dial (extras ${ctx.sharedExtras}): wsp never touched — it is everybody's`);
+  }
+  // a saved OFF, or never saved: nothing to retire, nothing sent
+  for (const b of [{ fmNr: false }, {}]) {
+    const m = new FmMemory(); m.load(b);
+    ok(m.onReport({ wsp: true, ims: true, ceq: true, nb: true }, { sharedDial: false, wfm: true, ready: true }, 1).wspOff === false,
+       `saved ${JSON.stringify(b)}: the owner's default stands — nothing sent`);
+  }
+  // the screen: no NR key, no wsp press / restate, OFF only through the retire
+  const sheet = src('src/components/AudioSheet.tsx');
+  ok(!/l: 'NR',\s+on: fmNr/.test(sheet) && !/\bonFmNr\b/.test(sheet), 'AudioSheet: the BCAST FM row has no NR key');
+  ok(!/\bonFmNr\b|setFmNr|press\('wsp'|noise:fmnr|r\.send\.wsp|wsp=\{/.test(scr0), 'SDRScreen: no FM NR control, press, restate or controller action');
+  ok(/if \(r\.wspOff\) c\?\.setWeakProc\?\.\(false\);/.test(scr0) && (scr0.match(/setWeakProc\?\.\(/g) ?? []).length === 1,
+     'SDRScreen: setWeakProc is sent only as the one-time OFF');
+  ok(!/p\.wsp/.test(src('src/components/AdvRdsPanel.tsx')), 'Advanced RDS: no "bypassed" from a key that no longer exists');
 }
 
 // ── the network servers' set ──
@@ -136,7 +178,7 @@ ok(/fmLastRepRef\.current = \{[^}]*\};\s*fmRestateRef\.current\(\);/.test(scr), 
 ok(scr.includes('...fmMemRef.current.blob(), fmNbx: nbxWantRef.current ?? undefined,') && !scr.includes('fmNr: fmNr, fmIms: fmIms'),
    'the blob writes FM CHOICES, never the painted state');
 ok(/fmMemRef\.current\.newConnection\(\)[\s\S]{0,200}sqlSentRef\.current = false/.test(scr), 'every connection re-states the FM row and the squelch');
-ok(/press\('wsp', on[\s\S]{0,300}press\('ims', on[\s\S]{0,300}press\('ceq', on/.test(scr) && scr.includes("press('nb', on") && scr.includes("press('autobw', on"), 'every FM press is a choice');
+ok(/press\('ims', on[\s\S]{0,300}press\('ceq', on/.test(scr) && scr.includes("press('nb', on") && scr.includes("press('autobw', on"), 'every FM press is a choice');
 ok(scr.includes("noiseIsListeners(o, { sharedDial: sharedDialKnownRef.current"), 'NR ownership: Stuart\'s rule (not the shared-dial skip)');
 ok(scr.includes('nrLevel: nrLevelWantRef.current ?? hwNrLevel'), 'NR level: the choice is saved, never the report');
 ok(/if \(rc && vsSqlOn\(db\)\)[\s\S]{0,200}setSquelchVfo/.test(scr), 'the remembered squelch is sent to a remote VibeServer each connection');

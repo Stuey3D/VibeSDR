@@ -747,7 +747,6 @@ export interface AudioSheetProps {
   //     for daily use (asked for by TGCFabian via the FM-DX community).
   // ★ Absent handlers = a backend without them (Kiwi, OWRX, FM-DX): the rows simply do not draw,
   //   rather than offering controls that cannot work.
-  fmNr?: boolean;   onFmNr?: (on: boolean) => void;
   fmIms?: boolean;  onFmIms?: (on: boolean) => void;
   fmAutoBw?: boolean;  onFmAutoBw?: (on: boolean) => void;
   /** ★★ V12 `amSyncLine` = what the AM family's carrier lock and auto bandwidth are doing (amSyncReadout), or empty. */
@@ -795,7 +794,7 @@ export default function AudioSheet({
   binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
-  fmNr, onFmNr, fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
+  fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
   rawAudio = false, onRawAudio, iq = null, onIqOut, iqLocal = false,
   onOwrxSquelch, onOwrxSquelchAuto, onOwrxNr, owrxDspDefaults, visualGain = 0,
   serverDspEnabled = false, serverDspFilter = '', serverDspParams = {},
@@ -1486,9 +1485,8 @@ export default function AudioSheet({
           {/* ★★ THE BROADCAST-FM TREATMENTS, on one row because they are one subject: what the
               receiver is doing about a difficult FM signal. Compact labels — the phone has no room
               for four full-width rows, and a DXer reading them knows the initials.
-              ★ NR works in MONO too: the audio high-cut treats baseband hiss, which is there
-                whether you are in stereo or not; only the stereo half needs L-R. */}
-          {(onFmNr || onFmIms || onFmCeq || onFmNb || onFmAutoBw) && (
+              ★★★ 12-12 no NR key here any more: the NOISE REDUCTION slider runs G on FM stereo. */}
+          {(onFmIms || onFmCeq || onFmNb || onFmAutoBw) && (
             <View style={[st.bwRow, askDim]}>
               {/* ★★ "BROADCAST FM", not "FM DSP" — and the row label is load-bearing. This sheet
                   ALREADY has NR and NB buttons a few rows up, and those are the app's OWN
@@ -1503,7 +1501,8 @@ export default function AudioSheet({
                   2026-10-01). Right-aligned like the single toggles above, a second line when short. */}
               <NavRow><View style={st.keyWrapEnd}>
               {([
-                { l: 'NR',  on: fmNr !== false,  cb: onFmNr },
+                /* ★★★ 12-12 'NR' (wsp: the server's high-blend + high-cut) REMOVED, as from the web on 12-09 — the NR
+                 *  slider above runs G on FM stereo (Stuart 12-12). */
                 { l: 'IMS', on: fmIms !== false, cb: onFmIms },
                 { l: 'CEQ', on: fmCeq !== false, cb: onFmCeq },
                 { l: 'NB',  on: fmNb !== false,  cb: onFmNb },

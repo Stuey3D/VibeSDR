@@ -1635,7 +1635,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     does not draw at all. That is the AGENTS.md rule: a control that cannot work on this
   //     receiver should not be there, rather than sitting inert and making the FEATURE look broken.
   const [vibeFmDsp, setVibeFmDsp] = useState(false);
-  const [fmNr,  setFmNr]  = useState(false);   // ★ NR OFF by default (2026-11-03) — the server says otherwise if its owner does
+  // ★★★ 12-12 the FM 'NR' key (wsp) is gone — the NR slider runs G on FM stereo (listenerDsp FmMemory.retireWsp)
   const [fmIms, setFmIms] = useState(true);
   // ★ Server-wide and DEFAULTS ON, matching the server's own default and the web client's button.
   const [fmAutoBw, setFmAutoBw] = useState(false);   // ★★ first paint only — the server reports the current mode's AUTO (off by default outside WFM)
@@ -1906,11 +1906,11 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  server whose owner had chosen OFF. `saved` marks which of these the radio should be told; the rest are the
        *  server's to say, and onFmDsp paints them. */
       const fmWant = {
-        wsp: bl(prefs.fmNr, false),  ims: bl(prefs.fmIms, true),
+        ims: bl(prefs.fmIms, true),
         ceq: bl(prefs.fmCeq, true),  nb:  bl(prefs.fmNb, true),
         nbx: bl(prefs.fmNbx, false), autobw: bl(prefs.fmAutoBw, true),
         saved: {
-          wsp: typeof prefs.fmNr === 'boolean',  ims: typeof prefs.fmIms === 'boolean',
+          ims: typeof prefs.fmIms === 'boolean',
           ceq: typeof prefs.fmCeq === 'boolean', nb:  typeof prefs.fmNb === 'boolean',
           nbx: typeof prefs.fmNbx === 'boolean', autobw: typeof prefs.fmAutoBw === 'boolean',
         },
@@ -1929,7 +1929,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const aspm = prefs.aspGainMode;
       aspWantModeRef.current = (aspm === 0 || aspm === 1 || aspm === 2) ? aspm : null;
       aspWantSent.current = false;
-      setFmNr(fmWant.wsp);   setFmIms(fmWant.ims);
+      setFmIms(fmWant.ims);
       setFmCeq(fmWant.ceq);  setFmNb(fmWant.nb);
       setFmNbx(fmWant.nbx);  setFmAutoBw(fmWant.autobw);
       /* ★★★ WHAT WAS LOADED, KEPT VERBATIM — so a REMOTE session writes these fields back exactly
@@ -2128,7 +2128,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       aspGainMode: route.params.localHost ? (hwLoadedPrefsRef.current as { aspGainMode?: unknown }).aspGainMode : aspGainMode,
     })).catch(() => {});
   }, [isLocal, localHwKey, hwSavedBlob, hwDeemph, hwStereo, canConvert, converter, hwSquelch,
-      fmNr, fmIms, fmCeq, fmNb, fmNbx, fmAutoBw, hwNrLevel, hwNotch, hwNrAuto, aspGainMode]);
+      fmIms, fmCeq, fmNb, fmNbx, fmAutoBw, hwNrLevel, hwNotch, hwNrAuto, aspGainMode]);
 
   // VibeServer (remote shim): hardware controls ride the WS to the serving device
   // instead of the (non-existent) local dongle. localHost set = remote session.
@@ -2382,7 +2382,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  the blob writes choices only. */
   const fmMemRef = useRef(new FmMemory());
   const fmLoadedRef = useRef(false);
-  const fmLastRepRef = useRef<{ wsp: boolean; ims: boolean; ceq: boolean; nb: boolean; autobw?: boolean; sharedExtras?: boolean } | null>(null);
+  const fmLastRepRef = useRef<{ wsp?: boolean; ims: boolean; ceq: boolean; nb: boolean; autobw?: boolean; sharedExtras?: boolean } | null>(null);
   const fmRestateRef = useRef<() => void>(() => {});
   /** ★★★ 12-12 the squelch stated to this connection yet? A remote VibeServer keeps it per SESSION (sessionSquelch) and a
    *  new session's gate is OFF — the app restored the threshold into the slider and this phone's engine only, so the
@@ -2405,9 +2405,6 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    told about one (AGENTS.md: a control that works on one radio must branch, not leak). */
   const aspWantModeRef = useRef<number | null>(null);
   const aspWantSent    = useRef(false);
-  const onFmNr = useCallback((on: boolean) => {
-    setFmNr(on); fmClient()?.setWeakProc?.(on); fmMemRef.current.press('wsp', on, Date.now());
-  }, [fmClient]);
   const onFmIms = useCallback((on: boolean) => {
     setFmIms(on); fmClient()?.setIms?.(on); fmMemRef.current.press('ims', on, Date.now());
   }, [fmClient]);
@@ -2537,12 +2534,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     const r = fmMemRef.current.onReport(rep, { sharedDial: sharedDialKnownRef.current, sharedExtras: rep.sharedExtras,
                                                wfm: mode === 'wfm' || mode === 'fm', ready: true }, now);
     const c = fmClient();
-    if (r.send.wsp !== undefined) c?.setWeakProc?.(r.send.wsp);
+    // ★★★ 12-12 the retired FM 'NR' (wsp): a saved ON is switched OFF once, on the listener's own pipeline only (FmMemory)
+    if (r.wspOff) c?.setWeakProc?.(false);
     if (r.send.ims !== undefined) c?.setIms?.(r.send.ims);
     if (r.send.ceq !== undefined) c?.setCeq?.(r.send.ceq);
     if (r.send.nb  !== undefined) c?.setNoiseBlanker?.(r.send.nb);
     if (r.send.autobw !== undefined) { autoBwPressAt.current = now; autoBwOut.set(r.send.autobw); }
-    if (r.show.wsp !== undefined) setFmNr(r.show.wsp);
     if (r.show.ims !== undefined) setFmIms(r.show.ims);
     if (r.show.ceq !== undefined) setFmCeq(r.show.ceq);
     if (r.show.nb  !== undefined) setFmNb(r.show.nb);
@@ -4514,7 +4511,6 @@ export default function SDRScreen({ route, navigation }: Props) {
                           sqlNorm: (): number => -1, onSquelch: (_v: number) => {},
                           nrMode: (): 'off' | 'nr' => 'off', onNrMode: (_m: 'off' | 'nr') => {},
                           nb: (): boolean => false, onNb: (_on: boolean) => {},
-                          fmNr: (): boolean | null => null, onFmNr: (_on: boolean) => {},
                           onFilter: (_lo: number, _hi: number) => {},
                           gains: (): number[] => [], gain: (): number => 0, onGain: (_t: number) => {},
                           recording: (): boolean => false, onRecord: () => {},
@@ -4566,8 +4562,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         set: (i) => F.onNrMode(i >= 1 ? 'nr' : 'off') },
       { id: 'noise:nb', label: 'Noise blanker', category: 'NOISE', kind: 'toggle', radio: true, keywords: 'nb impulse',
         get: () => (F.nb() ? 1 : 0), set: (v) => F.onNb(v >= 0.5) },
-      { id: 'noise:fmnr', label: 'FM noise reduction', category: 'NOISE', kind: 'toggle', radio: true, available: () => F.fmNr() !== null,
-        get: () => (F.fmNr() ? 1 : 0), set: (v) => F.onFmNr(v >= 0.5), keywords: 'nr broadcast' },
       { id: 'filter:width', label: 'Filter width', category: 'FILTER', kind: 'step', radio: true, keywords: 'bandwidth passband if',
         step: (n) => { const st = F.status(); const c = (st.bwLo + st.bwHi) / 2, h = (st.bwHi - st.bwLo) / 2 * Math.pow(1.1, n);
                        if (h > 20) F.onFilter(Math.round(c - h), Math.round(c + h)); } },
@@ -17074,7 +17068,6 @@ export default function SDRScreen({ route, navigation }: Props) {
                      status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
                      sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
                      nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
-                     fmNr: () => (vibeFmDsp && !icom ? fmNr : null), onFmNr: (on) => askWrap(onFmNr)(on),
                      onFilter: onFilterBoth, gains: () => hwGains, gain: () => hwGain, onGain: onHwGain,
                      recording: () => isRecording, onRecord: toggleRecording,
                      bookmarks: () => visibleBookmarks,
@@ -19316,9 +19309,6 @@ export default function SDRScreen({ route, navigation }: Props) {
           // ★ The ECC was already sitting in liveStation and simply never handed over, so the
           //   COUNTRY row could only ever say "from PI". Written and never read, again.
           ecc={liveStation.ecc}
-          // ★ WSP state, so MPX S/N can say "bypassed" instead of calling a switched-off
-          //   processor a clean signal.
-          wsp={fmNr}
           logoUri={liveLogo}
           raw={advRdsRaw} onRaw={setAdvRdsRaw}
           tall={advRdsTall} onTall={setAdvRdsTall}
@@ -20515,7 +20505,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★ V12 11-30 none of the BROADCAST FM keys on a radio that cannot reach FM (the RX888's 0–32 MHz) — reachesFmBand */
         deemph={hwDeemph}   onDeemph={icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
         stereo={hwStereo}   onStereo={icom || !fmReach ? undefined : askWrap(onHwStereo)}
-        fmNr={fmNr}   onFmNr={vibeFmDsp && !icom && fmReach ? askWrap(onFmNr) : undefined}
         fmIms={fmIms} onFmIms={vibeFmDsp && !icom && fmReach ? askWrap(onFmIms) : undefined}
         fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom && fmReach ? askWrap(onAutoBwPress) : undefined}
         /* ★★ V12 the AM SYNC line — what the carrier lock and auto bandwidth are doing right now. Its switch MOVED to the
