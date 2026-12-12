@@ -7581,8 +7581,14 @@ function updateStatus() {
    *  ones that are ON are drawn, so the row is unchanged whenever nothing is.
    *  ★ Read from the CONTROLS, not from a second copy of the state: whatever the panel shows is
    *    what these say, and a control added later cannot leave a stale badge behind. */
+  /* ★★ 12-12 DAB AUDIO ARRIVES FINISHED (Stuart: "NR75 is active on a digital signal"): the server (MP2) or the browser
+   *  (DAB+ AAC) decodes it and it plays as it came — no NR, NB, notch or electric notch touches it (the server sends no NR
+   *  side frames in DAB, so the page's own engine never starts either). No badges, and the audio panel's NOISE section
+   *  hides with a note (index.html .dspNoise). The app already gates these on dabOn (SDRScreen dspNr). */
+  document.body.classList.toggle('dabAudio', dabOn);
   const tagEl = $('dspTags');
-  if (tagEl) {
+  if (tagEl && dabOn) tagEl.innerHTML = '';
+  else if (tagEl) {
     /* ★★★ THE BLANKER'S IDS ARE `nbBtn` AND `nbxBtn`, NOT `nb`/`nbx` — SO NB NEVER SHOWED.
      *  ★★ AND FIXING THAT WAS NOT THE WHOLE FIX. See the nbOn line below: the ids were wrong AND
      *  the wrong button was being consulted. Correcting the ids made the badge work and left it
