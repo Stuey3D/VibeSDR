@@ -43,7 +43,7 @@ export class FingerSpeed {
  *  when the finger leaves that band), so a held thumb's ±1 dp of touch jitter never reaches the detent — not even when
  *  it rests right at a detent's edge. Reversing costs the backlash once (2 × 1.25 dp). The detents are a fixed grid
  *  (a click at each line, both ways): nothing is lost. */
-export const FINE_DETENT_PX = 4;
+export const FINE_DETENT_PX = 22;  // 12-12 4 → 22 (= LSV_PX_STEP, the normal detent): fine is a deliberate double-tap toggle now, so it needs no close clicks — 4 dp was twitchy and easy to overshoot (Stuart, 634)
 /** ★★ 12-12 FINE ON THE DRUM ENDS on a SUSTAINED fast spin ("if you start going hell for leather on the drum it switches
  *  back to normal"): faster than FINE_EXIT_DPS continuously for FINE_EXIT_MS in ONE direction (a reversal restarts the run;
  *  a nudge back onto a signal never counts). Fine-tuning at 200 dp/s would be 50 clicks a second — nobody does. */

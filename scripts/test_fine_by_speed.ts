@@ -28,6 +28,8 @@ const rd = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
 // ── ★★ THE WHOLE TOUCH MODEL, as DrumWheel + SDRScreen onVfoDelta drive it ──
 //    A touch = down → moves (each through DrumTouch.move, then DrumFine.step with the latch) → lift (DrumTouch.end: a
 //    double tap toggles; then FineLatch.lift). 500 Hz step; normal = 22 dp a step (the drag at its fastest).
+// distances in the fine scenarios scale with the fine detent (was 4 dp; 12-12 the normal 22 dp) — same speeds, same clicks
+const K = FINE_DETENT_PX / 4;
 class Model {
   t = 0; touch = 0; hz = 7_100_000; pending = 0;
   latch = new FineLatch(); tap = new DrumTouch(); df = new DrumFine(); sp = new FingerSpeed();
@@ -84,8 +86,8 @@ class Model {
   ok(m.fine() && m.thumps === 1 && m.flashes === 1, 'a DOUBLE TAP turns FINE on: one thump, the drum flashes');
   ok(m.hz === hz0 && m.kinds.length === 0, 'the taps themselves never tune');
   // the step button's label comes from the screen's state (fineStep from fineOn) — the state is on
-  m.wait(200); m.stroke(40, 20, 50);
-  { const k = m.k(); ok(/^(f\d+ ?)+$/.test(k) && m.hz === 7_100_500 && m.fine(), `a slow 40 dp drag after the double tap = 10 fine clicks, 50 Hz each (${k}, ${m.hz})`); }
+  m.wait(200); m.stroke(40 * K, Math.round(20 * K), 50);
+  { const k = m.k(); ok(/^(f\d+ ?)+$/.test(k) && m.hz === 7_100_500 && m.fine(), `a slow ${40 * K} dp drag after the double tap = 10 fine clicks, 50 Hz each (${k}, ${m.hz})`); }
 }
 {
   // a single tap does nothing
@@ -103,17 +105,17 @@ class Model {
   // FINE persists across lift and re-touch; resting the thumb never times out
   const m = new Model();
   m.doubleTap(); m.wait(500); const h0 = m.hz;
-  m.touchDown(); m.drag(8, 8, 60);
+  m.touchDown(); m.drag(8 * K, Math.round(8 * K), 60);
   m.wait(30_000);                                       // ★ the thumb RESTS on the drum half a minute
   ok(m.fine(), 'resting the thumb on the drum (30 s): FINE stays on — no timeout while touching');
-  m.drag(8, 8, 60); m.lift();
-  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h0 === 200 && m.fine(), `16 dp in two drags = 4 fine clicks (+${m.hz - h0} Hz); lift: still FINE right after`);
+  m.drag(8 * K, Math.round(8 * K), 60); m.lift();
+  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h0 === 200 && m.fine(), `${16 * K} dp in two drags = 4 fine clicks (+${m.hz - h0} Hz); lift: still FINE right after`);
   m.wait(DRUM_FINE_LIFT_MS - 200);
   m.touchDown();                                         // ★ re-touch inside the window cancels the timer
   m.wait(DRUM_FINE_LIFT_MS * 3);
   ok(m.fine(), `a re-touch within ${DRUM_FINE_LIFT_MS} ms of the lift keeps FINE on (and the thumb is on it again)`);
-  const h1 = m.hz; m.drag(8, 8, 60); m.lift();
-  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h1 === 100 && m.fine(), `the re-touch tunes fine (+${m.hz - h1} Hz for 8 dp)`);
+  const h1 = m.hz; m.drag(8 * K, Math.round(8 * K), 60); m.lift();
+  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h1 === 100 && m.fine(), `the re-touch tunes fine (+${m.hz - h1} Hz for ${8 * K} dp)`);
   m.wait(DRUM_FINE_LIFT_MS + 10);
   ok(!m.fine(), `lifted and left: FINE ends ${DRUM_FINE_LIFT_MS} ms after the lift`);
   m.stroke(22, 4, 16);
@@ -124,7 +126,7 @@ class Model {
   const m = new Model();
   m.doubleTap(); m.wait(200);
   const h0 = m.hz;
-  m.touchDown(); m.drag(40, 20, 50); m.drag(-12, 6, 50);
+  m.touchDown(); m.drag(40 * K, Math.round(20 * K), 50); m.drag(-12 * K, Math.round(6 * K), 50);
   { const k = m.k(); ok(/^(f-?\d+ ?)+$/.test(k) && m.hz - h0 === 350 && m.fine(), `forward 10 clicks, back 3: all fine (+${m.hz - h0} Hz), still FINE (${k})`); }
   m.drag(30, 6, 16); m.drag(-30, 6, 16); m.drag(30, 6, 16);  // a brisk wobble — reverses inside FINE_EXIT_MS
   ok(m.fine(), `a brisk back-and-forth wobble never exits (a reversal restarts the ${FINE_EXIT_MS} ms run)`);
@@ -150,7 +152,7 @@ class Model {
   const m = new Model();
   m.latch.key(m.t);
   ok(m.fine(), 'the FINE key turns it on…');
-  m.wait(200); const h2 = m.hz; m.stroke(8, 4, 60);
+  m.wait(200); const h2 = m.hz; m.stroke(8 * K, Math.round(4 * K), 60);
   ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h2 === 100, `…and the drum tunes fine under it (one state) (+${m.hz - h2} Hz)`);
   m.wait(200); m.doubleTap();
   ok(!m.fine() && m.ticks === 1, 'a double tap on the drum turns the KEY\'s FINE off');
@@ -192,17 +194,17 @@ class Model {
 
 // ── ★★ THE FINE DETENT ──
 {
-  ok(FINE_DETENT_PX <= 5, `a fine click is ${FINE_DETENT_PX} dp of travel`);
+  ok(FINE_DETENT_PX === 22, `a fine click is ${FINE_DETENT_PX} dp of travel`);
   const det = new FineDetent();
   let c = 0;
   for (let i = 0; i < 400; i++) c += det.feed(i % 2 ? 2 : -2);
   ok(c === 0, `a still thumb jittering ±1 dp never clicks (${c})`);
-  det.reset(); c = det.feed(3.2); ok(c === 0 && det.feed(0.1) === 1, `the first click at ${FINE_DETENT_PX / 2 + FINE_JITTER_PX} dp`);
+  det.reset(); c = det.feed(FINE_DETENT_PX / 2 + FINE_JITTER_PX - 0.05); ok(c === 0 && det.feed(0.1) === 1, `the first click at ${FINE_DETENT_PX / 2 + FINE_JITTER_PX} dp`);
   det.reset(); c = 0;
-  for (let i = 0; i < 10; i++) c += det.feed(4);
-  ok(c === 10, `40 dp one way = 10 clicks — a whole step (${c})`);
-  let back = 0; for (let i = 0; i < 10; i++) back += det.feed(-4);
-  ok(back === -10, `reversing: 40 dp back = 10 clicks back (${back})`);
+  for (let i = 0; i < 10; i++) c += det.feed(FINE_DETENT_PX);
+  ok(c === 10, `${10 * FINE_DETENT_PX} dp one way = 10 clicks — a whole step (${c})`);
+  let back = 0; for (let i = 0; i < 10; i++) back += det.feed(-FINE_DETENT_PX);
+  ok(back === -10, `reversing: ${10 * FINE_DETENT_PX} dp back = 10 clicks back (${back})`);
 }
 
 // ── ★★ THE TEF / FM-DX SCREEN's fine step: a tenth of the step, rounded up to what the receiver tunes ──
