@@ -88,8 +88,8 @@ export class FingerSpeed {
  *  travel: a lean of the thumb is a click, and ~10 clicks (one whole step) are one comfortable slow drag (~40 dp).
  *  ★ A STILL THUMB NEVER TICKS: the finger's position goes through a BACKLASH of ±FINE_JITTER_PX first (it moves only
  *  when the finger leaves that band), so a held thumb's ±1 dp of touch jitter never reaches the detent — not even when
- *  it rests right at a detent's edge. Reversing costs the backlash once (2 × 1.25 dp). Whole detents only; the part
- *  left over is kept, never lost. */
+ *  it rests right at a detent's edge. Reversing costs the backlash once (2 × 1.25 dp). The detents are a fixed grid
+ *  (a click at each line, both ways): nothing is lost. */
 export const FINE_DETENT_PX = 4;
 /** ★★ 12-11 HOLD TO ENTER FINE (Stuart): a new touch tunes NORMALLY; fine engages only once the finger has been on the
  *  drum this long (held), and then only while it moves slowly. The drum now reports every movement (not one batch per
@@ -97,20 +97,25 @@ export const FINE_DETENT_PX = 4;
  *  paid out a few fine clicks before the step — the "jump" on re-touch. ≈ FINGER_TAU_MS: by then a brisk drag reads
  *  brisk. */
 export const FINE_HOLD_MS = 150;
+/** ★★ 12-11 Fine, once engaged in a held touch, ends only after this long of fast movement in ONE direction (DrumFine). */
+export const FINE_EXIT_MS = 180;
 export const FINE_JITTER_PX = 1.25;
 export class FineDetent {
   private raw = 0;      // the finger's position since the detent began, dp
   private pos = 0;      // after the backlash
-  private anchor = 0;   // the last click's position
-  reset() { this.raw = 0; this.pos = 0; this.anchor = 0; }
+  private notch = 0;    // the detent the drum sits in (the grid is fixed: a click each FINE_DETENT_PX)
+  reset() { this.raw = 0; this.pos = 0; this.notch = 0; }
   /** @returns whole fine clicks (signed) for this movement. */
   feed(px: number): number {
     if (!Number.isFinite(px)) return 0;
     this.raw += px;
     if (this.raw > this.pos + FINE_JITTER_PX) this.pos = this.raw - FINE_JITTER_PX;
     else if (this.raw < this.pos - FINE_JITTER_PX) this.pos = this.raw + FINE_JITTER_PX;
-    const n = Math.trunc((this.pos - this.anchor) / FINE_DETENT_PX);
-    this.anchor += n * FINE_DETENT_PX;
+    // ★ A FIXED GRID, the touch-down in the middle of a notch (iOS 631, an over-tune back): a reversal clicks back at the
+    //   line it just crossed, as a real detented knob does — not a whole detent past a part-travelled remainder.
+    const notch = Math.floor(this.pos / FINE_DETENT_PX + 0.5);
+    const n = notch - this.notch;
+    this.notch = notch;
     return n;
   }
 }
@@ -126,21 +131,55 @@ export class DrumFine {
   private detent = new FineDetent();
   private touch = -1;
   private last = false;
-  feed(finger: DrumFingerIn | undefined, sens: FineSens): { fine: boolean; switched: boolean } {
-    if (finger && finger.touch !== this.touch) { this.touch = finger.touch; this.gate.reset(); this.detent.reset(); }
+  private fastSince: number | null = null;   // heldMs when the current run of fast, same-way movement began
+  private fastDir = 0;
+  private fineThisTouch = false;             // fine has engaged in THIS touch (the latch never carries into the next)
+  feed(finger: DrumFingerIn | undefined, sens: FineSens, px = 0): { fine: boolean; switched: boolean } {
+    if (finger && finger.touch !== this.touch) {
+      this.touch = finger.touch; this.gate.reset(); this.detent.reset(); this.fastSince = null; this.fastDir = 0;
+      this.fineThisTouch = false;
+    }
     // Not held long enough yet: normal, and the gate stays cold (no hysteresis carried in from the touch's first frames)
     const young = !!finger && finger.heldMs !== undefined && finger.heldMs < FINE_HOLD_MS;
     if (young) this.gate.reset();
-    const fine = young ? false : this.gate.feed(finger ? finger.pxS : null, sens);
+    let fine: boolean;
+    if (this.last && this.fineThisTouch && finger && !young && finger.heldMs !== undefined && sens !== 'off') {
+      fine = this.stayFine(finger, sens, px);
+      if (!fine) this.gate.reset();
+    } else {
+      fine = young ? false : this.gate.feed(finger ? finger.pxS : null, sens);
+      this.fastSince = null; this.fastDir = 0;
+    }
+    if (fine && finger) this.fineThisTouch = true;
     const switched = fine !== this.last;
     if (switched) this.detent.reset();
     this.last = fine;
     return { fine, switched };
   }
+  /** ★★ 12-11 FINE HOLDS FOR THE TOUCH (Stuart, iOS 631: "fine tuning one way but move backwards for an over tune and it
+   *  goes back to the normal step rate even though I didn't lift my thumb"). Once fine in a held touch, a REVERSAL never
+   *  counts as speed (it restarts the run), and fine ends only on a CLEAR, SUSTAINED fast movement: above the exit line
+   *  (enter × FINE_LEAVE) continuously for FINE_EXIT_MS in ONE direction — a deliberate spin still gets out. Not a single
+   *  quick nudge back onto a signal, not a wobble. (Not a pure latch to the lift: a spin would then crawl in tenths.) */
+  private stayFine(finger: DrumFingerIn, sens: Exclude<FineSens, 'off'>, px: number): boolean {
+    const t = finger.heldMs as number;
+    const dir = Math.sign(px);
+    if (!dir) return true;                                     // a hold report / no movement: as it was
+    const fast = finger.pxS > FINE_ENTER.drum[sens] * FINE_LEAVE;
+    if (!fast || dir !== this.fastDir) {
+      this.fastDir = dir;
+      this.fastSince = fast ? t : null;                        // a reversal restarts the run
+      return true;
+    }
+    if (this.fastSince === null) { this.fastSince = t; return true; }
+    if (t - this.fastSince < FINE_EXIT_MS) return true;
+    this.fastSince = null; this.fastDir = 0;
+    return false;
+  }
   /** The decision AND, when fine, the fine clicks this movement made (FINE_DETENT_PX each, through the jitter backlash).
    *  `clicks` is 0 when not fine — the caller steps by its own px path then. */
   step(px: number, finger: DrumFingerIn | undefined, sens: FineSens): { fine: boolean; switched: boolean; clicks: number } {
-    const d = this.feed(finger, sens);
+    const d = this.feed(finger, sens, px);
     return { ...d, clicks: d.fine ? this.detent.feed(px) : 0 };
   }
 }
@@ -171,3 +210,10 @@ export function fineAltLabel(normal: string, fineLabel: string | null, phase: nu
 /** How long a fine step from a stick / wheel / MIDI keeps the label (and thump state) on: those have no "release", so fine
  *  ends when the fine steps stop — or at once on a normal step. */
 export const FINE_PULSE_HOLD_MS = 1200;
+/** ★★ 12-11 fine ENGAGED or not, and the once-per-engagement THUMP rule (components/fineIndicator drives it).
+ *  engage() → true exactly when fine has just begun (thump now, start the FINE label); release() → true when it ends. */
+export class FineEngage {
+  on = false;
+  engage(): boolean { if (this.on) return false; this.on = true; return true; }
+  release(): boolean { if (!this.on) return false; this.on = false; return true; }
+}

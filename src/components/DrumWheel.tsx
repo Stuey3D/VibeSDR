@@ -60,6 +60,7 @@ import {
 import { useSharedValue, useAnimatedReaction } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
+import { thumpQuiet } from './controlHaptics';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { ledA, LAMP_OFF_INK } from '../constants/faceplate';
 import { notchOrder } from '../constants/drumWell';
@@ -68,7 +69,7 @@ import { getControlHaptics } from './controlHaptics';
 import DisplayFontText from './DisplayFontText';
 import { DomeKey } from './DomeKey';
 import { keyLightReach } from '../constants/keyLight';
-import { FingerSpeed } from '../utils/fineBySpeed';
+import { FingerSpeed, FINE_HOLD_MS } from '../utils/fineBySpeed';
 
 // ── Drum haptics (menu ✦ HAPTICS toggle) ──────────────────────────────────────
 // ★ The switch lives in controlHaptics.ts now (DomeKey needs it, and DrumWheel draws with DomeKey's
@@ -109,6 +110,9 @@ export interface DrumFinger {
   /** ★★ 12-11 the finger has LIFTED (tune drum: one onDelta(0, …lift) after its last movement) — fine ends, the step
    *  button's FINE label goes. Nothing to tune in it. */
   lift?: true;
+  /** ★★ 12-11 the finger has been HELD FINE_HOLD_MS (one onDelta(0, …hold) per touch): fine may engage now, moving or
+   *  not — the screen decides from `pxS` (fast already = no). Nothing to tune in it. */
+  hold?: true;
 }
 
 interface Props {
@@ -199,6 +203,12 @@ export default function DrumWheel({
   const finger    = useRef(new FingerSpeed()).current;
   const touchSeq  = useRef(0);
   const touchT    = useRef(0);   // when this touch landed (fineBySpeed.FINE_HOLD_MS)
+  /* ★★ 12-11 FINE ENGAGES ON THE HOLD (Stuart, build 628: "it needs to show anytime I am holding the drum regardless of if
+   *  i am moving my thumb, to show it has switched ready"): FINE_HOLD_MS after the tune drum is touched, still held, the
+   *  screen is told (onDelta(0, …hold)) — it engages fine there and then (the thump, FINE ↔ the fine step on the step
+   *  button) unless the finger is already moving fast. A touch lifted sooner (a tap, a quick flick) never gets it. */
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHold = () => { if (holdTimer.current) { clearTimeout(holdTimer.current); holdTimer.current = null; } };
 
   // ── Throttled send (UPDATE_RATE=40 → 25ms — UberSDR's confirmed max) ────────
   // Haptic detents: ACCUMULATED distance, one tick per LSV_PX_STEP crossing.
@@ -212,6 +222,7 @@ export default function DrumWheel({
   const hapticAcc  = useRef(0);
   const detentTick = useCallback((dPx: number) => {
     if (!getControlHaptics()) { hapticAcc.current = 0; return; }
+    if (thumpQuiet()) { hapticAcc.current = 0; return; }   // ★★ 12-11 the fine thump owns the moment
     hapticAcc.current += dPx;
     if (Math.abs(hapticAcc.current) < LSV_PX_STEP) return;
     // Consume ALL whole crossings (a single fast frame can cross several
@@ -235,7 +246,7 @@ export default function DrumWheel({
    *  normal detent's Rigid; the ratchet cap still applies. The normal detent's part-travel is dropped meanwhile. */
   const fineTick = useCallback((clicks: number) => {
     hapticAcc.current = 0;
-    if (!clicks || !getControlHaptics()) return;
+    if (!clicks || !getControlHaptics() || thumpQuiet()) return;
     const now = performance.now();
     if (now - lastHaptic.current < 28) return;
     lastHaptic.current = now;
@@ -311,8 +322,10 @@ export default function DrumWheel({
   }, [inertia, noInertia]);
 
   // ── Gesture (unchanged) ──────────────────────────────────────────────────────
-  const gesture = Gesture.Pan()
-    .runOnJS(true)
+  const pan0 = Gesture.Pan().runOnJS(true);
+  // ★★ 12-11 the tune drum follows a thumb's LEAN (a fine detent is 4 dp): the platform's ~10 pt pan slop arrived as one
+  //   lump on the first move — two fine clicks at once. 2 dp on the tune drum; the zoom drum keeps the platform's.
+  const gesture = (type === 'vfo' ? pan0.minDistance(2) : pan0)
     .onBegin(e => {
       if (rafId.current) { cancelAnimationFrame(rafId.current); rafId.current = null; }
       touching.current = true;
@@ -323,6 +336,15 @@ export default function DrumWheel({
       lastX.current = e.absoluteX;
       lastT.current = performance.now();
       touchT.current = lastT.current;
+      clearHold();
+      if (type === 'vfo') {
+        const seq = touchSeq.current;
+        holdTimer.current = setTimeout(() => {
+          holdTimer.current = null;
+          if (!touching.current || touchSeq.current !== seq) return;
+          onDelta(0, { pxS: finger.speed, touch: seq, heldMs: performance.now() - touchT.current, hold: true });
+        }, FINE_HOLD_MS);
+      }
     })
     .onUpdate(e => {
       if (!touching.current) return;
@@ -354,11 +376,12 @@ export default function DrumWheel({
     })
     .onFinalize(() => {
       touching.current = false;
+      clearHold();
       // ★★ 12-11 the lift (or a cancelled touch) ends fine — after onEnd's last movement
       if (type === 'vfo') onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs: performance.now() - touchT.current, lift: true });
     });
 
-  useEffect(() => () => { if (rafId.current) cancelAnimationFrame(rafId.current); }, []);
+  useEffect(() => () => { if (rafId.current) cancelAnimationFrame(rafId.current); clearHold(); }, []);
 
   // ── Geometry (all dp) ────────────────────────────────────────────────────────
   const cx      = W / 2;

@@ -12,3 +12,9 @@ let _hapticsOn = true;
 export function setDrumHaptics(on: boolean) { _hapticsOn = on; }
 /** Same switch, read by every control that shares the setting. */
 export function getControlHaptics() { return _hapticsOn; }
+/** ★★ 12-11 the FINE THUMP (components/fineIndicator) owns the Taptic Engine for THUMP_QUIET_MS: the drum's own ticks
+ *  (DrumWheel detentTick / fineTick) hold off meanwhile, so a Light tick fired a few ms later can never mask it. */
+export const THUMP_QUIET_MS = 120;
+let _thumpAt = -1e9;
+export function noteThump() { _thumpAt = Date.now(); }
+export function thumpQuiet(): boolean { return Date.now() - _thumpAt < THUMP_QUIET_MS; }

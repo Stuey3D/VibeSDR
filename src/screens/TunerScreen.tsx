@@ -1431,6 +1431,11 @@ export default function TunerScreen({ route, navigation }: Props) {
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
     if (finger?.lift) { fineInd.release(); return; }   // ★★ 12-11 the drum let go: fine (and the step button's FINE) ends
     const s = step;
+    if (finger?.hold) {   // ★★ 12-11 held, not moving fast: fine engages now (thump + FINE label), the thumb still or not
+      const hfs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
+      if (drumFine.current.step(0, hfs ? finger : undefined, drumFineSensRef.current).fine) fineInd.engage();
+      return 0;
+    }
     /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per FINE detent (fineBySpeed.FINE_DETENT_PX, 4 dp —
      *  a lean of the thumb; returned so DrumWheel ticks a haptic each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
      *  FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on that fine grid; a normal drag steps the step as before. No fine step on
@@ -2001,7 +2006,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
       // ★★ 12-11 fine by speed: onVfoDelta's fine path (tunerFineStep), its row in the MENU (TefLookSheet SLOW DRUM = FINE)
-      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Hold your finger on the drum, then lean or roll it slowly: each small click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), and the step button flashes FINE and that step while it does — how slow counts is SLOW DRUM = FINE in the menu. TUNE WITH at the top of the menu swaps the drum for tap keys and back. With the keys, FINE under the symbol between them (where the step has a finer one) makes them step the fine step until a few seconds pass with no tuning; it lights while it is on, and a tap turns it off.',
+      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Hold your finger still on the drum for a moment and fine tuning switches on; then lean or roll it slowly: each small click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), and the step button flashes FINE and that step while it does — how slow counts is SLOW DRUM = FINE in the menu. TUNE WITH at the top of the menu swaps the drum for tap keys and back. With the keys, FINE under the symbol between them (where the step has a finer one) makes them step the fine step until a few seconds pass with no tuning; it lights while it is on, and a tap turns it off.',
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt

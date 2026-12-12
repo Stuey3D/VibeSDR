@@ -1,8 +1,8 @@
 // test_fine_by_speed.ts — FINE BY SPEED (src/utils/fineBySpeed.ts, Stuart 12-11): moved slowly, the drum / stick / wheel
 // steps a tenth of the step; at normal speed the step. Thresholds per sensitivity, hysteresis, OFF never fine, a flick's
 // coast never fine, a new touch starts afresh, and the drum's whole px → decision path as SDRScreen uses it.
-import { FineGate, FingerSpeed, DrumFine, FineDetent, FINE_DETENT_PX, FINE_JITTER_PX, FINE_HOLD_MS, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
-         tunerFineStep, fineAltLabel, FINE_LABEL_MS, FINE_WORD, FINE_PULSE_HOLD_MS, type FineSens } from '../src/utils/fineBySpeed.ts';
+import { FineGate, FingerSpeed, DrumFine, FineDetent, FINE_DETENT_PX, FINE_JITTER_PX, FINE_HOLD_MS, FINE_EXIT_MS, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
+         tunerFineStep, fineAltLabel, FineEngage, FINE_LABEL_MS, FINE_WORD, FINE_PULSE_HOLD_MS, type FineSens } from '../src/utils/fineBySpeed.ts';
 import { fmdxTuneResHz, amSteps, fmdxBandOf } from '../src/utils/fmdxBands.ts';
 import { tefFmSteps } from '../src/utils/tefVibe.ts';
 import { readFileSync } from 'fs';
@@ -78,7 +78,7 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
 {
   // 22 px of slow creep is now 5–6 fine clicks (4 px a click, the first after the 1.25 px backlash), not one
   const slow = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'medium');
-  ok(slow.kinds === 'f5 f5 f6 f5 f6' && slow.hz === 7_101_350, `finger crept along (15 px/s): 110 px = 27 fine 50 Hz clicks (${slow.kinds}, ${slow.hz})`);
+  ok(slow.kinds === 'f5 f6 f5 f6 f5' && slow.hz === 7_101_350, `finger crept along (15 px/s): 110 px = 27 fine 50 Hz clicks (${slow.kinds}, ${slow.hz})`);
   const norm = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 150 })), 'medium');
   ok(norm.kinds === 'n1 n1 n1 n1 n1' && norm.hz === 7_102_500, `a normal drag (150 px/s): the 500 Hz step (${norm.kinds})`);
   const off = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'off');
@@ -89,7 +89,7 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
   ok(!tiny.kinds.includes('f'), 'a 5 Hz step has no tenth worth stepping: never fine');
   // ★ hovering at the line: 25 → 40 → 25 → 45 → 70 px/s (MEDIUM enter 30, leave 60)
   const hov = drum([15, 40, 25, 45, 55, 70, 50].map((pxS) => ({ px: 22, pxS })), 'medium');
-  ok(hov.kinds === 'f5 f5 f6 f5 f6 n1 n1', `hysteresis: fine holds through 40–55 px/s, ends above 60, does not come back at 50 (${hov.kinds})`);
+  ok(hov.kinds === 'f5 f6 f5 f6 f5 n1 n1', `hysteresis: fine holds through 40–55 px/s, ends above 60, does not come back at 50 (${hov.kinds})`);
   // ★ no jump at the change: a half-built normal step is dropped, not paid out as five tenths
   const half = drum([{ px: 10, pxS: 150 }, { px: 22, pxS: 15 }], 'medium');
   ok(half.kinds === 'f5', `slowing mid-step: fine clicks only, the half-built 500 Hz step dropped (${half.kinds})`);
@@ -108,8 +108,8 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
   let c = 0;
   for (let i = 0; i < 400; i++) c += det.feed(i % 2 ? 2 : -2);       // ±1 dp around a point, 400 events
   ok(c === 0, `a still thumb jittering ±1 dp never clicks (${c})`);
-  det.reset(); c = det.feed(3.9);                                       // arrive 0.1 dp short of the first click…
-  c += det.feed(1); for (let i = 0; i < 200; i++) c += det.feed(i % 2 ? 2 : -2);   // …and jitter ±1 there
+  det.reset(); c = det.feed(2.2);                                       // rest so the jitter's crest is just short of a click…
+  for (let i = 0; i < 200; i++) c += det.feed(i % 2 ? -2 : (i ? 2 : 1));  // …and jitter ±1 there
   ok(c === 0, `…not even resting at a detent's edge (${c})`);
   // wherever the thumb comes to rest after a forward move, its jitter adds at most the one click the arrival was
   // already within 1 dp of — and never a click back and forth
@@ -120,38 +120,50 @@ function drum(evs: Ev[], sens: FineSens, step = 500) {
     worst = Math.max(worst, extra); void base;
   }
   ok(worst <= 1 && !neg, `resting anywhere after a move: jitter adds at most one click, never back and forth (${worst})`);
+  det.reset(); c = det.feed(3.2); ok(c === 0 && det.feed(0.1) === 1, `the first click at ${FINE_DETENT_PX / 2 + FINE_JITTER_PX} dp (half a detent + the backlash)`);
   det.reset(); c = 0;
   for (let i = 0; i < 10; i++) c += det.feed(4);
-  ok(c === 9, `40 dp one way = 9 clicks (the first pays the ${FINE_JITTER_PX} dp backlash) — the 10th at 41.25 (${c})`);
-  c = det.feed(1.25); ok(c === 1, 'the 10th click at 41.25 dp');
+  ok(c === 10, `40 dp one way = 10 clicks — a whole step (${c})`);
   let back = 0; for (let i = 0; i < 10; i++) back += det.feed(-4);
-  ok(back === -9, `reversing: clicks back down, the backlash paid once (${back})`);
+  ok(back === -10, `reversing: 40 dp back = 10 clicks back, to the notch it began in (${back})`);
 }
 
 // ── ★★ THE GESTURE, frame by frame: DrumWheel (FingerSpeed per event, a send every ≥25 ms, the lift's last movement
 //    forced) → DrumFine.step → fine clicks / normal steps. Each frame is 16 ms; a 0 = no movement (no event fires). ──
 function gesture(touches: number[][], sens: FineSens = 'medium') {
-  const d = new DrumFine(); const sp = new FingerSpeed();
-  let t = 0, lastSend = -1e9, normPend = 0, fine = 0, normal = 0, ticks = 0, touch = 0;
+  const d = new DrumFine(); const sp = new FingerSpeed(); const eng = new FineEngage();
+  let t = 0, lastSend = -1e9, normPend = 0, fine = 0, normal = 0, ticks = 0, touch = 0, thumps = 0, fwd = 0, back = 0;
+  let labelAtHold: boolean | null = null, labelAtEnd = false, labelAtLift = false;
+  // the screen: fine → engage (a thump the first time), a held finger at speed → release; the lift → release
+  const engage = () => { if (eng.engage()) thumps++; };
   const send = (px: number, heldMs: number) => {
     const r = d.step(px, { pxS: sp.speed, touch, heldMs }, sens);
     if (r.switched) normPend = 0;
-    if (r.fine) { fine += Math.abs(r.clicks); if (r.clicks) ticks++; return; }
+    if (r.fine) { engage(); fine += Math.abs(r.clicks); if (r.clicks > 0) fwd += r.clicks; else back -= r.clicks; if (r.clicks) ticks++; return; }
+    eng.release();
     normPend += px / 22; const k = Math.round(normPend); normPend -= k; normal += Math.abs(k);
   };
   for (const frames of touches) {
-    touch++; sp.reset(); let pending = 0; const t0 = t; let lastT = t;
+    touch++; sp.reset(); let pending = 0; const t0 = t; let lastT = t; let held = false;
     for (const dx of frames) {
       t += 16;
+      // ★★ DrumWheel's hold timer: FINE_HOLD_MS after touch-down, still touching → onDelta(0, …hold)
+      if (!held && t - t0 >= FINE_HOLD_MS) {
+        held = true;
+        if (d.step(0, { pxS: sp.speed, touch, heldMs: t - t0 }, sens).fine) engage();
+        labelAtHold = eng.on;
+      }
       if (!dx) continue;
       sp.feed(dx, t - lastT); lastT = t;
       pending += dx;
       if (pending !== 0 && t - lastSend >= 25) { lastSend = t; send(pending, t - t0); pending = 0; }
     }
     if (pending) send(pending, t - t0);
+    labelAtEnd = eng.on;
+    eng.release(); labelAtLift = eng.on;   // the lift (onFinalize → lift)
     t += 500;
   }
-  return { fine, normal, ticks };
+  return { fine, normal, ticks, thumps, labelAtHold, labelAtEnd, labelAtLift, fwd, back };
 }
 const hold = (ms: number) => new Array(Math.round(ms / 16)).fill(0);
 const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return new Array(n).fill(pt / n); };
@@ -181,8 +193,8 @@ const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return n
   // the setting scales the threshold: a 45 dp/s creep is fine on HIGH, the step on LOW
   const creep45 = [[...hold(300), ...lean(36, 800)]];
   const lo = gesture(creep45, 'low');
-  ok(gesture(creep45, 'high').fine >= 7 && lo.fine <= 1 && lo.normal >= 1 && gesture(creep45, 'off').fine === 0,
-     `SLOW DRUM = FINE: 45 dp/s is fine on HIGH; on LOW the step (after at most the first lean's click, ${lo.fine}); OFF never`);
+  ok(gesture(creep45, 'high').fine >= 7 && lo.fine <= 3 && lo.normal >= 1 && gesture(creep45, 'off').fine === 0,
+     `SLOW DRUM = FINE: 45 dp/s stays fine on HIGH; on LOW it is fast — fine (engaged on the hold) ends after FINE_EXIT_MS (${lo.fine} clicks), then the step; OFF never`);
 }
 
 // ── ★★ 12-11 THE TEF / FM-DX SCREEN's DRUM: a tenth of the step, rounded up to what the receiver tunes ──
@@ -234,6 +246,50 @@ const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return n
   ok(ls.includes('SLOW DRUM = FINE') && ls.includes('!!onDrumFine &&'), 'TefLookSheet draws SLOW DRUM = FINE only when handed it');
 }
 
+// ── ★★ 12-11 FINE ENGAGES ON THE HOLD (Stuart, build 628: "it needs to show anytime I am holding the drum regardless of if
+//    i am moving my thumb, to show it has switched ready") ──
+{
+  const still = gesture([hold(600)]);
+  ok(still.labelAtHold === true && still.thumps === 1 && still.labelAtEnd && !still.labelAtLift && still.fine === 0 && still.normal === 0,
+     `held perfectly still: fine engages at ${FINE_HOLD_MS} ms — ONE thump, the step button alternates — and goes on lift (thumps ${still.thumps}, label ${still.labelAtHold}/${still.labelAtLift})`);
+  const lbl = [0, 1, 2].map((p) => fineAltLabel('500Hz', still.labelAtEnd ? '50Hz' : null, p)).join(' ');
+  ok(lbl === 'FINE 50Hz FINE', `…the label while held still: ${lbl}`);
+  const holdFast = gesture([[...hold(400), ...lean(160, 600)]]);
+  ok(holdFast.thumps === 1 && holdFast.labelAtHold === true && holdFast.labelAtEnd === false && holdFast.normal >= 2,
+     `held, then a fast move: thumped at the hold, then NORMAL steps (${holdFast.normal}) and the label back to the step`);
+  const flick = gesture([lean(60, 100)]);
+  ok(flick.thumps === 0 && flick.labelAtHold === null && flick.fine === 0 && flick.normal >= 2, `a quick flick (lifted inside ${FINE_HOLD_MS} ms): normal, no thump, no label`);
+  const dragOn = gesture([lean(120, 600)]);
+  ok(dragOn.thumps === 0 && dragOn.labelAtHold === false && dragOn.fine === 0, 'a brisk drag still moving at the hold: never fine, no thump');
+  // ★★ iOS 631: "move backwards for an over tune and it goes back to the normal step rate" — fine holds for the touch
+  const fwdBack = gesture([[...hold(300), ...lean(41, 1600), ...hold(150), ...lean(-13.5, 300)]]);
+  ok(fwdBack.fwd === 10 && fwdBack.back === 3 && fwdBack.normal === 0 && fwdBack.labelAtEnd, `slow forward 10 clicks, then back 3 (a 53 dp/s over-tune), no lift: all fine (${fwdBack.fwd} up, ${fwdBack.back} back, ${fwdBack.normal} normal)`);
+  const backQuick = gesture([[...hold(300), ...lean(41.25, 1600), ...lean(-12, 100)]]);
+  ok(backQuick.normal === 0 && backQuick.labelAtEnd, `…even a brisk 120 dp/s reversal straight off the forward drag (shorter than FINE_EXIT_MS): still fine (${backQuick.fine} fine, ${backQuick.normal} normal)`);
+  const wob: number[] = []; for (let i = 0; i < 60; i++) wob.push(i % 4 < 2 ? 2.5 : -2.5);   // ±2.5 dp every frame (~150 dp/s) for 1 s
+  const wobble = gesture([[...hold(300), ...lean(6, 300), ...wob]]);
+  ok(wobble.normal === 0 && wobble.labelAtEnd && wobble.ticks <= 2, `a rapid back-and-forth wobble about a detent: stays fine, no exit, no runaway ticking (${wobble.ticks} ticks, ${wobble.normal} normal)`);
+  const spin = gesture([[...hold(300), ...lean(300, 800)]]);
+  ok(spin.normal >= 6 && !spin.labelAtEnd, `a sustained fast spin (375 dp/s) leaves fine after ${FINE_EXIT_MS} ms: normal steps (${spin.normal}), label back`);
+  const twice = gesture([hold(400), hold(400)]);
+  ok(twice.thumps === 2, `each hold thumps once (two holds: ${twice.thumps})`);
+  const holdLeans = gesture([[...hold(300), ...lean(4), ...hold(200), ...lean(4), ...hold(200), ...lean(4)]]);
+  ok(holdLeans.thumps === 1 && holdLeans.fine >= 2, `held, then leans: one thump (at the hold), then fine clicks (${holdLeans.fine})`);
+  ok(new FineEngage().engage() === true && (() => { const e = new FineEngage(); e.engage(); return !e.engage() && e.release() && !e.release() && e.engage(); })(),
+     'FineEngage: true exactly on entering (the thump), once per engagement');
+  const ch = readFileSync(new URL('../src/components/controlHaptics.ts', import.meta.url), 'utf8');
+  const dw = readFileSync(new URL('../src/components/DrumWheel.tsx', import.meta.url), 'utf8');
+  ok(/holdTimer\.current = setTimeout\([\s\S]{0,260}hold: true \}\);\s*\}, FINE_HOLD_MS\)/.test(dw) && /onFinalize\(\(\) => \{\s*touching\.current = false;\s*clearHold\(\);/.test(dw),
+     'DrumWheel: a hold timer per touch (FINE_HOLD_MS), cancelled on lift');
+  ok(ch.includes('export function thumpQuiet') && (dw.match(/thumpQuiet\(\)/g) || []).length === 2, 'the drum’s ticks hold off while the thump plays (nothing masks it)');
+  const fi = readFileSync(new URL('../src/components/fineIndicator.ts', import.meta.url), 'utf8');
+  ok(/if \(core\.engage\(\)\) \{ fineThump\(\);/.test(fi), 'the thump fires before the label’s re-render');
+  const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
+  const tsx = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
+  ok(sdr.includes('if (finger?.hold) {') && /if \(finger\?\.hold\) \{[\s\S]{0,400}askLocked\(dialStateRef\.current\)/.test(sdr), 'SDR screen engages on the hold (never on a locked / ask-first dial — no nudge)');
+  ok(tsx.includes('if (finger?.hold) {'), 'TEF screen engages on the hold');
+}
+
 // ── ★★ 12-11 THE STEP BUTTON SAYS FINE + the THUMP (Stuart) ──
 {
   ok(fineAltLabel('500Hz', null, 0) === '500Hz' && fineAltLabel('500Hz', null, 3) === '500Hz', 'not fine: the step label, whatever the tick');
@@ -246,7 +302,7 @@ const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return n
   ok(/useFineAltLabel\(useMemo\(\(\) => formatStep\(step\), \[step\]\), fineStep \? formatStep\(fineStep\) : null\)/.test(cb), 'app ControlsBar: the step button alternates through the SAME formatter as the step (units match)');
   const fi = rd('../src/components/fineIndicator.ts');
   ok(fi.includes('ImpactFeedbackStyle.Heavy') && /if \(!getControlHaptics\(\)\) return;/.test(fi), 'the thump is a Heavy impact (the fine click is Light), and the HAPTICS setting rules it');
-  ok(/if \(!onRef\.current\) \{ onRef\.current = true; setOn\(true\); fineThump\(\); \}/.test(fi), 'the thump fires once, on ENTERING fine');
+  ok(/if \(core\.engage\(\)\) \{ fineThump\(\); onRef\.current = true; setOn\(true\); \}/.test(fi), 'the thump fires once, on ENTERING fine');
   const sdr = rd('../src/screens/SDRScreen.tsx');
   ok(sdr.includes('fineStep={fineOffered && (fineOn || fineInd.on) ? step / 10 : null}'), 'SDR screen: the FINE key latched OR fine by use → the step button says FINE');
   ok(sdr.includes('if (finger?.lift) { fineInd.release(); return; }') && sdr.includes('if (df.fine) fineInd.engage();'), 'SDR screen: the drum engages fine, its lift ends it');

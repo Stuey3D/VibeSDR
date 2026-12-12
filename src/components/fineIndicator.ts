@@ -11,28 +11,31 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { getControlHaptics } from './controlHaptics';
-import { FINE_LABEL_MS, fineAltLabel } from '../utils/fineBySpeed';
+import { getControlHaptics, noteThump } from './controlHaptics';
+import { FINE_LABEL_MS, fineAltLabel, FineEngage } from '../utils/fineBySpeed';
 
 /** The thump on entering fine — heavier than the fine detent's Light tick. */
 export function fineThump() {
   if (!getControlHaptics()) return;
+  noteThump();   // ★ the drum's ticks hold off THUMP_QUIET_MS — nothing lands on top of it
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
 }
 
 export function useFineIndicator() {
   const [on, setOn] = useState(false);
+  const core = useRef(new FineEngage()).current;   // the once-per-engagement rule (utils/fineBySpeed, tested)
   const onRef = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const release = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    if (onRef.current) { onRef.current = false; setOn(false); }
-  }, []);
+    if (core.release()) { onRef.current = false; setOn(false); }
+  }, [core]);
   const engage = useCallback((holdMs?: number) => {
-    if (!onRef.current) { onRef.current = true; setOn(true); fineThump(); }
+    // ★ the thump FIRST (before the state change re-renders the screen), once per engagement
+    if (core.engage()) { fineThump(); onRef.current = true; setOn(true); }
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     if (holdMs) timer.current = setTimeout(release, holdMs);
-  }, [release]);
+  }, [release, core]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   return { on, onRef, engage, release };
 }
