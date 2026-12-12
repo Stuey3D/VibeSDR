@@ -31,8 +31,16 @@ class VibeFmdxNr(private val onLive: (Float) -> Unit) {
         v.setBroadcastHint(false)   // ★ as on a VibeServer TEF's FM: the AM-band music hint stays off
         v.setAuto(auto)
         if (snrDb >= 0f) v.setChannelSnr(snrDb)
-        v.setStrength(strength)
         val two = ch == 2
+        /* ★★★ 12-12 THE WEB's TEF RULE (src/utils/fmdxNr.ts — Stuart on 627: Adaptive "isn't working … or it is overdoing
+         *  it"; VoiceNR's own curve kept NR15 on a 60 dBf local forever). Two ears: G's curve — VoiceNR::fmSdrFactor handed
+         *  (snr − 3.1)/1.6 so its g is the figure itself (the web's kClientFx gSnr = snrDb), G's glide; unknown → the whole
+         *  slider, as the web. Mono: autoFactor on the figure (the web's vnr_process). At full quieting (the averaged figure
+         *  ≥ 32 dB = 40 dBf, the server's kAutoAside) Adaptive STANDS ASIDE: strength 0 = untouched, engine still running
+         *  (no latency jump, noise estimate warm), badge NR00. Same as VibePowerModule.swift fmdxNrRun. */
+        val known = snrDb >= 0f
+        v.setFmSdr(two && auto, if (known) (snrDb - 3.1f) / 1.6f else Float.NaN)
+        v.setStrength(if (auto && known && snrDb >= 32f) 0f else strength)
         val n = if (two) pcm.size / 2 else pcm.size
         if (l.size < n) { l = FloatArray(n); r = FloatArray(n) }
         if (two) {

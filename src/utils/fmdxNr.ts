@@ -51,3 +51,55 @@ export function snrWorthSending(prev: number, next: number): boolean {
   if (!Number.isFinite(next)) return false;
   return !Number.isFinite(prev) || Math.abs(next - prev) >= 0.5;
 }
+
+/* ★★★ 12-12 THE WEB's TEF CURVE, NOT VoiceNR's OWN (Stuart on 627: "the adaptive part … isn't working on FM-DX servers, or
+ *  if it is it is overdoing it"). The app ran VoiceNR::autoFactor on this figure — its floor keeps 20 % of the slider at any
+ *  signal (NR15 at slider 75 on a 60 dBf local, forever) and it never stood aside. The web, on a TEF's FM — the same
+ *  receiver, the same dBf — does two things the app did not:
+ *    1. STANDS ASIDE at full quieting: the server flags kAutoAside at level ≥ 40 dBf (local_sdr_shim.cpp tefQuiet_), and
+ *       clientNr.ts clientNrPlan runs no NR at all on such a frame while Adaptive is on — the badge reads NR00.
+ *       Here: the AVERAGED figure ≥ 32 dB (= 40 dBf on the line above), so a ±2 dBf jitter at the edge never pumps it.
+ *    2. On two ears runs G (web/wasm/voicenr_wasm.cpp vnr_side) fed the figure AS IS (kClientFx: gSnr = snrDb) —
+ *       autoFactor(snr − 5.5 − 4·(slider − 75)/25) × the 34 → 38 dB big-signal fade, G's glide (up ¼ s, down 4 s).
+ *       The phones already carry that curve as VoiceNR::fmSdrFactor (b5ba21e2f), which first maps an SDR's figure
+ *       g = 3.1 + 1.6·x; so native hands it x = (snr − 3.1) / 1.6 and fmSdrFactor sees g = snr EXACTLY (no C++ change).
+ *    A MONO stream: the web's vnr_process — autoFactor on the figure as is (aside still honoured).
+ *  ONE RULE, FOUR READERS: this (tests + the table), VibePowerModule.swift fmdxNrRun, VibeFmdxNr.kt, and the web's
+ *  vnr_side / clientNrPlan it copies. */
+export const FMDX_ASIDE_SNR_DB = 32;
+/** What native hands VoiceNR::setFmSdr so its g equals `snr` (fmSdrFactor's g = clamp(3.1 + 1.6·x, 0, 60)). */
+export const fmdxFmSdrArg = (snr: number) => (snr - 3.1) / 1.6;
+
+const autoFactor = (s: number): number => {
+  if (!Number.isFinite(s) || s <= 12) return 1;
+  if (s >= 32) return 0.2;
+  const t = (s - 12) / 20;
+  return 0.2 + 0.8 * (0.5 + 0.5 * Math.cos(Math.PI * t));
+};
+/** The web's G fraction of the slider on a TEF two-ear frame (vnr_side, kClientFx). strength = the slider (NR100 = 2.0). */
+export function webTefGFactor(snr: number, strength: number): number {
+  if (!Number.isFinite(snr)) return 1;
+  const user = Math.max(0, Math.min(1, strength / 1.25));
+  return autoFactor(snr - 5.5 - (4 * (user - 0.75)) / 0.25) * Math.max(0, Math.min(1, (38 - snr) / 4));
+}
+/** VoiceNR::fmSdrFactor as the phones compute it (C++ port) — for the proof that the mapped argument lands on G. */
+export function phoneFmSdrFactor(x: number, strength: number): number {
+  if (!Number.isFinite(x)) return 1;
+  const g = Math.min(60, Math.max(0, 3.1 + 1.6 * x));
+  const user = Math.max(0, Math.min(1, strength / 1.25));
+  return autoFactor(g - 5.5 - (4 * (user - 0.75)) / 0.25) * Math.max(0, Math.min(1, (38 - g) / 4));
+}
+/** The level in use (as a slider %) the FM-DX NR settles on — the web's TEF rule. NaN figure = the whole slider. */
+export function fmdxNrSettledPct(snr: number, sliderPct: number, stereo = true): number {
+  const strength = sliderPct <= 80 ? sliderPct / 80 : 1 + (sliderPct - 80) / 20;
+  if (Number.isFinite(snr) && snr >= FMDX_ASIDE_SNR_DB) return 0;
+  const f = stereo ? webTefGFactor(snr, strength) : autoFactor(snr);
+  const s = strength * f;
+  return s <= 1 ? s * 80 : 80 + (s - 1) * 20;
+}
+/** The OLD app rule (627): VoiceNR::autoFactor on the figure, never aside — for the table only. */
+export function fmdxNrOldPct(snr: number, sliderPct: number): number {
+  const strength = sliderPct <= 80 ? sliderPct / 80 : 1 + (sliderPct - 80) / 20;
+  const s = strength * autoFactor(snr);
+  return s <= 1 ? s * 80 : 80 + (s - 1) * 20;
+}

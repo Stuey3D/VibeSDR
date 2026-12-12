@@ -8,7 +8,9 @@ import { parseTefLook, serialiseTefLook, TEF_LOOK_DEFAULT, lookRows, lookLabel, 
 import { tefDialLayout, dxAgeHours, pointerAlpha, dialRowsFit, dialHeightFor } from '../src/utils/tefDialLayout.ts';
 import { tefDialList, tefDxStatusText } from '../src/utils/tefDial.ts';
 import { hifiInit, hifiStep, saLit, saCap, SA_FLOOR, SA_TOP, SA_SEGS } from '../src/utils/hifiAnalyser.ts';
-import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending } from '../src/utils/fmdxNr.ts';
+import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending, webTefGFactor, phoneFmSdrFactor, fmdxFmSdrArg, fmdxNrSettledPct,
+  fmdxNrOldPct, FMDX_ASIDE_SNR_DB } from '../src/utils/fmdxNr.ts';
+import { readFileSync } from 'node:fs';
 
 let fails = 0, passes = 0;
 const ok = (name: string, cond: boolean, extra = '') => {
@@ -118,6 +120,38 @@ const ok = (name: string, cond: boolean, extra = '') => {
   const after1s = (() => { let r = 0; for (let i = 50; i < 55; i++) r = b.push(45, 96.3e6, i * 200); return r; })();
   ok('avg: a 30 dB jump moves it < 1/3 in a second', after1s - 8 < (fmdxSnrFromSig(45) - 8) / 3, after1s.toFixed(2));
   ok('send: half a dB or more', snrWorthSending(10, 10.6) && !snrWorthSending(10, 10.3) && snrWorthSending(NaN, 3) && !snrWorthSending(3, NaN));
+}
+
+// ── ★★★ 12-12 FM-DX Adaptive = the web's TEF rule (G on two ears, aside at full quieting) ──
+{
+  let worst = 0;
+  for (let snr = 0; snr <= 60; snr += 0.25) for (const st of [0.5, 0.9375, 1.25, 2.0]) {
+    worst = Math.max(worst, Math.abs(phoneFmSdrFactor(fmdxFmSdrArg(snr), st) - webTefGFactor(snr, st)));
+  }
+  ok('G: the phones\' fmSdrFactor on (snr − 3.1)/1.6 IS the web\'s TEF G curve', worst < 1e-5, worst.toExponential(2));
+  ok('G: unknown figure = the whole slider', fmdxNrSettledPct(NaN, 75) === 75);
+  ok('aside: 40 dBf = full quieting = NR00', fmdxSnrFromSig(40) === FMDX_ASIDE_SNR_DB && fmdxNrSettledPct(fmdxSnrFromSig(40), 75) === 0);
+  ok('aside: a 60 dBf local = NR00 (627 held NR15)', fmdxNrSettledPct(fmdxSnrFromSig(60), 75) === 0 && Math.round(fmdxNrOldPct(fmdxSnrFromSig(60), 75)) === 15);
+  ok('weak: 15 dBf = the whole slider', Math.round(fmdxNrSettledPct(fmdxSnrFromSig(15), 75)) === 75);
+  ok('never above the slider', [0, 10, 20, 30, 39].every((d) => fmdxNrSettledPct(fmdxSnrFromSig(d), 75) <= 75 + 1e-9));
+  // the native readers carry the same numbers
+  const sw = readFileSync(new URL('../ios/VibeSDR/VibePowerModule.swift', import.meta.url), 'utf8');
+  const kt = readFileSync(new URL('../android/app/src/main/java/com/vibesdr/app/VibeFmdxNr.kt', import.meta.url), 'utf8');
+  ok('iOS: G arg + aside', sw.includes('(fxNrSnr - 3.1) / 1.6') && sw.includes('fxNrSnr >= 32') && sw.includes('vibe_voicenr_set_fm_sdr(h, stereo && fxNrAuto'));
+  ok('Android: G arg + aside', kt.includes('(snrDb - 3.1f) / 1.6f') && kt.includes('snrDb >= 32f') && kt.includes('setFmSdr(two && auto'));
+  // ★★★ the badge on FM: the TEF screen opts out of ControlsBar's broadcast-FM rule
+  const cb = readFileSync(new URL('../src/components/ControlsBar.tsx', import.meta.url), 'utf8');
+  const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
+  ok('badge: ControlsBar lets a screen keep it on WFM', /bcastFm = [^;]*&& !dspOnBroadcastFm/.test(cb));
+  ok('badge: the TEF screen does', /dspNr=\{tefNrOn\}[\s\S]{0,600}dspOnBroadcastFm\n/.test(ts));
+  ok('badge: holds the last level on a gap', !ts.includes('if (!Number.isFinite(live)) { if (shown !== -1)'));
+  if (process.env.FMDX_NR_TABLE) {
+    console.log('dBf  figure  627(slider75)  web-TEF/now(75)  627(100)  now(100)');
+    for (const d of [5, 10, 15, 20, 25, 28, 30, 32, 35, 38, 40, 45, 50, 60, 70]) {
+      const f = fmdxSnrFromSig(d);
+      console.log(`${String(d).padStart(3)}  ${f.toFixed(1).padStart(6)}  NR${String(Math.round(fmdxNrOldPct(f, 75))).padStart(2, '0')}           NR${String(Math.round(fmdxNrSettledPct(f, 75))).padStart(2, '0')}             NR${String(Math.round(fmdxNrOldPct(f, 100))).padStart(2, '0')}      NR${String(Math.round(fmdxNrSettledPct(f, 100))).padStart(2, '0')}`);
+    }
+  }
 }
 
 // ── the hi-fi analyser's ballistics (the web's drawSa) ──

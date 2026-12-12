@@ -1361,7 +1361,16 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     vibe_voicenr_set_broadcast_hint(h, 0)
     vibe_voicenr_set_auto(h, fxNrAuto ? 1 : 0)
     if fxNrSnr >= 0 { vibe_voicenr_set_channel_snr(h, fxNrSnr) }
-    vibe_voicenr_set_strength(h, fxNrStrength)
+    /* ★★★ 12-12 THE WEB's TEF RULE (src/utils/fmdxNr.ts — Stuart on 627: Adaptive "isn't working … or it is overdoing it";
+     *  VoiceNR's own curve kept NR15 on a 60 dBf local forever). Two ears: G's curve — VoiceNR::fmSdrFactor handed
+     *  (snr − 3.1)/1.6 so its g is the figure itself (the web's kClientFx gSnr = snrDb), G's glide; unknown → the whole
+     *  slider, as the web. Mono: autoFactor on the figure, as the web's vnr_process. And at full quieting (the averaged
+     *  figure ≥ 32 dB = 40 dBf, the server's kAutoAside) Adaptive STANDS ASIDE: strength 0 = the audio untouched (the
+     *  engine keeps running, so no latency jump and the noise estimate stays warm) and the badge reads NR00. */
+    let known = fxNrSnr >= 0
+    vibe_voicenr_set_fm_sdr(h, stereo && fxNrAuto ? 1 : 0, known ? (fxNrSnr - 3.1) / 1.6 : Float.nan)
+    let aside = fxNrAuto && known && fxNrSnr >= 32
+    vibe_voicenr_set_strength(h, aside ? 0 : fxNrStrength)
     if stereo { vibe_voicenr_process_linked(h, l, r, Int32(n)) }
     else { vibe_voicenr_process(h, l, Int32(n)); memcpy(r, l, n * MemoryLayout<Float>.size) }
     let now = ProcessInfo.processInfo.systemUptime
