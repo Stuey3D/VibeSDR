@@ -44,9 +44,11 @@ inline bool readOwn(const std::string& path, std::string& out, size_t cap = 16 *
 /** Offer CHECK FOR UPDATES and UPDATE VIBESERVER, carried out by the Mac app watching `dir`. */
 inline void install(const std::string& dir) {
     using vibe::LocalSdrShim;
-    LocalSdrShim::setMaintenanceActions("update-check,update");
+    LocalSdrShim::setMaintenanceActions("update-check,update,beta-on,beta-off");   // ★ 12-12 + RECEIVE BETA UPDATES
     LocalSdrShim::setAdminActionHandler([dir](const std::string& action, std::string& err) -> bool {
-        if (action != "update-check" && action != "update") { err = "unknown action: " + action; return false; }
+        if (action != "update-check" && action != "update" && action != "beta-on" && action != "beta-off") {
+            err = "unknown action: " + action; return false;
+        }
         const std::string req = dir + "/request", tmp = dir + "/request.tmp";
         struct stat st{};
         if (::lstat(req.c_str(), &st) == 0) { err = "the app has not picked up the last request yet"; return false; }

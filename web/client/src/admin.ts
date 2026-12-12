@@ -2744,7 +2744,7 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
     const box = $('betaOptIn') as HTMLInputElement;
     const want = box.checked;
     if (actBusy) { box.checked = !want; return; }   // ★ b101: one job at a time — the helper is busy with another
-    if (!window.confirm(betaConfirmText(want))) { box.checked = !want; return; }
+    if (!window.confirm(betaConfirmText(want, lastUpdates?.app === 'mac'))) { box.checked = !want; return; }
     betaBusy = true; box.disabled = true;
     onActionFinished = () => { betaBusy = false; box.disabled = false; void refresh(); };
     void act(want ? 'beta-on' : 'beta-off');

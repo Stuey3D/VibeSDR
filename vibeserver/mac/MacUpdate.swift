@@ -82,6 +82,14 @@ final class AppUpdater {
         switch word {
         case "update-check": busy = true; Task { await self.runCheck(); self.busy = false }
         case "update":       busy = true; Task { await self.runUpdate(); self.busy = false }
+        // ★★ 12-12 RECEIVE BETA UPDATES from the admin page (Stuart 12-12: "no option for beta updates for the mac server") —
+        //    the same setting as Settings ▸ Updates ▸ "Include beta builds"; the next CHECK FOR UPDATES uses it.
+        case "beta-on", "beta-off":
+            UpdateChecker.betaChannel = (word == "beta-on")
+            say(word == "beta-on" ? "Beta updates on — betas for macOS are offered from the next check."
+                                  : "Beta updates off — only stable releases are offered from the next check.", fresh: true)
+            writeOffer(offer: "", version: "", stale: true)
+            done(0)
         default: return
         }
     }
@@ -100,9 +108,12 @@ final class AppUpdater {
     private func done(_ code: Int) { say("__VIBESERVER_DONE__\(code)") }
     private func fail(_ why: String) { say("Not updated: \(why)"); done(1) }
 
-    private func writeOffer(offer: String, version: String) {
-        let j: [String: Any] = ["app": "mac", "installed": running, "offer": offer, "version": version,
-                                "checked": offer.isEmpty ? 0 : Int(Date().timeIntervalSince1970)]
+    private func writeOffer(offer: String, version: String, stale: Bool = false) {
+        // ★ 12-12 "beta": the admin page's RECEIVE BETA UPDATES tick reads it (UpdateChecker.betaChannel)
+        var j: [String: Any] = ["app": "mac", "installed": running, "offer": offer, "version": version,
+                                "checked": offer.isEmpty ? 0 : Int(Date().timeIntervalSince1970),
+                                "beta": UpdateChecker.betaChannel]
+        if stale { j["stale"] = true }
         guard let d = try? JSONSerialization.data(withJSONObject: j, options: [.sortedKeys]) else { return }
         try? FullMode.writePrivate(d, to: dir.appendingPathComponent("offer.json"))
     }

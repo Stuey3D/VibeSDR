@@ -50,7 +50,14 @@ export function updateButton(u: UpdateState | null | undefined): { label: string
 }
 
 /** The question asked before the tick-box changes anything. */
-export function betaConfirmText(turnOn: boolean): string {
+export function betaConfirmText(turnOn: boolean, mac = false): string {
+  // ★ 12-12 the Mac app (MacUpdate.swift): no schedule and no BACK TO STABLE — it simply stops being offered betas
+  if (mac) return turnOn
+    ? 'Receive beta updates?\n\nNew VibeServer betas for macOS are offered as soon as each is published — new features '
+      + 'early, and occasionally a rough edge. Nothing is installed until you press UPDATE VIBESERVER.\n\nUntick it at any '
+      + 'time; your settings are kept.'
+    : 'Stop receiving beta updates?\n\nOnly stable releases are offered from now on. A Mac already on a beta stays on it '
+      + 'until a newer stable release is out. Your settings are kept.';
   return turnOn
     ? 'Receive beta updates?\n\nThe next VibeServer (V12) is offered as soon as each beta is published — new features '
       + 'early, and occasionally a rough edge. Nothing is installed until you press UPDATE VIBESERVER (or your '

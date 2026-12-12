@@ -57,6 +57,10 @@ ok('back-to-stable with no version is never sent', updateButton({ offer: 'back-t
 // ── The question before the tick changes anything ─────────────────────────────────────────────
 ok('ticking says nothing installs until UPDATE is pressed', /Nothing is installed until/.test(betaConfirmText(true)));
 ok('unticking says how to get back', /BACK TO STABLE/.test(betaConfirmText(false)));
+// ★ 12-12 the Mac app: no schedule, no BACK TO STABLE to promise
+ok('Mac: ticking says nothing installs until UPDATE is pressed', /Nothing is installed until/.test(betaConfirmText(true, true)));
+ok('Mac: no scheduled update promised', !/scheduled/.test(betaConfirmText(true, true)));
+ok('Mac: unticking promises no BACK TO STABLE', !/BACK TO STABLE/.test(betaConfirmText(false, true)) && /stable release/.test(betaConfirmText(false, true)));
 // ★ V12 2026-11-04: a beta63 box said "Up to date (12.0.0~beta48-1 …)" — the daemon now reads dpkg and says recheck
 ok('installed changed since the check (recheck): names the version now running, asks for a check',
    updateOfferText({ beta: true, offer: '', stale: true, recheck: true, installed: '12.0.0~beta63-1' })
