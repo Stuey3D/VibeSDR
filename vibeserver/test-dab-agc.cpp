@@ -133,6 +133,37 @@ int main() {
            "engaged, then 10 dB stronger (−2 dBFS): three rungs down in 1.5 s, to under −8 dBFS, climb stopped");
     }
 
+    std::printf("\n1c2. 12-12 (Pi 500 10D): a ONE-SECOND peak is not judged twice, and a peak that does not follow the gain is not the multiplex\n");
+    {
+        // ★ the shim's peak is a 1 s maximum: model it — the reading at t is the worst of the last second's instantaneous peaks
+        auto run = [](bool follows, int& idxOut, std::vector<std::string>& L) {
+            DabClimb c; c.reset(); int idx = 10; std::vector<std::pair<double,double>> hist;
+            for (double t = 0; t < 40; t += 0.5) {
+                // ★ cool (−12) until the climb has engaged, as on the Pi 500 (it climbed, then the peak came); from 20 s: −5.9 at rung 10
+                const double inst = t < 20 ? -12.0 - 1.0 * (10 - idx) : (follows ? -5.9 + 1.0 * (idx - 10) : -5.9);
+                hist.push_back({t, inst});
+                double held = -99; for (auto& h : hist) if (t - h.first < 1.0) held = std::max(held, h.second);
+                DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 10; in.locked = true; in.fib = 1; in.mer = 13.6; in.ber = 0.012; in.peakDbfs = held;   // ★ ceil: the climb tops out at rung 10
+                const auto o = c.tick(in);
+                if (!o.log.empty()) L.push_back(o.log);
+                if (o.idx >= 0 && o.idx != idx) { idx = o.idx; }
+            }
+            idxOut = idx;
+        };
+        int a = -1, n = -1; std::vector<std::string> La, Ln;
+        run(true, a, La);
+        if (std::getenv("V")) { for (auto& l : La) std::printf("      A %s\n", l.c_str()); std::printf("      A idx %d\n", a); }
+        ok(a == 7, "a peak that follows (1 dB a rung, −5.9 at rung 10): down to rung 7 (−8.9 dBFS) — no overshoot past it on a stale reading");
+        run(false, n, Ln);
+        if (std::getenv("V")) { for (auto& l : Ln) std::printf("      N %s\n", l.c_str()); std::printf("      N idx %d\n", n); }
+        bool said = false; for (auto& l : Ln) said = said || l.find("did not come down") != std::string::npos;
+        ok(n == 9 && said, "a peak that does not follow (a −5.9 burst at every gain): ONE rung down, then held and said — not 16.6 → 8.7");
+        // the rail still wins
+        DabClimb c; c.reset(); int idx = 10;
+        for (double t = 0; t < 4; t += 0.5) { DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 13; in.ber = 0.01; in.peakDbfs = -5.9; in.clipPct = t >= 2.5 ? 0.5 : 0; auto o = c.tick(in); if (o.idx >= 0) idx = o.idx; }
+        ok(idx < 9, "…but samples on the rail still step it down, peak rule aside or not");
+    }
+
     std::printf("\n1d. A block is entered at its own gain, held until the lock; only a settled gain is remembered\n");
     {
         // ★ safe low-middle start for a block with no memory (never the last block's)

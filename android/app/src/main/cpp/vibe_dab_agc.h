@@ -57,6 +57,8 @@ public:
      *  A block that does not lock within kPreHoldS goes back to VibeAGC (it may need gain to be found at all). */
     static constexpr double kPreHotDbfs = -6.0;
     static constexpr double kPreStepS = 0.5;
+    static constexpr double kPeakWindowS = 1.6;   ///< ★ 12-12 the shim's one-second peak + the gain write landing: a fresh reading
+    static constexpr double kFollowDb = 0.5;      ///< ★ 12-12 a rung down that moves the peak less than this did not move it
     static constexpr double kPreHoldS = 15.0;
 
     enum class Phase { Wait, Base, Trial, Done };
@@ -73,7 +75,7 @@ public:
     };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; preAt_ = preStep_ = coolStep_ = -1e9; }
     /* ★★ A BLOCK IS ENTERED AT ITS OWN GAIN (Stuart 12-03: "if the gain holds steady rather than climb and drop then that slight
      *  drop should only be once" — 7D was entered at 32.8 dB left over from 9A). The shim writes the block's remembered gain (or
      *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
@@ -97,12 +99,26 @@ public:
         char b[200];
         // ★ hot at any phase once engaged: down a rung every 0.5 s until under −8 dBFS, then held (the climb stops)
         if (engaged()) {
-            const bool hot = in.clipPct >= 0.01 || in.peakDbfs > (cooling_ ? kPeakRoomDbfs : kPreHotDbfs);
+            /* ★★★ 12-12 evening (Stuart, Pi 500 10D: "the gain is trying to increase and hitting your limit and then dropping
+             *  which then caused an audio dropout"): the converter's peak is a ONE-SECOND maximum, and this stepped every 0.5 s,
+             *  so each rung down was judged on the reading from BEFORE it — 16.6 → 15.7 → 14.4 → 12.5 → 8.7 dB on readings of
+             *  −5.9, −5.9, −7.5, −7.5 with nothing on the rail, MER 13.6 → 12.8 and 8 bad audio frames. Now, with nothing on
+             *  the rail: the next rung waits until the reading has come down (or a whole window has been measured at the new
+             *  gain), and a peak that does NOT come down with the gain is not the multiplex — the rule stands aside for it
+             *  (peakNotOurs_) and holds; a sample on the rail still steps down at once, as before. */
+            const bool hot = in.clipPct >= 0.01 || (!peakNotOurs_ && in.peakDbfs > (cooling_ ? kPeakRoomDbfs : kPreHotDbfs));
             if (hot && in.idx > 0) {
                 if (in.t - coolStep_ < kPreStepS) return o;   // ★ between steps: hold
+                if (cooling_ && in.clipPct < 0.01 && coolPeak_ - in.peakDbfs < kFollowDb) {
+                    if (in.t - coolStep_ < kPeakWindowS) return o;   // ★ the reading still holds the old gain's peak: wait for it
+                    peakNotOurs_ = true; cooling_ = false;
+                    std::snprintf(b, sizeof b, "the peak did not come down with the gain (%.1f -> %.1f dBFS a rung lower, nothing on the rail) "
+                                  "— not the multiplex; holding here", coolPeak_, in.peakDbfs);
+                    o.log = b; return o;
+                }
                 std::snprintf(b, sizeof b, "converter hot (peak %.1f dBFS, %.3f %% on the rail) — one rung down%s, climb stopped",
                               in.peakDbfs, in.clipPct, cooling_ ? " again" : ", on until under -8 dBFS");
-                cooling_ = true; coolStep_ = in.t; o.idx = in.idx - 1; ph_ = Phase::Done;
+                cooling_ = true; coolStep_ = in.t; coolPeak_ = in.peakDbfs; o.idx = in.idx - 1; ph_ = Phase::Done;
                 o.log = b; return o;
             }
             if (cooling_ && !hot) {
@@ -193,7 +209,8 @@ private:
     int n_ = 0, berN_ = 0, from_ = -1, best_ = -1, remeasure_ = 0;
     bool merOnly_ = false;
     bool pre_ = false, trimmed_ = false, cooling_ = false;
-    double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9;
+    bool peakNotOurs_ = false;   ///< ★ 12-12 the peak did not follow a rung down: the peak rule stands aside (the rail still counts)
+    double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9, coolPeak_ = 0;
 };
 
 /* ★★ THE BAND SCAN AND THE DX SWEEP (Stuart 12-03). The owner's multiplex scan dwells a few seconds per block to read the
