@@ -209,7 +209,7 @@ export function ProgArt({ prog, artSize, artH, onArt }: {
   return (
     <View style={[s.artBox, { width: artSize, height: fit.h }]} accessibilityLabel="Programme image from RadioDNS">
       <Animated.View style={{ transform: [{ translateX: y }], opacity: op }}>
-        <Image source={{ uri: shown }} style={{ width: fit.w, height: fit.h }} resizeMode="contain"
+        <Image source={{ uri: shown }} style={{ width: fit.w, height: fit.h, borderRadius: 6 }} resizeMode="contain"
           onLoad={(e) => { const src = e?.nativeEvent?.source; if (src && src.width > 0 && src.height > 0) setAr(src.width / src.height); }} />
       </Animated.View>
     </View>

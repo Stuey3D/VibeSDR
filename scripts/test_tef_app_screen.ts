@@ -193,6 +193,10 @@ const ok = (name: string, cond: boolean, extra = '') => {
   ok('art: unknown shape = the whole box', JSON.stringify(progArtFit(0, 96, 96)) === JSON.stringify({ w: 96, h: 96 }));
   const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
   ok('art: logo frame + picture share the column width', ts.includes('const logoW = progArt ? card.colW : logoSz') && ts.includes('artSize={card.colW}'));
+  ok('logo: no frame (the web frames neither), fitted to its shape, right-aligned', !ts.includes('styles.idLogo,') && ts.includes('progArtFit(logoAr, logoW, logoSz)')
+     && /idLogoBare: \{ alignItems: 'flex-end'/.test(ts));
+  const ar = readFileSync(new URL('../src/components/AdvRdsReadout.tsx', import.meta.url), 'utf8');
+  ok('art: the same 6 pt radius as the logo, right-aligned', ar.includes('height: fit.h, borderRadius: 6') && ar.includes("artBox: { alignItems: 'flex-end'"));
 }
 
 // ── the hi-fi analyser's ballistics (the web's drawSa) ──

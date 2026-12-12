@@ -72,7 +72,7 @@ import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   /
 import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
 import { nrStrengthOfLevel } from '../services/vfoAB';
 import { nrPercentOfStrength, tefNrBadge } from '../constants/nrBadge';
-import { fmdxReadoutRows } from '../utils/tefVibe';
+import { fmdxReadoutRows, progArtFit } from '../utils/tefVibe';
 import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
 import LocalAudioPlayer from '../components/LocalAudioPlayer';
 import GalleryOverlay from '../components/GalleryOverlay';
@@ -275,6 +275,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   const [paused, setPaused] = useState(false);   // power-saving pause (media controls) → disconnected
   const [error, setError] = useState<string | null>(null);
   const [logo, setLogo] = useState<string | null>(null);
+  /** ★★ 12-12 the logo's own width / height (0 = not known yet): its box is fitted to it — no letterbox bands */
+  const [logoAr, setLogoAr] = useState(0);
+  useEffect(() => { setLogoAr(0); }, [logo]);
   const lastLogoName = useRef<string>('');
 
   // Client-learned dial map: every RDS name we decode is pinned to its frequency
@@ -2121,10 +2124,18 @@ export default function TunerScreen({ route, navigation }: Props) {
            *  the logo centred in it — .tefLogo width:clamp(…) object-fit:contain) and the picture under it is fitted to that
            *  same width and right edge (ProgArt). Without a picture the logo is the square it always was. */
           const logoW = progArt ? card.colW : logoSz;
+          const lFit = progArtFit(logoAr, logoW, logoSz);
           const logoEl = (
-            <View style={[styles.idLogo, { width: logoW, height: logoSz, borderRadius: Math.round(Math.min(logoW, logoSz) * 0.15) }]}>
+            /* ★★★ 12-12 NO FRAME (Stuart: "the station logo has a frame around it but the radio DNS doesnt … either remove the
+             *  frame from the logo or apply it to both so they match"). The web frames NEITHER: .tefLogo has "no panel of its
+             *  own" (12-08), only a 6 px radius, and .tefProg the same 6 px radius. So the logo's panel + border go, and both
+             *  images get the 6 pt radius (ProgArt too) — every layout: wide card, phone card, side card (one rdsPanel). */
+            /* ★★ 12-12 and FITTED to the logo's own shape (Stuart's R2 88.6: a wide logo letterboxed in a square with dark bands
+             *  above and below), RIGHT-aligned in the column like the programme picture under it — one right edge. */
+            <View style={[styles.idLogoBare, { width: logoW, height: logo ? lFit.h : logoSz }]}>
               {logo
-                ? <Image source={{ uri: logo }} style={{ width: logoSz - 4, height: logoSz - 4 }} resizeMode="contain" {...LOGO_DECODE} />
+                ? <Image source={{ uri: logo }} style={{ width: lFit.w, height: lFit.h, borderRadius: 6 }} resizeMode="contain" {...LOGO_DECODE}
+                    onLoad={(e) => { const src = e?.nativeEvent?.source; if (src && src.width > 0 && src.height > 0) setLogoAr(src.width / src.height); }} />
                 : <Text style={[styles.monogram, { fontSize: Math.round(22 * logoSz / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
             </View>
           );
@@ -2838,9 +2849,8 @@ function makeStyles(t: ThemeTokens) {
     idFlag: { fontSize: 20 },
     idPi: { color: t.freqColor, fontFamily: F, fontSize: 22, fontWeight: 'bold', flexShrink: 1 },
     idPiLabel: { color: t.sectionColor, fontSize: 12, letterSpacing: 1 },
-    idLogo: { width: 68, height: 68, borderRadius: 10, backgroundColor: t.pillBg, borderWidth: 1, borderColor: t.barBorder,
-              alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
     idLogoImg: { width: 64, height: 64 },
+    idLogoBare: { alignItems: 'flex-end', justifyContent: 'center', overflow: 'hidden', borderRadius: 6 },
     idAnn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     metaCell: { flex: 1 },
     metaLabel: { color: t.sectionColor, fontFamily: F, fontSize: 11, fontWeight: 'bold', letterSpacing: 2, marginBottom: 4 },
