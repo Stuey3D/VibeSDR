@@ -12,7 +12,7 @@
  */
 import { readFileSync } from 'node:fs';
 import {
-  DabRowFlap, dabChooseProg, dabProgUrl, dabProgClean, dabProgSourceLabel,
+  DabRowFlap, dabChooseProg, dabProgUrl, dabProgClean, dabProgSourceLabel, dabProgHttps,
   DAB_ROW_OPEN_STEADY_MS as OPEN, DAB_ROW_ABSENT_COLLAPSE_MS as CLOSE, DAB_ROW_GAP_TOLERANCE_MS as GAP,
   type DabProgInfo,
 } from '../src/services/dabNowRow';
@@ -150,6 +150,9 @@ ok(GAP > 1000 && GAP < OPEN, 'the gap tolerance is longer than a missed report o
   ok(dabProgUrl('https://x/a b.jpg') === '' && dabProgUrl('https://x/<b>.jpg') === '', 'space / angle bracket refused');
   ok(dabProgUrl('http://bbc.co.uk/a.jpg') === 'http://bbc.co.uk/a.jpg' && dabProgUrl('/vibeserver/dabmot?name=a.jpg') === '/vibeserver/dabmot?name=a.jpg', 'http(s) and our own path kept');
   ok(dabChooseProg({ vis: { img: 'https://x/"><script>', text: '' } }) === null, 'an unsafe VIS image is never chosen');
+  ok(dabChooseProg({ vis: { img: 'http://cdn.radiovis.api.bbci.co.uk/images/a.jpg', text: '' } })?.img === 'https://cdn.radiovis.api.bbci.co.uk/images/a.jpg',
+     '★ the BBC\'s http VIS image (measured on 12B, 12-12) is asked for over https');
+  ok(dabProgHttps('http://example.org/a.jpg') === 'http://example.org/a.jpg', 'an unknown host is left alone');
   ok(dabProgClean('a\u0000b\u001bc‮d') === 'a b cd', 'control characters and bidi overrides out of text');
   ok(dabProgClean('x'.repeat(400)).length === 300, 'text bounded');
   // the web writes the text via textContent/escapeHtml, never raw innerHTML; the app via <Text>

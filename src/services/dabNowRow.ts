@@ -84,10 +84,19 @@ export function dabProgUrl(u: unknown): string {
   return '';
 }
 
+/** Hosts measured (2026-12-08) to serve the same image over https — the BBC's RadioVIS CDN and Global's slideshow host
+ *  (the TEF box's list, lazy/tefRadioVis.ts). 12-12: BBC's DAB VIS sends `SHOW http://cdn.radiovis.api.bbci.co.uk/…`, which an
+ *  https page blocks as mixed content and iOS refuses outright (ATS), so those are asked for over https. */
+const HTTPS_OK = /(^|\.)(bbci\.co\.uk|bbc\.co\.uk|musicradio\.com)$/i;
+export function dabProgHttps(u: string): string {
+  const m = /^http:\/\/([^/:?#]+)(.*)$/i.exec(u);
+  return m && HTTPS_OK.test(m[1]) ? 'https://' + m[1] + m[2] : u;
+}
+
 /** ★ Choose the image and the text, each by the source order above. Null when there is nothing to show. */
 export function dabChooseProg(c: DabProgCandidates): DabProgInfo | null {
   let img = '', imgSrc: DabProgSource | undefined;
-  const slide = dabProgUrl(c.slideUrl), gImg = dabProgUrl(c.guideImgUrl), vImg = dabProgUrl(c.vis?.img);
+  const slide = dabProgUrl(c.slideUrl), gImg = dabProgHttps(dabProgUrl(c.guideImgUrl)), vImg = dabProgHttps(dabProgUrl(c.vis?.img));
   if (slide) { img = slide; imgSrc = 'slideshow'; }
   else if (gImg) { img = gImg; imgSrc = 'guide'; }
   else if (vImg) { img = vImg; imgSrc = 'radiovis'; }
