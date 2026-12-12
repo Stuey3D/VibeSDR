@@ -75,7 +75,7 @@ public:
     };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; preAt_ = preStep_ = coolStep_ = -1e9; }
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; prePeakNotOurs_ = false; prePeak_ = 0; preAt_ = preStep_ = coolStep_ = -1e9; }
     /* ★★ A BLOCK IS ENTERED AT ITS OWN GAIN (Stuart 12-03: "if the gain holds steady rather than climb and drop then that slight
      *  drop should only be once" — 7D was entered at 32.8 dB left over from 9A). The shim writes the block's remembered gain (or
      *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
@@ -130,8 +130,18 @@ public:
         switch (ph_) {
         case Phase::Wait: {
             // ★★ pre-lock hot: down a rung every kPreStepS while over −6 dBFS (then on to under −8), then held until the lock
-            const bool hot = in.peakDbfs > (pre_ ? kPeakRoomDbfs : kPreHotDbfs) || in.clipPct >= 0.01;
+            const bool hot = in.clipPct >= 0.01 || (!prePeakNotOurs_ && in.peakDbfs > (pre_ ? kPeakRoomDbfs : kPreHotDbfs));
+            /* ★★★ 12-12 the same one-second peak before the lock (Pi 500 10D: 16.6 → 15.7 → 14.4 → 12.5 dB on −6.9, −6.6, −6.6):
+             *  with nothing on the rail, the next rung waits for the reading to come down (or a fresh window), and a peak that
+             *  does not follow the gain is not the multiplex — held there, and the climb judges it after the lock. */
+            if (hot && in.idx > 0 && in.t - preStep_ >= kPreStepS && pre_ && in.clipPct < 0.01 && prePeak_ - in.peakDbfs < kFollowDb) {
+                if (in.t - preStep_ < kPeakWindowS) return o;
+                prePeakNotOurs_ = true;
+                std::snprintf(b, sizeof b, "pre-lock: the peak did not come down with the gain (%.1f -> %.1f dBFS a rung lower, nothing on the rail) — holding here", prePeak_, in.peakDbfs);
+                o.log = b; return o;
+            }
             if (hot && in.idx > 0 && in.t - preStep_ >= kPreStepS) {
+                prePeak_ = in.peakDbfs;
                 if (!pre_) preAt_ = in.t;
                 pre_ = true; trimmed_ = true; preStep_ = in.t; o.idx = in.idx - 1; lockSince_ = -1;   // ★ the lock's settle counts from the new gain
                 std::snprintf(b, sizeof b, "pre-lock hot: peak %.1f dBFS%s — one rung down (holding under %.0f dBFS until the lock)",
@@ -209,7 +219,8 @@ private:
     int n_ = 0, berN_ = 0, from_ = -1, best_ = -1, remeasure_ = 0;
     bool merOnly_ = false;
     bool pre_ = false, trimmed_ = false, cooling_ = false;
-    bool peakNotOurs_ = false;   ///< ★ 12-12 the peak did not follow a rung down: the peak rule stands aside (the rail still counts)
+    bool peakNotOurs_ = false, prePeakNotOurs_ = false;   ///< ★ 12-12 prePeakNotOurs_: the same, before the lock
+    double prePeak_ = 0;   ///< ★ 12-12 the peak did not follow a rung down: the peak rule stands aside (the rail still counts)
     double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9, coolPeak_ = 0;
 };
 

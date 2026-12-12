@@ -164,6 +164,31 @@ int main() {
         ok(idx < 9, "…but samples on the rail still step it down, peak rule aside or not");
     }
 
+    std::printf("\n1c3. 12-12 the same before the lock (Pi 500 10D: 16.6 -> 12.5 dB pre-lock on -6.9, -6.6, -6.6)\n");
+    {
+        auto run = [](bool follows, int& idxOut, std::vector<std::string>& L) {
+            DabClimb c; c.reset(); c.hold(0); int idx = 10; std::vector<std::pair<double,double>> hist;
+            for (double t = 0; t < 8; t += 0.5) {
+                const double inst = follows ? -6.6 + 1.0 * (idx - 10) : -6.6;
+                hist.push_back({t, inst});
+                double held = -99; for (auto& h : hist) if (t - h.first < 1.0) held = std::max(held, h.second);
+                DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = false; in.peakDbfs = held;
+                const auto o = c.tick(in);
+                if (!o.log.empty()) L.push_back(o.log);
+                if (o.idx >= 0 && o.idx != idx) idx = o.idx;
+            }
+            idxOut = idx;
+        };
+        int a = -1, n = -1; std::vector<std::string> La, Ln;
+        run(true, a, La);
+        if (std::getenv("V")) { for (auto& l : La) std::printf("      A %s\n", l.c_str()); std::printf("      A idx %d\n", a); }
+        ok(a == 8, "pre-lock, a peak that follows (1 dB a rung, -6.6 at rung 10): down to rung 8 (-8.6 dBFS) — no overshoot");
+        run(false, n, Ln);
+        if (std::getenv("V")) { for (auto& l : Ln) std::printf("      N %s\n", l.c_str()); std::printf("      N idx %d\n", n); }
+        bool said = false; for (auto& l : Ln) said = said || l.find("did not come down") != std::string::npos;
+        ok(n == 9 && said, "pre-lock, a peak that does not follow: ONE rung down, then held and said");
+    }
+
     std::printf("\n1d. A block is entered at its own gain, held until the lock; only a settled gain is remembered\n");
     {
         // ★ safe low-middle start for a block with no memory (never the last block's)
