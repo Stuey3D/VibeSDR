@@ -112,11 +112,21 @@ bool dabStdBestLoaded_ = false;
 /* ★★ KEPT ACROSS A RESTART, apart from DAB's own memory: "<block> <gain tenths>" lines in dab-agc-gains.txt beside DAB's
  *  dab-gains.txt. The experiment's dab-exp-gains.txt (local31–35) is read once into it when the new file does not exist yet. */
 std::string dabStdBestFile(const char* name) const {
-    std::string f;
+    std::string f, scan;
     { std::lock_guard<std::mutex> lk(g_dabGainMemMtx); f = g_dabGainFile; }
+    { std::lock_guard<std::mutex> lk(g_dabBandMtx); scan = g_dabScanFile; }
     if (f.empty()) return f;
     const size_t slash = f.find_last_of('/');
-    return (slash == std::string::npos ? std::string(".") : f.substr(0, slash)) + "/" + name;
+    /* ★★ 12-12 PER RADIO, tagged like the band scan's own dab-scan-<serial>.txt: one shared dab-agc-gains.txt had every
+     *  radio process rewriting it with its own map (last writer won), and after a restart each dongle opened every block
+     *  at another dongle's gain (Stuart: "gain still isnt remembered per block"). */
+    std::string n = name;
+    const size_t ss = scan.find_last_of('/'), sp = scan.find("dab-scan", ss == std::string::npos ? 0 : ss);
+    if (sp != std::string::npos) {
+        std::string tag = scan.substr(sp + 8); const size_t td = tag.rfind('.'); if (td != std::string::npos) tag.resize(td);
+        const size_t dot = n.rfind('.'); n = n.substr(0, dot) + tag + (dot == std::string::npos ? "" : n.substr(dot));
+    }
+    return (slash == std::string::npos ? std::string(".") : f.substr(0, slash)) + "/" + n;
 }
 bool dabStdBestRead(const std::string& f) {
     FILE* fp = f.empty() ? nullptr : std::fopen(f.c_str(), "r");
