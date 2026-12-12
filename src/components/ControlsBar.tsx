@@ -620,6 +620,10 @@ export interface ControlsBarProps {
   dspNr?:        boolean;
   dspNb?:        boolean;
   dspAn?:        boolean;
+  /** ★★★ 12-12 the badges STAY on broadcast FM (the rule below hides them there): the TEF / FM-DX screen, where NR is the
+   *  listener's own deliberate choice on an FM-only receiver and the web's TEF status row shows NRxx (Stuart on 627: "the
+   *  NRxx indicator still isn't there" — it flashed for a second while the dial was still 0 Hz = "AM", then went). */
+  dspOnBroadcastFm?: boolean;
   /** FM-DX: the AUDIO sheet is REC-only, so show a record glyph (not a speaker). */
   audioAsRecord?: boolean;
   /** Deep-link share (instance URL + freq/mode params). Falls back to text. */
@@ -3467,7 +3471,7 @@ function ControlsBar({
   onVfoDelta, onBwDelta, onMode, onStep, fineStep = null,
   onMenu, onChat, onAudio, audioAsRecord = false, onFreqTap, onModeTap,
   // ★ The audio chain's standing state — drawn only when ON, see DspBadges.
-  dspNr = false, dspNb = false, dspAn = false,
+  dspNr = false, dspNb = false, dspAn = false, dspOnBroadcastFm = false,
   instanceHost = 'ubersdr',
   isRecording = false, recSeconds = 0, chatUnread = false,
   freqUnit = 'khz',
@@ -3662,7 +3666,7 @@ function ControlsBar({
 
   /* ★ Broadcast FM, and DAB is not it (DAB borrows the WFM demod internally). See the badge note
    *  in `shared` below. */
-  const bcastFm = !dabOn && String(mode).toLowerCase() === 'wfm';
+  const bcastFm = !dabOn && String(mode).toLowerCase() === 'wfm' && !dspOnBroadcastFm;
   const shared = {
     freqStr, unit, chanTag, chanMain,
     // §5.1: compose the running decoder onto the demod — USB → USB: RTTY (wefax reads FAX); a standalone

@@ -1839,7 +1839,9 @@ export default function TunerScreen({ route, navigation }: Props) {
       const live = vt
         ? ((backendRef.current as unknown as VibeTefAdapter | null)?.nrLive?.() ?? NaN)
         : now - fmdxNrLive.current.at <= 1500 ? fmdxNrLive.current.live : NaN;
-      if (!Number.isFinite(live)) { if (shown !== -1) { shown = -1; setTefNrShown(-1); } return; }
+      // ★★★ 12-12 no fresh level (an engine that reports only on change, a gap in the frames): HOLD the last one shown — the
+      //    badge never drops back to the slider's figure or blinks while NR is on (Stuart: "it must stay as long as NR is on")
+      if (!Number.isFinite(live)) return;
       const pct = Math.round(nrPercentOfStrength(live));
       if (shown < 0 || Math.abs(pct - shown) >= 5) { shown = pct; pend = -1; setTefNrShown(pct); return; }
       if (pct === shown) { pend = -1; return; }
@@ -2529,6 +2531,11 @@ export default function TunerScreen({ route, navigation }: Props) {
         onZoomSweep={onZoomKeySweep}
         meterLabel={st ? `${Math.round(st.sig)} dBf` : ''}
         dspNr={tefNrOn}
+        /* ★★★ 12-12 WITHOUT THIS THE BADGE NEVER SHOWS ON FM (Stuart on 627, both TEF kinds: "the NRxx indicator still isn't
+         *  there"; on his TEF it showed "for about a second"). ControlsBar hides NR/NB/AN on mode 'wfm' (the SDR screen's
+         *  broadcast-FM rule); this screen's mode is 'wfm' on FM — the badge lived only while the dial was still 0 Hz
+         *  (fmdxBandOf → MW → 'am'). Here NR is the listener's own choice and the web's TEF row shows it. */
+        dspOnBroadcastFm
         freqFormat={(hz) => (hz / 1e6).toFixed(3)}
         /* ★ The FM tuner screen's own fixed Nixie row: 3 tubes + bulb + 3, MHz (faceplates §7). */
         tubeLayout="fm"
