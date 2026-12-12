@@ -528,6 +528,8 @@ export interface SpectrumCallbacks {
   /** ★ V12 the full-capture row (SPWB, wfWide.ts): the WHOLE capture, coarse, while the view is narrower than it. */
   onWide?:   (row: WideRow) => void;
   onConfig?: (cfg: Config) => void;
+  /** ★ 12-12 the DAB gain's stage: 'settling' | 'set' | 'saved' | '' (left the block). */
+  onDabGain?: (stage: string, db: number) => void;
   /** Lightning for THIS listener: flashes/min (0 = nothing to say), and how long ago. */
   onLightning?: (ratePerMin: number, agoSecs: number) => void;
   /** ★★ V12 signal tags (vibe_varatag.h): what the server identified from a signal's shape — the raw message, checked by
@@ -1430,6 +1432,8 @@ export class SpectrumClient {
 
   private _handleMessage(msg: any) {
     if (msg.type === 'watch') { this.onWatchMsg(msg); return; }
+    // ★ 12-12 the DAB gain's stage (vibe_dab_agc_impl.inc dabGainStageSend): the signal line says when it is settling
+    if (msg.type === 'dabgain') { this.cb.onDabGain?.(String(msg.stage ?? ''), Number(msg.db)); return; }
     // ★★ V12 VFO A/B: every other inbound message speaks of VFO A (the server's config, the room's dial) — so while B
     //    is selected, A is swapped back into the live fields to receive it, and B returns after. The page is told to
     //    redraw once B is back (the callbacks inside ran with A's figures).

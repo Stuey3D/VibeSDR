@@ -2408,7 +2408,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       dxLogArmedKey = key; dxDialFetchedAt = 0; dxAlertFetchedAt = 0;   // ★ a new server / answer: its first fetch is due now
       dxLogSyncBtn();
     },   // ★★★ V12 the DX LOG key beside GALLERY
-    onSigTags: (msg: unknown) => { sigTagsReceived(msg); },   // ★★ V12 the VARA HF tag (identify only — vibe_varatag.h)
+    onSigTags: (msg: unknown) => { sigTagsReceived(msg); },
+    onDabGain: (stage: string, db: number) => { dabGain = { stage, db, at: performance.now() }; },   // ★ 12-12 the signal line's gain stage   // ★★ V12 the VARA HF tag (identify only — vibe_varatag.h)
     onSatLabels: (msg: unknown) => { satLabelsReceived(msg); },   // ★★ beta91 satellites in range, named on the waterfall
     onVoices: (d: unknown) => { voicesReceived(d); },   // ★★★ b101 the HF voice skimmer's list
     onDab: (d: DabState) => {
@@ -9486,6 +9487,17 @@ let dabState: DabState | null = null;
  *  reset in dabUiOff, so no verdict outlives the mode. Read by the card only while dabOn AND dabState. */
 const dabQualityMeter = new DabQualityMeter();
 let dabQuality: DabQuality | null = null;
+/* ★★ 12-12 THE GAIN'S STAGE IN THE SIGNAL LINE (Stuart: "a Gain Level Settling message" — the stutter while a block's gain
+ *  settles read as a fault). From the server's `dabgain` (vibe_dab_agc_impl.inc): "Setting the gain…" while it moves, then
+ *  "Gain set 1.4 dB" or "Saved gain 1.4 dB" (a block opened at its remembered gain) for a few seconds, then nothing. */
+let dabGain: { stage: string; db: number; at: number } = { stage: '', db: 0, at: 0 };
+function dabGainLine(): string {
+  const g = dabGain, fresh = performance.now() - g.at < 6000, db = Number.isFinite(g.db) ? g.db.toFixed(1) : '';
+  if (g.stage === 'settling') return 'Setting the gain…';
+  if (g.stage === 'set' && fresh) return `Gain set ${db} dB`;
+  if (g.stage === 'saved' && fresh) return `Saved gain ${db} dB`;
+  return '';
+}
 /** The FM pilot's last word (the `rds` message's `stereo`), kept so leaving DAB shows it again: the
  *  server only sends `rds` when something CHANGES, so the light cannot wait for the next one. */
 let rdsStereo = false;
@@ -14197,6 +14209,7 @@ function buildControls() {
     dabOn:         () => dabOn,
     // ★ Null between multiplexes (a retune sets dabState = null): the card then says it is searching.
     dabQuality:    () => (dabOn && dabState ? dabQuality : null),
+    dabGainLine:   () => (dabOn ? dabGainLine() : ''),
     // ★★ V12 DRM's meter: only in DRM, and null before the first report (the card then says it is searching)
     drmOn:         () => !!spec && spec.mode === 'drm' && !dabOn,
     drmQuality:    () => (spec && spec.mode === 'drm' && drmState ? drmQuality : null),

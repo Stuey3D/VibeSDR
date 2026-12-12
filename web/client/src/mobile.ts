@@ -122,6 +122,8 @@ export type MobileDeps = {
   dabOn: () => boolean;
   /** ★★★ The DAB reception verdict (src/utils/dabQuality.ts) — null before a multiplex's first report. */
   dabQuality?: () => DabQuality | null;
+  /** ★ 12-12 the DAB gain's stage for the signal line ("Setting the gain…"), '' when there is nothing to say. */
+  dabGainLine?: () => string;
   /** ★★★ V12 DRM's reception verdict (src/utils/drmQuality.ts): the same bar, in DRM — the decoder's verdict and its own
    *  SNR, never the passband's (which read 42 dB on a signal the decoder measured at 17–20). Absent on an older page. */
   drmOn?: () => boolean;
@@ -803,15 +805,18 @@ export function initMobileControls(deps: MobileDeps) {
     const tip = drm ? (q as DrmQuality).explain : SNR_TITLE;
     if (snrEl.title !== tip) snrEl.title = tip;
     // ★ Write on change: this runs on every spectrum frame, the verdict changes about once a second at most.
-    const key = `${drm ? 'drm' : 'dab'}|${q.level}|${q.label}|${q.advice}|${q.detail ?? ''}`;
+    // ★ 12-12 (Stuart): the gain's stage in the line's last slot — and that slot's " · " only when it has something to say
+    const det = [q.detail, drm ? '' : deps.dabGainLine?.() ?? ''].filter(Boolean).join(' · ');
+    const key = `${drm ? 'drm' : 'dab'}|${q.level}|${q.label}|${q.advice}|${det}`;
     if (key !== dabShown) {
       dabShown = key;
       bar.hidden = false;
       bar.dataset.level = String(q.level);
-      bar.title = [q.label, q.advice, q.detail].filter(Boolean).join(' · ') + (drm ? `\n\n${(q as DrmQuality).explain}` : '');
+      bar.title = [q.label, q.advice, det].filter(Boolean).join(' · ') + (drm ? `\n\n${(q as DrmQuality).explain}` : '');
       put($('mDabQLbl'), q.label);
       put($('mDabQAdv'), q.advice);
-      put($('mDabQDet'), q.detail ?? '');
+      put($('mDabQDet'), det);
+      { const box = $('mDabQDet').parentElement; if (box && box.hidden !== !det) box.hidden = !det; }
     }
     return true;
   }

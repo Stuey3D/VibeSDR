@@ -45,10 +45,34 @@ bool dabStdCapable() const {
     return ty == 5 || ty == 6;
 }
 
+/* ★★ 12-12 THE GAIN'S STAGE FOR THE SIGNAL LINE (Stuart: "a Gain Level Settling message" — the stutter while a block's gain
+ *  settles read as a fault). Sent to every listener on change only: {"type":"dabgain","stage":"settling"|"set"|"saved"|"",
+ *  "db":x}. "saved" = the block opened at its remembered gain and has not had to move; "set" = the climb has finished. */
+std::string dabGainStage_ = "-";
+int dabGainStageDb_ = -9999;
+double dabGainMoveT_ = -1e9;
+bool dabGainEnteredSaved_ = false;
+void dabGainStageSend(const char* st, int tenth) {
+    if (dabGainStage_ == st && dabGainStageDb_ == tenth) return;
+    dabGainStage_ = st; dabGainStageDb_ = tenth;
+    char b[120];
+    const int len = std::snprintf(b, sizeof b, "{\"type\":\"dabgain\",\"stage\":\"%s\",\"db\":%.1f}", st, tenth / 10.0);
+    std::vector<std::shared_ptr<net::Socket>> socks;
+    { std::lock_guard<std::mutex> lk(clientMtx); socks = allSpecClientsLocked(); }
+    for (auto& sk : socks) if (sk && sk->isOpen()) sendWs(sk, 0x1, (const uint8_t*)b, size_t(len));
+}
+void dabGainStageTick(double t) {
+    if (dabStdBlk_.load() < 0 || !g_dabMode.load(std::memory_order_relaxed)) { dabGainStageSend("", 0); return; }
+    const bool done = dabStdOwn_ && dabStd_.phase() == vibedabagc::DabClimb::Phase::Done && !dabStd_.cooling();
+    const char* st = t - dabGainMoveT_ < 3.0 ? "settling" : dabGainEnteredSaved_ ? "saved" : done ? "set" : "settling";
+    dabGainStageSend(st, lastGainTenthDb);
+}
+
 /** Write rung `idx` of dabStdGains_ (from `cur`) the way the satellite hold does — the VibeAGC state it resumes from, the AGC
  *  record, queueHwGain and the `ovl` announce — so the slider, the chip and the record show every move. */
 void dabStdWriteGain(int cur, int idx, int tgtIdx, const std::string& why) {
     const double t = nowSecs();
+    dabGainMoveT_ = t; dabGainEnteredSaved_ = false;   // ★ 12-12 the signal line: the gain is moving
     const int from = dabStdGains_[size_t(cur)], applied = dabStdGains_[size_t(idx)];
     {
         std::lock_guard<std::recursive_mutex> lk(modeMtx);
@@ -141,7 +165,8 @@ bool dabStdGain(int target) {
     const bool want = dabStdCapable() && g_dabMode.load(std::memory_order_relaxed)
                       && !g_dabWide.load(std::memory_order_relaxed) && !g_satGainOn.load(std::memory_order_relaxed);
     const int blk = g_dabChannel.load();
-    if (!want) { dabStdRelease("DAB is off or the radio cannot narrow its filter"); dabStdBlk_ = blk; return false; }
+    if (!want) { dabStdRelease("DAB is off or the radio cannot narrow its filter"); dabStdBlk_ = blk; if (dabGainStage_ != "") dabGainStageSend("", 0); return false; }
+    struct StageOnExit { decltype(this) s; double t; ~StageOnExit() { s->dabGainStageTick(t); } } stageOnExit{ this, t };   // ★ 12-12 every way out
     if (dabStdGains_.size() <= 1) dabStdGains_ = LocalSdrShim::instance().getTunerGains();
     const int n = int(dabStdGains_.size());
     if (n <= 1) return false;
@@ -163,6 +188,7 @@ bool dabStdGain(int target) {
              dabStdGains_[size_t(j)] / 10.0, it != dabStdBest_.end() ? "where it settled last time" : "no memory yet: a safe low-middle start",
              dabStdScanDwell() ? " (band scan: no climb in the dwell)" : "");
         if (j != cur) dabStdWriteGain(cur, j, tgtIdx, "DAB AGC: this block's own starting gain");
+        dabGainMoveT_ = it != dabStdBest_.end() ? -1e9 : t; dabGainEnteredSaved_ = it != dabStdBest_.end();   // ★ 12-12 opened at its saved gain
         dabStd_.hold(t);
         if (it != dabStdBest_.end()) dabStdSettle_.setStored(it->second);
         dabStdBlk_ = blk;
