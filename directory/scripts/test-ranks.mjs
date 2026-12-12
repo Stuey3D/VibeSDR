@@ -126,9 +126,9 @@ const env2 = { DB: { prepare: (sql) => ({ bind: (...x) => ({ first: async () => 
 const r503 = await R.serveRanks(new Request('https://x/api/ranks?call=G4ABC'), env2);
 ok(r503.status === 503 && r503.headers.get('retry-after') === '3600', 'before the first round: 503 with Retry-After');
 const wr = readFileSync(new URL('wrangler.jsonc', dir), 'utf8');
-ok(/"41 \* \* \* \*"/.test(wr) && /"(23 \*\/6 \* \* \*|8,23,38,53 \* \* \* \*)"/.test(wr), 'wrangler: the hourly rankings cron beside the satellite one');
+ok(/"30 \* \* \* \*"/.test(wr) && /"(23 \*\/6 \* \* \*|8,23,38,53 \* \* \* \*)"/.test(wr), 'wrangler: the hourly rankings cron beside the satellite one');
 const idx = readFileSync(new URL('src/index.js', dir), 'utf8');
-ok(/controller\.cron === '41 \* \* \* \*'/.test(idx) && /'\/api\/ranks'/.test(idx), 'index.js dispatches the cron and serves /api/ranks');
+ok(/controller\.cron === '30 \* \* \* \*'/.test(idx) && /'\/api\/ranks'/.test(idx), 'index.js dispatches the cron and serves /api/ranks');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -2209,9 +2209,9 @@ export default {
   /* ★★ V12 THE SATELLITE MIRROR (src/sats.js; wrangler.jsonc "triggers"): the only CelesTrak client in VibeSDR. Every
    *    VibeServer syncs GET /api/sats from here instead of asking CelesTrak. A round refuses itself inside its holds. */
   async scheduled(controller, env, ctx) {
-    // ★★ V12 beta90: two crons (wrangler.jsonc) — the hourly :41 one is the receiver rankings (src/ranks.js); the others are
+    // ★★ V12 beta90: two crons (wrangler.jsonc) — the hourly :30 one (12-12, was :41: PSK Reporter's top monitors update at :17) is the receiver rankings (src/ranks.js); the others are
     //    the satellite mirror's ticks. Each round also refuses itself when it ran too recently, whatever calls it.
-    if (controller && controller.cron === '41 * * * *') {
+    if (controller && controller.cron === '30 * * * *') {
       ctx.waitUntil((async () => {
         try { console.log(JSON.stringify({ ranks_round: await runRanks(env) })); }
         catch (e) { console.error('ranks round error', (e && e.stack) || String(e)); }
