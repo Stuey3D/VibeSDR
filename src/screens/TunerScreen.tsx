@@ -958,7 +958,8 @@ export default function TunerScreen({ route, navigation }: Props) {
     // FM-DX lock-screen card: neutral FM artwork + server name (the native side
     // also disables skip + owns reconnect for the shared tuner).
     VibePowerModule?.setInstanceName?.(instanceName ?? 'FM-DX');
-    (VibePowerModule as any)?.setArtwork?.('fmdx');
+    // ★★ 12-12 a VibeServer-hosted TEF carries the VIBESERVER mark (Stuart: the card showed FM-DX's) — FM-DX only for FM-DX
+    (VibePowerModule as any)?.setArtwork?.(vt ? 'vibeserver' : 'fmdx');
 
     return () => {
       destroyed.current = true;
