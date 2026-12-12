@@ -252,7 +252,9 @@ const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return n
   ok(sdr.includes('if (finger?.lift) { fineInd.release(); return; }') && sdr.includes('if (df.fine) fineInd.engage();'), 'SDR screen: the drum engages fine, its lift ends it');
   ok(sdr.includes('else if (fine) fineInd.engage(FINE_PULSE_HOLD_MS);'), 'SDR screen: a stick / wheel / MIDI / Shift fine step engages it (no release: a hold time)');
   const ts = rd('../src/screens/TunerScreen.tsx');
-  ok(ts.includes('fineStep={fineInd.on ? tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq))) || null : null}'), 'TEF screen: FINE ↔ the TEF’s finest step (FINE ↔ 10k on FM 100 kHz)');
+  // ★★ 12-12 the FINE key latched counts too (tefFineHz = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq))))
+  ok(ts.includes('const tefFineHz = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq)));')
+    && ts.includes('fineStep={fineInd.on || (fineOn && fineOffered) ? tefFineHz || null : null}'), 'TEF screen: FINE ↔ the TEF’s finest step (FINE ↔ 10k on FM 100 kHz), the drum or the FINE key');
   const dw = rd('../src/components/DrumWheel.tsx');
   ok(/if \(type === 'vfo'\) onDelta\(0, \{[^}]*lift: true \}\)/.test(dw), 'DrumWheel tells the tune drum’s screen when the finger lifts');
   const web = rd('../web/client/src/main.ts');

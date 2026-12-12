@@ -45,6 +45,7 @@ import { buildGlyphPath } from './DrumWheel';
 import { DomeKey, DomeIcon, DomeText, type IconStroke } from './DomeKey';
 import { WellFace } from './DrumWell';
 import DisplayFontText from './DisplayFontText';
+import { screenNavRef } from './ScreenNav';
 import { glowPaint, imageBuild, makeSprite, useSharedSprite } from './glowSprite';
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { useUiScale } from '../hooks/useUiScale';
@@ -373,19 +374,24 @@ export default function TunerKeys({
       {/* ── ★★ 12-11 FINE under the glyph / the A/B key: the tune keys step a tenth of the step while it is lit ── */}
       {fineKey && (() => {
         const gapX = L.leftX + L.keyW, gapW = L.rightX - gapX;
-        const kw = Math.max(26, Math.min(gapW - 6, s.r(44)));
+        // ★ 12-12 never wider than the gap (a narrow well — the Duo's front screen with REACH on): it never overlaps ‹ ›
+        const kw = Math.max(Math.min(26, gapW - 2), Math.min(gapW - 6, s.r(44)));
         const on = !!fine?.on;
         return (
           <View style={{ position: 'absolute', left: gapX + (gapW - kw) / 2, top: L.keyY + rowH + 4,
                          width: kw, height: rowH, opacity: dim }}>
-            <DomeKey height={rowH} radius={Math.min(TK_SLOT_R, rowH / 4)} style={{ width: kw }} disabled={disabled}
+            {/* ★★ 12-12 on the pad / keyboard highlight (ScreenNav), both screens — the ‹ › keys need none (< > tune) */}
+            <DomeKey ref={screenNavRef('fineKey', disabled ? undefined : fine!.onPress)}
+              height={rowH} radius={Math.min(TK_SLOT_R, rowH / 4)} style={{ width: kw }} disabled={disabled}
               onPress={fine!.onPress} hitSlop={{ top: 2, bottom: 6, left: 2, right: 2 }}
-              lightReach={lampOff ? 0 : keyLightReach(4)}
+              /* ★★ 12-12 (Stuart): OFF = an UNILLUMINATED key — its lamp dark, the legend the unlit-lamp ink; ON = it lights,
+                 in the deck's own lit colour and glow (the faceplate's — the listener's colours) */
+              lightReach={lampOff || !on ? 0 : keyLightReach(4)}
               accessibilityLabel={on ? 'Fine tuning, on' : 'Fine tuning'}
               accessibilityHint="The tune keys step a tenth of the step until a few seconds pass with no tuning">
               {() => (
                 <DisplayFontText keepColor
-                  style={{ color: on ? (fp.controls.hot ?? fp.controls.core) : G(0.6), fontSize: Math.max(8, Math.min(rowH * 0.5, s.r(11))),
+                  style={{ color: on && !lampOff ? (fp.controls.hot ?? fp.controls.core) : LAMP_OFF_INK, fontSize: Math.max(8, Math.min(rowH * 0.5, s.r(11))),
                            fontWeight: '700', letterSpacing: 0.5, includeFontPadding: false,
                            ...(on && lit ? { textShadowColor: fp.controls.glow, textShadowRadius: 5,
                                              textShadowOffset: { width: 0, height: 0 } } : null) }}>

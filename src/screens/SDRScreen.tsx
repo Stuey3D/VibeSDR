@@ -12345,7 +12345,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [markMove, stepTarget, fineArm, fineInd.engage, fineInd.release]);
   /** ★★ 12-11 FINE is offered only where the tune keys step a FREQUENCY (not DAB / ISM / BAND hops) and a tenth of the step is
    *  worth stepping (≥ 10 Hz) — no key that does nothing. */
-  const fineOffered = step >= 10 && !dabOn && !ismOn && !spotsBandOn;
+  const fineOffered = step >= 10 && !dabOn && !ismOn && !spotsBandOn && !adsbOn && !aisOn;   // ★★ 12-12 + ADS-B / AIS, as the web's fineOffered
   const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineArm(!(fineUntilRef.current > Date.now())) }), [fineOn, fineArm]);
   useEffect(() => { if (!fineOffered && fineUntilRef.current) fineArm(false); }, [fineOffered, fineArm]);
   // ★★ 12-11 SELECT on a pad = FINE (hardwareKeys addPadFineListener — an open guide still closes on it)
