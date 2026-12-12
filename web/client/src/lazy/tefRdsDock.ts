@@ -19,6 +19,10 @@ function swipe(e: HTMLElement, f: (dx: number) => void): void {
   e.addEventListener('pointerup', (ev) => { if (x0 === x0) f(ev.clientX - x0); x0 = NaN; });
 }
 
+/* ★★ 12-12 F: the RDS block with the SERVER row after it. Where the column is full (a phone's block filling down to the deck,
+ *  a desktop analyser already at its smallest) the block gives up the row's room — at most that, 60 px, the logo and
+ *  programme picture shrinking with it — so what fitted above the deck unscrolled still does */
+const F = '#tefView .tefRdsSec:has(+.tefSrv:not(:empty))';
 const STYLE = `#tefView .tefRdsDock{position:absolute;top:8px;left:0;bottom:8px;width:min(94%,820px);z-index:6}
 #tefView .tefRdsDock .hCard{height:100%;box-sizing:border-box;background:rgba(8,6,1,.95);cursor:default}
 #tefView .tefRdsDock .hBody{flex:1;min-width:0;display:flex;padding:4px 0}
@@ -30,23 +34,28 @@ const STYLE = `#tefView .tefRdsDock{position:absolute;top:8px;left:0;bottom:8px;
 #tefView .tefRdsDock .tefRdsSec .tefSide img.tefProg{width:100%;height:100%;max-height:none;object-fit:contain}
 #tefView .tefRdsDock .hTab{top:auto;bottom:0;height:60px;width:calc(50px + env(safe-area-inset-left,0px))}
 #tefView .tefRdsDock .hTab img{width:38px;background:#fff;padding:1px 2px;border-radius:2px}
-#tefView .tefRdsSec{position:relative}
-#tefView .tefSrv{position:absolute;left:0;bottom:0;z-index:6;width:max-content;box-sizing:border-box;padding:4px 8px;
-  border:1px solid var(--bar-border);border-radius:6px;background:rgba(8,6,1,.9);font:11px ui-monospace,monospace;color:var(--text-dim)}
-#tefView .tefRdsSec>.tefRds{padding-bottom:64px}
-@media (max-width:640px){#tefView .tefSrv{left:auto;right:0}#tefView .tefRdsSec>.tefRds{padding-bottom:0}}
+#tefView>.tefSrv{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;border-top:1px solid var(--bar-border);padding-top:6px;
+  font:11px ui-monospace,monospace;color:var(--text-dim)}
+#tefView>.tefSrv:empty{display:none}
+${F}{flex-shrink:1;min-height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) - 36px)}
+${F}>.tefLogo{max-height:calc(100% - 8px)}
+${F} .tefSide{align-self:stretch;min-height:0}
+${F} .tefSide>*{flex:0 1 auto;min-height:0}
+${F} .tefProgBox{display:flex}
+${F} img.tefProg{max-height:100%}
 #tefView .tefSrvDock{position:absolute;right:0;bottom:8px;z-index:6}
-#tefView .tefSrvDock .tefSrv{position:static;border:0;background:none;width:auto}
+#tefView .tefSrvDock .tefSrv{padding:4px 8px;font:11px ui-monospace,monospace;color:var(--text-dim)}
 #tefView .tefSrvDock .hTab{top:auto;bottom:0}
 #tefView .tefSrv #srvHealth{position:static}
 #tefView .tefSrv #srvHealth .hCard{transform:none;pointer-events:auto;border:0;background:none;padding:2px 0 0}
 #tefView .tefSrv #srvHealth .hTuck,#tefView .tefSrv #srvHealth .hTab{display:none}
-#tefView .tefSrv #rxTimeLeft{color:var(--btn-text);margin-top:4px;font-size:13px}`;
+#tefView .tefSrv #rxTimeLeft{color:var(--btn-text);font-size:13px}
+#tefView .tefSrvDock #rxTimeLeft{margin-top:4px}`;
 
 let dockEl: HTMLElement | null = null;
 
 /** Lay the TEF screen's cards out for this window: `short` = the RDS block in the side card and the server box bottom
- *  right over the dial; otherwise the block under the dial with the server box in its dead space. */
+ *  right over the dial; otherwise the block under the dial with the server box in the column right after it. */
 export function place(root: HTMLElement, sec: HTMLElement, short: boolean): void {
   if (!document.getElementById('tefDockStyle')) {
     const s = document.createElement('style'); s.id = 'tefDockStyle'; s.textContent = STYLE; document.head.appendChild(s);
@@ -55,7 +64,7 @@ export function place(root: HTMLElement, sec: HTMLElement, short: boolean): void
   serverBox();
   // ★ 12-10 (Stuart: "in a popout card") a short window: the SERVER box is a card on the bottom-right edge, opposite RDS
   if (short) into(srvDock ||= makeDock('tefSrvDock', false, 'server health', '<span class="hTabPlus" aria-hidden="true">+</span>'), root, srvBox!);
-  else { srvDock?.remove(); if (srvBox!.parentElement !== sec) sec.append(srvBox!); }
+  else { srvDock?.remove(); if (sec.nextElementSibling !== srvBox) sec.after(srvBox!); }
 }
 
 /** An edge dock (index.html .edgeDock look): `left` or the right edge, its card holding `body`'s contents, tucked to start. */
@@ -94,8 +103,11 @@ function undock(root: HTMLElement, sec: HTMLElement): void {
 }
 
 /* ★★ 12-10 THE SERVER BOX — the page's own health pill (#srvHealth, which main.ts redraws) and guaranteed-time line
- *  (#rxTimeLeft) LENT into a small box sized to what it holds (just the chips with no time limit) — desktop: bottom LEFT
- *  of the RDS block, under the rows (Stuart 12-10: the right covered the RadioDNS picture); phone portrait: under the art; they go home on release(). A pill drawn after the box exists (the
+ *  (#rxTimeLeft) LENT into a small SERVER section. ★★ 12-12 (Stuart, Safari ~1170 wide: it sat ON the PI cell — "treat the
+ *  server health as part of the RDS info like the app") it is no longer placed over the RDS block's grid at any width: it is
+ *  the view column's next row, in normal flow AFTER the RDS block (the app's TunerScreen SERVER section), one line of chips
+ *  and time — the analyser (desktop) or the block's fill (phone) gives up the room, nothing is covered. A short window
+ *  keeps its bottom-right card. They go home on release(). A pill drawn after the box exists (the
  *  first health message, or back from a map that borrowed it) lands on <body>: the observer lends it again. */
 let srvBox: HTMLElement | null = null, srvDock: HTMLElement | null = null, obs: MutationObserver | null = null;
 const home = new Map<HTMLElement, { p: Node | null; n: Node | null }>();
@@ -103,7 +115,8 @@ function lend(e: HTMLElement | null): void {
   if (!e || !srvBox || e.parentElement === srvBox) return;
   if (!home.has(e)) home.set(e, { p: e.parentNode, n: e.nextSibling });
   e.classList.remove('tucked');
-  srvBox.append(e);
+  // ★ 12-12 the chips first, then the time (the app's order) — whichever the page drew first
+  if (e.id === 'srvHealth') srvBox.prepend(e); else srvBox.append(e);
 }
 function lendAll(): void { lend(document.getElementById('srvHealth')); lend(document.getElementById('rxTimeLeft')); }
 function serverBox(): void {

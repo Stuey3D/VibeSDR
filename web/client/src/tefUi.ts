@@ -422,8 +422,8 @@ function fitAboveDeck() {
  *  The window decides, never the device: a taller window puts the block back under the dial. */
 const mqShort = typeof matchMedia === 'function' ? matchMedia('(max-height:500px) and (min-aspect-ratio:4/3)') : null;
 /* ★★ 12-10 (Stuart) and THE SERVER BOX: the health chips + the guaranteed time, which sat over the dial's top right (or
- *  under the view, unseen) — a small boxed SERVER section in the RDS block's dead space (desktop, phone portrait), bottom
- *  right opposite the RDS card on a short window. Both in the TEF-only chunk lazy/tefRdsDock.ts. */
+ *  under the view, unseen) — a SERVER row in normal flow right after the RDS block (desktop, phone portrait; 12-12 it had
+ *  sat over the block's PI cell), bottom right opposite the RDS card on a short window. Both in the TEF-only chunk lazy/tefRdsDock.ts. */
 const tefDock = lazyModule(() => import('./lazy/tefRdsDock'), "the TEF screen's cards");
 function placeRds() {
   if (root && ui) tefDock.need(placeRds)?.place(root, ui.rdsSec, !!mqShort?.matches);
