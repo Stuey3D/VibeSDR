@@ -198,7 +198,7 @@ int main() {
             DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 13.6; in.ber = 0.013; in.peakDbfs = pk;
             const auto o = c.tick(in); if (o.idx >= 0 && o.idx < idx) ++downs; if (o.idx >= 0) idx = o.idx;
         }
-        ok(downs == 0 && idx == 10, "peaks wandering -7.0 .. -5.8 dBFS with nothing on the rail: no step down (was 16.6 -> 14.4)");
+        ok(downs <= 1 && idx == 10, "peaks wandering -7.0 .. -5.8 dBFS with nothing on the rail: held at rung 10 (was 16.6 -> 14.4) — at most one MER trial down, undone");
         DabClimb h; h.reset(); h.hold(0); int hi = 10, hd = 0;
         for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = false; in.peakDbfs = -6.9; auto o = h.tick(in); if (o.idx >= 0 && o.idx < hi) ++hd; if (o.idx >= 0) hi = o.idx; }
         ok(hd == 0, "a held block before the lock at -6.9 dBFS: not trimmed (was 16.6 -> 12.5 pre-lock)");
@@ -219,6 +219,30 @@ int main() {
         DabClimb s; s.reset(); s.hold(0); int si = 10, sups = 0;
         for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = si; in.ceil = 28; in.locked = false; in.peakDbfs = -22; in.climbOk = false; auto o = s.tick(in); if (o.idx > si) ++sups; if (o.idx >= 0) si = o.idx; }
         ok(sups == 0, "not in the band scan's dwell");
+    }
+
+    std::printf("\n1c6. 12-12 MER-judged steps DOWN (12B: 16.6 dB, converter -4.5 dBFS, MER 9.4; 0.0 dB gave 24.5)\n");
+    {
+        // the tuner compresses before the converter: the peak barely moves, MER is best low (1 dB of MER a rung down, best at rung 2)
+        auto run = [](double (*merAt)(int), double peakAt10, int startIdx, std::vector<std::string>& L) {
+            DabClimb c; c.reset(); int idx = startIdx;
+            for (double t = 0; t < 200; t += 0.5) {
+                DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = merAt(idx); in.ber = 0.001;
+                in.peakDbfs = peakAt10 + 0.2 * (idx - 10);
+                const auto o = c.tick(in); if (!o.log.empty()) L.push_back(o.log); if (o.idx >= 0) idx = o.idx;
+            }
+            return idx;
+        };
+        std::vector<std::string> L;
+        const int a = run([](int i) { return 24.5 - 1.0 * std::abs(i - 2) * 1.0; }, -4.5, 10, L);
+        if (std::getenv("V")) for (auto& l : L) std::printf("      %s\n", l.c_str());
+        ok(a == 2, "MER best at rung 2, the converter saying nothing: stepped DOWN on trial to rung 2 and held");
+        std::vector<std::string> M;
+        const int g = run([](int i) { return 26.0 + 0.0 * i; }, -7.0, 10, M);
+        ok(g >= 10, "MER 26 at the headroom limit: no step down (only under 20 dB MER)");
+        std::vector<std::string> N;
+        const int f = run([](int i) { return 12.0 + 0.0 * i; }, -7.5, 10, N);
+        ok(f == 10, "MER 12 that a step down does not improve: one trial, back, held");
     }
 
     std::printf("\n1d. A block is entered at its own gain, held until the lock; only a settled gain is remembered\n");

@@ -62,6 +62,7 @@ public:
      *  and gives a 4 dB band between "climb no further" (−8) and "too hot" (−4). The rail still steps down at once. */
     static constexpr double kPreHotDbfs = -4.0;
     static constexpr double kPreStepS = 0.5;
+    static constexpr double kDescendMer = 20.0;      ///< ★ 12-12 under this at the headroom limit: try a rung down (MER-judged)
     static constexpr double kPreQuietDbfs = -16.0;   ///< ★ 12-12 before the lock, under this = room to climb
     static constexpr double kPreQuietAfterS = 3.0;   ///< ★ 12-12 …after this long without a lock
     static constexpr double kPreQuietStepS = 1.0;    ///< ★ 12-12 …a rung a second (a write + the one-second peak)
@@ -83,7 +84,7 @@ public:
     };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; prePeakNotOurs_ = false; prePeak_ = 0; trimming_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; prePeakNotOurs_ = false; prePeak_ = 0; trimming_ = false; descending_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
     /* ★★ A BLOCK IS ENTERED AT ITS OWN GAIN (Stuart 12-03: "if the gain holds steady rather than climb and drop then that slight
      *  drop should only be once" — 7D was entered at 32.8 dB left over from 9A). The shim writes the block's remembered gain (or
      *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
@@ -196,7 +197,18 @@ public:
             }
             remeasure_ = 0;
             merB_ = mer(); berB_ = berWhole() ? ber() : -1;
-            if (in.idx >= in.ceil || in.peakDbfs >= kPeakRoomDbfs || in.clipPct > 0) {
+            /* ★★★ 12-12 evening (Stuart, 12B on the Pi 500: 16.6 dB, converter −4.5 dBFS — under every peak line — and MER 9.4,
+             *  where 0.0 dB gave 24.5): the tuner's own stages overload BEFORE the converter, so its peak says nothing. Judged
+             *  by MER, as the climb is: at the headroom limit (or while already going down) with MER under kDescendMer, a rung
+             *  DOWN on trial, kept only if MER is clearly better (and BER no worse) — and on down while it keeps helping. */
+            if (in.idx > 0 && (descending_ || (merB_ < kDescendMer && in.idx < in.ceil && (in.peakDbfs >= kPeakRoomDbfs || in.clipPct > 0)))) {
+                descending_ = true;
+                from_ = in.idx; o.idx = in.idx - 1; ph_ = Phase::Trial; stepAt_ = in.t; startWindow(in.t);
+                std::snprintf(b, sizeof b, "step DOWN on trial (MER %.1f dB at the headroom limit) — before: BER %.2f %%, peak %.1f dBFS",
+                              merB_, berB_ >= 0 ? berB_ * 100 : -1.0, in.peakDbfs);
+                o.log = b; return o;
+            }
+            if (descending_ || in.idx >= in.ceil || in.peakDbfs >= kPeakRoomDbfs || in.clipPct > 0) {
                 ph_ = Phase::Done;
                 std::snprintf(b, sizeof b, "holding — MER %.1f dB, BER %.2f %%, peak %.1f dBFS%s", merB_, berB_ >= 0 ? berB_ * 100 : -1.0, in.peakDbfs,
                               in.idx >= in.ceil ? " (at the ceiling)" : " (no more headroom)");
@@ -217,12 +229,13 @@ public:
             if (!merOnly_ && !berBoth && ++remeasure_ <= kRemeasure) { startWindow(in.t); return o; }   // ★ re-measure, do not decide
             remeasure_ = 0;
             const double ma = mer(), ba = berBoth ? ber() : -1;
-            const bool keep = ma >= merB_ - kMerNoiseDb && (!berBoth || ba <= berB_ + kBerSlack);
+            const bool keep = descending_ ? ma > merB_ + kMerNoiseDb && (!berBoth || ba <= berB_ + kBerSlack)   // ★ 12-12 down: only if clearly better
+                                          : ma >= merB_ - kMerNoiseDb && (!berBoth || ba <= berB_ + kBerSlack);
             if (berBoth)
-                std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB, BER %.2f -> %.2f %%", keep ? "kept" : "worse: back, climb stopped",
+                std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB, BER %.2f -> %.2f %%", keep ? "kept" : descending_ ? "no better: back, held" : "worse: back, climb stopped",
                               merB_, ma, berB_ * 100, ba * 100);
             else
-                std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB (BER not valid: judged on MER alone)", keep ? "kept" : "worse: back, climb stopped",
+                std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB (BER not valid: judged on MER alone)", keep ? "kept" : descending_ ? "no better: back, held" : "worse: back, climb stopped",
                               merB_, ma);
             o.log = b;
             if (keep) { merB_ = ma; berB_ = ba; startWindow(in.t); ph_ = Phase::Base; best_ = in.idx; }
@@ -245,6 +258,7 @@ private:
     int n_ = 0, berN_ = 0, from_ = -1, best_ = -1, remeasure_ = 0;
     bool merOnly_ = false;
     bool pre_ = false, trimmed_ = false, cooling_ = false;
+    bool descending_ = false;   ///< ★ 12-12 MER-judged steps DOWN (the tuner overloads before the converter)
     bool peakNotOurs_ = false, prePeakNotOurs_ = false, trimming_ = false;   ///< ★ 12-12 prePeakNotOurs_: the same, before the lock
     double prePeak_ = 0;   ///< ★ 12-12 the peak did not follow a rung down: the peak rule stands aside (the rail still counts)
     double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9, coolPeak_ = 0;
