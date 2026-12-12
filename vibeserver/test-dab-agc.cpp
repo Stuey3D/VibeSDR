@@ -204,6 +204,23 @@ int main() {
         ok(hd == 0, "a held block before the lock at -6.9 dBFS: not trimmed (was 16.6 -> 12.5 pre-lock)");
     }
 
+    std::printf("\n1c5. 12-12 a quiet converter before the lock climbs (9B: 16.6 dB, peak -22 dBFS, held 15 s then a slow climb)\n");
+    {
+        DabClimb c; c.reset(); c.hold(0); int idx = 10; double firstUp = -1;
+        for (double t = 0; t < 20; t += 0.5) {
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = false; in.peakDbfs = -22.0 + 1.0 * (idx - 10);
+            const auto o = c.tick(in); if (o.idx > idx && firstUp < 0) firstUp = t; if (o.idx >= 0) idx = o.idx;
+        }
+        ok(firstUp >= 3.0 && firstUp <= 3.5, "no lock: the first rung up after 3 s, not 15");
+        ok(idx == 16, "…a rung a second until the peak reaches -16 dBFS (rung 16), then held");
+        DabClimb h; h.reset(); h.hold(0); int hi = 10, ups = 0;
+        for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = false; in.peakDbfs = t < 2.5 ? -3.0 : -22.0; auto o = h.tick(in); if (o.idx > hi) ++ups; if (o.idx >= 0) hi = o.idx; }
+        ok(ups == 0, "a block the trim cooled (hot at first) does not climb back before the lock");
+        DabClimb s; s.reset(); s.hold(0); int si = 10, sups = 0;
+        for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = si; in.ceil = 28; in.locked = false; in.peakDbfs = -22; in.climbOk = false; auto o = s.tick(in); if (o.idx > si) ++sups; if (o.idx >= 0) si = o.idx; }
+        ok(sups == 0, "not in the band scan's dwell");
+    }
+
     std::printf("\n1d. A block is entered at its own gain, held until the lock; only a settled gain is remembered\n");
     {
         // ★ safe low-middle start for a block with no memory (never the last block's)

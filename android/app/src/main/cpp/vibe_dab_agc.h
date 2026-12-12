@@ -62,6 +62,9 @@ public:
      *  and gives a 4 dB band between "climb no further" (−8) and "too hot" (−4). The rail still steps down at once. */
     static constexpr double kPreHotDbfs = -4.0;
     static constexpr double kPreStepS = 0.5;
+    static constexpr double kPreQuietDbfs = -16.0;   ///< ★ 12-12 before the lock, under this = room to climb
+    static constexpr double kPreQuietAfterS = 3.0;   ///< ★ 12-12 …after this long without a lock
+    static constexpr double kPreQuietStepS = 1.0;    ///< ★ 12-12 …a rung a second (a write + the one-second peak)
     static constexpr double kPeakWindowS = 1.6;   ///< ★ 12-12 the shim's one-second peak + the gain write landing: a fresh reading
     static constexpr double kFollowDb = 0.5;      ///< ★ 12-12 a rung down that moves the peak less than this did not move it
     static constexpr double kPreHoldS = 15.0;
@@ -154,6 +157,16 @@ public:
                 pre_ = true; trimmed_ = true; preStep_ = in.t; o.idx = in.idx - 1; lockSince_ = -1;   // ★ the lock's settle counts from the new gain
                 std::snprintf(b, sizeof b, "pre-lock hot: peak %.1f dBFS%s — one rung down (holding under %.0f dBFS until the lock)",
                               in.peakDbfs, in.clipPct >= 0.01 ? ", on the rail" : "", kPeakRoomDbfs);
+                o.log = b; return o;
+            }
+            /* ★★ 12-12 (Stuart, 9B at 16.6 dB with the converter at −22 dBFS: "it has plenty of room … or it is extremely
+             *  slowly"): held 15 s, then VibeAGC's slow acquisition. A QUIET converter before the lock now climbs a rung a
+             *  second after kPreQuietAfterS, while under kPreQuietDbfs and nothing on the rail, until a lock or the peak
+             *  reaches it — never on a block the trim has cooled (trimmed_), never in the band scan's dwell (climbOk). */
+            if (pre_ && !in.locked && !trimmed_ && in.climbOk && in.clipPct < 0.01 && in.peakDbfs < kPreQuietDbfs
+                && in.idx < in.ceil && in.t - preAt_ >= kPreQuietAfterS && in.t - preStep_ >= kPreQuietStepS) {
+                preStep_ = in.t; o.idx = in.idx + 1; lockSince_ = -1;
+                std::snprintf(b, sizeof b, "pre-lock: no lock and the converter quiet (peak %.1f dBFS) — one rung up", in.peakDbfs);
                 o.log = b; return o;
             }
             if (pre_ && !in.locked && in.t - preAt_ > kPreHoldS && in.t - preStep_ > kPreHoldS) {
