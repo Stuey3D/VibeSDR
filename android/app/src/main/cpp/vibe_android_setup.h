@@ -336,7 +336,7 @@ inline const std::vector<Control>& controlTable() {
         { "gainIfBw",                                    D_RTL,   P_ADV },
         { "allowPick allowLo allowHi blockPick blockLo blockHi", D_ANY, P_ADV },
         { "dabLandOn dabLandBlock dabLandStation adsbLandOn adsbKeep mapLandOn mapLandWhich mapModeList landKindPlain landKindDab landKindMap bgKindManual bgKindWhole bgModeList", D_RADIO, 0 },   // ★★★ beta96 the landing map; b96-bgsplit the landing choice + the background mode
-        { "fmDeemph fmStereo fmNr fmIms fmCeq fmAutoBw fmNb fmReturn fmRemember", D_RADIO, 0 },
+        { "fmDeemph fmStereo fmIms fmCeq fmAutoBw fmNb fmReturn fmRemember", D_RADIO, 0 },   // ★★★ 12-12 no fmNr: the owner's FM NR default is retired
         { "antRangePreset antFilterPreset antPortNames antRanges antFilters antAuto antAutoRows antReturn antHfDual antBlocks", D_ANY, 0 },   // ★ b101 the Antenna ports card (inside antennaPorts) + the per-aerial details blocks
           // ★ beta96 (Stuart 11-26): + the ROW containers — their generated inputs have no id, so androidKeeps read the container: without these ids the rows were hidden and "+ Add range / + Add filter" added rows nobody could see
         { "swYes swNo swBroker swUser swPass swLocked swAntennas", D_ANY, 0 },
@@ -631,7 +631,7 @@ inline std::string pageConfig(const std::string& raw) {
     // ── Broadcast FM defaults (FM_DEFAULTS in services/fmDefaults.ts) ──
     r.set("fmDeemph", J::num(numOr(S("fmDeemph"), -1)));
     r.set("fmStereo", J::boolean(boolOr(S("fmStereo"), true)));
-    r.set("fmNr", J::boolean(boolOr(S("fmNr"), false)));
+    r.set("fmNr", J::boolean(false));   // ★★★ 12-12 the owner's FM NR default is RETIRED (no listener key left to turn it off)
     r.set("fmIms", J::boolean(boolOr(S("fmIms"), true)));
     r.set("fmCeq", J::boolean(boolOr(S("fmCeq"), true)));
     r.set("fmAutoBw", J::boolean(boolOr(S("fmAutoBw"), true)));
@@ -968,7 +968,8 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
                 const int d = int(std::lround(v->n));
                 p.set("fmDeemph", J::num(d == 0 || d == 50 || d == 75 ? d : -1));
             }
-            for (const char* k : { "fmStereo", "fmNr", "fmIms", "fmCeq", "fmAutoBw", "fmNb", "fmRemember" }) flag(r, k, k);
+            for (const char* k : { "fmStereo", "fmIms", "fmCeq", "fmAutoBw", "fmNb", "fmRemember" }) flag(r, k, k);
+            p.set("fmNr", J::boolean(false));   // ★★★ 12-12 retired: a saved ON is written back OFF
         }
         // ── the aerial ──
         if (on("antRangePreset")) {

@@ -457,7 +457,7 @@ export interface SDRCallbacks {
   /** ★★ `autobw` is OPTIONAL and forwarded as undefined when the server did not state it — "no
    *  opinion" is not "off". The web client learned that the hard way: `!!msg.autobw` turned a
    *  missing field into a false one and pinned its AUTO BW button off for ever. */
-  onFmDsp?:     (s: { wsp: boolean; ims: boolean; ceq: boolean; nb: boolean;
+  onFmDsp?:     (s: { /** ★★★ 12-12 undefined = the server did not say (listenerDsp WspOffSwitch) */ wsp?: boolean; ims: boolean; ceq: boolean; nb: boolean;
                       autobw?: boolean; nbx?: boolean;
                       /** ★★ V12 the modes this server's AUTO (bandwidth) can act on, for THIS listener (bwAuto.ts).
                        *  [] from an older server — no AUTO key is drawn. */

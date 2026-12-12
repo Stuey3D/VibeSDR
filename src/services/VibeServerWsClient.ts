@@ -3488,7 +3488,8 @@ export abstract class VibeServerWsClient {
           }
         }
         this.callbacks.onFmDsp?.({
-          wsp: msg.wsp !== false, ims: msg.ims !== false,
+          wsp: typeof msg.wsp === 'boolean' ? msg.wsp : undefined,   // ★★★ 12-12 absent = not said: no FM 'NR' off-switch (WspOffSwitch)
+          ims: msg.ims !== false,
           ceq: msg.ceq !== false, nb: msg.nb !== false,
           autobw: typeof msg.autobw === 'boolean' ? msg.autobw : undefined,
           nbx: typeof msg.nbx === 'boolean' ? msg.nbx : undefined,

@@ -26,14 +26,15 @@ export function readFmDefaults(raw: string | null | undefined): FmDefaults {
   const d = Number(o.deemphUs);
   return {
     deemphUs: d === 0 || d === 50 || d === 75 ? d : -1,
-    stereo: b('stereo'), nr: b('nr'), ims: b('ims'), ceq: b('ceq'), autobw: b('autobw'), nb: b('nb'), remember: b('remember'),
+    // ★★★ 12-12 the owner's FM 'NR' default is RETIRED (no listener key left to turn it off) — a stored ON reads as OFF
+    stereo: b('stereo'), nr: false, ims: b('ims'), ceq: b('ceq'), autobw: b('autobw'), nb: b('nb'), remember: b('remember'),
   };
 }
 
 /** The engine config's keys (vibefm::fromJson reads exactly these). */
 export function fmDefaultsKeys(d: FmDefaults) {
   return {
-    fmDeemph: d.deemphUs, fmStereo: d.stereo, fmNr: d.nr, fmIms: d.ims, fmCeq: d.ceq,
+    fmDeemph: d.deemphUs, fmStereo: d.stereo, fmNr: false /* ★★★ 12-12 retired — always OFF */, fmIms: d.ims, fmCeq: d.ceq,
     fmAutoBw: d.autobw, fmNb: d.nb, fmRemember: d.remember,
   };
 }

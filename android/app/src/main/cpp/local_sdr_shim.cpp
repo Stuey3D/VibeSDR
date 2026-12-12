@@ -55871,6 +55871,12 @@ void LocalSdrShim::setVibeServerFmDefaults(const std::string& json) {
     vsMapFromConfigJson(json);   // ★★★ beta96 Android's landing map (see vsMapFromConfigJson) — before the unchanged-set return below
     vibefm::Defaults d;
     vibefm::fromJson(json, d);
+    /* ★★★ 12-12 THE OWNER'S FM 'NR' DEFAULT IS RETIRED (Stuart): the FM 'NR' (wsp: high-blend + high-cut) has no key in
+     *  the web's or the app's BROADCAST FM row any more (the NR slider runs G on FM stereo), so an owner's saved ON would
+     *  leave every listener with a treatment they cannot turn off. Read tolerantly (an old config still loads) and
+     *  treated as OFF. ★ Except THE HANDHELD (R36S): its owner IS its listener and its own audio menu still has the key —
+     *  its NR is the remembered choice of that one person (adoptAsDefaults, Stuart 11-12), not a default imposed on others. */
+    if (!LocalSdrShim::handheld()) d.nr = false;
     vibefm::State st;
     { std::lock_guard<std::mutex> lk(g_fmMtx);
       // ★ An UNCHANGED set is not a restart: re-reading the same config must not forget anybody's settings.

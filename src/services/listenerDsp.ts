@@ -125,6 +125,26 @@ export class FmMemory {
   }
 }
 
+/**
+ * ★★★ 12-12 THE FM 'NR' AS AN OFF-SWITCH ONLY (Stuart: "we need a way in the app to disable it on pre-v12 servers too, so
+ * if the server still reports the control then the button should appear in the app to deactivate it"). An older server
+ * (or one whose owner default still has it on) can run wsp for this listener with no key left to stop it. So the key is
+ * drawn ONLY while the server REPORTS it ON (`wsp: true`); off or absent = hidden, and it is never offered to turn ON.
+ * A press sends OFF and hides it; a report inside the 4 s hold may predate the press and is not believed. A report after
+ * it that still says ON (the server refused, e.g. the ask lock on a shared dial) shows it again — honestly.
+ * ★ On a shared dial it follows IMS / CEQ: the key is the room's there, behind the same ask gate (askWrap) — shown,
+ *   and the gate decides whether a press goes through.
+ */
+export class WspOffSwitch {
+  private pressAt = -Infinity;
+  /** Is the key drawn, given this report? (`reported` = hwinfo's wsp, undefined when the server did not say.) */
+  visible(reported: boolean | undefined, now: number): boolean {
+    return reported === true && now - this.pressAt >= FM_PAINT_HOLD_MS;
+  }
+  /** The listener pressed it: OFF is sent by the caller; hidden from now. */
+  press(now: number) { this.pressAt = now; }
+}
+
 /** The network servers' (Kiwi / UberSDR / OpenWebRX) client-side DSP — one remembered set for all of them. */
 export const NET_DSP_KEY = 'lsv_net_dsp';
 export interface NetDsp { nr: 'off' | 'nr'; nb: boolean; notch: boolean; kiwiSql: number; snrSql: number }

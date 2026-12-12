@@ -2886,13 +2886,16 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <div class="hint" id="fmDeemphHint"></div>
         <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px">
           <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmStereo"> <span>ST &mdash; stereo</span></label>
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmNr"> <span>NR &mdash; weak-signal noise treatment</span></label>
           <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmIms"> <span>IMS &mdash; multipath suppression</span></label>
           <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmCeq"> <span>CEQ &mdash; channel equaliser</span></label>
           <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmAutoBw"> <span>AUTO BW &mdash; automatic bandwidth</span></label>
           <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmNb"> <span>NB &mdash; noise blanker</span></label>
         </div>
-        <div class="hint">Out of the box everything is on except NR, which only helps a weak, hissy station.
+        <!-- ★★★ 12-12 NO NR DEFAULT (Stuart): the FM 'NR' (high-blend + high-cut) left the listener's row on 12-09 (web)
+             and 12-12 (app) — the NOISE REDUCTION slider runs G on FM stereo — so an owner's ON would have left every
+             listener with a treatment they cannot turn off. The server ignores a saved fmNr (local_sdr_shim.cpp
+             setVibeServerFmDefaults); this card no longer sends one. -->
+        <div class="hint">Out of the box everything is on.
           AUTO BW applies where listeners share one dial; on a locked range each listener's channel has its own width.</div>
         <div style="margin-top:12px">
           <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="fmPolicy" id="fmReturn">
@@ -5552,7 +5555,7 @@ function modeOffAncestor(tree, id, off) {
 }
 
 /* ★★ THE BROADCAST FM DEFAULTS CARD (vibe_fm_defaults.h). Absent keys show the server's own defaults — the same ones it
- *  runs with: de-emphasis by region, NR off, everything else on, RETURN. The note under the choice says exactly when
+ *  runs with: de-emphasis by region, everything on, RETURN. The note under the choice says exactly when
  *  "return" happens on THIS radio's sharing mode, because the answer differs (shared dial vs locked range). */
 function fmDefRender(r) {
   if (!$("fmDefCard")) return;
@@ -5563,7 +5566,6 @@ function fmDefRender(r) {
   const dv = [0, 50, 75].includes(Number(r.fmDeemph)) ? String(Number(r.fmDeemph)) : "-1";
   $("fmDeemph").value = dv;
   $("fmStereo").checked = r.fmStereo !== false;
-  $("fmNr").checked     = r.fmNr === true;
   $("fmIms").checked    = r.fmIms !== false;
   $("fmCeq").checked    = r.fmCeq !== false;
   $("fmAutoBw").checked = r.fmAutoBw !== false;
@@ -5592,7 +5594,7 @@ function fmDefCollect() {
   if (!$("fmDefCard") || $("fmDefCard").classList.contains("hide")) return {};   // ★ a hidden card sends nothing
   return {
     fmDeemph: Number($("fmDeemph").value),
-    fmStereo: $("fmStereo").checked, fmNr: $("fmNr").checked, fmIms: $("fmIms").checked,
+    fmStereo: $("fmStereo").checked, fmIms: $("fmIms").checked,
     fmCeq: $("fmCeq").checked, fmAutoBw: $("fmAutoBw").checked, fmNb: $("fmNb").checked,
     fmRemember: $("fmRemember").checked,
   };

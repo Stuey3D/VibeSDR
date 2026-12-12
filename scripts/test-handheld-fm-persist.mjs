@@ -157,7 +157,7 @@ try {
   const cfg = path.join(SD, 'config.json');
   fs.writeFileSync(cfg, JSON.stringify({ configured: true, fullMode: true, sharing: 'public', port: await freePort(), locator: 'IO92nh',
     radios: [{ serial: 'fake', driver: 'rtlsdr', enabled: true, configured: true, freq: FM, demodMode: 'wfm', landingFreq: FM,
-               users: 5, fmNr: true, fmRemember: true }] }));
+               users: 5, fmNr: true, fmCeq: false, fmRemember: true }] }));   // ★★★ 12-12 fmNr: an OLD config's — now ignored on a server
   const startSrv = async () => {
     port = await freePort();
     const log = fs.openSync(path.join(SD, 'server.log'), 'a');
@@ -173,25 +173,26 @@ try {
   const before = fs.readFileSync(cfg);
   const A = await listener('SA');
   s = await A.fresh();
-  ok(s.wsp === true, `the owner's NR ON reaches the first listener (wsp=${s.wsp})`);
-  A.send({ type: 'wsp', on: false });
+  ok(s.ceq === false, `the owner's CEQ OFF reaches the first listener (ceq=${s.ceq})`);
+  ok(s.wsp === false, `★★★ 12-12 an old config's NR ON is IGNORED on a server — no listener key left to turn it off (wsp=${s.wsp})`);
+  A.send({ type: 'ceq', on: true });
   await sleep(800);
-  ok((await A.fresh()).wsp === false, 'a listener turns NR off');
+  ok((await A.fresh()).ceq === true, 'a listener turns CEQ on');
   A.end();
   await sleep(1500);
   const B = await listener('SB');
   s = await B.fresh();
-  ok(s.wsp === false, `REMEMBER: the next listener of the same run inherits NR off (wsp=${s.wsp})`);
+  ok(s.ceq === true, `REMEMBER: the next listener of the same run inherits CEQ on (ceq=${s.ceq})`);
   B.end();
   await sleep(2500);   // ★ longer than the config watcher's tick: anything that was going to write has written
   ok(Buffer.compare(before, fs.readFileSync(cfg)) === 0, 'config.json is byte-identical — no listener\'s change in the owner\'s config');
-  ok(JSON.parse(fs.readFileSync(cfg, 'utf8')).radios[0].fmNr === true, '…the owner\'s fmNr is still true');
+  ok(JSON.parse(fs.readFileSync(cfg, 'utf8')).radios[0].fmNr === true, '…the owner\'s saved fmNr is left as it was (tolerated, ignored)');
   ok(!/Broadcast FM row kept/.test(fs.readFileSync(path.join(SD, 'server.log'), 'utf8')), '…and the handheld rule never ran');
   await stopSrv('SIGKILL');
   await startSrv();
   const C = await listener('SC');
   s = await C.fresh();
-  ok(s.wsp === true, `after a restart the server begins from the owner's defaults again: NR ON (wsp=${s.wsp})`);
+  ok(s.ceq === false && s.wsp === false, `after a restart the server begins from the owner's defaults again: CEQ OFF, NR still ignored (${row(s)})`);
   C.end();
   await stopSrv();
 } catch (e) {

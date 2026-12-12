@@ -42,7 +42,9 @@ namespace vibefm {
 struct State {
     double deemphTau = 50e-6;
     bool stereo = true;
-    bool nr     = false;   // the Broadcast FM NR (weak-signal processing: high-blend + high-cut) — `wsp` on the wire
+    bool nr     = false;   // the Broadcast FM NR (weak-signal processing: high-blend + high-cut) — `wsp` on the wire.
+                           // ★★★ 12-12 no longer an OWNER default on a server (setVibeServerFmDefaults forces it off) — only the
+                           //     handheld keeps it (its owner is its listener). Still a per-listener switch on the wire.
     bool ims    = true;
     bool ceq    = true;
     bool autobw = true;    // WFM's TEF-style AUTO BW (shared pipeline only — not offered per listener)

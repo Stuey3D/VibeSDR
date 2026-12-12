@@ -8,7 +8,8 @@
 //
 // What this pins (the rules are vibe_fm_defaults.h; the pure logic is vibeserver/test-fm-defaults.cpp):
 //   1. a FRESH server: NR is OFF, everything else ON, de-emphasis 50 µs (Region 1 locator).
-//   2. owner-set defaults reach a new listener (NR ON, CEQ OFF, 75 µs).
+//   2. owner-set defaults reach a new listener (CEQ OFF, 75 µs) — ★★★ 12-12 a saved fmNr ON is IGNORED (NR stays OFF:
+//      the FM 'NR' has no listener key any more, so an owner's ON would be a treatment nobody can turn off).
 //   3. RETURN, shared dial: a listener turns CEQ off; a JOINER sees CEQ off (the dial is the dial — never reset
 //      under someone); after both leave, the NEXT listener gets CEQ back ON; the first listener RELOADING (same
 //      session) gets their own CEQ OFF back.
@@ -31,7 +32,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
 if (!BIN || !fs.existsSync(BIN)) { console.log('   not run — set VIBESERVER_BIN to a vibeserver built from this tree'); process.exit(3); }
-const BROWSER = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+// ★★★ NEVER headless Edge (it blocks Stuart's own Edge) — Playwright's Chromium shell by default; EDGE= still overrides
+const PW_SHELL = path.join(os.homedir(), 'Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
+const BROWSER = process.env.EDGE || PW_SHELL;
 let pass = 0, fail = 0;
 const ok = (c, what) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,7 +121,7 @@ try {
   console.log('0. the setup page card: drawn, filled from the radio, and saved back with the fm* keys');
   { const src = fs.readFileSync(path.join(root, 'android/app/src/main/cpp/vibe_setup_page.h'), 'utf8');
     const html = src.split('R"HTML(')[1].split(')HTML"')[0];
-    const ids = ['fmDefCard', 'fmDeemph', 'fmStereo', 'fmNr', 'fmIms', 'fmCeq', 'fmAutoBw', 'fmNb', 'fmReturn', 'fmRemember', 'fmPolicyHint'];
+    const ids = ['fmDefCard', 'fmDeemph', 'fmStereo', 'fmIms', 'fmCeq', 'fmAutoBw', 'fmNb', 'fmReturn', 'fmRemember', 'fmPolicyHint'];
     ok(ids.every((i) => html.includes(`id="${i}"`)), 'every control of the card is in the markup');
     ok(/\.\.\.fmDefCollect\(\)/.test(html) && /fmDefRender\(r\)/.test(html), 'collectRadio saves it and fill() paints it');
     // ★ The card's own three functions, run against a fake DOM: what the owner sees for a radio, and what is posted.
@@ -131,12 +134,14 @@ try {
     const run = new Function('$', 'radio', 'modeBlockSet', `${fn('fmDefRender')}\n${fn('fmDefHints')}\n${fn('fmDefCollect')}\nreturn { fmDefRender, fmDefCollect };`);
     const api = run((i) => els[i], () => R, () => new Set(String(R.blockedModes || '').split(',').filter(Boolean)));
     R = { driver: 'rtlsdr', mode: 'single' }; api.fmDefRender(R);
-    ok(els.fmDeemph.value === '-1' && els.fmNr.checked === false && els.fmCeq.checked && els.fmAutoBw.checked && els.fmReturn.checked,
-       'a radio with nothing set shows the server\'s defaults: by region, NR off, the rest on, RETURN');
+    ok(!html.includes('id="fmNr"') && !/fmNr/.test(fn('fmDefRender') + fn('fmDefCollect')), '★★★ 12-12 no NR default on the card (Stuart)');
+    ok(els.fmDeemph.value === '-1' && els.fmCeq.checked && els.fmAutoBw.checked && els.fmReturn.checked,
+       'a radio with nothing set shows the server\'s defaults: by region, the rest on, RETURN');
+    ok(/Out of the box everything is on\./.test(html) && /can still change any\s+of these for themselves/.test(html), 'the hint stays true: every default shown is one a listener can change');
     ok(/nobody else is listening/.test(els.fmPolicyHint.textContent), 'RETURN on a shared dial says WHEN it returns');
-    els.fmNr.checked = true; els.fmCeq.checked = false; els.fmDeemph.value = '75'; els.fmRemember.checked = true; els.fmReturn.checked = false;
+    els.fmCeq.checked = false; els.fmDeemph.value = '75'; els.fmRemember.checked = true; els.fmReturn.checked = false;
     const out = api.fmDefCollect();
-    ok(out.fmNr === true && out.fmCeq === false && out.fmDeemph === 75 && out.fmRemember === true && out.fmStereo === true,
+    ok(!('fmNr' in out) && out.fmCeq === false && out.fmDeemph === 75 && out.fmRemember === true && out.fmStereo === true,
        'what the owner ticks is what is posted (' + JSON.stringify(out) + ')');
     R = { driver: 'icom' }; api.fmDefRender(R);
     ok(els.fmDefCard.classList.contains() && Object.keys(api.fmDefCollect()).length === 0, 'an Icom draws no card and posts nothing');
@@ -155,7 +160,7 @@ try {
   console.log('2. owner-set defaults reach a new listener');
   { const S = await server('owner', { users: 1, fmNr: true, fmCeq: false, fmDeemph: 75 });
     const A = await listener(S.port, sid(2)); const h = await fresh(A);
-    ok(h.wsp === true && h.ceq === false, `NR ON and CEQ OFF as the owner set (wsp=${h.wsp}, ceq=${h.ceq})`);
+    ok(h.wsp === false && h.ceq === false, `an old config's NR ON is ignored (wsp=${h.wsp}); CEQ OFF as the owner set (ceq=${h.ceq})`);
     ok(Math.abs(h.deemph - 75e-6) < 1e-9, `de-emphasis 75 µs as set (${h.deemph})`);
     A.close(); await S.stop(); }
 
@@ -205,7 +210,7 @@ try {
     A.close(); B.close(); await S.stop(); }
 
   console.log('7. the web page does not re-assert a remembered CEQ OFF / NR ON');
-  if (!fs.existsSync(BROWSER)) console.log('   (no Edge at ' + BROWSER + ' — not run)');
+  if (!fs.existsSync(BROWSER)) console.log('   (no browser at ' + BROWSER + ' — not run)');
   else {
     const S = await server('web', { users: 5 });
     const cdp = await freePort();

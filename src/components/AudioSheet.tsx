@@ -747,6 +747,8 @@ export interface AudioSheetProps {
   //     for daily use (asked for by TGCFabian via the FM-DX community).
   // ★ Absent handlers = a backend without them (Kiwi, OWRX, FM-DX): the rows simply do not draw,
   //   rather than offering controls that cannot work.
+  /** ★★★ 12-12 the FM 'NR' (wsp) OFF-SWITCH: present only while the server reports it ON (SDRScreen, WspOffSwitch). */
+  onFmWspOff?: () => void;
   fmIms?: boolean;  onFmIms?: (on: boolean) => void;
   fmAutoBw?: boolean;  onFmAutoBw?: (on: boolean) => void;
   /** ★★ V12 `amSyncLine` = what the AM family's carrier lock and auto bandwidth are doing (amSyncReadout), or empty. */
@@ -794,7 +796,7 @@ export default function AudioSheet({
   binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
-  fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
+  onFmWspOff, fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
   rawAudio = false, onRawAudio, iq = null, onIqOut, iqLocal = false,
   onOwrxSquelch, onOwrxSquelchAuto, onOwrxNr, owrxDspDefaults, visualGain = 0,
   serverDspEnabled = false, serverDspFilter = '', serverDspParams = {},
@@ -1486,7 +1488,7 @@ export default function AudioSheet({
               receiver is doing about a difficult FM signal. Compact labels — the phone has no room
               for four full-width rows, and a DXer reading them knows the initials.
               ★★★ 12-12 no NR key here any more: the NOISE REDUCTION slider runs G on FM stereo. */}
-          {(onFmIms || onFmCeq || onFmNb || onFmAutoBw) && (
+          {(onFmWspOff || onFmIms || onFmCeq || onFmNb || onFmAutoBw) && (
             <View style={[st.bwRow, askDim]}>
               {/* ★★ "BROADCAST FM", not "FM DSP" — and the row label is load-bearing. This sheet
                   ALREADY has NR and NB buttons a few rows up, and those are the app's OWN
@@ -1502,7 +1504,9 @@ export default function AudioSheet({
               <NavRow><View style={st.keyWrapEnd}>
               {([
                 /* ★★★ 12-12 'NR' (wsp: the server's high-blend + high-cut) REMOVED, as from the web on 12-09 — the NR
-                 *  slider above runs G on FM stereo (Stuart 12-12). */
+                 *  slider above runs G on FM stereo (Stuart 12-12). Drawn ONLY as an off-switch, lit, while a server (an older
+                 *  one, or an owner default) reports it ON — so nobody is left with it running and no key to stop it. */
+                { l: 'NR',  on: true,            cb: onFmWspOff ? () => onFmWspOff() : undefined },
                 { l: 'IMS', on: fmIms !== false, cb: onFmIms },
                 { l: 'CEQ', on: fmCeq !== false, cb: onFmCeq },
                 { l: 'NB',  on: fmNb !== false,  cb: onFmNb },

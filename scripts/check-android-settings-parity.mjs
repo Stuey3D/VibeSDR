@@ -150,7 +150,7 @@ const TABLE = [
   P(['newModesPolOn', 'newModesPolOff'], 'When an update adds new modes', 'blockedModes'),
   P(['dabLandOn', 'dabLandBlock', 'dabLandStation'], 'landingDabCh', 'landingDabChannel'),
   P(['landingFreq', 'demodMode'], 'WHERE LISTENERS START', { sent: 'centerFreq: landingHz', applied: 'setVibeServerLanding(centerFreq, mode)' }),
-  P(['fmDeemph', 'fmStereo', 'fmNr', 'fmIms', 'fmCeq', 'fmAutoBw', 'fmNb', 'fmReturn', 'fmRemember'], 'BROADCAST FM DEFAULTS', { sent: 'fmDefaultsKeys(cfg.fmDefaults', applied: 'setVibeServerFmDefaults(cfg.toString())' }),
+  P(['fmDeemph', 'fmStereo', 'fmIms', 'fmCeq', 'fmAutoBw', 'fmNb', 'fmReturn', 'fmRemember'], 'BROADCAST FM DEFAULTS', { sent: 'fmDefaultsKeys(cfg.fmDefaults', applied: 'setVibeServerFmDefaults(cfg.toString())' }),
   P(['sessionLimit', 'sessionLimitMode'], "key: 'timeLimit', title: secBody_vfoB ? 'Time limit and VFO A/B' : 'Time limit per listener'", 'sessionLimitSoft'),   // ★ b100 LISTENER OPTIONS
   P(['idleKick'], 'IDLE LISTENERS', 'idleKickMin'),
   P(['rawIqOn', 'rawIqLan', 'rawIqStreams', 'rawIqLocalOnly'], 'RAW IQ OUT', 'rawIqLanMaxHz'),

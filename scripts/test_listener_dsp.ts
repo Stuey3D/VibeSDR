@@ -9,7 +9,7 @@
 //
 // Run: npx tsx scripts/test_listener_dsp.ts
 import { readFileSync } from 'node:fs';
-import { FmMemory, fmAffectsOthers, noiseIsListeners, FM_KEYS, FM_BLOB, FM_WSP_BLOB, FM_PAINT_HOLD_MS, parseNetDsp, NET_DSP_DEFAULT,
+import { FmMemory, WspOffSwitch, fmAffectsOthers, noiseIsListeners, FM_KEYS, FM_BLOB, FM_WSP_BLOB, FM_PAINT_HOLD_MS, parseNetDsp, NET_DSP_DEFAULT,
          type FmKey, type FmReport, type DspOwnerCtx } from '../src/services/listenerDsp';
 
 let pass = 0, fail = 0;
@@ -157,11 +157,43 @@ ok(!fmAffectsOthers('nb', shOn) && fmAffectsOthers('nb', shOff), 'FM blanker: pe
   }
   // the screen: no NR key, no wsp press / restate, OFF only through the retire
   const sheet = src('src/components/AudioSheet.tsx');
-  ok(!/l: 'NR',\s+on: fmNr/.test(sheet) && !/\bonFmNr\b/.test(sheet), 'AudioSheet: the BCAST FM row has no NR key');
-  ok(!/\bonFmNr\b|setFmNr|press\('wsp'|noise:fmnr|r\.send\.wsp|wsp=\{/.test(scr0), 'SDRScreen: no FM NR control, press, restate or controller action');
-  ok(/if \(r\.wspOff\) c\?\.setWeakProc\?\.\(false\);/.test(scr0) && (scr0.match(/setWeakProc\?\.\(/g) ?? []).length === 1,
-     'SDRScreen: setWeakProc is sent only as the one-time OFF');
+  ok(!/l: 'NR',\s+on: fmNr/.test(sheet) && !/\bonFmNr\b/.test(sheet), 'AudioSheet: the BCAST FM row has no NR ON/OFF toggle');
+  ok(/l: 'NR',\s+on: true,\s+cb: onFmWspOff \? \(\) => onFmWspOff\(\) : undefined/.test(sheet),
+     'AudioSheet: NR appears only as a lit OFF-switch, and only when the screen passes one');
+  ok(!/\bonFmNr\b|setFmNr|press\('wsp'|noise:fmnr|r\.send\.wsp|wsp=\{/.test(scr0), 'SDRScreen: no FM NR toggle, remembered press, restate or controller action');
+  const weak = scr0.match(/setWeakProc\?\.\([^)]*\)/g) ?? [];
+  ok(weak.length === 2 && weak.every((w) => w === 'setWeakProc?.(false)'), 'SDRScreen: wsp is only ever sent OFF (the retire + the off-switch) — never ON');
+  ok(/if \(r\.wspOff\) c\?\.setWeakProc\?\.\(false\);/.test(scr0), 'SDRScreen: the one-time retire is wired');
+  ok(/onFmWspOff=\{vibeFmDsp && !icom && fmReach && fmWspOn \? askWrap\(onFmWspOff\) : undefined\}/.test(scr0)
+     && /onFmIms=\{vibeFmDsp && !icom && fmReach \? askWrap\(onFmIms\)/.test(scr0),
+     'SDRScreen: the off-switch is drawn only while reported ON, behind the same ask gate as IMS / CEQ (shared dials)');
+  ok(/setFmWspOn\(wspSwRef\.current\.visible\(st\.wsp, Date\.now\(\)\)\)/.test(scr0), 'SDRScreen: every report decides the off-switch');
+  ok(/wsp: typeof msg\.wsp === 'boolean' \? msg\.wsp : undefined/.test(src('src/services/VibeServerWsClient.ts')),
+     'VibeServerWsClient: an absent wsp is "not said" (no key), no longer read as ON');
   ok(!/p\.wsp/.test(src('src/components/AdvRdsPanel.tsx')), 'Advanced RDS: no "bypassed" from a key that no longer exists');
+}
+
+// ── ★★★ 12-12 THE FM 'NR' OFF-SWITCH on servers that still run it (Stuart: "if the server still reports the control then
+//    the button should appear in the app to deactivate it") ──
+{
+  const HOLD = FM_PAINT_HOLD_MS;
+  for (const ctx of [{ sharedDial: false }, { sharedDial: true, sharedExtras: true }, { sharedDial: true, sharedExtras: false }] as DspOwnerCtx[]) {
+    const name = ctx.sharedDial ? `shared dial (extras ${ctx.sharedExtras})` : 'own VFO';
+    const sw = new WspOffSwitch();
+    const s = new FakeSession(ctx); s.fm.wsp = true;     // an older server / an owner default: ON for this listener
+    let t = 10_000;
+    ok(sw.visible(s.fm.wsp, t), `${name}: reported ON → the key is shown`);
+    // press → OFF sent (on a shared dial through the ask gate, like IMS / CEQ — the session counts it as room-wide)
+    sw.press(t); s.sendFm('wsp' as FmKey, false);
+    ok(s.fm.wsp === false, `${name}: the press sends OFF`);
+    ok(!sw.visible(true, t + 100), `${name}: a stale ON inside the hold does not bring it back`);
+    ok(!sw.visible(s.fm.wsp, t + HOLD + 1), `${name}: reported OFF → hidden`);
+    ok(ctx.sharedDial ? s.roomWide.includes('wsp') : s.roomWide.length === 0,
+       ctx.sharedDial ? `${name}: it is the room's — the press is the ask-gated kind (askWrap), as IMS / CEQ` : `${name}: the listener's own pipeline`);
+    ok(sw.visible(true, t + HOLD + 1), `${name}: still reported ON after the hold (refused) → shown again, honestly`);
+  }
+  const sw = new WspOffSwitch();
+  ok(!sw.visible(false, 1) && !sw.visible(undefined, 1), 'reported OFF or not reported (a newer server / no FM row): hidden — never offered to turn ON');
 }
 
 // ── the network servers' set ──

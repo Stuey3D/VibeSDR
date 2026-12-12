@@ -226,7 +226,7 @@ import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
 import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { NoiseRestater, type NoiseOpt } from '../services/noiseRestate';
-import { FmMemory, noiseIsListeners, NET_DSP_KEY, parseNetDsp, type FmKey } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
+import { FmMemory, WspOffSwitch, noiseIsListeners, NET_DSP_KEY, parseNetDsp, type FmKey } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -1635,7 +1635,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     does not draw at all. That is the AGENTS.md rule: a control that cannot work on this
   //     receiver should not be there, rather than sitting inert and making the FEATURE look broken.
   const [vibeFmDsp, setVibeFmDsp] = useState(false);
-  // ★★★ 12-12 the FM 'NR' key (wsp) is gone — the NR slider runs G on FM stereo (listenerDsp FmMemory.retireWsp)
+  // ★★★ 12-12 the FM 'NR' key (wsp) is gone — the NR slider runs G on FM stereo (listenerDsp FmMemory.retireWsp) —
+  //     EXCEPT as an OFF-SWITCH while a server (an older one, or an owner default) reports it ON (WspOffSwitch)
+  const [fmWspOn, setFmWspOn] = useState(false);
+  const wspSwRef = useRef(new WspOffSwitch());
   const [fmIms, setFmIms] = useState(true);
   // ★ Server-wide and DEFAULTS ON, matching the server's own default and the web client's button.
   const [fmAutoBw, setFmAutoBw] = useState(false);   // ★★ first paint only — the server reports the current mode's AUTO (off by default outside WFM)
@@ -2405,6 +2408,10 @@ export default function SDRScreen({ route, navigation }: Props) {
    *    told about one (AGENTS.md: a control that works on one radio must branch, not leak). */
   const aspWantModeRef = useRef<number | null>(null);
   const aspWantSent    = useRef(false);
+  /** ★★★ 12-12 the FM 'NR' OFF-SWITCH (listenerDsp WspOffSwitch): only ever sends OFF. */
+  const onFmWspOff = useCallback(() => {
+    wspSwRef.current.press(Date.now()); setFmWspOn(false); fmClient()?.setWeakProc?.(false);
+  }, [fmClient]);
   const onFmIms = useCallback((on: boolean) => {
     setFmIms(on); fmClient()?.setIms?.(on); fmMemRef.current.press('ims', on, Date.now());
   }, [fmClient]);
@@ -10141,6 +10148,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         setVibeFmDsp(true);
         // ★★★ 12-12 the report is PAINTED through the listener's memory (FmMemory) and the first one a connection
         //     re-states their choices — it no longer lands in the blob (fmRestateRef; listenerDsp.ts)
+        setFmWspOn(wspSwRef.current.visible(st.wsp, Date.now()));   // ★★★ 12-12 the FM 'NR' off-switch: only while reported ON
         fmLastRepRef.current = { wsp: st.wsp, ims: st.ims, ceq: st.ceq, nb: st.nb, autobw: st.autobw, sharedExtras: st.sharedExtras };
         fmRestateRef.current();
         // ★ Only when the server actually stated it — see the note on onFmDsp. A server that says
@@ -20505,6 +20513,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★ V12 11-30 none of the BROADCAST FM keys on a radio that cannot reach FM (the RX888's 0–32 MHz) — reachesFmBand */
         deemph={hwDeemph}   onDeemph={icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
         stereo={hwStereo}   onStereo={icom || !fmReach ? undefined : askWrap(onHwStereo)}
+        /* ★★★ 12-12 the FM 'NR' as an OFF-SWITCH only — drawn while the server reports it ON for us (an older server, an
+         *  owner default), behind the same ask gate as IMS / CEQ on a shared dial (listenerDsp WspOffSwitch) */
+        onFmWspOff={vibeFmDsp && !icom && fmReach && fmWspOn ? askWrap(onFmWspOff) : undefined}
         fmIms={fmIms} onFmIms={vibeFmDsp && !icom && fmReach ? askWrap(onFmIms) : undefined}
         fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom && fmReach ? askWrap(onAutoBwPress) : undefined}
         /* ★★ V12 the AM SYNC line — what the carrier lock and auto bandwidth are doing right now. Its switch MOVED to the

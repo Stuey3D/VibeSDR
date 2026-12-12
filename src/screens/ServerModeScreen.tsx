@@ -4673,7 +4673,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   75 µs in the Americas (ITU Region 2), 50 µs everywhere else — from the receiver's location.
                 </Text>
               )}
-              {([['stereo', 'ST — stereo'], ['nr', 'NR — weak-signal noise treatment'], ['ims', 'IMS — multipath suppression'],
+              {/* ★★★ 12-12 no NR default (Stuart): the FM 'NR' left the listener's row (the NR slider runs G on FM stereo), so an
+                  owner's ON would be a treatment listeners cannot turn off — the server ignores a saved one. */}
+              {([['stereo', 'ST — stereo'], ['ims', 'IMS — multipath suppression'],
                  ['ceq', 'CEQ — channel equaliser'], ['autobw', 'AUTO BW — automatic bandwidth'], ['nb', 'NB — noise blanker']] as const)
                 .map(([k, l]) => (
                 <View key={k} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
@@ -4682,8 +4684,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 </View>
               ))}
               <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
-                Out of the box everything is on except NR, which only helps a weak, hissy station. Listeners can still
-                change any of these for themselves.
+                Out of the box everything is on. Listeners can still change any of these for themselves.
               </Text>
               {([[false, 'Return to these defaults for each new listener'], [true, 'Remember the last listener\u2019s settings']] as const)
                 .map(([v, l]) => (
