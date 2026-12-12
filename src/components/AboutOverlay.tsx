@@ -50,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 12-12 tef-header: TunerScreen passes vfoFine (TunerKeys' FINE under the glyph) + steps tunerFineStep while latched;
+  //    the key is unlit when off (LAMP_OFF_INK, no light) on both decks, on the pad highlight (ScreenNav 'fineKey').
+  { v: 'V12 (experimental)', detail: 'THE FINE KEY ON THE TEF AND FM-DX SCREENS. With the tune keys chosen (TUNE WITH in the menu), FINE now sits under the symbol between the \u2039 and \u203a keys, as on the waterfall screen and the web page: tap it and the keys step a tenth of the step, rounded to what the receiver tunes (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), until a few seconds pass with no tuning; the step button shows FINE and the fine step meanwhile. It is offered only where the step has a finer one. On every screen FINE now looks like an unlit key while it is off and lights up in your display colour while it is on, and a keyboard or game controller can reach it with the highlight. On the waterfall screen it is no longer offered on ADS-B or AIS, as on the web page.' },
   // ★★★ 12-12 tef-header (app only): TunerScreen's header row removed; DRUMS / KEYS + the tour → the cog's MENU (TefLookSheet:
   //    TUNE WITH at its top, REPLAY THE TOUR at its foot), VFO NEEDLE COLOUR leads its colours; the server's name heads the
   //    SERVERS chip's menu on EVERY screen (ServersChip — the waterfall screen too, Stuart-approved), ♥ was already there; the

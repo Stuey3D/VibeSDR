@@ -52,6 +52,16 @@ const ok = (name: string, cond: boolean, extra = '') => {
       && /setLookOpen\(false\); setTimeout\(\(\) => tunerTour\.restart\(\)/.test(scr));
     ok('menu: pad-navigable (usePanelNav)', /usePanelNav\(visible/.test(sheet) && /NavCtx\.Provider/.test(sheet));
     ok('dial: sized without the reclaimed header (it goes below the dial)', /fmdxLayout\(\s*scrollBox\.w - padL - padR,\s*sizeH - 14/.test(scr));
+    // ★★ 12-12 THE FINE KEY on the TEF screens (Stuart: "the Fine button is missing … between the tune buttons")
+    const keys = readFileSync(new URL('../src/components/TunerKeys.tsx', import.meta.url), 'utf8');
+    ok('fine key: passed where the step has a finer one', /vfoFine=\{fineOffered \? fineKey : null\}/.test(scr) && /const fineOffered = tefFineHz > 0;/.test(scr));
+    ok('fine key: latched, the keys step the fine step and re-arm', /if \(fs > 0\) fineArm\(true\);\s*const sHz = fs > 0 \? fs : step;/.test(scr));
+    ok('fine key: the step button shows FINE while latched', /fineStep=\{fineInd\.on \|\| \(fineOn && fineOffered\) \? tefFineHz \|\| null : null\}/.test(scr));
+    ok('fine key: unlit when off, lit when on', /color: on && !lampOff \? \(fp\.controls\.hot \?\? fp\.controls\.core\) : LAMP_OFF_INK/.test(keys)
+      && /lightReach=\{lampOff \|\| !on \? 0 : keyLightReach\(4\)\}/.test(keys));
+    ok('fine key: on the pad / keyboard highlight', /screenNavRef\('fineKey'/.test(keys));
+    ok('fine key: the radio glyph hides only for the A/B key', /\{!abKey && <Path path=\{glyphPath\}/.test(keys) && !/fineKey && !abKey \?/.test(keys));
+    ok('fine key: never wider than the gap', /Math\.max\(Math\.min\(26, gapW - 2\)/.test(keys));
     ok('listeners: the SHARED TUNER banner on both kinds (no vt gate)', /sharedDial=\{st && st\.users > 0 && !paused/.test(scr)); }
   ok('bars: floor = 10th percentile', barFloor([50, 1, 2, 3, 4, 5, 6, 7, 8, 9]) === 2);
 }
