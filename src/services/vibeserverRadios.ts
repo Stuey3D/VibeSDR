@@ -31,6 +31,9 @@ export interface VibeRadio {
   locked: boolean;
   /** The owner has restricted which frequencies may be tuned. */
   restricted: boolean;
+  /** ★★ 12-12 the radio's hardware serial, for THIS DEVICE's memory of where the listener left it (listenerPlace.ts —
+   *  hashed there, never put in a URL). Absent on an older server and on radios that have none. */
+  serial?: string;
   /** ★★★ THIS RADIO HAS A PIN OF ITS OWN — `pinLocked`, and NOT the `locked` above.
    *
    *  A machine may put ONE receiver behind a PIN while the rest stay open: a club lends a member
@@ -135,6 +138,7 @@ export async function fetchFrontDoor(
         users: num(x.users, 1),
         locked: x.locked === true,
         restricted: x.restricted === true,
+        serial: typeof x.serial === 'string' && x.serial ? x.serial.slice(0, 64) : undefined,
         // ★ An older door says nothing here; `=== true` makes that "open", never "locked".
         pinLocked: x.pinLocked === true,
         inUseElsewhere: x.inUseElsewhere === true,
@@ -165,6 +169,35 @@ export async function fetchFrontDoor(
     };
   } catch {
     return null;                             // offline, or not a VibeServer — same answer either way
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** ★★ 12-12 WHO THIS ADDRESS IS, when there is no door card to say it (listenerPlace.ts): a radio's own /r/<id>
+ *  answers /vibeserver/radios with `frontDoor:false` and itself in `radios` — its id and serial — and the machine's
+ *  name. A plain single-radio server answers `radios: []` (name only). Null = no answer: the caller keeps its old key. */
+export async function fetchRadioSelf(
+  baseUrl: string, timeoutMs = 1500,
+): Promise<{ serverName: string; radioId: string; serial: string } | null> {
+  const base = baseUrl.replace(/\/+$/, '');
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${base}/vibeserver/radios?proto=${APP_PROTO}`, { signal: ctrl.signal, cache: 'no-store' });
+    if (!r.ok) return null;
+    const j: any = await r.json();
+    const m = /\/r\/([^/]+)$/.exec(base);
+    const want = m ? decodeURIComponent(m[1]) : '';
+    const list: any[] = Array.isArray(j?.radios) ? j.radios.filter((x: any) => x && typeof x.id === 'string') : [];
+    const me = (want ? list.find((x) => x.id === want) : null) ?? (list.length === 1 ? list[0] : null);
+    return {
+      serverName: cleanText(j?.name) || '',
+      radioId: me ? String(me.id).slice(0, 64) : want,
+      serial: me && typeof me.serial === 'string' ? me.serial.slice(0, 64) : '',
+    };
+  } catch {
+    return null;
   } finally {
     clearTimeout(t);
   }

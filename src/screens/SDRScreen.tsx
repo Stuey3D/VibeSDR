@@ -351,9 +351,11 @@ import { vtsHex } from '../services/vtsLine';
 import { resolveStationLogo } from '../services/stationLogoCache';
 import { noteAudioPath, noteAudioEvent } from '../services/audioPathLog';
 import { fetchFrontDoor, radioBaseUrl, describeRadio,
-         isSharedDial,
+         isSharedDial, fetchRadioSelf,
          type VibeRadio, type VibeFrontDoor } from '../services/vibeserverRadios';
 import { tidyStationName } from '../services/stationLogo';
+import { radioIdentity, placeKey, parsePlace, placeReachable, sharedBeforeConnect, mayAssertOnConnect,
+         type ListenerPlace } from '../services/listenerPlace';   // ★★ 12-12 the listener's own place per radio
 import { isWholeProfileMode } from '../services/dataModes';
 import { EarOrder, INACTIVE_INTENSITY, otherVfo, vfoBNeedle, VFO_B_AUTO, vfoATune, DoorSeq, decStartVfo, decTagFor, abOfferNow, nrStrengthOfLevel, nrLevelOfReport, type VfoABInfo, type VfoId } from '../services/vfoAB';
 import { BinauralTracker, binauralModeOk, binauralStereoHint, BIN_STEREO_LOCKED, BIN_STEREO_MONO, BIN_STEREO_UNKNOWN,
@@ -965,7 +967,8 @@ export default function SDRScreen({ route, navigation }: Props) {
             radios: [{
               id: '', label: instanceName || 'Receiver', driver: '',
               users: occ.maxUsers && occ.maxUsers > 0 ? occ.maxUsers : 1,
-              locked: false, restricted: false,
+              // ★★ 12-12 the server's own window (rangeHi > 0): a locked range is individual VFOs, never "shared VFO"
+              locked: occ.locked === true, restricted: false,
               antenna: occ.antenna, antennaIcon: occ.antennaIcon,
             }],
             landingMessage: occ.landingMessage,
@@ -1694,6 +1697,13 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [nrAutoOffered, setNrAutoOffered] = useState(false);   // ★ hwinfo carries nrAuto: this server HAS Adaptive NR
   const nrSentRef = useRef(false);
   const nrRestoredRef = useRef(false);
+  /** ★★ 12-12 the restate was skipped because NR looked like the room's — see onSharedDial. */
+  const nrSkippedRef = useRef(false);
+  /** ★★★ 12-12 THE LISTENER'S NR LEVEL CHOICE — set by the slider and the restore, NEVER by a server's report (the
+   *  12-09 nrAuto rule, for the level). The reports painted hwNrLevel and the blob saved hwNrLevel, so ONE connection
+   *  where NR was not re-stated (the Air's locked RX888 misread as a shared dial) saved the server's "NR off" as the
+   *  choice, and every connect after restated off (Stuart 12-12: "it's forgetting my NR settings too"). null = never set. */
+  const nrLevelWantRef = useRef<number | null>(null);
   const nrPressAt = useRef(0);
   const nrReportRef = useRef<{ nr: boolean; nrStrength?: number; nrAuto?: boolean; notch?: boolean } | null>(null);
   const hwNrLevelRef = useRef(0);
@@ -1714,9 +1724,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     nrSentRef.current = true;
     // ★★ b102 never re-stated where they are the ROOM's: an older server's shared dial (no sharedExtras) ran one master NR /
     //    notch for every listener — the reports paint it there (onNrState), a press still sets it
-    if (!ownsNoise('nr')) return;
+    if (!ownsNoise('nr')) { nrSkippedRef.current = true; return; }   // ★★ 12-12 onSharedDial may hand it back
+    nrSkippedRef.current = false;
     const c = client.current as { setNrEnabled?: (on: boolean, strength?: number, auto?: boolean) => void; setNotch?: (on: boolean) => void } | null;
-    const lvl = hwNrLevelRef.current, st = nrStrengthOfLevel(lvl);
+    // ★★★ 12-12 the CHOICE, not what a report painted meanwhile (a late restate — onSharedDial — follows reports)
+    const lvl = nrLevelWantRef.current ?? hwNrLevelRef.current, st = nrStrengthOfLevel(lvl);
+    if (lvl !== hwNrLevelRef.current) { hwNrLevelRef.current = lvl; setHwNrLevel(lvl); }
     const hasAuto = rep.nrAuto !== undefined;
     const auto = hasAuto && (nrAutoWantRef.current ?? hwNrAutoRef.current) && lvl > 0;
     const nrDiffers = (lvl > 0) !== rep.nr
@@ -1937,6 +1950,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       //     once its report is in (restateNrRef) — the refs now, so a report that beat this restore is answered at once.
       { const au = prefs.nrAuto === true && nrLvl > 0;
         if (prefs.nrAuto !== undefined) nrAutoWantRef.current = prefs.nrAuto === true;
+        if (typeof prefs.nrLevel === 'number') nrLevelWantRef.current = nrLvl;   // ★★★ 12-12 a saved choice
         hwNrLevelRef.current = nrLvl; hwNotchRef.current = notch; hwNrAutoRef.current = au; setHwNrAuto(au);
         nrRestoredRef.current = true; restateNrRef.current(); }
       /* ★★★ A REMOTE SERVER'S HARDWARE IS NOT RESTORED FROM HERE AT ALL — not into the panel and
@@ -2090,7 +2104,7 @@ export default function SDRScreen({ route, navigation }: Props) {
        *     them off. The objection was never to remembering — it was to remembering in silence.
        *     ("with indication we can have persistant NR/NB/AN options".)
        *  ★ An Airspy owner reported the missing persistence the same day, from the other side. */
-      nrLevel: hwNrLevel, notch: hwNotch, nrAuto: nrAutoWantRef.current ?? hwNrAuto,   // ★★★ b101 Adaptive NR remembered too — ★★★ 12-09 the CHOICE, never a report
+      nrLevel: nrLevelWantRef.current ?? hwNrLevel, notch: notchWantRef.current ?? hwNotch, nrAuto: nrAutoWantRef.current ?? hwNrAuto,   // ★★★ b101 Adaptive NR remembered too — ★★★ 12-09 the CHOICE, never a report
       /* ★★★ AND THE AIRSPY'S GAIN MODE — see aspWantModeRef for the report. Written HERE, in the
        *  effect that fires on the state change, so the choice is on disk the moment it is made:
        *  there is no later event that would retry it, and the listener leaving for the server list
@@ -2543,6 +2557,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [LocalHw, hwClient]);
   const onLocalNR = useCallback((level: number) => {
     setHwNrLevel(level); nrPressAt.current = Date.now();   // ★★★ b101 the server's next reports may predate this
+    nrLevelWantRef.current = level;   // ★★★ 12-12 the choice — saved, and re-stated on every connect
     const rc = hwClient();
     /* ★★★ THE SLIDER TOPPED OUT EXACTLY AT THE BOUNDARY, so its whole travel sat in the half of the
      *     range that barely changes the sound — it behaved like an on/off switch (Stuart,
@@ -10357,6 +10372,19 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (destroyed.current) return;
         setTuneAssertNonce((n) => n + 1);
       },
+      /* ★★ 12-12 THE SERVER SAYS WHETHER THE DIAL IS SHARED (config.shared) — it overrides the guess made before the
+       *  socket opened. Where the guess was "shared" and the server says "your own VFO", the listener's remembered NR /
+       *  notch were skipped as the room's: state them now. (NB and ELECTRIC NOTCH follow on the next hwinfo.) */
+      onSharedDial: (shared: boolean) => {
+        if (destroyed.current || sharedDialKnownRef.current === shared) return;
+        sharedDialKnownRef.current = shared;
+        setSharedDialNow(shared);
+        if (!shared && nrSkippedRef.current) {
+          nrSkippedRef.current = false;
+          nrSentRef.current = false;
+          restateNrRef.current();
+        }
+      },
       onSaid: (from: number, id: string, msg?: Record<string, unknown>) => {
         if (destroyed.current) return;
         /* ★★★ A SHARED STATION IS THE SERVER'S LINE, drawn as the server named it (chatShare.ts):
@@ -11091,6 +11119,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // connecting (the hardcoded default landed on the 20m FT8 squeal every
     // launch). Falls back to the default tune on first visit / bad data.
     let cancelled = false;
+    let placeRanges: Array<[number, number]> | null = null;   // ★★ 12-12 what this radio reaches now (listenerPlace)
     const tuneKey = (isLocal ? `lsv_last_tune:${localDeviceKey}` : 'lsv_last_tune:' + baseUrl)
                   + radioKeySuffix;
     // ★★ V12: an adopted adapter is already connected and tuned — nothing to restore, nobody to ask (below).
@@ -11110,26 +11139,51 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  ★★ /vibeserver.json says `maxUsers`, and on a ONE-RADIO server more than one listener can
        *     only mean they share a dial. That is the whole test, and it is available before the
        *     first socket opens, which is when the decision has to be made.
-       *  ★ A LOCKED single-radio server (individual VFOs in a fixed window) would also be caught
-       *    here and lose its saved tune to the server's own landing spot. That is a small,
-       *    recoverable loss on a configuration nobody runs yet — where the cost the other way is
-       *    moving a room full of listeners off their station without being asked.
+       *  ✗ "A LOCKED single-radio server … would also be caught here … a configuration nobody runs
+       *    yet" — the M1 Air's RX888 runs exactly that, and lost its saved tune AND the listener's NR
+       *    to it (Stuart 12-12, build 632). The same JSON says the window (rangeHi), so a locked range
+       *    is no longer caught: listenerPlace.sharedBeforeConnect.
        */
       /* ★★ DECLARED OUT HERE BECAUSE IT IS READ OUT HERE. It was `const occ` INSIDE this if, while the
        *  assert-tune decision below reads it after the block closes — "Cannot find name 'occ'", a
        *  ReferenceError on the very path that decides whether we may retune a room full of listeners. Invisible
        *  because tsc was checking nothing at all (see tsconfig.json, 2026-09-20). */
-      let occ: { maxUsers: number } | null = null;
+      let occ: { maxUsers: number; locked?: boolean; range?: [number, number] } | null = null;
+      /* ★★ 12-12 WHO THIS RADIO IS, for the listener's place (listenerPlace.ts) — asked of the radio itself when the
+       *  door's card has not said (no door, the radio's own /r/<id>, or the invented door of one, whose id is ''). In
+       *  PARALLEL with the occupancy probe, under the same 1.5 s: it must not delay anybody's audio. */
+      const needSelf = isVibeServer && (!chosenRadio || (!chosenRadio.serial && !chosenRadio.id));
+      let self: { serverName: string; radioId: string; serial: string } | null = null;
       if (isVibeServer && !chosenRadio) {
         // ★ 1.5s, not the 2.5 default: this now sits IN FRONT of the first socket, and a server
         //   that is slow to answer a status probe must not delay somebody's audio. Unknown means
         //   "behave as before" — the saved tune is restored — because a receiver that says nothing
         //   about listener counts is almost certainly a private one.
-        occ = await fetchOccupancy(connectBase, 1500).catch(() => null);
-        sharedNoDoorRef.current = !!occ && occ.maxUsers > 1;
+        [occ, self] = await Promise.all([
+          fetchOccupancy(connectBase, 1500).catch(() => null),
+          needSelf ? fetchRadioSelf(connectBase, 1500).catch(() => null) : Promise.resolve(null),
+        ]);
+        /* ★★★ 12-12 A LOCKED WINDOW IS NOT A SHARED DIAL, however many may listen (listenerPlace.sharedBeforeConnect).
+         *  This was `maxUsers > 1` alone — the M1 Air's RX888 (0–32.4 MHz locked, 50 individual VFOs) read as shared:
+         *  its saved tune was dropped for the owner's landing (648 kHz, Radio Caroline) and the listener's NR was judged
+         *  the room's and never re-stated (Stuart, build 632). /vibeserver.json's rangeHi says the window. */
+        sharedNoDoorRef.current = sharedBeforeConnect(null, occ);
       } else {
+        if (needSelf) self = await fetchRadioSelf(connectBase, 1500).catch(() => null);
         sharedNoDoorRef.current = false;
       }
+      /* ★★ 12-12 THE PLACE IS KEPT PER RADIO IDENTITY, NEVER PER URL: a quick tunnel's address changes on every server
+       *  restart, and the same server is reached over the LAN or the tunnel. The old key for a VibeServer was
+       *  `lsv_last_tune:usb` + the /r/<id> suffix (isLocal), one slot for every door-less VibeServer and this phone's own
+       *  dongle; it is still READ once, as the migration. */
+      const ident = !isVibeServer ? null
+        : chosenRadio?.serial ? radioIdentity({ serial: chosenRadio.serial })
+        : chosenRadio?.id ? radioIdentity({ serverName: door?.name, radioId: chosenRadio.id })
+        : self ? radioIdentity(self) : null;
+      placeKeyRef.current = ident ? placeKey(ident) : null;
+      placeRanges = chosenRadio?.allowed?.length ? chosenRadio.allowed
+        : chosenRadio?.coverage?.length ? chosenRadio.coverage
+        : occ?.locked && occ.range ? [occ.range] : null;
       sharedDialKnownRef.current = sharedNoDoorRef.current || isSharedDial(chosenRadio);   // ★★ b102 noise options' owner
       if (!destroyed.current) setSharedDialNow(sharedNoDoorRef.current || isSharedDial(chosenRadio));
       /* ★★★ AND "I DO NOT KNOW" MUST NOT MEAN "GO AHEAD AND TUNE THE ROOM".
@@ -11174,11 +11228,11 @@ export default function SDRScreen({ route, navigation }: Props) {
        *    case keeps the careful answer below. */
       const ownLocalDongle = isLocal && !route.params.localHost;
       if (!destroyed.current) {
-        setAssertTuneOk(ownLocalDongle ? true
-          : chosenRadio ? !isSharedDial(chosenRadio)
-          : (!!occ && occ.maxUsers <= 1));
+        // ★★ 12-12 a locked window is the listener's own VFO too (listenerPlace.mayAssertOnConnect)
+        setAssertTuneOk(ownLocalDongle ? true : mayAssertOnConnect(chosenRadio, occ));
       }
-      let j = await AsyncStorage.getItem(tuneKey).catch(() => null);
+      let j = placeKeyRef.current ? await AsyncStorage.getItem(placeKeyRef.current).catch(() => null) : null;
+      if (j == null) j = await AsyncStorage.getItem(tuneKey).catch(() => null);
       // Migrate the pre-per-device global local key on first per-device connect.
       if (j == null && isLocal) j = await AsyncStorage.getItem('lsv_last_tune:local').catch(() => null);
       return j;
@@ -11201,6 +11255,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // data falls through to the default, and that case must still be allowed to take the
       // receiver's own landing spot. Precedence: saved tune > server default > ours.
       let restored = false;
+      let place: ListenerPlace | null = null;   // ★★ 12-12 the rest of the place — passband, step, view
       // ★★★ ON A SHARED DIAL, ARRIVING IS NOT TUNING. This radio has ONE VFO that every listener
       //     hears, so restoring "where I was last time" would drag the whole room to a station
       //     nobody asked for, the instant the app connected — and the people already there would
@@ -11215,6 +11270,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (j) {
         try {
           const p = JSON.parse(j) as { frequency?: unknown; mode?: unknown };
+          /* ★★ 12-12 CLAMPED TO WHAT THE RADIO REACHES NOW: the owner may have moved or narrowed the window since. Outside
+           *  it, nothing is restored and the server's landing stands (the config's own check is the second gate). */
+          if (typeof p.frequency === 'number' && !placeReachable(p.frequency, placeRanges)) throw new Error('outside');
           // MAX_HZ (30 MHz) is the HF ceiling for network SDRs, but local RTL-SDR
           // hardware tunes VHF/UHF — so an FM/airband/etc. last-tune would fail
           // the guard and silently reset to the default. Use a wide hardware bound
@@ -11224,6 +11282,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           if (typeof p.frequency === 'number' && p.frequency >= MIN_HZ && p.frequency <= hiHz) {
             f = Math.round(p.frequency);
             restored = true;
+            place = isVibeServer ? parsePlace(j) : null;
           }
           if (typeof p.mode === 'string' && p.mode in MODE_BANDWIDTHS) m = p.mode as SDRMode;
         } catch {}
@@ -11242,10 +11301,17 @@ export default function SDRScreen({ route, navigation }: Props) {
         const dm = route.params.initialMode;
         // A deep link is an EXPLICIT request for a frequency, so it outranks the receiver's default
         // as well as the saved tune — someone followed a link to hear a specific thing.
-        if (typeof df === 'number' && df >= MIN_HZ && df <= MAX_HZ) { f = Math.round(df); restored = true; }
+        if (typeof df === 'number' && df >= MIN_HZ && df <= MAX_HZ) { f = Math.round(df); restored = true; place = null; }   // ★ the link wins — nothing of the old place
         if (typeof dm === 'string' && dm in MODE_BANDWIDTHS) m = dm as SDRMode;
       }
-      const bw = modeDefaultPassband(m, f);   // ★ V12 FreeDV's side follows the dial (the client's connect() does the same)
+      if (place && place.mode && place.mode !== m) place = null;   // ★ a passband / step belongs to the mode it was set in
+      const bw: [number, number] | null = place?.bwLow !== undefined && place.bwHigh !== undefined
+        ? [place.bwLow, place.bwHigh]
+        : (modeDefaultPassband(m, f) ?? null);   // ★ V12 FreeDV's side follows the dial (the client's connect() does the same)
+      if (place) {
+        inner.setRestorePlace?.(place);   // ★★ 12-12 passband + view, applied by the first config on our own VFO only
+        if (place.step) setStep(place.step);
+      }
       setStatus((prev: SDRStatus) => ({
         ...prev, frequency: f, mode: m,
         ...(bw ? { bandwidthLow: bw[0], bandwidthHigh: bw[1] } : {}),
@@ -11301,6 +11367,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Persist the tune (debounced — the drum changes frequency rapidly) so the
   // next visit to this instance resumes where you left off.
   const lastTuneLoaded = useRef(false);
+  /** ★★ 12-12 the listener's place key for THIS radio (listenerPlace.ts) — null = no stable identity, the old key. */
+  const placeKeyRef = useRef<string | null>(null);
   /** ★ "This server shares one dial, and has no door to say so" — see the connect path. */
   const sharedNoDoorRef = useRef(false);
   /**
@@ -11502,15 +11570,31 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [connected, awaitingRadio]);
 
   // The tune not yet written, held so it can be flushed WITHOUT waiting out the debounce.
-  const pendingTune = useRef<{ key: string; frequency: number; mode: SDRMode } | null>(null);
-  const flushTune = useCallback(() => {
-    const p = pendingTune.current;
+  type PendingPlace = { key: string; frequency: number; mode: SDRMode; bwLow?: number; bwHigh?: number; step?: number; view?: boolean };
+  const pendingTune = useRef<PendingPlace | null>(null);
+  /** ★★ 12-12 the last place written — so leaving the screen writes the VIEW as it is then, even when the last change
+   *  was a zoom or a pan (which never schedules a save of its own). */
+  const lastPlaceRef = useRef<PendingPlace | null>(null);
+  const lastViewRef = useRef<{ key: string; viewCentre: number; binBandwidth: number } | null>(null);
+  const flushTune = useCallback((leaving?: boolean) => {
+    const p = pendingTune.current ?? (leaving ? lastPlaceRef.current : null);
     if (!p) return;
     pendingTune.current = null;
+    lastPlaceRef.current = p;
+    // ★★ 12-12 the listener's view on their own VFO (listenerPlace.ts), read NOW — a zoom has no save of its own.
+    const v = p.view ? client.current?.getView?.() : null;
+    if (v && v.centerHz > 0 && v.binBandwidth > 0) lastViewRef.current = { key: p.key, viewCentre: Math.round(v.centerHz), binBandwidth: v.binBandwidth };
+    const lv = p.view && lastViewRef.current?.key === p.key ? lastViewRef.current : null;   // ★ the client may be gone on the way out
+    const view = lv ? { viewCentre: lv.viewCentre, binBandwidth: lv.binBandwidth } : {};
     // `at` is for iCloud sync (newest wins per server). Readers ignore unknown
     // fields, so a blob written before sync existed simply has no timestamp.
-    AsyncStorage.setItem(p.key, JSON.stringify({ frequency: p.frequency, mode: p.mode, at: Date.now() }))
-      .catch(() => {});
+    AsyncStorage.setItem(p.key, JSON.stringify({
+      frequency: p.frequency, mode: p.mode,
+      ...(p.bwLow !== undefined && p.bwHigh !== undefined ? { bwLow: p.bwLow, bwHigh: p.bwHigh } : {}),
+      ...(p.step ? { step: p.step } : {}),
+      ...view,
+      at: Date.now(),
+    })).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -11521,13 +11605,18 @@ export default function SDRScreen({ route, navigation }: Props) {
     pendingTune.current = {
       // ★ Must match the READ above exactly — these two were already duplicated, which is how a
       //   save key and a restore key drift apart and the tune silently stops being remembered.
-      key: (isLocal ? `lsv_last_tune:${localDeviceKey}` : 'lsv_last_tune:' + baseUrl) + radioKeySuffix,
+      // ★★ 12-12 a VibeServer radio with a stable identity keeps its place under it (placeKeyRef — set by the connect)
+      key: placeKeyRef.current ?? ((isLocal ? `lsv_last_tune:${localDeviceKey}` : 'lsv_last_tune:' + baseUrl) + radioKeySuffix),
       frequency: status.frequency,
       mode: status.mode,
+      ...(placeKeyRef.current ? {
+        bwLow: status.bandwidthLow, bwHigh: status.bandwidthHigh, step: stepRef.current, view: true,
+      } : {}),
     };
     const t = setTimeout(flushTune, 1000);
     return () => clearTimeout(t);
-  }, [status.frequency, status.mode, baseUrl, isLocal, localDeviceKey, radioKeySuffix, flushTune]);
+  }, [status.frequency, status.mode, status.bandwidthLow, status.bandwidthHigh, step,
+      baseUrl, isLocal, localDeviceKey, radioKeySuffix, flushTune]);
 
   // ★ FLUSH ON THE WAY OUT. The debounce timer above is cleared by its own cleanup, so leaving the
   //   screen — or backgrounding the app — within 1s of a tune used to DISCARD it silently: you
@@ -11537,8 +11626,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   //   closing it again is a matter of seconds, so the window where the debounce loses your tune is
   //   the window people spend most of their time in.
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s: string) => { if (s !== 'active') flushTune(); });
-    return () => { sub.remove(); flushTune(); };   // cleanup order: this runs after the debounce's
+    const sub = AppState.addEventListener('change', (s: string) => { if (s !== 'active') flushTune(true); });
+    return () => { sub.remove(); flushTune(true); };   // cleanup order: this runs after the debounce's
   }, [flushTune]);
 
   /* ★★★ HAND THE SPECTRUM OVER TO NATIVE — and it must be callable from somewhere other than an

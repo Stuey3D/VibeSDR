@@ -253,6 +253,9 @@ export interface SDRBackend {
 
   getStatus(): SDRStatus;
   getView(): SDRStatus;
+  /** ★★ 12-12 VibeServer only: the passband + view the listener left on their own VFO, set before connect()
+   *  (listenerPlace.ts). Applied by the first config, never on a shared dial. */
+  setRestorePlace?(p: { bwLow?: number; bwHigh?: number; viewCentre?: number; binBandwidth?: number }): void;
 
   // Profiles — present only when caps.profiles (OWRX)
   getProfiles?(): ProfileInfo[];

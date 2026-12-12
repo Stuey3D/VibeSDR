@@ -376,6 +376,8 @@ export class VibeServerAdapter implements SDRBackend {
 
   getStatus(): SDRStatus { return this.client.getStatus(); }
   getView():   SDRStatus { return this.client.getView(); }
+  /** ★★ 12-12 the listener's remembered passband + view, before connect() — see VibeServerWsClient.setRestorePlace. */
+  setRestorePlace(p: { bwLow?: number; bwHigh?: number; viewCentre?: number; binBandwidth?: number }): void { this.client.setRestorePlace(p); }
 
   /** ★ The cast is CHECKED, not asserted away: makeClient above is the only thing that builds this
    *  adapter's client and it builds a VibeServerClient, so the narrowing is a fact about this
