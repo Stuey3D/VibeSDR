@@ -70,7 +70,8 @@ public:
     static constexpr double kDescendMer = 20.0;      ///< ★ 12-12 under this at the headroom limit: try a rung down (MER-judged)
     static constexpr double kPreQuietDbfs = -16.0;   ///< ★ 12-12 before the lock, under this = room to climb
     static constexpr double kPreQuietAfterS = 3.0;   ///< ★ 12-12 …after this long without a lock
-    static constexpr double kPreQuietStepS = 1.0;    ///< ★ 12-12 …a rung a second (a write + the one-second peak)
+    static constexpr double kPreQuietStepS = 1.0;
+    static constexpr double kMaxRungDb = 3.3;       ///< ★ 12-12 the R82xx's largest gain step: a quiet jump never overshoots    ///< ★ 12-12 …a rung a second (a write + the one-second peak)
     static constexpr double kPeakWindowS = 1.6;   ///< ★ 12-12 the shim's one-second peak + the gain write landing: a fresh reading
     static constexpr double kFollowDb = 0.5;      ///< ★ 12-12 a rung down that moves the peak less than this did not move it
     static constexpr double kPreHoldS = 15.0;
@@ -176,8 +177,12 @@ public:
              *  reaches it — never on a block the trim has cooled (trimmed_), never in the band scan's dwell (climbOk). */
             if (pre_ && !in.locked && !trimmed_ && in.climbOk && in.clipPct < 0.01 && in.peakDbfs < kPreQuietDbfs
                 && in.idx < in.ceil && in.t - preAt_ >= kPreQuietAfterS && in.t - preStep_ >= kPreQuietStepS) {
-                preStep_ = in.t; o.idx = in.idx + 1; lockSince_ = -1;
-                std::snprintf(b, sizeof b, "pre-lock: no lock and the converter quiet (peak %.1f dBFS) — one rung up", in.peakDbfs);
+                /* ★★ 12-12 (the V4 on 9A: −28 dBFS, a rung at a time, the FIC lock 42 s after the tune; AbracaDABra goes
+                 *  straight up and had half the FIBs): as many rungs as the room under kPreQuietDbfs + 2 allows at kMaxRungDb a
+                 *  rung (the R82xx steps are 0.4–3.3 dB — never past −14 dBFS), at least one. */
+                const int jump = std::max(1, std::min(in.ceil - in.idx, (int)std::floor((kPreQuietDbfs + 2.0 - in.peakDbfs) / kMaxRungDb)));
+                preStep_ = in.t; o.idx = in.idx + jump; lockSince_ = -1;
+                std::snprintf(b, sizeof b, "pre-lock: no lock and the converter quiet (peak %.1f dBFS) — %d rung%s up", in.peakDbfs, jump, jump > 1 ? "s" : "");
                 o.log = b; return o;
             }
             if (pre_ && !in.locked && in.t - preAt_ > kPreHoldS && in.t - preStep_ > kPreHoldS) {

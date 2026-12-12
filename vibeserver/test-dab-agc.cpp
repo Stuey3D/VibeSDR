@@ -221,6 +221,21 @@ int main() {
         ok(sups == 0, "not in the band scan's dwell");
     }
 
+    std::printf("\n1c7. 12-12 pre-lock QUIET JUMP (the V4 on 9A: −28 dBFS, 16.6 → 28.0 dB a rung at a time, FIC lock at 42 s)\n");
+    {
+        DabClimb c; c.hold(0); int idx = 10, firstJump = 0; double reachAt = -1; std::vector<std::string> L;
+        for (double t = 0; t < 30; t += 0.4) {
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = false; in.fib = 0; in.peakDbfs = -28.2 + 2.0 * (idx - 10);
+            const auto o = c.tick(in); if (!o.log.empty()) L.push_back(o.log);
+            if (o.idx >= 0) { if (!firstJump) firstJump = o.idx - idx; idx = o.idx; }
+            if (reachAt < 0 && -28.2 + 2.0 * (idx - 10) >= -16.5) reachAt = t;
+        }
+        if (std::getenv("V")) for (auto& l : L) std::printf("      %s\n", l.c_str());
+        ok(firstJump >= 3, "−28 dBFS before the lock: the first step is several rungs (room for 12 dB at ≤3.3 dB a rung)");
+        ok(reachAt >= 0 && reachAt < 8, "…the peak reaches the −16 room line within 8 s of the tune (was ~45 s)");
+        ok(-28.2 + 2.0 * (idx - 10) < -12.0, "…and never overshoots past −12 dBFS");
+    }
+
     std::printf("\n1c6. 12-12 MER-judged steps DOWN (12B: 16.6 dB, converter -4.5 dBFS, MER 9.4; 0.0 dB gave 24.5)\n");
     {
         // the tuner compresses before the converter: the peak barely moves, MER is best low (1 dB of MER a rung down, best at rung 2)
