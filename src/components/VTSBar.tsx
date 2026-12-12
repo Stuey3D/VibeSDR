@@ -14,7 +14,7 @@ import { LOGO_DECODE } from '../constants/logoDecode';
 import { TABLET_MIN_SIDE } from '../hooks/useUiScale';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { rotSlide, useRotateAway } from '../services/rotateReveal';
-import { useFaceplate, useFaceplateOnTrial } from '../contexts/FaceplateContext';
+import { useFaceplate, useFaceplateOnTrial, useMotionEffects } from '../contexts/FaceplateContext';
 import AnnunciatorLegend from './AnnunciatorLegend';
 import RdsMark from './RdsMark';
 import DabMark from './DabMark';
@@ -27,6 +27,7 @@ import {
   vfdStripText, VFD_PAUSE_MS, VFD_STEP_MS,
 } from '../constants/displayText';
 import { vtsIdText, vtsJoin, vtsLineSegments, vtsStationText, type VtsIdLabel } from '../services/vtsLine';
+import { vfdEllipsize, vtsTextOnly, VTS_PLAIN_CELL } from '../utils/vtsLayout';
 
 /* ★ The RDS mark is the vector mark (RdsMark, §7.1) in the strip's own colour. It replaced the fixed
  *  black-on-white `assets/rds-logo.png`, which a neon or VFD strip cannot carry. Never "ADVANCED". */
@@ -112,6 +113,8 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
   useFaceplateOnTrial();   // ★★★ the VFD strip is faceplate too (constants/faceplate.ts CRASH SAFETY)
   const fp = useFaceplate();
   const COL = fp.vts;
+  /** ★ REDUCE MOTION (the user's MOTION EFFECTS pick, else the OS switch): no marquee — the line ellipsizes in its window. */
+  const motion = useMotionEffects();
   const [shown, setShown] = useState<VtsNotifData | null>(null);
   const shownRef = useRef<VtsNotifData | null>(null);
   const fade    = useRef(new Animated.Value(0)).current;
@@ -239,6 +242,7 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
   useEffect(() => {
     // ★ A VFD strip never slides by pixels — VfdStrip steps whole cells (§7).
     if (COL.style === 'dot' || COL.style === 'seg') return;
+    if (!motion) { slide.setValue(0); return; }
     if (!shown || !areaW || !textW || textW <= areaW) return;
     const dist = textW - areaW;
     slide.setValue(0);
@@ -267,7 +271,7 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
   // ★ A held (live) notif restarts its scroll only when its TEXT changes — a new key carrying the
   //   same words (a logo arriving, a flag) must not throw the reader back to the start.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown?.hold ? lineKey(shown) : shown?.key, areaW, textW]);
+  }, [shown?.hold ? lineKey(shown) : shown?.key, areaW, textW, motion]);
 
   if (!shown) return null;
 
@@ -292,32 +296,24 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
   const vfdSeg = COL.style === 'seg';
   const cellW = vfd && cellPx && cellPx.style === COL.style && cellPx.px > 0 ? cellPx.px : (vfdSeg ? SEG_CELL : DOT_CELL);
   const vfdText = vfd ? vfdLineText(shown, COL.style as 'dot' | 'seg', freqLabel) : '';
-  const needW = vfd
-    ? (vfdSeg ? toSegRun(vfdText).cells.length : Array.from(vfdText).length) * cellW
-    : textW;
-  /* ★★ PORTRAIT WITH NO ROOM: THE STRIP IS THE RADIOTEXT AND NOTHING ELSE (Stuart, 2026-10-03: "in portrait when
-   *  there is no room we drop both sides and dedicate the VTS to radio text only, landscape gets the full whack").
-   *  Both side blocks (RDS/DAB mark, logo, flag · TP·TA·AF) go when the line would not fit beside them; a line that
-   *  does fit keeps them. Landscape never drops them.
-   *  ★ Decided against the width the line WOULD have with the sides (`withSides`), which does not move when they
-   *    hide — so hiding them cannot make them come back. The widths are their last measurement (a hidden block is
-   *    unmounted); +8 is the legends' own margins, which onLayout of the inner row does not include. */
+  /* ★★★ THE SIDES GO ONLY WHEN THE STRIP IS TOO NARROW — NEVER BECAUSE THE LINE IS LONG (Stuart, 12-12, Mac, a
+   *  ~590 pt strip on Horizon 104.7: "the scrolling should happen inside the RDS icon/flag and the TA TP AF icons, those
+   *  icons are only meant to go when the screen is too small to show them"). The layout is FIXED:
+   *    ◄ [RDS mark][flag] | text window | [TP TA AF] ►
+   *  and a line longer than the window scrolls IN it (VfdStrip steps, the plain strip slides).
+   *  ★★ The fault this replaces: the sides went when the LINE would not fit beside them (the line's width against the room) — so a long
+   *    RadioText dropped the RDS mark, flag and TP·TA·AF off a strip with plenty of room, a short one kept them, and the
+   *    window changed width with the words (restarting the scroll). And "a phone in portrait" was a window under 600 pt wide, which a
+   *    narrowed Mac window also is.
+   *  Now (utils/vtsLayout vtsTextOnly): the window beside the sides must hold VTS_MIN_CELLS (16) of the strip's own
+   *  cells, or the sides drop — that alone still drops them on every phone upright (Stuart 2026-10-03, "in portrait when
+   *  there is no room we drop both sides"). Hidden sides come back with 24 pt to spare (hysteresis, the 2026-10-13
+   *  Galaxy Tab A9 loop). The reserve is computed as laid out: mirrored to the wider block with TP·TA·AF; +8 is the
+   *  legends' own margins, which onLayout of the inner row does not include. The widths are their last measurement (a
+   *  hidden block is unmounted). */
   {
-    const portrait = winH > winW;
-    /* ★★★ THE ROOM THE SIDES REALLY TAKE (2026-10-13, Galaxy Tab A9 upright: the station logo FLASHED, and the strip's
-     *  re-layouts many times a second brought the whole screen down — "the VTS is bringing it down"). Not anchored (any
-     *  portrait window), both side blocks are MIRRORED to the wider one's width (centreSides, minWidth sideW) so the
-     *  text sits on the strip's centre. This summed them as they are — less room than the mirror takes — so with the
-     *  sides hidden the line "would fit", they came back, the real window was narrower, it no longer fitted, they went…
-     *  Now the reserve is computed as laid out, and they come back only with 24 pt to spare (hysteresis): a
-     *  measurement a few points out can never start the loop again. */
     const sidesW = shown.annunciators ? 2 * Math.max(leftW, rightW) + 8 : leftW;
-    const withSides = textOnly ? areaW - sidesW : areaW;
-    const slack = textOnly ? 24 : 4;
-    // ★ A phone in portrait never has the room (Stuart, 03:10: "in portrait drop the icons, centre justify and then
-    //   expand and scroll"), so there it is always the text alone — no sides popping in and out between messages.
-    //   A wider portrait window (iPad) keeps them while the line fits.
-    const want = portrait && (winW < 600 || (needW > 0 && withSides > 0 && needW > withSides - slack));
+    const want = vtsTextOnly(areaW, textOnly, sidesW, vfd ? cellW : VTS_PLAIN_CELL);
     if (want !== textOnly) setTextOnly(want);
   }
   /* ★★★ LANDSCAPE: THE TEXT RUNS FROM THE TUNE DRUM'S + TO THE ZOOM DRUM'S − (Stuart, 2026-10-03: "use the + of the
@@ -431,6 +427,7 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
           text={vfdText}
           cellW={cellW}
           loop={!!shown.hold}
+          still={!motion}
           restartKey={shown.hold ? lineKey(shown) : String(shown.key)}
           onPassMs={shown.hold ? undefined : onVfdPass} />
         </View>
@@ -449,6 +446,17 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
           from the current sizes. Overflow still fills the window and slides as before. */}
       <View style={[styles.nameArea, styles.nameWindow]}
         onLayout={(e: { nativeEvent: { layout: { width: number } } }) => setAreaW(e.nativeEvent.layout.width)}>
+      {/* ★ REDUCE MOTION: no slide — the line sits in the window, centred, its tail ellipsized. */}
+      {!motion ? (
+      <Text style={[styles.name, styles.nameStill, { color: nameCol, fontFamily: COL.font }]} numberOfLines={1} ellipsizeMode="tail">
+        {runs.map((r, i) => (
+          <Text key={i} style={r.kind === 'id' ? [styles.idRun, { color: COL.sub }] : r.kind === 'sep' ? { color: COL.sub } : undefined}>
+            {r.s}
+          </Text>
+        ))}
+        {shown.secondary ? <Text style={[styles.secondary, { color: COL.sub }]}>{'  │  ' + shown.secondary}</Text> : null}
+      </Text>
+      ) : (
       <ScrollView
         horizontal
         scrollEnabled={false}
@@ -467,6 +475,7 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
           </Text>
         </Animated.View>
       </ScrollView>
+      )}
       </View>
       </>)}
       {!!shown.offset && shown.tuneDir === 'right' && <Text style={[styles.offset, { color: COL.offset, fontFamily: offsetFont }]}>{offsetText}</Text>}
@@ -562,8 +571,10 @@ function vfdFont(seg: boolean) {
  * case with the units' case kept, over the ghost-dot grid (also stepped per whole cell — the brief
  * allows per-column, and one rule for both reads as one machine).
  */
-function VfdStrip({ style, rgb, core, glow, text, cellW, loop, restartKey, onPassMs }: {
+function VfdStrip({ style, rgb, core, glow, text, cellW, loop, restartKey, onPassMs, still }: {
   style: 'dot' | 'seg'; rgb: string; core: string; glow: string; text: string; cellW: number; loop: boolean; restartKey: string;
+  /** ★ Reduce Motion: never step — the window holds the line's start, ellipsized (vfdEllipsize). */
+  still?: boolean;
   /** A one-shot (timed) line: told how long one full pass takes here, pauses included. */
   onPassMs?: (ms: number) => void;
 }) {
@@ -575,7 +586,7 @@ function VfdStrip({ style, rgb, core, glow, text, cellW, loop, restartKey, onPas
   const [offset, setOffset] = useState(0);
   useEffect(() => {
     setOffset(0);
-    if (count <= n || n <= 0) return;
+    if (still || count <= n || n <= 0) return;
     if (!loop) onPassMs?.(VFD_PAUSE_MS + (count - n) * VFD_STEP_MS + VFD_PAUSE_MS);
     const t0 = Date.now();
     // Ticks faster than a step so each step lands on time; the offset only CHANGES by a whole
@@ -588,8 +599,8 @@ function VfdStrip({ style, rgb, core, glow, text, cellW, loop, restartKey, onPas
       if (AppState.currentState === 'active') setOffset(steppedOffset(Date.now() - t0, count, n, loop));
     }, VFD_STEP_MS / 3);
     return () => clearInterval(id);
-  }, [restartKey, count, n, loop]);
-  const win = cellWindow(run.cells, n, offset, seg ? '!' : ' ');
+  }, [restartKey, count, n, loop, still]);
+  const win = still && count > n ? vfdEllipsize(run.cells, n, seg) : cellWindow(run.cells, n, offset, seg ? '!' : ' ');
   const winText = win.join('');
   const left = cellWindowLeft(count, n);
   const shift = count <= n ? -left : Math.max(0, Math.min(offset, count - n));
@@ -768,6 +779,8 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     includeFontPadding: false,
   },
+  /** Reduce Motion's still line: never wider than the window, so numberOfLines + tail ellipsize it. */
+  nameStill: { maxWidth: '100%' },
   name: {
     fontSize: 16,
     letterSpacing: 0.5,
