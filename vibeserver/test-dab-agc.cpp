@@ -1,3 +1,4 @@
+#include <cmath>
 // ★★★ b101 THE RTL DAB AGC (vibe_dab_agc.h) — the standard for an RTL whose tuner can narrow its IF filter (Stuart 12-03).
 //   The climb (vibedabagc::DabClimb): one rung at a time while the converter has room, each judged on MER / BER, back and stop
 //   when worse; never on the rail, never past the owner's ceiling, nothing before a settled lock and a real BER; a hot converter
@@ -140,7 +141,7 @@ int main() {
             DabClimb c; c.reset(); int idx = 10; std::vector<std::pair<double,double>> hist;
             for (double t = 0; t < 40; t += 0.5) {
                 // ★ cool (−12) until the climb has engaged, as on the Pi 500 (it climbed, then the peak came); from 20 s: −5.9 at rung 10
-                const double inst = t < 20 ? -12.0 - 1.0 * (10 - idx) : (follows ? -5.9 + 1.0 * (idx - 10) : -5.9);
+                const double inst = t < 20 ? -12.0 - 1.0 * (10 - idx) : (follows ? -3.9 + 1.0 * (idx - 10) : -3.9);
                 hist.push_back({t, inst});
                 double held = -99; for (auto& h : hist) if (t - h.first < 1.0) held = std::max(held, h.second);
                 DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 10; in.locked = true; in.fib = 1; in.mer = 13.6; in.ber = 0.012; in.peakDbfs = held;   // ★ ceil: the climb tops out at rung 10
@@ -153,14 +154,14 @@ int main() {
         int a = -1, n = -1; std::vector<std::string> La, Ln;
         run(true, a, La);
         if (std::getenv("V")) { for (auto& l : La) std::printf("      A %s\n", l.c_str()); std::printf("      A idx %d\n", a); }
-        ok(a == 7, "a peak that follows (1 dB a rung, −5.9 at rung 10): down to rung 7 (−8.9 dBFS) — no overshoot past it on a stale reading");
+        ok(a == 5, "a peak that follows (1 dB a rung, −3.9 at rung 10): down to rung 5 (−8.9 dBFS) — no overshoot past it on a stale reading");
         run(false, n, Ln);
         if (std::getenv("V")) { for (auto& l : Ln) std::printf("      N %s\n", l.c_str()); std::printf("      N idx %d\n", n); }
         bool said = false; for (auto& l : Ln) said = said || l.find("did not come down") != std::string::npos;
-        ok(n == 9 && said, "a peak that does not follow (a −5.9 burst at every gain): ONE rung down, then held and said — not 16.6 → 8.7");
+        ok(n == 9 && said, "a peak that does not follow (a −3.9 burst at every gain): ONE rung down, then held and said — not 16.6 → 8.7");
         // the rail still wins
         DabClimb c; c.reset(); int idx = 10;
-        for (double t = 0; t < 4; t += 0.5) { DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 13; in.ber = 0.01; in.peakDbfs = -5.9; in.clipPct = t >= 2.5 ? 0.5 : 0; auto o = c.tick(in); if (o.idx >= 0) idx = o.idx; }
+        for (double t = 0; t < 4; t += 0.5) { DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 13; in.ber = 0.01; in.peakDbfs = -3.9; in.clipPct = t >= 2.5 ? 0.5 : 0; auto o = c.tick(in); if (o.idx >= 0) idx = o.idx; }
         ok(idx < 9, "…but samples on the rail still step it down, peak rule aside or not");
     }
 
@@ -169,7 +170,7 @@ int main() {
         auto run = [](bool follows, int& idxOut, std::vector<std::string>& L) {
             DabClimb c; c.reset(); c.hold(0); int idx = 10; std::vector<std::pair<double,double>> hist;
             for (double t = 0; t < 8; t += 0.5) {
-                const double inst = follows ? -6.6 + 1.0 * (idx - 10) : -6.6;
+                const double inst = follows ? -3.6 + 1.0 * (idx - 10) : -3.6;
                 hist.push_back({t, inst});
                 double held = -99; for (auto& h : hist) if (t - h.first < 1.0) held = std::max(held, h.second);
                 DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = false; in.peakDbfs = held;
@@ -182,11 +183,25 @@ int main() {
         int a = -1, n = -1; std::vector<std::string> La, Ln;
         run(true, a, La);
         if (std::getenv("V")) { for (auto& l : La) std::printf("      A %s\n", l.c_str()); std::printf("      A idx %d\n", a); }
-        ok(a == 8, "pre-lock, a peak that follows (1 dB a rung, -6.6 at rung 10): down to rung 8 (-8.6 dBFS) — no overshoot");
+        ok(a == 5, "pre-lock, a peak that follows (1 dB a rung, -3.6 at rung 10): down to rung 5 (-8.6 dBFS) — no overshoot");
         run(false, n, Ln);
         if (std::getenv("V")) { for (auto& l : Ln) std::printf("      N %s\n", l.c_str()); std::printf("      N idx %d\n", n); }
         bool said = false; for (auto& l : Ln) said = said || l.find("did not come down") != std::string::npos;
         ok(n == 9 && said, "pre-lock, a peak that does not follow: ONE rung down, then held and said");
+    }
+
+    std::printf("\n1c4. 12-12 the hot line is -4 dBFS: tonight's 10D (16.6 dB, MER 13.6, peaks -6.9 .. -5.8, nothing on the rail) stays put\n");
+    {
+        DabClimb c; c.reset(); int idx = 10; int downs = 0;
+        for (double t = 0; t < 60; t += 0.5) {
+            const double pk = -6.4 + 0.6 * std::sin(t * 0.7);   // a fading multiplex's one-second peak: -7.0 .. -5.8
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 13.6; in.ber = 0.013; in.peakDbfs = pk;
+            const auto o = c.tick(in); if (o.idx >= 0 && o.idx < idx) ++downs; if (o.idx >= 0) idx = o.idx;
+        }
+        ok(downs == 0 && idx == 10, "peaks wandering -7.0 .. -5.8 dBFS with nothing on the rail: no step down (was 16.6 -> 14.4)");
+        DabClimb h; h.reset(); h.hold(0); int hi = 10, hd = 0;
+        for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = false; in.peakDbfs = -6.9; auto o = h.tick(in); if (o.idx >= 0 && o.idx < hi) ++hd; if (o.idx >= 0) hi = o.idx; }
+        ok(hd == 0, "a held block before the lock at -6.9 dBFS: not trimmed (was 16.6 -> 12.5 pre-lock)");
     }
 
     std::printf("\n1d. A block is entered at its own gain, held until the lock; only a settled gain is remembered\n");
