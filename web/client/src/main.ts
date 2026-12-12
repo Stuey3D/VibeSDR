@@ -9474,6 +9474,8 @@ function syncStereoLight() {
 }
 /** performance.now() when the listener last picked a DAB service; 0 once it has been heard. */
 let dabPickedAt = 0;
+/** ★★ 12-12 the station picked by a click on this multiplex, and how many times it has been re-sent (see the re-pick below). */
+let dabPickSid = 0, dabRepicks = 0;
 /** The "tuning in" line for the picked station's live-text slot, '' once audio has arrived. */
 let dabWaiting = '';
 /** performance.now() of the last change in the reported hardware gain — the AGC is "settled" when
@@ -9836,11 +9838,20 @@ function dabRender() {
       const why = !gainSettled ? 'waiting for the gain to settle'
                 : !decoderFlowing ? 'waiting for the decoder to run clean'
                 : 'waiting for the audio to run clean';
+      /* ★★ 12-12 A PICK THAT NEVER STARTED (Stuart 12-12: Asian Network "sat waiting for audio to start for 20 seconds
+       *  before I clicked it again and it started straight away"; the server sent 16 s of silence on a clean lock). The
+       *  decoder has produced nothing 6 s after a click on this multiplex: send the same pick again, once — what the second
+       *  click did. Not while the gain settles (a weak or new multiplex), and never more than once per click. */
+      if (dabPickSid > 0 && dabRepicks === 0 && gainSettled && !decoderFlowing && secsSincePick >= 6) {
+        dabRepicks = 1;
+        console.info(`[DAB] no audio 6 s after picking ${dabPickSid.toString(16)} — asking again`);
+        spec?.dabService(dabPickSid);
+      }
       dabWaiting = secs < 30
         ? `Tuning in — ${why}… ${secs}s`
         : `Still tuning in (${secs}s) — ${why}; a weak multiplex can take a while and the decoder has not given up`;
     } else if (dabPickedAt > 0 && heard) {
-      dabPickedAt = 0;   // heard it — the line goes
+      dabPickedAt = 0; dabPickSid = 0;   // heard it — the line goes
     }
     if (ds) ds.textContent = !d.locked ? 'searching…' : d.services.length
       /* ★★★ NOT IN THE HEADER. The per-station "Tuning in — …" line above already says this, in
@@ -9892,7 +9903,7 @@ function dabRender() {
           : d.locked ? 'Reading the multiplex…' : 'Searching for a multiplex…'}</div>`
         + (unscannedLine ? `<div class="dabUnscanned" style="padding:0 14px 14px;opacity:.75;line-height:1.35">${escapeHtml(unscannedLine)}</div>` : '');
     for (const el of Array.from(st.querySelectorAll('.dabSvc')) as HTMLElement[])
-      el.onclick = () => { dabPickedAt = performance.now(); dabPcmRunStart = 0; dabPcmRoseAt = 0; audio?.holdHealing(6000); spec?.dabService(Number(el.dataset.sid)); dabRender(); };
+      el.onclick = () => { dabPickedAt = performance.now(); dabPcmRunStart = 0; dabPcmRoseAt = 0; dabPickSid = Number(el.dataset.sid); dabRepicks = 0; audio?.holdHealing(6000); spec?.dabService(dabPickSid); dabRender(); };
     // ★ A station row is a button (role + tabindex above), so a game controller's highlight and the Tab key land on it —
     //   they skipped the whole list (Stuart, 2026-10-18). Enter / Space pick it, as a click does.
     for (const el of Array.from(st.querySelectorAll('.dabSvc')) as HTMLElement[])

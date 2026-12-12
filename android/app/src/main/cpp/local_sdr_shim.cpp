@@ -23538,6 +23538,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (type == "dab_service") {
             double sidV = 0; jsonNum(msg, "sid", sidV);
             std::lock_guard<std::mutex> op(dabLrOpMtx_);
+            LOGI("[DAB-LR] pick %X [%s]", unsigned(sidV), sess.c_str());   // ★ 12-12 so a pick that never starts can be traced
             auto s = lrSess_.find(sess);
             if (s == lrSess_.end()) return false;   // ★ not in DAB here: the old path answers (it refuses in a locked range)
             auto mi = lrMux_.find(s->second);
@@ -30092,6 +30093,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         if (type == "dab_service") {
             double sid = 0; jsonNum(msg, "sid", sid);
+            LOGI("[DAB] pick %X (%s)", unsigned(sid), dabOwnOn() ? "own station" : "the radio's");   // ★ 12-12 so a pick that never starts can be traced
             /* ★★ V12 OWN STATION (docs/v12/DAB-OWN-STATION.md): with the feature on, a pick is THIS listener's — rules A–E in
              *  vibe_dab_own.h (a lone listener still moves the radio's own station, exactly as before). Off: the radio's. */
             if (!dabOwnPick(sock, uint32_t(sid))) g_dab.setService(uint32_t(sid));

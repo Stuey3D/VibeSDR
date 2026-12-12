@@ -40,6 +40,10 @@ const STYLE = `.dabSvc { flex-wrap: wrap; }
 .dabProg.open { grid-template-rows: 1fr; }
 .dabProg.now { transition: none; }
 .dabProgIn { overflow:hidden; min-height:0; min-width:0; }
+/* 12-12 closed = not painted: Safari let the scrolling text (its own layer) paint a sliver past the 0fr clip, thin lines
+   under the RadioText until the row opened (Stuart 12-12). Hidden once the close has finished sliding; shown at once. */
+.dabProg:not(.open) .dabProgIn { visibility:hidden; transition: visibility 0s .45s; }
+.dabProg.now:not(.open) .dabProgIn { transition: none; }
 .dabProgPic { overflow:hidden; border-radius:6px; width: min(100%, 240px); margin: 8px 0 2px; }
 .dabProgPic.none { display:none; }
 .dabProgPic img { display:block; width:100%; height:auto; max-height:180px; object-fit:contain;

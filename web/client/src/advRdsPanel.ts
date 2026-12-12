@@ -67,9 +67,32 @@ function progRow(dash: string) {
   const u = dabProgHttps(dabProgUrl(rdsProg?.img));
   if (u !== progUrl) {
     progUrl = u;
-    img.hidden = true;
-    if (u) { img.onload = () => { img.hidden = img.getAttribute('src') !== progUrl; }; img.onerror = () => { img.hidden = true; }; img.src = u; }
-    else img.removeAttribute('src');
+    /* ★★ 12-12 A FRESH ELEMENT PER PICTURE, collapsed until it has loaded. Re-using one <img> left Safari holding the old
+     *  picture's box — a picture-sized gap under the row after tuning to a station with no RadioVIS (Stuart 12-12: "looks
+     *  good … until you tune to a station without it and then you have a huge gap"). The old element goes, the new one
+     *  is display:none (inline, not only [hidden]) until its own load says it is the current picture. */
+    /*  ★★ NO FLAP (Stuart 12-12: "if a station has radiovis reserve the space but if not then close the gap"): a NEW
+     *  picture loads off to one side and takes the old one's place only once it has loaded — the space stays reserved
+     *  through the change. No picture at all (a station without RadioVIS, a new station, Classic FM's text-only VIS)
+     *  closes it at once. A picture that fails leaves whatever is showing (nothing → stays closed). */
+    const collapse = (el: HTMLImageElement) => {
+      const empty = el.cloneNode(false) as HTMLImageElement;
+      empty.removeAttribute('src'); empty.hidden = true; empty.style.display = 'none';
+      el.onload = el.onerror = null; el.replaceWith(empty);
+    };
+    if (!u) collapse(img);
+    else {
+      const fresh = img.cloneNode(false) as HTMLImageElement;
+      fresh.removeAttribute('src');
+      fresh.onload = () => {
+        const live = $<HTMLImageElement>('rxProgImg');
+        if (!live || progUrl !== u) return;   // tuned on while it loaded
+        fresh.hidden = false; fresh.style.display = '';
+        live.onload = live.onerror = null; live.replaceWith(fresh);
+      };
+      fresh.onerror = () => { /* keep what is showing */ };
+      fresh.src = u;
+    }
   }
 }
 
