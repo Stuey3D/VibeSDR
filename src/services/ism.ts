@@ -518,10 +518,19 @@ export function nextPressure(p: IsmUnits['pressure']): IsmUnits['pressure'] { re
  *  (every kind, then the two unit keys), then each device row (reveal-only: a row is read, not pressed — except a METER row, whose Enter opens its detail). `row` is the
  *  visual row the up/down arrows move between: 0 the header, 1 the chips, 2… the list. ◀ / ▶ are stops even at an end
  *  (pressing one there does nothing, as the touch key does), so the order never shifts under the highlight. */
-export type IsmNavKey = 'bands' | 'big' | 'map' | 'exit' | `k:${string}` | 'u:speed' | 'u:pressure' | `r:${number}` | `p:${number}`;
+export type IsmNavKey = 'bands' | 'big' | 'map' | 'exit' | `k:${string}` | 'u:speed' | 'u:pressure' | `r:${number}` | `p:${number}` | 'pg:prev' | 'pg:next';
+/** ★★ 12-12 THE ISM BOX'S PAGES (Stuart 12-12: "scroll 100 then the rest are pages" — ~964 rows lagged the app): this many
+ *  rows to scroll, then ‹ PREV / NEXT ›. The web's box and the app's both use it. */
+export const ISM_PAGE_ROWS = 100;
+/** The page a list of `n` rows can show (`page` clamped) and how many pages there are. */
+export function ismPage(n: number, page: number): { page: number; pages: number; from: number; to: number } {
+  const pages = Math.max(1, Math.ceil(n / ISM_PAGE_ROWS));
+  const pg = Math.max(0, Math.min(pages - 1, Math.floor(page) || 0));
+  return { page: pg, pages, from: pg * ISM_PAGE_ROWS, to: Math.min(n, (pg + 1) * ISM_PAGE_ROWS) };
+}
 /** ★ V12 `pos`: the rows (by index) whose line carries a position link — each gets a stop of its own after its row ('p:i',
  *  the same visual row), so a pad or keyboard reaches "show on the map" as a finger does. */
-export function ismNavKeys(o: { on: boolean; bands?: boolean; big: boolean; chips: boolean; rows: number; map?: boolean; pos?: number[] }): Array<{ key: IsmNavKey; row: number }> {
+export function ismNavKeys(o: { on: boolean; bands?: boolean; big: boolean; chips: boolean; rows: number; map?: boolean; pos?: number[]; prev?: boolean; next?: boolean }): Array<{ key: IsmNavKey; row: number }> {
   const out: Array<{ key: IsmNavKey; row: number }> = [];
   if (o.on && o.bands !== false) out.push({ key: 'bands', row: 0 });   // ★ beta72: BANDS replaces ◀ ▶ (the tune keys step)
   if (o.big) out.push({ key: 'big', row: 0 });
@@ -533,6 +542,8 @@ export function ismNavKeys(o: { on: boolean; bands?: boolean; big: boolean; chip
   }
   const pos = new Set(o.pos ?? []);
   for (let i = 0; i < o.rows; i++) { out.push({ key: `r:${i}`, row: 2 + i }); if (pos.has(i)) out.push({ key: `p:${i}`, row: 2 + i }); }
+  if (o.prev) out.push({ key: 'pg:prev', row: 2 + o.rows });   // ★★ 12-12 the page keys, under the rows
+  if (o.next) out.push({ key: 'pg:next', row: 2 + o.rows });
   return out;
 }
 

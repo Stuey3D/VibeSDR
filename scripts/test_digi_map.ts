@@ -10,7 +10,7 @@ import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiWindowSec
 import { digiGalCard, digiGalItemWindow, digiGalQuery } from '../src/utils/digiMapShared';
 import { digiOverlayClean, digiAprsPoints, digiSvgOk, digiAprsWx, digiWindowOf } from '../src/utils/digiMapShared';
 import { avPlaneAdsb, type AvPlane } from '../src/services/aviationMap';
-import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM } from '../src/utils/digiMapShared';
+import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_CLUSTER_JS, DIGI_CLUSTER_ZOOM } from '../src/utils/digiMapShared';
 import { aprsIcon, aprsGlyphOf, aprsIsInfra, APRS_GLYPHS, APRS_CODE_GLYPH, APRS_LEGEND, APRS_ICON_PX } from '../src/utils/aprsSymbols';
 import { aprsIcon as appAprsIcon } from '../src/services/tracks';
 import { aprsIcon as webAprsIcon } from '../web/client/src/tracks';
@@ -156,6 +156,27 @@ console.log('── beta92 the gallery row and the map\'s TOTALS ──');
   const tt = digiTotalsOf(digiStationsMerge(new Map(), sc, true, 'all'), sc.counts, { total: 9, trunc: true });
   ok(tt.drawn === 3 && tt.total === 9 && tt.trunc && tt.unplaced.all === 2 && tt.unplaced.none === 1 && tt.unplaced.by.a1 === 1 && tt.unplaced.by.b2 === 1,
      `unplaced by radio (${JSON.stringify(tt.unplaced)})`);
+}
+
+console.log('── 12-12 spot clusters: zoomed out close spots gather (newest kept), zoomed in every spot stands ──');
+{
+  const c = new Function(DIGI_CLUSTER_JS + '\nreturn { digiCluster, digiClusterStyle };')() as {
+    digiCluster: (p: { lat: number; lon: number; t: number }[], z: number) => { of: number[]; heads: { i: number; n: number }[] };
+    digiClusterStyle: (n: number) => { label: string } };
+  ok(!/[`\\]/.test(DIGI_CLUSTER_JS), 'no backtick or backslash (embedded in the pages\' template literals)');
+  const pts = [{ lat: 52.0, lon: -1.0, t: 1 }, { lat: 52.01, lon: -1.01, t: 3 }, { lat: 52.02, lon: -0.99, t: 2 }, { lat: 40.0, lon: 20.0, t: 5 }];
+  const a = c.digiCluster(pts, 3);
+  const h = a.heads[a.of[0]];
+  ok(h.n === 3 && h.i === 1, `three in one town gather on the newest (n ${h.n}, kept #${h.i})`);
+  ok(a.heads[a.of[3]].n === 1, 'one far away stands alone');
+  const z = c.digiCluster(pts, DIGI_CLUSTER_ZOOM);
+  ok(z.of.every((x) => x === -1) && z.heads.length === 0, `from zoom ${DIGI_CLUSTER_ZOOM} nothing gathers`);
+  const many: { lat: number; lon: number; t: number }[] = [];
+  for (let i = 0; i < 12000; i++) many.push({ lat: 35 + (i % 97) * 0.3, lon: -10 + Math.floor(i / 97) * 0.4, t: i });
+  const t0 = performance.now(); const m = c.digiCluster(many, 3); const ms = performance.now() - t0;
+  ok(m.heads.reduce((s, x) => s + x.n, 0) === 12000 && m.heads.length < 2000, `12,000 spots → ${m.heads.length} on the map, every one counted`);
+  ok(ms < 150, `12,000 spots clustered in ${ms.toFixed(1)} ms`);
+  ok(c.digiClusterStyle(1500).label === '1k' && c.digiClusterStyle(12).label === '12', 'badge labels');
 }
 
 console.log(`\n${fail ? 'FAILED' : 'all passed'} — ${pass} passed, ${fail} failed`);

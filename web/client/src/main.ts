@@ -11560,6 +11560,7 @@ function ismMapOpen(key = '') {
   if (!ismMapView) ismMapView = new MC.TrackView({
     title: 'ISM · mesh nodes', exitLabel: 'CLOSE MAP', listTitle: 'NODES', onExit: () => ismMapView?.hide(), fitOnOpen: true,   // ★ 11-21 auto fit
     liveIds: ['chatPanel'],   // ★★★ beta96 the SHARED TUNER line's CHAT opens its panel over the map
+    cluster: () => 'i', clusterPx: 18,   // ★★ 12-12 nodes gather when zoomed out, gentler than the default (Stuart: ~964 nodes lagged)
     icon: ismMapIcon, label: ismMapLabel, labelZoom: 6, focusZoom: 11, heard: ismMapHeard, labelRank: ismMapRank,
     // ★ beta92 a node remembered from the gallery (no longer in this ISM session) gets the gallery's card: first / last heard
     card: (d) => { const rt = ismRouteOf(d, ismKnown, myPos()), mi = ismMilesPref();   // ★★ beta96 the route card, km or miles
@@ -11989,6 +11990,7 @@ async function ismGalMapOpen(it0: GalleryItem) {
   ismGalView = new TrackView({ fitOnOpen: true,   // ★ 11-21 AUTO fit, as the live mesh map
     title: t, exitLabel: 'CLOSE MAP', listTitle: 'NODES', onExit: close, liveIds: ['chatPanel'],   // ★★★ beta96 the shared line's CHAT
    
+    cluster: () => 'i', clusterPx: 18,   // ★★ 12-12 nodes gather when zoomed out, gentler than the default (Stuart: ~964 nodes lagged)
     icon: ismMapIcon, label: ismMapLabel, card: (d: IsmGalNode) => ismGalCard(d, rx, ismMilesPref(), ismRouteOf(d, known, rx)), labelZoom: 6, focusZoom: 11, heard: ismMapHeard, labelRank: ismMapRank,
     ranges: ISM_RANGES, range, rangeHint: ISM_RANGE_HINT_GAL,
     onRange: (id) => { range = id; lsSet(ISM_RANGE_GAL_KEY, id); draw(); },

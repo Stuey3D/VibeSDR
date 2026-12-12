@@ -114,7 +114,7 @@ import { seaLegendRows, seaAttributionAll } from '../services/seaAreas';   // �
 import { useFaceplate } from '../contexts/FaceplateContext';
 import { controlsText } from '../constants/decoderTokens';
 import { FMT_SPOT_TIME_JS } from '../utils/spotTime';
-import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_WINDOWS } from '../utils/digiMapShared';   // ★ beta92 the digi map's FIT key
+import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_WINDOWS, DIGI_CLUSTER_JS } from '../utils/digiMapShared';   // ★ beta92 the digi map's FIT key
 import { DIGI_STATS_JS, DIGI_WIDE_PX } from '../utils/digiMapStats';   // ★ beta92 the web's stats / legend / summary
 import { MESH_ROUTE_JS } from '../utils/meshRoute';   // ★★ beta96 a mesh node's route, drawn hop by hop (ISM and AMATEUR maps)
 import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, amSpotsIn, amSpotKey, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
@@ -1763,8 +1763,9 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
         labelRank:function(it){return it&&it._rk!=null?Number(it._rk)||0:0;},
         arc:function(it){return !!(it&&it._arc);},
         shape:function(it){return it&&it._sh?it._sh:null;},
-        cluster:function(it){return it&&it._cl?String(it._cl):'';},
-        clusterZoom:8,clusterAlways:['m'],yieldGroups:['m'],
+        // ★★ 12-12 the ISM mesh map's nodes gather when zoomed out, gentler (18 px) than the default 30 (Stuart: ~964 nodes lagged)
+        cluster:function(it){return KIND==='ism'?'i':it&&it._cl?String(it._cl):'';},
+        clusterZoom:8,clusterPx:KIND==='ism'?18:undefined,clusterAlways:['m'],yieldGroups:['m'],
         aria:function(it){return it&&(it._aria||it._lb)?String(it._aria||it._lb):'';},
         onCard:function(k,el){
           if(KIND==='ism'){var rb=el.querySelector('.vmrBtn[data-rtk]');   // ★★ beta96 the card's ROUTE key
@@ -2087,7 +2088,7 @@ if(KIND==='digi'||KIND==='cw'){
     letters.forEach(function(m){try{map.removeLayer(m);}catch(e){}});
     letters=[];
     if(isCW||window.__GL)return;
-    var shown=spots.filter(function(s){return markers[key(s)];}).slice(0,200);
+    var shown=spots.filter(function(s){return markers[key(s)]&&!clHid[key(s)];}).slice(0,200);
     shown.forEach(function(s){
       var ms=modeStyle(s.mode), ink=/^#[0-9a-fA-F]{3,8}$/.test(String(ms.ink))?ms.ink:'#000000';
       if(!ms.letter)return;
@@ -2096,12 +2097,32 @@ if(KIND==='digi'||KIND==='cw'){
     });
   }
   function queueLetters(){if(!isCW&&!window.__GL&&!lettersT)lettersT=setTimeout(drawLetters,500);}
+  /* ★★★ 12-12 SPOT CLUSTERS (src/utils/digiMapShared.ts DIGI_CLUSTER_JS — the web's amateur map does the same; Stuart 12-12:
+   *  10,870 spots packed solid zoomed out). Zoomed out, a spot inside a badge is taken off the map (kept in markers) and
+   *  the badge shows the count; a tap zooms in. Recomputed at most every 0.4 s after spots arrive, and on a zoom. */
+  var clHid={},clBadges=[],clT=null,clZ=99;
+  function clusterPass(){
+    clT=null;
+    clBadges.forEach(function(b){try{map.removeLayer(b);}catch(e){}});clBadges=[];
+    var shown=spots.filter(function(s){return !!markers[key(s)];});
+    clZ=map.getZoom();
+    var cl=digiCluster(shown.map(function(s){return{lat:s.plat,lon:s.plon,t:s.t};}),clZ),nh={};
+    shown.forEach(function(s,i){var k=key(s),inB=cl.of[i]>=0&&cl.heads[cl.of[i]].n>1;
+      if(inB){nh[k]=1;if(!clHid[k]){try{map.removeLayer(markers[k]);}catch(e){}}}
+      else if(clHid[k]){try{markers[k].addTo(map);}catch(e){}}});
+    clHid=nh;
+    cl.heads.forEach(function(h){if(h.n<2)return;
+      clBadges.push(L.circleMarker([h.lat,h.lon],digiClusterStyle(h.n)).addTo(map).on('click',function(){digiClusterZoomIn(map,h);}));});
+  }
+  function queueCluster(){if(!clT)clT=setTimeout(clusterPass,400);}
+  try{map.on('zoomend',function(){var z=map.getZoom();if(z!==clZ&&(z<DIGI_CLUSTER_ZOOM||clZ<DIGI_CLUSTER_ZOOM))clusterPass();});}catch(e){}
   function rebuild(){
     Object.keys(markers).forEach(function(k){try{map.removeLayer(markers[k]);}catch(e){}});
-    markers={};
+    markers={};clHid={};
     spots.forEach(function(s){upsert(s);});
     updateCount();
     queueLetters();
+    queueCluster();
     if(statsOpen)updateStats();
     if(digiFit)digiFit.poke();
     dQueue();
@@ -2213,6 +2234,7 @@ if(KIND==='digi'||KIND==='cw'){
    *  in the same place: every station the filters SHOW (a spot with a marker — mode, band, age, radio — and the APRS
    *  stations while their key is on), padded, never past zoom DIGI_FIT_MAX_ZOOM. src/utils/digiMapShared.ts DIGI_FIT_JS. */
   ${DIGI_FIT_JS}
+  ${DIGI_CLUSTER_JS}
   /* ★★★ beta92 …and AUTO, as the ADS-B map's (src/utils/mapAutoFit.ts): it glides to every station shown AND the receiver
    *  (Stuart 11-23: "include the receiver"), keeps doing so as stations come and go, pauses when the map is moved by
    *  hand; the FIT key is its AUTO key. Never past DIGI_FIT_MAX_ZOOM. */
@@ -2437,6 +2459,7 @@ if(KIND==='digi'||KIND==='cw'){
     upsert(s);
     updateCount();
     queueLetters();
+    queueCluster();
     showSpotToast(s);
     if(statsOpen)updateStats();
     dQueue();

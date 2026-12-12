@@ -287,8 +287,11 @@ export function ismBandLabel(freq: number | undefined, bands: IsmBand[]): string
 }
 
 /** The list's HTML: newest first (the server's order), filtered by kind. */
+/** ★★ 12-12 THE ISM BOX'S PAGES (Stuart 12-12: "scroll 100 then the rest are pages" — ~964 rows redrawn each second
+ *  lagged; the app's IsmPanel does the same, src/services/ism.ts ISM_PAGE_ROWS) */
+export const ISM_PAGE_ROWS = 100;
 export function ismListHtml(r: IsmReport, filter: string, u: IsmUnits, openKey = '', rx: { lat: number; lon: number } | null = null,
-                            bands: IsmBand[] = []): string {
+                            bands: IsmBand[] = [], page = 0): string {
   if (filter === 'msgs') return ismMsgsHtml(r, bands);
   if (filter === 'unk') return ismUnkHtml(r, bands);
   // ★ KEY FOB shows the suspected ones too (vibe_ism_service.h FobWatch): a car key we cannot name is still a key fob;
@@ -296,7 +299,13 @@ export function ismListHtml(r: IsmReport, filter: string, u: IsmUnits, openKey =
   const rows = r.devices.filter((d) => filter === 'all' || d.kind === filter || (filter === 'keyfob' && d.kind === 'suspectfob')
                                         || (filter === 'lorawan' && d.kind === 'lora'));
   if (!rows.length) return `<div class="ismEmpty">${esc(ismEmptyText(filter))}</div>`;
-  return rows.map((d) => {
+  const pages = Math.max(1, Math.ceil(rows.length / ISM_PAGE_ROWS)), pg = Math.max(0, Math.min(pages - 1, page));
+  const from = pg * ISM_PAGE_ROWS, to = Math.min(rows.length, from + ISM_PAGE_ROWS);
+  const pager = pages > 1
+    ? `<div class="ismPager"><button data-pg="-1"${pg === 0 ? ' disabled' : ''} aria-label="Previous page">\u2039 PREV</button>`
+      + `<span>${from + 1}\u2013${to} of ${rows.length} \u00b7 page ${pg + 1} of ${pages}</span>`
+      + `<button data-pg="1"${pg >= pages - 1 ? ' disabled' : ''} aria-label="Next page">NEXT \u203a</button></div>` : '';
+  return rows.slice(from, to).map((d) => {
     const mhz = (d.freq / 1e6).toFixed(3);
     const heard = `heard ${d.count} ${d.count === 1 ? 'time' : 'times'}`;
     // ★ a meter's detail is its hover AND, on a tap (touch has no hover), a block under its row
@@ -313,7 +322,7 @@ export function ismListHtml(r: IsmReport, filter: string, u: IsmUnits, openKey =
          //   ★★ beta96 the shared chip (src/utils/snrColour.ts): the colour is the margin over THIS row's decode threshold —
          //   a sensor's burst gate, a LoRa node's spreading factor (a LoRa SNR is often below zero: shown, never hidden)
          + `<span class="ismSnr">${snrChipHtml(ismSnrMode(d.kind, d.sf, LORA_KINDS), LORA_KINDS.includes(d.kind) || d.snr > 0 ? d.snr : undefined)}</span></div>`;
-  }).join('');
+  }).join('') + pager;
 }
 /** ★★ V12 (Stuart, 2026-11-01: "make the coordinates clickable so that you can see where they are on the map"): the
  *  position in a node's line — "51.6223, -1.1028" or a person's "51.62, -1.10 approx." — as a link (the QRZ callsign
@@ -413,6 +422,9 @@ const CSS = `
 .ismTxt { flex: 1 1 auto; min-width: 0; }
 .ismEmpty { padding: 12px; color: rgba(255, 190, 40, 0.6); }
 .ismTap { cursor: pointer; }
+.ismPager { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; color: rgba(255, 190, 40, 0.6); }
+.ismPager span { flex: 1 1 auto; text-align: center; font-variant-numeric: tabular-nums; }
+.ismPager button[disabled] { opacity: 0.35; cursor: default; }
 .ismDetail { display: block; margin: 3px 0 2px; font-size: 11px; color: rgba(255, 190, 40, 0.72); }
 @media (max-width: 600px) { #ismBox { font-size: 12px; } #ismHead button, #ismChips button { font-size: 11px; padding: 4px 7px; min-height: 30px; }
   #ismStat { flex-basis: 100%; text-align: left; } .ismAgo { flex-basis: 3.8em; } }
@@ -438,6 +450,7 @@ export class IsmBox {
   private last: IsmReport | null = null;
   private prefs = loadPrefs();
   private lastHtml = '';
+  private page = 0;   // ★★ 12-12 the list's page (ISM_PAGE_ROWS a page)
   private openKey = '';   // ★ the meter row whose detail is open (a tap toggles it)
   /** EXIT ISM, and the band steps (±1). The page decides what they send. ★ V12 LoRa: `onMap` opens the map of everything
    *  with a position (main.ts ismMapOpen); `rx` is the receiver's position, for range and bearing in a row's detail. */
@@ -481,6 +494,14 @@ export class IsmBox {
       // ★ a position link: the map, on that node — not the row's detail
       const pos = (e.target as HTMLElement).closest('.ismPos') as HTMLElement | null;
       if (pos) { e.preventDefault(); e.stopPropagation(); this.onMap(pos.dataset.pos || ''); return; }
+      const pgb = (e.target as HTMLElement).closest('[data-pg]') as HTMLButtonElement | null;
+      if (pgb) {
+        this.page = Math.max(0, this.page + Number(pgb.dataset.pg)); this.openKey = '';
+        this.lastHtml = ''; if (this.last) this.update(this.last, this.bandsCan);
+        const list = this.el?.querySelector('#ismList') as HTMLElement | null; if (list) list.scrollTop = 0;
+        (this.el?.querySelector(`#ismList [data-pg="${pgb.dataset.pg}"]`) as HTMLButtonElement | null)?.focus({ preventScroll: true });
+        return;
+      }
       const row = (e.target as HTMLElement).closest('.ismTap') as HTMLElement | null;
       if (!row) return;
       this.openKey = this.openKey === row.dataset.key ? '' : (row.dataset.key || '');
@@ -503,7 +524,7 @@ export class IsmBox {
     c.querySelectorAll('button').forEach((b) => {
       (b as HTMLButtonElement).onclick = () => {
         const k = (b as HTMLElement).dataset.k, uu = (b as HTMLElement).dataset.u;
-        if (k) this.prefs.filter = k;
+        if (k) { this.prefs.filter = k; this.page = 0; }
         // ★★ beta96 the same switch is the mesh maps' km ↔ miles (ismMilesPref) — they redraw on the event
         if (uu === 'speed') { this.prefs.units.mph = !this.prefs.units.mph; queueMicrotask(() => { try { window.dispatchEvent(new Event(ISM_UNITS_EVENT)); } catch { /* none */ } }); }
         if (uu === 'pressure') this.prefs.units.pressure = u.pressure === 'psi' ? 'kpa' : u.pressure === 'kpa' ? 'bar' : 'psi';
@@ -587,7 +608,7 @@ export class IsmBox {
   private drawList() {
     if (!this.el || !this.last) return;
     const r = ismAged(this.last, Math.floor((Date.now() - this.at) / 1000));
-    const html = ismListHtml(r, this.prefs.filter, this.prefs.units, this.openKey, this.rx(), this.bandList().bands);
+    const html = ismListHtml(r, this.prefs.filter, this.prefs.units, this.openKey, this.rx(), this.bandList().bands, this.page);
     if (html !== this.lastHtml) {
       const list = this.el.querySelector('#ismList') as HTMLElement;
       // ★ a focused position link survives the redraw (the ages tick every second) — keyboard and pad keep their place

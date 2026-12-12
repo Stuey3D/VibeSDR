@@ -17,7 +17,7 @@ import { FMT_SPOT_TIME_JS } from '../../../src/utils/spotTime';
 import { dataUrl, assetOrigin } from './origin';
 import { LEAFLET_ASSET } from './leafletAsset';
 import { mapRows } from './memBudget';
-import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM } from '../../../src/utils/digiMapShared';
+import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_CLUSTER_JS } from '../../../src/utils/digiMapShared';
 import { DIGI_STATS_JS } from '../../../src/utils/digiMapStats';
 
 /** What the page is written with — main.ts's state at the moment the window opens. */
@@ -1008,6 +1008,8 @@ function setupMap(holder) {
   amRouteBind();                              // ★★ beta96 a click on the empty map clears a mesh route
   beaconLayer = L.layerGroup().addTo(map);
   map.on('zoomend', aprsLabels); aprsLabels();
+  // ★★ 12-12 the spot badges are per zoom: redrawn when the zoom changes on the clustered side of DIGI_CLUSTER_ZOOM
+  map.on('zoomend', () => { const z = map.getZoom(); if (z !== clZoom && (z < DIGI_CLUSTER_ZOOM || clZoom < DIGI_CLUSTER_ZOOM)) drawMarkers(); });
   if (me) {
     // ★ The receiver is the app's little house (Stuart, 2026-09-28), not a red dot — the same icon on
     //   every map, anchored at its doorstep.
@@ -1026,6 +1028,7 @@ function radius(snr) {
 }
 // Spot markers live in their own layer so a redraw can replace them without touching the
 // receiver marker, the range rings or the tile layer.
+var clZoom = 99;   // ★ 12-12 the zoom the spots were last clustered for
 function drawMarkers() {
   if (!spotLayer) return;                        // the map is still loading; render() runs again then
   spotLayer.clearLayers();
@@ -1034,7 +1037,17 @@ function drawMarkers() {
   if (meshLayer) { if (show.mesh) amDrawMesh(meshLayer, mesh, win, liveLayer === 'mesh'); else meshLayer.clearLayers(); }
   if (beaconLayer) { if (show.beacons) amDrawBeacons(beaconLayer, beacons, win, liveLayer === 'beacons', me); else beaconLayer.clearLayers(); }
   if (!show.spots) return;
-  for (const s of spots) {
+  /* ★★★ 12-12 zoomed out, close spots gather into a numbered badge (src/utils/digiMapShared.ts DIGI_CLUSTER_JS — Stuart:
+   *  10,870 spots packed solid); a tap zooms in on it. clZoom: the zoom this drawing was clustered for. */
+  clZoom = map.getZoom();
+  const cl = digiCluster(spots.map((s) => ({ lat: s.plat, lon: s.plon, t: s.timestamp })), clZoom);
+  for (const h of cl.heads) {
+    if (h.n < 2) continue;
+    L.circleMarker([h.lat, h.lon], digiClusterStyle(h.n)).addTo(spotLayer).on('click', () => digiClusterZoomIn(map, h));
+  }
+  for (let si = 0; si < spots.length; si++) {
+    const s = spots[si];
+    if (cl.of[si] >= 0 && cl.heads[cl.of[si]].n > 1) continue;   // ★ 12-12 inside a badge
     // ★★ V12: the MODE's colour, a dark rim, and (on the GPU map) the mode's LETTER inside — colour is never the only cue.
     L.circleMarker([s.plat, s.plon], {
       radius: Math.max(6.5, radius(s.snr)), color: RIM, weight: 1.2,
@@ -1057,7 +1070,7 @@ function drawMarkers() {
   //    node and this window shares the radio's main thread (the preferCanvas note above): past 200 the legend and the
   //    colours carry it, as the GPU map's letter layer does for any number.
   if (!vm) {
-    const recent = spots.slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 200);
+    const recent = spots.filter((s, si) => !(cl.of[si] >= 0 && cl.heads[cl.of[si]].n > 1)).sort((a, b) => b.timestamp - a.timestamp).slice(0, 200);
     for (const s of recent) {
       if (!s.letter) continue;
       L.marker([s.plat, s.plon], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'mkl', iconSize: [12, 12],
@@ -1106,6 +1119,7 @@ function aprsLabels() { try { document.body.classList.toggle('aprsLb', map.getZo
  *  (src/utils/digiMapShared.ts DIGI_FIT_JS): every station the layers, the window and the radio filter SHOW, padded,
  *  never past zoom DIGI_FIT_MAX_ZOOM. Spots are already the filtered list (mergeSpots); APRS while its layer is on. */
 ${DIGI_FIT_JS}
+${DIGI_CLUSTER_JS}
 /* ★★★ beta92 …and AUTO, as the ADS-B map's (src/utils/mapAutoFit.ts, the app's same code): it glides to every station
  *  shown AND the receiver (Stuart 11-23: "include the receiver"), keeps doing so as stations come and go, and pauses when
  *  the map is moved by hand. ★★★ b97 it is the CARD SYSTEM's now (MAP CONTROLS: AUTO and FIT) — the same auto fit, attached

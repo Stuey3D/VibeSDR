@@ -30,7 +30,7 @@ import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus
 import { screenNavRef } from './ScreenNav';
 import { ISM_KINDS, ismAged, ismAgo, ismBandLabel, ismBandText, ismEmptyText, ismLine, ismMeterDetail, ismRows, ismStatus, nextPressure, parseIsmPrefs,
          ismNavKeys, ismLoraDetail, ismMsgLines, ismOnMap, ismPosSplit, ismMapLabel, ismUnkRows, LORA_KINDS, type IsmDevice, type IsmNavKey, type IsmReport,
-         type IsmUnits, type IsmBand, ISM_PREF_KEY, ismMilesSet } from '../services/ism';
+         type IsmUnits, type IsmBand, ISM_PREF_KEY, ismMilesSet, ismPage } from '../services/ism';
 import IsmBandSheet from './IsmBandSheet';
 import { SnrChip } from './SnrChip';   // ★ beta96 the colour-coded SNR per message
 import { ismSnrMode, loraSnrMode } from '../utils/snrColour';
@@ -68,9 +68,6 @@ export interface IsmPanelProps {
   rx?: { lat: number; lon: number } | null;
 }
 
-/** ★★ 12-12 at most this many rows drawn (a radio with ~964 mesh nodes drew every one each second — Stuart 12-12) */
-const ISM_ROWS_MAX = 150;
-
 export default function IsmPanel(p: IsmPanelProps) {
   const s = useDecoderStyles(makeStyles);
   const tk = useDecoderTokens();
@@ -85,7 +82,7 @@ export default function IsmPanel(p: IsmPanelProps) {
   const save = (f: string, u: IsmUnits) => {
     AsyncStorage.setItem(PREF_KEY, JSON.stringify({ filter: f, mph: u.mph, pressure: u.pressure })).catch(() => {});
   };
-  const pickFilter = (f: string) => { setFilter(f); save(f, units); };
+  const pickFilter = (f: string) => { setFilter(f); setPage(0); save(f, units); };
   const pickUnits = (u: IsmUnits) => { setUnits(u); save(filter, u); ismMilesSet(u.mph); };   // ★★ beta96 the mesh maps follow
 
   /* ★ The DAB box's sizing (AdsbPanel): SMALL 230 or the room down from topLimit; BIG up to the status row, offered only
@@ -106,7 +103,12 @@ export default function IsmPanel(p: IsmPanelProps) {
   useEffect(() => { setArrived(Date.now()); }, [p.report]);
   useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const r = p.report && arrived ? ismAged(p.report, Math.floor((Date.now() - arrived) / 1000)) : p.report;
-  const rows = ismRows(r, filter);
+  /* ★★ 12-12 PAGES (Stuart 12-12: "scroll 100 then the rest are pages" — a radio with ~964 nodes drew every row each
+   *  second): `rows` is the page shown; every row index below (keys, rowY, rowsRef) is the page's own. */
+  const [page, setPage] = useState(0);
+  const allRows = ismRows(r, filter);
+  const pg = ismPage(allRows.length, page);
+  const rows = allRows.slice(pg.from, pg.to);
   const msgLines = filter === 'msgs' ? ismMsgLines(r, p.bands) : [];
   const unkRows = filter === 'unk' ? ismUnkRows(r) : [];   // ★ beta94 UNIDENTIFIED
   const canMap = !!p.onMap && !p.error && !!r && (!!p.remembered || r.devices.some(ismOnMap));
@@ -134,11 +136,13 @@ export default function IsmPanel(p: IsmPanelProps) {
   }, [kbOn]);
   // ★ the rows whose line carries a position link (only where there is a map to open)
   const posRows = p.onMap && !p.error && r && filter !== 'msgs'
-    ? rows.slice(0, ISM_ROWS_MAX).map((d, i) => (ismOnMap(d) && ismPosSplit(ismLine(d, units)) ? i : -1)).filter((i) => i >= 0) : [];
-  const keys = ismNavKeys({ on: p.on, bands: p.bands.length > 1, big: bigUseful, chips: !p.error, rows: p.error || !r ? 0 : Math.min(rows.length, ISM_ROWS_MAX), map: canMap, pos: posRows });
+    ? rows.map((d, i) => (ismOnMap(d) && ismPosSplit(ismLine(d, units)) ? i : -1)).filter((i) => i >= 0) : [];
+  const keys = ismNavKeys({ on: p.on, bands: p.bands.length > 1, big: bigUseful, chips: !p.error, rows: p.error || !r ? 0 : rows.length, map: canMap, pos: posRows,
+    prev: !p.error && !!r && filter !== 'msgs' && filter !== 'unk' && pg.page > 0, next: !p.error && !!r && filter !== 'msgs' && filter !== 'unk' && pg.page < pg.pages - 1 });
   const nav = useRef({ keys, filter, units }); nav.current = { keys, filter, units };
   const listRef = useRef<ScrollView | null>(null);
   const rowY = useRef<number[]>([]);
+  const turnPage = (d: number) => { setPage(pg.page + d); setOpenKey(''); rowY.current = []; listRef.current?.scrollTo({ y: 0, animated: false }); };
   const press = (k: IsmNavKey) => {
     const { units: u } = nav.current;
     if (k === 'bands') { if (p.bands.length > 1) setBandsOpen(true); }
@@ -146,6 +150,7 @@ export default function IsmPanel(p: IsmPanelProps) {
     else if (k === 'map') p.onMap?.();
     else if (k.startsWith('p:')) { const d = rowsRef.current[Number(k.slice(2))]; if (d) p.onMap?.(d.key); }
     else if (k === 'exit') { setGrab(false); p.onExit(); }
+    else if (k === 'pg:prev' || k === 'pg:next') turnPage(k === 'pg:next' ? 1 : -1);
     else if (k === 'u:speed') pickUnits({ ...u, mph: !u.mph });
     else if (k === 'u:pressure') pickUnits({ ...u, pressure: nextPressure(u.pressure) });
     else if (k.startsWith('k:')) pickFilter(k.slice(2));
@@ -239,7 +244,7 @@ export default function IsmPanel(p: IsmPanelProps) {
               <View style={s.snrCol}>{loraSnrMode(m.sf) ? <SnrChip mode={loraSnrMode(m.sf)!} db={m.snr} /> : null}</View>
             </View>
           )) : <Text style={s.note}>{ismEmptyText(filter)}</Text>
-          ) : rows.length ? <>{rows.slice(0, ISM_ROWS_MAX).map((d, i) => {
+          ) : rows.length ? <>{rows.map((d, i) => {
             const detail = detailOf(d);
             const meter = detail.length > 0;
             const open = meter && openKey === d.key;
@@ -285,7 +290,15 @@ export default function IsmPanel(p: IsmPanelProps) {
                 {body}
               </View>
             );
-          })}{rows.length > ISM_ROWS_MAX ? <Text style={s.note}>{`+ ${rows.length - ISM_ROWS_MAX} more — MAP shows every node`}</Text> : null}</> : (
+          })}{pg.pages > 1 ? (
+            <View style={s.pager}>
+              <TouchableOpacity style={[s.pageKey, hl('pg:prev'), pg.page === 0 && s.pageKeyOff]} disabled={pg.page === 0} onPress={() => turnPage(-1)}
+                                accessibilityRole="button" accessibilityLabel="Previous page"><Text style={s.pageKeyTxt}>{'\u2039 PREV'}</Text></TouchableOpacity>
+              <Text style={s.pageTxt}>{`${pg.from + 1}\u2013${pg.to} of ${allRows.length} \u00b7 page ${pg.page + 1} of ${pg.pages}`}</Text>
+              <TouchableOpacity style={[s.pageKey, hl('pg:next'), pg.page >= pg.pages - 1 && s.pageKeyOff]} disabled={pg.page >= pg.pages - 1} onPress={() => turnPage(1)}
+                                accessibilityRole="button" accessibilityLabel="Next page"><Text style={s.pageKeyTxt}>{'NEXT \u203a'}</Text></TouchableOpacity>
+            </View>
+          ) : null}</> : (
             <Text style={s.note}>{ismEmptyText(filter)}</Text>
           )}
         </ScrollView>
@@ -336,4 +349,10 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   posLink: { textDecorationLine: 'underline' },
   detail:  { fontFamily: F, fontSize: 11, lineHeight: 15, color: T.muted, marginTop: 2 },
   note:    { fontFamily: F, fontSize: 13, color: T.muted, padding: 12, lineHeight: 18 },
+  // ★★ 12-12 the page keys under the rows
+  pager:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingVertical: 8, gap: 8 },
+  pageKey: { borderWidth: 1, borderColor: T.chipBorder, borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  pageKeyOff: { opacity: 0.35 },
+  pageKeyTxt: { fontFamily: F, fontSize: 12, color: T.keyText, letterSpacing: 1 },
+  pageTxt: { fontFamily: F, fontSize: 12, color: T.muted, flex: 1, textAlign: 'center' },
 });

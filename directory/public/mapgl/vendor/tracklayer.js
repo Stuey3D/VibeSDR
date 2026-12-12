@@ -32,6 +32,7 @@
  *       shape:   function (item) { return { kind: 'area'|'route'|'points', pts: [[lat, lon], …], colour, faded }; },  // drawn under it
  *       cluster: function (item) { return 'w'; },     // ★ items of one group gather into a numbered marker when zoomed out
  *       clusterZoom: 8,                               //   below this Leaflet zoom (a gathered marker zooms in when chosen)
+ *       clusterPx: 22,                                //   how close (screen px) two must be to gather; default 30
  *       clusterAlways: ['m'],                         //   groups that gather at every zoom where their icons overlap
  *       yieldGroups: ['m'],                           // ★ groups whose ICONS give way: hidden where they would cover a
  *                                                     //   higher item's icon or a placed name (the selected one stays)
@@ -210,7 +211,8 @@
      *  host puts in a group gather on the screen: best first (the selected one, then opts.labelRank), each within
      *  CL_PX of one already standing joins it; the one standing shows the count, the others are hidden. Screen space, so
      *  zooming in splits them; one pass with the declutter, a frame after every update, move and zoom. */
-    var CL_PX = 30, clusterZoom = opts.clusterZoom || 8, clAlways = opts.clusterAlways || [];
+    /* ★★ 12-12 opts.clusterPx: a gentler radius where a map asks for one (the ISM mesh map 22, the community map's — Stuart 12-12) */
+    var CL_PX = opts.clusterPx || 30, clusterZoom = opts.clusterZoom || 8, clAlways = opts.clusterAlways || [];
     /* ★ A group in opts.clusterAlways (the met labels: wide pills) gathers at EVERY zoom, wherever two would overlap. */
     function clusterPass() {
       if (!opts.cluster) return;

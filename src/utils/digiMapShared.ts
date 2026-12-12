@@ -182,3 +182,40 @@ export function digiGalItemWindow(t: number, nowSec: number): string {
   const age = nowSec - (Number(t) || 0);
   return age < 86400 ? '24h' : age < 7 * 86400 ? '7d' : age < 30 * 86400 ? '30d' : 'all';
 }
+
+/* ★★★ 12-12 SPOT CLUSTERS (Stuart 12-12, the AMATEUR map with 10,870 spots: "when zoomed out in world view you get
+ *  clusters with numbers to clean the map up" — and "the servers and app dont have to be so aggressive [as the community
+ *  map] and some overlap is fine"). Below DIGI_CLUSTER_ZOOM, spots whose centres fall within DIGI_CLUSTER_PX screen
+ *  pixels of a kept one gather into it (newest kept first): the kept one is drawn as a numbered badge, the rest hidden;
+ *  a tap on a badge zooms in two steps on it. From DIGI_CLUSTER_ZOOM in, every spot is drawn as before.
+ *  ★ Screen space in WORLD pixels (Web Mercator, 256 px tiles — Leaflet's and the GPU adapter's own zoom), so panning
+ *  never regroups; a spatial hash keeps it ~linear (10k spots ≈ a few ms). Both map pages embed this text as
+ *  DIGI_FIT_JS: plain ES5, no backticks, no backslashes. */
+export const DIGI_CLUSTER_ZOOM = 7;
+export const DIGI_CLUSTER_PX = 18;
+export const DIGI_CLUSTER_JS = `
+var DIGI_CLUSTER_ZOOM=${DIGI_CLUSTER_ZOOM},DIGI_CLUSTER_PX=${DIGI_CLUSTER_PX};
+function digiCluster(pts,zoom){
+  var n=pts.length,of=new Array(n),heads=[],i;
+  if(!(zoom<DIGI_CLUSTER_ZOOM)){for(i=0;i<n;i++)of[i]=-1;return{of:of,heads:heads};}
+  var px=DIGI_CLUSTER_PX,W=256*Math.pow(2,zoom),cell={},ord=[];
+  for(i=0;i<n;i++)ord.push(i);
+  ord.sort(function(a,b){return (Number(pts[b].t)||0)-(Number(pts[a].t)||0);});
+  for(var j=0;j<n;j++){
+    var k=ord[j],p=pts[k],la=Math.max(-85,Math.min(85,Number(p.lat))),lo=Number(p.lon),s=Math.sin(la*Math.PI/180);
+    var x=(lo+180)/360*W,y=(0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*W,cx=Math.floor(x/px),cy=Math.floor(y/px),hit=-1;
+    for(var dx=-1;dx<=1&&hit<0;dx++)for(var dy=-1;dy<=1&&hit<0;dy++){
+      var b=cell[(cx+dx)+':'+(cy+dy)];
+      if(b)for(var q=0;q<b.length;q++){var h=heads[b[q]];if(Math.abs(h.x-x)<px&&Math.abs(h.y-y)<px){hit=b[q];break;}}
+    }
+    if(hit>=0){heads[hit].n++;of[k]=hit;}
+    else{of[k]=heads.length;var ck=cx+':'+cy;(cell[ck]=cell[ck]||[]).push(heads.length);heads.push({i:k,x:x,y:y,n:1,lat:la,lon:lo});}
+  }
+  return{of:of,heads:heads};
+}
+function digiClusterStyle(n){
+  return{radius:Math.min(17,8+Math.log(n)/Math.LN2*1.2),fillColor:'#ece6d2',color:'#151515',weight:1.5,opacity:0.95,fillOpacity:0.93,
+         label:n>=1000?Math.floor(n/1000)+'k':String(n),labelColor:'#000000',labelSize:10};
+}
+function digiClusterZoomIn(map,h){try{map.setView([h.lat,h.lon],Math.min(DIGI_CLUSTER_ZOOM,map.getZoom()+2));}catch(e){}}
+`;

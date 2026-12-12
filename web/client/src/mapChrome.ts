@@ -1012,6 +1012,8 @@ export interface TrackViewOpts {
   shape?: (it: any) => any;
   cluster?: (it: any) => string;
   clusterZoom?: number;
+  /** ★★ 12-12 the cluster radius in screen px (tracklayer's default 30; the ISM mesh map 22). */
+  clusterPx?: number;
   clusterAlways?: string[];
   /** ★ groups whose icons give way to every other item and name (tracklayer.js yieldGroups — the NAVTEX weather labels) */
   yieldGroups?: string[];
@@ -3518,7 +3520,7 @@ export class TrackView {
     this.layer = w.VibeTrackLayer.create(map, L, {
       receiver: this.rx, icon: this.o.icon, label: this.o.label, card: this.o.card, trail: this.o.trail, allTrails: this.o.allTrails,
       labelZoom: this.o.labelZoom, focusZoom: this.o.focusZoom, heard: this.o.heard, labelRank: this.o.labelRank, arc: this.o.arc,
-      shape: this.o.shape, cluster: this.o.cluster, clusterZoom: this.o.clusterZoom, clusterAlways: this.o.clusterAlways, yieldGroups: this.o.yieldGroups, aria: this.o.aria, onCard: this.o.onCard,
+      shape: this.o.shape, cluster: this.o.cluster, clusterZoom: this.o.clusterZoom, clusterPx: this.o.clusterPx, clusterAlways: this.o.clusterAlways, yieldGroups: this.o.yieldGroups, aria: this.o.aria, onCard: this.o.onCard,
       onSelect: (k: string | null) => this.markSel(k || ''),
       // ★★ beta96 THE CLICK ORDER (receiver → points → lines → areas): a press on an AREA's marker (a sea area's name, a
       //   NAVTEX area warning, a forecast arrow) goes to an aircraft under it first — Stuart's community-map bug
