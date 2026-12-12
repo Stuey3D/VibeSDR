@@ -84,7 +84,11 @@ export interface DabState {
   /** ★ The multiplex's own schedule (TS 102 371 Programme Information). `epgPi` counts the PI
    *  objects seen — zero everywhere in the UK, which is why the row says so rather than hiding. */
   epgPi?: number;
-  epgNow?:  { name: string; desc: string; at: string; mins: number; lto: number };
+  /** ★ 12-12 `img`: the programme's own picture — an http(s) URL or a carousel object name (/vibeserver/dabmot?name=). */
+  epgNow?:  { name: string; desc: string; at: string; mins: number; lto: number; img?: string };
+  /** ★★ 12-12 RadioVIS / internet programme info for the tuned service, relayed by a VibeServer (no socket of the app's
+   *  own — Stuart 12-12: no native RadioVIS module). Only while there is something; absent on older servers. */
+  prog?: { img?: string; text?: string; src?: string };
   epgNext?: { name: string; desc: string; at: string; mins: number; lto: number };
   /** ★ Categorised slideshow (TS 101 499 5.3.5): a browsable gallery rather than one picture
    *  replacing the last. `slideAlert` 1 is an emergency warning (table 4). */
@@ -336,7 +340,13 @@ export function parseDabMessage(m: Record<string, unknown>): DabState {
   }
   for (const k of ['epgNow', 'epgNext'] as const) {
     const e = m[k] as DabState['epgNow'] | undefined;
-    if (e) o[k] = { ...e, name: dabSafeText(e.name, 96), desc: dabSafeText(e.desc, 256), at: dabSafeText(e.at, 32) };
+    if (e) o[k] = { ...e, name: dabSafeText(e.name, 96), desc: dabSafeText(e.desc, 256), at: dabSafeText(e.at, 32),
+                    img: typeof e.img === 'string' ? dabSafeText(e.img, 512) : undefined };
+  }
+  // ★★ 12-12 RadioVIS relayed by the server: text cleaned, the URL checked again where it is drawn (dabNowRow.dabProgUrl)
+  if (m.prog && typeof m.prog === 'object') {
+    const pg = m.prog as { img?: unknown; text?: unknown; src?: unknown };
+    o.prog = { img: dabSafeText(pg.img, 1000), text: dabSafeText(pg.text, 300), src: dabSafeText(pg.src, 24) };
   }
   if (m.slide && typeof m.slide === 'object') {
     const sl = m.slide as NonNullable<DabState['slide']>;
