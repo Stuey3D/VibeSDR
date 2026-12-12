@@ -138,7 +138,9 @@ console.log('── own 24 h totals ──');
 
   ok(M.notListedLine('reports', 61158, 58551) === 'Not in the top 50 · you: 58,551 reports · No. 50 has 61,158 · 2,607 short', 'reports: the line Stuart asked for');
   ok(M.notListedLine('countries', 169, 159) === 'Not in the top 50 · you: 159 countries · No. 50 has 169 · 10 short', 'countries: the same, both PSK Reporter\'s');
-  ok(M.notListedLine('reports', 61158, 62000) === 'Ahead of No. 50 · you: 62,000 reports · No. 50 had 61,158 · your place comes with the next top 50', 'past No. 50\'s figure but not listed (the tables are older): no "short", never a place');
+  ok(M.notListedLine('reports', 61158, 62000) === "Ahead of No. 50 · you: 62,000 reports · No. 50 had 61,158 · your place is confirmed when PSK Reporter's top 50 next updates"
+    && M.notListedLine('reports', 61158, 62000, { at: '14:41', inMin: 5 }) === "Ahead of No. 50 · you: 62,000 reports · No. 50 had 61,158 at 14:41 · your place is confirmed when PSK Reporter's top 50 updates, in about 5 min"
+    && /any minute now$/.test(M.notListedLine('reports', 61158, 62000, { at: '14:41', inMin: 0 })), 'past No. 50\'s figure but not listed (the tables are older): no "short", never a place');
   ok(M.notListedLine('reports', undefined, 58551) === 'Not in the top 50 · you: 58,551 reports', 'no No. 50 figure: ours only, nothing invented');
   ok(M.notListedLine('reports', 61158, null) === 'Not in the top 50 · No. 50 has 61,158 reports' && M.notListedLine('countries', undefined, null) === 'Not in the top 50',
      'without our figure (off, stale, failed): exactly the old words');
@@ -151,7 +153,7 @@ console.log('── own 24 h totals ──');
   const fs = await import('node:fs');
   const tab = fs.readFileSync(new URL('../web/client/src/lazy/pskrTab.ts', import.meta.url), 'utf8');
   ok(/psk\?\.top50\?\.\[b\]\?\.\[m\], null, false/.test(tab) && !/sent\?\./.test(tab), 'web: per band unchanged (no figure of ours — PSK Reporter gives no per-band total); the sent count is read nowhere');
-  ok(/notListedLine\(m, bar, you\)/.test(tab) && /ownSourceLines\(own, hm\)/.test(tab), 'web: the overall boxes use the rules above, and the source line is drawn');
+  ok(/notListedLine\(m, bar, you, tbl\)/.test(tab) && /ownSourceLines\(own, hm\)/.test(tab), 'web: the overall boxes use the rules above, and the source line is drawn');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

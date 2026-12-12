@@ -52,6 +52,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 /** ★ a time in the 24 h window: "15:50", or "15:50 yesterday" (the window spans two days — a bare time is ambiguous) */
 let nowRef = 0;
+let rankFetched = 0;   // ★★ 12-12 when this server last fetched PSK Reporter's top 50 (unix s)
 
 const when = (t: number) => hm(t) + (new Date(t * 1000).toDateString() !== new Date((nowRef || t) * 1000).toDateString() ? ' yesterday' : '');
 /** ★ held since before the history's window: "all 24 h", never "24 h 25 min" */
@@ -132,7 +133,9 @@ function shortEl(m: Measure, bar: number | undefined, you: number | null, listed
   /* ★★ 12-10 ONLY PSK REPORTER'S OWN FIGURES (Stuart: "It needs to get the actual rolling 24h figure from PSKR"). This
    *  server's own sent count restarts with the server, so it is never shown, nor used for "short by"; PSK Reporter's own
    *  total for this receiver (ranks.json "own") is, against No. 50's — both are PSK Reporter's. */
-  const e = el('div', 'pk-short', notListedLine(m, bar, you));
+  // ★★ 12-12 when the top 50 was fetched and when the next (hourly) fetch is due
+  const tbl = rankFetched > 0 ? { at: hm(rankFetched), inMin: Math.max(0, Math.ceil((rankFetched + 3600 - nowRef) / 60)) } : null;
+  const e = el('div', 'pk-short', notListedLine(m, bar, you, tbl));
   e.title = listedAt != null ? `Last listed at No. ${listedAt}` : 'PSK Reporter lists only its top 50; both figures here are PSK Reporter\u2019s own';
   return e;
 }
@@ -199,6 +202,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   const call = (now?.call || hist?.call || '').toUpperCase();
   const r = now?.ranks;
   const psk = r?.psk ?? null;
+  rankFetched = psk?.fetched || 0;
   const own = ownTotals(now, nowSec);   // ★★ 12-10 PSK Reporter's own 24 h totals (opt-in), or why there are none
 
   // ── the head: who, and how fresh

@@ -246,13 +246,21 @@ export function ownTotals(now: RanksNow | null | undefined, nowSec: number): Own
 const word = (n: number, m: Measure) => `${fmtN(n)} ${m === 'reports' ? (n === 1 ? 'report' : 'reports') : (n === 1 ? 'country' : 'countries')}`;
 /** An overall box NOT in the top 50: "Not in the top 50 · you: 58,551 reports · No. 50 has 61,158 · 2,607 short".
  *  Without our figure: "Not in the top 50 · No. 50 has 61,158 reports" (as before). No "short" at 0 (never a place). */
-export function notListedLine(m: Measure, bar: number | undefined, you: number | null): string {
+export function notListedLine(m: Measure, bar: number | undefined, you: number | null,
+                              tbl?: { at: string; inMin: number } | null): string {
   const b = okCount(bar) ? bar : null;
   if (you == null || !okCount(you)) return b != null ? `Not in the top ${TOP_LISTED} · No. ${TOP_LISTED} has ${word(b, m)}` : `Not in the top ${TOP_LISTED}`;
   /* ★★ 12-12 PAST No. 50 BEFORE THE NEXT RANKING (Stuart 12-12: "I have more spots than the top 50 but we havent refreshed
    *  the top 50 so currently it says not in the top 50"): our total is fresher than PSK Reporter's table — say we are
    *  ahead of its No. 50, and that the place comes with the next fetch of the top 50. */
-  if (b != null && you > b) return `Ahead of No. ${TOP_LISTED} · you: ${word(you, m)} · No. ${TOP_LISTED} had ${fmtN(b)} · your place comes with the next top ${TOP_LISTED}`;
+  /* ★ `tbl`: when this server last fetched PSK Reporter's top 50 ("14:41") and minutes to the next hourly fetch (Stuart 12-12:
+   *  "when PSKR updates in 5 minutes this figure will be confirmed") */
+  if (b != null && you > b) {
+    const nxt = !tbl ? `your place is confirmed when PSK Reporter's top ${TOP_LISTED} next updates`
+      : tbl.inMin > 1 ? `your place is confirmed when PSK Reporter's top ${TOP_LISTED} updates, in about ${tbl.inMin} min`
+      : `your place is confirmed when PSK Reporter's top ${TOP_LISTED} updates, any minute now`;
+    return `Ahead of No. ${TOP_LISTED} · you: ${word(you, m)} · No. ${TOP_LISTED} had ${fmtN(b)}${tbl ? ` at ${tbl.at}` : ''} · ${nxt}`;
+  }
   const parts = [`Not in the top ${TOP_LISTED}`, `you: ${word(you, m)}`];
   if (b != null) {
     parts.push(`No. ${TOP_LISTED} has ${fmtN(b)}`);
