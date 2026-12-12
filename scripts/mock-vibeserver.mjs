@@ -396,6 +396,14 @@ server.on('upgrade', (req, sock) => {
                                      pty: 10, tp: 1, ta: 0, ms: 1, di: 1, ctMin: new Date().getUTCHours() * 60 + new Date().getUTCMinutes(), ctOff: 0,
                                      rtpTitle: 'Running Up That Hill', rtpArtist: 'Kate Bush', longPs: '',
                                      prog: { img: '', text: 'Heart Breakfast with Jamie and Amanda' } })));
+        /* ★ The station strip (VTS) is fed by the `rds` message on a TEF server too. A BBC-style DYNAMIC PS and RadioText
+         *   that comes and goes, of every length, with TP/TA/AF flipping — every change that once resized the strip. */
+        const k = Math.floor(n / 7);
+        const PS = ['BBC R2', 'NOW ON', 'RADIO 2', 'BBC R2  '];
+        const RT = ['', 'Jo Whiley', 'Now playing: Kate Bush - Running Up That Hill (A Deal With God) on BBC Radio 2', 'R2', '',
+                    'BBC Radio 2 - The Jo Whiley Show with the best new music and classic tracks'];
+        send(wsText(JSON.stringify({ type: 'rds', stereo: true, ps: PS[k % PS.length], radiotext: RT[k % RT.length], pi: 0xC202, ecc: 0xE1,
+                                     tp: k % 2, ta: +(k % 3 === 0), af: +(k % 4 < 2) })));
       }
       if (TEF && n % 60 === 1) send(wsText(JSON.stringify({ type: 'health', cpu: 0, ram: 1, cpuPos: 0.6, ramPos: 1.2, temp: { kind: 'sensor', level: 0, pos: 0.5, c: 48 }, bat: { present: false } })));
       if (TEF && n === 3) send(wsText(JSON.stringify({ type: 'session_warning', secs: 27 * 60 })));

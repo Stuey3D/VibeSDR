@@ -3495,17 +3495,26 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 @media (max-width: 620px) {
   #vts { max-width: 94vw; padding: 6px 12px; gap: 7px; }
 }
-#vts.drop-band #vtsBand, #vts.drop-rds #vtsRds, #vts.drop-rds #vtsSrc, #vts.drop-flag #vtsFlag { display: none !important; }
+#vts.drop-band #vtsBand, #vts.drop-rds #vtsRds, #vts.drop-rds #vtsSrc, #vts.drop-flag #vtsFlag,
+#vts.drop-logo #vtsLogo, #vts.drop-ann #vtsAnn { display: none !important; }
 /* An empty band label or flag must not cost a flex gap (and the band's divider) for nothing. */
 #vtsBand:empty, #vtsFlag:empty { display: none; }
 #vts.show { display: flex; }
 /* A STABLE width once there's RadioText to show. The bar is otherwise content-sized
    (max-width only), so it grew to fit every message: the text never overflowed, so it
-   never scrolled, and the bar itself expanded and contracted on each update. */
+   never scrolled, and the bar itself expanded and contracted on each update.
+   ★★ 12-12 (Stuart: "can the VTS stay one size like the app… the web grows and shrinks") — `.rt` is
+   now set for ALL live data (RDS / DAB line) and always on the TEF screen, not only while a message
+   is up: a BBC dynamic PS with no RadioText left the pill content-sized, so it changed width on
+   every PS fragment and every time the RadioText came and went. See updateVts. */
 #vts.rt { width: min(82vw, 900px); }
 /* ★ After the rule above, or it loses: on a phone the pinned pill takes the phone's width (its
    max-width there), not 82vw — 40 px of message the marks no longer have to give up. */
 @media (max-width: 620px) { #vts.rt { width: 94vw; } }
+/* ★★ 12-12 ON THE TEF SCREEN THE STRIP IS THE DECK'S WIDTH, as the app's VTSBar is its control bar's
+   (one cap, one above the other). --mcard-w is the deck's MEASURED width (mobile.ts publishHeight),
+   so the strip follows the deck on a resize and on nothing else. */
+body.tef #vts.rt { width: var(--mcard-w, min(82vw, 900px)); max-width: 96vw; }
 #vts img { height: 16px; width: auto; border-radius: 3px; display: none; }
 #vts img.show { display: block; }
 #vtsRds { background: #fff; padding: 1px 3px; }

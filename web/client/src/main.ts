@@ -5634,7 +5634,7 @@ function piDiagTitle(): string {
 const VTS_LINE_MIN_PX = 200;
 /** Room to spare before a dropped mark comes back — see vtsFit's hysteresis. */
 const VTS_FIT_HYST_PX = 12;
-const VTS_DROP_EL: Record<VtsDroppable, string> = { band: 'vtsBand', rds: 'vtsRds', flag: 'vtsFlag' };
+const VTS_DROP_EL: Record<VtsDroppable, string> = { band: 'vtsBand', flag: 'vtsFlag', logo: 'vtsLogo', rds: 'vtsRds', ann: 'vtsAnn' };
 let vtsFitPrev: number | undefined;
 let vtsFitSig = '';
 
@@ -5651,12 +5651,17 @@ let vtsFitSig = '';
 function fitVtsDrops() {
   const vts = $('vts');
   if (!vts.classList.contains('show')) return;
+  /* ★★ 12-12 A PINNED PILL (.rt — all live data, and always on the TEF screen) DECIDES BY ITS WIDTH, NEVER BY THE TEXT
+   *   (Stuart: drop "FM Broadcast Band" when the RDS has no room). The line is reserved at VTS_LINE_MIN_PX whatever it
+   *   says, so a PS fragment or a RadioText arriving / clearing cannot drop or restore a mark: nothing flickers as the
+   *   RDS changes. Only a content-sized pill (a bookmark name) still counts its words, as its width IS its words. */
+  const pinned = vts.classList.contains('rt');
   const sig = [
-    window.innerWidth, vts.classList.contains('line'), vts.classList.contains('rt'),
-    $('vtsBand').textContent, $('vtsFlag').textContent, $('vtsName').textContent,
-    $('vtsRtInner').dataset.rt ?? '',
+    window.innerWidth, pinned ? vts.clientWidth : 0, vts.classList.contains('line'), pinned,
+    $('vtsBand').textContent, $('vtsFlag').textContent,
+    pinned ? '' : $('vtsName').textContent, pinned ? '' : ($('vtsRtInner').dataset.rt ?? ''),
     $('vtsRds').classList.contains('show'), $('vtsLogo').classList.contains('show'),
-    $('vtsSrc').classList.contains('show'), $('vtsPi').classList.contains('show'),
+    $('vtsSrc').classList.contains('show'), $('vtsPi').classList.contains('show'), $('vtsAnn').classList.contains('show'),
     $('vtsRds').style.display,
   ].join('|');
   if (sig === vtsFitSig) return;
@@ -5672,7 +5677,8 @@ function fitVtsDrops() {
   for (const el of Array.from(vts.children) as HTMLElement[]) {
     if (getComputedStyle(el).display === 'none') continue;
     const drop = VTS_DROP_ORDER.find(k => VTS_DROP_EL[k] === el.id);
-    if (drop) { widths[drop] = el.getBoundingClientRect().width; continue; }
+    // ★ With its own left margin (the TP · TA · AF block has one) — the gap alone would under-count it.
+    if (drop) { widths[drop] = el.getBoundingClientRect().width + (parseFloat(getComputedStyle(el).marginLeft) || 0); continue; }
     // ★ The SOURCE mark (DAB / EiBi / bookmark glyph) sits in the RDS mark's slot — it is shown only
     //   when there is no RDS — so it goes at the RDS step, with the same reasoning.
     if (el.id === 'vtsSrc') { widths.rds = (widths.rds ?? 0) + el.getBoundingClientRect().width; continue; }
@@ -5681,7 +5687,7 @@ function fitVtsDrops() {
       // The elastic part counts at its natural width up to the minimum — a short line ("PI: C363")
       // needs no more than itself, and a long one only needs room to start scrolling.
       const inner = $('vtsRtInner');
-      w = Math.min(VTS_LINE_MIN_PX, measureRt(inner, inner.dataset.html ?? '', true));
+      w = pinned ? VTS_LINE_MIN_PX : Math.min(VTS_LINE_MIN_PX, measureRt(inner, inner.dataset.html ?? '', true));
     } else if (el.id === 'vtsName') {
       const span = el.firstElementChild as HTMLElement | null;
       w = Math.min(VTS_LINE_MIN_PX, span ? span.scrollWidth : el.scrollWidth);
@@ -5992,9 +5998,10 @@ function updateVts() {
   // content-sized under a max-width, so it simply GREW to fit each message — which
   // meant the text never overflowed, never scrolled, and the whole bar visibly
   // expanded and contracted on every RadioText update instead.
-  // ★ In line mode, pinned only once there is a MESSAGE — "PI: C363 / Heart" alone keeps the pill
-  //   content-sized, exactly as a bare station name always did.
-  vts.classList.toggle('rt', showRt && (!lineMode || lineSegs.some(r => r.kind === 'text')));
+  // ★★ 12-12 (Stuart: "the app VTS is locked but the web grows and shrinks") — and LIVE DATA always pinned, the TEF screen's
+  //   strip always: "PI: C202 / BBC R2" content-sized changed width with every dynamic-PS fragment ("NOW ON", "RADIO 2")
+  //   and jumped every time a RadioText came or went. A bookmark name alone still sizes the pill to itself.
+  vts.classList.toggle('rt', tef || showRt);
   rtEl.title = lineMode && !inDab && rdsPi > 0 ? piDiagTitle() : '';
   // ★★★ ONLY REFIT WHEN THERE IS SOMETHING NEW TO FIT. This ran on EVERY VTS render — several
   //     times a second — and each call rewrote `--rtShift` and `animation-duration` under a

@@ -106,13 +106,15 @@ export function vtsLine(p: VtsLineParts, opts: { seg?: boolean } = {}): string {
 // ── What the web bar drops to fit ────────────────────────────────────────────
 
 /**
- * ★★★ THE STATIC MARKS GIVE WAY TO THE MESSAGE, IN THIS ORDER (Stuart, 2026-10-01): the band label
- *   ("DAB / DAB+ (Band III)") first — it is the one thing on the pill also written across the top of
- *   the screen at all times — then the RDS mark, then the flag. The station logo and the scrolling
- *   line are never dropped: the logo is the station, the line is why you are looking.
+ * ★★★ THE STATIC MARKS GIVE WAY TO THE MESSAGE, IN THIS ORDER (Stuart, 2026-10-01; re-ordered 12-12): the band label
+ *   ("FM Broadcast Band", "DAB / DAB+ (Band III)") first — it is the one thing on the pill also written across the top
+ *   of the screen at all times — then the flag, then the station logo, and only then the RDS mark and last the TP · TA ·
+ *   AF legends. ★★ 12-12 (Stuart, a narrow Safari on the TEF screen: "drop the FM Broadcast Band as the RDS doesn't have
+ *   enough room … with that dropped … the RDS icon and the TA TP AF icons" fit): the RDS mark and the annunciators are
+ *   the app's last-to-go marks, so they outlast the flag and logo here too. The scrolling line is never dropped.
  *   ★ The PI is no longer a chip that could be dropped: it rides IN the line, which always scrolls.
  */
-export const VTS_DROP_ORDER = ['band', 'rds', 'flag'] as const;
+export const VTS_DROP_ORDER = ['band', 'flag', 'logo', 'rds', 'ann'] as const;
 export type VtsDroppable = typeof VTS_DROP_ORDER[number];
 
 export interface VtsFitSpec {

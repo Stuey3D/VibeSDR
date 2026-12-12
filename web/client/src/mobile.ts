@@ -343,6 +343,8 @@ export function initMobileControls(deps: MobileDeps) {
   //    stacked, and with the font-size clamp.
   const publishHeight = () => {
     document.documentElement.style.setProperty('--mcard-h', `${Math.round(card.offsetHeight)}px`);
+    // ★ 12-12 and its WIDTH: the TEF screen's station strip is exactly the deck's width (body.tef #vts.rt).
+    if (card.offsetWidth > 0) document.documentElement.style.setProperty('--mcard-w', `${Math.round(card.offsetWidth)}px`);
     // ★ The decoder box measures the card directly, so nudge it whenever the card resizes —
     //   otherwise it only re-places itself when the VTS appears, and a card that grew (a
     //   wider window, a longer status line) would be overlapped until something else moved.
