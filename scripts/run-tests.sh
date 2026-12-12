@@ -1968,6 +1968,9 @@ if npx tsx scripts/test_lan_direct.ts; then pass=$((pass+1)); else fail=$((fail+
 if npx tsx scripts/test_lan_hop.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 12-12 THE LISTENER'S PLACE ON THEIR OWN VFO (listenerPlace.ts): a locked range is not a shared dial, the place is
 #     kept per radio (serial / name + id, never the URL), clamped to the window; the NR blob saves the choice.
+# ★★★ 12-12 THE LISTENER'S DSP ON EVERY SERVER (listenerDsp.ts): NR / FM row / squelch survive disconnect → reconnect →
+#     relaunch on own-VFO, shared (extras on / off / older) and local radios; a report is never saved as a choice.
+if npx tsx scripts/test_listener_dsp.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_listener_place.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ NAV COVERAGE (controller audit, 2026-10-20): a touchable on a pad-driven surface with no nav registration fails
 #     once its file passes its baseline — the next silent skip fails here instead of on Stuart's sofa.

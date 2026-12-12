@@ -225,7 +225,8 @@ import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../serv
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
 import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
-import { listenerOwns, NoiseRestater, type NoiseOpt } from '../services/noiseRestate';   // ★★ b102 remembered noise options
+import { NoiseRestater, type NoiseOpt } from '../services/noiseRestate';
+import { FmMemory, noiseIsListeners, NET_DSP_KEY, parseNetDsp, type FmKey } from '../services/listenerDsp';   // ★★★ 12-12 the listener's DSP, remembered on every server   // ★★ b102 remembered noise options
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -1780,8 +1781,12 @@ export default function SDRScreen({ route, navigation }: Props) {
   const noiseRestateRef = useRef(new NoiseRestater());
   const sharedExtrasRef = useRef<boolean | undefined>(undefined);
   const sharedDialKnownRef = useRef(false);   // ★ b102 one dial, several listeners (set with sharedDialNow)
+  /* ★★★ 12-12 STUART'S RULE (listenerDsp.ts): NR / Adaptive / notches / EN are the listener's on EVERY server — client-side
+   *  or per session on a shared dial, they cannot move anybody else's audio. Only the blanker can be the room's (a shared
+   *  dial with the owner's extras off). Was noiseRestate.listenerOwns, which skipped NR on any shared dial whose hwinfo had
+   *  no sharedExtras — and a locked range sends none — so NR was never re-stated there, and the report's "off" was saved. */
   const ownsNoise = useCallback((o: NoiseOpt) =>
-    listenerOwns(o, { sharedDial: sharedDialKnownRef.current, sharedExtras: sharedExtrasRef.current }), []);
+    noiseIsListeners(o, { sharedDial: sharedDialKnownRef.current, sharedExtras: sharedExtrasRef.current }), []);
   useEffect(() => {
     AsyncStorage.getItem(NBX_KEY).then((v) => { if (v === '0' || v === '1') nbxWantRef.current = v === '1'; }).catch(() => {});
   }, []);
@@ -1894,6 +1899,8 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  radio nobody has set these on — behaves exactly as it did. They are pushed to the radio
        *  further down, once the client is up: see the effect that re-asserts them on connect. */
       const bl = (v: unknown, dflt: boolean) => (typeof v === 'boolean' ? v : dflt);
+      if (nbxWantRef.current === null && typeof prefs.fmNbx === 'boolean') nbxWantRef.current = prefs.fmNbx;   // ★ an older blob seeds the one NB choice
+      fmMemRef.current.load(prefs);   // ★★★ 12-12 the CHOICES (listenerDsp FmMemory) — stated on every connection, every server
       /* ★★ ONLY WHAT WAS ACTUALLY SAVED IS STATED (2026-11-03). Asserting a default for a key never saved overrode the
        *  OWNER's Broadcast FM defaults (Setup, vibe_fm_defaults.h) with this app's built-in ones — NR came back ON on a
        *  server whose owner had chosen OFF. `saved` marks which of these the radio should be told; the rest are the
@@ -1913,8 +1920,9 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  and it arrives after this restore. Pushing "the current state" a moment later would
        *  therefore send the radio its own defaults back and the remembered preference would be
        *  lost in the handover. The ref is what was remembered; the effect below asserts it once. */
-      fmWantRef.current = fmWant;
-      fmWantSent.current = false;      // ★ a fresh device/session — state it again
+      // ★★★ 12-12 (was fmWantRef + a local-only effect) — the memory is fmMemRef; a report that beat this restore is answered now
+      fmLoadedRef.current = true;
+      fmRestateRef.current();
       /* ★ The Airspy gain mode, same arrangement and for the same reason — see aspWantModeRef.
        *  Absent from a blob written before this, and absent for every radio that has no gain mode,
        *  in which case there is nothing to remember and nothing is asserted. */
@@ -1932,6 +1940,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         autoGain: prefs.autoGain, gain: prefs.gain, ppm: prefs.ppm, sampleRate: prefs.sampleRate,
         biasTee: prefs.biasTee, agc: prefs.agc, directSampling: prefs.directSampling,
         autoDs: prefs.autoDs, dsBelowHz: prefs.dsBelowHz,
+        aspGainMode: prefs.aspGainMode,   // ★★★ 12-12 a remote session writes it back as loaded
         deemph: prefs.deemph, stereo: prefs.stereo,
       };
       /* ★★★ DE-EMPHASIS AND STEREO ON A REMOTE SERVER ARE THE SERVER'S (Stuart, 2026-10-17: "I went to a
@@ -2093,7 +2102,9 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  ★ They are a listener's standing preference for how this radio should sound, not a
        *    session detail — exactly like de-emphasis beside them. NR level and auto-notch stay out
        *    deliberately (see below): those are a response to conditions right now. */
-      fmNr: fmNr, fmIms: fmIms, fmCeq: fmCeq, fmNb: fmNb, fmNbx: fmNbx, fmAutoBw: fmAutoBw,
+      // ★★★ 12-12 THE CHOICES, never the painted report (listenerDsp FmMemory.blob) — a server's defaults saved here
+      //     were restored as "the listener's" on the next connect. NB (nbx) is its own global choice (NBX_KEY).
+      ...fmMemRef.current.blob(), fmNbx: nbxWantRef.current ?? undefined,
       /* ★★★ AND NOW NR AND THE AUTO-NOTCH TOO — because they are VISIBLE. They were deliberately
        *  session-scoped, and the reason was sound: "if a user forgets theyve enabled it they dont
        *  know its on and wonders why the audio sounds funny" (Stuart, 2026-09-24). NR artefacts do
@@ -2111,7 +2122,10 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  is exactly when it has to already be saved.
        *  ★ Stored on every local radio's blob, harmless where the radio has no gain mode (it is
        *    never sent unless the radio says it is an Airspy) and the key is per device anyway. */
-      aspGainMode: aspGainMode,
+      /* ★★★ 12-12 A REMOTE SERVER'S AIRSPY MODE IS ITS HARDWARE (device-wide — it moves every listener), never this
+       *  device's choice: written back AS LOADED there, like the gain (hwSavedBlob). Painted from the remote radio's caps
+       *  and saved, it was handed to the next session on this phone's own Airspy. */
+      aspGainMode: route.params.localHost ? (hwLoadedPrefsRef.current as { aspGainMode?: unknown }).aspGainMode : aspGainMode,
     })).catch(() => {});
   }, [isLocal, localHwKey, hwSavedBlob, hwDeemph, hwStereo, canConvert, converter, hwSquelch,
       fmNr, fmIms, fmCeq, fmNb, fmNbx, fmAutoBw, hwNrLevel, hwNotch, hwNrAuto, aspGainMode]);
@@ -2361,10 +2375,19 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★ What storage remembered for this radio, and whether it has been stated to it yet on this
    *  connection. Both live outside React state because hwinfo overwrites the state — see the
    *  restore that fills this in. */
-  const fmWantRef = useRef<{ wsp: boolean; ims: boolean; ceq: boolean; nb: boolean;
-                             nbx: boolean; autobw: boolean;
-                             saved: { wsp: boolean; ims: boolean; ceq: boolean; nb: boolean; nbx: boolean; autobw: boolean } } | null>(null);
-  const fmWantSent = useRef(false);
+  /* ★★★ 12-12 THE BROADCAST FM ROW, REMEMBERED ON EVERY SERVER (listenerDsp.ts FmMemory). It was stated only to this
+   *  phone's own dongle (`!route.params.localHost`), and onFmDsp's paint of a remote server's report was SAVED — so a
+   *  remote VibeServer's new session (its defaults) became the listener's "choice" on every reconnect. Now: a press is the
+   *  choice; each connection's first report gets the listener's own keys re-stated (never a shared dial's room-wide ones);
+   *  the blob writes choices only. */
+  const fmMemRef = useRef(new FmMemory());
+  const fmLoadedRef = useRef(false);
+  const fmLastRepRef = useRef<{ wsp: boolean; ims: boolean; ceq: boolean; nb: boolean; autobw?: boolean; sharedExtras?: boolean } | null>(null);
+  const fmRestateRef = useRef<() => void>(() => {});
+  /** ★★★ 12-12 the squelch stated to this connection yet? A remote VibeServer keeps it per SESSION (sessionSquelch) and a
+   *  new session's gate is OFF — the app restored the threshold into the slider and this phone's engine only, so the
+   *  slider said "on" while the server let everything through. */
+  const sqlSentRef = useRef(false);
   /** ★★★ THE AIRSPY'S GAIN MODE, REMEMBERED — 0 sensitive, 1 linear, 2 free.
    *
    *  "If you select the free gain mode, go back to the server list, and launch airspy again, the
@@ -2383,13 +2406,13 @@ export default function SDRScreen({ route, navigation }: Props) {
   const aspWantModeRef = useRef<number | null>(null);
   const aspWantSent    = useRef(false);
   const onFmNr = useCallback((on: boolean) => {
-    setFmNr(on); fmClient()?.setWeakProc?.(on);
+    setFmNr(on); fmClient()?.setWeakProc?.(on); fmMemRef.current.press('wsp', on, Date.now());
   }, [fmClient]);
   const onFmIms = useCallback((on: boolean) => {
-    setFmIms(on); fmClient()?.setIms?.(on);
+    setFmIms(on); fmClient()?.setIms?.(on); fmMemRef.current.press('ims', on, Date.now());
   }, [fmClient]);
   const onFmCeq = useCallback((on: boolean) => {
-    setFmCeq(on); fmClient()?.setCeq?.(on);
+    setFmCeq(on); fmClient()?.setCeq?.(on); fmMemRef.current.press('ceq', on, Date.now());
   }, [fmClient]);
   const onFmNbx = useCallback((on: boolean) => {
     setFmNbx(on); fmClient()?.setNoiseBlankerHf?.(on);
@@ -2434,7 +2457,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     AsyncStorage.setItem(NFM_VOICE_KEY, on ? '1' : '0').catch(() => {});
   }, [fmClient]);
   const onFmNb = useCallback((on: boolean) => {
-    setFmNb(on); fmClient()?.setNoiseBlanker?.(on);
+    setFmNb(on); fmClient()?.setNoiseBlanker?.(on); fmMemRef.current.press('nb', on, Date.now());
   }, [fmClient]);
   /* ★★ b101 ONE AUTO MESSAGE PER BURST (the web's autoBwOut, bcb7a192d — "auto bandwidth on / off / on" in one second in
    *  the server log, each a rebuild of the listener's chain): every path that sets AUTO — the key, AUTO BW / A-BW in the
@@ -2447,6 +2470,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmAutoBw = useCallback((on: boolean) => {
     autoBwPressAt.current = Date.now();
     setFmAutoBw(on); autoBwOut.set(on);
+    // ★★★ 12-12 A-BW is the Broadcast FM row's: remembered when pressed in WFM (the passband AUTO has its own key)
+    const md = String(client.current?.getStatus().mode ?? '');
+    if (md === 'wfm' || md === 'fm') fmMemRef.current.press('autobw', on, Date.now());
   }, [autoBwOut]);
   /* ★★ b101 THE LISTENER'S AUTO, REMEMBERED BETWEEN SESSIONS (Stuart 12-02: "auto bandwidth should be remembered between
    *  sessions too"; the rules: bwAuto.ts autoBwRestate). The passband AUTO of the AM family, SSB and CW is one switch on
@@ -2500,31 +2526,38 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     unlike the dial. That is why this needs no shared-dial guard.
    *  ★ Only for a radio whose settings we store — the local blob is per device, and a remote shim
    *    has its own owner. */
-  useEffect(() => {
-    if (!isLocal || route.params.localHost) return;
-    if (!vibeFmDsp || fmWantSent.current) return;
-    const want = fmWantRef.current;
-    if (!want) return;
-    fmWantSent.current = true;
+  /* ★★★ 12-12 THE RESTATE — once a connection, on the first report after the blob is read, on EVERY VibeServer (this
+   *  phone's dongle, a remote one, a shared dial): the listener's own keys only (FmMemory / fmAffectsOthers). The NOISE
+   *  BLANKER (nbx) has its own global choice (NBX_KEY, onFmDsp). Assigned each render: it reads fmClient and the refs. */
+  fmRestateRef.current = () => {
+    const rep = fmLastRepRef.current;
+    if (!rep || !fmLoadedRef.current || !isLocal) return;
+    const mode = String(client.current?.getStatus().mode ?? '');
+    const now = Date.now();
+    const r = fmMemRef.current.onReport(rep, { sharedDial: sharedDialKnownRef.current, sharedExtras: rep.sharedExtras,
+                                               wfm: mode === 'wfm' || mode === 'fm', ready: true }, now);
     const c = fmClient();
-    const sv = want.saved;   // ★ only what this device actually saved — see the restore
-    if (sv.wsp) c?.setWeakProc?.(want.wsp);
-    if (sv.ims) c?.setIms?.(want.ims);
-    if (sv.ceq) c?.setCeq?.(want.ceq);
-    if (sv.nb)  c?.setNoiseBlanker?.(want.nb);
-    const nbxBlob = sv.nbx && nbxWantRef.current === null;   // ★★ b102 the global choice (NBX_KEY) wins: onFmDsp states it
-    if (nbxBlob) c?.setNoiseBlankerHf?.(want.nbx);
-    /* ★★ V12 (2026-10-31): `autobw` is the CURRENT mode's AUTO on the server — WFM's TEF-style one, or the passband AUTO
-     *  of AM / SSB / CW, which starts OFF (Stuart: "a new untested option"). The remembered A-BW is FM's, so it is stated
-     *  only when this connection starts in WFM; anywhere else the server's own default (off) stands. */
-    const m0 = client.current?.getStatus().mode;
-    if ((m0 === 'wfm' || m0 === 'fm') && sv.autobw) { autoBwOut.set(want.autobw); setFmAutoBw(want.autobw); }
-    if (sv.wsp) setFmNr(want.wsp);
-    if (sv.ims) setFmIms(want.ims);
-    if (sv.ceq) setFmCeq(want.ceq);
-    if (sv.nb)  setFmNb(want.nb);
-    if (nbxBlob) setFmNbx(want.nbx);
-  }, [isLocal, vibeFmDsp, fmClient, route.params.localHost]);
+    if (r.send.wsp !== undefined) c?.setWeakProc?.(r.send.wsp);
+    if (r.send.ims !== undefined) c?.setIms?.(r.send.ims);
+    if (r.send.ceq !== undefined) c?.setCeq?.(r.send.ceq);
+    if (r.send.nb  !== undefined) c?.setNoiseBlanker?.(r.send.nb);
+    if (r.send.autobw !== undefined) { autoBwPressAt.current = now; autoBwOut.set(r.send.autobw); }
+    if (r.show.wsp !== undefined) setFmNr(r.show.wsp);
+    if (r.show.ims !== undefined) setFmIms(r.show.ims);
+    if (r.show.ceq !== undefined) setFmCeq(r.show.ceq);
+    if (r.show.nb  !== undefined) setFmNb(r.show.nb);
+    if (r.send.autobw !== undefined) setFmAutoBw(r.send.autobw);
+    // ★★★ 12-12 the squelch — the listener's on every VibeServer (per session on a shared dial): once a connection
+    if (!sqlSentRef.current) {
+      sqlSentRef.current = true;
+      const rc = hwClient();
+      const db = hwSquelchRef.current;
+      if (rc && vsSqlOn(db)) {
+        const named = (client.current as { setSquelchVfo?: (v: 'A' | 'B', db: number) => void } | null)?.setSquelchVfo;
+        if (named) named.call(client.current, 'A', db); else rc.setSquelchDb?.(db);
+      }
+    }
+  };
 
   // Mirrored into a ref so the per-frame meter emit can decide whether the gate is closed without
   // re-subscribing the whole audio callback every time the threshold moves.
@@ -9058,6 +9091,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         binSentRef.current = false;      // ★★ b101 …and on its default Binaural AM / I/Q: restate the remembered choice
         mainsSentRef.current = false;      // ★★ b101 …and ELECTRIC NOTCH: a new session starts OFF — restate the remembered
         nrSentRef.current = false; nrReportRef.current = null;   // ★★★ b101 …and NR / Adaptive / notch: a new session starts OFF
+        fmMemRef.current.newConnection(); fmLastRepRef.current = null;   // ★★★ 12-12 …and the Broadcast FM row (every server)
+        sqlSentRef.current = false;   // ★★★ 12-12 …and the squelch: a new session's gate is off
         noiseRestateRef.current.reset();   // ★★ b102 …and the remembered NOISE BLANKER may be said again at once
         sharedExtrasRef.current = undefined;
         hetNotchSentRef.current = false;   // ★★ b101 …and the whistle notch: a new session starts ON — restate a remembered OFF   // ★★ b101 a new session starts on the server's AGC (NEW): restate a remembered OLD
@@ -10112,7 +10147,10 @@ export default function SDRScreen({ route, navigation }: Props) {
       onFmDsp: (st) => {
         if (destroyed.current) return;
         setVibeFmDsp(true);
-        setFmNr(st.wsp); setFmIms(st.ims); setFmCeq(st.ceq); setFmNb(st.nb);
+        // ★★★ 12-12 the report is PAINTED through the listener's memory (FmMemory) and the first one a connection
+        //     re-states their choices — it no longer lands in the blob (fmRestateRef; listenerDsp.ts)
+        fmLastRepRef.current = { wsp: st.wsp, ims: st.ims, ceq: st.ceq, nb: st.nb, autobw: st.autobw, sharedExtras: st.sharedExtras };
+        fmRestateRef.current();
         // ★ Only when the server actually stated it — see the note on onFmDsp. A server that says
         //   nothing leaves the button where it is rather than being read as "off".
         if (typeof st.autobw === 'boolean') {
@@ -12853,6 +12891,38 @@ export default function SDRScreen({ route, navigation }: Props) {
     }, 250);
     return () => clearTimeout(t);
   }, [sqlBwWidth, snrSquelch, isLocal, isKiwi, isOwrx, sendAudioCmd]);
+
+  /* ★★★ 12-12 THE NETWORK SERVERS' DSP, REMEMBERED (Stuart: "resetting to OFF when I disconnect and reconnect to a
+   *  server"). On a Kiwi / UberSDR / OpenWebRX the NR, the blanker and the auto notch run on THIS device and the squelch is
+   *  this listener's own gate (the Kiwi's in the app, UberSDR's on the listener's own audio socket) — none can move anybody
+   *  else's audio, so all are the listener's. They were plain React state: every new screen started them OFF. One
+   *  remembered set for every network server (listenerDsp NET_DSP_KEY), restored on mount, applied once connected. */
+  const netDspLoadedRef = useRef(false);
+  useEffect(() => {
+    if (isLocal) return;
+    let dead = false;
+    AsyncStorage.getItem(NET_DSP_KEY).then((v) => {
+      if (dead) return;
+      const d = parseNetDsp(v);
+      setNrMode(d.nr); setNb(d.nb); setNetNotch(d.notch);
+      setKiwiSquelch(d.kiwiSql); kiwiSqDbmRef.current = d.kiwiSql;
+      setSnrSquelch(d.snrSql); snrSquelchRef.current = d.snrSql;
+      netDspLoadedRef.current = true;
+    }).catch(() => { netDspLoadedRef.current = true; });
+    return () => { dead = true; };
+  }, [isLocal]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (isLocal || !netDspLoadedRef.current) return;
+    AsyncStorage.setItem(NET_DSP_KEY, JSON.stringify({ nr: nrMode, nb, notch: netNotch, kiwiSql: kiwiSquelch, snrSql: snrSquelch }))
+      .catch(() => {});
+  }, [isLocal, nrMode, nb, netNotch, kiwiSquelch, snrSquelch]);
+  // ★ applied on every connection (the auto notch has its own effect above): this device's engine, and UberSDR's gate
+  useEffect(() => {
+    if (isLocal || !connected) return;
+    VibePowerModule?.setNrMode(nrMode);
+    VibePowerModule?.setNoiseBlanker(nb);
+    if (!isKiwi && !isOwrx && snrSquelch > -999) onSnrSquelch(snrSquelch);
+  }, [isLocal, connected, nrMode === 'nr', nb]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── AUTO SQUELCH: the switch, the margin, and what is remembered ─────────────────────────────
    * ★★ THE MANUAL VALUE IS MIRRORED CONTINUOUSLY WHILE AUTO IS OFF, not captured at the moment the
