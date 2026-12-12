@@ -82,18 +82,6 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #else
   #include "rtl_sdr_stub.h"   // iOS: no-op rtlsdr_* decls so the USB path compiles
 #endif
-/* ★★ 12-12 THE R82xx VGA, for DAB rungs BELOW 0 dB (Stuart 12-12, 12B on the Pi 500 at 0.0 dB still peaking −0.3 dBFS: "if we
- *  can reduce the overload then that would be good"). librtlsdr fixes the tuner's VGA (register 0x0C) at 16.3 dB in manual
- *  gain and has no call to change it; these two exist in every librtlsdr we link (osmocom 2.0.3 exports them, as does the
- *  Android .so) but are not in its header. WEAK: a librtlsdr without them leaves the pointers null and the rungs are never
- *  offered (rtlVgaCapable). See rtlVgaSyncLocked_. */
-/* VGA-BEGIN (12-12, test-dab-agc-guard.mjs §5) */
-#if defined(__ANDROID__) || defined(VIBE_HAVE_LIBRTLSDR)
-extern "C" int rtlsdr_i2c_write_fn(void* dev, uint8_t addr, uint8_t* buf, int len) __attribute__((weak));
-extern "C" void rtlsdr_set_i2c_repeater(rtlsdr_dev_t* dev, int on) __attribute__((weak));
-#define VIBE_RTL_VGA 1
-#endif
-/* VGA-END */
 #include <unistd.h>
 #include "vibe_thread.h"   // ★ the one definition — see the header for why it moved
 #include "vibe_thread_layout.h"   // ★ the receiver split on every multi-core server — g_vsSplitDefault below
@@ -9748,13 +9736,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     //   drag is not — only the value you release on matters, and every superseded one is a control
     //   transfer contending with the stream for nothing.
     int pendingGainTenth = -1;          // -1 = nothing to write
-    /* ★★ 12-12 THE VGA BELOW 0 dB (rtlVgaSyncLocked_). rtlVgaWant_: the code the DAB AGC asks for (8 = librtlsdr's own 16.3 dB;
-     *  each code below is ~3.5 dB less, down to 4). rtlVgaChip_: what we last wrote (devMtx). pendingVga: wake the writer. */
-/* VGA-BEGIN (12-12, test-dab-agc-guard.mjs §5) */
-    bool pendingVga = false;
-    std::atomic<int> rtlVgaWant_{8};
-    int rtlVgaChip_ = 8;
-/* VGA-END */
     /** ★★★ THE R820T'S OWN IF FILTER, WHICH WE HAVE NEVER ONCE SET. rtlsdr_set_tuner_bandwidth()
      *  has always been there and nothing in this tree calls it, so the analogue filter sits at
      *  whatever librtlsdr derives from the sample rate.
@@ -50406,54 +50387,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  a USB dongle, so over RTL-TCP VibeAGC could never have moved anything. Stuart: "RTL-TCP is
      *  simply an RTL-SDR uncompressed over local network rather than USB". On TCP the same number
      *  goes out as rtl_tcp's own commands: manual gain mode (0x03 1), then the gain (0x04). */
-    /** ★★ 12-12 THE R82xx VGA FOR DAB (see VIBE_RTL_VGA above). Writes register 0x0C directly — librtlsdr keeps 0x68 there in
-     *  manual gain (init 0xF5, its init mask 0x0F, then manual's 0x08 under mask 0x9F) and believes it stays so: its own gain
-     *  writes compare against that copy and skip, so a lowered VGA would otherwise SURVIVE every later gain write. Hence:
-     *    • only while DAB is on (anything else gets 8, librtlsdr's own, at its next gain write or wake);
-     *    • rewritten after EVERY gain write while lowered (one transfer, DAB AGC steps only — rare);
-     *    • restored to 0x68 once when no longer wanted, so the chip matches librtlsdr's copy again.
-     *  devMtx held (the writer thread, as every other tuner write). */
-/* VGA-BEGIN (12-12, test-dab-agc-guard.mjs §5) */
-    void rtlVgaSyncLocked_() {
-#ifdef VIBE_RTL_VGA
-        if (!dev || radioReleased.load() || !rtlsdr_i2c_write_fn || !rtlsdr_set_i2c_repeater) return;
-        int want = rtlVgaWant_.load(std::memory_order_relaxed);
-        if (!g_dabMode.load(std::memory_order_relaxed)) want = 8;
-        want = std::max(4, std::min(8, want));
-        if (want == 8 && rtlVgaChip_ == 8) return;   // ★ the normal case: no transfer at all
-        const int ty = int(rtlsdr_get_tuner_type(dev));
-        if (ty != 5 && ty != 6) return;
-        uint8_t b[2] = { 0x0c, uint8_t(0x60 | (want & 0x0f)) };
-        rtlsdr_set_i2c_repeater(dev, 1);
-        const int rc = rtlsdr_i2c_write_fn(dev, ty == 6 ? 0x74 : 0x34, b, 2);
-        rtlsdr_set_i2c_repeater(dev, 0);
-        if (rc >= 0) {
-            if (want != rtlVgaChip_)
-                LOGI("[DAB-AGC] tuner VGA %s (register 0x0C = 0x%02X, %.1f dB below the 0 dB rung)",
-                     want == 8 ? "back to librtlsdr's own 16.3 dB" : "lowered", b[1], (8 - want) * 3.5);
-            rtlVgaChip_ = want;
-        } else LOGE("[DAB-AGC] tuner VGA write failed (rc %d) — left as it was", rc);
-#endif
-    }
-    /** Ask the writer for VGA code `code` (8 = normal). Only the DAB AGC asks for less. */
-    void queueVga(int code) {
-        if (rtlVgaWant_.exchange(code) == code) return;
-        { std::lock_guard<std::mutex> lk(hwWrMtx); pendingVga = true; }
-        hwWrCv.notify_one();
-    }
-    /** May the DAB AGC offer rungs below 0 dB? A USB R820T / R828D, a librtlsdr with the two calls, and (until measured)
-     *  VIBE_DAB_VGA=1. */
-    bool rtlVgaCapable() const {
-#ifdef VIBE_RTL_VGA
-        static const bool on = [] { const char* e = std::getenv("VIBE_DAB_VGA"); return e && e[0] == '1'; }();
-        if (!on || !dev || useTcp() || !rtlsdr_i2c_write_fn || !rtlsdr_set_i2c_repeater) return false;
-        const int ty = int(rtlsdr_get_tuner_type(dev));
-        return ty == 5 || ty == 6;
-#else
-        return false;
-#endif
-    }
-/* VGA-END */
     void queueHwGain(int tenth) {
         if (useTcp()) {
             if (tcpHasGain()) { sendTcpCmd(0x03, 1); sendTcpCmd(0x04, (uint32_t)tenth); }
@@ -50576,13 +50509,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             while (hwWrRun.load()) {
                 hwWrCv.wait(lk, [this]{
                     return !hwWrRun.load() || !pendingFreq.empty() || pendingGainTenth >= 0
-                        || pendingTunerBw >= 0 || pendingVga; });
+                        || pendingTunerBw >= 0; });
                 if (!hwWrRun.load()) break;
                 uint32_t hz = 0;
                 if (!pendingFreq.empty()) { hz = pendingFreq.front(); pendingFreq.pop_front(); }
                 const int gn = pendingGainTenth; pendingGainTenth = -1;
                 const int bw = pendingTunerBw;   pendingTunerBw   = -1;
-                const bool vg = pendingVga; pendingVga = false;
                 lk.unlock();
                 /* ★★ THE FREQUENCY GOES FIRST, THEN THE FILTER. rtlsdr_set_tuner_bandwidth()
                  *  re-applies librtlsdr's LAST centre as part of setting the filter (the DAB entry
@@ -50734,8 +50666,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     noteOwnGainWrite();   // ★ …nor a change in the signal — see g_ownGainWrites
                     hwGainNow = gn;
                 }
-                // ★★ 12-12 the VGA after the gain (librtlsdr's gain write never touches it — see rtlVgaSyncLocked_)
-                if (gn >= 0 || vg) { std::lock_guard<std::recursive_mutex> dlk(devMtx); rtlVgaSyncLocked_(); }
                 lk.lock();
             }
         });
