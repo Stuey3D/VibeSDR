@@ -78,12 +78,12 @@ int main() {
             const auto o = c.tick(in);
             if (!o.log.empty()) L.push_back(o.log);
             if (o.idx >= 0 && o.idx != idx) { if (firstAt < 0) firstAt = t; idx = o.idx; ++steps; }
-            if (underAt < 0 && -2.9 + 2.0 * (idx - 10) < DabClimb::kPeakRoomDbfs) underAt = t;
+            if (underAt < 0 && -2.9 + 2.0 * (idx - 10) < DabClimb::kTrimToDbfs) underAt = t;
             if (t < 3.0 && !c.preHeld() && firstAt >= 0) heldBeforeLock = false;
             if (idxAtLock < 0 && t >= 3.0) idxAtLock = idx;
         }
         ok(firstAt == 0.0, "hot at the first reading (before any lock): one rung down at once");
-        ok(underAt >= 0 && underAt <= 1.6 && idxAtLock == 7, "a rung per 0.5 s (the 0.4 s tick) until the peak is under −8 dBFS (rung 7, −8.9 dBFS) — under 2 s, before the lock");
+        ok(underAt >= 0 && underAt <= 1.6 && idxAtLock == 8, "a rung per 0.5 s (the 0.4 s tick) until the peak is under −6 dBFS (rung 8, −6.9 dBFS; 12-12: was −8) — under 2 s, before the lock");
         ok(heldBeforeLock, "…and held (the shim owns it) until the lock, so VibeAGC's acquisition cannot climb back into it");
         bool logged = false; for (auto& l : L) logged = logged || l.find("pre-lock hot") != std::string::npos;
         ok(logged, "logged as \"pre-lock hot\"");
@@ -114,15 +114,15 @@ int main() {
             const auto o = c.tick(in);
             if (!o.log.empty()) L.push_back(o.log);
             if (o.idx >= 0 && o.idx != idx) { if (firstAt < 0) { firstAt = t; firstDown = o.idx; } idx = o.idx; ++steps; }
-            if (t < 60 && underAt < 0 && firstAt >= 0 && -2.2 + 2.5 * (idx - 10) < DabClimb::kPeakRoomDbfs) underAt = t;
+            if (t < 60 && underAt < 0 && firstAt >= 0 && -2.2 + 2.5 * (idx - 10) < DabClimb::kTrimToDbfs) underAt = t;
             if (idxAt40 < 0 && t >= 40) idxAt40 = idx;
         }
         // the pre-lock trim takes it first (locked but not yet settled = still before the climb holds it) — either way:
         ok(firstDown == 9, "hot: one rung down at once");
-        char b[200]; std::snprintf(b, sizeof b, "…and on, a rung per 0.5 s, until under −8 dBFS (by %.1f s) — not stopped after one rung at −4.3; settled at rung %d (%.1f dBFS, under −6)",
+        char b[200]; std::snprintf(b, sizeof b, "…and on, a rung per 0.5 s, until under −6 dBFS (by %.1f s) — not stopped after one rung at −4.3; settled at rung %d (%.1f dBFS, under −6)",
                                    underAt, idxAt40, -2.2 + 2.5 * (idxAt40 - 10));
         ok(underAt >= 0 && underAt <= 1.5 && idxAt40 >= 7 && -2.2 + 2.5 * (idxAt40 - 10) < DabClimb::kPreHotDbfs, b);
-        ok(idx == 5, "+5 dB at 60 s (the signal strengthens past −6): stepped down again until under −8 (rung 5)");
+        ok(idx == 6, "+5 dB at 60 s (the signal strengthens past −6): stepped down again until under −6 (rung 6)");
         bool held = false; for (auto& l : L) held = held || l.find("holding here") != std::string::npos || l.find("pre-lock hot") != std::string::npos;
         ok(held, "logged");
         // after the lock, engaged: the same rule (not the old one-rung stop)
@@ -130,8 +130,8 @@ int main() {
         for (double t = 0; t < 8; t += 0.5) { DabClimb::In in; in.t = t; in.idx = ei; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 23; in.ber = 0.001; in.peakDbfs = -12 + 2.5 * (ei - 10); auto o = e.tick(in); if (o.idx >= 0) ei = o.idx; }
         const int before = ei;   // engaged and climbing (cool); now the signal jumps 10 dB
         for (double t = 8; t < 14; t += 0.5) { DabClimb::In in; in.t = t; in.idx = ei; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 23; in.ber = 0.001; in.peakDbfs = -2 + 2.5 * (ei - before); auto o = e.tick(in); if (o.idx >= 0) ei = o.idx; }
-        ok(e.engaged() && -2 + 2.5 * (ei - before) < DabClimb::kPeakRoomDbfs && ei == before - 3,
-           "engaged, then 10 dB stronger (−2 dBFS): three rungs down in 1.5 s, to under −8 dBFS, climb stopped");
+        ok(e.engaged() && -2 + 2.5 * (ei - before) < DabClimb::kTrimToDbfs && ei == before - 2,
+           "engaged, then 10 dB stronger (−2 dBFS): two rungs down, to under −6 dBFS, climb stopped");
     }
 
     std::printf("\n1c2. 12-12 (Pi 500 10D): a ONE-SECOND peak is not judged twice, and a peak that does not follow the gain is not the multiplex\n");
@@ -154,7 +154,7 @@ int main() {
         int a = -1, n = -1; std::vector<std::string> La, Ln;
         run(true, a, La);
         if (std::getenv("V")) { for (auto& l : La) std::printf("      A %s\n", l.c_str()); std::printf("      A idx %d\n", a); }
-        ok(a == 5, "a peak that follows (1 dB a rung, −3.9 at rung 10): down to rung 5 (−8.9 dBFS) — no overshoot past it on a stale reading");
+        ok(a == 7, "a peak that follows (1 dB a rung, −3.9 at rung 10): down to rung 7 (−6.9 dBFS) — no overshoot past it on a stale reading");
         run(false, n, Ln);
         if (std::getenv("V")) { for (auto& l : Ln) std::printf("      N %s\n", l.c_str()); std::printf("      N idx %d\n", n); }
         bool said = false; for (auto& l : Ln) said = said || l.find("did not come down") != std::string::npos;
@@ -183,7 +183,7 @@ int main() {
         int a = -1, n = -1; std::vector<std::string> La, Ln;
         run(true, a, La);
         if (std::getenv("V")) { for (auto& l : La) std::printf("      A %s\n", l.c_str()); std::printf("      A idx %d\n", a); }
-        ok(a == 5, "pre-lock, a peak that follows (1 dB a rung, -3.6 at rung 10): down to rung 5 (-8.6 dBFS) — no overshoot");
+        ok(a == 7, "pre-lock, a peak that follows (1 dB a rung, -3.6 at rung 10): down to rung 7 (-6.6 dBFS) — no overshoot");
         run(false, n, Ln);
         if (std::getenv("V")) { for (auto& l : Ln) std::printf("      N %s\n", l.c_str()); std::printf("      N idx %d\n", n); }
         bool said = false; for (auto& l : Ln) said = said || l.find("did not come down") != std::string::npos;
@@ -359,7 +359,7 @@ int main() {
             DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = t > 0.5; in.fib = in.locked ? 1 : 0; in.peakDbfs = -2.0 + 2.5 * (hi - 10); in.climbOk = false;
             const auto o = h.tick(in); if (o.idx >= 0) hi = o.idx;
         }
-        ok(hi == 7 && !h.engaged(), "band scan, a hot block: trimmed a rung per 0.5 s to under −8 dBFS (rung 7), still no climb");
+        ok(hi == 8 && !h.engaged(), "band scan, a hot block: trimmed a rung per 0.5 s to under −6 dBFS (rung 8), still no climb");
         // ★ DX sweep: waits for a WEAK block's climb, not a strong one's, and never past its limit
         ok(dabDxWaitForClimb(true, true, 9.0, 12.0, 30.0), "DX sweep, 12D-like (MER 9) still climbing at 12 s: the log waits");
         ok(!dabDxWaitForClimb(true, true, 22.0, 12.0, 30.0), "…a strong block (MER 22) climbing: logged as before, no wait");

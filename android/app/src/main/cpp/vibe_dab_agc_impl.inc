@@ -166,7 +166,7 @@ bool dabStdGain(int target) {
                       && !g_dabWide.load(std::memory_order_relaxed) && !g_satGainOn.load(std::memory_order_relaxed);
     const int blk = g_dabChannel.load();
     if (!want) { dabStdRelease("DAB is off or the radio cannot narrow its filter"); dabStdBlk_ = blk; if (dabGainStage_ != "") dabGainStageSend("", 0); return false; }
-    struct StageOnExit { decltype(this) s; double t; ~StageOnExit() { s->dabGainStageTick(t); } } stageOnExit{ this, t };   // ★ 12-12 every way out
+    struct StageOnExit { std::function<void()> f; ~StageOnExit() { f(); } } stageOnExit{ [this, t] { dabGainStageTick(t); } };   // ★ 12-12 every way out
     if (dabStdGains_.size() <= 1) dabStdGains_ = LocalSdrShim::instance().getTunerGains();
     const int n = int(dabStdGains_.size());
     if (n <= 1) return false;

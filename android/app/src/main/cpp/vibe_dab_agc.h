@@ -62,6 +62,10 @@ public:
      *  and gives a 4 dB band between "climb no further" (−8) and "too hot" (−4). The rail still steps down at once. */
     static constexpr double kPreHotDbfs = -4.0;
     static constexpr double kPreStepS = 0.5;
+    /* ★★ 12-12 (Stuart, the V4 on 11A: "slammed its gain right down and its MER dropped to 14 … not climbing slowly back
+     *  up"): a hot block stepped down until under −8, the CLIMB's limit — far under the −4 hot line, every extra rung to be
+     *  climbed back at ~6 s each. Now down only until under −6 (still 2 dB clear of the line). */
+    static constexpr double kTrimToDbfs = -6.0;
     static constexpr double kDescendMer = 20.0;      ///< ★ 12-12 under this at the headroom limit: try a rung down (MER-judged)
     static constexpr double kPreQuietDbfs = -16.0;   ///< ★ 12-12 before the lock, under this = room to climb
     static constexpr double kPreQuietAfterS = 3.0;   ///< ★ 12-12 …after this long without a lock
@@ -120,7 +124,7 @@ public:
              *  the rail: the next rung waits until the reading has come down (or a whole window has been measured at the new
              *  gain), and a peak that does NOT come down with the gain is not the multiplex — the rule stands aside for it
              *  (peakNotOurs_) and holds; a sample on the rail still steps down at once, as before. */
-            const bool hot = in.clipPct >= 0.01 || (!peakNotOurs_ && in.peakDbfs > (cooling_ ? kPeakRoomDbfs : kPreHotDbfs));
+            const bool hot = in.clipPct >= 0.01 || (!peakNotOurs_ && in.peakDbfs > (cooling_ ? kTrimToDbfs : kPreHotDbfs));
             if (hot && in.idx > 0) {
                 if (in.t - coolStep_ < kPreStepS) return o;   // ★ between steps: hold
                 if (cooling_ && in.clipPct < 0.01 && coolPeak_ - in.peakDbfs < kFollowDb) {
@@ -146,7 +150,7 @@ public:
             // ★★ pre-lock hot: down a rung every kPreStepS while over −6 dBFS (then on to under −8), then held until the lock
             // ★ 12-12 the −8 "on down" line only once a trim has begun (trimming_) — hold() sets pre_ from the start, so the
             //   first step of a held block was taken at −8 (10D pre-lock at −6.9), not at kPreHotDbfs
-            const bool hot = in.clipPct >= 0.01 || (!prePeakNotOurs_ && in.peakDbfs > (trimming_ ? kPeakRoomDbfs : kPreHotDbfs));
+            const bool hot = in.clipPct >= 0.01 || (!prePeakNotOurs_ && in.peakDbfs > (trimming_ ? kTrimToDbfs : kPreHotDbfs));
             if (!hot && trimming_ && in.t - preStep_ >= kPeakWindowS) trimming_ = false;   // ★ under −8 on a fresh reading: the trim is over
             /* ★★★ 12-12 the same one-second peak before the lock (Pi 500 10D: 16.6 → 15.7 → 14.4 → 12.5 dB on −6.9, −6.6, −6.6):
              *  with nothing on the rail, the next rung waits for the reading to come down (or a fresh window), and a peak that
@@ -162,7 +166,7 @@ public:
                 if (!pre_) preAt_ = in.t;
                 pre_ = true; trimmed_ = true; preStep_ = in.t; o.idx = in.idx - 1; lockSince_ = -1;   // ★ the lock's settle counts from the new gain
                 std::snprintf(b, sizeof b, "pre-lock hot: peak %.1f dBFS%s — one rung down (holding under %.0f dBFS until the lock)",
-                              in.peakDbfs, in.clipPct >= 0.01 ? ", on the rail" : "", kPeakRoomDbfs);
+                              in.peakDbfs, in.clipPct >= 0.01 ? ", on the rail" : "", kTrimToDbfs);
                 o.log = b; return o;
             }
             /* ★★ 12-12 (Stuart, 9B at 16.6 dB with the converter at −22 dBFS: "it has plenty of room … or it is extremely
