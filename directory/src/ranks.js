@@ -49,6 +49,9 @@ export function callKey(s) {
 /** A band name we keep ("40m", "70cm", "2.4Ghz" no — amateur HF/VHF/UHF names only). */
 export function bandKey(b) {
   const s = String(b || '').trim();
+  // ★★ 12-12 PSK Reporter names 630 m "600m" (Stuart: listed there, No. 5-ish on countries — our card said "not in the
+  //    top 50": the card and wspr.live say "630m"). One name for the band, ours.
+  if (s === '600m') return '630m';
   return /^\d{1,4}(\.\d+)?c?m$/.test(s) ? s : '';
 }
 export function bucketOf(call) {

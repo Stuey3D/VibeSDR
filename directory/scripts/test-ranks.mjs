@@ -49,6 +49,7 @@ console.log('── the parsers ──');
 const psk = R.parsePskStats(pskHtml);
 ok(psk && psk.bands['40m'] && psk.bands['40m'].reports && psk.bands['40m'].countries, 'the stats page: both tables, by band');
 ok(!psk.bands.All && !psk.bands.invalid, '"All" and "invalid" are not bands');
+ok(R.bandKey('600m') === '630m' && R.bandKey('40m') === '40m', 'PSK Reporter\'s "600m" is our 630m (12-12: the card said "not in the top 50" while listed)');
 // ★★ 12-10 the "All" row kept as "all" (the overall top 50), and the No. 50 bar per band where the list is full
 ok(psk.bands.all && psk.bands.all.reports.get('EA8/DF4UE').rank === 1, '"All" is kept as the overall row ("all")');
 { const fullR = Object.entries(psk.top50).filter(([, v]) => typeof v.reports === 'number');
