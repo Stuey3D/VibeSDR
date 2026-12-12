@@ -101,8 +101,18 @@ bool FrameParser::next(Frame& out) {
             if (bodyAt + len + 1 > kMaxFrame + 4096) broken_ = true;
             return false;
         }
-        if (buf_[bodyAt + len] != '\0') { broken_ = true; return false; }   // a frame must end in NUL
         end = bodyAt + len;
+        /* ★★ 12-12 A LENGTH THAT COUNTS CHARACTERS, NOT BYTES. A broker that counts a UTF-8 text (an accented name) in
+         *  characters declares fewer bytes than it sends, so no NUL sits at bodyAt + len. That frame was "broken", and the
+         *  broker replays its last message on every reconnect, so the connection looped every 5 s and nothing arrived (the Pi
+         *  500, 12B, 14:38–14:40). Now the frame runs on to the next NUL; still broken only past kMaxFrame. */
+        if (buf_[end] != '\0') {
+            end = buf_.find('\0', bodyAt + len);
+            if (end == std::string::npos) {
+                if (buf_.size() > kMaxFrame + 4096) broken_ = true;
+                return false;
+            }
+        }
     } else {
         end = buf_.find('\0', bodyAt);
         if (end == std::string::npos) {

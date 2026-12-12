@@ -85,13 +85,24 @@ static void testParser() {
         Frame f;
         ck(!p.next(f) && p.broken(), "an endless frame marks the stream broken");
     }
-    // a content-length frame not ended by NUL is broken
+    // ★★ 12-12 a content-length that counted CHARACTERS (UTF-8 body longer in bytes): the frame runs to its NUL, not broken
+    {
+        FrameParser p;
+        const std::string body = "TEXT Now Playing: Beyonc\xc3\xa9 - Dvo\xc5\x99\xc3\xa1k";
+        const std::string in = "MESSAGE\ncontent-length:" + std::to_string(body.size() - 3) + "\ndestination:/t/text\n\n" + body + NUL +
+                               "MESSAGE\ndestination:/t/text\n\nTEXT next" + NUL;
+        p.feed(in.data(), in.size());
+        Frame f;
+        ck(p.next(f) && f.body == body && !p.broken(), "a char-counted content-length runs to the NUL");
+        ck(p.next(f) && f.body == "TEXT next", "and the frame after it parses");
+    }
+    // a content-length frame with no NUL yet waits (not broken)
     {
         FrameParser p;
         const std::string in = "MESSAGE\ncontent-length:3\n\nabcX";
         p.feed(in.data(), in.size());
         Frame f;
-        ck(!p.next(f) && p.broken(), "content-length frame without its NUL is broken");
+        ck(!p.next(f) && !p.broken(), "content-length frame without its NUL yet waits");
     }
 }
 
