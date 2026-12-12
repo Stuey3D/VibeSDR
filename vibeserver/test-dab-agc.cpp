@@ -41,7 +41,7 @@ int main() {
         std::vector<std::string> L; int steps = 0;
         auto r = run(10, 13, 28, 0.05, &L, &steps);
         ok(r.first == 13 && r.second == DabClimb::Phase::Done, "MER peaks 3 rungs up: climbs 10→13, tries 14, steps back to 13 and stops");
-        ok(steps == 5, "…in 5 writes (up ×4, back ×1) — never more than one rung at a time");
+        ok(steps == 4, "…in 4 writes (12-12: 10→12 two rungs while the converter is quiet, 13, 14, back to 13)");
         bool sawBack = false; for (auto& l : L) sawBack = sawBack || l.find("worse: back") != std::string::npos;
         ok(sawBack, "…the step back is logged with MER / BER before and after");
         auto h = run(10, 40, 28, 0.05, nullptr, &steps);
@@ -53,7 +53,7 @@ int main() {
         auto feed = [&](bool locked, double fib) { DabClimb::In in; in.t = t; in.locked = locked; in.fib = fib; in.idx = idx; in.ceil = 28;
                                                    in.mer = 11.8; in.ber = 0.03; in.peakDbfs = -16.6; auto o = c.tick(in); if (o.idx >= 0) idx = o.idx; t += 0.4; return o; };
         while (c.phase() != DabClimb::Phase::Trial && t < 30) feed(true, 1.0);
-        ok(idx == 11, "after 3 s locked and a 4 s baseline: one rung up");
+        ok(idx == 12, "after 3 s locked and a 4 s baseline: two rungs up (12-12: the converter quiet, −16.6 dBFS)");
         feed(false, 0.0);
         ok(idx == 10 && c.phase() == DabClimb::Phase::Done, "lock lost after the step: back at once, stopped");
         // not locked: nothing moves

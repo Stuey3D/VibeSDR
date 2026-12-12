@@ -66,6 +66,7 @@ public:
      *  up"): a hot block stepped down until under −8, the CLIMB's limit — far under the −4 hot line, every extra rung to be
      *  climbed back at ~6 s each. Now down only until under −6 (still 2 dB clear of the line). */
     static constexpr double kTrimToDbfs = -6.0;
+    static constexpr double kFastBelowDbfs = -14.0;   ///< ★ 12-12 the climb takes two rungs a trial while under this
     static constexpr double kDescendMer = 20.0;      ///< ★ 12-12 under this at the headroom limit: try a rung down (MER-judged)
     static constexpr double kPreQuietDbfs = -16.0;   ///< ★ 12-12 before the lock, under this = room to climb
     static constexpr double kPreQuietAfterS = 3.0;   ///< ★ 12-12 …after this long without a lock
@@ -218,8 +219,10 @@ public:
                               in.idx >= in.ceil ? " (at the ceiling)" : " (no more headroom)");
                 o.log = b; return o;
             }
-            from_ = in.idx; o.idx = in.idx + 1; ph_ = Phase::Trial; stepAt_ = in.t; startWindow(in.t);
-            std::snprintf(b, sizeof b, "step up — before: MER %.1f dB, BER %.2f %%, peak %.1f dBFS", merB_, berB_ >= 0 ? berB_ * 100 : -1.0, in.peakDbfs);
+            /* ★★ 12-12 (Stuart: "the step up is too cautious" — 11A on the V4 slammed down, MER 14, a minute back): two rungs
+             *  a trial while the converter is quiet (under kFastBelowDbfs — 6 dB clear of the −8 limit), still judged on MER. */
+            from_ = in.idx; o.idx = std::min(in.ceil, in.idx + (in.peakDbfs < kFastBelowDbfs ? 2 : 1)); ph_ = Phase::Trial; stepAt_ = in.t; startWindow(in.t);
+            std::snprintf(b, sizeof b, "step up%s — before: MER %.1f dB, BER %.2f %%, peak %.1f dBFS", o.idx - in.idx > 1 ? " two rungs (converter quiet)" : "", merB_, berB_ >= 0 ? berB_ * 100 : -1.0, in.peakDbfs);
             o.log = b; return o;
         case Phase::Trial: {
             if (!in.locked || in.fib < 0.5) {   // ★ the step lost the lock: back, stop
@@ -241,6 +244,11 @@ public:
             else
                 std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB (BER not valid: judged on MER alone)", keep ? "kept" : descending_ ? "no better: back, held" : "worse: back, climb stopped",
                               merB_, ma);
+            // ★ 12-12 a two-rung step that was worse: try the one rung between before going back (the best may be there)
+            if (!keep && !descending_ && in.idx - from_ >= 2) {
+                std::snprintf(b, sizeof b, "two rungs no better (MER %.1f -> %.1f dB) — trying one", merB_, ma);
+                o.log = b; o.idx = from_ + 1; stepAt_ = in.t; startWindow(in.t); remeasure_ = 0; return o;
+            }
             o.log = b;
             if (keep) { merB_ = ma; berB_ = ba; startWindow(in.t); ph_ = Phase::Base; best_ = in.idx; }
             else { o.idx = from_; ph_ = Phase::Done; }
