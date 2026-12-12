@@ -147,7 +147,10 @@ inline void ardsTick(App& a, const RadioState& s) {
         const Json& x = s.msg("rdsx");
         const Json& rds = s.msg("rds");
         const Json& hw = s.msg("hwinfo");
-        const int wsp = hw.has("wsp") && (hw["wsp"].kind == Json::Bool || hw["wsp"].kind == Json::Num) ? (hw["wsp"].boolean() ? 1 : 0) : -1;
+        /* ★★★ 12-12 THE FM 'NR' KEY (wsp) IS GONE FROM THE HANDHELD — its NR slider runs G (the web's, vibe_handheld_fmg.h) and
+         *  the engine holds wsp off. No key, no switch to have bypassed: say what is ACTING, as the web's panel (advRdsPanel.ts). */
+        const int wsp = -1;
+        (void)hw;
         const int pi = (int)ardr::num(rds, "pi", 0), ecc = (int)ardr::num(rds, "ecc", 0);
         const std::string iso = pi > 0 ? vts::eccPiToIso(ecc, ardr::hex(pi, 4)) : "";
         u.core.update(x, rds, wsp, iso, now);

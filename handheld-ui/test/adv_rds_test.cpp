@@ -163,6 +163,9 @@ int main(int argc, char** argv) {
         t.update(Json::parse(R"({"type":"rdsx","mpxSnr":22,"snrOk":1})"), rds, 0, "", 1);
         eq("bypassed", t.row("MPX S/N")->text, "22 dB \xC2\xB7 bypassed"); eq("bypassed tone", rowTone(t, "MPX S/N"), "value");
         eq("phase none", t.row("RDS/pilot")->text, "\xE2\x80\x94");
+        // ★★★ 12-12 no NR key (the handheld's NR is G now): nothing acting = the figure alone, no colour (advRdsPanel.ts)
+        t.update(Json::parse(R"({"type":"rdsx","mpxSnr":22,"snrOk":1})"), rds, -1, "", 1);
+        eq("no key", t.row("MPX S/N")->text, "22 dB"); eq("no key tone", rowTone(t, "MPX S/N"), "value");
         eq("drift", (t.update(Json::parse(R"({"type":"rdsx","phase":10,"phaseCoh":0.9,"phaseDrift":3.4})"), rds, 1, "", 2), t.row("RDS/pilot")->text),
            "rotating 3\xC2\xB0/s \xE2\x80\x94 encoder not locked to pilot");
     }

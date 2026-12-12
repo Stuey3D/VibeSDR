@@ -232,7 +232,7 @@ public:
     void reset() { *this = Core(); }
 
     /** `x` = the rdsx frame; `rds` = the latest basic RDS message (pi, ecc, ber, call); `wsp` = weak-signal processing
-     *  (-1 not reported, 0 off, 1 on); `iso` = the transmitter's country from ECC + PI ("" = unresolved). */
+     *  (-1 no key — the handheld since 12-12, as the web since 12-09: nothing acting reads as the figure alone; 0 off, 1 on); `iso` = the transmitter's country from ECC + PI ("" = unresolved). */
     void update(const Json& x, const Json& rds, int wsp, const std::string& iso, double nowSec) {
         have = true;
         rows.clear();
@@ -368,10 +368,11 @@ public:
             else if (mpxSnr > 0.5) {
                 const double lmr = num(x, "hiCutLmr", 15000), aud = num(x, "hiCutAud", 15000);
                 const bool acting = lmr < 14000 || aud < 14000;
-                t = fx(mpxSnr, 0) + " dB \xC2\xB7 " + (!acting ? std::string("clean \xC2\xB7 no treatment")
+                t = !acting && wsp < 0 ? fx(mpxSnr, 0) + " dB"   // ★★★ 12-12 no key: the figure alone (advRdsPanel.ts)
+                  : fx(mpxSnr, 0) + " dB \xC2\xB7 " + (!acting ? std::string("clean \xC2\xB7 no treatment")
                     : aud < 14000 ? "blend " + fx(lmr / 1000, 1) + "k \xC2\xB7 cut " + fx(aud / 1000, 1) + "k"
                                   : "blend " + fx(lmr / 1000, 1) + "k");
-                c = acting ? T_WARN : T_GOOD;
+                c = acting ? T_WARN : wsp < 0 ? T_VALUE : T_GOOD;
             }
             add("MPX S/N", t, c, true);
         }

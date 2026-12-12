@@ -28,6 +28,7 @@
 //    (vibeserver/test-fm-defaults.cpp).
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -42,9 +43,10 @@ namespace vibefm {
 struct State {
     double deemphTau = 50e-6;
     bool stereo = true;
-    bool nr     = false;   // the Broadcast FM NR (weak-signal processing: high-blend + high-cut) — `wsp` on the wire.
-                           // ★★★ 12-12 no longer an OWNER default on a server (setVibeServerFmDefaults forces it off) — only the
-                           //     handheld keeps it (its owner is its listener). Still a per-listener switch on the wire.
+    bool nr     = false;   // the OLD Broadcast FM NR (weak-signal processing: high-blend + high-cut) — `wsp` on the wire.
+                           // ★★★ 12-12 never an OWNER default any more — setVibeServerFmDefaults forces it off everywhere,
+                           //     the handheld included (its NR is G now: Defaults::gNr). Still a per-listener switch on the
+                           //     wire for an older client on a server.
     bool ims    = true;
     bool ceq    = true;
     bool autobw = true;    // WFM's TEF-style AUTO BW (shared pipeline only — not offered per listener)
@@ -65,9 +67,18 @@ struct Defaults {
     int  deemphUs = -1;
     bool stereo = true, nr = false, ims = true, ceq = true, autobw = true, nb = true;
     bool remember = false;   // false = RETURN to these defaults (see the note at the top)
+    /* ★★★ 12-12 THE HANDHELD'S NR (R36S — Stuart: "the r36s should get the new SDR based FM NR"). Its audio-menu NR slider
+     *  runs G on broadcast FM stereo (vibe_handheld_fmg.h) and VoiceNR elsewhere, like the web's; the 11-12 request ("I
+     *  prefer it on so I would want this to be remembered") now remembers THAT: on / the slider's strength (the wire's,
+     *  0..2) / Adaptive. -1 = not said — every server (only the handheld ever writes them, adoptNr), and toJson leaves
+     *  them out then, so no server's config changes shape. Keys fmGNr / fmGNrStrength / fmGNrAuto. */
+    int    gNr = -1;             // 1 on, 0 off
+    double gNrStrength = -1.0;   // the wire's strength (vfoDsp.ts nrStrength: 0..2)
+    int    gNrAuto = -1;         // 1 Adaptive, 0 not
     bool operator==(const Defaults& o) const {
         return deemphUs == o.deemphUs && stereo == o.stereo && nr == o.nr && ims == o.ims
-            && ceq == o.ceq && autobw == o.autobw && nb == o.nb && remember == o.remember;
+            && ceq == o.ceq && autobw == o.autobw && nb == o.nb && remember == o.remember
+            && gNr == o.gNr && std::fabs(gNrStrength - o.gNrStrength) < 1e-6 && gNrAuto == o.gNrAuto;
     }
 };
 
@@ -123,6 +134,14 @@ inline void fromJson(const std::string& j, Defaults& d) {
     readBool(j, "fmIms", d.ims);        readBool(j, "fmCeq", d.ceq);
     readBool(j, "fmAutoBw", d.autobw);  readBool(j, "fmNb", d.nb);
     readBool(j, "fmRemember", d.remember);
+    // ★★★ 12-12 the handheld's NR (Defaults::gNr) — tri-state, absent = not said
+    if (rawValue(j, "fmGNr"))   { bool v = false; readBool(j, "fmGNr", v); d.gNr = v ? 1 : 0; }
+    if (rawValue(j, "fmGNrAuto")) { bool v = false; readBool(j, "fmGNrAuto", v); d.gNrAuto = v ? 1 : 0; }
+    if (const char* v = rawValue(j, "fmGNrStrength")) {
+        char* end = nullptr;
+        const double n = std::strtod(v, &end);
+        if (end != v && std::isfinite(n) && n >= 0) d.gNrStrength = std::min(2.0, n);
+    }
 }
 /** The same keys, as a fragment to splice into an object: `"fmDeemph":-1,"fmStereo":true,…` (no braces). */
 inline std::string toJson(const Defaults& d) {
@@ -131,7 +150,37 @@ inline std::string toJson(const Defaults& d) {
     std::snprintf(buf, sizeof buf,
         "\"fmDeemph\":%d,\"fmStereo\":%s,\"fmNr\":%s,\"fmIms\":%s,\"fmCeq\":%s,\"fmAutoBw\":%s,\"fmNb\":%s,\"fmRemember\":%s",
         cleanDeemphUs(d.deemphUs), b(d.stereo), b(d.nr), b(d.ims), b(d.ceq), b(d.autobw), b(d.nb), b(d.remember));
-    return buf;
+    std::string out = buf;
+    // ★★★ 12-12 the handheld's NR — only once said (never on a server: its config keeps today's shape)
+    if (d.gNr >= 0) out += std::string(",\"fmGNr\":") + b(d.gNr == 1);
+    if (d.gNrStrength >= 0) { char s[48]; std::snprintf(s, sizeof s, ",\"fmGNrStrength\":%.4f", d.gNrStrength); out += s; }
+    if (d.gNrAuto >= 0) out += std::string(",\"fmGNrAuto\":") + b(d.gNrAuto == 1);
+    return out;
+}
+
+// ── THE HANDHELD'S NR (Defaults::gNr) ────────────────────────────────────────────────────────────────
+/** ★★★ 12-12 The strength a handheld that had the OLD FM NR (wsp) on starts its G at: NR75 on the web's slider
+ *  (vfoDsp.ts nrStrength(75) = 75/80) — the level G was tuned by ear at — with Adaptive on. */
+constexpr double kHandheldMigratedStrength = 75.0 / 80.0;
+/** ★★★ 12-12 THE HANDHELD ONLY: the old FM 'NR' (wsp) is retired there too (NR in exactly one place — G), and an old
+ *  card's fmNr ON (Stuart's 11-12 "I prefer it on") becomes G ON at NR75 Adaptive, until the owner next moves the NR
+ *  slider (which writes fmGNr…, and fmNr false with it). Returns d with nr = false. A server never calls this (its fmNr
+ *  is just forced off — setVibeServerFmDefaults). */
+inline Defaults handheldNrFromOld(Defaults d) {
+    if (d.gNr < 0 && d.nr) { d.gNr = 1; d.gNrStrength = kHandheldMigratedStrength; d.gNrAuto = 1; }
+    d.nr = false;
+    return d;
+}
+/** ★★★ 12-12 THE HANDHELD: the owner moved the NR slider / Adaptive — that becomes what the next power-on starts with
+ *  (adoptAsDefaults' twin for the NR, which is not part of the FM row). `strength` < 0 = not said (keeps the old). */
+inline Defaults adoptNr(const Defaults& cur, bool on, double strength, bool autoOn) {
+    Defaults d = cur;
+    d.gNr = on ? 1 : 0;
+    // ★ rounded to what toJson writes (%.4f), so the re-read config is EQUAL and the watcher forgets nobody
+    if (strength >= 0 && std::isfinite(strength)) d.gNrStrength = std::round(std::min(2.0, strength) * 1e4) / 1e4;
+    d.gNrAuto = autoOn ? 1 : 0;
+    d.nr = false;
+    return d;
 }
 
 // ── THE HANDHELD: the owner's own change IS the owner's default ────────────────────────────────────
@@ -158,6 +207,7 @@ inline Defaults adoptAsDefaults(const Defaults& cur, const State& s, int ituRegi
     const bool stillRegion = cleanDeemphUs(cur.deemphUs) < 0 && std::fabs(s.deemphTau - regionTau(ituRegion)) < 1e-9;
     d.deemphUs = stillRegion ? -1 : tauToUs(s.deemphTau);
     d.stereo = s.stereo; d.nr = s.nr; d.ims = s.ims; d.ceq = s.ceq; d.autobw = s.autobw; d.nb = s.nb;
+    // ★ (12-12 the handheld's nr is always false now — its wsp is held off; its NR is G: adoptNr / gNr, carried as is)
     return d;
 }
 

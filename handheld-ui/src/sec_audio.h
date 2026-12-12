@@ -238,9 +238,11 @@ inline bool dspBool(const RadioState& s, const std::string& k, bool def) {
 }
 inline void pressed(const std::string& k, double v) { st().press[k] = {nowSec(), v}; }
 
-/** main.ts nrStrength / nrPercent — exact inverses (the echo must never ratchet). */
-inline double nrStrength(double pct) { const double p = std::max(0.0, std::min(100.0, pct)); return p <= 80 ? p / 80 : 1 + (p - 80) / 20 * 0.4; }
-inline double nrPercent(double str) { const double v = std::max(0.0, std::min(1.4, str)); return v <= 1 ? v * 80 : 80 + (v - 1) / 0.4 * 20; }
+/** vfoDsp.ts nrStrength / nrPercent — exact inverses (the echo must never ratchet). ★★★ 12-12 the web's slider since 12-02:
+ *  the last fifth runs 1.0 → 2.0 (it was 1.4 here) — G reads the slider as strength / 1.25, so the same percentage must
+ *  give the same strength or NR85 here would be a different G from NR85 on the web. */
+inline double nrStrength(double pct) { const double p = std::max(0.0, std::min(100.0, pct)); return p <= 80 ? p / 80 : 1 + (p - 80) / 20 * 1.0; }
+inline double nrPercent(double str) { const double v = std::max(0.0, std::min(2.0, str)); return v <= 1 ? v * 80 : 80 + (v - 1) / 1.0 * 20; }
 inline int nrNow(const RadioState& s) {
     const State& S = st();
     auto it = S.press.find("nr");
@@ -682,7 +684,29 @@ inline void App::drawAudioSheet(Ctx& c, const RadioState& s) {
             eng_->send(b);
         }
         c.tc.draw(c.g, c.f.body, cur > 0 ? std::to_string(cur) + "%" : "OFF", xr, y + 22 - c.f.body.lineHeight() / 2.f, th::dim, 2);
-        y += 44 + 18;
+        y += 44 + 8;
+        /* ★★★ 12-12 ADAPTIVE NR — the web's (the `nr` message's `auto`): the slider becomes the CEILING and the engine backs
+         *  off as the station gets cleaner (on broadcast FM, on G's curve from the MPX S/N — a strong station gets none).
+         *  Kept through a power-off with the slider (the engine's fmGNr* keys). */
+        {
+            rowLabel(c, "ADAPTIVE", x0, y + 21);
+            const bool on = dspBool(s, "nrAuto", false);
+            const float tw = 96;
+            navRow({{"a.nrAuto", xr - tw / 2}});
+            if (toggle(c, "a.nrAuto", {xr - tw, y, tw, 42}, on, "ON", "OFF")) {
+                pressed("nrAuto", on ? 0 : 1);
+                char b[128];   // ★ the strength only while NR is on (an OFF slider keeps the strength it had)
+                if (cur > 0) std::snprintf(b, sizeof b, "{\"type\":\"nr\",\"on\":true,\"strength\":%.4f,\"auto\":%s}", nrStrength(cur), jb(!on));
+                else std::snprintf(b, sizeof b, "{\"type\":\"nr\",\"on\":false,\"auto\":%s}", jb(!on));
+                eng_->send(b);
+            }
+            y += 42 + 8;
+            wrapText(c, s.mode == "wfm"
+                         ? "Broadcast FM: NR is G, the web's FM noise reduction \xE2\x80\x94 the stereo hiss is taken out of the L\xE2\x88\x92R side and the centre is cleaned only gently, so the music stays natural; at the top it settles to mono with full voice clarity. ADAPTIVE follows the station's MPX S/N: a weak station gets up to the slider, a strong one none. Remembered through a power-off."
+                         : "ADAPTIVE: the slider is the most NR used \xE2\x80\x94 the engine backs off as the signal gets cleaner. On broadcast FM the NR is G, the web's FM noise reduction. Remembered through a power-off.",
+                     x0, y, w, th::dim);
+            y += 14;
+        }
     }
 
     // a switch row: label, ON/OFF chip right, then the help (verbatim)
@@ -739,19 +763,21 @@ inline void App::drawAudioSheet(Ctx& c, const RadioState& s) {
             }
         }
         y += 42 + 18;
-        // PROCESSING — six switches; the highlighted one's help underneath (room kept for the longest, so nothing jumps)
+        // PROCESSING — five switches; the highlighted one's help underneath (room kept for the longest, so nothing jumps).
+        // ★★★ 12-12 no NR key here any more: the NR slider above runs G on broadcast FM (the web's), and the engine holds the
+        //     old high-blend + high-cut (wsp) off — NR in exactly one place.
         rowLabel(c, "PROCESSING", x0, y + 14);
         y += 34;
         struct P { const char* key; const char* name; bool def; const char* help; };
         std::vector<P> ps = {
-            {"stereo", "ST", true, "Stereo decoding. Off forces mono — which is a legitimate thing to want on a weak signal, though NR now treats mono hiss too, so it is no longer the only way to escape it."},
-            {"wsp", "NR", true, "NR — weak-signal noise treatment: stereo high-blend plus an audio high-cut. WORKS IN MONO TOO — the high-cut treats baseband hiss, which is there whether you are in stereo or not; only the stereo half needs L-R. Acts only on a noisy signal: a strong station is bypassed entirely. Off unless you (or the server's owner) switch it on — it is for a weak, hissy station."},
+            {"stereo", "ST", true, "Stereo decoding. Off forces mono — a legitimate thing to want on a weak signal, though the NR slider above (G on broadcast FM) now takes the stereo hiss out while keeping the stereo, so it is no longer the only way to escape it."},
             {"ims", "IMS", true, "IMS — Intelligent Multipath Suppression, as on the TEF6686. Treats a REFLECTION that CEQ cannot correct: below 18 dB MPX S/N a channel equaliser would contort itself around noise, so it stands down, and until now nothing treated multipath as multipath in that range. Multipath is phase distortion and the 38 kHz stereo subcarrier suffers it far worse than the mono sum, so this blends toward mono in proportion to the measured multipath depth — suppressing the distortion specifically rather than retreating from noise. Stands down entirely while CEQ is engaged, because CEQ is correcting the same fault properly. Watch MULTIPATH in the Advanced RDS panel."},
             {"ceq", "CEQ", true, "CEQ — blind channel equaliser. Undoes a REFLECTION (multipath), which is distortion rather than weakness. FM is a constant-amplitude signal, so the equaliser adapts by driving the envelope back toward constant — no training signal needed. It engages only on a good signal with real multipath, because on noise it would amplify what it cannot fix. Watch MULTIPATH in the Advanced RDS panel: it shows the depth before and after."},
             {"autobw", "AUTO BW", false, "AUTO BW — automatic demodulator bandwidth, the TEF6686's trick. A strong station keeps the full width it was transmitted with; a weak one is narrowed toward 134 kHz, because at the edge of the channel there is more noise than signal. Driven by the MPX S/N, and it changes the filter WITHOUT interrupting the audio or the RDS. FM broadcast only. Watch AUTO BW in the Advanced RDS panel to see what it is choosing."},
             {"nb", "NB", true, "Noise blanker — impulse noise: ignition, thermostats, switch-mode supplies, electric fences. A different fault again: impulses are brief and enormous, so the cure is to remove the moments they occupy rather than to filter continuously. On a clean signal it blanks nothing. The BLANKER figure in the Advanced RDS panel shows how much it is actually removing."},
         };
-        if (!autoBwForWfm(s)) ps.erase(ps.begin() + 4);   // ★ AUTO BW only where the radio says WFM has one (autoBwModes)
+        if (!autoBwForWfm(s))   // ★ AUTO BW only where the radio says WFM has one (autoBwModes)
+            ps.erase(std::remove_if(ps.begin(), ps.end(), [](const P& q) { return std::string(q.key) == "autobw"; }), ps.end());
         const int cols = 3;
         const float gw = (w - (cols - 1) * 10) / cols, gh = 44;
         const std::string focus = nav_.focus("audio");
