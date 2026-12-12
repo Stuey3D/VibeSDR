@@ -293,7 +293,9 @@ inline void mapGlyph(Ctx& c, const MapMarker& m, float x, float y, bool sel) {
 }
 /** The receiver: THE DIRECTORY'S RADIO (Stuart, 2026-11-11: "the Radio Icon on the map is incorrect it needs to be the
  *  same one we use in the directory map for the servers") — directory/public/index.html radioGlyph(), stroke for stroke
- *  on its 24-unit box: the cabinet, the dial with its dot, three grille bars, the aerial off the top right; in the
+ *  on its 24-unit box — ★★ 12-12 now THE APP'S radio (src/utils/modeIcons.ts radio, Stuart: "anywhere we use a radio glyph it
+ *  needs to be replaced with the one from the app"): the aerial leaning in to the cabinet's top-right corner, the cabinet,
+ *  the dial; in the
  *  directory's "free" green, with a dark pass under it for the page's drop shadow, so it reads on land and sea. The
  *  glyph's centre (12, 12) is the spot. ~29 px (the directory's 22 px marker, scaled for the 640×480 panel). */
 inline void mapHouse(Ctx& c, float x, float y) {
@@ -304,16 +306,13 @@ inline void mapHouse(Ctx& c, float x, float y) {
         const Rgba cc = pass ? col : dark;
         const float t = (pass ? 1.8f : 3.8f) * k;
         auto L = [&](float ax, float ay, float bx, float by) { float x0, y0, x1, y1; P(ax, ay, x0, y0); P(bx, by, x1, y1); c.g.line(x0, y0, x1, y1, t, cc); };
-        // the cabinet <rect x=3 y=8.5 w=18 h=12.5>: four sides, the corners squared off by half a stroke
-        L(3 - 0.9f, 8.5f, 21 + 0.9f, 8.5f); L(3 - 0.9f, 21, 21 + 0.9f, 21); L(3, 8.5f, 3, 21); L(21, 8.5f, 21, 21);
-        // the dial <circle cx=8.6 cy=14.8 r=2.9> and its dot (r 1)
-        float dx, dy; P(8.6f, 14.8f, dx, dy);
-        c.g.circle(dx, dy, 2.9f * k + t * 0.5f, t, cc);
-        c.g.circle(dx, dy, pass ? 1.0f * k : 1.0f * k + 1.0f, 0, cc);
-        // the grille: three bars, y 11.6 → 18
-        L(14.2f, 11.6f, 14.2f, 18); L(16.8f, 11.6f, 16.8f, 18); L(19.2f, 11.6f, 19.2f, 18);
-        // the aerial
-        L(14.6f, 8.5f, 19.3f, 3.2f);
+        // the cabinet <rect x=2.6 y=7.7 w=18.8 h=13.7>: four sides, the corners squared off by half a stroke
+        L(2.6f - 0.9f, 7.7f, 21.4f + 0.9f, 7.7f); L(2.6f - 0.9f, 21.4f, 21.4f + 0.9f, 21.4f); L(2.6f, 7.7f, 2.6f, 21.4f); L(21.4f, 7.7f, 21.4f, 21.4f);
+        // the dial <circle cx=7.7 cy=15.4 r=3.4>
+        float dx, dy; P(7.7f, 15.4f, dx, dy);
+        c.g.circle(dx, dy, 3.4f * k + t * 0.5f, t, cc);
+        // the aerial, into the cabinet's top-right corner
+        L(15.4f, 1.7f, 19.7f, 7.7f);
     }
 }
 /** A range ring (km) round a point — 72 chords, so a large ring is a circle, not a polygon. */

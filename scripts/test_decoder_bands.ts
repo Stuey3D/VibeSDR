@@ -6,6 +6,8 @@ import { DECODER_PLACES, RADIO_BANDS, WHOLE_RADIO_IDS, bandsOfDecoder, decoderDi
          TIME_SIGNAL_HZ } from '../src/utils/decoderBands';
 import { modeIconFor, MODE_ICONS, modeIconSvg } from '../src/utils/modeIcons';
 import { timeStationFor } from '../src/services/DecoderClient';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 let fail = 0;
 const ok = (c: boolean, what: string) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fail++; };
@@ -79,6 +81,22 @@ ok(!decoderDim('navtex', 7.074e6, 'hf'), 'NAVTEX not dimmed at 7.074 either');
 ok(!decoderDim('hfdl', NaN, 'vhf'), 'an unknown dial dims nothing');
 console.log('▶ the time-signal table agrees with DecoderClient.timeStationFor');
 for (const hz of TIME_SIGNAL_HZ) ok(timeStationFor(hz) !== null, `${hz} Hz is a station to the decoder`);
+
+console.log('▶ ★★ 12-12 ONE radio glyph everywhere — the app\'s (MODE_ICONS.radio), copied where the table cannot be imported');
+{
+  const rd = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
+  const r = MODE_ICONS.radio as Array<{ d?: string; r?: number[]; c?: number[] }>;
+  const whip = r.find((p) => p.d)?.d, box = r.find((p) => p.r)?.r, dial = r.find((p) => p.c)?.c;
+  ok(whip === 'M15.4 1.7 19.7 7.7' && String(box) === '2.6,7.7,18.8,13.7,2.1' && String(dial) === '7.7,15.4,3.4' && r.length === 3,
+    'MODE_ICONS.radio is the app\'s tune-key radio ×24/14 (DrumWheel buildIconPath: whip 9,1→11.5,4.5 · box 1.5,4.5 11×8 r1.2 · dial 4.5,9 r2)');
+  const svg = `<path d="${whip}"/><rect x="2.6" y="7.7" width="18.8" height="13.7" rx="2.1"/><circle cx="7.7" cy="15.4" r="3.4"/>`;
+  for (const f of ['directory/public/index.html', 'directory/public/community-map.html'])
+    ok(rd(f).includes(svg) && !rd(f).includes('M14.6 8.5'), `${f} draws that radio (and not the old one, whip out of the box's middle)`);
+  const hh = rd('handheld-ui/src/map_page.h');
+  ok(hh.includes('L(15.4f, 1.7f, 19.7f, 7.7f)') && hh.includes('P(7.7f, 15.4f') && !hh.includes('19.3f, 3.2f'), 'handheld-ui map_page.h mapHouse draws it too');
+  ok(/<svg class="mGlyph" viewBox="0 0 14 14"[^>]*><path d="M9 1L11.5 4.5"\/><rect x="1.5" y="4.5" width="11" height="8" rx="1.2"\/><circle cx="4.5" cy="9" r="2"\/>/.test(rd('web/client/index.html')),
+    'the web deck\'s #mTuneGlyph is the 14-unit original');
+}
 
 console.log(fail ? `\n✗ ${fail} failed` : '\n✓ decoder bands');
 process.exit(fail ? 1 : 0);

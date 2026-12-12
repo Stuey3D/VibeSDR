@@ -201,11 +201,15 @@ export const MODE_ICONS: Record<ModeIconName, ModeIconPart[]> = {
     { d: 'M6 7a11 11 0 0 1 11 11' },
     { d: 'M6 2a16 16 0 0 1 16 16', w: 1.5 },
   ],
-  radio: [   // a transceiver with its whip — the AMATEUR group's heading
-    { r: [2.5, 9, 19, 12, 2] },
-    { d: 'M6.5 9 17 3' },
-    { c: [8.5, 15, 3], w: 1.6 },
-    { d: 'M14.5 12.5h4M14.5 15h4M14.5 17.5h4', w: 1.5 },
+  /* ★★★ 12-12 THE ONE RADIO (Stuart: "anywhere we use a radio glyph it needs to be replaced with the one from the app") — the
+   *  app's own radio, the tune keys' etched glyph (components/DrumWheel.tsx buildIconPath, 14 units), scaled ×24/14: the whip
+   *  leaning in to the box's top-right corner, the box, the dial. Copied stroke for stroke into the pages that cannot import
+   *  this table — directory/public/index.html radioGlyph, community-map.html RADIO_PATHS, handheld-ui map_page.h mapHouse —
+   *  and test_decoder_bands holds them to it. The web deck's #mTuneGlyph is the 14-unit original. */
+  radio: [   // the AMATEUR group's heading, the maps' TUNE chip
+    { d: 'M15.4 1.7 19.7 7.7' },
+    { r: [2.6, 7.7, 18.8, 13.7, 2.1] },
+    { c: [7.7, 15.4, 3.4] },
   ],
   balloon: [   // ★ V12 a weather balloon, its line and the sonde hanging below
     { d: 'M12 2.2c3.6 0 6.2 2.7 6.2 6.1 0 3.6-3.2 6.6-6.2 7.6-3-1-6.2-4-6.2-7.6 0-3.4 2.6-6.1 6.2-6.1Z' },
