@@ -103,15 +103,23 @@ const UPDATE_RATE = 40; // Hz
 
 export type DrumType = 'vfo' | 'zoom';
 /** ★★ 12-11 the finger on the drum, for fine-by-speed (see Props.onDelta). */
-export interface DrumFinger { pxS: number; touch: number }
+export interface DrumFinger {
+  pxS: number; touch: number;
+  heldMs: number;   // since touch-down (fine needs a hold)
+  /** ★★ 12-11 the finger has LIFTED (tune drum: one onDelta(0, …lift) after its last movement) — fine ends, the step
+   *  button's FINE label goes. Nothing to tune in it. */
+  lift?: true;
+}
 
 interface Props {
   type:    DrumType;
   width?:  number;   // 0/omit → onLayout measurement
   height:  number;
   /** ★★ 12-11 `finger` = the finger is ON the drum: its smoothed speed (dp/s) and which touch this is (a new number per
-   *  touch). Absent while a flick coasts — fine-by-speed (SDRScreen onVfoDelta, utils/fineBySpeed) is never fine then. */
-  onDelta: (pxDelta: number, finger?: DrumFinger) => void;
+   *  touch). Absent while a flick coasts — fine-by-speed (SDRScreen onVfoDelta, utils/fineBySpeed) is never fine then.
+   *  ★★ 12-11 RETURNS a NUMBER when that movement was tuned FINE: the fine clicks it made (0 = none yet). The drum then
+   *  ticks a haptic per fine click instead of per LSV_PX_STEP — a fine detent is FINE_DETENT_PX (4 dp), not 22. */
+  onDelta: (pxDelta: number, finger?: DrumFinger) => number | void;
   style?:  ViewStyle;
   fontFamily?: string;
   /** Disable fling inertia — lift = stop. FM-DX shared tuner (coasting past your
@@ -190,6 +198,7 @@ export default function DrumWheel({
   // ★★ 12-11 FINE BY SPEED: the finger's own speed (smoothed), and a number per touch so the screen can start each fresh
   const finger    = useRef(new FingerSpeed()).current;
   const touchSeq  = useRef(0);
+  const touchT    = useRef(0);   // when this touch landed (fineBySpeed.FINE_HOLD_MS)
 
   // ── Throttled send (UPDATE_RATE=40 → 25ms — UberSDR's confirmed max) ────────
   // Haptic detents: ACCUMULATED distance, one tick per LSV_PX_STEP crossing.
@@ -222,14 +231,28 @@ export default function DrumWheel({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => {});
   }, []);
 
-  const sendDelta = useCallback((dPx: number, held = false) => {
+  /** ★★ 12-11 a fine click (the screen tuned FINE — onDelta returned its clicks): one tick per click, lighter than the
+   *  normal detent's Rigid; the ratchet cap still applies. The normal detent's part-travel is dropped meanwhile. */
+  const fineTick = useCallback((clicks: number) => {
+    hapticAcc.current = 0;
+    if (!clicks || !getControlHaptics()) return;
     const now = performance.now();
-    if (now - lastSend.current < 1000 / UPDATE_RATE) return;
+    if (now - lastHaptic.current < 28) return;
+    lastHaptic.current = now;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }, []);
+
+  /** @returns false when throttled (nothing sent — a held caller keeps its pending travel). `force` = the finger's last
+   *  movement at lift, never dropped. */
+  const sendDelta = useCallback((dPx: number, held = false, force = false): boolean => {
+    const now = performance.now();
+    if (!force && now - lastSend.current < 1000 / UPDATE_RATE) return false;
     lastSend.current = now;
-    if (held) onDelta(dPx, { pxS: finger.speed, touch: touchSeq.current });
-    else onDelta(dPx);
-    detentTick(dPx);
-  }, [onDelta, detentTick, finger]);
+    const r = held ? onDelta(dPx, { pxS: finger.speed, touch: touchSeq.current, heldMs: now - touchT.current }) : onDelta(dPx);
+    if (typeof r === 'number') fineTick(r);
+    else detentTick(dPx);
+    return true;
+  }, [onDelta, detentTick, fineTick, finger]);
 
   // ── Inertia ──────────────────────────────────────────────────────────────────
   const inertia = useCallback((ts: number) => {
@@ -299,6 +322,7 @@ export default function DrumWheel({
       touchSeq.current++;
       lastX.current = e.absoluteX;
       lastT.current = performance.now();
+      touchT.current = lastT.current;
     })
     .onUpdate(e => {
       if (!touching.current) return;
@@ -309,9 +333,11 @@ export default function DrumWheel({
       vel.current = Math.max(-MAX_VEL, Math.min(MAX_VEL, dx / (dt / 1000)));
       finger.feed(dx, now - lastT.current);
       pending.current += dx;
-      if (Math.abs(pending.current) >= LSV_PX_STEP) {
-        sendDelta(pending.current, true);
-        pending.current = 0;
+      // ★★ 12-11 the TUNE drum sends every movement while held (throttled to UPDATE_RATE, never dropped — a throttled
+      //   batch waits in pending): a FINE detent is 4 dp, so batching by the 22 dp normal detent made a fine click as far
+      //   away as a normal one. The screens accumulate px themselves; the zoom drum keeps its 22 dp batches.
+      if (type === 'vfo' ? pending.current !== 0 : Math.abs(pending.current) >= LSV_PX_STEP) {
+        if (sendDelta(pending.current, true) || type !== 'vfo') pending.current = 0;
       }
       lastX.current = e.absoluteX;
       lastT.current = now;
@@ -323,10 +349,14 @@ export default function DrumWheel({
       // a signal, hold still, lift" replayed the pre-stop velocity as inertia
       // and ticked the tune one more step. Held still ⇒ no flick.
       if (performance.now() - lastT.current > 80) vel.current = 0;
-      if (pending.current) { sendDelta(pending.current, true); pending.current = 0; }   // the finger's last movement
+      if (pending.current) { sendDelta(pending.current, true, true); pending.current = 0; }   // the finger's last movement
       startInertia();
     })
-    .onFinalize(() => { touching.current = false; });
+    .onFinalize(() => {
+      touching.current = false;
+      // ★★ 12-11 the lift (or a cancelled touch) ends fine — after onEnd's last movement
+      if (type === 'vfo') onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs: performance.now() - touchT.current, lift: true });
+    });
 
   useEffect(() => () => { if (rafId.current) cancelAnimationFrame(rafId.current); }, []);
 

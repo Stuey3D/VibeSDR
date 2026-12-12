@@ -173,7 +173,7 @@ import { renderIcomPanel, icomPassband } from './icomUi';
 import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefSnrEst, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow, tefStereoLit } from './tefUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput, setStickFine } from './gamepad';
-import { fineSensOfIndex } from '../../../src/utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
+import { fineSensOfIndex, fineAltLabel, tunerFineStep, FINE_LABEL_MS, FINE_PULSE_HOLD_MS } from '../../../src/utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
 import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
 /** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
@@ -14063,7 +14063,7 @@ function buildControls() {
      *  decoder box saying RTTY: the panel describing the receiver has to describe THIS one. */
     // ★ An Icom shows the RADIO's own mode name ("USB-D", "RTTY"), not our client vocabulary.
     mode:       () => icomR ? icomModeLabel(icomR.modeNow) : dabOn ? 'DAB' : adsbOn ? 'ADS-B' : ismOn ? 'ISM' : aisOn ? (aisDscOn() ? 'MARITIME' : 'AIS') : ndbOn ? 'NDB' : avOn ? 'DATALINK' : sdOn ? 'SONDES' : vmOn ? 'VOR MAP' : (spec?.mode ?? ''),
-    stepLabel:  () => formatStep(step),
+    stepLabel:  () => stepLabelNow(),   // ★★ 12-11 FINE ↔ the fine step while fine is engaged (paintStepLabel)
     openStepMenu: (anchor) => openStepMenu(anchor),
     // sigSmooth is the meter's smoothed 0..1, and the three readings come from the same figures.
     signal:     () => icomSignal() ?? ({
@@ -15785,7 +15785,7 @@ function applyBandStep(hz: number) {
   if (d.step) { step = d.step; savePref('step', step); }
   syncStep();
   const m = document.getElementById('mStep');
-  if (m) m.textContent = formatStep(step);
+  if (m) paintStepLabel();
   syncDialTips();
 }
 
@@ -23262,7 +23262,7 @@ function setStep(v: number) {
   //   the default passband — so a change of step is a change the readout and the filter follow.
   airbandFollowPassband();
   renderFreq();
-  setText(document.getElementById('mStep'), formatStep(step));
+  paintStepLabel();   // ★★ 12-11 the step, or FINE ↔ the fine step
   syncDialTips();
   savePref('step', step);
 }
@@ -23357,7 +23357,7 @@ function syncStep() {
     // Nearest step on the new ladder, so crossing the boundary doesn't jolt.
     step = steps.reduce((a, s) => Math.abs(s - step) < Math.abs(a - step) ? s : a, steps[0]);
   }
-  setText(document.getElementById('mStep'), formatStep(step));
+  paintStepLabel();   // ★★ 12-11 the step, or FINE ↔ the fine step
   syncDialTips();   // ★ the ladder can change the step under us — the tooltips must not go stale
 }
 
@@ -23618,7 +23618,11 @@ function showTuneGapMsg(text: string) {
 const FINE_MS = 5000;
 let fineUntil = 0;
 let fineTimer: ReturnType<typeof setTimeout> | null = null;
-function fineStepHz(): number { return step >= 10 ? step / 10 : 0; }
+/** A tenth of the step; on a TEF, rounded up to what the receiver tunes (FM 10 kHz, AM 1 kHz — the app's tunerFineStep). */
+function fineStepHz(): number {
+  if (tefActive() && spec) return tunerFineStep(step, spec.frequency < 30_000_000 ? 1_000 : 10_000);
+  return step >= 10 ? step / 10 : 0;
+}
 function fineOffered(): boolean {
   return !!spec && fineStepHz() > 0 && !dabOn && !ismOn && !bandHere() && !adsbOn && !aisOn;
 }
@@ -23626,9 +23630,29 @@ function fineActive(): boolean { return fineOffered() && Date.now() < fineUntil;
 function fineArm(on: boolean) {
   fineUntil = on ? Date.now() + FINE_MS : 0;
   if (fineTimer) clearTimeout(fineTimer);
-  fineTimer = on ? setTimeout(() => { fineTimer = null; syncDialTips(); }, FINE_MS + 30) : null;
+  fineTimer = on ? setTimeout(() => { fineTimer = null; syncDialTips(); paintStepLabel(); }, FINE_MS + 30) : null;
   syncDialTips();
+  paintStepLabel();
 }
+/* ★★ 12-11 THE STEP BUTTON SAYS FINE (Stuart — the app's ControlsBar fineStep, the same rule in src/utils/fineBySpeed):
+ *  while fine is engaged — the FINE key latched, or fine steps coming from Shift + < >, a slow stick, a wheel turned
+ *  slowly, a MIDI fine control — #mStep alternates FINE ↔ the fine step every FINE_LABEL_MS (a text swap, no motion);
+ *  back to the step when fine ends. Shift / stick / wheel / MIDI have no "release": FINE_PULSE_HOLD_MS after their last
+ *  fine step, or at once on a normal step. */
+let fineShownUntil = 0;
+let fineLabelTimer: ReturnType<typeof setInterval> | null = null;
+let fineLabelPhase = 0;
+function fineShown(): boolean { return fineActive() || (fineOffered() && Date.now() < fineShownUntil); }
+function paintStepLabel() {
+  const on = fineShown();
+  if (on && !fineLabelTimer) {
+    fineLabelPhase = 0;
+    fineLabelTimer = setInterval(() => { fineLabelPhase++; paintStepLabel(); }, FINE_LABEL_MS);
+  } else if (!on && fineLabelTimer) { clearInterval(fineLabelTimer); fineLabelTimer = null; }
+  setText(document.getElementById('mStep'), stepLabelNow());
+}
+function stepLabelNow(): string { return fineAltLabel(formatStep(step), fineShown() ? formatStep(fineStepHz()) : null, fineLabelPhase); }
+function fineShowPulse() { fineShownUntil = Date.now() + FINE_PULSE_HOLD_MS; paintStepLabel(); }
 /** The key, its light, and the middle column's shape: the glyph alone, FINE alone, or A/B + FINE at half height each. */
 function finePaint() {
   const key = document.getElementById('mFineKey');
@@ -23658,10 +23682,12 @@ function fineNudge(n: number, arm = true) {
   airbandFollowPassband();
   renderFreq();
   if (arm) fineArm(true);   // ★ the key's clock — Shift held on the keyboard is fine only while it is held
+  else fineShowPulse();     // ★★ Shift / stick / wheel / MIDI: the step button says FINE while they keep coming
 }
 
 function nudge(hz: number) {
   if (!spec) return;
+  if (fineShownUntil) { fineShownUntil = 0; paintStepLabel(); }   // ★★ 12-11 a normal step: the FINE label goes
   /* ★★★ IN DAB THE ARROWS STEP THE MULTIPLEX. Stuart, 2026-09-07: "the tuning buttons tuned as if
    *  it were a standard VFO and not cycling through the DAB blocks like I wanted". A DAB station
    *  is not a frequency, so the only tuning gesture that means anything is the next block. */
@@ -25528,7 +25554,8 @@ function initWaterfallInput() {
     // ★ Scroll UP means IN / UP-BAND in both modes, matching the app's `dir` convention exactly, so
     // the direction never reverses between the two.
     if (wheelTunes) {
-      nudge((e.deltaY < 0 ? 1 : -1) * step);   // `step` is the tuning step the user already chose
+      // `step` is the tuning step the user already chose; ★★ 12-11 with the FINE key on, a tenth (as the arrows)
+      if (fineActive()) fineNudge(e.deltaY < 0 ? 1 : -1); else nudge((e.deltaY < 0 ? 1 : -1) * step);
       return;
     }
     // Anchor on the CURSOR: the frequency under the pointer stays under the
@@ -26068,6 +26095,7 @@ function ctlTune(n: number, scale: number, fine = false) {
   // ★★ 12-11 a wheel on Tune turned slowly (controllers.ts EncoderFine) — or the FINE key on — tenths on the fine grid
   if (scale === 1 && (fine || fineActive()) && fineOffered()) { fineNudge(n, fineActive()); return; }
   if (scale >= 1 || dabOn || ismOn || bandHere() || adsbOn || aisOn) { nudge(n * step * Math.max(1, scale)); return; }
+  if (fineOffered()) fineShowPulse();   // ★★ 12-11 a fine wheel (tune:fine): the step button says FINE
   spec.tune(clampTune(spec.frequency + Math.round(n * step * scale)));
   syncStep();
   renderFreq();

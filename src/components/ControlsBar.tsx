@@ -43,6 +43,7 @@ import {
   vec,
 } from '@shopify/react-native-skia';
 import DrumWheel, { type DrumFinger } from './DrumWheel';
+import { useFineAltLabel } from './fineIndicator';
 import { askLocked, sharedBannerWords, dabFreeText, chatT, type AskState } from '../services/dialChat';
 import { DomeKey, DomeText, DomeIcon, type IconStroke } from './DomeKey';
 import ChassisPlate, { GlossPanel, RecessedWindow } from './ChassisPlate';
@@ -604,7 +605,7 @@ export interface ControlsBarProps {
   activeDecoder?: string | null;
   bottomInset:   number;
   /** ★★ 12-11 `finger` from the drum (DrumWheel DrumFinger) — the SDR screen's fine-by-speed; others may ignore it. */
-  onVfoDelta:    (px: number, finger?: DrumFinger) => void;
+  onVfoDelta:    (px: number, finger?: DrumFinger) => number | void;   // number = fine clicks (DrumWheel.onDelta)
   onBwDelta:     (px: number) => void;
   onMode:        (m: SDRMode) => void;
   onStep:        (s: number)  => void;
@@ -743,6 +744,9 @@ export interface ControlsBarProps {
   onVfoSwap?: () => void;
   /** ★★ 12-11 FINE under the tune keys' glyph (TunerKeys fine) — null where it is not offered. */
   vfoFine?: { on: boolean; onPress: () => void } | null;
+  /** ★★ 12-11 fine tuning is ENGAGED (any way: drum, stick, wheel, MIDI, the FINE key) — its step, Hz. The step button then
+   *  alternates FINE ↔ this step (components/fineIndicator useFineAltLabel). null / absent = the step as ever. */
+  fineStep?: number | null;
   /** Screen rects of the two control slots, so a pointer scroll can be
    *  HOVER-SCOPED to whichever control it is over. */
   onControlRects?: (r: { vfo?: Rect; zoom?: Rect }) => void;
@@ -3460,7 +3464,7 @@ function ControlsBar({
   frequency, mode, step, connected, bottomInset,
   signalLevel, peakLevel, snrDb = 40, signalActive, meterBus, signalMode = 'snr',
   fmStereo = false, activeDecoder = null, dabOn = false, dabMeter = null, drmOn = false, drmMeter = null,
-  onVfoDelta, onBwDelta, onMode, onStep,
+  onVfoDelta, onBwDelta, onMode, onStep, fineStep = null,
   onMenu, onChat, onAudio, audioAsRecord = false, onFreqTap, onModeTap,
   // ★ The audio chain's standing state — drawn only when ON, see DspBadges.
   dspNr = false, dspNb = false, dspAn = false,
@@ -3561,7 +3565,8 @@ function ControlsBar({
     unit: freqFormat ? 'mhz' : freqUnit,
     layout: tubeLayout,
   }), [chanMain, airChannel, frequency, freqFormat, freqUnit, tubeLayout]);
-  const stepLabel = useMemo(() => formatStep(step),      [step]);
+  // ★★ 12-11 fine engaged → FINE ↔ the fine step, through the step's own formatter (units match)
+  const stepLabel = useFineAltLabel(useMemo(() => formatStep(step), [step]), fineStep ? formatStep(fineStep) : null);
   const snrText   = meterLabel ?? ''; // FM-DX static reading; live text comes from the bus + meterText()
   /* ★★★ THE READOUT'S UNIT, for the mode box AND the LED / analogue scales: the signal readout setting,
    *  or FM-DX's dBf (the tuner screen passes its own label and has no such setting). */

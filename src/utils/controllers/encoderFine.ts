@@ -3,7 +3,7 @@
  * or knob on the 'tune' target turned slowly steps a tenth of the step. Its own file so the web page's first visit carries
  * only the gate (gamepad.ts) — this rides in with the lazily loaded controllers layer. Tested by scripts/test_fine_by_speed.ts.
  */
-import { FineGate, type FineSens } from '../fineBySpeed';
+import { FineGate, type FineSens } from '../fineBySpeed.ts';   // ★ .ts: node scripts/test_fine_by_speed.ts loads this file directly
 
 /** A pause this long and the next click starts a fresh turn. */
 export const DETENT_PAUSE_MS = 1500;

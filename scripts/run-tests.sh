@@ -1950,6 +1950,7 @@ if npx tsx scripts/test_nav_move.ts; then pass=$((pass+1)); else fail=$((fail+1)
 
 # ★★★ GAME CONTROLLERS IN THE APP (V12): Stuart's two profiles onto the keyboard's own keys, HOLD START, the jog wheels.
 if npx tsx scripts/test_pad_actions.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if node --no-warnings scripts/test_fine_by_speed.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta98 CONTROLLERS IN THE APP (src/services/appControllers.ts) on the shared engine, with a fake native MIDI module:
 #     Sloper's preset by name, the screen's targets, the ASK TO TUNE gate, an unknown device offered, the store, the screen.
 if npx tsx scripts/test_app_controllers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

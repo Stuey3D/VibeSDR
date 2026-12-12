@@ -46,7 +46,8 @@ import {
   FMDX_AM_TOP, fmdxTuneResHz, type FmdxBand, type HzRange,
 } from '../utils/fmdxBands';
 import { type DrumFinger } from '../components/DrumWheel';
-import { DrumFine, parseFineSens, tunerFineStep, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
+import { DrumFine, parseFineSens, tunerFineStep, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';
+import { useFineIndicator } from '../components/fineIndicator';   // ★★ 12-11 FINE BY SPEED
 import { loadActiveEibiCached } from '../services/eibi';
 import { deriveItuRegion, type ServerBookmark } from '../services/stations';
 import { usePersonalBookmarks } from '../hooks/usePersonalBookmarks';
@@ -716,6 +717,7 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  click that is a fine tune step"). The SAME device setting as the SDR screen's SLOW DRUM = FINE ('vibe.drumFine') —
    *  shown here in the MENU (TefLookSheet), as this screen has no CONTROL CUSTOMISATION. */
   const drumFine = useRef(new DrumFine());
+  const fineInd = useFineIndicator();   // ★★ 12-11 fine engaged: thump + the step button's FINE label
   const [drumFineSens, setDrumFineSensState] = useState<FineSens>(FINE_SENS_DEFAULT);
   const drumFineSensRef = useRef<FineSens>(FINE_SENS_DEFAULT);
   useEffect(() => {
@@ -1396,27 +1398,27 @@ export default function TunerScreen({ route, navigation }: Props) {
   }, [displayFreq, step, commitTune]);
 
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
+    if (finger?.lift) { fineInd.release(); return; }   // ★★ 12-11 the drum let go: fine (and the step button's FINE) ends
     const s = step;
-    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per haptic detent (DRUM_VFO_SENS px = DrumWheel's
-     *  LSV_PX_STEP, a click each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
+    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per FINE detent (fineBySpeed.FINE_DETENT_PX, 4 dp —
+     *  a lean of the thumb; returned so DrumWheel ticks a haptic each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
      *  FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on that fine grid; a normal drag steps the step as before. No fine step on
      *  this step (FM 10 kHz, AM 1 kHz) → never fine. Committed on the same 220 ms settle — one shared tuner. */
     const fs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
-    const df = drumFine.current.feed(fs ? finger : undefined, drumFineSensRef.current);
+    const df = drumFine.current.step(pxDelta, fs ? finger : undefined, drumFineSensRef.current);
     if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
+    if (df.fine) fineInd.engage(); else if (finger) fineInd.release();   // ★★ the thump; FINE ↔ the fine step on the step button
     if (df.fine) {
-      vfoPendingHz.current += (pxDelta * fs) / DRUM_VFO_SENS;
-      const n = Math.round(vfoPendingHz.current / fs);
-      if (!n) return;
-      vfoPendingHz.current -= n * fs;
+      const n = df.clicks;
+      if (!n) return 0;
       const cur = dragFreqRef.current ?? displayFreq;
       const newHz = clampFm(Math.round(cur / fs) * fs + n * fs);
-      if (newHz === cur) return;
+      if (newHz === cur) return 0;
       dragFreqRef.current = newHz;
       setDisplayFreq(newHz);
       if (commitTimer.current) clearTimeout(commitTimer.current);
       commitTimer.current = setTimeout(commitTune, 220);
-      return;
+      return n;
     }
     const now = Date.now();
     const gap = now - vfoVel.current.t;
@@ -1440,7 +1442,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     setDisplayFreq(newHz);
     if (commitTimer.current) clearTimeout(commitTimer.current);
     commitTimer.current = setTimeout(commitTune, 220);
-  }, [displayFreq, step, commitTune]);
+  }, [displayFreq, step, commitTune, fineInd.engage, fineInd.release]);
 
   const onConfirmFreq = useCallback((hz: number) => {
     // ★ With AM offered there is a GAP (27–64 MHz): a frequency in it is refused and said, never "clamped" to a band edge
@@ -1960,7 +1962,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
       // ★★ 12-11 fine by speed: onVfoDelta's fine path (tunerFineStep), its row in the MENU (TefLookSheet SLOW DRUM = FINE)
-      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Keep your finger on the drum and move it very slowly and each click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW) — how slow counts is SLOW DRUM = FINE in the menu. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
+      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Hold your finger on the drum, then lean or roll it slowly: each small click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), and the step button flashes FINE and that step while it does — how slow counts is SLOW DRUM = FINE in the menu. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt
@@ -2496,6 +2498,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         freqUnit="mhz"
         bottomInset={0}
         onVfoDelta={onVfoDelta}
+        fineStep={fineInd.on ? tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq))) || null : null}
         onBwDelta={onDialZoom}
         onMode={() => {}}
         onStep={chooseStep}

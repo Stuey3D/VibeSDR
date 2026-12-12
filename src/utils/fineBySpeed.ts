@@ -49,7 +49,8 @@ export function fineSensOfIndex(i: unknown): FineSens { return typeof i === 'num
 /** The fine / normal decision with hysteresis. One per input (per pad, per drum). */
 export class FineGate {
   fine = false;
-  constructor(private input: FineInput) {}
+  private input: FineInput;
+  constructor(input: FineInput) { this.input = input; }   // ★ no parameter property: node runs this file type-stripped
   /** @param speed the recent speed in the input's unit; null = not a hand on it (a coast) — never fine. */
   feed(speed: number | null, sens: FineSens): boolean {
     if (sens === 'off' || speed === null || !Number.isFinite(speed)) { this.fine = false; return false; }
@@ -81,19 +82,66 @@ export class FingerSpeed {
   }
 }
 
-/** ★ The drum's whole decision, per batch of drag (DrumWheel → SDRScreen onVfoDelta). A new touch starts afresh; a coast or
- *  a hardware wheel (no finger) is never fine. `switched` = the decision changed — the caller drops its part-step so the
- *  change of size never lands as a jump (a half-built whole step is not paid out as five tenths). */
+/** ★★ 12-11 THE FINE DETENT (Stuart, build 625: "the click is still the same distance away so hold the dial and you get
+ *  at most one fine tune click … leaning the thumb is enough to trigger it"). Fine mode used to step a tenth of the step
+ *  per NORMAL detent of travel (22 dp) — one thumb's reach gave one fine click. A fine click is now FINE_DETENT_PX of
+ *  travel: a lean of the thumb is a click, and ~10 clicks (one whole step) are one comfortable slow drag (~40 dp).
+ *  ★ A STILL THUMB NEVER TICKS: the finger's position goes through a BACKLASH of ±FINE_JITTER_PX first (it moves only
+ *  when the finger leaves that band), so a held thumb's ±1 dp of touch jitter never reaches the detent — not even when
+ *  it rests right at a detent's edge. Reversing costs the backlash once (2 × 1.25 dp). Whole detents only; the part
+ *  left over is kept, never lost. */
+export const FINE_DETENT_PX = 4;
+/** ★★ 12-11 HOLD TO ENTER FINE (Stuart): a new touch tunes NORMALLY; fine engages only once the finger has been on the
+ *  drum this long (held), and then only while it moves slowly. The drum now reports every movement (not one batch per
+ *  22 dp), so without this a brisk re-touch read as slow for its first frames (the finger's speed starts from rest) and
+ *  paid out a few fine clicks before the step — the "jump" on re-touch. ≈ FINGER_TAU_MS: by then a brisk drag reads
+ *  brisk. */
+export const FINE_HOLD_MS = 150;
+export const FINE_JITTER_PX = 1.25;
+export class FineDetent {
+  private raw = 0;      // the finger's position since the detent began, dp
+  private pos = 0;      // after the backlash
+  private anchor = 0;   // the last click's position
+  reset() { this.raw = 0; this.pos = 0; this.anchor = 0; }
+  /** @returns whole fine clicks (signed) for this movement. */
+  feed(px: number): number {
+    if (!Number.isFinite(px)) return 0;
+    this.raw += px;
+    if (this.raw > this.pos + FINE_JITTER_PX) this.pos = this.raw - FINE_JITTER_PX;
+    else if (this.raw < this.pos - FINE_JITTER_PX) this.pos = this.raw + FINE_JITTER_PX;
+    const n = Math.trunc((this.pos - this.anchor) / FINE_DETENT_PX);
+    this.anchor += n * FINE_DETENT_PX;
+    return n;
+  }
+}
+
+/** ★ The drum's whole decision, per batch of drag (DrumWheel → SDRScreen / TunerScreen onVfoDelta). A new touch starts
+ *  afresh (the gate's hysteresis resets; the finger's speed starts from rest — HOLD it and move slowly for fine); a coast
+ *  or a hardware wheel (no finger) is never fine. `switched` = the decision changed — the caller drops its part-step so
+ *  the change of size never lands as a jump (a half-built whole step is not paid out as five tenths). */
+/** The finger as DrumWheel reports it: smoothed speed dp/s, a number per touch, ms since it touched down. */
+export interface DrumFingerIn { pxS: number; touch: number; heldMs?: number }
 export class DrumFine {
   private gate = new FineGate('drum');
+  private detent = new FineDetent();
   private touch = -1;
   private last = false;
-  feed(finger: { pxS: number; touch: number } | undefined, sens: FineSens): { fine: boolean; switched: boolean } {
-    if (finger && finger.touch !== this.touch) { this.touch = finger.touch; this.gate.reset(); }
-    const fine = this.gate.feed(finger ? finger.pxS : null, sens);
+  feed(finger: DrumFingerIn | undefined, sens: FineSens): { fine: boolean; switched: boolean } {
+    if (finger && finger.touch !== this.touch) { this.touch = finger.touch; this.gate.reset(); this.detent.reset(); }
+    // Not held long enough yet: normal, and the gate stays cold (no hysteresis carried in from the touch's first frames)
+    const young = !!finger && finger.heldMs !== undefined && finger.heldMs < FINE_HOLD_MS;
+    if (young) this.gate.reset();
+    const fine = young ? false : this.gate.feed(finger ? finger.pxS : null, sens);
     const switched = fine !== this.last;
+    if (switched) this.detent.reset();
     this.last = fine;
     return { fine, switched };
+  }
+  /** The decision AND, when fine, the fine clicks this movement made (FINE_DETENT_PX each, through the jitter backlash).
+   *  `clicks` is 0 when not fine — the caller steps by its own px path then. */
+  step(px: number, finger: DrumFingerIn | undefined, sens: FineSens): { fine: boolean; switched: boolean; clicks: number } {
+    const d = this.feed(finger, sens);
+    return { ...d, clicks: d.fine ? this.detent.feed(px) : 0 };
   }
 }
 
@@ -107,3 +155,19 @@ export function tunerFineStep(stepHz: number, resHz: number): number {
   const fs = Math.ceil(stepHz / 10 / resHz - 1e-9) * resHz;
   return fs < stepHz ? fs : 0;
 }
+
+/** ★★ 12-11 THE STEP BUTTON SAYS FINE (Stuart: a visible indicator, for everyone — haptics off too). While any fine tuning
+ *  is engaged (the drum held + slow, a slow stick / wheel, MIDI fine, the FINE key latched) the step button's label
+ *  ALTERNATES "FINE" ↔ the fine step, one word per FINE_LABEL_MS (a text swap, no motion — fine under Reduce Motion);
+ *  back to the step the moment fine ends. App ControlsBar + web main.ts / tefScreen share this. */
+export const FINE_LABEL_MS = 800;
+export const FINE_WORD = 'FINE';
+/** The label for tick `phase` (0, 1, 2 … one per FINE_LABEL_MS): `fineLabel` null = not fine → the normal label. Starts on
+ *  FINE, so engaging says so at once. */
+export function fineAltLabel(normal: string, fineLabel: string | null, phase: number): string {
+  if (fineLabel === null) return normal;
+  return phase % 2 === 0 ? FINE_WORD : fineLabel;
+}
+/** How long a fine step from a stick / wheel / MIDI keeps the label (and thump state) on: those have no "release", so fine
+ *  ends when the fine steps stop — or at once on a normal step. */
+export const FINE_PULSE_HOLD_MS = 1200;
