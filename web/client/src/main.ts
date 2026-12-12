@@ -24644,6 +24644,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
     pty: (n) => tefDialMod.now()?.tefPtyName(n) ?? '',
     rdsq: (k, f, gr, b) => tefDialMod.now()?.tefRdsMeter(k, f, gr, b),
     pctBars: (v, a, b) => tefDialMod.now()?.tefPctBars(v, a, b),
+    rdsHead: (h, pi, t, tp, ta, af, q) => tefDialMod.now()?.tefRdsHead(h, pi >= 0 && pi === rdsPi ? isoToFlag(rdsIso) : '', t, tp, ta, af, q),
     bandKeep: (khz, dbf) => { if (tefDx?.band) tefDialMod.now()?.tefBandKeep(tefDx.band, khz, dbf, Date.now()); },
     names: (g, items, x, scaleY, tuned, bottom, rgb, ink, needle, dx) => { tefDialMod.now()?.tefNamesPaint(g, items, x, scaleY, tuned, bottom, rgb, ink, needle, dx); },
     small: (g, w, h, ink, hint, dx, foot, fy) => { tefDialMod.now()?.tefSmallPrint(g, w, h, ink, hint, dx, foot, fy); },

@@ -89,15 +89,12 @@ function attach(): void {
   imgUrl = '';   // a new slot: load it again
 }
 
-/** The data, if it is for the station the box shows (its PI row). */
+/** The data, if it is for the station the box shows (its PI). */
 function current(): Prog | null {
   if (!want || !grid) return null;
-  for (const d of grid.children) {
-    if (d.firstElementChild?.textContent !== 'PI') continue;
-    const v = d.lastElementChild?.textContent ?? '';
-    return v.startsWith(want.pi.toString(16).toUpperCase().padStart(4, '0')) ? want : null;
-  }
-  return null;
+  // ★★ 12-12 the PI is the header row's (tefDialLazy tefRdsHead), no longer a grid cell
+  const v = grid.querySelector('.tefPi')?.textContent ?? '';
+  return v.startsWith(want.pi.toString(16).toUpperCase().padStart(4, '0')) ? want : null;
 }
 
 function place(): void {

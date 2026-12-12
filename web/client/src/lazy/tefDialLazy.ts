@@ -534,6 +534,41 @@ export function tefRdsMeter(key: HTMLElement, freq: number, groups: number, bad:
   key.append(lab, m);
 }
 
+/** ★★ 12-12 (Stuart) THE APP'S HEADER ROW on the web's RDS block (TunerScreen idPiRow + idAnn): the RDS mark, the flag, a
+ *  small "PI" and the PI large, TP · TA · AF lit when set and ghosted when not (the VTS's own letterforms, #vtsAnn), the RDS
+ *  SIGNAL meter (q; null = it stays in the PS row, a phone), then the ADVANCED RDS label. Coloured as the details
+ *  (the listener's RDS STATS colour). The PI and TP / TA cells left the grid — nothing shows twice. */
+export function tefRdsHead(h: HTMLElement, flag: string, pi: string, tp: number, ta: number, af: boolean, q: number[] | null): void {
+  if (!document.getElementById('tefHdStyle')) {
+    const s = document.createElement('style'); s.id = 'tefHdStyle';
+    s.textContent = '#tefView .tefRds .tefHd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;color:var(--tef-rt,var(--btn-text))}'
+      + '#tefView .tefHd>img{height:17px;background:#fff;padding:1px 3px;border-radius:2px}#tefView .tefHd .fl{font-size:20px;line-height:1}'
+      + '#tefView .tefHd .tefPi{font:700 22px/1 var(--mono,ui-monospace,monospace)}#tefView .tefHd .pl{font:11px ui-monospace,monospace;color:var(--text-dim);margin-right:4px}'
+      + '#tefView .tefHd .an{display:inline-flex;gap:7px;align-items:center;margin-left:6px}#tefView .tefHd svg{height:14px;width:auto;opacity:.18}'
+      + '#tefView .tefHd svg path{fill:none;stroke:currentColor;stroke-width:2.5}#tefView .tefHd svg.on{opacity:1;filter:drop-shadow(0 0 3px currentColor)}'
+      + '#tefView .tefHd .k{display:inline;margin:0}#tefView .tefHd .rdsqL{margin-left:4px}'
+      // ★ a phone's column is ~170 px: mark, flag and PI on one line, TP TA AF on the next
+      + '@media (max-width:640px){#tefView .tefRds .tefHd{gap:4px 8px}#tefView .tefHd>img{height:13px}#tefView .tefHd .tefPi{font-size:18px}#tefView .tefHd .an{margin-left:0;flex-basis:100%}}';
+    document.head.appendChild(s);
+  }
+  const mark = document.getElementById('vtsRds') as HTMLImageElement | null;
+  if (mark) { const i = document.createElement('img'); i.src = mark.src; i.alt = 'RDS'; h.append(i); }
+  if (flag) { const f = document.createElement('span'); f.className = 'fl'; f.textContent = flag; h.append(f); }
+  const p = document.createElement('span'), v = document.createElement('b');
+  p.className = 'pl'; p.textContent = 'PI'; v.className = 'tefPi'; v.textContent = pi || '\u2013\u2013\u2013\u2013';
+  const pw = document.createElement('span'); pw.append(p, v); h.append(pw);
+  const an = document.createElement('span'); an.className = 'an';
+  ([['tp', tp === 1], ['ta', ta === 1], ['af', af]] as const).forEach(([k, on]) => {
+    const g = document.querySelector(`#vtsAnn svg[data-a=${k}]`)?.cloneNode(true) as SVGElement | undefined;
+    if (g) { g.classList.toggle('on', on); an.append(g); }
+  });
+  h.append(an);
+  if (q) { const k = document.createElement('span'); k.className = 'k'; h.append(k); tefRdsMeter(k, q[0], q[1], q[2]); }
+  const adv = document.createElement('div'); adv.className = 'wide';
+  const al = document.createElement('span'); al.className = 'k'; al.textContent = 'ADVANCED RDS'; adv.append(al);
+  h.after(adv);
+}
+
 /** ★★ 12-08 (Stuart: "a little bar that goes green amber and red the higher it goes … those numbers change so quickly
  *  it's hard to read them") — multipath / ultrasonic noise (AM: co-channel / noise) as "NN %" + a segmented bar each, the
  *  number padded so it never shifts the bar. Green to 15 %, amber to 40 %, red above. */

@@ -71,6 +71,9 @@ export interface TefHost {
   pty?: (n: number) => string;
   /** ★ 12-08 the RDS quality meter into the PS row's key (lazy) */
   rdsq?: (key: HTMLElement, freq: number, groups: number, bad: number) => void;
+  /** ★★ 12-12 the app's HEADER ROW (lazy tefRdsHead): RDS mark · flag · PI · TP TA AF · RDS SIGNAL (q: freq/groups/bad, null = the
+   *  meter stays in the PS row — a phone, as the app's) */
+  rdsHead?: (h: HTMLElement, pi: number, piText: string, tp: number, ta: number, af: boolean, q: number[] | null) => void;
   /** ★ 12-08 the two quality figures as % + a coloured bar each (lazy) */
   pctBars?: (v: HTMLElement, a: number, b: number) => void;
   band?: (g: CanvasRenderingContext2D, lo: number, hi: number, w: number, scaleY: number, rgb: [number, number, number],
@@ -636,9 +639,14 @@ function renderRdsRows() {
   // ★★ 12-08 (Stuart): the STATION NAME and its RADIOTEXT together at the top, the name bigger and bolder — a radio's display;
   //    the technical rows follow. Long PS / RT+ sit with them (they are the same story, longer).
   if (st.fm) {
+    // ★★ 12-12 (Stuart) the app's HEADER ROW first: RDS mark · flag · PI · TP TA AF · RDS SIGNAL, then ADVANCED RDS (lazy)
+    const ph = !!mqPhone?.matches, hd = el('div', 'wide tefHd'), q = [st.freq, st.groups, st.groupsBad];
+    g.append(hd);
+    host?.rdsHead?.(hd, st.pi, st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '',
+      r?.tp ?? -1, r?.ta ?? -1, !!r?.afList.length, ph ? null : q);
     add('PS', r?.ps ?? '', true); g.lastElementChild!.classList.add('ps');   // STATION NAME COLOUR
-    // ★★ 12-08 (Stuart) the RDS QUALITY METER a TEF radio's display has — beside "PS" (lazy/tefDialLazy tefRdsMeter)
-    host?.rdsq?.(g.lastElementChild!.firstElementChild as HTMLElement, st.freq, st.groups, st.groupsBad);
+    // ★★ 12-08 (Stuart) the RDS QUALITY METER a TEF radio's display has — beside "PS" on a phone (lazy/tefDialLazy tefRdsMeter)
+    if (ph) host?.rdsq?.(g.lastElementChild!.firstElementChild as HTMLElement, q[0], q[1], q[2]);
     // ★ 12-08 (Stuart) the now-playing rows take NOW PLAYING COLOUR; the technical rows keep DETAILS COLOUR
     const np = (k: string, v: string) => { add(k, v, true); g.lastElementChild!.classList.add('np'); };
     np('RADIOTEXT', r?.rt ?? '');
@@ -656,9 +664,9 @@ function renderRdsRows() {
   if (st.wam >= 0) host?.pctBars?.(g.lastElementChild!.lastElementChild as HTMLElement, st.wam, st.usn);
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${fx(String(st.bwKhz), 3)}\u00a0kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return;
-  add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(st.piDoubt) : '') : '');
+  // ★★ 12-12 PI, TP and TA live in the header row now — not twice; M/S keeps its cell
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${host?.pty?.(r.pty) ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
-  add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '—'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '—'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '—'}` : '');
+  add('M/S', r ? (r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '') : '');
   add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
   add('DI', r && r.di >= 0 ? [r.di & 1 ? 'stereo' : 'mono', r.di & 2 ? 'art. head' : '', r.di & 4 ? 'compressed' : '', r.di & 8 ? 'dynamic PTY' : ''].filter(Boolean).join(', ') : '');
   if (r && r.ctMin >= 0) {
