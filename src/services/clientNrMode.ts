@@ -7,7 +7,12 @@
  *      android/app/src/main/cpp/vibe_nr_side.h). One listener's NR is never another's.
  *   2. An OLDER VibeServer (no `clientNr`) — the slider drives the SERVER's NR exactly as before: the old `nr` message,
  *      no `at`, nothing new.
- *   3. A LOCKED-RANGE radio (the server runs per-listener DSP; it never sends `clientNr`) — unchanged, as row 2.
+ *   3. A LOCKED-RANGE radio (the server runs per-listener DSP; it never sends `clientNr`) — as row 2, EXCEPT while its
+ *      frames carry the values: since 12-09 its broadcast-FM STEREO frames do (52af55a40 — the server runs no NR on two
+ *      channels of WFM), and the web runs G on them. ★★★ 12-12 so does the app now (Stuart: "the app's NR match the web on
+ *      ALL paths") — route 'client' while the values arrive, as the web's ClientNrMode decides from the values alone. The
+ *      own-VFO server ignores `at` and runs its NR on MONO only, so: stereo WFM = the phone's G, every mono = the server's
+ *      (no values on those frames → stale → back to row 2's message). Never both, never neither.
  *   4. Kiwi / UberSDR / OWRX and the rest — the existing on-device path, untouched by any of this.
  * ★★★ NEVER BLIND NR. Client NR run without the server's per-block AGC gain left "a roar of noise between the passages"
  *     on Shannon VOLMET (Stuart 12-02). So on row 1 the phone runs its NR only on frames that CARRY the values, and if
@@ -55,8 +60,8 @@ export type NrRoute = 'client' | 'server' | 'server-legacy' | 'on-device';
 
 export function nrRoute(backend: NrBackend, offeredV: number, valuesFresh: boolean): NrRoute {
   if (backend !== 'vibeserver') return 'on-device';
-  if (offeredV < 1) return 'server-legacy';
-  return valuesFresh ? 'client' : 'server';
+  if (valuesFresh) return 'client';   // ★★★ 12-12 values on the frames = the client's, offered or not (row 3's WFM stereo)
+  return offeredV < 1 ? 'server-legacy' : 'server';
 }
 
 /** The `nr` message for a route. Legacy is byte-for-byte the old one (no `at`); null = nothing goes to a server. */
@@ -139,4 +144,26 @@ export function onClientNrFresh(session: string, f: (s: ClientNrState) => void):
 export function nrLiveShown(route: NrRoute, client: { live: number; at: number }, server: number, nowMs: number, maxAgeMs = 1500): number {
   if (route === 'client' && Number.isFinite(client.live) && client.live >= 0 && nowMs - client.at <= maxAgeMs) return client.live;
   return Number.isFinite(server) ? server : NaN;
+}
+
+/* ── ★★★ 12-12 THE PHONE's FRAME PLAN — the rule VibePowerModule.swift clientNrProcess and VibeClientNr.kt process carry,
+ *  written once here so scripts/test_nr_one_place.ts can hold it against the web's clientNrPlan (web/client/src/clientNr.ts)
+ *  and the server's side of "who runs NR". ONE RULE, THREE READERS (this, Swift, Kotlin) + the web's, which it copies. ── */
+export const NR_FLAG_STEREO_OK = 32, NR_FLAG_AUTO_ASIDE = 64, NR_FLAG_CLIENT_FX = 128;
+export interface AppNrWant { nr: boolean; auto: boolean; notch: boolean; mains: boolean; /** an SDR's broadcast FM (setVibeClientWfm) */ wfm: boolean }
+/** What the pump runs on one frame: `engine` 'g' (FM two ears), 'linked' (AM stereo / Binaural AM), 'mono', or null. */
+export function appFramePlan(flags: number, ch: number, w: AppNrWant): { engine: 'g' | 'linked' | 'mono' | null; notch: boolean; mains: boolean } {
+  const F = NR_SIDE_FLAG;
+  const mono = (flags & F.mono) !== 0;
+  const two = !mono && ch === 2 && ((flags & NR_FLAG_STEREO_OK) !== 0 || (w.wfm && (flags & (F.serverNr | F.serverNotch)) === 0));
+  const doNr = (mono || two) && w.nr && (flags & F.serverNr) === 0 && !(w.auto && (flags & NR_FLAG_AUTO_ASIDE) !== 0);
+  return {
+    engine: !doNr ? null : mono ? 'mono' : (flags & F.serverNotch) === 0 ? 'g' : 'linked',
+    notch: mono && w.notch && (flags & F.serverNotch) === 0,
+    mains: (mono || two) && w.mains && (flags & NR_FLAG_CLIENT_FX) !== 0,
+  };
+}
+/** G's figure on a frame (clientNr.ts gSnr): a TEF's (kClientFx) as is, an SDR's clamp(3.1 + 1.6·snr, 0, 60); NaN stays NaN. */
+export function gSnrOf(flags: number, snrDb: number): number {
+  return (flags & NR_FLAG_CLIENT_FX) !== 0 || !Number.isFinite(snrDb) ? snrDb : Math.min(60, Math.max(0, 3.1 + 1.6 * snrDb));
 }

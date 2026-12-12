@@ -36,6 +36,7 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         @Volatile var auto = false
         @Volatile var notchOn = false
         @Volatile var resetWanted = false
+        @Volatile var wfm = false   // ★★★ 12-12 an SDR's broadcast FM: G on two ears without kStereoOk (setVibeClientWfm)
         @Volatile var gResetWanted = false   // ★★★ 12-12 G (VibeFmG) has its own engine to start afresh
         /** ★★ b101 AGC NEW (VibeStreamModule.setVibeClientHiss): apply the shelf the server sends with each frame. */
         @Volatile var hissOn = true
@@ -122,7 +123,9 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         if (!doHiss) hiss.reset()
         // ★★★ b103 the frame's plan (web/client/src/clientNr.ts clientNrPlan — one rule, every reader)
         val mono = (side.flags and F_MONO) != 0
-        val two = !mono && ch == 2 && (side.flags and F_STEREO_OK) != 0
+        // ★★★ 12-12 …or an SDR's broadcast FM (wfm) on frames the server neither NR'd nor notched — clientNrPlan's wfmTwo
+        val two = !mono && ch == 2 && ((side.flags and F_STEREO_OK) != 0 ||
+                  (wfm && (side.flags and (F_SERVER_NR or F_SERVER_NOTCH)) == 0))
         val doMains = enabled && (mono || two) && mainsOn && (side.flags and F_CLIENT_FX) != 0
         val doNotch = enabled && mono && notchOn && (side.flags and F_SERVER_NOTCH) == 0
         val doNr = enabled && (mono || two) && nrOn && (side.flags and F_SERVER_NR) == 0 &&

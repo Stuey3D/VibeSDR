@@ -1016,17 +1016,21 @@ export abstract class VibeServerWsClient {
   /** ★★★ b101 the phone engine's live level and when it last came (a stale one: the engine is idle on these frames) */
   clientNrLiveAt(): { live: number; at: number } { const st = clientNrState(this.uuid); return { live: st.live, at: st.liveAt }; }
   /** Tell the native pump what to run — only when it is OUR pump (a second server rides its own voice, server NR). */
+  /* ★★★ 12-12 pushed whether or not the server OFFERS client NR: a locked range never does, yet its WFM stereo frames carry
+   *  the values and the web runs G on them (clientNrMode.ts row 3). The pump runs nothing on a frame without values, so on
+   *  every other frame of such a server this changes nothing. */
   private _pushClientNr() {
-    if (this.clientNrV < 1 || !nativeOwnedBy(this.uuid)) {
+    if (!nativeOwnedBy(this.uuid)) {
       // ★★★ 12-09 diagnostics: a client-route NR the pump never hears about is NR that never runs — say so, once
-      if (this.clientNrV >= 1 && this.nrWant.on && !this.pushRefusedSaid) {
+      if (this.nrWant.on && !this.pushRefusedSaid) {
         this.pushRefusedSaid = true;
-        noteAudioEvent(`client NR: settings NOT sent to the pump — ${nativeOwnedBy(this.uuid) ? 'no offer' : 'the pump is not this session\'s'}`);
+        noteAudioEvent('client NR: settings NOT sent to the pump — the pump is not this session\'s');
       }
       return;
     }
     const w = this.nrWant;
     try {
+      (VibePowerModule as unknown as { setVibeClientWfm?: (on: boolean) => void } | null)?.setVibeClientWfm?.(this.nrWfm);   // ★★★ 12-12
       (VibePowerModule as unknown as { setVibeClientNr?: (en: boolean, nr: boolean, st: number, au: boolean, notch: boolean) => void } | null)
         ?.setVibeClientNr?.(true, w.on, typeof w.strength === 'number' ? w.strength : 0.5, w.auto === true, this.notchWant === true);
       (VibePowerModule as unknown as { setVibeClientMains?: (on: boolean, hz: number) => void } | null)
@@ -1225,6 +1229,11 @@ export abstract class VibeServerWsClient {
     this._pushClientNr();
     this._sendCtl(mainsMessage(this.nrRouteNow(), on, hz, this._nativeStereo()));
   }
+  /** ★★★ 12-12 the listener is on an SDR's BROADCAST FM — WFM, not DAB (the web's main.ts bcastFm → audio.setWfmStereo →
+   *  ClientNrWant.wfm). The pump then runs G on two ears the server neither NR'd nor notched (no kStereoOk needed). The
+   *  screen says it (SDRScreen: mode WFM and not DAB); a TEF screen never does (its frames say kStereoOk themselves). */
+  setClientNrWfm(on: boolean) { if (on !== this.nrWfm) { this.nrWfm = on; this._pushClientNr(); } }
+  private nrWfm = false;
   /** ★★★ b103 ELECTRIC NOTCH: what this listener chose, and the grid (theirs, or the server's region — hwinfo mainsHz) */
   private mainsWant: boolean | null = null;
   private mainsHz: 50 | 60 = 50;
@@ -3329,9 +3338,11 @@ export abstract class VibeServerWsClient {
       this.lastHw = msg;                           //    …and the DSP switches its text file lists (dspFromHwinfo)
       {   // ★★★ b101 CLIENT NR: does this server offer it (a shared tuner on a new VibeServer)? See clientNrMode.ts.
         const v = clientNrOffered(msg);
+        // ★★★ 12-12 whatever the offer (0 on a locked range = the initial value, so not inside the change below): its WFM
+        //     stereo frames carry the values too (clientNrMode.ts row 3)
+        if (!this.clientNrUnsub) this.clientNrUnsub = onClientNrFresh(this.uuid, (st) => this._clientNrRouteChanged(st.fresh ? 'values arriving' : 'over 1 s of audio without them'));
         if (v !== this.clientNrV) {
           this.clientNrV = v;
-          if (v >= 1 && !this.clientNrUnsub) this.clientNrUnsub = onClientNrFresh(this.uuid, (st) => this._clientNrRouteChanged(st.fresh ? 'values arriving' : 'over 1 s of audio without them'));
           this._clientNrRouteChanged('hwinfo');
         }
       }

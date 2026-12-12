@@ -3689,7 +3689,9 @@ function ControlsBar({
      *  ★★★ IN THE PARENT BECAUSE THIS FILE HAS THE SCAR: sharedDial was handled in PortraitBar and
      *  not in its landscape twin, and landscape THREW and bounced the app back to the server list.
      *  One computation, spread to both, cannot drift. */
-    dspNr: dspNr && !bcastFm, dspNb: dspNb && !bcastFm, dspAn: dspAn && !bcastFm,
+    /* ★★★ 12-12 …EXCEPT NR, which the SCREEN decides: on a VibeServer's broadcast FM the NR slider runs G — the listener's
+     *  own large choice, badged on the web since c3531afdb (SDRScreen passes dspNr only where that is so). */
+    dspNr, dspNb: dspNb && !bcastFm, dspAn: dspAn && !bcastFm,
     onVfoDelta, onBwDelta,
     clock, isRecording, recTime, chatUnread,
     csDisabled: chatShareDisabled,

@@ -558,6 +558,11 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setVibeClientMains(on: Boolean, hz: Double) { VibeClientNr.mainsHz = if (hz.toInt() == 60) 60 else 50; VibeClientNr.mainsOn = on }
 
+    /** ★★★ 12-12 an SDR's BROADCAST FM (the web's ClientNrWant.wfm): G on its two ears though the server never flags them
+     *  kStereoOk — VibePowerModule.swift setVibeClientWfm. */
+    @ReactMethod
+    fun setVibeClientWfm(on: Boolean) { VibeClientNr.wfm = on }
+
     /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music. */
     @ReactMethod
     fun setNrContext(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean) {

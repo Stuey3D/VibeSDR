@@ -4360,6 +4360,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     bandwidthLow: -3000, bandwidthHigh: 3000,
     binCount: 1024, binBandwidth: 0, centerHz: 0, bwHz: 0,
   });
+  /* ★★★ 12-12 AN SDR's BROADCAST FM → G on the phone, as the web (main.ts bcastFm = mode WFM && !DAB && !TEF →
+   *  audio.setWfmStereo → ClientNrWant.wfm). The server never flags these frames kStereoOk (an older app would run its
+   *  linked NR on them), so the pump is told: two ears the server neither NR'd nor notched run G on 3.1 + 1.6·sig.snr.
+   *  Without it the slider did nothing on SDR FM stereo (Stuart 12-12: "the app's NR match the web on ALL paths"). */
+  useEffect(() => {
+    if (!isRemoteShim || !connected) return;
+    (client.current as { setClientNrWfm?: (on: boolean) => void } | null)?.setClientNrWfm?.(status.mode === 'wfm' && !dabOn);
+  }, [isRemoteShim, connected, status.mode, dabOn]);
   // ★★ b101 the AM family on a VibeServer that has the whistle notch: AUTO NOTCH is that (see hetNotch above)
   const hetNotchMode = hetNotchKnown && isRemoteShim && isAmFamily(status.mode);
 
@@ -19067,7 +19075,7 @@ export default function SDRScreen({ route, navigation }: Props) {
            * ★ NB covers either blanker the listener can switch on; they do not distinguish them
            *   when asking "why does this sound odd", and two letters would not fit anyway.
            *   `fmNbx` is every mode BUT WFM, so it is not offered — or claimed — on broadcast FM. */
-          dspNr={((hwNrLevel > 0 || serverNrOn) && status.mode !== 'wfm') /* ★★ b101 a server's own NR lights it too; never on broadcast FM (the web's bcastFm) */}
+          dspNr={((hwNrLevel > 0 || serverNrOn) && (status.mode !== 'wfm' || (isRemoteShim && !dabOn))) /* ★★ b101 a server's own NR lights it too; ★★★ 12-12 on a VibeServer's broadcast FM too — the slider runs G there, badged, as the web since c3531afdb (NB / AN stay hidden: ControlsBar) */}
           dspNb={((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn}
           dspAn={/* ★★ b101 AM family: the whistle notch IS the auto notch there (Stuart 12-04: AN missing) */
             status.mode !== 'wfm' && (hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch))}

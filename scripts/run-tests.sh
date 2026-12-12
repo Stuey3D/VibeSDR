@@ -882,6 +882,8 @@ if node --no-warnings scripts/test-web-binaural.ts; then pass=$((pass+1)); else 
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" NRM_BIN="$OUT/test-nr-client-match" node scripts/test-web-client-nr-e2e.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings --max-old-space-size=512 scripts/test_client_nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 12-12 the app's NR = the web's on every path (SDR WFM G, TEF, AM stereo) and in exactly one place (scripts/test_nr_one_place.ts)
+if node --no-warnings --max-old-space-size=512 scripts/test_nr_one_place.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ 12-08 the TEF band snapshot under the dial (src/utils/tefBand.ts — web + app) and the TEF client's wire (tefVibe.ts)
 if node --no-warnings scripts/test_dxlog_search.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_tef_band.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

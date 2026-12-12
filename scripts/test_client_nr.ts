@@ -32,7 +32,9 @@ ok(clientNrOffered({ nrAuto: false }) === 0 && clientNrOffered(null) === 0 && cl
 ok(clientNrOffered({ clientNr: { v: 'x' } }) === 0 && clientNrOffered({ clientNr: true }) === 0, 'a malformed field is not an offer');
 ok(nrRoute('vibeserver', 1, true) === 'client', 'row 1, values arriving → client NR');
 ok(nrRoute('vibeserver', 1, false) === 'server', 'row 1, values NOT arriving → the server runs this listener\'s NR');
-ok(nrRoute('vibeserver', 0, true) === 'server-legacy' && nrRoute('vibeserver', 0, false) === 'server-legacy', 'rows 2 + 3 → the old server path whatever the pump says');
+ok(nrRoute('vibeserver', 0, false) === 'server-legacy', 'rows 2 + 3 without values → the old server path');
+// ★★★ 12-12 a locked range's WFM stereo frames carry the values (no clientNr offer): the client's, as the web's ClientNrMode
+ok(nrRoute('vibeserver', 0, true) === 'client', 'row 3 with values arriving (locked range, WFM stereo) → client NR (G), as the web');
 ok(nrRoute('other', 1, true) === 'on-device' && nrRoute('other', 0, false) === 'on-device', 'row 4: Kiwi / UberSDR / OWRX → the existing on-device path');
 
 console.log('── the messages ──');

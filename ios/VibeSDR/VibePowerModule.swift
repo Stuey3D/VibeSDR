@@ -909,6 +909,14 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let h: Int32 = hz.intValue == 60 ? 60 : 50
     audioQ.async { [weak self] in self?.cnrMainsOn = on; self?.cnrMainsHz = h }
   }
+  /** ★★★ 12-12 the listener is on an SDR's BROADCAST FM (WFM, not DAB, not a TEF) — the web's ClientNrWant.wfm (main.ts
+   *  bcastFm → audio.setWfmStereo): two ears with no kServerNr / kServerNotch run G here although the server never flags them
+   *  kStereoOk (c3531afdb: an OLDER app would have run its linked NR on them). Without it the app ran NO NR on SDR FM stereo
+   *  while the web ran G — the slider a dead control (Stuart 12-12: "the app's NR match the web on ALL paths"). */
+  @objc func setVibeClientWfm(_ on: Bool) {
+    audioQ.async { [weak self] in self?.cnrWfm = on }
+  }
+  private var cnrWfm = false
   private var cnrMainsOn = false
   private var cnrMainsHz: Int32 = 50
   private var cnrMainsH: UnsafeMutableRawPointer? = nil
@@ -1012,7 +1020,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     if !doHiss { cnrHiss.reset() }
     // ★★★ b103 the frame's plan (web/client/src/clientNr.ts clientNrPlan — one rule, every reader)
     let mono = side.flags & ClientNrSide.mono != 0
-    let two = !mono && ch == 2 && side.flags & ClientNrSide.stereoOk != 0
+    // ★★★ 12-12 …or an SDR's broadcast FM the page knows it is on (cnrWfm), on frames the server neither NR'd nor notched —
+    //     clientNr.ts clientNrPlan's wfmTwo, rule for rule
+    let two = !mono && ch == 2 && (side.flags & ClientNrSide.stereoOk != 0
+                                   || (cnrWfm && side.flags & (ClientNrSide.serverNr | ClientNrSide.serverNotch) == 0))
     let doMains = cnrEnabled && (mono || two) && cnrMainsOn && side.flags & ClientNrSide.clientFx != 0
     let doNotch = cnrEnabled && mono && cnrNotchOn && side.flags & ClientNrSide.serverNotch == 0
     let doNr = cnrEnabled && (mono || two) && cnrNrOn && side.flags & ClientNrSide.serverNr == 0
@@ -1027,7 +1038,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // ★★★ 12-09 diagnostics (Stuart: Adaptive "stuck on NR75" on the client route) — WHY this frame's NR does not run, said
     //     once per change of reason (the export log's audio path, via LocalAudioPlayer)
     let why = doNr ? "" : !cnrEnabled ? "not enabled (no settings from JS)" : !cnrNrOn ? "NR off"
-      : side.flags & ClientNrSide.serverNr != 0 ? "the server ran it" : !(mono || two) ? "two ears, not linkable" : "Adaptive aside (full quieting)"
+      : side.flags & ClientNrSide.serverNr != 0 ? "the server ran it" : !(mono || two) ? "two ears, not FM (no wfm / kStereoOk)" : "Adaptive aside (full quieting)"
     if why != cnrWhy { cnrWhy = why; sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": -1.0, "why": why.isEmpty ? "running" : why]) }
     guard doNotch || doNr || doHiss || doMains else { return }
     let c = ch == 2 ? 2 : 1
