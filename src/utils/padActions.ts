@@ -13,7 +13,6 @@
  *  Pads WITH two analogue sticks ('sticks'):
  *    D-pad = move the highlight · ✕ (bottom) = enter · ○ (right) = back
  *    LEFT stick turned like a jog wheel = tune (clockwise forwards) · RIGHT stick turned = zoom (clockwise in)
- *    ★★ 12-11 turned SLOWLY the left stick steps a TENTH of the step (fineBySpeed; the tap carries `fine`)
  *  SELECT opens and closes the CONTROLLER GUIDE (src/components/PadGuide.tsx — the pad drawn with what each control does,
  *  Stuart approved 2026-10-19): it is not a keyboard key, so it comes out as its own { guide } and hardwareKeys hands it
  *  to the guide, with the profile in use so the guide opens on that tab.
@@ -29,7 +28,6 @@
  *   can never leave a sweep running or a highlight walking on its own.
  */
 import { Jog, padProfile } from './gamepadNav';
-import { FineGate, FINE_SENS_DEFAULT, type FineSens } from './fineBySpeed';
 
 export type PadButton = 'up' | 'down' | 'left' | 'right' | 'south' | 'east' | 'west' | 'north' | 'l1' | 'r1' | 'start' | 'select';
 
@@ -55,8 +53,7 @@ export interface PadReport {
 
 export type PadProfile = 'sticks' | 'buttons';
 export type PadOut =
-  /** ★★ 12-11 fine: a tune tap from the left stick turned SLOWLY (fineBySpeed) — a tenth of the step, as Shift + , . */
-  | { kind: 'down' | 'up'; key: string; fine?: true }
+  | { kind: 'down' | 'up'; key: string }
   | { notice: string; profile: PadProfile }
   /** SELECT was pressed: open the controller guide on `profile`, or close it. */
   | { guide: true; profile: PadProfile }
@@ -135,16 +132,11 @@ interface PadState {
   sent: Map<PadButton, string>;              // button → the key it went down as
   startAt: number | null;                    // when START went down; null = up; -1 = switched, wait for release
   tune: Jog; zoom: Jog;
-  /** ★★ 12-11 the left stick's fine / normal decision (fineBySpeed) */
-  fine: FineGate;
 }
 
 export class PadMapper {
   private pads = new Map<string, PadState>();
   private kbOpen = false;
-  /** ★★ 12-11 how slow a turn of the left stick counts as FINE (OFF = never) — the device's setting. */
-  fineSens: FineSens = FINE_SENS_DEFAULT;
-  setFineSens(s: FineSens) { this.fineSens = s; }
   /** ★ The controller keyboard opened / closed: START taps submit and HOLD START is ignored while it is open. */
   setKeyboardOpen(on: boolean) { this.kbOpen = on; }
   /** @param chosen what START last chose on this device (null = decide from the pad). @param save remembers a choice. */
@@ -168,7 +160,7 @@ export class PadMapper {
       return out;
     }
     if (!st) {
-      st = { b: 0, sticks: !!r.sticks, sent: new Map(), startAt: null, tune: new Jog(TUNE_DEG), zoom: new Jog(ZOOM_DEG), fine: new FineGate('stick') };
+      st = { b: 0, sticks: !!r.sticks, sent: new Map(), startAt: null, tune: new Jog(TUNE_DEG), zoom: new Jog(ZOOM_DEG) };
       this.pads.set(r.id, st);
     }
     st.sticks = !!r.sticks;
@@ -210,15 +202,11 @@ export class PadMapper {
     }
 
     if (prof === 'sticks') {
-      const tap = (k: string, fine = false) => {
-        out.push(fine ? { kind: 'down', key: k, fine: true } : { kind: 'down', key: k }, fine ? { kind: 'up', key: k, fine: true } : { kind: 'up', key: k });
-      };
+      const tap = (k: string) => { out.push({ kind: 'down', key: k }, { kind: 'up', key: k }); };
       // ★ With the time: the rate follows the stick's speed, like the drum (gamepadNav Jog) — slow to land, fast to cross.
       const t = st.tune.feed(r.lx ?? 0, r.ly ?? 0, now);
-      // ★★ 12-11 FINE BY SPEED: a slow turn steps a tenth (decided per step, with hysteresis); let go = a fresh start
-      if (!st.tune.held) st.fine.reset();
-      const fine = t !== 0 && st.fine.feed(st.tune.rate, this.fineSens);
-      for (let i = 0; i < Math.abs(t); i++) tap(t > 0 ? '.' : ',', fine);
+      // ★★ 12-12 no fine by speed any more (Stuart): FINE is SELECT's toggle — the stick steps whatever FINE says
+      for (let i = 0; i < Math.abs(t); i++) tap(t > 0 ? '.' : ',');
       const z = st.zoom.feed(r.rx ?? 0, r.ry ?? 0, now);
       for (let i = 0; i < Math.abs(z); i++) tap(z > 0 ? '+' : '-');
     }
@@ -252,7 +240,7 @@ export class PadMapper {
     const next: PadProfile = this.profileOf(st.sticks) === 'sticks' ? 'buttons' : 'sticks';
     this.chosen = next;
     this.save(next);
-    st.tune = new Jog(TUNE_DEG); st.zoom = new Jog(ZOOM_DEG); st.fine.reset();
+    st.tune = new Jog(TUNE_DEG); st.zoom = new Jog(ZOOM_DEG);
     out.push({ notice: profileNotice(next), profile: next });
     return out;
   }

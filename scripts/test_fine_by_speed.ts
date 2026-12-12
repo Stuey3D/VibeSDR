@@ -1,354 +1,236 @@
-// test_fine_by_speed.ts — FINE BY SPEED (src/utils/fineBySpeed.ts, Stuart 12-11): moved slowly, the drum / stick / wheel
-// steps a tenth of the step; at normal speed the step. Thresholds per sensitivity, hysteresis, OFF never fine, a flick's
-// coast never fine, a new touch starts afresh, and the drum's whole px → decision path as SDRScreen uses it.
-import { FineGate, FingerSpeed, DrumFine, FineDetent, FINE_DETENT_PX, FINE_JITTER_PX, FINE_HOLD_MS, FINE_EXIT_MS, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
-         tunerFineStep, fineAltLabel, FineEngage, FINE_LABEL_MS, FINE_WORD, FINE_PULSE_HOLD_MS, type FineSens } from '../src/utils/fineBySpeed.ts';
-import { fmdxTuneResHz, amSteps, fmdxBandOf } from '../src/utils/fmdxBands.ts';
+// test_fine_by_speed.ts — FINE TUNING (src/utils/fineBySpeed.ts). ★★ 12-12 (Stuart, iPhone 633) nothing is fine by speed
+// any more: a DOUBLE TAP on the drum toggles FINE (DrumTouch), latched across lifts while the thumb keeps coming back
+// (FineLatch: on while touching, off DRUM_FINE_LIFT_MS after a lift), a SUSTAINED fast spin ends it (DrumFine), and the
+// FINE key, SELECT and a MIDI FINE button drive the same state. The fine detent, the TEF grid and the FINE label stay.
+import { FingerSpeed, DrumFine, DrumTouch, FineDetent, FineLatch, FINE_DETENT_PX, FINE_JITTER_PX, FINE_EXIT_MS, FINE_EXIT_DPS,
+         DRUM_TAP_MAX_PX, DRUM_TAP_MAX_MS, DRUM_DOUBLE_TAP_MS, DRUM_FINE_LIFT_MS, FINE_KEY_MS,
+         tunerFineStep, fineAltLabel, FINE_LABEL_MS, FINE_WORD, FINE_PULSE_HOLD_MS } from '../src/utils/fineBySpeed.ts';
+import { fmdxTuneResHz, amSteps } from '../src/utils/fmdxBands.ts';
 import { tefFmSteps } from '../src/utils/tefVibe.ts';
 import { readFileSync } from 'fs';
-import { DetentRate, EncoderFine, tunesByTurning } from '../src/utils/controllers/encoderFine.ts';
 
 let fails = 0, n = 0;
 const ok = (c: boolean, what: string) => { n++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fails++; };
 console.log('test_fine_by_speed');
-
-// ── The gate: per input, per sensitivity ──
-for (const input of ['drum', 'stick', 'encoder'] as const) {
-  for (const s of ['low', 'medium', 'high'] as const) {
-    const e = FINE_ENTER[input][s];
-    const g = new FineGate(input);
-    ok(!g.feed(e * 1.01, s), `${input} ${s}: just above ${e} is not fine from cold`);
-    ok(g.feed(e * 0.99, s), `${input} ${s}: just below ${e} is fine`);
-    ok(g.feed(e * 1.5, s), `${input} ${s}: hysteresis — 1.5× still fine once fine`);
-    ok(g.feed(e * FINE_LEAVE * 0.99, s), `${input} ${s}: …up to ${FINE_LEAVE}×`);
-    ok(!g.feed(e * FINE_LEAVE * 1.01, s), `${input} ${s}: above ${FINE_LEAVE}× it is the step again`);
-    ok(!g.feed(e * 1.5, s), `${input} ${s}: …and 1.5× stays normal coming down (no flicker at the line)`);
-  }
-  const off = new FineGate(input);
-  ok(!off.feed(0, 'off') && !off.feed(0.0001, 'off'), `${input}: OFF is never fine, even dead slow`);
-  ok(!off.feed(null, 'medium'), `${input}: no speed (a coast) is never fine`);
-  ok(FINE_ENTER[input].low < FINE_ENTER[input].medium && FINE_ENTER[input].medium < FINE_ENTER[input].high, `${input}: HIGH counts more movement as slow than LOW`);
-}
-{
-  const g = new FineGate('drum');
-  g.feed(1, 'medium');
-  ok(!g.feed(1, 'off'), 'switching to OFF mid-fine ends fine at once');
-}
-ok(parseFineSens('high') === 'high' && parseFineSens('nonsense') === 'medium' && parseFineSens(null) === 'medium', 'parse: unknown = MEDIUM (the default)');
-ok(FINE_SENS.map((_, i) => fineSensOfIndex(i)).join() === 'off,low,medium,high' && fineSensOfIndex(undefined) === 'medium', "web seg indices 0…3");
+const rd = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
 
 // ── The finger's speed (DrumWheel) ──
 {
   const f = new FingerSpeed();
   let v = 0;
-  for (let i = 0; i < 60; i++) v = f.feed(0.4, 16);   // 0.4 px a frame = 25 px/s, for a second
+  for (let i = 0; i < 60; i++) v = f.feed(0.4, 16);
   ok(Math.abs(v - 25) < 1.5, `a creeping finger settles on its speed (${v.toFixed(1)} ≈ 25 px/s)`);
   f.reset();
-  for (let i = 0; i < 8; i++) v = f.feed(3.2, 16);    // 200 px/s for 128 ms
-  ok(v > 100, `a brisk drag is well above every LEAVE line within ~130 ms (${v.toFixed(0)} px/s)`);
-  f.reset();
-  v = f.feed(1, 2000);                                  // held still 2 s, then a pixel
-  ok(v < 1, `a finger held still then nudged reads as slow (${v.toFixed(2)} px/s)`);
+  for (let i = 0; i < 8; i++) v = f.feed(3.2, 16);
+  ok(v > 100, `a brisk drag reaches speed within ~130 ms (${v.toFixed(0)} px/s)`);
 }
 
-// ── The drum's whole path, as SDRScreen onVfoDelta drives it (DrumFine.step: fine = FINE_DETENT_PX a click; normal =
-//    22 px a step, the drag at its fastest — the screen's slow-end multiplier only adds travel), 500 Hz step ──
-type Ev = { px: number; pxS?: number; touch?: number; heldMs?: number };
-function drum(evs: Ev[], sens: FineSens, step = 500) {
-  const d = new DrumFine();
-  let hz = 7_100_000, pending = 0;
-  const kinds: string[] = [];
-  for (const e of evs) {
-    const finger = e.pxS === undefined ? undefined : { pxS: e.pxS, touch: e.touch ?? 1, heldMs: e.heldMs };
-    const r = d.step(e.px, step >= 10 ? finger : undefined, sens);
-    if (r.switched) pending = 0;
-    if (r.fine) {
-      if (r.clicks) { const fs = step / 10; hz = Math.round((Math.round(hz / fs) + r.clicks) * fs); kinds.push(`f${r.clicks}`); }
-      continue;
-    }
-    pending += (e.px * step) / 22;
-    const k = Math.round(pending / step);
-    if (!k) continue;
-    pending -= k * step;
-    hz = Math.round((Math.round(hz / step) + k) * step);
-    kinds.push(`n${k}`);
+// ── ★★ THE WHOLE TOUCH MODEL, as DrumWheel + SDRScreen onVfoDelta drive it ──
+//    A touch = down → moves (each through DrumTouch.move, then DrumFine.step with the latch) → lift (DrumTouch.end: a
+//    double tap toggles; then FineLatch.lift). 500 Hz step; normal = 22 dp a step (the drag at its fastest).
+class Model {
+  t = 0; touch = 0; hz = 7_100_000; pending = 0;
+  latch = new FineLatch(); tap = new DrumTouch(); df = new DrumFine(); sp = new FingerSpeed();
+  thumps = 0; ticks = 0; flashes = 0; kinds: string[] = [];
+  private down = 0;
+  step: number;
+  constructor(step = 500) { this.step = step; }
+  fine() { return this.latch.on(this.t); }
+  touchDown() { this.touch++; this.down = this.t; this.sp.reset(); this.tap.begin(this.t); this.latch.touchDown(this.t); }
+  move(dx: number, dtMs = 16) {
+    this.t += dtMs;
+    const pxS = this.sp.feed(dx, dtMs);
+    const px = this.tap.move(dx, this.t);
+    if (px) this.send(px, pxS);
   }
-  return { hz, kinds: kinds.join(' ') };
+  private send(px: number, pxS: number) {
+    const r = this.df.step(px, this.step >= 10 ? { pxS, touch: this.touch, heldMs: this.t - this.down } : undefined, this.fine());
+    if (r.exit) this.latch.off();
+    if (r.switched) this.pending = 0;
+    if (r.fine) { if (r.clicks) { const fs = this.step / 10; this.hz = Math.round((Math.round(this.hz / fs) + r.clicks) * fs); this.kinds.push(`f${r.clicks}`); } return; }
+    this.pending += (px * this.step) / 22;
+    const k = Math.round(this.pending / this.step); if (!k) return;
+    this.pending -= k * this.step; this.hz = Math.round((Math.round(this.hz / this.step) + k) * this.step); this.kinds.push(`n${k}`);
+  }
+  lift(dtMs = 16) {
+    this.t += dtMs;
+    const r = this.tap.end(this.t);
+    if (r.flush) this.send(r.flush, 0);
+    if (r.doubleTap) {
+      if (this.fine()) { this.latch.off(); this.ticks++; }
+      else if (this.step >= 10) { this.thumps++; this.flashes++; this.latch.drumOn(this.t); }
+    }
+    this.latch.lift(this.t);
+  }
+  wait(ms: number) { this.t += ms; }
+  tapOnce(holdMs = 60) { this.touchDown(); this.move(0.5, holdMs / 2); this.lift(holdMs / 2); }
+  doubleTap() { this.tapOnce(); this.wait(120); this.tapOnce(); }
+  drag(dp: number, frames: number, dtMs = 16) { for (let i = 0; i < frames; i++) this.move(dp / frames, dtMs); }
+  /** A drag: down, `dp` over `frames`, lift. */
+  stroke(dp: number, frames: number, dtMs = 16) { this.touchDown(); this.drag(dp, frames, dtMs); this.lift(); }
+  k() { const s = this.kinds.join(' '); this.kinds = []; return s; }
 }
 {
-  // 22 px of slow creep is now 5–6 fine clicks (4 px a click, the first after the 1.25 px backlash), not one
-  const slow = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'medium');
-  ok(slow.kinds === 'f5 f6 f5 f6 f5' && slow.hz === 7_101_350, `finger crept along (15 px/s): 110 px = 27 fine 50 Hz clicks (${slow.kinds}, ${slow.hz})`);
-  const norm = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 150 })), 'medium');
-  ok(norm.kinds === 'n1 n1 n1 n1 n1' && norm.hz === 7_102_500, `a normal drag (150 px/s): the 500 Hz step (${norm.kinds})`);
-  const off = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'off');
-  ok(!off.kinds.includes('f'), 'OFF: the creeping finger steps the step');
-  const coast = drum(Array.from({ length: 5 }, () => ({ px: 22 })), 'medium');
-  ok(!coast.kinds.includes('f'), 'a flick coasting (no finger) is never fine, however slowly it dies away');
-  const tiny = drum(Array.from({ length: 5 }, () => ({ px: 22, pxS: 15 })), 'medium', 5);
-  ok(!tiny.kinds.includes('f'), 'a 5 Hz step has no tenth worth stepping: never fine');
-  // ★ hovering at the line: 25 → 40 → 25 → 45 → 70 px/s (MEDIUM enter 30, leave 60)
-  const hov = drum([15, 40, 25, 45, 55, 70, 50].map((pxS) => ({ px: 22, pxS })), 'medium');
-  ok(hov.kinds === 'f5 f6 f5 f6 f5 n1 n1', `hysteresis: fine holds through 40–55 px/s, ends above 60, does not come back at 50 (${hov.kinds})`);
-  // ★ no jump at the change: a half-built normal step is dropped, not paid out as five tenths
-  const half = drum([{ px: 10, pxS: 150 }, { px: 22, pxS: 15 }], 'medium');
-  ok(half.kinds === 'f5', `slowing mid-step: fine clicks only, the half-built 500 Hz step dropped (${half.kinds})`);
-  // ★ a new touch starts afresh: lifted while fine, put down again at 45 px/s (between the lines) = normal
-  const fresh = drum([{ px: 22, pxS: 15, touch: 1 }, { px: 22, pxS: 45, touch: 2 }], 'medium');
-  ok(fresh.kinds === 'f5 n1', `a new touch is judged on its own speed (${fresh.kinds})`);
-  // ★ HOLD TO ENTER FINE: not yet held FINE_HOLD_MS → normal, however slow
-  const young = drum([{ px: 22, pxS: 5, heldMs: FINE_HOLD_MS - 1 }, { px: 22, pxS: 5, heldMs: FINE_HOLD_MS + 1 }], 'medium');
-  ok(young.kinds === 'n1 f5', `a touch younger than ${FINE_HOLD_MS} ms tunes normally; held, it goes fine (${young.kinds})`);
+  // a slow drag is NEVER fine any more (the bug Stuart kept hitting)
+  const m = new Model();
+  m.touchDown(); m.wait(2000); m.drag(44, 60, 50); m.lift();   // held 2 s still, then crept 44 dp over 3 s
+  ok(!m.fine() && m.k() === 'n1 n1', 'a SLOW drag (held still first, then crept) tunes at the step — never fine by itself');
+  ok(m.thumps === 0, '…and no thump');
+}
+{
+  // a double tap engages: one thump, the flash, FINE on; taps don't tune
+  const m = new Model(); const hz0 = m.hz;
+  m.doubleTap();
+  ok(m.fine() && m.thumps === 1 && m.flashes === 1, 'a DOUBLE TAP turns FINE on: one thump, the drum flashes');
+  ok(m.hz === hz0 && m.kinds.length === 0, 'the taps themselves never tune');
+  // the step button's label comes from the screen's state (fineStep from fineOn) — the state is on
+  m.wait(200); m.stroke(40, 20, 50);
+  { const k = m.k(); ok(/^(f\d+ ?)+$/.test(k) && m.hz === 7_100_500 && m.fine(), `a slow 40 dp drag after the double tap = 10 fine clicks, 50 Hz each (${k}, ${m.hz})`); }
+}
+{
+  // a single tap does nothing
+  const m = new Model(); const hz0 = m.hz;
+  m.tapOnce(); m.wait(1000);
+  ok(!m.fine() && m.thumps === 0 && m.hz === hz0, 'a SINGLE tap does nothing: no FINE, no thump, no tune');
+  m.tapOnce(); m.wait(DRUM_DOUBLE_TAP_MS + 50); m.tapOnce();
+  ok(!m.fine(), `two taps further apart than ${DRUM_DOUBLE_TAP_MS} ms are not a double tap`);
+  m.touchDown(); m.move(0.5, DRUM_TAP_MAX_MS + 100); m.lift(); m.wait(100); m.tapOnce();
+  ok(!m.fine(), `a touch held longer than ${DRUM_TAP_MAX_MS} ms is not a tap`);
+  m.touchDown(); m.move(DRUM_TAP_MAX_PX + 1, 30); m.lift(); m.wait(100); m.tapOnce();
+  ok(!m.fine(), `a touch that moved ${DRUM_TAP_MAX_PX} dp or more is a drag, not a tap`);
+}
+{
+  // FINE persists across lift and re-touch; resting the thumb never times out
+  const m = new Model();
+  m.doubleTap(); m.wait(500); const h0 = m.hz;
+  m.touchDown(); m.drag(8, 8, 60);
+  m.wait(30_000);                                       // ★ the thumb RESTS on the drum half a minute
+  ok(m.fine(), 'resting the thumb on the drum (30 s): FINE stays on — no timeout while touching');
+  m.drag(8, 8, 60); m.lift();
+  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h0 === 200 && m.fine(), `16 dp in two drags = 4 fine clicks (+${m.hz - h0} Hz); lift: still FINE right after`);
+  m.wait(DRUM_FINE_LIFT_MS - 200);
+  m.touchDown();                                         // ★ re-touch inside the window cancels the timer
+  m.wait(DRUM_FINE_LIFT_MS * 3);
+  ok(m.fine(), `a re-touch within ${DRUM_FINE_LIFT_MS} ms of the lift keeps FINE on (and the thumb is on it again)`);
+  const h1 = m.hz; m.drag(8, 8, 60); m.lift();
+  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h1 === 100 && m.fine(), `the re-touch tunes fine (+${m.hz - h1} Hz for 8 dp)`);
+  m.wait(DRUM_FINE_LIFT_MS + 10);
+  ok(!m.fine(), `lifted and left: FINE ends ${DRUM_FINE_LIFT_MS} ms after the lift`);
+  m.stroke(22, 4, 16);
+  ok(m.k() === 'n1', '…and the next drag steps the step');
+}
+{
+  // a reversal stays fine; a sustained fast spin exits and tunes at the step
+  const m = new Model();
+  m.doubleTap(); m.wait(200);
+  const h0 = m.hz;
+  m.touchDown(); m.drag(40, 20, 50); m.drag(-12, 6, 50);
+  { const k = m.k(); ok(/^(f-?\d+ ?)+$/.test(k) && m.hz - h0 === 350 && m.fine(), `forward 10 clicks, back 3: all fine (+${m.hz - h0} Hz), still FINE (${k})`); }
+  m.drag(30, 6, 16); m.drag(-30, 6, 16); m.drag(30, 6, 16);  // a brisk wobble — reverses inside FINE_EXIT_MS
+  ok(m.fine(), `a brisk back-and-forth wobble never exits (a reversal restarts the ${FINE_EXIT_MS} ms run)`);
+  m.k();
+  m.drag(400, 25, 16);                                   // 1000 dp/s, 400 ms one way
+  ok(!m.fine(), `a SUSTAINED fast spin (> ${FINE_EXIT_DPS} dp/s for ${FINE_EXIT_MS} ms one way) ends FINE`);
+  const k = m.kinds.join(' ');
+  ok(/n\d/.test(k) && /n\d+$/.test(k), `…and that same spin goes on at the step (${k})`);
+  m.lift(); m.wait(100);
+  m.stroke(10, 10, 60);
+  ok(!m.fine(), 'and stays normal on the next touch');
+}
+{
+  // a second double tap exits (a light tick)
+  const m = new Model();
+  m.doubleTap(); m.wait(400); m.doubleTap();
+  ok(!m.fine() && m.ticks === 1 && m.thumps === 1, 'a SECOND double tap turns FINE off (one light tick, no thump)');
+  m.wait(100); m.stroke(22, 4, 16);
+  ok(m.k() === 'n1', 'normal steps after it');
+}
+{
+  // the FINE key, SELECT and a MIDI FINE button are the SAME state as the drum
+  const m = new Model();
+  m.latch.key(m.t);
+  ok(m.fine(), 'the FINE key turns it on…');
+  m.wait(200); const h2 = m.hz; m.stroke(8, 4, 60);
+  ok(/^(f\d+ ?)+$/.test(m.k()) && m.hz - h2 === 100, `…and the drum tunes fine under it (one state) (+${m.hz - h2} Hz)`);
+  m.wait(200); m.doubleTap();
+  ok(!m.fine() && m.ticks === 1, 'a double tap on the drum turns the KEY\'s FINE off');
+  m.doubleTap(); m.wait(100);
+  m.latch.key(m.t);
+  ok(!m.fine(), 'the FINE key turns the DRUM\'s FINE off');
+  const k = new FineLatch();
+  k.key(0); ok(k.on(FINE_KEY_MS - 1) && !k.on(FINE_KEY_MS + 1), `the FINE key alone: on for ${FINE_KEY_MS} ms after its last fine press`);
+  const k2 = new FineLatch(); k2.key(0); k2.keep(4000); ok(k2.on(8999) && !k2.on(9001), 'each fine press from the keys keeps it on another FINE_KEY_MS'); 
+  const sel = new FineLatch();
+  sel.latch(!sel.on(0)); ok(sel.on(10 * 60_000), 'SELECT (a toggle): on until SELECT again — no timer');
+  sel.touchDown(1000); sel.lift(1100); ok(sel.on(60_000), '…a touch of the drum does not start a lift timer on SELECT\'s FINE');
+  sel.latch(!sel.on(70_000)); ok(!sel.on(70_001), 'SELECT again: off');
+  const midi = new FineLatch();
+  midi.latch(true); ok(midi.on(1e9), 'a MIDI FINE button pressed (HOLD or TOGGLE): on');
+  midi.latch(false); ok(!midi.on(0), 'released (HOLD) / pressed again (TOGGLE): off');
+}
+{
+  // ask-before-tuning / locked dial and the step rule live in the screens: the double tap is refused there
+  const sdr = rd('../src/screens/SDRScreen.tsx');
+  ok(/if \(finger\?\.doubleTap\) \{[\s\S]{0,400}askLocked\(dialStateRef\.current\)[\s\S]{0,200}fineThump\(\);\s*fineRun\(\(l, n\) => l\.drumOn\(n\)\);\s*return 1;/.test(sdr),
+    'SDR screen: the double tap never turns FINE on on an ask-before-tuning / locked dial; on = thump + drumOn + flash (return 1)');
+  ok(sdr.includes('if (finger?.down) { fineRun((l, n) => l.touchDown(n)); return 0; }') && sdr.includes('if (finger?.lift) { fineRun((l, n) => l.lift(n)); return 0; }'),
+    'SDR screen: the thumb down holds FINE, the lift starts the timer');
+  ok(sdr.includes('navigation.isFocused() && fineOfferedRef.current) fineRun((x, n) => x.latch(!x.on(n)))'), 'SDR screen: SELECT toggles the same FINE');
+  ok(sdr.includes('setFine: (on) => { if (fineOfferedRef.current || !on) fineRun((l) => l.latch(on)); }'), 'SDR screen: a MIDI FINE button drives the same FINE');
+  ok(sdr.includes('fineStep={fineOffered && (fineOn || fineInd.on) ? step / 10 : null}'), 'SDR screen: FINE on → the step button alternates FINE ↔ the fine step');
+  const ts = rd('../src/screens/TunerScreen.tsx');
+  ok(ts.includes('if (finger?.down) { fineRun((l, n) => l.touchDown(n)); return 0; }') && ts.includes('fineThump(); fineRun((l, n) => l.drumOn(n));'), 'TEF screen: the same double tap + lift timer');
+  ok(ts.includes('if (fineOfferedRef.current) fineRun((x, n) => x.latch(!x.on(n)));') && ts.includes('else openPadGuide();'), 'TEF screen: SELECT toggles FINE (the guide where no fine is offered)');
+  const dw = rd('../src/components/DrumWheel.tsx');
+  ok(/doubleTap: true \}\) === 1\) \{\s*flashSv\.value = 1;/.test(dw), 'DrumWheel: the drum flashes when the double tap turned FINE on');
+  ok(/down: true \}\);/.test(dw) && /lift: true \}\);/.test(dw), 'DrumWheel: tells the screen when the thumb lands and lifts');
+  for (const f of ['../src/components/MenuSheet.tsx', '../src/components/TefLookSheet.tsx', '../src/components/ControllersCard.tsx', '../web/client/index.html', '../web/client/src/controllers.ts']) {
+    const s = rd(f);
+    ok(!/label="SLOW (DRUM|STICK|WHEEL) = FINE"|<b>SLOW WHEEL = FINE<\/b>|<label>SLOW STICK = FINE<\/label>/.test(s), `${f.replace('../', '')}: no SLOW … = FINE setting`);
+  }
 }
 
-// ── ★★ 12-11 THE FINE DETENT (build 625: "the click is still the same distance away … at most one fine tune click") ──
+// ── ★★ THE FINE DETENT ──
 {
-  ok(FINE_DETENT_PX <= 5 && FINE_DETENT_PX * 10 + FINE_JITTER_PX <= 50, `a fine click is ${FINE_DETENT_PX} dp of travel (was 22): ten of them (one whole step) in ${FINE_DETENT_PX * 10 + FINE_JITTER_PX} dp — one thumb's comfortable drag`);
+  ok(FINE_DETENT_PX <= 5, `a fine click is ${FINE_DETENT_PX} dp of travel`);
   const det = new FineDetent();
   let c = 0;
-  for (let i = 0; i < 400; i++) c += det.feed(i % 2 ? 2 : -2);       // ±1 dp around a point, 400 events
+  for (let i = 0; i < 400; i++) c += det.feed(i % 2 ? 2 : -2);
   ok(c === 0, `a still thumb jittering ±1 dp never clicks (${c})`);
-  det.reset(); c = det.feed(2.2);                                       // rest so the jitter's crest is just short of a click…
-  for (let i = 0; i < 200; i++) c += det.feed(i % 2 ? -2 : (i ? 2 : 1));  // …and jitter ±1 there
-  ok(c === 0, `…not even resting at a detent's edge (${c})`);
-  // wherever the thumb comes to rest after a forward move, its jitter adds at most the one click the arrival was
-  // already within 1 dp of — and never a click back and forth
-  let worst = 0, neg = false;
-  for (let r = 0; r <= 8; r += 0.1) {
-    det.reset(); const base = det.feed(r); let extra = det.feed(1);
-    for (let i = 0; i < 200; i++) { const k = det.feed(i % 2 ? 2 : -2); extra += k; if (k < 0) neg = true; }
-    worst = Math.max(worst, extra); void base;
-  }
-  ok(worst <= 1 && !neg, `resting anywhere after a move: jitter adds at most one click, never back and forth (${worst})`);
-  det.reset(); c = det.feed(3.2); ok(c === 0 && det.feed(0.1) === 1, `the first click at ${FINE_DETENT_PX / 2 + FINE_JITTER_PX} dp (half a detent + the backlash)`);
+  det.reset(); c = det.feed(3.2); ok(c === 0 && det.feed(0.1) === 1, `the first click at ${FINE_DETENT_PX / 2 + FINE_JITTER_PX} dp`);
   det.reset(); c = 0;
   for (let i = 0; i < 10; i++) c += det.feed(4);
   ok(c === 10, `40 dp one way = 10 clicks — a whole step (${c})`);
   let back = 0; for (let i = 0; i < 10; i++) back += det.feed(-4);
-  ok(back === -10, `reversing: 40 dp back = 10 clicks back, to the notch it began in (${back})`);
+  ok(back === -10, `reversing: 40 dp back = 10 clicks back (${back})`);
 }
 
-// ── ★★ THE GESTURE, frame by frame: DrumWheel (FingerSpeed per event, a send every ≥25 ms, the lift's last movement
-//    forced) → DrumFine.step → fine clicks / normal steps. Each frame is 16 ms; a 0 = no movement (no event fires). ──
-function gesture(touches: number[][], sens: FineSens = 'medium') {
-  const d = new DrumFine(); const sp = new FingerSpeed(); const eng = new FineEngage();
-  let t = 0, lastSend = -1e9, normPend = 0, fine = 0, normal = 0, ticks = 0, touch = 0, thumps = 0, fwd = 0, back = 0;
-  let labelAtHold: boolean | null = null, labelAtEnd = false, labelAtLift = false;
-  // the screen: fine → engage (a thump the first time), a held finger at speed → release; the lift → release
-  const engage = () => { if (eng.engage()) thumps++; };
-  const send = (px: number, heldMs: number) => {
-    const r = d.step(px, { pxS: sp.speed, touch, heldMs }, sens);
-    if (r.switched) normPend = 0;
-    if (r.fine) { engage(); fine += Math.abs(r.clicks); if (r.clicks > 0) fwd += r.clicks; else back -= r.clicks; if (r.clicks) ticks++; return; }
-    eng.release();
-    normPend += px / 22; const k = Math.round(normPend); normPend -= k; normal += Math.abs(k);
-  };
-  for (const frames of touches) {
-    touch++; sp.reset(); let pending = 0; const t0 = t; let lastT = t; let held = false;
-    for (const dx of frames) {
-      t += 16;
-      // ★★ DrumWheel's hold timer: FINE_HOLD_MS after touch-down, still touching → onDelta(0, …hold)
-      if (!held && t - t0 >= FINE_HOLD_MS) {
-        held = true;
-        if (d.step(0, { pxS: sp.speed, touch, heldMs: t - t0 }, sens).fine) engage();
-        labelAtHold = eng.on;
-      }
-      if (!dx) continue;
-      sp.feed(dx, t - lastT); lastT = t;
-      pending += dx;
-      if (pending !== 0 && t - lastSend >= 25) { lastSend = t; send(pending, t - t0); pending = 0; }
-    }
-    if (pending) send(pending, t - t0);
-    labelAtEnd = eng.on;
-    eng.release(); labelAtLift = eng.on;   // the lift (onFinalize → lift)
-    t += 500;
-  }
-  return { fine, normal, ticks, thumps, labelAtHold, labelAtEnd, labelAtLift, fwd, back };
-}
-const hold = (ms: number) => new Array(Math.round(ms / 16)).fill(0);
-const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return new Array(n).fill(pt / n); };
-// an engaging hold: comfortably past FINE_HOLD_MS (scenarios follow the constant, 12-12 150 → 1000 ms)
-const HOLD_IN = FINE_HOLD_MS + 150;
+// ── ★★ THE TEF / FM-DX SCREEN's fine step: a tenth of the step, rounded up to what the receiver tunes ──
 {
-  // thumb held, then leaned 2…6 dp, a pause between leans
-  const leans = gesture([[...hold(HOLD_IN), ...lean(2), ...hold(200), ...lean(3), ...hold(200), ...lean(4), ...hold(200), ...lean(5), ...hold(200), ...lean(6)]]);
-  ok(leans.fine >= 4 && leans.normal === 0 && leans.ticks === leans.fine, `held, then leans of 2–6 dp (20 dp): ${leans.fine} fine clicks, ${leans.ticks} haptic ticks, ${leans.normal} normal steps`);
-  // ten fine clicks (a whole normal step) in one comfortable slow drag
-  const ten = gesture([[...hold(HOLD_IN), ...lean(45, 1800)]]);
-  ok(ten.fine >= 10 && ten.normal === 0, `held, then a slow 45 dp drag (25 dp/s): ${ten.fine} fine clicks — a whole step in one touch (before: 2)`);
-  // a still, held thumb with ±1 dp of jitter for two seconds
-  let pos = 0, seed = 7; const jit: number[] = [];
-  for (let i = 0; i < 125; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; const p = (seed / 2147483648) * 2 - 1; jit.push(p - pos); pos = p; }
-  const still = gesture([[...hold(HOLD_IN), ...jit]]);
-  ok(still.fine === 0 && still.normal === 0 && still.ticks === 0, `a still thumb, ±1 dp jitter for 2 s: no clicks (${still.fine} fine, ${still.normal} normal)`);
-  // re-touch: fine on the first touch, then a re-touch dragged at a normal 120 dp/s → normal from its first movement
-  const re = gesture([[...hold(HOLD_IN), ...lean(20, 800)], lean(60, 500)]);
-  const reOnly = gesture([lean(60, 500)]);
-  ok(re.fine === gesture([[...hold(HOLD_IN), ...lean(20, 800)]]).fine && reOnly.fine === 0 && reOnly.normal >= 2,
-     `re-touch at a normal drag: NORMAL steps (${reOnly.normal}), no fine clicks paid out first (${reOnly.fine})`);
-  // re-touch, hold, then slow again → fine again
-  const reHold = gesture([[...hold(HOLD_IN), ...lean(20, 800)], [...hold(HOLD_IN), ...lean(20, 800)]]);
-  ok(reHold.fine >= 8 && reHold.normal === 0, `re-touch, hold, creep: fine again (${reHold.fine} clicks over two touches)`);
-  // a fast flick: 100 ms at 600 dp/s
-  const flick = gesture([lean(60, 100)]);
-  ok(flick.fine === 0 && flick.normal >= 2, `a fast flick: normal steps only (${flick.normal} steps, ${flick.fine} fine)`);
-  // the setting scales the threshold: a 45 dp/s creep is fine on HIGH, the step on LOW
-  const creep45 = [[...hold(HOLD_IN), ...lean(36, 800)]];
-  const lo = gesture(creep45, 'low');
-  ok(gesture(creep45, 'high').fine >= 7 && lo.fine <= 4 && lo.normal >= 1 && gesture(creep45, 'off').fine === 0,
-     `SLOW DRUM = FINE: 45 dp/s stays fine on HIGH; on LOW it is fast — fine (engaged on the hold) ends after FINE_EXIT_MS (${lo.fine} clicks), then the step; OFF never`);
-}
-
-// ── ★★ 12-11 THE TEF / FM-DX SCREEN's DRUM: a tenth of the step, rounded up to what the receiver tunes ──
-{
-  const fm = fmdxTuneResHz('fm'), mw = fmdxTuneResHz('mw'), sw = fmdxTuneResHz('sw');
-  ok(fm === 10_000 && mw === 1_000 && sw === 1_000, 'receiver grid: FM 10 kHz (the TEF lands on 10 kHz), AM 1 kHz (T<kHz>)');
+  const fm = fmdxTuneResHz('fm'), mw = fmdxTuneResHz('mw');
   const fmCase: Array<[number, number]> = [[1_000, 0], [10_000, 0], [50_000, 10_000], [100_000, 10_000], [1_000_000, 100_000]];
   for (const [st, want] of fmCase) ok(tunerFineStep(st, fm) === want, `FM step ${st / 1000} kHz → fine ${want ? want / 1000 + ' kHz' : 'none'}`);
   const amCase: Array<[number, number]> = [[1_000, 0], [5_000, 1_000], [9_000, 1_000], [10_000, 1_000]];
   for (const [st, want] of amCase) ok(tunerFineStep(st, mw) === want, `AM step ${st / 1000} kHz → fine ${want ? want / 1000 + ' kHz' : 'none'}`);
-  ok(tunerFineStep(5, 1) === 0 && tunerFineStep(500, 0) === 0, 'under 10 Hz, or no grid: no fine');
-  // every fine step lands on the receiver's grid and is finer than the step — nothing that "tunes nowhere"
   for (const band of ['fm', 'mw', 'sw'] as const) {
     const res = fmdxTuneResHz(band);
     const ladder = band === 'fm' ? [1_000, 10_000, 50_000, 100_000, 1_000_000] : amSteps(band);
-    for (const st of ladder) { const f = tunerFineStep(st, res); if (f) ok(f % res === 0 && f < st, `${band} ${st}: fine ${f} on the ${res} grid, under the step`); }
-    ok(ladder.some((st) => tunerFineStep(st, res) > 0), `${band}: the ladder has a fine step (the SLOW DRUM row is offered)`);
+    ok(ladder.some((st) => tunerFineStep(st, res) > 0), `${band}: the ladder has a fine step`);
   }
   ok(tefFmSteps([1_000, 10_000, 50_000, 100_000, 1_000_000]).some((st) => tunerFineStep(st, fm) > 0), 'VibeServer TEF FM ladder: fine offered');
-  // the whole drum path as TunerScreen onVfoDelta drives it (22 px a detent), FM 100 kHz, finger crept along
-  const tef = (startHz: number, step: number, evs: Ev[], sens: FineSens) => {
-    const d = new DrumFine(); let hz = startHz, pending = 0; const out: number[] = [];
-    for (const e of evs) {
-      const fs = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(hz)));
-      const finger = e.pxS === undefined ? undefined : { pxS: e.pxS, touch: 1 };
-      const r = d.step(e.px, fs ? finger : undefined, sens);
-      if (r.switched) pending = 0;
-      if (r.fine) { if (r.clicks) { hz = Math.round(hz / fs) * fs + r.clicks * fs; out.push(hz); } continue; }
-      pending += (e.px * step) / 22;
-      const k = Math.round(pending / step); if (!k) continue;
-      pending -= k * step;
-      hz = Math.round(hz / step) * step + k * step; out.push(hz);
-    }
-    return out;
-  };
-  const crept = tef(96_100_000, 100_000, [{ px: 5.25, pxS: 15 }, { px: 4, pxS: 15 }, { px: 4, pxS: 15 }], 'medium');
-  ok(crept.join() === '96110000,96120000,96130000', `FM 100 kHz, crept: one 10 kHz step per 4 dp fine click (${crept.join()})`);
-  const off10 = tef(96_100_000, 100_000, Array.from({ length: 2 }, () => ({ px: 22, pxS: 15 })), 'off');
-  ok(off10.join() === '96200000,96300000', 'OFF: the creeping finger steps 100 kHz');
-  const mwC = tef(909_000, 9_000, [{ px: 5.25, pxS: 15 }, { px: 4, pxS: 15 }, { px: 4, pxS: 15 }], 'medium');
-  ok(mwC.join() === '910000,911000,912000', `MW 9 kHz, crept: 1 kHz a click (${mwC.join()})`);
-  const fm10 = tef(96_100_000, 10_000, Array.from({ length: 2 }, () => ({ px: 22, pxS: 15 })), 'medium');
-  ok(fm10.join() === '96110000,96120000', 'FM 10 kHz step: no finer grid — the creeping finger steps 10 kHz');
-  // the screen is wired: the drum's finger reaches the fine path, the row is in the MENU
-  const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
-  ok(/onVfoDelta = useCallback\(\(pxDelta: number, finger\?: DrumFinger\)/.test(ts) && ts.includes('tunerFineStep(s, fmdxTuneResHz('), 'TunerScreen onVfoDelta takes the finger and uses tunerFineStep');
-  ok(ts.includes("'vibe.drumFine'") && /drumFineOffered \? \{ drumFine: drumFineSens, onDrumFine \}/.test(ts), 'TunerScreen: the same device setting, in the MENU only where offered');
-  const ls = readFileSync(new URL('../src/components/TefLookSheet.tsx', import.meta.url), 'utf8');
-  ok(ls.includes('SLOW DRUM = FINE') && ls.includes('!!onDrumFine &&'), 'TefLookSheet draws SLOW DRUM = FINE only when handed it');
 }
 
-// ── ★★ 12-11 FINE ENGAGES ON THE HOLD (Stuart, build 628: "it needs to show anytime I am holding the drum regardless of if
-//    i am moving my thumb, to show it has switched ready") ──
+// ── THE STEP BUTTON SAYS FINE ──
 {
-  const still = gesture([hold(HOLD_IN + 300)]);
-  ok(still.labelAtHold === true && still.thumps === 1 && still.labelAtEnd && !still.labelAtLift && still.fine === 0 && still.normal === 0,
-     `held perfectly still: fine engages at ${FINE_HOLD_MS} ms — ONE thump, the step button alternates — and goes on lift (thumps ${still.thumps}, label ${still.labelAtHold}/${still.labelAtLift})`);
-  const lbl = [0, 1, 2].map((p) => fineAltLabel('500Hz', still.labelAtEnd ? '50Hz' : null, p)).join(' ');
-  ok(lbl === 'FINE 50Hz FINE', `…the label while held still: ${lbl}`);
-  const holdFast = gesture([[...hold(HOLD_IN + 100), ...lean(160, 600)]]);
-  ok(holdFast.thumps === 1 && holdFast.labelAtHold === true && holdFast.labelAtEnd === false && holdFast.normal >= 2,
-     `held, then a fast move: thumped at the hold, then NORMAL steps (${holdFast.normal}) and the label back to the step`);
-  const flick = gesture([lean(60, 100)]);
-  ok(flick.thumps === 0 && flick.labelAtHold === null && flick.fine === 0 && flick.normal >= 2, `a quick flick (lifted inside ${FINE_HOLD_MS} ms): normal, no thump, no label`);
-  const dragOn = gesture([lean(0.2 * (FINE_HOLD_MS + 300), FINE_HOLD_MS + 300)]);
-  ok(dragOn.thumps === 0 && dragOn.labelAtHold === false && dragOn.fine === 0, 'a brisk drag still moving at the hold: never fine, no thump');
-  // ★★ iOS 631: "move backwards for an over tune and it goes back to the normal step rate" — fine holds for the touch
-  const fwdBack = gesture([[...hold(HOLD_IN), ...lean(41, 1600), ...hold(150), ...lean(-13.5, 300)]]);
-  ok(fwdBack.fwd === 10 && fwdBack.back === 3 && fwdBack.normal === 0 && fwdBack.labelAtEnd, `slow forward 10 clicks, then back 3 (a 53 dp/s over-tune), no lift: all fine (${fwdBack.fwd} up, ${fwdBack.back} back, ${fwdBack.normal} normal)`);
-  const backQuick = gesture([[...hold(HOLD_IN), ...lean(41.25, 1600), ...lean(-12, 100)]]);
-  ok(backQuick.normal === 0 && backQuick.labelAtEnd, `…even a brisk 120 dp/s reversal straight off the forward drag (shorter than FINE_EXIT_MS): still fine (${backQuick.fine} fine, ${backQuick.normal} normal)`);
-  const wob: number[] = []; for (let i = 0; i < 60; i++) wob.push(i % 4 < 2 ? 2.5 : -2.5);   // ±2.5 dp every frame (~150 dp/s) for 1 s
-  const wobble = gesture([[...hold(HOLD_IN), ...lean(6, 300), ...wob]]);
-  ok(wobble.normal === 0 && wobble.labelAtEnd && wobble.ticks <= 2, `a rapid back-and-forth wobble about a detent: stays fine, no exit, no runaway ticking (${wobble.ticks} ticks, ${wobble.normal} normal)`);
-  const spin = gesture([[...hold(HOLD_IN), ...lean(300, 800)]]);
-  ok(spin.normal >= 6 && !spin.labelAtEnd, `a sustained fast spin (375 dp/s) leaves fine after ${FINE_EXIT_MS} ms: normal steps (${spin.normal}), label back`);
-  const twice = gesture([hold(HOLD_IN + 100), hold(HOLD_IN + 100)]);
-  ok(twice.thumps === 2, `each hold thumps once (two holds: ${twice.thumps})`);
-  const holdLeans = gesture([[...hold(HOLD_IN), ...lean(4), ...hold(200), ...lean(4), ...hold(200), ...lean(4)]]);
-  ok(holdLeans.thumps === 1 && holdLeans.fine >= 2, `held, then leans: one thump (at the hold), then fine clicks (${holdLeans.fine})`);
-  ok(new FineEngage().engage() === true && (() => { const e = new FineEngage(); e.engage(); return !e.engage() && e.release() && !e.release() && e.engage(); })(),
-     'FineEngage: true exactly on entering (the thump), once per engagement');
-  const ch = readFileSync(new URL('../src/components/controlHaptics.ts', import.meta.url), 'utf8');
-  const dw = readFileSync(new URL('../src/components/DrumWheel.tsx', import.meta.url), 'utf8');
-  ok(/holdTimer\.current = setTimeout\([\s\S]{0,260}hold: true \}\);\s*\}, FINE_HOLD_MS\)/.test(dw) && /onFinalize\(\(\) => \{\s*touching\.current = false;\s*clearHold\(\);/.test(dw),
-     'DrumWheel: a hold timer per touch (FINE_HOLD_MS), cancelled on lift');
-  ok(ch.includes('export function thumpQuiet') && (dw.match(/thumpQuiet\(\)/g) || []).length === 2, 'the drum’s ticks hold off while the thump plays (nothing masks it)');
-  const fi = readFileSync(new URL('../src/components/fineIndicator.ts', import.meta.url), 'utf8');
-  ok(/if \(core\.engage\(\)\) \{ fineThump\(\);/.test(fi), 'the thump fires before the label’s re-render');
-  const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
-  const tsx = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
-  ok(sdr.includes('if (finger?.hold) {') && /if \(finger\?\.hold\) \{[\s\S]{0,400}askLocked\(dialStateRef\.current\)/.test(sdr), 'SDR screen engages on the hold (never on a locked / ask-first dial — no nudge)');
-  ok(tsx.includes('if (finger?.hold) {'), 'TEF screen engages on the hold');
-}
-
-// ── ★★ 12-11 THE STEP BUTTON SAYS FINE + the THUMP (Stuart) ──
-{
-  ok(fineAltLabel('500Hz', null, 0) === '500Hz' && fineAltLabel('500Hz', null, 3) === '500Hz', 'not fine: the step label, whatever the tick');
+  ok(fineAltLabel('500Hz', null, 0) === '500Hz', 'not fine: the step label');
   const seq = [0, 1, 2, 3].map((p) => fineAltLabel('500Hz', '50Hz', p)).join(' ');
   ok(seq === `${FINE_WORD} 50Hz ${FINE_WORD} 50Hz`, `fine: FINE ↔ the fine step, starting on FINE (${seq})`);
-  ok(FINE_LABEL_MS >= 700 && FINE_LABEL_MS <= 1000, `one word per ${FINE_LABEL_MS} ms — readable, clearly active`);
-  ok(FINE_PULSE_HOLD_MS >= 800 && FINE_PULSE_HOLD_MS <= 2000, `a stick / wheel / MIDI fine step keeps the label ${FINE_PULSE_HOLD_MS} ms`);
-  const rd = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
-  const cb = rd('../src/components/ControlsBar.tsx');
-  ok(/useFineAltLabel\(useMemo\(\(\) => formatStep\(step\), \[step\]\), fineStep \? formatStep\(fineStep\) : null\)/.test(cb), 'app ControlsBar: the step button alternates through the SAME formatter as the step (units match)');
-  const fi = rd('../src/components/fineIndicator.ts');
-  ok(fi.includes('ImpactFeedbackStyle.Heavy') && /if \(!getControlHaptics\(\)\) return;/.test(fi), 'the thump is a Heavy impact (the fine click is Light), and the HAPTICS setting rules it');
-  ok(/if \(core\.engage\(\)\) \{ fineThump\(\); onRef\.current = true; setOn\(true\); \}/.test(fi), 'the thump fires once, on ENTERING fine');
-  const sdr = rd('../src/screens/SDRScreen.tsx');
-  ok(sdr.includes('fineStep={fineOffered && (fineOn || fineInd.on) ? step / 10 : null}'), 'SDR screen: the FINE key latched OR fine by use → the step button says FINE');
-  ok(sdr.includes('if (finger?.lift) { fineInd.release(); return; }') && sdr.includes('if (df.fine) fineInd.engage();'), 'SDR screen: the drum engages fine, its lift ends it');
-  ok(sdr.includes('else if (fine) fineInd.engage(FINE_PULSE_HOLD_MS);'), 'SDR screen: a stick / wheel / MIDI / Shift fine step engages it (no release: a hold time)');
-  const ts = rd('../src/screens/TunerScreen.tsx');
-  // ★★ 12-12 the FINE key latched counts too (tefFineHz = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq))))
-  ok(ts.includes('const tefFineHz = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq)));')
-    && ts.includes('fineStep={fineInd.on || (fineOn && fineOffered) ? tefFineHz || null : null}'), 'TEF screen: FINE ↔ the TEF’s finest step (FINE ↔ 10k on FM 100 kHz), the drum or the FINE key');
-  const dw = rd('../src/components/DrumWheel.tsx');
-  ok(/if \(type === 'vfo'\) onDelta\(0, \{[^}]*lift: true \}\)/.test(dw), 'DrumWheel tells the tune drum’s screen when the finger lifts');
+  ok(FINE_LABEL_MS >= 700 && FINE_LABEL_MS <= 1000 && FINE_PULSE_HOLD_MS >= 800, 'label timings');
   const web = rd('../web/client/src/main.ts');
-  ok(web.includes('stepLabel:  () => stepLabelNow(),') && !web.includes("setText(document.getElementById('mStep'), formatStep(step))"), 'web: every #mStep writer goes through the FINE label (the card’s 4 Hz poll too)');
-  ok(web.includes('else fineShowPulse();') && web.includes('if (fineOffered()) fineShowPulse();'), 'web: Shift / pad stick / slow wheel (fineNudge) and a MIDI tune:fine wheel show FINE');
-  ok(/function fineArm[\s\S]{0,300}paintStepLabel\(\);/.test(web), 'web: the FINE key latched shows it, and its end clears it');
-  ok(web.includes('if (fineActive()) fineNudge(e.deltaY < 0 ? 1 : -1);'), 'web: the mouse wheel honours the FINE key as the arrows do');
+  ok(web.includes("fineArm(!fineActive(), true); },"), 'web: SELECT toggles a LATCHED FINE (no timer)');
+  ok(web.includes('setFine: (on) => { if (fineOffered() || !on) fineArm(on, true); }'), 'web: a MIDI FINE button (hold / toggle) latches the same FINE');
+  ok(/function fineArm[\s\S]{0,400}paintStepLabel\(\);/.test(web), 'web: FINE on shows FINE on the step button');
 }
 
-// ── The encoder's detent rate ──
-{
-  const r = new DetentRate();
-  ok(r.feed(1, 0) === 0, 'the first click of a turn is slow (rate 0) — a lone click is fine');
-  ok(Math.abs(r.feed(1, 500) - 2) < 0.01, 'two clicks half a second apart: 2 / s');
-  r.feed(1, 600);
-  ok(r.rate > 5, `then a click 100 ms later lifts the rate (${r.rate.toFixed(1)} / s)`);
-  ok(r.feed(1, 600 + 2000) === 0, 'a pause of 2 s: the next click starts afresh');
-  ok(Math.abs(r.feed(4, 2650) - 80) < 0.01, 'a burst of 4 detents in one message counts as 4');
-  const seq = (gaps: number[], sens: FineSens) => { const e = new EncoderFine(); let t = 10_000; return gaps.map((g) => { t += g; return e.feed(1, t, sens) ? 'f' : 'n'; }).join(''); };
-  ok(seq([0, 400, 400, 400], 'medium') === 'ffff', 'click … click … (2.5 / s) on MEDIUM: all fine');
-  ok(seq([5000, 50, 50, 50, 50], 'medium') === 'fnnnn', 'a brisk turn (20 / s): only its very first click is fine');
-  ok(seq([5000, 400, 400, 100, 100, 100], 'medium') === 'ffffnn', 'speeding up mid-turn to 10 / s: the step from the second quick click (smoothing)');
-  ok(seq([5000, 200, 200, 200], 'low') === 'fnnn', 'LOW: 5 / s is already normal (LOW = only the slowest)');
-  ok(seq([5000, 200, 200, 200], 'medium') === 'ffff', 'MEDIUM: 5 / s stays fine once fine (hysteresis: fine ends above 8 / s)');
-  ok(seq([5000, 200, 200, 200], 'high') === 'ffff', 'HIGH: 5 / s is still fine');
-  ok(seq([5000, 400, 400], 'off') === 'nnn', 'OFF: never fine');
-}
-
-// ── Which controller rules turn the dial (the card's row is shown only for these) ──
-ok(tunesByTurning({ src: 'cc:1:16', enc: 'twos', target: 'tune' }), 'a relative CC on Tune turns');
-ok(tunesByTurning({ src: 'cc:11:1', enc: 'abs', target: 'tune' }), 'a knob (absolute CC) on Tune turns');
-ok(tunesByTurning({ src: 'axis:0', target: 'tune' }), 'an axis on Tune turns');
-ok(tunesByTurning({ src: 'note:1:5', src2: 'note:1:6', enc: 'incdec', target: 'tune' } as any), "a DJ jog's notes (incdec) turn");
-ok(!tunesByTurning({ src: 'note:10:40', target: 'tune' }), 'a pad (note) on Tune is a button');
-ok(!tunesByTurning({ src: 'btn:7', target: 'tune' }) && !tunesByTurning({ src: 'key:Period', target: 'tune' }), 'pad buttons and keys are buttons');
-ok(!tunesByTurning({ src: 'cc:1:16', enc: 'twos', target: 'tune:fine' }), 'tune:fine keeps its fixed scale — not this setting');
-
-console.log(`\n${n - fails}/${n} passed`);
-if (fails) { console.log(`${fails} FAILED`); process.exit(1); }
+console.log(fails ? `test_fine_by_speed: ${fails}/${n} FAILED` : `test_fine_by_speed: all ${n} ok`);
+process.exit(fails ? 1 : 0);

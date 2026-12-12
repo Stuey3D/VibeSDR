@@ -172,8 +172,8 @@ import { renderIcomPanel, icomPassband } from './icomUi';
 // ★★ A TEF6686 (driver "tef"): the tuning dial, the hi-fi analyser and the RDS block in place of the waterfall.
 import { tefApplyCaps, tefOnStatus, tefOnRds, tefSDb, tefSnrEst, tefActive, tefSteps, tefDefaultStep, tefZoom, tefLocksChanged, parseTefCaps, tefBwRow, tefRedraw, tefBwText, tefStatusNow, tefStereoLit } from './tefUi';
 import { initPocketConn } from './pocketConn';
-import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput, setStickFine } from './gamepad';
-import { fineSensOfIndex, fineAltLabel, tunerFineStep, FINE_LABEL_MS, FINE_PULSE_HOLD_MS } from '../../../src/utils/fineBySpeed';   // ★★ 12-11 FINE BY SPEED
+import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
+import { fineAltLabel, tunerFineStep, FINE_LABEL_MS, FINE_PULSE_HOLD_MS } from '../../../src/utils/fineBySpeed';   // ★★ FINE (the step button's label)
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
 import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
 /** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
@@ -22119,10 +22119,7 @@ function buildMenu() {
    *  CONTROLLER (now CONTROLS → GAME CONTROLLER). Default ON; remembered in this browser, and travels with SAVE FOR ALL
    *  (a VIEW_KEY since 2026-11-12 — the device in your hands is the same one on every vibesdr.net server). */
   toggle('padTuckTg', (on) => { padTuckOn = on; padTuckSync(); }, 'padTuck', true);
-  /* ★★ 12-11 SLOW STICK = FINE (fineBySpeed): how slow a turn of the left stick counts as fine — local, like the wheel.
-   *  segment() restores the highlight only, so the saved choice is applied here too (as wheelAction is). */
-  segment('stickFine', 'v', (v) => setStickFine(fineSensOfIndex(v)), 'stickFine');
-  setStickFine(fineSensOfIndex(prefs()['stickFine']));
+  // ★★ 12-12 SLOW STICK = FINE went (Stuart): SELECT toggles FINE. A saved 'stickFine' pref is simply never read.
   onDriveInput(padTuckSync);
   const showPtrRow = () => { $('rowPtrFreq').hidden = !HOVER_MQ?.matches; };
   showPtrRow();
@@ -23634,17 +23631,19 @@ function fineOffered(): boolean {
   return !!spec && fineStepHz() > 0 && !dabOn && !ismOn && !bandHere() && !adsbOn && !aisOn;
 }
 function fineActive(): boolean { return fineOffered() && Date.now() < fineUntil; }
-function fineArm(on: boolean) {
-  fineUntil = on ? Date.now() + FINE_MS : 0;
+/** ★★ 12-12 ONE FINE state (the app's FineLatch): the FINE key = on for FINE_MS after the last fine press; `latch` = on
+ *  until told (SELECT on a pad toggles it, a MIDI FINE button toggles it or holds it while pressed). */
+function fineArm(on: boolean, latch = false) {
+  fineUntil = on ? (latch ? Infinity : Date.now() + FINE_MS) : 0;
   if (fineTimer) clearTimeout(fineTimer);
-  fineTimer = on ? setTimeout(() => { fineTimer = null; syncDialTips(); paintStepLabel(); }, FINE_MS + 30) : null;
+  fineTimer = on && !latch ? setTimeout(() => { fineTimer = null; syncDialTips(); paintStepLabel(); }, FINE_MS + 30) : null;
   syncDialTips();
   paintStepLabel();
 }
 /* ★★ 12-11 THE STEP BUTTON SAYS FINE (Stuart — the app's ControlsBar fineStep, the same rule in src/utils/fineBySpeed):
- *  while fine is engaged — the FINE key latched, or fine steps coming from Shift + < >, a slow stick, a wheel turned
- *  slowly, a MIDI fine control — #mStep alternates FINE ↔ the fine step every FINE_LABEL_MS (a text swap, no motion);
- *  back to the step when fine ends. Shift / stick / wheel / MIDI have no "release": FINE_PULSE_HOLD_MS after their last
+ *  while fine is engaged — the FINE key, SELECT or a MIDI FINE button latched, or fine steps coming from Shift + < > or a
+ *  MIDI tune:fine wheel — #mStep alternates FINE ↔ the fine step every FINE_LABEL_MS (a text swap, no motion);
+ *  back to the step when fine ends. Shift and a tune:fine wheel have no "release": FINE_PULSE_HOLD_MS after their last
  *  fine step, or at once on a normal step. */
 let fineShownUntil = 0;
 let fineLabelTimer: ReturnType<typeof setInterval> | null = null;
@@ -23688,7 +23687,7 @@ function fineNudge(n: number, arm = true) {
   syncStep();
   airbandFollowPassband();
   renderFreq();
-  if (arm) fineArm(true);   // ★ the key's clock — Shift held on the keyboard is fine only while it is held
+  if (arm) { if (Number.isFinite(fineUntil)) fineArm(true); else paintStepLabel(); }   // ★ the key's clock (a latched FINE stays latched) — Shift held on the keyboard is fine only while it is held
   else fineShowPulse();     // ★★ Shift / stick / wheel / MIDI: the step button says FINE while they keep coming
 }
 
@@ -25999,7 +25998,8 @@ function initKeyboard() {
     },
     guide: () => togglePadGuide(),
     // ★★ 12-11 SELECT = FINE (Stuart); an open guide still closes on it, so nobody is stuck in it
-    fine: () => { if (isPanelOpen('padGuide')) { closePanels(); return; } if (fineOffered()) fineArm(!fineActive()); },
+    // ★★ 12-12 SELECT = a FINE TOGGLE (Stuart: "reserved for fine tuning … on all controls") — on until SELECT again
+    fine: () => { if (isPanelOpen('padGuide')) { closePanels(); return; } if (fineOffered()) fineArm(!fineActive(), true); },
     // ★ A pad press resumes the audio from the pad's own poll — WPE does not unlock it from the gate's synthetic click.
     activate: () => { void audio?.resume(); },
   });
@@ -26062,7 +26062,7 @@ function initCtl() {
     stepLabel: (hz) => formatStep(hz),
     swapVfo: () => spec?.swapVfo(),
     abOn: () => !!spec?.abOn,
-    fineOffered: () => fineOffered(), fineOn: () => fineActive(), setFine: (on) => { if (fineOffered()) fineArm(on); },   // ★★ 12-11
+    fineOffered: () => fineOffered(), fineOn: () => fineActive(), setFine: (on) => { if (fineOffered() || !on) fineArm(on, true); },   // ★★ 12-12 a MIDI FINE button: toggle, or while held
     freq: () => spec?.frequency ?? 0,
     setFreq: (hz) => { if (spec && Number.isFinite(hz) && hz > 0) { spec.tune(clampTune(hz)); syncStep(); renderFreq(); } },
     openFreqEntry: () => { if (spec) openFreqEntry(); },
@@ -26110,7 +26110,7 @@ function ctlTune(n: number, scale: number, fine = false) {
   if (!spec || !n) return;
   const mv = mapShOpenView()?.v;
   if (mv) { if (!mv.canTune) return; const lk = mv.dialLocked; if (lk.why) { mv.onDialLocked?.(lk.why); return; } }
-  // ★★ 12-11 a wheel on Tune turned slowly (controllers.ts EncoderFine) — or the FINE key on — tenths on the fine grid
+  // ★★ 12-12 FINE on (the key, SELECT, a MIDI FINE button held or toggled) — tenths on the fine grid
   if (scale === 1 && (fine || fineActive()) && fineOffered()) { fineNudge(n, fineActive()); return; }
   if (scale >= 1 || dabOn || ismOn || bandHere() || adsbOn || aisOn) { nudge(n * step * Math.max(1, scale)); return; }
   if (fineOffered()) fineShowPulse();   // ★★ 12-11 a fine wheel (tune:fine): the step button says FINE

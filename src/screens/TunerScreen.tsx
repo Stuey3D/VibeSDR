@@ -13,7 +13,7 @@ import StepPicker from '../components/StepPicker';
 import { useIsFocused } from '@react-navigation/native';
 import { shortcutsSuppressed, useKeyboardMode, useRepeatingKeys, NAV_REPEAT_KEYS, ALL_REPEAT_KEYS, useNavFocus, useOverlay, useOverlayOpen, overlayOpenNow } from '../components/PanelNav';
 import { useScreenHighlight, screenNavRef } from '../components/ScreenNav';
-import { SCREEN_PRIORITY, keyDirOf } from '../utils/hardwareKeys';
+import { SCREEN_PRIORITY, keyDirOf, addPadFineListener, openPadGuide } from '../utils/hardwareKeys';
 import { v4 as uuidv4 } from 'uuid';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList, splashBridge } from '../../App';
@@ -48,8 +48,8 @@ import {
   FMDX_AM_TOP, fmdxTuneResHz, type FmdxBand, type HzRange,
 } from '../utils/fmdxBands';
 import { type DrumFinger } from '../components/DrumWheel';
-import { DrumFine, parseFineSens, tunerFineStep, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';
-import { useFineIndicator } from '../components/fineIndicator';   // ★★ 12-11 FINE BY SPEED
+import { DrumFine, tunerFineStep } from '../utils/fineBySpeed';
+import { fineThump, fineOffTick, useFineLatch } from '../components/fineIndicator';   // ★★ 12-12 FINE: a double tap on the drum
 import { loadActiveEibiCached } from '../services/eibi';
 import { deriveItuRegion, type ServerBookmark } from '../services/stations';
 import { usePersonalBookmarks } from '../hooks/usePersonalBookmarks';
@@ -605,8 +605,6 @@ export default function TunerScreen({ route, navigation }: Props) {
   // ★ b103 a VibeServer TEF lands on 10 kHz and up on FM (tefVibe.tefFmSteps) — no 1 kHz key that tunes nowhere.
   const bandSteps = curBand === 'fm' ? (vt ? tefFmSteps(FM_STEPS) : FM_STEPS) : amSteps(curBand);
   const bandStepRef = useRef<Partial<Record<FmdxBand, number>>>({});
-  /** ★★ 12-11 the SLOW DRUM row is offered only where it does something: a drum, and a step here with a fine step. */
-  const drumFineOffered = !vfoKeys && bandSteps.some((x) => tunerFineStep(x, fmdxTuneResHz(curBand)) > 0);
   /** The STEP choice, remembered for the band it was made on. */
   const chooseStep = useCallback((sHz: number) => { bandStepRef.current[curBandRef.current] = sHz; setStep(sHz); }, []);
   useEffect(() => {
@@ -720,36 +718,13 @@ export default function TunerScreen({ route, navigation }: Props) {
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vfoPendingHz = useRef(0);
   const vfoVel = useRef({ t: 0, v: 0 });   // EMA thumb speed, px/s
-  /* ★★ 12-11 FINE BY SPEED on this screen's drum too (Stuart: "hold the drum and then move the drum slow and as the haptics
-   *  click that is a fine tune step"). The SAME device setting as the SDR screen's SLOW DRUM = FINE ('vibe.drumFine') —
-   *  shown here in the MENU (TefLookSheet), as this screen has no CONTROL CUSTOMISATION. */
+  /* ★★ 12-12 FINE ON THE DRUM = a DOUBLE TAP (as the waterfall screen's) — the screen's one FINE state (fineRun below). */
   const drumFine = useRef(new DrumFine());
-  const fineInd = useFineIndicator();   // ★★ 12-11 fine engaged: thump + the step button's FINE label
   /* ★★ 12-12 THE FINE KEY (Stuart: "the Fine button is missing in the app … between the tune buttons") — the waterfall
    *  screen's and the web's (main.ts fineArm, #mFineKey): under the glyph between the ‹ › tune keys, it makes them (and
-   *  < > on a keyboard) step the FINE step for FINE_MS after the last fine press; tap again to end it. */
-  const FINE_MS = 5000;
-  const [fineOn, setFineOn] = useState(false);
-  const fineUntilRef = useRef(0);
-  const fineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fineArm = useCallback((on: boolean) => {
-    fineUntilRef.current = on ? Date.now() + FINE_MS : 0;
-    if (fineTimerRef.current) clearTimeout(fineTimerRef.current);
-    fineTimerRef.current = on ? setTimeout(() => { fineTimerRef.current = null; fineUntilRef.current = 0; setFineOn(false); }, FINE_MS) : null;
-    setFineOn(on);
-  }, []);
-  useEffect(() => () => { if (fineTimerRef.current) clearTimeout(fineTimerRef.current); }, []);
-  const [drumFineSens, setDrumFineSensState] = useState<FineSens>(FINE_SENS_DEFAULT);
-  const drumFineSensRef = useRef<FineSens>(FINE_SENS_DEFAULT);
-  useEffect(() => {
-    AsyncStorage.getItem('vibe.drumFine').then((v: string | null) => {
-      const x = parseFineSens(v); drumFineSensRef.current = x; setDrumFineSensState(x);
-    }).catch(() => {});
-  }, []);
-  const onDrumFine = useCallback((v: FineSens) => {
-    drumFineSensRef.current = v; setDrumFineSensState(v);
-    AsyncStorage.setItem('vibe.drumFine', v).catch(() => {});
-  }, []);
+   *  < > on a keyboard) step the FINE step for FINE_KEY_MS after the last fine press; tap again to end it. ★★ 12-12 ONE
+   *  state with the drum's double tap (utils/fineBySpeed FineLatch). */
+  const { on: fineOn, untilRef: fineUntilRef, run: fineRun } = useFineLatch();
   // After we command a tune, the server keeps streaming the OLD freq for a beat
   // before it retunes. Hold our target and ignore mismatching frames until it
   // converges (or a grace timeout — a locked/spectator server never will), so
@@ -1412,7 +1387,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     /* ★★ 12-12 the FINE key latched: a tenth of the step, rounded up to what the receiver tunes (tunerFineStep — the web's
      *  fineStepHz on a TEF), on that fine grid; each fine press re-arms its clock. */
     const fs = fineUntilRef.current > Date.now() ? tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(cur))) : 0;
-    if (fs > 0) fineArm(true);
+    if (fs > 0) fineRun((l, n) => l.keep(n));
     const sHz = fs > 0 ? fs : step;
     const snapped = Math.round(cur / sHz) * sHz;
     const newHz = clampFm(snapped + dir * sHz);
@@ -1421,31 +1396,58 @@ export default function TunerScreen({ route, navigation }: Props) {
     setDisplayFreq(newHz);
     if (commitTimer.current) clearTimeout(commitTimer.current);
     commitTimer.current = setTimeout(commitTune, 220);
-  }, [displayFreq, step, commitTune, fineArm]);
+  }, [displayFreq, step, commitTune, fineRun]);
   /** ★★ 12-12 the FINE step here (0 = none: FM 10 kHz, AM 1 kHz — a key that would do nothing is not drawn). */
   const tefFineHz = tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq)));
   const fineOffered = tefFineHz > 0;
-  const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineArm(!(fineUntilRef.current > Date.now())) }), [fineOn, fineArm]);
-  useEffect(() => { if (!fineOffered && fineUntilRef.current) fineArm(false); }, [fineOffered, fineArm]);
-  // ★ SELECT on a pad is NOT bound to FINE here: with no fine listener it opens the controller guide, this screen's only way
-  //   to it. The key is on the pad's highlight instead (TunerKeys registers it — screenNavRef 'fineKey').
+  const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineRun((l, n) => l.key(n)) }), [fineOn, fineRun]);
+  useEffect(() => { if (!fineOffered && fineUntilRef.current) fineRun((l) => l.off()); }, [fineOffered, fineRun]);
+  // ★★ 12-12 FINE ENDS on a new step, or a jump no fine step made (a bookmark, a typed frequency, a band) — as the waterfall screen's
+  const fineStepSeen = useRef(step);
+  useEffect(() => {
+    if (fineStepSeen.current === step) return;
+    fineStepSeen.current = step;
+    if (fineUntilRef.current) fineRun((l) => l.off());
+  }, [step, fineRun]);
+  const fineFreqSeen = useRef(displayFreq);
+  useEffect(() => {
+    const was = fineFreqSeen.current;
+    fineFreqSeen.current = displayFreq;
+    if (fineUntilRef.current > Date.now() && Math.abs(displayFreq - was) > 2 * step) fineRun((l) => l.off());
+  }, [displayFreq, step, fineRun]);
+  // ★★ 12-12 SELECT on a pad = FINE here too (Stuart: "Select has been reserved for fine tuning … on all controls") — a
+  //   TOGGLE of the one FINE state. Where this step has no finer one SELECT still opens the controller guide (the
+  //   screen's other way to it went with the binding).
+  const fineOfferedRef = useRef(fineOffered); fineOfferedRef.current = fineOffered;
+  useEffect(() => {
+    const l = addPadFineListener(() => {
+      if (!navigation.isFocused()) return;   // ★ the screen underneath (if any) is not the one in your hands
+      if (fineOfferedRef.current) fineRun((x, n) => x.latch(!x.on(n)));
+      else openPadGuide();
+    });
+    return () => l.remove();
+  }, [fineRun]);
 
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
-    if (finger?.lift) { fineInd.release(); return; }   // ★★ 12-11 the drum let go: fine (and the step button's FINE) ends
+    // ★★ 12-12 the thumb on / off the drum: a drum-owned FINE stays on while it is there, ends DRUM_FINE_LIFT_MS after the lift
+    if (finger?.down) { fineRun((l, n) => l.touchDown(n)); return 0; }
+    if (finger?.lift) { fineRun((l, n) => l.lift(n)); return 0; }
     const s = step;
-    if (finger?.hold) {   // ★★ 12-11 held, not moving fast: fine engages now (thump + FINE label), the thumb still or not
-      const hfs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
-      if (drumFine.current.step(0, hfs ? finger : undefined, drumFineSensRef.current).fine) fineInd.engage();
-      return 0;
-    }
-    /* ★★ 12-11 FINE BY SPEED: the finger crept along → one FINE step per FINE detent (fineBySpeed.FINE_DETENT_PX, 4 dp —
-     *  a lean of the thumb; returned so DrumWheel ticks a haptic each), a tenth of the step rounded up to what the receiver tunes (fineBySpeed.tunerFineStep:
-     *  FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on that fine grid; a normal drag steps the step as before. No fine step on
-     *  this step (FM 10 kHz, AM 1 kHz) → never fine. Committed on the same 220 ms settle — one shared tuner. */
     const fs = tunerFineStep(s, fmdxTuneResHz(fmdxBandOf(dragFreqRef.current ?? displayFreq)));
-    const df = drumFine.current.step(pxDelta, fs ? finger : undefined, drumFineSensRef.current);
+    /* ★★ 12-12 A DOUBLE TAP toggles FINE (the FINE key's state): on — the thump, the key lit, FINE ↔ the fine step on the step
+     *  button, latched across lifts; another double tap — off (a light tick). Not where this step has no finer step. */
+    if (finger?.doubleTap) {
+      if (fineUntilRef.current > Date.now()) { fineRun((l) => l.off()); fineOffTick(); return 0; }
+      if (!(fs > 0)) return 0;
+      fineThump(); fineRun((l, n) => l.drumOn(n));
+      return 1;   // ★ FINE turned ON: DrumWheel flashes the drum
+    }
+    /* FINE on: one FINE step per FINE detent (fineBySpeed.FINE_DETENT_PX, 4 dp — returned so DrumWheel ticks a haptic each),
+     *  a tenth of the step rounded up to what the receiver tunes (tunerFineStep: FM 100 kHz → 10 kHz, AM 9 kHz → 1 kHz), on
+     *  that fine grid; a SUSTAINED fast spin ends FINE (df.exit) and tunes at the step. Committed on the same 220 ms settle. */
+    const df = drumFine.current.step(pxDelta, fs ? finger : undefined, fineUntilRef.current > Date.now());
+    if (df.exit) fineRun((l) => l.off());
     if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
-    if (df.fine) fineInd.engage(); else if (finger) fineInd.release();   // ★★ the thump; FINE ↔ the fine step on the step button
     if (df.fine) {
       const n = df.clicks;
       if (!n) return 0;
@@ -1480,7 +1482,7 @@ export default function TunerScreen({ route, navigation }: Props) {
     setDisplayFreq(newHz);
     if (commitTimer.current) clearTimeout(commitTimer.current);
     commitTimer.current = setTimeout(commitTune, 220);
-  }, [displayFreq, step, commitTune, fineInd.engage, fineInd.release]);
+  }, [displayFreq, step, commitTune, fineRun]);
 
   const onConfirmFreq = useCallback((hz: number) => {
     // ★ With AM offered there is a GAP (27–64 MHz): a frequency in it is refused and said, never "clamped" to a band edge
@@ -2007,8 +2009,8 @@ export default function TunerScreen({ route, navigation }: Props) {
         + (serverKeys ? ` Its VIEWS row opens what this server keeps besides the tuner: ${[galleryAvail && 'GALLERY (what its decoders have received)', mapOffer && 'MAP (its live air and sea map)', dxLogAvail && 'DX LOG (the distant stations it has logged)'].filter(Boolean).join(', ')}.` : ''),
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
-      // ★★ 12-11 fine by speed: onVfoDelta's fine path (tunerFineStep), its row in the MENU (TefLookSheet SLOW DRUM = FINE)
-      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Hold your finger still on the drum for a moment and fine tuning switches on; then lean or roll it slowly: each small click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), and the step button flashes FINE and that step while it does — how slow counts is SLOW DRUM = FINE in the menu. TUNE WITH at the top of the menu swaps the drum for tap keys and back. With the keys, FINE under the symbol between them (where the step has a finer one) makes them step the fine step until a few seconds pass with no tuning; it lights while it is on, and a tap turns it off.',
+      // ★★ 12-12 FINE on the drum = a DOUBLE TAP (onVfoDelta's doubleTap; fineBySpeed FineLatch) — no setting in the menu any more
+      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Double-tap the drum for fine tuning: a firmer thump, the drum flashes, and the step button flashes FINE and the fine step. Each small click of the drum then tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), both ways. It stays on while your thumb is on the drum, even resting, and goes back to the full step a few seconds after you lift it; double-tap again, or spin the drum fast, to end it sooner. SELECT on a game controller turns it on and off too. TUNE WITH at the top of the menu swaps the drum for tap keys and back. With the keys, FINE under the symbol between them (where the step has a finer one) makes them step the fine step until a few seconds pass with no tuning; it lights while it is on, and a tap turns it off.',
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt
@@ -2020,8 +2022,8 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('chatBtn') },
     { id: 'menu', title: 'Your display',
       body: dxLogAvail
-        ? 'This is the menu. TUNE WITH chooses the tuning drum or tap keys, and while the drum tunes SLOW DRUM = FINE is under it. Then your own colours for this screen: the VFO needle, the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device. REPLAY THE TOUR at the bottom runs this tour again.'
-        : 'This is the menu. TUNE WITH chooses the tuning drum or tap keys, and while the drum tunes SLOW DRUM = FINE is under it. Then your own colours for this screen: the VFO needle, the dial, the station names and the RDS readout. They are kept on this device. REPLAY THE TOUR at the bottom runs this tour again.',
+        ? 'This is the menu. TUNE WITH chooses the tuning drum or tap keys. Then your own colours for this screen: the VFO needle, the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device. REPLAY THE TOUR at the bottom runs this tour again.'
+        : 'This is the menu. TUNE WITH chooses the tuning drum or tap keys. Then your own colours for this screen: the VFO needle, the dial, the station names and the RDS readout. They are kept on this device. REPLAY THE TOUR at the bottom runs this tour again.',
       target: tourRef('menuBtn') },
     { id: 'servers', title: 'Back to the servers',
       body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. When the screen opens it glows in a bright colour for a few seconds so you can spot it, then tucks into a small tab at the edge of the screen; tap the tab to open it. Its menu starts with this server’s name, and its heart favourites the server.',
@@ -2491,8 +2493,6 @@ export default function TunerScreen({ route, navigation }: Props) {
       <TefLookSheet visible={lookOpen} onClose={() => setLookOpen(false)} look={look} onLook={onLook}
         bars={!!vt && dxLogAvail} dx={!!vt && dxLogAvail} theme={theme}
         defaults={{ bar: TEF_BAR_DEFAULT, needle: TEF_NEEDLE_DEFAULT }}
-        /* ★★ 12-11 SLOW DRUM = FINE — only while the drum tunes, and only where a step on this band has a fine step */
-        {...(drumFineOffered ? { drumFine: drumFineSens, onDrumFine } : {})}
         /* ★★ 12-12 the old header's DRUMS / KEYS and ? (Stuart: "the Keys/Drums and the ? can move to the cog") */
         vfoKeys={vfoKeys} onToggleKeys={toggleKeys}
         onTour={() => { setLookOpen(false); setTimeout(() => tunerTour.restart(), 350); }} />
@@ -2544,7 +2544,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         freqUnit="mhz"
         bottomInset={0}
         onVfoDelta={onVfoDelta}
-        fineStep={fineInd.on || (fineOn && fineOffered) ? tefFineHz || null : null}
+        fineStep={fineOn && fineOffered ? tefFineHz : null}
         /* ★★ 12-12 the FINE key between the ‹ › tune keys (KEYS) — the waterfall screen's, the web's #mFineKey */
         vfoFine={fineOffered ? fineKey : null}
         onBwDelta={onDialZoom}

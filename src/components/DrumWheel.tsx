@@ -57,7 +57,7 @@ import {
   drawAsImage,
   type SkImage,
 } from '@shopify/react-native-skia';
-import { useSharedValue, useAnimatedReaction } from 'react-native-reanimated';
+import Animated, { useSharedValue, useAnimatedReaction, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import { thumpQuiet } from './controlHaptics';
@@ -69,7 +69,7 @@ import { getControlHaptics } from './controlHaptics';
 import DisplayFontText from './DisplayFontText';
 import { DomeKey } from './DomeKey';
 import { keyLightReach } from '../constants/keyLight';
-import { FingerSpeed, FINE_HOLD_MS } from '../utils/fineBySpeed';
+import { FingerSpeed, DrumTouch } from '../utils/fineBySpeed';
 
 // ── Drum haptics (menu ✦ HAPTICS toggle) ──────────────────────────────────────
 // ★ The switch lives in controlHaptics.ts now (DomeKey needs it, and DrumWheel draws with DomeKey's
@@ -93,6 +93,7 @@ const MAX_VEL     = 580;
 const MIN_VEL     = 0.8;
 const LSV_PX_STEP = 22;
 const UPDATE_RATE = 40; // Hz
+const FLASH_MS    = 450; // ★★ 12-12 the drum's FINE-ON flash
 
 // ── Colour ─────────────────────────────────────────────────────────────────────
 // ★★ §6.1 TRAP: this was `G = hsl(GLOW_HUE, 100, 45)`, which cannot make white or neon at all and
@@ -106,13 +107,14 @@ export type DrumType = 'vfo' | 'zoom';
 /** ★★ 12-11 the finger on the drum, for fine-by-speed (see Props.onDelta). */
 export interface DrumFinger {
   pxS: number; touch: number;
-  heldMs: number;   // since touch-down (fine needs a hold)
-  /** ★★ 12-11 the finger has LIFTED (tune drum: one onDelta(0, …lift) after its last movement) — fine ends, the step
-   *  button's FINE label goes. Nothing to tune in it. */
+  heldMs: number;   // since touch-down (the sustained-fast exit's clock)
+  /** ★★ 12-12 a DOUBLE TAP on the tune drum (one onDelta(0, …doubleTap) at the second tap's lift): the screen toggles FINE
+   *  (fineBySpeed DrumTouch decides; a tap's own movement never reaches onDelta). Nothing to tune in it. */
+  doubleTap?: true;
+  /** ★★ 12-12 the thumb has landed on (`down`) / lifted off (`lift`) the tune drum — FINE from the drum stays on while it is
+   *  there and ends a few seconds after the lift (fineBySpeed FineLatch). Nothing to tune in either. */
+  down?: true;
   lift?: true;
-  /** ★★ 12-11 the finger has been HELD FINE_HOLD_MS (one onDelta(0, …hold) per touch): fine may engage now, moving or
-   *  not — the screen decides from `pxS` (fast already = no). Nothing to tune in it. */
-  hold?: true;
 }
 
 interface Props {
@@ -202,13 +204,16 @@ export default function DrumWheel({
   // ★★ 12-11 FINE BY SPEED: the finger's own speed (smoothed), and a number per touch so the screen can start each fresh
   const finger    = useRef(new FingerSpeed()).current;
   const touchSeq  = useRef(0);
-  const touchT    = useRef(0);   // when this touch landed (fineBySpeed.FINE_HOLD_MS)
-  /* ★★ 12-11 FINE ENGAGES ON THE HOLD (Stuart, build 628: "it needs to show anytime I am holding the drum regardless of if
-   *  i am moving my thumb, to show it has switched ready"): FINE_HOLD_MS after the tune drum is touched, still held, the
-   *  screen is told (onDelta(0, …hold)) — it engages fine there and then (the thump, FINE ↔ the fine step on the step
-   *  button) unless the finger is already moving fast. A touch lifted sooner (a tap, a quick flick) never gets it. */
-  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearHold = () => { if (holdTimer.current) { clearTimeout(holdTimer.current); holdTimer.current = null; } };
+  const touchT    = useRef(0);   // when this touch landed (the sustained-fast exit's clock)
+  /* ★★ 12-12 FINE IS A DOUBLE TAP on the tune drum (Stuart, iPhone 633 — the hold-to-engage it replaces kept firing by
+   *  accident). DrumTouch holds a touch's movement back while it may still be a tap (a tap never tunes), recognises the
+   *  double tap at the second lift, and the screen toggles FINE (the FINE key's own state). */
+  const tapT      = useRef(new DrumTouch()).current;
+  const tapEnd    = useRef<{ tap: boolean; doubleTap: boolean; flush: number } | null>(null);
+  const finishTouch = () => { if (!tapEnd.current) tapEnd.current = tapT.end(performance.now()); return tapEnd.current; };
+  /** ★★ 12-12 FINE ON by a double tap: the drum glows in the deck's controls colour and fades (Stuart). */
+  const flashSv    = useSharedValue(0);
+  const flashStyle = useAnimatedStyle(() => ({ opacity: flashSv.value }));
 
   // ── Throttled send (UPDATE_RATE=40 → 25ms — UberSDR's confirmed max) ────────
   // Haptic detents: ACCUMULATED distance, one tick per LSV_PX_STEP crossing.
@@ -336,14 +341,12 @@ export default function DrumWheel({
       lastX.current = e.absoluteX;
       lastT.current = performance.now();
       touchT.current = lastT.current;
-      clearHold();
       if (type === 'vfo') {
-        const seq = touchSeq.current;
-        holdTimer.current = setTimeout(() => {
-          holdTimer.current = null;
-          if (!touching.current || touchSeq.current !== seq) return;
-          onDelta(0, { pxS: finger.speed, touch: seq, heldMs: performance.now() - touchT.current, hold: true });
-        }, FINE_HOLD_MS);
+        // ★ a touch on the A/B key in the window is the key's — never a tap of the drum's
+        const onAb = abKey && e.x >= abKx - 6 && e.x <= abKx + abKw + 6 && e.y <= abKy + abKh + 2;
+        tapT.begin(lastT.current, !onAb);
+        tapEnd.current = null;
+        onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs: 0, down: true });
       }
     })
     .onUpdate(e => {
@@ -354,7 +357,7 @@ export default function DrumWheel({
       scrollRef.current -= dx;
       vel.current = Math.max(-MAX_VEL, Math.min(MAX_VEL, dx / (dt / 1000)));
       finger.feed(dx, now - lastT.current);
-      pending.current += dx;
+      pending.current += type === 'vfo' ? tapT.move(dx, now) : dx;   // ★★ 12-12 a maybe-tap's movement is held back
       // ★★ 12-11 the TUNE drum sends every movement while held (throttled to UPDATE_RATE, never dropped — a throttled
       //   batch waits in pending): a FINE detent is 4 dp, so batching by the 22 dp normal detent made a fine click as far
       //   away as a normal one. The screens accumulate px themselves; the zoom drum keeps its 22 dp batches.
@@ -367,6 +370,11 @@ export default function DrumWheel({
     })
     .onEnd(() => {
       touching.current = false;
+      if (type === 'vfo') {   // ★★ 12-12 a tap never tunes and never coasts; a long, short-moved touch pays its movement
+        const r = finishTouch();
+        if (r.tap) { vel.current = 0; pending.current = 0; } else pending.current += r.flush;
+        r.flush = 0;   // paid here — onFinalize must not pay it again
+      }
       // Stale-flick guard: velocity only updates on MOVE events, so "land on
       // a signal, hold still, lift" replayed the pre-stop velocity as inertia
       // and ticked the tune one more step. Held still ⇒ no flick.
@@ -376,12 +384,20 @@ export default function DrumWheel({
     })
     .onFinalize(() => {
       touching.current = false;
-      clearHold();
-      // ★★ 12-11 the lift (or a cancelled touch) ends fine — after onEnd's last movement
-      if (type === 'vfo') onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs: performance.now() - touchT.current, lift: true });
+      if (type !== 'vfo') return;
+      // ★★ 12-12 a touch that never moved 2 dp never activates the pan (no onEnd) — its lift is settled here
+      const r = finishTouch();
+      if (r.flush) { sendDelta(r.flush, true, true); r.flush = 0; }
+      const heldMs = performance.now() - touchT.current;
+      // ★★ 12-12 the screen answers 1 when the double tap turned FINE ON: the drum FLASHES (then the step button's FINE)
+      if (r.doubleTap && onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs, doubleTap: true }) === 1) {
+        flashSv.value = 1;
+        flashSv.value = withTiming(0, { duration: FLASH_MS });
+      }
+      onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs, lift: true });
     });
 
-  useEffect(() => () => { if (rafId.current) cancelAnimationFrame(rafId.current); clearHold(); }, []);
+  useEffect(() => () => { if (rafId.current) cancelAnimationFrame(rafId.current); }, []);
 
   // ── Geometry (all dp) ────────────────────────────────────────────────────────
   const cx      = W / 2;
@@ -740,6 +756,12 @@ export default function DrumWheel({
         {/* ════ 3. ABOVE THE NOTCHES — static ════ */}
         <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>{aboveEl}</Canvas>
         </>)}
+
+        {/* ── ★★ 12-12 FINE ON (a double tap): the drum flashes in the deck's controls colour, then fades ── */}
+        {type === 'vfo' && (
+          <Animated.View pointerEvents="none"
+            style={[{ position: 'absolute', left: 0, top: drumTop, width: W, height: drumH, backgroundColor: G(0.45) }, flashStyle]} />
+        )}
 
         {/* ── ★★ V12 VFO A/B: the A/B KEY in the window — the tuned VFO's letter, lit; a tap switches (see abKey) ── */}
         {abKey && (

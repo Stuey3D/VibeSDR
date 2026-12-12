@@ -55,8 +55,8 @@ const ok = (name: string, cond: boolean, extra = '') => {
     // ★★ 12-12 THE FINE KEY on the TEF screens (Stuart: "the Fine button is missing … between the tune buttons")
     const keys = readFileSync(new URL('../src/components/TunerKeys.tsx', import.meta.url), 'utf8');
     ok('fine key: passed where the step has a finer one', /vfoFine=\{fineOffered \? fineKey : null\}/.test(scr) && /const fineOffered = tefFineHz > 0;/.test(scr));
-    ok('fine key: latched, the keys step the fine step and re-arm', /if \(fs > 0\) fineArm\(true\);\s*const sHz = fs > 0 \? fs : step;/.test(scr));
-    ok('fine key: the step button shows FINE while latched', /fineStep=\{fineInd\.on \|\| \(fineOn && fineOffered\) \? tefFineHz \|\| null : null\}/.test(scr));
+    ok('fine key: latched, the keys step the fine step and re-arm', /if \(fs > 0\) fineRun\(\(l, n\) => l\.keep\(n\)\);\s*const sHz = fs > 0 \? fs : step;/.test(scr));
+    ok('fine key: the step button shows FINE while latched', /fineStep=\{fineOn && fineOffered \? tefFineHz : null\}/.test(scr));
     ok('fine key: unlit when off, lit when on', /color: on && !lampOff \? \(fp\.controls\.hot \?\? fp\.controls\.core\) : LAMP_OFF_INK/.test(keys)
       && /lightReach=\{lampOff \|\| !on \? 0 : keyLightReach\(4\)\}/.test(keys));
     ok('fine key: on the pad / keyboard highlight', /screenNavRef\('fineKey'/.test(keys));

@@ -18,8 +18,6 @@ import { CtlEngine, loadStore, saveStoreText, type CtlStore, type EngineEvent } 
 import { LearnWizard } from '../utils/controllers/wizard';
 import { OutputPump, deriveLines, type OutputState } from '../utils/controllers/output';
 import { presetFor, presetProfile } from '../utils/controllers/presets';
-import { parseFineSens, FINE_SENS_DEFAULT, type FineSens } from '../utils/fineBySpeed';
-import { EncoderFine } from '../utils/controllers/encoderFine';
 
 export interface MidiNative {
   start(): void;
@@ -191,12 +189,8 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     return () => offs.forEach((f) => f());
   }
 
-  /* ★★ 12-11 FINE BY SPEED: a wheel on 'Tune' turned slowly steps a tenth of the step (the screen's 'tune' target asks
-   *  wheelFineNow). How slow counts: the card's SLOW WHEEL = FINE — one setting for every controller on this device. */
-  const WHEEL_FINE_KEY = 'vibe.wheelFine';
-  let wheelFine: FineSens = FINE_SENS_DEFAULT;
-  const encFine = new EncoderFine();
-  void kv.getItem(WHEEL_FINE_KEY).then((v) => { wheelFine = parseFineSens(v); }).catch(() => {});
+  /* ★★ 12-12 SLOW WHEEL = FINE is gone (Stuart): fine on a wheel comes from a learnt FINE button (vfo:fine, HOLD or
+   *  TOGGLE). An old saved 'vibe.wheelFine' is simply never read. */
 
   // ★ An earlier session connected: start again quietly (no prompt exists on iOS / Android for USB MIDI)
   void kv.getItem(MIDI_WANTED).then((v) => { if (v === '1') { void ready.then(start); } }).catch(() => {});
@@ -233,10 +227,6 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     /** 'ok' / 'undeclared' / 'denied' / 'off' / 'none' (Android) · 'native' (iOS / Mac) · '' (no module). */
     get bluetooth() { try { return native?.bluetoothState?.() ?? ''; } catch { return ''; } },
     start, stop, startOutput, registerTargets, kick, padReport, keyIn,
-    get wheelFine() { return wheelFine; },
-    setWheelFine(v: FineSens) { wheelFine = v; void kv.setItem(WHEEL_FINE_KEY, v).catch(() => {}); notify(); },
-    /** ★★ 12-11 the 'tune' wheel's step of n, turned: fine now? (fineBySpeed EncoderFine — rate + hysteresis) */
-    wheelFineNow(n: number): boolean { return encFine.feed(n, now(), wheelFine); },
     /** The controls list is filling for this device ("Move every control once"): its pad inputs are listened to. */
     setScanning(dev: string | null) { scanning = dev; },
     /** ★ Phase 2: the receiver screen hides its controls while a controller with hideControls drives. */

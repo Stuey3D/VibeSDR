@@ -254,8 +254,8 @@ import WaterfallView   from '../components/WaterfallView';
 import RotateFade from '../components/RotateFade';
 import ControlsBar, { createMeterBus, meterText, setNrBadgeText, setEnBadge, type MeterValues } from '../components/ControlsBar';
 import { setDrumHaptics, type DrumFinger } from '../components/DrumWheel';
-import { DrumFine, parseFineSens, FINE_SENS_DEFAULT, FINE_PULSE_HOLD_MS, type FineSens } from '../utils/fineBySpeed';
-import { useFineIndicator } from '../components/fineIndicator';   // ★★ 12-11 FINE BY SPEED
+import { DrumFine, FINE_PULSE_HOLD_MS } from '../utils/fineBySpeed';
+import { useFineIndicator, useFineLatch, fineThump, fineOffTick } from '../components/fineIndicator';   // ★★ FINE (12-12 double tap)
 import { sweepTargetRate, createHoldSweep } from '../components/TunerKeys';
 import KeyboardShortcuts from '../components/KeyboardShortcuts';
 import FkaSplash from '../components/FkaSplash';
@@ -4528,13 +4528,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     const reps = (n: number, f: (d: -1 | 1) => void) => { const k = Math.min(100, Math.abs(Math.round(n))); for (let i = 0; i < k; i++) f(n > 0 ? 1 : -1); };
     const modes = () => (ctlModesRef.current ?? []).map((m) => String(m.id));
     const off = ac.registerTargets([
-      /* ★★ 12-11 FINE BY SPEED: a wheel / knob on Tune turned SLOWLY steps a tenth (onVfoStep's fine path via kbFineRef,
-       *  which also checks it is offered — not DAB / ISM / BAND, a step of 10 Hz or more). A button never (turned = false). */
+      /* ★★ 12-12 Tune steps whatever the screen's ONE FINE state says (onVfoStep): a tenth of the step while a FINE button
+       *  (vfo:fine below — held, or toggled), the FINE key, the drum's double tap or SELECT has it on. No fine by speed. */
       { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, keywords: 'tuning frequency dial wheel',
-        step: (n, turned) => {
-          if (!(turned && ac.wheelFineNow(n))) { reps(n, F.onVfoStep); return; }
-          kbFineRef.current = true; try { reps(n, F.onVfoStep); } finally { kbFineRef.current = false; }
-        } },
+        step: (n) => reps(n, F.onVfoStep) },
       { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
       /* ★★ 12-11 the web's encoder targets the app never registered — presets.ts and the wizard name tune:fine, so a mapped
        *  fine wheel did NOTHING here. Fine = a tenth of the step on its own grid (onVfoStep with kbFineRef, as Shift + , .). */
@@ -4546,8 +4543,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         options: () => modes().map((m) => m.toUpperCase()), get: () => modes().indexOf(F.status().mode),
         set: (i) => { const m = modes()[i]; if (m) F.onMode(m as SDRMode); }, keywords: 'demodulator am fm usb lsb cw' },
       { id: 'vfo:swap', label: 'Swap VFO A / B', category: 'VFO', kind: 'press', available: () => F.abOn(), press: () => F.onVfoSwap(), keywords: 'split ab' },
-      // ★★ 12-11 the FINE key as a button: the tune buttons step a tenth of the step for a few seconds (the web's the same)
-      { id: 'vfo:fine', label: 'FINE tuning (on / off)', category: 'TUNING', kind: 'toggle', available: () => F.fineOffered(),
+      /* ★★ 12-12 a FINE BUTTON (Stuart): learnt as "FINE tuning: on / off" (TOGGLE — press on, press off) or "FINE tuning:
+       *  while held" (HOLD); while it is on the mapped tuning wheel steps a tenth of the step and the step button shows FINE.
+       *  The screen's one FINE state (useFineLatch) — the same as the FINE key, the drum's double tap and SELECT. */
+      { id: 'vfo:fine', label: 'FINE tuning', category: 'TUNING', kind: 'toggle', available: () => F.fineOffered(),
         get: () => (F.fineOn() ? 1 : 0), set: (v) => F.setFine(v >= 0.5), keywords: 'fine slow step tenth' },
       { id: 'freq:entry', label: 'Type a frequency', category: 'TUNING', kind: 'press', press: () => F.onFreqOpen(), keywords: 'keypad entry' },
       { id: 'nav:menu', label: 'Open the menu', category: 'NAVIGATION', kind: 'press', press: () => F.onMenuOpen(), keywords: 'settings' },
@@ -4977,24 +4976,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [stepOpen,  setStepOpen]  = useState(false);
   const stepRef = useRef(step);
   useEffect(() => { stepRef.current = step; }, [step]);
-  /* ★★ 12-11 FINE (the web's main.ts fineArm — koosjooste's request, Stuart's design): the key under the tune keys' glyph makes
-   *  them step a TENTH of the step for FINE_MS after the last fine press; the step itself never changes. SELECT on a pad
-   *  toggles it (the guide is MENU's CONTROLLER GUIDE). */
-  const FINE_MS = 5000;
-  const [fineOn, setFineOn] = useState(false);
-  const fineUntilRef = useRef(0);
-  // ★★ 12-11 fine ENGAGED by use (drum held + slow, stick, wheel, MIDI, Shift): the thump + the step button's FINE label
+  /* ★★ 12-12 FINE — ONE state for the screen (utils/fineBySpeed FineLatch, components/fineIndicator useFineLatch): the key
+   *  under the tune keys' glyph (a tenth of the step until FINE_KEY_MS pass with no fine press — the web's fineArm), a
+   *  DOUBLE TAP on the drum (on while the thumb is on it, DRUM_FINE_LIFT_MS after it lifts), a MIDI FINE button (toggle or
+   *  held) and SELECT on a pad (toggle) all drive it; the step itself never changes. */
+  const { on: fineOn, untilRef: fineUntilRef, run: fineRun } = useFineLatch();
+  // ★★ 12-11 fine for one press (Shift + , . / a MIDI tune:fine wheel): the thump + the step button's FINE label
   const fineInd = useFineIndicator();
-  const fineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** ★★ 12-11 Shift held on the keyboard's , . — fine steps for that press only (no timer; the web's kbFine). */
   const kbFineRef = useRef(false);
-  const fineArm = useCallback((on: boolean) => {
-    fineUntilRef.current = on ? Date.now() + FINE_MS : 0;
-    if (fineTimerRef.current) clearTimeout(fineTimerRef.current);
-    fineTimerRef.current = on ? setTimeout(() => { fineTimerRef.current = null; fineUntilRef.current = 0; setFineOn(false); }, FINE_MS) : null;
-    setFineOn(on);
-  }, []);
-  useEffect(() => () => { if (fineTimerRef.current) clearTimeout(fineTimerRef.current); }, []);
   /* ★★★ beta97 THE SATELLITE VIEW TUNES IN 500 Hz (Stuart, RS-44: "can't manually move the VFO in a linear transponder
    *  window" — the step was still WFM's 100 kHz, so a tap snapped past the signal and out of the passband, ending the lock).
    *  In: 500 Hz, the listener's own step held; a step they choose in the view stands for the rest of the visit; out: theirs
@@ -12168,20 +12158,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   //     multiple of the step rate (7,153,000 — never 7,153,437)
   const vfoPendingHz = useRef(0);
   const vfoVel = useRef({ t: 0, v: 0 }); // EMA thumb speed, px/s
-  /* ★★ 12-11 FINE BY SPEED on the drum — the decision (utils/fineBySpeed DrumFine) and its sensitivity: MENU → CONTROL
-   *  CUSTOMISATION → SLOW DRUM = FINE (AsyncStorage, this device). */
+  /* ★★ 12-12 FINE ON THE DRUM = a DOUBLE TAP (utils/fineBySpeed DrumFine / DrumTouch) — the screen's one FINE state (fineRun).
+   *  The SLOW DRUM = FINE sensitivity went with fine-by-speed on the drum: there is no speed to set any more. */
   const drumFine = useRef(new DrumFine());
-  const [drumFineSens, setDrumFineSensState] = useState<FineSens>(FINE_SENS_DEFAULT);
-  const drumFineSensRef = useRef<FineSens>(FINE_SENS_DEFAULT);
-  useEffect(() => {
-    AsyncStorage.getItem('vibe.drumFine').then((v: string | null) => {
-      const x = parseFineSens(v); drumFineSensRef.current = x; setDrumFineSensState(x);
-    }).catch(() => {});
-  }, []);
-  const onDrumFine = useCallback((v: FineSens) => {
-    drumFineSensRef.current = v; setDrumFineSensState(v);
-    AsyncStorage.setItem('vibe.drumFine', v).catch(() => {});
-  }, []);
 
   /** ★★★ IN DAB, THE DRUM MOVES THE BLOCK. Stuart's brief for this window: "Zoom locked out VFO
    *  moves the block". There is no VFO inside a multiplex — an ensemble is one 1.536 MHz block —
@@ -12220,17 +12199,21 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
 
   const onVfoDelta = useCallback((pxDelta: number, finger?: DrumFinger) => {
-    if (finger?.lift) { fineInd.release(); return; }   // ★★ 12-11 the drum let go: fine (and its label) ends
+    // ★★ 12-12 the thumb on / off the drum: a drum-owned FINE stays on while it is there, ends DRUM_FINE_LIFT_MS after the lift
+    if (finger?.down) { fineRun((l, n) => l.touchDown(n)); return 0; }
+    if (finger?.lift) { fineRun((l, n) => l.lift(n)); return 0; }
     const c = client.current; if (!c) return;
-    /* ★★ 12-11 FINE ON THE HOLD (Stuart, build 628): the drum held FINE_HOLD_MS, not already moving fast → fine engages NOW,
-     *  thumb still or not — the thump, and FINE ↔ the fine step on the step button ("switched, ready"). Nothing tunes; no
-     *  ask-nudge (askLocked, not askGate); not where the drum steps blocks / bands or cannot tune. */
-    if (finger?.hold) {
+    /* ★★ 12-12 A DOUBLE TAP ON THE DRUM TOGGLES FINE (Stuart, iPhone 633: "I keep triggering fine tuning by accident … make
+     *  it a TOGGLE on the drum, maybe a DOUBLE TAP"). On: the thump, the FINE key lights, the step button alternates FINE ↔
+     *  the fine step; latched across lifts. Off again: another double tap (a light tick). Nothing tunes; no ask-nudge
+     *  (askLocked, not askGate); never where the drum steps blocks / bands, cannot tune, or the step has no tenth. */
+    if (finger?.doubleTap) {
+      if (fineUntilRef.current > Date.now()) { fineRun((l) => l.off()); fineOffTick(); return 0; }
       if (scanLockRef.current || askLocked(dialStateRef.current) || dabOnRef.current || ismOnRef.current
-          || spotsBandOnRef.current || noTuneNow(c)) return;
-      const s = stepRef.current;
-      if (drumFine.current.step(0, s >= 10 ? finger : undefined, drumFineSensRef.current).fine) fineInd.engage();
-      return 0;
+          || spotsBandOnRef.current || noTuneNow(c) || !(stepRef.current >= 10)) return 0;
+      fineThump();
+      fineRun((l, n) => l.drumOn(n));
+      return 1;   // ★ 1 = FINE turned ON: DrumWheel flashes the drum
     }
     if (askGate()) return;              // ★★ ask before tuning — see askGate
     if (dabDrumStep(pxDelta)) return;   // ★ see dabDrumStep — the block IS the tuning
@@ -12242,17 +12225,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (noTuneNow(c)) return;
     markMove();
     const s = stepRef.current;
-    /* ★★ 12-11 FINE BY SPEED (Stuart: "holding a finger on the drum and very slowly moving it is the fine tune"): the
-     *  finger crept along → a TENTH of the step, on the fine grid (the FINE key's step, onVfoStep), one per FINE detent
-     *  (fineBySpeed.FINE_DETENT_PX, 4 dp — a lean of the thumb; ~10 in one slow drag. Was the 22 dp normal detent, so a
-     *  thumb's reach gave one fine click — build 625); a normal drag or a flick's coast → the step, unchanged. Decided
-     *  per batch from the finger's recent speed, with hysteresis (utils/fineBySpeed DrumFine). The return value = the
-     *  fine clicks, so DrumWheel ticks a haptic for each. DAB / ISM / BAND never get here (dabDrumStep), and a step
-     *  under 10 Hz has no tenth worth stepping. */
-    const df = drumFine.current.step(pxDelta, s >= 10 ? finger : undefined, drumFineSensRef.current);
+    /* ★★ 12-12 FINE ON (a double tap, or the FINE key): a finger on the drum steps a TENTH of the step, on the fine grid
+     *  (the FINE key's step, onVfoStep), one per FINE detent (fineBySpeed.FINE_DETENT_PX, 4 dp — a lean of the thumb; ~10 in
+     *  one slow drag). A SUSTAINED fast spin ends FINE (df.exit) and that spin tunes at the step; a reversal never does.
+     *  FINE stays on while the thumb is on the drum. The return value = the fine clicks (DrumWheel ticks each). A flick's coast
+     *  is never fine. DAB / ISM / BAND never get here (dabDrumStep). */
+    const df = drumFine.current.step(pxDelta, s >= 10 ? finger : undefined, fineUntilRef.current > Date.now());
+    if (df.exit) fineRun((l) => l.off());
     if (df.switched) vfoPendingHz.current = 0;   // ★ a part-built step is dropped, never paid out at the other size
-    if (df.fine) fineInd.engage();               // ★★ the thump on entering, the FINE label until the lift
-    else if (finger) fineInd.release();          //    a held drum moving at speed: the step again
     if (df.fine) {
       const fs = s / 10;
       const n = df.clicks;
@@ -12296,7 +12276,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     c.tune(newHz);
     keepVfoAtEdge(newHz);          // same edge-follow as the keys — one behaviour
     setStatus((prev: SDRStatus) => ({ ...prev, frequency: newHz }));
-  }, [keepVfoAtEdge, dabDrumStep, stepTarget, fineInd.engage, fineInd.release]);
+  }, [keepVfoAtEdge, dabDrumStep, stepTarget, fineRun]);
 
   // ── BW drum ───────────────────────────────────────────────────────────────
 
@@ -12455,7 +12435,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const keyOn = fineUntilRef.current > Date.now();
     const fine = (keyOn || kbFineRef.current) && s0 >= 10;   // ★★ 12-11 FINE: a tenth of the step, on its own grid
     const s = fine ? s0 / 10 : s0;
-    if (fine && keyOn) fineArm(true);   // each press keeps the KEY's FINE on (Shift alone never arms it)
+    if (fine && keyOn) fineRun((l, n) => l.keep(n));   // each press keeps the KEY's FINE on (Shift alone never arms it)
     // ★★ 12-11 fine by a stick / wheel / MIDI / Shift: the thump on entering, the FINE label while the fine steps keep coming
     else if (fine) fineInd.engage(FINE_PULSE_HOLD_MS);
     else fineInd.release();
@@ -12487,18 +12467,34 @@ export default function SDRScreen({ route, navigation }: Props) {
       // Trailing send — the last step of a sweep must always reach the radio.
       st.timer = setTimeout(flush, SWEEP_SEND_MS - (now - st.sentAt));
     }
-  }, [markMove, stepTarget, fineArm, fineInd.engage, fineInd.release]);
+  }, [markMove, stepTarget, fineRun, fineInd.engage, fineInd.release]);
   /** ★★ 12-11 FINE is offered only where the tune keys step a FREQUENCY (not DAB / ISM / BAND hops) and a tenth of the step is
    *  worth stepping (≥ 10 Hz) — no key that does nothing. */
   const fineOffered = step >= 10 && !dabOn && !ismOn && !spotsBandOn && !adsbOn && !aisOn;   // ★★ 12-12 + ADS-B / AIS, as the web's fineOffered
-  const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineArm(!(fineUntilRef.current > Date.now())) }), [fineOn, fineArm]);
-  useEffect(() => { if (!fineOffered && fineUntilRef.current) fineArm(false); }, [fineOffered, fineArm]);
+  const fineKey = useMemo(() => ({ on: fineOn, onPress: () => fineRun((l, n) => l.key(n)) }), [fineOn, fineRun]);
+  useEffect(() => { if (!fineOffered && fineUntilRef.current) fineRun((l) => l.off()); }, [fineOffered, fineRun]);
+  /* ★★ 12-12 FINE ENDS when the listener moves on (Stuart's list for the drum's double-tap FINE): a new STEP (the step
+   *  button), or a jump of the dial that no fine step made — a bookmark, a spot, a typed frequency, a band (more than two
+   *  steps in one go; fine steps and the keys move a tenth or a step at a time). Leaving the screen drops it with the screen. */
+  const fineStepSeen = useRef(step);
+  useEffect(() => {
+    if (fineStepSeen.current === step) return;
+    fineStepSeen.current = step;
+    if (fineUntilRef.current) fineRun((l) => l.off());
+  }, [step, fineRun]);
+  const fineFreqSeen = useRef(status.frequency);
+  useEffect(() => {
+    const f = status.frequency, was = fineFreqSeen.current;
+    fineFreqSeen.current = f;
+    if (fineUntilRef.current > Date.now() && Math.abs(f - was) > 2 * Math.max(10, stepRef.current)) fineRun((l) => l.off());
+  }, [status.frequency, fineRun]);
   // ★★ 12-11 SELECT on a pad = FINE (hardwareKeys addPadFineListener — an open guide still closes on it)
   const fineOfferedRef = useRef(fineOffered); fineOfferedRef.current = fineOffered;
   useEffect(() => {
-    const l = addPadFineListener(() => { if (fineOfferedRef.current) fineArm(!(fineUntilRef.current > Date.now())); });
+    // ★★ 12-12 a TOGGLE: on until SELECT again (no key timer — a pad has no other way to say it is done)
+    const l = addPadFineListener(() => { if (navigation.isFocused() && fineOfferedRef.current) fineRun((x, n) => x.latch(!x.on(n))); });
     return () => l.remove();
-  }, [fineArm]);
+  }, [fineRun]);
   // ★ A TAP must move a WHOLE LADDER RUNG. The server snaps binBandwidth to a ladder,
   // so a fractional request is snapped straight back and nothing happens — the symptom
   // was a single tap making the waterfall lurch and return, with only a double tap
@@ -17073,7 +17069,8 @@ export default function SDRScreen({ route, navigation }: Props) {
                      abOn: () => !!abClient()?.abInfo?.()?.on,
                      // ★★ 12-11 FINE on a controller BUTTON (Stuart: "a midi controller without rotary encoders")
                      fineOffered: () => fineOfferedRef.current, fineOn: () => fineUntilRef.current > Date.now(),
-                     setFine: (on) => { if (fineOfferedRef.current) fineArm(on); },
+                     // ★★ 12-12 a MIDI FINE button: on / off (toggle), or on at the press, off at the release (held)
+                     setFine: (on) => { if (fineOfferedRef.current || !on) fineRun((l) => l.latch(on)); },
                      status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
                      sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
                      nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
@@ -17260,7 +17257,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     { id: 'mode', title: 'Demodulators & decoders',
       body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. At the foot, EXPORT FOR ANALYSIS beside SIGNAL ID WIKI records a minute of the signal you are on, with a picture of the view and your settings, in a .zip to give an AI assistant \u2014 on a VibeServer a clean copy from before noise reduction and the notches; elsewhere it says to turn them off first. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
       target: tourRef('modeBtn') },    { id: 'drum', title: 'Tune with the VFO drum',
-      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. Hold your finger still on the drum for a moment and fine tuning switches on (a firmer thump, and the step button flashes FINE); then lean or roll it slowly: each small click steps a tenth of the step (50 Hz on 500 Hz), about ten of them in one slow drag, both ways, until you lift or spin it fast — how slow counts is SLOW DRUM = FINE in the settings cog, CONTROLS, CONTROL CUSTOMISATION. With the buttons, FINE under the symbol between them steps a tenth until a few seconds pass with no tuning — SELECT on a game controller does the same. Whenever fine tuning is on, the step button flashes FINE and the fine step (FINE, 50Hz). In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
+      body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. Double-tap the drum for fine tuning (a firmer thump, and the drum flashes): each small click of the drum then steps a tenth of the step (50 Hz on 500 Hz), about ten of them in one slow drag, both ways. It stays on while your thumb is on the drum, even resting, and goes back to the full step a few seconds after you lift it; double-tap again, or spin the drum fast, to end it sooner. With the buttons, FINE under the symbol between them steps a tenth until a few seconds pass with no tuning. SELECT on a game controller turns fine tuning on and off, and a MIDI controller can have a FINE button (CONTROLLERS, MAP A CONTROL: on / off, or while held). Whenever fine tuning is on, the step button flashes FINE and the fine step (FINE, 50Hz). In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
       target: tourRef('vfoDrum') },
     // ★ VFO A/B is NOT in this sheet any more — it moved to the frequency card (the 'freq' card above says so).
     { id: 'step', title: 'Step rate',
@@ -17331,7 +17328,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
     { id: 'keys', title: 'A keyboard or controller drives it all',
-      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT turns FINE tuning on and off (the left stick turned slowly steps fine by itself), holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
+      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT turns FINE tuning on and off, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
       target: tourRef('menuBtn'), illustration: keysMock },
     // ★★ v5, not v4: the two steps above are new in V10 and describe things that
     //    already shipped invisibly. Bumping the key re-runs the tour ONCE for
@@ -19813,7 +19810,6 @@ export default function SDRScreen({ route, navigation }: Props) {
         wfSpeedNums={speedNumbers(linkMode === 'lowData' && dataOk ? Math.min(DATA_FLOOR_FPS, wfNativeFps) : wfNativeFps)}
         smoothTune={smoothTune}         onSmoothTune={onSmoothTune}
         drumMode={drumMode}             onDrumMode={onDrumMode}
-        drumFine={drumFineSens}         onDrumFine={onDrumFine}
         mediaSkip={mediaSkip}           onMediaSkip={onMediaSkip}
         hapticsEnabled={hapticsEnabled} onHaptics={onHaptics}
           vfoKeys={vfoKeys}
