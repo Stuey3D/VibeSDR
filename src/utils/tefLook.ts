@@ -5,7 +5,8 @@
  *
  * ★★★ NEVER THE SERVER'S. A server owner never dictates how this screen looks (feedback_tef_view_is_users_choice) — saved on
  *     THIS DEVICE (AsyncStorage, one choice for every server: the app's settings travel with the app, no portable store).
- * ★ Unset (null) = the screen's own look, exactly as before: the faceplate's display colour, the bars' blue, the needle red.
+ * ★ Unset (null) = the screen's own look, exactly as before: the faceplate's display colour, the bars' blue, the needle red
+ *   (TEF_NEEDLE_DEFAULT).
  * ★ AGENTS.md — no dead controls: `lookRows` says which rows a screen draws. An FM-DX server has no DX Log, so no band bars
  *   and no DX catches: those rows are not offered there.
  * Pure (no React Native) — scripts/test_tef_look.ts.
@@ -15,6 +16,9 @@ export type TefBarMode = '' | 'pal' | 'snr';
 export type TefDxShow = 'both' | 'local' | 'dx';
 
 export interface TefLook {
+  /** ★★ 12-12 the VFO: the dial's needle, its IF panels and the tuned station's box (null = the dial's own red) — the web's
+   *  NEEDLE COLOUR (vfoColor) over the DIAL COLOUR row (Stuart: "also the VFO colour is missing here") */
+  needle: string | null;
   /** the dial's scale, ticks, MHz figures and band label */
   dial: string | null;
   /** station names on the dial (locals on a TEF) */
@@ -38,11 +42,13 @@ export interface TefLook {
 export const TEF_LOOK_KEY = 'lsv_tef_look_v1';
 /** The 12-08 bar-colour key (r,g,b) — read once into `bar` so nobody loses the colour they picked. */
 export const TEF_LOOK_LEGACY_BAR_KEY = 'lsv_tef_bar_rgb';
+/** The dial's own needle red (FmdxDial's RED_RGB 245,50,30) — what an unset VFO NEEDLE COLOUR draws. */
+export const TEF_NEEDLE_DEFAULT = '#f5321e';
 /** The web's TEF_BAR_DEFAULT. */
 export const TEF_BAR_DEFAULT = '#3a9fd8';
 
 export const TEF_LOOK_DEFAULT: TefLook = {
-  dial: null, stn: null, dx: null, bar: null, barMode: '', ps: null, np: null, rt: null, dxShow: 'both',
+  needle: null, dial: null, stn: null, dx: null, bar: null, barMode: '', ps: null, np: null, rt: null, dxShow: 'both',
 };
 
 /** The colours offered — a swatch row, as the app has no colour picker. The web's defaults are among them. */
@@ -61,7 +67,7 @@ export function parseTefLook(json: string | null | undefined, legacyBarRgb?: str
   let o: Record<string, unknown> = {};
   try { const p = json ? JSON.parse(json) : null; if (p && typeof p === 'object') o = p as Record<string, unknown>; } catch { /* default */ }
   const look: TefLook = {
-    dial: hexOr(o.dial), stn: hexOr(o.stn), dx: hexOr(o.dx), bar: hexOr(o.bar),
+    needle: hexOr(o.needle), dial: hexOr(o.dial), stn: hexOr(o.stn), dx: hexOr(o.dx), bar: hexOr(o.bar),
     barMode: o.barMode === 'pal' || o.barMode === 'snr' ? o.barMode : '',
     ps: hexOr(o.ps), np: hexOr(o.np), rt: hexOr(o.rt),
     dxShow: o.dxShow === 'local' || o.dxShow === 'dx' ? o.dxShow : 'both',
@@ -86,19 +92,19 @@ export function hexToRgb(hex: string | null | undefined): [number, number, numbe
   return s ? (s.split(',').map(Number) as [number, number, number]) : null;
 }
 
-export type TefLookRow = 'dial' | 'stn' | 'dx' | 'bar' | 'ps' | 'np' | 'rt';
+export type TefLookRow = 'needle' | 'dial' | 'stn' | 'dx' | 'bar' | 'ps' | 'np' | 'rt';
 /** The rows this screen draws (AGENTS.md: a row that changes nothing is not offered).
  *  @p bars — a band snapshot exists (a VibeServer TEF with a DX Log); @p dx — the DX Log tags catches; @p rds — the
  *  Advanced RDS block shows station name / now-playing / stats rows (every FM screen). */
 export function lookRows(o: { bars: boolean; dx: boolean; rds: boolean }): TefLookRow[] {
-  const r: TefLookRow[] = ['dial', 'stn'];
+  const r: TefLookRow[] = ['needle', 'dial', 'stn'];
   if (o.dx) r.push('dx');
   if (o.bars) r.push('bar');
   if (o.rds) r.push('ps', 'np', 'rt');
   return r;
 }
 export const TEF_LOOK_LABEL: Record<TefLookRow, string> = {
-  dial: 'DIAL COLOUR', stn: 'LOCAL STATIONS COLOUR', dx: 'DX STATIONS COLOUR', bar: 'BAND BARS COLOUR',
+  needle: 'VFO NEEDLE COLOUR', dial: 'DIAL COLOUR', stn: 'LOCAL STATIONS COLOUR', dx: 'DX STATIONS COLOUR', bar: 'BAND BARS COLOUR',
   ps: 'STATION NAME COLOUR', np: 'NOW PLAYING COLOUR', rt: 'RDS STATS COLOUR',
 };
 /** On a screen with no DX Log every name is just a station — the row says so (no "local" with nothing to contrast). */

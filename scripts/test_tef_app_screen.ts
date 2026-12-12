@@ -31,12 +31,28 @@ const ok = (name: string, cond: boolean, extra = '') => {
   ok('look: a saved look wins over the old key', parseTefLook('{}', '214,90,176').bar === null);
   ok('rgb str', hexToRgbStr('#3a9fd8') === '58,159,216' && hexToRgbStr('nope') === null);
   // ★ AGENTS.md: rows that change nothing are not offered
-  ok('rows: TEF with a DX Log', lookRows({ bars: true, dx: true, rds: true }).join() === 'dial,stn,dx,bar,ps,np,rt');
-  ok('rows: FM-DX = no bars, no DX', lookRows({ bars: false, dx: false, rds: true }).join() === 'dial,stn,ps,np,rt');
+  ok('rows: TEF with a DX Log', lookRows({ bars: true, dx: true, rds: true }).join() === 'needle,dial,stn,dx,bar,ps,np,rt');
+  ok('rows: FM-DX = no bars, no DX', lookRows({ bars: false, dx: false, rds: true }).join() === 'needle,dial,stn,ps,np,rt');
   ok('label: no DX Log = plain station names', lookLabel('stn', false) === 'STATION NAMES COLOUR' && lookLabel('stn', true) === 'LOCAL STATIONS COLOUR');
   ok('bars: single colour', barColour('', 40, 0.5, 0, [1, 2, 3], null).join() === '1,2,3');
   ok('bars: SNR red at the floor', barColour('snr', 10, 0.1, 10, [1, 2, 3], null)[0] === 230);
   ok('bars: SNR green well over it', barColour('snr', 50, 0.7, 10, [1, 2, 3], null)[1] === 230);
+  // ★★ 12-12 VFO NEEDLE COLOUR (the web's vfoColor row over DIAL COLOUR — Stuart: "also the VFO colour is missing here")
+  ok('needle: kept, unset by default, reset by ALL COLOURS TO DEFAULT', parseTefLook('{"needle":"#36C9C6"}').needle === '#36c9c6'
+    && TEF_LOOK_DEFAULT.needle === null);
+  { const sheet = readFileSync(new URL('../src/components/TefLookSheet.tsx', import.meta.url), 'utf8');
+    const scr = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
+    const dial = readFileSync(new URL('../src/components/FmdxDial.tsx', import.meta.url), 'utf8');
+    ok('needle: both dials draw it', (scr.match(/needleRgb=\{lookRgb\(look\.needle\)\}/g) ?? []).length === 2
+      && /const vfoRgb = needleRgb \?\? RED_RGB;/.test(dial) && !/rgba\(\$\{RED_RGB\}/.test(dial));
+    // ★★ 12-12 the header row went: DRUMS / KEYS and the tour live in the cog's MENU, the name + ♥ in the SERVERS chip
+    ok('header: no header row on the TEF screen', !/styles\.header\b/.test(scr) && !/fmdxTourBtn/.test(scr));
+    ok('menu: TUNE WITH drums / keys', /TUNE WITH/.test(sheet) && /onToggleKeys=\{toggleKeys\}/.test(scr));
+    ok('menu: REPLAY THE TOUR (closes the sheet, then the tour)', /REPLAY THE TOUR/.test(sheet)
+      && /setLookOpen\(false\); setTimeout\(\(\) => tunerTour\.restart\(\)/.test(scr));
+    ok('menu: pad-navigable (usePanelNav)', /usePanelNav\(visible/.test(sheet) && /NavCtx\.Provider/.test(sheet));
+    ok('dial: sized without the reclaimed header (it goes below the dial)', /fmdxLayout\(\s*scrollBox\.w - padL - padR,\s*sizeH - 14/.test(scr));
+    ok('listeners: the SHARED TUNER banner on both kinds (no vt gate)', /sharedDial=\{st && st\.users > 0 && !paused/.test(scr)); }
   ok('bars: floor = 10th percentile', barFloor([50, 1, 2, 3, 4, 5, 6, 7, 8, 9]) === 2);
 }
 

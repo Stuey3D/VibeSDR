@@ -67,7 +67,7 @@ const BASELINE: Record<string, number> = {
   'src/components/MenuSheet.tsx': 9,            // sideways selector nudges, sub-page back row, drop-downs (SHOULD)
   'src/components/RecordingsOverlay.tsx': 5,    // share / delete / seek (SHOULD)
   'src/screens/SDRScreen.tsx': 2,               // owner notice + its ✕ (NICE)
-  'src/screens/TunerScreen.tsx': 8,             // ♥, KEYS/DRUMS, PAUSED, band and AF chips (SHOULD)
+  'src/screens/TunerScreen.tsx': 9,             // PAUSED, band and AF chips, RDS tab, demod rows (SHOULD); 12-12 the header's ♥ + KEYS went (11 → 9: ♥ to the SERVERS chip, KEYS to the MENU, both registered there)
 };
 
 console.log('test_nav_coverage');

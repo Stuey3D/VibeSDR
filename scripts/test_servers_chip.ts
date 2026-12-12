@@ -112,6 +112,12 @@ ok(SERVERS_CHIP_INTRO_MS === 5000, 'arrival: 5 s a phase, 10 s in all (Stuart 12
 const hook = (await import('node:fs')).readFileSync(new URL('../src/components/useServersChipAutoTuck.ts', import.meta.url), 'utf8');
 ok(/if \(open\) \{[^}]*setBreathe\(false\)/.test(hook), 'arrival: a tap on the chip (its menu opens) ends the breath at once');
 const chipSrc = (await import('node:fs')).readFileSync(new URL('../src/components/ServersChip.tsx', import.meta.url), 'utf8');
+// ★★ 12-12 the server's name heads the menu, everywhere the chip is (Stuart: it compensates for the Duo hiding the in-spectrum
+//    name) — TEXT, not a key: not in the keyboard rows, two lines at most
+{ const m = /\{!!serverName && \(\s*<View style=\{styles\.nameHead\} accessibilityRole="header">[\s\S]*?numberOfLines=\{2\}/.exec(chipSrc);
+  ok(!!m, 'name: the menu opens with the server\'s name, wrapping to two lines');
+  ok(chipSrc.indexOf('styles.nameHead') < chipSrc.indexOf('Back to server list</Text>'), 'name: above ‹ Back to server list');
+  ok(!/add\('name'/.test(chipSrc), 'name: not a keyboard / pad stop'); }
 ok(/breathe && !expanded && !rmOn/.test(chipSrc), 'arrival: no pulse with Reduce Motion, none while the menu is open');
 ok(/breathing && \(\s*<Animated\.View pointerEvents="none"/.test(chipSrc), 'arrival: the glow takes no touches');
 // ★★ 12-11 Reduce Motion: lit in a contrasting bright colour instead of breathing

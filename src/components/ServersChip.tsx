@@ -102,7 +102,7 @@ const BACKING      = 'rgba(14,10,4,0.82)';   // legible over live green trace…
 const SCRIM        = 'rgba(4,3,1,0.9)';       // …softened by the watchOS-style scrim
 
 export default function ServersChip({
-  top, left, isFavourite, isDefault,
+  top, left, serverName, isFavourite, isDefault,
   onBack, onToggleFavourite, onSetDefault, canFavourite = true, anchorRef, onRefresh,
   onListenSecond, closesVfoB = false, otherName, onStopOther,
   openToken = 0,
@@ -308,6 +308,18 @@ export default function ServersChip({
         ) : (
           // ── Expanded dropdown ───────────────────────────────────────────────
           <View style={[styles.menu, { borderColor: border }]}>
+            {/* ★★ 12-12 THE SERVER'S NAME, as the menu's heading (Stuart: "the server name at the top can be a header in the
+                servers chip, and that can also apply everywhere else too as it would then compensate for the in spectrum
+                Server Name having to be hidden on the Duo"). The TEF screens lost their header row the same day, so this is
+                where their name lives. TEXT, not a key: no nav stop (rows/at above list only the keys), wraps to two lines. */}
+            {!!serverName && (
+              <View style={styles.nameHead} accessibilityRole="header">
+                <Text style={[styles.nameText, { color: pt.ink.textDim, fontFamily: font }]} numberOfLines={2} ellipsizeMode="tail">
+                  {serverName}
+                </Text>
+              </View>
+            )}
+            {!!serverName && <View style={[styles.sep, { backgroundColor: sep }]} />}
             {/* Header = the exit, at the chip's x-anchor (tap-tap same spot) */}
             <Pressable onPress={onHeader} style={[styles.row, rowFocus(0)]}
               accessibilityRole="button" accessibilityLabel="Back to server list">
@@ -485,6 +497,9 @@ const styles = StyleSheet.create({
   rowCol:    { flexShrink: 1, maxWidth: 236 },
   rowSub:    { fontSize: 12.5, lineHeight: 16, letterSpacing: 0.2, opacity: 0.72, marginTop: 2 },
   sep:       { height: StyleSheet.hairlineWidth, marginHorizontal: 8, marginVertical: 1 },
+  // ★★ 12-12 the server's name heading the menu — capped at the rows' width so a long name wraps instead of widening it
+  nameHead:  { paddingTop: 8, paddingBottom: 7, paddingHorizontal: 13, maxWidth: 262 },
+  nameText:  { fontSize: 13, fontWeight: '700', letterSpacing: 0.6 },
   collapse:  { alignItems: 'center', paddingTop: 5, paddingBottom: 7 },
   grab:      { width: 34, height: 3, borderRadius: 2, marginBottom: 1 },
   collapseChevron: { fontSize: 15, marginTop: -3 },

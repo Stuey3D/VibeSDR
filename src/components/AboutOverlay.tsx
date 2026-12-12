@@ -50,6 +50,11 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 12-12 tef-header (app only): TunerScreen's header row removed; DRUMS / KEYS + the tour → the cog's MENU (TefLookSheet:
+  //    TUNE WITH at its top, REPLAY THE TOUR at its foot), VFO NEEDLE COLOUR leads its colours; the server's name heads the
+  //    SERVERS chip's menu on EVERY screen (ServersChip — the waterfall screen too, Stuart-approved), ♥ was already there; the
+  //    listener count is the deck's SHARED TUNER banner on both TEF kinds. Every place named here checked against the code.
+  { v: 'V12 (experimental)', detail: 'MORE ROOM ON THE TEF AND FM-DX SCREENS. The row across the top is gone, and the room it took goes to the station card under the dial, so there is less to scroll; the dial and the analyser stay the size they were. What it held has moved: the server\u2019s name now heads the SERVERS button\u2019s menu (on every screen, the waterfall screen too, so it can be seen on an iPhone Duo where the name over the spectrum is hidden), the heart to favourite the server is in that menu as before, the number listening is in the SHARED TUNER banner on the controls (YOU+1), and DRUMS or KEYS and the tour are in the MENU (the cog): TUNE WITH at its top, REPLAY THE TOUR at its foot. The MENU also gains VFO NEEDLE COLOUR, the colour of the needle and the tuned station\u2019s box on the dial, as on the web page.' },
   // ★★★ 12-11 tef-dxlog: the DX Log's SEARCH (dxMatches / ?q=, web + app), the TEF hump rule (tef_hump.h) and the weak
   //    path's floor no longer learnt from the DP-666's lone low readings. Where: the search box sits under the sort keys in
   //    the DX LOG (web panel + DxLogOverlay) — checked against both.

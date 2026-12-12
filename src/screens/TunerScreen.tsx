@@ -83,7 +83,7 @@ import { galleryOffer } from '../services/galleryOffer';
 import { withReadAuth } from '../services/vibeAuth';
 import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefLiveEma, type TefBand } from '../utils/tefBand';
 import { tefDialList, tefDxStatusText, type TefDxEntry } from '../utils/tefDial';
-import { TEF_LOOK_KEY, TEF_LOOK_LEGACY_BAR_KEY, TEF_LOOK_DEFAULT, TEF_BAR_DEFAULT, parseTefLook, serialiseTefLook, hexToRgbStr, type TefLook, type TefDxShow } from '../utils/tefLook';
+import { TEF_LOOK_KEY, TEF_LOOK_LEGACY_BAR_KEY, TEF_LOOK_DEFAULT, TEF_BAR_DEFAULT, TEF_NEEDLE_DEFAULT, parseTefLook, serialiseTefLook, hexToRgbStr, type TefLook, type TefDxShow } from '../utils/tefLook';
 import { dialHeightFor } from '../utils/tefDialLayout';
 import { FmdxSnrAverager, snrWorthSending } from '../utils/fmdxNr';
 import type { DialItem } from '../utils/tefDialLayout';
@@ -150,6 +150,8 @@ const extKeyFor = (base: string) => `fmdx_ext:${base}`;
 /** ★★ Storage key for the AM range this server has been SEEN on (utils/fmdxBands.ts rule 2 — discussion #80). */
 const amKeyFor = (base: string) => `fmdx_am:${base}`;
 /** Narrowest dial zoom per band: FM's 2 MHz as ever; ~7 MW channels; 200 kHz of SW. */
+/** ★★ 12-12 the header row this screen had until 12-12 (46 pt) — see sizeH. */
+const HEADER_RECLAIMED = 46;
 const MIN_SPAN: Record<FmdxBand, number> = { fm: 2_000_000, mw: 60_000, sw: 200_000 };
 /** Best country for flag/logo: transmitter ITU (reliable) → RDS country_iso
  *  (only if a real code, not 'UN'/blank). Returns ISO alpha-2 or ''. */
@@ -560,11 +562,11 @@ export default function TunerScreen({ route, navigation }: Props) {
     AsyncStorage.getItem('lsv_vfo_keys').then((v: string | null) => { if (v === '1') setVfoKeys(true); }).catch(() => {});
     AsyncStorage.getItem('lsv_zoom_keys').then((v: string | null) => { if (v === '1') setZoomKeys(true); }).catch(() => {});
   }, []);
-  /** Drums ↔ keys, from the header — this screen has no MenuSheet (its menu slot
-   *  is Back), so without this the setting is readable here and not changeable.
+  /** Drums ↔ keys, from the MENU (the cog — TefLookSheet's TUNE WITH row; the header's button until 12-12). This screen has
+   *  no MenuSheet, so without this the setting is readable here and not changeable.
    *
    *  ★ It moves BOTH controls together, where SDRScreen's menu keeps them
-   *  independent ("VFO keys + zoom drum" is a real combination). One header
+   *  independent ("VFO keys + zoom drum" is a real combination). One
    *  button cannot express two settings, and on a screen whose "zoom" is just the
    *  dial's span, moving them as a pair is what the button plainly says it does.
    *  The mixed combination is still reachable from the SDR screen's menu. */
@@ -1064,7 +1066,7 @@ export default function TunerScreen({ route, navigation }: Props) {
 
   // ── Favourite this instance ────────────────────────────────────────────────
   //    The SDR screen offers this from its menu sheet; FM-DX has no menu, so the
-  //    heart lives in the header — otherwise a good receiver you found mid-session
+  //    heart lives in the SERVERS chip's menu (the header until 12-12) — otherwise a good receiver you found mid-session
   //    can only be favourited by going back and hunting for it in the picker.
   //
   //    serverType MUST be 'fmdx'. FM-DX isn't sniffable by detectServerType, and the
@@ -1620,7 +1622,7 @@ export default function TunerScreen({ route, navigation }: Props) {
    *  (SDRScreen, utils/duoGeometry.ts), for a screen that keeps its safe-area insets (no spectrum to run full bleed).
    *  What the system draws over this window (the camera, the clock + Wi-Fi pill) and the hinge come from UIKit
    *  (useReservedRegions) — empty on every other device and OS, so nothing below moves anywhere else.
-   *   · the header and the cards' columns stop short of a camera / pill rect over their rows (rowClearance);
+   *   · the content's top and the cards' columns stop short of a camera / pill rect over their rows (rowClearance);
    *   · the deck LIFTS as a block above a camera that falls on it (deckClearance), and in folded landscape sits half
    *     the home-indicator inset + 4 from the bottom, as on the receiver screen;
    *   · on the folded front screen in portrait the deck has the REACH key (SHRINK / EXPAND, remembered per device —
@@ -1655,9 +1657,10 @@ export default function TunerScreen({ route, navigation }: Props) {
   useEffect(() => { setHalfDeckK(1); }, [tabletop, winW, winH, halfTop]);
   const halfDeckWin = useMemo(() => (tabletop && halfDeckK < 1
     ? { W: winW, H: Math.max(winW, Math.round(winH * halfDeckK)) } : null), [tabletop, halfDeckK, winW, winH]);
-  /** The header's rows, clear of a pill / camera over them (insets.top is where the SafeAreaView starts it). */
-  const headerClear = rowClearance(reserved, insets.top, 46, winW, winH);
-  const headerBottom = insets.top + headerClear.top + 46;
+  /** ★★ 12-12 the content's top (no header row since 12-12): the scroll starts below a full-width pill / camera band over
+   *  its first rows (insets.top is where the SafeAreaView starts it); a corner one is stepped round by cardsClear. */
+  const topClear = rowClearance(reserved, insets.top, 46, winW, winH);
+  const headerBottom = insets.top + topClear.top;
   /** The cards' columns: clear of a corner rect anywhere over the scrolling area (it scrolls under the whole height). */
   const scrollEndY = tabletop ? tableFold!.y - 8 : (deckY != null && deckY > 0 ? deckY : winH);
   const cardsClear = rowClearance(reserved, headerBottom, Math.max(0, scrollEndY - headerBottom), winW, winH);
@@ -1936,7 +1939,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   /* ★★ THE FM-DX TUNER TOUR (Stuart, 2026-11-16: every screen gets one). Short overviews in the SDR tour's style —
    *  what the control is and what is in it, no manuals. AGENTS.md: every sentence was checked against THIS screen,
    *  not the waterfall screen's — here the cog is the MENU of this screen's own colours (TefLookSheet — 12-10; it was
-   *  a Back key until then) and ‹ Back is the SERVERS chip under the dial, the frequency card HAS bookmarks and search
+   *  a Back key until then; since 12-12 it also holds TUNE WITH drums / keys and REPLAY THE TOUR, the old header's two
+   *  buttons — there is NO header row any more: the name and ♥ are in the SERVERS chip's menu, the listener count is the
+   *  deck's SHARED TUNER banner) and ‹ Back is the SERVERS chip under the dial, the frequency card HAS bookmarks and search
    *  since b102 (FreqModal's BOOKMARKS tab, device-only: no save to the server — discussion #80), the FM · MW · SW keys
    *  under the dial appear only on a server known to do AM (utils/fmdxBands.ts), the speaker opens the AUDIO sheet
    *  (record, recordings, NR + Adaptive on every server — 12-10; the Electric Notch on a VibeServer TEF) and the mode
@@ -1967,7 +1972,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('modeBtn') },
     { id: 'drum', title: 'Tune with the drum',
       // ★★ 12-11 fine by speed: onVfoDelta's fine path (tunerFineStep), its row in the MENU (TefLookSheet SLOW DRUM = FINE)
-      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Hold your finger on the drum, then lean or roll it slowly: each small click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), and the step button flashes FINE and that step while it does — how slow counts is SLOW DRUM = FINE in the menu. The DRUMS / KEYS button at the top swaps the drum for tap keys and back.',
+      body: 'Spin the drum to tune up and down by the step shown on the step button; tap that button to change the step. Hold your finger on the drum, then lean or roll it slowly: each small click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW), and the step button flashes FINE and that step while it does — how slow counts is SLOW DRUM = FINE in the menu. TUNE WITH at the top of the menu swaps the drum for tap keys and back.',
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt
@@ -1979,11 +1984,11 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('chatBtn') },
     { id: 'menu', title: 'Your display',
       body: dxLogAvail
-        ? 'This is the menu: your own colours for this screen. Choose colours for the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.'
-        : 'This is the menu: your own colours for this screen. Choose colours for the dial, the station names and the RDS readout. While the drum tunes, SLOW DRUM = FINE is here too. They are kept on this device.',
+        ? 'This is the menu. TUNE WITH chooses the tuning drum or tap keys, and while the drum tunes SLOW DRUM = FINE is under it. Then your own colours for this screen: the VFO needle, the dial, local and distant station names, the band bars and how they are coloured, and the RDS readout. They are kept on this device. REPLAY THE TOUR at the bottom runs this tour again.'
+        : 'This is the menu. TUNE WITH chooses the tuning drum or tap keys, and while the drum tunes SLOW DRUM = FINE is under it. Then your own colours for this screen: the VFO needle, the dial, the station names and the RDS readout. They are kept on this device. REPLAY THE TOUR at the bottom runs this tour again.',
       target: tourRef('menuBtn') },
     { id: 'servers', title: 'Back to the servers',
-      body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. When the screen opens it glows in a bright colour for a few seconds so you can spot it, then tucks into a small tab at the edge of the screen; tap the tab to open it. The heart at the top favourites this server, and the ? up there replays this tour.',
+      body: 'The SERVERS button under the dial takes you back to the server list, and, where it can, lets you listen to a second server alongside this one. When the screen opens it glows in a bright colour for a few seconds so you can spot it, then tucks into a small tab at the edge of the screen; tap the tab to open it. Its menu starts with this server’s name, and its heart favourites the server.',
       target: tourRef('serversChip'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
   ], { storageKey: 'lsv_tour_fmdx_v2' });
@@ -2023,17 +2028,22 @@ export default function TunerScreen({ route, navigation }: Props) {
   const rdsOneLine = winW > 0 && winW <= 640;
   /** what the floating deck + strip take from the scrolling view's own height (rdsFill: the view already ends above them) */
   const reserveIn = rdsFill ? 0 : deckReserve;
+  /** ★★ 12-12 THE HEADER ROW'S HEIGHT GOES TO WHAT IS UNDER THE DIAL, NOT TO THE DIAL (Stuart: "with that header removed the
+   *  dial can stay nice and big but we gain a little space to prevent scrolling"). The dial, the analyser and the card's
+   *  scale are sized from the view as it was WITH the 46 pt header row (sizeH); the RDS block (rdsFill's flexGrow) and the
+   *  page's scroll get the 46 pt. */
+  const sizeH = scrollBox.h > 0 ? Math.max(0, scrollBox.h - HEADER_RECLAIMED) : 0;
   const lay = useMemo(() => fmdxLayout(
     scrollBox.w - padL - padR,
-    scrollBox.h - 14 - (14 + reserveIn),
-  ), [scrollBox.w, scrollBox.h, padL, padR, reserveIn]);
+    sizeH - 14 - (14 + reserveIn),
+  ), [scrollBox.w, sizeH, padL, padR, reserveIn]);
   /* ★★ 12-10 the dial's height grows to its names (the web's dialFit: rows · 16 + the foot + the strip), at least the old
    *  size (200 with a strip), at most half the view — never smaller than the big-window layout gave it. */
   dialWRef.current = Math.round(scrollBox.w);
   const dialStrip = viewBand === 'fm' && !!tefBandView ? (lay.dialH + 80 < 260 ? 80 : 100) : 0;
   const dialH = Math.max(lay.dialH, dialHeightFor(dialRows, 26, dialStrip, dialStrip ? 200 : 158,
                                                   // ★ the view's height as before (deck included) — the dial never shrinks for the phone fold
-                                                  Math.max(lay.dialH, Math.floor(((scrollBox.h || 600) + deckReserve - reserveIn) * 0.5))));
+                                                  Math.max(lay.dialH, Math.floor(((sizeH || 600) + deckReserve - reserveIn) * 0.5))));
   /** how far the content under the dial steps in so the tucked tab (EDGE_TAB_W at the window's edge) never covers it */
   const chipInset = Math.max(0, EDGE_TAB_W + 4 - padL);
   /** the analyser's height: the web flexes 150–340 px — a phone 150, a tablet / Mac window more */
@@ -2044,11 +2054,11 @@ export default function TunerScreen({ route, navigation }: Props) {
   const anaRoomy = winDim.width >= 820 && winDim.height >= 640;
   const [contentM, setContentM] = useState({ h: 0, ana: 0 });   // the content's height, and the analyser's share OF THAT layout
   const anaUsedRef = useRef(0);
-  const anaGuess = Math.round(Math.max(150, Math.min(340, (scrollBox.h || 600) * 0.24)));
+  const anaGuess = Math.round(Math.max(150, Math.min(340, (sizeH || 600) * 0.24)));
   const anaRest = contentM.h > 0 ? contentM.h - contentM.ana : 0;
   const anaShown = connected && !paused && anaRoomy;
-  const anaH = anaRest > 0 && scrollBox.h > 0
-    ? Math.round(Math.max(150, Math.min(340, scrollBox.h - anaRest - 12))) : anaGuess;   // − the 12 pt gap above it
+  const anaH = anaRest > 0 && sizeH > 0
+    ? Math.round(Math.max(150, Math.min(340, sizeH - anaRest - 12))) : anaGuess;   // − the 12 pt gap above it
   anaUsedRef.current = anaShown ? anaH + 12 : 0;   // what THIS render puts in the column — read back on the next measure
   /** ★★ 12-11 THE WEB's RULE (tefUi.ts layout(): roomy = ≥ 820 × 640): the analyser only where the WINDOW has room — kept
    *  off phone-sized windows on purpose, so the RDS card is reached without scrolling (Stuart: "in phone mode the audio
@@ -2189,51 +2199,12 @@ export default function TunerScreen({ route, navigation }: Props) {
   return (
     <SafeAreaView ref={screenHl.rootRef as any} style={styles.root} edges={['top']}>
       {screenHl.ring}
-      {/* Header (Back lives in the control island's menu slot) */}
-      <View style={[styles.header, { paddingLeft: Math.max(16 + insets.left, headerClear.left),
-                                     paddingRight: Math.max(16 + insets.right, headerClear.right),
-                                     marginTop: headerClear.top }]}>
-        <Text style={styles.title} numberOfLines={1}>{instanceName ?? 'FM-DX'}</Text>
-        {/* Favourite this receiver. Same ♥/♡ convention as the instance picker —
-            the app has no icon library, it uses Unicode glyphs throughout. */}
-        <TouchableOpacity
-          style={styles.favBtn}
-          onPress={onToggleFavourite}
-          accessibilityLabel={isFavourite ? 'Remove from favourites' : 'Add to favourites'}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          activeOpacity={0.7}
-        >
-          <Text style={[styles.fav, isFavourite && styles.favOn]}>
-            {isFavourite ? '♥' : '♡'}
-          </Text>
-        </TouchableOpacity>
-        {/* Drums ↔ keys. SDRScreen hides this in its menu; FM-DX has no menu (the
-            slot is Back), so it lives in the header where it is at least findable. */}
-        <TouchableOpacity
-          style={styles.ctrlModeBtn}
-          onPress={toggleKeys}
-          accessibilityLabel={vfoKeys ? 'Switch to drums' : 'Switch to keys'}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.ctrlModeTxt}>{vfoKeys ? 'KEYS' : 'DRUMS'}</Text>
-        </TouchableOpacity>
-        {/* ★ Replay the tour — this screen has no settings menu to hold REPLAY TUTORIAL (its menu slot is Back). */}
-        <TouchableOpacity
-          ref={screenNavRef('fmdxTourBtn', tunerTour.restart)}
-          style={styles.ctrlModeBtn}
-          onPress={tunerTour.restart}
-          accessibilityLabel="Replay the tour"
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.ctrlModeTxt}>?</Text>
-        </TouchableOpacity>
-        {/* REC + recordings library moved into the AUDIO sheet (control island). */}
-        {!!st && !paused && <Text style={styles.users}>{st.users} 👤</Text>}
-      </View>
+      {/* ★★ 12-12 NO HEADER ROW (Stuart: "the header is no longer needed — the heart is in the servers chip, the users is in
+          the status bar (You+1) the Keys/Drums and the ? can move to the cog"). The server's name and ♥ are in the SERVERS
+          chip's menu, the listener count is the deck's SHARED TUNER banner (both TEF kinds), DRUMS / KEYS and the tour are
+          in the cog's MENU (TefLookSheet). The dial starts at the top of the safe area. */}
 
-      {/* ★★ V12 THE BACKGROUND SERVER'S CARD — as on the receiver screen, under the header. */}
+      {/* ★★ V12 THE BACKGROUND SERVER'S CARD — as on the receiver screen, at the top of the content. */}
       {!!dualMyId && dualShape.phase === 'paired' && (
         <DualServerCard myId={dualMyId} top={headerBottom + (paused ? 40 : 0)} onSwap={onDualSwap} />
       )}
@@ -2248,7 +2219,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       )}
 
       {/* ★ Half-open: the scroll ends 8 pt above the fold (the deck and the strip are in the bottom half). */}
-      <Animated.ScrollView ref={scrollRef as any} style={[{ flex: 1 }, tabletop && { marginBottom: winH - tableFold!.y + 8 },
+      <Animated.ScrollView ref={scrollRef as any} style={[{ flex: 1, marginTop: topClear.top }, tabletop && { marginBottom: winH - tableFold!.y + 8 },
                                                         rdsFill && { marginBottom: deckReserve }]}
         scrollEventThrottle={16}
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
@@ -2288,6 +2259,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           onDxShow={onDxShow}
           dialRgb={lookRgb(look.dial)}
           stnRgb={lookRgb(look.stn)}
+          needleRgb={lookRgb(look.needle)}
           dxRgb={lookRgb(look.dx)}
           bandLabel={fmLo < 76e6 && fmHi <= 76e6 ? 'OIRT' : 'FM'}
           bwKhz={st?.bwKhz}
@@ -2310,6 +2282,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           height={dialH}
           dialRgb={lookRgb(look.dial)}
           stnRgb={lookRgb(look.stn)}
+          needleRgb={lookRgb(look.needle)}
           bandLabel={viewBand.toUpperCase()}
           onWantRows={onWantRows}
           scale={lay.dialScale}
@@ -2470,9 +2443,12 @@ export default function TunerScreen({ route, navigation }: Props) {
       )}
       <TefLookSheet visible={lookOpen} onClose={() => setLookOpen(false)} look={look} onLook={onLook}
         bars={!!vt && dxLogAvail} dx={!!vt && dxLogAvail} theme={theme}
-        defaults={{ bar: TEF_BAR_DEFAULT }}
+        defaults={{ bar: TEF_BAR_DEFAULT, needle: TEF_NEEDLE_DEFAULT }}
         /* ★★ 12-11 SLOW DRUM = FINE — only while the drum tunes, and only where a step on this band has a fine step */
-        {...(drumFineOffered ? { drumFine: drumFineSens, onDrumFine } : {})} />
+        {...(drumFineOffered ? { drumFine: drumFineSens, onDrumFine } : {})}
+        /* ★★ 12-12 the old header's DRUMS / KEYS and ? (Stuart: "the Keys/Drums and the ? can move to the cog") */
+        vfoKeys={vfoKeys} onToggleKeys={toggleKeys}
+        onTour={() => { setLookOpen(false); setTimeout(() => tunerTour.restart(), 350); }} />
 
       {/* VTS + control island float absolutely over the scroll content — the SDR
           controls were built to overlay a fixed-fill area, not sit in flex flow
@@ -2811,16 +2787,8 @@ function makeStyles(t: ThemeTokens) {
   const F = t.font;
   return StyleSheet.create({
     root: { flex: 1, backgroundColor: '#080601' },
-    header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 12, borderBottomWidth: 1, borderBottomColor: t.barBorder },
     back: { paddingVertical: 2, paddingRight: 4 },
     backTxt: { color: t.btnActiveText, fontFamily: F, fontSize: 15 },
-    title: { flex: 1, color: t.freqColor, fontFamily: F, fontSize: 18, fontWeight: 'bold', letterSpacing: 1 },
-    users: { color: t.snrColor, fontFamily: F, fontSize: 13 },
-    favBtn: { padding: 4 },
-    fav:   { color: t.sectionColor, fontSize: 20 },
-    ctrlModeBtn: { borderWidth: 1, borderColor: t.btnBorder, backgroundColor: t.btnBg, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
-    ctrlModeTxt: { color: t.btnActiveText, fontFamily: F, fontSize: 10, fontWeight: 'bold', letterSpacing: 1.5 },
-    favOn: { color: '#e5484d' },
     err: { color: '#ff8a8a', fontFamily: F, fontSize: 13, textAlign: 'center' },
     pausedBanner: {
       position: 'absolute', alignSelf: 'center', zIndex: 60,

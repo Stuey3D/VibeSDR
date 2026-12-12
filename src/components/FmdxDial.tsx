@@ -111,6 +111,8 @@ interface Props {
   dialRgb?: string;
   stnRgb?: string;
   dxRgb?: string;
+  /** ★★ 12-12 the VFO — needle, IF panels, the tuned station's box ('r,g,b'); absent = the dial's own red */
+  needleRgb?: string;
   /** the band's name for the boxed label: FM · OIRT · MW · SW · LW */
   bandLabel?: string;
   /** the receiver's IF width (kHz) — the VFO's panels; absent = the needle alone */
@@ -123,7 +125,7 @@ const MIN_SPAN = 2_000_000;   // max zoom-in = 2 MHz visible
 
 function FmdxDial({ freqHz, loHz, hiHz, items, onTune, theme, height = 158, view, onViewChange, ink,
                    minSpan = MIN_SPAN, khz = false, bars, barStepHz = 100_000, barRgb = '58,159,216', barMode = '', barLut = null,
-                   foot, dxStatus = '', dxShow = 'both', onDxShow, dialRgb, stnRgb, dxRgb, bandLabel = 'FM', bwKhz, onWantRows }: Props) {
+                   foot, dxStatus = '', dxShow = 'both', onDxShow, dialRgb, stnRgb, dxRgb, needleRgb, bandLabel = 'FM', bwKhz, onWantRows }: Props) {
   const [w, setW] = useState(0);
   const onLayout = (e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width);
   const fullSpan = Math.max(1, hiHz - loHz);
@@ -131,7 +133,8 @@ function FmdxDial({ freqHz, loHz, hiHz, items, onTune, theme, height = 158, view
   const inkRgb = dialRgb ?? ink ?? GREEN_DEF;
   const stn = stnRgb ?? ink ?? GREEN_DEF;
   const dx = dxRgb ?? stn;
-  const NEEDLE = `rgb(${RED_RGB})`;
+  const vfoRgb = needleRgb ?? RED_RGB;
+  const NEEDLE = `rgb(${vfoRgb})`;
   const INK = `rgb(${inkRgb})`, DIM = `rgba(${inkRgb},0.35)`;
 
   // Controlled zoom/pan window. viewRef mirrors the prop so gesture callbacks read the live value without stale closures.
@@ -275,10 +278,10 @@ function FmdxDial({ freqHz, loHz, hiHz, items, onTune, theme, height = 158, view
                   {halfHz > 0 && needleX > loC && <Rect x={loC} y={0} width={needleX - loC} height={height} fill="url(#vfoL)" />}
                   {halfHz > 0 && hiC > needleX && <Rect x={needleX} y={0} width={hiC - needleX} height={height} fill="url(#vfoR)" />}
                   {halfHz > 0 && [loX, hiX].filter((e) => e > 0 && e < w).map((e) => (
-                    <Line key={`e${e}`} x1={Math.round(e) + 0.5} y1={0} x2={Math.round(e) + 0.5} y2={height} stroke={`rgba(${RED_RGB},0.35)`} strokeWidth={0.75} />
+                    <Line key={`e${e}`} x1={Math.round(e) + 0.5} y1={0} x2={Math.round(e) + 0.5} y2={height} stroke={`rgba(${vfoRgb},0.35)`} strokeWidth={0.75} />
                   ))}
-                  <Line x1={needleX} y1={0} x2={needleX} y2={height} stroke={`rgba(${RED_RGB},0.16)`} strokeWidth={7} />
-                  <Line x1={needleX} y1={0} x2={needleX} y2={height} stroke={`rgba(${RED_RGB},0.35)`} strokeWidth={3.5} />
+                  <Line x1={needleX} y1={0} x2={needleX} y2={height} stroke={`rgba(${vfoRgb},0.16)`} strokeWidth={7} />
+                  <Line x1={needleX} y1={0} x2={needleX} y2={height} stroke={`rgba(${vfoRgb},0.35)`} strokeWidth={3.5} />
                   <Line x1={needleX} y1={0} x2={needleX} y2={height} stroke={NEEDLE} strokeWidth={1.25} />
                 </G>
               );
