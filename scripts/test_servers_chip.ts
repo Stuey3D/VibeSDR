@@ -104,8 +104,8 @@ ok(!chipAutoTucked(0, 3999, false), 'auto tuck: still the full button at 3.9 s')
 ok(chipAutoTucked(0, 4000, false), 'auto tuck: the tab at 4 s');
 ok(!chipAutoTucked(0, 60_000, true), 'auto tuck: never while its menu is open');
 // ★★ 12-11 the arrival (Stuart: "extremely easy to miss"): full + breathing ~3 s → tab + breathing ~3 s → settled tab
-ok(SERVERS_CHIP_INTRO_MS === 3000, 'arrival: ~3 s a phase');
-{ const a = chipIntroPhase(0), b = chipIntroPhase(2999), c = chipIntroPhase(3000), d = chipIntroPhase(5999), e = chipIntroPhase(6000);
+ok(SERVERS_CHIP_INTRO_MS === 5000, 'arrival: 5 s a phase, 10 s in all (Stuart 12-12)');
+{ const a = chipIntroPhase(0), b = chipIntroPhase(4999), c = chipIntroPhase(5000), d = chipIntroPhase(9999), e = chipIntroPhase(10000);
   ok(!a.compact && a.breathe && !b.compact && b.breathe, 'arrival: the full button breathes first');
   ok(c.compact && c.breathe && d.compact && d.breathe, 'arrival: then the tab breathes');
   ok(e.compact && !e.breathe, 'arrival: then the tab settles'); }
