@@ -115,8 +115,8 @@ export const PAD_GUIDES: Record<PadLayout, Guide> = {
       { side: 'left',  at: [525, 274], t: 'L — PAGE BACK', s: 'a map\u2019s list: the page before', kind: 'action' },
       { side: 'left',  at: [495, 405], t: 'D-PAD', s: 'move the highlight · left / right on a list row: its pages', kind: 'action' },
       { side: 'left',  at: [650, 385], t: 'SELECT', s: 'FINE tuning on · off', kind: 'meta' },
-      // ★★ 12-11 FINE BY SPEED: turned slowly the left stick steps a tenth (padActions / gamepad.ts, fineBySpeed)
-      { side: 'left',  at: [600, 525], t: 'LEFT STICK — TURN IT', s: 'clockwise tunes up · anticlockwise down · slowly = fine', kind: 'action' },
+      // ★★ 12-12 no fine by speed any more (Stuart): SELECT turns FINE on and off; the stick steps what FINE says
+      { side: 'left',  at: [600, 525], t: 'LEFT STICK — TURN IT', s: 'clockwise tunes up · anticlockwise down', kind: 'action' },
       { side: 'right', at: [875, 274], t: 'R — PAGE ON', s: 'a map\u2019s list: the next page', kind: 'action' },   // ★★★ 11-30 the lists in pages
       { side: 'right', at: [750, 385], t: 'HOLD START (1 s)', s: 'switch layout · a tap: VFO A ↔ B', kind: 'meta' },
       // ★★ V12 VFO A/B — △ swaps which VFO the stick tunes (padActions; the web page's gamepad.ts the same).

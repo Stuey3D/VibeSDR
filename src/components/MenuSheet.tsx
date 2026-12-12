@@ -77,8 +77,6 @@ import { appAlert } from './AppAlert';
 import { autoVfoBColour, VFO_B_AUTO } from '../services/vfoAB';
 import { type WfSpeedSetting, DATA_LABEL, DATA_NOTE } from '../assets/wfSpeedCap';
 import { WF_BRIGHT_BASE, wfBrightLabel } from '../utils/wfBright';
-import { FINE_SENS, FINE_SENS_LABEL, type FineSens } from '../utils/fineBySpeed';
-import { loadStickFine, stickFineSens, setStickFineSens, stickPadSeen, addStickPadSeenListener } from '../utils/hardwareKeys';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -185,9 +183,6 @@ export interface MenuSheetProps {
   onDisplayStyle?: (s: 'amber' | 'white') => void;
   drumMode?:       'normal' | 'precise';
   onDrumMode?:     (m: 'normal' | 'precise') => void;
-  /** ★★ 12-11 SLOW DRUM = FINE (fine-by-speed's sensitivity). Absent = this screen's drum has no fine (the row is hidden). */
-  drumFine?:       FineSens;
-  onDrumFine?:     (v: FineSens) => void;
   mediaSkip?:      'step' | 'bookmark';
   onMediaSkip?:    (m: 'step' | 'bookmark') => void;
   /** Recentre the spectrum view on the tuned frequency (skin parity). */
@@ -1020,16 +1015,13 @@ function CtrlRow({ label, note, children }: { label: string; note?: string; chil
   );
 }
 
-const FINE_CHOICES = FINE_SENS.map((v) => ({ value: v, label: FINE_SENS_LABEL[v] }));
-
 function ControlCustomisationPane({
-  onBack, drumMode, onDrumMode, drumFine, onDrumFine, vfoKeys, onVfoKeys, zoomKeys, onZoomKeys,
+  onBack, drumMode, onDrumMode, vfoKeys, onVfoKeys, zoomKeys, onZoomKeys,
   wheelAction, onWheelAction, mediaSkip, onMediaSkip, hapticsEnabled, onHaptics, hapticsHardware,
   ptrFreqOn = true, onPtrFreq,
 }: {
   onBack: () => void;
   drumMode: 'normal' | 'precise';           onDrumMode?: (m: 'normal' | 'precise') => void;
-  drumFine?: FineSens;                      onDrumFine?: (v: FineSens) => void;
   vfoKeys: boolean;                         onVfoKeys?: (on: boolean) => void;
   zoomKeys: boolean;                        onZoomKeys?: (on: boolean) => void;
   wheelAction: 'zoom' | 'tune';             onWheelAction?: (m: 'zoom' | 'tune') => void;
@@ -1051,15 +1043,6 @@ function ControlCustomisationPane({
   // ★ Asked once per opening: can this device change its icon? (null until the answer comes back.)
   const [iconOk, setIconOk] = useState<boolean | null>(null);
   useEffect(() => { let live = true; appIconSupported().then(v => { if (live) setIconOk(v); }); return () => { live = false; }; }, []);
-  // ★★ 12-11 SLOW STICK = FINE — this device's, and only once a game controller WITH STICKS has been seen here
-  const [stickFine, setStickFine] = useState<FineSens>(stickFineSens());
-  const [sticks, setSticks] = useState(stickPadSeen());
-  useEffect(() => {
-    let live = true;
-    void loadStickFine().then(() => { if (live) { setStickFine(stickFineSens()); setSticks(stickPadSeen()); } });
-    const l = addStickPadSeenListener(() => { if (live) setSticks(true); });
-    return () => { live = false; l.remove(); };
-  }, []);
   return (
     <View style={styles.subPanel}>
       <BackRow title="CONTROL CUSTOMISATION" onPress={onBack} />
@@ -1173,18 +1156,8 @@ function ControlCustomisationPane({
       <SelectorRow label="DRUM FEEL" value={drumMode}
         choices={[{ value: 'normal', label: 'NORMAL' }, { value: 'precise', label: 'PRECISE' }]}
         onPick={(v: 'normal' | 'precise') => onDrumMode?.(v)} />
-      {/* ★★ 12-11 FINE BY SPEED (Stuart): a finger held on the tune drum and crept along steps a tenth of the step. Only
-          while the drum tunes (KEYS: there is no drum to creep) and only on a screen whose drum does it (onDrumFine). */}
-      {!!onDrumFine && !vfoKeys && (
-        <SelectorRow label="SLOW DRUM = FINE" value={drumFine ?? 'medium'} choices={FINE_CHOICES}
-          onPick={(v: FineSens) => onDrumFine(v)}
-          note={'Keep your finger on the tuning drum and move it very slowly: it tunes in a tenth of the step (50 Hz on a 500 Hz step), a click at a time. A normal drag or a flick tunes as before. HIGH counts more of your movement as slow; OFF never steps fine.'} />
-      )}
-      {sticks && (
-        <SelectorRow label="SLOW STICK = FINE" value={stickFine} choices={FINE_CHOICES}
-          onPick={(v: FineSens) => { setStickFineSens(v); setStickFine(v); }}
-          note={'A game controller\u2019s left stick turned slowly tunes in a tenth of the step; turned at a normal speed it steps as usual.'} />
-      )}
+      {/* ★★ 12-12 SLOW DRUM / SLOW STICK = FINE are gone (Stuart): FINE is a DOUBLE TAP on the drum, SELECT on a pad, the
+          FINE key or a MIDI FINE button — nothing to set. Old saved values are ignored. */}
       {/* ★ ONE question for pointing devices, not a layout matrix. The vertical wheel is the only
           input every device has; the OTHER control lands automatically on whatever orthogonal
           axis exists (horizontal wheel, tilt wheel, trackpad left/right). */}
@@ -1400,7 +1373,7 @@ function MenuSheetBody({
   dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam,
   signalMode = 'snr', onSignalMode,
   displayStyle = 'amber', onDisplayStyle,
-  drumMode = 'normal', onDrumMode, drumFine, onDrumFine, onCentreVfo, vfoLocked = true, onToggleVfoLock, onHideControls, onKeyHelp, onPadGuide, onControllers,
+  drumMode = 'normal', onDrumMode, onCentreVfo, vfoLocked = true, onToggleVfoLock, onHideControls, onKeyHelp, onPadGuide, onControllers,
   mediaSkip = 'step', onMediaSkip,
   onDispReset, onDispSaveServer, onDispSaveGlobal,
   hapticsEnabled = false, onHaptics, hapticsHardware = true,
@@ -2220,7 +2193,6 @@ function MenuSheetBody({
               <ControlCustomisationPane
                 onBack={() => setCustOpen(false)}
                 drumMode={drumMode} onDrumMode={onDrumMode}
-                drumFine={drumFine} onDrumFine={onDrumFine}
                 vfoKeys={vfoKeys} onVfoKeys={onVfoKeys}
                 zoomKeys={zoomKeys} onZoomKeys={onZoomKeys}
                 wheelAction={wheelAction} onWheelAction={onWheelAction}

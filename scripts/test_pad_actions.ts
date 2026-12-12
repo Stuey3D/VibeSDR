@@ -170,9 +170,8 @@ for (const [b, [bp, sp]] of Object.entries(want)) {
   ok(!o2.some((x) => 'swapVfo' in x) && o2.some((x) => 'key' in x && x.key === '+'), 'button pad: north stays zoom in');
 }
 
-// ── ★★ 12-11 FINE BY SPEED: the left stick turned SLOWLY = fine taps (the `fine` flag → HwKeyEvent.shift) ──
+// ── ★★ 12-12 NO FINE BY SPEED on the stick (Stuart): a slow turn steps the step; SELECT toggles FINE (the screen's state) ──
 {
-  // degPerFrame at 16 ms frames: 0.6° = 37.5 °/s (slow, below MEDIUM's 60), 5° = 312 °/s (a normal turn)
   const turn = (m: PadMapper, from: number, to: number, degPerFrame: number, t0: number) => {
     const out: PadOut[] = [];
     let clock = t0;
@@ -183,50 +182,12 @@ for (const [b, [bp, sp]] of Object.entries(want)) {
     }
     return { out, clock };
   };
-  const taps = (o: PadOut[]) => o.filter((x): x is { kind: 'down'; key: string; fine?: true } => 'kind' in x && x.kind === 'down');
-  {
-    const m = new PadMapper('sticks');
-    const slow = taps(turn(m, 0, 90, 0.6, 0).out);
-    ok(slow.length >= 1 && slow.every((x) => x.fine === true && x.key === '.'), `a slow quarter turn: fine tune-up taps (${slow.length}, all fine)`);
-    const up = turn(new PadMapper('sticks'), 0, 90, 0.6, 0).out.filter((x) => 'kind' in x && x.kind === 'up');
-    ok(up.every((x) => 'fine' in x && x.fine === true), 'its key-ups carry fine too (the screen clears kbFine on up)');
-    const e = toHwKey({ key: '.', pad: true, shift: true });
-    ok(e?.key === 'TuneUp' && e.shift === true, 'a fine tap reaches the screen as TuneUp with shift (SDRScreen kbFineRef)');
-  }
-  {
-    const m = new PadMapper('sticks');
-    m.feed({ id: 'f', sticks: true }, 0);
-    const fast = taps(turn(m, 0, 90, 5, 100).out);
-    ok(fast.length === 3 && fast.every((x) => !x.fine), `a normal quarter turn: three ordinary taps (${fast.length})`);
-  }
-  {
-    const m = new PadMapper('sticks');
-    m.setFineSens('off');
-    const slow = taps(turn(m, 0, 90, 0.6, 0).out);
-    ok(slow.length >= 1 && slow.every((x) => !x.fine), 'OFF: a slow turn steps the step');
-  }
-  {
-    const m = new PadMapper('sticks');
-    m.setFineSens('low');                                     // LOW: fine below 30 °/s
-    const mid = taps(turn(m, 0, 90, 0.6, 0).out);            // 37.5 °/s
-    ok(mid.length >= 1 && mid.every((x) => !x.fine), 'LOW: 37 °/s is not slow enough');
-    const m2 = new PadMapper('sticks');
-    m2.setFineSens('high');                                   // HIGH: fine below 100 °/s
-    const brisk = taps(turn(m2, 0, 90, 1.4, 0).out);         // 87.5 °/s
-    ok(brisk.length >= 1 && brisk.every((x) => x.fine === true), 'HIGH: 87 °/s still counts as slow');
-  }
-  {
-    // slow, then speeding up without letting go: fine, then ordinary — and never back and forth
-    const m = new PadMapper('sticks');
-    const a = turn(m, 0, 60, 0.6, 0);
-    const b = turn(m, 61, 300, 5, a.clock);
-    const seq = taps([...a.out, ...b.out]).map((x) => (x.fine ? 'f' : 'n')).join('');
-    ok(/^f+n+$/.test(seq), `slow then brisk in one turn: fine, then the step, no flicker (${seq})`);
-  }
-  {
-    const m = new PadMapper('buttons');
-    const o = m.feed({ id: 'b', sticks: false, b: PAD_BIT.east }, 0);
-    ok(o.every((x) => !('fine' in x)), 'a tune BUTTON is never fine (only a turned stick)');
+  const m = new PadMapper('sticks');
+  const slow = turn(m, 0, 90, 0.6, 0).out.filter((x) => 'kind' in x);
+  ok(slow.length >= 2 && slow.every((x) => !('fine' in x)), `a slow quarter turn: ordinary taps, never fine by itself (${slow.length})`);
+  for (const prof of ['sticks', 'buttons'] as const) {
+    const o = new PadMapper(prof).feed({ id: 's' + prof, sticks: prof === 'sticks', b: PAD_BIT.select }, 0);
+    ok(o.some((x) => 'guide' in x), `${prof}: SELECT goes to hardwareKeys' SELECT route (the FINE toggle where a screen listens)`);
   }
 }
 console.log(fails ? `test_pad_actions: ${fails} FAILED` : 'test_pad_actions: all ok');

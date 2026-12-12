@@ -36,7 +36,6 @@ import { NativeEventEmitter, NativeModules } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KeyBus, keyDigit, type HwKey, type HwKeyEvent } from './keyActions';
 import { PadMapper, type PadButton, type PadOut, type PadProfile, type PadReport } from './padActions';
-import { parseFineSens, type FineSens } from './fineBySpeed';
 import { inputSource } from './inputSource';
 
 export type { HwKey, HwKeyEvent };
@@ -80,40 +79,10 @@ const padGuideListeners = new Set<(cmd: 'toggle' | 'open', profile: PadProfile) 
 function loadPadChoice(): Promise<void> {
   if (padLoaded) return Promise.resolve();
   padLoaded = true;
-  void loadStickFine();
   return AsyncStorage.getItem(PAD_PROFILE_KEY).then((v) => { if (v === 'sticks' || v === 'buttons') pad.setChosen(v); }).catch(() => {});
 }
 
-/* ★★ 12-11 FINE BY SPEED — the left stick turned slowly steps a tenth (padActions / fineBySpeed). Its sensitivity is this
- *  device's (MENU → CONTROL CUSTOMISATION → SLOW STICK = FINE), and the row is shown only once a pad WITH STICKS has been
- *  seen here (remembered) — a pad without sticks, or none, has nothing it would change. */
-const STICK_FINE_KEY = 'vibe.stickFine', STICK_SEEN_KEY = 'vibe.padSticksSeen';
-let stickFineLoad: Promise<void> | null = null;
-let stickSeen = false;
-const stickSeenListeners = new Set<() => void>();
-export function loadStickFine(): Promise<void> {
-  if (!stickFineLoad) {
-    stickFineLoad = AsyncStorage.multiGet([STICK_FINE_KEY, STICK_SEEN_KEY]).then((kv) => {
-      const m = new Map(kv);
-      pad.setFineSens(parseFineSens(m.get(STICK_FINE_KEY)));
-      if (m.get(STICK_SEEN_KEY) === '1') markStickSeen(false);
-    }).catch(() => {});
-  }
-  return stickFineLoad;
-}
-export function stickFineSens(): FineSens { return pad.fineSens; }
-export function setStickFineSens(v: FineSens) { pad.setFineSens(v); AsyncStorage.setItem(STICK_FINE_KEY, v).catch(() => {}); }
-export function stickPadSeen(): boolean { return stickSeen; }
-export function addStickPadSeenListener(f: () => void): { remove(): void } {
-  stickSeenListeners.add(f);
-  return { remove: () => { stickSeenListeners.delete(f); } };
-}
-function markStickSeen(save: boolean) {
-  if (stickSeen) return;
-  stickSeen = true;
-  if (save) AsyncStorage.setItem(STICK_SEEN_KEY, '1').catch(() => {});
-  stickSeenListeners.forEach((f) => { try { f(); } catch { /* a listener's fault */ } });
-}
+/* ★★ 12-12 SLOW STICK = FINE went with fine-by-speed (Stuart): FINE is SELECT's toggle. Old saved values are ignored. */
 
 /** ★★ beta98 CONTROLLERS (src/services/appControllers.ts): learnt pad buttons / sticks and keys are taken first —
  *  they OVERRIDE this scheme for that device only; while the learn wizard listens nothing here acts. Set by the
@@ -131,7 +100,6 @@ function onPad(r: (PadReport & { typing?: boolean }) | null | undefined) {
   if (!r || typeof r.id !== 'string') return;
   if (hwExt) { const x = hwExt.padReport(r); if (!x) return; r = x; }
   void loadPadChoice();
-  if (r.sticks) markStickSeen(true);
   padTyping = !!r.typing;
   runPad(pad.feed(r, Date.now()));
   armPadHold();
@@ -210,7 +178,7 @@ function runPad(outs: PadOut[]) {
     //   takes over that field (usePadField) — except Back, which lets go of the field, one layer, as Escape does.
     if (o.kind === 'down' && padTyping && o.key !== 'Escape') padTypingListeners.forEach((f) => { try { f(); } catch { /* a listener's fault */ } });
     // ★★ 12-11 a slow turn of the left stick = a FINE tap: carried as Shift is on the keyboard's , . (HwKeyEvent.shift)
-    bus.dispatch(o.kind, { key: o.key, plain: false, typing: padTyping, pad: true, shift: !!o.fine });
+    bus.dispatch(o.kind, { key: o.key, plain: false, typing: padTyping, pad: true, shift: false });
     // ★ Back in a field leaves it — one layer, exactly as Escape on the keyboard (the native window does that one).
     if (o.kind === 'down' && o.key === 'Escape' && padTyping) NativeModules.VibePowerModule?.leaveTextField?.();
   }

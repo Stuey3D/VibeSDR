@@ -631,13 +631,16 @@ export function plainDetected(d: Detected): string {
 
 /** ★ "What should it do?" — the short list first (Stuart: easy to set up); "More…" opens everything. Ids the host
  *  registers (targets that are absent on this page / radio are simply left out). */
-export const QUICK_TARGETS = ['tune', 'tune:coarse', 'zoom', 'audio:volume', 'audio:squelch', 'noise:nr', 'mode', 'audio:mute'];
+export const QUICK_TARGETS = ['tune', 'tune:coarse', 'zoom', 'audio:volume', 'audio:squelch', 'noise:nr', 'mode', 'audio:mute', 'vfo:fine'];
+/** ★★ 12-12 a FINE button's two behaviours are BOTH on the short list (Stuart: the user chooses HOLD or TOGGLE) —
+ *  "FINE tuning: on / off" (press on, press off) and "FINE tuning: while held". */
+const QUICK_HOLD = new Set(['vfo:fine']);
 
 export function quickActions(d: Detected, reg: TargetRegistry): Action[] {
   const ts = QUICK_TARGETS.map((id) => reg.get(id)).filter((t): t is Target => !!t);
   // ★ SHORT: the plain up / down, next / previous, on / off of each — every mode by name, "toggle full / off", "while
   //   held" and the rest are one tap away under MORE…
-  return actionsFor(d, ts).filter((a) => !(a.mode === 'set' && a.option !== undefined) && a.mode !== 'momentary'
+  return actionsFor(d, ts).filter((a) => !(a.mode === 'set' && a.option !== undefined) && (a.mode !== 'momentary' || QUICK_HOLD.has(a.target))
     && !(a.mode === 'toggle' && a.value !== undefined) && !(a.mode === 'set' && a.value !== undefined));
 }
 

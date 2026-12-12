@@ -3,7 +3,6 @@ import { Modal, Pressable, ScrollView, Text, TouchableOpacity, View, StyleSheet,
 import type { ThemeTokens } from '../contexts/ThemeContext';
 import { scrollLane } from '../constants/popupTokens';
 import { NavCtx, NavRow, NavSlot, usePanelNav } from './PanelNav';
-import { FINE_SENS, FINE_SENS_LABEL, type FineSens } from '../utils/fineBySpeed';
 import { TEF_SWATCHES, lookRows, lookLabel, TEF_LOOK_DEFAULT, type TefLook, type TefBarMode } from '../utils/tefLook';
 
 /**
@@ -13,11 +12,9 @@ import { TEF_SWATCHES, lookRows, lookLabel, TEF_LOOK_DEFAULT, type TefLook, type
  * saved on this device (tefLook.ts) — never the server's.
  * ★ AGENTS.md: only rows that change something on THIS screen — no bar rows without a band snapshot, no DX row without
  *   a DX Log (an FM-DX server has neither).
- * ★★ 12-11 + SLOW DRUM = FINE (fine-by-speed's sensitivity, the same device setting as the SDR screen's CONTROL
- *   CUSTOMISATION row) — this screen has no other menu to hold it. Only while the drum tunes (`onDrumFine` absent under
- *   KEYS, or where no step on the band has a fine step the receiver can tune).
+ * ★★ 12-12 SLOW DRUM = FINE is gone: fine on the drum is a DOUBLE TAP now (Stuart, iPhone 633), no speed to set.
  * ★★ 12-12 THE SCREEN'S HEADER ROW WENT (Stuart: "the Keys/Drums and the ? can move to the cog"): DRUMS / KEYS heads the
- *   menu (with SLOW DRUM = FINE under it — both say how you tune) and ? REPLAY THE TOUR ends it. VFO NEEDLE COLOUR (the
+ *   menu and ? REPLAY THE TOUR ends it. VFO NEEDLE COLOUR (the
  *   web's NEEDLE COLOUR, vfoColor) leads the colours, above DIAL COLOUR as on the web.
  * ★ Pad / keyboard: every key is a NavSlot in a NavRow (usePanelNav) — up / down between rows, left / right along one;
  *   Back closes the sheet (the screen's useOverlay 'look').
@@ -34,9 +31,6 @@ interface Props {
   theme: ThemeTokens;
   /** the colour a row shows when unset ('#rrggbb') — so the "Default" chip says what default is */
   defaults: Partial<Record<keyof TefLook, string>>;
-  /** ★★ 12-11 SLOW DRUM = FINE — absent = no row (keys instead of the drum, or no fine step here) */
-  drumFine?: FineSens;
-  onDrumFine?: (v: FineSens) => void;
   /** ★★ 12-12 drums ↔ keys (was the header's DRUMS / KEYS button): true = tap keys */
   vfoKeys: boolean;
   onToggleKeys: () => void;
@@ -48,7 +42,7 @@ const MODES: Array<{ k: TefBarMode; label: string }> = [
   { k: '', label: 'ONE COLOUR' }, { k: 'pal', label: 'WATERFALL PALETTE' }, { k: 'snr', label: 'BY SNR' },
 ];
 
-export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx, theme: t, defaults, drumFine, onDrumFine,
+export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx, theme: t, defaults,
                                       vfoKeys, onToggleKeys, onTour }: Props) {
   const { height } = useWindowDimensions();
   const rows = lookRows({ bars, dx, rds: true });
@@ -79,25 +73,6 @@ export default function TefLookSheet({ visible, onClose, look, onLook, bars, dx,
                 ))}
               </View></NavRow>
             </View>
-            {!!onDrumFine && (
-              <View>
-                <Text style={[s.label, { color: t.sectionColor }]}>SLOW DRUM = FINE</Text>
-                <NavRow><View style={s.row}>
-                  {FINE_SENS.map((v) => {
-                    const on = (drumFine ?? 'medium') === v;
-                    return (
-                      <NavSlot key={v} onPress={() => onDrumFine(v)} radius={6}>
-                        <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Slow drum = fine: ${FINE_SENS_LABEL[v]}`}
-                          accessibilityState={{ selected: on }} onPress={() => onDrumFine(v)} style={seg(on)}>
-                          <Text style={segTxt(on)}>{FINE_SENS_LABEL[v]}</Text>
-                        </TouchableOpacity>
-                      </NavSlot>
-                    );
-                  })}
-                </View></NavRow>
-                <Text style={[s.note, { color: t.unitColor, marginTop: 6 }]}>Keep your finger on the tuning drum and move it very slowly: each click tunes a tenth of the step, rounded to what the receiver can tune (10 kHz on a 100 kHz FM step, 1 kHz on MW and SW). A normal drag tunes by the step. HIGH counts more of your movement as slow; OFF never steps fine. The same setting as on the waterfall screen.</Text>
-              </View>
-            )}
             {rows.map((r) => {
               const cur = look[r];
               return (

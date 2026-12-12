@@ -10,8 +10,7 @@ import { CtlEngine, importJson, exportProfile, exportAll, loadStore, saveStoreTe
 import { LearnWizard, ruleText, actionsFor, suggestLayout, quickActions, controlName, type Detected } from '../src/utils/controllers/wizard';
 import { fillSysex, OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, sUnits, checkTemplate } from '../src/utils/controllers/output';
 import { PRESETS, presetFor, presetProfile } from '../src/utils/controllers/presets';
-import { type FineSens } from '../src/utils/fineBySpeed';
-import { EncoderFine } from '../src/utils/controllers/encoderFine';
+import { FineLatch } from '../src/utils/fineBySpeed';
 
 let fails = 0, n = 0;
 const ok = (c: boolean, what: string) => { n++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fails++; };
@@ -473,39 +472,41 @@ eq(guessEncoding([127, 127, 127, 127]), 'pulse', "guess a one-direction pulse CC
   ok(back?.kind === 'profile' && back.profile.hideControls === true && back.profile.outputOn === true, 'HIDE and the screen switch travel with a profile');
 }
 
-// ── ★★ 12-11 FINE BY SPEED on the 'tune' target: a wheel turned slowly steps fine; a button never; tune:fine keeps its scale ──
+// ── ★★ 12-12 a MIDI FINE BUTTON (vfo:fine): HOLD (while held) or TOGGLE (press on, press off); the 'tune' wheel then steps
+//    fine — one FINE state with the key / double tap / SELECT (fineBySpeed FineLatch). No fine by speed: a slow wheel is the step.
 {
   let clock = 50_000;
   const log: string[] = [];
-  const enc = new EncoderFine();
-  let sens: FineSens = 'medium';
+  const latch = new FineLatch();
   const reg = new TargetRegistry(() => clock);
-  // as web controllers.ts / the app's SDRScreen register it: fine only for 'tune', only when turned
+  // as web controllers.ts / the app's SDRScreen register them
   reg.register({ id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true,
-    step: (k, turned) => { const fine = !!turned && enc.feed(k, clock, sens); log.push(`${fine ? 'fine' : 'tune'} ${k}`); } });
-  reg.register({ id: 'tune:fine', label: 'Tune fine', category: 'TUNING', kind: 'step', radio: true, step: (k, turned) => { log.push(`tune:fine ${k}${turned ? ' turned' : ''}`); } });
+    step: (k) => { log.push(`${latch.on(clock) ? 'fine' : 'tune'} ${k}`); } });
+  reg.register({ id: 'vfo:fine', label: 'FINE tuning', category: 'TUNING', kind: 'toggle',
+    get: () => (latch.on(clock) ? 1 : 0), set: (v) => latch.latch(v >= 0.5) });
   const eng = new CtlEngine({ registry: reg, gate: () => true });
   eng.setBinding('d', { src: 'cc:1:16', target: 'tune', enc: 'twos' });
-  eng.setBinding('d', { src: 'cc:1:17', target: 'tune:fine', enc: 'twos' });
-  eng.setBinding('d', { src: 'note:1:40', target: 'tune', mode: 'up' });
-  const cc = (num: number, v: number, gap: number) => { clock += gap; eng.input({ dev: 'd', midi: [0xb0, num, v] }, clock); };
-  for (let i = 0; i < 4; i++) cc(16, 1, 400);                       // click … click (2.5 / s)
-  eq(log, ['fine 1', 'fine 1', 'fine 1', 'fine 1'], 'MIDI wheel on Tune, click … click: fine steps');
+  eng.setBinding('d', { src: 'note:1:40', target: 'vfo:fine', mode: 'momentary' });   // HOLD
+  eng.setBinding('d', { src: 'note:1:41', target: 'vfo:fine', mode: 'toggle' });      // TOGGLE
+  const cc = (v: number, gap: number) => { clock += gap; eng.input({ dev: 'd', midi: [0xb0, 16, v] }, clock); };
+  const down = (note: number) => { clock += 100; eng.input({ dev: 'd', midi: [0x90, note, 100] }, clock); };
+  const up = (note: number) => { clock += 100; eng.input({ dev: 'd', midi: [0x80, note, 0] }, clock); };
+  for (let i = 0; i < 3; i++) cc(1, 400);
+  eq(log, ['tune 1', 'tune 1', 'tune 1'], 'no FINE button: a SLOW wheel steps the step (no fine by speed any more)');
   log.length = 0;
-  clock += 3000;
-  for (let i = 0; i < 6; i++) cc(16, 127, 40);                       // a brisk turn down (25 / s)
-  ok(log[0] === 'fine -1' && log.slice(1).every((x) => x.startsWith('tune -')), `turned briskly: the step after its first click (${log.join(', ')})`);
+  down(40); cc(1, 400); cc(1, 400); cc(127, 40);
+  eq(log, ['fine 1', 'fine 1', 'fine -1'], 'HOLD: while the FINE button is held, the wheel steps fine (any speed)');
+  up(40); log.length = 0; cc(1, 400);
+  eq(log, ['tune 1'], 'HOLD: let go — the wheel steps the step again');
   log.length = 0;
-  sens = 'off'; clock += 3000;
-  for (let i = 0; i < 3; i++) cc(16, 1, 400);
-  eq(log, ['tune 1', 'tune 1', 'tune 1'], 'SLOW WHEEL = FINE OFF: the step, however slowly');
-  log.length = 0;
-  sens = 'medium'; clock += 3000;
-  for (let i = 0; i < 3; i++) { clock += 500; eng.input({ dev: 'd', midi: [0x90, 40, 100] }, clock); eng.input({ dev: 'd', midi: [0x80, 40, 0] }, clock + 50); }
-  eq(log, ['tune 1', 'tune 1', 'tune 1'], 'a BUTTON on Tune pressed slowly is never fine (not turned)');
-  log.length = 0;
-  cc(17, 1, 400);
-  eq(log, ['tune:fine 1 turned'], 'tune:fine keeps its own fixed scale (it is told it was turned, and ignores it)');
+  down(41); up(41); clock += 60_000; cc(1, 400); cc(1, 400);
+  eq(log, ['fine 1', 'fine 1'], 'TOGGLE: one press — FINE stays on (a minute later too) until pressed again');
+  down(41); up(41); log.length = 0; cc(1, 400);
+  eq(log, ['tune 1'], 'TOGGLE: pressed again — off');
+  const det: Detected = { dev: 'd', src: 'note:1:42', type: 'button', words: 'Button 42 pressed' } as Detected;
+  const qs = quickActions(det, reg).filter((a) => a.target === 'vfo:fine');
+  ok(qs.some((a) => a.mode === 'toggle' && a.label === 'FINE tuning: on / off') && qs.some((a) => a.mode === 'momentary' && a.label === 'FINE tuning: while held'),
+    `a button's short list offers FINE as TOGGLE and HOLD (${qs.map((a) => a.label).join(' · ')})`);
 }
 
 console.log(`\n${n - fails}/${n} passed`);
