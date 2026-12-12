@@ -72,7 +72,7 @@ std::string topicBase(const std::string& piHex, const std::string& ecc, double f
 std::string dabTopicBase(int ecc, uint16_t eid, uint32_t sid, int scids);
 /** ★ 12-12 the RadioDNS name of a DAB service: <scids>.<sid>.<eid>.<gcc>.dab.radiodns.org (radiodns.cpp logoForDab's). */
 std::string dabFqdn(int ecc, uint16_t eid, uint32_t sid, int scids);
-/** ★ 12-12 the `,"prog":{…}` fragment a DAB report carries — JSON-escaped, "" when both are empty. */
+/** ★ 12-12 the `,"prog":{…}` fragment a DAB report (or an FM `rds` message) carries — JSON-escaped, "" when both are empty. */
 std::string dabProgJson(const std::string& img, const std::string& text);
 
 /** The frames this client sends. */
@@ -133,6 +133,10 @@ void watch(const std::string& who, uint64_t cookie, const std::string& piHex, co
  * Returns true with the image URL / text (either may be empty) when the broker has said something.
  */
 bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text);
+/** ★★ 12-12 The same lease for an SDR's FM station (each listener's ADVANCED RDS): PI hex, ECC hex ("" = work it out from
+ *  `preferIso`, as watch() does), the frequency in Hz. Asked by the FM metadata sender once a second while on WFM. */
+bool fmWant(const std::string& piHex, const std::string& ecc, double freqHz, const std::string& preferIso,
+            std::string& img, std::string& text);
 constexpr int kDabLeaseMs = 60000;
 /** Tests: a shorter lease. */
 void setDabLeaseMs(int ms);

@@ -3364,6 +3364,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       //   else the tuned frequency, exactly as the app keys it.
       rdsPsRaw = ps;
       rdsCall = m.call || '';
+      rdsProg = m.prog && (m.prog.img || m.prog.text) ? m.prog : null;   // ★★ 12-12 RadioVIS, for ADVANCED RDS
       rdsName = withCall(psStab.feed(m.pi > 0 ? `pi:${m.pi.toString(16)}` : `f:${Math.round((spec?.frequency || 0) / 100000)}`,
                                      ps, Date.now()));
       armPsTick();
@@ -5183,6 +5184,8 @@ let rdsPsRaw = '';
  *  An absent PS shows the call letters; a ROTATING one is led by them (its words kept); a STEADY name is left alone — the logo and
  *  bookmark lookups match on it. Same rule as the app's withCall (SDRScreen). ADV RDS shows them in its own row. */
 let rdsCall = '';
+/** ★★ 12-12 RadioVIS for the tuned FM station, as the server relays it (ADVANCED RDS's NOW · RADIODNS row). */
+let rdsProg: { img: string; text: string } | null = null;
 function withCall(name: string): string {
   if (rdsCall && psPlaceholder(name)) return rdsCall;   // ★ an encoder-default PS ("* RDS *") is no name — the call letters are (12-03)
   if (!rdsCall || (name && !psStab.rotating)) return name;
@@ -5197,6 +5200,7 @@ function resetPsStab() {
   psStab.reset();
   rdsPsRaw = '';
   rdsCall = '';
+  rdsProg = null;
   if (psTickTimer) { clearTimeout(psTickTimer); psTickTimer = null; }
 }
 /** A change the dwell held back lands on its own timer, with no new RDS message needed. */
@@ -19510,7 +19514,7 @@ function syncDecIdentity() {
  *  (rdsPanelOpen / showDecBox), so a report meanwhile just waits for it; the panel draws in full when it lands. */
 const advRdsMod = lazyModule(() => import('./advRdsPanel'), 'Advanced RDS');
 function advRdsHost(): import('./advRdsPanel').AdvRdsState {
-  return { rdsPi, rdsPsRaw, rdsText, rdsExt, rdsBer, rdsIso, rdsEcc, serverIso, rdsCall, grpRate, spec };
+  return { rdsPi, rdsPsRaw, rdsText, rdsExt, rdsBer, rdsIso, rdsEcc, serverIso, rdsCall, grpRate, spec, rdsProg };
 }
 function advRdsRedraw() { if (rdsPanelOpen()) { renderRds(); drawConstellation(); drawEye(); drawMpx(); drawMpxEye(); } }
 function advRds(): typeof import('./advRdsPanel') | null {

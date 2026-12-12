@@ -174,6 +174,9 @@ export interface RdsMeta {
   sig: number;
   /** ★ TP · TA · AF for the station bar (servers from B17). Absent = this server cannot say. */
   flags?: { tp: boolean; ta: boolean; af: boolean };
+  /** ★★ 12-12 RadioVIS for this station (the broadcaster's programme picture + text, from the internet), relayed by a
+   *  VibeServer that follows it (vibeserver/radiovis.h fmWant). Only while there is something. */
+  prog?: { img: string; text: string };
   /** ★ US call letters the PI encodes — sent only by a server that knows it is in the US (RC30). */
   call?: string;
 }
@@ -2205,6 +2208,9 @@ export class SpectrumClient {
           flags: typeof msg.tp === 'number' && typeof msg.ta === 'number' && typeof msg.af === 'number'
             ? { tp: msg.tp === 1, ta: msg.ta === 1, af: msg.af > 0 } : undefined,
           call: typeof msg.call === 'string' && /^[KW][A-Z]{3}$/.test(msg.call) ? msg.call : undefined,
+          prog: msg.prog && typeof msg.prog === 'object'
+            ? { img: String((msg.prog as { img?: unknown }).img ?? '').slice(0, 1000), text: String((msg.prog as { text?: unknown }).text ?? '').slice(0, 300) }
+            : undefined,
         });
         break;
       case 'dial': {

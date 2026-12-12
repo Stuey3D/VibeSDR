@@ -324,7 +324,7 @@ struct State {
     std::map<std::string, Conn> conns;           // "host:port" → connection
     std::map<std::string, Vals> vals;            // "host:port topicBase" → last image / text
     std::map<std::string, Cached> cache;         // station key → resolution
-    std::map<std::string, DabLease> dab;         // ★ 12-12 "dab:<fqdn>" → its lease (under mtx)
+    std::map<std::string, DabLease> dab;         // ★ 12-12 "dab:<fqdn>" / "fm:<pi|ecc|khz|iso>" → its lease (under mtx)
 };
 State& S() { static State* s = new State; return *s; }
 
@@ -600,12 +600,12 @@ void deliver(State& s, const std::vector<Note>& out) {
         std::lock_guard<std::mutex> lk(s.mtx);
         sink = s.sink;
         for (const auto& n : out) {
-            if (n.who.rfind("dab:", 0) != 0) continue;
+            if (n.who.rfind("dab:", 0) != 0 && n.who.rfind("fm:", 0) != 0) continue;
             auto it = s.dab.find(n.who);
             if (it != s.dab.end()) { it->second.img = n.img; it->second.text = n.text; it->second.said = true; }
         }
     }
-    if (sink) for (const auto& n : out) if (n.who.rfind("dab:", 0) != 0) sink(n.who, n.cookie, n.img, n.text);
+    if (sink) for (const auto& n : out) if (n.who.rfind("dab:", 0) != 0 && n.who.rfind("fm:", 0) != 0) sink(n.who, n.cookie, n.img, n.text);
 }
 
 /** ★ 12-12 leases nobody has asked for in kDabLeaseMs: stop following them. Returns the next expiry (-1 = none). */
@@ -622,7 +622,7 @@ int64_t expireDab(State& s, std::vector<Note>& out) {
             ++it;
         }
     }
-    for (const auto& who : gone) { Req stop{}; stop.dab = true; applyReq(s, who, stop, out); }
+    for (const auto& who : gone) { Req stop{}; stop.dab = who.rfind("dab:", 0) == 0; applyReq(s, who, stop, out); }   // fm: pi "" = stop
     return next;
 }
 
@@ -747,11 +747,8 @@ void watch(const std::string& who, uint64_t cookie, const std::string& piHex, co
     wake();
 }
 
-bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text) {
-    img.clear(); text.clear();
-    const std::string fqdn = dabFqdn(ecc, eid, sid, scids);
-    if (fqdn.empty()) return false;
-    const std::string who = "dab:" + fqdn;
+/** A lease: `who` ("dab:…" / "fm:…") asked for now; the first ask files `first` for the thread. */
+static bool leaseWant(const std::string& who, const Req& first, std::string& img, std::string& text) {
     State& s = S();
     bool start = false;
     {
@@ -761,8 +758,7 @@ bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, s
         if (it == s.dab.end()) {
             if (s.dab.size() >= 64) return false;   // ★ bounded: 64 services followed at once is far past any real server
             it = s.dab.emplace(who, DabLease{}).first;
-            Req r{}; r.cookie = 1; r.dab = true; r.fqdn = fqdn; r.topic = dabTopicBase(ecc, eid, sid, scids);
-            s.reqs[who] = r;
+            s.reqs[who] = first;
             ensureThreadLocked(s);
             start = true;
         }
@@ -772,6 +768,24 @@ bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, s
     }
     if (start) wake();
     return !img.empty() || !text.empty();
+}
+bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text) {
+    img.clear(); text.clear();
+    const std::string fqdn = dabFqdn(ecc, eid, sid, scids);
+    if (fqdn.empty()) return false;
+    Req r{}; r.cookie = 1; r.dab = true; r.fqdn = fqdn; r.topic = dabTopicBase(ecc, eid, sid, scids);
+    return leaseWant("dab:" + fqdn, r, img, text);
+}
+bool fmWant(const std::string& piHex, const std::string& ecc, double freqHz, const std::string& preferIso,
+            std::string& img, std::string& text) {
+    img.clear(); text.clear();
+    if (piHex.size() != 4 || !(freqHz > 0)) return false;
+    std::string pi = piHex, e = ecc;
+    for (auto& c : pi) c = (char)std::tolower((unsigned char)c);
+    for (auto& c : e) c = (char)std::tolower((unsigned char)c);
+    if (e == "00" || e == "0") e.clear();
+    Req r{}; r.cookie = 1; r.pi = piHex; r.ecc = ecc; r.iso = preferIso; r.hz = freqHz;
+    return leaseWant("fm:" + pi + "|" + e + "|" + std::to_string((long long)std::llround(freqHz / 1000.0)) + "|" + preferIso, r, img, text);
 }
 void setDabLeaseMs(int ms) { State& s = S(); std::lock_guard<std::mutex> lk(s.mtx); s.dabLeaseMs = std::max(100, ms); }
 

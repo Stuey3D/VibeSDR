@@ -3862,7 +3862,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ `name` is the STABILISED name (see psStab); `psRaw` is the PS exactly as it arrived, for the
   //   Advanced RDS instrument, which must show what is on air rather than what we display.
   const [liveStation, setLiveStation] = useState<{ name?: string; psRaw?: string; text?: string; badge?: string; countryIso?: string; pi?: string; ecc?: number; sid?: string;
-    rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string }>({});
+    rdsFlags?: { tp: boolean; ta: boolean; af: boolean }; dabPlus?: boolean | null; call?: string; progImg?: string; progText?: string }>({});
   const liveBadgeRef = useRef<string | undefined>(undefined);
   const liveStationRef = useRef<string>('');
   /* ★★★ THE RDS NAME GOES THROUGH A STABILISER BEFORE ANYTHING SEES IT (Stuart, 2026-09-29: "the
@@ -10548,7 +10548,7 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  rebuilt this object every second and re-rendered the whole screen with it, for the
          *  entire time anyone listened to FM (power audit, 2026-10-01). */
         const nextLive = { name: stationName, psRaw: meta.stationName, text: meta.text, badge: meta.badge, countryIso: meta.countryIso, pi: meta.pi, ecc: (meta as any).ecc, call: (meta as any).call as string | undefined,
-                           rdsFlags: meta.rdsFlags };
+                           rdsFlags: meta.rdsFlags, progImg: meta.prog?.img, progText: meta.prog?.text };
         setLiveStation((cur) => keepIfSameStation(cur, nextLive));
         if (typeof meta.stereo === 'boolean') { fmStereoSeenRef.current = true; setFmStereo(meta.stereo); }
         // meta.programmes is the full cached list (DAB) or [] (explicit clear);
@@ -19317,6 +19317,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           // ★ The ECC was already sitting in liveStation and simply never handed over, so the
           //   COUNTRY row could only ever say "from PI". Written and never read, again.
           ecc={liveStation.ecc}
+          progImg={liveStation.progImg} progText={liveStation.progText}
           logoUri={liveLogo}
           raw={advRdsRaw} onRaw={setAdvRdsRaw}
           tall={advRdsTall} onTall={setAdvRdsTall}

@@ -300,6 +300,10 @@ static void testDab() {
     setResolver([&](const std::string& fqdn, const std::string& kind, double, const std::string&, std::string& hostPort,
                     std::string& topic, bool& transient) {
         ++resolves; transient = false;
+        if (kind == "E1" || kind.empty()) {   // ★ an FM ask (fmWant): pi, ecc, hz, iso — the topic from the PI
+            if (fqdn == "C999") return false;
+            hostPort = hp; topic = topicBase(fqdn, "E1", 97700000.0); return !topic.empty();
+        }
         if (kind != "dab") return false;
         if (fqdn.rfind("0.c999.", 0) == 0) return false;   // a service with no VIS
         hostPort = hp;   // the topic is the caller's
@@ -334,6 +338,20 @@ static void testDab() {
     const int before = resolves.load();
     ask(0xC999, 400);
     ck(resolves.load() - before == 1 && img.empty() && text.empty(), "no VIS → nothing, looked up once");
+
+    // ★★ 12-12 SDR FM (each listener's ADVANCED RDS): the same lease, keyed on the station
+    std::printf("FM lease (SDR WFM)\n");
+    const auto askFm = [&](const char* pi, int ms) {
+        bool any = false;
+        for (int t = 0; t < ms; t += 50) { any = fmWant(pi, "E1", 97700000.0, "GB", img, text) || any; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+        return any;
+    };
+    ck(!fmWant("C201", "E1", 97700000.0, "GB", img, text), "the first FM ask returns nothing yet");
+    const std::string fmTopic = topicBase("C201", "E1", 97700000.0);
+    ck(b.waitFor("SUBSCRIBE " + fmTopic + "/image", 3000), "★ the listener's FM station is subscribed (" + fmTopic + ")");
+    ck(askFm("C201", 500) && !img.empty(), "★ its value comes back through fmWant");
+    ck(!fmWant("C20", "E1", 97700000.0, "GB", img, text) && !fmWant("C201", "E1", 0, "GB", img, text), "a bad PI / no frequency → nothing asked");
+    ck(b.waitFor("UNSUBSCRIBE " + fmTopic + "/image", 3000), "★★ nobody asks past the lease → unsubscribed");
     shutdown();
     ::shutdown(b.lfd, SHUT_RDWR); ::close(b.lfd);
     b.th.join();

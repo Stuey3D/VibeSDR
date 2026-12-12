@@ -111,6 +111,7 @@ import { binauralMessage, parseBinauralCaps } from './binauralModes';   // ★�
 import { clientNrOffered, clientNrState, nrMessage, notchMessage, mainsMessage, nrRoute, onClientNrFresh, type NrRoute } from './clientNrMode';   // ★★★ b101 client NR
 import { nativeOwnedBy } from './dualServer';
 import { noteAudioEvent } from './audioPathLog';
+import { dabProgClean, dabProgUrl } from './dabNowRow';   // ★★ 12-12 RadioVIS checks (FM `rds` prog)
 
 /** ★★ THE SERVER'S OWN HEALTH, AS LEVELS AND NOTHING ELSE — 0 OK, 1 elevated, 2 high, 3 critical.
  *
@@ -2941,9 +2942,13 @@ export abstract class VibeServerWsClient {
         ? { tp: msg.tp === 1, ta: msg.ta === 1, af: msg.af > 0 } : undefined;
       // ★★ US call letters the server derived from the PI (a US receiver only; vibe_bm_names.h). Shape-checked.
       const call = typeof msg.call === 'string' && /^[KW][A-Z]{3}$/.test(msg.call) ? msg.call : undefined;
+      // ★★ 12-12 RadioVIS (vibeserver fmWant) — from the internet: the text cleaned, the URL checked (dabNowRow's rules).
+      const pg = msg.prog && typeof msg.prog === 'object' ? msg.prog as { img?: unknown; text?: unknown } : null;
+      const prog = pg ? { img: dabProgUrl(typeof pg.img === 'string' ? pg.img : ''), text: dabProgClean(typeof pg.text === 'string' ? pg.text : '') } : undefined;
       (this.callbacks as any).onMetadata?.({
         rdsFlags,
         call,
+        prog: prog && (prog.img || prog.text) ? prog : undefined,
         stationName: ps || undefined,
         text: rt || undefined,
         // ★ Badge on ANY decoded RDS, not just a name — a text-only frame is still RDS, and

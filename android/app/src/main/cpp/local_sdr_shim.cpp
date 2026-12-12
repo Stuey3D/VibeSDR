@@ -11052,6 +11052,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::string lastSentPs_, lastSentRt_;
         int lastSentPi_ = -2; int lastSentEcc_ = -1; bool lastSentStereo_ = false;
         int lastSentTp_ = -2, lastSentTa_ = -2, lastSentAf_ = -2;
+        std::string lastSentProg_;   ///< ★ 12-12 the RadioVIS fragment last sent (vibe_prog_hook.h)
     };
 
     /** This server's own RDS — used only when there is NO per-client pipeline (the phone and Mac
@@ -25906,6 +25907,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const bool amst = c ? (c->mode == "amst") : (mode == "amst");   // ★ V12 AM stereo: its 25 Hz pilot
         const bool st = (wfm && !g_dabMode.load(std::memory_order_relaxed) && S.stereoDetected.load())
                         || (amst && S.stereoDetected.load());
+        /* ★★ 12-12 RadioVIS for THIS listener's station (ADVANCED RDS's "Now · RadioDNS" row) — on a VibeServer the hook is
+         *  vsradiovis::fmWant: a map lookup that keeps the station's lease (the broker connection is the RadioVIS thread's,
+         *  shared with the TEF's and every other listener on that station). Only on WFM with a PI, not in DAB, not while a
+         *  scan or the DX log steps the dial. Elsewhere (phones) the hook is null and nothing is added. */
+        std::string prog;
+        if (wfm && pi > 0 && !useTef() && !g_dabMode.load(std::memory_order_relaxed) && !g_fmScanActive.load() && !dxRunning_.load())
+            if (const vibedab::FmProgHook hook = vibedab::fmProgHook().load(std::memory_order_acquire))
+                prog = hook(pi, ecc, c ? c->vfoHz : audioFreq.load());
         // Only send when something actually CHANGED — re-sending identical RDS each
         // second re-triggers the client's notification marquee (text "repopulates"
         // and flickers). Change-detect ps/rt/pi/ecc/stereo and skip otherwise.
@@ -25918,11 +25927,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ps/rt), so this is safe to send at the 1 Hz metadata cadence.
         if (ps == R.lastSentPs_ && rt == R.lastSentRt_ && pi == R.lastSentPi_ && ecc == R.lastSentEcc_
             && st == R.lastSentStereo_ && ber == R.lastSentBer_
-            && tp == R.lastSentTp_ && ta == R.lastSentTa_ && afN == R.lastSentAf_
+            && tp == R.lastSentTp_ && ta == R.lastSentTa_ && afN == R.lastSentAf_ && prog == R.lastSentProg_
             && std::fabs(sig - R.lastSentSig_) < 0.5f) return false;
         R.lastSentPs_ = ps; R.lastSentRt_ = rt; R.lastSentPi_ = pi; R.lastSentEcc_ = ecc; R.lastSentStereo_ = st;
         R.lastSentBer_ = ber; R.lastSentSig_ = sig;
-        R.lastSentTp_ = tp; R.lastSentTa_ = ta; R.lastSentAf_ = afN;
+        R.lastSentTp_ = tp; R.lastSentTa_ = ta; R.lastSentAf_ = afN; R.lastSentProg_ = prog;
         /* ★★ tp / ta / af — the station strip's TP · TA · AF annunciators (2026-10-02). -1 = not yet known;
          *  af is the COUNT of alternative frequencies the station lists. A client that sees the keys knows
          *  this server can light them; an older server simply does not send them, and the strip shows none. */
@@ -25942,8 +25951,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             jsonEscape(ps).c_str(), jsonEscape(rt).c_str(), pi, ecc, ber, sig, tp, ta, afN, callField.c_str());
         // ★ snprintf returns what it WANTED — a truncated JSON is a message the client silently drops.
         if (wrote < 0 || wrote >= (int)sizeof buf) return false;
-        sendText(sock, buf);
-        if (out) *out = buf;
+        std::string msg = buf;
+        if (!prog.empty()) msg.insert(msg.size() - 1, prog);   // before the closing brace
+        sendText(sock, msg);
+        if (out) *out = msg;
         return true;
     }
 

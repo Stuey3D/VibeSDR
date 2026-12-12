@@ -40,7 +40,7 @@
 #include "vibe_dab_spi.h"
 #include "vibe_thread.h"
 #include "vibe_dab_epg.h"
-#include "vibe_dab_prog_hook.h"   // ★★ 12-12 RadioVIS for the tuned service (the daemon sets it)
+#include "vibe_prog_hook.h"   // ★★ 12-12 RadioVIS for the tuned service (the daemon sets it)
 #include "vibe_dab_last_service.h"
 #include "vibe_dab_stereo.h"
 #include "vibe_admin.h"   // vibeadmin::utf8Clean — esc() cleans what the air sent before it reaches JSON
@@ -1502,7 +1502,7 @@ public:
                 one("epgNow",  nowP);
                 one("epgNext", nextP);
             }
-            /* ★★ 12-12 RADIOVIS FOR THE TUNED SERVICE (vibe_dab_prog_hook.h → vsradiovis::dabWant on a VibeServer): the
+            /* ★★ 12-12 RADIOVIS FOR THE TUNED SERVICE (vibe_prog_hook.h → vsradiovis::dabWant on a VibeServer): the
              *  broadcaster's programme image + text from the internet, for the station list's tuned row, AFTER the
              *  multiplex's own slideshow and schedule (the page chooses — src/services/dabNowRow.ts). Asking keeps the
              *  service's lease alive; a service nobody's report asks for is let go after a minute. Only the playing

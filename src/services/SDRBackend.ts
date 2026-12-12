@@ -434,6 +434,8 @@ export interface StationMeta {
    *  light them (a VibeServer from B17, which sends tp/ta/af on every RDS line) — absent = draw no
    *  cluster at all, never a permanently dark one. `af` = the station lists alternative frequencies. */
   rdsFlags?: { tp: boolean; ta: boolean; af: boolean };
+  /** ★★ 12-12 RadioVIS for this FM station, relayed by a VibeServer (the broadcaster's picture + text, from the internet). */
+  prog?: { img: string; text: string };
 }
 
 /** Additive callbacks for v3 backends — UI ignores when absent. */

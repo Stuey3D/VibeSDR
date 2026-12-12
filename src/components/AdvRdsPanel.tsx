@@ -23,7 +23,9 @@ import { LR_LIMIT_KHZ, lrDisplay } from '../services/lrMeter';
 import { receiverIso } from '../services/rdsCountry';
 import React, { useMemo, useRef } from 'react';
 import { useBusValue, type ValueBus } from '../services/valueBus';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { dabProgHttps, dabProgUrl } from '../services/dabNowRow';
+import { progTextShown } from '../utils/tefVibe';
 import type { LayoutChangeEvent } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT,
          useDecoderSplit, decoderBodyInset, useDecoderTokens,
@@ -119,6 +121,8 @@ export interface AdvRdsPanelProps {
    *  never run here, so the panel fell back to a name search for a station whose own broadcaster
    *  publishes the artwork. One lookup, one cache entry, one answer. */
   logoUri?: string | null;
+  /** ★★ 12-12 RadioVIS for this station, relayed by a VibeServer — the NOW · RADIODNS row (as the web's and the TEF box's). */
+  progImg?: string; progText?: string;
   /** ★ RAW is PER USER, PER SESSION. It changes only what this viewer is shown — the server
    *  always sends both, so it cannot affect anyone else on the same receiver. */
   raw: boolean;
@@ -1075,6 +1079,7 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
       .map((khz) => (khz / 1000).toFixed(1)).join('  ');
   })();
   const nowPlaying = [x?.rtpArtist, x?.rtpTitle].filter(Boolean).join(' — ');
+  const progUri = dabProgHttps(dabProgUrl(p.progImg));
 
   // ★★ A PERCENTAGE HEIGHT NEEDS A PARENT WITH A HEIGHT. This was maxHeight:'46%' on a child
   // of an absolutely-positioned wrap that sets only left/right/bottom — so the percentage had
@@ -1176,6 +1181,11 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
                reserve="999k narrow · wide would cost 99.9 dB" />
           <Row raw={raw} label="Now playing" value={nowPlaying || DASH} />
           <Row raw={raw} label="Long PS"     value={x?.longPs || DASH} />
+          {/* ★★ 12-12 NOW · RADIODNS — the broadcaster's picture + text from the INTERNET (RadioVIS), relayed by the server.
+              Always there (rows never come and go); "—" when nothing, or when it only repeats the RadioText / RT+. */}
+          <Row raw={raw} label="Now · RadioDNS" value={p.progText && progTextShown(p.progText, p.rt ?? '', nowPlaying) ? p.progText : DASH} />
+          {progUri ? <Image source={{ uri: progUri }} accessibilityLabel="Programme picture from RadioDNS"
+                            style={{ width: 200, height: 150, borderRadius: 6, marginVertical: 4, alignSelf: 'flex-start' }} resizeMode="contain" /> : null}
           <Row raw={raw} label="PTYN"        value={x?.ptyn || DASH} />
           <Row raw={raw} label="Language"    value={x?.lang ? (LANGS[x.lang] ?? `code ${x.lang}`) : DASH} />
           <Row raw={raw} label="PIN"         value={pinTxt} />
