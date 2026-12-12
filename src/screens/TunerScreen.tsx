@@ -100,6 +100,8 @@ import { IS_TV, IS_APPLE_TV } from '../utils/tv';
 import { fetchOccupancy } from '../services/sdrTypes';
 import AntennaBandNotice from '../components/AntennaBandNotice';
 import { parseAntennaBands, hasAntennaBands, type AntennaBands } from '../utils/antennaBands';
+import { RadioDnsProgWatcher, type ProgInfo } from '../services/radioDnsProg';
+import { countryForCoord } from '../services/countryLookup';
 
 // FM-DX Webserver tuner screen (v7). Single shared hardware tuner: server-side
 // demod + RDS, native MP3 audio. No waterfall — station/RDS panels fill the top,
@@ -1276,6 +1278,28 @@ export default function TunerScreen({ route, navigation }: Props) {
   const dialRows = dialFit.r;
   /** ★ 12-08 web: the station logo shrinks while a RadioDNS programme image shows under it */
   const [progArt, setProgArt] = useState(false);
+  /* ★★ 12-12 RadioDNS PROGRAMME INFO ON AN FM-DX SERVER, looked up in the app (services/radioDnsProg.ts — the SPI
+   *  schedule; a VibeServer TEF's comes from its server as st.prog). Stuart: "these both send us the PI code so should be
+   *  able to get the radiovis lookup done." Only for a SURE PI, seen twice, on FM; cleared at once on a retune. The ECC:
+   *  the one sent, else the transmitter's country (tx.itu / country_iso), else the receiver's (its qth). */
+  const [fmdxProg, setFmdxProg] = useState<ProgInfo | null>(null);
+  const progWatch = useRef<RadioDnsProgWatcher | null>(null);
+  useEffect(() => {
+    if (vt) return;
+    const w = new RadioDnsProgWatcher((p) => { if (!destroyed.current) setFmdxProg(p); });
+    progWatch.current = w;
+    return () => { w.stop(); progWatch.current = null; };
+  }, [vt]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const rxIsoFmdx = useMemo(() => {
+    try { return serverInfo?.lat != null && serverInfo?.lon != null ? (countryForCoord(serverInfo.lat, serverInfo.lon) || '').toUpperCase() : ''; }
+    catch { return ''; }
+  }, [serverInfo?.lat, serverInfo?.lon]);
+  useEffect(() => {
+    const w = progWatch.current;
+    if (!w) return;
+    if (!st || !(st.freqHz >= FMDX_AM_TOP)) { w.update(null); return; }
+    w.update({ pi: st.pi, sure: st.piSure, ecc: st.ecc, stationIso: countryOf(st), receiverIso: rxIsoFmdx, freqHz: st.freqHz });
+  }, [st, rxIsoFmdx]);
   const lookRgb = (hex: string | null) => (hex ? hexToRgbStr(hex) ?? undefined : undefined);
   const serverKeys = !!vt && (galleryAvail || !!mapOffer || dxLogAvail);
   const openTefMap = useCallback(() => {
@@ -2193,14 +2217,14 @@ export default function TunerScreen({ route, navigation }: Props) {
           const media = (
             <View style={[styles.cardMediaCol, card.wide && { minHeight: card.colH }]}>
               {logoEl}
-              <ProgArt prog={vt && st?.piSure ? st.prog : null} artSize={card.colW} artH={card.artH} onArt={setProgArt} />
+              <ProgArt prog={vt ? (st?.piSure ? st.prog : null) : fmdxProg} artSize={card.colW} artH={card.artH} onArt={setProgArt} />
             </View>
           );
           const readout = (<>
             <Text style={[styles.metaLabel, { marginTop: 8 }]}>ADVANCED RDS</Text>
             <AdvRdsReadout
               rows={rdsRows} meter={!card.wide} oneLine={rdsOneLine}
-              prog={vt && st?.piSure ? st.prog : null}
+              prog={vt ? (st?.piSure ? st.prog : null) : fmdxProg}
               psRgb={lookRgb(look.ps)} npRgb={lookRgb(look.np)} rtRgb={lookRgb(look.rt)}
               keyColor={theme.unitColor} valColor={theme.btnActiveText} font={theme.font} />
             {/* Alternative frequencies — tap to tune (same station elsewhere) */}

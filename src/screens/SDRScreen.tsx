@@ -156,7 +156,7 @@ import { startBookmarkAutosave, stopBookmarkAutosave,
 import { satOwnEngine, satNeedsPlace, satOffer, satPlaceTo, satDataGive, satPlaceLine, localPlaceChoose, SAT_PLACE_DENIED, SAT_PLACE_NOT_FOUND,
          type LocalPlace } from '../services/satPlace';
 import { getEnteredPlace, setEnteredPlace, phoneLocationIfAllowed, satObserverNative, sendSatObserver } from '../services/localPlace';
-import { setReceiverIso, receiverIsoFromGrid } from '../services/rdsCountry';
+import { setReceiverIso, receiverIsoFromGrid, receiverIso } from '../services/rdsCountry';
 import { watchProvider } from '../services/watchProvider';
 
 /** FFT rate divisor while the phone is backgrounded but the watch is watching.
@@ -350,6 +350,8 @@ import { STEP_833, airbandStepFrom, snapToStep, airbandChannel, airbandEntry, ai
 import VTSBar, { type VtsNotifData } from '../components/VTSBar';
 import { vtsHex } from '../services/vtsLine';
 import { resolveStationLogo } from '../services/stationLogoCache';
+import { RadioDnsProgWatcher, type ProgInfo } from '../services/radioDnsProg';
+import { progTextShown } from '../utils/tefVibe';
 import { noteAudioPath, noteAudioEvent } from '../services/audioPathLog';
 import { fetchFrontDoor, radioBaseUrl, describeRadio,
          isSharedDial, fetchRadioSelf,
@@ -16060,6 +16062,31 @@ export default function SDRScreen({ route, navigation }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restHz, status.frequency, vtsNotif, liveStation.name, searchBookmarks, status.mode, status.bandwidthLow, status.bandwidthHigh]);
 
+  /* ★★ 12-12 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ (services/radioDnsProg.ts). Their WFM metadata carries redsea's
+   *  PI (+ ECC once group 1A is in — utils/owrxRds.ts), so the app looks the programme up itself, as on FM-DX: only for a
+   *  PI seen twice on the same frequency, cached per station, cleared at once on a retune or a mode change. It rides the
+   *  station strip as a "NOW · …" run after the RadioText — OWRX has no Advanced RDS box to put it in (that analyser is a
+   *  VibeServer's), and a VibeServer's own SDR WFM gets none in the app either (its server follows only the TEF).
+   *  ★ No art on this path: the strip is one line; the programme image shows on the FM-DX / TEF screen. */
+  const [owrxProg, setOwrxProg] = useState<ProgInfo | null>(null);
+  const owrxProgWatch = useRef<RadioDnsProgWatcher | null>(null);
+  useEffect(() => {
+    if (!isOwrx) return;
+    const w = new RadioDnsProgWatcher((p) => { if (!destroyed.current) setOwrxProg(p); });
+    owrxProgWatch.current = w;
+    return () => { w.stop(); owrxProgWatch.current = null; };
+  }, [isOwrx]);
+  useEffect(() => {
+    const w = owrxProgWatch.current;
+    if (!w) return;
+    // ★ Off broadcast FM: let go. On it with no PI this moment (a fade, the name still assembling): hold — the watcher
+    //   lets go itself on a retune or a different PI.
+    if (!(isOwrx && status.mode === 'wfm' && !dabOn) || !status.frequency) { w.update(null); return; }
+    if (liveStation.badge !== 'RDS' || !liveStation.pi) { w.update({ pi: '', freqHz: status.frequency }); return; }
+    w.update({ pi: liveStation.pi, ecc: liveStation.ecc, stationIso: liveStation.countryIso, receiverIso: receiverIso(),
+               freqHz: status.frequency });
+  }, [isOwrx, status.mode, status.frequency, dabOn, liveStation]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   // Live RDS/DAB station name arrives async (no frequency change to trigger
   // vtsCheck), so react to it directly: drive the VTS station readout + popup,
   // uniform with the bookmark-derived station-on notif. Cleared name hands the
@@ -16104,7 +16131,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     // marquees overflow). e.g. "BBC Nhtn — BBC Radio Northampton …We love …".
     // ★ The parts travel SEPARATELY (name / rt / id) so a VFD can fold each for its own glass.
     const display = name ?? '';
-    const rt = liveStation.text || undefined;
+    // ★ 12-12 OWRX: the RadioDNS programme (owrxProg above) follows the RadioText — never repeating it.
+    const progNow = owrxProg?.text && progTextShown(owrxProg.text, liveStation.text ?? '', '') ? `NOW · ${owrxProg.text}` : '';
+    const rt = [liveStation.text, progNow].filter(Boolean).join('  │  ') || undefined;
     // WFM broadcast FM: show the RDS country flag + station logo (from PI/ECC).
     // ★★ AND NOT IN DAB. `status.mode` is not necessarily off 'wfm' while a multiplex is being
     //    decoded — the mode and the DAB button are two different things (see dabBoxOpen) — so the
@@ -16144,7 +16173,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveStation.name, liveStation.text, liveStation.countryIso, liveStation.pi, liveStation.sid, liveStation.rdsFlags, liveStation.dabPlus, liveLogo, status.mode, dabOn,
-      vtsNoticeEnded]);
+      vtsNoticeEnded, owrxProg]);
   // ★ …and the bookmark you are parked on, once a notice has had its turn (see vtsNoticeEnded).
   //   vtsCheck hands over to the effect above itself when a live station owns the bar.
   useEffect(() => {

@@ -35,6 +35,9 @@ const Vibe = NativeModules.VibePowerModule as {
 import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice
 import { cleanText } from '../utils/safeText';
+import { owrxRdsIdentity } from '../utils/owrxRds';
+import { resolveStationIso } from './rdsCountry';
+import { countryForCoord } from './countryLookup';
 import { receiverPlaceLine } from './grid';
 import { owrxWsUrl, owrxHttpBase, owrxCloseReason } from '../utils/serverUrl';
 import { noteDecision } from './protocolLog';
@@ -234,6 +237,12 @@ export class OwrxAdapter implements SDRBackend {
   private lastDabSig = '';                      // dedupe key for per-second DAB metadata
   private lastVoiceSpeaker = '';                 // dedupe key for digital-voice callers
   private rdsPs = '';                            // cached RDS programme-service name
+  /** ★★ 12-12 the RDS identity (redsea's `pi` / `ecc`, utils/owrxRds.ts) — the identity logo, the strip's "PI:" and
+   *  RadioDNS programme info (radioDnsProg.ts). Cleared with the PS. */
+  private rdsPi = '';
+  private rdsEcc = 0;
+  /** the receiver's country from its GPS (status.json) — the station's country when no ECC is sent (resolveStationIso) */
+  private rxIso = '';
   private owrxBookmarks: { name: string; frequency: number; mode?: string; repeater?: boolean }[] = [];
   private owrxDials: { name: string; frequency: number; mode?: string; repeater?: boolean }[] = [];
   private voiceTimer: ReturnType<typeof setTimeout> | null = null;  // digital-voice idle clear
@@ -305,6 +314,7 @@ export class OwrxAdapter implements SDRBackend {
       const rlat = j?.receiver?.gps?.lat;
       if (typeof rlat === 'number' && typeof lon === 'number') {
         this.receiverPos = { lat: rlat, lon };
+        if (!this.rxIso) { try { this.rxIso = (countryForCoord(rlat, lon) || '').toUpperCase(); } catch { /* unknown */ } }
       }
       const sdrs: any[] = Array.isArray(j?.sdrs) ? j.sdrs : [];
 
@@ -655,7 +665,7 @@ export class OwrxAdapter implements SDRBackend {
       if (profileSwitch) {
         this.audioDec.reset(); this.hdAudioDec.reset();   // ADPCM restarts per profile
         this.gapHist = []; this.lastFrameAt = 0;          // frame rate may change — reset link timing
-        this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.lastVoiceSpeaker = '';  // new ensemble/station
+        this.audioServiceId = 0; this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';  // new ensemble/station
         // A decoder you turned on BY HAND doesn't carry across profiles.
         //
         // But this ran AFTER the new profile's start_mod was adopted and BEFORE the
@@ -729,8 +739,8 @@ export class OwrxAdapter implements SDRBackend {
    *  Only emits when something was cached, so it doesn't spam on every tune tick. */
   private clearLiveMeta(): void {
     if (this.voiceTimer) { clearTimeout(this.voiceTimer); this.voiceTimer = null; }
-    if (this.rdsPs || this.lastVoiceSpeaker) {
-      this.rdsPs = '';
+    if (this.rdsPs || this.rdsPi || this.lastVoiceSpeaker) {
+      this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0;
       this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({});
     }
@@ -814,10 +824,18 @@ export class OwrxAdapter implements SDRBackend {
     // dismiss the held popup). Cleared on mode/profile change.
     if (v && (v.protocol === 'WFM' || 'ps' in v || 'radiotext' in v)) {
       if (typeof v.ps === 'string' && v.ps.trim()) this.rdsPs = v.ps.trim();
+      // ★★ 12-12 the PI + ECC redsea sends alongside (utils/owrxRds.ts). A new PI is a new station: its ECC starts again.
+      const id = owrxRdsIdentity(v);
+      if (id.pi && id.pi !== this.rdsPi) { this.rdsPi = id.pi; this.rdsEcc = 0; }
+      if (id.ecc && this.rdsPi) this.rdsEcc = id.ecc;
+      const ecc = this.rdsEcc || undefined;
       this.cb.onMetadata?.({
         stationName: this.rdsPs || undefined,
         text: typeof v.radiotext === 'string' ? v.radiotext.trim() || undefined : undefined,
-        badge: this.rdsPs ? 'RDS' : undefined,
+        badge: this.rdsPs || this.rdsPi ? 'RDS' : undefined,
+        pi: this.rdsPi || undefined,
+        ecc,
+        countryIso: this.rdsPi ? resolveStationIso(ecc, this.rdsPi, this.rxIso || undefined) || undefined : undefined,
       });
     }
   }
@@ -1352,7 +1370,7 @@ export class OwrxAdapter implements SDRBackend {
     }
     // Leaving DAB/WFM: the RDS/DAB labels no longer apply, clear them.
     if (String(mode) !== 'dab' && String(mode) !== 'wfm') {
-      this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.lastVoiceSpeaker = '';
+      this.dabProgrammes = []; this.dabEnsemble = ''; this.lastDabSig = ''; this.rdsPs = ''; this.rdsPi = ''; this.rdsEcc = 0; this.lastVoiceSpeaker = '';
       this.cb.onMetadata?.({ programmes: [] });
     }
     this.applyModeBandpass();

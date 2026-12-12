@@ -52,11 +52,14 @@ export interface FmdxState {
   users:   number;
   tx?:     FmdxTxInfo;
   countryIso?: string;  // RDS ECC-derived ISO country (e.g. 'GB') — disambiguates logos
+  /** ★ 12-12 FM-DX: the ECC as the server sends it (fm-dx-webserver `ecc`, null until group 1A) — the RadioDNS GCC. */
+  ecc?:    number | string;
   eq?:     boolean;   // cEQ filter on
   ims?:    boolean;   // iMS filter on
   ant?:    number;    // current antenna index
-  /** ★★ 12-10 a VibeServer TEF only: the receiver's IF width (kHz — the dial's VFO panels), the PI is SURE (no '?':
-   *  the logo / RadioDNS only then — the web's 12-09 rule) and RadioDNS programme info for this PI. FM-DX: absent. */
+  /** ★★ 12-10 a VibeServer TEF: the receiver's IF width (kHz — the dial's VFO panels), the PI is SURE (no '?':
+   *  the logo / RadioDNS only then — the web's 12-09 rule) and RadioDNS programme info for this PI (the server's).
+   *  FM-DX: piSure from the PI's '?' (12-12); no bwKhz; prog is looked up in the app (radioDnsProg.ts), not carried here. */
   bwKhz?:  number;
   piSure?: boolean;
   prog?:   { img: string; text: string } | null;
@@ -78,6 +81,9 @@ export interface FmdxServerInfo {
   tunerName?: string;
   /** The receiver's longitude (/static_data `qthLongitude`) — its ITU region picks the MW raster (9 or 10 kHz). */
   lon?: number;
+  /** ★ 12-12 and its latitude (`qthLatitude`) — with lon, the receiver's COUNTRY: the RadioDNS GCC for a domestic station
+   *  that sends no ECC and has no transmitter match (radioDnsProg.ts). */
+  lat?: number;
 }
 
 export interface ProfileInfo {
@@ -430,6 +436,8 @@ export interface StationMeta {
   pi?: string;
   /** ISO country (RDS ECC-derived, or receiver-location fallback) — flag + logo. */
   countryIso?: string;
+  /** RDS Extended Country Code (group 1A), when the station sends one — the RadioDNS GCC. */
+  ecc?: number;
   /** ★★ The station strip's TP · TA · AF annunciators (2026-10-02). PRESENT only when this backend can
    *  light them (a VibeServer from B17, which sends tp/ta/af on every RDS line) — absent = draw no
    *  cluster at all, never a permanently dark one. `af` = the station lists alternative frequencies. */
