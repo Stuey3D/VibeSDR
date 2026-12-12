@@ -532,6 +532,8 @@ struct FwClock {
  *  `prev` carries the hysteresis and the smoothing between calls. */
 struct Sampler {
     double cpuEwma = -1, ramEwma = -1;
+    /** ★★ 12-12 the busiest core over ~10 s, and the machine's own use, smoothed (see sample()). */
+    double hotEwma = -1, machEwma = -1;
     double machineBusyPct = -1;    ///< the last sample's whole-machine busy % (0..100), -1 = not readable — see sample()
     double sensorC = NAN;          ///< ★ b101: the CPU sensor's last reading (the owner's heat rule reads it), NaN = none
     int    cores = 0;
@@ -697,7 +699,13 @@ struct Sampler {
          *  ★ Still the MAX against the machine total, so a machine in trouble is reported whatever
          *    its threads are doing individually. */
         const bool capped = detail::capObserved();
-        const double hottest = detail::busiestCorePct(dtSec);
+        const double hottestNow = detail::busiestCorePct(dtSec);
+        /* ★★ 12-12 THE BUSIEST CORE OVER ~10 s, NOT ONE SECOND (Stuart 12-12, the TEF rig's Ryzen: "the CPU reported orange
+         *  with a warning dot when 1 core decided to ramp up for a second" — 1 % busy machine). The knee below is about a
+         *  core that STAYS nearly full ("one hiccup away"); a one-second boost is not that. A core pegged at 95 % still gets
+         *  there in ~20 s. */
+        if (hottestNow >= 0) hotEwma = hotEwma < 0 ? hottestNow : hotEwma * 0.9 + hottestNow * 0.1;
+        const double hottest = hottestNow < 0 ? -1 : hotEwma;
         /* ★★★ THE RUN QUEUE — threads that are READY and waiting for a core. This is the most
          *  direct proxy there is for "something is being starved": a load average above the core
          *  count means somebody is always queueing, whatever the percentages look like. */
@@ -768,7 +776,12 @@ struct Sampler {
         if (score >= 0) {
             cpuEwma = ewma(cpuEwma, std::min(100.0, score));
             h.cpu = detail::settle(detail::bucket(cpuEwma, CPU_T, true), last.cpu, cpuEwma, CPU_T, 5, true);
-            h.cpuPos = detail::ladderPos(cpuEwma, CPU_T, true);
+            /* ★★ 12-12 THE TINT WITHIN "OK" FOLLOWS THE MACHINE (Stuart 12-12: "a CPU with 0-1% load as yellow like its
+             *  working hard"). The score carries a lone core's share, which at OK only nudged the colour towards amber on an
+             *  idle box. At OK the position is the machine's own use; from WARM up it is the score, as before. */
+            if (cpu >= 0) machEwma = ewma(machEwma, std::min(100.0, cpu));
+            h.cpuPos = (h.cpu == OK && machEwma >= 0) ? std::min(0.99f, detail::ladderPos(std::min(machEwma, cpuEwma), CPU_T, true))   // floor(pos) = the level
+                                                      : detail::ladderPos(cpuEwma, CPU_T, true);
         } else h.cpu = last.cpu;
         if (loadRatio >= LOAD_T[2] && h.cpu < HIGH) h.cpu = HIGH;   // the queue never clears
 
