@@ -16063,8 +16063,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [restHz, status.frequency, vtsNotif, liveStation.name, searchBookmarks, status.mode, status.bandwidthLow, status.bandwidthHigh]);
 
   /* ★★ 12-12 RadioDNS PROGRAMME INFO ON OPENWEBRX / OWRX+ — WIRED, NOT SHOWN (Stuart: "the RadioDNS for OWRX hasn't been
-   *  designed yet … we have no way of displaying it (yet)"). With OWRX_RADIODNS_PROG on, redsea's PI (+ ECC) reach
-   *  liveStation (OwrxAdapter, utils/owrxRds.ts) and `owrxProg` holds the programme on air (useRadioDnsProg: stable PI,
+   *  designed yet … we have no way of displaying it (yet)"). redsea's PI (+ ECC) reach liveStation always (OwrxAdapter,
+   *  utils/owrxRds.ts — the strip's "PI:" and the logo); with OWRX_RADIODNS_PROG on, `owrxProg` holds the programme on air (useRadioDnsProg: stable PI,
    *  cached per station, backed off, cleared on a retune / mode change). Nothing draws it yet — not the strip, not the lock
    *  screen. OFF (today): no watcher, no requests. */
   const owrxProgOn = isOwrx && OWRX_RADIODNS_PROG;

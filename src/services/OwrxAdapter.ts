@@ -36,7 +36,6 @@ import { bytesToBase64 } from './base64';   // ★ the shared pair-table encoder
 import { ExtAudioOut } from './extAudioOut';   // ★ V12 two servers: main player or second voice
 import { cleanText } from '../utils/safeText';
 import { owrxRdsIdentity } from '../utils/owrxRds';
-import { OWRX_RADIODNS_PROG } from './radioDnsProg';
 import { resolveStationIso } from './rdsCountry';
 import { countryForCoord } from './countryLookup';
 import { receiverPlaceLine } from './grid';
@@ -826,15 +825,15 @@ export class OwrxAdapter implements SDRBackend {
     if (v && (v.protocol === 'WFM' || 'ps' in v || 'radiotext' in v)) {
       if (typeof v.ps === 'string' && v.ps.trim()) this.rdsPs = v.ps.trim();
       // ★★ 12-12 the PI + ECC redsea sends alongside (utils/owrxRds.ts). A new PI is a new station: its ECC starts again.
-      // ★ Behind OWRX_RADIODNS_PROG (off): the PI would otherwise show in the strip and re-key the logo — not designed yet.
-      const id: { pi?: string; ecc?: number } = OWRX_RADIODNS_PROG ? owrxRdsIdentity(v) : {};
+      // ★ Always read (Stuart 12-12: "logos are fine on OWRX and PI code too") — only the programme lookup waits for its design.
+      const id = owrxRdsIdentity(v);
       if (id.pi && id.pi !== this.rdsPi) { this.rdsPi = id.pi; this.rdsEcc = 0; }
       if (id.ecc && this.rdsPi) this.rdsEcc = id.ecc;
       const ecc = this.rdsEcc || undefined;
       this.cb.onMetadata?.({
         stationName: this.rdsPs || undefined,
         text: typeof v.radiotext === 'string' ? v.radiotext.trim() || undefined : undefined,
-        badge: this.rdsPs ? 'RDS' : undefined,
+        badge: this.rdsPs || this.rdsPi ? 'RDS' : undefined,
         pi: this.rdsPi || undefined,
         ecc,
         countryIso: this.rdsPi ? resolveStationIso(ecc, this.rdsPi, this.rxIso || undefined) || undefined : undefined,

@@ -254,7 +254,8 @@ const HEART = { pi: 'C363', freqHz: 96_600_000, stationIso: 'GB' };
   ok('wire: OWRX shows nothing (strip untouched)', !sd.includes('NOW · ${owrxProg') && sd.includes('const rt = liveStation.text || undefined;'));
   ok('wire: the OWRX switch is OFF', /export const OWRX_RADIODNS_PROG = false;/.test(readFileSync('src/services/radioDnsProg.ts', 'utf8')));
   const ow = readFileSync('src/services/OwrxAdapter.ts', 'utf8');
-  ok('wire: OWRX identity only with the switch', ow.includes('= OWRX_RADIODNS_PROG ? owrxRdsIdentity(v) : {}') && ow.includes("badge: this.rdsPs ? 'RDS' : undefined"));
+  ok('wire: OWRX reads PI / ECC regardless of the switch (strip PI + logos)', ow.includes('const id = owrxRdsIdentity(v);') && !ow.includes('OWRX_RADIODNS_PROG')
+     && ow.includes("badge: this.rdsPs || this.rdsPi ? 'RDS' : undefined") && ow.includes('pi: this.rdsPi || undefined'));
 }
 
   console.log(`${passes} passed, ${fails} failed`);
