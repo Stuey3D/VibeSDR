@@ -18,6 +18,26 @@
 export const EDGE_TAB_W = 26;
 export const EDGE_TAB_H = 52;
 
+/* ★★ THE EDGE-TAB GUTTER — how far in from an edge with tabs a decoder box's frame starts (Stuart, 2026-12-12,
+ *  TRANSCRIBE on an iPhone: "the decoder box needs to narrow just a slight amount because the edge cards foul the
+ *  content" — "we are only talking a few pixels on either side so shouldn't make the decoder box too small to use").
+ *  The tabs: the Servers tab (and the second server's card) on the LEFT, the health and time tabs on the RIGHT — and any
+ *  edge card that comes later, which takes this same EDGE_TAB_W and sits in this same gutter. A tab is EDGE_TAB_W of
+ *  glyphs plus the safe-area padding on its edge (ServersChip `edgeInset`, EdgeChip `padRight` ≤ the inset), anchored
+ *  at the glass.
+ *  ★ It is the box's CONTENT that must clear the tab, not its frame: the rows inside a decoder box start
+ *    DECODER_CONTENT_PAD in from the frame's outside (1 pt border + 12 pt row padding), so the frame may run under the
+ *    tab by that much. Measured on a portrait iPhone: the old 8 pt margin put the text at 21 pt, 5 pt under the 26 pt
+ *    tab; the gutter puts it at 29 pt — the frame at 16 pt, 8 pt in from before, per side. */
+export const EDGE_TAB_GAP = 3;
+/** The decoder box's rows start this far in from its frame's outside: 1 pt border + 12 pt padding (DecoderPanel). */
+export const DECODER_CONTENT_PAD = 13;
+/** A decoder box's frame margin on an edge with tabs: the tab (EDGE_TAB_W + that edge's inset) + gap − the box's own
+ *  content padding; never less than the box's ordinary 8 pt. */
+export function edgeTabGutter(edgeInset = 0): number {
+  return Math.max(8, EDGE_TAB_W + Math.max(0, Math.round(edgeInset)) + EDGE_TAB_GAP - DECODER_CONTENT_PAD);
+}
+
 /* ★★★ ONLY THE ISLAND'S SIDE NEEDS THE INSET (Stuart, 2026-10-06, RC16 landscape: "now the health and timer pills
  *  are huge when collapsed, bigger than when they are open"). iOS reports the landscape inset on BOTH sides, so
  *  padding by `insets.right` gave the tab ~59 pt of empty frame — icon jammed against its left side — whenever the

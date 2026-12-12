@@ -14,6 +14,7 @@ import { linkedContentH, linkedEndPad, linkedMaxY, linkedReveal, linkedRowWhere,
          type RowBox } from '../src/utils/linkedListScroll.ts';
 import { halfOpenSplit, NO_REGIONS, type ReservedRegions } from '../src/utils/duoGeometry.ts';
 import { advRdsPlotLayout, advRdsPlotsWidth } from '../src/utils/advRdsPlotLayout.ts';
+import { DECODER_CONTENT_PAD, EDGE_TAB_W, edgeTabGutter } from '../src/components/edgeChipGeometry.ts';
 
 let fails = 0, n = 0;
 function ok(cond: boolean, what: string) {
@@ -123,10 +124,13 @@ ok(same === n, `${same} / ${n} placements identical with no hinge`);
 //    left column), minus the frame's border, the metal window's side margins (0 on glass, 8 on metal) and the body's
 //    padding (12 left, 12 scroll lane right). ────────────────────────────────────────────────────────────────────
 {
-  // 624 = the narrowest window that puts the box beside the deck (half the width − 12 >= 300).
-  for (const W of [669, 624, 640, 744, 820]) {
+  // 640 = the narrowest window that puts the box beside the deck (half the width − 4 − the edge-tab gutter >= 300; it was
+  // 624 with the old 8 pt margin). The column starts at the gutter (SDRScreen halfSplit x0), clear of the Servers tab.
+  const G = edgeTabGutter(0);
+  for (const W of [669, 640, 744, 820]) {
+    ok(W / 2 - 4 - G >= 300, `${W} pt: beside the deck (SDRScreen halfSide)`);
     const H = Math.round(W * 1.42), fold = { x: 0, y: Math.round(H * 0.48), w: W, h: 40 };
-    const sp = halfOpenSplit({ ...NO_REGIONS, division: [fold] }, fold, H, { x0: 8, x1: W - (Math.ceil(W / 2) + 4) },
+    const sp = halfOpenSplit({ ...NO_REGIONS, division: [fold] }, fold, H, { x0: G, x1: W - (Math.ceil(W / 2) + 4) },
                              { top: 0, bottomInset: 21 })!;
     const panelW = sp.x1 - sp.x0 - 2;
     for (const inset of [0, 8]) {
@@ -259,6 +263,40 @@ ok(same === n, `${same} / ${n} placements identical with no hinge`);
     y = ny;
   }
   ok(up && y === 0, 'focus back up to the first row: each shown whole, ending at the top');
+}
+
+// ── 7. The edge-tab gutter (Stuart 2026-12-12: "the edge cards foul the content"). ONE symmetrical inset, the wider
+//       of the two edges': the box's CONTENT (13 pt inside its frame) clears the Servers tab on the left and the health /
+//       time tabs on the right by 3 pt, the box stays centred, and an iPad / Mac box (760 max) loses nothing. ─────────────────────────────
+{
+  ok(edgeTabGutter(0) === EDGE_TAB_W + 3 - DECODER_CONTENT_PAD && edgeTabGutter(47) === EDGE_TAB_W + 47 + 3 - DECODER_CONTENT_PAD,
+     'gutter = the tab (EDGE_TAB_W + inset) + 3 pt − the box\'s content padding');
+  ok(edgeTabGutter(0) - 8 <= 12, `a small pinch: ${edgeTabGutter(0) - 8} pt a side more than the old 8 pt margin`);
+  const gOf = (l: number, r: number) => { const g = Math.max(edgeTabGutter(l), edgeTabGutter(r)); return { left: g, right: g }; };
+  for (const [name, W] of WINDOWS) for (const tall of [false, true]) for (const maxWidth of [560, 760, 800]) {
+    const gutter = gOf(0, 0);
+    const p = shellPlacement({ rects: [], windowW: W, gutter }, { tall, bottom: 180, maxWidth, clearRight: 8 });
+    if (p.kind !== 'single') { ok(false, `${name}: single`); continue; }
+    const l = p.wrap.left ?? 8, r = p.wrap.right ?? 8;
+    const boxW = Math.min(maxWidth, W - l - r), boxL = l + (W - l - r - boxW) / 2, boxR = boxL + boxW;
+    const tabOK = boxL + DECODER_CONTENT_PAD >= EDGE_TAB_W + 3 && W - boxR + DECODER_CONTENT_PAD >= EDGE_TAB_W + 3;
+    const sym = l === r && Math.abs(boxL - (W - boxR)) < 0.5;
+    const noWaste = W - 16 <= maxWidth || boxW === Math.min(maxWidth, W - 2 * gutter.left);
+    if (!(tabOK && sym && noWaste)) ok(false, `${name} max ${maxWidth}${tall ? ' BIG' : ''}: clears both tabs, symmetrical (box ${boxL}…${boxR})`);
+  }
+  ok(true, `every window: the box's content clears both edges' tabs by ≥3 pt and the box stays centred`);
+  const ip = shellPlacement({ rects: [], windowW: 1032, gutter: gOf(0, 0) }, { tall: false, bottom: 180, maxWidth: 760, clearRight: 8 });
+  ok(ip.kind === 'single' && 1032 - (ip.wrap.left ?? 8) - (ip.wrap.right ?? 8) >= 760, 'iPad Pro 13: the 760 box keeps its full width');
+  const ph = shellPlacement({ rects: [], windowW: 402, gutter: gOf(0, 0) }, { tall: false, bottom: 180, maxWidth: 760, clearRight: 8 });
+  ok(ph.kind === 'single' && ph.wrap.left === 16 && ph.wrap.right === 16, `iPhone 17 Pro portrait: 16 pt each side (was 8)`);
+  // Landscape (iPad / Mac never; a phone shows the rotate banner) — the wider inset wins on both sides.
+  ok(gOf(0, 59).left === gOf(0, 59).right && gOf(0, 59).left === EDGE_TAB_W + 59 + 3 - DECODER_CONTENT_PAD, 'island on one side: the wider gutter on BOTH sides');
+  // Half-open frame: the frame's left is lifted to the gutter; its right (the middle of the screen) is untouched.
+  const hf = shellPlacement({ rects: [], windowW: 669, gutter: gOf(0, 0), frame: { left: 8, right: 339, bottom: 30, maxHeight: 300 } },
+                            { tall: false, bottom: 180, maxWidth: 760, clearRight: 8 });
+  ok(hf.kind === 'single' && hf.wrap.left === 16 && hf.wrap.right === 339, 'Duo half-open SMALL: left at the gutter, right beside the deck');
+  // A corner rect is still cleared on top of the gutter (Duo folded): the box moves only if the centred box meets it.
+  ok(cornerClearRight([{ x: 402 - 20, y: 0, w: 20, h: 40 }], 402, { y: 300, h: 200 }, 760, gOf(0, 0)) === 8, 'a corner rect outside the rows: no move');
 }
 
 if (fails) { console.log(`\ndecoder shell layout: ${fails} FAILED`); process.exit(1); }

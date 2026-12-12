@@ -412,7 +412,7 @@ import { halfOpenSplit, serversChipPlacement } from '../utils/duoGeometry';
 import { useDeckReach, REACH_SHARE } from '../components/DeckReach';
 import { DecoderAvoidContext, BoxRectsContext } from '../components/DecoderShell';
 import { chipCollapsed, CHIP_EXPAND_DELAY_MS, type ChipRect } from '../utils/serversChipCollapse';
-import { EDGE_TAB_W, EDGE_TAB_H } from '../components/edgeChipGeometry';
+import { EDGE_TAB_W, EDGE_TAB_H, edgeTabGutter } from '../components/edgeChipGeometry';
 import { useGlassTheme, type PopupTokens } from '../components/PopupShell';
 import { meaningText } from '../constants/decoderTokens';
 import { ovlEdgeDb, peakStep, snrOvlEdge, SIG_BAR_ADC_OVL_HOLD_MS, type SigBarMap } from '../constants/sigBar';
@@ -14615,7 +14615,22 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  when the box stacks over the deck instead. The deck is laid out for the room it really has (UiWindowOverride), so
    *  it is a phone deck in a half, a one-row deck across a wide short half. */
   const halfTop = tableFold ? Math.ceil(tableFold.y + tableFold.h) + 8 : 0;
-  const halfSide = tabletop && anyBoxOpen && screenW / 2 - 12 >= 300;
+  /* ★★ THE EDGE-TAB GUTTER (Stuart 2026-12-12: "the edge cards foul the content" — the Servers tab on the left, the
+   *  health and time tabs on the right sat on the first and last letters of every TRANSCRIBE line). A box's frame
+   *  sits so its CONTENT clears the tabs by 3 pt: edgeChipGeometry edgeTabGutter (16 pt a side on a portrait iPhone,
+   *  was 8 — "only a few pixels on either side").
+   *  ★ SYMMETRICAL: ONE value, the wider of the two edges' gutters, on BOTH sides, so the box stays centred (Stuart:
+   *    "the servers chip will always be there, so rather than having an asymmetrical box simply pinch it in on both
+   *    sides"). Always on this screen: the Servers chip tucks to its left tab whenever a box meets it.
+   *  ★ Any edge card added later shares this gutter (the same EDGE_TAB_W). A box narrower than the room between the
+   *    gutters (an iPad, a Mac window: 760 max) stays centred and loses nothing.
+   *  ★ Declared here, above halfSide: the half-open column starts at the gutter, so the box goes beside the deck only
+   *    where the column still holds its tables (300 pt). */
+  const edgeGutter = useMemo(() => {
+    const g = Math.max(edgeTabGutter(insets.left), edgeTabGutter(insets.right));
+    return { left: g, right: g };
+  }, [insets.left, insets.right]);
+  const halfSide = tabletop && anyBoxOpen && screenW / 2 - 4 - edgeGutter.left >= 300;
   const halfDeckW = halfSide ? Math.floor(screenW / 2) - 12 : screenW - 16;
   /* ★★★ HALF-OPEN, NO BOX: THE PORTRAIT DECK (Stuart: "controls with no decoder box could be the portrait version" —
    *  "in actual portrait they are"). Exactly the flat-open portrait deck (the real window: no override), at the bottom
@@ -17176,22 +17191,22 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★ The upper panel runs to the top edge (below any system rect over the column). It used to start below the Servers
    *  chip, which covered its first lines; the chip now tucks into its edge tab when a box meets it (chipCompact). */
   const halfSplit = useMemo(() => (tableFold && halfSide
-    ? halfOpenSplit(reserved, tableFold, screenH, { x0: 8, x1: screenW - (Math.ceil(screenW / 2) + 4) },
+    ? halfOpenSplit(reserved, tableFold, screenH, { x0: Math.max(8, edgeGutter.left), x1: screenW - (Math.ceil(screenW / 2) + 4) },
                     { top: chromeTop, bottomInset })
-    : null), [tableFold, halfSide, reserved, screenH, screenW, chromeTop, bottomInset]);
+    : null), [tableFold, halfSide, reserved, screenH, screenW, chromeTop, bottomInset, edgeGutter.left]);
   const decoderAvoid = useMemo(() => {
     if (tabletop) {
       const bottom = halfSide ? bottomInset + 8 : pillBottom + 8;
-      return { rects: [], windowW: screenW, frame: {
+      return { rects: [], windowW: screenW, gutter: edgeGutter, frame: {
         left: 8, right: halfSide ? Math.ceil(screenW / 2) + 4 : 8, bottom,
         maxHeight: Math.max(120, screenH - halfTop - bottom),
         split: halfSplit ? { ...halfSplit, windowH: screenH } : undefined } };
     }
     const rects = avoidRects(reserved).filter((r) => r.w < screenW * 0.5);
-    if (!rects.length) return { rects: [], windowW: screenW };
+    if (!rects.length) return { rects: [], windowW: screenW, gutter: edgeGutter };
     if (health || sessionLimitMins) rects.push({ x: screenW - (EDGE_TAB_W + 14), y: rightStackTop, w: EDGE_TAB_W + 14, h: 2 * EDGE_TAB_H + 16 });
-    return { rects, windowW: screenW };
-  }, [reserved, screenW, health, sessionLimitMins, rightStackTop, tabletop, halfSide, bottomInset, pillBottom, screenH, halfTop, halfSplit]);
+    return { rects, windowW: screenW, gutter: edgeGutter };
+  }, [reserved, screenW, health, sessionLimitMins, rightStackTop, tabletop, halfSide, bottomInset, pillBottom, screenH, halfTop, halfSplit, edgeGutter]);
 
   /* ★★★ Into SATELLITE (its key, and a REMIND banner's LISTEN): each other whole-radio mode switched OFF properly. */
   satEnterRef.current = () => {
