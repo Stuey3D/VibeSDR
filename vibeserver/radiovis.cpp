@@ -143,6 +143,35 @@ std::string topicBase(const std::string& piHex, const std::string& ecc, double f
     return "/topic/fm/" + std::string(1, pi[0]) + e + "/" + pi + "/" + f;
 }
 
+static std::string hexLower(uint32_t v, int width) {
+    char b[16]; std::snprintf(b, sizeof b, "%0*x", width, (unsigned)v); return b;
+}
+std::string dabTopicBase(int ecc, uint16_t eid, uint32_t sid, int scids) {
+    if (ecc < 0 || ecc > 0xFF || !eid || !sid || scids < 0 || scids > 15) return {};
+    const std::string sidH = hexLower(sid, sid > 0xFFFF ? 8 : 4);
+    return "/topic/dab/" + std::string(1, sidH[0]) + hexLower(ecc, 2) + "/" + hexLower(eid, 4) + "/" + sidH + "/" + hexLower(scids, 1);
+}
+std::string dabFqdn(int ecc, uint16_t eid, uint32_t sid, int scids) {
+    if (ecc < 0 || ecc > 0xFF || !eid || !sid || scids < 0 || scids > 15) return {};
+    const std::string sidH = hexLower(sid, sid > 0xFFFF ? 8 : 4);
+    return hexLower(scids, 1) + "." + sidH + "." + hexLower(eid, 4) + "." + std::string(1, sidH[0]) + hexLower(ecc, 2) + ".dab.radiodns.org";
+}
+static std::string jsonEsc(const std::string& t) {
+    std::string o; o.reserve(t.size() + 8);
+    for (unsigned char c : t) {
+        if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else if (c == '<') o += "\\u003c";   // ★ never a literal tag in a JSON a page may log or inline
+        else o += (char)c;
+    }
+    return o;
+}
+std::string dabProgJson(const std::string& img, const std::string& text) {
+    const std::string u = cleanUrl(img), t = cleanText(text);
+    if (u.empty() && t.empty()) return {};
+    return ",\"prog\":{\"img\":\"" + jsonEsc(u) + "\",\"text\":\"" + jsonEsc(t) + "\",\"src\":\"RadioVIS\"}";
+}
+
 std::string encodeConnect(const std::string& host) {
     // ★ heart-beat 0,30000: we send none (the broker need not watch us), it beats every 30 s if it can — so a connection a
     //   NAT dropped is noticed (3 missed = gone). A 1.0 broker ignores the header; TCP keepalive covers that one.
@@ -248,6 +277,17 @@ bool radiodnsResolve(const std::string& pi, const std::string& ecc, double hz, c
     return false;
 }
 
+/** ★ 12-12 a DAB service: its RadioDNS name's CNAME → SRV _radiovis._tcp. The topic is the caller's (dabTopicBase). */
+bool radiodnsResolveDab(const std::string& fqdn, std::string& hostPort, bool& transient) {
+    transient = false;
+    const std::string cname = vsradiodns::cnameOf(fqdn);
+    if (cname.empty()) { transient = vsradiodns::lastQueryTransient(); return false; }
+    const std::string srv = vsradiodns::srvOf("_radiovis._tcp." + cname);
+    if (srv.empty()) { transient = vsradiodns::lastQueryTransient(); return false; }
+    hostPort = srv;
+    return true;
+}
+
 struct Watch {
     uint64_t cookie = 0;
     std::string key;            // pi|ecc|khz|iso — the station asked for
@@ -255,7 +295,9 @@ struct Watch {
     double hz = 0;
     std::string host, topic;    // what it resolved to ("" = no VIS / not yet)
 };
-struct Req { uint64_t cookie; std::string pi, ecc, iso; double hz; };
+struct Req { uint64_t cookie; std::string pi, ecc, iso; double hz; bool dab = false; std::string fqdn, topic; };
+/** ★ 12-12 a DAB lease (dabWant): when a report last asked, and what the broker last said. Under State::mtx. */
+struct DabLease { int64_t askedMs = 0; std::string img, text; bool said = false; };
 struct Conn {
     int fd = -1;
     enum { Idle, AwaitConnected, Ready } st = Idle;
@@ -272,7 +314,7 @@ struct State {
     std::map<std::string, Req> reqs;             // who → the latest request not yet taken by the thread
     Sink sink;
     ResolveFn resolver;
-    int graceMs = 30000, retryMs = 5000;
+    int graceMs = 30000, retryMs = 5000, dabLeaseMs = kDabLeaseMs;
     std::thread* th = nullptr;
     bool stop = false;
     int wakeR = -1, wakeW = -1;
@@ -282,6 +324,7 @@ struct State {
     std::map<std::string, Conn> conns;           // "host:port" → connection
     std::map<std::string, Vals> vals;            // "host:port topicBase" → last image / text
     std::map<std::string, Cached> cache;         // station key → resolution
+    std::map<std::string, DabLease> dab;         // ★ 12-12 "dab:<fqdn>" → its lease (under mtx)
 };
 State& S() { static State* s = new State; return *s; }
 
@@ -406,6 +449,47 @@ void unsubscribeStation(State& s, const std::string& hp, const std::string& topi
 
 /** A request for `who`: resolve (cached) and move its subscription. Runs on the thread; may block on DNS. */
 void applyReq(State& s, const std::string& who, const Req& r, std::vector<Note>& out) {
+    if (r.dab) {   // ★ 12-12 a DAB service — the same moves as an FM station, keyed on its RadioDNS name
+        auto wit = s.watches.find(who);
+        if (r.fqdn.empty()) {
+            if (wit != s.watches.end()) {
+                if (!wit->second.host.empty()) unsubscribeStation(s, wit->second.host, wit->second.topic);
+                s.watches.erase(wit);
+            }
+            return;
+        }
+        const std::string key = "dab|" + r.fqdn;
+        if (wit != s.watches.end() && wit->second.key == key) {
+            wit->second.cookie = r.cookie;
+            if (!wit->second.host.empty()) notifyTopic(s, wit->second.host, wit->second.topic, out);
+            return;
+        }
+        std::string hp, topic = r.topic;
+        const int64_t now = nowMs();
+        auto cit = s.cache.find(key);
+        if (cit != s.cache.end() && now - cit->second.atMs < cit->second.ttlMs) { hp = cit->second.hostPort; topic = cit->second.topic; }
+        else {
+            ResolveFn res;
+            { std::lock_guard<std::mutex> lk(s.mtx); res = s.resolver; }
+            bool transient = false;
+            const bool ok = res ? res(r.fqdn, "dab", 0, "", hp, topic, transient) : radiodnsResolveDab(r.fqdn, hp, transient);
+            if (!ok || topic.empty()) { hp.clear(); topic.clear(); }
+            if (s.cache.size() >= 1024) s.cache.clear();
+            s.cache[key] = Cached{hp, topic, now, ok ? 24LL * 3600 * 1000 : transient ? 45LL * 1000 : 3600LL * 1000};
+            std::fprintf(stderr, "[radiovis] DAB %s: %s\n", r.fqdn.c_str(),
+                         ok ? (hp + " " + topic).c_str() : transient ? "no answer (retry later)" : "no RadioVIS");
+        }
+        Watch w;
+        if (wit != s.watches.end()) w = wit->second;
+        const std::string oldHost = w.host, oldTopic = w.topic;
+        w.cookie = r.cookie; w.key = key; w.host = hp; w.topic = topic;
+        s.watches[who] = w;
+        if (oldHost == hp && oldTopic == topic) { if (!hp.empty()) notifyTopic(s, hp, topic, out); return; }
+        if (!hp.empty()) subscribeStation(s, hp, topic);
+        if (!oldHost.empty()) unsubscribeStation(s, oldHost, oldTopic);
+        if (!hp.empty()) notifyTopic(s, hp, topic, out);
+        return;
+    }
     std::string pi = r.pi;
     for (auto& ch : pi) ch = (char)std::tolower((unsigned char)ch);
     std::string ecc = r.ecc;
@@ -509,6 +593,39 @@ void readConn(State& s, const std::string& hp, Conn& c, std::vector<Note>& out) 
     if (c.fd >= 0 && c.parser.broken()) failConn(s, hp, c, "malformed frame");
 }
 
+/** Hand the notes on: a DAB lease's go into its slot (dabWant reads it), the rest to the sink (the TEF). No lock held. */
+void deliver(State& s, const std::vector<Note>& out) {
+    Sink sink;
+    {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        sink = s.sink;
+        for (const auto& n : out) {
+            if (n.who.rfind("dab:", 0) != 0) continue;
+            auto it = s.dab.find(n.who);
+            if (it != s.dab.end()) { it->second.img = n.img; it->second.text = n.text; it->second.said = true; }
+        }
+    }
+    if (sink) for (const auto& n : out) if (n.who.rfind("dab:", 0) != 0) sink(n.who, n.cookie, n.img, n.text);
+}
+
+/** ★ 12-12 leases nobody has asked for in kDabLeaseMs: stop following them. Returns the next expiry (-1 = none). */
+int64_t expireDab(State& s, std::vector<Note>& out) {
+    std::vector<std::string> gone;
+    int64_t next = -1;
+    const int64_t now = nowMs();
+    {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        for (auto it = s.dab.begin(); it != s.dab.end();) {
+            const int64_t until = it->second.askedMs + s.dabLeaseMs;
+            if (now >= until) { gone.push_back(it->first); it = s.dab.erase(it); continue; }
+            if (next < 0 || until < next) next = until;
+            ++it;
+        }
+    }
+    for (const auto& who : gone) { Req stop{}; stop.dab = true; applyReq(s, who, stop, out); }
+    return next;
+}
+
 void run() {
     vibeBulkThread("vibe-radiovis");   // ★ nobody waits on it: below every listener's thread, holds no radio lock
     State& s = S();
@@ -527,9 +644,11 @@ void run() {
             applyReq(s, who, r, out);
         }
         // 2. connections: open what is wanted, close what has been idle past its grace, notice silence
+        const int64_t leaseDue = expireDab(s, out);
         const int64_t now = nowMs();
         int64_t due = -1;
         auto soon = [&](int64_t t) { if (due < 0 || t < due) due = t; };
+        if (leaseDue >= 0) soon(leaseDue);
         for (auto it = s.conns.begin(); it != s.conns.end();) {
             const std::string& hp = it->first;
             Conn& c = it->second;
@@ -567,12 +686,7 @@ void run() {
             ++it;
         }
         // 3. tell the callers (no lock held)
-        if (!out.empty()) {
-            Sink sink;
-            { std::lock_guard<std::mutex> lk(s.mtx); sink = s.sink; }
-            if (sink) for (const auto& n : out) sink(n.who, n.cookie, n.img, n.text);
-            out.clear();
-        }
+        if (!out.empty()) { deliver(s, out); out.clear(); }
         {
             std::lock_guard<std::mutex> lk(s.mtx);
             if (s.stop) break;
@@ -593,11 +707,7 @@ void run() {
             if (it == s.conns.end() || it->second.fd != pf[i].fd) continue;
             readConn(s, it->first, it->second, out);
         }
-        if (!out.empty()) {
-            Sink sink;
-            { std::lock_guard<std::mutex> lk(s.mtx); sink = s.sink; }
-            if (sink) for (const auto& n : out) sink(n.who, n.cookie, n.img, n.text);
-        }
+        if (!out.empty()) deliver(s, out);
     }
     // shutdown: close everything
     for (auto& [hp, c] : s.conns) { if (c.fd >= 0 && c.st == Conn::Ready) (void)sendAll(c.fd, encodeDisconnect()); closeConn(c); }
@@ -637,12 +747,40 @@ void watch(const std::string& who, uint64_t cookie, const std::string& piHex, co
     wake();
 }
 
+bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text) {
+    img.clear(); text.clear();
+    const std::string fqdn = dabFqdn(ecc, eid, sid, scids);
+    if (fqdn.empty()) return false;
+    const std::string who = "dab:" + fqdn;
+    State& s = S();
+    bool start = false;
+    {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        if (s.stop && s.th) return false;
+        auto it = s.dab.find(who);
+        if (it == s.dab.end()) {
+            if (s.dab.size() >= 64) return false;   // ★ bounded: 64 services followed at once is far past any real server
+            it = s.dab.emplace(who, DabLease{}).first;
+            Req r{}; r.cookie = 1; r.dab = true; r.fqdn = fqdn; r.topic = dabTopicBase(ecc, eid, sid, scids);
+            s.reqs[who] = r;
+            ensureThreadLocked(s);
+            start = true;
+        }
+        it->second.askedMs = nowMs();
+        img = it->second.img; text = it->second.text;
+        if (!it->second.said) { img.clear(); text.clear(); }
+    }
+    if (start) wake();
+    return !img.empty() || !text.empty();
+}
+void setDabLeaseMs(int ms) { State& s = S(); std::lock_guard<std::mutex> lk(s.mtx); s.dabLeaseMs = std::max(100, ms); }
+
 void shutdown() {
     State& s = S();
     std::thread* th = nullptr;
     {
         std::lock_guard<std::mutex> lk(s.mtx);
-        s.stop = true; th = s.th; s.th = nullptr; s.reqs.clear();
+        s.stop = true; th = s.th; s.th = nullptr; s.reqs.clear(); s.dab.clear();
     }
     wake();
     if (th) { th->join(); delete th; }

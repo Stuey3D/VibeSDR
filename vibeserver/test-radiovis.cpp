@@ -280,11 +280,71 @@ static void testService() {
     b.th.join();
 }
 
+// ── ★ 12-12 DAB: the topic, the RadioDNS name, the report fragment, and the lease against the fake broker ──
+static void testDab() {
+    std::printf("DAB\n");
+    ck(dabTopicBase(0xE1, 0xCE15, 0xC238, 0) == "/topic/dab/ce1/ce15/c238/0", "BBC World Service on 12B → /topic/dab/ce1/ce15/c238/0");
+    ck(dabFqdn(0xE1, 0xCE15, 0xC238, 0) == "0.c238.ce15.ce1.dab.radiodns.org", "…and its RadioDNS name");
+    ck(dabFqdn(0xE1, 0xC181, 0xC245, 0) == "0.c245.c181.ce1.dab.radiodns.org", "the name radiodns.cpp's note measured (planetradio)");
+    ck(dabTopicBase(-1, 0xCE15, 0xC238, 0).empty() && dabTopicBase(0xE1, 0, 0xC238, 0).empty() && dabTopicBase(0xE1, 0xCE15, 0xC238, 16).empty(),
+       "no ECC / no EId / a bad SCIdS → nothing");
+    ck(dabProgJson("", "").empty(), "nothing said → no fragment");
+    ck(dabProgJson("https://a/b.jpg", "Hi \"there\" <b>") == ",\"prog\":{\"img\":\"https://a/b.jpg\",\"text\":\"Hi \\\"there\\\" \\u003cb>\",\"src\":\"RadioVIS\"}",
+       "★★ the fragment is JSON-escaped (quotes, and no literal <)");
+    ck(dabProgJson("https://a/b\" onerror=\"x.jpg", "") .empty(), "★★ an image URL that could break an attribute is dropped");
+    ck(dabProgJson("javascript:alert(1)", "t").find("javascript") == std::string::npos, "a non-http image never reaches the fragment");
+
+    Broker b; b.start();
+    const std::string hp = "127.0.0.1:" + std::to_string(b.port);
+    std::atomic<int> resolves{0};
+    setResolver([&](const std::string& fqdn, const std::string& kind, double, const std::string&, std::string& hostPort,
+                    std::string& topic, bool& transient) {
+        ++resolves; transient = false;
+        if (kind != "dab") return false;
+        if (fqdn.rfind("0.c999.", 0) == 0) return false;   // a service with no VIS
+        hostPort = hp;   // the topic is the caller's
+        return !topic.empty();
+    });
+    setTimings(300, 200);
+    setDabLeaseMs(700);
+    std::string img, text;
+    const auto ask = [&](uint32_t sid, int ms) {   // a report twice a second… faster here
+        bool any = false;
+        for (int t = 0; t < ms; t += 50) { any = dabWant(0xE1, 0xCE15, sid, 0, img, text) || any; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+        return any;
+    };
+    ck(!dabWant(0xE1, 0xCE15, 0xC238, 0, img, text) && img.empty(), "the first ask returns nothing yet (DNS + broker on the thread)");
+    ck(b.waitFor("SUBSCRIBE /topic/dab/ce1/ce15/c238/0/image") && b.waitFor("SUBSCRIBE /topic/dab/ce1/ce15/c238/0/text"),
+       "★ the tuned DAB service is subscribed, image + text");
+    ck(ask(0xC238, 400) && img == "https://img//ce1/ce1.jpg" && text == "show on /ce1/ce1", "★ the broker's value comes back through dabWant");
+    b.send("MESSAGE\ndestination:/topic/dab/ce1/ce15/c238/0/text\nmessage-id:9\n\nTEXT Business Daily" + NUL);
+    ask(0xC238, 300);
+    ck(text == "Business Daily", "a live TEXT change");
+    // asked continuously: the lease holds well past its length
+    ck(ask(0xC238, 1200) && !b.waitFor("UNSUBSCRIBE /topic/dab/ce1/ce15/c238/0/image", 10), "★ asked for → the lease holds past its length");
+    // another listener's own station on the same broker: its own lease
+    ask(0xC222, 300);
+    ck(b.waitFor("SUBSCRIBE /topic/dab/ce1/ce15/c222/0/image"), "another service asked for → its own subscription");
+    ck(b.accepts.load() == 1, "one connection to the broker for both");
+    // nobody asks any more: both let go, then the connection after its grace
+    ck(b.waitFor("UNSUBSCRIBE /topic/dab/ce1/ce15/c238/0/image", 3000) && b.waitFor("UNSUBSCRIBE /topic/dab/ce1/ce15/c222/0/text", 3000),
+       "★★ not asked for past the lease → unsubscribed");
+    ck(b.waitFor("DISCONNECT", 3000), "…and the connection closed after its grace");
+    // a service with no VIS: one lookup however often it is asked
+    const int before = resolves.load();
+    ask(0xC999, 400);
+    ck(resolves.load() - before == 1 && img.empty() && text.empty(), "no VIS → nothing, looked up once");
+    shutdown();
+    ::shutdown(b.lfd, SHUT_RDWR); ::close(b.lfd);
+    b.th.join();
+}
+
 int main() {
     testParser();
     testBodies();
     testRegistry();
     testService();
+    testDab();
     std::printf("\n%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

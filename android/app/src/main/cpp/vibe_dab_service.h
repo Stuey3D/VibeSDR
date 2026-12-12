@@ -40,6 +40,7 @@
 #include "vibe_dab_spi.h"
 #include "vibe_thread.h"
 #include "vibe_dab_epg.h"
+#include "vibe_dab_prog_hook.h"   // ★★ 12-12 RadioVIS for the tuned service (the daemon sets it)
 #include "vibe_dab_last_service.h"
 #include "vibe_dab_stereo.h"
 #include "vibe_admin.h"   // vibeadmin::utf8Clean — esc() cleans what the air sent before it reaches JSON
@@ -1500,6 +1501,18 @@ public:
                 };
                 one("epgNow",  nowP);
                 one("epgNext", nextP);
+            }
+            /* ★★ 12-12 RADIOVIS FOR THE TUNED SERVICE (vibe_dab_prog_hook.h → vsradiovis::dabWant on a VibeServer): the
+             *  broadcaster's programme image + text from the internet, for the station list's tuned row, AFTER the
+             *  multiplex's own slideshow and schedule (the page chooses — src/services/dabNowRow.ts). Asking keeps the
+             *  service's lease alive; a service nobody's report asks for is let go after a minute. Only the playing
+             *  service, so one listener costs at most one subscription. ★ Only in a LISTENER's report (parts / partsTry):
+             *  json() also serves the DX scan and the DX log, which must never start an internet lookup on their own. */
+            if (const DabProgHook hook = dabProgHook().load(std::memory_order_acquire); hook && parts && sid_ && e.eid) {
+                auto it = e.services.find(sid_);
+                const ServiceComponent* pc = it != e.services.end() ? it->second.primaryComponent() : nullptr;
+                const int ecc = it != e.services.end() && it->second.ecc >= 0 ? it->second.ecc : e.ecc;
+                if (pc && ecc >= 0) j += hook(ecc, e.eid, sid_, pc->scids);
             }
             if (e.mjd >= 0) {
                 char tb[128];
