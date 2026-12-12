@@ -154,7 +154,7 @@
   /* ★ Leaflet's own icon class carries a white background in some builds — ours must not. */
   .mkWrap { background: none; border: 0; }
   .mkGlyph { position: relative; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; }
-  .mkGlyph .mkN { position: absolute; right: -4px; top: -4px; min-width: 14px; height: 14px; border-radius: 7px; background: #111; color: #fff; font: 700 9px/14px system-ui; text-align: center; padding: 0 3px; border: 1px solid rgba(255,255,255,.35); }
+  .mkGlyph .mkN { position: absolute; left: -4px; top: -4px;  /* ★ 12-12 top-LEFT, opposite the glyph's antenna (top-right, the app's radio) — Stuart */ min-width: 14px; height: 14px; border-radius: 7px; background: #111; color: #fff; font: 700 9px/14px system-ui; text-align: center; padding: 0 3px; border: 1px solid rgba(255,255,255,.35); }
   .srv.down > summary { opacity: 0.55; }
 
   .country { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px;
