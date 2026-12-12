@@ -61,6 +61,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
       && /lightReach=\{lampOff \|\| !on \? 0 : keyLightReach\(4\)\}/.test(keys));
     ok('fine key: on the pad / keyboard highlight', /screenNavRef\('fineKey'/.test(keys));
     ok('fine key: the radio glyph hides only for the A/B key', /\{!abKey && <Path path=\{glyphPath\}/.test(keys) && !/fineKey && !abKey \?/.test(keys));
+    ok('tail: never hangs beside the deck through the station strip', /const tailCredit = !tabletop && !vtsH && deckBox/.test(scr));
     ok('fine key: never wider than the gap', /Math\.max\(Math\.min\(26, gapW - 2\)/.test(keys));
     ok('listeners: the SHARED TUNER banner on both kinds (no vt gate)', /sharedDial=\{st && st\.users > 0 && !paused/.test(scr)); }
   ok('bars: floor = 10th percentile', barFloor([50, 1, 2, 3, 4, 5, 6, 7, 8, 9]) === 2);

@@ -1699,7 +1699,10 @@ export default function TunerScreen({ route, navigation }: Props) {
   const [deckBox, setDeckBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [tailBox, setTailBox] = useState({ right: 0, h: 0 });
   const tailRef = useRef<View>(null);
-  const tailCredit = !tabletop && deckBox && tailBox.h > 0 && tailBox.right > 0 && tailBox.right <= deckBox.x - 8
+  /* ★★ 12-12 NOT WHILE THE STATION STRIP SHOWS (Stuart's screenshot: SERVER HEALTH half behind the RDS ticker on a wide
+   *  window): the strip spans the window's width just above the deck, so a tail hanging beside the deck has to pass through
+   *  it — it can only hang there when there is no strip. */
+  const tailCredit = !tabletop && !vtsH && deckBox && tailBox.h > 0 && tailBox.right > 0 && tailBox.right <= deckBox.x - 8
     ? Math.min(deckReserve, tailBox.h + 12) : 0;
   const screenHl = useScreenHighlight(kbInUse && !anyOverlay && !showNotice, focusC.ring, [winW, winH]);
   useRepeatingKeys(true, (k: string) => {
