@@ -197,6 +197,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "vibe_navtex_warm.h"  // ★ V12 2026-11-20 the shipping map kept built in the background (vsnav, above Impl)
 #include "vibe_ndb_service.h"   // ★★ V12 2026-10-26: NDB skimmer — every beacon in the LF band, idents by consensus (docs/v12/NDB-SKIMMER.md)
 #include "vibe_ndb_gallery.h"   //    …and its day in the gallery: the heard log and the map
+#include "vibe_ndb_heard.h"     // ★ V12 12-12 …and the beacons heard, folded for the AIR & SEA map (ndb-heard.json)
 #include "vibe_ais_service.h"   // ★★ V12 AIS (both VHF channels, M.1371) — our own decoder, docs/v12/AIS-APRS.md
 #include "vibe_maritime_combo.h"   // ★★★ beta96 AIS + DSC ch 70 from one wide capture (docs/v12/MARITIME-COMBO.md)
 #include "vibe_avi_service.h"   // ★★ V12 AIRCRAFT DATALINK (ACARS, VDL2; HFDL via the decoder host) — docs/v12/AVIATION.md
@@ -8275,6 +8276,60 @@ std::string dscCoastJson(long since, int64_t now) {
     std::lock_guard<std::mutex> lk(vsdsc::mtx());
     if (vsdsc::cache().size() > 8) vsdsc::cache().clear();
     auto& c = vsdsc::cache()[since]; c.stamp = stamp; c.at = now; c.json = j;
+    return j;
+}
+
+/* ── ★★ V12 2026-12-12 THE NDB BEACONS HEARD (vibe_ndb_heard.h; Stuart: "I'd like to see the NDB performance on the map
+ *  too"): the gallery's NDB day cards ("ndbsum-YYYY-MM-DD", any radio — listener or background decoding) folded per beacon.
+ *  Cached per `since` while the gallery's NDB items are unchanged (Gallery::kindStamp), a window's edge good for 1 % of it
+ *  (20 s … 5 min) — dscCoastJson's rule. ★ A PAST day's card no longer changes: parsed once and kept (by file name) while
+ *  it is still in the gallery; only today's is read again. The card names are collected first (forEachLive holds the
+ *  store's lock), read after. */
+namespace vsndbh {
+struct Cached { uint64_t stamp = 0; int64_t at = 0; std::string json; };
+std::mutex& mtx() { static std::mutex m; return m; }
+std::map<long, Cached>& cache() { static std::map<long, Cached> c; return c; }
+std::map<std::string, std::vector<vibe::ndbgal::CardBeacon>>& past() { static std::map<std::string, std::vector<vibe::ndbgal::CardBeacon>> c; return c; }
+}  // namespace vsndbh
+std::string ndbHeardJson(long since, int64_t now) {
+    auto& g = vibe::gallery::shared();
+    const uint64_t stamp = g.kindStamp("ndb");
+    std::lock_guard<std::mutex> lk(vsndbh::mtx());   // ★ one build at a time (the past-card cache is shared)
+    {
+        auto it = vsndbh::cache().find(since);
+        const int64_t ttl = since <= 0 ? 300 : std::min<int64_t>(300, std::max<int64_t>(20, since / 100));
+        if (it != vsndbh::cache().end() && it->second.stamp == stamp && now - it->second.at < ttl) return it->second.json;
+    }
+    const int64_t from = since ? now - since : 0;
+    std::map<int64_t, std::string> cards;   // day → the card's file (the last line for a slot wins: rewritten in place)
+    std::set<std::string> live;             // every day card still in the gallery (what the past-card cache may keep)
+    g.forEachLive("ndb", [&](const std::string& l) {
+        const int64_t day = vibe::ndbheard::daySlot(vibe::gallery::lineStr(l, "s"));
+        if (day < 0) return;
+        const std::string f = vibe::gallery::lineStr(l, "f");
+        live.insert(f);
+        if ((day + 1) * 86400 > from) cards[day] = f;
+    });
+    vibe::ndbheard::Fold fold(from);
+    const int64_t today = now / 86400;
+    std::map<std::string, std::vector<vibe::ndbgal::CardBeacon>> keep;
+    for (const auto& d : cards) {
+        if (d.second.empty()) continue;
+        auto pc = vsndbh::past().find(d.second);
+        if (d.first < today && pc != vsndbh::past().end()) { fold.add(pc->second); keep[d.second] = std::move(pc->second); continue; }
+        std::string body;
+        if (!g.readItem(d.second, body, 1u << 20)) continue;
+        auto rows = vibe::ndbgal::parseCard(vibe::ndbheard::listOf(std::move(body)), d.first);
+        fold.add(rows);
+        if (d.first < today) keep[d.second] = std::move(rows);
+    }
+    // ★ the past cards outside a narrower window stay too (a 1 H poll must not throw away what ALL parsed) — while they are
+    //   still in the gallery: an evicted card's rows go with it
+    for (auto& kv : vsndbh::past()) if (!keep.count(kv.first) && live.count(kv.first)) keep.emplace(kv.first, std::move(kv.second));
+    vsndbh::past().swap(keep);
+    std::string j = vibe::ndbheard::toJson(fold, now, since);
+    if (vsndbh::cache().size() > 8) vsndbh::cache().clear();
+    auto& c = vsndbh::cache()[since]; c.stamp = stamp; c.at = now; c.json = j;
     return j;
 }
 
@@ -36529,6 +36584,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 long since = std::max(0L, std::atol(qv("since").c_str()));
                 if (since > 400L * 86400) since = 0;
                 reply("200 OK", "application/json", dscCoastJson(since, vibe::gallery::nowUtc()));
+                return;
+            }
+            /* ★★ V12 2026-12-12 THE NDB BEACONS HEARD (vibe_ndb_heard.h): every beacon any radio here identified, from the
+             *  gallery's NDB day cards, one row per beacon, placed from the published list. ?since=<seconds back> (0 /
+             *  absent = everything still in the gallery). The same read rule as the gallery. "off":1 where the owner
+             *  switched NDB off. Cached per `since` while the gallery's NDB items are unchanged (ndbHeardJson). */
+            if (path == "/vibeserver/gallery/ndb-heard.json") {
+                if (vsModeBlocked("ndb")) { reply("200 OK", "application/json", "{\"beacons\":[],\"total\":0,\"off\":1}"); return; }
+                long since = std::max(0L, std::atol(qv("since").c_str()));
+                if (since > 400L * 86400) since = 0;
+                reply("200 OK", "application/json", ndbHeardJson(since, vibe::gallery::nowUtc()));
                 return;
             }
             if (path == "/vibeserver/gallery/navtex-stations.json") {
