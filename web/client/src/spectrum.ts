@@ -489,7 +489,11 @@ export interface DabState {
   /** ★ The multiplex's own schedule (TS 102 371 Programme Information). `epgPi` counts the PI
    *  objects seen — zero everywhere in the UK, which is why the row says so rather than hiding. */
   epgPi?: number;
-  epgNow?:  { name: string; desc: string; at: string; mins: number; lto: number };
+  /** ★ 12-12 `img`: the programme's own picture (an http(s) URL or a carousel object name → /vibeserver/dabmot?name=). */
+  epgNow?:  { name: string; desc: string; at: string; mins: number; lto: number; img?: string };
+  /** ★★ 12-12 RadioVIS / internet programme info for the TUNED service, relayed by a VibeServer that follows it
+   *  (vibeserver/radiovis.h): the image URL and the text, only while there is something. Absent on older servers. */
+  prog?: { img?: string; text?: string; src?: string };
   epgNext?: { name: string; desc: string; at: string; mins: number; lto: number };
   /** ★ Categorised slideshow (TS 101 499 5.3.5): a browsable gallery rather than one picture
    *  replacing the last. `slideAlert` 1 is an emergency warning (table 4). */
