@@ -380,6 +380,9 @@ flags_for() {
     #    aside on REAL cards (vibeserver/testdata-ndb-gallery), counts / furthest / best / titles recomputed, the marker,
     #    an open card skipped, the day's writer keeping the section after a restart. Fast.
     test-ndb-gallery-clean) echo "-O2 -lpthread" ;;
+    # ★★ V12 12-12 the NDB beacons heard for the AIR & SEA map (vibe_ndb_heard.h, ndb-heard.json): the day cards folded per
+    #    beacon; an empty gallery, an unlikely row (doubted), a row without a position (unplaced), the window, the ceiling. Fast.
+    test-ndb-heard)        echo "-O2 -lpthread" ;;
     # ★★ V12 DRM (decoders/drm/, docs/v12/DRM.md): the standard's tables, the coding layer, the test transmitter through annex
     #    B's channels in every robustness mode (every frame byte-checked), ±1.2 kHz / ±30 ppm, 10 min of noise + an AM signal =
     #    nothing, the audio framing, a CPU row. VIBE_TEST_AUDIO adds RRI off air (drm/). Optimised: ~2 min.
@@ -1309,6 +1312,8 @@ if npx tsx scripts/test_mesh_plausible.ts; then pass=$((pass+1)); else fail=$((f
 if npx tsx scripts/test_mesh_nets.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 maps2 STORED SONDES AND VOR STATIONS on the AIR & SEA map (src/services/storedLayers.ts — the gallery's day cards)
 if npx tsx scripts/test_stored_layers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ V12 12-12 THE NDB BEACONS HEARD on the AIR & SEA map (src/services/ndbHeard.ts — ndb-heard.json, the live layer wins)
+if npx tsx scripts/test_ndb_heard.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta98-2 THE CLIENTS' MAP CEILING (src/utils/mapCeiling.ts) + the busy day through the shared parsers: nothing cut at a fixed count
 if npx tsx scripts/test_map_ceiling.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 11-30 the map lists in pages of 100 (src/utils/listPages.ts — Stuart: "100 the last line is the pages")

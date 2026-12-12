@@ -135,6 +135,7 @@ import { AircraftDeltaStore } from '../../../src/services/aircraftDelta';   // �
 import { vorMapItems, vorMapRows, vorMapStatus, VORMAP_LEGEND, VORMAP_ROW_CSS } from './vormap';   // ★ V12 the VOR / ILS map
 import { storedLoader, storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus, STORED_SONDE_LEGEND, STORED_VOR_LEGEND,
          type GalPos, type StoredKind } from '../../../src/services/storedLayers';   // ★★★ beta96 maps2 the stored sondes / VOR stations
+import { ndbHeardSanitise, ndbHeardScoped, ndbHeardCount, ndbHeardItems, ndbHeardRows, ndbHeardStatus, NDB_HEARD_LEGEND, type NdbHeardReport } from '../../../src/services/ndbHeard';   // ★★ V12 12-12 the NDB beacons heard (ndb-heard.json)
 import { type VorMapReport } from '../../../src/services/vorMap';
 // ★ V12 PACKET (docs/v12/AX25-9600-FX25-IL2P.md): AUTO / 1200 / 9600 / 300, FX.25 + IL2P, the frame log — the app's rule too
 import { parsePacketCaps, packetWithBlocked, packetChoices, packetDefault, packetFecShown, packetParams, packetTune, packetHint, packetIdle,
@@ -11666,7 +11667,17 @@ async function navFetchAll(range: string) {
   const ships = await shipStoreFetch(range);
   const dscG = await dscGalFetch();
   const coast = await coastFetch(range);
-  return { st, w, m, ships, dscG, coast };
+  const ndbH = await ndbHeardFetch(range);
+  return { st, w, m, ships, dscG, coast, ndbH };
+}
+/** ★★ V12 12-12 the NDB beacons this server has HEARD (vibe_ndb_heard.h — the gallery's NDB day cards, any radio, background
+ *  decoding too), in the map's window — drawn while NDB mode is not running. Null from a server without it (404). */
+let ndbHeardLast: NdbHeardReport | null = null;
+async function ndbHeardFetch(range: string): Promise<NdbHeardReport | null> {
+  try {
+    const r = await fetch(galUrl(`/vibeserver/gallery/ndb-heard.json?since=${navSince(range)}`), { cache: 'no-store' });
+    return r.ok ? ndbHeardSanitise(await r.json()) : null;
+  } catch { return null; }
 }
 /** ★★ V12 11-30 the DSC COAST STATIONS heard (vibe_dsc_coast.h), in the map's window. Null from a server without it (404). */
 let coastLast: CoastReport | null = null;
@@ -11921,6 +11932,7 @@ async function navPoll(now = false) {
   { const sn = got.ships?.now || got.st?.now || got.w?.now || got.m?.now; if (sn) navSkew = sn - Date.now() / 1000; }   // ★ beta96
   navLast = { st: got.st ?? navLast.st, w: got.w ?? navLast.w, m: got.m ?? navLast.m, ships: got.ships ?? navLast.ships, dscG: got.dscG.length ? got.dscG : navLast.dscG };
   coastLast = got.coast ?? coastLast;
+  ndbHeardLast = got.ndbH ?? ndbHeardLast;
   navDraw();
   navTimer = setTimeout(() => { void navPoll(); }, navLast.w && navLast.w.pending > 0 ? 2000 : 30_000);
 }
@@ -12693,6 +12705,9 @@ function asRender() {
   const havePos: Partial<Record<LiveLayerId, number>> = { adsb: adsbOn && adsbR ? adsbPosN : avhP.adsb, acars: avhP.acars, vdl2: avhP.vdl2, hfdl: avhP.hfdl, adsc: avhP.adsc };
   const nowS = navLast.w?.now ?? navLast.m?.now ?? navLast.st?.now ?? Math.floor(Date.now() / 1000);
   const sh = shipHave(nowS, shipSrc);
+  /* ★★ V12 12-12 THE NDB BEACONS HEARD — only while NDB mode is NOT running: the live layer wins (never a beacon twice) */
+  const ndbHR = ndbOn ? null : ndbHeardScoped(ndbHeardLast, sc.t0);
+  const ndbHN = ndbHeardCount(ndbHR);
   const have: Partial<Record<LiveLayerId, number>> = {
     adsb: avh.adsb, acars: avh.acars, vdl2: avh.vdl2, hfdl: avh.hfdl, adsc: avh.adsc, hfdlst: avh.stations,
     ships: sh.ships, dsc: sh.dsc, dscst: sh.coast ?? 0, navst: sh.stations, warnings: sh.warnings, weather: sh.weather, areas: sh.areas ?? 0,
@@ -12700,9 +12715,10 @@ function asRender() {
     //   gallery remembers of them (storedLayers.ts), faded by age
     vor: vmOn ? (vmR ? (sc.t0 ? vmR.beacons.length : vmR.heard) : 0) : vmSt.length, sondes: sdOn ? (sdR ? sdR.sondes.length : 0) : sdSt.length,
     sondetracks: sdOn && sdR ? sdR.sondes.filter((x) => x.track.length >= 1 && x.lat != null).length : 0,   // ★ b101 TRACKS: live sondes only
-    ndb: ndbOn ? Math.max(1, ndbView?.count() ?? 0) : 0,   // ★ stage 8 NDB while it runs (the mode's own report)
+    // ★ stage 8 NDB while it runs (the mode's own report); ★★ V12 12-12 else the beacons this server has HEARD (ndb-heard.json)
+    ndb: ndbOn ? Math.max(1, ndbView?.count() ?? 0) : ndbHN,
   };
-  const aviationAny = planesAll.length > 0 || avh.stations > 0 || live.layers.some((l) => AV_ID_SET.has(l) || l === 'vor' || l === 'ndb') || (!vmOn && vmSt.length > 0);
+  const aviationAny = planesAll.length > 0 || avh.stations > 0 || live.layers.some((l) => AV_ID_SET.has(l) || l === 'vor' || l === 'ndb') || (!vmOn && vmSt.length > 0) || ndbHN > 0;
   const first: LiveLayerId[] = asBox === 'navtex' ? ['navst', 'warnings', 'weather'] : asBox === 'dsc' ? ['dsc', 'dscst'] : asBox === 'hfdl' ? ['hfdl', 'hfdlst'] : [];
   const present = livePresent('airsea', have, live, aviationAny || asBox === 'hfdl' ? ['airports'] : [], first);
   // ★ SEA AREAS is offered everywhere (Stuart 11-26), but with nothing maritime here it starts OFF — chart lines over an
@@ -12772,14 +12788,15 @@ function asRender() {
   const nowStored = Math.floor(Date.now() / 1000);
   if (!vmOn && on('vor')) vorItems.push(...storedVorItems(vmSt, nowStored));
   if (!sdOn && on('sondes')) sondeIts.push(...storedSondeItems(sdSt, nowStored));
+  const ndbHItems: any[] = ndbHN && on('ndb') ? ndbHeardItems(ndbHR, rx, nowStored) : [];   // ★★ V12 12-12
   // ★ b101 the tracks, and where each falling sonde burst (its highest point — sondeDetail's own rule) as a small star
   sdTracksOn = on('sondetracks');
   if (sdOn && on('sondes') && sdTracksOn && sdR) for (const x of sdR.sondes) {
     const b = sondeBurst(x);
     if (b) sondeIts.push({ key: `sdb:${x.serial}`, lat: b.lat, lon: b.lon, _ic: sondeBurstIcon(b.alt), _lb: '', _cd: sondeBurstCard(x, b), _rk: 0, _nofit: true, _y: true });
   }
-  fgTag('vor', vorItems); fgTag('sondes', sondeIts);
-  const items = [...adsbItems, ...vorItems, ...sondeIts, ...avItems, ...liveShips, ...shc.items];
+  fgTag('vor', vorItems); fgTag('sondes', sondeIts); fgTag('ndb', ndbHItems);
+  const items = [...adsbItems, ...vorItems, ...ndbHItems, ...sondeIts, ...avItems, ...liveShips, ...shc.items];
   const otherPlanes = liveHex.size ? avc.planes.filter((p) => !isLiveAc(p.icao)) : avc.planes;
   // ── the MESSAGES feed (every aircraft's last message as it changes; the owner's text where the server sent it) ──
   const bodies = new Map<string, string>();
@@ -12793,12 +12810,12 @@ function asRender() {
   const shipsN = (on('ships') ? sh.ships : 0) + (on('dsc') ? sh.dsc : 0) + (on('dscst') ? sh.coast ?? 0 : 0);
   const navN = (on('navst') ? sh.stations : 0) + (on('warnings') ? sh.warnings : 0) + (on('weather') ? sh.weather : 0);
   const tabHave: Partial<Record<LiveTab, number>> = { aircraft: aircraftN, messages: asMsgs.length, ships: shipsN || (aisOn ? 1 : 0), navtex: navN,
-    navaids: vmOn ? Math.max(1, sc.t0 ? vmR?.beacons.length ?? 0 : vmR?.heard ?? 0) : ndbOn ? Math.max(1, ndbView?.count() ?? 0) + (on('vor') ? vmSt.length : 0) : on('vor') ? vmSt.length : 0,
+    navaids: vmOn ? Math.max(1, sc.t0 ? vmR?.beacons.length ?? 0 : vmR?.heard ?? 0) : ndbOn ? Math.max(1, ndbView?.count() ?? 0) + (on('vor') ? vmSt.length : 0) : (on('vor') ? vmSt.length : 0) + (on('ndb') ? ndbHN : 0),
     sondes: sdOn ? Math.max(1, sdR?.sondes.length ?? 0) : on('sondes') ? sdSt.length : 0 };
   // ★★★ beta97 hotfix the MESSAGES list from the server's log, in the map's time window (THIS SESSION, else the maritime
   //   window where drawn, else ALL); the live feed on an older server
   const msgNowS = Date.now() / 1000;
-  asNavWin = shipPresent.some((id) => id !== 'areas');
+  asNavWin = shipPresent.some((id) => id !== 'areas') || (ndbHN > 0 && present.includes('ndb'));   // ★★ V12 12-12 the heard NDBs follow the window too
   const msgRange = asSess && sessOk && sc.t0 ? 'session' : asNavWin ? navRange : 'all';
   const msgWin = avMsgWindowS(msgRange, msgNowS, sc.t0);
   if (msgWin !== avLogWant) { avLogWant = msgWin; if (msgWin > avLogS.win + 1) avLogAt = 0; }   // a wider window: backfill at the next tick
@@ -12819,7 +12836,7 @@ function asRender() {
    *  list). tabHave keeps a running mode's tab on screen with a floor of 1 (sondes, ships, navaids); the label must show what
    *  is really there, so the floor stays out of the number — an empty search shows the tab with no figure. */
   const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, ships: shipsN,
-    navaids: vmOn ? (sc.t0 ? vmR?.beacons.length ?? 0 : vmR?.heard ?? 0) : (ndbOn ? ndbView?.count() ?? 0 : 0) + (on('vor') ? vmSt.length : 0),
+    navaids: vmOn ? (sc.t0 ? vmR?.beacons.length ?? 0 : vmR?.heard ?? 0) : (ndbOn ? ndbView?.count() ?? 0 : on('ndb') ? ndbHN : 0) + (on('vor') ? vmSt.length : 0),
     sondes: sdOn ? sdR?.sondes.length ?? 0 : on('sondes') ? sdSt.length : 0 };
   const tabs = liveTabs('airsea', tabHave, live, asOpenedTab);
   const tab = liveTabPick(tabs, asPicked, live, asOpenedTab) ?? 'aircraft';
@@ -12833,7 +12850,7 @@ function asRender() {
   v.setFilter(tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', () => { asMsgKey = ''; avKeyS = null; asRender(); });
   // ── the ranges: the DATALINK's bands while it is on, else the time filter where a maritime layer is drawn ──
   // ★★★ beta96 THIS SESSION beside the window (a map with no window of its own: ALL | THIS SESSION) — on a radio only
-  asNavWin = shipPresent.some((id) => id !== 'areas');
+  asNavWin = shipPresent.some((id) => id !== 'areas') || (ndbHN > 0 && present.includes('ndb'));
   const rngs = withSession(asNavWin ? NAV_RANGES : [], sessOk);
   if (rngs.length) v.setRanges(rngs, asSess && sessOk ? SESSION_ID : asNavWin ? navRange : 'all', '', asNavWin ? NAV_RANGE_HINT + (sessOk ? ' THIS SESSION: ' + SESSION_WORDS + '.' : '') : SESSION_WORDS);
   else v.setRanges([], '');
@@ -12880,6 +12897,7 @@ function asRender() {
     // ★ stage 8 the VOR map's list (the FIX's words first), keyed as its map items
     rows = vmOn ? vorMapRows(vmR).replace(/data-key="/g, 'data-key="vor:')
       : (ndbOn && ndbView ? asSec('NDB — BEACONS HEARD') + ndbView.rowsHtml() : '')   // ★★★ beta97 the beacons are rows of the ONE LIST
+        + (ndbHN && on('ndb') ? asSec('NDB BEACONS — HEARD BY THIS SERVER') + listCutHtml(ndbHeardRows(ndbHR, rx, nowStored), 'NDB beacons') : '')   // ★★ V12 12-12
         + (on('vor') && vmSt.length ? asSec('VOR STATIONS — REMEMBERED') + listCutHtml(storedVorRows(vmSt, nowStored, rx), 'VOR stations') : '');
   } else if (tab === 'sondes') {
     rows = sdOn ? sondeRows(sdR).replace(/data-key="/g, 'data-key="sd:')
@@ -12887,13 +12905,13 @@ function asRender() {
   }
   // ── the KEY: the aircraft's, the ships' and NAVTEX's for the layers present ──
   const avPresent = present.map((id) => avLayerOf(id)).filter((x): x is AvLayerId => !!x);
-  v.setLegend((present.includes('ndb') ? NDB_LEGEND : '') + (present.includes('vor') ? (vmOn ? VORMAP_LEGEND : STORED_VOR_LEGEND) : '') + (present.includes('sondes') && !sdOn ? STORED_SONDE_LEGEND : '')
+  v.setLegend((present.includes('ndb') ? (ndbOn ? NDB_LEGEND : NDB_HEARD_LEGEND) : '') + (present.includes('vor') ? (vmOn ? VORMAP_LEGEND : STORED_VOR_LEGEND) : '') + (present.includes('sondes') && !sdOn ? STORED_SONDE_LEGEND : '')
     + (sdOn && on('sondes') && on('sondetracks') && present.includes('sondetracks') ? sondeAltLegend() : '')
     + (avPresent.length ? avLegendHtml(avPresent, true) : '') + (shipPresent.length ? shipKeyHtml(shipPresent) : ''));
   const status = [asStandalone && asViewer ? asViewer.status().clock : '', adsbOn ? adsbStatus(adsbReport) : '', aisOn ? aisStatus(aisReport) : '', avOn ? avStatus(avReport) : '', vmOn ? vorMapStatus(vmReport) : on('vor') ? storedStatus('vormap', vmSt.length) : '',
-                  sdOn ? sondeStatus(sdReport) : on('sondes') ? storedStatus('sondes', sdSt.length) : '', ndbOn && ndbView ? ndbView.status() : '',
+                  sdOn ? sondeStatus(sdReport) : on('sondes') ? storedStatus('sondes', sdSt.length) : '', ndbOn && ndbView ? ndbView.status() : ndbHN && on('ndb') ? ndbHeardStatus(ndbHR) : '',
                   aviationAny ? avc.status : '', shc.status].filter(Boolean).join(' · ');
-  v.update(items, rows, status, aircraftN + shipsN + vorItems.length + sondeIts.length + (ndbOn ? ndbView?.count() ?? 0 : 0), rx, aisOn && aisReport ? aisSafetyHtml(aisReport) : '');
+  v.update(items, rows, status, aircraftN + shipsN + vorItems.length + sondeIts.length + (ndbOn ? ndbView?.count() ?? 0 : ndbHItems.length), rx, aisOn && aisReport ? aisSafetyHtml(aisReport) : '');
   v.setScopeNote(asScopeWords(sc, othersOffered));
   asCardsSync(v, { items, rx, mode, otherPlanes, shc, adsbR, aisR, avh, sh, on, present });
   v.note(shc.building);
@@ -12904,8 +12922,8 @@ function asRender() {
  *  facts go where they belong: counts on the VIEW chips and the LIST tabs (already), "not placed" in LIST, the warnings
  *  in force in VIEW, the furthest aircraft in MAP, gain / frequency in TUNE, and top right ONLY the live message rate. */
 const FIT_LABEL: Record<string, string> = { adsb: 'ADS-B', datalink: 'DATALINK', ships: 'SHIPS', dsc: 'DSC', dscst: 'DSC COAST STATIONS', navst: 'NAVTEX STATIONS', warnings: 'WARNINGS',
-  weather: 'WEATHER', vor: 'VOR', sondes: 'SONDES', other: 'OTHER' };
-const FIT_ORDER = ['adsb', 'datalink', 'ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather', 'vor', 'sondes', 'other'];
+  weather: 'WEATHER', vor: 'VOR', ndb: 'NDB', sondes: 'SONDES', other: 'OTHER' };
+const FIT_ORDER = ['adsb', 'datalink', 'ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather', 'vor', 'ndb', 'sondes', 'other'];
 /** The live mode's message rate, top right — '' = nothing live. ★★★ b98 in its own unit (mapCards.ts rateUnit: 1 a second or
  *  more a second, under that a minute — never "0.0/s"); `name` / `rate` the chip's parts, `perSec` for ordering. */
 function asRateText(): { text: string; title: string; name: string; rate: string } {
@@ -13142,6 +13160,7 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
   if (x.present.includes('sondes') && x.on('sondes')) { const n = sdOn ? sdReport?.sondes.length ?? 0 : sdStored.length; if (n) fam.push({ glyph: 'balloon', n, colour: AS_CHIP_COLOUR.sondes ?? '#c58cff', words: sdOn ? `${n} sondes` : `${n} sondes remembered by this server (none live)` }); }   // ★ b101 a stored count says so
   if (x.present.includes('vor') && x.on('vor')) { const n = vmOn ? vmReport?.heard ?? 0 : vmStored.length; if (n) fam.push({ glyph: 'navaid', n, colour: AS_CHIP_COLOUR.vor ?? '#7ee787', words: `${n} VOR stations` }); }
   if (ndbOn && ndbView && x.on('ndb')) { const n = ndbView.count(); if (n) fam.push({ glyph: 'beacon', n, colour: AS_CHIP_COLOUR.ndb ?? '#ffb000', words: `${n} NDB beacons` }); }
+  else if (!ndbOn && x.present.includes('ndb') && x.on('ndb')) { const n = x.items.filter((it: any) => it?._fg === 'ndb').length; if (n) fam.push({ glyph: 'beacon', n, colour: AS_CHIP_COLOUR.ndb ?? '#ffb000', words: `${n} NDB beacons heard by this server (none live)` }); }   // ★★ V12 12-12
   v.setLayerSummary(fam);
   v.cardsLayout();   // ★ a layer's keys came or went (NDB's RINGS / UNHEARD): the MAP card's section follows
 }

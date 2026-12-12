@@ -21,6 +21,7 @@ import { NAV_HAZARD_COLOURS } from './navtexIcons';
 import { seaCompose, seaAreasFor, seaPlaceMet } from './seaAreas';
 import { coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, type CoastReport } from './dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
 import { storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus, type GalPos } from './storedLayers';
+import { ndbHeardCount, ndbHeardItems, ndbHeardRows, ndbHeardStatus, type NdbHeardReport } from './ndbHeard';   // ★★ V12 12-12 the NDB beacons heard
 import { AIS_EMPTY, type LatLon, type TrackItem, type TrackRow } from './tracks';
 
 export interface AirSeaState {
@@ -35,6 +36,8 @@ export interface AirSeaState {
   navRange: string;
   sdStored: GalPos[];
   vmStored: GalPos[];
+  /** ★★ V12 12-12 the NDB beacons this server has heard (ndb-heard.json); null / absent = none (an older server) */
+  ndbHeard?: NdbHeardReport | null;
   avLayers: AvLayers;
   shipLayers: ShipLayers;
   rx: LatLon | null;
@@ -91,8 +94,10 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const vmMem = st.vmStored.length > 0, sdMem = st.sdStored.length > 0;
   if (vmMem) have.vor = st.vmStored.length;
   if (sdMem) have.sondes = st.sdStored.length;
+  const ndbN = ndbHeardCount(st.ndbHeard), ndbMem = ndbN > 0;   // ★★ V12 12-12 (no radio here: never a live NDB layer)
+  if (ndbMem) have.ndb = ndbN;
   const nowStored = Math.floor(st.nowMs / 1000);
-  const aviationAny = (av.planes?.length ?? 0) > 0 || vmMem;
+  const aviationAny = (av.planes?.length ?? 0) > 0 || vmMem || ndbMem;
   const present = livePresent('airsea', have, live, aviationAny ? ['airports'] : []).filter((id) => have[id] || id === 'airports');
   const seaHere = present.some((id) => id !== 'areas' && shipLayerOf(id) != null);
   const effShip: ShipLayers = st.shipLayers.areasSet ? effShipBase : { ...effShipBase, areas: seaHere && nearAreas > 0 };
@@ -145,7 +150,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   // ★★★ 11-30 (Stuart: "aircraft still limited to 300") every aircraft is a row — the LIST draws a page of 100 (listPages.ts)
   const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
   const shipTabRows = (on('ships') || on('dsc') || on('dscst')) ? shipRowsA : [];
-  const vorRows = vmMem && on('vor') ? storedVorRows(st.vmStored, nowStored, rx) : [];
+  const vorRows = [...(vmMem && on('vor') ? storedVorRows(st.vmStored, nowStored, rx) : []), ...(ndbMem && on('ndb') ? ndbHeardRows(st.ndbHeard, rx, nowStored) : [])];
   const sondeRowsA = sdMem && on('sondes') ? storedSondeRows(st.sdStored, nowStored, rx) : [];
   const tabHave: Partial<Record<LiveTab, number>> = { navaids: vorRows.length, sondes: sondeRowsA.length, aircraft: acRows.length,
     messages: msgs.feed.length, ships: shipTabRows.length, navtex: navRows.length };
@@ -154,11 +159,12 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipTabRows
     : tab === 'navaids' ? vorRows : tab === 'sondes' ? sondeRowsA : navRows;
   const msgWho = st.msgKey ? (msgs.feed.find((m) => m.key === st.msgKey)?.who ?? st.msgKey.replace(/^a:/, '')) : '';
-  const maritime = present.some((id) => shipLayerOf(id) != null && id !== 'areas');
+  const maritime = present.some((id) => shipLayerOf(id) != null && id !== 'areas') || (ndbMem && present.includes('ndb'));   // ★ the window: the heard NDBs follow it too
   return {
     title: chrome.title, exitLabel: 'CLOSE MAP',
     camera: (present.some((l) => shipLayerOf(l) != null && l !== 'areas') && !(av.planes?.length) ? 'track' : 'aircraft') as 'aircraft' | 'track',
     items: [...(vmMem && on('vor') ? storedVorItems(st.vmStored, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(st.sdStored, nowStored) : []),
+            ...(ndbMem && on('ndb') ? ndbHeardItems(st.ndbHeard, rx, nowStored) : []),
             ...(aviationAny ? (av.items as TrackItem[]) : []), ...shipItemsA, ...navItemsA],
     rows,
     // ★★★ 11-30 THE PAGES (MapChrome ListIn): the noun and true total for the bar, the chip's count (every tab's items), the context
@@ -166,7 +172,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     count: (Object.entries(tabHave) as Array<[LiveTab, number]>).reduce((a, [t, n]) => a + (t === 'messages' ? 0 : n ?? 0), 0),
     ctx: `${tab}|${tab === 'aircraft' ? st.sort : ''}|${st.msgKey}`,
     status: [st.clock, vmMem && on('vor') ? storedStatus('vormap', st.vmStored.length) : '', sdMem && on('sondes') ? storedStatus('sondes', st.sdStored.length) : '',
-             aviationAny ? av.status : '', shipStatusLine].filter(Boolean).join(' \u00b7 '),
+             ndbMem && on('ndb') ? ndbHeardStatus(st.ndbHeard) : '', aviationAny ? av.status : '', shipStatusLine].filter(Boolean).join(' \u00b7 '),
     empty: tab === 'aircraft' ? AV_EMPTY : tab === 'messages' ? 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs \u2014 on any radio of this server.' : tab === 'ships' ? AIS_EMPTY : 'Nothing here in this time.',
     note: building,
     credit: tab === 'aircraft' && !!av.credit,
