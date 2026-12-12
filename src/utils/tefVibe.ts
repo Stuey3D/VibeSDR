@@ -299,3 +299,18 @@ export function progArtFit(ar: number, w: number, hMax: number): { w: number; h:
   const h = w / ar;
   return h <= hMax ? { w, h: Math.round(h) } : { w: Math.round(hMax * ar), h: hMax };
 }
+
+/** ★★★ 12-12 THE STATION CARD'S RIGHT-HAND COLUMN, the web's rule (tefUi.ts .tefLogo / .tefRdsSec, lazy/tefRadioVis.ts
+ *  .tefProg) — Stuart (Mac, BBC Radio 2 + Pick of the Pops): "the app has the station logo and RadioVIS image the wrong way
+ *  around size-wise; the station logo shrinks to accommodate the RadioVIS in the web client". The web's column is W wide
+ *  (clamp(180px,20vw,320px)); its heights are fixed shares of W at every width (9vw / 15vw against 20vw):
+ *    • WITH a programme picture: the logo SHRINKS to ≈ 0.47 W tall (clamp(90px,9vw,150px)) and the picture takes the BIG slot
+ *      under it — the column's full width, up to 0.75 W tall (clamp(135px,15vw,240px): a 320 × 240 RadioVIS slide fills it);
+ *    • WITHOUT: the logo may fill the whole column, both heights + the 8 px gap (its own shape, so a wide logo is W wide).
+ *  The column's height is the same either way (`colH`), so nothing jumps as a picture comes and goes. Pure (test_tef_app_screen). */
+export function tefMediaCol(w: number): { logoArtH: number; artH: number; colH: number } {
+  const W = Math.max(0, w);
+  const logoArtH = Math.round(W * 0.47);
+  const artH = Math.round(W * 0.75);
+  return { logoArtH, artH, colH: logoArtH + 8 + artH };
+}

@@ -11,7 +11,7 @@ import { hifiInit, hifiStep, saLit, saCap, SA_FLOOR, SA_TOP, SA_SEGS } from '../
 import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending, webTefGFactor, phoneFmSdrFactor, fmdxFmSdrArg, fmdxNrSettledPct,
   fmdxNrOldPct, FMDX_ASIDE_SNR_DB } from '../src/utils/fmdxNr.ts';
 import { readFileSync } from 'node:fs';
-import { progArtFit } from '../src/utils/tefVibe.ts';
+import { progArtFit, tefMediaCol } from '../src/utils/tefVibe.ts';
 
 let fails = 0, passes = 0;
 const ok = (name: string, cond: boolean, extra = '') => {
@@ -220,8 +220,21 @@ const ok = (name: string, cond: boolean, extra = '') => {
   ok('art: unknown shape = the whole box', JSON.stringify(progArtFit(0, 96, 96)) === JSON.stringify({ w: 96, h: 96 }));
   const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
   ok('art: logo frame + picture share the column width', ts.includes('const logoW = progArt ? card.colW : logoSz') && ts.includes('artSize={card.colW}'));
-  ok('logo: no frame (the web frames neither), fitted to its shape, right-aligned', !ts.includes('styles.idLogo,') && ts.includes('progArtFit(logoAr, logoW, logoSz)')
+  ok('logo: no frame (the web frames neither), fitted to its shape, right-aligned', !ts.includes('styles.idLogo,') && ts.includes('progArtFit(logoAr, logoW, progArt || !card.wide ? logoSz : card.colH)')
      && /idLogoBare: \{ alignItems: 'flex-end'/.test(ts));
+  // ★★★ 12-12 THE PICTURE IS THE BIG ONE, the logo shrinks (Stuart, Mac, Radio 2 + Pick of the Pops) — the web's shares
+  const m = tefMediaCol(320);
+  ok('col: web at 320 — logo 150 tall with a picture, picture up to 240, column 398', m.logoArtH === 150 && m.artH === 240 && m.colH === 398, JSON.stringify(m));
+  for (const W of [96, 150, 178, 240, 320]) {
+    const c = tefMediaCol(W);
+    const slide = progArtFit(320 / 240, W, c.artH), logo169 = progArtFit(16 / 9, W, c.logoArtH), logoAlone = progArtFit(16 / 9, W, c.colH);
+    ok(`col ${W}: a RadioVIS 4:3 slide fills the big slot (full width)`, slide.w === W && Math.abs(slide.h - c.artH) <= 1, JSON.stringify(slide));
+    ok(`col ${W}: the picture outsizes the shrunk logo (16:9) both ways`, slide.w > logo169.w && slide.h > logo169.h, JSON.stringify([slide, logo169]));
+    ok(`col ${W}: with no picture the logo grows back to the full width`, logoAlone.w === W && logoAlone.w > logo169.w, JSON.stringify(logoAlone));
+    ok(`col ${W}: the column's height is the same with or without`, c.logoArtH + 8 + c.artH === c.colH);
+  }
+  ok('col: the card uses the web shares, no readings cap on the picture', ts.includes('const mc = tefMediaCol(colW)') && !ts.includes('cardMainH - logoArt')
+     && ts.includes('artH={card.artH}'));
   const ar = readFileSync(new URL('../src/components/AdvRdsReadout.tsx', import.meta.url), 'utf8');
   ok('art: the same 6 pt radius as the logo, right-aligned', ar.includes('height: fit.h, borderRadius: 6') && ar.includes("artBox: { alignItems: 'flex-end'"));
 }

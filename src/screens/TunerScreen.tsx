@@ -74,7 +74,7 @@ import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   /
 import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
 import { nrStrengthOfLevel } from '../services/vfoAB';
 import { nrPercentOfStrength, tefNrBadge } from '../constants/nrBadge';
-import { fmdxReadoutRows, progArtFit } from '../utils/tefVibe';
+import { fmdxReadoutRows, progArtFit, tefMediaCol } from '../utils/tefVibe';
 import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
 import LocalAudioPlayer from '../components/LocalAudioPlayer';
 import GalleryOverlay from '../components/GalleryOverlay';
@@ -1990,7 +1990,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right with any RadioDNS programme picture sliding in under it (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone or a small window the card fills the room between the dial and the controls and its readings scroll inside it, and on a phone long radio text runs along one line instead of wrapping. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right. When the station sends a RadioDNS programme picture, the logo shrinks and the picture slides in under it, the larger of the two (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone or a small window the card fills the room between the dial and the controls and its readings scroll inside it, and on a phone long radio text runs along one line instead of wrapping. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -2103,8 +2103,6 @@ export default function TunerScreen({ route, navigation }: Props) {
   const big = lay.logoBox !== LOGO_BOX_COMPACT;
   /** ★★ 12-11 the station card's shape (the web's .tefRdsSec): WIDE = readings left, logo + programme image stacked in a
    *  right column; narrow (a phone) = logo + image beside the PI lines, readings full width under. Sizes follow the card. */
-  /** ★★ 12-11 the wide card's readings column height (measured) — the logo + programme image column never stands taller */
-  const [cardMainH, setCardMainH] = useState(0);
   const card = useMemo(() => {
     /* ★★ 12-12 the card's OWN width: in the RDS side card (rdsDocked) it is the dock's (min(94 % of the window, 820), less
      *  its insets and 8 + 40 padding), not the scrolling view's — the wide / narrow choice and the column size follow it */
@@ -2113,18 +2111,21 @@ export default function TunerScreen({ route, navigation }: Props) {
       : Math.max(0, scrollBox.w - padL - padR - 28);
     const wide = w >= 560;
     /* ★★ 12-11 (Stuart: "you also have enough room to make the logo and Programme picture a bit bigger too") — the web's
-     *  column, clamp(180px, 20vw, 320px) wide (tefUi .tefLogo / tefRadioVis .tefSide): 30 % of the card here, 150–320 pt
-     *  (~178 in a 650 pt window, was 110 / 66). Its WIDTH follows the card only, never the readings, so it cannot feed back. */
-    const logo = wide ? Math.round(Math.max(150, Math.min(320, w * 0.3))) : LOGO_BOX_COMPACT;
-    /* ★★ 12-11 the web's column (tefUi .tefRdsSec): with an image the logo shrinks (~55 %) and the image (the column's full
-     *  width) sits under it. A wide card keeps that column's height reserved (colH), so the card — and the analyser above it —
-     *  does not jump as an image comes and goes. ★ Never taller than the readings beside it (cardMainH): the image's box
-     *  gives height first (kept ≥ the old 110), so the bigger column never grows the card or pushes the AF row down. */
-    const logoArt = Math.round(logo * (wide ? 0.55 : 0.7));
-    const art = wide ? logo : 96;
-    const artH = wide && cardMainH > 0 ? Math.max(Math.min(art, 110), Math.min(art, cardMainH - logoArt - 8)) : art;
-    return { wide, logo, art, artH, logoArt, colH: logoArt + 8 + artH, colW: Math.max(logo, art) };
-  }, [scrollBox.w, padL, padR, cardMainH, rdsDocked, winW, insets.left]);
+     *  column, clamp(180px, 20vw, 320px) wide (tefUi .tefLogo / tefRadioVis .tefSide): 30 % of the card here, 150–320 pt.
+     *  Its WIDTH follows the card only, never the readings, so it cannot feed back. A narrow (phone) card: the 68 pt logo
+     *  beside the PI lines, and a 96 pt column for a picture. */
+    const colW = wide ? Math.round(Math.max(150, Math.min(320, w * 0.3))) : 96;
+    /* ★★★ 12-12 THE PICTURE IS THE BIG ONE (Stuart, Mac, Radio 2 + Pick of the Pops: "the app has the station logo and
+     *  RadioVIS image the wrong way around size-wise; the station logo shrinks to accommodate the RadioVIS in the web
+     *  client"). It was: the logo kept 55 % of the column (~176 pt) and the picture got what the READINGS' height left
+     *  (cardMainH − logo), so a 320 pt column drew a 320 × 180 logo over a ~170 × 125 picture. Now the web's shares at every
+     *  width (tefMediaCol): with a picture the logo shrinks to ≈ 0.47 × the column tall, the picture takes the column's full
+     *  width up to 0.75 × tall (320 × 240 for a RadioVIS slide); with none the logo may fill the column. No readings cap —
+     *  the web's .tefRdsSec is that height whatever the readings, and so is this column (colH, reserved either way). */
+    const mc = tefMediaCol(colW);
+    const logo = wide ? colW : LOGO_BOX_COMPACT;
+    return { wide, logo, logoArt: mc.logoArtH, artH: mc.artH, colH: mc.colH, colW };
+  }, [scrollBox.w, padL, padR, rdsDocked, winW, insets.left]);
 
   const rdsPanel = (
         <View ref={tourRef('fmdxStation')} collapsable={false} style={[styles.panel, rdsFill && { flexGrow: 1, flexBasis: rdsFloor, minHeight: rdsFloor }]}
@@ -2170,7 +2171,9 @@ export default function TunerScreen({ route, navigation }: Props) {
            *  the logo centred in it — .tefLogo width:clamp(…) object-fit:contain) and the picture under it is fitted to that
            *  same width and right edge (ProgArt). Without a picture the logo is the square it always was. */
           const logoW = progArt ? card.colW : logoSz;
-          const lFit = progArtFit(logoAr, logoW, logoSz);
+          /* ★★★ 12-12 with no picture a wide card's logo may fill the whole column (the web's .tefLogo height = both slots
+           *  + the gap), its own shape; with one it is held to the small slot (card.logoArt) and the picture is the big one */
+          const lFit = progArtFit(logoAr, logoW, progArt || !card.wide ? logoSz : card.colH);
           const logoEl = (
             /* ★★★ 12-12 NO FRAME (Stuart: "the station logo has a frame around it but the radio DNS doesnt … either remove the
              *  frame from the logo or apply it to both so they match"). The web frames NEITHER: .tefLogo has "no panel of its
@@ -2216,7 +2219,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             : readout;
           return card.wide ? (
             <View style={[styles.cardRow, rdsFill && { flex: 1, alignItems: 'stretch' }]}>
-              <View style={styles.cardMain} onLayout={(e) => { const h = Math.round(e.nativeEvent.layout.height); setCardMainH((p) => (Math.abs(p - h) < 2 ? p : h)); }}>
+              <View style={styles.cardMain}>
                 <View style={[styles.idLine, { justifyContent: 'flex-start', columnGap: 22 }]}>{pi}{ann}</View>
                 {readBox}
               </View>
