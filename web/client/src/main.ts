@@ -278,7 +278,7 @@ import { buildSignalIndex, parseSignalQuery, signalFilter, searchSignals, bandCh
          type SigKind, type SignalResults } from '../../../src/utils/signalSearch';   // ★★★ b101 known-signal search
 import { knownSignalList, eibiKnownSignals, eibiOnAir, bookmarkSignals, knownTapPlan, isLabelTap, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type KnownSignal, type KnownAvail, type DxDialEntry, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../../../src/utils/knownSignals';   // ★★ known-signal labels
 import { dabBlockSignals, dabMuxNames, dabWideView, dabBlockHit, dabBlockHint, parseDabBlockQ, dabFreshGrades, type DabBlockGrade } from '../../../src/utils/dabBlockView';   // ★★ V12 DAB block labels + the block swapper
-import { tunedPassband, inPassband, TUNED_SETTLE_MS, type Passband, type TunedRow } from '../../../src/utils/tunedStation';   // ★★ the tuned station's label at the VFO
+import { tunedPassband, inPassband, TUNED_SETTLE_MS, utcMinutes, type Passband, type TunedRow } from '../../../src/utils/tunedStation';   // ★★ the tuned station's label at the VFO
 import {
   loadStations, loadBookmarks, getBookmarks, getStations, addBookmark, removeBookmark,
   exportBookmarks, importBookmarks, search, type SearchResult,
@@ -20742,9 +20742,14 @@ function nearestStation(hz: number): NearStation | null {
       best = { name: b.name, frequency: b.frequency, source: 'server' };
     }
   }
+  // ★★ 12-12 ONLY WHAT IS ON AIR NOW (Stuart, 7205 kHz at 18:07 UTC: the line said "[EiBi] China Radio Int." over Radio
+  //    Romania's eurodance — the first of NINE rows on 7205 won, CRI's 0000-0100). The schedule's rows carry "HHMM-HHMM"
+  //    in their comment; the same test the needle's label uses (tunedStation.ts → knownSignals.ts eibiOnAir).
+  const nowMin = utcMinutes();
   for (const st of getStations()) {
     const off = Math.abs(st.frequency - hz);
     if (off < bestOff) {
+      if (st.source !== 'server' && !eibiOnAir(st.comment, nowMin)) continue;
       bestOff = off;
       best = {
         name: st.name, frequency: st.frequency, flag: st.flag,
