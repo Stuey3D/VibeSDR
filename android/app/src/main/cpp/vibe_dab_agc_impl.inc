@@ -35,6 +35,10 @@ const char* dabStdTunerName() const {
  *  has not refused a bandwidth write (g_rtlTunerBwFailed). Nothing else ever runs the code below. */
 bool dabStdCapable() const {
     if (!dabStdRtl() || g_rtlTunerBwFailed.load(std::memory_order_relaxed)) return false;
+    // ★ 12-12 TEST (Stuart, Pi 500: "revert back to the old gain system a minute"): VIBE_DAB_OLD_AGC=1 in a radio's
+    //   environment makes DAB run the previous path (VibeAGC's DAB acquisition, dab-gains.txt) on this R820T/R828D too
+    { static const bool old = [] { const char* e = std::getenv("VIBE_DAB_OLD_AGC"); return e && *e == '1'; }();
+      if (old) return false; }
     int ty = -1;
     if (dev) ty = int(rtlsdr_get_tuner_type(dev));
     else if (useTcp()) ty = tcpTunerType;
