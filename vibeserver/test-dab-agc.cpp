@@ -236,6 +236,22 @@ int main() {
         ok(-28.2 + 2.0 * (idx - 10) < -12.0, "…and never overshoots past −12 dBFS");
     }
 
+    std::printf("\n1c8. 12-12 SYNCED BUT UNUSABLE (the V4L on 9A: locked, FIB 9–11 %%, −17.5 dBFS — stuck at 22.9 dB)\n");
+    {
+        DabClimb c; c.hold(0); int idx = 10; int ups = 0;
+        for (double t = 0; t < 20; t += 0.4) {
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = t > 1.0; in.fib = 0.1; in.peakDbfs = -24.0 + 1.5 * (idx - 10);
+            const auto o = c.tick(in); if (o.idx > idx) ++ups; if (o.idx >= 0) idx = o.idx;
+        }
+        ok(ups >= 1 && -24.0 + 1.5 * (idx - 10) >= -17.0, "a sync with 10 % FIBs is not a lock: the quiet climb carries on to the room line");
+        DabClimb g; g.hold(0); int gi = 10; int gup = 0;
+        for (double t = 0; t < 6; t += 0.4) {
+            DabClimb::In in; in.t = t; in.idx = gi; in.ceil = 28; in.locked = true; in.fib = 1.0; in.peakDbfs = -24.0;
+            const auto o = g.tick(in); if (o.idx > gi) ++gup; if (o.idx >= 0) gi = o.idx;
+        }
+        ok(gup == 0, "…a GOOD lock (FIB 100 %) still holds for the MER-judged climb, no pre-lock jump");
+    }
+
     std::printf("\n1c6. 12-12 MER-judged steps DOWN (12B: 16.6 dB, converter -4.5 dBFS, MER 9.4; 0.0 dB gave 24.5)\n");
     {
         // the tuner compresses before the converter: the peak barely moves, MER is best low (1 dB of MER a rung down, best at rung 2)

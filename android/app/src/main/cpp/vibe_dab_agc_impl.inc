@@ -64,7 +64,8 @@ void dabGainStageSend(const char* st, int tenth) {
 void dabGainStageTick(double t) {
     if (dabStdBlk_.load() < 0 || !g_dabMode.load(std::memory_order_relaxed)) { dabGainStageSend("", 0); return; }
     const bool done = dabStdOwn_ && dabStd_.phase() == vibedabagc::DabClimb::Phase::Done && !dabStd_.cooling();
-    const char* st = t - dabGainMoveT_ < 3.0 ? "settling" : dabGainEnteredSaved_ ? "saved" : done ? "set" : "settling";
+    // ★ 12-12 (Stuart: "the gain has been stuck so its set"): no move for 15 s is a set gain, whatever the climb's phase
+    const char* st = t - dabGainMoveT_ < 3.0 ? "settling" : dabGainEnteredSaved_ ? "saved" : (done || t - dabGainMoveT_ >= 15.0) ? "set" : "settling";
     dabGainStageSend(st, lastGainTenthDb);
 }
 

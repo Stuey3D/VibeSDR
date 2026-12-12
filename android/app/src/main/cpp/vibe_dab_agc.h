@@ -175,17 +175,20 @@ public:
              *  slowly"): held 15 s, then VibeAGC's slow acquisition. A QUIET converter before the lock now climbs a rung a
              *  second after kPreQuietAfterS, while under kPreQuietDbfs and nothing on the rail, until a lock or the peak
              *  reaches it — never on a block the trim has cooled (trimmed_), never in the band scan's dwell (climbOk). */
-            if (pre_ && !in.locked && !trimmed_ && in.climbOk && in.clipPct < 0.01 && in.peakDbfs < kPreQuietDbfs
+            /* ★★ 12-12 (the V4L on 9A: synced at 22.9 dB with 9–11 % FIBs, the converter at −17.5 dBFS, and stuck there — the
+             *  climb after the lock waits for 90 % FIBs, this one stopped at the first sync): "locked" here = a USABLE lock. */
+            const bool usable = in.locked && in.fib >= 0.9;
+            if (pre_ && !usable && !trimmed_ && in.climbOk && in.clipPct < 0.01 && in.peakDbfs < kPreQuietDbfs
                 && in.idx < in.ceil && in.t - preAt_ >= kPreQuietAfterS && in.t - preStep_ >= kPreQuietStepS) {
                 /* ★★ 12-12 (the V4 on 9A: −28 dBFS, a rung at a time, the FIC lock 42 s after the tune; AbracaDABra goes
                  *  straight up and had half the FIBs): as many rungs as the room under kPreQuietDbfs + 2 allows at kMaxRungDb a
                  *  rung (the R82xx steps are 0.4–3.3 dB — never past −14 dBFS), at least one. */
                 const int jump = std::max(1, std::min(in.ceil - in.idx, (int)std::floor((kPreQuietDbfs + 2.0 - in.peakDbfs) / kMaxRungDb)));
                 preStep_ = in.t; o.idx = in.idx + jump; lockSince_ = -1;
-                std::snprintf(b, sizeof b, "pre-lock: no lock and the converter quiet (peak %.1f dBFS) — %d rung%s up", in.peakDbfs, jump, jump > 1 ? "s" : "");
+                std::snprintf(b, sizeof b, "pre-lock: no usable lock and the converter quiet (peak %.1f dBFS) — %d rung%s up", in.peakDbfs, jump, jump > 1 ? "s" : "");
                 o.log = b; return o;
             }
-            if (pre_ && !in.locked && in.t - preAt_ > kPreHoldS && in.t - preStep_ > kPreHoldS) {
+            if (pre_ && !usable && in.t - preAt_ > kPreHoldS && in.t - preStep_ > kPreHoldS) {
                 pre_ = false; o.log = "pre-lock hold: no lock in 15 s — the gain goes back to VibeAGC"; return o;
             }
             if (!(in.locked && in.fib >= 0.9)) { lockSince_ = -1; return o; }

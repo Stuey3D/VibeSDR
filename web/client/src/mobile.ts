@@ -806,7 +806,8 @@ export function initMobileControls(deps: MobileDeps) {
     if (snrEl.title !== tip) snrEl.title = tip;
     // ★ Write on change: this runs on every spectrum frame, the verdict changes about once a second at most.
     // ★ 12-12 (Stuart): the gain's stage in the line's last slot — and that slot's " · " only when it has something to say
-    const det = [q.detail, drm ? '' : deps.dabGainLine?.() ?? ''].filter(Boolean).join(' · ');
+    // ★ 12-12 the gain stage BEFORE the detail — a long detail ("No audio reaching you · 98 % frames bad") pushed it off the line
+    const det = [drm ? '' : deps.dabGainLine?.() ?? '', q.detail].filter(Boolean).join(' · ');
     const key = `${drm ? 'drm' : 'dab'}|${q.level}|${q.label}|${q.advice}|${det}`;
     if (key !== dabShown) {
       dabShown = key;
