@@ -384,6 +384,16 @@ final class AppUpdater {
         try? "\(getpid())".write(to: dir.appendingPathComponent("launched"), atomically: true, encoding: .utf8)
         let from = d.string(forKey: "updFrom") ?? "?", to = d.string(forKey: "updTo") ?? "?"
         let rolled = FileManager.default.fileExists(atPath: dir.appendingPathComponent("rolledback").path)
+        /* ★★★ 12-12 RUN AS A SERVICE: the engine is the LaunchDaemon's, not this app's, so relaunching the app did not
+         *  restart it — it kept running the OLD binary from memory. Stop it (the front door, our own user, by exact name;
+         *  it reaps its radios) and launchd starts it again from the new bundle (KeepAlive) — after a rollback too, so the
+         *  engine always matches the app on disk. The service's launcher stays up, so the Mac's no-sleep holds throughout. */
+        if server?.serviceActive == true {
+            let k = Process()
+            k.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            k.arguments = ["-TERM", "-x", "-U", String(getuid()), "vibeserver-engine"]
+            try? k.run(); k.waitUntilExit()
+        }
         let finish = { [weak self] in
             guard let self else { return }
             d.removeObject(forKey: "updPending"); d.removeObject(forKey: "updResume")
