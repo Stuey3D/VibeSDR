@@ -57,7 +57,8 @@ size_t findKey(const std::string& s, const std::string& key) {
 /** ★ The Broadcast FM defaults through findKey, so the keys count as ASKED (see t_keysAsked) and are never kept
  *  twice as "unknown"; the values themselves are read by vibefm::fromJson, the one reader. */
 void fmFromJson(const std::string& s, vibefm::Defaults& d) {
-    for (const char* k : { "fmDeemph", "fmStereo", "fmNr", "fmIms", "fmCeq", "fmAutoBw", "fmNb", "fmRemember" })
+    for (const char* k : { "fmDeemph", "fmStereo", "fmNr", "fmIms", "fmCeq", "fmAutoBw", "fmNb", "fmRemember",
+                           "fmGNr", "fmGNrStrength", "fmGNrAuto" })   // ★★★ 12-12 the handheld's NR (Defaults::gNr)
         (void)findKey(s, k);
     vibefm::fromJson(s, d);
 }

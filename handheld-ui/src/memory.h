@@ -63,7 +63,10 @@ inline std::string memBody(App& a, const RadioState& s) {
     //    default on the server, exactly like the squelch below, so they live here with it. The radio's REPORT, never
     //    the switch's drawing. (The Broadcast FM row is different: it has owner defaults, and on the handheld the engine
     //    keeps the user's change AS them — vibe_fm_defaults.h adoptAsDefaults — so it is not restored from here.)
-    if (h.has("nr")) {
+    // ★★★ 12-12 …EXCEPT THE NR, which the ENGINE remembers now (its fmGNr* keys — the slider runs G on broadcast FM, and an
+    //     11-12 card's Broadcast FM NR ON becomes G ON there): one place, never two copies to disagree. An engine that does
+    //     not say `nrKept` (older) still has it kept here, as before.
+    if (h.has("nr") && !h.has("nrKept")) {
         j += std::string(",\"nr\":") + (h["nr"].boolean() ? "true" : "false");
         if (h["nrStrength"].kind == Json::Num && h["nrStrength"].num(-1) >= 0) j += ",\"nrStr\":" + memNum(h["nrStrength"].num(0));
     }
@@ -114,7 +117,9 @@ inline void memRestore(App& a, const RadioState& s, const Json& m) {
     {   // ★ the audio menu's DSP (see memBody) — only what differs from what the radio reports, and only what it offers
         const Json& h = s.msg("hwinfo");
         auto jb = [](bool v) { return v ? "true" : "false"; };
-        if (m.has("nr") && h.has("nr")) {
+        // ★★★ 12-12 the NR only while the engine holds none of its own (nrKept false: a card from before 12-12 — this hands
+        //     the memory's NR over to the engine ONCE, which keeps it from then on; true: the engine's is the one)
+        if (m.has("nr") && h.has("nr") && !(h.has("nrKept") && h["nrKept"].boolean())) {
             const bool on = m["nr"].boolean();
             const double str = m.has("nrStr") ? m["nrStr"].num(-1) : -1;
             const double now = h["nrStrength"].kind == Json::Num ? h["nrStrength"].num(-1) : -1;

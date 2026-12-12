@@ -245,7 +245,8 @@ are gone from this interface; the engine refuses them and never relays them.
 **Which audio settings survive a power-off, and where they are kept (2026-11-12).** Stuart: *"the Broadcast FM noise
 reduction doesnt stay enabled on power off and on on the R36S. I prefer it on so I would want this to be remembered
 setting"*. The engine starts at every power-on, so anything held only in the radio process was lost.
-- **The Broadcast FM row** (de-emphasis, ST, NR = `wsp`, IMS, CEQ, AUTO BW, NB) is server state with OWNER DEFAULTS (the
+- **The Broadcast FM row** (de-emphasis, ST, IMS, CEQ, AUTO BW, NB — ★ 12-12 no NR key: the old `wsp` is held OFF on the
+  handheld, its NR is G, below) is server state with OWNER DEFAULTS (the
   `fm*` keys, `vibe_fm_defaults.h`), and a start always begins from them. **On the handheld only**, a change made in
   the audio menu is adopted AS this radio's owner defaults (`adoptAsDefaults`) and written into
   `radio-<serial>.engine.json` (temp + rename, the config persist handler). The handheld's one user is its owner, so
@@ -253,7 +254,15 @@ setting"*. The engine starts at every power-on, so anything held only in the rad
   still works as written. A de-emphasis that is still the region's own stays *by region*. **A server never does this**:
   a listener's change stays theirs and the owner's config is untouched (`scripts/test-handheld-fm-persist.mjs` part S).
   The clients still READ the row and never re-assert it on connect (main.ts).
-- **NOISE REDUCTION (+ strength), AUTO NOTCH, NOISE BLANKER** (every mode but WFM) have no owner default on the server.
+- ★★★ **12-12 THE NR IS G** (Stuart: "the r36s should get the new SDR based FM NR"). The NR slider (+ ADAPTIVE) runs the
+  web's FM NR on broadcast FM stereo — `vibe_handheld_fmg.h`, in the ENGINE's one-listener audio path just before the
+  speaker (the handheld has no browser in its audio path; same process, no extra hop), fed the WFM two-gap MPX `sig.snr`
+  on G's scale, clamp(3.1 + 1.6·snr, 0, 60); mono WFM gets VoiceNR with the broadcast hint, as the web's page. The ENGINE
+  remembers it (`fmGNr` / `fmGNrStrength` / `fmGNrAuto` in `radio-<serial>.engine.json`, `adoptNr`), written once the
+  slider stops; an 11-12 card's `fmNr` ON starts as G ON at NR75 Adaptive. hwinfo `nrKept` tells the UI the engine holds
+  it, so `memory.h` hands its older NR over once and keeps no second copy. Tests: `vibeserver/test-handheld-fmg.cpp`
+  (bit-identical to the web's `voicenr_wasm.cpp`), `scripts/test-handheld-fm-persist.mjs`.
+- **AUTO NOTCH, NOISE BLANKER** (every mode but WFM) have no owner default on the server.
   Like the squelch and the volume, the native UI keeps them in the radio's memory (`handheld-ui/src/memory.h`,
   `radio-<serial>.json`) and puts back what differs once per plug-in.
 - Already kept before this: frequency/mode/passband/span, the DAB multiplex + service, step, RTL gain/AGC/rate/bias-T/

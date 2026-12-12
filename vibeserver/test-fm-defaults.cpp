@@ -8,6 +8,7 @@
 #include "vibe_fm_defaults.h"
 #include "vibeserver_config.h"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -157,6 +158,30 @@ int main() {
         ok(m.known("ses-1", out), "adopting forgets nobody (no configure)");
         Defaults round; vibefm::fromJson("{" + vibefm::toJson(m.defaults()) + "}", round);
         ok(round == m.defaults(), "what is written to the engine config reads back the same");
+    }
+
+    std::printf("THE HANDHELD'S NR IS G (12-12): the slider remembered, the old fmNr retired (handheldNrFromOld / adoptNr)\n");
+    {
+        Defaults fresh;
+        ok(vibefm::toJson(fresh).find("fmGNr") == std::string::npos, "a server's config never gets the G keys (not said = not written)");
+        Defaults old; old.nr = true;                     // an 11-12 card: the old FM NR remembered ON
+        const Defaults m = vibefm::handheldNrFromOld(old);
+        ok(!m.nr && m.gNr == 1 && m.gNrAuto == 1 && std::fabs(m.gNrStrength - 75.0 / 80.0) < 1e-9,
+           "an old card's fmNr ON becomes G ON at NR75 Adaptive, and the old NR is OFF");
+        ok(!vibefm::handheldNrFromOld(fresh).nr && vibefm::handheldNrFromOld(fresh).gNr == -1, "a fresh card: nothing said, NR off");
+        Defaults said = m; said.gNr = 0; said.nr = true;   // the owner has since turned it OFF: the old key never wins again
+        ok(vibefm::handheldNrFromOld(said).gNr == 0 && !vibefm::handheldNrFromOld(said).nr, "once said, G's own keys win over an old fmNr");
+        const Defaults a = vibefm::adoptNr(fresh, true, 1.3337, false);
+        ok(a.gNr == 1 && a.gNrAuto == 0 && std::fabs(a.gNrStrength - 1.3337) < 1e-9 && !a.nr, "adoptNr: on, strength, Adaptive off");
+        ok(vibefm::adoptNr(a, false, -1.0, true).gNrStrength == a.gNrStrength, "adoptNr: an unsaid strength keeps the old");
+        Defaults rt; vibefm::fromJson("{" + vibefm::toJson(a) + "}", rt);
+        ok(rt == a, "the G keys read back EQUAL (so the config watcher forgets nobody)");
+        const Defaults b = vibefm::adoptNr(fresh, true, 0.123456789, true);
+        Defaults rt2; vibefm::fromJson("{" + vibefm::toJson(b) + "}", rt2);
+        ok(rt2 == b, "…a strength with more digits than are written, too (rounded at adoption)");
+        State s = vibefm::resolve(a, 1);
+        ok(!s.nr, "the FM row the handheld starts with has the old NR (wsp) OFF");
+        ok(vibefm::adoptAsDefaults(a, s, 1).gNr == 1, "an FM row change carries the G keys");
     }
 
     std::printf(failures ? "\nFAILED (%d)\n" : "\nall passed\n", failures);

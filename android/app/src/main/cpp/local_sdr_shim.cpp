@@ -20,6 +20,7 @@
 #include "vibe_view_priming.h"   // ★ b101 when a listener's private view is primed from the shared row (never on a pan/tune)
 #include "vibe_iq_hole.h"   // ★★ b101 a hole in the IQ: its length (counted or measured) to every consumer, and one line saying so
 #include "vibe_fm_defaults.h"   // ★ the owner's Broadcast FM defaults + REMEMBER / RETURN (2026-11-03)
+#include "vibe_handheld_fmg.h"   // ★★★ 12-12 G (the web's FM NR) on the R36S handheld's own speaker path
 #include "sdrplay_source.h"
 #include "airspyhf_source.h"
 #include "hackrf_source.h"
@@ -1387,6 +1388,7 @@ static vibefm::State vsFmChannelStart(const std::string& session) {
     return g_fm.channelStart(session);
 }
 static void vsPersist(const std::string& patch);   // ★ defined below — the config persist handler
+static std::mutex g_fmPersistMtx;   // ★ one writer of the handheld's fm* keys at a time (vsFmNote, vsHandheldNrFlush)
 static void vsFmNote(const std::string& session, const vibefm::State& st) {
     bool adopted = false;
     { std::lock_guard<std::mutex> lk(g_fmMtx);
@@ -1402,12 +1404,38 @@ static void vsFmNote(const std::string& session, const vibefm::State& st) {
     /* ★ Written as the LATEST defaults, read under the same lock that writes it — two quick presses on two threads can
      *  never leave the older one on disk. The persist handler folds the fm* keys into this radio's entry (temp +
      *  rename); the config watcher's re-read then finds them equal to g_fm's and forgets nobody. */
-    static std::mutex persistMtx;
-    std::lock_guard<std::mutex> pl(persistMtx);
+    std::lock_guard<std::mutex> pl(g_fmPersistMtx);
     std::string patch;
     { std::lock_guard<std::mutex> lk(g_fmMtx); patch = "{" + vibefm::toJson(g_fm.defaults()) + "}"; }
     vsPersist(patch);
     LOGI("handheld: Broadcast FM row kept as this radio's starting values (%s)", patch.c_str());
+}
+/* ★★★ 12-12 THE HANDHELD'S NR, REMEMBERED ACROSS A POWER-OFF (Stuart 11-12: "I prefer it on so I would want this to be
+ *  remembered setting"; 12-12: "the r36s should get the new SDR based FM NR"). Its NR slider runs G on broadcast FM
+ *  (vibe_handheld_fmg.h), so what is kept is now the SLIDER — on, its strength, Adaptive (vibefm::Defaults::gNr) — in this
+ *  radio's engine config beside the FM row, exactly as vsFmNote keeps the row. Noted at once (memory), WRITTEN once the
+ *  slider stops: vsHandheldNrFlush runs from hwDeferFlush, the same quiet period the hwinfo reply waits for — a drag is one
+ *  card write, not one per step. Never on a server. */
+static std::atomic<bool> g_hhNrDirty{false};
+static void vsHandheldNrNote(bool on, float strength, bool autoOn) {
+    if (!LocalSdrShim::handheld()) return;
+    std::lock_guard<std::mutex> lk(g_fmMtx);
+    const vibefm::Defaults d = vibefm::adoptNr(g_fm.defaults(), on, strength, autoOn);
+    if (d == g_fm.defaults()) return;
+    g_fm.adoptDefaults(d);
+    g_fmConfigured = true;
+    g_hhNrDirty.store(true);
+}
+/** ★★★ 12-12 does the handheld's engine hold a remembered NR yet (hwinfo `nrKept` — the native UI's one-time hand-over of the
+ *  NR its per-radio memory used to keep: memory.h memRestore). */
+static bool vsHandheldNrKept() { std::lock_guard<std::mutex> lk(g_fmMtx); return g_fm.defaults().gNr >= 0; }
+static void vsHandheldNrFlush() {
+    if (!g_hhNrDirty.exchange(false)) return;
+    std::lock_guard<std::mutex> pl(g_fmPersistMtx);
+    std::string patch;
+    { std::lock_guard<std::mutex> lk(g_fmMtx); patch = "{" + vibefm::toJson(g_fm.defaults()) + "}"; }
+    vsPersist(patch);
+    LOGI("handheld: NR kept as this radio's starting values (%s)", patch.c_str());
 }
 static bool vsFmRemember() { std::lock_guard<std::mutex> lk(g_fmMtx); return g_fm.remember(); }
 /** Writes the shared pipeline's DESIRED record (g_dsp — defined further down) so a freshly built Impl starts there. */
@@ -7066,6 +7094,7 @@ static VsNotchWant vsAutoNotchFor(double hz, bool dabMode) {
 }
 
 static float vsDesiredNrStrength();  // <0 = unset
+static void  vsRecordNrAuto(bool on);   // ★★★ 12-12 Adaptive NR into g_dsp (defined beside vsRecordNbx)
 static double vsDesiredDeemph();     // seconds: 0 off, 50e-6, 75e-6
 static bool  vsDesiredStereo();
 static int   vsDesiredRspBiasT();    // -1 unset, 0 off, 1 on
@@ -9355,6 +9384,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::mutex         nrMtx;
     vibedsp::VoiceNR*  nrEng = nullptr;
     std::unique_ptr<vibedsp::BinauralNrMask> nrMid;   // ★★ b102 Binaural AM's MID NR (binauralMidNr), under nrMtx
+    std::unique_ptr<vibedsp::FmGNr> fmG;              // ★★★ 12-12 the handheld's G on WFM stereo (vibe_handheld_fmg.h), under nrMtx
     std::atomic<bool>  nrAutoShared_{false};            // ★★★ Adaptive NR on the shared dial (the `nr` message's `auto`)
     /** ★★ b101 AGC NEW (the hiss ease, vibedsp/hiss_ease.h) on the ONE pipeline where it is its listener's (a one-listener
      *  radio): ON by default — a clean signal is untouched. On a shared dial the stream goes out without it and each
@@ -24932,6 +24962,43 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
 
+        /* ★★★ 12-12 G ON THE HANDHELD (vibe_handheld_fmg.h — Stuart: "the r36s should get the new SDR based FM NR"). The
+         *  web runs G in the listener's browser; the handheld's listener is this process's own speaker, so G runs HERE, on
+         *  the block about to be played, with the page's per-frame inputs (the AGC gain, the carrier, sig.snr — the WFM
+         *  two-gap MPX SNR — and G's figure clamp(3.1 + 1.6·snr, 0, 60)). The cheapest correct place: one process, no extra
+         *  hop, and the speaker socket never asks for the per-frame values, so no client runs a second NR on these frames.
+         *  The AM trim first, as the page receives it. Every other server: WFM stereo exactly as before (no NR here — its
+         *  listeners' clients run G). */
+        if (g_vsHandheld.load(std::memory_order_relaxed) && nrOn.load()
+            && vibehh::runsG(ch, rxModeDial() == vibedsp::RxPipeline::Mode::WFM, rx.amSyncActive(), audioForceMono.load())) {
+            const float g = audioGain.load();
+            std::vector<float> L((size_t)count), R((size_t)count);
+            for (int i = 0; i < count; i++) { L[i] = data[i].l * g; R[i] = data[i].r * g; }
+            {
+                std::lock_guard<std::mutex> lk(nrMtx);
+                if (!fmG) fmG.reset(new vibedsp::FmGNr((int)AUDIO_SR));
+                const float st = vsDesiredNrStrength() >= 0.0f ? vsDesiredNrStrength() : 0.5f;
+                auto t0 = std::chrono::steady_clock::now();
+                const float live = vibehh::processWfmStereo(*fmG, L.data(), R.data(), count, st,
+                                                            nrAutoShared_.load(std::memory_order_relaxed),
+                                                            rx.audioGainDb(), rx.carrierDb(),
+                                                            rx.nrSnrDb(sharedChanSnr_.load(std::memory_order_relaxed)));
+                nrLiveShared_.store(live, std::memory_order_relaxed);
+                auto t1 = std::chrono::steady_clock::now();
+                nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
+                nrWallNs += (double)count / AUDIO_SR * 1e9;
+                if (nrWallNs > 5e8) { nrCpuPct.store((float)(nrBusyNs / nrWallNs * 100.0)); nrBusyNs = nrWallNs = 0.0; }
+            }
+            std::vector<int16_t> pcm2((size_t)count * 2);
+            for (int i = 0; i < count; i++) {
+                const int l = (int)lround(L[i] * 32767.0f), r = (int)lround(R[i] * 32767.0f);
+                pcm2[(size_t)i * 2]     = (int16_t)(l < -32768 ? -32768 : (l > 32767 ? 32767 : l));
+                pcm2[(size_t)i * 2 + 1] = (int16_t)(r < -32768 ? -32768 : (r > 32767 ? 32767 : r));
+            }
+            sendAudioPcmSquelchAware(socks, pcm2.data(), count, 2);
+            return;
+        }
+
         if (nrOn.load() && ch == 1) {
             std::vector<float> nrOut;
             {
@@ -24944,7 +25011,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     using RM = vibedsp::RxPipeline::Mode;
                     const RM m = rxModeDial();
                     const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
-                    nrEng->setBroadcastHint(amFam && vibebands::inAmBroadcastBand(audioFreq.load()));
+                    // ★★★ 12-12 the handheld's MONO broadcast FM as the web's page runs it (vnr_set's broadcast = want.wfm)
+                    nrEng->setBroadcastHint((amFam && vibebands::inAmBroadcastBand(audioFreq.load()))
+                                            || (g_vsHandheld.load(std::memory_order_relaxed) && m == RM::WFM));
                     nrEng->setInputGainDb(rx.audioGainDb());   // ★★★ the shared demodulator's AGC gain and AM carrier for this block
                     nrEng->setCarrierDb(rx.carrierDb());
                     nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));   // ★★★ Adaptive NR on the shared dial
@@ -31206,8 +31275,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   the bug the per-client path just lost.
             if (jsonNum(msg, "strength", v))
                 LocalSdrShim::instance().setNrStrength((float)std::max(0.0, std::min(2.0, v)));
-            if (nrOn.load() != wasOn || vsDesiredNrStrength() != wasSt || nrAutoShared_.load() != wasAuto)
+            vsRecordNrAuto(nrAutoShared_.load());   // ★★★ 12-12 replayed onto a fresh Impl (applyDesiredDsp)
+            if (nrOn.load() != wasOn || vsDesiredNrStrength() != wasSt || nrAutoShared_.load() != wasAuto) {
+                // ★★★ 12-12 THE HANDHELD keeps it through a power-off (vsHandheldNrNote — written once the slider stops)
+                vsHandheldNrNote(nrOn.load(), vsDesiredNrStrength(), nrAutoShared_.load());
                 deferHwInfo(nullptr);   // ★ AND SAY SO — shared, so everybody's; once the slider stops (deferHwInfo)
+            }
             return;
         }
         // ★★★ THE FOUR BROADCAST-FM TREATMENTS ARE PER LISTENER, and the premise that made them
@@ -31400,8 +31473,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
         if (type == "wsp") {
-            logDsp("weak-signal NR", jsonOn(msg));
-            perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, jsonOn(msg));
+            /* ★★★ 12-12 NOT ON THE HANDHELD: its NR is G (the NR slider — vibe_handheld_fmg.h), in exactly one place; the old
+             *  high-blend + high-cut stays OFF there whoever asks (scripts/test-handheld-fm-persist.mjs). */
+            const bool on = jsonOn(msg) && !g_vsHandheld.load();
+            logDsp("weak-signal NR", on);
+            perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, on);
             return;
         }
         /* ★★★ b101 ON A SHARED DIAL THE CHANNEL BLANKER IS THIS LISTENER'S OWN (sessionFx_, the NB twin): it no longer
@@ -31779,6 +31855,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (d.all) LocalSdrShim::instance().broadcastHwInfo();
             else if (auto s = d.sock.lock()) { if (s->isOpen()) sendHwInfo(s); }
         }
+        if (!go.empty()) vsHandheldNrFlush();   // ★★★ 12-12 the handheld's NR, written once the slider stops (one relaxed read elsewhere)
     }
 
     /** ★★★ b101 THE OWNER-ONLY CONTROLS, SAID BY THE SERVER THAT ENFORCES THEM (Stuart 12-03, the RX888: a listener
@@ -32491,6 +32568,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             j += ",\"nrStrength\":" + std::to_string(vsDesiredNrStrength());
         // ★★★ ADAPTIVE NR's switch (absent from an older server = not offered; the clients hide the button then)
         j += std::string(",\"nrAuto\":") + ((myDsp ? myDsp->nrAuto.load() : (haveFx && myFx.nrSet ? myFx.nrAuto : nrAutoShared_.load())) ? "true" : "false");
+        // ★★★ 12-12 THE HANDHELD: the engine remembers its NR now (vsHandheldNrNote) — said, so the native UI hands over the NR
+        //     its own memory kept before (once) and never restores a second copy over the engine's
+        if (g_vsHandheld.load(std::memory_order_relaxed)) j += std::string(",\"nrKept\":") + (vsHandheldNrKept() ? "true" : "false");
         // ★★ Tri-state on the wire as well as in the store: these are only meaningful once
         //    somebody has chosen, and the RSP ones only exist on an RSP at all. Omitting the
         //    key says "no opinion", which is the truth and is what the client must not
@@ -50876,6 +50956,7 @@ struct DesiredDsp {
     std::atomic<float>  squelchDb{-50.0f};  // Impl::squelchDb
     std::atomic<bool>   nrOn{false};        // Impl::nrOn
     std::atomic<float>  nrStrength{-1.0f};  // <0 = never set, so leave the engine alone
+    std::atomic<int>    nrAuto{-1};         // ★★★ 12-12 Impl::nrAutoShared_ (Adaptive NR) — -1 never set; was never replayed
     std::atomic<bool>   notchOn{false};     // Impl::notchOn
     std::atomic<bool>   weakProcOn{false};  // Impl::weakProcOn — replayed onto a fresh Impl (★ OFF by default, 2026-11-03)
     std::atomic<bool>   imsOn{true};        // Impl::imsOn
@@ -51183,6 +51264,7 @@ static float vsDesiredNrStrength() { return g_dsp.nrStrength.load(); }
 static double vsDesiredDeemph()    { return g_dsp.deempTau.load(); }
 static bool  vsDesiredStereo()     { return g_dsp.stereoOn.load(); }
 static void vsRecordNbx(bool on) { g_dsp.nbxOn.store(on); }
+static void vsRecordNrAuto(bool on) { g_dsp.nrAuto.store(on ? 1 : 0); }
 static void vsFmRecordDesired(const vibefm::State& st) {
     g_dsp.deempTau.store(st.deemphTau); g_dsp.stereoOn.store(st.stereo);
     g_dsp.weakProcOn.store(st.nr); g_dsp.imsOn.store(st.ims); g_dsp.ceqOn.store(st.ceq); g_dsp.nbOn.store(st.nb);
@@ -51198,6 +51280,7 @@ void LocalSdrShim::applyDesiredDsp(LocalSdrShim::Impl* impl) {
     impl->squelchOn.store(g_dsp.squelchOn.load());
     impl->squelchDb.store(g_dsp.squelchDb.load());
     impl->nrOn.store(g_dsp.nrOn.load());
+    if (g_dsp.nrAuto.load() >= 0) impl->nrAutoShared_.store(g_dsp.nrAuto.load() == 1);   // ★★★ 12-12 Adaptive NR too
     impl->notchOn.store(g_dsp.notchOn.load());
     impl->rx.setStereoEnabled(g_dsp.stereoOn.load());
     /* ★★★ AND THE FOUR BROADCAST-FM TREATMENTS, WHICH THIS NEVER REPLAYED. They lived only on the Impl, so every fresh
@@ -55876,7 +55959,12 @@ void LocalSdrShim::setVibeServerFmDefaults(const std::string& json) {
      *  leave every listener with a treatment they cannot turn off. Read tolerantly (an old config still loads) and
      *  treated as OFF. ★ Except THE HANDHELD (R36S): its owner IS its listener and its own audio menu still has the key —
      *  its NR is the remembered choice of that one person (adoptAsDefaults, Stuart 11-12), not a default imposed on others. */
-    if (!LocalSdrShim::handheld()) d.nr = false;
+    /* ★★★ 12-12 …AND ON THE HANDHELD TOO, now (Stuart: "the r36s should get the new SDR based FM NR"): its NR slider runs
+     *  G (vibe_handheld_fmg.h) and THAT is what it remembers (Defaults::gNr — fmGNr / fmGNrStrength / fmGNrAuto). An old
+     *  card's fmNr ON becomes G ON at NR75 Adaptive (handheldNrFromOld). A server never reads the G keys. */
+    const bool hh = LocalSdrShim::handheld();
+    if (hh) d = vibefm::handheldNrFromOld(d);
+    else { d.nr = false; d.gNr = -1; d.gNrStrength = -1.0; d.gNrAuto = -1; }
     vibefm::State st;
     { std::lock_guard<std::mutex> lk(g_fmMtx);
       // ★ An UNCHANGED set is not a restart: re-reading the same config must not forget anybody's settings.
@@ -55886,6 +55974,14 @@ void LocalSdrShim::setVibeServerFmDefaults(const std::string& json) {
       st = g_fm.owner(); }
     // ★ The desired record first, so the radio's next (or first) Impl starts on the owner's values.
     vsFmRecordDesired(st);
+    /* ★★★ 12-12 THE HANDHELD'S REMEMBERED NR (on / strength / Adaptive) — a start begins with it, as with the FM row. */
+    if (hh) {
+        if (d.gNrStrength >= 0.0) instance().setNrStrength((float)d.gNrStrength);
+        if (d.gNrAuto >= 0) { g_dsp.nrAuto.store(d.gNrAuto); if (auto* P = instance().p) P->nrAutoShared_.store(d.gNrAuto == 1); }
+        if (d.gNr >= 0) instance().setNR(d.gNr == 1);
+        if (d.gNr >= 0) LOGI("handheld: NR %s at strength %.3f%s (G on broadcast FM)", d.gNr == 1 ? "ON" : "off",
+                             d.gNrStrength, d.gNrAuto == 1 ? ", Adaptive" : "");
+    }
     LOGI("Broadcast FM defaults: %s%s — %s", d.deemphUs < 0 ? "(de-emphasis by region) " : "",
          Impl::fmDescribe(st).c_str(), d.remember ? "REMEMBER the last listener's settings"
                                                   : "RETURN to these for each new listener");
@@ -61094,7 +61190,7 @@ void LocalSdrShim::setNR(bool on) {
     g_dsp.nrOn.store(on);
     if (!p) return;
     p->nrOn.store(on);
-    if (!on) { std::lock_guard<std::mutex> lk(p->nrMtx); if (p->nrEng) p->nrEng->reset(); }
+    if (!on) { std::lock_guard<std::mutex> lk(p->nrMtx); if (p->nrEng) p->nrEng->reset(); if (p->fmG) p->fmG->reset(); }
     LOGI("audio NR: %d", on);
 }
 void LocalSdrShim::setNrStrength(float s) {

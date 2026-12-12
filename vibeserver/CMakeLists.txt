@@ -1423,6 +1423,15 @@ add_executable(test-fm-defaults "${CMAKE_CURRENT_SOURCE_DIR}/test-fm-defaults.cp
 target_include_directories(test-fm-defaults PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-fm-defaults)
 add_test(NAME fm-defaults COMMAND test-fm-defaults)
+# ★★★ 12-12 the R36S handheld's WFM path runs G (vibe_handheld_fmg.h) with the web's figure — bit for bit against the web's own
+#     web/wasm/voicenr_wasm.cpp, and the shim's call site read from source
+add_executable(test-handheld-fmg "${CMAKE_CURRENT_SOURCE_DIR}/test-handheld-fmg.cpp"
+    "${CPP_DIR}/../../../../../web/wasm/voicenr_wasm.cpp" "${CPP_DIR}/decoders/auto_notch.cpp")
+target_include_directories(test-handheld-fmg PRIVATE "${CPP_DIR}")
+target_link_libraries(test-handheld-fmg PRIVATE vibedsp)
+target_compile_options(test-handheld-fmg PRIVATE -Wno-unknown-attributes)
+target_compile_definitions(test-handheld-fmg PRIVATE VIBE_SHIM_PATH="${CPP_DIR}/local_sdr_shim.cpp")
+add_test(NAME handheld-fmg COMMAND test-handheld-fmg)
 # ★★★ b101 WHICH SAVES RESTART THE RADIO (live_settings.h, Stuart 2026-12-03: an antenna edit restarted the RX888). Pure.
 add_executable(test-live-settings "${CMAKE_CURRENT_SOURCE_DIR}/test-live-settings.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/vibeserver_config.cpp")
 target_include_directories(test-live-settings PRIVATE "${CPP_DIR}")
