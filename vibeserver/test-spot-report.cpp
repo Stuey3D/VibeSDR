@@ -643,6 +643,13 @@ int main() {
             for (int i = 0; i < 3; ++i) { rp.forceStatsDue(); rp.tick(); t += 3600; }
             CHECK(asked == 0 && rp.ranksJson().find("\"own\"") == std::string::npos, "off: PSK Reporter is never asked, ranks.json has no \"own\"");
         }
+        {   // ★★ 12-12 the ranks fetch follows the directory's :30 round — at :33 + 0–5 min, one an hour
+            const long h0 = 1'800'000'000 - (1'800'000'000 % 3600);
+            CHECK(nextRankSlot(h0 + 10 * 60, 0) == h0 + 33 * 60, ":10 → this hour's :33");
+            CHECK(nextRankSlot(h0 + 33 * 60, 120) == h0 + 3600 + 35 * 60, "fetched at :33 → next hour's :35 (its spread), never again this hour");
+            CHECK(nextRankSlot(h0 + 36 * 60, 299) == h0 + 3600 + 33 * 60 + 299, "fetched at :36 (a late spread) → next hour's");
+            CHECK(nextRankSlot(h0 + 32 * 60, 240) == h0 + 37 * 60, ":32 → this hour's :37");
+        }
         {   // ★ on: a few minutes in, then hourly with jitter; the figures; persisted; restart does not refetch; 24 h keep
             Reporter rp; long t = 1'900'000'000; rp.setClock([&] { return t; }); rp.setStatsGet(fake); rp.setDataDir(dir);
             c.on = true; c.stats = true; rp.configure(c);

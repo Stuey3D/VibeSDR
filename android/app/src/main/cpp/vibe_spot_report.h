@@ -455,6 +455,18 @@ using HttpGet = std::function<std::string(const std::string& url)>;
  *   JSON path), so it is STREAMED through StatsScanner: only a 512-byte window is ever held, the two small arrays are
  *   taken as they pass, and the download stops at kStatsMaxBytes. */
 constexpr size_t kStatsMaxBytes = 6 * 1024 * 1024;   ///< decompressed bytes read at most (today's answer: ~1.6 MB)
+/** ★★ 12-12 THE RANKS FETCH FOLLOWS THE DIRECTORY'S ROUND (Stuart 12-12: the tab said "Not in the top 50" while PSK
+ *  Reporter already had us at No. 50; "do our fetch a few mins later to give it a chance to update … so we arent adding
+ *  extra load"). PSK Reporter's top monitors update at :17 each hour ("updated 15:17"); the directory asks at :30
+ *  (directory/wrangler.jsonc crons "30 * * * *"); every server used to ask the directory an hour after its own start, so
+ *  its copy could be nearly an hour older than the directory's. Now each asks at :33 plus its own 0–5 min spread: the
+ *  same one request an hour, a few minutes after the directory has the new table. */
+constexpr long kRankSlotSec = 33 * 60;
+inline long nextRankSlot(long now, long jitterSec) {
+    long base = now - (now % 3600) + kRankSlotSec;   // ★ this hour's slot, before the spread
+    if (base <= now) base += 3600;   // ★ at or past it (just fetched): the next hour's
+    return base + jitterSec;
+}
 constexpr long kStatsEverySec = 3600;                ///< hourly (PSK Reporter: "no more often than once every five minutes")
 constexpr long kStatsJitterSec = 600;                ///< + 0–10 min each time
 constexpr long kStatsStaleSec = 2 * 3600;            ///< older than this, the figure is not shown
@@ -735,7 +747,7 @@ public:
             flushLocked_(l, now);
         }
         if (active_() && get_ && now >= ranksDue_) {
-            ranksDue_ = now + 3600 + (long)(rng_() % 300);   // ★ hourly, as the directory refreshes them
+            ranksDue_ = nextRankSlot(now, (long)(rng_() % 300));   // ★★ 12-12 hourly, just after the directory's own round
             const std::string call = cfg_.call;
             HttpGet g = get_;
             l.unlock();
