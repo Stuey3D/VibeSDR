@@ -1555,36 +1555,6 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 /* ★★ V12 own station: "▶ 2" — this service is playing on the radio, for two listeners (docs/v12/DAB-OWN-STATION.md) */
 .dabSvc .pl { font-size:9px; letter-spacing:.5px; color: var(--unit); flex:0 0 auto; white-space:nowrap; }
 .dabSvc .pl:empty { display:none; }
-/* ★★ 12-12 THE TUNED ROW IS LARGER (Stuart): bigger logo, a bigger name, its RadioText easier to read — in line with
-   the others, scrolling off like any row; it only grows. Its programme part (main.ts dabNowRowPaint) wraps onto a line
-   of its own under the logo and RadioText, so the row wraps and the name column has no basis of its own (it would
-   otherwise claim its whole scrolling label's width and push itself onto a second line). */
-.dabSvc { flex-wrap: wrap; }
-.dabSvc .nm { flex-basis: 0; min-width: 0; }
-.dabSvc.on { padding: 9px 9px 9px 8px; }
-.dabSvc.on .dabLogo { width:46px; height:46px; border-radius:6px; }
-.dabSvc.on .nmT { font-size: 14.5px; font-weight: 600; letter-spacing: .2px; }
-.dabSvc.on .dls { font-size: 11.5px; opacity: .85; margin-top: 2px; }
-/* ★★ …and EXPANDS DOWN when there is programme info: a slide open (grid rows 0fr → 1fr), flap-protected in the script. */
-.dabProg { flex: 1 0 100%; display:grid; grid-template-rows: 0fr; transition: grid-template-rows .45s cubic-bezier(.2,.7,.2,1); }
-.dabProg.open { grid-template-rows: 1fr; }
-.dabProg.now { transition: none; }
-.dabProgIn { overflow:hidden; min-height:0; min-width:0; }
-.dabProgPic { overflow:hidden; border-radius:6px; width: min(100%, 240px); margin: 8px 0 2px; }
-.dabProgPic.none { display:none; }
-.dabProgPic img { display:block; width:100%; height:auto; max-height:180px; object-fit:contain;
-                  transition: transform .6s cubic-bezier(.2,.7,.2,1), opacity .6s ease-out; }
-/* the old picture leaves moving right → left; the new one comes in from the left, moving left → right */
-.dabProgPic img.out { transform: translateX(-105%); opacity: 0; transition: transform .6s cubic-bezier(.6,0,.8,.3), opacity .6s ease-in; }
-.dabProgPic img.now { transition: none; }
-.dabSvc.on .dabProgTx { display:flex; gap:6px; align-items:baseline; min-width:0; margin-top:5px; }
-.dabSvc.on .dabProgTx .src { font-size:9px; letter-spacing:1px; opacity:.6; flex:0 0 auto; color: var(--unit); }
-.dabSvc.on .dabProgTx .src:empty { display:none; }
-.dabSvc.on .dabProgTx .dls { flex:1 1 auto; min-width:0; margin-top:0; font-size:11.5px; opacity:.9; }
-@media (prefers-reduced-motion: reduce) {
-  .dabProg { transition: none; }
-  .dabProgPic img, .dabProgPic img.out { transform: none; transition: opacity .3s linear; }
-}
 #dabSignal { padding: 8px 10px; font-size: 11.5px; }
 /* ── ★★ V12: the DAB band scan's result list (main.ts dabScanRender). Phone width first: the name ellipsises, the block,
    count and quality never wrap away. ── */

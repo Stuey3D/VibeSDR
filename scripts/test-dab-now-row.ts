@@ -156,18 +156,18 @@ ok(GAP > 1000 && GAP < OPEN, 'the gap tolerance is longer than a missed report o
   ok(dabProgClean('a\u0000b\u001bc‮d') === 'a b cd', 'control characters and bidi overrides out of text');
   ok(dabProgClean('x'.repeat(400)).length === 300, 'text bounded');
   // the web writes the text via textContent/escapeHtml, never raw innerHTML; the app via <Text>
-  const main = read('web/client/src/main.ts');
-  const web = main.slice(main.indexOf('function dabNowRowPaint'), main.indexOf('function dabNowRowPaint') + 6000);
-  ok(main.includes('function dabNowRowPaint'), 'the web paints the tuned row (dabNowRowPaint)');
-  ok(!/innerHTML\s*=\s*[^;]*shown/.test(web), '★★ the web never writes the programme text/URL with innerHTML');
-  ok(/\.textContent\s*=/.test(web) && /\.src\s*=/.test(web), 'the web sets text with textContent and the image with .src');
+  const web = read('web/client/src/lazy/dabNowRowLazy.ts');
+  ok(/export function paintNowRow/.test(web) && /dabRowMod\.need/.test(read('web/client/src/main.ts')), 'the web paints the tuned row (lazy/dabNowRowLazy.ts, fetched on first DAB draw)');
+  const inner = web.match(/innerHTML\s*=\s*[^;]*;/g) ?? [];
+  ok(inner.length === 1 && !/\$\{|\+\s*[a-z]/i.test(inner[0].replace(/'[^']*'/g, "''")), '★★ the only innerHTML is fixed markup — no data in it');
+  ok(/inner\.textContent\s*=\s*shown\.text/.test(web) && /me\.src\s*=\s*u/.test(web), 'the text goes in by textContent, the URL by .src');
 }
 
 // ── one rule, two readers ──
 {
-  const main = read('web/client/src/main.ts');
+  const main = read('web/client/src/main.ts') + read('web/client/src/lazy/dabNowRowLazy.ts');
   const app = read('src/components/DabPanel.tsx');
-  ok(/from '\.\.\/\.\.\/\.\.\/src\/services\/dabNowRow/.test(main), 'the web client imports the shared module');
+  ok(/from '\.\.\/\.\.\/\.\.\/\.\.\/src\/services\/dabNowRow/.test(main), 'the web client imports the shared module');
   ok(/from '\.\.\/services\/dabNowRow'/.test(app), 'the app imports the shared module');
   ok(!/const DAB_ROW_|ABSENT_COLLAPSE_MS\s*=|OPEN_STEADY_MS\s*=/.test(main + app), 'neither reader keeps its own copy of the constants');
 }

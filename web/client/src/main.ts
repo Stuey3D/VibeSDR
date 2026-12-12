@@ -8,7 +8,6 @@
 
 import { shownOfWords } from '../../../src/utils/mapCeiling';
 import { cleanupStripText, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip
-import { DabRowFlap, dabChooseProg, dabProgSourceLabel, type DabProgInfo } from '../../../src/services/dabNowRow';   // ★★ 12-12 the tuned row's expansion (the app reads the same)
 import { psAsName, psDisplay, psPlaceholder } from '../../../src/utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
@@ -9845,7 +9844,7 @@ function dabRender() {
    *  list and the old figures describe a receiver you have left — but changing SERVICE inside one
    *  mux must NOT bounce you back, because comparing services is exactly what the panel is for.
    *  (Same lesson as the bookmark search: do not throw away the view somebody is working in.) */
-  if (d.eid !== dabLastEid) { dabLastEid = d.eid; dabSetPane('stations'); dabRowFlap.reset(); }   // ★ 12-12 a new multiplex: the tuned row starts closed
+  if (d.eid !== dabLastEid) { dabLastEid = d.eid; dabSetPane('stations'); dabRowMod.now()?.resetNowRow(); }   // ★ 12-12 a new multiplex: the tuned row starts closed
 
   /* ★ The now-playing text (DLS) sits under the service it belongs to — the field OWRX omits
    *  and the reason Stuart asked for it. The .dls style has been in the sheet since 2026-09-04;
@@ -10309,82 +10308,18 @@ function dabSlideTag(sv: DabState['services'][number], key?: string): string {
   return `<img class="dabLogo" src="${escapeHtml(url)}" alt="" loading="lazy">`;   // ★ escaped: it now carries a query
 }
 /**
- * ★★★ THE TUNED STATION'S ROW EXPANDS DOWN WITH ITS PROGRAMME (Stuart, 12-12; src/services/dabNowRow.ts has the rules,
- * shared with the app). The row is always larger while tuned (CSS `.dabSvc.on`); when programme info exists — the on-air
- * slideshow, then the multiplex's own schedule (SPI), then RadioVIS relayed by the server — a second part slides open
- * under the logo and RadioText: the programme image, and one more line of text that scrolls like the RadioText.
- *   ★★ FLAP-PROTECTED (DabRowFlap): opens after ~3 s of steady info, closes only after ~2 min without; a new picture or
- *      text replaces the old in place; a retune starts the new row closed.
- *   ★ The image: fetched only for the tuned station, decoded off the main thread, no referrer to a broadcaster's CDN,
- *     swapped only once the next one has loaded — the old slides out to the LEFT, the new comes in FROM the left (the TEF
- *     box's transition, turned on its side). prefers-reduced-motion: a crossfade (CSS).
- *   ★★★ NO innerHTML WITH ANY OF IT. The box's markup is a fixed string; the text goes in by textContent and the URL by
- *       .src (dabChooseProg has already refused anything that could break out of an attribute) — the dabLogoTag lesson.
+ * ★★★ THE TUNED STATION'S ROW EXPANDS DOWN WITH ITS PROGRAMME (Stuart, 12-12) — lazy/dabNowRowLazy.ts draws it, on the
+ * rules in src/services/dabNowRow.ts (shared with the app). Fetched the first time a DAB list is drawn, so a first visit
+ * that never opens DAB carries none of it. Here only what needs main.ts's own helpers: the image URLs, for the TUNED
+ * station only (the slideshow is the playing service's; the schedule's picture by name from the multiplex's carousel).
  */
-const dabRowFlap = new DabRowFlap();
-let dabRowWasOpen = false, dabRowImgUrl = '', dabRowSwapSeq = 0;
+const dabRowMod = lazyModule(() => import('./lazy/dabNowRowLazy'), 'DAB');
 function dabNowRowPaint(st: HTMLElement, d: DabState) {
-  const cur = d.sid ? d.services.find(x => x.sid === d.sid) : undefined;
-  let info: DabProgInfo | null = null;
-  if (cur && d.locked) {
-    const slideUrl = dabSlideQuery(d.slide) ? readAuthUrl(P(`/vibeserver/dabslide?${dabSlideQuery(d.slide)}`)) : '';
-    const gi = d.epgNow?.img ?? '';
-    const guideImgUrl = !gi ? '' : /^https?:\/\//i.test(gi) ? gi : readAuthUrl(P(`/vibeserver/dabmot?name=${encodeURIComponent(gi)}`));
-    info = dabChooseProg({ slideUrl, guide: d.epgNow ?? null, guideImgUrl, vis: d.prog ?? null, dls: d.dls });
-  }
-  const view = dabRowFlap.step(performance.now(), cur ? `${d.eid}|${cur.sid}` : '', info);
-  // only the tuned row ever carries the part — a retune takes it off the old row at once
-  for (const el of Array.from(st.querySelectorAll('.dabProg')) as HTMLElement[])
-    if (!cur || (el.parentElement as HTMLElement | null)?.dataset.sid !== String(cur.sid)) { el.remove(); dabRowImgUrl = ''; }
-  const row = cur ? st.querySelector(`.dabSvc[data-sid="${cur.sid}"]`) as HTMLElement | null : null;
-  const wasOpen = dabRowWasOpen;
-  dabRowWasOpen = view.open;
-  if (!row) return;
-  let box = row.querySelector(':scope > .dabProg') as HTMLElement | null;
-  if (!box) {
-    if (!view.open) return;
-    box = document.createElement('div');
-    box.className = 'dabProg';
-    box.innerHTML = '<div class="dabProgIn"><div class="dabProgPic none"><img alt="" decoding="async" referrerpolicy="no-referrer"></div>'
-      + '<div class="dabProgTx"><span class="src"></span><span class="dls"><span class="dlsIn"></span></span></div></div>';   // fixed markup, no data
-    row.appendChild(box);
-    dabRowImgUrl = '';
-    if (wasOpen) box.classList.add('open', 'now');   // the list was rebuilt under an open row: it is open, not opening
-    void box.offsetHeight;
-    box.classList.remove('now');
-  }
-  setClass(box, 'open', view.open);
-  if (!view.open) return;   // closing: the last picture and text slide away with the part, then go with the next retune
-  const shown = view.shown!;
-  // ── the text ──
-  const src = box.querySelector('.src') as HTMLElement, inner = box.querySelector('.dlsIn') as HTMLElement;
-  setText(src, shown.text ? dabProgSourceLabel(shown.textSrc) : '');
-  if (inner.textContent !== shown.text) { inner.textContent = shown.text; delete inner.dataset.armed; inner.classList.remove('scroll'); }
-  setStyle(box.querySelector('.dabProgTx') as HTMLElement, 'display', shown.text ? '' : 'none');
-  // ── the picture ──
-  if (shown.img !== dabRowImgUrl) { dabRowImgUrl = shown.img; dabRowSwap(box, shown.img); }
-}
-function dabRowSwap(box: HTMLElement, u: string) {
-  const pic = box.querySelector('.dabProgPic') as HTMLElement, me = pic.querySelector('img') as HTMLImageElement;
-  const seq = ++dabRowSwapSeq;
-  if (!u) { pic.classList.add('none'); me.removeAttribute('src'); return; }   // ★ the old picture released
-  const pre = new Image();
-  pre.referrerPolicy = 'no-referrer'; pre.decoding = 'async';
-  pre.onload = () => {
-    if (seq !== dabRowSwapSeq || !me.isConnected) return;
-    const enter = () => {
-      if (seq !== dabRowSwapSeq) return;
-      me.classList.add('now', 'out');   // parked off to the LEFT, no animation
-      me.src = u; pic.classList.remove('none');
-      void me.offsetWidth;
-      me.classList.remove('now');
-      requestAnimationFrame(() => { if (seq === dabRowSwapSeq) me.classList.remove('out'); });   // in, moving left → right
-    };
-    if (pic.classList.contains('none') || !me.getAttribute('src')) enter();   // the first picture only comes in
-    else { me.classList.remove('now'); me.classList.add('out'); setTimeout(enter, 650); }   // the old exits right → left first
-  };
-  pre.onerror = () => { if (seq === dabRowSwapSeq && !me.getAttribute('src')) pic.classList.add('none'); };   // keep the last good one
-  pre.src = u;
+  const m = dabRowMod.need(() => { if (dabState) dabRender(); });
+  if (!m) return;
+  const q = dabSlideQuery(d.slide), gi = d.epgNow?.img ?? '';
+  m.paintNowRow(st, d, q ? readAuthUrl(P(`/vibeserver/dabslide?${q}`)) : '',
+    !gi ? '' : /^https?:\/\//i.test(gi) ? gi : readAuthUrl(P(`/vibeserver/dabmot?name=${encodeURIComponent(gi)}`)));
 }
 /* ★ A picture that would not draw is forgotten AND backed off (logoStoreWeb) — re-resolved on the ladder, never blank for
  *  the session; the dead URL itself is not filed again this visit. */
