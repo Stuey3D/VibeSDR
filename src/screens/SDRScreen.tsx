@@ -13810,7 +13810,12 @@ export default function SDRScreen({ route, navigation }: Props) {
     AsyncStorage.getItem(ISM_PREF_KEY).then((v) => { if (v) ismMilesSet(parseIsmPrefs(v).units.mph); }).catch(() => {});
     return off;
   }, []);
+  const ismTrkOpen = shownMap === 'ism' && !ismGal;
   const ismTrk = useMemo(() => {
+    /* ★★★ 12-12 ONLY WHILE THE MAP IS UP (Stuart 12-12: a radio left in ISM with ~964 mesh nodes was "extremely laggy", the
+     *  waterfall jerky after the map closed, the link fell to 5 fps for 17 s). Every report rebuilt every node's icon, card
+     *  and route (nodes × repeaters) and re-sent the lot, map open or not. Nothing reads this but the open ISM map. */
+    if (!ismTrkOpen) return null;
     // ★ a link to a node outside the chosen range shows 24 h, so the node asked for is there
     const range = ismFocus && ismReport && !ismInRange(ismReport.devices.filter((d) => d.key === ismFocus), ismRange).length ? '24h' : ismRange;
     /* ★★★ beta96 THE SCOPE (mapScope.ts — the web's ismMapRender): OTHER RADIOS hides another radio's remembered nodes (this
@@ -13851,7 +13856,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       toggled: othersOk || netT.length ? { ...(othersOk ? { [OTHER_RADIOS_CHIP]: mapOthers } : {}), meshcore: meshNets.meshcore, meshtastic: meshNets.meshtastic } : undefined,
       onToggle: (id: string, v: boolean) => { if (id === OTHER_RADIOS_CHIP) { mapOthersSet(v); return; } const n = meshNetsToggle(meshNets, id, v); if (n) meshNetsSet(n); },
     };
-  }, [ismReport, ismStored, trkRx?.lat, trkRx?.lon, ismFocus, ismRange, ismMiles, mapRadio, mapOthers, mapOthersSet, ismSess, ismSessSt, meshSort, meshSortSet, meshNets, meshNetsSet]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ismReport, ismStored, trkRx?.lat, trkRx?.lon, ismFocus, ismRange, ismMiles, mapRadio, mapOthers, mapOthersSet, ismSess, ismSessSt, meshSort, meshSortSet, meshNets, meshNetsSet, ismTrkOpen]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ beta96 the mesh map's THIS SESSION: (re)opened, or a new band = re-entry; closed = the pick forgotten */
   const ismMapUp = shownMap === 'ism' && !ismGal;
   useEffect(() => {
@@ -19594,7 +19599,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       </RotateFade>
       {/* ★★ V12 THE ISM BOX — over the lower waterfall, the waterfall live above it (IsmPanel). */}
       <RotateFade>
-      {ismBoxOpen && (
+      {/* ★★ 12-12 not under the ISM map: it re-rendered every row once a second behind it (the ~964-node lag, Stuart 12-12) */}
+      {ismBoxOpen && shownMap !== 'ism' && (
         <PanelBoundary name="ISM" onClose={() => setIsmBoxOpen(false)}>
         <IsmPanel
           report={ismReport}

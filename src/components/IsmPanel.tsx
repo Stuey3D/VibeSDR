@@ -68,6 +68,9 @@ export interface IsmPanelProps {
   rx?: { lat: number; lon: number } | null;
 }
 
+/** ★★ 12-12 at most this many rows drawn (a radio with ~964 mesh nodes drew every one each second — Stuart 12-12) */
+const ISM_ROWS_MAX = 150;
+
 export default function IsmPanel(p: IsmPanelProps) {
   const s = useDecoderStyles(makeStyles);
   const tk = useDecoderTokens();
@@ -131,8 +134,8 @@ export default function IsmPanel(p: IsmPanelProps) {
   }, [kbOn]);
   // ★ the rows whose line carries a position link (only where there is a map to open)
   const posRows = p.onMap && !p.error && r && filter !== 'msgs'
-    ? rows.map((d, i) => (ismOnMap(d) && ismPosSplit(ismLine(d, units)) ? i : -1)).filter((i) => i >= 0) : [];
-  const keys = ismNavKeys({ on: p.on, bands: p.bands.length > 1, big: bigUseful, chips: !p.error, rows: p.error || !r ? 0 : rows.length, map: canMap, pos: posRows });
+    ? rows.slice(0, ISM_ROWS_MAX).map((d, i) => (ismOnMap(d) && ismPosSplit(ismLine(d, units)) ? i : -1)).filter((i) => i >= 0) : [];
+  const keys = ismNavKeys({ on: p.on, bands: p.bands.length > 1, big: bigUseful, chips: !p.error, rows: p.error || !r ? 0 : Math.min(rows.length, ISM_ROWS_MAX), map: canMap, pos: posRows });
   const nav = useRef({ keys, filter, units }); nav.current = { keys, filter, units };
   const listRef = useRef<ScrollView | null>(null);
   const rowY = useRef<number[]>([]);
@@ -236,7 +239,7 @@ export default function IsmPanel(p: IsmPanelProps) {
               <View style={s.snrCol}>{loraSnrMode(m.sf) ? <SnrChip mode={loraSnrMode(m.sf)!} db={m.snr} /> : null}</View>
             </View>
           )) : <Text style={s.note}>{ismEmptyText(filter)}</Text>
-          ) : rows.length ? rows.map((d, i) => {
+          ) : rows.length ? <>{rows.slice(0, ISM_ROWS_MAX).map((d, i) => {
             const detail = detailOf(d);
             const meter = detail.length > 0;
             const open = meter && openKey === d.key;
@@ -282,7 +285,7 @@ export default function IsmPanel(p: IsmPanelProps) {
                 {body}
               </View>
             );
-          }) : (
+          })}{rows.length > ISM_ROWS_MAX ? <Text style={s.note}>{`+ ${rows.length - ISM_ROWS_MAX} more — MAP shows every node`}</Text> : null}</> : (
             <Text style={s.note}>{ismEmptyText(filter)}</Text>
           )}
         </ScrollView>
