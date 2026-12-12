@@ -24079,6 +24079,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     bmReconcileDab(hz, eid, sids, "on air");
             }
             DabParts dp;
+            // ★★ 12-12 the pick watchdog (DabService::pickWatchTry): a picked station silent 5 s / 15 s, or late to start
+            if (tnow - lastDabJson_ >= 0.5) { std::string wl; if (g_dab.pickWatchTry(wl)) LOGI("%s", wl.c_str()); }
             // ★ Never WAIT for the decoder here: this is vibe-dsp. A busy decoder means "next block".
             if (tnow - lastDabJson_ >= 0.5 && dabPartsTry(dp)) {
                 lastDabJson_ = tnow;

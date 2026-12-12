@@ -232,6 +232,7 @@ public:
     void setService(uint32_t sid) {
         std::lock_guard<std::mutex> lk(m_);
         want_ = sid;
+        pickAt_ = watchNow_(); pickStage_ = 0;   // ★★ 12-12 the pick watchdog (pickWatchTry)
         autoArmed_ = false;         // ★ a named service always wins over the server's own choice
         holdScanForNewService_();   // ★ the new station gets the MSC thread to itself — see scanHoldUntil_
         resetAudioCounters();
@@ -891,6 +892,34 @@ public:
         return learnableLocked_();
     }
     /** ★ Non-blocking, for vibe-dsp: false if the decoder holds m_ right now — try again next block. */
+    /* ★★ 12-12 THE PICK WATCHDOG (Stuart 12-12: "a DAB station sitting in an infinite connecting when selecting it again
+     *  instant connects"). One line when a picked service has made no audio 5 s after the pick (and again at 15 s), with what
+     *  the decoder has seen; one line when it finally starts late (> 3 s). The next hang explains itself in the log. Never
+     *  waits for the decoder (try-lock): called from vibe-dsp every half second. */
+    bool pickWatchTry(std::string& line) {
+        std::unique_lock<std::mutex> lk(m_, std::try_to_lock);
+        if (!lk.owns_lock() || pickAt_ < 0) return false;
+        const double el = watchNow_() - pickAt_;
+        uint64_t pushed = 0; { std::lock_guard<std::mutex> plk(pm_); pushed = pcmPushed_; }
+        char b[512];
+        if (pushed > 0) {
+            pickAt_ = -1;
+            if (el <= 3.0 && pickStage_ == 0) return false;
+            std::snprintf(b, sizeof b, "[DAB] pick %X: audio started %.1f s after the pick%s", unsigned(want_), el,
+                          pickStage_ ? " (after the no-audio warning)" : "");
+            line = b; return true;
+        }
+        const int stage = el >= 15.0 ? 2 : el >= 5.0 ? 1 : 0;
+        if (stage <= pickStage_) return false;
+        pickStage_ = stage;
+        const DabStats& st = rx_.stats();
+        std::snprintf(b, sizeof b, "[DAB] pick %X: NO AUDIO %.0f s after the pick — selected %X%s, locked %d, frames %d, super frames %u ok %u, "
+                      "AUs in %u bad %u, RS lost %u, MP2 in %u out %u, AAC decoded %u, DAB+ out %d Hz (0 = MP2 or none yet)",
+                      unsigned(want_), el, unsigned(sid_), rx_.ensemble().services.count(want_) ? "" : " (NOT in the ensemble list)",
+                      st.locked ? 1 : 0, st.framesSeen, sfFrames_, sfOk_, auIn_, auBad_, rsUncorrected_, mp2In_, mp2Out_, aacDecoded_,
+                      afmt_.outputRateHz);
+        line = b; return true;
+    }
     bool learnableTry(std::vector<LearnRow>& out) {
         std::unique_lock<std::mutex> lk(m_, std::try_to_lock);
         if (!lk.owns_lock()) return false;
@@ -3129,6 +3158,8 @@ private:
      *  is exactly what that distinction predicts, and it is where the measurement has to go next:
      *  how many audio frames actually decode, against how many arrive. */
     uint32_t mp2In_ = 0, mp2Bad_ = 0, mp2Out_ = 0, mp2WithCrc_ = 0;
+    double pickAt_ = -1; int pickStage_ = 0;   ///< ★★ 12-12 the pick watchdog: when the last pick came (steady s), warnings given
+    static double watchNow_() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     uint32_t scfChecked_ = 0, scfOk_[4] = {0,0,0,0};
     long     lastAt_ = -1;
     uint32_t recentres_ = 0;   ///< window re-centres for a slow sample clock — see DabReceiver::advanceAfterPush
