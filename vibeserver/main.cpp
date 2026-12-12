@@ -1089,7 +1089,27 @@ static bool noRadioKids() {
  *      had been orphaned and reparented away from the tree he was looking at (2026-08-09).
  *      "I can't even find it in my htop" is the signature of an orphan.
  *  ★ Two seconds is generous for a clean stop and short enough that nobody sits wondering. */
+#ifdef __APPLE__
+/* ★★★ 12-12 THE MAC'S RADIO SUPERVISOR (Stuart 12-12, the Air under Run as a service: the dock was out when the service
+ *  started, the RX888's process found nothing and exited "absent", and when the dock went back NOTHING started it again —
+ *  on Linux that is systemd + the udev replug rule; a Mac has neither). superviseRadiosMac, started by startRadios:
+ *    • a radio process that EXITS ABSENT (kRadioAbsentExit) is not retried on a timer (Stuart 11-18: no process restarting
+ *      every few seconds for a radio that is not there) — it is started again once the USB bus CHANGES (a descriptor
+ *      count, never an open: usbBusCounts). The radio process loads firmware into a cold RX888 itself, so a dock that is
+ *      re-plugged (bootloader 04b4:00f3) is on the air within seconds;
+ *    • any other exit (a crash, a signal) is started again after 5 s, doubling to 60 s if it keeps failing; a run longer
+ *      than 2 min resets that;
+ *    • a radio's own restart re-execs in place (same pid) and never reaches here.
+ *  g_radioKidSerialsMac[i] is g_radioKids[i]'s serial. reapRadios sets g_reaping first so nothing restarts under it. */
+static std::vector<std::string> g_radioKidSerialsMac;
+static std::mutex g_radioKidsMacMtx;
+static std::atomic<bool> g_reaping{false};
+#endif
 void reapRadios() {
+#ifdef __APPLE__
+    g_reaping.store(true);
+    std::lock_guard<std::mutex> macLk(g_radioKidsMacMtx);
+#endif
 #ifdef _WIN32
     /* ★★ Windows: CTRL_BREAK to each radio's process group is the SIGTERM — the radio's own handler runs
      *    its normal stop, which CLOSES THE DONGLE (and so hands a UsbDk-borrowed device back to Windows).
@@ -1218,6 +1238,71 @@ static const vsconfig::RadioConfig* tefRadioFor(const Opts& o, bool frontDoor, c
     if (pi >= 0 && pi < (int)cfg.radios.size() && cfg.radios[(size_t)pi].driver == "tef") return &cfg.radios[(size_t)pi];
     return nullptr;
 }
+#ifdef __APPLE__
+static constexpr int kRadioAbsentExitMac = 3;   // = kRadioAbsentExit (static_assert beside it, further down)
+/** ★★★ 12-12 see g_radioKidSerialsMac above. One background thread for the front door's life. */
+static void superviseRadiosMac(const char* self) {
+    const std::string me = selfExePath().empty() ? std::string(self) : selfExePath();   // ★ before any fork: no malloc in the child
+    std::thread([me] {
+        vibeThreadName("vibe-radiosup");
+        struct Dead { bool absent = false; double since = 0, nextTry = 0, backoff = 5; long busSig = -1; };
+        std::vector<Dead> dead;
+        std::vector<double> startedAt;
+        auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        auto busSig = [] { const auto c = vibe::usbBusCounts();
+                           return c.ok ? long(c.rtlsdr) + 100L * c.sdrplay + 10000L * c.airspyhf + 1000000L * c.hackrf
+                                         + 100000000L * c.airspy + 1000L * c.usrp + 10000000L * c.rx888 : -1L; };
+        long lastSig = -2; double lastSigAt = 0;
+        while (!g_reaping.load()) {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            std::lock_guard<std::mutex> lk(g_radioKidsMacMtx);
+            if (g_reaping.load()) break;
+            const double t = now();
+            dead.resize(g_radioKids.size()); startedAt.resize(g_radioKids.size(), t);
+            bool anyAbsent = false;
+            for (size_t i = 0; i < g_radioKids.size() && i < g_radioKidSerialsMac.size(); i++) {
+                const pid_t p = g_radioKids[i];
+                if (p > 0) {
+                    int st = 0;
+                    if (::waitpid(p, &st, WNOHANG) != p) continue;
+                    Dead d; d.since = t;
+                    d.absent = WIFEXITED(st) && WEXITSTATUS(st) == kRadioAbsentExitMac;
+                    d.backoff = (t - startedAt[i] > 120) ? 5 : std::min(60.0, dead[i].backoff * 2);
+                    d.nextTry = t + d.backoff;
+                    d.busSig = d.absent ? busSig() : -1;
+                    dead[i] = d; g_radioKids[i] = -1;
+                    if (d.absent) std::printf("VibeServer: radio %s is not plugged in — it starts again when the USB bus changes\n",
+                                              g_radioKidSerialsMac[i].c_str());
+                    else std::printf("VibeServer: radio %s stopped (%s %d) — starting it again in %.0f s\n", g_radioKidSerialsMac[i].c_str(),
+                                     WIFSIGNALED(st) ? "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st), d.backoff);
+                    std::fflush(stdout);
+                    continue;
+                }
+                if (dead[i].since <= 0) continue;   // stopped on purpose (no record) — not ours to start
+                bool go = false;
+                if (dead[i].absent) {
+                    anyAbsent = true;
+                    if (t - lastSigAt >= 3) { lastSig = busSig(); lastSigAt = t; }
+                    go = lastSig >= 0 && lastSig != dead[i].busSig;
+                } else go = t >= dead[i].nextTry;
+                if (!go) continue;
+                const std::string serial = g_radioKidSerialsMac[i];
+                const pid_t np = ::fork();
+                if (np < 0) { dead[i].nextTry = t + 10; continue; }
+                if (np == 0) {
+                    ::execl(me.c_str(), "vibeserver", "--radio-serial", serial.c_str(), "--serve", (char*)nullptr);
+                    ::_exit(127);
+                }
+                std::printf("VibeServer: radio %s started again (pid %d)%s\n", serial.c_str(), (int)np,
+                            dead[i].absent ? " — the USB bus changed" : "");
+                std::fflush(stdout);
+                g_radioKids[i] = np; startedAt[i] = t; dead[i].since = 0;
+            }
+            (void)anyAbsent;
+        }
+    }).detach();
+}
+#endif
 static void superviseRadios(const char* self, const vsconfig::ServerConfig& srv) {
     if (haveServiceManager()) return;   // ★ systemd is doing it; two supervisors would fight
     // ★ TEST-ONLY: the test starts the radio processes itself, as systemd's vibeserver@<serial> units do on a Linux box
@@ -1297,8 +1382,15 @@ static void superviseRadios(const char* self, const vsconfig::ServerConfig& srv)
             ::_exit(127);
         }
         std::printf("  started radio %s (pid %d)\n", serial.c_str(), (int)pid);
+#ifdef __APPLE__
+        std::lock_guard<std::mutex> macLk(g_radioKidsMacMtx);
+        g_radioKidSerialsMac.push_back(serial);
+#endif
         g_radioKids.push_back(pid);
     }
+#ifdef __APPLE__
+    superviseRadiosMac(self);
+#endif
 #endif
 }
 
@@ -1754,6 +1846,9 @@ static void pendingSerialClear() { ::unlink(pendingSerialPath().c_str()); }
  *  RestartPreventExitStatus= and SuccessExitStatus= for it: no restart loop, the USB plug-in event
  *  brings it back (99-vibeserver-sdr.rules → vibeserver-radios-replug.service). Keep the three in step. */
 static constexpr int kRadioAbsentExit = 3;
+#ifdef __APPLE__
+static_assert(kRadioAbsentExit == kRadioAbsentExitMac, "the Mac supervisor's copy (superviseRadiosMac)");
+#endif
 
 // ── ★★★ A CONFIGURED RADIO THAT IS NOT THERE — told to the setup page, not only the journal ───
 //
