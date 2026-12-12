@@ -154,6 +154,14 @@ int main() {
         int stored = -1;
         for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 14, -4.3, 0, true); if (r >= 0) stored = r; }
         ok(stored < 0, "11D at 1.4 dB, peak −4.3 dBFS for 30 s: never stored (hot)");
+        {   // ★★ 12-12 the floor: 12B at 0.0 dB, peak −0.3 dBFS — nowhere lower, so it is remembered
+            SettledGain f; f.reset(); int st = -1;
+            for (double t = 0; t < 30; t += 0.5) { const int r = f.feed(t, 0, -0.3, 0.02, true, true); if (r >= 0) st = r; }
+            ok(st == 0, "12B at 0.0 dB (the lowest rung), peak −0.3 dBFS: remembered after 10 s");
+            SettledGain c; c.reset(); int sc = -1;
+            for (double t = 0; t < 30; t += 0.5) { const int r = c.feed(t, 0, -0.3, 0, false, true); if (r >= 0) sc = r; }
+            ok(sc < 0, "…but never while the climb is cooling or on trial (not steady)");
+        }
         g.reset(); stored = -1; double at = -1;
         for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 197, -9.5, 0, true); if (r >= 0 && at < 0) { stored = r; at = t; } }
         ok(stored == 197 && at >= 10.0 && at <= 10.5, "10D at 19.7 dB, peak −9.5 dBFS: stored once it has held 10 s");

@@ -223,9 +223,12 @@ public:
     static constexpr double kPeakDbfs = -8.0;
     void reset() { gain_ = -999; since_ = -1; stored_ = -999; }
     void setStored(int g) { stored_ = g; }
-    /** Returns the gain (tenths) to store now, else -1. `steady`: the climb is holding or measuring (not cooling, not on trial). */
-    int feed(double t, int gainTenth, double peakDbfs, double clipPct, bool steady) {
-        const bool good = steady && peakDbfs < kPeakDbfs && clipPct <= 0;
+    /** Returns the gain (tenths) to store now, else -1. `steady`: the climb is holding or measuring (not cooling, not on trial).
+     *  ★★ 12-12 `atFloor`: the radio's LOWEST rung. There is nowhere lower, so it is remembered however hot (Stuart 12-12, 12B on
+     *  the Pi 500: −0.3 dBFS at 0.0 dB was never "settled", so every visit started from a stale 22.9 dB and spent ~8 s with
+     *  30–45 % of samples on the rail walking down to 0.0 again). */
+    int feed(double t, int gainTenth, double peakDbfs, double clipPct, bool steady, bool atFloor = false) {
+        const bool good = steady && (atFloor || (peakDbfs < kPeakDbfs && clipPct <= 0));
         if (!good || gainTenth != gain_) { gain_ = gainTenth; since_ = good ? t : -1; return -1; }
         if (since_ < 0) { since_ = t; return -1; }
         if (t - since_ >= kSettleS && gainTenth != stored_) { stored_ = gainTenth; return gainTenth; }
