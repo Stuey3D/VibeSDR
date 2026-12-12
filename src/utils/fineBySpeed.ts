@@ -155,3 +155,19 @@ export function tunerFineStep(stepHz: number, resHz: number): number {
   const fs = Math.ceil(stepHz / 10 / resHz - 1e-9) * resHz;
   return fs < stepHz ? fs : 0;
 }
+
+/** ★★ 12-11 THE STEP BUTTON SAYS FINE (Stuart: a visible indicator, for everyone — haptics off too). While any fine tuning
+ *  is engaged (the drum held + slow, a slow stick / wheel, MIDI fine, the FINE key latched) the step button's label
+ *  ALTERNATES "FINE" ↔ the fine step, one word per FINE_LABEL_MS (a text swap, no motion — fine under Reduce Motion);
+ *  back to the step the moment fine ends. App ControlsBar + web main.ts / tefScreen share this. */
+export const FINE_LABEL_MS = 800;
+export const FINE_WORD = 'FINE';
+/** The label for tick `phase` (0, 1, 2 … one per FINE_LABEL_MS): `fineLabel` null = not fine → the normal label. Starts on
+ *  FINE, so engaging says so at once. */
+export function fineAltLabel(normal: string, fineLabel: string | null, phase: number): string {
+  if (fineLabel === null) return normal;
+  return phase % 2 === 0 ? FINE_WORD : fineLabel;
+}
+/** How long a fine step from a stick / wheel / MIDI keeps the label (and thump state) on: those have no "release", so fine
+ *  ends when the fine steps stop — or at once on a normal step. */
+export const FINE_PULSE_HOLD_MS = 1200;

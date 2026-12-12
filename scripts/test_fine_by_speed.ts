@@ -2,7 +2,7 @@
 // steps a tenth of the step; at normal speed the step. Thresholds per sensitivity, hysteresis, OFF never fine, a flick's
 // coast never fine, a new touch starts afresh, and the drum's whole px → decision path as SDRScreen uses it.
 import { FineGate, FingerSpeed, DrumFine, FineDetent, FINE_DETENT_PX, FINE_JITTER_PX, FINE_HOLD_MS, FINE_ENTER, FINE_LEAVE, FINE_SENS, parseFineSens, fineSensOfIndex,
-         tunerFineStep, type FineSens } from '../src/utils/fineBySpeed.ts';
+         tunerFineStep, fineAltLabel, FINE_LABEL_MS, FINE_WORD, FINE_PULSE_HOLD_MS, type FineSens } from '../src/utils/fineBySpeed.ts';
 import { fmdxTuneResHz, amSteps, fmdxBandOf } from '../src/utils/fmdxBands.ts';
 import { tefFmSteps } from '../src/utils/tefVibe.ts';
 import { readFileSync } from 'fs';
@@ -232,6 +232,34 @@ const lean = (pt: number, ms = 160) => { const n = Math.round(ms / 16); return n
   ok(ts.includes("'vibe.drumFine'") && /drumFineOffered \? \{ drumFine: drumFineSens, onDrumFine \}/.test(ts), 'TunerScreen: the same device setting, in the MENU only where offered');
   const ls = readFileSync(new URL('../src/components/TefLookSheet.tsx', import.meta.url), 'utf8');
   ok(ls.includes('SLOW DRUM = FINE') && ls.includes('!!onDrumFine &&'), 'TefLookSheet draws SLOW DRUM = FINE only when handed it');
+}
+
+// ── ★★ 12-11 THE STEP BUTTON SAYS FINE + the THUMP (Stuart) ──
+{
+  ok(fineAltLabel('500Hz', null, 0) === '500Hz' && fineAltLabel('500Hz', null, 3) === '500Hz', 'not fine: the step label, whatever the tick');
+  const seq = [0, 1, 2, 3].map((p) => fineAltLabel('500Hz', '50Hz', p)).join(' ');
+  ok(seq === `${FINE_WORD} 50Hz ${FINE_WORD} 50Hz`, `fine: FINE ↔ the fine step, starting on FINE (${seq})`);
+  ok(FINE_LABEL_MS >= 700 && FINE_LABEL_MS <= 1000, `one word per ${FINE_LABEL_MS} ms — readable, clearly active`);
+  ok(FINE_PULSE_HOLD_MS >= 800 && FINE_PULSE_HOLD_MS <= 2000, `a stick / wheel / MIDI fine step keeps the label ${FINE_PULSE_HOLD_MS} ms`);
+  const rd = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  const cb = rd('../src/components/ControlsBar.tsx');
+  ok(/useFineAltLabel\(useMemo\(\(\) => formatStep\(step\), \[step\]\), fineStep \? formatStep\(fineStep\) : null\)/.test(cb), 'app ControlsBar: the step button alternates through the SAME formatter as the step (units match)');
+  const fi = rd('../src/components/fineIndicator.ts');
+  ok(fi.includes('ImpactFeedbackStyle.Heavy') && /if \(!getControlHaptics\(\)\) return;/.test(fi), 'the thump is a Heavy impact (the fine click is Light), and the HAPTICS setting rules it');
+  ok(/if \(!onRef\.current\) \{ onRef\.current = true; setOn\(true\); fineThump\(\); \}/.test(fi), 'the thump fires once, on ENTERING fine');
+  const sdr = rd('../src/screens/SDRScreen.tsx');
+  ok(sdr.includes('fineStep={fineOffered && (fineOn || fineInd.on) ? step / 10 : null}'), 'SDR screen: the FINE key latched OR fine by use → the step button says FINE');
+  ok(sdr.includes('if (finger?.lift) { fineInd.release(); return; }') && sdr.includes('if (df.fine) fineInd.engage();'), 'SDR screen: the drum engages fine, its lift ends it');
+  ok(sdr.includes('else if (fine) fineInd.engage(FINE_PULSE_HOLD_MS);'), 'SDR screen: a stick / wheel / MIDI / Shift fine step engages it (no release: a hold time)');
+  const ts = rd('../src/screens/TunerScreen.tsx');
+  ok(ts.includes('fineStep={fineInd.on ? tunerFineStep(step, fmdxTuneResHz(fmdxBandOf(displayFreq))) || null : null}'), 'TEF screen: FINE ↔ the TEF’s finest step (FINE ↔ 10k on FM 100 kHz)');
+  const dw = rd('../src/components/DrumWheel.tsx');
+  ok(/if \(type === 'vfo'\) onDelta\(0, \{[^}]*lift: true \}\)/.test(dw), 'DrumWheel tells the tune drum’s screen when the finger lifts');
+  const web = rd('../web/client/src/main.ts');
+  ok(web.includes('stepLabel:  () => stepLabelNow(),') && !web.includes("setText(document.getElementById('mStep'), formatStep(step))"), 'web: every #mStep writer goes through the FINE label (the card’s 4 Hz poll too)');
+  ok(web.includes('else fineShowPulse();') && web.includes('if (fineOffered()) fineShowPulse();'), 'web: Shift / pad stick / slow wheel (fineNudge) and a MIDI tune:fine wheel show FINE');
+  ok(/function fineArm[\s\S]{0,300}paintStepLabel\(\);/.test(web), 'web: the FINE key latched shows it, and its end clears it');
+  ok(web.includes('if (fineActive()) fineNudge(e.deltaY < 0 ? 1 : -1);'), 'web: the mouse wheel honours the FINE key as the arrows do');
 }
 
 // ── The encoder's detent rate ──

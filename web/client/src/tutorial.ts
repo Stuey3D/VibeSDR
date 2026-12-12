@@ -94,7 +94,8 @@ const STEPS: Step[] = [
             + 'and zooms with − and +. Each tune '
             + 'moves the dial by the amount shown on the step button [[@mStep]] — press it to change the step. '
             + 'For a finer touch without changing it, tap FINE between the tune keys: they then step a tenth of the step '
-            + '(50 Hz on 500 Hz) until a few seconds pass with no tuning. '
+            + '(50 Hz on 500 Hz) until a few seconds pass with no tuning. Whenever fine tuning is on (FINE, Shift, a slow stick or wheel) '
+            + 'the step button flashes FINE and the fine step. '
             + (onIcom() ? 'Zoom steps the Icom\u2019s own scope span, one setting at a time.' : '')
             + ' In DAB, ISM and BAND SKIM, tuning steps one multiplex or band instead.'
             + (abOffered()

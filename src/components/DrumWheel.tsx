@@ -103,7 +103,13 @@ const UPDATE_RATE = 40; // Hz
 
 export type DrumType = 'vfo' | 'zoom';
 /** ★★ 12-11 the finger on the drum, for fine-by-speed (see Props.onDelta). */
-export interface DrumFinger { pxS: number; touch: number; heldMs: number }   // heldMs: since touch-down (fine needs a hold)
+export interface DrumFinger {
+  pxS: number; touch: number;
+  heldMs: number;   // since touch-down (fine needs a hold)
+  /** ★★ 12-11 the finger has LIFTED (tune drum: one onDelta(0, …lift) after its last movement) — fine ends, the step
+   *  button's FINE label goes. Nothing to tune in it. */
+  lift?: true;
+}
 
 interface Props {
   type:    DrumType;
@@ -346,7 +352,11 @@ export default function DrumWheel({
       if (pending.current) { sendDelta(pending.current, true, true); pending.current = 0; }   // the finger's last movement
       startInertia();
     })
-    .onFinalize(() => { touching.current = false; });
+    .onFinalize(() => {
+      touching.current = false;
+      // ★★ 12-11 the lift (or a cancelled touch) ends fine — after onEnd's last movement
+      if (type === 'vfo') onDelta(0, { pxS: 0, touch: touchSeq.current, heldMs: performance.now() - touchT.current, lift: true });
+    });
 
   useEffect(() => () => { if (rafId.current) cancelAnimationFrame(rafId.current); }, []);
 
