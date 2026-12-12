@@ -249,6 +249,10 @@ const word = (n: number, m: Measure) => `${fmtN(n)} ${m === 'reports' ? (n === 1
 export function notListedLine(m: Measure, bar: number | undefined, you: number | null): string {
   const b = okCount(bar) ? bar : null;
   if (you == null || !okCount(you)) return b != null ? `Not in the top ${TOP_LISTED} · No. ${TOP_LISTED} has ${word(b, m)}` : `Not in the top ${TOP_LISTED}`;
+  /* ★★ 12-12 PAST No. 50 BEFORE THE NEXT RANKING (Stuart 12-12: "I have more spots than the top 50 but we havent refreshed
+   *  the top 50 so currently it says not in the top 50"): our total is fresher than PSK Reporter's table — say we are
+   *  ahead of its No. 50, and that the place comes with the next fetch of the top 50. */
+  if (b != null && you > b) return `Ahead of No. ${TOP_LISTED} · you: ${word(you, m)} · No. ${TOP_LISTED} had ${fmtN(b)} · your place comes with the next top ${TOP_LISTED}`;
   const parts = [`Not in the top ${TOP_LISTED}`, `you: ${word(you, m)}`];
   if (b != null) {
     parts.push(`No. ${TOP_LISTED} has ${fmtN(b)}`);

@@ -138,7 +138,7 @@ console.log('── own 24 h totals ──');
 
   ok(M.notListedLine('reports', 61158, 58551) === 'Not in the top 50 · you: 58,551 reports · No. 50 has 61,158 · 2,607 short', 'reports: the line Stuart asked for');
   ok(M.notListedLine('countries', 169, 159) === 'Not in the top 50 · you: 159 countries · No. 50 has 169 · 10 short', 'countries: the same, both PSK Reporter\'s');
-  ok(M.notListedLine('reports', 61158, 62000) === 'Not in the top 50 · you: 62,000 reports · No. 50 has 61,158', 'past No. 50\'s figure but not listed (the tables are older): no "short", never a place');
+  ok(M.notListedLine('reports', 61158, 62000) === 'Ahead of No. 50 · you: 62,000 reports · No. 50 had 61,158 · your place comes with the next top 50', 'past No. 50\'s figure but not listed (the tables are older): no "short", never a place');
   ok(M.notListedLine('reports', undefined, 58551) === 'Not in the top 50 · you: 58,551 reports', 'no No. 50 figure: ours only, nothing invented');
   ok(M.notListedLine('reports', 61158, null) === 'Not in the top 50 · No. 50 has 61,158 reports' && M.notListedLine('countries', undefined, null) === 'Not in the top 50',
      'without our figure (off, stale, failed): exactly the old words');
