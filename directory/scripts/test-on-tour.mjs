@@ -375,7 +375,7 @@ else {
     ok(tours.length >= 2, `the map: ${tours.length} parasol marker(s) among ${(marks || []).length}`);
     ok(tours.some((m) => m.html.includes('stroke="#e05050"')) && tours.some((m) => m.html.includes('stroke="#28A745"')),
        '★ the parasol keeps the STATE colour: red for the full one, green for the free one');
-    ok((marks || []).some((m) => !m.tour && m.html.includes('M14.6 8.5 19.3 3.2')), 'the server at home keeps the plain radio');
+    ok((marks || []).some((m) => !m.tour && m.html.includes('M15.4 1.7 19.7 7.7')), 'the server at home keeps the plain radio');
     const mr = await js(`(() => { const r = document.getElementById('map').getBoundingClientRect(); return { x: Math.max(0, r.left), y: Math.max(0, r.top) + scrollY, width: Math.min(1280, r.width), height: Math.min(900, r.height) }; })()`);
     await shot('on-tour-directory-map.png', mr);
     // the legend

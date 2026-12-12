@@ -266,7 +266,7 @@ try {
   await js(`document.querySelector('[data-rng="86400"]').click(); true`); await tgl('g:aviation'); await tgl('g:misc');
 
   console.log('── the receivers wear the directory map\'s radio ──');
-  ok(await js(`/M14\.2 11\.6v6\.4/.test(RX_SVG({ listeners: 0, maxListeners: 4 }, false)) && /#28A745/.test(RX_SVG({ listeners: 0, maxListeners: 4 }, false)) && /#e05050/.test(RX_SVG({ listeners: 4, maxListeners: 4 }, false))
+  ok(await js(`/M15\.4 1\.7 19\.7 7\.7/.test(RX_SVG({ listeners: 0, maxListeners: 4 }, false)) && /#28A745/.test(RX_SVG({ listeners: 0, maxListeners: 4 }, false)) && /#e05050/.test(RX_SVG({ listeners: 4, maxListeners: 4 }, false))
      && /#ffd23f/.test(RX_SVG({ pin: true }, false)) && /#ffb833/.test(RX_SVG({}, true))`), 'the radio glyph, in the directory’s state colours (padlock for a PIN; amber plate when selected)');
   await hold(); await js(`gl.jumpTo({ center: [-1, 51.6], zoom: 6.3 }); true`); await sleep(1500);
   ok((await js(`gl.queryRenderedFeatures({ layers: ['cm-rx'] }).length`)) === 3, 'three receivers drawn at their grid centres');
