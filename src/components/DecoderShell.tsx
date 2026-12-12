@@ -152,6 +152,8 @@ export interface DecoderShellProps {
  * 8 pt left of it — off-centre, by design ("it means it will be off centre but should work"). Empty everywhere else.
  */
 export const DecoderAvoidContext = createContext<{ rects: { x: number; y: number; w: number; h: number }[]; windowW: number;
+  /** ★★ The edge-tab gutters, left and right (decoderShellLayout ShellAvoid.gutter; edgeChipGeometry edgeTabGutter). */
+  gutter?: { left: number; right: number };
   /** ★★ iPhone Duo half-open: the box's whole frame (window coordinates) — beside the deck in the bottom half, never
    *  above the fold. Absent everywhere else. */
   frame?: { left: number; right: number; bottom: number; maxHeight: number;
@@ -217,7 +219,7 @@ export function DecoderShell({ bottom, maxWidth, maxHeight, tall = false, border
   wrapStyle, onTouchStart, lower, shown = true, children }: DecoderShellProps) {
   const avoid = useContext(DecoderAvoidContext);
   const [rows, setRows] = useState<{ y: number; h: number } | null>(null);
-  const clearRight = rows ? cornerClearRight(avoid.rects, avoid.windowW, rows, maxWidth) : 8;
+  const clearRight = rows ? cornerClearRight(avoid.rects, avoid.windowW, rows, maxWidth, avoid.gutter) : 8;
   const place = shellPlacement(avoid, { tall, bottom, maxWidth, maxHeight, clearRight });
   const hasLower = place.kind === 'split' && lower != null && lower !== false;
   const box = useBoxReport(shown, hasLower ? 2 : 1);

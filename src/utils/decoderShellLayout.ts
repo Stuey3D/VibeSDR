@@ -10,6 +10,10 @@ export interface ShellAvoid {
   rects: { x: number; y: number; w: number; h: number }[];
   windowW: number;
   frame?: { left: number; right: number; bottom: number; maxHeight: number; split?: HalfOpenSplit & { windowH: number } };
+  /** ★★ The EDGE-TAB GUTTERS (edgeChipGeometry edgeTabGutter): how far in from each edge the box's frame starts so the
+   *  Servers / health / time tabs (and later edge cards) never sit on its content. 0 on an edge with no tabs; absent =
+   *  no tabs anywhere (the box's old 8 pt margins, exactly as before). */
+  gutter?: { left: number; right: number };
 }
 
 export interface WrapPos { bottom: number; left?: number; right?: number }
@@ -31,12 +35,16 @@ export function shellPlacement(avoid: ShellAvoid, p: { tall: boolean; bottom: nu
       maxHeight: span.bottom - span.top });
     return { kind: 'split', upper: at(sp.upper), lower: at(sp.lower) };
   }
+  const g = avoid.gutter;
   if (avoid.frame) {
-    return { kind: 'single', wrap: { left: avoid.frame.left, right: avoid.frame.right, bottom: avoid.frame.bottom },
+    return { kind: 'single', wrap: { left: Math.max(avoid.frame.left, g?.left ?? 0), right: Math.max(avoid.frame.right, g?.right ?? 0),
+                                     bottom: avoid.frame.bottom },
              maxHeight: Math.min(p.maxHeight ?? Infinity, avoid.frame.maxHeight) };
   }
   const wrap: WrapPos = { bottom: p.bottom };
-  if (p.clearRight > 8) wrap.right = p.clearRight;
+  if (g && g.left > 8) wrap.left = g.left;
+  const right = Math.max(p.clearRight, g?.right ?? 0);
+  if (right > 8) wrap.right = right;
   return { kind: 'single', wrap, maxWidth: p.maxWidth, maxHeight: p.maxHeight };
 }
 
@@ -51,11 +59,14 @@ export function shellPlacement(avoid: ShellAvoid, p: { tall: boolean; bottom: nu
  *   was pulled left anyway). Clear of the rect, the box stays centred exactly as on an iPad.
  */
 export function cornerClearRight(rects: { x: number; y: number; w: number; h: number }[], windowW: number,
-                                 rows: { y: number; h: number }, maxWidth: number): number {
+                                 rows: { y: number; h: number }, maxWidth: number,
+                                 gutter?: { left: number; right: number }): number {
   let clear = 8;
   if (!rects.length || windowW <= 0) return clear;
-  const boxW = Math.min(maxWidth, windowW - 16);
-  const boxL = (windowW - boxW) / 2, boxR = boxL + boxW;
+  // ★ The box is centred between its margins: 8 pt, or the edge-tab gutters where SDRScreen gives them.
+  const gl = Math.max(8, gutter?.left ?? 0), gr = Math.max(8, gutter?.right ?? 0);
+  const boxW = Math.min(maxWidth, windowW - gl - gr);
+  const boxL = gl + (windowW - gl - gr - boxW) / 2, boxR = boxL + boxW;
   for (const r of rects) {
     if (r.y >= rows.y + rows.h || r.y + r.h <= rows.y) continue;
     if (r.x + r.w / 2 < windowW / 2) continue;
