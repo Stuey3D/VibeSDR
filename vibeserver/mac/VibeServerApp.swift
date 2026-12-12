@@ -520,7 +520,11 @@ final class Server: ObservableObject {
             do {
                 try FileManager.default.createDirectory(at: FullMode.configDirectory, withIntermediateDirectories: true)
                 try ("updateDir=" + AppUpdater.shared.dir.path + "\n").write(to: Self.serviceMarker, atomically: true, encoding: .utf8)
-                try Self.serviceDaemon.register()
+                do { try Self.serviceDaemon.register() } catch {
+                    // ★★ 12-12 on the Air: a daemon that needs the owner's approval comes back as an ERROR ("Operation not
+                    //    permitted") with the status already .requiresApproval — that is registered and waiting, not refused.
+                    if Self.serviceDaemon.status != .requiresApproval { throw error }
+                }
             } catch {
                 try? FileManager.default.removeItem(at: Self.serviceMarker)
                 serviceError = "macOS refused: \(error.localizedDescription). Move VibeServer to your Applications folder and try again."
