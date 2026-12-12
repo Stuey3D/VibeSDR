@@ -21,7 +21,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus, NavRing } from './PanelNav';
 import { screenNavRef } from './ScreenNav';
-import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
 import Reanimated, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { DecoderShell, useDecoderSplit, decoderBodyInset, useDecoderTokens, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, engraveStyle,
@@ -33,6 +33,8 @@ import { lookupStationLogo, tidyStationName } from '../services/stationLogo';
 import { receiverIso } from '../services/rdsCountry';
 import { withReadAuth } from '../services/vibeAuth';
 import { dabSlideQuery } from '../services/dabSlide';
+import { DabRowFlap, dabChooseProg, dabProgSourceLabel, type DabProgInfo, type DabRowView } from '../services/dabNowRow';   // ★★ 12-12 (the web reads the same)
+import { useMotionEffects } from '../contexts/FaceplateContext';
 import { limiter } from '../utils/limit';
 import { dabLogoKey } from '../services/logoCachePolicy';
 import { forgetShownLogo, logoDue, offerAirLogo, peekLogo, peekLogoEntry, resolveLogo, useLogoStoreVersion } from '../services/logoStore';
@@ -388,16 +390,100 @@ const Marquee = React.memo(function Marquee({ text, style }: { text: string; sty
 
 /** One service row's picture, or the space where it would be — a list whose rows change width as
  *  logos land is worse than one with none, so the box is always there. */
-const SvcLogo = React.memo(function SvcLogo({ uri }: { uri: string | null }) {
+const SvcLogo = React.memo(function SvcLogo({ uri, big }: { uri: string | null; big?: boolean }) {
   const { s } = useDecoderStyles(makeStyles);
   const [dead, setDead] = React.useState(false);
   React.useEffect(() => { setDead(false); }, [uri]);
-  if (!uri || dead) return <View style={s.logoBox} />;
+  const st = big ? s.logoBoxOn : s.logoBox;   // ★★ 12-12 the tuned row's logo is bigger
+  if (!uri || dead) return <View style={st} />;
   return (
-    <Image source={{ uri }} style={s.logoBox} resizeMode="contain" {...LOGO_DECODE}
+    <Image source={{ uri }} style={st} resizeMode="contain" {...LOGO_DECODE}
            /* ★ A URL that resolves is not a picture that loads — the RDS panel learned this first.
             *  A logo that fails is dropped rather than left as a broken tile. */
            onError={() => { setDead(true); forgetShownLogo(uri); }} />
+  );
+});
+
+/**
+ * ★★★ THE TUNED ROW EXPANDS DOWN WITH ITS PROGRAMME (Stuart, 12-12) — the web's dabNowRowPaint, on the same rules
+ * (src/services/dabNowRow.ts: the multiplex first — slideshow, then the SPI schedule — then RadioVIS relayed by the
+ * server; opens after ~3 s steady, closes only after ~2 min without, a new picture/text replaces the old in place, a
+ * retune starts closed). The part SLIDES open under the logo and RadioText: the programme picture, then one more line
+ * that scrolls like the RadioText. MOTION EFFECTS off (or the OS's reduce-motion until picked): no slide, a crossfade.
+ */
+const NowRowExpand = React.memo(function NowRowExpand({ view }: { view: DabRowView }) {
+  const { s, C } = useDecoderStyles(makeStyles);
+  const motion = useMotionEffects();
+  // the last thing shown stays drawn while the part closes over it
+  const last = React.useRef<DabProgInfo | null>(null);
+  if (view.shown) last.current = view.shown;
+  const shown = view.shown ?? last.current;
+  const [h, setH] = React.useState(0);
+  const hv = useSharedValue(0);
+  React.useEffect(() => {
+    const to = view.open ? h : 0;
+    hv.value = motion ? withTiming(to, { duration: 450, easing: REasing.out(REasing.cubic) }) : to;
+  }, [view.open, h, motion, hv]);
+  const boxStyle = useAnimatedStyle(() => ({ height: hv.value }));
+  if (!shown) return null;
+  return (
+    <Reanimated.View style={[{ overflow: 'hidden', alignSelf: 'stretch' }, boxStyle]}>
+      {/* measured at its natural height whatever the box is doing */}
+      <View style={{ position: 'absolute', left: 0, right: 0, top: 0 }} onLayout={e => setH(e.nativeEvent.layout.height)}>
+        <ProgPic uri={shown.img} motion={motion} />
+        {!!shown.text && (
+          <View style={s.progTx}>
+            {!!dabProgSourceLabel(shown.textSrc) && <Text style={s.progSrc}>{dabProgSourceLabel(shown.textSrc)}</Text>}
+            <Marquee text={shown.text} style={[s.svcDls, s.svcDlsOn, { color: C.value }]} />
+          </View>
+        )}
+      </View>
+    </Reanimated.View>
+  );
+});
+
+/** The programme picture: fetched first, then the old one leaves moving right → left and the new one comes in FROM the
+ *  left (the web's transition — the TEF box's, on its side). Motion off: a crossfade. A picture that will not load is
+ *  never swapped in; the last good one stays. */
+const PROG_W = 240;
+const ProgPic = React.memo(function ProgPic({ uri, motion }: { uri: string; motion: boolean }) {
+  const { s } = useDecoderStyles(makeStyles);
+  const [shown, setShown] = useState('');
+  const [ar, setAr] = useState(4 / 3);
+  const x = useRef(new Animated.Value(0)).current;
+  const op = useRef(new Animated.Value(1)).current;
+  const busy = useRef(false);
+  const [tick, setTick] = useState(0);   // re-check after a swap finished, in case the wanted picture moved on meanwhile
+  useEffect(() => {
+    if (uri === shown || busy.current) return;
+    busy.current = true;
+    const done = () => { busy.current = false; setTick(t => t + 1); };
+    const enter = () => {
+      if (!uri) { setShown(''); done(); return; }
+      Image.prefetch(uri).then((ok) => {
+        if (!ok) { done(); return; }
+        x.setValue(motion ? -PROG_W * 1.05 : 0); op.setValue(0);
+        setShown(uri);
+        Animated.parallel([
+          Animated.timing(x, { toValue: 0, duration: motion ? 600 : 1, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(op, { toValue: 1, duration: motion ? 600 : 300, useNativeDriver: true }),
+        ]).start(done);
+      }).catch(done);
+    };
+    if (!shown) { enter(); return; }
+    Animated.parallel([
+      Animated.timing(x, { toValue: motion ? -PROG_W * 1.05 : 0, duration: motion ? 600 : 1, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(op, { toValue: 0, duration: motion ? 600 : 300, useNativeDriver: true }),
+    ]).start(enter);
+  }, [uri, shown, tick, motion]);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!shown) return null;
+  return (
+    <View style={[s.progPic, { width: PROG_W, height: Math.round(PROG_W / ar) }]} accessibilityLabel="Programme image">
+      <Animated.View style={{ transform: [{ translateX: x }], opacity: op }}>
+        <Image source={{ uri: shown }} style={{ width: PROG_W, height: Math.round(PROG_W / ar) }} resizeMode="contain"
+               onLoad={(e) => { const src = e?.nativeEvent?.source; if (src && src.width > 0 && src.height > 0) setAr(Math.max(1, Math.min(2.4, src.width / src.height))); }} />
+      </Animated.View>
+    </View>
   );
 });
 
@@ -411,8 +497,10 @@ const SvcLogo = React.memo(function SvcLogo({ uri }: { uri: string | null }) {
  * ★ `sv.dls` is per service and already gated (dabTypes.parseDabMessage); `d.dls` is the tuned
  *   one's and is the fallback for the row that is playing, since the server sends it there.
  */
-const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPress, waiting, focused, ring, onY }: {
+const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPress, waiting, focused, ring, onY, prog }: {
   sv: DabState['services'][number]; d: DabState; base: string; readAuth: string; onPress: () => void;
+  /** ★★ 12-12 the tuned row's programme part (DabRowFlap's view) — given to the tuned row only. */
+  prog?: DabRowView;
   /** ★ The pad / keyboard highlight (the box has the keys — see DabPanel). */
   focused?: boolean; ring?: string;
   /** Its y in the list, for scrolling the highlight into view. */
@@ -435,23 +523,28 @@ const ServiceRow = React.memo(function ServiceRow({ sv, d, base, readAuth, onPre
   const listening = d.own?.on ? ((d.playing ?? []).find(p => p.sid === sv.sid)?.n ?? 0) : 0;
   const alarm = ann.some(a => a.alarm);
   return (
-    <TouchableOpacity /* nav-registered: DabPanel's list (focused prop) */ onPress={onPress} style={[s.svc, active && s.svcActive]} activeOpacity={0.7}
+    <TouchableOpacity /* nav-registered: DabPanel's list (focused prop) */ onPress={onPress} style={[s.svcOuter, active && s.svcActive]} activeOpacity={0.7}
                       onLayout={onY ? (e) => onY(sv.sid, e.nativeEvent.layout.y) : undefined}>
-      <SvcLogo uri={logo} />
+     {/* ★★ 12-12 THE TUNED ROW IS LARGER (Stuart): a bigger logo and name, its RadioText easier to read — in line with the
+         others and scrolling off like any row; it only grows. Its programme part opens UNDER it (NowRowExpand). */}
+     <View style={s.svc}>
+      <SvcLogo uri={logo} big={active} />
       <View style={{ flex: 1 }}>
         {/* ★ GREEN for the station that is playing — the browser's `.dabSvc.on` — because gold on
             gold did not stand out (Stuart: "the highlighted station being green to stand out").
             ★★ A MEANING, not the look (2026-10-12): WHITE when the text colour is green (selectedFor). */}
-        <Text style={[s.svcName, active && { color: C.sel }]} numberOfLines={1}>
+        <Text style={[s.svcName, active && s.svcNameOn, active && { color: C.sel }]} numberOfLines={1}>
           {sv.label || sv.sid.toString(16).toUpperCase()}
           {ann.length ? (alarm ? '  ⚠ ALARM' : '  ● ANN') : ''}
         </Text>
-        {!!text && <Marquee text={text} style={[s.svcDls, active && { color: C.selLive }]} />}
+        {!!text && <Marquee text={text} style={[s.svcDls, active && s.svcDlsOn, active && { color: C.selLive }]} />}
       </View>
       {/* ★★ V12 OWN STATION: "▶ 2" — this service is playing on the radio for two listeners (the server's `playing`), so
           joining one is obvious. Absent on an older server. */}
       {listening > 0 && <Text style={s.svcCodec}>{'\u25B6 '}{listening}{'  '}</Text>}
       <Text style={s.svcCodec}>{sv.codec}{sv.kbps ? ` ${sv.kbps}k` : ''}</Text>
+     </View>
+      {active && !!prog && <NowRowExpand view={prog} />}
       <NavRing on={!!focused} color={ring ?? '#fff'} radius={6} />
     </TouchableOpacity>
   );
@@ -595,6 +688,25 @@ export default function DabPanel(p: DabPanelProps) {
   const maxBody = tall ? bigBody : smallBody;
   const d = p.d;
   const cur = d ? d.services.find(x => x.sid === d.sid) : undefined;
+  /* ★★ 12-12 THE TUNED ROW'S PROGRAMME PART — stepped once per report (a new `d`), on the shared rules (dabNowRow.ts).
+   *  Images only for the tuned station: the slideshow is the playing service's, the schedule's picture by name from the
+   *  multiplex's carousel, RadioVIS as the server relays it. */
+  const rowFlap = useRef<DabRowFlap | null>(null);
+  if (!rowFlap.current) rowFlap.current = new DabRowFlap();
+  const rowView = useMemo<DabRowView>(() => {
+    if (!d) { rowFlap.current!.reset(); return { open: false, shown: null }; }
+    const tuned = d.services.find(x => x.sid === d.sid);
+    let info: DabProgInfo | null = null;
+    if (tuned && d.locked) {
+      const q = dabSlideQuery(d.slide);
+      const slideUrl = q ? withReadAuth(`${p.base}/vibeserver/dabslide?${q}`, p.readAuth ?? '') : '';
+      const gi = d.epgNow?.img ?? '';
+      const guideImgUrl = !gi ? '' : /^https?:\/\//i.test(gi) ? gi
+        : withReadAuth(`${p.base}/vibeserver/dabmot?name=${encodeURIComponent(gi)}`, p.readAuth ?? '');
+      info = dabChooseProg({ slideUrl, guide: d.epgNow ?? null, guideImgUrl, vis: d.prog ?? null, dls: d.dls });
+    }
+    return rowFlap.current!.step(Date.now(), tuned ? `${d.eid}|${tuned.sid}` : '', info);
+  }, [d, p.base, p.readAuth]);
   const txLines = useMemo(() => (d ? rememberTransmitters(d) : []), [d]);
   const noDecoder = !!d && (d.sfTried ?? 0) > 0 && d.aacServerSide === false;
   /* ★★ SAY WE HAVE NOT GIVEN UP — mirror of the web client's line. A service can take a good few
@@ -875,7 +987,7 @@ export default function DabPanel(p: DabPanelProps) {
           )}
           {d.services.map(sv => (
             <ServiceRow key={sv.sid} sv={sv} d={d} base={p.base} readAuth={p.readAuth ?? ''}
-                        waiting={sv.sid === d.sid ? waitingText : ''}
+                        waiting={sv.sid === d.sid ? waitingText : ''} prog={sv.sid === d.sid ? rowView : undefined}
                         focused={grab && dabFocus === hdrKeys.length + d.services.indexOf(sv)} ring={navRing} onY={onRowY}
                         onPress={() => pick(sv.sid)} />
           ))}
@@ -1179,7 +1291,8 @@ export default function DabPanel(p: DabPanelProps) {
           <>
             {d.services.map(sv => (
               <ServiceRow key={sv.sid} sv={sv} d={d} base={p.base} readAuth={p.readAuth ?? ''}
-                          waiting={sv.sid === d.sid ? waitingText : ''} onPress={() => pick(sv.sid)} />
+                          waiting={sv.sid === d.sid ? waitingText : ''} prog={sv.sid === d.sid ? rowView : undefined}
+                          onPress={() => pick(sv.sid)} />
             ))}
           </>
         )}
@@ -1299,17 +1412,24 @@ const makeStyles = (T: DecoderTokens) => {
   detail:    { gap: 4, paddingBottom: 4 },
   detailPic: { alignSelf: 'stretch', aspectRatio: 4 / 3, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.05)', marginBottom: 4 },
   detailDls: { fontFamily: FONT, fontSize: 13, lineHeight: 18, color: C.value, marginTop: 2 },
-  svc:      { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6,
-              paddingHorizontal: 6, borderRadius: 6 },
+  svc:      { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  // ★★ 12-12 the row's box: the line above, and (tuned only) the programme part under it
+  svcOuter: { paddingVertical: 6, paddingHorizontal: 6, borderRadius: 6 },
   svcActive:{ backgroundColor: C.selBg },
   /* ★ A FIXED BOX WHETHER OR NOT THERE IS A PICTURE. Logos arrive one at a time over a second or
    *  two; if the box appeared with them, every name in the list would shuffle sideways as they
    *  landed. 34 px — up from the browser's 24: on a phone the picture is the fastest way to find a
    *  station (Stuart, 2026-09-09: "logos larger, font"). */
   logoBox:  { width: 34, height: 34, borderRadius: 4 },
+  logoBoxOn:{ width: 52, height: 52, borderRadius: 6 },   // ★★ 12-12 the tuned row
   /* ★ Up from 14/11/10: on the Mac the list was tiny (Stuart). The browser's row is 15px. */
   svcName:  { fontFamily: FONT, fontSize: 17, color: C.value },
   svcDls:   { fontFamily: FONT, fontSize: 14, color: C.muted, marginTop: 2 },
+  svcNameOn:{ fontSize: 20, letterSpacing: 0.5 },          // ★★ 12-12 the tuned row: bigger, more prominent
+  svcDlsOn: { fontSize: 15 },
+  progPic:  { overflow: 'hidden', borderRadius: 6, marginTop: 8, backgroundColor: 'rgba(255,255,255,0.04)' },
+  progTx:   { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+  progSrc:  { fontFamily: FONT, fontSize: 9, letterSpacing: 1, color: C.muted },
   svcCodec: { fontFamily: FONT, fontSize: 11, color: C.muted },
   plots:    { flexDirection: 'row', gap: 10, marginTop: 8, alignItems: 'flex-end' },
   plotLbl:  { fontFamily: FONT, fontSize: 9, letterSpacing: 1, color: C.muted, marginBottom: 2 },

@@ -67,6 +67,14 @@ bool parseBody(const std::string& body, std::string& kind, std::string& value);
  *  Empty when any part is missing. */
 std::string topicBase(const std::string& piHex, const std::string& ecc, double freqHz);
 
+/** ★ 12-12 DAB: "/topic/dab/<gcc>/<eid>/<sid>/<scids>" — gcc = the SId's country nibble + the ECC, all lowercase hex
+ *  (BBC World Service on 12B: ECC E1, EId CE15, SId C238, SCIdS 0 → /topic/dab/ce1/ce15/c238/0). Empty when a part is bad. */
+std::string dabTopicBase(int ecc, uint16_t eid, uint32_t sid, int scids);
+/** ★ 12-12 the RadioDNS name of a DAB service: <scids>.<sid>.<eid>.<gcc>.dab.radiodns.org (radiodns.cpp logoForDab's). */
+std::string dabFqdn(int ecc, uint16_t eid, uint32_t sid, int scids);
+/** ★ 12-12 the `,"prog":{…}` fragment a DAB report (or an FM `rds` message) carries — JSON-escaped, "" when both are empty. */
+std::string dabProgJson(const std::string& img, const std::string& text);
+
 /** The frames this client sends. */
 std::string encodeConnect(const std::string& host);
 std::string encodeSubscribe(int id, const std::string& destination);
@@ -115,8 +123,28 @@ void setSink(Sink fn);
 void watch(const std::string& who, uint64_t cookie, const std::string& piHex, const std::string& ecc, double freqHz,
            const std::string& preferIso);
 
+/**
+ * ★★ 12-12 RADIOVIS FOR A DAB SERVICE, BY LEASE — for the TUNED service's row in the DAB station list (the multiplex's own
+ * slideshow and schedule come first; this fills in, labelled as from the internet). Called from the DAB report builder
+ * with every report (twice a second): it only touches a timestamp and copies out the current value, so it is free on a
+ * Pi 2. The first call starts following the service (RadioDNS CNAME → SRV _radiovis._tcp → SUBSCRIBE, on the RadioVIS
+ * thread); a service no report has asked for in kDabLeaseMs is let go (UNSUBSCRIBE; the connection's own grace follows).
+ * Each own-station listener's service is its own lease, so a listener only ever triggers the service they are on.
+ * Returns true with the image URL / text (either may be empty) when the broker has said something.
+ */
+bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text);
+/** ★★ 12-12 The same lease for an SDR's FM station (each listener's ADVANCED RDS): PI hex, ECC hex ("" = work it out from
+ *  `preferIso`, as watch() does), the frequency in Hz. Asked by the FM metadata sender once a second while on WFM. */
+bool fmWant(const std::string& piHex, const std::string& ecc, double freqHz, const std::string& preferIso,
+            std::string& img, std::string& text);
+constexpr int kDabLeaseMs = 60000;
+/** Tests: a shorter lease. */
+void setDabLeaseMs(int ms);
+
 /** For tests and the probe: how a station resolves to "host:port" of its VIS broker and its topic base (empty = no VIS).
  *  Default = RadioDNS (CNAME, then SRV _radiovis._tcp). `transient` = the network did not answer (cache it briefly). */
+/*  ★ 12-12 a DAB service comes through the same hook as piHex = its RadioDNS fqdn, ecc = "dab", freqHz = 0, with `topic`
+ *  already set to its topic base (the resolver may leave it). */
 using ResolveFn = std::function<bool(const std::string& piHex, const std::string& ecc, double freqHz,
                                      const std::string& preferIso, std::string& hostPort, std::string& topic,
                                      bool& transient)>;

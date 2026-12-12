@@ -174,6 +174,9 @@ export interface RdsMeta {
   sig: number;
   /** ★ TP · TA · AF for the station bar (servers from B17). Absent = this server cannot say. */
   flags?: { tp: boolean; ta: boolean; af: boolean };
+  /** ★★ 12-12 RadioVIS for this station (the broadcaster's programme picture + text, from the internet), relayed by a
+   *  VibeServer that follows it (vibeserver/radiovis.h fmWant). Only while there is something. */
+  prog?: { img: string; text: string };
   /** ★ US call letters the PI encodes — sent only by a server that knows it is in the US (RC30). */
   call?: string;
 }
@@ -489,7 +492,11 @@ export interface DabState {
   /** ★ The multiplex's own schedule (TS 102 371 Programme Information). `epgPi` counts the PI
    *  objects seen — zero everywhere in the UK, which is why the row says so rather than hiding. */
   epgPi?: number;
-  epgNow?:  { name: string; desc: string; at: string; mins: number; lto: number };
+  /** ★ 12-12 `img`: the programme's own picture (an http(s) URL or a carousel object name → /vibeserver/dabmot?name=). */
+  epgNow?:  { name: string; desc: string; at: string; mins: number; lto: number; img?: string };
+  /** ★★ 12-12 RadioVIS / internet programme info for the TUNED service, relayed by a VibeServer that follows it
+   *  (vibeserver/radiovis.h): the image URL and the text, only while there is something. Absent on older servers. */
+  prog?: { img?: string; text?: string; src?: string };
   epgNext?: { name: string; desc: string; at: string; mins: number; lto: number };
   /** ★ Categorised slideshow (TS 101 499 5.3.5): a browsable gallery rather than one picture
    *  replacing the last. `slideAlert` 1 is an emergency warning (table 4). */
@@ -2201,6 +2208,9 @@ export class SpectrumClient {
           flags: typeof msg.tp === 'number' && typeof msg.ta === 'number' && typeof msg.af === 'number'
             ? { tp: msg.tp === 1, ta: msg.ta === 1, af: msg.af > 0 } : undefined,
           call: typeof msg.call === 'string' && /^[KW][A-Z]{3}$/.test(msg.call) ? msg.call : undefined,
+          prog: msg.prog && typeof msg.prog === 'object'
+            ? { img: String((msg.prog as { img?: unknown }).img ?? '').slice(0, 1000), text: String((msg.prog as { text?: unknown }).text ?? '').slice(0, 300) }
+            : undefined,
         });
         break;
       case 'dial': {

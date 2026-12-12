@@ -3364,6 +3364,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       //   else the tuned frequency, exactly as the app keys it.
       rdsPsRaw = ps;
       rdsCall = m.call || '';
+      rdsProg = m.prog && (m.prog.img || m.prog.text) ? m.prog : null;   // ★★ 12-12 RadioVIS, for ADVANCED RDS
       rdsName = withCall(psStab.feed(m.pi > 0 ? `pi:${m.pi.toString(16)}` : `f:${Math.round((spec?.frequency || 0) / 100000)}`,
                                      ps, Date.now()));
       armPsTick();
@@ -5183,6 +5184,8 @@ let rdsPsRaw = '';
  *  An absent PS shows the call letters; a ROTATING one is led by them (its words kept); a STEADY name is left alone — the logo and
  *  bookmark lookups match on it. Same rule as the app's withCall (SDRScreen). ADV RDS shows them in its own row. */
 let rdsCall = '';
+/** ★★ 12-12 RadioVIS for the tuned FM station, as the server relays it (ADVANCED RDS's NOW · RADIODNS row). */
+let rdsProg: { img: string; text: string } | null = null;
 function withCall(name: string): string {
   if (rdsCall && psPlaceholder(name)) return rdsCall;   // ★ an encoder-default PS ("* RDS *") is no name — the call letters are (12-03)
   if (!rdsCall || (name && !psStab.rotating)) return name;
@@ -5197,6 +5200,7 @@ function resetPsStab() {
   psStab.reset();
   rdsPsRaw = '';
   rdsCall = '';
+  rdsProg = null;
   if (psTickTimer) { clearTimeout(psTickTimer); psTickTimer = null; }
 }
 /** A change the dwell held back lands on its own timer, with no new RDS message needed. */
@@ -9844,7 +9848,7 @@ function dabRender() {
    *  list and the old figures describe a receiver you have left — but changing SERVICE inside one
    *  mux must NOT bounce you back, because comparing services is exactly what the panel is for.
    *  (Same lesson as the bookmark search: do not throw away the view somebody is working in.) */
-  if (d.eid !== dabLastEid) { dabLastEid = d.eid; dabSetPane('stations'); }
+  if (d.eid !== dabLastEid) { dabLastEid = d.eid; dabSetPane('stations'); dabRowMod.now()?.resetNowRow(); }   // ★ 12-12 a new multiplex: the tuned row starts closed
 
   /* ★ The now-playing text (DLS) sits under the service it belongs to — the field OWRX omits
    *  and the reason Stuart asked for it. The .dls style has been in the sheet since 2026-09-04;
@@ -9909,6 +9913,8 @@ function dabRender() {
     setText(cod, `${sv.codec}${sv.kbps ? ' ' + sv.kbps + 'k' : ''}`);
     if (cod.title !== (sv.prot ?? '')) cod.title = sv.prot ?? '';
   }
+  // ★★ 12-12 the tuned row: larger (CSS .dabSvc.on), and its programme line, flap-protected (dabNowRowPaint)
+  dabNowRowPaint(st, d);
   /* ★ A label wider than its row SCROLLS (Stuart: "the radio text needs to scroll in the
    *  station list"). Measured once per label, after layout; the travel is the overflow. */
   dabArmMarquee(st);
@@ -10304,6 +10310,20 @@ function dabSlideTag(sv: DabState['services'][number], key?: string): string {
   // ★ PROVISIONAL: cover art, kept only while the station has nothing better — see dabKeepAirLogo.
   if (key) void dabKeepAirLogo(key, url, true);
   return `<img class="dabLogo" src="${escapeHtml(url)}" alt="" loading="lazy">`;   // ★ escaped: it now carries a query
+}
+/**
+ * ★★★ THE TUNED STATION'S ROW EXPANDS DOWN WITH ITS PROGRAMME (Stuart, 12-12) — lazy/dabNowRowLazy.ts draws it, on the
+ * rules in src/services/dabNowRow.ts (shared with the app). Fetched the first time a DAB list is drawn, so a first visit
+ * that never opens DAB carries none of it. Here only what needs main.ts's own helpers: the image URLs, for the TUNED
+ * station only (the slideshow is the playing service's; the schedule's picture by name from the multiplex's carousel).
+ */
+const dabRowMod = lazyModule(() => import('./lazy/dabNowRowLazy'), 'DAB');
+function dabNowRowPaint(st: HTMLElement, d: DabState) {
+  const m = dabRowMod.need(() => { if (dabState) dabRender(); });
+  if (!m) return;
+  const q = dabSlideQuery(d.slide), gi = d.epgNow?.img ?? '';
+  m.paintNowRow(st, d, q ? readAuthUrl(P(`/vibeserver/dabslide?${q}`)) : '',
+    !gi ? '' : /^https?:\/\//i.test(gi) ? gi : readAuthUrl(P(`/vibeserver/dabmot?name=${encodeURIComponent(gi)}`)));
 }
 /* ★ A picture that would not draw is forgotten AND backed off (logoStoreWeb) — re-resolved on the ladder, never blank for
  *  the session; the dead URL itself is not filed again this visit. */
@@ -19494,7 +19514,7 @@ function syncDecIdentity() {
  *  (rdsPanelOpen / showDecBox), so a report meanwhile just waits for it; the panel draws in full when it lands. */
 const advRdsMod = lazyModule(() => import('./advRdsPanel'), 'Advanced RDS');
 function advRdsHost(): import('./advRdsPanel').AdvRdsState {
-  return { rdsPi, rdsPsRaw, rdsText, rdsExt, rdsBer, rdsIso, rdsEcc, serverIso, rdsCall, grpRate, spec };
+  return { rdsPi, rdsPsRaw, rdsText, rdsExt, rdsBer, rdsIso, rdsEcc, serverIso, rdsCall, grpRate, spec, rdsProg };
 }
 function advRdsRedraw() { if (rdsPanelOpen()) { renderRds(); drawConstellation(); drawEye(); drawMpx(); drawMpxEye(); } }
 function advRds(): typeof import('./advRdsPanel') | null {

@@ -21,6 +21,7 @@
 
 using namespace vibedab;
 static int fails = 0;
+static bool ctrlFreeS(const std::string& s) { for (unsigned char c : s) if (c < 0x20) return false; return true; }
 #define CHECK(c, m) do { if (!(c)) { printf("  FAIL: %s\n", m); ++fails; } } while (0)
 
 /** TLV, clause 5.2: tag, then a length that escapes to 16 or 24 bits at 0xFE / 0xFF. */
@@ -45,20 +46,15 @@ static std::vector<uint8_t> timeShort(int mjd, int hh, int mm) {
     const uint32_t w = (uint32_t(mjd & 0x1FFFF) << 14) | (uint32_t(hh & 0x1F) << 6) | uint32_t(mm & 0x3F);
     return { uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w) };
 }
-/** ★ Same, with the LTO byte present — Rfa(2) Sign(1) Half-hours(5) — so five bytes, and the
- *  hours and minutes are pushed eight bits later. This is the case a UK-written decoder is most
- *  likely to get wrong, because a UK broadcast in winter would set LTO to zero and never exercise
- *  the shift; the Netherlands in summer is +2 hours. */
+/** ★ Same, with the LTO byte present — Rfa(2) Sign(1) Half-hours(5) — so five bytes, the LTO byte LAST.
+ *  ★★★ 12-12: this encoder used to put the LTO byte BEFORE the hours, exactly as the decoder read it — both wrong
+ *      together, which is the trap the header of this file warns about. BBC National 12B's real schedule (the fixture
+ *      test below) is what settled it: UTC straight after the flags, then the LTO. */
 static std::vector<uint8_t> timeShortLto(int mjd, int hh, int mm, int halfHours) {
     const int sign = halfHours < 0 ? 1 : 0;
     const int mag  = halfHours < 0 ? -halfHours : halfHours;
-    uint64_t w = 0;
-    w |= uint64_t(mjd & 0x1FFFF) << 22;      // after Rfa(1): bits 1..17 of 40
-    w |= uint64_t(1) << 20;                  // LTO flag (bit 19)
-    w |= uint64_t((sign << 5) | (mag & 0x1F)) << 11;
-    w |= uint64_t(hh & 0x1F) << 6;
-    w |= uint64_t(mm & 0x3F);
-    return { uint8_t(w >> 32), uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w) };
+    uint32_t w = (uint32_t(mjd & 0x1FFFF) << 14) | (uint32_t(1) << 12) | (uint32_t(hh & 0x1F) << 6) | uint32_t(mm & 0x3F);
+    return { uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w), uint8_t((sign << 5) | (mag & 0x1F)) };
 }
 /** Clause 5.4.5.3: every duration is a 16-bit count of seconds. */
 static std::vector<uint8_t> dur(int seconds) {
@@ -89,7 +85,7 @@ int main() {
         CHECK(t5.size() == 5, "the LTO byte makes it five");
         EpgTime b = EpgDocument::readTime(t5.data(), t5.size());
         CHECK(b.valid() && b.mjd == 60000, "★ MJD survives the LTO byte");
-        CHECK(b.hour == 14 && b.minute == 30, "★ hours and minutes are read AFTER the LTO byte");
+        CHECK(b.hour == 14 && b.minute == 30, "★ hours and minutes come before the LTO byte");
         CHECK(b.ltoHalfHours == 4, "★ +2 hours, as half-hours");
 
         EpgTime c = EpgDocument::readTime(timeShortLto(60000, 9, 5, -5).data(), 5);
@@ -250,6 +246,71 @@ int main() {
     }
 
     if (fails == 0) printf("  all passed\n");
-    else            printf("  %d FAILED\n", fails);
+    else            /* ── ★★★ 12-12 THE REAL THING: BBC National 12B, Radio 1 (C221), 12 December 2026 ───────────────────────
+     *  Taken from the Pi 500's carousel cache (`w20261212dC221c0.EHB`, 3325 bytes). It names its service with a
+     *  top-level 0x05 bearer and no scope, wraps every string in CDATA, and its timepoints carry a zero LTO byte AFTER
+     *  the UTC — the three things the decoder got wrong while the synthesised documents above agreed with it. */
+    {
+        std::vector<uint8_t> b;
+        if (FILE* f = std::fopen("test/fixtures/dab-spi/w20261212dC221c0.EHB", "rb")) {
+            uint8_t buf[4096]; size_t r;
+            while ((r = std::fread(buf, 1, sizeof buf, f)) > 0) b.insert(b.end(), buf, buf + r);
+            std::fclose(f);
+        }
+        CHECK(b.size() == 3325, "the 12B fixture is present (run from the repo root)");
+        const auto o = EpgDocument::parse(b.data(), b.size());
+        CHECK(o.size() == 1, "★ one schedule");
+        if (!o.empty()) {
+            const auto& s = o[0];
+            CHECK(s.sid == 0xC221 && s.eid == 0xCE15 && s.ecc == 0xE1, "★★★ the service comes from the top-level 0x05 bearer");
+            CHECK(s.programmes.size() >= 15, "a whole day of programmes");
+            if (s.programmes.size() >= 3) {
+                CHECK(s.programmes[0].name == "Radio 1's Essential Mix - Carlita", "★★ the CDATA text, the long name");
+                CHECK(s.programmes[0].description.rfind("Carlita brings the stylish beats", 0) == 0, "the description, from CDATA");
+                CHECK(s.programmes[0].start.mjd == 61386 && s.programmes[0].start.hour == 0 && s.programmes[0].start.minute == 0,
+                      "first programme: 12 Dec 2026 00:00 UTC");
+                CHECK(s.programmes[0].durationSec == 7200, "two hours");
+                CHECK(s.programmes[1].start.hour == 2 && s.programmes[1].start.minute == 0 && s.programmes[1].start.ltoHalfHours == 0,
+                      "★★★ the second starts at 02:00 with no local offset — UTC before the LTO byte");
+                CHECK(s.programmes[2].start.hour == 3, "and the third at 03:00, where the second ended");
+                int gaps = 0;
+                for (size_t i = 1; i < s.programmes.size(); ++i) {
+                    const auto& a = s.programmes[i - 1]; const auto& c = s.programmes[i];
+                    const long ea = long(a.start.mjd) * 1440 + a.start.utcMinutes() + a.durationSec / 60;
+                    const long sc = long(c.start.mjd) * 1440 + c.start.utcMinutes();
+                    if (ea != sc) ++gaps;
+                }
+                CHECK(gaps == 0, "★ every programme starts where the one before it ended");
+                bool clean = true; for (const auto& p : s.programmes) clean = clean && ctrlFreeS(p.name) && ctrlFreeS(p.description) && p.image.empty();
+                CHECK(clean, "no control bytes in any name, and 12B names no programme picture");
+            }
+        }
+    }
+
+    /* ── 12-12 a programme picture (mediaDescription → multimedia): the largest wins, logo types are skipped ── */
+    {
+        std::vector<uint8_t> md, mm1, mm2, mm3;
+        mm1 += str(0x82, "https://example.org/small.jpg"); mm1 += tlv(0x84, {0x00, 0x80}); mm1 += tlv(0x85, {0x00, 0x60});
+        mm2 += str(0x82, "prog-big.jpg");                  mm2 += tlv(0x84, {0x01, 0x40}); mm2 += tlv(0x85, {0x00, 0xF0});
+        mm3 += str(0x82, "logo32.png");                    mm3 += tlv(0x83, {0x04});
+        md += tlv(0x2B, mm1); md += tlv(0x2B, mm2); md += tlv(0x2B, mm3);
+        md += tlv(kEpgElShortDescription, tlv(0x01, std::vector<uint8_t>{'H', 'i'}));
+        std::vector<uint8_t> prog, loc, tm;
+        prog += tlv(kEpgElLongName, tlv(0x01, std::vector<uint8_t>{'S', 'h', 'o', 'w'}));
+        tm += tlv(0x80, timeShortLto(61386, 9, 0, 0)); tm += dur(3600);
+        loc += tlv(kEpgElTime, tm); prog += tlv(kEpgElLocation, loc);
+        prog += tlv(kEpgElMediaDescription, md);
+        std::vector<uint8_t> sched; sched += tlv(kEpgElProgramme, prog);
+        std::vector<uint8_t> epg; epg += tlv(0x05, {0x40, 0xE1, 0xCE, 0x15, 0xC2, 0x21}); epg += tlv(kEpgElSchedule, sched);
+        const auto doc = tlv(kEpgElEpg, epg);
+        const auto o = EpgDocument::parse(doc.data(), doc.size());
+        CHECK(o.size() == 1 && o[0].sid == 0xC221 && o[0].programmes.size() == 1, "a synthesised 12B-shaped document parses");
+        if (o.size() == 1 && o[0].programmes.size() == 1) {
+            CHECK(o[0].programmes[0].image == "prog-big.jpg", "★ the largest picture wins; a logo type never does");
+            CHECK(o[0].programmes[0].name == "Show" && o[0].programmes[0].description == "Hi", "CDATA name and description");
+        }
+    }
+
+    printf("  %d FAILED\n", fails);
     return fails ? 1 : 0;
 }

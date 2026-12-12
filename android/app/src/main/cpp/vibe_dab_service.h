@@ -40,10 +40,12 @@
 #include "vibe_dab_spi.h"
 #include "vibe_thread.h"
 #include "vibe_dab_epg.h"
+#include "vibe_prog_hook.h"   // ★★ 12-12 RadioVIS for the tuned service (the daemon sets it)
 #include "vibe_dab_last_service.h"
 #include "vibe_dab_stereo.h"
 #include "vibe_admin.h"   // vibeadmin::utf8Clean — esc() cleans what the air sent before it reaches JSON
 #include <dirent.h>
+#include <ctime>
 #include <sys/stat.h>
 #include <unistd.h>   // unlink — a refused cache file is removed (cacheLoad)
 
@@ -1491,11 +1493,26 @@ public:
                              (p->start.utcMinutes() + p->start.ltoHalfHours * 30 + 1440) / 60 % 24,
                              (p->start.utcMinutes() + p->start.ltoHalfHours * 30 + 1440) % 60,
                              (p->durationSec + 59) / 60, p->start.ltoHalfHours);
+                    /* ★ 12-12 `img`: the programme's own picture — an http(s) URL, or a carousel object's name (the page
+                     *  fetches /vibeserver/dabmot?name=). Only when one was named (BBC 12B names none). */
                     j += std::string(",\"") + key + "\":{\"name\":\"" + esc(p->name)
-                       + "\",\"desc\":\"" + esc(p->description) + tb;
+                       + "\",\"desc\":\"" + esc(p->description)
+                       + (p->image.empty() ? std::string() : "\",\"img\":\"" + esc(p->image)) + tb;
                 };
                 one("epgNow",  nowP);
                 one("epgNext", nextP);
+            }
+            /* ★★ 12-12 RADIOVIS FOR THE TUNED SERVICE (vibe_prog_hook.h → vsradiovis::dabWant on a VibeServer): the
+             *  broadcaster's programme image + text from the internet, for the station list's tuned row, AFTER the
+             *  multiplex's own slideshow and schedule (the page chooses — src/services/dabNowRow.ts). Asking keeps the
+             *  service's lease alive; a service nobody's report asks for is let go after a minute. Only the playing
+             *  service, so one listener costs at most one subscription. ★ Only in a LISTENER's report (parts / partsTry):
+             *  json() also serves the DX scan and the DX log, which must never start an internet lookup on their own. */
+            if (const DabProgHook hook = dabProgHook().load(std::memory_order_acquire); hook && parts && sid_ && e.eid) {
+                auto it = e.services.find(sid_);
+                const ServiceComponent* pc = it != e.services.end() ? it->second.primaryComponent() : nullptr;
+                const int ecc = it != e.services.end() && it->second.ecc >= 0 ? it->second.ecc : e.ecc;
+                if (pc && ecc >= 0) j += hook(ecc, e.eid, sid_, pc->scids);
             }
             if (e.mjd >= 0) {
                 char tb[128];
@@ -1947,7 +1964,27 @@ public:
     static bool safeName(const std::string& n) { if (n.empty() || n.size() > 120) return false; for (char c : n) if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-')) return false; return n[0] != '.'; }
     static void typeFor(const std::string& n, int& ct, int& st) {
         const size_t d = n.rfind('.'); const std::string ext = d == std::string::npos ? "" : n.substr(d + 1);
-        if (ext == "png" || ext == "PNG") { ct = 2; st = 3; } else if (ext == "jpg" || ext == "jpeg" || ext == "JPG") { ct = 2; st = 1; } else { ct = 7; st = 0; }
+        if (ext == "png" || ext == "PNG") { ct = 2; st = 3; } else if (ext == "jpg" || ext == "jpeg" || ext == "JPG") { ct = 2; st = 1; }
+        /* ★★ 12-12 a SCHEDULE back from the cache is a schedule: TS 102 818's names end .EHB (Programme Information) and
+         *  .EGB (Group Information), .EIB for Service Information. Everything not an image was injected as 7/0, so after a
+         *  restart 12B's 600-odd cached schedules were parsed as SI (finding nothing) until the air re-sent them. */
+        else if (ext == "EHB" || ext == "ehb") { ct = 7; st = 1; }
+        else if (ext == "EGB" || ext == "egb") { ct = 7; st = 2; }
+        else { ct = 7; st = 0; }
+    }
+    /** ★★ 12-12 a cached schedule for a day long gone: `w<YYYYMMDD>d…` dated more than 2 days before the host's clock. The
+     *  carousel only ever sends today and tomorrow, so the cache grew by ~14 files a day for ever (719 on the Pi 500 on
+     *  12-12, against a 1024-object carousel cap) and every one was re-read on every tune. A wrong host clock costs at
+     *  worst a schedule the air sends again within its cycle. */
+    static bool staleSchedule(const std::string& n, std::time_t now) {
+        if (n.size() < 10 || n[0] != 'w') return false;
+        int y = 0, m = 0, d = 0;
+        for (int i = 1; i <= 8; ++i) if (n[i] < '0' || n[i] > '9') return false;
+        y = std::stoi(n.substr(1, 4)); m = std::stoi(n.substr(5, 2)); d = std::stoi(n.substr(7, 2));
+        if (y < 2000 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+        std::tm tm{}; tm.tm_year = y - 1900; tm.tm_mon = m - 1; tm.tm_mday = d; tm.tm_hour = 12;
+        const std::time_t t = timegm(&tm);
+        return t > 0 && now - t > 3 * 86400;
     }
     void cacheLoad(const Ensemble& e) {
         if (cacheDir_.empty() || !e.eid || cacheLoadedEid_ == e.eid) return;
@@ -1966,6 +2003,7 @@ public:
             const std::string n = en->d_name;
             if (!safeName(n)) continue;
             const std::string path = dir + "/" + n;
+            if (staleSchedule(n, std::time(nullptr))) { unlink(path.c_str()); ++dropped; continue; }
             FILE* f = fopen(path.c_str(), "rb");
             if (!f) continue;
             std::vector<uint8_t> body; uint8_t buf[4096]; size_t r;
@@ -1975,7 +2013,7 @@ public:
             if (!body.empty() && carousel_.inject(n, ct, st, std::move(body))) ++loaded;
             else { unlink(path.c_str()); ++dropped; }
         }
-        if (dropped) fprintf(stderr, "[DAB] %zu cached carousel files refused and removed\n", dropped);
+        if (dropped) fprintf(stderr, "[DAB] %zu cached carousel files refused or out of date, removed\n", dropped);
         closedir(d);
         if (loaded) fprintf(stderr, "[DAB] %zu carousel files for %s from the cache\n", loaded, cacheName(e.ecc, e.eid).c_str());
     }

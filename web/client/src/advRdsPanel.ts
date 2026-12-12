@@ -11,11 +11,14 @@ import type { SpectrumClient, RdsExt, SDRMode } from './spectrum';
 import { lrDisplay } from '../../../src/services/lrMeter';
 import { mpxPowerParts } from '../../../src/services/mpxPower';
 import { psDisplay } from '../../../src/utils/psPlaceholder';
+import { dabProgClean, dabProgHttps, dabProgUrl } from '../../../src/services/dabNowRow';   // ★★ 12-12 the RadioVIS row's checks
 
 /** The page's state these draws read — main.ts advRdsHost, read at every draw. */
 export interface AdvRdsState {
   rdsPi: number; rdsPsRaw: string; rdsText: string; rdsExt: RdsExt | null; rdsBer: number; rdsIso: string; rdsEcc: number;
   serverIso: string; rdsCall: string; grpRate: number; spec: SpectrumClient | null;
+  /** ★★ 12-12 RadioVIS relayed by the server (absent on an older page host). */
+  rdsProg?: { img: string; text: string } | null;
 }
 export interface AdvRdsHost {
   state(): AdvRdsState;
@@ -37,10 +40,38 @@ export function bindAdvRds(h: AdvRdsHost): void {
 }
 let rdsPi = -1, rdsPsRaw = '', rdsText = '', rdsExt: RdsExt | null = null, rdsBer = -1, rdsIso = '', rdsEcc = 0,
     serverIso = '', rdsCall = '', grpRate = 0, spec: SpectrumClient | null = null;
+let rdsProg: { img: string; text: string } | null = null;
 function pull() {
   ({ rdsPi, rdsPsRaw, rdsText, rdsExt, rdsBer, rdsIso, rdsEcc, serverIso, rdsCall, grpRate, spec } = H!.state());
+  rdsProg = H!.state().rdsProg ?? null;
 }
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/**
+ * ★★ 12-12 NOW · RADIODNS — the broadcaster's programme picture and text for this FM station (RadioVIS), relayed by the
+ * server (Stuart 12-12: "FM: shown in the Advanced RDS section"; the TEF box already has it). From the INTERNET, and
+ * labelled so; the row is always there (rows never come and go — the panel would jump), "—" when there is nothing or
+ * when it only repeats the RadioText / RT+ (Global's VIS text IS its radiotext — the TEF box's rule). The picture: only
+ * the tuned station's, swapped when its URL changes, no referrer, http → https for the hosts that serve both, hidden on
+ * an error. Text by textContent, the URL by .src, both checked by the shared rules (src/services/dabNowRow.ts).
+ */
+let progUrl = '';
+function progRow(dash: string) {
+  const t = $('rxProg'), img = $<HTMLImageElement>('rxProgImg');
+  if (!t || !img) return;
+  const norm = (x: string | undefined | null) => (x ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const rtp = [rdsExt?.rtpArtist, rdsExt?.rtpTitle].filter(Boolean).join(' — ');
+  const text = dabProgClean(rdsProg?.text);
+  const same = !!text && (norm(text) === norm(rdsText) || (!!rtp && norm(text) === norm(rtp)));
+  t.textContent = text && !same ? text : dash;
+  const u = dabProgHttps(dabProgUrl(rdsProg?.img));
+  if (u !== progUrl) {
+    progUrl = u;
+    img.hidden = true;
+    if (u) { img.onload = () => { img.hidden = img.getAttribute('src') !== progUrl; }; img.onerror = () => { img.hidden = true; }; img.src = u; }
+    else img.removeAttribute('src');
+  }
+}
 
 /** ★ Set once an L/R reading has arrived — see lrDisplay (no flashing on a weak station). */
 let lrSeen = false;
@@ -99,6 +130,7 @@ function renderRds() {
     ? (rtpA && rtpT ? `${rtpA} — ${rtpT}` : (rtpT || rtpA))
     : dash;
   $('rxLps').textContent = rdsExt?.longPs?.trim() || dash;
+  progRow(dash);
   $('rxPtyn').textContent = rdsExt?.ptyn?.trim() || dash;
   // RDS language codes (IEC 62106). Only the ones a European DXer will actually meet.
   const LANGS: Record<number, string> = {

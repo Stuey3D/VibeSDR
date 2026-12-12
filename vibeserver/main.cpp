@@ -101,6 +101,7 @@
 #include "vibe_bg_budget.h"         // ★★★ b97 the background priority list (sdr-change bgorder)
 #include "vibe_bands.h"
 #include "vibe_dab_channels.h"   // ★ the Band III list the setup page's DAB landing offers
+#include "vibe_prog_hook.h"   // ★★ 12-12 RadioVIS for the tuned DAB service and FM station
 #include "vibe_benchmark_dab.h"   // ★ the server benchmark and its DAB rows — see setBenchmarkHandlers below
 #include "vibe_benchmark_adsb.h"  // ★ …and its ADS-B rows (CPU only — the radio is not touched)
 #include "vibe_bench_quiet.h"      // ★★★ the whole machine holds still for a benchmark (2026-11-20)
@@ -5163,6 +5164,23 @@ int main(int argc, char** argv) {
     LocalSdrShim::setProgInfoWatcher([](uint64_t gen, const std::string& pi, const std::string& ecc, double hz) {
         vsradiovis::watch("tef", gen, pi, ecc, hz, g_runtimeConfig.country);
     });
+    /* ★★ 12-12 AND FOR DAB: the tuned service's row in the station list (vibe_prog_hook.h). Each report for a playing
+     *  service asks; the lease (60 s) keeps one subscription per service somebody is on. URLs and text only, as for FM. */
+    vibedab::dabProgHook().store(+[](int ecc, uint16_t eid, uint32_t sid, int scids) -> std::string {
+        std::string img, text;
+        vsradiovis::dabWant(ecc, eid, sid, scids, img, text);
+        return vsradiovis::dabProgJson(img, text);
+    }, std::memory_order_release);
+    /* ★★ …and for SDR FM: each listener's ADVANCED RDS (the `rds` message, once a second while on WFM with a PI). The same
+     *  lease, the same broker connections as the TEF's; the ECC worked out from the receiver's country when none is sent. */
+    vibedab::fmProgHook().store(+[](int pi, int ecc, double hz) -> std::string {
+        char piHex[8], eccHex[8] = "";
+        std::snprintf(piHex, sizeof piHex, "%04X", (unsigned)pi & 0xFFFF);
+        if (ecc > 0) std::snprintf(eccHex, sizeof eccHex, "%02X", (unsigned)ecc & 0xFF);
+        std::string img, text;
+        vsradiovis::fmWant(piHex, eccHex, hz, g_runtimeConfig.country, img, text);
+        return vsradiovis::dabProgJson(img, text);
+    }, std::memory_order_release);
     // ★ The schedule goes to the shim's /stations list. A hook (not a call inside eibi.cpp) so the
     //   EiBi test does not need the whole shim; set before the first load below.
     vseibi::setPublisher([](const std::string& json) {

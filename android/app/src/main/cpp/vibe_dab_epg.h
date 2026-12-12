@@ -9,7 +9,11 @@
 //         7/2  Group Information     — series and groupings
 //     Until now only 7/0 was read and the rest were dropped by the filter in DabService::pumpSpi.
 //
-// ★★★ NOTHING IN THE UK TRANSMITS THIS, AND IT IS BUILT ANYWAY. Measured 2026-09-08: 12B (BBC
+// ★★★ 12-12: BBC NATIONAL 12B DOES TRANSMIT IT — 14 services, today and tomorrow, as `w<YYYYMMDD>d<SId>c<SCIdS>.EHB`
+//     (the Pi 500's carousel cache held 662 of them). The decoder below missed every one: the service is named by a
+//     top-level 0x05 bearer, not a scope, and the timepoint's LTO byte comes AFTER the UTC (see walkEpg, readTime).
+//     The history that follows is kept because it is why the synthesised test agreed with the wrong decoder.
+// ★★★ (2026-09-08) NOTHING IN THE UK TRANSMITS THIS, AND IT IS BUILT ANYWAY. Measured 2026-09-08: 12B (BBC
 //     National) carries an SPI carousel whose only document is serviceInformation, and 7D (NNDAB)
 //     carries no SPI carousel at all. So this decoder has nothing to decode here and cannot be
 //     verified on air from Northampton. Stuart's instruction, and the precedent he set it by:
@@ -85,6 +89,10 @@ struct EpgProgramme {
     EpgTime start;                 ///< location → time, attribute 0x80
     int durationSec = 0;           ///< location → time, attribute 0x81 (16-bit seconds, 5.4.5.3)
     bool isEvent = false;          ///< a programmeEvent nested inside a programme
+    /** ★ 12-12 the programme's own picture (mediaDescription → multimedia 0x2B, attribute 0x82 url): an http(s) URL or
+     *  the MOT ContentName of a carousel object. The largest that was named; empty when none (BBC 12B sends none). */
+    std::string image;
+    int imageW = 0, imageH = 0;
 };
 
 /** The schedule for one service. `sid` comes from the scope's serviceScope bearer id. */
@@ -129,9 +137,15 @@ public:
     /** ★★★ The timepoint of clause 5.4.5.2. Sizes are fixed by the two flags and nothing else:
      *      no LTO + short UTC = 4 bytes    LTO + short UTC = 5
      *      no LTO + long  UTC = 6          LTO + long  UTC = 7
-     *  ★ Bit layout, MSB first from byte 0: Rfa(1) Date(17) Rfa(1) LTO flag(1) UTC flag(1), then
-     *    the LTO byte if the LTO flag is set — Rfa(2) Sign(1) Half-hours(5) — then UTC: short form
-     *    is hours(5) minutes(6); long form adds seconds(6) and milliseconds(10). */
+     *  ★ Bit layout, MSB first from byte 0: Rfa(1) Date(17) Rfa(1) LTO flag(1) UTC flag(1), then UTC — short form
+     *    hours(5) minutes(6); long form adds seconds(6) and milliseconds(10) — and THEN, last, the LTO byte if its
+     *    flag is set: Rfa(2) Sign(1) Half-hours(5).
+     *  ★★★ THE LTO BYTE IS LAST, NOT FIRST (12-12, measured on air). This read the LTO byte straight after the flags
+     *      and the hours out of the bits behind it, and the synthesised test encoded it the same way, so both agreed
+     *      and both were wrong. BBC National 12B's real schedule settles it: Radio 1's 12 December programmes (w20261212dC221c0.EHB) run
+     *      `3b f2 90 00 00` (00:00, 7200 s), `3b f2 90 80 00` (02:00, 3600 s), `3b f2 90 c0 00` (03:00) — read UTC
+     *      first and each starts where the last one ended, LTO 0 (UK winter); read LTO first and the second programme
+     *      starts at 00:00 again with an eight-hour local offset. The FIG 0/10 layout with the LTO appended. */
     static EpgTime readTime(const uint8_t* v, size_t len) {
         EpgTime t;
         if (len < 4) return t;
@@ -142,7 +156,7 @@ public:
         const bool utcLong= ((w >> 11) & 1) != 0;          // bit 20
         size_t need = 4 + (ltoF ? 1 : 0) + (utcLong ? 2 : 0);
         if (len < need) return t;
-        size_t bit = 21;                                    // where the variable part begins
+        size_t bit = 21;                                    // where the UTC begins
         const uint8_t* q = v;
         auto bits = [&](size_t start, size_t count) -> uint32_t {
             uint32_t r = 0;
@@ -152,16 +166,15 @@ public:
             }
             return r;
         };
-        if (ltoF) {
-            const uint32_t lto = bits(bit, 8);
-            const int sign = (lto >> 5) & 1;                // Rfa(2) Sign(1) Half-hours(5)
-            const int half = int(lto & 0x1F);
-            t.ltoHalfHours = sign ? -half : half;
-            bit += 8;
-        }
         t.hour   = int(bits(bit, 5)); bit += 5;
         t.minute = int(bits(bit, 6)); bit += 6;
-        if (utcLong) { t.second = int(bits(bit, 6)); bit += 6; /* then 10 bits of milliseconds */ }
+        if (utcLong) { t.second = int(bits(bit, 6)); bit += 6; bit += 10; /* milliseconds */ }
+        if (ltoF) {
+            const uint32_t lto = bits(bit, 8);              // Rfa(2) Sign(1) Half-hours(5)
+            const int sign = (lto >> 5) & 1;
+            const int half = int(lto & 0x1F);
+            t.ltoHalfHours = sign ? -half : half;
+        }
         t.mjd = mjd;
         return t;
     }
@@ -206,6 +219,16 @@ private:
     /** Replace every token tag in a string with its table entry. Strings are UTF-8 (clause 5.4.2);
      *  a token tag is a byte below 0x20, which UTF-8 can never use as a continuation byte, so the
      *  substitution cannot split a character. */
+    /** ★★ 12-12 A NAME OR DESCRIPTION IS AN ELEMENT WHOSE TEXT IS A CDATA CHILD (tag 0x01), as 12B sends every one:
+     *  `11 12 | 01 10 "Radio 1's Essen~"`. Expanding the whole element body read the CDATA tag and length as text —
+     *  harmless only while 0x01 and the length byte happen not to be token tags. Take the CDATA when that is what the
+     *  element holds, else the body as before. */
+    std::string text(const uint8_t* v, size_t len) const {
+        size_t p = 0; int tag; size_t l;
+        if (len >= 2 && v[0] == 0x01 && readTl(v, len, p, tag, l) && p + l == len) return expand(v + p, l);
+        return expand(v, len);
+    }
+
     std::string expand(const uint8_t* v, size_t len) const {
         std::string s;
         s.reserve(len + 16);
@@ -223,12 +246,25 @@ private:
     /** The `epg` element: attributes, then the token table and default language, then schedules.
      *  ★ The token table "shall occur after the attributes and before any elements", so a single
      *    forward pass sees it before anything that uses it. */
+    /** ★★★ 12-12 THE SERVICE CAN BE NAMED AT THE TOP, NOT IN A SCOPE. BBC National 12B's Programme Information
+     *      (all 14 services, every day) carries no scope element at all: the epg element opens with tag 0x05, six bytes,
+     *      a dab: bearer id (`40 e1 ce15 c221` = flags, ECC E1, EId CE15, SId C221 — the same layout as
+     *      serviceScope's 0x80), and then the schedule. Read as nothing, every schedule had SId 0 and was thrown away
+     *      by DabService::readEpgObject — which is why the pane said "no programme information transmitted" while the
+     *      carousel held 600-odd schedule files. A scope, where one is sent, still wins. */
     void walkEpg(const uint8_t* d, size_t n, std::vector<EpgSchedule>& out) {
         size_t p = 0; int tag; size_t len;
+        int ecc = -1; uint16_t eid = 0; uint32_t sid = 0;
         while (readTl(d, n, p, tag, len)) {
             const uint8_t* v = d + p;
             if (tag == kEpgElTokenTable)          readTokenTable(v, len);
-            else if (tag == kEpgElSchedule)       walkSchedule(v, len, out);
+            else if (tag == 0x05 && len >= 6)     readBearerId(v, len, ecc, eid, sid);
+            else if (tag == kEpgElSchedule) {
+                const size_t before = out.size();
+                walkSchedule(v, len, out);
+                for (size_t i = before; i < out.size(); ++i)
+                    if (!out[i].sid && sid) { out[i].sid = sid; out[i].eid = eid; out[i].ecc = ecc; }
+            }
             else if (tag == kEpgElProgrammeGroups) { /* GI: series groupings, not a schedule */ }
             p += len;
         }
@@ -249,7 +285,7 @@ private:
             }
             p += len;
         }
-        if (!sch.programmes.empty() || sch.sid) out.push_back(std::move(sch));
+        if (!sch.programmes.empty() || sch.sid) out.push_back(std::move(sch));   // ★ SId 0 here may be named at the top
     }
 
     /** scope: startTime 0x80, stopTime 0x81, and a serviceScope child naming the service. */
@@ -298,15 +334,15 @@ private:
         while (readTl(d, n, p, tag, len)) {
             const uint8_t* v = d + p;
             switch (tag) {
-                case 0x80: pr.id = expand(v, len); break;                       // id (CRID)
+                case 0x80: pr.id = text(v, len); break;                       // id (CRID)
                 case 0x81:                                                      // shortId, 24-bit
                     if (len >= 3) pr.shortId = (uint32_t(v[0]) << 16) | (uint32_t(v[1]) << 8) | v[2];
                     break;
-                case kEpgElShortName:  shortName  = expand(v, len); break;
-                case kEpgElMediumName: mediumName = expand(v, len); break;
-                case kEpgElLongName:   longName   = expand(v, len); break;
+                case kEpgElShortName:  shortName  = text(v, len); break;
+                case kEpgElMediumName: mediumName = text(v, len); break;
+                case kEpgElLongName:   longName   = text(v, len); break;
                 case kEpgElLocation:   readLocation(v, len, pr);    break;
-                case kEpgElMediaDescription: readMediaDescription(v, len, shortDesc, longDesc); break;
+                case kEpgElMediaDescription: readMediaDescription(v, len, shortDesc, longDesc, pr); break;
                 /* ★ A programmeEvent is a segment INSIDE a programme — the individual items of a
                  *  magazine show, or the tracks of a concert. Collected flat and marked, because
                  *  a listener reading "what is on" wants the same list either way, and a tree
@@ -325,14 +361,34 @@ private:
         return pr;
     }
 
-    void readMediaDescription(const uint8_t* d, size_t n, std::string& shortDesc, std::string& longDesc) {
+    void readMediaDescription(const uint8_t* d, size_t n, std::string& shortDesc, std::string& longDesc, EpgProgramme& pr) {
         size_t p = 0; int tag; size_t len;
         while (readTl(d, n, p, tag, len)) {
             const uint8_t* v = d + p;
-            if (tag == kEpgElShortDescription && shortDesc.empty()) shortDesc = expand(v, len);
-            else if (tag == kEpgElLongDescription && longDesc.empty()) longDesc = expand(v, len);
+            if (tag == kEpgElShortDescription && shortDesc.empty()) shortDesc = text(v, len);
+            else if (tag == kEpgElLongDescription && longDesc.empty()) longDesc = text(v, len);
+            else if (tag == 0x2B) readMultimedia(v, len, pr);
             p += len;
         }
+    }
+
+    /** ★ 12-12 multimedia (0x2B): url 0x82 (taken literally — TS 102 818 forbids token compression on it, as the SI
+     *  logos rely on), type 0x83, width 0x84, height 0x85. The largest picture wins; the 32x32 / 112x32 logo types
+     *  (0x04 / 0x06) are a station badge, never programme art, and are skipped. */
+    void readMultimedia(const uint8_t* d, size_t n, EpgProgramme& pr) {
+        size_t p = 0; int tag; size_t len;
+        std::string url; int type = 0, w = 0, h = 0;
+        while (readTl(d, n, p, tag, len)) {
+            const uint8_t* v = d + p;
+            if (tag == 0x82) url.assign(reinterpret_cast<const char*>(v), len);
+            else if (tag == 0x83 && len >= 1) type = v[0];
+            else if (tag == 0x84 && len >= 2) w = (v[0] << 8) | v[1];
+            else if (tag == 0x85 && len >= 2) h = (v[0] << 8) | v[1];
+            p += len;
+        }
+        if (url.empty() || url.size() > 512 || type == 0x04 || type == 0x06) return;
+        for (char c : url) if (static_cast<unsigned char>(c) < 0x20 || c == '"' || c == '<' || c == '>' || c == ' ') return;
+        if (pr.image.empty() || w * h > pr.imageW * pr.imageH) { pr.image = url; pr.imageW = w; pr.imageH = h; }
     }
 
     /** location → time (0x2C): attribute 0x80 the start, 0x81 the duration in seconds. */
