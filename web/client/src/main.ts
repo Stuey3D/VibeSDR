@@ -7166,13 +7166,17 @@ function binWantNow(): { am: boolean; iq: boolean } {
 /** ★★★ b103 the AUTO BW style row: the AM family and SSB voice, on a server that reports the style */
 let srvAutoStyle: number | undefined;
 const AUTO_STYLE_MODES = new Set(['am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb']);   // AM family + SSB voice
+/** ★★ 12-12 THE MODE THE AUDIO ROWS FOLLOW: none on DAB. spec.mode keeps the VFO's last mode (USB, say) while a DAB service
+ *  plays, and these rows read it — so Binaural I/Q showed, and Binaural Tuning folded DAB's stereo as if it were the I/Q pair
+ *  (Stuart 12-12: "the binaural i/q control seems to effect DAB when it should be bypassed"). DAB audio arrives finished. */
+const rowMode = (): string => (dabOn ? '' : String(spec?.mode ?? ''));
 function syncAutoStyleRow() {
-  setHidden(document.getElementById('autoStyleRow'), srvAutoStyle === undefined || !AUTO_STYLE_MODES.has(String(spec?.mode ?? '')));
+  setHidden(document.getElementById('autoStyleRow'), srvAutoStyle === undefined || !AUTO_STYLE_MODES.has(rowMode()));
 }
 function syncBinauralRows() {
   syncAutoStyleRow();
   syncBinTuneRow();   // ★★ b101 Binaural Tuning: wherever this page plays the audio itself
-  const r = binauralRows(binSrv, String(spec?.mode ?? ''));
+  const r = binauralRows(binSrv, rowMode());
   const am = document.getElementById('binAmRow'), iq = document.getElementById('binIqRow');
   setHidden(am, !r.am); setHidden(iq, !r.iq);
   const oa = binSrv?.amModes.length ? '1' : '', oi = binSrv?.iqModes.length ? '1' : '';
@@ -7200,18 +7204,18 @@ function binTuneSet(on: boolean) {
   else { audio?.setPanStage(false); binTuneEng?.reset(); binTuneLean = NaN; binTuneBlend = ''; }
   paintOnOff('binTuneBtn', on);
 }
-function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || !(audio?.canPan ?? true)); }
+function syncBinTuneRow() { setHidden(document.getElementById('binTuneRow'), !spec || dabOn || !(audio?.canPan ?? true)); }
 function binTuneFrame(bins: Float32Array, centerHz: number, bwHz: number) {
   if (!spec || !audio) return;
   const m = binTuneMod.need(() => {});
   if (!m) return;
   binTuneEng ??= new m.WebBinauralTuning();
-  if (!audio.canPan) { audio.setPanStage(false); binTuneLean = NaN; binTuneBlend = ''; return; }
+  if (!audio.canPan || dabOn) { audio.setPanStage(false); binTuneLean = NaN; binTuneBlend = ''; return; }   // ★★ 12-12 DAB: bypassed (rowMode)
   if (!audio.hasPanStage) { binTuneLean = NaN; binTuneBlend = ''; }
   audio.setPanStage(true);
   const lean = binTuneEng.onFrame(bins, { centerHz, bwHz, tuneHz: spec.frequency, lo: spec.bandwidthLow, hi: spec.bandwidthHigh },
                                   String(spec.mode));
-  const r = binauralRows(binSrv, String(spec.mode ?? '')), w = binWantNow();
+  const r = binauralRows(binSrv, rowMode()), w = binWantNow();
   const iq = w.iq && r.iq;
   const st = tuneStage({ frameCh: audio.playCh, abMixing: !!spec.abOn, serverBinaural: (w.am && r.am) || iq, iq,
                          onSignal: binTuneEng.onSignal });

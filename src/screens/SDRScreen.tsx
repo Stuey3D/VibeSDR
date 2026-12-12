@@ -20504,9 +20504,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★ b101 BINAURAL AM / I/Q — only in a mode the server lists for this listener (hwinfo `binaural`); a server
              that never sends it draws neither row. Each press goes through onLrPress (who has the ears). */
         binauralAm={!!binCaps?.am}
-        onBinauralAm={binauralAmShown(binCaps, status.mode) ? onBinauralAm : undefined}
+        onBinauralAm={!dabOn && binauralAmShown(binCaps, status.mode) ? onBinauralAm : undefined /* ★★ 12-12 DAB arrives finished: no binaural rows (Stuart) */}
         binauralIq={!!binCaps?.iq}
-        onBinauralIq={binauralIqShown(binCaps, status.mode) ? onBinauralIq : undefined}
+        onBinauralIq={!dabOn && binauralIqShown(binCaps, status.mode) ? onBinauralIq : undefined}
         // ★★ V12 two servers: the TWO SERVERS row, only while two are playing.
         dualStereo={dualShape.output === 'stereo'}
         onDualStereo={dualShape.phase === 'paired' ? (on: boolean) => setDualOutput(on ? 'stereo' : 'mono') : undefined}
