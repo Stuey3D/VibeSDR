@@ -545,6 +545,9 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
     /** ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser on / off (VibeAudioAnalyser.kt). */
     @ReactMethod
     fun setAudioAnalyser(on: Boolean) { VibeAudioAnalyser.on = on }
+    /** ★★ 12-12 the TEF screen's measured stereo on / off (VibeAudioAnalyser.sideOn → "VibeAudioSide"). */
+    @ReactMethod
+    fun setStereoMeter(on: Boolean) { VibeAudioAnalyser.sideOn = on }
 
     /** ★★ b101 AGC NEW / OLD on a VibeServer shared tuner: apply the shelf the server sends with each frame (VibeClientNr). */
     @ReactMethod

@@ -16,9 +16,14 @@ import kotlin.math.sin
  * times a second → "VibeAudioBands" {l, r, pl, pr} in dB. JS does the ballistics and drawing (src/utils/hifiAnalyser.ts).
  * Off (VibeStreamModule.setAudioAnalyser false — the screen not showing it) = one volatile read per buffer.
  */
-class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Double) -> Unit) {
+class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Double) -> Unit,
+                        private val emitSide: (Double) -> Unit = {}) {
     companion object {
         @Volatile var on = false
+        /** ★★ 12-12 STEREO, MEASURED (Stuart: "stereo icon missing in the app") — the twin of VibePowerModule.swift sideFeed:
+         *  Σ(L−R)² / Σ(L+R)² over what the listener hears, ~30 times a second → "VibeAudioSide" {sd} dB (−200 = silence).
+         *  The web's tefUi measureSide; JS decides (src/utils/tefStereo.ts). Off = one volatile read per buffer. */
+        @Volatile var sideOn = false
         private const val N = 4096
         private const val LOG2N = 12
         private val CENTRES = doubleArrayOf(25.0, 40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0, 10000.0, 16000.0)
@@ -33,15 +38,20 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
     private var since = 0
     private var pkL = 0f
     private var pkR = 0f
+    private var sideSd = 0.0
+    private var sideMd = 0.0
+    private var sideSince = 0
+    private var sideStereo = false
     private val re = DoubleArray(N)
     private val im = DoubleArray(N)
 
-    @Synchronized fun reset() { pos = 0; since = 0; pkL = 0f; pkR = 0f }
+    @Synchronized fun reset() { pos = 0; since = 0; pkL = 0f; pkR = 0f; sideSd = 0.0; sideMd = 0.0; sideSince = 0 }
 
     /** Interleaved int16 (1 or 2 channels), `n` samples in all. */
     @Synchronized fun feedShorts(pcm: ShortArray, n: Int, ch: Int, rate: Int) {
-        if (!on || rate <= 0) return
+        if ((!on && !sideOn) || rate <= 0) return
         val c = if (ch >= 2) 2 else 1
+        sideStereo = c == 2
         val frames = n / c
         for (i in 0 until frames) {
             val a = pcm[i * c] / 32768f
@@ -52,8 +62,9 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
     }
     /** Interleaved int16 little-endian bytes. */
     @Synchronized fun feedBytes(pcm: ByteArray, nBytes: Int, ch: Int, rate: Int) {
-        if (!on || rate <= 0) return
+        if ((!on && !sideOn) || rate <= 0) return
         val c = if (ch >= 2) 2 else 1
+        sideStereo = c == 2
         val frames = nBytes / (2 * c)
         for (i in 0 until frames) {
             val o = i * c * 2
@@ -64,6 +75,8 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
         after(frames, rate)
     }
     private fun push(a: Float, b: Float) {
+        if (sideOn) { val d = (a - b).toDouble(); val m = (a + b).toDouble(); sideSd += d * d; sideMd += m * m }
+        if (!on) return
         ringL[pos] = a; ringR[pos] = b
         pos = (pos + 1) and (N - 1)
         val aa = abs(a); val bb = abs(b)
@@ -71,6 +84,15 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
         if (bb > pkR) pkR = bb
     }
     private fun after(frames: Int, rate: Int) {
+        if (sideOn && sideStereo) {   // one channel: no side to measure
+            sideSince += frames
+            if (sideSince >= rate / 30) {
+                val db = if (sideMd < 1e-6) -200.0 else 10.0 * log10(sideSd / sideMd + 1e-12)
+                sideSd = 0.0; sideMd = 0.0; sideSince = 0
+                emitSide(db)
+            }
+        } else { sideSd = 0.0; sideMd = 0.0; sideSince = 0 }
+        if (!on) return
         since += frames
         if (since < rate / 30) return
         since = 0
