@@ -9343,7 +9343,8 @@ function amSyncSync() {
   if (!el) return;
   // ★★ b101 two lines (lock, notch) — the passband edges live in the readout over the SNR now
   // ★★ a TEF: its IF bandwidth sits here, in the frequency box ("BW 236k AUTO" — tefUi tefBwText), never above the pill
-  const txt = tefActive() ? tefBwText() : spec ? amSyncLines(amSyncState, spec.mode).join('\n') : '';
+  // ★ 12-12 never over DAB (Stuart: DSB picked by accident, then back to DAB — "DSB SEARCHING" sat in the frequency box)
+  const txt = tefActive() ? tefBwText() : spec && !dabOn ? amSyncLines(amSyncState, spec.mode).join('\n') : '';
   if (el.textContent !== txt) el.textContent = txt;
   const h = !txt;
   if (el.hidden !== h) el.hidden = h;

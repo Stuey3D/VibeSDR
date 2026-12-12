@@ -214,7 +214,7 @@ int main() {
         ok(firstUp >= 3.0 && firstUp <= 3.5, "no lock: the first rung up after 3 s, not 15");
         ok(idx == 16, "…a rung a second until the peak reaches -16 dBFS (rung 16), then held");
         DabClimb h; h.reset(); h.hold(0); int hi = 10, ups = 0;
-        for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = false; in.peakDbfs = t < 2.5 ? -3.0 : -22.0; auto o = h.tick(in); if (o.idx > hi) ++ups; if (o.idx >= 0) hi = o.idx; }
+        for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = false; in.peakDbfs = t < 3.5 ? -3.0 : -22.0; auto o = h.tick(in); if (o.idx > hi) ++ups; if (o.idx >= 0) hi = o.idx; }
         ok(ups == 0, "a block the trim cooled (hot at first) does not climb back before the lock");
         DabClimb s; s.reset(); s.hold(0); int si = 10, sups = 0;
         for (double t = 0; t < 10; t += 0.5) { DabClimb::In in; in.t = t; in.idx = si; in.ceil = 28; in.locked = false; in.peakDbfs = -22; in.climbOk = false; auto o = s.tick(in); if (o.idx > si) ++sups; if (o.idx >= 0) si = o.idx; }
@@ -230,8 +230,10 @@ int main() {
         DabClimb c; c.reset(); c.hold(100.0);
         DabClimb::In in; in.t = 100.4; in.idx = 10; in.ceil = 28; in.peakDbfs = -2.0;   // the 1 s peak still reads 9A
         ok(c.preHeld() && c.tick(in).idx < 0, "tuned: held at once; the stale peak of the last block (−2 dBFS at 0.4 s) is not acted on");
-        in.t = 101.3;
-        ok(c.tick(in).idx == 9, "…from 1.2 s the pre-lock trim guards it: really hot → one rung down");
+        in.t = 101.3; in.peakDbfs = 0.0; in.clipPct = 0.5;   // ★ 12-12 the retune second, at the last block's gain: on the rail
+        ok(c.tick(in).idx < 0, "…nor the retune's second (1.3 s: on the rail at the LAST block's gain — 10C/7D stepped down on it)");
+        in.t = 102.3; in.peakDbfs = -2.0; in.clipPct = 0;
+        ok(c.tick(in).idx == 9, "…from 2.2 s (a whole second at its own gain) the pre-lock trim guards it: really hot → one rung down");
         DabClimb h; h.reset(); h.hold(0); int moved = 0;
         for (double t = 0; t < 3; t += 0.4) { DabClimb::In x; x.t = t; x.idx = 10; x.ceil = 28; x.peakDbfs = -14; if (h.tick(x).idx >= 0) ++moved; }
         ok(moved == 0 && h.preHeld(), "a cool block: held exactly where it was tuned — no climb-and-drop before the lock");

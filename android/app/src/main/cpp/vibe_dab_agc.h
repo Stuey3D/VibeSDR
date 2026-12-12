@@ -89,7 +89,12 @@ public:
      *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
      *  VibeAGC's acquisition does not move it) until the lock settles, the pre-lock trim still guarding it — not judged for
      *  kSeedSettleS, while the converter's one-second peak still reads the last block. */
-    static constexpr double kSeedSettleS = 1.2;
+    /* ★★★ 12-12 evening (Stuart: "switched back and it was overload trying to drop the gain" — 10C and 7D, both opened at their
+     *  saved gain, "on the rail" 1 s after the tune, stepped down): the shim publishes the converter's peak and rail share
+     *  ONCE A SECOND, for the whole second just gone — and the second in which the block changed holds the retune at the
+     *  LAST block's gain (10D's 15.7 dB on 10C). 1.2 s judged that stale second. 2.2 s = the first whole second measured
+     *  at this block's own gain. */
+    static constexpr double kSeedSettleS = 2.2;
     void hold(double t) { reset(); pre_ = true; preAt_ = t; preStep_ = t + (kSeedSettleS - kPreStepS); }
     /** Before the lock, the pre-lock trim has the gain (stepped down for a hot converter, now held): the shim owns it. */
     bool preHeld() const { return ph_ == Phase::Wait && pre_; }
