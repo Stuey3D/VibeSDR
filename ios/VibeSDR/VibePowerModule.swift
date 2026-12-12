@@ -2565,9 +2565,17 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   }
 
   /// recWriteQ only.
+  /// ★★ 12-12 HEADROOM (RecordHeadroom, RecordBufferRing.swift): −3 dB + a soft guard below −1 dBFS, into a COPY —
+  ///   the buffer handed over is the one the speaker plays, and live playback must not change.
   private func recWrite(_ buf: AVAudioPCMBuffer) {
     guard let f = recFile else { return }
-    do { try f.write(from: buf) }
+    let n = Int(buf.frameLength)
+    guard let src = buf.floatChannelData,
+          let out = AVAudioPCMBuffer(pcmFormat: buf.format, frameCapacity: AVAudioFrameCount(max(n, 1))),
+          let dst = out.floatChannelData else { return }
+    out.frameLength = AVAudioFrameCount(n)
+    for c in 0..<Int(buf.format.channelCount) { RecordHeadroom.apply(src[c], dst[c], n) }
+    do { try f.write(from: out) }
     catch {
       NSLog("[VibePowerModule] rec write error: %@", error.localizedDescription)
       recArmed = false
@@ -5132,10 +5140,11 @@ final class VibeVfoTrack {
           let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(n)),
           let out = buf.floatChannelData else { return }
     buf.frameLength = AVAudioFrameCount(n)
+    // ★★ 12-12 the recorder's HEADROOM (RecordHeadroom, RecordBufferRing.swift) — the main recorder's rule
     if f.processingFormat.channelCount >= 2 {
-      for i in 0..<n { out[0][i] = l[i]; out[1][i] = r[i] }
+      for i in 0..<n { out[0][i] = RecordHeadroom.apply(l[i]); out[1][i] = RecordHeadroom.apply(r[i]) }
     } else {
-      for i in 0..<n { out[0][i] = 0.5 * (l[i] + r[i]) }
+      for i in 0..<n { out[0][i] = RecordHeadroom.apply(0.5 * (l[i] + r[i])) }
     }
     do { try f.write(from: buf) } catch {
       NSLog("[VibeVfoTrack] VFO %@ write error: %@", label, error.localizedDescription)
