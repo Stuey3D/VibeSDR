@@ -16,7 +16,7 @@ import kotlin.math.sin
  * times a second → "VibeAudioBands" {l, r, pl, pr} in dB. JS does the ballistics and drawing (src/utils/hifiAnalyser.ts).
  * Off (VibeStreamModule.setAudioAnalyser false — the screen not showing it) = one volatile read per buffer.
  */
-class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Double) -> Unit,
+class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Double, Double) -> Unit,
                         private val emitSide: (Double) -> Unit = {}) {
     companion object {
         @Volatile var on = false
@@ -53,10 +53,12 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
         val c = if (ch >= 2) 2 else 1
         sideStereo = c == 2
         val frames = n / c
+        if (on) begin(frames, rate)
         for (i in 0 until frames) {
             val a = pcm[i * c] / 32768f
             val b = if (c == 2) pcm[i * c + 1] / 32768f else a
             push(a, b)
+            if (on) measureAt(i, rate)
         }
         after(frames, rate)
     }
@@ -66,13 +68,39 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
         val c = if (ch >= 2) 2 else 1
         sideStereo = c == 2
         val frames = nBytes / (2 * c)
+        if (on) begin(frames, rate)
         for (i in 0 until frames) {
             val o = i * c * 2
             val a = ((pcm[o].toInt() and 0xff) or (pcm[o + 1].toInt() shl 8)).toShort() / 32768f
             val b = if (c == 2) ((pcm[o + 2].toInt() and 0xff) or (pcm[o + 3].toInt() shl 8)).toShort() / 32768f else a
             push(a, b)
+            if (on) measureAt(i, rate)
         }
         after(frames, rate)
+    }
+    /* ★★ 12-12 ONE MEASURE PER 1/30 s OF AUDIO, wherever it falls in the buffer — the twin of VibePowerModule.swift anaFeed
+     * (Stuart: "the spectrum analysers flicker far too much on FM-DX servers"). This used to measure at most once per buffer
+     * and zero the count: an FM-DX server's MP3 arrives in ~200 ms chunks, so ~5 measures a second and JS drew the frames
+     * between as silence. Now each 1/30 s gets its own, `t` = ms into this buffer (JS paces them: hifiAnalyser.ts paceIn).
+     * Same ~30 a second on a steady stream; a huge buffer is capped at its last 12. */
+    private var every = 1
+    private var skip = 0
+    private var k = 0
+    private fun begin(frames: Int, rate: Int) {
+        every = maxOf(1, rate / 30)
+        if (since >= every) since = every - 1
+        skip = maxOf(0, (since + frames) / every - 12)
+        k = 0
+    }
+    private fun measureAt(i: Int, rate: Int) {
+        if (++since < every) return
+        since = 0
+        if (++k <= skip) return   // (its peak carries into the next)
+        val l = bands(ringL, rate); val r = bands(ringR, rate)
+        val db = { p: Float -> if (p > 0f) 20.0 * log10(p.toDouble()) else -200.0 }
+        val pl = db(pkL); val pr = db(pkR)
+        pkL = 0f; pkR = 0f
+        emit(l, r, pl, pr, (i + 1) * 1000.0 / rate)
     }
     private fun push(a: Float, b: Float) {
         if (sideOn) { val d = (a - b).toDouble(); val m = (a + b).toDouble(); sideSd += d * d; sideMd += m * m }
@@ -92,15 +120,6 @@ class VibeAudioAnalyser(private val emit: (DoubleArray, DoubleArray, Double, Dou
                 emitSide(db)
             }
         } else { sideSd = 0.0; sideMd = 0.0; sideSince = 0 }
-        if (!on) return
-        since += frames
-        if (since < rate / 30) return
-        since = 0
-        val l = bands(ringL, rate); val r = bands(ringR, rate)
-        val db = { p: Float -> if (p > 0f) 20.0 * log10(p.toDouble()) else -200.0 }
-        val pl = db(pkL); val pr = db(pkR)
-        pkL = 0f; pkR = 0f
-        emit(l, r, pl, pr)
     }
     private fun bands(ring: FloatArray, rate: Int): DoubleArray {
         for (i in 0 until N) { re[i] = ring[(pos + i) and (N - 1)] * WIN[i]; im[i] = 0.0 }

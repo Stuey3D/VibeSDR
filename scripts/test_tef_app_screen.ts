@@ -7,7 +7,7 @@
 import { parseTefLook, serialiseTefLook, TEF_LOOK_DEFAULT, lookRows, lookLabel, hexToRgbStr, barColour, barFloor } from '../src/utils/tefLook.ts';
 import { tefDialLayout, dxAgeHours, pointerAlpha, dialRowsFit, dialHeightFor } from '../src/utils/tefDialLayout.ts';
 import { tefDialList, tefDxStatusText } from '../src/utils/tefDial.ts';
-import { hifiInit, hifiStep, saLit, saCap, SA_FLOOR, SA_TOP, SA_SEGS } from '../src/utils/hifiAnalyser.ts';
+import { hifiInit, hifiStep, saLit, saCap, SA_FLOOR, SA_TOP, SA_SEGS, paceInit, paceIn, paceOut, PACE_HOLD_MS, type BandsMeasure } from '../src/utils/hifiAnalyser.ts';
 import { fmdxSnrFromSig, FmdxSnrAverager, snrWorthSending, webTefGFactor, phoneFmSdrFactor, fmdxFmSdrArg, fmdxNrSettledPct,
   fmdxNrOldPct, FMDX_ASIDE_SNR_DB } from '../src/utils/fmdxNr.ts';
 import { readFileSync } from 'node:fs';
@@ -265,6 +265,60 @@ const ok = (name: string, cond: boolean, extra = '') => {
   for (let t = 1633; t <= 3200; t += 33) hifiStep(st, [quiet, quiet], [-200, -200], t);
   ok('ana: then the cap falls too', st.pk[0][3] < SA_TOP);
   ok('ana: the meters fall the same way', st.lv[0] === -48);
+}
+
+// ── 12-12 FM-DX FLICKER: bursty audio (MP3 in ~200 ms chunks) must draw like a steady stream ──
+{
+  // music-ish: every band around −30 dB, ±3 dB of wobble, one measure per 1/30 s of AUDIO
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const meas = (): BandsMeasure => { const b = Array.from({ length: 15 }, () => -30 + (rnd() - 0.5) * 6); return { l: b, r: b.slice(), pl: -6, pr: -6 }; };
+  /** Run 3 s at 30 fps; returns band 5's mean |step| and its biggest single step (a re-rise after a collapse), in segments. */
+  const run = (feed: (now: number) => void, pick: (now: number) => BandsMeasure | null, calm = false) => {
+    const st = hifiInit(); let prev = NaN, sum = 0, n = 0, worst = 0;
+    for (let now = 0; now <= 3000; now += 33) {
+      feed(now);
+      const m = pick(now);
+      hifiStep(st, m ? [m.l, m.r] : null, m ? [m.pl, m.pr] : null, now, calm);
+      const lit = saLit(st.lvl[0][5]);
+      if (now > 500 && Number.isFinite(prev)) { const d = lit - prev; sum += Math.abs(d); n++; worst = Math.max(worst, Math.abs(d)); }
+      prev = lit;
+    }
+    return { mean: sum / n, drop: worst };
+  };
+  // BEFORE: one measure per 200 ms chunk (native measured once per buffer), latest-wins, a frame without one = silence
+  let latest: BandsMeasure | null = null, nextChunk = 0;
+  const before = run((now) => { if (now >= nextChunk) { latest = meas(); nextChunk += 200; } },
+                     () => { const m = latest; latest = null; return m; });
+  // AFTER: six measures per chunk with their place in it (t), paced
+  const p = paceInit(); nextChunk = 0;
+  const after = run((now) => { if (now >= nextChunk) { for (let k = 1; k <= 6; k++) paceIn(p, meas(), k * 33.3, now); nextChunk += 200; } },
+                    (now) => paceOut(p, now));
+  // REFERENCE: a VibeServer's steady stream, one measure every 33 ms
+  const steady = run(() => {}, () => meas());
+  console.log(`   bars, mean |step| / biggest step (segments): before ${before.mean.toFixed(2)} / ${before.drop}, after ${after.mean.toFixed(2)} / ${after.drop}, steady ${steady.mean.toFixed(2)} / ${steady.drop}`);
+  ok('fmdx: before = the bars collapse between chunks and snap back (the bug, reproduced)', before.drop >= 6);
+  ok('fmdx: after = no collapse — biggest step no worse than a steady stream + 1', after.drop <= steady.drop + 1);
+  ok('fmdx: after = movement like a steady stream', after.mean <= steady.mean * 1.5 + 0.2);
+  // an older native build (no t): still no collapse — held, not dropped
+  const p2 = paceInit(); nextChunk = 0;
+  const oldNative = run((now) => { if (now >= nextChunk) { paceIn(p2, meas(), undefined, now); nextChunk += 100; } }, (now) => paceOut(p2, now));
+  ok('fmdx: an older native build (no t, 10 a second) is held, not dropped', oldNative.drop <= steady.drop + 1);
+  // the audio stops: the hold ends and the bars fall
+  const p3 = paceInit(); paceIn(p3, meas(), 0, 0);
+  ok('pace: a measure is held while fresh', paceOut(p3, 0) !== null && paceOut(p3, PACE_HOLD_MS - 10) !== null);
+  ok('pace: then released (silence falls)', paceOut(p3, PACE_HOLD_MS + 50) === null);
+  // a backlog never shows late
+  const p4 = paceInit(); for (let k = 0; k < 100; k++) paceIn(p4, meas(), 0, 0);
+  ok('pace: a backlog is capped', p4.q.length <= 602);
+  // CALM (Motion Effects off): smaller steps still
+  const p5 = paceInit(); nextChunk = 0;
+  const calm = run((now) => { if (now >= nextChunk) { for (let k = 1; k <= 6; k++) paceIn(p5, meas(), k * 33.3, now); nextChunk += 200; } },
+                   (now) => paceOut(p5, now), true);
+  console.log(`   calm: mean |step| ${calm.mean.toFixed(2)} / biggest step ${calm.drop}`);
+  ok('calm: steps smaller than the normal ballistics', calm.mean < after.mean && calm.drop <= after.drop);
+  const sc = hifiInit(); const loud = Array(15).fill(SA_TOP);
+  hifiStep(sc, [loud, loud], [0, 0], 1000, true); hifiStep(sc, [loud, loud], [0, 0], 1033, true);
+  ok('calm: a rise is eased, not a jump', sc.lvl[0][3] < SA_TOP && sc.lvl[0][3] > SA_FLOOR);
 }
 
 console.log(`${passes} passed, ${fails} failed`);

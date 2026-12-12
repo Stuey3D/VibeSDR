@@ -1341,10 +1341,22 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       if !on { self.anaPos = 0; self.anaSince = 0; self.anaPkL = 0; self.anaPkR = 0 }
     }
   }
+  /* ★★ 12-12 ONE MEASURE PER 1/30 s OF AUDIO, wherever it falls in the buffer (Stuart: "the spectrum analysers flicker far
+   *  too much on FM-DX servers"). This used to measure at most ONCE per delivered buffer and then zero the count: fine for a
+   *  VibeServer's 20 ms Opus frames, but an FM-DX server's MP3 lands in ~200 ms chunks — one measure per chunk, ~5 a second,
+   *  and JS read the frames between as silence (the bars fell and snapped back five times a second). Now each 1/30 s gets its
+   *  own measure, taken at its sample, with `t` = ms into this buffer so JS shows it when that audio plays (hifiAnalyser.ts
+   *  paceIn). Same ~30 measures a second as before on a steady stream — no more FFTs; a huge buffer (a stall's catch-up) is
+   *  capped at its last 12. */
   private func anaFeed(_ buf: AVAudioPCMBuffer) {
     guard let ch = buf.floatChannelData else { return }
     let n = Int(buf.frameLength), sr = buf.format.sampleRate
     let l = ch[0], r = buf.format.channelCount > 1 ? ch[1] : ch[0]
+    let every = max(1, Int(sr / 30))
+    if anaSince >= every { anaSince = every - 1 }   // a rate change: never a burst of measures for nothing
+    let skip = max(0, (anaSince + n) / every - 12)   // measures in this buffer past the cap: the oldest are not taken
+    var k = 0
+    let db = { (p: Float) -> Double in p > 0 ? Double(20 * log10(p)) : -200 }
     for i in 0..<n {
       let a = l[i], b = r[i]
       anaL[anaPos] = a; anaR[anaPos] = b
@@ -1352,16 +1364,16 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       let aa = abs(a), bb = abs(b)
       if aa > anaPkL { anaPkL = aa }
       if bb > anaPkR { anaPkR = bb }
+      anaSince += 1
+      guard anaSince >= every else { continue }
+      anaSince = 0
+      k += 1
+      if k <= skip { continue }   // (its peak carries into the next)
+      let lb = anaBands(anaL, sr), rb = anaBands(anaR, sr)
+      let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR), "t": Double(i + 1) * 1000 / sr]
+      anaPkL = 0; anaPkR = 0
+      DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
     }
-    anaSince += n
-    let every = Int(sr / 30)
-    guard anaSince >= every else { return }
-    anaSince = 0
-    let lb = anaBands(anaL, sr), rb = anaBands(anaR, sr)
-    let db = { (p: Float) -> Double in p > 0 ? Double(20 * log10(p)) : -200 }
-    let body: [String: Any] = ["l": lb, "r": rb, "pl": db(anaPkL), "pr": db(anaPkR)]
-    anaPkL = 0; anaPkR = 0
-    DispatchQueue.main.async { [weak self] in self?.sendEvent(withName: "VibeAudioBands", body: body) }
   }
   /* ★★ 12-12 STEREO, MEASURED (Stuart: "stereo icon missing in the app" — Horizon 104.7 on the VibeServer TEF, the web's
    *  rings lit, the app's dark). The web lights the deck's stereo rings from the AUDIO as well as the receiver's pilot flag

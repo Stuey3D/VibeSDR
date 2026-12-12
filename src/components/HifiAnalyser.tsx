@@ -4,7 +4,9 @@ import { Canvas, Picture, Skia, createPicture, matchFont, type SkPicture } from 
 import { useSharedValue } from 'react-native-reanimated';
 import {
   SA_BANDS, SA_LABELS, SA_SEGS, LV_SEGS, LV_FLOOR, LV_TOP, hifiInit, hifiStep, saLit, saCap, lvLit, lvCap, segRgb, capRgb,
+  paceInit, paceIn, paceOut,
 } from '../utils/hifiAnalyser';
+import { useMotionEffects } from '../contexts/FaceplateContext';
 
 /**
  * HifiAnalyser — ★★ 12-10 THE TEF SCREEN'S HI-FI SPECTRUM ANALYSER + L/R METERS on the app (the web's tefUi drawSa, rule for rule —
@@ -21,7 +23,7 @@ interface Props {
   /** the dial's ink 'r,g,b' (labels; segments without a palette) */
   ink: string;
 }
-type Bands = { l?: number[]; r?: number[]; pl?: number; pr?: number };
+type Bands = { l?: number[]; r?: number[]; pl?: number; pr?: number; t?: number };
 
 const EMPTY_PIC: SkPicture = createPicture(() => {});
 const FONT = matchFont({ fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), fontSize: 10, fontWeight: '600' });
@@ -32,17 +34,21 @@ export default function HifiAnalyser({ height, lut, ink }: Props) {
    *  — its SkPicture converter's message) and took the whole TEF screen down on iOS build 615. Start with an empty one. */
   const pic = useSharedValue<SkPicture>(EMPTY_PIC);
   const st = useRef(hifiInit());
-  const latest = useRef<Bands | null>(null);
+  const pacer = useRef(paceInit());
   const live = useRef({ w: 0, h: height, lut, ink });
   live.current = { w, h: height, lut, ink };
   const inkRgb = useMemo(() => ink.split(',').map((x) => Number(x) || 0) as [number, number, number], [ink]);
   const inkRef = useRef(inkRgb); inkRef.current = inkRgb;
+  const calmRef = useRef(false); calmRef.current = !useMotionEffects();   // ★★ 12-12 Motion Effects off = calm bars
 
   useEffect(() => {
     const mod = NativeModules.VibePowerModule as { setAudioAnalyser?: (on: boolean) => void } | undefined;
     if (!mod?.setAudioAnalyser) return;
     const em = new NativeEventEmitter(NativeModules.VibePowerModule);
-    const sub = em.addListener('VibeAudioBands', (b: Bands) => { latest.current = b; });
+    // ★★ 12-12 paced, not latest-wins: each measure drawn at its place in the audio, one a frame (hifiAnalyser.ts paceIn)
+    const sub = em.addListener('VibeAudioBands', (b: Bands) => {
+      if (b?.l && b?.r) paceIn(pacer.current, { l: b.l, r: b.r, pl: b.pl ?? -200, pr: b.pr ?? -200 }, b.t, Date.now());
+    });
     const set = (on: boolean) => mod.setAudioAnalyser!(on);
     set(AppState.currentState === 'active');
     const app = AppState.addEventListener('change', (s) => set(s === 'active'));
@@ -50,9 +56,9 @@ export default function HifiAnalyser({ height, lut, ink }: Props) {
     const t = setInterval(() => {
       const { w: W, h: H, lut: L } = live.current;
       if (!W || AppState.currentState !== 'active') return;
-      const b = latest.current; latest.current = null;
-      const bands: [number[], number[]] | null = b?.l && b?.r ? [b.l, b.r] : null;
-      hifiStep(st.current, bands, bands ? [b!.pl ?? -200, b!.pr ?? -200] : null, Date.now());
+      const now = Date.now();
+      const m = paceOut(pacer.current, now);
+      hifiStep(st.current, m ? [m.l, m.r] : null, m ? [m.pl, m.pr] : null, now, calmRef.current);
       pic.value = draw(st.current, W, H, L, inkRef.current);
     }, 33);
     return () => { clearInterval(t); sub.remove(); app.remove(); set(false); };

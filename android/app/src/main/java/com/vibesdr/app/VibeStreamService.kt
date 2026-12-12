@@ -275,11 +275,12 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     }
     /** ★★ 12-10 NR on an FM-DX server's MP3 audio — the MP3 thread's only (VibeFmdxNr.kt). */
     /** ★★ 12-10 the TEF / FM-DX screen's hi-fi analyser (VibeAudioAnalyser.kt) — fed what the listener hears. */
-    private val analyser = VibeAudioAnalyser({ l, r, pl, pr ->
+    private val analyser = VibeAudioAnalyser({ l, r, pl, pr, t ->
         emitEvent("VibeAudioBands") {
             val la = com.facebook.react.bridge.Arguments.createArray(); l.forEach { v -> la.pushDouble(v) }
             val ra = com.facebook.react.bridge.Arguments.createArray(); r.forEach { v -> ra.pushDouble(v) }
             it.putArray("l", la); it.putArray("r", ra); it.putDouble("pl", pl); it.putDouble("pr", pr)
+            it.putDouble("t", t)   // ★★ 12-12 ms into the buffer it was measured in (JS paces: hifiAnalyser.ts paceIn)
         }
     }, { sd -> emitEvent("VibeAudioSide") { it.putDouble("sd", sd) } })   // ★★ 12-12 measured stereo (the TEF screen)
     private val fmdxNr = VibeFmdxNr { live -> emitEvent("VibeFmdxNrState") { it.putDouble("live", live.toDouble()) } }
