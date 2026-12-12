@@ -5704,7 +5704,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <!-- ★★ 12-12 DAB AUDIO ARRIVES FINISHED (Stuart: "NR75 is active on a digital signal"): a DAB service is decoded by the
        server (MP2) or the browser (DAB+ AAC) and played as it came — no NR, NB, notch or electric notch acts on it, so on
        DAB this section is hidden (body.dabAudio, set by main.ts beside the status badges) and this note says why. -->
-  <div class="sqlNote dabNoiseNote">DAB is digital: the audio arrives finished, so noise reduction, the blanker and the notches don&rsquo;t apply.</div>
+  <div class="sqlNote dabNoiseNote"><span id="digiNoiseMode">DAB</span> is digital: the audio arrives finished, so noise reduction, the blanker and the notches don&rsquo;t apply.</div>
   <div class="mrow dspNoise">
     <label for="nr">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoA" hidden>VFO A</span></label>
     <span class="nrWrap" id="nrWrap"><input type="range" id="nr" min="0" max="100" value="0"></span>

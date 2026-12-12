@@ -3100,10 +3100,10 @@ export class SpectrumClient {
   setNr(on: boolean, strength: number, auto?: boolean) {
     if (auto !== undefined) this.nrAutoLast = auto;
     this.lastNr = { on, strength, auto };
-    this._send(nrMsg(on, strength, auto, this.nrAt));
+    this._send(nrMsg(on && !this.digital, strength, auto, this.nrAt));
     this.onNrSent?.(this.nrWantNow());
   }
-  setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on, this.nrAt)); this.onNrSent?.(this.nrWantNow()); }
+  setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on && !this.digital, this.nrAt)); this.onNrSent?.(this.nrWantNow()); }
   /** ★★ b101 the WHISTLE NOTCH (the server's vibedsp/het_notch.h) — what AUTO NOTCH switches in the AM family. */
   setHetNotch(on: boolean) { this._send({ type: 'hetnotch', on }); }
   /** ★★ b101 ELECTRIC NOTCH (the server's vibedsp/mains_notch.h) — this listener's; hz omitted = keep the grid it has. */
@@ -3111,7 +3111,7 @@ export class SpectrumClient {
    *  server then runs none. Elsewhere the server ignores `at` and runs it as before. */
   setMainsNotch(on: boolean, hz?: 50 | 60) {
     this.lastMains = on; if (hz) this.mainsHzNow = hz;
-    const m: Record<string, unknown> = { type: 'mainsnotch', on, at: this.nrAt ?? 'server' };
+    const m: Record<string, unknown> = { type: 'mainsnotch', on: on && !this.digital, at: this.nrAt ?? 'server' };
     if (hz) m.hz = hz;
     this._send(m);
     this.onNrSent?.(this.nrWantNow());
@@ -3136,16 +3136,31 @@ export class SpectrumClient {
   private nrAutoLast = false;
   /** The listener's NR choice as sent — the audio player's own engine follows it (AudioPlayer.setClientNr). */
   onNrSent?: (w: ClientNrWant) => void;
+  /* ★★★ 12-12 NO NR ON ANY DIGITAL MODE (Stuart: "NR should not be active on any digital mode no DAB DRM FREEDV etc"). DAB,
+   *  DRM, FreeDV, M17 and DV arrive as DECODED audio — finished; NR, the auto notch, the electric notch and the hiss shelf
+   *  only colour it. While one plays, every one of them is sent OFF — to the server (its per-listener streams) and to this
+   *  page's own engine — and the listener's own settings are KEPT (last*), so leaving the mode puts them straight back. */
+  private digital = false;
+  setDigitalAudio(on: boolean) {
+    if (on === this.digital) return;
+    this.digital = on;
+    const at = this.nrAt;
+    if (this.lastNr) this._send(nrMsg(this.lastNr.on && !on, this.lastNr.strength, this.lastNr.auto, at));
+    if (this.lastNotch !== null) this._send(notchMsg(this.lastNotch && !on, at));
+    if (this.lastMains !== null) this._send({ type: 'mainsnotch', on: this.lastMains && !on, at: at ?? 'server' });
+    this.onNrSent?.(this.nrWantNow());
+  }
   nrWantNow(): ClientNrWant {
+    if (this.digital) return { nr: false, strength: this.lastNr?.strength ?? 0.5, auto: this.nrAutoLast, notch: false, hiss: false, mains: false, mainsHz: this.mainsHzNow };
     return { nr: !!this.lastNr?.on, strength: this.lastNr?.strength ?? 0.5, auto: this.nrAutoLast, notch: !!this.lastNotch,
              hiss: true, mains: !!this.lastMains, mainsHz: this.mainsHzNow };   // ★★ b101 AGC NEW is the AGC — the hiss shelf always applies (the OLD / NEW row retired 12-05)
   }
   setNrAt(at: 'client' | 'server') {
     if (at === this.nrAt) return;
     this.nrAt = at;
-    if (this.lastNr) this._send(nrMsg(this.lastNr.on, this.lastNr.strength, this.lastNr.auto, at));
-    if (this.lastNotch !== null) this._send(notchMsg(this.lastNotch, at));
-    if (this.lastMains !== null) this._send({ type: 'mainsnotch', on: this.lastMains, at });   // ★★★ b103
+    if (this.lastNr) this._send(nrMsg(this.lastNr.on && !this.digital, this.lastNr.strength, this.lastNr.auto, at));
+    if (this.lastNotch !== null) this._send(notchMsg(this.lastNotch && !this.digital, at));
+    if (this.lastMains !== null) this._send({ type: 'mainsnotch', on: this.lastMains && !this.digital, at });   // ★★★ b103
   }
   /** tau in seconds: 0 = off, 50e-6 or 75e-6. */
   setDeemph(tau: number) { this._send({ type: 'deemph', tau }); }

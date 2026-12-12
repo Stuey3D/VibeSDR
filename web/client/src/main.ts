@@ -5757,6 +5757,7 @@ function syncTunedLabel() {
 }
 
 function updateVts() {
+  syncDigitalAudio();   // ★★★ 12-12 no NR on a digital mode — see the function
   queueTunedLabel();
   expireRdsIfRetuned();
   clearNavtexIfRetuned();   // ★ every tune lands here — NAVTEX clears at once, not only when the next character arrives
@@ -7517,6 +7518,17 @@ function updateLink() {
   el.className = `q${linkQ}`;
 }
 
+/** ★★★ 12-12 the digital modes' audio arrives finished (DAB, DRM, FreeDV, M17, DV): their name, or '' — and while one
+ *  plays, NR / notch / electric notch held OFF (spectrum.ts setDigitalAudio), the FM engine told it is not FM, the panel's
+ *  NOISE section swapped for its note. Cheap and idempotent: called wherever the mode can have changed. */
+function syncDigitalAudio(): string {
+  const digiMode = dabOn ? 'DAB' : ({ drm: 'DRM', freedv: 'FreeDV', m17: 'M17', dvsig: 'Digital voice' } as Record<string, string>)[spec?.mode ?? ''] ?? '';
+  document.body.classList.toggle('dabAudio', !!digiMode);
+  { const nn = document.getElementById('digiNoiseMode'); if (nn && digiMode) nn.textContent = digiMode; }
+  if (digiMode) audio?.setWfmStereo(false);
+  spec?.setDigitalAudio(!!digiMode);
+  return digiMode;
+}
 function updateStatus() {
   updateLink();
 
@@ -7595,10 +7607,12 @@ function updateStatus() {
    *  not-DAB branch below, so a listener who came to DAB from broadcast FM kept the engine's `wfm` want — and G (the FM
    *  NR, clientNrPlan's wfmTwo) ran on the DAB programme. Told here, every pass, before either branch. (The server side stays as
    *  it is — test-dab-agc-guard keeps the shim's DAB path untouched; with wfm off the plan is `none` for DAB's flags 0.) */
-  document.body.classList.toggle('dabAudio', dabOn);
-  if (dabOn) audio?.setWfmStereo(false);
+  // ★★★ 12-12 …and EVERY digital mode (Stuart: "NR should not be active on any digital mode no DAB DRM FREEDV etc") —
+  //     spectrum.ts setDigitalAudio sends NR / notch / electric notch OFF while one plays, keeping the listener's choices.
+  //     syncDigitalAudio() also runs on every mode change (setMode) and station-line pass (updateVts), not only here.
+  const digiMode = syncDigitalAudio();
   const tagEl = $('dspTags');
-  if (tagEl && dabOn) tagEl.innerHTML = '';
+  if (tagEl && digiMode) tagEl.innerHTML = '';
   else if (tagEl) {
     /* ★★★ THE BLANKER'S IDS ARE `nbBtn` AND `nbxBtn`, NOT `nb`/`nbx` — SO NB NEVER SHOWED.
      *  ★★ AND FIXING THAT WAS NOT THE WHOLE FIX. See the nbOn line below: the ids were wrong AND
@@ -22922,6 +22936,7 @@ function setMode(m: SDRMode, send: boolean, keepPassband = false) {
       spec.bandwidthLow = bw[0]; spec.bandwidthHigh = bw[1];
     }
   }
+  syncDigitalAudio();   // ★★★ 12-12 no NR on a digital mode
   // ★ The card's own readout (#mMode) is the only one; it is refreshed by mobile.ts's poll.
   if (m !== 'wfm') {
     rdsStereo = false;
