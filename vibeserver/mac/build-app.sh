@@ -291,6 +291,13 @@ swiftc \
 #     symptom was an .app that answered --list-radios. (Caught 2026-08-10, immediately.)
 cp "$BUILD/vibeserver" "$APP/Contents/MacOS/vibeserver-engine"
 
+# ★★★ 12-12 RUN AS A SERVICE (service-launcher.c): the LaunchDaemon's program beside the engine (so the notarise script
+#     signs it with the rest of MacOS/), and its plist where SMAppService.daemon looks — Contents/Library/LaunchDaemons.
+clang -std=c11 -Wall -O2 -mmacosx-version-min="$MACOS_MIN" -arch arm64 -o "$APP/Contents/MacOS/vibeserver-service" \
+  "$MAC/service-launcher.c" -framework IOKit -framework CoreFoundation || { echo "!! the service launcher did not build"; exit 1; }
+mkdir -p "$APP/Contents/Library/LaunchDaemons"
+cp "$MAC/com.stuey3d.vibeserver.service.plist" "$APP/Contents/Library/LaunchDaemons/"
+
 # ★★★ THE RSP DRIVER (OpenRSP) — see the build step above and docs/OPENRSP-BUNDLE-PLAN.md §5.2.
 #  ★ The service in MacOS/ (the notarise script signs every executable there by enumeration), the library in
 #    Frameworks/ (sdrplay_source.cpp accepts it only from there), the firmware in Resources/ (non-code files must

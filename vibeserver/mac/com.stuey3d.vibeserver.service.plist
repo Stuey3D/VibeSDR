@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ★★★ VibeServer as a service (service-launcher.c): started at BOOT, before any login, restarted if it stops.
+     Registered by the app's "Run as a service" switch (SMAppService.daemon); copied into
+     Contents/Library/LaunchDaemons by build-app.sh. ProcessType Interactive: a receiver is not background work
+     (the app's own engine gets the same from holdServingActivity). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>                      <string>com.stuey3d.vibeserver.service</string>
+  <key>BundleProgram</key>              <string>Contents/MacOS/vibeserver-service</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>com.stuey3d.vibeserver</string></array>
+  <key>RunAtLoad</key>                  <true/>
+  <key>KeepAlive</key>                  <true/>
+  <key>ThrottleInterval</key>           <integer>10</integer>
+  <key>ProcessType</key>                <string>Interactive</string>
+  <key>ExitTimeOut</key>                <integer>10</integer>
+</dict>
+</plist>

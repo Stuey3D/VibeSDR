@@ -486,6 +486,93 @@ final class Server: ObservableObject {
      * With "start serving when VibeServer opens" (above), the pair means a rebooted Mac is back on
      * the air before anyone touches it — which is the whole point for a machine left serving.
      */
+    /* ★★★ 12-12 RUN AS A SERVICE (Stuart 12-08: "all I am is one macOS update Welcome Screen away from a stuck server and
+     *  crawling under a desk"). A LaunchDaemon (com.stuey3d.vibeserver.service.plist → service-launcher.c) starts the engine
+     *  at BOOT, before anyone logs in, as the user who switched it on, with this same config, and restarts it if it stops.
+     *  SEPARATE from "Open VibeServer at login", which is unchanged; both may be on. While it is on the app never starts an
+     *  engine of its own — it ATTACHES (attachToService: advertising, the listener count) and refuses Stop.
+     *  The marker file (run-as-service) tells the launcher whose engine to run; written before registering, removed after. */
+    static let serviceDaemon = SMAppService.daemon(plistName: "com.stuey3d.vibeserver.service.plist")
+    static var serviceMarker: URL { FullMode.configDirectory.appendingPathComponent("run-as-service") }
+    @Published var serviceError: String?
+    /** On as far as the switch goes: registered (enabled, or waiting for the owner to allow it in System Settings). */
+    var runAsService: Bool {
+        let st = Self.serviceDaemon.status
+        return st == .enabled || st == .requiresApproval
+    }
+    /** The service owns the engine right now: registered, allowed and ours (the marker is in this user's folder). */
+    var serviceActive: Bool {
+        Self.serviceDaemon.status == .enabled && FileManager.default.fileExists(atPath: Self.serviceMarker.path)
+    }
+    func setRunAsService(_ on: Bool) {
+        serviceError = nil
+        if on {
+            guard fullMode else {
+                serviceError = "Run as a service is for VibeServer Full \u{2014} choose Full first."
+                objectWillChange.send(); return
+            }
+            guard FullMode.configHasAdminPass else {
+                serviceError = "Start VibeServer Full once with an admin password first \u{2014} the service serves that setup."
+                objectWillChange.send(); return
+            }
+            let wasRunning = running
+            if running { stop() }   // ★ the app's own engine lets go of the radio and the port first
+            do {
+                try FileManager.default.createDirectory(at: FullMode.configDirectory, withIntermediateDirectories: true)
+                try ("updateDir=" + AppUpdater.shared.dir.path + "\n").write(to: Self.serviceMarker, atomically: true, encoding: .utf8)
+                try Self.serviceDaemon.register()
+            } catch {
+                try? FileManager.default.removeItem(at: Self.serviceMarker)
+                serviceError = "macOS refused: \(error.localizedDescription). Move VibeServer to your Applications folder and try again."
+                if wasRunning { start() }
+                objectWillChange.send(); return
+            }
+            if Self.serviceDaemon.status == .requiresApproval {
+                serviceError = "One step left: in System Settings \u{25B8} General \u{25B8} Login Items, turn VibeServer ON under "
+                             + "\u{201C}Allow in the Background\u{201D}. The service starts as soon as it is allowed."
+                SMAppService.openSystemSettingsLoginItems()
+            }
+            // ★ attach once the service's front door is listening
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, self.serviceActive, !self.running else { return }
+                self.start()
+            }
+        } else {
+            if running { detachFromService() }
+            do { try Self.serviceDaemon.unregister() } catch {
+                serviceError = "macOS refused: \(error.localizedDescription)"
+            }
+            try? FileManager.default.removeItem(at: Self.serviceMarker)
+            // ★ the app serves again itself (as before the switch) once the service's engine has let go of the radio
+            if autoStart && modeChosen {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    guard let self, !self.running else { return }
+                    self.start()
+                }
+            }
+        }
+        objectWillChange.send()
+        onChange?()
+    }
+    /** The service's engine is serving: show it as ours (advertise it, count its listeners) without starting another. */
+    private func attachToService() {
+        lastError = nil
+        running = true
+        port = wantedPort > 0 ? wantedPort : 48000
+        fullListeners = 0
+        startAdvertising()
+        startFullPolling()
+        onChange?()
+    }
+    private func detachFromService() {
+        stopAdvertising()
+        timer?.invalidate(); timer = nil
+        running = false
+        port = 0
+        fullListeners = 0
+        onChange?()
+    }
+
     var openAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }
         set {
@@ -844,6 +931,8 @@ final class Server: ObservableObject {
 
     private func startFull(showSetup: Bool = false) {
         lastError = nil
+        // ★★★ 12-12 the service runs the engine: attach, never start a second one (it would fight for the radio and port)
+        if serviceActive { attachToService(); return }
         // ★★ b101 THE FIRST FULL START GOES STRAIGHT ON TO THE BROWSER: no config file yet = nothing set up yet, and the
         //    rest of the setup is on that page ("enter an admin password here then click to open browser and continue
         //    setup in browser"). Every later start (the app opening at login) stays quiet.
@@ -941,6 +1030,13 @@ final class Server: ObservableObject {
     }
 
     private func stopFull() {
+        // ★★★ 12-12 a service keeps serving whatever the app does — stopping is the switch's job
+        if frontDoor == nil && serviceActive {
+            lastError = "VibeServer is running as a service, so it keeps serving. Turn off \u{201C}Run as a service\u{201D} "
+                      + "in Settings \u{25B8} Startup to stop it."
+            onChange?()
+            return
+        }
         stopAdvertising()
         if let p = frontDoor, p.isRunning {
             p.terminate()                       // SIGTERM: the front door reaps its radios on exit
@@ -1476,10 +1572,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self else { return }
                 self.server.refreshDevices()   // ★ Server() first counted in init, before the driver was up
-                if self.server.modeChosen && autoStart && self.server.deviceCount > 0 { self.server.start() }
+                if self.server.modeChosen && (self.server.serviceActive || (autoStart && self.server.deviceCount > 0)) { self.server.start() }
                 self.render()
             }
-        } else if server.modeChosen && autoStart && server.deviceCount > 0 { server.start() }
+        } else if server.modeChosen && (server.serviceActive || (autoStart && server.deviceCount > 0)) { server.start() }   // ★ 12-12 a service: attach
         // ★★ b101 A FRESH INSTALL OPENS ON THE CHOICE — a menu-bar icon alone gives a new owner nothing to read, and the
         //    first question (Simple or Full) is asked in the window. Nothing starts until they have answered it.
         if !server.modeChosen { openSettings() }
@@ -1871,6 +1967,22 @@ struct SettingsView: View {
             Text("Both on = a rebooted Mac is serving again before anyone touches it.")
                 .font(.caption).foregroundStyle(.secondary)
             if let err = server.loginItemError {
+                Text(err).font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // ★★★ 12-12 RUN AS A SERVICE — see Server.setRunAsService
+            Toggle("Run as a service", isOn: Binding(
+                get: { server.runAsService },
+                set: { server.setRunAsService($0) }))
+                .disabled(!server.fullMode && !server.runAsService)
+            Text("For a Mac given over to VibeServer: the server starts when the Mac starts, before anyone logs in \u{2014} "
+                 + "so a macOS update\u{2019}s welcome screen cannot keep it off the air \u{2014} and restarts by itself if "
+                 + "it ever stops. While it serves the Mac does not sleep, lid closed included (no Amphetamine needed); turning it off lets "
+                 + "the Mac sleep again. Closing this app no longer stops serving. Only helps with FileVault OFF: with FileVault on, "
+                 + "the disk stays locked until someone logs in. VibeServer Full only; SDRplay radios need the app open.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let err = server.serviceError {
                 Text(err).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
