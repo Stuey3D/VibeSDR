@@ -52,6 +52,7 @@ const rewritten = [
   /^\s*if \(!remembered && g_vibeAgcRtlOn\.load\(std::memory_order_relaxed\)\)$/,
   /^\s*if \(complete && labelled && fibAt >= 0 && !g_dab\.ensembleLabel\(\)\.empty\(\)\) break;$/,
   /^\s*if \(labelled && fibAt >= 0 && t - lastChange > kDxQuietS && t > 6\.0\) break;$/,
+  /^\s*\|\| pendingTunerBw >= 0; \}\);$/,   // ★★ 12-12 the writer's wake, + `|| pendingVga` (§5)
 ];
 const badRem = netRem.filter((l) => l.trim() && !rewritten.some((re) => re.test(l)));
 ok(badRem.length === 0, `the previous path loses nothing but the ${rewritten.length} rewritten lines${badRem.length ? '\n        ' + badRem.slice(0, 6).map((l) => l.trim().slice(0, 140)).join('\n        ') : ''}`);
@@ -71,7 +72,15 @@ const allowAdd = [
   /^\s*if \(complete && labelled && fibAt >= 0 && !g_dab\.ensembleLabel\(\)\.empty\(\) && !climbWait\) break;$/,
   /^\s*if \(labelled && fibAt >= 0 && t - lastChange > kDxQuietS && t > 6\.0 && !climbWait\) break;$/,
 ];
-const badAdd = netAdd.filter((l) => !allowAdd.some((re) => re.test(l)));
+/* ★★ 12-12 §5 THE VGA BELOW 0 dB (Stuart 12-12: "if we can reduce the overload then that would be good"): its code sits between
+ *  VGA-BEGIN / VGA-END markers in the shim and is checked in §5 below; outside them only the writer's three lines. */
+const shimSrc = fs.readFileSync(path.join(root, C, 'local_sdr_shim.cpp'), 'utf8');
+const vgaLines = new Set();
+for (const m of shimSrc.matchAll(/\/\* VGA-BEGIN[^\n]*\*\/\n([\s\S]*?)\n\/\* VGA-END \*\//g)) for (const l of m[1].split('\n')) vgaLines.add(l);
+allowAdd.push(/^\/\* VGA-(BEGIN|END)/, /^\s*\|\| pendingTunerBw >= 0 \|\| pendingVga; \}\);$/,
+  /^\s*const bool vg = pendingVga; pendingVga = false;$/,
+  /^\s*if \(gn >= 0 \|\| vg\) \{ std::lock_guard<std::recursive_mutex> dlk\(devMtx\); rtlVgaSyncLocked_\(\); \}$/);
+const badAdd = netAdd.filter((l) => !vgaLines.has(l) && !allowAdd.some((re) => re.test(l)));
 ok(badAdd.length === 0, `every line it adds is a hook, the include, the capability flag or the scan / DX wiring${badAdd.length ? '\n        ' + badAdd.slice(0, 8).map((l) => l.trim().slice(0, 140)).join('\n        ') : ''}`);
 const shim = fs.readFileSync(path.join(root, C, 'local_sdr_shim.cpp'), 'utf8');
 // ★ the previous path's code is still there, behind the test
@@ -142,6 +151,19 @@ ok(!/dabTightIf|agcStyleBurst|agcBurstListen|agcExpRow/.test(page), 'Setup has n
 const web = fs.readFileSync(path.join(root, 'web/client/src/main.ts'), 'utf8') + fs.readFileSync(path.join(root, 'web/client/index.html'), 'utf8');
 ok(!/agcExp|AgcExp|EXP AGC/.test(web) && /row\('AGC', escapeHtml\(dabAgcSignalText\(dabAgcRd\)\)\)/.test(web), 'web: no EXP AGC button or ADMIN key; the SIGNAL pane\'s "AGC" row');
 ok(!/'agcExp'/.test(fs.readFileSync(path.join(root, 'src/utils/ownerOnly.ts'), 'utf8')), 'no ownerOnly key agcExp');
+
+console.log('── 5. 12-12 the VGA below 0 dB: off unless asked for, DAB only, a no-op in the normal case ──');
+{
+  const v = shimSrc.match(/void rtlVgaSyncLocked_\(\) \{([\s\S]*?)\n    \}/);
+  const cap = shimSrc.match(/bool rtlVgaCapable\(\) const \{([\s\S]*?)\n    \}/);
+  ok(!!cap && /getenv\("VIBE_DAB_VGA"\)/.test(cap[1]) && /ty == 5 \|\| ty == 6/.test(cap[1]) && /useTcp\(\)/.test(cap[1]),
+     'offered only with VIBE_DAB_VGA=1, on a USB R820T / R828D');
+  ok(!!v && /if \(!g_dabMode\.load\(std::memory_order_relaxed\)\) want = 8;/.test(v[1]), 'anything but DAB gets librtlsdr\'s own VGA');
+  ok(!!v && /if \(want == 8 && rtlVgaChip_ == 8\) return;/.test(v[1]), 'the normal case writes nothing at all');
+  const agc = fs.readFileSync(path.join(root, C, 'vibe_dab_agc_impl.inc'), 'utf8');
+  ok(/dabStdGains_\.size\(\) > 1 && dabStdGains_\.front\(\) == 0 && rtlVgaCapable\(\)/.test(agc) && /queueVga\(8\);/.test(agc),
+     'the DAB AGC adds the rungs only where offered, and hands the VGA back when it lets go');
+}
 
 console.log(`test-dab-agc-guard: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

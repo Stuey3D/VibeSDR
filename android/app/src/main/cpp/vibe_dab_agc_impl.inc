@@ -17,6 +17,7 @@
 // ★ LOGS: "[DAB-AGC] <block>: …" for every step with its reason; "[DAB-AGC] minute …" and "[DAB-AGC] lock …" for comparison.
 
 std::vector<int> dabStdGains_;             ///< the radio's gain list, read when first needed
+int dabStdVgaRungs_ = 0;                   ///< ★★ 12-12 rungs below 0 dB at the front of dabStdGains_ (the tuner's VGA), 0 or 4
 
 /** An RTL-SDR (USB or rtl_tcp with gain). */
 bool dabStdRtl() const {
@@ -60,7 +61,9 @@ void dabStdWriteGain(int cur, int idx, int tgtIdx, const std::string& why) {
         g_adcPeakHoldReset.store(true, std::memory_order_relaxed);
     }
     g_agcRecord.gain(agcWallNow(), vibeagc::GainSrc::Other, from, applied, why.c_str());
-    queueHwGain(applied);
+    /* ★★ 12-12 A RUNG BELOW 0 dB is the tuner at 0 dB with its VGA lowered (rtlVgaSyncLocked_): −3.5 dB per rung, code 8 → 4 */
+    if (applied < 0) { queueVga(8 + (applied - 17) / 35); queueHwGain(0); }
+    else { queueVga(8); queueHwGain(applied); }
     const std::string m = std::string("{\"type\":\"ovl\",\"steps\":") + std::to_string(tgtIdx - idx)
                         + ",\"dir\":" + (idx < cur ? "-1" : "1") + ",\"gain\":" + std::to_string(applied) + ",\"agc\":1"
                         + ",\"digitalAgc\":" + (g_rtlDigitalAgc.load(std::memory_order_relaxed) ? "1" : "0")
@@ -125,6 +128,8 @@ void dabStdRelease(const char* why) {
                          dabStdBlockName(dabStdBlk_).c_str(), lastGainTenthDb / 10.0, why);
     dabStdOwn_ = false; dabStdNow_ = -1; dabStdFrom_ = -1; dabStd_.reset(); dabStdLostSince_ = -1; dabStdSettle_.reset();
     dabStdBusy_ = false;
+    queueVga(8);   // ★★ 12-12 the VGA back to librtlsdr's own whenever the DAB AGC lets go
+    if (lastGainTenthDb < 0) lastGainTenthDb = 0;   // ★ a VGA rung: the tuner itself is at 0 dB, which is what VibeAGC inherits
 }
 /** Is the band scan (not the DX sweep) dwelling? Then no slow climb: the tight filter, the block's own gain and the trim only. */
 bool dabStdScanDwell() const { return g_dabScanActive.load(std::memory_order_relaxed) && !dabDx_.on; }
@@ -138,7 +143,16 @@ bool dabStdGain(int target) {
                       && !g_dabWide.load(std::memory_order_relaxed) && !g_satGainOn.load(std::memory_order_relaxed);
     const int blk = g_dabChannel.load();
     if (!want) { dabStdRelease("DAB is off or the radio cannot narrow its filter"); dabStdBlk_ = blk; return false; }
-    if (dabStdGains_.size() <= 1) dabStdGains_ = LocalSdrShim::instance().getTunerGains();
+    if (dabStdGains_.size() <= 1) {
+        dabStdGains_ = LocalSdrShim::instance().getTunerGains();
+        /* ★★ 12-12 BELOW 0 dB (Stuart 12-12: 12B overloads at the dongle's lowest gain): four rungs of the tuner's VGA, −3.5 to
+         *  −14 dB, under the lowest real rung — only where rtlVgaCapable (an R82xx over USB, VIBE_DAB_VGA=1 until measured) */
+        if (dabStdGains_.size() > 1 && dabStdGains_.front() == 0 && rtlVgaCapable()) {
+            dabStdGains_.insert(dabStdGains_.begin(), { -140, -105, -70, -35 });
+            dabStdVgaRungs_ = 4;
+            LOGI("[DAB-AGC] tuner VGA rungs below 0 dB offered: -3.5, -7.0, -10.5, -14.0 dB");
+        }
+    }
     const int n = int(dabStdGains_.size());
     if (n <= 1) return false;
     int tgtIdx = 0, cur = 0, best = 1 << 30;
@@ -152,7 +166,7 @@ bool dabStdGain(int target) {
         if (blk < 0) { dabStdBlk_ = blk; return false; }
         dabStdBestLoad();
         const auto it = dabStdBest_.find(blk);
-        int j = vibedabagc::dabSafeStartIdx(n);
+        int j = dabStdVgaRungs_ + vibedabagc::dabSafeStartIdx(n - dabStdVgaRungs_);   // ★ 12-12 the same start as without the VGA rungs
         if (it != dabStdBest_.end()) { j = 0; for (int i = 0; i < n; i++) if (dabStdGains_[size_t(i)] <= it->second) j = i; }
         j = std::max(0, std::min(tgtIdx, j));
         LOGI("[DAB-AGC] %s: tuned — starting at %.1f dB (%s), held until the lock%s", dabStdBlockName(blk).c_str(),
@@ -209,10 +223,11 @@ bool dabStdGain(int target) {
     dabStdNow_ = dabStdGains_[size_t(cur)];
     const auto ph = dabStd_.phase();
     dabStdBusy_ = ph == vibedabagc::DabClimb::Phase::Base || ph == vibedabagc::DabClimb::Phase::Trial;
-    // ★★ remembered only once SETTLED: held 10 s, not cooling or on trial, peak under −8 dBFS, nothing on the rail
+    // ★★ remembered only once SETTLED: held 10 s, not cooling or on trial, peak under −8 dBFS, nothing on the rail — or at the
+    //    radio's lowest rung (12-12), where there is nowhere lower to settle
     {
         const bool steady = !dabStd_.cooling() && (ph == vibedabagc::DabClimb::Phase::Base || ph == vibedabagc::DabClimb::Phase::Done);
-        const int g = dabStdSettle_.feed(t, dabStdGains_[size_t(cur)], in.peakDbfs, in.clipPct, steady);
+        const int g = dabStdSettle_.feed(t, dabStdGains_[size_t(cur)], in.peakDbfs, in.clipPct, steady, cur == 0);   // ★★ 12-12 the floor is remembered however hot
         if (g >= 0) {
             dabStdBest_[blk] = g;
             dabStdBestSave();
