@@ -9250,7 +9250,9 @@ function notchPaint() {
 /** ★★ b102 a report that disagrees with the listener's remembered choice: say it again (paint only otherwise). */
 function noiseRestateFrom(s: { nr: boolean; nrStrength?: number; nrAuto?: boolean; notch: boolean; hetNotch?: boolean;
                                nbx?: boolean; mainsNotch?: boolean; mainsHz?: number }) {
-  if (!spec) return;
+  /* ★ 12-12 (Stuart: "no NR commands need to be sent"): on a digital mode the server reports NR / notch off because the page
+   *  holds them off — that is not a disagreement to restate (it re-sent "NR off" every 10 s on DAB). */
+  if (!spec || spec.isDigitalAudio()) return;
   const now = Date.now();
   const fresh = (id: string) => now - (recentPress.get(id) ?? 0) < 4000;   // ★ a press outranks a report already in flight
   // NR — the slider's percent and Adaptive (only where the server has Adaptive)

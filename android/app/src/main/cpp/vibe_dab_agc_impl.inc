@@ -216,7 +216,7 @@ bool dabStdGain(int target) {
     // ★★ remembered only once SETTLED: held 10 s, not cooling or on trial, peak under −8 dBFS, nothing on the rail
     {
         const bool steady = !dabStd_.cooling() && (ph == vibedabagc::DabClimb::Phase::Base || ph == vibedabagc::DabClimb::Phase::Done);
-        const int g = dabStdSettle_.feed(t, dabStdGains_[size_t(cur)], in.peakDbfs, in.clipPct, steady);   // ★★ 12-12 evening: the lowest-rung remembering (df1734a77) REVERTED — it stored 0.0 dB for 7D/11A/11D/12B and every visit then started deaf (Stuart, Pi 500: "10D is a no go", 10C MER 11 not 20)
+        const int g = dabStdSettle_.feed(t, dabStdGains_[size_t(cur)], in.peakDbfs, in.clipPct, steady, cur == 0);   // ★★ 12-12 evening: the lowest-rung remembering (df1734a77) REVERTED — it stored 0.0 dB for 7D/11A/11D/12B and every visit then started deaf (Stuart, Pi 500: "10D is a no go", 10C MER 11 not 20)
         if (g >= 0) {
             dabStdBest_[blk] = g;
             dabStdBestSave();

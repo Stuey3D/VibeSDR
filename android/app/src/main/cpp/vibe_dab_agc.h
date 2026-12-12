@@ -256,12 +256,16 @@ inline int dabSafeStartIdx(int n) { return n <= 0 ? -1 : std::min(n - 1, n * 35 
 class SettledGain {
 public:
     static constexpr double kSettleS = 10.0;
-    static constexpr double kPeakDbfs = -8.0;
+    /* ★★★ 12-12 evening (Stuart: "the gain is not being saved"): this was −8, the climb's own limit — but since the hot line
+     *  moved to −4 (DabClimb::kPreHotDbfs) a strong block HOLDS between −8 and −4 (7D −6.7, 10C −6.0), so it was never
+     *  remembered and stepped down again on every visit. Settled now = under the hot line; and at the lowest rung (nothing
+     *  lower to go to: 12B −1.9 dBFS at 0.0 dB) settled as long as nothing is on the rail. */
+    static constexpr double kPeakDbfs = DabClimb::kPreHotDbfs;
     void reset() { gain_ = -999; since_ = -1; stored_ = -999; }
     void setStored(int g) { stored_ = g; }
     /** Returns the gain (tenths) to store now, else -1. `steady`: the climb is holding or measuring (not cooling, not on trial). */
-    int feed(double t, int gainTenth, double peakDbfs, double clipPct, bool steady) {
-        const bool good = steady && peakDbfs < kPeakDbfs && clipPct <= 0;
+    int feed(double t, int gainTenth, double peakDbfs, double clipPct, bool steady, bool atFloor = false) {
+        const bool good = steady && (peakDbfs < kPeakDbfs || atFloor) && clipPct <= 0;
         if (!good || gainTenth != gain_) { gain_ = gainTenth; since_ = good ? t : -1; return -1; }
         if (since_ < 0) { since_ = t; return -1; }
         if (t - since_ >= kSettleS && gainTenth != stored_) { stored_ = gainTenth; return gainTenth; }

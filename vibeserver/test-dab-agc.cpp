@@ -223,8 +223,19 @@ int main() {
         // ★ SettledGain: only a settled gain is stored
         SettledGain g; g.reset();
         int stored = -1;
-        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 14, -4.3, 0, true); if (r >= 0) stored = r; }
-        ok(stored < 0, "11D at 1.4 dB, peak −4.3 dBFS for 30 s: never stored (hot)");
+        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 14, -3.5, 0, true); if (r >= 0) stored = r; }
+        ok(stored < 0, "11D at 1.4 dB, peak −3.5 dBFS (over the −4 hot line) for 30 s: never stored (hot)");
+        // ★ 12-12 evening: a strong block HOLDS between −8 and −4 now — that is settled, and remembered
+        { SettledGain s; s.reset(); int st = -1;
+          for (double t = 0; t < 30; t += 0.5) { const int r = s.feed(t, 14, -6.7, 0, true); if (r >= 0) st = r; }
+          ok(st == 14, "7D at 1.4 dB, peak −6.7 dBFS (held, under the hot line) for 30 s: remembered (was never — every visit stepped down again)"); }
+        // ★ …and the lowest rung is remembered even over the line: nothing lower to go to (12B −1.9 dBFS at 0.0 dB)
+        { SettledGain s; s.reset(); int st = -1;
+          for (double t = 0; t < 30; t += 0.5) { const int r = s.feed(t, 0, -1.9, 0, true, true); if (r >= 0) st = r; }
+          ok(st == 0, "12B at the lowest rung (0.0 dB), peak −1.9 dBFS, nothing on the rail: remembered");
+          SettledGain c; c.reset(); int sc = -1;
+          for (double t = 0; t < 30; t += 0.5) { const int r = c.feed(t, 0, -0.1, 0.5, true, true); if (r >= 0) sc = r; }
+          ok(sc < 0, "…but not while samples are on the rail"); }
         g.reset(); stored = -1; double at = -1;
         for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 197, -9.5, 0, true); if (r >= 0 && at < 0) { stored = r; at = t; } }
         ok(stored == 197 && at >= 10.0 && at <= 10.5, "10D at 19.7 dB, peak −9.5 dBFS: stored once it has held 10 s");

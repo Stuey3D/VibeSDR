@@ -3141,6 +3141,8 @@ export class SpectrumClient {
    *  only colour it. While one plays, every one of them is sent OFF — to the server (its per-listener streams) and to this
    *  page's own engine — and the listener's own settings are KEPT (last*), so leaving the mode puts them straight back. */
   private digital = false;
+  /** ★ 12-12 a digital mode is playing: NR / notch / mains are held off and not argued about (see noiseRestateFrom). */
+  isDigitalAudio(): boolean { return this.digital; }
   setDigitalAudio(on: boolean) {
     if (on === this.digital) return;
     this.digital = on;
