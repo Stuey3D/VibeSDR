@@ -932,8 +932,13 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // ★★★ 12-11 an SDR's two-ear FM (no kClientFx = not a TEF, no kServerNotch = not AM stereo): Adaptive follows the web's
     //     curve (clientNr.ts gSnr = 3.1 + 1.6·snr → vnr_side; VoiceNR::fmSdrFactor) — Stuart approved it by ear 12-11. A TEF's
     //     frames, mono and AM keep VoiceNR's own curve on the raw figure, as before.
-    let fmSdr = twoEars && side.flags & ClientNrSide.clientFx == 0 && side.flags & ClientNrSide.serverNotch == 0
-    vibe_voicenr_set_fm_sdr(h, fmSdr ? 1 : 0, side.snrDb)
+    // ★★★ 12-12 …AND A TEF's two ears too (Stuart: "all TEF radios to perform the same"): the web runs G on every two-ear frame
+    //     without kServerNotch, fed the figure AS IS on kClientFx (clientNr.ts gSnr = snrDb). fmSdrFactor maps g = 3.1 + 1.6·x,
+    //     so a TEF's frame hands it x = (snr − 3.1)/1.6 → g is the server's figure exactly (as the FM-DX NR, fmdxNrRun).
+    //     kAutoAside (≥ 40 dBf) already skips the NR above (doNr) and reports NR00, as the web. Mono stays VoiceNR's own.
+    let fx = side.flags & ClientNrSide.clientFx != 0
+    let fmSdr = twoEars && side.flags & ClientNrSide.serverNotch == 0
+    vibe_voicenr_set_fm_sdr(h, fmSdr ? 1 : 0, fx ? (side.snrDb - 3.1) / 1.6 : side.snrDb)
     return h
   }
   private func cnrLiveOut(_ h: UnsafeMutableRawPointer) {

@@ -155,6 +155,35 @@ const ok = (name: string, cond: boolean, extra = '') => {
   }
 }
 
+// ── ★★★ 12-12 a VIBESERVER TEF's two ears on the phone = the web's G (Stuart: "all TEF radios to perform the same") ──
+{
+  const sw = readFileSync(new URL('../ios/VibeSDR/VibePowerModule.swift', import.meta.url), 'utf8');
+  const kt = readFileSync(new URL('../android/app/src/main/java/com/vibesdr/app/VibeClientNr.kt', import.meta.url), 'utf8');
+  ok('TEF iOS: G on kClientFx two ears, figure mapped', sw.includes('let fmSdr = twoEars && side.flags & ClientNrSide.serverNotch == 0')
+     && sw.includes('fx ? (side.snrDb - 3.1) / 1.6 : side.snrDb'));
+  ok('TEF Android: same', kt.includes('setFmSdr(twoEars && (side.flags and F_SERVER_NOTCH) == 0, if (fx) (side.snrDb - 3.1f) / 1.6f else side.snrDb)'));
+  ok('TEF: aside skips the NR + NR00 on both', /!\(cnrAuto && side\.flags & ClientNrSide\.autoAside != 0\)/.test(sw) && /!\(auto && \(side\.flags and F_AUTO_ASIDE\) != 0\)/.test(kt));
+  // the app's settled level on a TEF frame (figure from the server, USN included; aside = the server's flag at >= 40 dBf)
+  const pctOf = (st: number) => (st <= 1 ? st * 80 : 80 + (st - 1) * 20);
+  const strOf = (p: number) => (p <= 80 ? p / 80 : 1 + (p - 80) / 20);
+  const app = (snr: number, sl: number, aside: boolean) => aside ? 0 : pctOf(strOf(sl) * phoneFmSdrFactor(fmdxFmSdrArg(snr), strOf(sl)));
+  const web = (snr: number, sl: number, aside: boolean) => aside ? 0 : pctOf(strOf(sl) * webTefGFactor(snr, strOf(sl)));
+  const old = (snr: number, sl: number, aside: boolean) => aside ? 0 : fmdxNrOldPct(snr, sl);
+  let worst = 0;
+  for (let snr = 0; snr <= 60; snr += 0.5) for (const sl of [25, 50, 75, 100]) worst = Math.max(worst, Math.abs(app(snr, sl, false) - web(snr, sl, false)));
+  ok('TEF: app = web at every figure 0–60 dB, sliders 25–100', worst < 1e-3, worst.toExponential(2));
+  if (process.env.FMDX_NR_TABLE) {
+    console.log('\nVibeServer TEF, two ears — server figure (dB) → settled NR (old app | app now | web)');
+    const rows: Array<[string, number, boolean]> = [['96.3 13.6 dBf USN 12 % (~14)', 14, false],
+      ['figure 10', 10, false], ['figure 18', 18, false], ['Smooth 27 dBf USN 5 %', 25.8, false], ['figure 22', 22, false],
+      ['figure 26', 26, false], ['figure 30', 30, false], ['figure 34', 34, false], ['local ≥ 40 dBf (kAutoAside)', 40, true]];
+    for (const sl of [75, 100]) for (const [nm, f, a] of rows) {
+      const r = (fn: typeof app) => `NR${String(Math.round(fn(f, sl, a))).padStart(2, '0')}`;
+      console.log(`slider ${sl}  ${nm.padEnd(30)} ${f.toFixed(1).padStart(5)}  ${r(old)} | ${r(app)} | ${r(web)}`);
+    }
+  }
+}
+
 // ── ★★★ 12-12 the programme picture: fitted to its own shape in the logo's column, right edge shared ──
 {
   const a = progArtFit(4 / 3, 168, 200);

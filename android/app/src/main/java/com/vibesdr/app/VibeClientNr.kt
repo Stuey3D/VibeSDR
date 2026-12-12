@@ -177,7 +177,12 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         // ★★★ 12-11 an SDR's two-ear FM (no F_CLIENT_FX = not a TEF, no F_SERVER_NOTCH = not AM stereo): Adaptive follows the
         //    web's curve (clientNr.ts gSnr = 3.1 + 1.6·snr → vnr_side; VoiceNR::fmSdrFactor) — Stuart approved it by ear 12-11.
         //    A TEF's frames, mono and AM keep VoiceNR's own curve on the raw figure, as before.
-        v.setFmSdr(twoEars && (side.flags and F_CLIENT_FX) == 0 && (side.flags and F_SERVER_NOTCH) == 0, side.snrDb)
+        // ★★★ 12-12 …AND A TEF's two ears too (Stuart: "all TEF radios to perform the same"): the web runs G on every two-ear
+        //    frame without F_SERVER_NOTCH, fed the figure AS IS on F_CLIENT_FX (clientNr.ts gSnr = snrDb). fmSdrFactor maps
+        //    g = 3.1 + 1.6·x, so a TEF's frame hands it x = (snr − 3.1)/1.6 → g is the server's figure exactly (as VibeFmdxNr).
+        //    F_AUTO_ASIDE already skips the NR (doNr) and reports NR00, as the web. Mono stays VoiceNR's own.
+        val fx = (side.flags and F_CLIENT_FX) != 0
+        v.setFmSdr(twoEars && (side.flags and F_SERVER_NOTCH) == 0, if (fx) (side.snrDb - 3.1f) / 1.6f else side.snrDb)
         return v
     }
     private fun liveOut(nowMs: Long) {
