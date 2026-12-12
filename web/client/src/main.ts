@@ -25565,6 +25565,16 @@ function initWaterfallInput() {
     spec.zoomBy(e.deltaY < 0 ? 1.25 : 0.8, anchor);
     updateViewOverlays();
   }, { passive: false });
+  /* ★★ 12-12 PRESS THE WHEEL IN = FINE (Stuart: a mouse wheel is a digital input, so a slow turn cannot be told from a
+   *  wish for fine — "they usually click in so we could use that as the trigger"). Middle button over the spectrum /
+   *  waterfall toggles the FINE key: same clock (each fine wheel step keeps it on), same alternating FINE ↔ step label.
+   *  Trackpads use the on-screen FINE key. preventDefault on the press stops Windows' autoscroll cursor. */
+  c.addEventListener('mousedown', (e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    if (fineOffered()) fineArm(!fineActive());   // exactly what the FINE key does (its click handler)
+  });
+  c.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   initPointerFreq(c);
 }
 
