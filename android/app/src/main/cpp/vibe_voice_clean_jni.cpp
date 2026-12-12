@@ -87,3 +87,26 @@ Java_com_vibesdr_app_VibeVoiceClean_nMainsProcess(JNIEnv* env, jclass, jlong h, 
     if (pr) env->ReleasePrimitiveArrayCritical(r, pr, 0);
     if (pl) env->ReleasePrimitiveArrayCritical(l, pl, 0);
 }
+
+/* ★★★ 12-12 G — the web's broadcast-FM stereo NR (vibedsp/fm_g_nr.h), VibeFmG.kt. */
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_vibesdr_app_VibeFmG_nCreate(JNIEnv*, jclass, jint sr) { return reinterpret_cast<jlong>(vibe_fmg_create(sr)); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeFmG_nDestroy(JNIEnv*, jclass, jlong h) { vibe_fmg_destroy(H(h)); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeFmG_nReset(JNIEnv*, jclass, jlong h) { vibe_fmg_reset(H(h)); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeFmG_nSet(JNIEnv*, jclass, jlong h, jfloat st, jboolean au, jfloat gainDb, jfloat carrierDb, jfloat snrDb, jboolean bc) {
+    vibe_fmg_set(H(h), st, au ? 1 : 0, gainDb, carrierDb, snrDb, bc ? 1 : 0);
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_vibesdr_app_VibeFmG_nProcess(JNIEnv* env, jclass, jlong h, jfloatArray l, jfloatArray r, jint n, jfloat st, jboolean au, jfloat gSnr) {
+    if (n <= 0) return -1.0f;
+    float lv = -1.0f;
+    auto* pl = static_cast<float*>(env->GetPrimitiveArrayCritical(l, nullptr));
+    auto* pr = pl ? static_cast<float*>(env->GetPrimitiveArrayCritical(r, nullptr)) : nullptr;
+    if (pl && pr) lv = vibe_fmg_process(H(h), pl, pr, n, st, au ? 1 : 0, gSnr);
+    if (pr) env->ReleasePrimitiveArrayCritical(r, pr, 0);
+    if (pl) env->ReleasePrimitiveArrayCritical(l, pl, 0);
+    return lv;
+}

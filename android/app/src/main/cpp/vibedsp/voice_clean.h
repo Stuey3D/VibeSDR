@@ -229,6 +229,15 @@ extern "C" {
 #endif
 void* vibe_voicenr_create(int sampleRate);
 void  vibe_voicenr_process_linked(void* h, float* l, float* r, int n);   // ★★★ b103 two ears LINKED
+/** ★★★ 12-12 G — the broadcast-FM stereo NR the web runs (fm_g_nr.h = web/wasm/voicenr_wasm.cpp vnr_side): SideNR on the
+ *  side, VoiceNR on the mid alone. For every two-ear FM frame (TEF, FM-DX, an SDR's WFM) in place of the LINKED NR above,
+ *  which turned FM stereo "underwater". set = this frame's values (vnr_set); process = in place on L / R, returns the
+ *  level in use as a strength (the badge), -1 on bad input. gSnrDb: a TEF's / FM-DX's SNR as is, an SDR's 3.1 + 1.6·snr. */
+void* vibe_fmg_create(int sampleRate);
+void  vibe_fmg_destroy(void* h);
+void  vibe_fmg_reset(void* h);
+void  vibe_fmg_set(void* h, float strength, int autoOn, float gainDb, float carrierDb, float snrDb, int broadcast);
+float vibe_fmg_process(void* h, float* l, float* r, int n, float strength, int autoOn, float gSnrDb);
 void  vibe_voicenr_destroy(void* h);
 void  vibe_voicenr_configure(void* h, int sampleRate);
 void  vibe_voicenr_set_strength(void* h, float s);

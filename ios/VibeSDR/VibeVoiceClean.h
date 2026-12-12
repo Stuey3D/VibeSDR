@@ -31,6 +31,15 @@ void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
 float vibe_voicenr_strength_in_use(void* h);
 /** ★★★ b103 two ears LINKED (a TEF's FM on a VibeServer — the server's own stereo NR, run here). */
 void  vibe_voicenr_process_linked(void* h, float* l, float* r, int n);
+/** ★★★ 12-12 G — the web's broadcast-FM stereo NR (vibedsp/fm_g_nr.h = web/wasm/voicenr_wasm.cpp vnr_side): SideNR on the
+ *  side, VoiceNR on the mid alone. Every two-ear FM frame runs THIS, never the linked NR above (Stuart 12-12: linked was
+ *  "more compressed, underwater" than the web at the same level). set = the frame's values; process returns the level in
+ *  use as a strength (the badge). gSnrDb: a TEF's / FM-DX's figure as is, an SDR's 3.1 + 1.6·snr. */
+void* vibe_fmg_create(int sampleRate);
+void  vibe_fmg_destroy(void* h);
+void  vibe_fmg_reset(void* h);
+void  vibe_fmg_set(void* h, float strength, int autoOn, float gainDb, float carrierDb, float snrDb, int broadcast);
+float vibe_fmg_process(void* h, float* l, float* r, int n, float strength, int autoOn, float gSnrDb);
 /** ★★★ b103 ELECTRIC NOTCH (vibedsp/mains_notch.h) on plain audio: hz 50 / 60, wide 0 / 1, r = NULL for mono. */
 void* vibe_mainsnotch_create(int sampleRate);
 void  vibe_mainsnotch_destroy(void* h);

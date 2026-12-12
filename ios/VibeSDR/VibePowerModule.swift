@@ -948,6 +948,22 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": Double(vibe_voicenr_strength_in_use(h))])
     }
   }
+  /** ★★★ 12-12 G (vibedsp/fm_g_nr.h) for FM's two ears — its own engine (G keeps its own VoiceNR for the mid). */
+  private var cnrGH: UnsafeMutableRawPointer?
+  private var cnrGRate: Int32 = 0
+  private var cnrGReset = false
+  private func cnrG(_ sr: Int32) -> UnsafeMutableRawPointer? {
+    if cnrGH == nil || cnrGRate != sr { if let g = cnrGH { vibe_fmg_destroy(g) }; cnrGH = vibe_fmg_create(sr); cnrGRate = sr }
+    if cnrGReset, let g = cnrGH { cnrGReset = false; vibe_fmg_reset(g) }
+    return cnrGH
+  }
+  private func cnrLiveOutLevel(_ lv: Float) {
+    let now = ProcessInfo.processInfo.systemUptime
+    if cnrAuto && lv >= 0 && now - cnrLiveAt >= 0.5 {
+      cnrLiveAt = now
+      sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": Double(lv)])
+    }
+  }
   private var cnrHiss = ClientHissShelf()
   private var cnrBufR = [Float]()
 
@@ -955,7 +971,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let st = max(0, min(2, strength.floatValue))
     audioQ.async { [weak self] in
       guard let self else { return }
-      if nrOn && !self.cnrNrOn { self.cnrReset = true }
+      if nrOn && !self.cnrNrOn { self.cnrReset = true; self.cnrGReset = true }
       self.cnrEnabled = enabled; self.cnrNrOn = nrOn; self.cnrStrength = st; self.cnrAuto = auto; self.cnrNotchOn = notchOn
     }
   }
@@ -965,6 +981,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     audioQ.async { [weak self] in
       guard let self else { return }
       if let h = self.cnrH { vibe_voicenr_reset(h) }
+      if let g = self.cnrGH { vibe_fmg_reset(g) }   // ★★★ 12-12 G afresh on every connection, as the linked NR
       self.cnrNotch = nil
     }
     if cnrFresh { cnrFresh = false; sendEvent(withName: "VibeClientNrState", body: ["fresh": false, "live": -1.0]) }
@@ -1020,12 +1037,26 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       if cnrBufR.count < n { cnrBufR = [Float](repeating: 0, count: n) }
       for i in 0..<n { cnrBuf[i] = Float(pcm[2 * i]) / 32768; cnrBufR[i] = Float(pcm[2 * i + 1]) / 32768 }
       if doHiss { cnrHiss.run(&cnrBuf, n, 0); cnrHiss.run(&cnrBufR, n, 2) }
-      if two && (doMains || doNr) {   // ★★★ b103 a TEF's two ears: EN, then NR LINKED — the image kept
+      if two && (doMains || doNr) {   // ★★★ b103 a TEF's two ears: EN, then NR — G on FM (12-12), LINKED on AM stereo
         cnrBuf.withUnsafeMutableBufferPointer { lp in
           cnrBufR.withUnsafeMutableBufferPointer { rp in
             guard let l = lp.baseAddress, let r = rp.baseAddress else { return }
             if doMains { cnrMainsRun(l, r, n, sr) }
-            if doNr, let h = cnrEngine(sr, side, twoEars: true) { vibe_voicenr_process_linked(h, l, r, Int32(n)); cnrLiveOut(h) }
+            if doNr {
+              /* ★★★ 12-12 FM's two ears run G, the web's own (clientNr.ts fmTwo: no kServerNotch) — SideNR on the side,
+               *  VoiceNR on the mid alone — never LINKED: at the same level linked was "more compressed, underwater" than the
+               *  web (Stuart 12-12, TEF 102.8, both badges NR59; measured: mid floor 3–5 dB deeper, side 4–6 dB noisier).
+               *  AM stereo / Binaural AM (kServerNotch) keep the LINKED NR, as the web's vnr_process_linked. */
+              if side.flags & ClientNrSide.serverNotch == 0 {
+                if let g = cnrG(sr) {
+                  let fx = side.flags & ClientNrSide.clientFx != 0
+                  let gSnr: Float = fx || !side.snrDb.isFinite ? side.snrDb : min(60, max(0, 3.1 + 1.6 * side.snrDb))   // clientNr.ts gSnr (NaN stays NaN, as JS)
+                  vibe_fmg_set(g, cnrStrength, cnrAuto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, 1)
+                  let lv = vibe_fmg_process(g, l, r, Int32(n), cnrStrength, cnrAuto ? 1 : 0, gSnr)
+                  cnrLiveOutLevel(lv)
+                }
+              } else if let h = cnrEngine(sr, side, twoEars: true) { vibe_voicenr_process_linked(h, l, r, Int32(n)); cnrLiveOut(h) }
+            }
           }
         }
       }
@@ -1253,8 +1284,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   }
 
   /* ★★ 12-10 NR ON AN FM-DX SERVER'S AUDIO, ON THIS PHONE (Stuart 12-09 plan item 4). The server sends MP3 and no NR of its
-   *  own; this listener's NR runs here, on the decoded PCM before the 48 k convert — LINKED on the two ears (one gain for
-   *  both, so the stereo image is kept; a mono stream is one ear run alone and copied). ADAPTIVE follows the SNR JS works
+   *  own; this listener's NR runs here, on the decoded PCM before the 48 k convert — on two ears G since 12-12 (vibedsp/fm_g_nr.h,
+   *  the web's FM stereo NR: side cleaned, mid gently — LINKED was "underwater"); a mono stream is one ear run and copied. ADAPTIVE follows the SNR JS works
    *  out from the server's signal level (src/utils/fmdxNr.ts — averaged over ~4 s, reset on a retune), and VoiceNR's own
    *  glide + dead band on top: the floor moves slowly or not at all, never pumps (feedback_nr_stable_never_pump).
    *  audioQ only (settings hop onto it). Off = not a single call. */
@@ -1266,6 +1297,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var fxNrRate: Int32 = 0
   private var fxNrReset = false
   private var fxNrLiveAt: TimeInterval = 0
+  private var fxGH: UnsafeMutableRawPointer? = nil   // ★★★ 12-12 G for FM-DX's two ears
+  private var fxGRate: Int32 = 0
   @objc func setFmdxNr(_ on: Bool, strength: NSNumber, adaptive: Bool) {
     let st = max(0, min(2, strength.floatValue))
     audioQ.async { [weak self] in
@@ -1273,6 +1306,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       if on && !self.fxNrOn { self.fxNrReset = true }
       self.fxNrOn = on && st > 0; self.fxNrStrength = st; self.fxNrAuto = adaptive
       if !self.fxNrOn, let h = self.fxNrH { vibe_voicenr_destroy(h); self.fxNrH = nil }
+      if !self.fxNrOn, let g = self.fxGH { vibe_fmg_destroy(g); self.fxGH = nil }
     }
   }
   /* ★★ 12-10 THE HI-FI ANALYSER on the app's TEF / FM-DX screen (the web's tefUi drawSa, which reads two AnalyserNodes:
@@ -1388,6 +1422,26 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   }
   private func fmdxNrRun(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int, _ sr: Int32, stereo: Bool) {
     guard fxNrOn, n > 0 else { return }
+    /* ★★★ 12-12 TWO EARS RUN G — the web's TEF NR (vnr_side, kClientFx: the figure as is), never LINKED (Stuart 12-12: the
+     *  linked NR at G's level was "more compressed, underwater" than the web). Aside (≥ 32 dB averaged = the server's
+     *  kAutoAside) = strength 0: G's pass-through, the engine kept warm and the latency unchanged; the badge reads NR00. */
+    if stereo {
+      if fxGH == nil || fxGRate != sr { if let g = fxGH { vibe_fmg_destroy(g) }; fxGH = vibe_fmg_create(sr); fxGRate = sr }
+      guard let g = fxGH else { return }
+      if fxNrReset { fxNrReset = false; vibe_fmg_reset(g); if let h = fxNrH { vibe_voicenr_reset(h) } }
+      let known = fxNrSnr >= 0
+      let snr: Float = known ? fxNrSnr : Float.nan
+      let aside = fxNrAuto && known && fxNrSnr >= 32
+      let st: Float = aside ? 0 : fxNrStrength
+      vibe_fmg_set(g, st, fxNrAuto ? 1 : 0, 0, 0, snr, 1)   // a TEF frame's values as the web gets them (gain 0, carrier 0, kBroadcast)
+      let lv = vibe_fmg_process(g, l, r, Int32(n), st, fxNrAuto ? 1 : 0, snr)
+      let now = ProcessInfo.processInfo.systemUptime
+      if fxNrAuto && now - fxNrLiveAt >= 0.5 {
+        fxNrLiveAt = now
+        sendEvent(withName: "VibeFmdxNrState", body: ["live": Double(max(0, lv))])
+      }
+      return
+    }
     if fxNrH == nil || fxNrRate != sr { if let h = fxNrH { vibe_voicenr_destroy(h) }; fxNrH = vibe_voicenr_create(sr); fxNrRate = sr }
     guard let h = fxNrH else { return }
     if fxNrReset { fxNrReset = false; vibe_voicenr_reset(h) }
@@ -1403,11 +1457,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *  figure ≥ 32 dB = 40 dBf, the server's kAutoAside) Adaptive STANDS ASIDE: strength 0 = the audio untouched (the
      *  engine keeps running, so no latency jump and the noise estimate stays warm) and the badge reads NR00. */
     let known = fxNrSnr >= 0
-    vibe_voicenr_set_fm_sdr(h, stereo && fxNrAuto ? 1 : 0, known ? (fxNrSnr - 3.1) / 1.6 : Float.nan)
+    vibe_voicenr_set_fm_sdr(h, 0, Float.nan)   // mono: VoiceNR's own curve on the figure (the web's vnr_process)
     let aside = fxNrAuto && known && fxNrSnr >= 32
     vibe_voicenr_set_strength(h, aside ? 0 : fxNrStrength)
-    if stereo { vibe_voicenr_process_linked(h, l, r, Int32(n)) }
-    else { vibe_voicenr_process(h, l, Int32(n)); memcpy(r, l, n * MemoryLayout<Float>.size) }
+    vibe_voicenr_process(h, l, Int32(n)); memcpy(r, l, n * MemoryLayout<Float>.size)   // mono (two ears: G, above)
     let now = ProcessInfo.processInfo.systemUptime
     if fxNrAuto && now - fxNrLiveAt >= 0.5 {
       fxNrLiveAt = now

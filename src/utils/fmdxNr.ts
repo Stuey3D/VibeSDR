@@ -64,6 +64,8 @@ export function snrWorthSending(prev: number, next: number): boolean {
  *       The phones already carry that curve as VoiceNR::fmSdrFactor (b5ba21e2f), which first maps an SDR's figure
  *       g = 3.1 + 1.6·x; so native hands it x = (snr − 3.1) / 1.6 and fmSdrFactor sees g = snr EXACTLY (no C++ change).
  *    A MONO stream: the web's vnr_process — autoFactor on the figure as is (aside still honoured).
+ *  ★★★ 12-12 AND G's ENGINE, not only its curve: two ears now run vibedsp/fm_g_nr.h (vibe_fmg_*, = vnr_side bit for bit —
+ *  test_fm_g_nr.cpp) fed the figure as is. The linked VoiceNR at G's level was "more compressed, underwater" (Stuart 12-12).
  *  ONE RULE, FOUR READERS: this (tests + the table), VibePowerModule.swift fmdxNrRun, VibeFmdxNr.kt, and the web's
  *  vnr_side / clientNrPlan it copies. */
 export const FMDX_ASIDE_SNR_DB = 32;

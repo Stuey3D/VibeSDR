@@ -525,7 +525,7 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
      *  runs on frames that carry the server's values. `enabled` = the server offered it (hwinfo clientNr). */
     @ReactMethod
     fun setVibeClientNr(enabled: Boolean, nrOn: Boolean, strength: Double, auto: Boolean, notchOn: Boolean) {
-        if (nrOn && !VibeClientNr.nrOn) VibeClientNr.resetWanted = true
+        if (nrOn && !VibeClientNr.nrOn) { VibeClientNr.resetWanted = true; VibeClientNr.gResetWanted = true }
         VibeClientNr.strength = strength.toFloat().coerceIn(0f, 2f)
         VibeClientNr.auto = auto
         VibeClientNr.notchOn = notchOn

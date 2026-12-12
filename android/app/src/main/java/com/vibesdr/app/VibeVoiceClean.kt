@@ -84,3 +84,34 @@ class VibeVoiceClean(sampleRate: Int) {
         @JvmStatic private external fun nProcess(nr: Long, nb: Long, buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean)
     }
 }
+
+/**
+ * ★★★ 12-12 G — the web's broadcast-FM stereo NR (vibedsp/fm_g_nr.h = web/wasm/voicenr_wasm.cpp vnr_side, bit for bit):
+ * SideNR on the side, VoiceNR on the mid alone. Every two-ear FM frame (a VibeServer TEF, FM-DX) runs THIS, never
+ * VibeVoiceClean.processLinked — linked at the same level was "more compressed, underwater" than the web (Stuart 12-12).
+ * One per stream, its own thread; freed by the collector (as VibeVoiceClean).
+ */
+class VibeFmG(sampleRate: Int) {
+    private var h: Long = 0L
+    init {
+        try { System.loadLibrary("vibelocalsdr"); h = nCreate(sampleRate) } catch (_: Throwable) { h = 0L }
+    }
+    val ok: Boolean get() = h != 0L
+    fun reset() { if (ok) nReset(h) }
+    /** This frame's values (vnr_set): the slider's strength, Adaptive, AGC gain / carrier (dB, NaN = none), the raw SNR. */
+    fun set(strength: Float, auto: Boolean, gainDb: Float, carrierDb: Float, snrDb: Float, broadcast: Boolean) {
+        if (ok) nSet(h, strength, auto, gainDb, carrierDb, snrDb, broadcast)
+    }
+    /** In place on two ears; the level in use as a strength (the badge), -1 when not run. gSnrDb: a TEF's figure as is. */
+    fun process(l: FloatArray, r: FloatArray, n: Int, strength: Float, auto: Boolean, gSnrDb: Float): Float =
+        if (ok && n > 0 && n <= l.size && n <= r.size) nProcess(h, l, r, n, strength, auto, gSnrDb) else -1f
+    @Suppress("deprecation")
+    protected fun finalize() { if (ok) nDestroy(h); h = 0L }
+    companion object {
+        @JvmStatic private external fun nCreate(sr: Int): Long
+        @JvmStatic private external fun nDestroy(h: Long)
+        @JvmStatic private external fun nReset(h: Long)
+        @JvmStatic private external fun nSet(h: Long, strength: Float, auto: Boolean, gainDb: Float, carrierDb: Float, snrDb: Float, broadcast: Boolean)
+        @JvmStatic private external fun nProcess(h: Long, l: FloatArray, r: FloatArray, n: Int, strength: Float, auto: Boolean, gSnrDb: Float): Float
+    }
+}

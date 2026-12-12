@@ -1,6 +1,7 @@
 // voice_clean.cpp — VoiceNR and AudioImpulseBlanker. See voice_clean.h for what, why and the literature.
 // Original VibeSDR code, written 2026-12-02 from the papers cited there (clean-room: docs/v12/CLEAN-NR.md).
 #include "voice_clean.h"
+#include "fm_g_nr.h"   // ★★★ 12-12 G for the apps (C API below)
 #include "simd_internal.h"
 #include "third_party/pffft/pffft.h"
 #include <algorithm>
@@ -1200,6 +1201,16 @@ void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) st
 void  vibe_voicenr_process_linked(void* h, float* l, float* r, int n) { if (h && l && r && n > 0) static_cast<VoiceNR*>(h)->processLinked(l, r, n); }
 int   vibe_voicenr_latency(void* h) { return h ? static_cast<VoiceNR*>(h)->latency() : 0; }
 float vibe_voicenr_strength_in_use(void* h) { return h ? static_cast<VoiceNR*>(h)->strengthInUse() : -1.0f; }
+// ★★★ 12-12 G for the apps (fm_g_nr.h)
+void* vibe_fmg_create(int sr) { return new vibedsp::FmGNr(sr); }
+void  vibe_fmg_destroy(void* h) { delete static_cast<vibedsp::FmGNr*>(h); }
+void  vibe_fmg_reset(void* h) { if (h) static_cast<vibedsp::FmGNr*>(h)->reset(); }
+void  vibe_fmg_set(void* h, float strength, int autoOn, float gainDb, float carrierDb, float snrDb, int broadcast) {
+    if (h) static_cast<vibedsp::FmGNr*>(h)->set(strength, autoOn != 0, gainDb, carrierDb, snrDb, broadcast != 0);
+}
+float vibe_fmg_process(void* h, float* l, float* r, int n, float strength, int autoOn, float gSnrDb) {
+    return h ? static_cast<vibedsp::FmGNr*>(h)->process(l, r, n, strength, autoOn != 0, gSnrDb) : -1.0f;
+}
 
 void* vibe_audionb_create(int sr) { return new AudioImpulseBlanker(sr); }
 void  vibe_audionb_destroy(void* h) { delete static_cast<AudioImpulseBlanker*>(h); }

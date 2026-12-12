@@ -165,8 +165,11 @@ const ok = (name: string, cond: boolean, extra = '') => {
   // the native readers carry the same numbers
   const sw = readFileSync(new URL('../ios/VibeSDR/VibePowerModule.swift', import.meta.url), 'utf8');
   const kt = readFileSync(new URL('../android/app/src/main/java/com/vibesdr/app/VibeFmdxNr.kt', import.meta.url), 'utf8');
-  ok('iOS: G arg + aside', sw.includes('(fxNrSnr - 3.1) / 1.6') && sw.includes('fxNrSnr >= 32') && sw.includes('vibe_voicenr_set_fm_sdr(h, stereo && fxNrAuto'));
-  ok('Android: G arg + aside', kt.includes('(snrDb - 3.1f) / 1.6f') && kt.includes('snrDb >= 32f') && kt.includes('setFmSdr(two && auto'));
+  // ★★★ 12-12 two ears run G ITSELF (vibe_fmg_* = vnr_side, test_fm_g_nr.cpp bit-identical), fed the figure as is — not the
+  //     linked VoiceNR at G's level ("underwater"); aside = strength 0
+  ok('iOS: G engine on two ears, figure as is + aside', sw.includes('vibe_fmg_process(g, l, r, Int32(n), st, fxNrAuto ? 1 : 0, snr)') && sw.includes('fxNrSnr >= 32')
+     && !/if stereo \{ vibe_voicenr_process_linked/.test(sw));
+  ok('Android: same', kt.includes('g.process(l, r, n, st, auto, snr)') && kt.includes('snrDb >= 32f') && !kt.includes('processLinked'));
   // ★★★ the badge on FM: the TEF screen opts out of ControlsBar's broadcast-FM rule
   const cb = readFileSync(new URL('../src/components/ControlsBar.tsx', import.meta.url), 'utf8');
   const ts = readFileSync(new URL('../src/screens/TunerScreen.tsx', import.meta.url), 'utf8');
@@ -189,6 +192,14 @@ const ok = (name: string, cond: boolean, extra = '') => {
   ok('TEF iOS: G on kClientFx two ears, figure mapped', sw.includes('let fmSdr = twoEars && side.flags & ClientNrSide.serverNotch == 0')
      && sw.includes('fx ? (side.snrDb - 3.1) / 1.6 : side.snrDb'));
   ok('TEF Android: same', kt.includes('setFmSdr(twoEars && (side.flags and F_SERVER_NOTCH) == 0, if (fx) (side.snrDb - 3.1f) / 1.6f else side.snrDb)'));
+  // ★★★ 12-12 …and the ENGINE is G's (Stuart: the app "more compressed, underwater" at the same level): FM's two ears (no
+  //     kServerNotch) through vibe_fmg_*, only AM stereo / Binaural AM (kServerNotch) LINKED
+  ok('TEF iOS: FM two ears run G, linked only with kServerNotch', sw.includes('vibe_fmg_process(g, l, r, Int32(n), cnrStrength, cnrAuto ? 1 : 0, gSnr)')
+     && /if side\.flags & ClientNrSide\.serverNotch == 0 \{[\s\S]{0,700}\} else if let h = cnrEngine\(sr, side, twoEars: true\) \{ vibe_voicenr_process_linked/.test(sw)
+     && sw.includes('let gSnr: Float = fx || !side.snrDb.isFinite ? side.snrDb : min(60, max(0, 3.1 + 1.6 * side.snrDb))'));
+  ok('TEF Android: same', kt.includes('val lv = g.process(f, bufR, n, strength, auto, gSnr)')
+     && /if \(\(side\.flags and F_SERVER_NOTCH\) == 0\) \{[\s\S]{0,700}\} else \{ nrEngine\(rate, side, twoEars = true\)\.processLinked/.test(kt)
+     && kt.includes('if ((side.flags and F_CLIENT_FX) != 0) side.snrDb else (3.1f + 1.6f * side.snrDb).coerceIn(0f, 60f)'));
   ok('TEF: aside skips the NR + NR00 on both', /!\(cnrAuto && side\.flags & ClientNrSide\.autoAside != 0\)/.test(sw) && /!\(auto && \(side\.flags and F_AUTO_ASIDE\) != 0\)/.test(kt));
   // the app's settled level on a TEF frame (figure from the server, USN included; aside = the server's flag at >= 40 dBf)
   const pctOf = (st: number) => (st <= 1 ? st * 80 : 80 + (st - 1) * 20);

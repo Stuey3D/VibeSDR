@@ -36,6 +36,7 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         @Volatile var auto = false
         @Volatile var notchOn = false
         @Volatile var resetWanted = false
+        @Volatile var gResetWanted = false   // ★★★ 12-12 G (VibeFmG) has its own engine to start afresh
         /** ★★ b101 AGC NEW (VibeStreamModule.setVibeClientHiss): apply the shelf the server sends with each frame. */
         @Volatile var hissOn = true
 
@@ -97,7 +98,7 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
     /** A new connection: not fresh until values arrive on IT (at:'client' is never claimed on an old server's word). */
     fun onConnectionOpen() {
         lastValuesAt = Long.MIN_VALUE / 2
-        vc?.reset(); notch = null
+        vc?.reset(); fmg?.reset(); notch = null
         if (fresh) { fresh = false; emit(false, -1f) }
     }
 
@@ -137,12 +138,24 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         if (buf.size < n) buf = FloatArray(n)
         val f = buf
         if (doHiss) hiss.design(rate, side.hissHz, side.hissDb)
-        if (c == 2 && !mono) {   // ★ two ears: the shelf on both (AM stereo), and on a TEF EN + NR LINKED — the image kept
+        if (c == 2 && !mono) {   // ★ two ears: the shelf on both (AM stereo), and on a TEF EN + NR (G on FM since 12-12, LINKED on AM stereo)
             if (bufR.size < n) bufR = FloatArray(n)
             for (i in 0 until n) { f[i] = pcm[2 * i] / 32768f; bufR[i] = pcm[2 * i + 1] / 32768f }
             if (doHiss) { hiss.run(f, n, 0); hiss.run(bufR, n, 2) }
             if (two && doMains) mainsRun(f, bufR, n, rate)
-            if (two && doNr) { nrEngine(rate, side, twoEars = true).processLinked(f, bufR, n); liveOut(nowMs) }
+            if (two && doNr) {
+                /* ★★★ 12-12 FM's two ears run G, the web's own (clientNr.ts fmTwo: no F_SERVER_NOTCH) — SideNR on the side,
+                 *  VoiceNR on the mid alone — never LINKED: at the same level linked was "more compressed, underwater" than
+                 *  the web (Stuart 12-12, TEF 102.8, both badges NR59; mid floor 3–5 dB deeper, side 4–6 dB noisier).
+                 *  AM stereo / Binaural AM (F_SERVER_NOTCH) keep the LINKED NR, as the web. Same as VibePowerModule.swift. */
+                if ((side.flags and F_SERVER_NOTCH) == 0) {
+                    val g = gEngine(rate)
+                    val gSnr = if ((side.flags and F_CLIENT_FX) != 0) side.snrDb else (3.1f + 1.6f * side.snrDb).coerceIn(0f, 60f)
+                    g.set(strength, auto, side.gainDb, side.carrierDb, side.snrDb, true)
+                    val lv = g.process(f, bufR, n, strength, auto, gSnr)
+                    if (auto && lv >= 0f && nowMs - lastLiveAt >= 500) { lastLiveAt = nowMs; emit(true, lv) }
+                } else { nrEngine(rate, side, twoEars = true).processLinked(f, bufR, n); liveOut(nowMs) }
+            }
             for (i in 0 until n) {
                 pcm[2 * i] = Math.round(f[i] * 32768f).coerceIn(-32768, 32767).toShort()
                 pcm[2 * i + 1] = Math.round(bufR[i] * 32768f).coerceIn(-32768, 32767).toShort()
@@ -184,6 +197,14 @@ class VibeClientNr(private val emit: (fresh: Boolean, live: Float) -> Unit) {
         val fx = (side.flags and F_CLIENT_FX) != 0
         v.setFmSdr(twoEars && (side.flags and F_SERVER_NOTCH) == 0, if (fx) (side.snrDb - 3.1f) / 1.6f else side.snrDb)
         return v
+    }
+    private var fmg: VibeFmG? = null
+    private var fmgRate = 0
+    private fun gEngine(rate: Int): VibeFmG {
+        var g = fmg
+        if (g == null || fmgRate != rate) { g = VibeFmG(rate); fmg = g; fmgRate = rate }
+        if (gResetWanted) { gResetWanted = false; g.reset() }
+        return g
     }
     private fun liveOut(nowMs: Long) {
         val v = vc ?: return

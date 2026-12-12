@@ -163,3 +163,10 @@ add_executable(vibedsp_fm_sdr_nr_tests test_fm_sdr_nr.cpp ${CPPROOT}/../../../..
     ${CPPROOT}/decoders/auto_notch.cpp ${DSP_SRC})
 target_include_directories(vibedsp_fm_sdr_nr_tests PRIVATE ${DSP} ${CPPROOT})
 target_compile_options(vibedsp_fm_sdr_nr_tests PRIVATE -O2 -Wno-unknown-attributes)
+
+# ★★★ 12-12 G in the apps (vibedsp/fm_g_nr.h, C API vibe_fmg_*) = the web's vnr_side, bit for bit — the web's own
+# web/wasm/voicenr_wasm.cpp compiled for the host beside it; and, for the record, the old LINKED path against G.
+add_executable(vibedsp_fm_g_nr_tests test_fm_g_nr.cpp ${CPPROOT}/../../../../../web/wasm/voicenr_wasm.cpp
+    ${CPPROOT}/decoders/auto_notch.cpp ${DSP_SRC})
+target_include_directories(vibedsp_fm_g_nr_tests PRIVATE ${DSP} ${CPPROOT})
+target_compile_options(vibedsp_fm_g_nr_tests PRIVATE -O2 -Wno-unknown-attributes)
