@@ -996,9 +996,28 @@ export abstract class VibeServerWsClient {
     //     one; strength only when we have a value so "toggle" stays a toggle; `auto` an older server ignores.
     this.nrWant = { on, strength: typeof strength === 'number' && Number.isFinite(strength) ? strength : this.nrWant.strength,
                     auto: typeof auto === 'boolean' ? auto : this.nrWant.auto };
+    this.nrWantSet = true;
     this._pushClientNr();
-    const m = nrMessage(this.nrRouteNow(), on, strength, auto, this._nativeStereo());
+    const m = nrMessage(this.nrRouteNow(), on && !this.digital, strength, auto, this._nativeStereo());   // ★★★ 12-12 held off on a digital mode
     if (m) this._sendCtl(m);
+  }
+  /* ★★★ 12-12 NO NR ON ANY DIGITAL MODE (the web's spectrum.ts setDigitalAudio, 8ee78bcb2; utils/digitalAudio.ts). DAB, DRM,
+   *  FreeDV, M17 and DV arrive DECODED — finished. While one plays NR, the auto notch, the electric notch and the hiss shelf
+   *  are sent OFF — to the server (its per-listener streams) and to the phone's own engine (the native pump: VibeClientNr.kt
+   *  / VibePowerModule.swift) — and the listener's own wishes (nrWant / notchWant / mainsWant) are KEPT, so leaving the mode
+   *  puts them straight back. Only what this listener has said is re-said (nrWantSet / notchWant / mainsWant not null): a
+   *  room's NR on an older shared dial that we never touched is left alone, as the web's lastNr does. */
+  private digital = false;
+  private nrWantSet = false;
+  isDigitalAudio(): boolean { return this.digital; }
+  setDigitalAudio(on: boolean) {
+    if (on === this.digital) return;
+    this.digital = on;
+    this._pushClientNr();
+    const route = this.nrRouteNow();
+    if (this.nrWantSet) { const m = nrMessage(route, this.nrWant.on && !on, this.nrWant.strength, this.nrWant.auto, this._nativeStereo()); if (m) this._sendCtl(m); }
+    if (this.notchWant !== null) { const m = notchMessage(route, this.notchWant && !on); if (m) this._sendCtl(m); }
+    if (this.mainsWant !== null) this._sendCtl(mainsMessage(route, this.mainsWant && !on, undefined, this._nativeStereo()));
   }
   /* ── ★★★ b101 CLIENT NR ON A SHARED TUNER (clientNrMode.ts — the decision table; vibe_nr_side.h — the wire) ──────────
    *  Row 1: hwinfo clientNr v1 → the phone runs VoiceNR on frames that carry the server's AGC gain / carrier / SNR
@@ -1030,12 +1049,15 @@ export abstract class VibeServerWsClient {
       return;
     }
     const w = this.nrWant;
+    const dg = this.digital;   // ★★★ 12-12 a digital mode: the phone's engine runs none of them (setDigitalAudio)
     try {
-      (VibePowerModule as unknown as { setVibeClientWfm?: (on: boolean) => void } | null)?.setVibeClientWfm?.(this.nrWfm);   // ★★★ 12-12
+      (VibePowerModule as unknown as { setVibeClientWfm?: (on: boolean) => void } | null)?.setVibeClientWfm?.(this.nrWfm && !dg);   // ★★★ 12-12
       (VibePowerModule as unknown as { setVibeClientNr?: (en: boolean, nr: boolean, st: number, au: boolean, notch: boolean) => void } | null)
-        ?.setVibeClientNr?.(true, w.on, typeof w.strength === 'number' ? w.strength : 0.5, w.auto === true, this.notchWant === true);
+        ?.setVibeClientNr?.(true, w.on && !dg, typeof w.strength === 'number' ? w.strength : 0.5, w.auto === true, this.notchWant === true && !dg);
       (VibePowerModule as unknown as { setVibeClientMains?: (on: boolean, hz: number) => void } | null)
-        ?.setVibeClientMains?.(this.mainsWant === true, this.mainsHz);   // ★★★ b103
+        ?.setVibeClientMains?.(this.mainsWant === true && !dg, this.mainsHz);   // ★★★ b103
+      // ★★★ 12-12 …and the AGC hiss shelf (the web's nrWantNow hiss:false) — on everywhere else, as it always was
+      (VibePowerModule as unknown as { setVibeClientHiss?: (on: boolean) => void } | null)?.setVibeClientHiss?.(!dg);
     } catch { /* an older native build: it never asked for nrside values, so the route stays 'server' */ }
   }
   /** The offer (hwinfo) or the values' freshness changed: re-say NR / notch where they now run. */
@@ -1049,9 +1071,10 @@ export abstract class VibeServerWsClient {
       noteAudioEvent(`client NR: the server's AGC values stopped arriving (${why}) — this listener's NR moved to the server`);
     else if (route === 'client') noteAudioEvent(`client NR: values arriving (${why}) — NR runs on this phone`);
     this._pushClientNr();
-    if (this.nrWant.on || was === 'client') { const m = nrMessage(route, this.nrWant.on, this.nrWant.strength, this.nrWant.auto, this._nativeStereo()); if (m) this._sendCtl(m); }
-    if (this.notchWant !== null) { const m = notchMessage(route, this.notchWant); if (m) this._sendCtl(m); }
-    if (this.mainsWant !== null) this._sendCtl(mainsMessage(route, this.mainsWant, undefined, this._nativeStereo()));   // ★★★ b103
+    const dg = this.digital;   // ★★★ 12-12 held off on a digital mode (setDigitalAudio)
+    if (this.nrWant.on || was === 'client') { const m = nrMessage(route, this.nrWant.on && !dg, this.nrWant.strength, this.nrWant.auto, this._nativeStereo()); if (m) this._sendCtl(m); }
+    if (this.notchWant !== null) { const m = notchMessage(route, this.notchWant && !dg); if (m) this._sendCtl(m); }
+    if (this.mainsWant !== null) this._sendCtl(mainsMessage(route, this.mainsWant && !dg, undefined, this._nativeStereo()));   // ★★★ b103
   }
   /** ★★★ ON/OFF GOES OUT IN WORDS (vibeSquelch.ts). `db` alone with "<= -100 = off" made every
    *  threshold below -100 dBFS an OFF — and that is where an Airspy HF+'s quiet airband channel sits,
@@ -1189,7 +1212,7 @@ export abstract class VibeServerWsClient {
   setNotch(on: boolean)    {
     this.notchWant = on;   // ★★★ b101: remembered for a change of route, and the phone notches on the client route
     this._pushClientNr();
-    const m = notchMessage(this.nrRouteNow(), on);
+    const m = notchMessage(this.nrRouteNow(), on && !this.digital);   // ★★★ 12-12 held off on a digital mode
     if (m) this._sendCtl(m);
   }
   // ── The broadcast-FM treatments (VibeServer 3.1) ────────────────────────────────────────────
@@ -1228,7 +1251,7 @@ export abstract class VibeServerWsClient {
   setMainsNotch(on: boolean, hz?: 50 | 60) {
     this.mainsWant = on; if (hz) this.mainsHz = hz;
     this._pushClientNr();
-    this._sendCtl(mainsMessage(this.nrRouteNow(), on, hz, this._nativeStereo()));
+    this._sendCtl(mainsMessage(this.nrRouteNow(), on && !this.digital, hz, this._nativeStereo()));   // ★★★ 12-12 held off on a digital mode
   }
   /** ★★★ 12-12 the listener is on an SDR's BROADCAST FM — WFM, not DAB (the web's main.ts bcastFm → audio.setWfmStereo →
    *  ClientNrWant.wfm). The pump then runs G on two ears the server neither NR'd nor notched (no kStereoOk needed). The
@@ -3258,6 +3281,11 @@ export abstract class VibeServerWsClient {
       this.callbacks.onSigTags?.(msg);
       return;
     }
+    // ★★ 12-12 the DAB gain's stage for the meter's line (utils/dabGainStage.ts) — the web's spectrum.ts onDabGain
+    if (msg.type === 'dabgain') {
+      this.callbacks.onDabGain?.(msg);
+      return;
+    }
     // ★★ beta91 satellites in range, named on the waterfall (vibe_sat_engine.h skyLabels)
     if (msg.type === 'sat_labels') {
       this.callbacks.onSatLabels?.(msg);
@@ -3488,7 +3516,7 @@ export abstract class VibeServerWsClient {
           this.noteMainsHz(msg.mainsHz === 60 ? 60 : 50);
           if (this.mainsWant === null) {
             this.mainsWant = msg.mainsNotch; this._pushClientNr();
-            if (msg.mainsNotch && this._nativeStereo() && this.nrRouteNow() === 'client')
+            if (msg.mainsNotch && !this.digital && this._nativeStereo() && this.nrRouteNow() === 'client')
               this._sendCtl(mainsMessage('client', true, undefined, true));
           }
         }

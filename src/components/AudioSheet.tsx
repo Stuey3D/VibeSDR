@@ -780,6 +780,9 @@ export interface AudioSheetProps {
    *  the server has not let this listener in. The handlers are gated in SDRScreen (askGate → the nudge). Squelch,
    *  recording, uncompressed audio and raw IQ are this listener's own and stay live. */
   askLocked?: boolean;
+  /** ★★★ 12-12 A DIGITAL MODE IS PLAYING (DAB, DRM, FreeDV, M17, DV — utils/digitalAudio.ts): its audio arrives finished
+   *  and NR / NB / the notches are held off, so the NOISE section is replaced by this one line (the web's .dabNoiseNote). */
+  digitalNote?: string;
 }
 
 export default function AudioSheet({
@@ -800,7 +803,7 @@ export default function AudioSheet({
   rawAudio = false, onRawAudio, iq = null, onIqOut, iqLocal = false,
   onOwrxSquelch, onOwrxSquelchAuto, onOwrxNr, owrxDspDefaults, visualGain = 0,
   serverDspEnabled = false, serverDspFilter = '', serverDspParams = {},
-  dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam, askLocked = false,
+  dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam, askLocked = false, digitalNote,
 }: AudioSheetProps) {
   const askDim = askLocked ? { opacity: 0.35 } : null;   // ★ ask before tuning — see the prop
   const dspB = vfoRows?.dspB;   // ★★★ beta93 VFO B's own NR / notch / blanker set (absent = one set, as before)
@@ -1160,7 +1163,10 @@ export default function AudioSheet({
           {/* ★★ 12-03 THE NOISE GROUP (Stuart, of the web AUDIO card and "the same in the app": "NR/NB/AN need to be
               together"). In the status badges' order — NR · NB · AN — headed, and closed by a rule. Then, as on the
               web: which ear (binaural, VFO STEREO, two servers) · channel options · REC · outputs · broadcast FM. */}
-          {noiseGroup && <SectionLabel label="NOISE" />}
+          {/* ★★★ 12-12 a digital mode: no NOISE rows (held off — never a dead control), the note says why (the web's) */}
+          {noiseGroup && !!digitalNote && <Text style={st.iqNote}>{digitalNote}</Text>}
+          {noiseGroup && !digitalNote && (<>
+          <SectionLabel label="NOISE" />
           {/* NR / NB (UberSDR client-side DSP) — first in the NOISE group. */}
           {uberDsp && (
             <BtnRow end>
@@ -1307,6 +1313,7 @@ export default function AudioSheet({
             </>
           )}
 
+          </>)}
           {noiseGroup && <View style={st.groupRule} />}
 
           {/* ★★ BINAURAL TUNING (V12) — opt-in: it changes what you hear. ONE switch, no style (Stuart on 476: "when

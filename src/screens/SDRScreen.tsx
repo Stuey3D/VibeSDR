@@ -128,7 +128,8 @@ import { type DabScanState, dabScanMayTune, scanLockLine, SCAN_LOCK_FLIP_MS } fr
 import { adsbToAircraft, adsbCaptureWarning, adsbGainView, adsbStatusText, type AdsbCap, type AdsbReport } from '../services/adsbTypes';
 import { DabBlockStepper, DabAskGuard, liveStationAfterDab, dabExitAction } from '../services/dabStepper';
 import { hopKeysMode, hopVfoKeys, HOP_SWEEP_PER_SEC, ismHopIndex, ismHopStrip, spotsHopIndex, spotsHopNext, spotsHopStrip, dabHopStrip } from '../services/hopKeys';
-import { DabQualityMeter, dabWithPlayback, type DabQuality } from '../utils/dabQuality';
+import { DAB_SEARCHING, DabQualityMeter, dabWithPlayback, type DabQuality } from '../utils/dabQuality';
+import { DAB_GAIN_FRESH_MS, dabGainLine, parseDabGain, withDabGain, type DabGainStage } from '../utils/dabGainStage';   // ★★ 12-12
 import { DAB_BLOCKS, dabBlockIndex } from '../services/dabBlocks';
 /** The block names the DAB keys show (hopKeys.ts dabHopStrip) — built once. */
 const DAB_BLOCK_NAMES: readonly string[] = DAB_BLOCKS.map((b) => b.name);
@@ -434,6 +435,7 @@ import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo, type SatSingle } fr
 import { appAlert } from '../components/AppAlert';
 import { checkTlsAfterFailure } from '../services/tlsTrust';
 import { tlsTarget } from '../utils/tlsPin';
+import { digitalAudioMode, digitalNoiseNote } from '../utils/digitalAudio';   // ★★★ 12-12 no NR on a digital mode (the web's rule)
 // ★★ V12 THE SCANNER (docs/v12/SCANNER.md) — a decoder-box item; the engine is pure (services/scanner.ts).
 import { useScanner } from '../hooks/useScanner';
 import { ImpulseDetector, scanPolicy, scanTiming, bandChoices, bookmarkTag, defaultTagLabel, presetFrom, clonePreset,
@@ -1724,6 +1726,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  nrAuto=false; the app painted it (right) and the prefs save wrote the painted value (wrong), so every connect since
    *  restated "Adaptive off". The save and the restate use this; the reports only paint. null = never chosen. */
   const nrAutoWantRef = useRef<boolean | null>(null);
+  /** ★★★ 12-12 the digital mode playing ('DAB', 'DRM', …) or '' — see digiMode (utils/digitalAudio.ts). While one plays
+   *  the server reports NR / notch / EN off because WE hold them off: not the listener's choice, so not painted. */
+  const digiRef = useRef('');
   const restateNrRef = useRef<() => void>(() => {});
   restateNrRef.current = () => {
     const rep = nrReportRef.current;
@@ -3134,6 +3139,9 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  `dabState` below; reset the moment DAB is left, so no verdict outlives the mode (the RC15 Exit DAB lesson). */
   const dabMeterRef = useRef<DabQualityMeter | null>(null);
   const [dabQuality, setDabQuality] = useState<DabQuality | null>(null);
+  /** ★★ 12-12 the server's `dabgain` (utils/dabGainStage.ts): the meter's line says "Setting the gain…" / "Gain set 1.4 dB". */
+  const [dabGain, setDabGain] = useState<DabGainStage | null>(null);
+  const [dabGainTick, setDabGainTick] = useState(0);
   /** ★★★ THE BOX AND THE MODE ARE TWO DIFFERENT THINGS. Stuart, 2026-09-08: "the X button on the
    *  decoder box closes the decoder but leaves DAB active but when you press DAB again from the
    *  demodulator menu it deactivates DAB fully rather than restore the box." Closing a window is
@@ -4328,6 +4336,23 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDabQuality(p => (p && p.level === q.level && p.label === q.label && p.advice === q.advice
                         && p.detail === q.detail ? p : q));
   }, [dabOn, dabState]);
+  /* ★★ 12-12 THE DAB GAIN'S STAGE IN THE METER'S LINE (the web's mobile.ts paintDab + main.ts dabGainLine, c200ae5cd /
+   *  9bda74bdc): "Setting the gain…" while the server's DAB AGC moves it, then "Gain set 1.4 dB" / "Saved gain 1.4 dB" for
+   *  6 s — FIRST in the detail slot, so a long detail cannot push it off. Searching too (the pre-lock climb is when it moves).
+   *  Out of DAB it is forgotten; a "set" / "saved" re-renders once when it goes stale (dabGainTick). */
+  useEffect(() => { if (!dabOn) setDabGain(null); }, [dabOn]);
+  useEffect(() => {
+    if (!dabGain || (dabGain.stage !== 'set' && dabGain.stage !== 'saved')) return;
+    const t = setTimeout(() => setDabGainTick((n) => n + 1), Math.max(0, DAB_GAIN_FRESH_MS - (Date.now() - dabGain.at)) + 50);
+    return () => clearTimeout(t);
+  }, [dabGain]);
+  const dabMeterShown = useMemo(() => {
+    if (!dabOn) return dabQuality;
+    const line = dabGainLine(dabGain, Date.now());
+    if (!line) return dabQuality;
+    const base = dabQuality ?? DAB_SEARCHING;
+    return { ...base, detail: withDabGain(base.detail, line) };
+  }, [dabOn, dabQuality, dabGain, dabGainTick]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /** ★★★ WHAT THE RECEIVER IS ACTUALLY DOING, WHICH IN DAB IS NOT ITS DEMODULATOR.
    *
@@ -4376,6 +4401,28 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!isRemoteShim || !connected) return;
     (client.current as { setClientNrWfm?: (on: boolean) => void } | null)?.setClientNrWfm?.(status.mode === 'wfm' && !dabOn);
   }, [isRemoteShim, connected, status.mode, dabOn]);
+  /* ★★★ 12-12 NO NR ON ANY DIGITAL MODE — DAB, DRM, FreeDV, M17, DV (Stuart: "NR should not be active on any digital mode no
+   *  DAB DRM FREEDV etc"; the web's 8ee78bcb2 / 067530a89, utils/digitalAudio.ts). Their audio arrives decoded — finished.
+   *  While one plays: NR / auto notch / electric notch / hiss shelf held OFF to the server and the phone's own engine
+   *  (VibeServerWsClient.setDigitalAudio — the listener's wishes kept and put back on leaving), no NR / NB / AN / EN badge,
+   *  and the audio sheet's NOISE section replaced by its note. A VibeServer (or this phone's own radio) only: that is where
+   *  the hold is wired. */
+  const digiMode = isLocal ? digitalAudioMode(dabOn, status.mode) : '';
+  digiRef.current = digiMode;
+  useEffect(() => {
+    if (!connected) return;
+    (client.current as { setDigitalAudio?: (on: boolean) => void } | null)?.setDigitalAudio?.(!!digiMode);
+  }, [connected, digiMode]);
+  /* ★★★ …and THIS PHONE'S OWN RADIO (no remote shim): its NR / notch are the on-device engine's (VibeLocalSDR) — held off
+   *  the same way, the choice put back on leaving. Only on a CHANGE: the restore path owns the first word. */
+  const digiLocalWasRef = useRef('');
+  useEffect(() => {
+    const was = digiLocalWasRef.current; digiLocalWasRef.current = digiMode;
+    if (!isLocal || isRemoteShim || !!was === !!digiMode) return;
+    const lvl = nrLevelWantRef.current ?? hwNrLevelRef.current;
+    LocalHw?.setNR?.(!digiMode && lvl > 0);
+    LocalHw?.setNotch?.(!digiMode && (notchWantRef.current ?? hwNotchRef.current));
+  }, [digiMode, isLocal, isRemoteShim, LocalHw]);
   // ★★ b101 the AM family on a VibeServer that has the whistle notch: AUTO NOTCH is that (see hetNotch above)
   const hetNotchMode = hetNotchKnown && isRemoteShim && isAmFamily(status.mode);
 
@@ -5341,8 +5388,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [serverNrOn, hwNrAuto, hwNrLevel, hwNrLive]);
   // ★★ b101 ELECTRIC NOTCH's EN badge: on, and in a mode it acts in (the AM family, SSB)
   useEffect(() => {
-    setEnBadge(mainsKnown && mainsOn && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb'));
-  }, [mainsKnown, mainsOn, status.mode]);
+    setEnBadge(mainsKnown && mainsOn && !digiMode && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb'));
+  }, [mainsKnown, mainsOn, status.mode, digiMode]);
   // Kiwi squelch is a CLIENT-SIDE dBFS gate (the server SNR-based squelch is
   // unreliable). Threshold in dBm: −130 = Off (open), up to −20. Driven from the
   // S-meter dBm in onSMeter → native setSquelchOpen, with a short release tail.
@@ -9150,6 +9197,11 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  that reads "⚡ STORMS". Now only a change in what is drawn — the badge, and its spoken
        *  label's whole-number rate and seconds — gets through (power audit, 2026-10-01). */
       // ★★ V12 the VARA HF tag (knownSignals.ts sigTagSignals — identify only): kept only when what is drawn changes
+      onDabGain: (m: unknown) => {
+        if (destroyed.current) return;
+        const g = parseDabGain(m, Date.now());
+        if (g) setDabGain((p) => (p && p.stage === g.stage && p.db === g.db && g.stage === 'settling' ? p : g));
+      },
       onSigTags: (m: unknown) => {
         if (destroyed.current) return;
         const tags = parseSigTags(m);
@@ -10121,6 +10173,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         nrReportRef.current = st;
         if (!nrSentRef.current) { restateNrRef.current(); return; }
         if (Date.now() - nrPressAt.current < 4000) return;
+        if (digiRef.current) return;   // ★★★ 12-12 held off by us on a digital mode — not the listener's choice; never painted
         const lvl = nrLevelOfReport(st.nr, st.nrStrength);
         if (lvl !== hwNrLevelRef.current) { hwNrLevelRef.current = lvl; setHwNrLevel(lvl); }
         const au = st.nrAuto === true && lvl > 0;
@@ -10208,7 +10261,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             const want = mainsWantRef.current ?? false, wantHz = mainsHzWantRef.current;
             if (want !== st.mainsNotch || (wantHz !== null && wantHz !== srvHz)) c?.setMainsNotch?.(want, wantHz ?? undefined);
             setMainsOn(want); setMainsHz(wantHz ?? srvHz);
-          } else if (Date.now() - mainsPressAt.current > 4000) { setMainsOn(st.mainsNotch); setMainsHz(mainsHzWantRef.current ?? srvHz); }
+          } else if (Date.now() - mainsPressAt.current > 4000 && !digiRef.current) { setMainsOn(st.mainsNotch); setMainsHz(mainsHzWantRef.current ?? srvHz); }   // ★★★ 12-12 not while a digital mode holds it off
         }
         /* ★★ THE SERVER SAYS WHAT IT IS DOING; THE LISTENER'S REMEMBERED CHOICE IS STATED ONCE.
          *  A new connection starts at the server's default (Voice). If this listener chose Raw last
@@ -17354,7 +17407,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ b101 12-05 ADAPTIVE NR (the button beside the NR slider, only where hwinfo has nrAuto) + AUTO NOTCH named (audit).
       // ★★ b101 12-04 ELECTRIC NOTCH (a new AudioSheet row under AUTO NOTCH, VibeServer only): named here; the whole
       //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch, binaural rows) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q. On DAB, DRM, FreeDV and the other digital modes the noise controls step aside: their audio arrives finished, so noise reduction and the notches are held off and come back as you left them when you leave.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
@@ -19021,13 +19074,13 @@ export default function SDRScreen({ route, navigation }: Props) {
           sharedDial={sharedDialProp}
           airChannel={airChannelNow}
           satDop={satDopplerBadge(satRo)}
-          amSync={amSyncState}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement) */
+          amSync={dabOn ? null : amSyncState}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement); ★ 12-12 never over DAB — the web's 1cd5d03f0 (DSB picked by accident, back to DAB: "DSB SEARCHING" sat in the frequency box) */
           /* ★ Nixie's FIXED tube row (faceplates §7): a network radio is HF (MAX_HZ 30 MHz, 8 tubes); a
            *  local radio tunes to 2 GHz (10 tubes). A property of the radio, never of the frequency. */
           tubeLayout={isLocal ? 'wide' : 'hf'}
           storms={storms}
           dabOn={dabOn}
-          dabMeter={dabQuality}
+          dabMeter={dabMeterShown}
           drmOn={status.mode === 'drm' && !dabOn}
           drmMeter={drmQuality}
           frequency={status.frequency}
@@ -19103,10 +19156,10 @@ export default function SDRScreen({ route, navigation }: Props) {
            * ★ NB covers either blanker the listener can switch on; they do not distinguish them
            *   when asking "why does this sound odd", and two letters would not fit anyway.
            *   `fmNbx` is every mode BUT WFM, so it is not offered — or claimed — on broadcast FM. */
-          dspNr={((hwNrLevel > 0 || serverNrOn) && (status.mode !== 'wfm' || (isRemoteShim && !dabOn))) /* ★★ b101 a server's own NR lights it too; ★★★ 12-12 on a VibeServer's broadcast FM too — the slider runs G there, badged, as the web since c3531afdb (NB / AN stay hidden: ControlsBar) */}
-          dspNb={((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn}
+          dspNr={!digiMode && ((hwNrLevel > 0 || serverNrOn) && (status.mode !== 'wfm' || (isRemoteShim && !dabOn))) /* ★★★ 12-12 none on a digital mode (digiMode); ★★ b101 a server's own NR lights it too; ★★★ 12-12 on a VibeServer's broadcast FM too — the slider runs G there, badged, as the web since c3531afdb (NB / AN stay hidden: ControlsBar) */}
+          dspNb={!digiMode && (((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn)}
           dspAn={/* ★★ b101 AM family: the whistle notch IS the auto notch there (Stuart 12-04: AN missing) */
-            status.mode !== 'wfm' && (hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch))}
+            !digiMode && status.mode !== 'wfm' && (hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch))}
           onFreqTap={onFreqOpen}
           onModeTap={onModeOpen}
           freqUnit={freqUnit}
@@ -20579,6 +20632,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onServerDspFilter={onServerDspFilter}
         onServerDspParam={onServerDspParam}
         askLocked={askLocked(dialState)}
+        digitalNote={digiMode ? digitalNoiseNote(digiMode) : undefined}   /* ★★★ 12-12 the NOISE section's note on a digital mode */
       />
       )} />
       </PanelBoundary>

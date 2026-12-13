@@ -135,7 +135,7 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
   const ms = read('src/components/ModeSelector.tsx'), sdr = read('src/screens/SDRScreen.tsx');
   for (const k of ASK_SHEET_FREE) ok(new RegExp(`\\b${k}\\??:`).test(ms), `${k} is a ModeSelector handler`);
   ok(/decoderControls=\{askLockCtl\(/.test(sdr) && /spotsControls=\{askLockCtl\(/.test(sdr), 'SDRScreen gates the sheet\'s decoder and spots rows');
-  ok(/askLocked=\{askLocked\(dialState\) \|\| scanLockMine\}/.test(sdr) && /askLocked = false \}: ModeSelectorProps/.test(ms), '…and tells the sheet to dim them');
+  ok(/askLocked=\{askLocked\(dialState\) \|\| scanLockMine\}/.test(sdr) && /askLocked = false[^}]*\}: ModeSelectorProps/.test(ms), '…and tells the sheet to dim them');
   ok(/const onModeOpen *= *useCallback\(\(\) => setModeSelOpen\(true\)/.test(sdr), 'the mode key still OPENS the sheet while locked (it is the way to the views)');
   // ★ the web's twin
   const main = read('web/client/src/main.ts'), mob = read('web/client/src/mobile.ts'), html = read('web/client/index.html');

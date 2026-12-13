@@ -719,6 +719,9 @@ export interface SDRCallbacks {
   /** ★★ V12 SIGNAL TAGS (vibe_varatag.h): the server's `sigtags` message, raw — knownSignals.ts parseSigTags checks it.
    *  The VARA HF tag only: identified from its shape, never decoded. A VibeServer only. */
   onSigTags?: (msg: unknown) => void;
+  /** ★★ 12-12 THE DAB GAIN'S STAGE (vibe_dab_agc_impl.inc dabGainStageSend — on change only): the server's `dabgain` message,
+   *  raw — utils/dabGainStage.ts parseDabGain checks it; the DAB meter's line says "Setting the gain…". A VibeServer only. */
+  onDabGain?: (msg: unknown) => void;
   /** ★★ beta91 SATELLITE LABELS (vibe_sat_engine.h skyLabels): the server's `sat_labels` message, raw — knownSignals.ts
    *  parseSatLabels checks it. The birds in range in this radio's capture, Doppler-shifted. A VibeServer only. */
   onSatLabels?: (msg: unknown) => void;

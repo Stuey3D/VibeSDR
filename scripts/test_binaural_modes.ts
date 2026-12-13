@@ -171,8 +171,9 @@ ok(/setBinaural\(am: boolean, iq: boolean\) \{ this\._sendCtl\(binauralMessage\(
 ok(/parseBinauralCaps\(msg\.binaural\)/.test(ws), 'ws client: hwinfo `binaural` parsed');
 ok(/const BINAURAL_KEY = 'lsv_binaural';/.test(scr), 'SDRScreen: Binaural Tuning\'s stored key unchanged (the choice carries over)');
 ok(/binSentRef\.current = false;/.test(scr) && /binauralRestate\(binWantRef\.current, caps\)/.test(scr), 'SDRScreen: restated once per connection');
-ok(/onBinauralAm=\{binauralAmShown\(binCaps, status\.mode\) \? onBinauralAm : undefined\}/.test(scr)
-   && /onBinauralIq=\{binauralIqShown\(binCaps, status\.mode\) \? onBinauralIq : undefined\}/.test(scr), 'SDRScreen: rows only in listed modes');
+// ★★ 12-12 (11d41badb) and never on DAB — its audio arrives finished
+ok(/onBinauralAm=\{!dabOn && binauralAmShown\(binCaps, status\.mode\) \? onBinauralAm : undefined/.test(scr)
+   && /onBinauralIq=\{!dabOn && binauralIqShown\(binCaps, status\.mode\) \? onBinauralIq : undefined\}/.test(scr), 'SDRScreen: rows only in listed modes, never on DAB');
 ok(/onBinauralTuningPress : undefined/.test(scr) && /onVfoStereoPress : undefined/.test(scr), 'SDRScreen: Binaural Tuning and VFO STEREO go through the same press path');
 ok(/binauralLive = binaural && !abAudio;/.test(scr), 'SDRScreen: Binaural Tuning live under the server\'s pair (it rests only while VFO B is on)');
 ok(/binGate\.current\.step\(sigFamily\(s\.mode\)/.test(scr) && /bt\.setStereo\(binauralStereoHint\(bs\.iq, on\)\)/.test(scr),
