@@ -46525,6 +46525,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         for (const auto& f : sel.families) sig += "|" + f;
         sig += "#";
         for (const auto& k : sel.skip) sig += "|" + k;
+        // ★★ hfdl-systable: a newer HFDL system table learnt from the air re-plans once (its version is in the signature)
+        sig += "#hfdl" + std::to_string(vibehfdl::systable::store().version());
         std::lock_guard<std::mutex> pk(bgEvMtx_);
         const double fr = bgFamRate(cfg);   // ★★★ b101-bg-in-range the span the plan is for
         if (!bgEvPlan_ || bgEvCentre_ != lc || bgEvRate_ != fr || bgEvSig_ != sig) {
@@ -52395,6 +52397,9 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     //     (<gallery>/.hfdl/<radio>.state, vibe_avi_service.h setStateDir) and the RS41 calibration fragments
     //     (<gallery>/.sondes-cal.dat, vibe_rs41_calstore.h) — both in RAM, written rarely (SD-card wear), on a clean stop too
     vibeavi::sharedTracker().setStateDir(dir);
+    // ★★ hfdl-systable (12-13) the HFDL system table learnt from the air: <gallery>/.hfdl/systable.txt, one per server
+    vibehfdl::systable::store().setLog([](const std::string& s) { LOGI("%s", s.c_str()); });
+    vibehfdl::systable::store().setDir(dir);
     {
         const double nowS = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
         g_sdCal.setPath(dir.empty() ? std::string() : dir + "/.sondes-cal.dat", nowS);

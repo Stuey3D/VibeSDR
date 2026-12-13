@@ -27,8 +27,9 @@
 //    · NDB: the NDB skimmer's own band (190–535 kHz, kNdbBandLoHz/HiHz).
 //    ADDED HERE (the server had no list):
 //    · HFDL — the ground stations' frequencies (kHz), as published in dumphfdl's etc/systable.conf (version 52,
-//      github.com/szpajder/dumphfdl — READ for the facts, a frequency table; no code taken). The live system table each
-//      ground station squitters can change them; this is the published snapshot.
+//      github.com/szpajder/dumphfdl — READ for the facts, a frequency table; no code taken) is the STARTING table; a newer
+//      one the ground stations broadcast replaces it once complete, frame-checked and named by their squitters
+//      (vibe_hfdl_systable.h, hfdl-systable 12-13). The plan re-builds once when the table's version changes.
 //    · Weather RTTY — DWD Pinneberg (50 Bd / 450 Hz): 147.3, 4583, 7646, 10100.8, 11039, 14467.3 kHz — the client's curated
 //      table (src/utils/knownSignals.ts DWD_RTTY, DWD's published Sendeplan).
 //    · SSTV — the amateur SSTV calling frequencies: 3.735 and 7.171 MHz LSB (7171 is already this server's own note,
@@ -37,6 +38,7 @@
 #include "vibe_bgdecode_band.h"     // ★ bandSpan (the registry of modes) for the Band VFOs
 #include "vibe_bgdecode_config.h"
 #include "vibe_wefax_stations.h"
+#include "vibe_hfdl_systable.h"   // ★ the HFDL frequencies: v52, or the newer table learnt from the air
 #include "decoders/digi_bands.h"
 
 #include <algorithm>
@@ -44,6 +46,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,50 +55,34 @@ namespace vibe {
 namespace bg {
 namespace everything {
 
-/** HFDL ground stations and their frequencies, kHz (dumphfdl etc/systable.conf v52 — see the file note). ★★★ b101-bg-in-range:
- *  named, so Decode everything in range can say whose frequency it is ("8977 kHz · Reykjavik") — Stuart unticks a station he
- *  cannot hear. A frequency several stations share is one decoder, named after all of them. */
-struct HfdlStation { const char* name; std::vector<double> khz; };
-inline const std::vector<HfdlStation>& hfdlStations() {
-    static const std::vector<HfdlStation> v = {
-        { "San Francisco", { 21934, 17919, 13276, 11327, 10081, 8927, 6559, 5508 } },
-        { "Molokai",       { 21937, 17919, 13324, 13312, 13276, 11348, 11312, 10027, 8936, 8912, 6565, 5514 } },
-        { "Reykjavik",     { 17985, 15025, 11184, 8977, 6712, 5720, 3900 } },
-        { "Riverhead",     { 21931, 17919, 13276, 11387, 8912, 6661, 5652 } },
-        { "Auckland",      { 17916, 13351, 10084, 8921, 6535, 5583 } },
-        { "Hat Yai",       { 21949, 17928, 13270, 10066, 8825, 6535, 5655 } },
-        { "Shannon",       { 11384, 10081, 8942, 8843, 6532, 5547, 3455, 2998 } },
-        { "Johannesburg",  { 21949, 17922, 13321, 11321, 8834, 5529, 4681, 3016 } },
-        { "Barrow",        { 21937, 21928, 17934, 17919, 11354, 10093, 10027, 8936, 8927, 6646, 5544, 5538, 5529, 4687, 4654,
-                             3497, 3007, 2992, 2944 } },
-        { "Muan",          { 21931, 17958, 13342, 10060, 8939, 6619, 5502, 2941 } },
-        { "Albrook",       { 17901, 13264, 10063, 8894, 6589, 5589 } },
-        { "Santa Cruz",    { 21997, 17916, 13315, 11318, 8957, 6628, 4660 } },
-        { "Krasnoyarsk",   { 21990, 17912, 13321, 10087, 8886, 6596, 5622 } },
-        { "Al Muharraq",   { 21982, 17967, 13312, 10030, 8885, 6646, 5544, 2986 } },
-        { "Agana (Guam)",  { 21928, 17919, 13312, 11306, 8927, 6652, 5451 } },
-        { "Canarias",      { 21955, 17928, 13303, 11348, 8948, 6529 } },
-    };
-    return v;
-}
+/** HFDL ground stations and their frequencies, kHz: the system table in use — v52 (dumphfdl etc/systable.conf, see the file
+ *  note) until a newer one is learnt from the ground stations' own broadcast (vibe_hfdl_systable.h: complete, frame-checked,
+ *  newer, and named by their squitters, or it is not used). ★★★ b101-bg-in-range: named, so Decode everything in range can
+ *  say whose frequency it is ("8977 kHz · Reykjavik") — Stuart unticks a station he cannot hear. A frequency several
+ *  stations share is one decoder, named after all of them. */
+using HfdlTable = vibehfdl::systable::Table;
+inline std::shared_ptr<const HfdlTable> hfdlTable() { return vibehfdl::systable::store().current(); }
 /** Every HFDL frequency, kHz, each once (the table's order). */
-inline const std::vector<double>& hfdlKhz() {
-    static const std::vector<double> v = [] {
-        std::vector<double> o;
-        for (const auto& st : hfdlStations()) for (double k : st.khz) if (std::find(o.begin(), o.end(), k) == o.end()) o.push_back(k);
-        return o;
-    }();
-    return v;
+inline std::vector<double> hfdlKhz(const HfdlTable& t) {
+    std::vector<double> o;
+    for (const auto& st : t.stations) for (double k : st.khz) if (std::find(o.begin(), o.end(), k) == o.end()) o.push_back(k);
+    return o;
 }
-/** The stations that use an HFDL frequency, for its label: "Reykjavik", "San Francisco, Molokai +3". */
-inline std::string hfdlWho(double khz) {
-    std::vector<const char*> n;
-    for (const auto& st : hfdlStations()) if (std::find(st.khz.begin(), st.khz.end(), khz) != st.khz.end()) n.push_back(st.name);
+/** The stations that use an HFDL frequency. */
+inline std::vector<std::string> hfdlUsers(const HfdlTable& t, double khz) {
+    std::vector<std::string> n;
+    for (const auto& st : t.stations) if (std::find(st.khz.begin(), st.khz.end(), khz) != st.khz.end()) n.push_back(st.name);
+    return n;
+}
+/** …for its label: "Reykjavik", "San Francisco, Molokai +3". */
+inline std::string hfdlWho(const HfdlTable& t, double khz) {
+    const auto n = hfdlUsers(t, khz);
     std::string o;
     for (size_t i = 0; i < n.size() && i < 2; i++) o += std::string(i ? ", " : "") + n[i];
     if (n.size() > 2) o += " +" + std::to_string(n.size() - 2);
     return o;
 }
+inline std::string hfdlWho(double khz) { return hfdlWho(*hfdlTable(), khz); }
 /** DWD Pinneberg's RTTY (centre frequencies, kHz — knownSignals.ts DWD_RTTY). */
 inline const std::vector<double>& dwdRttyKhz() { static const std::vector<double> v = { 147.3, 4583, 7646, 10100.8, 11039, 14467.3 }; return v; }
 /** GMDSS MF/HF DSC (ITU RR Appendix 15 — the channels vibe_decoder_reach.h gates), kHz. */
@@ -315,7 +302,8 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
       for (auto& c : mc) pl.cats.push_back(c); }
     // 4. HFDL — one "HFDL stations" VFO per aeronautical band (frequencies within 400 kHz of the last), ≤ kMaxHfdlFreqs each
     { Cat c = cat("hfdl", "HFDL (every ground station's frequency)");
-      std::vector<double> f = hfdlKhz();
+      const auto tab = hfdlTable();   // ★ one snapshot for the whole plan (a table learnt meanwhile waits for the next build)
+      std::vector<double> f = hfdlKhz(*tab);
       std::sort(f.begin(), f.end());
       std::vector<double> grp;
       auto flush = [&] {
@@ -329,9 +317,7 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
           grp.clear();
       };
       for (double k : f) {
-          std::vector<std::string> who;
-          for (const auto& st : hfdlStations()) if (std::find(st.khz.begin(), st.khz.end(), k) != st.khz.end()) who.push_back(st.name);
-          if (!item(c, "hfdl:" + khzS(k), "HFDL " + khzS(k) + " kHz \xc2\xb7 " + hfdlWho(k), inWin(k * 1e3), nullptr, who, khzS(k) + " kHz")) continue;
+          if (!item(c, "hfdl:" + khzS(k), "HFDL " + khzS(k) + " kHz \xc2\xb7 " + hfdlWho(*tab, k), inWin(k * 1e3), nullptr, hfdlUsers(*tab, k), khzS(k) + " kHz")) continue;
           if (!grp.empty() && ((k - grp.back()) * 1e3 > 400e3 || grp.size() >= kMaxHfdlFreqs)) flush();
           grp.push_back(k);
       }

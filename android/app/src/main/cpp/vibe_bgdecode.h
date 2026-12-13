@@ -1640,6 +1640,9 @@ public:
         vibeavi::shareTrackerProvide();   // ★ this radio's HFDL into the AVIATION map's shared table, as HfdlRun's host does
         vibeavshare::hfdlCounter().decoderOn();   // ★★ b101 …and into the server's HFDL msg/min (HfdlRun::countServerRate's twin):
                                                   //    the RX888's 105-channel background HFDL counted nothing, so the map's rate chip stayed empty
+        // ★★ hfdl-systable (12-13): the squitters and any system table into the server's frequency-list store, as HfdlRun does
+        rx_->setSpduSink([](const uint8_t* b, size_t n, int, double, double) {
+            vibehfdl::systable::store().onSquitter(b, n, std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count()); });
         th_ = std::thread([this] { loop(); });
     }
     ~HfdlGroupFeed() { stop(); vibeavshare::hfdlCounter().decoderOff(); }
@@ -1676,6 +1679,7 @@ private:
             const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
             rx_->feed(v.data(), v.size(), [&](const vibehfdl::Message& m) {
                 msgs_.fetch_add(1, std::memory_order_relaxed);
+                if (!m.raw.empty()) vibehfdl::systable::store().onPdu(m.raw.data(), m.raw.size(), now, m.hz);
                 vibeavi::sharedTracker().addHfdl(m, now);
                 vibeavshare::hfdlCounter().heard((int64_t)(now * 1000));   // ★★ b101 the server's HFDL msg/min
             });
