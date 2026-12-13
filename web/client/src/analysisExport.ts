@@ -164,7 +164,7 @@ async function finish() {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
     r.key.hidden = false;
-    end(`Saved ${name} — hand it to your AI assistant.`);
+    end(`Saved ${name} — share it with whoever helps you identify signals: a club, a forum, another app or an AI assistant.`);
   } catch (e) {
     r.key.hidden = false;
     end(`Could not make the file: ${(e as Error)?.message || e}`);

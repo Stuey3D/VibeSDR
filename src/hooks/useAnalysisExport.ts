@@ -127,7 +127,7 @@ export function useAnalysisExport(deps: AnalysisExportDeps) {
       zf.write(zipStore(files, endUtc));
       try { audio.delete(); } catch { /* the zip has it; a leftover is harmless */ }
       clear();
-      setPhase({ k: 'done', text: `Made ${name}. Share it with your AI assistant.` });
+      setPhase({ k: 'done', text: `Made ${name}. Share it with whoever helps you identify signals: a club, a forum, another app or an AI assistant.` });
       if (Platform.OS === 'android') {
         const cu = await FileSystemLegacy.getContentUriAsync(zf.uri);
         nat?.shareRecording?.(cu);
