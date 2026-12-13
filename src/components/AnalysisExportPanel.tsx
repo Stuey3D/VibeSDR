@@ -14,7 +14,7 @@ function Countdown({ endsAt, clean }: { endsAt: number; clean: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(i); }, []);
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
-  return <>{`Recording ${clean ? 'a clean minute' : 'a minute as heard'}… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`}</>;
+  return <>{`Recording ${clean ? '1 minute of unprocessed audio' : '1 minute as heard'}… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`}</>;
 }
 
 export default function AnalysisExportPanel({ phase, onCancel, onRecordAsIs, onClose, bottom = 24 }: {
@@ -36,7 +36,7 @@ export default function AnalysisExportPanel({ phase, onCancel, onRecordAsIs, onC
       keys = [key('RECORD AS IT IS', onRecordAsIs, 'Record a minute as it is heard'), key('CANCEL', onCancel, 'Cancel')];
       break;
     case 'asking':
-      line = 'Asking the server for a clean copy…';
+      line = 'Asking the server for 1 minute of unprocessed audio…';
       keys = [key('CANCEL', onCancel, 'Cancel the export')];
       break;
     case 'recording':

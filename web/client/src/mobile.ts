@@ -540,7 +540,7 @@ export function initMobileControls(deps: MobileDeps) {
       exKey.id = 'mModeExport';
       exKey.textContent = 'EXPORT FOR ANALYSIS';
       exKey.dataset.askok = '';   // ★ records this listener's own copy — the radio is not touched
-      exKey.title = 'Record a clean minute of this signal (before noise reduction and notches) with a picture of the view and the settings, in a .zip to share with a club, a forum, another app or an AI assistant';
+      exKey.title = 'Record 1 minute of unprocessed audio of this signal (before noise reduction and notches) with a picture of the view and the settings, in a .zip to share with a club, a forum, another app or an AI assistant';
       exKey.onclick = () => { close(); ex.start(); };
       wikiPair.append(wiki, exKey);
       menu.appendChild(wikiPair);

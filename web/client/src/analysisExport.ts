@@ -73,7 +73,7 @@ export function startExport(deps: WebExportDeps) {
     deps, rows: new ExportRows(), panel: p, line, key, started: Date.now(), startUtc: null as Date | null, timer: 0,
     reply: null as Record<string, unknown> | null, tuning: deps.tuning(), dsp: [...dspFromHwinfo(deps.hw()), ...deps.pageDsp()], done: false, finishing: false,
   };
-  line.textContent = 'Asking the server for a clean copy…';
+  line.textContent = 'Asking the server for 1 minute of unprocessed audio…';
   key.onclick = () => {
     deps.send({ type: 'cleanrec', on: false });
     track.stop();   // discarded
@@ -89,7 +89,7 @@ export function startExport(deps: WebExportDeps) {
       return;
     }
     const left = Math.max(0, SECONDS - Math.floor((Date.now() - r.startUtc.getTime()) / 1000));
-    line.textContent = `Recording a clean minute… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`;
+    line.textContent = `Recording 1 minute of unprocessed audio… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`;
     if (left <= 0) { deps.send({ type: 'cleanrec', on: false }); void finish(); }
   }, 250);
 }
@@ -99,10 +99,10 @@ export function onCleanRec(m: Record<string, unknown>) {
   const r = run;
   if (!r || r.done || r.finishing) return;   // ★ our own "off" is answered too — never a second finish
   if (m.on === true) {
-    if (!r.startUtc) { r.startUtc = new Date(); r.reply = m; r.line.textContent = `Recording a clean minute… 1:00 left`; }
+    if (!r.startUtc) { r.startUtc = new Date(); r.reply = m; r.line.textContent = `Recording 1 minute of unprocessed audio… 1:00 left`; }
     return;
   }
-  if (typeof m.error === 'string') { r.deps.cleanTrack()?.stop(); end(`No clean copy: ${m.error}.`); return; }
+  if (typeof m.error === 'string') { r.deps.cleanTrack()?.stop(); end(`No unprocessed audio: ${m.error}.`); return; }
   // the server ended it early (its 65 s limit, the listener's socket gone) — keep what came
   if (r.startUtc) void finish();
 }

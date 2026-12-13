@@ -163,7 +163,7 @@ export function useAnalysisExport(deps: AnalysisExportDeps) {
             if (run.current && !run.current.startUtc) { void nat?.stopVfoRecording?.(2); clear(); setPhase({ k: 'done', text: 'The server did not answer. Try again in a moment.' }); }
           }, 6000);
         })
-        .catch((e: Error) => { clear(); setPhase({ k: 'done', text: `This app build cannot record the clean copy (${e?.message || e}). Update the app.` }); });
+        .catch((e: Error) => { clear(); setPhase({ k: 'done', text: `This app build cannot record the unprocessed audio (${e?.message || e}). Update the app.` }); });
       run.current.arm = armMinute;   // the minute starts on the server's on:true (onCleanRec)
       return;
     }
@@ -194,7 +194,7 @@ export function useAnalysisExport(deps: AnalysisExportDeps) {
     if (typeof m.error === 'string') {
       void d.current.native()?.stopVfoRecording?.(2);
       clear();
-      setPhase({ k: 'done', text: `No clean copy: ${m.error}.` });
+      setPhase({ k: 'done', text: `No unprocessed audio: ${m.error}.` });
       return;
     }
     if (r.startUtc) void finish();   // ended early by the server (its 65 s limit): keep what came

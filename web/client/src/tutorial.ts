@@ -196,7 +196,7 @@ const STEPS: Step[] = [
         + 'beacons on 20 to 10 m, with BAND keys and FOLLOW under them, which keeps your own dial on one beacon as it moves up the '
         + 'bands (only where the dial is yours alone, never a shared one; tune by hand to stop it). With the VFO FREE, a small red DC Spike label marks the radio\u2019s DC '
         + 'spike, and WHAT IS THE DC SPIKE? under the Signal ID Wiki link in this menu explains it. Beside that link, EXPORT FOR '
-        + 'ANALYSIS records a clean minute of the signal you are on (from before noise reduction and the notches) with a picture '
+        + 'ANALYSIS records 1 minute of unprocessed audio of the signal you are on (from before noise reduction and the notches) with a picture '
         + 'of the view and your settings, in a .zip to share with a club, a forum, another app or an AI assistant. Under the link, QRZ.COM '
         + 'opens the callsign lookup site and CW TERMS GUIDE explains the codes heard in Morse and RTTY (QTH, 73, RST, QTC, RYRY '
         + 'and the rest); in the CW, PSK, RTTY skimmer, JTTY and digital spots lists a callsign opens its QRZ.com page, and in '

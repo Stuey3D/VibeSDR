@@ -2530,7 +2530,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
                 style={[st.btn, { borderColor: t.btnBorder, paddingVertical: 10 },
                         nf && { borderColor: focusC.ring, borderWidth: 2 }]}
                 onPress={() => { onClose(); onExportAnalysis(); }} activeOpacity={0.8}
-                accessibilityLabel="Export for analysis: record a minute of this signal with a picture of the view and the settings, in a zip to share with a club, a forum, another app or an AI assistant">
+                accessibilityLabel="Export for analysis: record 1 minute of unprocessed audio of this signal with a picture of the view and the settings, in a zip to share with a club, a forum, another app or an AI assistant">
                 <Text style={[st.btnText, { fontFamily: t.font, fontSize: 13, color: t.btnText }]}>EXPORT FOR ANALYSIS</Text>
               </TouchableOpacity>)}</NavItem>
               )}
