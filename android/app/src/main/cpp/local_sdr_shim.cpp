@@ -2300,7 +2300,7 @@ static bool vsModeBlocked(const std::string& name) {
  *    the group, read only while NONE of the group's per-source tokens is in the list (an old config reads exactly as it did).
  *  Never the gallery, the directory or anything published beyond this server's own listeners: those paths never ask this.
  *  A new family (the POCSAG / FLEX port): one more group below, e.g. {nullptr, {{"pocsag","pocsag+text","pocsag+public"}}},
- *  and vsTextLevel(vsPagerTextGroup(), "pocsag") where its decoder decides which copy a socket gets. */
+ *  and vsTextLevel(...) where its decoder decides which copy a socket gets (paging: vsPagingRunGroup). */
 struct VsTextSrc { const char* id; const char* text; const char* pub; };
 struct VsTextGroup { const char* legacy; std::vector<VsTextSrc> srcs; };
 /** 0 Off, 1 Admin only, 2 Everybody. */
@@ -2331,6 +2331,12 @@ static const VsTextGroup& vsAvTextGroup() {
 static const VsTextGroup& vsAleTextGroup()   { static const VsTextGroup g{ nullptr, { { "ale", "ale+amd", "ale+public" } } }; return g; }
 static const VsTextGroup& vsTonesTextGroup() { static const VsTextGroup g{ nullptr, { { "tones", "tones+digits", "tones+public" } } }; return g; }
 static const VsTextGroup& vsDvsigTextGroup() { static const VsTextGroup g{ nullptr, { { "dvsig", "dvsig+ids", "dvsig+public" } } }; return g; }
+/** ★★★ b104 PAGING (Stuart 12-13): ONE choice — "Paging decoder: Off / Admin only / Everybody", no middle ground.
+ *  "paging+owner" Admin only (the PAGE key, and every frame of it, for the signed-in owner alone — nobody else sees a trace),
+ *  "paging+public" Everybody (every listener gets the key, may run it, and sees everything, text included), neither = Off
+ *  (nobody; not even the owner — Setup is where it is switched on). The device's own app / handheld is not a server and
+ *  ignores it (vibe_paging_gate.h pagingGateLocal). */
+static const VsTextGroup& vsPagingRunGroup() { static const VsTextGroup g{ nullptr, { { "paging", "paging+owner", "paging+public" } } }; return g; }
 /** The sources whose text this asker may read, as vibeavi's bit mask (0 = none). */
 static unsigned vsAvTextMask(bool owner) {
     const VsTextGroup& g = vsAvTextGroup();
@@ -2411,6 +2417,20 @@ static std::string vsDecoderBandId(const std::string& ext, const std::string& at
     return {};
 }
 /** The same list as a JSON array, for hwinfo's `blocked` field. */
+/** ★★★ b104 the owner's "who sees it" words (Off / Admin only / Everybody — every VsTextGroup's tokens): the OWNER's
+ *  settings, never a listener's business — a listener told "paging+owner" or "acars+text" has been told something is
+ *  withheld from them (Stuart 12-13: no trace). Left out of hwinfo's `blocked`; the server reads them itself. */
+static bool vsOwnerChoiceToken(const std::string& t) {
+    static const std::set<std::string> toks = [] {
+        std::set<std::string> o;
+        for (const VsTextGroup* g : { &vsAvTextGroup(), &vsAleTextGroup(), &vsTonesTextGroup(), &vsDvsigTextGroup(), &vsPagingRunGroup() }) {
+            if (g->legacy) o.insert(g->legacy);
+            for (const auto& x : g->srcs) { o.insert(x.text); o.insert(x.pub); }
+        }
+        return o;
+    }();
+    return toks.count(t) > 0;
+}
 static std::string vsBlockedModesJson() {
     std::lock_guard<std::mutex> lk(g_vsBlockedModesMtx);
     std::string out = "[", tok;
@@ -2418,7 +2438,8 @@ static std::string vsBlockedModesJson() {
     for (size_t i = 0; i <= g_vsBlockedModesCsv.size(); ++i) {
         const char c = i < g_vsBlockedModesCsv.size() ? g_vsBlockedModesCsv[i] : ',';
         if (c == ',' || c == ' ' || c == ';') {
-            if (!tok.empty()) { if (!first) out += ','; out += '"' + tok + '"'; first = false; tok.clear(); }
+            if (!tok.empty() && !vsOwnerChoiceToken(tok)) { if (!first) out += ','; out += '"' + tok + '"'; first = false; }
+            tok.clear();
         } else tok += char(std::tolower((unsigned char)c));
     }
     return out + "]";
@@ -12917,7 +12938,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ V12 PAGING (Android local hardware only): one relaxed load unless a paging receiver runs in this process
         //   (★ VOR / ILS and 406 MHz beacons are fed from the listener's SLICE instead — feedOneClient)
         // ★ V12 9600 PACKET (any build, any server): one more relaxed load (docs/v12/AX25-9600-FX25-IL2P.md)
-        if (c->owner && ((DecoderHost::pagingRunning().load(std::memory_order_relaxed) > 0 && !g_serveOnLan.load(std::memory_order_relaxed))
+        if (c->owner && (DecoderHost::pagingRunning().load(std::memory_order_relaxed) > 0
                          || DecoderHost::packetIqRunning().load(std::memory_order_relaxed) > 0))
             c->owner->decoders_.feedChannelIqSession(c->session, x, n, rateHz);
     }
@@ -23269,7 +23290,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** The shared stream's shape (sendAudioPcm), with the station's OWN encoder. ★ PAGE gate first (vibe_paging_gate.h). */
     void dabOwnSend(DabOwnSt& st, const std::vector<std::shared_ptr<net::Socket>>& socks, const int16_t* pcm, int count, int ch) {
         std::vector<int16_t> pagingZeros;
-        pcm = vibe::pagingAudioOut(pcm, (size_t)count * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        pcm = vibe::pagingAudioOutFor(pcm, (size_t)count * ch, pagingMutes(std::string()), pagingZeros);
         auto fanOut = [&](const std::vector<uint8_t>& frame) {
             for (auto& sk : socks) if (sk && sk->isOpen()) sendWs(sk, 0x2, frame.data(), frame.size(), Out::Audio);
             vsAudioBytes.fetch_add(frame.size() * socks.size(), std::memory_order_relaxed);
@@ -24397,8 +24418,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (g_adsbMode.load(std::memory_order_relaxed) || g_ismMode.load(std::memory_order_relaxed) || g_ndbMode.load(std::memory_order_relaxed) || g_aisMode.load(std::memory_order_relaxed) || g_avMode.load(std::memory_order_relaxed) || g_sdMode.load(std::memory_order_relaxed) || g_vorMode.load(std::memory_order_relaxed)) return;
         // ★★★ V12 PAGING: silence while a paging receiver runs here — so every recording of this stream is silent too
         //     (vibe_paging_gate.h). Before the encoder: Opus and PCM alike carry the silence.
+        //  ★★★ b104 on a per-listener radio only THIS listener's own audio, when their own host runs PAGE (pagingMutes)
         std::vector<int16_t> pagingZeros;
-        pcm = vibe::pagingAudioOut(pcm, (size_t)count * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        pcm = vibe::pagingAudioOutFor(pcm, (size_t)count * ch, pagingMutes(c->session), pagingZeros);
         std::vector<int16_t> monoBuf;
         if (c->forceMono && ch == 2) {
             monoBuf.resize((size_t)count);
@@ -24460,7 +24482,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★★ V12 PAGING: the shared stream is silence while a paging receiver runs (vibe_paging_gate.h) — the VFO A/B mixes
         //     and VFO A's own recording stream below are made from this block, so they are silent with it.
         std::vector<int16_t> pagingZeros;
-        if (count > 0) pcm = vibe::pagingAudioOut(pcm, (size_t)count * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        if (count > 0) pcm = vibe::pagingAudioOutFor(pcm, (size_t)count * ch, pagingMutes(std::string()), pagingZeros);
         // ★★ V12 VFO A/B: a listener mixing a watch channel gets its own L/R stream; everyone else the shared one.
         const std::vector<std::shared_ptr<net::Socket>> socks = watchDivertShared(socksIn, pcm, count, ch);
         if (socks.empty()) return;
@@ -24556,7 +24578,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (count <= 0) return;
         // ★★★ V12 PAGING: silence while a paging receiver runs (vibe_paging_gate.h) — whoever calls this
         std::vector<int16_t> pagingZeros;
-        pcm = vibe::pagingAudioOut(pcm, (size_t)count * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        pcm = vibe::pagingAudioOutFor(pcm, (size_t)count * ch, pagingMutes(std::string()), pagingZeros);
 
         // Mono-request fold (see audioForceMono): stereo → mono BEFORE encoding. Covers both the Opus
         // and PCM paths and the encoder rebuilds itself on the channel change, same as a pilot flip.
@@ -32094,7 +32116,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       + ",\"sqlOn\":true"
                       /* ★★★ b101-iq-decoders2 which decoders read the radio's IQ (the decoder tap), not the listener's audio —
                        *  the clients' dual mode keys off it; absent on an older server (docs/v12/IQ-DECODERS.md) */
-                      + ",\"decoderInput\":" + DecoderHost::inputCapsJson()
+                      + ",\"decoderInput\":" + DecoderHost::inputCapsJson(pagingOfferTo(sock))
                       /* ★★★ beta97 the spectrum pause (spec on:0 / on:1) and the map modes' 1 fps floor — the map's fly-over
                        *  waterfall swap is offered only where this is present (also in vibeserver.json, vsTunableJson) */
                       + ",\"specPause\":1"
@@ -32454,6 +32476,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (dabBandScanWhyNot(sock).empty()) j += ",\"dabScan\":true";
         // ★★★ V12: the DX Log is offered here (dxLogOffered) — absent = no DX LOG key; an older client never looks for it
         if (dxLogOffered(adminNow(sock))) j += ",\"dxLog\":true";
+#if defined(VIBE_PAGING)
+        /* ★★★ b104 THE PAGE KEY — for this listener only when they are its owner (vibe_paging_gate.h pagingGateOffer): the
+         *  server's signed-in admin, or the device's own app. Absent for everybody else: no key, no greyed key, no hint
+         *  (Stuart 12-13). Re-sent on sign-in / sign-out (sendHwInfo after admin_unlock), so the key comes and goes. */
+        if (pagingOfferTo(sock)) j += vibe::pagingCapsJson();
+#endif
         j += vsLandingLinksJson();   // ★★ V12 beta98 maps + gallery on the landing / directory (vibe_landing_viewers.h)
         // ★★ THE COUNTDOWN NEEDS A DEADLINE AT CONNECT, not just the two warnings. The first
         // cut drove the client's timer ENTIRELY from session_warning at T-120 and T-30 — so on
@@ -39779,7 +39807,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ V12 tone ID on the shared dial: one relaxed load unless the dial is on NFM (or a label is left to clear)
         if (p->toneSharedWant.load(std::memory_order_relaxed) || p->toneShared) p->toneFeedShared(x, n, rateHz);
         // ★ V12 PAGING on the one pipeline (the phone's own radio, one listener): one relaxed load unless paging runs
-        if (!p->perClientDsp() && ((DecoderHost::pagingRunning().load(std::memory_order_relaxed) > 0 && !g_serveOnLan.load(std::memory_order_relaxed))
+        if (!p->perClientDsp() && (DecoderHost::pagingRunning().load(std::memory_order_relaxed) > 0
                                    || DecoderHost::packetIqRunning().load(std::memory_order_relaxed) > 0))
             p->decoders_.feedChannelIqShared(x, n, rateHz);
         // ★★ V12 VOR / ILS, 406 MHz beacons on the one pipeline: its channel (VOR widens it to 25 kHz while it runs —
@@ -40032,8 +40060,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::shared_ptr<net::Socket> ds; bool direct = false;
         { std::lock_guard<std::mutex> lk(iqDirectMtx); direct = (bool)iqDirect; ds = iqDirectSock; }
         if (direct) { iqStopDirect(); if (ds) told.push_back(ds); }
-        const std::string j = std::string("{\"type\":\"iqout\",\"on\":0,\"why\":\"") + vibe::pagingIqOutRefusal() + "\"}";
-        for (auto& sk : told) if (sk && sk->isOpen()) sendText(sk, j);
+        // ★★★ b104 the words name PAGE only to a listener PAGE is offered to; anybody else: no trace (vibe_paging_gate.h)
+        for (auto& sk : told) if (sk && sk->isOpen())
+            sendText(sk, std::string("{\"type\":\"iqout\",\"on\":0,\"why\":\"") + (pagingOfferTo(sk) ? vibe::pagingIqOutRefusal() : vibe::pagingIqOutRefusalPlain()) + "\"}");
         if (!told.empty()) LOGI("raw IQ out: closed — PAGE started");
     }
     void iqTearDown(const std::shared_ptr<IqOut>& iq) {
@@ -40103,7 +40132,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (g_vsMaxUsers.load() > 1 && !perClientDsp()) return refuse("not on a shared dial — every listener here shares one VFO");
         if (g_dabMode.load(std::memory_order_relaxed)) return refuse("not while DAB has the receiver");
         // ★★★ V12 PAGING: never while a paging receiver runs here — an IQ stream can be recorded and decoded later
-        if (!vibe::pagingAllowsIqOut(DecoderHost::pagingRunning().load(std::memory_order_relaxed))) return refuse(vibe::pagingIqOutRefusal());
+        if (!vibe::pagingAllowsIqOut(DecoderHost::pagingRunning().load(std::memory_order_relaxed)))
+            return refuse(pagingOfferTo(sock) ? vibe::pagingIqOutRefusal() : vibe::pagingIqOutRefusalPlain());   // ★ b104 no trace
         if (c && c->iq) iqStop(c.get());
         if (direct) iqStopDirect();      // one stream per dial: a second request replaces the first
         if (g_vsRawIqActive.load() >= vsRawIqMax())
@@ -40745,6 +40775,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★ V12 ALE: the owner's opt-in to AMD message text off the amateur bands ("ale+amd", off by default) — HF-DATA.md
             e.aleAmd = [] { return vsTextLevel(vsAleTextGroup(), "ale") >= 1; };
             e.aleAmdAll = [] { return vsTextLevel(vsAleTextGroup(), "ale") >= 2; };   // ★★★ b104 Everybody
+            // ★★★ b104 PAGING: who hears it (vsPagingRunGroup) — the device's own app / handheld: as any decoder (-1)
+            e.pagingReach = [] {
+                if (LocalSdrShim::instance().pagingOwnDevice()) return -1;
+                return std::max(1, vsTextLevel(vsPagingRunGroup(), "paging"));   // ★ Off never starts; treated as the owner's
+            };
             // ★★ beta92 the per-pass LRPT summary's "gain held" (whichever radio's satellite hold wrote it)
             e.satGainNote = [] { return vsSatGainNote(); };
             e.region = [] { return vibebands::defaultRegion(); };
@@ -40902,18 +40937,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         continue;
                     }
                 }
-                /* ★★★ PAGING: THE PHONE'S OWN APP ON THE PHONE'S OWN RADIO, NOTHING ELSE (Stuart's spec). Refused unless
-                 *  the engine may run it here (not serving, a USB radio) AND this socket is loopback; never on VFO B. */
+                /* ★★★ PAGING (vibe_paging_gate.h; b104, Stuart 12-13): the device's own app / handheld, or a socket SIGNED IN AS
+                 *  THE SERVER'S ADMIN — checked here from the socket's own session, never from anything the client says; never
+                 *  on VFO B. Anybody else is refused in words that do not name paging (nothing to dangle). */
                 if (ext == "paging") {
-                    if (!vibe::pagingGateAttach(LocalSdrShim::instance().pagingCapable(), isLoopback(sock->peerAddress()), wantsB(payload))) {
-                        LOGI("decoder paging refused — it runs only on the device's own radio, on its own screen");
-                        sendDecoderRefusal(sock, "decoder", ext, "local_only", vibe::pagingRefusalText(g_vsHandheld.load(),
-#if defined(__ANDROID__)
-                            true
-#else
-                            false
-#endif
-                            ));
+                    const bool offer = pagingOfferTo(sock, true);
+                    if (!vibe::pagingGateAttach(offer, true, false, wantsB(payload))) {
+                        LOGI("decoder paging refused — %s", offer ? "VFO B" : "not the owner / not this device's own radio");
+                        sendDecoderRefusal(sock, "decoder", ext, offer ? "vfo" : "unknown", vibe::pagingRefusalText(offer && wantsB(payload)));
                         continue;
                     }
                     // ★★★ V12 PAGING: no raw IQ stream may carry the channel while PAGE runs (vibe_paging_gate.h)
@@ -41594,6 +41625,35 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★ V12 (docs/v12/TONES.md): is this DECODER socket the owner's? A decoder socket never signs in itself; it carries its
      *  listener's session, and the owner is a session whose spectrum / audio socket has proved the admin password (adminSocks).
      *  A single-listener receiver has one listener: the radio's own admin flag. */
+    /** ★★★ b104 PAGING FOR THE SERVER'S OWNER (vibe_paging_gate.h): is this socket's listener the PAGE key's — the device's
+     *  own app / handheld (loopback, not serving, a radio plugged in), or the server's owner (an admin password set and this
+     *  session proved it; a Simple server's LAN listener IS the owner)? `decoderSock` = a /ws/dxcluster socket (its session
+     *  is looked up), else a spectrum socket. Never the client's say-so. */
+    bool pagingOwnerSock(const std::shared_ptr<net::Socket>& sock, bool decoderSock) {
+        if (!sock) return false;
+        if (simpleLanPeer(sock)) return true;
+        return vibe::pagingGateOwner(vsAdminPasswordSet(), decoderSock ? decoderSockAdmin(sock) : adminNow(sock));
+    }
+    bool pagingLocalSock(const std::shared_ptr<net::Socket>& sock) {
+        return sock && LocalSdrShim::instance().pagingOwnDevice() && isLoopback(sock->peerAddress());
+    }
+    /** Is the PAGE key drawn for this listener (hwinfo `paging`)? Nobody else is told it exists. */
+    bool pagingOfferTo(const std::shared_ptr<net::Socket>& sock, bool decoderSock = false) {
+        if (!DecoderHost::pagingBuilt() || decoderOnly) return false;
+        const int run = vsTextLevel(vsPagingRunGroup(), "paging");   // ★ Off / Admin only / Everybody (Setup)
+        return vibe::pagingGateOffer(LocalSdrShim::instance().pagingCapable(), pagingLocalSock(sock),
+                                     vibe::pagingGateServer(run, run == 1 && pagingOwnerSock(sock, decoderSock)));
+    }
+    /** ★★★ b104 is this listener's stream silenced by PAGE? (vibe_paging_gate.h pagingSilencesFor: one pipeline → every
+     *  stream; a per-listener radio → only the session whose own host runs paging.) One relaxed load when nothing pages. */
+    bool pagingMutes(const std::string& session) {
+        const int run = DecoderHost::pagingRunning().load(std::memory_order_relaxed);
+        if (run <= 0) return false;
+        if (!perClientDsp()) return true;
+        if (session.empty()) return false;
+        auto h = decoders_.find(session);
+        return vibe::pagingSilencesFor(run, true, h && h->pagingActive());
+    }
     bool decoderSockAdmin(const std::shared_ptr<net::Socket>& sock) {
         if (!sock) return false;
         std::string sess;
@@ -42595,7 +42655,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (frames <= 0 || vfo < 0 || vfo > 1) return;
         // ★★★ V12 PAGING: a VFO's own recording stream is silence while a paging receiver runs (vibe_paging_gate.h)
         std::vector<float> pagingZeros;
-        x = vibe::pagingAudioOut(x, (size_t)frames * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        x = vibe::pagingAudioOutFor(x, (size_t)frames * ch, w && pagingMutes(w->session), pagingZeros);
         std::vector<int16_t> pcm;
         floatToPcm16(x, (size_t)frames * ch, pcm);
         const uint32_t sr = (uint32_t)AUDIO_SR;
@@ -42659,7 +42719,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** Encode one block for one feed and send it. ★ Outside every lock but the feed's own (cleanMtx_ is released first). */
     void cleanSendOne(const std::shared_ptr<CleanRec>& r, const float* x, int frames, int ch) {
         std::vector<float> pagingZeros;   // ★★★ V12 PAGING: silence while a paging receiver runs, as every other stream
-        x = vibe::pagingAudioOut(x, (size_t)frames * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        x = vibe::pagingAudioOutFor(x, (size_t)frames * ch, r && pagingMutes(r->session), pagingZeros);
         std::vector<std::vector<uint8_t>> out;
         std::shared_ptr<net::Socket> sock;
         {
@@ -42787,7 +42847,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void watchSendPrivate(WatchSet* w, const std::vector<std::shared_ptr<net::Socket>>& socks, const int16_t* pcm, int count, int ch) {
         // ★★★ V12 PAGING: VFO B is in this mix — silence while a paging receiver runs (vibe_paging_gate.h)
         std::vector<int16_t> pagingZeros;
-        if (count > 0) pcm = vibe::pagingAudioOut(pcm, (size_t)count * ch, DecoderHost::pagingRunning().load(std::memory_order_relaxed), pagingZeros);
+        if (count > 0) pcm = vibe::pagingAudioOutFor(pcm, (size_t)count * ch, w && pagingMutes(w->session), pagingZeros);
         auto fanOut = [&](const std::vector<uint8_t>& frame) {
             for (auto& sk : socks) if (sk && sk->isOpen()) sendWs(sk, 0x2, frame.data(), frame.size(), Out::Audio);
             vsAudioBytes.fetch_add(frame.size() * socks.size(), std::memory_order_relaxed);
@@ -52514,11 +52574,7 @@ void LocalSdrShim::setGalleryCardLayout(const std::string& filesDir) {
 void LocalSdrShim::setHandheld(bool on) {
     g_vsHandheld.store(on);
     if (on) LOGI("handheld profile: one radio, one owner, 127.0.0.1");
-#if defined(VIBE_PAGING) && !defined(__ANDROID__)
-    // ★★★ V12 PAGING on the R36S (Stuart, 2026-11-16): the handheld's radio process is the user's own receiver on the
-    //     user's own screen — the only desktop process that may run it (vibe_paging_gate.h). Never set on a server.
-    DecoderHost::pagingProcess().store(on);
-#endif
+    // ★ PAGING on the handheld: its own-device way in (vibe_paging_gate.h pagingGateLocal) follows g_vsHandheld.
 }
 bool LocalSdrShim::handheld() { return g_vsHandheld.load(); }
 bool LocalSdrShim::webAssetFor(const std::string& path, bool acceptsBr, bool acceptsGzip,
@@ -55035,12 +55091,12 @@ static std::string vsTunableJson() {
     j += std::string(",\"hell\":") + (vsModeBlocked("hell") ? "false" : "true");
     // ★★★ b101-iq-decoders2 which decoders read the radio's IQ (the decoder tap), not the listener's audio — as hwinfo
     //     (DecoderHost::inputCapsJson, versioned); the app's dual mode keys off it (src/services/decoderInput.ts)
-    j += ",\"decoderInput\":" + vibe::DecoderHost::inputCapsJson();
+    j += ",\"decoderInput\":" + vibe::DecoderHost::inputCapsJson(LocalSdrShim::instance().pagingCapable() && LocalSdrShim::instance().pagingOwnDevice());
 #if defined(VIBE_PAGING)
-    /* ★★★ V12 PAGING — ANDROID LOCAL HARDWARE ONLY. Present only where it may run (LocalSdrShim::pagingCapable: this
-     *  phone's own USB radio, the engine not serving); absent on every server, so no client draws a PAGE key there.
-     *  The manual choices travel as data (pagingModes), so FLEX later is more entries, not a new client. */
-    if (LocalSdrShim::instance().pagingCapable()) j += vibe::pagingCapsJson();
+    /* ★★★ PAGING here only for the device's OWN app (the phone's radio, not serving — vibe_paging_gate.h). A server never
+     *  names it in vibeserver.json, which anybody can read: its owner's key comes in hwinfo, per signed-in socket. */
+    if (LocalSdrShim::instance().pagingCapable() && LocalSdrShim::instance().pagingOwnDevice())
+        j += vibe::pagingCapsJson();
 #endif
     /* ★★ JTTY (V12, 2026-10-26): the WSJT-X 3.2 keyboard mode, every JTTY signal in the passband (decoders/jtty_decoder.h).
      *  Absent on an older server, so its clients draw no JTTY button there; false where the owner has blocked it. */
@@ -61457,21 +61513,20 @@ void LocalSdrShim::setFftRate(double fps) {
 bool LocalSdrShim::isAirspyHf() const { return p && p->useAirspyHf(); }
 bool LocalSdrShim::isIcom() const { return p && p->useIcom(); }
 bool LocalSdrShim::pagingCapable() const {
-#if defined(VIBE_PAGING)
-    // ★★★ LOCAL HARDWARE ONLY (docs/v12/DECODERS-WAVE2.md "PAGING", vibe_paging_gate.h): the Android app or the R36S
-    //     handheld's radio process (DecoderHost::pagingProcess — never a server), never while serving — then LAN, tunnel
-    //     and proxy visitors exist — and only a radio plugged into this device (IQ of our own: not rtl_tcp, SpyServer,
-    //     Icom).
-#if defined(__ANDROID__)
+    // ★★★ b104 (vibe_paging_gate.h pagingGateEngine): built in, and a radio whose IQ we demodulate — not an Icom or a TEF
+    //     (their audio is already demodulated). WHO may run it is pagingOwnDevice / the shim's owner check.
+    return vibe::pagingGateEngine(DecoderHost::pagingBuilt() && DecoderHost::pagingProcess().load(), p && !p->audioRadio());
+}
+bool LocalSdrShim::pagingOwnDevice() const {
+    // ★★★ the OWN-DEVICE way in (vibe_paging_gate.h pagingGateLocal, less the socket's loopback): the Android app (never
+    //     VibeServer Lite, which is a server) or the R36S handheld, not serving — then no LAN, tunnel or proxy visitor can
+    //     exist — and a radio plugged into this device (not rtl_tcp / SpyServer: somebody else's receiver).
+#if defined(__ANDROID__) && !defined(VIBE_LITE_APP)
     const bool ownDevice = true;
 #else
     const bool ownDevice = g_vsHandheld.load();
 #endif
-    return vibe::pagingGateEngine(DecoderHost::pagingBuilt(), DecoderHost::pagingProcess().load(), ownDevice,
-                                  g_serveOnLan.load(), p && !p->useTcp() && !p->useSpy() && !p->audioRadio());
-#else
-    return false;
-#endif
+    return vibe::pagingGateLocal(ownDevice, g_serveOnLan.load(), p && !p->useTcp() && !p->useSpy() && !p->audioRadio(), true);
 }
 void LocalSdrShim::setIcomNext(const IcomStart& o) {
     std::lock_guard<std::mutex> lk(g_icomNextMtx);

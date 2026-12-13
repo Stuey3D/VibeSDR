@@ -1567,3 +1567,13 @@ Own decoders from listener documentation in the RS41's receiver (AUTO type per c
 pass locks it). Synthetic only; 0 cross-type and 0 noise false decodes; whole M10 / M20 frames need ≈ 5 dB more than an
 RS41. Benchmark rows `dec_dfm`, `dec_m10`. Everything — facts used, results, launch sites per type, RESUME HERE — in
 `SONDES-TYPES.md`.
+
+## 7b. PAGING ON VIBESERVERS — b104 (2026-12-13, Stuart)
+One Setup choice, **"Paging decoder (POCSAG, FLEX)": Off / Admin only / Everybody** (tokens `paging+owner`, `paging+public`;
+default Off; the legal warning + a confirm before Everybody). Off = nobody, the owner included. Admin only = the owner's
+signed-in sockets get PAGE and everything it decodes (addresses and text); everybody else sees **no trace** — no key, no hint,
+no tour sentence, no `paging` in vibeserver.json or their hwinfo, a refusal that does not name it, no frame of the owner's run
+(DecoderHost `Env::pagingReach`), and hwinfo's `blocked` no longer carries any Off / Admin only / Everybody token. Everybody = any
+listener. The offer is per socket in hwinfo (vibeserver.json stays as before: the phone's own radio only). While PAGE runs the
+runner's audio is silent (one pipeline: the whole stream; a per-listener radio: only theirs) and raw IQ out is refused.
+Rules: `vibe_paging_gate.h`; tests: test-paging-gate, test-server-paging.mjs (synthetic POCSAG clip), test_paging_no_trace.ts.

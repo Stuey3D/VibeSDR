@@ -313,11 +313,8 @@ struct AleDecoder::Impl {
         if (!thru.empty()) head += "  via " + thru;
         for (const auto& c : cmds) head += "  \xc2\xb7 " + c;
         std::string pub = head, priv;
-        if (!amd.empty()) {
-            char b[64]; std::snprintf(b, sizeof b, "  \xc2\xb7 AMD message (%d characters)", (int)amd.size());
-            pub += b;
-            priv = head + "  \xc2\xb7 AMD: " + amd + "\n";
-        }
+        // ★★★ b104 (Stuart 12-13) the public line carries NO trace of a message it does not show — not even its length
+        if (!amd.empty()) priv = head + "  \xc2\xb7 AMD: " + amd + "\n";
         pub += "\n";
         if (self->onLine) self->onLine(pub, priv);
     }

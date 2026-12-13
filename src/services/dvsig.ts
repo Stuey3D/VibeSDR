@@ -156,14 +156,13 @@ export function dvsigVts(s: DvState | null): string {
 }
 /** The info row under it: the channel's numbers, what the station sends besides its voice. */
 export function dvsigInfo(s: DvState | null): string {
-  if (!s || !s.log.length) return s && !s.amateur && !s.ids ? 'Not an amateur frequency: who is talking is not shown' : '';
+  if (!s || !s.log.length) return '';   // ★★★ b104 no words about what is not shown (Stuart 12-13)
   const e = s.log[0];
   const p: string[] = [];
   const w = dvWhere(e); if (w) p.push(w);
   if (e.alias && dvWho(e)) p.push(dvWho(e));
   if (e.text) p.push(e.text);
   if (e.gps) p.push(dvPosition(e.gps));
-  if (!s.ids) p.push('IDs not shown off the amateur bands');
   return p.join(' · ');
 }
 /** The VTS line and its info as one line, for a bar with one text (the app, the R36S). */

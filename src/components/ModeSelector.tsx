@@ -722,7 +722,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   const selcalShown = !!decoderControls?.selcalAvail && !isBlocked('selcal');   // ★ V12 SELCAL
   const aleShown = !!decoderControls?.aleAvail && !isBlocked('ale');   // ★ V12 2G HF ALE
   const hellShown = !!decoderControls?.hellAvail && !isBlocked('hell');   // ★ V12 FELD HELL
-  const pagingShown = !!decoderControls?.pagingAvail;   // ★ V12 PAGING — the caller's gate is the whole rule (local hardware)
+  const pagingShown = !!decoderControls?.pagingAvail;   // ★ V12 PAGING — the caller's gate is the whole rule (the server's per-socket offer; no offer = no key, no trace)
   const aprsShown = !!decoderControls?.aprsAvail && !isBlocked('aprs');   // ★ V12 APRS
   const tmShown = (f: TextFamily) => !!decoderControls?.tmModes?.[f] && !isBlocked(f);   // ★ V12 MFSK (with OLIVIA, CONTESTIA, THOR)
   const srvDecShown = cwShown || pskShown || jttyShown || ncdxfShown || balloonShown || tonesShown || vorShown || sarsatShown || dscShown || sitoraShown || sameShown || selcalShown || aleShown || hellShown || pagingShown || aprsShown

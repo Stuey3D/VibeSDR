@@ -9,7 +9,7 @@
  *   several rows — "avdata+text") = Admin only on every row while none of the rows' own tokens is in the list; written back
  *   alone when every row is Admin only.
  *
- *   TO ADD A MODE (the POCSAG / FLEX port): one TEXT_REACH entry { warning, note, rows: [{ id, label, text, pub, cap }] },
+ *   TO ADD A MODE (as paging was, b104): one TEXT_REACH entry { warning, note, rows: [{ id, label, text, pub, cap }] },
  *   one BLOCKABLE row { id: <its first text token>, label, parent, on: true, reach: '<key>' } in ServerModeScreen, the tokens
  *   in utils/newModes.ts OPTION_GENS and vibe_decoder_reach.h, the same entry on the Setup page, and a VsTextGroup on the
  *   server. Drawing, the confirm, greying and the summary come free.
@@ -41,6 +41,13 @@ export const DVSIG_IDS_NOTICE = 'Off the amateur bands a DMR, NXDN or dPMR radio
   + 'listener of this server. Never on the map. Otherwise listeners see only “DMR heard”, the colour code and the slot. '
   + 'On the amateur bands callsigns and IDs are always shown. The voice is never decoded.';
 
+/** ★ ONE TEXT, TWO READERS: vibe_setup_page.h PAGING_NOTICE (★★★ b104 the paging decoder: Off / Admin only / Everybody). */
+export const PAGING_NOTICE = 'POCSAG and FLEX pagers \u2014 one PAGE key, AUTO finds the protocol and rate. Off: nobody can run it, you included \u2014 '
+  + 'switch it on here. Admin only: the PAGE key, and everything it decodes (addresses and message text), are for you, the owner, '
+  + 'while you are signed in; nobody else sees any trace of it. Everybody: every listener of this server gets the PAGE key, can run '
+  + 'it and sees everything it decodes. While PAGE runs, the audio of whoever runs it is silent (the whole stream on a shared dial) '
+  + 'and raw IQ out is off. Pages are never kept in the gallery or a log, or sent beyond this server.';
+
 export type TextReachRow = { id: string; label?: string; text: string; pub: string; cap?: string };
 export type TextReachGroup = { legacy?: string; warning: string; note: string; rows: TextReachRow[] };
 export type TextReachLevel = 0 | 1 | 2;
@@ -54,6 +61,8 @@ export const TEXT_REACH: Record<string, TextReachGroup> = {
   ale:   { warning: OFFBAND_PUBLIC_NOTICE, note: ALE_AMD_NOTICE, rows: [{ id: 'ale', text: 'ale+amd', pub: 'ale+public' }] },
   tones: { warning: OFFBAND_PUBLIC_NOTICE, note: TONES_DIGITS_NOTICE, rows: [{ id: 'tones', text: 'tones+digits', pub: 'tones+public' }] },
   dvsig: { warning: OFFBAND_PUBLIC_NOTICE, note: DVSIG_IDS_NOTICE, rows: [{ id: 'dvsig', text: 'dvsig+ids', pub: 'dvsig+public' }] },
+  // ★★★ b104 the PAGING decoder itself (Off / Admin only / Everybody — whoever may run it sees everything)
+  paging: { warning: OFFBAND_PUBLIC_NOTICE, note: PAGING_NOTICE, rows: [{ id: 'paging', text: 'paging+owner', pub: 'paging+public' }] },
 };
 export const TEXT_REACH_WORDS = ['Off', 'Admin only', 'Everybody'] as const;
 

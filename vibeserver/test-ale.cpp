@@ -83,8 +83,9 @@ int main() {
         // AMD: the text only in the private line
         auto m = withNoise(aleSynth(aleCallWords("W1XYZ", "K1ABC", 3, false, "QSY 7102 USB PSE"), fs), fs, 10, 15);
         Got a = run(m, fs);
-        ok(a.pub.size() == 1 && a.pub[0].find("AMD message (16 characters)") != std::string::npos && a.pub[0].find("QSY") == std::string::npos,
-           "AMD: the public line has its length, not its text: " + all(a.pub));
+        ok(a.pub.size() == 1 && a.pub[0].find("AMD") == std::string::npos && a.pub[0].find("QSY") == std::string::npos
+           && a.pub[0].find("characters") == std::string::npos,
+           "AMD: the public line has no trace of the message — not its text, not its length (b104): " + all(a.pub));
         ok(a.priv.size() == 1 && a.priv[0].find("AMD: QSY 7102 USB PSE") != std::string::npos, "AMD: the private line has the text: " + all(a.priv));
     }
 

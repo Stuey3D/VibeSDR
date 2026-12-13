@@ -4,7 +4,7 @@
  * from the same rule module (services/dvsig.ts).
  *
  *   header: ● DV ID · AUTO / DMR / D-STAR / YSF / NXDN / dPMR (the manual fallback) · MAP · EXIT
- *   note:   "70 cm amateur: callsigns and IDs are shown" — or, off the amateur bands, "who is talking is not shown"
+ *   note:   "70 cm amateur: callsigns and IDs are shown" — or, off the amateur bands, "Not an amateur frequency"
  *   list:   newest first: time · system · CC/slot · who → whom · alias · text · position
  *
  * ★★★ WHAT IS SHOWN IS THE SERVER'S DECISION (UK WTA 2006 s.48): an identities copy only on an amateur band (or to the
@@ -39,7 +39,7 @@ export default function DvsigPanel(p: DvsigPanelProps) {
   const st = p.state;
   const pin = st?.pin ?? 'auto';
   const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown (the server owner\u2019s choice)'
-                                 : 'Not an amateur frequency: who is talking is not shown') : 'Listening…';
+                                 : 'Not an amateur frequency') : 'Listening…';   // ★★★ b104 no trace of what is not shown
   const pts = dvsigMapPoints(st);
   const live = !!st?.log.some((e) => e.open);
   const narrow = winW < 520;

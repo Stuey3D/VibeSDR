@@ -45,7 +45,8 @@ const sdr = read('src/screens/SDRScreen.tsx'), about = read('src/components/Abou
 const modeSel = read('src/components/ModeSelector.tsx'), audio = read('src/components/AudioSheet.tsx');
 ok(/<Text style=\{capText\}>\{PAGING_HINT\}<\/Text>/.test(modeSel), 'the PAGE key\'s hint is PAGING_HINT (the law first)');
 // ★ the mode card is a short overview now (Stuart 2026-11-16) — its Android-only PAGE sentence still carries the law
-const tour = sdr.match(/\{ id: 'mode', title:[^]*?Platform\.OS === 'android' \? '[^']*PAGE[^]*? : ''\)/)?.[0] ?? '';
+// ★★★ b104 the sentence only where PAGE is offered to this listener (pagingModes from hwinfo / the phone's own engine)
+const tour = sdr.match(/\{ id: 'mode', title:[^]*?pagingModes\.length > 0 \? '[^']*PAGE[^]*? : ''\)/)?.[0] ?? '';
 ok(tour.includes('PAGING_LAW_NOTICE') && tour.includes('recordings are silent'), "the tour's mode card: the law and REC's silence");
 const aboutPaging = about.slice(about.indexOf('PAGING ON ANDROID'), about.indexOf('MSK144 FOR METEOR SCATTER'));
 ok(aboutPaging.includes('PAGING_LAW_NOTICE') && /recording made while PAGE runs is silent/.test(aboutPaging) && /REC records silence/.test(aboutPaging),
@@ -68,7 +69,7 @@ const body = (name: string) => {
   return lines.slice(i, e + 1).join('\n');
 };
 // ★★ V12 dabOwnSend: a DAB own station's stream to its listeners (docs/v12/DAB-OWN-STATION.md) — silenced like the rest
-const SILENCED = ['sendClientAudio', 'sendAudioPcmSquelchAware', 'sendAudioPcm', 'watchSendRec', 'watchSendPrivate', 'dabOwnSend'];
+const SILENCED = ['sendClientAudio', 'sendAudioPcmSquelchAware', 'sendAudioPcm', 'watchSendRec', 'watchSendPrivate', 'dabOwnSend', 'cleanSendOne'];   // ★ + the clean feed (b104)
 /** Out::Audio senders that carry no PCM of the channel: DAB+'s own AAC (the decoded broadcast service — not the paging
  *  channel; its PCM path goes through sendClientAudio and IS silenced) and raw IQ out (refused and closed while PAGE runs). */
 const NOT_PCM: Record<string, string> = { pumpDabPlusAudio: "DAB+'s own AAC", iqWriteLoop: 'raw IQ out', acceptIqWs: 'raw IQ out (header)' };
@@ -76,8 +77,12 @@ const senders = new Set<string>();
 lines.forEach((l, i) => { if (/sendWs\(.*Out::Audio\)/.test(l)) senders.add(enclosing(i)); });
 ok(senders.size >= 6, `the audio senders were found (${[...senders].join(', ')})`);
 for (const s of senders) ok(SILENCED.includes(s) || s in NOT_PCM, `${s}: an audio sender this test knows (silenced, or ${Object.values(NOT_PCM).join(' / ')})`);
-for (const f of SILENCED) ok(/vibe::pagingAudioOut\(/.test(body(f)), `${f} sends silence while a paging receiver runs (pagingAudioOut)`);
-ok(/pagingAllowsIqOut\(.*\)\) return refuse\(vibe::pagingIqOutRefusal\(\)\)/.test(body('iqStartFor')), 'raw IQ out is refused while PAGE runs');
+// ★★★ b104 pagingAudioOutFor + pagingMutes: one pipeline → every stream; a per-listener radio → the paging listener's own
+for (const f of SILENCED) ok(/vibe::pagingAudioOutFor\([^;]*pagingMutes\(/.test(body(f)), `${f} sends silence while a paging receiver runs (pagingAudioOutFor + pagingMutes)`);
+ok(/bool pagingMutes\(const std::string& session\)/.test(shim) && /if \(!perClientDsp\(\)\) return true;/.test(body('pagingMutes')),
+   'pagingMutes: one pipeline (a shared dial / one listener) → every stream silent, as before');
+ok(/pagingAllowsIqOut\([\s\S]*?return refuse\(pagingOfferTo\(sock\) \? vibe::pagingIqOutRefusal\(\) : vibe::pagingIqOutRefusalPlain\(\)\)/.test(body('iqStartFor')),
+   'raw IQ out is refused while PAGE runs (named PAGE only to a listener PAGE is offered to)');
 ok(/if \(!vibe::pagingAllowsIqOut\(.*\)\) return;/.test(body('iqTapInto')), '…and queues not a sample while it runs');
 ok(/iqOffForPaging\(\);/.test(shim) && /void iqOffForPaging\(\)/.test(shim), '…and a stream already on is closed when PAGE starts');
 const gate = read('android/app/src/main/cpp/vibe_paging_gate.h');

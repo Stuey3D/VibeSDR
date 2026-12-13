@@ -167,7 +167,7 @@ add_library(vibelocalsdr SHARED
     decoders/mt63.cpp             # ★ V12: MT63 (inside the text-mode key)
     decoders/ale_decoder.cpp      # ★ V12: 2G HF ALE (MIL-STD-188-141 Appendix A)
     decoders/feld_hell.cpp        # ★ V12: FELD HELL, drawn
-    decoders/paging_decoder.cpp   # ★ V12: PAGING (POCSAG, AUTO) — Android local hardware only (VIBE_PAGING, vibe_paging_run.h)
+    decoders/paging_decoder.cpp   # ★ V12: PAGING (POCSAG / FLEX, AUTO) — the app's own radio + servers' owners (vibe_paging_gate.h)
     decoders/cw_skimmer.cpp
     decoders/ndb_skimmer.cpp
     decoders/drm/drm_receiver.cpp   # ★ V12 DRM (decoders/drm/, vibe_drm_listener.h)
@@ -236,11 +236,10 @@ endif()
 # ★ Set only by lite/android/app/build.gradle — see the flavour report in local_sdr_shim.cpp.
 if (VIBE_LITE_APP)
   target_compile_definitions(vibelocalsdr PRIVATE VIBE_LITE_APP=1)
-else()
-  # ★★★ V12 PAGING — the CLIENT app's library only (Android local hardware: the phone's own radio, its own app). Never
-  #     VibeServer Lite (a server) and never the desktop VibeServer, which does not compile the engine at all.
-  target_compile_definitions(vibelocalsdr PRIVATE VIBE_PAGING=1)
 endif()
+# ★★★ V12 PAGING — every build since b104 (Stuart 12-13: paging comes to VibeServers): the app's own radio as before, and
+#     VibeServer Lite for its signed-in owner (or everybody, the owner's choice) — vibe_paging_gate.h has who may start it.
+target_compile_definitions(vibelocalsdr PRIVATE VIBE_PAGING=1)
 target_compile_definitions(vibelocalsdr PRIVATE VIBESERVER_VERSION_STR="${VIBESERVER_VERSION}"
     VIBE_DAB_PFFFT=1)   # ★ the DAB OFDM transform uses the PFFFT this target already links — see vibe_dab_fft.h
 message(STATUS "VibeServer core version: ${VIBESERVER_VERSION}")

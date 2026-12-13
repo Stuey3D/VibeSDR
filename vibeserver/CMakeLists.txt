@@ -339,9 +339,8 @@ add_library(vibeserver_core STATIC
     "${CPP_DIR}/decoders/textmodes.cpp"   # ★ V12 MFSK / OLIVIA / THOR / DOMINOEX
     "${CPP_DIR}/decoders/mt63.cpp"   # ★ V12 MT63
     "${CPP_DIR}/decoders/ale_decoder.cpp"   # ★ V12 2G HF ALE
-    # ★★★ V12 PAGING (POCSAG / FLEX) — for the R36S handheld's radio process ONLY (vibe_paging_gate.h). Compiled in, but
-    #     dormant in every other process: DecoderHost::pagingProcess() is false until --handheld-radio sets the handheld
-    #     profile, so on a server "paging" is an unknown decoder and vibeserver.json never offers it.
+    # ★★★ V12 PAGING (POCSAG / FLEX) — the R36S handheld's own radio, and since b104 a server's signed-in owner (or every
+    #     listener, the owner's choice on the Setup page) — vibe_paging_gate.h has who may start it.
     "${CPP_DIR}/decoders/paging_decoder.cpp"
     "${CPP_DIR}/decoders/feld_hell.cpp"   # ★ V12 FELD HELL, drawn
     # ★ V12: JTTY — the WSJT-X 3.2 keyboard mode, every signal in the passband, no slots (decoders/jtty_decoder.h)
@@ -520,7 +519,7 @@ target_compile_definitions(vibeserver_core PUBLIC VIBE_HAVE_LIBRTLSDR)
 #    Defined from VIBESERVER_VERSION so it cannot drift from the package the user installed.
 target_compile_definitions(vibeserver_core PUBLIC VIBESERVER_VERSION_STR="${VIBESERVER_VERSION}"
     VIBE_DAB_PFFFT=1)   # ★ DAB OFDM through PFFFT — see vibe_dab_fft.h
-# ★★★ V12 PAGING: the engine is built in for the R36S handheld; it runs only in its radio process (vibe_paging_gate.h)
+# ★★★ V12 PAGING: built in everywhere; who may run it is vibe_paging_gate.h
 target_compile_definitions(vibeserver_core PUBLIC VIBE_PAGING=1)
 target_link_libraries(vibeserver_core PUBLIC "${RTLSDR_LIB}" "${USB_LIB}")
 

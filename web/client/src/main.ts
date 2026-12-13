@@ -366,6 +366,7 @@ import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRo
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SAME_IDLE, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
+import { PAGING_HINT, parsePagingModes, parsePagingStatus, pagingStatusText, type PagingMode } from '../../../src/services/paging';   // ★★★ b104 PAGE
 import { TEXT_FAMILIES, TEXT_FAMILY_HINT, TEXT_FAMILY_KEY, isTextFamily, parseTextModeStatus, parseTextModes, textModeStatusText,
          type TextFamily, type TextMode } from '../../../src/services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { sessionChoice, setSessionChoice } from '../../../src/services/decoderSession';   // ★★★ AUTO first; manual for the session only
@@ -2404,6 +2405,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onOwnerOnly: (keys: unknown[] | null) => { hwOwnerOnly = ownerOnlyFrom(keys); },
     // ★★★ b101 the RTL DAB AGC's SIGNAL row (src/utils/dabAgc.ts) — only where it runs
     onDabAgc: (msg: unknown) => { dabAgcRd = dabAgcFrom(msg); dabAgcAt = Date.now(); },
+    onPagingModes: (m: unknown) => { pagingKeySync(parsePagingModes(m)); },   // ★★★ b104 the PAGE key, per listener (hwinfo)
     onDxLogOk: (ok: boolean) => {
       dxLogOk = ok;
       const key = `${P('/')}|${ok ? 1 : 0}`;
@@ -2701,7 +2703,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
        *  is not what an HF radio wants to say about WFM. */
       for (const b of Array.from(document.querySelectorAll('[data-dec]')) as HTMLElement[]) {
         const id = (b.dataset.dec || '').toLowerCase();
-        b.hidden = blockedModes.has(id) || (id === 'cw' && !cwCap) || (id === 'psk' && !pskCap) || (id === 'aprs' && !aprsCap) || (id === 'dsc' && !dscCap) || (id === 'sitora' && !sitoraCap) || (id === 'same' && !sameCap) || (id === 'selcal' && !selcalCap) || (id === 'hfdl' && !hfdlCap) || (isTextFamily(id) && !tmCaps[id]) || (id === 'hell' && !hellCap) || (id === 'jtty' && !jttyCap) || (id === 'ncdxf' && !ncdxfCap) || (id === 'balloon' && !balloonCap) || (id === 'tones' && !tonesCap) || (id === 'vor' && !vorCap) || (id === 'sarsat' && !sarsatCap) || (id === 'ale' && !aleCap);
+        b.hidden = blockedModes.has(id) || (id === 'cw' && !cwCap) || (id === 'psk' && !pskCap) || (id === 'aprs' && !aprsCap) || (id === 'dsc' && !dscCap) || (id === 'sitora' && !sitoraCap) || (id === 'same' && !sameCap) || (id === 'selcal' && !selcalCap) || (id === 'hfdl' && !hfdlCap) || (isTextFamily(id) && !tmCaps[id]) || (id === 'hell' && !hellCap) || (id === 'jtty' && !jttyCap) || (id === 'ncdxf' && !ncdxfCap) || (id === 'balloon' && !balloonCap) || (id === 'tones' && !tonesCap) || (id === 'vor' && !vorCap) || (id === 'sarsat' && !sarsatCap) || (id === 'ale' && !aleCap) || (id === 'paging' && !pagingModesWeb.length);
       }
       if (isPanelOpen('decodersPanel')) queueMicrotask(() => layoutDecoderBands(spec?.frequency ?? NaN));   // ★ V12 tabs follow what is drawn
       /* ★ DIGITAL SPOTS AND THE MAP ARE ONE OWNER SWITCH ('spots'). A receiver held to FM and
@@ -9401,7 +9403,7 @@ function dvBoxSync() {
   box.classList.add('open');
   const st = dvState;
   box.querySelectorAll<HTMLElement>('#dvPins button').forEach((b) => b.classList.toggle('on', (st?.pin ?? 'auto') === b.dataset.pin));
-  const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown (the server owner\u2019s choice)' : 'Not an amateur frequency: who is talking is not shown, only what was heard') : 'Listening…';
+  const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown (the server owner\u2019s choice)' : 'Not an amateur frequency') : 'Listening…';   // ★★★ b104 no trace of what is not shown
   const ne = box.querySelector('#dvNote') as HTMLElement;
   if (ne.textContent !== note) ne.textContent = note;
   const pts = dvsigMapPoints(st);
@@ -17026,7 +17028,7 @@ const RTTY_PRESETS: Record<string, RttySettings> = {
 
 let rtty: RttySettings = { ...RTTY_PRESETS.auto };
 let wefaxLpm = 120;
-let activeDec: 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'time' | 'cw' | 'psk' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'lrpt' | 'ale' | 'fctlm' | 'orbcomm' | 'xpdr' | null = null;   // ★ fctlm: SATELLITE-BEST 1.2, only ever followed from a SATELLITE pick (★★ orbcomm: 2026-11-24, likewise)
+let activeDec: 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'time' | 'cw' | 'psk' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'lrpt' | 'ale' | 'fctlm' | 'orbcomm' | 'xpdr' | 'paging' | null = null;   // ★ fctlm: SATELLITE-BEST 1.2, only ever followed from a SATELLITE pick (★★ orbcomm: 2026-11-24, likewise)
 /* ★★ DTMF + 5-TONE (V12) — decoded on the server (decoders/tones_rx.h): one line per DTMF string or 5-tone call on this
  *  listener's NFM / AM audio. WHAT IS SHOWN is the server's rule (vibe_tones_run.h): digits on the amateur bands only, so this
  *  page draws whatever it is sent. The settings: DTMF and 5-TONE each on/off, and the 5-tone STANDARD — AUTO, with one table
@@ -17060,6 +17062,40 @@ function renderNavCard() {
   host.innerHTML = h;
 }
 let aleCap = false;   // ★ V12 2G HF ALE (vibeserver.json "ale")
+/* ★★★ b104 PAGE (POCSAG / FLEX, AUTO — vibe_paging_run.h). The server sends `paging` + `pagingModes` in hwinfo ONLY to a
+ *  listener the key is for (vibe_paging_gate.h: its signed-in owner when the owner chose Admin only, every listener on
+ *  Everybody). Nobody else gets the key, a greyed key or a word about it (Stuart 12-13: "don't dangle the carrot") — so the
+ *  key is not in the page's HTML at all: made here when offered, removed when not (signing out takes it away). */
+let pagingModesWeb: PagingMode[] = [];
+function pagingKeySync(modes: PagingMode[]) {
+  pagingModesWeb = modes;
+  const old = document.querySelector('#decodersPanel [data-dec="paging"]');
+  if (!modes.length) {
+    old?.remove();
+    if (activeDec === 'paging') stopDecoder();
+    return;
+  }
+  if (old) return;
+  const ale = document.querySelector('#decodersPanel [data-dec="ale"]');
+  const host = ale?.parentElement;
+  if (!host) return;
+  const b = document.createElement('button');
+  b.className = 'btn'; b.dataset.dec = 'paging'; b.textContent = 'PAGE'; b.title = PAGING_HINT_WEB;
+  b.onclick = () => {
+    if (activeDec === 'paging') { stopDecoder(); return; }
+    decVfo = 'A';   // ★ one receiver: never VFO B (the server refuses it there)
+    activeDec = 'paging';
+    roomFollow.noteOwnOpen('decoder', Date.now());
+    decTuneHint = ''; clearDecTones();
+    decoders!.attach('paging', {}, decVfo);
+    showDecBox('paging');
+    syncDecButtons();
+  };
+  host.insertBefore(b, ale!.nextSibling);
+  syncDecButtons();
+}
+/** The web's hint: the app's, less the manual rows (the web has AUTO only — POCSAG and FLEX found from the signal). */
+const PAGING_HINT_WEB = PAGING_HINT.replace(/ if AUTO cannot lock, pick the protocol \(and for POCSAG the rate\) below\./, '');
 let aleLast: ReturnType<typeof parseAleStatus> = null;
 let tonesSet: TonesOptions = { ...TONES_DEFAULTS };
 let tonesLast: TonesStatus | null = null;
@@ -17996,6 +18032,7 @@ function initDecoders(host: string, auth: AuthState) {
       if (activeDec === 'dsc') return;   // ★ DSC's rows are drawn from its JSON (onDscCall); the line is the same text
       if (activeDec === 'jtty') return;  // ★ JTTY's rows are drawn from its JSON (onJttySignals); the line is the same text
       if (activeDec === 'vor' || activeDec === 'sarsat') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ VOR / 406: the log, last 40 lines
+      if (activeDec === 'paging') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-200).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★★★ b104 PAGE: the last 200 pages
       if (activeDec === 'tones') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ DTMF / 5-tone: the heard log, last 40 lines
       if (activeDec === 'balloon') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ balloons: the report log, last 40 lines
       if (activeDec === 'ncdxf') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ NCDXF: the heard log, last 40 lines
@@ -18075,6 +18112,7 @@ function initDecoders(host: string, auth: AuthState) {
       //   syncing told the listener text was coming when it was still hunting (2026-10-05).
       if (activeDec === 'sitora') { if (sitorLast) sitorLast.link = st; renderSitorStatus(st); setDecLive(st >= 2 && st <= 6); return; }
       if (isTextFamily(activeDec)) { if (!st) { decStateText = textModeStatusText(activeDec, tmMode[activeDec], null, tmCaps[activeDec] ?? []); if (!decTuneHint) $('decStatus').textContent = decStateText; } setDecLive(!!st); return; }
+      if (activeDec === 'paging') { setDecLive(!!st); return; }   // ★★★ b104 the status line is paging_status's
       if (activeDec === 'ale') {
         if (!st) aleLast = null;
         decStateText = aleStateText(st, aleLast);
@@ -18276,6 +18314,11 @@ function initDecoders(host: string, auth: AuthState) {
       const sp = jttySpotFromJson(d);
       if (!sp) return;
       jttySpots.push(sp); renderJtty();
+    },
+    onPagingStatus: (d) => {   // ★★★ b104 PAGE: what is locked, how many pages, the narrow-filter warning
+      if (activeDec !== 'paging') return;
+      decStateText = pagingStatusText(parsePagingStatus(d));
+      if (!decTuneHint) $('decStatus').textContent = decStateText;
     },
     onAleStatus: (d) => {   // ★ V12 2G HF ALE: the transmission being read
       if (activeDec !== 'ale') return;
@@ -19199,7 +19242,7 @@ function anyDecoderLeft(): boolean {
     || (sameCap && !blockedModes.has('same')) || (selcalCap && !blockedModes.has('selcal')) || (hfdlCap && !blockedModes.has('hfdl'))
     || TEXT_FAMILIES.some(f => !!tmCaps[f] && !blockedModes.has(f)) || (hellCap && !blockedModes.has('hell'))
     || (jttyCap && !blockedModes.has('jtty')) || (ncdxfCap && !blockedModes.has('ncdxf')) || (balloonCap && !blockedModes.has('balloon')) || (tonesCap && !blockedModes.has('tones')) || (aleCap && !blockedModes.has('ale'))
-    || (vorCap && !blockedModes.has('vor')) || (sarsatCap && !blockedModes.has('sarsat'));   // ★ METEOR LRPT: inside SATELLITE now (no key here)
+    || (vorCap && !blockedModes.has('vor')) || (sarsatCap && !blockedModes.has('sarsat')) || pagingModesWeb.length > 0;   // ★ METEOR LRPT: inside SATELLITE now (no key here)
 }
 
 /* ★★ THE WHOLE-RADIO TOGGLES — one each, for the mode menu (mobile.ts deps) AND the decoder panel's TUNES THE RADIO ITSELF
@@ -19355,6 +19398,7 @@ function showDecBox(what: string) {
                             : what === 'tones' ? 'DTMF / 5-TONE'
                             : what === 'vor' ? 'VOR / ILS'
                             : what === 'sarsat' ? '406 MHz BEACONS'
+                            : what === 'paging' ? 'PAGE'
                             : what.toUpperCase();
   $('decStatus').textContent = 'listening…';
   $('decImage').classList.toggle('on', image);
@@ -19406,6 +19450,7 @@ function showDecBox(what: string) {
   else if (what === 'sarsat') { sarsatLast = null; decStateText = sarsatStateText(0, null); $('decStatus').textContent = decStateText; $('decStatus').title = SARSAT_HINT; }
   else if (what === 'tones') { tonesLast = null; decStateText = tonesStateText(0, null); $('decStatus').textContent = decStateText; $('decStatus').title = TONES_HINT; }
   else if (what === 'selcal') { decStateText = selcalStateText(0); $('decStatus').textContent = decStateText; $('decStatus').title = SELCAL_HINT; }
+  else if (what === 'paging') { decStateText = pagingStatusText(null); $('decStatus').textContent = decStateText; $('decStatus').title = PAGING_HINT_WEB; }
   else if (what === 'ale') { aleLast = null; decStateText = aleStateText(0); $('decStatus').textContent = decStateText; $('decStatus').title = ALE_HINT; }
   else if (what === 'hfdl') { decStateText = hfdlStatusText(null); $('decStatus').textContent = decStateText; $('decStatus').title = HFDL_HINT; }
   else if (what === 'hell') { hellPager.reset(); decStateText = hellStatusText(null); $('decStatus').textContent = decStateText; $('decStatus').title = HELL_HINT; }

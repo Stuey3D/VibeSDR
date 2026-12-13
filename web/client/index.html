@@ -1962,7 +1962,7 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #splash { scrollbar-gutter: stable both-edges; }
 /* Wider ones: bookmarks/recordings/decoders list real content. */
 #bookmarksPanel, #recordingsPanel, #decodersPanel, #galleryPanel, #dxLogPanel { width: min(94vw, 640px); }
-/* ★★★ V12 THE DX LOG — the gallery's rows and pager; a Suspect is greyed (shown, never alerted). */
+/* ★★★ V12 THE DX LOG — the gallery's rows and page keys; a Suspect is greyed (shown, never alerted). */
 #dxList .sres { cursor: pointer; flex-wrap: wrap; }
 #dxList .sres:focus-visible { outline: 2px solid var(--freq); outline-offset: -2px; }
 #dxList .sres.dxSuspect { opacity: 0.55; }
@@ -5805,12 +5805,12 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <!-- ★★★ NFM AUDIO: VOICE or RAW. Voice band-limits to 300 Hz - 3 kHz as every NFM radio does —
        the repeater's CTCSS tone (the "hum" Stuart heard on 2 m) goes, and the hiss between overs is
        much easier to live with. Raw is the flat discriminator output for an external decoder
-       (pagers, 9600-baud packet) that needs the low end. Shown only in NFM, and only once the server
+       (9600-baud packet, other data modes) that needs the low end. Shown only in NFM, and only once the server
        has REPORTED the setting — an older server has no such filter, and a button that does nothing
        would read as a broken feature. -->
   <div class="mrow" id="nfmVoiceRow" hidden>
     <label>NFM AUDIO</label>
-    <div class="seg"><button class="btn on" id="nfmVoiceBtn" title="VOICE: 300 Hz to 3 kHz, as a normal NFM radio sounds — removes the repeater's sub-audible CTCSS tone and softens the hiss. RAW: the flat, unfiltered demodulator output, for piping into an external decoder (pagers, 9600-baud packet) that needs the low frequencies.">VOICE</button></div>
+    <div class="seg"><button class="btn on" id="nfmVoiceBtn" title="VOICE: 300 Hz to 3 kHz, as a normal NFM radio sounds — removes the repeater's sub-audible CTCSS tone and softens the hiss. RAW: the flat, unfiltered demodulator output, for piping into an external decoder (9600-baud packet, other data modes) that needs the low frequencies.">VOICE</button></div>
   </div>
 <div class="mrow" id="rawAudioRow" hidden>
     <label>UNCOMPRESSED AUDIO</label>

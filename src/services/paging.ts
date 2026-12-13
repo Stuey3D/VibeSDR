@@ -1,7 +1,8 @@
 /**
- * ★★★ V12 PAGING (POCSAG and FLEX, AUTO) — ANDROID LOCAL HARDWARE ONLY: the phone's own plugged-in radio, in this app. The engine
- * runs in the phone's own VibeServer (android/app/src/main/cpp/vibe_paging_run.h) and offers itself in vibeserver.json
- * (`"paging": true` + `pagingModes`) only there; a server never does, so no other client draws the key.
+ * ★★★ V12 PAGING (POCSAG and FLEX, AUTO). The phone's own plugged-in radio (its own VibeServer, vibe_paging_run.h, offers
+ * `"paging": true` + `pagingModes` in vibeserver.json), and since b104 a VibeServer by its owner's choice "Paging decoder:
+ * Off / Admin only / Everybody" (vibe_paging_gate.h) — there the offer comes per socket in hwinfo, only to whoever may run
+ * it. ★★★ No offer = no trace: no key, no hint, no tour sentence (Stuart 12-13).
  *
  * ★★ THE MANUAL CHOICES ARE THE SERVER'S DATA (`pagingModes`, AUTO first): one key per entry, so a FLEX receiver later is
  *    more entries and not a new client. Nothing here lists the rates.

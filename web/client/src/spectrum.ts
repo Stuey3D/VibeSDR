@@ -814,6 +814,8 @@ export interface SpectrumCallbacks {
   onAfc?: (a: AfcState | null) => void;
   /** ★★★ V12: hwinfo `dxLog` — does this server keep a DX log THIS listener may see? Absent = no DX LOG key. */
   onDxLogOk?: (ok: boolean) => void;
+  /** ★★★ b104 hwinfo `paging` + `pagingModes` — the PAGE key's choices for THIS listener, [] = no key (and no hint). */
+  onPagingModes?: (modes: unknown) => void;
   /** ★★★ b101 hwinfo `ownerOnly` — the controls on this radio the server refuses unless signed in as admin (src/utils/ownerOnly.ts).
    *  null = an older server that does not say; the client keeps its old rules. Called BEFORE onHwInfo. */
   onOwnerOnly?: (keys: unknown[] | null) => void;
@@ -2070,6 +2072,7 @@ export class SpectrumClient {
         this.cb.onDabScanOk?.(msg.dabScan === true);   // ★ absent (an older server, a shared radio) = no SCAN key
         this.cb.onAfc?.(msg.afc && typeof msg.afc === 'object' ? (msg.afc as AfcState) : null);   // ★★ V12 auto-PPM
         this.cb.onDxLogOk?.(msg.dxLog === true);
+        this.cb.onPagingModes?.(msg.paging === true && Array.isArray(msg.pagingModes) ? msg.pagingModes : []);
         this.cb.onOwnerOnly?.(Array.isArray(msg.ownerOnly) ? (msg.ownerOnly as unknown[]) : null);   // ★★★ b101 before onHwInfo       // ★★★ V12 the DX LOG key beside GALLERY — absent = not drawn
         // ★★ V12 VFO A/B: how many watch channels a listener may add here. Absent (an older server) = 0 = no toggle.
         // ★★★ …and whether it takes the A ⟷ B balance; re-sent here so a reconnect keeps the listener's balance.

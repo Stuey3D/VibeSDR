@@ -502,6 +502,8 @@ export interface SDRCallbacks {
   onRx888Stat?: (rx: Record<string, unknown>) => void;
   /** ★★★ V12 THE DX LOG, VIBESERVER-ONLY: hwinfo `dxLog` — does this server keep a DX log THIS listener may see? */
   onDxLogOk?: (ok: boolean) => void;
+  /** ★★★ b104 the PAGE key's choices from hwinfo (`paging` + `pagingModes`), [] = no key for this listener (no hint either). */
+  onPagingModes?: (modes: unknown) => void;
   /** ★★★ b101 hwinfo `ownerOnly`: the controls on this radio the server refuses unless signed in as admin
    *  (src/utils/ownerOnly.ts). null = the server did not say (an older one) — the panel keeps its old rules. */
   onOwnerOnly?: (keys: string[] | null) => void;

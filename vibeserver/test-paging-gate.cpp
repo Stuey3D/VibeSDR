@@ -1,15 +1,14 @@
 // test-paging-gate.cpp — WHERE PAGING MAY RUN (vibe_paging_gate.h, DecoderHost::pagingProcess). V12, 2026-11-16, for the R36S.
 //
-// ★★★ WHAT IS PINNED. Paging is local hardware only: the Android app, or the R36S handheld's radio process — the user's own
-//     receiver on that device's own screen. The desktop VibeServer now COMPILES the engine (the handheld's radio process is
-//     that binary), so this proves the build alone opens nothing:
-//   • the rule, every combination: the engine offers it only built + allowed process + own device + not serving + a USB
-//     radio (one of 32); a socket starts it only with that AND a loopback peer AND not VFO B (one of 8);
-//   • a DecoderHost in a SERVER process (pagingProcess false, the default off Android) does not know "paging" at all —
-//     start() says Unknown, nothing is sent, the channel IQ is not wanted;
-//   • in the handheld's process it runs: our own FLEX pages (synthetic, made up here) reach the decoder socket that started
-//     it — and NOTHING reaches the gallery (no tap is asked for), the host's log (no page text), or a socket that was not
-//     the paging listener's (a second host's peer);
+// ★★★ WHAT IS PINNED (b104, Stuart 12-13: paging comes to VibeServers by the owner's choice "Paging decoder: Off / Admin
+//     only / Everybody"; before that it was local hardware only):
+//   • the rule, every combination: the own-device way in (own device, not serving, a USB radio, a loopback socket); the
+//     owner (a password set AND this session proved it); Off = nobody, Admin only = the owner, Everybody = all; ★ a
+//     non-admin socket can never start it unless the owner chose Everybody; never VFO B; the refusals do not name paging;
+//   • per-listener silence: one pipeline → every stream; a per-listener radio → only the paging listener's;
+//   • a server host on Admin only: the owner's signed-in socket gets the pages, a guest mirroring the same host is sent not
+//     one frame (no page, no state, no status), nothing to the gallery; on Everybody the guest gets the pages, text and all;
+//   • the handheld's radio process: pages reach its own socket — NOTHING to the gallery, the host's log, or another host;
 //   • the speaker: silence while a paging receiver runs, the person's own level the moment it stops — never changed;
 //   • ★★★ RECORDINGS (Stuart, 2026-11-16: "nobody can record and decode again later"): what leaves the engine
 //     (pagingAudioOut — every audio stream, int16 and the float VFO streams) is silence while a real receiver runs, so a
@@ -82,23 +81,40 @@ static bool sameAs(const std::vector<int16_t>& v, size_t at, const std::vector<i
 }
 
 int main() {
-    std::printf("── the rule (vibe_paging_gate.h) ──\n");
+    std::printf("── the rule (vibe_paging_gate.h, b104: the device's own app, or a server by its owner's choice) ──\n");
     {
-        int yes = 0, attachYes = 0;
-        for (int b = 0; b < 32; ++b) {
-            const bool built = b & 1, process = b & 2, own = b & 4, serving = b & 8, usb = b & 16;
-            const bool e = pagingGateEngine(built, process, own, serving, usb);
-            if (e) { ++yes; ok(built && process && own && !serving && usb, "the one engine case: built, allowed process, own device, not serving, USB radio"); }
-            for (int a = 0; a < 4; ++a) if (pagingGateAttach(e, a & 1, a & 2)) { ++attachYes; ok(e && (a & 1) && !(a & 2), "the one attach case: engine ok, loopback peer, not VFO B"); }
+        // ★ the own-device way in: own device, not serving, a USB radio, a loopback socket — one of 16
+        int localYes = 0;
+        for (int b = 0; b < 16; ++b) if (pagingGateLocal(b & 1, b & 2, b & 4, b & 8)) { ++localYes; ok((b & 1) && !(b & 2) && (b & 4) && (b & 8), "the one own-device case"); }
+        ok(localYes == 1, "own device: exactly 1 of 16 (" + std::to_string(localYes) + ")");
+        ok(!pagingGateLocal(true, true, true, true), "own device but SERVING (a LAN / tunnel / proxy client can exist): not this way");
+        // ★ the owner: an admin password set AND this socket proved it
+        ok(pagingGateOwner(true, true) && !pagingGateOwner(false, true) && !pagingGateOwner(true, false), "the owner: a password set AND this session proved it");
+        // ★ the server's choice: Off / Admin only / Everybody
+        ok(!pagingGateServer(0, true) && !pagingGateServer(0, false), "Off: nobody — not even the signed-in owner");
+        ok(pagingGateServer(1, true) && !pagingGateServer(1, false), "Admin only: the signed-in owner, nobody else");
+        ok(pagingGateServer(2, true) && pagingGateServer(2, false), "Everybody: every listener");
+        // ★★★ a non-admin can never start it unless the owner chose Everybody — every combination
+        int nonAdminYes = 0;
+        for (int reach = 0; reach <= 2; ++reach) for (int pw = 0; pw < 2; ++pw) for (int b = 0; b < 2; ++b) for (int e = 0; e < 2; ++e) {
+            const bool owner = pagingGateOwner(pw, false);   // a socket that proved nothing
+            const bool can = pagingGateAttach(e, false, pagingGateServer(reach, owner), b);
+            if (can) { ++nonAdminYes; ok(reach == 2 && e && !b, "a non-admin starts it only on Everybody, engine able, VFO A"); }
         }
-        ok(yes == 1, "the engine offers paging in exactly 1 of 32 cases (" + std::to_string(yes) + ")");
-        ok(attachYes == 1, "a socket may start it in exactly 1 of 128 cases (" + std::to_string(attachYes) + ")");
-        ok(!pagingGateEngine(true, true, true, true, true), "serving (a LAN / tunnel / proxy client can exist): never");
-        ok(!pagingGateEngine(true, false, true, false, true), "a server process (not the app, not the handheld's radio): never");
-        ok(!pagingGateAttach(true, false, false), "a socket from the network: never, even where the engine may run it");
-        ok(std::string(pagingRefusalText(true, false)).find("handheld") != std::string::npos, "the handheld's refusal names the handheld");
-        ok(std::string(pagingRefusalText(false, false)).find("never decoded by a server") != std::string::npos, "a server's refusal says servers never decode it");
+        ok(nonAdminYes == 2, "★ a non-admin socket: never, except Everybody (" + std::to_string(nonAdminYes) + " of 24 — the two password cases)");
+        ok(!pagingGateOffer(true, false, pagingGateServer(1, pagingGateOwner(true, false))), "Admin only: no key for a listener who is not signed in");
+        ok(!pagingGateEngine(true, false) && !pagingGateEngine(false, true) && pagingGateEngine(true, true), "the engine: built AND a radio whose IQ we demodulate");
+        ok(!pagingGateAttach(true, true, true, true), "never on VFO B");
+        // ★ the words: nothing names paging to anybody it is not offered to
+        const std::string r0 = pagingRefusalText(false), r1 = pagingRefusalText(true), iq = pagingIqOutRefusalPlain();
+        ok(r0.find("aging") == std::string::npos && r0.find("PAGE") == std::string::npos && iq.find("PAGE") == std::string::npos && iq.find("aging") == std::string::npos,
+           "the refusal and the plain IQ refusal do not name paging: \"" + r0 + "\" / \"" + iq + "\"");
+        ok(r1.find("VFO A") != std::string::npos, "VFO B's refusal (to someone PAGE is offered to) says VFO A");
     }
+    std::printf("── per-listener silence (pagingSilencesFor) ──\n");
+    ok(!pagingSilencesFor(0, false, true) && !pagingSilencesFor(0, true, true), "nothing pages: nothing silent");
+    ok(pagingSilencesFor(1, false, false), "one pipeline (shared dial / one listener): every stream silent while PAGE runs");
+    ok(pagingSilencesFor(1, true, true) && !pagingSilencesFor(1, true, false), "per-listener radio: only the paging listener's own streams");
 
     std::printf("── the speaker (pagingSpeakerLevel) ──\n");
     ok(pagingSpeakerLevel(0.8f, 1) == 0.0f, "paging running: silence, whatever the level");
@@ -119,26 +135,49 @@ int main() {
         ok(std::string(pagingIqOutRefusal()).find("while PAGE runs") != std::string::npos, "…and the refusal says why");
     }
 
-    std::printf("── a SERVER process: paging is not a decoder at all ──\n");
-    ok(DecoderHost::pagingBuilt(), "this test is a VIBE_PAGING build (as the desktop VibeServer now is)");
-    ok(!DecoderHost::pagingProcess().load(), "off Android the process starts NOT allowed (only setHandheld turns it on)");
+    std::printf("── b104 a server, Admin only: every frame to the owner's signed-in sockets ALONE ──\n");
+    ok(DecoderHost::pagingBuilt() && DecoderHost::pagingProcess().load(), "built in, and every process may host it (who starts it is the shim's gate)");
     {
-        auto peer = std::make_shared<Peer>();
+        struct Priv : Peer { bool admin; explicit Priv(bool a) : admin(a) {} bool privileged() const override { return admin; } };
+        auto owner = std::make_shared<Priv>(true), guest = std::make_shared<Priv>(false);
+        std::atomic<int> taps{0};
         DecoderHost::Env env; env.dialHz = [] { return 153.0e6; };
+        env.tap = [&](const std::string&, const std::string&) { taps++; return DecoderTapPtr(); };
+        env.pagingReach = [] { return 1; };   // ★ Admin only
         DecoderHost h(env, "server");
-        h.addPeer(peer);
-        const auto r = h.start("paging", "{\"type\":\"audio_extension_attach\",\"extension_name\":\"paging\",\"mode\":\"auto\"}");
-        ok(r == DecoderHost::Start::Unknown, "start(\"paging\") on a server: Unknown");
-        ok(!h.wantsChannelIq() && DecoderHost::pagingRunning().load() == 0, "no channel IQ wanted, no receiver running");
+        h.addPeer(owner); h.addPeer(guest);   // ★ the guest is a mirror of the same host (a shared dial)
+        ok(h.start("paging", "{\"type\":\"audio_extension_attach\",\"extension_name\":\"paging\",\"mode\":\"auto\"}") == DecoderHost::Start::Ok, "start on a server host: Ok (the shim has checked the owner)");
         const auto iq = flexIq();
-        h.feedChannelIq(iq.data(), (int)iq.size(), 31250);
+        for (int rep = 0; rep < 2; ++rep)
+            for (size_t i = 0; i < iq.size(); i += 625) { h.feedChannelIq(iq.data() + i, (int)std::min<size_t>(625, iq.size() - i), 31250); std::this_thread::sleep_for(std::chrono::microseconds(300)); }
+        std::string got;
+        for (int i = 0; i < 100 && (got = owner->lines()).find("GATE TEST PAGE TWO") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ok(got.find("GATE TEST PAGE ONE") != std::string::npos && got.find("GATE TEST PAGE TWO") != std::string::npos, "the owner: both pages, text and all");
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        ok(peer->lines().empty(), "fed pages anyway: the socket gets no page");
+        bool guestTrace = false;
+        { std::lock_guard<std::mutex> lk(guest->m); guestTrace = !guest->bin.empty(); for (auto& t : guest->txt) if (t.find("paging") != std::string::npos) guestTrace = true; }
+        ok(!guestTrace, "★ the guest on the same host: not one frame — no page, no state, no paging_status");
+        ok(taps.load() == 0, "never the gallery");
+        h.stop();
+    }
+    {
+        struct Priv : Peer { bool admin; explicit Priv(bool a) : admin(a) {} bool privileged() const override { return admin; } };
+        auto owner = std::make_shared<Priv>(true), guest = std::make_shared<Priv>(false);
+        DecoderHost::Env env; env.dialHz = [] { return 153.0e6; };
+        env.pagingReach = [] { return 2; };   // ★ Everybody
+        DecoderHost h(env, "server");
+        h.addPeer(owner); h.addPeer(guest);
+        h.start("paging", "{\"type\":\"audio_extension_attach\",\"extension_name\":\"paging\",\"mode\":\"auto\"}");
+        const auto iq = flexIq();
+        for (int rep = 0; rep < 2; ++rep)
+            for (size_t i = 0; i < iq.size(); i += 625) { h.feedChannelIq(iq.data() + i, (int)std::min<size_t>(625, iq.size() - i), 31250); std::this_thread::sleep_for(std::chrono::microseconds(300)); }
+        std::string got;
+        for (int i = 0; i < 100 && (got = guest->lines()).find("GATE TEST PAGE TWO") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ok(got.find("GATE TEST PAGE ONE") != std::string::npos && got.find("GATE TEST PAGE TWO") != std::string::npos, "Everybody: a listener who is not the owner sees the pages, text and all");
         h.stop();
     }
 
     std::printf("── the handheld's radio process: pages reach its own socket, nothing else ──\n");
-    DecoderHost::pagingProcess().store(true);   // ★ what LocalSdrShim::setHandheld(true) does
     {
         auto peer = std::make_shared<Peer>(), other = std::make_shared<Peer>();
         std::atomic<int> taps{0};
