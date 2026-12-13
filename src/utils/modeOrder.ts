@@ -8,9 +8,13 @@
  * not named here (an OpenWebRX's own extras) keeps its place after them, in the order it arrived. Shared by the web
  * client (mobile.ts menu via main.ts offeredModes) and the app (ModeSelector's main keys).
  */
+/* ★★ b104 (Stuart 12-13: "it bothers me that LSB/USB are not on the same row") — laid out for the two-column menu, every
+ *  pair on one row, the sidebands side by side, lower before upper:
+ *    WFM NFM · AM DSB · LSB USB · CW-L CW-U · AM-ST SAM · SAM-L SAM-U · ECSS-L ECSS-U · DRM FreeDV · SATELLITE MORE…
+ *  (a server that lacks one of a pair shifts the rows after it — the order still holds) */
 export const MODE_ORDER: readonly string[] = [
-  'wfm', 'fm', 'nfm', 'am', 'lsb', 'usb', 'cwl', 'cwu', 'cw',
-  'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb',
+  'wfm', 'fm', 'nfm', 'am', 'dsb', 'lsb', 'usb', 'cwl', 'cwu', 'cw',
+  'amst', 'sam', 'sal', 'sau', 'ecssl', 'ecssu',
   // ── digital ──
   'drm', 'freedv', 'm17', 'dvsig', 'data',
 ];

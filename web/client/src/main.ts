@@ -9235,7 +9235,7 @@ function offeredModes(): SDRMode[] {
     if (m === 'nfm' && dvsigCap) out.push('dvsig');   // ★★ V12 DV ID likewise
   }
   if (drmCap) out.push('drm');
-  // ★★ the menu's order is MODE_ORDER (WFM NFM AM LSB USB CWL CWU, SAM … ECSS, AM-ST, then the digital modes — Stuart 11-20)
+  // ★★ the menu's order is MODE_ORDER (b104 pairs: WFM NFM · AM DSB · LSB USB · CW-L CW-U · AM-ST SAM · SAM-L SAM-U · ECSS-L ECSS-U · DRM FreeDV — Stuart 12-13)
   return sortModes(out.filter((m) => !isModeBlocked(m)));
 }
 /** ★ V12 the AM sync line beside the frequency (amSync.ts amSyncReadout): lock + offset, the applied width, a notch. */
