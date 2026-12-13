@@ -11,7 +11,8 @@
 //    last calls; the ships it worked.
 //  · a coast station the lists do not place is in the LIST only ("heard, not placed") — never on the map by guess.
 //  · NO COUNT CAPS (feedback_no_map_count_caps): every station heard is drawn; the list rows are the map ceiling's.
-import { esc, ago, rangeBearing, compass8, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { esc, ago, rangeBearing, compass8, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { clientMapRows } from '../utils/mapCeiling';
 
 export interface CoastCall { t: number; khz: number; sent: boolean; line: string }

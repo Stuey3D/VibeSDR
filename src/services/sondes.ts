@@ -14,7 +14,8 @@
  *   ALT_HUES) carried on above its top for the stratosphere (sondeAltColour).
  */
 
-import { rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { rangeBearing, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { ALT_HUES } from './adsbList';
 import type { KnownSignal } from '../utils/knownSignals';
 import type { MapWfModel } from '../utils/mapWfModel';

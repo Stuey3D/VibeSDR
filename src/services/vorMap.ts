@@ -19,7 +19,7 @@
 
 import { radialFix } from './navaids';
 import { flagEmoji } from './adsbInfo';
-import { type LatLon, type TrackItem, type TrackRow } from './tracks';
+import type { LatLon, TrackItem, TrackRow } from './tracks';
 import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export interface VorMapStation { ident: string; name: string; cc: string; lat: number; lon: number; variation: number; dme: string; km10: number | null; brg: number | null }

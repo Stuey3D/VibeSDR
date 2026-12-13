@@ -11,7 +11,7 @@
  */
 import { AircraftDeltaStore } from './aircraftDelta';
 import { avShown, avLayersOf, sharedSanitise } from './aviationMap';
-import { SHIP_KEEP_SEC } from './shippingMap';
+import { SHIP_KEEP_SEC } from './shipKeep';   // ★ 12-13 not shippingMap.ts: that is the map's own (loaded when it opens)
 import { STORED_SPEC } from './storedLayers';
 
 export type AirSeaTab = 'aircraft' | 'ships' | 'sondes' | 'navaids';

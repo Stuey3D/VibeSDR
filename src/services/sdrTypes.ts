@@ -13,7 +13,7 @@ import { parseTunable } from '../utils/tuneWindow';
 import { parseSpotModes, parseSpotsBandCap, type SpotsBandCap } from './spotsBand';
 import { parseNdbCapability } from './ndb';
 import { parsePagingModes, type PagingMode } from './paging';   // ★ V12 PAGING (Android local hardware only)
-import { parseAisCapability, parseAprsCapability, type AisCap } from './tracks';
+import { parseAisCapability, parseAprsCapability, type AisCap } from './trackBasics';   // ★★ 12-13 not tracks.ts: that is the map's (trackBasics.ts)
 import { parsePacketCaps, type PacketCaps } from './packet';   // ★ V12 9600 / FX.25 / IL2P
 import { parseAvBands, type AvBand } from './aviation';   // ★ V12 aviation   // ★ V12 AIS / APRS
 import { parseSondeBands, type SondeBand } from './sondes';   // ★ V12 radiosondes

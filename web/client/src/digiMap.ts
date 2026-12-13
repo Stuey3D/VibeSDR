@@ -11,7 +11,7 @@
  *   main.ts; main.ts registers the map itself (setDigiModesMapOpener) at boot.
  */
 
-import type { DigiMapOverlay } from '../../../src/utils/digiMapShared';
+import type { DigiMapOverlay } from '../../../src/utils/digiMapCore';
 
 /** ★★★ beta96 stage 7 THE AMATEUR MAP's layers (src/utils/amateurMap.ts): + MESH (MeshCore / Meshtastic) and BEACONS (NCDXF). */
 export type DigiMapLayer = 'spots' | 'aprs' | 'mesh' | 'beacons';
@@ -35,4 +35,6 @@ export function openDigiModesMap(o: DigiMapOpts = {}): void {
   else console.error('[digimap] openDigiModesMap called before the page registered the map');
 }
 
-export { DIGI_WINDOWS, digiWindowOf, digiOverlayClean, digiSvgOk, digiAprsPoints, type DigiAprsPoint, type DigiMapOverlay } from '../../../src/utils/digiMapShared';
+/* ★★ 12-13 web page diet: only the small parts (digiMapCore.ts) — this door is in the first visit; the APRS points and the rest
+ *  of digiMapShared.ts come when a map tab asks for the picture (main.ts digiSharedMod) */
+export { DIGI_WINDOWS, digiWindowOf, digiOverlayClean, type DigiMapOverlay } from '../../../src/utils/digiMapCore';

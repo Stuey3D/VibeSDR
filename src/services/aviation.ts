@@ -8,7 +8,8 @@
  *   airports and the last OUT / OFF / ON / IN. These are flight data, like the registration; message text stays the
  *   owner's opt-in (`text`). CPDLC is only ever NAMED (`app`).
  */
-import { rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { rangeBearing, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 /** ★ HFDL: where it is heard. A VibeServer decodes the listener's OWN dial (an UberSDR's add-on decodes every channel). */
