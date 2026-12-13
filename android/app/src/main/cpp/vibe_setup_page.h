@@ -5209,7 +5209,10 @@ const PAGING_NOTICE = "POCSAG and FLEX pagers \u2014 one PAGE key, AUTO finds th
  *    on every row while none of the rows' own tokens is in the list; written back alone when every row is Admin only.
  *  TO ADD A MODE (the POCSAG / FLEX port): one TEXT_REACH entry { warning, note, rows: [{ id, label, text, pub, cap }] }, one
  *  BLOCKABLE row { id: <its first text token>, label, parent, on: true, reach: "<key>" }, the tokens in MODE_GEN_OPTIONS
- *  and vibe_decoder_reach.h, and a VsTextGroup on the server. Drawing, the confirm, greying and the summary come free. */
+ *  and vibe_decoder_reach.h, and a VsTextGroup on the server. Drawing, the confirm, greying and the summary come free.
+ *  ★★★ b104 (Stuart 12-13) A GROUP MAY BE DRAWN IN SEVERAL PLACES: a BLOCKABLE reach row's `only: [rowIds]` draws just those
+ *  rows (ACARS + VDL2 in VHF; HFDL under the HFDL switch in VLF–HF). The group, its tokens and its legacy word are ONE —
+ *  reading and writing never change; each drawn box has its own confirm. */
 const TEXT_REACH = {
   avtext: { legacy: "avdata+text", warning: AVDATA_PUBLIC_NOTICE, note: AVDATA_TEXT_NOTICE, rows: [
     { id: "acars", label: "ACARS", text: "acars+text", pub: "acars+public", cap: "avdata" },
@@ -5256,19 +5259,23 @@ function textReachSet(key, rowId, level, set) {
 }
 /** The rows this radio can use (a row's `cap`: the mode it comes from, vibe_radio_caps.h). */
 function textReachRows(key) { return TEXT_REACH[key].rows.filter(r => !r.cap || capMode(r.cap)); }
+/** ★★★ b104 the rows a BLOCKABLE reach row draws: its `only` (else the whole group) — before the radio's caps. */
+function textReachOwnRows(m) { const g = TEXT_REACH[m.reach]; return m.only ? g.rows.filter(r => m.only.includes(r.id)) : g.rows; }
 /** The block for a BLOCKABLE row with `reach`: one Off / Admin only / Everybody choice per row, the note, the warning, and
  *  the confirm step (no confirm(): this page may be in the iPhone's captive sheet, where it does nothing). */
 function textReachHtml(m) {
-  const key = m.reach, g = TEXT_REACH[key], rows = textReachRows(key), own = modeOwnerSet();
+  const key = m.reach, g = TEXT_REACH[key], mine = textReachOwnRows(m), own = modeOwnerSet();
+  const rows = textReachRows(key).filter(r => mine.includes(r));
   if (!rows.length) return "";
+  const multi = mine.length > 1;   // ★ b104 one row drawn here (HFDL under HFDL): the row IS the label
   const one = (r) => `<div class="row reachRow" style="gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0">`
-    + `<span class="lbl" style="min-width:${g.rows.length > 1 ? "56px" : "0"}">${esc(g.rows.length > 1 ? r.label : m.label)}</span>`
+    + `<span class="lbl" style="min-width:${multi ? "56px" : "0"}">${esc(multi ? r.label : m.label)}</span>`
     + TEXT_REACH_WORDS.map((w, i) => `<label class="row" style="gap:4px;flex:0 0 auto"><input type="radio" name="reach-${esc(key)}-${esc(r.id)}"`
       + ` data-reach="${esc(key)}" data-reach-src="${esc(r.id)}" data-reach-row="${esc(m.id)}" value="${i}"`
       + `${textReachLevel(key, r.id, own) === i ? " checked" : ""}>${esc(w)}</label>`).join("")
     + `</div>`;
-  return `<div style="flex:1 1 100%" class="reachBox" data-reach-box="${esc(key)}">`
-    + (g.rows.length > 1 ? `<div class="lbl" style="margin-bottom:2px">${esc(m.label)}</div>` : "")
+  return `<div style="flex:1 1 100%" class="reachBox" data-reach-box="${esc(key)}" data-reach-of="${esc(m.id)}">`
+    + (multi ? `<div class="lbl" style="margin-bottom:2px">${esc(m.label)}</div>` : "")
     + rows.map(one).join("")
     + `<div class="hint" style="margin:2px 0 0 24px">${esc(g.note)}</div>`
     + `<div class="hint" style="margin:2px 0 0 24px"><b>${esc(g.warning)}</b></div>`
@@ -5291,31 +5298,35 @@ function textReachApply(key, rowId, level) {
   radio().blockedModes = [...set].join(",");
   modeBlockSummary();
 }
-/** Wire the choices drawn in `host`: Off and Admin only at once; Everybody only after the confirm step. */
+/** Wire the choices drawn in `host`: Off and Admin only at once; Everybody only after the confirm step.
+ *  ★★★ b104 the confirm and what waits on it belong to the DRAWN BOX (.reachBox), never the group: the aircraft group is
+ *  drawn twice (ACARS + VDL2 in VHF, HFDL under HFDL), and an Everybody on one must open its own box, not the other's. */
 function textReachWire(host) {
-  const pending = {};
+  const pending = new Map();   // .reachBox → the row waiting for "Show it to everybody"
   host.querySelectorAll("input[data-reach]").forEach(el => el.addEventListener("change", () => {
     if (!el.checked) return;
     const key = el.dataset.reach, src = el.dataset.reachSrc, lv = Number(el.value);
-    const box = host.querySelector(`[data-reach-confirm="${key}"]`);
+    const rb = el.closest(".reachBox"), box = rb && rb.querySelector(".reachConfirm");
     if (lv === 2 && textReachLevel(key, src, modeOwnerSet()) < 2) {
-      pending[key] = src;
+      if (rb) pending.set(rb, src);
       textReachPaint(host);   // ★ not chosen until the owner says yes
       if (box) box.classList.remove("hide");
       return;
     }
+    if (rb) pending.delete(rb);
     if (box) box.classList.add("hide");
     textReachApply(key, src, lv);
   }));
   host.querySelectorAll("button[data-reach-yes]").forEach(b => b.addEventListener("click", () => {
-    const key = b.dataset.reachYes;
-    if (pending[key]) textReachApply(key, pending[key], 2);
-    delete pending[key];
+    const rb = b.closest(".reachBox");
+    if (rb && pending.has(rb)) textReachApply(b.dataset.reachYes, pending.get(rb), 2);
+    if (rb) pending.delete(rb);
     b.closest(".reachConfirm").classList.add("hide");
     textReachPaint(host);
   }));
   host.querySelectorAll("button[data-reach-no]").forEach(b => b.addEventListener("click", () => {
-    delete pending[b.dataset.reachNo];
+    const rb = b.closest(".reachBox");
+    if (rb) pending.delete(rb);
     b.closest(".reachConfirm").classList.add("hide");
     textReachPaint(host);
   }));
@@ -5451,6 +5462,10 @@ const BLOCKABLE = [
   /* ★ V12 HFDL (docs/v12/AVIATION.md) — aircraft on HF, a listener's decoder on the USB dial; its aircraft feed the HFDL
    *  map. The benchmark's "dec_hfdl" row sets its default. */
   { id: "hfdl", label: "HFDL (aircraft on HF)" },
+  /* ★★★ b104 (Stuart 12-13: "HFDL should move to the HFDL option in the HF section") HFDL's message text, Off / Admin only /
+   *  Everybody, under its own switch — the aircraft group's HFDL row (TEXT_REACH "avtext", `only`), the same tokens and
+   *  legacy word as ever; ACARS and VDL2 stay in VHF ("avdata+text"). "hfdl+text" is that row's Admin-only token. */
+  { id: "hfdl+text", label: "HFDL message text", parent: "hfdl", on: true, only: ["hfdl"], reach: "avtext" },
   /* ★ V12 (2026-10-31): ONE switch — MFSK16/32, Olivia, Contestia and THOR are one key with one AUTO; ★ 2026-11-19
    *  DominoEX and MT63 joined it (docs/v12/HF-DATA.md). */
   { id: "mfsk", label: "MFSK, Olivia, Contestia, THOR, DominoEX, MT63" },
@@ -5519,11 +5534,12 @@ const BLOCKABLE = [
    *  registrations, positions and labels are shown by default; the MESSAGE TEXT is the owner's opt-in below it ("+"
    *  token, IN the CSV when ticked, off by default), with the notice DECODER-RESEARCH.md §4.3 asks for. */
   { id: "avdata", label: "Aircraft datalink (ACARS, VDL2)" },
-  /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2, HFDL — each Off / Admin only / Everybody (TEXT_REACH
-   *  "avtext"), the warning once for the group. Its own row in VHF (MODE_GROUP_OF), not under the datalink: HFDL is not the
-   *  datalink mode's, and background decoding reads all three whatever the listeners' switches. The id stays "avdata+text"
-   *  (the old one switch — TEXT_REACH's legacy token: alone, it is Admin only on all three). */
-  { id: "avdata+text", label: "Aircraft message text (ACARS, VDL2, HFDL)", on: true, reach: "avtext" },
+  /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2 here, each Off / Admin only / Everybody (TEXT_REACH
+   *  "avtext"), the warning beside it. Its own row in VHF (MODE_GROUP_OF), not under the datalink: background decoding reads
+   *  both whatever the listeners' switches. HFDL's row is under HFDL in VLF–HF ("hfdl+text" above) — one group, drawn in two
+   *  places (`only`). The id stays "avdata+text" (the old one switch — TEXT_REACH's legacy token: alone, it is Admin only on
+   *  all three, HFDL included). */
+  { id: "avdata+text", label: "Aircraft message text (ACARS, VDL2)", on: true, only: ["acars", "vdl2"], reach: "avtext" },
   /* ★★★ b104 PAGING (POCSAG / FLEX, Stuart 12-13): Off / Admin only / Everybody, default Off (TEXT_REACH "paging") — the id is
    *  its Admin-only token. Its own row in VHF. */
   { id: "paging+owner", label: "Paging decoder (POCSAG, FLEX)", iq: true, on: true, reach: "paging" },
@@ -5556,7 +5572,7 @@ const MODE_GROUP_OF = {
   rds: "vhf", m17: "amateur", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", "aprs-vhf": "vhf", "selcal-vhf": "vhf", avdata: "vhf",
   adsb: "uhf", ism: "uhf", sondes: "uhf", sarsat: "uhf", balloon: "uhf",
   satlabels: "sat", sat: "sat", lrpt: "sat", fctlm: "sat", orbcomm: "sat",
-  "avdata+text": "vhf",   // ★★★ b104 aircraft message text (ACARS, VDL2, HFDL), beside the datalink
+  "avdata+text": "vhf",   // ★★★ b104 aircraft message text (ACARS, VDL2), beside the datalink (HFDL's: under HFDL)
   "paging+owner": "vhf",  // ★★★ b104 the paging decoder (Off / Admin only / Everybody)
 };
 /** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
@@ -5613,6 +5629,8 @@ function capSet(k, r) {
  *  except an option marked `cap`, which the radio answers for itself (the datalink's 8 MS/s: only where it lists 8 MS/s). */
 function modeCapShown(tree, m) {
   if (m.iq) { const c = radioCaps(); if (c && c.iq === false) return false; }   // ★ b101 an option that needs the IQ tap
+  // ★★★ b104 an Off / Admin only / Everybody row none of whose message types this radio has (ACARS + VDL2 on an HF-only radio)
+  if (m.reach && TEXT_REACH[m.reach]) { const mine = textReachOwnRows(m); if (!textReachRows(m.reach).some(r => mine.includes(r))) return false; }
   for (let x = m; x; x = x.parent ? tree.find(y => y.id === x.parent) : null) {
     if (x.node || (x.on && !x.cap) || x.spotMode) continue;
     if (!capMode(x.id)) return false;
