@@ -513,7 +513,8 @@ static void sliceClean() {
     }
     r.stop();
     std::vector<cf> x; { std::lock_guard<std::mutex> g(m); x.assign(got.end() - (long)want, got.end()); }   // past the start-up
-    ok(std::fabs(rate - 63281.25) < 0.01 && blk == 48, "the slice: " + f3(rate) + " S/s, " + std::to_string(blk) + " samples a block (the live geometry)");
+    // ★★★ 12-12 night: 32 bins (31 640.6 S/s, 24 a block) — the 64-bin floor gave 63 281 and hid Boston's radar (16 bins: block rate −55 dBc)
+    ok(std::fabs(rate - 31640.625) < 0.01 && blk == 24, "the slice: " + f3(rate) + " S/s, " + std::to_string(blk) + " samples a block (the live geometry)");
     // a 4-term Blackman–Harris spectrum (sidelobes −92 dB): the carrier, and the worst line at k·9.375 Hz / the block rate
     const size_t N = want;
     std::vector<vibedsp::cf32> in(N), out(N);

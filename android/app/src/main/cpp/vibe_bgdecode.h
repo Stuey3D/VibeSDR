@@ -1832,9 +1832,10 @@ public:
             double need = c->skim ? passbandHz(c->vfo) / 0.92 : std::max(passbandHz(c->vfo) * 2.5, 24000.0);
             // ★★★ b101 a WEFAX VFO's slice at ≥ 12 kS/s, not 24: its 2.7 kHz USB passband sits well inside, and the radar
             //     canceller on it (and the demodulator) cost half (Pi 2 12-04: the canceller at 24 kS/s 9.7 % active)
-            if (c->vfo.dec == "wefax" && c->vfo.mode != "nfm") need = std::max(passbandHz(c->vfo) * 2.5, 12000.0);
+            const bool faxV = c->vfo.dec == "wefax" && c->vfo.mode != "nfm";
+            if (faxV) need = std::max(passbandHz(c->vfo) * 2.5, 12000.0);
             if (pktTap) need = std::max(need, 40000.0);
-            int b = 64;
+            int b = faxV ? kFaxMinBins : 64;   // ★★★ 12-12 night a WEFAX VFO's slice as narrow as asked (the radar canceller — buildFax)
             while (b < p_.fftSize && p_.sampleRate * (double)b / (double)p_.fftSize < need) b <<= 1;
             c->bins = std::min(b, p_.fftSize);
             if (c->band) c->bins = bandSliceBins(p_.sampleRate, p_.fftSize, std::min(DecoderHostBandWidth(c->bandCentre), p_.sampleRate * 0.8));
@@ -2808,13 +2809,19 @@ private:
      *  is — its slice off the shared FFT, a USB demodulator at 48 kHz, a DecoderHost running "wefax" with the background
      *  options — but holding NO slot of its own (the VFO holds one for all) and keeping no joiner's replay (noReplay). Each
      *  chart goes to the gallery as its own item, titled by station and frequency, filed at that frequency's dial. */
+    static constexpr int kFaxMinBins = 32;   ///< ★★★ 12-12 night a WEFAX slice's floor (was every slice's 64 — buildFax)
     void buildFax(Chan& c, int i) {
         for (double f : c.vfo.fax) {
             if (c.subs.size() >= kMaxFaxFreqs) break;
             auto sb = std::make_unique<Chan::FaxSub>();
             sb->centreHz = f; sb->dialHz = wefaxst::dialOf(f); sb->label = wefaxst::label(f);
             const double need = std::max(2700.0 * 2.5, 12000.0);   // ★★★ b101 12 kS/s, not 24 (as a WEFAX VFO's — the radar canceller's cost)
-            int b = 64;
+            /* ★★★ 12-12 night (Stuart: Boston 6340 under a 40 Hz radar — the LIVE window engaged every time, the background
+             *  never): the 64-bin floor made this slice 63 281 S/s on the RX888 (988 Hz bins), five times the 12 kS/s asked
+             *  for, and the radar's periodicity OUTSIDE the fax was diluted by 60 kHz of other stations — 0.26–0.33 against
+             *  the 0.50 to engage. The same recording narrowed: 24 / 16 / 12 kS/s all engage at 14 s (−13 / −19 / −20 dB).
+             *  A fax slice may go down to 32 bins (31 641 S/s there): 16 bins left the block rate at −55 dBc (test-periodic-cancel sliceClean, limit −60), 32 give −76 and Boston resampled to 32 kS/s engages at 16 s (−11 dB). Half the canceller and demodulator cost. */
+            int b = kFaxMinBins;
             while (b < p_.fftSize && p_.sampleRate * (double)b / (double)p_.fftSize < need) b <<= 1;
             sb->bins = std::min(b, p_.fftSize);
             sb->rate = p_.sampleRate * (double)sb->bins / (double)p_.fftSize;
