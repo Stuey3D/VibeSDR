@@ -19074,7 +19074,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           sharedDial={sharedDialProp}
           airChannel={airChannelNow}
           satDop={satDopplerBadge(satRo)}
-          amSync={amSyncState}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement) */
+          amSync={dabOn ? null : amSyncState}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement); ★ 12-12 never over DAB — the web's 1cd5d03f0 (DSB picked by accident, back to DAB: "DSB SEARCHING" sat in the frequency box) */
           /* ★ Nixie's FIXED tube row (faceplates §7): a network radio is HF (MAX_HZ 30 MHz, 8 tubes); a
            *  local radio tunes to 2 GHz (10 tubes). A property of the radio, never of the frequency. */
           tubeLayout={isLocal ? 'wide' : 'hf'}
