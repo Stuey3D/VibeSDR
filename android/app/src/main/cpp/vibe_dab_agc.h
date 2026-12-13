@@ -99,7 +99,7 @@ public:
     };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; prePeakNotOurs_ = false; prePeak_ = 0; trimming_ = false; descending_ = false; pastRoom_ = false; pastKept_ = false; triedUpPast_ = false; basePeak_ = -99; preAt_ = preStep_ = coolStep_ = -1e9; }
+    void reset() { safeIdx_ = -1; coolStopIdx_ = -1; ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; peakNotOurs_ = false; coolPeak_ = 0; prePeakNotOurs_ = false; prePeak_ = 0; trimming_ = false; descending_ = false; pastRoom_ = false; pastKept_ = false; triedUpPast_ = false; basePeak_ = -99; preAt_ = preStep_ = coolStep_ = -1e9; }
     /* ★★ A BLOCK IS ENTERED AT ITS OWN GAIN (Stuart 12-03: "if the gain holds steady rather than climb and drop then that slight
      *  drop should only be once" — 7D was entered at 32.8 dB left over from 9A). The shim writes the block's remembered gain (or
      *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
@@ -136,6 +136,19 @@ public:
              *  gain), and a peak that does NOT come down with the gain is not the multiplex — the rule stands aside for it
              *  (peakNotOurs_) and holds; a sample on the rail still steps down at once, as before. */
             const bool hot = in.clipPct >= kHeavyClipPct || (!peakNotOurs_ && in.peakDbfs > (cooling_ ? kTrimToDbfs : kHotAfterDbfs));
+            /* ★★ 12-13 (Stuart, Pi 500 V4L on 7D, 01:35): a trial 14.4 -> 15.7 dB ran hot (-2.3), one rung down — and then a
+             *  SECOND rung, off 14.4 dB itself, because cooling aims under -6 and 14.4 sat at -4.8: the rung the climb had just
+             *  measured and KEPT (peak -4.6, MER 22.9 -> 23.8). When OUR trial step up made it hot, cooling ends back on the rung
+             *  the trial came from, if that rung was measured safe (a whole window under the hot line, nothing heavy on the
+             *  rail) and reads now what it read then (within kSameDb). A block that SWELLS hot — even mid-trial — reads far
+             *  above its old figure there and still cools under -6. */
+            if (hot && cooling_ && in.idx == coolStopIdx_ && in.clipPct < kHeavyClipPct && in.peakDbfs <= kHotAfterDbfs
+                && in.peakDbfs - safePeak_ <= kSameDb) {
+                cooling_ = false;
+                std::snprintf(b, sizeof b, "back on the rung it had measured and kept (peak %.1f dBFS, under %.0f) — holding here",
+                              in.peakDbfs, kHotAfterDbfs);
+                o.log = b; return o;
+            }
             if (hot && in.idx > 0) {
                 if (in.t - coolStep_ < kPreStepS) return o;   // ★ between steps: hold
                 if (cooling_ && in.clipPct < kHeavyClipPct && coolPeak_ - in.peakDbfs < kFollowDb) {
@@ -147,6 +160,7 @@ public:
                 }
                 std::snprintf(b, sizeof b, "converter hot (peak %.1f dBFS, %.3f %% on the rail) — one rung down%s, climb stopped",
                               in.peakDbfs, in.clipPct, cooling_ ? " again" : ", on until under -8 dBFS");
+                if (!cooling_) coolStopIdx_ = (ph_ == Phase::Trial && in.idx > from_ && from_ == safeIdx_) ? from_ : -1;   // ★ 12-13
                 cooling_ = true; coolStep_ = in.t; coolPeak_ = in.peakDbfs; o.idx = in.idx - 1; ph_ = Phase::Done;
                 o.log = b; return o;
             }
@@ -212,6 +226,7 @@ public:
             if (in.t < winFrom_) return o;
             add(in);
             if (in.t - winFrom_ < kJudgeS) return o;
+            if (in.peakDbfs <= kHotAfterDbfs && in.clipPct < kHeavyClipPct) { safeIdx_ = in.idx; safePeak_ = in.peakDbfs; }   // ★ 12-13 see the cooling stop
             if (merOnly_ && berWhole()) merOnly_ = false;   // ★ the BER came good: judged on it from here
             if (!merOnly_ && !berWhole()) {                  // ★ a window with no / partial BER: measure again, do not decide
                 if (++remeasure_ > kRemeasure) { merOnly_ = true; o.log = "BER not valid for 4 windows — judged on MER alone"; }
@@ -302,6 +317,10 @@ private:
     bool pre_ = false, trimmed_ = false, cooling_ = false;
     bool pastRoom_ = false, pastKept_ = false, triedUpPast_ = false;   ///< ★ 12-12 night: the MER-judged climb past −8
     double basePeak_ = -99;
+    int safeIdx_ = -1;   ///< ★ 12-13 the last rung a whole Base window measured under the hot line (-1 = none)
+    double safePeak_ = -99;   ///< ★ 12-13 safeIdx_'s peak when measured
+    static constexpr double kSameDb = 1.5;   ///< ★ 12-13 "reads what it read": a one-second peak wanders ~1 dB on a steady block
+    int coolStopIdx_ = -1;   ///< ★ 12-13 where cooling ends: the safe rung a hot TRIAL came from (-1 = aim under -6)
     bool descending_ = false;   ///< ★ 12-12 MER-judged steps DOWN (the tuner overloads before the converter)
     bool peakNotOurs_ = false, prePeakNotOurs_ = false, trimming_ = false;   ///< ★ 12-12 prePeakNotOurs_: the same, before the lock
     double prePeak_ = 0;   ///< ★ 12-12 the peak did not follow a rung down: the peak rule stands aside (the rail still counts)

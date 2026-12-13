@@ -45,7 +45,9 @@ int main() {
         bool sawBack = false; for (auto& l : L) sawBack = sawBack || l.find("worse: back") != std::string::npos;
         ok(sawBack, "…the step back is logged with MER / BER before and after");
         auto h = run(10, 40, 28, 0.05, nullptr, &steps);
-        ok(h.first == 15 && h.second == DabClimb::Phase::Done, "MER keeps rising: the last step is taken from under −8 dBFS (rung 14, −8.6) and it holds at rung 15 (−6.6 dBFS), off the rail");
+        // ★ 12-13: was "holds at rung 15 (−6.6)" — the trial to 17 ran hot and cooling took TWO rungs, off rung 16 too, the rung
+        //   it had just kept for better MER (Stuart's 7D on the V4L). Now back to 16 and held there (see 1c10).
+        ok(h.first == 16 && h.second == DabClimb::Phase::Done, "MER keeps rising: up to rung 16 (−4.6 dBFS, kept), 17 runs hot, back to 16 and held — not on down to 15");
         auto c2 = run(10, 40, 12, 0.05, nullptr, &steps);
         ok(c2.first == 12, "never above the owner's ceiling");
         // a step that loses the lock: back at once
@@ -269,6 +271,25 @@ int main() {
             const auto o = h.tick(in); if (o.idx >= 0) hi = o.idx;
         }
         ok(hi < 10, "0.3 % on the rail: steps down");
+    }
+
+    std::printf("\n1c10. 12-13 COOLING STOPS ON THE RUNG IT KEPT (Pi 500 V4L on 7D: 14.4 kept at -4.6, 15.7 hot at -2.3, then 14.4 -> 12.5)\n");
+    {
+        // 7D's readings: 12.5 dB (rung 10) -6.6 dBFS, 14.4 dB (rung 11) -4.45, 15.7 dB (rung 12) -2.3; MER better each rung up
+        auto peakAt = [](int i) { return -6.6 + 2.15 * (i - 10); };
+        auto merAt  = [](int i) { return i <= 10 ? 22.9 : i == 11 ? 23.8 : 24.4; };
+        DabClimb c; c.reset(); int idx = 10, minAfter = 99; bool reached12 = false; std::vector<std::string> L;
+        for (double t = 0; t < 120; t += 0.25) {
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 15; in.locked = true; in.fib = 1; in.mer = merAt(idx); in.ber = 0.0006; in.berValid = true;
+            in.peakDbfs = peakAt(idx);
+            const auto o = c.tick(in); if (!o.log.empty()) L.push_back(o.log);
+            if (o.idx >= 0) idx = o.idx;
+            if (idx == 12) reached12 = true; else if (reached12) minAfter = std::min(minAfter, idx);
+        }
+        if (std::getenv("V")) for (auto& l : L) std::printf("      %s\n", l.c_str());
+        ok(reached12, "the trial to rung 12 (15.7 dB) is made — MER says better");
+        ok(idx == 11 && minAfter == 11, "…it runs hot (-2.3): back to rung 11, which it had kept at -4.45 — and held there (was a second rung, to 12.5 dB)");
+        // ★ a block that SWELLS hot under its settled gain is the "engaged, then 10 dB stronger" case above: still cooled under -6
     }
 
     std::printf("\n1c8. 12-12 SYNCED BUT UNUSABLE (the V4L on 9A: locked, FIB 9–11 %%, −17.5 dBFS — stuck at 22.9 dB)\n");
