@@ -14106,7 +14106,13 @@ function buildControls() {
   // ★ One implementation of "snap back to the dial", for the menu's CENTRE and the floating button.
   const centre = () => { spec!.pan(spec!.frequency); updateViewOverlays(); };
   $('mPanelCentre').onclick = centre;
-  $('mCentreFloat').onclick = centre;
+  /* ★★ The floating chip has a second job (Stuart, 2026-12-13, on the Air's 0–32 MHz view): in a WIDE view with the
+   *  dial on screen it reads ⌖ ZOOM TO VFO and drops straight to ~360 kHz around the dial — "about this level with the
+   *  VFO in the centre". Same chip, so the app's port reuses its mechanism (updateCentreBtn sets the mode). */
+  $('mCentreFloat').onclick = () => {
+    if (centreChipZooms && spec) { spec.zoomToVfo(ZOOM_TO_VFO_SPAN_HZ); updateViewOverlays(); return; }
+    centre();
+  };
 
   // ★★ THE VOLUME IS audio.volume; the slider in the audio panel is its control, not a copy.
   const vol = $<HTMLInputElement>('mPanelVol');
@@ -14428,6 +14434,9 @@ function setText(el: Element | null, s: string) { if (el && el.textContent !== s
 function setStyle(el: HTMLElement | null, prop: string, v: string) { if (el && el.style.getPropertyValue(prop) !== v) el.style.setProperty(prop, v); }
 function setClass(el: Element | null, c: string, on: boolean) { if (el && el.classList.contains(c) !== on) el.classList.toggle(c, on); }
 
+/** ⌖ ZOOM TO VFO's target span (Stuart's screenshot, 12-13: ~0.73–1.09 MHz around 909 kHz). */
+const ZOOM_TO_VFO_SPAN_HZ = 360e3;
+let centreChipZooms = false;
 function updateCentreBtn() {
   if (!wf || !spec) return;
   const span = wf.spanHz;
@@ -14443,8 +14452,12 @@ function updateCentreBtn() {
   //    have to open a menu to reach is not an undo. Shown only while it is genuinely
   //    off screen — a button that is always there stops meaning anything.
   const float = document.getElementById('mCentreFloat');
+  // ★ WIDE VIEW, DIAL ON SCREEN → the chip offers ZOOM TO VFO (see its onclick). "Wide" = more than ten times the
+  //   target span, so it appears on the RX888's 32 MHz and an RSP's 8 MHz, never on an RTL's 2.4 MHz or once zoomed in.
+  centreChipZooms = !offscreen && span > ZOOM_TO_VFO_SPAN_HZ * 10;
   if (float) {
-    setHidden(float, !offscreen);
+    setHidden(float, !offscreen && !centreChipZooms);
+    if (centreChipZooms) { const z = '⌖ ZOOM TO VFO'; if (float.textContent !== z) float.textContent = z; }
     if (offscreen) {
       const lo = wf.displayCenterHz() - span / 2;
       // Which way did it go? We have already worked it out to decide `offscreen`, and
