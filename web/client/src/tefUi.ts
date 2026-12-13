@@ -311,7 +311,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
 //   #tefView .tefRdsSec — ★★★ b104 (Stuart 12-13: "dial shrank … even though there is loads of room") the block no longer RESERVES a
 //     fixed height (it ended in an empty band while the dial said "11 more names — zoom in"): the dial takes its room first
-//     (tefDialLazy dialFit counts this block at its 180 px floor), the block and the analyser share what is left; its height still
+//     (tefDialLazy dialFit counts this block at its 180 px floor), then THIS block takes what is left (flex-grow 1000 — Stuart 12-13 "shrink it
+//     please as the RDS block needs scrolling"): the analyser stays at its 150 px floor beside it, and grows only when the block is docked; its height still
 //     follows the WINDOW only (flex-basis 0), never the rows or art in it — it scrolls inside, the logo / art shrink to fit
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
@@ -330,7 +331,7 @@ body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
 #tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}
-#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:1 1 0;min-height:180px;overflow:hidden}
+#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:1000 1 0;min-height:180px;overflow:hidden}
 #tefView .tefLogo[hidden]{display:block;visibility:hidden}
 
 #tefView .tefRdsSec:has(.tefProg:not([hidden])) .tefLogo{height:clamp(90px,9vw,150px)}
