@@ -127,7 +127,7 @@ console.log('── 4. the native readers ──');
   ok(/@ReactMethod\s*fun setVibeClientWfm\(on: Boolean\) \{ VibeClientNr\.wfm = on \}/.test(km), 'Android: setVibeClientWfm bridged');
   ok(sw.includes('let gSnr: Float = fx || !side.snrDb.isFinite ? side.snrDb : min(60, max(0, 3.1 + 1.6 * side.snrDb))')
      && kt.includes('if ((side.flags and F_CLIENT_FX) != 0) side.snrDb else (3.1f + 1.6f * side.snrDb).coerceIn(0f, 60f)'), 'both: G\'s figure as gSnrOf');
-  ok(ws.includes('setVibeClientWfm?.(this.nrWfm)') && /private _pushClientNr\(\) \{\s*if \(!nativeOwnedBy\(this\.uuid\)\)/.test(ws), 'ws client: says wfm, and pushes without an offer (a locked range)');
+  ok(ws.includes('setVibeClientWfm?.(this.nrWfm && !dg)')   /* ★★★ 12-12 never on a digital mode (setDigitalAudio) */ && /private _pushClientNr\(\) \{\s*if \(!nativeOwnedBy\(this\.uuid\)\)/.test(ws), 'ws client: says wfm, and pushes without an offer (a locked range)');
   ok(/if \(!this\.clientNrUnsub\) this\.clientNrUnsub = onClientNrFresh\([^\n]*\n\s*if \(v !== this\.clientNrV\)/.test(ws), 'ws client: hears the values whatever the offer');
   ok(scr.includes("setClientNrWfm?.(status.mode === 'wfm' && !dabOn)"), 'SDRScreen: wfm = mode WFM and not DAB (the web\'s bcastFm)');
 }
