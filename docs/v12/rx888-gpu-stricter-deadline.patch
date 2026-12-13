@@ -1,0 +1,46 @@
+diff --git a/android/app/src/main/cpp/vibe_thread.h b/android/app/src/main/cpp/vibe_thread.h
+index cb3340b03..c8530c9a5 100644
+--- a/android/app/src/main/cpp/vibe_thread.h
++++ b/android/app/src/main/cpp/vibe_thread.h
+@@ -197,6 +197,8 @@
+   // ★★ 12-10 the IQ work group (defined at the end of this file): the AUDIO CHAIN joins it too — see vibeAudioThread
+   inline bool vibeJoinIqWorkgroup();
+   inline void vibeLeaveIqWorkgroup();
++  // ★★ 12-10 VIBE_MAC_WG_AUDIO=0 keeps the audio chain OUT of the group (the A/B; the radio's reader stays in)
++  inline bool vibeMacWgAudio_() { static const bool on = [] { const char* e = std::getenv("VIBE_MAC_WG_AUDIO"); return !(e && std::strcmp(e, "0") == 0); }(); return on; }
+   #include <mach/mach.h>
+   #include <mach/mach_time.h>
+   #include <mach/thread_policy.h>
+@@ -262,7 +264,7 @@
+       /* ★★ 12-10 RIDE THE STORM, part 2: the audio chain (the shared DSP and its channelizer workers, each listener's DSP,
+        *  DAB's) in the IQ work group with the radio's reader — the reboot burst kept the P-cores at ~30 % while the
+        *  E-cores ran 77–92 %; the group is what the performance controller places on P. VIBE_MAC_WG=0 off. */
+-      vibeJoinIqWorkgroup();
++      if (vibeMacWgAudio_()) vibeJoinIqWorkgroup();
+   }
+   // ★ macOS has no finer class above USER_INTERACTIVE; network shares it, the rest step down.
+   inline void vibeNetThread(const char* name) {
+@@ -276,7 +278,7 @@
+       if (!audio) vibeMacRealtimeOff();   // ★★★ 103-2 leave real-time FIRST: the standard policy clears the QoS class
+       pthread_set_qos_class_self_np(audio ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED, 0);
+       if (audio) vibeMacRealtime();   // ★★★ 103-2 the audio send only
+-      if (audio) vibeJoinIqWorkgroup(); else vibeLeaveIqWorkgroup();   // ★★ 12-10 the audio send with the audio chain
++      if (audio && vibeMacWgAudio_()) vibeJoinIqWorkgroup(); else vibeLeaveIqWorkgroup();   // ★★ 12-10 the audio send with the audio chain
+   }
+   inline void vibeSpectrumThread(const char* name) {
+       pthread_setname_np(name);
+@@ -450,8 +452,13 @@
+           if (!wg || periodSec <= 0) return;
+           static const double ticksPerSec = [] { mach_timebase_info_data_t tb{}; mach_timebase_info(&tb);
+                                                  return tb.numer ? 1e9 * double(tb.denom) / double(tb.numer) : 0.0; }();
++          /* ★★ 12-10 THE DEADLINE IS A FRACTION OF THE BUFFER (VIBE_MAC_WG_DL, default 0.5). The whole buffer's time was too
++           *  loose: in the post-boot burst the converter still met it on crowded E-cores, so the controller never moved
++           *  the group to P — and the audio chain in it stuttered (Stuart 12-10 02:10, LAN). */
++          static const double frac = [] { const char* e = std::getenv("VIBE_MAC_WG_DL"); const double v = e ? std::atof(e) : 0.5;
++                                          return (v > 0.05 && v <= 1.0) ? v : 0.5; }();
+           const uint64_t now = mach_absolute_time();
+-          on = os_workgroup_interval_start(wg, now, now + (uint64_t)(periodSec * ticksPerSec), nullptr) == 0;
++          on = os_workgroup_interval_start(wg, now, now + (uint64_t)(periodSec * frac * ticksPerSec), nullptr) == 0;
+       }
+       void finish() {
+           if (on) os_workgroup_interval_finish(vibeMacIqWorkgroup(), nullptr);
