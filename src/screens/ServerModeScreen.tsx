@@ -34,7 +34,9 @@ type ModeEntry = { id: string; label: string; parent?: string; on?: boolean; nod
   /** ★ an `on` option the radio answers for itself (radio caps), not its parent — the datalink's 8 MS/s */
   cap?: boolean;
   /** ★★★ b104 an Off / Admin only / Everybody choice (utils/textReach.ts TEXT_REACH key), drawn by TextReachChoice */
-  reach?: string };
+  reach?: string;
+  /** ★★★ b104 the group's rows this entry draws (else all) — the aircraft group is drawn in two places, one group */
+  only?: string[] };
 /* ★★★ V12 (2026-10-31, Stuart: "all the decoders need to be able to be toggled and any options such as LoRA all or All
  *  station name scanning for DAB need to be options under the enable toggle for the main decoder itself"). The SAME list
  *  as vibe_setup_page.h BLOCKABLE — ids, parents, labels (ONE LIST, TWO READERS). A decoder's options are drawn indented
@@ -108,6 +110,9 @@ const BLOCKABLE: ModeEntry[] = [
   { id: 'same', label: 'EAS / SAME' }, { id: 'selcal-hf', label: 'SELCAL \u2013 HF' }, { id: 'selcal-vhf', label: 'SELCAL \u2013 VHF' },
   // ★ V12 HFDL (docs/v12/AVIATION.md): aircraft on HF, a listener's decoder on the USB dial — as on the setup page
   { id: 'hfdl', label: 'HFDL (aircraft on HF)' },
+  /* ★★★ b104 (Stuart 12-13: "HFDL should move to the HFDL option in the HF section") HFDL's message text under its own
+   *  switch — the aircraft group's HFDL row (utils/textReach.ts "avtext", `only`), the same tokens as ever; as on the setup page. */
+  { id: 'hfdl+text', label: 'HFDL message text', parent: 'hfdl', on: true, only: ['hfdl'], reach: 'avtext' },
   { id: 'mfsk', label: 'MFSK, Olivia, Contestia, THOR, DominoEX, MT63' }, { id: 'hell', label: 'Feld Hell (Hellschreiber)' },
   { id: 'ndb', label: 'NDB beacons' }, { id: 'jtty', label: 'JTTY' },
   // ★★ b101 NCDXF beacons and ORBCOMM were on the setup page and missing here (ONE LIST, TWO READERS) — added with the groups
@@ -149,9 +154,10 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★ V12 AIRCRAFT DATALINK (ACARS, VDL2 — a whole-radio mode) and, under it, the owner's opt-in for the message TEXT
    *  ("+" token, IN the CSV when on, off by default) with DECODER-RESEARCH.md §4.3's notice — as on the setup page. */
   { id: 'avdata', label: 'Aircraft datalink (ACARS, VDL2)' },
-  /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2, HFDL — each Off / Admin only / Everybody (utils/textReach.ts
-   *  "avtext"), the warning once — its own row in VHF, as on the setup page. The id stays "avdata+text" (the legacy token). */
-  { id: 'avdata+text', label: 'Aircraft message text (ACARS, VDL2, HFDL)', on: true, reach: 'avtext' },
+  /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2 here, each Off / Admin only / Everybody (utils/textReach.ts
+   *  "avtext"), the warning beside it — its own row in VHF, as on the setup page; HFDL's is under HFDL ('hfdl+text'). The id
+   *  stays "avdata+text" (the legacy token: alone, Admin only on all three, HFDL included). */
+  { id: 'avdata+text', label: 'Aircraft message text (ACARS, VDL2)', on: true, only: ['acars', 'vdl2'], reach: 'avtext' },
   /* ★★★ b104 PAGING (POCSAG / FLEX, Stuart 12-13): Off / Admin only / Everybody, default Off — as on the setup page. */
   { id: 'paging+owner', label: 'Paging decoder (POCSAG, FLEX)', on: true, reach: 'paging' },
   /* ★★ V12 2026-11-24 ACARS + VDL2 together at 8 MS/s ("avdata+8m", IN the CSV when ticked) — drawn only where the radio
@@ -219,7 +225,7 @@ const MODE_GROUP_OF: Record<string, ModeGroupId> = {
   rds: 'vhf', m17: 'amateur', dvsig: 'vhf', dab: 'vhf', same: 'vhf', 'dsc-vhf': 'vhf', tones: 'vhf', vor: 'vhf', vormap: 'vhf', ais: 'vhf', 'aprs-vhf': 'vhf', 'selcal-vhf': 'vhf', avdata: 'vhf',
   adsb: 'uhf', ism: 'uhf', sondes: 'uhf', sarsat: 'uhf', balloon: 'uhf',
   satlabels: 'sat', sat: 'sat', lrpt: 'sat', fctlm: 'sat', orbcomm: 'sat',
-  'avdata+text': 'vhf',   // ★★★ b104 aircraft message text (ACARS, VDL2, HFDL), beside the datalink
+  'avdata+text': 'vhf',   // ★★★ b104 aircraft message text (ACARS, VDL2), beside the datalink (HFDL's: under HFDL)
   'paging+owner': 'vhf',  // ★★★ b104 the paging decoder (Off / Admin only / Everybody)
 };
 /** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
@@ -1398,6 +1404,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   }, [radio?.driver, radio?.model, isIcom, autoDs, directSampling, convOffsetMhz, convLoMhz, convHiMhz, convDown]);
   /** A row of the modes tree is drawn when this radio can run it and every row above it is drawn (the page's modeCapShown). */
   const modeCapShown = (tree: ModeEntry[], m: ModeEntry): boolean => {
+    // ★★★ b104 an Off / Admin only / Everybody row none of whose message types this radio has (ACARS + VDL2 on an HF-only radio)
+    if (m.reach && TEXT_REACH[m.reach]) {
+      const g = TEXT_REACH[m.reach];
+      if (!(m.only ? g.rows.filter((r) => m.only!.includes(r.id)) : g.rows).some((r) => !r.cap || capsAllowMode(radioCapsNow, r.cap))) return false;
+    }
     for (let x: ModeEntry | undefined = m; x; x = x.parent ? tree.find((y) => y.id === x!.parent) : undefined) {
       if (x.node || (x.on && !x.cap) || x.spotMode) continue;
       if (!capsAllowMode(radioCapsNow, x.id)) return false;
@@ -7028,15 +7039,17 @@ function TextReachChoice({ C, F, hint, entry, csv, inert, capOk, onChange }: {
   const key = entry.reach!;
   const g = TEXT_REACH[key];
   if (!g) return null;
-  const rows = g.rows.filter((r) => !r.cap || capOk(r.cap));
+  const mine = entry.only ? g.rows.filter((r) => entry.only!.includes(r.id)) : g.rows;   // ★★★ b104 this entry's rows
+  const rows = mine.filter((r) => !r.cap || capOk(r.cap));
   if (!rows.length) return null;
+  const multi = mine.length > 1;   // ★ one row drawn here (HFDL under HFDL): the row IS the label
   const pick = (rowId: string, lv: TextReachLevel) => {
     if (inert) return;
     const now = textReachLevel(key, rowId, csv);
     if (lv === now) return;
     const apply = () => onChange(textReachSet(csv, key, rowId, lv));
     if (lv < 2) { apply(); return; }
-    const name = g.rows.length > 1 ? `${rows.find((r) => r.id === rowId)?.label ?? rowId} message text` : entry.label;
+    const name = multi ? `${rows.find((r) => r.id === rowId)?.label ?? rowId} message text` : entry.label;
     Alert.alert(`Show to everybody?`, `${name}\n\n${g.warning}`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Show it to everybody', style: 'destructive', onPress: apply },
@@ -7044,18 +7057,18 @@ function TextReachChoice({ C, F, hint, entry, csv, inert, capOk, onChange }: {
   };
   return (
     <View style={{ flexBasis: '100%', gap: 4, opacity: inert ? 0.45 : 1 }}>
-      {g.rows.length > 1 && <Text style={{ color: C.text, fontFamily: F, fontSize: 12 }}>{entry.label}</Text>}
+      {multi && <Text style={{ color: C.text, fontFamily: F, fontSize: 12 }}>{entry.label}</Text>}
       {rows.map((r) => {
         const lv = textReachLevel(key, r.id, csv);
         return (
           <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <Text style={{ color: C.text, fontFamily: F, fontSize: 12, minWidth: g.rows.length > 1 ? 48 : undefined, flexShrink: 1 }}>
-              {g.rows.length > 1 ? r.label : entry.label}
+            <Text style={{ color: C.text, fontFamily: F, fontSize: 12, minWidth: multi ? 48 : undefined, flexShrink: 1 }}>
+              {multi ? r.label : entry.label}
             </Text>
             {TEXT_REACH_WORDS.map((w, i) => (
               <TouchableOpacity key={w} disabled={inert} onPress={() => pick(r.id, i as TextReachLevel)}
                 accessibilityRole="radio" accessibilityState={{ checked: lv === i, disabled: inert }}
-                accessibilityLabel={`${g.rows.length > 1 ? r.label + ' message text' : entry.label}: ${w}`}
+                accessibilityLabel={`${multi ? r.label + ' message text' : entry.label}: ${w}`}
                 style={{ paddingVertical: 5, paddingHorizontal: 9, borderRadius: 6, borderWidth: 1,
                          borderColor: lv === i ? C.keyBorderAct : C.keyBorder }}>
                 <Text style={{ color: lv === i ? C.keyAct : C.keyQuiet, fontFamily: F, fontSize: 12 }}>{w}</Text>

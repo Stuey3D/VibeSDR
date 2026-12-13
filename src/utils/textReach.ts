@@ -13,6 +13,10 @@
  *   one BLOCKABLE row { id: <its first text token>, label, parent, on: true, reach: '<key>' } in ServerModeScreen, the tokens
  *   in utils/newModes.ts OPTION_GENS and vibe_decoder_reach.h, the same entry on the Setup page, and a VsTextGroup on the
  *   server. Drawing, the confirm, greying and the summary come free.
+ *
+ *   ★★★ b104 (Stuart 12-13) ONE GROUP, DRAWN IN SEVERAL PLACES: a BLOCKABLE row's `only: [rowIds]` draws just those rows —
+ *   ACARS + VDL2 in VHF ("avdata+text"), HFDL under the HFDL switch in VLF–HF ("hfdl+text"). Reading and writing are the
+ *   group's, unchanged (the legacy word still means Admin only on all three).
  */
 
 /** ★ ONE TEXT, TWO READERS: vibe_setup_page.h AVDATA_PUBLIC_NOTICE (Stuart 12-13, his words). */
