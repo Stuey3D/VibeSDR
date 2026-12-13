@@ -11,10 +11,13 @@ export default function CenterVfoButton({
   visible,
   bottom,
   onPress,
+  zooms = false,
 }: {
   visible: boolean;
   bottom: number;
   onPress: () => void;
+  /** ★★ b104 the web's second job (Stuart 12-13): in a WIDE view with the VFO on screen it zooms to ~360 kHz around it */
+  zooms?: boolean;
 }) {
   const pulse = useRef(new Animated.Value(0)).current;
 
@@ -36,8 +39,8 @@ export default function CenterVfoButton({
 
   return (
     <Animated.View style={[styles.wrap, { bottom, transform: [{ scale }] }]} pointerEvents="box-none">
-      <Pressable onPress={onPress} style={styles.pill} accessibilityLabel="Centre on VFO">
-        <Text style={styles.label}>⌖ CENTRE ON VFO</Text>
+      <Pressable onPress={onPress} style={styles.pill} accessibilityLabel={zooms ? 'Zoom to VFO' : 'Centre on VFO'}>
+        <Text style={styles.label}>{zooms ? '⌖ ZOOM TO VFO' : '⌖ CENTRE ON VFO'}</Text>
       </Pressable>
     </Animated.View>
   );
