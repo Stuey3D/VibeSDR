@@ -50,6 +50,11 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 12-13 app-b104: no NR on a digital mode (utils/digitalAudio.ts, VibeServerWsClient.setDigitalAudio, AudioSheet's note)
+  //    + the DAB gain stage (utils/dabGainStage.ts) — the web's 12-12 changes. Checked: the note is in the speaker button's
+  //    audio menu where the NOISE rows were; the gain stage is in the DAB meter's line under the frequency.
+  { v: 'V12 (experimental)', detail: 'NO NOISE REDUCTION ON DIGITAL RADIO. DAB, DRM, FreeDV, M17 and DV arrive as finished audio, so while one is playing on a VibeServer the app now holds noise reduction, the auto notch, the electric notch and the hiss shelf OFF — on the server and on your phone — and the NR, NB, AN and EN badges go out. In the audio menu (the speaker button) the NOISE section gives way to one line saying why. Your own settings are kept: leave the digital mode and they come straight back. Before this the app only hid the NR badge on DAB.' },
+  { v: 'V12 (experimental)', detail: 'DAB: THE GAIN’S PROGRESS IN THE SIGNAL LINE, AS ON THE WEB PAGE. On a VibeServer that sets a DAB multiplex’s gain itself, the DAB meter under the frequency now says “Setting the gain…” while it is moving — so a stutter while a new multiplex settles reads as what it is — then “Gain set 14.4 dB”, or “Saved gain 14.4 dB” when the multiplex opened at the gain remembered from last time, for a few seconds.' },
   // ★★★ 12-12 dab-row: the tuned DAB row (src/services/dabNowRow.ts, shared with the web's dabNowRowPaint) + the off-air
   //    guide fix (vibe_dab_epg.h). Checked against the code: the row is in the DAB box's station list; the programme part
   //    slides open under it; MOTION EFFECTS is the cog's setting (MenuSheet), crossfade when off.

@@ -17407,7 +17407,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ b101 12-05 ADAPTIVE NR (the button beside the NR slider, only where hwinfo has nrAuto) + AUTO NOTCH named (audit).
       // ★★ b101 12-04 ELECTRIC NOTCH (a new AudioSheet row under AUTO NOTCH, VibeServer only): named here; the whole
       //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch, binaural rows) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q.',
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q. On DAB, DRM, FreeDV and the other digital modes the noise controls step aside: their audio arrives finished, so noise reduction and the notches are held off and come back as you left them when you leave.',
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
