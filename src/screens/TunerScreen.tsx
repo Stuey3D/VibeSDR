@@ -2442,7 +2442,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         )}
 
         {/* ★★ 12-10 the web's SERVER box: health and, on a timed receiver, the time left (a VibeServer TEF only) */}
-        {!!vt && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
+        {!!vt && !rdsDocked && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
 
         {/* ★★ 12-11 GALLERY · MAP · DX LOG moved to the DEMODULATOR menu's VIEWS row (as the web) — Stuart: here they did not respond */}
         </View>
@@ -2458,25 +2458,30 @@ export default function TunerScreen({ route, navigation }: Props) {
         </View>
       </Animated.ScrollView>
 
-      {/* ★★ 12-11 THE RDS SIDE CARD (rdsDocked): open = the card over the dial from the left edge; tucked = its tab, bottom left */}
+      {/* ★★ 12-11 THE RDS SIDE CARD (rdsDocked): open = the card over the dial; tucked = its tab, bottom. ★★★ b104 (Stuart 12-13:
+          "the servers chip is where the RDS chip is now … move the RDS to the right … the screens are identical between app and web
+          client") on the RIGHT edge — the left is the Servers chip's — with the SERVER box inside it, as the web's card. */}
       {rdsDocked && (
         <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 60 }]}>
           {rdsOut ? (
-            <View style={{ position: 'absolute', left: 0, top: scrollTop + 8, bottom: deckReserve + 8, width: Math.min(winW * 0.94, 820),
-                           backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderLeftWidth: 0,
-                           borderTopRightRadius: 14, borderBottomRightRadius: 14, paddingLeft: insets.left, overflow: 'hidden' }}>
-              <ScrollView contentContainerStyle={{ padding: 8, paddingRight: 40 }}>{rdsPanel}</ScrollView>
+            <View style={{ position: 'absolute', right: 0, top: scrollTop + 8, bottom: deckReserve + 8, width: Math.min(winW * 0.94, 820),
+                           backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderRightWidth: 0,
+                           borderTopLeftRadius: 14, borderBottomLeftRadius: 14, paddingRight: insets.right, overflow: 'hidden' }}>
+              <ScrollView contentContainerStyle={{ padding: 8, paddingLeft: 40, gap: 12 }}>
+                {rdsPanel}
+                {!!vt && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
+              </ScrollView>
               <TouchableOpacity onPress={() => setRdsOut(false)} accessibilityRole="button" accessibilityLabel="Tuck the RDS card away"
                                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                                style={{ position: 'absolute', right: 8, top: 8, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ color: theme.btnActiveText, fontSize: 20, fontWeight: 'bold' }}>‹</Text>
+                                style={{ position: 'absolute', left: 8, top: 8, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: theme.btnActiveText, fontSize: 20, fontWeight: 'bold' }}>›</Text>
               </TouchableOpacity>
             </View>
           ) : (
             <TouchableOpacity onPress={() => setRdsOut(true)} accessibilityRole="button" accessibilityLabel="RDS — open the station and advanced RDS card"
-                              style={{ position: 'absolute', left: 0, bottom: deckReserve + 8, height: 60, width: 50 + insets.left, paddingLeft: insets.left,
-                                       backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderLeftWidth: 0,
-                                       borderTopRightRadius: 10, borderBottomRightRadius: 10, alignItems: 'center', justifyContent: 'center' }}>
+                              style={{ position: 'absolute', right: 0, bottom: deckReserve + 8, height: 60, width: 50 + insets.right, paddingRight: insets.right,
+                                       backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderRightWidth: 0,
+                                       borderTopLeftRadius: 10, borderBottomLeftRadius: 10, alignItems: 'center', justifyContent: 'center' }}>
               <RdsMark kind="plain" height={16} color={fp.vts.mark} glow={fp.vts.markGlow} />
             </TouchableOpacity>
           )}
