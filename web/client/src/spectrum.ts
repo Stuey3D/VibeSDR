@@ -3030,6 +3030,12 @@ export class SpectrumClient {
   /** The VibeIQ bridge's tune, relayed through the session (an rtl_tcp SET_FREQUENCY). */
   iqTune(hz: number) { this._send({ type: 'iqtune', hz: Math.round(hz) }); }
 
+  /** ⌖ ZOOM TO VFO: centre on the dial at `spanHz` across the server's bins (main.ts, the floating chip). */
+  zoomToVfo(spanHz: number) {
+    const n = this.cfg.binCount || 4096;
+    this.zoom(this.frequency, Math.max(MIN_SPAN_HZ, spanHz) / n);
+  }
+
   pan(frequency: number) {
     this.zoom(frequency, this.view.binBandwidth || this.cfg.binBandwidth);
   }
