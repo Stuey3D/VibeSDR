@@ -9,6 +9,7 @@
 //    must put the radio there before feeding this; resampling 2.4 MSPS down would cost CPU on a Pi
 //    for nothing, since the dongle can simply run at 2.048.
 #pragma once
+#include "vibe_dab_level_guard.h"
 #include <functional>
 
 #include <algorithm>
@@ -2232,7 +2233,7 @@ private:
      *  decoder fell to ~10.1 frames/s against 10.42 and dropped input, and Stuart heard MP2 break up
      *  while DAB+ on the SAME multiplex was clean — because DAB+ audio is decoded by ffmpeg, in another
      *  process, on another core. Now MP2 is too.
-     *  ★ The decoder and its concealment state (mp2_, rmsRef_, berRun_, lastGoodPcm_) belong to vibe-mp2
+     *  ★ The decoder and its concealment state (mp2_, levelGuard_, berRun_, lastGoodPcm_) belong to vibe-mp2
      *    alone: every reset is a REQUEST (requestMp2Reset_) that bumps a generation, drops the queued
      *    frames of the old service and is applied here before the next decode. The decode itself takes
      *    no lock; the counters, the PAD feed and the PCM push take m_ briefly afterwards — waiting there
@@ -2271,7 +2272,7 @@ private:
                 doReset = mp2ResetReq_; mp2ResetReq_ = false;
                 if (job.gen != mp2Gen_.load(std::memory_order_relaxed)) continue;   // an old service's frame
             }
-            if (doReset) { mp2_.reset(); berRun_ = 0; lastGoodPcm_.clear(); rmsRef_ = 0.0; }
+            if (doReset) { mp2_.reset(); berRun_ = 0; lastGoodPcm_.clear(); levelGuard_ = Mp2LevelGuard{}; }
             mp2Decode_(job.f, job.ber, job.gen);
         }
     }
@@ -2309,13 +2310,13 @@ private:
                 float pk = 0.0f; double sq = 0.0;
                 for (float v : out) { const float a = std::fabs(v); if (a > pk) pk = a; sq += double(v) * v; }
                 const double rms = out.empty() ? 0.0 : std::sqrt(sq / double(out.size()));
-                const bool impossible = (pk > 1.5f);
-                const bool wayOut     = (rmsRef_ > 0.0 && rms > rmsRef_ * 6.0);
-                if (impossible || wayOut) {
+                double was = 0.0;
+                if (!levelGuard_.pass(pk, rms, &was)) {
                     concealed = true;
                     std::fill(out.begin(), out.end(), 0.0f);       // a stall, not a squeal
-                } else if (rms > 0.0) {
-                    rmsRef_ = rmsRef_ > 0.0 ? rmsRef_ * 0.98 + rms * 0.02 : rms;
+                } else if (was > 0.0) {
+                    std::fprintf(stderr, "[DAB] MP2 squeal guard: %d frames in a row 6x over a %.4f reference \xe2\x80\x94 the reference was wrong, relearned at %.4f\n",
+                                 Mp2LevelGuard::kRelearn, was, rms);
                 }
             }
             /* ★★★ THE QUALITY GATE — THE "BUBBLING MUD" (2026-09-16). MPEG's CRC covers the
@@ -3200,7 +3201,7 @@ private:
     bool                    mp2Stop_ = false, mp2ResetReq_ = false;
     std::vector<float>      lastGoodPcm_;         ///< the frame repeated while gating
     static constexpr double kMp2BerGate   = 0.0;  ///< ★ OFF by default — see the note at the gate; VIBE_DAB_MP2_BER (cliff units, try 2.0) enables it
-    double                  rmsRef_ = 0.0;
+    Mp2LevelGuard           levelGuard_;          ///< the squeal guard (vibe-mp2) — see Mp2LevelGuard
     Resample24to2048        rs_;
     std::vector<float>      rsOut_;
     std::thread             worker_;

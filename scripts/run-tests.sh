@@ -191,6 +191,8 @@ flags_for() {
     # ★★ V12 a FREE VFO and the tuner's DC (vibe_vfo_dc.h vfoDcZone/vfoDcCentre, 2026-10-27): the zone per mode, never
     #    stricter than the locked VFO, one retune per crossing, the limits and VFO B's zone honoured. Header-only, no deps.
     test-vfo-dc)           echo "-O2" ;;
+    # ★★ 12-13 the MP2 squeal guard's level test (vibe_dab_level_guard.h): isolated squeals silenced, a bad seed relearned
+    test-dab-level-guard)  echo "-O2" ;;
     # ★★ BACKGROUND DECODING + THE GALLERY (V12, 2026-10-22): the real DSP chain AND the real decoders, end to end.
     # ★★ …and the RTTY skimmer (V12 2026-11-14, test-rtty-skimmer): the engine and "rttyskim" through a DecoderHost.
     test-bgdecode|test-gallery-snr-taps|test-gallery-live|test-wefax-noise|test-navtex-quality|test-lrpt-host|test-constellation-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-everything|test-bg-skim|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer|test-iq-decoders|test-iq-host|test-iq-audio|test-periodic-cancel|test-wefax-end|test-wefax-tones-raw|test-wefax-clean|test-bg-stall|test-iq-holes) echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp/ft8_lib" ;;
