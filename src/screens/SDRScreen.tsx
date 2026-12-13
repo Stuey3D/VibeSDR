@@ -206,6 +206,7 @@ import { dscBandBlocked } from '../utils/dscChannels';   // ★★ b101 DSC – 
 // ★★ V12 2026-11-02 THE SHIPPING MAP — AIS, DSC and NAVTEX on one map, the rules the web shares (docs/v12/SHIPPING-MAP.md)
 import { seaCompose, seaAreasFor, seaPlaceMet } from '../services/seaAreas';   // ★ V12 2026-11-02 the SEA AREAS
 import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, type CoastReport } from '../services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
+import { ndbHeardSanitise, ndbHeardScoped, ndbHeardCount, ndbHeardItems, ndbHeardRows, ndbHeardStatus, type NdbHeardReport } from '../services/ndbHeard';   // ★★ V12 12-12 the NDB beacons heard
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus,
          dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, DSC_SHIP_EMPTY,
          type ShipLayers, type ShipLayerId, type ShipFocus, type StoredShips, type DscPin } from '../services/shippingMap';
@@ -3639,6 +3640,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
   const [shipStore, setShipStore] = useState<StoredShips | null>(null);
   const [dscGal, setDscGal] = useState<DscPin[]>([]);
+  const [ndbHeardRep, setNdbHeardRep] = useState<NdbHeardReport | null>(null);   // ★★ V12 12-12 the NDB beacons this server heard (ndb-heard.json)
   const [coastRep, setCoastRep] = useState<CoastReport | null>(null);   // ★★ V12 11-30 the DSC coast stations heard (dsc-coast.json)
   /* ★★★ beta96 THE MAPS' SCOPE (services/mapScope.ts, airSeaScope.ts — the web's asScoped): OTHER RADIOS ON THIS SERVER (on by
    *  default, remembered in AsyncStorage, never sent; drawn only with 2+ sources, never on the viewer) and THIS SESSION
@@ -14087,6 +14089,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const r = await navFetch(rng);
       const ships = await navGet(`ais-ships.json`, rng, storeSanitise);
       const coast = await navGet('dsc-coast.json', rng, coastSanitise);   // ★★ V12 11-30
+      const ndbH = await navGet('ndb-heard.json', rng, ndbHeardSanitise);   // ★★ V12 12-12
       const dg = await (async () => {
         try {
           const q = await fetch(withReadAuth(`${connectBase.replace(/\/+$/, '')}/vibeserver/gallery.json?kind=dsc&limit=300`, radioAuthSuffix || route.params.authSuffix || ''), { cache: 'no-store' } as any);
@@ -14101,6 +14104,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (ships) setShipStore(ships);
       if (dg) setDscGal(dg);
       if (coast) setCoastRep(coast);
+      if (ndbH) setNdbHeardRep(ndbH);
       t = setTimeout(() => { void go(); }, w && w.pending > 0 ? 2000 : 30_000);
     };
     void go();
@@ -14365,9 +14369,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     const ndbLive = airSeaMode === 'ndb';
     const ndbN = ndbLive && ndbReportS ? ndbRows(ndbReportS).length : 0;
     if (ndbLive) have.ndb = Math.max(1, ndbN);
-    const aviationAny = (av.planes?.length ?? 0) > 0 || live.layers.some((l) => avLayerOf(l) != null || l === 'vor' || l === 'ndb') || vmMem;
+    /* ★★ V12 12-12 else the NDB beacons this server has HEARD (ndb-heard.json — the gallery's day cards, background decoding
+     *  too), faded by age; never while the live layer is on this map (a beacon is never drawn twice) */
+    const ndbMemR = ndbLive ? null : ndbHeardScoped(ndbHeardRep, asSc.t0);
+    const ndbMemN = ndbHeardCount(ndbMemR), ndbMem = ndbMemN > 0;
+    if (ndbMem) have.ndb = ndbMemN;
+    const aviationAny = (av.planes?.length ?? 0) > 0 || live.layers.some((l) => avLayerOf(l) != null || l === 'vor' || l === 'ndb') || vmMem || ndbMem;
     const present = livePresent('airsea', have, live, aviationAny ? ['airports'] : []).filter((id) => have[id] || live.layers.includes(id) || id === 'airports');
-    const navWin = present.some((id) => shipLayerOf(id) != null && id !== 'areas');   // ★ the maritime time window is drawn
+    const navWin = present.some((id) => shipLayerOf(id) != null && id !== 'areas') || (ndbMem && present.includes('ndb'));   // ★ the time window is drawn (maritime, or the heard NDBs)
     // ★★★ beta96 SHOW's counts (the web's asRender `have`): what each layer holds now, through the scope
     const avPlanesNow = avNowRule(avMerge(avOn ? avReportS : null, avSharedS), avSharedS).planes;
     const avhN = avHave(avPlanesNow, avSharedS?.stations ?? []);
@@ -14380,7 +14389,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       adsb: adsbLiveHere ? (adsbReportS?.aircraft.length ?? 0) : avhN.adsb, acars: avhN.acars, vdl2: avhN.vdl2, hfdl: avhN.hfdl, adsc: avhN.adsc, hfdlst: avhN.stations,
       ships: shipShips(aisOn ? aisReportS : null, shipStoreS).length, dsc: dscInRange(dscPinsMerge(dscPinsFromCalls(dscCalls), dscGalS), nowN).length, dscst: coastRep?.stations.length ?? 0,
       navst: navReportS?.stations.length ?? 0, warnings: navWarnRepS ? navWarnRepS.list.length : 0, weather: navMetRepS?.areas.length ?? 0,
-      vor: have.vor, sondes: have.sondes, ndb: ndbLive ? ndbN : undefined };
+      vor: have.vor, sondes: have.sondes, ndb: ndbLive ? ndbN : ndbMem ? ndbMemN : undefined };
     const toggled: Record<string, boolean> = {};
     // ★ beta96 SEA AREAS: on by default only near a coast (b96-fixes) AND with something maritime here (ONE-MAP.md) —
     //   the listener's own choice once made (areasSet) always wins, as the web's asRender
@@ -14449,23 +14458,24 @@ export default function SDRScreen({ route, navigation }: Props) {
     const shipRows = (on('ships') || on('dsc') || on('dscst')) ? (ship.shipRows ?? []) : [];
     const navRows = ship.navRows ?? [];
     const vorRows = vmLive ? vmTrk.rows.map((r) => ({ ...r, key: `vor:${r.key}` })) : vmMem && on('vor') ? storedVorRows(vmStoredS, nowStored, trkRx) : [];
+    const ndbMemRows = ndbMem && on('ndb') ? ndbHeardRows(ndbMemR, trkRx, nowStored) : [];   // ★★ V12 12-12 NAVAIDS, after the VORs
     const sondeRowsA = sdLive ? sdTrk.rows.map((r) => ({ ...r, key: `sd:${r.key}` })) : sdMem && on('sondes') ? storedSondeRows(sdStoredS, nowStored, trkRx) : [];
-    const tabHave: Partial<Record<LiveTab, number>> = { navaids: vmLive ? Math.max(1, vorRows.length) : ndbLive ? Math.max(1, ndbN) : vorRows.length,
+    const tabHave: Partial<Record<LiveTab, number>> = { navaids: vmLive ? Math.max(1, vorRows.length) : ndbLive ? Math.max(1, ndbN) : vorRows.length + ndbMemRows.length,
       sondes: sdLive ? Math.max(1, sondeRowsA.length) : sondeRowsA.length,
       aircraft: liveHex.size + acRows.length || (adsbLiveHere ? 1 : 0), messages: asMsgs.current.length, ships: shipRows.length || (aisViewOpen ? 1 : 0), navtex: navRows.length };
     /* ★ b101 A TAB'S NUMBER IS A COUNT, NEVER ITS PRESENCE (the web's tabN — Stuart 12-02, the Pi 500: "SONDES 1" while
      *  searching, no sonde in the list). tabHave keeps a running mode's tab on screen with a floor of 1; the label shows what
      *  is really there, so an empty search shows the tab with no figure. */
-    const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, navaids: vmLive ? vorRows.length : ndbLive ? ndbN : vorRows.length,
+    const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, navaids: vmLive ? vorRows.length : ndbLive ? ndbN : vorRows.length + ndbMemRows.length,
       sondes: sondeRowsA.length, aircraft: liveHex.size + acRows.length, ships: shipRows.length };
     const tabs = liveTabs('airsea', tabHave, live, asOpened);
     const tab = liveTabPick(tabs, asPicked, live, asOpened) ?? 'aircraft';
     const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows
-      : tab === 'navaids' ? vorRows : tab === 'sondes' ? sondeRowsA : navRows;
+      : tab === 'navaids' ? (ndbMemRows.length ? [...vorRows, ...ndbMemRows] : vorRows) : tab === 'sondes' ? sondeRowsA : navRows;
     const msgWho = asMsgKey ? ((msgsAll.find((m) => m.key === asMsgKey) ?? asMsgs.current.find((m) => m.key === asMsgKey))?.who ?? asMsgKey.replace(/^a:/, '')) : '';
     // ★★★ 11-30 the tab's TRUE count (the page bar's total; the tab says the same) and the end words (MESSAGES: why it stops)
     const tabAllN = tab === 'aircraft' ? liveHex.size + acRows.length : tab === 'messages' ? Math.max(msgCount, msgsAll.length) : tab === 'ships' ? shipRows.length
-      : tab === 'navaids' ? vorRows.length : tab === 'sondes' ? sondeRowsA.length : navRows.length;
+      : tab === 'navaids' ? vorRows.length + ndbMemRows.length : tab === 'sondes' ? sondeRowsA.length : navRows.length;
     const msgBeyond = tab === 'messages' && logOk && !!stShown.v2 && !!stShown.more && msgsAll.length < avLogCeil;
     return {
       ...ship,
@@ -14480,6 +14490,7 @@ export default function SDRScreen({ route, navigation }: Props) {
               ...(sdLive && on('sondes') && on('sondetracks') && sdReportS ? sdReportS.sondes.flatMap((x) => { const b = sondeBurst(x);
                 return b ? [{ key: `sdb:${x.serial}`, lat: b.lat, lon: b.lon, _ic: sondeBurstIcon(b.alt), _lb: '', _cd: sondeBurstCard(x, b), _rk: 0, _nofit: true }] : []; }) : []),
               ...(vmMem && on('vor') ? storedVorItems(vmStoredS, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(sdStoredS, nowStored) : []),   // ★ maps2 remembered
+              ...(ndbMem && on('ndb') ? ndbHeardItems(ndbMemR, trkRx, nowStored) : []),   // ★★ V12 12-12 the NDB beacons heard
               ...adsbItems, ...(aviationAny ? (av.items as TrackItem[]).filter((it) => !isLiveAc((it._adsb as { hex?: unknown } | undefined)?.hex)) : []), ...ship.items],
       rows,
       // ★★★ 11-30 THE PAGES: the noun, the true total, the chip's count (every tab's items, the web's), the context, MESSAGES' older pages
@@ -14496,7 +14507,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                         const pn = (['adsb', 'acars', 'vdl2', 'hfdl', 'adsc'] as LiveLayerId[]).reduce((a, id) => Math.max(a, showPos[id] ?? 0), 0);
                         return n > 0 && pn < n ? layerPosWords(n, pn, 'aircraft', 'aircraft') : ''; })(),
                asSc.t0 ? `Only what was first heard since ${new Date(asSc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : '',
-               adsbLiveHere ? adsbStatusLine : '', vmLive ? vmTrk.status : '', vmMem && on('vor') ? storedStatus('vormap', vmStoredS.length) : '', sdMem && on('sondes') ? storedStatus('sondes', sdStoredS.length) : '', ndbLive ? (ndbReportS ? `NDB ${ndbStatText(ndbReportS)}` : 'NDB \u2014 taking the receiver to the beacon band\u2026') : '', sdLive ? sdTrk.status : '', aviationAny ? av.status : '', ship.status].filter(Boolean).join(' \u00b7 '),
+               adsbLiveHere ? adsbStatusLine : '', vmLive ? vmTrk.status : '', vmMem && on('vor') ? storedStatus('vormap', vmStoredS.length) : '', sdMem && on('sondes') ? storedStatus('sondes', sdStoredS.length) : '', ndbMem && on('ndb') ? ndbHeardStatus(ndbMemR) : '', ndbLive ? (ndbReportS ? `NDB ${ndbStatText(ndbReportS)}` : 'NDB \u2014 taking the receiver to the beacon band\u2026') : '', sdLive ? sdTrk.status : '', aviationAny ? av.status : '', ship.status].filter(Boolean).join(' \u00b7 '),
       empty: tab === 'navaids' ? (ndbLive ? '' : vmTrk.empty) : tab === 'sondes' ? sdTrk.empty : tab === 'aircraft' ? AV_EMPTY : tab === 'messages' ? 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs \u2014 on any radio of this server.' : ship.empty,
       credit: tab === 'aircraft' && !!av.credit,
       // ★★★ beta96 SHOW (Stuart 11-26, the web's): each chip's count and colour dot — this viewer's own, never sent; then the
@@ -14542,10 +14553,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (k.startsWith('m:')) { const m = asMsgs.current.find((x) => `m:${x.id}` === k); return m ? m.key : k; }
         return k;
       },
-      trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
+      trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('ndbh:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6
@@ -17275,7 +17286,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★ b101 12-05 (app-rest): the AMATEUR sentence re-read against MapOverlay — MESSAGES (+ LIVE) tab, the station card,
     //    BAND / MODE chips with ALL in MAP CONTROLS; the rest of the card re-checked (AIR & SEA list tabs, LAYERS, MAP) — unchanged.
     { id: 'mode', title: 'Demodulators & decoders',
-      body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. At the foot, EXPORT FOR ANALYSIS beside SIGNAL ID WIKI records a minute of the signal you are on, with a picture of the view and your settings, in a .zip to give an AI assistant \u2014 on a VibeServer a clean copy from before noise reduction and the notches; elsewhere it says to turn them off first. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, and the sondes and VOR stations the server remembers; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
+      body: 'This is the demodulator and decoders menu. Here you will find a wide range of demodulators and decoders to listen to or decode the signals you find \u2014 voice (AM, SSB, CW, FM and more), digital radio, data modes and whole-receiver views such as DAB, AIR & SEA LIVE, ISM and SATELLITE \u2014 and the filter bandwidth for what you are listening to. Each one\u2019s options open just under its key; a key this receiver cannot use stays greyed, so tap it to read why. At the foot, EXPORT FOR ANALYSIS beside SIGNAL ID WIKI records a minute of the signal you are on, with a picture of the view and your settings, in a .zip to give an AI assistant \u2014 on a VibeServer a clean copy from before noise reduction and the notches; elsewhere it says to turn them off first. On a VibeServer, VIEWS holds the maps: AMATEUR (every station the digital modes, CW and RTTY skimmers, APRS, the MeshCore and Meshtastic nodes and the NCDXF beacons heard \u2014 background decoding and every listener alike \u2014 on the same chips and cards as the AIR & SEA map: LAYERS shows or hides SPOTS, APRS, MESH and BEACONS with their counts, MAP CONTROLS holds the time window (and THIS SESSION), the BAND and MODE chips (ALL turns a row on or off), and on a server with more than one radio which radio heard it, AUTO / FIT and the key, STATS has the furthest, closest and latest stations with the modes, bands and countries, and the list at the bottom left is in tabs \u2014 SPOTS, MESSAGES (every decoded message, with EXPAND and EXPLAIN, and LIVE for the CW and RTTY skimmers\u2019 signals as they are decoded), APRS, MESH, BEACONS, latest or nearest first, each row saying who heard it, tap one to find it; a station\u2019s card has its details and its own messages), and AIR & SEA beside GALLERY \u2014 the AIR & SEA map as a viewer (every aircraft source on one map, beside the ships, DSC calls, NAVTEX, the sea areas, the sondes and VOR stations the server remembers, and the NDB beacons it has heard \u2014 background decoding included; the list in tabs: AIRCRAFT, MESSAGES, SHIPS, NAVTEX, NAVAIDS, SONDES), where nothing moves the radio unless you pick a mode on its TUNE card \u2014 only where the server has something for it. AIR & SEA LIVE, under TUNES THE RADIO ITSELF, opens the same map with the radio still on what you were listening to, and its TUNE card opens by itself asking \u201cUse this radio to decode?\u201d \u2014 pick a mode there and the radio moves to it. On the map everything else lives in small chips that open cards: the red \u2715 top-left is the way out (in a mode it gives the receiver back), SERVERS leaves the server, TUNE lists what this radio can run \u2014 ADS-B, ACARS, VDL2, the VOR / ILS scan, NDB, AIS, MARITIME, the sonde bands \u2014 with the radio\u2019s gain in one row and a pick moving the radio, LAYERS shows or hides each source with its count (LIVE marks what this radio is decoding now), STATS has the newest, furthest and longest-tracked aircraft for each mode, and MAP holds the time filter, AUTO fit, FIT, the rings, the range outline, labels, the sources and the key. The list is the drawer at the bottom left: its tab maximises it, and on a live map its other tab swaps in the live waterfall with the decoder\u2019s channels marked. RATE at the top right is the live message rate, and the ? at the bottom right explains every chip. Turned on its side, a phone puts every chip in one row along the top and the list down the left. On a shared tuner the pill at the top (at the bottom on a phone on its side) says whether to ask before changing mode, with how many are listening, and opens CHAT; where the owner asks newcomers to ask first, TUNE and the \u2715 are faded until you have asked, while panning, zooming, the list and the cards stay yours. AIR & SEA LIVE pressed again brings the map back \u2014 the map\u2019s \u2715 is the way out of the mode. On a server with more than one radio (or a feed), OTHER RADIOS ON THIS SERVER in LAYERS hides what the other radios heard, so the map shows only this radio\u2019s own decodes; THIS SESSION in MAP\u2019s time filter shows only what was first heard since you opened the mode. Both are your own view and are remembered on this device (THIS SESSION starts again each visit); neither is on the AIR & SEA viewer.' + (Platform.OS === 'android' ? ' With a radio plugged into this phone it also holds PAGE, the pager decoder: the speaker is muted and recordings are silent while it runs. ' + PAGING_LAW_NOTICE : ''),
       target: tourRef('modeBtn') },    { id: 'drum', title: 'Tune with the VFO drum',
       body: 'Spin the drum or tap the buttons to tune up and down by the step rate you have set. Double-tap the drum for fine tuning (a firmer thump, and the drum flashes): each click of the drum then steps a tenth of the step (50 Hz on 500 Hz), about ten of them in one slow drag, both ways. It stays on while your thumb is on the drum, even resting, and goes back to the full step a few seconds after you lift it; double-tap again, or spin the drum fast, to end it sooner. With the buttons, FINE under the symbol between them steps a tenth until a few seconds pass with no tuning. SELECT on a game controller turns fine tuning on and off, and a MIDI controller can have a FINE button (CONTROLLERS, MAP A CONTROL: on / off, or while held). Whenever fine tuning is on, the step button flashes FINE and the fine step (FINE, 50Hz). In some modes, such as DAB and ISM, these controls step from block to block or band to band instead.',
       target: tourRef('vfoDrum') },

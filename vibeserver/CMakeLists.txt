@@ -1310,6 +1310,13 @@ target_include_directories(test-ndb-gallery-clean PRIVATE "${CPP_DIR}" "${CMAKE_
 vibe_sanitize(test-ndb-gallery-clean)
 target_link_libraries(test-ndb-gallery-clean PRIVATE Threads::Threads)
 add_test(NAME ndb-gallery-clean COMMAND test-ndb-gallery-clean "${CMAKE_CURRENT_SOURCE_DIR}/testdata-ndb-gallery")
+# ★★ V12 12-12 the NDB beacons heard for the AIR & SEA map (vibe_ndb_heard.h, ndb-heard.json): the day cards folded per
+#    beacon — an empty gallery, an unlikely row (doubted, not drawn), a row without a position (unplaced), the window, the ceiling.
+add_executable(test-ndb-heard "${CMAKE_CURRENT_SOURCE_DIR}/test-ndb-heard.cpp")
+target_include_directories(test-ndb-heard PRIVATE "${CPP_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+vibe_sanitize(test-ndb-heard)
+target_link_libraries(test-ndb-heard PRIVATE Threads::Threads)
+add_test(NAME ndb-heard COMMAND test-ndb-heard)
 # ★★★ beta96 maps2 the day's sondes and VOR stations in the gallery (vibe_posgal.h — the AIR & SEA map's stored layers)
 add_executable(test-posgal "${CMAKE_CURRENT_SOURCE_DIR}/test-posgal.cpp")
 target_include_directories(test-posgal PRIVATE "${CPP_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
