@@ -495,7 +495,28 @@ inline std::string listAudioJson() {
     }
     j += std::string("],\"anyUsb\":") + (anyUsb ? "true" : "false") + ",\"note\":\"\"}";
 #elif defined(__APPLE__)
-    j += "],\"anyUsb\":false,\"note\":\"On a Mac type coreaudio:<part of the input's name> (e.g. coreaudio:USB Audio) and allow VibeServer the microphone.\"}";
+    /* ★★ b104 THE MAC's SOUND INPUTS, LISTED (it was a note asking the owner to TYPE coreaudio:<name> — never a terminal-style
+     *  step: GUI + wizard always). Every CoreAudio input by its own name, USB first; spec "coreaudio:<name>" is what the
+     *  capture matches. ★ The Mac's built-in MICROPHONE is left out: a TEF's line-out cannot be wired to it, and streaming
+     *  the room is the one failure this must never have (so is any non-USB input named a microphone). A built-in LINE input (older Macs) stays. No card number (-1):
+     *  macOS has no ALSA mixer for the page to set, so the line-in fix and the level sliders are not offered here. */
+    {
+        auto devs = icom::listInputDevices();
+        std::stable_sort(devs.begin(), devs.end(), [](const icom::InputDevice& a, const icom::InputDevice& b) { return a.usb && !b.usb; });
+        bool first = true;
+        for (const auto& d : devs) {
+            std::string low; for (char ch : d.name) low += (char)std::tolower((unsigned char)ch);
+            // ★ also an iPhone's Continuity microphone ("…'s iPhone Microphone") and other non-USB microphones — seen on this Mac
+            if (!d.usb && low.find("microphone") != std::string::npos) continue;
+            j += std::string(first ? "" : ",") + "{\"spec\":\"" + jesc("coreaudio:" + d.name) + "\",\"input\":\"\",\"name\":\"" + jesc(d.name)
+               + "\",\"detail\":\"" + jesc(d.name + (d.usb ? " \xE2\x80\x94 USB" : "") + " (" + std::to_string(d.channels) + " ch)")
+               + "\",\"card\":-1,\"usb\":" + (d.usb ? "true" : "false") + "}";
+            first = false;
+        }
+    }
+    // ★ anyUsb false: "auto" on a Mac means a device named "USB Audio CODEC" (an Icom's), not "the USB sound card" — the list
+    //   names the real one instead. The first start asks for the microphone permission (macOS calls every input that).
+    j += "],\"anyUsb\":false,\"note\":\"No sound inputs found \xE2\x80\x94 plug in the USB sound card the receiver is wired to, then REFRESH.\"}";
 #else
     j += "],\"anyUsb\":false,\"note\":\"\"}";
 #endif
