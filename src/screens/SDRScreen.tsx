@@ -212,7 +212,7 @@ import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles
          dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, DSC_SHIP_EMPTY,
          type ShipLayers, type ShipLayerId, type ShipFocus, type StoredShips, type DscPin } from '../services/shippingMap';
 import { parsePagingModes, type PagingMode } from '../services/paging';   // ★ V12 PAGING (b104: servers too, per listener)
-import { PAGING_LAW_NOTICE, pagingRecSilent } from '../services/paging';   // ★ V12 PAGE: the law, REC silent
+import { PAGING_LAW_NOTICE, pagingRecSilent, pagingVfoFor, pagingVfoRestore, pageRowsAdd, type PagingVfo, type PageRow } from '../services/paging';   // ★ V12 PAGE: the law, REC silent; b104 its VFO
 import { SilentMute, isSilentDecoder, externalMuteBanner, appMuteNote } from '../services/silentDecoder';   // ★★ APRS + METEOR LRPT mute (one rule, web and app)
 import { SharedFollower, roomSettingsOf, type SharedAction, type SharedDecoder } from '../services/sharedDecoders';   // ★★★ the room's decoder (2026-11-24)
 import { sessionChoice, setSessionChoice } from '../services/decoderSession';   // ★★★ AUTO first; manual for the session only
@@ -7230,6 +7230,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   const advRdsOpenRef = useRef(false);
   useEffect(() => { advRdsOpenRef.current = advRdsOpen; }, [advRdsOpen]);
   const [decoderText,    setDecoderTextNow]   = useState('');
+  /* ★★★ b104 PAGE: one row per page (paging.ts pageRowsAdd — the web's pagingRowAdd): the line and when it arrived. The
+   *  text (decoderText) is unchanged and still what copying reads; a cleared text (CLR, open, close) clears the rows. */
+  const [pageRows, setPageRows] = useState<PageRow[]>([]);
+  useEffect(() => { if (!decoderText) setPageRows([]); }, [decoderText]);
   const [decoderStatus,  setDecoderStatusNow] = useState('listening…');
   // ★★★ b101 the server's clean-up status (decoder_note) for the strip under the WEFAX picture; null = none
   const [decCleanup, setDecCleanup] = useState<CleanupStatus | null>(null);
@@ -7465,6 +7469,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         setDecoding(true);
         markDecodeOutput();          // ★ output = presence; see the idle-release effect
         queueDecoderText(text);      // ★ batched — see DECODER_FLUSH_MS
+        if (activeDecRef.current === 'paging') { const t = Date.now(); setPageRows((prev) => pageRowsAdd(prev, text, t)); }   // ★★★ b104 one row per page
       },
       // ★ While RTTY AUTO's tuning guide is up it IS the status; the decoder's own state returns when it clears.
       onStatus: (s: string)  => { decStateText.current = s; if (!tuneHintText.current) queueDecoderStatus(s); },
@@ -8155,7 +8160,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (type === 'scanner') onVfoAB(false);
     // ★★★ A server decoder runs on the VFO selected NOW (decode on either VFO); TRANSCRIBE hears the app's own audio — both
     //     VFOs as mixed — so it belongs to neither and carries no DEC tag.
-    else if (type && type !== 'transcribe') { const v = roomJoin ? 'A' : abStartVfo(); decVfoRef.current = v; setDecVfo(v); }   // ★ the room's runs on A
+    else if (type && type !== 'transcribe') {
+      // ★★★ b104 PAGE runs on A only (the server refuses it on B — the web's PAGE key likewise): B selected → A selected
+      if (type === 'paging' && !roomJoin) { const ab = abClient(); const i = ab?.abInfo?.(); if (i?.on && i.active === 'B') ab?.abSelect?.('A'); }
+      const v = roomJoin || type === 'paging' ? 'A' : abStartVfo(); decVfoRef.current = v; setDecVfo(v);
+    }   // ★ the room's runs on A
     if (type === 'transcribe') setTxHeard('');
     if (type === 'transcribe' && activeDecRef.current && activeDecRef.current !== 'transcribe') decoderClient.current?.stop();
     setActiveDecoder(type);
@@ -8275,7 +8284,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★★ the room's decoder: exactly the server's extension and parameters — this JOINS its run (never restarts it)
     if (roomJoin && decoderClient.current) { decoderClient.current.startShared(type, roomJoin.ext, roomJoin.params); roomFollowRef.current.noteFollowed('decoder', roomJoin.key); }
     else decoderClient.current?.start(type);
-  }, [status.frequency, timeStationPref, timeTdfCapable, onVfoAB, aprsReset, abStartVfo]);
+  }, [status.frequency, timeStationPref, timeTdfCapable, onVfoAB, aprsReset, abStartVfo, abClient]);
 
   /**
    * ★★★ THE STATION FOLLOWS THE DIAL WHILE THE DECODER IS RUNNING. It was chosen ONCE, at attach —
@@ -12882,6 +12891,42 @@ export default function SDRScreen({ route, navigation }: Props) {
     sendBandwidth(low, high);
     setStatus((prev: SDRStatus) => ({ ...prev, bandwidthLow: low, bandwidthHigh: high }));
   }, [sendBandwidth]);
+
+  /* ★★★ b104 PAGE SETS ITS VFO (Stuart 12-13: "it needs to auto switch to the correct demodulator … make the VFO the correct
+   *  size"). The engine reads this listener's OWN channel IQ, cut to their passband (vibe_paging_run.h) — so in USB or AM it
+   *  decodes nothing. On PAGE opening: VFO A (openDecoder selects it — the server refuses PAGE on B) to NFM at
+   *  PAGING_PASSBAND (paging.ts — the width and why); on closing (any way: the key, another decoder, the key taken away):
+   *  back as it was, unless the listener has changed the mode or width since. Edge-triggered like APRS's NFM ALL — a press
+   *  in between stands. ONE rule with the web page (main.ts pagingVfoSync). */
+  const pagingVfoWasRef = useRef<PagingVfo | null>(null);
+  const pagingVfoOpenRef = useRef(false);
+  useEffect(() => {
+    const open = activeDecoder === 'paging';
+    if (open === pagingVfoOpenRef.current) return;
+    pagingVfoOpenRef.current = open;
+    const c = client.current;
+    // ★ the whole-radio modes own the dial — PAGE leaves them alone
+    if (!c || dabOnRef.current || adsbOnRef.current || ismOnRef.current || ndbOnRef.current || aisOnRef.current) { pagingVfoWasRef.current = null; return; }
+    const vfoNow = (): PagingVfo => { const st = c.getStatus(); return { mode: String(st.mode), lo: st.bandwidthLow, hi: st.bandwidthHigh }; };
+    const apply = (v: PagingVfo) => {
+      if (String(c.getStatus().mode) !== v.mode) onMode(v.mode as SDRMode);
+      if (String(c.getStatus().mode) === v.mode) onFilterBoth(v.lo, v.hi);
+    };
+    if (open) {
+      const now = vfoNow();
+      const want = pagingVfoFor(now);
+      pagingVfoWasRef.current = null;
+      if (!want) return;
+      apply(want);
+      if (String(c.getStatus().mode) === want.mode) pagingVfoWasRef.current = now;   // ★ only what PAGE really changed is put back (ask-before-tuning may refuse; the width's send may be coalesced)
+      return;
+    }
+    const was = pagingVfoWasRef.current; pagingVfoWasRef.current = null;
+    const i = abClient()?.abInfo?.();
+    if (i?.on && i.active === 'B') return;   // ★ the listener moved to B: A is not the live VFO to set
+    const back = pagingVfoRestore(was, vfoNow());
+    if (back) apply(back);
+  }, [activeDecoder, onMode, onFilterBoth, abClient]);
 
   /* ★★ THE AIRBAND CHANNEL on the readout (null outside 118–137 MHz AM) — see utils/airband.ts. */
   const airChannelNow = useMemo(
@@ -18558,6 +18603,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           tunedHz={status.frequency}
           receiverPos={serverPos ?? recvLoc}
           decoderText={decoderText}
+          pageRows={pageRows}
           /* ★ VibeServer ADS-B has its own screen (the map + live list); the shared `aircraft` must not also turn a running
            *  client decoder's box into a second copy of the table. OWRX's ADS-B (adsbOn never set) is unchanged. */
           aircraft={adsbOn || adsbViewOpen ? undefined : aircraft}

@@ -3066,6 +3066,9 @@ printf '\n\033[1m── Paging on a server (end to end) ──\033[0m\n'
 if [ -n "${VIBESERVER_BIN:-}" ] && [ -x "$OUT/test-paging" ] && "$OUT/test-paging" clip "$OUT/paging-clip.cu8" 288000 30 >/dev/null; then
   VIBE_PAGING_CLIP="$OUT/paging-clip.cu8" node scripts/test-server-paging.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★★ b104 the web page: PAGE sets NFM + the paging width from USB and puts it back; one row per page (Playwright Chromium)
+  VIBE_PAGING_CLIP="$OUT/paging-clip.cu8" node scripts/test-web-paging.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   rm -f "$OUT/paging-clip.cu8"
 else
   echo '   not run — needs VIBESERVER_BIN (and test-paging built above)'; notrun=$((notrun+1))

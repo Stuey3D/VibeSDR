@@ -29,6 +29,15 @@ if (!BIN || !fs.existsSync(BIN) || !CLIP || !fs.existsSync(CLIP)) {
   process.exit(3);
 }
 const RATE = 288000, PASS = 'paging-test-admin';
+/* ★★★ b104 THE VFO PAGE SETS (src/services/paging.ts PAGING_DEMOD / PAGING_PASSBAND — read from the one copy; the app and
+ *  the web page send exactly this tune when PAGE is pressed: pagingVfoFor). */
+const pagingSrc = fs.readFileSync(path.join(root, 'src/services/paging.ts'), 'utf8');
+const PB = /export const PAGING_PASSBAND[^=]*=\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]/.exec(pagingSrc);
+const PDEMOD = /export const PAGING_DEMOD = '(\w+)'/.exec(pagingSrc)?.[1];
+if (!PB || !PDEMOD) { console.log('   FAIL paging.ts: PAGING_PASSBAND / PAGING_DEMOD not found'); process.exit(1); }
+const PAGING_LO = Number(PB[1]), PAGING_HI = Number(PB[2]);
+/** What the PAGE key does to the VFO (pagingVfoFor): NFM at the paging width. */
+const pagingTune = (L) => L.spec.send({ type: 'tune', frequency: DIAL, mode: PDEMOD, low_cut: PAGING_LO, high_cut: PAGING_HI });
 const DIAL = 153350000;   // ★ the clip's channel is 25 kHz above its centre
 let pass = 0, fail = 0;
 const ok = (c, what) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -114,14 +123,14 @@ async function server(args, tag, radioExtra = {}) {
   await until(async () => !!(await status()), 15000);
   return { port, dir, status, getJson, getText, stop: () => { srv.kill('SIGTERM'); rtl.kill('SIGTERM'); } };
 }
-async function listener(port, sid, dial = DIAL) {
+async function listener(port, sid, dial = DIAL, mode = 'nfm', lo = null, hi = null) {
   const L = {};
   L.spec = ws(port, `/ws/user-spectrum?user_session_id=${sid}&bins=256&proto=1`);
   await sleep(400);
   L.aud = ws(port, `/ws/audio?user_session_id=${sid}`);
   L.dx = ws(port, `/ws/dxcluster?user_session_id=${sid}`);
   await sleep(400);
-  L.spec.send({ type: 'tune', frequency: dial, mode: 'nfm', low_cut: -7000, high_cut: 7000 });
+  L.spec.send({ type: 'tune', frequency: dial, mode, low_cut: lo ?? (mode === 'nfm' ? PAGING_LO : mode === 'usb' ? 50 : -5000), high_cut: hi ?? (mode === 'nfm' ? PAGING_HI : mode === 'usb' ? 2700 : 5000) });
   await until(() => !!lastOf(L.spec, 'hwinfo'), 5000);
   await sleep(600);
   return L;
@@ -242,6 +251,35 @@ async function audioRms(L, ms) { L.aud.bin.length = 0; await sleep(ms); return r
     ok(g > 1e-3, `★ another listener's own channel: NOT silenced (rms ${Number.isNaN(g) ? 'none' : g.toExponential(2)})`);
     ok(!TRACE.test(everything(G.dx)) && !/paging|pocsag/i.test(everything(G.spec)), '★ the other listener was sent no trace');
     close(O); close(G);
+  } finally { S.stop(); }
+}
+
+// ── 5. ★★★ b104 PAGE FROM ANOTHER MODE: the engine reads the listener's own channel, so the key must set the VFO ──
+{
+  console.log('── PAGE started from USB / AM: the key switches to NFM at the paging width (paging.ts pagingVfoFor) ──');
+  const S = await server(['--freq', String(DIAL), '--mode', 'usb', '--users', '1'], 'mode', { blockedModes: 'paging+owner,paging+public' });
+  try {
+    // USB, NOT switched: proves the engine depends on the listener's demodulator and passband (why the key sets them)
+    const U = await listener(S.port, 'pgmode-usb', DIAL, 'usb');
+    ok(await until(() => offered(U.spec), 4000), 'a USB listener is offered PAGE');
+    attachPaging(U);
+    await sleep(12000);
+    ok(!gotPages(U.dx) && !/POCSAG 1200 · 1234567/.test(text01(U.dx)), 'left in USB (2.7 kHz, one-sided): the engine decodes no page — the VFO must be set');
+    // …now what the PAGE key does: NFM at the paging width (the decoder keeps running; a new channel rate rebuilds it)
+    U.dx.bin.length = 0; U.dx.txt.length = 0;
+    pagingTune(U);
+    ok(await until(() => gotPages(U.dx), 40000), `switched to ${PDEMOD.toUpperCase()} ${(PAGING_HI - PAGING_LO) / 1000} kHz: both pages, with their text`);
+    const st = jsons(U.dx, 'paging_status').at(-1)?.data;
+    ok(st && st.rate >= 24000 && st.short === false, `…the channel it is fed at the paging width: ${st && st.rate} Hz (≥ 24 kHz, no "filter narrow" warning)`);
+    close(U);
+    // AM → the key sets the VFO BEFORE the attach (the web PAGE key's order): decodes from the first batch
+    await sleep(800);
+    const A = await listener(S.port, 'pgmode-am', DIAL, 'am');
+    pagingTune(A);
+    await sleep(600);
+    attachPaging(A);
+    ok(await until(() => gotPages(A.dx), 40000), 'from AM: the key sets NFM at the paging width, then attaches — both pages decode');
+    close(A);
   } finally { S.stop(); }
 }
 

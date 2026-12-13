@@ -2267,6 +2267,14 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 }
 #decImage.on { display: block; }
 #decText.off, #cwPlainText.off { display: none; }
+/* ★★★ b104 PAGE: one row per page (main.ts pagingRowAdd) — header over an indented body, rows divided and shaded */
+#decText .pgrRow { display: block; padding: 4px 6px; margin: 0 -6px; border-bottom: 1px solid rgba(255,255,255,0.10); }
+#decText .pgrRow:nth-child(even) { background: rgba(255,255,255,0.045); }
+#decText .pgrHd { display: block; color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+#decText .pgrHd::before { content: attr(data-t) "\00a0\00b7\00a0"; }
+#decText .pgrBd { display: block; padding-left: 14px; }
+#decText .pgrNum .pgrHd, #decText .pgrNum .pgrBd { display: inline; padding-left: 0; }
+#decText .pgrNum .pgrBd { margin-left: 10px; }
 /* ★★ b101 a decoder that is silent by nature (SAME) says so while its window is empty — data-idle set from main.ts */
 #decText[data-idle]:empty::before { content: attr(data-idle); display: block; opacity: 0.55; font-style: italic;
   white-space: normal; line-height: 1.5; }
