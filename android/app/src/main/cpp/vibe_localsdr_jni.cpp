@@ -846,6 +846,22 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeIcomFacts(JNIEnv* env, jobject) {
     return env->NewStringUTF(vibe::LocalSdrShim::instance().icomFactsJson().c_str());
 }
 
+// ★★ b104 A TEF6686 ON ANDROID (tef_source.h): the owner's TEF settings for the next nativeStartSpectrum of the TEF's
+//    USB serial chip (start() routes CH340/CH9102/ESP32-USB ids to startTef). Its line-in arrives through the SAME push
+//    source as an Icom's audio (nativeIcomPushPcm — stereo here), so nothing else is new on this side.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetTefNext(JNIEnv*, jobject, jint deemphUs, jint agc, jboolean ownerLock) {
+    vibe::LocalSdrShim::TefStart o;
+    o.deemphUs = deemphUs == 75 ? 75 : deemphUs == 0 ? 0 : 50;
+    o.agc = agc >= 0 && agc <= 3 ? (int)agc : -1;
+    o.ownerLock = ownerLock == JNI_TRUE;
+    vibe::LocalSdrShim::setTefNext(o);
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeTefFacts(JNIEnv* env, jobject) {
+    return env->NewStringUTF(vibe::LocalSdrShim::instance().tefFactsJson().c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetAntennaSwitch(JNIEnv* env, jobject, jstring json, jstring map, jboolean locked) {
     vibe::LocalSdrShim::instance().setRspAntennaMap(jstr(env, map));

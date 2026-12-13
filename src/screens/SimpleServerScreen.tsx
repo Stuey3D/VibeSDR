@@ -130,7 +130,8 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
    *  nothing on screen is how a phone sat at 3x its CPU for an hour (2026-09-02). */
   useEffect(() => () => { if (runningRef.current && !keepRef.current) { void stopVibeServer(); } }, []);
 
-  const isIcom = icomPresence(radio) !== 'none';
+  // ★★ b104 an AUDIO radio — an Icom or a TEF6686: no capture width, no waterfall rate, no raw IQ (one dial, no IQ)
+  const isIcom = icomPresence(radio) !== 'none' || radio?.driver === 'tef';
   const rateOptions = useMemo(() => {
     const d = radio?.driver;
     return d === 'airspyhf' ? RATE_OPTIONS_AHF : d === 'sdrplay' ? RATE_OPTIONS_RSP : d === 'hackrf' ? RATE_OPTIONS_HRF

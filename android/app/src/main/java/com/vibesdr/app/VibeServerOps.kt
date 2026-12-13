@@ -71,7 +71,8 @@ object VibeServerOps {
         // ★★ beta96 follow-up: in the SERVER's process, which owns the feeds (a listen test knows its own ports)
         "feedTest"         -> ok().put("json", try { VibeLocalSDR.feedTest(a.optString("json")) } catch (_: Throwable) { "" })
         "icomFacts"        -> ok().put("json", VibeIcom.facts(ctx).toString())
-        "icomServing"      -> ok().put("serving", VibeIcom.serving())
+        "icomServing"      -> ok().put("serving", VibeIcom.serving() || VibeTef.serving())   // ★ b104 a TEF's audio asks the same way
+        "tefFacts"         -> ok().put("json", VibeTef.facts(ctx).toString())
         "icomMicGranted"   -> { RtlTcpServerService.wantMicrophone(ctx); IcomAudio.startIfPossible(ctx); ok() }
         "icomReport"       -> { IcomAudio.report(ctx, problem = a.optString("problem")); ok() }
         "radioAttached"    -> radioAttached(ctx, a)
@@ -175,9 +176,11 @@ object VibeServerOps {
         val pin = VibeServerBoot.pin(cfg)
         val autoRestore = VibeServerBoot.autoRestore(cfg)
         val icom = VibeIcom.isIcom(dev)
+        val tef = !icom && VibeTef.isCandidate(dev)   // ★★ b104 a TEF6686's serial chip (VibeTef)
 
         VibeLocalSDR.setUsbModelName(VibeServerBoot.usbModelName(dev))
         if (icom) VibeIcom.prepareStart(cfg, dev)
+        if (tef) VibeTef.prepareStart(cfg, dev)
         val port = VibeServerBoot.applyAndStart(cfg, fd, dev.vendorId, dev.productId, ctx.filesDir, serveOnLan = true,
                                                 keepRadioAlive = VibeServerBoot.keepRadioAlive(ctx, cfg))
         VibeServerBoot.startBatteryMonitor(ctx)
@@ -206,6 +209,7 @@ object VibeServerOps {
         }
         RtlTcpServerService.start(ctx, name, ip, port, "vibeserver")
         if (icom) VibeIcom.onServerStarted(ctx)
+        if (tef) VibeTef.onServerStarted(ctx)
         if (autoRestore) VibeServerRestore.arm(ctx, cfg, dev) else VibeServerRestore.disarm(ctx)
         // ★★ THE PHONE'S OWN SETTINGS STORE IS THE TRUTH (item B) — the config just started with is what /setup shows.
         VibeRemoteSetup.onStarted(ctx, if (ownerClearedPw) JSONObject(cfg.toString()).put(VibeConfigGuard.CLEAR_MARK, true) else cfg)
@@ -215,7 +219,7 @@ object VibeServerOps {
         // ★★★ THE WATCHDOG — brings the server back if this process dies and Android does not (VibeServerWatchdog).
         if (autoRestore) VibeServerWatchdog.schedule(ctx)
         Log.i(TAG, "VibeServer started $ip:$port as \"$name\" (pin=${pin.isNotEmpty()}) in process ${VibeProcess.name(ctx)}")
-        ok().put("ip", ip).put("port", port).put("name", name).put("icom", icom)
+        ok().put("ip", ip).put("port", port).put("name", name).put("icom", icom).put("tef", tef)
     }
 
     @Synchronized
@@ -354,6 +358,7 @@ object VibeServerOps {
         val dev = findDevice(mgr, a) ?: return@stallWatched fail("no_device", "No SDR found")
         if (!mgr.hasPermission(dev)) return@stallWatched fail("no_permission", "Allow this app to use the radio, then press Start again")
         if (VibeIcom.isIcom(dev)) return@stallWatched fail("icom", "An Icom sends no IQ — share it with VibeServer")
+        if (VibeTef.isCandidate(dev)) return@stallWatched fail("tef", "A TEF6686 sends no IQ — share it with VibeServer")
         val o = a.optJSONObject("opts") ?: JSONObject()
         // ★ An rtl_tcp server is not restorable: a VibeServer armed earlier must not be brought back over it.
         VibeServerRestore.disarm(ctx)

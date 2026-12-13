@@ -50,6 +50,7 @@ object VibeRadioIds {
     /** ★ The driver name every VibeServer reports for this radio (the screen's getConnectedRadio uses the same words). */
     fun driverOf(vid: Int, pid: Int): String = when {
         VibeIcom.isCandidate(vid, pid)              -> "icom"
+        VibeTef.isCandidate(vid, pid)               -> "tef"       // ★★ b104 before the else: a CH340 is not a dongle
         VibeRsp.isRsp(vid, pid)                     -> "sdrplay"
         vid == AIRSPYHF_VID && pid == AIRSPYHF_PID  -> "airspyhf"
         vid == AIRSPY_VID && pid == AIRSPY_PID      -> "airspy"

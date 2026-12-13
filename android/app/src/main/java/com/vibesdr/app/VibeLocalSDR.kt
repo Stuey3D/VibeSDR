@@ -294,6 +294,14 @@ object VibeLocalSDR {
     private external fun nativeIcomAudioWanted(): Boolean
     private external fun nativeIcomFacts(): String
 
+    // ── ★★ b104 A TEF6686 — see VibeTef.kt and tef_source.h. Its audio uses the Icom's push calls above (stereo). ──
+    /** The owner's TEF settings for the next startSpectrum of a TEF's USB serial chip (start() routes it to the TEF). */
+    fun setTefNext(deemphUs: Int, agc: Int, ownerLock: Boolean) { ensureLoaded(); nativeSetTefNext(deemphUs, agc, ownerLock) }
+    /** The running TEF's hwinfo `radio` object as JSON, or "" (no TEF, or nothing loaded). */
+    fun tefFacts(): String = if (loaded) nativeTefFacts() else ""
+    private external fun nativeSetTefNext(deemphUs: Int, agc: Int, ownerLock: Boolean)
+    private external fun nativeTefFacts(): String
+
     /** ★★ The radio attached again: the fresh-fd back-off left by the OLD device instance is spent. */
     fun usbRadioAttached() { if (loaded) nativeUsbRadioAttached() }
     private external fun nativeUsbRadioAttached()

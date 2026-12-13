@@ -104,7 +104,10 @@ inline const UsbIcom* findByConfigSerial(const std::vector<UsbIcom>& list, const
     return nullptr;
 }
 
-/** "usb" (the first Icom found), "usb:<bus>-<ports>", a /dev path (tty — needs ttyOk), or "fd:<n>".
+/** "usb" (the first Icom found), "usb:<bus>-<ports>", a /dev path (tty — needs ttyOk), "fd:<n>", or "serialfd:<n>".
+ *  ★★ "serialfd:<n>" IS A TEF6686's SERIAL ON ANDROID (tef_source.h): the same libusb wrap, for any USB serial chip — a
+ *     CH340/CH341 (its own vendor requests), a CP210x that does NOT name an Icom, or CDC-ACM (CH9102, ESP32-S3) — DTR and
+ *     RTS held low on all of them. The fd is BORROWED (TefSource reconnects with a new transport; it closes the fd). 
  *  ★★ "fd:<n>" IS ANDROID'S DOOR (plan Phase 4): an app may not enumerate USB, so UsbManager opens the radio and
  *     hands us the descriptor, which libusb WRAPS (libusb_wrap_sys_device — the way every other radio reaches the
  *     engine on Android). Then the SAME CP210x/CDC code as the "usb" path runs on it: lines held low before the

@@ -136,6 +136,9 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'rawIqLanMaxHz',    storage: 'vs_rawiqlanmaxhz',   enc: 'num' },
   { native: 'rspVibeAgc',       storage: 'vs_rspvibeagc',      enc: 'num' },
   { native: 'ppb',              storage: 'vs_ppb',             enc: 'num' },
+  // ★★ b104 a TEF6686's own (VibeTef.prepareStart): de-emphasis 50/75/0 µs, RF AGC threshold 0–3 (-1 = the receiver's)
+  { native: 'tefDeemph',        storage: 'vs_tefdeemph',       enc: 'num' },
+  { native: 'tefAgc',           storage: 'vs_tefagc',          enc: 'num' },
 ];
 
 /** ★ The server keys the screen takes back in its OWN shape (storageFromSettings below), each → the storage key(s). */

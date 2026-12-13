@@ -54,3 +54,17 @@ export function icomAskForAudio(): void {
   if (Platform.OS !== 'android') return;
   try { Local?.icomAskForAudio?.(); } catch {}
 }
+
+/** ★★ b104 A TEF6686 SERVED FROM ANDROID (VibeTef.kt): the same shape as the Icom's facts — `radio` is hwinfo.radio for
+ *  driver "tef" (linkUp / linkWhy: the receiver answering over XDR; audio / audioProblem), plus the Android half (the
+ *  microphone permission, the USB sound card recorded, in stereo). Read-only. Its audio ask is icomAskForAudio() — the
+ *  same explained ask, which the server process answers for a TEF too. */
+export async function androidTefFacts(): Promise<AndroidIcomFacts | null> {
+  if (Platform.OS !== 'android') return null;
+  try {
+    const s = await Local?.tefSetup?.();
+    return typeof s === 'string' ? (JSON.parse(s) as AndroidIcomFacts) : null;
+  } catch {
+    return null;
+  }
+}

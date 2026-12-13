@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 
 #define TLOG(...) do { std::fprintf(stderr, "[VibeTef] "); std::fprintf(stderr, __VA_ARGS__); std::fprintf(stderr, "\n"); } while (0)
 
@@ -54,13 +55,19 @@ void TefSource::startAudio() {
 }
 
 void TefSource::close() {
-    if (!run_.exchange(false) && !th_.joinable()) { std::lock_guard<std::mutex> lk(amtx_); if (audio_) audio_->stop(); return; }
+    if (!run_.exchange(false) && !th_.joinable()) {
+        { std::lock_guard<std::mutex> lk(amtx_); if (audio_) audio_->stop(); }
+        if (cfg_.closeFd >= 0) { ::close(cfg_.closeFd); cfg_.closeFd = -1; }   // ★ open() never got as far as the thread
+        return;
+    }
     if (th_.joinable()) th_.join();
     {
         std::lock_guard<std::mutex> lk(wmtx_);
         if (tr_) { tr_->write((const uint8_t*)"X\n", 2); tr_->drain(200); tr_->close(); tr_.reset(); }
     }
     { std::lock_guard<std::mutex> lk(amtx_); if (audio_) audio_->stop(); }
+    // ★★ Android's borrowed descriptor ("serialfd:") — the transport above never closes it (it reconnects on it)
+    if (cfg_.closeFd >= 0) { ::close(cfg_.closeFd); cfg_.closeFd = -1; }
 }
 
 TefState TefSource::state() const { std::lock_guard<std::mutex> lk(mtx_); return state_; }

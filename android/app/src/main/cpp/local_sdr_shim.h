@@ -1218,6 +1218,7 @@ public:
         std::string levelMode;      ///< ★★ 12-10 "auto" | "manual" | "" (never calibrated) — config tefLevelMode
         double freqHint = 0;    ///< Hz: tune here once the receiver answers (0 = leave it where it is)
         bool ownerLock = false; ///< "Only I may tune this radio" (config icomTuneLock) — the dial AND its settings
+        int closeFd = -1;       ///< ★★ Android: the dup behind port "serialfd:<n>" — TefSource closes it at stop
     };
     int startTef(const TefStart& o, std::string& err);
     bool isTef() const;
@@ -1246,6 +1247,14 @@ public:
     /** ★ The Icom's live facts for the app's server screen (the same "radio" object hwinfo carries), or "" when
      *  the running server is not an Icom. */
     std::string icomFactsJson() const;
+    /** ★★ ANDROID: the owner's TEF settings (de-emphasis, RF AGC, owner lock) for the NEXT start(fd, vid, pid) of a TEF6686's
+     *  USB serial chip (isTefSerialId) — start() routes it to startTef with port "serialfd:<our dup>" and audio "push". */
+    static void setTefNext(const TefStart& o);
+    /** ★★ Is this USB id a TEF6686 board's serial chip as Android serves one? CH340/CH341, CH9102, an ESP32's own USB.
+     *  Mirrored by VibeTef.kt (TEF_IDS). A CP210x is NOT here: on Android it is the Icom's chip (VibeIcom). */
+    static bool isTefSerialId(int vid, int pid);
+    /** ★★ The running TEF's hwinfo "radio" object for the app's server screen, or "" when it is not a TEF. */
+    std::string tefFactsJson() const;
 private:
     int startAirspyHfCommon(int index, int fd, double centerFreq, double sampleRate,
                             int gainTenthDb, int fftSize, double fftRate,

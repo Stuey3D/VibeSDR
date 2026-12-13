@@ -354,6 +354,7 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
          * assumed there were only two. */
         m.putString("kind", when {
             isIcom(dev)     -> "icom"       // ★ before the else: a CP2102 is not a dongle
+            VibeTef.isCandidate(dev) -> "tef"   // ★★ b104 nor is a TEF6686's CH340
             isRsp(dev)      -> "sdrplay"
             isAirspyHf(dev) -> "airspyhf"
             isAirspy(dev)   -> "airspy"
@@ -1012,6 +1013,7 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
             ?: run {
                 promise.reject("no_device",
                     if (mgr.deviceList.values.any { isIcom(it) }) "An Icom is shared through VibeServer — start the server and listen to it there"
+                    else if (mgr.deviceList.values.any { VibeTef.isCandidate(it) }) "A TEF6686 is shared through VibeServer — start the server and listen to it there"
                     else "No SDR found")
                 return
             }
@@ -1149,6 +1151,7 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         val mgr = usbManager ?: run { promise.reject("no_usb", "USB service unavailable"); return }
         val dev = mgr.deviceList.values.firstOrNull { isSupportedRadio(it) }
             ?: mgr.deviceList.values.firstOrNull { VibeIcom.unconfirmed(mgr, it) }   // ★ an Icom Android will not name yet
+            ?: mgr.deviceList.values.firstOrNull { VibeTef.isCandidate(it) }        // ★★ b104 a TEF6686 — only with no SDR plugged in
             ?: run { promise.reject("no_device", "No SDR found"); return }
         if (!mgr.hasPermission(dev)) {
             openAndProbeThen(mgr, dev, promise) {
@@ -1188,7 +1191,7 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
             }
             /* ★★★ AN ICOM'S AUDIO — the permission is asked for HERE, with the app in front (Android's while-in-use rule);
              *     the answer goes to the server process (VibeIcom.askForMicIfNeeded → VibeServerLink). */
-            if (r.optBoolean("icom", false)) {
+            if (r.optBoolean("icom", false) || r.optBoolean("tef", false)) {   // ★★ b104 a TEF's line-in: the same ask
                 if (VibeIcom.hasMicPermission(reactContext)) VibeServerLink.callAsync(reactContext, "icomMicGranted")
                 else VibeIcom.askForMicIfNeeded(reactContext.currentActivity, reactContext)
             }
@@ -1324,8 +1327,17 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         val mgr = usbManager ?: run { promise.resolve(null); return }
         val dev = mgr.deviceList.values.firstOrNull { isSupportedRadio(it) }
             ?: mgr.deviceList.values.firstOrNull { VibeIcom.unconfirmed(mgr, it) }
+            ?: mgr.deviceList.values.firstOrNull { VibeTef.isCandidate(it) }   // ★★ b104 the same order as startVibeServer
             ?: run { promise.resolve(null); return }
         val res = Arguments.createMap()
+        /* ★★ b104 A TEF6686? Its serial chip is generic, so it is named as a question until the server has asked it (XDR). */
+        if (VibeTef.isCandidate(dev)) {
+            res.putString("driver", "tef")
+            res.putString("model", VibeTef.MODEL_GUESS)
+            res.putBoolean("micPermission", VibeIcom.hasMicPermission(reactContext))
+            promise.resolve(res)
+            return
+        }
         /* ★★★ AN ICOM, OR MAYBE ONE. `icomConfirmed` false = a CP210x Android will not identify until the owner grants it
          *     (Android 10+ hides its serial): the screen should say "an Icom? press Start and allow it", and Start checks
          *     before it uses it. ★ "icom" before the else — a CP2102 is not a dongle ("else means dongle"). */
@@ -1367,6 +1379,14 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
 
     /** ★ The owner tapped "allow the radio's audio" on the setup card — the same explained ask as at Start. Does
      *  nothing unless an Icom is being served. */
+    /** ★★ b104 THE TEF's SETUP FACTS (VibeTef.facts) — the same shape as icomSetup's: the engine's hwinfo `radio` (its
+     *  link and audio problems) plus the Android half. Read-only. */
+    @ReactMethod
+    fun tefSetup(promise: Promise) {
+        if (!serverProcessUp()) { promise.resolve(VibeTef.facts(reactContext).toString()); return }
+        ask("tefFacts", JSONObject(), promise) { it.optString("json", "{}") }
+    }
+
     @ReactMethod
     fun icomAskForAudio() {
         if (!serverProcessUp()) return
