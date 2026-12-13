@@ -12,7 +12,8 @@
  * ★ Everything from the card is checked again here and escaped where it is drawn.
  */
 import { radiosOf } from './mapScope';
-import { compass8, rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { compass8, rangeBearing, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { fadeOf } from './liveMaps';
 import { clientMapRows } from '../utils/mapCeiling';
 /** ★ beta96 a stored sonde's scale from its card type ("RS41-SGP", "DFM-09", "M10+", "M20") — src/utils/snrColour.ts. */

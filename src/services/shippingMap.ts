@@ -16,6 +16,7 @@
 //    a day (DSC_KEEP_SEC) — a distress or urgency call for a week (DSC_ALERT_KEEP_SEC). Latest-message-wins stays the
 //    NAVTEX layers' own rule; a ship is drawn as its latest report says (live wins over the store, per MMSI).
 import { radiosOf } from './mapScope';
+import { SHIP_KEEP_SEC } from './shipKeep';
 import { esc, rangeBearing, compass8, ago, aisIcon, aisName, aisLabel, aisCard, aisListRows, aisSanitise,
          type AisVessel, type AisReport, type LatLon, type TrackItem, type TrackRow } from './tracks';
 import { NAV_LAYERS } from './navtexLayers';   // ★ not navtexWarn: that would put all of it in the web page's first visit
@@ -123,7 +124,7 @@ export function storeSanitise(j: any): StoredShips | null {
   return { now: n(j.now), count: n(j.count), total: n(j.total), off: !!j.off, vessels, pts };
 }
 /** ★ Ships and DSC keep their OWN time rules — never the NAVTEX time filter (see the header). */
-export const SHIP_KEEP_SEC = 6 * 3600;
+export { SHIP_KEEP_SEC };   // ★ 12-13 its value is in shipKeep.ts (why there)
 export const DSC_KEEP_SEC = 24 * 3600;
 export const DSC_ALERT_KEEP_SEC = 7 * 24 * 3600;
 /** ★ The ships to draw: the live report's (every one — it is now) and the store's heard within SHIP_KEEP_SEC, not

@@ -15,7 +15,8 @@
 //    AIRPORTS is always there (the basemap always has them). One layer alone draws no toggle row.
 //  · ⚖ Flight data only (address, registration, flight, position, altitude, airports, the label's name) — never a message
 //    body: the table never holds one (the owner's opt-in body stays on the DATALINK list and MESSAGES — the owner's socket, or every listener's when public).
-import { esc, rangeBearing, compass8, ago, heardAgo, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { esc, rangeBearing, compass8, ago, heardAgo, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { avFix, avRoute, type AvAircraft, type AvReport } from './aviation';
 import { radiosOf } from './mapScope';
 import { cleanAdsbInfo, flagEmoji, routeShort, ADSB_DATA_CREDIT, adsbCreditHtml, type AdsbInfo, type AdsbRoute } from './adsbInfo';

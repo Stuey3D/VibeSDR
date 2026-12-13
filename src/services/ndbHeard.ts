@@ -11,7 +11,8 @@
  * ★★ The look is the live layer's (ndblayer.js markerImage): the amber beacon dot with its 3-bar meter — here from the
  *    BEST SNR heard (the live layer's bars rule, ndb.ts ndbBars), fainter as it ages.
  */
-import { compass8, rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { compass8, rangeBearing, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { fadeOf } from './liveMaps';
 import { flagEmoji } from './adsbInfo';
 import { storedAgo } from './storedLayers';

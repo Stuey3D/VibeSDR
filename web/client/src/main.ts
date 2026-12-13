@@ -107,11 +107,14 @@ import type { NavWarnReport, NavMetReport } from '../../../src/services/navtexWa
 // ★★ 12-13 navtexWarn (33.6 KB gz) loads with the AIR & SEA map's first NAVTEX fetch (navFetchAll), not with the page —
 //    everything that draws warnings / weather only runs once there is a report, which needs the module first.
 let NW: typeof import('../../../src/services/navtexWarn') | null = null;
-import { NAV_HAZARD_COLOURS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../../../src/services/navtexIcons';
 // ★★ V12 2026-11-02 THE SHIPPING MAP — the rules both clients share (docs/v12/SHIPPING-MAP.md)
-import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus, dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows, DSC_SHIP_EMPTY, type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
-import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, COAST_EMPTY, type CoastReport } from '../../../src/services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
-import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
+// ★★ 12-13 page diet: the CODE comes with the map (seaKit.ts — seaKitMod below); only the types are named here
+import type { ShipLayers, ShipLayerId, ShipFocus, ShipHave, StoredShips, DscPin as DscPin2 } from '../../../src/services/shippingMap';
+import type { CoastReport } from '../../../src/services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
+const seaKitMod = lazyModule(() => import('./seaKit'), 'the map');
+/** ★★ 12-13 the AIR & SEA map's maritime rules (seaKit.ts), for code that runs only once the map has them: its draw, options
+ *  and toggles (asOpen waits for them, as for the map window) and the shipping fetches (which load them first). */
+const sk = () => seaKitMod.now()!;
 import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
 import type { TrackView, PagedRows } from './mapChrome';
 import { whenMapChrome, loadMapChrome, mapChromeNow } from './lazy/mapChromeLazy';   // ★★ b100 page diet: the map window on first use
@@ -156,7 +159,7 @@ import { satDataGive, satLocatorSquare, satPlaceStoreKey, SAT_DATA_DONE, SAT_DAT
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatCap, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
 import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
 import { acTagsFor, acTagHtml } from '../../../src/utils/acTags';   // ★★★ beta96 MIL / emergency tags, one source   // ★★★ beta96 the map control cards' shared rules
-import { compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
+import { aprsSanitise, type AisReport, type AprsList } from './trackWire';   // ★★ 12-13 a ship's / a station's LOOK (tracks.ts) comes with the map: seaKit.ts, digiSharedMod
 import { AudioPlayer } from './audio';
 import { guard, noteFault, faultSummary, faultTotal } from '../../../src/services/faultLog';
 import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner, vagcTargetText }
@@ -266,8 +269,16 @@ import { rxFromLocation, rxApproxWords, doorRadioId, type RxFrom } from '../../.
 import { fmtSpotTime } from '../../../src/utils/spotTime';   // ★ HH:MM:SS UTC, the slot's start (one helper, web + app)
 import type { DigiMapPage } from './digiMapPage';
 import type { GalleryItem } from './galleryPanel';   // ★★ b100 main.ts split: the gallery panel, fetched when it opens   // ★★ b100 main.ts split: the map window's page, fetched with the map
-import { setDigiModesMapOpener, openDigiModesMap, digiAprsPoints, digiOverlayClean, digiWindowOf, type DigiMapOpts, type DigiMapOverlay, type DigiMapLayer } from './digiMap';
-import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';
+import { setDigiModesMapOpener, openDigiModesMap, digiOverlayClean, digiWindowOf, type DigiMapOpts, type DigiMapOverlay, type DigiMapLayer } from './digiMap';
+/** ★★ 12-13 web page diet: the APRS points as the map draws them (digiMapShared.ts) come when a map TAB asks for the picture
+ *  (its hello — amapSend), never with the page: a listener with no map open has no use for them. */
+const digiSharedMod = lazyModule(() => Promise.all([import('../../../src/utils/digiMapShared'), import('./tracks'), import('../../../src/utils/amateurMap')])
+  .then(([d, t, a]) => ({ digiAprsPoints: d.digiAprsPoints, aprsIcon: t.aprsIcon,
+                          amMeshPoints: a.amMeshPoints, amBeaconPoints: a.amBeaconPoints, amLiveOf: a.amLiveOf, amMeshLoader: a.amMeshLoader })), 'the map');
+type DigiShared = { digiAprsPoints: typeof import('../../../src/utils/digiMapShared').digiAprsPoints; aprsIcon: typeof import('./tracks').aprsIcon;
+  amMeshPoints: typeof import('../../../src/utils/amateurMap').amMeshPoints; amBeaconPoints: typeof import('../../../src/utils/amateurMap').amBeaconPoints;
+  amLiveOf: typeof import('../../../src/utils/amateurMap').amLiveOf; amMeshLoader: typeof import('../../../src/utils/amateurMap').amMeshLoader };
+import type { AmLayer, AmMeshPoint, AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★ 12-13 its code comes with a map tab: digiSharedMod
 import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../../../src/utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★★★ beta92 ONE auto fit for every map — the ADS-B map's glide
@@ -11677,7 +11688,8 @@ let navRange = navRangeOf((() => { try { return localStorage.getItem(NAV_RANGE_K
  *  radio here writes), DSC (the box's calls and the gallery's pinned alerts), and the NAVTEX STATIONS, WARNINGS and
  *  WEATHER. Opened from NAVTEX's MAP, a DSC call's MAP, the gallery's rows — each with its own layer first — and AIS
  *  mode's own map gains the other layers. A layer with no data here is absent (no toggle). */
-let shipLayers: ShipLayers = shipLayersOf(lsGet(SHIP_LAYERS_KEY), lsGet(NAV_LAYERS_KEY));
+let shipLayersSet: ShipLayers | null = null;   // ★ 12-13 read from storage the first time the map asks (its rules come with it)
+const shipLayersMine = (): ShipLayers => (shipLayersSet ??= sk().shipLayersOf(lsGet(SHIP_LAYERS_KEY), lsGet(NAV_LAYERS_KEY)));
 let navLast: { st: NavReport | null; w: NavWarnReport | null; m: NavMetReport | null; ships: StoredShips | null; dscG: DscPin2[] } = { st: null, w: null, m: null, ships: null, dscG: [] };
 /** ★★★ beta96 the shipping layers' sources as the AIR & SEA map draws them — navLast and the live AIS report, or the same
  *  through the map's scope (airSeaScope.ts: OTHER RADIOS ON THIS SERVER, THIS SESSION). `dscOk` = this box's own calls. */
@@ -11705,6 +11717,7 @@ async function navFetchAll(range: string) {
   // ★ one after another (a live server): the warnings request does the backfill the met request then reads. Every layer
   //   is asked for whether it is shown or not — what each has decides which toggles exist (no dead controls).
   if (!NW) { try { NW = await import('../../../src/services/navtexWarn'); } catch { return { st: null, w: null, m: null, ships: null, dscG: [], coast: null, ndbH: null }; } }
+  try { await seaKitMod.load(); } catch { return { st: null, w: null, m: null, ships: null, dscG: [], coast: null, ndbH: null }; }   // ★ 12-13 (the fetches below read it)
   const nw = NW;
   const w = await navFetchJson('navtex-warnings.json', range, nw.navWarnSanitise);
   const m = await navFetchJson('navtex-met.json', range, nw.navMetSanitise);
@@ -11728,6 +11741,7 @@ async function ndbHeardFetch(range: string): Promise<NdbHeardReport | null> {
 let coastLast: CoastReport | null = null;
 async function coastFetch(range: string): Promise<CoastReport | null> {
   try {
+    const { coastSanitise } = await seaKitMod.load();
     const r = await fetch(galUrl(`/vibeserver/gallery/dsc-coast.json?since=${navSince(range)}`), { cache: 'no-store' });
     return r.ok ? coastSanitise(await r.json()) : null;
   } catch { return null; }
@@ -11735,6 +11749,7 @@ async function coastFetch(range: string): Promise<CoastReport | null> {
 /** ★ The ship store (vibe_ais_store.h) — every radio's AIS, kept in the gallery. Null from a server without one (404). */
 async function shipStoreFetch(range: string): Promise<StoredShips | null> {
   try {
+    const { storeSanitise } = await seaKitMod.load();
     const r = await fetch(galUrl(`/vibeserver/gallery/ais-ships.json?since=${navSince(range)}&limit=1000&tracks=1`), { cache: 'no-store' });
     return r.ok ? storeSanitise(await r.json()) : null;
   } catch { return null; }
@@ -11742,6 +11757,7 @@ async function shipStoreFetch(range: string): Promise<StoredShips | null> {
 /** ★ The gallery's pinned DSC items (distress and urgency alerts from any radio here). */
 async function dscGalFetch(): Promise<DscPin2[]> {
   try {
+    const { dscPinsFromGallery } = await seaKitMod.load();   // ★ 12-13 (the gallery asks for these too)
     const r = await fetch(galUrl('/vibeserver/gallery.json?kind=dsc&limit=300'), { cache: 'no-store' });
     return r.ok ? dscPinsFromGallery(await r.json()) : [];
   } catch { return []; }
@@ -11794,11 +11810,13 @@ function trkKvPill(a: string, b: string, c = ''): string {
 function trkAgeShort(a: string): string { const m = /^(\d+)\s*([a-z])/i.exec(a.trim()); return m ? `${m[1]}${m[2].toLowerCase()}` : a.replace(/\s*ago$/, ''); }
 /** ★ The DSC positions shown: this listener's DSC box and the gallery's, within the time filter. */
 function shipDscPins(now: number, src: ShipSrc = shipSrcRaw()): DscPin2[] {
+  const { dscPinsFromCalls, dscInRange, dscPinsMerge } = sk();
   const live = dscPinsFromCalls(dscCalls.list as any);
   return dscInRange(dscPinsMerge(src.dscOk ? live.filter(src.dscOk) : live, src.dscG), now);
 }
 /** What each layer has on this server now (it decides which toggles are drawn). */
 function shipHave(now: number, src: ShipSrc = shipSrcRaw()): ShipHave {
+  const { shipShips, seaAreasFor } = sk();
   const w = src.w;
   return {
     ships: shipShips(src.ais as any, src.ships).length, dsc: shipDscPins(now, src).length, coast: src.coast && !src.coast.off ? src.coast.stations.length : 0,
@@ -11808,10 +11826,12 @@ function shipHave(now: number, src: ShipSrc = shipSrcRaw()): ShipHave {
 }
 /** ★★ beta96 the layers as drawn: SEA AREAS on every server, on by default only near the coast (shipLayersFor). */
 function shipLayersNow(): ShipLayers {
-  return shipLayersFor(shipLayers, seaAreasFor(myPos() ?? navLast.st?.rx ?? null, navLast.m).length > 0);
+  const { shipLayersFor, seaAreasFor } = sk();
+  return shipLayersFor(shipLayersMine(), seaAreasFor(myPos() ?? navLast.st?.rx ?? null, navLast.m).length > 0);
 }
 /** ★ The KEY for the layers this map has: ships and DSC glyphs, the NAVTEX hazards, the weather arrows. */
 function shipKeyHtml(present: ShipLayerId[]): string {
+  const { shipLegendHtml, NAV_HAZARDS, navGlyphSvg, NAV_HAZARD_COLOURS, NAV_MARK_ROWS, navMarkRowSvg, windLegendRows, seaLegendHtml, seaAttribution, seaAreasInView } = sk();
   let h = shipLegendHtml(present);
   if (present.includes('warnings')) h += NAV_HAZARDS.map((x) => `<div class="kr">${navGlyphSvg(x.id, 16, NAV_HAZARD_COLOURS[x.id])}<span>${escapeHtml(x.words)}</span></div>`).join('')
     + NAV_MARK_ROWS.map((x) => `<div class="kr">${navMarkRowSvg(x, 16)}<span>${escapeHtml(x.words)}</span></div>`).join('');   // ★ v10 the not-working marks, as the app's legend
@@ -11826,6 +11846,8 @@ function shipKeyHtml(present: ShipLayerId[]): string {
 function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: ShipLayerId[]; on: (id: ShipLayerId) => boolean; many?: boolean; src?: ShipSrc }) {
   const src = over?.src ?? shipSrcRaw();
   const { st: r, w, m } = src;
+  const { shipLayersPresent, shipOn, shipShips, shipItems, shipRows, shipStatus, coastShipIndex, dscPinItems, dscPinRows, dscStatus, DSC_SHIP_EMPTY,
+          coastItems, coastRows, coastShipRows, coastStatus, COAST_EMPTY, seaPlaceMet, seaCompose, NAV_HAZARD_COLOURS } = sk();
   const navRange = navRangeNow();   // ★★★ beta96 THIS SESSION: the window that covers it
   const rx = myPos() ?? r?.rx ?? null;
   const now = w?.now ?? m?.now ?? r?.now ?? Math.floor(Date.now() / 1000);
@@ -11920,7 +11942,7 @@ function navDraw() { asRender(); }
  *  live ships are raw vessels and use the AIS layer's own. */
 function shipViewOpts() {
   return {
-    icon: (it: any) => it._ic ?? aisIcon(it), label: (it: any) => it._lb ?? aisLabel(it), card: (it: any) => it._cd ?? aisCard(it, myPos()),
+    icon: (it: any) => it._ic ?? sk().aisIcon(it), label: (it: any) => it._lb ?? sk().aisLabel(it), card: (it: any) => it._cd ?? sk().aisCard(it, myPos()),
     heard: (it: any) => it._h ?? 0, labelRank: (it: any) => it._rk ?? 0, arc: (it: any) => !!it._arc,
     shape: (it: any) => it._sh, cluster: (it: any) => it._cl || '', clusterZoom: 8, clusterAlways: ['m'], aria: (it: any) => it._aria || it._lb || '',
     // ★ the declutter's priority: the selected item, stations, warnings, then the weather labels — which give way first
@@ -11929,8 +11951,8 @@ function shipViewOpts() {
     ranges: NAV_RANGES, range: navRange, rangeHint: NAV_RANGE_HINT,
     onRange: (id: string) => { navRange = id; try { localStorage.setItem(NAV_RANGE_KEY, id); } catch { /* private */ } asView?.setRange?.(id); void navPoll(true); },
     onToggle: (id: string, on: boolean) => {
-      shipLayers = shipToggle(shipLayersNow(), id, on);   // ★ beta96 from the layers as drawn (SEA AREAS' coast default)
-      try { localStorage.setItem(SHIP_LAYERS_KEY, JSON.stringify(shipLayers)); } catch { /* private */ }
+      shipLayersSet = sk().shipToggle(shipLayersNow(), id, on);   // ★ beta96 from the layers as drawn (SEA AREAS' coast default)
+      try { localStorage.setItem(SHIP_LAYERS_KEY, JSON.stringify(shipLayersSet)); } catch { /* private */ }
       navDraw();
     },
     // ★ a ship from the store: its stored track (a live ship asks the server for its full one — AIS mode's own trail)
@@ -12375,12 +12397,14 @@ type AsOpenArgs = { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; k
   /** ★★★ 12-09 AIR & SEA LIVE's entry: TUNE opens by itself once, asking (airSeaLiveAction 'ask') */ ask?: boolean };
 function asOpen(o: AsOpenArgs) {
   const seq = ++asOpenSeq;
-  if (mapChromeNow() && seaAreaDataReady()) { asOpenNow(o); return; }
+  if (mapChromeNow() && seaAreaDataReady() && seaKitMod.now()) { asOpenNow(o); return; }
   /* ★★ the SEA AREAS' table comes with the first opening, not after it: the map's first draw decides the layer's coast
    *  default (asRender `coastal`) and the view keeps what it was first given — drawn without the table, SEA AREAS stayed
    *  off until another toggle (test-web-navtex-map caught it). A table that will not load opens the map without it. */
   const sea = lazyNotice('the sea areas', loadSeaAreaData()).catch(() => {});   // ★★ b100 a slow fetch is said (lazyModule.ts)
-  whenMapChrome(() => { void sea.then(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); }); });
+  // ★★ 12-13 and the maritime rules (seaKit.ts): the map is not made without them (a failed fetch says so — press again)
+  const kit = seaKitMod.load();
+  whenMapChrome(() => { void Promise.all([sea, kit]).then(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); }, () => {}); });
 }
 function asOpenNow(o: AsOpenArgs) {
   const MC = mapChromeNow()!;
@@ -12729,6 +12753,7 @@ function asRender() {
   asFeedWarnSync();
   const v = asView;
   if (!v?.open) return;
+  if (!seaKitMod.now()) return;   // ★ 12-13 never: asOpen makes the map only once its rules are in (seaKit.ts)
   seaAreasWanted();
   const mode = asMode();
   /* ★★★ beta96 THE SCOPE FIRST (mapScope.ts / airSeaScope.ts): OTHER RADIOS ON THIS SERVER and THIS SESSION filter the DATA,
@@ -12772,7 +12797,7 @@ function asRender() {
   //   aviation-only view are clutter until somebody asks for them
   //   ★ beta96 (b96-fixes) and inland it starts OFF too: ON only near a coast with something maritime here (seaAreasFor);
   //   the viewer's own choice always wins
-  const coastal = seaAreasFor(rx ?? navLast.st?.rx ?? null, navLast.m).length > 0;
+  const coastal = sk().seaAreasFor(rx ?? navLast.st?.rx ?? null, navLast.m).length > 0;
   const tog = asToggled.areas !== undefined ? asToggled : { ...asToggled, areas: coastal && present.some((id) => SEA_ID_SET.has(id)) };
   const on = (id: LiveLayerId) => liveLayerOn(id, present, tog, live);
   // ★★★ beta96 SHOW (Stuart 11-26): the layer chips carry their counts and colours, as the community map's
@@ -12936,7 +12961,7 @@ function asRender() {
       beyond: logOk && !!stShown.v2 && !!stShown.more && msgsAll.length < avLogCeil, onBeyond: asOlder, fetching: 'Fetching older messages from the server\u2026' }
       : `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
   } else if (tab === 'ships') {
-    const liveRows = aisOn ? (aisR ? aisRows(aisR, rx) : '<div class="trkEmpty">Listening on 161.975 and 162.025 MHz — ships appear as they are heard.</div>') : '';
+    const liveRows = aisOn ? (aisR ? sk().aisRows(aisR, rx) : '<div class="trkEmpty">Listening on 161.975 and 162.025 MHz — ships appear as they are heard.</div>') : '';
     rows = (liveRows ? asSec('SHIPS — HEARD NOW') + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '') + (shc.rowsBy.coast || '');
   } else if (tab === 'navtex') {
     rows = shc.by(['stations', 'weather', 'warnings']);
@@ -12955,10 +12980,10 @@ function asRender() {
   v.setLegend((present.includes('ndb') ? (ndbOn ? NDB_LEGEND : NDB_HEARD_LEGEND) : '') + (present.includes('vor') ? (vmOn ? VORMAP_LEGEND : STORED_VOR_LEGEND) : '') + (present.includes('sondes') && !sdOn ? STORED_SONDE_LEGEND : '')
     + (sdOn && on('sondes') && on('sondetracks') && present.includes('sondetracks') ? sondeAltLegend() : '')
     + (avPresent.length ? avLegendHtml(avPresent, true) : '') + (shipPresent.length ? shipKeyHtml(shipPresent) : ''));
-  const status = [asStandalone && asViewer ? asViewer.status().clock : '', adsbOn ? adsbStatus(adsbReport) : '', aisOn ? aisStatus(aisReport) : '', avOn ? avStatus(avReport) : '', vmOn ? vorMapStatus(vmReport) : on('vor') ? storedStatus('vormap', vmSt.length) : '',
+  const status = [asStandalone && asViewer ? asViewer.status().clock : '', adsbOn ? adsbStatus(adsbReport) : '', aisOn ? sk().aisStatus(aisReport) : '', avOn ? avStatus(avReport) : '', vmOn ? vorMapStatus(vmReport) : on('vor') ? storedStatus('vormap', vmSt.length) : '',
                   sdOn ? sondeStatus(sdReport) : on('sondes') ? storedStatus('sondes', sdSt.length) : '', ndbOn && ndbView ? ndbView.status() : ndbHN && on('ndb') ? ndbHeardStatus(ndbHR) : '',
                   aviationAny ? avc.status : '', shc.status].filter(Boolean).join(' · ');
-  v.update(items, rows, status, aircraftN + shipsN + vorItems.length + sondeIts.length + (ndbOn ? ndbView?.count() ?? 0 : ndbHItems.length), rx, aisOn && aisReport ? aisSafetyHtml(aisReport) : '');
+  v.update(items, rows, status, aircraftN + shipsN + vorItems.length + sondeIts.length + (ndbOn ? ndbView?.count() ?? 0 : ndbHItems.length), rx, aisOn && aisReport ? sk().aisSafetyHtml(aisReport) : '');
   v.setScopeNote(asScopeWords(sc, othersOffered));
   asCardsSync(v, { items, rx, mode, otherPlanes, shc, adsbR, aisR, avh, sh, on, present });
   v.note(shc.building);
@@ -13124,7 +13149,7 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
     v.setRateRows(rr);
   }
   // ── TUNE: the live mode's own line (its frequency, gain, capture) ──
-  const tune = [adsbOn ? adsbStatus(adsbReport) : '', avOn ? avStatus(avReport) : '', aisOn ? aisStatus(aisReport) : '', vmOn ? vorMapStatus(vmReport) : '',
+  const tune = [adsbOn ? adsbStatus(adsbReport) : '', avOn ? avStatus(avReport) : '', aisOn ? sk().aisStatus(aisReport) : '', vmOn ? vorMapStatus(vmReport) : '',
                 sdOn ? sondeStatus(sdReport) : '', ndbOn && ndbView ? ndbView.status() : ''].filter(Boolean).join(' · ');
   // ── LIST: what is heard but not placed ──
   const acNoPos = x.otherPlanes.filter((p: any) => p.lat == null || p.lon == null).length + (adsbOn && x.adsbR ? x.adsbR.aircraft.filter((a) => a.lat == null || a.lon == null).length : 0);
@@ -13147,7 +13172,7 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
     const rb = adsbRangeBearing(x.rx, it.lat, it.lon);
     if (!far || rb.nm > far.nm) far = { nm: rb.nm, brg: rb.brg, name: String(a.flight || a.r || a.hex || '').trim() };
   }
-  v.setFarNote(far ? `Furthest: ${far.name} ${Math.round(far.nm)} NM ${adsbCompass(far.brg)}` : '');
+  v.setFarNote(far ? `Furthest: ${far.name} ${Math.round(far.nm)} NM ${sk().compass8(far.brg)}` : '');
   // ── FIT TO: the layers drawn now, with how many placed items each has ──
   const n = new Map<string, number>();
   for (const it of x.items) {
@@ -13851,7 +13876,7 @@ function aprsMapOpen(focus = '') { openDigiModesMap({ layer: 'aprs', ...(focus ?
 /** The APRS stations with a position, as the digi modes map draws them. ★★ b101 (Stuart 12-03: "HF APRS on the map, like
  *  the VHF ones"): this box's live stations AND every station the server's APRS day cards remember (aprsStored.ts — background
  *  decoding's HF and 2 m APRS, any radio, any listener), each with the channel it was heard on. */
-function aprsMapPoints() {
+function aprsMapPoints({ digiAprsPoints, aprsIcon }: DigiShared) {
   const me = myPos();
   return digiAprsPoints(aprsWithStored(aprsLast?.stations, tunedHz > 0 ? tunedHz : 0, amAprsStored, Math.floor(Date.now() / 1000)),
                         (st) => aprsIcon(st).html, (k) => aprsTrails.get(k),
@@ -20584,9 +20609,12 @@ function amapAlive(): boolean {
   for (const [k, t] of amapTabs) if (now - t > 180_000) amapTabs.delete(k);
   return amapTabs.size > 0;
 }
-function amapPayload(extra: Record<string, unknown> = {}) {
-  return { type: 'vibesdr-spots', spots: spotsMapPoints(), aprs: aprsMapPoints(), overlay: digiOverlay, ...amExtras(), ...extra };
+function amapPayload(D: DigiShared, extra: Record<string, unknown> = {}) {
+  return { type: 'vibesdr-spots', spots: spotsMapPoints(), aprs: aprsMapPoints(D), overlay: digiOverlay, ...amExtras(D), ...extra };
 }
+/** ★★ 12-13 the picture to the map tabs: at once once the APRS points' code is in (digiSharedMod — the first hello fetches it),
+ *  else as soon as it lands. */
+function amapSend(extra: Record<string, unknown> = {}) { digiSharedMod.when((D) => amapPost(amapPayload(D, extra))); }
 function amapPost(m: unknown) { try { amapBc?.postMessage(m); } catch { /* a value the channel cannot clone: never fatal */ } }
 if (amapBc) {
   amapBc.onmessage = (ev: MessageEvent) => {
@@ -20597,7 +20625,7 @@ if (amapBc) {
       case 'vibesdr-amap-hello':
         if (!id) return;
         amapTabs.set(id, Date.now());
-        if (spec) { amapPost(amapPayload()); amMeshStart(); }   // ★ the whole picture, and the remembered mesh nodes follow
+        if (spec) { amapSend(); amMeshStart(); }   // ★ the whole picture, and the remembered mesh nodes follow
         return;
       case 'vibesdr-amap-beat':
         if (!id) return;
@@ -20627,7 +20655,7 @@ if (amapBc) {
 function pushSpotsToMap() {
   // ★★ 11-30 over the channel (same origin only, by the browser's rule — the old window handle's origin check is built in)
   if (!amapBc || !spec || !amapAlive()) return;
-  amapPost(amapPayload());
+  amapSend();
 }
 /* ★★★ beta96 STAGE 7 THE AMATEUR MAP (src/utils/amateurMap.ts): MESH (this page's ISM report + the server's remembered
  *  nodes, ismStoredLoad), BEACONS (the NCDXF tracker's report) and the LIVE layer — what this receiver's decoder feeds now,
@@ -20636,7 +20664,8 @@ function pushSpotsToMap() {
  *  HEARD IN window (amateurMap.ts amMeshLoader — ≤ 16 cards, one at a time, past days kept, ≤ 1000 nodes), read when the
  *  map opens, when its window changes and every 2 minutes while it is open and this page is visible. This server's own
  *  HTTP (never the Worker). No gallery answer: ISM's band (ismStored), as before. */
-const amMeshLoad = amMeshLoader<IsmGalNode>({
+// ★★ 12-13 both loaders are made the first time a map tab asks (their code comes with it — digiSharedMod), then kept
+const amMeshLoadMake = ({ amMeshLoader }: DigiShared) => amMeshLoader<IsmGalNode>({
   list: async () => {
     try { const r = await fetch(galUrl('/vibeserver/gallery.json?kind=ism&limit=1000'), { cache: 'no-store' });
           if (!r.ok) return null; const j = await r.json() as { items?: GalleryItem[] }; return Array.isArray(j?.items) ? j.items : null; } catch { return null; }
@@ -20654,7 +20683,7 @@ let amMeshTimer: ReturnType<typeof setInterval> | null = null;
  *  the APRS day cards — one per channel per day for the whole server, background decoding's and every listener's — over the
  *  HEARD IN window, read with the mesh nodes (the same loader, the same 2-minute beat, only while the map is open and this
  *  page is visible; a past day's card is read once). This server's own HTTP (never the Worker). */
-const amAprsLoad = amMeshLoader<AprsStoredStation>({
+const amAprsLoadMake = ({ amMeshLoader }: DigiShared) => amMeshLoader<AprsStoredStation>({
   list: async () => {
     try { const r = await fetch(galUrl('/vibeserver/gallery.json?kind=aprs&limit=1000'), { cache: 'no-store' });
           if (!r.ok) return null; const j = await r.json() as { items?: GalleryItem[] }; return Array.isArray(j?.items) ? j.items : null; } catch { return null; }
@@ -20666,17 +20695,22 @@ const amAprsLoad = amMeshLoader<AprsStoredStation>({
   merge: aprsStoredMerge, slot: APRS_CARD_SLOT, cards: APRS_CARDS_MAX,   // ★ every station kept: the map's ceiling is digiAprsPoints'
 });
 let amAprsStored: AprsStoredStation[] | null = null;
+let amMeshLoad: ReturnType<typeof amMeshLoadMake> | null = null, amAprsLoad: ReturnType<typeof amAprsLoadMake> | null = null;
 function amMeshRefresh() {
   if (!amapAlive()) { if (amMeshTimer) clearInterval(amMeshTimer); amMeshTimer = null; return; }
   if (document.visibilityState !== 'visible') return;
-  void amMeshLoad(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amMeshStored = n; amMapRender(); } });
-  void amAprsLoad(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amAprsStored = n; amMapRender(); } });
+  digiSharedMod.when((D) => amMeshRefreshNow(D));
+}
+function amMeshRefreshNow(D: DigiShared) {
+  const amMeshLoad_ = amMeshLoad ??= amMeshLoadMake(D), amAprsLoad_ = amAprsLoad ??= amAprsLoadMake(D);
+  void amMeshLoad_(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amMeshStored = n; amMapRender(); } });
+  void amAprsLoad_(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amAprsStored = n; amMapRender(); } });
 }
 function amMeshStart() {
   amMeshRefresh();
   if (!amMeshTimer) amMeshTimer = setInterval(amMeshRefresh, 120_000);
 }
-function amExtras(): { mesh: AmMeshPoint[]; beacons: AmBeaconPoint[]; live: AmLayer | '' } {
+function amExtras({ amMeshPoints, amBeaconPoints, amLiveOf }: DigiShared): { mesh: AmMeshPoint[]; beacons: AmBeaconPoint[]; live: AmLayer | '' } {
   const ismIn = !!ismMod.need(amMapRender);   // ★ b101 the MESH layer's km / miles is ISM's preference: drawn again once ism.ts is in
   return {
     mesh: !ismIn ? [] : amMeshPoints(ismReport?.devices ?? [], amMeshStored ?? ismStored, Math.floor(Date.now() / 1000), { rx: myPos(), miles: ismMilesPref() }),   // ★★ beta96 km / miles, routes
@@ -20736,7 +20770,7 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
    *  its BYE), the list is cleared and the next press opens a new tab (the press's own permission to open one is gone by then). */
   if (amapBc && amapAlive()) {
     const ask = Date.now();
-    amapPost(amapPayload({ layer, focus: o.focus || '', ping: ask }));
+    amapSend({ layer, focus: o.focus || '', ping: ask });
     showPill('The Amateur map is open in its own tab \u2014 switch to that tab to see it.', 6000);
     setTimeout(() => {
       if (amapPongAt >= ask) return;

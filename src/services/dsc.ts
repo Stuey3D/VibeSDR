@@ -12,7 +12,8 @@
  * ★★ READABLE, NEVER A SYMBOL DUMP: each call is the server's own line, coloured by what it is — distress red, urgency
  *    orange, safety amber, routine plain — newest first.
  */
-import { esc, rangeBearing, compass8, ago, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { esc, rangeBearing, compass8, ago, type LatLon } from './trackBasics';   // ★★ 12-13 not tracks.ts' code (the map's): trackBasics.ts
+import type { TrackItem, TrackRow } from './tracks';
 import { DSC_DISTRESS, dscTuneFor as sharedTuneFor, dscCentreFor, dscReachable, dscBandOf, dscBandChannels,
          type DscBand, type DscChannel } from '../utils/dscChannels';
 import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
