@@ -377,7 +377,7 @@ import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRo
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SAME_IDLE, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
-import { PAGING_HINT, parsePagingModes, parsePagingStatus, pagingStatusText, type PagingMode } from '../../../src/services/paging';   // ★★★ b104 PAGE
+import { PAGING_HINT, parsePagingModes, parsePagingStatus, pagingStatusText, pagingVfoFor, pagingVfoRestore, pageRowView, pagingTimeUtc, PAGING_ROWS_MAX, type PagingMode, type PagingVfo } from '../../../src/services/paging';   // ★★★ b104 PAGE
 import { TEXT_FAMILIES, TEXT_FAMILY_HINT, TEXT_FAMILY_KEY, isTextFamily, parseTextModeStatus, parseTextModes, textModeStatusText,
          type TextFamily, type TextMode } from '../../../src/services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { sessionChoice, setSessionChoice } from '../../../src/services/decoderSession';   // ★★★ AUTO first; manual for the session only
@@ -17110,6 +17110,7 @@ function pagingKeySync(modes: PagingMode[]) {
     if (activeDec === 'paging') { stopDecoder(); return; }
     decVfo = 'A';   // ★ one receiver: never VFO B (the server refuses it there)
     activeDec = 'paging';
+    pagingVfoSync();   // ★★★ b104 NFM at the paging width BEFORE the attach, so the engine starts on the right channel
     roomFollow.noteOwnOpen('decoder', Date.now());
     decTuneHint = ''; clearDecTones();
     decoders!.attach('paging', {}, decVfo);
@@ -17118,6 +17119,60 @@ function pagingKeySync(modes: PagingMode[]) {
   };
   host.insertBefore(b, ale!.nextSibling);
   syncDecButtons();
+}
+/* ★★★ b104 PAGE SETS ITS VFO (Stuart 12-13: "it needs to auto switch to the correct demodulator … make the VFO the correct
+ *  size"). The engine reads this listener's OWN channel IQ, cut to their passband (vibe_paging_run.h) — so in USB or AM it
+ *  decodes nothing. On PAGE opening: VFO A (the server refuses PAGE on B) to NFM at PAGING_PASSBAND (paging.ts — the width
+ *  and why); on closing (any way: the key, another decoder, the key taken away): back as it was, unless the listener has
+ *  changed the mode or width since. On opening or closing only — a press in between stands, as APRS's NFM ALL
+ *  (silentDecoderSync). ONE rule with the app (SDRScreen pagingVfo effect). Run from syncDecButtons and the PAGE key. */
+let pagingVfoWas: PagingVfo | null = null;
+let pagingVfoOpen = false;
+function pagingVfoSync() {
+  const open = activeDec === 'paging' && !!spec;
+  if (open === pagingVfoOpen || !spec) return;
+  pagingVfoOpen = open;
+  // ★ the whole-radio modes and an Icom own the dial (their pick waits for the radio back) — PAGE leaves them alone
+  if (adsbOn || ismOn || aisOn || icomR) { pagingVfoWas = null; return; }
+  const apply = (v: PagingVfo) => {
+    if (spec!.mode !== v.mode) { if (dabOn) dabSetMode(false); setMode(v.mode as SDRMode, true); }
+    if (spec!.mode === v.mode) { applyBw(v.lo, v.hi); syncBw(); }
+    renderFreq();
+  };
+  if (open) {
+    if (spec.abOn && spec.abSel === 'B') spec.selectVfo('A');
+    const now: PagingVfo = { mode: String(spec.mode), lo: spec.bandwidthLow, hi: spec.bandwidthHigh };
+    const want = pagingVfoFor(now);
+    pagingVfoWas = null;
+    if (!want) return;
+    apply(want);
+    if (!pagingVfoFor({ mode: String(spec.mode), lo: spec.bandwidthLow, hi: spec.bandwidthHigh })) pagingVfoWas = now;   // ★ only what PAGE really changed is put back (ask-before-tuning may refuse)
+    return;
+  }
+  const was = pagingVfoWas; pagingVfoWas = null;
+  if (spec.abOn && spec.abSel === 'B') return;   // ★ the listener moved to B: A is not the live VFO to set
+  const back = pagingVfoRestore(was, { mode: String(spec.mode), lo: spec.bandwidthLow, hi: spec.bandwidthHigh });
+  if (back) apply(back);
+}
+/** ★★★ b104 ONE PAGE, ONE ROW (paging.ts pageRowView): a header (time UTC · protocol · address · function) over the body,
+ *  rows divided and shaded (index.html #decText .pgrRow). Light: one div + three spans per page, built with textContent
+ *  only. The row's textContent IS the line as sent — the brackets and the newline sit in hidden spans — so the box's text
+ *  (copy, the plain-English reader, CLR) is exactly what it was, one page per line. The time is a data attribute drawn by
+ *  CSS, not text. Capped at PAGING_ROWS_MAX rows, as the lines were. */
+function pagingRowAdd(el: HTMLElement, line: string) {
+  if (el.firstChild && !(el.firstElementChild?.classList.contains('pgrRow') && el.childNodes.length === el.children.length)) el.textContent = '';   // ★ another decoder's text: not a page
+  const v = pageRowView(line);
+  const row = document.createElement('div');
+  row.className = v.numeric ? 'pgrRow pgrNum' : 'pgrRow';
+  const hd = document.createElement('span'); hd.className = 'pgrHd'; hd.dataset.t = pagingTimeUtc(Date.now());
+  const hid = (txt: string) => { const x = document.createElement('span'); x.hidden = true; x.textContent = txt; return x; };
+  if (v.lead) { hd.append(hid('['), v.head, hid(v.lead.slice(v.head.length + 1))); }
+  const bd = document.createElement('span'); bd.className = 'pgrBd'; bd.textContent = v.body;
+  row.append(hd, bd, hid('\n'));
+  const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  el.appendChild(row);
+  while (el.children.length > PAGING_ROWS_MAX) el.firstElementChild!.remove();
+  if (atEnd) el.scrollTop = el.scrollHeight;
 }
 /** The web's hint: the app's, less the manual rows (the web has AUTO only — POCSAG and FLEX found from the signal). */
 const PAGING_HINT_WEB = PAGING_HINT.replace(/ if AUTO cannot lock, pick the protocol \(and for POCSAG the rate\) below\./, '');
@@ -18057,7 +18112,7 @@ function initDecoders(host: string, auth: AuthState) {
       if (activeDec === 'dsc') return;   // ★ DSC's rows are drawn from its JSON (onDscCall); the line is the same text
       if (activeDec === 'jtty') return;  // ★ JTTY's rows are drawn from its JSON (onJttySignals); the line is the same text
       if (activeDec === 'vor' || activeDec === 'sarsat') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ VOR / 406: the log, last 40 lines
-      if (activeDec === 'paging') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-200).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★★★ b104 PAGE: the last 200 pages
+      if (activeDec === 'paging') { pagingRowAdd($('decText'), t); return; }   // ★★★ b104 PAGE: one row per page, the last 200
       if (activeDec === 'tones') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ DTMF / 5-tone: the heard log, last 40 lines
       if (activeDec === 'balloon') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ balloons: the report log, last 40 lines
       if (activeDec === 'ncdxf') { const el = $('decText'); el.textContent = (el.textContent || '').split('\n').slice(-40).join('\n') + t; el.scrollTop = el.scrollHeight; return; }   // ★ NCDXF: the heard log, last 40 lines
@@ -19369,6 +19424,7 @@ function syncDecButtons() {
   if (activeDec !== 'wefax') decCleanup = null;   // ★★★ b101 the strip belongs to the WEFAX decoder that sent it
   paintDecCleanup();
   decStep('silentDecoderSync', silentDecoderSync);   // ★★ APRS and METEOR LRPT are silent decoders
+  decStep('pagingVfoSync', pagingVfoSync);   // ★★★ b104 PAGE's NFM + width, and back on close
   decStep('syncCwPlain', syncCwPlain);         // ★ V12 the CW box's PLAIN key follows the decoder (CW only)
   decStep('decWhyPaint', decWhyPaint);
   decStep('keys lit', () => {

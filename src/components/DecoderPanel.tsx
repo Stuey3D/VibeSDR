@@ -60,6 +60,7 @@ import type { BalloonReport } from '../services/balloons';
 import type { NcdxfReport } from '../services/ncdxf';
 import DscView, { dscHasPos, type DscBoxKey } from './DscView';
 import AprsView from './AprsView';   // ★ V12 APRS
+import { pageRowView, pagingTimeUtc, type PageRow } from '../services/paging';   // ★★★ b104 PAGE: one row per page
 import type { AprsBoxRow } from '../services/tracks';
 import type { CwList, CwSpot } from '../services/cwList';
 import type { JttySignal, JttySpot } from '../services/jtty';
@@ -105,6 +106,8 @@ export interface DecoderPanelProps {
   onOpenFreq?: () => void;
   activeDecoder: DecoderType;
   decoderText:   string;
+  /** ★★★ b104 PAGE: one row per page (paging.ts pageRowsAdd) — drawn in place of the text flow; [] = the text as ever. */
+  pageRows?:     PageRow[];
   /** ADS-B: the structured aircraft table. When present it REPLACES the text body —
    *  the records carry far more than the flattened "CALLSIGN 39700ft 434kt -25dB"
    *  line ever could (registry country, vertical trend, range and bearing). */
@@ -423,8 +426,39 @@ const FONT = DECODER_FONT;
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
+/** ★★★ b104 PAGE's rows (paging.ts pageRowView): light — a View and two Texts per page, at most PAGING_ROWS_MAX. */
+const PagingRows = React.memo(function PagingRows({ rows, out, dim }: { rows: PageRow[]; out: string; dim: string }) {
+  return (
+    <View>
+      {rows.map((r, i) => {
+        const v = pageRowView(r.line);
+        const hd = pagingTimeUtc(r.t) + (v.head ? ' \u00b7 ' + v.head : '');
+        return (
+          <View key={r.t + ':' + i} style={[pgStyles.row, i % 2 === 1 && pgStyles.alt]}>
+            {v.numeric
+              ? <Text style={[pgStyles.body, { color: out, fontFamily: FONT }]} selectable>
+                  <Text style={[pgStyles.head, { color: dim }]}>{hd}</Text>{'   ' + v.body}
+                </Text>
+              : <>
+                  <Text style={[pgStyles.head, { color: dim, fontFamily: FONT }]} selectable>{hd}</Text>
+                  {!!v.body && <Text style={[pgStyles.body, pgStyles.indent, { color: out, fontFamily: FONT }]} selectable>{v.body}</Text>}
+                </>}
+          </View>
+        );
+      })}
+    </View>
+  );
+});
+const pgStyles = StyleSheet.create({
+  row: { paddingVertical: 4, paddingHorizontal: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,0.18)' },
+  alt: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  head: { fontSize: 11, letterSpacing: 0.4, lineHeight: 16 },
+  body: { fontSize: 12, letterSpacing: 0.8, lineHeight: 18 },
+  indent: { paddingLeft: 14 },
+});
+
 export default function DecoderPanel({
-  activeDecoder, decoderText, aircraft, decoderStatus, cleanupText = '', cleanupActive = false, decoding, notice, toneLine, muteNote, onUnmute,
+  activeDecoder, decoderText, pageRows, aircraft, decoderStatus, cleanupText = '', cleanupActive = false, decoding, notice, toneLine, muteNote, onUnmute,
   bottomOffset, onClear, onClose, navtex, onNavtexMap,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
@@ -1611,7 +1645,11 @@ export default function DecoderPanel({
   // ★ V12: drawn as the plain text body draws it (TRANSCRIBE's callsign links, RTTY's EXPLAIN).
   /* ★★ b101 SAME's EMPTY WINDOW EXPLAINS ITSELF (the web's #decText data-idle — Stuart 12-01: "a rare decoder to see
    *  working"): SAME only sounds before an alert or a test, so an empty window must not read as a broken decoder. */
-  const flowText = activeDecoder === 'same' && !decoderText ? (
+  /* ★★★ b104 PAGE: one row per page — header (time UTC · protocol · address · function) over the indented body, rows
+   *  divided and alternately shaded; a short numeric page on the header's line (the web's pagingRowAdd). */
+  const pagingRowsOn = activeDecoder === 'paging' && !!pageRows && pageRows.length > 0;
+  const pagingRowsEl = pagingRowsOn ? <PagingRows rows={pageRows!} out={dc.output} dim={dc.status} /> : null;
+  const flowText = pagingRowsEl ? pagingRowsEl : activeDecoder === 'same' && !decoderText ? (
     <Text style={[dp.output, { color: dc.status, fontFamily: FONT }]}>{SAME_IDLE}</Text>
   ) : (
     <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]}>
@@ -2212,14 +2250,14 @@ export default function DecoderPanel({
             {...bodyScroll}
             showsVerticalScrollIndicator
           >
-            <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]} selectable>
+            {pagingRowsEl ?? <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]} selectable>
               {/* ★ V12 TRANSCRIBE: every callsign heard is a QRZ.com link (TranscriptText — spelled-out calls replaced
                   by the call, the spoken words kept as its label). Every other text decoder draws its text as is. */}
               {activeDecoder === 'transcribe'
                 ? <TranscriptText text={decoderText} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
                 : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText, { teleprinter: true })   // ★ EXPLAIN: RTTY's codes in plain English
                 : decoderText}
-            </Text>
+            </Text>}
           </ScrollView>
         )}
 
