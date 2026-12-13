@@ -2119,12 +2119,19 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         auto it = spiLogoRefs_.find(sid);
         if (it == spiLogoRefs_.end()) return false;
+        /* ★★ 12-13 A SQUARE FIRST (Stuart, 7D on the Pi 2: Flex's list logo soft and letterboxed, the signal view sharp).
+         *  "Largest up to 320×240" picked the 4:3 SLIDE-sized logo (320×240) for a 46 px square tile — shrunk 7× and
+         *  boxed. Every place this is drawn is square, so the largest square ≥ 64 px wins; the largest of any shape
+         *  only when the multiplex sends no usable square. */
         const MotCarousel::Object* best = nullptr; int bestPx = -1; const SpiLogoRef* bestRef = nullptr;
-        for (const auto& r : it->second) {
-            const MotCarousel::Object* o = carousel_.find(r.url);
-            if (!o) continue;
-            const int px = r.width * r.height;
-            if (px > bestPx && px <= 320 * 240) { best = o; bestPx = px; bestRef = &r; }
+        for (int pass = 0; pass < 2 && !best; ++pass) {
+            for (const auto& r : it->second) {
+                const MotCarousel::Object* o = carousel_.find(r.url);
+                if (!o) continue;
+                if (pass == 0 && !(r.width == r.height && r.width >= 64)) continue;
+                const int px = r.width * r.height;
+                if (px > bestPx && px <= 320 * 240) { best = o; bestPx = px; bestRef = &r; }
+            }
         }
         if (!best) return false;
         bytes = best->body; w = bestRef->width; h = bestRef->height;
