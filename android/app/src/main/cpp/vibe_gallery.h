@@ -39,6 +39,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -388,7 +389,10 @@ struct ListView {
     int dxMin = 0;
     std::vector<std::string> words;   ///< lower-case, from Store::findWords()
     bool sortDx = false;
-    bool any() const { return dxMin > 0 || !words.empty() || sortDx; }
+    /** ★★ 12-13 STRONGEST FIRST (?sort=snr — Stuart: "I am having to scroll to find the ones with a decent image"): by the
+     *  record's mean SNR over what its decoder needs (Row::q10), best first; newest first among equals; no record last. */
+    bool sortSnr = false;
+    bool any() const { return dxMin > 0 || !words.empty() || sortDx || sortSnr; }
 };
 
 class Store {
@@ -985,7 +989,9 @@ public:
                         if (!view.words.empty() && (!lineAt(fd, r, l) || !findOk(l, view.words))) continue;
                         hit.push_back((uint32_t)i);
                     }
-                    if (view.sortDx)
+                    if (view.sortSnr)
+                        std::stable_sort(hit.begin(), hit.end(), [&c](uint32_t a, uint32_t b) { return c.rows[a].q10 > c.rows[b].q10; });
+                    else if (view.sortDx)
                         std::stable_sort(hit.begin(), hit.end(), [&c](uint32_t a, uint32_t b) { return c.rows[a].dx > c.rows[b].dx; });
                     matched = want == -1 ? 0 : hit.size();
                     for (size_t h = skip; fd >= 0 && limit > 0 && h < hit.size(); h++) emit(c.rows[hit[h]]);
@@ -1010,7 +1016,8 @@ public:
              + (sinceSec ? ",\"since\":" + std::to_string(sinceSec) : std::string())
              + ",\"dxMax\":" + std::to_string(dxMax) + ",\"find\":true"
              + (view.dxMin > 0 ? ",\"dx\":" + std::to_string(view.dxMin) : std::string())
-             + (view.sortDx ? ",\"sort\":\"dx\"" : std::string());
+             + ",\"snrSort\":true"   // ★★ 12-13 this server knows ?sort=snr (the clients' NEWEST | STRONGEST key)
+             + (view.sortSnr ? ",\"sort\":\"snr\"" : view.sortDx ? ",\"sort\":\"dx\"" : std::string());
         if (offset >= 0) j += ",\"total\":" + std::to_string(matched) + ",\"offset\":" + std::to_string(offset);
         return j + "}";
     }
@@ -1320,7 +1327,8 @@ private:
      *  ★★ b101: + `dx` — the transmitter's distance in km (vibe_gallery_dx.h; 0 = not measured), for the DX key and
      *    furthest-first. 28 bytes an item (26 padded): 200,000 items = 5.6 MB of table, was 4.8.
      */
-    struct Row { uint32_t h = 0, off = 0, bytes = 0; uint16_t len = 0; uint8_t kind = 0, flags = 0; uint32_t radios = 0, t = 0; uint16_t dx = 0; };
+    struct Row { uint32_t h = 0, off = 0, bytes = 0; uint16_t len = 0; uint8_t kind = 0, flags = 0; uint32_t radios = 0, t = 0; uint16_t dx = 0;
+                 int16_t q10 = INT16_MIN; };   ///< ★★ 12-13 the record's mean SNR over its decoder's need, ×10 (qualityMargin10); INT16_MIN = none
     struct Cache {
         std::string dir;
         bool valid = false;
@@ -1446,6 +1454,18 @@ private:
         if (lineNum(q, "ls") >= capq::kOursBadSec) f |= kOurs;
         return f;
     }
+    /** ★★ 12-13 a line's record SNR over what its decoder needs (the "a" mean less its scale's threshold — the same margin
+     *  the quality bits read), in tenths of a dB; INT16_MIN when it has no record. Ranks every kind on one footing. */
+    static int16_t qualityMargin10(const std::string& l) {
+        const size_t c = l.find(",\"cq\":{");
+        if (c == std::string::npos) return INT16_MIN;
+        const size_t e = l.find('}', c);
+        const std::string q = l.substr(c + 6, e == std::string::npos ? std::string::npos : e - c - 5);
+        double thr = 0;
+        if (q.find("\"a\":") == std::string::npos || !capq::scaleThr(lineStr(q, "sm"), thr)) return INT16_MIN;
+        const double m = std::round((lineNum(q, "a") - thr) * 10.0);
+        return (int16_t)std::max(-32000.0, std::min(32000.0, m));
+    }
     /** ★★ b101 a line's DX distance (km, 0 = not measured): its own "dx" (written when it was saved), else measured now
      *  from its title and this server's place (an older build's line) — only for the kinds that can be measured, so the
      *  whole-index read pays the title lookup for WEFAX / NAVTEX lines alone. */
@@ -1484,6 +1504,7 @@ private:
                                                 | (spotSummaryLine(k, l) ? kSpotSum : 0));
         n.bytes = (uint32_t)std::min<uint64_t>((uint64_t)st.st_size, 0xffffffffu);
         n.radios = radioBits(l);
+        n.q10 = qualityMargin10(l);   // ★★ 12-13 strongest first
         { const double t = lineNum(l, "t"); n.t = t > 0 && t < 4294967295.0 ? (uint32_t)t : 0; }   // ★ beta92 the time range
         n.dx = (uint16_t)lineDx(l, k);                                                                 // ★★ b101 the DX key
         if (prev >= 0 && re == 1) {                       // ★ the item's new line, where it stands

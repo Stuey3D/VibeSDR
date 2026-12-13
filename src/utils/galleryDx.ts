@@ -61,13 +61,27 @@ export interface GalleryDxView {
   far: boolean;
   /** The search box's text. */
   find: string;
+  /** ★★ 12-13 STRONGEST FIRST (the NEWEST | STRONGEST key) — by the record's SNR over what its decoder needs; wins over
+   *  furthest first. Sent only to a server that answers "snrSort":true (galleryKnowsSnrSort). */
+  strong?: boolean;
 }
+
+/** ★★ 12-13 Does this server order by signal? ("snrSort":true — Stuart: "I am having to scroll to find the ones with a
+ *  decent image".) An older server is never sent sort=snr, so its list never claims an order it did not apply. */
+export function galleryKnowsSnrSort(j: { snrSort?: unknown } | null | undefined): boolean {
+  return j?.snrSort === true;
+}
+export const GALLERY_NEWEST_LABEL = 'NEWEST';
+export const GALLERY_STRONGEST_LABEL = 'STRONGEST';
+export const GALLERY_STRONGEST_HINT = 'Best signal first — by how far each item\'s signal was above what its decoder needs';
 
 /** The query's part for the view — "&dx=2000&sort=dx&find=tokyo" — only what is on, and only what the server knows
  *  (`dxOk` / `findOk`: an older server is never sent a filter it would ignore while the list claimed to be filtered). */
-export function galleryViewQuery(v: GalleryDxView, dxOk: boolean, findOk: boolean): string {
+export function galleryViewQuery(v: GalleryDxView, dxOk: boolean, findOk: boolean, snrOk = false): string {
   let q = '';
-  if (dxOk && v.dx) q += `&dx=${galleryDxOf(v.dxKm)}${v.far ? '&sort=dx' : ''}`;
+  const strong = snrOk && !!v.strong;
+  if (dxOk && v.dx) q += `&dx=${galleryDxOf(v.dxKm)}${v.far && !strong ? '&sort=dx' : ''}`;
+  if (strong) q += '&sort=snr';
   const f = findOk ? galleryFindClean(v.find) : '';
   if (f) q += `&find=${encodeURIComponent(f)}`;
   return q;

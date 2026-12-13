@@ -44,7 +44,7 @@ import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery,
   from '../utils/galleryPager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // ★★ b101 the DX key and the search — the web gallery's rules (src/utils/galleryDx.ts)
-import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown, galleryKnowsFind,
+import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown, galleryKnowsFind, galleryKnowsSnrSort, GALLERY_NEWEST_LABEL, GALLERY_STRONGEST_LABEL, GALLERY_STRONGEST_HINT,
          galleryViewQuery, galleryDistChip, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter, galleryFindClean,
          type GalleryDxView } from '../utils/galleryDx';
 // ★★ b101 ROTATE in the item viewer — the web gallery's rules (src/utils/galleryRotate.ts)
@@ -237,6 +237,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [dxKm, setDxKm] = useState(galleryDxOf(null));
   const [dxMenu, setDxMenu] = useState(false);
   const [far, setFar] = useState(false);
+  const [strong, setStrong] = useState(false);   // ★★ 12-13 NEWEST | STRONGEST
+  const [snrOk, setSnrOk] = useState(false);
   const [findText, setFindText] = useState('');
   const [find, setFind] = useState('');
   const [dxOk, setDxOk] = useState(false);
@@ -246,7 +248,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     const t = setTimeout(() => { const f = galleryFindClean(findText); if (f !== find) { setFind(f); setPage(1); } }, 350);
     return () => clearTimeout(t);
   }, [findText]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const view: GalleryDxView = { dx: dxOn, dxKm, far, find };
+  const view: GalleryDxView = { dx: dxOn, dxKm, far, find, strong };
   /* ★★ b101 ROTATE (Stuart 12-04: the DWD schedule is sent sideways): 90° clockwise a press, remembered per item on this
    *  device. The server turns the picture (?rot=), so what is shown, zoomed and saved is the same picture; offered only on
    *  a PNG from a server that says "rot":true. While turned, the on-screen strip and outline (the upright picture's) go. */
@@ -322,7 +324,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     try {
       // ★★ b101 the view's params go only once its keys were drawn (dxOn / find can only be set from them)
       let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`
-        + galleryViewQuery({ dx: dxOn, dxKm, far, find }, true, true), readAuth, ticketQ), { cache: 'no-store' } as any);
+        + galleryViewQuery({ dx: dxOn, dxKm, far, find, strong }, true, true, strong), readAuth, ticketQ), { cache: 'no-store' } as any);
       let j = await r.json();
       setLiveOk(r.ok && galleryKnowsLive(j));   // ★★ b101 LIVE NOW
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
@@ -332,6 +334,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       {   // ★★ b101 the DX key and the search — only what this server knows; a DX key no longer offered is let go
         const dOk = r.ok && galleryDxShown(j), fOk = r.ok && galleryKnowsFind(j);
         setDxOk(dOk); setFindOk(fOk);
+        if (r.ok) { const sOk = galleryKnowsSnrSort(j); setSnrOk(sOk); if (!sOk && strong) { setStrong(false); setPage(1); return; } }   // ★★ 12-13
         if (r.ok && ((!dOk && dxOn) || (!fOk && find))) { if (!dOk) { setDxOn(false); setFar(false); } if (!fOk) { setFind(''); setFindText(''); } setPage(1); return; }
       }
       {   // ★ beta92 the radio chips: a pick no longer offered (one radio left in this kind) falls back to ALL
@@ -368,7 +371,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                             galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size)));
       setRangeShown(j.since ? range : 'all');
     } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
-  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find]);
+  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find, strong]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
   const loadRef = useRef(load); loadRef.current = load;
@@ -402,7 +405,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   }, [visible, liveOk, page, !!open, !!liveRow, b, readAuth, ticketQ]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!visible) { setLiveRow(null); setLiveList(null); } }, [visible]);
   useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false);
-                                setDxOn(false); setFar(false); setDxMenu(false); setFind(''); setFindText(''); } }, [visible]);
+                                setDxOn(false); setFar(false); setDxMenu(false); setFind(''); setFindText(''); setStrong(false); } }, [visible]);
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
@@ -1042,7 +1045,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   ))}
                 </View>
               )}
-              {(findOk || dxOk) && (
+              {(findOk || dxOk || snrOk) && (
                 <View style={[s.filters, { alignItems: 'center' }]} accessibilityRole="toolbar" accessibilityLabel="Search the gallery and show distant transmitters">
                   {findOk && (
                     <TextInput value={findText} onChangeText={setFindText} placeholder={GALLERY_FIND_PLACEHOLDER}
@@ -1074,12 +1077,23 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <Text style={[s.keyText, dxKm === km && { color: pt.ink.selected }]}>{galleryDxStepLabel(km)}</Text>
                     </TouchableOpacity>
                   ))}
-                  {dxOk && dxOn && (
+                  {dxOk && dxOn && !strong && (
                     <TouchableOpacity onPress={() => { setFar((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: far }}
                                       accessibilityLabel="The most distant first"
                                       style={[s.key, far && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                       <Text style={[s.keyText, far && { color: pt.ink.selected }]}>{GALLERY_FAR_LABEL}</Text>
                     </TouchableOpacity>
+                  )}
+                  {snrOk && (   // ★★ 12-13 NEWEST | STRONGEST (Stuart: "a button to switch between newest and strongest")
+                    <View style={[s.range, { marginBottom: 6, marginRight: 6 }]} accessibilityRole="radiogroup" accessibilityLabel="Order the gallery">
+                      {([[false, GALLERY_NEWEST_LABEL, 'Newest first'], [true, GALLERY_STRONGEST_LABEL, GALLERY_STRONGEST_HINT]] as const).map(([v, label, hint], i) => (
+                        <TouchableOpacity key={label} onPress={() => { if (strong !== v) { setStrong(v); setPage(1); } }}
+                                          accessibilityRole="radio" accessibilityState={{ selected: strong === v }} accessibilityLabel={hint}
+                                          style={[s.key, s.rangeKey, i === 0 ? s.rangeFirst : s.rangeLast, strong === v && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                          <Text style={[s.keyText, strong === v && { color: pt.ink.selected }]}>{label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
                   )}
                 </View>
               )}

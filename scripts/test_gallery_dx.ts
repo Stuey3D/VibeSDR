@@ -4,7 +4,7 @@
 // The server half (distances, ?dx= / ?find= / sort=dx, pages): vibeserver/test-gallery-dx.cpp.
 //   node --no-warnings scripts/test_gallery_dx.ts
 import { readFileSync } from 'node:fs';
-import { GALLERY_DX_STEPS, GALLERY_DX_DEFAULT, galleryDxOf, galleryKm, galleryKnowsDx, galleryDxShown, galleryKnowsFind, galleryFindClean,
+import { GALLERY_DX_STEPS, GALLERY_DX_DEFAULT, galleryDxOf, galleryKm, galleryKnowsDx, galleryDxShown, galleryKnowsFind, galleryKnowsSnrSort, galleryFindClean,
          galleryViewQuery, galleryDxBadge, galleryDistChip, galleryTitleText, galleryDxLabel, galleryViewWords, galleryViewEmpty, galleryViewFooter, type GalleryDxView } from '../src/utils/galleryDx.ts';
 import { galleryFilterQuery, galleryFilterWords } from '../src/utils/galleryAdmin.ts';
 
@@ -39,6 +39,13 @@ ok(galleryViewQuery(v({}), true, true) === '', 'nothing on: nothing sent (the li
 ok(galleryViewQuery(v({ dx: true }), true, true) === '&dx=2000', 'DX on: &dx=2000');
 ok(galleryViewQuery(v({ dx: true, dxKm: 5000, far: true }), true, true) === '&dx=5000&sort=dx', 'DX 5,000 furthest first: &dx=5000&sort=dx');
 ok(galleryViewQuery(v({ far: true }), true, true) === '', 'furthest first alone (DX off): not sent');
+// ★★ 12-13 STRONGEST FIRST
+ok(galleryViewQuery(v({ strong: true }), true, true, true) === '&sort=snr', 'STRONGEST: &sort=snr');
+ok(galleryViewQuery(v({ strong: true }), true, true) === '', 'STRONGEST to a server that does not order by signal: not sent');
+ok(galleryViewQuery(v({ dx: true, far: true, strong: true }), true, true, true) === '&dx=2000&sort=snr', 'STRONGEST wins over furthest first (one sort)');
+ok(galleryKnowsSnrSort({ snrSort: true }) && !galleryKnowsSnrSort({}) && !galleryKnowsSnrSort(null), 'snrSort:true is the only yes');
+ok(galleryFilterQuery({ kind: '', radio: '', range: '', qf: '', complete: false, noLoss: false, view: v({ strong: true }), dxOk: true, findOk: true } as any).indexOf('sort=') < 0,
+   'the filtered DELETE never carries the order');
 ok(galleryViewQuery(v({ dx: true, find: 'Tokyo' }), false, true) === '&find=Tokyo', 'DX on but the server cannot: not sent');
 ok(galleryViewQuery(v({ find: '  Tokyo   JMH ' }), true, true) === '&find=Tokyo%20JMH', 'the search, trimmed and encoded');
 ok(galleryViewQuery(v({ find: 'Tokyo' }), true, false) === '', 'the search to a server that cannot: not sent');

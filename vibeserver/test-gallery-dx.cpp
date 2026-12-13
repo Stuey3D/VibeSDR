@@ -175,6 +175,39 @@ int main() {
         ok(num(s.listJson("", 25, 0), "dxMax") == std::max(tokyo, bkk), "…nor does it raise dxMax (still the furthest chart, " + std::to_string(std::max(tokyo, bkk)) + " km, not the NDB's 9,477)"); }
     rmTree(dir);
 
+    std::printf("STRONGEST FIRST (?sort=snr, 12-13)\n");
+    {   const std::string d2 = tmpDir("snr");
+        gallery::Store g; g.setDir(d2); g.setLimitBytes(50u << 20);
+        const int64_t T2 = gallery::nowUtc() - 3600;
+        // ★ each kind's margin over its own need: LRPT needs +4, NAVTEX +6, SSTV 0 — the ranking is by MARGIN
+        auto put = [&](const char* kind, const std::string& title, int64_t t, const char* sm, double a) {
+            gallery::Meta m; m.kind = kind; m.origin = "background"; m.freqHz = 137900000; m.mode = "nfm"; m.decoder = kind;
+            m.title = title; m.utc = t;
+            if (sm) { char b[160]; std::snprintf(b, sizeof b, ",\"cq\":{\"v\":1,\"sm\":\"%s\",\"a\":%.1f}", sm, a); m.capJson = b; }
+            return g.add(m, "txt", title);
+        };
+        put("lrpt", "LRPT weak", T2 + 1, "lrpt", 5.0);        // margin  1.0
+        put("lrpt", "LRPT strong", T2 + 2, "lrpt", 14.5);     // margin 10.5
+        put("wefax", "WEFAX none", T2 + 3, nullptr, 0);       // no record: last
+        put("navtex", "NAVTEX mid", T2 + 4, "navtex", 12.0);  // margin  6.0
+        put("lrpt", "LRPT strong twin", T2 + 5, "lrpt", 14.5);// margin 10.5, newer: before its twin
+        put("sstv", "SSTV low", T2 + 6, "sstv", -2.0);        // margin −2.0
+        gallery::ListView sv; sv.sortSnr = true;
+        const std::string j = g.listJson("", 25, 0, std::string(), 0, 0, 0, sv);
+        const size_t a1 = j.find("LRPT strong twin"), a2 = j.find("LRPT strong\""), a3 = j.find("NAVTEX mid"),
+                     a4 = j.find("LRPT weak"), a5 = j.find("SSTV low"), a6 = j.find("WEFAX none");
+        ok(a1 < a2 && a2 < a3 && a3 < a4 && a4 < a5 && a5 < a6 && a6 != std::string::npos,
+           "best margin first (twins newest first), a negative margin after, no record last");
+        ok(j.find("\"sort\":\"snr\"") != std::string::npos && j.find("\"snrSort\":true") != std::string::npos, "…the answer says sort snr, and snrSort:true");
+        ok(numLast(j, "total") == 6, "…every item still listed (total 6)");
+        const std::string p = g.listJson("", 2, 2, std::string(), 0, 0, 0, sv);
+        ok(p.find("NAVTEX mid") != std::string::npos && p.find("LRPT weak") != std::string::npos && p.find("twin") == std::string::npos,
+           "page 2 of 2-a-page: the 3rd and 4th strongest");
+        const std::string n = g.listJson("", 25, 0);
+        ok(n.find("SSTV low") < n.find("NAVTEX mid") && n.find("\"sort\"") == std::string::npos && n.find("\"snrSort\":true") != std::string::npos,
+           "no sort: newest first as before, and snrSort:true still offered");
+        rmTree(d2); }
+
     std::printf("ROTATE (?rot=, vibe_gallery_rotate.h — the DWD schedule is sent sideways)\n");
     {   // a 3 × 2 grey picture: 1 2 3 / 4 5 6
         const uint8_t px[6] = { 10, 20, 30, 40, 50, 60 };

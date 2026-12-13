@@ -36,7 +36,7 @@ import { galleryFilterQuery, galleryFilterWords, galleryDeleteError, galleryDele
          galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../../../src/utils/galleryAdmin';
 // ★★ b101 the DX key and the search, one copy for the web gallery and the app's
 import { GALLERY_DX_KEY, GALLERY_DX_STEPS, GALLERY_DX_HINT, GALLERY_FAR_LABEL, GALLERY_FIND_PLACEHOLDER, galleryDxOf, galleryDxShown,
-         galleryKnowsFind, galleryViewQuery, galleryDistChip, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
+         galleryKnowsFind, galleryKnowsSnrSort, GALLERY_NEWEST_LABEL, GALLERY_STRONGEST_LABEL, GALLERY_STRONGEST_HINT, galleryViewQuery, galleryDistChip, galleryTitleText, galleryDxLabel, galleryDxStepLabel, galleryViewEmpty, galleryViewFooter,
          type GalleryDxView } from '../../../src/utils/galleryDx';
 // ★★ b101 ROTATE in the item viewer, one copy for the web and the app
 import { GALLERY_ROT_KEY, GALLERY_ROT_HINT, galleryRotNext, galleryRotsOf, galleryRotOf, galleryRotSet, galleryRotOk, galleryRotUrl,
@@ -344,11 +344,13 @@ function renderGalQf(ok: boolean) {
  *  server says it knows it — "find":true for the box, "dxMax" past the nearest threshold for DX (galleryDx.ts: no dead
  *  keys). The threshold is remembered in this browser; DX on / off and the search are this visit's. */
 let galDxOn = false, galFar = false, galFind = '';
+/** ★★ 12-13 NEWEST | STRONGEST (Stuart: "a button to switch between newest and strongest") — and does this server know it. */
+let galStrong = false, galSnrOk = false;
 let galDxKm = galleryDxOf((() => { try { return localStorage.getItem(GALLERY_DX_KEY); } catch { return null; } })());
 let galDxOk = false, galFindOk = false;
 let galFindTimer: ReturnType<typeof setTimeout> | null = null;
-function galView(): GalleryDxView { return { dx: galDxOn, dxKm: galDxKm, far: galFar, find: galFind }; }
-function galViewQ(): string { return galleryViewQuery(galView(), galDxOk, galFindOk); }
+function galView(): GalleryDxView { return { dx: galDxOn, dxKm: galDxKm, far: galFar, find: galFind, strong: galStrong }; }
+function galViewQ(): string { return galleryViewQuery(galView(), galDxOk, galFindOk, galSnrOk); }
 /* ★★ b101 ROTATE (Stuart 12-04: the DWD schedule on 7880 kHz is sent sideways): 90° clockwise a press, remembered per item
  *  in this browser. The server turns the picture (?rot=, vibe_gallery_rotate.h), so what is shown and what DOWNLOAD saves
  *  are the same, a strip or an outline download turns with it, and the original is never changed. While turned, the
@@ -442,7 +444,7 @@ function galAlignPaint(it: GalleryItem, base: string) {
 function renderGalDx(dxOk: boolean, findOk: boolean) {
   const row = $('galDx');
   galDxOk = dxOk; galFindOk = findOk;
-  row.hidden = !dxOk && !findOk;
+  row.hidden = !dxOk && !findOk && !galSnrOk;
   const go = () => { galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); };
   if (!row.childElementCount) {
     const box = document.createElement('input'); box.type = 'search'; box.id = 'galFind';
@@ -475,7 +477,23 @@ function renderGalDx(dxOk: boolean, findOk: boolean) {
     const far = document.createElement('button'); far.type = 'button'; far.className = 'btn'; far.id = 'galFar'; far.textContent = GALLERY_FAR_LABEL;
     far.title = 'The most distant first'; far.onclick = () => { galFar = !galFar; renderGalDx(galDxOk, galFindOk); go(); };
     row.appendChild(far);
+    // ★★ 12-13 NEWEST | STRONGEST — one joined pair; STRONGEST orders the whole filtered list best signal first
+    const ord = document.createElement('span'); ord.className = 'dxSeg'; ord.id = 'galOrder';
+    ord.setAttribute('role', 'group'); ord.setAttribute('aria-label', 'Order the gallery');
+    for (const [id, label, title] of [['new', GALLERY_NEWEST_LABEL, 'Newest first'], ['snr', GALLERY_STRONGEST_LABEL, GALLERY_STRONGEST_HINT]] as const) {
+      const k = document.createElement('button'); k.type = 'button'; k.className = 'btn'; k.dataset.ord = id;
+      k.textContent = label; k.title = title; k.setAttribute('aria-label', title);
+      k.onclick = () => { const want = id === 'snr'; if (want === galStrong) return; galStrong = want; renderGalDx(galDxOk, galFindOk); go(); };
+      ord.appendChild(k);
+    }
+    row.appendChild(ord);
   }
+  {   const ord = $('galOrder');
+      ord.hidden = !galSnrOk;
+      for (const k of Array.from(ord.children) as HTMLElement[]) {
+        const on = (k.dataset.ord === 'snr') === galStrong;
+        k.classList.toggle('on', on); k.setAttribute('aria-pressed', on ? 'true' : 'false');
+      } }
   const box = $('galFind') as HTMLInputElement;
   box.hidden = !findOk;
   box.placeholder = galKind === AM_KIND && galSumOk ? AM_FIND_PLACEHOLDER : GALLERY_FIND_PLACEHOLDER;   // ★★ 12-10 the history's words
@@ -486,7 +504,7 @@ function renderGalDx(dxOk: boolean, findOk: boolean) {
   b.classList.toggle('on', galDxOn); b.setAttribute('aria-pressed', galDxOn ? 'true' : 'false');
   ($('galDxKm') as HTMLSelectElement).value = String(galDxKm);
   const far = $('galFar');
-  far.hidden = !dxOk || !galDxOn;
+  far.hidden = !dxOk || !galDxOn || galStrong;   // ★ STRONGEST wins over furthest first
   far.classList.toggle('on', galFar); far.setAttribute('aria-pressed', galFar ? 'true' : 'false');
 }
 function renderGalRange(ok: boolean) {
@@ -669,7 +687,7 @@ async function renderGallery(page = galPage) {
     let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
       + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '') + galViewQ() + '&nosum=1'), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean; al?: boolean; sum?: boolean };
+                radios?: LogRadio[]; since?: number; qf?: boolean; dxMax?: number; find?: boolean; rot?: boolean; al?: boolean; sum?: boolean; snrSort?: boolean };
     let j = await r.json() as GJ;
     {   // ★★ 12-10 a server that leaves the spot summary cards out (?nosum=1) shows them as AMATEUR SPOTS' history instead
       galSumOk = r.ok && j.sum === true;
@@ -688,6 +706,7 @@ async function renderGallery(page = galPage) {
       const dxOk = r.ok && galleryDxShown(j), findOk = r.ok && galleryKnowsFind(j);
       const was = galViewQ();
       if (!dxOk && r.ok) { galDxOn = false; galFar = false; }
+      if (r.ok) galSnrOk = galleryKnowsSnrSort(j);   // ★★ 12-13 the NEWEST | STRONGEST key, only where the server orders by signal
       renderGalDx(dxOk, findOk);
       if (galViewQ() !== was) { void renderGallery(1); return; }
     }

@@ -7976,6 +7976,7 @@ static vibe::gallery::ListView galleryViewOf(const std::string& dx, const std::s
     if (d >= 100 && d <= 20000) v.dxMin = (int)d;
     v.words = vibe::gallery::Store::findWords(urlDecode(find));
     v.sortDx = sort == "dx";
+    v.sortSnr = sort == "snr";   // ★★ 12-13 strongest first (the clients' NEWEST | STRONGEST key)
     return v;
 }
 
