@@ -70,6 +70,15 @@ struct RxStatus {
     int64_t reacquisitions = 0;       // LOCKS lost (a search that never locked is not counted) since the receiver began
     std::string lastLoss;             // which test lost the last lock: "fac" (16 bad FACs in a row), "frame", "freq"
     double lastLossAtS = -1;          // when, in seconds of signal since the receiver began
+    /** ★★ b104 THE SEARCH, SHOWN (Stuart 12-13: a strong mono station sat dark for ages, "no indication that anything was
+     *  actually happening", then every light at once). The timing search's last look: the best mode's guard-correlation
+     *  peak and its 10th-percentile floor (it passes at peak > 0.15, peak − floor > 0.10, peak > 3 × floor), how many looks
+     *  it has had, and how often a search that PASSED was then dropped by a later test before the lock (and by which). */
+    float searchPeak = 0, searchFloor = 0;
+    char searchMode = 0;              // 'A'..'D' — the mode the best peak belongs to; 0 = no look yet
+    int64_t searchLooks = 0;          // looks in this acquisition
+    int64_t searchRestarts = 0;       // passes thrown away before a lock, in this acquisition
+    std::string searchLastFail;       // the test that threw the last one away: "freq", "frame", "fac"
     /** ★ The channel's DELAY SPREAD (ms): the width of the shortest window holding 95 % of the delay profile's energy —
      *  the RSCI's measure (TS 102 349 `rdel`) — less the same width measured on an ideal one-path channel through the
      *  same estimator, so a clean channel reads ~0, not the receiver's own resolution. −1 = not measured yet. */

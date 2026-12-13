@@ -101,6 +101,14 @@ inline std::string drmReportJson(const vibedrm::RxStatus& s, const DrmReportExtr
         j += "]";
     }
     std::snprintf(buf, sizeof buf, ",\"reacq\":%lld", (long long)s.reacquisitions); j += buf;
+    // ★★ b104 the search while it is dark (before the lock): its last look, looks taken, passes thrown away and why
+    if (!s.locked && s.searchLooks > 0) {
+        std::snprintf(buf, sizeof buf, ",\"srch\":{\"pk\":%.3f,\"fl\":%.3f,\"m\":\"%c\",\"n\":%lld,\"rs\":%lld", double(s.searchPeak),
+                      double(s.searchFloor), s.searchMode ? s.searchMode : '-', (long long)s.searchLooks, (long long)s.searchRestarts);
+        j += buf;
+        if (!s.searchLastFail.empty()) j += ",\"why\":" + drmJsonStr(s.searchLastFail);
+        j += "}";
+    }
     if (!s.lastLoss.empty()) { j += ",\"lostWhy\":" + drmJsonStr(s.lastLoss); std::snprintf(buf, sizeof buf, ",\"lostAtS\":%.1f", s.lastLossAtS); j += buf; }
     if (x.gaps > 0) { std::snprintf(buf, sizeof buf, ",\"iqGaps\":%llu", (unsigned long long)x.gaps); j += buf; }
     if (x.blanked > 0) { std::snprintf(buf, sizeof buf, ",\"blankedPct\":%.2f", x.blanked * 100.0); j += buf; }

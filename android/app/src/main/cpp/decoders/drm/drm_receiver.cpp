@@ -108,6 +108,9 @@ void Receiver::loseSync(const char* why) {
     //    restarts from it. A search that fails before it ever locked (the frequency or frame test) is part of the SAME
     //    acquisition — the clock runs on, the lights it had lit go out.
     const bool wasLocked = st_.locked;
+    // ★★ b104 a pass the later tests threw away before any lock — counted, so a long dark search says what it is doing
+    if (!wasLocked && state_ != State::Search && std::string(why) != "reset") { ++st_.searchRestarts; st_.searchLastFail = why; }
+    if (wasLocked || std::string(why) == "reset") { st_.searchLooks = 0; st_.searchRestarts = 0; st_.searchLastFail.clear(); }
     if (wasLocked) { ++st_.reacquisitions; st_.lastLoss = why; st_.lastLossAtS = double(samplesIn24_) / kFs; }
     if (wasLocked || std::string(why) == "reset") acqStart_ = samplesIn24_;
     for (double& t : st_.lockS) t = -1;
@@ -306,6 +309,9 @@ void Receiver::runSearch() {
         if (s > bestScore) { bestScore = s; bestM = m; }
     }
     if (getenv("VIBE_DRM_DEBUG")) for (int m = 0; m < 4; ++m) fprintf(stderr, "[drm] search %c peak %.3f median %.3f r %d\n", 'A' + m, best[m].score, best[m].median, best[m].r);
+    if (bestM >= 0) { st_.searchPeak = float(best[bestM].score); st_.searchFloor = float(best[bestM].median); st_.searchMode = char('A' + bestM); }
+    else { st_.searchPeak = st_.searchFloor = 0; st_.searchMode = 0; }
+    ++st_.searchLooks;
     const bool ok = bestM >= 0 && best[bestM].score > 0.15 && bestScore > 0.10 && best[bestM].score > 3.0 * best[bestM].median;
     if (!ok) {
         // keep the last half: a signal that began mid-buffer gets a clean look next time

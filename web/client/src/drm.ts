@@ -24,6 +24,7 @@ export interface DrmState {
   so?: number; codeRateA?: number; sdcRate?: number; sdcMer?: number; delayMs?: number; dopplerHz?: number;
   sbr?: boolean; ps?: boolean; concealed?: number; underruns?: number; sdcOk?: number; sdcBad?: number; superFrames?: number;
   lockS?: number[]; reacq?: number; lostWhy?: string; lostAtS?: number; blankedPct?: number; iqGaps?: number;
+  srch?: { pk: number; fl: number; m: string; n: number; rs: number; why?: string };   // ★★ b104 the search while dark
   /** ★★ V12 (2026-10-29): this listener's zoom can retune the radio — an RTL with the IF filter on Auto, not range-locked
    *  (local_sdr_shim.cpp drmZoomMovesRadio). The SERVER says so; absent from an older server = no note. */
   zoomMovesRadio?: boolean;
@@ -168,6 +169,24 @@ export function drmSignalRows(s: DrmState | null): DrmSigRow[] {
                 tip: 'Times the lock was lost and searched for again since you chose DRM — fades, interference or a break in the signal.' });
   }
   if (!s || !s.locked) {
+    /* ★★ b104 THE SEARCH, SHOWN (Stuart 12-13: a strong station "dark for ages … then all the lights at once") — the
+     *  timing search's last look, so a long wait says what it is doing: how close the match is to the bar, how often a
+     *  pass was thrown away by a later test, and the pulse blanker (which cuts holes in the signal it is matching). */
+    const q = s?.srch;
+    if (q) {
+      const pass = q.pk > 0.15 && q.pk - q.fl > 0.10 && q.pk > 3 * q.fl;
+      rows.push({ h: 'SEARCH' });
+      rows.push({ k: 'Best match', v: `${q.pk.toFixed(2)} (needs 0.15) · mode ${q.m}`, tone: pass ? 'ok' : q.pk > 0.10 ? 'warn' : 'bad',
+                  tip: 'How strongly the signal repeats its own guard interval — the mark of DRM. 0.15 or more, standing well clear of the floor, and the search has found it.' });
+      rows.push({ k: 'Floor', v: q.fl.toFixed(2), tip: 'The same measure away from the peak: noise and other stations. The match must stand at least 3 times above it.' });
+      rows.push({ k: 'Looks', v: String(q.n), tip: 'Times the search has looked: one every 0.4 s, after the first 0.8 s of signal.' });
+      rows.push({ k: 'Found, then lost', v: q.rs ? `${q.rs} · last at the ${q.why === 'freq' ? 'frequency' : q.why === 'frame' ? 'frame' : q.why === 'fac' ? 'FAC' : q.why ?? '?'} test` : '0',
+                  tone: q.rs ? 'warn' : 'ok',
+                  tip: 'Times the search found the signal but a later test (frequency, frame or FAC) threw it away before the lock.' });
+    }
+    if (s && typeof s.blankedPct === 'number')
+      rows.push({ k: 'Pulse blanker', v: `${s.blankedPct.toFixed(s.blankedPct < 1 ? 2 : 1)} % blanked`, tone: s.blankedPct < 1 ? 'ok' : s.blankedPct < 5 ? 'warn' : 'bad',
+                  tip: 'Short bursts the receiver zeroes as clicks before the search. More than a few percent cuts holes in what it is trying to match.' });
     if (s && typeof s.dropped === 'number') rows.push({ k: 'IQ dropped', v: String(s.dropped), tone: s.dropped ? 'warn' : 'ok',
       tip: 'Blocks of radio samples the DRM receiver had to skip because the server fell behind. Should be 0.' });
     return rows;
