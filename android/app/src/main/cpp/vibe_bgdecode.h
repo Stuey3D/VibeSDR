@@ -2717,6 +2717,15 @@ private:
             std::string label;                   // "Northwood GYA 4610.0 kHz"
             int bins = 0, centreBin = 0; double rate = 0;
             std::vector<cf32> slice;
+            /* ★★★ 12-13 THE CANCELLER AND THE DECODER SEE ±6 kHz, NOT THE WHOLE SLICE (Stuart: Boston 6340 under a 40 Hz radar —
+             *  "the radar detector and compensation is not as effective as before"). The slice can go no narrower than 32 bins
+             *  (31 641 S/s on the RX888: kFaxMinBins), and on a crowded night that was still too wide — 5 min at Boston's dial
+             *  (02:58): at 48 kS/s the canceller engaged 0 s of 300, at 24 kS/s 189 s, at 16 kS/s 208 s, at 12 kS/s 258 s. So the
+             *  slice is decimated down to the first integer rate ≥ 12 kS/s (IqOutDecimator: a half-band, flat to ±5.4 kHz)
+             *  before the canceller, the control tap and the demodulator; `outRate` is that rate (= rate where no decimation). */
+            vibedsp::IqOutDecimator narrow;
+            double outRate = 0;
+            std::vector<cf32> narrowed;
             vibedsp::Channelizer::ExtractCtx ectx;
             std::unique_ptr<vibedsp::RxPipeline> rx;
             std::shared_ptr<DecoderHost> host;
@@ -2809,6 +2818,7 @@ private:
      *  is — its slice off the shared FFT, a USB demodulator at 48 kHz, a DecoderHost running "wefax" with the background
      *  options — but holding NO slot of its own (the VFO holds one for all) and keeping no joiner's replay (noReplay). Each
      *  chart goes to the gallery as its own item, titled by station and frequency, filed at that frequency's dial. */
+    static constexpr int kFaxNarrowRate = 12000;   ///< ★★★ 12-13 a WEFAX station's slice decimated to the first integer rate ≥ this (FaxSub::narrow)
     static constexpr int kFaxMinBins = 32;   ///< ★★★ 12-12 night a WEFAX slice's floor (was every slice's 64 — buildFax)
     void buildFax(Chan& c, int i) {
         for (double f : c.vfo.fax) {
@@ -2826,6 +2836,9 @@ private:
             sb->bins = std::min(b, p_.fftSize);
             sb->rate = p_.sampleRate * (double)sb->bins / (double)p_.fftSize;
             sb->slice.assign((size_t)sb->bins, cf32{0.0f, 0.0f});
+            sb->narrow.configure(sb->rate, kFaxNarrowRate);
+            sb->outRate = sb->narrow.outRate();
+            sb->narrowed.assign((size_t)sb->narrow.maxOut(sb->bins), cf32{0.0f, 0.0f});
             sb->rx.reset(new vibedsp::RxPipeline());
             vibedsp::RxPipeline::Callbacks cb{};
             cb.ctx = sb.get();
@@ -2833,7 +2846,7 @@ private:
             { const std::string lb = "background VFO " + std::to_string(i + 1) + " (" + sb->label + ")";
               sb->rx->setLogLabel([lb] { return lb; }); }
             sb->rx->setBackground(true);     // ★★★ beta92: the background rung, as every background VFO's
-            sb->rx->start(sb->rate, 1024, 10.0, 48000, cb);
+            sb->rx->start(sb->outRate, 1024, 10.0, 48000, cb);
             sb->rx->setRdsEnabled(false);
             DecoderHost::Env env;
             env.log = p_.log;
@@ -3298,7 +3311,7 @@ private:
                 if (!c->decoding) continue;
                 ctlGap_(*c);   // ★★★ b101 the zeros below are not in the control stream: it ends, and starts afresh after
                 if (c->rx && isPictureDecoder(c->vfo.dec)) bridgePicture(*c->rx, c->rate, gapN, c->gapCarry);
-                for (auto& sb : c->subs) if (sb->running) bridgePicture(*sb->rx, sb->rate, gapN, sb->gapCarry);
+                for (auto& sb : c->subs) if (sb->running) bridgePicture(*sb->rx, sb->outRate, gapN, sb->gapCarry);
             }
             st.mark(Stall::kBridge);
             // ★ V12 beta 4: what this thread costs, on its OWN clock — the shared FFT, and each VFO's cut + demodulator.
@@ -3413,16 +3426,22 @@ private:
                 // ★ V12: each ticked WEFAX frequency inside the window — its own cut and demodulator, as a VFO's
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
-                    const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
-                    if (got > 0 && faxSliceTapForTest) faxSliceTapForTest(sb->label, sb->slice.data(), got, sb->rate);
+                    const int whole = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
+                    // ★★★ 12-13 narrowed to ±6 kHz first (FaxSub::narrow): the canceller, control tap and demodulator all at outRate
+                    cf32* xs = sb->slice.data(); int got = whole;
+                    if (whole > 0 && sb->narrow.decim() > 1) {
+                        if ((int)sb->narrowed.size() < sb->narrow.maxOut(whole)) sb->narrowed.resize((size_t)sb->narrow.maxOut(whole));
+                        got = sb->narrow.process(sb->slice.data(), whole, sb->narrowed.data()); xs = sb->narrowed.data();
+                    }
+                    if (got > 0 && faxSliceTapForTest) faxSliceTapForTest(sb->label, xs, got, sb->outRate);
                     if (got > 0) { const double at = sb->dialHz - p_.centreHz - p_.hwOffsetHz - sb->centreBin * binHz;
-                                   const bool took = radarStep_(sb->radar, sb->slice.data(), got, sb->rate, radarHold, sb->label, "wefax", at, false,
+                                   const bool took = radarStep_(sb->radar, xs, got, sb->outRate, radarHold, sb->label, "wefax", at, false,
                                                                 DecoderHost::ctlOffForTest().load() ? nullptr : sb->ctl.rawFor(got));
-                                   sb->ctl.block(took, got, sb->rate, at, false);
+                                   sb->ctl.block(took, got, sb->outRate, at, false);
                                    if (sb->host) sb->host->cleanupToTap(sb->radar.engaged() ? 1 : 0); }
                     auto* rx = sb->rx.get(); auto* sbp = sb.get();
                     rx->setFeedUtc(utc);   // ★★★ b101-bg-stall the capture time rides with the samples (faxAudioCb)
-                    feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx, sbp](const cf32* x, int n) { sbp->ctl.flush(sbp->host.get()); rx->feed(x, n); });
+                    feedBatched(sb->acc, xs, got, sb->outRate, [rx, sbp](const cf32* x, int n) { sbp->ctl.flush(sbp->host.get()); rx->feed(x, n); });
                 }
             }
             else if (c->hfdlIq) {

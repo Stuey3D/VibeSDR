@@ -514,7 +514,8 @@ static void sliceClean() {
     r.stop();
     std::vector<cf> x; { std::lock_guard<std::mutex> g(m); x.assign(got.end() - (long)want, got.end()); }   // past the start-up
     // ★★★ 12-12 night: 32 bins (31 640.6 S/s, 24 a block) — the 64-bin floor gave 63 281 and hid Boston's radar (16 bins: block rate −55 dBc)
-    ok(std::fabs(rate - 31640.625) < 0.01 && blk == 24, "the slice: " + f3(rate) + " S/s, " + std::to_string(blk) + " samples a block (the live geometry)");
+    // ★★★ 12-13 …and the tap is what the CANCELLER sees: the slice halved to 15 820.3 S/s (FaxSub::narrow), 12 a block
+    ok(std::fabs(rate - 15820.3125) < 0.01 && blk == 12, "the canceller's input: " + f3(rate) + " S/s, " + std::to_string(blk) + " samples a block (the 31.6 kS/s slice, halved)");
     // a 4-term Blackman–Harris spectrum (sidelobes −92 dB): the carrier, and the worst line at k·9.375 Hz / the block rate
     const size_t N = want;
     std::vector<vibedsp::cf32> in(N), out(N);
@@ -827,9 +828,48 @@ static int run(const char* file, const std::string& outDir, bool on) {
     DecoderHost::radarOffForTest().store(false);
     return 0;
 }
+// ★★★ 12-13 --bgst FILE FFT: a WEFAX STATIONS VFO (the background station list) on a 48 kS/s dial-at-DC capture — tonight's
+//     Boston (boston_dial6338600_48000_20261213-0258.cu8) — through the real BgRunner. FFT sets the slice: 32 → the whole 48 kS/s
+//     as the slice (narrowed to 12 kS/s), 64 → 24 kS/s (→ 12). Prints the radar canceller's engage / release lines and the
+//     seconds it was engaged (the slice tap: what the canceller saw, and at what rate).
+static int stations(const char* file, int fft) {
+    FILE* f = std::fopen(file, "rb");
+    if (!f) { std::printf("   not run — %s is not here\n", file); return 3; }
+    double rate = 0, tNow = 0, onAt = -1, onSec = 0; int blk = 0; size_t fed = 0;
+    gallery::Store store; char tdir[256]; std::snprintf(tdir, sizeof tdir, "%s/pc-bgst-XXXXXX", std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp");
+    store.setDir(mkdtemp(tdir) ? tdir : "/tmp");
+    FileSlots slots("", [] { return 4; });
+    std::mutex lm;
+    bg::BgRunner r; bg::BgRunner::Params p;
+    p.sampleRate = 48000; p.centreHz = 6338600; p.fftSize = fft; p.slots = &slots; p.store = &store;
+    p.profile.centreHz = p.centreHz;
+    bg::Vfo v; v.hz = 0; v.mode = "usb"; v.dec = "wefax-stations"; v.fax = { 6340500 };
+    p.profile.vfos = { v };
+    p.log = [&](const std::string& t) { std::lock_guard<std::mutex> g(lm);
+        if (t.find("radar") != std::string::npos || t.find("nterference") != std::string::npos) std::printf("     [bgst %6.1f s] %s\n", tNow, t.c_str());
+        if (t.find("engaged on") != std::string::npos && onAt < 0) onAt = tNow;
+        if (t.find("released on") != std::string::npos && onAt >= 0) { onSec += tNow - onAt; onAt = -1; } };
+    r.faxSliceTapForTest = [&](const std::string&, const vibedsp::cf32*, int n, double rt) { std::lock_guard<std::mutex> g(lm); rate = rt; blk = n; fed += (size_t)n; tNow = fed / rt; };
+    r.start(p);
+    std::vector<unsigned char> raw(16384 * 2); std::vector<vibedsp::cf32> z(16384);
+    size_t r0;
+    while ((r0 = std::fread(raw.data(), 2, 16384, f)) > 0) {
+        for (size_t i = 0; i < r0; ++i) z[i] = vibedsp::cf32((raw[2 * i] - 127.5f) / 128.0f, (raw[2 * i + 1] - 127.5f) / 128.0f);
+        while (r.queuedForTest() > 48000) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        r.feedIq(z.data(), (int)r0);
+    }
+    std::fclose(f);
+    while (r.queuedForTest() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    r.stop();
+    if (onAt >= 0) onSec += tNow - onAt;
+    std::printf("   bgst fft %d: the canceller saw %.1f S/s, %d a block, %.0f s — ENGAGED %.0f s\n", fft, rate, blk, tNow, onSec);
+    return 0;
+}
 } // namespace bgcap
 
 int main(int argc, char** argv) {
+    if (argc >= 4 && std::strcmp(argv[1], "--bgst") == 0) return bgcap::stations(argv[2], std::atoi(argv[3]));
     if (argc >= 4 && std::strcmp(argv[1], "--bg") == 0) {
         int rc = bgcap::run(argv[2], argv[3], false); if (rc) return rc;
         return bgcap::run(argv[2], argv[3], true);
