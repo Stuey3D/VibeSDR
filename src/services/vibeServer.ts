@@ -317,6 +317,10 @@ export type VibeServerConfig = {
    *  user leaves" in minutes (0 Instant, 1, 5, 10, 15, 30, 60; default 5). */
   icomAutoOff?: boolean;
   icomOffDelayMin?: number;
+  /** ★★ b104 A TEF6686's own (VibeTef.prepareStart): FM de-emphasis 50 | 75 | 0 µs (unset = the phone's region: 75 in
+   *  the Americas and South Korea) and the RF AGC threshold 0–3 (-1 = leave the receiver's own). Read only for a TEF. */
+  tefDeemph?: number;
+  tefAgc?: number;
   /** Manual direct sampling: 0 off, 1 I branch, 2 Q branch. */
   directSampling?: number;
   /** ★ Switch direct sampling on by itself below `directSamplingBelowHz` — the owner's choice, and
@@ -548,6 +552,9 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     icomPowerOn: cfg.icomPowerOn ?? false,
     icomAutoOff: cfg.icomAutoOff ?? true,
     icomOffDelayMin: cfg.icomOffDelayMin ?? 5,
+    // ★★ b104 a TEF's two — no de-emphasis stored = VibeTef picks the phone's region's, so it is sent only when chosen
+    ...(cfg.tefDeemph === 50 || cfg.tefDeemph === 75 || cfg.tefDeemph === 0 ? { tefDeemph: cfg.tefDeemph } : {}),
+    tefAgc: cfg.tefAgc != null && cfg.tefAgc >= 0 && cfg.tefAgc <= 3 ? cfg.tefAgc : -1,
     // ★★ beta88: for the remote page only (see the type) — VibeServerBoot ignores them.
     radioUse: cfg.radioUse === 'locked' ? 'locked' : 'single',
     ...(cfg.serverLocation ? { serverLocation: cfg.serverLocation } : {}),

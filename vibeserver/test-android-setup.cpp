@@ -292,6 +292,14 @@ int main(int argc, char** argv) {
         ok(icom.count("icomBaud") && icom.count("icomOffDelayMin") && !icom.count("rate") && !icom.count("nbWide") && !icom.count("vfoB")
            && !icom.count("bgOn") && !icom.count("fmDeemph") && !icom.count("modeLocked") && !icom.count("biasT") && !icom.count("gainMax"),
            "Icom: its own settings; no capture width, blanker, VFO B, background decoding, FM defaults, locked range, bias-T or gain rules");
+        {   // ★★ b104 a TEF6686 (VibeTef.kt): an audio radio like an Icom — its own two, none of the IQ radios' rows, no Icom's
+            auto tef = sup(D_TEF);
+            ok(tef.count("tefDeemph") && tef.count("tefAgc") && tef.count("name") && tef.count("users")
+               && !tef.count("rate") && !tef.count("nbWide") && !tef.count("vfoB") && !tef.count("bgOn") && !tef.count("modeLocked")
+               && !tef.count("gainMax") && !tef.count("biasT") && !tef.count("icomBaud") && !tef.count("fmDeemph"),
+               "TEF: its de-emphasis and AGC; no capture width, blanker, VFO B, background decoding, locked range, gain, bias-T, Icom or FM-defaults rows");
+            ok(!rtl.count("tefDeemph") && !icom.count("tefAgc"), "…and no other radio is offered a TEF's");
+        }
         ok(!sup(D_RTL, true).count("rawIqOn") && sup(D_RTL, true).count("dabScanLabels") && !rtl.count("dabScanLabels"), "Lite: no raw IQ out; the DAB label scan only on Lite");
         ok(!sup(D_RTL, false, true).count("batteryPauseAt") && rtl.count("batteryPauseAt"), "a television: no battery pause");
         ok(!sup(D_RTL, false, false, false).count("dirList") && rtl.count("dirList"), "no tunnel binary: no public listing");
@@ -319,6 +327,16 @@ int main(int argc, char** argv) {
         ok(settingsPatch(R"({"radios":[{"rate":2048000,"rateLock":true,"nbWide":0,"mode":"locked","icomBaud":20000}]})", icomRaw, patch, restart, err), "accepted");
         pj = parsed(patch);
         ok(!pj.get("lockedRate") && !pj.get("nbWide") && !pj.get("radioUse") && pj.get("icomBaud")->n == 19200, "Icom: no capture, blanker or locked range; the baud snaps to one the radio offers", patch);
+        {   // ★★ b104 a TEF: its two are taken (de-emphasis snapped to 0/50/75, AGC clamped to -1..3), nothing IQ-shaped is
+            const std::string tefRaw = rawFor(fullSettings(""), "tef", "");
+            ok(settingsPatch(R"({"radios":[{"rate":2048000,"nbWide":0,"mode":"locked","tefDeemph":74,"tefAgc":9,"icomBaud":9600}]})", tefRaw, patch, restart, err), "accepted");
+            pj = parsed(patch);
+            ok(!pj.get("lockedRate") && !pj.get("nbWide") && !pj.get("radioUse") && !pj.get("icomBaud")
+               && pj.get("tefDeemph") && pj.get("tefDeemph")->n == 75 && pj.get("tefAgc") && pj.get("tefAgc")->n == 3,
+               "TEF: de-emphasis snaps to 75, AGC clamps to 3; no capture, blanker, locked range or Icom keys", patch);
+            ok(settingsPatch(R"({"radios":[{"tefDeemph":75}]})", rtlRaw, patch, restart, err) && !parsed(patch).get("tefDeemph"),
+               "…and an RTL's save never carries a TEF's");
+        }
         ok(settingsPatch(R"({"dirList":true,"dirName":"x"})", rawFor(fullSettings(""), "rtl", "\"tunnelSupported\":false"), patch, restart, err)
            && !parsed(patch).get("publicListed") && !parsed(patch).get("publicName"), "no tunnel binary: the listing is not touched");
         ok(settingsPatch(R"({"batteryPauseAt":30})", rawFor(fullSettings(""), "rtl", "\"tv\":true"), patch, restart, err)
@@ -478,6 +496,7 @@ int main(int argc, char** argv) {
             {"convLo","r:converterOffsetHz"},{"convDown","r:converterOffsetHz"},{"convHi","r:converterInputHiHz"},{"androidConvInLo","r:converterInputLoHz"},
             {"icomBaud","r:icomBaud"},{"icomCiv","r:icomCiv"},{"icomScopeSpeed","r:icomScopeSpeed"},{"icomTuneLock","r:icomTuneLock"},
             {"icomPowerOn","r:icomPowerOn"},{"icomAutoOff","r:icomAutoOff"},{"icomOffDelayMin","r:icomOffDelayMin"},
+            {"tefDeemph","r:tefDeemph"},{"tefAgc","r:tefAgc"},   // ★★ b104 a TEF6686's two
             {"bgOn","r:bgDecode"},{"bgWait","r:bgDecode"},{"bgKeepInRange","r:bgDecode"},{"bgProfiles","r:bgDecode"},
             // ★★★ b101 Decode everything in range — inside bgDecode (everything / skip / famCentre / famRate / lockedWait)
             {"bgEverything","r:bgDecode"},{"bgFamCentre","r:bgDecode"},{"bgFamRate","r:bgDecode"},{"bgFamList","r:bgDecode"},

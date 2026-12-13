@@ -69,28 +69,28 @@ has(servable, 'receive only', 'and says receive only');
 ok((S.match(/SERVABLE_RADIOS/g) || []).length >= 3, 'said where no radio is found AND where a Start fails');
 
 // ── the Icom branch comes first, and the IQ cards are behind it ──
-ok(S.indexOf('const isIcom = icomHere !== ') > 0 && S.indexOf('const isIcom = icomHere !== ') < S.indexOf('const hasHwSetup = !isAhf && !isIcom;'),
+ok(S.indexOf('const isIcom = icomHere !== ') > 0 && S.indexOf('const isIcom = icomHere !== ') < S.indexOf('const hasHwSetup = !isAhf && !isAudio;'),
    'isIcom is decided before the hardware cards (else means dongle)');
-has(S, 'const hasHwSetup = !isAhf && !isIcom;', 'no converter / hardware cards (and so no bias-T) for an Icom');
-has(S, "const radioUseEff: 'single' | 'locked' = isIcom ? 'single' : radioUse;", 'no locked centre for an Icom');
-has(S, "const protoEff: Proto = isIcom ? 'vibeserver' : proto;", 'VibeServer only (no RTL-TCP) for an Icom');
-has(S, "{isIcom ? (\n          <Text", 'the RTL-TCP card is replaced by a sentence for an Icom');
-has(S, 'const secBody_howUsed = (advanced && !isIcom) ? (<>', 'HOW WILL IT BE USED hidden');   // ★ beta96 b96-setupux: each section's body keeps its condition
-has(S, 'const secBody_fps = (!isIcom) ? (<>', 'WATERFALL RATE hidden');
-has(S, 'const secBody_landing = (!isIcom) ? (<>', 'WHERE LISTENERS START hidden');
-has(S, "!!radio && radio.driver !== 'airspyhf' && !isIcom && dabBlocks.length > 0", 'no DAB landing');
-has(S, '{isIcom ? icomSetupBlock : isRtl ? (<>', 'the Icom card in place of the gain / VibeAGC / IF filter / DS / ppm block');
-has(S, "{radioUseEff !== 'locked' && !isIcom && rateBlock}", 'CAPTURE WIDTH hidden');
-has(S, 'const secBody_zoom = (advanced && !isIcom) ? (<>', 'ZOOM DETAIL hidden');
-has(S, "const secBody_rawIq = (!isLite && !isIcom && capsAllowSetting(radioCapsNow, 'rawIq')) ? (<>", 'RAW IQ OUT hidden');
+has(S, 'const hasHwSetup = !isAhf && !isAudio;', 'no converter / hardware cards (and so no bias-T) for an Icom');
+has(S, "const radioUseEff: 'single' | 'locked' = isAudio ? 'single' : radioUse;", 'no locked centre for an Icom');
+has(S, "const protoEff: Proto = isAudio ? 'vibeserver' : proto;", 'VibeServer only (no RTL-TCP) for an Icom');
+has(S, "{isAudio ? (\n          <Text", 'the RTL-TCP card is replaced by a sentence for an Icom');
+has(S, 'const secBody_howUsed = (advanced && !isAudio) ? (<>', 'HOW WILL IT BE USED hidden');   // ★ beta96 b96-setupux: each section's body keeps its condition
+has(S, 'const secBody_fps = (!isAudio) ? (<>', 'WATERFALL RATE hidden');
+has(S, 'const secBody_landing = (!isAudio) ? (<>', 'WHERE LISTENERS START hidden');
+has(S, "!!radio && radio.driver !== 'airspyhf' && !isAudio && dabBlocks.length > 0", 'no DAB landing');
+has(S, '{isIcom ? icomSetupBlock : isTef ? tefSetupBlock : isRtl ? (<>', 'the Icom card in place of the gain / VibeAGC / IF filter / DS / ppm block');
+has(S, "{radioUseEff !== 'locked' && !isAudio && rateBlock}", 'CAPTURE WIDTH hidden');
+has(S, 'const secBody_zoom = (advanced && !isAudio) ? (<>', 'ZOOM DETAIL hidden');
+has(S, "const secBody_rawIq = (!isLite && !isAudio && capsAllowSetting(radioCapsNow, 'rawIq')) ? (<>", 'RAW IQ OUT hidden');
 // ★★ V12 2026-11-05 (vibe_radio_caps.h): VFO A/B and the impulse blanker too — "people will think that they are setting up a standard USB port"
-has(S, "{!isIcom && capsAllowSetting(radioCapsNow, 'vfoB') && (", 'VFO A/B hidden');
-has(S, "const secBody_nb = (!isIcom && capsAllowSetting(radioCapsNow, 'nbWide')) ? (<>", 'IMPULSE NOISE BLANKER hidden');   // b100 regroup: its own section body
-has(S, "const secBody_ceilings = (advanced && radioUseEff === 'single' && !isIcom) ? (<>", 'PER-BAND CEILINGS hidden');
-has(S, '{!isIcom && <Row C={C} F={F} k="SAMPLE RATE"', 'no sample-rate row while serving an Icom');
+has(S, "{!isAudio && capsAllowSetting(radioCapsNow, 'vfoB') && (", 'VFO A/B hidden');
+has(S, "const secBody_nb = (!isAudio && capsAllowSetting(radioCapsNow, 'nbWide')) ? (<>", 'IMPULSE NOISE BLANKER hidden');   // b100 regroup: its own section body
+has(S, "const secBody_ceilings = (advanced && radioUseEff === 'single' && !isAudio) ? (<>", 'PER-BAND CEILINGS hidden');
+has(S, '{!isAudio && <Row C={C} F={F} k="SAMPLE RATE"', 'no sample-rate row while serving an Icom');
 // ★ e95282d89 (modes and decoders as a tree): the switches are modeTree() — BLOCKABLE plus the spots modes — filtered the same way.
 // ★★ V12 2026-11-05: and then by the engine's own caps (vibe_radio_caps.h — the Setup page's answer) for EVERY radio
-has(S, 'full.filter((m) => !(isIcom && ICOM_NEVER_MODES.includes(m.id))).filter((m) => modeCapShown(full, m))', 'no WFM / DAB / Adv RDS block chips; caps filter every radio');
+has(S, 'full.filter((m) => !(isIcom && ICOM_NEVER_MODES.includes(m.id)) && !(isTef && TEF_NEVER_MODES.includes(m.id))).filter((m) => modeCapShown(full, m))', 'no WFM / DAB / Adv RDS block chips; caps filter every radio');
 has(S, "getRadioCapsFor(drv, String(radio?.model ?? '')", 'the caps come from the engine (vibe_radio_caps.h), not a table of the screen\'s own');
 
 // ── what IS drawn ──

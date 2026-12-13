@@ -2541,6 +2541,9 @@ static std::string g_beastHost; static int g_beastPort = 0;
 // ★ Android: the owner's Icom settings for the next start(fd…) of an Icom — see LocalSdrShim::setIcomNext.
 static std::mutex g_icomNextMtx;
 static LocalSdrShim::IcomStart g_icomNext;
+// ★★ Android: the owner's TEF settings for the next start(fd…) of a TEF's serial chip — see LocalSdrShim::setTefNext.
+static std::mutex g_tefNextMtx;
+static LocalSdrShim::TefStart g_tefNext;
 static bool vsSharedDial() { return (g_vsLockedCentre.load() <= 0.0 || vsAudioRadio()) && g_vsMaxUsers.load() > 1; }
 
 // Station list (EiBi + anything else the app has) served at GET /stations for the
@@ -56376,6 +56379,30 @@ int LocalSdrShim::start(int fd, int vid, int pid,
         (void)fd; (void)pid;
         return startSdrplay(0, centerFreq, sampleRate, gainTenthDb, fftSize, fftRate, mode, err);
     }
+    /* ★★ AND A TEF6686 (b104): the ESP32's USB serial chip — CH340/CH341, CH9102 or the ESP32's own USB (isTefSerialId).
+     *  startTef, exactly as on Linux, with the descriptor wrapped by libusb ("serialfd:", DTR/RTS held low — an ESP32
+     *  resets on them) and the line-in pushed from the app's AudioRecord ("push", stereo). The fd is DUPPED and
+     *  BORROWED: TefSource reconnects on it every 3 s while the receiver is silent, and closes it at stop (closeFd). */
+    if (isTefSerialId(vid, pid)) {
+#if VIBE_HAVE_TEF && defined(__ANDROID__)
+        const int d = ::dup(fd);
+        if (d < 0) { err = "could not duplicate the TEF's USB descriptor"; return -1; }
+        TefStart o;
+        { std::lock_guard<std::mutex> lk(g_tefNextMtx); o = g_tefNext; }
+        o.port = "serialfd:" + std::to_string(d);
+        o.audio = "push";
+        o.input.clear(); o.mixer.clear();   // ★ no ALSA mixer on a phone: Android's own input, at its own level
+        o.freqHint = centerFreq;
+        o.closeFd = d;
+        (void)sampleRate; (void)gainTenthDb; (void)fftSize; (void)fftRate; (void)mode;
+        const int r = startTef(o, err);
+        return r;
+#else
+        (void)fd;
+        err = "this build has no TEF6686 support";
+        return -1;
+#endif
+    }
     /* ★★★ AND AN ICOM (plan Phase 4, 2026-10-22) — the radio's own CP210x (0x10c4:0xea60/0xea70) or a native-USB Icom
      *     (VID 0x0c26). RECEIVE ONLY, exactly as on Linux: startIcom, with the descriptor wrapped by libusb ("fd:") and
      *     the audio pushed in from the app's AudioRecord ("push"). The app only sends a CP210x here after its USB serial
@@ -61385,6 +61412,20 @@ void LocalSdrShim::setIcomNext(const IcomStart& o) {
     std::lock_guard<std::mutex> lk(g_icomNextMtx);
     g_icomNext = o;
 }
+void LocalSdrShim::setTefNext(const TefStart& o) {
+    std::lock_guard<std::mutex> lk(g_tefNextMtx);
+    g_tefNext = o;
+}
+bool LocalSdrShim::isTefSerialId(int vid, int pid) {
+    return (vid == 0x1a86 && (pid == 0x7523 || pid == 0x5523 || pid == 0x55d4))   // WCH CH340 / CH341 / CH9102
+        || vid == 0x303a;                                                            // Espressif: an ESP32-S2/S3's own USB
+}
+std::string LocalSdrShim::tefFactsJson() const {
+    if (!p || !p->useTef()) return "";
+    const std::string c = radioCapsJsonCore();
+    static const std::string k = ",\"radio\":";
+    return c.rfind(k, 0) == 0 ? c.substr(k.size()) : std::string();
+}
 std::string LocalSdrShim::icomFactsJson() const {
     if (!p || !p->useIcom()) return "";
     const std::string c = radioCapsJsonCore();
@@ -61503,6 +61544,7 @@ int LocalSdrShim::startTef(const TefStart& o, std::string& err) {
     for (const auto& r : tef::kRanges) g_icomRanges.push_back({ (double)r.lo * 1000.0, (double)r.hi * 1000.0 });
     tef::TefConfig c;
     c.port = o.port; c.audio = o.audio; c.baud = o.baud; c.deemphUs = o.deemphUs; c.agc = o.agc; c.input = o.input; c.mixer = o.mixer;
+    c.closeFd = o.closeFd;   // ★★ Android's borrowed USB descriptor: TefSource owns it from here, success or failure
     c.startKhz = tef::khzTunable(startKhz) ? startKhz : 0;
     if (c.startKhz) { const double f = (double)c.startKhz * 1000.0; impl->audioFreq.store(f); impl->rtlCenter.store(f); impl->viewCenter.store(f); }
     else { impl->audioFreq.store(96.1e6); impl->rtlCenter.store(96.1e6); impl->viewCenter.store(96.1e6); }

@@ -30,6 +30,10 @@ constexpr uint16_t kSilabsVid = 0x10c4;
 constexpr uint16_t kCp2102Pid = 0xea60;   // CP2102/CP2109 — the IC-7300's
 constexpr uint16_t kCp2105Pid = 0xea70;   // dual CP2105 — some later Icoms [unverified]
 constexpr uint16_t kIcomVid   = 0x0c26;   // native-USB Icoms [unverified per model]
+// ★★ A TEF6686's ESP32 ("serialfd:", Android only): the WCH CH340/CH341 most boards carry. The CH9102 (1a86:55d4) and an
+//    ESP32-S3's own USB (303a:…) are CDC-ACM and take the CDC path.
+constexpr uint16_t kWchVid    = 0x1a86;
+inline bool isCh34x(uint16_t vid, uint16_t pid) { return vid == kWchVid && (pid == 0x7523 || pid == 0x5523); }
 
 #if VIBE_ICOM_LIBUSB
 std::string portPath(libusb_device* d) {
@@ -63,15 +67,20 @@ std::string readSerial(libusb_device* d, const libusb_device_descriptor& dd) {
 #if VIBE_ICOM_LIBUSB
 class UsbTransport final : public CivTransport {
 public:
-    UsbTransport(std::string spec, int baud, int fd = -1) : spec_(std::move(spec)), baud_(baud), ownFd_(fd) {}
+    UsbTransport(std::string spec, int baud, int fd = -1) : spec_(std::move(spec)), baud_(baud), ownFd_(fd) {
+        /* ★★ "serialfd:<n>" — A TEF6686's USB serial on Android (tef_source.h). Any USB serial chip, not only an Icom's,
+         *    and the descriptor is BORROWED: TefSource opens a fresh transport on every reconnect (every 3 s while the
+         *    receiver is silent), so the fd must outlive each one — TefSource::close() closes it (TefConfig::closeFd). */
+        if (spec_.rfind("serialfd:", 0) == 0) { anySerial_ = true; borrowFd_ = true; }
+    }
     ~UsbTransport() override {
         close();
-        if (ownFd_ >= 0) ::close(ownFd_);
+        if (ownFd_ >= 0 && !borrowFd_) ::close(ownFd_);
         if (const int p = pendingFd_.exchange(-1); p >= 0) ::close(p);
     }
 
     bool open(std::string& err) override {
-        if (spec_.rfind("fd:", 0) == 0) return openFd(err);
+        if (spec_.rfind("fd:", 0) == 0 || anySerial_) return openFd(err);
         if (libusb_init(&ctx_) != 0) { err = "libusb could not start"; ctx_ = nullptr; return false; }
         libusb_device** list = nullptr;
         const ssize_t n = libusb_get_device_list(ctx_, &list);
@@ -122,6 +131,7 @@ public:
         if (libusb_get_device_descriptor(libusb_get_device(h_), &dd) != 0) { err = "the radio's USB descriptor could not be read"; close(); return false; }
         const bool cp = dd.idVendor == kSilabsVid && (dd.idProduct == kCp2102Pid || dd.idProduct == kCp2105Pid);
         const bool acm = dd.idVendor == kIcomVid;
+        if (anySerial_) return openAnySerial(dd, cp, err);
         if (!cp && !acm) { err = "that USB device is not an Icom radio's CI-V port"; close(); return false; }
         if (cp) {
             // ★★ THE SECOND LOOK at the serial, BEFORE anything is claimed or written — a string-descriptor read is a
@@ -139,12 +149,31 @@ public:
         return claimAndSetup(err);
     }
 
+    /** ★★ "serialfd:" — a TEF6686's serial port: a CH340/CH341 by its vendor requests, a CP210x (never one whose serial names
+     *  an Icom: that is a transceiver's CI-V port, and this path does not do the Icom's allow-listing), anything else as
+     *  CDC-ACM (a CH9102, an ESP32-S3's own USB) — refused if it has no CDC data interface. DTR and RTS are held low on
+     *  every chip, as for an Icom: an ESP32's auto-reset circuit is wired to them. */
+    bool openAnySerial(const libusb_device_descriptor& dd, bool cp, std::string& err) {
+        ch34x_ = isCh34x(dd.idVendor, dd.idProduct);
+        if (cp) {
+            unsigned char sn[128] = {0};
+            const int n = dd.iSerialNumber ? libusb_get_string_descriptor_ascii(h_, dd.iSerialNumber, sn, sizeof sn - 1) : 0;
+            if (n > 0 && modelBySerial(std::string((const char*)sn, (size_t)n).c_str())) {
+                err = "that USB serial port is an Icom radio's, not a TEF6686 receiver's \xe2\x80\x94 it was not touched";
+                close(); return false;
+            }
+        }
+        cdc_ = !ch34x_ && !cp;
+        path_ = "fd";
+        return claimAndSetup(err);
+    }
+
     bool offerFd(int fd) override {
         if (spec_.rfind("fd:", 0) != 0) return false;
         if (const int old = pendingFd_.exchange(fd); old >= 0) ::close(old);
         return true;
     }
-    bool wantsFd() const override { return spec_.rfind("fd:", 0) == 0 && pendingFd_.load() < 0 && !live_.load(); }
+    bool wantsFd() const override { return spec_.rfind("fd:", 0) == 0 && pendingFd_.load() < 0 && !live_.load(); }   // ★ never "serialfd:"
 
     bool claimAndSetup(std::string& err) {
         if (!findEndpoints(err)) { close(); return false; }
@@ -162,7 +191,7 @@ public:
             }
             claimed_[i] = true;
         }
-        if (!(cdc_ ? setupCdc(err) : setupCp210x(err))) { close(); return false; }
+        if (!(cdc_ ? setupCdc(err) : ch34x_ ? setupCh34x(err) : setupCp210x(err))) { close(); return false; }
         live_.store(true);
         return true;
     }
@@ -174,8 +203,9 @@ public:
             drain(kCloseDrainMs);
             // ★ Lines low on the way out too, then the UART off: nothing is left asserted for whoever
             //   opens it next (the kernel driver re-binds on release).
-            if (!cdc_) { mhsLow(); vendor(0x00, 0x0000, nullptr, 0); }
-            else       { ctrlLines0(); }
+            if (ch34x_)     { ch34xLinesLow(); }
+            else if (!cdc_) { mhsLow(); vendor(0x00, 0x0000, nullptr, 0); }
+            else            { ctrlLines0(); }
             for (int i = nIfc_ - 1; i >= 0; i--) if (claimed_[i]) { libusb_release_interface(h_, ifc_[i]); claimed_[i] = false; }
             libusb_close(h_); h_ = nullptr;
             nIfc_ = 0;   // ★ see findEndpoints: the next open lists its interfaces afresh
@@ -213,9 +243,9 @@ public:
         if (!h_ || maxMs <= 0) return;
         using clk = std::chrono::steady_clock;
         const auto deadline = clk::now() + std::chrono::milliseconds(maxMs);
-        const auto lineEnd = txEnd_ + (cdc_ ? std::chrono::milliseconds(20) : std::chrono::milliseconds(0));
+        const auto lineEnd = txEnd_ + (cdc_ || ch34x_ ? std::chrono::milliseconds(20) : std::chrono::milliseconds(0));
         std::this_thread::sleep_until(lineEnd < deadline ? lineEnd : deadline);
-        if (!cdc_) {
+        if (!cdc_ && !ch34x_) {   // ★ GET_COMM_STATUS is a CP210x request
             for (;;) {
                 unsigned char st[19] = {0};   // AN571 SERIAL_STATUS: errors, hold reasons, in-queue, OUT-QUEUE, …
                 const int r = libusb_control_transfer(h_, 0xC1, 0x10 /*GET_COMM_STATUS*/, 0, (uint16_t)ifc_[0], st, sizeof st, 100);
@@ -228,7 +258,7 @@ public:
         const auto tail = clk::now() + lineTime(1) + std::chrono::milliseconds(1);
         std::this_thread::sleep_until(tail < deadline ? tail : deadline);
     }
-    const char* kind() const override { return cdc_ ? "cdc-acm" : "cp210x"; }
+    const char* kind() const override { return cdc_ ? "cdc-acm" : ch34x_ ? "ch34x" : "cp210x"; }
     bool linesHeldLow() const override { return true; }
     const std::string& path() const { return path_; }
 
@@ -238,9 +268,12 @@ private:
     int ownFd_ = -1;                        ///< "fd:" only — ours (a dup); libusb_close never closes a wrapped fd
     std::atomic<int> pendingFd_{-1};        ///< "fd:" only — a fresh descriptor waiting for the next open()
     std::atomic<bool> live_{false};         ///< claimed and set up — read from other threads by wantsFd()
+    bool anySerial_ = false;                ///< "serialfd:" — a TEF6686's serial (any chip), see openAnySerial
+    bool borrowFd_ = false;                 ///< "serialfd:" — the fd is NOT ours to close (TefConfig::closeFd)
     libusb_context* ctx_ = nullptr;
     libusb_device_handle* h_ = nullptr;
     bool cdc_ = false;
+    bool ch34x_ = false;                    ///< a WCH CH340/CH341 ("serialfd:" only)
     int ifc_[2] = {0, 0}; bool claimed_[2] = {false, false}; int nIfc_ = 0;
     int ctrlIfc_ = 0;
     unsigned char epIn_ = 0x81, epOut_ = 0x01;
@@ -302,6 +335,30 @@ private:
         okAll &= mhsLow();
         vendor(0x12 /*PURGE*/, 0x000F, nullptr, 0);
         if (!okAll) err = "the radio's USB serial chip refused its settings";
+        return okAll;
+    }
+    // ★★ WCH CH340/CH341 vendor requests (bmRequestType 0x40 out / 0xC0 in) — the sequence of Linux's ch341.c and
+    //    usb-serial-for-android's CH34xSerialDriver, the driver most Android serial apps run on these chips.
+    int ch34x(uint8_t req, uint16_t value, uint16_t index) { return libusb_control_transfer(h_, 0x40, req, value, index, nullptr, 0, 500); }
+    /** ★★★ DTR AND RTS OFF: MODEM_CTRL (0xA4) takes the lines INVERTED, so all-ones = both deasserted (ch341_set_handshake). */
+    bool ch34xLinesLow() { return ch34x(0xA4, 0xFFFF, 0) >= 0; }
+    bool setupCh34x(std::string& err) {
+        unsigned char ver[2] = {0, 0};
+        libusb_control_transfer(h_, 0xC0, 0x5F /*READ_VERSION*/, 0, 0, ver, 2, 500);   // ★ as both drivers do first
+        bool okAll = ch34xLinesLow();
+        okAll &= ch34x(0xA1 /*SERIAL_INIT*/, 0, 0) >= 0;
+        okAll &= ch34xLinesLow();
+        // baud: factor = 1532620800 / baud, scaled down by 8 per prescaler step; bit 7 = send at once (no 32-byte wait)
+        long factor = 1532620800L / (baud_ > 0 ? baud_ : 115200);
+        int divisor = 3;
+        while (factor > 0xfff0 && divisor > 0) { factor >>= 3; divisor--; }
+        if (factor > 0xfff0) { err = "the TEF's USB serial chip cannot run at that baud rate"; return false; }
+        factor = 0x10000 - factor;
+        okAll &= ch34x(0x9A /*WRITE_REG*/, 0x1312, (uint16_t)((factor & 0xff00) | divisor | 0x80)) >= 0;
+        okAll &= ch34x(0x9A, 0x0F2C, (uint16_t)(factor & 0xff)) >= 0;
+        okAll &= ch34x(0x9A, 0x2518, 0x00C3) >= 0;   // LCR: receive + transmit on, 8 data, no parity, 1 stop
+        okAll &= ch34xLinesLow();
+        if (!okAll) err = "the TEF's USB serial chip (CH340) refused its settings";
         return okAll;
     }
     // CDC-ACM class requests. bmRequestType 0x21: host→device, class, interface.
@@ -437,9 +494,9 @@ std::vector<UsbIcom> listUsbIcoms() {
 }
 
 std::unique_ptr<CivTransport> makeTransport(const std::string& spec, int baud, bool ttyOk, std::string& err) {
-    if (spec.rfind("fd:", 0) == 0) {
+    if (spec.rfind("fd:", 0) == 0 || spec.rfind("serialfd:", 0) == 0) {
         char* end = nullptr;
-        const long fd = std::strtol(spec.c_str() + 3, &end, 10);
+        const long fd = std::strtol(spec.c_str() + spec.find(':') + 1, &end, 10);
         if (!end || *end || fd < 0) { err = "icomPort fd:<n> needs a descriptor number"; return nullptr; }
 #if VIBE_ICOM_LIBUSB && (defined(__linux__) || defined(__ANDROID__))
         return std::unique_ptr<CivTransport>(new UsbTransport(spec, baud, (int)fd));

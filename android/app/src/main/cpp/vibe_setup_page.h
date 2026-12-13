@@ -8737,7 +8737,8 @@ async function tefAudioList() {
 }
 function tefMixerShow() {
   const d = tefAudioDevs.find((x) => x.spec === ($("tefAudio").value || "").trim());
-  $("tefMixer").hidden = !d; $("tefMixer").dataset.card = d ? d.card : "";
+  // ★★ b104 a Mac's CoreAudio input has no card (-1): no ALSA mixer to set, so no SET THIS CARD FOR LINE IN (a dead key)
+  $("tefMixer").hidden = !d || !(d.card >= 0); $("tefMixer").dataset.card = d ? d.card : "";
   tefMixCtls(d ? d.card : -1);
 }
 /** "Name=value;…" ⇄ {name: value} — the radio's saved levels (tefMixer). */

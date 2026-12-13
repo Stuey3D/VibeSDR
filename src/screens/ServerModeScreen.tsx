@@ -272,6 +272,9 @@ function modeOffAncestor(tree: ModeEntry[], id: string, off: Set<string>): ModeE
 const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'dabOwn', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'lora-meshlog', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
   'avdata', 'avdata+text', 'avdata+8m', 'ais+8m', 'sondes', 'vormap',
   'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb'];
+/** ★★ b104 What a TEF6686 can never offer: everything an Icom cannot, except Broadcast FM and its RDS — the receiver's own
+ *  FM demodulator, stereo and RDS ARE what it serves. Everything else that needs IQ is impossible on its line-out. */
+const TEF_NEVER_MODES = ICOM_NEVER_MODES.filter((m) => m !== 'wfm' && m !== 'rds');
 import {
   View, Text, TouchableOpacity, ScrollView, ActivityIndicator,
   StyleSheet, Platform, PermissionsAndroid, Switch, Alert, NativeModules, BackHandler, Pressable,
@@ -320,7 +323,7 @@ import {
   type IcomSettings, type IcomPhoneFields, icomPhoneFields, icomPresence, icomSettingsFrom, parseIcomRadio,
   parseCivHex, fmtCivHex,
 } from '../services/icomRadio';
-import { androidIcomFacts, icomAskForAudio, type AndroidIcomFacts, type AndroidConnectedRadio } from '../services/androidIcom';
+import { androidIcomFacts, androidTefFacts, icomAskForAudio, type AndroidIcomFacts, type AndroidConnectedRadio } from '../services/androidIcom';
 import { advertiseServer, stopAdvertiseRtlTcp } from '../services/mdns';
 import { keepAvailLocal, keepGate, keepMirror, keepMigrate, keepName, keepParse, keepSatWords, keepRateWords, keepBase, keepModeSwitch, singleOptionsLocal, singleFromTicks, singleWords, MAP_AVMAR, MAP_AMATEUR, KEEP_GROUP_WORDS, type KeepMap,
          keepBgMigrate, keepBgNormal, keepMapKeepMirror, keepIsmOrder, keepIsmDefault, keepIsCombo } from '../utils/keepRun';
@@ -543,6 +546,9 @@ const K = {
   fmDefaults: 'vs_fmdefaults',
   /** ★ An Icom's five settings (icomPhoneFields), one JSON value — see the ICOM TRANSCEIVER card. */
   icom: 'vs_icom',
+  /** ★★ b104 a TEF6686's two (VibeTef.prepareStart): FM de-emphasis ('' = the phone's region) and the RF AGC threshold. */
+  tefDeemph: 'vs_tefdeemph',
+  tefAgc: 'vs_tefagc',
   /** ★★★ V12 background decoding — the radio's profiles, exactly RadioConfig::bgDecode's JSON ('' = none). */
   bgDecode: 'vs_bgdecode',
   /** ★★★ V12 the idle DX scanner — exactly RadioConfig::dxScan's JSON ('' = never set: off). */
@@ -595,7 +601,8 @@ const idleGraceWords = (sec: number) => (!(sec > 0) ? 'At once'
 const capFirst = (t: string) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
 
 const SERVABLE_RADIOS = 'VibeServer can serve an RTL-SDR, an Airspy HF+, an Airspy R2 or Mini, a HackRF, an SDRplay '
-  + 'RSP (Android 8.0 or later) or \u2014 receive only \u2014 an Icom IC-7300 on its USB lead.';
+  + 'RSP (Android 8.0 or later), a TEF6686 receiver (its USB lead plus its line-out in a USB sound card) or \u2014 '
+  + 'receive only \u2014 an Icom IC-7300 on its USB lead.';
 
 /** Is DAB in the owner's blocked-modes list? Same reading as the engine's (any case, , ; or space). */
 const dabBlockedNow = (csv: string) =>
@@ -1321,17 +1328,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  allows it (Android 10+): Start asks, then the engine checks before a byte is sent. */
   const icomHere = icomPresence(radio);
   const isIcom = icomHere !== 'none';
+  /* ★★ b104 A TEF6686 (VibeTef.kt): like an Icom an AUDIO radio — one dial, no IQ, no waterfall — so every IQ card is
+   *  hidden for it exactly as for an Icom (isAudio), and the TEF6686 card takes their place. */
+  const isTef = radio?.driver === 'tef';
+  const isAudio = isIcom || isTef;
   // ★ An Icom serves ONE dial (the radio's), so the locked-centre questions do not exist for it.
-  const radioUseEff: 'single' | 'locked' = isIcom ? 'single' : radioUse;
+  const radioUseEff: 'single' | 'locked' = isAudio ? 'single' : radioUse;
   // ★ RTL-TCP is raw IQ, which an Icom does not give (the rtl_tcp server never opens its CP2102).
   /* ★★ EVERY OTHER RADIO IS SERVED (Sloper, 2026-11-25). RTL-TCP was briefly offered for an RTL-SDR only, because the
    *  old server opened everything through librtlsdr and an Airspy or an RSP sent nothing. It is now the engine's front
    *  door (LocalSdrShim::startRtlTcpDoor) — the radio's own driver, RAW IQ OUT's stream — so it serves them all. */
-  const protoEff: Proto = isIcom ? 'vibeserver' : proto;
+  const protoEff: Proto = isAudio ? 'vibeserver' : proto;
   /** ★ RAW IQ OUT is refused on a shared dial — several listeners on one VFO. Simple mode serves one listener, so only
    *  an Advanced, unlocked receiver with more than one listener is shared. */
   const rawIqShared = advanced && maxUsers > 1 && radioUseEff !== 'locked';
-  const hasHwSetup = !isAhf && !isIcom;
+  const hasHwSetup = !isAhf && !isAudio;
   /** ★ The Icom's five settings (the start config's icom* keys), stored as one value (K.icom). The CI-V address is
    *  held as TEXT while typed, and only a valid one reaches the settings. */
   const [icomSet, setIcomSet] = useState<IcomPhoneFields>(() => icomPhoneFields(null));
@@ -1339,6 +1350,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   /** ★ What Android knows (androidIcom.ts): the permission, the USB input picked, capture state, and — while an Icom
    *  is served — the engine's own hwinfo `radio` (model, CI-V, baud, transport, preflight). */
   const [icomFacts, setIcomFacts] = useState<AndroidIcomFacts | null>(null);
+  /** ★★ b104 a TEF6686's two settings (K.tefDeemph / K.tefAgc): null = the phone's region's de-emphasis (VibeTef). */
+  const [tefDeemph, setTefDeemph] = useState<number | null>(null);
+  const [tefAgc, setTefAgc] = useState(-1);
+  /** ★★ b104 what Android and the engine know about a TEF being served (androidTefFacts) — the Icom's shape. */
+  const [tefFacts, setTefFacts] = useState<AndroidIcomFacts | null>(null);
   const setIcomField = <Kk extends keyof IcomSettings>(k: Kk, v: IcomSettings[Kk]) => {
     const next = icomPhoneFields({ ...icomSet, [k]: v });
     setIcomSet(next);
@@ -1532,6 +1548,54 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     </View>
     <IcomSettingsFields phone form={icomSettingsFrom(icomSet)} civTxt={icomCivTxt} onCivTxt={onIcomCiv}
                         onSet={setIcomField} styles={icomStyles} ink={icomInk} Input={TextInput} />
+  </>);
+  /* ★★ b104 THE TEF6686 CARD — in RADIO SETTINGS, where an Icom's card is. What it is and what Android will ask, then
+   *  the receiver's two start settings. The serial port and the sound input are not choices here: they are the USB
+   *  devices Android hands over (the receiver's lead, and the USB sound card its line-out is wired to). */
+  const tefMicMissing = (tefFacts ? tefFacts.micPermission : radio?.micPermission) === false;
+  const tefSetupBlock = (<>
+    <Text style={[styles.section, { color: C.section, fontFamily: F }]}>TEF6686 RECEIVER</Text>
+    <View style={[styles.card, { borderColor: C.border }]}>
+      <Text style={{ color: C.text, fontFamily: F, fontSize: 15 }}>{radio?.model || 'TEF6686 receiver'}</Text>
+      <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 0 }]}>
+        {'A TEF6686 receiver with PE5PVB (or Megatron) firmware on its USB lead: VibeServer tunes it over XDR, as FM-DX '
+         + 'Webserver does, and serves its own audio and RDS \u2014 FM 64\u2013108 MHz in stereo, AM below 27 MHz, one dial '
+         + 'for everybody and no waterfall. Wire its line-out into a USB sound card plugged into this device too: that is '
+         + 'the audio listeners hear. With an SDR also plugged in, the SDR is served instead.'}
+      </Text>
+      {tefFacts?.audioSupported === false ? (
+        <Text style={[styles.hint, { ...meaningText(C.m, C.badSoft), fontFamily: F, marginTop: 0 }]}>
+          {'This Android version cannot prove which input it records from, so listeners get the dial and RDS but not '
+           + 'the receiver\u2019s audio (Android 7.0 or later is needed for that).'}
+        </Text>
+      ) : tefMicMissing ? (
+        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 0 }]}>
+          {'Android counts the USB sound card as a microphone, so you will be asked to allow it when the server starts. '
+           + 'VibeSDR records only that USB input \u2014 never this device\u2019s own microphone \u2014 and only while serving.'}
+        </Text>
+      ) : null}
+      <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 0 }]}>
+        {'Noise reduction is each listener\u2019s own choice, run in their own browser or app \u2014 never here. After the '
+         + 'receiver is unplugged or this device restarts, Android asks again for it \u2014 tap Allow.'}
+      </Text>
+    </View>
+    <Text style={[styles.section, { color: C.section, fontFamily: F }]}>DE-EMPHASIS (FM)</Text>
+    <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginBottom: 8 }]}>
+      What the receiver starts with. Listeners may still change it on the dial.
+    </Text>
+    {[{ v: null, l: 'For this device\u2019s region', h: '75 \u00b5s in the Americas and South Korea, 50 \u00b5s everywhere else' },
+      { v: 50, l: '50 \u00b5s', h: 'Europe, Asia, Africa, Oceania' },
+      { v: 75, l: '75 \u00b5s', h: 'The Americas, South Korea' },
+      { v: 0, l: 'Off', h: '' }].map((o) => (
+      <OptRow key={String(o.v)} C={C} F={F} active={tefDeemph === o.v} label={o.l} hint={o.h}
+        onPress={() => { setTefDeemph(o.v); void AsyncStorage.setItem(K.tefDeemph, o.v == null ? '' : String(o.v)); }} />
+    ))}
+    <Text style={[styles.section, { color: C.section, fontFamily: F }]}>RF AGC THRESHOLD</Text>
+    {[{ v: -1, l: 'Leave the receiver\u2019s own' }, { v: 0, l: 'FM 92 / AM 102 dB\u00b5V (highest)' },
+      { v: 1, l: 'FM 90 / AM 99 dB\u00b5V' }, { v: 2, l: 'FM 87 / AM 96 dB\u00b5V' }, { v: 3, l: 'FM 84 / AM 94 dB\u00b5V (lowest)' }].map((o) => (
+      <OptRow key={String(o.v)} C={C} F={F} active={tefAgc === o.v} label={o.l}
+        onPress={() => { setTefAgc(o.v); void AsyncStorage.setItem(K.tefAgc, String(o.v)); }} />
+    ))}
   </>);
   const rateBlock = (<>
             {/* ★★ THE RADIO'S CAPTURE WIDTH, so it sits with the radio rather than with the
@@ -1853,6 +1917,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     const t = setInterval(read, 3000);
     return () => { alive = false; clearInterval(t); };
   }, [isIcom, running]);
+  /* ★★ b104 A TEF's facts, the same way: once while stopped, every 3 s while serving (link, audio, permission). */
+  useEffect(() => {
+    if (!isTef) { setTefFacts(null); return; }
+    let alive = true;
+    const read = () => {
+      void androidTefFacts().then((f) => {
+        if (!alive) return;
+        setTefFacts((prev) => (JSON.stringify(prev) === JSON.stringify(f) ? prev : f));
+      });
+    };
+    read();
+    if (!running) return () => { alive = false; };
+    const t = setInterval(read, 3000);
+    return () => { alive = false; clearInterval(t); };
+  }, [isTef, running]);
   /* ★ The antenna switch applies LIVE on a running server — a change of antenna names or bands must not need a restart
    *  (and a restart would bounce every listener). Debounced so typing a name is one apply, not one per letter. */
   useEffect(() => {
@@ -2048,6 +2127,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           //   by an upgrade — it may raise the gain above what the owner set.
           { const ragc = g(K.rtlAgc); if (ragc != null) setRtlAgc(ragc === '1'); }
           // ★ An Icom's settings; absent or damaged = the setup page's defaults (owner lock ON).
+          // ★★ b104 a TEF's two; absent = the phone's region's de-emphasis and the receiver's own AGC
+          { const td = g(K.tefDeemph); if (td != null && td !== '') { const n = Number(td); setTefDeemph(n === 75 || n === 0 ? n : 50); } }
+          { const ta = g(K.tefAgc); if (ta != null && ta !== '') { const n = Number(ta); setTefAgc(n >= 0 && n <= 3 ? n : -1); } }
           { const ic = g(K.icom); if (ic) { try { const f = icomPhoneFields(JSON.parse(ic)); setIcomSet(f); setIcomCivTxt(fmtCivHex(f.icomCiv)); } catch { /* defaults stand */ } } }
           { const glk = g(K.gainLocks); if (glk != null) setGainLocks(glk); }
           { const gsp = g(K.gainSplits); if (gsp != null) setGainSplits(gsp); }
@@ -2618,7 +2700,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     { key: 'security', group: 'server', title: 'Admin password and PIN',
       block: needsAdminPw ? 'No admin password: the server will not start without one' : '' },
     { key: 'adsbFeed', group: 'server', title: 'Share ADS-B with flight trackers', block: afProblem },
-    { key: 'hardware', group: 'radio', title: isIcom ? 'Icom transceiver' : 'This radio\u2019s hardware',
+    { key: 'hardware', group: 'radio', title: isIcom ? 'Icom transceiver' : isTef ? 'TEF6686 receiver' : 'This radio\u2019s hardware',
       block: civBad ? 'The Icom\u2019s CI-V address is two hex digits (94 on an IC-7300), or empty for the radio\u2019s own' : '' },
     { key: 'background', group: 'radio', title: 'Background decoding', block: bgProblem },
   ];
@@ -2696,18 +2778,18 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *   tops out below 2.048 MS/s; a locked centre with its own VFOs cannot move onto a multiplex; a
    *   rate pinned below 2.048 MS/s cannot carry one unless DAB may borrow the rate. The engine
    *   checks all of this again at the moment of landing and falls back to the frequency above. */
-  const dabLandCapable = !!radio && radio.driver !== 'airspyhf' && !isIcom && dabBlocks.length > 0
+  const dabLandCapable = !!radio && radio.driver !== 'airspyhf' && !isAudio && dabBlocks.length > 0
     && !(advanced && radioUseEff === 'locked' && maxUsers > 1)
     && (rate === 0 || rate >= 2_048_000 || dabRateBoost);
   /** ★★ V12: the ADS-B landing, by the same rule as the engine's vsAdsbWhyNot — 1090 MHz in reach (not an HF+, not an
    *   Icom), not a locked centre with its own VFOs, 2.4 MS/s or the rate switch, and ADS-B not switched off. Hidden
    *   otherwise (AGENTS.md); the engine checks again at the moment of landing and falls back to the frequency. */
   const adsbBlockedNow = blockedModes.split(/[,; ]/).some((m) => m.trim().toLowerCase() === 'adsb');
-  const adsbLandOffered = !!radio && radio.driver !== 'airspyhf' && !isIcom && !adsbBlockedNow
+  const adsbLandOffered = !!radio && radio.driver !== 'airspyhf' && !isAudio && !adsbBlockedNow
     && !(advanced && radioUseEff === 'locked' && maxUsers > 1)
     && (rate === 0 || rate >= 2_400_000 || dabRateBoost);
   /* ── ★★★ beta96 THE LANDING MAP — the gate (one mode at a time; ACARS + VDL2 where the capture holds both) on this radio ── */
-  const keepFacts = keepAvailLocal({ driver: radio?.driver ?? '', isIcom, blockedModes, rate, dabRateBoost,
+  const keepFacts = keepAvailLocal({ driver: radio?.driver ?? '', isIcom: isAudio, blockedModes, rate, dabRateBoost,
                                      ismBands: bgReachNow.ismOk && bgCaps ? bgCaps.ismBands : [],
                                      ais8mOk: capsAllowMode(radioCapsNow, 'ais+8m'),
                                      lockedOwnVfos: advanced && radioUseEff === 'locked' && maxUsers > 1 });
@@ -2767,7 +2849,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const singleOpts = singleOptionsLocal({
     avail: keepFacts.avail, ismBands: mapIsmBands, ismWords: BG_ISM_WORDS, dab: dabLandCapable, ndb: bgReachNow.ndbOk,
     shown: (id) => { const full = modeTree(); const m = full.find((x) => x.id === id); return !!m && modeCapShown(full, m); },
-    sat: !isIcom && !!bgCaps && bgCaps.satPasses.length > 0,
+    sat: !isAudio && !!bgCaps && bgCaps.satPasses.length > 0,
   });
   /* ★★ b101 read off the list the engine ENFORCES (the owner's + new-mode defaults), as the server's onlyModeLeft does: a
    *  single-mode list saved before DSB (101) does not name "dsb", and DSB comes in OFF on it — it is still single-mode. */
@@ -3041,6 +3123,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     icomBaud: icomSet.icomBaud, icomCiv: icomSet.icomCiv, icomScopeSpeed: icomSet.icomScopeSpeed,
     icomTuneLock: icomSet.icomTuneLock, icomPowerOn: icomSet.icomPowerOn,
     icomAutoOff: icomSet.icomAutoOff, icomOffDelayMin: icomSet.icomOffDelayMin,
+    // ★★ b104 a TEF's two (VibeTef.prepareStart reads them only for a TEF)
+    tefDeemph: tefDeemph ?? undefined, tefAgc,
     // ★★ beta88: for the remote /setup page (the engine does not read them) — see VibeServerConfig.
     radioUse: radioUseEff,
     serverLocation: locMode === 'manual' && locPoint
@@ -3347,8 +3431,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           <Text style={[styles.sub, { color: C.textDim, fontFamily: F }]}>
             {isIcom
               ? `Serving this device's ${icomRadioNow?.model ? 'Icom ' + icomRadioNow.model : radio?.model || 'Icom'} \u2014 receive only.`
+              : isTef ? 'Serving this device\u2019s TEF6686 receiver \u2014 its own audio and RDS, one dial.'
               : `Serving this device's ${radio?.model ?? 'SDR'} with server-side DSP.`} Leaving this screen
-            stops the server and frees the {isIcom ? 'radio' : 'dongle'} — except with "Return to browse", which leaves it
+            stops the server and frees the {isAudio ? 'radio' : 'dongle'} — except with "Return to browse", which leaves it
             running so you can listen to it yourself over loopback.
           </Text>
 
@@ -3565,7 +3650,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 them here is how the HOST sees the server answering the client —
                 otherwise a remote change is invisible from this end. */}
             {/* ★ An Icom has no sample rate — its waterfall is the radio's scope (see the ICOM card below). */}
-            {!isIcom && <Row C={C} F={F} k="SAMPLE RATE"
+            {!isAudio && <Row C={C} F={F} k="SAMPLE RATE"
               v={status?.sampleRate ? `${(status.sampleRate / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} MS/s` : '—'}
               vc={client ? C.text : C.textMuted} />}
             <Row C={C} F={F} k="FRAME RATE"
@@ -3608,6 +3693,36 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 <TouchableOpacity onPress={() => icomAskForAudio()}
                   style={[styles.regen, { borderColor: C.keyBorderAct, marginLeft: 0, marginTop: 10, alignSelf: 'flex-start' }]}>
                   <Text style={{ color: C.keyAct, fontFamily: F, fontSize: 13 }}>ALLOW THE RADIO&rsquo;S AUDIO</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+          {/* ★★ b104 A TEF WHILE SERVING: is the receiver answering (XDR), and is its line-in being recorded? */}
+          {isTef && (
+            <View style={[styles.card, { borderColor: C.border, marginTop: 10, gap: 0 }]}>
+              <Text style={[styles.section, { color: C.section, fontFamily: F, marginTop: 0 }]}>TEF6686 RECEIVER</Text>
+              {(() => {
+                const r = (tefFacts?.radio || {}) as { linkUp?: boolean; linkWhy?: string; audioProblem?: string };
+                return r.linkUp
+                  ? <Text style={[styles.hint, { color: C.text, fontFamily: F }]}>The receiver is answering.</Text>
+                  : <Text style={[styles.hint, { ...meaningText(C.m, C.warn), fontFamily: F }]}>
+                      {capFirst(r.linkWhy || 'Waiting for the receiver to answer.')}
+                    </Text>;
+              })()}
+              <Text style={icomStyles.fieldLbl}>The receiver&rsquo;s audio</Text>
+              {tefFacts?.audioRunning ? (
+                <Text style={[styles.hint, { color: C.text, fontFamily: F }]}>
+                  {`Recording ${tefFacts.audioDevice || 'the USB sound card'} in stereo \u2014 listeners hear the receiver.`}
+                </Text>
+              ) : tefFacts?.audioProblem ? (
+                <Text style={[styles.hint, { ...meaningText(C.m, C.badSoft), fontFamily: F }]}>{capFirst(tefFacts.audioProblem)}</Text>
+              ) : (
+                <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>Not started yet.</Text>
+              )}
+              {tefMicMissing && tefFacts?.audioSupported !== false && (
+                <TouchableOpacity onPress={() => icomAskForAudio()}
+                  style={[styles.regen, { borderColor: C.keyBorderAct, marginLeft: 0, marginTop: 10, alignSelf: 'flex-start' }]}>
+                  <Text style={{ color: C.keyAct, fontFamily: F, fontSize: 13 }}>ALLOW THE RECEIVER&rsquo;S AUDIO</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -3781,9 +3896,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           desc="More secure, less data. Server-side DSP, compressed audio + waterfall, PIN protected." />
         {/* ★★ NOT FOR AN ICOM: RTL-TCP is the radio's raw IQ, and an Icom gives none — its scope and its audio
             only exist through VibeServer. The stored choice is kept for the next radio (protoEff). */}
-        {isIcom ? (
+        {isAudio ? (
           <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 0, marginBottom: 8 }]}>
-            An Icom is shared through VibeServer only: RTL-TCP sends a radio&rsquo;s raw IQ, and an Icom has none.
+            {isTef ? 'A TEF6686' : 'An Icom'} is shared through VibeServer only: RTL-TCP sends a radio&rsquo;s raw IQ, and {isTef ? 'a TEF6686' : 'an Icom'} has none.
           </Text>
         ) : (
         <ProtoCard C={C} F={F} active={proto === 'rtltcp'}
@@ -4245,7 +4360,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </Text>
             </View>
   </>);
-  const secBody_adsbFeed = (!!radio && !isIcom && adsbFeedOffered(radio.driver)) ? (<>
+  const secBody_adsbFeed = (!!radio && !isAudio && adsbFeedOffered(radio.driver)) ? (<>
             {/* ★★ V12 beta96 SHARE ADS-B WITH FLIGHT TRACKERS (docs/v12/ADSB-FEED.md) — the Setup page's card, the same words, only
                 where this radio could run ADS-B (AGENTS.md). Saved on the next Start, like its neighbours. */}
                 <View style={[styles.card, { borderColor: C.border }]}>
@@ -4376,7 +4491,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               {!!pskrStatus && (
                 <Text style={[styles.hint, { color: C.text, fontFamily: F }]}>{pskrStatus}</Text>
               )}
-              {!isIcom && (
+              {!isAudio && (
                 <>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12, textAlign: 'left', marginLeft: 0 }]}>
@@ -4429,7 +4544,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               This is audio, not IQ. For SDR#, SDR++ or SDR Console, use the RTL-TCP protocol above, or RAW IQ OUT below.
             </Text>
   </>);
-  const secBody_rawIq = (!isLite && !isIcom && capsAllowSetting(radioCapsNow, 'rawIq')) ? (<>
+  const secBody_rawIq = (!isLite && !isAudio && capsAllowSetting(radioCapsNow, 'rawIq')) ? (<>
             {/* ★ Not in Lite: an rtl_tcp stream for external decoders — Lite is a VibeServer only (Stuart, 2026-09-18),
                 and the extra IQ stream is weight a small box should not carry. */}
             {/* ★ …nor for an Icom, which has no IQ to send. */}
@@ -4507,7 +4622,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               )}
             </View>
   </>) : null;
-  const secBody_fps = (!isIcom) ? (<>
+  const secBody_fps = (!isAudio) ? (<>
             {/* Waterfall frame rate */}
             {/* ★ Not on an Icom: its waterfall is the radio's own scope, as fast as the CI-V baud lets it sweep
                 (the ICOM TRANSCEIVER card's baud and scope speed), so an FFT rate would be a dead control. */}
@@ -4625,7 +4740,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 style={[styles.input, { marginTop: 8, color: C.text, fontFamily: F, borderColor: C.border }]} />
             </View>
   </>);
-  const secBody_howUsed = (advanced && !isIcom) ? (<>
+  const secBody_howUsed = (advanced && !isAudio) ? (<>
             {/* ★★★ IN ADVANCED, THIS QUESTION COMES FIRST BECAUSE IT DECIDES THE REST. A shared
                 radio has a locked range and a listener count; a single-user one has neither and
                 gets the allow/block lists instead. Asked last, as the web page once did, the
@@ -4652,7 +4767,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 ))}
               </View>
   </>) : null;
-  const secBody_fmDefaults = (!isIcom && !blockedModes.split(/[,;\s]+/).includes('wfm') && capsAllowSetting(radioCapsNow, 'fmDefaults')) ? (<>
+  const secBody_fmDefaults = (!isAudio && !blockedModes.split(/[,;\s]+/).includes('wfm') && capsAllowSetting(radioCapsNow, 'fmDefaults')) ? (<>
             {/* ★★★ BROADCAST FM DEFAULTS — what a listener starts with in the audio menu's BROADCAST FM row, and whether the
                 server remembers the last listener's or returns to these (vibe_fm_defaults.h; the browser's Setup page has
                 the same card). Not on an Icom (it demodulates in the radio) or with WFM blocked: nothing to act on. */}
@@ -4699,7 +4814,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </Text>
             </View>
   </>) : null;
-  const secBody_landing = (!isIcom) ? (<>
+  const secBody_landing = (!isAudio) ? (<>
             {/* ★★ NOT ON AN ICOM: the server never tunes it (plan, decision 7) — a new listener hears wherever its
                 owner left it — so a landing frequency would be a setting that does nothing. */}
             {/* ★★★ A DAB STATION AS THE LANDING — Stuart's words, 2026-09-28: "just above the entry for
@@ -4791,14 +4906,14 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 </>)}
               </View>
             )}
-            {mapLost && !isIcom && (
+            {mapLost && !isAudio && (
               <Text style={[styles.hint, { color: C.warn, fontFamily: F, marginBottom: 8 }]}>
                 {`This radio cannot run ${keepName(keepParse(mapModes))} with these settings, so it will not be the landing \u2014 listeners will start on ${plainLandingWords()} instead.`}
               </Text>
             )}
             {/* ★★ V12 beta94 THE ADS-B RANGE OUTLINE — only while the server runs and has one (an older engine answers 404),
                 on a radio that can reach 1090 MHz (AGENTS.md). The window it is drawn over and RESET, confirmed. */}
-            {running && adsbRange && !!radio && radio.driver !== 'airspyhf' && !isIcom && (
+            {running && adsbRange && !!radio && radio.driver !== 'airspyhf' && !isAudio && (
               <View style={[styles.card, { borderColor: C.border, marginBottom: 8 }]}>
                 <Text style={{ color: C.text, fontFamily: F, fontSize: 13 }}>ADS-B range outline</Text>
                 <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
@@ -5006,7 +5121,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
             </Text>
   </>) : null;
   const secBody_hardware = (<>
-            {isIcom ? icomSetupBlock : isRtl ? (<>
+            {isIcom ? icomSetupBlock : isTef ? tefSetupBlock : isRtl ? (<>
             {/* ★★★ THE GAIN THE RADIO STARTS AT, and returns to when the last listener leaves.
                 It was buried in Advanced beside the gain LIMITS, which is a different idea —
                 limits are what a listener may not exceed, this is where the radio sits by default.
@@ -5198,7 +5313,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </Text>
             )}
 
-            {radioUseEff !== 'locked' && !isIcom && rateBlock}
+            {radioUseEff !== 'locked' && !isAudio && rateBlock}
 
             {/* ★★★ HARDWARE, AND ONLY WHERE THERE IS ANY. See isAhf: the HF+ has no rate to choose,
                 no bias-T and a locked AGC, so it gets a sentence instead of a panel of dead
@@ -5257,10 +5372,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  HARDWARE & DISPLAY, beside the FM defaults — the Setup page's #nbCard. */
   /* ★★ b100 LISTENER OPTIONS (Stuart 11-30): the time limit and VFO A/B in one section (the phone's PIN is the server's,
    *  under Admin password and PIN). VFO A/B moved here from the listener count. */
-  const secBody_vfoB = (!isIcom && capsAllowSetting(radioCapsNow, 'vfoB')) ? (<>
+  const secBody_vfoB = (!isAudio && capsAllowSetting(radioCapsNow, 'vfoB')) ? (<>
                 {/* ★★ V12 VFO A/B — the owner's switch, in LISTENER OPTIONS (b100); a VFO B takes a listener's place.
                     ★ Not on an Icom (one physical receiver — watchAvailable) nor wherever the caps say no (vibe_radio_caps.h). */}
-                {!isIcom && capsAllowSetting(radioCapsNow, 'vfoB') && (
+                {!isAudio && capsAllowSetting(radioCapsNow, 'vfoB') && (
                 <OptRow C={C} F={F} active={vfoB}
                   label="Let listeners use VFO A/B"
                   hint={'A second frequency on the radio, heard at the same time (lower in the left ear, higher in the right). '
@@ -5272,7 +5387,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   onPress={() => { const v = !vfoB; setVfoB(v); AsyncStorage.setItem(K.vfoB, v ? '1' : '0'); }} />
                 )}
   </>) : null;
-  const secBody_nb = (!isIcom && capsAllowSetting(radioCapsNow, 'nbWide')) ? (<>
+  const secBody_nb = (!isAudio && capsAllowSetting(radioCapsNow, 'nbWide')) ? (<>
             {/* ★★ THE WIDE IMPULSE BLANKER (RadioConfig::nbWide: 0 off, 1 auto below 30 MHz — the default, 2 on), the Setup
                 page's words. VibeServerBoot has always applied cfg "nbWide"; the screen never sent it, so every phone ran
                 the default. Not on an Icom: it blanks the IQ capture, which an Icom does not send (AGENTS.md). */}
@@ -5498,7 +5613,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 (AIS, AIS + DSC, ADS-B, VDL2 / ACARS, the VOR map, ISM on any band of its plan), gated by the rate as the landing's
                 modes — greyed WITH the reason, never dead. The first listener pauses it and lands where WHERE LISTENERS START
                 says; the last one leaving brings it back. Stored as bgMode (the engine reads it off the config). */}
-            {!isIcom && bgWholeOffered && (<>
+            {!isAudio && bgWholeOffered && (<>
               <View style={[styles.card, { borderColor: bgWhole ? C.keySelBorder : C.border, marginBottom: 8 }]}>
                 <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
                   What this radio does when nobody is connected. When the first listener arrives it pauses and they land where
@@ -5585,13 +5700,13 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </View>
             </>)}
             {/* ★★★ b100 with a whole-radio mode chosen only its UNATTENDED SATELLITE PASSES (satOnly) — they still run */}
-            {!isIcom && !!bgCaps && (!bgWhole || bgCaps.satPasses.length > 0) && (
+            {!isAudio && !!bgCaps && (!bgWhole || bgCaps.satPasses.length > 0) && (
               <View key={`bg${bgEpoch}`} style={[styles.card, { borderColor: C.border }]}>
                 <BackgroundDecodingSetup C={C} F={F} model={bgModel} onChange={onBgChange} caps={bgCaps} satOnly={!!bgWhole}
                   driver={bgDriver} ismOk={bgReachNow.ismOk} aisOk={bgReachNow.aisOk} ndbOk={bgReachNow.ndbOk}
                   ndbBlocked={false} bandOk={true}
                   dscOk={true} rate={bgRate} lockCentre={bgLockCentre}
-                  skimOk={() => !isIcom}
+                  skimOk={() => !isAudio}
                   users={advanced ? maxUsers : 1} decoderMax={decoderMax}
                   adsbKeeps={bgWhole === 'adsb'} keepName={bgChosen.length ? keepName(bgChosen, BG_ISM_WORDS) : ''}
                   keepSat={bgChosen.length ? keepSatWords(bgChosen.join(','), true, BG_ISM_WORDS) : ''} problem={bgProblem}
@@ -5605,7 +5720,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
             {/* ★★★ V12 THE IDLE DX SCANNER (2026-11-04) — beside Background Decoding, as on the Setup page's Radio tab. Not on
                 an Icom (no IQ to sweep). Lite too: the engine is the same shim; the benchmark's dec_dxscan row sets how many
                 stations a weak box decodes at once, so a TV box sweeps in smaller steps rather than falling behind. */}
-            {!isIcom && (
+            {!isAudio && (
               <View style={[styles.card, { borderColor: C.border }]}>
                 <DxScanSetup C={C} F={F} model={dxModel} onChange={onDxChange} driver={bgDriver} rate={bgRate} />
               </View>
@@ -5913,7 +6028,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   </View>
                 )}
   </>) : null;
-  const secBody_zoom = (advanced && !isIcom) ? (<>
+  const secBody_zoom = (advanced && !isAudio) ? (<>
                 {/* ★★★ EVERY MODE, NOT LOCKED ONLY (2026-09-18). The zoom FFT engages whenever a listener's view
                     is finer than the wide FFT's bins — in single-user and shared-VFO modes as much as
                     locked — but this switch only showed (and was only SENT) in locked mode, so the
@@ -6080,7 +6195,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                    *  its switch, greyed with the reason while it is off (never hidden). */
                   // ★★ V12 and only what THIS radio can run (vibe_radio_caps.h — the Setup page's answer, radioCapsNow)
                   const full = modeTree();
-                  const tree = full.filter((m) => !(isIcom && ICOM_NEVER_MODES.includes(m.id))).filter((m) => modeCapShown(full, m));
+                  const tree = full.filter((m) => !(isIcom && ICOM_NEVER_MODES.includes(m.id)) && !(isTef && TEF_NEVER_MODES.includes(m.id))).filter((m) => modeCapShown(full, m));
                   /* ★★★ beta96 the list with its "seen@" fixed first (NM.freeze — the same enforced list): every edit below starts
                    *  from it, so a "+id" tick can never move which switches count as new (a "+vormap" would read as a 93 list) */
                   const ownCsv = NM.freeze(blockedModes, modeGens);
@@ -6454,7 +6569,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   stays here, dimmed, until its switch is on again.
                 </Text>
   </>) : null;
-  const secBody_ceilings = (advanced && radioUseEff === 'single' && !isIcom) ? (<>
+  const secBody_ceilings = (advanced && radioUseEff === 'single' && !isAudio) ? (<>
                 {/* ★★★ NOT IN LOCKED-RANGE MODE. A pinned window is ONE band, so a per-band
                     ceiling has no second band to differ from — the whole receiver takes the one
                     gain. The web page hides it in this mode for the same reason (Stuart,
@@ -6611,9 +6726,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     // ★★ b100 (Stuart 11-30: "spectrum detail goes with the sample rate and fps settings") Zoom detail is part of this section
     //    now, after the rate; the RSP's notches and gain (RspSetupCard, in secBody_hardware) follow — "the sdrplay notch filters
     //    go with the gain"
-    { key: 'hardware', title: isIcom ? 'Icom transceiver' : 'This radio’s hardware',
+    { key: 'hardware', title: isIcom ? 'Icom transceiver' : isTef ? 'TEF6686 receiver' : 'This radio’s hardware',
       body: (<>{radioUseEff === 'locked' && rateBlock}{secBody_zoom}{secBody_hardware}</>),
-      summary: isIcom ? (radio?.model || '') : [rate > 0 ? benchRateWords(rate) : 'Listeners choose the span', isRtl ? (rtlAgc ? 'AGC' : 'gain set') : '',
+      summary: isTef ? `De-emphasis ${tefDeemph == null ? 'for this region' : tefDeemph === 0 ? 'off' : tefDeemph + ' \u00b5s'}` : isIcom ? (radio?.model || '') : [rate > 0 ? benchRateWords(rate) : 'Listeners choose the span', isRtl ? (rtlAgc ? 'AGC' : 'gain set') : '',
         secBody_zoom && zoomSpec ? 'sharp when zoomed' : ''].filter(Boolean).join(' · '),
       must: blockOf('hardware') },
     { key: 'whereTune', title: 'Where listeners may tune', body: secBody_whereTune,
@@ -6630,7 +6745,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: mapLandOn ? 'Map · ' + (mapWhich === 'amateur' ? 'Amateur' : 'Aviation & Maritime') : dabLandOn ? 'A DAB station'
         : landingHz > 0 ? `${Math.round(landingHz / 100) / 10} kHz ${String(landingMode).toUpperCase()}` : 'Where the last listener left it',
       must: '' },
-    { key: 'background', title: 'Background decoding', body: !isIcom ? secBody_bg : null,
+    { key: 'background', title: 'Background decoding', body: !isAudio ? secBody_bg : null,
       summary: bgWhole ? (bgChosen.length ? keepName(bgChosen, BG_ISM_WORDS) : String(bgWhole)) : 'Manual', must: blockOf('background') },
     { key: 'fmDefaults', title: 'Broadcast FM defaults', body: secBody_fmDefaults,
       summary: fmDef.remember ? 'Remembers the last listener’s' : 'Returns to these', must: '' },
@@ -6684,6 +6799,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
             ? `Share a radio plugged into this device over your network. ${SERVABLE_RADIOS}`
             : icomHere === 'maybe'
             ? 'Share this device\u2019s radio over your network \u2014 if it is an Icom, press Start and allow it.'
+            : isTef
+            ? 'Share this device\u2019s TEF6686 receiver over your network \u2014 press Start and allow it; VibeServer then asks it over its USB lead.'
             : `Share this device's ${radio.model || 'SDR'} over your network.`}
         </Text>
 

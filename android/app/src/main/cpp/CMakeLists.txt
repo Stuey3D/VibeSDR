@@ -144,6 +144,10 @@ add_library(vibelocalsdr SHARED
     #     audio sources (here the "push" one, fed by the app's AudioRecord). Nothing in them runs until an Icom is
     #     started: no thread, no libusb context, no allocation at load.
     icom_source.cpp icom_transport.cpp icom_audio.cpp
+    # ★★ A TEF6686 (b104) — the Linux server's own tef_source.cpp: XDR over the ESP32's USB serial (a UsbManager fd,
+    #    "serialfd:"; CH340/CH9102/ESP32 USB in icom_transport.cpp) and the receiver's line-in from the app's AudioRecord
+    #    ("push", stereo). Nothing runs until a TEF is started.
+    tef_source.cpp
     ${AIRSPYHF_SRC}
     ${HACKRF_SRC}
     ${AIRSPY_SRC}
@@ -265,6 +269,9 @@ target_compile_definitions(vibelocalsdr PRIVATE VIBE_HAVE_SDRPLAY)
 # ★★★ ICOM (see the source list above). icom_transport.cpp includes <libusb.h> unqualified — the sdr-kit include dir,
 #     the same one libairspyhf/libhackrf/libairspy find it in.
 target_compile_definitions(vibelocalsdr PRIVATE VIBE_HAVE_ICOM)
+# ★★ b104 the TEF6686 (tef_source.cpp above). ★ Every `#if VIBE_HAVE_TEF` in local_sdr_shim.cpp now compiles here too —
+#    b103's Android break was a TEF-guarded declaration used OUTSIDE its guard; this is the other side of each guard.
+target_compile_definitions(vibelocalsdr PRIVATE VIBE_HAVE_TEF)
 
 target_link_libraries(vibelocalsdr PRIVATE
     vibedsp

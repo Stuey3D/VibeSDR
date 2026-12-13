@@ -415,6 +415,42 @@ std::unique_ptr<AudioCapture> makeAudio(const std::string& spec, const std::stri
     return nullptr;
 }
 
+std::vector<InputDevice> listInputDevices() {
+    std::vector<InputDevice> out;
+#if VIBE_ICOM_COREAUDIO
+    AudioObjectPropertyAddress a{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    UInt32 sz = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, nullptr, &sz) != noErr) return out;
+    std::vector<AudioDeviceID> ids(sz / sizeof(AudioDeviceID));
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &sz, ids.data()) != noErr) return out;
+    for (AudioDeviceID id : ids) {
+        AudioObjectPropertyAddress sa{kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeInput, kAudioObjectPropertyElementMain};
+        UInt32 bsz = 0;
+        if (AudioObjectGetPropertyDataSize(id, &sa, 0, nullptr, &bsz) != noErr || bsz == 0) continue;
+        std::vector<uint8_t> bl(bsz);
+        if (AudioObjectGetPropertyData(id, &sa, 0, nullptr, &bsz, bl.data()) != noErr) continue;
+        const AudioBufferList* l = (const AudioBufferList*)bl.data();
+        UInt32 chans = 0; for (UInt32 i = 0; i < l->mNumberBuffers; i++) chans += l->mBuffers[i].mNumberChannels;
+        if (!chans) continue;   // ★ an output only
+        CFStringRef nm = nullptr; UInt32 nsz = sizeof nm;
+        AudioObjectPropertyAddress na{kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        if (AudioObjectGetPropertyData(id, &na, 0, nullptr, &nsz, &nm) != noErr || !nm) continue;
+        char buf[256] = {0};
+        CFStringGetCString(nm, buf, sizeof buf, kCFStringEncodingUTF8);
+        CFRelease(nm);
+        UInt32 tt = 0, tsz = sizeof tt;
+        AudioObjectPropertyAddress ta{kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        AudioObjectGetPropertyData(id, &ta, 0, nullptr, &tsz, &tt);
+        InputDevice d;
+        d.name = buf; d.channels = (int)chans;
+        d.usb = tt == kAudioDeviceTransportTypeUSB;
+        d.builtIn = tt == kAudioDeviceTransportTypeBuiltIn;
+        if (!d.name.empty()) out.push_back(d);
+    }
+#endif
+    return out;
+}
+
 void pushPcm(const int16_t* pcm, int frames, int channels, int rate) {
     if (!pcm || frames <= 0 || channels < 1 || channels > 2) return;
     std::lock_guard<std::mutex> lk(g_pushMtx);

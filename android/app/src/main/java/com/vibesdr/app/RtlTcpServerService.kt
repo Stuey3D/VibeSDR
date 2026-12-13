@@ -111,7 +111,7 @@ class RtlTcpServerService : Service() {
     }
 
     private fun wantsMicType(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && VibeIcom.serving() &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (VibeIcom.serving() || VibeTef.serving()) &&
             VibeIcom.hasMicPermission(this) && appVisible(this)
 
     /** ★ Re-issue startForeground with connectedDevice|microphone. Allowed for a running foreground service while the

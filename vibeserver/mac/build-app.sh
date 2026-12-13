@@ -167,11 +167,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key>               <true/>
   <!-- macOS asks before we can be reached on the LAN; explain why rather than letting the bare
        system prompt be the user's first experience of the app. -->
-  <!-- ★★ AN ICOM TRANSCEIVER'S RECEIVE AUDIO arrives as a USB "microphone" (its audio codec), so macOS
+  <!-- ★★ b104 + a TEF6686's line-in (a USB sound card) — the same permission, the same promise.
+       ★★ AN ICOM TRANSCEIVER'S RECEIVE AUDIO arrives as a USB "microphone" (its audio codec), so macOS
        asks for microphone access the first time an Icom is served. Say what it is for in plain words;
        it is the only audio input VibeServer ever opens, and it never records the Mac's own microphone. -->
   <key>NSMicrophoneUsageDescription</key>
-  <string>VibeServer streams your Icom radio's receive audio to your listeners. The radio's USB audio appears to macOS as a microphone; VibeServer never uses the Mac's own microphone.</string>
+  <string>VibeServer streams your radio's receive audio to your listeners: an Icom's own USB audio, or the sound input a TEF6686 receiver's line-out is wired to. macOS calls every audio input a microphone; VibeServer never uses the Mac's own microphone.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>VibeServer shares this Mac's radio with your phone, watch and browser on your local network.</string>
   <!-- Optional, and only ever on an explicit button press: it fills in the receiver's Maidenhead

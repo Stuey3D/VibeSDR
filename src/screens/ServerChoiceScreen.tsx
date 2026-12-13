@@ -64,7 +64,7 @@ export default function ServerChoiceScreen({ navigation, route, tokens }: Props)
       if (gone) return;
       const run = rtl?.running ? 'rtltcp' : vs?.running ? 'vibeserver' : null;
       setRunning(run);
-      setIcom(icomPresence(radio as any) !== 'none');
+      setIcom(icomPresence(radio as any) !== 'none' || (radio as any)?.driver === 'tef');   // ★★ b104 a TEF6686 has no IQ either
       setNoPassword(facts ? !facts.hasAdminPassword : false);   // ★★★ b101 unknown is not "no password"
       if (!choose) {
         if (run === 'rtltcp') { navigation.replace('RtlTcpServer', {}); return; }
@@ -146,7 +146,7 @@ export default function ServerChoiceScreen({ navigation, route, tokens }: Props)
           ))}
           {icom && !isLite && rtlTcpServerSupported && (
             <Text style={[s.hint, { color: C.textDim, fontFamily: F }]}>
-              RTL-TCP is not offered: it sends a radio&rsquo;s raw IQ, and an Icom has none.
+              RTL-TCP is not offered: it sends a radio&rsquo;s raw IQ, and an Icom or a TEF6686 has none.
             </Text>
           )}
           {remoteOk && (

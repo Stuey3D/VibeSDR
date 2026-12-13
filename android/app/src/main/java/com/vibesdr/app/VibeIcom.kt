@@ -109,6 +109,7 @@ object VibeIcom {
             cfg.optBoolean("icomPowerOn", false),     // ★ "Power on the radio over CI-V" — default OFF
             cfg.optBoolean("icomAutoOff", true),      // ★ "Automatically power off the radio when not in use" — default ON
             cfg.optInt("icomOffDelayMin", 5))         // ★ "How long after the last user leaves" — default 5 min
+        IcomAudio.channels = 1                        // ★ an Icom's codec: mono (a TEF records stereo — VibeTef)
         Log.i(TAG, "starting ${identify(dev) ?: "an Icom"} at ${dev.deviceName} (receive only)")
     }
 
@@ -151,10 +152,11 @@ object VibeIcom {
             try {
                 AlertDialog.Builder(act)
                     .setTitle("The radio's audio")
-                    .setMessage("Your Icom sends its received audio to this phone through USB, and Android treats any " +
-                        "audio input as a microphone. VibeSDR needs the microphone permission to pass the radio's " +
-                        "audio on to your listeners.\n\nIt records ONLY the radio's USB audio — never this phone's own " +
-                        "microphone — and only while you are serving the radio. Nothing is ever sent TO the radio.")
+                    .setMessage("Your radio's received audio reaches this phone through USB (an Icom's own USB audio, or " +
+                        "the USB sound card a TEF6686 receiver's line-out is wired to), and Android treats any audio " +
+                        "input as a microphone. VibeSDR needs the microphone permission to pass the radio's audio on to " +
+                        "your listeners.\n\nIt records ONLY that USB audio — never this phone's own microphone — and " +
+                        "only while you are serving the radio. Nothing is ever sent TO the radio's audio.")
                     .setPositiveButton("Continue") { _, _ ->
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             pa.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC) { code, _, results ->
@@ -219,6 +221,9 @@ object IcomAudio {
     private const val BLOCK = 480                     // 10 ms — the block every icom audio source delivers
 
     @Volatile var running = false; private set
+    /** ★★ 1 = mono (an Icom's codec), 2 = STEREO (a TEF6686's line-in: FM stereo) — set by the start path before the
+     *  capture starts (VibeIcom.prepareStart / VibeTef.prepareStart). */
+    @Volatile var channels = 1
     @Volatile var deviceLabel = ""; private set
     @Volatile var lastProblem = ""; private set
     @Volatile private var thread: Thread? = null
@@ -281,13 +286,14 @@ object IcomAudio {
             //   VOICE_RECOGNITION, which the CDD requires to be free of AGC/NS by default. Never MIC: it may be processed.
             val source = if (am.getProperty(android.media.AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true")
                 android.media.MediaRecorder.AudioSource.UNPROCESSED else android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION
-            val min = android.media.AudioRecord.getMinBufferSize(RATE, android.media.AudioFormat.CHANNEL_IN_MONO,
-                                                                 android.media.AudioFormat.ENCODING_PCM_16BIT)
+            val ch = if (channels == 2) 2 else 1
+            val mask = if (ch == 2) android.media.AudioFormat.CHANNEL_IN_STEREO else android.media.AudioFormat.CHANNEL_IN_MONO
+            val min = android.media.AudioRecord.getMinBufferSize(RATE, mask, android.media.AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0) { report(ctx, device = label, problem = "this phone cannot record 48 kHz audio from USB"); return }
             val rec = try {
                 @Suppress("MissingPermission")
-                android.media.AudioRecord(source, RATE, android.media.AudioFormat.CHANNEL_IN_MONO,
-                                          android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, BLOCK * 2 * 8))
+                android.media.AudioRecord(source, RATE, mask,
+                                          android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, BLOCK * 2 * ch * 8))
             } catch (t: Throwable) { report(ctx, device = label, problem = "Android refused to open the radio's audio ($t)"); return }
             if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) {
                 rec.release(); report(ctx, device = label, problem = "Android could not open the radio's audio input"); return
@@ -299,15 +305,16 @@ object IcomAudio {
             stopFlag = false
             running = true
             report(ctx, device = label, problem = "")
-            val t = Thread({ loop(ctx, rec, dev.id, label) }, "vibe-icom-audio")
+            val t = Thread({ loop(ctx, rec, dev.id, label, ch) }, "vibe-icom-audio")
             thread = t
             t.start()
-            Log.i(TAG, "recording the radio's audio from $label (source $source, buffer ${maxOf(min * 2, BLOCK * 16)} B)")
+            Log.i(TAG, "recording the radio's audio from $label (source $source, $ch ch, buffer ${maxOf(min * 2, BLOCK * 2 * ch * 8)} B)")
         }
 
-        private fun loop(ctx: Context, rec: android.media.AudioRecord, wantId: Int, label: String) {
+        private fun loop(ctx: Context, rec: android.media.AudioRecord, wantId: Int, label: String, ch: Int) {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
-            val buf = java.nio.ByteBuffer.allocateDirect(BLOCK * 2).order(java.nio.ByteOrder.nativeOrder())
+            val bytes = BLOCK * 2 * ch                    // ★ one 10 ms block, interleaved when stereo
+            val buf = java.nio.ByteBuffer.allocateDirect(bytes).order(java.nio.ByteOrder.nativeOrder())
             var checkAt = 0L
             var why = ""
             try {
@@ -328,9 +335,9 @@ object IcomAudio {
                         } else if (lastProblem == VibeIcom.OPEN_APP_FOR_AUDIO) report(ctx, device = label, problem = "")
                     }
                     buf.clear()
-                    val n = rec.read(buf, BLOCK * 2, android.media.AudioRecord.READ_BLOCKING)
+                    val n = rec.read(buf, bytes, android.media.AudioRecord.READ_BLOCKING)
                     if (n < 0) { why = "the radio's audio stopped (AudioRecord error $n)"; break }
-                    if (n >= 2) VibeLocalSDR.icomPushPcm(buf, n / 2, 1, RATE)
+                    if (n >= 2 * ch) VibeLocalSDR.icomPushPcm(buf, n / (2 * ch), ch, RATE)
                 }
             } catch (t: Throwable) {
                 why = "the radio's audio stopped ($t)"

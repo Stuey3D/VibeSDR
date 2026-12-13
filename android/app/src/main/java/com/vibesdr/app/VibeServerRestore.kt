@@ -491,6 +491,7 @@ object VibeServerRestore {
         // ★★★ An Icom: the CP2102 must still NAME one (the permission above lets us read its serial), or it is not touched.
         val icom = VibeIcom.isCandidate(dev)
         if (icom && !VibeIcom.isIcom(dev)) { conn.close(); return "that USB serial device is not the Icom this server ran" }
+        val tef = !icom && VibeTef.isCandidate(dev)   // ★★ b104 a TEF6686's serial chip, matched by its stored id
 
         // ★★★ THE SAME APPLY PATH THE APP USES — see VibeServerBoot. Nothing is reconstructed or
         //     assumed here any more: whatever the server was running with is what it comes back
@@ -505,6 +506,7 @@ object VibeServerRestore {
 
         VibeLocalSDR.setUsbModelName(VibeServerBoot.usbModelName(dev))   // see VibeServerBoot
         if (icom) VibeIcom.prepareStart(cfg, dev)
+        if (tef) VibeTef.prepareStart(cfg, dev)
         val port = VibeServerBoot.applyAndStart(cfg, fd, dev.vendorId, dev.productId, ctx.filesDir, serveOnLan = true,
                                                 keepRadioAlive = VibeServerBoot.keepRadioAlive(ctx, cfg))
         VibeServerBoot.startBatteryMonitor(ctx)   // after start — see VibeLocalSdrModule
@@ -543,6 +545,7 @@ object VibeServerRestore {
         // ★ An Icom's audio: starts if Android allows it now (a background restore usually cannot — the service starts it
         //   the moment the owner opens the app; until then hwinfo says so). Never asks for a permission from here.
         if (icom) VibeIcom.onServerStarted(ctx)
+        if (tef) VibeTef.onServerStarted(ctx)
 
         // Hand back the identity + station list JS would normally have published.
         val loc = p.getString(K_LOCJSON, "") ?: ""
@@ -667,13 +670,20 @@ object VibeServerRestore {
      *  must not stamp an RTL server's radio as gone (VibeIcom). */
     internal fun isServable(ctx: Context, dev: UsbDevice): Boolean =
         VibeRadioIds.isServableRadio(dev.vendorId, dev.productId) ||
-            (VibeIcom.isCandidate(dev) && servesIcom(ctx))
+            (VibeIcom.isCandidate(dev) && servesIcom(ctx)) ||
+            (VibeTef.isCandidate(dev) && servesTef(ctx))   // ★★ b104 the same rule for a TEF's (generic) serial chip
 
     /** ★ Is this phone's server (running now, or armed to come back) an Icom? The stored radio id (K_VIDPID) says so
      *  even in a fresh process. */
     fun servesIcom(ctx: Context): Boolean {
         val want = prefs(ctx).getInt(K_VIDPID, -1)
         return (want >= 0 && VibeIcom.isCandidate(want ushr 16, want and 0xffff)) || VibeIcom.serving()
+    }
+
+    /** ★★ b104 Is this phone's server (running now, or armed to come back) a TEF6686? As servesIcom. */
+    fun servesTef(ctx: Context): Boolean {
+        val want = prefs(ctx).getInt(K_VIDPID, -1)
+        return (want >= 0 && VibeTef.isCandidate(want ushr 16, want and 0xffff)) || VibeTef.serving()
     }
 
     internal fun isShimServing(): Boolean = try {

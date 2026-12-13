@@ -31,6 +31,7 @@ struct TefConfig {
     int deemphUs = 50;                   ///< 50 (Europe) | 75 (Americas) | 0 (off)
     int agc = -1;                        ///< RF AGC threshold A0..A3, the owner's; sent with the de-emphasis on every hello
     std::string input, mixer;            ///< the sound card's input selector item + saved levels, set before capture
+    int closeFd = -1;                    ///< ★★ Android: the UsbManager descriptor behind "serialfd:<n>", closed by close()
 };
 
 struct TefState {

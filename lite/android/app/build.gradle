@@ -219,6 +219,9 @@ def SHARED = ['VibeLocalSDR.kt', 'VibeServerBoot.kt', 'VibeServerRestore.kt', 'R
               // ★★★ An Icom transceiver, receive only (docs/ICOM-SUPPORT-PLAN.md Phase 4): which CP210x is an Icom, the
               //     owner's CI-V settings, the microphone permission ask and the AudioRecord bridge for its USB audio.
               'VibeIcom.kt',
+              // ★★ b104 A TEF6686 (its CH340/CH9102/ESP32 serial + its line-in through the Icom's AudioRecord bridge, stereo).
+              //    VibeServerOps / VibeLocalSdrModule / VibeServerRestore name it — without this line Lite does not compile.
+              'VibeTef.kt',
               // ★ Puts a running server back after an update (MY_PACKAGE_REPLACED). Missing from Lite, so a
               //   reinstall left a TV box's server stopped until somebody walked to it (2026-09-19).
               'VibeUpdateReceiver.kt',

@@ -258,8 +258,9 @@ inline std::string strOr(const J* v, const std::string& d) {
  *   nearest ancestor with an id is supported (androidPrune). */
 enum : unsigned {
     D_RTL = 1u << 0, D_AHF = 1u << 1, D_ASP = 1u << 2, D_HRF = 1u << 3, D_RSP = 1u << 4, D_ICOM = 1u << 5,
-    D_ANY = 0x3Fu,
-    D_RADIO = D_ANY & ~D_ICOM,              // every radio but an Icom (an Icom serves its own one dial)
+    D_TEF = 1u << 6,                        // ★★ b104 a TEF6686 (VibeTef.kt): an audio radio like an Icom — no IQ, one dial
+    D_ANY = 0x7Fu,
+    D_RADIO = D_ANY & ~D_ICOM & ~D_TEF,     // every radio but an audio radio (an Icom, a TEF: one dial, no IQ)
     D_HWSETUP = D_RTL | D_ASP | D_HRF | D_RSP,   // ServerModeScreen hasHwSetup: not an HF+, not an Icom
 };
 enum : unsigned { P_ADV = 1u, P_NOT_LITE = 2u, P_NOT_TV = 4u, P_TUNNEL = 8u, P_LITE = 16u };
@@ -347,6 +348,9 @@ inline const std::vector<Control>& controlTable() {
         { "autoDs autoDsBelow androidDsFixed",           D_RTL,   0 },
         { "convLo convDown convHi androidConvInLo",      D_HWSETUP, 0 },
         { "icomBaud icomCiv icomScopeSpeed icomTuneLock icomPowerOn icomAutoOff icomOffDelayMin", D_ICOM, 0 },
+        // ★★ b104 a TEF6686's own (VibeTef.prepareStart): de-emphasis and the RF AGC threshold. The serial port and the sound
+        //    input are not choices on a phone — they are the USB devices Android hands over (VibeTef / IcomAudio).
+        { "tefDeemph tefAgc",                            D_TEF,   0 },
         { "bgOn bgWait bgKeepInRange bgProfiles",        D_RADIO, 0 },
         // ★★★ b101 (audit 12-05) DECODE EVERYTHING IN RANGE — RF centre, sample rate, the tick, the grouped list (#bgFamList: the
         //    container of generated ticks with no ids) and the locked range's run-or-wait question. All of it is saved INSIDE
@@ -384,6 +388,7 @@ inline unsigned driverBit(const std::string& d) {
     if (d == "hackrf") return D_HRF;
     if (d == "sdrplay") return D_RSP;
     if (d == "icom") return D_ICOM;
+    if (d == "tef") return D_TEF;
     return D_RTL;
 }
 
@@ -558,7 +563,7 @@ inline std::string pageConfig(const std::string& raw) {
     r.set("configured", J::boolean(true));
     r.set("driver", J::str(rad ? strOr(rad->get("driver"), "") : ""));
     r.set("model", J::str(rad ? strOr(rad->get("model"), "") : ""));
-    const bool locked = pf.driver != D_ICOM && strOr(S("radioUse"), "single") == "locked";
+    const bool locked = pf.driver != D_ICOM && pf.driver != D_TEF && strOr(S("radioUse"), "single") == "locked";
     r.set("mode", J::str(locked ? "locked" : "single"));
     r.set("label", J::str(strOr(S("radioLabel"), "")));
     r.set("antenna", J::str(strOr(S("antenna"), "")));
@@ -664,6 +669,11 @@ inline std::string pageConfig(const std::string& raw) {
     r.set("icomPowerOn", J::boolean(boolOr(S("icomPowerOn"), false)));
     r.set("icomAutoOff", J::boolean(boolOr(S("icomAutoOff"), true)));
     r.set("icomOffDelayMin", J::num(numOr(S("icomOffDelayMin"), 5)));
+    // ── ★★ b104 a TEF's own (VibeTef.prepareStart: no tefDeemph stored = the phone's region, 75 in the Americas) ──
+    { const double de = numOr(S("tefDeemph"), -1);
+      r.set("tefDeemph", J::num(de == 75 || de == 0 || de == 50 ? de : 50)); }
+    { const double ag = numOr(S("tefAgc"), -1);
+      r.set("tefAgc", J::num(ag >= 0 && ag <= 3 ? ag : -1)); }
     // ── background decoding and the DX scanner, one JSON text each (RadioConfig::bgDecode / dxScan) ──
     r.set("bgDecode", J::str(strOr(S("bgDecode"), "")));
     r.set("dxScan", J::str(strOr(S("dxScan"), "")));
@@ -1022,6 +1032,11 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
             flag(r, "icomTuneLock", "icomTuneLock"); flag(r, "icomPowerOn", "icomPowerOn"); flag(r, "icomAutoOff", "icomAutoOff");
             if (const J* v = r->get("icomOffDelayMin"); v && v->t == J::Num)
                 p.set("icomOffDelayMin", J::num(snapTo({ 0, 1, 5, 10, 15, 30, 60 }, v->n)));
+        }
+        // ── ★★ b104 a TEF's own ──
+        if (on("tefDeemph")) {
+            if (const J* v = r->get("tefDeemph"); v && v->t == J::Num) p.set("tefDeemph", J::num(snapTo({ 0, 50, 75 }, v->n)));
+            num(r, "tefAgc", "tefAgc", -1, 3);
         }
         // ── background decoding and the DX scanner ──
         if (on("bgOn") && !jsonText(r, "bgDecode", "bgDecode", 16000, "the background decoding profiles")) return false;

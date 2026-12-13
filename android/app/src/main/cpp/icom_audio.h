@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace icom {
 
@@ -70,5 +71,10 @@ void pushPcm(const int16_t* pcm, int frames, int channels, int rate);
 void setPushState(const std::string& describe, const std::string& problem);
 /** Is a "push" source live (an Icom is being served and wants audio)? The app starts AudioRecord only then. */
 bool pushWanted();
+
+/** ★★ b104 One audio INPUT device as macOS lists it (CoreAudio): its name (what "coreaudio:<name>" matches), whether it
+ *  is on USB, and whether it is the Mac's own built-in input. Empty everywhere but macOS. Nothing is opened. */
+struct InputDevice { std::string name; bool usb = false, builtIn = false; int channels = 0; };
+std::vector<InputDevice> listInputDevices();
 
 }  // namespace icom
