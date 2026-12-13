@@ -629,6 +629,8 @@ function renderRds() {
 function renderRdsRows() {
   if (!ui || !st) return;
   const g = ui.rdsGrid;
+  // ★★★ b104 the SERVER row lives in this grid now (lazy/tefRdsDock) — kept across the rebuild, put back as the last row
+  const srv = g.querySelector<HTMLElement>(':scope>.tefSrv');
   g.textContent = '';
   const add = (k: string, v: string, wide = false) => {
     const d = el('div', wide ? 'wide' : '');
@@ -690,6 +692,7 @@ function renderRdsRows() {
     d.append(el('span', 'k', 'AF'), v);
     g.append(d);
   } else add('AF', '', true);
+  if (srv) g.append(srv);
 }
 
 // ── the dial ────────────────────────────────────────────────────────────────────────────────

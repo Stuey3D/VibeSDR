@@ -19,10 +19,6 @@ function swipe(e: HTMLElement, f: (dx: number) => void): void {
   e.addEventListener('pointerup', (ev) => { if (x0 === x0) f(ev.clientX - x0); x0 = NaN; });
 }
 
-/* ★★ 12-12 F: the RDS block with the SERVER row after it. Where the column is full (a phone's block filling down to the deck,
- *  a desktop analyser already at its smallest) the block gives up the row's room — at most that, 60 px, the logo and
- *  programme picture shrinking with it — so what fitted above the deck unscrolled still does */
-const F = '#tefView .tefRdsSec:has(+.tefSrv:not(:empty))';
 const STYLE = `#tefView .tefRdsDock{position:absolute;top:8px;left:0;bottom:8px;width:min(94%,820px);z-index:6}
 #tefView .tefRdsDock .hCard{height:100%;box-sizing:border-box;background:rgba(8,6,1,.95);cursor:default}
 #tefView .tefRdsDock .hBody{flex:1;min-width:0;display:flex;padding:4px 0}
@@ -34,15 +30,9 @@ const STYLE = `#tefView .tefRdsDock{position:absolute;top:8px;left:0;bottom:8px;
 #tefView .tefRdsDock .tefRdsSec .tefSide img.tefProg{width:100%;height:100%;max-height:none;object-fit:contain}
 #tefView .tefRdsDock .hTab{top:auto;bottom:0;height:60px;width:calc(50px + env(safe-area-inset-left,0px))}
 #tefView .tefRdsDock .hTab img{width:38px;background:#fff;padding:1px 2px;border-radius:2px}
-#tefView>.tefSrv{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;border-top:1px solid var(--bar-border);padding-top:6px;
-  font:11px ui-monospace,monospace;color:var(--text-dim)}
-#tefView>.tefSrv:empty{display:none}
-${F}{flex-shrink:1;min-height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) - 36px)}
-${F}>.tefLogo{max-height:calc(100% - 8px)}
-${F} .tefSide{align-self:stretch;min-height:0}
-${F} .tefSide>*{flex:0 1 auto;min-height:0}
-${F} .tefProgBox{display:flex}
-${F} img.tefProg{max-height:100%}
+#tefView .tefRds>.tefSrv{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;border-top:1px solid var(--bar-border);
+  padding-top:6px;font:11px ui-monospace,monospace;color:var(--text-dim)}
+#tefView .tefRds>.tefSrv:empty{display:none}
 #tefView .tefSrvDock{position:absolute;right:0;bottom:8px;z-index:6}
 #tefView .tefSrvDock .tefSrv{padding:4px 8px;font:11px ui-monospace,monospace;color:var(--text-dim)}
 #tefView .tefSrvDock .hTab{top:auto;bottom:0}
@@ -64,7 +54,10 @@ export function place(root: HTMLElement, sec: HTMLElement, short: boolean): void
   serverBox();
   // ★ 12-10 (Stuart: "in a popout card") a short window: the SERVER box is a card on the bottom-right edge, opposite RDS
   if (short) into(srvDock ||= makeDock('tefSrvDock', false, 'server health', '<span class="hTabPlus" aria-hidden="true">+</span>'), root, srvBox!);
-  else { srvDock?.remove(); if (sec.nextElementSibling !== srvBox) sec.after(srvBox!); }
+  /* ★★★ b104 (Stuart 12-13: "the server health info goes inside the Advanced RDS box and then the dial can be its proper size,
+   *  right now its hiding stations") — the last, full-width row of the RDS grid, not a row of the column: the dial takes what
+   *  the column leaves (tefDialLazy dialFit), so the row's ~47 px go to the dial's station names. */
+  else { srvDock?.remove(); const grid = sec.querySelector('.tefRds') || sec; if (srvBox!.parentElement !== grid || grid.lastElementChild !== srvBox) grid.append(srvBox!); }
 }
 
 /** An edge dock (index.html .edgeDock look): `left` or the right edge, its card holding `body`'s contents, tucked to start. */
