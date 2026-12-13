@@ -42,7 +42,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
 const DETAIL = process.env.VIBE_DETAIL_PACK || '';
 const SHOTS = process.argv[2] || '';
-const EDGE = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 if (![BIN, EDGE].every((f) => f && fs.existsSync(f))) { console.log('   not run — VIBESERVER_BIN and Edge needed'); process.exit(3); }
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 let pass = 0, fail = 0;

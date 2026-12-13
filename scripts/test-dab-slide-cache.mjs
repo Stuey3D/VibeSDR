@@ -30,7 +30,7 @@ let pass = 0, fail = 0;
 const ok = (c, what) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
 const BIN = process.env.VIBESERVER_BIN || '';
 const CLIP = path.join(root, 'vibeserver/bench-clip/dab-bench-clean.vbu8');
-const EDGE = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 if (!BIN || !fs.existsSync(BIN)) { console.log('   (not run — set VIBESERVER_BIN)'); process.exit(3); }
 if (!fs.existsSync(CLIP)) { console.log('   (not run — no bench clip; vibeserver/bench-clip/make-clip.sh builds it)'); process.exit(3); }
 

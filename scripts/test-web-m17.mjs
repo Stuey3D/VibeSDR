@@ -28,7 +28,7 @@ const ok = (c, what) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'F
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const BIN = process.env.VIBESERVER_BIN || '', CLIP = process.env.VIBE_M17_CLIP || '';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 const SHOTS = process.env.VIBE_SHOT_DIR || os.tmpdir();
 const DIST = path.join(root, 'web/dist');
 if (!BIN || !fs.existsSync(BIN) || !CLIP || !fs.existsSync(CLIP)) { console.log('   (not run — set VIBESERVER_BIN and VIBE_M17_CLIP)'); process.exit(3); }

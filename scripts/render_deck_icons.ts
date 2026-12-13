@@ -17,7 +17,7 @@ import { edgeInfoFor, edgeLabelPlan } from '../src/utils/edgeLabels.ts';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const OUT = process.env.OUT ?? path.join(os.homedir(), 'Desktop', 'app-deck-icons');
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 mkdirSync(OUT, { recursive: true });
 const tmp = path.join(os.tmpdir(), 'deck-icons-harness'); mkdirSync(tmp, { recursive: true });
 

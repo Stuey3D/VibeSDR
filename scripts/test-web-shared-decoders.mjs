@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '', GEN = process.env.VIBE_APRS_ONAIR_BIN || '';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 if (!BIN || !fs.existsSync(BIN) || !GEN || !fs.existsSync(GEN) || !fs.existsSync(EDGE)) { console.log('   not run — VIBESERVER_BIN, VIBE_APRS_ONAIR_BIN and Edge needed'); process.exit(3); }
 const RATE = 1200000, DIAL = 144800000;
 let pass = 0, fail = 0;

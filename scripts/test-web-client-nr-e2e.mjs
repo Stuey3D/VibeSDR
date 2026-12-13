@@ -22,7 +22,7 @@ import path from 'node:path';
 const BIN = process.env.VIBESERVER_BIN, NRM = process.env.NRM_BIN;
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const IQ = process.env.VIBE_NR_IQ_FILE || path.join(os.homedir(), 'VibeSDR-test-audio/offair-2026-12-02/volmet-5505.u8');
-const BROWSER = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const BROWSER = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 for (const [what, p] of [['VIBESERVER_BIN', BIN], ['NRM_BIN (test-nr-client-match)', NRM], ['the off-air IQ', IQ], ['Edge', BROWSER]])
   if (!p || !fs.existsSync(p)) { console.error(`not run — no ${what}`); process.exit(3); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

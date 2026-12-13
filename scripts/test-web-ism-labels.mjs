@@ -23,7 +23,7 @@ import { pageIds, newTab, attachTab, VIEWER_UP } from './lib/view-tab.mjs';   //
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
 const SHOTS = process.env.ISM_LABELS_SHOTS || os.tmpdir();
-const EDGE = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 const PREFIX = process.env.ISM_LABELS_PREFIX || 'ism-labels';
 if (![BIN, EDGE].every((f) => f && fs.existsSync(f))) { console.log('   not run — VIBESERVER_BIN and Edge needed'); process.exit(3); }
 let pass = 0, fail = 0;

@@ -21,7 +21,7 @@ const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const CLIP = path.join(ROOT, 'vibeserver/bench-clip/dab-bench-clean.vbu8');
 if (!BIN || !fs.existsSync(BIN)) { console.error('set VIBESERVER_BIN to a built vibeserver — not run'); process.exit(3); }
 if (!fs.existsSync(CLIP)) { console.error('no bench clip (vibeserver/bench-clip/make-clip.sh) — not run'); process.exit(3); }
-const BROWSER = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const BROWSER = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 if (!fs.existsSync(BROWSER)) { console.error('no Edge — not run'); process.exit(3); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });

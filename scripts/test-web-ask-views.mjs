@@ -28,7 +28,7 @@ const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const DIST = process.env.WEB_DIST || path.join(ROOT, 'web/dist');
 if (!BIN || !fs.existsSync(BIN)) { console.error('set VIBESERVER_BIN to a built vibeserver — not run'); process.exit(3); }
 if (!process.env.PASSTHRU && !fs.existsSync(path.join(DIST, 'vibesdr.html'))) { console.error('no built page — node scripts/build-web.mjs first — not run'); process.exit(3); }
-const BROWSER = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const BROWSER = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 if (!fs.existsSync(BROWSER)) { console.error('no Edge — not run'); process.exit(3); }
 const SHOTS = process.env.SHOTS || '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });

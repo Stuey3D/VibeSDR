@@ -3,7 +3,7 @@
 // style recalcs/s, timers/s, requests/s, JS heap. Exits 1 over budget: busy > BUDGET_BUSY (6 %), GL frames > 30/s,
 // or any styleimagemissing (window.__vsMissingImages). Muted; Edge killed in finally. ZOOM=n jumps to zoom n first.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import net from 'node:net'; import { spawn } from 'node:child_process';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 const [URL0, SZ = '1440x900', LIST = 'open', SECS = '30', TAG = ''] = process.argv.slice(2);
 const [W, H] = SZ.split('x').map(Number), mob = W < 600;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

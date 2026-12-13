@@ -19,7 +19,7 @@ import { chromeLayoutExpr, setInsetsExpr, MAP_SIZES } from './lib/map-chrome-lay
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(root, 'web/dist'), MAPKIT = path.join(root, 'web/mapkit'), DIRGL = path.join(root, 'directory/public/mapgl');
-const EDGE = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = process.env.EDGE || process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 const SHOTS = process.argv[2] || '';
 if (!fs.existsSync(EDGE)) { console.log('   (not run — Edge needed)'); process.exit(3); }
 if (!fs.existsSync(path.join(DIST, 'vibesdr.html'))) { console.log('   (not run — build the page first: node scripts/build-web.mjs)'); process.exit(3); }

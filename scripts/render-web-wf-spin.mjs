@@ -18,7 +18,7 @@ const root = process.env.WFSPIN_ROOT || here;
 const OUT = process.env.WFSPIN_OUT; if (!OUT) { console.log('WFSPIN_OUT=<dir> needed'); process.exit(2); }
 fs.mkdirSync(OUT, { recursive: true });
 const TAG = process.env.WFSPIN_TAG || 'after';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 

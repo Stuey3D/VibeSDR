@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 const URL0 = process.argv[2] || 'http://192.168.86.88:48001/';
 const SECS = Number(process.argv[3] || 40);
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+const EDGE = (process.env.VIBE_TEST_CHROME || '/Users/stuey3d/Library/Caches/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 const port = 9333;
 const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${port}`, '--no-first-run', '--no-default-browser-check',
   '--user-data-dir=/tmp/vibesdr-edgeprof', '--window-size=1280,900', '--autoplay-policy=no-user-gesture-required', 'about:blank'],
