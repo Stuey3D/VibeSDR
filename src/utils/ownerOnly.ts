@@ -18,6 +18,7 @@
 export type OwnerKey =
   | 'biasT' | 'amp' | 'ppm' | 'ppb' | 'hostIq' | 'directSampling' | 'autoDirectSampling' | 'vagcMode'
   | 'antenna' | 'frontEnd' | 'sampleRate' | 'tunerbw' | 'agcSet' | 'notch'
+  | 'autoNotch'   // ★ 12-13 the RSP's notch AUTO key — always the owner's (adminGate)
   | 'tefHw'
   | 'tefAgc';   // ★★ a TEF6686's RF AGC threshold — always the owner's (a front-end setting, like an SDR's gain)   // ★★ a TEF6686's own settings on a shared dial (local_sdr_shim.cpp tefControl)
 

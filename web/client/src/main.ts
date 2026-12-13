@@ -3098,6 +3098,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
        *  owner permits listeners to touch them at all. Both arrive on rspstat, and both have to
        *  reach the painter below or the buttons look like yours when they are not. */
       if (m.autoNotch !== undefined) hwAutoNotch = Number(m.autoNotch) === 1;
+      if (m.autoNotch !== undefined) document.getElementById('rspNotchAuto')?.classList.toggle('on', hwAutoNotch);
       if (m.userNotch !== undefined) hwUserNotch = Number(m.userNotch) !== 0;
       applyRspLock();
       if (Number(m.autoNotch) === 1) {
@@ -22839,6 +22840,7 @@ function applyOwnerLocksNow(): void {
     grey(byId('rspAgcSet'), front || ownerLock('agcSet', false));
     const notch = front || notchLockedNow();
     for (const id of ['rspRfNotch', 'rspDabNotch']) grey(byId(id), notch);
+    grey(byId('rspNotchAuto'), front || ownerLock('autoNotch', !adminUnlocked));   // ★ 12-13 owner-only (adminGate)
     for (const id of ['rspAmNotch', 'rspHdr', 'rspExtRef']) grey(byId(id), front);
     greyAll('#rspVagcSeg button[data-vagc]', !rspVagcOwner());
   }
@@ -25074,6 +25076,7 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
   gr.max = String(caps?.ifGrMax ?? 59);
   $<HTMLButtonElement>('rspRfNotch').hidden  = !caps?.rfNotch;
   $<HTMLButtonElement>('rspDabNotch').hidden = !caps?.dabNotch;
+  $<HTMLButtonElement>('rspNotchAuto').hidden = !(caps?.rfNotch || caps?.dabNotch);   // ★ 12-13 only beside real notches
   $<HTMLButtonElement>('rspBiasT').hidden    = !caps?.biasT;
   /* ★★★ THE REST OF THE FRONT END, WHICH ONLY THE PHONE HAD. Each is drawn ONLY where the radio
    *  reports it: an RSP1A gets none of these and an RSPdx-R2 gets all four. A control that is
@@ -25362,7 +25365,10 @@ function applyRspLock() {
   {
     const tag = document.getElementById('notchOwner');
     if (tag) {
-      tag.hidden = !notchOwned;
+      /* ★ 12-13 the AUTO key now says AUTO itself where it is drawn; the tag stays for "· OPERATOR" (the owner keeps the
+       *  notches) — and never to the signed-in admin, whose notches they are (Stuart saw "FILTERS · OPERATOR" as admin). */
+      const keyShown = !document.getElementById('rspNotchAuto')?.hidden;
+      tag.hidden = !notchOwned || (hwAutoNotch && keyShown) || (!hwAutoNotch && adminUnlocked);
       tag.textContent = hwAutoNotch ? ' · AUTO' : ' · OPERATOR';
     }
   }
@@ -25377,6 +25383,17 @@ function applyRspLock() {
       ? "This receiver's owner keeps the notches for themselves — they are part of the front "
         + 'end, so one listener changing them changes them for everybody.'
       : 'Front-end notch filter.';
+  }
+  {
+    const ab = document.getElementById('rspNotchAuto') as HTMLButtonElement | null;
+    if (ab) {
+      ab.classList.toggle('on', hwAutoNotch);
+      ab.title = hwAutoNotch
+        ? 'AUTO is on: the receiver sets both notches from the frequency being received. Tapping a notch by hand '
+          + 'switches AUTO off; tap AUTO to switch it off here.'
+        : 'AUTO is off: the notches stay where they were left. Tap AUTO to hand them back to the receiver, which '
+          + 'then sets both from the frequency being received.';
+    }
   }
   if (vibeAgcOn) {
     gr.title  = 'Handled by VibeAGC — it sets the IF gain reduction from the measured ADC level.';
@@ -25715,6 +25732,17 @@ function initRspControls() {
     };
   };
   for (const [key, id] of Object.entries(RSP_TOGGLES)) toggle(id, key);
+  /* ★ 12-13 THE NOTCHES' AUTO KEY — the owner's server setting, so NOT in RSP_TOGGLES: never remembered in this browser
+   *  and never pushed on connect (pushAllRspSettings). The server answers on rspstat; the key lights from that. */
+  const na = $<HTMLButtonElement>('rspNotchAuto');
+  na.onclick = () => {
+    if (na.disabled) return;
+    const on = !hwAutoNotch;
+    hwAutoNotch = on;
+    na.classList.toggle('on', on);
+    rspSend({ autonotch: on ? 1 : 0 });
+    applyRspLock();
+  };
 }
 
 function initWaterfallInput() {

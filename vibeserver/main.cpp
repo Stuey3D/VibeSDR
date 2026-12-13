@@ -5418,6 +5418,10 @@ int main(int argc, char** argv) {
             r.releaseWhenIdle = disk.releaseWhenIdle;
             r.idleGrace = disk.idleGrace;
             r.alwaysOn = disk.alwaysOn;
+            /* ★★★ 12-13 AND WHO OWNS THEM. The admin's manual flip persists {"autoNotch":false} (and the AUTO key
+             *  persists either way) — never folded here, so the Lenovo's RSP1A logged "automatic switched off" at 13:51
+             *  while config.json still said autoNotch:true, and a restart would have put AUTO back by itself. */
+            r.autoNotch = disk.autoNotch; r.userNotch = disk.userNotch;
             r.rfNotch = disk.rfNotch; r.dabNotch = disk.dabNotch; r.zoomSpectrum = disk.zoomSpectrum; r.sharedExtras = disk.sharedExtras;
             r.biasT = disk.biasT; r.ppm = disk.ppm; r.ppb = disk.ppb;
             r.autoPpm = disk.autoPpm;   // ★ V12 auto-PPM's switch (the owner's Turn off / on, persisted live)

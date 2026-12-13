@@ -50,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★ 12-13 notch-auto-key: names checked — web MENU › SDR HARDWARE › FILTERS row (AUTO, RF NOTCH, DAB NOTCH); app hardware
+  //   panel › FILTERS › "Automatic notches". Owner-only (rsp_control autonotch).
+  { v: 'V12 (experimental)', detail: 'SDRplay: AUTO BESIDE THE NOTCHES. Signed in as admin, flipping RF NOTCH or DAB NOTCH by hand switches automatic notches off, and until now only the Setup page could switch them back on. The FILTERS row in SDR HARDWARE now starts with AUTO (in the app, \u201cAutomatic notches\u201d): tap it to hand both notches back to the receiver, which sets them from the frequency you are on. Owner only; a listener sees it greyed. The choice is now saved too \u2014 a manual flip used to be forgotten at the next restart.' },
   // ★★★ 12-13 paging-server: POCSAG / FLEX on VibeServers (vibe_paging_gate.h, the Setup page's TEXT_REACH "paging", the
   //    server's vsPagingRunGroup). Names checked: Setup page › Modes and decoders and the app's server screen › Modes and
   //    decoders — "Paging decoder (POCSAG, FLEX)" in VHF, Off / Admin only / Everybody; the key is PAGE in the decoders

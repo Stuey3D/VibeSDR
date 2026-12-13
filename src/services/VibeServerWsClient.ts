@@ -1491,7 +1491,9 @@ export abstract class VibeServerWsClient {
                   biasT?: boolean;
                   /** ★ WHICH AGC (the radio menu's AGC row, 2026-10-30): 0 auto · 1 VibeAGC · 2 the SDRplay's own. Wire key
                    *  `vagcmode`; owner-only on the server (adminGate), applied live and saved as rspVibeAgc. */
-                  vagcmode?: number }) {
+                  vagcmode?: number;
+                  /** ★ 12-13 the notches' AUTO key — owner-only (adminGate), saved as the radio's autoNotch. */
+                  autonotch?: boolean }) {
     const m: Record<string, unknown> = { type: 'rsp_control' };
     if (o.vagcmode !== undefined) m.vagcmode = o.vagcmode;
     if (o.lna      !== undefined) m.lna      = o.lna;
@@ -1513,6 +1515,7 @@ export abstract class VibeServerWsClient {
     if (o.amNotch  !== undefined) m.amnotch  = o.amNotch ? 1 : 0;
     if (o.extRef   !== undefined) m.extref   = o.extRef ? 1 : 0;
     if (o.biasT    !== undefined) m.biast    = o.biasT ? 1 : 0;
+    if (o.autonotch !== undefined) m.autonotch = o.autonotch ? 1 : 0;
     this._sendCtl(m);
   }
 

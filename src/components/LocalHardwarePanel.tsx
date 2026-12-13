@@ -284,6 +284,9 @@ export interface LocalHardwarePanelProps {
   onRspAmNotch?: (on: boolean) => void;
   onRspExtRef?:  (on: boolean) => void;
   rspDabNotch?: boolean; onRspDabNotch?: (on: boolean) => void;
+  /** ★ 12-13 the notches' AUTO key (rsp_control `autonotch`, owner-only): hands both back to the server after a manual
+   *  flip switched AUTO off. State is `rspAutoNotch` (rspstat). Stuart: "there needs to be an auto button next to the notches". */
+  onRspAutoNotch?: (on: boolean) => void;
   rspBiasT?: boolean;    onRspBiasT?: (on: boolean) => void;
   /** ★★★ HackRF One live state + setters (only when radio.driver === 'hackrf'). EXPERIMENTAL —
    *  nobody on the VibeSDR side owns one, and the panel says so on screen for the same reason the
@@ -1118,6 +1121,19 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                       can see what they are set to, but only the operator can change them.
                     </Text>
                   )}
+                  {/* ★ 12-13 AUTO, first in the row like the web menu's key: the way back after a manual flip
+                      (which switches AUTO off). Owner-only on the server, so greyed for a listener. */}
+                  {isRsp && (p.radio?.rfNotch || p.radio?.dabNotch) && p.onRspAutoNotch && (() => {
+                    const autoLk = ownerLk('autoNotch', !isAdmin);
+                    return (
+                      <View style={[styles.toggleRow, autoLk ? { opacity: 0.45 } : null]}>
+                        <Text style={styles.toggleLabel}>Automatic notches</Text>
+                        <Switch value={!!p.rspAutoNotch} disabled={autoLk}
+                          onValueChange={(v) => p.onRspAutoNotch?.(v)}
+                          trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.rspAutoNotch ? K.gold : '#ccc'} />
+                      </View>
+                    );
+                  })()}
                   {p.radio?.rfNotch && (
                     <View style={[styles.toggleRow, notchesOurs ? null : { opacity: 0.45 }]}>
                       {/* ★★ RF, not FM: the RSP's broadcast notch covers MW AND FM (the call has

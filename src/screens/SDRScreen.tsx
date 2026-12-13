@@ -17936,6 +17936,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           onRspRfNotch={(v) => { setRspRfNotch(v); (client.current as any)?.rspControl?.({ rfNotch: v }); }}
           rspDabNotch={rspDabNotch}
           onRspDabNotch={(v) => { setRspDabNotch(v); (client.current as any)?.rspControl?.({ dabNotch: v }); }}
+          onRspAutoNotch={(v) => { setRspAutoNotch(v); (client.current as any)?.rspControl?.({ autonotch: v }); }}
           /* ★★★ THE RSP SWEEP (GitHub #29, 2026-09-24). `client.current`, not hwClient(): these
            *  reach the engine over the WS in BOTH modes — a dongle on this phone is a VibeServer
            *  over loopback — and hwClient() is null locally, which is exactly how six FM controls

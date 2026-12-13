@@ -29369,6 +29369,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (jsonNum(msg, "extref", v)) { LocalSdrShim::instance().setRspExtRef(v != 0);
                                              vsPersist(std::string("{\"rspExtRef\":") + (v != 0 ? "true" : "false") + "}");
                                              LocalSdrShim::instance().broadcastHwInfo(); }
+            /* ★★★ 12-13 THE WAY BACK TO AUTO (Stuart, on his Lenovo RSP1A: "there needs to be an auto button next to the
+             *  notches so that after manually using them they can be put back to auto"). An admin's flip of a notch switches
+             *  AUTO off (below) and nothing on the wire could switch it on again — only the setup page, which restarts the
+             *  radio. `autonotch` 1 hands both notches back to the receiver, 0 leaves them where they are and stops it moving
+             *  them. ★ OWNER-ONLY (adminGate refuses a listener and says why): it decides the front end for everybody.
+             *  ★ Nothing is applied here — the heartbeat's vsApplyAutoNotch compares the rule with the radio on its next tick
+             *    and moves whatever is wrong, then re-sends hwinfo; rspstat carries autoNotch, so every panel repaints. */
+            if (jsonNum(msg, "autonotch", v) && adminGate("automatic notches")) {
+                LocalSdrShim::setVibeServerAutoNotch(v != 0);
+                vsPersist(std::string("{\"autoNotch\":") + (v != 0 ? "true" : "false") + "}");
+                LOGI("notches: automatic switched %s by the signed-in admin", v != 0 ? "ON" : "off");
+                LocalSdrShim::instance().broadcastHwInfo();
+            }
             /* ★★★ AND WHO IS ALLOWED TO. Two reasons a notch toggle must be refused here rather
              *  than merely hidden in the UI: AUTO owns these filters while it is on (a listener's
              *  flip would be undone at the next retune, which reads as a broken control), and an
@@ -32077,7 +32090,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             if (hrf) k.push_back("amp");
             if (ahf) { k.push_back("ppb"); k.push_back("hostIq"); }
-            if (rsp) k.push_back("vagcMode");
+            if (rsp) { k.push_back("vagcMode"); k.push_back("autoNotch"); }   // ★ 12-13 the notch AUTO key (adminGate)
             if (vsAntennaLocked()) k.push_back("antenna");
             if (useTef() && icomTuneLock) k.push_back("tefHw");   // ★★ the owner's lock on a TEF (tefControl)
             if (useTef()) k.push_back("tefAgc");                   // ★★ the TEF's RF AGC: always the owner's
