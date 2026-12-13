@@ -320,11 +320,16 @@ static void dashedCharts() {
         { "dashes 45.2 px (80 Hz) every row", 45.2, 22, 1, 0, 1, 0 },
         { "dots 37 px (4 px marks, 98 Hz) every row", 36.92, 4, 1, 0, 1, 0 },
         { "a header: dashes 37 px on 4 rows of 10, a halftone between", 36.92, 18, 10, 0, 4, 3 },
-        { "a header: dots 40 px on 3 rows of 6, the picture between", 40.2, 6, 6, 0, 3, 0 } };
+        { "a header: dots 40 px on 3 rows of 6, the picture between", 40.2, 6, 6, 0, 3, 0 },
+        // ★★★ b104 a MERIDIAN GRID at 20 a line = 40.000 Hz, exactly 20 × the line rate (Boston NMF 6340.5 12-13 22:15: engaged
+        //     4 times at "40.000 Hz", IQ power −14…−20 dB, and the engaged rows carried columns of ticks the released ones did not)
+        { "meridians 90.45 px (40 Hz, 3 px lines) every row", 90.45, 3, 1, 0, 1, 0 },
+        { "meridians 90.45 px (40 Hz, 6 px lines) every row", 90.45, 6, 1, 0, 1, 0 },
+        { "meridians 90.45 px (40 Hz, 3 px) on 1 row of 2, the picture between", 90.45, 3, 2, 0, 1, 0 } };
     int n = 0, cleanNoBand = 0, cleanNoBandOk = 0;
     for (const auto& c : cs)
         for (int mp = 0; mp < 2; ++mp)
-            for (double nz : { -23.0, -6.6 }) {
+            for (double nz : { -23.0, -6.6, -5.0 }) {
                 Scene sc; sc.secs = 40; sc.radarOn.clear(); sc.noiseDb = nz; sc.seed = 11 + (unsigned)n;
                 sc.dashPitch = c.pitch; sc.dashMark = c.mark; sc.dashEvery = c.every; sc.dashFrom = c.from; sc.dashTo = c.to; sc.halftonePitch = c.halftone;
                 if (mp) { sc.mpDelay = 12; sc.mpGain = 0.7; }   // 1 ms, −3 dB: frequency-selective, the envelope follows the picture
