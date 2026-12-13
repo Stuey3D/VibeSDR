@@ -451,6 +451,12 @@ public:
         std::function<bool()> aleAmd;
         /** ★★★ b104 …and to EVERY listener's socket (the owner chose Everybody). Empty = no. Never the gallery. */
         std::function<bool()> aleAmdAll;
+        /** ★★★ b104 WHO HEARS A PAGING RECEIVER (Stuart 12-13, "Paging decoder: Off / Admin only / Everybody" — no middle
+         *  ground: whoever may run it sees everything, text included): 1 Admin only = every frame of it (pages, state,
+         *  status) to the owner's signed-in sockets (DecoderPeer::privileged) ALONE, nothing kept for a replay — a listener
+         *  sharing the dial is sent not a byte; 2 Everybody = every socket of the decoder, as any decoder. Absent or < 0: the
+         *  device's own app / handheld (one person) — as any decoder. Never the gallery (paging has no tap) or a log. */
+        std::function<int()> pagingReach;
         /** ★ The ITU region of this server's band plan (vibe_bands.h) — which bands are amateur. Empty = Region 1. */
         std::function<int()> region;
         /** ★★ V12 LRPT: the satellite engine's Doppler for this listener's pass now (Hz to remove, + = received above the
@@ -953,23 +959,19 @@ public:
         return false;
 #endif
     }
-    /** ★★★ May THIS PROCESS run paging at all? (V12, 2026-11-16.) The engine is compiled into the desktop VibeServer too
-     *  now — for the R36S handheld, whose radio process is that binary — so being BUILT no longer means being allowed.
-     *  True from the start only in the Android client library (VIBE_PAGING there is the phone's own app); everywhere
-     *  else false until LocalSdrShim::setHandheld(true) — the handheld's radio process, which binds 127.0.0.1 only and
-     *  is started by the handheld supervisor. A server never sets it, so "paging" is an UNKNOWN extension there
-     *  (knownExt), whatever a client asks. vibe_paging_gate.h has the rest of the rule. */
+    /** ★★★ May THIS PROCESS run paging at all? Since b104 (Stuart 12-13: paging comes to VibeServers, for their owner) every
+     *  process that BUILT it — the Android app, VibeServer Lite, the desktop VibeServer and the R36S handheld's radio
+     *  process. WHO may start it is the shim's question (vibe_paging_gate.h: the device's own app, or a socket signed in as
+     *  the server's admin); this stays an atomic only so a test can switch a process off. */
     static std::atomic<bool>& pagingProcess() {
-#if defined(VIBE_PAGING) && defined(__ANDROID__)
-        static std::atomic<bool> on{true};
-#else
-        static std::atomic<bool> on{false};
-#endif
+        static std::atomic<bool> on{pagingBuilt()};
         return on;
     }
     static bool pagingHere() { return pagingBuilt() && pagingProcess().load(std::memory_order_relaxed); }
     /** ★ How many paging receivers run in this process — the one atomic the DSP thread reads before it looks for a host. */
     static std::atomic<int>& pagingRunning() { static std::atomic<int> n{0}; return n; }
+    /** ★★★ b104 is THIS host's paging receiver running? (The per-listener radio silences only that listener's audio.) */
+    bool pagingActive() const { return pagingIq_.load(std::memory_order_relaxed); }
     /** ★ Paging runs here: it wants the pipeline's CHANNEL IQ (feedChannelIq). Cheap: read on every channel block. */
     bool wantsChannelIq() const { return pagingIq_.load(std::memory_order_relaxed) || packetIq_.load(std::memory_order_relaxed)
                                         || navIq_.load(std::memory_order_relaxed); }
@@ -1027,7 +1029,9 @@ public:
      *           and those that always read an IQ slice of their own (the skimmers, LRPT, ORBCOMM, the transponder finder,
      *           VOR / ILS, 406 MHz, paging, packet 9600) — "spots" = Single digital spots (Band reads IQ slices always).
      *         · "tapModes": the dial modes on which the tap's audio decoders read the tap. */
-    static std::string inputCapsJson() {
+    /** `withPaging`: list "paging" too — ★★★ b104 only for a listener the PAGE key is drawn for (vibe_paging_gate.h
+     *  pagingGateOffer); nobody else is told it exists. */
+    static std::string inputCapsJson(bool withPaging = false) {
         static const char* kTapAudio[] = { "fsk", "wefax", "sstv", "time", "msf", "dcf77", "rwm", "wwv", "wwvb", "jjy", "tdf",
                                            "cw", "psk", "mfsk", "olivia", "thor", "hell", "jtty", "ncdxf", "balloon", "tones",
                                            "ale", "same", "aprs", "fctlm", "spots" };
@@ -1039,7 +1043,7 @@ public:
         for (const char* e : kTapAudio) add(e);
         for (const char* e : kHf) add(e);
         for (const char* e : kOwn) add(e);
-        if (pagingHere()) add("paging");
+        if (withPaging && pagingHere()) add("paging");
         j += "],\"tapModes\":[\"usb\",\"lsb\",\"cw\",\"cwu\",\"cwl\",\"cwr\"],\"hf\":[";
         f = true;
         for (const char* e : kHf) add(e);
@@ -1741,6 +1745,23 @@ private:
           for (auto& p : snapshotPeers()) { const auto& m = all || p->privileged() ? b : a; liveBin_(p, m.data(), m.size()); }
           gapNote(GapDecoder, true, a.data(), a.size()); }
         if (DecoderTapPtr t = tap()) t->text(pub);
+    }
+    /** ★★★ b104 to the owner's signed-in sockets ONLY (DecoderPeer::privileged), not recorded, not in the gap log, no tap —
+     *  a decoder whose every frame is the owner's (paging, Admin only). */
+    void privBin_(const uint8_t* d, size_t n) {
+        std::lock_guard<std::mutex> ol(outMtx_);
+        for (auto& p : snapshotPeers()) if (p->privileged()) liveBin_(p, d, n);
+    }
+    void privText01_(const std::string& text) {
+        std::vector<uint8_t> m(13 + text.size());
+        m[0] = 0x01;
+        const uint64_t ts = (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        for (int i = 0; i < 8; i++) m[1 + i] = (uint8_t)(ts >> ((7 - i) * 8));
+        const uint32_t len = (uint32_t)text.size();
+        m[9] = (uint8_t)(len >> 24); m[10] = (uint8_t)(len >> 16); m[11] = (uint8_t)(len >> 8); m[12] = (uint8_t)len;
+        std::memcpy(m.data() + 13, text.data(), text.size());
+        privBin_(m.data(), m.size());
     }
     void textFrame(const std::string& text) {
         std::vector<uint8_t> m(13 + text.size());
@@ -2641,6 +2662,11 @@ private:
         o.text = [this](const std::string& t) { textFrame(t); };
         o.state = [this](uint8_t st) { uint8_t b[2] = { 0x03, st }; broadcast(b, 2); };
         o.json = [this](const std::string& j) { broadcastText(j, -1); };   // ★ a status, re-sent on change: not in the gap log
+        if (env_.pagingReach && env_.pagingReach() == 1) {   // ★★★ b104 Admin only: the owner's sockets, nothing else
+            o.text = [this](const std::string& t) { privText01_(t); };
+            o.state = [this](uint8_t st) { uint8_t b[2] = { 0x03, st }; privBin_(b, 2); };
+            o.json = [this](const std::string& j) { std::lock_guard<std::mutex> ol(outMtx_); for (auto& p : snapshotPeers()) if (p->privileged()) liveText_(p, j); };
+        }
         paging_.reset(new PagingRun(m, std::move(o)));
         if (!pagingIq_.exchange(true)) pagingRunning().fetch_add(1);
         log(std::string("decoder attached: paging, ") + PagingDecoder::idOf(m));

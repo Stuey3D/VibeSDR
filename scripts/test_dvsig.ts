@@ -55,7 +55,7 @@ ok(dvsigVts(null) === 'DV · searching' && dvsigVts(parseDvsig({ type: 'dvsig', 
 ok(dvsigVts(ids) === 'DMR · G4ABC Stuart', 'in a call: the talker alias');
 ok(dvsigVts(pub) === 'DMR · heard · CC 1 · TS2', 'a public copy: DMR heard, colour code and slot — nobody named');
 ok(dvsigVts(parseDvsig({ type: 'dvsig', ids: true, log: [{ ...dmr, open: false, alias: undefined }] })) === 'DV · last DMR 2345678 → TG 2350', 'between overs: the last heard');
-ok(dvsigInfo(ids).includes('52.6235° N 1.1235° W') && dvsigInfo(pub).includes('IDs not shown'), 'the info row: the position; the public copy says why it names no one');
+ok(dvsigInfo(ids).includes('52.6235° N 1.1235° W') && !/not shown/.test(dvsigInfo(pub)) && !/not shown/.test(dvsigInfo({ ...pub, log: [] } as any)), 'the info row: the position; the public copy says nothing about what it does not show (b104)');
 ok(dvsigLine(ids).startsWith('DMR · G4ABC Stuart · CC 1 · TS2'), 'one line for the app / R36S');
 ok(dvPosition({ lat: -33.5, lon: 151.25 }) === '33.5000° S 151.2500° E', 'a position as a person reads it');
 

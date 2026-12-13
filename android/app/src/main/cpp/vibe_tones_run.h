@@ -94,7 +94,7 @@ private:
             std::snprintf(b, sizeof b, "%s  DTMF  %s  \xc2\xb7 %zu digit%s, %.0f ms tones \xc2\xb7 %s\n", clock().c_str(), s.digits.c_str(),
                           s.digits.size(), s.digits.size() == 1 ? "" : "s", s.toneMs, band_.c_str());
         else
-            std::snprintf(b, sizeof b, "%s  DTMF heard  \xc2\xb7 not an amateur frequency: a dialled number is not shown\n", clock().c_str());
+            std::snprintf(b, sizeof b, "%s  DTMF heard\n", clock().c_str());   // ★★★ b104 no trace of what is not shown
         if (out_.text) out_.text(b);
     }
     void onFive(const tones::FiveTone::Call& c) {
@@ -114,7 +114,8 @@ private:
             if (out_.text) out_.text(b);
             return;
         }
-        std::snprintf(b, sizeof b, "%s  %s 5-tone heard  \xc2\xb7 %zu tones, %.0f ms\n", clock().c_str(), t.name, c.digits.size(), c.periodMs);
+        // ★★★ b104 the public line: no trace of the number it does not show (not even how many tones — Stuart 12-13)
+        std::snprintf(b, sizeof b, "%s  %s 5-tone heard  \xc2\xb7 %.0f ms tones\n", clock().c_str(), t.name, c.periodMs);
         const std::string pub = b;
         if (cfg_.digits5All && out_.textAll) {   // ★★★ b104 Everybody: every listener's socket; the gallery keeps `pub`
             std::snprintf(b, sizeof b, "%s  %s 5-tone  %s%s  \xc2\xb7 %.0f ms tones \xc2\xb7 shown to every listener (the owner's choice)\n", clock().c_str(), t.name,

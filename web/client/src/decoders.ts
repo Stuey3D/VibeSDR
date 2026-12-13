@@ -92,7 +92,7 @@ import { cwWpmRangeOf } from '../../../src/utils/cwFormat';
 import { parseBandSkim, type BandSkim } from '../../../src/services/bandSkim';
 import { parseCleanup, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip   // ★★ beta92 the band skimmer's readable rows
 
-export type DecoderMode = 'rtty' | 'rttyskim' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'time' | 'cw' | 'cwskim' | 'psk' | 'pskskim' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'lrpt' | 'ale' | 'fctlm' | 'orbcomm' | 'xpdr' | null;
+export type DecoderMode = 'rtty' | 'rttyskim' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'time' | 'cw' | 'cwskim' | 'psk' | 'pskskim' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'lrpt' | 'ale' | 'fctlm' | 'orbcomm' | 'xpdr' | 'paging' | null;
 
 /** ★ V12 CW: one signal the server's CW engine is decoding (or heard recently). `hz` is RF; `audio` the tone (listener). */
 export interface CwSignal {
@@ -226,7 +226,8 @@ export interface DecoderCallbacks {
   onSatTlm?: (data: unknown) => void;   // ★ SATELLITE-BEST 1.3: fctlm_status / sat_tlm (src/services/satellites.ts parseSatTelemetry)   // ★ V12 METEOR LRPT: src/services/lrpt.ts LrptStatus
   /** ★ MFSK / OLIVIA / THOR: what AUTO locked and where (src/services/textModes.ts parseTextModeStatus checks it). */
   onTextModeStatus?: (data: unknown) => void;
-  onAleStatus?: (data: unknown) => void;   // ★ V12 2G HF ALE: {"words","offset","last"} while a transmission is read
+  onAleStatus?: (data: unknown) => void;
+  onPagingStatus?: (data: unknown) => void;   // ★★★ b104 PAGE: {mode, detected, pages, rate, short} on change   // ★ V12 2G HF ALE: {"words","offset","last"} while a transmission is read
   /** ★ V12 FELD HELL: {hz, signal} when it changes (feldHell.ts parseHellStatus); its lines come through onImageLine. */
   onHellStatus?: (data: unknown) => void;
   /** ★★ The server REFUSED a decoder — most often because every decoder slot on the box is in use.
@@ -305,6 +306,7 @@ const EXT: Record<Exclude<DecoderMode, null>, string> = {
   vor: 'vor',           // ★ V12 VOR / ILS (vibe_nav_run.h)
   sarsat: 'sarsat',     // ★ V12 406 MHz beacons (vibe_sarsat_run.h)
   ale: 'ale',           // ★ V12 2G HF ALE (decoders/ale_decoder.h): nothing to set
+  paging: 'paging',     // ★★★ b104 POCSAG / FLEX (vibe_paging_run.h) — offered only to a listener hwinfo names (vibe_paging_gate.h)
 };
 
 export class DecoderClient {
@@ -601,6 +603,11 @@ export class DecoderClient {
       if (msg.type === 'jtty_signals') this.cb.onJttySignals?.(msg.data); else this.cb.onJttySpot?.(msg.data);
       return;
     }
+    if (msg.type === 'paging_status' && msg.data) {
+      if (this.mode !== 'paging') return;
+      this.cb.onPagingStatus?.(msg.data);
+      return;
+    }
     if (msg.type === 'ale_status' && msg.data) {
       if (this.mode !== 'ale') return;
       this.cb.onAleStatus?.(msg.data);
@@ -752,6 +759,8 @@ export class DecoderClient {
       case 'selcal':
       // ★ V12 2G HF ALE: one line a transmission and the state (0 listening, 1 reading); ale_status comes as JSON.
       case 'ale':
+      // ★★★ b104 PAGE: one line per page and the state (0 hunting, 1 locked); paging_status comes as JSON.
+      case 'paging':
       // ★ V12 HFDL: one line per message (hfdl_status comes as JSON)
       case 'hfdl':
       // ★ MFSK / OLIVIA / THOR: the text as it decodes and the state (0 searching, 1 locked); textmode_status comes as JSON.

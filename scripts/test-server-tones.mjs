@@ -216,7 +216,7 @@ const close = (L) => { for (const k of ['spec', 'aud', 'dx']) L[k]?.close(); };
     await sleep(3000);
     ok(!/\*73#1234/.test(everything(L.dx)), 'DTMF digits still never shown off the amateur bands');
     close(L);
-    const gal = (d) => { try { return fs.readdirSync(d, { recursive: true }).some((f) => { try { const x = path.join(d, f); return fs.statSync(x).isFile() && fs.readFileSync(x).includes('12345'); } catch { return false; } }); } catch { return false; } };
+    const gal = (d) => { try { return fs.readdirSync(d, { recursive: true }).some((f) => { try { const x = path.join(d, f); if (/geoip/i.test(f)) return false; /* ★ the GeoIP download is somebody else's data (it can hold any digits) */ return fs.statSync(x).isFile() && fs.readFileSync(x).includes('12345'); } catch { return false; } }); } catch { return false; } };
     ok(!gal(path.join(S.dir, 'data')), '★ never in the gallery (no file under the data folder holds the number)');
   } finally { S.stop(); }
 }

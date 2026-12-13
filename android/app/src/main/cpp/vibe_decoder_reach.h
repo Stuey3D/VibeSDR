@@ -372,6 +372,8 @@ inline const std::vector<ModeGen>& modeGens() {
         {"hfdl+text",101,true},{"hfdl+public",101,true},
         //   …and Everybody for the three off-amateur-band opt-ins (their old tokens — ale+amd, tones+digits, dvsig+ids — are Admin only)
         {"ale+public",101,true},{"tones+public",101,true},{"dvsig+public",101,true},
+        //   …and ★★★ b104 the PAGING decoder itself (Off / Admin only "paging+owner" / Everybody "paging+public" — vsPagingRunGroup)
+        {"paging+owner",101,true},{"paging+public",101,true},
     };
     return t;
 }

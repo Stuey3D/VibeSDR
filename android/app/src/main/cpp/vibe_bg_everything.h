@@ -411,7 +411,7 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
     pl.left.push_back({ "Time signals (MSF, DCF77, RWM, WWV/WWVH)", "the time decoders need an AM/CW demodulator a background VFO does not have, and their output (the clock) is nothing the gallery keeps" });
     pl.left.push_back({ "ALE, SELCAL", "the decoders exist for listeners, but the server has no list of their frequencies and background keeps no record of their output" });
     pl.left.push_back({ "SITOR-A", "a background decoder exists, but the server has no list of where it is on air" });
-    if (centre + half > 30e6) pl.left.push_back({ "POCSAG / FLEX paging", "a listener's decoder; paging frequencies differ by country and the server has no list of them" });
+    if (centre + half > 30e6) pl.left.push_back({ "POCSAG / FLEX paging", "a listener's decoder where you switched it on in Setup (Paging decoder: Admin only / Everybody); paging frequencies differ by country and the server has no list of them" });
     pl.left.push_back({ "VOLMET", "speech \xe2\x80\x94 nothing to decode" });
     pl.left.push_back({ "DRM", "not a background decoder (a listener's mode)" });
     return pl;

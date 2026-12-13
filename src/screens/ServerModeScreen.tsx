@@ -152,6 +152,8 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2, HFDL — each Off / Admin only / Everybody (utils/textReach.ts
    *  "avtext"), the warning once — its own row in VHF, as on the setup page. The id stays "avdata+text" (the legacy token). */
   { id: 'avdata+text', label: 'Aircraft message text (ACARS, VDL2, HFDL)', on: true, reach: 'avtext' },
+  /* ★★★ b104 PAGING (POCSAG / FLEX, Stuart 12-13): Off / Admin only / Everybody, default Off — as on the setup page. */
+  { id: 'paging+owner', label: 'Paging decoder (POCSAG, FLEX)', on: true, reach: 'paging' },
   /* ★★ V12 2026-11-24 ACARS + VDL2 together at 8 MS/s ("avdata+8m", IN the CSV when ticked) — drawn only where the radio
    *  lists 8 MS/s (radio caps: an RSP, an Airspy R2, a HackRF, a USRP), as on the setup page. */
   { id: 'avdata+8m', label: 'Aircraft datalink: ACARS + VDL2 together (raise the capture to 8 MS/s)', parent: 'avdata', on: true, cap: true },
@@ -218,6 +220,7 @@ const MODE_GROUP_OF: Record<string, ModeGroupId> = {
   adsb: 'uhf', ism: 'uhf', sondes: 'uhf', sarsat: 'uhf', balloon: 'uhf',
   satlabels: 'sat', sat: 'sat', lrpt: 'sat', fctlm: 'sat', orbcomm: 'sat',
   'avdata+text': 'vhf',   // ★★★ b104 aircraft message text (ACARS, VDL2, HFDL), beside the datalink
+  'paging+owner': 'vhf',  // ★★★ b104 the paging decoder (Off / Admin only / Everybody)
 };
 /** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
 const modeOwnRow = (m: ModeEntry) => !m.parent || m.id in MODE_GROUP_OF;
@@ -257,7 +260,7 @@ function modeOffAncestor(tree: ModeEntry[], id: string, off: Set<string>): ModeE
  *  need IQ, which an Icom's audio is not; ISM / LoRa / NDB / AIS / ADS-B / DRM / tone ID need IQ too; the Icom
  *  demodulates the AM family itself. */
 const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'dabOwn', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'lora-meshlog', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
-  'avdata', 'avdata+text', 'avdata+8m', 'ais+8m', 'sondes', 'vormap',
+  'avdata', 'avdata+text', 'avdata+8m', 'ais+8m', 'sondes', 'vormap', 'paging+owner',
   'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb'];
 /** ★★ b104 What a TEF6686 can never offer: everything an Icom cannot, except Broadcast FM and its RDS — the receiver's own
  *  FM demodulator, stereo and RDS ARE what it serves. Everything else that needs IQ is impossible on its line-out. */

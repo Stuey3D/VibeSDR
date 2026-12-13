@@ -5,7 +5,7 @@
 //     or to the signed-in owner who opted in; a public copy carries no ID and none is read from it here either.
 // ★★ OFFERED ONLY WHERE THE SERVER LISTS IT: vibeserver.json `modes` has "dvsig" (app.h offeredModes).
 // ★ The bar has one text: the VTS line and its info together (dvsigLine) — "DMR · G4ABC Stuart · CC 1 · TS2",
-//   "DMR · heard · CC 1 · TS2 · IDs not shown off the amateur bands". Entering the mode asks for the report.
+//   "DMR · heard · CC 1 · TS2". Entering the mode asks for the report.
 // ★ Not built here: the pins (AUTO is what the handheld runs) and the log list — the line shows the newest transmission.
 #pragma once
 #include "json.h"
@@ -123,13 +123,12 @@ inline std::string dvsigVts(const DvsigState* st) {
 }
 /** dvsigInfo */
 inline std::string dvsigInfo(const DvsigState* st) {
-    if (!st || !st->any) return st && !st->amateur && !st->ids ? "Not an amateur frequency: who is talking is not shown" : "";
+    if (!st || !st->any) return "";   // ★★★ b104 no words about what is not shown (dvsig.ts)
     std::vector<std::string> p;
     p.push_back(dvsigWhere(*st));
     if (!st->alias.empty() && !dvsigWho(*st).empty()) p.push_back(dvsigWho(*st));
     p.push_back(st->text);
     if (st->hasGps) p.push_back(dvsigPosition(st->lat, st->lon));
-    if (!st->ids) p.push_back("IDs not shown off the amateur bands");
     return dvd::join(p);
 }
 inline std::string dvsigLine(const DvsigState* st) {

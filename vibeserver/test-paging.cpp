@@ -18,6 +18,7 @@
 #include "decoders/paging_decoder.h"
 #include "vibe_paging_run.h"   // ★ the wiring's run: own discriminator on the channel IQ, the lines and the status
 #include "../tools/paging-bench/flex_synth.h"   // ★ our own FLEX transmitter (synthetic pages only)
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -349,7 +350,44 @@ static void testFlex() {
     }
 }
 
+// ── ★★★ b104 the end-to-end clip (scripts/test-server-paging.mjs) ──────────────────────────────────────────────────────
+/** Unsigned 8-bit IQ at `rate`: a POCSAG 1200 channel (±4.5 kHz, NRZ smoothed as a transmitter does, 30 dB C/N in 12.5 kHz)
+ *  25 kHz ABOVE the clip's centre, on a loop of ≈ 3 s: two made-up pages — an alphanumeric "VIBE PAGE TEST ALPHA" to
+ *  1234567 and a numeric "0123456789" to 654321 — then a second of carrier-less noise. Our own transmitter only. */
+static int writeClip(const char* out, double rate, double seconds) {
+    std::vector<TxPage> pages = { { 1234567u, 3, "VIBE PAGE TEST ALPHA", false }, { 654321u, 0, "0123456789", true } };
+    const std::vector<int> bits = transmission(pages);
+    const double baud = 1200.0, sps = rate / baud;
+    const size_t txN = (size_t)std::ceil(bits.size() * sps), gapN = (size_t)rate, loopN = txN + gapN;
+    FILE* f = std::fopen(out, "wb"); if (!f) { std::perror(out); return 1; }
+    std::mt19937 rng(91); std::normal_distribution<float> g(0.0f, std::sqrt(0.5f));
+    const double A = std::sqrt(std::pow(10.0, 30.0 / 10) * 12500.0 / rate * 2.0);
+    const size_t total = (size_t)(seconds * rate);
+    const double a = 1.0 - std::exp(-2 * M_PI * 0.6 * baud / rate);
+    std::vector<uint8_t> buf; buf.reserve(1 << 17);
+    auto q = [](double v) { const int x = (int)std::lround(127.5 + v * 18.0); return (uint8_t)std::max(0, std::min(255, x)); };
+    double ph = 0, y = 0;
+    for (size_t i = 0; i < total; ++i) {
+        const size_t k = i % loopN;
+        double amp = 0;
+        if (k < txN) {
+            const size_t b = std::min(bits.size() - 1, (size_t)(k / sps));
+            y += a * ((bits[b] ? 1.0 : -1.0) - y);
+            ph += 2 * M_PI * (25000.0 + 4500.0 * y) / rate;
+            if (ph > M_PI) ph -= 2 * M_PI;
+            amp = A;
+        } else y = 0;
+        buf.push_back(q(amp * std::cos(ph) + g(rng))); buf.push_back(q(amp * std::sin(ph) + g(rng)));
+        if (buf.size() >= (1 << 17)) { std::fwrite(buf.data(), 1, buf.size(), f); buf.clear(); }
+    }
+    std::fwrite(buf.data(), 1, buf.size(), f);
+    std::fclose(f);
+    std::printf("clip: %s, %.0f s at %.0f S/s, one pass %.2f s\n", out, seconds, rate, loopN / rate);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 2 && std::string(argv[1]) == "clip") return writeClip(argv[2], argc > 3 ? std::atof(argv[3]) : 288000, argc > 4 ? std::atof(argv[4]) : 30);
     // ★ --fingerprint: only the wired path's fingerprint (for the NEON / SSE2 / scalar identity runs under qemu)
     if (argc > 1 && std::string(argv[1]) == "--flex") { testFlex(); std::printf("\n%s (%d failed)\n", fails ? "FAILED" : "ALL PASS", fails); return fails ? 1 : 0; }   // ★ FLEX only
     if (argc > 1 && std::string(argv[1]) == "--fingerprint") { uint64_t l = 0; const uint64_t f = wiredFingerprint(&l); std::printf("fingerprint %016llx  lines %016llx\n", (unsigned long long)f, (unsigned long long)l); return 0; }

@@ -18,7 +18,8 @@ const a = page.indexOf('/** ★ ONE TEXT, TWO READERS: src/screens/ServerModeScr
 const b = page.indexOf('/** The rows this radio can use');
 ok(a > 0 && b > a, 'the page’s TEXT_REACH functions found');
 const P: any = vm.runInNewContext(page.slice(a, b)
-  + '\n;({ TEXT_REACH, textReachLevel, textReachSet, textReachTokens, AVDATA_PUBLIC_NOTICE, OFFBAND_PUBLIC_NOTICE })', {});
+  + '\n;({ TEXT_REACH, textReachLevel, textReachSet, textReachTokens, AVDATA_PUBLIC_NOTICE, OFFBAND_PUBLIC_NOTICE, PAGING_NOTICE })', {});
+const lvPaging = (csv: string) => TR.textReachLevel('paging', 'paging', csv);
 const set = (csv: string) => new Set(csv.split(',').filter(Boolean));
 const pageLevel = (csv: string, key: string, row: string) => P.textReachLevel(key, row, set(csv));
 const pageSet = (csv: string, key: string, row: string, lv: number) => [...P.textReachSet(key, row, lv, set(csv))].sort().join(',');
@@ -35,8 +36,13 @@ for (const k of Object.keys(TR.TEXT_REACH))
   ok(P.TEXT_REACH[k] && P.TEXT_REACH[k].note === TR.TEXT_REACH[k].note && P.TEXT_REACH[k].warning === TR.TEXT_REACH[k].warning
      && JSON.stringify(P.TEXT_REACH[k].rows) === JSON.stringify(TR.TEXT_REACH[k].rows) && P.TEXT_REACH[k].legacy === TR.TEXT_REACH[k].legacy,
      `TEXT_REACH.${k}: page and app the same (rows, tokens, note, warning)`);
-ok(Object.keys(P.TEXT_REACH).sort().join() === Object.keys(TR.TEXT_REACH).sort().join() && Object.keys(TR.TEXT_REACH).sort().join() === 'ale,avtext,dvsig,tones',
-   'four groups: aircraft (ACARS, VDL2, HFDL), ALE, 5-tone, DV ID — LoRa is not one (a public channel)');
+ok(Object.keys(P.TEXT_REACH).sort().join() === Object.keys(TR.TEXT_REACH).sort().join() && Object.keys(TR.TEXT_REACH).sort().join() === 'ale,avtext,dvsig,paging,tones',
+   'five groups: aircraft (ACARS, VDL2, HFDL), ALE, 5-tone, DV ID, and (b104) the paging decoder itself — LoRa is not one (a public channel)');
+ok(P.PAGING_NOTICE === TR.PAGING_NOTICE && /Off: nobody can run it, you included/.test(TR.PAGING_NOTICE) && /nobody else sees any trace/.test(TR.PAGING_NOTICE),
+   'the paging decoder’s note: page and app the same; Off = nobody (the owner too); Admin only = no trace for anybody else');
+ok(TR.TEXT_REACH.paging.warning === TR.OFFBAND_PUBLIC_NOTICE && TR.TEXT_REACH.paging.rows.length === 1,
+   'paging: ONE choice (no separate POCSAG / FLEX text rows), the general legal warning before Everybody');
+ok(lvPaging('') === 0 && lvPaging('paging+owner') === 1 && lvPaging('paging+owner,paging+public') === 2, 'paging: default Off; paging+owner Admin only; + paging+public Everybody');
 
 console.log('── reading: old configs read as they did ──');
 const lv = (csv: string, key: string, row: string) => {
@@ -76,7 +82,7 @@ for (const [k, row] of [['avtext', 'vdl2'], ['ale', 'ale'], ['tones', 'tones'], 
 
 console.log('── the screens: rows, ALL ON, the reach entries ──');
 const sms = read('src/screens/ServerModeScreen.tsx');
-for (const [id, key] of [['avdata+text', 'avtext'], ['ale+amd', 'ale'], ['tones+digits', 'tones'], ['dvsig+ids', 'dvsig']]) {
+for (const [id, key] of [['avdata+text', 'avtext'], ['ale+amd', 'ale'], ['tones+digits', 'tones'], ['dvsig+ids', 'dvsig'], ['paging+owner', 'paging']]) {
   const pr = new RegExp(`\\{ id: "${id.replace('+', '\\+')}", [^}]*on: true, reach: "${key}" \\}`);
   const ar = new RegExp(`\\{ id: '${id.replace('+', '\\+')}', [^}]*on: true, reach: '${key}' \\}`);
   ok(pr.test(page) && ar.test(sms), `${id}: a reach row (on: true — ALL ON / ALL OFF never touch it) on the page and in the app`);

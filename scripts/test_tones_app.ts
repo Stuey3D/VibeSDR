@@ -34,7 +34,7 @@ eq('sanitised', s, { amateur: true, band: '2 m amateur', dtmf: true, five: true,
 eq('junk is not a status', tonesSanitise('x'), null);
 eq('an unknown pin reads AUTO, a non-string band empty', tonesSanitise({ pin: 'x', band: 7 })!, { amateur: false, band: '', dtmf: true, five: true, pin: 'auto', digits5: false });
 eq('amateur: digits shown', tonesStateText(0, s), 'listening for DTMF and 5-tone · 2 m amateur: digits shown');
-eq('not amateur: no digits', tonesStateText(1, { ...s, amateur: false, band: '' }), 'tones… · not an amateur frequency: what was heard, no digits');
+eq('not amateur: no words about what is not shown (b104)', tonesStateText(1, { ...s, amateur: false, band: '' }), 'tones…');
 eq('before the status', tonesStateText(0, null), 'listening for DTMF and 5-tone');
 ok('the hint says where digits are shown', TONES_HINT.includes('amateur bands') && TONES_HINT.includes('DTMF heard') && TONES_HINT.includes('ZVEI'));
 

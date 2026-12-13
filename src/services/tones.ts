@@ -47,11 +47,11 @@ export function tonesSanitise(d: any): TonesStatus | null {
 /** ★ Where it is heard, and what is shown where — the hint under the key. */
 export const TONES_HINT = 'DTMF and 5-tone selective calling (CCIR, EEA, EIA, ZVEI-1/2/3, DZVEI, PZVEI) on NFM or AM. '
   + 'On the amateur bands the digits are shown — repeater, EchoLink and AllStar control codes, and amateur 5-tone. '
-  + 'Anywhere else only what was heard is shown (“DTMF heard”, “ZVEI-1 5-tone heard”): a dialled or called number is private.';
+  + 'Anywhere else each call is named as heard (“DTMF heard”, “ZVEI-1 5-tone heard”).';   // ★★★ b104 no trace of what is not shown
 
 /** The status line: the state, and whether digits can be shown on this dial. */
 export function tonesStateText(st: number, s: TonesStatus | null): string {
-  const where = s ? (s.amateur ? `${s.band}: digits shown` : 'not an amateur frequency: what was heard, no digits') : '';
+  const where = s && s.amateur ? `${s.band}: digits shown` : '';   // ★★★ b104 off the amateur bands: no words about what is not shown
   const head = st ? 'tones…' : 'listening for DTMF and 5-tone';
   return where ? `${head} · ${where}` : head;
 }

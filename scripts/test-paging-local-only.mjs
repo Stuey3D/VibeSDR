@@ -1,4 +1,6 @@
 // test-paging-local-only.mjs — V12 PAGING never leaves the device it was heard on, through the REAL binary (2026-11-16).
+// ★★★ b104 (Stuart 12-13) a server MAY run it now, by its owner's choice (test-server-paging.mjs); this file still pins the
+//     DEFAULT (Off): a server whose owner chose nothing offers nothing and refuses every socket, in words that do not name it.
 //
 // The desktop VibeServer now COMPILES the paging engine, for the R36S handheld's radio process. This drives that binary as
 // a network client would and proves the build alone opens nothing (the rule is vibe_paging_gate.h; the in-process half —
@@ -106,13 +108,14 @@ try {
     const j = await vs();
     ok(j && !('paging' in j) && !('pagingModes' in j), `vibeserver.json offers no paging (paging: ${JSON.stringify(j && j.paging)})`);
     if (lanIp) {
-      const r = await askPaging(lanIp, port, 'pglan001', 'never decoded by a server');
+      const r = await askPaging(lanIp, port, 'pglan001', '');
       ok(r.opened, `a decoder socket from the LAN address (${lanIp}) opens`);
       ok(r.refused && !r.attached, `…asking for paging is refused (${JSON.stringify(r.words)})`);
       ok(r.frames === 0, `…and it got no binary frame at all (${r.frames})`);
     } else ok(true, '(no LAN address on this machine — the LAN half is not run; the loopback half below covers the same gate)');
-    const r = await askPaging('127.0.0.1', port, 'pglo0001', 'never decoded by a server');
+    const r = await askPaging('127.0.0.1', port, 'pglo0001', '');
     ok(r.opened && r.refused && !r.attached, `from 127.0.0.1 too (a tunnel or proxy arrives as loopback): refused (${JSON.stringify(r.words)})`);
+    ok(!/pag|pocsag|flex/i.test(r.words), '★ b104 …in words that do not name paging (no trace for a listener)');
     ok(r.frames === 0, `…no binary frame (${r.frames})`);
     const text = fs.readFileSync(path.join(d, 'server.log'), 'utf8');
     ok(/decoder paging refused/.test(text) && !/decoder attached: paging/.test(text), 'the server log says refused, never attached');
@@ -141,8 +144,8 @@ try {
     const j = await (await fetch(`http://127.0.0.1:${port}/vibeserver.json`)).json();
     ok(j.handheld === true, 'its vibeserver.json is the handheld profile');
     ok(!('paging' in j), 'no paging offered for a radio that is not plugged into it (the test radio is rtl_tcp — somebody else\'s receiver)');
-    const r = await askPaging('127.0.0.1', port, 'pghh0001', 'handheld');
-    ok(r.opened && r.refused && !r.attached, `an attach is refused in the handheld's words (${JSON.stringify(r.words)})`);
+    const r = await askPaging('127.0.0.1', port, 'pghh0001', '');
+    ok(r.opened && r.refused && !r.attached, `an attach is refused (${JSON.stringify(r.words)})`);
     ok(r.frames === 0, `…no binary frame (${r.frames})`);
     hwd.close?.();
   }

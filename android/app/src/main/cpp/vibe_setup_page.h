@@ -5194,6 +5194,14 @@ const AVDATA_TEXT_NOTICE = "Flight IDs, registrations, positions and the label\u
   + "Admin only (you, the owner, while you are signed in) or Everybody (every listener of this server, in the DATALINK list "
   + "and the air & sea map\u2019s MESSAGES). Never in the gallery or sent anywhere beyond this server.";
 
+/** ★★★ b104 PAGING (Stuart 12-13): "Paging decoder: Off / Admin only / Everybody", one choice, no middle ground.
+ *  ONE TEXT, TWO READERS: src/utils/textReach.ts PAGING_NOTICE. */
+const PAGING_NOTICE = "POCSAG and FLEX pagers \u2014 one PAGE key, AUTO finds the protocol and rate. Off: nobody can run it, you included \u2014 "
+  + "switch it on here. Admin only: the PAGE key, and everything it decodes (addresses and message text), are for you, the owner, "
+  + "while you are signed in; nobody else sees any trace of it. Everybody: every listener of this server gets the PAGE key, can run "
+  + "it and sees everything it decodes. While PAGE runs, the audio of whoever runs it is silent (the whole stream on a shared dial) "
+  + "and raw IQ out is off. Pages are never kept in the gallery or a log, or sent beyond this server.";
+
 /* ★★★ b104 OFF / ADMIN ONLY / EVERYBODY — WHO SEES A MESSAGE TYPE'S CONTENT (Stuart 12-13). A REUSABLE PIECE: the server's
  *  VsTextGroup (local_sdr_shim.cpp vsTextLevel) reads the same tokens; the app's twin is src/utils/textReach.ts.
  *    TOKENS: a row's `pub` = Everybody, its `text` = Admin only, neither = Off. Everybody writes BOTH (an older server reads
@@ -5210,6 +5218,9 @@ const TEXT_REACH = {
   ale:   { warning: OFFBAND_PUBLIC_NOTICE, note: ALE_AMD_NOTICE, rows: [ { id: "ale", text: "ale+amd", pub: "ale+public" } ] },
   tones: { warning: OFFBAND_PUBLIC_NOTICE, note: TONES_DIGITS_NOTICE, rows: [ { id: "tones", text: "tones+digits", pub: "tones+public" } ] },
   dvsig: { warning: OFFBAND_PUBLIC_NOTICE, note: DVSIG_IDS_NOTICE, rows: [ { id: "dvsig", text: "dvsig+ids", pub: "dvsig+public" } ] },
+  /* ★★★ b104 the PAGING DECODER itself (local_sdr_shim.cpp vsPagingRunGroup): Admin only = the owner's key, Everybody = every
+   *  listener's; default Off. Not a message-text row — whoever may run it sees everything. */
+  paging: { warning: OFFBAND_PUBLIC_NOTICE, note: PAGING_NOTICE, rows: [ { id: "paging", text: "paging+owner", pub: "paging+public" } ] },
 };
 const TEXT_REACH_WORDS = ["Off", "Admin only", "Everybody"];
 /** Every token the choice writes (never a mode: the summary leaves them out of "Switched off"). */
@@ -5513,6 +5524,9 @@ const BLOCKABLE = [
    *  datalink mode's, and background decoding reads all three whatever the listeners' switches. The id stays "avdata+text"
    *  (the old one switch — TEXT_REACH's legacy token: alone, it is Admin only on all three). */
   { id: "avdata+text", label: "Aircraft message text (ACARS, VDL2, HFDL)", on: true, reach: "avtext" },
+  /* ★★★ b104 PAGING (POCSAG / FLEX, Stuart 12-13): Off / Admin only / Everybody, default Off (TEXT_REACH "paging") — the id is
+   *  its Admin-only token. Its own row in VHF. */
+  { id: "paging+owner", label: "Paging decoder (POCSAG, FLEX)", iq: true, on: true, reach: "paging" },
   /* ★★ V12 2026-11-24 (Stuart: "a settings toggle to allow 8 MS/s (for SDRplay, to compensate for the roll-off) for the
    *  aircraft datalink to capture both ACARS and VDL2 together"). "+" token, IN the CSV when ticked. `cap`: drawn only where
    *  the radio itself can (vibe_radio_caps.h "avdata+8m": a rate of 8 MS/s or more — an RSP, an Airspy R2, a HackRF, a
@@ -5543,6 +5557,7 @@ const MODE_GROUP_OF = {
   adsb: "uhf", ism: "uhf", sondes: "uhf", sarsat: "uhf", balloon: "uhf",
   satlabels: "sat", sat: "sat", lrpt: "sat", fctlm: "sat", orbcomm: "sat",
   "avdata+text": "vhf",   // ★★★ b104 aircraft message text (ACARS, VDL2, HFDL), beside the datalink
+  "paging+owner": "vhf",  // ★★★ b104 the paging decoder (Off / Admin only / Everybody)
 };
 /** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
 function modeOwnRow(m) { return !m.parent || Object.prototype.hasOwnProperty.call(MODE_GROUP_OF, m.id); }
@@ -5783,7 +5798,7 @@ const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80
                            "ft8+deep": 91, "ft8-deep": 91, "wefax+airm": 101, "wefax-airm": 101, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96,
                            // ★★★ b104 Off / Admin only / Everybody (TEXT_REACH)
                            "acars+text": 101, "acars+public": 101, "vdl2+text": 101, "vdl2+public": 101, "hfdl+text": 101, "hfdl+public": 101,
-                           "ale+public": 101, "tones+public": 101, "dvsig+public": 101 };
+                           "ale+public": 101, "tones+public": 101, "dvsig+public": 101, "paging+owner": 101, "paging+public": 101 };
 const LISTEN_DEMODS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl",
                        "drm", "freedv", "m17", "dvsig"];
 const WHOLE_MODES = ["dab", "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap"];

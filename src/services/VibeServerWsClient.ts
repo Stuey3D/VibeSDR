@@ -3467,6 +3467,9 @@ export abstract class VibeServerWsClient {
       this.callbacks.onDabScanOk?.(msg.dabScan === true);
       // ★★★ V12: the DX LOG key beside GALLERY — absent (an older server, the owner's view lock) = no key.
       this.callbacks.onDxLogOk?.(msg.dxLog === true);
+      // ★★★ b104 THE PAGE KEY: sent in hwinfo only to a listener it is drawn for (the server's signed-in owner, every listener
+      //     on "Everybody", the device's own app) — absent = no key, and no hint of one. Re-sent on sign-in / sign-out.
+      this.callbacks.onPagingModes?.(msg.paging === true && Array.isArray(msg.pagingModes) ? msg.pagingModes : []);
       // ★★★ b101 which controls are the owner's, from the server's own gates (src/utils/ownerOnly.ts)
       this.callbacks.onOwnerOnly?.(Array.isArray(msg.ownerOnly)
         ? (msg.ownerOnly as unknown[]).filter((x): x is string => typeof x === 'string') : null);

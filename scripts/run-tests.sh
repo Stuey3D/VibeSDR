@@ -1439,6 +1439,7 @@ if npx tsx scripts/test_shared_decoders.ts; then pass=$((pass+1)); else fail=$((
 #     audio sender in the engine passes through pagingAudioOut (what the Android recorder and the R36S tap record), raw IQ
 #     out refused / closed, the app's words (test-paging-gate runs the rule end to end).
 if npx tsx scripts/test_paging_rec.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_paging_no_trace.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 (2026-10-26, M7EIW): every spot's time is HH:MM:SS UTC, its slot's START — one helper for web, app and maps.
 if npx tsx scripts/test_spot_time.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …and Band's DEFAULT from the benchmark (the setup page's benchApplyDefaults + the app's applyBench), owner override kept.
@@ -3053,6 +3054,21 @@ if [ -n "${VIBESERVER_BIN:-}" ] && [ -x "$OUT/test-tones" ] && "$OUT/test-tones"
   rm -f "$OUT/tones-clip.cu8"
 else
   echo '   not run — needs VIBESERVER_BIN (and test-tones built above)'; notrun=$((notrun+1))
+fi
+
+# ★★★ b104 POCSAG / FLEX PAGING ON A VIBESERVER (vibe_paging_gate.h, Stuart 12-13 "Paging decoder: Off / Admin only / Everybody"):
+#     the real server on a fake rtl_tcp replaying test-paging's synthetic POCSAG 1200 clip (our own transmitter): Off = nobody;
+#     Admin only = the signed-in owner gets the key and the pages with their text, a listener sees NO trace (vibeserver.json,
+#     hwinfo, the refusal, their decoder and spectrum sockets); Everybody = any listener runs it; the audio silent for the paging
+#     listener (the whole stream on one pipeline, only theirs on a per-listener radio); never a file. NOT RUN without VIBESERVER_BIN.
+printf '\n\033[1m── Paging on a server (end to end) ──\033[0m\n'
+[ -n "${VIBESERVER_BIN:-}" ] && fresh_clip_writer test-paging android/app/src/main/cpp/decoders/paging_decoder.h
+if [ -n "${VIBESERVER_BIN:-}" ] && [ -x "$OUT/test-paging" ] && "$OUT/test-paging" clip "$OUT/paging-clip.cu8" 288000 30 >/dev/null; then
+  VIBE_PAGING_CLIP="$OUT/paging-clip.cu8" node scripts/test-server-paging.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  rm -f "$OUT/paging-clip.cu8"
+else
+  echo '   not run — needs VIBESERVER_BIN (and test-paging built above)'; notrun=$((notrun+1))
 fi
 
 # ★★★ V12 VOR / ILS and 406 MHz BEACONS (docs/v12/VOR-ILS.md, SARSAT.md): the real server on a fake rtl_tcp replaying our own

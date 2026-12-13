@@ -17,7 +17,7 @@ const OPTION_GENS: Record<string, number> = {
   'ft8+deep': 91, 'ft8-deep': 91, 'wefax+airm': 101, 'wefax-airm': 101, 'avdata+8m': 93, 'ais+8m': 96, 'lora-meshlog': 96,
   // ★★★ b104 Off / Admin only / Everybody (utils/textReach.ts)
   'acars+text': 101, 'acars+public': 101, 'vdl2+text': 101, 'vdl2+public': 101, 'hfdl+text': 101, 'hfdl+public': 101,
-  'ale+public': 101, 'tones+public': 101, 'dvsig+public': 101,
+  'ale+public': 101, 'tones+public': 101, 'dvsig+public': 101, 'paging+owner': 101, 'paging+public': 101,
 };
 export const LISTEN_DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb', 'cwu', 'cwl',
   'drm', 'freedv', 'm17', 'dvsig'];

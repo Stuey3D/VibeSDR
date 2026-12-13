@@ -1236,10 +1236,11 @@ public:
     std::string icomPowerState(bool& autoOn, bool& byOwner) const;
     /** ★ The Setup page's power settings, applied live (re-read from config.json by the radio's own process). */
     void setIcomPowerOptions(bool powerOn, bool autoOff, int offDelayMin);
-    /** ★★ V12 PAGING: may the paging receiver run here at all? Only in the Android library (VIBE_PAGING), only while the
-     *  engine is NOT serving (bound to loopback — the phone's own app is the only client), and only on a USB radio with
-     *  IQ (not rtl_tcp, a SpyServer or an Icom). The attach handler also requires the decoder socket to be loopback. */
+    /** ★★★ PAGING (vibe_paging_gate.h, b104): may the engine run it at all (built, a radio whose IQ we demodulate)? WHO may
+     *  is pagingOwnDevice (the device's own app / handheld, not serving, a radio plugged in) or the shim's per-socket owner
+     *  check and the Setup page's "Paging decoder: Off / Admin only / Everybody". */
     bool pagingCapable() const;
+    bool pagingOwnDevice() const;
     /** ★★ ANDROID (plan Phase 4): the owner's Icom settings for the NEXT start(fd, vid, pid) of an Icom — the app
      *  sets them, then calls the same start() every radio uses, and start() routes the radio's CP210x / Icom-VID
      *  descriptor to startIcom with port "fd:<our dup>" and audio "push". Static: set before a shim exists. */

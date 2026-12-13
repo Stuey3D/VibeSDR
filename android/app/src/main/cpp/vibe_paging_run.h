@@ -23,8 +23,9 @@
 //   {"type":"paging_status","data":{...}}   mode (the id asked for), detected ("POCSAG 1200" or ""), pages, rate (the
 //                                           channel rate it is fed), short (the rate is below 24 kHz: 2400 bit/s
 //                                           loses ≈ 4 dB there) — on change only.
-// ★ Paging content is the user's own reception on their own phone: it goes to that one socket (and the host's in-memory
-//   gap log for a held session), never to the gallery, a file, or the log.
+// ★ Paging content goes to the decoder's own sockets only — never to the gallery, a file, or the log. ★★★ b104 on a server
+//   the host decides WHICH sockets (vibe_decoder_host.h buildPagingLocked_, the owner's "Paging decoder: Admin only /
+//   Everybody"): Admin only = the owner's signed-in sockets alone, every frame — nobody else is sent a byte of it.
 #pragma once
 #include "decoders/paging_decoder.h"
 #include "decoders/digimodes/vmath4.h"
@@ -148,8 +149,9 @@ private:
     bool dirty_ = true;
 };
 
-/** ★ The vibeserver.json fields that offer it — `"paging":true` and the manual choices as data (PagingDecoder::modes).
- *  Only where the shim says it may run (vsPagingAllowed); absent everywhere else, so no client draws a PAGE key there. */
+/** ★ The fields that offer it — `"paging":true` and the manual choices as data (PagingDecoder::modes): in vibeserver.json
+ *  for the device's own app, in hwinfo per socket for a server's listener the key is drawn for (vibe_paging_gate.h);
+ *  absent everywhere else, so no client draws — or hints at — a PAGE key there. */
 inline std::string pagingCapsJson() {
     std::string j = ",\"paging\":true,\"pagingModes\":[";
     bool first = true;
