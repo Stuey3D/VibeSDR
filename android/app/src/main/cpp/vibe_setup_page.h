@@ -695,7 +695,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="hint" id="govHost" style="display:none"><b>Set by the host.</b> VibeServer is running in a container,
         which cannot change the processor's speed. Choose the CPU governor on the machine that runs it — full speed is
         best for a shared receiver (for example <code>cpupower frequency-set -g performance</code>).</div>
-      <label id="govRow"><span class="lbl">CPU governor</span>
+      <!-- ★★★ b104 HIDDEN UNTIL THE MACHINE NAMES ITS GOVERNORS (govOffer): drawn by default, a Mac showed all five until a radio's
+           tab had been opened (Stuart 12-13 on the M1 Air: "thought these made no difference on a mac and were being pulled?"). -->
+      <label id="govRow" style="display:none"><span class="lbl">CPU governor</span>
         <select id="cpuGovernor">
           <option value="performance">Full speed — recommended for a receiver</option>
           <option value="ondemand">On demand — saves a little power</option>
@@ -8747,6 +8749,7 @@ function govOffer() {
     if ([...gsel.options].some(o => o.value === "default")) gsel.value = "default";
     return;
   }
+  { const row = $("govRow"); if (row && !(hw && hw.container)) row.style.display = ""; }   // ★★★ b104 shown only now: it has a list
   // ★ REBUILT, NOT HIDDEN: Safari ignores display:none and `hidden` on an <option>, so a hidden one is still offered.
   if (!govAll) govAll = [...gsel.options].map(o => ({ value: o.value, label: o.textContent.replace(/ \(set by hand\)$/, "") }));
   const avail = new Set(hw.governors.trim().split(/\s+/));
@@ -9624,7 +9627,9 @@ async function renderHw() {
   govOffer();
   heatOffer();
   { const inBox = !!(hw && hw.container), row = $("govRow"), note = $("govHost");
-    if (row) row.style.display = inBox ? "none" : "";
+    // ★★★ b104 HIDE ONLY — this line used to set "" outside a container, re-showing the row govOffer() had just hidden on a
+    //     Mac (no governors): the 103-2 fix never took (Stuart 12-13). Whether it is drawn is govOffer's decision.
+    if (row && inBox) row.style.display = "none";
     if (note) note.style.display = inBox ? "" : "none"; }
   // ★★★ THE SPAN IS A LIST, NOT A TYPED NUMBER. It used to be a number box, which asks the owner
   //     for a figure most people do not have — and every radio refuses the ones it cannot do, so a

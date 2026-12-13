@@ -55,5 +55,10 @@ ok(!run(lenovo, 'performance').hidden && !run(pi, 'performance').hidden, '…and
 const amd = { governors: 'performance powersave', cpuFreqDriver: 'amd-pstate-epp' };
 ok(run(amd, 'performance').values.includes('powersave'), 'amd-pstate: the processor\'s own scaling is offered too');
 
+// ★★★ b104 (Stuart 12-13 on the M1 Air: the row was still there) — govOffer hid it, then renderHw's container line set it
+//     back to "" on any machine that is not a container. The row starts hidden, and nothing but govOffer may show it.
+ok(/<label id="govRow" style="display:none">/.test(src), 'the CPU governor row starts hidden (shown only once the machine names its governors)');
+ok(!/row\.style\.display = inBox \? "none" : ""/.test(src), 'the container check only hides the row, never re-shows it');
+
 console.log(fail ? `\n${fail} FAILED` : '\nall good');
 process.exit(fail ? 1 : 0);
