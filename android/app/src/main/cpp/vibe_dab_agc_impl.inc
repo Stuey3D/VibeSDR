@@ -336,6 +336,8 @@ void dabStdTick() {
         for (auto& pr : allSpecPeers()) if (pr.sock && pr.sock->isOpen()) sendText(pr.sock, j);
     }
     if (t - dabStdMinAt_ < 60.0) return;
+    // ★ 12-12 a service change within the block restarts the audio counters: the minute's figures from zero, never a wrap (audue=4294967074)
+    if (q.audioIn < dabStdMinAuIn0_ || q.audioBad < dabStdMinAuBad0_) { dabStdMinAuIn0_ = 0; dabStdMinAuBad0_ = 0; }
     LOGI("[DAB-AGC] minute block=%s path=%s gain=%.1f if=%.3f mer=%.1f fibok=%.3f audue=%u aubad=%u lockfic=%.1f lockaudio=%.1f climb=%d",
          dabStdBlockName(dabStdMinBlk_).c_str(), isStd ? "agc" : "prev", lastGainTenthDb / 10.0, g_tunerBwHz.load() / 1e6,
          dabStdMinN_ ? dabStdMinMer_ / dabStdMinN_ : -1.0, dabStdMinN_ ? dabStdMinFib_ / dabStdMinN_ : -1.0,
