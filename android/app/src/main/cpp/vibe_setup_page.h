@@ -3895,7 +3895,9 @@ function benchWideRadios(offer, live) {
     const set = new Set((o.rates || []).map(Number));
     for (const r of ((live && live[o.serial]) || [])) set.add(Number(r));
     if (Number(o.current) > 0) set.add(Number(o.current));
-    return Object.assign({}, o, { rates: [...set].filter(x => x > 0).sort((a, b) => a - b),
+    // ★★★ b104 only what the server will run: it refuses a wide rate above 61.44 MS/s (main.cpp) — the RX888's 64.8 MS/s
+    //     capture (ADC 129.6, advanced) was offered, picked as "64.8" (Stuart's ADC figure) and refused (Stuart 12-13)
+    return Object.assign({}, o, { rates: [...set].filter(x => x > 0 && x <= 61.44e6).sort((a, b) => a - b),
                                   key: o.serial || ("radio" + o.index) });
   });
 }
@@ -3952,7 +3954,10 @@ function benchWideRates() {
   const o = BENCH_WIDE[Number((radioSel && radioSel.value) || 0)] || BENCH_WIDE[0];
   if (!o) { sel.innerHTML = ""; return; }
   const was = Number(sel.dataset.radio === o.key ? sel.value : 0) || Number(o.current) || 0;
-  sel.innerHTML = o.rates.map(r => `<option value="${r}">${esc(benchRateWords(r))}</option>`).join("");
+  // ★★★ b104 an RX888's rates in ITS words (the radio's own rate list: "0–32.4 MHz — ADC 64.8 MS/s") — "64.8 MS/s" here meant
+  //     the capture rate, i.e. ADC 129.6, while the owner reads 64.8 as the ADC rate they run (Stuart 12-13)
+  const words = r => (o.driver === "rx888" && typeof rx888RateLabel === "function" && /ADC/.test(rx888RateLabel(r))) ? rx888RateLabel(r) : benchRateWords(r);
+  sel.innerHTML = o.rates.map(r => `<option value="${r}">${esc(words(r))}</option>`).join("");
   sel.dataset.radio = o.key;
   if (o.rates.includes(was)) sel.value = String(was);
 }

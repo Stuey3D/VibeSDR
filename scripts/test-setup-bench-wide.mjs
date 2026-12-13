@@ -33,7 +33,9 @@ for (const id of ['benchWideRadio', 'benchWideRate']) {
 }
 const $ = (id) => els[id];
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const api = new Function('$', 'esc', `${src.slice(a, b)}\nreturn { benchRateWords, benchProfileLines, benchWideLines, benchWideRadios,
+// ★ b104 …and the RX888's rate words (benchWideRates uses them for an RX888)
+const rxA = src.indexOf('function rx888RateLabel('), rxB = src.indexOf('\n}\n', rxA) + 3;
+const api = new Function('$', 'esc', `${src.slice(a, b)}\n${src.slice(rxA, rxB)}\nreturn { benchRateWords, benchProfileLines, benchWideLines, benchWideRadios,
   benchProfilesRender, benchWideRender, benchWideRates };`)($, esc);
 
 // ── the words ──
@@ -86,6 +88,18 @@ const merged = api.benchWideRadios([usrp], { '30C1234': [40e6, 56e6] });
 ok(merged[0].rates.includes(40e6) && merged[0].rates.length === 5 && merged[0].key === '30C1234', 'a running radio\'s own list is merged in');
 ok(api.benchWideRadios([{ index: 2, driver: 'hackrf', rates: [10e6], current: 20e6 }])[0].rates.join(',') === '10000000,20000000'
    && api.benchWideRadios([{ index: 2, driver: 'hackrf', rates: [] }])[0].key === 'radio2', 'the current rate is always offered; no serial = radio<n>');
+
+// ★★★ b104 the RX888 (Stuart 12-13, the M1 Air: "64.8 set, benchmark not a rate this radio offers"): its live list carries the
+//     64.8 MS/s capture (ADC 129.6), which the server refuses above 61.44 — not offered; and its rates read in the radio's words
+{
+  const rx = api.benchWideRadios([{ index: 0, serial: 'RX', driver: 'rx888', label: 'RX888 MkII', rates: [32400000], current: 32400000 }],
+                                 { RX: [4050000, 8100000, 64800000, 32400000] });
+  ok(rx[0].rates.join(',') === '4050000,8100000,32400000', `RX888: 64.8 MS/s capture (ADC 129.6) not offered — ${rx[0].rates.join(',')}`);
+  api.benchWideRender({ v: 1, wideOffer: [{ index: 0, serial: 'RX', driver: 'rx888', label: 'RX888 MkII', rates: [32400000], current: 32400000 }] });
+  api.benchWideRates();
+  ok(els.benchWideRate.value === '32400000' && /ADC 64\.8 MS\/s/.test(els.benchWideRate.innerHTML),
+     `RX888: its running rate selected, in its own words (ADC 64.8 MS/s) — ${els.benchWideRate.innerHTML.slice(0, 90)}`);
+}
 
 // ── a wide result ──
 const entry = { v: 1, at: 1794986586, rate: 56e6, label: 'B210', dab: { n: 50, rate: 56e6, by: 'cpu', blocks: 27 },
