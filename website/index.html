@@ -1140,7 +1140,7 @@ async function loadSpectrogram() {
       const d = new Date(last), ageH = (Date.now() - last) / 3.6e6;
       const hhmm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
       const when = ageH < 24 ? `${hhmm} UTC` : `${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} ${hhmm} UTC`;
-      cap.innerHTML = `<b>Background:</b> ${hours.toFixed(1)} hours of signal history from an SDRplay RSP1B in Northampton, England, ${esc(mhz(centre - span / 2))} – ${esc(mhz(centre + span / 2))} MHz. Last updated ${when}${stale ? ', the receiver is not answering' : ''}.`;
+      cap.innerHTML = `<b>Background:</b> ${hours.toFixed(1)} hours of signal history from an RX888 MkII in Northampton, England, ${esc(mhz(centre - span / 2))} – ${esc(mhz(centre + span / 2))} MHz. Last updated ${when}${stale ? ', the receiver is not answering' : ''}.`;
       cap.hidden = false;
     }
   } catch { /* no backdrop, no claim */ }

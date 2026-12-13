@@ -24,6 +24,10 @@
 //     nothing to re-point when the ISP changes the address, and the receiver gets real TLS.
 // ★ 12-01 the demo RSP1B moved Pi 500 → Lenovo: demo2.vibesdr.net is the Lenovo's own tunnel (the Pi's demo tunnel stays up)
 const DEMO_ORIGIN = 'https://demo2.vibesdr.net';
+// ★★ 12-13 THE HERO SPECTROGRAM comes from the MacBook Air (RX888 MkII, 0–32 MHz on the garden antenna) — its own
+//    tunnel, demo3.vibesdr.net (LaunchAgent net.vibesdr.demo3-tunnel on the Air). Stuart: "a 0-32MHz spectrogram is
+//    even more impressive than 2.8-10.8MHz". The LISTEN demo stays on demo2 (the Lenovo's RSP1B).
+const SPECTRO_ORIGIN = 'https://demo3.vibesdr.net';
 
 /** ★ Short: the point is a LIVE count. Long enough that a busy minute is a handful of requests to
  *  a Raspberry Pi rather than one per visitor. */
@@ -115,8 +119,9 @@ async function demoStatus() {
  * ★★ SHRUNK HERE, NOT IN THE BROWSER. The full record is 1440 rows x 2048 bins = 2.9 MB; nobody
  *    should download that for a backdrop. 512 x 360 (max-hold over 4 bins and 4 minutes, so a
  *    brief carrier is kept, not averaged away) is 184 KB and still shows every station.
- * ★ It is the RSP's WINDOW (2.8–10.8 MHz), not the network's — a readable spectrogram needs every
- *   row to share a profile, which only a locked radio gives. The caption says so.
+ * ★ It is ONE RADIO'S WINDOW, not the network's — a readable spectrogram needs every row to share a
+ *   profile, which only a locked radio gives. Since 12-13 the Air's RX888 (0–32 MHz, SPECTRO_ORIGIN);
+ *   before, the RSP1B's 2.8–10.8 MHz. The caption names the radio and reads the span from the data.
  *
  * Wire in (GET /vibeserver/spectrogram): "VSPG" u8 ver u16 bins u16 rows f64 centreHz f64 spanHz,
  *   then per row i64 epoch-ms + `bins` bytes of dB.
@@ -181,7 +186,7 @@ async function spectrogram(request, ctx) {
   if (hit && ageS < SPG_REFRESH_S) return reply(hit.body, fetchedAt, false);
 
   try {
-    const res = await fetch(`${DEMO_ORIGIN}/vibeserver/spectrogram?rows=1440`, {
+    const res = await fetch(`${SPECTRO_ORIGIN}/vibeserver/spectrogram?rows=1440`, {
       signal: AbortSignal.timeout(SPG_TIMEOUT_MS),
       headers: { 'user-agent': 'vibesdr.net hero spectrogram' },
     });
