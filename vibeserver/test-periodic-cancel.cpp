@@ -17,6 +17,11 @@
 //     real DecoderHost "wefax" — the canceller on (the shipping path) and off (forced) — writing OUTDIR/{off,on}.pgm (every
 //     line the decoders drew), the decoders' own log lines (start / phasing), and the tap's 40 Hz periodic share and power
 //     before / after (the canceller's input and output, measured as the prototype's measure.cpp did).
+//     PC_CENTRE=6338600 for the 12-13 capture (boston_dial6338600_48000_20261213-0258.cu8: dial at DC).
+//   test-periodic-cancel --weak
+//     a synthetic radar 12 dB under the fax up to level with it (two sweeps): when it engages, and the error against fax +
+//     noise before / after. 12-13: radars under the fax that the |R| / kEngageDb tests leave alone are ALSO refused by the
+//     tones test (the template's own noise in the tones outweighs the little radar there) — the guards agree.
 // ★ Silent: nothing is played.
 #include "vibe_decoder_host.h"
 #include "vibe_bgdecode.h"
@@ -72,6 +77,7 @@ struct Scene {
     // the path: a second ray (multipath — what turns real HF's FM into AM: Northwood 4610 12-04) τ samples later, gain a
     double mpDelay = 0, mpGain = 0, mpPhase = 1.1;
     double chirpSec = 0.009;     // the radar's sweep (≤ 0.4 of its period)
+    double sweepLo = -2800, sweepHi = 2800;   // …from / to (Hz from the dial)
     std::vector<std::pair<double, double>> radarOn{ { 0, 1e9 } };   // seconds
     double secs = 30;
     unsigned seed = 7;
@@ -96,7 +102,7 @@ static Synth makeScene(const Scene& s) {
             const double tau = tInPer / s.rate, T = std::min(s.chirpSec, 0.4 * P / s.rate);
             if (tau < T) {
                 const double wander = 1.0 + 0.002 * std::sin(2 * M_PI * t / 7.3);   // the sweep's rate wanders slowly (real: |R| 0.94 at 10 periods)
-                const double f0 = -2800, k = 5600 / T * wander;
+                const double f0 = s.sweepLo, k = (s.sweepHi - s.sweepLo) / T * wander;
                 const double ph = 2 * M_PI * (f0 * tau + 0.5 * k * tau * tau) + s.phaseAdv * kAbs;
                 const double env = std::sin(M_PI * tau / T);
                 const double amp = radA * 2.0 * env * (1.0 + 0.2 * std::sin(2 * M_PI * t / 11.0));
@@ -688,7 +694,7 @@ static void periodic(const std::vector<cf>& v, double rate, double P, double& sh
 static int run(const char* file, const std::string& outDir, double t0, double t1) {
     FILE* f = std::fopen(file, "rb");
     if (!f) { std::printf("   not run — %s is not here\n", file); return 3; }
-    const int rate = 48000; const double centre = 6336000, dial = 6340500 - 1900, dialOff = dial - centre;
+    const int rate = 48000; const double centre = std::getenv("PC_CENTRE") ? std::atof(std::getenv("PC_CENTRE")) : 6336000, dial = 6340500 - 1900, dialOff = dial - centre;
     const char* msg = "{\"lpm\":120,\"carrier\":1900,\"deviation\":400,\"image_width\":1809,\"use_phasing\":true,\"auto_start\":true,\"auto_stop\":true}";
     std::vector<std::unique_ptr<Lane>> lanes;
     for (const char* nm : { "off", "on" }) {
@@ -832,10 +838,10 @@ static int run(const char* file, const std::string& outDir, bool on) {
 //     Boston (boston_dial6338600_48000_20261213-0258.cu8) — through the real BgRunner. FFT sets the slice: 32 → the whole 48 kS/s
 //     as the slice (narrowed to 12 kS/s), 64 → 24 kS/s (→ 12). Prints the radar canceller's engage / release lines and the
 //     seconds it was engaged (the slice tap: what the canceller saw, and at what rate).
-static int stations(const char* file, int fft) {
+static int stations(const char* file, int fft, int* engagesOut = nullptr, int* releasesOut = nullptr, double* onOut = nullptr) {
     FILE* f = std::fopen(file, "rb");
     if (!f) { std::printf("   not run — %s is not here\n", file); return 3; }
-    double rate = 0, tNow = 0, onAt = -1, onSec = 0; int blk = 0; size_t fed = 0;
+    double rate = 0, tNow = 0, onAt = -1, onSec = 0; int blk = 0, engages = 0, releases = 0; size_t fed = 0;
     gallery::Store store; char tdir[256]; std::snprintf(tdir, sizeof tdir, "%s/pc-bgst-XXXXXX", std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp");
     store.setDir(mkdtemp(tdir) ? tdir : "/tmp");
     FileSlots slots("", [] { return 4; });
@@ -847,8 +853,8 @@ static int stations(const char* file, int fft) {
     p.profile.vfos = { v };
     p.log = [&](const std::string& t) { std::lock_guard<std::mutex> g(lm);
         if (t.find("radar") != std::string::npos || t.find("nterference") != std::string::npos) std::printf("     [bgst %6.1f s] %s\n", tNow, t.c_str());
-        if (t.find("engaged on") != std::string::npos && onAt < 0) onAt = tNow;
-        if (t.find("released on") != std::string::npos && onAt >= 0) { onSec += tNow - onAt; onAt = -1; } };
+        if (t.find("engaged on") != std::string::npos && onAt < 0) { onAt = tNow; ++engages; }
+        if (t.find("released on") != std::string::npos && onAt >= 0) { onSec += tNow - onAt; onAt = -1; ++releases; } };
     r.faxSliceTapForTest = [&](const std::string&, const vibedsp::cf32*, int n, double rt) { std::lock_guard<std::mutex> g(lm); rate = rt; blk = n; fed += (size_t)n; tNow = fed / rt; };
     r.start(p);
     std::vector<unsigned char> raw(16384 * 2); std::vector<vibedsp::cf32> z(16384);
@@ -864,11 +870,45 @@ static int stations(const char* file, int fft) {
     r.stop();
     if (onAt >= 0) onSec += tNow - onAt;
     std::printf("   bgst fft %d: the canceller saw %.1f S/s, %d a block, %.0f s — ENGAGED %.0f s\n", fft, rate, blk, tNow, onSec);
+    if (engagesOut) *engagesOut = engages;
+    if (releasesOut) *releasesOut = releases;
+    if (onOut) *onOut = onSec;
     return 0;
 }
 } // namespace bgcap
 
+// ★ --weak: the synthetic radar from 12 dB under the fax up to level with it (centred, the band set): when it engages and
+//   whether the output is closer to fax + noise than the input was (the radar's error before, everything's after)
+static int weakSweep() {
+    gC = true;
+    for (int over = 0; over < 2; ++over)
+    for (double db : { -12.0, -9.0, -6.0, -4.0, -2.0, 0.0 }) {
+        Scene sc; sc.secs = 60; sc.radarDb = db;
+        if (over) { sc.sweepLo = 500; sc.sweepHi = 5800; }   // a sweep over the tones and on above the band (Boston's block covers both)
+        const Synth s = makeScene(sc);
+        PeriodicCanceller pc; mk(pc);
+        const RunOut r = runPc(pc, s.x, sc.rate, 240);
+        const double before = 10 * std::log10(powr(s.radar.data(), s.radar.size()) / powr(s.rest.data(), s.rest.size()));
+        std::printf("   %s radar %+5.1f dB: engaged at %5.1f s, |R| %.2f env %.2f out %.2f shadow %.2f dB; error vs fax+noise %+.1f dB → %+.1f dB (40–60 s)\n",
+                    over ? "sweep 0.5–5.8 kHz" : "sweep ±2.8 kHz   ", db, r.engagedAt, pc.info().rho, pc.info().env, pc.info().out, pc.info().shadowDb, before, restKeptDb(r, s, sc.rate, 40, 60));
+    }
+    return 0;
+}
+
+/** ★★ 12-13 Boston 6340.5 02:58 (a radar less coherent sweep to sweep): engaged once and HELD. It released at 102.5 s and
+ *  re-engaged at 123.1 s — a check's stray period peak (299.2–299.4 for exactly 300) restarted the template, which then took
+ *  nothing off until "not helping" let go. Run only where the capture is (Stuart's Mac). */
+static void bostonHolds() {
+    const std::string f = std::string(std::getenv("HOME") ? std::getenv("HOME") : "") + "/VibeSDR-test-audio/wefax-6340-radar/boston_dial6338600_48000_20261213-0258.cu8";
+    std::printf("── Boston 6340.5 12-13 02:58 (real IQ, a background WEFAX stations VFO): engaged once, held\n");
+    if (FILE* t = std::fopen(f.c_str(), "rb")) std::fclose(t); else { std::printf("   not run — %s is not here\n", f.c_str()); return; }
+    int e = 0, r = 0; double on = 0;
+    bgcap::stations(f.c_str(), 64, &e, &r, &on);
+    ok(e == 1 && r == 0 && on > 280, "engaged " + std::to_string(e) + " time(s), released " + std::to_string(r) + ", engaged " + f1(on) + " s of 300 (1 / 0 / > 280; was 2 / 1 / 266)");
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::strcmp(argv[1], "--weak") == 0) return weakSweep();
     if (argc >= 4 && std::strcmp(argv[1], "--bgst") == 0) return bgcap::stations(argv[2], std::atoi(argv[3]));
     if (argc >= 4 && std::strcmp(argv[1], "--bg") == 0) {
         int rc = bgcap::run(argv[2], argv[3], false); if (rc) return rc;
@@ -898,6 +938,7 @@ int main(int argc, char** argv) {
         cpu();
     }
     gC = false;
+    bostonHolds();
     sliceClean();
     throughHost();
     airmRule();
