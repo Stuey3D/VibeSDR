@@ -4577,7 +4577,11 @@ int main(int argc, char** argv) {
             {   // ★ beta96 a Beast feed radio is not hardware the Mac app manages: pause, resume and remove it here like elsewhere
                 bool beast = false;
                 for (const auto& r : g_serverConfig.radios) if (r.serial == serial && r.driver == "beast") beast = true;
-                if (action != "order" && !(beast && (action == "remove" || action == "pause" || action == "resume")))
+                /* ★★★ b104 and the BACKGROUND PRIORITY LIST is not a radio either (Stuart 12-13 on the M1 Air: the card said "Could
+                 *  not read the priority list — radios on a Mac are added and removed in the VibeServer app"): bgstate / bgorder
+                 *  were refused here since b97, so a Mac never had the card's list or its reorder. */
+                if (action != "order" && action != "bgstate" && action != "bgorder"
+                    && !(beast && (action == "remove" || action == "pause" || action == "resume")))
                     return fail(409, "radios on a Mac are added and removed in the VibeServer app");
             }
 #endif

@@ -48,6 +48,12 @@ try {
   ok(g.at === quick.at && !!g.dabStations, 'GET still returns the saved quick result');
   ok(!JSON.parse(fs.readFileSync(path.join(dir, 'benchmark.json'), 'utf8')).wideOffer, '…and the offer is never saved');
 
+  // ★★★ b104 the BACKGROUND PRIORITY list's read (sdr-change "bgstate") answers on every platform — a Mac refused every
+  //     sdr-change action but "order" ("radios on a Mac are added and removed in the VibeServer app"), Stuart 12-13 M1 Air
+  { const pr = await fetch(`http://127.0.0.1:${port}/vibeserver/sdr-change?${await auth()}`, { method: 'POST', body: JSON.stringify({ action: 'bgstate' }) });
+    const pt = await pr.text();
+    ok(pr.ok && !/added and removed in the VibeServer app/.test(pt), `the background priority list is read (sdr-change bgstate: HTTP ${pr.status} ${pt.slice(0, 80)})`); }
+
   const bad = await fetch(`${base}?wide=8000000&radio=nosuch&${await auth()}`, { method: 'POST' });
   ok(bad.status === 409 && /no such radio/.test((await bad.json()).error || ''), 'an unknown radio: refused');
   const badRate = await fetch(`${base}?wide=99000000000&radio=fakersp&${await auth()}`, { method: 'POST' });

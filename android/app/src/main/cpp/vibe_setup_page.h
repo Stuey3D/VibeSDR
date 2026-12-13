@@ -16619,7 +16619,10 @@ function secRange() {
 const SEC_SUM = {
   "server:radio-order": () => radioList().map(r => r.label || r.driver).join(" · "),
   "server:what-this-box-can-carry": () => secTx("benchWhen") || (BENCH ? "Measured" : "Not measured yet"),
-  "server:processor": () => secT("cpuGovernor"),
+  // ★★★ b104 no governor here (a Mac: the row is hidden) — the card's summary is its heat rule, not a choice that is not offered
+  "server:processor": () => { const g = $("govRow");
+    if (g && g.style.display === "none") return $("heatShed") && $("heatShed").checked ? "Reduce decoder load when warm: on" : "Reduce decoder load when warm: off";
+    return secT("cpuGovernor"); },
   "server:server-name": () => secV("name") || "Not named yet",   // ★ b100 at the top of the tab
   "server:wi-fi": () => !WIFI ? "" : WIFI.wired ? "Wired network" : WIFI.mode === "client" && WIFI.ssid ? "On " + WIFI.ssid : WIFI.mode === "setup-ap" ? "Setup hotspot" : "",
   "server:local-network": () => secC("mdns") ? "Advertised as " + (secV("name") || "VibeServer") + ".local" : "Not advertised",
