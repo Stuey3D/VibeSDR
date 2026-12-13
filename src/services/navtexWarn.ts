@@ -348,11 +348,8 @@ export function navMetStatus(r: NavMetReport | null, range: string): string {
 }
 
 // ── the layer toggles ───────────────────────────────────────────────────────────────────────────────────────────────
-export const NAV_LAYERS = [
-  { id: 'stations', label: 'STATIONS', words: 'Show the stations received' },
-  { id: 'warnings', label: 'WARNINGS', words: 'Show the navigational warnings' },
-  { id: 'weather', label: 'WEATHER', words: 'Show the latest forecast for each sea area' },
-];
+export { NAV_LAYERS } from './navtexLayers';
+import { NAV_LAYERS } from './navtexLayers';
 export type NavLayers = Record<'stations' | 'warnings' | 'weather', boolean>;
 export function navLayersOf(saved: string | null | undefined): NavLayers {
   const d: NavLayers = { stations: true, warnings: true, weather: true };

@@ -103,8 +103,10 @@ import type { NdbView } from './ndbView';
  *  goes live (ndbUiOn); a report that arrives meanwhile is kept (ndbReport) and drawn when it lands. */
 const ndbMod = lazyModule(() => import('./ndbView'), 'NDB');
 import { navSanitise, navRows, navStatus, navRangeOf, navSince, navSiteColour, navRowAge, navName, navItems, NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY, type NavReport } from '../../../src/services/navtexMap';
-import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
-         navMetStatus,  navFcGale, navBuilding,   type NavWarnReport, type NavMetReport } from '../../../src/services/navtexWarn';
+import type { NavWarnReport, NavMetReport } from '../../../src/services/navtexWarn';
+// ★★ 12-13 navtexWarn (33.6 KB gz) loads with the AIR & SEA map's first NAVTEX fetch (navFetchAll), not with the page —
+//    everything that draws warnings / weather only runs once there is a report, which needs the module first.
+let NW: typeof import('../../../src/services/navtexWarn') | null = null;
 import { NAV_HAZARD_COLOURS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../../../src/services/navtexIcons';
 // ★★ V12 2026-11-02 THE SHIPPING MAP — the rules both clients share (docs/v12/SHIPPING-MAP.md)
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus, dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows, DSC_SHIP_EMPTY, type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
@@ -11700,8 +11702,10 @@ async function navFetchJson<T>(path: string, range: string, clean: (j: any) => T
 async function navFetchAll(range: string) {
   // ★ one after another (a live server): the warnings request does the backfill the met request then reads. Every layer
   //   is asked for whether it is shown or not — what each has decides which toggles exist (no dead controls).
-  const w = await navFetchJson('navtex-warnings.json', range, navWarnSanitise);
-  const m = await navFetchJson('navtex-met.json', range, navMetSanitise);
+  if (!NW) { try { NW = await import('../../../src/services/navtexWarn'); } catch { return { st: null, w: null, m: null, ships: null, dscG: [], coast: null, ndbH: null }; } }
+  const nw = NW;
+  const w = await navFetchJson('navtex-warnings.json', range, nw.navWarnSanitise);
+  const m = await navFetchJson('navtex-met.json', range, nw.navMetSanitise);
   const st = await navFetch(range);
   const ships = await shipStoreFetch(range);
   const dscG = await dscGalFetch();
@@ -11873,7 +11877,8 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
         + `<span class="id"><b><i class="sw" style="background:${navSiteColour(g)}"></i><span class="nmT">${escapeHtml(navName(g.name, g.conf))}</span>${trkKvPill('', range)}</b><small>${escapeHtml(second)}</small></span>`
         + `<span class="rg"></span><span class="ag">${escapeHtml(navRowAge(g.seen))}</span></div>`);
       status.push(navStatus(r));
-    } else if (id === 'weather' && m) {
+    } else if (id === 'weather' && m && NW) {
+      const { navMetItems, navMetVisible, navMetListed, navFcGale, navMetStatus, navMetRowWords } = NW;
       items.push(...fgTag('weather', navMetItems(seaPlaceMet(navMetVisible(m, navRange)), now, 'web')));   // ★ the arrow inside its area's outline
       // ★ the list keeps a sea area whose newest forecast is over a day old — as "no current forecast", never its old conditions
       const areas = navMetListed(m).slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t);
@@ -11886,7 +11891,8 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       // ★ V12 2026-11-02 the SEA AREAS: outlines and names; the tint (amber 7, red gale) is the WEATHER layer's, so only
       //   while it is drawn. No rows in the RECEIVED list — the areas are the chart, not something heard.
       items.push(...seaCompose(rx, m ?? null, on('weather'), 'web').items);
-    } else if (id === 'warnings' && w) {
+    } else if (id === 'warnings' && w && NW) {
+      const { navWarnItems, navWarnVisible, navWarnTag, navWarnStatus, navWarnSummary } = NW;
       items.push(...fgTag('warnings', navWarnItems(navWarnVisible(w, navRange), now, 'web')));
       const listAll = navWarnVisible(w, navRange).slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last);
       const list = listAll;   // ★★★ 11-30 every warning — the LIST draws them a page of 100 at a time (mapChrome.ts)
@@ -11898,7 +11904,7 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       status.push(navWarnStatus(w, navRange)); warnWords = navWarnStatus(w, navRange);
     }
   }
-  const building = navBuilding(w);
+  const building = NW ? NW.navBuilding(w) : '';
   if (building) status.push(building);
   const by = (ids: ShipLayerId[]) => ids.map((id) => (rowsBy[id] ?? []).join('')).join('');
   return { items, rows: by(present), rowsBy: Object.fromEntries(Object.entries(rowsBy).map(([k, v]) => [k, (v ?? []).join('')])) as Partial<Record<ShipLayerId, string>>,
@@ -11965,7 +11971,7 @@ async function navPoll(now = false) {
     return;
   }
   const seq = ++navPollSeq;
-  if (now) asView?.note(navBuilding(navLast.w) || '');
+  if (now) asView?.note((NW ? NW.navBuilding(navLast.w) : '') || '');
   const got = await navFetchAll(navRangeNow());
   if (seq !== navPollSeq || !asView?.open) return;
   { const sn = got.ships?.now || got.st?.now || got.w?.now || got.m?.now; if (sn) navSkew = sn - Date.now() / 1000; }   // ★ beta96

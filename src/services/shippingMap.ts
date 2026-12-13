@@ -18,7 +18,7 @@
 import { radiosOf } from './mapScope';
 import { esc, rangeBearing, compass8, ago, aisIcon, aisName, aisLabel, aisCard, aisListRows, aisSanitise,
          type AisVessel, type AisReport, type LatLon, type TrackItem, type TrackRow } from './tracks';
-import { NAV_LAYERS } from './navtexWarn';
+import { NAV_LAYERS } from './navtexLayers';   // ★ not navtexWarn: that would put all of it in the web page's first visit
 import { DSC_PIN_COLOURS, type DscCall } from './dsc';
 import { clientMapRows } from '../utils/mapCeiling';
 import { coastLegendRows, coastShipWords, type CoastShipRow } from './dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
