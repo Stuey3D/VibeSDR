@@ -3522,6 +3522,8 @@ a.qrz:hover { text-decoration-thickness: 2px; }
    (one cap, one above the other). --mcard-w is the deck's MEASURED width (mobile.ts publishHeight),
    so the strip follows the deck on a resize and on nothing else. */
 body.tef #vts.rt { width: var(--mcard-w, min(82vw, 900px)); max-width: 96vw; }
+/* ★ 12-13 …and with nothing to scroll (a saved station's name), its contents sit in the middle of that width (updateVts). */
+body.tef #vts.rt.centre { justify-content: center; }
 #vts img { height: 16px; width: auto; border-radius: 3px; display: none; }
 #vts img.show { display: block; }
 #vtsRds { background: #fff; padding: 1px 3px; }

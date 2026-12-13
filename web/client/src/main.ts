@@ -6009,6 +6009,9 @@ function updateVts() {
   //   strip always: "PI: C202 / BBC R2" content-sized changed width with every dynamic-PS fragment ("NOW ON", "RADIO 2")
   //   and jumped every time a RadioText came or went. A bookmark name alone still sizes the pill to itself.
   vts.classList.toggle('rt', tef || showRt);
+  // ★ 12-13 (Stuart, TEF screen: "the saved bookmark stations need to be centre aligned in the new locked size"): pinned to the
+  //   deck's width with no RadioText to fill it, a bookmark name sat at the strip's left edge — centred, as on the app's bar.
+  vts.classList.toggle('centre', tef && !showRt);
   rtEl.title = lineMode && !inDab && rdsPi > 0 ? piDiagTitle() : '';
   // ★★★ ONLY REFIT WHEN THERE IS SOMETHING NEW TO FIT. This ran on EVERY VTS render — several
   //     times a second — and each call rewrote `--rtShift` and `animation-duration` under a
