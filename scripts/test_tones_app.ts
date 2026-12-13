@@ -63,11 +63,12 @@ ok('app: the capability read', src('src/services/sdrTypes.ts').includes('tones: 
 // ── both setup screens: the switch and the owner's opt-in under it, with the same notice ──
 const page = src('android/app/src/main/cpp/vibe_setup_page.h'), sms = src('src/screens/ServerModeScreen.tsx');
 ok('setup page: the switch and the opt-in under it', page.includes('{ id: "tones", label: "DTMF and 5-tone selective calling" }')
-   && page.includes('{ id: "tones+digits", label: "5-tone: show the called numbers off the amateur bands (to you only)", parent: "tones", on: true }'));
+   && page.includes('{ id: "tones+digits", label: "5-tone: called numbers off the amateur bands", parent: "tones", on: true, reach: "tones" }'));
 ok('app: the same pair', sms.includes("{ id: 'tones', label: 'DTMF and 5-tone selective calling' }")
-   && sms.includes("{ id: 'tones+digits', label: '5-tone: show the called numbers off the amateur bands (to you only)', parent: 'tones', on: true }"));
+   && sms.includes("{ id: 'tones+digits', label: '5-tone: called numbers off the amateur bands', parent: 'tones', on: true, reach: 'tones' }"));
+// ★★★ b104 the app's copy lives in src/utils/textReach.ts (Off / Admin only / Everybody — test_text_reach.ts)
 const notice = (t: string) => (/TONES_DIGITS_NOTICE = ([\s\S]*?);\n/.exec(t)?.[1] ?? '').replace(/\\u2019|’|'/g, "'").replace(/["'\s+]/g, '');
-ok('…with the same notice on both', notice(page).length > 100 && notice(page) === notice(sms));
+ok('…with the same notice on both', notice(page).length > 100 && notice(page) === notice(src('src/utils/textReach.ts')));
 
 // ── the copy that says where the key is ──
 ok('About: the V12 note', src('src/components/AboutOverlay.tsx').includes('DTMF AND 5-TONE SELECTIVE CALLING'));

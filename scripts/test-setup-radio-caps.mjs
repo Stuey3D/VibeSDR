@@ -66,7 +66,9 @@ const page = new Function(`${js}
   return { set cfg(v){cfg=v}, set curRadio(v){curRadio=v}, set hwCaps(v){HW_CAPS=v}, modeBlockRender, modeBlockSummary, capsApply,
            modeTree, BLOCKABLE };`)();
 const hidden = (id) => $el(id).classList.contains('hide');
-const drawn = () => [...$el('modeBlockList').innerHTML.matchAll(/data-mode="([^"]+)"/g)].map((m) => m[1]);
+// ★★★ b104 an Off / Admin only / Everybody row (TEXT_REACH) is drawn as its radios: data-reach-row (its BLOCKABLE id) + data-reach-src
+const drawn = () => [...new Set([...$el('modeBlockList').innerHTML.matchAll(/data-mode="([^"]+)"/g)].map((m) => m[1])
+  .concat([...$el('modeBlockList').innerHTML.matchAll(/data-reach-src="([^"]+)" data-reach-row="([^"]+)"/g)].map((m) => m[2] === 'avdata+text' ? 'text:' + m[1] : m[2])))];
 const ALL = page.BLOCKABLE.filter((m) => !m.node && !m.on).map((m) => m.id);
 
 function tab(driverKey, extra = {}) {
@@ -101,7 +103,7 @@ console.log('\nThe Icom tab, exactly');
 {
   const r = tab('icom', { blockedModes: 'dab,wfm,rtty' });
   const d = drawn().sort().join(',');
-  ok(d === 'ale,ale+amd,am,aprs-hf,cw,cwl,cwu,dsc-hf,ft8,ft8+deep,hell,hfdl,jtty,lsb,mfsk,navtex,nfm,psk,rtty,selcal-hf,sitora,spots,sstv,time,tones,tones+digits,usb,wefax',   // ★ V12 beta91 ft8+deep: under spots, an audio decoder's option · ★ V12 ALE (+AMD) on an HF rig's USB audio · DTMF + 5-tone: the Icom's FM / AM audio · ★ b101 DSC – HF only (an HF rig: channel 70 out of reach)
+  ok(d === 'ale,ale+amd,am,aprs-hf,cw,cwl,cwu,dsc-hf,ft8,ft8+deep,hell,hfdl,jtty,lsb,mfsk,navtex,nfm,psk,rtty,selcal-hf,sitora,spots,sstv,text:hfdl,time,tones,tones+digits,usb,wefax',   // ★★★ b104 HFDL's message-text row (ACARS / VDL2 need the datalink: not drawn)   // ★ V12 beta91 ft8+deep: under spots, an audio decoder's option · ★ V12 ALE (+AMD) on an HF rig's USB audio · DTMF + 5-tone: the Icom's FM / AM audio · ★ b101 DSC – HF only (an HF rig: channel 70 out of reach)
      `only the radio's own modes and the audio decoders: ${d}`);
   ok(r.blockedModes.split(',').filter((t) => !/^seen@/.test(t)).join(',') === 'dab,wfm,rtty', '★ hiding is not clearing: the saved list is untouched (beta96: its seen@ fixed on drawing)');
   page.modeBlockSummary();

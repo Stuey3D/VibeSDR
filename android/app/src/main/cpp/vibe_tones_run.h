@@ -48,10 +48,12 @@ public:
         bool dtmf = true, five = true;
         int pin = -1;               ///< 5-tone: −1 AUTO, else a tones::toneTables() index
         bool digits5 = false;       ///< the OWNER's opt-in: 5-tone digits off the amateur bands, to the owner's sockets only
+        bool digits5All = false;    ///< ★★★ b104 …to EVERY listener's socket (the owner chose Everybody); never the gallery
     };
     struct Out {
         std::function<void(const std::string&)> text;                          ///< 0x01 to everyone
         std::function<void(const std::string&, const std::string&)> textPriv;   ///< (everyone's line, the owner's line)
+        std::function<void(const std::string&, const std::string&)> textAll;    ///< ★★★ b104 (the gallery's line, every socket's line)
         std::function<void(uint8_t)> state;                                     ///< 0x03
         std::function<void(const std::string&)> json;
     };
@@ -114,7 +116,11 @@ private:
         }
         std::snprintf(b, sizeof b, "%s  %s 5-tone heard  \xc2\xb7 %zu tones, %.0f ms\n", clock().c_str(), t.name, c.digits.size(), c.periodMs);
         const std::string pub = b;
-        if (cfg_.digits5 && out_.textPriv) {
+        if (cfg_.digits5All && out_.textAll) {   // ★★★ b104 Everybody: every listener's socket; the gallery keeps `pub`
+            std::snprintf(b, sizeof b, "%s  %s 5-tone  %s%s  \xc2\xb7 %.0f ms tones \xc2\xb7 shown to every listener (the owner's choice)\n", clock().c_str(), t.name,
+                          c.digits.c_str(), alt.c_str(), c.periodMs);
+            out_.textAll(pub, b);
+        } else if (cfg_.digits5 && out_.textPriv) {
             std::snprintf(b, sizeof b, "%s  %s 5-tone  %s%s  \xc2\xb7 %.0f ms tones \xc2\xb7 shown to you only (your opt-in)\n", clock().c_str(), t.name,
                           c.digits.c_str(), alt.c_str(), c.periodMs);
             out_.textPriv(pub, b);

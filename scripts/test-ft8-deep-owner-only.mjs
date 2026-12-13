@@ -46,7 +46,7 @@ const a = page.indexOf('function ft8DeepAuto()'), b = page.indexOf('function ft8
 ok(a > 0 && b > a, 'the setup page has ft8DeepAuto');
 const pageAuto = (bench) => new Function('BENCH', `${page.slice(a, b)}\nreturn ft8DeepAuto();`)(bench);
 const app = rd('src/screens/ServerModeScreen.tsx');
-const fa = app.indexOf('function ft8DeepAutoFrom('), fb = app.indexOf('const AVDATA_TEXT_NOTICE', fa);
+const fa = app.indexOf('function ft8DeepAutoFrom('), fb = app.indexOf('const MESHLOG_NOTICE', fa)   // ★★★ b104 AVDATA_TEXT_NOTICE moved to utils/textReach.ts;
 ok(fa > 0 && fb > fa, 'the app has ft8DeepAutoFrom');
 const appSrc = app.slice(fa, fb).replace(/\(rows: any\[\]\): boolean \| null/g, '(rows)');   // ★ b101 airmAutoFrom (9ee4060b5) sits in the same slice
 const appAuto = (bench) => new Function(`${appSrc}\nreturn ft8DeepAutoFrom;`)()(bench ? bench.rows || [] : []);

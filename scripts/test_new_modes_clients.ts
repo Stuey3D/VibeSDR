@@ -138,6 +138,9 @@ for (const [csv, what] of cases) {
   ok([...appOff(allOn)].length === 0, 'ALL ON: nothing off (new switches ticked with "+id")');
   ok(!NM.allSet('avdata+text', true, ids, '', {}, MG)!.includes('avdata+text') === false, 'ALL ON never touches a "+" opt-in (message text stays as it was)');
   ok(!NM.allSet('', true, ids, '', {}, MG)!.includes('avdata+text'), '…and never switches one on');
+  // ★★★ b104 …nor ever chooses Everybody for any message type (Off / Admin only / Everybody, utils/textReach.ts)
+  ok(!/\+public/.test(NM.allSet('avdata+text,ale+amd,tones+digits,dvsig+ids', true, ids, '', {}, MG)!), 'ALL ON never chooses Everybody (no "+public" word)');
+  ok(NM.allSet('acars+text,acars+public', true, ids, '', {}, MG)!.includes('acars+public'), '…and keeps one the owner chose');
   ok(NM.noneLeft(NM.allSet('', false, ids, 'wfm', {}, MG)!, {}, MG) === false, 'ALL OFF keeps one mode: not "none left"');
   ok(NM.noneLeft(allOffAt(NOW, []), {}, MG) === true && ctx.modeNoneLeft(allOffAt(NOW, [])) === true, 'every switch off = none left (page and app)');
 }

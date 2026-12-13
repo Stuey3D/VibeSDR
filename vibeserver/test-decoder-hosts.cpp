@@ -275,6 +275,42 @@ int main() {
         ok(again >= 0, "the other process EXITING (no release) frees its slot");
         slots.release(again); slots.release(held);
     }
+    /* ★★★ b104 ALE AMD text off the amateur bands: Off / Admin only / Everybody (Stuart 12-13 — the server's vsTextLevel
+     *  through Env::aleAmd / aleAmdAll). One host, the owner's socket and a listener's: Off = the length to both; Admin
+     *  only = the text to the owner, the length to the listener; Everybody = the text to both. */
+    std::printf("── ALE AMD text: Off / Admin only / Everybody ──\n");
+    {
+        struct OwnerPeer : TestPeer { bool privileged() const override { return true; } };
+        const std::string adir = dir + "-ale"; std::string mk2 = "mkdir -p '" + adir + "'"; (void)!std::system(mk2.c_str());
+        FileSlots aslots(adir, [] { return 3; });
+        const auto amd = aleSynth(aleCallWords("W1XYZ", "K1ABC", 3, false, "QSY 7102 USB PSE"), 48000.0);
+        for (int lvl = 0; lvl <= 2; ++lvl) {
+            DecoderRouter ar([&](const std::string&) {
+                DecoderHost::Env e; e.slots = &aslots;
+                e.dialHz = [] { return 9000000.0; };   // ★ 9 MHz: not an amateur band in any region
+                e.region = [] { return 1; };
+                e.aleAmd = [lvl] { return lvl >= 1; };
+                e.aleAmdAll = [lvl] { return lvl >= 2; };
+                return e; });
+            auto own = std::make_shared<OwnerPeer>(); auto gst = std::make_shared<TestPeer>();
+            auto h = ar.hostFor("ALE" + std::to_string(lvl), true);
+            h->addPeer(own); h->addPeer(gst);
+            ok(h->start("ale", "{}") == DecoderHost::Start::Ok, "ALE starts (level " + std::to_string(lvl) + ")");
+            // ★ as test-ale feeds it: 2 s either side, +10 dB in 3 kHz of white noise (the decoder's own test signal)
+            std::vector<float> x((size_t)(2 * 48000), 0.f); x.insert(x.end(), amd.begin(), amd.end()); x.resize(x.size() + 3 * 48000, 0.f);
+            { double p = 0; size_t nz = 0; for (float v : amd) if (v != 0.f) { p += v * v; ++nz; }
+              p = nz ? p / nz : 1; const float sg = (float)std::sqrt(p / 10.0 * 24000.0 / 3000.0);
+              std::mt19937 rg(15); std::normal_distribution<float> gn(0.f, 1.f); for (auto& v : x) v += sg * gn(rg); }
+            feedAll(ar, "ALE" + std::to_string(lvl), x);   // ★ paced: the host drops audio it is 4 s behind on
+            waitFor([&] { return own->decodedText().find("AMD") != std::string::npos && gst->decodedText().find("AMD") != std::string::npos; }, 20);
+            const bool ot = own->decodedText().find("QSY 7102") != std::string::npos, gt = gst->decodedText().find("QSY 7102") != std::string::npos;
+            const char* nm[3] = { "Off", "Admin only", "Everybody" };
+            ok(ot == (lvl >= 1) && gt == (lvl >= 2), std::string(nm[lvl]) + ": the owner " + (ot ? "gets" : "does not get") + " the text, a listener "
+               + (gt ? "gets" : "does not get") + " it — " + gst->decodedText().substr(0, 120));
+            h->stop();
+        }
+        std::string rm2 = "rm -rf '" + adir + "'"; (void)!std::system(rm2.c_str());
+    }
     std::string rm = "rm -rf '" + dir + "'"; (void)!std::system(rm.c_str());
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;

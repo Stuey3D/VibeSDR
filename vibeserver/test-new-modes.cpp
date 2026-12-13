@@ -42,6 +42,11 @@ int main() {
         CHECK(!s.restricted && !s.stamped && s.seen == kModeGenNow && !s.off, "a fresh / unrestricted list: everything seen, new modes on");
         CHECK(effectiveBlocked("", 0) == "", "…nothing enforced off");
         CHECK(effectiveBlocked("lora+all,avdata+text", 0) == "lora+all,avdata+text", "options alone are not a restriction");
+        // ★★★ b104 Off / Admin only / Everybody: the choices' words are options — never a restriction, never a new mode
+        CHECK(effectiveBlocked("acars+text,acars+public,hfdl+text,ale+amd,ale+public,tones+public,dvsig+public", 0)
+                  == "acars+text,acars+public,hfdl+text,ale+amd,ale+public,tones+public,dvsig+public", "the text choices alone are not a restriction");
+        for (const char* t : { "acars+text", "acars+public", "vdl2+text", "vdl2+public", "hfdl+text", "hfdl+public", "ale+public", "tones+public", "dvsig+public" })
+            CHECK(modeGen(t) && modeGen(t)->option, "%s is an option in the table", t);
         CHECK(effectiveBlocked("+same", 1) == "", "a region tick alone is not a restriction");
     }
     {   // restricted, several modes still on, no stamp: a short list cannot be dated, so it counts as having seen the

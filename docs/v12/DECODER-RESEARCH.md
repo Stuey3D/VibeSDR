@@ -449,6 +449,24 @@ the header), never from a user's claim.
      The setup page text: "Decoding pager messages is illegal in the UK and many other countries, and restricted in
      the US. Only switch this on if the law where this server is allows it. Messages are shown only to the admin." An
      opted-in decoder is admin-only by default, never public, and never in the public gallery.
+     **★★★ Decided 2026-12-13 (Stuart): the owner may make the content PUBLIC, with a warning.** ("add it so that they can
+     be made public with a warning" — UberSDR publishes ACARS text; we were more cautious than we need be.) Each opt-in is
+     now one choice, **Off / Admin only / Everybody**, per message type: ACARS, VDL2 and HFDL text separately; ALE AMD text,
+     5-tone called numbers and digital-voice radio IDs off the amateur bands (the amateur bands are unchanged — shown to
+     everyone). Default Off; ALL ON never chooses Everybody; choosing Everybody asks for a confirm showing the warning, which
+     is also always visible beside the choice. Everybody = every listener of THIS server only — **never the public gallery,
+     the directory, or anything published beyond the server's own listeners.** The warning, as Stuart worded it (the US
+     permits unencrypted aeronautical radio, so it must not imply an offence everywhere):
+     > "Aircraft messages aren't intended for the public. Some countries allow them to be shared openly (the US, for
+     > example, permits unencrypted aeronautical radio); others, including the UK, make passing on their contents an
+     > offence. Only switch this on if the law where this server is allows it — it's your decision as the server's owner."
+
+     and for the off-amateur-band rows: "These messages aren't intended for the public. Some countries allow them to be
+     shared openly; others, including the UK, make passing on their contents an offence. Only switch this on if the law
+     where this server is allows it — it's your decision as the server's owner." Tokens: a type's `…+text` (or its old
+     token: `ale+amd`, `tones+digits`, `dvsig+ids`) = Admin only, plus `…+public` = Everybody; the old one-switch
+     `avdata+text` alone still reads as Admin only on all three aircraft types. Built as one reusable piece (Setup page
+     `TEXT_REACH`, app `src/utils/textReach.ts`, server `VsTextGroup`/`vsTextLevel`) for the POCSAG / FLEX port to reuse.
   3. **"Format, not content"** where the format is interesting and the content is not ours: identify the signal (tag:
      "POCSAG 1200", "TETRA, encrypted", "PACTOR-III", "STANAG 4285") without decoding it. This is the default for every ⚖
      item while the opt-in is off.

@@ -5,7 +5,8 @@
  * position are on the map — ADS-C, FMS position reports and the airline layouts the server can read (vibe_acars_apps.h),
  * with the altitude and the time of the fix; most ACARS / VDL2 traffic carries none, so the list is the heart of it.
  * ★ The report is parsed by the app's own code (src/services/aviation.ts — one rule, two readers). ★ MESSAGE TEXT shows
- *   only where the server sent it: the owner's opt-in, on the owner's own session. Everything is escaped here.
+ *   only where the server sent it: the owner's opt-in, on the owner's own session — or every listener's when the owner made
+ *   it public ("avdata+public", b104). Everything is escaped here.
  */
 import { avAge, avAppsText, avRateText, avCard, avDetail, avGainText, avIcon, avKey, avLine, type AvBand, type AvReport, type AvAircraft } from '../../../src/services/aviation';
 export { avCard, avIcon, avKey };

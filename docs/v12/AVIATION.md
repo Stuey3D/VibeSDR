@@ -452,6 +452,10 @@ FIR it replaced).
 - ⚖ **Message bodies**: only with the owner's `avdata+text` (a "+" token, IN blockedModes when on, off by default, with
   §4.3's notice on the setup page and ServerModeScreen), and then only on sockets that proved the admin password
   (`adminNow`). Everyone else: flight, registration, ICAO, label name. The HFDL box line never carries a body.
+  ★★★ **b104 (Stuart 12-13): Off / Admin only / Everybody, per type** — ACARS, VDL2, HFDL (`acars+text` / `acars+public`,
+  `vdl2+…`, `hfdl+…`; the old `avdata+text` alone = Admin only on all three). Everybody = every listener of this server, in
+  the live report, `/vibeserver/avmsgs.json` and the tracker rows (`local_sdr_shim.cpp` `vsAvTextMask`, each row's / message's
+  own type: `vibeavi::textBitOf`); never the gallery or `aircraft.json`. DECODER-RESEARCH.md §4.3 has the warning.
 - **HFDL**: decoder ext `hfdl` — ★★★ b101 on the pipeline's **decoder tap** (`vibe_hf_iq.h`: the dial at DC, flat ±3.2 kHz,
   before the listener's SSB filter and AGC; mixed down by 1440 Hz at the tap's own rate, the sharp FIR, a `Demod` at that
   rate), the audio only where no tap comes (an Icom). Before b101 (and the fallback, `vibe_hfdl_run.h`: 48 kS/s USB audio,

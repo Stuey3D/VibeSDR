@@ -50,6 +50,12 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 12-13 avi-text-public: Off / Admin only / Everybody (utils/textReach.ts, the Setup page's TEXT_REACH, the server's
+  //    vsTextLevel). Names checked: Setup page › Modes and decoders and the app's server screen › Modes and decoders —
+  //    "Aircraft message text (ACARS, VDL2, HFDL)" in VHF beside the datalink; "ALE: AMD message text…" under ALE;
+  //    "5-tone: called numbers…" under DTMF and 5-tone; "Digital voice ID: radio IDs…" under Digital voice ID. Where
+  //    listeners see it: the DATALINK box's list, the air & sea map's MESSAGES, the decoder box (ALE, tones, DV ID).
+  { v: 'V12 (experimental)', detail: 'A SERVER\u2019S OWNER CAN NOW SHOW PRIVATE MESSAGE CONTENT TO EVERY LISTENER. Under Modes and decoders, the switches that used to say \u201cto you only\u201d are now a choice of Off, Admin only or Everybody: aircraft message text, one choice each for ACARS, VDL2 and HFDL (in VHF, beside the aircraft datalink); ALE text messages, 5-tone called numbers and digital voice radio IDs off the amateur bands (each under its decoder). A warning sits beside them: these messages aren\u2019t intended for the public, some countries allow them to be shared openly and others, including the UK, make passing them on an offence, so it is the owner\u2019s decision under the law where the server is \u2014 and choosing Everybody asks first. Everybody is never the default and ALL ON never chooses it. Listeners then see the content where the owner does: aircraft text in the DATALINK box\u2019s list and the air & sea map\u2019s MESSAGES, the rest in the decoder box. It is never kept in the gallery or sent anywhere beyond the server. On the amateur bands nothing changes: callsigns, IDs and messages are shown to everyone, as before. A server that had \u201cshow the message text\u201d on keeps it as Admin only.' },
   // ★★ b104 tef-ports: a TEF6686 served from Android / Lite (VibeTef.kt, CH340/CDC serial over the USB grant, AudioRecord
   //    stereo push) and from the Mac VibeServer (CoreAudio inputs listed in Setup). Names checked: ServerModeScreen's
   //    TEF6686 receiver section, DE-EMPHASIS (FM), RF AGC THRESHOLD, ALLOW THE RECEIVER'S AUDIO; Setup › TEF6686 receiver.
