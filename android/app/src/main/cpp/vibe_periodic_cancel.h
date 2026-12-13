@@ -323,7 +323,10 @@ public:
     /** The note for the status strip (Stuart 12-04: "Auto Interference Removal Active · radar 40 Hz −16 dB"): while engaged
      *  "radar 40 Hz −16 dB"; while a find is being confirmed "radar detected — locking…"; standing by "". */
     std::string note() const {
-        if (state_ == Candidate) return "radar detected \xE2\x80\x94 locking\xE2\x80\xA6";
+        // ★★ 12-13 only once a full-rate check has confirmed the find and the template runs (not acq_): a standby find that the
+        //    full-rate check throws out again every few seconds — a weak radar under a strong fax — no longer blinks the strip
+        //    to "locking…" and back (Boston 6340.5 live 04:19, Stuart: "locking…" for good, never engaging)
+        if (state_ == Candidate) return acq_ ? std::string() : "radar detected \xE2\x80\x94 locking\xE2\x80\xA6";
         if (state_ != Engaged || !(info_.hz > 0)) return std::string();
         char b[96];
         const double hz = info_.hz;
@@ -737,7 +740,7 @@ private:
     }
 
     // ── detection ──
-    struct Found { bool ok = false, fast = false; double P = 0, rho = 0, contrast = 0, phase = 0, env = 0, out = -1; };
+    struct Found { bool ok = false, fast = false, precise = true; double P = 0, rho = 0, contrast = 0, phase = 0, env = 0, out = -1; };
     /** The complex autocorrelation r[L] = Σ x[n+L]·conj(x[n]) of the last win_ samples, by FFT (zero-padded: linear). */
     void autocorr_() {
         if (!fwd_) { fwd_.reset(new vibedsp::ComplexFFT(fftN_)); inv_.reset(new vibedsp::ComplexFFT(fftN_, true)); }
@@ -952,13 +955,19 @@ private:
         double P = peakIn_(period_ - 1.0, period_ + 1.0);
         f.rho = std::abs(rAt_(P)) / (r0 * (double)(win_ - P) / win_);
         f.phase = std::arg(rAt_(P));
-        const int k = std::max(1, (int)((0.5 * win_ - 12) / P));
+        // ★★ 12-13 the k·P search is round k × the period ALREADY FOLLOWED, not k × this check's own first guess (Boston 6340.5
+        //    12-13 02:58, a radar much less coherent sweep to sweep, |R| 0.4–0.6): the ±1 peak often sat at its edge — 299.2–299.4
+        //    for a period of exactly 300 — k × that missed the true k·P peak by 7–9 samples, the refinement was skipped, and the
+        //    bad guess was followed or restarted the template, which then took next to nothing off until "not helping"
+        //    released it. Only a refined figure (f.precise) moves the period now; an unrefined one still counts for the hold.
+        const int k = std::max(1, (int)((0.5 * win_ - 12) / period_));
+        f.precise = false;
         if (k >= 2) {
-            const int c = (int)std::lround(k * P);
+            const int c = (int)std::lround(k * period_);
             for (int L = c - 10; L <= c + 10; ++L) lagInto_(L);
-            const double tk = peakIn_(k * P - 1.5, k * P + 1.5);
+            const double tk = peakIn_(k * period_ - 1.5, k * period_ + 1.5);
             const double rk = std::abs(rAt_(tk)) / (r0 * (double)(win_ - tk) / win_);
-            if (rk >= 0.5 * f.rho) P = tk / k;
+            if (rk >= 0.5 * f.rho) { P = tk / k; f.precise = true; }
         }
         double base = 0; int nb = 0;
         for (double q : { 0.37, 0.63, 1.41, 1.59 }) { const int L = (int)std::lround(q * period_); if (L > 12 && L < need - 12) { base += rhoAt(L); ++nb; } }
@@ -1037,7 +1046,7 @@ private:
                     if (hits_ >= kSustain && info_.shadowDb >= kEngageDb && (releasedAt_ == 0 || (double)(written_ - releasedAt_) >= kReArmSec * rate_)) {
                         // ★★★ …and only if it helps WHERE THE PICTURE IS (a periodic neighbour beside the fax: never)
                         info_.tonesDb = tonesShadowDb_();
-                        if (!(info_.tonesDb < kEngageTonesDb)) { state_ = Engaged; noGain_ = 0; hurt_ = 0; engagedAt_ = written_; }
+                        if (!(info_.tonesDb < kEngageTonesDb)) { state_ = Engaged; noGain_ = 0; hurt_ = 0; newP_ = 0; engagedAt_ = written_; }
                         else { state_ = Idle; hits_ = 0; refusedP_ = period_; refusedAt_ = written_; ++info_.refused; }   // standing by again
                     }
                 } else if (++misses_ >= 2) { state_ = Idle; hits_ = 0; }
@@ -1052,8 +1061,15 @@ private:
                 if (hold) {
                     misses_ = 0;
                     // a new period while engaged: the template starts afresh, the strip stays (no release / re-engage blink)
-                    if (std::fabs(f.P - period_) > 0.5) { startComb_(f.P, f.phase); noteFound_(f); break; }
-                    follow_(f.P);
+                    // ★★ 12-13 …only on a REFINED figure, and the same new period on two checks running: one check's stray
+                    //    peak no longer throws away a template that is working (Boston 12-13 02:58: 9 restarts in 300 s, each
+                    //    several seconds of next to nothing taken off, the last ending in a release). Unrefined: period kept.
+                    if (f.precise) {
+                        if (std::fabs(f.P - period_) > 0.5) {
+                            if (newP_ > 0 && std::fabs(f.P - newP_) < 0.25) { newP_ = 0; startComb_(f.P, f.phase); noteFound_(f); break; }
+                            newP_ = f.P;
+                        } else { newP_ = 0; follow_(f.P); }
+                    }
                 } else if (++misses_ >= kRelease && !held) { state_ = Idle; hits_ = 0; releasedAt_ = written_; }
                 // ★★ SELF-PROTECT: hurting → out now; merely not helping (kKeepDb) three checks running → out after the hold
                 //    — judged only while the radar is THERE (in its pauses the shadow measures nothing: there is nothing to take
@@ -1092,6 +1108,7 @@ private:
     bool tookOff_ = false;   // ★★★ b101 the last centred block had something taken off (processRaw)
     uint64_t engagedAt_ = 0, releasedAt_ = 0;   // samples: the hold and the re-arm
     int hurt_ = 0;
+    double newP_ = 0;   // ★★ 12-13 a new period seen once while engaged (the template restarts on the second)
     std::vector<cf32> dl_, tmp_;   // the centred delay line (interleaved, single) and the out-copy
     int dlN_ = 1;
     // the standby detector
