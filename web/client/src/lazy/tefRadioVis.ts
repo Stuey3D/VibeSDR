@@ -41,7 +41,10 @@ let obs: MutationObserver | null = null;
 let row: HTMLElement | null = null, rowV: HTMLElement | null = null;
 let side: HTMLElement | null = null, img: HTMLImageElement | null = null, imgUrl = '';
 
-const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px;flex:none;width:clamp(180px,20vw,320px)}
+const STYLE = `#tefView .tefSide{display:flex;flex-direction:column;align-items:center;gap:8px;flex:none;width:clamp(180px,20vw,320px);align-self:stretch;min-height:0}
+#tefView .tefSide>*{flex:0 1 auto;min-height:0}
+#tefView .tefProgBox{display:flex}
+#tefView .tefSide img.tefProg{max-height:100%}
 #tefView .tefProg{display:block;width:clamp(180px,20vw,320px);height:auto;max-height:clamp(135px,15vw,240px);object-fit:contain;border-radius:6px;transition:transform .7s cubic-bezier(.2,.7,.2,1),opacity .7s ease-out}
 #tefView .tefProgBox{overflow:hidden;border-radius:6px;flex:none}
 #tefView .tefProgBox:has(>.tefProg[hidden]){display:none}

@@ -309,9 +309,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 //   #tefView > * — ★ a scrolling column: its blocks keep their height, never squeezed under the deck
 //   (next rule) — ★★ A TEF: what only the IQ path powers is HIDDEN, not greyed (AGENTS.md) — the Icom's list (index.html body.icom), plus our FM weak-signal NR and FM noise blanker (IQ-side; the BROADCAST FM block itself — the Icom's .icomHide.fmBand — STAYS: iMS / cEQ / AUTO BW / de-emphasis / stereo drive the TEF), the noise blanker (an IQ blanker), VFO A/B (one receiver, one frequency), the waterfall settings and the spectrum / waterfall split, the binaural rows (TUNING leans by the offset from a spectrum peak; AM and I/Q are made from IQ) and our AUTO BW style (the TEF's own filter is its bandwidth, in the mode menu). MENU keeps the PALETTE (it colours the meters), the NEEDLE COLOUR and the dial's two colours.
 //   #tefView .tefRds .ps .v — ★ 12-08 one line, sized to the font: the name rendering in never grows it
-//   #tefView .tefRdsSec — ★ 12-08 ONE height: the analyser above never resizes as art / rows come and go
-//   #tefView .tefSa[style*=none]~.tefRdsSec — ★★ 12-10 (Stuart: "a weird black gap … wasting space on taller phones") with the analyser
-//     hidden (layout(): not roomy) the RDS block FILLS the column down to the deck — more rows, no gap; its height follows the window only
+//   #tefView .tefRdsSec — ★★★ b104 (Stuart 12-13: "dial shrank … even though there is loads of room") the block no longer RESERVES a
+//     fixed height (it ended in an empty band while the dial said "11 more names — zoom in"): the dial takes its room first
+//     (tefDialLazy dialFit counts this block at its 180 px floor), the block and the analyser share what is left; its height still
+//     follows the WINDOW only (flex-basis 0), never the rows or art in it — it scrolls inside, the logo / art shrink to fit
 //   (next rule) — ★ 12-08 (Stuart): the logo fills the reserved column until a programme image arrives, then shrinks to make room for it
 //   #tefView .tefLogo — ★ 12-08 no panel of its own, and a logo's own black ground melts into the RDS box (lighten: only pixels darker than it change) — Stuart
 const STYLE = `
@@ -329,13 +330,12 @@ body.tef #afcRow, body.tef #dsNote, body.tef #dsAutoNote, body.tef.tefAm .fmBand
 body.tef #binTuneRow, body.tef #binAmRow, body.tef #binIqRow, body.tef #autoStyleRow,
 body.tef #decodersPanel > h2, body.tef #decBandTabs, body.tef #decGroups, body.tef #wholeRadioSec, body.tef #spotsSection { display:none !important; }
 #tefView .tefRds .ps .v{color:var(--tef-ps,var(--tef-rt,var(--btn-text)));font:700 clamp(22px,2.6vw,32px)/1.2 var(--mono,ui-monospace,monospace);letter-spacing:.06em;white-space:pre;display:block;height:1.2em;overflow:hidden}
-#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:none;height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 24px)}
+#tefView .tefRdsSec{display:flex;gap:14px;align-items:flex-start;flex:1 1 0;min-height:180px;overflow:hidden}
 #tefView .tefLogo[hidden]{display:block;visibility:hidden}
-#tefView .tefSa[style*=none]~.tefRdsSec{flex-grow:1}
 
 #tefView .tefRdsSec:has(.tefProg:not([hidden])) .tefLogo{height:clamp(90px,9vw,150px)}
 #tefView .tefRdsSec .tefRds{flex:1;align-self:stretch;overflow-y:auto;min-height:0;align-content:start}
-#tefView .tefLogo{height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 8px);transition:height .4s ease;width:clamp(180px,20vw,320px);flex:none;object-fit:contain;margin-top:8px;border-radius:6px;mix-blend-mode:lighten}
+#tefView .tefLogo{height:calc(clamp(90px,9vw,150px) + clamp(135px,15vw,240px) + 8px);transition:height .4s ease;width:clamp(180px,20vw,320px);max-height:calc(100% - 8px);flex:none;object-fit:contain;margin-top:8px;border-radius:6px;mix-blend-mode:lighten}
 #tefView .tefAf{background:none;border:1px solid currentColor;opacity:.85;color:inherit;font:inherit;padding:1px 6px;margin:0 6px 4px 0;border-radius:4px;cursor:pointer}#tefView .tefAf:hover{opacity:1}
 #tefView canvas.tefDial{width:100%;height:clamp(240px,36vh,380px);display:block;border-radius:8px;cursor:pointer;touch-action:none;
   background:linear-gradient(#0b0a07,#050403);box-shadow:inset 0 0 0 1px var(--bar-border)}
