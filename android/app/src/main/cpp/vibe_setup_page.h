@@ -5630,6 +5630,10 @@ function modeCapShown(tree, m) {
   if (m.iq) { const c = radioCaps(); if (c && c.iq === false) return false; }   // ★ b101 an option that needs the IQ tap
   // ★★★ b104 an Off / Admin only / Everybody row none of whose message types this radio has (ACARS + VDL2 on an HF-only radio)
   if (m.reach && TEXT_REACH[m.reach]) { const mine = textReachOwnRows(m); if (!textReachRows(m.reach).some(r => mine.includes(r))) return false; }
+  /* ★★★ b104 (Stuart 12-13: the 8 MS/s rows on an RTL's tab, "setting the decoders") — an option the RADIO must answer for
+   *  itself (`cap`: ACARS + VDL2 / MARITIME at 8 MS/s) is never drawn on a radio with NO answer yet: one just added on this
+   *  page (not in the saved config, so the door has no radioCaps for it) and not running. Unknown is not "can". */
+  if (m.cap && !radioCaps()) return false;
   for (let x = m; x; x = x.parent ? tree.find(y => y.id === x.parent) : null) {
     if (x.node || (x.on && !x.cap) || x.spotMode) continue;
     if (!capMode(x.id)) return false;

@@ -125,11 +125,30 @@ console.log('\nThe running radio outranks the door');
   ok(!drawn().includes('wefax'), "another tab's answer is never used for this one");
 }
 
+console.log('\nThe 8 MS/s rows on an RTL (Stuart 12-13: "the 8msps ones shouldnt be offered on SDR\'s that cannot do it")');
+{
+  for (const k of Object.keys(CAPS).filter((k) => /^rtl/.test(k))) {
+    tab(k);
+    ok(!drawn().includes('ais+8m') && !drawn().includes('avdata+8m'), `${k}, the door's answer: no MARITIME / datalink 8 MS/s row (drew ${drawn().filter((x) => /8m/.test(x)).join(', ') || 'none'})`);
+    page.hwCaps = { serial: 's-' + k, caps: CAPS[k] };
+    $el('modeBlockList').innerHTML = '';
+    page.capsApply();
+    ok(!drawn().includes('ais+8m') && !drawn().includes('avdata+8m'), `${k}, the radio's own answer: none either`);
+  }
+}
+
+console.log('\nA radio with NO answer yet (just added on the page, not running)');
+{
+  tab('just-added');
+  ok(!drawn().includes('ais+8m') && !drawn().includes('avdata+8m'), 'no 8 MS/s row: unknown is not "can"');
+  ok(drawn().includes('ais') && drawn().includes('avdata'), 'AIS and the datalink themselves still drawn');
+}
+
 console.log('\nAn older server (no caps)');
 {
   tab('none-such');
   const d = drawn();
-  ok(ALL.every((id) => d.includes(id)), `every switch drawn, as before (${ALL.length})`);
+  ok(ALL.every((id) => d.includes(id)), `every switch drawn, as before (${ALL.length})${ALL.some((id) => !d.includes(id)) ? ' — missing ' + ALL.filter((id) => !d.includes(id)).join(', ') : ''}`);
   ok(!hidden('usageCard') && !hidden('rawIqRow') && !hidden('vfoBRow'), 'and every setting');
 }
 

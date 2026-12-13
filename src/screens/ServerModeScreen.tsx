@@ -1409,6 +1409,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       const g = TEXT_REACH[m.reach];
       if (!(m.only ? g.rows.filter((r) => m.only!.includes(r.id)) : g.rows).some((r) => !r.cap || capsAllowMode(radioCapsNow, r.cap))) return false;
     }
+    // ★★★ b104 an option the radio answers for itself (8 MS/s) is never drawn before that answer — unknown is not "can" (the page)
+    if (m.cap && !radioCapsNow) return false;
     for (let x: ModeEntry | undefined = m; x; x = x.parent ? tree.find((y) => y.id === x!.parent) : undefined) {
       if (x.node || (x.on && !x.cap) || x.spotMode) continue;
       if (!capsAllowMode(radioCapsNow, x.id)) return false;
