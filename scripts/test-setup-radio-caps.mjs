@@ -67,7 +67,7 @@ const page = new Function(`${js}
            modeTree, BLOCKABLE };`)();
 const hidden = (id) => $el(id).classList.contains('hide');
 // ★★★ b104 an Off / Admin only / Everybody row (TEXT_REACH) is drawn as its radios: data-reach-row (its BLOCKABLE id) + data-reach-src
-const drawn = () => [...new Set([...$el('modeBlockList').innerHTML.matchAll(/data-mode="([^"]+)"/g)].map((m) => m[1])
+const drawn = () => [...new Set([...$el('modeBlockList').innerHTML.matchAll(/data-(?:mode|tri)="([^"]+)"/g)].map((m) => m[1])
   .concat([...$el('modeBlockList').innerHTML.matchAll(/data-reach-src="([^"]+)" data-reach-row="([^"]+)"/g)].map((m) => m[2] === 'avdata+text' || m[2] === 'hfdl+text' ? 'text:' + m[1] : m[2])))];   // ★★★ b104 the aircraft group, drawn in VHF and under HFDL
 const ALL = page.BLOCKABLE.filter((m) => !m.node && !m.on).map((m) => m.id);
 

@@ -5110,22 +5110,33 @@ function airmAuto() {   // → true / false, or null = the server measures it it
 function airmOwner() { const s = modeOwnerSet(); return s.has("wefax+airm") ? 1 : s.has("wefax-airm") ? -1 : 0; }
 function airmHint() {
   const own = airmOwner(), a = airmAuto();
-  return esc(AIRM_HINT) + " " + (own
-    ? (own > 0 ? "On" : "Off") + " \u2014 your choice. " + '<a href="#" id="airmAutoLink">Back to automatic</a>'
+  return esc(AIRM_HINT) + " " + (own ? "Set " + (own > 0 ? "On" : "Off") + " by you \u2014 pick Automatic to hand it back."
     : "Automatic: " + (a === null ? "this server measures itself once and decides"
                                   : (a ? "on" : "off") + " \u2014 from this box\u2019s benchmark") + ".");
 }
-function airmRefresh() {
-  const box = document.querySelector('input[data-mode="wefax+airm"]'), h = $("airmHint");
-  if (box && !airmOwner()) box.checked = airmAuto() === true;
-  if (h) h.innerHTML = airmHint();
-  const l = $("airmAutoLink");
-  if (l) l.onclick = (e) => {
-    e.preventDefault();
-    const set = modeOwnerSet(); set.delete("wefax+airm"); set.delete("wefax-airm");
-    radio().blockedModes = [...set].join(",");
-    modeBlockSummary(); airmRefresh();
-  };
+function airmRefresh() { triRefresh("wefax+airm"); }
+/* ★★★ b104 THREE WAYS, SAID AS THREE (Stuart 12-13: "I enable it and it gives me a link to go back to automatic so ticking
+ *  that box does it force it on or does it stay in auto mode?"). Dig deeper and auto interference removal are Automatic /
+ *  On / Off, so they are drawn as that choice, not a tick box that cannot show which of the three it is; Automatic says
+ *  what it decided here when the benchmark knows. The stored tokens are unchanged: "+" on, "-" off, neither = automatic.
+ *  ONE RULE, TWO READERS: ServerModeScreen.tsx triKeys. */
+const TRI = { "wefax+airm": { off: "wefax-airm", owner: () => airmOwner(), auto: () => airmAuto(), hint: "airmHint", text: () => airmHint() },
+              "ft8+deep":   { off: "ft8-deep",   owner: () => ft8DeepOwner(), auto: () => ft8DeepAuto(), hint: "ft8DeepHint", text: () => ft8DeepHint() } };
+function triOptions(id) {
+  const t = TRI[id], own = t.owner(), a = t.auto();
+  return `<option value="auto"${own === 0 ? " selected" : ""}>Automatic${a === null ? "" : a ? " (on here)" : " (off here)"}</option>`
+       + `<option value="on"${own > 0 ? " selected" : ""}>On</option><option value="off"${own < 0 ? " selected" : ""}>Off</option>`;
+}
+function triRefresh(id) {
+  const sel = document.querySelector(`select[data-tri="${id}"]`), h = $(TRI[id].hint);
+  if (sel) sel.innerHTML = triOptions(id);
+  if (h) h.innerHTML = TRI[id].text();
+}
+function triSet(id, to) {
+  const set = modeOwnerSet(); set.delete(id); set.delete(TRI[id].off);
+  if (to === "on") set.add(id); else if (to === "off") set.add(TRI[id].off);
+  radio().blockedModes = [...set].join(",");
+  modeBlockSummary(); triRefresh(id);
 }
 /* ★★★ b101 ONE TEXT, TWO READERS: ServerModeScreen.tsx AIRM_HINT. */
 const AIRM_HINT = "Finds an over-the-horizon radar repeating across a WEFAX picture (the vertical bars) and takes it off the "
@@ -5135,23 +5146,11 @@ const AIRM_HINT = "Finds an over-the-horizon radar repeating across a WEFAX pict
 function ft8DeepOwner() { const s = modeOwnerSet(); return s.has("ft8+deep") ? 1 : s.has("ft8-deep") ? -1 : 0; }
 function ft8DeepHint() {
   const own = ft8DeepOwner(), a = ft8DeepAuto();
-  return esc(FT8_DEEP_HINT) + " " + (own
-    ? (own > 0 ? "On" : "Off") + " \u2014 your choice. " + '<a href="#" id="ft8DeepAutoLink">Back to automatic</a>'
+  return esc(FT8_DEEP_HINT) + " " + (own ? "Set " + (own > 0 ? "On" : "Off") + " by you \u2014 pick Automatic to hand it back."
     : "Automatic: " + (a === null ? "this server measures itself once, when it is idle, and decides"
                                   : (a ? "on" : "off") + " \u2014 from this box\u2019s benchmark") + ".");
 }
-function ft8DeepRefresh() {
-  const box = document.querySelector('input[data-mode="ft8+deep"]'), h = $("ft8DeepHint");
-  if (box && !ft8DeepOwner()) box.checked = ft8DeepAuto() === true;
-  if (h) h.innerHTML = ft8DeepHint();
-  const l = $("ft8DeepAutoLink");
-  if (l) l.onclick = (e) => {
-    e.preventDefault();
-    const set = modeOwnerSet(); set.delete("ft8+deep"); set.delete("ft8-deep");
-    radio().blockedModes = [...set].join(",");
-    modeBlockSummary(); ft8DeepRefresh();
-  };
-}
+function ft8DeepRefresh() { triRefresh("ft8+deep"); }
 const FT8_DEEP_HINT = "More FT8, FT4 and FT2 decodes from the same audio \u2014 weak repeats of messages heard in the last minute, "
   + "and more of the stations that only just failed \u2014 for up to about a fifth more decoding work. It is automatic and only ever runs while this "
   + "server has CPU to spare; a busy server decodes as it does without it. Every FT8 / FT4 decode on this radio uses it: the "
@@ -6221,6 +6220,9 @@ function modeBlockRender() {
      *  perfectly, and cannot play a word — which reads as broken hardware rather than a missing
      *  package (Stuart, 2026-09-11). A tick box that cannot deliver is the fault AGENTS.md names:
      *  branch on what the machine has, or leave it out. */
+    if (TRI[m.id]) return `<label class="row modeBox" style="gap:8px;flex:0 1 auto;max-width:100%;flex-wrap:nowrap;align-items:center">`
+      + `<span class="lbl" style="min-width:0">${esc(m.label)}</span>`
+      + `<select data-tri="${esc(m.id)}" style="width:auto;flex:0 0 auto">${triOptions(m.id)}</select></label>`;
     const dead = m.id === "dab" && !DAB_DECODER;
     const ticked = m.id === "ft8+deep" ? (ft8DeepOwner() > 0 || (!ft8DeepOwner() && ft8DeepAuto() === true))
                  : m.id === "wefax+airm" ? (airmOwner() > 0 || (!airmOwner() && airmAuto() === true))
@@ -6290,6 +6292,7 @@ function modeBlockRender() {
     + ` <br>The radio itself is fine \u2014 it will receive and lock a multiplex perfectly without it,`
     + ` which is why the fault looks like bad reception rather than a missing package.`
     + `</div>`);
+  host.querySelectorAll("select[data-tri]").forEach(el => el.addEventListener("change", () => triSet(el.dataset.tri, el.value)));
   host.querySelectorAll("input[data-mode]").forEach(el => {
     el.addEventListener("change", () => {
       const set = modeOwnerSet();

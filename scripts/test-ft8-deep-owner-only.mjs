@@ -68,8 +68,10 @@ ok(pageAuto({ rows: [r('dec_rtty', 1)], notRun: [{ id: 'dec_ft8band', why: 'no r
 
 // ── 3. the owner's word ──
 ok(/set\.add\(el\.checked \? "ft8\+deep" : "ft8-deep"\)/.test(page), 'the setup page: a tick writes ft8+deep, an untick ft8-deep');
-ok(/set\.delete\("ft8\+deep"\); set\.delete\("ft8-deep"\);\s*radio\(\)\.blockedModes/.test(page), 'the setup page: "Back to automatic" removes both');
-ok(/setDeep\(deepOn \? 'off' : 'on'\)/.test(app) && /setDeep\('auto'\)/.test(app), 'the app: a press is the owner\'s choice; "Back to automatic" removes it');
+// ★★★ b104 drawn as Automatic / On / Off (a select, data-tri): Automatic removes both tokens, On / Off writes one
+ok(/function triSet\(id, to\) \{\s*const set = modeOwnerSet\(\); set\.delete\(id\); set\.delete\(TRI\[id\]\.off\);/.test(page)
+   && /"ft8\+deep":\s*\{ off: "ft8-deep"/.test(page) && /select data-tri=/.test(page), 'the setup page: Automatic / On / Off — Automatic removes both');
+ok(/triKeys\(m, inert, deepOwn, deepAuto, setDeep\)/.test(app) && /if \(to !== 'auto'\) set\.add\(to === 'on' \? 'ft8\+deep' : 'ft8-deep'\)/.test(app), 'the app: Automatic / On / Off keys; Automatic removes it');
 ok(!/data-mode="ft8\+deep"[^]*?benchNote\(deepBox/.test(page) && !/deepBox\.dispatchEvent/.test(page),
    'the benchmark never writes the owner\'s word (it only shows the automatic answer)');
 

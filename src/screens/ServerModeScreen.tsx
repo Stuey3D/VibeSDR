@@ -6224,6 +6224,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     const v = [...set].join(',');
                     setBlockedModes(v); AsyncStorage.setItem(K.blockedModes, v);
                   };
+                  /* ★★★ b104 Automatic / On / Off said as three keys, as on the setup page (Stuart 12-13: "ticking that box does it
+                   *  force it on or does it stay in auto mode?") — never a tick that cannot show which of the three it is. */
+                  const triKeys = (m: ModeEntry, inert: ModeEntry | null, own: number, auto: boolean | null, set: (to: 'on' | 'off' | 'auto') => void) => (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, opacity: inert ? 0.45 : 1 }}>
+                      <Text style={{ color: C.keyAct, fontFamily: F, fontSize: 12 }}>{m.label}</Text>
+                      {([['auto', `Automatic${auto === null ? '' : auto ? ' (on here)' : ' (off here)'}`, own === 0], ['on', 'On', own > 0], ['off', 'Off', own < 0]] as const).map(([k, t, lit]) => (
+                        <TouchableOpacity key={k} disabled={!!inert} onPress={() => set(k)} accessibilityLabel={`${m.label}: ${t}`}
+                          accessibilityState={{ selected: lit }}
+                          style={{ paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1,
+                                   borderColor: lit ? C.keyBorderAct : C.keyBorder, opacity: lit ? 1 : 0.6 }}>
+                          <Text style={{ color: lit ? C.keyAct : C.keyQuiet, fontFamily: F, fontSize: 12 }}>{t}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  );
                   const toggle = (m: ModeEntry) => {
                     if (m.id === 'ft8+deep') { setDeep(deepOn ? 'off' : 'on'); return; }   // ★ the owner's own choice wins
                     if (m.id === 'wefax+airm') { setAirm(airmOn ? 'off' : 'on'); return; }   // ★★★ b101 the same
@@ -6384,33 +6399,23 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                       </View>
                     ) : m.id === 'ft8+deep' ? (
                       <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
-                        {chip(m, inert)}
+                        {triKeys(m, inert, deepOwn, deepAuto, setDeep)}
                         <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>
                           {FT8_DEEP_HINT}{' '}
-                          {deepOwn ? `${deepOwn > 0 ? 'On' : 'Off'} \u2014 your choice.`
+                          {deepOwn ? `Set ${deepOwn > 0 ? 'On' : 'Off'} by you \u2014 pick Automatic to hand it back.`
                             : `Automatic: ${deepAuto === null ? 'this server measures itself once, when it is idle, and decides'
                               : `${deepAuto ? 'on' : 'off'} \u2014 from this phone\u2019s benchmark`}.`}
                         </Text>
-                        {deepOwn !== 0 && (
-                          <TouchableOpacity onPress={() => setDeep('auto')} accessibilityLabel="Dig deeper: back to automatic">
-                            <Text style={[styles.hint, { color: C.keyAct, fontFamily: F }]}>Back to automatic</Text>
-                          </TouchableOpacity>
-                        )}
                       </View>
                     ) : m.id === 'wefax+airm' ? (
                       <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
-                        {chip(m, inert)}
+                        {triKeys(m, inert, airmOwn, airmAuto, setAirm)}
                         <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>
                           {AIRM_HINT}{' '}
-                          {airmOwn ? `${airmOwn > 0 ? 'On' : 'Off'} \u2014 your choice.`
+                          {airmOwn ? `Set ${airmOwn > 0 ? 'On' : 'Off'} by you \u2014 pick Automatic to hand it back.`
                             : `Automatic: ${airmAuto === null ? 'this server measures itself once and decides'
                               : `${airmAuto ? 'on' : 'off'} \u2014 from this phone\u2019s benchmark`}.`}
                         </Text>
-                        {airmOwn !== 0 && (
-                          <TouchableOpacity onPress={() => setAirm('auto')} accessibilityLabel="Auto interference removal: back to automatic">
-                            <Text style={[styles.hint, { color: C.keyAct, fontFamily: F }]}>Back to automatic</Text>
-                          </TouchableOpacity>
-                        )}
                       </View>
                     ) : m.id === 'lora-meshlog' ? (
                       <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
