@@ -9401,7 +9401,7 @@ function dvBoxSync() {
   box.classList.add('open');
   const st = dvState;
   box.querySelectorAll<HTMLElement>('#dvPins button').forEach((b) => b.classList.toggle('on', (st?.pin ?? 'auto') === b.dataset.pin));
-  const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown to you, the owner, only' : 'Not an amateur frequency: who is talking is not shown, only what was heard') : 'Listening…';
+  const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown (the server owner\u2019s choice)' : 'Not an amateur frequency: who is talking is not shown, only what was heard') : 'Listening…';
   const ne = box.querySelector('#dvNote') as HTMLElement;
   if (ne.textContent !== note) ne.textContent = note;
   const pts = dvsigMapPoints(st);

@@ -11,7 +11,9 @@
 //     it to the same aircraft by ICAO address (or by registration through the aircraft database).
 // ★★★ MESSAGE BODIES ARE THE OWNER'S CHOICE (docs/v12/DECODER-RESEARCH.md §4.3). Flight IDs, registrations, positions
 //     and labels are shown by default; ACARS free text only when the owner has switched `bodies` on (off by default,
-//     with the jurisdiction notice on the setup page), and never in a public gallery.
+//     with the jurisdiction notice on the setup page), to the owner — or, b104, per message type (ACARS / VDL2 / HFDL: Off /
+//     Admin only / Everybody, the warning beside it; local_sdr_shim.cpp vsTextReach) to every listener of this server —
+//     and never in a public gallery.
 #pragma once
 #include "vibe_acars.h"
 #include "vibe_acars_apps.h"   // ★ what the messages say: positions, OOOI, ADS-C / CPDLC named (§Applications)
@@ -90,6 +92,7 @@ struct Aircraft {
     float snr = NAN;                  ///< ★ beta96 the aircraft's LAST message's SNR, dB (its decoder's own measure)
     const char* snrMode = "";        ///< ★ which scale: "acars" "vdl2" "hfdl300" "hfdl600" "hfdl1200" "hfdl1800" (src/utils/snrColour.ts)
     std::string lastLabel, lastText; ///< lastText: only kept when bodies are on
+    unsigned lastTextBit = kTextAcars; ///< ★★★ b104 the type lastText came from (kTextAcars / kTextVdl2 / kTextHfdl)
     // ★ HFDL: the last burst's ground station, frequency and level, and when (the map's /addon/hfdl/aircraft fields)
     int gsId = -1; double hfdlKhz = 0, hfdlAt = -1; float hfdlLevel = 0;
     // ★ V12 2026-11-16 the shared table (vibe_aircraft_share.h): which decoders heard it and when (wall seconds), and how many
@@ -272,8 +275,11 @@ public:
         return log_.json(now, q, [](const std::string& l) { return labelName(l); }, [](const std::string& x) { return jsonEsc(x); });
     }
     /** Rows heard in the last `keepS` seconds, newest first: {"aircraft":[{icao, reg, flight, lat, lon, via, n, age, label, text}]}. */
-    /** `withText`: the asker may see message bodies (the owner's socket) — still only when the owner switched them on. */
-    std::string json(double now, double keepS = 3600, bool withText = true) {
+    /** `withText`: the asker may see every type's message bodies — still only when the owner switched them on. */
+    std::string json(double now, double keepS = 3600, bool withText = true) { return jsonFor(now, keepS, withText ? kTextAll : 0u); }
+    /** ★★★ b104 `textMask`: the message types (kText* bits) whose last text this asker may read — Off / Admin only /
+     *  Everybody per type (local_sdr_shim.cpp vsAvTextMask); 0 = none. */
+    std::string jsonFor(double now, double keepS, unsigned textMask) {
         loadStateIfNeeded(now);   // ★★★ b101
         std::lock_guard<std::mutex> lk(m_);
         std::vector<const Aircraft*> v;
@@ -311,7 +317,7 @@ public:
             if (!a.oooi.empty()) o += "\"oooi\":\"" + jsonEsc(a.oooi) + "\",\"oooiTime\":\"" + jsonEsc(a.oooiTime) + "\",";
             if (!a.app.empty()) o += "\"app\":\"" + jsonEsc(a.app) + "\",";
             if (!a.lastLabel.empty()) o += "\"label\":\"" + jsonEsc(a.lastLabel) + "\",\"labelName\":\"" + jsonEsc(labelName(a.lastLabel)) + "\",";
-            if (bodies_ && withText && !a.lastText.empty()) o += "\"text\":\"" + jsonEsc(a.lastText) + "\",";
+            if (bodies_ && (textMask & a.lastTextBit) && !a.lastText.empty()) o += "\"text\":\"" + jsonEsc(a.lastText) + "\",";
             std::snprintf(b, sizeof b, "\"level\":%.1f,\"n\":%d,\"age\":%.0f,", a.level, a.count, now - a.last); o += b;
             // ★ beta96 the last message's SNR (MESSAGE-SNR.md: ACARS carrier / VDL2 burst over the channel floor, HFDL the
             //   equaliser's) — only when it came from the aircraft, as the level (a ground uplink says nothing of our aerial)
@@ -567,6 +573,7 @@ private:
         if (!b.flight.empty()) a.flight = b.flight;
         a.lastLabel = b.label;
         if (bodies_) a.lastText = b.text; else a.lastText.clear();
+        a.lastTextBit = textBitOf(a.via);   // ★★★ b104 this message's type (the via was set for it just before)
         logMsg_(a, b, now);   // ★★★ beta97 hotfix EVERY message, not each aircraft's latest (the MESSAGES list's own log)
         // ★ the applications: only once the whole message is in (ETB blocks joined), only what vibe_acars_apps.h is sure of
         std::string whole;
@@ -640,7 +647,7 @@ private:
         }
         if (h.from.empty()) { h.from = o.from; h.to = o.to; }
         if (o.last > h.last) {   // ★ the newer row's last-message fields
-            h.via = o.via; h.level = o.level; h.snr = o.snr; h.snrMode = o.snrMode; h.lastLabel = o.lastLabel; h.lastText = o.lastText;
+            h.via = o.via; h.level = o.level; h.snr = o.snr; h.snrMode = o.snrMode; h.lastLabel = o.lastLabel; h.lastText = o.lastText; h.lastTextBit = o.lastTextBit;
             if (!o.app.empty()) h.app = o.app;
             if (!o.oooi.empty()) { h.oooi = o.oooi; h.oooiTime = o.oooiTime; }
         }

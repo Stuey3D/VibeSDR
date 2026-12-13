@@ -80,7 +80,9 @@ inline uint32_t hash(const std::string& s) { uint32_t h = 2166136261u; for (unsi
 struct Opts { size_t ramMax = 0; uint64_t diskMax = 0; double keepS = 86400; bool thread = true; };
 
 /** What a client asks: a window, a cursor (since), a page back (before), one key, the bodies (the record decides). */
-struct Query { unsigned long long since = 0, before = 0; double windowS = 3600; size_t max = 300; std::string key; bool withText = false; };
+struct Query { unsigned long long since = 0, before = 0; double windowS = 3600; size_t max = 300; std::string key; bool withText = false;
+               /** ★★★ b104 the record's own message types whose bodies the asker may read (the datalink's kText* bits); all by default */
+               unsigned textMask = ~0u; };
 
 template <class R>
 class Log {

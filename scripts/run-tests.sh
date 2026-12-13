@@ -2904,6 +2904,8 @@ npx tsx scripts/test_decoder_reach_clients.ts; rc=$?   # ★ …and the clients'
 if [ $rc -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 npx tsx scripts/test_new_modes_clients.ts; rc=$?   # ★★★ beta96 new modes off: the page's and the app's rule agree, Paul's shape, satCapFrom
 if [ $rc -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+npx tsx scripts/test_text_reach.ts; rc=$?   # ★★★ b104 Off / Admin only / Everybody: page and app read + write the same tokens, old configs as before
+if [ $rc -eq 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ The ship/station layer's generated copies (web client, app, /mapgl/vendor) match web/mapkit/tracklayer.js.
 if node scripts/gen-tracklayer-source.mjs --check; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b97 the map card system's standalone copies (the amateur map's window, the directory's community map) match mapChrome.ts

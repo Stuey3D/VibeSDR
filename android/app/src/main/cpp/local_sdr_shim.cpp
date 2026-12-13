@@ -2291,6 +2291,54 @@ static bool vsModeBlocked(const std::string& name) {
     }
     return false;
 }
+/** ★★★ b104 WHO SEES A MESSAGE TYPE'S CONTENT: OFF / ADMIN ONLY / EVERYBODY (Stuart 12-13: "add it so that they can be made
+ *  public with a warning"; then "Off / Admin only / Everybody", one choice per message type). REUSABLE: one VsTextGroup per
+ *  decoder family — the Setup page's TEXT_REACH and the app's utils/textReach.ts write the same tokens:
+ *    a source's `pub` token = every listener of THIS server (Everybody), its `text` token = the owner only (Admin only),
+ *    neither = Off. The page writes BOTH for Everybody, so an older server reads that list as Admin only — never more.
+ *    A group's LEGACY token (an older page's one switch for several sources — "avdata+text") = Admin only on EVERY source of
+ *    the group, read only while NONE of the group's per-source tokens is in the list (an old config reads exactly as it did).
+ *  Never the gallery, the directory or anything published beyond this server's own listeners: those paths never ask this.
+ *  A new family (the POCSAG / FLEX port): one more group below, e.g. {nullptr, {{"pocsag","pocsag+text","pocsag+public"}}},
+ *  and vsTextLevel(vsPagerTextGroup(), "pocsag") where its decoder decides which copy a socket gets. */
+struct VsTextSrc { const char* id; const char* text; const char* pub; };
+struct VsTextGroup { const char* legacy; std::vector<VsTextSrc> srcs; };
+/** 0 Off, 1 Admin only, 2 Everybody. */
+static int vsTextLevel(const VsTextGroup& g, const std::string& id) {
+    bool any = false;
+    for (const auto& x : g.srcs) {
+        const bool pub = vsModeBlocked(x.pub), txt = vsModeBlocked(x.text);
+        if (id == x.id && pub) return 2;
+        if (id == x.id && txt) return 1;
+        any = any || pub || txt;
+    }
+    return !any && g.legacy && vsModeBlocked(g.legacy) ? 1 : 0;
+}
+/** The asker (`owner` = signed in as the owner) may read `id`'s content. */
+static bool vsTextFor(const VsTextGroup& g, const std::string& id, bool owner) {
+    const int l = vsTextLevel(g, id);
+    return l >= 2 || (l == 1 && owner);
+}
+/** The aircraft datalink: ACARS, VDL2, HFDL (vibeavi::kTextAcars / kTextVdl2 / kTextHfdl); legacy "avdata+text". */
+static const VsTextGroup& vsAvTextGroup() {
+    static const VsTextGroup g{ "avdata+text", { { "acars", "acars+text", "acars+public" }, { "vdl2", "vdl2+text", "vdl2+public" },
+                                                 { "hfdl", "hfdl+text", "hfdl+public" } } };
+    return g;
+}
+/** ★★★ b104 the off-amateur-band content opt-ins, each its own one-source group (their old token = Admin only, as before):
+ *  ALE AMD message text, 5-tone called numbers, digital-voice radio IDs. On an amateur frequency all three are shown to
+ *  everyone, as ever (the band plan of this server's region decides) — this is only the choice for everywhere else. */
+static const VsTextGroup& vsAleTextGroup()   { static const VsTextGroup g{ nullptr, { { "ale", "ale+amd", "ale+public" } } }; return g; }
+static const VsTextGroup& vsTonesTextGroup() { static const VsTextGroup g{ nullptr, { { "tones", "tones+digits", "tones+public" } } }; return g; }
+static const VsTextGroup& vsDvsigTextGroup() { static const VsTextGroup g{ nullptr, { { "dvsig", "dvsig+ids", "dvsig+public" } } }; return g; }
+/** The sources whose text this asker may read, as vibeavi's bit mask (0 = none). */
+static unsigned vsAvTextMask(bool owner) {
+    const VsTextGroup& g = vsAvTextGroup();
+    return (vsTextFor(g, "acars", owner) ? vibeavi::kTextAcars : 0u) | (vsTextFor(g, "vdl2", owner) ? vibeavi::kTextVdl2 : 0u)
+         | (vsTextFor(g, "hfdl", owner) ? vibeavi::kTextHfdl : 0u);
+}
+/** The tracker keeps bodies at all: some source is Admin only or Everybody. */
+static bool vsAvTextKept() { return vsAvTextMask(true) != 0; }
 /** ★ An HFDL ground station's name and place (aircraft.json's "stations"). */
 static bool vsGsInfo(int id, std::string& name, double& lat, double& lon) {
     for (const auto& g : vibeavi::groundStations()) if (g.id == id) { name = g.name; lat = g.lat; lon = g.lon; return true; }
@@ -12986,10 +13034,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  On an AMATEUR frequency (the band plan of this server's ITU region, as TONES): the identities copy (callsigns, IDs,
      *  aliases, text, GPS) — amateur traffic is meant for anyone to hear. Anywhere else: the PUBLIC copy ("DMR heard ·
      *  CC 1 · slot 2"), except to the OWNER's own signed-in socket when the owner has opted in ("dvsig+ids", off by
-     *  default). Decided here, so no client, old or new, is ever sent what it must not show. */
+     *  default) — or, b104, to every socket when the owner chose Everybody ("dvsig+public", vsTextLevel). Decided here, so no client, old or new, is ever sent what it must not show. */
     bool dvIdsFor(const std::shared_ptr<net::Socket>& sk, const std::string& band) {
         if (!band.empty()) return true;
-        if (!vsModeBlocked("dvsig+ids")) return false;   // ★ a "+" token: present in the list = the owner ticked it
+        const int lvl = vsTextLevel(vsDvsigTextGroup(), "dvsig");   // ★★★ b104 Off / Admin only ("dvsig+ids") / Everybody
+        if (lvl >= 2) return true;
+        if (lvl < 1) return false;
         std::lock_guard<std::mutex> al(adminSockMtx);
         return sk && adminSocks.count(sk.get()) > 0;
     }
@@ -21373,8 +21423,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  change, ever (any capture of 0.4 MS/s or more holds a band). No audio. The gain is AIS's: 85 % up the radio's own
      *  list, stepped down by vibeism::GainRule when bursts clip (aircraft are bursts on quiet channels, as ships are).
      *  ★ MESSAGE BODIES (ACARS free text): only with the owner's opt-in ("avdata+text", off by default with the setup
-     *    page's notice — DECODER-RESEARCH.md §4.3), and then only on the OWNER's sockets (adminNow). Everyone else gets
-     *    flight, registration, position and the label's name. */
+     *    page's notice — DECODER-RESEARCH.md §4.3), and then only on the OWNER's sockets (adminNow) — unless the owner
+     *    set a source to Everybody (b104, Stuart 12-13 — per source: ACARS / VDL2 / HFDL, vsTextReach), when every
+     *    listener of this server gets that source's. Without the text: flight, registration, position and the label's name. */
     AdsbSaved avSaved_;
     const vibeavi::Band* avBand_ = nullptr;
     std::vector<int> avGains_;
@@ -21385,20 +21436,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void sendAvAll() {
         if (!avBand_) return;
         const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-        vibeavi::sharedTracker().setBodies(vsModeBlocked("avdata+text"));   // ★ the "+" token is the opt-in, IN the CSV when on
+        vibeavi::sharedTracker().setBodies(vsAvTextKept());   // ★★★ b104 any source's text Admin only or Everybody (vsTextReach)
         auto withGain = [&](std::string r) {
             burstGainFields(r, avGainSet_, avManual_);
             avRateNote(r);
             return r;
         };
         const unsigned long long dr = (unsigned long long)g_av.dropped();
-        const std::string pub = withGain(vibeavi::report(*avBand_, vibeavi::sharedTracker().json(t, 3600, false), dr));
-        std::string own;   // ★ built only when bodies are on AND an owner is here
+        // ★★★ b104 the text each asker may read, per source (ACARS / VDL2 / HFDL: Off / Admin only / Everybody)
+        const unsigned pubMask = vsAvTextMask(false), ownMask = vsAvTextMask(true);
+        const std::string pub = withGain(vibeavi::report(*avBand_, vibeavi::sharedTracker().jsonFor(t, 3600, pubMask), dr));
+        std::string own;   // ★ built only when the owner may read more than everybody AND an owner is here
         std::vector<std::shared_ptr<net::Socket>> socks;
         { std::lock_guard<std::mutex> lk(clientMtx); socks = allSpecClientsLocked(); }
         for (auto& sk : socks) {
-            if (vsModeBlocked("avdata+text") && adminNow(sk)) {
-                if (own.empty()) own = withGain(vibeavi::report(*avBand_, vibeavi::sharedTracker().json(t, 3600, true), dr));
+            if (ownMask != pubMask && adminNow(sk)) {
+                if (own.empty()) own = withGain(vibeavi::report(*avBand_, vibeavi::sharedTracker().jsonFor(t, 3600, ownMask), dr));
                 sendText(sk, own);
             } else sendText(sk, pub);
         }
@@ -21406,7 +21459,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::string avReportFor(const std::shared_ptr<net::Socket>& sk) {
         if (!avBand_) return std::string();
         const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
-        return vibeavi::report(*avBand_, vibeavi::sharedTracker().json(t, 3600, vsModeBlocked("avdata+text") && adminNow(sk)),
+        return vibeavi::report(*avBand_, vibeavi::sharedTracker().jsonFor(t, 3600, vsAvTextMask(adminNow(sk))),
                                (unsigned long long)g_av.dropped());
     }
 
@@ -21523,7 +21576,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         avApplyRate(&b);   // ★ ACARS + VDL2 on a narrower capture: the owner's 8 MS/s, if they allowed it (else no change)
         rtlCenter.store(logical);
         const double rate = LocalSdrShim::instance().captureSpanHz() > 0 ? LocalSdrShim::instance().captureSpanHz() : sampleRate;
-        vibeavi::sharedTracker().setBodies(vsModeBlocked("avdata+text"));
+        vibeavi::sharedTracker().setBodies(vsAvTextKept());
         g_av.start(b.id, hw, rate, b.chans);
         tuneHw(logical);
         zoomFactor.store(1.0);
@@ -24772,7 +24825,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const std::string band = vibe::dvsig::amateurBand(audioFreq.load(), g_vsRegionKnown);
                 std::string idsJ, pubJ; uint64_t ver = 0;
                 d->status(band, &idsJ, &pubJ, &ver);
-                const std::string key = band + (vsModeBlocked("dvsig+ids") ? "|opt" : "");
+                const std::string key = band + "|" + std::to_string(vsTextLevel(vsDvsigTextGroup(), "dvsig"));
                 if (ver != dvSharedVer || key != dvSharedKey) {
                     dvSharedVer = ver; dvSharedKey = key;
                     std::vector<std::shared_ptr<net::Socket>> socks;
@@ -35888,10 +35941,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const int mx = std::atoi(qv("max").c_str());
                 q.max = mx > 0 ? (size_t)mx : 300;
                 q.key = urlDecode(qv("key")).substr(0, 16);
-                bool owner;
-                { std::string sec; { std::lock_guard<std::mutex> lk(g_vsAdminMtx); sec = g_vsAdminSecret; }
-                  owner = sec.empty() || isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock); }
-                q.withText = vsModeBlocked("avdata+text") && owner;
+                // ★★★ b104 per source: Everybody's for anyone, Admin only's for the owner (vsTextReach)
+                unsigned mask = vsAvTextMask(false);
+                if (mask != vsAvTextMask(true)) {
+                    bool owner;
+                    { std::string sec; { std::lock_guard<std::mutex> lk(g_vsAdminMtx); sec = g_vsAdminSecret; }
+                      owner = sec.empty() || isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock); }
+                    if (owner) mask = vsAvTextMask(true);
+                }
+                q.withText = mask != 0;
+                q.textMask = mask;
                 reply("200 OK", vibeavi::sharedTracker().msgsJson(t, q));
                 return;
             }
@@ -40681,9 +40740,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             e.rttySkimWorkers = [] { return LocalSdrShim::rttySkimWorkers(); };
             // ★★ V12 tones: the owner's opt-in to 5-tone digits off the amateur bands (setup page, "tones+digits", off by
             //    default) — and the band plan's region, which decides what is amateur (docs/v12/TONES.md).
-            e.tonesDigits = [] { return vsModeBlocked("tones+digits"); };
+            e.tonesDigits = [] { return vsTextLevel(vsTonesTextGroup(), "tones") >= 1; };
+            e.tonesDigitsAll = [] { return vsTextLevel(vsTonesTextGroup(), "tones") >= 2; };   // ★★★ b104 Everybody
             // ★★ V12 ALE: the owner's opt-in to AMD message text off the amateur bands ("ale+amd", off by default) — HF-DATA.md
-            e.aleAmd = [] { return vsModeBlocked("ale+amd"); };
+            e.aleAmd = [] { return vsTextLevel(vsAleTextGroup(), "ale") >= 1; };
+            e.aleAmdAll = [] { return vsTextLevel(vsAleTextGroup(), "ale") >= 2; };   // ★★★ b104 Everybody
             // ★★ beta92 the per-pass LRPT summary's "gain held" (whichever radio's satellite hold wrote it)
             e.satGainNote = [] { return vsSatGainNote(); };
             e.region = [] { return vibebands::defaultRegion(); };
@@ -45905,7 +45966,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (!avRiding_.load() || std::fabs(hw - avRideHw_) > 1000.0 || std::fabs(rate - avRideRate_) > 1000.0) {
             g_av.stop();
             vibeavi::shareTrackerProvide();
-            vibeavi::sharedTracker().setBodies(vsModeBlocked("avdata+text"));
+            vibeavi::sharedTracker().setBodies(vsAvTextKept());
             g_av.start(b->id, hw, rate, b->chans);
             avRideHw_ = hw; avRideRate_ = rate; avRideLogAt_ = nowSecs(); avRideMsgs0_ = 0;
             avRiding_.store(true);
@@ -53768,6 +53829,9 @@ void LocalSdrShim::setVibeServerBlockedModes(const std::string& csv) {
     vsFt8DeepWatch();
     vsAirmApply();   // ★★★ b101 auto interference removal (WEFAX)
     vsAirmWatch();
+    /* ★★★ b104 aircraft message text kept from the moment the owner chose it — for HFDL too, which runs without the datalink
+     *  mode (the dial, background decoding): before, the table only learnt it on entering the datalink mode. */
+    vibeavi::sharedTracker().setBodies(vsAvTextKept());
 }
 
 void LocalSdrShim::setVibeServerLockedCentre(double hz) { g_vsLockedCentre.store(hz > 0 ? hz : 0.0); }
@@ -55119,7 +55183,7 @@ static std::string vsTunableJson() {
     /* ★★ V12 AIRCRAFT DATALINK (ACARS / VDL2, a whole-radio mode): offered, or DISABLED with its reason — and NOT AT ALL
      *  where the radio reaches neither band (HF-only radios, an Icom: AGENTS.md; the HF+ reaches both, since 2026-11-24).
      *  `avdataBands`: the bands THIS radio reaches AND may run, in step order — "ACARS + VDL2" only where the running capture
-     *  holds it or the owner's 8 MS/s switch will raise it (vsAvdataReach; the report's rateNote says so while it is). `avdataText`: the owner switched message bodies on (shown to the owner only). */
+     *  holds it or the owner's 8 MS/s switch will raise it (vsAvdataReach; the report's rateNote says so while it is). `avdataText`: the owner switched message bodies on for some source; `avdataTextPublic` (b104): some source's are for every listener. */
     /* ★★★ beta97 `specPause`: this server pauses and resumes a listener's spectrum on request (spec on:0 / on:1) and runs a
      *  map mode's display at the 1 fps floor while no drawer waterfall is open — the map's fly-over WATERFALL swap needs it,
      *  so a client offers ≋ only where this is present (a pre-beta97 server would keep the full rate under every map). */
@@ -55146,7 +55210,8 @@ static std::string vsTunableJson() {
             j += "]}";
         }
         j += "]";
-        if (vsModeBlocked("avdata+text")) j += ",\"avdataText\":true";
+        if (vsAvTextKept()) j += ",\"avdataText\":true";
+        if (vsAvTextMask(false)) j += ",\"avdataTextPublic\":true";   // ★★★ b104 some source's text is for every listener
     }
     /* ★★ V12 SATELLITE DOPPLER (brief §11): `doppler` is a VERSION (1 = FM repeaters with the loop + linear transponders
      *  model-only), advertised only where this radio receives at least one listed downlink (no dead controls: an Icom, a

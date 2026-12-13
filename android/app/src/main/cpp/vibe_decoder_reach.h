@@ -365,6 +365,13 @@ inline const std::vector<ModeGen>& modeGens() {
         // 101 — ★★ b101 WEFAX auto interference removal (vibe_airm_auto.h): an OPTION ("wefax+airm" on / "wefax-airm" off, the
         //   owner's word over automatic) — never a new mode
         {"wefax+airm",101,true},
+        // ★★★ b104 WHO SEES THE MESSAGE TEXT, per type (Stuart 12-13: "Off / Admin only / Everybody" — local_sdr_shim.cpp
+        //   vsTextReach): "<src>+text" the owner only, "<src>+public" every listener. Options, never new modes; dated 101 (the
+        //   newest generation this table has), as lora-meshlog: a list naming one was written by a b104 page — evidence never wrong.
+        {"acars+text",101,true},{"acars+public",101,true},{"vdl2+text",101,true},{"vdl2+public",101,true},
+        {"hfdl+text",101,true},{"hfdl+public",101,true},
+        //   …and Everybody for the three off-amateur-band opt-ins (their old tokens — ale+amd, tones+digits, dvsig+ids — are Admin only)
+        {"ale+public",101,true},{"tones+public",101,true},{"dvsig+public",101,true},
     };
     return t;
 }

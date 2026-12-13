@@ -205,6 +205,22 @@ const close = (L) => { for (const k of ['spec', 'aud', 'dx']) L[k]?.close(); };
   } finally { S.stop(); }
 }
 
+// ── 4b. ★★★ b104 EVERYBODY (Off / Admin only / Everybody — Stuart 12-13): a listener nobody signed in sees the numbers ──
+{
+  console.log('── PMR446, the owner chose Everybody (tones+digits,tones+public), nobody signed in ──');
+  const S = await server(['--freq', String(PMR), '--mode', 'nfm', '--users', '1'], 'optall', PMR - 25000, { blockedModes: 'tones+digits,tones+public' });
+  try {
+    const L = await listener(S.port, 'tonesall1', PMR);
+    L.dx.send({ type: 'audio_extension_attach', extension_name: 'tones' });
+    ok(await until(() => /ZVEI-1 5-tone  12345.*every listener/.test(text01(L.dx)), 30000), '★ a listener: "ZVEI-1 5-tone  12345 … shown to every listener"');
+    await sleep(3000);
+    ok(!/\*73#1234/.test(everything(L.dx)), 'DTMF digits still never shown off the amateur bands');
+    close(L);
+    const gal = (d) => { try { return fs.readdirSync(d, { recursive: true }).some((f) => { try { const x = path.join(d, f); return fs.statSync(x).isFile() && fs.readFileSync(x).includes('12345'); } catch { return false; } }); } catch { return false; } };
+    ok(!gal(path.join(S.dir, 'data')), '★ never in the gallery (no file under the data folder holds the number)');
+  } finally { S.stop(); }
+}
+
 // ── 5. range-locked radio ──
 {
   console.log('── range-locked radio (per-listener channels) on 2 m ──');

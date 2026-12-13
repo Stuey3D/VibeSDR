@@ -181,6 +181,19 @@ const IDS_RE = /2345678|G4ABC|ID51|GB7XX|"alias"|"src"|"from"|"gps"|1234567|7654
   } finally { await S.stop(); }
 }
 
+// ── 3b. ★★★ b104 EVERYBODY (Off / Admin only / Everybody — Stuart 12-13): a listener nobody signed in gets the IDs ──
+{
+  console.log('── PMR446, shared dial, the owner chose Everybody (dvsig+ids,dvsig+public) ──');
+  const S = await server(['--freq', String(PMR), '--mode', 'nfm', '--users', '4'], 'optall', PMR - 25000, { users: 4, blockedModes: 'dvsig+ids,dvsig+public' });
+  try {
+    const G = await listener(S.port, 'dvsigall1', PMR);
+    G.spec.send({ type: 'dvsig_status' });
+    ok(await until(() => entries(G.spec).some((e) => e.sys === 'DMR' && e.src === 2345678), 40000), '★ a listener (not signed in): the DMR IDs');
+    ok(reps(G.spec).some((r) => r.ids === true && r.amateur === false), '…in an identities copy off the amateur bands');
+    close(G);
+  } finally { await S.stop(); }
+}
+
 // ── 4. the owner switched it off ──
 {
   console.log('── the owner blocked it ──');

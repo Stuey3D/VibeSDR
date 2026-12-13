@@ -84,8 +84,10 @@ async function server(tag, radioExtra = {}, opt = {}) {
                 VIBESERVER_RUNTIME_DIR: path.join(dir, 'run'), ...(opt.env || {}) };
   const log = fs.openSync(path.join(dir, 'server.log'), 'w');
   const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', String(rate), '--freq', '96100000', '--mode', 'wfm',
-                          '--users', '4', '--admin-pass', PASS], { env, stdio: ['ignore', log, log] });
-  const getJson = async (p) => { try { const r = await fetch(`http://127.0.0.1:${port}${p}`, { signal: AbortSignal.timeout(3000) }); return { status: r.status, cors: r.headers.get('access-control-allow-origin'), j: await r.json() }; } catch { return null; } };
+                          '--users', '4', '--admin-pass', PASS, ...(opt.args || [])], { env, stdio: ['ignore', log, log] });
+  // ★★★ b104 `xff`: ask as a listener from elsewhere (through the trusted proxy 127.0.0.1 — opt.args --trusted-proxies),
+  //    not as the person at the machine (loopback = the owner for /vibeserver/avmsgs.json)
+  const getJson = async (p, xff) => { try { const r = await fetch(`http://127.0.0.1:${port}${p}`, { signal: AbortSignal.timeout(3000), ...(xff ? { headers: { 'X-Forwarded-For': xff } } : {}) }); return { status: r.status, cors: r.headers.get('access-control-allow-origin'), j: await r.json() }; } catch { return null; } };
   const status = async () => (await getJson('/vibeserver.json'))?.j || null;
   await until(async () => !!(await status()), 15000);
   const L = () => { try { return fs.readFileSync(path.join(dir, 'server.log'), 'utf8'); } catch { return ''; } };
@@ -182,6 +184,53 @@ async function signIn(S, sock) {
     ok(jsons(guest, 'avdata').length > 0 && !guest.txt.some((m) => m.includes('TEST MESSAGE BODY')), `★ a listener never gets it (${jsons(guest, 'avdata').length} reports, none with text)`);
     owner.send({ type: 'avdata', on: 0 });
     owner.close(); guest.close();
+  } finally { S.stop(); }
+}
+
+// ── 2b. ★★★ b104 OFF / ADMIN ONLY / EVERYBODY, per message type (Stuart 12-13) ─────────────────────────────────────
+const galleryHas = (dir, needle) => {   // ★ never in the gallery: no file under the server's data folder holds the text
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).some((e) => {
+    const f = path.join(d, e.name);
+    if (e.isDirectory()) return /\.avmsgs$/.test(e.name) ? false : walk(f);   // the message log's own files are not the gallery
+    try { return fs.statSync(f).size < 50e6 && fs.readFileSync(f).includes(needle); } catch { return false; }
+  });
+  try { return walk(dir); } catch { return false; }
+};
+for (const [tag, list, want] of [
+  ['avdlegacy', 'avdata+text', { ownerText: true, guestText: false, pub: false, why: 'the old one switch alone = Admin only on all three (unchanged)' }],
+  ['avdvpub', 'vdl2+text,vdl2+public', { ownerText: true, guestText: true, pub: true, why: 'VDL2 Everybody: every listener gets VDL2 text' }],
+  ['avdapub', 'avdata+text,acars+text,acars+public', { ownerText: false, guestText: false, pub: true, why: 'ACARS Everybody, VDL2 Off: nobody gets VDL2 text (per type)' }],
+]) {
+  console.log(`── ${tag}: blockedModes "${list}" — ${want.why} ──`);
+  const S = await server(tag, { blockedModes: list }, { args: ['--trusted-proxies', '127.0.0.1'] });
+  try {
+    const st = await S.status();
+    ok(st && (st.avdataTextPublic === true) === want.pub, `vibeserver.json avdataTextPublic ${want.pub}`);
+    const owner = ws(S.port, `/ws/user-spectrum?user_session_id=${tag}o1&bins=256&proto=1`);
+    const guest = ws(S.port, `/ws/user-spectrum?user_session_id=${tag}g1&bins=256&proto=1`);
+    await until(() => owner.open && guest.open, 3000);
+    await sleep(800);
+    ok(await signIn(S, owner), 'the owner signs in');
+    owner.send({ type: 'avdata', on: 1, band: 'vdl2' });
+    const anyAc = (sock) => (lastOf(sock, 'avdata')?.aircraft || []).length >= 3;
+    ok(await until(() => anyAc(owner) && anyAc(guest), 30000), 'both get the aircraft');
+    if (want.ownerText) ok(await until(() => (lastOf(owner, 'avdata')?.aircraft || []).some((a) => /TEST MESSAGE BODY/.test(a.text || '')), 20000), 'the owner\'s report carries the VDL2 text');
+    if (want.guestText) ok(await until(() => (lastOf(guest, 'avdata')?.aircraft || []).some((a) => /TEST MESSAGE BODY/.test(a.text || '')), 20000), '★ a listener\'s report carries it too (Everybody)');
+    await sleep(2500);
+    if (!want.ownerText) ok(!owner.txt.some((m) => m.includes('TEST MESSAGE BODY')), '★ the owner gets no VDL2 text either (VDL2 is Off)');
+    if (!want.guestText) ok(!guest.txt.some((m) => m.includes('TEST MESSAGE BODY')), `★ a listener never gets it (${jsons(guest, 'avdata').length} reports)`);
+    // the message log: the person at the machine (loopback) is the owner; through the proxy, a listener from elsewhere
+    const mOwn = await S.getJson('/vibeserver/avmsgs.json?window=3600');
+    const mGuest = await S.getJson('/vibeserver/avmsgs.json?window=3600', '203.0.113.9');
+    const withText = (r) => ((r && r.j && r.j.msgs) || []).filter((m) => /TEST MESSAGE BODY/.test(m.text || '')).length;
+    ok(mOwn && mOwn.j.msgs.length > 0 && (withText(mOwn) > 0) === want.ownerText, `/avmsgs.json, the owner: ${withText(mOwn)} of ${mOwn && mOwn.j.msgs.length} with text`);
+    ok(mGuest && mGuest.j.msgs.length > 0 && (withText(mGuest) > 0) === want.guestText, `/avmsgs.json, a listener from elsewhere: ${withText(mGuest)} of ${mGuest && mGuest.j.msgs.length} with text`);
+    const air = await S.getJson('/vibeserver/aircraft.json');
+    ok(air && !JSON.stringify(air.j).includes('TEST MESSAGE BODY'), 'aircraft.json (the AIR & SEA viewer, CORS open) never carries a body');
+    owner.send({ type: 'avdata', on: 0 });
+    owner.close(); guest.close();
+    await sleep(800);
+    ok(!galleryHas(path.join(S.dir, 'data'), 'TEST MESSAGE BODY'), '★ never in the gallery (no file under the data folder holds the text)');
   } finally { S.stop(); }
 }
 

@@ -5161,9 +5161,6 @@ const FT8_DEEP_HINT = "More FT8, FT4 and FT2 decodes from the same audio \u2014 
 const MESHLOG_NOTICE = "This radio: every public-channel message its LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS "
   + "bulletins) is kept in the server\u2019s gallery, one list per network per hour (other radios have their own switch). Anyone who can open the gallery can read them. "
   + "Direct and private messages are never decoded, so they are never kept.";
-const AVDATA_TEXT_NOTICE = "ACARS messages are not meant for the public. Reading them is an offence in the UK (Wireless "
-  + "Telegraphy Act 2006, s.48) and in many other countries, and restricted in others. Only switch this on if the law "
-  + "where this server is allows it. The text is shown only to you, the owner \u2014 never to listeners, never in the gallery.";
 /* \u2605\u2605 V12 2026-11-24 the 8 MS/s option's line. ONE TEXT, TWO READERS: ServerModeScreen.tsx AVDATA_8M_NOTICE. */
 const AVDATA_8M_NOTICE = "Adds \u201cACARS + VDL2\u201d to the aircraft datalink\u2019s bands: picking it raises this radio\u2019s "
   + "capture to 8 MS/s so both sets of channels fit inside the flat part of its filter, and leaving gives your own rate back. "
@@ -5175,16 +5172,157 @@ const AIS_8M_NOTICE = "Lets MARITIME (AIS + DSC channel 70) raise this radio\u20
 /* ★ V12 tones (docs/v12/TONES.md): beside the 5-tone opt-in — what it is and who sees it. */
 /** ★ ONE TEXT, TWO READERS: src/screens/ServerModeScreen.tsx ALE_AMD_NOTICE. */
 const ALE_AMD_NOTICE = "Off the amateur bands an ALE text message (AMD) is a private message between government, military "
-  + "or commercial stations. Only switch this on if the law where this server is allows it. The text is shown only to you, "
-  + "the owner, while you are signed in \u2014 never to listeners, never in the gallery. Listeners see who called whom and "
-  + "the message's length.";
-const TONES_DIGITS_NOTICE = "Off the amateur bands a 5-tone call's number says who is being called on a private radio system. "
-  + "Only switch this on if the law where this server is allows it. The numbers are shown only to you, the owner, while you "
-  + "are signed in \u2014 never to listeners, never in the gallery. DTMF off the amateur bands is never shown (it can be a phone number).";
+  + "or commercial stations. Admin only: the text is shown to you, the owner, while you are signed in. Everybody: to every "
+  + "listener of this server. Never in the gallery. Without it, listeners see who called whom and the message\u2019s length.";
+const TONES_DIGITS_NOTICE = "Off the amateur bands a 5-tone call\u2019s number says who is being called on a private radio system. "
+  + "Admin only: the numbers are shown to you, the owner, while you are signed in. Everybody: to every listener of this server. "
+  + "Never in the gallery. DTMF off the amateur bands is never shown (it can be a phone number).";
 const DVSIG_IDS_NOTICE = "Off the amateur bands a DMR, NXDN or dPMR radio ID says who is talking, and to whom, on someone "
-  + "else's private radio system. Only switch this on if the law where this server is allows it. The IDs are shown only to "
-  + "you, the owner, while you are signed in \u2014 never to listeners, never on the map. Everyone else sees only \u201cDMR heard\u201d, "
-  + "the colour code and the slot. On the amateur bands callsigns and IDs are always shown. The voice is never decoded.";
+  + "else\u2019s private radio system. Admin only: the IDs are shown to you, the owner, while you are signed in. Everybody: to every "
+  + "listener of this server. Never on the map. Otherwise listeners see only \u201cDMR heard\u201d, the colour code and the slot. "
+  + "On the amateur bands callsigns and IDs are always shown. The voice is never decoded.";
+/* ★★★ b104 THE WARNINGS beside "Off / Admin only / Everybody" (Stuart 12-13, his words; DECODER-RESEARCH.md §4.3) — always
+ *  visible, and shown again in the confirm step before Everybody. ONE TEXT, TWO READERS: ServerModeScreen.tsx (utils/textReach.ts). */
+const AVDATA_PUBLIC_NOTICE = "Aircraft messages aren\u2019t intended for the public. Some countries allow them to be shared openly "
+  + "(the US, for example, permits unencrypted aeronautical radio); others, including the UK, make passing on their contents an "
+  + "offence. Only switch this on if the law where this server is allows it \u2014 it\u2019s your decision as the server\u2019s owner.";
+const OFFBAND_PUBLIC_NOTICE = "These messages aren\u2019t intended for the public. Some countries allow them to be shared openly; "
+  + "others, including the UK, make passing on their contents an offence. Only switch this on if the law where this server is "
+  + "allows it \u2014 it\u2019s your decision as the server\u2019s owner.";
+/** ★★★ b104 the aircraft rows' line (who sees what). ONE TEXT, TWO READERS. */
+const AVDATA_TEXT_NOTICE = "Flight IDs, registrations, positions and the label\u2019s name are always shown. The message text: Off, "
+  + "Admin only (you, the owner, while you are signed in) or Everybody (every listener of this server, in the DATALINK list "
+  + "and the air & sea map\u2019s MESSAGES). Never in the gallery or sent anywhere beyond this server.";
+
+/* ★★★ b104 OFF / ADMIN ONLY / EVERYBODY — WHO SEES A MESSAGE TYPE'S CONTENT (Stuart 12-13). A REUSABLE PIECE: the server's
+ *  VsTextGroup (local_sdr_shim.cpp vsTextLevel) reads the same tokens; the app's twin is src/utils/textReach.ts.
+ *    TOKENS: a row's `pub` = Everybody, its `text` = Admin only, neither = Off. Everybody writes BOTH (an older server reads
+ *    that as Admin only — never more). A group's `legacy` token (an older page's one switch for several rows) = Admin only
+ *    on every row while none of the rows' own tokens is in the list; written back alone when every row is Admin only.
+ *  TO ADD A MODE (the POCSAG / FLEX port): one TEXT_REACH entry { warning, note, rows: [{ id, label, text, pub, cap }] }, one
+ *  BLOCKABLE row { id: <its first text token>, label, parent, on: true, reach: "<key>" }, the tokens in MODE_GEN_OPTIONS
+ *  and vibe_decoder_reach.h, and a VsTextGroup on the server. Drawing, the confirm, greying and the summary come free. */
+const TEXT_REACH = {
+  avtext: { legacy: "avdata+text", warning: AVDATA_PUBLIC_NOTICE, note: AVDATA_TEXT_NOTICE, rows: [
+    { id: "acars", label: "ACARS", text: "acars+text", pub: "acars+public", cap: "avdata" },
+    { id: "vdl2",  label: "VDL2",  text: "vdl2+text",  pub: "vdl2+public",  cap: "avdata" },
+    { id: "hfdl",  label: "HFDL",  text: "hfdl+text",  pub: "hfdl+public",  cap: "hfdl" } ] },
+  ale:   { warning: OFFBAND_PUBLIC_NOTICE, note: ALE_AMD_NOTICE, rows: [ { id: "ale", text: "ale+amd", pub: "ale+public" } ] },
+  tones: { warning: OFFBAND_PUBLIC_NOTICE, note: TONES_DIGITS_NOTICE, rows: [ { id: "tones", text: "tones+digits", pub: "tones+public" } ] },
+  dvsig: { warning: OFFBAND_PUBLIC_NOTICE, note: DVSIG_IDS_NOTICE, rows: [ { id: "dvsig", text: "dvsig+ids", pub: "dvsig+public" } ] },
+};
+const TEXT_REACH_WORDS = ["Off", "Admin only", "Everybody"];
+/** Every token the choice writes (never a mode: the summary leaves them out of "Switched off"). */
+function textReachTokens() {
+  const t = new Set();
+  for (const g of Object.values(TEXT_REACH)) { if (g.legacy) t.add(g.legacy); for (const r of g.rows) { t.add(r.text); t.add(r.pub); } }
+  return t;
+}
+/** A row's level in the list `own` (a Set): 0 Off, 1 Admin only, 2 Everybody — the server's vsTextLevel. */
+function textReachLevel(key, rowId, own) {
+  const g = TEXT_REACH[key];
+  let any = false;
+  for (const r of g.rows) {
+    const pub = own.has(r.pub), txt = own.has(r.text);
+    if (r.id === rowId && pub) return 2;
+    if (r.id === rowId && txt) return 1;
+    any = any || pub || txt;
+  }
+  return !any && g.legacy && own.has(g.legacy) ? 1 : 0;
+}
+/** Set one row's level in `set` (edited in place), every other row of the group kept, written canonically. */
+function textReachSet(key, rowId, level, set) {
+  const g = TEXT_REACH[key];
+  const lv = {};
+  for (const r of g.rows) lv[r.id] = r.id === rowId ? level : textReachLevel(key, r.id, set);
+  if (g.legacy) set.delete(g.legacy);
+  for (const r of g.rows) { set.delete(r.text); set.delete(r.pub); }
+  const all = g.rows.every(r => lv[r.id] >= 1);
+  if (g.legacy && g.rows.every(r => lv[r.id] === 1)) { set.add(g.legacy); return set; }
+  for (const r of g.rows) { if (lv[r.id] >= 1) set.add(r.text); if (lv[r.id] >= 2) set.add(r.pub); }
+  if (g.legacy && all) set.add(g.legacy);   // ★ an older server: Admin only on all — never more than chosen
+  return set;
+}
+/** The rows this radio can use (a row's `cap`: the mode it comes from, vibe_radio_caps.h). */
+function textReachRows(key) { return TEXT_REACH[key].rows.filter(r => !r.cap || capMode(r.cap)); }
+/** The block for a BLOCKABLE row with `reach`: one Off / Admin only / Everybody choice per row, the note, the warning, and
+ *  the confirm step (no confirm(): this page may be in the iPhone's captive sheet, where it does nothing). */
+function textReachHtml(m) {
+  const key = m.reach, g = TEXT_REACH[key], rows = textReachRows(key), own = modeOwnerSet();
+  if (!rows.length) return "";
+  const one = (r) => `<div class="row reachRow" style="gap:8px;flex-wrap:wrap;align-items:center;margin:2px 0">`
+    + `<span class="lbl" style="min-width:${g.rows.length > 1 ? "56px" : "0"}">${esc(g.rows.length > 1 ? r.label : m.label)}</span>`
+    + TEXT_REACH_WORDS.map((w, i) => `<label class="row" style="gap:4px;flex:0 0 auto"><input type="radio" name="reach-${esc(key)}-${esc(r.id)}"`
+      + ` data-reach="${esc(key)}" data-reach-src="${esc(r.id)}" data-reach-row="${esc(m.id)}" value="${i}"`
+      + `${textReachLevel(key, r.id, own) === i ? " checked" : ""}>${esc(w)}</label>`).join("")
+    + `</div>`;
+  return `<div style="flex:1 1 100%" class="reachBox" data-reach-box="${esc(key)}">`
+    + (g.rows.length > 1 ? `<div class="lbl" style="margin-bottom:2px">${esc(m.label)}</div>` : "")
+    + rows.map(one).join("")
+    + `<div class="hint" style="margin:2px 0 0 24px">${esc(g.note)}</div>`
+    + `<div class="hint" style="margin:2px 0 0 24px"><b>${esc(g.warning)}</b></div>`
+    + `<div class="hint hide reachConfirm" data-reach-confirm="${esc(key)}" style="margin:6px 0 0 24px;padding:8px;border:1px solid var(--line);border-radius:6px">`
+    + `<b>${esc(g.warning)}</b><div class="row" style="gap:8px;margin-top:6px">`
+    + `<button type="button" data-reach-yes="${esc(key)}">Show it to everybody</button>`
+    + `<button type="button" class="ghost" data-reach-no="${esc(key)}">Cancel</button></div></div>`
+    + `</div>`;
+}
+/** Put every choice's buttons back to what the list says. */
+function textReachPaint(host) {
+  const own = modeOwnerSet();
+  host.querySelectorAll("input[data-reach]").forEach(el => {
+    el.checked = textReachLevel(el.dataset.reach, el.dataset.reachSrc, own) === Number(el.value);
+  });
+}
+function textReachApply(key, rowId, level) {
+  const set = modeOwnerSet();
+  textReachSet(key, rowId, level, set);
+  radio().blockedModes = [...set].join(",");
+  modeBlockSummary();
+}
+/** Wire the choices drawn in `host`: Off and Admin only at once; Everybody only after the confirm step. */
+function textReachWire(host) {
+  const pending = {};
+  host.querySelectorAll("input[data-reach]").forEach(el => el.addEventListener("change", () => {
+    if (!el.checked) return;
+    const key = el.dataset.reach, src = el.dataset.reachSrc, lv = Number(el.value);
+    const box = host.querySelector(`[data-reach-confirm="${key}"]`);
+    if (lv === 2 && textReachLevel(key, src, modeOwnerSet()) < 2) {
+      pending[key] = src;
+      textReachPaint(host);   // ★ not chosen until the owner says yes
+      if (box) box.classList.remove("hide");
+      return;
+    }
+    if (box) box.classList.add("hide");
+    textReachApply(key, src, lv);
+  }));
+  host.querySelectorAll("button[data-reach-yes]").forEach(b => b.addEventListener("click", () => {
+    const key = b.dataset.reachYes;
+    if (pending[key]) textReachApply(key, pending[key], 2);
+    delete pending[key];
+    b.closest(".reachConfirm").classList.add("hide");
+    textReachPaint(host);
+  }));
+  host.querySelectorAll("button[data-reach-no]").forEach(b => b.addEventListener("click", () => {
+    delete pending[b.dataset.reachNo];
+    b.closest(".reachConfirm").classList.add("hide");
+    textReachPaint(host);
+  }));
+}
+/** The summary's words for every row not Off ("ACARS message text: Everybody."). */
+function textReachSummary(own) {
+  let out = "";
+  for (const [key, g] of Object.entries(TEXT_REACH)) {
+    const m = BLOCKABLE.find(x => x.reach === key);
+    for (const r of textReachRows(key)) {
+      const lv = textReachLevel(key, r.id, own);
+      if (!lv) continue;
+      const name = g.rows.length > 1 ? `${r.label} message text` : (m ? m.label : r.id);
+      out += ` ${name}: ${lv === 2 ? "shown to every listener" : "shown to you (admin only)"}.`;
+    }
+  }
+  return out;
+}
 const BLOCKABLE = [
   { id: "wfm",    label: "WFM"      },
   /* ★ Advanced RDS lives inside WFM: no FM, no RDS of any kind (the shim drops "rds" from the offer without WFM). */
@@ -5216,7 +5354,7 @@ const BLOCKABLE = [
    *  radio IDs, talker alias, GPS on the amateur bands), never the voice. A demodulator on VHF / UHF. Under it the owner's
    *  opt-in ("+" token, off by default): IDs off the amateur bands, to the owner's own signed-in sockets only. */
   { id: "dvsig",  label: "Digital voice ID: DMR, D-STAR, YSF, NXDN, dPMR (who is talking — the data only; the voice codec, AMBE, is patented)" },
-  { id: "dvsig+ids", label: "Digital voice ID: show radio IDs off the amateur bands (to you only)", parent: "dvsig", on: true },
+  { id: "dvsig+ids", label: "Digital voice ID: radio IDs off the amateur bands", parent: "dvsig", on: true, reach: "dvsig" },
   { id: "dab",    label: "DAB"      },
   /* ★ The whole-multiplex label scan, moved here from the radio's hardware card (2026-10-31). Still drawn only on a
    *  small 32-bit machine ("lite" in vibeserver.json) — the only place it is a choice; elsewhere it is simply on. */
@@ -5321,7 +5459,7 @@ const BLOCKABLE = [
    *  5-tone its format ("ZVEI-1 5-tone heard"). Under it, the owner's opt-in ("+" token, IN the CSV when ticked, off by
    *  default): 5-tone digits off the amateur bands, shown to the owner's own signed-in sockets only. */
   { id: "tones", label: "DTMF and 5-tone selective calling" },
-  { id: "tones+digits", label: "5-tone: show the called numbers off the amateur bands (to you only)", parent: "tones", on: true },
+  { id: "tones+digits", label: "5-tone: called numbers off the amateur bands", parent: "tones", on: true, reach: "tones" },
   /* ★★ V12 METEOR-M LRPT (docs/v12/LRPT.md): weather-satellite pictures on 137.1 / 137.9 MHz, a listener's decoder on a
    *  140 kHz IQ slice of the dial; each pass's channels and colour composite go to the gallery as PNGs. Only where the
    *  radio reaches 137 MHz, never an Icom. */
@@ -5347,7 +5485,7 @@ const BLOCKABLE = [
    *  always shown (who called whom is not a message's content); an AMD message's TEXT is shown on the amateur bands (HFLink),
    *  elsewhere only with this opt-in ("+" token, IN the CSV when ticked, off by default) and then to the owner only. */
   { id: "ale", label: "ALE (HF automatic link establishment)" },
-  { id: "ale+amd", label: "ALE: show AMD message text off the amateur bands (to you only)", parent: "ale", on: true },
+  { id: "ale+amd", label: "ALE: AMD message text off the amateur bands", parent: "ale", on: true, reach: "ale" },
   /* ★ V12 AIS (ships, a whole-radio mode on 162 MHz) and APRS (amateur packet stations, a decoder on NFM / USB). */
   { id: "ais",    label: "AIS ships" },
   /* ★★ V12 2026-11-02 the SHIP STORE (vibe_ais_store.h): the ships AIS heard, kept in the gallery for the SHIPPING MAP
@@ -5370,7 +5508,11 @@ const BLOCKABLE = [
    *  registrations, positions and labels are shown by default; the MESSAGE TEXT is the owner's opt-in below it ("+"
    *  token, IN the CSV when ticked, off by default), with the notice DECODER-RESEARCH.md §4.3 asks for. */
   { id: "avdata", label: "Aircraft datalink (ACARS, VDL2)" },
-  { id: "avdata+text", label: "Aircraft datalink: show the message text (to you only)", parent: "avdata", on: true },
+  /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2, HFDL — each Off / Admin only / Everybody (TEXT_REACH
+   *  "avtext"), the warning once for the group. Its own row in VHF (MODE_GROUP_OF), not under the datalink: HFDL is not the
+   *  datalink mode's, and background decoding reads all three whatever the listeners' switches. The id stays "avdata+text"
+   *  (the old one switch — TEXT_REACH's legacy token: alone, it is Admin only on all three). */
+  { id: "avdata+text", label: "Aircraft message text (ACARS, VDL2, HFDL)", on: true, reach: "avtext" },
   /* ★★ V12 2026-11-24 (Stuart: "a settings toggle to allow 8 MS/s (for SDRplay, to compensate for the roll-off) for the
    *  aircraft datalink to capture both ACARS and VDL2 together"). "+" token, IN the CSV when ticked. `cap`: drawn only where
    *  the radio itself can (vibe_radio_caps.h "avdata+8m": a rate of 8 MS/s or more — an RSP, an Airspy R2, a HackRF, a
@@ -5400,6 +5542,7 @@ const MODE_GROUP_OF = {
   rds: "vhf", m17: "amateur", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", "aprs-vhf": "vhf", "selcal-vhf": "vhf", avdata: "vhf",
   adsb: "uhf", ism: "uhf", sondes: "uhf", sarsat: "uhf", balloon: "uhf",
   satlabels: "sat", sat: "sat", lrpt: "sat", fctlm: "sat", orbcomm: "sat",
+  "avdata+text": "vhf",   // ★★★ b104 aircraft message text (ACARS, VDL2, HFDL), beside the datalink
 };
 /** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
 function modeOwnRow(m) { return !m.parent || Object.prototype.hasOwnProperty.call(MODE_GROUP_OF, m.id); }
@@ -5637,7 +5780,10 @@ const MODE_GENS = {
 };
 /** The options' generations — evidence of when a list was written, never a NEW switch themselves. */
 const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80, "dvsig+ids": 87, "ale+amd": 87,
-                           "ft8+deep": 91, "ft8-deep": 91, "wefax+airm": 101, "wefax-airm": 101, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96 };
+                           "ft8+deep": 91, "ft8-deep": 91, "wefax+airm": 101, "wefax-airm": 101, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96,
+                           // ★★★ b104 Off / Admin only / Everybody (TEXT_REACH)
+                           "acars+text": 101, "acars+public": 101, "vdl2+text": 101, "vdl2+public": 101, "hfdl+text": 101, "hfdl+public": 101,
+                           "ale+public": 101, "tones+public": 101, "dvsig+public": 101 };
 const LISTEN_DEMODS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl",
                        "drm", "freedv", "m17", "dvsig"];
 const WHOLE_MODES = ["dab", "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap"];
@@ -6059,6 +6205,7 @@ function modeBlockRender() {
   };
   const draw = (m) => {
     if (m.node) return `<div data-node="${esc(m.node)}" style="flex:1 1 100%"></div>`;
+    if (m.reach) return textReachHtml(m);   // ★★★ b104 Off / Admin only / Everybody
     const k = kids(m.id);
     let h = box(m);
     if (m.id === "lora+all") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="loraAllHint" style="margin:2px 0 0 24px">`
@@ -6069,18 +6216,10 @@ function modeBlockRender() {
                                 + ft8DeepHint() + `</div></div>`;
     if (m.id === "wefax+airm") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="airmHint" style="margin:2px 0 0 24px">`
                                   + airmHint() + `</div></div>`;
-    if (m.id === "avdata+text") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="avdataTextHint" style="margin:2px 0 0 24px">`
-                                   + esc(AVDATA_TEXT_NOTICE) + `</div></div>`;
     if (m.id === "avdata+8m") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="avdata8mHint" style="margin:2px 0 0 24px">`
                                  + esc(AVDATA_8M_NOTICE) + `</div></div>`;
     if (m.id === "ais+8m") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="ais8mHint" style="margin:2px 0 0 24px">`
                               + esc(AIS_8M_NOTICE) + `</div></div>`;
-    if (m.id === "tones+digits") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="tonesDigitsHint" style="margin:2px 0 0 24px">`
-                                   + esc(TONES_DIGITS_NOTICE) + `</div></div>`;
-    if (m.id === "dvsig+ids") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="dvsigIdsHint" style="margin:2px 0 0 24px">`
-                                + esc(DVSIG_IDS_NOTICE) + `</div></div>`;
-    if (m.id === "ale+amd") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="aleAmdHint" style="margin:2px 0 0 24px">`
-                              + esc(ALE_AMD_NOTICE) + `</div></div>`;
     if (!k.length) return h;
     return `<div class="modeGroup" data-group="${esc(m.id)}" style="flex:1 1 100%">${h}`
       + `<div class="modeKids" data-kids-of="${esc(m.id)}" style="display:flex;flex-wrap:wrap;gap:8px 10px;`
@@ -6150,6 +6289,7 @@ function modeBlockRender() {
       if (!el.dataset.on) dabLandOnBlockedChange(el.dataset.mode, !el.checked);
     });
   });
+  textReachWire(host);   // ★★★ b104
   modeTreeGrey();
   ft8DeepRefresh();
   airmRefresh();
@@ -6205,6 +6345,8 @@ function modeTreeGrey() {
     }
     k.style.opacity = (self || above) ? ".5" : "";
   });
+  // ★★★ b104 an Off / Admin only / Everybody choice greys with its mode, as a switch does
+  host.querySelectorAll("input[data-reach-row]").forEach(el => { el.disabled = !!modeOffAncestor(tree, el.dataset.reachRow, off); });
   host.querySelectorAll("input[data-mode]").forEach(el => {
     if (el.dataset.mode === "dab" && !DAB_DECODER) return;
     const a = modeOffAncestor(tree, el.dataset.mode, off);
@@ -7059,7 +7201,8 @@ function modeBlockSummary() {
   // ★★ V12 a switch this radio cannot use is not drawn, so it is not named here either (its saved value is kept)
   const drawn = id => { const m = tree.find(x => x.id === id); return !m || modeCapShown(tree, m); };
   // ★★ b101 a plain "dsc" is said as its bands (DSC – HF, DSC – VHF), never as a third name
-  const off = all.filter(id => !/^spotsband[+-]/.test(id) && id !== "ft8-deep" && !isOn(id) && drawn(id) && !MODE_SPLITS.some(x => x.id === id));
+  const reachToks = textReachTokens();   // ★★★ b104 the choices' words are never modes
+  const off = all.filter(id => !/^spotsband[+-]/.test(id) && id !== "ft8-deep" && !isOn(id) && !reachToks.has(id) && drawn(id) && !MODE_SPLITS.some(x => x.id === id));
   const name = (id) => (tree.find(m => m.id === id) || { label: id }).label;
   const band = all.filter(id => /^spotsband[+-]/.test(id))
     .map(id => id.slice(10).toUpperCase() + (id[9] === "-" ? " off" : " always"));
@@ -7070,12 +7213,10 @@ function modeBlockSummary() {
     + (band.length ? ` Band skimmer: ${band.join(", ")}.` : "")
     + (all.includes("lora+all") ? " LoRa listens on every channel." : "")
     + (ft8DeepOwner() ? ` FT8 / FT4 dig deeper: ${ft8DeepOwner() > 0 ? "on" : "off"} (your choice).` : "")
-    + (all.includes("avdata+text") ? " Aircraft message text is shown to you." : "")
+    + textReachSummary(new Set(all))   // ★★★ b104 every Off / Admin only / Everybody row that is not Off
     + (all.includes("avdata+8m") && drawn("avdata+8m") ? " The aircraft datalink may raise the capture to 8 MS/s for ACARS + VDL2." : "")
     + (all.includes("ais+8m") && drawn("ais+8m") ? " MARITIME may raise the capture to 8 MS/s for AIS + DSC." : "")
-    + (all.includes("tones+digits") ? " 5-tone numbers are shown to you." : "")
-    + (all.includes("dvsig+ids") ? " Digital-voice radio IDs off the amateur bands are shown to you." : "")
-    + (all.includes("ale+amd") ? " ALE message text is shown to you." : "");
+    ;
   bandModeRender();
   newModesPaint();   // ★ beta96
 }

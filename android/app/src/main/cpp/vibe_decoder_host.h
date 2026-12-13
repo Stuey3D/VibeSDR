@@ -444,9 +444,13 @@ public:
         /** ★★ V12 tone decoders: the owner's opt-in to 5-tone digits off the amateur bands ("tones+digits"). Read when the
          *  decoder starts; empty = off. Never anything a client sends. */
         std::function<bool()> tonesDigits;
+        /** ★★★ b104 …and to EVERY listener's socket (the owner chose Everybody, its warning beside it). Empty = no. */
+        std::function<bool()> tonesDigitsAll;
         /** ★★ V12 ALE: the owner's opt-in to AMD message TEXT off the amateur bands ("ale+amd"). Read when a line is sent;
          *  empty = off. Never anything a client sends. Addresses are always shown (not message content). */
         std::function<bool()> aleAmd;
+        /** ★★★ b104 …and to EVERY listener's socket (the owner chose Everybody). Empty = no. Never the gallery. */
+        std::function<bool()> aleAmdAll;
         /** ★ The ITU region of this server's band plan (vibe_bands.h) — which bands are amateur. Empty = Region 1. */
         std::function<int()> region;
         /** ★★ V12 LRPT: the satellite engine's Doppler for this listener's pass now (Hz to remove, + = received above the
@@ -1716,7 +1720,11 @@ private:
     }
     /** ★ V12 (TONES.md): one line, two versions — `priv` to the owner's sockets (DecoderPeer::privileged), `pub` to every other
      *  socket, the gap log and the gallery. A line the owner opted in to see is never kept where anyone else could replay it. */
-    void textFramePriv(const std::string& pub, const std::string& priv) {
+    void textFramePriv(const std::string& pub, const std::string& priv) { textFrameTo_(pub, priv, false); }
+    /** ★★★ b104 the owner chose EVERYBODY: `priv` to every socket, live — `pub` still for the gap log and the gallery
+     *  (never kept or published beyond the listeners who were there). */
+    void textFrameAll(const std::string& pub, const std::string& priv) { textFrameTo_(pub, priv, true); }
+    void textFrameTo_(const std::string& pub, const std::string& priv, bool all) {
         auto frame = [](const std::string& text) {
             std::vector<uint8_t> m(13 + text.size());
             m[0] = 0x01;
@@ -1730,7 +1738,7 @@ private:
         };
         const std::vector<uint8_t> a = frame(pub), b = frame(priv);
         { std::lock_guard<std::mutex> ol(outMtx_);   // ★ the send and its note together — see joinPeer
-          for (auto& p : snapshotPeers()) { const auto& m = p->privileged() ? b : a; liveBin_(p, m.data(), m.size()); }
+          for (auto& p : snapshotPeers()) { const auto& m = all || p->privileged() ? b : a; liveBin_(p, m.data(), m.size()); }
           gapNote(GapDecoder, true, a.data(), a.size()); }
         if (DecoderTapPtr t = tap()) t->text(pub);
     }
@@ -2711,6 +2719,7 @@ private:
             if (priv.empty()) { textFrame(pub); return; }
             const bool ham = !vibetones::amateurBand(env_.dialHz ? env_.dialHz() : 0.0, env_.region ? env_.region() : 1).empty();
             if (ham) textFrame(priv);
+            else if (env_.aleAmdAll && env_.aleAmdAll()) textFrameAll(pub, priv);   // ★★★ b104 Everybody (never the gallery)
             else if (env_.aleAmd && env_.aleAmd()) textFramePriv(pub, priv);
             else textFrame(pub);
         };
@@ -2752,9 +2761,11 @@ private:
         c.five = msg.find("\"five\":false") == std::string::npos;
         c.pin = tones::tableIndex(str(msg, "standard"));
         c.digits5 = env_.tonesDigits ? env_.tonesDigits() : false;
+        c.digits5All = c.digits5 && env_.tonesDigitsAll && env_.tonesDigitsAll();   // ★★★ b104 Everybody
         TonesRun::Out o;
         o.text = [this](const std::string& t) { textFrame(t); };
         o.textPriv = [this](const std::string& pub, const std::string& priv) { textFramePriv(pub, priv); };
+        o.textAll = [this](const std::string& pub, const std::string& priv) { textFrameAll(pub, priv); };
         o.state = [this](uint8_t st) { uint8_t m[2] = { 0x03, st }; broadcast(m, 2); };
         o.json = [this](const std::string& j) { broadcastText(j, -1); };
         tones_.reset(new TonesRun(c, env_.dialHz, env_.region, std::move(o)));

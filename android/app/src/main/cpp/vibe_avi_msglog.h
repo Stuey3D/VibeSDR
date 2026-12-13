@@ -125,6 +125,13 @@ struct AviRec {
 using MsgLogOpts = vibe::msglog::Opts;
 
 /** The datalink message log: the engine over the datalink's record, and its JSON (a body only for an asker with the right). */
+/** ★★★ b104 a message's TYPE for "who sees the text" (Off / Admin only / Everybody per type — local_sdr_shim.cpp vsTextReach):
+ *  one bit each, from the source name ("ACARS" / "VDL2" / "HFDL") or a row's `via` ("VDL2 136.975", "HFDL 8977 …", else ACARS). */
+constexpr unsigned kTextAcars = 1u, kTextVdl2 = 2u, kTextHfdl = 4u, kTextAll = 7u;
+inline unsigned textBitOf(const std::string& srcOrVia) {
+    return srcOrVia.compare(0, 4, "VDL2") == 0 ? kTextVdl2 : srcOrVia.compare(0, 4, "HFDL") == 0 ? kTextHfdl : kTextAcars;
+}
+
 class MsgLog : public vibe::msglog::Log<AviRec> {
 public:
     using Base = vibe::msglog::Log<AviRec>;
@@ -132,6 +139,7 @@ public:
     template <class Name, class Esc>
     std::string json(double now, const Query& q, Name labelName, Esc esc) {
         const bool withText = q.withText;
+        const unsigned textMask = q.textMask;   // ★★★ b104 which types' bodies this asker may read
         return jsonWith(now, q, [&](std::string& o, const LogMsg& m) {
             if (m.icao) o += ",\"icao\":\"" + icaoHex(m.icao) + "\"";
             if (!m.reg.empty()) o += ",\"reg\":\"" + esc(m.reg) + "\"";
@@ -140,7 +148,7 @@ public:
             if (!m.via.empty()) o += ",\"via\":\"" + esc(m.via) + "\"";
             o += ",\"label\":\"" + esc(m.label) + "\"";
             { const char* nm = labelName(m.label); if (nm && *nm) o += ",\"name\":\"" + esc(nm) + "\""; }
-            if (withText && !m.text.empty()) o += ",\"text\":\"" + esc(m.text) + "\"";
+            if (withText && (textMask & textBitOf(m.src)) && !m.text.empty()) o += ",\"text\":\"" + esc(m.text) + "\"";
             if (!std::isnan(m.snr)) { char sn[64]; std::snprintf(sn, sizeof sn, ",\"snr\":%.1f,\"snrMode\":\"%s\"", m.snr, esc(m.snrMode).c_str()); o += sn; }
         });
     }

@@ -32,7 +32,9 @@ import BandLimitEditor, { Band } from '../components/BandLimitEditor';
  *    joins this list on the day it ships. Keep it in step with BLOCKABLE in vibe_setup_page.h. */
 type ModeEntry = { id: string; label: string; parent?: string; on?: boolean; node?: string; spotMode?: boolean;
   /** ★ an `on` option the radio answers for itself (radio caps), not its parent — the datalink's 8 MS/s */
-  cap?: boolean };
+  cap?: boolean;
+  /** ★★★ b104 an Off / Admin only / Everybody choice (utils/textReach.ts TEXT_REACH key), drawn by TextReachChoice */
+  reach?: string };
 /* ★★★ V12 (2026-10-31, Stuart: "all the decoders need to be able to be toggled and any options such as LoRA all or All
  *  station name scanning for DAB need to be options under the enable toggle for the main decoder itself"). The SAME list
  *  as vibe_setup_page.h BLOCKABLE — ids, parents, labels (ONE LIST, TWO READERS). A decoder's options are drawn indented
@@ -116,7 +118,7 @@ const BLOCKABLE: ModeEntry[] = [
    *  the owner's opt-in for 5-tone numbers off the amateur bands ("+" token, IN the CSV when on, off by default) — as on the
    *  setup page, with the same notice. */
   { id: 'tones', label: 'DTMF and 5-tone selective calling' },
-  { id: 'tones+digits', label: '5-tone: show the called numbers off the amateur bands (to you only)', parent: 'tones', on: true },
+  { id: 'tones+digits', label: '5-tone: called numbers off the amateur bands', parent: 'tones', on: true, reach: 'tones' },
   // ★★ V12 METEOR-M LRPT (docs/v12/LRPT.md): weather-satellite pictures on 137 MHz, a listener's decoder on an IQ slice — as on the setup page
   { id: 'lrpt', label: 'METEOR weather satellite pictures (LRPT)' },
   // ★ V12 beta90 FUNcube telemetry (AO-73, vibe_fctlm.h) — as on the setup page
@@ -130,10 +132,10 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★ V12 DV ID (docs/v12/DV-SIGNALLING.md): DMR, D-STAR, YSF, NXDN, dPMR — who is talking, never the voice — a demodulator
    *  on VHF / UHF, and under it the owner's opt-in for radio IDs off the amateur bands ("+" token), as on the setup page. */
   { id: 'dvsig', label: 'Digital voice ID: DMR, D-STAR, YSF, NXDN, dPMR (who is talking \u2014 the data only; the voice codec, AMBE, is patented)' },
-  { id: 'dvsig+ids', label: 'Digital voice ID: show radio IDs off the amateur bands (to you only)', parent: 'dvsig', on: true },
+  { id: 'dvsig+ids', label: 'Digital voice ID: radio IDs off the amateur bands', parent: 'dvsig', on: true, reach: 'dvsig' },
   // ★ V12 2026-11-19 2G HF ALE (docs/v12/HF-DATA.md) — and its opt-in: AMD message text off the amateur bands, owner only
   { id: 'ale', label: 'ALE (HF automatic link establishment)' },
-  { id: 'ale+amd', label: 'ALE: show AMD message text off the amateur bands (to you only)', parent: 'ale', on: true },
+  { id: 'ale+amd', label: 'ALE: AMD message text off the amateur bands', parent: 'ale', on: true, reach: 'ale' },
   { id: 'ais', label: 'AIS ships' },
   // ★★ V12 2026-11-02 the ship store for the SHIPPING MAP (vibe_ais_store.h) — under AIS, as on the setup page
   { id: 'aisstore', label: 'AIS: keep the ships for the SHIPPING MAP (in the gallery)', parent: 'ais' },
@@ -147,14 +149,15 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★ V12 AIRCRAFT DATALINK (ACARS, VDL2 — a whole-radio mode) and, under it, the owner's opt-in for the message TEXT
    *  ("+" token, IN the CSV when on, off by default) with DECODER-RESEARCH.md §4.3's notice — as on the setup page. */
   { id: 'avdata', label: 'Aircraft datalink (ACARS, VDL2)' },
-  { id: 'avdata+text', label: 'Aircraft datalink: show the message text (to you only)', parent: 'avdata', on: true },
+  /* ★★★ b104 (Stuart 12-13) ONE ROW PER MESSAGE TYPE — ACARS, VDL2, HFDL — each Off / Admin only / Everybody (utils/textReach.ts
+   *  "avtext"), the warning once — its own row in VHF, as on the setup page. The id stays "avdata+text" (the legacy token). */
+  { id: 'avdata+text', label: 'Aircraft message text (ACARS, VDL2, HFDL)', on: true, reach: 'avtext' },
   /* ★★ V12 2026-11-24 ACARS + VDL2 together at 8 MS/s ("avdata+8m", IN the CSV when ticked) — drawn only where the radio
    *  lists 8 MS/s (radio caps: an RSP, an Airspy R2, a HackRF, a USRP), as on the setup page. */
   { id: 'avdata+8m', label: 'Aircraft datalink: ACARS + VDL2 together (raise the capture to 8 MS/s)', parent: 'avdata', on: true, cap: true },
   // ★★ V12 RADIOSONDES (RS41 on 400–406 MHz, a whole-radio mode) — as on the setup page
   { id: 'sondes', label: 'Radiosondes (RS41, DFM, M10, M20 weather balloons)' },
 ];
-/** ★ ONE TEXT, TWO READERS: vibe_setup_page.h AVDATA_TEXT_NOTICE. */
 /* ★ V12 beta91 FT8 / FT4 dig deeper — ONE TEXT, TWO READERS: vibe_setup_page.h FT8_DEEP_HINT. */
 const FT8_DEEP_HINT = 'More FT8, FT4 and FT2 decodes from the same audio \u2014 weak repeats of messages heard in the last minute, '
   + 'and more of the stations that only just failed \u2014 for up to about a fifth more decoding work. It is automatic and only ever runs while this '
@@ -187,9 +190,6 @@ function airmAutoFrom(rows: any[]): boolean | null {
 const MESHLOG_NOTICE = 'This radio: every public-channel message its LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS '
   + 'bulletins) is kept in the server\u2019s gallery, one list per network per hour (other radios have their own switch). Anyone who can open the gallery can read them. '
   + 'Direct and private messages are never decoded, so they are never kept.';
-const AVDATA_TEXT_NOTICE = 'ACARS messages are not meant for the public. Reading them is an offence in the UK (Wireless '
-  + 'Telegraphy Act 2006, s.48) and in many other countries, and restricted in others. Only switch this on if the law '
-  + 'where this server is allows it. The text is shown only to you, the owner \u2014 never to listeners, never in the gallery.';
 /** ★ V12 2026-11-24 ONE TEXT, TWO READERS: vibe_setup_page.h AVDATA_8M_NOTICE. */
 const AVDATA_8M_NOTICE = 'Adds \u201cACARS + VDL2\u201d to the aircraft datalink\u2019s bands: picking it raises this radio\u2019s '
   + 'capture to 8 MS/s so both sets of channels fit inside the flat part of its filter, and leaving gives your own rate back. '
@@ -198,20 +198,6 @@ const AVDATA_8M_NOTICE = 'Adds \u201cACARS + VDL2\u201d to the aircraft datalink
 const AIS_8M_NOTICE = 'Lets MARITIME (AIS + DSC channel 70) raise this radio\u2019s capture to 8 MS/s so channel 70 and both AIS '
   + 'channels fit inside the flat part of its filter, and leaving gives your own rate back. Without it, MARITIME is offered '
   + 'only when the radio already runs at 6.2 MS/s or more. Never while you have pinned the rate.';
-/** ★ ONE TEXT, TWO READERS: vibe_setup_page.h ALE_AMD_NOTICE. */
-const ALE_AMD_NOTICE = 'Off the amateur bands an ALE text message (AMD) is a private message between government, military '
-  + 'or commercial stations. Only switch this on if the law where this server is allows it. The text is shown only to you, '
-  + 'the owner, while you are signed in \u2014 never to listeners, never in the gallery. Listeners see who called whom and '
-  + 'the message\u2019s length.';
-/** ★ ONE TEXT, TWO READERS: vibe_setup_page.h TONES_DIGITS_NOTICE. */
-const TONES_DIGITS_NOTICE = 'Off the amateur bands a 5-tone call\u2019s number says who is being called on a private radio system. '
-  + 'Only switch this on if the law where this server is allows it. The numbers are shown only to you, the owner, while you '
-  + 'are signed in \u2014 never to listeners, never in the gallery. DTMF off the amateur bands is never shown (it can be a phone number).';
-/** ★ ONE TEXT, TWO READERS: vibe_setup_page.h DVSIG_IDS_NOTICE. */
-const DVSIG_IDS_NOTICE = 'Off the amateur bands a DMR, NXDN or dPMR radio ID says who is talking, and to whom, on someone '
-  + 'else\u2019s private radio system. Only switch this on if the law where this server is allows it. The IDs are shown only to '
-  + 'you, the owner, while you are signed in \u2014 never to listeners, never on the map. Everyone else sees only \u201cDMR heard\u201d, '
-  + 'the colour code and the slot. On the amateur bands callsigns and IDs are always shown. The voice is never decoded.';
 /* ★★★ b101 THE GROUPS (Stuart 12-01) — ONE LIST, TWO READERS: vibe_setup_page.h MODE_GROUPS. Each group has its own ALL ON /
  * ALL OFF; inside a group the rows are ALPHABETICAL (modeGroupRows); a decoder on several bands is listed once per band. */
 type ModeGroupId = 'basic' | 'amateur' | 'hf' | 'vhf' | 'uhf' | 'sat';
@@ -231,6 +217,7 @@ const MODE_GROUP_OF: Record<string, ModeGroupId> = {
   rds: 'vhf', m17: 'amateur', dvsig: 'vhf', dab: 'vhf', same: 'vhf', 'dsc-vhf': 'vhf', tones: 'vhf', vor: 'vhf', vormap: 'vhf', ais: 'vhf', 'aprs-vhf': 'vhf', 'selcal-vhf': 'vhf', avdata: 'vhf',
   adsb: 'uhf', ism: 'uhf', sondes: 'uhf', sarsat: 'uhf', balloon: 'uhf',
   satlabels: 'sat', sat: 'sat', lrpt: 'sat', fctlm: 'sat', orbcomm: 'sat',
+  'avdata+text': 'vhf',   // ★★★ b104 aircraft message text (ACARS, VDL2, HFDL), beside the datalink
 };
 /** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
 const modeOwnRow = (m: ModeEntry) => !m.parent || m.id in MODE_GROUP_OF;
@@ -331,7 +318,8 @@ import { dabOwnText } from '../utils/dabOwnStation';   // ★★★ b101-setup-p
 import AntennaPortsSetup from '../components/AntennaPortsSetup';   // ★★★ b101-setup-parity the Antenna ports card
 import { antInUse, antPortsParse } from '../utils/antennaPorts';
 import { rateGuardIsBad, rateGuardLine, type RateGuardState } from '../services/rateGuard';
-import * as NM from '../utils/newModes';   // ★★★ beta96 new modes off on a restricted radio
+import * as NM from '../utils/newModes';
+import { TEXT_REACH, TEXT_REACH_WORDS, textReachLevel, textReachSet, type TextReachLevel } from '../utils/textReach';   // ★★★ b104   // ★★★ beta96 new modes off on a restricted radio
 // ★★★ beta96 SERVER CHOICE (b96-serverchoice, docs/v12/SERVER-CHOICE.md): START/STOP at the top, the device-only password /
 //     PIN change and RESET at the bottom, the address on this network. Kept to these components and the lines marked SC.
 import ServerTopBar from '../components/ServerTopBar';
@@ -6354,6 +6342,12 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                         </View>
                       );
                     }
+                    // ★★★ b104 Off / Admin only / Everybody (utils/textReach.ts) — the reusable choice, greyed with its mode
+                    if (m.reach) return (
+                      <TextReachChoice key={m.id} C={C} F={F} hint={styles.hint} entry={m} csv={blockedModes} inert={!!inert}
+                        capOk={(id) => capsAllowMode(radioCapsNow, id)}
+                        onChange={(v) => { setBlockedModes(v); AsyncStorage.setItem(K.blockedModes, v); }} />
+                    );
                     const k = kids(m.id);
                     const self = !m.on && off.has(m.id) ? m : null;
                     const rdWhy = m.on ? undefined : regionDefaults[m.id]
@@ -6409,11 +6403,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                         {chip(m, inert)}
                         <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{MESHLOG_NOTICE}</Text>
                       </View>
-                    ) : m.id === 'avdata+text' ? (
-                      <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
-                        {chip(m, inert)}
-                        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{AVDATA_TEXT_NOTICE}</Text>
-                      </View>
                     ) : m.id === 'avdata+8m' ? (
                       <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
                         {chip(m, inert)}
@@ -6423,21 +6412,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                       <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
                         {chip(m, inert)}
                         <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{AIS_8M_NOTICE}</Text>
-                      </View>
-                    ) : m.id === 'ale+amd' ? (
-                      <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
-                        {chip(m, inert)}
-                        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{ALE_AMD_NOTICE}</Text>
-                      </View>
-                    ) : m.id === 'tones+digits' ? (
-                      <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
-                        {chip(m, inert)}
-                        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{TONES_DIGITS_NOTICE}</Text>
-                      </View>
-                    ) : m.id === 'dvsig+ids' ? (
-                      <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
-                        {chip(m, inert)}
-                        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{DVSIG_IDS_NOTICE}</Text>
                       </View>
                     ) : chip(m, inert);
                     if (!k.length) return box;
@@ -7040,3 +7014,55 @@ const styles = StyleSheet.create({
   startBtn: { borderWidth: 1, borderRadius: 10, paddingVertical: 15, alignItems: 'center', marginTop: 20 },
   stopBtn: { borderWidth: 1, borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginTop: 12 },
 });
+
+/** ★★★ b104 OFF / ADMIN ONLY / EVERYBODY — the reusable choice (utils/textReach.ts; the Setup page's textReachHtml). One row
+ *  per message type of the group, the note, the warning ALWAYS beside it, and a confirm showing the warning again before
+ *  Everybody. A new mode plugs in with a TEXT_REACH entry and a BLOCKABLE row carrying `reach` — nothing here changes. */
+function TextReachChoice({ C, F, hint, entry, csv, inert, capOk, onChange }: {
+  C: any; F: string | undefined; hint: any; entry: ModeEntry; csv: string; inert: boolean;
+  capOk: (modeId: string) => boolean; onChange: (csv: string) => void;
+}) {
+  const key = entry.reach!;
+  const g = TEXT_REACH[key];
+  if (!g) return null;
+  const rows = g.rows.filter((r) => !r.cap || capOk(r.cap));
+  if (!rows.length) return null;
+  const pick = (rowId: string, lv: TextReachLevel) => {
+    if (inert) return;
+    const now = textReachLevel(key, rowId, csv);
+    if (lv === now) return;
+    const apply = () => onChange(textReachSet(csv, key, rowId, lv));
+    if (lv < 2) { apply(); return; }
+    const name = g.rows.length > 1 ? `${rows.find((r) => r.id === rowId)?.label ?? rowId} message text` : entry.label;
+    Alert.alert(`Show to everybody?`, `${name}\n\n${g.warning}`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Show it to everybody', style: 'destructive', onPress: apply },
+    ]);
+  };
+  return (
+    <View style={{ flexBasis: '100%', gap: 4, opacity: inert ? 0.45 : 1 }}>
+      {g.rows.length > 1 && <Text style={{ color: C.text, fontFamily: F, fontSize: 12 }}>{entry.label}</Text>}
+      {rows.map((r) => {
+        const lv = textReachLevel(key, r.id, csv);
+        return (
+          <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <Text style={{ color: C.text, fontFamily: F, fontSize: 12, minWidth: g.rows.length > 1 ? 48 : undefined, flexShrink: 1 }}>
+              {g.rows.length > 1 ? r.label : entry.label}
+            </Text>
+            {TEXT_REACH_WORDS.map((w, i) => (
+              <TouchableOpacity key={w} disabled={inert} onPress={() => pick(r.id, i as TextReachLevel)}
+                accessibilityRole="radio" accessibilityState={{ checked: lv === i, disabled: inert }}
+                accessibilityLabel={`${g.rows.length > 1 ? r.label + ' message text' : entry.label}: ${w}`}
+                style={{ paddingVertical: 5, paddingHorizontal: 9, borderRadius: 6, borderWidth: 1,
+                         borderColor: lv === i ? C.keyBorderAct : C.keyBorder }}>
+                <Text style={{ color: lv === i ? C.keyAct : C.keyQuiet, fontFamily: F, fontSize: 12 }}>{w}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        );
+      })}
+      <Text style={[hint, { color: C.textDim, fontFamily: F }]}>{g.note}</Text>
+      <Text style={[hint, { color: C.textDim, fontFamily: F, fontWeight: '700' }]}>{g.warning}</Text>
+    </View>
+  );
+}

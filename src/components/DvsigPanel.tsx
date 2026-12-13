@@ -38,7 +38,7 @@ export default function DvsigPanel(p: DvsigPanelProps) {
   const bodyH = Math.round(p.topLimit != null ? Math.max(90, winH - p.bottomOffset - p.topLimit - HEADER_H - decoderBodyInset(tk)) : 200);
   const st = p.state;
   const pin = st?.pin ?? 'auto';
-  const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown to you, the owner, only'
+  const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown (the server owner\u2019s choice)'
                                  : 'Not an amateur frequency: who is talking is not shown') : 'Listening…';
   const pts = dvsigMapPoints(st);
   const live = !!st?.log.some((e) => e.open);

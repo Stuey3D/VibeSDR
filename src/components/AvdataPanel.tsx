@@ -10,8 +10,8 @@
  *   ★ MAP (V12 2026-11-16) opens MapOverlay 'avdata': the aircraft that reported a position; CLOSE MAP comes back here.
  *
  * ★★ THE SERVER OWNS THE BAND (the shared-dial contract): a band key sends the band, the next report says where the radio
- *    is. ★★ MESSAGE TEXT appears only where the server sent it — the owner's opt-in, to the owner's own session; this
- *    box never asks for it. ★ No ✕ (the ISM box's reason): EXIT leaves the mode and the box together; after a refusal the
+ *    is. ★★ MESSAGE TEXT appears only where the server sent it — the owner's opt-in, to the owner's own session, or to
+ *    every listener when the owner also made it public ("avdata+public", b104); this box never asks for it. ★ No ✕ (the ISM box's reason): EXIT leaves the mode and the box together; after a refusal the
  *    key reads CLOSE. ★ The decoder font throughout (DecoderShell). Pure logic: services/aviation.ts.
  */
 import React, { useEffect, useState } from 'react';

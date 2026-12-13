@@ -257,7 +257,7 @@ export function aircraftOrder<T extends SortableRow>(rows: T[], sort: AircraftSo
  * item; the LIST draws a page of 100 of them (src/utils/listPages.ts — the 1 GB phones' bound is the page, not the list). */
 
 // ── the MESSAGES feed ──────────────────────────────────────────────────────────────────────────────────────────────
-/** One datalink message as the feed shows it. ⚖ `text` only where the server sent it (the owner's opt-in, own session). */
+/** One datalink message as the feed shows it. ⚖ `text` only where the server sent it (the owner's opt-in: own session, or every listener's with "avdata+public"). */
 export interface LiveMsg { id: string; key: string; t: number; who: string; src: string; label: string; labelName: string; text?: string;
   /** ★ beta96 that message's SNR (dB) and its scale key (src/utils/snrColour.ts) — this server's own decode only */
   snr?: number; snrMode?: string }
