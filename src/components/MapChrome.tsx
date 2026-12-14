@@ -473,7 +473,7 @@ export default function MapChrome(p: MapChromeProps) {
 
         {/* ── bottom-right: ? · scale · [− +] ── */}
         <BottomRight g={g} scale={p.scale} credits={p.map.credits} onTop={(px) => { setBrTop(px); p.onBrTop?.(px); }} helpOpen={open('help')} onHelp={() => toggle('help')} onZoom={p.onZoom}
-                     lift={!g.short && listShown && g.list.w >= p.winW - 60 ? listH : 0} hide={listMax && !g.short && g.list.w >= p.winW - 60} />   {/* ★★★ beta97 (Stuart, build 587 on the Mac: the group was GONE with the list maximised) a maximised list beside the map leaves the map its zoom / ? / (i) — only a full-width one hides them */}
+                     lift={!g.short && listShown && g.list.w >= p.winW - 60 ? listH + FTAB_H * k : 0} hide={listMax && !g.short && g.list.w >= p.winW - 60} />   {/* ★★★ beta97 (Stuart, build 587 on the Mac: the group was GONE with the list maximised) a maximised list beside the map leaves the map its zoom / ? / (i) — only a full-width one hides them */}
       </View>
     </NavCtx.Provider>
     </KCtx.Provider>
@@ -979,12 +979,20 @@ function BottomRight({ g, scale, credits, onTop, helpOpen, onHelp, onZoom, lift,
   return (
     <View style={[styles.br, pos, g.br.horizontal ? { flexDirection: 'row', alignItems: 'flex-end' } : { flexDirection: 'column', alignItems: 'flex-end' }]} pointerEvents="box-none"
           onLayout={(e) => onTop?.(Math.round(pos.bottom + e.nativeEvent.layout.height + 6))}>
-      {bar && (
-        <View style={styles.scale} accessibilityLabel={`Scale: ${bar.label}`}>
-          <Text style={styles.scaleTxt}>{bar.label}</Text>
-          <View style={[styles.scaleBar, { width: bar.px }]} />
-        </View>
-      )}
+      {/* ★★ 12-14 THE CREDITS' (i) IS A SMALL MARK BESIDE THE SCALE, not a round key (Stuart: "unusually big for a tiny
+          credits line toggle — it looks like an actual map control"; upright it also clipped the list's ⌃ tab). Still in this
+          group (the attribution is a licence term), still a full finger's reach (hitSlop). */}
+      <View style={styles.scaleRow} pointerEvents="box-none">
+        {!!credits && <ChipKey style={styles.cred} hitSlop={12} words={credits.on ? 'Hide the map credits' : 'Show the map credits'} onPress={credits.onToggle}>
+          <Text style={[styles.credTxt, credits.on && { color: C.gold }]}>i</Text>
+        </ChipKey>}
+        {bar && (
+          <View style={styles.scale} accessibilityLabel={`Scale: ${bar.label}`}>
+            <Text style={styles.scaleTxt}>{bar.label}</Text>
+            <View style={[styles.scaleBar, { width: bar.px }]} />
+          </View>
+        )}
+      </View>
       <NavRow>
         <View style={styles.zoomBox}>
           <ChipKey style={styles.zoomKey} words="Zoom out" onPress={() => onZoom(-1)}><Text style={styles.zoomTxt}>{'−'}</Text></ChipKey>
@@ -993,10 +1001,6 @@ function BottomRight({ g, scale, credits, onTop, helpOpen, onHelp, onZoom, lift,
         <ChipKey style={[styles.help, helpOpen && styles.chipOpen]} words="Help — what the chips and cards do" onPress={onHelp}>
           <Text style={[styles.helpTxt, helpOpen && { color: C.gold }]}>?</Text>
         </ChipKey>
-        {/* ★★★ beta97 the credits (i): part of this group, never a page element under it — the attribution is a licence term */}
-        {!!credits && <ChipKey style={[styles.help, credits.on && styles.chipOpen]} words={credits.on ? 'Hide the map credits' : 'Show the map credits'} onPress={credits.onToggle}>
-          <Text style={[styles.credTxt, credits.on && { color: C.gold }]}>i</Text>
-        </ChipKey>}
       </NavRow>
     </View>
   );
@@ -1108,7 +1112,10 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   if (!shown) {
     // ★ the collapsed chip: one rounded rectangle [☰ n ⌃ | ≋]
     // ★★★ b102 tucked into the SAFE bottom-left corner (its rim hidden past the safe edges), never under the nav / home bar
-    const pos = g.list.side ? { left: g.list.x, top: g.list.top } : { left: g.list.x > 0 ? g.list.x : -2, bottom: (g.list.bottom > 0 ? g.list.bottom : -2) + pad };
+    /* ★★ 12-14 BOTTOM-LEFT IN LANDSCAPE TOO (Stuart, iPhone on its side: the folded list "hovers at the top under the exit
+     *  button awkwardly rather than the bottom left"). The side panel hangs from the top row when OPEN; folded, it is the
+     *  same corner chip as upright — over the bottom inset, inside the left one. */
+    const pos = g.list.side ? { left: g.list.x, bottom: g.list.bottom } : { left: g.list.x > 0 ? g.list.x : -2, bottom: (g.list.bottom > 0 ? g.list.bottom : -2) + pad };
     return (
       <NavRow>
         <View style={[styles.lChip, pos, !g.list.side && { paddingBottom: g.list.bottom > 0 ? 0 : 2, paddingLeft: g.list.x > 0 ? 0 : 2 }]}>
@@ -1418,7 +1425,9 @@ const RAW = {
   zoomBox: { flexDirection: 'row', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, borderRadius: 10, overflow: 'hidden' },
   zoomKey: { width: 38, height: 36, alignItems: 'center', justifyContent: 'center' },
   zoomTxt: { color: C.ink, fontSize: 20 },
-  credTxt: { fontFamily: 'Georgia', fontStyle: 'italic', fontWeight: '700', fontSize: 16, color: C.ink },
+  credTxt: { fontFamily: 'Georgia', fontStyle: 'italic', fontWeight: '700', fontSize: 11, color: C.ink, opacity: 0.85 },
+  cred: { width: 18, height: 18, borderRadius: 9, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: StyleSheet.hairlineWidth, borderColor: C.rim, alignItems: 'center', justifyContent: 'center' },
+  scaleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   help: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, alignItems: 'center', justifyContent: 'center', marginLeft: 6 },
   helpTxt: { color: C.ink, fontSize: 17, fontWeight: '700' },
   lChip: { position: 'absolute', flexDirection: 'row', alignItems: 'center', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, borderRadius: 12, minHeight: LIST_CHIP_H },
