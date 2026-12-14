@@ -97,7 +97,9 @@ import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
 import { edgeLabelPlan, PassbandGlide, type EdgeInfo, type RowBox } from '../utils/edgeLabels';
-import { labelMaxFor, labelStems, estimateLabelWidth, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
+import { labelMaxFor, labelStems, estimateLabelWidth, estimateMeasure, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
+/** ★★★ 12-14 the signal labels' width estimate, as the native layout recognises it (knownSignals.ts estimateMeasure). */
+const LABEL_MEASURE = estimateMeasure(9, 3, 0.62);
 import { isSkimLabel, skimLabelHint } from '../services/bandSkim';   // ★★ beta92 the band skimmer's marks
 import { isVoiceLabel, voiceLabelHint } from '../services/voiceSkim';   // ★★★ b101 the voice skimmer's marks
 import { withDabBlocks, isDabBlockSignal, dabWideView, dabBlockHit, isDabWideList, dabLabelLayout, dabBlockBoxX, DAB_GRADE_COLOUR, dabGradeText, type DabBlockSignal } from '../utils/dabBlockView';
@@ -2946,7 +2948,7 @@ function WaterfallView({
     if (knownCX !== null) { const l = Math.min(width - 96, knownCX + 3); blocked.push({ row: 1, x0: l, x1: l + 96 }); }
     // ★ the DC spike's two lines (labelBase − 44, 92 wide, left of the spike) cross rows 2 and 3 — the labels reach them
     if (dcSpikeX !== null) for (const r of [2, 3]) blocked.push({ row: r, x0: Math.max(0, dcSpikeX - 92), x1: dcSpikeX + 1 });
-    const measure = (t: string) => estimateLabelWidth(t, 9, 3, 0.62);
+    const measure = LABEL_MEASURE;   // ★★★ 12-14 the estimate the native layout recognises (knownSignals.ts estimateMeasure)
     if (dabWideNow) {
       const plan = dabLabelLayout(labelList!, visStart, bwHz, width, measure, tuneHz, blocked, 4);
       return { placed: plan.placed.length ? plan.placed : null, liveRow: plan.liveRow, merged: plan.merged, vfo: null as VfoBox | null,

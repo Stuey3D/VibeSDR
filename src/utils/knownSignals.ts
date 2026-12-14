@@ -841,10 +841,58 @@ export interface BlockedBox { row: number; x0: number; x1: number }
  *     the shortened text; a label that fits nowhere even so is dropped.
  * `pad` is no longer used (kept so callers need not change).
  */
+/* ★★★ 12-14 THE LAYOUT RUNS NATIVE WHERE IT CAN (spectrum/label_layout.h — Stuart, the app at full span on the Air's RX888:
+ *  "why are we still using javascript?"). The same result as the JS below, box for box (scripts/test-label-layout-native.mjs);
+ *  used when the engine's JSI functions are installed and the widths are the estimate (estimateMeasure). The list is handed
+ *  over ONCE per list (a WeakMap keeps its id); `skip` = laid out as if those were filtered out. Anything else: the JS. */
+type EstMeasure = ((label: string) => number) & { est?: { fs: number; padX: number; k: number } };
+/** estimateLabelWidth as a measure the native layout recognises (and the JS uses as before). */
+export function estimateMeasure(fontSize: number, padX = 3, k = 0.6): (label: string) => number {
+  const f: EstMeasure = (t: string) => estimateLabelWidth(t, fontSize, padX, k);
+  f.est = { fs: fontSize, padX, k };
+  return f;
+}
+type NativePlaced = { i: number; x: number; lx: number; w: number; row: number; line?: string };
+const nativeLabelIds = new WeakMap<readonly KnownSignal[], number>();
+function nativeLabelLayout(list: readonly KnownSignal[], lo: number, span: number, width: number,
+                           measure: (label: string) => number, dialHz: number, blocked: readonly BlockedBox[],
+                           rows: number, gap: number, max: number, skip?: (s: KnownSignal) => boolean): PlacedLabel[] | null {
+  const est = (measure as EstMeasure).est;
+  const g = globalThis as unknown as {
+    __vibeLabelList?: (l: readonly KnownSignal[]) => number;
+    __vibeLabelLayout?: (id: number, lo: number, span: number, width: number, dial: number, blocked: number[], rows: number,
+                         gap: number, max: number, fs: number, padX: number, k: number, skip: number[]) => NativePlaced[] | undefined;
+  };
+  if (!est || !g.__vibeLabelList || !g.__vibeLabelLayout) return null;
+  const flat: number[] = [];
+  for (const b of blocked) flat.push(b.row, b.x0, b.x1);
+  const skipIdx: number[] = [];
+  if (skip) for (let i = 0; i < list.length; i++) if (skip(list[i])) skipIdx.push(i);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let id = nativeLabelIds.get(list);
+    if (id === undefined) {
+      id = g.__vibeLabelList(list);
+      if (!id) return null;
+      nativeLabelIds.set(list, id);
+    }
+    const r = g.__vibeLabelLayout(id, lo, span, width, dialHz, flat, rows, gap, max, est.fs, est.padX, est.k, skipIdx);
+    if (r) return r.map((p) => {
+      const o: PlacedLabel = { sig: list[p.i], x: p.x, lx: p.lx, w: p.w, row: p.row };
+      if (p.line !== undefined) o.lines = [p.line];
+      return o;
+    });
+    nativeLabelIds.delete(list);   // that list's id was let go (a newer list replaced it): hand it over again
+  }
+  return null;
+}
+
 export function labelLayout(list: readonly KnownSignal[], lo: number, span: number, width: number,
                             measure: (label: string) => number, dialHz: number,
                             blocked: readonly BlockedBox[] = [], pad = 3, rows = LABEL_ROWS_MAX, gap = LABEL_GAP,
-                            max = LABEL_MAX): PlacedLabel[] {
+                            max = LABEL_MAX, skip?: (s: KnownSignal) => boolean): PlacedLabel[] {
+  const nat = nativeLabelLayout(list, lo, span, width, measure, dialHz, blocked, rows, gap, max, skip);
+  if (nat) return nat;
+  if (skip) list = list.filter((s) => !skip(s));
   let best = labelLayoutPass(list, lo, span, width, measure, dialHz, blocked, rows, gap, max);
   /* ★★ b98 A CROWD SHORTENS ITS NEIGHBOURS, NOT ONLY ITS LAST LABEL (Stuart 11-28, the ISM channels: "stack into rows,
    *  then abbreviate … then frequency-only or hide"). One greedy pass gives the first-placed labels their full names and
@@ -902,9 +950,12 @@ function labelLayoutPass(list: readonly KnownSignal[], lo: number, span: number,
       && taken[r].every(([a, b]) => lx + w + gap <= a || lx >= b + gap)
       && out.every((p) => p.row >= r || p.x < lx - LINE || p.x > lx + w + LINE);   // no line from a row below under it
     if (ok(c)) return c;
+    // ★★ 12-14 only candidates that pass ok()'s cheap tests (inside the view, over the marker): the rest would fail ok()
+    //    anyway, and sorting the survivors keeps their order — same answer, a fraction of the sort (label_layout.h too)
     const cands: number[] = [];
-    for (const [a, b] of taken[r]) cands.push(a - gap - w, b + gap);
-    for (const p of out) if (p.row < r) cands.push(p.x - LINE - 0.5 - w, p.x + LINE + 0.5);
+    const add = (lx: number) => { if (lx >= 0 && lx + w <= width && lx - LINE <= x && x <= lx + w + LINE) cands.push(lx); };
+    for (const [a, b] of taken[r]) { add(a - gap - w); add(b + gap); }
+    for (const p of out) if (p.row < r) { add(p.x - LINE - 0.5 - w); add(p.x + LINE + 0.5); }
     /* ★★★ 12-14 NO JS COMPARATOR HERE (Stuart: the app at full span on the Air's RX888 — JS thread 100 %, 72 % of it in
      *  Array.prototype.sort called from THIS line). slot() runs for every row of every shortened form of every label that
      *  does not fit — thousands of stations at 0–32 MHz — and Hermes (no JIT) pays a JS call per comparison; a browser's

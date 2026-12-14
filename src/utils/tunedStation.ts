@@ -256,7 +256,9 @@ export function vfoLabelLayout(list: readonly KnownSignal[] | null | undefined, 
                                pad = 3, gap = LABEL_GAP, max = LABEL_MAX): VfoLabelPlan {
   const items = list ?? [];
   // ★★ b101 `max`: the caller's labelMaxFor(its width) — more labels where there is room
-  const lay = (l: readonly KnownSignal[]) => (l.length ? labelLayout(l, lo, span, width, measure, dialHz, blocked, pad, LABEL_ROWS_MAX, gap, max) : []);
+  // ★★★ 12-14 `skip` rather than a filtered copy: the native layout keeps the list it was given (knownSignals.ts)
+  const lay = (l: readonly KnownSignal[], skip?: (s: KnownSignal) => boolean) =>
+    (l.length ? labelLayout(l, lo, span, width, measure, dialHz, blocked, pad, LABEL_ROWS_MAX, gap, max, skip) : []);
   const x = span > 0 ? (dialHz - lo) / span * width : NaN;
   const onScreen = dialHz > 0 && Number.isFinite(x) && x >= 0 && x <= width;
   const rd = onScreen && readout ? readout : null;
@@ -280,7 +282,7 @@ export function vfoLabelLayout(list: readonly KnownSignal[] | null | undefined, 
   // 3. the rest without anything naming the station, then the one box above them
   const st = pick.station;
   const names = (s: KnownSignal) => s === hiSig || (!!st && markerIndex({ frequency: st.hz, source: st.source }, [s]) >= 0);
-  const placed = lay(items.filter((s) => !names(s)));
+  const placed = items.some((s) => !names(s)) ? lay(items, names) : [];
   const box = boxOver(placed, rd ? [name, rd] : [name], true, hiSig ? placed.length : -1);
   if (hiSig) placed.push({ sig: hiSig, x, lx: box.lx, w: box.w, row: box.row, span: box.lines.length, lines: box.lines });
   return { placed, pick: { ...pick, highlight: box.sigIdx }, box };

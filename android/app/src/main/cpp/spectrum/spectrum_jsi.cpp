@@ -8,6 +8,8 @@
 //   previous one itself).
 #include "spectrum_engine.h"
 #include "spec_socket.h"
+#include "label_layout.h"
+#include <deque>
 #include <map>
 #include <mutex>
 #include <jsi/jsi.h>
@@ -219,7 +221,98 @@ private:
 }  // namespace
 
 /** Installs global.__vibeSpectrumCreate(), __vibeSpecSockDrain(id) and __vibeSpecSockMirror(...). JS thread. */
+// ── ★★★ 12-14 THE SIGNAL-LABEL LAYOUT, NATIVE (label_layout.h — Stuart: "why are we still using javascript?") ──
+// JS registers a label list ONCE when it changes (__vibeLabelList(list) → id) and asks for a layout in one call
+// (__vibeLabelLayout(id, …) → the placed boxes, or undefined when the id is gone: register again). Called on the JS thread
+// only. The last few lists are kept (a list being replaced may still be laid out once).
+std::mutex gLabelMx;
+std::deque<std::pair<int, std::shared_ptr<const std::vector<vibespec::LabelSig>>>> gLabelLists;
+int gLabelNextId = 1;
+constexpr size_t kLabelListsKept = 6;
+
+std::string jsStr(jsi::Runtime& r, const jsi::Value& v) { return v.isString() ? v.getString(r).utf8(r) : std::string(); }
+
 void vibeSpectrumInstall(jsi::Runtime& rt) {
+    rt.global().setProperty(rt, "__vibeLabelList", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeLabelList"), 1,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 1 || !a[0].isObject() || !a[0].getObject(r).isArray(r)) return jsi::Value(0);
+            jsi::Array arr = a[0].getObject(r).getArray(r);
+            const size_t n = arr.size(r);
+            auto list = std::make_shared<std::vector<vibespec::LabelSig>>(n);
+            for (size_t i = 0; i < n; ++i) {
+                jsi::Value v = arr.getValueAtIndex(r, i);
+                if (!v.isObject()) continue;
+                jsi::Object o = v.getObject(r);
+                auto& s = (*list)[i];
+                s.hz = num(r, o, "hz", 0);
+                s.prio = num(r, o, "prio", 0);
+                const jsi::Value ism = o.getProperty(r, "ism");
+                s.ism = !ism.isUndefined() && !ism.isNull() && !(ism.isBool() && !ism.getBool());
+                s.label = jsStr(r, o.getProperty(r, "label"));
+                const jsi::Value alts = o.getProperty(r, "alts");
+                if (alts.isObject() && alts.getObject(r).isArray(r)) {
+                    s.altsField = true;
+                    jsi::Array aa = alts.getObject(r).getArray(r);
+                    const size_t m = aa.size(r);
+                    for (size_t k = 0; k < m; ++k) s.alts.push_back(jsStr(r, aa.getValueAtIndex(r, k)));
+                }
+            }
+            std::lock_guard<std::mutex> lk(gLabelMx);
+            const int id = gLabelNextId++;
+            gLabelLists.emplace_back(id, std::move(list));
+            while (gLabelLists.size() > kLabelListsKept) gLabelLists.pop_front();
+            return jsi::Value(id);
+        }));
+    // __vibeLabelLayout(id, lo, span, width, dialHz, blocked: number[] (row,x0,x1)…, rows, gap, max, fontSize, padX, k,
+    //                   skip?: number[] — indices laid out as if filtered out)
+    //   → [{i, x, lx, w, row, line?}] in the order placed (i = index into the registered list), or undefined
+    rt.global().setProperty(rt, "__vibeLabelLayout", jsi::Function::createFromHostFunction(
+        rt, jsi::PropNameID::forAscii(rt, "__vibeLabelLayout"), 12,
+        [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t c) -> jsi::Value {
+            if (c < 12 || !a[0].isNumber()) return jsi::Value::undefined();
+            std::shared_ptr<const std::vector<vibespec::LabelSig>> list;
+            {
+                std::lock_guard<std::mutex> lk(gLabelMx);
+                const int id = (int)a[0].asNumber();
+                for (auto& e : gLabelLists) if (e.first == id) list = e.second;
+            }
+            if (!list) return jsi::Value::undefined();
+            auto d = [&](size_t i) { return a[i].isNumber() ? a[i].asNumber() : NAN; };
+            std::vector<vibespec::LabelBlocked> blocked;
+            if (a[5].isObject() && a[5].getObject(r).isArray(r)) {
+                jsi::Array b = a[5].getObject(r).getArray(r);
+                const size_t m = b.size(r);
+                for (size_t k = 0; k + 2 < m; k += 3)
+                    blocked.push_back({(int)b.getValueAtIndex(r, k).asNumber(), b.getValueAtIndex(r, k + 1).asNumber(),
+                                       b.getValueAtIndex(r, k + 2).asNumber()});
+            }
+            std::vector<char> skip;
+            if (c >= 13 && a[12].isObject() && a[12].getObject(r).isArray(r)) {
+                jsi::Array sk = a[12].getObject(r).getArray(r);
+                const size_t m = sk.size(r);
+                if (m) skip.assign(list->size(), 0);
+                for (size_t k = 0; k < m; ++k) {
+                    const double i = sk.getValueAtIndex(r, k).asNumber();
+                    if (i >= 0 && i < (double)list->size()) skip[(size_t)i] = 1;
+                }
+            }
+            const auto out = vibespec::labelLayout(*list, d(1), d(2), d(3), vibespec::LabelMeasure{d(9), d(10), d(11)}, d(4),
+                                                   blocked, (int)d(6), d(7), (int)d(8), skip);
+            jsi::Array res(r, out.size());
+            for (size_t k = 0; k < out.size(); ++k) {
+                const auto& p = out[k];
+                jsi::Object o(r);
+                o.setProperty(r, "i", p.idx);
+                o.setProperty(r, "x", p.x);
+                o.setProperty(r, "lx", p.lx);
+                o.setProperty(r, "w", p.w);
+                o.setProperty(r, "row", p.row);
+                if (p.hasLines) o.setProperty(r, "line", jsi::String::createFromUtf8(r, p.line));
+                res.setValueAtIndex(r, k, o);
+            }
+            return res;
+        }));
     // Drain everything the native socket received, IN ORDER: [{k:0,text}|{k:1,data:ArrayBuffer}|{k:2,bins:Float32Array,freq,bytes}]
     rt.global().setProperty(rt, "__vibeSpecSockDrain", jsi::Function::createFromHostFunction(
         rt, jsi::PropNameID::forAscii(rt, "__vibeSpecSockDrain"), 1,
