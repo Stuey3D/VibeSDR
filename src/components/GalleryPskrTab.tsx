@@ -8,17 +8,21 @@
  *    24 h graph, start / previous / current (held) / best; NOT in the top 50: No. 50's figure, and (opt-in) PSK
  *    Reporter's own 24 h total for this server against it — "ahead of No. 50" when ours is fresher than its table.
  *  • BY BAND: exactly the bands this server reports, each with both measures; WSPR (wspr.live) when listed.
+ *  • ★★ 12-14 the above under "CURRENT — ROLLING 24 HOURS"; under it CLOSE OF PLAY — a collapsed row a saved UTC day
+ *    (ranks-days.json, asked when the tab opens), pressed: that day in the same layout — places at the close, the totals,
+ *    BY BAND, ▲▼ against the day before's close; no graphs (a day is one snapshot). Days with no record are said.
  *  ★★★ ONLY PSK REPORTER'S OWN FIGURES, NO INVENTED PLACES (Stuart 12-10: "I'd rather it said nothing than lie").
  *  ★ Light: the whole tab's model is built once per answer (useMemo); the graphs are a few SVG paths.
  */
-import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { scrollLane, type PopupTokens } from './PopupShell';
 import { useLivePoll } from '../hooks/useLivePoll';
 import { DAY, TOP_LISTED, ago, bandName, best24, dayClose, dayTrend, utcDate, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
          series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS,
-         ownTotals, notListedLine, ownOnlyLine, ownSourceLines, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow } from '../utils/pskrTab';
+         ownTotals, notListedLine, ownOnlyLine, ownSourceLines, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow,
+         parseDays, dayRows, daySummary, missingWords, closeHeading, dayPlace, dayTotal, dayBands, dayStep, type DayRecord, type DaysAnswer, type DayRow } from '../utils/pskrTab';
 
 const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const WORD: Record<Measure, [string, string]> = { reports: ['report', 'reports'], countries: ['country', 'countries'] };
@@ -73,18 +77,24 @@ export default function GalleryPskrTab({ pt, getJson, active }: {
   active: boolean;
 }) {
   const s = useMemo(() => makeStyles(pt), [pt]);
-  const [ans, setAns] = useState<{ now: RanksNow | null; hist: RanksHistory | null; nowSec: number } | null>(null);
+  const [ans, setAns] = useState<{ now: RanksNow | null; hist: RanksHistory | null; days: DaysAnswer | null; nowSec: number } | null>(null);
   const [w, setW] = useState(320);
   React.useEffect(() => {   // ★ asked each time the tab opens, as the web's
     let live = true;
-    void Promise.all([getJson('/vibeserver/gallery/ranks.json'), getJson('/vibeserver/gallery/ranks-history.json')]).then(([now, hist]) => {
-      if (live) setAns({ now, hist: hist && hist.on === true ? hist : null, nowSec: Date.now() / 1000 });
+    // ★★ 12-14 + the saved CLOSE OF PLAY days (ranks-days.json) — asked only here, when the tab opens
+    void Promise.all([getJson('/vibeserver/gallery/ranks.json'), getJson('/vibeserver/gallery/ranks-history.json'),
+      getJson('/vibeserver/gallery/ranks-days.json').catch(() => null)]).then(([now, hist, days]) => {
+      if (live) setAns({ now, hist: hist && hist.on === true ? hist : null, days: days && Array.isArray(days.days) ? days : null, nowSec: Date.now() / 1000 });
     });
     return () => { live = false; };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const on = !!ans?.now && ans.now.on === true;
   const rate = useLivePoll<RateAnswer>(() => getJson('/vibeserver/gallery/pskr-rate.json'), active && on, RATE_EVERY_MS);
   const model = useMemo(() => (ans && on ? buildModel(ans.now!, ans.hist, ans.nowSec) : null), [ans, on]);
+  // ★★ 12-14 the saved days: parsed + laid out once per answer; a row's view is built only while it is open
+  const dayList = useMemo(() => (ans?.days ? dayRows(parseDays(ans.days), ans.nowSec) : null), [ans]);
+  const [openD, setOpenD] = useState<ReadonlySet<number>>(new Set());
+  const toggleD = useCallback((d: number) => setOpenD((o) => { const n = new Set(o); if (n.has(d)) n.delete(d); else n.add(d); return n; }), []);
 
   if (!ans) return <ActivityIndicator style={{ marginTop: 24 }} />;
   if (!model) return <Text style={s.note}>This server is not reporting to PSK Reporter.</Text>;
@@ -98,6 +108,7 @@ export default function GalleryPskrTab({ pt, getJson, active }: {
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollLane}>
       <View onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+        <Text style={s.h2} accessibilityRole="header">CURRENT — ROLLING 24 HOURS</Text>
         <View style={s.head}>
           {!!model.call && <Text style={s.call}>{model.call}</Text>}
           {!!model.psk?.fetched && <Text style={s.dim}>{`PSK Reporter updated ${hm(model.psk.fetched)} (${ago(model.psk.fetched, nowSec)})`}</Text>}
@@ -112,14 +123,16 @@ export default function GalleryPskrTab({ pt, getJson, active }: {
         )}
         {!model.call ? (
           <Text style={s.note}>This server has not fetched its PSK Reporter places yet — they are asked for a few minutes after reporting starts, then hourly.</Text>
-        ) : (<>
+        ) : null}
+        {!model.call && <DaysSection rows={dayList} open={openD} onToggle={toggleD} call="" s={s} w={w} ovCols={ovCols} bandCols={bandCols} />}
+        {!!model.call && (<>
           {model.hasTimes && (model.gp.gaps.length > 0 || model.gp.covers < 23) && (
             <Text style={s.gap}>{`⚠ ${[
               ...model.gp.gaps.map((g) => (g.to >= nowSec - 60 ? `no new snapshot since ${when(g.from, nowSec)}` : `no snapshots ${when(g.from, nowSec)} – ${when(g.to, nowSec)}`)),
               ...(model.gp.covers < 23 ? [`the history covers ${model.gp.covers} h of the 24 (it builds up hourly)`] : []),
             ].join(' · ')} — trends and “held for” are less certain until the gap leaves the 24 h window.`}</Text>
           )}
-          <Text style={s.h3} accessibilityRole="header">OVERALL — LAST 24 HOURS</Text>
+          <Text style={s.h3} accessibilityRole="header">OVERALL</Text>
           <View style={s.grid}>
             {model.ov.map((o) => (
               <View key={o.m} style={[s.card, { width: cardW(ovCols) }]}>
@@ -165,8 +178,10 @@ export default function GalleryPskrTab({ pt, getJson, active }: {
               ))}
             </View>
           </>)}
+          {/* ★★ 12-14 the saved days, under the bands and above the footnotes (Stuart 12-14) */}
+          <DaysSection rows={dayList} open={openD} onToggle={toggleD} call={model.call} s={s} w={w} ovCols={ovCols} bandCols={bandCols} />
           {model.notes.map((n) => <Text key={n} style={s.note}>{n}</Text>)}
-          <Text style={s.note}>Sources: PSK Reporter’s statistics page and wspr.live, read hourly by the VibeSDR directory. History: one snapshot an hour, kept on this server.</Text>
+          <Text style={s.note}>Sources: PSK Reporter’s statistics page and wspr.live, read hourly by the VibeSDR directory. History: one snapshot an hour, kept on this server; close of play: one record a UTC day, kept in the gallery for 400 days.</Text>
         </>)}
       </View>
     </ScrollView>
@@ -174,6 +189,115 @@ export default function GalleryPskrTab({ pt, getJson, active }: {
 }
 
 type Ctx = { s: Styles; pt: PopupTokens; nowSec: number; rankFetched: number };
+
+/* ══ ★★ 12-14 CLOSE OF PLAY (the web's daysSection / dayView) ══ */
+const MEAS: Measure[] = ['reports', 'countries'];
+const MNAME: Record<Measure, string> = { reports: 'Reports', countries: 'Countries' };
+const cardWidth = (w: number, cols: number) => (cols > 1 ? (w - 8 * (cols - 1)) / cols : w);
+function DaysSection({ rows, open, onToggle, call, s, w, ovCols, bandCols }: {
+  rows: DayRow[] | null; open: ReadonlySet<number>; onToggle: (d: number) => void; call: string; s: Styles; w: number; ovCols: number; bandCols: number;
+}) {
+  if (!rows) return null;   // ★ an older server (no ranks-days.json): nothing said
+  return (
+    <View>
+      <Text style={[s.h2, { marginTop: 18 }]} accessibilityRole="header">CLOSE OF PLAY — EACH UTC DAY</Text>
+      {!rows.length && <Text style={s.note}>No day saved yet. Each UTC day’s places are saved just after 00:00 UTC, from the day’s last ranking.</Text>}
+      {rows.map((r) => (r.kind === 'missing'
+        ? <Text key={`m${r.from}`} style={s.miss}>{missingWords(r)}</Text>
+        : <DayRowView key={r.rec.day} rec={r.rec} prev={r.prev} open={open.has(r.rec.day)} onToggle={onToggle} call={call} s={s} w={w} ovCols={ovCols} bandCols={bandCols} />))}
+      {rows.length > 0 && <Text style={s.note}>Each day is saved in the gallery just after 00:00 UTC from PSK Reporter’s last ranking of the day (its 23:30 UTC round). Totals are PSK Reporter’s own 24 h figures when that setting is on, else the count beside the overall place. ▲ ▼ = against the day before’s close.</Text>}
+    </View>
+  );
+}
+const DayRowView = React.memo(function DayRowView({ rec, prev, open, onToggle, call, s, w, ovCols, bandCols }: {
+  rec: DayRecord; prev: DayRecord | null; open: boolean; onToggle: (d: number) => void; call: string; s: Styles; w: number; ovCols: number; bandCols: number;
+}) {
+  const summary = useMemo(() => daySummary(rec), [rec]);
+  return (
+    <View>
+      <TouchableOpacity onPress={() => onToggle(rec.day)} accessibilityRole="button" accessibilityState={{ expanded: open }}
+                        accessibilityLabel={`Close of play ${summary}`} style={s.dh}>
+        <Text style={s.read}><Text style={s.dim}>{open ? '▾ ' : '▸ '}</Text>{summary}</Text>
+      </TouchableOpacity>
+      {open && <DayView rec={rec} prev={prev} call={call} s={s} w={w} ovCols={ovCols} bandCols={bandCols} />}
+    </View>
+  );
+});
+function DayStep({ rec, prev, band, m, s }: { rec: DayRecord; prev: DayRecord | null; band: string; m: Measure; s: Styles }) {
+  const st = dayStep(rec, prev, band, m);
+  if (!st) return null;
+  return <Text style={[s.text, st.dir === 'up' ? s.up : st.dir === 'down' ? s.down : s.same]}
+               accessibilityLabel={`No. ${st.prev} at the close of ${utcDate(rec.day - DAY)}`}>{st.words}</Text>;
+}
+function DayView({ rec, prev, call, s, w, ovCols, bandCols }: { rec: DayRecord; prev: DayRecord | null; call: string; s: Styles; w: number; ovCols: number; bandCols: number }) {
+  const hd = closeHeading(rec);
+  const bands = useMemo(() => dayBands(rec), [rec]);
+  const wb = useMemo(() => Object.keys(rec.wspr).sort(bandOrder), [rec]);
+  const inner = w - 14, ovW = cardWidth(inner, ovCols), bW = cardWidth(inner, bandCols);
+  const z = (n: number) => String(n).padStart(2, '0');
+  return (
+    <View style={s.day}>
+      <Text style={s.dayH} accessibilityRole="header">{hd.title + (rec.call && rec.call.toUpperCase() !== call ? ` · ${rec.call}` : '')}</Text>
+      {!!hd.early && <Text style={s.gap}>{hd.early}</Text>}
+      {!rec.psk ? <Text style={s.note}>PSK Reporter’s table was not in that day’s last ranking (WSPR only).</Text> : (<>
+        <View style={s.grid}>
+          {MEAS.map((m) => {
+            const p = dayPlace(rec, 'all', m), tot = dayTotal(rec, m);
+            return (
+              <View key={m} style={[s.card, { width: ovW }]}>
+                <View style={s.row}>
+                  <Text style={s.t}>{MNAME[m]}</Text>
+                  {p.rank != null && <Text style={s.big}>{`No. ${p.rank}`}</Text>}
+                  {p.rank != null && <DayStep rec={rec} prev={prev} band="all" m={m} s={s} />}
+                </View>
+                {p.rank == null && <Text style={s.short}>{p.known ? `Not in the top ${TOP_LISTED}` : 'The all-bands place was not known that day.'}</Text>}
+                {tot != null && <Text style={s.dim}>{`${nWord(tot, m)} in the 24 h to the close`}</Text>}
+              </View>
+            );
+          })}
+        </View>
+        {!!rec.own && <Text style={s.note}>{`Totals: PSK Reporter’s own 24 h figures for this server, fetched ${z(new Date(rec.own.fetched * 1000).getUTCHours())}:${z(new Date(rec.own.fetched * 1000).getUTCMinutes())} UTC.`}</Text>}
+        {bands.length > 0 && <Text style={s.h3} accessibilityRole="header">BY BAND</Text>}
+        {bands.length > 0 && (
+          <View style={s.grid}>
+            {bands.map((b) => (
+              <View key={b} style={[s.card, { width: bW }]}>
+                <Text style={s.call}>{bandName(b)}</Text>
+                {MEAS.map((m, i) => {
+                  const p = dayPlace(rec, b, m);
+                  return (
+                    <View key={m} style={[s.row, i > 0 && s.mSep]}>
+                      <Text style={s.dim}>{MNAME[m]}</Text>
+                      {p.rank != null ? (<>
+                        <Text style={s.call}>{`No. ${p.rank}`}</Text>
+                        <DayStep rec={rec} prev={prev} band={b} m={m} s={s} />
+                        {p.n != null && <Text style={s.dim}>{nWord(p.n, m)}</Text>}
+                      </>) : <Text style={s.short}>{`Not in the top ${TOP_LISTED}`}</Text>}
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        )}
+      </>)}
+      {wb.length > 0 && (<>
+        <Text style={s.h3} accessibilityRole="header">WSPR — WSPR.LIVE</Text>
+        <View style={s.grid}>
+          {wb.map((b) => (
+            <View key={b} style={[s.card, { width: bW }]}>
+              <Text style={s.call}>{bandName(b)}</Text>
+              <View style={s.row}>
+                <Text style={s.call}>{`No. ${rec.wspr[b].rank}`}</Text>
+                {typeof rec.wspr[b].n === 'number' && <Text style={s.dim}>{`${fmtN(rec.wspr[b].n!)} stations heard`}</Text>}
+              </View>
+            </View>
+          ))}
+        </View>
+      </>)}
+    </View>
+  );
+}
 /** ★ a time in the 24 h window: "15:50", or "15:50 yesterday" (the window spans two days) */
 const when = (t: number, nowSec: number) => hm(t) + (new Date(t * 1000).toDateString() !== new Date(nowSec * 1000).toDateString() ? ' yesterday' : '');
 
@@ -315,6 +439,13 @@ function makeStyles(pt: PopupTokens) {
     gap: { borderWidth: 1, borderColor: '#e0c97a', backgroundColor: 'rgba(224,201,122,0.08)', color: '#e0c97a', borderRadius: 6,
            paddingHorizontal: 8, paddingVertical: 6, marginVertical: 6, fontSize: 13, lineHeight: 18 },
     h3: { color: pt.ink.textDim, fontSize: 12, letterSpacing: 2, marginTop: 14, marginBottom: 6 },
+    // ★★ 12-14 the two sections (CURRENT, CLOSE OF PLAY) and the day rows — AMATEUR SPOTS' hour rows' look
+    h2: { color: pt.gold.readout, fontSize: 13, letterSpacing: 2, marginTop: 4, marginBottom: 6, paddingBottom: 2,
+          borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: pt.ink.keyBorder },
+    dh: { paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,160,0,0.10)' },
+    miss: { color: pt.ink.textDim, fontSize: 13, paddingVertical: 6, paddingLeft: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,160,0,0.10)', fontVariant: ['tabular-nums'] },
+    day: { paddingLeft: 14, paddingTop: 4, paddingBottom: 8 },
+    dayH: { color: pt.ink.text, fontSize: 13, letterSpacing: 1, marginTop: 2, marginBottom: 6 },
     grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     card: { borderWidth: 1, borderColor: pt.ink.keyBorder, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: 'rgba(255,184,51,0.03)' },
     cardOut: { borderColor: 'rgba(255,90,90,0.5)', backgroundColor: 'rgba(255,90,90,0.05)' },
