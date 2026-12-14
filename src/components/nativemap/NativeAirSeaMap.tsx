@@ -23,7 +23,7 @@ import { nightRing, prepareNativeStyle } from '../../mapkit/nativeMapStyle';
 import {
   adsb, EMPTY_FC, ingestAircraft, aircraftFeatures, acImageSvg, acTrail, acCardModel, acWhere, tones, itemFeatures, shapeFeatures,
   allTrailFeatures, arcFeatures, selTrailFeature, ringFeatures, rangeFeatures, parseRange, newLiveRange, liveCentreOf, rxFeature, rxSvg, budget, fitPoints,
-  fitCamera, placeAcLabels, placeItemLabels, ITEM_LABEL_PX, PLACE_LAYERS, isMajorCity, type CityName, acLabel, project, mppOf, FOCUS_ZOOM_GL, LABEL_ZOOM_GL, ndbFeatures, airSeaLegend,
+  fitCamera, fcSig, placeAcLabels, placeItemLabels, ITEM_LABEL_PX, PLACE_LAYERS, isMajorCity, type CityName, acLabel, project, mppOf, FOCUS_ZOOM_GL, LABEL_ZOOM_GL, ndbFeatures, airSeaLegend,
   type AcStore, type AcCardModel, type RangeData, type View as MapView, type NdbFeedBeacon,
 } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, type TierParams } from '../../mapkit/mapTier';
@@ -205,6 +205,8 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     images.current = { ...images.current, [id]: { source: { uri: r.uri, scale: r.scale } } };
     return true;
   };
+  const sent = useRef<{ acS: string; itS: string; ac: any; it: any; nb: { b: any; u: any } | null } | null>(null);
+  const nbMemo = useRef<{ src: unknown; un: unknown; show: unknown; nb: { b: any; u: any } } | null>(null);
   const build = useCallback(() => {
     const q = pr.current, now = Date.now(), v = view.current, z = v?.zoom ?? 3;
     const acAll = [...store.current.values()];
@@ -249,12 +251,29 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     for (const f of it.fc.features) { const pp = f.properties as any; if (pp.sel && pp.img) pp.img = pp.img + '-s'; }
     let nb: { b: any; u: any } | null = null;
     if (q.ndb) {
-      const n = ndbFeatures(q.ndb.beacons, q.ndb.unheard, q.ndb.showUnheard);
-      for (const [id, svg] of n.images) added = addImage(id, () => svgRaster(id, svg, 34, 18, scale)) || added;
-      nb = { b: n.b, u: n.u };
+      // ★★ 12-14 the beacons only change with their feed: made again only then (the same objects otherwise — nothing sent)
+      const nk = nbMemo.current;
+      if (nk && nk.src === q.ndb.beacons && nk.un === q.ndb.unheard && nk.show === q.ndb.showUnheard) nb = nk.nb;
+      else {
+        const n = ndbFeatures(q.ndb.beacons, q.ndb.unheard, q.ndb.showUnheard);
+        for (const [id, svg] of n.images) added = addImage(id, () => svgRaster(id, svg, 34, 18, scale)) || added;
+        nb = { b: n.b, u: n.u };
+        nbMemo.current = { src: q.ndb.beacons, un: q.ndb.unheard, show: q.ndb.showUnheard, nb };
+      }
     }
     if (added) setImagesV((x) => x + 1);
-    setFrame({ ac: ac.fc, it: it.fc, nb });
+    /* ★★★ 12-14 SEND ONLY WHAT CHANGED (Stuart's Mac: the map took the power from 1 to 3 W, P-cores to 4 GHz; the JS thread
+     *  was busy all the time stringifying). Each layer was handed to MapLibre whole 5 times a second — serialised, crossed
+     *  to native, every tile cut again on the GPU — even zoomed out, where an aircraft moves well under a pixel a second.
+     *  Now a layer whose drawing is the same (places to half a pixel at this zoom, every drawn property) keeps its old
+     *  object, which React does not send again; nothing changed at all = no render. */
+    const qd = 180 / (512 * Math.pow(2, z));
+    const acS = fcSig(ac.fc, qd), itS = fcSig(it.fc, qd), last = sent.current;
+    const acOut = last && last.acS === acS ? last.ac : ac.fc, itOut = last && last.itS === itS ? last.it : it.fc;
+    if (!last || acOut !== last.ac || itOut !== last.it || nb !== last.nb) {
+      sent.current = { acS, itS, ac: acOut, it: itOut, nb };
+      setFrame({ ac: acOut, it: itOut, nb });
+    }
     // ★ the selected aircraft's card follows its live values
     if (isAc(selRef.current)) { setCardTick((x) => x + 1); placePop(); }
   }, [rest, prefs.labels, scale]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -655,3 +674,4 @@ const st = StyleSheet.create({
   trOn: { backgroundColor: '#ffd34d', color: '#111', borderColor: '#ffd34d' },
   trNote: { color: '#9fb0c2', fontFamily: MONO, fontSize: 11, marginTop: 4 },
 });
+

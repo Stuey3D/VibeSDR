@@ -609,3 +609,17 @@ export function airSeaLegend(rangeAll: boolean, rangeShown: boolean): Array<Reco
                           { k: 'check', text: 'All-time outline', on: rangeAll, i: 0 });
   return out;
 }
+
+/** ★★★ 12-14 a layer's drawing as a string: each feature's id, place (Points to the quantum q degrees — half a pixel at the
+ *  zoom; other geometry whole) and every property (numbers to 0.1). Equal strings = MapLibre would draw the same. */
+export function fcSig(fc: { features: Array<{ id?: unknown; geometry: any; properties: any }> }, q: number): string {
+  const parts: string[] = [];
+  for (const f of fc.features) {
+    const g = f.geometry;
+    let s = String(f.id ?? '') + ':' + (g && g.type === 'Point' ? Math.round(g.coordinates[0] / q) + ',' + Math.round(g.coordinates[1] / q) : JSON.stringify(g));
+    const p = f.properties;
+    if (p) for (const k in p) { const v = p[k]; s += '|' + k + '=' + (typeof v === 'number' ? Math.round(v * 10) : Array.isArray(v) ? v.join(',') : String(v)); }
+    parts.push(s);
+  }
+  return parts.join(';');
+}
