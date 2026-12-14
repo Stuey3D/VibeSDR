@@ -772,6 +772,17 @@ function WaterfallView({
    *  opacity stays 1 and nothing runs. The name is never lost: the Servers chip's menu carries it. */
   const nameOpacity = useRef(new Animated.Value(1)).current;
   const nameKey = `${stationIdWake ?? ''}|${stationId?.line1 ?? ''}`;
+  /** The station ID's measured box (onLayout) — the band-limit labels step under it rather than across it. */
+  const [idBox, setIdBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const idShown = stationId != null && specShow && specH > 40;
+  /** A 130 px limit label at `left`: its usual row, or just below the station ID when the two would overlap. */
+  const limitTop = (left: number): number => {
+    const top = specTop + 16;
+    if (!idShown || !idBox) return top;
+    const xHit = left < idBox.x + idBox.w && left + 130 > idBox.x;
+    const yHit = top < idBox.y + idBox.h && top + 12 > idBox.y;
+    return xHit && yHit ? idBox.y + idBox.h + 2 : top;
+  };
   useEffect(() => {
     nameOpacity.stopAnimation();
     nameOpacity.setValue(1);
@@ -3738,11 +3749,14 @@ function WaterfallView({
 
         {/* Wall labels — an unlabelled line is just clutter: say WHICH edge of the
             captured band it is, and at what frequency. (Web-client parity.) */}
+        {/* ★ 12-14 (Stuart's screenshot, the Air at 0–32.4 MHz): UPPER LIMIT was drawn across the station ID
+            ("RX888 MkII" + place line) — both sit at the spectrum's top right. A limit label whose 130 px box meets the
+            ID's measured box drops to just below it. */}
         {wallOverlay?.loX != null && (
           <Text pointerEvents="none"
                 style={[styles.tickLabel, {
                   fontFamily, color: 'rgba(255,200,80,0.95)',
-                  left: Math.max(2, wallOverlay.loX + 3), top: specTop + 16,
+                  left: Math.max(2, wallOverlay.loX + 3), top: limitTop(Math.max(2, wallOverlay.loX + 3)),
                   width: 130, textAlign: 'left', fontSize: 9,
                 }]}>
             {'LOWER LIMIT: ' + fmtHz(panLoHz as number)}
@@ -3752,7 +3766,7 @@ function WaterfallView({
           <Text pointerEvents="none"
                 style={[styles.tickLabel, {
                   fontFamily, color: 'rgba(255,200,80,0.95)',
-                  left: Math.max(2, wallOverlay.hiX - 133), top: specTop + 16,
+                  left: Math.max(2, wallOverlay.hiX - 133), top: limitTop(Math.max(2, wallOverlay.hiX - 133)),
                   width: 130, textAlign: 'right', fontSize: 9,
                 }]}>
             {'UPPER LIMIT: ' + fmtHz(panHiHz as number)}
@@ -3862,7 +3876,11 @@ function WaterfallView({
             bold "CALLSIGN - NAME", location at 75% beneath, drop shadow) */}
         {stationId != null && specShow && specH > 40 && (
           <Animated.View pointerEvents="none"
-                onLayout={(e) => onStationIdHeight?.(e.nativeEvent.layout.height)}
+                onLayout={(e) => {
+                  const L = e.nativeEvent.layout;
+                  onStationIdHeight?.(L.height);
+                  setIdBox((b) => (b && b.x === L.x && b.y === L.y && b.w === L.width && b.h === L.height) ? b : { x: L.x, y: L.y, w: L.width, h: L.height });
+                }}
                 style={[styles.stationId, { top: Math.max(specTop + 6, stationIdMinTop ?? 0), right: stationIdRight, opacity: nameOpacity },
                         stationIdLeft != null ? { left: stationIdLeft } : null]}>
             <Text style={[styles.stationIdL1, { color: stationId.color }]} numberOfLines={1}>
