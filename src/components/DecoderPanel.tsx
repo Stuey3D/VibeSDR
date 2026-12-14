@@ -58,6 +58,8 @@ import NcdxfView from './NcdxfView';   // ★ V12 NCDXF beacons
 import BalloonView, { type BalloonPic } from './BalloonView';   // ★ V12 balloons
 import type { BalloonReport } from '../services/balloons';
 import type { NcdxfReport } from '../services/ncdxf';
+import { SvgXml } from 'react-native-svg';
+import { navCardXml, NAV_SEARCHING, SARSAT_NOTE, vorStateText, type VorStatus } from '../services/navaids';   // ★ V12 VOR / ILS card, 406 MHz note
 import DscView, { dscHasPos, type DscBoxKey } from './DscView';
 import AprsView from './AprsView';   // ★ V12 APRS
 import { pageRowView, pagingTimeUtc, type PageRow } from '../services/paging';   // ★★★ b104 PAGE: one row per page
@@ -166,6 +168,8 @@ export interface DecoderPanelProps {
   jtty?:           { list: JttySignal[]; spots: JttySpot[]; onTune: (rfHz: number) => void } | null;
   /** ★ V12 NCDXF beacons (VibeServer): the propagation grid (NcdxfView) — set while the tracker runs. */
   ncdxf?:          { report: NcdxfReport | null } | null;
+  /** ★ V12 VOR / ILS (VibeServer): the reading for the compass card / ILS needle (navaids.ts navCardXml) and the FIX line — set while VOR runs. */
+  nav?:            { vor: VorStatus | null; fix: string } | null;
   /** ★ V12 balloons (VibeServer): the payloads and the SSDV pictures so far (BalloonView) — set while it runs. */
   balloon?:        { report: BalloonReport | null; pictures: BalloonPic[] } | null;
   /** ★ V12 DSC (VibeServer): the calls newest first (DscView) and MAP for a position — set while DSC runs. */
@@ -464,7 +468,7 @@ export default function DecoderPanel({
   morseQuality = 'all', onMorseQuality,
   spotsKind = null, spots = [], onTuneHz,
   dabProgrammes = [], dabEnsemble = '', activeDabId, onSelectDab, dabSpeed = 1, onDabSpeed,
-  onOpenFreq, onShownChange, topLimit, topSafe, tunedHz = 0, receiverPos = null, cw: cwProp = null, psk = null, rtty = null, jtty = null, ncdxf = null, balloon = null, dsc = null, aprs = null, scanner = null,
+  onOpenFreq, onShownChange, topLimit, topSafe, tunedHz = 0, receiverPos = null, cw: cwProp = null, psk = null, rtty = null, jtty = null, ncdxf = null, nav = null, balloon = null, dsc = null, aprs = null, scanner = null,
   spotModes, spotsTitle, spotModeStates, bandSkim = null,
 }: DecoderPanelProps) {
   const sfModes = React.useMemo(() => spotFilterModes(spotModes ?? SF_MODES_UBERSDR), [spotModes]);
@@ -1664,6 +1668,21 @@ export default function DecoderPanel({
   const toneRow = activeDecoder === 'rtty' && !!toneLine ? (
     <Text style={[dp.toneLine, { color: dc.status, fontFamily: FONT }]} accessibilityLiveRegion="polite">{toneLine}</Text>
   ) : null;
+  /* ★★ V12 VOR / ILS: the web's #navCard — the compass card with the radial FROM the station, or the ILS needle on its
+   *  five-dot scale (navaids.ts navCardSvg, theme colours for the web's CSS variables), then the FIX line where this radial
+   *  crosses another station's. 406 MHz: SARSAT_NOTE in the box, not only in the options hint (the web's renderNavCard). */
+  const navXml = activeDecoder === 'vor' && nav ? navCardXml(nav.vor, { text: dc.output, dim: tk.muted, accent: tk.accent }) : '';
+  const navRow = activeDecoder === 'sarsat' ? (
+    <Text style={[dp.navNote, { color: tk.muted, fontFamily: FONT }]}>{SARSAT_NOTE}</Text>
+  ) : activeDecoder === 'vor' && nav ? (
+    <View style={dp.navCard}>
+      {!!navXml && <View accessible accessibilityRole="image" accessibilityLabel={nav.vor ? vorStateText(1, nav.vor) : ''}>
+        <SvgXml xml={navXml} width="100%" height={128} />
+      </View>}
+      {!!nav.fix && <Text style={[dp.navNote, { color: tk.muted, fontFamily: FONT }]} selectable>{nav.fix}</Text>}
+      {!navXml && !!nav.vor && <Text style={[dp.navNote, { color: tk.muted, fontFamily: FONT }]}>{NAV_SEARCHING}</Text>}
+    </View>
+  ) : null;
   /* ★★ V12 BAND GOVERNOR: which modes are live — a chip per mode in its map colour and letter (digiModes), its state
    *  in words for VoiceOver (spotsBand spotChipText). Only in Band (the server sends no status in Single). A piece, so the
    *  half-open split can draw it in the upper panel. */
@@ -1746,6 +1765,7 @@ export default function DecoderPanel({
         </View>
       )}
       {isTextFlow && toneRow}
+      {isTextFlow && navRow}
       {isTextFlow && (
         <FlowUpper flow={flow} height={upperBodyH} style={[dp.bodyContent, scrollLane]}>{flowText}</FlowUpper>
       )}
@@ -2237,6 +2257,7 @@ export default function DecoderPanel({
           </View>
         )}
         {!minimised && isTextFlow && toneRow}
+        {!minimised && isTextFlow && navRow}
         {!minimised && !isNavtex && !isListDec && !isNcdxf && !isBalloon && !isScanner && !isImageMode && !isSpotsMode && !isAircraftMode && !isDabMode && (
           <ScrollView
             ref={outputRef}
@@ -2434,6 +2455,8 @@ const makeDp = (T: DecoderTokens) => StyleSheet.create({
   body:        {},
   bodyContent: { padding: 12 },
   // ★★ b101 RTTY's tone line: the text's own left edge (bodyContent's 12), smaller and dimmer than the text, wrapping
+  navCard:     { paddingHorizontal: 8, paddingTop: 6 },
+  navNote:     { fontSize: 11, lineHeight: 15, paddingHorizontal: 12, paddingTop: 6 },
   toneLine:    { fontSize: 10, letterSpacing: 0.5, lineHeight: 14, paddingHorizontal: 12, paddingTop: 8, marginBottom: -6 },
   dabRow:      { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   dabName:     { flex: 1, fontSize: 14 },

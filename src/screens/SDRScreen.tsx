@@ -197,6 +197,7 @@ import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer } fr
 import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)
 import { storedLoader, storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus, type GalPos, type StoredKind } from '../services/storedLayers';   // ★★★ beta96 maps2   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { NCDXF_BANDS, NCDXF_CALLS, ncdxfFollowAllowed, ncdxfFollowBand, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../services/ncdxf';   // ★ V12 NCDXF beacons
+import { navFixLine, type VorHeard, type VorStatus } from '../services/navaids';   // ★ V12 VOR / ILS: the box's card + FIX line
 import { TONES_DEFAULTS, type TonesOptions } from '../services/tones';   // ★ V12 DTMF + 5-tone
 import { BALLOON_AUTO, balloonMerge, type BalloonPayload, type BalloonPicture, type BalloonReport, type BalloonSettings } from '../services/balloons';   // ★ V12 balloons
 import type { BalloonPic } from '../components/BalloonView';
@@ -7382,6 +7383,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [jttyList, setJttyList] = useState<JttySignal[]>([]);
   const [jttySpots, setJttySpots] = useState<JttySpot[]>([]);
   const [ncdxfReport, setNcdxfReport] = useState<NcdxfReport | null>(null);   // ★ V12 NCDXF beacons: the grid
+  /* ★★ V12 VOR / ILS: the reading for the box's compass card / ILS needle, and the FIX line where this radial crosses another
+   *  station's heard this session (navaids.ts navFixLine — the web's renderNavCard, one copy). vorHeard lives for the app run. */
+  const [vorReading, setVorReading] = useState<{ s: VorStatus | null; fix: string }>({ s: null, fix: '' });
+  const vorHeardRef = useRef<VorHeard>(new Map());
   /** ★★ V12 NCDXF FOLLOW (services/ncdxf.ts): one beacon up the bands on this listener's OWN dial — never a shared one. */
   const [ncdxfFollow, setNcdxfFollow] = useState<{ on: boolean; beacon: number }>({ on: false, beacon: -1 });
   const ncdxfFollowPut = useRef(0);       // the frequency FOLLOW last tuned (a hand tune elsewhere stops it)
@@ -7553,6 +7558,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (l.length) markDecodeOutput();
       },
       onJttySpot: (sp) => { if (activeDecRef.current === 'jtty') setJttySpots((prev) => mergeJttySpot(prev, sp)); },
+      onVor: (v) => { if (activeDecRef.current === 'vor') setVorReading({ s: v, fix: navFixLine(vorHeardRef.current, v, Date.now()) }); },
       onNcdxf: (r) => { if (activeDecRef.current === 'ncdxf') { setNcdxfReport(r); if (r && r.now > 0) ncdxfClockOff.current = r.now - Date.now() / 1000; } },
       onBalloon: (r) => { if (activeDecRef.current === 'balloon') { setBalloonReport(r); setBalloonSeen((prev) => balloonMerge(prev, r)); if (r.state >= 3) markDecodeOutput(); } },
       onBalloonPicture: (p) => { if (activeDecRef.current === 'balloon') balloonPictureIn(p); },
@@ -8188,7 +8194,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecoding(false);
     decoderImageRef.current?.reset();
     setCwList(null); setCwSpots([]);
-    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
+    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setVorReading({ s: null, fix: '' }); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
     aprsReset();   // ★ V12 APRS: a fresh attach (or another decoder) starts with no stations
     if (!type) return;
     if (type === 'scanner') { setDecoderStatus(''); return; }   // ★ the scanner's status is its own body's first line
@@ -8336,7 +8342,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecCleanup(null);   // ★★★ b101 the clean-up strip goes with the decoder
     setRttyToneLine('');   // ★★ b101 RTTY's tone line goes with the decoder
     setCwList(null); setCwSpots([]);
-    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
+    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setVorReading({ s: null, fix: '' }); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
     aprsReset();   // ★ V12 APRS: closing the box closes its map too (the web's stopDecoder)
   }, [aprsReset]);
   /* ★★★ b104 PAGE TAKEN AWAY (signed out, or the owner switched it off): the key goes — and so does a PAGE box left open. */
@@ -18675,13 +18681,14 @@ export default function SDRScreen({ route, navigation }: Props) {
             const t = pskTuneFor(hz, String(status.mode), status.bandwidthLow, status.bandwidthHigh);
             onDecTuneHz(t.hz, t.mode as SDRMode);
           } } : null}
-          /* ★ V12 the RTTY skimmer: the same list; a row opens its card (DecoderPanel), so there is no tune here. */
+          /* ★ V12 the RTTY skimmer: the same list; a row opens its card (DecoderPanel) — onTune is a SPOT's tap or the card's TUNE. */
           rtty={activeDecoder === 'rtty' && rttySkimOn ? { skim: true, list: cwList, spots: cwSpots, history: rttyHist, onTune: (hz: number) => {
             // ★ a SPOT's tap: USB with the signal at 1000 Hz audio — where ONE SIGNAL's RTTY decoder listens
             if (hz > 0) onDecTuneHz(hz - 1000, 'usb' as SDRMode);
           } } : null}
           /* ★ V12 JTTY: a tap = USB, the dial 1500 Hz below the station (jttyTuneFor). */
           ncdxf={activeDecoder === 'ncdxf' ? { report: ncdxfReport } : null}
+          nav={activeDecoder === 'vor' ? { vor: vorReading.s, fix: vorReading.fix } : null}
           balloon={activeDecoder === 'balloon' ? { report: balloonReport ? { ...balloonReport, payloads: balloonSeen } : null, pictures: balloonPics } : null}
           jtty={activeDecoder === 'jtty' ? { list: jttyList, spots: jttySpots, onTune: (rf: number) => { if (rf > 0) onDecTuneHz(jttyTuneFor(rf), 'usb' as SDRMode); } } : null}
           /* ★ V12 DSC: the calls; MAP for a position (dscMapOpen — the server's own map). */

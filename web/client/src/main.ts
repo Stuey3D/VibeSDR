@@ -369,7 +369,7 @@ import { LEAFLET_ASSET } from './leafletAsset';
 import { BALLOON_AUTO, BALLOON_BAUDS, BALLOON_BITS, BALLOON_HINT, BALLOON_POLARITY, BALLOON_SHIFTS, BALLOON_SPACINGS, balloonLine, balloonMerge, balloonParams,
          balloonPicture, balloonPictureText, balloonPinLabel, balloonSanitise, balloonStatus, balloonWhen, type BalloonPayload, type BalloonReport, type BalloonSettings } from '../../../src/services/balloons';   // ★ V12 balloons
 import { FIVE_TONE_STANDARDS, TONES_DEFAULTS, TONES_HINT, tonesParams, tonesSanitise, tonesStateText, type TonesOptions, type TonesStatus } from '../../../src/services/tones';   // ★ V12 DTMF + 5-tone
-import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardSvg, vorHold, type VorHoldState, radialFix, sarsatSanitise, sarsatStateText, type VorStatus, type SarsatStatus } from '../../../src/services/navaids';   // ★ V12 VOR / ILS, 406 MHz beacons
+import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardSvg, vorHold, type VorHoldState, navFixLine, type VorHeard, NAV_SEARCHING, sarsatSanitise, sarsatStateText, type VorStatus, type SarsatStatus } from '../../../src/services/navaids';   // ★ V12 VOR / ILS, 406 MHz beacons
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
@@ -17082,22 +17082,16 @@ let lrptCap = false;   // ★ V12 METEOR-M LRPT pictures (vibe_lrpt_run.h) — t
 let vorCap = false, sarsatCap = false;
 const vorHoldSt: VorHoldState = { good: null, at: 0 };   // ★ V12 11-24 the last good reading, held
 let vorLast: VorStatus | null = null, sarsatLast: SarsatStatus | null = null;
-const vorHeard = new Map<string, { lat: number; lon: number; brg: number; at: number }>();   // station → its last true radial
+const vorHeard: VorHeard = new Map();   // station → its last true radial (navaids.ts navFixLine — the app's DecoderPanel too)
 function renderNavCard() {
   const host = document.getElementById('navCard');
   if (!host) return;
   if (activeDec === 'sarsat') { host.innerHTML = `<div class="note">${SARSAT_NOTE.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))}</div>`; return; }
   const s = vorLast;
   let h = navCardSvg(s);
-  if (s && s.kind === 'vor' && s.station && s.trueBrg != null && s.heldSecs == null) {
-    vorHeard.set(s.station.ident, { lat: s.station.lat, lon: s.station.lon, brg: s.trueBrg, at: Date.now() });
-    const others = [...vorHeard.entries()].filter(([k, v]) => k !== s.station!.ident && Date.now() - v.at < 30 * 60e3);
-    for (const [k, v] of others.slice(-1)) {
-      const fix = radialFix({ lat: s.station.lat, lon: s.station.lon, brg: s.trueBrg }, v);
-      if (fix) h += `<div class="note">FIX: ${s.station.ident} ${Math.round(s.trueBrg)}° T crosses ${k} ${Math.round(v.brg)}° T at ${Math.abs(fix[0]).toFixed(3)}° ${fix[0] < 0 ? 'S' : 'N'} ${Math.abs(fix[1]).toFixed(3)}° ${fix[1] < 0 ? 'W' : 'E'}</div>`;
-    }
-  }
-  if (!h) h = `<div class="note">${s ? 'searching for the 30 Hz / 9960 Hz of a VOR, or the 90 / 150 Hz of an ILS…' : ''}</div>`;
+  const fix = navFixLine(vorHeard, s, Date.now());
+  if (fix) h += `<div class="note">${fix.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))}</div>`;
+  if (!h) h = `<div class="note">${s ? NAV_SEARCHING : ''}</div>`;
   host.innerHTML = h;
 }
 let aleCap = false;   // ★ V12 2G HF ALE (vibeserver.json "ale")

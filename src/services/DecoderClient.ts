@@ -282,6 +282,8 @@ export interface DecoderCallbacks {
   onJttySpot?:    (spot: JttySpot) => void;
   /** ★ V12 NCDXF beacons (VibeServer): the grid and the last slot, every ten seconds. */
   onNcdxf?:       (r: NcdxfReport) => void;
+  /** ★ V12 VOR / ILS: the reading (held a while — vorHold), for the box's compass card / ILS needle (navaids.ts navCardXml). */
+  onVor?:         (s: VorStatus | null) => void;
   /** ★ V12 balloons (VibeServer): the report on every decode and every 5 s, and each SSDV picture as it grows. */
   onBalloon?:        (r: BalloonReport) => void;
   onBalloonPicture?: (p: BalloonPicture) => void;
@@ -899,6 +901,7 @@ export class DecoderClient {
             if (this.active !== 'vor') return;
             this.vorLast = vorHold(this.vorHoldSt, vorSanitise(m.data), Date.now());
             this.cb.onStatus(vorStateText(this.vorLast && this.vorLast.kind !== 'none' ? 1 : 0, this.vorLast));
+            this.cb.onVor?.(this.vorLast);
           } else if (m.type === 'sarsat' && m.data) {
             if (this.active !== 'sarsat') return;
             this.sarsatLast = sarsatSanitise(m.data);

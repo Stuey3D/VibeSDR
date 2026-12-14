@@ -145,6 +145,26 @@ export function radialFix(a: { lat: number; lon: number; brg: number }, b: { lat
   return [lat, lon];
 }
 
+/** ★ The radials heard this session, one per station (its last TRUE bearing) — the FIX line's memory. */
+export type VorHeard = Map<string, { lat: number; lon: number; brg: number; at: number }>;
+/** ★ The box's FIX line (web renderNavCard, app DecoderPanel — one copy): a live (not held) VOR reading with a listed station
+ *  is remembered in `heard`; its radial is crossed with the latest OTHER station's heard in the last 30 minutes. The line
+ *  ("FIX: LON 245° T crosses BNN 300° T at 51.612° N 0.700° W") or '' when there is no crossing. Mutates `heard`. */
+export function navFixLine(heard: VorHeard, s: VorStatus | null, now: number): string {
+  if (!s || s.kind !== 'vor' || !s.station || s.trueBrg == null || s.heldSecs != null) return '';
+  const st = s.station, brg = s.trueBrg;
+  heard.set(st.ident, { lat: st.lat, lon: st.lon, brg, at: now });
+  const others = [...heard.entries()].filter(([k, v]) => k !== st.ident && now - v.at < 30 * 60e3);
+  for (const [k, v] of others.slice(-1)) {
+    const fix = radialFix({ lat: st.lat, lon: st.lon, brg }, v);
+    if (fix) return `FIX: ${st.ident} ${Math.round(brg)}° T crosses ${k} ${Math.round(v.brg)}° T at `
+      + `${Math.abs(fix[0]).toFixed(3)}° ${fix[0] < 0 ? 'S' : 'N'} ${Math.abs(fix[1]).toFixed(3)}° ${fix[1] < 0 ? 'W' : 'E'}`;
+  }
+  return '';
+}
+/** ★ The box's line while nothing is held (a status has arrived but no reading yet). */
+export const NAV_SEARCHING = 'searching for the 30 Hz / 9960 Hz of a VOR, or the 90 / 150 Hz of an ILS…';
+
 // ── 406 MHz ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 export interface SarsatStatus {
   bursts: number; tests: number; rate: number;
@@ -220,4 +240,11 @@ export function navCardSvg(s: VorStatus | null): string {
       + `</svg>`;
   }
   return '';
+}
+
+/** ★ The same card for react-native-svg (the app's SvgXml has no CSS): the web's theme variables replaced by colours —
+ *  `dim` for --text-dim, `text` for --text, `accent` for --amber (the radial / needle). '' when nothing is held. */
+export function navCardXml(s: VorStatus | null, c: { text: string; dim: string; accent: string }): string {
+  const map: Record<string, string> = { 'text-dim': c.dim, text: c.text, amber: c.accent };
+  return navCardSvg(s).replace(/var\(--(text-dim|text|amber)\)/g, (_m, k: string) => map[k]);
 }

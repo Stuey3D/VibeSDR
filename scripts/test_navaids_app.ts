@@ -3,7 +3,7 @@
 // the keys wired in both clients and both setup screens (only where the server offers "vor" / "sarsat").
 // Run: npx tsx scripts/test_navaids_app.ts
 import { readFileSync } from 'node:fs';
-import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, vorReadout, ilsWords, radialLine, radialFix, navCardSvg,
+import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, vorReadout, ilsWords, radialLine, radialFix, navCardSvg, navCardXml, navFixLine, type VorHeard,
          vorHold, VOR_HOLD_SEC, type VorHoldState, sarsatSanitise, sarsatStateText } from '../src/services/navaids';
 import { bandsOfDecoder, decoderNear } from '../src/utils/decoderBands';
 import { modeIconFor } from '../src/utils/modeIcons';
@@ -58,6 +58,32 @@ const ls = navCardSvg(loc);
 ok(ls.includes('LOCALISER +0.031') && ls.includes('left of the course — fly right') && ls.includes('paired glideslope 332.60') && !/NaN|undefined/.test(ls), 'the localiser card');
 ok(navCardSvg(vorSanitise({ kind: 'none' })) === '' && navCardSvg(null) === '', 'nothing held: no card');
 ok(navCardSvg(vorSanitise({ kind: 'vor', radial: 10, station: { ident: '<b>', name: '"x"&', cc: 'GB', lat: 50, lon: 0 } })).includes('&lt;b&gt;'), 'station text escaped');
+
+// ── the FIX line (navFixLine — moved out of the web's renderNavCard; the app's box draws it too) ──
+{
+  const heard: VorHeard = new Map();
+  const st = (ident: string, at: { lat: number; lon: number }) => ({ ident, name: ident, cc: 'GB', lat: at.lat, lon: at.lon });
+  const read = (ident: string, at: { lat: number; lon: number }, extra = {}) =>
+    vorSanitise({ kind: 'vor', radial: brgTo(at, P), trueBrg: brgTo(at, P), station: st(ident, at), ...extra });
+  ok(navFixLine(heard, read('DTY', DTY), 1000) === '' && heard.has('DTY'), 'one station: remembered, no fix yet');
+  const f = navFixLine(heard, read('HON', HON), 2000);
+  ok(/^FIX: HON \d+° T crosses DTY \d+° T at 52\.200° N 1\.100° W$/.test(f), `two stations: the fix line "${f}"`);
+  ok(navFixLine(heard, read('HON', HON), 2000 + 31 * 60e3) === '', 'the other station heard over 30 minutes ago: no fix');
+  const h2: VorHeard = new Map();
+  navFixLine(h2, read('DTY', DTY), 0);
+  ok(navFixLine(h2, { ...read('HON', HON)!, heldSecs: 4 }, 10) === '' && !h2.has('HON'), 'a HELD reading is not remembered and makes no fix');
+  ok(navFixLine(h2, null, 0) === '', 'nothing: no line');
+  ok(/navFixLine\(vorHeard, s, Date\.now\(\)\)/.test(readFileSync('web/client/src/main.ts', 'utf8')) && !/radialFix\(/.test(readFileSync('web/client/src/main.ts', 'utf8')),
+     'web: renderNavCard uses the shared navFixLine (one copy)');
+}
+// ── the app's card: the same SVG, colours for the CSS variables (react-native-svg has no CSS) ──
+{
+  const x = navCardXml(v, { text: '#fff', dim: '#888', accent: '#fa0' });
+  ok(!x.includes('var(--') && x.includes('stroke="#fa0"') && x.includes('fill="#888"') && x.includes('fill="#fff"'), 'navCardXml: every variable replaced');
+  ok(navCardXml(null, { text: '#fff', dim: '#888', accent: '#fa0' }) === '', 'navCardXml: nothing held, nothing drawn');
+  const panel = readFileSync('src/components/DecoderPanel.tsx', 'utf8');
+  ok(/navCardXml\(nav\.vor/.test(panel) && /<SvgXml xml=\{navXml\}/.test(panel) && /activeDecoder === 'sarsat' \? \(\s*<Text[^>]*>\{SARSAT_NOTE\}/.test(panel), 'app: the box draws the card, and the 406 note');
+}
 
 // ── 406 MHz ──
 const s = sarsatSanitise({ bursts: 3, tests: 1, rate: 48000, last: { rf: 406037000, country: 232, countryName: 'United Kingdom (232)', type: 'EPIRB', protocol: 'Standard location', test: false, selfTest: false, long: true } });
