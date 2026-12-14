@@ -1480,12 +1480,14 @@ const RAW = {
   lrowDx: { borderLeftWidth: 2, borderLeftColor: C.gold },
   lrowTop: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 },
   sw: { width: 8, height: 8, borderRadius: 4 },
-  flag: { fontSize: 11 },
-  lname: { fontFamily: F, fontSize: 12.5, color: C.ink, flexShrink: 0.15 },   // ★ the facts (kv) give way first; the name last
-  tag: { fontFamily: F, fontSize: 8.5, fontWeight: '700', paddingHorizontal: 3, borderRadius: 3, overflow: 'hidden', flexShrink: 0 },   // ★ a badge never wraps ('EMER/G')
+  flag: { fontSize: 12 },
+  lname: { fontFamily: F, fontSize: 13.5, color: C.ink, flexShrink: 0.15 },   // ★ the facts (kv) give way first; the name last
+  tag: { fontFamily: F, fontSize: 9.5, fontWeight: '700', paddingHorizontal: 3, borderRadius: 3, overflow: 'hidden', flexShrink: 0 },   // ★ a badge never wraps ('EMER/G')
   tagMil: { backgroundColor: '#3d5a2a', color: '#d9f2c4' },
   tagEm: { backgroundColor: '#c0392b', color: '#fff' },
-  kv: { fontFamily: F, fontSize: 10, color: C.dim, flexShrink: 1, marginLeft: 4 },
-  lsecond: { fontFamily: F, fontSize: 9.5, color: C.faint, marginTop: 1 },
-  age: { fontFamily: F, fontSize: 10, color: C.dim, minWidth: 30, textAlign: 'right' },
+  kv: { fontFamily: F, fontSize: 11, color: C.dim, flexShrink: 1, marginLeft: 4 },
+  /* ★★ 12-14 THE LIST READS (Stuart: "a bit hard to read and will be almost impossible for someone with poorer eyesight"):
+   *  the audit's floors — 11 pt and the lighter grey for the second line (was 9.5 pt faint), 13.5 the name, 11 the rest */
+  lsecond: { fontFamily: F, fontSize: 11, color: C.dim, marginTop: 1 },
+  age: { fontFamily: F, fontSize: 11, color: C.dim, minWidth: 34, textAlign: 'right' },
 } as const;
