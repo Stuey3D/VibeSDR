@@ -83,11 +83,20 @@ static char kVibeSpecSocketId;
 
 /// ★ The engine and the sinks into THIS runtime. Synchronous, so it runs on the JS thread — the only thread that may
 ///   touch the runtime — exactly as Android's VibePowerModule.installSpectrumEngine.
+///   ★★★ 641 (12-14): `respondsToSelector:` on the bridgeless RCTBridgeProxy — an NSProxy — is FORWARDED, and the proxy
+///   answers "unsupported" → NO → the engine never installed and the app ran the JS path (waterfall freezing, audio
+///   crackling, as 639). Ask the CLASS (class_respondsToSelector: no forwarding); both RCTBridgeProxy and RCTCxxBridge
+///   implement -runtime.
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(installSpectrumEngine) {
   id bridge = self.bridge;
-  if (![bridge respondsToSelector:@selector(runtime)]) return @NO;
+  if (bridge == nil || !class_respondsToSelector(object_getClass(bridge), @selector(runtime))) {
+    NSLog(@"[VibeSpecSocket] engine NOT installed: bridge %@ has no -runtime", bridge ? NSStringFromClass(object_getClass(bridge)) : @"nil");
+    return @NO;
+  }
   void *rt = [(id<VibeHasRuntime>)bridge runtime];
-  return @(rt != nullptr && vibeSpectrumInstallRuntime(rt));
+  const bool ok = rt != nullptr && vibeSpectrumInstallRuntime(rt);
+  NSLog(@"[VibeSpecSocket] native spectrum engine %@ (%@)", ok ? @"INSTALLED" : @"NOT installed (no runtime)", NSStringFromClass(object_getClass(bridge)));
+  return @(ok);
 }
 
 RCT_EXPORT_METHOD(connect:(double)idD url:(NSString *)urlString headers:(NSDictionary *)headers vibeServer:(BOOL)vibeServer) {
