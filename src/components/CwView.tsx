@@ -159,11 +159,14 @@ export default function CwView({ skim, psk = false, list, spots, text, bodySize,
         <Text style={[cs.primary, { color: tk.value }]} selectable>{read(text)}</Text>
       )}
       {showSigs && !sigs.length && (
-        <Text style={[cs.idle, { color: tk.muted }]}>{rtty ? 'listening across the segment \u2014 each RTTY signal appears here as soon as it is heard' : kbIdleText(psk, skim)}</Text>
+        <Text style={[cs.idle, { color: tk.muted }]}>{rtty ? 'listening across the segment \u2014 each RTTY signal appears here as soon as it is heard, '
+          + 'then its text once its speed, shift and polarity are found' : kbIdleText(psk, skim)}</Text>
       )}
       {showSigs && sigs.map((sg: CwSignal, i: number) => {
         const primary = !!list && !list.skimmer && sg.id === list.primary;
         const qc = CW_Q_COLOURS[sg.q];
+        // ★ RTTY: no confidence badge until its settings are found (the web's rttyRow — the quality of what?)
+        const noBadge = rtty && !sg.rtty?.set;
         return (
           <TouchableOpacity key={`s${sg.id}`} activeOpacity={0.6}
             onLayout={(e) => { rowY.current[i] = e.nativeEvent.layout.y; }}
@@ -178,7 +181,7 @@ export default function CwView({ skim, psk = false, list, spots, text, bodySize,
               <CallLink call={sg.call} style={[cs.cell, cs.call, { color: sg.call ? tk.accent : tk.muted }]}>{sg.call || '—'}</CallLink>
               <Text style={[cs.cell, cs.wpm, wideRows && cs.wpmWide, { color: tk.value }]} numberOfLines={1}>{rtty ? rttyRateText(sg) : kbRateText(sg)}</Text>
               <Text style={[cs.cell, cs.snr, { color: tk.value }]} numberOfLines={1}>{cwSnrText(sg.snr)}</Text>
-              <Text style={[cs.cell, cs.q, { color: qc, borderColor: qc }]} numberOfLines={1}>{Q_SHORT[sg.q]}</Text>
+              <Text style={[cs.cell, cs.q, { color: qc, borderColor: noBadge ? 'transparent' : qc }]} numberOfLines={1}>{noBadge ? '' : Q_SHORT[sg.q]}</Text>
               <Text style={[cs.cell, cs.age, { color: tk.muted }]} numberOfLines={1}>{cwAge(sg.last, now)}</Text>
             </View>
             {/* ★ RTTY: the waiting words until its settings are found; then what it sent (the settings scroll away in it) */}
@@ -224,6 +227,19 @@ export default function CwView({ skim, psk = false, list, spots, text, bodySize,
                 <View style={cs.line}>
                   <Text style={[cs.cardTitle, { color: tk.value }]} numberOfLines={1}>{`${cwFreqText(card.hz, card.audio)} kHz`}</Text>
                   <CallLink call={card.call} style={[cs.cell, cs.call, { color: card.call ? tk.accent : tk.muted }]}>{card.call || ''}</CallLink>
+                  {/* ★ its country beside the call, as the web's card heading "7002.00 kHz · CALL (Country)" */}
+                  {!!card.call && !!card.country && (
+                    <Text style={[cs.cell, cs.cardCountry, { color: tk.muted }]} numberOfLines={1}>{`(${card.country})`}</Text>
+                  )}
+                  {/* ★ TUNE: put the dial on this signal (the web's rttyCardTune) — a row opens the card, so without this a
+                   *  signal could not be tuned until a call was spotted */}
+                  {card.hz > 0 && (
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Tune to ${cwFreqText(card.hz, card.audio)} kilohertz`}
+                      onPress={() => { onTune(card.hz); onCard?.(null); }}
+                      style={[cs.cardBtn, { borderColor: tk.divider }]}>
+                      <Text style={[cs.headTxt, { color: tk.label }]}>TUNE</Text>
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close" onPress={() => onCard?.(null)}
                     style={[cs.cardBtn, { borderColor: tk.divider }]}>
                     <Text style={[cs.headTxt, { color: tk.label }]}>CLOSE</Text>
@@ -278,6 +294,7 @@ const makeCs = (T: DecoderTokens) => StyleSheet.create({
   cardBack: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 16 },
   card:     { maxHeight: '80%', width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 10, borderWidth: 1, padding: 12 },
   cardTitle: { fontFamily: DECODER_FONT, fontSize: 14, fontWeight: '700', letterSpacing: 0.5, fontVariant: ['tabular-nums'] },
+  cardCountry: { flexShrink: 1 },
   cardBtn:  { minHeight: 44, minWidth: 64, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderRadius: 6, paddingHorizontal: 10 },
   cardSet:  { fontFamily: DECODER_FONT, fontSize: 12, letterSpacing: 0.6, marginTop: 6, marginBottom: 8 },
   cardBody: { flexGrow: 0 },

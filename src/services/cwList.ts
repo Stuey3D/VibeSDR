@@ -176,7 +176,8 @@ export function kbRateText(sg: { baud?: number; qpsk?: boolean; wpm: number; wpm
   return sg.baud !== undefined ? pskRowMode(sg) : cwWpmText(sg);
 }
 export function kbSpotRateText(s: { mode?: string; wpm: number; wpmLo?: number; wpmHi?: number }): string {
-  return s.mode ? s.mode.replace('BPSK', 'PSK') : cwWpmText(s);
+  // ★ RTTY's box is all RTTY: "45/170" fits the column (the web strips the leading "RTTY " too)
+  return s.mode ? s.mode.replace('BPSK', 'PSK').replace(/^RTTY /, '') : cwWpmText(s);
 }
 
 /** ★★ LOWEST FREQUENCY FIRST, ALWAYS (Stuart, 2026-10-25: "the CW Skimmer list likes to reorder itself a lot so I think we
