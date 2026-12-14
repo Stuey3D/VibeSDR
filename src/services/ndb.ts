@@ -201,8 +201,23 @@ export function ndbByHourOfDay(hours: readonly { t: number; heard: number }[]): 
   for (const h of hours) { const d = byHod[new Date(h.t * 1000).getUTCHours()]; d.n++; d.sum += h.heard; }
   return byHod.map((d) => (d.n ? d.sum / d.n : 0));
 }
-/** The beacons' CSV — the web's 'beacons' download, the same columns. */
-export function ndbStatsCsv(s: NdbStats): string {
+/** ★★ 12-14 BEACONS HEARD PER HOUR as CSV — the web's 'hours' download (ndb-per-hour.csv), now ONE builder for both
+ *  clients (web/client/src/ndbView.ts imports it from here). */
+export const NDB_HOURS_CSV_NAME = 'ndb-per-hour.csv';
+export function ndbHoursCsv(hours: readonly { t: number; heard: number; far: number }[]): string {
+  return csv(['hour_utc', 'beacons_heard', 'furthest_nm'], hours.map((h) => [new Date(h.t * 1000).toISOString(), h.heard, Math.round(h.far / 1.852)]));
+}
+/** ★★ 12-14 BY HOUR OF DAY (UTC), the average beacons heard, as CSV — the web's 'hod' download (ndb-by-hour-of-day.csv):
+ *  an hour with no data says 0, an hour with data its average to 2 places. */
+export const NDB_HOD_CSV_NAME = 'ndb-by-hour-of-day.csv';
+export function ndbHodCsv(hours: readonly { t: number; heard: number }[]): string {
+  const byHod = new Array(24).fill(0).map(() => ({ n: 0, sum: 0 }));
+  for (const h of hours) { const d = byHod[new Date(h.t * 1000).getUTCHours()]; d.n++; d.sum += h.heard; }
+  return csv(['hour_utc', 'average_beacons_heard'], byHod.map((d, i) => [i, d.n ? (d.sum / d.n).toFixed(2) : 0]));
+}
+export const NDB_BEACONS_CSV_NAME = 'ndb-beacons.csv';
+/** The beacons' CSV — the web's 'beacons' download, the same columns (both clients build it here). */
+export function ndbStatsCsv(s: Pick<NdbStats, 'beacons'>): string {
   return csv(['ident', 'khz', 'station', 'country', 'nm', 'minutes_heard', 'mean_snr_db', 'best_snr_db', 'last_heard_utc'],
     s.beacons.map((x) => [x.ident, (x.hz / 1e3).toFixed(1), x.name, x.cc, x.km >= 0 ? Math.round(x.km / 1.852) : '', x.minutes, x.mean.toFixed(1), x.best.toFixed(1), new Date(x.last * 1000).toISOString()]));
 }

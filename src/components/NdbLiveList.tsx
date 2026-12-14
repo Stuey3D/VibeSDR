@@ -27,7 +27,8 @@ import { scrollLane } from '../constants/popupTokens';
 import { EDGE, MAP_TOPBAR_H } from '../services/adsbList';
 import {
   NDB_BAR_ON, NDB_NO_POS, NDB_Q_COLOURS, flag, khz, ndbBars, ndbByHourOfDay, ndbEmptyText, ndbFoundKey, ndbIdentCell,
-  ndbOnMap, ndbRowLive, ndbRows, ndbStation, ndbStatsCsv, ndbSusLabel, ndbTiles, nmText, utc,
+  ndbOnMap, ndbRowLive, ndbRows, ndbStation, ndbStatsCsv, ndbHoursCsv, ndbHodCsv, NDB_HOURS_CSV_NAME, NDB_HOD_CSV_NAME, NDB_BEACONS_CSV_NAME,
+  ndbSusLabel, ndbTiles, nmText, utc,
   type NdbBeacon, type NdbCopy, type NdbFound, type NdbMapPrefs, type NdbReport, type NdbStats, type NdbTracks,
 } from '../services/ndb';
 
@@ -403,17 +404,30 @@ function Stats({ s, st, snrOf, onSnr }: { s: S; st: NdbStats | null; snrOf: numb
   return (
     <View>
       <Text style={s.dim}>{`Since ${utc(st.since)} UTC on this server (in memory). UTC throughout.`}</Text>
-      <Text style={s.h4}>BEACONS HEARD PER HOUR</Text>
+      {/* ★★ 12-14 the web's three CSVs (per hour, by hour of day, the beacons) — the same builders (services/ndb.ts) */}
+      <NavRow>
+        <View style={s.dlgHead}>
+          <Text style={[s.h4, { flex: 1 }]}>BEACONS HEARD PER HOUR</Text>
+          <Chip s={s} label="SHARE CSV" on={false} a11y="Share the beacons heard per hour as CSV"
+                onPress={() => { Share.share({ message: ndbHoursCsv(st.hours), title: NDB_HOURS_CSV_NAME }).catch(() => {}); }} />
+        </View>
+      </NavRow>
       <BarChart s={s} vals={st.hours.map((h) => h.heard)} unit="beacons" />
       <Text style={s.h4}>FURTHEST BEACON HEARD PER HOUR (NM)</Text>
       <BarChart s={s} vals={st.hours.map((h) => h.far / 1.852)} unit="NM" />
-      <Text style={s.h4}>BY HOUR OF DAY — AVERAGE BEACONS HEARD</Text>
+      <NavRow>
+        <View style={s.dlgHead}>
+          <Text style={[s.h4, { flex: 1 }]}>BY HOUR OF DAY — AVERAGE BEACONS HEARD</Text>
+          <Chip s={s} label="SHARE CSV" on={false} a11y="Share the average beacons heard by hour of day as CSV"
+                onPress={() => { Share.share({ message: ndbHodCsv(st.hours), title: NDB_HOD_CSV_NAME }).catch(() => {}); }} />
+        </View>
+      </NavRow>
       <BarChart s={s} vals={ndbByHourOfDay(st.hours)} unit="beacons" />
       <NavRow>
         <View style={s.dlgHead}>
           <Text style={[s.h4, { flex: 1 }]}>BEACONS, LEAST HEARD FIRST</Text>
           <Chip s={s} label="SHARE CSV" on={false} a11y="Share the beacons as CSV"
-                onPress={() => { Share.share({ message: ndbStatsCsv(st), title: 'ndb-beacons.csv' }).catch(() => {}); }} />
+                onPress={() => { Share.share({ message: ndbStatsCsv(st), title: NDB_BEACONS_CSV_NAME }).catch(() => {}); }} />
         </View>
       </NavRow>
       {!!one && one.snr.length > 1 && (

@@ -4,8 +4,9 @@
  * (main.ts ndbUiOn). ndb.ts keeps the report's parse (spectrum.ts reads it from the start) and the rules shared with the app.
  * The header that describes the whole mode is ndb.ts's.
  */
-import { mapRows } from './memBudget';   // ★ beta98-2 this browser's map ceiling, not a fixed 200 / 300 / 400
-import { khz, ndbRows, ndbIdentCell, ndbStation, esc, ndbTiles, ndbOnMap, ndbBars, ndbSusFeed, nmText, ndbSusLabel, flag, utc, csv,
+import { mapRows } from './memBudget';
+import { ndbHoursCsv, ndbHodCsv, ndbStatsCsv, NDB_HOURS_CSV_NAME, NDB_HOD_CSV_NAME, NDB_BEACONS_CSV_NAME } from '../../../src/services/ndb';   // ★★ 12-14 shared with the app   // ★ beta98-2 this browser's map ceiling, not a fixed 200 / 300 / 400
+import { khz, ndbRows, ndbIdentCell, ndbStation, esc, ndbTiles, ndbOnMap, ndbBars, ndbSusFeed, nmText, ndbSusLabel, flag, utc,
          ndbNum as num, ndbStr as str, ndbIdent as ident,
          type NdbCopy, type NdbReport, type NdbFound, type NdbBeacon } from './ndb';
 
@@ -389,10 +390,10 @@ export class NdbView {
     box.querySelectorAll('button[data-csv]').forEach((b) => {
       (b as HTMLButtonElement).onclick = () => {
         const k = (b as HTMLElement).dataset.csv;
-        if (k === 'hours') dl('ndb-per-hour.csv', csv(['hour_utc', 'beacons_heard', 'furthest_nm'], hours.map((h) => [new Date(h.t * 1000).toISOString(), h.heard, Math.round(h.far / 1.852)])));
-        if (k === 'hod') dl('ndb-by-hour-of-day.csv', csv(['hour_utc', 'average_beacons_heard'], byHod.map((d, i) => [i, d.n ? (d.sum / d.n).toFixed(2) : 0])));
-        if (k === 'beacons') dl('ndb-beacons.csv', csv(['ident', 'khz', 'station', 'country', 'nm', 'minutes_heard', 'mean_snr_db', 'best_snr_db', 'last_heard_utc'],
-          rows.map((x: any) => [x.ident, (x.hz / 1e3).toFixed(1), x.name, x.cc, x.km >= 0 ? Math.round(x.km / 1.852) : '', x.minutes, x.mean.toFixed(1), x.best.toFixed(1), new Date(x.last * 1000).toISOString()])));
+        // ★★ 12-14 the builders are the app's too (src/services/ndb.ts) — one set of columns
+        if (k === 'hours') dl(NDB_HOURS_CSV_NAME, ndbHoursCsv(hours));
+        if (k === 'hod') dl(NDB_HOD_CSV_NAME, ndbHodCsv(hours));
+        if (k === 'beacons') dl(NDB_BEACONS_CSV_NAME, ndbStatsCsv({ beacons: rows }));
       };
     });
   }

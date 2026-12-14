@@ -143,6 +143,21 @@ eq('rows: quiet unidentified carriers dropped, quiet identified kept', app.ndbRo
   eq('stats: CSV head (the web\'s)', c[0], 'ident,khz,station,country,nm,minutes_heard,mean_snr_db,best_snr_db,last_heard_utc');
   eq('stats: CSV row', c[1].split(',').slice(0, 7), ['CHT', '277.0', 'Chiltern', 'GB', '22', '3', '8.0']);
   eq('stats: nothing', app.parseNdbStats(undefined), { since: 0, hours: [], beacons: [] });
+  // ★★ 12-14 the per-hour and by-hour-of-day CSVs (the web's 'hours' / 'hod' downloads, one builder for both clients)
+  const hc = app.ndbHoursCsv(st.hours).split('\n');
+  eq('per hour CSV: head', hc[0], 'hour_utc,beacons_heard,furthest_nm');
+  eq('per hour CSV: a row (ISO hour, heard, km → NM)', hc[1], `${new Date((NOW - 7200) * 1000).toISOString()},4,65`);
+  eq('per hour CSV: one row an hour', hc.filter(Boolean).length, 3);
+  const dc = app.ndbHodCsv([...st.hours, { t: NOW - 7200 + 86400, heard: 5, far: 0 }]).split('\n').filter(Boolean);
+  eq('by hour of day CSV: head + 24 hours', [dc[0], dc.length], ['hour_utc,average_beacons_heard', 25]);
+  const hA = new Date((NOW - 7200) * 1000).getUTCHours(), hB = new Date((NOW - 3600) * 1000).getUTCHours();
+  eq('by hour of day CSV: averaged across days, 2 places', dc[1 + hA], `${hA},4.50`);
+  eq('…one day', dc[1 + hB], `${hB},6.00`);
+  eq('…an hour with nothing says 0', dc.filter((l, i) => i > 0 && i - 1 !== hA && i - 1 !== hB).every((l) => /,0$/.test(l)), true);
+  eq('the file names (the web\'s)', [app.NDB_HOURS_CSV_NAME, app.NDB_HOD_CSV_NAME, app.NDB_BEACONS_CSV_NAME], ['ndb-per-hour.csv', 'ndb-by-hour-of-day.csv', 'ndb-beacons.csv']);
+  { const view = readFileSync(new URL('../web/client/src/ndbView.ts', import.meta.url), 'utf8');
+    const list = readFileSync(new URL('../src/components/NdbLiveList.tsx', import.meta.url), 'utf8');
+    eq('both clients build all three from services/ndb.ts', ['ndbHoursCsv(', 'ndbHodCsv(', 'ndbStatsCsv('].every((k) => view.includes(k) && list.includes(k)), true); }
 }
 
 /* ── the readings' memory (the web's NdbView.update) ── */
