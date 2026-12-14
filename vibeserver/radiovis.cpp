@@ -718,7 +718,9 @@ int64_t spiStep(State& s, std::vector<Note>& out) {
     if (!s.spi) {
         if (!get) get = [](const std::string& url) {
             vsradiospi::Fetched f;
-            f.status = vsradiodns::httpGetStatus(url, vsradiospi::kMaxDoc, f.body);
+            // ★★ 12-14 a broadcaster's SI.xml (taglines) may be larger than a day's schedule — kMaxSi
+            const bool si = url.size() >= 6 && url.compare(url.size() - 6, 6, "SI.xml") == 0;
+            f.status = vsradiodns::httpGetStatus(url, si ? vsradiospi::kMaxSi : vsradiospi::kMaxDoc, f.body);
             return f;
         };
         if (!base) base = [](const std::string& fqdn, bool& transient) { return vsradiodns::spiBaseOf(fqdn, transient); };

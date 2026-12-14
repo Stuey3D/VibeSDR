@@ -373,7 +373,7 @@ std::string bearerFromPath(const std::string& path) {
 
 std::map<std::string, std::string> parseTaglines(const std::string& xml) {
     std::map<std::string, std::string> out;
-    if (xml.empty() || xml.size() > kMaxDoc) return out;
+    if (xml.empty() || xml.size() > kMaxSi) return out;
     auto textOf = [](const std::string& block, const char* tag) -> std::string {
         const std::string o = std::string("<") + tag;
         size_t i = 0;

@@ -208,7 +208,9 @@ static void testTaglines() {
     ck(t.count("dab:ce1.c185.c483.0") && t.at("dab:ce1.c185.c483.0") == "The best vibes + energy.", "KISS's other bearer: the same tagline");
     ck(t.count("dab:ce1.c183.cdf3.0") && t.at("dab:ce1.c183.cdf3.0") == "Non-Stop Dance From KISS", "KISS DANCE: its own, not KISS's");
     ck(!t.count("dab:ce1.c181.c4cd.0"), "a station not in the file: nothing");
-    ck(vsradiospi::parseTaglines(std::string(vsradiospi::kMaxDoc + 1, ' ')).empty(), "an oversize SI.xml: nothing");
+    ck(vsradiospi::parseTaglines(std::string(vsradiospi::kMaxSi + 1, ' ')).empty(), "an oversize SI.xml (> 4 MB): nothing");
+    { std::string big = si; big.insert(big.find("<services>"), std::string(vsradiospi::kMaxDoc, ' '));
+      ck(vsradiospi::parseTaglines(big).count("dab:ce1.c181.c5c0.0"), "★ a big broadcaster's SI.xml (> 512 KB) still read"); }
 
     int siAsks = 0, piAsks = 0;
     vsradiospi::Schedules sc(

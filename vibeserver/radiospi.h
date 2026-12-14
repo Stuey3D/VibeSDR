@@ -32,6 +32,10 @@
 namespace vsradiospi {
 
 constexpr size_t kMaxDoc = 512 * 1024;
+/** ★★ 12-14 WORLDWIDE (Stuart: "if radioDNS has a basic station tagline for worldwide can we do the same worldwide"): a
+ *  broadcaster's SI.xml lists EVERY service it runs (Global's: 399 KB, 161 services), so a bigger group anywhere would
+ *  cross kMaxDoc. Read once a day per broadcaster, only the taglines kept — 4 MB is safe on a Pi 2. */
+constexpr size_t kMaxSi = 4 * 1024 * 1024;
 constexpr int64_t kHitTtlMs = 6LL * 3600 * 1000;
 constexpr int64_t kMissTtlMs = 3600LL * 1000;
 constexpr int64_t kFailBaseMs = 60LL * 1000;
@@ -58,7 +62,7 @@ std::string cleanText(const std::string& s);
 /** The programmes in a PI document, in time order. Empty for a document over kMaxDoc. */
 std::vector<Programme> parseSchedule(const std::string& xml);
 /** ★★ 12-14 SI.xml → bearer id ("dab:ce1.c181.c5c0.0", "fm:ce1.c474.10490") → the service's tagline (<shortDescription>,
- *  else <longDescription>), cleaned. Only services that have one. Empty for a document over kMaxDoc. */
+ *  else <longDescription>), cleaned. Only services that have one. Empty for a document over kMaxSi. */
 std::map<std::string, std::string> parseTaglines(const std::string& siXml);
 /** "dab/ce1/c181/c5c0/0" → "dab:ce1.c181.c5c0.0"; "fm/ce1/c474/10490" → "fm:ce1.c474.10490". */
 std::string bearerFromPath(const std::string& path);
