@@ -3,6 +3,7 @@
  * the colours kept equal with knownSignals.ts, the subscription and channel-check messages. Run: npx tsx scripts/test_voice_skim.ts
  */
 import { parseVoices, voiceLabel, voiceTune, voiceMarks, voiceSkimMsg, scanWatchMsg, parseScanAct, VOICE_LABEL_COLOUR, VOICE_FAST_COLOUR, VOICE_STALE_MS } from '../src/services/voiceSkim.ts';
+import { readFileSync } from 'node:fs';
 import { knownLabelColour, VOICE_MARK_COLOUR, VOICE_MARK_FAST_COLOUR } from '../src/utils/knownSignals.ts';
 
 let fails = 0, passes = 0;
@@ -33,5 +34,11 @@ ok('the channel check', JSON.stringify(scanWatchMsg(true, { lo: 144e6, hi: 146e6
    && JSON.stringify(scanWatchMsg(false)) === '{"type":"scanwatch","on":0}');
 const a = parseScanAct({ cap: [144.37e6, 146.63e6], n: 130, floor: -110, ch: [[145512500, 30], [145600000, 15], ['x', 1]] }, 5)!;
 ok('scanact parsed', a.n === 130 && a.ch.length === 2 && a.ch[0].hz === 145512500 && a.at === 5);
+{
+  const scr = readFileSync('src/screens/SDRScreen.tsx', 'utf8'), web = readFileSync('web/client/src/main.ts', 'utf8');
+  ok('web: a list 30 s old is dropped on a 5 s timer', /voiceStaleTimer = window\.setInterval\([^\n]*30_000\)[^\n]*voiceList = null/.test(web));
+  ok('app: the same — every 5 s, a list VOICE_STALE_MS old is dropped and the marks redrawn (setVoiceList(null))',
+     /Date\.now\(\) - l\.at > VOICE_STALE_MS\) \{ voiceListRef\.current = null; voiceKeyRef\.current = ''; setVoiceList\(null\); \}\s*\}, 5000\)/.test(scr));
+}
 console.log(`\ntest_voice_skim: ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

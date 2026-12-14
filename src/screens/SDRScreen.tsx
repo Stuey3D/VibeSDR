@@ -234,7 +234,7 @@ import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { parseVoices, voiceMarks, voiceSkimMsg, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, voiceMarks, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -15538,6 +15538,17 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  `voiceList` is replaced only when what is drawn changes (onVoices' key), so with steady voices it kept its first
    *  arrival time — and voiceMarks drops a list older than VOICE_STALE_MS (30 s). The next recompute for anything else
    *  (the band skimmer's marks, every few seconds) then drew NO voice marks. The web stores every list (main.ts onVoices). */
+  /* ★★★ 12-14 A LIST THAT STOPS ARRIVING IS DROPPED (the web's voiceStaleTimer, main.ts voicesReceived): every 5 s, once the
+   *  newest list is VOICE_STALE_MS old (the server stopped, the labels went off, the link dropped) it goes — and with it the
+   *  waterfall's voice marks, which nothing redrew before, so old marks lingered until something else recomputed. */
+  useEffect(() => {
+    if (!voiceList) return;
+    const t = setInterval(() => {
+      const l = voiceListRef.current;
+      if (l && Date.now() - l.at > VOICE_STALE_MS) { voiceListRef.current = null; voiceKeyRef.current = ''; setVoiceList(null); }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [voiceList]);
   const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
     [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
