@@ -38,6 +38,7 @@ import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit
          noticeHide, noticeHidden, type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
 import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, AIR_SEA_ASK, tuneOffered, type AirSeaTuneRow } from '../services/airSeaTune';
 import type { TrackRow } from '../services/tracks';
+import { rowsCount } from '../services/listSections';
 import type { SnrMode } from '../utils/snrColour';
 import type { MapWfModel } from '../utils/mapWfModel';
 import type { ModeIconName } from '../utils/modeIcons';
@@ -1004,7 +1005,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
 }) {
   const L = p.list;
   const extra = L.extraRows ?? [];
-  const total = L.total ?? (extra.length + L.rows.length);
+  const total = L.total ?? (extra.length + rowsCount(L.rows));   // ★★★ 12-14 section headings are not things
   const count = L.count ?? total;   // ★★★ 11-30 the chip says the TRUE count ("≡ 422"), never the rows drawn
   const wfOk = !!p.wf?.offered;
   /* ★★★ 11-30 THE PAGES: every row (the ADS-B / NDB bodies' first, then the rows) keyed; a page of 100 drawn; the order held
@@ -1050,8 +1051,8 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   useEffect(() => { if (!shown) { setInside(false); setItem(null); } }, [shown]);
   const scope = usePanelNav(inside, { flat: true, onBack: () => { setInside(false); setItem(null); return true; } });
   const scrollRef = scope.scrollRef;
-  const firstPlaced = rows.find((r) => r.row && !r.row.noPos)?.key ?? rows[0]?.key;
-  const firstRowAt = rows.findIndex((r) => !!r.row);
+  const firstPlaced = rows.find((r) => r.row && !r.row.noPos && !r.row.sec)?.key ?? rows.find((r) => !r.row?.sec)?.key;
+  const firstRowAt = rows.findIndex((r) => !!r.row && !r.row.sec);
   /* ★★★ 11-30 a page change: the list back to its top; from a pad / keyboard the highlight lands on the new page's first row
    *  (that row takes it as it mounts — ListRow `take`). A row highlighted is where left / right page from. */
   const takeFirst = useRef(false);
@@ -1155,6 +1156,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
                                          pager.touch(Date.now());   // ★ 11-30 reading the page: the hold's idle clock starts again
                                          if (y > 6 && !heldRef.current) setHeld(pageItems); else if (y <= 2 && heldRef.current) setHeld(null); }}>
             {rows.map((r, i) => r.node ? <React.Fragment key={r.key}>{r.stale ? <View style={styles.dim}>{r.node}</View> : r.node}</React.Fragment>
+              : r.row?.sec ? <SecLine key={r.key} r={r.row} />   /* ★★★ 12-14 a heading / a note: words, never a stop */
               : <NavRow key={r.key}><ListRow r={r.row!} sel={!!L.selected && L.selected === r.key} preferred={r.key === firstPlaced} stale={r.stale}
                                                take={i === firstRowAt && takeFirst.current ? (id) => { takeFirst.current = false; scope.setFocused(id); } : undefined}
                                                onFocusRow={(on) => { if (on) rowFocus.current = r.key; else if (rowFocus.current === r.key) rowFocus.current = ''; }}
@@ -1276,6 +1278,14 @@ export const LIST_SNR_PT = 11.5;
 /** A row: [flag] CALLSIGN [MIL]/[EMERG] [FL | nm | kt] … SNR chip + age */
 /** ★★★ 11-30 one line of a page: an item's row, or an ADS-B / NDB body's own node (drawn first) */
 type PageItem = { row?: TrackRow; node?: React.ReactNode };
+/** ★★★ 12-14 a SECTION HEADING ("WARNINGS", "SHIPS — HEARD NOW") or a NOTE (the VOR FIX, "N of M shown") in a mixed list —
+ *  the web's `.sec` / `.trkEmpty` lines. Read by a screen reader as a heading; never a pad stop, never pressed. */
+function SecLine({ r }: { r: TrackRow }) {
+  const styles = useStyles();
+  return r.sec === 'head'
+    ? <Text style={styles.secHead} accessibilityRole="header" numberOfLines={2}>{r.name}</Text>
+    : <Text style={styles.secNote} numberOfLines={3}>{r.name}</Text>;
+}
 function ListRow({ r, sel, onPress, onEnter, preferred, stale, take, onFocusRow }: { r: TrackRow; sel: boolean; onPress: () => void; onEnter?: () => void; preferred?: boolean;
   /** ★★★ 11-30 gone, held in its place on a page whose order is held: dimmed */
   stale?: boolean;
@@ -1430,6 +1440,8 @@ const RAW = {
   status: { flex: 1, fontFamily: F, fontSize: 10.5, color: C.dim },
   safety: { height: 18, lineHeight: 18, paddingHorizontal: 10, fontFamily: F, fontSize: 10.5, backgroundColor: '#3a2a10', color: '#ffe2a8' },
   empty: { fontFamily: F, fontSize: 12, color: C.dim, padding: 10, lineHeight: 17 },
+  secHead: { fontFamily: F, fontSize: 11, letterSpacing: 1, fontWeight: '700', color: C.gold, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 3 },
+  secNote: { fontFamily: F, fontSize: 13, color: C.ink, paddingHorizontal: 10, paddingVertical: 5, lineHeight: 17 },
   lrow: { height: ROW_H, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 },
   lrowSel: { backgroundColor: 'rgba(255,229,102,0.12)', borderLeftWidth: 2, borderLeftColor: 'rgba(255,229,102,0.7)' },
   lrowEm: { backgroundColor: 'rgba(120,20,20,0.75)' },

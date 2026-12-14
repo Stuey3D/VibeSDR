@@ -343,6 +343,9 @@ export interface TrackRow {
   /** ★ beta96 the message's SNR (dB, its decoder's own measure) and which scale colours it (src/utils/snrColour.ts) —
    *  the row's colour-coded chip; absent = no chip (an older server, a source that does not measure). */
   snr?: number; snrMode?: string;
+  /** ★★★ 12-14 not a thing but a line of the list (listSections.ts): 'head' = a section's heading ("WARNINGS"), 'note' = words
+   *  in the list (the VOR FIX, "N of M shown"). Never a pad stop, never picked, never counted. */
+  sec?: 'head' | 'note';
 }
 /** ★ NEAREST FIRST (no position last, then the newest) — the web's aisRows order. */
 export function aisListRows(r: AisReport | null, rx: LatLon | null): TrackRow[] {

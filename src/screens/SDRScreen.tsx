@@ -24,7 +24,7 @@ import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, av
 import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
-import { setClientMapRows, mapRowsFromDeviceClass } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
+import { setClientMapRows, mapRowsFromDeviceClass, shownOfWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
 import { ownerLocked, antennaOwnerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
 import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
@@ -100,7 +100,8 @@ import { navSanitise, navItems, navListRows, navStatus, navRangeOf, navSince, na
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
          navMetStatus, navFcLabel, navFcGale, navBuilding, navLayersOf, NAV_LAYERS, type NavWarnReport, type NavMetReport, type NavLayers } from '../services/navtexWarn';
 import { NAV_HAZARD_COLOURS } from '../services/navtexIcons';
-import { ismNotListed, ismNotListedWords } from '../utils/ismCaps';   // ★★★ 12-14 "Not listed: N" (the ISM caps, one rule with the web)
+import { ismNotListed, ismNotListedWords } from '../utils/ismCaps';
+import { SEC_WORDS, secRow, secList, rowsCount } from '../services/listSections';   // ★★★ 12-14 section headings in the mixed lists   // ★★★ 12-14 "Not listed: N" (the ISM caps, one rule with the web)
 import { ismMapItems, ismMapRows, ismMapStatus, ISM_MAP_EMPTY, ismGalItems, ismGalRows, ismGalStatus, ismInRange, ismRangeOf, ismPlotted,
          ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmCap, type IsmReport, type IsmGalNode,
          ismIsNodeCard, ismNodeCardBand, ismNodesParse, ismGalMerge, ismGalCard, ismGainChip, ismMarkSuspects,
@@ -207,7 +208,7 @@ import { mergeDscCall, dscParams, dscTuneFor, dscChannelsReachable, dscPanelChan
 import { dscBandBlocked } from '../utils/dscChannels';   // ★★ b101 DSC – HF / DSC – VHF switched off one at a time
 // ★★ V12 2026-11-02 THE SHIPPING MAP — AIS, DSC and NAVTEX on one map, the rules the web shares (docs/v12/SHIPPING-MAP.md)
 import { seaCompose, seaAreasFor, seaPlaceMet } from '../services/seaAreas';   // ★ V12 2026-11-02 the SEA AREAS
-import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, type CoastReport } from '../services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
+import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, COAST_EMPTY, type CoastReport } from '../services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
 import { ndbHeardSanitise, ndbHeardScoped, ndbHeardCount, ndbHeardItems, ndbHeardRows, ndbHeardStatus, type NdbHeardReport } from '../services/ndbHeard';   // ★★ V12 12-12 the NDB beacons heard
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus,
          dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, DSC_SHIP_EMPTY,
@@ -14254,6 +14255,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★ beta96 SEA AREAS on every server: on by default near the coast, off inland, the listener's choice once made
     const eff = shipLayersFor(shipLayers, nearAreas > 0);
     const on = (id: ShipLayerId) => shipOn(id, present, eff);
+    const many = present.length > 1;   // ★★★ 12-14 the list mixes layers: each under its heading
     // ★ the SEA AREAS (services/seaAreas.ts — the web's shipCompose draws the same): outlines + names; the tint is WEATHER's
     const sea = on('areas') ? seaCompose(rx, navMetRepS, on('weather'), 'app', shipView).items : [];   // ★ beta95 the areas in view
     const extra = liveView && live ? vessels.filter((v) => !live.vessels.some((x) => x.mmsi === v.mmsi)) : vessels;
@@ -14261,12 +14263,37 @@ export default function SDRScreen({ route, navigation }: Props) {
       present, on, now, layers: eff,
       items: [...sea, ...(on('ships') ? shipItems(extra, rx) : []), ...(on('dsc') ? dscPinItems(pins, rx, now, 'app') : []),
               ...(on('coast') ? coastItems(coast, rx, coast?.now || now, 'app') : [])],
-      rows: [...(on('ships') ? shipRows(extra, rx, coastShipIndex(coast)) : []), ...(on('dsc') ? dscPinRows(pins, rx, now) : []),
-             ...(on('coast') ? [...coastRows(coast, rx, coast?.now || now), ...coastShipRows(coast, coast?.now || now)] : [])],
+      /* ★★★ 12-14 SECTION HEADINGS where the list mixes layers (the web's shipCompose `sec`, listSections.ts): each layer's
+       *  rows under its name, an empty layer's words under it; one layer alone = its rows only (the list's empty words) */
+      rows: [...(on('ships') ? (liveView ? secList(many, SEC_WORDS.shipsStore, shipRows(extra, rx, coastShipIndex(coast)))
+                                         : secList(many, SEC_WORDS.ships, shipRows(extra, rx, coastShipIndex(coast)), 'No ship in this time \u2014 ships come from AIS (a listener in AIS mode, or a background AIS profile).')) : []),
+             ...(on('dsc') ? secList(many, SEC_WORDS.dsc, dscPinRows(pins, rx, now), DSC_SHIP_EMPTY) : []),
+             ...(on('coast') ? [...secList(many, SEC_WORDS.coast, coastRows(coast, rx, coast?.now || now), COAST_EMPTY),
+                                ...secList(many, SEC_WORDS.coastShips, coastShipRows(coast, coast?.now || now)),
+                                ...(coast && coast.ships.length < coast.shipsAll ? [secRow(shownOfWords(coast.ships.length, coast.shipsAll, 'ships'), 'note')] : [])] : [])],
+      many,
       status: [on('ships') && !liveView ? shipStatus(vessels, shipStoreS, live) : '', on('dsc') ? dscStatus(pins) : '', on('coast') ? coastStatus(coast) : ''].filter(Boolean).join(' · '),
       toggles: shipToggles(present),
       onToggle: (id: string, v: boolean) => setShipLayers((cur) => { const nx = shipToggle(shipLayersFor(cur, nearAreas > 0), id, v); AsyncStorage.setItem('lsv_ship_map_layers', JSON.stringify(nx)).catch(() => {}); return nx; }),
     };
+  };
+  /** ★★★ 12-14 THE NAVTEX TAB's rows (the web's shc.by(['stations', 'weather', 'warnings'])): the stations, the weather per sea
+   *  area, every warning — each under its heading where the list mixes layers. ONE builder for the shipping map (navTrk) and
+   *  AIS mode's map (aisShipTrk), so AIS mode's NAVTEX tab has the weather and the warnings too. */
+  const navTabRows = (navL: { stations: boolean; warnings: boolean; weather: boolean }, warns: ReturnType<typeof navWarnVisible>,
+                      listed: ReturnType<typeof navMetListed>, now: number, many: boolean): TrackRow[] => {
+    const ago = (sec: number) => (sec < 3600 ? `${Math.round(sec / 60)} min` : sec < 86400 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 86400)} d`);
+    return [
+      ...(navL.stations ? secList(many, SEC_WORDS.navst, navListRows(navReportS), NAV_EMPTY) : []),
+      ...secList(many, SEC_WORDS.weather, listed.slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t).map((a) => ({
+        key: a.key, colour: a.stale ? '#9aa6b2' : navFcGale(a.fc[0]) ? '#ff6b5a' : '#5d8fb8', flag: '', name: a.name, second: navMetRowWords(a), sp: '', trend: 0 as const,
+        range: '', brg: '', noPos: a.stale, age: ago(Math.max(0, now - a.fc[0].t)), em: false }))),
+      // ★★★ every warning — the LIST pages them, 100 a page (the web's)
+      ...secList(many, SEC_WORDS.warnings, warns.slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).map((w) => ({
+        key: w.key, colour: navWarnTag(w) ? '#9aa6b2' : NAV_HAZARD_COLOURS[w.cls === 'navaid' ? 'light' : (w.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6', flag: '',
+        name: `${w.id} · ${navWarnSummary({ ...w, hit: '', lang: '' })}`, second: [w.st ? navName(w.st, w.sc) : '', navWarnTag(w)].filter(Boolean).join(' · '),
+        sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: ago(Math.max(0, now - w.last)), em: false }))),
+    ];
   };
   const navTrk = useMemo(() => {
     const sc = shipCompose(shipFocus, false);
@@ -14276,18 +14303,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const areas = navL.weather ? seaPlaceMet(navMetVisible(navMetRepS, navRange)) : [];   // ★ the arrow inside its area's outline
     // ★ the list keeps a sea area whose newest forecast is over a day old — as "no current forecast", never its old conditions
     const listed = navL.weather ? navMetListed(navMetRepS) : [];
-    const ago = (sec: number) => (sec < 3600 ? `${Math.round(sec / 60)} min` : sec < 86400 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 86400)} d`);
-    const rows = [
-      ...sc.rows,
-      ...(navL.stations ? navListRows(navReportS) : []),
-      ...listed.slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t).map((a) => ({
-        key: a.key, colour: a.stale ? '#9aa6b2' : navFcGale(a.fc[0]) ? '#ff6b5a' : '#5d8fb8', flag: '', name: a.name, second: navMetRowWords(a), sp: '', trend: 0 as const,
-        range: '', brg: '', noPos: a.stale, age: ago(Math.max(0, now - a.fc[0].t)), em: false })),
-      ...warns.slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).map((w) => ({   // ★★★ every warning — the LIST pages them, 100 a page (the web's)
-        key: w.key, colour: navWarnTag(w) ? '#9aa6b2' : NAV_HAZARD_COLOURS[w.cls === 'navaid' ? 'light' : (w.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6', flag: '',
-        name: `${w.id} · ${navWarnSummary({ ...w, hit: '', lang: '' })}`, second: [w.st ? navName(w.st, w.sc) : '', navWarnTag(w)].filter(Boolean).join(' · '),
-        sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: ago(Math.max(0, now - w.last)), em: false })),
-    ];
+    const rows = [...sc.rows, ...navTabRows(navL, warns, listed, now, sc.many)];   // ★★★ 12-14 shared with AIS mode's map (navTabRows)
     const building = navBuilding(navWarnRepS);
     return {
       items: [...sc.items, ...(navL.stations ? navItems(navReportS) : []), ...navMetItems(areas, now, 'app'), ...navWarnItems(warns, now, 'app')],
@@ -14317,13 +14333,19 @@ export default function SDRScreen({ route, navigation }: Props) {
     const shipsOn = sc.on('ships');
     const navL = { stations: sc.on('stations'), warnings: sc.on('warnings'), weather: sc.on('weather') };
     const now = sc.now;
+    /* ★★★ 12-14 AIS mode's NAVTEX tab = the shipping map's (the web's): the stations, the weather and every warning, under
+     *  their headings, and the stations' / "building" words; the live ships under SHIPS — HEARD NOW */
+    const navRowsA = navTabRows(navL, navL.warnings ? navWarnVisible(navWarnRepS, navRange) : [], navL.weather ? navMetListed(navMetRepS) : [], now, sc.many);
+    const liveRows = shipsOn ? secList(sc.many, SEC_WORDS.shipsNow, aisTrk.rows) : [];
+    const building = navBuilding(navWarnRepS);
     return {
       ...aisTrk,
       items: [...(shipsOn ? aisTrk.items : []), ...sc.items, ...(navL.stations ? navItems(navReportS) : []),
               ...(navL.weather ? navMetItems(seaPlaceMet(navMetVisible(navMetRepS, navRange)), now, 'app') : []), ...(navL.warnings ? navWarnItems(navWarnVisible(navWarnRepS, navRange), now, 'app') : [])],
-      rows: [...(shipsOn ? aisTrk.rows : []), ...sc.rows, ...(navL.stations ? navListRows(navReportS) : [])],
-      shipRows: [...(shipsOn ? aisTrk.rows : []), ...sc.rows], navRows: navL.stations ? navListRows(navReportS) : [], present: sc.present,   // ★ beta96 the tabs
-      status: [aisTrk.status, sc.status, navL.warnings ? navWarnStatus(navWarnRepS, navRange) : '', navL.weather ? navMetStatus(navMetRepS, navRange) : ''].filter(Boolean).join(' · '),
+      rows: [...liveRows, ...sc.rows, ...navRowsA],
+      shipRows: [...liveRows, ...sc.rows], navRows: navRowsA, present: sc.present,   // ★ beta96 the tabs
+      status: [aisTrk.status, sc.status, navL.stations ? navStatus(navReportS) : '', navL.warnings ? navWarnStatus(navWarnRepS, navRange) : '', navL.weather ? navMetStatus(navMetRepS, navRange) : '', building].filter(Boolean).join(' · '),
+      note: building,
       ranges: NAV_RANGES, range: navRange, rangeHint: NAV_RANGE_HINT,
       onRange: (id: string) => { setNavRange(id); AsyncStorage.setItem('lsv_nav_map_range', id).catch(() => {}); },
       toggles: sc.toggles, toggled: sc.layers as Record<string, boolean>, onToggle: sc.onToggle, onView: onShipView,
@@ -14594,20 +14616,25 @@ export default function SDRScreen({ route, navigation }: Props) {
     const tabHave: Partial<Record<LiveTab, number>> = { navaids: vmLive ? Math.max(1, vorRows.length) : ndbLive ? Math.max(1, ndbN) : vorRows.length + ndbMemRows.length,
       sondes: sdLive ? Math.max(1, sondeRowsA.length) : sondeRowsA.length,
       aircraft: liveHex.size + acRows.length || (adsbLiveHere ? 1 : 0), messages: logMsgs ? logMsgs.length : asMsgs.current.length,   // ★ the log's (the web's), never the 200-capped live feed
-      ships: shipRows.length || (aisViewOpen ? 1 : 0), navtex: navRows.length };
+      ships: rowsCount(shipRows) || (aisViewOpen ? 1 : 0), navtex: rowsCount(navRows) };   // ★★★ 12-14 headings are not things
     /* ★ b101 A TAB'S NUMBER IS A COUNT, NEVER ITS PRESENCE (the web's tabN — Stuart 12-02, the Pi 500: "SONDES 1" while
      *  searching, no sonde in the list). tabHave keeps a running mode's tab on screen with a floor of 1; the label shows what
      *  is really there, so an empty search shows the tab with no figure. */
     const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, navaids: vmLive ? vorRows.length : ndbLive ? ndbN : vorRows.length + ndbMemRows.length,
-      sondes: sondeRowsA.length, aircraft: liveHex.size + acRows.length, ships: shipRows.length };
+      sondes: sondeRowsA.length, aircraft: liveHex.size + acRows.length, ships: rowsCount(shipRows) };
     const tabs = liveTabs('airsea', tabHave, live, asOpened);
     const tab = liveTabPick(tabs, asPicked, live, asOpened) ?? 'aircraft';
+    /* ★★★ 12-14 NAVAIDS under their headings (the web's asRender): the VOR map's FIX words first while it runs; else the NDB
+     *  beacons this server heard, then the VOR stations it remembers */
+    const vorFixW = vmLive ? vorFixLine(vmReportS) : '';
+    const navaidRows = vmLive ? [...(vorFixW ? [secRow(vorFixW, 'note')] : []), ...vorRows]
+      : [...secList(true, SEC_WORDS.ndbHeard, ndbMemRows), ...secList(true, SEC_WORDS.vorMem, vorRows)];
     const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows
-      : tab === 'navaids' ? (ndbMemRows.length ? [...vorRows, ...ndbMemRows] : vorRows) : tab === 'sondes' ? sondeRowsA : navRows;
+      : tab === 'navaids' ? navaidRows : tab === 'sondes' ? sondeRowsA : navRows;
     const msgWho = asMsgKey ? ((msgsAll.find((m) => m.key === asMsgKey) ?? asMsgs.current.find((m) => m.key === asMsgKey))?.who ?? asMsgKey.replace(/^a:/, '')) : '';
     // ★★★ 11-30 the tab's TRUE count (the page bar's total; the tab says the same) and the end words (MESSAGES: why it stops)
-    const tabAllN = tab === 'aircraft' ? liveHex.size + acRows.length : tab === 'messages' ? Math.max(msgCount, msgsAll.length) : tab === 'ships' ? shipRows.length
-      : tab === 'navaids' ? vorRows.length + ndbMemRows.length : tab === 'sondes' ? sondeRowsA.length : navRows.length;
+    const tabAllN = tab === 'aircraft' ? liveHex.size + acRows.length : tab === 'messages' ? Math.max(msgCount, msgsAll.length) : tab === 'ships' ? rowsCount(shipRows)
+      : tab === 'navaids' ? vorRows.length + ndbMemRows.length : tab === 'sondes' ? sondeRowsA.length : rowsCount(navRows);
     const msgBeyond = tab === 'messages' && logOk && !!stShown.v2 && !!stShown.more && msgsAll.length < avLogCeil;
     return {
       ...ship,
