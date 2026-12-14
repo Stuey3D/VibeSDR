@@ -7,7 +7,8 @@
  * ★ The server's `line` is metric with PSI for tyres. A listener who picks mph or kPa/bar gets the line rebuilt here from
  *   the numeric fields (ismLine) — one rule, the same order as the server's readable(). */
 
-import { meshSuspect, meshSuspectWords } from '../../../src/utils/meshPlausible';
+import { meshSuspectWords, meshMarkSuspects } from '../../../src/utils/meshPlausible';
+import { ISM_CARD_ROWS, ismCardNotListed, ismWithNotListed, ismNotListed, ismMergeCeiling } from '../../../src/utils/ismCaps';   // ★★★ 12-14 the caps, one rule with the app
 import { snrChipHtml, ismSnrMode, loraSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNodeLines, meshNbrs, meshIsDirect, type MeshNbr,
          type MeshKnown, type MeshRoute, type MeshSort } from '../../../src/utils/meshRoute';
@@ -95,10 +96,7 @@ export function ismRouteKnown(devs: readonly IsmDevice[], rx: { lat: number; lon
 /** ★★ (Stuart 11-27) mark each mesh node whose reported position looks wrong for its route (meshPlausible.ts): `_sus`
  *  for the badge, the card and the furthest, `_nofit` so FIT / AUTO never frame it. Run before the status / rows. */
 export function ismMarkSuspects(devs: readonly IsmDevice[], known: readonly MeshKnown[], rx: { lat: number; lon: number } | null): void {
-  for (const d of devs) {
-    d._sus = d.kind === 'meshcore' || d.kind === 'meshtastic' ? meshSuspect(d, known, rx) : null;
-    d._nofit = !!d._sus || undefined;
-  }
+  meshMarkSuspects(devs, known, rx);   // ★★★ 12-14 one function with the app (meshPlausible.ts)
 }
 /** ★★ beta96 a node's route on the map (meshRoute), or null — only MeshCore nodes carry one. */
 export function ismRouteOf(d: IsmDevice, known: readonly MeshKnown[], rx: { lat: number; lon: number } | null): MeshRoute | null {
@@ -752,8 +750,8 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
   const day = Math.floor(dayUtc / 86400) * 86400;
   const hms = (s: string) => { const m = /^(\d\d):(\d\d):(\d\d)$/.exec(s); return m ? day + Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN; };
   const lines = body.slice(at).split('\n').slice(1);
+  let cut = ismCardNotListed(body);   // ★★★ 12-14 the card's own "Not listed: N", and anything past ISM_CARD_ROWS here
   for (const ln of lines) {
-    if (out.length >= 500) break;
     const f = ln.split(' · ');
     if (f.length !== 12) continue;
     const last = hms(f[0]), first = hms(f[1]), count = parseInt(f[2], 10);
@@ -767,6 +765,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
     // ★ belt and braces: a person's node is never drawn exactly, whatever a file says
     if (type === 'companion' && !approx) { lat = Math.round(lat * 100) / 100; lon = Math.round(lon * 100) / 100; approx = 1; }
     const node = f[7] === '-' ? '' : f[7].slice(0, 16), name = meshName(f[6], 40) || node || '?';
+    if (out.length >= ISM_CARD_ROWS) { cut++; continue; }   // ★★★ 12-14 the server's own table (was 500 — 4 500 a day dropped, silently)
     out.push({
       key: `g${out.length}`, kind: net, make: ismNetName(net), model: '', name, long: name, node, line: '', ntype: type, approx,
       lat, lon, hops: f[9] === '-' ? undefined : Number(f[9]), snr: Number(f[10]) || 0, freq: (Number(f[11]) || 0) * 1e6,
@@ -779,7 +778,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
   if (ra >= 0) {
     const byId = new Map<string, IsmGalNode>();
     for (const n of out) if (n.kind === 'meshcore' && n.node) byId.set(n.node, n);
-    for (const ln of body.slice(ra + 1).split('\n').slice(1, 502)) {
+    for (const ln of body.slice(ra + 1).split('\n').slice(1, ISM_CARD_ROWS + 2)) {
       const f = ln.split(' · ');
       if (f.length !== 2) continue;
       const n = byId.get(f[0]); const r = meshRelays(f[1]);
@@ -792,7 +791,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
   if (pa >= 0) {
     const byId = new Map<string, IsmGalNode>();
     for (const n of out) if (n.kind === 'meshtastic' && n.node) byId.set(n.node, n);
-    for (const ln of body.slice(pa + 1).split('\n').slice(1, 502)) {
+    for (const ln of body.slice(pa + 1).split('\n').slice(1, ISM_CARD_ROWS + 2)) {
       if (!ln) break;
       const f = ln.split(' · ');
       const b = f.length === 2 ? parseInt(f[1], 10) : NaN;
@@ -800,7 +799,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
       if (n && b > 0 && b < 32) n.prec = b;
     }
   }
-  return { nodes: out, rx };
+  return { nodes: ismWithNotListed(out, cut), rx };
 }
 const galOrigin = (o: string) => (o === 'background' ? 'heard in the background' : o === 'live' ? 'heard live' : o === 'both' ? 'heard in the background and live' : '');
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
@@ -867,13 +866,16 @@ export function ismRangeOf(saved: string | null | undefined, live: boolean): str
   return ok ? (saved as string) : live ? '7d' : 'all';   // ★★★ beta98-2 live: 7 days (the receiver's keep)
 }
 /** ★ Several day cards → one node per network + id (or name): first heard the earliest, last heard the latest (its
- *  position, name and radio side the latest), times heard summed, background / live merged. Bounded: 2000 nodes. */
+ *  position, name and radio side the latest), times heard summed, background / live merged. ★★★ 12-14 bounded by this
+ *  device's map ceiling (ismMergeCeiling — was a fixed 2000); what it leaves out, and what the cards themselves did not
+ *  list, ride on the result as `notListed` (ismCaps.ts) for the status's "Not listed: N". */
 export function ismGalMerge(cards: IsmGalNode[][], nowSec: number): IsmGalNode[] {
   const by = new Map<string, IsmGalNode>();
+  const ceil = ismMergeCeiling(), dropped = new Set<string>();
   for (const c of cards) for (const n of c) {
     const k = `${n.kind}|${n.node || n.name}`;
     const had = by.get(k);
-    if (!had) { if (by.size < 2000) by.set(k, { ...n }); continue; }
+    if (!had) { if (by.size < ceil) by.set(k, { ...n }); else dropped.add(k); continue; }
     const newer = n.last > had.last ? n : had;
     // ★ beta96 the FEWEST hops of the days (0 = heard first-hand), the newer day's route
     const hops = had.hops === undefined ? n.hops : n.hops === undefined ? had.hops : Math.min(had.hops, n.hops);
@@ -883,7 +885,8 @@ export function ismGalMerge(cards: IsmGalNode[][], nowSec: number): IsmGalNode[]
                 origin: had.origin === n.origin ? had.origin : 'both', hops, relays: newer.relays ?? (newer === n ? had.relays : n.relays), radios });
   }
   // ★ a STABLE key (network + id): a card fetched again must not move a marker to another node
-  return [...by.entries()].map(([k, n]) => ({ ...n, key: `${n.kind === "meshcore" ? "c" : "t"}:${n.node || n.name}`.slice(0, 40), seen: Math.max(0, nowSec - n.last), age: Math.max(0, nowSec - n.first) }));
+  const merged = [...by.entries()].map(([k, n]) => ({ ...n, key: `${n.kind === "meshcore" ? "c" : "t"}:${n.node || n.name}`.slice(0, 40), seen: Math.max(0, nowSec - n.last), age: Math.max(0, nowSec - n.first) }));
+  return ismWithNotListed(merged, dropped.size + cards.reduce((a, c) => a + ismNotListed(c), 0));
 }
 /** The band a "stations received" card is for ("ismnodes-868-2026-11-01" → "868"). */
 export function ismNodeCardBand(s: string | undefined): string {

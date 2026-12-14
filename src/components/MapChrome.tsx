@@ -38,6 +38,7 @@ import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit
          noticeHide, noticeHidden, type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
 import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, AIR_SEA_ASK, tuneOffered, type AirSeaTuneRow } from '../services/airSeaTune';
 import type { TrackRow } from '../services/tracks';
+import { rowsCount, inOrder } from '../services/listSections';
 import type { SnrMode } from '../utils/snrColour';
 import type { MapWfModel } from '../utils/mapWfModel';
 import type { ModeIconName } from '../utils/modeIcons';
@@ -101,6 +102,10 @@ export interface MapCardsIn {
   onSource?: (id: string, on: boolean) => void;
   /** LIST's facts: heard but not placed, sources hidden */
   listNote?: string;
+  /** ★★★ 12-14 LAYERS' facts: the warnings in force (the web's warnWords) */
+  layersNote?: string;
+  /** ★★★ 12-14 MAP's: the furthest aircraft ("Furthest: RYR12K 213 NM SE") */
+  far?: string;
 }
 
 export interface MapChromeProps {
@@ -158,6 +163,9 @@ export interface ListIn {
   rows: TrackRow[];
   /** the ADS-B / NDB bodies' rows (AdsbLiveList / NdbLiveList), drawn first */
   extraRows?: React.ReactNode[];
+  /** ★★★ 12-14 ONE LIST (the AIR & SEA map's AIRCRAFT with ADS-B live): the keys in the order to draw — the bodies' rows
+   *  (their React keys, adsb:<hex>) and `rows` interleaved; anything not named follows in its own order */
+  order?: string[];
   extraCount?: number;
   empty: string;
   status?: string;
@@ -181,6 +189,8 @@ export interface ListIn {
   sort?: string | null; onSort?: (s: string) => void;
   filter?: string; onFilterClear?: () => void;
   safety?: string[];
+  /** ★★★ 12-14 the LIST's facts line (heard but not placed, sources hidden — the web's facts.list) */
+  note?: string;
   selected?: string | null;
   onPick: (r: TrackRow) => void;
   /** under the rows: the data credit … */
@@ -1008,16 +1018,21 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
 }) {
   const L = p.list;
   const extra = L.extraRows ?? [];
-  const total = L.total ?? (extra.length + L.rows.length);
+  const total = L.total ?? (extra.length + rowsCount(L.rows));   // ★★★ 12-14 section headings are not things
   const count = L.count ?? total;   // ★★★ 11-30 the chip says the TRUE count ("≡ 422"), never the rows drawn
   const wfOk = !!p.wf?.offered;
   /* ★★★ 11-30 THE PAGES: every row (the ADS-B / NDB bodies' first, then the rows) keyed; a page of 100 drawn; the order held
    *  off page 1 (listPages.ts). A page change redraws at once (pgTick); the pager's idle clock runs on the list's use. */
   const pagerRef = useRef<ListPager<PageItem>>(new ListPager<PageItem>()); const pager = pagerRef.current;
   const [pgTick, setPgTick] = useState(0);
-  const allKeys = useMemo(() => [...extra.map((n, i) => String((n as React.ReactElement | null)?.key ?? `x:${i}`)), ...L.rows.map((r) => r.key)],
-                          [extra, L.rows]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const itemOf = (i: number): PageItem => (i < extra.length ? { node: extra[i] } : { row: L.rows[i - extra.length] });
+  /* ★★★ 12-14 with `order` the bodies' rows and the rows are ONE sequence (interleaved); without it the bodies' come first */
+  const seq = useMemo((): Array<{ key: string; item: PageItem }> => {
+    const all = [...extra.map((n, i) => ({ key: String((n as React.ReactElement | null)?.key ?? `x:${i}`), item: { node: n } as PageItem })),
+                 ...L.rows.map((r) => ({ key: r.key, item: { row: r } as PageItem }))];
+    return inOrder(all, L.order);
+  }, [extra, L.rows, L.order]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const allKeys = useMemo(() => seq.map((x) => x.key), [seq]);
+  const itemOf = (i: number): PageItem => seq[i]?.item ?? {};
   pager.context(L.ctx ?? `${L.tab ?? ''}|${L.filter ?? ''}`);
   const pv = pager.view(allKeys, Date.now(), itemOf, !!L.beyond);
   void pgTick;
@@ -1054,8 +1069,8 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   useEffect(() => { if (!shown) { setInside(false); setItem(null); } }, [shown]);
   const scope = usePanelNav(inside, { flat: true, onBack: () => { setInside(false); setItem(null); return true; } });
   const scrollRef = scope.scrollRef;
-  const firstPlaced = rows.find((r) => r.row && !r.row.noPos)?.key ?? rows[0]?.key;
-  const firstRowAt = rows.findIndex((r) => !!r.row);
+  const firstPlaced = rows.find((r) => r.row && !r.row.noPos && !r.row.sec)?.key ?? rows.find((r) => !r.row?.sec)?.key;
+  const firstRowAt = rows.findIndex((r) => !!r.row && !r.row.sec);
   /* ★★★ 11-30 a page change: the list back to its top; from a pad / keyboard the highlight lands on the new page's first row
    *  (that row takes it as it mounts — ListRow `take`). A row highlighted is where left / right page from. */
   const takeFirst = useRef(false);
@@ -1147,18 +1162,20 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
           {!!L.filter && <NavRow><View style={styles.listBar}><Text style={styles.status} numberOfLines={1}>{L.filter}</Text>
             <Key label={'× ALL'} words="Show every message" onPress={() => L.onFilterClear?.()} /></View></NavRow>}
           {(L.safety ?? []).map((t, i) => <Text key={i} style={styles.safety} numberOfLines={1}>{t}</Text>)}
+          {!!L.note && <Text style={styles.listNote} numberOfLines={2}>{L.note}</Text>}
           {!!L.route && <NavRow><View style={styles.listBar}>
             <Key label={`${L.route.on ? 'HIDE ' : ''}${L.route.heard ? 'HEARD BY' : 'ROUTE'}`} on={L.route.on}
               words={L.route.heard ? `${L.route.on ? 'Hide' : 'Show'} which relays heard ${L.route.name} first-hand` : `${L.route.on ? 'Hide' : 'Show'} the route ${L.route.name}'s message came by, hop by hop`} onPress={() => L.onRoute?.()} />
             <Text style={styles.status} numberOfLines={1}>{L.route.name}</Text></View></NavRow>}
           {listStop}
           <NavCtx.Provider value={inside ? scope.navCtx : null}>
-          <ScrollView ref={scrollRef} style={{ height: bodyH - ((L.filter ? 30 : 0) + (L.route ? 30 : 0) + (L.safety?.length ?? 0) * 18) * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled"
+          <ScrollView ref={scrollRef} style={{ height: bodyH - ((L.filter ? 30 : 0) + (L.route ? 30 : 0) + (L.safety?.length ?? 0) * 18 + (L.note ? 40 : 0)) * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled"
                       scrollEventThrottle={16}
                       onScroll={(e) => { scope.scrollProps.onScroll(e); const y = e.nativeEvent.contentOffset.y;
                                          pager.touch(Date.now());   // ★ 11-30 reading the page: the hold's idle clock starts again
                                          if (y > 6 && !heldRef.current) setHeld(pageItems); else if (y <= 2 && heldRef.current) setHeld(null); }}>
             {rows.map((r, i) => r.node ? <React.Fragment key={r.key}>{r.stale ? <View style={styles.dim}>{r.node}</View> : r.node}</React.Fragment>
+              : r.row?.sec ? <SecLine key={r.key} r={r.row} />   /* ★★★ 12-14 a heading / a note: words, never a stop */
               : <NavRow key={r.key}><ListRow r={r.row!} sel={!!L.selected && L.selected === r.key} preferred={r.key === firstPlaced} stale={r.stale}
                                                take={i === firstRowAt && takeFirst.current ? (id) => { takeFirst.current = false; scope.setFocused(id); } : undefined}
                                                onFocusRow={(on) => { if (on) rowFocus.current = r.key; else if (rowFocus.current === r.key) rowFocus.current = ''; }}
@@ -1280,6 +1297,14 @@ export const LIST_SNR_PT = 11.5;
 /** A row: [flag] CALLSIGN [MIL]/[EMERG] [FL | nm | kt] … SNR chip + age */
 /** ★★★ 11-30 one line of a page: an item's row, or an ADS-B / NDB body's own node (drawn first) */
 type PageItem = { row?: TrackRow; node?: React.ReactNode };
+/** ★★★ 12-14 a SECTION HEADING ("WARNINGS", "SHIPS — HEARD NOW") or a NOTE (the VOR FIX, "N of M shown") in a mixed list —
+ *  the web's `.sec` / `.trkEmpty` lines. Read by a screen reader as a heading; never a pad stop, never pressed. */
+function SecLine({ r }: { r: TrackRow }) {
+  const styles = useStyles();
+  return r.sec === 'head'
+    ? <Text style={styles.secHead} accessibilityRole="header" numberOfLines={2}>{r.name}</Text>
+    : <Text style={styles.secNote} numberOfLines={3}>{r.name}</Text>;
+}
 function ListRow({ r, sel, onPress, onEnter, preferred, stale, take, onFocusRow }: { r: TrackRow; sel: boolean; onPress: () => void; onEnter?: () => void; preferred?: boolean;
   /** ★★★ 11-30 gone, held in its place on a page whose order is held: dimmed */
   stale?: boolean;
@@ -1434,6 +1459,9 @@ const RAW = {
   status: { flex: 1, fontFamily: F, fontSize: 10.5, color: C.dim },
   safety: { height: 18, lineHeight: 18, paddingHorizontal: 10, fontFamily: F, fontSize: 10.5, backgroundColor: '#3a2a10', color: '#ffe2a8' },
   empty: { fontFamily: F, fontSize: 12, color: C.dim, padding: 10, lineHeight: 17 },
+  listNote: { fontFamily: F, fontSize: 11, color: C.dim, paddingHorizontal: 10, paddingVertical: 3, lineHeight: 15, maxHeight: 40 },
+  secHead: { fontFamily: F, fontSize: 11, letterSpacing: 1, fontWeight: '700', color: C.gold, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 3 },
+  secNote: { fontFamily: F, fontSize: 13, color: C.ink, paddingHorizontal: 10, paddingVertical: 5, lineHeight: 17 },
   lrow: { height: ROW_H, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 },
   lrowSel: { backgroundColor: 'rgba(255,229,102,0.12)', borderLeftWidth: 2, borderLeftColor: 'rgba(255,229,102,0.7)' },
   lrowEm: { backgroundColor: 'rgba(120,20,20,0.75)' },

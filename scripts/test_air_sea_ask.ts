@@ -47,7 +47,7 @@ const mo = rd('src/components/MapOverlay.tsx');
 ok(!/\btune=/.test(as), '★★★ AirSeaScreen (the landing / directory map, no radio session) passes no TUNE — no radio card, no question');
 ok(/if \(airSeaLiveAction\(\{ anyOn: false, only: onlyModeHere \|\| '' \}\) === 'ask'\) \{[\s\S]{0,500}setAsViewer\(false\);[^\n]*setAvMapOpen\(true\);\n      setAsAsk\(\(n\) => n \+ 1\);\n      return;/.test(sd),
    'AIR & SEA LIVE: the map opens, asks, and returns before anything is tuned');
-ok(/const mapTune = shownMap === 'airsea' && tuneOffered\(airSeaRows\)/.test(sd) && /ask: asViewer \? 0 : asAsk \} : null;/.test(sd),
+ok(/const mapTune = shownMap === 'airsea' && tuneOffered\(airSeaRows\)/.test(sd) && /ask: asViewer \? 0 : asAsk \}\n\s*: (?:null;|ismTuneR\.length)/.test(sd),
    'the viewer in a session has TUNE, and never asks');
 ok(/standalone: false,   \/\/ ★★★ 12-09/.test(sd), 'the shared line and its lock hold wherever TUNE is (the viewer too)');
 ok(/if \(asLiveMode && !asLiveWas\.current\) setAsViewer\(false\);/.test(sd), 'a mode picked from the viewer makes it the live map');

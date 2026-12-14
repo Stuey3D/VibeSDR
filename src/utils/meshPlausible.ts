@@ -65,3 +65,16 @@ export function meshSuspectWords(s: MeshSuspect, rxKm: number | null, miles = fa
   const t = `Location looks wrong: ${away}${ref}. Probably an old or joke position.`;
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
+
+/** ★★ (Stuart 11-27) mark each mesh node whose reported position looks wrong for its route: `_sus` for the badge, the
+ *  label, the card and the furthest, `_nofit` so FIT / AUTO never frame it. Run before the items, rows and status. ONE
+ *  function for the web's ISM maps (web/client/src/ism.ts ismMarkSuspects) and the app's (src/services/ism.ts). Only
+ *  MeshCore / Meshtastic nodes carry a route to judge by; every other kind is cleared. */
+export function meshMarkSuspects<T extends Node & { kind: string; _sus?: MeshSuspect | null; _nofit?: boolean }>(
+  devs: readonly T[], known: readonly MeshKnown[], rx: { lat: number; lon: number } | null,
+): void {
+  for (const d of devs) {
+    d._sus = d.kind === 'meshcore' || d.kind === 'meshtastic' ? meshSuspect(d, known, rx) : null;
+    d._nofit = !!d._sus || undefined;
+  }
+}

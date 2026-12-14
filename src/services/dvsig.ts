@@ -184,6 +184,30 @@ export function dvsigMapPoints(s: DvState | null): { key: string; lat: number; l
   }
   return out;
 }
+/** ★★★ 12-14 THE DV ID BOX's MAP in the app (the web's openPinsMap): each station's newest position as a map item (the
+ *  track maps' shape: _ic / _lb / _cd) and a list row, ranged from the receiver. Amateur-band positions only (dvsigMapPoints). */
+const DV_PIN = '#7cff8a';
+const dvEsc = (x: string) => x.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+function dvKm(a: { lat: number; lon: number }, lat: number, lon: number): { km: number; brg: number } {
+  const r = Math.PI / 180, dp = (lat - a.lat) * r, dl = (lon - a.lon) * r;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(lat * r) * Math.sin(dl / 2) ** 2;
+  const y = Math.sin(dl) * Math.cos(lat * r), x = Math.cos(a.lat * r) * Math.sin(lat * r) - Math.sin(a.lat * r) * Math.cos(lat * r) * Math.cos(dl);
+  return { km: 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h))), brg: ((Math.atan2(y, x) / r) + 360) % 360 };
+}
+const DV_COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+export function dvsigMapItems(s: DvState | null): Array<{ key: string; lat: number; lon: number; _ic: { html: string; w: number; h: number }; _lb: string; _cd: string }> {
+  return dvsigMapPoints(s).map((p) => ({ key: `dv:${p.key}`, lat: p.lat, lon: p.lon,
+    _ic: { w: 18, h: 18, html: `<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" fill="${DV_PIN}" stroke="#000000aa" stroke-width="2"/></svg>` },
+    _lb: dvEsc(p.label), _cd: `<div class="trkCard"><div style="white-space:normal;max-width:300px"><b>${dvEsc(p.label)}</b><br>${dvEsc(`${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} · ${dvTime(p.t)}`)}</div></div>` }));
+}
+export function dvsigMapRows(s: DvState | null, rx: { lat: number; lon: number } | null): Array<{ key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: 0; range: string; brg: string; noPos: boolean; age: string; em: boolean }> {
+  return dvsigMapPoints(s).sort((a, b) => b.t - a.t).map((p) => {
+    const k = rx ? dvKm(rx, p.lat, p.lon) : null;
+    return { key: `dv:${p.key}`, colour: DV_PIN, flag: '', name: p.label, second: `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`, sp: '', trend: 0 as const,
+             range: k ? `${k.km < 10 ? k.km.toFixed(1) : Math.round(k.km)} km` : '', brg: k ? DV_COMPASS[Math.round(k.brg / 45) & 7] : '', noPos: false, age: dvTime(p.t), em: false };
+  });
+}
+export const DV_MAP_EMPTY = 'No amateur station heard yet has sent a position.';
 /** "14:03:21" in the viewer's own clock. */
 export function dvTime(t: number): string {
   const d = new Date(t);

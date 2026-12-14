@@ -7,6 +7,8 @@
  */
 
 import { shownOfWords } from '../../../src/utils/mapCeiling';
+import { ismNotListed, ismNotListedWords } from '../../../src/utils/ismCaps';
+import { SEC_WORDS } from '../../../src/services/listSections';   // ★★★ 12-14 the mixed lists' headings, one set with the app   // ★★★ 12-14 the ISM caps' "Not listed: N" (one rule with the app)
 import { cleanupStripText, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip
 import { psAsName, psDisplay, psPlaceholder } from '../../../src/utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
@@ -309,7 +311,7 @@ import { DecoderClient, type Spot, type DecoderMode, type DecoderParams, type Cw
 import { initChat, chatOpened, onSaid as chatSaid, onDial as chatDial,
          onDialRefused as chatRefused, chatAvailable, onListenerCount as chatListeners } from './chat';
 import { askBannerText, askLocked, ASK_NUDGE_TEXT, sharedTunerText, dabFreePhase, dabFreeText, mapBarLine, type AskState } from '../../../src/services/dialChat';
-import { airSeaTuneRows, airSeaTuneChip, tuneOffered, airSeaLiveAction, AIR_SEA_ASK, TUNE_GROUP_LABEL, TUNE_ICON_PATH, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
+import { airSeaTuneRows, airSeaTuneChip, tuneOffered, airSeaLiveAction, AIR_SEA_ASK, TUNE_GROUP_LABEL, TUNE_ICON_PATH, ismTuneRows, ismTuneChip, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
 import { radiosOf } from '../../../src/services/mapScope';
 import { otherRadiosOffered, sessionOffered, otherRadiosOf, radiosSeen, sessionStart, sessionWindow, withSession, FirstSeen, scopeRadioOk, OTHER_RADIOS_KEY,
          OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_WORDS, type MapScope } from '../../../src/services/mapScope';   // ★★★ beta96 the maps' scope
@@ -11654,6 +11656,7 @@ let ismStoredBand = '';
 let ismSess = false;   // ★★★ beta96 THIS SESSION on the mesh map (this visit's own)
 let ismSessSt: { mode: string; t0: number } | null = null;
 let ismStoredTimer: ReturnType<typeof setInterval> | null = null;
+let ismStoredCut = 0;   // ★★★ 12-14 the remembered nodes' "Not listed: N"
 const ISM_STORED_SEC = 7 * 86400;   // ★★★ beta98-2 the receiver's mesh keep (was 24 h)
 let ismStoredBusy = false;
 async function ismStoredLoad() {
@@ -11672,7 +11675,9 @@ async function ismStoredLoad_(band: string) {
     const ri = radiosOf(c.ri);   // ★★★ beta96 the card's radios on its nodes (the OTHER RADIOS switch)
     if (p) per.push(ri.length ? p.nodes.map((n) => ({ ...n, radios: ri })) : p.nodes);
   }
-  ismStored = ismGalMerge(per, now).filter((n) => n.last >= now - ISM_STORED_SEC);
+  const mg = ismGalMerge(per, now);
+  ismStored = mg.filter((n) => n.last >= now - ISM_STORED_SEC);
+  ismStoredCut = ismNotListed(mg);   // ★★★ 12-14 what the day cards did not list (ismCaps.ts)
   ismStoredBand = band;
   ismMapRender();
 }
@@ -11871,16 +11876,16 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       const extra = liveView ? all.filter((v) => !live || !live.vessels.some((x: any) => x.mmsi === v.mmsi)) : all;
       items.push(...fgTag('ships', shipItems(extra, rx)));
       if (liveView) {
-        if (extra.length) { out.push(sec('SHIPS — FROM THE SHIP STORE')); out.push(...shipRows(extra, rx, coastShipIndex(src.coast ?? null)).map(trkRowHtml)); }
+        if (extra.length) { out.push(sec(SEC_WORDS.shipsStore)); out.push(...shipRows(extra, rx, coastShipIndex(src.coast ?? null)).map(trkRowHtml)); }
       } else {
-        out.push(sec('SHIPS'));
+        out.push(sec(SEC_WORDS.ships));
         out.push(all.length ? shipRows(all, rx, coastShipIndex(src.coast ?? null)).map(trkRowHtml).join('') : `<div class="trkEmpty">No ship in this time — ships come from AIS (a listener in AIS mode, or a background AIS profile).</div>`);
         const s = shipStatus(all, src.ships, live); if (s) status.push(s);
       }
     } else if (id === 'dsc') {
       const pins = shipDscPins(now, src);
       items.push(...fgTag('dsc', dscPinItems(pins, rx, now, 'web')));
-      out.push(sec('DSC'));
+      out.push(sec(SEC_WORDS.dsc));
       out.push(pins.length ? dscPinRows(pins, rx, now).map(trkRowHtml).join('') : `<div class="trkEmpty">${escapeHtml(DSC_SHIP_EMPTY)}</div>`);
       const s = dscStatus(pins); if (s) status.push(s);
     } else if (id === 'coast') {
@@ -11888,16 +11893,16 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       //    "not placed"); the ships in their calls listed WITHOUT a position, "called <coast station>"
       const c = src.coast ?? null, nowC = c?.now || now;
       items.push(...fgTag('dscst', coastItems(c, rx, nowC, 'web')));
-      out.push(sec('DSC COAST STATIONS'));
+      out.push(sec(SEC_WORDS.coast));
       const cr = coastRows(c, rx, nowC);
       out.push(cr.length ? cr.map(trkRowHtml).join('') : `<div class="trkEmpty">${escapeHtml(COAST_EMPTY)}</div>`);
       const sr = coastShipRows(c, nowC);
-      if (sr.length) { out.push(sec('SHIPS IN COAST-STATION CALLS — NO POSITION SENT')); out.push(sr.map(trkRowHtml).join('')); }
+      if (sr.length) { out.push(sec(SEC_WORDS.coastShips)); out.push(sr.map(trkRowHtml).join('')); }
       if (c && c.ships.length < c.shipsAll) out.push(`<div class="trkEmpty">${escapeHtml(shownOfWords(c.ships.length, c.shipsAll, 'ships'))}</div>`);   // ★ list-virtual retired listMoreHtml: the server's RAM trim says N of M
       const s = coastStatus(c); if (s) status.push(s);
     } else if (id === 'stations' && r) {
       items.push(...fgTag('navst', navItems(r, 'web')));
-      out.push(sec('NAVTEX STATIONS'));
+      out.push(sec(SEC_WORDS.navst));
       if (!r.stations.length) out.push(`<div class="trkEmpty">${escapeHtml(NAV_EMPTY)}</div>`);
       for (const { g, second, range } of navRows(r)) out.push(`<div class="trkRow kvRow" role="button" tabindex="0" data-key="${escapeHtml(g.key)}">`
         + `<span class="id"><b><i class="sw" style="background:${navSiteColour(g)}"></i><span class="nmT">${escapeHtml(navName(g.name, g.conf))}</span>${trkKvPill('', range)}</b><small>${escapeHtml(second)}</small></span>`
@@ -11908,7 +11913,7 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       items.push(...fgTag('weather', navMetItems(seaPlaceMet(navMetVisible(m, navRange)), now, 'web')));   // ★ the arrow inside its area's outline
       // ★ the list keeps a sea area whose newest forecast is over a day old — as "no current forecast", never its old conditions
       const areas = navMetListed(m).slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t);
-      if (areas.length) out.push(sec('WEATHER — LATEST PER SEA AREA'));
+      if (areas.length) out.push(sec(SEC_WORDS.weather));
       for (const a of areas) out.push(`<div class="trkRow${a.stale ? ' nopos' : ''}" role="button" tabindex="0" data-key="${escapeHtml(a.key)}">`
         + `<span class="id"><b><i class="sw" style="background:${a.stale ? '#9aa6b2' : navFcGale(a.fc[0]) ? '#ff6b5a' : '#5d8fb8'}"></i>${escapeHtml(a.name)}</b><small>${escapeHtml(navMetRowWords(a))}</small></span>`
         + `<span class="sp"></span><span class="rg"></span><span class="ag">${escapeHtml(navRowAge(Math.max(0, m.now - a.fc[0].t)))}</span></div>`);
@@ -11922,7 +11927,7 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       items.push(...fgTag('warnings', navWarnItems(navWarnVisible(w, navRange), now, 'web')));
       const listAll = navWarnVisible(w, navRange).slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last);
       const list = listAll;   // ★★★ 11-30 every warning — the LIST draws them a page of 100 at a time (mapChrome.ts)
-      if (list.length) out.push(sec('WARNINGS'));
+      if (list.length) out.push(sec(SEC_WORDS.warnings));
       for (const x of list) out.push(`<div class="trkRow${navWarnTag(x) ? ' nopos' : ''}" role="button" tabindex="0" data-key="${escapeHtml(x.key)}">`
         + `<span class="id"><b><i class="sw" style="background:${navWarnTag(x) ? '#9aa6b2' : NAV_HAZARD_COLOURS[x.cls === 'navaid' ? 'light' : (x.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6'}"></i>${escapeHtml(x.id)} · ${escapeHtml(navWarnSummary({ ...x, hit: '', lang: '' }))}</b>`
         + `<small>${escapeHtml([x.st ? navName(x.st, x.sc) : '', navWarnTag(x)].filter(Boolean).join(' · '))}</small></span>`
@@ -12062,7 +12067,8 @@ async function ismGalMapOpen(it0: GalleryItem) {
     shown = nodes;
     const mi = ismMilesPref();
     ismGalView?.setSort(meshSortOffered(meshSort, rx), (v) => meshSortSet(v, draw), 'nodes');   // ★★ beta96 NEAREST | LATEST
-    ismGalView?.update(nodes, ismGalRows(nodes, rx, mi, meshSort), per.size ? `${ismGalStatus(nodes, rx, mi)} · ${days} ${days === 1 ? 'day' : 'days'} in the gallery` : 'This item is no longer on the server.', nodes.length, rx);
+    const notListed = ismNotListedWords(ismNotListed(all));   // ★★★ 12-14 the cards' own trim + this device's ceiling, never silent
+    ismGalView?.update(nodes, ismGalRows(nodes, rx, mi, meshSort), per.size ? `${ismGalStatus(nodes, rx, mi)} · ${days} ${days === 1 ? 'day' : 'days'} in the gallery${notListed ? ' · ' + notListed : ''}` : 'This item is no longer on the server.', nodes.length, rx);
   };
   ismGalRedraw = draw;
   ismGalView?.destroy();
@@ -12130,13 +12136,13 @@ function ismMapRender() {
   ismMapDevs = items;
   const mi = ismMilesPref();
   ismMapView.setSort(meshSortOffered(meshSort, myPos()), (v) => meshSortSet(v, ismMapRender), 'nodes');   // ★★ beta96 NEAREST | LATEST
-  ismMapView.update(items, r ? ismMapRows(r, myPos(), mi, meshSort) : '', ismMapStatus(r, myPos(), mi), items.length, myPos());
+  const notListed = r0 && r0.band === ismStoredBand ? ismNotListedWords(ismStoredCut) : '';   // ★★★ 12-14
+  ismMapView.update(items, r ? ismMapRows(r, myPos(), mi, meshSort) : '', [ismMapStatus(r, myPos(), mi), notListed].filter(Boolean).join(' · '), items.length, myPos());
   // ★★★ beta96 TUNE (Stuart 11-26): ISM's bands move the radio — labelled, live one pressed, under the ask / lock rules
-  const ib = ismCap?.bands ?? [];
-  const ismRows = ismOn && spec && (window as any).__vibeMapStandalone !== true && ib.length > 1
-    ? ib.map((b) => ({ id: b.id, name: 'ISM', freq: `${b.name}${b.region ? ' \u00b7 ' + b.region : ''}`, icon: TUNE_ICON_PATH.beacon, group: 'ISM BAND', live: ismReport?.band === b.id, why: '' })) : [];
-  const ismLive = ismRows.find((r) => r.live);
-  ismMapView.setTune(ismRows, ismLive ? `TUNE \u00b7 ISM ${ismLive.freq.split(' \u00b7 ')[0]}` : 'TUNE', (id) => { if (spec?.isTuneLocked() || scanLockOn) { nudgeAsk(); return; } ismPickBand(id); });
+  // ★★★ 12-14 the rows and the chip from airSeaTune.ts (ismTuneRows / ismTuneChip — one rule with the app)
+  const ismT = ismOn && spec && (window as any).__vibeMapStandalone !== true ? ismTuneRows(ismCap?.bands, ismReport?.band) : [];
+  const ismRows = ismT.map((r) => ({ id: r.id, name: r.name, freq: r.freq, icon: TUNE_ICON_PATH[r.icon], group: TUNE_GROUP_LABEL[r.group], live: r.live, why: r.why }));
+  ismMapView.setTune(ismRows, ismTuneChip(ismT), (id) => { if (spec?.isTuneLocked() || scanLockOn) { nudgeAsk(); return; } ismPickBand(id); });
   mapSharedSync();   // ★★★ beta96 the SHARED TUNER line + CHAT on the mesh map too
 }
 /** ★★ beta96 the live mesh map's nodes drawn, and the repeaters its routes may place (ismMapRender) */
@@ -12820,7 +12826,10 @@ function asRender() {
       }
     }
   }
-  v.setToggles(liveChips(present, live).map((c) => ({ ...c, n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : have[c.id] ?? undefined, nPos: havePos[c.id], colour: AS_CHIP_COLOUR[c.id],
+  /* ★★★ 12-14 the NDB chip says the REAL count: `have.ndb` keeps a floor of 1 only so the running mode's chip stays on screen
+   *  ("NDB 1" with none heard was that floor in the label) */
+  const chipN = (id: LiveLayerId) => (id === 'ndb' && ndbOn ? ndbView?.count() ?? 0 : have[id]);
+  v.setToggles(liveChips(present, live).map((c) => ({ ...c, n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : chipN(c.id) ?? undefined, nPos: havePos[c.id], colour: AS_CHIP_COLOUR[c.id],
                                                     others: others.has(c.id) ? [...others.get(c.id)!] : undefined,
                                                     nMine: c.live && others.has(c.id) ? (c.id === 'adsb' && adsbOn && adsbR ? Math.max(nMine.get('adsb') ?? 0, (adsbR.aircraft as any[]).length) : nMine.get(c.id) ?? 0) : undefined })),
                Object.fromEntries(present.map((id) => [id, on(id)])));
@@ -12964,15 +12973,15 @@ function asRender() {
       : `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
   } else if (tab === 'ships') {
     const liveRows = aisOn ? (aisR ? sk().aisRows(aisR, rx) : '<div class="trkEmpty">Listening on 161.975 and 162.025 MHz — ships appear as they are heard.</div>') : '';
-    rows = (liveRows ? asSec('SHIPS — HEARD NOW') + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '') + (shc.rowsBy.coast || '');
+    rows = (liveRows ? asSec(SEC_WORDS.shipsNow) + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '') + (shc.rowsBy.coast || '');
   } else if (tab === 'navtex') {
     rows = shc.by(['stations', 'weather', 'warnings']);
   } else if (tab === 'navaids') {
     // ★ stage 8 the VOR map's list (the FIX's words first), keyed as its map items
     rows = vmOn ? vorMapRows(vmR).replace(/data-key="/g, 'data-key="vor:')
-      : (ndbOn && ndbView ? asSec('NDB — BEACONS HEARD') + ndbView.rowsHtml() : '')   // ★★★ beta97 the beacons are rows of the ONE LIST
-        + (ndbHN && on('ndb') ? asSec('NDB BEACONS — HEARD BY THIS SERVER') + listCutHtml(ndbHeardRows(ndbHR, rx, nowStored), 'NDB beacons') : '')   // ★★ V12 12-12
-        + (on('vor') && vmSt.length ? asSec('VOR STATIONS — REMEMBERED') + listCutHtml(storedVorRows(vmSt, nowStored, rx), 'VOR stations') : '');
+      : (ndbOn && ndbView ? asSec(SEC_WORDS.ndbLive) + ndbView.rowsHtml() : '')   // ★★★ beta97 the beacons are rows of the ONE LIST
+        + (ndbHN && on('ndb') ? asSec(SEC_WORDS.ndbHeard) + listCutHtml(ndbHeardRows(ndbHR, rx, nowStored), 'NDB beacons') : '')   // ★★ V12 12-12
+        + (on('vor') && vmSt.length ? asSec(SEC_WORDS.vorMem) + listCutHtml(storedVorRows(vmSt, nowStored, rx), 'VOR stations') : '');
   } else if (tab === 'sondes') {
     rows = sdOn ? sondeRows(sdR).replace(/data-key="/g, 'data-key="sd:')
       : on('sondes') ? listCutHtml(storedSondeRows(sdSt, nowStored, rx), 'sondes') : '';

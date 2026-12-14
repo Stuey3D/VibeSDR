@@ -237,6 +237,8 @@ interface MapOverlayProps {
           profile?: string;
           /** ★★★ beta96 THE AIR & SEA MAP (liveMaps.ts): the title and the exit key, computed from the current mode */
           title?: string; exitLabel?: string;
+          /** ★★★ 12-14 the ✕'s words where the kind's own would be wrong (DV ID's map on the 'dsc' page) */
+          exitWords?: string;
           /** ★★ beta96 whose camera: the ADS-B layer's (aviation live) or the shared auto fit's (ships, NAVTEX live) */
           camera?: 'aircraft' | 'track';
           /** ★★★ beta97 the live mode (liveMaps LiveMode) — FIT TO's default layer (mapChrome fitMainOf) */
@@ -244,6 +246,8 @@ interface MapOverlayProps {
           /** ★★ beta96 the list's tabs, the AIRCRAFT sort, the MESSAGES filter (TrackLiveList) */
           tabs?: Array<{ id: string; label: string; n: number }>; tab?: string; onTab?: (id: string) => void;
           sort?: string | null; onSort?: (s: string) => void; filter?: string; onFilterClear?: () => void;
+          /** ★★★ 12-14 ONE AIRCRAFT LIST with ADS-B live: the keys in order, the live rows (adsb:<hex>) among the rest (MapChrome ListIn.order) */
+          order?: string[];
           /** ★★★ 11-30 THE PAGES (MapChrome ListIn): what the rows are ("aircraft"), the true count, the chip's count, the
            *  list's context (tab · sort · filter), more past the end (MESSAGES' older pages: the last page asks — onBeyond) */
           noun?: string; total?: number; count?: number; ctx?: string; beyond?: boolean; onBeyond?: () => void; fetching?: string;
@@ -3767,7 +3771,7 @@ function MapCardsHost(p: {
   // ★★ V12 THE ONLY MODE: the ✕ closes the map and the mode carries on (CLOSE MAP), with the note in its words
   const exitLabel = p.only ? 'CLOSE MAP' : t.exitLabel ?? TRK_EXIT[p.kind] ?? 'CLOSE MAP';
   const exitWords = p.only ? `Close the map \u2014 ${p.only}, and the mode carries on`
-    : TRK_TITLE_WORDS[p.kind] ?? (/^EXIT /.test(exitLabel) ? `${exitLabel.replace(/^EXIT /, 'Exit ')} and give the receiver back` : 'Close the map');
+    : t.exitWords ?? TRK_TITLE_WORDS[p.kind] ?? (/^EXIT /.test(exitLabel) ? `${exitLabel.replace(/^EXIT /, 'Exit ')} and give the receiver back` : 'Close the map');
   const pick = (r: TrackRow) => {
     if (!r.noPos) { const to = t.onPick?.(r.key); p.onFocus(typeof to === 'string' && to ? to : r.key); return; }
     setNote('Not on the map — no position heard yet.');
@@ -3789,7 +3793,7 @@ function MapCardsHost(p: {
           : { label: exitLabel, words: exitWords, locked: p.exitLocked, onPress: p.onExit }}
         servers={p.cards?.servers ?? null}
         tune={tuneOn ? { rows: tuneRows?.rows ?? [], facts, onPick: tuneRows?.onPick ?? (() => {}), onRefused: tuneRows?.onRefused ?? (() => {}), gain, gainH, ask: tuneRows?.ask } : null}
-        layers={layerRows.length ? { rows: layerRows, toggled: t.toggled ?? {}, onToggle: (id, on) => t.onToggle?.(id, on), fam, note: [p.cards?.listNote ?? ''].filter(Boolean).join('') } : null}
+        layers={layerRows.length ? { rows: layerRows, toggled: t.toggled ?? {}, onToggle: (id, on) => t.onToggle?.(id, on), fam, note: p.cards?.layersNote ?? '' } : null}   /* ★★★ 12-14 LAYERS: the warnings in force (the list's facts are the LIST's) */
         /* ★ a STATS row finds its aircraft: the live ADS-B report's are the map's `adsb:` items */
         stats={p.cards?.stats ? { ...p.cards.stats, onPick: (k: string) => { p.cards?.stats?.onPick(k); p.onFocus(p.adsb && /^a:[0-9a-f]{6}$/.test(k) ? `adsb:${k.slice(2)}` : k); } } : null}
         map={{ ctl: p.ctl, onCtl: (k) => p.pageCall('__cardsCtl', k),
@@ -3798,17 +3802,17 @@ function MapCardsHost(p: {
                onRange: t.onRange ? (id) => { t.onRange?.(id); setTimeout(() => p.pageCall('__trkFit'), 400); } : undefined,
                sources: p.cards?.sources, onSource: p.cards?.onSource,
                keyOn, onKey: (on) => { setKeyOn(on); p.pageCall('__cardsKey', on); }, keyItems: p.legendItems, onKeyCheck: (i) => p.pageCall('__legCheck', i), credits: { on: p.creditsOn, onToggle: () => p.pageCall('__credits') },
-               extra: nb.head }}
+               extra: nb.head, far: p.cards?.far || undefined }}   /* ★★★ 12-14 the furthest aircraft */
         chat={p.shared ? { disabled: p.shared.chatDisabled, unread: p.shared.chatUnread, onOpen: p.shared.onChat } : null}
         rate={p.cards?.rate ?? []}
         health={p.cards?.health ?? null} time={p.cards?.time ?? null}
         shared={p.shared?.line.show ? { text: p.shared.line.text, dialLocked: p.shared.line.dialLocked, why: p.shared.line.why } : null}
         lockWhy={p.lockWhy} onLocked={p.onLocked}
-        list={{ rows: t.rows, extraRows: [...ab.rows, ...nb.rows], extraCount: ab.count + nb.count,
+        list={{ rows: t.rows, extraRows: [...ab.rows, ...nb.rows], extraCount: ab.count + nb.count, order: t.order,   /* ★★★ 12-14 one aircraft list */
                 empty: note || (p.adsb ? ab.empty : p.ndb ? nb.empty : t.empty), status: note || t.status,
                 tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear,
                 noun: t.noun, total: t.total != null ? t.total + ab.count + nb.count : undefined, count: t.count, more: t.more, ctx: t.ctx, beyond: t.beyond, onBeyond: t.onBeyond, fetching: t.fetching,
-                safety: t.safety, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
+                safety: t.safety, note: p.cards?.listNote || undefined, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
         wf={p.cards?.wf ?? null}
         scale={p.mpp > 0 ? { mpp: p.mpp, nm: p.kind === 'airsea' || p.kind === 'avdata' || p.kind === 'vormap' || p.kind === 'ais' || p.kind === 'navtex' || p.kind === 'dsc' } : null}
         onZoom={(d) => p.pageCall('__cardsZoom', d)}
