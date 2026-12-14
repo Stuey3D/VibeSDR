@@ -91,7 +91,7 @@ export function ingestAircraft(store: AcStore, items: readonly { key: string; _a
     // ★ the outline grows live (the position's own time, seen_pos up to an hour — b96-rangefeed); the same fix again is not offered
     if (live && !same && liveRangeFix(live.lr, s, fix, nowMs - Math.min(3600, age) * 1000, !!a.sparse || a.offsite === true, live.centre)) grew = true;
     const alt = a.alt_baro === 'ground' ? 0 : num(a.alt_baro);
-    L.maths.trailPush(s.tr, lat, lon, alt);
+    L.maths.trailPush(s.tr, lat, lon, alt, fix.t);   // ★★★ 12-14 the time: a fix no aircraft could have flown to waits (adsblayer trailPush)
     if (s.tr.length > trailPts) s.tr.splice(0, s.tr.length - trailPts);
   }
   for (const h of [...store.keys()]) if (!seen.has(h)) store.delete(h);

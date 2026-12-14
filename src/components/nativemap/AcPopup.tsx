@@ -95,10 +95,13 @@ export default function AcPopup(p: {
           </>
         )}
       </ScrollView>
-      <Pressable onPress={p.onFold} hitSlop={6} style={s.min} accessibilityRole="button" accessibilityLabel={p.folded ? 'Show the card' : 'Fold the card'}>
+      {/* ★★ 12-14 ON TOUCH-DOWN (Stuart: "minimise button isnt working on the card" — yet it did on another aircraft). The
+          card rides its aircraft, re-placed every frame; on a MOVING one it slid out from under the finger between down and
+          up and the press was cancelled. A still one (no track) worked. Both keys act on the touch itself. */}
+      <Pressable onPressIn={p.onFold} hitSlop={8} style={s.min} accessibilityRole="button" accessibilityLabel={p.folded ? 'Show the card' : 'Fold the card'}>
         <Text style={[s.key, { color: ink(0.5) }]}>{p.folded ? '+' : '–'}</Text>
       </Pressable>
-      <Pressable onPress={p.onClose} hitSlop={6} style={s.x} accessibilityRole="button" accessibilityLabel="Close">
+      <Pressable onPressIn={p.onClose} hitSlop={8} style={s.x} accessibilityRole="button" accessibilityLabel="Close">
         <Text style={[s.key, { color: ink(0.5) }]}>{'×'}</Text>
       </Pressable>
     </View>

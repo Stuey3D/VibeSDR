@@ -672,7 +672,29 @@
     return v != null ? v : null;
   }
   /** Add [lat, lon, alt] to a trail by the step rule; true if it was added. Halves itself at TRAIL_MAX. */
-  function trailPush(tr, lat, lon, alt) {
+  /* ★★★ 12-14 A FIX NO AIRCRAFT COULD HAVE FLOWN TO IS HELD BACK (Stuart, HFDL on the Air: IBE611's line ran to Cape Verde
+   *  and back, AT740X's Paris→Marrakech line doubled back to Nantes — "very implausible ones"). A point needing more than
+   *  TRAIL_MAX_KT from the last one (by the reports' own times, never less than a minute apart) waits; the NEXT fix decides —
+   *  near it (a real jump: both drawn) or not (a bad position: dropped). Kept on the trail array itself, so the points keep
+   *  their shape. tMs absent = no check (as before). */
+  const TRAIL_MAX_KT = 1000;
+  function trailReach(dtMs) { return 25 + TRAIL_MAX_KT * Math.max(60000, Math.abs(dtMs)) / 3600000; }
+  function trailPush(tr, lat, lon, alt, tMs) {
+    if (typeof tMs === 'number' && Number.isFinite(tMs) && tr.length) {
+      const l0 = tr[tr.length - 1], pend = tr._pend;
+      if (typeof tr._t === 'number' && distNm(l0[0], l0[1], lat, lon) > trailReach(tMs - tr._t)) {
+        if (!pend || distNm(pend[0], pend[1], lat, lon) < TRAIL_STEP_NM || distNm(pend[0], pend[1], lat, lon) > trailReach(tMs - pend[3])) {
+          tr._pend = [lat, lon, alt, tMs];
+          return false;
+        }
+        tr._pend = null; tr._t = pend[3];
+        trailPushRaw(tr, pend[0], pend[1], pend[2]);
+      } else tr._pend = null;
+    }
+    if (typeof tMs === 'number' && Number.isFinite(tMs)) tr._t = tMs;
+    return trailPushRaw(tr, lat, lon, alt);
+  }
+  function trailPushRaw(tr, lat, lon, alt) {
     const l = tr.length ? tr[tr.length - 1] : null;
     if (l && distNm(l[0], l[1], lat, lon) < TRAIL_STEP_NM && !(alt != null && l[2] != null && Math.abs(alt - l[2]) >= TRAIL_STEP_FT)) return false;
     if (tr.length >= TRAIL_MAX) { let w = 0; for (let k = 0; k < tr.length; k += 2) tr[w++] = tr[k]; tr.length = w; }
@@ -2175,7 +2197,7 @@
          *  offered, and never the first of a pair (as a datalink fix). */
         if (liveRangeFix(s, fix, !!raw.sparse || raw.offsite === true, t - Math.max(0, Math.min(3600, num(raw.seen_pos) || 0)) * 1000)) rangeGrew = true;
         if (!s.tr) s.tr = [];
-        if (trailPush(s.tr, lat, lon, trailAlt(raw)) && hex === trail.hex) trail.dirty = true;
+        if (trailPush(s.tr, lat, lon, trailAlt(raw), t - Math.max(0, num(raw.seen_pos) || 0) * 1000) && hex === trail.hex) trail.dirty = true;
         if (!s.disp) {
           s.fix = fix; s.disp = deadReckon(fix, t); s.corr = null; s.hdg = fix.track != null ? fix.track : fix.face;
           s.shownAt = t;
