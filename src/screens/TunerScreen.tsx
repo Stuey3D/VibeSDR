@@ -2742,6 +2742,7 @@ export default function TunerScreen({ route, navigation }: Props) {
                 <TouchableOpacity key={id} disabled={locked} onPress={run} accessibilityRole="button" accessibilityLabel={a11y}
                   accessibilityState={{ selected: on, disabled: locked }} accessibilityHint={locked ? 'Owner only' : undefined}
                   style={[styles.antBtn, on && styles.antBtnOn, locked && { opacity: 0.45 },
+                          /* nav-registered: demodNav(id) — the sheet's pad / keyboard highlight (demodActions) */
                           demodNav(id) && { borderColor: focusC.ring, borderWidth: 2 }]}>
                   <Text style={[styles.antBtnTxt, on && styles.antBtnTxtOn]} numberOfLines={1}>{label}</Text>
                 </TouchableOpacity>

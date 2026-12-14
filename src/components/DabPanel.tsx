@@ -599,6 +599,11 @@ export interface DabPanelProps {
    *  lock-screen skip, all in SDRScreen. A prop nothing reads is the "written and never read"
    *  trap this repo keeps finding — so it is gone rather than left for later. */
   onService: (sid: number) => void;
+  /** ★★ 12-14 the radio's gain loop (the web's hwAgcOn / hwGainChangedAt): whether an AGC is running and the gain it
+   *  reports now (tenths of dB). The "Tuning in" line waits for it to settle (2 s unmoved) and says so, and a pick is
+   *  only re-sent once it has. Absent = no AGC known: settled. */
+  gainAuto?: boolean;
+  gainTenthDb?: number;
   /** The logo of the service that is PLAYING, as it resolves — for the OS Now Playing card. */
   onActiveLogo?: (uri: string | null) => void;
   /** Date.now() of the last audio packet the app received, read on demand — for the "tuning in"
@@ -732,11 +737,22 @@ export default function DabPanel(p: DabPanelProps) {
    *  ★ `last` is deliberately NOT reset, matching the browser: clearing it would make the next
    *    report a first sighting with no rise to detect, costing a whole second before the run can
    *    even begin. */
+  /* ★★ 12-14 A PICK THAT NEVER STARTED (the web's fae969beb, Stuart 12-12: Asian Network "sat waiting for audio to start
+   *  for 20 seconds before I clicked it again and it started straight away"; the server sent 16 s of silence on a clean
+   *  lock). The decoder has produced nothing 6 s after a pick with the gain settled: the same pick is sent again, ONCE —
+   *  what the second tap did. Not while the gain settles (a weak or new multiplex), never more than once per tap.
+   *  Client-only: the server's DAB path is untouched (the RTL DAB path rule). */
+  const repick = useRef({ sid: 0, n: 0 });
   const pick = (sid: number) => {
     pcm.current.runStart = 0; pcm.current.roseAt = 0;
+    repick.current = { sid, n: 0 };
     setPickedAt(Date.now());
     p.onService(sid);
   };
+  /** The gain has settled: no AGC, or the reported gain has not moved for 2 s (the web's gainSettled). */
+  const gainMoved = useRef({ v: NaN, at: 0 });
+  if (p.gainTenthDb !== undefined && p.gainTenthDb !== gainMoved.current.v) gainMoved.current = { v: p.gainTenthDb, at: Date.now() };
+  const gainSettled = !p.gainAuto || Date.now() - gainMoved.current.at > 2000;
   // ★ TWO THINGS, BOTH TRUE, mirror of the web client: (1) the DECODER's PCM counter has been
   //   climbing for a second (the digital flow — "like the advanced analysis", Stuart), and (2) a
   //   sustained second of audio packets whose run began after the press. A start-up flash then
@@ -777,13 +793,21 @@ export default function DabPanel(p: DabPanelProps) {
    *     run, in both, with this dependency. */
   const runStart = p.audioRunStartAt?.() ?? 0, lastPkt = p.lastAudioAt?.() ?? 0;
   const audioClean = lastPkt > 0 && lastPkt - runStart >= 1000 && Date.now() - lastPkt < 1500;
-  const heardSincePick = pickedAt > 0 && decoderFlowing && audioClean;
-  if (heardSincePick && pickedAt > 0) setTimeout(() => setPickedAt(0), 0);
+  const heardSincePick = pickedAt > 0 && gainSettled && decoderFlowing && audioClean;
+  if (heardSincePick && pickedAt > 0) { repick.current.sid = 0; setTimeout(() => setPickedAt(0), 0); }
   const waitingSecs = (!!d && d.locked && !!d.sid && pickedAt > 0 && !heardSincePick)
     ? Math.floor((Date.now() - pickedAt) / 1000) : -1;
   // ★ In the STATION'S live-text line (the marquee), not a notice above the list — the header and
   //   a notice are both too squashed on a phone; the radio text comes back when the audio does.
-  const why = !decoderFlowing ? 'waiting for the decoder to run clean' : 'waiting for the audio to run clean';
+  const why = !gainSettled ? 'waiting for the gain to settle'
+            : !decoderFlowing ? 'waiting for the decoder to run clean' : 'waiting for the audio to run clean';
+  const wantRepick = waitingSecs >= 6 && repick.current.sid > 0 && repick.current.n === 0 && gainSettled && !decoderFlowing;
+  useEffect(() => {
+    if (!wantRepick) return;
+    repick.current.n = 1;
+    console.info(`[DAB] no audio 6 s after picking ${repick.current.sid.toString(16)} — asking again`);
+    p.onService(repick.current.sid);
+  });   // eslint-disable-line react-hooks/exhaustive-deps
   const waitingText = waitingSecs < 0 ? '' : waitingSecs < 30
     ? `Tuning in — ${why}… ${waitingSecs}s`
     : `Still tuning in (${waitingSecs}s) — ${why}; a weak multiplex can take a while and the decoder has not given up`;

@@ -1396,6 +1396,12 @@ export abstract class VibeServerWsClient {
   adminUnlock(nonce: string, token: string) {
     this._sendCtl({ type: 'admin_unlock', nonce, token });
   }
+  /** ★★ 12-14 LOCK (the web's adminLockNow): an admin_unlock that offers NO credentials. The server answers "not admin"
+   *  and demotes this session (setAdminNow false); offering none, it is never counted as a wrong guess. */
+  adminLock() {
+    this.adminOkNow = false;
+    this._sendCtl({ type: 'admin_unlock' });
+  }
 
   /** Airspy HF+ controls. Keys are optional — send only what changed.
    *  ★ AGC LAST, matching the server's own apply order: it owns the gain path, so applying it
@@ -3148,7 +3154,10 @@ export abstract class VibeServerWsClient {
       this.adminOkNow = msg.ok === true;
       this.callbacks.onAdminState?.({
         set: this.adminSet, ok: msg.ok === true, refused: msg.refused === true,
-        superseded: msg.superseded === true });
+        superseded: msg.superseded === true,
+        // ★★ 12-14 the IDLE re-lock (local_sdr_shim.cpp: {"admin", ok:false, relocked:true, idleMin}) — the web's
+        //    onAdminRelocked (spectrum.ts): its own quiet notice, never "that password was not accepted"
+        relocked: msg.relocked === true, idleMin: Number(msg.idleMin) || 0 });
       return;
     }
     if (msg.type === 'rdsx') {

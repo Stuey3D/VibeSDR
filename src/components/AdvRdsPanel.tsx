@@ -132,6 +132,9 @@ export interface AdvRdsPanelProps {
   onTall: (v: boolean) => void;
   bottomOffset: number;
   onClose: () => void;
+  /** ★★ 12-14 AN AF IS A KEY: tap to tune to it, in WFM (the web's advRdsPanel .afLink — every AF is a broadcast FM
+   *  frequency). The screen applies its own ask-before-tuning gate. Absent = the AFs are text, as before. */
+  onTuneAf?: (hz: number) => void;
 }
 
 /** One label/value row. `conf` drives the RAW-mode confirmation colouring: in RAW a label is
@@ -241,6 +244,52 @@ const Row = React.memo(function Row({ label, value, colour, conf, raw, reserve }
       ) : (
         <Text style={[s.val, colour ? meaningText(C, colour) : null]}>{value}</Text>
       )}
+    </View>
+  );
+});
+
+/** ★★ 12-14 THE RADIOVIS PICTURE WITHOUT A GAP OR A FLAP — the web's advRdsPanel progRow (fae969beb, Stuart 12-12: "if a
+ *  station has radiovis reserve the space but if not then close the gap"). A NEW picture loads out of sight and takes the
+ *  old one's place only on its own onLoad (the space stays through the change); a picture that FAILS leaves whatever is
+ *  showing; no picture at all closes the space at once. */
+const PROG_PIC = { width: 200, height: 150, borderRadius: 6 } as const;
+function ProgPic({ uri }: { uri: string }) {
+  const [shown, setShown] = React.useState('');
+  const want = useRef(uri);
+  want.current = uri;
+  React.useEffect(() => { if (!uri) setShown(''); }, [uri]);
+  const pending = uri && uri !== shown ? uri : '';
+  if (!shown && !pending) return null;
+  return (
+    <View style={{ marginVertical: shown ? 4 : 0, alignSelf: 'flex-start' }}>
+      {!!shown && <Image source={{ uri: shown }} accessibilityLabel="Programme picture from RadioDNS"
+                         style={PROG_PIC} resizeMode="contain" />}
+      {!!pending && <Image key={pending} source={{ uri: pending }} accessible={false}
+                           style={[PROG_PIC, { position: 'absolute', left: 0, top: 0, opacity: 0 }]} resizeMode="contain"
+                           onLoad={() => { if (want.current === pending) setShown(pending); }}
+                           onError={() => { /* keep what is showing */ }} />}
+    </View>
+  );
+}
+
+/** ★★ 12-14 THE AF MHz ROW AS KEYS (the web's .afLink list): each AF taps to tune; a CONFIRMED one is ticked and full
+ *  strength, an unconfirmed one DIMMED (on a noisy station often a phantom made by block errors) but still tuneable —
+ *  it is exactly the one worth checking by ear. Grow-only height like Row, so the panel never jolts. */
+const AfRow = React.memo(function AfRow({ list, onTune }: { list: Array<[number, boolean]>; onTune: (hz: number) => void }) {
+  const { s, C } = useDecoderStyles(makeStyles);
+  return (
+    <View style={s.row}>
+      <Text style={[s.lbl, meaningText(C, C.rowLabel)]} numberOfLines={1}>AF MHz</Text>
+      <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {list.length ? list.map(([khz, ok]) => (
+          <TouchableOpacity key={khz} onPress={() => onTune(khz * 1000)} accessibilityRole="button"
+            accessibilityLabel={`Tune to ${(khz / 1000).toFixed(1)} megahertz${ok ? ', confirmed' : ', not confirmed'}`}
+            hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
+            style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, borderWidth: 1, borderColor: C.value, opacity: ok ? 1 : 0.5 }}>
+            <Text style={s.val}>{(khz / 1000).toFixed(1)}{ok ? ' \u2713' : ''}</Text>
+          </TouchableOpacity>
+        )) : <Text style={s.val}>{DASH}</Text>}
+      </View>
     </View>
   );
 });
@@ -1066,6 +1115,17 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
   //    later damaged copy must not un-confirm one already believed. Exactly the browser's rule.
   // ★ Falls back to the plain confirmed list when afAll is absent, which is what an older server
   //   sends.
+  /** ★★ 12-14 the same list as keys: [kHz, confirmed], de-duplicated with confirmation sticky (afTxt's rule); the plain
+   *  confirmed list from an older server counts as confirmed. */
+  const afKeys: Array<[number, boolean]> = (() => {
+    const all = x?.afAll ?? [];
+    if (all.length) {
+      const seen = new Map<number, boolean>();
+      for (const [khz, ok] of all) seen.set(khz, !!seen.get(khz) || !!ok);
+      return [...seen.entries()].sort((a, b) => a[0] - b[0]);
+    }
+    return [...new Set(afs)].sort((a, b) => a - b).map((k): [number, boolean] => [k, true]);
+  })();
   const afTxt = (() => {
     const all = x?.afAll ?? [];
     if (all.length) {
@@ -1184,8 +1244,7 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
           {/* ★★ 12-12 NOW · RADIODNS — the broadcaster's picture + text from the INTERNET (RadioVIS), relayed by the server.
               Always there (rows never come and go); "—" when nothing, or when it only repeats the RadioText / RT+. */}
           <Row raw={raw} label="Now · RadioDNS" value={p.progText && progTextShown(p.progText, p.rt ?? '', nowPlaying) ? p.progText : DASH} />
-          {progUri ? <Image source={{ uri: progUri }} accessibilityLabel="Programme picture from RadioDNS"
-                            style={{ width: 200, height: 150, borderRadius: 6, marginVertical: 4, alignSelf: 'flex-start' }} resizeMode="contain" /> : null}
+          <ProgPic uri={progUri} />
           <Row raw={raw} label="PTYN"        value={x?.ptyn || DASH} />
           <Row raw={raw} label="Language"    value={x?.lang ? (LANGS[x.lang] ?? `code ${x.lang}`) : DASH} />
           <Row raw={raw} label="PIN"         value={pinTxt} />
@@ -1215,7 +1274,9 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
               nothing ever fills them, so they show a permanent dash. The data is already on
               the wire (af[] and afseen), so they are populated properly here. */}
           <Row raw={raw} label="AF score"    value={afScoreTxt} />
-          <Row raw={raw} label="AF MHz"      value={afTxt} />
+          {p.onTuneAf
+            ? <AfRow list={afKeys} onTune={p.onTuneAf} />
+            : <Row raw={raw} label="AF MHz"      value={afTxt} />}
           <Row raw={raw} label="Group share" value={groupShareTxt} />
 
   </>);

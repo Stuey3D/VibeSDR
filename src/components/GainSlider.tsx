@@ -80,6 +80,12 @@ export interface GainSliderProps {
   modeButtons?: boolean;
   /** The colours (see GAIN_SLIDER_GOLD / gainSliderInk). Omitted = today's gold, as Lite needs. */
   ink?: GainSliderInk;
+  /** ★★ 12-14 the note under the keys for a radio whose VibeAGC is NOT the RTL tuner loop (the RX888: the attenuator and
+   *  the amplifier) — [AGC on, manual]. Omitted = the RTL wording, unchanged. */
+  agcNote?: [string, string];
+  /** ★★ 12-14 while the AGC runs, the loop's own figure in place of "VibeAGC" (the web's "23.1 dB · AGC"); the slider
+   *  follows gainTenthDb, read-only. Omitted = "VibeAGC", as before. */
+  autoReadout?: string;
 }
 
 function nearestIndex(gains: number[], tenthDb: number): number {
@@ -92,7 +98,7 @@ function nearestIndex(gains: number[], tenthDb: number): number {
 }
 
 export default function GainSlider({ gains, gainTenthDb, auto, onAuto, onGain, label = 'RF GAIN',
-                                    vibeAgc = true, modeButtons = true, ink = GAIN_SLIDER_GOLD }: GainSliderProps) {
+                                    vibeAgc = true, modeButtons = true, ink = GAIN_SLIDER_GOLD, agcNote, autoReadout }: GainSliderProps) {
   const styles = gainStyles(ink);
   const C = ink;
   const haveGains = gains.length > 0;
@@ -134,13 +140,15 @@ export default function GainSlider({ gains, gainTenthDb, auto, onAuto, onGain, l
           thumbTintColor={auto && modeButtons ? C.dim : C.thumb}
         />
         <Text style={styles.val}>
-          {auto && modeButtons ? 'VibeAGC' : haveGains ? `${(gains[idx] / 10).toFixed(1)} dB` : '—'}
+          {auto && modeButtons ? (autoReadout ?? 'VibeAGC') : haveGains ? `${(gains[idx] / 10).toFixed(1)} dB` : '—'}
         </Text>
       </View>
       {/* ★★ SAY WHOSE AGC IT IS. Everything written about RTL-SDR AGC online is about the dongle's
              own loop, which is unreliable and broken on the v4 — so an unnamed "auto" reads as that
              one, and a listener skips a control that works. */}
-      {vibeAgc && modeButtons ? (
+      {vibeAgc && modeButtons && agcNote ? (
+        <Text style={styles.note}>{auto ? agcNote[0] : agcNote[1]}</Text>
+      ) : vibeAgc && modeButtons ? (
         <Text style={styles.note}>
           {auto
             ? "VibeAGC \u2014 VibeSDR's own AGC for RTL-SDR. It watches the ADC for overload and steps "

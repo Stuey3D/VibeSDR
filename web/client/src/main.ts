@@ -182,6 +182,7 @@ import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDri
 import { fineAltLabel, tunerFineStep, FINE_LABEL_MS, FINE_PULSE_HOLD_MS } from '../../../src/utils/fineBySpeed';   // ★★ FINE (the step button's label)
 import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
 import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
+import { rateMayDrop, rspAdcBits, pinnedRateText } from '../../../src/utils/rateLabels';   // ★★ 12-14 one copy with the app
 /** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
  *  when EXPORT / IMPORT is pressed (warmed on the press itself, so the click finds it in). */
 // ★★ 12-02 licence audit: MENU → ABOUT → OPEN-SOURCE LICENCES. The list and its ~190 KB of text are a chunk of their own
@@ -2618,8 +2619,10 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       //     tab last asked for, or, never asked, OFF (see segment()). Absent = an older server: left alone.
       if (typeof s.deemph === 'number')
         setSegmentTo('deemphSeg', 'tau', Math.round(s.deemph * 1e6), 'deemph');
-      if (typeof s.stereo === 'boolean')
+      if (typeof s.stereo === 'boolean') {
         setToggleTo('stereoBtn', s.stereo, 'stereo', (on) => on ? 'ST ON' : 'ST OFF');
+        syncWfmNoiseRows();
+      }
       if (typeof s.nfmVoice === 'boolean') {
         nfmVoiceKnown = true;   // ★ the row may now appear (in NFM) — see syncNfmVoiceRow
         /* ★★ THE REPORT MUST NOT OVERWRITE THE LISTENER'S CHOICE. A new session reports the
@@ -7548,7 +7551,19 @@ function syncDigitalAudio(): string {
   { const nn = document.getElementById('digiNoiseMode'); if (nn && digiMode) nn.textContent = digiMode; }
   if (digiMode) audio?.setWfmStereo(false);
   spec?.setDigitalAudio(!!digiMode);
+  syncWfmNoiseRows();
   return digiMode;
+}
+/** ★★★ 12-14 NO INERT NOISE ROWS ON BROADCAST FM (AGENTS.md: never offer a control whose every use is a no-op) — the
+ *  app's rule too (SDRScreen AudioSheet). On an SDR's WFM the audio menu's NOISE BLANKER (nbx) is never run: the pipeline
+ *  blanks WFM with the Broadcast FM row's NB (pipeline.cpp: nbOn_ on WFM, nbxOn_ on every other mode). And AUTO NOTCH
+ *  runs on MONO only there: the server's per-listener fx skip WFM stereo (local_sdr_shim.cpp "mono-only on WFM stereo"),
+ *  the page's own notch is mono-only too (clientNr.ts clientNrPlan) — so with ST ON nothing runs it. A TEF keeps both
+ *  rules of its own (tefUi.ts: no NB; its notch is the listener's). Classes on body: CSS hides the rows (index.html). */
+function syncWfmNoiseRows(): void {
+  const wfm = (spec?.mode ?? '') === 'wfm' && !dabOn && !tefActive();
+  document.body.classList.toggle('wfmAudio', wfm);
+  document.body.classList.toggle('wfmStereo', wfm && !!document.getElementById('stereoBtn')?.classList.contains('on'));
 }
 function updateStatus() {
   updateLink();
@@ -22244,6 +22259,7 @@ function buildMenu() {
     //   labelled buttons and one that could belong to any of them, or to the row (Stuart).
     $('stereoBtn').textContent = on ? 'ST ON' : 'ST OFF';
     spec!.setStereo(on);
+    syncWfmNoiseRows();   // ★★ 12-14 AUTO NOTCH comes back under forced mono
   }, 'stereo', true, /*pushOnInit=*/false);
   // ★★★ 12-09 the FM 'NR' (high-blend + high-cut, wspBtn) is gone — the NOISE REDUCTION slider runs G on FM stereo.
   // ★ IMS is its OWN switch. NR works on noise, IMS works on a neighbour, and measured they want
@@ -22973,14 +22989,10 @@ function populateHw() {
   if (rateLock && rateNotYours) {
     const v = rateLock.querySelector('.val');
     const shown = hwRates.length && cap !== Infinity ? cap : 0;
-    const ms = (hz: number) => `${(hz / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}`;
     /* ★ V12 RX888 (11-30, Stuart: "32.4msps i thought it was running 64"): it IS — the ADC takes 64.8 MS/s REAL, the
-     *  front end hands on 32.4 MS/s COMPLEX for the same 0–32.4 MHz; say both, not just the IQ rate. */
-    if (v) v.textContent = shown > 0
-      ? (ifMenuDriver === 'rx888'
-          ? `ADC ${ms(shown * 2)} MS/s → IQ ${ms(shown)} MS/s (0 – ${ms(shown)} MHz) — set by the server.`
-          : `${ms(shown)} MS/s — set by the server.`)
-      : 'Set by the server.';
+     *  front end hands on 32.4 MS/s COMPLEX for the same 0–32.4 MHz; say both, not just the IQ rate.
+     *  ★★ 12-14 the words live in src/utils/rateLabels.ts — one copy with the app's hardware panel. */
+    if (v) v.textContent = pinnedRateText(ifMenuDriver, shown);
   }
 
   if (hwRates.length) {
@@ -23005,7 +23017,9 @@ function populateHw() {
       // 2026-07-26). The server already omits what a given radio cannot sustain — 10 MS/s
       // is absent for an RSP for the same measured reason 3.2 is absent for a dongle — so
       // anything still on offer here is safe on THIS receiver.
-      const risky = radioCaps?.driver !== 'sdrplay' && rate > RTL_SAFE_RATE;
+      /* ★★ 12-14 THE DONGLE'S ONLY (Stuart's audit): `driver !== 'sdrplay'` marked every rate above 2.4 on an RX888, an HF+,
+       *  a HackRF, a USRP… "(may drop samples)" — rates those radios run all day. RTL (or an older driver-less server) only. */
+      const risky = rateMayDrop(radioCaps?.driver, rate);
       /* ★★★ AND ON AN RSP, WHAT THE RATE COSTS IN BITS. The converter trades resolution for
        *     bandwidth in hardware (RSP1A specs): 14-bit to 6.048 MS/s, 12-bit to 8.064, 10-bit
        *     to 9.216, 8-bit above. So picking 8 MS/s quietly gives up TWO BITS of dynamic range
@@ -23015,8 +23029,7 @@ function populateHw() {
        * ★ RSP only. On a dongle it would be a lie — an RTL is 8-bit at every rate — and the
        *   dongle's own caveat above is the one that matters there. Exactly the rule in AGENTS.md:
        *   branch on the driver or leave it out. */
-      const bits = radioCaps?.driver === 'sdrplay'
-        ? (rate <= 6048000 ? 14 : rate <= 8064000 ? 12 : rate <= 9216000 ? 10 : 8) : 0;
+      const bits = rspAdcBits(radioCaps?.driver, rate);
       o.textContent = (risky ? `${mhz} (may drop samples)`
                     : bits  ? `${mhz} — ${bits}-bit ADC`
                             : mhz) + (overCap ? ' · above the listener limit (admin)' : '');

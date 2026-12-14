@@ -3122,8 +3122,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ b101 the RX888's AGC STATUS line (the web's SDR HARDWARE row — utils/rx888Status.ts), RX888 only. */
   const [rx888Line, setRx888Line] = useState<{ text: string; amber: boolean } | null>(null);
   const rx888Mark = useRef<Rx888ClipMark>(null);
+  /** ★★ 12-14 the RX888 loop's gain while VibeAGC runs (VGA − ATT, tenths of dB — the web's rx888LiveGain); -1 = none. */
+  const [rx888AgcTenth, setRx888AgcTenth] = useState(-1);
   const rx888LineFrom = useCallback((rx: unknown) => {
-    if (!rx || typeof rx !== 'object') { setRx888Line(null); return; }
+    if (!rx || typeof rx !== 'object') { setRx888Line(null); setRx888AgcTenth(-1); return; }
+    { const r = rx as { agc?: unknown; att?: unknown; vga?: unknown };
+      const att = Number(r.att), vga = Number(r.vga);
+      setRx888AgcTenth((r.agc === true || r.agc === 1) && Number.isFinite(att) && Number.isFinite(vga) && vga >= -50
+        ? Math.round((vga - att) * 10) : -1); }
     const st = rx888StatusLine(rx, rx888Mark.current, Date.now());
     rx888Mark.current = st.mark;
     setRx888Line((p) => (p && p.text === st.text && p.amber === st.amber ? p : { text: st.text, amber: st.amber }));
@@ -5131,6 +5137,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const meterMapRef = useRef<SigBarMap>('level');
   useEffect(() => { visualGainRef.current = visualGain; }, [visualGain]);
   const [specPeakScale, setSpecPeakScale] = useState(10);
+  const [specFillPct, setSpecFillPct] = useState(85);   // ★★ 12-14 FILL OPACITY, the web's specAlpha (default 85 %)
   const [peakHold,      setPeakHold]      = useState(true);
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts — Stuart, 2026-10-30): Display settings' SIGNAL LABELS, ON by default,
    *  remembered with the rest of the display prefs on this device. */
@@ -5614,6 +5621,19 @@ export default function SDRScreen({ route, navigation }: Props) {
    *     made the hardware panel's password look inert — it worked, and changed nothing the owner
    *     could see. Every entry point now calls this, so they cannot drift apart again.
    */
+  /* ★★ 12-14 LOCK beside SERVER ADMIN / SETUP (the web's adminLockNow, Stuart 2026-11-12): drop admin for this session here
+   *  and on the server, and forget every credential this screen holds — the ticket and the pair — so nothing re-proves it
+   *  behind the owner's back on the next reconnect. The server needs nothing new: a credential-less admin_unlock. */
+  const onAdminLock = useCallback(() => {
+    adminLockingAt.current = Date.now();
+    adminAskedAt.current = 0;
+    adminAuthQRef.current = '';
+    setAdminAuthQ('');
+    setAdminOk(false);
+    setAdminRefused(false); setAdminFailReason(null);
+    (client.current as { adminLock?: () => void } | null)?.adminLock?.();
+    setAdminNote('Locked — the protected controls are locked again');
+  }, []);
   const onAdminUnlockPw = useCallback(async (pw: string) => {
     if (!pw) return;
     setAdminRefused(false);
@@ -5922,6 +5942,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           num('visualGain', setVisualGain);
           num('avgFrames', setAvgFrames);
           num('specPeakScale', setSpecPeakScale); num('wfBrightness', setWfBrightness);
+          num('specFillPct', setSpecFillPct);
           num('wfContrast', setWfContrast);       num('wfSharpness', setWfSharpness);
           num('autoContrast', setAutoContrast);   num('step', setStep);
           num('specRatioPortrait', setSpecRatioPortrait);
@@ -5950,7 +5971,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!prefsLoaded.current) return; // don't clobber the blob with defaults pre-load
     const json = JSON.stringify({
       dbMin, dbMax, colormap, specShow, specSmoothing, specFloor, visualGain,
-      specPeakScale, peakHold, wfBrightness, wfContrast, wfSharpness,
+      specPeakScale, specFillPct, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
       specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels,
       wfBrightV: WF_BRIGHT_V,   // ★★ 12-02 this blob's wfBrightness is already in the new reading (utils/wfBright.ts)
@@ -5964,7 +5985,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     }, 500);
     return () => clearTimeout(t);
   }, [dbMin, dbMax, colormap, specShow, specSmoothing, specFloor, visualGain,
-      specPeakScale, peakHold, wfBrightness, wfContrast, wfSharpness,
+      specPeakScale, specFillPct, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
       specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels, baseUrl]);
 
@@ -5976,7 +5997,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     prefsTarget.current = 'global';
     setDbMin(-120); setDbMax(-20); setColormap('Jet');
     setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
-    setSpecPeakScale(10); setPeakHold(true); setKnownLabels(true);
+    setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true);
     setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
     setAutoContrast(5); setSpatialSmooth(true); setWfCoarse('auto');
     setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3); setSignalMode('snr'); setStep(1000);
@@ -7016,6 +7037,8 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  what made every earlier demotion read as the server ignoring the password). Clears itself —
    *  there is nothing here to acknowledge. */
   const [adminNote, setAdminNote] = useState('');
+  /** ★★ 12-14 when LOCK was pressed: the server's "not admin" answer to it is the lock asked for, never a refusal. */
+  const adminLockingAt = useRef(0);
   useEffect(() => {
     if (!adminNote) return;
     const t = setTimeout(() => setAdminNote(''), 9000);
@@ -10579,7 +10602,18 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★★ A REFUSAL IS A WRONG PASSWORD ONLY IF A PASSWORD WAS JUST TRIED (2026-11-13: "That password was not accepted"
          *  with no password entered). The server sends the same {admin, refused} when it turns down a locked CONTROL — so
          *  unless this app asked in the last 10 s, it is the control's refusal: the panel says "That control is locked …". */
-        if (st.refused) {
+        /* ★★ 12-14 THE IDLE RE-LOCK (the web's showAdminRelocked): the server locked an owner who left it untouched. Not a
+         *  refusal — its own notice — and the credential goes, so a reconnect does not quietly re-prove it. */
+        if (st.relocked) {
+          adminAuthQRef.current = '';
+          setAdminAuthQ('');
+          setAdminRefused(false); setAdminFailReason(null); adminAskedAt.current = 0;
+          const mins = st.idleMin && st.idleMin > 0 ? `${st.idleMin} minutes` : 'a while';
+          setAdminNote(`Admin controls locked after ${mins} idle \u2014 unlock again in the settings cog \u2192 VIBESERVER`);
+          return;
+        }
+        if (st.refused && Date.now() - adminLockingAt.current < 5000) { /* LOCK's own answer — not a refusal */ }
+        else if (st.refused) {
           const asked = !!adminAskedAt.current && Date.now() - adminAskedAt.current < 10000;
           setAdminRefused(true); setAdminFailReason(asked ? 'wrong' : null); adminAskedAt.current = 0;
         }
@@ -17473,7 +17507,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ b101 12-05 ADAPTIVE NR (the button beside the NR slider, only where hwinfo has nrAuto) + AUTO NOTCH named (audit).
       // ★★ b101 12-04 ELECTRIC NOTCH (a new AudioSheet row under AUTO NOTCH, VibeServer only): named here; the whole
       //    sentence re-read against AudioSheet (recorder, squelch, NR / NB / auto notch, binaural rows) — unchanged.
-      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q. On DAB, DRM, FreeDV and the other digital modes the noise controls step aside: their audio arrives finished, so noise reduction and the notches are held off and come back as you left them when you leave.',
+      body: 'This is the audio menu. In here you will find all the audio and signal clean-up controls, including the recorder, squelch, every noise reduction option and AUTO NOTCH \u2014 on a VibeServer, Adaptive NR (it eases off on strong signals) and Electric Notch for mains hum too. For headphones there is Binaural Tuning too and, on a VibeServer in the modes it offers them, Binaural AM and Binaural I/Q. On DAB, DRM, FreeDV and the other digital modes the noise controls step aside: their audio arrives finished, so noise reduction and the notches are held off and come back as you left them when you leave. On a VibeServer\u2019s broadcast FM the noise blanker is the NB in the broadcast FM row, and AUTO NOTCH is there only with stereo off: it works on mono audio.',
+      // ★★ 12-14 the WFM rule (AudioSheet onNbx / onNotch gated on status.mode 'wfm' + hwStereo) — said here
       target: tourRef('audioBtn') },
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
@@ -17879,6 +17914,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <LocalHardwarePanel
           isSpy={isSpy}
           rx888Status={radioCaps?.driver === 'rx888' ? rx888Line : null}
+          rx888AgcTenthDb={radioCaps?.driver === 'rx888' ? rx888AgcTenth : -1}
           onRx888History={radioCaps?.driver === 'rx888' && vibeRx888HistUrl ? () => { setHwOpen(false); onAdminLink(vibeRx888HistUrl, 'Server admin'); } : undefined}
           bench={localBench}
           // ★ The ONE gate for the whole feature — see canConvert. A VibeServer reaches this
@@ -18437,6 +18473,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         avgFrames={icom ? 0 : avgFrames}
         specFloor={specFloor}
         specPeakScale={specPeakScale}
+        specFillPct={specFillPct}
         peakHold={peakHold}
         spatialSmooth={icom ? false : spatialSmooth}
         smoothTune={smoothTune}
@@ -19475,6 +19512,9 @@ export default function SDRScreen({ route, navigation }: Props) {
           // ★ Above the VTS bar, like every other box anchored here (see the note at line ~8381).
           bottomOffset={halfSide ? bottomInset + 8 : pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
           onClose={() => setAdvRdsOpen(false)}
+          /* ★★ 12-14 an AF taps to tune, in WFM (the web's .afLink) — through the screen's ask-before-tuning gate and the
+           *  bookmark road (onSearchTune: the band's step, the client's own lock backstop) */
+          onTuneAf={(hz) => { if (askGate()) return; onSearchTune(hz, 'wfm'); }}
         />
         </PanelBoundary>
       )}
@@ -19494,6 +19534,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           agcAt={dabAgc?.at ?? 0}
           blockIndex={dabBlock}
           onService={(sid) => client.current?.dabService?.(sid)}
+          gainAuto={hwAutoGain} gainTenthDb={hwGainLive}
           onSignalPane={onDabSignalPane}
           onActiveLogo={setDabActiveLogo}
           lastAudioAt={() => lastAudioAtRef.current}
@@ -19906,7 +19947,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           setDbMin(-120); setDbMax(-20); setColormap('Jet');
           setStep(1000);
           setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
-          setSpecPeakScale(10); setPeakHold(true); setKnownLabels(true);
+          setSpecPeakScale(10); setSpecFillPct(85); setPeakHold(true); setKnownLabels(true);
           setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
           setAutoContrast(5); setSpatialSmooth(true);
           setWfCoarse('auto'); setFrameRate('20fps'); setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3);
@@ -19951,6 +19992,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         specFloor={specFloor}           onSpecFloor={setSpecFloor}
         visualGain={visualGain}         onVisualGain={setVisualGain}
         specPeakScale={specPeakScale}   onSpecPeakScale={setSpecPeakScale}
+        specFillPct={specFillPct}       onSpecFillPct={setSpecFillPct}
         peakHold={peakHold}             onPeakHold={setPeakHold}
         knownLabels={knownLabels}       onKnownLabels={setKnownLabels}
         frameRate={frameRate}           onFrameRate={onFrameRate}
@@ -20003,7 +20045,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         adminOk={adminOk}
         adminRefused={adminRefused}
         adminFailReason={adminFailReason}
-        onAdminUnlock={onAdminUnlockPw}
+        onAdminUnlock={onAdminUnlockPw}  onAdminLock={onAdminLock}
         serverLabel={serverLabel}
         onOwrxSquelch={(db) => { owrxSquelchRef.current = db; client.current?.setSquelch?.(db); }}
         onOwrxNr={(th) => client.current?.setNr?.(th)}
@@ -20632,7 +20674,11 @@ export default function SDRScreen({ route, navigation }: Props) {
         fmSquelch={fmSquelch}            onFmSquelch={onFmSquelch}
         isFmMode={status.mode === 'fm' || status.mode === 'nfm'}
         notchOn={hetNotchMode ? hetNotch : (isLocal ? hwNotch : netNotch)}
-        onNotch={hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch)}
+        /* ★★★ 12-14 NOT ON BROADCAST FM STEREO (AGENTS.md: no control whose every use is a no-op) — on WFM the server's
+         *  notch runs on MONO only (local_sdr_shim.cpp "mono-only on WFM stereo") and so does this device's (clientNrMode
+         *  clientShouldRunNotch); with stereo on nothing runs it. Forced mono brings it back. The web's syncWfmNoiseRows. */
+        onNotch={isLocal && status.mode === 'wfm' && hwStereo ? undefined
+          : hetNotchMode ? onHetNotch : (isLocal ? askWrap(onLocalNotch) : onNetNotch)}
         electricNotch={mainsKnown && (isAmFamily(status.mode) || status.mode === 'usb' || status.mode === 'lsb') /* ★★ b101 only where the server applies it (AGENTS.md) */ ? { on: mainsOn, hz: mainsHz, onToggle: onMainsNotch, onHz: onMainsHz } : undefined}   /* ★★ b101 */
         /* ★ V12 binaural tuning — offered only where an offset source exists: never DAB (or any whole-profile
              mode). (FM-DX is not this screen — it has no spectrum to read, and no row.) */
@@ -20641,6 +20687,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onBinaural={binauralModeOk(status.mode) && !dabOn && !icom ? onBinauralTuningPress : undefined}   /* ★ no IQ, no offset source */
         /* ★★ V12 VFO A/B's STEREO switch — beside binaural; only where the server offers VFO A/B. */
         vfoStereo={vfoStereo}
+        vfoMonoOut={abOn && abInfo?.state?.monoOut === true}
         onVfoStereo={abOffered > 0 && !icom ? onVfoStereoPress : undefined}
         /* ★★ b101 BINAURAL AM / I/Q — only in a mode the server lists for this listener (hwinfo `binaural`); a server
              that never sends it draws neither row. Each press goes through onLrPress (who has the ears). */
@@ -20679,7 +20726,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         amSyncLine={amSyncReadout(amSyncState, status.mode)}
         fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
         fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
-        nbx={fmNbx}   onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) ? askWrap(onFmNbx) : undefined}
+        /* ★★★ 12-14 the audio menu's NOISE BLANKER is never run on WFM: the pipeline blanks broadcast FM with the Broadcast FM
+         *  row's NB (vibedsp pipeline.cpp — nbOn_ on WFM, nbxOn_ on every other mode), so it is not offered there */
+        nbx={fmNbx}   onNbx={vibeFmDsp && !icom && (nbxOffered || fmReach) && status.mode !== 'wfm' ? askWrap(onFmNbx) : undefined}
         nfmVoice={fmNfmVoice}
         onNfmVoice={nfmVoiceKnown && !icom && (status.mode === 'nfm' || status.mode === 'fm') ? askWrap(onFmNfmVoice) : undefined}
         rawAudio={rawAudio}
