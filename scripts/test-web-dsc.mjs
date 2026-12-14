@@ -185,7 +185,7 @@ try {
        'the routine position reply is its own pinned item (coloured routine), with MAP');
     ok(await until(`!!document.querySelector('#galList .galDsc #galDscMap')`, 8000), 'the gallery\'s DSC view has the SHIPPING MAP row, with MAP');
     const words = await ev(`document.querySelector('#galList .galDsc')?.textContent || ''`);
-    ok(/SHIPPING MAP · DSC calls with a position: 2 · 1 distress/.test(words), `…its words: ${words.slice(0, 90)}`);
+    ok(/AVIATION & MARITIME MAP · DSC calls with a position: 2 · 1 distress/.test(words), `…its words: ${words.slice(0, 90)}`);
     const sG = await shot('dsc-gallery-shipmap-row-desktop.png'); shots88.push(sG);
     // ★★★ b100 (Stuart 11-29, screen recording: an empty map) — DSC, ships and the sea areas were switched OFF on the map's
     //     chips above; the DSC card's MAP must still show the DSC calls: their layer comes back on, the others stay as set

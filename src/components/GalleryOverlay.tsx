@@ -63,7 +63,7 @@ import { langName } from '../services/transcriber';
 // ★ the translate key's plan and run, shared with the NAVTEX map's cards (MapOverlay) — one implementation
 import { planGalleryTranslate, runGalleryTranslate, galleryTranslateBanner, type GalleryTrPlan } from '../services/galleryTranslatePlan';
 import { ismIsNodeCard, ismNodesParse, ismGalMerge, ismNodeCardBand, type IsmGalNode } from '../services/ism';
-import { navSanitise, type NavReport } from '../services/navtexMap';
+import { navSanitise, navGalSummary, NAV_GAL_WORDS, type NavReport } from '../services/navtexMap';
 import { dscGalSummary, dscPinsFromGallery, DSC_GAL_WORDS } from '../services/shippingMap';   // ★ beta88 the DSC row
 import { digiGalCard, digiGalQuery, digiGalItemWindow, DIGI_GAL_KINDS } from '../utils/digiMapShared';
 // ★ V12 METEOR LRPT's MAP OUTLINE (src/utils/lrptOutline.ts — the web page's rule; the switch is lrptOutlineLive.ts's)
@@ -427,6 +427,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
+  const navWords = useMemo(() => navGalSummary(navSum), [navSum]);
   useEffect(() => {
     if (!visible || !onNavtexMap || page !== 1 || (kind !== '' && kind !== 'navtex')) { setNavSum(null); return; }
     let live = true;
@@ -1247,7 +1248,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   )}
                   {!!dscSum && !!onShipMap && (
                     <TouchableOpacity onPress={() => onShipMap('dsc', '')} accessibilityRole="button"
-                                      accessibilityLabel={`${dscSum}. Show them on the shipping map`} style={s.row}>
+                                      accessibilityLabel={`${dscSum}. Show them on the aviation and maritime map`} style={s.row}>
                       <Text style={s.freq}>DSC</Text>
                       <View style={{ flex: 1 }}>
                         <Text style={s.name}>{dscSum}</Text>
@@ -1256,14 +1257,15 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <View style={[s.key, s.mapKey]}><Text style={s.keyText}>MAP</Text></View>
                     </TouchableOpacity>
                   )}
-                  {!!navSum && navSum.stations.length > 0 && !!onNavtexMap && (
+                  {!!navWords && !!onNavtexMap && (
                     <TouchableOpacity onPress={onNavtexMap} accessibilityRole="button"
-                                      accessibilityLabel={`NAVTEX stations received: ${navSum.stations.length} stations, ${navSum.messages} messages. Show them on the map`}
+                                      accessibilityLabel={`${navWords}. Show them on the aviation and maritime map`}
                                       style={s.row}>
                       <Text style={s.freq}>NAVTEX</Text>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.name}>{`SHIPPING MAP · NAVTEX stations received: ${navSum.stations.length} stations · ${navSum.messages} messages`}</Text>
-                        <Text style={s.dim}>Every NAVTEX message in this gallery, by the station that sent it</Text>
+                        {/* ★★ 12-14 the web's sentence (navtexMap.ts navGalSummary): sites, stations, messages, the furthest in NM */}
+                        <Text style={s.name}>{navWords}</Text>
+                        <Text style={s.dim}>{NAV_GAL_WORDS}</Text>
                       </View>
                       <View style={[s.key, s.mapKey]}><Text style={s.keyText}>MAP</Text></View>
                     </TouchableOpacity>
@@ -1303,13 +1305,13 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                         {it.k === 'navtex' && <View style={{ marginTop: 3, maxWidth: 200 }}><SnrTimeline snr={snrOfItem(it)} height={3} /></View>}
                       </View>
                       {!!onShipMap && it.k === 'dsc' && typeof it.plat === 'number' && typeof it.plon === 'number' && (
-                        <TouchableOpacity style={[s.key, s.mapKey]} accessibilityRole="button" accessibilityLabel={`Show this call's position on the shipping map: ${it.title}`}
+                        <TouchableOpacity style={[s.key, s.mapKey]} accessibilityRole="button" accessibilityLabel={`Show this call's position on the aviation and maritime map: ${it.title}`}
                                           onPress={() => onShipMap('dsc', `d:g:${it.f}`)}>
                           <Text style={s.keyText}>MAP</Text>
                         </TouchableOpacity>
                       )}
                       {!!onShipMap && it.k === 'ais' && (
-                        <TouchableOpacity style={[s.key, s.mapKey]} accessibilityRole="button" accessibilityLabel="Show the ships on the shipping map"
+                        <TouchableOpacity style={[s.key, s.mapKey]} accessibilityRole="button" accessibilityLabel="Show the ships on the aviation and maritime map"
                                           onPress={() => onShipMap('ships', '')}>
                           <Text style={s.keyText}>MAP</Text>
                         </TouchableOpacity>

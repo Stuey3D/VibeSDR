@@ -127,8 +127,8 @@ const gal88 = dscPinsFromGallery({ items: [
   { k: 'dsc', f: 'dsc-day.txt', t: T0 - 3600, title: 'DSC 8414.5 kHz · 20 Nov · 23 calls', lv: -1 },   // the day's log: no pin
 ] });
 eq('the positioned routine and safety calls are pins (the day\'s log is not)', gal88.map((p) => [p.key, p.level]), [['d:g:dsc-pos.txt', 0], ['d:g:dsc-saf.txt', 1]]);
-eq('…the row\'s words', dscGalSummary(gal88), 'SHIPPING MAP · DSC calls with a position: 2');
-eq('…with alerts counted', dscGalSummary([...gal88, { ...gal88[0], key: 'd:g:x', level: 3 }]), 'SHIPPING MAP · DSC calls with a position: 3 · 1 distress');
+eq('…the row\'s words', dscGalSummary(gal88), 'AVIATION & MARITIME MAP · DSC calls with a position: 2');
+eq('…with alerts counted', dscGalSummary([...gal88, { ...gal88[0], key: 'd:g:x', level: 3 }]), 'AVIATION & MARITIME MAP · DSC calls with a position: 3 · 1 distress');
 eq('no pinned DSC call in the gallery: no row (no dead control)', dscGalSummary(dscPinsFromGallery({ items: [{ k: 'dsc', f: 'd.txt', t: T0, title: 'DSC log', lv: -1 }] })), null);
 eq('…nor from the box\'s live calls alone (the row is the gallery\'s)', dscGalSummary([{ ...gal88[0], from: 'live' }]), null);
 yes('the routine pin is on the map within the day', dscInRange(gal88, T0 + 3600).some((p) => p.key === 'd:g:dsc-pos.txt'));

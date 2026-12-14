@@ -10,7 +10,7 @@ import { passRecordHide, passRecordSetup } from './passRecordDom';
 import { parseOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl, type Outline } from '../../../src/utils/lrptOutline';
 import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 import { ismIsNodeCard } from './ism';
-import { navSites, type NavStation } from '../../../src/services/navtexMap';
+import { navGalSummary, NAV_GAL_WORDS } from '../../../src/services/navtexMap';
 import { dscGalSummary, DSC_GAL_WORDS } from '../../../src/services/shippingMap';
 import { addModeIcon } from './modeIconDom';
 import { meshLogView, type MeshLogSource } from './meshLogDom';
@@ -890,12 +890,10 @@ async function renderGallery(page = galPage) {
         const row = document.createElement('div'); row.className = 'sres galNav'; row.tabIndex = 0; row.setAttribute('role', 'button');
         const f = document.createElement('span'); f.className = 'f'; f.textContent = 'NAVTEX';
         const n = document.createElement('span'); n.className = 'n';
-        const far = nr.stations.reduce((b, x) => (x.km !== undefined && x.km > (b?.km ?? 0) ? x : b), null as NavStation | null);
-        n.appendChild(document.createTextNode(`AVIATION & MARITIME MAP · NAVTEX stations received: ${navSites(nr).length} sites · ${nr.stations.length} stations · ${nr.messages} messages`
-          + (far ? ` · furthest ${far.name} ${Math.round(far.km! / 1.852).toLocaleString('en-GB')} NM` : '')));   // ★ beta95 NM on the shipping map
+        n.appendChild(document.createTextNode(navGalSummary(nr) || ''));   // ★★ 12-14 src/services/navtexMap.ts — the app says the same
         n.appendChild(document.createElement('br'));
         const src = document.createElement('span'); src.className = 'src';
-        src.textContent = 'Every NAVTEX message in this gallery, by the station that sent it — a listener’s decoder and background decoding';
+        src.textContent = NAV_GAL_WORDS;
         n.appendChild(src);
         const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
         mb.title = 'The NAVTEX stations received, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'NAVTEX stations received, on the aviation and maritime map');

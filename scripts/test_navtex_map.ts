@@ -1,7 +1,7 @@
 // test_navtex_map.ts — V12 the NAVTEX stations map's client rule (src/services/navtexMap.ts — the web client and the app
 // both draw from it): the sanitiser, co-sited letters as one site, the why list, the schedule slot, the app's pins.
 //   npx tsx scripts/test_navtex_map.ts
-import { navSanitise, navSites, navWhy, navName, navSlot, navLabel, navCard, navItems, navStatus, navRangeOf, navSince } from '../src/services/navtexMap';
+import { navSanitise, navSites, navWhy, navName, navSlot, navLabel, navCard, navItems, navStatus, navRangeOf, navSince, navGalSummary, NAV_GAL_WORDS } from '../src/services/navtexMap';
 import { navWarnSanitise, navWarnSummary, navWarnLabel, navWarnVisible, navWarnItems, navWarnCard, navWarnWhy, navWarnPoint, navBuilding, navMetListed, navMetRowWords,
          navMetSanitise, navFcLabel, navMetVisible, navMetItems, navMetCard, navLayersOf } from '../src/services/navtexWarn';
 import { NAV_GLYPHS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navHazardMarker, navMarkRowSvg } from '../src/services/navtexIcons';
@@ -43,6 +43,12 @@ eq('the card escapes what came off the air', /<script/.test(navCard({ ...sites[0
 const items = navItems(r);
 eq('the app\'s pins: one a site, and no line from the receiver (Stuart 11-27)', [items.length, items.some((i) => (i as any)._arc)], [3, false]);
 eq('the status', navStatus(r), '3 sites · 6 stations · 30 messages · furthest Niton 105 NM · 2 not placed');
+// ★★ 12-14 the gallery's NAVTEX row, one sentence for both clients (the map it opens is AVIATION & MARITIME)
+eq('the gallery row: sites, stations, messages, furthest in NM', navGalSummary(r), 'AVIATION & MARITIME MAP · NAVTEX stations received: 3 sites · 6 stations · 30 messages · furthest Niton 105 NM');
+eq('…no stations: no row', navGalSummary(navSanitise({ now: 1, messages: 0, stations: [] })), null);
+eq('…nor from nothing', navGalSummary(null), null);
+eq('…no km on any station: no furthest', navGalSummary(navSanitise({ now: 1, messages: 2, stations: [{ ...st('E', 'Niton', 50.583, -1.3, 518, 2), km: undefined }] })), 'AVIATION & MARITIME MAP · NAVTEX stations received: 1 sites · 1 stations · 2 messages');
+eq('the sub-line names both sources', /listener’s decoder and background decoding$/.test(NAV_GAL_WORDS), true);
 eq('ranges: ALL by default; since', [navRangeOf(null), navRangeOf('7d'), navSince('24h'), navSince('all')], ['all', '7d', 86400, 0]);
 // ── the warnings (navtexWarn.ts) ──
 const wr = navWarnSanitise({ now: 1793560000, total: 3, shown: 3, live: 4515, indexed: 1200, pending: 3315, warnings: [

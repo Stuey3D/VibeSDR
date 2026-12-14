@@ -189,13 +189,13 @@ export function dscPinsFromGallery(j: any): DscPin[] {
   return out;
 }
 /** ★★ beta88 THE GALLERY'S DSC ROW (Stuart, 2026-11-20: "i have no map button to view them from the gallery on the
- *  pi500"): on page 1 of ALL / DSC, a standing "SHIPPING MAP · DSC calls with a position" row with MAP — NAVTEX's row's
- *  shape. Drawn only when the gallery holds a pinned DSC call (no dead control); null = no row. */
+ *  pi500"): on page 1 of ALL / DSC, a standing "AVIATION & MARITIME MAP · DSC calls with a position" row with MAP —
+ *  NAVTEX's row's shape. ★ 12-14 the map it opens has been AVIATION & MARITIME since beta96 (the row said SHIPPING MAP). Drawn only when the gallery holds a pinned DSC call (no dead control); null = no row. */
 export function dscGalSummary(pins: DscPin[]): string | null {
   const g = pins.filter((p) => p.from === 'gallery');
   if (!g.length) return null;
   const d = g.filter((p) => p.level >= 3).length, u = g.filter((p) => p.level === 2).length;
-  return `SHIPPING MAP · DSC calls with a position: ${g.length}${d ? ` · ${d} distress` : ''}${u ? ` · ${u} urgency` : ''}`;
+  return `AVIATION & MARITIME MAP · DSC calls with a position: ${g.length}${d ? ` · ${d} distress` : ''}${u ? ` · ${u} urgency` : ''}`;
 }
 export const DSC_GAL_WORDS = 'Every DSC call in this gallery that sent a position — distress, urgency, safety and routine (HF position replies) — a listener’s decoder and background decoding';
 /** The SHIPPING MAP's DSC list with nothing in the time chosen (web and app). */

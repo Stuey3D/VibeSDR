@@ -102,6 +102,18 @@ export function navAgeOpacity(seen: number): number {
 // ── ★★ CO-SITED STATIONS ARE ONE SITE (Stuart's screenshot: Niton E/K/I/T, Oostende B/V/T, Cullercoats G/U drawn on top of
 //    each other). Every letter at one place — the same name within ~2 km — is ONE marker ("Niton · E K I T"), one card
 //    listing each letter with its band and counts, one line from the receiver. A "?" station stays on its own.
+/** ★★ 12-14 THE GALLERY'S NAVTEX ROW — one sentence for both clients (the web's galleryPanel, the app's GalleryOverlay):
+ *  "AVIATION & MARITIME MAP · NAVTEX stations received: N sites · N stations · N messages · furthest NAME n NM". The map
+ *  its MAP key opens is the AVIATION & MARITIME map (liveMaps.ts MAP_TITLE.airsea) — the shipping map joined it in beta96,
+ *  so the row says so (AGENTS.md: copy that says WHERE something is must be right). null = no row (no stations). */
+export function navGalSummary(r: NavReport | null): string | null {
+  if (!r || !r.stations.length) return null;
+  const far = r.stations.reduce((b, x) => (x.km !== undefined && x.km > (b?.km ?? 0) ? x : b), null as NavStation | null);
+  return `AVIATION & MARITIME MAP · NAVTEX stations received: ${navSites(r).length} sites · ${r.stations.length} stations · ${r.messages} messages`
+    + (far ? ` · furthest ${far.name} ${Math.round(far.km! / 1.852).toLocaleString('en-GB')} NM` : '');
+}
+/** The row's sub-line (both clients). */
+export const NAV_GAL_WORDS = 'Every NAVTEX message in this gallery, by the station that sent it — a listener’s decoder and background decoding';
 export interface NavSite {
   key: string; name: string; iso: string; country: string; lat: number; lon: number; km?: number;
   letters: NavStation[];            // ★ most messages first
