@@ -8598,6 +8598,14 @@ export default function SDRScreen({ route, navigation }: Props) {
       decoderClient.current?.startSpots(k, 'single', v);
     }
   }, [closeDecoder, stopSpots, startSpotFlush, abStartVfo]);
+  /** ★★ THE SPOTS MAP — ONE OPENER for the menu, the mode selector and the spots box's header MAP. The map plots the live
+   *  Digital Spots feed, so it starts the feed if it is off — ★ 12-14 NOT on a VibeServer: its AMATEUR map is the server's
+   *  station store (background decoding), as the web's (Stuart: "when I opened the map it opened the digital spots decoder
+   *  underneath it when it wasnt needed"); ★★ and never while ask-before-tuning or a scan holds the dial (a VIEW opens as is). */
+  const openSpotsMapView = useCallback(() => {
+    if (spotsKindRef.current !== 'digi' && !(client.current as any)?.isVibe && !askLocked(dialStateRef.current) && !scanLockRef.current) onSpotsToggle('digi');
+    setLocalMapOpen(true);
+  }, [onSpotsToggle]);
 
   // RTTY settings — applying requires a re-attach (server reads params at attach)
   const [rttySettings, setRttySettings] = useState<RttySettings>(() => ({ ...sessionChoice<RttySettings>('rtty', RTTY_PRESETS.auto) }));
@@ -18624,6 +18632,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★★★ SATELLITE owns the decoder it follows: its box is the view, so the decoder box stays shut for it */
           activeDecoder={(satOn && satDec && activeDecoder === satDecoderKey(satDec)) || satOnlyDecoder(activeDecoder) ? null : activeDecoder}   // ★★★ beta98 a satellite decoder never in this box
           onNavtexMap={!IS_APPLE_TV && navAvail ? () => { markInteract(); navFromGallery.current = false; setNavMapOpen(true); } : null}
+          onSpotsMap={() => { markInteract(); openSpotsMapView(); }}   /* ★ V12 the spots box's header MAP (the web's #sfMap) */
           onHfdlMap={() => { markInteract(); openHfdlMap(); }}   /* ★ V12 the box's MAP = the menu's HFDL MAP (openHfdlMap) */
           tunedHz={status.frequency}
           receiverPos={serverPos ?? recvLoc}
@@ -19888,14 +19897,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onDecToggle={onDecToggle}
         spotsKind={spotsKind}
         onSpotsToggle={onSpotsToggle}
-        onSpotsMap={() => {
-          setMenuOpen(false);
-          // The map plots the live Digital Spots feed — start it if it isn't on. ★ 12-14 NOT on a VibeServer: its
-          //   AMATEUR map is the server's station store (background decoding), as the web's — Stuart: "when I opened the
-          //   map it opened the digital spots decoder underneath it when it wasnt needed".
-          if (spotsKindRef.current !== 'digi' && !(client.current as any)?.isVibe) onSpotsToggle('digi');
-          setLocalMapOpen(true);
-        }}
+        onSpotsMap={() => { setMenuOpen(false); openSpotsMapView(); }}   /* ★ openSpotsMapView: one opener (it says why) */
         rttySettings={rttySettings}
         onRttySettings={onRttySettings}
         wefaxLpm={wefaxLpm}
@@ -20589,7 +20591,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           band: spotsBandCap ? { ok: spotsBandCap.ok, on: spotsBandOn, hint: spotsBandHint(spotsBandCap), onPress: onSpotsBand } : undefined,
           singleOn: spotsKind === 'digi' && !spotsBandOn,
           // ★★ a VIEW: held back by ask-before-tuning it opens the map as it is, never switching the spots on
-          onSpotsMap: () => { setModeSelOpen(false); if (spotsKindRef.current !== 'digi' && !(client.current as any)?.isVibe && !askLocked(dialStateRef.current) && !scanLockRef.current) onSpotsToggle('digi'); setLocalMapOpen(true); },   // ★ 12-14 a VibeServer's map needs no decoder (above)
+          onSpotsMap: () => { setModeSelOpen(false); openSpotsMapView(); },   // ★ 12-14 a VibeServer's map needs no decoder (above)
           // ★★ beta90 on a VibeServer the MAP is the DIGI MODES MAP (its station store + APRS) — shown with APRS alone too
           showCwStt: !isLocal && !isKiwi, showMap: isLocal || isKiwi, mapLabel: (client.current as any)?.isVibe ? 'AMATEUR' : undefined,
           sttActive: selDecoder === 'whisper' && activeDecoder === 'whisper',

@@ -58,6 +58,7 @@ import NcdxfView from './NcdxfView';   // ★ V12 NCDXF beacons
 import BalloonView, { type BalloonPic } from './BalloonView';   // ★ V12 balloons
 import type { BalloonReport } from '../services/balloons';
 import type { NcdxfReport } from '../services/ncdxf';
+import { gridToLatLon } from '../services/grid';
 import { SvgXml } from 'react-native-svg';
 import { navCardXml, NAV_SEARCHING, SARSAT_NOTE, vorStateText, type VorStatus } from '../services/navaids';   // ★ V12 VOR / ILS card, 406 MHz note
 import DscView, { dscHasPos, type DscBoxKey } from './DscView';
@@ -144,6 +145,9 @@ export interface DecoderPanelProps {
   /** ★ V12 HFDL: MAP in the box's header — the AVIATION MAP, HFDL first (the menu's HFDL MAP, the same opener; the web's
    *  #hfdlMapBtn). Without it, once that map was closed nothing in the box opened it again. Null = no key. */
   onHfdlMap?:    (() => void) | null;
+  /** ★ V12 digital spots / band skimmer: MAP in the header (the web's #sfMap) — the menu's spots-map opener. Drawn only
+   *  while a listed spot (filters applied) has a grid that places it: a map with nothing on it is a dead control. */
+  onSpotsMap?:   (() => void) | null;
   /** ★ V12: the RECEIVING server's position — with the dial, what names a NAVTEX station ("B · Oostende, Belgium 🇧🇪").
    *  null/absent → the letter only ("Station B"), as before. */
   receiverPos?:  { lat: number; lon: number } | null;
@@ -466,7 +470,7 @@ const pgStyles = StyleSheet.create({
 
 export default function DecoderPanel({
   activeDecoder, decoderText, pageRows, aircraft, decoderStatus, cleanupText = '', cleanupActive = false, decoding, notice, toneLine, muteNote, onUnmute,
-  bottomOffset, onClear, onClose, navtex, onNavtexMap, onHfdlMap = null,
+  bottomOffset, onClear, onClose, navtex, onNavtexMap, onHfdlMap = null, onSpotsMap = null,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
   spotsKind = null, spots = [], onTuneHz,
@@ -587,6 +591,10 @@ export default function DecoderPanel({
       (sfBand === 'ALL' || s.band === sfBand) &&
       (cutoff === 0 || s.time >= cutoff));
   }, [isSpotsMode, spots, spotsKind, sfMode, sfBand, sfAge, spotModes]);
+  // ★ the header's MAP (the web's syncSpotsMapKey): only while a listed spot has a grid the map can place
+  const hasSpotsMap = !!onSpotsMap;
+  const spotsMapKey = React.useMemo(() => isSpotsMode && spotsKind === 'digi' && hasSpotsMap
+    && visibleSpots.some((s) => !!s.grid && gridToLatLon(s.grid) != null), [isSpotsMode, spotsKind, hasSpotsMap, visibleSpots]);
   // ★ a filter for a mode this server no longer lists falls back to ALL (never a filter that hides everything)
   useEffect(() => { if (!sfModes.includes(sfMode)) setSfMode('ALL'); }, [sfModes, sfMode]);
 
@@ -1963,6 +1971,15 @@ export default function DecoderPanel({
               <DecoderKeyLabel active={sfAge > 0}>
                 {SF_AGES.find(a => a.minutes === sfAge)?.label ?? 'AGE'}
               </DecoderKeyLabel>
+            </HBtn>
+          )}
+
+          {/* ★★ V12 MAP, IN THE HEADER (Stuart, 2026-10-27: "the header needs a map button too") — the listed stations on
+              the spots map (the web's #sfMap, the menu's opener). Only while a listed spot has a grid that places it. */}
+          {spotsMapKey && (
+            <HBtn run hitSlop={6} accessibilityLabel="The decoded stations on the map"
+              onPress={(e: any) => { e?.stopPropagation(); onSpotsMap?.(); }}>
+              <DecoderKeyLabel>MAP</DecoderKeyLabel>
             </HBtn>
           )}
 
