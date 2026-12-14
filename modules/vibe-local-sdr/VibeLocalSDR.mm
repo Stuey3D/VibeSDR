@@ -197,6 +197,8 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(deviceClass) {
     @"totalMemoryBytes": @((double)pi.physicalMemory),
     @"model": model,
     @"isMac": @(isMac),
+    // ★★ the native AIR & SEA map's tier (src/mapkit/mapTier.ts)
+    @"cores": @((double)pi.activeProcessorCount),
   };
 }
 

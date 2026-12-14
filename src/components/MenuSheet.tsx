@@ -58,7 +58,7 @@ import { useFaceplateSettings, useSurfaceOpaque } from '../contexts/FaceplateCon
 import {
   androidGlass, CHASSIS_CHOICES, DISPLAY_CHOICES, METER_CHOICES, TRANSPARENCY_CHOICES, TRANSPARENCY_NOTE, CONTROLS, LED,
   MOTION_CHOICES, MOTION_NOTE, LIGHT_ANGLE_CHOICES, lightAngleRowShown, ICON_COLOURS, ICON_NOTE, ICON_NOTE_ANDROID, ART_ONLY_NOTE,
-  COLOUR_NAMES, TEXT_LOCKED_NOTE, textChoices, controlsDot, feelRows, solidOver, frameRateChoices, TEXTURE_CHOICES, TEXTURES_NOTE,
+  COLOUR_NAMES, TEXT_LOCKED_NOTE, textChoices, controlsDot, feelRows, solidOver, frameRateChoices, TEXTURE_CHOICES, TEXTURES_NOTE, NATIVE_MAPS_CHOICES, NATIVE_MAPS_NOTE,
   FRAME_RATE_NOTE,
   type PaneChoice, type Chassis, type SignalMeter, type FrameRate, type MotionEffects, type LightAngle,
 } from '../constants/faceplate';
@@ -73,6 +73,7 @@ import { TABLET_MIN_SIDE, useUiScale } from '../hooks/useUiScale';
 import { IS_TV } from '../utils/tv';
 import { usePortraitScheme, setPortraitScheme, type PortraitScheme } from '../services/portraitScheme';
 import type { Textures } from '../constants/assetDensity';
+import type { NativeMaps } from '../constants/faceplate';
 import { appAlert } from './AppAlert';
 import { autoVfoBColour, VFO_B_AUTO } from '../services/vfoAB';
 import { type WfSpeedSetting, DATA_LABEL, DATA_NOTE } from '../assets/wfSpeedCap';
@@ -1117,6 +1118,12 @@ function ControlCustomisationPane({
         <SelectorRow label="HIGH-RESOLUTION TEXTURES" choices={TEXTURE_CHOICES} value={fp.textures}
           onPick={(v: Textures) => set({ textures: v })}
           note={`${TEXTURES_NOTE}\nAuto · ${texturesAuto === 'high' ? 'High' : 'Standard'} on this device`} />
+      )}
+      {/* ★★ NATIVE MAPS (12-14): the AIR & SEA map on the device's own map renderer, or the web map as before. Not on a
+          TV (the native map is not in the TV app). */}
+      {!IS_TV && (
+        <SelectorRow label="NATIVE MAPS" choices={NATIVE_MAPS_CHOICES} value={fp.nativeMaps}
+          onPick={(v: NativeMaps) => set({ nativeMaps: v })} note={NATIVE_MAPS_NOTE} />
       )}
       {/* ★★ FRAME RATE (power audit 2026-10-01; AUTO / 30 Hz 2026-10-12): AUTO / <panel max> / 60 / 30, live, on
           every panel that reports its rate (faceplate.ts frameRateChoices). While AUTO is lit the note says what it

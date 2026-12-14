@@ -95,7 +95,11 @@ export interface FaceplateSettings {
   lightAngle: LightAngle;
   /** ★ ICON & ART — the app icon (where the device can change it) and the Now Playing art base. */
   iconColour: IconColour;
+  /** ★★ NATIVE MAPS (12-14): the AIR & SEA map drawn by MapLibre Native (src/components/nativemap) — ON by default; OFF =
+   *  the WebView map, as before. Device-local: it is about this device's GPU. */
+  nativeMaps: NativeMaps;
 }
+export type NativeMaps = 'on' | 'off';
 
 export const CHASSIS:     Chassis[]        = ['default', 'silver', 'black'];
 export const DISPLAYS:    DisplayStyle[]   = ['hyper', 'nixie', 'dot', 'seg'];
@@ -127,7 +131,7 @@ export const DEFAULT_SETTINGS: FaceplateSettings = {
   chassis: 'default', display: 'hyper', controls: 'green', text: 'green',
   meter: 'bar', transparency: 'on', transparencyExplicit: false, steadyLeds: false, frameRate: 'auto', textures: 'auto',
   textByDisplay: {}, motionEffects: 'on', motionExplicit: false, lightAngle: 'left',
-  iconColour: 'green',
+  iconColour: 'green', nativeMaps: 'on',
 };
 
 // ── Colour tokens ─────────────────────────────────────────────────────────────
@@ -366,6 +370,7 @@ export function parseSettings(json: string | null, legacyThemeName?: string | nu
     ...parseMotion(raw),
     lightAngle: pick(raw.lightAngle, LIGHT_ANGLES, 'left'),
     iconColour: pick(raw.iconColour, ICON_COLOURS, 'green'),
+    nativeMaps: raw.nativeMaps === 'off' ? 'off' : 'on',
   };
 }
 
@@ -577,6 +582,9 @@ export const TEXTURE_CHOICES: PaneChoice<Textures>[] = [
   { value: 'auto', label: 'AUTO' }, { value: 'high', label: 'HIGH' }, { value: 'standard', label: 'STANDARD' },
 ];
 export const TEXTURES_NOTE = 'High · the glows and key lights at full screen resolution\nStandard · half resolution, scaled up — smoother and lighter on memory, barely visible';
+/** ★★ NATIVE MAPS — the AIR & SEA map's renderer (12-14). */
+export const NATIVE_MAPS_CHOICES: PaneChoice<NativeMaps>[] = [{ value: 'on', label: 'ON' }, { value: 'off', label: 'OFF' }];
+export const NATIVE_MAPS_NOTE = 'The AIR & SEA map drawn by the phone\'s own graphics — smoother and lighter on battery\nOff · the web map, as before (it is also used whenever the native map cannot start)';
 export const FRAME_RATE_NOTE = 'Auto monitors system performance and chooses the appropriate frame rate.\n'
   + 'A lower frame rate should give better battery life, especially on VRR displays or devices with slower processors.';
 

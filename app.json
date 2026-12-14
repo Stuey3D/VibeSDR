@@ -72,7 +72,8 @@
           "tvosDeploymentTarget": "17.0"
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "@maplibre/maplibre-react-native"
     ],
     "extra": {
       "eas": {

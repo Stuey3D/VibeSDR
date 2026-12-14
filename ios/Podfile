@@ -67,6 +67,10 @@ target 'VibeSDR' do
   )
 
   post_install do |installer|
+    # @maplibre/maplibre-react-native (the native AIR & SEA map) — its Expo config plugin's edit, applied by hand
+    # (ios/ is committed). Adds the MapLibre SPM package to the pod and to the VibeSDR target ONLY: the watch target has
+    # no pods, and the Apple TV build has its own Podfile (tvos/) where the pod is not linked (react-native.config.js).
+    $MLRN.post_install(installer)
     react_native_post_install(
       installer,
       config[:reactNativePath],

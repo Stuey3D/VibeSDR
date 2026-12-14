@@ -10,6 +10,8 @@
        ★ iOS has the same intent expressed its own way: NSLocationDefaultAccuracyReduced = true. -->
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+  <!-- @maplibre/maplibre-react-native's library manifest adds FINE location. The app asks for COARSE only, on purpose. -->
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove"/>
   <!-- mDNS/NSD discovery of networked RTL-TCP servers -->
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

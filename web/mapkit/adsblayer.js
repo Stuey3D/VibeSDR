@@ -746,7 +746,9 @@
                   vsText, vsLabel, vsCardText, emergencyOf, nmPerPx, ringStep, RING_LADDER, merc, unmerc, cameraFor, screenOffset,
                   anyOutside, AutoZoom, placeLabels, easeInOut, easeOut, breath, angleTo, toneKey, isMilitary, insetFor, altHue, trendOf, altColour, ALT_HUES,
                   engText, flagEmoji, routeShort, opBadge, imgKey, WAKE, shortAirport,
-                  trailPush, trailGradient, trailAlt, trailGaps, trailGapLines, TRAIL_GAP_SEC, TRAIL_STEP_NM, TRAIL_STEP_FT, TRAIL_MAX, commbRows };
+                  trailPush, trailGradient, trailAlt, trailGaps, trailGapLines, TRAIL_GAP_SEC, TRAIL_STEP_NM, TRAIL_STEP_FT, TRAIL_MAX, commbRows,
+                  // ★ the aircraft card's own words and colours, for the app's native map card (src/mapkit/airSeaFeatures acCardModel)
+                  SNR_ADSB, CAT_NAME, SPECIES, cleanFlight, flagOrCode };
 
   /* ══ ACICONS — BEGIN ═══════════════════════════════════════════════════════════════════════════
    * ★★ beta96 THE AIRCRAFT GLYPHS AND THE ONE RULE THAT PICKS THEM — self-contained on purpose: scripts/build-community-kit.mjs

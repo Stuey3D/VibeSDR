@@ -29,7 +29,7 @@
 import React, { useMemo, useRef, useEffect, useState } from 'react';
 import { DIGI_MODE_STYLE, DIGI_MARKER_RIM, digiModeStyle, spotsListModes, digiModeFamily } from '../utils/digiModes';
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the digi map's radio filter
-import { AppState, Linking, Modal, ScrollView, StyleSheet, View, Text, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { AppState, Linking, Modal, Platform, ScrollView, StyleSheet, View, Text, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { useOverlay, usePanelNav, NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
 import { tuneOffered } from '../services/airSeaTune';   // ★★★ 12-09 one TUNE rule with the web
 import MapChrome, { type MapSharedProps, type MapTuneProps, type MapCardsIn, type MapCtlState, type MapLayerRow, type MapStatsSection } from './MapChrome';   // ★★★ beta97 THE MAP CONTROL CARDS
@@ -99,6 +99,9 @@ import { gridToLatLon } from '../services/grid';
 import { DigiMsgRowView, SkimRowView, AmFacetRow, AmStationBody, AmCtlFoot } from './AmMsgViews';
 import { parseAdsbMapPrefs, type AdsbAircraftRaw, type AdsbMapPrefs, type AdsbGainView } from '../services/adsbTypes';
 import { noteFault } from '../services/faultLog';
+import { nativeAirSea, type NativeAirSeaHandle, type NativeCard } from './nativemap';
+import { mapTier, tierSignalsOf, tierParams, stepDown, type MapTier } from '../mapkit/mapTier';
+import { readNativeDeviceClass } from '../services/deviceClass';
 import type { Aircraft } from '../services/SDRBackend';
 /* ★★★ V12 AIS / APRS: THE SHARED SHIP AND STATION LAYER, AS A STRING (web/mapkit/tracklayer.js — the web client's same
  *     file), interpolated only, for VIBEMAP_JS's reason. Regenerate with: node scripts/gen-tracklayer-source.mjs. What
@@ -2561,6 +2564,16 @@ function spotToData(s: SpotRow) {
 export type MapServersChip = Omit<React.ComponentProps<typeof ServersChip>,
   'top' | 'left' | 'compact' | 'edgeInset' | 'navId' | 'openToken' | 'closeToken' | 'onExpandedChange' | 'anchorRef' | 'onChipWidth'>;
 
+/* ★★★ 12-14 THE NATIVE AIR & SEA MAP (src/components/nativemap) — this SESSION's state, kept across openings: a native
+ *  map that failed to start (the WebView map is used until the app restarts) and the device tier, stepped down once if the
+ *  first seconds' frames said it struggled (src/mapkit/mapTier.ts). */
+let nativeFailedWhy = '';
+let sessionTier: MapTier | null = null;
+function nativeTierNow(): MapTier {
+  if (!sessionTier) sessionTier = mapTier(tierSignalsOf(readNativeDeviceClass(), Platform.OS)).tier;
+  return sessionTier;
+}
+
 export default function MapOverlay(
   { visible, kind, baseUrl, radioUrl, sessionUuid, onClose, local, wsBaseOverride, rxLat, rxLon, onPickCity, spots,
     disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets, spotModes, overlay, only,
@@ -2693,6 +2706,19 @@ export default function MapOverlay(
   }, [kind, ndbPrefs]);
   if (ndbPrefs && !ndbPrefsAtBuild.current) ndbPrefsAtBuild.current = ndbPrefs;
   const ndbPrefsReady = !!ndbPrefs;
+  /* ★★★ 12-14 THE NATIVE AIR & SEA MAP: kind 'airsea', the NATIVE MAPS setting on (the default), not a TV, the native map in
+   *  this binary, the device not a fallback tier, and it has not failed this session. Otherwise the WebView map, as before.
+   *  It hears the SAME calls the page hears (pageCall) and answers with the same messages (onWebMessage). */
+  const [nativeFail, setNativeFail] = useState(nativeFailedWhy);
+  const [tierNow, setTierNow] = useState<MapTier>(() => nativeTierNow());
+  const nativeMod = kind === 'airsea' ? nativeAirSea() : null;
+  const useNative = kind === 'airsea' && fp.settings.nativeMaps !== 'off' && !nativeFail && !!nativeMod && tierNow !== 'fallback';
+  const nativeRef = useRef<NativeAirSeaHandle>(null);
+  const [nativeCard, setNativeCard] = useState<NativeCard | null>(null);
+  const [nativeBudget, setNativeBudget] = useState('');
+  const [nativeAdsbPrefs, setNativeAdsbPrefs] = useState<AdsbMapPrefs | null>(null);
+  useEffect(() => { if (adsbPrefsReady && !nativeAdsbPrefs) setNativeAdsbPrefs(adsbPrefsRef.current ?? parseAdsbMapPrefs(null)); }, [adsbPrefsReady]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!visible) { setNativeCard(null); setNativeBudget(''); } }, [visible]);
   const html = useMemo(
     () => (kind && glOk !== null && (kind !== 'airsea' || (adsbPrefsReady && ndbPrefsReady))
       && (glOk === false || srvDetailBytes !== undefined) ? buildHtml(kind, baseUrl, sessionUuid,   // ★★★ b102 #77 the server asked first
@@ -2818,13 +2844,18 @@ export default function MapOverlay(
    *  selected beacon (a marker tapped, or a row) is kept here so the list and the card follow. */
   const [ndbSel, setNdbSel] = useState(0);
   const ndbFeedLit = useMemo(() => {
-    if (kind !== 'airsea' || !ndb?.report) return null;
+    if (kind !== 'airsea' || !ndb?.report || useNative) return null;   // ★★★ 12-14 the native map takes the feed as a prop
     const f = ndbMapFeed(ndb.report, ndb.found);
     const shown = trk?.ndbShown !== false;   // ★ beta96 the NDB chip
     return JSON.stringify(JSON.stringify({ identified: ndb.report.identified, beacons: shown ? f.beacons : [], unheard: shown ? f.unheard : [] }))
       .replace(new RegExp(String.fromCharCode(0x2028), 'g'), '\\u2028')
       .replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029');
-  }, [kind, ndb?.report, ndb?.found, trk?.ndbShown]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kind, ndb?.report, ndb?.found, trk?.ndbShown, useNative]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const nativeNdb = useMemo(() => {
+    if (!useNative || !ndb?.report) return null;
+    const f = ndbMapFeed(ndb.report, ndb.found), shown = trk?.ndbShown !== false;
+    return { beacons: shown ? f.beacons : [], unheard: shown ? f.unheard : [], showUnheard: ndbPrefs?.unheard !== false };
+  }, [useNative, ndb?.report, ndb?.found, trk?.ndbShown, ndbPrefs?.unheard]);   // eslint-disable-line react-hooks/exhaustive-deps
   const pushNdb = () => {
     if (kind !== 'airsea' || !ndbFeedLit) return;
     webRef.current?.injectJavaScript(`(window.__ndbPush?window.__ndbPush(${ndbFeedLit}):(window.__pendingNdb=${ndbFeedLit}));true;`);
@@ -2833,8 +2864,7 @@ export default function MapOverlay(
   // ★ beta96 NDB ended while the map stays (opened from a menu, or the mode carried on): its layer leaves the map
   const ndbLive = kind === 'airsea' && !!ndb;
   useEffect(() => { if (!ndbLive) { setNdbSel(0); webRef.current?.injectJavaScript('window.__pendingNdb=null;window.__ndbOff&&window.__ndbOff();true;'); } }, [ndbLive]);
-  const ndbJs = (fn: string, arg: unknown) =>
-    webRef.current?.injectJavaScript(`window.${fn}&&window.${fn}(${JSON.stringify(arg)});true;`);
+  const ndbJs = (fn: string, arg: unknown) => pageCall(fn, arg);
   const ndbChoose = (id: number, fromList: boolean) => {
     setNdbSel(id);
     if (!fromList) return;
@@ -2900,6 +2930,7 @@ export default function MapOverlay(
    *  own TRANSLATE plan (services/galleryTranslatePlan — GalleryOverlay's) decides whether the key is drawn, and runs it. */
   const cardTr = useRef(new Map<string, { text: string; plan: GalleryTrPlan | null; done: string | null; showing: boolean; busy: boolean; note: string }>());
   const pageCall = (fn: string, ...args: unknown[]) => {
+    if (useNative) { nativeRef.current?.call(fn, ...args); return; }   // ★★★ 12-14 the native map hears the same calls
     const lit = args.map((a) => JSON.stringify(a ?? null).replace(new RegExp(String.fromCharCode(0x2028), 'g'), '\\u2028').replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029')).join(',');
     webRef.current?.injectJavaScript(`window.${fn}&&window.${fn}(${lit});true;`);
   };
@@ -2938,7 +2969,7 @@ export default function MapOverlay(
   useEffect(() => { if (visible && (kind === 'navtex' || kind === 'airsea')) pageCall('__trkNote', trk?.note ?? ''); }, [visible, kind, trk?.note]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (visible && kind === 'airsea' && trk?.camera) pageCall('__trkCamera', trk.camera); }, [visible, kind, trk?.camera, pageUri]);   // eslint-disable-line react-hooks/exhaustive-deps
   const pushTrk = (items?: TrackItem[]) => {
-    if (!isTrkKind || !items) return;
+    if (!isTrkKind || !items || useNative) return;   // ★★★ 12-14 the native map takes the items as a prop — no JSON string
     // ★★★ beta97 FIT TO: each item says which layer it is (mapChrome fitGroupOf) — the page frames one layer
     if (kind === 'airsea') items = items.map((it) => { const g = fitGroupOf(it as never); return g && (it as { _fg?: string })._fg !== g ? { ...it, _fg: g } : it; });
     const lit = JSON.stringify(JSON.stringify(items))
@@ -2948,19 +2979,21 @@ export default function MapOverlay(
   };
   useEffect(() => { if (visible) pushTrk(trk?.items); }, [kind, visible, trk?.items]); // eslint-disable-line react-hooks/exhaustive-deps
   // ★ V12 2026-11-16 the AVIATION MAP's AIRPORTS layer (the basemap profile), live
-  useEffect(() => { if (visible && trk?.profile) webRef.current?.injectJavaScript(`window.__trkProfile&&window.__trkProfile(${JSON.stringify(trk.profile)});true;`); }, [visible, kind, trk?.profile]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (visible && trk?.profile) pageCall('__trkProfile', trk.profile); }, [visible, kind, trk?.profile]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nativeItems = useMemo(() => (useNative && trk ? trk.items.map((it) => { const g = fitGroupOf(it as never); return g && (it as { _fg?: string })._fg !== g ? { ...it, _fg: g } : it; }) : []),
+                              [useNative, trk?.items]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [trkSel, setTrkSel] = useState<string | null>(null);
   /** ★★ beta96 the mesh route shown on the 'ism' page (its key) — the list's ROUTE key lights with it */
   const [trkRouteKey, setTrkRouteKey] = useState<string | null>(null);
   useEffect(() => { if (!visible) setTrkRouteKey(null); }, [visible]);
   const trkFocus = (key: string) => {
     setTrkSel(key);
-    webRef.current?.injectJavaScript(`window.__trkFocus&&window.__trkFocus(${JSON.stringify(String(key))});true;`);
+    pageCall('__trkFocus', String(key));
   };
   const trkListW = useRef(0), trkListH = useRef(0);
   const trkFootprint = (w: number, h: number) => {
     trkListW.current = w; trkListH.current = h;
-    webRef.current?.injectJavaScript(`window.__trkListW&&window.__trkListW(${Math.round(w) || 0},${Math.round(h) || 0});true;`);
+    pageCall('__trkListW', Math.round(w) || 0, Math.round(h) || 0);
   };
   // ★ the APRS box's row: found once the page has its items (onLoadEnd), and again if it changes while open
   useEffect(() => { if (visible && isTrkKind && trk?.focus) trkFocus(trk.focus); }, [visible, kind, trk?.focus]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -3272,102 +3305,8 @@ export default function MapOverlay(
              sort: amSort as string | null, onSort: (x: string) => setAmSort(x === 'nearest' ? 'nearest' : 'latest') };
   })();   // ★ no list on the maps off the cards
 
-  if (!visible || !kind) return null;
-
-  return (
-    <Modal
-      visible
-      transparent={false}
-      animationType={leaveServer ? 'none' : 'slide'}   /* ★★★ beta96 a map-locked radio: straight to the map, no slide over a radio screen */
-      onRequestClose={onBackPress}
-      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
-    >
-      {/* ★ A Modal is its own native root: the Mac's pinch detector below needs a gesture root inside it. */}
-      <MacRoot style={mo.root}>
-        {/* ★ Until the pack is unpacked and the page written there is nothing to show. A WebView
-            pointed at a file that does not exist yet renders a blank white document, which is
-            indistinguishable from the map being broken. */}
-        {packError ? (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-            <Text style={{ color: '#ffb0b0', fontSize: 12, textAlign: 'center' }}>
-              {'The map could not be prepared on this device.\n' + packError}
-            </Text>
-          </View>
-        ) : !pageUri ? null : (
-        <MacPinch webRef={webRef}>
-        <WebView
-          /* ★★★ beta96 a new page (another kind, another opening) is a NEW WebView — see `page` above */
-          key={shownPage?.id ?? 0}
-          ref={webRef}
-          // baseUrl gives the document the INSTANCE's origin so in-page
-          // fetches (/addon/hfdl/*, /api/*) are same-origin — CORS is a
-          // per-instance ubersdr config flag (Server.EnableCORS) and most
-          // instances have it off, which silently killed the HFDL polls
-          // (digi/CW maps survived because WebSockets bypass CORS).
-          /* ★★★ A FILE ON DISK, NOT AN HTML STRING WITH A REMOTE BASE. See the note beside
-           *  pageUri: this is what lets the renderer read its layers off the filesystem instead
-           *  of pulling them a round trip at a time over the bridge. The instance is still
-           *  reached — by React Native, through hostFetch — so nothing is lost by leaving its
-           *  origin behind, and CORS stops applying at all.
-           *  ★ allowFileAccess / allowFileAccessFromFileURLs are what let a file:// document read
-           *    its siblings; without them the page loads and every layer 404s silently, which is
-           *    the failure this whole rework is trying to stop happening quietly. */
-          source={{ uri: pageUri as string }}
-          /* ★★★ allowingReadAccessToURL IS THE iOS HALF, AND I SHIPPED WITHOUT IT. The three
-           *  props below are ANDROID settings; on iOS WKWebView will load the file you point it
-           *  at and refuse to read its SIBLINGS unless the enclosing directory is granted here.
-           *  So the page came up, the sea drew, the small label files squeaked through on the
-           *  bridge fallback and every large layer — tier0-cover, tier1-cover, megabytes each —
-           *  died on the fallback's timeout. Stuart saw exactly that: "no map, just sea", then
-           *  "I see labels for continents".
-           *  ★ The grant is the page's own directory, nothing wider: the pack sits beside it. */
-          allowingReadAccessToURL={(pageUri || '').replace(/\/[^/]*$/, '/')}
-          allowFileAccess
-          allowFileAccessFromFileURLs
-          /* ★★★ allowUniversalAccessFromFileURLs IS GONE (security, 2026-10-03). It let this file:// page read
-           *  ANY origin without CORS — nothing here needs it: the layers are siblings on disk (the file-URL
-           *  grant above), the instance is fetched by React Native (hostFetch), and the spot WebSocket is not
-           *  subject to CORS at all. allowFileAccess + allowFileAccessFromFileURLs STAY: without them every
-           *  sibling layer read fails (see the note above).
-           *  ★ originWhitelist stays '*' ON PURPOSE: react-native-webview hands any URL that fails the whitelist
-           *    straight to the OS (Linking.openURL) — tel:, sms:, other apps' schemes. The filter is
-           *    onShouldStartLoadWithRequest instead: the page itself (file:) loads, a tapped http(s) link (the
-           *    map attribution) opens in the browser, and everything else is refused. */
-          originWhitelist={['*']}
-          onShouldStartLoadWithRequest={(req) => {
-            const u = String(req?.url || '');
-            if (/^(file:|about:blank|blob:|data:)/i.test(u)) return true;
-            if (/^https?:\/\//i.test(u)) { Linking.openURL(u).catch(() => {}); }
-            return false;
-          }}
-          style={mo.web}
-          javaScriptEnabled
-          /* ★★★ INSPECTABLE, BECAUSE FOUR BUILDS WENT ON GUESSES ABOUT WHAT THIS WEBVIEW WAS DOING.
-           *  Permissions, a relative dataBase, a read-access URL, chunked delivery — each shipped,
-           *  each plausible, none confirmed, because nothing could SEE the page. Meanwhile the one
-           *  attempt at visibility (an on-screen error box in 335) wrapped console.error and logged
-           *  per redraw, hard-locking the app: the diagnostic cost more than the bug.
-           *  ★★ This is the cheap version of the same thing. It costs nothing at runtime, shows the
-           *     user nothing, and lets Safari's Develop menu attach to the WebView on macOS and iOS
-           *     — real console, real network, real answers instead of another plausible theory.
-           *  ★★ DEV BUILDS ONLY (security, 2026-10-03): inspectable in a release build lets anyone holding
-           *    the device attach to a page that can read files. A dev build still gets the whole console. */
-          webviewDebuggingEnabled={__DEV__}
-          /* ★★ IF THE OS KILLS THE PAGE ANYWAY, BRING IT BACK. WKWebView's content process can be
-           *  reclaimed under memory pressure (and Android's renderer likewise), which leaves a blank
-           *  white map that nothing ever redraws. Reloading restarts it on the floor it can afford. */
-          onContentProcessDidTerminate={() => webRef.current?.reload()}
-          onRenderProcessGone={() => { webRef.current?.reload(); }}
-          domStorageEnabled
-          allowsInlineMediaPlayback
-          setSupportMultipleWindows={false}
-          onLoadEnd={() => { injected.current = new Set(); pushSafeInsets(); pushAmCardOk(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
-                             if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); pushOff(); }
-                             if (isTrkKind) { pushTrk(trkRef.current?.items); trkFootprint(trkListW.current, trkListH.current);
-                                              // ★★ b102 the basemap profile too: the open-time injection reached a page not yet loaded
-                                              if (trkRef.current?.profile) webRef.current?.injectJavaScript(`window.__trkProfile&&window.__trkProfile(${JSON.stringify(trkRef.current.profile)});true;`);
-                                              if (trkRef.current?.focus) trkFocus(trkRef.current.focus); } }}
-          onMessage={(e) => {
+  /* ★ THE PAGE's MESSAGES — the WebView's, and since 12-14 the native AIR & SEA map's (the same objects, JSON). */
+  const onWebMessage = (e: { nativeEvent: { data: string } }) => {
             const d = e.nativeEvent.data;
             if (d === 'close') return closeGuarded();
             if (d === 'pickCity') return onPickCity?.();
@@ -3451,6 +3390,7 @@ export default function MapOverlay(
             if (m && (m as any).t === 'adsbPrefs') {
               const pr = parseAdsbMapPrefs(JSON.stringify((m as any).prefs ?? null));
               adsbPrefsRef.current = pr;
+              setNativeAdsbPrefs(pr);
               AsyncStorage.setItem(ADSB_PREFS_KEY, JSON.stringify(pr)).catch(() => {});
               return;
             }
@@ -3560,7 +3500,117 @@ export default function MapOverlay(
                 );
               }
             }
+  };
+
+  if (!visible || !kind) return null;
+
+  return (
+    <Modal
+      visible
+      transparent={false}
+      animationType={leaveServer ? 'none' : 'slide'}   /* ★★★ beta96 a map-locked radio: straight to the map, no slide over a radio screen */
+      onRequestClose={onBackPress}
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
+    >
+      {/* ★ A Modal is its own native root: the Mac's pinch detector below needs a gesture root inside it. */}
+      <MacRoot style={mo.root}>
+        {/* ★ Until the pack is unpacked and the page written there is nothing to show. A WebView
+            pointed at a file that does not exist yet renders a blank white document, which is
+            indistinguishable from the map being broken. */}
+        {packError ? (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+            <Text style={{ color: '#ffb0b0', fontSize: 12, textAlign: 'center' }}>
+              {'The map could not be prepared on this device.\n' + packError}
+            </Text>
+          </View>
+        ) : useNative && nativeMod ? (nativeAdsbPrefs ? (
+          /* ★★★ 12-14 THE NATIVE AIR & SEA MAP — no WebView, no page, no JSON pushes: the items and the NDB feed as props */
+          <View style={mo.web}>
+            <nativeMod.default ref={nativeRef} items={nativeItems} rx={rxLat || rxLon ? { lat: rxLat as number, lon: rxLon as number } : null}
+              profile={trk?.profile ?? 'airsea'} imageBase={local ? null : (radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/'}
+              adsbPrefs={nativeAdsbPrefs} ndb={nativeNdb} tier={tierParams(tierNow)}
+              trail={(k) => trkRef.current?.trail(k) ?? Promise.resolve([])}
+              onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
+              onCard={setNativeCard} onBudget={setNativeBudget}
+              onReady={() => { trkFootprint(trkListW.current, trkListH.current); if (trkRef.current?.focus) trkFocus(trkRef.current.focus); }}
+              onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeCard(null); setNativeFail(nativeFailedWhy); }}
+              onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
+          </View>
+        ) : null) : !pageUri ? null : (
+        <MacPinch webRef={webRef}>
+        <WebView
+          /* ★★★ beta96 a new page (another kind, another opening) is a NEW WebView — see `page` above */
+          key={shownPage?.id ?? 0}
+          ref={webRef}
+          // baseUrl gives the document the INSTANCE's origin so in-page
+          // fetches (/addon/hfdl/*, /api/*) are same-origin — CORS is a
+          // per-instance ubersdr config flag (Server.EnableCORS) and most
+          // instances have it off, which silently killed the HFDL polls
+          // (digi/CW maps survived because WebSockets bypass CORS).
+          /* ★★★ A FILE ON DISK, NOT AN HTML STRING WITH A REMOTE BASE. See the note beside
+           *  pageUri: this is what lets the renderer read its layers off the filesystem instead
+           *  of pulling them a round trip at a time over the bridge. The instance is still
+           *  reached — by React Native, through hostFetch — so nothing is lost by leaving its
+           *  origin behind, and CORS stops applying at all.
+           *  ★ allowFileAccess / allowFileAccessFromFileURLs are what let a file:// document read
+           *    its siblings; without them the page loads and every layer 404s silently, which is
+           *    the failure this whole rework is trying to stop happening quietly. */
+          source={{ uri: pageUri as string }}
+          /* ★★★ allowingReadAccessToURL IS THE iOS HALF, AND I SHIPPED WITHOUT IT. The three
+           *  props below are ANDROID settings; on iOS WKWebView will load the file you point it
+           *  at and refuse to read its SIBLINGS unless the enclosing directory is granted here.
+           *  So the page came up, the sea drew, the small label files squeaked through on the
+           *  bridge fallback and every large layer — tier0-cover, tier1-cover, megabytes each —
+           *  died on the fallback's timeout. Stuart saw exactly that: "no map, just sea", then
+           *  "I see labels for continents".
+           *  ★ The grant is the page's own directory, nothing wider: the pack sits beside it. */
+          allowingReadAccessToURL={(pageUri || '').replace(/\/[^/]*$/, '/')}
+          allowFileAccess
+          allowFileAccessFromFileURLs
+          /* ★★★ allowUniversalAccessFromFileURLs IS GONE (security, 2026-10-03). It let this file:// page read
+           *  ANY origin without CORS — nothing here needs it: the layers are siblings on disk (the file-URL
+           *  grant above), the instance is fetched by React Native (hostFetch), and the spot WebSocket is not
+           *  subject to CORS at all. allowFileAccess + allowFileAccessFromFileURLs STAY: without them every
+           *  sibling layer read fails (see the note above).
+           *  ★ originWhitelist stays '*' ON PURPOSE: react-native-webview hands any URL that fails the whitelist
+           *    straight to the OS (Linking.openURL) — tel:, sms:, other apps' schemes. The filter is
+           *    onShouldStartLoadWithRequest instead: the page itself (file:) loads, a tapped http(s) link (the
+           *    map attribution) opens in the browser, and everything else is refused. */
+          originWhitelist={['*']}
+          onShouldStartLoadWithRequest={(req) => {
+            const u = String(req?.url || '');
+            if (/^(file:|about:blank|blob:|data:)/i.test(u)) return true;
+            if (/^https?:\/\//i.test(u)) { Linking.openURL(u).catch(() => {}); }
+            return false;
           }}
+          style={mo.web}
+          javaScriptEnabled
+          /* ★★★ INSPECTABLE, BECAUSE FOUR BUILDS WENT ON GUESSES ABOUT WHAT THIS WEBVIEW WAS DOING.
+           *  Permissions, a relative dataBase, a read-access URL, chunked delivery — each shipped,
+           *  each plausible, none confirmed, because nothing could SEE the page. Meanwhile the one
+           *  attempt at visibility (an on-screen error box in 335) wrapped console.error and logged
+           *  per redraw, hard-locking the app: the diagnostic cost more than the bug.
+           *  ★★ This is the cheap version of the same thing. It costs nothing at runtime, shows the
+           *     user nothing, and lets Safari's Develop menu attach to the WebView on macOS and iOS
+           *     — real console, real network, real answers instead of another plausible theory.
+           *  ★★ DEV BUILDS ONLY (security, 2026-10-03): inspectable in a release build lets anyone holding
+           *    the device attach to a page that can read files. A dev build still gets the whole console. */
+          webviewDebuggingEnabled={__DEV__}
+          /* ★★ IF THE OS KILLS THE PAGE ANYWAY, BRING IT BACK. WKWebView's content process can be
+           *  reclaimed under memory pressure (and Android's renderer likewise), which leaves a blank
+           *  white map that nothing ever redraws. Reloading restarts it on the floor it can afford. */
+          onContentProcessDidTerminate={() => webRef.current?.reload()}
+          onRenderProcessGone={() => { webRef.current?.reload(); }}
+          domStorageEnabled
+          allowsInlineMediaPlayback
+          setSupportMultipleWindows={false}
+          onLoadEnd={() => { injected.current = new Set(); pushSafeInsets(); pushAmCardOk(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
+                             if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); pushOff(); }
+                             if (isTrkKind) { pushTrk(trkRef.current?.items); trkFootprint(trkListW.current, trkListH.current);
+                                              // ★★ b102 the basemap profile too: the open-time injection reached a page not yet loaded
+                                              if (trkRef.current?.profile) webRef.current?.injectJavaScript(`window.__trkProfile&&window.__trkProfile(${JSON.stringify(trkRef.current.profile)});true;`);
+                                              if (trkRef.current?.focus) trkFocus(trkRef.current.focus); } }}
+          onMessage={onWebMessage}
         />
         </MacPinch>
         )}
@@ -3676,6 +3726,8 @@ export default function MapOverlay(
                         winW={winW} winH={winH} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }} ink={ink}
                         ctl={cardsCtl} mpp={cardsMpp} mapTapSeq={mapTapSeq} legendItems={legendItems} creditsOn={creditsOn} pageCall={pageCall} onFootprint={trkFootprint}
                         selected={trkSel} onFocus={trkFocus}
+                        card={useNative && nativeCard ? { ...nativeCard, onClose: () => { pageCall('__trkSelect', null); setNativeCard(null); } } : null}
+                        budget={useNative ? nativeBudget : ''} noWf={useNative && !tierParams(tierNow).wfDrawer}
                         route={kind === 'ism' && trkSel && trk.items.some((it) => it.key === trkSel && !!(it as { _rt?: unknown })._rt)
                           ? { name: String(trk.items.find((it) => it.key === trkSel)?._lb ?? ''), on: trkRouteKey === trkSel,
                               heard: (trk.items.find((it) => it.key === trkSel) as { _rt?: { label?: string } } | undefined)?._rt?.label === 'HEARD BY' } : null}
@@ -3737,6 +3789,8 @@ function MapCardsHost(p: {
   route: { name: string; on: boolean; heard?: boolean } | null; onRoute: () => void;
   adsb: AdsbBodyInput | null; adsbGain: MapOverlayProps['adsbGain'] | null; adsbCapture: { short: string; rest: string } | null; feedWarn: string;
   ndb: NdbBodyInput | null;
+  /** ★★★ 12-14 the native map's item card (MapChrome's host card), "N of M on the map", and no waterfall drawer (low tier) */
+  card?: (NativeCard & { onClose: () => void }) | null; budget?: string; noWf?: boolean;
 }) {
   const t = p.trk;
   const listW = p.winW < 600 ? p.winW : Math.max(420, Math.min(640, p.winW * 0.3));
@@ -3812,8 +3866,8 @@ function MapCardsHost(p: {
                 empty: note || (p.adsb ? ab.empty : p.ndb ? nb.empty : t.empty), status: note || t.status,
                 tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear,
                 noun: t.noun, total: t.total != null ? t.total + ab.count + nb.count : undefined, count: t.count, more: t.more, ctx: t.ctx, beyond: t.beyond, onBeyond: t.onBeyond, fetching: t.fetching,
-                safety: t.safety, note: p.cards?.listNote || undefined, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
-        wf={p.cards?.wf ?? null}
+                safety: t.safety, note: [p.cards?.listNote, p.budget].filter(Boolean).join(' \u00b7 ') || undefined, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute, card: p.card ?? null }}
+        wf={p.noWf ? null : p.cards?.wf ?? null}
         scale={p.mpp > 0 ? { mpp: p.mpp, nm: p.kind === 'airsea' || p.kind === 'avdata' || p.kind === 'vormap' || p.kind === 'ais' || p.kind === 'navtex' || p.kind === 'dsc' } : null}
         onZoom={(d) => p.pageCall('__cardsZoom', d)}
         mapTapSeq={p.mapTapSeq} notice={feedNotice(p.feedWarn)} onBrTop={(px) => p.pageCall('__cardsBr', px)}

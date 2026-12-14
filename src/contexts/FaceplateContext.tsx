@@ -72,7 +72,7 @@ interface FaceplateContextValue {
   setText:    (t: TextColour) => void;
   /** The rest have no side effects. */
   set:        (patch: Partial<Pick<FaceplateSettings, 'chassis' | 'controls' | 'meter' | 'steadyLeds' | 'frameRate' | 'textures'
-                                       | 'lightAngle' | 'iconColour'>>) => void;
+                                       | 'lightAngle' | 'iconColour' | 'nativeMaps'>>) => void;
   /** ★★ THE LIGHT (lighting brief §2): `lightDeg` is the SETTLED angle (CSS convention, 104 = LEFT = today) —
    *  React state, read by the small surfaces that follow once the light settles (screws). `lightSv` is the
    *  LIVE angle, a Reanimated SharedValue that only PlateLight canvases read on the UI thread.
