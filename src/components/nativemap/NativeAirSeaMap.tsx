@@ -296,9 +296,14 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
      *  one crosses on nearly every frame — so the whole layer still went over 5 times a second, for motion nobody can see.
      *  There: once a second. Zoomed in, where the glide shows, the tier's rate. New data, a pick and a camera move still
      *  draw at once (the effects above call build directly). */
+    /* ★★★ 12-14 ONCE A SECOND UNLESS THE GLIDE CAN BE SEEN (Stuart: "on hfdl the updates are only once a second anyway …
+     *  new aircraft taking an extra second to appear is not an issue" — and "adsb is where it will show"). The glide is
+     *  JS here (deadReckon per aircraft per frame), not the GPU. Below zoom 8 an airliner moves under a few points a
+     *  second: a second's step. From 8 in (ADS-B near the receiver — at 11 a second's step would be ~10 points) the
+     *  tier's rate, and cheap there: only the aircraft near the view are built (the culling in build). A tick that finds
+     *  a build within the second (new data, a pick, a settled move — they build at once) skips. */
     const t = setInterval(() => {
-      const z = view.current?.zoom ?? 3;
-      if (z < 6 && Date.now() - lastBuildAt.current < 950) return;
+      if ((view.current?.zoom ?? 3) < 8 && Date.now() - lastBuildAt.current < 950) return;
       build();
     }, Math.round(1000 / Math.max(1, p.tier.hz)));
     return () => clearInterval(t);
@@ -558,6 +563,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
     else if (selRef.current) placeItem();    // ★★ 12-14 and an item's, where it is anchored (a wide map)
     if (done) {
+      build();   // ★★ 12-14 a settled move draws at once (the view's own aircraft / items — zoomed in they are kept to it)
       setViewTick((x) => x + 1); tell();
       setTimeout(readCities, 250);
       const vb = padBox(view.current);
