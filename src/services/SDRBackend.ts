@@ -68,6 +68,10 @@ export interface FmdxState {
   carrier?: boolean | null;
   /** ★ a VibeServer TEF only: ultrasonic noise % (the older server's carrier test). */
   usn?:    number;
+  /** ★★ 12-14 a VibeServer TEF only (utils/tefVibe.ts tefFmdxState): the receiver's set filter (0 = AUTO), de-emphasis (µs,
+   *  0 = off), RF AGC index, link, the notice line (tefWhy, '' = none), Adaptive NR's SNR (NaN = none) and the PI's doubt.
+   *  FM-DX: absent — it has no such commands, so nothing that reads this is drawn there. */
+  tef?:    { bw: number; deemph: number; agc: number; link: boolean; why: string; nrSnr: number; piDoubt: number };
 }
 
 /** One-shot FM-DX server capabilities (from /static_data) — drives the

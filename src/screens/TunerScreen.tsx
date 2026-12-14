@@ -74,7 +74,9 @@ import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   /
 import { VibeTefAdapter, type VibeTefInfo } from '../services/VibeTefAdapter';
 import { nrStrengthOfLevel } from '../services/vfoAB';
 import { nrPercentOfStrength, tefNrBadge } from '../constants/nrBadge';
-import { fmdxReadoutRows, progArtFit, tefMediaCol } from '../utils/tefVibe';
+import { fmdxReadoutRows, progArtFit, tefMediaCol, tefDeckMeter, tefBwKeys, tefCurBw, TEF_DEEMPH, tefAgcLabels } from '../utils/tefVibe';
+import { barPos } from '../constants/sigMeterModel';
+import { formatReading, type MeterUnit } from '../constants/meters';
 import { mergeServerDial, serverDialFrom, tefFmSteps } from '../utils/tefVibe';
 import LocalAudioPlayer from '../components/LocalAudioPlayer';
 import GalleryOverlay from '../components/GalleryOverlay';
@@ -83,7 +85,7 @@ import { openAirSeaScreen } from './AirSeaScreen';
 import { airSeaOffer, type AirSeaOffer } from '../services/airSeaViewer';
 import { galleryOffer } from '../services/galleryOffer';
 import { withReadAuth } from '../services/vibeAuth';
-import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefLiveEma, type TefBand } from '../utils/tefBand';
+import { parseTefBand, tefBandBars, tefBandFootnote, tefBandInView, tefLiveEma, tefBandForView, tefBandKeep, TEF_KEEP_SETTLE_MS, type TefBand } from '../utils/tefBand';
 import { tefDialList, tefDxStatusText, type TefDxEntry } from '../utils/tefDial';
 import { TEF_LOOK_KEY, TEF_LOOK_LEGACY_BAR_KEY, TEF_LOOK_DEFAULT, TEF_BAR_DEFAULT, TEF_NEEDLE_DEFAULT, parseTefLook, serialiseTefLook, hexToRgbStr, type TefLook, type TefDxShow } from '../utils/tefLook';
 import { dialHeightFor } from '../utils/tefDialLayout';
@@ -264,6 +266,10 @@ export default function TunerScreen({ route, navigation }: Props) {
   const [tefNr, setTefNr] = useState(0);
   const [tefNrAuto, setTefNrAuto] = useState(false);
   const [tefMains, setTefMains] = useState<{ on: boolean; hz: 50 | 60 }>({ on: false, hz: 50 });
+  /** ★★ 12-14 AUTO NOTCH on a VibeServer TEF's AM (the web's AUTO NOTCH row on a TEF): the listener's own, run on this device
+   *  (the TEF's frames say no server notch ran — local_sdr_shim.cpp, no kServerNotch); the client notch runs on MONO audio
+   *  only (clientNrMode clientShouldRunNotch), so on FM stereo it would do nothing and is not offered there (AGENTS.md). */
+  const [tefNotch, setTefNotch] = useState(false);
   const tefDspLoaded = useRef(false);
   useEffect(() => {
     AsyncStorage.getItem(TEF_DSP_KEY).then((v) => {
@@ -272,6 +278,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         if (o && typeof o.nr === 'number') setTefNr(Math.max(0, Math.min(20, o.nr)));
         if (o && typeof o.auto === 'boolean') setTefNrAuto(o.auto);
         if (o && typeof o.mains === 'boolean') setTefMains({ on: o.mains, hz: o.hz === 60 ? 60 : 50 });
+        if (o && typeof o.notch === 'boolean') setTefNotch(o.notch);
       } catch {}
       tefDspLoaded.current = true;
     }).catch(() => { tefDspLoaded.current = true; });
@@ -716,6 +723,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   /** The last dBf reading — the LED / analogue meters and the mode box read `dbfs` off the bus, so the
    *  1 s link watchdog must restate it, not zero it (it used to drop the needle to 0 dBf every second). */
   const lastSig = useRef(0);
+  /** ★★ 12-14 a VibeServer TEF's deck frame (S-units + Adaptive NR's SNR — the web's): the bar map, the SNR and whether
+   *  there is a reading at all (link down → blank), restated by the watchdog like lastSig. FM-DX: null (dBf, as before). */
+  const lastTefMeter = useRef<{ map: 'level'; snr: number; known: boolean } | null>(null);
   const dragFreqRef = useRef<number | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vfoPendingHz = useRef(0);
@@ -873,10 +883,18 @@ export default function TunerScreen({ route, navigation }: Props) {
         }
         // Data flowing → link good; feed the signal fill too.
         lastFrameAt.current = Date.now();
-        const sn = Math.min(1, Math.max(0, s.sig / 70));
+        /* ★★ 12-14 A VIBESERVER TEF READS AS THE WEB'S DOES (main.ts icomSignal, TEF branch): S-units on the IARU scale
+         *  (VHF S9 on FM, HF on AM — utils/tefVibe.ts tefDeckMeter), SNR = the server's Adaptive-NR estimate (nrSnr), and a
+         *  BLANK meter while the receiver's link is down or there is no level yet. The dBf reading stays FM-DX's: that unit
+         *  came with this screen from FM-DX (v7), where it is the server's own; the web never showed dBf for a TEF. */
+        const tm = s.tef ? tefDeckMeter(s.sig, s.freqHz >= FMDX_AM_TOP, s.tef.link, s.tef.nrSnr) : null;
+        const sn = tm ? (tm.known ? barPos('level', tm.hfDb) : 0) : Math.min(1, Math.max(0, s.sig / 70));
         lastSigNorm.current = sn;
-        lastSig.current = s.sig;
-        meterBus.emit({ barMap: 'dbf', level: sn, peak: sn, snr: 0, dbfs: s.sig, active: true, link: 3 });
+        lastSig.current = tm ? (tm.known ? tm.hfDb : 0) : s.sig;
+        lastTefMeter.current = tm ? { map: 'level', snr: Number.isFinite(tm.snr) ? tm.snr : 0, known: tm.known } : null;
+        meterBus.emit(tm
+          ? { barMap: 'level', level: sn, peak: sn, snr: lastTefMeter.current!.snr, dbfs: lastSig.current, active: tm.known, link: 3 }
+          : { barMap: 'dbf', level: sn, peak: sn, snr: 0, dbfs: s.sig, active: true, link: 3 });
         // The wrist gets the same frame. Throttled inside the provider (4/sec) —
         // RDS RadioText changes constantly and WCSession queues rather than drops.
         // `dBf` is FM-DX's own unit; the watch prints whatever string we send, so
@@ -967,7 +985,10 @@ export default function TunerScreen({ route, navigation }: Props) {
       const gap = Date.now() - lastFrameAt.current;
       const link: 0 | 1 | 2 | 3 = gap < 2000 ? 3 : gap < 4000 ? 2 : gap < 8000 ? 1 : 0;
       const sn = link > 0 ? lastSigNorm.current : 0;
-      meterBus.emit({ barMap: 'dbf', level: sn, peak: sn, snr: 0, dbfs: link > 0 ? lastSig.current : 0, active: link > 0, link });
+      const tm = lastTefMeter.current;   // ★★ 12-14 a VibeServer TEF: its own map / SNR, blank with no reading
+      meterBus.emit(tm
+        ? { barMap: tm.map, level: sn, peak: sn, snr: link > 0 ? tm.snr : 0, dbfs: link > 0 ? lastSig.current : 0, active: link > 0 && tm.known, link }
+        : { barMap: 'dbf', level: sn, peak: sn, snr: 0, dbfs: link > 0 ? lastSig.current : 0, active: link > 0, link });
     }, 1000);
     return () => clearInterval(id);
   }, [meterBus]);
@@ -1236,20 +1257,27 @@ export default function TunerScreen({ route, navigation }: Props) {
     const t = setInterval(() => setTefBandClock((n) => n + 1), 60_000);
     return () => clearInterval(t);
   }, [tefBand, tefDx]);
-  const liveBarRef = useRef<{ khz: number; dbf: number } | null>(null);
+  const liveBarRef = useRef<{ khz: number; dbf: number; since: number } | null>(null);
   const tefBandView = useMemo(() => {
-    if (!tefBand || curBand !== 'fm' || !tefBandInView(tefBand, dialView.lo, dialView.hi)) return null;
     const khz = Math.round(displayFreq / 1e3);
-    const sig = st?.sig;
-    const prev = liveBarRef.current;
-    liveBarRef.current = typeof sig === 'number' && isFinite(sig) && sig > -90
-      ? { khz, dbf: tefLiveEma(prev && prev.khz === khz ? prev.dbf : null, sig) } : null;
-    const lb = liveBarRef.current;
     const now = Date.now();
-    const bars = tefBandBars(tefBand, dialView.lo, dialView.hi, now, lb ? { hz: lb.khz * 1e3, dbf: lb.dbf } : null);
+    /* ★★ 12-14 the web's tefUi.ts drawDial, both halves: (1) a SETTLED live reading is KEPT on the chart when the dial moves
+     *  on (tefBandKeep — the server's 3 s rule; the page's copy is only fetched every 5 minutes, so without it the bar left
+     *  with the tune and came back minutes later — Stuart 12-08); (2) the strip IN VIEW is drawn — OIRT / extended / the
+     *  main band (tefBandForView), not always the main band. */
+    const prev = liveBarRef.current;
+    if (tefBand && prev && prev.khz !== khz && now - prev.since >= TEF_KEEP_SETTLE_MS) tefBandKeep(tefBand, prev.khz, prev.dbf, now);
+    const sig = st?.sig;
+    liveBarRef.current = curBand === 'fm' && typeof sig === 'number' && isFinite(sig) && sig > -90
+      ? (prev && prev.khz === khz ? { khz, dbf: tefLiveEma(prev.dbf, sig), since: prev.since } : { khz, dbf: sig, since: now })
+      : null;
+    const part = tefBandForView(tefBand, dialView.lo, dialView.hi);
+    if (!part || curBand !== 'fm' || !tefBandInView(part, dialView.lo, dialView.hi)) return null;
+    const lb = liveBarRef.current;
+    const bars = tefBandBars(part, dialView.lo, dialView.hi, now, lb ? { hz: lb.khz * 1e3, dbf: lb.dbf } : null);
     if (!bars.length) return null;
     const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return { bars, foot: tefBandFootnote(tefBand, now, clock) };
+    return { bars, foot: tefBandFootnote(part, now, clock) };
   }, [tefBand, curBand, dialView.lo, dialView.hi, displayFreq, st?.sig, tefBandClock]);
   /* ★★ 12-10 THE DIAL'S NAMES, the web's way (src/utils/tefDial.ts — one copy with the web): on a VibeServer TEF's FM the
    *  server's list (SERVER / RDS icons), this device's bookmarks (YOU) and the DX Log's verdicts and catches; elsewhere the
@@ -1623,18 +1651,30 @@ export default function TunerScreen({ route, navigation }: Props) {
   // them, so the order matches what is on screen and an absent antenna row cannot leave the
   // focus one item out. Up/down move, Enter toggles, Esc or Backspace closes: the same map as
   // every other menu in the app.
+  /** ★★ 12-14 a VibeServer TEF's BANDWIDTH keys for the band (AUTO on FM + the receiver's filters, hwinfo fmBw / amBw) and
+   *  the one its report lights; none elsewhere (FM-DX has no such command — nothing is drawn). */
+  const tefBw = useMemo(() => (vt && tefInfo ? tefBwKeys(curBand === 'fm', tefInfo.fmBw, tefInfo.amBw) : []),
+    [vt, tefInfo, curBand]);
+  const tefBwLit = st?.tef && tefInfo
+    ? tefCurBw(curBand === 'fm', st.tef.bw, st.bwKhz ?? -1, curBand === 'fm' ? tefInfo.fmBw : tefInfo.amBw) : -1;
   const demodActions = useMemo(() => {
     // ★★ Stereo, cEQ and iMS are FM's (stereo pilot, the FM channel equaliser, FM multipath) — on MW / SW they would
     //    do nothing, so they are not there (AGENTS.md); the antenna choice stays.
     // ★★ b103 …nor on a VibeServer TEF whose settings are the owner's here (hwinfo ownerOnly "tefHw"): every press refused.
-    const a: Array<{ label: string; run: () => void }> = curBand !== 'fm' || tefLocked ? [] : [
+    const a: Array<{ id?: string; label: string; run: () => void }> = curBand !== 'fm' || tefLocked ? [] : [
       { label: 'Stereo', run: () => { const m = !forcedMono; setForcedMono(m); (backendRef.current as any)?.forceMono?.(m); } },
       { label: 'cEQ',    run: () => (backendRef.current as any)?.setEq?.(!st?.eq) },
       { label: 'iMS',    run: () => (backendRef.current as any)?.setIms?.(!st?.ims) },
     ];
+    // ★★ 12-14 a VibeServer TEF's own rows (the web's tefBwRow + renderControls): BANDWIDTH, DE-EMPHASIS (FM), RF AGC —
+    //    in the drawn order; a greyed (owner's) key is not a stop (pressing it would do nothing).
+    const tb = vt ? backendRef.current as unknown as VibeTefAdapter | null : null;
+    if (tb && !tefLocked) tefBw.forEach((k) => a.push({ id: `bw${k.w}`, label: k.label, run: () => tb.setBw(k.w) }));
+    if (tb && !tefLocked && curBand === 'fm' && st?.tef) TEF_DEEMPH.forEach((d) => a.push({ id: `de${d.us}`, label: d.label, run: () => tb.setDeemph(d.us) }));
+    if (tb && st?.tef && tefInfo && !tefInfo.agcLocked) tefAgcLabels(curBand === 'fm').forEach((l, i) => a.push({ id: `agc${i}`, label: l, run: () => tb.setAgc(i) }));
     if ((serverInfo?.antennas.length ?? 0) > 1) {
-      serverInfo!.antennas.forEach((ant) => a.push({
-        label: ant.name, run: () => (backendRef.current as any)?.setAntenna?.(ant.id),
+      serverInfo!.antennas.forEach((ant, i) => a.push({
+        id: `ant${i}`, label: ant.name, run: () => (backendRef.current as any)?.setAntenna?.(ant.id),
       }));
     }
     // ★★ 12-11 VIEWS — this server's GALLERY · MAP · DX LOG, in the demodulator menu as on the web (index.html #viewsRow)
@@ -1643,7 +1683,9 @@ export default function TunerScreen({ route, navigation }: Props) {
     if (dxLogAvail) a.push({ label: 'DX LOG', run: () => { setDemodOpen(false); setDxLogOpen(true); } });
     a.push({ label: 'CLOSE', run: () => setDemodOpen(false) });
     return a;
-  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked, galleryAvail, mapOffer, dxLogAvail, openTefMap]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [forcedMono, st?.eq, st?.ims, serverInfo, curBand, tefLocked, galleryAvail, mapOffer, dxLogAvail, openTefMap, tefBw, !!st?.tef, tefInfo?.agcLocked]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** ★★ 12-14 a sheet key's keyboard highlight, by the id demodActions gave it (the order is the drawn order). */
+  const demodNav = (id: string) => kbInUse && demodIdx === demodActions.findIndex((x) => x.id === id);
 
   const [demodIdx, setDemodIdx] = useState(0);
   useEffect(() => { if (demodOpen) setDemodIdx(0); }, [demodOpen]);
@@ -1845,7 +1887,8 @@ export default function TunerScreen({ route, navigation }: Props) {
     const a = tefAdapter();
     a?.setNrEnabled(tefNr > 0, nrStrengthOfLevel(tefNr), tefNr > 0 ? tefNrAuto : false);
     a?.setMainsNotch?.(tefMains.on, tefMains.hz);
-  }, [vt, connected, tefNr, tefNrAuto, tefMains, tefAdapter]);
+    a?.setNotch?.(tefNotch && curBand !== 'fm');   // ★★ 12-14 AUTO NOTCH: AM only (mono — see tefNotch)
+  }, [vt, connected, tefNr, tefNrAuto, tefMains, tefNotch, curBand, tefAdapter]);
   /* ★★ 12-10 AN FM-DX SERVER: the same NR rows, run on THIS device on the server's MP3 audio (VibePowerModule.setFmdxNr /
    *  VibeFmdxNr.kt) — the listener's one NR choice for the FM screens (TEF_DSP_KEY). Adaptive follows the SNR worked out
    *  from the server's signal level (fmdxNr.ts: the server's own TEF rule, averaged ~4 s, afresh on a retune). The native
@@ -1865,19 +1908,22 @@ export default function TunerScreen({ route, navigation }: Props) {
     const v = fmdxSnr.current.avg.push(st.sig, st.freqHz, Date.now());
     if (snrWorthSending(fmdxSnr.current.sent, v)) { fmdxSnr.current.sent = v; fmdxNrNative.setFmdxNrSnr?.(v); }
   }, [vt, fmdxNrNative, tefNr, tefNrAuto, st]);
-  const saveTefDsp = useCallback((o: { nr: number; auto: boolean; mains: boolean; hz: 50 | 60 }) => {
+  const saveTefDsp = useCallback((o: { nr: number; auto: boolean; mains: boolean; hz: 50 | 60; notch: boolean }) => {
     AsyncStorage.setItem(TEF_DSP_KEY, JSON.stringify(o)).catch(() => {});
   }, []);
   const onTefNr = useCallback((level: number) => {
-    setTefNr(level); saveTefDsp({ nr: level, auto: tefNrAuto, mains: tefMains.on, hz: tefMains.hz });
-  }, [tefNrAuto, tefMains, saveTefDsp]);
+    setTefNr(level); saveTefDsp({ nr: level, auto: tefNrAuto, mains: tefMains.on, hz: tefMains.hz, notch: tefNotch });
+  }, [tefNrAuto, tefMains, tefNotch, saveTefDsp]);
   const onTefNrAuto = useCallback((on: boolean) => {
     if (tefNr <= 0) return;   // ★ the sheet flashes the slider instead (never lit while NR is off — Stuart 12-02)
-    setTefNrAuto(on); saveTefDsp({ nr: tefNr, auto: on, mains: tefMains.on, hz: tefMains.hz });
-  }, [tefNr, tefMains, saveTefDsp]);
+    setTefNrAuto(on); saveTefDsp({ nr: tefNr, auto: on, mains: tefMains.on, hz: tefMains.hz, notch: tefNotch });
+  }, [tefNr, tefMains, tefNotch, saveTefDsp]);
   const onTefMains = useCallback((m: { on: boolean; hz: 50 | 60 }) => {
-    setTefMains(m); saveTefDsp({ nr: tefNr, auto: tefNrAuto, mains: m.on, hz: m.hz });
-  }, [tefNr, tefNrAuto, saveTefDsp]);
+    setTefMains(m); saveTefDsp({ nr: tefNr, auto: tefNrAuto, mains: m.on, hz: m.hz, notch: tefNotch });
+  }, [tefNr, tefNrAuto, tefNotch, saveTefDsp]);
+  const onTefNotch = useCallback((on: boolean) => {
+    setTefNotch(on); saveTefDsp({ nr: tefNr, auto: tefNrAuto, mains: tefMains.on, hz: tefMains.hz, notch: on });
+  }, [tefNr, tefNrAuto, tefMains, saveTefDsp]);
 
   /* ★★ 12-11 (Stuart: "also missing the NRxx status in the bottom") THE DECK's NR BADGE, the web's TEF one (main.ts status
    *  row): NR on → "NRxx", two digits — Adaptive: the level IN USE (NR15 … NR00 while it stands aside at full quieting), never
@@ -1995,6 +2041,14 @@ export default function TunerScreen({ route, navigation }: Props) {
              kind: 'station-on', hold: true, badge: 'RDS', flag, logoUrl: logo ?? undefined, annunciators: ann };
   }, [st, logo]);
   const sigNorm = Math.min(1, Math.max(0, (st?.sig ?? 0) / 70));
+  /** ★★ 12-14 a VibeServer TEF's deck text + unit (the web's: Adaptive NR's SNR in SNR, else the S-reading; BLANK with no
+   *  reading). FM-DX: null — its dBf, as before. */
+  const tefDeck = useMemo<{ label: string; unit: MeterUnit } | null>(() => {
+    if (!st?.tef) return null;
+    const tm = tefDeckMeter(st.sig, st.freqHz >= FMDX_AM_TOP, st.tef.link, st.tef.nrSnr);
+    if (!tm.known) return { label: '', unit: 'smeter' };
+    return Number.isFinite(tm.snr) ? { label: formatReading('snr', tm.snr), unit: 'snr' } : { label: formatReading('smeter', tm.hfDb), unit: 'smeter' };
+  }, [st]);
   const cardFlag = st ? isoToFlag(countryOf(st)) : '';
   /* ★★★ BIG WINDOW → BIG DIAL + BIG LOGO (Stuart, 2026-10-04). Only the SPARE height of a WIDE window is handed
    *  out; a phone-sized window gets exactly today's sizes (fmdxLayout returns COMPACT, every scale 1). */
@@ -2016,7 +2070,10 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('fmdxDial'),
       onEnter: () => scrollRef.current?.scrollTo({ y: 0, animated: false }), enterDelay: 200 },
     { id: 'station', title: 'Station information',
-      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights and the RDS signal meter beside it, and the station logo on the right. When the station sends a RadioDNS programme picture, the logo shrinks and the picture slides in under it, the larger of the two (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, PI, PS, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER). The alternative frequencies at the bottom tune with a tap. On a phone or a small window the card fills the room between the dial and the controls and its readings scroll inside it, and on a phone long radio text runs along one line instead of wrapping. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom left — tap it to slide the card out, ‹ to tuck it away.',
+      // ★★ 12-14 checked against the card (rdsPanel) and the side card (rdsDocked, a98f4eb8e: the RIGHT edge, › tucks, the SERVER
+      //    box inside it); the RDS SIGNAL meter rides a TEF's rows only (RdsSignal reads rdsq), beside the lights on a wide card
+      //    and by the station name on a phone; PI / TP / TA are the header's, not repeated in the readout (tefReadoutRows).
+      body: 'This card shows the station you are tuned to: its PI code and country flag with the TP, TA and AF lights beside it, and the station logo on the right. When the station sends a RadioDNS programme picture, the logo shrinks and the picture slides in under it, the larger of the two (beside the PI on a phone). Under them is the ADVANCED RDS readout: signal, station name, programme type, radio text and more (on an FM-DX server the transmitter, on a VibeServer TEF the receiver\'s own detail such as multipath, clock time and BLER, and an RDS signal meter: beside the lights on a wide card, by the station name on a phone). The alternative frequencies at the bottom tune with a tap.' + (vt ? ' A line above the card says so when the receiver stops answering or its audio has a fault.' : '') + ' On a phone or a small window the card fills the room between the dial and the controls and its readings scroll inside it, and on a phone long radio text runs along one line instead of wrapping. On a phone on its side (a short, wide window) the whole card waits in the RDS tab at the bottom right' + (vt ? ', with the server\'s health inside it' : '') + ' — tap the tab to slide the card out, › to tuck it away.',
       target: tourRef('fmdxStation'),
       onEnter: () => scrollRef.current?.scrollTo({ y: Math.max(0, stationCardY.current - 14), animated: false }), enterDelay: 200 },
     { id: 'freq', title: 'Frequency and bookmarks',
@@ -2025,9 +2082,10 @@ export default function TunerScreen({ route, navigation }: Props) {
     { id: 'mode', title: 'The demodulator menu',
       // ★ b103 a VibeServer TEF whose settings are the owner's draws no menu (tefLocked) — the card says so, not the menu.
       body: (tefLocked
-        ? ((serverInfo?.antennas.length ?? 0) > 1 || serverKeys
-          ? `Tap the mode to open its menu${(serverInfo?.antennas.length ?? 0) > 1 ? ' and choose the antenna' : ''}. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu.`
-          : 'The mode shows what the receiver is doing. On this VibeServer its stereo, cEQ and iMS settings belong to the owner, so there is no menu to open here.')
+        // ★★ 12-14 a VibeServer TEF's menu always holds its BANDWIDTH, DE-EMPHASIS and RF AGC rows (greyed, read-only, while the owner's)
+        ? `Tap the mode to open its menu${(serverInfo?.antennas.length ?? 0) > 1 ? ' and choose the antenna' : ''}. On this VibeServer the receiver’s stereo, cEQ and iMS settings belong to the owner, so they are not in the menu, and its bandwidth, de-emphasis and RF AGC are shown greyed: you can see them but not change them.`
+        : vt
+        ? 'Tap the mode to open the demodulator menu: stereo or mono, the receiver’s cEQ and iMS, its BANDWIDTH (AUTO or one of its own filters), DE-EMPHASIS on FM (50 µs, 75 µs or off), its RF AGC (shown only, when the owner keeps it), and a choice of antenna where the server has more than one. Each key lights from what the receiver reports.'
         : 'Tap the mode to open the demodulator menu: stereo or mono, the server’s cEQ and iMS options, and a choice of antenna where the server has more than one.')
         // ★★ 12-11 the server's views moved INTO this menu (as on the web)
         + (serverKeys ? ` Its VIEWS row opens what this server keeps besides the tuner: ${[galleryAvail && 'GALLERY (what its decoders have received)', mapOffer && 'MAP (its live air and sea map)', dxLogAvail && 'DX LOG (the distant stations it has logged)'].filter(Boolean).join(', ')}.` : ''),
@@ -2038,7 +2096,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       target: tourRef('vfoDrum') },
     { id: 'audio', title: 'Audio',
       body: vt
-        ? 'This is the audio menu. Record what you are hearing, keep up to a minute from before you pressed REC, and open your saved recordings. Noise reduction runs on this device; Adaptive NR follows the signal and eases off on strong stations. The Electric Notch takes out mains hum.'
+        ? 'This is the audio menu. Record what you are hearing, keep up to a minute from before you pressed REC, and open your saved recordings. Noise reduction runs on this device; Adaptive NR follows the signal and eases off on strong stations. The Electric Notch takes out mains hum, and on LW, MW and SW AUTO NOTCH takes out a steady whistle.'
         : 'This is the audio menu. Record what you are hearing, keep up to a minute from before you pressed REC, and open your saved recordings. Noise reduction runs on this device; Adaptive NR follows the signal and eases off on strong stations.',
       target: tourRef('audioBtn') },
     { id: 'chat', title: 'One tuner, shared',
@@ -2153,6 +2211,11 @@ export default function TunerScreen({ route, navigation }: Props) {
     return { wide, logo, logoArt: mc.logoArtH, artH: mc.artH, colH: mc.colH, colW };
   }, [scrollBox.w, padL, padR, rdsDocked, winW, insets.left]);
 
+  /* ★★ 12-14 THE RECEIVER'S FAULT LINE above the station card (a VibeServer TEF — the web's tefUi.ts ui.why, its words):
+   *  "The TEF receiver is not answering" (or the server's reason) while the link is down, else "Audio: …" for the line-in. */
+  const tefWhyEl = st?.tef?.why
+    ? <Text style={styles.tefWhy} accessibilityRole="alert" accessibilityLiveRegion="polite">{st.tef.why}</Text>
+    : null;
   const rdsPanel = (
         <View ref={tourRef('fmdxStation')} collapsable={false} style={[styles.panel, rdsFill && { flexGrow: 1, flexBasis: rdsFloor, minHeight: rdsFloor }]}
               onLayout={(e) => { stationCardY.current = e.nativeEvent.layout.y; }}>
@@ -2169,6 +2232,8 @@ export default function TunerScreen({ route, navigation }: Props) {
               {!!cardFlag && <Text style={[styles.idFlag, big && { fontSize: Math.round(20 * cs) }]}>{cardFlag}</Text>}
               <Text style={[styles.idPi, big && { fontSize: Math.round(22 * cs) }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
                 <Text style={[styles.idPiLabel, big && { fontSize: Math.round(12 * cs) }]}>PI </Text>{st?.pi || '––––'}
+                {/* ★★ 12-14 the PI's doubt ("??") here now the readout no longer repeats the PI (the web's header row) */}
+                {!!st?.pi && (st?.tef?.piDoubt ?? 0) > 0 ? ' ' + '?'.repeat(Math.min(3, st!.tef!.piDoubt)) : ''}
               </Text>
             </View>
           );
@@ -2428,6 +2493,7 @@ export default function TunerScreen({ route, navigation }: Props) {
             the web client … same layout between FM-DX and VibeServer TEF just with different fields"): the station row
             (RDS mark · flag · PI | logo | TP TA AF) heads the ADVANCED RDS readout, then the AF keys — one box. A TEF
             fills the receiver's rows (tefReadoutRows), an FM-DX server its transmitter rows (fmdxReadoutRows). */}
+        {!rdsDocked && tefWhyEl}
         {!rdsDocked && rdsPanel}
 
         {/* ★★ 12-11 THE TAIL (aerial · SERVER box · GALLERY / DX LOG) sits in the room BESIDE the deck, so the scroll does not
@@ -2468,6 +2534,7 @@ export default function TunerScreen({ route, navigation }: Props) {
                            backgroundColor: theme.barBg, borderColor: theme.barBorder, borderWidth: 1, borderRightWidth: 0,
                            borderTopLeftRadius: 14, borderBottomLeftRadius: 14, paddingRight: insets.right, overflow: 'hidden' }}>
               <ScrollView contentContainerStyle={{ padding: 8, paddingLeft: 40, gap: 12 }}>
+                {tefWhyEl}
                 {rdsPanel}
                 {!!vt && <TefServerBox health={health} endsAt={sessionEndsAt} limitSoft={limitSoft} keyColor={theme.sectionColor} font={theme.font} />}
               </ScrollView>
@@ -2588,7 +2655,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         onFreqTap={() => setFreqModalOpen(true)}
         /* ★ On MW / SW the sheet holds only the antenna choice — no antennas, no sheet (a mode key that opens an empty
            box is a dead control). */
-        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 || serverKeys ? () => setDemodOpen(true) : undefined}
+        onModeTap={(curBand === 'fm' && !tefLocked) || (serverInfo?.antennas.length ?? 0) > 1 || serverKeys || (!!vt && !!st?.tef) ? () => setDemodOpen(true) : undefined}
         chatUnread={chatUnread}
         instanceHost={instanceName ?? 'FM-DX'}
         vfoNoInertia
@@ -2604,8 +2671,10 @@ export default function TunerScreen({ route, navigation }: Props) {
         onVfoStep={stepTune}
         onZoomStep={onZoomKeyStep}
         onZoomSweep={onZoomKeySweep}
-        meterLabel={st ? `${Math.round(st.sig)} dBf` : ''}
+        meterLabel={tefDeck ? tefDeck.label : st ? `${Math.round(st.sig)} dBf` : ''}
+        meterUnitOverride={tefDeck?.unit}
         dspNr={tefNrOn}
+        dspAn={!!vt && curBand !== 'fm' && tefNotch}
         /* ★★★ 12-12 WITHOUT THIS THE BADGE NEVER SHOWS ON FM (Stuart on 627, both TEF kinds: "the NRxx indicator still isn't
          *  there"; on his TEF it showed "for about a second"). ControlsBar hides NR/NB/AN on mode 'wfm' (the SDR screen's
          *  broadcast-FM rule); this screen's mode is 'wfm' on FM — the badge lived only while the dial was still 0 Hz
@@ -2651,8 +2720,10 @@ export default function TunerScreen({ route, navigation }: Props) {
       {/* Demodulator options sheet (mode-pill tap) — mono/stereo, cEQ, iMS, antenna */}
       <Modal visible={demodOpen} transparent animationType="fade" onRequestClose={() => setDemodOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setDemodOpen(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
+          <Pressable style={[styles.sheet, { maxHeight: '90%' }]} onPress={() => {}}>
             <Text style={styles.sheetTitle}>DEMODULATOR</Text>
+            {/* ★★ 12-14 scrolls when a TEF's rows (16 FM filters, de-emphasis, RF AGC) are taller than a phone on its side */}
+            <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
             {curBand === 'fm' && !tefLocked && (<>
             <OptToggle label="Stereo" on={!forcedMono} styles={styles} navOn={kbInUse && demodIdx === 0}
               onPress={() => { const m = !forcedMono; setForcedMono(m); (backendRef.current as any)?.forceMono?.(m); }} />
@@ -2661,6 +2732,55 @@ export default function TunerScreen({ route, navigation }: Props) {
             <OptToggle label="iMS" on={!!st?.ims} styles={styles} navOn={kbInUse && demodIdx === 2}
               onPress={() => (backendRef.current as any)?.setIms?.(!st?.ims)} />
             </>)}
+            {/* ★★ 12-14 A VIBESERVER TEF's OWN CONTROLS (the web's tefBwRow in the mode menu + renderControls in SDR HARDWARE):
+                BANDWIDTH (AUTO on FM + the receiver's filters), DE-EMPHASIS 50 / 75 / OFF (FM), RF AGC. Lit by the receiver's
+                report, never by the tap; on a dial whose settings are the owner's (tefHw) they show the state greyed, as the
+                web's; the RF AGC is the owner's unless the server says otherwise (tefAgc) — then it is a reading. */}
+            {!!vt && !!st?.tef && (() => {
+              const tb = backendRef.current as unknown as VibeTefAdapter | null;
+              const key = (id: string, label: string, on: boolean, locked: boolean, a11y: string, run: () => void) => (
+                <TouchableOpacity key={id} disabled={locked} onPress={run} accessibilityRole="button" accessibilityLabel={a11y}
+                  accessibilityState={{ selected: on, disabled: locked }} accessibilityHint={locked ? 'Owner only' : undefined}
+                  style={[styles.antBtn, on && styles.antBtnOn, locked && { opacity: 0.45 },
+                          demodNav(id) && { borderColor: focusC.ring, borderWidth: 2 }]}>
+                  <Text style={[styles.antBtnTxt, on && styles.antBtnTxtOn]} numberOfLines={1}>{label}</Text>
+                </TouchableOpacity>
+              );
+              const fm = curBand === 'fm';
+              const agc = tefAgcLabels(fm);
+              return (<>
+                {tefBw.length > 0 && (
+                  <View style={{ marginTop: 6 }}>
+                    <Text style={styles.sheetLabel}>BANDWIDTH</Text>
+                    <View style={styles.antRow}>
+                      {tefBw.map((k) => key(`bw${k.w}`, k.label, tefBwLit === k.w, tefLocked,
+                        k.w === 0 ? 'Bandwidth AUTO: the tuner chooses its width station by station' : `Bandwidth ${k.label} kilohertz filter`,
+                        () => tb?.setBw(k.w)))}
+                    </View>
+                  </View>
+                )}
+                {fm && (
+                  <View style={{ marginTop: 6 }}>
+                    <Text style={styles.sheetLabel}>DE-EMPHASIS</Text>
+                    <View style={styles.antRow}>
+                      {TEF_DEEMPH.map((d) => key(`de${d.us}`, d.label, st.tef!.deemph === d.us, tefLocked, d.a11y, () => tb?.setDeemph(d.us)))}
+                    </View>
+                  </View>
+                )}
+                <View style={{ marginTop: 6 }}>
+                  <Text style={styles.sheetLabel}>RF AGC</Text>
+                  <View style={styles.antRow}>
+                    {tefInfo?.agcLocked
+                      ? <View accessible accessibilityLabel={`RF AGC ${agc[Math.max(0, Math.min(3, st.tef.agc))]}, the server owner's setting`}
+                              style={[styles.antBtn, styles.antBtnOn, { opacity: 0.6 }]}>
+                          <Text style={[styles.antBtnTxt, styles.antBtnTxtOn]}>{agc[Math.max(0, Math.min(3, st.tef.agc))]}</Text>
+                        </View>
+                      : agc.map((l, i) => key(`agc${i}`, l, st.tef!.agc === i, false,
+                          `RF AGC threshold ${l}: lower holds strong neighbours off`, () => tb?.setAgc(i)))}
+                  </View>
+                </View>
+              </>);
+            })()}
             {(serverInfo?.antennas.length ?? 0) > 1 && (
               <View style={{ marginTop: 6 }}>
                 <Text style={styles.sheetLabel}>ANTENNA</Text>
@@ -2668,7 +2788,7 @@ export default function TunerScreen({ route, navigation }: Props) {
                   {serverInfo!.antennas.map((a, i) => (
                     <TouchableOpacity key={`ant${i}`}
                       style={[styles.antBtn, st?.ant === a.id && styles.antBtnOn,
-                              kbInUse && demodIdx === (curBand === 'fm' ? 3 : 0) + i && { borderColor: focusC.ring, borderWidth: 2 }]}
+                              demodNav(`ant${i}`) && { borderColor: focusC.ring, borderWidth: 2 }]}
                       onPress={() => (backendRef.current as any)?.setAntenna?.(a.id)}>
                       <Text style={[styles.antBtnTxt, st?.ant === a.id && styles.antBtnTxtOn]} numberOfLines={1}>{a.name}</Text>
                     </TouchableOpacity>
@@ -2699,6 +2819,7 @@ export default function TunerScreen({ route, navigation }: Props) {
                 </View>
               );
             })()}
+            </ScrollView>
             <TouchableOpacity
               style={[styles.sheetClose,
                       kbInUse && demodIdx === demodActions.length - 1 && { borderColor: focusC.ring, borderWidth: 2 }]}
@@ -2740,6 +2861,9 @@ export default function TunerScreen({ route, navigation }: Props) {
         onLocalNR={vt || fmdxNrNative ? onTefNr : undefined}
         nrAuto={tefNrAuto}
         onNrAuto={vt || fmdxNrNative ? onTefNrAuto : undefined}
+        /* ★★ 12-14 AUTO NOTCH on a VibeServer TEF's AM only (tefNotch) — the web's row; FM-DX: none */
+        onNotch={vt && curBand !== 'fm' ? onTefNotch : undefined}
+        notchOn={tefNotch}
         electricNotch={vt ? { on: tefMains.on, hz: tefMains.hz, onToggle: (on: boolean) => onTefMains({ on, hz: tefMains.hz }),
                               onHz: (hz: 50 | 60) => onTefMains({ on: tefMains.on, hz }) } : undefined}
         onRecordings={() => { setAudioSheetOpen(false); setRecordingsOpen(true); }}
@@ -2868,6 +2992,7 @@ function makeStyles(t: ThemeTokens) {
     back: { paddingVertical: 2, paddingRight: 4 },
     backTxt: { color: t.btnActiveText, fontFamily: F, fontSize: 15 },
     err: { color: '#ff8a8a', fontFamily: F, fontSize: 13, textAlign: 'center' },
+    tefWhy: { color: '#f0b060', fontFamily: F, fontSize: 13 },   // the web's .tefWhy
     pausedBanner: {
       position: 'absolute', alignSelf: 'center', zIndex: 60,
       backgroundColor: 'rgba(20,6,4,0.92)', borderWidth: 1,
