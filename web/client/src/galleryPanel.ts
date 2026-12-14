@@ -445,7 +445,11 @@ function galAlignPaint(it: GalleryItem, base: string) {
 function renderGalDx(dxOk: boolean, findOk: boolean) {
   const row = $('galDx');
   galDxOk = dxOk; galFindOk = findOk;
-  row.hidden = !dxOk && !findOk && !galSnrOk;
+  /* ★★ 12-14 NEWEST | STRONGEST orders the PICTURE list only: AMATEUR SPOTS' history (spots-history.json) has no order to
+   *  ask for, so the key there was dead — and a press silently re-ordered the next picture list. Not drawn under it (the
+   *  app's rule; PSK REPORTER hides the whole row). */
+  const ordOk = galSnrOk && !(galKind === AM_KIND && galSumOk);
+  row.hidden = !dxOk && !findOk && !ordOk;
   const go = () => { galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); };
   if (!row.childElementCount) {
     const box = document.createElement('input'); box.type = 'search'; box.id = 'galFind';
@@ -490,7 +494,7 @@ function renderGalDx(dxOk: boolean, findOk: boolean) {
     row.appendChild(ord);
   }
   {   const ord = $('galOrder');
-      ord.hidden = !galSnrOk;
+      ord.hidden = !ordOk;
       for (const k of Array.from(ord.children) as HTMLElement[]) {
         const on = (k.dataset.ord === 'snr') === galStrong;
         k.classList.toggle('on', on); k.setAttribute('aria-pressed', on ? 'true' : 'false');
