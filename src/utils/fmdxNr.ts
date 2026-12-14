@@ -22,8 +22,15 @@ export function fmdxSnrFromSig(sigDbf: number): number {
   /* ★★ 12-12 STEEPER: 1.6 dB per dBf (was 24/25). Stuart, FM-DX Pride Radio at 27 dBf: "there is no real noticable noise
    *  when it is off yet in adaptive it wants to run NR72" — the old line held the whole slider up to 27 dBf and only stood
    *  aside at 40. Now (slider 75): ≤ 22 dBf the whole slider, 24 → NR67, 27 → NR46, aside from 30 dBf (snr 32). */
-  return Math.max(0, Math.min(60, 8 + (sigDbf - 15) * 1.6));
+  /* ★★★ 12-14 + FMDX_CLEAN_DB: AN FM-DX STREAM ARRIVES PARTLY CLEANED (Stuart: "our audio for the same strengths seems more
+   *  raw, so treat the audio as partly cleaned up, still keep the adaptive curve but reduce the aggression some more compared
+   *  to our TEF"). The FM-DX Webserver itself does no NR (its ffmpeg chain is a volume and the MP3 — read 12-14), but the
+   *  owner's TEF blends weak stations toward mono and cuts their treble, some stream mono, and MP3 drops low-level hiss. So
+   *  the same dBf reads 5 dB cleaner: aside from 27 dBf (snr 32), 25 → NR38, 22 → NR60, the whole slider ≤ 18 dBf. */
+  return Math.max(0, Math.min(60, 8 + (sigDbf - 15) * 1.6 + FMDX_CLEAN_DB));
 }
+/** ★★★ 12-14 how much cleaner an FM-DX stream is than our own TEF at the same level (dB) — see fmdxSnrFromSig */
+export const FMDX_CLEAN_DB = 5;
 
 /** The ≈ 4-s average Adaptive follows. Feed every /text frame; `freqHz` resets it on a retune. */
 export class FmdxSnrAverager {
