@@ -208,6 +208,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   const sent = useRef<{ acS: string; itS: string; ac: any; it: any; nb: { b: any; u: any } | null } | null>(null);
   const nbMemo = useRef<{ src: unknown; un: unknown; show: unknown; nb: { b: any; u: any } } | null>(null);
   const lastBuildAt = useRef(0);
+  const movingAt = useRef(0);
   const build = useCallback(() => {
     const q = pr.current, now = Date.now(), v = view.current, z = v?.zoom ?? 3;
     lastBuildAt.current = now;
@@ -310,6 +311,10 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
      *  tier's rate, and cheap there: only the aircraft near the view are built (the culling in build). A tick that finds
      *  a build within the second (new data, a pick, a settled move — they build at once) skips. */
     const t = setInterval(() => {
+      /* ★★★ 12-14 NOTHING IS REBUILT WHILE THE CAMERA MOVES — as the web's map (Stuart: on the web "the more I violently
+       *  pan the less power it's using", ~4 W; the app reached 9 W). The aircraft are map features: the GPU carries them
+       *  with the pan and the zoom; the move's end builds at once (onRegion done). 400 ms of quiet = still moving. */
+      if (movingAt.current && Date.now() - movingAt.current < 400) return;
       if ((view.current?.zoom ?? 3) < 8 && Date.now() - lastBuildAt.current < 950) return;
       build();
     }, Math.round(1000 / Math.max(1, p.tier.hz)));
@@ -617,6 +622,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (!s?.center) return;
     if (s.userInteraction) { userAt.current = Date.now(); pause(); }
     view.current = { lat: s.center[1], lon: s.center[0], zoom: s.zoom, w: size.current.w, h: size.current.h };
+    movingAt.current = done ? 0 : Date.now();   // ★★ 12-14 the camera is moving: the clock's builds wait (see the clock)
     if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
     else if (selRef.current) placeItem();    // ★★ 12-14 and an item's, where it is anchored (a wide map)
     if (done) {
