@@ -45,13 +45,36 @@ export interface AcState {
   /** the last position report: where, when (ms, already aged by seen_pos), how fast and which way */
   fix: { lat: number; lon: number; t: number; gs: number; track: number | null };
   kind: string; tr: Array<[number, number, number | null]>; seenAt: number;
+  /** the last position offered to the live range outline (liveRangeFix's s.rg) — counted on the second consistent one */
+  rg?: { lat: number; lon: number; t: number } | null;
+}
+/** ★★ THE LIVE RANGE OUTLINE (adsblayer liveRangeFix): what this map has heard since it opened, binned per degree around
+ *  the receiver. The WebView grows its magenta outline from these between the server's 15-minute answers; so does this. */
+export interface LiveRange { km: number[]; c: { lat: number; lon: number } | null; n: number }
+export function newLiveRange(): LiveRange { return { km: new Array(adsb().maths.RANGE_BINS).fill(0), c: null, n: 0 }; }
+/** One aircraft's new fix, the layer's rule: never a datalink or off-site position (and it clears the pair), counted only
+ *  on the second consistent fix in a row; a receiver moved more than 5 km starts the bins again. → true when it grew. */
+export function liveRangeFix(lr: LiveRange, s: AcState, fix: { lat: number; lon: number }, posT: number, sparse: boolean,
+                             centre: { lat: number; lon: number } | null): boolean {
+  const M = adsb().maths;
+  if (sparse) { s.rg = null; return false; }
+  const prev = s.rg ?? null;
+  s.rg = { lat: fix.lat, lon: fix.lon, t: posT };
+  if (!M.rangeConsistent(prev, s.rg) || !centre) return false;
+  if (!lr.c || M.distNm(lr.c.lat, lr.c.lon, centre.lat, centre.lon) * 1852 > 5000) { lr.km = new Array(M.RANGE_BINS).fill(0); lr.n = 0; }
+  lr.c = centre;
+  if (!M.rangeOffer(lr.km, centre.lat, centre.lon, fix.lat, fix.lon)) return false;
+  lr.n++;
+  return true;
 }
 export type AcStore = Map<string, AcState>;
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 
 /** ★ One report in: each aircraft's fix, kind and own trail (trailPush — the layer's rule); the ones gone are dropped. */
-export function ingestAircraft(store: AcStore, items: readonly { key: string; _adsb?: unknown }[], nowMs: number, trailPts: number): void {
+export function ingestAircraft(store: AcStore, items: readonly { key: string; _adsb?: unknown }[], nowMs: number, trailPts: number,
+                               live?: { lr: LiveRange; centre: { lat: number; lon: number } | null }): boolean {
+  let grew = false;
   const L = adsb(), seen = new Set<string>();
   for (const it of items) {
     const a: any = it._adsb;
@@ -62,13 +85,17 @@ export function ingestAircraft(store: AcStore, items: readonly { key: string; _a
     const age = Math.max(0, num(a.seen_pos) ?? 0);
     let s = store.get(hex);
     const fix = { lat, lon, t: nowMs - age * 1000, gs: num(a.gs) ?? 0, track: num(a.track) };
+    const same = !!s && Math.abs(s.fix.lat - lat) < 1e-7 && Math.abs(s.fix.lon - lon) < 1e-7;
     if (!s) { s = { hex, key: it.key, a, fix, kind: L.maths.iconClassOf(a), tr: [], seenAt: nowMs }; store.set(hex, s); }
     else { s.a = a; s.key = it.key; s.fix = fix; s.kind = L.maths.iconClassOf(a); s.seenAt = nowMs; }
+    // ★ the outline grows live (the position's own time, seen_pos up to an hour — b96-rangefeed); the same fix again is not offered
+    if (live && !same && liveRangeFix(live.lr, s, fix, nowMs - Math.min(3600, age) * 1000, !!a.sparse || a.offsite === true, live.centre)) grew = true;
     const alt = a.alt_baro === 'ground' ? 0 : num(a.alt_baro);
     L.maths.trailPush(s.tr, lat, lon, alt);
     if (s.tr.length > trailPts) s.tr.splice(0, s.tr.length - trailPts);
   }
   for (const h of [...store.keys()]) if (!seen.has(h)) store.delete(h);
+  return grew;
 }
 
 /** Where the aircraft is drawn now: dead-reckoned from its fix (the layer's deadReckon, capped as it caps it) or the fix. */
@@ -141,13 +168,69 @@ export function project(v: View, lat: number, lon: number): { x: number; y: numb
 /** Metres per screen point at the view's centre (MapChrome's scale bar). */
 export function mppOf(v: View): number { return 40075016.686 * Math.cos((v.lat || 0) * Math.PI / 180) / (512 * Math.pow(2, v.zoom)); }
 
-/** ★★ THE LABELS THAT DO NOT CLUTTER — adsblayer's placeLabels (sticky, by priority, clear of other icons), on the
- *  aircraft and the items together, capped at the tier's count. Returns the keys labelled. */
-export function placeAllLabels(v: View, cand: Array<{ key: string; lat: number; lon: number; pri: number; text: string; lines?: number }>,
-                               prev: ReadonlySet<string>, max: number): Set<string> {
-  const items = cand.map((c) => { const p = project(v, c.lat, c.lon); return { id: c.key, x: p.x, y: p.y, w: Math.max(18, c.text.length * 6.2), h: (c.lines ?? 1) * 12, pri: c.pri }; })
-    .filter((i) => i.x > -40 && i.y > -40 && i.x < v.w + 40 && i.y < v.h + 40);
-  return adsb().maths.placeLabels(items, prev, v.w, v.h, max, null);
+/** ★ beta98 THE CITY NAMES WIN (adsblayer cityBoxes / tracklayer cityRects): the basemap's capitals and cities over
+ *  100k that MapLibre has placed — a capital (kind 1) or a population band of 3 or less — boxed above their dot by their
+ *  text size and the monospace advance (0.62 em + 4). No label may cover one (but the selected's / an emergency's). */
+export const PLACE_LAYERS = ['places-a', 'places-b', 'places-c', 'places-d', 'places-a-top', 'places-b-top', 'places-c-top', 'places-d-top'];
+export interface CityName { lat: number; lon: number; name: string; size: number }
+export function isMajorCity(props: Record<string, unknown> | null | undefined): boolean {
+  const pr = props || {};
+  const band = pr.pr != null ? Number(pr.pr) : pr.rank != null ? Number(pr.rank) : 9;
+  return Number(pr.kind) === 1 || band <= 3;
+}
+export function cityBoxes(v: View, cities: readonly CityName[]): Array<{ x0: number; x1: number; y0: number; y1: number }> {
+  return cities.map((c) => {
+    const p = project(v, c.lat, c.lon), w = c.name.length * c.size * 0.62 + 4, by = p.y - c.size * 0.8;
+    return { x0: p.x - w / 2, x1: p.x + w / 2, y0: by - c.size * 1.2, y1: by + 2 };
+  });
+}
+
+/** ★★ THE AIRCRAFT'S LABELS — adsblayer decideLabels + placeLabels: a label sits right of its icon and is kept only if it
+ *  overlaps no kept label and no OTHER aircraft; the ones shown stay (sticky), then the selected, an emergency, then the
+ *  nearest to the receiver; its box is the layer's ((longest line + 2) × 6.1 + 4 by lines × 11.5 + 2). Aircraft only —
+ *  the items' names are the tracklayer's own pass (placeItemLabels), as on the WebView. Returns the keys labelled. */
+export function placeAcLabels(v: View, ac: Array<{ key: string; lat: number; lon: number; lines: string[]; sel: boolean; em: boolean }>,
+                              rx: { lat: number; lon: number } | null, prev: ReadonlySet<string>, max: number, cities: readonly CityName[] = []): Set<string> {
+  const M = adsb().maths, items: Array<{ id: string; x: number; y: number; w: number; h: number; pri: number }> = [];
+  for (const a of ac) {
+    const p = project(v, a.lat, a.lon);
+    if (p.x < -20 || p.y < -20 || p.x > v.w + 20 || p.y > v.h + 20) continue;
+    const lines = a.lines.filter((l) => l !== '');
+    const w = (Math.max(0, ...lines.map((l) => l.length)) + 2) * 6.1 + 4, h = lines.length * 11.5 + 2;
+    items.push({ id: a.key, x: p.x, y: p.y, w, h, pri: a.sel ? -2 : a.em ? -1 : rx ? M.distNm(rx.lat, rx.lon, a.lat, a.lon) : 0 });
+  }
+  return M.placeLabels(items, prev, v.w, v.h, max, cityBoxes(v, cities));
+}
+
+/** ★★ THE ITEMS' NAMES — tracklayer declutter(): best first (the selected, then the host's labelRank — _rk), a name sits
+ *  3 px right of its icon; if that covers a placed name or another item's icon (or the receiver), it tries the icon's
+ *  left, else it is not drawn (the icon always is). The font is .vtl-lb's: 600 10.5 px monospace, 1.2 line.
+ *  Returns key → 'r' | 'l' for the names drawn. */
+export const ITEM_LABEL_PX = 10.5;
+const ITEM_CHAR = 0.6 * ITEM_LABEL_PX;
+export function placeItemLabels(v: View, items: Array<{ key: string; lat: number; lon: number; label: string; rank: number; w: number; h: number; hasIcon: boolean }>,
+                                selected: string | null, rxAt: { lat: number; lon: number } | null, cities: readonly CityName[] = []): Map<string, 'r' | 'l'> {
+  type R = { x0: number; x1: number; y0: number; y1: number };
+  const hit = (a: R, b: R) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+  const icons: Array<{ k: string; r: R }> = [], arr: Array<{ k: string; x: number; y: number; w: number; tw: number; rank: number }> = [];
+  for (const it of items) {
+    const p = project(v, it.lat, it.lon);
+    if (p.x < -60 || p.y < -60 || p.x > v.w + 60 || p.y > v.h + 60) continue;
+    if (it.hasIcon) icons.push({ k: it.key, r: { x0: p.x - it.w / 2, x1: p.x + it.w / 2, y0: p.y - it.h / 2, y1: p.y + it.h / 2 } });
+    if (it.label) arr.push({ k: it.key, x: p.x, y: p.y, w: it.hasIcon ? it.w : 0, tw: it.label.length * ITEM_CHAR, rank: it.key === selected ? Infinity : it.rank });
+  }
+  if (rxAt) { const p = project(v, rxAt.lat, rxAt.lon); icons.push({ k: '', r: { x0: p.x - 11, x1: p.x + 11, y0: p.y - 22, y1: p.y } }); }
+  arr.sort((a, b) => b.rank - a.rank);
+  const placed: R[] = cityBoxes(v, cities), out = new Map<string, 'r' | 'l'>(), LH = ITEM_LABEL_PX * 1.2;
+  const clash = (k: string, r: R) => placed.some((q) => hit(r, q)) || icons.some((i) => i.k !== k && hit(r, i.r));
+  for (const a of arr) {
+    const y0 = a.y - LH / 2, y1 = a.y + LH / 2;
+    const right = { x0: a.x + a.w / 2 + 3, x1: a.x + a.w / 2 + 3 + a.tw, y0, y1 };
+    if (!clash(a.k, right)) { placed.push(right); out.set(a.k, 'r'); continue; }
+    const left = { x0: a.x - a.w / 2 - 3 - a.tw, x1: a.x - a.w / 2 - 3, y0, y1 };
+    if (!clash(a.k, left) || a.rank === Infinity) { placed.push(left); out.set(a.k, 'l'); }
+  }
+  return out;
 }
 
 // ── RINGS, RANGE, RECEIVER ──────────────────────────────────────────────────────────────────────────────────────────
@@ -170,12 +253,15 @@ export function parseRange(j: any): RangeData | null {
            km: j.km, allKm: Array.isArray(j.allKm) ? j.allKm : [] };
 }
 /** ★ The magenta ADS-B RANGE outline (the layer's rangeGeo + drawRange: k w = the outline, a = all-time, l = the label line). */
-export function rangeFeatures(rx: { lat: number; lon: number } | null, r: RangeData | null, all: boolean): FC {
+export function rangeFeatures(rx: { lat: number; lon: number } | null, r: RangeData | null, all: boolean, lr?: LiveRange | null): FC {
   const M = adsb().maths;
-  const c = r && r.lat != null && r.lon != null && Number.isFinite(r.lat) && Number.isFinite(r.lon) && !(r.lat === 0 && r.lon === 0) ? { lat: r.lat, lon: r.lon } : rx;
-  if (!c || !r) return EMPTY_FC;
-  const w = M.rangeRing(c.lat, c.lon, M.rangeShape(M.rangeMerge(r.km, null)));
-  const a = all && r.window !== 0 ? M.rangeRing(c.lat, c.lon, M.rangeShape(M.rangeMerge(r.allKm, null))) : null;
+  const c = rangeCentre(rx, r);
+  const liveHas = !!lr && lr.km.some((v) => v > 0);
+  if (!c || (!r && !liveHas)) return EMPTY_FC;
+  // ★ the live bins only count around (within 5 km of) the centre they were collected on (the layer's rangeGeo)
+  const live = liveHas && lr!.c && M.distNm(lr!.c.lat, lr!.c.lon, c.lat, c.lon) * 1852 <= 5000 ? lr!.km : null;
+  const w = M.rangeRing(c.lat, c.lon, M.rangeShape(M.rangeMerge(r ? r.km : null, live)));
+  const a = all && r && r.window !== 0 ? M.rangeRing(c.lat, c.lon, M.rangeShape(M.rangeMerge(r.allKm, live))) : null;
   const f: F[] = [];
   if (a) f.push({ type: 'Feature', properties: { k: 'a' }, geometry: { type: 'LineString', coordinates: a } });
   if (w) {
@@ -183,6 +269,14 @@ export function rangeFeatures(rx: { lat: number; lon: number } | null, r: RangeD
     f.push({ type: 'Feature', properties: { k: 'l', t: M.RANGE_LABEL }, geometry: { type: 'LineString', coordinates: w } });
   }
   return fc(f);
+}
+/** The outline's centre: the server's own (once its range answer has one), else the receiver (the layer's drawCentre). */
+export function rangeCentre(rx: { lat: number; lon: number } | null, r: RangeData | null): { lat: number; lon: number } | null {
+  return r && r.lat != null && r.lon != null && Number.isFinite(r.lat) && Number.isFinite(r.lon) && !(r.lat === 0 && r.lon === 0) ? { lat: r.lat, lon: r.lon } : rx;
+}
+/** The centre the live bins are collected around: the receiver, else the server's centre (the layer's liveCentre). */
+export function liveCentreOf(rx: { lat: number; lon: number } | null, r: RangeData | null): { lat: number; lon: number } | null {
+  return rx ?? (r && r.lat != null && r.lon != null && !(r.lat === 0 && r.lon === 0) ? { lat: r.lat, lon: r.lon } : null);
 }
 export function rxFeature(rx: { lat: number; lon: number } | null): FC { return rx ? fc([pt(rx.lon, rx.lat, {})]) : EMPTY_FC; }
 export function rxSvg(): string { return adsb().shared.RX_SVG; }
@@ -223,7 +317,7 @@ export function hash(s: string): string {
 export const LABEL_ZOOM_GL = 2;
 export const FOCUS_ZOOM_GL = 5;
 
-export interface ItemDrawn { key: string; lat: number; lon: number; label: string; pri: number }
+export interface ItemDrawn { key: string; lat: number; lon: number; label: string; pri: number; rank: number; w: number; h: number; hasIcon: boolean }
 /** ★ The item features: icon (by spec key), its rotation and opacity, its label, its rank. Items whose box is out of view
  *  (_vb) are skipped as the page skips them; _mz hides the icon below that zoom (Leaflet → GL). */
 export function itemFeatures(items: readonly TrackItem[], o: { selected: string | null; zoom: number; view: [number, number, number, number] | null }):
@@ -239,7 +333,9 @@ export function itemFeatures(items: readonly TrackItem[], o: { selected: string 
     if (sp && !hidden) { specs.set(sp.key, sp); props.img = sp.key; props.rot = sp.rot; props.op = sp.op; }
     if (it._lb) props.lb = it._lb;
     feats.push(pt(it.lon, it.lat, props, it.key));
-    if (it._lb) drawn.push({ key: it.key, lat: it.lat, lon: it.lon, label: it._lb, pri: it.key === o.selected ? -1 : 5 - Math.min(4, (it._rk ?? 0) / 1e3) });
+    // ★ every drawn item is an obstacle to the others' names (its icon box), whether or not it has a name of its own
+    drawn.push({ key: it.key, lat: it.lat, lon: it.lon, label: it._lb || '', pri: it.key === o.selected ? -1 : 5 - Math.min(4, (it._rk ?? 0) / 1e3),
+                 rank: Number(it._rk) || 0, w: sp ? sp.w : 0, h: sp ? sp.h : 0, hasIcon: !!sp && !hidden });
   }
   return { fc: fc(feats), specs, drawn };
 }
@@ -355,43 +451,109 @@ export function fitCamera(pts: Array<{ lat: number; lon: number }>, rx: { lat: n
   const cw = Math.max(80, w - inset.l - inset.r), ch = Math.max(80, h - inset.t - inset.b);
   return M.cameraFor({ points: pts, rx, fit: true, w: cw, h: ch, pad: 48, tileSize: 512, minZoom: 1.5, maxZoom: 10 });
 }
-
-// ── THE AIRCRAFT CARD (adsblayer cardHtml's rows, as .trkCard HTML for the shared card renderer) ───────────────────
-const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
-export function acCardHtml(a: any, rx: { lat: number; lon: number } | null, where: { lat: number; lon: number } | null): string {
+/* ══ THE AIRCRAFT CARD — adsblayer's own popup (cardHtml), as data the native map draws in the same amber card ══════════
+ *  The same lines, rows, links and credits in the same order, from the layer's own helpers (maths.*): the native card
+ *  says what the WebView's says. Only the photo is not carried (photoFor is the page's: Planespotters' API, per card). */
+export interface AcCardRow { k: string; v: string; sec?: boolean; ra?: boolean; dim?: string; snr?: { text: string; bg: string } }
+export interface AcCardModel {
+  name: string; sub: string; em: string;
+  /** the identity block's lines: plain (l), dim (d), the route (rt), a route it is nowhere near (off) */
+  ids: Array<{ t: string; cls: 'l' | 'd' | 'rt' | 'off' }>;
+  rows: AcCardRow[];
+  links: Array<{ label: string; url: string }>;
+  credit: boolean;
+  logo: string | null; badge: string; sil: string | null;
+}
+export const AC_CREDIT = {
+  mictronics: 'https://github.com/Mictronics/aircraft-database',
+  odc: 'https://opendatacommons.org/licenses/by/1-0/',
+  vrs: 'https://github.com/vradarserver/standing-data',
+};
+const stripTags = (h: string) => h.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+/** adsblayer cardHtml(s), its content as data. a = the aircraft's report, hex its address, where its fix. */
+export function acCardModel(a: any, hex: string, rx: { lat: number; lon: number } | null, where: { lat: number; lon: number } | null,
+                            imageBase: string | null): AcCardModel {
   const M = adsb().maths;
-  const name = String(a.flight ?? '').replace(/[^A-Za-z0-9 -]/g, '').trim() || String(a.r || '') || String(a.hex || '').toUpperCase();
-  const rows: string[] = [];
-  const row = (k: string, v: unknown) => { if (v) rows.push(`<div class="r"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`); };
-  const lines: string[] = [];
-  const line = (t: string) => { if (t) lines.push(`<div class="l">${esc(t)}</div>`); };
-  line([a.t, a.desc, a.r].filter(Boolean).join(' · '));
-  line([a.opName || '', a.countryName || a.country ? `${M.flagEmoji ? M.flagEmoji(a.country) || '' : ''} ${a.countryName || a.country}`.trim() : ''].filter(Boolean).join(' · '));
-  line([M.isMilitary(a) ? 'MILITARY' : '', M.WAKE[a.wtc] ? M.WAKE[a.wtc] + ' wake' : '', M.engText(a.eng)].filter(Boolean).join(' · '));
+  const name = M.cleanFlight(a.flight) || String(a.r || '') || hex.toUpperCase();
+  const rows: AcCardRow[] = [];
+  const row = (k: string, v: unknown) => { if (v) rows.push({ k, v: String(v) }); };
+  const known = !!(a.r || a.t || a.opName || a.country || a.route);
+  const ids: AcCardModel['ids'] = [];
+  const line = (t: string, cls: 'l' | 'd' | 'rt' | 'off' = 'l') => { if (t) ids.push({ t, cls }); };
+  line([a.t, a.desc, a.r].filter(Boolean).join(' \u00b7 ') + (M.SPECIES[a.species] ? ' (' + M.SPECIES[a.species] + ')' : ''));
+  const fl = M.flagOrCode(a.country);
+  line([a.opName ? String(a.opName) : '', a.countryName || a.country ? (fl ? fl + ' ' : '') + String(a.countryName || a.country) : ''].filter(Boolean).join(' \u00b7 '));
+  line([M.isMilitary(a) ? 'MILITARY' : '', M.WAKE[a.wtc] ? M.WAKE[a.wtc] + ' wake' : '', M.engText(a.eng)].filter(Boolean).join(' \u00b7 '), 'd');
   const rt = a.route && typeof a.route === 'object' ? a.route : null;
   if (rt && rt.from && rt.to) {
     const end = (code: string, iata: string, nm: string, place: string) => { const n = M.shortAirport(nm) || place || ''; return (iata || code) + (n ? ' ' + n : ''); };
-    line((rt.plausible === false ? '' : '✈ ') + end(rt.from, rt.fromIata, rt.fromName, rt.fromPlace) + ' → ' + end(rt.to, rt.toIata, rt.toName, rt.toPlace));
+    let txt = end(rt.from, rt.fromIata, rt.fromName, rt.fromPlace) + ' \u2192 ' + end(rt.to, rt.toIata, rt.toName, rt.toPlace);
+    if (Array.isArray(rt.stops) && rt.stops.length > 2) txt += ' (' + rt.stops.join(' \u2013 ') + ')';
+    line(rt.plausible === false ? txt : '\u2708 ' + txt, rt.plausible === false ? 'off' : 'rt');
   }
   const g = num(a.alt_geom);
-  row('Altitude', M.altText(a.alt_baro) + (g != null && a.alt_baro !== 'ground' ? `  (GNSS ${Math.round(g).toLocaleString('en-GB')} ft)` : ''));
+  row('Altitude', M.altText(a.alt_baro) + (g != null && a.alt_baro !== 'ground' ? '  (GNSS ' + Math.round(g).toLocaleString('en-GB') + ' ft)' : ''));
   row(M.vsLabel(a.baro_rate), M.vsCardText(a.baro_rate, a.alt_baro === 'ground' ? null : a.alt_baro));
   row('Speed', num(a.gs) != null ? Math.round(num(a.gs) as number) + ' kt' : '');
   const tk = num(a.track);
-  row('Track', tk != null ? `${Math.round(tk)}° ${M.cardinal(tk)}${a.trkSrc === 'derived' ? ' (from its last two positions)' : ''}` : '');
+  row('Track', tk != null ? Math.round(tk) + '\u00b0 ' + M.cardinal(tk) + (a.trkSrc === 'derived' ? ' (from its last two positions)' : '') : '');
   row('Squawk', a.squawk ? String(a.squawk).replace(/[^0-7]/g, '').slice(0, 4) : '');
+  // ★ the Mode S rows: the layer's own HTML rows, read back into cells (its section line, a TCAS advisory in red)
+  for (const tr of M.commbRows(a.commb) as string[]) {
+    const tds = [...tr.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/g)];
+    if (tds.length === 1) { rows.push({ k: stripTags(tds[0][2]), v: '', sec: true }); continue; }
+    if (tds.length < 2) continue;
+    const v = tds[1][2], ra = /class="ra"/.test(v), d = v.match(/<span class="d">([\s\S]*?)<\/span>/);
+    rows.push({ k: stripTags(tds[0][2]), v: stripTags(d ? v.replace(d[0], '') : v), ra, dim: d ? stripTags(d[1]) : undefined });
+  }
   if (rx && where) {
     const d = M.distNm(rx.lat, rx.lon, where.lat, where.lon), b = M.bearingDeg(rx.lat, rx.lon, where.lat, where.lon);
-    row('From you', `${d < 10 ? d.toFixed(1) : Math.round(d)} NM · ${Math.round(b)}° ${M.cardinal(b)}`);
+    row('From you', (d < 10 ? d.toFixed(1) : Math.round(d)) + ' NM \u00b7 ' + Math.round(b) + '\u00b0 ' + M.cardinal(b));
   }
   row('Tracked', num(a.tracked_nm) != null && (num(a.tracked_nm) as number) >= 1 ? Math.round(num(a.tracked_nm) as number) + ' NM' : '');
+  if (!a.t) row('Type', M.CAT_NAME[String(a.category || '').toUpperCase()] || '');
   if (Array.isArray(a.rowsExtra)) for (const x of a.rowsExtra.slice(0, 10)) if (Array.isArray(x)) row(String(x[0] || '').slice(0, 24), String(x[1] == null ? '' : x[1]).slice(0, 200));
   const seen = num(a.seen);
   row('Heard', seen == null ? '' : seen < 2 ? 'just now' : Math.round(seen) + ' s ago');
-  row('Signal', num(a.rssi) != null ? `${(num(a.rssi) as number).toFixed(1)} dBFS${num(a.messages) != null ? ' · ' + a.messages + ' msgs' : ''}` : '');
-  row('SNR', num(a.snr) != null ? Math.round(num(a.snr) as number) + ' dB' : '');
+  row('Signal', num(a.rssi) != null ? (num(a.rssi) as number).toFixed(1) + ' dBFS' + (num(a.messages) != null ? ' \u00b7 ' + a.messages + ' msgs' : '') : '');
+  const snr = num(a.snr);
+  if (snr != null) {
+    const S = M.SNR_ADSB, m = snr - S.thr;
+    rows.push({ k: 'SNR', v: 'last few replies', snr: { text: Math.round(snr) + ' dB', bg: m < 3 ? S.red : m < 6 ? S.amber : S.green } });
+  }
+  const lk = M.imgKey(a.logo), sk = M.imgKey(a.sil);
+  const logo = imageBase != null && lk ? imageBase + 'logo/' + lk : null;
+  const badge = !logo && M.opBadge(a) ? String(M.opBadge(a)) : '';
+  const sil = imageBase != null && sk ? imageBase + 'silhouette/' + sk : null;
+  const icao = /^[0-9a-f]{6}$/.test(hex) ? hex : '';
+  const reg = String(a.r || '').trim();
+  const links: AcCardModel['links'] = [];
+  if (icao) links.push({ label: 'ADS-B Exchange', url: 'https://globe.adsbexchange.com/?icao=' + icao });
+  if (icao) links.push({ label: 'FlightAware', url: 'https://www.flightaware.com/live/modes/' + icao + '/redirect' });
+  if (reg) links.push({ label: 'Flightradar24', url: 'https://www.flightradar24.com/data/aircraft/' + encodeURIComponent(reg.toLowerCase()) });
+  if (icao) links.push({ label: 'Planespotters', url: 'https://www.planespotters.net/hex/' + icao.toUpperCase() });
+  const sub = M.cleanFlight(a.flight) || a.r ? hex.toUpperCase() : '';
   const em = M.emergencyOf(a);
-  return `<div class="trkCard"><div class="t"><b>${esc(name)}</b>${em ? ` <span style="color:#ff5040">${esc(typeof em === 'string' ? em : 'EMERGENCY')}</span>` : ''}</div>${lines.join('')}${rows.join('')}</div>`;
+  return { name, sub, em: em ? String(em) : '', ids, rows, links, credit: known, logo, badge, sil };
+}
+
+/** ★ WHERE THE CARD SITS: MapLibre GL's Popup rule (its _update), so the native card lands where the WebView's does —
+ *  above the aircraft, flipped below it near the top, pushed to a side near an edge; the tip points at the aircraft.
+ *  pt = the aircraft on screen, w × h = the card with its 10 px tip, W × H = the map, offset = the layer's 16 px. */
+export type PopAnchor = 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export function popupPlace(pt: { x: number; y: number }, w: number, h: number, W: number, H: number, offset = 16): { x: number; y: number; anchor: PopAnchor } {
+  const parts: string[] = [];
+  if (pt.y - offset < h) parts.push('top');
+  else if (pt.y > H - h) parts.push('bottom');
+  if (pt.x < w / 2) parts.push('left');
+  else if (pt.x > W - w / 2) parts.push('right');
+  const anchor = (parts.length ? parts.join('-') : 'bottom') as PopAnchor;
+  const c = Math.round(Math.sqrt(0.5 * offset * offset));
+  const off: Record<PopAnchor, [number, number]> = { top: [0, offset], bottom: [0, -offset], left: [offset, 0], right: [-offset, 0],
+    'top-left': [c, c], 'top-right': [-c, c], 'bottom-left': [c, -c], 'bottom-right': [-c, -c] };
+  const tr: Record<PopAnchor, [number, number]> = { top: [-0.5, 0], bottom: [-0.5, -1], left: [0, -0.5], right: [-1, -0.5],
+    'top-left': [0, 0], 'top-right': [-1, 0], 'bottom-left': [0, -1], 'bottom-right': [-1, -1] };
+  return { x: Math.round(pt.x + off[anchor][0] + tr[anchor][0] * w), y: Math.round(pt.y + off[anchor][1] + tr[anchor][1] * h), anchor };
 }
 
 // ── NDB BEACONS (ndblayer.js's marker and labels, on the AIR & SEA map while NDB is live) ───────────────────────────

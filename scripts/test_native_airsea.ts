@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { mapTier, tierSignalsOf, stepDown, tierParams, frameVerdict, onMapWords, TIER_PARAMS } from '../src/mapkit/mapTier';
 import {
   adsb, ingestAircraft, aircraftFeatures, acLabel, acImageId, iconSpec, itemFeatures, shapeFeatures, allTrailFeatures, ringFeatures,
-  rangeFeatures, parseRange, budget, fitPoints, fitCamera, acCardHtml, TONES_DARK, ndbFeatures, ndbMarkerSvg, airSeaLegend, type AcStore,
+  rangeFeatures, parseRange, budget, fitPoints, fitCamera, acCardModel, popupPlace, placeAcLabels, placeItemLabels, newLiveRange, cityBoxes, TONES_DARK, ndbFeatures, ndbMarkerSvg, airSeaLegend, type AcStore,
 } from '../src/mapkit/airSeaFeatures';
 import { prepareNativeStyle } from '../src/mapkit/nativeMapStyle';
 
@@ -71,8 +71,59 @@ ok(acLabel({ hex: 'abc123', alt_baro: 'ground' }).name === 'ABC123' && acLabel({
 const src = readFileSync('web/mapkit/adsblayer.js', 'utf8');
 const line = src.match(/dark:\s*\{ fresh: '([^']+)', aging: '([^']+)', stale: '([^']+)', ground: '([^']+)', alert: '([^']+)', military: '([^']+)' \}/);
 ok(!!line && line.slice(1).join('|') === [TONES_DARK.fresh, TONES_DARK.aging, TONES_DARK.stale, TONES_DARK.ground, TONES_DARK.alert, TONES_DARK.military].join('|'), 'the tones are adsblayer.js TONES.dark');
-ok(/ADS-B RANGE/.test(acCardHtml({ hex: 'abc', alt_baro: 1000 }, null, null)) === false && /Altitude/.test(acCardHtml({ hex: 'abc', alt_baro: 1000, gs: 120 }, null, null)), 'the aircraft card has its rows');
-ok(/From you/.test(acCardHtml({ hex: 'abc', alt_baro: 1000 }, { lat: 51, lon: 0 }, { lat: 52, lon: 0 })), 'the card says how far from you');
+// ── the aircraft card: adsblayer cardHtml's content, as data ──
+const cm = acCardModel({ hex: '40006f', flight: 'DLH103 ', t: 'A320', alt_baro: 5600, baro_rate: 1216, gs: 261, track: 179, seen: 0.5, rssi: -18, messages: 400, snr: 22 },
+  '40006f', { lat: 51, lon: 0 }, { lat: 49, lon: 0.5 }, 'http://x/adsb/');
+ok(cm.name === 'DLH103' && cm.sub === '40006F', 'the card: the callsign with the hex beside it');
+ok(cm.ids[0]?.t === 'A320', 'the identity line: the type');
+ok(['Altitude', 'Climb', 'Speed', 'Track', 'From you', 'Heard', 'Signal', 'SNR'].every((k) => cm.rows.some((r) => r.k === k)), 'the rows, the layer\'s words');
+ok(cm.links.map((l) => l.label).join('|') === 'ADS-B Exchange|FlightAware|Planespotters' && cm.links[0].url.endsWith('icao=40006f'), 'the look-it-up links, keyed by the ICAO address');
+ok(cm.credit, 'the Mictronics / VRS credit wherever the aircraft data shows (ODC-By §4.3)');
+ok(cm.rows.find((r) => r.k === 'SNR')!.snr!.bg === '#3dbb5f', 'the SNR badge in the layer\'s colour (22 dB: green)');
+const bare = acCardModel({ hex: '~abc', alt_baro: 'ground', seen: 30 }, '~abc', null, null, null);
+ok(!bare.credit && bare.links.length === 0 && bare.sub === '' && bare.name === '~ABC', 'no data, no credit; a non-ICAO address has no links');
+// ── where the card sits: MapLibre's popup rule ──
+const pp = popupPlace({ x: 200, y: 500 }, 280, 300, 400, 800);
+ok(pp.anchor === 'bottom' && pp.x === 60 && pp.y === 184, 'above the aircraft, centred, 16 px clear');
+ok(popupPlace({ x: 200, y: 100 }, 280, 300, 400, 800).anchor === 'top', 'below it near the top of the map');
+ok(popupPlace({ x: 30, y: 500 }, 280, 300, 400, 800).anchor === 'left', 'to its right near the left edge');
+ok(popupPlace({ x: 390, y: 100 }, 280, 300, 400, 800).anchor === 'top-right', 'below-left near the top right corner');
+
+// ── labels: the aircraft's (the layer's) and the items' (the tracklayer's), apart ──
+const lv = { lat: 51, lon: 0, zoom: 8, w: 400, h: 800 };
+const pair = [{ key: 'a', lat: 51, lon: 0, lines: ['AAA111', '5,000 ft \u25b2'], sel: false, em: false }, { key: 'b', lat: 51, lon: 0.05, lines: ['BBB222', '6,000 ft'], sel: false, em: false }];
+const one = placeAcLabels(lv, pair, { lat: 51, lon: 0 }, new Set(), 60);
+ok(!one.has('a') && one.has('b'), 'an aircraft label that would cover another aircraft is not drawn; the one clear of it is');
+const far = placeAcLabels(lv, [{ ...pair[0] }, { ...pair[1], lat: 51.2, lon: 0 }], null, new Set(), 60);
+ok(far.has('a') && far.has('b'), 'two apart are both labelled');
+const city = placeAcLabels(lv, [pair[0]], null, new Set(), 60, [{ lat: 51.0, lon: 0.03, name: 'LONDON', size: 16 }]);
+const cb = cityBoxes(lv, [{ lat: 51.0, lon: 0.03, name: 'LONDON', size: 16 }])[0];
+ok(cb.x1 - cb.x0 > 60 && city.size <= 1, 'a city name is an obstacle to the labels');
+const shipIt = (key: string, lon: number, rank: number) => ({ key, lat: 51, lon, label: 'VESSEL ' + key, rank, w: 26, h: 26, hasIcon: true });
+const il = placeItemLabels(lv, [shipIt('1', 0, 5), shipIt('2', 0.4, 1)], null, null);
+ok(il.get('1') === 'r' && il.get('2') === 'r', 'items apart: names right of their icons');
+const il2 = placeItemLabels(lv, [shipIt('m', 0, 1), shipIt('r', 0.06, 5), shipIt('l', -0.06, 5)], null, null);
+ok(il2.get('r') === 'r' && il2.get('l') === 'l', 'a name whose right side meets a neighbour goes left');
+ok(!il2.has('m'), 'one boxed in on both sides is not drawn (its icon still is)');
+ok(placeItemLabels(lv, [shipIt('m', 0, 1), shipIt('r', 0.06, 5), shipIt('l', -0.06, 5)], 'm', null).has('m'), 'the selected item\'s name always stands');
+
+// ── the live range outline: grown from the fixes this map has seen (adsblayer liveRangeFix) ──
+{
+  const lr = newLiveRange(), st: AcStore = new Map(), t0 = 1_700_000_000_000;
+  const rep = (lat: number, t: number) => [{ key: 'adsb:4ca123', _adsb: { hex: '4ca123', lat, lon: 0, alt_baro: 30000, gs: 450, track: 0, seen_pos: 0 } }];
+  ingestAircraft(st, rep(51.5, t0) as any, t0, 80, { lr, centre: { lat: 51, lon: 0 } });
+  ok(!lr.km.some((x) => x > 0), 'one fix is not enough (the second consistent fix counts)');
+  const grew = ingestAircraft(st, rep(51.52, t0 + 10_000) as any, t0 + 10_000, 80, { lr, centre: { lat: 51, lon: 0 } });
+  ok(grew && lr.km[0] > 50 && lr.km[0] < 65, 'the second fix grows the bearing it is on');
+  // ★ two more aircraft, east and south-west: an outline needs bearings round the receiver
+  for (const [hex, lat, lon] of [['4ca124', 51, 0.8], ['4ca125', 50.6, -0.6]] as const) {
+    const r = (t: number, d: number) => [{ key: 'adsb:' + hex, _adsb: { hex, lat: lat + d, lon, alt_baro: 30000, seen_pos: 0 } }] as any;
+    ingestAircraft(st, [...rep(51.52, t0), ...r(t0, 0)], t0 + 20_000, 80, { lr, centre: { lat: 51, lon: 0 } });
+    ingestAircraft(st, [...rep(51.52, t0), ...r(t0, 0.01)], t0 + 30_000, 80, { lr, centre: { lat: 51, lon: 0 } });
+  }
+  const out = rangeFeatures({ lat: 51, lon: 0 }, null, false, lr);
+ok(out.features.some((f) => (f.properties as any).k === 'w'), 'the outline is drawn from the live bins alone, with no server answer');
+}
 
 // ── rings, range ──
 const v = { lat: 51, lon: -1, zoom: 6, w: 400, h: 800 };
