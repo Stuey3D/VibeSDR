@@ -2124,10 +2124,9 @@ if(KIND==='digi'||KIND==='cw'){
   /* ★★★ 12-12 SPOT CLUSTERS (src/utils/digiMapShared.ts DIGI_CLUSTER_JS — the web's amateur map does the same; Stuart 12-12:
    *  10,870 spots packed solid zoomed out). Zoomed out, a spot inside a badge is taken off the map (kept in markers) and
    *  the badge shows the count; a tap zooms in. Recomputed at most every 0.4 s after spots arrive, and on a zoom. */
-  var clHid={},clBadges=[],clT=null,clZ=99;
+  var clHid={},clBadges=[],clBadgeBy={},clT=null,clZ=99;
   function clusterPass(){
     clT=null;
-    clBadges.forEach(function(b){try{map.removeLayer(b);}catch(e){}});clBadges=[];
     var shown=spots.filter(function(s){return !!markers[key(s)];});
     clZ=map.getZoom();
     var cl=digiCluster(shown.map(function(s){return{lat:s.plat,lon:s.plon,t:s.t};}),clZ),nh={};
@@ -2135,8 +2134,15 @@ if(KIND==='digi'||KIND==='cw'){
       if(inB){nh[k]=1;if(!clHid[k]){try{map.removeLayer(markers[k]);}catch(e){}}}
       else if(clHid[k]){try{markers[k].addTo(map);}catch(e){}}});
     clHid=nh;
+    // ★★ 12-14 a badge that is unchanged (same place, same count) is KEPT, not re-made — re-making every badge on every
+    //   new spot made the whole map flash (Stuart's Mac). Only the ones that moved or changed count are swapped.
+    var nb={};
     cl.heads.forEach(function(h){if(h.n<2)return;
-      clBadges.push(L.circleMarker([h.lat,h.lon],digiClusterStyle(h.n)).addTo(map).on('click',function(){digiClusterZoomIn(map,h);}));});
+      var bk=h.lat.toFixed(4)+','+h.lon.toFixed(4)+','+h.n;
+      if(clBadgeBy[bk]){nb[bk]=clBadgeBy[bk];delete clBadgeBy[bk];return;}
+      nb[bk]=L.circleMarker([h.lat,h.lon],digiClusterStyle(h.n)).addTo(map).on('click',function(){digiClusterZoomIn(map,h);});});
+    Object.keys(clBadgeBy).forEach(function(bk){try{map.removeLayer(clBadgeBy[bk]);}catch(e){}});
+    clBadgeBy=nb;clBadges=Object.keys(nb).map(function(bk){return nb[bk];});
   }
   function queueCluster(){if(!clT)clT=setTimeout(clusterPass,400);}
   try{map.on('zoomend',function(){var z=map.getZoom();if(z!==clZ&&(z<DIGI_CLUSTER_ZOOM||clZ<DIGI_CLUSTER_ZOOM))clusterPass();});}catch(e){}
@@ -2484,7 +2490,7 @@ if(KIND==='digi'||KIND==='cw'){
     updateCount();
     queueLetters();
     queueCluster();
-    showSpotToast(s);
+    // ★★ 12-14 no newest-spot pill: the web's amateur map has none (Stuart: "a weird popup in the middle of the screen")
     if(statsOpen)updateStats();
     dQueue();
   }
@@ -2546,6 +2552,8 @@ ${CARDS ? `
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+/** ★★ 12-14 the amateur LAYERS chip's mark per layer (MapChrome draws ModeIcons; the web draws dots in the layer colour). */
+const AM_CHIP_GLYPH: Record<string, ModeIconName> = { spots: 'spots', aprs: 'aprs', mesh: 'meshHex', beacons: 'beacon', overlay: 'map' };
 /** ★ The ADS-B map's in-map toggles, per device (not per server: they are how this person likes the map). */
 const ADSB_PREFS_KEY = 'lsv_adsb_map_prefs';
 /** ★ V12 NDB: the beacon map's toggles (RINGS · UNHEARD · FIT), per device — the web's vibesdr.ndbMapPrefs. */
@@ -3652,7 +3660,9 @@ export default function MapOverlay(
             <MapChrome visible winW={winW} winH={winH} insets={safeInsets ?? { top: 0, bottom: 0, left: 0, right: 0 }}
               exit={{ label: 'CLOSE MAP', words: only ? `Close the map \u2014 ${only}, and the mode carries on` : 'Close the map', locked: false, onPress: closeGuarded }}
               servers={null} tune={null} chat={null} shared={null} lockWhy="" onLocked={() => {}} health={null} time={null} wf={null}
-              layers={layers.length ? { rows: layers, toggled: amShow as unknown as Record<string, boolean>, onToggle: (id, on) => setAmShow((cur) => ({ ...cur, [id as AmLayer]: on })), fam: [] } : null}
+              layers={layers.length ? { rows: layers, toggled: amShow as unknown as Record<string, boolean>, onToggle: (id, on) => setAmShow((cur) => ({ ...cur, [id as AmLayer]: on })),
+                fam: layers.filter((r) => (amShow as unknown as Record<string, boolean>)[r.id] !== false && (r.n ?? 0) > 0)
+                  .map((r) => ({ glyph: AM_CHIP_GLYPH[r.id] ?? 'spots', n: r.n ?? 0, colour: r.colour ?? '#5BE36B', words: `${r.n} ${r.words}` })) } : null}
               stats={secs.length ? { sections: secs, onPick: (k) => { if (k) pageCall('__pageFocus', k.replace(/^spot:/, '')); } } : null}
               map={{ ctl: cardsCtl, onCtl: (k) => pageCall('__cardsCtl', k),
                      ranges: ages.length ? ages : undefined, range: spotAge || ages.find((a) => a.def)?.id, onRange: (id) => { setSpotAge(id); pageCall('__digiSet', 'age', id); },
@@ -3681,7 +3691,10 @@ export default function MapOverlay(
             exit={{ label: 'CLOSE MAP', words: 'Close the map', locked: false, onPress: closeGuarded }}
             servers={null} tune={null} chat={null} shared={null} lockWhy="" onLocked={() => {}} health={null} time={null} wf={null}
             layers={amLayerSet?.chip ? { rows: amLayers, toggled: amShow as unknown as Record<string, boolean>, onToggle: (id, on) => setAmShow((cur) => ({ ...cur, [id as AmLayer]: on })),
-                                             fam: [] } : null}
+                                             // ★★ 12-14 the chip = each shown layer's mark + count, as the web's setLayerSummary (it fell back to an
+                                             //   AIRCRAFT on this map — Stuart: "should be something related to the map")
+                                             fam: amLayers.filter((r) => (amShow as unknown as Record<string, boolean>)[r.id] !== false && (r.n ?? 0) > 0)
+                                               .map((r) => ({ glyph: AM_CHIP_GLYPH[r.id] ?? 'spots', n: r.n ?? 0, colour: r.colour ?? '#5BE36B', words: `${r.n} ${r.words}` })) } : null}
             stats={amStatsWeb.length ? { sections: amStatsWeb, onPick: amStatsPick } : null}
             notice={amEmptyNote ? { title: 'NO STATIONS', text: amEmptyNote } : null}
             map={{ ctl: cardsCtl, onCtl: (k) => pageCall('__cardsCtl', k),

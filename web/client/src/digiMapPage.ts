@@ -866,7 +866,9 @@ function rateSync() {
   for (const s of stored.values()) {
     if (!s.timestamp || nowS * 1000 - s.timestamp > W || liveCalls.has(s.callsign)) continue;
     const ids = s.radios && s.radios.length ? s.radios.filter((r) => r !== MINE) : [];
-    const name = ids.length ? ((radios || []).find((r) => r.id === ids[0]) || { name: ids[0] }).name : (s.src & 1 ? 'Background decoding' : 'This server');
+    // ★★ 12-14 a radio not in the list is never shown as its bare id (src/utils/amCards.ts amRateRows, the app's)
+    const named = ids.map((id) => ((radios || []).find((r) => r.id === id) || { name: '' }).name).find(Boolean);
+    const name = named || (s.src & 1 ? 'Background decoding' : ids.length ? 'Another radio' : 'This server');
     oth.set(name, (oth.get(name) || 0) + 1);
   }
   for (const [name, c] of Array.from(oth).sort((a, b) => b[1] - a[1])) rows.push({ name, rate: rateU(c / 300), live: true, words: name + ': stations heard a ' + (c / 300 >= 1 ? 'second' : 'minute') + ' (the last 5 minutes)' });

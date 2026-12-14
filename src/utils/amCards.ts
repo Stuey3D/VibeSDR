@@ -240,7 +240,10 @@ export function amRateRows(spots: readonly AmRateSpot[], o: { nowMs: number; min
   for (const s of spots) {
     if (s.src == null || !s.time || o.nowMs - s.time > W || liveCalls.has(s.call)) continue;
     const ids = (s.radios ?? []).filter((r) => r !== o.mine);
-    const name = ids.length ? ((o.radios ?? []).find((r) => r.id === ids[0])?.name || ids[0]) : (s.src & 1 ? 'Background decoding' : 'This server');
+    // ★★ 12-14 a radio not in the list (a background-only radio, one since removed) is never shown as its bare id
+    //   ("cf90608c 1.6/s", Stuart's Mac) — it is named as the spot says it was heard
+    const named = ids.map((id) => (o.radios ?? []).find((r) => r.id === id)?.name).find(Boolean);
+    const name = named || (s.src & 1 ? 'Background decoding' : ids.length ? 'Another radio' : 'This server');
     const set = oth.get(name) ?? new Set<string>(); set.add(s.call); oth.set(name, set);
   }
   for (const [name, set] of [...oth].sort((a, b) => b[1].size - a[1].size)) {

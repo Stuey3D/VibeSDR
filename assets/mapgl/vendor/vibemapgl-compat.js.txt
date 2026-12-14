@@ -91,16 +91,24 @@
     }
 
     // ── Circle markers → one GPU circle layer ───────────────────────────────────────────────────
-    const circles = new Map(); let circleSeq = 0, circleDirty = false;
+    const circles = new Map(); let circleSeq = 0, circleDirty = false, circleLast = 0;
     function flushCircles() {
-      circleDirty = false;
+      circleDirty = false; circleLast = performance.now();
       const src = gl.getSource('lc-circles');
       if (!src) return;
       src.setData({ type: 'FeatureCollection', features: [...circles.values()].map((c) => ({
         type: 'Feature', id: c.id, properties: Object.assign({ _id: c.id }, c.st),
         geometry: { type: 'Point', coordinates: [c.ll.lng, c.ll.lat] } })) });
     }
-    function queueCircles() { if (!circleDirty) { circleDirty = true; requestAnimationFrame(flushCircles); } }
+    /* ★★ 12-14 AT MOST ONE REWRITE A QUARTER-SECOND (Stuart's Mac, the amateur map, ~10,700 spots: every icon flashed as
+     *  each new spot came in). Each flush hands the WHOLE layer to MapLibre's worker, which re-cuts every tile; one a
+     *  spot (and another for the cluster pass) kept the tiles reloading. Changes inside the quarter-second ride together. */
+    function queueCircles() {
+      if (circleDirty) return;
+      circleDirty = true;
+      const wait = Math.max(0, 250 - (performance.now() - circleLast));
+      if (wait) setTimeout(() => requestAnimationFrame(flushCircles), wait); else requestAnimationFrame(flushCircles);
+    }
     vm.ready.then(() => {
       if (gl.getSource('lc-circles')) return;
       gl.addSource('lc-circles', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -120,11 +128,14 @@
         paint: { 'text-color': ['coalesce', ['get', 'labelColor'], '#000000'] } });
       gl.on('click', 'lc-circles', (e) => {
         const f = e.features && e.features[0]; const c = f && circles.get(f.properties._id);
-        if (c && c.html) pop(new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' })).setLngLat([c.ll.lng, c.ll.lat]).setHTML(c.html).addTo(gl);
+        if (c && c.html) pop(new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' })).setLngLat([c.ll.lng, c.ll.lat]).setHTML(cHtml(c)).addTo(gl);
         if (c && c.click) { try { c.click({ latlng: c.ll }); } catch (err) { console.error('circle click', err); } }   // ★★ beta96 .on('click') (a mesh route)
       });
       flushCircles();
     });
+    /* ★★ 12-14 Leaflet's bindPopup(fn): the content may be a FUNCTION of the layer, built when the card OPENS (the app's
+     *  amateur map builds its station card that way — before this the card showed the function's own source text). */
+    function cHtml(c) { if (typeof c.html !== 'function') return c.html; try { return String(c.html(c.h) || ''); } catch (err) { console.error('popup fn', err); return ''; } }
     function CircleMarker(latlng, st) {
       const c = { id: ++circleSeq, ll: ll(latlng), st: Object.assign({}, st), html: null };
       const h = {
@@ -140,8 +151,9 @@
         // ★★ beta96 Leaflet's layer.on('click', fn) — the one event a page asks of a circle (the AMATEUR map's mesh route)
         on: (ev, fn) => { if (String(ev) === 'click' && typeof fn === 'function') c.click = fn; return h; },
         // ★ As Leaflet's circleMarker.openPopup — the spots pill opens the newest spot's card with it.
-        openPopup: () => { if (c.html) pop(new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' })).setLngLat([c.ll.lng, c.ll.lat]).setHTML(c.html).addTo(gl); return h; },
+        openPopup: () => { if (c.html) pop(new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' })).setLngLat([c.ll.lng, c.ll.lat]).setHTML(cHtml(c)).addTo(gl); return h; },
       };
+      c.h = h;
       return h;
     }
 

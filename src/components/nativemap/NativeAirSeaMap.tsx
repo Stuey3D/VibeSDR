@@ -217,7 +217,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (v && now - lastLabelAt.current >= 500) {
       lastLabelAt.current = now;
       const M = adsb().maths;
-      const acs = prefs.labels || selRef.current?.startsWith('adsb:')
+      const acs = prefs.labels || isAc(selRef.current)
         ? b.ac.filter((s) => prefs.labels || s.key === selRef.current).map((s) => {
           const w = acWhere(s, now, q.tier.animate), l = acLabel(s.a);
           return { key: s.key, lat: w.lat, lon: w.lon, lines: [l.name, l.alt], sel: s.key === selRef.current, em: !!M.emergencyOf(s.a) };
@@ -256,7 +256,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (added) setImagesV((x) => x + 1);
     setFrame({ ac: ac.fc, it: it.fc, nb });
     // ★ the selected aircraft's card follows its live values
-    if (selRef.current && selRef.current.startsWith('adsb:')) { setCardTick((x) => x + 1); placePop(); }
+    if (isAc(selRef.current)) { setCardTick((x) => x + 1); placePop(); }
   }, [rest, prefs.labels, scale]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { build(); }, [build, p.items, sel, p.ndb]);
   useEffect(() => {
@@ -291,9 +291,12 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   const [acCard, setAcCard] = useState<AcCardModel | null>(null);
   const [popAt, setPopAt] = useState<{ x: number; y: number } | null>(null);
   const [folded, setFolded] = useState(false);   // ★ stays folded for the next aircraft picked (the layer's cardMin)
+  /** ★★ 12-14 an AIRCRAFT key — ADS-B and the datalink ones (HFDL, ACARS, VDL2) alike: every one in the aircraft store.
+   *  It was "starts with adsb:", so an HFDL aircraft's card was made but never placed (Stuart: "HFDL has no card"). */
+  const isAc = (k: string | null | undefined): boolean => { if (!k) return false; for (const x of store.current.values()) if (x.key === k) return true; return false; };
   const placePop = () => {
     const k = selRef.current, v = view.current;
-    if (!k || !k.startsWith('adsb:') || !v) { setPopAt(null); return; }
+    if (!k || !isAc(k) || !v) { setPopAt(null); return; }
     const sa = [...store.current.values()].find((x) => x.key === k);
     if (!sa) { setPopAt(null); return; }
     const w = acWhere(sa, Date.now(), pr.current.tier.animate), q = project(v, w.lat, w.lon);
@@ -486,7 +489,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (!s?.center) return;
     if (s.userInteraction) { userAt.current = Date.now(); pause(); }
     view.current = { lat: s.center[1], lon: s.center[0], zoom: s.zoom, w: size.current.w, h: size.current.h };
-    if (selRef.current?.startsWith('adsb:')) placePop();   // ★ the card rides the camera with its aircraft
+    if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
     if (done) {
       setViewTick((x) => x + 1); tell();
       setTimeout(readCities, 250);
