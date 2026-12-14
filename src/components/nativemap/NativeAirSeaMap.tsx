@@ -215,6 +215,16 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     const b = budget(acAll, rest, q.tier.maxMarkers, { selected: selRef.current, rx: q.rx });
     if (b.words !== budgetWords.current) { budgetWords.current = b.words; q.onBudget(b.words); setBudgetShown(b.words); }
     const vb: [number, number, number, number] | null = v ? padBox(v) : null;
+    /* ★★★ 12-14 ZOOMED IN, ONLY WHAT IS NEAR THE VIEW (Stuart's Mac, a pan: the JS thread 53 % busy, mostly turning numbers
+     *  into text — every aircraft's place, glided and sent 5 times a second, with 20 of 435 on the screen). From zoom 6 the
+     *  aircraft and the point items are kept to the padded view (a screen beyond each edge — a pan has its neighbours
+     *  ready); the picked one always. Zoomed out the view holds them all anyway (and that runs once a second). */
+    if (vb && z >= 6) {
+      const inV = (la: number, lo: number) => la >= vb[0] && la <= vb[2] && lo >= vb[1] && lo <= vb[3];
+      const selK = selRef.current;
+      b.ac = b.ac.filter((s) => s.key === selK || inV(s.fix.lat, s.fix.lon));
+      b.items = b.items.filter((i) => { const ll = i as { lat?: number; lon?: number }; return i.key === selK || !Number.isFinite(ll.lat) || !Number.isFinite(ll.lon) || inV(ll.lat as number, ll.lon as number); });
+    }
     const it = itemFeatures(b.items, { selected: selRef.current, zoom: z, view: vb });
     // ★ labels: decided at most twice a second (adsblayer LABEL_EVERY_MS), sticky, capped by the tier — the aircraft by the
     //   layer's rule, the items' names by the tracklayer's (its own pass, from Leaflet zoom 3), each as the WebView does
