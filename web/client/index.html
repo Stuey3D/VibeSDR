@@ -1806,6 +1806,9 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 /* ★★ 12-12 DAB: audio arrives finished — the NOISE section hides, its note shows (body.dabAudio, set by main.ts) */
 .dabNoiseNote { display: none; }
 body.dabAudio .dspNoise { display: none !important; }
+/* ★★★ 12-14 broadcast FM: the audio menu's NB never runs there (WFM has its own, in the Broadcast FM row), and AUTO NOTCH
+   runs on mono only — hidden, not offered dead (main.ts syncWfmNoiseRows) */
+body.wfmAudio #nbxRow, body.wfmStereo .mrow:has(> .seg > #notch) { display: none !important; }
 body.dabAudio .dabNoiseNote { display: block; }
 /* ★★★ Adaptive NR's one-line explanation sits straight under the NR row — pulled up into the row's own padding so it
    reads as that row's note, not the next row's. */

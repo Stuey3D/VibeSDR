@@ -693,7 +693,8 @@ export interface SDRCallbacks {
                     vwpm?: number; vmiss?: number; vblind?: number; vrail?: number }) => void;
   /** ★ Admin lock state. `set` = this server HAS a password; `ok` = we are through it.
    *  `refused` fires when a protected control was rejected — the honest moment to say why. */
-  onAdminState?: (st: { set: boolean; ok: boolean; refused?: boolean; superseded?: boolean }) => void;
+  /** ★★ 12-14 `relocked` = the server's IDLE re-lock (idleMin minutes untouched) — not a refusal, not a wrong password. */
+  onAdminState?: (st: { set: boolean; ok: boolean; refused?: boolean; superseded?: boolean; relocked?: boolean; idleMin?: number }) => void;
   /** ★★ THE SERVER DELIBERATELY TURNING US AWAY. Each of these is TERMINAL: the
    *  reconnect that serves a dropped link would here hammer a receiver that is
    *  busy saying "not you, not now", while showing our own user nothing but

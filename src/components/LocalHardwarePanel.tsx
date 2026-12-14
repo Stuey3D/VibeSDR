@@ -17,6 +17,7 @@ import { useRepeatingKeys, NAV_REPEAT_KEYS, useKeyboardMode, useNavFocus } from 
 import IcomSetupCard from './IcomSetupCard';
 import LocalBenchmarkCard, { type LocalBenchProps } from './LocalBenchmarkCard';
 import GainSlider, { gainSliderInk } from './GainSlider';
+import { rateText, pinnedRateText, rspAdcBits } from '../utils/rateLabels';
 import Slider from '@react-native-community/slider';
 import type { RadioCaps } from '../services/UberSDRClient';
 import type { AfcState } from '../services/VibeServerWsClient';
@@ -151,6 +152,9 @@ export interface LocalHardwarePanelProps {
   /** ★★ b101 the RX888's AGC STATUS line (utils/rx888Status.ts — "VibeAGC · ATT −0.0 dB · VGA 23.1 dB · level … · over-ranges
    *  0/s …"), amber past the over-range budget; null = not an RX888, or nothing reported yet. */
   rx888Status?: { text: string; amber: boolean } | null;
+  /** ★★ 12-14 the RX888 loop's own gain while VibeAGC runs (VGA − ATT, tenths of dB — the web's rx888LiveGain); -1 / absent
+   *  = not known or manual. The GAIN slider follows it, read-only, reading "23.1 dB · AGC". */
+  rx888AgcTenthDb?: number;
   /** ★★ b101 GAIN HISTORY: open the SERVER ADMIN page at the RX888's charts (the owner, with a ticket) — undefined = no row */
   onRx888History?: () => void;
   /** ★★★ THE CONVERTER IN FRONT OF THIS RADIO — absent (and the section undrawn) wherever it
@@ -1586,6 +1590,22 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                 </Text>
               )}
             </>
+          ) : p.radio?.driver === 'rx888' ? (
+            /* ★★ 12-14 THE RX888 (the web's SDR HARDWARE row — main.ts applyUsrpCaps / rx888LiveGain): it has NO AGC of its
+             *  own; VibeAGC here is VibeServer's loop on its ATTENUATOR and AMPLIFIER, not an RTL tuner gain, so the slider's
+             *  RTL note would describe the wrong radio. While the loop runs the slider follows ITS figure (VGA − ATT), read-only,
+             *  "23.1 dB · AGC" — not the ladder's resting top (Stuart 12-03: the chip and slider read 34.0 dB under VGA 23.1). */
+            <>
+              <Text style={styles.section}>GAIN — {p.radio?.model || 'RX888'}</Text>
+              <GainSlider gains={cappedGains}
+                          gainTenthDb={p.autoGain && (p.rx888AgcTenthDb ?? -1) >= 0 ? p.rx888AgcTenthDb! : p.gainTenthDb}
+                          auto={p.autoGain} onAuto={p.onAuto} onGain={p.onGain} vibeAgc ink={gainSliderInk(gt)}
+                          autoReadout={p.autoGain && (p.rx888AgcTenthDb ?? -1) >= 0 ? `${(p.rx888AgcTenthDb! / 10).toFixed(1)} dB \u00b7 AGC` : undefined}
+                          agcNote={[
+                            'VibeAGC: VibeServer sets the RX888\u2019s attenuator and amplifier for the most gain without overload. Switch to Manual to set the gain yourself.',
+                            'Manual gain \u2014 nothing moves it but you. VibeAGC is VibeServer\u2019s own loop on the RX888\u2019s attenuator and amplifier; the RX888 has no AGC of its own.',
+                          ]} />
+            </>
           ) : p.radio?.noHwGain ? (
             /* ★ A RELAYED rtl_tcp stream: its server sent no gains, so there is no tuner to steer. */
             <Text style={[styles.note, { marginTop: 12 }]}>
@@ -1651,14 +1671,18 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
             // ★★★ b101 the owner's rate pin, or a shared dial (ownerOnly sampleRate): the server drops a listener's choice,
             //     so the rate is a readout here — as the web client shows it — rather than a picker that does nothing.
             <Text style={styles.note}>
-              {`${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — ${ownerTip}.`}
+              {/* ★★ 12-14 an RX888 says the ADC, the IQ rate and the span, as the web's (utils/rateLabels.ts) */}
+              {p.radio?.driver === 'rx888'
+                ? `${rateText('rx888', p.sampleRate)} — ${ownerTip}.`
+                : `${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — ${ownerTip}.`}
             </Text>
           ) : p.lockedRate && p.lockedRate > 0 && !ownSet ? (
             // The SERVER pinned the rate — it IGNORES a sampleRate message outright.
             // Showing a picker whose every use is silently dropped is worse than
             // showing none, so say who set it instead.
             <Text style={styles.note}>
-              {`${(p.lockedRate / 1e6).toFixed(p.lockedRate % 1e6 === 0 ? 1 : 3)
+              {p.radio?.driver === 'rx888' ? pinnedRateText('rx888', p.lockedRate)
+                : `${(p.lockedRate / 1e6).toFixed(p.lockedRate % 1e6 === 0 ? 1 : 3)
                    .replace(/0+$/, '').replace(/\.$/, '.0')}M — set by the server.`}
             </Text>
           ) : <>
@@ -1693,7 +1717,8 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                           : p.isTcp ? SAMPLE_RATES : SAMPLE_RATES.filter(r => r >= 1_000_000))
                           .filter((r) => !(rateCeil > 0 && r > rateCeil && !isAdmin))}
                value={p.sampleRate} onChange={p.onSampleRate}
-               fmt={(r) => `${(r / 1e6).toFixed(r % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M${rateCeil > 0 && r > rateCeil ? ' (admin)' : ''}`} />
+               // ★★ 12-14 an RSP's chip says what the rate costs in bits (the web's "— 12-bit ADC"; utils/rateLabels.ts) — RSP only
+               fmt={(r) => `${(r / 1e6).toFixed(r % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M${rspAdcBits(p.radio?.driver, r) ? ` \u2014 ${rspAdcBits(p.radio?.driver, r)}-bit ADC` : ''}${rateCeil > 0 && r > rateCeil ? ' (admin)' : ''}`} />
           {rateCeil > 0 && (
             <Text style={styles.note}>
               {isAdmin

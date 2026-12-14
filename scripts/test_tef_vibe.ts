@@ -11,6 +11,7 @@
 import {
   tefReadoutRows, fmdxReadoutRows, tefProgUrl, progTextShown, RdsQuality, pctColour,
   isTefRadio, tefReach, parseTefStatus, parseTefRds, tefFmdxState, serverDialFrom, mergeServerDial, tefFmSteps, tefAntennas,
+  tefCapsBw, tefBwKeys, tefCurBw, TEF_DEEMPH, tefAgcLabels, tefControlMsg, tefWhy, tefDeckMeter,
 } from '../src/utils/tefVibe.ts';
 
 let fails = 0, passes = 0;
@@ -90,10 +91,11 @@ ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
   const rows = tefReadoutRows(st, rds, 96_300_000);
   const v = (k: string) => rows.find((r) => r.k === k)?.v;
   ok('readout: the web\'s row order', rows.map((r) => r.k).join('|') ===
-    'PS|RADIOTEXT|RT+ · NOW PLAYING|SIGNAL|MULTIPATH · ULTRASONIC NOISE|IF BANDWIDTH|PI|PTY|TP · TA · M/S|ECC|DI|CLOCK TIME (CT)|BLER');
-  ok('readout: PI hex', v('PI') === 'C363');
+    'PS|RADIOTEXT|RT+ · NOW PLAYING|SIGNAL|MULTIPATH · ULTRASONIC NOISE|IF BANDWIDTH|PTY|M/S|ECC|DI|CLOCK TIME (CT)|BLER');
+  // ★★ 12-14 PI / TP / TA are the header row's (the web's d8b942e59) — never repeated in the readout
+  ok('readout: no PI row', v('PI') === undefined && !rows.some((x) => /TP|TA/.test(x.k)));
   ok('readout: PTY name', v('PTY') === '10 · Pop Music');
-  ok('readout: TP TA MS', v('TP · TA · M/S') === 'TP · no TA · Music');
+  ok('readout: M/S', v('M/S') === 'Music');
   ok('readout: CT', v('CLOCK TIME (CT)') === '15:07 UTC');
   ok('readout: BLER', v('BLER') === '\u2007\u20075\u00a0% of \u2007\u2007200 groups');
   ok('readout: IF auto', v('IF BANDWIDTH') === '\u200772\u00a0kHz (auto)');
@@ -139,6 +141,46 @@ ok('no list = no row', tefAntennas({ driver: 'tef' }).length === 0);
   ok('rds meter: clean groups = 5 bars', lit === 5);
   ok('rds meter: retune empties it', q.push(96_400_000, 210, 0, 2200) === 0);
   ok('pct colours', pctColour(10) === '#3fd45a' && pctColour(30) === '#ffb833' && pctColour(60) === '#ff4a3d');
+}
+
+// ── ★★ 12-14 the receiver's own controls on a VibeServer TEF (the web's tefBwRow / renderControls) ──
+{
+  const caps = tefCapsBw({ driver: 'tef', fmBw: [56000, 64000, 72000, 84000], amBw: [3000, 4000, 6000, 8000] });
+  ok('caps: filters', caps.fmBw.length === 4 && caps.amBw[2] === 6000);
+  ok('caps: none on an older server', tefCapsBw({ driver: 'tef' }).fmBw.length === 0);
+  const fmKeys = tefBwKeys(true, caps.fmBw, caps.amBw);
+  ok('bw keys: AUTO first on FM, then kHz', fmKeys.map((k) => k.label).join(',') === 'AUTO,56,64,72,84' && fmKeys[0].w === 0);
+  ok('bw keys: no AUTO on AM', tefBwKeys(false, caps.fmBw, caps.amBw).map((k) => k.label).join(',') === '3,4,6,8');
+  ok('bw keys: none without a list (no dead row)', tefBwKeys(true, [], []).length === 0);
+  ok('bw lit: FM = its set filter (AUTO 0)', tefCurBw(true, 0, 236, caps.fmBw) === 0 && tefCurBw(true, 72000, 72, caps.fmBw) === 72000);
+  ok('bw lit: AM by the set filter, else the width', tefCurBw(false, 4000, 4, caps.amBw) === 4000 && tefCurBw(false, 0, 6.2, caps.amBw) === 6000);
+  ok('bw lit: AM none matches', tefCurBw(false, 0, 12, caps.amBw) === -1);
+  ok('deemph: 50 / 75 / OFF', TEF_DEEMPH.map((d) => `${d.us}:${d.label}`).join(',') === '50:50 µs,75:75 µs,0:OFF');
+  ok('agc labels: FM / AM', tefAgcLabels(true)[0] === '92 dBµV' && tefAgcLabels(false)[3] === '94 dBµV');
+  // the web's sendTefControl: {type:'tef_control', ...f} — the fields exactly as main.ts h.control sends them
+  ok('msg: bw', JSON.stringify(tefControlMsg({ bw: 0 })) === '{"type":"tef_control","bw":0}');
+  ok('msg: deemph', JSON.stringify(tefControlMsg({ deemph: 75 })) === '{"type":"tef_control","deemph":75}');
+  ok('msg: agc', JSON.stringify(tefControlMsg({ agc: 2 })) === '{"type":"tef_control","agc":2}');
+}
+// ── ★★ 12-14 link / audio notice + the deck meter (the web's renderReadout why + icomSignal TEF branch) ──
+{
+  const down = parseTefStatus({ freq: 96_300_000, fm: true, level: -99, link: false, linkWhy: '', audioProblem: '' });
+  ok('why: link down, no reason', tefWhy(down) === 'The TEF receiver is not answering');
+  ok('why: link down, reason', tefWhy(parseTefStatus({ link: false, linkWhy: 'USB unplugged' })) === 'USB unplugged');
+  ok('why: audio', tefWhy(parseTefStatus({ link: true, audioProblem: 'no line-in level' })) === 'Audio: no line-in level');
+  ok('why: all well', tefWhy(parseTefStatus({ link: true })) === '');
+  ok('state carries the why + controls', (() => { const s2 = tefFmdxState({ ...down, deemph: 75, agc: 1, bw: 0 }, null, 0, 1);
+    return !!s2.tef && s2.tef.why === 'The TEF receiver is not answering' && s2.tef.deemph === 75 && s2.tef.agc === 1 && !s2.tef.link; })());
+  ok('nrSnr: parsed', parseTefStatus({ link: true, nrSnr: 23.4 }).nrSnr === 23.4);
+  ok('nrSnr: absent = NaN', Number.isNaN(parseTefStatus({ link: true }).nrSnr));
+  ok('meter: blank on link loss', !tefDeckMeter(40, true, false, 20).known);
+  ok('meter: blank with no level', !tefDeckMeter(-99, true, true, 20).known);
+  // FM S9 = −93 dBm: dBm = dBf − 10.875 − 10·log10(75) − 90 → 30 dBf ≈ −89.6 dBm = S9+3 → the app scale (S9 −73) −69.6
+  const m = tefDeckMeter(30, true, true, 18.5);
+  ok('meter: FM S on the VHF scale', m.known && Math.abs(m.hfDb - (-69.63)) < 0.05, String(m.hfDb));
+  ok('meter: SNR = nrSnr', m.snr === 18.5);
+  ok('meter: AM on the HF scale', Math.abs(tefDeckMeter(30, false, true, NaN).hfDb - (-89.63)) < 0.05);
+  ok('meter: no estimate = NaN SNR', Number.isNaN(tefDeckMeter(30, true, true, NaN).snr));
 }
 
 console.log(`${passes} passed, ${fails} failed`);

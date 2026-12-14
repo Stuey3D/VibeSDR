@@ -295,6 +295,8 @@ export interface MenuSheetProps {
    *  unreachable receiver are different problems and must not share a sentence. */
   adminFailReason?: null | 'wrong' | 'unreachable';
   onAdminUnlock?:   (pw: string) => void;
+  /** ★★ 12-14 LOCK beside SERVER ADMIN / SETUP (the web's #adminLock): drop admin here and on the server. */
+  onAdminLock?:     () => void;
   onResetSettings?: () => void;
   onReplayTour?:    () => void;
   onDisplaySettings?: () => void;
@@ -367,6 +369,9 @@ export interface MenuSheetProps {
   onVisualGain?:      (v: number) => void;
   specPeakScale?:     number;
   onSpecPeakScale?:   (v: number) => void;
+  /** ★★ 12-14 FILL OPACITY of the spectrum's fill, percent 10–100 (the web's specAlpha slider, beside PEAK SCALE). */
+  specFillPct?:       number;
+  onSpecFillPct?:     (v: number) => void;
   peakHold?:          boolean;
   onPeakHold?:        (v: boolean) => void;
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts) — the decoder's name on well-known signals in view. */
@@ -1390,7 +1395,7 @@ function MenuSheetBody({
   onAddBookmark, onDeleteBookmark, onExportBookmarks, onImportBookmarks, onPickImportFile,
   onClose, onBack, onLocalHardware, radioModel, isTcp, onAdminLink,
   antennas, antennaInUse, antennaLocked, antennaNames, antennaPorts, antennaFreqHz, antennaBandInputs, antennaSwitchState, antennaOwner, onAntenna,
-  adminSet = false, adminOk = false, adminRefused = false, adminFailReason = null, onAdminUnlock,
+  adminSet = false, adminOk = false, adminRefused = false, adminFailReason = null, onAdminUnlock, onAdminLock,
   onResetSettings, onReplayTour, onDisplaySettings,
   serverVersion = null, isVibeServer = false, onAbout, onRecordings, pocketWifi = null,
   onZoomIn, onZoomOut, onZoomMin, onZoomMax, onSetDefault, isDefaultInstance = false,
@@ -1413,7 +1418,7 @@ function MenuSheetBody({
   specSmoothing = 5, onSpecSmoothing,
   avgFrames = 1, onAvgFrames,
   specFloor = 0, onSpecFloor, visualGain = 0, onVisualGain,
-  specPeakScale = 10, onSpecPeakScale,
+  specPeakScale = 10, onSpecPeakScale, specFillPct = 85, onSpecFillPct,
   peakHold = false, onPeakHold,
   knownLabels = true, onKnownLabels,
   frameRate = '20fps', onFrameRate, wfScroll = 'sharp', onWfScroll, wfBoost = true, onWfBoost, wfSpeedNums = null, linkMode = 'adaptive', onLinkMode,
@@ -2090,6 +2095,15 @@ function MenuSheetBody({
                     minimumTrackTintColor={pt.gold.fill} maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
                   <Text style={styles.sliderVal}>{(specPeakScale / 10).toFixed(1)}×</Text>
                 </View>
+                {!!onSpecFillPct && (
+                  <View style={styles.sliderWrap}>
+                    <Text style={styles.sliderLabel}>Fill Opacity</Text>
+                    <NavSlider style={{flex:1}} minimumValue={10} maximumValue={100} step={5}
+                      value={specFillPct} onValueChange={onSpecFillPct}
+                      minimumTrackTintColor={pt.gold.fill} maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+                    <Text style={styles.sliderVal}>{Math.round(specFillPct)}%</Text>
+                  </View>
+                )}
                 <BtnRow>
                   <Btn label="PEAK HOLD" active={peakHold} onPress={() => onPeakHold?.(!peakHold)} />
                 </BtnRow>
@@ -2305,15 +2319,20 @@ function MenuSheetBody({
                   {'The controls are unlocked. The admin and setup pages could not be opened from here — this server did not issue a pass for them.'}
                 </Text>
               )}
+              {/* ★★ 12-14 the web's row (index.html #adminServerRow): SERVER ADMIN · SETUP · LOCK. LOCK is the app's own
+                  control (not a server page), so a keyboard / pad reaches it even where the pages are skipped. */}
               {adminOk && (
                 <BtnRow>
                   {!!vibeAdminUrl && (
-                    <Btn label="ADMIN" skipNav={kbInUse}
-                         onPress={() => onAdminLink?.(vibeAdminUrl, 'Admin')} />
+                    <Btn label="SERVER ADMIN" skipNav={kbInUse}
+                         onPress={() => onAdminLink?.(vibeAdminUrl, 'Server admin')} />
                   )}
                   {!!vibeSetupUrl && (
                     <Btn label="SETUP" skipNav={kbInUse}
                          onPress={() => onAdminLink?.(vibeSetupUrl, 'Setup')} />
+                  )}
+                  {!!onAdminLock && (
+                    <Btn label="LOCK" onPress={onAdminLock} a11y="Lock the admin controls again" />
                   )}
                 </BtnRow>
               )}

@@ -21,7 +21,7 @@ import { antennaOwnerLocked } from '../utils/ownerOnly';
 import {
   isTefRadio, parseTefRds, tefAntennas, parseTefStatus, tefFmdxState, tefReach,
   type HzRange, type TefRds, type TefStatus,
-  tefReadoutRows, type TefReadoutRow,
+  tefReadoutRows, type TefReadoutRow, tefCapsBw, tefControlMsg,
 } from '../utils/tefVibe';
 
 /** What the tuner screen needs from the VibeServer that FM-DX never says. */
@@ -35,6 +35,12 @@ export interface VibeTefInfo {
   dxLog: boolean;
   /** The radio is no longer a TEF (the owner changed it): the screen should leave. */
   notTef: boolean;
+  /** ★★ 12-14 the receiver's filters (Hz, hwinfo fmBw / amBw) — the BANDWIDTH keys (the web's tefBwRow). */
+  fmBw: number[];
+  amBw: number[];
+  /** ★★ 12-14 hwinfo ownerOnly "tefAgc": the RF AGC is the owner's — shown, not settable (the web's agcLocked; an older
+   *  server with no list: the owner's, as the web's legacy rule). */
+  agcLocked: boolean;
 }
 
 class TefVibeClient extends VibeServerClient {
@@ -44,7 +50,7 @@ class TefVibeClient extends VibeServerClient {
     return super.handleServerMessage(msg);
   }
   /** `{"type":"tef_control", …}` — the receiver's own controls, by name (the web's sendTefControl). */
-  tefControl(f: Record<string, unknown>): boolean { return this.sendSpectrum({ type: 'tef_control', ...f }); }
+  tefControl(f: Record<string, unknown>): boolean { return this.sendSpectrum(tefControlMsg(f)); }
   /** ★★★ 103-6 THE TUNE GOES ON THE SPECTRUM SOCKET (Stuart 12-08: "TEF is correctly showing 1 connection … but tuning
    *  commands not working"). On a VibeServer the app's tune door is LocalAudioPlayer: its `frequency` prop changes and the
    *  pump says `tune` (Vibe.sendLocalTune). The client's own tune() hands it to VibePowerModule.sendTuneCommand, which on
@@ -84,7 +90,7 @@ export class VibeTefAdapter extends VibeServerAdapter {
     return nrLiveShown(c.nrRouteNow(), c.clientNrLiveAt(), srv, now, maxAgeMs);
   }
   private users = 0;
-  private info: VibeTefInfo = { reach: null, settingsLocked: false, dxLog: false, notTef: false };
+  private info: VibeTefInfo = { reach: null, settingsLocked: false, dxLog: false, notTef: false, fmBw: [], amBw: [], agcLocked: true };
   private outer: BackendCallbacks;
   private onInfo: (i: VibeTefInfo) => void;
   private chat: DecoderClient;
@@ -119,12 +125,12 @@ export class VibeTefAdapter extends VibeServerAdapter {
         s.antNow = typeof (caps as { antenna?: unknown }).antenna === 'string' ? (caps as { antenna: string }).antenna : '';
         s.antLocked = (caps as { antennaLocked?: unknown }).antennaLocked === true;
         s.emit();   // ★ the ANTENNA row's lit key follows the switch's read-back
-        s.setInfo({ reach: tefReach(caps) ?? s.info.reach, notTef: !isTefRadio(caps) });
+        s.setInfo({ reach: tefReach(caps) ?? s.info.reach, notTef: !isTefRadio(caps), ...tefCapsBw(caps) });
         s.emitInfo();
       },
       onOwnerOnly: (keys) => {
         const s = ref.self; if (!s) return;
-        s.setInfo({ settingsLocked: !!keys && keys.includes('tefHw') });
+        s.setInfo({ settingsLocked: !!keys && keys.includes('tefHw'), agcLocked: !keys || keys.includes('tefAgc') });
         s.ownerKeys = keys ? new Set(keys) : null;
         s.emitInfo();
       },
@@ -215,6 +221,11 @@ export class VibeTefAdapter extends VibeServerAdapter {
   setEq(on: boolean)     { (this.client as TefVibeClient).tefControl({ eq: on }); }
   setIms(on: boolean)    { (this.client as TefVibeClient).tefControl({ ims: on }); }
   forceMono(m: boolean)  { (this.client as TefVibeClient).tefControl({ mono: m }); }
+  /** ★★ 12-14 the web's tefBwRow / renderControls, the same tef_control fields: the filter (Hz; 0 = AUTO, FM only), the
+   *  de-emphasis (50 / 75 µs, 0 = off) and the RF AGC threshold (index 0–3, the owner's). Lit from the receiver's report. */
+  setBw(w: number)       { (this.client as TefVibeClient).tefControl({ bw: w }); }
+  setDeemph(us: number)  { (this.client as TefVibeClient).tefControl({ deemph: us }); }
+  setAgc(i: number)      { (this.client as TefVibeClient).tefControl({ agc: i }); }
   /** The ANTENNA row's key → the external switch, by name (VibeServerWsClient.selectAntenna, as the receiver screen sends it). */
   setAntenna(id: number) {
     const a = this.antennas.find((x) => x.id === id);

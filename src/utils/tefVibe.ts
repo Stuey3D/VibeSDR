@@ -23,6 +23,12 @@ export interface TefStatus {
   wam: number; usn: number; piDoubt: number; groups: number; groupsBad: number;
   /** ★★ 12-12 the server's real-carrier verdict (b103+ "carrier"); null = an older server (the web's st.carrier). */
   carrier: boolean | null;
+  /** ★★ 12-14 the receiver's link (XDR answering), why not, and the line-in's fault — the web's st.link / linkWhy /
+   *  audioProblem (tefUi.ts renderReadout's notice line). */
+  link: boolean; linkWhy: string; audioProblem: string;
+  /** ★★ 12-14 the SNR Adaptive NR decides on — the server's estimate (`nrSnr`, only while the link is up); NaN = none.
+   *  The web's readout SNR on a TEF (tefUi.ts tefSnrEst). */
+  nrSnr: number;
 }
 export interface TefRds {
   ps: string; rt: string; pi: number; ecc: number; pty: number; tp: number; ta: number; afList: number[];
@@ -83,6 +89,8 @@ export function parseTefStatus(m: Record<string, unknown>): TefStatus {
     agc: num(m, 'agc', 0), antenna: num(m, 'antenna', 0), pi: num(m, 'pi', -1),
     wam: num(m, 'wam', -1), usn: num(m, 'usn', -1), piDoubt: num(m, 'piDoubt', -1), groups: num(m, 'groups', 0), groupsBad: num(m, 'groupsBad', 0),
     carrier: typeof m.carrier === 'boolean' ? m.carrier : null,
+    link: m.link === true, linkWhy: str(m, 'linkWhy', 200).trim(), audioProblem: str(m, 'audioProblem', 200).trim(),
+    nrSnr: m.nrSnr == null || m.nrSnr === '' ? NaN : num(m, 'nrSnr', NaN),
   };
 }
 export function parseTefRds(m: Record<string, unknown>): TefRds {
@@ -143,7 +151,61 @@ export function tefFmdxState(st: TefStatus, rds: TefRds | null, rdsFreq: number,
     piSure: st.fm && st.pi >= 0 && st.piDoubt <= 0,
     carrier: st.carrier, usn: st.usn,
     prog: r?.prog ?? null,
+    tef: { bw: st.bw, deemph: st.deemph, agc: st.agc, link: st.link, why: tefWhy(st), nrSnr: st.nrSnr,
+           piDoubt: st.fm ? st.piDoubt : -1 },
   };
+}
+
+/* ★★ 12-14 THE RECEIVER'S OWN CONTROLS ON A VIBESERVER TEF (the web's tefUi.ts tefBwRow + renderControls): BANDWIDTH
+ *  (AUTO on FM + the receiver's filters from hwinfo fmBw / amBw), DE-EMPHASIS 50 / 75 / OFF (FM), RF AGC (the owner's).
+ *  Sent as {"type":"tef_control", bw | deemph | agc} — the web's sendTefControl, field for field. FM-DX has no such
+ *  commands: nothing here is drawn there. */
+/** The receiver's filters (Hz) from hwinfo `radio` — fmBw / amBw, as the web's parseTefCaps. */
+export function tefCapsBw(radio: unknown): { fmBw: number[]; amBw: number[] } {
+  const r = radio as { fmBw?: unknown; amBw?: unknown } | null;
+  const nums = (x: unknown) => (Array.isArray(x) ? x.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
+  return { fmBw: nums(r?.fmBw), amBw: nums(r?.amBw) };
+}
+/** The BANDWIDTH keys for a band: AUTO (w 0, FM only) then each filter, "16" … kHz — the web's tefBwRow labels. */
+export function tefBwKeys(fm: boolean, fmBw: number[], amBw: number[]): Array<{ label: string; w: number }> {
+  const list = fm ? fmBw : amBw;
+  if (!list.length) return [];
+  return [...(fm ? [{ label: 'AUTO', w: 0 }] : []), ...list.map((w) => ({ label: `${w / 1000}`, w }))];
+}
+/** Which BANDWIDTH key is lit — the receiver's report, never the tap (the web's curBw): on FM its set filter (0 = AUTO);
+ *  on AM the set filter when it is one of the list, else the one matching the reported width; -1 = none. */
+export function tefCurBw(fm: boolean, bw: number, bwKhz: number, list: number[]): number {
+  return fm ? bw : (list.includes(bw) ? bw : (list.find((w) => Math.abs(w / 1000 - bwKhz) < 0.6) ?? -1));
+}
+/** The DE-EMPHASIS keys (µs; 0 = OFF), the web's order and words. */
+export const TEF_DEEMPH: ReadonlyArray<{ us: number; label: string; a11y: string }> = [
+  { us: 50, label: '50 µs', a11y: 'De-emphasis 50 microseconds: Europe, Asia, Africa, Oceania' },
+  { us: 75, label: '75 µs', a11y: 'De-emphasis 75 microseconds: the Americas and South Korea' },
+  { us: 0, label: 'OFF', a11y: 'De-emphasis off, for measuring' },
+];
+/** The RF AGC thresholds, index 0–3 as the receiver takes them (dBµV) — the web's agcLab. */
+export function tefAgcLabels(fm: boolean): string[] {
+  return (fm ? ['92', '90', '87', '84'] : ['102', '99', '96', '94']).map((v) => `${v} dBµV`);
+}
+/** The control messages, exactly the web's h.control({...}) payloads (main.ts sendTefControl adds the type). */
+export function tefControlMsg(f: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'tef_control', ...f };
+}
+
+/** ★★ 12-14 THE NOTICE LINE above the station card — the web's tefUi.ts renderReadout `why`, word for word: the link
+ *  first (the receiver not answering, and why), then the line-in's fault; '' when all is well. */
+export function tefWhy(st: Pick<TefStatus, 'link' | 'linkWhy' | 'audioProblem'>): string {
+  return !st.link ? (st.linkWhy || 'The TEF receiver is not answering') : st.audioProblem ? 'Audio: ' + st.audioProblem : '';
+}
+
+/** ★★ 12-14 THE DECK METER on a VibeServer TEF — the web's icomSignal TEF branch (main.ts): S-units on the IARU scale from
+ *  the receiver's level (VHF S9 −93 dBm on FM, HF −73 on AM), and SNR = the server's Adaptive-NR estimate (nrSnr). No
+ *  reading (link down, or no level yet: below −90 dBf, the server's "none" is −99) → `known` false: the pill is BLANK,
+ *  never an SNR figure (main.ts "A TEF with no reading yet"). `hfDb` is the level on the app's S scale (S9 = −73 dB:
+ *  constants/meters.ts sMeterText / sigMeterModel sPos), so the app's one S formatter reads the web's S-units. */
+export function tefDeckMeter(level: number, fm: boolean, link: boolean, nrSnr: number): { known: boolean; hfDb: number; snr: number } {
+  if (!link || !(level > -90)) return { known: false, hfDb: NaN, snr: NaN };
+  return { known: true, hfDb: tefSDbOverS9(level, fm) - 73, snr: Number.isFinite(nrSnr) ? nrSnr : NaN };
 }
 
 /** The receiver's stations (GET /bookmarks — learned from RDS by the server, and the owner's) as dial names: FM only, as
@@ -226,9 +288,10 @@ export function tefReadoutRows(st: TefStatus | null, rds: TefRds | null, rdsFreq
       st.wam >= 0 ? { pct: [st.wam, Math.max(0, st.usn)] } : undefined);
   add('IF BANDWIDTH', st.bwKhz > 0 ? `${fx(String(st.bwKhz), 3)}\u00a0kHz${st.fm && st.bw === 0 ? ' (auto)' : ''}` : '');
   if (!st.fm) return out;
-  add('PI', st.pi >= 0 ? piHex(st.pi) + (st.piDoubt > 0 ? ' ' + '?'.repeat(Math.min(3, st.piDoubt)) : '') : '');
+  // ★★ 12-14 PI, TP and TA live in the card's HEADER ROW (TunerScreen idPiRow + idAnn) — not twice; M/S keeps its cell.
+  //    The web's tefUi.ts renderRdsRows since d8b942e59 (12-12).
   add('PTY', r && r.pty >= 0 ? `${r.pty} · ${PTY_EU[r.pty] ?? ''}${r.ptyn ? ' · ' + r.ptyn : ''}` : '');
-  add('TP · TA · M/S', r ? `${r.tp === 1 ? 'TP' : r.tp === 0 ? 'no TP' : '\u2014'} · ${r.ta === 1 ? 'TA' : r.ta === 0 ? 'no TA' : '\u2014'} · ${r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '\u2014'}` : '');
+  add('M/S', r ? (r.ms === 1 ? 'Music' : r.ms === 0 ? 'Speech' : '') : '');
   add('ECC', r && r.ecc > 0 ? r.ecc.toString(16).toUpperCase().padStart(2, '0') : '');
   add('DI', r && r.di >= 0 ? [r.di & 1 ? 'stereo' : 'mono', r.di & 2 ? 'art. head' : '', r.di & 4 ? 'compressed' : '', r.di & 8 ? 'dynamic PTY' : ''].filter(Boolean).join(', ') : '');
   if (r && r.ctMin >= 0) {

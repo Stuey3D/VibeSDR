@@ -680,6 +680,8 @@ export interface AudioSheetProps {
    *  server offers VFO A/B. `vfoABOn` = VFO B is on now (binaural stands aside while it is — the note says so). */
   vfoStereo?: boolean;
   onVfoStereo?: (on: boolean) => void;
+  /** ★★ 12-14 the output is mono (the server mixes both VFOs — watch state monoOut): the web's abMonoHint line. */
+  vfoMonoOut?: boolean;
   vfoABOn?: boolean;
   /** ★★ V12 TWO SERVERS AT ONCE — the TWO SERVERS row (Stuart: "if the user has chosen mono audio between both servers
    *  so no stereo separation"): stereo = server 1 left, server 2 right (the default); mono = both in both ears.
@@ -796,7 +798,7 @@ export default function AudioSheet({
   sqlAuto = false, onSqlAuto, sqlAutoMargin = 12, onSqlAutoMargin, sqlAutoOk = false,
   fmSquelch = -999, onFmSquelch, isFmMode = false,
   notchOn = false, onNotch, electricNotch, autoStyle, binaural = false, onBinaural,
-  binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoABOn = false, vfoRows,
+  binauralAm = false, onBinauralAm, binauralIq = false, onBinauralIq, vfoStereo = true, onVfoStereo, vfoMonoOut = false, vfoABOn = false, vfoRows,
   dualStereo = true, onDualStereo, dualMuted = false, onDualMute,
   deemph = 50e-6, onDeemph, stereo = true, onStereo,
   onFmWspOff, fmIms, onFmIms, fmCeq, onFmCeq, fmNb, onFmNb, fmAutoBw, onFmAutoBw, amSyncLine,
@@ -1297,21 +1299,6 @@ export default function AudioSheet({
             </>
           )}
 
-          {/* ★★★ b103 AUTO BANDWIDTH STYLE — how AUTO trades noise for fidelity (DEFAULT = b102's AUTO exactly). The web's row,
-              same words: CLEANER (less noise, less clarity) · DEFAULT · FIDELITY (more treble, more noise). */}
-          {autoStyle && (
-            <>
-              <NavRow><View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 78 }]}>AUTO BW</Text>
-                <View style={st.keyWrapEnd}>
-                  <Toggle label="CLEANER"  on={autoStyle.v === 1} onPress={() => autoStyle.onSet(1)} padH={8} marginLeft={6} a11y="AUTO bandwidth cleaner: less noise, less clarity" />
-                  <Toggle label="DEFAULT"  on={autoStyle.v === 0} onPress={() => autoStyle.onSet(0)} padH={8} marginLeft={6} a11y="AUTO bandwidth default" />
-                  <Toggle label="FIDELITY" on={autoStyle.v === 2} onPress={() => autoStyle.onSet(2)} padH={8} marginLeft={6} a11y="AUTO bandwidth fidelity: more treble, more noise" />
-                </View>
-              </View></NavRow>
-              <Text style={st.iqNote}>{AUTO_STYLE_HELP[autoStyle.v]}</Text>
-            </>
-          )}
 
           </>)}
           {noiseGroup && <View style={st.groupRule} />}
@@ -1377,6 +1364,8 @@ export default function AudioSheet({
               <Text style={st.iqNote}>
                 With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{onBinaural || onBinauralAm || onBinauralIq ? ' While VFO B is on screen this takes over from the binaural switches; they come back when B goes.' : ''}
               </Text>
+              {/* ★★ 12-14 the web's #abMonoHint, its words */}
+              {vfoMonoOut && <Text style={st.iqNote} accessibilityLiveRegion="polite">Mono output — both VFOs are mixed.</Text>}
             </View>
           )}
 
@@ -1399,13 +1388,34 @@ export default function AudioSheet({
             </View>
           )}
 
+          {/* ★★★ b103 AUTO BANDWIDTH STYLE — how AUTO trades noise for fidelity (DEFAULT = b102's AUTO exactly). The web's row,
+              same words: CLEANER (less noise, less clarity) · DEFAULT · FIDELITY (more treble, more noise). */}
+          {autoStyle && (
+            <>
+              <NavRow><View style={st.bwRow}>
+                {/* ★★ 12-14 the web's label and place (index.html #autoStyleRow: "AUTO BW · AM · SSB", after the binaural /
+                    VFO A/B rows, before NFM AUDIO) — it was in the NOISE group, beside the notches */}
+                <View style={{ width: 78 }}>
+                  <Text style={st.bwLabel}>AUTO BW</Text>
+                  <Text style={[st.bwLabel, { fontSize: 11, opacity: 0.7 }]}>AM · SSB</Text>
+                </View>
+                <View style={st.keyWrapEnd}>
+                  <Toggle label="CLEANER"  on={autoStyle.v === 1} onPress={() => autoStyle.onSet(1)} padH={8} marginLeft={6} a11y="AUTO bandwidth cleaner: less noise, less clarity" />
+                  <Toggle label="DEFAULT"  on={autoStyle.v === 0} onPress={() => autoStyle.onSet(0)} padH={8} marginLeft={6} a11y="AUTO bandwidth default" />
+                  <Toggle label="FIDELITY" on={autoStyle.v === 2} onPress={() => autoStyle.onSet(2)} padH={8} marginLeft={6} a11y="AUTO bandwidth fidelity: more treble, more noise" />
+                </View>
+              </View></NavRow>
+              <Text style={st.iqNote}>{AUTO_STYLE_HELP[autoStyle.v]}</Text>
+            </>
+          )}
+
           {/* ★★ V12 THE AM SYNC LINE (docs/v12/AM-SYNC.md) — the carrier lock and its offset, the width AUTO applied, a
               heterodyne notch — in the standard font (a menu, not a main control). ★ Its AM AUTO BW switch MOVED to the
               AUTO key by the passband sliders (mode sheet, §11), which serves every mode with an automatic width. */}
           {!!amSyncLine && (
             <View style={[st.bwRow, askDim]}>
               <Text style={[st.bwLabel, { width: 78 }]}>AM SYNC</Text>
-              <Text style={[st.bwLabel, { flex: 1, width: undefined, opacity: 0.7, fontSize: 10 }]} accessibilityLiveRegion="none"
+              <Text style={[st.bwLabel, { flex: 1, width: undefined, opacity: 0.7, fontSize: 11 }]} accessibilityLiveRegion="none"
                     numberOfLines={1}>{amSyncLine}</Text>
             </View>
           )}

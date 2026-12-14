@@ -649,6 +649,9 @@ export interface ControlsBarProps {
   /** Static text shown under the mode label (the meter-text slot) when there's
    *  no meter bus — FM-DX puts its "26.2 dBf" reading here. */
   meterLabel?: string;
+  /** ★★ 12-14 the readout's unit when the screen knows better than meterLabel's FM-DX dBf — a VibeServer TEF reads
+   *  S-units / Adaptive NR's SNR as the web's (TunerScreen). Absent = as before (meterUnitOf). */
+  meterUnitOverride?: MeterUnit;
   /** Render the MENU button as a Back (‹) button — FM-DX has no menu; onMenu
    *  becomes the back action. */
   menuAsBack?: boolean;
@@ -3482,6 +3485,7 @@ function ControlsBar({
   vfoNoInertia = false,
   stepList,
   meterLabel,
+  meterUnitOverride,
   menuAsBack = false,
   freqFormat,
   vfoKeys = false,
@@ -3574,7 +3578,7 @@ function ControlsBar({
   const snrText   = meterLabel ?? ''; // FM-DX static reading; live text comes from the bus + meterText()
   /* ★★★ THE READOUT'S UNIT, for the mode box AND the LED / analogue scales: the signal readout setting,
    *  or FM-DX's dBf (the tuner screen passes its own label and has no such setting). */
-  const meterUnit = meterUnitOf(signalMode, meterLabel !== undefined);
+  const meterUnit = meterUnitOverride ?? meterUnitOf(signalMode, meterLabel !== undefined);
   const clock     = useClock(srvTzOffsetMin, srvTzAbbr, srvTzId);
 
   const cycleStep = useCallback(() => {

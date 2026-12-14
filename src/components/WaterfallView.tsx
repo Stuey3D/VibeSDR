@@ -246,6 +246,9 @@ export interface WaterfallViewProps {
   avgFrames?:      number;        // 0–0.9 averaging weight (0 = off), OWRX-style
   specFloor?:      number;        // ±20 dB
   specPeakScale?:  number;        // 10 = 1.0×
+  /** ★★ 12-14 FILL OPACITY, percent 10–100 (the web's specAlpha, default 85 — waterfall.ts globalAlpha on the fill).
+   *  The fill only: the peak-hold line stays solid. */
+  specFillPct?:    number;
   peakHold?:       boolean;
   spatialSmooth?:  boolean;
   wfBrightness?:   number;
@@ -714,7 +717,7 @@ function WaterfallView({
   ituRegion = 1, fontFamily = 'Atkinson Hyperlegible',
   onPanDelta, onZoomDelta, onTapTune, onPinchZoom,
   specShow = true, specFrac = 0.26,
-  autoContrast = 5, specSmoothing = 5, avgFrames = 0, specFloor = 0, specPeakScale = 10,
+  autoContrast = 5, specSmoothing = 5, avgFrames = 0, specFloor = 0, specPeakScale = 10, specFillPct = 85,
   peakHold = true, spatialSmooth = true,
   wfBrightness = WF_BRIGHT_BASE, wfContrast = 0, wfSharpness = 0, minRangeDb = 30, clipFloorDb = null,
   frameRate = '20fps', wfScroll = 'sharp', feedFloorFps = 3.3, needleColor = '#ff2020', needleIntensity = 5, needleFrost = 0,
@@ -3581,7 +3584,8 @@ function WaterfallView({
                   /* ★ antiAlias OFF ON ANDROID: the fill's edge coverage was 3.5 of its 9.5 ms GPU draw on the XCover 4s;
                      the line drawn over it carries the edge, and Stuart could not see the difference (2026-10-12).
                      iOS keeps it — its GPUs never needed the saving, and its look is the reference. */
-                  antiAlias={Platform.OS !== 'android'}>
+                  antiAlias={Platform.OS !== 'android'}
+                  opacity={Math.max(0.1, Math.min(1, specFillPct / 100))}>
               <LinearGradient start={vec(0, specTop)} end={vec(0, wfTop)}
                               colors={specGradColors} />
             </Path>
