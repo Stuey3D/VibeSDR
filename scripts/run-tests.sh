@@ -1717,6 +1717,8 @@ if node --no-warnings scripts/test_platformCopy.ts; then pass=$((pass+1)); else 
 if node --no-warnings scripts/test_licences.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ The diagnostics header's RC label (version.ts RELEASE_LABEL) matches About's newest release (2026-10-07).
 if node --no-warnings scripts/test_release_label.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ 12-14 the trimmed About screen: every VERSION_HISTORY entry's one-line headline (aboutHeadline.ts), and the screen's shape.
+if node --no-warnings scripts/test_about_headline.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_grid.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node scripts/test_derived_values_pure.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ THE DECODER BOXES (faceplates §10.2): every text role ≥ 4.5:1 (WCAG luminance, composited over

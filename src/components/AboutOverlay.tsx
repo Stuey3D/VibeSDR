@@ -7,7 +7,7 @@
 
 import React from 'react';
 import {
-  Image, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View,
+  FlatList, Image, Linking, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { platformCopy } from '../services/platformCopy';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,7 +16,8 @@ import Constants from 'expo-constants';   // nativeBuildVersion = the actual ins
 import { APP_VERSION } from '../constants/version';
 import { PAGING_LAW_NOTICE } from '../services/paging';   // ★ V12 PAGE: the law's notice, one copy
 import { exportLogs, EXPORT_LOGS_LABEL } from './ExportLogs';
-import LicencesSheet from './LicencesSheet';   // ★ 12-02 the full licence texts (scripts/gen-licences.mjs)
+import LicencesSheet from './LicencesSheet';
+import { buildCaseMap, headlineOf } from './aboutHeadline';   // ★ 12-14 one-line headlines, derived   // ★ 12-02 the full licence texts (scripts/gen-licences.mjs)
 import {
   usePopupStyles, usePopupTheme, onMetal, engraveText, PopupKey, PopupPlate, PopupWindow, type PopupTokens,
 } from './PopupShell';
@@ -1605,6 +1606,225 @@ function AboutBody({ onClose }: AboutOverlayProps) {
   const styles = usePopupStyles(makeStyles);
   const pt = usePopupTheme();
   const [licences, setLicences] = React.useState(false);
+  // ★★ 12-14 TRIMMED (Stuart: "so bloated it reads like a novel now", and ~0.5 GB more RAM with About open).
+  //    Nothing was deleted: every word is one tap away. What is DRAWN is the top, ten one-line headlines and
+  //    a header per section; a section's content is not built until it is opened, and ALL CHANGES is a
+  //    FlatList, so only the rows on screen exist. Sections and rows open and shut by key.
+  const [open, setOpen] = React.useState<ReadonlySet<string>>(() => new Set());
+  const toggle = React.useCallback((k: string) => setOpen((o) => {
+    const n = new Set(o);
+    if (n.has(k)) n.delete(k); else n.add(k);
+    return n;
+  }), []);
+  const [query, setQuery] = React.useState('');
+  const allOpen = open.has('sec:all');
+  const history = useHistory();
+  const latest = React.useMemo(() => history.slice(0, WHATS_NEW_COUNT), [history]);
+  // The search's haystack is built only once ALL CHANGES is opened.
+  const hay = React.useMemo(() => (allOpen ? history.map((h) => `${h.v}\n${h.head}\n${h.detail}`.toLowerCase()) : []), [allOpen, history]);
+  const rows = React.useMemo(() => {
+    if (!allOpen) return [];
+    const q = query.trim().toLowerCase();
+    return q ? history.filter((_, i) => hay[i].includes(q)) : history;
+  }, [allOpen, query, history, hay]);
+
+  const sectionHead = (key: string, title: string) => (
+    <SectionHeader title={title} open={open.has(key)} onPress={() => toggle(key)} styles={styles} />
+  );
+
+  const header = (
+    <View>
+      <View style={styles.heroRow}>
+        <Image source={require('../../assets/icon.png')} style={styles.icon} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.appName}>VibeSDR</Text>
+          {/* ★ Show the build ONLY when we actually know it. Constants.nativeBuildVersion is null in
+                some contexts (an iOS app running on Apple Silicon among them), and "build ?" is worse
+                than no build number at all — it reads as the app being unsure what it is. */}
+          <Text style={styles.appVer}>
+            Version {APP_VERSION}{Constants.nativeBuildVersion ? ` · build ${Constants.nativeBuildVersion}` : ''}
+          </Text>
+          {/* ★ Keep this in step with the backends we actually speak. It sat at three receivers and
+                "your own RTL-SDR" long after FM-DX, SpyServer, VibeServer, the Airspy HF+ and the
+                SDRplay RSP arrived — a one-line description of the app that had stopped describing it. */}
+          <Text style={styles.appSub}>A native mobile client for UberSDR, OpenWebRX, KiwiSDR, Web-888, FM-DX and SpyServer receivers — and your own RTL-SDR, Airspy HF+ or SDRplay, shared by VibeServer</Text>
+        </View>
+      </View>
+
+      {/* ★ Stuart's message stays at the top: its first paragraph, and the rest a tap away. */}
+      <Text style={styles.section}>A MESSAGE FROM STUART</Text>
+      {(open.has('sec:stuart') ? STUART_PARAS : STUART_PARAS.slice(0, 1)).map((p, i) => (
+        <Text key={i} style={[styles.body, { marginBottom: 10 }]}>{p}</Text>
+      ))}
+      <InlineToggle label={open.has('sec:stuart') ? 'Show less' : 'Read the rest of Stuart’s message'}
+                    open={open.has('sec:stuart')} onPress={() => toggle('sec:stuart')} styles={styles} />
+      <TouchableOpacity onPress={() => Linking.openURL(STUEY_URL)} accessibilityRole="link">
+        <Text style={styles.link}>Visit my UberSDR server: stuey3d.tunnel.ubersdr.org</Text>
+      </TouchableOpacity>
+
+      {/* ★ DIAGNOSTICS. Local only: assembled on demand, SHOWN to the user, then handed
+          to the system share sheet so they choose where it goes. The app never sends
+          anything itself — which is what keeps this out of the App Privacy declaration
+          and keeps "everything stays on your device" true. See services/diagnostics.ts. */}
+      <Text style={styles.section}>DIAGNOSTICS</Text>
+      {/* ★ One helper for all three places — Share… (email, files) and Copy. See ExportLogs.tsx. */}
+      <TouchableOpacity onPress={() => { void exportLogs(); }} accessibilityRole="button">
+        <Text style={styles.link}>{EXPORT_LOGS_LABEL}</Text>
+      </TouchableOpacity>
+      <Text style={[styles.body, { marginTop: 6, opacity: 0.75 }]}>
+        Send it to {SUPPORT_EMAIL} — or anywhere you like; it is your file.
+      </Text>
+      <InlineToggle label="What the log contains" open={open.has('sec:diag')} onPress={() => toggle('sec:diag')} styles={styles} />
+      {open.has('sec:diag') && (
+        <>
+          <Text style={[styles.body, { marginBottom: 10 }]}>
+            If VibeSDR has crashed or misbehaved, this gathers what it recorded — the app
+            version, your device and its system version, the last error with its stack and, on
+            a phone hosting a VibeServer, the server's version, radio and uptime. It contains no
+            PINs, no passwords and no location, you can read it before it goes anywhere, and
+            nothing is sent unless you send it.
+          </Text>
+          {/* ★★ SEND IT FROM THE PHONE THAT CRASHED (2026-10-07). NickB's server phone kept crashing and the
+              report came from his OTHER phone, the listener — because this was the only place to get it.
+              The same link now sits at the foot of the server list and on the server screen; say so here. */}
+          {/* ★ Never name Android on iOS (App Review 2.3.10) — and an iPhone has no server screen to point at. */}
+          <Text style={[styles.body, { marginBottom: 10 }]}>
+            {Platform.OS === 'android'
+              ? 'The same Export logs link is at the foot of the server list and on the server screen. If a phone hosting a VibeServer crashed, export from that phone.'
+              : 'The same Export logs link is at the foot of the server list.'}
+          </Text>
+        </>
+      )}
+
+      {/* ★ WHAT'S NEW = the newest WHATS_NEW_COUNT entries of VERSION_HISTORY, one line each. */}
+      <Text style={styles.section}>WHAT&rsquo;S NEW</Text>
+      {latest.map((h) => (
+        <ChangeRow key={'n' + h.i} h={h} rowKey={'n' + h.i} open={open.has('n' + h.i)} onToggle={toggle} styles={styles} />
+      ))}
+
+      {sectionHead('sec:all', `ALL CHANGES (${history.length})`)}
+      {allOpen && (
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search all changes"
+          placeholderTextColor={d(pt, 'rgba(255,255,255,0.45)', pt.ink.textFaint)}
+          autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing"
+          returnKeyType="search"
+          accessibilityLabel="Search all changes"
+          style={styles.search}
+        />
+      )}
+      {allOpen && !!query.trim() && (
+        <Text style={styles.count}>{rows.length === 1 ? '1 change' : `${rows.length} changes`}</Text>
+      )}
+    </View>
+  );
+
+  const footer = (
+    <View>
+      {/* ★ ONLY THE CURRENT RELEASE GETS EXPANDED HIGHLIGHTS. V9 down to V2 each had a full
+          bulleted list here AS WELL AS an entry in VERSION HISTORY — the same ground
+          twice, and the page grew by a screenful every release. Highlights answer "what
+          changed in the version you just installed"; everything older is the changelog's job.
+          V11 shipped its own list (V11_CHANGES); HIGHLIGHTS picks the list by APP_VERSION's major. */}
+      {sectionHead('sec:hl', `V${HIGHLIGHT_MAJOR} HIGHLIGHTS`)}
+      {open.has('sec:hl') && HIGHLIGHTS[HIGHLIGHT_MAJOR].map(pc).filter(Boolean).map((c) => (
+        <View key={c} style={styles.bulletRow}>
+          <Text style={styles.bulletDot}>•</Text>
+          <Text style={styles.bulletText}>{c}</Text>
+        </View>
+      ))}
+
+      {sectionHead('sec:future', 'FUTURE PLANS')}
+      {open.has('sec:future') && FUTURE_PLANS.map(pc).filter(Boolean).map((p, i) => (
+        <Text key={i} style={styles.body}>{p}</Text>
+      ))}
+
+      {/* Deliberately placed immediately BEFORE the credits: the WebSDR answer says
+          every backend we do speak is either open source or has its author's
+          blessing, and the list that follows is the evidence for that claim. */}
+      {sectionHead('sec:lim', 'LIMITATIONS — AND WHY THEY’RE DELIBERATE')}
+      {open.has('sec:lim') && LIMITATIONS.map((l) => (
+        <View key={l.q}>
+          <Text style={styles.limQ}>{pc(l.q)}</Text>
+          {l.a.map(pc).filter(Boolean).map((p, i) => (
+            <Text key={i} style={styles.body}>{p}</Text>
+          ))}
+        </View>
+      ))}
+
+      {sectionHead('sec:credits', 'CREDITS')}
+      {open.has('sec:credits') && (
+        <>
+          <Text style={styles.body}>
+            VibeSDR stands on the work of other open projects, and of the people who tested it
+            with real radios and real instruments. Thank you to all of them.
+          </Text>
+          {CREDITS.map((c) => (
+            <View key={c.name} style={styles.creditBlock}>
+              <Text style={styles.creditName}>{c.name}</Text>
+              <Text style={styles.creditDetail}>{pc(c.detail)}</Text>
+              {!!c.url && (
+                <TouchableOpacity onPress={() => Linking.openURL(c.url!)} accessibilityRole="link">
+                  <Text style={[styles.creditDetail, styles.link]}>{c.url.replace(/^https:\/\//, '').replace(/\/$/, '')}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ))}
+        </>
+      )}
+
+      {sectionHead('sec:licence', 'LICENCE')}
+      {open.has('sec:licence') && (
+        <>
+          <Text style={styles.body}>
+            VibeSDR is free software, released under the GNU General Public License
+            version 3 (GPL-3.0). Here “free” means freedom, not price: you’re free to
+            use, study, share and modify it, and the complete source code is public.
+          </Text>
+          <Text style={styles.body}>
+            If you bought VibeSDR from an app store, that nominal price simply covers the
+            store’s distribution and developer-account fees — the GPL expressly allows
+            charging for distribution, and paying changes none of your freedoms. You can
+            always get the source and build it yourself for nothing. Distributed in the
+            hope that it’s useful, but WITHOUT ANY WARRANTY — without even the implied
+            warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+          </Text>
+          <TouchableOpacity onPress={() => Linking.openURL('https://github.com/Stuey3D/VibeSDR')} accessibilityRole="link">
+            <Text style={styles.link}>Source code: github.com/Stuey3D/VibeSDR</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => Linking.openURL('https://www.gnu.org/licenses/gpl-3.0.html')} accessibilityRole="link">
+            <Text style={styles.link}>www.gnu.org/licenses/gpl-3.0</Text>
+          </TouchableOpacity>
+          {/* ★★ 12-02 licence audit: the BSD, MIT, Apache and OFL licences ask for their FULL text to travel with the app,
+              and CREDITS above only names them. One list for every product: scripts/gen-licences.mjs. */}
+          <TouchableOpacity onPress={() => setLicences(true)} accessibilityRole="button">
+            <Text style={styles.link}>Open-source licences — every library, font and map source in this app, with its licence in full</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
+      {sectionHead('sec:privacy', 'PRIVACY')}
+      {open.has('sec:privacy') && (
+        <>
+          <Text style={styles.body}>
+            VibeSDR collects no personal data — no analytics, ads, or tracking.
+            Location is optional — this phone’s, or a town or locator you type under
+            My location on the server list — and stays on this device: it sorts servers by
+            distance and, in Local Hardware, works out satellite passes and spot distances.
+            Without it everything else still works. Your bookmarks and settings stay on your device.
+          </Text>
+          <TouchableOpacity onPress={() => Linking.openURL('https://github.com/Stuey3D/VibeSDR/blob/main/PRIVACY.md')} accessibilityRole="link">
+            <Text style={styles.link}>Full privacy policy</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
+      <View style={{ height: 40 }} />
+    </View>
+  );
+
   return (
     <Modal
       visible
@@ -1628,165 +1848,111 @@ function AboutBody({ onClose }: AboutOverlayProps) {
         </View>
 
         <PopupWindow style={styles.scroll} metalStyle={styles.scrollWin}>
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.content}
-                    /* ★ scroll lane: content's own 18 pt side padding */>
-          <View style={styles.heroRow}>
-            <Image source={require('../../assets/icon.png')} style={styles.icon} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.appName}>VibeSDR</Text>
-              {/* ★ Show the build ONLY when we actually know it. Constants.nativeBuildVersion is null in
-                    some contexts (an iOS app running on Apple Silicon among them), and "build ?" is worse
-                    than no build number at all — it reads as the app being unsure what it is. */}
-              <Text style={styles.appVer}>
-                Version {APP_VERSION}{Constants.nativeBuildVersion ? ` · build ${Constants.nativeBuildVersion}` : ''}
-              </Text>
-              {/* ★ Keep this in step with the backends we actually speak. It sat at three receivers and
-                    "your own RTL-SDR" long after FM-DX, SpyServer, VibeServer, the Airspy HF+ and the
-                    SDRplay RSP arrived — a one-line description of the app that had stopped describing it. */}
-              <Text style={styles.appSub}>A native mobile client for UberSDR, OpenWebRX, KiwiSDR, Web-888, FM-DX and SpyServer receivers — and your own RTL-SDR, Airspy HF+ or SDRplay, shared by VibeServer</Text>
-            </View>
-          </View>
-
-          {/* ★ DIAGNOSTICS. Local only: assembled on demand, SHOWN to the user, then handed
-              to the system share sheet so they choose where it goes. The app never sends
-              anything itself — which is what keeps this out of the App Privacy declaration
-              and keeps "everything stays on your device" true. See services/diagnostics.ts. */}
-          <Text style={styles.section}>DIAGNOSTICS</Text>
-          <Text style={[styles.body, { marginBottom: 10 }]}>
-            If VibeSDR has crashed or misbehaved, this gathers what it recorded — the app
-            version, your device and its system version, the last error with its stack and, on
-            a phone hosting a VibeServer, the server's version, radio and uptime. It contains no
-            PINs, no passwords and no location, you can read it before it goes anywhere, and
-            nothing is sent unless you send it.
-          </Text>
-          {/* ★★ SEND IT FROM THE PHONE THAT CRASHED (2026-10-07). NickB's server phone kept crashing and the
-              report came from his OTHER phone, the listener — because this was the only place to get it.
-              The same link now sits at the foot of the server list and on the server screen; say so here. */}
-          {/* ★ Never name Android on iOS (App Review 2.3.10) — and an iPhone has no server screen to point at. */}
-          <Text style={[styles.body, { marginBottom: 10 }]}>
-            {Platform.OS === 'android'
-              ? 'The same Export logs link is at the foot of the server list and on the server screen. If a phone hosting a VibeServer crashed, export from that phone.'
-              : 'The same Export logs link is at the foot of the server list.'}
-          </Text>
-          {/* ★ One helper for all three places — Share… (email, files) and Copy. See ExportLogs.tsx. */}
-          <TouchableOpacity onPress={() => { void exportLogs(); }}>
-            <Text style={styles.link}>{EXPORT_LOGS_LABEL}</Text>
-          </TouchableOpacity>
-          <Text style={[styles.body, { marginTop: 6, opacity: 0.75 }]}>
-            Send it to {SUPPORT_EMAIL} — or anywhere you like; it is your file.
-          </Text>
-
-          <Text style={styles.section}>A MESSAGE FROM STUART</Text>
-          {STUART_MESSAGE.map(pc).filter(Boolean).map((p, i) => (
-            <Text key={i} style={[styles.body, { marginBottom: 10 }]}>{p}</Text>
-          ))}
-          <TouchableOpacity onPress={() => Linking.openURL(STUEY_URL)}>
-            <Text style={styles.link}>Visit my UberSDR server: stuey3d.tunnel.ubersdr.org</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.section}>{`WHAT'S NEW IN V${HIGHLIGHT_MAJOR}`}</Text>
-          {HIGHLIGHTS[HIGHLIGHT_MAJOR].map(pc).filter(Boolean).map((c) => (
-            <View key={c} style={styles.bulletRow}>
-              <Text style={styles.bulletDot}>•</Text>
-              <Text style={styles.bulletText}>{c}</Text>
-            </View>
-          ))}
-
-          {/* ★ ONLY THE CURRENT RELEASE GETS EXPANDED HIGHLIGHTS. V9 down to V2 each had a full
-              bulleted list here AS WELL AS an entry in VERSION HISTORY below — the same ground
-              twice, and the page grew by a screenful every release. Highlights answer "what
-              changed in the version you just installed"; everything older is the changelog's job.
-              V11 shipped its own list (V11_CHANGES); HIGHLIGHTS picks the list by APP_VERSION's major. */}
-
-          <Text style={styles.section}>VERSION HISTORY</Text>
-          {VERSION_HISTORY.map((v) => ({ ...v, detail: pc(v.detail) })).filter((v) => !!v.detail).map((v) => (
-            <View key={v.v} style={styles.creditBlock}>
-              <Text style={styles.creditName}>{v.v}</Text>
-              <Text style={styles.creditDetail}>{v.detail}</Text>
-            </View>
-          ))}
-
-          <Text style={styles.section}>FUTURE PLANS</Text>
-          {FUTURE_PLANS.map(pc).filter(Boolean).map((p, i) => (
-            <Text key={i} style={styles.body}>{p}</Text>
-          ))}
-
-          {/* Deliberately placed immediately BEFORE the credits: the WebSDR answer says
-              every backend we do speak is either open source or has its author's
-              blessing, and the list that follows is the evidence for that claim. */}
-          <Text style={styles.section}>LIMITATIONS — AND WHY THEY&rsquo;RE DELIBERATE</Text>
-          {LIMITATIONS.map((l) => (
-            <View key={l.q}>
-              <Text style={styles.limQ}>{pc(l.q)}</Text>
-              {l.a.map(pc).filter(Boolean).map((p, i) => (
-                <Text key={i} style={styles.body}>{p}</Text>
-              ))}
-            </View>
-          ))}
-
-          <Text style={styles.section}>CREDITS</Text>
-          <Text style={styles.body}>
-            VibeSDR stands on the work of other open projects, and of the people who tested it
-            with real radios and real instruments. Thank you to all of them.
-          </Text>
-          {CREDITS.map((c) => (
-            <View key={c.name} style={styles.creditBlock}>
-              <Text style={styles.creditName}>{c.name}</Text>
-              <Text style={styles.creditDetail}>{pc(c.detail)}</Text>
-              {!!c.url && (
-                <TouchableOpacity onPress={() => Linking.openURL(c.url!)} accessibilityRole="link">
-                  <Text style={[styles.creditDetail, styles.link]}>{c.url.replace(/^https:\/\//, '').replace(/\/$/, '')}</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          ))}
-
-          <Text style={styles.section}>LICENCE</Text>
-          <Text style={styles.body}>
-            VibeSDR is free software, released under the GNU General Public License
-            version 3 (GPL-3.0). Here “free” means freedom, not price: you’re free to
-            use, study, share and modify it, and the complete source code is public.
-          </Text>
-          <Text style={styles.body}>
-            If you bought VibeSDR from an app store, that nominal price simply covers the
-            store’s distribution and developer-account fees — the GPL expressly allows
-            charging for distribution, and paying changes none of your freedoms. You can
-            always get the source and build it yourself for nothing. Distributed in the
-            hope that it’s useful, but WITHOUT ANY WARRANTY — without even the implied
-            warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-          </Text>
-          <TouchableOpacity onPress={() => Linking.openURL('https://github.com/Stuey3D/VibeSDR')}>
-            <Text style={styles.link}>Source code: github.com/Stuey3D/VibeSDR</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => Linking.openURL('https://www.gnu.org/licenses/gpl-3.0.html')}>
-            <Text style={styles.link}>www.gnu.org/licenses/gpl-3.0</Text>
-          </TouchableOpacity>
-          {/* ★★ 12-02 licence audit: the BSD, MIT, Apache and OFL licences ask for their FULL text to travel with the app,
-              and CREDITS above only names them. One list for every product: scripts/gen-licences.mjs. */}
-          <TouchableOpacity onPress={() => setLicences(true)} accessibilityRole="button">
-            <Text style={styles.link}>Open-source licences — every library, font and map source in this app, with its licence in full</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.section}>PRIVACY</Text>
-          <Text style={styles.body}>
-            VibeSDR collects no personal data — no analytics, ads, or tracking.
-            Location is optional — this phone’s, or a town or locator you type under
-            My location on the server list — and stays on this device: it sorts servers by
-            distance and, in Local Hardware, works out satellite passes and spot distances.
-            Without it everything else still works. Your bookmarks and settings stay on your device.
-          </Text>
-          <TouchableOpacity onPress={() => Linking.openURL('https://github.com/Stuey3D/VibeSDR/blob/main/PRIVACY.md')}>
-            <Text style={styles.link}>Full privacy policy</Text>
-          </TouchableOpacity>
-
-          <View style={{ height: 40 }} />
-        </ScrollView>
+        {/* ★ ONE list for the whole page — a FlatList inside a ScrollView would draw every row (and warn). The top
+              is its header, the closed sections its footer; ALL CHANGES' rows are its data, and none while shut. */}
+        <FlatList
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          /* ★ scroll lane: content's own 18 pt side padding */
+          data={rows}
+          keyExtractor={(h) => 'a' + h.i}
+          extraData={open}
+          renderItem={({ item }) => (
+            <ChangeRow h={item} rowKey={'a' + item.i} open={open.has('a' + item.i)} onToggle={toggle} styles={styles} />
+          )}
+          ListHeaderComponent={header}
+          ListFooterComponent={footer}
+          ListEmptyComponent={allOpen ? <Text style={styles.count}>No change matches “{query.trim()}”.</Text> : null}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+        />
         </PopupWindow>
       </SafeAreaView>
       <LicencesSheet visible={licences} onClose={() => setLicences(false)} />
     </Modal>
   );
 }
+
+/** How many of the newest VERSION_HISTORY entries WHAT'S NEW lists. */
+const WHATS_NEW_COUNT = 10;
+
+/** One VERSION_HISTORY entry as the screen draws it: its index, version, text for THIS platform and headline. */
+interface HistoryRow { i: number; v: string; detail: string; head: string }
+
+/** Stuart's message for this platform, worked out once. */
+const STUART_PARAS: string[] = STUART_MESSAGE.map((t) => platformCopy(t, Platform.OS)).filter(Boolean);
+
+/** ★ The history with its headlines — derived (aboutHeadline.ts) the first time About opens, then kept: about
+ *  441 short strings, a small fraction of the text itself, and opening About again costs nothing. */
+let historyCache: HistoryRow[] | null = null;
+function useHistory(): HistoryRow[] {
+  return React.useMemo(() => {
+    if (historyCache) return historyCache;
+    const cases = buildCaseMap(VERSION_HISTORY.map((h) => h.detail));
+    const out: HistoryRow[] = [];
+    VERSION_HISTORY.forEach((h, i) => {
+      const detail = pc(h.detail);
+      // ★ A note that was only about Android comes back empty on iOS and is not listed (as before).
+      if (detail) out.push({ i, v: h.v, detail, head: headlineOf(detail, cases) });
+    });
+    return (historyCache = out);
+  }, []);
+}
+
+type AboutStyles = ReturnType<typeof makeStyles>;
+
+/** A collapsed section's one-line header: a button that says whether it is open. */
+function SectionHeader({ title, open, onPress, styles }: { title: string; open: boolean; onPress: () => void; styles: AboutStyles }) {
+  return (
+    <TouchableOpacity onPress={onPress} activeOpacity={0.7} style={styles.sectionBtn}
+                      accessibilityRole="button" accessibilityLabel={title}
+                      accessibilityState={{ expanded: open }}>
+      <Text style={styles.sectionBtnText}>{title}</Text>
+      <Text style={styles.chev}>{open ? '▾' : '▸'}</Text>
+    </TouchableOpacity>
+  );
+}
+
+/** A small "read more" row inside a section. */
+function InlineToggle({ label, open, onPress, styles }: { label: string; open: boolean; onPress: () => void; styles: AboutStyles }) {
+  return (
+    <TouchableOpacity onPress={onPress} activeOpacity={0.7} style={styles.inlineToggle}
+                      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}>
+      <Text style={styles.inlineToggleText}>{open ? '▾ ' : '▸ '}{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+/** One change: its headline on one line; tapped, its whole paragraph below it. The paragraph sits OUTSIDE the
+ *  button so a screen reader reads it as text rather than folding it into the button's label. */
+const ChangeRow = React.memo(function ChangeRow({ h, rowKey, open, onToggle, styles }: {
+  h: HistoryRow; rowKey: string; open: boolean; onToggle: (k: string) => void; styles: AboutStyles;
+}) {
+  // ★ Stable props (the key, not a fresh closure), so a tap re-renders only the row it opened.
+  const onPress = React.useCallback(() => onToggle(rowKey), [onToggle, rowKey]);
+  return (
+    <View style={styles.changeRow}>
+      <TouchableOpacity onPress={onPress} activeOpacity={0.7} style={styles.changeBtn}
+                        accessibilityRole="button" accessibilityLabel={`${h.v}: ${h.head}`}
+                        accessibilityHint={open ? 'Hides the full note' : 'Shows the full note'}
+                        accessibilityState={{ expanded: open }}>
+        <Text style={styles.chevSmall}>{open ? '▾' : '▸'}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.changeHead} numberOfLines={open ? undefined : 2}>{h.head}</Text>
+          <Text style={styles.changeVer}>{h.v}</Text>
+        </View>
+      </TouchableOpacity>
+      {open && <Text style={styles.changeDetail} selectable>{h.detail}</Text>}
+    </View>
+  );
+});
+
+/** `d(metal, default)` outside the stylesheet — for a prop such as a placeholder colour. */
+const d = (pt: PopupTokens, metal: string, def: string) => (pt.metal ? metal : def);
 
 /** ★★ Every line of this screen, as it should read on THIS platform: on iOS no line may name Android
  *  (App Review 2.3.10) — services/platformCopy.ts rewrites the few that matter and hides the rest. A line
@@ -1842,4 +2008,34 @@ const makeStyles = (pt: PopupTokens) => { const d = (metal: string, def: string)
   creditDetail: { color: d('rgba(255,255,255,0.70)', pt.ink.textDim), fontFamily: F, fontSize: 12, lineHeight: 17, marginTop: 2 },
 
   link: { color: '#6ec8ff', fontFamily: F, fontSize: 13, marginTop: 2 },
+
+  /* ★ 12-14 the trimmed screen: a section is a header you open; a change is a line you open. Rows 13 pt and up. */
+  sectionBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginTop: 14, paddingTop: 12, paddingBottom: 10, minHeight: 44,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: d('rgba(255,255,255,0.12)', pt.ink.divider),
+  },
+  sectionBtnText: {
+    flex: 1, color: d('rgba(180,190,210,0.80)', pt.ink.section), fontFamily: F, fontSize: 13, fontWeight: 'bold', letterSpacing: 2,
+  },
+  chev:      { color: d('rgba(180,190,210,0.80)', pt.ink.section), fontFamily: F, fontSize: 16, marginLeft: 8 },
+  chevSmall: { color: pt.metal ? pt.readout : pt.gold.readout, fontFamily: F, fontSize: 13, lineHeight: 19, width: 12 },
+  inlineToggle:     { paddingVertical: 8, minHeight: 36, justifyContent: 'center' },
+  inlineToggleText: { color: pt.metal ? pt.readout : pt.gold.readout, fontFamily: F, fontSize: 13 },
+
+  changeRow:    { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: d('rgba(255,255,255,0.08)', pt.ink.divider) },
+  changeBtn:    { flexDirection: 'row', gap: 8, paddingVertical: 9, minHeight: 44 },
+  changeHead:   { color: d('#fff', pt.ink.text), fontFamily: F, fontSize: 14, lineHeight: 19 },
+  changeVer:    { color: d('rgba(255,255,255,0.55)', pt.ink.textDim), fontFamily: F, fontSize: 11, marginTop: 2 },
+  changeDetail: {
+    color: d('rgba(255,255,255,0.85)', pt.ink.textSoft), fontFamily: F, fontSize: 13, lineHeight: 19,
+    paddingLeft: 20, paddingBottom: 12,
+  },
+  search: {
+    color: d('#fff', pt.ink.text), fontFamily: F, fontSize: 14, marginTop: 2, marginBottom: 8,
+    paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: d('rgba(255,255,255,0.30)', pt.ink.border),
+    backgroundColor: d('rgba(255,255,255,0.06)', 'rgba(127,127,127,0.10)'),
+  },
+  count: { color: d('rgba(255,255,255,0.55)', pt.ink.textDim), fontFamily: F, fontSize: 12, marginBottom: 6 },
 }); };
