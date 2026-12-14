@@ -289,7 +289,14 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     // ★ the selected aircraft's card follows its live values
     if (isAc(selRef.current)) { setCardTick((x) => x + 1); placePop(); }
   }, [rest, prefs.labels, scale]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { build(); }, [build, p.items, sel, p.ndb]);
+  /* ★★★ 12-14 NEW DATA WAITS FOR THE MAP'S OWN CLOCK — EVERYTHING MOVES TOGETHER (Stuart's Mac, 658, ~400 aircraft: the JS
+   *  thread ~50 % busy with the map open, ~16 % shut; Stuart: "can you not schedule the updates so they all move
+   *  together"). The once-a-second rule held the TIMER, but every batch from the server (several a second) changed
+   *  p.items and built at once — so the rule did nothing and the aircraft stepped at random moments. Now new data only
+   *  marks the map stale; the clock below draws it with everything else (≤1 s zoomed out, the tier's rate zoomed in). A
+   *  pick, the first data and the beacons' feed still draw at once. */
+  useEffect(() => { if (lastBuildAt.current === 0) build(); }, [build, p.items]);   // the first data at once; then the clock
+  useEffect(() => { build(); }, [build, sel, p.ndb]);
   useEffect(() => {
     /* ★★★ 12-14 THE RATE FOLLOWS THE ZOOM (Stuart's Mac, after the send-only-changes pass: "still peaking up but not as
      *  much … a bit more bursty"). Zoomed out (below 6) an aircraft takes minutes to cross a pixel, yet with 400 of them
