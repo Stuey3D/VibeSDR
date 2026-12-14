@@ -305,6 +305,12 @@ export class FmdxAdapter implements SDRBackend {
       freqHz,
       sig:    Number(j?.sig) || 0,
       stereo: !!j?.st,
+      /* ★★ 12-14 (Stuart: a 48.5 dBf station "very flat almost mono … lacks any sparkle" on one server, our NR off) — two
+       *  settings ANY listener can change, held for everybody: FORCED MONO (stForced) and the FILTER (bw: the XDR W line, Hz,
+       *  0 = auto; an F line's small index is not a width). A narrow filter takes the top and the stereo away. The dial draws
+       *  the filter's window (FmdxDial bwKhz) and the Stereo switch shows the server's mono. */
+      monoForced: typeof j?.stForced === 'boolean' ? j.stForced : undefined,
+      ...(Number(j?.bw) >= 1000 ? { bwKhz: Number(j.bw) / 1000 } : {}),
       rds:    !!j?.rds,
       pi:     String(j?.pi ?? '').replace(/\?/g, '').trim(),
       /* ★★ 12-12 the server's own confidence: fm-dx-webserver marks an unconfirmed PI with '?' (and sends a bare '?' for

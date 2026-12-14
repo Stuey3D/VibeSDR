@@ -560,6 +560,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   const chipTuck = useServersChipAutoTuck();
   const stationCardY = useRef(0);   // ★ the station card's y in the scroll content, so the tour can bring it into view
   const [forcedMono, setForcedMono] = useState(false);
+  // ★★ 12-14 the Stereo switch follows the SERVER's mono (FM-DX stForced — another listener may have set it; it holds for all)
+  const srvMono = st?.monoForced;
+  useEffect(() => { if (typeof srvMono === 'boolean') setForcedMono(srvMono); }, [srvMono]);
   const [demodOpen, setDemodOpen] = useState(false);
   const [stepOpen, setStepOpen] = useState(false);
 

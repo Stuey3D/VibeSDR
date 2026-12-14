@@ -41,6 +41,9 @@ export interface FmdxState {
   freqHz:  number;
   sig:     number;    // dBf (TEF scale)
   stereo:  boolean;
+  /** ★★ 12-14 FM-DX: the server's receiver is FORCED TO MONO (fm-dx-webserver `stForced` — any listener's ST button, it
+   *  holds for everybody). undefined = not said (a VibeServer TEF, an older server). */
+  monoForced?: boolean;
   rds:     boolean;
   pi:      string;    // hex PI code ('' when none)
   ps:      string;    // programme service (station) name
