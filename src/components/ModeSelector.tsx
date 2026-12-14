@@ -1804,7 +1804,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
     };
     switch (id) {
       /* ★★ V12 RTTY: the VIEW row first where this server has the skimmer (docs/v12/RTTY-SKIMMER.md) — ONE SIGNAL keeps
-       *  the decoder's own settings under it; SKIMMER has only its WIDTH (every signal's settings are found for it). */
+       *  the decoder's own settings under it; SKIMMER has only its SEGMENT (every signal's settings are found for it). */
       case 'rtty':
         return (<>
           {!!dc.rttySkimAvail && dc.skimAvail !== false && (<>
@@ -1816,7 +1816,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
           </>)}
           {dc.rttySkimAvail && dc.rttySkim ? (<>
             {skimBandRow('rtty', dc.rttyWidth ?? CW_DEFAULT_WIDTH)}
-            <SubLabel label="WIDTH" />
+            <SubLabel label="SEGMENT" />
             <OptRow>{CW_WIDTHS.map((w) => (
               <SegBtn key={w} label={`${w / 1000} kHz`} active={(dc.rttyWidth ?? CW_DEFAULT_WIDTH) === w} onPress={() => dc.onRttyWidth?.(w)} />
             ))}</OptRow>
@@ -1835,7 +1835,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
           {/* ★ where to tune for the station picked, and in which mode (the web's #timeHint, utils/timeStations) */}
           <Text style={capText}>{timeHintText(dc.timeStation ?? 'auto')}</Text>
         </>);
-      /* ★ V12 CW: the web's VIEW and WIDTH rows and its hint (cwList cwHintText). WIDTH only for the skimmer. */
+      /* ★ V12 CW: the web's VIEW and SEGMENT rows and its hint (cwList cwHintText). SEGMENT only for the skimmer. */
       case 'cw':
         return (<>
           {dc.skimAvail !== false && (<>
@@ -1847,7 +1847,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
           </>)}
           {!!dc.cwSkim && (<>
             {skimBandRow('cw', dc.cwWidth ?? CW_DEFAULT_WIDTH)}
-            <SubLabel label="WIDTH" />
+            <SubLabel label="SEGMENT" />
             <OptRow>{CW_WIDTHS.map((w) => (
               <SegBtn key={w} label={`${w / 1000} kHz`} active={(dc.cwWidth ?? CW_DEFAULT_WIDTH) === w} onPress={() => dc.onCwWidth?.(w)} />
             ))}</OptRow>

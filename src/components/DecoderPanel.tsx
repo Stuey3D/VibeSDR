@@ -244,13 +244,15 @@ function fmtSpotTimeSec(t: number): string {
 
 // Memoized spot row — with FlatList virtualization only the ~12 visible rows
 // render, and unchanged rows skip re-render entirely when new spots flush in.
-const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, onTuneHz, expanded, skimText, skimColour, hl, compact = false, explain = false }: {
+const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, onTuneHz, expanded, skimText, skimHz, skimColour, hl, compact = false, explain = false }: {
   s: SpotRow; isCW: boolean; font: string; callColor: string; expanded: boolean;
   onTuneHz?: (hz: number) => void;
   /** ★★★ beta92 the pad / keyboard / remote highlight (utils/spotsNav): the focus tint, as DAB's rows draw it. */
   hl?: string;
   /** ★★ beta92 a CW / RTTY spot in the BAND SKIMMER: its signal's message (expanded only) and its confidence colour. */
   skimText?: string; skimColour?: string;
+  /** ★ the band skimmer signal's own frequency (Hz) — the expanded detail line ends with it in kHz, as the web's */
+  skimHz?: number;
   /** ★ Half-open lower panel (~300 pt): tighter cells and no country column — it moves to the expanded line — so the
    *  CALLSIGN keeps its room (at full width it was left ~30 pt). Everywhere else false: the row as always. */
   compact?: boolean;
@@ -326,6 +328,7 @@ const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, 
             s.grid,
             s.bearing != null ? `${Math.round(s.bearing)}°` : undefined,
             fmtSpotTimeSec(s.time),
+            skimHz != null && skimHz > 0 ? `${(skimHz / 1e3).toFixed(2)} kHz` : undefined,   // ★ the signal's own kHz (web sdetail)
           ])}
         </Text>
       )}
@@ -1048,7 +1051,7 @@ export default function DecoderPanel({
       <SpotRowView s={item} isCW={spotsKind === 'cw'} font={FONT}
                    callColor={tk.accent}
                    onTuneHz={onTuneHz} expanded={spotsExpanded}
-                   skimText={sg ? (t || '\u2026') : undefined}
+                   skimText={sg ? (t || '\u2026') : undefined} skimHz={sg ? sg.hz : undefined}
                    skimColour={sg && sg.set ? CW_Q_COLOURS[sg.q] : undefined} explain={cwPlain}
                    hl={spotHlKey !== null && spotRowKey(item) === spotHlKey ? spotHlTint : undefined} compact={spotsCompact} />
     );
@@ -1751,7 +1754,7 @@ export default function DecoderPanel({
       )}
       {isNavtex && (nvShown ? (
         <View style={[dp.nvHead, dp.splitPad, { borderBottomColor: 'transparent' }]}>
-          <Text style={[dp.nvTitle, { color: tk.accent, fontFamily: FONT }]} numberOfLines={3}>{navtexTitle(nvShown)}</Text>
+          <Text style={[dp.nvTitle, { color: tk.accent, fontFamily: FONT }]} numberOfLines={3}>{navtexTitle(nvShown, nvPlace)}</Text>
           <Text style={[dp.nvMeta, { color: tk.muted, fontFamily: FONT }]} numberOfLines={1}>
             {[nvViewingPrev ? 'PREVIOUS' : !nvShown.done ? 'RECEIVING' : 'STANDING BY',
               navtexLostPct(nvShown) != null ? `${navtexLostPct(nvShown)}% lost` : ''].filter(Boolean).join(' · ')}
@@ -1820,7 +1823,11 @@ export default function DecoderPanel({
       {isNavtex && !!nvShown && (
         <ScrollView ref={outputRef} style={[dp.body, lowerSize]} contentContainerStyle={[dp.bodyContent, scrollLane]}
           {...bodyScroll} showsVerticalScrollIndicator>
-          <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]} selectable>{navtexBody(nvShown)}</Text>
+          {/* ★ the single box's quality row and the SNR strip down the text's left, in the split too */}
+          <NavtexQualityRow split={nvShown.split} snr={nvShown.snr} color={tk.muted} fontFamily={FONT} />
+          {(() => { const body = navtexBody(nvShown);
+            return <SnrStripText text={body} selectable style={[dp.output, { color: dc.output, fontFamily: FONT }]}
+                                 ranges={nvShown.snr ? snrRanges(nvShown.snr, bodyTextBase(body), body.length) : null} />; })()}
         </ScrollView>
       )}
       {isImageMode && imageRef && (
