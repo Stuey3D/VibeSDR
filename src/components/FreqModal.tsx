@@ -972,8 +972,14 @@ export default function FreqModal({
           //     soft keyboard is 250 pt and up even on the smallest phone in landscape; an
           //     accessory bar never approaches 140. Anything below that leaves the card centred,
           //     which is where it belongs when nothing is covering the bottom of the screen.
-          justifyContent: kbHeight > KB_ANCHOR_MIN ? 'flex-end' : 'center',
-          paddingBottom: isLandscape ? kbHeight + 8 : 16 + (Platform.OS === 'android' ? kbHeight : 0),
+          // ★★★ 12-14 LANDSCAPE WITH THE KEYBOARD UP: THE DIGITS STAY IN VIEW, THE KEYS GO UNDER (Stuart, iPhone on its side:
+          //     "the numbers are being pushed off screen, I wonder if its better to hide the buttons under the keyboard keeping
+          //     the numbers themselves in view"). Anchored just above the keyboard, a card taller than the space left lost its
+          //     TOP — the frequency being typed. Now it hangs from the top of the screen; units / VFO A/B / TUNE sit under the
+          //     keyboard until Done drops it (then the card centres, whole). Hardware Enter tunes as before.
+          justifyContent: kbHeight > KB_ANCHOR_MIN ? (isLandscape ? 'flex-start' : 'flex-end') : 'center',
+          paddingTop: isLandscape && kbHeight > KB_ANCHOR_MIN ? 8 : 0,
+          paddingBottom: isLandscape ? (kbHeight > KB_ANCHOR_MIN ? 0 : kbHeight + 8) : 16 + (Platform.OS === 'android' ? kbHeight : 0),
         }]} pointerEvents="box-none"
       >
         <View style={[st.modal, { borderColor: pt.ink.border },

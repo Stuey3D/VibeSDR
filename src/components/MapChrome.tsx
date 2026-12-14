@@ -1150,9 +1150,11 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
           <Text style={styles.ftabTxt}>{max ? '⌄' : '⌃'}</Text></ChipKey>}
       </NavRow>
       {/* ★★ the side panel's tabs: their own row at its head, wrapping — the foot bar is too narrow for them beside the keys */}
-      {sideTabs && <NavRow><View style={styles.sideTabs}>
+      {/* ★★ 12-14 ONE LINE, SCROLLED SIDEWAYS (Stuart, iPhone on its side: AIRCRAFT · MESSAGES · SHIPS · NAVTEX · NAVAIDS
+          wrapped to a 2nd line over the list's first row — the row is 38 pt, the list below is sized to it) */}
+      {sideTabs && <NavRow><ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sideTabs} contentContainerStyle={styles.sideTabsIn}>
         {L.tabs!.map((t) => <Key key={t.id} label={tabKeyLabel(t)} on={L.tab === t.id} words={tabKeyWords(t)} onPress={() => L.onTab?.(t.id)} />)}
-      </View></NavRow>}
+      </ScrollView></NavRow>}
       {pane === 'wf' && p.wf ? (
         <>{listStop}<View style={{ height: bodyH }}>
           <MapMiniWaterfall width={w - 2} height={bodyH} screenW={winW} screenH={winH} model={p.wf.model} colormap={p.wf.colormap} store={p.wf.store} sinkRef={p.wf.sinkRef} />
@@ -1436,7 +1438,8 @@ const RAW = {
   keyAxisTxt: { fontFamily: F, fontSize: 9.5, color: C.dim },
   drawer: { position: 'absolute', backgroundColor: C.ground, borderWidth: 1, borderColor: C.rim, borderRadius: 12 },
   drawerFlush: { borderLeftWidth: 0, borderBottomWidth: 0, borderBottomLeftRadius: 0, borderTopLeftRadius: 0 },
-  sideTabs: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, height: 38, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: C.rim },
+  sideTabs: { flexGrow: 0, height: 38, borderBottomWidth: 1, borderBottomColor: C.rim },
+  sideTabsIn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6 },
   drawerIn: { borderColor: '#ffd34d' },
   itemCard: { zIndex: 60, paddingBottom: 8 },
   mapState: { position: 'absolute', right: -7, bottom: -6, backgroundColor: 'rgba(12,14,12,0.95)', borderRadius: 7 },

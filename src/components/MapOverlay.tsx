@@ -26,6 +26,7 @@
  * rings are pure CSS keyframes.
  */
 
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import { DIGI_MODE_STYLE, DIGI_MARKER_RIM, digiModeStyle, spotsListModes, digiModeFamily } from '../utils/digiModes';
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the digi map's radio filter
@@ -2589,13 +2590,20 @@ function nativeTierNow(): MapTier {
 
 export default function MapOverlay(
   { visible, kind, baseUrl, radioUrl, sessionUuid, onClose, local, wsBaseOverride, rxLat, rxLon, onPickCity, spots,
-    disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets, spotModes, overlay, only,
+    disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets: safeInsetsProp, spotModes, overlay, only,
     shared, tune, dialLock, servers, leaveServer = false, cards, detailServer,
     storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, amHttp, digiOverlay, digiRadios, digiWindow, digiTotals }:
     MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[] },
 ) {
   const webRef = useRef<WebView>(null);
   const winDim = useWindowDimensions();
+  /* ★★★ 12-14 THE MAP MEASURES ITS OWN SAFE AREA (Stuart, iPhone on its side: the controls sat ~60 pt down from the top yet
+   *  against the left edge under the Dynamic Island — the UPRIGHT insets, while the phone was sideways). The map is a Modal
+   *  over the radio screen, and a screen hidden under a Modal is not told when the safe area changes on a rotation — so the
+   *  parent's measured insets went stale. A SafeAreaProvider of the map's own, over its whole window, measures them here
+   *  (InsetsProbe); the parent's until it has answered. */
+  const [ownInsets, setOwnInsets] = useState<{ top: number; bottom: number; left: number; right: number } | null>(null);
+  const safeInsets = ownInsets ?? safeInsetsProp;
   /* ★★ 12-14 THE MAP's OWN SIZE, measured (Stuart's Mac: the RATE pill sat mid-screen after the window grew — the iPad app on
    *  a Mac does not always hear a window resize through useWindowDimensions, while the map itself filled the new space).
    *  The window's size only until the first layout. */
@@ -3536,6 +3544,7 @@ export default function MapOverlay(
     >
       {/* ★ A Modal is its own native root: the Mac's pinch detector below needs a gesture root inside it. */}
       <MacRoot style={mo.root} onLayout={onRootLayout}>
+        <SafeAreaProvider style={StyleSheet.absoluteFill} pointerEvents="none"><InsetsProbe on={setOwnInsets} /></SafeAreaProvider>
         {/* ★ Until the pack is unpacked and the page written there is nothing to show. A WebView
             pointed at a file that does not exist yet renders a blank white document, which is
             indistinguishable from the map being broken. */}
@@ -3975,6 +3984,12 @@ const mo = StyleSheet.create({
  *  point into the page, which zooms its map (GPU or Leaflet) around that point. Everywhere else these are plain pass-
  *  throughs and the WebView's own touch pinch is untouched. */
 const MAC_PINCH = isMacHost();
+/** ★★★ 12-14 reports the safe area of the provider it sits in (the map's own window) — see ownInsets */
+function InsetsProbe({ on }: { on: (i: { top: number; bottom: number; left: number; right: number }) => void }) {
+  const i = useSafeAreaInsets();
+  useEffect(() => { on({ top: i.top, bottom: i.bottom, left: i.left, right: i.right }); }, [i.top, i.bottom, i.left, i.right]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
 function MacRoot({ style, children, onLayout }: { style: any; children: React.ReactNode; onLayout?: (e: LayoutChangeEvent) => void }) {
   return MAC_PINCH ? <GestureHandlerRootView style={style} onLayout={onLayout}>{children}</GestureHandlerRootView> : <View style={style} onLayout={onLayout}>{children}</View>;
 }
