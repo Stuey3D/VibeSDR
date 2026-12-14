@@ -148,14 +148,20 @@ export function aircraftFeatures(list: readonly AcState[], nowMs: number, o: { s
 }
 
 /** ★ The selected aircraft's trail — the layer's gradient (trailGradient) over its points; null = none. */
-export function acTrail(pts: Array<[number, number, number | null]>, now: { lat: number; lon: number } | null):
-    { fc: FC; gradient: unknown } | null {
+/* ★★ 12-14 A STORED TRAIL's GAPS ARE DASHED, as the web draws them (Stuart: BA004Y London ⇄ Hamburg drawn as solid lines
+ *  — the server's /adsb/trail points carry their time [lat, lon, alt, t]; the app dropped it, so check-ins hours apart
+ *  were joined like a flown track). trailGaps / trailGapLines are the layer's own: the gap clear in the gradient, a
+ *  dashed line in its place. */
+export function acTrail(pts: Array<[number, number, number | null] | [number, number, number | null, number]>, now: { lat: number; lon: number } | null):
+    { fc: FC; gradient: unknown; gaps: FC } | null {
   const M = adsb().maths;
-  const all = now ? [...pts, [now.lat, now.lon, pts.length ? pts[pts.length - 1][2] : null] as [number, number, number | null]] : pts;
+  const all: any[] = now ? [...pts, [now.lat, now.lon, pts.length ? pts[pts.length - 1][2] : null]] : pts.slice();
   if (all.length < 2) return null;
-  const g = M.trailGradient(all, THEME, 1, null);
+  const gaps = M.trailGaps(all);
+  const g = M.trailGradient(all, THEME, 1, gaps);
   if (!g) return null;
-  return { fc: fc([{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: all.map((p) => [p[1], p[0]]) } }]), gradient: g };
+  return { fc: fc([{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: all.map((p) => [p[1], p[0]]) } }]), gradient: g,
+           gaps: fc(M.trailGapLines(all, THEME, 1, gaps)) };
 }
 
 // ── THE CAMERA's ARITHMETIC (Web Mercator, 512 px tiles — MapLibre's zoom) ──────────────────────────────────────────

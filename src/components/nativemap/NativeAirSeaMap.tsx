@@ -127,7 +127,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   const trOk = useRef(new Map<string, { words: string; showing: boolean; busy: boolean; note: string }>());
   const [cardTick, setCardTick] = useState(0);
   const [selTrail, setSelTrail] = useState<[number, number][]>([]);
-  const [acTr, setAcTr] = useState<Array<[number, number, number | null]> | null>(null);
+  const [acTr, setAcTr] = useState<Array<[number, number, number | null] | [number, number, number | null, number]> | null>(null);
   const [ndbSel, setNdbSel] = useState('');
   const [rangeData, setRangeData] = useState<RangeData | null>(null);
   const prefs = p.adsbPrefs;
@@ -167,7 +167,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
       if (p.imageBase) fetch(p.imageBase + 'trail/' + encodeURIComponent(s.hex), { cache: 'no-store' } as RequestInit).then((r) => (r.ok ? r.json() : null)).then((j) => {
         if (!live || !j || !Array.isArray(j.pts)) return;
         const pts = (j.pts as any[]).filter((q) => Array.isArray(q) && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1]))).slice(-pr.current.tier.trailPts * 4)
-          .map((q) => [Number(q[0]), Number(q[1]), q[2] == null ? null : Number(q[2])] as [number, number, number | null]);
+          .map((q) => (Number.isFinite(Number(q[3])) ? [Number(q[0]), Number(q[1]), q[2] == null ? null : Number(q[2]), Number(q[3])] : [Number(q[0]), Number(q[1]), q[2] == null ? null : Number(q[2])]) as [number, number, number | null] | [number, number, number | null, number]);   // ★★ 12-14 the time kept (the gaps)
         if (pts.length >= 2) setAcTr(pts);
       }).catch(() => {});
       return () => { live = false; };
@@ -701,6 +701,9 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
         <GeoJSONSource id="nm-actrail" data={acTrailFc?.fc ?? EMPTY_FC} lineMetrics>
           <Layer id="nm-actrail-glow" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-width': 9, 'line-blur': 6, 'line-opacity': 0.35, 'line-gradient': (acTrailFc?.gradient ?? ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']) as any }} />
           <Layer id="nm-actrail" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-width': 3, 'line-gradient': (acTrailFc?.gradient ?? ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']) as any }} />
+        </GeoJSONSource>
+        <GeoJSONSource id="nm-actrail-gap" data={acTrailFc?.gaps ?? EMPTY_FC}>
+          <Layer id="nm-actrail-gap" type="line" layout={{ 'line-cap': 'butt', 'line-join': 'round' }} paint={{ 'line-width': 2, 'line-color': ['get', 'c'], 'line-opacity': 0.8, 'line-dasharray': [2, 2] }} />
         </GeoJSONSource>
         {frame?.nb && (
           <>
