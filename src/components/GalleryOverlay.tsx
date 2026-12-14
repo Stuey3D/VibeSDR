@@ -25,7 +25,9 @@
  *   phone can translate, the language is known and is not already the target.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, FlatList, Image, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, AppState, FlatList, Image, Linking, Modal, Platform, ScrollView, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+import { galleryPicName, galleryStripName, galleryFileSafe, GALLERY_SKY_NAME } from '../utils/gallerySaveName';   // ★★ 12-14 the web's download names
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePopupTheme, scrollLane, type PopupTokens } from './PopupShell';
 import { ModeLabel } from './ModeIcon';
@@ -487,6 +489,25 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth, !!onShipMap]);   // eslint-disable-line react-hooks/exhaustive-deps
   const fileUrl = (it: GalleryItem) => withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(it.f)}`, readAuth, ticketQ);
+  /* ★★★ 12-14 WHAT THE USER TAKES AWAY carries the READ auth only, never the owner's admin ticket — the web's galUrl rule
+   *  (main.ts). A URL handed to the system browser or the share sheet leaves the app: history, a shared link, a server log
+   *  elsewhere. In-app fetches (the list, the picture shown, the cache download below) keep the ticket. */
+  const takeUrl = (url: string) => withReadAuth(url, readAuth);
+  /* ★★ 12-14 OPEN / SAVE under the ITEM'S NAME (the web's <a download>: it.dn, "… aligned", "… rotated 90", "… SNR strip",
+   *  "Sky plot.png"). iOS / Mac: downloaded into the cache dir and handed to the share sheet as a file (Save to Files,
+   *  Photos, AirDrop — DecoderImageCanvas.save's reason). Android's share sheet ignores `url`, and a failed download
+   *  anywhere, falls back to the system browser on the ticket-free URL (the server's Content-Disposition names it dn). */
+  const saveOut = async (path: string, extra: (u: string) => string, name: string) => {
+    if (Platform.OS === 'ios') {
+      let uri = '';
+      try {
+        const f = new File(Paths.cache, galleryFileSafe(name));
+        uri = (await File.downloadFileAsync(extra(withReadAuth(path, readAuth, ticketQ)), f, { idempotent: true })).uri;
+      } catch { uri = ''; }
+      if (uri) { try { await Share.share({ url: uri } as any, { subject: name } as any); } catch {} return; }
+    }
+    void Linking.openURL(extra(takeUrl(path))).catch(() => {});
+  };
   /* ★ MAP: every day card of the band still in the gallery (the web's ismGalMapOpen — at most 31, one fetch at a time),
    *  merged; the screen's time filter picks. Today's card is offered for a refresh each minute (it is rewritten that often
    *  while ISM runs). */
@@ -569,6 +590,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   // a chart just opened is shown with its remembered shift at once; later presses wait for the settle
   const alUse = !alOk || !open ? GALLERY_ALIGN_NONE : alShown.f === open.f ? alShown.a : al;
   const openUrl = open ? galleryAlignUrl(fileUrl(open), alUse) : '';
+  const openPath = open ? `${b}/vibeserver/gallery/file/${encodeURIComponent(open.f)}` : '';   // ★ 12-14 saveOut adds the auth
   const picUrl = open ? galleryRotUrl(openUrl, rot) : '';
   useEffect(() => {
     setImgAR(null); setCapAt('');
@@ -649,7 +671,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   }, [visible, skyOpen, skyRadio, radioNow, b, readAuth, skySel.kind, skySel.band]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!visible) { setSkyOpen(false); setSkyRadio(null); setSky(null); } }, [visible]);
   const skyPick = sky?.radios ? (skyRadio ?? radioNow) : '';
-  const skyPngUrl = withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), skyRadio ?? radioNow, 0, 0, true, skyMode, false, { band: skySel.band })}`, readAuth, ticketQ);
+  const skyPngPath = `${b}${skyPlotQuery(skySelKind(skySel), skyRadio ?? radioNow, 0, 0, true, skyMode, false, { band: skySel.band })}`;
   const skyNow = Math.floor(Date.now() / 10000) * 10;
   const close = () => { setOpen(null); setSkyOpen(false); onClose(); };
 
@@ -916,7 +938,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     <Text style={[s.keyText, s.dangerText]}>{busy ? 'DELETING…' : 'DELETE'}</Text>
                   </TouchableOpacity>
                 )}
-                <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(outlineDownloadUrl(openUrl, ol.on, !!openOutline), rot)); }}
+                <TouchableOpacity onPress={() => { void saveOut(openPath, (u) => galleryRotUrl(outlineDownloadUrl(galleryAlignUrl(u, alUse), ol.on, !!openOutline), rot),
+                                                                  galleryPicName(open.dn || open.f, alUse, rot)); }}
                                   style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                   accessibilityLabel={openOutline && ol.on ? 'Open or save the picture with its map outline' : undefined}>
                   <Text style={s.keyText}>OPEN / SAVE</Text>
@@ -931,7 +954,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 )}
                 {/* ★★ beta98 the picture WITH its SNR strip down the left — the server draws it (?strip=1) */}
                 {!!open.f && isImage(open) && !!openQ?.strip && /\.png$/i.test(open.f) && (
-                  <TouchableOpacity onPress={() => { void Linking.openURL(galleryRotUrl(`${openUrl}${openUrl.includes('?') ? '&' : '?'}download=1&strip=1`, rot)); }}
+                  <TouchableOpacity onPress={() => { void saveOut(openPath, (u) => { const a = galleryAlignUrl(u, alUse); return galleryRotUrl(`${a}${a.includes('?') ? '&' : '?'}download=1&strip=1`, rot); },
+                                                                    galleryStripName(open.dn || open.f, rot)); }}
                                     style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                     accessibilityLabel="Open or save the picture with its SNR strip down the left">
                     <Text style={s.keyText}>OPEN / SAVE WITH STRIP</Text>
@@ -1004,7 +1028,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 <Text style={[s.dim, { textAlign: 'center' }]}>{[skySummaryFor(skyMode, sky.cells, sky.dots, skyNow, sky.truncated) || 'No dots for this radio yet.', skySourcesLine(sky.dots)].filter(Boolean).join(' · ')}</Text>
                 <Text style={s.dim}>{SKY_PLOT_WHAT}</Text>
                 {!!sky.radios && !skyPick && <Text style={s.dim}>Every radio together is only meaningful when they share an aerial.</Text>}
-                <TouchableOpacity onPress={() => { void Linking.openURL(skyPngUrl); }} style={[s.key, { alignSelf: 'flex-start', marginTop: 8 }]} accessibilityRole="button"
+                <TouchableOpacity onPress={() => { void saveOut(skyPngPath, (u) => u, GALLERY_SKY_NAME); }} style={[s.key, { alignSelf: 'flex-start', marginTop: 8 }]} accessibilityRole="button"
                                   accessibilityLabel="Open the server's own picture of this sky plot">
                   <Text style={s.keyText}>OPEN / SAVE PNG</Text>
                 </TouchableOpacity>

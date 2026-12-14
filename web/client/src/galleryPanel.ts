@@ -10,6 +10,7 @@ import { passRecordHide, passRecordSetup } from './passRecordDom';
 import { parseOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl, type Outline } from '../../../src/utils/lrptOutline';
 import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 import { ismIsNodeCard } from './ism';
+import { galleryPicName, galleryStripName, GALLERY_SKY_NAME } from '../../../src/utils/gallerySaveName';   // ★★ 12-14 one naming rule with the app
 import { navGalSummary, NAV_GAL_WORDS } from '../../../src/services/navtexMap';
 import { dscGalSummary, DSC_GAL_WORDS } from '../../../src/services/shippingMap';
 import { addModeIcon } from './modeIconDom';
@@ -47,7 +48,7 @@ import { galleryKnowsLive } from '../../../src/utils/galleryLive';
 // ★★ b101 SHIFT + SLANT for a WEFAX chart in the item viewer (src/utils/galleryAlign.ts, one copy for the web and the app)
 import { GALLERY_ALIGN_KEY, GALLERY_ALIGN_NONE, GALLERY_ALIGN_SETTLE_MS, GALLERY_SHIFT_STEPS, GALLERY_SLANT_STEPS, GALLERY_SHIFT_HINT,
          GALLERY_SLANT_HINT, galleryAlignsOf, galleryAlignOf, galleryAlignSet, galleryAlignNudge, galleryAlignOk, galleryAlignUrl,
-         galleryAlignLabel, galleryAlignDownloadName, galleryAlignIsNone, type GalleryAlign } from '../../../src/utils/galleryAlign';
+         galleryAlignLabel, galleryAlignIsNone, type GalleryAlign } from '../../../src/utils/galleryAlign';
 
 /** What the gallery uses of main.ts — handed in once (bindGallery) before anything here runs. */
 export interface GalleryHost {
@@ -374,8 +375,7 @@ function galRotPaint(it: GalleryItem, url: string) {
   };
   if (/\.(png|jpg)$/i.test(it.f)) { const src = galleryRotUrl(url, galRotNow); if (img.getAttribute('src') !== src) img.src = src; }
   const dl = $('galDl') as HTMLAnchorElement;
-  dl.download = galRotNow ? galleryAlignDownloadName(it.dn || it.f, galAlNow).replace(/\.png$/i, '') + ` rotated ${galRotNow}.png`
-                          : galleryAlignDownloadName(it.dn || it.f, galAlNow);   // ★★ b101 "… aligned.png" when shifted
+  dl.download = galleryPicName(it.dn || it.f, galAlNow, galRotNow);   // ★★ b101 "… aligned.png" when shifted, "… rotated 90.png" (gallerySaveName.ts — the app's too)
   galCapSetup(it, url);
   galOutlinePaint();
 }
@@ -620,7 +620,7 @@ async function openGallerySky() {
   const shown = d?.radios ? pick : '';
   const dl = $('galDl') as HTMLAnchorElement;
   const png = galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, true, galSkyMode, false, { band: galSkySel.band }));
-  dl.href = png + (png.includes('?') ? '&' : '?') + 'download=1'; dl.download = 'Sky plot.png';
+  dl.href = png + (png.includes('?') ? '&' : '?') + 'download=1'; dl.download = GALLERY_SKY_NAME;
   el.innerHTML = '';
   if (!d) { const h = document.createElement('div'); h.className = 'hint'; h.textContent = err; el.appendChild(h); return; }
   if (d.radios) {
@@ -1132,7 +1132,7 @@ function galCapSetup(it: GalleryItem, url: string) {
   dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
   if (!dl.hidden) {
     dl.href = galleryRotUrl(`${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`, galRotNow);
-    dl.download = (it.dn || it.f).replace(/\.png$/i, '') + ' SNR strip' + (galRotNow ? ` rotated ${galRotNow}` : '') + '.png';
+    dl.download = galleryStripName(it.dn || it.f, galRotNow);
   }
   if (!q) return;
   const c = capChipEl(q); if (c) chip.appendChild(c);

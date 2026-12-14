@@ -47,7 +47,7 @@ const app = readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.
 const shim = readFileSync(new URL('../android/app/src/main/cpp/local_sdr_shim.cpp', import.meta.url), 'utf8');
 ok(html.includes('id="galAlign"') && web.includes('galAlignPaint(it, base)') && web.includes("galAlServer = r.ok && j.al === true"), 'web: the row, from the server\'s "al"');
 ok(web.includes('const url = galleryAlignUrl(base, galAlNow)') && web.includes('GALLERY_ALIGN_KEY'), 'web: shown + downloaded shifted, remembered');
-ok(app.includes('setAlServer(j?.al === true)') && app.includes('galleryAlignUrl(fileUrl(open), alUse)') && app.includes('outlineDownloadUrl(openUrl')
+ok(app.includes('setAlServer(j?.al === true)') && app.includes('galleryAlignUrl(fileUrl(open), alUse)') && app.includes('outlineDownloadUrl(galleryAlignUrl(u, alUse)')
    && app.includes('GALLERY_ALIGN_KEY'), 'app: the row, shown + OPEN / SAVE shifted, remembered');
 ok(shim.includes('\\"al\\":true') && shim.includes('vibe::galshift::shifted(') && shim.includes('g.field(name, "k") == "wefax"'),
    'the server says "al":true and shifts ?shift=&slant= on a WEFAX chart only');

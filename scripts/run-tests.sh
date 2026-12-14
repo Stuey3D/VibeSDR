@@ -1595,6 +1595,8 @@ if node --no-warnings scripts/test_gallery_admin.ts; then pass=$((pass+1)); else
 if node --no-warnings scripts/test_gallery_dx.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 ROTATE in the gallery viewer (src/utils/galleryRotate.ts — web + app; the server half in test-gallery-dx.cpp).
 if node --no-warnings scripts/test_gallery_rotate.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ 12-14 the name a gallery item is saved under (src/utils/gallerySaveName.ts — web DOWNLOAD + app OPEN / SAVE), no admin ticket taken away.
+if npx tsx scripts/test_gallery_save_name.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 SHIFT + SLANT on a WEFAX chart in the gallery viewer (src/utils/galleryAlign.ts — web + app; the server half in test-gallery-dx.cpp).
 if node --no-warnings scripts/test_gallery_align.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── b101 the gallery shows only the kind keys this server has (both clients) ──"
