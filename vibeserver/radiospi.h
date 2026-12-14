@@ -41,6 +41,10 @@ struct Programme {
     int64_t startMs = 0, stopMs = 0;    // epoch ms (UTC)
     std::string text;                   // "Title — description" (the app's NOW row), ≤ 200 bytes
     std::string img;                    // one http(s) URL, or ""
+    /** ★★ 12-14 not a programme: the station's TAGLINE from its broadcaster's SI.xml (<shortDescription>), shown when
+     *  there is no schedule and no RadioVIS (Bauer publishes SI only — Stuart: "display the station tagline to at least
+     *  make it not look so empty"). */
+    bool tagline = false;
 };
 
 /** ISO 8601 duration ("PT2H", "PT1H30M", "PT45M30S", "P1D") → ms; 0 when unreadable. */
@@ -53,6 +57,11 @@ std::string cleanText(const std::string& s);
 
 /** The programmes in a PI document, in time order. Empty for a document over kMaxDoc. */
 std::vector<Programme> parseSchedule(const std::string& xml);
+/** ★★ 12-14 SI.xml → bearer id ("dab:ce1.c181.c5c0.0", "fm:ce1.c474.10490") → the service's tagline (<shortDescription>,
+ *  else <longDescription>), cleaned. Only services that have one. Empty for a document over kMaxDoc. */
+std::map<std::string, std::string> parseTaglines(const std::string& siXml);
+/** "dab/ce1/c181/c5c0/0" → "dab:ce1.c181.c5c0.0"; "fm/ce1/c474/10490" → "fm:ce1.c474.10490". */
+std::string bearerFromPath(const std::string& path);
 /** The programme on air at `nowMs`, or nullptr. */
 const Programme* progAt(const std::vector<Programme>& list, int64_t nowMs);
 
@@ -88,7 +97,12 @@ public:
     size_t size() const { return cache_.size(); }
 private:
     enum Kind { Hit, Miss, Fail };
-    struct Entry { std::vector<Programme> list; int64_t atMs = 0; Kind kind = Miss; int fails = 0; int64_t retryAtMs = 0; };
+    struct Entry { std::vector<Programme> list; int64_t atMs = 0; Kind kind = Miss; int fails = 0; int64_t retryAtMs = 0;
+                   std::string tagline; };
+    /** ★★ 12-14 one SI.xml per broadcaster (SPI base), read at most once a day — only the taglines are kept. */
+    struct Si { int64_t atMs = 0; std::map<std::string, std::string> taglines; };
+    std::string taglineFor(const std::string& base, const std::string& path, int64_t nowMs);
+    std::map<std::string, Si> si_;
     Entry fetch(const std::string& fqdn, int64_t nowMs);
     GetFn get_;
     BaseFn base_;

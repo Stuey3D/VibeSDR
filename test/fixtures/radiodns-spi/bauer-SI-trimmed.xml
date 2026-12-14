@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<serviceInformation
+    xmlns="http://www.worlddab.org/schemas/spi/31"
+    xmlns:epg="http://www.worlddab.org/schemas/epgDataTypes/14"
+    xmlns:repg="http://schemas.radiodns.org/epg/11"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.worlddab.org/schemas/spi/31 spi_31.xsd"
+    creationTime="2026-12-14T23:45:13+00:00">
+    <services>
+        <serviceProvider>
+            <shortName>Bauer</shortName>
+            <mediumName>Bauer Radio</mediumName>
+            <shortDescription>Bauer Radio is the radio division of the Bauer Media Group.</shortDescription>
+            <geolocation>
+                <country>GB</country>
+            </geolocation>
+        </serviceProvider>
+                <service xml:lang="en">
+            <longName>KISS</longName>
+            <shortName>KISS</shortName>
+            <mediumName>KISS</mediumName>
+            <mediaDescription>
+                <shortDescription>The best vibes + energy.</shortDescription>
+            </mediaDescription>
+                        <mediaDescription>
+                <multimedia width="32" height="32" mimeValue="image/png" type="logo_colour_square" url="https://listenapi.planetradio.co.uk/cdn/logos/1-1/32x32/26.png?ver=1797007608"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="112" height="32" mimeValue="image/png" type="logo_colour_rectangle" url="https://listenapi.planetradio.co.uk/cdn/logos/16-9/112x32/26.png?ver=1797007608"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="128" height="128" mimeValue="image/png" type="logo_unrestricted" url="https://listenapi.planetradio.co.uk/cdn/logos/1-1/128x128/26.png?ver=1797007608"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="320" height="240" mimeValue="image/png" type="logo_unrestricted" url="https://listenapi.planetradio.co.uk/cdn/logos/16-9/320x240/26.png?ver=1797007608"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="600" height="600" mimeValue="image/jpeg" type="logo_unrestricted" url="https://listenapi.planetradio.co.uk/cdn/logos/1-1/600x600/26.png?ver=1797007608"/>
+            </mediaDescription>
+            <geolocation>
+                <country>GB</country> 
+            </geolocation>
+
+            
+            <bearer id="dab:ce1.c181.c5c0.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c185.c483.0" cost="40"/>
+
+            
+            <radiodns fqdn="planetradio.co.uk" serviceIdentifier="ki1"/>
+        </service>
+                <service xml:lang="en">
+            <longName>KISS DANCE</longName>
+            <shortName>KISS DAN</shortName>
+            <mediumName>KISS DANCE</mediumName>
+            <mediaDescription>
+                <shortDescription>Non-Stop Dance From KISS</shortDescription>
+            </mediaDescription>
+                        <mediaDescription>
+                <multimedia width="32" height="32" mimeValue="image/png" type="logo_colour_square" url="https://listenapi.planetradio.co.uk/cdn/logos/1-1/32x32/413.png?ver=1780565069"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="112" height="32" mimeValue="image/png" type="logo_colour_rectangle" url="https://listenapi.planetradio.co.uk/cdn/logos/16-9/112x32/413.png?ver=1780565069"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="128" height="128" mimeValue="image/png" type="logo_unrestricted" url="https://listenapi.planetradio.co.uk/cdn/logos/1-1/128x128/413.png?ver=1780565069"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="320" height="240" mimeValue="image/png" type="logo_unrestricted" url="https://listenapi.planetradio.co.uk/cdn/logos/16-9/320x240/413.png?ver=1780565069"/>
+            </mediaDescription>
+            <mediaDescription>
+                <multimedia width="600" height="600" mimeValue="image/jpeg" type="logo_unrestricted" url="https://listenapi.planetradio.co.uk/cdn/logos/1-1/600x600/413.png?ver=1780565069"/>
+            </mediaDescription>
+            <geolocation>
+                <country>GB</country> 
+            </geolocation>
+
+            
+            <bearer id="dab:ce1.c183.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1a0.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c18a.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c182.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1b7.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1b4.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c198.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1a6.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c195.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c18f.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1b8.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c18d.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c185.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c184.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c193.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1c3.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1b6.ddf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c187.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1be.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1ac.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1c2.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1bc.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c1aa.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c19e.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c190.cdf3.0" cost="40"/>
+
+            
+            <bearer id="dab:ce1.c188.cdf3.0" cost="40"/>
+
+            
+            <radiodns fqdn="planetradio.co.uk" serviceIdentifier="ki5"/>
+        </service>
+    </services>
+</serviceInformation>
