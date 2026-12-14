@@ -100,6 +100,10 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
       oneLine?: boolean }) {
   const meter = useRef(new RdsQuality()).current;
   const ps = rows.find((r) => r.kind === 'ps');
+  // ★★ 12-14 each cell's widest width so far (the row stops wobbling) — forgotten on a retune, a new station's own widths
+  const [held, setHeld] = useState<Record<string, number>>({});
+  const heldFreq = ps?.rdsq?.freq;
+  useEffect(() => { setHeld({}); }, [heldFreq]);
   const lit = showMeter && ps?.rdsq ? meter.push(ps.rdsq.freq, ps.rdsq.groups, ps.rdsq.bad, Date.now()) : -1;
   const rt = rows.find((r) => r.k === 'RADIOTEXT')?.v ?? '';
   const rtp = rows.find((r) => r.k === 'RT+ · NOW PLAYING')?.v ?? '';
@@ -116,7 +120,12 @@ export default function AdvRdsReadout({ rows, prog, psRgb, npRgb, rtRgb, keyColo
           const c = isPs ? col(psRgb, valColor) : row.kind === 'np' ? col(npRgb, valColor) : statCol;
           return (
             <React.Fragment key={row.k}>
-              <View style={[s.cell, row.wide && s.wide, !!row.pct && !row.wide && s.pctCell]}>
+              {/* ★★ 12-14 A CELL KEEPS THE WIDEST IT HAS BEEN (Stuart: "signal readout causes the entire line on the tef
+                  screen to wobble"). The row wraps cell after cell, each its value's width; SIGNAL's figures change
+                  length (6.7 → 16.7 dBµV, S9 → S9+10) and every cell after it moved with them. Widths only grow, so a
+                  cell settles at its widest within a moment and nothing after it moves again. */}
+              <View style={[s.cell, row.wide && s.wide, !!row.pct && !row.wide && s.pctCell, !row.wide && held[row.k] ? { minWidth: held[row.k] } : null]}
+                    onLayout={row.wide ? undefined : (e) => { const w = e.nativeEvent.layout.width; setHeld((h) => (w > (h[row.k] ?? 0) + 0.5 ? { ...h, [row.k]: w } : h)); }}>
                 <View style={s.keyRow}>
                   <Text style={[s.key, { color: keyColor, fontFamily: font }]}>{row.k}</Text>
                   {isPs && lit >= 0 && (
