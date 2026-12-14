@@ -326,13 +326,36 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   useEffect(() => { addImage('rx', () => svgRaster('rx', rxSvg(), 22, 22, scale)); setImagesV((x) => x + 1); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── the slower layers: shapes, trails, arcs (items change), rings (the view moves), range (data / prefs) ──
-  const shapes = useMemo(() => shapeFeatures(rest, sel, view.current?.zoom ?? 3), [rest, sel, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const trails = useMemo(() => allTrailFeatures(rest, sel, p.tier.trailPts), [rest, sel, p.tier.trailPts]);
-  const arcs = useMemo(() => arcFeatures(rest, p.rx), [rest, p.rx]);
+  const shapesLast = useRef<{ sig: string; v: ReturnType<typeof shapeFeatures> } | null>(null);
+  const shapes = useMemo(() => {
+    const v = shapeFeatures(rest, sel, view.current?.zoom ?? 3);
+    const sig = fcSig(v.fills, 1e-6) + '|' + fcSig(v.lines, 1e-6) + '|' + fcSig(v.points, 1e-6);
+    const last = shapesLast.current;
+    if (last && last.sig === sig) return last.v;
+    shapesLast.current = { sig, v };
+    return v;
+  }, [rest, sel, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // ★★ 12-14 kept when unchanged, like the shapes (see the night's note): rebuilt per data batch, sent only on a change
+  const keepSame = <T extends { features: any[] },>(ref: { current: { sig: string; v: T } | null }, v: T): T => {
+    const sig = fcSig(v, 1e-6), last = ref.current;
+    if (last && last.sig === sig) return last.v;
+    ref.current = { sig, v }; return v;
+  };
+  const trailsLast = useRef<{ sig: string; v: any } | null>(null), arcsLast = useRef<{ sig: string; v: any } | null>(null);
+  const trails = useMemo(() => keepSame(trailsLast, allTrailFeatures(rest, sel, p.tier.trailPts) as any), [rest, sel, p.tier.trailPts]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const rxFc = useMemo(() => rxFeature(p.rx), [p.rx?.lat, p.rx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const selTrailFc = useMemo(() => selTrailFeature(selTrail), [selTrail]);
+  const arcs = useMemo(() => keepSame(arcsLast, arcFeatures(rest, p.rx) as any), [rest, p.rx]);   // eslint-disable-line react-hooks/exhaustive-deps
   const rings = useMemo(() => (prefs.rings ? ringFeatures(p.rx, view.current) : { lines: EMPTY_FC, labels: EMPTY_FC }), [prefs.rings, p.rx, viewTick]);   // eslint-disable-line react-hooks/exhaustive-deps
   const range = useMemo(() => (prefs.range ? rangeFeatures(p.rx, rangeData, prefs.rangeAll, liveRange.current) : EMPTY_FC), [prefs.range, prefs.rangeAll, p.rx, rangeData, liveV]);
   const [night, setNight] = useState(() => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }) as GeoJSON.Feature);
   useEffect(() => { const t = setInterval(() => setNight({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [nightRing(new Date())] } }), 60_000); return () => clearInterval(t); }, []);
+  /* ★★★ 12-14 THE NIGHT AND THE SHAPES ARE SENT ONLY WHEN THEY CHANGE (Stuart's Mac: VibeSDR alone at 9 W zooming in). The
+   *  night's whole-world polygon was a NEW object on every render — every build (5 a second zoomed in), every card tick —
+   *  so MapLibre was handed it again, stringified, re-cut into tiles and redrawn each time; it changes once a minute. The
+   *  sea areas / tracks / range rings (shapes) were rebuilt for every data batch and every settled move: now the previous
+   *  object is kept when the drawing is the same (fcSig). */
+  const nightFc = useMemo(() => ({ type: 'FeatureCollection', features: [night] }) as GeoJSON.FeatureCollection, [night]);
   const acTrailFc = useMemo(() => {
     if (!acTr || !sel) return null;
     const s = [...store.current.values()].find((x) => x.key === sel);
@@ -603,7 +626,6 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   };
 
   if (!style) return <View style={StyleSheet.absoluteFill} />;
-  const nightFc = { type: 'FeatureCollection', features: [night] } as GeoJSON.FeatureCollection;
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { size.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height }; if (view.current) { view.current.w = size.current.w; view.current.h = size.current.h; } }}>
       <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={style} attribution={false} logo={false} compass={false}
@@ -654,7 +676,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
           <Layer id="nm-alltrails-case" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#000', 'line-opacity': 0.55, 'line-width': ['case', ['==', ['get', 's'], 1], 6.5, 4] }} />
           <Layer id="nm-alltrails" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'c'], 'line-width': ['case', ['==', ['get', 's'], 1], 4.5, 2] }} />
         </GeoJSONSource>
-        <GeoJSONSource id="nm-seltrail" data={selTrailFeature(selTrail)}>
+        <GeoJSONSource id="nm-seltrail" data={selTrailFc}>
           <Layer id="nm-seltrail" type="line" paint={{ 'line-color': '#ffd34d', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [3, 2] }} />
         </GeoJSONSource>
         <GeoJSONSource id="nm-actrail" data={acTrailFc?.fc ?? EMPTY_FC} lineMetrics>
@@ -695,7 +717,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
             layout={{ 'text-field': ['get', 'lb'], 'text-font': FONT_B, 'text-size': 10.5, 'text-anchor': ['get', 'la'] as any, 'text-offset': ['array', 'number', 2, ['get', 'lo']] as any, 'text-allow-overlap': true, 'text-ignore-placement': true }}
             paint={{ 'text-color': '#e8eef5', 'text-halo-color': '#000', 'text-halo-width': 1.4 }} />
         </GeoJSONSource>
-        <GeoJSONSource id="nm-rx" data={rxFeature(p.rx)}>
+        <GeoJSONSource id="nm-rx" data={rxFc}>
           <Layer id="nm-rx" type="symbol" layout={{ 'icon-image': 'rx', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true }} />
         </GeoJSONSource>
       </MLMap>
