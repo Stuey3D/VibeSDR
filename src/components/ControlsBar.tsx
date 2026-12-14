@@ -2131,9 +2131,12 @@ const COG_CENTER = Skia.Path.MakeFromSVGString('M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6
 //   §5 flare (and, on silver/black, the controls-colour glow and the engraving's shadow).
 const COG_STROKES:   IconStroke[] = [{ path: COG_GEAR, width: 1.7 }, { path: COG_CENTER, width: 1.7 }];
 const AUDIO_STROKES: IconStroke[] = [{ path: SPEAKER_BODY, fill: true }, { path: SPEAKER_W1 }, { path: SPEAKER_W2 }];
+/* ★★ 12-14 MUTED IS RED, on every faceplate (Stuart, the blue VFD skin: "sometimes it is quite hard to spot that its
+ *  muted"). The legend colour of the skin made the muted speaker read like any other key; red is the warning. */
+const MUTE_RED = '#ff3b30';
 const AUDIO_MUTED_STROKES: IconStroke[] = [
-  { path: MUTE_BODY, fill: true }, { path: MUTE_W1, width: 1.2 }, { path: MUTE_W2, width: 1.2 },
-  { path: MUTE_RING, width: 1.5 }, { path: MUTE_SLASH, width: 1.5 },
+  { path: MUTE_BODY, fill: true, color: MUTE_RED }, { path: MUTE_W1, width: 1.2, color: MUTE_RED }, { path: MUTE_W2, width: 1.2, color: MUTE_RED },
+  { path: MUTE_RING, width: 1.5, color: MUTE_RED }, { path: MUTE_SLASH, width: 1.5, color: MUTE_RED },
 ];
 const CHAT_STROKES:  IconStroke[] = [{ path: CHAT_PATH }];
 const SHRINK_STROKES: IconStroke[] = [{ path: SHRINK_PATH }];
