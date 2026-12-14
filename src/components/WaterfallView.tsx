@@ -2933,6 +2933,11 @@ function WaterfallView({
   //     the needle on the row above them (tunedStation.ts vfoLabelLayout). Laid out with the labels off too (the box).
   const needleReadoutOn = showNeedleReadout ?? showCenterMarker;   // ★★★ 103-2 (see the prop)
   const needleReadout = needle && needleReadoutOn ? (needleLabel || listenLabel(tuneHz)) : null;
+  /* ★★★ 12-14 THE LAYOUT HANGS ON A YES/NO, NOT ON THE NEEDLE (Stuart, the Air's RX888 at full span, AUTO on: waterfall
+   *  freezing, GPU 0 % ↔ 50–60 %, JS thread 100 %). `needle` is rebuilt on EVERY frame of a passband glide (drawLow/High
+   *  → ~10 frames each time AUTO moves an edge), and it was a dependency here — so every glide frame laid out every label
+   *  in view (thousands at 0–32 MHz). The layout only asks whether the needle is on screen. */
+  const needleOnScreen = !!needle && needle.nX >= 0 && needle.nX <= width;
   const knownPlan = useMemo(() => {
     if (!(bwHz > 0) || !(width > 0)) return null;
     if (dabWideNow ? !labelList || !labelList.length : false) return null;
@@ -2951,10 +2956,10 @@ function WaterfallView({
       ? tunedPick(tunedStation.rows, tuneHz, utcMinutes(), { settled: true, vtsShowing: false, passband: tunedStation.passband, shown })
       : { label: null, highlight: -1 };
     const plan = vfoLabelLayout(labelList ?? [], visStart, bwHz, width, measure, tuneHz, blocked, needleReadout, pickFor, 4, undefined, labelMaxFor(width));   // ★★ b101 more where there is room
-    const box = needle && needle.nX >= 0 && needle.nX <= width ? plan.box : null;
+    const box = needleOnScreen ? plan.box : null;
     return { placed: plan.placed.length ? plan.placed : null, liveRow: box ? box.row + box.lines.length - 1 : 0, merged: !!box,
              vfo: box, pick: plan.pick };
-  }, [labelList, visStart, bwHz, width, tuneHz, knownCX, dabWideNow, dcSpikeX, needleReadout, tunedStation, needle]);
+  }, [labelList, visStart, bwHz, width, tuneHz, knownCX, dabWideNow, dcSpikeX, needleReadout, tunedStation, needleOnScreen]);
   const knownPlaced = knownPlan ? knownPlan.placed : null;
   const liveRow = knownPlan ? knownPlan.liveRow : 0;
   const vfoBox = knownPlan ? knownPlan.vfo : null;

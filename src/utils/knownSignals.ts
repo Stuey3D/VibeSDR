@@ -878,6 +878,9 @@ export function labelLayout(list: readonly KnownSignal[], lo: number, span: numb
     return o ? { ...p, sig: o, lines: p.lines ?? [p.sig.label] } : p;
   });
 }
+/** slot()'s sort key: distance (px, rounded to 1/1024 px — far finer than a pixel) × this + the candidate's index. A slot
+ *  has 2 per box on its row plus 2 per placed label (< 2^12), and distances stay well under 2^29 px, so key < 2^53. */
+const SLOT_KEY_SCALE = 4096;
 function labelLayoutPass(list: readonly KnownSignal[], lo: number, span: number, width: number,
                          measure: (label: string) => number, dialHz: number,
                          blocked: readonly BlockedBox[], rows: number, gap: number, max: number): PlacedLabel[] {
@@ -902,8 +905,16 @@ function labelLayoutPass(list: readonly KnownSignal[], lo: number, span: number,
     const cands: number[] = [];
     for (const [a, b] of taken[r]) cands.push(a - gap - w, b + gap);
     for (const p of out) if (p.row < r) cands.push(p.x - LINE - 0.5 - w, p.x + LINE + 0.5);
-    cands.sort((u, v) => Math.abs(u - c) - Math.abs(v - c));
-    for (const lx of cands) if (ok(lx)) return lx;
+    /* ★★★ 12-14 NO JS COMPARATOR HERE (Stuart: the app at full span on the Air's RX888 — JS thread 100 %, 72 % of it in
+     *  Array.prototype.sort called from THIS line). slot() runs for every row of every shortened form of every label that
+     *  does not fit — thousands of stations at 0–32 MHz — and Hermes (no JIT) pays a JS call per comparison; a browser's
+     *  JIT hid it. Same order as the stable sort by |lx − c|: each key is the distance scaled, plus the index, sorted by
+     *  the typed array's native numeric sort (ties keep their original order, as the stable sort did). */
+    const n = cands.length;
+    const key = new Float64Array(n);
+    for (let i = 0; i < n; i++) key[i] = Math.round(Math.abs(cands[i] - c) * 1024) * SLOT_KEY_SCALE + i;
+    key.sort();
+    for (let i = 0; i < n; i++) { const lx = cands[key[i] % SLOT_KEY_SCALE]; if (ok(lx)) return lx; }
     return NaN;
   };
   const tryRows = (sig: KnownSignal, x: number, text: string, w: number): boolean => {
