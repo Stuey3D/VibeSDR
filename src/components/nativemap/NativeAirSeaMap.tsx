@@ -296,7 +296,8 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
    *  p.items and built at once — so the rule did nothing and the aircraft stepped at random moments. Now new data only
    *  marks the map stale; the clock below draws it with everything else (≤1 s zoomed out, the tier's rate zoomed in). A
    *  pick, the first data and the beacons' feed still draw at once. */
-  useEffect(() => { if (lastBuildAt.current === 0) build(); }, [build, p.items]);   // the first data at once; then the clock
+  const itemsAt = useRef(0);   // ★ when the data last changed (the clock's "something new to draw")
+  useEffect(() => { itemsAt.current = Date.now(); if (lastBuildAt.current === 0) build(); }, [build, p.items]);   // the first data at once; then the clock
   useEffect(() => { build(); }, [build, sel, p.ndb]);
   useEffect(() => {
     /* ★★★ 12-14 THE RATE FOLLOWS THE ZOOM (Stuart's Mac, after the send-only-changes pass: "still peaking up but not as
@@ -316,6 +317,15 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
        *  with the pan and the zoom; the move's end builds at once (onRegion done). 400 ms of quiet = still moving. */
       if (movingAt.current && Date.now() - movingAt.current < 400) return;
       if ((view.current?.zoom ?? 3) < 8 && Date.now() - lastBuildAt.current < 950) return;
+      /* ★★ 12-14 NOTHING NEW AND NOTHING THAT COULD BE SEEN TO MOVE = NO BUILD (Stuart, world view: VibeSDR "bouncing between
+       *  22-70%"). Zoomed out, a 600 kt airliner crosses one point in many seconds — the once-a-second build redrew the same
+       *  picture. With no new data since the last build, wait the time 600 kt takes to cross a point here (1–10 s); new
+       *  data still draws within the second. */
+      const v = view.current;
+      if (v && v.zoom < 8 && itemsAt.current <= lastBuildAt.current) {
+        const mPerPt = 40075016.686 * Math.cos((v.lat || 0) * Math.PI / 180) / (512 * Math.pow(2, v.zoom));
+        if (Date.now() - lastBuildAt.current < Math.min(10000, Math.max(950, (mPerPt / 309) * 1000))) return;
+      }
       build();
     }, Math.round(1000 / Math.max(1, p.tier.hz)));
     return () => clearInterval(t);
