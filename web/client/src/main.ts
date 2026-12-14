@@ -12300,7 +12300,7 @@ function avUiOn() {
   setTimeout(syncOnlyMode, 0);   // ★★ V12 the only mode: no EXIT, the note (once its view is drawn)
   syncAudioQuiet();
   closePanels();
-  asOpen({ by: 'mode', tab: 'messages', sort: 'latest' });   // ★★ beta96 the AIR & SEA map, the DATALINK live
+  asOpen({ by: 'mode', tab: 'aircraft', sort: 'latest' });   // ★★ beta96 the AIR & SEA map, the DATALINK live
 }
 function avUiOff() {
   avOn = false;
@@ -12328,7 +12328,7 @@ function avRender() { asRender(); }
  *  that source first. CLOSE MAP goes back; nothing is tuned. */
 function avMapOpen(focus: AvFocus) {
   // ★★ beta96 the AIR & SEA map: HFDL's MAP on its messages (HFDL live while open from the box), the others on AIRCRAFT
-  asOpen(focus === 'hfdl' ? { box: 'hfdl', tab: 'messages', sort: 'latest' } : { box: '', tab: focus === 'datalink' ? 'messages' : 'aircraft' });
+  asOpen(focus === 'hfdl' ? { box: 'hfdl', tab: 'aircraft', sort: 'latest' } : { box: '', tab: 'aircraft', sort: focus === 'datalink' ? 'latest' : undefined });
 }
 /* ★★★ V12 beta96 THE AIR & SEA MAP (docs/v12/ONE-MAP.md, src/services/liveMaps.ts) — ONE view for everything aviation and
  *  maritime this server holds: the aviation map (aircraft.json — ADS-B, ACARS, VDL2, HFDL, ADS-C, the ground stations,

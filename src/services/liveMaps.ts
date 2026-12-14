@@ -91,8 +91,8 @@ export interface LiveOf {
 }
 const LIVE: Record<Exclude<LiveMode, ''>, LiveOf> = {
   adsb:     { map: 'airsea', layers: ['adsb'], tab: 'aircraft', sort: 'nearest', screen: true, name: 'ADS-B', detail: 'ADS-B 1090 MHz' },
-  datalink: { map: 'airsea', layers: ['vdl2', 'acars', 'adsc'], tab: 'messages', sort: 'latest', screen: true, name: 'DATALINK', detail: 'DATALINK' },
-  hfdl:     { map: 'airsea', layers: ['hfdl', 'hfdlst'], tab: 'messages', sort: 'latest', screen: false, name: 'HFDL', detail: 'HFDL' },
+  datalink: { map: 'airsea', layers: ['vdl2', 'acars', 'adsc'], tab: 'aircraft', sort: 'latest', screen: true, name: 'DATALINK', detail: 'DATALINK' },
+  hfdl:     { map: 'airsea', layers: ['hfdl', 'hfdlst'], tab: 'aircraft', sort: 'latest', screen: false, name: 'HFDL', detail: 'HFDL' },
   ndb:      { map: 'airsea', layers: ['ndb'], tab: 'navaids', sort: 'nearest', screen: true, name: 'NDB', detail: 'NDB' },
   vormap:   { map: 'airsea', layers: ['vor'], tab: 'navaids', sort: 'nearest', screen: true, name: 'VOR MAP', detail: 'VOR / ILS' },
   ais:      { map: 'airsea', layers: ['ships'], tab: 'ships', sort: 'nearest', screen: true, name: 'AIS', detail: 'AIS 161.975 + 162.025 MHz' },
@@ -221,7 +221,7 @@ export type LiveOpener = 'adsb' | 'datalink' | 'hfdl' | 'aviation' | 'ais' | 'sh
 export function openerOf(o: LiveOpener): { map: LiveMapId; tab: LiveTab; sort: AircraftSort } {
   switch (o) {
     case 'adsb': case 'aviation': return { map: 'airsea', tab: 'aircraft', sort: 'nearest' };
-    case 'datalink': case 'hfdl': return { map: 'airsea', tab: 'messages', sort: 'latest' };
+    case 'datalink': case 'hfdl': return { map: 'airsea', tab: 'aircraft', sort: 'latest' };
     case 'ais': case 'shipping': case 'dsc': return { map: 'airsea', tab: 'ships', sort: 'nearest' };
     case 'navtex': return { map: 'airsea', tab: 'navtex', sort: 'nearest' };
     case 'ndb': case 'vormap': return { map: 'airsea', tab: 'navaids', sort: 'nearest' };

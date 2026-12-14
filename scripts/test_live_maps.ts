@@ -17,7 +17,8 @@ const yes = (what: string, c: boolean) => eq(what, c, true);
 
 console.log('§1 the live layer from the mode');
 eq('ADS-B → air/sea, ADS-B, AIRCRAFT, NEAREST', [liveOf('adsb').map, liveOf('adsb').layers, liveOf('adsb').tab, liveOf('adsb').sort], ['airsea', ['adsb'], 'aircraft', 'nearest']);
-eq('DATALINK → MESSAGES, LATEST', [liveOf('datalink').tab, liveOf('datalink').sort], ['messages', 'latest']);
+eq('DATALINK → AIRCRAFT, LATEST (12-14: the one aircraft list, not MESSAGES)', [liveOf('datalink').tab, liveOf('datalink').sort], ['aircraft', 'latest']);
+eq('HFDL → AIRCRAFT, LATEST', [liveOf('hfdl').tab, liveOf('hfdl').sort], ['aircraft', 'latest']);
 eq('AIS → SHIPS', [liveOf('ais').layers, liveOf('ais').tab], [['ships'], 'ships']);
 eq('sondes sit on the air/sea map (Stuart 11-26)', liveOf('sondes').map, 'airsea');
 eq('APRS and the mesh on the amateur map', [liveOf('aprs').map, liveOf('ism').map, liveOf('ism').layers], ['amateur', 'amateur', ['mesh']]);
@@ -82,7 +83,7 @@ eq('amateur: spots', liveProfile('amateur', ['spots'], all), 'spots');
 console.log('§5 tabs');
 const tabs = liveTabs('airsea', { aircraft: 10, ships: 4, messages: 0 }, liveOf('adsb'));
 eq('tabs with rows + the live one, in order', tabs, ['aircraft', 'ships']);
-eq('DATALINK: MESSAGES drawn though empty (live)', liveTabs('airsea', { aircraft: 3 }, liveOf('datalink')), ['aircraft', 'messages']);
+eq('DATALINK: AIRCRAFT drawn though empty (live)', liveTabs('airsea', { ships: 3 }, liveOf('datalink')), ['aircraft', 'ships']);
 eq('opened on a tab: it is drawn', liveTabs('airsea', {}, liveOf(''), 'navtex'), ['navtex']);
 eq('nothing picked: the live tab', liveTabPick(['aircraft', 'ships'], null, liveOf('ais')), 'ships');
 eq('a mode change moves to the new live tab', liveTabPick(['aircraft', 'ships'], null, liveOf('adsb')), 'aircraft');
@@ -90,7 +91,7 @@ eq('…unless the viewer picked one', liveTabPick(['aircraft', 'ships'], 'ships'
 eq('a picked tab that vanished: the live one', liveTabPick(['aircraft'], 'ships', liveOf('adsb')), 'aircraft');
 eq('no live mode: the tab opened on', liveTabPick(['aircraft', 'ships'], null, liveOf(''), 'ships'), 'ships');
 eq('openers keep their words', [openerOf('adsb'), openerOf('datalink').tab, openerOf('navtex').tab, openerOf('aprs').map, openerOf('mesh').tab],
-   [{ map: 'airsea', tab: 'aircraft', sort: 'nearest' }, 'messages', 'navtex', 'amateur', 'mesh']);
+   [{ map: 'airsea', tab: 'aircraft', sort: 'nearest' }, 'aircraft', 'navtex', 'amateur', 'mesh']);
 
 console.log('§6 the AIRCRAFT list order');
 const rows = [

@@ -339,6 +339,30 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     return acTrail(acTr, s ? acWhere(s, Date.now(), false) : null);
   }, [acTr, sel, frame]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* ★★★ 12-14 A TAP ON AN AIRCRAFT OVER A NAVTEX AREA PICKS THE AIRCRAFT (Stuart: "clicking on an aircraft over a navtex
+   *  shipping area selects the shipping area more often than the aircraft"). The items' source sits above the aircraft's,
+   *  so its press fired first and a sea area's polygon under the aircraft won. Now a point item hit wins as before; if
+   *  only AREAS were hit, an aircraft within a finger's reach of the tap (±16 pt) is taken instead. */
+  const pressItems = (ev: { features?: GeoJSON.Feature[]; point?: [number, number] }) => {
+    const fs = ev.features ?? [];
+    const pt = fs.find((f) => f.geometry?.type === 'Point' && typeof (f.properties as any)?.k === 'string');
+    const keyOf = (f?: GeoJSON.Feature) => { const k = (f?.properties as any)?.k; return typeof k === 'string' ? k : null; };
+    if (pt) { choose(keyOf(pt)); return; }
+    const area = keyOf(fs[0]), m = mapRef.current, at = ev.point;
+    if (!m || !at) { if (area) choose(area); return; }
+    const R = 16;
+    m.queryRenderedFeatures([[at[0] - R, at[1] - R], [at[0] + R, at[1] + R]], { layers: ['nm-ac'] })
+      .then((hits) => {
+        let best: string | null = null, bd = Infinity;
+        for (const h of hits) {
+          const k = keyOf(h); if (!k || h.geometry?.type !== 'Point') continue;
+          const c = (h.geometry as GeoJSON.Point).coordinates, ll = ev as any;
+          const d = ll.lngLat ? (c[0] - ll.lngLat[0]) ** 2 + (c[1] - ll.lngLat[1]) ** 2 : 0;
+          if (d < bd) { bd = d; best = k; }
+        }
+        choose(best ?? area);
+      }, () => { if (area) choose(area); });
+  };
   // ── THE AIRCRAFT'S CARD: adsblayer's popup, anchored to the aircraft (AcPopup) — the WebView's, not MapChrome's slot ──
   const [acCard, setAcCard] = useState<AcCardModel | null>(null);
   const [popAt, setPopAt] = useState<{ x: number; y: number } | null>(null);
@@ -663,7 +687,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
         </GeoJSONSource>
         {/* ★ ABOVE the aircraft, as on the WebView (the tracklayer's markers sit over the map's canvas), and the receiver's
             house over them all */}
-        <GeoJSONSource id="nm-items" data={frame?.it ?? EMPTY_FC} onPress={(e) => { e.stopPropagation(); const k = (e.nativeEvent.features?.[0]?.properties as any)?.k; if (typeof k === 'string') choose(k); }}>
+        <GeoJSONSource id="nm-items" data={frame?.it ?? EMPTY_FC} onPress={(e) => { e.stopPropagation(); pressItems(e.nativeEvent); }}>
           <Layer id="nm-items" type="symbol" filter={['has', 'img']}
             layout={{ 'icon-image': ['get', 'img'], 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'rk'] }}
             paint={{ 'icon-opacity': ['get', 'op'] }} />
