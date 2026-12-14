@@ -38,7 +38,7 @@ import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit
          noticeHide, noticeHidden, type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
 import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, AIR_SEA_ASK, tuneOffered, type AirSeaTuneRow } from '../services/airSeaTune';
 import type { TrackRow } from '../services/tracks';
-import { rowsCount } from '../services/listSections';
+import { rowsCount, inOrder } from '../services/listSections';
 import type { SnrMode } from '../utils/snrColour';
 import type { MapWfModel } from '../utils/mapWfModel';
 import type { ModeIconName } from '../utils/modeIcons';
@@ -157,6 +157,9 @@ export interface ListIn {
   rows: TrackRow[];
   /** the ADS-B / NDB bodies' rows (AdsbLiveList / NdbLiveList), drawn first */
   extraRows?: React.ReactNode[];
+  /** ★★★ 12-14 ONE LIST (the AIR & SEA map's AIRCRAFT with ADS-B live): the keys in the order to draw — the bodies' rows
+   *  (their React keys, adsb:<hex>) and `rows` interleaved; anything not named follows in its own order */
+  order?: string[];
   extraCount?: number;
   empty: string;
   status?: string;
@@ -1012,9 +1015,14 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
    *  off page 1 (listPages.ts). A page change redraws at once (pgTick); the pager's idle clock runs on the list's use. */
   const pagerRef = useRef<ListPager<PageItem>>(new ListPager<PageItem>()); const pager = pagerRef.current;
   const [pgTick, setPgTick] = useState(0);
-  const allKeys = useMemo(() => [...extra.map((n, i) => String((n as React.ReactElement | null)?.key ?? `x:${i}`)), ...L.rows.map((r) => r.key)],
-                          [extra, L.rows]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const itemOf = (i: number): PageItem => (i < extra.length ? { node: extra[i] } : { row: L.rows[i - extra.length] });
+  /* ★★★ 12-14 with `order` the bodies' rows and the rows are ONE sequence (interleaved); without it the bodies' come first */
+  const seq = useMemo((): Array<{ key: string; item: PageItem }> => {
+    const all = [...extra.map((n, i) => ({ key: String((n as React.ReactElement | null)?.key ?? `x:${i}`), item: { node: n } as PageItem })),
+                 ...L.rows.map((r) => ({ key: r.key, item: { row: r } as PageItem }))];
+    return inOrder(all, L.order);
+  }, [extra, L.rows, L.order]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const allKeys = useMemo(() => seq.map((x) => x.key), [seq]);
+  const itemOf = (i: number): PageItem => seq[i]?.item ?? {};
   pager.context(L.ctx ?? `${L.tab ?? ''}|${L.filter ?? ''}`);
   const pv = pager.view(allKeys, Date.now(), itemOf, !!L.beyond);
   void pgTick;

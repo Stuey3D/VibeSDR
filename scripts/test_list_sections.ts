@@ -3,7 +3,7 @@
  * words: a heading only where the list mixes layers, an empty layer's words under it, never counted.
  * Run: npx --no-install tsx scripts/test_list_sections.ts
  */
-import { SEC_WORDS, secRow, secList, rowsCount } from '../src/services/listSections.ts';
+import { SEC_WORDS, secRow, secList, rowsCount, inOrder } from '../src/services/listSections.ts';
 import { readFileSync } from 'node:fs';
 let fails = 0, passes = 0;
 const ok = (what: string, cond: boolean, got?: unknown) => { if (cond) { passes++; console.log(`  ok   ${what}`); } else { fails++; console.error(`  FAIL ${what} ${JSON.stringify(got)}`); } };
@@ -22,5 +22,11 @@ for (const k of ['shipsNow', 'shipsStore', 'ships', 'dsc', 'coast', 'coastShips'
 const chrome = readFileSync('src/components/MapChrome.tsx', 'utf8');
 ok('MapChrome draws a sec row as a header, not a pressable', /r\.row\?\.sec \? <SecLine/.test(chrome) && /accessibilityRole="header"/.test(chrome));
 ok('…and never counts it in the total', /rowsCount\(L\.rows\)/.test(chrome));
+const ks = (a: Array<{ key: string }>) => a.map((x) => x.key).join();
+ok('inOrder: live rows interleaved with the rest', ks(inOrder([{ key: 'adsb:1' }, { key: 'adsb:2' }, { key: 'a:x' }, { key: 'a:y' }], ['a:x', 'adsb:2', 'a:y', 'adsb:1'])) === 'a:x,adsb:2,a:y,adsb:1');
+ok('…anything not named follows, nothing dropped', ks(inOrder([{ key: 'a' }, { key: 'b' }, { key: 'c' }], ['c'])) === 'c,a,b');
+ok('…no order: as given', ks(inOrder([{ key: 'b' }, { key: 'a' }], undefined)) === 'b,a');
+const scr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
+ok('the app offers NEAREST | LATEST with ADS-B live (no stale "web\'s rule")', /sort: tab === 'aircraft' \? asSort : null/.test(scr) && !/!adsbLiveHere \? asSort/.test(scr));
 console.log(`\ntest_list_sections: ${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);

@@ -21,7 +21,7 @@ import { hellStatusText } from '../services/feldHell';   // ★ V12 FELD HELL
 import { hfdlStatusText, parseAvReport, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
 import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, avNowRule, sharedSanitise, type AvLayers, type SharedAircraft } from '../services/aviationMap';
 // ★★★ V12 beta96 THE TWO LIVE MAPS (docs/v12/ONE-MAP.md) — the AIR & SEA map's rules (the web's too)
-import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
+import { chipHex, isMilitaryHex, emergencyBadge } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass, shownOfWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
@@ -14608,6 +14608,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     }), asSort);
     // ★★★ 11-30 (Stuart: "aircraft still limited to 300") EVERY aircraft is a row — the LIST draws a page of 100 (listPages.ts)
     const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
+    /* ★★★ 12-14 ONE LIST with ADS-B live too (Stuart 16:53, the web's asRender): this radio's live aircraft (AdsbLiveList's
+     *  rows, drawn by React Native so a pad reaches them — keyed adsb:<hex>) and every other source's, sorted TOGETHER,
+     *  NEAREST | LATEST. The drawer draws them in this order (ListIn.order). */
+    const acOrder = adsbLiveHere && on('adsb') ? aircraftOrder([
+      ...adsbListS.map((a) => ({ key: `adsb:${a.icao}`, mil: !!a.mil || isMilitaryHex(a.icao, a.flight), em: !!emergencyBadge(a.squawk, a.emergency),
+                                 nm: a.distKm != null && Number.isFinite(a.distKm) ? a.distKm / 1.852 : null, age: a.seen ?? 0 })),
+      ...order], asSort).map((x) => x.key) : undefined;
     const shipRows = (on('ships') || on('dsc') || on('dscst')) ? (ship.shipRows ?? []) : [];
     const navRows = ship.navRows ?? [];
     const vorRows = vmLive ? vmTrk.rows.map((r) => ({ ...r, key: `vor:${r.key}` })) : vmMem && on('vor') ? storedVorRows(vmStoredS, nowStored, trkRx) : [];
@@ -14703,7 +14710,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabN[t] ?? 0 })),
       tab, onTab: (t: string) => { setAsPicked(t as LiveTab); },
-      sort: tab === 'aircraft' && !adsbLiveHere ? asSort : null,   // ★ ADS-B live: its list keeps its own order (the web's rule)
+      sort: tab === 'aircraft' ? asSort : null,   // ★★★ 12-14 ADS-B live too: one list, NEAREST | LATEST (the web's)
+      order: tab === 'aircraft' ? acOrder : undefined,
       onSort: (v: string) => { const n: AircraftSort = v === 'latest' ? 'latest' : 'nearest'; setAsSort(n); AsyncStorage.setItem('lsv_airsea_sort', n).catch(() => {}); },
       filter: tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', onFilterClear: () => setAsMsgKey(''),
       // ★ an aircraft chosen → MESSAGES filtered to it; a message chosen → its aircraft found on the map
@@ -14716,7 +14724,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('ndbh:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, adsbListS, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6

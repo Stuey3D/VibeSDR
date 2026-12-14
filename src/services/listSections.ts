@@ -41,3 +41,13 @@ export function secList(many: boolean, title: string, rows: TrackRow[], empty = 
   if (!many) return rows;
   return rows.length ? [secRow(title), ...rows] : empty ? [secRow(title), secRow(empty, 'note')] : [];
 }
+/** ★★★ 12-14 ONE LIST (MapChrome ListIn.order — the AIR & SEA map's AIRCRAFT with ADS-B live): the entries in the order
+ *  named (the live rows among the rest, the shared sort); anything not named follows in its own order, nothing dropped. */
+export function inOrder<T extends { key: string }>(all: readonly T[], order: readonly string[] | undefined): T[] {
+  if (!order?.length) return all.slice();
+  const by = new Map(all.map((x) => [x.key, x]));
+  const out: T[] = [];
+  for (const k of order) { const x = by.get(k); if (x) { out.push(x); by.delete(k); } }
+  for (const x of all) if (by.has(x.key)) { out.push(x); by.delete(x.key); }
+  return out;
+}
