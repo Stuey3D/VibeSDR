@@ -23,9 +23,9 @@ ok(rankCard({ ...j, ranks: { call: 'G4ABC', psk: { bands: { 'All': { reports: 1 
   const web = require('node:fs').readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8')
     + require('node:fs').readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');   // ★ b100 the gallery's code moved
   const app = require('node:fs').readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
-  // ★★ 12-10 the web page's card became the PSK REPORTER tab (scripts/test-pskr-tab.mjs); the app keeps the card for now
+  // ★★ 12-10 the web page's card became the PSK REPORTER tab (scripts/test-pskr-tab.mjs); ★★ 12-14 the app's too
   ok(!/RANK_KINDS|rankCard/.test(web) && /PSKR_KIND = 'pskr'/.test(web), 'web: the card is replaced by the PSK REPORTER tab');
-  ok(/!\['', 'ft8', 'cw', 'psk'\]\.includes\(kind\)\) \{ setRankC\(null\)/.test(app), 'app: the same kinds');
+  ok(!/rankCard|setRankC/.test(app) && /PSKR_KIND = 'pskr'/.test(app) && /GalleryPskrTab/.test(app), 'app: the card is replaced by the PSK REPORTER tab');
 }
 // ★ beta92: the owner typed the call in mixed case; the directory answers in capitals — the card still shows
 ok(rankCard({ ...j, call: 'g4AbC', ranks: { ...j.ranks, call: 'G4ABC' } }, now)?.title.startsWith('G4ABC · PSK Reporter') === true, 'a mixed-case callsign matches the directory\'s capitals');

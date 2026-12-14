@@ -74,7 +74,7 @@ export function galleryKindsOf(v: unknown): GalleryKinds | null {
   }
   return out;
 }
-/* ★★ 12-10 AMATEUR SPOTS (Stuart 12-10; the web gallery — the app keeps DIGITAL SPOTS until it is ported): the ft8 key, renamed,
+/* ★★ 12-10 AMATEUR SPOTS (Stuart 12-10; the web gallery, the app 12-14 — GalleryAmateurTab): the ft8 key, renamed,
  *  covers EVERY spot summary card — digital spots, the CW / PSK / RTTY skimmers' — and shows them as one live readout + hourly
  *  history instead of rows (gallery.json ?nosum=1 leaves the cards out of every list). With `nosum`, the ft8 key counts the
  *  summary cards of all four kinds ("s"), and the cw / psk keys only what they still list (their text runs: n − s). A server

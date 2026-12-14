@@ -37,10 +37,13 @@ import { galleryTicketQuery, galleryFilterQuery, galleryFilterWords, galleryDele
          galleryDeleteNames, galleryDeleteAll, galleryDeleteAllConfirm, GALLERY_SIGNIN_ENDED } from '../utils/galleryAdmin';
 import TlmCharts from './TlmCharts';   // ★★ beta91 TELEMETRY CHARTS: a FUNcube pass item is shown as its charts
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../utils/tlmCharts';
-import { rankCard } from '../utils/spotRanks';   // ★ V12 beta90 this server's PSK Reporter / WSPR places
+// ★★ 12-14 AMATEUR SPOTS + PSK REPORTER, the web gallery's tabs (beta90's one-line RANK card is replaced by the latter)
+import GalleryAmateurTab, { AM_FIND_PLACEHOLDER, AM_NOTE } from './GalleryAmateurTab';
+import GalleryPskrTab from './GalleryPskrTab';
+import { rowTitle as amRowTitle, type HistRow } from '../utils/amateurSpots';
 import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots,
          GALLERY_RANGES, GALLERY_RANGE_KEY, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter,
-         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, type GalleryKinds }
+         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, galleryLessSums, type GalleryKinds }
   from '../utils/galleryPager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 // ★★ b101 the DX key and the search — the web gallery's rules (src/utils/galleryDx.ts)
@@ -105,15 +108,21 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
   /** ★★ b101 the transmitter's distance, km (vibe_gallery_dx.h; absent = not measured / an older server). */
   dx?: number;
 }
+const PSKR_KIND = 'pskr', AM_KIND = 'ft8';
 const KINDS: { id: string; label: string }[] = [
   { id: '', label: 'ALL' }, { id: 'navtex', label: 'NAVTEX' }, { id: 'rtty', label: 'RTTY' },
   { id: 'wefax', label: 'WEFAX' }, { id: 'sstv', label: 'SSTV' },
   // ★ 'DIGITAL SPOTS' (Stuart 2026-10-28): the ft8 kind holds FT8 cards AND the Band digital-spots summaries (every mode)
-  { id: 'ft8', label: 'DIGITAL SPOTS' },
+  // ★★ 12-14 AMATEUR SPOTS (the web's 12-10 name — it holds CW, PSK and RTTY spots too): on a server that sends the summaries
+  //    as a history ("sum":true) the key opens the live readout + hourly band tables (GalleryAmateurTab), counting the cards
+  { id: 'ft8', label: 'AMATEUR SPOTS' },
   // ★★ V12 2026-10-25: CW — a listener's decoded text (a run) and the skimmer's spots summary cards (vibe_bgdecode.h)
   { id: 'cw', label: 'CW' },
   // ★★ V12 2026-10-26: PSK31/63 — the same, from the server's PSK decoder and skimmer
   { id: 'psk', label: 'PSK' },
+  // ★★ 12-14 PSK REPORTER — this server's places, trends and every band (GalleryPskrTab); drawn only while the server
+  //    reports to PSK Reporter (ranks.json "on"), no count. Replaces beta90's RANK card.
+  { id: PSKR_KIND, label: 'PSK REPORTER' },
   // ★★ V12 2026-10-25: ISM — each band's day as a .txt of readings, and the day's summary card (vibe_ism_gallery.h)
   { id: 'ism', label: 'ISM' },
   // ★★ b98 MESH: the mesh networks' public messages, one list per network per UTC hour (vibe_mesh_gallery.h, MeshLogView)
@@ -205,6 +214,11 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   /** ★★ b101 the whole store's per-kind counts (gallery.json "kinds") — only the keys with items are drawn; null = an older
    *  server (every key, as before). */
   const [kinds, setKinds] = useState<GalleryKinds | null>(null);
+  /* ★★ 12-14 (the web's 12-10) a server that leaves the spot summary cards out of its lists (?nosum=1, its "sum":true)
+   *  shows them as AMATEUR SPOTS' history instead; every list asks nosum=1 (an older server ignores it). */
+  const [sumOk, setSumOk] = useState(false);
+  /** ★★ 12-14 the PSK REPORTER key: only while the server reports to PSK Reporter (ranks.json "on") */
+  const [pskrOn, setPskrOn] = useState(false);
   /* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per
    *  server; the chips ALL RADIOS · each radio by name appear only when the list holds items from 2+ radios. A view. */
   const [radio, setRadio] = useState('');
@@ -320,12 +334,15 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   // ★ read in load's catch without making load depend on it (a dependency would refetch on every page-count change)
   const pagesRef = useRef(1); pagesRef.current = pages;
   const load = useCallback(async () => {
+    if (kind === PSKR_KIND) { setItems([]); setNote(''); return; }   // ★★ 12-14 the tab is not a list (GalleryPskrTab)
     setItems(null); setNote('');
     try {
       // ★★ b101 the view's params go only once its keys were drawn (dxOn / find can only be set from them)
       let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`
-        + galleryViewQuery({ dx: dxOn, dxKm, far, find, strong }, true, true, strong), readAuth, ticketQ), { cache: 'no-store' } as any);
+        + galleryViewQuery({ dx: dxOn, dxKm, far, find, strong }, true, true, strong) + '&nosum=1', readAuth, ticketQ), { cache: 'no-store' } as any);
       let j = await r.json();
+      const sOk = r.ok && j?.sum === true;   // ★★ 12-14 AMATEUR SPOTS' history instead of the summary cards
+      setSumOk(sOk);
       setLiveOk(r.ok && galleryKnowsLive(j));   // ★★ b101 LIVE NOW
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
@@ -346,7 +363,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       if (r.ok && !j?.error) {   // ★★ b101 only the kinds this server has; a pick a clean-up emptied falls back to ALL
         const ks = galleryKindsOf(j?.kinds);
         setKinds(ks);
-        const kk = galleryKindKeep(kind, ks);
+        const kk = galleryKindKeep(kind, ks, sOk);
         if (kk !== kind) { setKind(kk); setPage(1); return; }
       }
       const paged = typeof j?.total === 'number';
@@ -368,7 +385,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
       setNote(j.enabled === false ? 'This server keeps no gallery.'
         : galleryViewFooter(j.total, { dx: dxOn, dxKm, far, find }, galleryDxShown(j), galleryKnowsFind(j),
-                            galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size)));
+                            galleryRangeFooter(sOk ? galleryLessSums(j) : j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size)));
       setRangeShown(j.since ? range : 'all');
     } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
   }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find, strong]);
@@ -379,7 +396,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   /* ★★ b101 LIVE NOW's list: read with page 1, then at most every 45 s while the list shows and the app is in front (backing
    *  off on failures) — never a tight poll (the 11-24 Workers incident). */
   useEffect(() => {
-    if (!visible || !liveOk || page !== 1 || open || liveRow) { if (!liveOk || !visible) setLiveList(null); return; }
+    // ★★ 12-14 not under AMATEUR SPOTS' history or PSK REPORTER (no list to put it on — the web's liveListStop)
+    if (!visible || !liveOk || page !== 1 || open || liveRow || kind === PSKR_KIND || (kind === AM_KIND && sumOk)) { if (!liveOk || !visible) setLiveList(null); return; }
     let alive = true, fails = 0;
     let t: ReturnType<typeof setTimeout> | null = null;
     const read = async () => {
@@ -402,7 +420,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     };
     void read();
     return () => { alive = false; if (t) clearTimeout(t); };
-  }, [visible, liveOk, page, !!open, !!liveRow, b, readAuth, ticketQ]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, liveOk, page, !!open, !!liveRow, b, readAuth, ticketQ, kind, sumOk]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!visible) { setLiveRow(null); setLiveList(null); } }, [visible]);
   useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false);
                                 setDxOn(false); setFar(false); setDxMenu(false); setFind(''); setFindText(''); setStrong(false); } }, [visible]);
@@ -420,10 +438,6 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
    *  pi500") — the web's standing row: on page 1 of ALL / DSC, MAP opens the SHIPPING MAP, DSC first. Only when the gallery
    *  holds a pinned DSC call (dscGalSummary; no dead control). */
   const [dscSum, setDscSum] = useState<string | null>(null);
-  /* ★★ V12 beta90 THIS SERVER'S RANKING (src/utils/spotRanks.ts): a standing card on page 1 of ALL while the owner has
-   *  PSK Reporter reporting on — the places the directory published for this receiver's callsign, source and age named.
-   *  Nothing to press (no dead control); absent when the server has nothing to say. */
-  const [rankC, setRankC] = useState<{ title: string; src: string } | null>(null);
   /* ★★ beta92 THE DIGI MODES MAP ROW (Stuart 11-23: the web's ALL page has "SPOTS · DIGI MODES MAP · 5,000 stations heard ·
    *  FT8 4175 · …" with MAP, the app had none): page 1 of ALL and the spot kinds, the radio filter's pick, the web's words
    *  (digiMapShared.ts digiGalCard). No row where the store has nothing (never a dead MAP key). */
@@ -435,13 +449,30 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       .then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setDigiC(digiGalCard(j)); }).catch(() => {});
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth, radio, !!onDigiMap]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ 12-14 THE PSK REPORTER KEY (the web's pskrKeyCheck): asked with each list the gallery shows — the key only while the
+   *  server reports to PSK Reporter; a tab open on a server that stopped falls back to ALL. */
   useEffect(() => {
-    if (!visible || page !== 1 || !['', 'ft8', 'cw', 'psk'].includes(kind)) { setRankC(null); return; }   // ★ beta92: ALL + the spot kinds (Stuart 11-23)
+    if (!visible) return;
     let live = true;
     fetch(withReadAuth(`${b}/vibeserver/gallery/ranks.json`, readAuth, ticketQ), { cache: 'no-store' } as any)
-      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (live) setRankC(rankCard(j, Date.now() / 1000)); }).catch(() => {});
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+        if (!live) return;
+        const on = !!j && j.on === true;
+        setPskrOn(on);
+        if (!on && kind === PSKR_KIND) { setKind(''); setPage(1); }
+      });
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ 12-14 the two tabs' reads (the overlay's auth) and a history row's card opened as an item (the web's open()) */
+  const getJson = useCallback((path: string) => fetch(withReadAuth(`${b}${path}`, readAuth, ticketQ), { cache: 'no-store' } as any)
+    .then((r) => (r.ok ? r.json() : null)).catch(() => null), [b, readAuth, ticketQ]);
+  const getText = useCallback((f: string) => fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(f)}`, readAuth, ticketQ), { cache: 'no-store' } as any)
+    .then((r) => (r.ok ? r.text() : null)).catch(() => null), [b, readAuth, ticketQ]);
+  const showRef = useRef<(it: GalleryItem) => void>(() => {});
+  const openAmRow = useCallback((r: HistRow) => {
+    showRef.current({ f: r.f!, k: r.k || 'ft8', o: r.o || 'background', t: r.t || r.h, hz: r.hz || 0, m: '', d: '', p: '', r: '',
+                      title: amRowTitle(r), bytes: 0 } as unknown as GalleryItem);
+  }, []);
   useEffect(() => {
     if (!visible || !onShipMap || page !== 1 || (kind !== '' && kind !== 'dsc')) { setDscSum(null); return; }
     let live = true;
@@ -551,6 +582,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       setTextOk(r.ok);
     } catch { setText('Could not reach the server.'); }
   };
+  showRef.current = (it) => { void show(it); };
   // ★ Whether to draw TRANSLATE for the item now open — worked out once its text is here.
   useEffect(() => {
     setTrPlan(null); setTrText(null); setShowTr(false); setTrBusy(false); setTrNote('');
@@ -645,7 +677,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     return () => clearInterval(t);
   }, [selfTicket, visible, b]);
   // ★ A new filter is a new set of rows — what was ticked under the old one is let go.
-  const filterQ = galleryFilterQuery({ kind, radio, range, qfOk, qf, complete, noLoss, view, dxOk, findOk });
+  const filterQ = galleryFilterQuery({ kind, radio, range, qfOk, qf, complete, noLoss, view, dxOk, findOk }) + (sumOk ? '&nosum=1' : '');   // ★★ 12-14 as the list shows
   useEffect(() => { setSel(new Set()); setAdminMsg(''); }, [filterQ]);
   const adminKeyPress = () => {
     if (managing) {   // ★ leaving: a ticket only the gallery took goes with it
@@ -739,6 +771,11 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     });
   };
   const selOn = adminOn && selecting;
+  /* ★★ 12-14 the two tabs that are not a list: AMATEUR SPOTS (on a server that sends the summaries as a history) and PSK
+   *  REPORTER. Neither has the radio, quality, DX or order keys, the clean-up bar or pages (none of them applies); AMATEUR
+   *  SPOTS keeps the time range and the search (they narrow its history). */
+  const amTab = kind === AM_KIND && sumOk, pskTab = kind === PSKR_KIND, tabView = amTab || pskTab;
+  const tabActive = visible && !open && !skyOpen && !liveRow;
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={() => (open ? setOpen(null) : liveRow ? setLiveRow(null) : close())}>
@@ -971,7 +1008,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
           {/* ★ The list stays mounted under an open item (display: none), so BACK lands on the same page and scroll. */}
             <View style={open || skyOpen || liveRow ? { display: 'none' } : { flex: 1 }}>
               {/* ★★★ b101 THE CLEAN-UP BAR — managing only (the server refuses everyone else anyway) */}
-              {adminOn && (
+              {adminOn && !tabView && (
                 <View style={[s.adminBar, { borderColor: pt.ink.border }]} accessibilityRole="toolbar" accessibilityLabel="Gallery clean-up">
                   <View style={s.filters}>
                     <Text style={[s.tag, { alignSelf: 'center', marginRight: 8 }]}>ADMIN</Text>
@@ -1006,8 +1043,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               )}
               <View style={s.filters}>
                 {/* ★★ b101 only the kinds this server has (ALL always; an older server: every key), in the fixed order */}
-                {KINDS.filter((k) => galleryKindShown(k.id, kinds)).map((k) => {
-                  const cnt = galleryKindCount(k.id, kinds);
+                {KINDS.filter((k) => (k.id === PSKR_KIND ? pskrOn : galleryKindShown(k.id, kinds, sumOk))).map((k) => {
+                  const cnt = k.id === PSKR_KIND ? -1 : galleryKindCount(k.id, kinds, sumOk);   // ★★ 12-14 AMATEUR SPOTS counts the summary cards
                   return (
                   <TouchableOpacity key={k.id || 'all'} onPress={() => { setKind(k.id); setPage(1); }}
                                     accessibilityRole="button" accessibilityState={{ selected: kind === k.id }}
@@ -1021,7 +1058,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   );
                 })}
               </View>
-              {!!radios && (
+              {!!radios && !tabView && (
                 <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Filter by radio">
                   {[{ id: '', name: 'ALL RADIOS' } as LogRadio, ...radios].map((r) => (
                     <TouchableOpacity key={r.id || 'allradios'} onPress={() => { setRadio(r.id); setPage(1); }}
@@ -1033,7 +1070,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   ))}
                 </View>
               )}
-              {rangeOk && (
+              {rangeOk && !pskTab && (
                 <View style={s.range} accessibilityRole="toolbar" accessibilityLabel="Show what was kept in the last…">
                   {GALLERY_RANGES.map((x, i) => (
                     <TouchableOpacity key={x.id} onPress={() => pickRange(x.id)}
@@ -1045,17 +1082,17 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   ))}
                 </View>
               )}
-              {(findOk || dxOk || snrOk) && (
+              {!pskTab && (amTab ? findOk : (findOk || dxOk || snrOk)) && (
                 <View style={[s.filters, { alignItems: 'center' }]} accessibilityRole="toolbar" accessibilityLabel="Search the gallery and show distant transmitters">
                   {findOk && (
-                    <TextInput value={findText} onChangeText={setFindText} placeholder={GALLERY_FIND_PLACEHOLDER}
+                    <TextInput value={findText} onChangeText={setFindText} placeholder={amTab ? AM_FIND_PLACEHOLDER : GALLERY_FIND_PLACEHOLDER}
                                placeholderTextColor={pt.ink.textFaint} autoCapitalize="none" autoCorrect={false} returnKeyType="search"
                                clearButtonMode="while-editing" maxLength={80}
                                onSubmitEditing={() => { const f = galleryFindClean(findText); if (f !== find) { setFind(f); setPage(1); } }}
-                               accessibilityLabel="Search the gallery by station, call sign or frequency"
+                               accessibilityLabel={amTab ? 'Search the hourly history by band or mode' : 'Search the gallery by station, call sign or frequency'}
                                style={[s.pwInput, s.findInput, { color: pt.ink.text, borderColor: pt.ink.keyBorder }]} />
                   )}
-                  {dxOk && (
+                  {dxOk && !amTab && (
                     <View style={[s.range, { marginBottom: 6, marginRight: 6 }]}>
                       <TouchableOpacity onPress={() => { setDxOn((v) => !v); if (dxOn) setFar(false); setDxMenu(false); setPage(1); }}
                                         accessibilityRole="button" accessibilityState={{ selected: dxOn }}
@@ -1070,21 +1107,21 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       </TouchableOpacity>
                     </View>
                   )}
-                  {dxOk && dxMenu && GALLERY_DX_STEPS.map((km) => (
+                  {dxOk && !amTab && dxMenu && GALLERY_DX_STEPS.map((km) => (
                     <TouchableOpacity key={km} onPress={() => pickDxKm(km)} accessibilityRole="button" accessibilityState={{ selected: dxKm === km }}
                                       accessibilityLabel={`DX means at least ${galleryDxStepLabel(km)}`}
                                       style={[s.key, dxKm === km && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                       <Text style={[s.keyText, dxKm === km && { color: pt.ink.selected }]}>{galleryDxStepLabel(km)}</Text>
                     </TouchableOpacity>
                   ))}
-                  {dxOk && dxOn && !strong && (
+                  {dxOk && !amTab && dxOn && !strong && (
                     <TouchableOpacity onPress={() => { setFar((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: far }}
                                       accessibilityLabel="The most distant first"
                                       style={[s.key, far && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                       <Text style={[s.keyText, far && { color: pt.ink.selected }]}>{GALLERY_FAR_LABEL}</Text>
                     </TouchableOpacity>
                   )}
-                  {snrOk && (   // ★★ 12-13 NEWEST | STRONGEST (Stuart: "a button to switch between newest and strongest")
+                  {snrOk && !amTab && (   // ★★ 12-13 NEWEST | STRONGEST (the hourly history has no order to change: not drawn there) (Stuart: "a button to switch between newest and strongest")
                     <View style={[s.range, { marginBottom: 6, marginRight: 6 }]} accessibilityRole="radiogroup" accessibilityLabel="Order the gallery">
                       {([[false, GALLERY_NEWEST_LABEL, 'Newest first'], [true, GALLERY_STRONGEST_LABEL, GALLERY_STRONGEST_HINT]] as const).map(([v, label, hint], i) => (
                         <TouchableOpacity key={label} onPress={() => { if (strong !== v) { setStrong(v); setPage(1); } }}
@@ -1097,7 +1134,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   )}
                 </View>
               )}
-              {qfOk && (
+              {qfOk && !tabView && (
                 <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Filter by signal quality">
                   <TouchableOpacity onPress={() => { setComplete((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: complete }}
                                     accessibilityLabel="Only items received to their end (no partial pictures or messages)"
@@ -1126,8 +1163,23 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   </TouchableOpacity>
                 </View>
               )}
-              {qfOk && qHelp && <Text style={[s.dim, { marginTop: 0, marginBottom: 6 }]}>{CAPTURE_HELP}</Text>}
-              {items == null ? <ActivityIndicator style={{ marginTop: 24 }} /> : (
+              {qfOk && qHelp && !tabView && <Text style={[s.dim, { marginTop: 0, marginBottom: 6 }]}>{CAPTURE_HELP}</Text>}
+              {pskTab ? <GalleryPskrTab pt={pt} getJson={getJson} active={tabActive} />
+               : amTab ? (
+                <GalleryAmateurTab pt={pt} getJson={getJson} getText={getText} range={galleryRangeQuery(rangeOk ? range : 'all')} rangeWords={rangeOk ? galleryRangePhrase(range) : ''}
+                                   find={findOk ? find : ''} active={tabActive} onOpen={openAmRow}
+                                   mapRow={digiC && onDigiMap ? (
+                                     <TouchableOpacity onPress={() => onDigiMap('all')} accessibilityRole="button"
+                                                       accessibilityLabel={`${digiC.title}. Show them on the digi modes map`} style={s.row}>
+                                       <Text style={s.freq}>SPOTS</Text>
+                                       <View style={{ flex: 1 }}>
+                                         <Text style={s.name}>{digiC.title}</Text>
+                                         <Text style={s.dim}>{digiC.src}</Text>
+                                       </View>
+                                       <View style={[s.key, s.mapKey]}><Text style={s.keyText}>MAP</Text></View>
+                                     </TouchableOpacity>
+                                   ) : null} />
+              ) : items == null ? <ActivityIndicator style={{ marginTop: 24 }} /> : (
                 <FlatList ref={listRef} data={items} keyExtractor={(it) => it.f} contentContainerStyle={scrollLane}
                   extraData={selOn ? sel : null}
                   ListFooterComponent={pages > 1 ? (
@@ -1152,7 +1204,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <Text style={s.pageLab}>{galleryPageLabel(page, pages)}</Text>
                     </View>
                   ) : null}
-                  ListHeaderComponent={(liveList && liveList.items.length > 0) || (navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || rankC || (digiC && onDigiMap) || skyRow ? (<>
+                  ListHeaderComponent={(liveList && liveList.items.length > 0) || (navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || (digiC && onDigiMap) || skyRow ? (<>
                   {/* ★★ b101 LIVE NOW — first: everything being received right now; WATCH opens it live */}
                   {!!liveList && liveList.items.length > 0 && (<>
                     <Text style={[s.tag, { color: '#FF6B6B', marginTop: 2 }]} accessibilityRole="header">
@@ -1192,15 +1244,6 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       </View>
                       <View style={[s.key, s.mapKey]}><Text style={s.keyText}>MAP</Text></View>
                     </TouchableOpacity>
-                  )}
-                  {!!rankC && (
-                    <View accessible accessibilityLabel={`${rankC.title}. ${rankC.src}`} style={s.row}>
-                      <Text style={s.freq}>RANK</Text>
-                      <View style={{ flex: 1 }}>
-                        <Text style={s.name}>{rankC.title}</Text>
-                        <Text style={s.dim}>{rankC.src}</Text>
-                      </View>
-                    </View>
                   )}
                   {!!dscSum && !!onShipMap && (
                     <TouchableOpacity onPress={() => onShipMap('dsc', '')} accessibilityRole="button"
@@ -1286,7 +1329,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     </TouchableOpacity>
                   )} />
               )}
-              {!!note && <Text style={s.dim}>{note}</Text>}
+              {pskTab ? null : amTab ? <Text style={s.dim}>{AM_NOTE}</Text> : !!note && <Text style={s.dim}>{note}</Text>}
             </View>
         </SafeAreaView>
       </View>
@@ -1325,7 +1368,7 @@ function makeStyles(pt: PopupTokens) {
     pageLab: { color: pt.ink.textDim, fontSize: 12, marginLeft: 'auto', marginBottom: 6 },
     off: { opacity: 0.35 },
     mapKey: { alignSelf: 'center', marginLeft: 8, marginBottom: 0 },
-    kindN: { color: pt.ink.textDim, fontSize: 10, letterSpacing: 0.5 },   // ★★ b101 a kind key's count, small
+    kindN: { color: pt.ink.textDim, fontSize: 11, letterSpacing: 0.5 },   // ★ 12-14 nothing under 11 pt   // ★★ b101 a kind key's count, small
     // ★★★ b101 the clean-up
     adminBar: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4, marginBottom: 8 },
     danger: { borderColor: 'rgba(255,90,90,0.65)' },

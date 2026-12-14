@@ -21,7 +21,11 @@ ok(galleryKindKeep('wefax', ks) === 'wefax' && galleryKindKeep('lrpt', ks) === '
    'a pick emptied by a clean-up falls back to ALL; an older server keeps it');
 
 const app = readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
-ok(/KINDS\.filter\(\(k\) => galleryKindShown\(k\.id, kinds\)\)/.test(app) && /galleryKindKeep\(kind, ks\)/.test(app), 'app: filtered keys, fallback to ALL');
+// ★★ 12-14 the app counts as the web does (AMATEUR SPOTS: the summary cards, on a server that sends "sum":true)
+ok(/galleryKindShown\(k\.id, kinds, sumOk\)/.test(app) && /galleryKindKeep\(kind, ks, sOk\)/.test(app) && /galleryKindCount\(k\.id, kinds, sumOk\)/.test(app),
+   'app: filtered keys (AMATEUR SPOTS counting), fallback to ALL');
+ok(/label: 'AMATEUR SPOTS'/.test(app) && !/label: 'DIGITAL SPOTS'/.test(app) && /'&nosum=1'/.test(app) && /galleryLessSums\(j\)/.test(app),
+   'app: AMATEUR SPOTS (was DIGITAL SPOTS), every list asks nosum=1, the footer without the summary cards');
 const web = readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');
 ok(/galleryKindShown\(id, ks, galSumOk\)/.test(web) && /galleryKindKeep\(galKind, ks, galSumOk\)/.test(web), 'web: filtered keys (AMATEUR SPOTS counting), fallback to ALL');
 ok(/dataset\.label/.test(web), "web: the footer and the clean-up's words read the key's own word, never its count");
