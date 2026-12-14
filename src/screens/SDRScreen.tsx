@@ -400,6 +400,7 @@ import { tunedPassband, TUNED_SETTLE_MS } from '../utils/tunedStation';
 import { languagesNear, countryNear } from '../services/regionLanguages';
 import { getUserLocation, sessionLimitForUrl } from '../services/instancesApi';
 import { distanceKmToGrid, gridToLatLon, gridCentre, latLonToGrid } from '../services/grid';
+import { doorRadioId } from '../services/rxPosition';
 import { receiverPos, serverPosFromLocation, shouldAskPhoneForPlace, type LatLon } from '../services/receiverPlace';
 import { tuneHintLabel } from '../utils/tuneHint';
 import { rttyTonesLabel } from '../utils/rttyTones';   // ★★ b101 RTTY's tone line (0x09)
@@ -1013,6 +1014,11 @@ export default function SDRScreen({ route, navigation }: Props) {
 
   /** The URL the transport must actually use: the radio's, once one is chosen. */
   const connectBase = radioBase ?? baseUrl;
+  /* ★★★ 12-14 THE MAP OPENED WITHOUT A RADIO STILL KNOWS WHERE THE RECEIVER IS (Stuart: "if i enter the map without
+   *  connecting to an sdr the house doesnt appear and no range info … we had this before too" — the web's fix, b96-rangefeed
+   *  viewerLocation, 11-27, never reached the app). On a front door with no radio chosen, connectBase is the DOOR, whose
+   *  /location and /adsb/range are its HTML page; ask the door's main radio instead (rxPosition doorRadioId). */
+  const locBase = radioBase ?? (door && door.radios.length ? radioBaseUrl(baseUrl, doorRadioId(door) || door.radios[0].id) : baseUrl);
   /**
    * ★★★ THE SAVED TUNE BELONGS TO THE RADIO, NOT TO THE SERVER.
    *
@@ -2165,7 +2171,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           //    was hardcoded http:// back when "remote shim" meant a LAN address — a tunnelled
           //    server is https on 443, so it asked http://host:443 and got nothing.
           // ★ With the PIN proof — a PIN-locked server refuses /location without it (audit 2026-10-03).
-          const r = await fetch(withReadAuth(`${connectBase.replace(/\/+$/, '')}/location`,
+          const r = await fetch(withReadAuth(`${locBase.replace(/\/+$/, '')}/location`,
                                              radioAuthRef.current || route.params.authSuffix || ''));
           const j = await r.json();
           // ★★★ A LOCATOR IS A POSITION, AND A POSITION HAS A COUNTRY. Without a country there is
@@ -2210,7 +2216,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     return () => { cancelled = true; setReceiverIso(''); setServerPos(undefined); };
     // ★★ connectBase: re-ask once the RADIO is chosen. On the front door's address /location is the door's page, not
   //    JSON — so every radio behind a door lost its country (RadioDNS logos) and, now, its ITU region.
-  }, [isLocal, isRemoteShim, connectBase]);
+  }, [isLocal, isRemoteShim, connectBase, locBase]);
 
   // The shim learns station names from RDS whenever it runs — serving OR listening —
   // but it has no storage, so something has to write the list down. On a REMOTE shim
@@ -20858,7 +20864,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★ V12 THE ONLY MODE: the map's EXIT becomes CLOSE MAP (the mode carries on) with the note under the title */
         only={shownMap === 'airsea' ? (adsbLiveHere && onlyModeHere === 'adsb' ? onlyModeNote('adsb') : aisViewOpen && onlyModeHere === 'ais' ? onlyModeNote('ais') : airSeaMode === 'sondes' && onlyModeHere === 'sondes' ? onlyModeNote('sondes') : airSeaMode === 'vormap' && onlyModeHere === 'vormap' ? onlyModeNote('vormap') : airSeaMode === 'ndb' && onlyModeHere === 'ndb' ? onlyModeNote('ndb') : undefined) : shownMap && onlyModeHere === shownMap ? onlyModeNote(shownMap) : undefined}
         baseUrl={baseUrl}
-        radioUrl={connectBase}
+        radioUrl={locBase}
         sessionUuid={sessionUuid}
         /* ★★★ b102 (GitHub #77) a VibeServer's High Detail Maps, streamed when this phone has none (MapOverlay detailServer) */
         detailServer={isVibeServer ? baseUrl : null}
