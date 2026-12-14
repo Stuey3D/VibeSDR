@@ -13424,9 +13424,12 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dscCanReach = (hz: number) => canReach(hz) && !dscBandBlocked(hz, blockedModes);
   /* ★★ V12 NCDXF FOLLOW — four times a second: where the followed beacon is (server time), a tune only when the band changes.
    *  Stops on a shared dial (the shared-dial contract — the client has no vote), on leaving the tracker, on a hand tune
-   *  elsewhere, and where the radio reaches none of the five. */
+   *  elsewhere, and where the radio reaches none of the five.
+   *  ★ The 2nd argument = the web's srvSharedDial (tuneMode 'open'): the app's sharedDialKnownRef — the server's own
+   *  config.shared (onSharedDial), else the pre-connect guess (an unlocked radio with more than one listener). So FOLLOW
+   *  never hops a shared dial even before (or without) the dial message saying "shared". */
   const ncdxfFollowMay = (): boolean => activeDecRef.current === 'ncdxf' && !!(client.current as any)?.isVibe
-    && ncdxfFollowAllowed(dialStateRef.current?.mode) && NCDXF_BANDS.some((b) => canReach(b.hz));
+    && ncdxfFollowAllowed(dialStateRef.current?.mode, sharedDialKnownRef.current) && NCDXF_BANDS.some((b) => canReach(b.hz));
   useEffect(() => {
     if (!ncdxfFollow.on) { ncdxfFollowPut.current = 0; return; }
     const tick = () => {

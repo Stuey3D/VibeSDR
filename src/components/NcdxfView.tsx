@@ -40,7 +40,11 @@ export default function NcdxfView({ report, log, bodySize, scrollRef, part }: Nc
           </View>
           {rows.map((r) => (
             <View key={r.call} style={[cs.row, { borderTopColor: tk.divider }]}>
-              <Text style={[cs.call, { color: tk.accent }]} numberOfLines={1}>{r.call}</Text>
+              {/* ★ the beacon's place under its call, muted (the web's <small>) */}
+              <View style={cs.callCol}>
+                <Text style={[cs.callTxt, { color: tk.accent }]} numberOfLines={1}>{r.call}</Text>
+                {!!r.where && <Text style={[cs.where, { color: tk.muted }]} numberOfLines={1}>{r.where}</Text>}
+              </View>
               {r.cells.map((c, k) => (
                 <Text key={k} accessibilityLabel={`${r.call}, ${NCDXF_BANDS[k].label}: ${c.title}`}
                       style={[cs.cell, c.steps ? { backgroundColor: ncdxfStepColour(c.steps), color: '#0b1014' } : { color: tk.muted },
@@ -62,6 +66,9 @@ const makeCs = (_T: DecoderTokens) => StyleSheet.create({
   idle:    { fontFamily: DECODER_FONT, fontSize: 11, padding: 10, textAlign: 'center' },
   row:     { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 1, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'transparent' },
   call:    { flex: 1, fontFamily: DECODER_FONT, fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
+  callCol: { flex: 1, minWidth: 0 },
+  callTxt: { fontFamily: DECODER_FONT, fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
+  where:   { fontFamily: DECODER_FONT, fontSize: 11, letterSpacing: 0 },   // ★ 11 pt: the planned readability floor
   head:    { width: 38, fontFamily: DECODER_FONT, fontSize: 9, fontWeight: '700', letterSpacing: 1, textAlign: 'center' },
   cell:    { width: 38, fontFamily: DECODER_FONT, fontSize: 11, fontWeight: '700', textAlign: 'center', borderRadius: 3,
              overflow: 'hidden', paddingVertical: 1, borderWidth: 0, borderColor: 'transparent', fontVariant: ['tabular-nums'] },
