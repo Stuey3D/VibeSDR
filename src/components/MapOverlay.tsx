@@ -26,10 +26,10 @@
  * rings are pure CSS keyframes.
  */
 
-import React, { useMemo, useRef, useEffect, useState } from 'react';
+import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import { DIGI_MODE_STYLE, DIGI_MARKER_RIM, digiModeStyle, spotsListModes, digiModeFamily } from '../utils/digiModes';
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the digi map's radio filter
-import { AppState, Linking, Modal, Platform, ScrollView, StyleSheet, View, Text, TouchableOpacity, useWindowDimensions } from 'react-native';
+import { AppState, Linking, Modal, Platform, ScrollView, StyleSheet, View, Text, TouchableOpacity, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { useOverlay, usePanelNav, NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
 import { tuneOffered } from '../services/airSeaTune';   // ★★★ 12-09 one TUNE rule with the web
 import MapChrome, { type MapSharedProps, type MapTuneProps, type MapCardsIn, type MapCtlState, type MapLayerRow, type MapStatsSection } from './MapChrome';   // ★★★ beta97 THE MAP CONTROL CARDS
@@ -2146,13 +2146,18 @@ if(KIND==='digi'||KIND==='cw'){
   }
   function queueCluster(){if(!clT)clT=setTimeout(clusterPass,400);}
   try{map.on('zoomend',function(){var z=map.getZoom();if(z!==clZ&&(z<DIGI_CLUSTER_ZOOM||clZ<DIGI_CLUSTER_ZOOM))clusterPass();});}catch(e){}
+  /* ★★★ 12-14 INCREMENTAL (Stuart's recording: every few seconds the whole map turned into a flood of unclustered spots for
+   *  0.4 s, then clustered again). It removed EVERY marker and re-added them all unclustered, the cluster pass 0.4 s behind
+   *  — every 30 s and on every push from the app. Now a marker that still passes stays as it is (hidden in its badge or
+   *  not), only those the filters now drop go, and the clusters are worked out in the same step. */
   function rebuild(){
-    Object.keys(markers).forEach(function(k){try{map.removeLayer(markers[k]);}catch(e){}});
-    markers={};clHid={};
+    var want={};
+    spots.forEach(function(s){if(passes(s))want[key(s)]=1;});
+    Object.keys(markers).forEach(function(k){if(want[k])return;try{map.removeLayer(markers[k]);}catch(e){}delete markers[k];delete clHid[k];});
     spots.forEach(function(s){upsert(s);});
     updateCount();
     queueLetters();
-    queueCluster();
+    clusterPass();
     if(statsOpen)updateStats();
     if(digiFit)digiFit.poke();
     dQueue();
@@ -2590,7 +2595,16 @@ export default function MapOverlay(
     MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[] },
 ) {
   const webRef = useRef<WebView>(null);
-  const { width: winW, height: winH } = useWindowDimensions();
+  const winDim = useWindowDimensions();
+  /* ★★ 12-14 THE MAP's OWN SIZE, measured (Stuart's Mac: the RATE pill sat mid-screen after the window grew — the iPad app on
+   *  a Mac does not always hear a window resize through useWindowDimensions, while the map itself filled the new space).
+   *  The window's size only until the first layout. */
+  const [rootSize, setRootSize] = useState<{ w: number; h: number } | null>(null);
+  const onRootLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (width > 0 && height > 0) setRootSize((o) => (o && Math.abs(o.w - width) < 0.5 && Math.abs(o.h - height) < 0.5 ? o : { w: width, h: height }));
+  }, []);
+  const winW = rootSize?.w ?? winDim.width, winH = rootSize?.h ?? winDim.height;
   /* ★★ b102 the page's safe area (its :root --rnT/R/B/L, read through --saT/R/B/L): Android's WebView leaves
    *  env(safe-area-inset-*) at 0 for the system bars, so the page is told the insets React Native measured. On every load
    *  (onLoadEnd) and whenever they change (rotation, split screen, a cutout moving sides) — never baked into the HTML, which
@@ -3521,7 +3535,7 @@ export default function MapOverlay(
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
     >
       {/* ★ A Modal is its own native root: the Mac's pinch detector below needs a gesture root inside it. */}
-      <MacRoot style={mo.root}>
+      <MacRoot style={mo.root} onLayout={onRootLayout}>
         {/* ★ Until the pack is unpacked and the page written there is nothing to show. A WebView
             pointed at a file that does not exist yet renders a blank white document, which is
             indistinguishable from the map being broken. */}
@@ -3961,8 +3975,8 @@ const mo = StyleSheet.create({
  *  point into the page, which zooms its map (GPU or Leaflet) around that point. Everywhere else these are plain pass-
  *  throughs and the WebView's own touch pinch is untouched. */
 const MAC_PINCH = isMacHost();
-function MacRoot({ style, children }: { style: any; children: React.ReactNode }) {
-  return MAC_PINCH ? <GestureHandlerRootView style={style}>{children}</GestureHandlerRootView> : <View style={style}>{children}</View>;
+function MacRoot({ style, children, onLayout }: { style: any; children: React.ReactNode; onLayout?: (e: LayoutChangeEvent) => void }) {
+  return MAC_PINCH ? <GestureHandlerRootView style={style} onLayout={onLayout}>{children}</GestureHandlerRootView> : <View style={style} onLayout={onLayout}>{children}</View>;
 }
 function MacPinch({ webRef, children }: { webRef: React.RefObject<WebView | null>; children: React.ReactNode }) {
   const pinch = useMemo(() => Gesture.Pinch().runOnJS(true)
