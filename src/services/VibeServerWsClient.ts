@@ -1360,7 +1360,14 @@ export abstract class VibeServerWsClient {
    *  top of the multiplex. Called by VibeServerClient.dab(). */
   protected cancelPacedTune() { this.tunePacer.cancel(); }
 
+  /** ★★★ 12-14 THE VIEW WE HOLD CAME FROM THE SERVER, not from us — adopted while a whole-radio mode held the radio (the
+   *  ISM band, the multiplex, 1090). Leaving the mode, the server's next config moves the capture back (868 → 97 MHz) and is
+   *  "unsolicited"; re-asserting this view then asked for a window at 868 MHz on a radio at 97 MHz — a black spectrum
+   *  and a frozen waterfall until the next tune (Stuart 12-14, app only: the web adopts). Only a view WE asked for is
+   *  re-asserted; any view we send (zoom, pan, re-assert) clears it. */
+  private viewFromServer = false;
   private _sendView(frequency: number, binBandwidth: number) {
+    this.viewFromServer = false;
     this.pendingView = { frequency, binBandwidth };
     this._mirrorView();
     const wait = this.lastSendAt + VIEW_SEND_MS - Date.now();
@@ -4015,6 +4022,8 @@ export abstract class VibeServerWsClient {
       // view (idempotent if the server already has it). The settle timer then
       // adopts whatever the server finally acks.
       const v = this.view;
+      // ★★★ 12-14 any config while a whole-radio mode holds the radio: the view is the server's from here (viewFromServer)
+      if (this.dabHeld || this.adsbHeld || this.ismHeld || this.ndbHeld || this.vormapHeld || this.aisHeld) this.viewFromServer = true;
       // A remote local shim (VibeServer) recentres its capture when the VFO tunes
       // out of the captured band and pushes a fresh config — same span, new
       // centre. That is a LEGITIMATE follow, not a session reset, so adopt it
@@ -4042,7 +4051,7 @@ export abstract class VibeServerWsClient {
       /* ★★ …NOR WHILE A WHOLE-RADIO MODE HOLDS THE RADIO: the server put the capture there (1090 MHz, the multiplex, the
        *  ISM band) and refuses our view meanwhile, so re-asserting the old one only argues — adopt it, as on a shared dial. */
       const wholeHeld = this.dabHeld || this.adsbHeld || this.ismHeld || this.ndbHeld || this.vormapHeld || this.aisHeld;
-      if (unsolicitedChange && !this.sharedDial && !wholeHeld) {
+      if (unsolicitedChange && !this.sharedDial && !wholeHeld && !this.viewFromServer) {
         this.dbg(`unsolicited config (centre ${this.status.centerHz} bb ${this.status.binBandwidth}) — re-asserting view`);
         this._sendView(Math.round(v.centerHz), v.binBandwidth);
         return;

@@ -19923,8 +19923,15 @@ export default function SDRScreen({ route, navigation }: Props) {
 
       {/* Floating CENTRE ON VFO — unlocked + VFO off-screen (BRIEF §5.8) */}
       <PanelBoundary name="Centre button" resetKey={vfoOffscreen && !controlsHidden}>
-      <CenterVfoButton visible={(vfoOffscreen || vfoChipZooms) && !controlsHidden && !icom /* ★ an Icom's window is the radio's — a pan does nothing */}
-                       zooms={vfoChipZooms} bottom={pillBottom + 56} onPress={onCentreVfo} />
+      {/* ★★★ 12-14 NOT IN A WHOLE-RADIO MODE (Stuart: "868 ISM … has a centre on VFO button when it's not needed"): the server
+       *  owns the view there and refuses a pan or zoom (VibeServerWsClient pan/zoom), so the chip did nothing — and the VFO
+       *  it saw "off screen" was the previous mode's (222.064 MHz from DAB). ★ Above the notices (the band-stop filter
+       *  notice, the idle terms) — it sat under "FM band-stop filter fitted" after leaving ISM. */}
+      <CenterVfoButton visible={(vfoOffscreen || vfoChipZooms) && !controlsHidden && !icom /* ★ an Icom's window is the radio's — a pan does nothing */
+                                && !dabOn && !ismOn && !adsbOn && !aisOn && !ndbOn && !vmOn}
+                       zooms={vfoChipZooms}
+                       bottom={Math.max(pillBottom + 56, noticeStackH ? pillBottom + 8 + (vtsBarH ? vtsBarH + 6 : 0) + noticeStackH + 4 : 0)}
+                       onPress={onCentreVfo} />
       </PanelBoundary>
 
       {/* Menu sheet */}
