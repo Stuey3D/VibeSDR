@@ -14,8 +14,8 @@ import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the ho
 
 /** ★ HFDL: where it is heard. A VibeServer decodes the listener's OWN dial (an UberSDR's add-on decodes every channel). */
 export const HFDL_HINT = 'HFDL: aircraft on HF. Tune an HFDL frequency in USB — the published one, e.g. 8977 or 6535 kHz '
-  + '(the carrier sits 1440 Hz above it) — and the aircraft this receiver hears go on the HFDL MAP: flight, position and '
-  + 'the ground station it was talking to.';
+  + '(the carrier sits 1440 Hz above it) — and the aircraft this receiver hears go on the aviation map (MAP in this box): '
+  + 'flight, position and the ground station it was talking to.';
 
 /** The status line from {"type":"hfdl_status","data":{msgs, bursts, detections}}. */
 export function hfdlStatusText(d: unknown): string {

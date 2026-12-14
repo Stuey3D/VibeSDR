@@ -13,7 +13,7 @@
  *    after a refusal the key reads CLOSE. ★ The decoder font throughout (DecoderShell).
  */
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
          useDecoderTokens, useDecoderStyles, engraveStyle, type DecoderTokens } from './DecoderShell';
 import { scrollLane } from '../constants/popupTokens';
@@ -37,6 +37,8 @@ export interface SondesPanelProps {
   onPickBand: (id: string) => void;
   /** Opens the map (absent = no map here: Apple TV). */
   onMap?: () => void;
+  /** ★ A row with a position: the map, centred on that sonde (its serial — the web's trkRow tap). */
+  onMapAt?: (serial: string) => void;
   bottomOffset: number;
   topLimit?: number;
 }
@@ -89,8 +91,12 @@ export default function SondesPanel(p: SondesPanelProps) {
           ) : !r || !n ? (
             <Text style={s.note}>{sondeEmpty(r)}</Text>
           ) : r.sondes.map((x, i) => (
-            <View key={x.serial} style={[s.row, i % 2 === 0 && s.rowAlt]}
-                  accessibilityLabel={`${sondeLine(x)}, heard ${sondeAge(x.age + since)}, ${sondeDetail(x)}`}>
+            /* ★ a sonde with a position opens the map on it (the web's trkRow); one with none is read, not pressed */
+            <TouchableOpacity key={x.serial} style={[s.row, i % 2 === 0 && s.rowAlt]}
+                  disabled={x.lat == null || x.lon == null || !p.onMapAt} activeOpacity={0.6}
+                  accessibilityRole={x.lat != null && x.lon != null && p.onMapAt ? 'button' : undefined}
+                  onPress={() => p.onMapAt?.(x.serial)}
+                  accessibilityLabel={`${sondeLine(x)}, heard ${sondeAge(x.age + since)}, ${sondeDetail(x)}${x.lat != null && x.lon != null && p.onMapAt ? ' — show it on the map' : ''}`}>
               <Text style={s.ago} numberOfLines={1}>{sondeAge(x.age + since).replace(' ago', '')}</Text>
               <View style={s.txtCol}>
                 <Text style={[s.txt, x.climb != null && x.climb < -2 && s.falling]}>{sondeLine(x)}</Text>
@@ -98,7 +104,7 @@ export default function SondesPanel(p: SondesPanelProps) {
               </View>
               {/* ★ beta96 the last frame's SNR, colour-coded by its margin over this type's threshold */}
               {sondeSnrMode(x) ? <SnrChip mode={sondeSnrMode(x)!} db={x.snr} /> : null}
-            </View>
+            </TouchableOpacity>
           ))}
         </ScrollView>
       </DecoderBody>

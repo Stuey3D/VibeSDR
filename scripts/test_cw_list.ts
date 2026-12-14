@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import {
   CW_Q_COLOURS, cwAge, cwDrawnPassband, cwFreqText, cwHintText, readAnchorsOf, readAnchorRestore, cwSnrText, cwWidthOf,
   mergeCwSpot, parseCwSignals, parseCwSpot, sortCwSignals, type CwSignal, type CwSpot,
-  mergeRttyHistory, rttyRowText, rttyRateText, RTTY_WAITING,
+  mergeRttyHistory, rttyRowText, rttyRateText, RTTY_WAITING, kbSpotRateText,
 } from '../src/services/cwList.ts';
 import { rttyJoin, rttyShort } from '../web/client/src/rttySkim.ts';
 
@@ -131,6 +131,8 @@ eq('not skimming: the listener’s own', cwDrawnPassband(false, 96000, 300, 900)
   const l2 = parseCwSignals({ signals: [{ id: 2, text: 'CQ CQ DE G4ABC G4ABC PSE K' }] }, false, true)!;
   h = mergeRttyHistory(h, l2.signals);
   eq('rtty: the card\'s history joins the windows, drops a signal no longer listed', [h[2], h[1]], ['[50 baud / 450 Hz / Reverse] CQ CQ DE G4ABC G4ABC PSE K', undefined]);
+  eq('rtty: a spot\'s mode column drops the leading "RTTY " (the web\'s cws .w)',
+     [kbSpotRateText({ mode: 'RTTY 45/170', wpm: 0 }), kbSpotRateText({ mode: 'BPSK31', wpm: 0 })], ['45/170', 'PSK31']);
   eq('rtty: a spot keeps its mode', parseCwSpot({ callsign: 'G4ABC', frequency: 7005000, mode: 'RTTY 50/450' }, 0, false, true)!.mode, 'RTTY 50/450');
   // the web's own join and label (web/client/src/rttySkim.ts)
   eq('rtty (web): a window that overlaps is joined', rttyJoin('CQ CQ DE G4ABC', 'DE G4ABC G4ABC K'), 'CQ CQ DE G4ABC G4ABC K');

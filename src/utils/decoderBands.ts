@@ -93,7 +93,7 @@ export const DECODER_PLACES: Readonly<Record<RadioBand, ReadonlyArray<{ group: D
     { group: 'aviation', ids: ['selcal', 'vor'] },   // ★ V12: SELCAL on VHF AM too · VOR / ILS (108–118 MHz)
     { group: 'maritime', ids: ['dsc'] },
     { group: 'amateur',  ids: ['aprs', 'spots', 'cw', 'sstv', 'tones'] },   // ★ V12 DTMF + 5-tone (repeater control on 2 m)
-    { group: 'paging',   ids: ['paging'] },   // ★ V12: only drawn on the phone's own radio (Android local hardware)
+    { group: 'paging',   ids: ['paging'] },   // ★★★ b104 PAGE: the phone's own radio, or a server that offers it to THIS listener (its owner on Admin only, everyone on Everybody — vibe_paging_gate.h); never drawn otherwise
     { group: 'other',    ids: ['rds', 'same'] },   // ★ V12 SAME: NOAA Weather Radio, 162.400–162.550 MHz · (METEOR LRPT moved into SATELLITE, 2026-11-20)
   ],
   uhf: [

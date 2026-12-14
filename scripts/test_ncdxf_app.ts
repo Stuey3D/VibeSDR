@@ -93,7 +93,7 @@ ok('About: the V12 note', about.includes('NCDXF'));
   const web = src('web/client/src/main.ts'), html = src('web/client/index.html'), scr = src('src/screens/SDRScreen.tsx'), ms = src('src/components/ModeSelector.tsx');
   ok('web: the FOLLOW row, hidden unless allowed', html.includes('id="ncdxfFollowRow" hidden') && /ncdxfFollowAllowed\(dialModeNow, srvSharedDial\)/.test(web));
   ok('web: a dial turning shared re-checks (onDial) and leaving the tracker stops it', /dialModeNow = d\.mode;\n\s+ncdxfFollowSync\(\)/.test(web) && /else ncdxfFollowStop\(\)/.test(web));
-  ok('app: offered only where allowed (ncdxfFollowAllowed on the dial\'s mode)', /ncdxfFollowAllowed\(dialStateRef\.current\?\.mode\)/.test(scr) && /ncdxfFollow: ncdxfCapable && ncdxfFollowMay\(\)/.test(scr));
+  ok('app: offered only where allowed (ncdxfFollowAllowed on the dial\'s mode AND the server\'s shared-dial word, as the web\'s srvSharedDial)', /ncdxfFollowAllowed\(dialStateRef\.current\?\.mode, sharedDialKnownRef\.current\)/.test(scr) && /ncdxfFollow: ncdxfCapable && ncdxfFollowMay\(\)/.test(scr));
   ok('app: the FOLLOW row under BAND', /<SubLabel label="FOLLOW" \/>/.test(ms));
   ok('both: tuned in CW, a band key stops FOLLOW', /decTune\(hz, 'cwu'/.test(web) && /ncdxfFollowStop\(\); decTune\(b\.hz/.test(web) && /setNcdxfFollow\(\(f\) => \(\{ \.\.\.f, on: false \}\)\); onTuneHz\(hz, 'cwu'/.test(scr));
 }

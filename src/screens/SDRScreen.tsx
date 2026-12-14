@@ -18,8 +18,8 @@ import { constellationBus } from '../services/constellation';   // ★★ beta98
 import { satOnlyDecoder } from '../services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { hellStatusText } from '../services/feldHell';   // ★ V12 FELD HELL
-import { hfdlStatusText, parseAvReport, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
-import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, avNowRule, sharedSanitise, type AvLayers, type SharedAircraft } from '../services/aviationMap';
+import { hfdlStatusText, parseAvReport, type AvAircraft, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
+import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, avNowRule, sharedSanitise, planeFromLive, type AvLayers, type AvPlane, type SharedAircraft } from '../services/aviationMap';
 // ★★★ V12 beta96 THE TWO LIVE MAPS (docs/v12/ONE-MAP.md) — the AIR & SEA map's rules (the web's too)
 import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
@@ -197,6 +197,7 @@ import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer } fr
 import { aprsCardParse, aprsStoredMerge, aprsWithStored, APRS_CARD_SLOT, APRS_CARDS_MAX, type AprsStoredStation } from '../utils/aprsStored';   // ★★ b101 the remembered APRS (HF and VHF)
 import { storedLoader, storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus, type GalPos, type StoredKind } from '../services/storedLayers';   // ★★★ beta96 maps2   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { NCDXF_BANDS, NCDXF_CALLS, ncdxfFollowAllowed, ncdxfFollowBand, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../services/ncdxf';   // ★ V12 NCDXF beacons
+import { navFixLine, type VorHeard, type VorStatus } from '../services/navaids';   // ★ V12 VOR / ILS: the box's card + FIX line
 import { TONES_DEFAULTS, type TonesOptions } from '../services/tones';   // ★ V12 DTMF + 5-tone
 import { BALLOON_AUTO, balloonMerge, type BalloonPayload, type BalloonPicture, type BalloonReport, type BalloonSettings } from '../services/balloons';   // ★ V12 balloons
 import type { BalloonPic } from '../components/BalloonView';
@@ -233,7 +234,7 @@ import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { parseVoices, voiceMarks, voiceSkimMsg, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
+import { parseVoices, voiceMarks, voiceSkimMsg, VOICE_STALE_MS, scanWatchMsg, parseScanAct, type VoiceList, type ScanAct } from '../services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
 import { wideVfoPassband, wideVfoLabel, type WideVfoMode } from '../utils/wideVfo';
 import { type DecoderImageHandle }                     from '../components/DecoderImageCanvas';
@@ -7382,6 +7383,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [jttyList, setJttyList] = useState<JttySignal[]>([]);
   const [jttySpots, setJttySpots] = useState<JttySpot[]>([]);
   const [ncdxfReport, setNcdxfReport] = useState<NcdxfReport | null>(null);   // ★ V12 NCDXF beacons: the grid
+  /* ★★ V12 VOR / ILS: the reading for the box's compass card / ILS needle, and the FIX line where this radial crosses another
+   *  station's heard this session (navaids.ts navFixLine — the web's renderNavCard, one copy). vorHeard lives for the app run. */
+  const [vorReading, setVorReading] = useState<{ s: VorStatus | null; fix: string }>({ s: null, fix: '' });
+  const vorHeardRef = useRef<VorHeard>(new Map());
   /** ★★ V12 NCDXF FOLLOW (services/ncdxf.ts): one beacon up the bands on this listener's OWN dial — never a shared one. */
   const [ncdxfFollow, setNcdxfFollow] = useState<{ on: boolean; beacon: number }>({ on: false, beacon: -1 });
   const ncdxfFollowPut = useRef(0);       // the frequency FOLLOW last tuned (a hand tune elsewhere stops it)
@@ -7553,6 +7558,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (l.length) markDecodeOutput();
       },
       onJttySpot: (sp) => { if (activeDecRef.current === 'jtty') setJttySpots((prev) => mergeJttySpot(prev, sp)); },
+      onVor: (v) => { if (activeDecRef.current === 'vor') setVorReading({ s: v, fix: navFixLine(vorHeardRef.current, v, Date.now()) }); },
       onNcdxf: (r) => { if (activeDecRef.current === 'ncdxf') { setNcdxfReport(r); if (r && r.now > 0) ncdxfClockOff.current = r.now - Date.now() / 1000; } },
       onBalloon: (r) => { if (activeDecRef.current === 'balloon') { setBalloonReport(r); setBalloonSeen((prev) => balloonMerge(prev, r)); if (r.state >= 3) markDecodeOutput(); } },
       onBalloonPicture: (p) => { if (activeDecRef.current === 'balloon') balloonPictureIn(p); },
@@ -8188,7 +8194,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecoding(false);
     decoderImageRef.current?.reset();
     setCwList(null); setCwSpots([]);
-    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
+    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setVorReading({ s: null, fix: '' }); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
     aprsReset();   // ★ V12 APRS: a fresh attach (or another decoder) starts with no stations
     if (!type) return;
     if (type === 'scanner') { setDecoderStatus(''); return; }   // ★ the scanner's status is its own body's first line
@@ -8336,7 +8342,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecCleanup(null);   // ★★★ b101 the clean-up strip goes with the decoder
     setRttyToneLine('');   // ★★ b101 RTTY's tone line goes with the decoder
     setCwList(null); setCwSpots([]);
-    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
+    setJttyList([]); setJttySpots([]); setNcdxfReport(null); setVorReading({ s: null, fix: '' }); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
     aprsReset();   // ★ V12 APRS: closing the box closes its map too (the web's stopDecoder)
   }, [aprsReset]);
   /* ★★★ b104 PAGE TAKEN AWAY (signed out, or the owner switched it off): the key goes — and so does a PAGE box left open. */
@@ -8558,7 +8564,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Menu decoder toggle — skin semantics: same mode running → stop (selection
   // kept, settings stay visible); otherwise select + start. Menu stays open.
   // Spots and audio decoders share the panel — starting one stops the other.
-  const onDecToggle = useCallback((m: 'rtty'|'navtex'|'wefax'|'sstv'|'morse'|'whisper'|'time'|'transcribe'|'cw'|'psk'|'jtty'|'ncdxf'|'balloon'|'tones'|'vor'|'sarsat'|'dsc'|'sitora'|'same'|'selcal'|'ale'|'mfsk'|'hell'|'paging'|'aprs') => {
+  const onDecToggle = useCallback((m: 'rtty'|'navtex'|'wefax'|'sstv'|'morse'|'whisper'|'time'|'transcribe'|'cw'|'psk'|'jtty'|'ncdxf'|'balloon'|'tones'|'vor'|'sarsat'|'dsc'|'sitora'|'same'|'selcal'|'ale'|'mfsk'|'hell'|'paging'|'aprs'|'hfdl') => {
     if (activeDecRef.current === m) {
       closeDecoder();
       setSelDecoder(null); // tapping the active decoder off COLLAPSES its settings callout
@@ -8592,6 +8598,14 @@ export default function SDRScreen({ route, navigation }: Props) {
       decoderClient.current?.startSpots(k, 'single', v);
     }
   }, [closeDecoder, stopSpots, startSpotFlush, abStartVfo]);
+  /** ★★ THE SPOTS MAP — ONE OPENER for the menu, the mode selector and the spots box's header MAP. The map plots the live
+   *  Digital Spots feed, so it starts the feed if it is off — ★ 12-14 NOT on a VibeServer: its AMATEUR map is the server's
+   *  station store (background decoding), as the web's (Stuart: "when I opened the map it opened the digital spots decoder
+   *  underneath it when it wasnt needed"); ★★ and never while ask-before-tuning or a scan holds the dial (a VIEW opens as is). */
+  const openSpotsMapView = useCallback(() => {
+    if (spotsKindRef.current !== 'digi' && !(client.current as any)?.isVibe && !askLocked(dialStateRef.current) && !scanLockRef.current) onSpotsToggle('digi');
+    setLocalMapOpen(true);
+  }, [onSpotsToggle]);
 
   // RTTY settings — applying requires a re-attach (server reads params at attach)
   const [rttySettings, setRttySettings] = useState<RttySettings>(() => ({ ...sessionChoice<RttySettings>('rtty', RTTY_PRESETS.auto) }));
@@ -13410,9 +13424,12 @@ export default function SDRScreen({ route, navigation }: Props) {
   const dscCanReach = (hz: number) => canReach(hz) && !dscBandBlocked(hz, blockedModes);
   /* ★★ V12 NCDXF FOLLOW — four times a second: where the followed beacon is (server time), a tune only when the band changes.
    *  Stops on a shared dial (the shared-dial contract — the client has no vote), on leaving the tracker, on a hand tune
-   *  elsewhere, and where the radio reaches none of the five. */
+   *  elsewhere, and where the radio reaches none of the five.
+   *  ★ The 2nd argument = the web's srvSharedDial (tuneMode 'open'): the app's sharedDialKnownRef — the server's own
+   *  config.shared (onSharedDial), else the pre-connect guess (an unlocked radio with more than one listener). So FOLLOW
+   *  never hops a shared dial even before (or without) the dial message saying "shared". */
   const ncdxfFollowMay = (): boolean => activeDecRef.current === 'ncdxf' && !!(client.current as any)?.isVibe
-    && ncdxfFollowAllowed(dialStateRef.current?.mode) && NCDXF_BANDS.some((b) => canReach(b.hz));
+    && ncdxfFollowAllowed(dialStateRef.current?.mode, sharedDialKnownRef.current) && NCDXF_BANDS.some((b) => canReach(b.hz));
   useEffect(() => {
     if (!ncdxfFollow.on) { ncdxfFollowPut.current = 0; return; }
     const tick = () => {
@@ -14342,6 +14359,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ beta96 stage 6: ADS-B mode's screen is the AIR & SEA map with ADS-B live (the web's stage 4) */
   const adsbLiveHere = adsbOn && adsbViewOpen && !IS_APPLE_TV;
   const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
+  /** ★ the AIR & SEA map's item asked for by a DATALINK / SONDES box row ('a:…' / 'sd:…') — MapOverlay's trk.focus; '' = none */
+  const [asFocus, setAsFocus] = useState('');
   const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
   const [sdTracksChip, setSdTracksChip] = useState(true);   // ★★ b101 the AIR & SEA map's TRACKS chip beside SONDES (the web's sondetracks)
   const [asOpened, setAsOpened] = useState<LiveTab | null>(null);
@@ -14356,7 +14375,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { if (ndbViewOpen) { setAsOpened('navaids'); setAsPicked(null); } }, [ndbViewOpen]);   // ★ stage 8 NDB
   useEffect(() => { if (navMapOpen) { setAsOpened(shipFocus === 'navtex' ? 'navtex' : 'ships'); setAsPicked(null); } }, [navMapOpen, shipFocus]);
   useEffect(() => { if (avMapOpen) { setAsOpened(avMapFocus === 'adsb' ? 'aircraft' : 'messages'); setAsPicked(null); if (avMapFocus !== 'adsb') setAsSort('latest'); } }, [avMapOpen, avMapFocus]);
-  useEffect(() => { if (!airSeaUp) { setAsMsgKey(''); setAsPicked(null); } }, [airSeaUp]);
+  useEffect(() => { if (!airSeaUp) { setAsMsgKey(''); setAsPicked(null); setAsFocus(''); } }, [airSeaUp]);
   const asMsgs = useRef<LiveMsg[]>([]);
   const asMsgSeen = useRef(new Map<string, number>());
   /* ★★★ beta97 hotfix THE MESSAGES LIST FROM THE SERVER'S LOG (services/avMsgs.ts — Stuart approved all four): EVERY decoded
@@ -14594,6 +14613,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const msgBeyond = tab === 'messages' && logOk && !!stShown.v2 && !!stShown.more && msgsAll.length < avLogCeil;
     return {
       ...ship,
+      focus: asFocus || ship.focus,   // ★ a DATALINK / SONDES row's aircraft or sonde, else what the ship side asked for
       title: chrome.title, exitLabel,
       camera: (live.layers.some((l) => shipLayerOf(l) != null || l === 'vor' || l === 'sondes' || l === 'ndb') ? 'track' : 'aircraft') as 'aircraft' | 'track',
       fitMode: airSeaMode as string,   // ★★★ beta97 FIT TO's default layer
@@ -14671,7 +14691,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('ndbh:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asFocus, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6
@@ -15518,6 +15538,17 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  `voiceList` is replaced only when what is drawn changes (onVoices' key), so with steady voices it kept its first
    *  arrival time — and voiceMarks drops a list older than VOICE_STALE_MS (30 s). The next recompute for anything else
    *  (the band skimmer's marks, every few seconds) then drew NO voice marks. The web stores every list (main.ts onVoices). */
+  /* ★★★ 12-14 A LIST THAT STOPS ARRIVING IS DROPPED (the web's voiceStaleTimer, main.ts voicesReceived): every 5 s, once the
+   *  newest list is VOICE_STALE_MS old (the server stopped, the labels went off, the link dropped) it goes — and with it the
+   *  waterfall's voice marks, which nothing redrew before, so old marks lingered until something else recomputed. */
+  useEffect(() => {
+    if (!voiceList) return;
+    const t = setInterval(() => {
+      const l = voiceListRef.current;
+      if (l && Date.now() - l.at > VOICE_STALE_MS) { voiceListRef.current = null; voiceKeyRef.current = ''; setVoiceList(null); }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [voiceList]);
   const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
     [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
@@ -16572,7 +16603,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       cw: cwCapable && isVibe && !blockedModes.has('cw'),
       spots: notOwrx && !blockedModes.has('spots'),
       // ★ HFDL: an UberSDR's own decoder, seen as its HFDL MAP; ★ V12 a VibeServer's where it says "hfdl": true — the tap
-      //   then starts the decoder on the dial it tuned (openHfdlMap), which is what fills that server's map
+      //   then opens the HFDL decoder box on the dial it tuned (the web's HFDL key; the box's MAP opens the map)
       hfdl: notOwrx && !isLocal && !isKiwi && !IS_APPLE_TV && (!isVibe || hfdlCapable),
     };
   }
@@ -16604,7 +16635,13 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (spotsKindRef.current !== 'digi') onSpotsToggle('digi');   // ★ Single — Band already running keeps its band
       return;
     }
-    if (plan.dec === 'hfdl') { openHfdlMap(); return; }      // ★ the HFDL map (knownAvail says where); a VibeServer's decodes the dial
+    /* ★ HFDL: a VibeServer's = its DECODER box, as the web's label tap presses the HFDL key (the box's MAP opens the map);
+     *  an UberSDR's = its own HFDL map (knownAvail says where) */
+    if (plan.dec === 'hfdl') {
+      if ((client.current as { isVibe?: boolean } | null)?.isVibe) { if (activeDecRef.current !== 'hfdl') onDecToggle('hfdl'); }
+      else openHfdlMap();
+      return;
+    }
     if (plan.dec === 'rtty' && p?.rtty) {
       const next: RttySettings = { ...rttySettings, ...p.rtty, auto: false, stop: 1.5, usos: false };
       setRttySettings(next);
@@ -16620,7 +16657,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     stopSpots();
     setSelDecoder(d);
     openDecoder(d);
-  }, [askGate, dabGoTo, canSetMode, onSpotsToggle, rttySettings, timeStationPref, stopSpots, openDecoder]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [askGate, dabGoTo, canSetMode, onSpotsToggle, rttySettings, timeStationPref, stopSpots, openDecoder, onDecToggle]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ★★★ CHECK OUT [Bookmark] [Manual] (canned chat, shared dial — Stuart, 2026-10-01, replacing the
    *  picker that listed every bookmark inside the chat pad). [Bookmark] is TWO STEPS: the drawer drops,
@@ -18618,6 +18655,8 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★★★ SATELLITE owns the decoder it follows: its box is the view, so the decoder box stays shut for it */
           activeDecoder={(satOn && satDec && activeDecoder === satDecoderKey(satDec)) || satOnlyDecoder(activeDecoder) ? null : activeDecoder}   // ★★★ beta98 a satellite decoder never in this box
           onNavtexMap={!IS_APPLE_TV && navAvail ? () => { markInteract(); navFromGallery.current = false; setNavMapOpen(true); } : null}
+          onSpotsMap={() => { markInteract(); openSpotsMapView(); }}   /* ★ V12 the spots box's header MAP (the web's #sfMap) */
+          onHfdlMap={() => { markInteract(); openHfdlMap(); }}   /* ★ V12 the HFDL box's MAP (openHfdlMap) — the menu's key is the decoder, HFDL, as the web's */
           tunedHz={status.frequency}
           receiverPos={serverPos ?? recvLoc}
           decoderText={decoderText}
@@ -18675,13 +18714,14 @@ export default function SDRScreen({ route, navigation }: Props) {
             const t = pskTuneFor(hz, String(status.mode), status.bandwidthLow, status.bandwidthHigh);
             onDecTuneHz(t.hz, t.mode as SDRMode);
           } } : null}
-          /* ★ V12 the RTTY skimmer: the same list; a row opens its card (DecoderPanel), so there is no tune here. */
+          /* ★ V12 the RTTY skimmer: the same list; a row opens its card (DecoderPanel) — onTune is a SPOT's tap or the card's TUNE. */
           rtty={activeDecoder === 'rtty' && rttySkimOn ? { skim: true, list: cwList, spots: cwSpots, history: rttyHist, onTune: (hz: number) => {
             // ★ a SPOT's tap: USB with the signal at 1000 Hz audio — where ONE SIGNAL's RTTY decoder listens
             if (hz > 0) onDecTuneHz(hz - 1000, 'usb' as SDRMode);
           } } : null}
           /* ★ V12 JTTY: a tap = USB, the dial 1500 Hz below the station (jttyTuneFor). */
           ncdxf={activeDecoder === 'ncdxf' ? { report: ncdxfReport } : null}
+          nav={activeDecoder === 'vor' ? { vor: vorReading.s, fix: vorReading.fix } : null}
           balloon={activeDecoder === 'balloon' ? { report: balloonReport ? { ...balloonReport, payloads: balloonSeen } : null, pictures: balloonPics } : null}
           jtty={activeDecoder === 'jtty' ? { list: jttyList, spots: jttySpots, onTune: (rf: number) => { if (rf > 0) onDecTuneHz(jttyTuneFor(rf), 'usb' as SDRMode); } } : null}
           /* ★ V12 DSC: the calls; MAP for a position (dscMapOpen — the server's own map). */
@@ -19693,7 +19733,9 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (askGate()) return;
             (client.current as unknown as { sondes?: (on: boolean, band?: string) => void } | null)?.sondes?.(true, id);
           }}
-          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setSdMapOpen(true); }}
+          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setAsFocus(''); setSdMapOpen(true); }}
+          /* ★ a row with a position: the map, centred on that sonde (the web's trkRow; MapOverlay's trk.focus) */
+          onMapAt={IS_APPLE_TV ? undefined : (serial: string) => { markInteract(); setAsFocus(`sd:${serial}`); setSdMapOpen(true); }}
           topLimit={boxTopLimit}
           bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
         />
@@ -19722,7 +19764,14 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (askGate()) return;
             (client.current as unknown as { avdata?: (on: boolean, band?: string) => void } | null)?.avdata?.(true, id);
           }}
-          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setAvMapFocus('datalink'); setAvMapOpen(true); }}
+          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setAsFocus(''); setAvMapFocus('datalink'); setAvMapOpen(true); }}
+          /* ★ a row with a position: the map, centred on that aircraft (the web's trkRow). Its key on the map is the merged
+           *  plane's (avMerge may take the ICAO from another radio), so it is looked up there; else the live row's own. */
+          onMapAt={IS_APPLE_TV ? undefined : (a: AvAircraft, i: number) => {
+            markInteract();
+            const pl = (avTrk.planes as AvPlane[]).find((x) => (!!a.icao && x.icao === a.icao) || (!!a.reg && x.reg === a.reg) || (!!a.flight && x.flight === a.flight));
+            setAsFocus(`a:${pl?.key ?? planeFromLive(a, i).key}`); setAvMapFocus('datalink'); setAvMapOpen(true);
+          }}
           topLimit={boxTopLimit}
           bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
         />
@@ -19880,14 +19929,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onDecToggle={onDecToggle}
         spotsKind={spotsKind}
         onSpotsToggle={onSpotsToggle}
-        onSpotsMap={() => {
-          setMenuOpen(false);
-          // The map plots the live Digital Spots feed — start it if it isn't on. ★ 12-14 NOT on a VibeServer: its
-          //   AMATEUR map is the server's station store (background decoding), as the web's — Stuart: "when I opened the
-          //   map it opened the digital spots decoder underneath it when it wasnt needed".
-          if (spotsKindRef.current !== 'digi' && !(client.current as any)?.isVibe) onSpotsToggle('digi');
-          setLocalMapOpen(true);
-        }}
+        onSpotsMap={() => { setMenuOpen(false); openSpotsMapView(); }}   /* ★ openSpotsMapView: one opener (it says why) */
         rttySettings={rttySettings}
         onRttySettings={onRttySettings}
         wefaxLpm={wefaxLpm}
@@ -20271,10 +20313,6 @@ export default function SDRScreen({ route, navigation }: Props) {
           dxLogAvail: dxLogOk && !!(client.current as any)?.isVibe,
           /* ★★★ V12 beta90 VIEWS' AVIATION and SHIPPING keys — only where this server has something for them (a mode it
            *  offers, or NAVTEX stations in its gallery). AVIATION opens the one aircraft map (the source it can hear first). */
-          avMapAvail: !asMenuOne && !IS_APPLE_TV && !!(client.current as any)?.isVibe && (!!adsbCap?.ok || !!avCap?.ok || hfdlCapable),
-          onAvMap: () => { markInteract(); setModeSelOpen(false); setAvMapFocus(avOn ? 'datalink' : adsbCap?.ok ? 'adsb' : hfdlCapable && !avCap?.ok ? 'hfdl' : 'adsb'); setAvMapOpen(true); },
-          shipMapAvail: !asMenuOne && !IS_APPLE_TV && !!(client.current as any)?.isVibe && (!!aisCap?.ok || dscCapable || navAvail),
-          onShipMap: () => { markInteract(); setModeSelOpen(false); openShipMap(aisCap?.ok ? 'ships' : dscCapable ? 'dsc' : 'navtex'); },
           onDxLog: () => { markInteract(); setModeSelOpen(false); setDxLogOpen(true); },
           /* ★★ V12 CW — the server's own decoder and skimmer, only where its vibeserver.json says `"cw": true` (an older
            *  server, or the owner's switch off, draws no key: AGENTS.md, no dead control). */
@@ -20351,6 +20389,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           balloonSettings, onBalloonSettings,
           tonesAvail: tonesCapable && !!(client.current as any)?.isVibe,
           vorAvail: vorCapable && !!(client.current as any)?.isVibe,
+          hfdlAvail: hfdlCapable && !!(client.current as any)?.isVibe,   // ★★ V12 HFDL = the decoder key, as the web's (its box has MAP)
           sarsatAvail: sarsatCapable && !!(client.current as any)?.isVibe,
           tonesSettings, onTonesSettings,
           dscAvail: dscCapable && !!(client.current as any)?.isVibe,
@@ -20581,7 +20620,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           band: spotsBandCap ? { ok: spotsBandCap.ok, on: spotsBandOn, hint: spotsBandHint(spotsBandCap), onPress: onSpotsBand } : undefined,
           singleOn: spotsKind === 'digi' && !spotsBandOn,
           // ★★ a VIEW: held back by ask-before-tuning it opens the map as it is, never switching the spots on
-          onSpotsMap: () => { setModeSelOpen(false); if (spotsKindRef.current !== 'digi' && !(client.current as any)?.isVibe && !askLocked(dialStateRef.current) && !scanLockRef.current) onSpotsToggle('digi'); setLocalMapOpen(true); },   // ★ 12-14 a VibeServer's map needs no decoder (above)
+          onSpotsMap: () => { setModeSelOpen(false); openSpotsMapView(); },   // ★ 12-14 a VibeServer's map needs no decoder (above)
           // ★★ beta90 on a VibeServer the MAP is the DIGI MODES MAP (its station store + APRS) — shown with APRS alone too
           showCwStt: !isLocal && !isKiwi, showMap: isLocal || isKiwi, mapLabel: (client.current as any)?.isVibe ? 'AMATEUR' : undefined,
           sttActive: selDecoder === 'whisper' && activeDecoder === 'whisper',

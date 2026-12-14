@@ -15,11 +15,11 @@
  *    key reads CLOSE. ★ The decoder font throughout (DecoderShell). Pure logic: services/aviation.ts.
  */
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
          useDecoderTokens, useDecoderStyles, engraveStyle, type DecoderTokens } from './DecoderShell';
 import { scrollLane } from '../constants/popupTokens';
-import { avAge, avAppsText, avRateText, avDetail, avGainText, avLine, type AvBand, type AvReport } from '../services/aviation';
+import { avAge, avAppsText, avRateText, avDetail, avGainText, avLine, type AvAircraft, type AvBand, type AvReport } from '../services/aviation';
 
 const AV_MAX_W = 760;
 
@@ -38,6 +38,8 @@ export interface AvdataPanelProps {
   onPickBand: (id: string) => void;
   /** ★ The aircraft with a position on a map (MapOverlay 'avdata'); absent on Apple TV (no map there). */
   onMap?: () => void;
+  /** ★ A row with a position: the map, centred on that aircraft (the web's trkRow tap) — the row and its index. */
+  onMapAt?: (a: AvAircraft, i: number) => void;
   bottomOffset: number;
   topLimit?: number;
 }
@@ -88,15 +90,19 @@ export default function AvdataPanel(p: AvdataPanelProps) {
           ) : !r ? (
             <Text style={s.note}>Taking the receiver to the aircraft datalink…</Text>
           ) : r.aircraft.length ? r.aircraft.map((a, i) => (
-            <View key={(a.icao || a.reg || a.flight || '') + i} style={[s.row, i % 2 === 0 && s.rowAlt]}
-                  accessibilityLabel={`${avLine(a)}, heard ${avAge(a.age + since)}, ${avDetail(a)}`}>
+            /* ★ a row that reported a position opens the map on that aircraft (the web's trkRow); the rest are read, not pressed */
+            <TouchableOpacity key={(a.icao || a.reg || a.flight || '') + i} style={[s.row, i % 2 === 0 && s.rowAlt]}
+                  disabled={a.lat == null || a.lon == null || !p.onMapAt} activeOpacity={0.6}
+                  accessibilityRole={a.lat != null && a.lon != null && p.onMapAt ? 'button' : undefined}
+                  onPress={() => p.onMapAt?.(a, i)}
+                  accessibilityLabel={`${avLine(a)}, heard ${avAge(a.age + since)}, ${avDetail(a)}${a.lat != null && a.lon != null && p.onMapAt ? ' — show it on the map' : ''}`}>
               <Text style={s.ago} numberOfLines={1}>{avAge(a.age + since).replace(' ago', '')}</Text>
               <View style={s.txtCol}>
                 <Text style={s.txt}>{avLine(a)}</Text>
                 <Text style={s.detail} numberOfLines={2}>{avDetail(a)}</Text>
                 {!!a.text && <Text style={s.body}>{a.text}</Text>}
               </View>
-            </View>
+            </TouchableOpacity>
           )) : (
             <Text style={s.note}>
               Listening on every {r.bandName} channel. Aircraft appear here as they are heard — ACARS and VDL2 are bursts, so

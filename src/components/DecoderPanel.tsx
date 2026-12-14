@@ -58,6 +58,9 @@ import NcdxfView from './NcdxfView';   // ★ V12 NCDXF beacons
 import BalloonView, { type BalloonPic } from './BalloonView';   // ★ V12 balloons
 import type { BalloonReport } from '../services/balloons';
 import type { NcdxfReport } from '../services/ncdxf';
+import { gridToLatLon } from '../services/grid';
+import { SvgXml } from 'react-native-svg';
+import { navCardXml, NAV_SEARCHING, SARSAT_NOTE, vorStateText, type VorStatus } from '../services/navaids';   // ★ V12 VOR / ILS card, 406 MHz note
 import DscView, { dscHasPos, type DscBoxKey } from './DscView';
 import AprsView from './AprsView';   // ★ V12 APRS
 import { pageRowView, pagingTimeUtc, type PageRow } from '../services/paging';   // ★★★ b104 PAGE: one row per page
@@ -139,6 +142,12 @@ export interface DecoderPanelProps {
   /** ★ V12 2026-11-01: MAP — the NAVTEX stations this server has received (its gallery). Null = no key (no map, or a
    *  server that keeps no NAVTEX). */
   onNavtexMap?:  (() => void) | null;
+  /** ★ V12 HFDL: MAP in the box's header — the AVIATION MAP, HFDL first (through openHfdlMap; the web's
+   *  #hfdlMapBtn). Without it, once that map was closed nothing in the box opened it again. Null = no key. */
+  onHfdlMap?:    (() => void) | null;
+  /** ★ V12 digital spots / band skimmer: MAP in the header (the web's #sfMap) — the menu's spots-map opener. Drawn only
+   *  while a listed spot (filters applied) has a grid that places it: a map with nothing on it is a dead control. */
+  onSpotsMap?:   (() => void) | null;
   /** ★ V12: the RECEIVING server's position — with the dial, what names a NAVTEX station ("B · Oostende, Belgium 🇧🇪").
    *  null/absent → the letter only ("Station B"), as before. */
   receiverPos?:  { lat: number; lon: number } | null;
@@ -166,6 +175,8 @@ export interface DecoderPanelProps {
   jtty?:           { list: JttySignal[]; spots: JttySpot[]; onTune: (rfHz: number) => void } | null;
   /** ★ V12 NCDXF beacons (VibeServer): the propagation grid (NcdxfView) — set while the tracker runs. */
   ncdxf?:          { report: NcdxfReport | null } | null;
+  /** ★ V12 VOR / ILS (VibeServer): the reading for the compass card / ILS needle (navaids.ts navCardXml) and the FIX line — set while VOR runs. */
+  nav?:            { vor: VorStatus | null; fix: string } | null;
   /** ★ V12 balloons (VibeServer): the payloads and the SSDV pictures so far (BalloonView) — set while it runs. */
   balloon?:        { report: BalloonReport | null; pictures: BalloonPic[] } | null;
   /** ★ V12 DSC (VibeServer): the calls newest first (DscView) and MAP for a position — set while DSC runs. */
@@ -233,13 +244,15 @@ function fmtSpotTimeSec(t: number): string {
 
 // Memoized spot row — with FlatList virtualization only the ~12 visible rows
 // render, and unchanged rows skip re-render entirely when new spots flush in.
-const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, onTuneHz, expanded, skimText, skimColour, hl, compact = false, explain = false }: {
+const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, onTuneHz, expanded, skimText, skimHz, skimColour, hl, compact = false, explain = false }: {
   s: SpotRow; isCW: boolean; font: string; callColor: string; expanded: boolean;
   onTuneHz?: (hz: number) => void;
   /** ★★★ beta92 the pad / keyboard / remote highlight (utils/spotsNav): the focus tint, as DAB's rows draw it. */
   hl?: string;
   /** ★★ beta92 a CW / RTTY spot in the BAND SKIMMER: its signal's message (expanded only) and its confidence colour. */
   skimText?: string; skimColour?: string;
+  /** ★ the band skimmer signal's own frequency (Hz) — the expanded detail line ends with it in kHz, as the web's */
+  skimHz?: number;
   /** ★ Half-open lower panel (~300 pt): tighter cells and no country column — it moves to the expanded line — so the
    *  CALLSIGN keeps its room (at full width it was left ~30 pt). Everywhere else false: the row as always. */
   compact?: boolean;
@@ -315,6 +328,7 @@ const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, 
             s.grid,
             s.bearing != null ? `${Math.round(s.bearing)}°` : undefined,
             fmtSpotTimeSec(s.time),
+            skimHz != null && skimHz > 0 ? `${(skimHz / 1e3).toFixed(2)} kHz` : undefined,   // ★ the signal's own kHz (web sdetail)
           ])}
         </Text>
       )}
@@ -402,7 +416,7 @@ const DECODER_LABELS: Partial<Record<NonNullable<DecoderType>, string>> = {
   tones:   'DTMF / 5-TONE',   // ★ V12 DTMF + 5-tone selective calling
   vor:     'VOR / ILS',       // ★ V12 VOR radial / ILS deviation
   sarsat:  '406 MHz BEACONS', // ★ V12 COSPAS-SARSAT
-  // ★ V12: a VibeServer's HFDL on the listener's USB dial — one line per message; the aircraft go on the HFDL MAP
+  // ★ V12: a VibeServer's HFDL on the listener's USB dial — one line per message; the aircraft go on the aviation map (the box's MAP)
   hfdl:    'HFDL',
   // ★ V12: the MFSK keyboard modes, one key a family (services/textModes.ts); the status line names the sub-mode
   mfsk:    'MFSK',
@@ -459,12 +473,12 @@ const pgStyles = StyleSheet.create({
 
 export default function DecoderPanel({
   activeDecoder, decoderText, pageRows, aircraft, decoderStatus, cleanupText = '', cleanupActive = false, decoding, notice, toneLine, muteNote, onUnmute,
-  bottomOffset, onClear, onClose, navtex, onNavtexMap,
+  bottomOffset, onClear, onClose, navtex, onNavtexMap, onHfdlMap = null, onSpotsMap = null,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
   spotsKind = null, spots = [], onTuneHz,
   dabProgrammes = [], dabEnsemble = '', activeDabId, onSelectDab, dabSpeed = 1, onDabSpeed,
-  onOpenFreq, onShownChange, topLimit, topSafe, tunedHz = 0, receiverPos = null, cw: cwProp = null, psk = null, rtty = null, jtty = null, ncdxf = null, balloon = null, dsc = null, aprs = null, scanner = null,
+  onOpenFreq, onShownChange, topLimit, topSafe, tunedHz = 0, receiverPos = null, cw: cwProp = null, psk = null, rtty = null, jtty = null, ncdxf = null, nav = null, balloon = null, dsc = null, aprs = null, scanner = null,
   spotModes, spotsTitle, spotModeStates, bandSkim = null,
 }: DecoderPanelProps) {
   const sfModes = React.useMemo(() => spotFilterModes(spotModes ?? SF_MODES_UBERSDR), [spotModes]);
@@ -580,6 +594,10 @@ export default function DecoderPanel({
       (sfBand === 'ALL' || s.band === sfBand) &&
       (cutoff === 0 || s.time >= cutoff));
   }, [isSpotsMode, spots, spotsKind, sfMode, sfBand, sfAge, spotModes]);
+  // ★ the header's MAP (the web's syncSpotsMapKey): only while a listed spot has a grid the map can place
+  const hasSpotsMap = !!onSpotsMap;
+  const spotsMapKey = React.useMemo(() => isSpotsMode && spotsKind === 'digi' && hasSpotsMap
+    && visibleSpots.some((s) => !!s.grid && gridToLatLon(s.grid) != null), [isSpotsMode, spotsKind, hasSpotsMap, visibleSpots]);
   // ★ a filter for a mode this server no longer lists falls back to ALL (never a filter that hides everything)
   useEffect(() => { if (!sfModes.includes(sfMode)) setSfMode('ALL'); }, [sfModes, sfMode]);
 
@@ -1033,7 +1051,7 @@ export default function DecoderPanel({
       <SpotRowView s={item} isCW={spotsKind === 'cw'} font={FONT}
                    callColor={tk.accent}
                    onTuneHz={onTuneHz} expanded={spotsExpanded}
-                   skimText={sg ? (t || '\u2026') : undefined}
+                   skimText={sg ? (t || '\u2026') : undefined} skimHz={sg ? sg.hz : undefined}
                    skimColour={sg && sg.set ? CW_Q_COLOURS[sg.q] : undefined} explain={cwPlain}
                    hl={spotHlKey !== null && spotRowKey(item) === spotHlKey ? spotHlTint : undefined} compact={spotsCompact} />
     );
@@ -1664,6 +1682,21 @@ export default function DecoderPanel({
   const toneRow = activeDecoder === 'rtty' && !!toneLine ? (
     <Text style={[dp.toneLine, { color: dc.status, fontFamily: FONT }]} accessibilityLiveRegion="polite">{toneLine}</Text>
   ) : null;
+  /* ★★ V12 VOR / ILS: the web's #navCard — the compass card with the radial FROM the station, or the ILS needle on its
+   *  five-dot scale (navaids.ts navCardSvg, theme colours for the web's CSS variables), then the FIX line where this radial
+   *  crosses another station's. 406 MHz: SARSAT_NOTE in the box, not only in the options hint (the web's renderNavCard). */
+  const navXml = activeDecoder === 'vor' && nav ? navCardXml(nav.vor, { text: dc.output, dim: tk.muted, accent: tk.accent }) : '';
+  const navRow = activeDecoder === 'sarsat' ? (
+    <Text style={[dp.navNote, { color: tk.muted, fontFamily: FONT }]}>{SARSAT_NOTE}</Text>
+  ) : activeDecoder === 'vor' && nav ? (
+    <View style={dp.navCard}>
+      {!!navXml && <View accessible accessibilityRole="image" accessibilityLabel={nav.vor ? vorStateText(1, nav.vor) : ''}>
+        <SvgXml xml={navXml} width="100%" height={128} />
+      </View>}
+      {!!nav.fix && <Text style={[dp.navNote, { color: tk.muted, fontFamily: FONT }]} selectable>{nav.fix}</Text>}
+      {!navXml && !!nav.vor && <Text style={[dp.navNote, { color: tk.muted, fontFamily: FONT }]}>{NAV_SEARCHING}</Text>}
+    </View>
+  ) : null;
   /* ★★ V12 BAND GOVERNOR: which modes are live — a chip per mode in its map colour and letter (digiModes), its state
    *  in words for VoiceOver (spotsBand spotChipText). Only in Band (the server sends no status in Single). A piece, so the
    *  half-open split can draw it in the upper panel. */
@@ -1721,7 +1754,7 @@ export default function DecoderPanel({
       )}
       {isNavtex && (nvShown ? (
         <View style={[dp.nvHead, dp.splitPad, { borderBottomColor: 'transparent' }]}>
-          <Text style={[dp.nvTitle, { color: tk.accent, fontFamily: FONT }]} numberOfLines={3}>{navtexTitle(nvShown)}</Text>
+          <Text style={[dp.nvTitle, { color: tk.accent, fontFamily: FONT }]} numberOfLines={3}>{navtexTitle(nvShown, nvPlace)}</Text>
           <Text style={[dp.nvMeta, { color: tk.muted, fontFamily: FONT }]} numberOfLines={1}>
             {[nvViewingPrev ? 'PREVIOUS' : !nvShown.done ? 'RECEIVING' : 'STANDING BY',
               navtexLostPct(nvShown) != null ? `${navtexLostPct(nvShown)}% lost` : ''].filter(Boolean).join(' · ')}
@@ -1746,6 +1779,7 @@ export default function DecoderPanel({
         </View>
       )}
       {isTextFlow && toneRow}
+      {isTextFlow && navRow}
       {isTextFlow && (
         <FlowUpper flow={flow} height={upperBodyH} style={[dp.bodyContent, scrollLane]}>{flowText}</FlowUpper>
       )}
@@ -1789,7 +1823,11 @@ export default function DecoderPanel({
       {isNavtex && !!nvShown && (
         <ScrollView ref={outputRef} style={[dp.body, lowerSize]} contentContainerStyle={[dp.bodyContent, scrollLane]}
           {...bodyScroll} showsVerticalScrollIndicator>
-          <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]} selectable>{navtexBody(nvShown)}</Text>
+          {/* ★ the single box's quality row and the SNR strip down the text's left, in the split too */}
+          <NavtexQualityRow split={nvShown.split} snr={nvShown.snr} color={tk.muted} fontFamily={FONT} />
+          {(() => { const body = navtexBody(nvShown);
+            return <SnrStripText text={body} selectable style={[dp.output, { color: dc.output, fontFamily: FONT }]}
+                                 ranges={nvShown.snr ? snrRanges(nvShown.snr, bodyTextBase(body), body.length) : null} />; })()}
         </ScrollView>
       )}
       {isImageMode && imageRef && (
@@ -1943,10 +1981,26 @@ export default function DecoderPanel({
             </HBtn>
           )}
 
+          {/* ★★ V12 MAP, IN THE HEADER (Stuart, 2026-10-27: "the header needs a map button too") — the listed stations on
+              the spots map (the web's #sfMap, the menu's opener). Only while a listed spot has a grid that places it. */}
+          {spotsMapKey && (
+            <HBtn run hitSlop={6} accessibilityLabel="The decoded stations on the map"
+              onPress={(e: any) => { e?.stopPropagation(); onSpotsMap?.(); }}>
+              <DecoderKeyLabel>MAP</DecoderKeyLabel>
+            </HBtn>
+          )}
+
           {/* ★ V12 NAVTEX: MAP — the stations received (the web box's MAP key). Only where the server keeps NAVTEX. */}
           {isNavtex && !!onNavtexMap && (
             <HBtn run hitSlop={6} accessibilityLabel="NAVTEX stations received, on the map"
               onPress={(e: any) => { e?.stopPropagation(); onNavtexMap?.(); }}>
+              <DecoderKeyLabel>MAP</DecoderKeyLabel>
+            </HBtn>
+          )}
+          {/* ★ V12 HFDL: MAP — the AVIATION MAP, HFDL first (the web box's #hfdlMapBtn — the menu's key is the decoder, HFDL, as the web's) */}
+          {activeDecoder === 'hfdl' && !isSpotsMode && !!onHfdlMap && (
+            <HBtn run hitSlop={6} accessibilityLabel="Aviation map — the aircraft heard on HFDL"
+              onPress={(e: any) => { e?.stopPropagation(); onHfdlMap?.(); }}>
               <DecoderKeyLabel>MAP</DecoderKeyLabel>
             </HBtn>
           )}
@@ -2237,6 +2291,7 @@ export default function DecoderPanel({
           </View>
         )}
         {!minimised && isTextFlow && toneRow}
+        {!minimised && isTextFlow && navRow}
         {!minimised && !isNavtex && !isListDec && !isNcdxf && !isBalloon && !isScanner && !isImageMode && !isSpotsMode && !isAircraftMode && !isDabMode && (
           <ScrollView
             ref={outputRef}
@@ -2434,6 +2489,8 @@ const makeDp = (T: DecoderTokens) => StyleSheet.create({
   body:        {},
   bodyContent: { padding: 12 },
   // ★★ b101 RTTY's tone line: the text's own left edge (bodyContent's 12), smaller and dimmer than the text, wrapping
+  navCard:     { paddingHorizontal: 8, paddingTop: 6 },
+  navNote:     { fontSize: 11, lineHeight: 15, paddingHorizontal: 12, paddingTop: 6 },
   toneLine:    { fontSize: 10, letterSpacing: 0.5, lineHeight: 14, paddingHorizontal: 12, paddingTop: 8, marginBottom: -6 },
   dabRow:      { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   dabName:     { flex: 1, fontSize: 14 },

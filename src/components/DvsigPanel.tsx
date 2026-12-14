@@ -11,7 +11,7 @@
  *     signed-in owner who opted in); this box draws what it was sent. MAP only for amateur positions (dvsigMapPoints).
  * ★ No dead controls: every key does something — a pin is sent to the server, the next report lights it.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { DecoderShell, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, decoderBodyInset,
          useDecoderTokens, useDecoderStyles, type DecoderTokens } from './DecoderShell';
@@ -38,6 +38,7 @@ export default function DvsigPanel(p: DvsigPanelProps) {
   const bodyH = Math.round(p.topLimit != null ? Math.max(90, winH - p.bottomOffset - p.topLimit - HEADER_H - decoderBodyInset(tk)) : 200);
   const st = p.state;
   const pin = st?.pin ?? 'auto';
+  const [min, setMin] = useState(false);   // ★ minimised: the header alone
   const note = st ? (st.amateur ? `${st.band}: callsigns and IDs are shown` : st.ids ? 'Not an amateur frequency: IDs shown (the server owner\u2019s choice)'
                                  : 'Not an amateur frequency') : 'Listening…';   // ★★★ b104 no trace of what is not shown
   const pts = dvsigMapPoints(st);
@@ -45,13 +46,17 @@ export default function DvsigPanel(p: DvsigPanelProps) {
   const narrow = winW < 520;
   return (
     <DecoderShell bottom={p.bottomOffset} maxWidth={DV_MAX_W}>
-      <DecoderHeader>
+      {/* ★ the header minimises / restores the box, as every decoder box's (DecoderPanel's − / □) — the radio stays in DV ID */}
+      <DecoderHeader onPress={() => setMin((m) => !m)}>
         <View style={[s.dot, live && s.dotOn]} />
-        <DecoderTitle>DV ID</DecoderTitle>
+        <DecoderTitle minimised={min}>DV ID</DecoderTitle>
         <View style={{ flex: 1 }} />
         {!!p.onMap && pts.length > 0 && <DecoderKey label="MAP" onPress={p.onMap} accessibilityLabel="Amateur stations that sent a position, on the map" />}
+        <DecoderKey label={min ? '\u25A1' : '\u2212'} onPress={() => setMin((m) => !m)}
+                    accessibilityLabel={min ? 'Restore the DV ID box' : 'Minimise the DV ID box'} />
         <DecoderKey label="EXIT" onPress={p.onExit} accessibilityLabel="Leave DV ID and return to NFM" />
       </DecoderHeader>
+      {!min && (<>
       <View style={s.pins}>
         {DV_PINS.map((x) => (
           <DecoderKey key={x.id} active={pin === x.id} label={narrow && x.id === 'dstar' ? 'D★' : x.label}
@@ -73,6 +78,7 @@ export default function DvsigPanel(p: DvsigPanelProps) {
           ))}
         </ScrollView>
       </DecoderBody>
+      </>)}
     </DecoderShell>
   );
 }
