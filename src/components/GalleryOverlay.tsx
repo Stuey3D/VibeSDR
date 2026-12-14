@@ -306,6 +306,9 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [items, setItems] = useState<GalleryItem[] | null>(null);
   const listRef = React.useRef<FlatList<GalleryItem>>(null);
   const [note, setNote] = useState('');
+  /* ★★ 12-14 THE LIST FAILED TO LOAD: only the note shows (the web's renderGallery empties the list and says why) —
+   *  never "Nothing decoded yet…" above "This server has no gallery", two lines that contradict each other. */
+  const [loadErr, setLoadErr] = useState(false);
   const [rangeShown, setRangeShown] = useState('all');   // ★ beta92 the range the shown list was answered for
   const [open, setOpen] = useState<GalleryItem | null>(null);
   // ★★ b101 LIVE NOW: does this server stream them (gallery.json "live":true — an older one: nothing drawn), the list, the one watched
@@ -334,8 +337,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   // ★ read in load's catch without making load depend on it (a dependency would refetch on every page-count change)
   const pagesRef = useRef(1); pagesRef.current = pages;
   const load = useCallback(async () => {
-    if (kind === PSKR_KIND) { setItems([]); setNote(''); return; }   // ★★ 12-14 the tab is not a list (GalleryPskrTab)
-    setItems(null); setNote('');
+    if (kind === PSKR_KIND) { setItems([]); setNote(''); setLoadErr(false); return; }   // ★★ 12-14 the tab is not a list (GalleryPskrTab)
+    setItems(null); setNote(''); setLoadErr(false);
     try {
       // ★★ b101 the view's params go only once its keys were drawn (dxOn / find can only be set from them)
       let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`
@@ -373,21 +376,23 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       }
       // ★ V12 2026-11-04 a failed PAGE keeps the pager (Stuart: "trying to go back pages … the page buttons disappeared") —
       //   only a server with no gallery at all (404) loses it. Same rule as the web client.
-      if (!r.ok || j?.error) { setItems([]); setShownTotal(0); if (r.status === 404) setPages(1); setNote(String(j?.error || 'This server has no gallery.')); return; }
+      if (!r.ok || j?.error) { setItems([]); setLoadErr(true); setShownTotal(0); if (r.status === 404) setPages(1); setNote(String(j?.error || 'This server has no gallery.')); return; }
       const n = paged ? galleryPageCount(j.total) : 1;
       setPages(n);
       // ★★★ b101 what DELETE ALL SHOWN would take — nothing to offer on an empty list
       setShownTotal(paged ? Number(j.total) || 0 : Array.isArray(j.items) ? j.items.length : 0);
       if (paged && page > n && j.total > 0) { setPage(n); return; }   // ★ the gallery shrank under us
       // ★ V12 a METEOR pass's map outline is data for its pictures, never a row of its own (lrptOutline.ts)
-      setItems(Array.isArray(j.items) ? (j.items as GalleryItem[]).filter((it) => !isOutlineItem(it)) : []);
+      const shownItems = Array.isArray(j.items) ? (j.items as GalleryItem[]).filter((it) => !isOutlineItem(it)) : [];
+      setItems(shownItems);
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
       // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
+      //    ★ 12-14 the whole view (STRONGEST too) and the rows shown — the web's call, argument for argument
       setNote(j.enabled === false ? 'This server keeps no gallery.'
-        : galleryViewFooter(j.total, { dx: dxOn, dxKm, far, find }, galleryDxShown(j), galleryKnowsFind(j),
-                            galleryRangeFooter(sOk ? galleryLessSums(j) : j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size)));
+        : galleryViewFooter(j.total, { dx: dxOn, dxKm, far, find, strong }, galleryDxShown(j), galleryKnowsFind(j),
+                            galleryRangeFooter(sOk ? galleryLessSums(j) : j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size, shownItems.length)));
       setRangeShown(j.since ? range : 'all');
-    } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
+    } catch { setItems([]); setLoadErr(true); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
   }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ, dxOn, dxKm, far, find, strong]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
@@ -1205,7 +1210,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <Text style={s.pageLab}>{galleryPageLabel(page, pages)}</Text>
                     </View>
                   ) : null}
-                  ListHeaderComponent={(liveList && liveList.items.length > 0) || (navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || (digiC && onDigiMap) || skyRow ? (<>
+                  ListHeaderComponent={!loadErr && ((liveList && liveList.items.length > 0) || (navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || (digiC && onDigiMap) || skyRow) ? (<>
                   {/* ★★ b101 LIVE NOW — first: everything being received right now; WATCH opens it live */}
                   {!!liveList && liveList.items.length > 0 && (<>
                     <Text style={[s.tag, { color: '#FF6B6B', marginTop: 2 }]} accessibilityRole="header">
@@ -1271,7 +1276,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                     </TouchableOpacity>
                   )}
                   </>) : null}
-                  ListEmptyComponent={<Text style={s.dim}>{galleryViewEmpty(view, dxOk, findOk) || (galleryRangePhrase(rangeShown)
+                  ListEmptyComponent={loadErr ? null : <Text style={s.dim}>{galleryViewEmpty(view, dxOk, findOk) || (galleryRangePhrase(rangeShown)
                     ? `Nothing ${kind ? 'from this decoder ' : ''}kept ${galleryRangePhrase(rangeShown)} — try a longer range.`
                     : kind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.')}</Text>}
                   renderItem={({ item: it }) => (
