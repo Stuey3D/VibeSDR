@@ -228,14 +228,21 @@ export function amTabNow(tabs: readonly AmLayer[], pick: AmLayer | '' | null | u
  *  BEACONS its site and bands — every one through the HEARD IN window (amKeep). ★★★ 11-30 no cap (Stuart: no fixed count
  *  caps on any list): the LIST draws a page of 100 at a time (MapChrome, src/utils/listPages.ts). */
 /** A spot as the list reads it (the app's SpotRow: time in ms; `src` set on a station from the store). */
-export interface AmSpotIn { call: string; mode: string; band: string; time: number; distKm?: number; country?: string; src?: number }
+export interface AmSpotIn { call: string; mode: string; band: string; time: number; distKm?: number; country?: string; src?: number;
+  /** ★★ 12-14 for the merge (amSpotsIn) and the card: SNR, the store's reports / bands / modes / first heard (ms), the radios */
+  snr?: number; count?: number; bands?: string[]; modes?: string[]; first?: number; radios?: string[] }
+/** ★★ 12-14 a station once (amSpotsIn): the newest report, with every report of the call counted (`count`), its bands and
+ *  modes, its first heard (ms) and the radios that heard it. */
+export type AmStation<S extends AmSpotIn = AmSpotIn> = S & { count: number; bands: string[]; modes: string[]; radios: string[] }
 /** An APRS station as the list reads it (digiMapShared.ts DigiAprsPoint: age = since last heard, s). */
 export interface AmAprsIn { key: string; call: string; age: number; km: number | null; symName?: string; comment?: string;
   /** ★★ b101 where it was heard: "HF 10147.6 kHz" / "VHF 144.800 MHz" ('' = not known) — the list says it first */
   band?: string }
 export interface AmListIn { spots?: readonly AmSpotIn[] | null; aprs?: readonly AmAprsIn[] | null; mesh?: readonly AmMeshPoint[] | null; beacons?: readonly AmBeaconPoint[] | null }
 /** One row (services/tracks.ts TrackRow's shape — TrackLiveList draws it). */
-export interface AmRow { key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: 0; range: string; brg: string; noPos: false; age: string; em: false }
+export interface AmRow { key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: 0; range: string; brg: string; noPos: false; age: string; em: false;
+  /** ★★ 12-14 the SPOTS row's SNR beside its km (the web row's pill: km · SNR) */
+  gs?: string }
 /** "45 s" · "12 min" · "3 h" · "2 days" — the row's age (the list adds "heard … ago" for a screen reader). */
 export function amAgoShort(sec: number): string {
   const s = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
@@ -243,16 +250,52 @@ export function amAgoShort(sec: number): string {
 }
 /** ★ A spot's key — the map page's own key(s) (call|band|MODE), prefixed, so a row finds its marker. */
 export function amSpotKey(call: string, band: string, mode: string): string { return `spot:${call}|${band}|${String(mode || '').toUpperCase()}`; }
+/** ★★ 12-14 "+5 dB" / "-12 dB" ('' = none) — a spot's SNR as the web's rows say it */
+export function amSnrTxt(snr: number | null | undefined): string { return snr != null && Number.isFinite(snr) ? `${snr > 0 ? '+' : ''}${Math.round(snr)} dB` : ''; }
 const kmTxt = (km: number | null | undefined) => (km != null && Number.isFinite(km) && km >= 0 ? `${Math.round(km)} km` : '');
-/** The spots in the window, each station-band-mode once (the newest wins), newest first. */
-export function amSpotsIn<S extends AmSpotIn>(spots: readonly S[] | null | undefined, win: string, nowMs: number): S[] {
-  const by = new Map<string, S>();
+/** ★★ 12-14 THE RADIO filter (the web's radioOk — logRadio.ts): a pick shows the stations that radio heard; one with no
+ *  radio (kept before beta92, or this app's own live decode) shows under every radio. */
+export function amRadioOk(radios: readonly string[] | null | undefined, pick: string): boolean {
+  return !pick || !radios || !radios.length || radios.indexOf(pick) >= 0;
+}
+/** The spots in the window, ★★ 12-14 EACH STATION ONCE (the web's mergeSpots — Stuart: one entry per callsign): the newest
+ *  report wins the row (its mode, band, SNR, time); the counts add up — the store's own count (a stored row, `src` set, is
+ *  one per call and carries every report it kept) plus this app's live reports newer than the store's last (older ones
+ *  are already in its count); bands, modes and radios are the union; first heard the earliest. Newest first. */
+export function amSpotsIn<S extends AmSpotIn>(spots: readonly S[] | null | undefined, win: string, nowMs: number): Array<AmStation<S>> {
+  const by = new Map<string, S[]>();
   for (const s of spots ?? []) {
     if (!s || !s.call || !amKeep((nowMs - s.time) / 1000, win)) continue;
-    const k = amSpotKey(s.call, s.band, s.mode), was = by.get(k);
-    if (!was || s.time > was.time || (s.time === was.time && s.src != null && was.src == null)) by.set(k, s);
+    const l = by.get(s.call);
+    if (l) l.push(s); else by.set(s.call, [s]);
   }
-  return [...by.values()].sort((a, b) => b.time - a.time);
+  const out: Array<AmStation<S>> = [];
+  for (const its of by.values()) {
+    let st: S | null = null, nw: S = its[0];
+    for (const s of its) {
+      if (s.src != null && (!st || s.time > st.time)) st = s;
+      if (s.time > nw.time || (s.time === nw.time && s.src != null && nw.src == null)) nw = s;
+    }
+    const stT = st ? st.time : -Infinity;
+    let count = st ? Math.max(1, st.count || 1) : 0, first = st ? (st.first || st.time) : Infinity;
+    const bands: string[] = [], modes: string[] = [], radios: string[] = [];
+    const add = (l: string[], v: string | undefined) => { if (v && l.indexOf(v) < 0) l.push(v); };
+    add(bands, nw.band); add(modes, String(nw.mode || '').toUpperCase());
+    if (st) { for (const b of st.bands ?? []) add(bands, b); for (const m of st.modes ?? []) add(modes, String(m).toUpperCase()); }
+    for (const s of its) {
+      add(bands, s.band); add(modes, String(s.mode || '').toUpperCase());
+      for (const r of s.radios ?? []) add(radios, r);
+      if (s.src == null) { if (s.time > stT) count++; if (s.time < first) first = s.time; }
+      else if (s.first && s.first < first) first = s.first;
+    }
+    const m = { ...(st ?? {}), ...nw, count, bands, modes, radios } as AmStation<S>;
+    if (st) m.src = st.src;
+    if (Number.isFinite(first)) m.first = first;
+    if (st && m.distKm == null && st.distKm != null) m.distKm = st.distKm;
+    if (st && !m.country && st.country) m.country = st.country;
+    out.push(m);
+  }
+  return out.sort((a, b) => b.time - a.time);
 }
 /** ★ How many of each layer are in the window (the tabs' counts). */
 export function amCountsOf(d: AmListIn, win: string, nowMs: number): Record<AmLayer, number> {
@@ -268,9 +311,14 @@ export function amListRows(tab: AmLayer, d: AmListIn, win: string, nowMs: number
   const row = (key: string, colour: string, name: string, second: string, range: string, ageSec: number): AmRow =>
     ({ key, colour, flag: '', name, second, sp: '', trend: 0, range, brg: '', noPos: false, age: amAgoShort(ageSec), em: false });
   if (tab === 'spots') {
-    return amSpotsIn(d.spots, win, nowMs).map((s) => row(amSpotKey(s.call, s.band, s.mode), colourOf(s.mode), s.call,
-      [String(s.mode || '').toUpperCase(), s.band, s.country, s.src != null ? amSrcWords(s.src) : 'Heard by this app\u2019s decoder'].filter(Boolean).join(' \u00b7 '),
-      kmTxt(s.distKm), (nowMs - s.time) / 1000));
+    // ★ the key is the page's marker for the station's NEWEST report (call|band|MODE) — a row finds where it is drawn
+    return amSpotsIn(d.spots, win, nowMs).map((s) => {
+      const r = row(amSpotKey(s.call, s.band, s.mode), colourOf(s.mode), s.call,
+        [String(s.mode || '').toUpperCase(), s.band, s.country, s.src != null ? amSrcWords(s.src) : 'Heard by this app\u2019s decoder'].filter(Boolean).join(' \u00b7 '),
+        kmTxt(s.distKm), (nowMs - s.time) / 1000);
+      const snr = amSnrTxt(s.snr);
+      return snr ? { ...r, gs: snr } : r;
+    });
   }
   if (tab === 'aprs') {
     return (d.aprs ?? []).filter((a) => amKeep(a.age, win)).map((a) => row(`aprs:${a.key}`, '#88CCEE', a.call,

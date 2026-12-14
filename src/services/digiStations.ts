@@ -96,13 +96,17 @@ export function digiStationsMerge(held: Map<string, StoredStation>, got: StoredS
 }
 
 /** The stored stations as the map's spot rows — only those with a locator (the map places nothing it cannot). */
-export function digiStationRows(held: Map<string, StoredStation>): SpotRow[] {
-  const out: SpotRow[] = [];
+/** ★★ 12-14 a stored station's row carries its store counts too (the AMATEUR map's merge — amateurMap.ts amSpotsIn: the
+ *  reports kept, its bands and modes — the card's "heard N×", the popup's tally). */
+export type DigiSpotRow = SpotRow & { count?: number; bands?: string[]; modes?: string[] };
+export function digiStationRows(held: Map<string, StoredStation>): DigiSpotRow[] {
+  const out: DigiSpotRow[] = [];
   for (const s of held.values()) {
     if (!s.grid) continue;
     out.push({ kind: 'digi', time: s.last * 1000, mode: s.mode, band: s.band, call: s.call, snr: s.snr, freqHz: s.freq,
                grid: s.grid, country: s.country, ...(s.km != null ? { distKm: s.km } : {}), ...(s.radios.length ? { radios: s.radios } : {}),
-               src: s.src, ...(s.first ? { first: s.first * 1000 } : {}) });   // ★ beta96 maps2 who heard it (the AMATEUR map's row); ★★★ first heard (THIS SESSION)
+               src: s.src, ...(s.first ? { first: s.first * 1000 } : {}),
+               count: s.count, ...(s.bands.length ? { bands: s.bands } : {}), ...(s.modes.length ? { modes: s.modes } : {}) });   // ★ beta96 maps2 who heard it (the AMATEUR map's row); ★★★ first heard (THIS SESSION)
   }
   return out;
 }

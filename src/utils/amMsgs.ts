@@ -85,7 +85,9 @@ export function facetOk(s: { band?: string | null; mode: string }, bandOff: Read
 /* ★★★ 11-30 A STATION's CARD (the web map's stationCardHtml): its details, then its messages. */
 export interface AmStationIn { call: string; mode?: string; band?: string; country?: string; grid?: string; km?: number | null;
   lat?: number | null; lon?: number | null; snr?: number | null; freqHz?: number | null; timeMs?: number; src?: number | null;
-  bands?: string[]; modes?: string[]; count?: number }
+  bands?: string[]; modes?: string[]; count?: number;
+  /** ★★ 12-14 the radios that heard it (ids — the card's "Heard by A and B", the web's heardBy) */
+  radios?: string[] }
 const agoWords = (s: number) => { s = Math.max(0, Math.round(s)); return s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
 /** Who heard a stored station (vibe_station_store.h origin bits) — the list's own words (amateurMap.ts amSrcWords). */
 export function amSrcText(src: number): string {
@@ -97,7 +99,9 @@ export function amSrcText(src: number): string {
 }
 /** The card's detail lines (`dim` = the quieter ones): country; locator · km · bearing; mode · band · SNR · MHz; bands /
  *  modes; last heard; how heard. No station (heard without a locator): the one line that says so. */
-export function amStationLines(call: string, s: AmStationIn | null, o: { me: LatLon | null; nowMs: number; countryOf?: (c: string) => string }): Array<{ text: string; dim: boolean }> {
+export function amStationLines(call: string, s: AmStationIn | null, o: { me: LatLon | null; nowMs: number; countryOf?: (c: string) => string;
+  /** ★★ 12-14 the server's radios (logRadio.ts — null unless 2+): their names for "Heard by …" */
+  radios?: ReadonlyArray<{ id: string; name: string }> | null }): Array<{ text: string; dim: boolean }> {
   const out: Array<{ text: string; dim: boolean }> = [];
   const line = (text: string, dim = false) => { if (text) out.push({ text, dim }); };
   line((s && s.country) || (o.countryOf ? o.countryOf(call) : '') || '');
@@ -107,8 +111,15 @@ export function amStationLines(call: string, s: AmStationIn | null, o: { me: Lat
   line([s.mode ?? '', s.band ?? '', s.snr != null && Number.isFinite(s.snr) ? `${s.snr > 0 ? '+' : ''}${s.snr} dB` : '', s.freqHz ? `${(s.freqHz / 1e6).toFixed(4)} MHz` : ''].filter(Boolean).join(' · '));
   if ((s.bands && s.bands.length > 1) || (s.modes && s.modes.length > 1)) line(`Bands ${(s.bands ?? [s.band ?? '']).join(' ')} · Modes ${(s.modes ?? [s.mode ?? '']).join(' ')}`, true);
   if (s.timeMs) line(`Last heard ${hmsUtc(s.timeMs / 1000).slice(0, 5)} UTC (${agoWords((o.nowMs - s.timeMs) / 1000)})${s.count ? ` · heard ${s.count}×` : ''}`, true);
-  line(s.src != null ? amSrcText(s.src) : 'Heard by this app’s decoder', true);
+  line([s.src != null ? amSrcText(s.src) : 'Heard by this app’s decoder', amHeardBy(s.radios, o.radios ?? null)].filter(Boolean).join(' · '), true);
   return out;
+}
+/** ★★ 12-14 "Heard by A and B" / "Heard by A, B and C" — a station two or more of the server's radios heard (the web's
+ *  heardBy); '' with one radio, or where the server names no radios. */
+export function amHeardBy(ids: readonly string[] | null | undefined, radios: ReadonlyArray<{ id: string; name: string }> | null): string {
+  if (!radios || !ids || ids.length < 2) return '';
+  const n = ids.map((id) => radios.find((r) => r.id === id)?.name || id);
+  return 'Heard by ' + (n.length === 2 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`);
 }
 /** The card's MESSAGES section: the station's own day once the server answered (`own`), else the held ones that name it. */
 export const AM_CARD_ROWS = 50;

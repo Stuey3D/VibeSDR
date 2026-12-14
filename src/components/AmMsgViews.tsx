@@ -4,11 +4,12 @@
  * amStationLines / amFacets, src/services/skimLive.ts skimRowModel). Rows are the LIST drawer's own lines (MapChrome
  * extraRows: paged 100 at a time, a pad walks them). docs/v12/APP-REST-PARITY.md.
  */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { NavRow, NavRing, useNavButton, useNavFocus } from './PanelNav';
 import { DECODER_FONT } from './DecoderShell';
 import type { DigiMsgRowModel, Facet } from '../utils/amMsgs';
+import { amClockText } from '../utils/amCards';
 import type { SkimRowModel } from '../services/skimLive';
 
 const F = DECODER_FONT;
@@ -79,7 +80,8 @@ export function AmKey({ label, on, words, onPress, radio }: { label: string; on:
 /** ★★★ 11-30 BAND / MODE (MAP CONTROLS): ALL at the head, then the chips the window holds, most heard first, each with its
  *  count; each toggles; ALL turns every one on (or, all on, every one off). */
 export function AmFacetRow({ title, facets, off, onAll, onFlip }: { title: string; facets: readonly Facet[]; off: ReadonlySet<string>; onAll: () => void; onFlip: (id: string) => void }) {
-  if (!facets.length) return null;
+  // ★★ 12-14 the web's rule: a row only with 2+ chips to choose between (or one switched off — the way back on)
+  if (facets.length < 2 && !facets.some((x) => off.has(x[0]))) return null;
   const all = facets.every((x) => !off.has(x[0]));
   return (
     <View style={{ paddingVertical: 4 }}>
@@ -90,6 +92,19 @@ export function AmFacetRow({ title, facets, off, onAll, onFlip }: { title: strin
           {facets.map(([id, n]) => <AmKey key={id} label={`${id} · ${n}`} on={!off.has(id)} words={`${title} ${id}: ${n} station${n === 1 ? '' : 's'}`} onPress={() => onFlip(id)} />)}
         </ScrollView>
       </NavRow>
+    </View>
+  );
+}
+
+/** ★★ 12-14 MAP CONTROLS' foot (the web's amNote + amClock): the notes (only this radio's own · this session since …) and the
+ *  clock, UTC and this device's own time, ticking once a second only while the card is open. */
+export function AmCtlFoot({ notes }: { notes: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  return (
+    <View style={{ paddingHorizontal: 4, paddingTop: 6 }}>
+      {!!notes && <Text style={st.note}>{notes}</Text>}
+      <Text style={st.clock} accessibilityLabel={`Time now: ${amClockText(now)}`}>{amClockText(now)}</Text>
     </View>
   );
 }
@@ -152,4 +167,6 @@ const st = StyleSheet.create({
   cardS: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingTop: 7, borderTopWidth: 1, borderTopColor: '#243243' },
   cardSTxt: { fontFamily: F, fontSize: 12, letterSpacing: 0.8, color: '#b9c6d3', fontWeight: '700' },
   more: { fontFamily: F, fontSize: 13.5, color: C.gold, fontWeight: '700' },
+  note: { fontFamily: F, fontSize: 13, color: '#ffcf7a', marginBottom: 4 },
+  clock: { fontFamily: F, fontSize: 13, color: '#93a3b4' },
 });
