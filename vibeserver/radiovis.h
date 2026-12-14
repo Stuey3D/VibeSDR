@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "radiospi.h"
+
 /**
  * RadioVIS — the broadcaster's own PROGRAMME IMAGE and NOW text for the tuned FM station (Stuart 12-08).
  *
@@ -72,8 +74,10 @@ std::string topicBase(const std::string& piHex, const std::string& ecc, double f
 std::string dabTopicBase(int ecc, uint16_t eid, uint32_t sid, int scids);
 /** ★ 12-12 the RadioDNS name of a DAB service: <scids>.<sid>.<eid>.<gcc>.dab.radiodns.org (radiodns.cpp logoForDab's). */
 std::string dabFqdn(int ecc, uint16_t eid, uint32_t sid, int scids);
-/** ★ 12-12 the `,"prog":{…}` fragment a DAB report (or an FM `rds` message) carries — JSON-escaped, "" when both are empty. */
-std::string dabProgJson(const std::string& img, const std::string& text);
+/** ★ 12-12 the `,"prog":{…}` fragment a DAB report (or an FM `rds` message) carries — JSON-escaped, "" when both are empty.
+ *  ★ 12-14 `src` says where it came from: "RadioVIS" (the live broker) or "SPI" (the broadcaster's published schedule,
+ *  radiospi.h). Both are RadioDNS, internet data; the clients label either one the same way ("RADIODNS" / "NOW · RadioDNS"). */
+std::string dabProgJson(const std::string& img, const std::string& text, const std::string& src = "RadioVIS");
 
 /** The frames this client sends. */
 std::string encodeConnect(const std::string& host);
@@ -110,8 +114,10 @@ private:
 // ── the service ──────────────────────────────────────────────────────────────────────────────
 
 /** Called (on the RadioVIS thread, no lock held) with the station's current image URL and text whenever either changes —
- *  both empty = nothing (yet / any more). `cookie` is what watch() was given, so a caller can drop a late answer. */
-using Sink = std::function<void(const std::string& who, uint64_t cookie, const std::string& img, const std::string& text)>;
+ *  both empty = nothing (yet / any more). `cookie` is what watch() was given, so a caller can drop a late answer.
+ *  `src` = "RadioVIS" (live) or "SPI" (the schedule's programme, when the broker has said nothing — radiospi.h). */
+using Sink = std::function<void(const std::string& who, uint64_t cookie, const std::string& img, const std::string& text,
+                                const std::string& src)>;
 void setSink(Sink fn);
 
 /**
@@ -132,11 +138,11 @@ void watch(const std::string& who, uint64_t cookie, const std::string& piHex, co
  * Each own-station listener's service is its own lease, so a listener only ever triggers the service they are on.
  * Returns true with the image URL / text (either may be empty) when the broker has said something.
  */
-bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text);
+bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text, std::string* src = nullptr);
 /** ★★ 12-12 The same lease for an SDR's FM station (each listener's ADVANCED RDS): PI hex, ECC hex ("" = work it out from
  *  `preferIso`, as watch() does), the frequency in Hz. Asked by the FM metadata sender once a second while on WFM. */
 bool fmWant(const std::string& piHex, const std::string& ecc, double freqHz, const std::string& preferIso,
-            std::string& img, std::string& text);
+            std::string& img, std::string& text, std::string* src = nullptr);
 constexpr int kDabLeaseMs = 60000;
 /** Tests: a shorter lease. */
 void setDabLeaseMs(int ms);
@@ -151,6 +157,17 @@ using ResolveFn = std::function<bool(const std::string& piHex, const std::string
 void setResolver(ResolveFn fn);
 /** The grace before an unused connection closes (default 30 s) and the first reconnect delay (default 5 s) — tests. */
 void setTimings(int graceMs, int retryMs);
+
+/**
+ * ★★ 12-14 THE SCHEDULE FALL-BACK (radiospi.h). Every station followed here (watch / dabWant / fmWant) whose broker has
+ * given no text and no image `graceMs` after the station was taken up — or that has no RadioVIS at all — has its SPI
+ * programme-information file read (once a UTC day, cached per station) and the programme on now is supplied instead,
+ * with src "SPI"; the hand-over to the next programme is a local deadline on this thread. Live RadioVIS always wins.
+ * Tests inject the transport and the clock here; unset = RadioDNS (vsradiodns::spiBaseOf + httpGetStatus) and the system
+ * clock. `clockMs` returns epoch ms.
+ */
+void setSpi(vsradiospi::GetFn get, vsradiospi::BaseFn base, int graceMs, std::function<int64_t()> clockMs = {});
+constexpr int kSpiGraceMs = 8000;
 
 /** Stop the thread and close every connection (tests, shutdown). */
 void shutdown();

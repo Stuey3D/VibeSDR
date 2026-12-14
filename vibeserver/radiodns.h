@@ -132,4 +132,13 @@ std::string cnameOf(const std::string& fqdn);
 std::string srvOf(const std::string& name);
 bool lastQueryTransient();
 
+/** ★★ 12-14 THE SPI HOST for a RadioDNS name, for the programme SCHEDULE (radiospi.h): CNAME → SRV _radiospi._tcp, else
+ *  _radioepg._tcp (the same order as the logo's SI.xml) → "http://host:port", or "https://host" for port 443. Uncached
+ *  (the schedule cache is the caller's). "" with `transient` = the network did not answer. */
+std::string spiBaseOf(const std::string& fqdn, bool& transient);
+/** ★★ 12-14 A GET that says what happened: the HTTP status (0 = no answer at all; 413 = the body was over `maxBytes`,
+ *  refused), the body in `body` only for a 2xx. Through the same transport as everything here (curl via vibeproc, no
+ *  shell; or the injected fetcher, which can only say 200 / 0). Redirects followed, http/https only, 12 s. */
+int httpGetStatus(const std::string& url, size_t maxBytes, std::string& body);
+
 }  // namespace vsradiodns

@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<epg xmlns="http://www.worlddab.org/schemas/spi/31"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xml:lang="en"
+     xsi:schemaLocation="http://www.worlddab.org/schemas/spi/31 spi_31.xsd">
+    <schedule creationTime="2026-11-30T13:06:06" originator="Global Radio">
+        <scope startTime="2026-12-14T00:00:00+00:00" stopTime="2026-12-15T01:00:00+00:00" />
+            <programme id="crid://epg.musicradio.com/programmes/8447/2556894" shortId="2556894">
+                <shortName>Sarah</shortName>
+                <mediumName>Sarah Gosling</mediumName>
+                <longName>Radio X Chilled with Sarah Gosling</longName>
+                <location>
+                    <time actualDuration="PT1H" actualTime="2026-12-14T00:00:00+00:00" duration="PT1H" time="2026-12-14T00:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Sarah provides the perfect playlist to help you wind down as Radio X offers up a chilled soundtrack.</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/eece1a7a-278a-44bb-bfc9-583ddf7071dd" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/83487eef-15be-48c7-a970-e9c2e541af29" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/8447" shortId="8447"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/5323/2556895" shortId="2556895">
+                <shortName>Rich</shortName>
+                <mediumName>Rich Walters</mediumName>
+                <longName>Rich Walters</longName>
+                <location>
+                    <time actualDuration="PT3H" actualTime="2026-12-14T01:00:00+00:00" duration="PT3H" time="2026-12-14T01:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Rich on Radio X with the best new music and classic tracks</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/9501efa6-747f-4f60-acbc-b5639ac90aad" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/dfb01c10-0105-4008-b772-bbb426bb4162" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/5323" shortId="5323"/>
+                <link uri="https://www.radiox.co.uk/radio/shows-presenters/rich-walters/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/8645/2556896" shortId="2556896">
+                <shortName>Adam</shortName>
+                <mediumName>Adam Brown</mediumName>
+                <longName>Adam Brown</longName>
+                <location>
+                    <time actualDuration="PT2H30M" actualTime="2026-12-14T04:00:00+00:00" duration="PT2H30M" time="2026-12-14T04:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Adam kicks off the day with great music on Early Breakfast</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/b98bc160-844c-4b91-8777-7f5d04ae5e6e" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/0d5b790e-db5a-4e2a-8eda-4947d5e21135" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/8645" shortId="8645"/>
+                <link uri="https://www.radiox.co.uk/radio/shows-presenters/adam-brown/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/5303/2556897" shortId="2556897">
+                <shortName>Chris</shortName>
+                <mediumName>Chris Moyles</mediumName>
+                <longName>The Chris Moyles Show</longName>
+                <location>
+                    <time actualDuration="PT3H30M" actualTime="2026-12-14T06:30:00+00:00" duration="PT3H30M" time="2026-12-14T06:30:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Chris and the team kick off Radio X each morning with the biggest show on the radio | @RadioX</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/b8f93e5d-d57d-464a-a041-77664c1c0456" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/d4794413-0070-4931-b2fb-477cedc49b09" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/5303" shortId="5303"/>
+                <link uri="https://www.radiox.co.uk/radio/shows-presenters/chris-moyles/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/6358/2556898" shortId="2556898">
+                <shortName>Toby</shortName>
+                <mediumName>Toby Tarrant</mediumName>
+                <longName>Toby Tarrant</longName>
+                <location>
+                    <time actualDuration="PT3H" actualTime="2026-12-14T10:00:00+00:00" duration="PT3H" time="2026-12-14T10:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Toby on Radio X with the very best new music and classic tunes | @RadioX</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/232e187f-07de-4705-aa1a-8a561ee2fa5f" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/29541332-5dfb-47d9-91a0-a766d62f857d" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/6358" shortId="6358"/>
+                <link uri="https://www.radiox.co.uk/radio/shows-presenters/toby-tarrant/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/6534/2556899" shortId="2556899">
+                <shortName>Issy</shortName>
+                <mediumName>Issy Panayis</mediumName>
+                <longName>Issy Panayis</longName>
+                <location>
+                    <time actualDuration="PT3H" actualTime="2026-12-14T13:00:00+00:00" duration="PT3H" time="2026-12-14T13:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Issy on the Radio X afternoon show with the best new music and classic tunes, plus of course, the Best Of British hour.</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/8f715a2a-b7ec-4e4f-ab3c-60f109ec7f97" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/b25f1652-ecef-4238-b188-977bb8e6b08c" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/6534" shortId="6534"/>
+                <link uri="http://www.radiox.co.uk/radio/shows-presenters/issy-panayis/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/5306/2556900" shortId="2556900">
+                <shortName>Johnny</shortName>
+                <mediumName>Johnny Vaughan</mediumName>
+                <longName>Johnny Vaughan</longName>
+                <location>
+                    <time actualDuration="PT3H" actualTime="2026-12-14T16:00:00+00:00" duration="PT3H" time="2026-12-14T16:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Johnny is joined by the crack team of Gavin &quot;The Woodman&quot; Woods and Dr Sunta Templeton for the Radio X 4til7 Thang.</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/ec6f4ef4-d99c-4eb0-9066-571bba273402" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/0c290e37-9b20-4179-a0ef-ecbd6b9b815c" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/5306" shortId="5306"/>
+                <link uri="https://www.radiox.co.uk/radio/shows-presenters/johnny-vaughan/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/8646/2556901" shortId="2556901">
+                <shortName>Dan</shortName>
+                <mediumName>Dan O&#39;Connell</mediumName>
+                <longName>The Evening Show with Dan O&#39;Connell</longName>
+                <location>
+                    <time actualDuration="PT3H" actualTime="2026-12-14T19:00:00+00:00" duration="PT3H" time="2026-12-14T19:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Dan OC is back on the Evening Show with guests, features, chat and the best music | @RadioX</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/3987c64f-024b-44bc-9ee9-2527ae422441" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/5b4050dc-ab81-45f0-89fe-0e9481bc68df" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/8646" shortId="8646"/>
+                <link uri="https://www.radiox.co.uk/radio/shows-presenters/dan-oconnell/"/>
+            </programme>
+            <programme id="crid://epg.musicradio.com/programmes/8447/2556902" shortId="2556902">
+                <shortName>Sarah</shortName>
+                <mediumName>Sarah Gosling</mediumName>
+                <longName>Radio X Chilled with Sarah Gosling</longName>
+                <location>
+                    <time actualDuration="PT3H" actualTime="2026-12-14T22:00:00+00:00" duration="PT3H" time="2026-12-14T22:00:00+00:00"/>
+                </location>
+                <mediaDescription>
+                    <longDescription>Sarah provides the perfect playlist to help you wind down as Radio X offers up a chilled soundtrack.</longDescription>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="320" url="http://mediaweb.musicradio.com/ArtWork/SES/eece1a7a-278a-44bb-bfc9-583ddf7071dd" width="600"/>
+                </mediaDescription>
+                <mediaDescription>
+                    <multimedia height="2048" url="http://mediaweb.musicradio.com/ArtWork/SES/83487eef-15be-48c7-a970-e9c2e541af29" width="2048"/>
+                </mediaDescription>
+                <memberOf id="crid://epg.musicradio.com/programmes/8447" shortId="8447"/>
+            </programme>
+    </schedule>
+</epg>

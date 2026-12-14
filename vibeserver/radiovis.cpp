@@ -1,6 +1,7 @@
 // radiovis.cpp — RadioVIS over STOMP: the programme image + NOW text for the tuned FM station. Why and how: radiovis.h.
 #include "radiovis.h"
 #include "radiodns.h"
+#include "radiospi.h"
 #include "vibe_thread.h"
 
 #include <algorithm>
@@ -176,10 +177,10 @@ static std::string jsonEsc(const std::string& t) {
     }
     return o;
 }
-std::string dabProgJson(const std::string& img, const std::string& text) {
+std::string dabProgJson(const std::string& img, const std::string& text, const std::string& src) {
     const std::string u = cleanUrl(img), t = cleanText(text);
     if (u.empty() && t.empty()) return {};
-    return ",\"prog\":{\"img\":\"" + jsonEsc(u) + "\",\"text\":\"" + jsonEsc(t) + "\",\"src\":\"RadioVIS\"}";
+    return ",\"prog\":{\"img\":\"" + jsonEsc(u) + "\",\"text\":\"" + jsonEsc(t) + "\",\"src\":\"" + (src == "SPI" ? "SPI" : "RadioVIS") + "\"}";
 }
 
 std::string encodeConnect(const std::string& host) {
@@ -304,10 +305,16 @@ struct Watch {
     std::string pi, ecc, iso;
     double hz = 0;
     std::string host, topic;    // what it resolved to ("" = no VIS / not yet)
+    // ★★ 12-14 the SPI schedule fall-back (radiospi.h) — the thread's own
+    std::string spiFqdn;        // the station's RadioDNS name for its PI file ("" = not worked out yet)
+    std::string dabTopic;       // a DAB service's topic base as asked (kept when it has no VIS: the SPI path is the same)
+    int64_t spiDueMs = 0;       // steady ms: the next look at the schedule (the grace first, then the hand-over)
+    int64_t spiStopEpochMs = 0; // the shown programme's end (epoch ms) — past it the value is never offered
+    std::string spiImg, spiText;
 };
 struct Req { uint64_t cookie; std::string pi, ecc, iso; double hz; bool dab = false; std::string fqdn, topic; };
 /** ★ 12-12 a DAB lease (dabWant): when a report last asked, and what the broker last said. Under State::mtx. */
-struct DabLease { int64_t askedMs = 0; std::string img, text; bool said = false; };
+struct DabLease { int64_t askedMs = 0; std::string img, text, src; bool said = false; };
 struct Conn {
     int fd = -1;
     enum { Idle, AwaitConnected, Ready } st = Idle;
@@ -335,6 +342,13 @@ struct State {
     std::map<std::string, Vals> vals;            // "host:port topicBase" → last image / text
     std::map<std::string, Cached> cache;         // station key → resolution
     std::map<std::string, DabLease> dab;         // ★ 12-12 "dab:<fqdn>" / "fm:<pi|ecc|khz|iso>" → its lease (under mtx)
+    // ★★ 12-14 the SPI schedule fall-back: the transport/clock (under mtx), the cache (the thread's own)
+    vsradiospi::GetFn spiGet;
+    vsradiospi::BaseFn spiBase;
+    std::function<int64_t()> spiClock;
+    int spiGraceMs = kSpiGraceMs;
+    vsradiospi::Schedules* spi = nullptr;
+    std::map<std::string, Cached> spiFm;         // FM station key → its RadioDNS name (topic = the fqdn), when it has no VIS
 };
 State& S() { static State* s = new State; return *s; }
 
@@ -414,7 +428,26 @@ int tcpConnect(const std::string& hp) {
     return fd;
 }
 
-struct Note { std::string who; uint64_t cookie; std::string img, text; };
+struct Note { std::string who; uint64_t cookie; std::string img, text, src; };
+
+int64_t epochMs(State& s) {
+    std::function<int64_t()> clk;
+    { std::lock_guard<std::mutex> lk(s.mtx); clk = s.spiClock; }
+    if (clk) return clk();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+/** ★★ 12-14 What a watcher is shown: the broker's value whenever it has said anything (live RadioVIS always wins), else
+ *  the schedule's programme while it is on. */
+Note effective(State& s, const std::string& who, const Watch& w, int64_t epoch) {
+    Note n{who, w.cookie, {}, {}, "RadioVIS"};
+    if (!w.host.empty()) {
+        auto it = s.vals.find(w.host + " " + w.topic);
+        if (it != s.vals.end() && (!it->second.img.empty() || !it->second.text.empty())) { n.img = it->second.img; n.text = it->second.text; return n; }
+    }
+    if ((!w.spiImg.empty() || !w.spiText.empty()) && epoch < w.spiStopEpochMs) { n.img = w.spiImg; n.text = w.spiText; n.src = "SPI"; }
+    return n;
+}
 
 void closeConn(Conn& c) {
     if (c.fd >= 0) ::close(c.fd);
@@ -430,9 +463,15 @@ void failConn(State& s, const std::string& hp, Conn& c, const char* why) {
 
 /** Tell every watcher of (host, topic) the current value. */
 void notifyTopic(State& s, const std::string& hp, const std::string& topic, std::vector<Note>& out) {
-    const Vals& v = s.vals[hp + " " + topic];
+    (void)s.vals[hp + " " + topic];
+    const int64_t epoch = epochMs(s);
     for (const auto& [who, w] : s.watches)
-        if (w.host == hp && w.topic == topic) out.push_back(Note{who, w.cookie, v.img, v.text});
+        if (w.host == hp && w.topic == topic) out.push_back(effective(s, who, w, epoch));
+}
+/** ★ 12-14 the value for one watcher whatever it rides on (a station with no VIS has only its schedule). */
+void notifyWatch(State& s, const std::string& who, const Watch& w, std::vector<Note>& out) {
+    if (!w.host.empty()) { notifyTopic(s, w.host, w.topic, out); return; }
+    out.push_back(effective(s, who, w, epochMs(s)));
 }
 
 void subscribeStation(State& s, const std::string& hp, const std::string& topic) {
@@ -471,7 +510,7 @@ void applyReq(State& s, const std::string& who, const Req& r, std::vector<Note>&
         const std::string key = "dab|" + r.fqdn;
         if (wit != s.watches.end() && wit->second.key == key) {
             wit->second.cookie = r.cookie;
-            if (!wit->second.host.empty()) notifyTopic(s, wit->second.host, wit->second.topic, out);
+            notifyWatch(s, who, wit->second, out);
             return;
         }
         std::string hp, topic = r.topic;
@@ -493,6 +532,9 @@ void applyReq(State& s, const std::string& who, const Req& r, std::vector<Note>&
         if (wit != s.watches.end()) w = wit->second;
         const std::string oldHost = w.host, oldTopic = w.topic;
         w.cookie = r.cookie; w.key = key; w.host = hp; w.topic = topic;
+        // ★ 12-14 a new service: its schedule starts again after the grace (the broker's last value comes at SUBSCRIBE)
+        w.spiFqdn = r.fqdn; w.dabTopic = r.topic; w.spiImg.clear(); w.spiText.clear(); w.spiStopEpochMs = 0;
+        { std::lock_guard<std::mutex> lk(s.mtx); w.spiDueMs = now + s.spiGraceMs; }
         s.watches[who] = w;
         if (oldHost == hp && oldTopic == topic) { if (!hp.empty()) notifyTopic(s, hp, topic, out); return; }
         if (!hp.empty()) subscribeStation(s, hp, topic);
@@ -516,7 +558,7 @@ void applyReq(State& s, const std::string& who, const Req& r, std::vector<Note>&
     }
     if (wit != s.watches.end() && wit->second.key == key) {   // same station: a new cookie at most
         wit->second.cookie = r.cookie;
-        if (!wit->second.host.empty()) notifyTopic(s, wit->second.host, wit->second.topic, out);
+        notifyWatch(s, who, wit->second, out);
         return;
     }
     // ── resolve, through the cache ──
@@ -543,6 +585,9 @@ void applyReq(State& s, const std::string& who, const Req& r, std::vector<Note>&
     const std::string oldHost = w.host, oldTopic = w.topic;
     w.cookie = r.cookie; w.key = key; w.pi = pi; w.ecc = ecc; w.iso = r.iso; w.hz = r.hz;
     w.host = hp; w.topic = topic;
+    // ★ 12-14 a new station: its schedule is worked out (and read) after the grace, if the broker stays silent
+    w.spiFqdn.clear(); w.dabTopic.clear(); w.spiImg.clear(); w.spiText.clear(); w.spiStopEpochMs = 0;
+    { std::lock_guard<std::mutex> lk(s.mtx); w.spiDueMs = now + s.spiGraceMs; }
     s.watches[who] = w;
     if (oldHost == hp && oldTopic == topic) {   // e.g. the ECC arrived for a station already resolved by candidates
         if (!hp.empty()) notifyTopic(s, hp, topic, out);
@@ -612,10 +657,10 @@ void deliver(State& s, const std::vector<Note>& out) {
         for (const auto& n : out) {
             if (n.who.rfind("dab:", 0) != 0 && n.who.rfind("fm:", 0) != 0) continue;
             auto it = s.dab.find(n.who);
-            if (it != s.dab.end()) { it->second.img = n.img; it->second.text = n.text; it->second.said = true; }
+            if (it != s.dab.end()) { it->second.img = n.img; it->second.text = n.text; it->second.src = n.src; it->second.said = true; }
         }
     }
-    if (sink) for (const auto& n : out) if (n.who.rfind("dab:", 0) != 0 && n.who.rfind("fm:", 0) != 0) sink(n.who, n.cookie, n.img, n.text);
+    if (sink) for (const auto& n : out) if (n.who.rfind("dab:", 0) != 0 && n.who.rfind("fm:", 0) != 0) sink(n.who, n.cookie, n.img, n.text, n.src);
 }
 
 /** ★ 12-12 leases nobody has asked for in kDabLeaseMs: stop following them. Returns the next expiry (-1 = none). */
@@ -634,6 +679,89 @@ int64_t expireDab(State& s, std::vector<Note>& out) {
     }
     for (const auto& who : gone) { Req stop{}; stop.dab = who.rfind("dab:", 0) == 0; applyReq(s, who, stop, out); }   // fm: pi "" = stop
     return next;
+}
+
+/** ★★ 12-14 An FM station's RadioDNS name for its schedule. With a broker, its topic already names the GCC that resolved;
+ *  without one, the ECC as sent, else the candidates (the receiver's country first) — the first whose name resolves.
+ *  Cached per station: a day for a name, an hour for none, 45 s for "the network did not answer". "" = none (yet). */
+std::string spiFqdnForFm(State& s, const Watch& w) {
+    if (!w.topic.empty() && w.topic.rfind("/topic/", 0) == 0) return vsradiospi::fqdnFromPath(w.topic.substr(7));
+    if (w.pi.size() != 4 || !(w.hz > 0)) return {};
+    if (!w.ecc.empty()) return vsradiodns::fmFqdn(w.pi, w.ecc, w.hz);
+    const int64_t now = nowMs();
+    auto it = s.spiFm.find(w.key);
+    if (it != s.spiFm.end() && now - it->second.atMs < it->second.ttlMs) return it->second.topic;
+    std::string found;
+    bool transient = false;
+    for (const auto& c : vsradiodns::eccCandidates(w.pi, w.iso)) {
+        const std::string fq = vsradiodns::fmFqdn(w.pi, c, w.hz);
+        if (fq.empty()) continue;
+        if (!vsradiodns::cnameOf(fq).empty()) { found = fq; break; }
+        if (vsradiodns::lastQueryTransient()) transient = true;
+    }
+    if (s.spiFm.size() >= 256) s.spiFm.clear();
+    s.spiFm[w.key] = Cached{{}, found, now, !found.empty() ? 24LL * 3600 * 1000 : transient ? 45LL * 1000 : 3600LL * 1000};
+    return found;
+}
+
+/** ★★ 12-14 THE SCHEDULE FALL-BACK, once per pass: every watcher whose broker has said nothing (or that has none) past its
+ *  grace gets the programme on now from its station's SPI file (fetched once a day, radiospi.h's cache), and a deadline at
+ *  that programme's end for the hand-over. Blocking (DNS + one HTTP GET, rarely) — this thread only, never a DSP one.
+ *  Returns the next steady deadline, -1 = none. */
+int64_t spiStep(State& s, std::vector<Note>& out) {
+    vsradiospi::GetFn get; vsradiospi::BaseFn base;
+    {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        if (s.stop) return -1;
+        get = s.spiGet; base = s.spiBase;
+    }
+    if (!s.spi) {
+        if (!get) get = [](const std::string& url) {
+            vsradiospi::Fetched f;
+            f.status = vsradiodns::httpGetStatus(url, vsradiospi::kMaxDoc, f.body);
+            return f;
+        };
+        if (!base) base = [](const std::string& fqdn, bool& transient) { return vsradiodns::spiBaseOf(fqdn, transient); };
+        s.spi = new vsradiospi::Schedules(get, base);
+    }
+    int64_t due = -1;
+    auto soon = [&](int64_t t) { if (due < 0 || t < due) due = t; };
+    for (auto& [who, w] : s.watches) {
+        if (w.key.empty()) continue;
+        if (!w.host.empty()) {
+            auto v = s.vals.find(w.host + " " + w.topic);
+            if (v != s.vals.end() && (!v->second.img.empty() || !v->second.text.empty())) continue;   // ★ live RadioVIS wins
+        }
+        if (nowMs() < w.spiDueMs) { soon(w.spiDueMs); continue; }
+        if (w.spiFqdn.empty()) w.spiFqdn = w.key.rfind("dab|", 0) == 0 ? w.key.substr(4) : spiFqdnForFm(s, w);
+        if (w.spiFqdn.empty()) { w.spiDueMs = nowMs() + 600000; soon(w.spiDueMs); continue; }   // look again in 10 min
+        const int64_t epoch = epochMs(s);
+        vsradiospi::Programme p;
+        int64_t nextEpoch = epoch + 3600000;
+        bool fetched = false;
+        const bool on = s.spi->current(w.spiFqdn, epoch, p, nextEpoch, &fetched);
+        {
+            std::lock_guard<std::mutex> lk(s.mtx);
+            if (s.stop) return -1;
+        }
+        const std::string img = on ? cleanUrl(p.img) : std::string(), text = on ? cleanText(p.text) : std::string();
+        const int64_t stop = on ? p.stopMs : 0;
+        if (img != w.spiImg || text != w.spiText || stop != w.spiStopEpochMs) {
+            const bool changed = img != w.spiImg || text != w.spiText;
+            w.spiImg = img; w.spiText = text; w.spiStopEpochMs = stop;
+            if (changed) {
+                if (on) {
+                    const int64_t secs = stop / 1000;
+                    std::fprintf(stderr, "[radiospi] %s (%s): on now \"%s\" until %02d:%02dZ%s%s\n", w.spiFqdn.c_str(), who.substr(0, who.find(':')).c_str(),
+                                 text.c_str(), (int)((secs / 3600) % 24), (int)((secs / 60) % 60), img.empty() ? "" : ", image ", img.c_str());
+                } else std::fprintf(stderr, "[radiospi] %s (%s): no programme on now\n", w.spiFqdn.c_str(), who.substr(0, who.find(':')).c_str());
+                out.push_back(effective(s, who, w, epoch));
+            }
+        }
+        w.spiDueMs = nowMs() + std::max<int64_t>(1000, nextEpoch - epoch);
+        soon(w.spiDueMs);
+    }
+    return due;
 }
 
 void run() {
@@ -655,10 +783,12 @@ void run() {
         }
         // 2. connections: open what is wanted, close what has been idle past its grace, notice silence
         const int64_t leaseDue = expireDab(s, out);
+        const int64_t spiDue = spiStep(s, out);   // ★ 12-14 the schedule fall-back (rarely a fetch; mostly a deadline)
         const int64_t now = nowMs();
         int64_t due = -1;
         auto soon = [&](int64_t t) { if (due < 0 || t < due) due = t; };
         if (leaseDue >= 0) soon(leaseDue);
+        if (spiDue >= 0) soon(spiDue);
         for (auto it = s.conns.begin(); it != s.conns.end();) {
             const std::string& hp = it->first;
             Conn& c = it->second;
@@ -758,7 +888,7 @@ void watch(const std::string& who, uint64_t cookie, const std::string& piHex, co
 }
 
 /** A lease: `who` ("dab:…" / "fm:…") asked for now; the first ask files `first` for the thread. */
-static bool leaseWant(const std::string& who, const Req& first, std::string& img, std::string& text) {
+static bool leaseWant(const std::string& who, const Req& first, std::string& img, std::string& text, std::string* src) {
     State& s = S();
     bool start = false;
     {
@@ -774,20 +904,21 @@ static bool leaseWant(const std::string& who, const Req& first, std::string& img
         }
         it->second.askedMs = nowMs();
         img = it->second.img; text = it->second.text;
+        if (src) *src = it->second.src.empty() ? std::string("RadioVIS") : it->second.src;
         if (!it->second.said) { img.clear(); text.clear(); }
     }
     if (start) wake();
     return !img.empty() || !text.empty();
 }
-bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text) {
+bool dabWant(int ecc, uint16_t eid, uint32_t sid, int scids, std::string& img, std::string& text, std::string* src) {
     img.clear(); text.clear();
     const std::string fqdn = dabFqdn(ecc, eid, sid, scids);
     if (fqdn.empty()) return false;
     Req r{}; r.cookie = 1; r.dab = true; r.fqdn = fqdn; r.topic = dabTopicBase(ecc, eid, sid, scids);
-    return leaseWant("dab:" + fqdn, r, img, text);
+    return leaseWant("dab:" + fqdn, r, img, text, src);
 }
 bool fmWant(const std::string& piHex, const std::string& ecc, double freqHz, const std::string& preferIso,
-            std::string& img, std::string& text) {
+            std::string& img, std::string& text, std::string* src) {
     img.clear(); text.clear();
     if (piHex.size() != 4 || !(freqHz > 0)) return false;
     std::string pi = piHex, e = ecc;
@@ -795,7 +926,15 @@ bool fmWant(const std::string& piHex, const std::string& ecc, double freqHz, con
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     if (e == "00" || e == "0") e.clear();
     Req r{}; r.cookie = 1; r.pi = piHex; r.ecc = ecc; r.iso = preferIso; r.hz = freqHz;
-    return leaseWant("fm:" + pi + "|" + e + "|" + std::to_string((long long)std::llround(freqHz / 1000.0)) + "|" + preferIso, r, img, text);
+    return leaseWant("fm:" + pi + "|" + e + "|" + std::to_string((long long)std::llround(freqHz / 1000.0)) + "|" + preferIso, r, img, text, src);
+}
+void setSpi(vsradiospi::GetFn get, vsradiospi::BaseFn base, int graceMs, std::function<int64_t()> clockMs) {
+    State& s = S();
+    std::lock_guard<std::mutex> lk(s.mtx);
+    s.spiGet = std::move(get); s.spiBase = std::move(base); s.spiClock = std::move(clockMs);
+    s.spiGraceMs = std::max(0, graceMs);
+    // ★ the cache is the thread's; a new transport starts a new one (tests — the thread is stopped between them)
+    if (!s.th) { delete s.spi; s.spi = nullptr; s.spiFm.clear(); }
 }
 void setDabLeaseMs(int ms) { State& s = S(); std::lock_guard<std::mutex> lk(s.mtx); s.dabLeaseMs = std::max(100, ms); }
 

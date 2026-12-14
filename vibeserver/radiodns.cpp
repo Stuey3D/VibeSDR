@@ -416,6 +416,18 @@ void setDir(const std::string& dir) {
 static std::string logoViaFqdn(const std::string& fqdn, const std::string& bearer,
                                std::string* nameOut = nullptr);
 
+/** CNAME anchor → the SPI base URL. ★ _radiospi first (the modern name for this service), _radioepg as the older
+ *  fallback — plenty of broadcasters still publish only the latter (Global: _radioepg → epg.musicradio.com:80).
+ *  ★ The PORT decides the scheme: 443 is https, anything else plain http. Hardcoding either one fails half the
+ *  broadcasters. */
+static std::string spiBaseFromAnchor(const std::string& anchor) {
+    std::string hostPort = resolveSrv("_radiospi._tcp." + anchor);
+    if (hostPort.empty()) hostPort = resolveSrv("_radioepg._tcp." + anchor);
+    if (hostPort.empty()) return {};
+    const bool tls = hostPort.size() > 4 && hostPort.substr(hostPort.size() - 4) == ":443";
+    return tls ? "https://" + hostPort.substr(0, hostPort.size() - 4) : "http://" + hostPort;
+}
+
 std::string logoForDab(const std::string& ecc, const std::string& eidHex, const std::string& sidHex, int scids,
                        std::string* nameOut) {
     if (ecc.size() < 2 || eidHex.size() != 4 || (sidHex.size() != 4 && sidHex.size() != 8) || scids < 0 || scids > 15) return {};
@@ -458,17 +470,8 @@ static std::string logoViaFqdn(const std::string& fqdn, const std::string& beare
     const std::string anchor = resolveCname(fqdn);
     // ★ _radiospi first (the modern name for this service), _radioepg as the older fallback —
     //   plenty of broadcasters still publish only the latter.
-    std::string hostPort;
-    if (!anchor.empty()) {
-        hostPort = resolveSrv("_radiospi._tcp." + anchor);
-        if (hostPort.empty()) hostPort = resolveSrv("_radioepg._tcp." + anchor);
-    }
-    if (!hostPort.empty()) {
-        // ★ The PORT decides the scheme: 443 is https, anything else plain http. Hardcoding
-        //   either one fails half the broadcasters.
-        const bool tls = hostPort.size() > 4 && hostPort.substr(hostPort.size() - 4) == ":443";
-        const std::string base = tls ? "https://" + hostPort.substr(0, hostPort.size() - 4)
-                                     : "http://" + hostPort;
+    const std::string base = anchor.empty() ? std::string() : spiBaseFromAnchor(anchor);
+    if (!base.empty()) {
         const std::string xml = httpGet(base + "/radiodns/spi/3.1/SI.xml", "");
         if (xml.empty()) g_lastQueryTransient = true;     // the broadcaster's server did not answer
         else url = logoFromSpi(xml, bearer, &name);
@@ -517,4 +520,39 @@ std::string fmFqdn(const std::string& piHex, const std::string& ecc, double freq
 std::string cnameOf(const std::string& fqdn) { g_lastQueryTransient = false; return resolveCname(fqdn); }
 std::string srvOf(const std::string& name) { g_lastQueryTransient = false; return resolveSrv(name); }
 bool lastQueryTransient() { return g_lastQueryTransient; }
+
+std::string spiBaseOf(const std::string& fqdn, bool& transient) {
+    g_lastQueryTransient = false;
+    const std::string anchor = resolveCname(fqdn);
+    const std::string base = anchor.empty() ? std::string() : spiBaseFromAnchor(anchor);
+    transient = base.empty() && g_lastQueryTransient;
+    return base;
+}
+
+int httpGetStatus(const std::string& url, size_t maxBytes, std::string& body) {
+    body.clear();
+    if (g_fetch) {   // ★ the injected transport says only "a body" or "nothing"
+        std::string b = g_fetch(url, "");
+        if (b.empty()) return 0;
+        if (b.size() > maxBytes) return 413;
+        body = std::move(b);
+        return 200;
+    }
+    /* ★ Not -f: a 404 must be told from "no answer" (a station with no PI file is a one-hour miss; a dead network is a
+     *  1-minute back-off). The status rides on the last line (-w). --max-filesize refuses a large document unread when the
+     *  server says its size; the size is checked again below for one that does not. */
+    std::vector<std::string> argv{"curl", "-sS", "--max-time", "12", "-L", "--max-redirs", "3", "--proto", "=http,https",
+                                  "--max-filesize", std::to_string(maxBytes), "-w", "\n%{http_code}", url};
+    std::string out;
+    const int rc = vibeproc::run(argv, &out);
+    if (rc == 63) return 413;                        // CURLE_FILESIZE_EXCEEDED
+    const size_t nl = out.rfind('\n');
+    if (nl == std::string::npos) return 0;
+    const int status = std::atoi(out.c_str() + nl + 1);
+    if (rc != 0 || status <= 0) return 0;
+    out.resize(nl);
+    if (out.size() > maxBytes) return 413;
+    if (status >= 200 && status < 300) body = std::move(out);
+    return status;
+}
 }  // namespace vsradiodns
