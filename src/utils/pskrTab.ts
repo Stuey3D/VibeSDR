@@ -77,6 +77,27 @@ export function wsprSeries(h: RanksHistory | null | undefined, call: string, ban
   return out;
 }
 
+/** ★★ 12-14 TODAY AGAINST YESTERDAY'S CLOSE (Stuart: "cache the positions at 2359 and then after 0000 it then can confidently
+ *  say improving today or holding or declining"; "UTC for all"; positions only — the totals stay rolling). The close is the
+ *  last snapshot before 00:00 UTC (the 23:30 fetch: PSK Reporter updates at :17, the directory at :30); today's place is
+ *  the latest snapshot, which must be FROM today — just after midnight, before today's first fetch, there is no verdict
+ *  yet. Either side not listed (outside the top 50) → null. A smaller number is a better place. */
+export function dayClose(pts: Pt[]): { word: 'Improving' | 'Holding' | 'Declining'; close: number; closeT: number; cur: number } | null {
+  if (pts.length < 2) return null;
+  const last = pts[pts.length - 1];
+  const midnight = Math.floor(last.t / DAY) * DAY;   // today's 00:00 UTC, by the latest data time
+  let close: Pt | null = null;
+  for (const p of pts) if (p.t < midnight) close = p;
+  if (!close || close.rank == null || last.rank == null) return null;
+  const d = close.rank - last.rank;
+  return { word: d > 0 ? 'Improving' : d < 0 ? 'Declining' : 'Holding', close: close.rank, closeT: close.t, cur: last.rank };
+}
+/** "12/12/26" — the UTC date of a time in seconds (DD/MM/YY, as Stuart writes it). */
+export function utcDate(t: number): string {
+  const d = new Date(t * 1000), z = (n: number) => String(n).padStart(2, '0');
+  return `${z(d.getUTCDate())}/${z(d.getUTCMonth() + 1)}/${z(d.getUTCFullYear() % 100)}`;
+}
+
 /** The last 24 hours, plus the one point just before (the start anchor) — as Stuart's badge reads its period. */
 export function last24(pts: Pt[], now: number): Pt[] {
   const i = pts.findIndex((p) => p.t >= now - DAY);

@@ -5,9 +5,9 @@
  *  ★ Text from the network is set with textContent; the SVG carries numbers and our own time strings only.
  *  ★ The idea of fetching receiver ranks is M9PSY's (UberSDR); the layout follows Stuart's badge; our own code.
  */
-import { DAY, TOP_LISTED, ago, bandName, best24, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
+import { DAY, TOP_LISTED, ago, bandName, best24, dayClose, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
          series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow,
-         ownTotals, notListedLine, ownOnlyLine, ownSourceLines } from '../../../../src/utils/pskrTab';
+         ownTotals, notListedLine, ownOnlyLine, ownSourceLines, utcDate } from '../../../../src/utils/pskrTab';
 import { startPoll } from './livePoll';
 
 const CSS = `
@@ -157,6 +157,12 @@ function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | n
     row.appendChild(el('span', big ? 'pk-big' : 'pk-call', `No. ${cur.rank}`));
     const st = stepEl(pts24); if (st) row.appendChild(st);
     const dy = dayEl(pts24, now); if (dy) row.appendChild(dy);
+    const dc = dayClose(pts24);   // ★★ 12-14 today against yesterday's close (00:00 UTC) — positions only
+    if (dc) {
+      const g = el('span', dc.word === 'Improving' ? 'up' : dc.word === 'Declining' ? 'down' : 'same', `${dc.word} today`);
+      g.title = `No. ${dc.cur} now; No. ${dc.close} at the close of ${utcDate(dc.closeT)} (${when(dc.closeT)} UTC)`;
+      row.appendChild(g);
+    }
     if (cur.n != null) row.appendChild(el('span', 'pk-dim', `${nWord(cur.n, m)} in 24 h`));
     box.appendChild(row);
     const g = rankSvg(pts24, big, now); if (g) box.appendChild(g);

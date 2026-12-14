@@ -156,5 +156,20 @@ console.log('── own 24 h totals ──');
   ok(/notListedLine\(m, bar, you, tbl\)/.test(tab) && /ownSourceLines\(own, hm\)/.test(tab), 'web: the overall boxes use the rules above, and the source line is drawn');
 }
 
+console.log('── today against yesterday\'s close (00:00 UTC) ──');
+{
+  const D = 86400, mid = Math.floor(now / D) * D;   // today's 00:00 UTC
+  const P = (t, rank) => ({ t, rank });
+  const close = mid - 30 * 60;   // the 23:30 fetch
+  ok(M.dayClose([P(close - 3600, 20), P(close, 15), P(mid + 1800, 13)])?.word === 'Improving', '15 at close → 13 now: Improving');
+  ok(M.dayClose([P(close, 15), P(mid + 1800, 18)])?.word === 'Declining', '15 at close → 18 now: Declining');
+  ok(M.dayClose([P(close, 15), P(mid + 1800, 15)])?.word === 'Holding', 'same place: Holding');
+  const r = M.dayClose([P(close - 3600, 9), P(close, 15), P(mid + 1800, 13), P(mid + 5400, 12)]);
+  ok(r && r.close === 15 && r.closeT === close && r.cur === 12, 'the close is the LAST snapshot before 00:00, today is the latest');
+  ok(M.dayClose([P(close - 3600, 20), P(close, 15)]) === null, 'just after midnight, before today\'s first fetch: no verdict');
+  ok(M.dayClose([P(close, null), P(mid + 1800, 13)]) === null && M.dayClose([P(close, 15), P(mid + 1800, null)]) === null, 'outside the top 50 either side: no verdict');
+  ok(M.utcDate(Date.UTC(2026, 11, 12, 23, 59) / 1000) === '12/12/26', 'the close\'s date reads DD/MM/YY in UTC');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

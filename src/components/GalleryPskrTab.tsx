@@ -16,7 +16,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-nat
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { scrollLane, type PopupTokens } from './PopupShell';
 import { useLivePoll } from '../hooks/useLivePoll';
-import { DAY, TOP_LISTED, ago, bandName, best24, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
+import { DAY, TOP_LISTED, ago, bandName, best24, dayClose, dayTrend, utcDate, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
          series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS,
          ownTotals, notListedLine, ownOnlyLine, ownSourceLines, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow } from '../utils/pskrTab';
 
@@ -191,7 +191,7 @@ function MeasureView({ mm, big, ctx, width }: { mm: MeasureModel; big: boolean; 
   const name = mm.m === 'reports' ? 'Reports' : 'Countries';
   const pts = mm.pts;
   if (mm.rank != null) {
-    const d = dayTrend(pts);
+    const d = dayTrend(pts), dc = dayClose(pts);
     const b = best24(pts, nowSec), held = heldFor(pts, nowSec), st2 = stepTrend(pts);
     const listed = pts.filter((p) => p.rank != null);
     return (
@@ -204,6 +204,10 @@ function MeasureView({ mm, big, ctx, width }: { mm: MeasureModel; big: boolean; 
           {!!d && <Text style={[s.text, d.word === 'Improving' ? s.up : d.word === 'Declining' ? s.down : s.same]}
                         accessibilityLabel={`${d.word} over 24 h: ${b ? `best No. ${b.rank}, ` : ''}No. ${d.start} 24 hours ago`}>
             {`${b ? `Best 24 h No. ${b.rank} \u00b7 ` : ''}24 h ago No. ${d.start}`}</Text>}
+          {/* ★★ 12-14 today against yesterday's close (00:00 UTC) — positions only (pskrTab dayClose) */}
+          {!!dc && <Text style={[s.text, dc.word === 'Improving' ? s.up : dc.word === 'Declining' ? s.down : s.same]}
+                         accessibilityLabel={`${dc.word} today: No. ${dc.cur} now, No. ${dc.close} at the close of ${utcDate(dc.closeT)}`}>
+            {`${dc.word} today`}</Text>}
           {mm.n != null && <Text style={s.dim}>{`${nWord(mm.n, mm.m)} in 24 h`}</Text>}
         </View>
         <RankGraph pts={pts} big={big} nowSec={nowSec} width={width} pt={ctx.pt} />
