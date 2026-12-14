@@ -472,6 +472,8 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
    *    normal delivery pattern was tripping it. */
   private var liveEdgeCap: Double = 0.4
   private var preRoll: Double = 0 { didSet { avPublish() } }
+  private var underruns = 0      // audioQ-only: arrivals that found the player dry (crumbs)
+  private var capDrops = 0       // audioQ-only: buffers dropped at liveEdgeCap (crumbs, 1st + every 50th)
   private var preRollBufs: [AVAudioPCMBuffer] = []
   // Now-playing overrides — JS computes a VTS-aware title/artist (station or
   // band name, user's frequency unit, tune step) and pushes them here. A
@@ -4045,7 +4047,22 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // audio, drop instead of scheduling — latency stays bounded instead of
     // accumulating forever (runs on audioQ; queuedSeconds audioQ-only).
     let dur = Double(buf.frameLength) / fmt.sampleRate
-    if queuedSeconds > liveEdgeCap { return }
+    if queuedSeconds > liveEdgeCap {
+      capDrops &+= 1
+      if capDrops % 50 == 1 { VibeCrumbs.log(String(format: "audio DROP #%d %.0f ms (queue %.0f ms > cap)", capDrops, dur * 1000, queuedSeconds * 1000)) }
+      return
+    }
+    /* ★★★ 12-14 RE-ARM THE CUSHION WHEN THE PLAYER RUNS DRY. Stuart's crackles on the M5 Pro (645, the Air's RX888
+     *  full span), measured in an OBS capture: six ~20 ms SILENT HOLES in 4½ minutes — one packet each, not drops.
+     *  The pre-roll below was armed only at start and after a tune's flush; once a delivery hiccup spent it, playback
+     *  sat hard against the live edge for good and every later hiccup (a screen stall) was a hole. Now an arrival
+     *  that finds nothing queued gathers the 220 ms again: one short pause instead of a run of pops. */
+    if preRoll >= kPreRollSeconds && queuedSeconds <= 0.001 {
+      underruns &+= 1
+      VibeCrumbs.log("audio UNDERRUN #\(underruns) — re-arming the \(Int(kPreRollSeconds * 1000)) ms cushion")
+      preRoll = 0
+      preRollBufs.removeAll(keepingCapacity: true)
+    }
     /* ★★★ A PRE-ROLL, BECAUSE THERE WAS A CEILING ON LATENCY AND NO FLOOR. Buffers were scheduled
      *     the instant they arrived, so playback sat hard against the live edge with nothing
      *     queued — and the FIRST source gap became an underrun.
