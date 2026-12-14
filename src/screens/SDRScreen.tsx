@@ -18,8 +18,8 @@ import { constellationBus } from '../services/constellation';   // ★★ beta98
 import { satOnlyDecoder } from '../services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { hellStatusText } from '../services/feldHell';   // ★ V12 FELD HELL
-import { hfdlStatusText, parseAvReport, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
-import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, avNowRule, sharedSanitise, type AvLayers, type SharedAircraft } from '../services/aviationMap';
+import { hfdlStatusText, parseAvReport, type AvAircraft, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
+import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, avNowRule, sharedSanitise, planeFromLive, type AvLayers, type AvPlane, type SharedAircraft } from '../services/aviationMap';
 // ★★★ V12 beta96 THE TWO LIVE MAPS (docs/v12/ONE-MAP.md) — the AIR & SEA map's rules (the web's too)
 import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
@@ -14359,6 +14359,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★★ beta96 stage 6: ADS-B mode's screen is the AIR & SEA map with ADS-B live (the web's stage 4) */
   const adsbLiveHere = adsbOn && adsbViewOpen && !IS_APPLE_TV;
   const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
+  /** ★ the AIR & SEA map's item asked for by a DATALINK / SONDES box row ('a:…' / 'sd:…') — MapOverlay's trk.focus; '' = none */
+  const [asFocus, setAsFocus] = useState('');
   const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
   const [sdTracksChip, setSdTracksChip] = useState(true);   // ★★ b101 the AIR & SEA map's TRACKS chip beside SONDES (the web's sondetracks)
   const [asOpened, setAsOpened] = useState<LiveTab | null>(null);
@@ -14373,7 +14375,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { if (ndbViewOpen) { setAsOpened('navaids'); setAsPicked(null); } }, [ndbViewOpen]);   // ★ stage 8 NDB
   useEffect(() => { if (navMapOpen) { setAsOpened(shipFocus === 'navtex' ? 'navtex' : 'ships'); setAsPicked(null); } }, [navMapOpen, shipFocus]);
   useEffect(() => { if (avMapOpen) { setAsOpened(avMapFocus === 'adsb' ? 'aircraft' : 'messages'); setAsPicked(null); if (avMapFocus !== 'adsb') setAsSort('latest'); } }, [avMapOpen, avMapFocus]);
-  useEffect(() => { if (!airSeaUp) { setAsMsgKey(''); setAsPicked(null); } }, [airSeaUp]);
+  useEffect(() => { if (!airSeaUp) { setAsMsgKey(''); setAsPicked(null); setAsFocus(''); } }, [airSeaUp]);
   const asMsgs = useRef<LiveMsg[]>([]);
   const asMsgSeen = useRef(new Map<string, number>());
   /* ★★★ beta97 hotfix THE MESSAGES LIST FROM THE SERVER'S LOG (services/avMsgs.ts — Stuart approved all four): EVERY decoded
@@ -14611,6 +14613,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const msgBeyond = tab === 'messages' && logOk && !!stShown.v2 && !!stShown.more && msgsAll.length < avLogCeil;
     return {
       ...ship,
+      focus: asFocus || ship.focus,   // ★ a DATALINK / SONDES row's aircraft or sonde, else what the ship side asked for
       title: chrome.title, exitLabel,
       camera: (live.layers.some((l) => shipLayerOf(l) != null || l === 'vor' || l === 'sondes' || l === 'ndb') ? 'track' : 'aircraft') as 'aircraft' | 'track',
       fitMode: airSeaMode as string,   // ★★★ beta97 FIT TO's default layer
@@ -14688,7 +14691,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('ndbh:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asFocus, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6
@@ -19713,7 +19716,9 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (askGate()) return;
             (client.current as unknown as { sondes?: (on: boolean, band?: string) => void } | null)?.sondes?.(true, id);
           }}
-          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setSdMapOpen(true); }}
+          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setAsFocus(''); setSdMapOpen(true); }}
+          /* ★ a row with a position: the map, centred on that sonde (the web's trkRow; MapOverlay's trk.focus) */
+          onMapAt={IS_APPLE_TV ? undefined : (serial: string) => { markInteract(); setAsFocus(`sd:${serial}`); setSdMapOpen(true); }}
           topLimit={boxTopLimit}
           bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
         />
@@ -19742,7 +19747,14 @@ export default function SDRScreen({ route, navigation }: Props) {
             if (askGate()) return;
             (client.current as unknown as { avdata?: (on: boolean, band?: string) => void } | null)?.avdata?.(true, id);
           }}
-          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setAvMapFocus('datalink'); setAvMapOpen(true); }}
+          onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setAsFocus(''); setAvMapFocus('datalink'); setAvMapOpen(true); }}
+          /* ★ a row with a position: the map, centred on that aircraft (the web's trkRow). Its key on the map is the merged
+           *  plane's (avMerge may take the ICAO from another radio), so it is looked up there; else the live row's own. */
+          onMapAt={IS_APPLE_TV ? undefined : (a: AvAircraft, i: number) => {
+            markInteract();
+            const pl = (avTrk.planes as AvPlane[]).find((x) => (!!a.icao && x.icao === a.icao) || (!!a.reg && x.reg === a.reg) || (!!a.flight && x.flight === a.flight));
+            setAsFocus(`a:${pl?.key ?? planeFromLive(a, i).key}`); setAvMapFocus('datalink'); setAvMapOpen(true);
+          }}
           topLimit={boxTopLimit}
           bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
         />
