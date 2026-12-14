@@ -447,13 +447,37 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private let avLock = NSLock()
   private var avQueuedPub: Double = 0
   private var avPreRollPub: Double = 0
+  private var avTargetPub: Double = 0.15
   private func avPublish() {
-    avLock.lock(); avQueuedPub = queuedSeconds; avPreRollPub = preRoll; avLock.unlock()
+    avLock.lock(); avQueuedPub = queuedSeconds; avPreRollPub = preRoll; avTargetPub = jitterTarget; avLock.unlock()
   }
   /** ★ The cushion that absorbs a source gap — see scheduleOut. An RTL gain change costs ~40 ms of
    *  broken audio at the hardware, so this has to be several times that to be worth having, and
    *  small enough that the dial still feels immediate. */
-  private let kPreRollSeconds: Double = 0.22
+  /* ★★★ 12-14 THE WEB'S JITTER BUFFER, PORTED (web/client/src/audio.ts JITTER_*): Stuart — "that Jitter buffer has been
+   *  fantastic for connecting to Kiko in brazil". The app had a FIXED 220 ms cushion, armed at start and on a retune only,
+   *  so one hiccup spent it for good and every later one was a ~20 ms hole (his crackles, measured). Now the web's rules:
+   *  start at 150 ms; a real underrun (not a retune's flush) re-arms AND grows the target 60 ms, up to 400 ms; 45 s of
+   *  clean PLAYED audio gives one step back. The cap scales with the target (×2.5, as the web's trim), never below
+   *  liveEdgeCap. audioQ-only; published under avLock for audioPlayoutMs. */
+  private let kJitterBase: Double = 0.15
+  private let kJitterMax: Double = 0.40
+  private let kJitterStep: Double = 0.06
+  private let kJitterDecay: Double = 45
+  private var jitterTarget: Double = 0.15 { didSet { avPublish() } }
+  private var jitterCleanFor: Double = 0
+  /// The queue ceiling: liveEdgeCap (0.4 s, deeper under DRM) or the web's trim at 2.5× a grown target. audioQ.
+  private var capNow: Double { max(liveEdgeCap, jitterTarget * 2.5) }
+  /// audioQ: a buffer of `d` seconds actually played — the clean run that earns a step back.
+  private func noteCleanPlay(_ d: Double) {
+    jitterCleanFor += d
+    guard jitterCleanFor >= kJitterDecay else { return }
+    jitterCleanFor = 0
+    if jitterTarget > kJitterBase {
+      jitterTarget = max(kJitterBase, jitterTarget - kJitterStep)
+      VibeCrumbs.log("audio jitter target -> \(Int(jitterTarget * 1000)) ms (clean \(Int(kJitterDecay)) s)")
+    }
+  }
   /* ★★★ THE LIVE-EDGE BOUND, AND WHY IT IS A VARIABLE NOW.
    *  0.4 s is right for a source that TRICKLES: analogue audio arrives continuously, the queue
    *  hovers at the pre-roll depth, and a tight ceiling keeps tuning responsive.
@@ -2095,7 +2119,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       /* ★ Scales with liveEdgeCap: under DRM the queue legitimately sits deeper, and a fixed
        *  0.35 would flush it on EVERY tune — the very stop/play this threshold was raised to
        *  avoid. Stays 0.05 s under the bound, as it was. */
-      if self.queuedSeconds > self.liveEdgeCap - 0.05 {
+      if self.queuedSeconds > self.capNow - 0.05 {
         self.queuedSeconds = 0
         self.bumpHealGen()          // the stop below discards buffers; their completions are not "played"
         // ★ Re-arm the cushion. A flush leaves playback hard against the live edge, which is
@@ -2478,10 +2502,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   ///   both are taken as equal.
   @objc func audioPlayoutMs() -> NSNumber {
     guard isRunning, playerNode != nil else { return -1 }
-    avLock.lock(); let q = avQueuedPub, pr = avPreRollPub; avLock.unlock()
+    avLock.lock(); let q = avQueuedPub, pr = avPreRollPub, tgt = avTargetPub; avLock.unlock()
     let s = AVAudioSession.sharedInstance()
     let out = max(0, s.outputLatency) + max(0, s.ioBufferDuration)
-    let gathering = pr < kPreRollSeconds ? pr : 0   // the pre-roll's buffers are not on the player yet
+    let gathering = pr < tgt ? pr : 0   // the pre-roll's buffers are not on the player yet
     return NSNumber(value: (q + gathering + out) * 1000)
   }
 
@@ -4047,7 +4071,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     // audio, drop instead of scheduling — latency stays bounded instead of
     // accumulating forever (runs on audioQ; queuedSeconds audioQ-only).
     let dur = Double(buf.frameLength) / fmt.sampleRate
-    if queuedSeconds > liveEdgeCap {
+    if queuedSeconds > capNow {
       capDrops &+= 1
       if capDrops % 50 == 1 { VibeCrumbs.log(String(format: "audio DROP #%d %.0f ms (queue %.0f ms > cap)", capDrops, dur * 1000, queuedSeconds * 1000)) }
       return
@@ -4057,9 +4081,11 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *  The pre-roll below was armed only at start and after a tune's flush; once a delivery hiccup spent it, playback
      *  sat hard against the live edge for good and every later hiccup (a screen stall) was a hole. Now an arrival
      *  that finds nothing queued gathers the 220 ms again: one short pause instead of a run of pops. */
-    if preRoll >= kPreRollSeconds && queuedSeconds <= 0.001 {
+    if preRoll >= jitterTarget && queuedSeconds <= 0.001 {
       underruns &+= 1
-      VibeCrumbs.log("audio UNDERRUN #\(underruns) — re-arming the \(Int(kPreRollSeconds * 1000)) ms cushion")
+      jitterCleanFor = 0
+      if jitterTarget < kJitterMax { jitterTarget = min(kJitterMax, jitterTarget + kJitterStep) }
+      VibeCrumbs.log("audio UNDERRUN #\(underruns) — re-arming, jitter target \(Int(jitterTarget * 1000)) ms")
       preRoll = 0
       preRollBufs.removeAll(keepingCapacity: true)
     }
@@ -4079,10 +4105,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
      *     Once playback starts this depth persists: playback runs a fixed distance behind arrival,
      *     so the cushion is there for every later gap, not just the first.
      *  ★ Held on audioQ like everything else here, and released in arrival order. */
-    if preRoll < kPreRollSeconds {
+    if preRoll < jitterTarget {
       preRoll += dur
       preRollBufs.append(buf)
-      guard preRoll >= kPreRollSeconds else { return }
+      guard preRoll >= jitterTarget else { return }
       let held = preRollBufs
       preRollBufs.removeAll(keepingCapacity: true)
       let gen = currentHealGen()
@@ -4094,6 +4120,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
           guard let self else { return }
           self.audioQ.async {
             self.queuedSeconds = max(0, self.queuedSeconds - d)
+            self.noteCleanPlay(d)
             self.notePlayed(frames, gen: gen)
           }
         }
@@ -4107,6 +4134,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       guard let self else { return }
       self.audioQ.async {
         self.queuedSeconds = max(0, self.queuedSeconds - dur)
+        self.noteCleanPlay(dur)
         self.notePlayed(frames, gen: gen)
       }
     }
