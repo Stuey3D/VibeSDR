@@ -19509,50 +19509,9 @@ export default function SDRScreen({ route, navigation }: Props) {
             adminMode over the countdown (ControlsBar), and this full-size badge — the one the owner
             actually sees over the waterfall — did not. Two places drawing the same fact from
             different state is how one of them ends up wrong. */}
-      {/* ★★★ HOW MANY PEOPLE ARE ON THIS RECEIVER — the web client has shown this top-right since
-             it existed and the APP never did (Stuart: "the app is missing the user count currently
-             on the server"). On a SHARED receiver it is not trivia: it is the difference between
-             "the dial is mine" and "four other people are listening to whatever I do next", and it
-             is the fact that makes the chat make sense.
-          ★ Live dial state first — it is per-message; the occupancy poll is the fallback and is
-            what an EXCLUSIVE receiver has instead. Hidden when nobody has said, never guessed. */}
-      {(() => {
-        /* ★★★ AND OWRX's COUNT BELONGS HERE TOO — IT WAS TRACKED ALL ALONG.
-         *  OwrxAdapter parses `clients` off the main socket and this screen already stores it as
-         *  `clientCount`; it was shown beside the PROFILE in the menu and nowhere else. Stuart,
-         *  2026-09-13: "OWRX should be tracked as we list it in Jr and the app next to the
-         *  profiles ... we just dont publish it in the spectrum."
-         *  ★ Priority is deliberate: the live dial state first (per-message, a shared VibeServer
-         *    dial), then the occupancy poll (what an exclusive receiver has instead), then OWRX's
-         *    own figure. `occListeners` is a plain number and 0 is not nullish, so it cannot be
-         *    chained with ?? — the > 0 test is what lets the fallback through.
-         *  ★ I had reported OWRX as "not tracked" in the audit. It is; my grep looked for
-         *    users/listeners/rx_chans and OWRX calls it `clients`. */
-        const n = dialState?.listeners ?? ((occListeners ?? 0) > 0 ? occListeners : clientCount);
-        /* ★★ ONLY WHEN SOMEONE ELSE IS HERE, AND NOT AT ALL ON A SHARED DIAL (noobish via Stuart, 2026-09-19).
-         *    "1 listening of 5" with you alone reads as ONE OTHER person; and a shared dial's banner above the
-         *    frequency now carries the count where it matters ("ASK TO TUNE · 3/5"). */
-        if (n == null || n <= 1 || sharedDialProp || boxHidesVts) return null;
-        return (
-          <View pointerEvents="none" style={[styles.rxListeners, {
-            // ★ Information, not a key or a warning: TEXT colour (.92 — .80 measured 4.4:1 in blue / red), the edge in the CONTROLS colour (2026-10-12).
-            borderColor: gt.ink.border,
-            top: rightStackTop + healthStackShift
-                 + (sessionEndsAt != null && !adminOk ? 52 : 0),
-            right: rightInset,
-          }]}>
-            {/* ★★ "OF N" IS THE HALF THAT MAKES THE NUMBER MEAN ANYTHING. "2 listening" says
-                   nothing about whether there is room; "2 listening of 10" does — and it is what
-                   the web client has always shown. maxUsers was already being parsed here and
-                   thrown away. Only when the receiver takes more than one: on an exclusive radio
-                   "1 listening of 1" is noise. */}
-            <Text style={[styles.rxListenersTxt, { color: gt.ink.textSoft }]}>
-              {occMaxUsers > 1 ? `${n} listening of ${occMaxUsers}`
-                               : (n === 1 ? '1 listening' : `${n} listening`)}
-            </Text>
-          </View>
-        );
-      })()}
+      {/* ★★★ 12-14 NO LISTENER COUNT OVER THE WATERFALL (Stuart, a phone: "on an individual VFO you dont need to know how many
+             are listening under the server name … it takes up extra space that isnt available"). On a shared dial it was
+             already left to the ASK TO TUNE banner ("· 3/5"); the chat strip keeps the number. The web's #rxUsers likewise. */}
 
       {sessionEndsAt != null && !adminOk && (
         <EdgeChip top={rightStackTop + healthStackShift} tucked={!timeOut} label="Time remaining"
@@ -21416,14 +21375,6 @@ const styles = StyleSheet.create({
   /* ★ The pill draws its OWN border, background and radius (it is one design, shared with the web
    *  client) — this is only a position, at the same zIndex as the clock it sits above. */
   rxHealth:    { position: 'absolute', zIndex: 210, alignItems: 'flex-end' },
-  // ★ Quieter than the countdown beneath it: the clock is about YOU, this is about the room.
-  rxListeners: { position: 'absolute', paddingHorizontal: 8, paddingVertical: 3,
-                 borderWidth: 1, borderRadius: 4,   // edge + text colours from the glass tokens, in the render
-                 // ★ The clock's own fill beneath it (2026-10-12): the chip's text follows the TEXT colour now, and a red
-                 //   or blue text colour on a bare busy waterfall measured 2.6:1 — the old pale amber got away with it.
-                 backgroundColor: 'rgba(8,6,2,0.72)' },
-  rxListenersTxt: { fontFamily: 'Atkinson Hyperlegible', fontSize: 11,
-                    letterSpacing: 1 },
   /* ★ NO gainMinNote/Txt/Sub HERE ANY MORE — the warning became a VTS notice. Left-behind styles
    *  for a deleted element are how a dead reference keeps looking alive: they cost nothing and
    *  read as evidence the thing still exists. (#sqlChip in the web client sat like that for

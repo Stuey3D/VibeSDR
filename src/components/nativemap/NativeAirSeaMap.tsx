@@ -207,8 +207,10 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   };
   const sent = useRef<{ acS: string; itS: string; ac: any; it: any; nb: { b: any; u: any } | null } | null>(null);
   const nbMemo = useRef<{ src: unknown; un: unknown; show: unknown; nb: { b: any; u: any } } | null>(null);
+  const lastBuildAt = useRef(0);
   const build = useCallback(() => {
     const q = pr.current, now = Date.now(), v = view.current, z = v?.zoom ?? 3;
+    lastBuildAt.current = now;
     const acAll = [...store.current.values()];
     const b = budget(acAll, rest, q.tier.maxMarkers, { selected: selRef.current, rx: q.rx });
     if (b.words !== budgetWords.current) { budgetWords.current = b.words; q.onBudget(b.words); setBudgetShown(b.words); }
@@ -279,7 +281,16 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   }, [rest, prefs.labels, scale]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { build(); }, [build, p.items, sel, p.ndb]);
   useEffect(() => {
-    const t = setInterval(build, Math.round(1000 / Math.max(1, p.tier.hz)));
+    /* ★★★ 12-14 THE RATE FOLLOWS THE ZOOM (Stuart's Mac, after the send-only-changes pass: "still peaking up but not as
+     *  much … a bit more bursty"). Zoomed out (below 6) an aircraft takes minutes to cross a pixel, yet with 400 of them
+     *  one crosses on nearly every frame — so the whole layer still went over 5 times a second, for motion nobody can see.
+     *  There: once a second. Zoomed in, where the glide shows, the tier's rate. New data, a pick and a camera move still
+     *  draw at once (the effects above call build directly). */
+    const t = setInterval(() => {
+      const z = view.current?.zoom ?? 3;
+      if (z < 6 && Date.now() - lastBuildAt.current < 950) return;
+      build();
+    }, Math.round(1000 / Math.max(1, p.tier.hz)));
     return () => clearInterval(t);
   }, [build, p.tier.hz]);
   useEffect(() => {

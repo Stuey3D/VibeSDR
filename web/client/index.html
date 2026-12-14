@@ -383,7 +383,6 @@ html[data-frontdoor] #splashListeners { display: none !important; }
 /* ★ The health pill tucked: its 26 px tab waits on the right edge, so the badge steps left of it (healthTuck.ts). */
 html.hTucked #rxBadge { right: calc(12px + 30px + env(safe-area-inset-right, 0px)); transition: right .26s; }
 #rxName  { font-size: 0.95em; color: var(--amber); letter-spacing: 0.04em; }
-#rxUsers { font-size: 0.8em; color: var(--text-dim); letter-spacing: 0.04em; }
 #rxWhere { font-size: 0.78em; color: var(--text-dim); margin-top: 1px; }
 /* ★ The countdown earns attention only as it runs out — amber under two minutes, red under
    thirty seconds. Steady grey the rest of the time, so a 30-minute session is not a clock
@@ -4536,7 +4535,6 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        (GET /location) — the location half is absent unless the host opted in. -->
   <div id="rxBadge" hidden>
     <div id="rxName"></div>
-    <div id="rxUsers"></div>
     <div id="rxWhere"></div>
     <!-- ★ Time remaining on a limited session, under the receiver's name and location because
          that is where "whose radio is this" already lives. Hidden entirely when the server sets

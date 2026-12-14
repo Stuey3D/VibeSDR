@@ -2200,10 +2200,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // ★ The chat strip reads the same number — see onListenerCount. It used to follow dial events only, and
       //   went stale the moment somebody left.
       chatListeners(n);
-      const el = document.getElementById('rxUsers');
-      if (el) el.textContent = n > 1 && !srvSharedDial
-        ? `${n} listening${max > 1 ? ` of ${max}` : ''}`
-        : '';
+      // ★★★ 12-14 no count under the server name any more (Stuart: "on an individual VFO you dont need to know how many are
+      //    listening"; a shared dial's banner carries it, the chat strip too) — the app's likewise
       updateSharedBanner();
     },
     // ── ★★ THE SHARED DIAL. Only a receiver running open or spectator tuning sends these; on an

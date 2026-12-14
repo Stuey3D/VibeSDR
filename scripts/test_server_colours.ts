@@ -272,7 +272,7 @@ ok('ServerModeScreen reads serverPalette', /serverPalette\(tokens\)/.test(src('s
 ok('ServerModeThemed passes useGlassTheme', /useGlassTheme\(\)/.test(src('src/screens/ServerModeThemed.tsx')));
 ok('App.tsx routes ServerMode through ServerModeThemed', /from '\.\/src\/screens\/ServerModeThemed'/.test(src('App.tsx')));
 const sdr = src('src/screens/SDRScreen.tsx');
-for (const k of ['stillHereCard', 'stillHereTitle', 'stillHereBody', 'stillHereBtn', 'stillHereBtnTxt', 'rxListeners', 'rxListenersTxt']) {
+for (const k of ['stillHereCard', 'stillHereTitle', 'stillHereBody', 'stillHereBtn', 'stillHereBtnTxt']) {
   const m = sdr.match(new RegExp(`\\n  ${k}: \\{[\\s\\S]*?\\n?\\s*\\},`));
   ok(`SDRScreen ${k}: no literal colour in the style`, !!m && !/(?<!background)Color: '|\bcolor: '/.test(m[0].replace(/shadowColor: '#000'/, '')), m?.[0]);
 }
