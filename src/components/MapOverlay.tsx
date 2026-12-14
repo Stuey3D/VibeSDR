@@ -2053,20 +2053,30 @@ if(KIND==='digi'||KIND==='cw'){
     var col=BAND_COLOUR[spotBand(s)]||'#aaaaaa';
     return{radius:ss.r,fillColor:col,color:ss.glow?col:'rgba(0,0,0,0.4)',weight:ss.glow?2:1,opacity:ss.glow?0.9:0.5,fillOpacity:ss.op};
   }
-  // skin spot popup: call / mode·band·freq / SNR·country / age (+distance)
+  // ★★ 12-14 the spot popup = the WEB's (digiMapPage): call / country / locator · km / mode · band · SNR / MHz / time /
+  //   Heard N× · bands / First … / MESSAGES ›. Built when it OPENS (bindPopup(fn)), so the per-call tally is one pass over
+  //   the spots for the one tapped station, never one per spot on every update.
+  function tally(call){var n=0,first=0,bands={},order=[];
+    for(var i=0;i<spots.length;i++){var o=spots[i];if(o.call!==call)continue;n++;var t=+o.t||0;if(t&&(!first||t<first))first=t;
+      var b=spotBand(o);if(b&&!bands[b]){bands[b]=1;order.push(b);}}
+    return{n:n,first:first,bands:order};}
+  function utcFull(t){if(!t)return'';var ms=t>1e12?t:t*1000;var d=new Date(ms).toISOString();return d.slice(0,10)+' '+d.slice(11,16)+' UTC';}
   function popup(s){
     var hz=spotHz(s.freq);
     var band=spotBand(s);
+    var L=function(txt,sz,a){return'<div style="margin-top:3px;font-size:'+(sz||14)+'px;color:rgba(110,225,110,'+(a||0.9)+');">'+txt+'</div>';};
+    var tl=tally(s.call);
+    var where=[];if(s.grid)where.push(esc(String(s.grid).slice(0,6)));if(s.distKm)where.push(Math.round(s.distKm)+' km');
+    var what=[];if(s.mode)what.push(esc(s.mode));if(band)what.push(esc(band));if(s.snr!==undefined)what.push((s.snr>0?'+':'')+s.snr+' dB');
+    if(s.wpm)what.push(Math.round(s.wpm)+' wpm');
     return'<div style="font-size:17px;font-weight:600;color:rgba(130,245,130,1);letter-spacing:1px;">'+esc(s.call)+'</div>'
-    +'<div style="margin-top:5px;font-size:14px;color:rgba(110,225,110,0.92);">'
-    +(s.mode?'<span style="margin-right:6px;">'+esc(s.mode)+'</span>':'')
-    +(band?'<span style="margin-right:6px;">'+esc(band)+'</span>':'')
-    +(hz?'<span>'+(hz/1e6).toFixed(4)+' MHz</span>':'')+'</div>'
-    +'<div style="margin-top:4px;font-size:14px;color:rgba(110,225,110,0.85);">'
-    +(s.snr!==undefined?'SNR: '+s.snr+' dB':'')+(s.wpm?' &bull; '+Math.round(s.wpm)+' wpm':'')
-    +(s.country?' &bull; '+esc(abbr(s.country)):'')+'</div>'
-    +'<div style="margin-top:4px;font-size:13px;color:rgba(110,225,110,0.72);">'+fmtSpotTime(s.t)+' UTC &bull; '+age(s.t)
-    +(s.distKm?' &bull; '+Math.round(s.distKm)+' km':'')+'</div>'
+    +(s.country?L(esc(s.country),14,0.92):'')
+    +(where.length?L(where.join(' &middot; ')):'')
+    +(what.length?L(what.join(' &middot; ')):'')
+    +(hz?L((hz/1e6).toFixed(4)+' MHz'):'')
+    +L(fmtSpotTime(s.t)+' UTC &bull; '+age(s.t),13,0.78)
+    +(tl.n>1?L('Heard '+tl.n+'&times;'+(tl.bands.length?' &middot; '+tl.bands.map(esc).join(' '):''),13,0.78):'')
+    +(tl.first?L('First '+utcFull(tl.first),13,0.72):'')
     // ★★ 12-14 the web popup's MESSAGES link (digiMapPage data-dmcall): the station's card with its messages, in React
     //   Native (amOpenStation). Shown only while the app says that card exists (body.amCardOk) — never a dead link.
     +'<a class="amMsgLink" href="#" data-amcall="'+esc(s.call)+'" style="display:none;margin-top:8px;padding:6px 0 2px;font-size:15px;font-weight:600;color:rgba(130,245,130,1);text-decoration:none;letter-spacing:1px;">MESSAGES \u203a</a>';
@@ -2076,8 +2086,8 @@ if(KIND==='digi'||KIND==='cw'){
   function upsert(s){
     if(!passes(s))return;
     var k=key(s);
-    if(markers[k]){markers[k].setStyle(style(s)).setLatLng([s.plat,s.plon]);markers[k].setPopupContent(popup(s));}
-    else{markers[k]=L.circleMarker([s.plat,s.plon],style(s)).bindPopup(popup(s),{maxWidth:280}).addTo(map);}
+    if(markers[k]){markers[k]._s=s;markers[k].setStyle(style(s)).setLatLng([s.plat,s.plon]);if(markers[k].isPopupOpen&&markers[k].isPopupOpen())markers[k].setPopupContent(popup(s));}
+    else{markers[k]=L.circleMarker([s.plat,s.plon],style(s));markers[k]._s=s;markers[k].bindPopup(function(l){return popup(l._s);},{maxWidth:300}).addTo(map);}
   }
   function updateCount(){cnt.textContent=Object.keys(markers).length;
     // ★★★ beta97 the LIST's rows (React Native): the spots the filters show, newest first
@@ -2957,8 +2967,12 @@ export default function MapOverlay(
    *  one opened on (amTabNow). */
   const amOn = kind === 'digi' && !!amateur && !!storeWindows;
   /* ★★ 12-14 the popups' MESSAGES link shows only while the station card can open (amOn) — see popup() */
+  //   ★★ 12-14 (649) AND on every page load (onLoadEnd): the page loads AFTER visible flips, starting a fresh <body>, so
+  //   the first toggle landed on nothing and the link never showed.
+  const amOnRef = useRef(amOn); amOnRef.current = amOn;
+  const pushAmCardOk = () => webRef.current?.injectJavaScript(`try{document.body.classList.toggle('amCardOk',${amOnRef.current ? 'true' : 'false'});}catch(e){} true;`);
   useEffect(() => {
-    if (visible) webRef.current?.injectJavaScript(`try{document.body.classList.toggle('amCardOk',${amOn ? 'true' : 'false'});}catch(e){} true;`);
+    if (visible) pushAmCardOk();
   }, [visible, amOn]); // eslint-disable-line react-hooks/exhaustive-deps
   const [amPick, setAmPick] = useState<AmLayer | 'messages' | ''>('');
   const [amSel, setAmSel] = useState<string | null>(null);
@@ -3308,7 +3322,7 @@ export default function MapOverlay(
           domStorageEnabled
           allowsInlineMediaPlayback
           setSupportMultipleWindows={false}
-          onLoadEnd={() => { injected.current = new Set(); pushSafeInsets(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
+          onLoadEnd={() => { injected.current = new Set(); pushSafeInsets(); pushAmCardOk(); pushSpots(spots); pushAprs(); pushAm(); pushOverlay(); pushNdb();
                              if (kind === 'digi') { pushWin(digiWinShown); pushTotals(); pushOff(); }
                              if (isTrkKind) { pushTrk(trkRef.current?.items); trkFootprint(trkListW.current, trkListH.current);
                                               // ★★ b102 the basemap profile too: the open-time injection reached a page not yet loaded
