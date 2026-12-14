@@ -1260,6 +1260,16 @@ function WaterfallView({
 
   /** Accumulated display time since the last rebuild — see the cadence note in the callback. */
   const specAccSv = useSharedValue(0);
+  /* ★★★ 12-14 THE TRACE GLIDES ACROSS THE WHOLE GAP, AS THE WEB'S DOES (Stuart, app and web side by side, same settings: the
+   *  web's spectrum looked faster — measured: the web redrew its trace ~37 times a second, the app ~14). The web
+   *  (waterfall.ts interpolatedTrace) blends LINEARLY from the frame before to the newest across the observed gap between
+   *  frames, so the trace is always moving; the app's ease (time constant ~40 ms) arrived within two or three ticks and
+   *  then sat still until the next frame — steps. Now the web's rule, at the same 33 ms tick (30 a second, never the
+   *  panel's 120), still stopping when it has arrived. specGenSv: bumped wherever a new target is set; the tick notices
+   *  it, starts the glide from what is on screen, and learns the gap (smoothed) from the targets' own spacing. */
+  const specGenSv = useSharedValue(0), specSeenSv = useSharedValue(0);
+  const specFromSv = useSharedValue<number[]>([]);
+  const specT0Sv = useSharedValue(0), specSpanSv = useSharedValue(100), specLastAtSv = useSharedValue(0);
 
   /** ★ Declared BEFORE the worklet on purpose. A Reanimated worklet captures its closure when it
    *  is CREATED, so a `const` defined further down would be captured in the temporal dead zone.
@@ -1279,7 +1289,7 @@ function WaterfallView({
 
   /** One tween tick (33 ms cadence). Returns TRUE when the trace has converged (caller stops ticking). Shared by the
    *  JS path's specTween callback and the native engine's enginePoll — the same motion either way. */
-  const specTweenTick = (gapMs: number): boolean => {
+  const specTweenTick = (gapMs: number, nowMs: number): boolean => {
     'worklet';
     // No busy flag needed: the callback is DEACTIVATED when settled (see below), so it is not
     // running at all rather than running and returning.
@@ -1290,7 +1300,6 @@ function WaterfallView({
     // is time-based, so ticking at the same rate reproduces the previous motion exactly.
     specAccSv.value += gapMs;   // ★ since this tick last RAN (uiCadence), so a FRAME RATE cap skips nothing
     if (specAccSv.value < SPEC_TWEEN_MS) return false;
-    const dtAcc = specAccSv.value;
     specAccSv.value = 0;
     const to = specToSv.value, disp = specDispSv.value;
     const n = to.length;
@@ -1298,16 +1307,26 @@ function WaterfallView({
     const w = uSpecW.value, baseline = uSpecTop.value, sh = uSpecHt.value;
     if (w <= 0 || sh <= 0) return false;
 
-    // Same control law as the interval version, but against the REAL elapsed time rather than a
-    // nominal 33 ms: a dropped frame then eases by the right amount instead of falling behind,
-    // which a fixed interval could not know about.
-    const k = 1 - Math.exp(-dtAcc / Math.max(40, uAvgMs.value * 0.35));
+    // ★★★ 12-14 the web's glide (see specGenSv): a new target starts a straight line from what is on screen to it,
+    //   spread over the gap the frames come at — learned from the targets' own spacing, smoothed.
+    if (specGenSv.value !== specSeenSv.value) {
+      specSeenSv.value = specGenSv.value;
+      const last = specLastAtSv.value;
+      if (last > 0) { const g = nowMs - last; if (g > 20 && g < 1000) specSpanSv.value = specSpanSv.value * 0.7 + g * 0.3; }
+      specLastAtSv.value = nowMs;
+      specFromSv.value = disp.slice();
+      specT0Sv.value = nowMs;
+    }
+    const from = specFromSv.value;
+    const span = Math.max(40, Math.min(600, specSpanSv.value));
+    const t = Math.max(0, Math.min(1, (nowMs - specT0Sv.value) / span));
+    const glide = from.length === n;
     let maxDelta = 0;
     for (let i = 0; i < n; i++) {
-      const d = to[i] - disp[i];
-      disp[i] += d * k;
-      const a = d < 0 ? -d : d;
-      if (a > maxDelta) maxDelta = a;
+      const nd = glide ? from[i] + (to[i] - from[i]) * t : to[i];
+      disp[i] = nd;
+      const r = to[i] - nd, ar = r < 0 ? -r : r;
+      if (ar > maxDelta) maxDelta = ar;
     }
     // ★★ WRITE IT BACK. Whether `.value` hands out the stored array or a copy of it is an
     // implementation detail of the shared-value plumbing, and the failure mode if it is a copy is
@@ -1358,7 +1377,7 @@ function WaterfallView({
     if (specDead.value) return;   // component is gone — see specDead
     const gap = cadenceGap(specTweenLast, fi.timestamp);   // ★ FRAME RATE cap (services/uiCadence)
     if (gap < 0) return;
-    if (specTweenTick(gap)) runOnJS(setSpecTweenActive)(false);
+    if (specTweenTick(gap, fi.timestamp)) runOnJS(setSpecTweenActive)(false);
   }, false);   // autostart OFF — started on the first data frame
   specTweenRef.current = specTween;
 
@@ -2054,6 +2073,7 @@ function WaterfallView({
           specPath.value = specPathA;
         } else if (p.spec) {
           specToSv.value = p.spec;
+          specGenSv.value = specGenSv.value + 1;   // ★★ 12-14 a new target: the glide starts from what is shown
           if (specDispSv.value.length !== p.spec.length) specDispSv.value = p.spec.slice();
           engSpecOn.value = true;
         }
@@ -2080,7 +2100,7 @@ function WaterfallView({
         }
       }
     }
-    if (engSpecOn.value && specTweenTick(gap)) engSpecOn.value = false;
+    if (engSpecOn.value && specTweenTick(gap, fi.timestamp)) engSpecOn.value = false;
   }, engine != null);
 
   // ── Covered by an opaque full-screen overlay (useScreenCovered) ─────────────────────────────
@@ -2163,6 +2183,7 @@ function WaterfallView({
   const traceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const traceApply = useCallback((spec: number[], peak: SkPath | null) => {
     specToSv.value = spec;
+    specGenSv.value = specGenSv.value + 1;   // ★★ 12-14 a new target: the glide starts from what is shown
     if (specDispSv.value.length !== spec.length) specDispSv.value = Array.from(spec);
     setSpecTweenActive(true);   // idle → running; a no-op while it already is
     swapPath(peakPath, peak ?? peakEmpty);
