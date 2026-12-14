@@ -470,6 +470,7 @@ export class VibeServerClient extends VibeServerWsClient {
         return true;
       }
       case 'dab_off':
+        this.serverTakesDial();   // ★★★ 12-14 the view that follows is the server's (someone else may have ended the mode)
         this.dabExit.offConfirmed(Date.now());
         if (this.dabHeld) holdNativeHealing(VibeServerClient.DAB_MUX_HOLD_MS, 'server reports DAB off');
         this.dabHeld = false;
@@ -503,6 +504,7 @@ export class VibeServerClient extends VibeServerWsClient {
         this.adsbInfo.take(msg);
         return true;
       case 'adsb_off':
+        this.serverTakesDial();   // ★★★ 12-14 the view that follows is the server's (someone else may have ended the mode)
         this.adsbExit.offConfirmed(Date.now());
         this.adsbInfo.clear();
         this.adsbHeld = false;
@@ -528,6 +530,7 @@ export class VibeServerClient extends VibeServerWsClient {
         return true;
       }
       case 'ism_off':
+        this.serverTakesDial();   // ★★★ 12-14 the view that follows is the server's (someone else may have ended the mode)
         this.ismExit.offConfirmed(Date.now());
         if (this.ismHeld) holdNativeHealing(VibeServerClient.ISM_HOLD_MS, 'server reports ISM off');
         this.ismHeld = false;
@@ -557,6 +560,7 @@ export class VibeServerClient extends VibeServerWsClient {
         return true;
       }
       case 'ndb_off':
+        this.serverTakesDial();   // ★★★ 12-14 the view that follows is the server's (someone else may have ended the mode)
         this.ndbExit.offConfirmed(Date.now());
         if (this.ndbHeld) holdNativeHealing(VibeServerClient.NDB_HOLD_MS, 'server reports NDB off');
         this.ndbHeld = false;
@@ -673,6 +677,7 @@ export class VibeServerClient extends VibeServerWsClient {
         return true;
       }
       case 'vormap_off':
+        this.serverTakesDial();   // ★★★ 12-14 the view that follows is the server's (someone else may have ended the mode)
         this.vmExit.offConfirmed(Date.now());
         this.vormapHeld = false;
         this.callbacks.onVormap?.(null);
@@ -697,6 +702,7 @@ export class VibeServerClient extends VibeServerWsClient {
       case 'dec_shared': { const l = parseDecShared(msg); if (l) this.callbacks.onDecShared?.(l); return true; }   // ★★★ the room's decoder
       case 'sat_vfob': { const b = parseSatVfoB(msg); if (b) this.callbacks.onSatVfoB?.(b); return true; }   // ★★★ beta92 OPEN IN VFO B
       case 'ais_off':
+        this.serverTakesDial();   // ★★★ 12-14 the view that follows is the server's (someone else may have ended the mode)
         this.aisExit.offConfirmed(Date.now());
         if (this.aisHeld) holdNativeHealing(VibeServerClient.AIS_HOLD_MS, 'server reports AIS off');
         this.aisHeld = false;

@@ -1898,7 +1898,13 @@ export abstract class VibeServerWsClient {
    *  before it must not swallow the config that carries it: that config is sent ONCE, on the change, and a skipped one
    *  left the readout on the old dial for good (Stuart, 2026-11-21: 1090000 kHz in NFM after ADS-B; 216928 in SATELLITE
    *  after DAB). Called by VibeServerClient as each such request is sent. */
-  protected serverTakesDial() { this.lastLocalTuneAt = 0; }
+  protected serverTakesDial() {
+    this.lastLocalTuneAt = 0;
+    /* ★★★ 12-14 …and the VIEW that follows is the server's too (viewFromServer). Leaving ISM, our own `ism off` clears ismHeld
+     *  BEFORE the server's new config (97.46 MHz) arrives, so "held while the config came" was never true and the app
+     *  re-asserted the 868 MHz window over the radio at 97 MHz (Stuart 12-14, build 678: still black). */
+    this.viewFromServer = true;
+  }
   /** ★★★ beta94 THE DIAL FOLLOWS THE FOLLOWED STATION (satellites.ts SatFollowDial — the web page's same rule): while
    *  the transponder finder follows, VFO A's dial reads nominal + follow — set LOCALLY (readout, step base, bookmarks),
    *  never sent: a tune would end the follow, and a joiner never transmits what it was told (the shared-dial contract).
