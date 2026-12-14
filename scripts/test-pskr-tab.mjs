@@ -171,5 +171,38 @@ console.log('── today against yesterday\'s close (00:00 UTC) ──');
   ok(M.utcDate(Date.UTC(2026, 11, 12, 23, 59) / 1000) === '12/12/26', 'the close\'s date reads DD/MM/YY in UTC');
 }
 
+console.log('── 12-14 close of play: the saved days (ranks-days.json) ──');
+{
+  const D = 86400, d12 = Date.UTC(2026, 11, 12) / 1000, nowS = d12 + 2 * D + 3 * 3600;   // 14/12/26 03:00 UTC
+  const rec = (day, x = {}) => ({ v: 1, day, call: 'G4ABC', t: day + D - 1500, data: day + D - 1800, psk: 1, allKnown: 1,
+    all: { reports: 49, reportsN: 58000, countries: 32, countriesN: 156 }, bands: { '40m': { reports: 12, reportsN: 9000, countries: 7, countriesN: 80 }, '2200m': { reports: 1 } },
+    own: { reports: 58000, countries: 156, fetched: day + D - 3000 }, rb: ['40m', '160m', '2200m'], ...x });
+  const j = { days: [rec(d12 - 3 * D, { all: { reports: 60 } }), rec(d12 - D, { all: { reports: 52, countries: 30 }, bands: { '40m': { reports: 15, countries: 7 } } }), rec(d12),
+    { day: d12 + 5 }, { day: d12, t: 1, data: 1 }, 'x', null, rec(d12 + D, { bands: { 'x<b>': { reports: 1 }, '20m': { reports: 'no' } } })] };
+  const days = M.parseDays(j);
+  ok(days.length === 4 && days.map((d) => d.day).join() === [d12 + D, d12, d12 - D, d12 - 3 * D].join(), 'parsed newest first; a day twice, an odd day, junk left out');
+  ok(Object.keys(days[0].bands).length === 0, 'a band name that is not a band, a place that is not a number: dropped');
+  const rows = M.dayRows(days, nowS);
+  ok(rows.length === 5 && rows[0].kind === 'day' && rows[0].rec.day === d12 + D, 'yesterday (13/12) first');
+  ok(rows[3].kind === 'missing' && rows[3].days === 1 && M.missingWords(rows[3]) === '10/12/26 · no record saved', 'a day with no record is SAID, never filled in');
+  ok(rows[4].kind === 'day' && rows[4].prev === null && rows[1].prev?.day === d12 - D, 'the day before linked only when it is the previous date');
+  ok(M.dayRows(days.slice(1), nowS)[0].kind === 'missing' && M.dayRows([], nowS).length === 0, 'yesterday missing: its row says so; no records: no rows');
+  const r12 = days[1];
+  ok(M.daySummary(r12) === '12/12/26 · 58,000 reports No. 49 · 156 countries No. 32', 'the row: "12/12/26 · 58,000 reports No. 49 · 156 countries No. 32"');
+  const out = M.parseDays({ days: [rec(d12, { all: { reports: 40 }, own: null })] })[0];
+  ok(M.daySummary(out) === '12/12/26 · Reports No. 40 · Countries not in the top 50', 'no own totals: the place alone; unlisted = "not in the top 50"');
+  const unk = M.parseDays({ days: [rec(d12, { allKnown: 0, all: undefined, own: { reports: 5000, countries: 60, fetched: d12 } })] })[0];
+  ok(M.daySummary(unk) === '12/12/26 · 5,000 reports · 60 countries', 'the all-bands row unknown that day: totals, no place and no top-50 claim');
+  ok(M.dayPlace(r12, '160m', 'reports').rank === null && M.dayPlace(r12, '160m', 'reports').known, '160 m reported but unlisted: "Not in the top 50"');
+  ok(M.dayBands(r12).join() === '2200m,160m,40m', 'the day\'s bands: reported then ∪ listed, 2200 m first');
+  ok(M.closeHeading(r12).title === 'Close of play 12/12/26 23:59 UTC' && M.closeHeading(r12).early === null, 'heading at the 23:30 round');
+  const early = M.parseDays({ days: [rec(d12, { data: d12 + 9 * 3600 + 1800 })] })[0];
+  ok(/09:30 UTC round/.test(M.closeHeading(early).early ?? ''), 'a day whose last ranking came early says when');
+  const st = M.dayStep(r12, days[2], '40m', 'reports');
+  ok(st && st.dir === 'up' && st.words === '▲ +3 on 11/12', 'against the day before\'s close: "▲ +3 on 11/12"');
+  ok(M.dayStep(r12, days[2], 'all', 'countries')?.words === '▼ −2 on 11/12', 'overall countries 30 → 32: down 2');
+  ok(M.dayStep(r12, days[2], '2200m', 'reports') === null && M.dayStep(days[3], null, 'all', 'reports') === null, 'unlisted the day before / no day before: no step');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

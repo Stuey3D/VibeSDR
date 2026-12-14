@@ -198,12 +198,13 @@ async function renderPskr(): Promise<void> {
   note.textContent = '';
   host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
   const get = (p: string) => fetch(galUrl(p), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-  const [now, hist, mod] = await Promise.all([get('/vibeserver/gallery/ranks.json'), get('/vibeserver/gallery/ranks-history.json'),
-    import('./lazy/pskrTab').catch(() => null)]);
+  // ★★ 12-14 + the saved CLOSE OF PLAY days (ranks-days.json) — asked only here, when the tab opens
+  const [now, hist, days, mod] = await Promise.all([get('/vibeserver/gallery/ranks.json'), get('/vibeserver/gallery/ranks-history.json'),
+    get('/vibeserver/gallery/ranks-days.json'), import('./lazy/pskrTab').catch(() => null)]);
   if (seq !== pskrSeq || galKind !== PSKR_KIND) return;
   if (!mod) { host.innerHTML = ''; note.textContent = 'The PSK Reporter tab did not load — try again.'; return; }
   if (!now || now.on !== true) { host.innerHTML = ''; note.textContent = 'This server is not reporting to PSK Reporter.'; return; }
-  const rateBox = mod.renderPskrTab(host, now, hist && hist.on === true ? hist : null, Date.now() / 1000);
+  const rateBox = mod.renderPskrTab(host, now, hist && hist.on === true ? hist : null, Date.now() / 1000, days && Array.isArray(days.days) ? days : null);
   // ★★ 12-10 "currently sending", every 10 s ONLY while this tab shows in an open gallery and the page is seen
   pskrRateStop = mod.startRate(rateBox, () => get('/vibeserver/gallery/pskr-rate.json'),
     () => seq === pskrSeq && galKind === PSKR_KIND && !$('galList').hidden && $('galView').hidden && !!document.getElementById('galleryPanel')?.classList.contains('open'));

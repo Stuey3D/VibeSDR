@@ -7,7 +7,8 @@
  */
 import { DAY, TOP_LISTED, ago, bandName, best24, dayClose, dayTrend, droppedOut, fmtDur, fmtN, gaps, gridBands, heldFor, last24, overall,
          series, snapTime, stepTrend, wsprSeries, isBand, bandOrder, reportBands, reportBandsLine, rateLines, RATE_EVERY_MS, type RateAnswer, type Measure, type Pt, type RanksHistory, type RanksNow,
-         ownTotals, notListedLine, ownOnlyLine, ownSourceLines, utcDate } from '../../../../src/utils/pskrTab';
+         ownTotals, notListedLine, ownOnlyLine, ownSourceLines, utcDate,
+         dayRows, daySummary, missingWords, closeHeading, dayPlace, dayTotal, dayBands, dayStep, parseDays, type DayRecord, type DaysAnswer } from '../../../../src/utils/pskrTab';
 import { startPoll } from './livePoll';
 
 const CSS = `
@@ -39,6 +40,18 @@ const CSS = `
 #pskrTab .pk-graph { width: 100%; height: auto; aspect-ratio: 320 / 76; background: rgba(0,0,0,0.25); border-radius: 4px; margin: 4px 0; }
 #pskrTab .pk-spark { width: 100%; height: 30px; margin: 3px 0 1px; }
 #pskrTab svg text { fill: var(--unit); font-size: 9px; }
+/* ★★ 12-14 the sections: CURRENT (rolling 24 h) and CLOSE OF PLAY (a saved row a UTC day — AMATEUR SPOTS' hour rows' look) */
+#pskrTab h2 { font-size: 12px; letter-spacing: 2px; color: var(--freq); font-weight: normal; margin: 4px 0 6px; border-bottom: 1px solid var(--btn-border); padding-bottom: 2px; }
+#pskrTab h2.pk-sec2 { margin-top: 18px; }
+#pskrTab .pk-dr { margin: 0; border-bottom: 1px solid rgba(255,160,0,0.10); }
+#pskrTab .pk-dr[open] { margin-bottom: 8px; }
+#pskrTab .pk-dh { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--freq); font-variant-numeric: tabular-nums; cursor: pointer; padding: 4px 0; list-style: none; }
+#pskrTab .pk-dh::-webkit-details-marker { display: none; }
+#pskrTab .pk-dh::before { content: '▸'; color: var(--unit); margin-right: 4px; }
+#pskrTab .pk-dr[open] > .pk-dh::before { content: '▾'; }
+#pskrTab .pk-miss { color: var(--unit); padding: 4px 0 4px 14px; border-bottom: 1px solid rgba(255,160,0,0.10); font-variant-numeric: tabular-nums; }
+#pskrTab .pk-day { padding: 4px 0 2px 14px; }
+#pskrTab .pk-day h4 { font-size: 12px; font-weight: normal; color: var(--btn-text); margin: 2px 0 6px; letter-spacing: 1px; }
 `;
 let cssDone = false;
 function ensureCss() {
@@ -206,7 +219,111 @@ export function startRate(box: HTMLElement, get: () => Promise<RateAnswer | null
   return startPoll<RateAnswer>((j) => paintRate(box, j), get, alive, RATE_EVERY_MS, everyMs);
 }
 
-export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: RanksHistory | null, nowSec: number): HTMLElement {
+/* ══ ★★ 12-14 CLOSE OF PLAY (Stuart 12-14) — one row a saved UTC day under the live view; pressed, that day in the live
+ *  view's layout: the overall Reports / Countries boxes, then BY BAND — places at the close, no graphs (a day is one
+ *  snapshot), ▲▼ against the day before's close where both were listed. Drawn when a row first opens. All UTC. ══ */
+const MEAS: Measure[] = ['reports', 'countries'];
+const MNAME: Record<Measure, string> = { reports: 'Reports', countries: 'Countries' };
+function dayStepEl(rec: DayRecord, prev: DayRecord | null, band: string, m: Measure): HTMLElement | null {
+  const st = dayStep(rec, prev, band, m);
+  if (!st) return null;
+  const e = el('span', st.dir, st.words);
+  e.title = `No. ${st.prev} at the close of ${utcDate(rec.day - DAY)}`;
+  return e;
+}
+function dayView(rec: DayRecord, prev: DayRecord | null, call: string): HTMLElement {
+  const box = el('div', 'pk-day');
+  const hd = closeHeading(rec);
+  box.appendChild(el('h4', '', hd.title + (rec.call && rec.call.toUpperCase() !== call ? ` · ${rec.call}` : '')));
+  if (hd.early) box.appendChild(el('div', 'pk-gap', hd.early));
+  if (!rec.psk) box.appendChild(el('div', 'pk-note', 'PSK Reporter’s table was not in that day’s last ranking (WSPR only).'));
+  else {
+    const ov = el('div', 'pk-ov');
+    for (const m of MEAS) {
+      const card = el('div', 'pk-card');
+      const p = dayPlace(rec, 'all', m), tot = dayTotal(rec, m);
+      const row = el('div', 'pk-row');
+      row.appendChild(el('span', 'pk-t', MNAME[m]));
+      if (p.rank != null) {
+        row.appendChild(el('span', 'pk-big', `No. ${p.rank}`));
+        const st = dayStepEl(rec, prev, 'all', m); if (st) row.appendChild(st);
+      }
+      card.appendChild(row);
+      if (p.rank == null) card.appendChild(el('div', 'pk-short', p.known ? `Not in the top ${TOP_LISTED}` : 'The all-bands place was not known that day.'));
+      if (tot != null) card.appendChild(el('div', 'pk-dim', `${nWord(tot, m)} in the 24 h to the close`));
+      ov.appendChild(card);
+    }
+    box.appendChild(ov);
+    if (rec.own) {
+      const d = new Date(rec.own.fetched * 1000), z = (n: number) => String(n).padStart(2, '0');
+      box.appendChild(el('div', 'pk-note', `Totals: PSK Reporter’s own 24 h figures for this server, fetched ${z(d.getUTCHours())}:${z(d.getUTCMinutes())} UTC.`));
+    }
+    const bands = dayBands(rec);
+    if (bands.length) {
+      box.appendChild(el('h3', '', 'BY BAND'));
+      const grid = el('div', 'pk-bands');
+      for (const b of bands) {
+        const card = el('div', 'pk-card');
+        card.appendChild(el('div', 'pk-call', bandName(b)));
+        for (const m of MEAS) {
+          const p = dayPlace(rec, b, m);
+          const mm = el('div', 'pk-m'), row = el('div', 'pk-row');
+          row.appendChild(el('span', 'pk-dim', MNAME[m]));
+          if (p.rank != null) {
+            row.appendChild(el('span', 'pk-call', `No. ${p.rank}`));
+            const st = dayStepEl(rec, prev, b, m); if (st) row.appendChild(st);
+            if (p.n != null) row.appendChild(el('span', 'pk-dim', nWord(p.n, m)));
+          } else row.appendChild(el('span', 'pk-short', `Not in the top ${TOP_LISTED}`));
+          mm.appendChild(row); card.appendChild(mm);
+        }
+        grid.appendChild(card);
+      }
+      box.appendChild(grid);
+    }
+  }
+  const wb = Object.keys(rec.wspr).sort(bandOrder);
+  if (wb.length) {
+    box.appendChild(el('h3', '', 'WSPR — WSPR.LIVE'));
+    const grid = el('div', 'pk-bands');
+    for (const b of wb) {
+      const x = rec.wspr[b], card = el('div', 'pk-card'), row = el('div', 'pk-row');
+      card.appendChild(el('div', 'pk-call', bandName(b)));
+      row.appendChild(el('span', 'pk-call', `No. ${x.rank}`));
+      if (typeof x.n === 'number') row.appendChild(el('span', 'pk-dim', `${fmtN(x.n)} stations heard`));
+      card.appendChild(row); grid.appendChild(card);
+    }
+    box.appendChild(grid);
+  }
+  return box;
+}
+function daysSection(root: HTMLElement, days: DayRecord[] | null, nowSec: number, call: string): void {
+  if (!days) return;   // ★ an older server (no ranks-days.json): nothing said
+  root.appendChild(el('h2', 'pk-sec2', 'CLOSE OF PLAY — EACH UTC DAY'));
+  const rows = dayRows(days, nowSec);
+  if (!rows.length) {
+    root.appendChild(el('div', 'pk-note', 'No day saved yet. Each UTC day’s places are saved just after 00:00 UTC, from the day’s last ranking.'));
+    return;
+  }
+  for (const r of rows) {
+    if (r.kind === 'missing') {
+      const e = el('div', 'pk-miss', missingWords(r));
+      e.title = 'No ranking was fetched on these days (reporting was off, or the server was down all day) — nothing is filled in';
+      root.appendChild(e);
+      continue;
+    }
+    const d = el('details', 'pk-dr');
+    const sm = el('summary', 'pk-dh', daySummary(r.rec));
+    d.appendChild(sm);
+    let drawn = false;
+    d.addEventListener('toggle', () => { if (d.open && !drawn) { drawn = true; d.appendChild(dayView(r.rec, r.prev, call)); } });
+    root.appendChild(d);
+  }
+  root.appendChild(el('div', 'pk-note', 'Each day is saved in the gallery just after 00:00 UTC from PSK Reporter’s last ranking of the day (its 23:30 UTC round). '
+    + 'Totals are PSK Reporter’s own 24 h figures when that setting is on, else the count beside the overall place. ▲ ▼ = against the day before’s close.'));
+}
+
+export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: RanksHistory | null, nowSec: number, daysAnswer: DaysAnswer | null = null): HTMLElement {
+  const days = daysAnswer ? parseDays(daysAnswer) : null;   // ★★ 12-14 null = an older server (no ranks-days.json)
   ensureCss();
   nowRef = nowSec;
   host.innerHTML = '';
@@ -217,6 +334,8 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   rankFetched = psk?.fetched || 0;
   const own = ownTotals(now, nowSec);   // ★★ 12-10 PSK Reporter's own 24 h totals (opt-in), or why there are none
 
+  // ── ★★ 12-14 CURRENT — the live view (then CLOSE OF PLAY, the saved days, under it)
+  root.appendChild(el('h2', '', 'CURRENT — ROLLING 24 HOURS'));
   // ── the head: who, and how fresh
   const head = el('div', 'pk-h');
   if (call) head.appendChild(el('span', 'pk-call', call));
@@ -227,6 +346,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
 
   if (!call) {
     root.appendChild(el('div', 'pk-note', 'This server has not fetched its PSK Reporter places yet — they are asked for a few minutes after reporting starts, then hourly.'));
+    daysSection(root, days, nowSec, call);
     return rate;
   }
   // ── gaps in the history (trends across a gap are less sure)
@@ -240,7 +360,7 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   }
 
   // ── overall
-  root.appendChild(el('h3', '', 'OVERALL — LAST 24 HOURS'));
+  root.appendChild(el('h3', '', 'OVERALL'));
   const ov = el('div', 'pk-ov');
   for (const m of ['reports', 'countries'] as Measure[]) {
     const o = overall(r, m);
@@ -308,6 +428,9 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
     root.appendChild(grid);
   }
 
+  // ── ★★ 12-14 the saved days, under the bands and above the footnotes (Stuart 12-14)
+  daysSection(root, days, nowSec, call);
+
   // ── what the figures are
   const notes: string[] = [
     `PSK Reporter lists the top ${TOP_LISTED} receivers per band (and overall), never more. Outside it there is no place to show, so the tab shows `
@@ -318,6 +441,6 @@ export function renderPskrTab(host: HTMLElement, now: RanksNow | null, hist: Ran
   ];
   if (!psk || (!Object.keys(psk.bands ?? {}).length && !psk.all)) notes.unshift(`${call} is not in PSK Reporter’s top ${TOP_LISTED} on any band right now.`);
   for (const n of notes) root.appendChild(el('div', 'pk-note', n));
-  root.appendChild(el('div', 'pk-note', `Sources: PSK Reporter’s statistics page and wspr.live, read hourly by the VibeSDR directory. History: one snapshot an hour, kept on this server.`));
+  root.appendChild(el('div', 'pk-note', `Sources: PSK Reporter’s statistics page and wspr.live, read hourly by the VibeSDR directory. History: one snapshot an hour, kept on this server; close of play: one record a UTC day, kept in the gallery for 400 days.`));
   return rate;
 }
