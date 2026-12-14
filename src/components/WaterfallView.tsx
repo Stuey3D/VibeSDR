@@ -884,7 +884,10 @@ function WaterfallView({
   // Pan sensitivity: how far the view travels per finger-pixel. 1.0 = 1:1.
   // Bumped slightly so the drag feels lighter (the 1:1 version felt heavy/treacly).
   const PAN_GAIN = 1.5;
-  const SPEC_TWEEN_MS       = 33;
+  /* ★★ 12-14 16 ms (≤60 a second, every other vsync on a 120 Hz panel), was 33: Stuart's recording, app 658 vs web side by
+   *  side — the web's trace redraws ~52 times a second (its rAF at 60), the app's 33 ms tick ~20, and the web still looked
+   *  the faster. The FRAME RATE cap (uiCadence) still holds it to 30 where the owner or the device tier asks. */
+  const SPEC_TWEEN_MS       = 16;
 
   // ── Signal processor (owns all dB→index maths) ──────────────────────────────
   /** Scratch for the resample — reused, never per-frame allocated. */
@@ -1318,7 +1321,7 @@ function WaterfallView({
       specT0Sv.value = nowMs;
     }
     const from = specFromSv.value;
-    const span = Math.max(40, Math.min(600, specSpanSv.value));
+    const span = Math.max(40, Math.min(600, specSpanSv.value * 1.1));   // ★ a touch long: never sit still before the next frame
     const t = Math.max(0, Math.min(1, (nowMs - specT0Sv.value) / span));
     const glide = from.length === n;
     let maxDelta = 0;
