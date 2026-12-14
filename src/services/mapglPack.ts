@@ -163,3 +163,8 @@ export function readPackRange(base: string, name: string, offset: number, length
     return null;
   }
 }
+
+/** The iOS bundle file of each pack (filled by ensureMapglPack) — the native map reads them as pmtiles://file://… */
+export function bundlePackUris(): ReadonlyMap<string, string> {
+  return bundlePacks;
+}

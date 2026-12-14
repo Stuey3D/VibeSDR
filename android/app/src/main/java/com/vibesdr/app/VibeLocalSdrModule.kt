@@ -407,6 +407,13 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         out.putBoolean("isLowRamDevice", lowRam)
         out.putString("model", "${Build.MANUFACTURER ?: ""} ${Build.MODEL ?: ""}".trim())
         out.putBoolean("isMac", false)
+        // ★★ The native AIR & SEA map's tier (src/mapkit/mapTier.ts): the GPU's OpenGL ES version (MapLibre Native 13 needs
+        //   ES 3 — below it the WebView map is used) and the core count. One cheap read each; 0 = unknown, decides nothing.
+        val gles = try {
+            (reactContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.deviceConfigurationInfo?.reqGlEsVersion ?: 0
+        } catch (_: Throwable) { 0 }
+        out.putDouble("glEsVersion", gles.toDouble())
+        out.putDouble("cores", Runtime.getRuntime().availableProcessors().toDouble())
         return out
     }
 

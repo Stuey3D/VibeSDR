@@ -1323,6 +1323,7 @@ if npx tsx scripts/test_stored_layers.ts; then pass=$((pass+1)); else fail=$((fa
 if npx tsx scripts/test_ndb_heard.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta98-2 THE CLIENTS' MAP CEILING (src/utils/mapCeiling.ts) + the busy day through the shared parsers: nothing cut at a fixed count
 if npx tsx scripts/test_map_ceiling.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_native_airsea.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ 11-30 the map lists in pages of 100 (src/utils/listPages.ts — Stuart: "100 the last line is the pages")
 if npx tsx scripts/test_list_pages.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 THE MAP FOLLOWS THE MODE (Mac Ha 11-26: the AIS map's title over the ADS-B aircraft list) — the app's map page
