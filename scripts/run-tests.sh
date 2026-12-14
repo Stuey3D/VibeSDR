@@ -370,6 +370,9 @@ flags_for() {
     test-gallery-dx)       echo "-O2 -lpthread" ;;
     # ★★ 12-10 AMATEUR SPOTS (vibe_spot_history.h): the summary-card classifier + ?nosum=1, the hourly history, the live readout. <1 s.
     test-spot-history)     echo "-O2 -lpthread" ;;
+    # ★★ 12-14 PSK REPORTER CLOSE OF PLAY (vibe_pskr_days.h): the day's last snapshot, own totals as they stood, never twice,
+    #    backfill on start, never an invented day, 400 days kept, the list newest first. <1 s.
+    test-pskr-days)        echo "-O2 -lpthread" ;;
     # ★★ V12 R36S handheld (handheld_card.h, the gallery's CardLayout): card names in UTC, FAT-safe, " (2)" on a clash,
     #    every write temp + rename (no .part left; the sweep removes a cut-off one), the JSON reader, the gallery's items
     #    on the card with the index off it, traversal refused, and the layout OFF = the server's flat gallery. ~1 s.

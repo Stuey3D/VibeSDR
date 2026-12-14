@@ -891,6 +891,30 @@ public:
         return "{\"on\":true,\"total\":" + num1_(total) + ",\"modes\":" + modesJson_(m) + ",\"windowMin\":" + std::to_string(kRateWindowSec / 60) + "}";
     }
     size_t historyCount() const { std::lock_guard<std::mutex> l(m_); return hist_.size(); }
+    /** ★★ 12-14 WHAT THE DAY'S CLOSE IS MADE FROM (vibe_pskr_days.h, Stuart 12-14 "close of play"): this callsign's ranking
+     *  snapshots — the shared history file re-read first, so a snapshot another radio process fetched counts — PSK
+     *  Reporter's own totals as the shared stats file holds them (opt-in; never expired here, the caller judges their
+     *  time), and the bands background decoding reports now. on=false while reporting is off: no day is closed. */
+    struct DaySource {
+        bool on = false, stats = false, bandsKnown = false;
+        std::string call;
+        std::vector<std::pair<long, std::string>> snaps;   ///< our fetch time, the directory's answer — oldest first
+        OwnStats own;
+        std::vector<std::string> bands;
+    };
+    DaySource daySource() {
+        std::lock_guard<std::mutex> l(m_);
+        DaySource d;
+        d.on = active_();
+        if (!d.on) return d;
+        d.call = cfg_.call;
+        d.stats = cfg_.stats;
+        histLoadLocked_();
+        for (const auto& h : hist_) if (h.call == cfg_.call) d.snaps.emplace_back(h.t, h.body);
+        if (d.stats) { d.own = statsFile_.empty() ? own_ : statsRead_(statsFile_); if (d.own.call != cfg_.call) d.own = OwnStats(); }
+        d.bandsKnown = reportBandsLocked_(d.bands);
+        return d;
+    }
     static std::string rankUrl(const std::string& call) {
         std::string u = "https://vibeserver.vibesdr.net/api/ranks?call=";
         for (char c : call) { if (c == '/') u += "%2F"; else u += c; }

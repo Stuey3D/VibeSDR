@@ -299,3 +299,137 @@ export function ownSourceLines(o: Own, hm: (t: number) => string): string[] {
   if (o.reportsWeek != null && o.countriesWeek != null) out.push(`Last week (PSK Reporter): ${word(o.reportsWeek, 'reports')}, ${word(o.countriesWeek, 'countries')}.`);
   return out;
 }
+
+/* ══ ★★ 12-14 CLOSE OF PLAY — ONE SAVED RECORD A UTC DAY ═════════════════════════════════════════════════════════════════
+ * Stuart 12-14: "go back and see 12/12/26 and see that I sent 58000 was placed 49th and spotted 156 Countries and placed
+ * 32nd and then the band placements. Card could read totals at close of play 12/12/26 2359 UTC". The server saves each
+ * finished UTC day's last ranking (the 23:30 round) in the gallery (vibe_pskr_days.h, /vibeserver/gallery/ranks-days.json,
+ * newest first): our own places and counts only — a band outside the top 50 that day reads just "Not in the top 50"
+ * (Stuart 12-14: no No. 50 figure in a saved day). Days with no record are shown as missing, never filled in. UTC only. */
+export interface DayRecord {
+  day: number;        // 00:00 UTC of the day (unix s)
+  call: string;
+  t: number;          // our fetch
+  data: number;       // the data time (the directory's round)
+  psk: boolean;       // PSK Reporter's table was in the answer
+  allKnown: boolean;  // its all-bands row was known (absent "all" then = not in the overall top 50)
+  all: PskBand | null;
+  bands: Record<string, PskBand>;
+  wspr: Record<string, WsprBand>;
+  own: { reports: number; countries: number; fetched: number } | null;
+  rb: string[] | null;   // the bands reported then (only when saved promptly)
+}
+export interface DaysAnswer { days?: unknown[] }
+
+const pick = <T extends string>(o: unknown, keys: readonly T[], ok: (n: unknown) => boolean): Partial<Record<T, number>> => {
+  const out: Partial<Record<T, number>> = {};
+  if (o && typeof o === 'object') for (const k of keys) { const v = (o as Record<string, unknown>)[k]; if (ok(v)) out[k] = v as number; }
+  return out;
+};
+const PSK_KEYS = ['reports', 'reportsN', 'countries', 'countriesN'] as const;
+/** ranks-days.json → the records, NEWEST FIRST, one a day; anything malformed left out. */
+export function parseDays(j: DaysAnswer | null | undefined): DayRecord[] {
+  const seen = new Set<number>();
+  const out: DayRecord[] = [];
+  for (const x of Array.isArray(j?.days) ? j!.days! : []) {
+    if (!x || typeof x !== 'object') continue;
+    const r = x as Record<string, unknown>;
+    const day = r.day, t = r.t, data = r.data;
+    if (!okCount(day) || day % DAY !== 0 || seen.has(day) || !okCount(t) || !okCount(data)) continue;
+    seen.add(day);
+    const bands: Record<string, PskBand> = {};
+    if (r.bands && typeof r.bands === 'object') {
+      for (const [b, v] of Object.entries(r.bands as Record<string, unknown>)) {
+        if (!isBand(b)) continue;
+        const p = pick(v, PSK_KEYS, (n) => okCount(n));
+        if (okRank(p.reports) || okRank(p.countries)) bands[b] = p;
+      }
+    }
+    const wspr: Record<string, WsprBand> = {};
+    if (r.wspr && typeof r.wspr === 'object') {
+      for (const [b, v] of Object.entries(r.wspr as Record<string, unknown>)) {
+        const p = pick(v, ['rank', 'n'] as const, (n) => okCount(n));
+        if (isBand(b) && okRank(p.rank)) wspr[b] = p;
+      }
+    }
+    const allP = r.all ? pick(r.all, PSK_KEYS, (n) => okCount(n)) : null;
+    const o = r.own as Record<string, unknown> | undefined;
+    const own = o && okCount(o.reports) && okCount(o.countries) && okCount(o.fetched) ? { reports: o.reports, countries: o.countries, fetched: o.fetched } : null;
+    const rb = Array.isArray(r.rb) ? [...new Set((r.rb as unknown[]).filter((b): b is string => typeof b === 'string' && isBand(b)))].sort(bandOrder) : null;
+    out.push({ day, call: typeof r.call === 'string' ? r.call.slice(0, 24) : '', t, data, psk: r.psk === 1 || r.psk === true,
+      allKnown: r.allKnown === 1 || r.allKnown === true, all: allP && Object.keys(allP).length ? allP : null, bands, wspr, own, rb });
+  }
+  return out.sort((a, b) => b.day - a.day);
+}
+
+/** The list's rows, newest first: each record, and each run of days with NO record between the last finished day and the
+ *  oldest record ("missing" — said, never filled in). Nothing before the oldest record (the feature had not started). */
+export type DayRow = { kind: 'day'; rec: DayRecord; prev: DayRecord | null } | { kind: 'missing'; from: number; to: number; days: number };
+export function dayRows(recs: DayRecord[], nowSec: number): DayRow[] {
+  const out: DayRow[] = [];
+  if (!recs.length) return out;
+  const lastDone = Math.floor(nowSec / DAY) * DAY - DAY;   // yesterday: the newest day that can have closed
+  let expect = lastDone;
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i];
+    if (r.day < expect) out.push({ kind: 'missing', from: r.day + DAY, to: expect, days: Math.round((expect - r.day) / DAY) });
+    const nx = recs[i + 1];
+    out.push({ kind: 'day', rec: r, prev: nx && nx.day === r.day - DAY ? nx : null });
+    expect = r.day - DAY;
+  }
+  return out;
+}
+/** "12/12/26" or "05/12/26 – 08/12/26" for a missing run. */
+export const missingWords = (m: { from: number; to: number; days: number }) =>
+  m.days === 1 ? `${utcDate(m.from)} · no record saved` : `${utcDate(m.from)} – ${utcDate(m.to)} · no record saved (${m.days} days)`;
+
+/** A measure's place that day: a place, "not in the top 50" (the list was known and we were not in it) or unknown. */
+export function dayPlace(rec: DayRecord, band: string, m: Measure): { rank: number | null; n: number | null; known: boolean } {
+  const x = band === 'all' ? rec.all : rec.bands[band];
+  const r = x?.[m], n = x?.[m === 'reports' ? 'reportsN' : 'countriesN'];
+  const known = band === 'all' ? rec.psk && rec.allKnown : rec.psk;
+  return { rank: okRank(r) ? r : null, n: okCount(n) ? n : null, known };
+}
+/** That day's total for a measure: PSK Reporter's own 24 h total (opt-in), else the count beside our overall place. */
+export function dayTotal(rec: DayRecord, m: Measure): number | null {
+  if (rec.own) return m === 'reports' ? rec.own.reports : rec.own.countries;
+  const n = rec.all?.[m === 'reports' ? 'reportsN' : 'countriesN'];
+  return okCount(n) ? n : null;
+}
+/** "58,000 reports No. 49" / "156 countries not in the top 50" / "58,000 reports" (place unknown). */
+export function dayMeasureWords(rec: DayRecord, m: Measure): string {
+  const p = dayPlace(rec, 'all', m), tot = dayTotal(rec, m);
+  const name = m === 'reports' ? 'reports' : 'countries';
+  const count = tot != null ? word(tot, m) : name[0].toUpperCase() + name.slice(1);
+  if (p.rank != null) return `${count} No. ${p.rank}`;
+  if (p.known) return `${count} not in the top ${TOP_LISTED}`;
+  return tot != null ? count : '';
+}
+/** The collapsed row: "12/12/26 · 58,000 reports No. 49 · 156 countries No. 32". */
+export function daySummary(rec: DayRecord): string {
+  const parts = [utcDate(rec.day)];
+  for (const m of ['reports', 'countries'] as Measure[]) { const w = dayMeasureWords(rec, m); if (w) parts.push(w); }
+  if (parts.length === 1) parts.push(rec.psk ? `not in PSK Reporter’s top ${TOP_LISTED}` : 'WSPR only');
+  return parts.join(' · ');
+}
+/** "Close of play 12/12/26 23:59 UTC" — and, when the day's last ranking came early (the server stopped fetching), when. */
+export function closeHeading(rec: DayRecord): { title: string; early: string | null } {
+  const title = `Close of play ${utcDate(rec.day)} 23:59 UTC`;
+  if (rec.data >= rec.day + DAY - 90 * 60) return { title, early: null };
+  const d = new Date(rec.data * 1000), z = (n: number) => String(n).padStart(2, '0');
+  return { title, early: `The last ranking saved that day was PSK Reporter’s ${z(d.getUTCHours())}:${z(d.getUTCMinutes())} UTC round — the server fetched none after it.` };
+}
+/** The day's bands: the bands reported then (when saved) ∪ the bands listed, 2200 m first. */
+export function dayBands(rec: DayRecord): string[] {
+  const s = new Set<string>([...(rec.rb ?? []), ...Object.keys(rec.bands)]);
+  return [...s].filter(isBand).sort(bandOrder);
+}
+/** Against the day before's close (both listed, and the day before is the previous date): "▲ +3 on 11/12". */
+export function dayStep(rec: DayRecord, prev: DayRecord | null, band: string, m: Measure): { dir: Dir; delta: number; prev: number; words: string } | null {
+  if (!prev || prev.day !== rec.day - DAY) return null;
+  const a = dayPlace(prev, band, m).rank, b = dayPlace(rec, band, m).rank;
+  if (a == null || b == null) return null;
+  const d = a - b, on = utcDate(prev.day).slice(0, 5);
+  const dir: Dir = d > 0 ? 'up' : d < 0 ? 'down' : 'same';
+  return { dir, delta: d, prev: a, words: d === 0 ? `● same as ${on}` : `${d > 0 ? '▲ +' : '▼ −'}${Math.abs(d)} on ${on}` };
+}
