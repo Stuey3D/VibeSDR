@@ -100,9 +100,10 @@ import { navSanitise, navItems, navListRows, navStatus, navRangeOf, navSince, na
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
          navMetStatus, navFcLabel, navFcGale, navBuilding, navLayersOf, NAV_LAYERS, type NavWarnReport, type NavMetReport, type NavLayers } from '../services/navtexWarn';
 import { NAV_HAZARD_COLOURS } from '../services/navtexIcons';
+import { ismNotListed, ismNotListedWords } from '../utils/ismCaps';   // ★★★ 12-14 "Not listed: N" (the ISM caps, one rule with the web)
 import { ismMapItems, ismMapRows, ismMapStatus, ISM_MAP_EMPTY, ismGalItems, ismGalRows, ismGalStatus, ismInRange, ismRangeOf, ismPlotted,
          ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmCap, type IsmReport, type IsmGalNode,
-         ismIsNodeCard, ismNodeCardBand, ismNodesParse, ismGalMerge, ismGalCard, ismGainChip,
+         ismIsNodeCard, ismNodeCardBand, ismNodesParse, ismGalMerge, ismGalCard, ismGainChip, ismMarkSuspects,
          ismRouteKnown, ismRouteOf, ismMilesGet, ismMilesSet, ismMilesOn, parseIsmPrefs, ISM_PREF_KEY } from '../services/ism';
 import { NdbTracks, ndbRows, ndbStatText, type NdbCap, type NdbFound, type NdbReport, type NdbStats } from '../services/ndb';   // ★ V12 NDB
 import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeStep } from '../services/wholeModeResume';
@@ -3745,7 +3746,7 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  merged) give every node heard in the LAST 24 H; the live map draws those this session has not heard itself, each with
    *  the gallery's first / last heard, and ISM's MAP is offered for them. Loaded on entering ISM / a band change, and each
    *  minute while the map is open. No gallery on the server: the live ones only, as before. */
-  const [ismStored, setIsmStored] = useState<{ band: string; nodes: IsmGalNode[] } | null>(null);
+  const [ismStored, setIsmStored] = useState<{ band: string; nodes: IsmGalNode[]; cut?: number } | null>(null);
   const ismStoredBusy = useRef(false);
   const ismBand = ismReport?.band || '';
   const loadIsmStored = useCallback(async (band: string) => {
@@ -3763,7 +3764,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         const ri = radiosOf(c.ri);   // ★★★ beta96 the card's radios on its nodes (the OTHER RADIOS switch)
         if (body) { const n = ismNodesParse(body, c.t, now).nodes; per.push(ri.length ? n.map((x) => ({ ...x, radios: ri })) : n); }
       }
-      setIsmStored({ band, nodes: ismGalMerge(per, now).filter((n) => n.last >= now - 7 * 86400) });
+      const mg = ismGalMerge(per, now);
+      setIsmStored({ band, nodes: mg.filter((n) => n.last >= now - 7 * 86400), cut: ismNotListed(mg) });   // ★★★ 12-14 what the cards did not list
     } catch { /* keep what we had */ } finally { ismStoredBusy.current = false; }
   }, [satGalleryGet]);
   useEffect(() => { if (ismOn && ismBand && ismStored?.band !== ismBand) void loadIsmStored(ismBand); }, [ismOn, ismBand]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -13957,9 +13959,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★★ beta96 the repeaters a route may place: every node this map holds (live + remembered), not only the time filter's
     //    (nor the scope's: a route through another radio's repeater still draws)
     const known = ismRouteKnown(netT.length ? meshNetFilter([...(ismReport?.devices ?? []), ...stored], meshNets) : [...(ismReport?.devices ?? []), ...stored], trkRx);
+    if (r) ismMarkSuspects(r.devices.filter((d) => ismPlotted(d, trkRx)), known, trkRx);   // ★★★ 12-14 a suspect claimed position: "?", never the furthest or framed (the web's)
+    const notListed = ismNotListedWords(ismStored && ismReport && ismStored.band === ismReport.band ? ismStored.cut ?? 0 : 0);
     return {
       items: ismMapItems(r, trkRx, ismMiles, known).map((it) => { const n = storedBy.get(it.key); return n ? { ...it, _cd: ismGalCard(n, trkRx, ismMiles, ismRouteOf(n, known, trkRx)) } : it; }),
-      rows: ismMapRows(r, trkRx, ismMiles, meshSort), status: [note, ismMapStatus(r, trkRx, ismMiles)].filter(Boolean).join(' \u00b7 '),
+      rows: ismMapRows(r, trkRx, ismMiles, meshSort), status: [note, ismMapStatus(r, trkRx, ismMiles), notListed].filter(Boolean).join(' \u00b7 '),
       empty: ISM_MAP_EMPTY, focus: ismFocus, trail: () => Promise.resolve([] as [number, number][]),
       sort: meshSortOffered(meshSort, trkRx), onSort: meshSortSet, sortWhat: 'nodes',   // ★★ beta96 NEAREST | LATEST
       ranges: withSession(ISM_LIVE_RANGES, true), range: isc.t0 ? SESSION_ID : range, rangeHint: `${ISM_RANGE_HINT_LIVE} THIS SESSION: ${SESSION_WORDS}.`,
@@ -14167,7 +14171,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     const netT = meshNetToggles(nodes0.filter((d) => ismPlotted(d, rx)));
     const nodes = meshNetFilter(nodes0, meshNets);
     const known = ismRouteKnown(netT.length ? meshNetFilter(ismGal?.nodes ?? [], meshNets) : ismGal?.nodes ?? [], rx);   // ★★ beta96 every day's repeaters may place a route
-    return { items: ismGalItems(nodes, rx, ismMiles, known), rows: ismGalRows(nodes, rx, ismMiles, meshSort), sort: meshSortOffered(meshSort, rx), onSort: meshSortSet, sortWhat: 'nodes', status: `${ismGalStatus(nodes, rx, ismMiles)}${ismGal ? ' · ' + ismGal.title.split(' · ').slice(2).join(' · ') : ''}`,
+    ismMarkSuspects(nodes.filter((d) => ismPlotted(d, rx)), known, rx);   // ★★★ 12-14 a suspect claimed position (the web's ismGalMapOpen)
+    const notListed = ismNotListedWords(ismNotListed(ismGal?.nodes));   // ★★★ 12-14 the day cards' own trim + this device's ceiling
+    return { items: ismGalItems(nodes, rx, ismMiles, known), rows: ismGalRows(nodes, rx, ismMiles, meshSort), sort: meshSortOffered(meshSort, rx), onSort: meshSortSet, sortWhat: 'nodes', status: `${ismGalStatus(nodes, rx, ismMiles)}${ismGal ? ' · ' + ismGal.title.split(' · ').slice(2).join(' · ') : ''}${notListed ? ' · ' + notListed : ''}`,
              empty: 'Nothing heard with a position in this time.', focus: '', trail: () => Promise.resolve([] as [number, number][]),
              ranges: ISM_RANGES, range: ismGalRange, rangeHint: ISM_RANGE_HINT_GAL,
              onRange: (id: string) => { setIsmGalRange(id); AsyncStorage.setItem('lsv_ism_gal_range', id).catch(() => {}); },
@@ -14277,7 +14283,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       ...listed.slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t).map((a) => ({
         key: a.key, colour: a.stale ? '#9aa6b2' : navFcGale(a.fc[0]) ? '#ff6b5a' : '#5d8fb8', flag: '', name: a.name, second: navMetRowWords(a), sp: '', trend: 0 as const,
         range: '', brg: '', noPos: a.stale, age: ago(Math.max(0, now - a.fc[0].t)), em: false })),
-      ...warns.slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).slice(0, 300).map((w) => ({
+      ...warns.slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).map((w) => ({   // ★★★ every warning — the LIST pages them, 100 a page (the web's)
         key: w.key, colour: navWarnTag(w) ? '#9aa6b2' : NAV_HAZARD_COLOURS[w.cls === 'navaid' ? 'light' : (w.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6', flag: '',
         name: `${w.id} · ${navWarnSummary({ ...w, hit: '', lang: '' })}`, second: [w.st ? navName(w.st, w.sc) : '', navWarnTag(w)].filter(Boolean).join(' · '),
         sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: ago(Math.max(0, now - w.last)), em: false })),
@@ -14327,6 +14333,16 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [aisTrk, navTrk, navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipStoreS, dscGalS, dscCalls, coastRep, trkRx?.lat, trkRx?.lon, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ Open the SHIPPING MAP with `focus` first, on `key` (a DSC call pressed). */
   const openShipMap = useCallback((focus: ShipFocus, key = '', fromGallery = false) => {
+    /* ★★★ b100 THE CARD'S OWN LAYER IS ON (the web's navMapOpen — Stuart 11-29: "DSC's MAP opened an empty map"): opening from a
+     *  DSC / NAVTEX / ship card switches THAT layer on and remembers it, as the switch itself would; every other layer (the sea
+     *  areas included) is left as the viewer set it. */
+    const want: ShipLayerId = focus === 'dsc' ? 'dsc' : focus === 'ships' ? 'ships' : 'stations';
+    setShipLayers((cur) => {
+      if (cur[want] !== false) return cur;
+      const nx = shipToggle(cur, want, true);
+      AsyncStorage.setItem('lsv_ship_map_layers', JSON.stringify(nx)).catch(() => {});
+      return nx;
+    });
     setShipFocus(focus); setShipKey(key); navFromGallery.current = fromGallery; setNavMapOpen(true);
   }, []);
   const closeNavMap = useCallback(() => {
@@ -14577,7 +14593,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     const sondeRowsA = sdLive ? sdTrk.rows.map((r) => ({ ...r, key: `sd:${r.key}` })) : sdMem && on('sondes') ? storedSondeRows(sdStoredS, nowStored, trkRx) : [];
     const tabHave: Partial<Record<LiveTab, number>> = { navaids: vmLive ? Math.max(1, vorRows.length) : ndbLive ? Math.max(1, ndbN) : vorRows.length + ndbMemRows.length,
       sondes: sdLive ? Math.max(1, sondeRowsA.length) : sondeRowsA.length,
-      aircraft: liveHex.size + acRows.length || (adsbLiveHere ? 1 : 0), messages: asMsgs.current.length, ships: shipRows.length || (aisViewOpen ? 1 : 0), navtex: navRows.length };
+      aircraft: liveHex.size + acRows.length || (adsbLiveHere ? 1 : 0), messages: logMsgs ? logMsgs.length : asMsgs.current.length,   // ★ the log's (the web's), never the 200-capped live feed
+      ships: shipRows.length || (aisViewOpen ? 1 : 0), navtex: navRows.length };
     /* ★ b101 A TAB'S NUMBER IS A COUNT, NEVER ITS PRESENCE (the web's tabN — Stuart 12-02, the Pi 500: "SONDES 1" while
      *  searching, no sonde in the list). tabHave keeps a running mode's tab on screen with a floor of 1; the label shows what
      *  is really there, so an empty search shows the tab with no figure. */
@@ -14665,7 +14682,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★ an aircraft chosen → MESSAGES filtered to it; a message chosen → its aircraft found on the map
       onPick: (k: string) => {
         if (k.startsWith('a:')) { setAsMsgKey(k); return k; }
-        if (k.startsWith('m:')) { const m = asMsgs.current.find((x) => `m:${x.id}` === k); return m ? m.key : k; }
+        // ★★★ the list as drawn (a log row is log#N, a live one key#n — the web's data-focus): the message's aircraft
+        if (k.startsWith('m:')) { const m = msgsAll.find((x) => `m:${x.id}` === k) ?? asMsgs.current.find((x) => `m:${x.id}` === k); return m ? m.key : k; }
         return k;
       },
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('ndbh:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))

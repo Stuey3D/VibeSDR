@@ -7,6 +7,7 @@
  */
 
 import { shownOfWords } from '../../../src/utils/mapCeiling';
+import { ismNotListed, ismNotListedWords } from '../../../src/utils/ismCaps';   // ★★★ 12-14 the ISM caps' "Not listed: N" (one rule with the app)
 import { cleanupStripText, type CleanupStatus } from '../../../src/services/decoderInput';   // ★★★ b101 the clean-up strip
 import { psAsName, psDisplay, psPlaceholder } from '../../../src/utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
@@ -11653,6 +11654,7 @@ let ismStoredBand = '';
 let ismSess = false;   // ★★★ beta96 THIS SESSION on the mesh map (this visit's own)
 let ismSessSt: { mode: string; t0: number } | null = null;
 let ismStoredTimer: ReturnType<typeof setInterval> | null = null;
+let ismStoredCut = 0;   // ★★★ 12-14 the remembered nodes' "Not listed: N"
 const ISM_STORED_SEC = 7 * 86400;   // ★★★ beta98-2 the receiver's mesh keep (was 24 h)
 let ismStoredBusy = false;
 async function ismStoredLoad() {
@@ -11671,7 +11673,9 @@ async function ismStoredLoad_(band: string) {
     const ri = radiosOf(c.ri);   // ★★★ beta96 the card's radios on its nodes (the OTHER RADIOS switch)
     if (p) per.push(ri.length ? p.nodes.map((n) => ({ ...n, radios: ri })) : p.nodes);
   }
-  ismStored = ismGalMerge(per, now).filter((n) => n.last >= now - ISM_STORED_SEC);
+  const mg = ismGalMerge(per, now);
+  ismStored = mg.filter((n) => n.last >= now - ISM_STORED_SEC);
+  ismStoredCut = ismNotListed(mg);   // ★★★ 12-14 what the day cards did not list (ismCaps.ts)
   ismStoredBand = band;
   ismMapRender();
 }
@@ -12061,7 +12065,8 @@ async function ismGalMapOpen(it0: GalleryItem) {
     shown = nodes;
     const mi = ismMilesPref();
     ismGalView?.setSort(meshSortOffered(meshSort, rx), (v) => meshSortSet(v, draw), 'nodes');   // ★★ beta96 NEAREST | LATEST
-    ismGalView?.update(nodes, ismGalRows(nodes, rx, mi, meshSort), per.size ? `${ismGalStatus(nodes, rx, mi)} · ${days} ${days === 1 ? 'day' : 'days'} in the gallery` : 'This item is no longer on the server.', nodes.length, rx);
+    const notListed = ismNotListedWords(ismNotListed(all));   // ★★★ 12-14 the cards' own trim + this device's ceiling, never silent
+    ismGalView?.update(nodes, ismGalRows(nodes, rx, mi, meshSort), per.size ? `${ismGalStatus(nodes, rx, mi)} · ${days} ${days === 1 ? 'day' : 'days'} in the gallery${notListed ? ' · ' + notListed : ''}` : 'This item is no longer on the server.', nodes.length, rx);
   };
   ismGalRedraw = draw;
   ismGalView?.destroy();
@@ -12129,7 +12134,8 @@ function ismMapRender() {
   ismMapDevs = items;
   const mi = ismMilesPref();
   ismMapView.setSort(meshSortOffered(meshSort, myPos()), (v) => meshSortSet(v, ismMapRender), 'nodes');   // ★★ beta96 NEAREST | LATEST
-  ismMapView.update(items, r ? ismMapRows(r, myPos(), mi, meshSort) : '', ismMapStatus(r, myPos(), mi), items.length, myPos());
+  const notListed = r0 && r0.band === ismStoredBand ? ismNotListedWords(ismStoredCut) : '';   // ★★★ 12-14
+  ismMapView.update(items, r ? ismMapRows(r, myPos(), mi, meshSort) : '', [ismMapStatus(r, myPos(), mi), notListed].filter(Boolean).join(' · '), items.length, myPos());
   // ★★★ beta96 TUNE (Stuart 11-26): ISM's bands move the radio — labelled, live one pressed, under the ask / lock rules
   const ib = ismCap?.bands ?? [];
   const ismRows = ismOn && spec && (window as any).__vibeMapStandalone !== true && ib.length > 1

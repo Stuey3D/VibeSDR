@@ -10,8 +10,12 @@
 
 import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNodeLines, meshNbrs, meshIsDirect, type MeshNbr,
          type MeshKnown, type MeshRoute, type MeshSort } from '../utils/meshRoute';
+import { meshMarkSuspects, meshSuspectWords, type MeshSuspect } from '../utils/meshPlausible';
+import { ISM_CARD_ROWS, ismCardNotListed, ismWithNotListed, ismNotListed, ismMergeCeiling } from '../utils/ismCaps';   // ★★★ 12-14 one rule with the web
 
 export interface IsmDevice {
+  /** ★★★ 12-14 (set per render, meshPlausible.ts — the web's) its reported position looks wrong for its route; never framed (_nofit) */
+  _sus?: MeshSuspect | null; _nofit?: boolean;
   key: string; kind: string; make: string; model: string; name: string; line: string;
   nick?: number; id?: string; ch?: number;
   temp?: number; hum?: number; wind?: number; gust?: number; dir?: number; rain?: number; rainNew?: number; rainRate?: number;
@@ -264,6 +268,12 @@ export function ismRouteKnown(devs: readonly IsmDevice[], rx: { lat: number; lon
   return out;
 }
 /** ★★ beta96 a node's route on the map (meshRoute), or null — only MeshCore nodes carry one. */
+/** ★★★ 12-14 the web's ismMarkSuspects (one function — meshPlausible.ts meshMarkSuspects): `_sus` for the label ("name ?"),
+ *  the card's warning line and the furthest (meshFurthest skips it); `_nofit` so FIT / AUTO never frame it. Run before the
+ *  items, rows and status. */
+export function ismMarkSuspects(devs: readonly IsmDevice[], known: readonly MeshKnown[], rx: { lat: number; lon: number } | null): void {
+  meshMarkSuspects(devs, known, rx);
+}
 export function ismRouteOf(d: IsmDevice, known: readonly MeshKnown[], rx: { lat: number; lon: number } | null): MeshRoute | null {
   if (d.kind !== 'meshcore' || !ismOnMap(d)) return null;
   // ★★★ beta98 (Stuart 11-29) a REPEATER / room server shows who heard it first-hand (HEARD BY) — not its advert's route
@@ -602,10 +612,14 @@ export function ismMapRank(d: IsmDevice): number {
 }
 export function ismMapLabel(d: IsmDevice): string {
   const n = meshName(d.long) || meshName(d.short) || meshName(d.name) || d.node || d.key;
-  return d.approx ? `${n} (approximate)` : n;
+  return d.approx ? `${n} (approximate)` : d._sus ? `${n} ?` : n;   // ★★★ 12-14 a suspect position (the web's)
+}
+/** ★★★ 12-14 a suspect position's card line (the web's ismMapCard), [] when it is believable */
+function ismSusLines(d: IsmDevice, rx: { lat: number; lon: number } | null, miles: boolean): string[] {
+  return d._sus ? [meshSuspectWords(d._sus, rx && d.lat !== undefined && d.lon !== undefined ? meshKm(rx, d.lat, d.lon) : null, miles)] : [];
 }
 export function ismMapCard(d: IsmDevice, rx: { lat: number; lon: number } | null, miles = false, route: MeshRoute | null = null): string {
-  const lines = [...ismLoraDetail(d, rx, false, miles), ...(route ? route.words : [])];   // ★★ beta96 the route card
+  const lines = [...ismSusLines(d, rx, miles), ...ismLoraDetail(d, rx, false, miles), ...(route ? route.words : [])];   // ★★ beta96 the route card
   const t = NODE_TYPE_WORD[ismNodeType(d)];
   return `<div class="trkCard"><div style="white-space:normal;max-width:300px"><b>${escM(d.long || d.name)}</b>${d.short && d.short !== d.long ? ` (${escM(d.short)})` : ''}<br>`
     + `${escM(ismNetName(d.kind))} ${escM(t)} · heard ${escM(ismAgo(d.seen))}${d.seen >= 2 ? ' ago' : ''} · ${d.count} ${d.count === 1 ? 'packet' : 'packets'}<br>`
@@ -615,12 +629,13 @@ export const ISM_MAP_EMPTY = 'Nothing heard with a position yet — mesh nodes s
 /** The pins: every row with a position. ★ `_lb` is plain text — the layer escapes it. */
 /** ★★ beta96 `known` = the repeaters and room servers a route may place (ismRouteKnown over EVERY node the map holds —
  *  not only the time filter's); `_rt` = the node's route (MESH_ROUTE_JS draws it when the node is tapped). */
-export function ismMapItems(r: IsmReport | null, rx: { lat: number; lon: number } | null, miles = false, known?: readonly MeshKnown[]): Array<{ key: string; lat: number; lon: number; _ic: { html: string; w: number; h: number }; _lb: string; _cd: string; _h: number; _rk: number; _rt: MeshRoute | null }> {
+export function ismMapItems(r: IsmReport | null, rx: { lat: number; lon: number } | null, miles = false, known?: readonly MeshKnown[]): Array<{ key: string; lat: number; lon: number; _ic: { html: string; w: number; h: number }; _lb: string; _cd: string; _h: number; _rk: number; _rt: MeshRoute | null; _nofit?: boolean }> {
   if (!r) return [];
   const kn = known ?? ismRouteKnown(r.devices, rx);
   return r.devices.filter((d) => ismPlotted(d, rx)).map((d) => {
     const rt = ismRouteOf(d, kn, rx);
-    return { key: d.key, lat: d.lat as number, lon: d.lon as number, _ic: ismMapIcon(d), _lb: ismMapLabel(d), _cd: ismMapCard(d, rx, miles, rt), _h: d.count, _rk: ismMapRank(d), _rt: rt };
+    return { key: d.key, lat: d.lat as number, lon: d.lon as number, _ic: ismMapIcon(d), _lb: ismMapLabel(d), _cd: ismMapCard(d, rx, miles, rt), _h: d.count, _rk: ismMapRank(d), _rt: rt,
+             ...(d._sus ? { _nofit: true } : {}) };   // ★★★ 12-14 a suspect position is never framed
   });
 }
 type MapRow = { key: string; colour: string; flag: string; name: string; second: string; sp: string; trend: -1 | 0 | 1; range: string; brg: string; noPos: boolean; age: string; em: boolean };
@@ -670,8 +685,8 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
   const day = Math.floor(dayUtc / 86400) * 86400;
   const hms = (s: string) => { const m = /^(\d\d):(\d\d):(\d\d)$/.exec(s); return m ? day + Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN; };
   const lines = body.slice(at).split('\n').slice(1);
+  let cut = ismCardNotListed(body);   // ★★★ 12-14 the card's own "Not listed: N", and anything past ISM_CARD_ROWS here
   for (const ln of lines) {
-    if (out.length >= 500) break;
     const f = ln.split(' · ');
     if (f.length !== 12) continue;
     const last = hms(f[0]), first = hms(f[1]), count = parseInt(f[2], 10);
@@ -684,6 +699,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
     let approx = pm[3] ? 1 : undefined;
     if (type === 'companion' && !approx) { lat = Math.round(lat * 100) / 100; lon = Math.round(lon * 100) / 100; approx = 1; }
     const node = f[7] === '-' ? '' : f[7].slice(0, 16), name = meshName(f[6], 40) || node || '?';
+    if (out.length >= ISM_CARD_ROWS) { cut++; continue; }   // ★★★ 12-14 the server's own table (was 500 — 4 500 a day dropped, silently)
     out.push({
       key: `g${out.length}`, kind: net, make: ismNetName(net), model: '', name, long: name, node, line: '', ntype: type, approx,
       lat, lon, hops: f[9] === '-' ? undefined : Number(f[9]), snr: Number(f[10]) || 0, freq: (Number(f[11]) || 0) * 1e6,
@@ -696,7 +712,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
   if (ra >= 0) {
     const byId = new Map<string, IsmGalNode>();
     for (const n of out) if (n.kind === 'meshcore' && n.node) byId.set(n.node, n);
-    for (const ln of body.slice(ra + 1).split('\n').slice(1, 502)) {
+    for (const ln of body.slice(ra + 1).split('\n').slice(1, ISM_CARD_ROWS + 2)) {
       const f = ln.split(' · ');
       if (f.length !== 2) continue;
       const n = byId.get(f[0]); const r = meshRelays(f[1]);
@@ -709,7 +725,7 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
   if (pa >= 0) {
     const byId = new Map<string, IsmGalNode>();
     for (const n of out) if (n.kind === 'meshtastic' && n.node) byId.set(n.node, n);
-    for (const ln of body.slice(pa + 1).split('\n').slice(1, 502)) {
+    for (const ln of body.slice(pa + 1).split('\n').slice(1, ISM_CARD_ROWS + 2)) {
       if (!ln) break;
       const f = ln.split(' · ');
       const b = f.length === 2 ? parseInt(f[1], 10) : NaN;
@@ -717,13 +733,13 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
       if (n && b > 0 && b < 32) n.prec = b;
     }
   }
-  return { nodes: out, rx };
+  return { nodes: ismWithNotListed(out, cut), rx };
 }
 const galOrigin = (o: string) => (o === 'background' ? 'heard in the background' : o === 'live' ? 'heard live' : o === 'both' ? 'heard in the background and live' : '');
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
 export function ismGalCard(d: IsmGalNode, rx: { lat: number; lon: number } | null, miles = false, route: MeshRoute | null = null): string {
   const t = NODE_TYPE_WORD[ismNodeType(d)];
-  const lines: string[] = [];
+  const lines: string[] = [...ismSusLines(d, rx, miles)];   // ★★★ 12-14 a suspect position says so first
   const head = [`${(d.freq / 1e6).toFixed(3)} MHz`, `SNR ${d.snr.toFixed(1)} dB`];
   if (d.hops !== undefined) head.push(d.hops === 0 ? 'heard first-hand' : `${d.hops} ${d.hops === 1 ? 'hop' : 'hops'} at the fewest`);
   lines.push(head.join(' · '));
@@ -744,7 +760,8 @@ export function ismGalItems(nodes: IsmGalNode[], rx: { lat: number; lon: number 
   const kn = known ?? ismRouteKnown(nodes, rx);
   return nodes.filter((d) => ismPlotted(d, rx)).map((d) => {
     const rt = ismRouteOf(d, kn, rx);
-    return { key: d.key, lat: d.lat as number, lon: d.lon as number, _ic: ismMapIcon(d), _lb: ismMapLabel(d), _cd: ismGalCard(d, rx, miles, rt), _h: d.count, _rk: ismMapRank(d), _rt: rt };
+    return { key: d.key, lat: d.lat as number, lon: d.lon as number, _ic: ismMapIcon(d), _lb: ismMapLabel(d), _cd: ismGalCard(d, rx, miles, rt), _h: d.count, _rk: ismMapRank(d), _rt: rt,
+             ...(d._sus ? { _nofit: true } : {}) };   // ★★★ 12-14 a suspect position is never framed
   });
 }
 export function ismGalRows(nodes: IsmGalNode[], rx: { lat: number; lon: number } | null, miles = false, sort: MeshSort = 'nearest'): MapRow[] {
@@ -752,7 +769,7 @@ export function ismGalRows(nodes: IsmGalNode[], rx: { lat: number; lon: number }
   meshSortRows(rows, sort, rx);   // ★★ beta96 NEAREST | LATEST (meshRoute.ts)
   return rows.map(({ d, k }) => ({
     key: d.key, colour: MAP_COLOURS[d.kind] || '#ffb833', flag: '', name: ismMapLabel(d),
-    second: [ORIGIN_TAG[d.origin] || '', `${ismNetName(d.kind)} ${NODE_TYPE_WORD[ismNodeType(d)]}`, `${d.count}×`, `${hhmm(d.first)}–${hhmm(d.last)}`].filter(Boolean).join(' · '),
+    second: [ORIGIN_TAG[d.origin] || '', `${ismNetName(d.kind)} ${NODE_TYPE_WORD[ismNodeType(d)]}`, `${d.count}×`, `${hhmm(d.first)}–${hhmm(d.last)} UTC`].filter(Boolean).join(' · '),
     sp: '', trend: 0 as const, range: k ? meshDist(k.km, miles) : '', brg: k ? compass(k.brg) : '',
     noPos: false, age: hhmm(d.last), em: false,
   }));
@@ -792,13 +809,16 @@ export function ismRangeOf(saved: string | null | undefined, live: boolean): str
   return ok ? (saved as string) : live ? '7d' : 'all';   // ★★★ beta98-2 live: 7 days (the receiver's keep)
 }
 /** ★ Several day cards → one node per network + id (or name): first heard the earliest, last heard the latest (its
- *  position, name and radio side the latest), times heard summed, background / live merged. Bounded: 2000 nodes. */
+ *  position, name and radio side the latest), times heard summed, background / live merged. ★★★ 12-14 bounded by this
+ *  device's map ceiling (ismMergeCeiling — was a fixed 2000); what it leaves out, and what the cards themselves did not
+ *  list, ride on the result as `notListed` (ismCaps.ts) for the status's "Not listed: N". */
 export function ismGalMerge(cards: IsmGalNode[][], nowSec: number): IsmGalNode[] {
   const by = new Map<string, IsmGalNode>();
+  const ceil = ismMergeCeiling(), dropped = new Set<string>();
   for (const c of cards) for (const n of c) {
     const k = `${n.kind}|${n.node || n.name}`;
     const had = by.get(k);
-    if (!had) { if (by.size < 2000) by.set(k, { ...n }); continue; }
+    if (!had) { if (by.size < ceil) by.set(k, { ...n }); else dropped.add(k); continue; }
     const newer = n.last > had.last ? n : had;
     // ★ beta96 the FEWEST hops of the days (0 = heard first-hand), the newer day's route
     const hops = had.hops === undefined ? n.hops : n.hops === undefined ? had.hops : Math.min(had.hops, n.hops);
@@ -808,7 +828,8 @@ export function ismGalMerge(cards: IsmGalNode[][], nowSec: number): IsmGalNode[]
                 origin: had.origin === n.origin ? had.origin : 'both', hops, relays: newer.relays ?? (newer === n ? had.relays : n.relays), radios });
   }
   // ★ a STABLE key (network + id): a card fetched again must not move a marker to another node
-  return [...by.entries()].map(([k, n]) => ({ ...n, key: `${n.kind === "meshcore" ? "c" : "t"}:${n.node || n.name}`.slice(0, 40), seen: Math.max(0, nowSec - n.last), age: Math.max(0, nowSec - n.first) }));
+  const merged = [...by.entries()].map(([k, n]) => ({ ...n, key: `${n.kind === "meshcore" ? "c" : "t"}:${n.node || n.name}`.slice(0, 40), seen: Math.max(0, nowSec - n.last), age: Math.max(0, nowSec - n.first) }));
+  return ismWithNotListed(merged, dropped.size + cards.reduce((a, c) => a + ismNotListed(c), 0));
 }
 /** The band a "stations received" card is for ("ismnodes-868-2026-11-01" → "868"). */
 export function ismNodeCardBand(s: string | undefined): string {
