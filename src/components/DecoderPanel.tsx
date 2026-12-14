@@ -141,6 +141,9 @@ export interface DecoderPanelProps {
   /** ★ V12 2026-11-01: MAP — the NAVTEX stations this server has received (its gallery). Null = no key (no map, or a
    *  server that keeps no NAVTEX). */
   onNavtexMap?:  (() => void) | null;
+  /** ★ V12 HFDL: MAP in the box's header — the AVIATION MAP, HFDL first (the menu's HFDL MAP, the same opener; the web's
+   *  #hfdlMapBtn). Without it, once that map was closed nothing in the box opened it again. Null = no key. */
+  onHfdlMap?:    (() => void) | null;
   /** ★ V12: the RECEIVING server's position — with the dial, what names a NAVTEX station ("B · Oostende, Belgium 🇧🇪").
    *  null/absent → the letter only ("Station B"), as before. */
   receiverPos?:  { lat: number; lon: number } | null;
@@ -463,7 +466,7 @@ const pgStyles = StyleSheet.create({
 
 export default function DecoderPanel({
   activeDecoder, decoderText, pageRows, aircraft, decoderStatus, cleanupText = '', cleanupActive = false, decoding, notice, toneLine, muteNote, onUnmute,
-  bottomOffset, onClear, onClose, navtex, onNavtexMap,
+  bottomOffset, onClear, onClose, navtex, onNavtexMap, onHfdlMap = null,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
   spotsKind = null, spots = [], onTuneHz,
@@ -1967,6 +1970,13 @@ export default function DecoderPanel({
           {isNavtex && !!onNavtexMap && (
             <HBtn run hitSlop={6} accessibilityLabel="NAVTEX stations received, on the map"
               onPress={(e: any) => { e?.stopPropagation(); onNavtexMap?.(); }}>
+              <DecoderKeyLabel>MAP</DecoderKeyLabel>
+            </HBtn>
+          )}
+          {/* ★ V12 HFDL: MAP — the AVIATION MAP, HFDL first (the web box's #hfdlMapBtn; the menu's HFDL MAP opener) */}
+          {activeDecoder === 'hfdl' && !isSpotsMode && !!onHfdlMap && (
+            <HBtn run hitSlop={6} accessibilityLabel="Aviation map — the aircraft heard on HFDL"
+              onPress={(e: any) => { e?.stopPropagation(); onHfdlMap?.(); }}>
               <DecoderKeyLabel>MAP</DecoderKeyLabel>
             </HBtn>
           )}

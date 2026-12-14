@@ -18624,6 +18624,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★★★ SATELLITE owns the decoder it follows: its box is the view, so the decoder box stays shut for it */
           activeDecoder={(satOn && satDec && activeDecoder === satDecoderKey(satDec)) || satOnlyDecoder(activeDecoder) ? null : activeDecoder}   // ★★★ beta98 a satellite decoder never in this box
           onNavtexMap={!IS_APPLE_TV && navAvail ? () => { markInteract(); navFromGallery.current = false; setNavMapOpen(true); } : null}
+          onHfdlMap={() => { markInteract(); openHfdlMap(); }}   /* ★ V12 the box's MAP = the menu's HFDL MAP (openHfdlMap) */
           tunedHz={status.frequency}
           receiverPos={serverPos ?? recvLoc}
           decoderText={decoderText}
