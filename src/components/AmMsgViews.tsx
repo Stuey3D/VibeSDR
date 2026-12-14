@@ -12,7 +12,7 @@ import type { DigiMsgRowModel, Facet } from '../utils/amMsgs';
 import type { SkimRowModel } from '../services/skimLive';
 
 const F = DECODER_FONT;
-const C = { ink: '#e8eef5', dim: '#9fb0c2', faint: '#6f8090', gold: '#ffd34d', expl: '#ffe7a8', raw: '#8fa2b5', rim: 'rgba(110,150,110,0.45)' };
+const C = { ink: '#e8eef5', dim: '#9fb0c2', faint: '#8a9aab', gold: '#ffd34d', expl: '#ffe7a8', raw: '#8fa2b5', rim: 'rgba(110,150,110,0.45)' };
 
 /** One MESSAGES row: CALL · km | SNR … hh:mm:ss; collapsed, the message on one line; EXPAND, the detail line and the
  *  message line(s) (EXPLAIN's plain English, the message as sent under it, dim). A tap opens its station's card. */
@@ -136,19 +136,20 @@ const st = StyleSheet.create({
   row: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 4 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 },
   sw: { width: 8, height: 8, borderRadius: 4 },
-  name: { fontFamily: F, fontSize: 12.5, color: C.ink, flexShrink: 0.15 },
-  kv: { fontFamily: F, fontSize: 10, color: C.dim, flexShrink: 1, marginLeft: 4 },
-  second: { fontFamily: F, fontSize: 9.5, color: C.faint, marginTop: 1 },
-  detail: { fontFamily: F, fontSize: 10, color: '#93a3b4', marginTop: 2 },
-  msg: { fontFamily: F, fontSize: 11, color: C.ink, marginTop: 2 },
-  raw: { color: C.raw, fontSize: 10 },
-  age: { fontFamily: F, fontSize: 10, color: C.dim, minWidth: 30, textAlign: 'right' },
-  title: { fontSize: 9.5, letterSpacing: 1.2, color: C.faint, paddingHorizontal: 4, paddingBottom: 3 },
+  // ★ 12-14 every size ~+25 % (Stuart on the M5 Pro: "fonts are tiny in the list too") — the SPOTS rows' scale
+  name: { fontFamily: F, fontSize: 15, color: C.ink, flexShrink: 0.15 },
+  kv: { fontFamily: F, fontSize: 12.5, color: C.dim, flexShrink: 1, marginLeft: 4 },
+  second: { fontFamily: F, fontSize: 12, color: C.faint, marginTop: 1 },
+  detail: { fontFamily: F, fontSize: 12.5, color: '#93a3b4', marginTop: 2 },
+  msg: { fontFamily: F, fontSize: 14, color: C.ink, marginTop: 2 },
+  raw: { color: C.raw, fontSize: 12.5 },
+  age: { fontFamily: F, fontSize: 12.5, color: C.dim, minWidth: 30, textAlign: 'right' },
+  title: { fontSize: 11.5, letterSpacing: 1.2, color: C.faint, paddingHorizontal: 4, paddingBottom: 3 },
   key: { height: 28, minWidth: 34, paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: C.rim, alignItems: 'center', justifyContent: 'center' },
   keyOn: { backgroundColor: C.gold, borderColor: C.gold },
-  keyTxt: { fontSize: 10.5, letterSpacing: 0.6, color: C.ink },
-  cardL: { fontFamily: F, fontSize: 11.5, color: '#dfe7ef', marginBottom: 2 },
+  keyTxt: { fontSize: 12.5, letterSpacing: 0.6, color: C.ink },
+  cardL: { fontFamily: F, fontSize: 14, color: '#dfe7ef', marginBottom: 2 },
   cardS: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingTop: 7, borderTopWidth: 1, borderTopColor: '#243243' },
-  cardSTxt: { fontFamily: F, fontSize: 10, letterSpacing: 0.8, color: '#b9c6d3', fontWeight: '700' },
-  more: { fontFamily: F, fontSize: 11, color: C.gold, fontWeight: '700' },
+  cardSTxt: { fontFamily: F, fontSize: 12, letterSpacing: 0.8, color: '#b9c6d3', fontWeight: '700' },
+  more: { fontFamily: F, fontSize: 13.5, color: C.gold, fontWeight: '700' },
 });

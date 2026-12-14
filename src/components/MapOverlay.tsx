@@ -733,6 +733,7 @@ ${gl ? `<link rel="stylesheet" href="${glBase}vendor/maplibre-gl.css"><script sr
      reports its width, __adsbListW; 0 as a pill) and wraps upwards instead of running underneath it. */
   .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib,.leaflet-bottom.leaflet-right .leaflet-control-attribution{
     max-width:calc(100vw - var(--adsbListW,0px) - 40px - var(--saL) - var(--saR));white-space:normal;}` : ''}
+body.amCardOk .amMsgLink{display:block !important;}
 </style>
 </head><body>
 ${/* ★★★ beta97 THE MAP CARDS: no map has a top bar or a filter row any more — the ✕, the count, SNAP / FIT and the filters
@@ -2056,22 +2057,27 @@ if(KIND==='digi'||KIND==='cw'){
   function popup(s){
     var hz=spotHz(s.freq);
     var band=spotBand(s);
-    return'<div style="font-size:14px;color:rgba(120,240,120,0.95);letter-spacing:1px;">'+esc(s.call)+'</div>'
-    +'<div style="margin-top:4px;font-size:12px;color:rgba(80,200,80,0.70);">'
+    return'<div style="font-size:17px;font-weight:600;color:rgba(130,245,130,1);letter-spacing:1px;">'+esc(s.call)+'</div>'
+    +'<div style="margin-top:5px;font-size:14px;color:rgba(110,225,110,0.92);">'
     +(s.mode?'<span style="margin-right:6px;">'+esc(s.mode)+'</span>':'')
     +(band?'<span style="margin-right:6px;">'+esc(band)+'</span>':'')
     +(hz?'<span>'+(hz/1e6).toFixed(4)+' MHz</span>':'')+'</div>'
-    +'<div style="margin-top:3px;font-size:12px;color:rgba(80,200,80,0.55);">'
+    +'<div style="margin-top:4px;font-size:14px;color:rgba(110,225,110,0.85);">'
     +(s.snr!==undefined?'SNR: '+s.snr+' dB':'')+(s.wpm?' &bull; '+Math.round(s.wpm)+' wpm':'')
     +(s.country?' &bull; '+esc(abbr(s.country)):'')+'</div>'
-    +'<div style="margin-top:2px;font-size:11px;color:rgba(80,200,80,0.35);">'+fmtSpotTime(s.t)+' UTC &bull; '+age(s.t)
-    +(s.distKm?' &bull; '+Math.round(s.distKm)+' km':'')+'</div>';
+    +'<div style="margin-top:4px;font-size:13px;color:rgba(110,225,110,0.72);">'+fmtSpotTime(s.t)+' UTC &bull; '+age(s.t)
+    +(s.distKm?' &bull; '+Math.round(s.distKm)+' km':'')+'</div>'
+    // ★★ 12-14 the web popup's MESSAGES link (digiMapPage data-dmcall): the station's card with its messages, in React
+    //   Native (amOpenStation). Shown only while the app says that card exists (body.amCardOk) — never a dead link.
+    +'<a class="amMsgLink" href="#" data-amcall="'+esc(s.call)+'" style="display:none;margin-top:8px;padding:6px 0 2px;font-size:15px;font-weight:600;color:rgba(130,245,130,1);text-decoration:none;letter-spacing:1px;">MESSAGES \u203a</a>';
   }
+  document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('[data-amcall]'):null;if(!a)return;e.preventDefault();
+    if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({t:'amStation',call:String(a.getAttribute('data-amcall')||'').slice(0,16)}));});
   function upsert(s){
     if(!passes(s))return;
     var k=key(s);
     if(markers[k]){markers[k].setStyle(style(s)).setLatLng([s.plat,s.plon]);markers[k].setPopupContent(popup(s));}
-    else{markers[k]=L.circleMarker([s.plat,s.plon],style(s)).bindPopup(popup(s),{maxWidth:200}).addTo(map);}
+    else{markers[k]=L.circleMarker([s.plat,s.plon],style(s)).bindPopup(popup(s),{maxWidth:280}).addTo(map);}
   }
   function updateCount(){cnt.textContent=Object.keys(markers).length;
     // ★★★ beta97 the LIST's rows (React Native): the spots the filters show, newest first
@@ -2950,6 +2956,10 @@ export default function MapOverlay(
    *  spot says who heard it, a row centres its station (__amFocus). The tab: the viewer's pick, else the live layer's, else the
    *  one opened on (amTabNow). */
   const amOn = kind === 'digi' && !!amateur && !!storeWindows;
+  /* ★★ 12-14 the popups' MESSAGES link shows only while the station card can open (amOn) — see popup() */
+  useEffect(() => {
+    if (visible) webRef.current?.injectJavaScript(`try{document.body.classList.toggle('amCardOk',${amOn ? 'true' : 'false'});}catch(e){} true;`);
+  }, [visible, amOn]); // eslint-disable-line react-hooks/exhaustive-deps
   const [amPick, setAmPick] = useState<AmLayer | 'messages' | ''>('');
   const [amSel, setAmSel] = useState<string | null>(null);
   const [amRouteKey, setAmRouteKey] = useState<string | null>(null);   // ★★ beta96 the AMATEUR page's mesh route shown
@@ -3335,6 +3345,11 @@ export default function MapOverlay(
             if (m && (m as any).t === 'credits') { setCreditsOn((m as any).on === true); return; }   // ★★★ beta97 the (i)
             if (m && (m as any).t === 'legend') { setLegendItems(legendClean((m as any).items)); return; }   // ★★★ beta97 the KEY fold's items
             if (m && (m as any).t === 'amStats') { setAmStats(amStatsClean(m)); return; }
+            if (m && (m as any).t === 'amStation') {   // ★★ 12-14 a popup's MESSAGES › — the station's card (web parity)
+              const c = String((m as any).call ?? '').toUpperCase();
+              if (amOn && /^[A-Z0-9/]{2,16}$/.test(c)) amOpenStation(c, false);
+              return;
+            }
             if (m && (m as any).t === 'cardsState' && (m as any).autoOk === false) { /* no camera key on this map */ }
             if (m && (m as any).t === 'pageRows') { const pr = pageRowsClean((m as any).rows); setPageRows(pr); setPageRowsN(Math.max(pr.length, Math.min(1e7, Number((m as any).n) || 0))); return; }   // ★★★ beta97 the LIST of the maps off the track host
             if (m && (m as any).t === 'digiWindow') {
