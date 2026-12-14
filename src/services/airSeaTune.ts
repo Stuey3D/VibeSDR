@@ -118,8 +118,13 @@ export function airSeaTuneChip(rows: AirSeaTuneRow[]): string {
 /** ★★★ 12-09 (Stuart, GitHub #86) Is TUNE offered for these rows? Two or more is a choice; ONE row is a choice too while it is
  *  not live — AIR & SEA LIVE now opens with nothing tuned, and "use this radio for ADS-B or not" is the question. One live
  *  row alone (a single-mode radio already in it) is no choice: no TUNE. ONE rule for the web (asTuneRows) and the app. */
-export function tuneOffered(rows: ReadonlyArray<{ live: boolean }>): boolean {
-  return rows.length > 1 || (rows.length === 1 && !rows[0].live);
+/* ★★ 12-14 ONLY ROWS THAT CAN BE PICKED COUNT (Stuart, the Air's RX888 MkII: "the radio control card is a bit redundant on
+ *  the RX888" — it offered ADS-B 1090 MHz and NDB, both greyed with the server's reason). A greyed row is no choice, so a
+ *  card of greyed rows (or one live row beside them) is not offered; where something CAN be picked, the greyed rows still
+ *  show with their reasons. */
+export function tuneOffered(rows: ReadonlyArray<{ live: boolean; why?: string }>): boolean {
+  const u = rows.filter((r) => r.live || !r.why);
+  return u.length > 1 || (u.length === 1 && !u[0].live);
 }
 
 /** The question over the TUNE card on AIR & SEA LIVE's first opening — short, for listeners reading a second language. */

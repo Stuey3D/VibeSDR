@@ -19,6 +19,9 @@ ok(airSeaLiveAction({ anyOn: false, only: 'adsb' }) === 'direct', 'a one-mode se
 ok(tuneOffered([{ live: false }]) && tuneOffered([{ live: false }, { live: false }]) && tuneOffered([{ live: true }, { live: false }]),
    'one row not yet live is a choice; two or more always');
 ok(!tuneOffered([]) && !tuneOffered([{ live: true }]), 'no rows, or one live row alone: no TUNE');
+ok(!tuneOffered([{ live: false, why: 'Not available on this radio' }, { live: false, why: 'Busy' }]), '12-14 every row greyed: no card (the RX888: ADS-B + NDB)');
+ok(!tuneOffered([{ live: true, why: '' }, { live: false, why: 'Not available on this radio' }]), '12-14 the live row beside greyed ones: nothing to switch to');
+ok(tuneOffered([{ live: false, why: '' }, { live: false, why: 'Not available on this radio' }]), '12-14 one pickable row: offered, the greyed row still listed');
 ok(AIR_SEA_ASK === 'Use this radio to decode?', 'the question, short');
 
 console.log('── web ──');
