@@ -194,7 +194,9 @@ struct Broker {
                     } else if (f.command == "SUBSCRIBE") {
                         const std::string d = f.header("destination");
                         note("SUBSCRIBE " + d);
-                        // ★ as the real brokers do: the last value straight after SUBSCRIBE
+                        // ★ as the real brokers do: the last value straight after SUBSCRIBE — except a SILENT station's
+                        //   (Global's Radio X, 12-14: subscribed, nothing ever sent)
+                        if (d.find("/c4cd/") != std::string::npos) continue;
                         const std::string body = d.size() > 6 && d.substr(d.size() - 6) == "/image" ? "SHOW https://img/" + d.substr(10, 8) + ".jpg"
                                                                                                     : "TEXT show on " + d.substr(10, 8);
                         send("MESSAGE\ndestination:" + d + "\nmessage-id:1\nsubscription:" + f.header("id") + "\n\n" + body + NUL + "\n");
@@ -237,7 +239,7 @@ static void testService() {
         return !topic.empty();
     });
     setTimings(400, 200);
-    setSink([](const std::string& who, uint64_t cookie, const std::string& img, const std::string& text) {
+    setSink([](const std::string& who, uint64_t cookie, const std::string& img, const std::string& text, const std::string&) {
         std::lock_guard<std::mutex> lk(gm); got.push_back(Got{who, cookie, img, text}); gcv.notify_all();
     });
 
@@ -368,12 +370,85 @@ static void testDab() {
     b.th.join();
 }
 
+// ── ★★ 12-14 the SPI schedule fall-back: a silent broker → the schedule's programme (src SPI); the broker speaks → it wins ──
+static void testSpiFallback() {
+    std::printf("SPI schedule fall-back\n");
+    std::string xml;
+    if (FILE* f = std::fopen("test/fixtures/radiodns-spi/radiox-dab-20261214_PI.xml", "rb")) {
+        char buf[4096]; size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) xml.append(buf, n);
+        std::fclose(f);
+    }
+    ck(!xml.empty(), "the Radio X fixture is there (run from the repo root)");
+    Broker b; b.start();
+    const std::string hp = "127.0.0.1:" + std::to_string(b.port);
+    setResolver([&](const std::string& fqdn, const std::string& kind, double, const std::string&, std::string& hostPort,
+                    std::string& topic, bool& transient) {
+        transient = false;
+        if (kind != "dab") return false;
+        if (fqdn.rfind("0.c4ce.", 0) == 0) return false;   // a service with NO RadioVIS at all, but a schedule
+        hostPort = hp;
+        return !topic.empty();
+    });
+    std::atomic<int> gets{0};
+    std::mutex um; std::vector<std::string> urls;
+    setSpi([&](const std::string& url) {
+               ++gets; { std::lock_guard<std::mutex> lk(um); urls.push_back(url); }
+               vsradiospi::Fetched f; f.status = 200; f.body = xml; return f;
+           },
+           [](const std::string& fqdn, bool& transient) { transient = false; return fqdn.rfind("0.c238.", 0) == 0 ? std::string() : std::string("http://epg.test:80"); },
+           300, [] { return 1797206400000LL + 30 * 60000LL; });   // 2026-12-14T00:30Z
+    setTimings(300, 200);
+    setDabLeaseMs(5000);
+    std::string img, text, src;
+    const auto ask = [&](uint32_t sid, int ms) {
+        bool any = false;
+        for (int t = 0; t < ms; t += 50) { any = dabWant(0xE1, 0xC181, sid, 0, img, text, &src) || any; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+        return any;
+    };
+    // Radio X: subscribed, the broker says nothing
+    ask(0xC4CD, 150);
+    ck(b.waitFor("SUBSCRIBE /topic/dab/ce1/c181/c4cd/0/text"), "Radio X subscribed on the broker (which stays silent)");
+    ck(img.empty() && text.empty() && gets.load() == 0, "★ inside the grace: nothing fetched yet (the broker might still speak)");
+    ask(0xC4CD, 800);
+    ck(text.rfind("Radio X Chilled with Sarah Gosling \xE2\x80\x94 ", 0) == 0 && src == "SPI",
+       "★★ silent broker → the schedule's programme, labelled SPI: " + text);
+    ck(img == "http://mediaweb.musicradio.com/ArtWork/SES/eece1a7a-278a-44bb-bfc9-583ddf7071dd", "…with its one image");
+    { std::lock_guard<std::mutex> lk(um);
+      ck(!urls.empty() && urls[0] == "http://epg.test:80/radiodns/spi/3.1/dab/ce1/c181/c4cd/0/20261214_PI.xml", "the dab/<gcc>/<eid>/<sid>/<scids> PI file"); }
+    ck(dabProgJson(img, text, src).find("\"src\":\"SPI\"") != std::string::npos, "the report fragment says src SPI");
+    const int g1 = gets.load();
+    ask(0xC4CD, 400);
+    ck(gets.load() == g1, "asked on and on → no second request (one document a station a day)");
+    // the broker speaks: live RadioVIS wins at once
+    b.send("MESSAGE\ndestination:/topic/dab/ce1/c181/c4cd/0/text\nmessage-id:7\n\nTEXT Live from the broker" + NUL);
+    ask(0xC4CD, 300);
+    ck(text == "Live from the broker" && src == "RadioVIS", "★★ the broker speaks → live RadioVIS wins over the schedule");
+    // a service with no RadioVIS at all: the schedule alone
+    ask(0xC4CE, 900);
+    ck(text.rfind("Radio X Chilled", 0) == 0 && src == "SPI", "★ no RadioVIS at all → the schedule still fills in");
+    // a service with no SPI service: nothing, no request
+    const int g2 = gets.load();
+    setResolver([&](const std::string&, const std::string&, double, const std::string&, std::string&, std::string&, bool& t) { t = false; return false; });
+    dabWant(0xE1, 0xCE15, 0xC238, 0, img, text, &src);
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    dabWant(0xE1, 0xCE15, 0xC238, 0, img, text, &src);
+    ck(img.empty() && text.empty() && gets.load() == g2, "no SPI service (the BBC's) → nothing shown, no PI request");
+    shutdown();
+    ::shutdown(b.lfd, SHUT_RDWR); ::close(b.lfd);
+    b.th.join();
+}
+
 int main() {
     testParser();
     testBodies();
     testRegistry();
+    // ★ 12-14 no network in the older parts: the schedule fall-back answers "no SPI service" there (testSpiFallback sets its own)
+    setSpi([](const std::string&) { return vsradiospi::Fetched{}; },
+           [](const std::string&, bool& transient) { transient = false; return std::string(); }, kSpiGraceMs);
     testService();
     testDab();
+    testSpiFallback();
     std::printf("\n%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }
