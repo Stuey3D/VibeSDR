@@ -104,7 +104,10 @@ eq(amTabs({}, 'beacons', 'aprs'), ['aprs', 'beacons'], 'tabs: the live one and t
   eq(amCountsOf(d, '24h', nowMs), { spots: 3, aprs: 2, mesh: 1, beacons: 1 }, 'counts in 24 H');
   const sr = amListRows('spots', d, '1h', nowMs, col);
   eq(sr.map((r) => r.key), [amSpotKey('G4BGD', '20m', 'FT8'), amSpotKey('DL1LIS', '40m', 'CW')], 'SPOTS rows: newest first, one per station-band-mode');
-  eq(sr[0].second, 'FT8 · 20m · England · Heard by this app’s decoder', 'a spot heard by this app says so (the newest copy wins)');
+  // ★★ 12-14 one entry per call (the web's mergeSpots): the newest report wins the row, the store's origin stays on it (the web's
+  //   Object.assign keeps the stored src) — and the counts add up
+  eq(sr[0].second, 'FT8 · 20m · England · Heard by background decoding', 'a station the store holds keeps who heard it when this app hears it again');
+  eq(sr[0].gs, undefined, 'no SNR given: none beside the km');
   eq(sr[1].second, 'CW · 40m · Germany · Heard by a listener’s decoder', 'a listener\'s stored spot says who heard it');
   eq([sr[0].range, sr[0].age, sr[0].colour], ['512 km', '60 s', '#f00'], 'range, age and the mode\'s colour');
   const bgOnly = amListRows('spots', { spots: [spots[0]] }, '24h', nowMs, col);
@@ -208,7 +211,7 @@ const meshDone = (async () => {
   const sdr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
   ok(/amMeshPoints\(ismReport\?\.devices \?\? \[\], amMeshStored \?\? ismStored\?\.nodes \?\? \[\]/.test(sdr) && /amMeshLoad\(digiWin,/.test(sdr), 'app: MESH remembers every band, and follows the window');
   const sd = readFileSync('src/services/digiStations.ts', 'utf8');
-  ok(/src: s\.src, \.\.\.\(s\.first \? \{ first: s\.first \* 1000 \} : \{\}\) \}\);/.test(sd), 'app: a stored station carries who heard it (src) to the row');
+  ok(/src: s\.src, \.\.\.\(s\.first \? \{ first: s\.first \* 1000 \} : \{\}\),\s*count: s\.count,/.test(sd), 'app: a stored station carries who heard it (src) to the row');
 }
 
 void meshDone.catch((e) => { fail++; console.log('FAIL the mesh loader threw', e); }).then(() => {

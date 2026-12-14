@@ -61,7 +61,9 @@ export interface MapLayerRow { id: string; label: string; words: string; n?: num
   /** ★★★ beta97 hotfix how many of the layer's items have a position (the map draws only those): "0/25" when they differ */
   nPos?: number }
 export interface MapStatsSection { mode: string; rows: Array<{ key: string; label: string; value: string; name: string }> }
-export interface MapCtlState { auto: 'on' | 'off' | 'paused'; rings?: boolean; range?: boolean; rangeOffered?: boolean; labels?: boolean; aircraft: boolean }
+export interface MapCtlState { auto: 'on' | 'off' | 'paused'; rings?: boolean; range?: boolean; rangeOffered?: boolean; labels?: boolean; aircraft: boolean;
+  /** ★★ 12-14 false = the receiver's place is unknown: RINGS greyed, with the reason (the web's mapChrome noRx) */
+  rx?: boolean }
 export interface MapGainHandlers { onAgc: (on: boolean) => void; onSet: (at: number) => void; onUnlock?: (password: string) => Promise<boolean>;
   /** ★★★ beta97 (Stuart, build 587: "gain controls bring up the main menu instead") the radio's OTHER controls — the hardware
    *  panel's own body (per radio.driver), drawn INLINE in the TUNE card under ⌄; never the radio's controls sheet over the map */
@@ -857,7 +859,9 @@ function MapCard({ at, m, onClose }: { at: { x: number; y: number; w: number; ma
                  onPress={() => m.onCtl('auto')}><AutoGlyph state={c.auto} />{m.autoFollow && <Text style={[styles.keyTxt, c.auto === 'on' && { color: '#111' }]}>{AUTO_FOLLOW_LABEL}</Text>}</ChipKey>
         <Key label="FIT" words={m.far ? `Frame it now. ${m.far}` : 'Frame it now'} onPress={() => m.onCtl('fit')} />
         {!!m.fitTo && m.fitTo.groups.length > 1 && <Key label="FIT TO ⌄" on={fitOpen} words="Choose which layer FIT frames" onPress={() => setFitOpen((v) => !v)} />}
-        {c.aircraft && <Key label="RINGS" on={!!c.rings} words="Range rings around the receiver" onPress={() => m.onCtl('rings')} />}
+        {c.aircraft && <Key label="RINGS" on={!!c.rings && c.rx !== false} dim={c.rx === false}
+                            words={c.rx === false ? 'Not available: this server has not given its receiver position' : 'Range rings around the receiver'}
+                            onPress={() => { if (c.rx !== false) m.onCtl('rings'); }} />}
         {c.aircraft && c.rangeOffered && <Key label="RANGE" on={!!c.range} words="ADS-B RANGE outline: the furthest aircraft heard on each bearing" onPress={() => m.onCtl('range')} />}
         {c.aircraft && <Key label="LABELS" on={c.labels !== false} words="Callsign and altitude beside each aircraft" onPress={() => m.onCtl('labels')} />}
         <Key label={'⌖'} words="Centre on the receiver" onPress={() => m.onCtl('centre')} />
