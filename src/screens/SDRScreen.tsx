@@ -20611,8 +20611,20 @@ export default function SDRScreen({ route, navigation }: Props) {
           onAprsTune: () => { const t = packetTune(packetModeRef.current, aprsCap.hz) ?? aprsTuneFor(aprsBaudRef.current, aprsCap.hz); markInteract(); onDecTuneHz(t.hz, t.mode as SDRMode); },
           // ★ V12 the packet choices only where the server says it has them (an older server: the two old keys)
           ...(packetCaps.fec || packetCaps.has9600 ? { packetCaps: packetWithBlocked(packetCaps, blockedModes), packetMode, pktFx25: pktFec.fx25, pktIl2p: pktFec.il2p, onPacketMode, onPacketFec } : {}),
+        } : isLandscape && !isTablet ? {
+          /* ★★ 12-14 A PHONE ON ITS SIDE KEEPS THE VIEWS (Stuart: "transcribe which doesnt work in landscape is available but
+           *  air and sea which does isnt"). The decoder keys stay off there (their boxes have no room beside the waterfall),
+           *  but the views are pages of their own and open on their side — AIR & SEA, GALLERY, DX LOG; same rules as above. */
+          decMode: selDecoder, decOn: activeDecoder !== null && activeDecoder === selDecoder, isLocal, onDecToggle,
+          airSeaViewAvail: asMenuOne && (!!adsbCap?.ok || !!avCap?.ok || hfdlCapable || !!aisCap?.ok || dscCapable || navAvail),
+          onAirSeaView: () => { markInteract(); setModeSelOpen(false); setAsViewer(true); setAvMapFocus(adsbCap?.ok ? 'adsb' : hfdlCapable && !avCap?.ok ? 'hfdl' : 'adsb'); setAvMapOpen(true); },
+          galleryAvail: !!(client.current as any)?.isVibe,
+          onGallery: () => { markInteract(); setModeSelOpen(false); setGalleryOpen(true); },
+          dxLogAvail: dxLogOk && !!(client.current as any)?.isVibe,
+          onDxLog: () => { markInteract(); setModeSelOpen(false); setDxLogOpen(true); },
         } : null)}
-        transcribeControls={txCaps?.available ? {
+        /* ★★ 12-14 not on a phone on its side: its box has no room there (Stuart: "transcribe which doesnt work in landscape") */
+        transcribeControls={txCaps?.available && (!isLandscape || isTablet) ? {
           active: activeDecoder === 'transcribe',
           selected: selDecoder === 'transcribe' && activeDecoder !== 'transcribe',
           onToggle: () => onDecToggle('transcribe'),

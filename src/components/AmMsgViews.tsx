@@ -120,8 +120,9 @@ export function AmStationBody({ lines, msgsOn, total, rows, empty, more, expand,
         <>
           <View style={st.cardS}>
             <Text style={st.cardSTxt}>{`MESSAGES · ${total.toLocaleString('en-GB')}`}</Text>
-            <View style={{ flex: 1 }} />
-            {rows.length > 0 && <NavRow><View style={{ flexDirection: 'row', gap: 5 }}>
+            {/* ★★ 12-14 THE KEYS WRAP UNDER THE TITLE when the card is narrow (Stuart, iPhone on its side: COLLAPSE and
+                RAW ran off the card's edge) — right-aligned either way */}
+            {rows.length > 0 && <NavRow><View style={{ flexDirection: 'row', gap: 5, marginLeft: 'auto' }}>
               <AmKey label={expand ? 'COLLAPSE' : 'EXPAND'} on={expand} words={expand ? 'One line a message' : 'Show each message’s locator, distance, bearing, exact time, SNR, DT and frequency'} onPress={onExpand} />
               <AmKey label={explain ? 'RAW' : 'EXPLAIN'} on={explain} words={explain ? 'Show the messages as sent' : 'Explain the messages in plain English'} onPress={onExplain} />
             </View></NavRow>}
@@ -164,7 +165,7 @@ const st = StyleSheet.create({
   keyOn: { backgroundColor: C.gold, borderColor: C.gold },
   keyTxt: { fontSize: 12.5, letterSpacing: 0.6, color: C.ink },
   cardL: { fontFamily: F, fontSize: 14, color: '#dfe7ef', marginBottom: 2 },
-  cardS: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingTop: 7, borderTopWidth: 1, borderTopColor: '#243243' },
+  cardS: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 4, marginTop: 8, paddingTop: 7, borderTopWidth: 1, borderTopColor: '#243243' },
   cardSTxt: { fontFamily: F, fontSize: 12, letterSpacing: 0.8, color: '#b9c6d3', fontWeight: '700' },
   more: { fontFamily: F, fontSize: 13.5, color: C.gold, fontWeight: '700' },
   note: { fontFamily: F, fontSize: 13, color: '#ffcf7a', marginBottom: 4 },
