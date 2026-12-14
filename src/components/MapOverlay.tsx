@@ -236,6 +236,8 @@ interface MapOverlayProps {
           profile?: string;
           /** ★★★ beta96 THE AIR & SEA MAP (liveMaps.ts): the title and the exit key, computed from the current mode */
           title?: string; exitLabel?: string;
+          /** ★★★ 12-14 the ✕'s words where the kind's own would be wrong (DV ID's map on the 'dsc' page) */
+          exitWords?: string;
           /** ★★ beta96 whose camera: the ADS-B layer's (aviation live) or the shared auto fit's (ships, NAVTEX live) */
           camera?: 'aircraft' | 'track';
           /** ★★★ beta97 the live mode (liveMaps LiveMode) — FIT TO's default layer (mapChrome fitMainOf) */
@@ -3730,7 +3732,7 @@ function MapCardsHost(p: {
   // ★★ V12 THE ONLY MODE: the ✕ closes the map and the mode carries on (CLOSE MAP), with the note in its words
   const exitLabel = p.only ? 'CLOSE MAP' : t.exitLabel ?? TRK_EXIT[p.kind] ?? 'CLOSE MAP';
   const exitWords = p.only ? `Close the map \u2014 ${p.only}, and the mode carries on`
-    : TRK_TITLE_WORDS[p.kind] ?? (/^EXIT /.test(exitLabel) ? `${exitLabel.replace(/^EXIT /, 'Exit ')} and give the receiver back` : 'Close the map');
+    : t.exitWords ?? TRK_TITLE_WORDS[p.kind] ?? (/^EXIT /.test(exitLabel) ? `${exitLabel.replace(/^EXIT /, 'Exit ')} and give the receiver back` : 'Close the map');
   const pick = (r: TrackRow) => {
     if (!r.noPos) { const to = t.onPick?.(r.key); p.onFocus(typeof to === 'string' && to ? to : r.key); return; }
     setNote('Not on the map — no position heard yet.');

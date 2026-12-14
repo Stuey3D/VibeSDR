@@ -226,7 +226,7 @@ import { DrmQualityMeter } from '../utils/drmQuality';
 import { amSyncOffered, amSyncReadout, AM_SYNC_LABEL, AM_SYNC_NAME, isAmFamily, type AmSyncId, type AmSyncState } from '../services/amSync';   // ★ V12
 import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice, type FreeDvSideband, type FreeDvState, type FreeDvSub } from '../services/freedv';   // ★ V12 FreeDV
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
-import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
+import { dvsigOffered, dvsigLine, dvsigMapItems, dvsigMapRows, DV_MAP_EMPTY, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
 import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, ceilingMoved, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { NoiseRestater, type NoiseOpt } from '../services/noiseRestate';
@@ -308,7 +308,7 @@ import ChatDrawer,
 import { openWebPage } from '../utils/openWebPage';
 import { padPhrases, bannerLine, BannerGate, isQuestion, isAnswer, phraseWiki, phraseDecoder, ANSWER_WINDOW_MS, phraseText, dialSummary, speakerName,
          askLocked, askGateControls, ASK_NUDGE_TEXT, chatT, chatLang, chatLangDetected, onChatLang, joinedLine, dabFreePhase, mapSharedLine, type DialState } from '../services/dialChat';
-import { airSeaTuneRows, airSeaLiveModes, airSeaTuneChip, tuneOffered, airSeaLiveAction } from '../services/airSeaTune';   // ★★★ beta96 the AIR & SEA map's TUNE chip
+import { airSeaTuneRows, airSeaLiveModes, airSeaTuneChip, ismTuneRows, ismTuneChip, tuneOffered, airSeaLiveAction } from '../services/airSeaTune';   // ★★★ beta96 the AIR & SEA map's TUNE chip
 import { radiosOf, otherRadiosOffered, sessionOffered, otherRadiosOf, radiosSeen, sessionStart, sessionWindow, withSession, FirstSeen, scopeRadioOk, OTHER_RADIOS_KEY_APP,
          OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, OTHER_RADIOS_CHIP, SESSION_ID, SESSION_WORDS, type MapScope } from '../services/mapScope';   // ★★★ beta96 the maps' scope
 import { airSeaScope, airSeaLiveOk } from '../services/airSeaScope';
@@ -3780,6 +3780,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [aprsFocus, setAprsFocus] = useState('');
   /** ★ V12 DSC: the box's MAP — the positions sent, on the track layer (MapOverlay 'dsc'), opened on the call pressed. */
   const [dscMapOpen, setDscMapOpen] = useState(false);
+  /* ★★★ 12-14 THE DV ID BOX's MAP (the web's dvMap → openPinsMap): the amateur stations that sent a position, on the 'dsc'
+   *  track page (its plain pins), titled and closed as DV ID's; leaving DV ID puts it away */
+  const [dvMapOpen, setDvMapOpen] = useState(false);
   const [dscFocus, setDscFocus] = useState('');
   /* ★★ V12 QUIET — ADS-B lets go of the audio output while it runs (the AirPods followed silence; the web's syncAudioQuiet,
    *  1f0b204a). One rule for every mode with nothing to hear — see audioQuiet. Released when the screen goes. */
@@ -5557,7 +5560,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const shownMap: MapKind | null = shownMapOf({
     appleTv: IS_APPLE_TV, adsbView: adsbViewOpen, ndbView: ndbViewOpen,   // ★ V12 NDB: its map, as ADS-B's
     aisView: aisViewOpen, aprsMap: aprsMapOpen,   // ★ V12 AIS's ship map is the mode's screen; APRS's station map is the decoder box's MAP
-    dscMap: dscMapOpen, navMap: navMapOpen,   // ★ V12 DSC's positions — the box's MAP (the decoder carries on)
+    dscMap: dscMapOpen || dvMapOpen, navMap: navMapOpen,   // ★ V12 DSC's positions — the box's MAP (the decoder carries on)
     ismGallery: !!ismGal, ismMap: ismMapOpen, ismOn,
     vmMap: vmMapOpen, vmOn,   // ★ V12 the VOR / ILS map: the mode's own screen, as NDB's
     sdMap: sdMapOpen, sdOn,   // ★ V12 the SONDES box's MAP (the mode carries on)
@@ -13922,6 +13925,13 @@ export default function SDRScreen({ route, navigation }: Props) {
     status: `${dscCalls.filter((c) => c.lat !== null).length} of ${dscCalls.length} calls sent a position`,
     empty: DSC_MAP_EMPTY, focus: dscFocus, trail: () => Promise.resolve([] as [number, number][]),
   }), [dscCalls, trkRx?.lat, trkRx?.lon, dscFocus]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (dvMapOpen && status.mode !== 'dvsig') setDvMapOpen(false); }, [dvMapOpen, status.mode]);
+  const dvTrk = useMemo(() => {
+    const pts = dvsigMapItems(dvState);
+    return { items: pts, rows: dvsigMapRows(dvState, trkRx), status: `${pts.length} ${pts.length === 1 ? 'station' : 'stations'} sent a position`,
+             empty: DV_MAP_EMPTY, focus: '', trail: () => Promise.resolve([] as [number, number][]),
+             exitWords: 'Close the map \u2014 DV ID carries on' };
+  }, [dvMapOpen ? dvState : null, trkRx?.lat, trkRx?.lon]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★ beta96 ONE km ↔ miles (Stuart 11-26): the ISM list's KM/H ↔ MPH key — read from its stored choices at start, and
    *  followed while the app runs (IsmPanel sets it) — drives every mesh map's distances. */
   const [ismMiles, setIsmMiles] = useState(ismMilesGet());
@@ -14834,9 +14844,15 @@ export default function SDRScreen({ route, navigation }: Props) {
        scanLockText, bannerSaidShown, mapExitMoves, chatLangNow]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ 12-09 (Stuart) BOTH ENTRIES IN A RADIO SESSION HAVE TUNE — AIR & SEA LIVE's opens by itself once and asks (asAsk); the
    *  VIEWER's is there, closed, asking nothing. A map with no radio session (AirSeaScreen: the landing / directory) has none. */
+  /* ★★★ 12-14 THE ISM MAP's TUNE (the web's ismMapRender): ISM's bands, the live one pressed, through ismPickBand (the ask
+   *  gate and the lock as the box's BANDS) — only while ISM runs here and this radio reaches 2+ bands (ismTuneRows) */
+  const ismTuneR = useMemo(() => (shownMap === 'ism' && !ismGal && ismOn ? ismTuneRows(ismCap?.ok ? ismCap.bands : [], ismReport?.band) : []),
+                              [shownMap, ismGal, ismOn, ismCap, ismReport?.band]);
   const mapTune = shownMap === 'airsea' && tuneOffered(airSeaRows)
     ? { rows: airSeaRows, chip: airSeaTuneChip(airSeaRows), onPick: airSeaTune, onRefused: (why: string) => appAlert('Not available on this radio', why),
-        ask: asViewer ? 0 : asAsk } : null;
+        ask: asViewer ? 0 : asAsk }
+    : ismTuneR.length && tuneOffered(ismTuneR)
+      ? { rows: ismTuneR, chip: ismTuneChip(ismTuneR), onPick: ismPickBand, onRefused: (why: string) => appAlert('Not available on this radio', why), ask: 0 } : null;
   const mapLockWhy = mapLine.show || scanLockText ? mapLine.why : '';
   const closeIsmMap = useCallback(() => {
     if (ismGal) { setIsmGal(null); setGalleryOpen(true); return; }   // ★ back to the gallery it came from
@@ -19614,7 +19630,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       <RotateFade>
       {status.mode === 'dvsig' && dvsigCap && !activeDecoder && !spotsKind && !ismBoxOpen && !dabOn && !adsbOn && !ismOn && !aisOn && !ndbOn && (
         <PanelBoundary name="DV ID" onClose={() => setDvState(null)}>
-        <DvsigPanel state={dvState} topLimit={boxTopLimit} onExit={() => onMode('nfm')}
+        <DvsigPanel state={dvState} topLimit={boxTopLimit} onExit={() => onMode('nfm')} onMap={IS_APPLE_TV ? undefined : () => { markInteract(); setDvMapOpen(true); }}
                     onPin={(pin) => client.current?.dvsigPin?.(pin)}
                     bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH} />
         </PanelBoundary>
@@ -20774,7 +20790,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       {/* ★ IS_TV is true on ANDROID TV as well, which has a WebView: ADS-B's map is drawn there (it is the mode's only
           screen off Apple TV); the other server maps keep their old gate (tv.ts IS_APPLE_TV). */}
       {(!IS_TV || ((shownMap === 'ais' || shownMap === 'aprs' || shownMap === 'dsc' || shownMap === 'ism' || shownMap === 'navtex' || shownMap === 'sondes' || shownMap === 'avdata' || shownMap === 'vormap' || shownMap === 'airsea') && !IS_APPLE_TV)) && <PanelBoundary name="Map"
-                                onClose={() => (mapLockedHere ? onBackToPicker() : shownMap === 'ais' ? setAisViewOpen(false) : shownMap === 'aprs' ? setAprsMapOpen(false) : shownMap === 'dsc' ? setDscMapOpen(false) : shownMap === 'ism' ? closeIsmMap() : shownMap === 'navtex' ? closeNavMap() : shownMap === 'sondes' ? setSdMapOpen(false) : shownMap === 'vormap' ? setVmMapOpen(false) : shownMap === 'avdata' ? setAvMapOpen(false) : shownMap === 'airsea' ? (setAdsbViewOpen(false), setNdbViewOpen(false), setAisViewOpen(false), setAvMapOpen(false), setNavMapOpen(false), setSdMapOpen(false), setVmMapOpen(false)) : setMapKind(null))}
+                                onClose={() => (mapLockedHere ? onBackToPicker() : shownMap === 'ais' ? setAisViewOpen(false) : shownMap === 'aprs' ? setAprsMapOpen(false) : shownMap === 'dsc' ? (setDscMapOpen(false), setDvMapOpen(false)) : shownMap === 'ism' ? closeIsmMap() : shownMap === 'navtex' ? closeNavMap() : shownMap === 'sondes' ? setSdMapOpen(false) : shownMap === 'vormap' ? setVmMapOpen(false) : shownMap === 'avdata' ? setAvMapOpen(false) : shownMap === 'airsea' ? (setAdsbViewOpen(false), setNdbViewOpen(false), setAisViewOpen(false), setAvMapOpen(false), setNavMapOpen(false), setSdMapOpen(false), setVmMapOpen(false)) : setMapKind(null))}
                                 resetKey={shownMap !== null}><MapOverlay
         visible={shownMap !== null}
         kind={shownMap}
@@ -20786,7 +20802,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★★ b102 (GitHub #77) a VibeServer's High Detail Maps, streamed when this phone has none (MapOverlay detailServer) */
         detailServer={isVibeServer ? baseUrl : null}
         /* ★★★ beta96 a map-locked radio: EXIT is LEAVE SERVER — there is no radio screen to close the map onto */
-        onClose={() => (mapLockedHere ? onBackToPicker() : shownMap === 'ais' ? exitAis() : shownMap === 'aprs' ? setAprsMapOpen(false) : shownMap === 'dsc' ? setDscMapOpen(false) : shownMap === 'ism' ? closeIsmMap() : shownMap === 'navtex' ? closeNavMap() : shownMap === 'sondes' ? exitSondes() : shownMap === 'vormap' ? exitVormap() : shownMap === 'avdata' ? setAvMapOpen(false) : shownMap === 'airsea' ? closeAirSea() : setMapKind(null))}
+        onClose={() => (mapLockedHere ? onBackToPicker() : shownMap === 'ais' ? exitAis() : shownMap === 'aprs' ? setAprsMapOpen(false) : shownMap === 'dsc' ? (setDscMapOpen(false), setDvMapOpen(false)) : shownMap === 'ism' ? closeIsmMap() : shownMap === 'navtex' ? closeNavMap() : shownMap === 'sondes' ? exitSondes() : shownMap === 'vormap' ? exitVormap() : shownMap === 'avdata' ? setAvMapOpen(false) : shownMap === 'airsea' ? closeAirSea() : setMapKind(null))}
         /* ★ ADS-B: the receiver is the server's own /location and the aircraft come from our spectrum socket — both
          *  handed in (the page opens no connection of its own). Undefined for the UberSDR maps, which ask for theirs. */
         rxLat={shownMap === 'ais' || shownMap === 'aprs' || shownMap === 'dsc' || shownMap === 'ism' || shownMap === 'navtex' || shownMap === 'sondes' || shownMap === 'avdata' || shownMap === 'vormap' || shownMap === 'airsea' ? (serverPos ?? recvLoc ?? (shownMap === 'ism' ? ismGal?.rx : shownMap === 'navtex' || shownMap === 'airsea' ? navReport?.rx : null))?.lat ?? null : undefined}
@@ -20800,7 +20816,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           onDecide: (act, ident, hz, airfield) => { client.current?.ndbConfirm?.(act, ident, hz, airfield); },
         } : undefined}
         /* ★★ V12 AIS / APRS: the items (icon, label, card made here), the live list, its status and the AIS safety strip. */
-        trk={shownMap === 'ais' ? aisShipTrk : shownMap === 'aprs' ? aprsTrk : shownMap === 'dsc' ? dscTrk : shownMap === 'ism' ? (ismGal ? ismGalTrk : ismTrk) : shownMap === 'navtex' ? navTrk : shownMap === 'sondes' ? sdTrk : shownMap === 'vormap' ? vmTrk : shownMap === 'avdata' ? avTrk : shownMap === 'airsea' ? airSeaTrk : null}
+        trk={shownMap === 'ais' ? aisShipTrk : shownMap === 'aprs' ? aprsTrk : shownMap === 'dsc' ? (dvMapOpen && !dscMapOpen ? dvTrk : dscTrk) : shownMap === 'ism' ? (ismGal ? ismGalTrk : ismTrk) : shownMap === 'navtex' ? navTrk : shownMap === 'sondes' ? sdTrk : shownMap === 'vormap' ? vmTrk : shownMap === 'avdata' ? avTrk : shownMap === 'airsea' ? airSeaTrk : null}
         /* ★ V12 the spots map's MODE filter and legend: this server's modes (vibeserver.json spotModes), by family */
         spotModes={shownMap === 'digi' ? spotModesSrv : undefined}
         /* ★★★ beta96 stage 6: ADS-B's screen is the AIR & SEA map ('airsea') — these are given only while ADS-B is live there */

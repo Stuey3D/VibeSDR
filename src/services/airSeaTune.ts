@@ -18,7 +18,7 @@ import type { AvBand } from './aviation';
 import type { SondeBand } from './sondes';
 
 export type TuneCap = { ok: boolean; why: string } | null | undefined;
-export type TuneGroup = 'aviation' | 'maritime' | 'balloons';
+export type TuneGroup = 'aviation' | 'maritime' | 'balloons' | 'ism';
 export type TuneIcon = 'aircraft' | 'ship' | 'balloon' | 'beacon' | 'navaid';
 export interface AirSeaTuneSource {
   adsb?: TuneCap; avdata?: TuneCap; avBands?: AvBand[]; vormap?: TuneCap; vormapLo?: number; vormapHi?: number;
@@ -33,7 +33,21 @@ export interface AirSeaTuneRow {
   /** The server's reason the row cannot be picked ('' = it can). */
   why: string;
 }
-export const TUNE_GROUP_LABEL: Record<TuneGroup, string> = { aviation: 'AVIATION', maritime: 'MARITIME', balloons: 'WEATHER BALLOONS' };
+export const TUNE_GROUP_LABEL: Record<TuneGroup, string> = { aviation: 'AVIATION', maritime: 'MARITIME', balloons: 'WEATHER BALLOONS', ism: 'ISM BAND' };
+
+/** ★★★ 12-14 THE ISM MAP's TUNE (the web's ismMapRender, beta96 Stuart 11-26): ISM's bands move the radio — labelled, the live
+ *  one pressed, under the ask / lock rules. Only while ISM runs on this radio AND it reaches 2+ bands: a radio with one
+ *  band (or none) has no choice, so no card (no control that works on only one radio). ONE rule for the web and the app. */
+export function ismTuneRows(bands: ReadonlyArray<{ id: string; name: string; region?: string }> | null | undefined, liveBand: string | null | undefined): AirSeaTuneRow[] {
+  const b = bands ?? [];
+  if (b.length < 2) return [];
+  return b.map((x) => ({ id: x.id, group: 'ism' as const, icon: 'beacon' as const, name: 'ISM', freq: `${x.name}${x.region ? ' \u00b7 ' + x.region : ''}`, live: liveBand === x.id, why: '' }));
+}
+/** The ISM card's chip: "TUNE · ISM 868 MHz" (the live band, without its region), or "TUNE". */
+export function ismTuneChip(rows: readonly AirSeaTuneRow[]): string {
+  const l = rows.find((r) => r.live);
+  return l ? `TUNE \u00b7 ISM ${l.freq.split(' \u00b7 ')[0]}` : 'TUNE';
+}
 
 /** 131525000 → "131.525"; 400000000 → "400"; 117950000 → "117.95". */
 export function mhz(hz: number): string { return (hz / 1e6).toFixed(4).replace(/\.?0+$/, ''); }

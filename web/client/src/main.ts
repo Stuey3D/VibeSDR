@@ -311,7 +311,7 @@ import { DecoderClient, type Spot, type DecoderMode, type DecoderParams, type Cw
 import { initChat, chatOpened, onSaid as chatSaid, onDial as chatDial,
          onDialRefused as chatRefused, chatAvailable, onListenerCount as chatListeners } from './chat';
 import { askBannerText, askLocked, ASK_NUDGE_TEXT, sharedTunerText, dabFreePhase, dabFreeText, mapBarLine, type AskState } from '../../../src/services/dialChat';
-import { airSeaTuneRows, airSeaTuneChip, tuneOffered, airSeaLiveAction, AIR_SEA_ASK, TUNE_GROUP_LABEL, TUNE_ICON_PATH, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
+import { airSeaTuneRows, airSeaTuneChip, tuneOffered, airSeaLiveAction, AIR_SEA_ASK, TUNE_GROUP_LABEL, TUNE_ICON_PATH, ismTuneRows, ismTuneChip, type AirSeaTuneRow } from '../../../src/services/airSeaTune';
 import { radiosOf } from '../../../src/services/mapScope';
 import { otherRadiosOffered, sessionOffered, otherRadiosOf, radiosSeen, sessionStart, sessionWindow, withSession, FirstSeen, scopeRadioOk, OTHER_RADIOS_KEY,
          OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_WORDS, type MapScope } from '../../../src/services/mapScope';   // ★★★ beta96 the maps' scope
@@ -12138,11 +12138,10 @@ function ismMapRender() {
   const notListed = r0 && r0.band === ismStoredBand ? ismNotListedWords(ismStoredCut) : '';   // ★★★ 12-14
   ismMapView.update(items, r ? ismMapRows(r, myPos(), mi, meshSort) : '', [ismMapStatus(r, myPos(), mi), notListed].filter(Boolean).join(' · '), items.length, myPos());
   // ★★★ beta96 TUNE (Stuart 11-26): ISM's bands move the radio — labelled, live one pressed, under the ask / lock rules
-  const ib = ismCap?.bands ?? [];
-  const ismRows = ismOn && spec && (window as any).__vibeMapStandalone !== true && ib.length > 1
-    ? ib.map((b) => ({ id: b.id, name: 'ISM', freq: `${b.name}${b.region ? ' \u00b7 ' + b.region : ''}`, icon: TUNE_ICON_PATH.beacon, group: 'ISM BAND', live: ismReport?.band === b.id, why: '' })) : [];
-  const ismLive = ismRows.find((r) => r.live);
-  ismMapView.setTune(ismRows, ismLive ? `TUNE \u00b7 ISM ${ismLive.freq.split(' \u00b7 ')[0]}` : 'TUNE', (id) => { if (spec?.isTuneLocked() || scanLockOn) { nudgeAsk(); return; } ismPickBand(id); });
+  // ★★★ 12-14 the rows and the chip from airSeaTune.ts (ismTuneRows / ismTuneChip — one rule with the app)
+  const ismT = ismOn && spec && (window as any).__vibeMapStandalone !== true ? ismTuneRows(ismCap?.bands, ismReport?.band) : [];
+  const ismRows = ismT.map((r) => ({ id: r.id, name: r.name, freq: r.freq, icon: TUNE_ICON_PATH[r.icon], group: TUNE_GROUP_LABEL[r.group], live: r.live, why: r.why }));
+  ismMapView.setTune(ismRows, ismTuneChip(ismT), (id) => { if (spec?.isTuneLocked() || scanLockOn) { nudgeAsk(); return; } ismPickBand(id); });
   mapSharedSync();   // ★★★ beta96 the SHARED TUNER line + CHAT on the mesh map too
 }
 /** ★★ beta96 the live mesh map's nodes drawn, and the repeaters its routes may place (ismMapRender) */
