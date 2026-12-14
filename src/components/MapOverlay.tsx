@@ -3532,6 +3532,7 @@ export default function MapOverlay(
               trail={(k) => trkRef.current?.trail(k) ?? Promise.resolve([])}
               onMessage={(m) => onWebMessage({ nativeEvent: { data: JSON.stringify(m) } })}
               onCard={setNativeCard} onBudget={setNativeBudget}
+              onReady={() => { trkFootprint(trkListW.current, trkListH.current); if (trkRef.current?.focus) trkFocus(trkRef.current.focus); }}
               onFail={(why) => { nativeFailedWhy = why || 'failed'; noteFault('map-native', 'fail', null, why); setNativeCard(null); setNativeFail(nativeFailedWhy); }}
               onSlow={() => { const t = stepDown(tierNow); sessionTier = t; if (t !== tierNow) setTierNow(t); }} />
           </View>

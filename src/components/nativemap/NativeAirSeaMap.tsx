@@ -14,7 +14,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { NativeModules, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
+import { Image, NativeModules, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Images, Layer, Map as MLMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import type { TrackItem } from '../../services/tracks';
 import type { AdsbMapPrefs } from '../../services/adsbTypes';
@@ -27,10 +27,18 @@ import {
   type AcStore, type RangeData, type View as MapView, type NdbFeedBeacon,
 } from '../../mapkit/airSeaFeatures';
 import { frameVerdict, type TierParams } from '../../mapkit/mapTier';
-import { acRaster, itemRaster, svgRaster } from './iconRaster';
+import { acRaster, assetAsData, itemRaster, svgRaster } from './iconRaster';
 import HtmlCard, { cardTitle, cardWords } from './HtmlCard';
 
 const STYLE_SRC = require('../../../assets/mapgl/vibemap-style.json');
+/** ★ the basemap's own SDF glyphs (the airports, heliports, ports) — the ones vibemapgl.js registers on the web map */
+//   ★ drawn at 2 px a point, as the web adds them (pixelRatio 2) — a plain require would read them as 1x, twice the size
+const at2x = (m: number) => ({ source: { uri: Image.resolveAssetSource(m).uri, scale: 2 }, sdf: true });
+const BASE_ICONS: Record<string, { source: unknown; sdf: boolean }> = {
+  'vs-airport': at2x(require('../../../assets/mapgl/icons/vs-airport.png')),
+  'vs-heli': at2x(require('../../../assets/mapgl/icons/vs-heli.png')),
+  'vs-port': at2x(require('../../../assets/mapgl/icons/vs-port.png')),
+};
 
 export interface NativeAirSeaHandle { call: (fn: string, ...args: unknown[]) => void }
 export interface NativeCard { key: string; title: string; words: string; body: React.ReactNode }
@@ -53,6 +61,8 @@ export interface NativeAirSeaProps {
   onBudget: (words: string) => void;
   /** the map could not start (style / pack / GL) — the host falls back to the WebView map */
   onFail: (why: string) => void;
+  /** the map is up — the host replays what it sent before (the WebView's onLoadEnd: the list's footprint, a row to focus) */
+  onReady?: () => void;
   /** the first seconds' frames say this device struggles — the host steps the tier down once */
   onSlow: () => void;
 }
@@ -160,7 +170,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   const [frame, setFrame] = useState<{ ac: any; it: any; nb: { b: any; u: any } | null } | null>(null);
   const labelled = useRef<Set<string>>(new Set());
   const lastLabelAt = useRef(0);
-  const images = useRef<Record<string, { source: { uri: string; scale: number } }>>({});
+  const images = useRef<Record<string, { source: unknown; sdf?: boolean }>>({});
   const [imagesV, setImagesV] = useState(0);
   const budgetWords = useRef('');
   const addImage = (id: string, mk: () => { uri: string; scale: number } | null): boolean => {
@@ -217,6 +227,14 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     const t = setInterval(build, Math.round(1000 / Math.max(1, p.tier.hz)));
     return () => clearInterval(t);
   }, [build, p.tier.hz]);
+  useEffect(() => {
+    let live = true;
+    void Promise.all(Object.entries(BASE_ICONS).map(async ([id, e]) => {
+      const d = await assetAsData((e.source as { uri: string }).uri);
+      if (live) images.current = { ...images.current, [id]: d ? { source: { uri: d, scale: 2 }, sdf: true } : e };   // ★ the image is set once: the data: one, else the file
+    })).then(() => { if (live) setImagesV((x) => x + 1); });
+    return () => { live = false; };
+  }, []);
   useEffect(() => { addImage('rx', () => svgRaster('rx', rxSvg(), 22, 22, scale)); setImagesV((x) => x + 1); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── the slower layers: shapes, trails, arcs (items change), rings (the view moves), range (data / prefs) ──
@@ -243,7 +261,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     const tr = fFile ? trOk.current.get(fFile) : undefined;
     const body = (
       <View>
-        <HtmlCard html={html} fileText={(f) => fileText.current.get(f) ?? null} />
+        <HtmlCard html={html} hideTitle fileText={(f) => fileText.current.get(f) ?? null} />
         {tr && <Text accessibilityRole="button" onPress={() => p.onMessage({ t: 'trkTr', f: fFile })}
           style={[st.trKey, tr.showing && st.trOn]}>{tr.busy ? 'TRANSLATING…' : tr.showing ? 'ORIGINAL' : 'TRANSLATE'}</Text>}
         {tr?.note ? <Text style={st.trNote}>{tr.note}</Text> : null}
@@ -267,7 +285,9 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   const target = () => {
     const q = pr.current, v = view.current;
     if (!v) return null;
-    const ac = [...store.current.values()].map((s) => ({ key: s.key, lat: s.fix.lat, lon: s.fix.lon, _fg: 'aircraft' } as any));
+    // ★ each aircraft in its own FIT TO group (the item's _fg — 'adsb' or 'datalink', mapChrome fitGroupOf), at its live fix
+    const fg = new Map(q.items.filter((i) => i._adsb).map((i) => [i.key, (i as { _fg?: string })._fg ?? 'adsb']));
+    const ac = [...store.current.values()].map((s) => ({ key: s.key, lat: s.fix.lat, lon: s.fix.lon, _fg: fg.get(s.key) ?? 'adsb' } as any));
     const g = group.current;
     const pts = fitPoints([...ac, ...rest] as TrackItem[], g === 'all' ? '' : g, q.rx);
     if (!pts.length) return null;
@@ -402,7 +422,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
       <MLMap ref={mapRef} style={StyleSheet.absoluteFill} mapStyle={style} attribution={false} logo={false} compass={false}
         touchRotate={false} touchPitch={false}
         onDidFailLoadingMap={() => p.onFail('map failed to load')}
-        onDidFinishLoadingMap={() => { startCheck(); }}
+        onDidFinishLoadingMap={() => { startCheck(); setTimeout(() => pr.current.onReady?.(), 0); mapRef.current?.getViewState().then((vs) => onRegion({ center: vs.center, zoom: vs.zoom }, true), () => {}); }}
         onRegionIsChanging={(e) => onRegion(e, false)}
         onRegionDidChange={(e) => onRegion(e, true)}
         onPress={() => { if (selRef.current) choose(null); setNdbSel(''); pr.current.onMessage({ t: 'mapTap' }); }}>

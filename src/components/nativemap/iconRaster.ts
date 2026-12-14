@@ -165,3 +165,16 @@ export function svgRaster(id: string, svg: string, w: number, h: number, scale: 
   cache.set(key, out);
   return out;
 }
+
+/** ★ A bundled PNG (the basemap's SDF glyphs, drawn at 2 px a point on the web) as a data: URI — MapLibre Native's iOS
+ *  loader honours `scale` for data: URIs but not for a bundled file, which then drew at twice the web's size. */
+export async function assetAsData(uri: string): Promise<string | null> {
+  try {
+    const d = await Skia.Data.fromURI(uri);
+    const img = Skia.Image.MakeImageFromEncoded(d);
+    if (!img) return null;
+    const b64 = img.encodeToBase64(ImageFormat.PNG, 100);
+    img.dispose();
+    return b64 ? 'data:image/png;base64,' + b64 : null;
+  } catch { return null; }
+}

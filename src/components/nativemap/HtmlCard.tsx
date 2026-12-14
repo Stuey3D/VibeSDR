@@ -93,7 +93,7 @@ function Inline({ n, k }: { n: Node | string; k: string }): React.ReactElement |
   return <Text key={k} style={st}>{n.kids.map((c, i) => <Inline key={i} n={c} k={k + '.' + i} />)}</Text>;
 }
 
-function Block({ n, k, fileText }: { n: Node; k: string; fileText?: (f: string) => string | null }): React.ReactElement | null {
+function Block({ n, k, fileText, hideTitle }: { n: Node; k: string; fileText?: (f: string) => string | null; hideTitle?: boolean }): React.ReactElement | null {
   const kids = n.kids;
   // ★ a key / value row (.r): the grid's two columns
   if (n.cls.includes('r') && kids.filter((c) => typeof c !== 'string').length >= 2) {
@@ -126,6 +126,7 @@ function Block({ n, k, fileText }: { n: Node; k: string; fileText?: (f: string) 
   const bg = sv(n.style, 'background'); if (bg && COLOUR.test(bg)) vs.backgroundColor = bg;
   const ts: TextStyle[] = [s.txt, classStyle(n.cls, n.tag), inlineStyle(n.style)];
   const outer: ViewStyle[] = [vs];
+  if (n.cls.includes('t') && hideTitle) return null;   // ★ the host's frame already shows it (MapChrome's item card)
   if (n.cls.includes('t')) ts.push(s.title);
   if (n.cls.includes('raw') || n.tag === 'pre') { outer.push(s.raw); ts.push(s.rawTxt); }
   if (n.tag === 'pre' && n.cls.includes('nvTx') && fileText) {
@@ -144,7 +145,7 @@ function Block({ n, k, fileText }: { n: Node; k: string; fileText?: (f: string) 
     run = [];
   };
   for (const c of kids) {
-    if (isBlock(c)) { flush(); out.push(<Block key={k + 'b' + out.length} n={c as Node} k={k + 'b' + out.length} fileText={fileText} />); }
+    if (isBlock(c)) { flush(); out.push(<Block key={k + 'b' + out.length} n={c as Node} k={k + 'b' + out.length} fileText={fileText} hideTitle={hideTitle} />); }
     else run.push(c);
   }
   flush();
@@ -152,9 +153,9 @@ function Block({ n, k, fileText }: { n: Node; k: string; fileText?: (f: string) 
 }
 
 /** ★ The card's body (the host's frame — MapChrome's item card — draws the box, the title row and the ✕). */
-export default function HtmlCard({ html, fileText }: { html: string; fileText?: (f: string) => string | null }) {
+export default function HtmlCard({ html, fileText, hideTitle }: { html: string; fileText?: (f: string) => string | null; hideTitle?: boolean }) {
   const tree = useMemo(() => parseHtml(html || ''), [html]);
-  return <Block n={tree} k="c" fileText={fileText} />;
+  return <Block n={tree} k="c" fileText={fileText} hideTitle={hideTitle} />;
 }
 
 /** The card's first line (its .t), for the frame's title and the screen reader. */
