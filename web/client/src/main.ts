@@ -12825,7 +12825,10 @@ function asRender() {
       }
     }
   }
-  v.setToggles(liveChips(present, live).map((c) => ({ ...c, n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : have[c.id] ?? undefined, nPos: havePos[c.id], colour: AS_CHIP_COLOUR[c.id],
+  /* ★★★ 12-14 the NDB chip says the REAL count: `have.ndb` keeps a floor of 1 only so the running mode's chip stays on screen
+   *  ("NDB 1" with none heard was that floor in the label) */
+  const chipN = (id: LiveLayerId) => (id === 'ndb' && ndbOn ? ndbView?.count() ?? 0 : have[id]);
+  v.setToggles(liveChips(present, live).map((c) => ({ ...c, n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : chipN(c.id) ?? undefined, nPos: havePos[c.id], colour: AS_CHIP_COLOUR[c.id],
                                                     others: others.has(c.id) ? [...others.get(c.id)!] : undefined,
                                                     nMine: c.live && others.has(c.id) ? (c.id === 'adsb' && adsbOn && adsbR ? Math.max(nMine.get('adsb') ?? 0, (adsbR.aircraft as any[]).length) : nMine.get(c.id) ?? 0) : undefined })),
                Object.fromEntries(present.map((id) => [id, on(id)])));

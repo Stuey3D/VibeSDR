@@ -3754,7 +3754,7 @@ function MapCardsHost(p: {
           : { label: exitLabel, words: exitWords, locked: p.exitLocked, onPress: p.onExit }}
         servers={p.cards?.servers ?? null}
         tune={tuneOn ? { rows: tuneRows?.rows ?? [], facts, onPick: tuneRows?.onPick ?? (() => {}), onRefused: tuneRows?.onRefused ?? (() => {}), gain, gainH, ask: tuneRows?.ask } : null}
-        layers={layerRows.length ? { rows: layerRows, toggled: t.toggled ?? {}, onToggle: (id, on) => t.onToggle?.(id, on), fam, note: [p.cards?.listNote ?? ''].filter(Boolean).join('') } : null}
+        layers={layerRows.length ? { rows: layerRows, toggled: t.toggled ?? {}, onToggle: (id, on) => t.onToggle?.(id, on), fam, note: p.cards?.layersNote ?? '' } : null}   /* ★★★ 12-14 LAYERS: the warnings in force (the list's facts are the LIST's) */
         /* ★ a STATS row finds its aircraft: the live ADS-B report's are the map's `adsb:` items */
         stats={p.cards?.stats ? { ...p.cards.stats, onPick: (k: string) => { p.cards?.stats?.onPick(k); p.onFocus(p.adsb && /^a:[0-9a-f]{6}$/.test(k) ? `adsb:${k.slice(2)}` : k); } } : null}
         map={{ ctl: p.ctl, onCtl: (k) => p.pageCall('__cardsCtl', k),
@@ -3763,7 +3763,7 @@ function MapCardsHost(p: {
                onRange: t.onRange ? (id) => { t.onRange?.(id); setTimeout(() => p.pageCall('__trkFit'), 400); } : undefined,
                sources: p.cards?.sources, onSource: p.cards?.onSource,
                keyOn, onKey: (on) => { setKeyOn(on); p.pageCall('__cardsKey', on); }, keyItems: p.legendItems, onKeyCheck: (i) => p.pageCall('__legCheck', i), credits: { on: p.creditsOn, onToggle: () => p.pageCall('__credits') },
-               extra: nb.head }}
+               extra: nb.head, far: p.cards?.far || undefined }}   /* ★★★ 12-14 the furthest aircraft */
         chat={p.shared ? { disabled: p.shared.chatDisabled, unread: p.shared.chatUnread, onOpen: p.shared.onChat } : null}
         rate={p.cards?.rate ?? []}
         health={p.cards?.health ?? null} time={p.cards?.time ?? null}
@@ -3773,7 +3773,7 @@ function MapCardsHost(p: {
                 empty: note || (p.adsb ? ab.empty : p.ndb ? nb.empty : t.empty), status: note || t.status,
                 tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear,
                 noun: t.noun, total: t.total != null ? t.total + ab.count + nb.count : undefined, count: t.count, more: t.more, ctx: t.ctx, beyond: t.beyond, onBeyond: t.onBeyond, fetching: t.fetching,
-                safety: t.safety, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
+                safety: t.safety, note: p.cards?.listNote || undefined, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
         wf={p.cards?.wf ?? null}
         scale={p.mpp > 0 ? { mpp: p.mpp, nm: p.kind === 'airsea' || p.kind === 'avdata' || p.kind === 'vormap' || p.kind === 'ais' || p.kind === 'navtex' || p.kind === 'dsc' } : null}
         onZoom={(d) => p.pageCall('__cardsZoom', d)}

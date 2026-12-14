@@ -625,6 +625,16 @@ export function ismMapCard(d: IsmDevice, rx: { lat: number; lon: number } | null
     + `${escM(ismNetName(d.kind))} ${escM(t)} · heard ${escM(ismAgo(d.seen))}${d.seen >= 2 ? ' ago' : ''} · ${d.count} ${d.count === 1 ? 'packet' : 'packets'}<br>`
     + lines.map(escM).join('<br>') + (route ? meshRouteButtonHtml('data-rtk', escM(d.key), route.label) : '') + '</div></div>';
 }
+/** ★★★ 12-14 THE ISM MAP's KEY in words, as the markers are DRAWN (ismMapIcon) — for the native map's KEY (the WebView page's
+ *  own legend still says "Hollow = not heard for 15 min", which nothing draws: markers FADE with age, ismAgeOpacity). */
+export const ISM_MAP_KEY: ReadonlyArray<{ swatch?: string; words: string }> = [
+  { swatch: MAP_COLOURS.meshtastic, words: 'Meshtastic' },
+  { swatch: MAP_COLOURS.meshcore, words: 'MeshCore' },
+  { words: 'Square = a repeater, room server or sensor; circle = a person (companion) or a paraglider' },
+  { words: 'Dashed ring = an approximate position (a person\u2019s is kept to ~1 km)' },
+  { words: 'Fades from 15 min after it was last heard; faint after 24 hours' },
+  { words: '\u201cname ?\u201d = its position looks wrong for the route it came by (never framed, never the furthest)' },
+];
 export const ISM_MAP_EMPTY = 'Nothing heard with a position yet — mesh nodes send theirs every 15 min to an hour.';
 /** The pins: every row with a position. ★ `_lb` is plain text — the layer escapes it. */
 /** ★★ beta96 `known` = the repeaters and room servers a route may place (ismRouteKnown over EVERY node the map holds —

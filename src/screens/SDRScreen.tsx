@@ -101,6 +101,7 @@ import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSu
          navMetStatus, navFcLabel, navFcGale, navBuilding, navLayersOf, NAV_LAYERS, type NavWarnReport, type NavMetReport, type NavLayers } from '../services/navtexWarn';
 import { NAV_HAZARD_COLOURS } from '../services/navtexIcons';
 import { ismNotListed, ismNotListedWords } from '../utils/ismCaps';
+import { asFurthestWords, asListNote } from '../services/airSeaCards';   // ★★★ 12-14 the AIR & SEA cards' facts (the web's asCardsSync)
 import { SEC_WORDS, secRow, secList, rowsCount } from '../services/listSections';   // ★★★ 12-14 section headings in the mixed lists   // ★★★ 12-14 "Not listed: N" (the ISM caps, one rule with the web)
 import { ismMapItems, ismMapRows, ismMapStatus, ISM_MAP_EMPTY, ismGalItems, ismGalRows, ismGalStatus, ismInRange, ismRangeOf, ismPlotted,
          ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmCap, type IsmReport, type IsmGalNode,
@@ -14519,8 +14520,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     for (const id of [...avIds, ...shipIds]) have[id] = 1;
     // ★ stage 8 the VOR map and SONDES while they run (their reports are the mode's own)
     const vmLive = airSeaMode === 'vormap', sdLive = airSeaMode === 'sondes';
-    if (vmLive && vmTrk.items.length) have.vor = vmTrk.items.length;
-    if (sdLive && sdTrk.items.length) have.sondes = sdTrk.items.length;
+    /* ★★★ 12-14 the chips count from the REPORTS, never the items drawn (the web's asRender `have`): the VOR map's stations
+     *  heard (this session: those in its report), the sondes heard */
+    if (vmLive && vmReportS) { const n = asSc.t0 ? vmReportS.beacons.length : vmReportS.heard; if (n) have.vor = n; }
+    if (sdLive && sdReportS?.sondes.length) have.sondes = sdReportS.sondes.length;
     // ★★ b101 TRACKS (the web's): every live sonde's track at once, altitude-coloured — the chip only where a track is drawn
     if (sdLive) { const nt = sdTrk.items.filter((it) => !!(it as { _trk?: unknown })._trk).length; if (nt) have.sondetracks = nt; }
     // ★★★ maps2 else what the gallery remembers of them (faded by age, never live)
@@ -14699,6 +14702,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       toggled: asOthersOffered ? { ...toggled, [OTHER_RADIOS_CHIP]: mapOthers } : toggled,
 
       ndbShown: !ndbLive || on('ndb'),   // ★ stage 8 the NDB chip off: no beacons on the map
+      safety: aisOn ? aisSafetyLines(aisReportS) : undefined,   // ★★★ 12-14 the AIS safety strip whenever AIS is on, however the map was opened (the web's)
       onToggle: (id: string, v: boolean) => {
         if (id === OTHER_RADIOS_CHIP) { mapOthersSet(v); return; }   // ★★★ beta96
         if (id === 'ndb') { setNdbChip(v); return; }
@@ -14710,10 +14714,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★ the DATALINK's bands are its box's; the map keeps the maritime time filter where a maritime layer is drawn
       // ★★★ beta96 THIS SESSION beside the window (ALL | THIS SESSION where the map has none) — never the viewer. SONDES live
       //     keeps its band keys in that row (the TUNE strip has them too); its session is the map's own once it is left.
-      ranges: sdLive ? sdTrk.ranges : (() => { const r = withSession(navWin ? (ship.ranges ?? []) : [], asSessOk); return r.length ? r : undefined; })(),
-      range: sdLive ? sdTrk.range : asSess && asSessOk ? SESSION_ID : navWin ? ship.range : 'all',
-      rangeHint: sdLive ? sdTrk.rangeHint : navWin ? `${ship.rangeHint ?? ''}${asSessOk ? ' THIS SESSION: ' + SESSION_WORDS + '.' : ''}` : SESSION_WORDS,
-      onRange: sdLive ? sdTrk.onRange : (id: string) => {   // ★ stage 8 SONDES: its band keys
+      /* ★★★ 12-14 SONDES live keeps the time row too (the web's asRender: ALL | THIS SESSION) — its band keys are the TUNE card's
+       *  rows (airSeaTuneRows sd:<band>), so the one row here is never taken from the time filter */
+      ranges: (() => { const r = withSession(navWin ? (ship.ranges ?? []) : [], asSessOk); return r.length ? r : undefined; })(),
+      range: asSess && asSessOk ? SESSION_ID : navWin ? ship.range : 'all',
+      rangeHint: navWin ? `${ship.rangeHint ?? ''}${asSessOk ? ' THIS SESSION: ' + SESSION_WORDS + '.' : ''}` : SESSION_WORDS,
+      onRange: (id: string) => {
         if (id === SESSION_ID) { setAsSess(true); return; }
         setAsSess(false);
         if (navWin) ship.onRange?.(id);
@@ -14734,7 +14740,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('ndbh:') || key.startsWith('sds:') || key.startsWith('sdb:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, adsbListS, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, adsbListS, aisReportS, vmReportS, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, sdTracksChip, sdReportS, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep, ndbHeardRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6
@@ -17904,7 +17910,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       : aisOn && aisReport ? { name: 'AIS', perMin: aisReport.msgRate } : null;
     const rate = rateRows({ mine: asViewer ? null : mine, feeds: avShared?.feeds ?? [], server: serverRateIn(avShared) });   // ★★ b101 + the server's HFDL msg/min
     // ── the drawer's waterfall: a live map over this radio (not the viewer); the span and markers fit the mode ──
-    const wfOffered = !asViewer && isVibeServer && specPauseOk && (shownMap === 'airsea' || ismMapUp);
+    const wfOffered = !asViewer && isVibeServer && specPauseOk && (shownMap === 'airsea' || shownMap === 'ism');   // ★★★ 12-14 the gallery's ISM map too (the web's mapChromeAdopt: ismGalView)
     let wfModel: MapWfModel | null = null;
     if (wfOffered) {
       const band = avOn && avReport ? avBandFor(avCap?.bands, avReport) : undefined;   // ★★★ beta97 the decoder's channels
@@ -17927,7 +17933,15 @@ export default function SDRScreen({ route, navigation }: Props) {
                  onPick: (id: string) => { if (id.startsWith('r:')) onSwitchRadio(id.slice(2)); else onBackToPicker(); },
                  onOpen: loadRadioLive },
       gain, gainH,
-      facts: avOn && avReport ? `${avReport.bandName || 'DATALINK'} ${(avReport.hz / 1e6).toFixed(3)} MHz` : '',
+      /* ★★★ 12-14 THE CARDS' FACTS (the web's asCardsSync): TUNE's line for EVERY live mode, the LIST's (ships with no position,
+       *  sources hidden), LAYERS' (the warnings in force), MAP's furthest aircraft (airSeaCards.ts) */
+      facts: [adsbLiveHere ? adsbStatusLine : '', avOn && avReport ? `${avReport.bandName || 'DATALINK'} ${(avReport.hz / 1e6).toFixed(3)} MHz` : '',
+              aisOn && aisReport ? aisStatus(aisReport) : '', vmOn && vmReport ? vorMapStatus(vmReport) : '', sdOn && sdReport ? sondeStatus(sdReport) : '',
+              ndbOn && ndbReport ? `NDB ${ndbStatText(ndbReport)}` : ''].filter(Boolean).join(' \u00b7 '),
+      listNote: shownMap === 'airsea' ? asListNote({ shipNoPos: aisOn && aisReport ? aisReport.vessels.filter((v) => v.lat == null || v.lon == null).length : 0,
+                                                     hidden: asViewer ? [] : asSrcHidden, names: mapRadioNames }) : '',
+      layersNote: shownMap === 'airsea' && airSeaTrk?.toggled?.warnings ? navWarnStatus(navWarnRepS, navRange) : '',
+      far: shownMap === 'airsea' && airSeaTrk ? asFurthestWords(airSeaTrk.items as ReadonlyArray<{ lat?: unknown; lon?: unknown; _adsb?: unknown }>, trkRx) : '',
       stats: mapStatsSections.length ? { sections: mapStatsSections, onPick: () => { /* the map finds it (MapCardsHost → its focus) */ } } : null,
       rate,
       health: health && hs ? { colour: hs.colour, content: <HealthPill health={health} style={{ borderWidth: 0, backgroundColor: 'transparent', borderRadius: 0 }} /> } : null,

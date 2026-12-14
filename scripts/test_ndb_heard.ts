@@ -70,7 +70,7 @@ ok(!!withN.ranges, 'standalone: the time window is drawn for them');
 const main = readFileSync('web/client/src/main.ts', 'utf8');
 ok(/ndb-heard\.json\?since=\$\{navSince\(range\)\}/.test(main), 'web: fetched with the map’s window, in navFetchAll (the 30 s maritime poll)');
 ok(/const ndbHR = ndbOn \? null : ndbHeardScoped\(ndbHeardLast, sc\.t0\)/.test(main), 'web: not drawn while NDB mode runs (the live layer wins)');
-ok(/NDB BEACONS — HEARD BY THIS SERVER/.test(main) && /NDB_HEARD_LEGEND/.test(main), 'web: NAVAIDS rows + the KEY');
+ok(/asSec\(SEC_WORDS\.ndbHeard\)/.test(main) && /NDB BEACONS \u2014 HEARD BY THIS SERVER/.test(readFileSync('src/services/listSections.ts', 'utf8')) && /NDB_HEARD_LEGEND/.test(main), 'web: NAVAIDS rows + the KEY');
 const app = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
 ok(/navGet\('ndb-heard\.json', rng, ndbHeardSanitise\)/.test(app), 'app: fetched in the maritime poll');
 ok(/const ndbMemR = ndbLive \? null : ndbHeardScoped\(ndbHeardRep, asSc\.t0\)/.test(app), 'app: not drawn while NDB is live on the map');

@@ -100,6 +100,10 @@ export interface MapCardsIn {
   onSource?: (id: string, on: boolean) => void;
   /** LIST's facts: heard but not placed, sources hidden */
   listNote?: string;
+  /** ★★★ 12-14 LAYERS' facts: the warnings in force (the web's warnWords) */
+  layersNote?: string;
+  /** ★★★ 12-14 MAP's: the furthest aircraft ("Furthest: RYR12K 213 NM SE") */
+  far?: string;
 }
 
 export interface MapChromeProps {
@@ -183,6 +187,8 @@ export interface ListIn {
   sort?: string | null; onSort?: (s: string) => void;
   filter?: string; onFilterClear?: () => void;
   safety?: string[];
+  /** ★★★ 12-14 the LIST's facts line (heard but not placed, sources hidden — the web's facts.list) */
+  note?: string;
   selected?: string | null;
   onPick: (r: TrackRow) => void;
   /** under the rows: the data credit … */
@@ -1152,13 +1158,14 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
           {!!L.filter && <NavRow><View style={styles.listBar}><Text style={styles.status} numberOfLines={1}>{L.filter}</Text>
             <Key label={'× ALL'} words="Show every message" onPress={() => L.onFilterClear?.()} /></View></NavRow>}
           {(L.safety ?? []).map((t, i) => <Text key={i} style={styles.safety} numberOfLines={1}>{t}</Text>)}
+          {!!L.note && <Text style={styles.listNote} numberOfLines={2}>{L.note}</Text>}
           {!!L.route && <NavRow><View style={styles.listBar}>
             <Key label={`${L.route.on ? 'HIDE ' : ''}${L.route.heard ? 'HEARD BY' : 'ROUTE'}`} on={L.route.on}
               words={L.route.heard ? `${L.route.on ? 'Hide' : 'Show'} which relays heard ${L.route.name} first-hand` : `${L.route.on ? 'Hide' : 'Show'} the route ${L.route.name}'s message came by, hop by hop`} onPress={() => L.onRoute?.()} />
             <Text style={styles.status} numberOfLines={1}>{L.route.name}</Text></View></NavRow>}
           {listStop}
           <NavCtx.Provider value={inside ? scope.navCtx : null}>
-          <ScrollView ref={scrollRef} style={{ height: bodyH - ((L.filter ? 30 : 0) + (L.route ? 30 : 0) + (L.safety?.length ?? 0) * 18) * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled"
+          <ScrollView ref={scrollRef} style={{ height: bodyH - ((L.filter ? 30 : 0) + (L.route ? 30 : 0) + (L.safety?.length ?? 0) * 18 + (L.note ? 40 : 0)) * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled"
                       scrollEventThrottle={16}
                       onScroll={(e) => { scope.scrollProps.onScroll(e); const y = e.nativeEvent.contentOffset.y;
                                          pager.touch(Date.now());   // ★ 11-30 reading the page: the hold's idle clock starts again
@@ -1448,6 +1455,7 @@ const RAW = {
   status: { flex: 1, fontFamily: F, fontSize: 10.5, color: C.dim },
   safety: { height: 18, lineHeight: 18, paddingHorizontal: 10, fontFamily: F, fontSize: 10.5, backgroundColor: '#3a2a10', color: '#ffe2a8' },
   empty: { fontFamily: F, fontSize: 12, color: C.dim, padding: 10, lineHeight: 17 },
+  listNote: { fontFamily: F, fontSize: 11, color: C.dim, paddingHorizontal: 10, paddingVertical: 3, lineHeight: 15, maxHeight: 40 },
   secHead: { fontFamily: F, fontSize: 11, letterSpacing: 1, fontWeight: '700', color: C.gold, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 3 },
   secNote: { fontFamily: F, fontSize: 13, color: C.ink, paddingHorizontal: 10, paddingVertical: 5, lineHeight: 17 },
   lrow: { height: ROW_H, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 },
