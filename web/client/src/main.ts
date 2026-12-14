@@ -20915,6 +20915,36 @@ async function amateurTabBuild(): Promise<void> {
   document.open();
   document.write(html);
   document.close();
+  void amateurTabAprs(win);
+}
+/* ★★★ 12-14 THE REMEMBERED APRS IN THE MAP's OWN TAB (Stuart: "the aprs is from background decoding so should show on the web
+ *  too" — the app's amateur map had 11 APRS stations, the web's none). The stored APRS (background decoding's day cards in
+ *  the gallery, amAprsLoadMake) reached this tab only from a radio tab connected to the radio; opened any other way the map
+ *  never asked. Now this tab reads them itself, on the same 2-minute beat, and hands them to the page (its applyPush, a
+ *  top-level function of the page written above). A radio tab that is feeding the map (its payload carries APRS, live and
+ *  stored) is left to it: this stands aside for a minute after each of its pushes. */
+async function amateurTabAprs(win: string): Promise<void> {
+  if (!/^https?:$/.test(location.protocol)) return;
+  let fedAt = 0;
+  try { const bc = new BroadcastChannel(AMAP_CHANNEL); bc.onmessage = (ev: MessageEvent) => { const d = ev.data; if (d && typeof d === 'object' && d.type === 'vibesdr-spots' && 'aprs' in d) fedAt = Date.now(); }; } catch { /* no channel: nothing feeds this tab */ }
+  const D = await new Promise<DigiShared>((res) => digiSharedMod.when(res));
+  const load = amAprsLoadMake(D);
+  const fed = () => Date.now() - fedAt < 60_000;
+  const push = (aprs: unknown, tries: number) => {
+    const ap = (window as unknown as { applyPush?: (d: unknown) => void }).applyPush;
+    if (typeof ap === 'function') { try { ap({ type: 'vibesdr-spots', aprs }); } catch (e) { console.error('[map] stored APRS', e); } return; }
+    if (tries > 0) setTimeout(() => push(aprs, tries - 1), 500);   // ★ the page's script waits on MapLibre's files
+  };
+  const go = async () => {
+    if (document.visibilityState === 'hidden' || fed()) return;
+    const now = Math.floor(Date.now() / 1000), n = await load(win, now);
+    if (!n || fed()) return;
+    const me = myPos();
+    push(D.digiAprsPoints(aprsWithStored(null, 0, n, now), (st) => D.aprsIcon(st).html, (k) => aprsTrails.get(k),
+                          (la, lo) => (me ? Math.round(haversineKm(me, { lat: la, lon: lo })) : null)), 40);
+  };
+  await go();
+  setInterval(() => { void go(); }, 120_000);
 }
 
 /** The old name: the spots map is the DIGI MODES MAP, on its SPOTS layer. */
