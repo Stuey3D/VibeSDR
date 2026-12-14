@@ -115,15 +115,21 @@ function rankSvg(pts: Pt[], big: boolean, now: number): SVGSVGElement | null {
 function stepEl(pts: Pt[]): HTMLElement | null {
   const s = stepTrend(pts);
   if (!s) return null;
-  const e = el('span', s.dir, s.dir === 'same' ? `${arrow('same')} same` : `${arrow(s.dir)} ${s.delta > 0 ? '+' : '−'}${Math.abs(s.delta)}`);
+  /* ★ 12-14 SAY WHAT EACH MEASURES (Stuart: "Improving today with a red down arrow"): the arrow is the last hourly step,
+   *  the word is the whole 24 h — both true, and side by side they read as a contradiction without their spans. */
+  const e = el('span', s.dir, s.dir === 'same' ? `${arrow('same')} same this hour` : `${arrow(s.dir)} ${s.delta > 0 ? '+' : '−'}${Math.abs(s.delta)} this hour`);
   e.title = `Previous snapshot: No. ${s.prev}`;
   return e;
 }
-function dayEl(pts: Pt[]): HTMLElement | null {
+/** ★ 12-14 NUMBERS, NOT A WORD (Stuart: "it needs to be clearer best in 24 Hr No11 previous 24H no14"): the day's best
+ *  place and where it stood 24 h ago, coloured by the day's direction (dayTrend). The word stays in the hover. */
+function dayEl(pts: Pt[], now: number): HTMLElement | null {
   const d = dayTrend(pts);
   if (!d) return null;
-  const e = el('span', d.word === 'Improving' ? 'up' : d.word === 'Declining' ? 'down' : 'same', `${d.word} today`);
-  e.title = `No. ${d.start} at the start of the period; a move of one place either way counts as stable`;
+  const b = best24(pts, now);
+  const e = el('span', d.word === 'Improving' ? 'up' : d.word === 'Declining' ? 'down' : 'same',
+    `${b ? `Best 24 h No. ${b.rank} \u00b7 ` : ''}24 h ago No. ${d.start}`);
+  e.title = `${d.word} over 24 h: No. ${d.start} at the start of the period; a move of one place either way counts as stable`;
   return e;
 }
 
@@ -150,7 +156,7 @@ function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | n
     row.appendChild(el('span', big ? 'pk-t' : 'pk-dim', name));
     row.appendChild(el('span', big ? 'pk-big' : 'pk-call', `No. ${cur.rank}`));
     const st = stepEl(pts24); if (st) row.appendChild(st);
-    const dy = dayEl(pts24); if (dy) row.appendChild(dy);
+    const dy = dayEl(pts24, now); if (dy) row.appendChild(dy);
     if (cur.n != null) row.appendChild(el('span', 'pk-dim', `${nWord(cur.n, m)} in 24 h`));
     box.appendChild(row);
     const g = rankSvg(pts24, big, now); if (g) box.appendChild(g);
@@ -167,7 +173,7 @@ function measureEl(m: Measure, pts24: Pt[], now: number, cur: { rank: number | n
     } else {
       const bits: string[] = [];
       if (held) bits.push(`held ${heldWords(held)}`);
-      if (b && b.rank !== cur.rank) bits.push(`best No. ${b.rank} at ${when(b.t)}`);
+      if (b && b.rank !== cur.rank) bits.push(`best reached ${when(b.t)}`);   // ★ 12-14 the place itself is on the line above (dayEl)
       if (bits.length) box.appendChild(el('div', 'pk-dim', bits.join(' · ')));
     }
   } else {
