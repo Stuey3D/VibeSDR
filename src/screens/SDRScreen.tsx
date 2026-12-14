@@ -15514,7 +15514,11 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  runs, whether or not the signal labels are on (the decoder's own output, as its list is). The web's applyKnownSignals. */
   /* ★★★ b101 + THE VOICE SKIMMER's marks (services/voiceSkim.ts voiceMarks — "SSB Voice", then "LSB Voice 87%"), with the
    *  signal labels on; a tap tunes the carrier in its own sideband (knownTapPlan: no decoder). The web's applyKnownSignals. */
-  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceList) : [])].sort((a, b) => a.hz - b.hz)),
+  /* ★★★ 12-14 (Stuart: "the voice skimmer labels dont seem to be working in the app") the NEWEST list, not the state's:
+   *  `voiceList` is replaced only when what is drawn changes (onVoices' key), so with steady voices it kept its first
+   *  arrival time — and voiceMarks drops a list older than VOICE_STALE_MS (30 s). The next recompute for anything else
+   *  (the band skimmer's marks, every few seconds) then drew NO voice marks. The web stores every list (main.ts onVoices). */
+  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, [...(spotsBandOn ? bandSkimLabels(bandSkim) : []), ...(knownLabels ? voiceMarks(voiceListRef.current ?? voiceList) : [])].sort((a, b) => a.hz - b.hz)),
     [knownWithSats, spotsBandOn, bandSkim, knownLabels, voiceList]);
   /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
    *  labels that the mini waterfall gets"): each running channel named at its frequency, brighter where a packet was decoded
