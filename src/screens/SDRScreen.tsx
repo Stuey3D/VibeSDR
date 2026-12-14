@@ -2509,12 +2509,17 @@ export default function SDRScreen({ route, navigation }: Props) {
     const mode = client.current?.getStatus().mode;
     const modes = autoBwModesRef.current;
     if (!autoBwPassMode(modes, mode)) return;                 // not here yet (WFM, an older server): wait
+    /* ★★★ 12-14 (Stuart: "its also not remembering that I left the VFO bandwidth in auto" — the Air's RX888): the server
+     *  sends `dial` ONLY on a shared dial (local_sdr_shim vsSharedDial), so on a radio where every listener has their own
+     *  VFO dialState never came and this returned for ever — NB, notches and binaural were restated at connect, AUTO never.
+     *  As the web (main.ts restateAutoBw): wait only on a SHARED dial whose room is not counted yet. */
     const d = dialStateRef.current;
-    if (!d || (d.mode !== 'exclusive' && !(d.listeners > 0))) return;   // the room not known yet: decide when it is
+    const shared = d ? d.mode !== 'exclusive' : sharedDialKnownRef.current;
+    if (shared && !(d && d.listeners > 0)) return;   // a shared dial, the room not counted yet: decide when it is
     const rep = autoBwReportRef.current;
     const want = autoBwRestate({ modes, mode, want: autoBwPassWantRef.current ?? undefined,
                                  server: rep && rep.mode === String(mode) ? rep.on : undefined,
-                                 joiner: d.mode !== 'exclusive' && d.listeners - (d.away ?? 0) > 1 });
+                                 joiner: shared && !!d && d.listeners - (d.away ?? 0) > 1 });
     autoBwPassSentRef.current = true;   // ★ once: what the listener presses after this is theirs, live
     if (want === null) return;
     autoBwPressAt.current = Date.now();   // ★ the restate is a press too: an older report must not paint over it
