@@ -304,6 +304,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
 #include "vibe_gallery_rotate.h"    // ★★ b101 a picture turned for viewing (?rot=90|180|270)
 #include "vibe_spot_history.h"       // ★★ 12-10 the AMATEUR SPOTS tab (live readout + hourly history)
+#include "vibe_pskr_days.h"          // ★★ 12-14 PSK REPORTER close of play: one small record a UTC day in the gallery
 #include "vibe_gallery_shift.h"     // ★★ b101 a WEFAX chart shifted / straightened for viewing (?shift=&slant=)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
@@ -36563,6 +36564,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 reply("200 OK", "application/json", vibe::spotreport::Reporter::shared().ranksHistoryJson());
                 return;
             }
+            /* ★★ 12-14 …and the DAYS: each UTC day's close of play as saved in the gallery (vibe_pskr_days.h), newest first —
+             *  asked only when the tab opens. Shown whether or not reporting is on now: they are what was saved. */
+            if (path == "/vibeserver/gallery/ranks-days.json") {
+                reply("200 OK", "application/json", vibe::pskrdays::listJson(g));
+                return;
+            }
             /* ★★ 12-10 "CURRENTLY SENDING" — reports a minute to PSK Reporter by mode, every radio together (a few small
              *  status files read; the tab asks every 10 s at most, only while it is open and the page is visible). */
             if (path == "/vibeserver/gallery/pskr-rate.json") {
@@ -46723,9 +46730,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     double bgEvCentre_ = 0, bgEvRate_ = 0;
     std::string bgEvSig_;                                         // ★ b101 the choice the plan was built for
     vibe::spotledger::BandsClock bandsClock_;                     // ★★ 12-11 the AMATEUR SPOTS band ledger (bgTick's thread only)
+    vibe::pskrdays::DayClock pskrDayClock_;                       // ★★ 12-14 PSK REPORTER close of play (bgTick's thread only)
     /** ★★ THE TICK — every two seconds, on the housekeeping thread (the one that already runs the idle park). */
     void bgTick() {
         if (stopping.load() || frontDoorOnly || decoderOnly) return;
+        /* ★★ 12-14 PSK REPORTER "CLOSE OF PLAY" (vibe_pskr_days.h): each finished UTC day's last ranking + PSK Reporter's own
+         *  totals then, one small record a day in the gallery — written in the first seconds after 00:00, and on start any
+         *  day the 49 h history still holds (a server down over midnight). Before every early return below: it does not
+         *  depend on the radio. Cheap: a look every 10 minutes, a file only when a day is missing. */
+        pskrDayClock_.tick(vibe::gallery::shared(), vibe::gallery::nowUtc(), [] { return vibe::spotreport::Reporter::shared().daySource(); });
         // ★★ V12 beta90: an unattended satellite pass has the radio — background decoding is paused until its LOS
         if (satPassBusy_.load()) { bgWanted_.store(true); return; }
         /* ★★★ NOT WHILE A BENCHMARK MEASURES THIS MACHINE (g_benchHold) — and a profile still running is stopped, its dial
