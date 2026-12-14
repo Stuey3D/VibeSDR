@@ -198,7 +198,7 @@ ok('TvTextInput is Lite-safe (no PopupShell / FaceplateContext / Reanimated / Sk
     key: 'rgba(255,255,255,0.92)', keyBorder: 'rgba(255,255,255,0.25)', keyBg: 'rgba(20,18,14,0.85)',
     track: 'rgba(255,255,255,0.25)', dim: 'rgba(200,210,225,0.90)', value: 'rgba(255,255,255,0.92)',
   });
-  ok('GainSlider: no ink → the gold', /ink = GAIN_SLIDER_GOLD \}: GainSliderProps/.test(gs));
+  ok('GainSlider: no ink → the gold', /ink = GAIN_SLIDER_GOLD[,\s\w]*\}: GainSliderProps/.test(gs));
   ok('GainSlider: no colour literal outside the default ink (and the dark key fill)',
      (gs.replace(/export const GAIN_SLIDER_GOLD[\s\S]*?\};/, '').match(/'#[0-9a-f]{3,8}'|'rgba\([^']*\)'/gi) ?? [])
        .every(c => c === "'rgba(20,18,14,0.85)'"));
