@@ -21,8 +21,11 @@ export default function CenterVfoButton({
 }) {
   const pulse = useRef(new Animated.Value(0)).current;
 
+  /* ★★★ b104 NO PULSE IN ZOOM MODE (Stuart 12-13 on the M1 Pro: "macbook pro getting very hot", WindowServer 55 %): the pulse
+   *  is an ALERT for a VFO panned off screen (rare). As ZOOM TO VFO the chip stands in every wide view — on an RX888 that is
+   *  always — and a layer rescaling over the waterfall 60 times a second made the compositor redraw it without end. */
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || zooms) { pulse.setValue(0); return; }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -31,7 +34,7 @@ export default function CenterVfoButton({
     );
     loop.start();
     return () => loop.stop();
-  }, [visible, pulse]);
+  }, [visible, zooms, pulse]);
 
   if (!visible) return null;
 
