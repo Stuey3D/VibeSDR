@@ -491,6 +491,7 @@
       vbTimer = setTimeout(function () { vbTimer = 0; if (!destroyed && lastList) update(lastList); }, 150);
     }
     map.on('moveend', vbSoon);
+    map.on('move', placeSoon); map.on('zoomend', placeSoon);   // ★★ 12-14 the anchored card follows its item
     function update(list) {
       if (destroyed) return;
       var seen = new Set();
@@ -620,7 +621,34 @@
       }
       card.hidden = false;
       if (fresh) sc.scrollTop = 0;   // (after it is shown: a hidden box keeps no scroll to set)
+      placeCard();
     }
+    /* ★★ 12-14 ON A WIDE MAP THE CARD OPENS BESIDE WHAT WAS TAPPED (Stuart, iPad / Mac: "the cards are not popping up near
+     *  to where you clicked … they appear in random places"). The corner suits a phone — everything is near it — but on a
+     *  big window it can be a screen away. Wide (≥ 700 × 500): beside the item, to its right (its left where there is no
+     *  room), never above the corner's own top or past its right edge (the chip-free area the host gives the corner card),
+     *  following the item as the map moves. Narrow: the corner, as before. Through the host's --trk-vtl-t / -r too
+     *  (mapChrome.ts sets them !important on the map); set on the card itself, they win for this card alone. */
+    function placeCard() {
+      if (destroyed || card.hidden) return;
+      var e = sel ? items.get(sel) : null;
+      card.style.removeProperty('--trk-vtl-t'); card.style.removeProperty('--trk-vtl-r'); card.style.top = ''; card.style.right = '';
+      var W = cont.clientWidth, H = cont.clientHeight;
+      if (!e || W < 700 || H < 500 || !map.latLngToContainerPoint || !e.mk || !e.mk.getLatLng) return;
+      var ll = e.mk.getLatLng(); if (!ll) return;
+      var pt = map.latLngToContainerPoint(ll);
+      var cr = card.getBoundingClientRect(), kr = cont.getBoundingClientRect();
+      var top0 = cr.top - kr.top, right0 = kr.right - cr.right, cw = cr.width, ch = cr.height;
+      var hi = W - right0 - cw, x = pt.x + 22;
+      if (x > hi) x = pt.x - 22 - cw;
+      x = Math.max(60, Math.min(hi, x));
+      var y = Math.max(top0, Math.min(H - ch - 10, pt.y - 28));
+      var r = Math.round(W - x - cw); y = Math.round(y);
+      card.style.setProperty('--trk-vtl-t', y + 'px'); card.style.setProperty('--trk-vtl-r', r + 'px');
+      card.style.top = y + 'px'; card.style.right = r + 'px';
+    }
+    var placeRaf = 0;
+    function placeSoon() { if (!placeRaf && !card.hidden) placeRaf = requestAnimationFrame(function () { placeRaf = 0; placeCard(); }); }
     function select(key, fromMap) {
       if (destroyed) return;
       if (sel === key) { if (key) renderCard(); return; }
@@ -708,7 +736,7 @@
       if (trailLine) try { trailLine.remove(); } catch (err) { /* gone with the map */ }
       clearAll();
       if (rxMk) try { rxMk.remove(); } catch (err) { /* gone with the map */ }
-      try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); if (map._gl) { map._gl.off('idle', onIdle); IDLE_WANT.forEach(function (n) { map._gl.off(n, idleWant); }); } } catch (err) { /* gone */ }
+      try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('move', placeSoon); map.off('zoomend', placeSoon); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); if (map._gl) { map._gl.off('idle', onIdle); IDLE_WANT.forEach(function (n) { map._gl.off(n, idleWant); }); } } catch (err) { /* gone */ }
       if (vbTimer) { clearTimeout(vbTimer); vbTimer = 0; }
       lastList = null;
       if (card.parentNode) card.parentNode.removeChild(card);

@@ -306,6 +306,19 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
   //    (__cardsArea: itemCardArea, below the top corners, clear of the chips and the LIST), not MapChrome's slot ──
   const [itemCard, setItemCard] = useState<{ key: string; html: string; f: string } | null>(null);
   const [area, setArea] = useState({ t: 10, r: 10, b: 10, l: 10 });
+  /* ★★ 12-14 ON A WIDE MAP THE CARD OPENS BESIDE WHAT WAS TAPPED (Stuart, iPad / Mac: "the cards are not popping up near to
+   *  where you clicked … they appear in random places"). The corner card suits a phone — everything is near the corner —
+   *  but on a big window it can be a screen away. Wide (≥ 700 × 500): beside the item, right of it or left where there
+   *  is no room, kept inside the chip-free area and following the item as the map moves. Narrow: the corner, as before. */
+  const [itemAt, setItemAt] = useState<{ x: number; y: number } | null>(null);
+  const itemH = useRef(160);
+  const placeItem = () => {
+    const k = selRef.current, v = view.current;
+    const it = k ? rest.find((i) => i.key === k) as { lat?: number; lon?: number } | undefined : undefined;
+    if (!it || !v || !Number.isFinite(it.lat) || !Number.isFinite(it.lon)) { setItemAt(null); return; }
+    const q = project(v, it.lat as number, it.lon as number);
+    setItemAt((o) => (o && Math.abs(o.x - q.x) < 0.5 && Math.abs(o.y - q.y) < 0.5 ? o : { x: q.x, y: q.y }));
+  };
   useEffect(() => {
     p.onCard(null);   // ★ MapChrome's own card stays empty, as with the WebView (its page draws both cards itself)
     if (!sel) { setAcCard(null); setPopAt(null); setItemCard(null); return; }
@@ -319,12 +332,25 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     setAcCard(null); setPopAt(null);
     const it = rest.find((i) => i.key === sel);
     setItemCard(it ? { key: sel, html: it._cd || '', f: it._f || '' } : null);
+    placeItem();
   }, [sel, cardTick, rest]);   // eslint-disable-line react-hooks/exhaustive-deps
   const itemCardView = () => {
     if (!itemCard) return null;
     const tr = itemCard.f ? trOk.current.get(itemCard.f) : undefined, W = size.current.w, H = size.current.h;
+    const cw = Math.max(160, Math.min(340, W - area.r - area.l)), maxH = Math.max(120, H - area.t - area.b);
+    let at: { top: number; right: number } = { top: area.t, right: area.r };
+    if (itemAt && W >= 700 && H >= 500) {
+      const lo = area.l, hi = W - area.r - cw, GAPX = 22;
+      let x = itemAt.x + GAPX;
+      if (x > hi) x = itemAt.x - GAPX - cw;                       // no room on the right: its left
+      x = Math.max(lo, Math.min(hi, x));
+      const h = Math.min(maxH, itemH.current);
+      const y = Math.max(area.t, Math.min(H - area.b - h, itemAt.y - 28));
+      at = { top: y, right: W - x - cw };
+    }
     return (
-      <View style={[st.vtl, { top: area.t, right: area.r, width: Math.max(160, Math.min(340, W - area.r - area.l)),   /* ★ the page's card fills its max-width (its rows want it) */ maxHeight: Math.max(120, H - area.t - area.b) }]}
+      <View onLayout={(e) => { const h = e.nativeEvent.layout.height; if (h > 0 && Math.abs(h - itemH.current) > 1) { itemH.current = h; setItemAt((o) => (o ? { ...o } : o)); } }}
+        style={[st.vtl, { top: at.top, right: at.right, width: cw,   /* ★ the page's card fills its max-width (its rows want it) */ maxHeight: maxH }]}
         accessibilityLabel={cardWords(itemCard.html) || cardTitle(itemCard.html)}>
         <ScrollView contentContainerStyle={st.vtlSc} bounces={false} automaticallyAdjustContentInsets={false} contentInsetAdjustmentBehavior="never">
           <HtmlCard html={itemCard.html} fileText={(f) => fileText.current.get(f) ?? null} />
@@ -490,6 +516,7 @@ const NativeAirSeaMap = forwardRef<NativeAirSeaHandle, NativeAirSeaProps>(functi
     if (s.userInteraction) { userAt.current = Date.now(); pause(); }
     view.current = { lat: s.center[1], lon: s.center[0], zoom: s.zoom, w: size.current.w, h: size.current.h };
     if (isAc(selRef.current)) placePop();   // ★ the card rides the camera with its aircraft
+    else if (selRef.current) placeItem();    // ★★ 12-14 and an item's, where it is anchored (a wide map)
     if (done) {
       setViewTick((x) => x + 1); tell();
       setTimeout(readCities, 250);
