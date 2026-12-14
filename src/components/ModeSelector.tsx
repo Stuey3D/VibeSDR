@@ -59,7 +59,7 @@ import { aprsHintText, aprsTuneFor, type AprsBaud } from '../services/tracks';  
 import { packetChoices, packetFecShown, packetHint, packetTune, type PacketCaps, type PacketMode } from '../services/packet';   // ★ V12 9600 / FX.25 / IL2P
 import { FREEDV_HINT, FREEDV_SIDEBANDS, freedvSidebandLabel, type FreeDvChoice, type FreeDvSideband, type FreeDvSub } from '../services/freedv';   // ★ V12 FreeDV digital voice
 
-type DecId = 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'morse' | 'whisper' | 'time' | 'transcribe' | 'cw' | 'psk' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'ale' | 'mfsk' | 'hell' | 'paging' | 'aprs';
+type DecId = 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'morse' | 'whisper' | 'time' | 'transcribe' | 'cw' | 'psk' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'ale' | 'mfsk' | 'hell' | 'paging' | 'aprs' | 'hfdl';
 
 const BW_GOLD  = '#ffe566';
 const BW_MUTED = 'rgba(255,255,255,0.92)';
@@ -488,6 +488,10 @@ interface ModeSelectorProps {
   decoderControls?: {
     decMode: string | null; decOn: boolean; isLocal: boolean;
     onDecToggle: (m: DecId) => void;
+    /** ★★ V12 HFDL on a VibeServer that decodes it ("hfdl": true): the key is the DECODER, "HFDL", as the web's — it opens
+     *  the HFDL box, whose header MAP opens the aviation map (an app user never hunts the web for a key only the app has).
+     *  Absent / false: an UberSDR's own HFDL map keeps its HFDL MAP key (onServerMap). */
+    hfdlAvail?: boolean;
     /** ★ ADVANCED RDS is NOT a DecoderClient decoder — it is a server-side analyser switched
      *  by one control message, so it deliberately does not join the DecId union. It sits in
      *  this row because that is where a user looks for "show me more about this signal",
@@ -513,15 +517,11 @@ interface ModeSelectorProps {
     galleryAvail?: boolean; onGallery?: () => void;
     /** ★★★ V12 the server's DX LOG (its idle DX scanner), drawn beside GALLERY — only where hwinfo offers it. */
     dxLogAvail?: boolean; onDxLog?: () => void;
-    /** ★★★ V12 beta90 VIEWS' map keys (Stuart, 2026-11-21): AVIATION (every aircraft source on the ADS-B map) and SHIPPING
-     *  (AIS, DSC, NAVTEX) — each only where this server has something for it (no dead keys). */
-    avMapAvail?: boolean; onAvMap?: () => void;
     /** ★★★ beta96 MENU CONSOLIDATION (Stuart 11-26): ONE AIR & SEA LIVE key for every air / sea whole-radio mode (ADS-B, the
      *  DATALINK, AIS, MARITIME, NDB, VOR MAP, SONDES — the map's TUNE chip switches between them), and VIEWS' AIR & SEA beside
      *  GALLERY (the map as a viewer). Given = the separate keys are not passed (SDRScreen). */
     airSeaAvail?: boolean; airSeaOn?: boolean; onAirSea?: () => void;
     airSeaViewAvail?: boolean; onAirSeaView?: () => void;
-    shipMapAvail?: boolean; onShipMap?: () => void;
     /** ★★ V12 CW — a VibeServer's own decoder: ONE SIGNAL (the passband) or SKIMMER (a 24/48/96 kHz segment centred on
      *  the dial). Only where the server's vibeserver.json says `"cw": true`; its settings drop in under the row. */
     /** ★★ V12 ISM — the same kind of key as ADS-B (a whole-radio mode) and the same three states: absent (`ismAvail`
@@ -753,7 +753,8 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
    *  the spots section keeps its other keys (BAND, CW SPOTS, STT, MAP), the server maps their DIGITAL and CW. */
   const spotsInBands = decSectionShown && spotsShown;
   const bandInWhole = spotsInBands && !!spotsControls?.band;   // ★ SPOTS: BAND in TUNES THE RADIO ITSELF
-  const hfdlInBands = decSectionShown && showServerMaps && !!onServerMap && !serverMapHide?.includes('hfdl');
+  const hfdlDecShown = !!decoderControls?.hfdlAvail && !isBlocked('hfdl');   // ★★ V12 the HFDL DECODER key (a VibeServer's)
+  const hfdlInBands = decSectionShown && (hfdlDecShown || (showServerMaps && !!onServerMap && !serverMapHide?.includes('hfdl')));
   const { theme: theme0 } = useTheme();
   const surf = usePopupSurface();
   const pt = usePopupTheme();
@@ -820,13 +821,11 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
     if (aprsShown) addLegend('APRS', 'aprs');
     if (advRdsShown) addLegend(advRdsLabel, 'rds');
     if (spotsInBands) addLegend(SPOTS_LEGEND, 'spots');
-    if (hfdlInBands) addLegend('HFDL MAP', 'hfdl');
+    if (hfdlInBands) addLegend(hfdlDecShown ? 'HFDL' : 'HFDL MAP', 'hfdl');
     if (scanShown) addLegend('SCANNER');
   }
   if (spotsShown && spotsControls?.showMap) addLegend(spotsControls.mapLabel || 'MAP', 'map');
   if (decoderControls?.airSeaViewAvail) addLegend('AIR & SEA', 'adsb');   // ★★★ beta96 VIEWS' AIR & SEA (the viewer)
-  if (decoderControls?.avMapAvail) addLegend('AVIATION', 'acars');   // ★ beta90 VIEWS' three map keys
-  if (decoderControls?.shipMapAvail) addLegend('SHIPPING', 'ais');
   if (owrxPages) { addLegend('MAP', 'map'); addLegend('FILES', 'files'); }
   for (const m of serverMapKeys) addLegend(m.label, m.icon);
   if (decoderControls?.galleryAvail) addLegend('GALLERY');
@@ -927,7 +926,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
    *  under the row (adsbWhyLine), and it stays pressable so a press explains — never a greyed key that silently does
    *  nothing, which a listener reports as "ADS-B is missing". */
   /** ★ A server decoder's key (CW, PSK, JTTY, DSC): lit while it is the decoder, filled while it runs. */
-  const srvKey = (id: 'cw' | 'psk' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'ale' | 'mfsk' | 'hell' | 'paging' | 'aprs', label: string, a11y: string) => {
+  const srvKey = (id: 'cw' | 'psk' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'ale' | 'mfsk' | 'hell' | 'paging' | 'aprs' | 'hfdl', label: string, a11y: string) => {
     const dc = decoderControls!;
     // ★★ V12 out of this radio's reach: greyed, and a press says why (never starts it)
     const why = dc.decWhy?.[id];
@@ -1337,8 +1336,10 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
       </TouchableOpacity>)}</NavItem>
     );
   };
-  /** ★ The HFDL map (UberSDR's aircraft over HF) — in HF Aviation; VIEWS keeps the DIGI and CW maps (and HFDL where Aviation is not drawn). */
-  const hfdlKey = () => (
+  /** ★ HF Aviation's HFDL key. ★★ V12 on a VibeServer that decodes HFDL it is the DECODER, "HFDL" (the web's key): it opens
+   *  the HFDL box, and the box's header MAP opens the aviation map. Elsewhere (an UberSDR) the server's own HFDL MAP.
+   *  VIEWS keeps the DIGI and CW maps (and HFDL where Aviation is not drawn). */
+  const hfdlKey = () => hfdlDecShown ? srvKey('hfdl', 'HFDL', 'HFDL decoder: aircraft messages over HF data link. MAP in its box shows them on the aviation map') : (
     <NavItem key="hfdl" onPress={() => onServerMap!('hfdl')}>{(nf, nr) => pt.metal ? (
       <MetalKey navRef={nr} focused={nf} label="HFDL MAP" onPress={() => onServerMap!('hfdl')} iconId="hfdl" stack={stackIco}
         style={dimOf('hfdl', false) ? DIM : undefined} />
@@ -2075,11 +2076,6 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
     { id: 'map', node: spotsShown && spotsControls?.showMap
         ? viewKey('map', spotsControls.mapLabel || 'MAP', 'map', () => spotsControls.onSpotsMap?.(),
                   spotsControls.mapLabel ? 'Digi modes map — the stations heard on the digital modes and APRS, background decoding and every listener' : 'Map of the spots') : null },
-    // ★★★ V12 beta90 AVIATION and SHIPPING beside DIGI MODES (Stuart, 2026-11-21) — only where the server has something
-    { id: 'avmap', node: decoderControls?.avMapAvail && decoderControls.onAvMap
-        ? viewKey('avmap', 'AVIATION', 'acars', () => decoderControls.onAvMap?.(), 'Aviation map — every aircraft this server heard: ADS-B, ACARS, VDL2, HFDL and ADS-C') : null },
-    { id: 'shipmap', node: decoderControls?.shipMapAvail && decoderControls.onShipMap
-        ? viewKey('shipmap', 'SHIPPING', 'ais', () => decoderControls.onShipMap?.(), 'Shipping map — ships (AIS), DSC calls and NAVTEX') : null },
     { id: 'owrxmap', node: owrxPages ? viewKey('owrxmap', 'MAP', 'map', owrxPages.onMap, 'OpenWebRX map') : null },
     { id: 'owrxfiles', node: owrxPages
         ? viewKey('owrxfiles', 'FILES', 'files', owrxPages.onFiles, 'OpenWebRX files — the decoded pictures') : null },

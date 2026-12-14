@@ -63,7 +63,9 @@ for (const k of ['adsbAvail', 'aisAvail', 'marAvail', 'avdataAvail', 'sondesAvai
   ok(new RegExp(`${k}: !asMenuOne && `).test(sc), `${k} not passed where AIR & SEA LIVE stands in`);
 ok(/\{ id: 'airseaview', node: [\s\S]{0,400}\n    \{ id: 'gallery'/.test(ms), 'VIEWS\' AIR & SEA right beside GALLERY');
 ok(/onAirSeaView: \(\) => \{ markInteract\(\); setModeSelOpen\(false\); setAsViewer\(true\);/.test(sc), 'the viewer opens the map with no TUNE and no shared line');
-ok(/avMapAvail: !asMenuOne && /.test(sc) && /shipMapAvail: !asMenuOne && /.test(sc), 'AVIATION and SHIPPING merged into it');
+// ★ 12-14 VIEWS' AVIATION and SHIPPING keys removed: on a VibeServer (the only place they were offered) asMenuOne is always
+//   true, so they could never show — AIR & SEA (the viewer) is the one map key
+ok(!/avMapAvail|shipMapAvail|onAvMap/.test(sc) && !/'avmap'|'shipmap'/.test(ms), 'AVIATION and SHIPPING merged into it (their dead keys gone)');
 
 console.log(`test_map_shared_app: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

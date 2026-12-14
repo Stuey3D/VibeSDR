@@ -142,7 +142,7 @@ export interface DecoderPanelProps {
   /** ★ V12 2026-11-01: MAP — the NAVTEX stations this server has received (its gallery). Null = no key (no map, or a
    *  server that keeps no NAVTEX). */
   onNavtexMap?:  (() => void) | null;
-  /** ★ V12 HFDL: MAP in the box's header — the AVIATION MAP, HFDL first (the menu's HFDL MAP, the same opener; the web's
+  /** ★ V12 HFDL: MAP in the box's header — the AVIATION MAP, HFDL first (through openHfdlMap; the web's
    *  #hfdlMapBtn). Without it, once that map was closed nothing in the box opened it again. Null = no key. */
   onHfdlMap?:    (() => void) | null;
   /** ★ V12 digital spots / band skimmer: MAP in the header (the web's #sfMap) — the menu's spots-map opener. Drawn only
@@ -413,7 +413,7 @@ const DECODER_LABELS: Partial<Record<NonNullable<DecoderType>, string>> = {
   tones:   'DTMF / 5-TONE',   // ★ V12 DTMF + 5-tone selective calling
   vor:     'VOR / ILS',       // ★ V12 VOR radial / ILS deviation
   sarsat:  '406 MHz BEACONS', // ★ V12 COSPAS-SARSAT
-  // ★ V12: a VibeServer's HFDL on the listener's USB dial — one line per message; the aircraft go on the HFDL MAP
+  // ★ V12: a VibeServer's HFDL on the listener's USB dial — one line per message; the aircraft go on the aviation map (the box's MAP)
   hfdl:    'HFDL',
   // ★ V12: the MFSK keyboard modes, one key a family (services/textModes.ts); the status line names the sub-mode
   mfsk:    'MFSK',
@@ -1990,7 +1990,7 @@ export default function DecoderPanel({
               <DecoderKeyLabel>MAP</DecoderKeyLabel>
             </HBtn>
           )}
-          {/* ★ V12 HFDL: MAP — the AVIATION MAP, HFDL first (the web box's #hfdlMapBtn; the menu's HFDL MAP opener) */}
+          {/* ★ V12 HFDL: MAP — the AVIATION MAP, HFDL first (the web box's #hfdlMapBtn — the menu's key is the decoder, HFDL, as the web's) */}
           {activeDecoder === 'hfdl' && !isSpotsMode && !!onHfdlMap && (
             <HBtn run hitSlop={6} accessibilityLabel="Aviation map — the aircraft heard on HFDL"
               onPress={(e: any) => { e?.stopPropagation(); onHfdlMap?.(); }}>

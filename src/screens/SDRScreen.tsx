@@ -8564,7 +8564,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Menu decoder toggle — skin semantics: same mode running → stop (selection
   // kept, settings stay visible); otherwise select + start. Menu stays open.
   // Spots and audio decoders share the panel — starting one stops the other.
-  const onDecToggle = useCallback((m: 'rtty'|'navtex'|'wefax'|'sstv'|'morse'|'whisper'|'time'|'transcribe'|'cw'|'psk'|'jtty'|'ncdxf'|'balloon'|'tones'|'vor'|'sarsat'|'dsc'|'sitora'|'same'|'selcal'|'ale'|'mfsk'|'hell'|'paging'|'aprs') => {
+  const onDecToggle = useCallback((m: 'rtty'|'navtex'|'wefax'|'sstv'|'morse'|'whisper'|'time'|'transcribe'|'cw'|'psk'|'jtty'|'ncdxf'|'balloon'|'tones'|'vor'|'sarsat'|'dsc'|'sitora'|'same'|'selcal'|'ale'|'mfsk'|'hell'|'paging'|'aprs'|'hfdl') => {
     if (activeDecRef.current === m) {
       closeDecoder();
       setSelDecoder(null); // tapping the active decoder off COLLAPSES its settings callout
@@ -16592,7 +16592,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       cw: cwCapable && isVibe && !blockedModes.has('cw'),
       spots: notOwrx && !blockedModes.has('spots'),
       // ★ HFDL: an UberSDR's own decoder, seen as its HFDL MAP; ★ V12 a VibeServer's where it says "hfdl": true — the tap
-      //   then starts the decoder on the dial it tuned (openHfdlMap), which is what fills that server's map
+      //   then opens the HFDL decoder box on the dial it tuned (the web's HFDL key; the box's MAP opens the map)
       hfdl: notOwrx && !isLocal && !isKiwi && !IS_APPLE_TV && (!isVibe || hfdlCapable),
     };
   }
@@ -16624,7 +16624,13 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (spotsKindRef.current !== 'digi') onSpotsToggle('digi');   // ★ Single — Band already running keeps its band
       return;
     }
-    if (plan.dec === 'hfdl') { openHfdlMap(); return; }      // ★ the HFDL map (knownAvail says where); a VibeServer's decodes the dial
+    /* ★ HFDL: a VibeServer's = its DECODER box, as the web's label tap presses the HFDL key (the box's MAP opens the map);
+     *  an UberSDR's = its own HFDL map (knownAvail says where) */
+    if (plan.dec === 'hfdl') {
+      if ((client.current as { isVibe?: boolean } | null)?.isVibe) { if (activeDecRef.current !== 'hfdl') onDecToggle('hfdl'); }
+      else openHfdlMap();
+      return;
+    }
     if (plan.dec === 'rtty' && p?.rtty) {
       const next: RttySettings = { ...rttySettings, ...p.rtty, auto: false, stop: 1.5, usos: false };
       setRttySettings(next);
@@ -16640,7 +16646,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     stopSpots();
     setSelDecoder(d);
     openDecoder(d);
-  }, [askGate, dabGoTo, canSetMode, onSpotsToggle, rttySettings, timeStationPref, stopSpots, openDecoder]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [askGate, dabGoTo, canSetMode, onSpotsToggle, rttySettings, timeStationPref, stopSpots, openDecoder, onDecToggle]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ★★★ CHECK OUT [Bookmark] [Manual] (canned chat, shared dial — Stuart, 2026-10-01, replacing the
    *  picker that listed every bookmark inside the chat pad). [Bookmark] is TWO STEPS: the drawer drops,
@@ -18639,7 +18645,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           activeDecoder={(satOn && satDec && activeDecoder === satDecoderKey(satDec)) || satOnlyDecoder(activeDecoder) ? null : activeDecoder}   // ★★★ beta98 a satellite decoder never in this box
           onNavtexMap={!IS_APPLE_TV && navAvail ? () => { markInteract(); navFromGallery.current = false; setNavMapOpen(true); } : null}
           onSpotsMap={() => { markInteract(); openSpotsMapView(); }}   /* ★ V12 the spots box's header MAP (the web's #sfMap) */
-          onHfdlMap={() => { markInteract(); openHfdlMap(); }}   /* ★ V12 the box's MAP = the menu's HFDL MAP (openHfdlMap) */
+          onHfdlMap={() => { markInteract(); openHfdlMap(); }}   /* ★ V12 the HFDL box's MAP (openHfdlMap) — the menu's key is the decoder, HFDL, as the web's */
           tunedHz={status.frequency}
           receiverPos={serverPos ?? recvLoc}
           decoderText={decoderText}
@@ -20296,10 +20302,6 @@ export default function SDRScreen({ route, navigation }: Props) {
           dxLogAvail: dxLogOk && !!(client.current as any)?.isVibe,
           /* ★★★ V12 beta90 VIEWS' AVIATION and SHIPPING keys — only where this server has something for them (a mode it
            *  offers, or NAVTEX stations in its gallery). AVIATION opens the one aircraft map (the source it can hear first). */
-          avMapAvail: !asMenuOne && !IS_APPLE_TV && !!(client.current as any)?.isVibe && (!!adsbCap?.ok || !!avCap?.ok || hfdlCapable),
-          onAvMap: () => { markInteract(); setModeSelOpen(false); setAvMapFocus(avOn ? 'datalink' : adsbCap?.ok ? 'adsb' : hfdlCapable && !avCap?.ok ? 'hfdl' : 'adsb'); setAvMapOpen(true); },
-          shipMapAvail: !asMenuOne && !IS_APPLE_TV && !!(client.current as any)?.isVibe && (!!aisCap?.ok || dscCapable || navAvail),
-          onShipMap: () => { markInteract(); setModeSelOpen(false); openShipMap(aisCap?.ok ? 'ships' : dscCapable ? 'dsc' : 'navtex'); },
           onDxLog: () => { markInteract(); setModeSelOpen(false); setDxLogOpen(true); },
           /* ★★ V12 CW — the server's own decoder and skimmer, only where its vibeserver.json says `"cw": true` (an older
            *  server, or the owner's switch off, draws no key: AGENTS.md, no dead control). */
@@ -20376,6 +20378,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           balloonSettings, onBalloonSettings,
           tonesAvail: tonesCapable && !!(client.current as any)?.isVibe,
           vorAvail: vorCapable && !!(client.current as any)?.isVibe,
+          hfdlAvail: hfdlCapable && !!(client.current as any)?.isVibe,   // ★★ V12 HFDL = the decoder key, as the web's (its box has MAP)
           sarsatAvail: sarsatCapable && !!(client.current as any)?.isVibe,
           tonesSettings, onTonesSettings,
           dscAvail: dscCapable && !!(client.current as any)?.isVibe,
