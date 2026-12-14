@@ -318,6 +318,7 @@
 				800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */,
 				10C73867A2BA46D35DE1947C /* [CP] Embed Pods Frameworks */,
 				AA000002000000000000CC0A /* Embed Watch Content */,
+				D6A9CCF76D57EF9064A94E88 /* [MapLibre React Native] Remove MapLibre.xcframework-ios.signature */,
 			);
 			buildRules = (
 			);
@@ -325,6 +326,9 @@
 				AA000002000000000000CC0C /* PBXTargetDependency */,
 			);
 			name = VibeSDR;
+			packageProductDependencies = (
+				4F86C16C32694591BCE15AC1 /* MapLibre */,
+			);
 			productName = VibeSDR;
 			productReference = 13B07F961A680F5B00A75B9A /* VibeSDR.app */;
 			productType = "com.apple.product-type.application";
@@ -371,6 +375,9 @@
 				Base,
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
+			packageReferences = (
+				82B7B2882CFDC62F1CDB1ACB /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
+			);
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -534,6 +541,25 @@
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-VibeSDR/Pods-VibeSDR-resources.sh\"\n";
 			showEnvVarsInLog = 0;
+		};
+		D6A9CCF76D57EF9064A94E88 /* [MapLibre React Native] Remove MapLibre.xcframework-ios.signature */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "[MapLibre React Native] Remove MapLibre.xcframework-ios.signature";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "rm -rf \"$CONFIGURATION_BUILD_DIR/MapLibre.xcframework-ios.signature\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -905,6 +931,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		82B7B2882CFDC62F1CDB1ACB /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution";
+			requirement = {
+				kind = exactVersion;
+				version = 6.31.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4F86C16C32694591BCE15AC1 /* MapLibre */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 82B7B2882CFDC62F1CDB1ACB /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
+			productName = MapLibre;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 83CBB9F71A601CBA00E9B192 /* Project object */;
 }
