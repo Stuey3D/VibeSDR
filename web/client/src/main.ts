@@ -369,6 +369,7 @@ import { LEAFLET_ASSET } from './leafletAsset';
 import { BALLOON_AUTO, BALLOON_BAUDS, BALLOON_BITS, BALLOON_HINT, BALLOON_POLARITY, BALLOON_SHIFTS, BALLOON_SPACINGS, balloonLine, balloonMerge, balloonParams,
          balloonPicture, balloonPictureText, balloonPinLabel, balloonSanitise, balloonStatus, balloonWhen, type BalloonPayload, type BalloonReport, type BalloonSettings } from '../../../src/services/balloons';   // ★ V12 balloons
 import { FIVE_TONE_STANDARDS, TONES_DEFAULTS, TONES_HINT, tonesParams, tonesSanitise, tonesStateText, type TonesOptions, type TonesStatus } from '../../../src/services/tones';   // ★ V12 DTMF + 5-tone
+import { timeHintHtml } from '../../../src/utils/timeStations';   // ★ the TIME station hints (one table, both clients)
 import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardSvg, vorHold, type VorHoldState, navFixLine, type VorHeard, NAV_SEARCHING, sarsatSanitise, sarsatStateText, type VorStatus, type SarsatStatus } from '../../../src/services/navaids';   // ★ V12 VOR / ILS, 406 MHz beacons
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
@@ -18050,30 +18051,7 @@ function clearNavtexIfRetuned() {
 let decProgressLine = false;
 /** Which time station the TIME decoder is set to. A preset, exactly like RTTY's. */
 let timeStation = 'msf';
-/** ★ Each station implies its own FREQUENCY and its own MODE, and the mode matters as much as the
- *  frequency: these carry their code as carrier amplitude, so CW turns it into a beat note the
- *  decoder can follow. In AM a DC-blocking demodulator flattens a steady carrier to silence. */
-const TIME_STATIONS: Record<string, { label: string; hint: string }> = {
-  msf:   { label: 'MSF',   hint: 'MSF, Anthorn — tune <b>60.000 kHz</b> in <b>CW</b>.' },
-  dcf77: { label: 'DCF77', hint: 'DCF77, Mainflingen — tune <b>77.500 kHz</b> in <b>CW</b>.' },
-  // ★ V12 2026-11-16 TDF (ALS162): the code is in the carrier's PHASE, so it must be a CW beat note — AM shows nothing.
-  tdf:   { label: 'TDF',   hint: 'TDF, Allouis (France) — tune <b>162.000 kHz</b> in <b>CW</b>. Its code is in the carrier\u2019s '
-                                 + '<b>phase</b>, so in AM there is nothing to read. French time (CET/CEST).' },
-  wwvb:  { label: 'WWVB', hint: 'WWVB, Fort Collins — tune <b>60.000 kHz</b> in <b>CW</b>. '
-                                 + 'Note MSF shares this frequency: which one you hear is geography.' },
-  // ★ V12: JJY (NICT) — 40 kHz Ohtakadoya-yama, 60 kHz Hagane-yama; JST (UTC+9).
-  jjy:   { label: 'JJY',   hint: 'JJY, Japan — tune <b>40.000 kHz</b> (Ohtakadoya-yama) or <b>60.000 kHz</b> (Hagane-yama) '
-                                 + 'in <b>CW</b>. The time shown is <b>JST</b> (UTC+9). Strongest in East Asia.' },
-  // ★★ AM, not CW, and the only station here that is: WWV's code rides a 100 Hz subcarrier on the
-  //    AM signal rather than switching the carrier. Tuned in CW there is nothing to decode.
-  // ★ The year is not shown from the air — see decodeWwv: its year field could not be identified
-  //   against real signals, so the date is built from day-of-year and this machine's year.
-  wwv:   { label: 'WWV',   hint: 'WWV, Fort Collins — <b>2.5 / 5 / 10 / 15 / 20 MHz</b> in <b>AM</b> '
-                                 + '(not CW). Strongest in North America; from Europe try 15 MHz in '
-                                 + 'the afternoon.' },
-  rwm:   { label: 'RWM',   hint: 'RWM, Moscow — <b>4.996 / 9.996 / 14.996 MHz</b> in <b>CW</b>. '
-                                 + 'Markers only: RWM transmits <b>no date or time code</b>, so none can be shown.' },
-};
+/* ★ Each station's frequency and mode: src/utils/timeStations.ts (one table — the app's STATION row says the same). */
 
 let rdsExt: import('./spectrum').RdsExt | null = null;
 let grpRate = 0;        // groups/sec, smoothed from successive totals
@@ -18619,12 +18597,9 @@ function initDecoders(host: string, auth: AuthState) {
   //   from the attach parameters and cannot be re-pointed in place.
   segButtons('timeStation', 'station', (v) => {
     timeStation = v;
-    const st = TIME_STATIONS[v];
     const hint = document.getElementById('timeHint');
-    if (hint && st) {
-      hint.innerHTML = st.hint + ' The fields fill in as they arrive'
-        + (v === 'rwm' ? '.' : '; a reading is only shown once a second minute confirms it.');
-    }
+    const html = timeHintHtml(String(v));
+    if (hint && html) hint.innerHTML = html;
     reattachIf('time');
   });
 

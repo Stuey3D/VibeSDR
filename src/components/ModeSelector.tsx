@@ -50,6 +50,7 @@ import { PAGING_HINT, type PagingMode } from '../services/paging';   // ★ V12 
 import { SAME_HINT, SELCAL_HINT } from '../services/alertDecoders';
 import { ALE_HINT } from '../services/aleDecoder';   // ★ V12 2G HF ALE
 import { FIVE_TONE_STANDARDS, TONES_HINT, type TonesOptions } from '../services/tones';   // ★ V12 DTMF + 5-tone
+import { timeHintText } from '../utils/timeStations';   // ★ the TIME station's tuning hint (the web's #timeHint)
 import { VOR_HINT, SARSAT_HINT } from '../services/navaids';   // ★ V12 VOR / ILS, 406 MHz beacons
 import { HELL_HINT } from '../services/feldHell';   // ★ V12 FELD HELL
 import { TEXT_FAMILY_HINT, TEXT_FAMILY_KEY, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK (with OLIVIA, CONTESTIA, THOR)
@@ -1830,6 +1831,8 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
           <OptRow>{(['auto', 'msf', 'dcf77', 'tdf', 'wwv', 'wwvb', 'jjy', 'rwm'] as const).filter(v => v !== 'tdf' || dc.timeTdf).map(v => (
             <SegBtn key={v} label={v.toUpperCase()} active={(dc.timeStation ?? 'auto') === v} onPress={() => dc.onTimeStation?.(v)} />
           ))}</OptRow>
+          {/* ★ where to tune for the station picked, and in which mode (the web's #timeHint, utils/timeStations) */}
+          <Text style={capText}>{timeHintText(dc.timeStation ?? 'auto')}</Text>
         </>);
       /* ★ V12 CW: the web's VIEW and WIDTH rows and its hint (cwList cwHintText). WIDTH only for the skimmer. */
       case 'cw':

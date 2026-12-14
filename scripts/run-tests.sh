@@ -1339,6 +1339,7 @@ if npx tsx scripts/test_tones_app.ts; then pass=$((pass+1)); else fail=$((fail+1
 # ★ V12 VOR / ILS and 406 MHz beacons: the shared client half (src/services/navaids.ts — the radial's line, the FIX, the card),
 #   both clients' keys, the setup screens, the copy.
 if npx tsx scripts/test_navaids_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_time_stations.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 THE VOR / ILS MAP: the shared client half (src/services/vorMap.ts — the report, the list, the map's items, the
 #    receiver FIX and its words), both clients' wiring, the setup screens.
 if npx tsx scripts/test_vormap_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
