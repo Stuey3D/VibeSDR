@@ -14457,7 +14457,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   useEffect(() => { if (vmMapOpen && vmOn) { setAsOpened('navaids'); setAsPicked(null); } }, [vmMapOpen, vmOn]);
   useEffect(() => { if (ndbViewOpen) { setAsOpened('navaids'); setAsPicked(null); } }, [ndbViewOpen]);   // ★ stage 8 NDB
   useEffect(() => { if (navMapOpen) { setAsOpened(shipFocus === 'navtex' ? 'navtex' : 'ships'); setAsPicked(null); } }, [navMapOpen, shipFocus]);
-  useEffect(() => { if (avMapOpen) { setAsOpened(avMapFocus === 'adsb' ? 'aircraft' : 'messages'); setAsPicked(null); if (avMapFocus !== 'adsb') setAsSort('latest'); } }, [avMapOpen, avMapFocus]);
+  useEffect(() => { if (avMapOpen) { setAsOpened('aircraft');   /* ★★ 12-14 always the one aircraft list (Stuart: "still opening on the messages list") */ setAsPicked(null); if (avMapFocus !== 'adsb') setAsSort('latest'); } }, [avMapOpen, avMapFocus]);
   useEffect(() => { if (!airSeaUp) { setAsMsgKey(''); setAsPicked(null); setAsFocus(''); } }, [airSeaUp]);
   const asMsgs = useRef<LiveMsg[]>([]);
   const asMsgSeen = useRef(new Map<string, number>());
